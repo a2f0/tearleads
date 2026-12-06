@@ -100,6 +100,18 @@ export function canAdminContainerNode(
   return container != null && container.effectiveAccessLevel === "admin";
 }
 
+// Permanent remote document purge requires admin authority on the sole linked
+// container; a local-only unsynced document only requires write access locally.
+export function canPurgeDocumentFromContainerNode(
+  document: Pick<DocumentSummary, "containerId" | "documentId"> | undefined,
+  container: Pick<ContainerNode, "effectiveAccessLevel"> | null | undefined,
+): boolean {
+  if (!document || document.containerId === null) return false;
+  return document.documentId === null
+    ? canWriteContainerNode(container)
+    : canAdminContainerNode(container);
+}
+
 // Only a container admin may change the folder icon, and app-managed system
 // folders (Trash, Contacts) or read-only/trashed folders keep their icons
 // immutable.

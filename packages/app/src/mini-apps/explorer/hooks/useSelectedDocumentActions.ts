@@ -21,6 +21,7 @@ import {
   canLinkDocumentIntoContainerByRules,
   canLinkDocumentOutByRules,
   canMutateDocumentByIdentity,
+  canPurgeDocumentFromContainerNode,
   canWriteContainerNode,
   canWriteDocumentSummary,
   type ExplorerContainerRulesContext,
@@ -228,7 +229,8 @@ function usePurgeDocumentAction(params: {
         }
         if (
           existingDocument.containerId !== null &&
-          !canWriteContainerNode(
+          !canPurgeDocumentFromContainerNode(
+            existingDocument,
             nodes.find((node) => node.id === existingDocument.containerId),
           )
         ) {

@@ -154,7 +154,7 @@ test("purge proof retains the exact path that authorized inherited access", asyn
   const child = await createChildContainer({ parent: root, signer: owner });
   const childFixture = storedChildFixture({ child, root });
   const rootGrantRequest = await buildContainerGrantRequest({
-    accessLevel: "write",
+    accessLevel: "admin",
     parentKekState: null,
     previous: root.bundle,
     previousContainerPath: [root.bundle],

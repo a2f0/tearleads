@@ -3,7 +3,7 @@
 Document purge is a signed terminal event committing the document
 [head](../glossary/sync.md#head) and sole [authorizing
 container](../glossary/access.md#authorizing-container-path) head. Its signer
-must have write access through that path. The API retains evidence after
+must have admin access through that path. The API retains evidence after
 deletion. Full history requires a prior signed-head observation by that caller.
 A coded not-found response only prompts proof fetching; deletion requires an
 exact local document pin or every signed transition from a pin or signed

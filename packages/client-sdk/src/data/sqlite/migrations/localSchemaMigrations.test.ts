@@ -165,7 +165,7 @@ test("step 3 drops the sync failure status from a version-2 database and keeps t
       `SELECT version FROM ${LOCAL_SCHEMA_MIGRATIONS_TABLE} ORDER BY version`,
     );
     expect(versions.map(({ version }) => Number(version))).toEqual(
-      Array.from({ length: 24 }, (_, idx) => idx + 1),
+      Array.from({ length: 25 }, (_, idx) => idx + 1),
     );
     // The migrated table is the shape the current definition checks.
     await ensureSqlTables(execSql, documentTables);

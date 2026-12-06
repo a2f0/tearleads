@@ -298,6 +298,7 @@ async function applyStoredDocumentMutation(input: {
   if (
     !(await saveDocumentRows({
       attachmentNames: mutation.attachmentNames,
+      clearRestoredFromBackup: mutation.clearRestoredFromBackup === true,
       clearSyncFailure: mutation.clearSyncFailure === true,
       document: mutation.document,
       tx,

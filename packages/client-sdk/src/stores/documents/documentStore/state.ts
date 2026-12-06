@@ -76,6 +76,7 @@ export interface SaveDocumentRecordOptions {
   acceptedPendingUpdateIds?: readonly string[] | undefined;
   attachmentRemoval?: AttachmentRemovalRows | undefined;
   attachmentStaging?: AttachmentStagingRows | undefined;
+  clearRestoredFromBackup?: boolean | undefined;
   clearSyncFailure?: boolean | undefined;
   committedVersions?: readonly string[] | undefined;
   expectedSyncState?:

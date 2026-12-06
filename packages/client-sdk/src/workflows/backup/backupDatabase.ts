@@ -19,6 +19,7 @@ import {
   type SqlRowValue,
   withLocalSchemaMigrationLock,
 } from "../../data/sqlite/sqlSchema";
+import { reconcileRestoredBackupDocuments } from "./reconcileRestoredDocuments";
 
 interface UserTableDefinition {
   readonly name: string;
@@ -342,6 +343,7 @@ async function replaceDatabaseFromBackup(
     // (which can coerce or constrain the payload's rows), so a backup
     // this build cannot migrate never replaces the live data.
     await migrateLocalSchema(execSql, { crossTabLockHeld: true });
+    await reconcileRestoredBackupDocuments(execSql);
     await execSql("COMMIT");
   } catch (error) {
     await execSql("ROLLBACK").catch(() => undefined);

@@ -54,6 +54,7 @@ const gateNodes: ReadonlyArray<ContainerNode> = [
     syncState: syncedContainerDocumentObjectSyncState,
   },
   {
+    effectiveAccessLevel: "admin",
     id: "trash",
     kind: "container",
     name: "Trash",
@@ -63,6 +64,7 @@ const gateNodes: ReadonlyArray<ContainerNode> = [
     syncState: syncedContainerDocumentObjectSyncState,
   },
   {
+    effectiveAccessLevel: "admin",
     id: "trash-subfolder",
     kind: "container",
     name: "Subfolder",
@@ -297,6 +299,7 @@ function containerNode(
   overrides: Partial<ContainerNode> & Pick<ContainerNode, "id">,
 ): ContainerNode {
   return {
+    effectiveAccessLevel: "admin",
     kind: "container",
     name: overrides.name ?? overrides.id,
     organizationId: "org-1",

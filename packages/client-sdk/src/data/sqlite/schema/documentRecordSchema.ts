@@ -66,6 +66,11 @@ const accessLevelColumn = "effective_access_level";
  *   rebase, or rotation lowers it. A remote reset and a discard clear it.
  *   `null` until the first settlement. A peer refusal is judged against it
  *   and against where the queue starts (`knownCommittedOf`).
+ * - `restoredFromBackup`: `1` for remote-backed documents just restored from a
+ *   `.tbu` local backup until the first verified live discovery or document
+ *   sync confirms the document still exists on the server (clearing it to `0`).
+ *   While `1`, a verified remote purge detaches the restored copy read-only
+ *   into Recovery (`remotely_purged`) instead of wiping it.
  * - `syncFailureCode`: Closed `SyncRefusalCode` of the recorded failure, or
  *   null when it has none. `remotely_purged` marks a copy with unsynced edits
  *   that a verified remote purge moved into Recovery; it is terminal: no
@@ -110,6 +115,7 @@ export const documents = sqliteTable(
     recoveryGeneration: integer("recovery_generation").notNull().default(0),
     recoveryDocumentId: text("recovery_document_id"),
     snapshotEndVersion: text("snapshot_end_version").notNull().default(""),
+    restoredFromBackup: integer("restored_from_backup").notNull().default(0),
     syncFailureCode: text("sync_failure_code"),
     syncFailureMessage: text("sync_failure_message"),
     syncFailureAttemptedAt: text("sync_failure_attempted_at"),
@@ -248,6 +254,7 @@ export const documentTables: ReadonlyArray<SqlTableSchema> = [
       "committed_version",
       "recovery_generation",
       "recovery_document_id",
+      "restored_from_backup",
       "sync_failure_code",
       "sync_failure_message",
       "sync_failure_attempted_at",

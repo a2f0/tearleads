@@ -182,7 +182,7 @@ export async function createManagedPrincipalWrap(input: {
 }
 
 async function buildGroupGrantMutation(input: {
-  accessLevel: "read" | "write";
+  accessLevel: "admin" | "read" | "write";
   actor: TestUser;
   policy: VerifiedPrincipalPolicy;
   root: DecryptableStoredRootFixture;
@@ -337,7 +337,7 @@ async function rotateRootGroupPolicy(input: {
 }
 
 export async function grantRootThroughRotatedReadGroup(input: {
-  accessLevel?: "read" | "write";
+  accessLevel?: "admin" | "read" | "write";
   actor: TestUser;
   reader: TestUser;
   root: DecryptableStoredRootFixture;

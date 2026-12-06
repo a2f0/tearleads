@@ -25,7 +25,8 @@
     "drop_legacy_document_projection_container_index",
     "drop_document_rotation_baseline_tables",
     "add_sync_refusal_codes",
-    "add_local_sync_notices"
+    "add_local_sync_notices",
+    "add_document_restored_from_backup"
   ],
   "tables": [
     {
@@ -3463,6 +3464,16 @@
           "description": "Encoded end version vector of the persisted content\n(which lives in the durable-history tables, never on this row), written on\nevery content persist. Lets the pending-write queue's deferred-tail scan\ncompare version coverage without loading content. Empty string when the\ndocument has never hydrated content, which readers treat as \"no deferred\ntail claimable\"."
         },
         {
+          "name": "restored_from_backup",
+          "type": "integer",
+          "notNull": true,
+          "default": "0",
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "`1` for remote-backed documents just restored from a\n`.tbu` local backup until the first verified live discovery or document\nsync confirms the document still exists on the server (clearing it to `0`).\nWhile `1`, a verified remote purge detaches the restored copy read-only\ninto Recovery (`remotely_purged`) instead of wiping it."
+        },
+        {
           "name": "sync_failure_code",
           "type": "text",
           "notNull": false,
@@ -3552,7 +3563,7 @@
       "foreignKeys": [],
       "checks": [],
       "ddl": [
-        "CREATE TABLE IF NOT EXISTS \"documents\" (\n  \"app_kind\" TEXT NOT NULL,\n  \"local_id\" TEXT NOT NULL,\n  \"document_id\" TEXT,\n  \"access_epoch\" INTEGER NOT NULL DEFAULT 1,\n  \"access_state_hash\" TEXT,\n  \"effective_access_level\" TEXT NOT NULL DEFAULT 'read',\n  \"last_commit_lsn\" TEXT,\n  \"document_manifest_bundle\" TEXT,\n  \"content_key_bundle\" TEXT,\n  \"document_kek_targets\" TEXT,\n  \"pending_base_version\" TEXT,\n  \"pull_continuation\" TEXT,\n  \"peer_salt\" TEXT,\n  \"committed_version\" TEXT,\n  \"recovery_generation\" INTEGER NOT NULL DEFAULT 0,\n  \"recovery_document_id\" TEXT,\n  \"snapshot_end_version\" TEXT NOT NULL DEFAULT '',\n  \"sync_failure_code\" TEXT,\n  \"sync_failure_message\" TEXT,\n  \"sync_failure_attempted_at\" TEXT,\n  \"updated_at\" TEXT NOT NULL,\n  PRIMARY KEY (\"app_kind\", \"local_id\")\n)",
+        "CREATE TABLE IF NOT EXISTS \"documents\" (\n  \"app_kind\" TEXT NOT NULL,\n  \"local_id\" TEXT NOT NULL,\n  \"document_id\" TEXT,\n  \"access_epoch\" INTEGER NOT NULL DEFAULT 1,\n  \"access_state_hash\" TEXT,\n  \"effective_access_level\" TEXT NOT NULL DEFAULT 'read',\n  \"last_commit_lsn\" TEXT,\n  \"document_manifest_bundle\" TEXT,\n  \"content_key_bundle\" TEXT,\n  \"document_kek_targets\" TEXT,\n  \"pending_base_version\" TEXT,\n  \"pull_continuation\" TEXT,\n  \"peer_salt\" TEXT,\n  \"committed_version\" TEXT,\n  \"recovery_generation\" INTEGER NOT NULL DEFAULT 0,\n  \"recovery_document_id\" TEXT,\n  \"snapshot_end_version\" TEXT NOT NULL DEFAULT '',\n  \"restored_from_backup\" INTEGER NOT NULL DEFAULT 0,\n  \"sync_failure_code\" TEXT,\n  \"sync_failure_message\" TEXT,\n  \"sync_failure_attempted_at\" TEXT,\n  \"updated_at\" TEXT NOT NULL,\n  PRIMARY KEY (\"app_kind\", \"local_id\")\n)",
         "CREATE INDEX IF NOT EXISTS \"documents_app_document_idx\" ON \"documents\" (\"app_kind\", \"document_id\") WHERE \"document_id\" IS NOT NULL",
         "CREATE INDEX IF NOT EXISTS \"documents_deferred_tail_idx\" ON \"documents\" (\"app_kind\", \"local_id\") WHERE \"snapshot_end_version\" <> '' AND \"pending_base_version\" IS NOT \"snapshot_end_version\"",
         "CREATE INDEX IF NOT EXISTS \"documents_sync_failure_idx\" ON \"documents\" (\"app_kind\", \"local_id\") WHERE \"sync_failure_message\" IS NOT NULL"

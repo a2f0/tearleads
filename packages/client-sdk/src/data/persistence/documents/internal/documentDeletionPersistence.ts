@@ -1,5 +1,8 @@
 import { and, eq, ne } from "drizzle-orm";
-import { DOCUMENTS_APP_KIND } from "../../../documents/documentConstants";
+import {
+  DOCUMENTS_APP_KIND,
+  REMOTELY_PURGED_BACKUP_PRESERVED_MESSAGE,
+} from "../../../documents/documentConstants";
 import {
   documentAttachmentBlobProjection,
   documentPendingAttachments,
@@ -282,7 +285,8 @@ export async function settleVerifiedRemoteDocumentPurge(
           localId: expectedRecord.id,
           tx,
         });
-        if (!hasUnsyncedWork) {
+        const preserveBackupCopy = existingDocument.restoredFromBackup === true;
+        if (!hasUnsyncedWork && !preserveBackupCopy) {
           await deleteStoredDocumentRows({
             deleteDocumentPlacements,
             existingDocumentId: existingDocument.documentId ?? null,
@@ -295,11 +299,15 @@ export async function settleVerifiedRemoteDocumentPurge(
           return { outcome: "deleted" };
         }
 
-        // Verified remote purge without unsynced local work wipes immediately.
-        // When unsynced offline edits or pending attachments exist, pin the
-        // purge checkpoint, strip search/calendar projections and placements,
-        // and detach the copy read-only into Recovery (#3623 tracks explicit
-        // opt-in administrative remote wipe).
+        // Verified remote purge without unsynced local work wipes immediately,
+        // except when the copy was just restored from a local `.tbu` backup.
+        // When unsynced offline edits, pending attachments, or a backup restore
+        // exist, pin the purge checkpoint, strip search/calendar projections
+        // and placements, and detach the copy read-only into Recovery (#3623
+        // tracks explicit opt-in administrative remote wipe).
+        const preservedMessage = hasUnsyncedWork
+          ? REMOTELY_PURGED_PRESERVED_MESSAGE
+          : REMOTELY_PURGED_BACKUP_PRESERVED_MESSAGE;
         await deleteClientProjection(lockedExecSql);
         await deleteDocumentCalendarIndexInTransaction(
           lockedExecSql,
@@ -321,9 +329,10 @@ export async function settleVerifiedRemoteDocumentPurge(
         await tx
           .update(documents)
           .set({
+            restoredFromBackup: 0,
             syncFailureAttemptedAt: attemptedAt,
             syncFailureCode: "remotely_purged",
-            syncFailureMessage: REMOTELY_PURGED_PRESERVED_MESSAGE,
+            syncFailureMessage: preservedMessage,
             updatedAt: attemptedAt,
           })
           .where(
@@ -336,7 +345,7 @@ export async function settleVerifiedRemoteDocumentPurge(
         await beforeCommitInTransaction?.(lockedExecSql);
         return {
           attemptedAt,
-          message: REMOTELY_PURGED_PRESERVED_MESSAGE,
+          message: preservedMessage,
           outcome: "preserved",
         };
       },

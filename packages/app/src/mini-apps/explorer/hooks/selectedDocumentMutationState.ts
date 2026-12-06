@@ -5,13 +5,14 @@ import { isContainerUnderTrash } from "../../../stores/explorer/ExplorerSystemCo
 import { canWriteDeleteToTrashTarget } from "../../../stores/systemContainerTrash";
 import {
   canMutateDocumentByIdentity,
+  canPurgeDocumentFromContainerNode,
   canWriteContainerNode,
   canWriteDocumentSummary,
   type ExplorerContainerRulesContext,
 } from "../model/containerRules";
 import type { MoveTargetOption } from "../model/targetOptions";
 
-export function getSelectedDocumentMutationState(params: {
+interface SelectedDocumentMutationStateParams {
   appData: {
     auth: Pick<RuntimeSnapshot["auth"], "isAuthenticated">;
     infra: Pick<RuntimeSnapshot["infra"], "dbStatus">;
@@ -26,19 +27,12 @@ export function getSelectedDocumentMutationState(params: {
   selectedDocumentMoveTargetOptions: ReadonlyArray<MoveTargetOption>;
   trashContainerId: string | null;
   trashSystemSlot: ContainerSystemSlot | null;
-}) {
-  const {
-    appData,
-    canResolveTrashContainer,
-    nodes,
-    rulesContext,
-    selectedDocument,
-    selectedDocumentLinkTargetOptions,
-    selectedDocumentLinkedContainerIds,
-    selectedDocumentMoveTargetOptions,
-    trashContainerId,
-    trashSystemSlot,
-  } = params;
+}
+
+export function getSelectedDocumentMutationState(
+  params: SelectedDocumentMutationStateParams,
+) {
+  const { appData, nodes, rulesContext, selectedDocument } = params;
   const canActivateSelectedDocument =
     appData.infra.dbStatus === "ready" && !!selectedDocument?.documentId;
   const selectedDocumentContainer = nodes.find(
@@ -72,7 +66,7 @@ export function getSelectedDocumentMutationState(params: {
     containerId: selectedDocument?.containerId ?? null,
     currentOrganizationId: rulesContext.currentOrganizationId,
     nodes,
-    trashSystemSlot,
+    trashSystemSlot: params.trashSystemSlot,
   };
   const selectedDocumentUnderTrash = isContainerUnderTrash(
     nodes,
@@ -82,28 +76,30 @@ export function getSelectedDocumentMutationState(params: {
   return {
     canDeleteSelectedDocument:
       canDeleteContainerScopedDocument &&
-      canResolveTrashContainer &&
-      selectedDocument.containerId !== trashContainerId &&
+      params.canResolveTrashContainer &&
+      selectedDocument.containerId !== params.trashContainerId &&
       !selectedDocumentUnderTrash &&
       canWriteDeleteToTrashTarget(trashLookup),
     canLinkSelectedDocument:
       canActivateSelectedDocument &&
       selectedDocumentWritable &&
       selectedDocumentContainerWritable &&
-      selectedDocumentLinkTargetOptions.length > 0,
+      params.selectedDocumentLinkTargetOptions.length > 0,
     canMoveSelectedDocument:
-      canMoveSelectedDocument && selectedDocumentMoveTargetOptions.length > 0,
+      canMoveSelectedDocument &&
+      params.selectedDocumentMoveTargetOptions.length > 0,
     canPurgeSelectedDocument:
       (canMutateSelectedDocument || canMutateUnsyncedSelectedDocument) &&
-      canResolveTrashContainer &&
-      selectedDocument !== undefined &&
-      selectedDocument.containerId !== null &&
+      params.canResolveTrashContainer &&
       selectedDocumentWritable &&
-      selectedDocumentContainerWritable &&
+      canPurgeDocumentFromContainerNode(
+        selectedDocument,
+        selectedDocumentContainer,
+      ) &&
       canMutateDocumentByIdentity(rulesContext, selectedDocument) &&
       selectedDocumentUnderTrash,
     canUnlinkSelectedDocument:
       canMutateSelectedDocument &&
-      selectedDocumentLinkedContainerIds.length > 1,
+      params.selectedDocumentLinkedContainerIds.length > 1,
   };
 }

@@ -155,6 +155,7 @@ export async function saveDocumentRecord(
       previousDocumentId,
       state,
     }),
+    clearRestoredFromBackup: options.clearRestoredFromBackup,
     clearSyncFailure: options.clearSyncFailure,
     ...(commitSideEffect ? { commitSideEffect } : {}),
     committedVersions: options.committedVersions,
