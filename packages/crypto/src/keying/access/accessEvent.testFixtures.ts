@@ -6,6 +6,7 @@ import type {
   AccessManifest,
   ContainerAccessEventBody,
   DocumentAccessEventBody,
+  DocumentPurgeAccessEventBody,
   KeyingCanonicalJson,
   UnsignedAccessEvent,
   VerifiedAccessEvent,
@@ -156,7 +157,10 @@ export async function createVerifiedAccessManifestCheckpointFixture(input: {
 // verifySignedAccessEvent's result for an event just signed from this body and
 // signer (accessEvent.testFixtures.test.ts pins it); overrides must use the verifier.
 async function trustFixtureSignature(
-  body: ContainerAccessEventBody | DocumentAccessEventBody,
+  body:
+    | ContainerAccessEventBody
+    | DocumentAccessEventBody
+    | DocumentPurgeAccessEventBody,
   event: Awaited<ReturnType<typeof signAccessEvent>>,
 ): Promise<VerifiedAccessEvent> {
   return makeVerifiedAccessEvent({
@@ -202,7 +206,7 @@ export async function createVerifiedContainerAccessEvent(input: {
 }
 
 export async function createVerifiedDocumentAccessEvent(input: {
-  readonly body: DocumentAccessEventBody;
+  readonly body: DocumentAccessEventBody | DocumentPurgeAccessEventBody;
   readonly dependencyManifestHashes?: readonly string[];
   readonly objectId: string;
   readonly organizationId: string;

@@ -43,11 +43,11 @@ function toDocumentMutationError(
   return new DocumentMutationError(error.message, error.status);
 }
 
-// The single container a purgeable document is linked to. Purge is only allowed
-// for a document whose current link set has exactly one container (its trash);
+// The single container a purgeable document is linked to. Purge requires admin
+// authority and a document whose current link set has exactly one container;
 // a document still linked elsewhere must be unlinked from those containers
-// first. The server enforces cardinality here. The app checks membership in
-// the organization's Trash subtree before offering purge.
+// first. The server enforces cardinality and admin access here. The app also
+// checks membership in the organization's Trash subtree before offering purge.
 async function resolveSolePurgeContainerId(input: {
   readonly documentId: string;
   readonly executor: DatabaseTransaction;
@@ -146,7 +146,7 @@ async function authorizePurge(input: {
     const access = await resolveContainerAccessProjection({
       containerId: input.containerId,
       executor: input.executor,
-      minimumAccessLevel: "write",
+      minimumAccessLevel: "admin",
       userId: input.userId,
     });
     const targetManifest = access.verifiedPath.at(-1);

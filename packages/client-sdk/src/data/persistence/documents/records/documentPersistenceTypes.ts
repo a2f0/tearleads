@@ -52,6 +52,12 @@ export interface DocumentRecord {
    * malformed value; ordinary local saves must preserve that recovery signal.
    */
   pullContinuationRecoveryRequired?: true;
+  /**
+   * True while this row came from a `.tbu` local backup and has not yet
+   * completed a live online sync; protects the restored copy from silent
+   * auto-wipe if the document was already purged remotely.
+   */
+  restoredFromBackup?: boolean;
   /** Durable typed refusal code recorded on `documents.sync_failure_code`. */
   syncFailureCode?: SyncRefusalCode | null;
 }
@@ -106,6 +112,7 @@ export interface SelectedDocumentRecordRow {
   peerSalt: string | null;
   committedVersion: string | null;
   pullContinuation: string | null;
+  restoredFromBackup: number;
   syncFailureCode: string | null;
 }
 

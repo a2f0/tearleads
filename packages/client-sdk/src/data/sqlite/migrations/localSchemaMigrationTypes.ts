@@ -24,8 +24,33 @@ export interface LocalSchemaMigration extends LocalSchemaStep {
   up(execSql: ExecSql, context: LocalSchemaMigrationContext): Promise<void>;
 }
 
+export const LOCAL_SCHEMA_BASELINE: LocalSchemaStep = {
+  name: "baseline",
+  version: 1,
+};
+
+const STEP_NAME_PATTERN = /^[a-z0-9_]+$/;
+
+export function assertLocalSchemaMigrations(
+  migrations: ReadonlyArray<LocalSchemaMigration>,
+): void {
+  for (const [index, migration] of migrations.entries()) {
+    const expected = LOCAL_SCHEMA_BASELINE.version + index + 1;
+    if (migration.version !== expected) {
+      throw new Error(
+        `Local schema migration ${migration.name} has version ${migration.version}; expected ${expected}`,
+      );
+    }
+    if (!STEP_NAME_PATTERN.test(migration.name)) {
+      throw new Error(
+        `Local schema migration ${migration.version} needs a snake_case name`,
+      );
+    }
+  }
+}
+
 /** The steps a database at the newest version has recorded, in order. */
-export function buildLocalSchemaSteps(
+function buildLocalSchemaSteps(
   baseline: LocalSchemaStep,
   migrations: ReadonlyArray<LocalSchemaMigration>,
 ): ReadonlyArray<LocalSchemaStep> {
@@ -34,3 +59,8 @@ export function buildLocalSchemaSteps(
     ...migrations.map(({ name, version }) => ({ name, version })),
   ];
 }
+
+export const localSchemaSteps = (
+  migrations: ReadonlyArray<LocalSchemaMigration>,
+): ReadonlyArray<LocalSchemaStep> =>
+  buildLocalSchemaSteps(LOCAL_SCHEMA_BASELINE, migrations);

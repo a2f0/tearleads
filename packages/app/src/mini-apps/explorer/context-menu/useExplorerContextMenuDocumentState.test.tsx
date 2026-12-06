@@ -117,6 +117,18 @@ test("a linked row uses the clicked folder's permissions and Trash state in a sh
   expect(view.result.current.canDeleteContextMenuDocument).toBe(false);
   expect(view.result.current.canPurgeContextMenuDocument).toBe(false);
   view.rerender({ contextMenu: menu("trash"), nodes });
+  await waitFor(() => expect(queried).toContain("trash"));
+  // Write-only access on a shared Trash forbids permanent remote purge.
+  expect(view.result.current.canPurgeContextMenuDocument).toBe(false);
+  expect(view.result.current.canDeleteContextMenuDocument).toBe(false);
+  view.rerender({
+    contextMenu: menu("trash"),
+    nodes: nodes.map((node) =>
+      node.id === "trash"
+        ? { ...node, effectiveAccessLevel: "admin" as const }
+        : node,
+    ),
+  });
   await waitFor(() =>
     expect(view.result.current.canPurgeContextMenuDocument).toBe(true),
   );

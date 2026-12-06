@@ -265,11 +265,11 @@ function requirePurgeAuthorization(
   });
   if (
     accessLevel === null ||
-    containerAccessLevelRank(accessLevel) < containerAccessLevelRank("write")
+    containerAccessLevelRank(accessLevel) < containerAccessLevelRank("admin")
   ) {
     throwVerification(
       "unauthorized",
-      "document.purge authorization signer lacks write access",
+      "document.purge authorization signer lacks admin access",
     );
   }
 }

@@ -245,6 +245,25 @@ test("container purge gate offers Delete Forever only for a user folder under tr
   expect(
     contactsView.getByLabelText("Can purge context menu node").textContent,
   ).toBe("false");
+  cleanup();
+
+  // ...and a write-only collaborator cannot purge a trashed folder.
+  const writeOnlyTrashed = render(
+    <ContainerContextMenuVariantHarness
+      nodeId={trashChildNode.id}
+      nodes={[
+        rootNode,
+        contactsNode,
+        trashNode,
+        { ...trashChildNode, effectiveAccessLevel: "write" },
+        userFolderNode,
+      ]}
+    />,
+  );
+  fireEvent.contextMenu(writeOnlyTrashed.getByRole("button", { name: "open" }));
+  expect(
+    writeOnlyTrashed.getByLabelText("Can purge context menu node").textContent,
+  ).toBe("false");
 });
 
 test("container move-to-trash gate offers Move to Trash only for a normal folder outside trash", () => {

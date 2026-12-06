@@ -24,7 +24,7 @@ absence, not as an event the client checks. Clients commit writes to the
 verified manifest hash and derived target hash. Projection hashes may be useful
 cache keys, but they are not the authorization source.
 
-Document purge requires a signed terminal event, verified write authority, and
+Document purge requires a signed terminal event, verified admin authority, and
 an exact local document pin or a signed chain from a pin or genesis. Later
 checkpoints anywhere on its
 [authorizing path](../glossary/access.md#authorizing-container-path) withhold deletion

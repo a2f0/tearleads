@@ -11,6 +11,7 @@ import {
 } from "../../../stores/explorer/ExplorerSystemContainers";
 import { explorerDocumentRouteContainerId } from "../../../stores/explorer/orphanedDocuments";
 import {
+  canAdminContainerNode,
   canCreateChildContainerByRules,
   canCreateStructuredDocumentInContainerByRules,
   canMoveContainerByRules,
@@ -81,13 +82,14 @@ function getExplorerContextMenuNodeCapabilities(params: {
         contextMenuNode,
       ),
     canCreateContactContextMenuNode: canWriteContainerNode(contextMenuNode),
-    // Bulk emptying is available in the active organization's writable Trash.
+    // Bulk emptying permanently purges containers and documents, which requires
+    // admin access on the active organization's Trash.
     canEmptyTrashContextMenuNode:
       contextMenuNode !== undefined &&
       target.canFallBackToOwnTrash &&
       trashSystemSlot !== null &&
       (contextMenuNode.systemSlot ?? null) === trashSystemSlot &&
-      canWriteContainerNode(contextMenuNode),
+      canAdminContainerNode(contextMenuNode),
     // "Move to Trash" relocates a user folder (and its whole subtree) into the
     // Trash system container — the folder equivalent of deleting a document.
     // Offered for an administered, movable, non-root, non-system folder that is not
@@ -115,7 +117,7 @@ function getExplorerContextMenuNodeCapabilities(params: {
       contextMenuNode !== undefined &&
       contextMenuNode.parentId !== null &&
       (contextMenuNode.systemSlot ?? null) === null &&
-      canWriteContainerNode(contextMenuNode) &&
+      canAdminContainerNode(contextMenuNode) &&
       contextMenuNodeUnderTrash,
     canRenameContextMenuNode:
       contextMenuNode !== undefined &&

@@ -33,6 +33,7 @@ export const documentRecordSelection = {
   peerSalt: documents.peerSalt,
   committedVersion: documents.committedVersion,
   pullContinuation: documents.pullContinuation,
+  restoredFromBackup: documents.restoredFromBackup,
   syncFailureCode: documents.syncFailureCode,
 };
 
@@ -74,6 +75,10 @@ export function mapSelectedDocumentRecord(
 
   if (row.committedVersion !== null) {
     record.committedVersion = row.committedVersion;
+  }
+
+  if (row.restoredFromBackup !== 0) {
+    record.restoredFromBackup = true;
   }
 
   const syncFailureCode = parseSyncRefusalCode(row.syncFailureCode);

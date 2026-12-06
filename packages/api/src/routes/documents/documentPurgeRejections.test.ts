@@ -1,6 +1,10 @@
 import { expect, test } from "bun:test";
 import { createTestUser, type TestUser } from "@tearleads/test-utils";
-import { isDocumentLinkSetMutationResponse } from "@tearleads/validators/response";
+import {
+  isContainerMutationResponse,
+  isDocumentLinkSetMutationResponse,
+} from "@tearleads/validators/response";
+import { buildContainerGrantRequest } from "../../../test/helpers/containerGrantMutation";
 import type { CreatedDocumentFixture } from "../../../test/helpers/documentAcknowledgementFixture";
 import { buildDocumentLinkRequest } from "../../../test/helpers/documentLinkMutation";
 import {
@@ -13,8 +17,10 @@ import {
 } from "../../../test/helpers/documentPurgeFootprint";
 import { createChildContainer } from "../../../test/helpers/keyingWriterProjectionChild";
 import {
+  accessManifestFromContainerResponse,
   bootstrapRoot,
   createDocument,
+  kekStateFromContainerResponse,
   type StoredRootFixture,
 } from "../../../test/helpers/keyingWriterProjectionKit";
 import { registerAndAuthenticate } from "../../../test/helpers/registerUser";
@@ -85,23 +91,63 @@ test("POST document purge rejects a document linked to more than one container",
   ).toBe(0);
 });
 
-test("POST document purge rejects callers without container write access", async () => {
+test("POST document purge rejects callers without container admin access (outsiders and write collaborators)", async () => {
   const owner = createTestUser();
   const outsider = createTestUser();
+  const writer = createTestUser();
   await registerAndAuthenticate(owner);
   await registerAndAuthenticate(outsider);
+  await registerAndAuthenticate(writer);
   const root = await bootstrapRoot(owner);
-  const created = await createDocument({ owner, root });
+  const shareRequest = await buildContainerGrantRequest({
+    accessLevel: "write",
+    parentKekState: null,
+    previous: root.bundle,
+    previousContainerPath: [root.bundle],
+    previousKekState: root.kekState,
+    recipient: writer,
+    signer: owner,
+  });
+  const shareResponse = await routeApp.request(
+    `/containers/${root.kekState.containerId}/share`,
+    {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${owner.token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(shareRequest),
+    },
+  );
+  expect(shareResponse.status).toBe(200);
+  const shared = await shareResponse.json();
+  if (!isContainerMutationResponse(shared)) {
+    throw new Error("Expected container mutation response");
+  }
+  const sharedRoot: StoredRootFixture = {
+    bundle: await accessManifestFromContainerResponse(shared),
+    kekState: await kekStateFromContainerResponse(shared),
+    principalPolicies: root.principalPolicies,
+  };
+  const created = await createDocument({ owner, root: sharedRoot });
 
-  const response = await postDocumentPurge({
+  const outsiderResponse = await postDocumentPurge({
     documentId: created.id,
     documentManifestHash: created.manifestHash,
     owner,
-    root,
+    root: sharedRoot,
     token: outsider.token,
   });
+  expect([403, 404]).toContain(outsiderResponse.status);
 
-  expect([403, 404]).toContain(response.status);
+  const writerResponse = await postDocumentPurge({
+    documentId: created.id,
+    documentManifestHash: created.manifestHash,
+    owner: writer,
+    root: sharedRoot,
+    token: writer.token,
+  });
+  expect(writerResponse.status).toBe(403);
 
   const after = await countDocumentRows(created.id);
   expect(after.documents).toBe(1);
@@ -110,7 +156,7 @@ test("POST document purge rejects callers without container write access", async
   expect(after.documentContentKeyEpochs).toBeGreaterThan(0);
   expect(
     await countTombstones({
-      containerId: root.kekState.containerId,
+      containerId: sharedRoot.kekState.containerId,
       documentId: created.id,
     }),
   ).toBe(0);

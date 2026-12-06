@@ -133,7 +133,7 @@ test("purge proof remains available to a later-revoked replica", async () => {
     authorizingContainerPath: sharedPath,
     documentId: created.id,
     documentManifestHash: created.manifestHash,
-    owner: replicaOwner,
+    owner,
     root: sharedChild,
   });
   expect(purgeResponse.status).toBe(200);
@@ -188,7 +188,7 @@ test("purge proof preserves historical signer membership after group deletion", 
   const organizationId = asVerifiedContainerManifest(root.bundle).state
     .organizationId;
   const granted = await grantRootThroughRotatedReadGroup({
-    accessLevel: "write",
+    accessLevel: "admin",
     actor: owner,
     reader: writer,
     root,

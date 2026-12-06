@@ -1,27 +1,27 @@
 import {
-  buildLocalSchemaSteps,
+  assertLocalSchemaMigrations,
+  LOCAL_SCHEMA_BASELINE,
   type LocalSchemaMigration,
   type LocalSchemaMigrationContext,
   type LocalSchemaStep,
+  localSchemaSteps,
 } from "./localSchemaMigrationTypes";
+import { migrateAddDocumentRestoredFromBackup } from "./migrateAddDocumentRestoredFromBackup";
 import { migrateAddLocalSyncNotices } from "./migrateAddLocalSyncNotices";
 import { migrateAddSyncRefusalCodes } from "./migrateAddSyncRefusalCodes";
 import { migrateCalendarItemsRowId } from "./migrateCalendarItemRowId";
 import { migrateDropLegacyProjectionIndex } from "./migrateDropLegacyProjectionIndex";
 
-export type {
-  LocalSchemaMigration,
-  LocalSchemaMigrationContext,
-  LocalSchemaStep,
-};
-
-export const LOCAL_SCHEMA_BASELINE: LocalSchemaStep = {
-  name: "baseline",
-  version: 1,
+export {
+  assertLocalSchemaMigrations,
+  LOCAL_SCHEMA_BASELINE,
+  type LocalSchemaMigration,
+  type LocalSchemaMigrationContext,
+  type LocalSchemaStep,
+  localSchemaSteps,
 };
 
 const DIRECTORY_USERS_TABLE = "organization_read_model_directory_users";
-const STEP_NAME_PATTERN = /^[a-z0-9_]+$/;
 
 /**
  * Ordered and append-only: version 2 first, each one after the last. Never
@@ -467,27 +467,9 @@ export const localSchemaMigrations: ReadonlyArray<LocalSchemaMigration> = [
     up: migrateAddLocalSyncNotices,
     version: 24,
   },
+  {
+    name: "add_document_restored_from_backup",
+    up: migrateAddDocumentRestoredFromBackup,
+    version: 25,
+  },
 ];
-
-export function assertLocalSchemaMigrations(
-  migrations: ReadonlyArray<LocalSchemaMigration>,
-): void {
-  for (const [index, migration] of migrations.entries()) {
-    const expected = LOCAL_SCHEMA_BASELINE.version + index + 1;
-    if (migration.version !== expected) {
-      throw new Error(
-        `Local schema migration ${migration.name} has version ${migration.version}; expected ${expected}`,
-      );
-    }
-    if (!STEP_NAME_PATTERN.test(migration.name)) {
-      throw new Error(
-        `Local schema migration ${migration.version} needs a snake_case name`,
-      );
-    }
-  }
-}
-
-export const localSchemaSteps = (
-  migrations: ReadonlyArray<LocalSchemaMigration>,
-): ReadonlyArray<LocalSchemaStep> =>
-  buildLocalSchemaSteps(LOCAL_SCHEMA_BASELINE, migrations);

@@ -960,7 +960,7 @@ export type paths = {
         put?: never;
         /**
          * Purge a document
-         * @description Permanently removes a document through a signed `document.purge` event that cites its exact current authorizing container path. Requires write access, a document linked to exactly one container, and a document that is not a container's metadata document. The server keeps the signed proof, and blobs only this document referenced enter the attachment-retention grace period; a 202 asks the client to retry the identical request after policy history is prepared.
+         * @description Permanently removes a document through a signed `document.purge` event that cites its exact current authorizing container path. Requires admin access on the sole linked container and a document that is not a container's metadata document. The server keeps the signed proof, and blobs only this document referenced enter the attachment-retention grace period; a 202 asks the client to retry the identical request after policy history is prepared.
          */
         post: operations["documents.purge"];
         delete?: never;

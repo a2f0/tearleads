@@ -180,6 +180,7 @@ export async function saveDocumentRows(input: {
   const conflictSet = input.clearSyncFailure
     ? {
         ...baseRow,
+        restoredFromBackup: sql<number>`CASE WHEN ${documents.syncFailureCode} = 'remotely_purged' THEN ${documents.restoredFromBackup} ELSE 0 END`,
         syncFailureAttemptedAt: sql<
           string | null
         >`CASE WHEN ${documents.syncFailureCode} = 'remotely_purged' THEN ${documents.syncFailureAttemptedAt} ELSE NULL END`,

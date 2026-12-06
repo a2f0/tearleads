@@ -118,16 +118,23 @@ derives fresh container and document IDs for the replacement organization:
 
 The SDK streams each verified attachment into the local blob store, then
 rebuilds and migrates the database inside a SQLite transaction. Restoring a v19
-backup taken before local schema step 24 forward-migrates its local schema
+backup taken before local schema step 25 forward-migrates its local schema
 inside that same transaction: schema step 22 drops the retired pre-C1
 `document_rotation_availability` and `document_staged_baseline_uploads` tables
 and clears legacy `rotation` Loro window markers, schema step 23 adds
 typed refusal columns (`documents.sync_failure_code` and
-`local_intents.failure_code`) that travel with queued work in backups, and
-schema step 24 adds the device-local `local_sync_notices` table, which is
-excluded from exports and restores alongside device enrollment state. If
-that transaction fails, SQLite rolls it back and the SDK attempts to undo each
-attachment write. Only the bytes included in the file can be recovered from it.
+`local_intents.failure_code`) that travel with queued work in backups, schema
+step 24 adds the device-local `local_sync_notices` table (excluded from exports
+and restores alongside device enrollment state), and schema step 25 adds
+`documents.restored_from_backup`. Before committing the restore, the SDK
+reconciles restored remote-backed documents against retained
+`document_purge_checkpoints` (detaching already-purged documents read-only into
+Recovery as `remotely_purged`) and marks remaining remote-backed documents with
+`restored_from_backup = 1` so a first online sync preserves copies of documents
+purged since the backup was taken instead of silently wiping them, clearing the
+flag as soon as a living document syncs cleanly. If that transaction fails,
+SQLite rolls it back and the SDK attempts to undo each attachment write. Only
+the bytes included in the file can be recovered from it.
 [Database restore](../packages/client-sdk/src/workflows/backup/backupDatabase.ts),
 [restore workflow](../packages/client-sdk/src/workflows/backup/restoreBackup.ts),
 and [purge checkpoint rules](../formal/backup-restore/TerminalAnchors.md).

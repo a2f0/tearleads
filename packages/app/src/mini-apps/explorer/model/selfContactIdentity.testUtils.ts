@@ -22,7 +22,7 @@ export const selfIdentityNodes: ReadonlyArray<ContainerNode> = [
   name: id,
   organizationId: "identity-org",
   parentId: null,
-  effectiveAccessLevel: "write",
+  effectiveAccessLevel: id === "trash" ? "admin" : "write",
   systemSlot:
     id === "contacts" ? "contacts-slot" : id === "trash" ? "trash-slot" : null,
   syncState: syncedContainerDocumentObjectSyncState,
