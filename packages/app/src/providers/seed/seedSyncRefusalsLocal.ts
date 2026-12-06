@@ -370,10 +370,13 @@ async function seedBlockedFolderCreates(
   };
 }
 
-function createLocalSeedGuard(session: SeedSession): () => void {
+function createLocalSeedContext(session: SeedSession): {
+  readonly assertActive: () => void;
+  readonly execSql: ExecSql;
+} {
   const scope = captureContinuityScope(session.sdk);
   const initialFingerprint = session.sdk.identity.signingFingerprint;
-  return () => {
+  const assertActive = () => {
     throwIfSeedAborted(session.signal);
     if (
       initialFingerprint !== null &&
@@ -383,6 +386,15 @@ function createLocalSeedGuard(session: SeedSession): () => void {
     }
     scope.assertCurrent();
   };
+  assertActive();
+  const rawExecSql = session.sdk.database.requireExecSql("seed-sync-refusals");
+  const execSql: ExecSql = new Proxy(rawExecSql, {
+    apply(target, thisArg, args) {
+      assertActive();
+      return Reflect.apply(target, thisArg, args);
+    },
+  });
+  return { assertActive, execSql };
 }
 
 /**
@@ -395,9 +407,7 @@ export async function seedSyncRefusalsLocalState(
   session: SeedSession,
   input: SeedSyncRefusalsLocalInput,
 ): Promise<SeedSyncRefusalsLocalResult> {
-  const assertActive = createLocalSeedGuard(session);
-  assertActive();
-  const execSql = session.sdk.database.requireExecSql("seed-sync-refusals");
+  const { assertActive, execSql } = createLocalSeedContext(session);
   const timestamp = new Date().toISOString();
   const detachedOrganizationId = deriveSeedUuid(
     input.signingPrivateKey,

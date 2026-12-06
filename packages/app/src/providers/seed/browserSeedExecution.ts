@@ -230,6 +230,7 @@ async function prepareSyncRefusalsTarget(input: {
     const remote = await seedSyncRefusalsOwnerRemote(session, {
       guideText: BROWSER_SYNC_REFUSALS_GUIDE_TEXT,
       onProgress: input.onProgress,
+      progressTotal: 8,
     });
     return {
       session,

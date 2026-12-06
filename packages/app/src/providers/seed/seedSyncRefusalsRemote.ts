@@ -90,6 +90,8 @@ export interface SeedSyncRefusalsOwnerRemoteInput {
   readonly guideText?: string | undefined;
   readonly onProgress?: SeedProgressCallback | undefined;
   readonly organizationId?: string | undefined;
+  /** Override total step count when remote seeding is part of a larger run. */
+  readonly progressTotal?: number | undefined;
 }
 
 export interface SeedSyncRefusalsOwnerRemoteResult {
@@ -230,16 +232,18 @@ async function seedTrashRefusalFixtures(
   session: SeedSession,
   input: {
     readonly onProgress?: SeedProgressCallback | undefined;
+    readonly progressTotal: number;
     readonly rootId: string;
     readonly signingPrivateKey: Uint8Array;
     readonly trashContainerId: string;
   },
 ) {
   const { sdk, tracer } = session;
+  const total = input.progressTotal;
   input.onProgress?.({
     completed: 2,
     step: "Seeding Trashed Refusal Note",
-    total: 6,
+    total,
   });
   const trashedNote = await tracer.span("seed Trashed Refusal Note", () =>
     ensureRemoteNote(session, {
@@ -259,7 +263,7 @@ async function seedTrashRefusalFixtures(
   input.onProgress?.({
     completed: 3,
     step: "Seeding Trashed Refusal Folder",
-    total: 6,
+    total,
   });
   const trashedFolderId = deriveSeedUuid(
     input.signingPrivateKey,
@@ -277,7 +281,7 @@ async function seedTrashRefusalFixtures(
   input.onProgress?.({
     completed: 4,
     step: "Seeding Archived Trashed Note",
-    total: 6,
+    total,
   });
   await tracer.span("seed Archived Trashed Note", () =>
     ensureRemoteNote(session, {
@@ -298,7 +302,7 @@ async function seedTrashRefusalFixtures(
     input.onProgress?.({
       completed: 5,
       step: "Moving Trashed Refusal Folder to Trash",
-      total: 6,
+      total,
     });
     await tracer.span("move Trashed Refusal Folder to Trash", async () => {
       const tree = await openReadyContainerTree(
@@ -331,7 +335,8 @@ export async function seedSyncRefusalsOwnerRemote(
 ): Promise<SeedSyncRefusalsOwnerRemoteResult> {
   const { tracer } = session;
   const onProgress = input.onProgress;
-  onProgress?.({ completed: 0, step: "Loading account folders", total: 6 });
+  const total = input.progressTotal ?? 6;
+  onProgress?.({ completed: 0, step: "Loading account folders", total });
   const account = await resolveSeedAccount(
     session,
     input.organizationId,
@@ -351,7 +356,7 @@ export async function seedSyncRefusalsOwnerRemote(
   onProgress?.({
     completed: 0,
     step: "Creating Sync Refusals folder",
-    total: 6,
+    total,
   });
   await tracer.span("seed Sync Refusals folder", () =>
     ensureSeedFolder(session, {
@@ -361,7 +366,7 @@ export async function seedSyncRefusalsOwnerRemote(
     }),
   );
 
-  onProgress?.({ completed: 1, step: "Seeding Sync Refusals Guide", total: 6 });
+  onProgress?.({ completed: 1, step: "Seeding Sync Refusals Guide", total });
   await tracer.span("seed Sync Refusals Guide", () =>
     ensureRemoteNote(session, {
       containerId: syncRefusalsFolderId,
@@ -374,6 +379,7 @@ export async function seedSyncRefusalsOwnerRemote(
 
   const trash = await seedTrashRefusalFixtures(session, {
     onProgress,
+    progressTotal: total,
     rootId: account.rootId,
     signingPrivateKey: account.signingPrivateKey,
     trashContainerId,
@@ -383,7 +389,7 @@ export async function seedSyncRefusalsOwnerRemote(
   onProgress?.({
     completed: 6,
     step: "Remote refusal fixtures synced",
-    total: 6,
+    total,
   });
   return {
     organizationId: account.organizationId,

@@ -109,8 +109,10 @@ function useAbortSeedOnIdentityChange(
       return;
     }
     previousFingerprintRef.current = signingFingerprint;
+    // Abort the in-flight run and clear visible state immediately, while
+    // keeping `activeRunRef` populated until the aborted run's `finally`
+    // finishes settling so a new run cannot overlap its offline sync pause.
     activeRunRef.current?.controller.abort();
-    activeRunRef.current = null;
     dispatch({ type: "reset" });
   }, [activeRunRef, dispatch, signingFingerprint]);
 

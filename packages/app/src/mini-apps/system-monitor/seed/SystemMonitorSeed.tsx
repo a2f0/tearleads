@@ -34,7 +34,7 @@ function ActiveSeedRunBanner({
     state.total > 0;
   const percent = hasProgress
     ? Math.round(((state.completed ?? 0) / (state.total ?? 1)) * 100)
-    : 100;
+    : 0;
   const progressText = hasProgress
     ? `${state.step} (${state.completed}/${state.total})`
     : state.step;
@@ -57,7 +57,9 @@ function ActiveSeedRunBanner({
       <MiniAppProgressBar
         label={label}
         percent={percent}
-        tone={state.status === "cancelling" ? "muted" : "default"}
+        tone={
+          state.status === "cancelling" || !hasProgress ? "muted" : "default"
+        }
       />
     </div>
   );

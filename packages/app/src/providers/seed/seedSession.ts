@@ -25,8 +25,9 @@ export interface SeedTracer {
 
 export interface SeedSession {
   /**
-   * Throws when, so far in this run, the SDK logged an error or an API
-   * request failed or got no response: a listing read then may be partial.
+   * Throws when an unexpected API failure occurred during this run (CLI
+   * sessions also fail on logged SDK errors): a listing read then may be
+   * partial.
    */
   assertNoFailures(): void;
   recordExpectedSeedFailure(reason: ExpectedSeedFailure): void;
