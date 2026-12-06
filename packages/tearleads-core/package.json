@@ -1,0 +1,33 @@
+{
+  "name": "@tearleads/tearleads-core",
+  "version": "0.1.0",
+  "private": true,
+  "license": "UNLICENSED",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./bun": "./src/bunLoader.ts"
+  },
+  "scripts": {
+    "build": "bash ./scripts/buildWasm.sh",
+    "check": "tsc -p tsconfig.json --noEmit",
+    "generate:proto": "buf generate",
+    "lint:proto": "buf lint",
+    "lint:proto:fresh": "bash ./scripts/checkProtoGenerated.sh",
+    "lint:rust": "cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings && cargo clippy -p tearleads-wasm --target wasm32-unknown-unknown -- -D warnings",
+    "lint:rust:fmt": "cargo fmt --all -- --check",
+    "lint:rust:clippy": "cargo clippy --workspace --all-targets -- -D warnings",
+    "lint:rust:clippy:wasm": "cargo clippy -p tearleads-wasm --target wasm32-unknown-unknown -- -D warnings",
+    "lint:rust:deny": "GIT_CONFIG_GLOBAL=/dev/null cargo-deny check",
+    "test:rust": "cargo test --workspace",
+    "test:ts": "bun test src",
+    "test:all": "bun run test:rust && bun run build && bun run test:ts"
+  },
+  "dependencies": {
+    "@bufbuild/protobuf": "2.17.0"
+  },
+  "devDependencies": {
+    "@bufbuild/protoc-gen-es": "2.17.0",
+    "@types/bun": "catalog:"
+  }
+}

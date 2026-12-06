@@ -11,6 +11,11 @@
   ],
   "conditional": [
     {
+      "job": "core",
+      "source": "changes",
+      "output": "core"
+    },
+    {
       "job": "native",
       "source": "changes",
       "output": "native"

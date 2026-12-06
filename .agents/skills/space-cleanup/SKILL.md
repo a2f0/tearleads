@@ -30,17 +30,17 @@ Caches are always included; each other flag adds its own tier independently:
 | Flag | Removes | Cost to restore |
 | --- | --- | --- |
 | (default) | Caches: `.turbo`, `.parcel-cache`, `.eslintcache`, `.stylelintcache`, `coverage`, `.nyc_output`, test reports (`test-results`, `playwright-report`, `blob-report`), Python caches (`__pycache__`, `.pytest_cache`, `.mypy_cache`, `.ruff_cache`), `node_modules/.cache` and `.vite`, `.next/cache`, `.wrangler/tmp` | Next run is slower |
-| `--builds` | Build output: `dist`, `build`, `out`, `.next`, `.nuxt`, `.output`, `.svelte-kit`, `.expo`, `.gradle`, `.build`, `DerivedData`, Rust `target`, `*.tsbuildinfo` | The repository's build |
+| `--builds` | Build output: `dist`, `build`, `out`, `.next`, `.nuxt`, `.output`, `.svelte-kit`, `.expo`, `.gradle`, `.build`, `DerivedData`, Rust `target` (root or workspace package beside `Cargo.toml`), `wasm-pack` `pkg`, `*.tsbuildinfo` | The repository's build |
 | `--deps` | `node_modules`, `.venv`, CocoaPods `Pods`, `vendor/bundle` | The repository's documented install |
-| `--machine` | Xcode DerivedData (not its `SourcePackages` clones), `brew cleanup`, Bun and npm caches, `pnpm store prune` | Re-downloads and rebuilds |
+| `--machine` | Xcode DerivedData (not its `SourcePackages` clones), `brew cleanup`, Bun and npm caches, `pnpm store prune`, Cargo registry caches (`~/.cargo/registry/{cache,src}`, keeping `~/.cargo/bin` and credentials) | Re-downloads and rebuilds |
 
 `--json` gives agents the same report, and the command exits 1 when a
 repository could not be scanned or a removal failed, 2 when it cannot run at
 all (an unknown option, or processes that cannot be listed).
 `--include-busy` cleans repositories other processes are working in; use it
 only after confirming those processes are your own or finished. It never
-applies to `--machine` items, which always wait for running installs and Xcode
-builds.
+applies to `--machine` items, which always wait for running installs, Xcode
+builds, and Rust/Cargo builds.
 
 ## Procedure
 
@@ -59,6 +59,10 @@ builds.
    where setup runs `bun run agent-tool bun install`, first bootstrap with the
    repository's pinned Bun: `bun install --frozen-lockfile`.
    After `--builds`, nothing is needed: the next build regenerates output.
+   Rust `target/` trees and `wasm-pack` `pkg/` directories grow to gigabytes per
+   checkout across parallel clones; include `--builds` to purge them safely per
+   repository, and `--machine` when `~/.cargo/registry/{cache,src}` also needs
+   trimming.
 5. Report the before and after free space, the tiers applied, repositories
    skipped as busy, and the `review` items from `--machine` with their sizes,
    so the user can decide about them.
@@ -83,7 +87,11 @@ The command enforces these; keep them when cleaning by hand:
   caches, simulator devices (unavailable ones included: they keep app data),
   or iOS DeviceSupport on your own: the `--machine`
   report lists the large ones as `review` for the user to decide.
-- Package caches wait while an install runs, and DerivedData waits for Xcode.
+- Package caches wait while an install runs, DerivedData waits for Xcode, and
+  Cargo registry caches (`$CARGO_HOME` or `~/.cargo`) wait while `cargo`,
+  `cargo-*`, `rustc`, `rustup`, `wasm-pack`, `clippy-driver`, `rust-analyzer`,
+  `sccache`, or `bacon` run (close editors running `rust-analyzer` before
+  cleaning Cargo caches). Never remove `~/.cargo/bin` or Cargo credentials.
 - In a matrix workspace, cleaning ignored output does not change any
   checkout's git state, so it is not a sweep and needs no ledger; a checkout's
   `status` need not be `ready`.

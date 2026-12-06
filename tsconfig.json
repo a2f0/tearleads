@@ -23,6 +23,7 @@
     { "path": "packages/performance" },
     { "path": "packages/sqlite-worker" },
     { "path": "packages/sqlite-instance" },
+    { "path": "packages/tearleads-core" },
     { "path": "packages/test-utils" },
     { "path": "packages/ui" },
     { "path": "packages/validators" },

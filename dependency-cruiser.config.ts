@@ -31,6 +31,7 @@ const noOrphanPathExemptionPattern = [
   "^packages/app/src/test/",
   "^packages/sqlite-instance/src/(assets|index)\\.ts$",
   "^packages/sqlite-worker/src/assets\\.ts$",
+  "^packages/tearleads-core/src/(bunLoader|index)\\.ts$",
   "^packages/website/src/",
 ]
   .map((pattern) => `(?:${pattern})`)
@@ -62,6 +63,7 @@ const leafSupportSourceRoots = [
   sourceRoot.validators,
   sourceRoot.sqliteInstance,
   sourceRoot.sqliteWorker,
+  sourceRoot.tearleadsCore,
   sourceRoot.bobAndAlice,
   sourceRoot.testUtils,
 ];
@@ -353,6 +355,11 @@ const corePackageRules = [
     "sqlite-instance-stays-leaf",
     sourceRoot.sqliteInstance,
     "The SQLite instance package only wraps the wasm distribution and must not depend on higher-level source packages.",
+  ),
+  leafPackageRule(
+    "tearleads-core-stays-leaf",
+    sourceRoot.tearleadsCore,
+    "The Rust/WASM protocol core package must stay a leaf support package with zero dependencies on higher-level source packages.",
   ),
   {
     name: "crypto-does-not-depend-on-app-api-or-sdk-implementations",

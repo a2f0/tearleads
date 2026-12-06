@@ -1,0 +1,171 @@
+syntax = "proto3";
+
+package tearleads.core.v1;
+
+// Top-level request envelope sent across the JS <-> WASM FFI boundary.
+message CoreRequest {
+  oneof payload {
+    PingRequest ping = 1;
+    Sha256Request sha256 = 2;
+    CanonicalEnvelopeHashRequest canonical_envelope_hash = 3;
+    MlDsa87KeygenRequest ml_dsa87_keygen = 4;
+    MlDsa87SignRequest ml_dsa87_sign = 5;
+    MlDsa87VerifyRequest ml_dsa87_verify = 6;
+    MlDsa87VerifyBatchRequest ml_dsa87_verify_batch = 7;
+    MlKem1024KeygenRequest ml_kem1024_keygen = 8;
+    MlKem1024EncapsulateRequest ml_kem1024_encapsulate = 9;
+    MlKem1024DecapsulateRequest ml_kem1024_decapsulate = 10;
+    MlKem1024ValidatePublicKeyRequest ml_kem1024_validate_public_key = 11;
+  }
+}
+
+// Top-level response envelope returned from the WASM boundary.
+// Structured errors are returned inside this message rather than panicking.
+message CoreResponse {
+  oneof payload {
+    ErrorResponse error = 1;
+    PingResponse ping = 2;
+    Sha256Response sha256 = 3;
+    CanonicalEnvelopeHashResponse canonical_envelope_hash = 4;
+    MlDsa87KeygenResponse ml_dsa87_keygen = 5;
+    MlDsa87SignResponse ml_dsa87_sign = 6;
+    MlDsa87VerifyResponse ml_dsa87_verify = 7;
+    MlDsa87VerifyBatchResponse ml_dsa87_verify_batch = 8;
+    MlKem1024KeygenResponse ml_kem1024_keygen = 9;
+    MlKem1024EncapsulateResponse ml_kem1024_encapsulate = 10;
+    MlKem1024DecapsulateResponse ml_kem1024_decapsulate = 11;
+    MlKem1024ValidatePublicKeyResponse ml_kem1024_validate_public_key = 12;
+  }
+}
+
+enum ErrorCode {
+  ERROR_CODE_UNSPECIFIED = 0;
+  ERROR_CODE_DECODE_ERROR = 1;
+  ERROR_CODE_INVALID_ARGUMENT = 2;
+  ERROR_CODE_INTERNAL = 3;
+}
+
+message ErrorResponse {
+  ErrorCode code = 1;
+  string message = 2;
+}
+
+message PingRequest {
+  string message = 1;
+}
+
+message PingResponse {
+  string message = 1;
+  string core_version = 2;
+}
+
+message Sha256Request {
+  bytes data = 1;
+}
+
+message Sha256Response {
+  bytes digest = 1;
+  string hex = 2;
+}
+
+// Demonstrates domain-separated, length-prefixed canonical hashing.
+// Cryptographic hashes are computed over an explicit canonical byte framing,
+// never over raw Protobuf wire bytes.
+message CanonicalEnvelopeHashRequest {
+  string domain = 1;
+  uint32 version = 2;
+  bytes payload = 3;
+}
+
+message CanonicalEnvelopeHashResponse {
+  bytes digest = 1;
+  string hex = 2;
+}
+
+// FIPS 204 ML-DSA-87 key generation from an explicit 32-byte seed.
+message MlDsa87KeygenRequest {
+  bytes seed = 1;
+}
+
+message MlDsa87KeygenResponse {
+  bytes public_key = 1;
+  bytes secret_key = 2;
+}
+
+// FIPS 204 ML-DSA-87 signing.
+// Hedged signing (`deterministic = false` with 32-byte `randomness`) is the default.
+// Deterministic signing requires `deterministic = true` with empty `randomness`.
+// `context` is optional (empty by default, max 255 bytes per FIPS 204).
+message MlDsa87SignRequest {
+  bytes message = 1;
+  bytes secret_key = 2;
+  bytes randomness = 3;
+  bytes context = 4;
+  bool deterministic = 5;
+}
+
+message MlDsa87SignResponse {
+  bytes signature = 1;
+}
+
+// FIPS 204 ML-DSA-87 single verification.
+message MlDsa87VerifyRequest {
+  bytes signature = 1;
+  bytes message = 2;
+  bytes public_key = 3;
+  bytes context = 4;
+}
+
+message MlDsa87VerifyResponse {
+  bool valid = 1;
+}
+
+// FIPS 204 ML-DSA-87 batch verification in a single FFI crossing.
+message MlDsa87VerifyBatchRequest {
+  repeated MlDsa87VerifyRequest items = 1;
+}
+
+message MlDsa87VerifyBatchResponse {
+  bool all_valid = 1;
+  repeated bool results = 2;
+}
+
+// FIPS 203 ML-KEM-1024 key generation from an explicit 64-byte seed (d || z).
+message MlKem1024KeygenRequest {
+  bytes seed = 1;
+}
+
+message MlKem1024KeygenResponse {
+  bytes public_key = 1;
+  bytes secret_key = 2;
+}
+
+// FIPS 203 ML-KEM-1024 encapsulation using an explicit 32-byte randomness seed.
+message MlKem1024EncapsulateRequest {
+  bytes public_key = 1;
+  bytes seed = 2;
+}
+
+message MlKem1024EncapsulateResponse {
+  bytes ciphertext = 1;
+  bytes shared_secret = 2;
+}
+
+// FIPS 203 ML-KEM-1024 decapsulation.
+message MlKem1024DecapsulateRequest {
+  bytes ciphertext = 1;
+  bytes secret_key = 2;
+}
+
+message MlKem1024DecapsulateResponse {
+  bytes shared_secret = 1;
+}
+
+// FIPS 203 section 7.2 encapsulation-key validation.
+message MlKem1024ValidatePublicKeyRequest {
+  bytes public_key = 1;
+}
+
+message MlKem1024ValidatePublicKeyResponse {
+  bool valid = 1;
+}

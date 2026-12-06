@@ -164,6 +164,7 @@
     "packages/performance",
     "packages/sqlite-instance",
     "packages/sqlite-worker",
+    "packages/tearleads-core",
     "packages/test-utils",
     "packages/ui",
     "packages/validators",
@@ -175,7 +176,7 @@
     "*.md": "bun --bun x markdownlint-cli2 --fix"
   },
   "devDependencies": {
-    "@a2f0/agent-tool": "0.1.89",
+    "@a2f0/agent-tool": "0.1.90",
     "@biomejs/biome": "2.5.15",
     "@commitlint/cli": "21.2.4",
     "@commitlint/config-conventional": "21.2.4",

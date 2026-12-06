@@ -147,6 +147,12 @@ export const workspaceRegistry = [
     role: "shared-library",
   },
   {
+    directory: "tearleads-core",
+    key: "tearleadsCore",
+    packageName: "@tearleads/tearleads-core",
+    role: "shared-library",
+  },
+  {
     directory: "test-utils",
     key: "testUtils",
     packageName: "@tearleads/test-utils",

@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "agentToolVersion": "0.1.89",
+  "agentToolVersion": "0.1.90",
   "files": {
     ".agents/skills/cross-agent-review/SKILL.md": "c93e75e6bc61bf75707c9757d8aed874969ded3ba703b06da2af57b47f63470c",
     ".agents/skills/open-pr/SKILL.md": "5d6d45b635ee153a0d53b83ef58d94cbd05bbf5d2933df647909a95b6f5c0bf2",
@@ -39,7 +39,7 @@
     ".agents/skills/seo-optimization/references/frameworks.md": "bf4c643b0dc983f99982581df8c10b6e0607f63f79a5676f33e1a96f7be38659",
     ".agents/skills/seo-optimization/references/standard.md": "34e9518285e32a57751a2446463000df4272df331cfddabe76d871659dfc4bcc",
     ".agents/skills/seo-optimization/agents/openai.yaml": "3e3f1dd4016f86fc6081698cd7bfead3c8bdd7ea1de6cd6e16714bc1b9e4003e",
-    ".agents/skills/space-cleanup/SKILL.md": "733d96b273630159afba855a828fbec91d2e421f8414e7c762ba027aa1f91eda",
+    ".agents/skills/space-cleanup/SKILL.md": "9c98d358a7b10e2507fa746f60a517fedc883f95974513110d65927022929d6e",
     ".agents/skills/space-cleanup/agents/openai.yaml": "77169dec910f20c97381f476a09e8a072c43d577381cbd4ed1143ed5a8a059f3",
     ".agents/skills/take-screenshots/SKILL.md": "a95e48c72df57db152093c00de0bfd5f6bffd8f6eae2567fbdd1221a425aa5ca",
     ".agents/skills/take-screenshots/references/adding-capture.md": "167def724045f90bb1c730fa815e20d0e66972598e9095a2e9e968e5bc165ee7",
@@ -61,7 +61,7 @@
     ".claude/skills/seo-optimization/references/frameworks.md": "bf4c643b0dc983f99982581df8c10b6e0607f63f79a5676f33e1a96f7be38659",
     ".claude/skills/seo-optimization/references/standard.md": "34e9518285e32a57751a2446463000df4272df331cfddabe76d871659dfc4bcc",
     ".claude/skills/seo-optimization/agents/openai.yaml": "3e3f1dd4016f86fc6081698cd7bfead3c8bdd7ea1de6cd6e16714bc1b9e4003e",
-    ".claude/skills/space-cleanup/SKILL.md": "733d96b273630159afba855a828fbec91d2e421f8414e7c762ba027aa1f91eda",
+    ".claude/skills/space-cleanup/SKILL.md": "9c98d358a7b10e2507fa746f60a517fedc883f95974513110d65927022929d6e",
     ".claude/skills/space-cleanup/agents/openai.yaml": "77169dec910f20c97381f476a09e8a072c43d577381cbd4ed1143ed5a8a059f3",
     ".claude/skills/take-screenshots/SKILL.md": "a95e48c72df57db152093c00de0bfd5f6bffd8f6eae2567fbdd1221a425aa5ca",
     ".claude/skills/take-screenshots/references/adding-capture.md": "167def724045f90bb1c730fa815e20d0e66972598e9095a2e9e968e5bc165ee7",

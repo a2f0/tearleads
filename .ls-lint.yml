@@ -364,6 +364,8 @@ ignore:
   - packages/*/.turbo
   - packages/api-shared/drizzle/meta/_journal.json
   - target
+  - packages/*/target
+  - packages/*/pkg
   - playwright-report
   - test-results
   - packages/app-capacitor/android
