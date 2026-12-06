@@ -314,6 +314,12 @@ export class TearleadsCoreClient {
     };
   }
 
+  /**
+   * Encapsulates a fresh 32-byte shared secret for `publicKey`.
+   *
+   * `seed` is optional and intended only for deterministic test vectors; leave
+   * it omitted in production so fresh randomness is generated per call.
+   */
   mlKem1024Encapsulate(
     publicKey: Uint8Array,
     seed?: Uint8Array,

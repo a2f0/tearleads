@@ -458,7 +458,7 @@ jobs:
   core:
     name: Rust and WASM core
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     needs: changes
     if: needs.changes.outputs.core == 'true'
 
@@ -481,10 +481,10 @@ jobs:
       - name: Install dependencies
         run: sh scripts/lib/installDependencies.sh
 
-      - name: Lint Rust, Cargo supply-chain policy, and Protobuf
+      - name: Lint Rust, Cargo advisories, and Protobuf
         run: |
           bun run --cwd packages/tearleads-core lint:rust
-          bun run --cwd packages/tearleads-core lint:rust:deny:offline
+          bun run --cwd packages/tearleads-core lint:rust:deny
           bun run --cwd packages/tearleads-core lint:proto
           bun run --cwd packages/tearleads-core lint:proto:fresh
 

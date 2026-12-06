@@ -1,5 +1,10 @@
 import { beforeAll, describe, expect, test } from "bun:test";
+import { create, toBinary } from "@bufbuild/protobuf";
 import { loadLocalWasmTransport } from "./bunLoader";
+import {
+  CoreResponseSchema,
+  MlDsa87VerifyBatchResponseSchema,
+} from "./generated/tearleads/core/v1/core_pb";
 import { ErrorCode, TearleadsCoreClient, TearleadsCoreError } from "./index";
 
 describe("TearleadsCoreClient over Rust WASM + Protobuf", () => {
@@ -219,6 +224,57 @@ describe("TearleadsCoreClient over Rust WASM + Protobuf", () => {
     );
     expect(client.mlKem1024Decapsulate(encB.ciphertext, secretKey)).toEqual(
       encB.sharedSecret,
+    );
+  });
+
+  test("rejects inconsistent batch verification responses from transport", () => {
+    const sampleItem = {
+      signature: new Uint8Array(1),
+      message: new Uint8Array(1),
+      publicKey: new Uint8Array(1),
+    };
+
+    const makeFaultyClient = (allValid: boolean, results: boolean[]) =>
+      new TearleadsCoreClient({
+        coreVersion: () => "0.0.0-test",
+        dispatch: () =>
+          toBinary(
+            CoreResponseSchema,
+            create(CoreResponseSchema, {
+              payload: {
+                case: "mlDsa87VerifyBatch",
+                value: create(MlDsa87VerifyBatchResponseSchema, {
+                  allValid,
+                  results,
+                }),
+              },
+            }),
+          ),
+      });
+
+    const expectInternalError = (fn: () => unknown) => {
+      let caught: unknown;
+      try {
+        fn();
+      } catch (error) {
+        caught = error;
+      }
+      expect(caught).toBeInstanceOf(TearleadsCoreError);
+      if (caught instanceof TearleadsCoreError) {
+        expect(caught.code).toBe(ErrorCode.INTERNAL);
+      }
+    };
+
+    // Wrong result count for 2 submitted items.
+    const truncatedClient = makeFaultyClient(true, [true]);
+    expectInternalError(() =>
+      truncatedClient.mlDsa87VerifyBatch([sampleItem, sampleItem]),
+    );
+
+    // `allValid: true` contradicts `results: [true, false]`.
+    const inconsistentClient = makeFaultyClient(true, [true, false]);
+    expectInternalError(() =>
+      inconsistentClient.mlDsa87VerifyBatch([sampleItem, sampleItem]),
     );
   });
 });
