@@ -328,7 +328,7 @@ export class ApiRequestRuntime {
       pendingSessionRenewal: (from) => this.sessionRenewals.pending(from),
       options: waitOptions,
       refreshSession: () => this.sessionRenewals.renew(this.onSessionExpired),
-      reportError: (message) => this.reportError(message, failureOperation),
+      reportError: (message) => this.onError?.(message),
       responseStatus: response.status,
     });
     if (requestRetired(session, options)) return retired(errorDescription.code);
