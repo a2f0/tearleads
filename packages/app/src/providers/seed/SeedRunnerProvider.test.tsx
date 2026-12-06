@@ -11,6 +11,7 @@ import {
 import { APP_HOST_PROFILES } from "../../host/AppHostConfig";
 import { DualPaneProvider, PaneSideProvider } from "../../shell/pane/dual-pane";
 import { PaneProvider } from "../../shell/pane/runtime/PaneProvider";
+import { AppRuntimeProvider } from "../AppRuntimeProvider";
 import { useIdentity } from "../identity/IdentityProvider";
 import { useTearleads } from "../sdk/TearleadsProvider";
 import {
@@ -117,3 +118,28 @@ test(
   },
   PANE_ASYNC_TEST_TIMEOUT_MS,
 );
+
+test("AppRuntimeProvider mounts SeedRunnerProvider without PaneSideProvider on single-pane app hosts", () => {
+  const hostConfig = createTestHostConfig();
+  const singlePaneProbe: { runner: SeedRunnerContextValue | null } = {
+    runner: null,
+  };
+
+  function SinglePaneProbe() {
+    singlePaneProbe.runner = useSeedRunner();
+    return null;
+  }
+
+  const view = render(
+    <AppRuntimeProvider hostConfig={hostConfig}>
+      <SinglePaneProbe />
+    </AppRuntimeProvider>,
+  );
+
+  expect(singlePaneProbe.runner).not.toBeNull();
+  expect(singlePaneProbe.runner?.peerSharingSupported).toBe(false);
+  expect(singlePaneProbe.runner?.verifiedPeerUserId).toBeNull();
+  expect(singlePaneProbe.runner?.state.status).toBe("idle");
+
+  view.unmount();
+});

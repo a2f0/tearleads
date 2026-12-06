@@ -14,7 +14,10 @@ import {
   isSeedRunnerBusy,
   type SeedRunnerState,
 } from "../../../providers/seed/seedRunnerMachine";
-import { peerPaneLabel, usePaneSide } from "../../../shell/pane/dual-pane";
+import {
+  peerPaneLabel,
+  usePaneSideOptional,
+} from "../../../shell/pane/dual-pane";
 
 function ActiveSeedRunBanner({
   onCancel,
@@ -192,13 +195,99 @@ function SyncRefusalsSeedSection({
   );
 }
 
+function ContinuitySeedSection({
+  blockedReason,
+  canRun,
+  continuityAssetsAvailable,
+  isRunning,
+  onStart,
+  peerLabel,
+  peerSharingSupported,
+  peerUserId,
+  requiresConfirmation,
+}: {
+  readonly blockedReason: string | null;
+  readonly canRun: boolean;
+  readonly continuityAssetsAvailable: boolean;
+  readonly isRunning: boolean;
+  readonly onStart: (shareFoldersWithUserId: string | null) => void;
+  readonly peerLabel: string;
+  readonly peerSharingSupported: boolean;
+  readonly peerUserId: string | null;
+  readonly requiresConfirmation: boolean;
+}) {
+  const [shareWithPeer, setShareWithPeer] = useState(true);
+  const [confirmed, setConfirmed] = useState(false);
+  const shareCheckboxId = useId();
+  const confirmCheckboxId = useId();
+  const waitingForPeerShare =
+    peerSharingSupported && shareWithPeer && !peerUserId;
+  const allowed = !requiresConfirmation || confirmed;
+
+  return (
+    <MiniAppSection className="system-monitor-seed-section">
+      <MiniAppSectionHeading>
+        <h2>Continuity Dataset</h2>
+      </MiniAppSectionHeading>
+      <p className="system-monitor-seed-description">
+        Populates this pane with the pinned Continuity fixtures (8 contacts with
+        avatars, 5 notes, 16 structured files with attachments, and the Family
+        and Family Photos folders with a shared calendar). Runs are idempotent
+        and safe to resume after cancelling.
+      </p>
+      {peerSharingSupported && continuityAssetsAvailable ? (
+        <label className="system-monitor-seed-option" htmlFor={shareCheckboxId}>
+          <MiniAppCheckbox
+            checked={shareWithPeer}
+            disabled={isRunning}
+            id={shareCheckboxId}
+            onChange={(event) => setShareWithPeer(event.currentTarget.checked)}
+          />
+          <span>
+            Share Family folders with {peerLabel} (adds {peerLabel} to Members
+            if needed)
+            {!peerUserId ? ` — waiting for ${peerLabel} to sign in` : ""}
+          </span>
+        </label>
+      ) : null}
+      {requiresConfirmation && continuityAssetsAvailable ? (
+        <label
+          className="system-monitor-seed-option"
+          htmlFor={confirmCheckboxId}
+        >
+          <MiniAppCheckbox
+            checked={confirmed}
+            disabled={isRunning}
+            id={confirmCheckboxId}
+            onChange={(event) => setConfirmed(event.currentTarget.checked)}
+          />
+          <span>
+            I understand this seeds Continuity fixtures into this account.
+          </span>
+        </label>
+      ) : null}
+      {blockedReason ? (
+        <p className="system-monitor-seed-note">{blockedReason}</p>
+      ) : null}
+      <MiniAppActions>
+        <MiniAppButton
+          disabled={!canRun || !allowed || waitingForPeerShare}
+          onClick={() =>
+            onStart(peerSharingSupported && shareWithPeer ? peerUserId : null)
+          }
+        >
+          Seed Continuity Dataset
+        </MiniAppButton>
+      </MiniAppActions>
+    </MiniAppSection>
+  );
+}
+
 export function SystemMonitorSeed() {
   const hostConfig = useAppHostConfig();
-  const side = usePaneSide();
-  const peerLabel = peerPaneLabel(side);
+  const side = usePaneSideOptional();
+  const peerLabel = side ? peerPaneLabel(side) : "Peer";
   const requiresConfirmation = !hostConfig.profile.features.manualSeeding;
-  const [shareWithPeer, setShareWithPeer] = useState(true);
-  const shareCheckboxId = useId();
   const {
     canRunContinuity,
     canRunSyncRefusalsLocalOnly,
@@ -222,54 +311,19 @@ export function SystemMonitorSeed() {
     <div className="system-monitor-seed">
       <SeedRunStatusBanner onCancel={cancel} onReset={reset} state={state} />
 
-      <MiniAppSection className="system-monitor-seed-section">
-        <MiniAppSectionHeading>
-          <h2>Continuity Dataset</h2>
-        </MiniAppSectionHeading>
-        <p className="system-monitor-seed-description">
-          Populates this pane with the pinned Continuity fixtures (8 contacts
-          with avatars, 5 notes, 16 structured files with attachments, and the
-          Family and Family Photos folders with a shared calendar). Runs are
-          idempotent and safe to resume after cancelling.
-        </p>
-        {peerSharingSupported && continuityAssetsAvailable ? (
-          <label
-            className="system-monitor-seed-option"
-            htmlFor={shareCheckboxId}
-          >
-            <MiniAppCheckbox
-              checked={shareWithPeer}
-              disabled={isRunning || !peerUserId}
-              id={shareCheckboxId}
-              onChange={(event) =>
-                setShareWithPeer(event.currentTarget.checked)
-              }
-            />
-            <span>
-              Share Family folders with {peerLabel} (adds {peerLabel} to Members
-              if needed)
-              {!peerUserId ? ` — waiting for ${peerLabel} to sign in` : ""}
-            </span>
-          </label>
-        ) : null}
-        {continuityBlockedReason ? (
-          <p className="system-monitor-seed-note">{continuityBlockedReason}</p>
-        ) : null}
-        <MiniAppActions>
-          <MiniAppButton
-            disabled={!canRunContinuity}
-            onClick={() =>
-              startContinuitySeed({
-                peerLabel,
-                shareFoldersWithUserId:
-                  peerSharingSupported && shareWithPeer ? peerUserId : null,
-              })
-            }
-          >
-            Seed Continuity Dataset
-          </MiniAppButton>
-        </MiniAppActions>
-      </MiniAppSection>
+      <ContinuitySeedSection
+        blockedReason={continuityBlockedReason}
+        canRun={canRunContinuity}
+        continuityAssetsAvailable={continuityAssetsAvailable}
+        isRunning={isRunning}
+        onStart={(shareFoldersWithUserId) =>
+          startContinuitySeed({ peerLabel, shareFoldersWithUserId })
+        }
+        peerLabel={peerLabel}
+        peerSharingSupported={peerSharingSupported}
+        peerUserId={peerUserId}
+        requiresConfirmation={requiresConfirmation}
+      />
 
       <SyncRefusalsSeedSection
         canRunLocalOnly={canRunSyncRefusalsLocalOnly}

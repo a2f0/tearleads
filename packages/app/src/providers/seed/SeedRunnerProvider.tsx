@@ -10,7 +10,6 @@ import {
   useReducer,
   useRef,
 } from "react";
-import { useVerifiedPeerUserId } from "../../demo/useVerifiedPeerUserId";
 import { unknownErrorMessage } from "../../utils/unknownErrorMessage";
 import { useDatabase } from "../db/DatabaseProvider";
 import { useAppHostConfig } from "../host/AppHostConfigProvider";
@@ -167,7 +166,6 @@ function useSeedPreconditions(state: SeedRunnerState) {
   const isBusy = isSeedRunnerBusy(state);
   const signingFingerprint = runtime.crypto.signingFingerprint;
   const peerSharingSupported = hostConfig.profile.features.panePeerUserIds;
-  const verifiedPeerUserId = useVerifiedPeerUserId(peerSharingSupported);
 
   return useMemo(
     () => ({
@@ -182,7 +180,6 @@ function useSeedPreconditions(state: SeedRunnerState) {
       signingFingerprint,
       syncRefusalsLocalBlockedReason,
       syncRefusalsRemoteBlockedReason: onlineBlockReason,
-      verifiedPeerUserId,
     }),
     [
       continuityAssetsAvailable,
@@ -193,7 +190,6 @@ function useSeedPreconditions(state: SeedRunnerState) {
       peerSharingSupported,
       signingFingerprint,
       syncRefusalsLocalBlockedReason,
-      verifiedPeerUserId,
     ],
   );
 }
@@ -351,7 +347,12 @@ function useSeedActions(
  * alive across tab switches while aborting automatically if the identity changes
  * or the pane unmounts.
  */
-export function SeedRunnerProvider({ children }: PropsWithChildren) {
+export function SeedRunnerProvider({
+  children,
+  verifiedPeerUserId = null,
+}: PropsWithChildren<{
+  readonly verifiedPeerUserId?: string | null | undefined;
+}>) {
   const [state, dispatch] = useReducer(
     transitionSeedRunner,
     INITIAL_SEED_RUNNER_STATE,
@@ -383,7 +384,7 @@ export function SeedRunnerProvider({ children }: PropsWithChildren) {
         preconditions.syncRefusalsLocalBlockedReason,
       syncRefusalsRemoteBlockedReason:
         preconditions.syncRefusalsRemoteBlockedReason,
-      verifiedPeerUserId: preconditions.verifiedPeerUserId,
+      verifiedPeerUserId,
     }),
     [
       cancel,
@@ -392,6 +393,7 @@ export function SeedRunnerProvider({ children }: PropsWithChildren) {
       startContinuitySeed,
       startSyncRefusalsSeed,
       state,
+      verifiedPeerUserId,
     ],
   );
 

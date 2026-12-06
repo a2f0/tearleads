@@ -1,5 +1,6 @@
 import type { PropsWithChildren } from "react";
 import { DemoPeerBootstrap } from "../demo/DemoPeerBootstrap";
+import { DemoSeedRunnerProvider } from "../demo/DemoSeedRunnerProvider";
 import type { AppHostConfig } from "../host/AppHostConfig";
 import { IdentityAutopilot } from "../identity/IdentityAutopilot";
 import { DeviceFirstProvider } from "../stores/device-first/DeviceFirstProvider";
@@ -69,9 +70,16 @@ export function AppRuntimeProvider({
                                       )}
                                       <BillingProvider>
                                         <IdentityLinkResolverProvider>
-                                          <SeedRunnerProvider>
-                                            {children}
-                                          </SeedRunnerProvider>
+                                          {hostConfig.profile.features
+                                            .panePeerUserIds ? (
+                                            <DemoSeedRunnerProvider>
+                                              {children}
+                                            </DemoSeedRunnerProvider>
+                                          ) : (
+                                            <SeedRunnerProvider>
+                                              {children}
+                                            </SeedRunnerProvider>
+                                          )}
                                         </IdentityLinkResolverProvider>
                                       </BillingProvider>
                                     </IdentityAutopilot>
