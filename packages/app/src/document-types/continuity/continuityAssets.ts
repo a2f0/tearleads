@@ -1,40 +1,54 @@
-import { createHash } from "node:crypto";
-import { readFile } from "node:fs/promises";
-import { createRequire } from "node:module";
-import { dirname, join } from "node:path";
+import type { BlobBytes } from "@tearleads/client-sdk";
+import { sha256Hex } from "@tearleads/crypto";
 import { isPlainObject } from "@tearleads/validators/isPlainObject";
+import type { SeedSpec } from "./seedTypes";
 import { validateSeedSpec } from "./validateSeedSpec";
 
-export function seedDigest(bytes: string | Uint8Array): string {
-  return createHash("sha256").update(bytes).digest("hex");
+export type ContinuityAssetReader = (
+  relativePath: string,
+) => Promise<BlobBytes>;
+
+export interface ContinuityAssets {
+  readonly datasetSha256: string;
+  readonly expectationsSha256: string;
+  readonly readAttachment: (name: string) => Promise<BlobBytes>;
+  readonly seedSha256: string;
+  readonly spec: SeedSpec;
 }
 
-const require = createRequire(import.meta.url);
+export function seedDigest(bytes: string | Uint8Array): string {
+  return sha256Hex(bytes);
+}
 
-export async function loadContinuityAssets(
-  seedPath = require.resolve("@a2f0/continuity/genesis/tearleads/seed.json"),
-) {
-  const root = dirname(dirname(seedPath));
-  const manifest: unknown = JSON.parse(
-    await readFile(join(root, "manifest.json"), "utf8"),
-  );
+/**
+ * Loads and verifies the Continuity dataset manifest, seed specification,
+ * attachment digests, and expectations from any byte reader (`node:fs` in the
+ * CLI, same-origin `fetch` in the browser).
+ */
+export async function loadContinuityAssetsFromReader(
+  readPath: ContinuityAssetReader,
+): Promise<ContinuityAssets> {
+  const manifestBytes = await readPath("manifest.json");
+  const manifest: unknown = JSON.parse(new TextDecoder().decode(manifestBytes));
   const { files } = isPlainObject(manifest) ? manifest : {};
   if (!Array.isArray(files) || !files.every(isPlainObject)) {
     throw new Error("Invalid Continuity manifest file list");
   }
-  const read = async (name: string) => {
-    if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/u.test(name))
+  const read = async (name: string): Promise<BlobBytes> => {
+    if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/u.test(name)) {
       throw new Error(`Invalid seed asset name: ${name}`);
+    }
     const entries = files.filter(({ path }) => path === `tearleads/${name}`);
     const { bytes: expectedBytes, sha256 } = entries[0] ?? {};
-    const bytes = await readFile(join(root, "tearleads", name));
+    const bytes = await readPath(`tearleads/${name}`);
     if (
       entries.length !== 1 ||
       expectedBytes !== bytes.length ||
       sha256 !== seedDigest(bytes)
-    )
+    ) {
       throw new Error(`Continuity manifest mismatch: ${name}`);
-    return new Uint8Array(bytes);
+    }
+    return bytes;
   };
   const seedBytes = await read("seed.json");
   const spec: unknown = JSON.parse(new TextDecoder().decode(seedBytes));
@@ -54,8 +68,9 @@ export async function loadContinuityAssets(
   ]);
   const seedSha256 = seedDigest(seedBytes);
   const digests = [seedSha256];
-  for (const name of attachmentNames)
+  for (const name of attachmentNames) {
     digests.push(seedDigest(await read(name)));
+  }
   const expectations = await read("expectations.json");
   return {
     spec,

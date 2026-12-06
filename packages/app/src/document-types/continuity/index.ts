@@ -4,7 +4,6 @@ export {
   ensureContactsContainer,
   openReadyContainerTree,
 } from "./contactsContainer";
-export { loadContinuityAssets } from "./continuityAssets";
 export {
   appendNoteAddition,
   type ContinuityFolder,

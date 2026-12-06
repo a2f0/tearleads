@@ -14,6 +14,7 @@ import {
 } from "../../components/mini-app/MiniAppLayout";
 import { useNetworkModeContextMenu } from "../../components/shared/NetworkModeContextMenu";
 import { useAppNavigationState } from "../../navigation/AppNavigationProvider";
+import { useAppHostConfig } from "../../providers/host/AppHostConfigProvider";
 import { PaneStatus } from "../../shell/pane/status/PaneStatus";
 import { LocalKeyringUnlockGate } from "../shared/gates/LocalKeyringUnlockGate";
 import "./SystemMonitor.css";
@@ -30,6 +31,7 @@ import {
   type SystemMonitorTabId,
 } from "./routes";
 import { useSystemMonitor } from "./SystemMonitorProvider";
+import { SystemMonitorSeed } from "./seed/SystemMonitorSeed";
 
 type SystemMonitorTab = MiniAppTabDescriptor<SystemMonitorTabId>;
 
@@ -40,17 +42,17 @@ const BASE_SYSTEM_MONITOR_TABS: ReadonlyArray<SystemMonitorTab> = [
   { id: "environment", label: "Environment" },
 ];
 
-const DEVELOPER_SYSTEM_MONITOR_TABS: ReadonlyArray<SystemMonitorTab> = [
-  ...BASE_SYSTEM_MONITOR_TABS,
-  { id: "feature-flags", label: "Feature Flags" },
-];
-
 function getSystemMonitorTabs(
   isDeveloperMode: boolean,
+  showSeedTab: boolean,
 ): ReadonlyArray<SystemMonitorTab> {
-  return isDeveloperMode
-    ? DEVELOPER_SYSTEM_MONITOR_TABS
-    : BASE_SYSTEM_MONITOR_TABS;
+  return [
+    ...BASE_SYSTEM_MONITOR_TABS,
+    ...(isDeveloperMode
+      ? [{ id: "feature-flags" as const, label: "Feature Flags" }]
+      : []),
+    ...(showSeedTab ? [{ id: "seed" as const, label: "Seed" }] : []),
+  ];
 }
 
 function isVisibleSystemMonitorTab(
@@ -68,6 +70,8 @@ function renderSystemMonitorTabPanel(activeTab: SystemMonitorTabId) {
       return <SystemMonitorEnvironment />;
     case "feature-flags":
       return <SystemMonitorFeatureFlags />;
+    case "seed":
+      return <SystemMonitorSeed />;
     case "status":
       return <PaneStatus />;
     case "logs":
@@ -142,7 +146,11 @@ function useSystemMonitorChromeActions() {
 
 function SystemMonitorContent() {
   const { isDeveloperMode } = useSystemMonitor();
-  const visibleTabs = getSystemMonitorTabs(isDeveloperMode);
+  const { manualSeeding } = useAppHostConfig().profile.features;
+  const visibleTabs = getSystemMonitorTabs(
+    isDeveloperMode,
+    manualSeeding || isDeveloperMode,
+  );
   const [localActiveTab, setLocalActiveTab] = useState<SystemMonitorTabId>(
     DEFAULT_SYSTEM_MONITOR_TAB,
   );

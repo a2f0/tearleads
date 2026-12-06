@@ -4,7 +4,7 @@ import {
   parseSystemMonitorRouteSegments,
 } from "./routes";
 
-test("system monitor route segments cover logs, status, environment, and feature flag tabs", () => {
+test("system monitor route segments cover logs, status, environment, feature flags, and seed tabs", () => {
   expect(parseSystemMonitorRouteSegments([])).toBe("logs");
   expect(parseSystemMonitorRouteSegments(["logs"])).toBe("logs");
   expect(parseSystemMonitorRouteSegments(["status"])).toBe("status");
@@ -13,6 +13,7 @@ test("system monitor route segments cover logs, status, environment, and feature
   expect(parseSystemMonitorRouteSegments(["feature-flags"])).toBe(
     "feature-flags",
   );
+  expect(parseSystemMonitorRouteSegments(["seed"])).toBe("seed");
   expect(parseSystemMonitorRouteSegments(["unknown"])).toBe("logs");
 
   expect(formatSystemMonitorRouteSegments("logs")).toEqual([]);
@@ -24,4 +25,5 @@ test("system monitor route segments cover logs, status, environment, and feature
   expect(formatSystemMonitorRouteSegments("feature-flags")).toEqual([
     "feature-flags",
   ]);
+  expect(formatSystemMonitorRouteSegments("seed")).toEqual(["seed"]);
 });

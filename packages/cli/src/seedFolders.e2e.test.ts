@@ -11,13 +11,16 @@ import {
   continuityDocuments,
   continuityFolders,
   continuityGroups,
-  loadContinuityAssets,
 } from "app/continuity";
+import { loadContinuityAssets } from "app/continuity/node";
+import {
+  createSeedRun,
+  resolveSeedAccount,
+  seedContinuityDocument,
+} from "app/seed";
 import { serveCliTestApi } from "./cli.testUtils";
 import { loadFolderTree } from "./folderTree";
 import { registerCliTestAccount } from "./registerCliAccount.testUtils";
-import { resolveSeedAccount } from "./seedAccount";
-import { createSeedRun, seedContinuityDocument } from "./seedDocument";
 import { seedFolders } from "./seedFolders";
 import {
   expectFolderRecords,

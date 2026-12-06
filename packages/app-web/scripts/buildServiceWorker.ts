@@ -62,7 +62,11 @@ export async function listPrecacheFiles(
   return relativePaths
     .map((relative) => `/${relative.replaceAll("\\", "/")}`)
     .filter((urlPath) => {
-      if (urlPath.endsWith(".map") || urlPath === "/sw.js") {
+      if (
+        urlPath.endsWith(".map") ||
+        urlPath === "/sw.js" ||
+        urlPath.startsWith("/continuity/")
+      ) {
         return false;
       }
       return PRECACHE_EXTENSIONS.has(fileExtension(urlPath));

@@ -1,12 +1,11 @@
-import {
-  type ContinuityFolder,
-  captureContinuityScope,
-  openReadyContainerTree,
-} from "app/continuity";
+import { openReadyContainerTree } from "../../document-types/continuity/contactsContainer";
+import type { ContinuityFolder } from "../../document-types/continuity/continuityFolders";
+import { captureContinuityScope } from "../../document-types/continuity/continuityScope";
 import { waitForFoldersSynced } from "./folderSync";
 import { loadFolderTree, uniqueFolderName } from "./folderTree";
 import { deriveSeedUuid } from "./seedAccount";
 import type { SeedRun } from "./seedDocument";
+import { throwIfSeedAborted } from "./seedSession";
 
 /**
  * The seed's own id for a dataset folder in this account, the same in every
@@ -41,6 +40,7 @@ export async function resolveSeedFolder(
 ): Promise<string | null> {
   const { session, rootId } = run;
   const { sdk } = session;
+  throwIfSeedAborted(session.signal);
   const id = seedFolderId(run.signingPrivateKey, rootId, folder.name);
   const { nodes } = await loadFolderTree(session);
   const existing = nodes.find((node) => node.id === id);

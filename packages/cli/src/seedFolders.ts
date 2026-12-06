@@ -7,13 +7,15 @@ import {
   pendingFileAddition,
 } from "app/continuity";
 import {
+  resolveSeedFolder,
   type SeedRun,
   seedContinuityDocument,
   seedDocumentIds,
-} from "./seedDocument";
-import { resolveSeedFolder } from "./seedFolderTarget";
+} from "app/seed";
 import { editAsMember, type FolderRoster } from "./seedMemberEdits";
 import type { CliSession } from "./session";
+
+type CliSeedRun = SeedRun<CliSession>;
 
 /** A written note, the folder it is in, and the lines it still lacks. */
 type SeededNote = ContinuityFolder["notes"][number] & {
@@ -135,7 +137,7 @@ function applyFileAddition(
  * yet: lines members added in an earlier run need no member to sign in.
  */
 async function seedFolderNotes(
-  run: SeedRun,
+  run: CliSeedRun,
   folderId: string,
   notes: ContinuityFolder["notes"],
 ): Promise<SeededNote[]> {
@@ -158,7 +160,7 @@ async function seedFolderNotes(
 
 /** Each note's missing lines, appended by their members in order. */
 async function addMemberLines(
-  run: SeedRun,
+  run: CliSeedRun,
   roster: FolderRoster,
   notes: readonly SeededNote[],
 ): Promise<number> {
@@ -188,7 +190,7 @@ async function addMemberLines(
  * yet, as `seedFolderNotes` does for lines.
  */
 async function seedFolderFiles(
-  run: SeedRun,
+  run: CliSeedRun,
   folderId: string,
   files: ContinuityFolder["files"],
 ): Promise<SeededFile[]> {
@@ -217,7 +219,7 @@ async function seedFolderFiles(
 
 /** Each file's missing additions, made by their members in order. */
 async function addMemberEdits(
-  run: SeedRun,
+  run: CliSeedRun,
   roster: FolderRoster,
   files: readonly SeededFile[],
 ): Promise<number> {
@@ -249,7 +251,7 @@ async function addMemberEdits(
  * placement on reruns and counting all non-purged items just as `notes` does.
  */
 async function seedFolderDocuments(
-  run: SeedRun,
+  run: CliSeedRun,
   folderId: string,
   documents: ContinuityFolder["calendars"],
 ): Promise<number> {
@@ -263,7 +265,7 @@ async function seedFolderDocuments(
 
 /** Seeds one dataset folder into the counts: its folder, notes, files, calendars, and members' additions. */
 async function seedFolder(
-  run: SeedRun,
+  run: CliSeedRun,
   folder: ContinuityFolder,
   roster: FolderRoster | null,
   count: { -readonly [K in keyof SeededFolders]: number },
@@ -311,7 +313,7 @@ async function seedFolder(
  * and counted.
  */
 export async function seedFolders(
-  run: SeedRun,
+  run: CliSeedRun,
   folders: readonly ContinuityFolder[],
   roster: FolderRoster | null,
 ): Promise<SeededFolders> {

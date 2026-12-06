@@ -1,7 +1,7 @@
 import type { DocumentStore } from "@tearleads/client-sdk";
 import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "app/continuity";
+import { confirmDocumentSynced, type SeedRun } from "app/seed";
 import { loadFolderTree } from "./folderTree";
-import { confirmDocumentSynced, type SeedRun } from "./seedDocument";
 import { type CliSession, withSession } from "./session";
 
 // A group grant reaches a member's device as the organization read model and
@@ -92,7 +92,7 @@ async function openSharedDocument(
  * nothing is then waited for, and this resolves false too.
  */
 export function editAsMember(
-  run: SeedRun,
+  run: SeedRun<CliSession>,
   roster: FolderRoster,
   target: SharedTarget,
   author: string,

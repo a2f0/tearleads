@@ -6,11 +6,8 @@ import {
   deriveStableDocumentId,
   getOrCreateDomainSyncCoordinator,
 } from "@tearleads/client-sdk";
-import {
-  continuityDocuments,
-  loadContinuityAssets,
-  writeContinuityDocument,
-} from "app/continuity";
+import { continuityDocuments, writeContinuityDocument } from "app/continuity";
+import { loadContinuityAssets } from "app/continuity/node";
 import { runCli } from "./cli";
 import {
   saveTestIdentity,

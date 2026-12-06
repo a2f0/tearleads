@@ -1,5 +1,6 @@
 import type { PropsWithChildren } from "react";
 import { DemoPeerBootstrap } from "../demo/DemoPeerBootstrap";
+import { DemoSeedRunnerProvider } from "../demo/DemoSeedRunnerProvider";
 import type { AppHostConfig } from "../host/AppHostConfig";
 import { IdentityAutopilot } from "../identity/IdentityAutopilot";
 import { DeviceFirstProvider } from "../stores/device-first/DeviceFirstProvider";
@@ -18,6 +19,7 @@ import { DiagnosticsIdentityReset } from "./logging/DiagnosticsIdentityReset";
 import { LogProvider } from "./logging/LogProvider";
 import { PurchasesProvider } from "./purchases/PurchasesProvider";
 import { TearleadsProvider } from "./sdk/TearleadsProvider";
+import { SeedRunnerProvider } from "./seed/SeedRunnerProvider";
 import { SyncModeProvider } from "./sync-mode/SyncModeProvider";
 import { SystemBootstrapProvider } from "./system-bootstrap/SystemBootstrapProvider";
 import { UserSystemContainersProvider } from "./system-bootstrap/UserSystemContainersProvider";
@@ -68,7 +70,16 @@ export function AppRuntimeProvider({
                                       )}
                                       <BillingProvider>
                                         <IdentityLinkResolverProvider>
-                                          {children}
+                                          {hostConfig.profile.features
+                                            .panePeerUserIds ? (
+                                            <DemoSeedRunnerProvider>
+                                              {children}
+                                            </DemoSeedRunnerProvider>
+                                          ) : (
+                                            <SeedRunnerProvider>
+                                              {children}
+                                            </SeedRunnerProvider>
+                                          )}
                                         </IdentityLinkResolverProvider>
                                       </BillingProvider>
                                     </IdentityAutopilot>
