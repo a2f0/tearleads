@@ -10,6 +10,8 @@
   "devDependencies": {
     "@tearleads/api": "workspace:*",
     "@tearleads/bob-and-alice": "workspace:*",
+    "@tearleads/client-sdk": "workspace:*",
+    "@tearleads/crypto": "workspace:*",
     "@types/bun": "catalog:",
     "drizzle-orm": "0.45.4"
   }

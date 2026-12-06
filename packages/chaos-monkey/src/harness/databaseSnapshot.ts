@@ -1,4 +1,5 @@
 import { db } from "@tearleads/api/test-runtime";
+import type { SQL } from "drizzle-orm";
 
 /** Every schema a restore brings back: application tables and the
  * migration-owned `drizzle` schema, which holds the discovery cursor key and
@@ -46,7 +47,7 @@ function text(value: unknown, column: string): string {
 }
 
 async function rows<Column extends string>(
-  query: string,
+  query: SQL | string,
 ): Promise<Row<Column>[]> {
   const result: { rows: Row<Column>[] } = await db.execute(query);
   return result.rows;
@@ -170,7 +171,7 @@ export async function countRows(
 }
 
 /** One column of one row, for checking a restore. */
-export async function selectValue(query: string): Promise<unknown> {
+export async function selectValue(query: SQL | string): Promise<unknown> {
   const [row] = await rows<string>(query);
   return row ? Object.values(row)[0] : undefined;
 }
