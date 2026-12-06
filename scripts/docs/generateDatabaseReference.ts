@@ -22,6 +22,7 @@ interface DescribedColumn {
   readonly default: string | null;
   readonly primaryKey: boolean;
   readonly unique: boolean;
+  readonly uniqueName?: string | null;
   readonly enumValues: readonly string[] | null;
 }
 
@@ -70,6 +71,12 @@ interface DatabaseSource {
   readonly packageDirectory: string;
   /** Repository-relative globs of the modules that declare the tables. */
   readonly sources: readonly string[];
+  /**
+   * Optional repository-relative globs of host-defined schema modules outside
+   * `packageDirectory`, passed to `schema:describe` on the command line so
+   * lower packages never import upper ones.
+   */
+  readonly extraSchemaSources?: readonly string[];
   readonly output: string;
 }
 
@@ -93,7 +100,9 @@ export const databaseSources: readonly DatabaseSource[] = [
     sources: [
       "packages/client-sdk/src/data/sqlite/schema/*.ts",
       "packages/client-sdk/src/data/sqlite/migrations/migrateLocalSchema.ts",
+      "packages/app/src/document-projectors/*Schema.ts",
     ],
+    extraSchemaSources: ["packages/app/src/document-projectors/*Schema.ts"],
     output: "docs/database/sqlite.json",
   },
 ];
@@ -138,9 +147,30 @@ export function parseDescription(text: string, origin: string): Description {
   throw new Error(`${origin} schema:describe printed an unexpected shape`);
 }
 
+function scanSourceFiles(patterns: readonly string[]): string[] {
+  const files: string[] = [];
+  for (const pattern of patterns) {
+    files.push(
+      ...[...new Bun.Glob(pattern).scanSync(repositoryRoot)]
+        .filter((file) => !/\.test(Utils)?\.ts$/.test(file))
+        .sort(),
+    );
+  }
+  return files;
+}
+
 function describe(source: DatabaseSource): Description {
+  const extraFiles = scanSourceFiles(source.extraSchemaSources ?? []).map(
+    (file) => resolve(repositoryRoot, file),
+  );
   const result = Bun.spawnSync({
-    cmd: [process.execPath, "run", "--silent", "schema:describe"],
+    cmd: [
+      process.execPath,
+      "run",
+      "--silent",
+      "schema:describe",
+      ...extraFiles,
+    ],
     cwd: resolve(repositoryRoot, source.packageDirectory),
     stderr: "inherit",
     stdout: "pipe",
@@ -157,18 +187,13 @@ export interface DeclaredTable extends TableComments {
 
 function declaredTables(source: DatabaseSource): Map<string, DeclaredTable> {
   const declared = new Map<string, DeclaredTable>();
-  for (const pattern of source.sources) {
-    const files = [...new Bun.Glob(pattern).scanSync(repositoryRoot)]
-      .filter((file) => !/\.test(Utils)?\.ts$/.test(file))
-      .sort();
-    for (const file of files) {
-      const text = readFileSync(resolve(repositoryRoot, file), "utf8");
-      for (const table of schemaComments(file, text)) {
-        if (declared.has(table.key)) {
-          throw new Error(`${table.key} is declared twice (${file})`);
-        }
-        declared.set(table.key, { ...table, file });
+  for (const file of scanSourceFiles(source.sources)) {
+    const text = readFileSync(resolve(repositoryRoot, file), "utf8");
+    for (const table of schemaComments(file, text)) {
+      if (declared.has(table.key)) {
+        throw new Error(`${table.key} is declared twice (${file})`);
       }
+      declared.set(table.key, { ...table, file });
     }
   }
   return declared;
@@ -188,23 +213,24 @@ function withNote<T extends NamedConstraint>(
 /** Every key the table declares, for checking its `Indexes:` prose. */
 function declaredKeys(table: DescribedTable): DeclaredKey[] {
   return [
-    // A column-level `.unique()` takes Drizzle's default constraint name.
     ...table.columns
       .filter((column) => column.primaryKey || column.unique)
       .map((column) => ({
-        name: column.unique ? `${table.name}_${column.name}_unique` : null,
+        name: column.unique
+          ? (column.uniqueName ?? `${table.name}_${column.name}_unique`)
+          : null,
         columns: [column.name],
-        partial: false,
+        where: null,
       })),
     ...[...table.primaryKeys, ...table.uniqueConstraints].map((key) => ({
       name: key.name,
       columns: key.columns,
-      partial: false,
+      where: null,
     })),
     ...table.indexes.map((index) => ({
       name: index.name,
       columns: index.columns,
-      partial: index.where !== null,
+      where: index.where,
     })),
   ];
 }
@@ -225,11 +251,13 @@ function referenceTable(
   }
   // A column the table's `Columns:` list documents keeps that note; a comment
   // on its property is then a maintainer's aside, not more documentation.
-  const columns = table.columns.map(({ key, ...column }) => ({
-    ...column,
-    description:
-      docs.columns.get(column.name) ?? declared.columns.get(key) ?? null,
-  }));
+  const columns = table.columns.map(
+    ({ key, uniqueName: _uniqueName, ...column }) => ({
+      ...column,
+      description:
+        docs.columns.get(column.name) ?? declared.columns.get(key) ?? null,
+    }),
+  );
   const undocumented = columns
     .filter((column) => column.description === null)
     .map((column) => column.name);
