@@ -130,6 +130,7 @@ async function detachBlobAttachmentTransaction(
   });
   const proof = await verifyAttachmentAuthorizationProof({
     bodyDocumentId: detachBody.documentId,
+    bodyDocumentManifestHash: detachBody.documentManifestHash,
     executor: tx,
     request: input.request,
   });

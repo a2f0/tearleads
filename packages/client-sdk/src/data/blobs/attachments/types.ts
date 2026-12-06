@@ -229,6 +229,12 @@ export interface UploadDocumentAttachmentRequest {
   // encrypted parts; changed bytes cannot reuse their AES-GCM nonces.
   nonceSeed?: Uint8Array | undefined;
   multipart?: MultipartBlobUploadOptions | undefined;
+  /**
+   * Called before each bounded replan after the API refused a bind with
+   * `409 attachment_access_state_stale` (for example, a concurrent container
+   * recite or group policy commit). The retry reuses the completed stage.
+   */
+  onAccessStateStaleRetry?: (() => void) | undefined;
   onMultipartProgress?: MultipartUploadProgressListener | undefined;
   onStageResolved?: MultipartStageResolvedListener | undefined;
   resolveProjectionUserKey: ProjectionUserKeyResolver;

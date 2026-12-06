@@ -28,6 +28,14 @@ test("every emitted blob bind trace line matches the clipboard-safe pattern", ()
       });
     }
     traceBlobBindFailed(emit, {
+      action: "retry-projection",
+      blobId: BLOB_ID,
+      carried: false,
+      code: BLOB_MUTATION_ERROR_CODES.attachmentAccessStateStale,
+      documentId: DOCUMENT_ID,
+      status: 409,
+    });
+    traceBlobBindFailed(emit, {
       action: "stop",
       blobId: BLOB_ID,
       carried: false,
@@ -45,7 +53,7 @@ test("every emitted blob bind trace line matches the clipboard-safe pattern", ()
     });
   });
 
-  expect(lines).toHaveLength(BLOB_BIND_TRACE_ACTIONS.length + 2);
+  expect(lines).toHaveLength(BLOB_BIND_TRACE_ACTIONS.length + 3);
   for (const line of lines) {
     expect(line).toMatch(BLOB_BIND_TRACE_PATTERN);
   }

@@ -12,6 +12,7 @@ import type {
   BlobContentKeyTargetEnvelopeRequest,
   DocumentSyncRequest,
 } from "@tearleads/validators/request";
+import { BLOB_MUTATION_ERROR_CODES } from "@tearleads/validators/response";
 import { isUuidV4String } from "@tearleads/validators/util";
 import { eq } from "drizzle-orm";
 import { listBlobContentWriteHeaders } from "../../../access/read/blobContentKeyStore";
@@ -49,6 +50,14 @@ export interface AttachmentAuthorizationProof {
   readonly principalPolicies: readonly PrincipalPolicyAuthorization[];
 }
 
+function staleAccessStateError(message: string): BlobMutationError {
+  return new BlobMutationError(
+    message,
+    409,
+    BLOB_MUTATION_ERROR_CODES.attachmentAccessStateStale,
+  );
+}
+
 function assertAttachmentEventSession(input: {
   readonly blobId: string;
   readonly event: AccessEvent;
@@ -75,6 +84,7 @@ function assertAttachmentEventSession(input: {
 
 export async function verifyAttachmentAuthorizationProof(input: {
   readonly bodyDocumentId: string;
+  readonly bodyDocumentManifestHash: string;
   readonly executor: DatabaseTransaction;
   readonly request: BlobAttachmentBindRequest | BlobAttachmentDetachRequest;
 }): Promise<AttachmentAuthorizationProof> {
@@ -92,6 +102,10 @@ export async function verifyAttachmentAuthorizationProof(input: {
       "Attachment authorization paths are required",
       400,
     );
+  }
+
+  if (input.bodyDocumentManifestHash !== documentManifest.manifestHash) {
+    throw staleAccessStateError("Document manifest changed concurrently");
   }
 
   const expected = uniqueSortedStrings([
@@ -184,7 +198,7 @@ function assertContainerKekTargetClosureUnchanged(
     expectedIds.length !== actualIds.length ||
     expectedIds.some((containerId, index) => containerId !== actualIds[index])
   ) {
-    throw new BlobMutationError("Blob content-key target heads are stale", 409);
+    throw staleAccessStateError("Blob content-key target heads are stale");
   }
 }
 
@@ -298,7 +312,7 @@ export function assertRequestedBlobTargetHeadsAreKnown(input: {
         !linked.has(target.containerId),
     )
   ) {
-    throw new BlobMutationError("Blob content-key target heads are stale", 409);
+    throw staleAccessStateError("Blob content-key target heads are stale");
   }
 }
 
@@ -417,7 +431,7 @@ export async function lockAttachmentAuthorizationForShare(input: {
   if (
     lockedManifest.manifestHash !== input.proof.documentManifest.manifestHash
   ) {
-    throw new BlobMutationError("Document manifest changed concurrently", 409);
+    throw staleAccessStateError("Document manifest changed concurrently");
   }
   await assertCurrentContainerPathRefGroups(
     input.executor,

@@ -6,6 +6,7 @@ import {
 import { signBlobAttachmentDetachEvent } from "../../data/blobs/attachments/events";
 import {
   assertBlobAttachmentDetachResponse,
+  isAttachmentAccessStateStale,
   isAttachmentDocumentChanged,
 } from "../../data/blobs/attachments/responses";
 import type {
@@ -31,6 +32,7 @@ import {
   type PreparedUploadDocumentAttachmentRequest,
   uploadPreparedDocumentAttachment,
 } from "./upload";
+import { MAX_ACCESS_STATE_REFRESHES } from "./upload/bindAtDocumentVersion";
 import { resolveBlobMutationWriterProjection } from "./verification/writerProjection";
 
 let collaboratorsOf: (
@@ -94,108 +96,147 @@ export class BlobAttachmentService {
     });
   }
 
-  async detachDocumentAttachment({
-    author,
-    bindingId,
-    blobId,
-    documentId,
-    documentVersionVector,
-    eventId = crypto.randomUUID(),
-    isRemoteSyncBlocked,
-    onDocumentChanged,
-    resolveProjectionUserKey,
-    signedAt = new Date().toISOString(),
-    slotId,
-    stillCurrent,
-    warmReferencedPrincipalPolicies,
-    writerProjection,
-  }: DetachDocumentAttachmentRequest): Promise<DetachDocumentAttachmentResult | null> {
+  private async buildSignedDetachRequest(
+    input: DetachDocumentAttachmentRequest & {
+      readonly eventId: string;
+      readonly resolveProjectionUserKey: ReturnType<
+        typeof requireProjectionUserKeyResolver
+      >;
+      readonly signedAt: string;
+    },
+  ) {
     const resolved = await resolveBlobMutationWriterProjection({
       apiClient: this.blobs.api,
-      documentId,
+      documentId: input.documentId,
       errorLabel: "Blob attachment detach",
       execSql: this.blobs.execSql,
-      isRemoteSyncBlocked,
-      stillCurrent,
-      warmReferencedPrincipalPolicies,
-      resolveProjectionUserKey: requireProjectionUserKeyResolver(
-        resolveProjectionUserKey,
-        "Document attachment detach",
-      ),
-      writerProjection,
+      isRemoteSyncBlocked: input.isRemoteSyncBlocked,
+      stillCurrent: input.stillCurrent,
+      warmReferencedPrincipalPolicies: input.warmReferencedPrincipalPolicies,
+      resolveProjectionUserKey: input.resolveProjectionUserKey,
+      writerProjection: input.writerProjection,
     });
-    if (!resolved) {
-      return null;
-    }
-    const { manifestIdentity, writerProjection: resolvedWriterProjection } =
-      resolved;
-
-    const pathRefs = authorizingContainerPathRefs(resolvedWriterProjection);
+    if (!resolved) return null;
+    const { manifestIdentity, writerProjection } = resolved;
+    const pathRefs = authorizingContainerPathRefs(writerProjection);
     const { body, event } = await signBlobAttachmentDetachEvent({
-      author,
-      bindingId,
-      blobId,
-      documentId,
-      eventId,
+      author: input.author,
+      bindingId: input.bindingId,
+      blobId: input.blobId,
+      documentId: input.documentId,
+      eventId: input.eventId,
       manifestIdentity,
-      signedAt,
-      slotId,
+      signedAt: input.signedAt,
+      slotId: input.slotId,
       authorizingContainerPathRefs: pathRefs,
     });
     // Updates this device voided would refuse the detach at any version.
     const cursor = await this.blobs.processedCursorFor?.({
-      documentId,
-      version: documentVersionVector,
+      documentId: input.documentId,
+      version: input.documentVersionVector,
     });
     const request: BlobAttachmentDetachRequest = {
       event: readCanonicalRecord(event, "Blob attachment detach event"),
       body: readCanonicalRecord(body, "Blob attachment detach body"),
       authorizingContainerPathRefs: pathRefs,
-      documentVersionVector,
+      documentVersionVector: input.documentVersionVector,
       ...(cursor === undefined ? {} : { processedThroughUpdateId: cursor }),
     };
-    assertProjectionVerificationCurrent(stillCurrent);
+    return { manifestIdentity, request, writerProjection };
+  }
+
+  private shouldRetryDetachAccessState(input: {
+    readonly accessRefreshes: number;
+    readonly failure: ReturnType<
+      NonNullable<BlobAttachmentCollaborators["api"]["getRequestFailure"]>
+    >;
+    readonly organizationId: string;
+    readonly request: DetachDocumentAttachmentRequest;
+  }): boolean {
+    if (isAttachmentDocumentChanged(input.failure)) {
+      input.request.onDocumentChanged?.();
+      return false;
+    }
+    const canRetry =
+      isAttachmentAccessStateStale(input.failure) &&
+      input.accessRefreshes < MAX_ACCESS_STATE_REFRESHES &&
+      input.request.stillCurrent?.() !== false &&
+      !input.request.isRemoteSyncBlocked?.(input.organizationId);
+    if (canRetry) {
+      this.blobs.api.evictDocumentWriterProjection?.(input.request.documentId);
+      return true;
+    }
+    input.failure?.report?.();
+    return false;
+  }
+
+  async detachDocumentAttachment(
+    input: DetachDocumentAttachmentRequest,
+  ): Promise<DetachDocumentAttachmentResult | null> {
+    const eventId = input.eventId ?? crypto.randomUUID();
+    const signedAt = input.signedAt ?? new Date().toISOString();
+    const resolveProjectionUserKey = requireProjectionUserKeyResolver(
+      input.resolveProjectionUserKey,
+      "Document attachment detach",
+    );
     const failurePath = {
       method: "POST" as const,
-      path: `/blobs/${encodeURIComponent(blobId)}/attachment-bindings/${encodeURIComponent(bindingId)}/detach`,
+      path: `/blobs/${encodeURIComponent(input.blobId)}/attachment-bindings/${encodeURIComponent(input.bindingId)}/detach`,
     };
-    // The client records each failure as a new object, so an unchanged
-    // record means this request recorded none.
-    const earlier = this.blobs.api.getRequestFailure?.(failurePath) ?? null;
-    const response = await this.blobs.api.detachBlobAttachment(
-      blobId,
-      bindingId,
-      request,
-      {
-        expectedPaymentRequiredOrganizationId: manifestIdentity.organizationId,
-        reportErrors: false,
-        stillCurrent,
-      },
-    );
-    if (!response) {
+    let currentWriterProjection = input.writerProjection;
+    for (let accessRefreshes = 0; ; accessRefreshes += 1) {
+      const prepared = await this.buildSignedDetachRequest({
+        ...input,
+        eventId,
+        resolveProjectionUserKey,
+        signedAt,
+        writerProjection: currentWriterProjection,
+      });
+      if (!prepared) return null;
+      assertProjectionVerificationCurrent(input.stillCurrent);
+      // The client records each failure as a new object, so an unchanged
+      // record means this request recorded none.
+      const earlier = this.blobs.api.getRequestFailure?.(failurePath) ?? null;
+      const response = await this.blobs.api.detachBlobAttachment(
+        input.blobId,
+        input.bindingId,
+        prepared.request,
+        {
+          expectedPaymentRequiredOrganizationId:
+            prepared.manifestIdentity.organizationId,
+          reportErrors: false,
+          stillCurrent: input.stillCurrent,
+        },
+      );
+      if (response) {
+        assertProjectionVerificationCurrent(input.stillCurrent);
+        assertBlobAttachmentDetachResponse({
+          bindingId: input.bindingId,
+          blobId: input.blobId,
+          documentId: input.documentId,
+          response,
+          slotId: input.slotId,
+        });
+        return {
+          request: prepared.request,
+          response,
+          writerProjection: prepared.writerProjection,
+        };
+      }
       const recorded = this.blobs.api.getRequestFailure?.(failurePath) ?? null;
       const failure = recorded === earlier ? null : recorded;
-      // A detach behind the document is routine and retried after a pull;
-      // every other recorded failure is still reported.
-      if (isAttachmentDocumentChanged(failure)) onDocumentChanged?.();
-      else failure?.report?.();
-      return null;
+      if (
+        !this.shouldRetryDetachAccessState({
+          accessRefreshes,
+          failure,
+          organizationId: prepared.manifestIdentity.organizationId,
+          request: input,
+        })
+      ) {
+        return null;
+      }
+      currentWriterProjection = undefined;
     }
-    assertProjectionVerificationCurrent(stillCurrent);
-
-    assertBlobAttachmentDetachResponse({
-      bindingId,
-      blobId,
-      documentId,
-      response,
-      slotId,
-    });
-
-    return {
-      request,
-      response,
-      writerProjection: resolvedWriterProjection,
-    };
   }
 
   hydrateDocumentAttachmentBlobs(

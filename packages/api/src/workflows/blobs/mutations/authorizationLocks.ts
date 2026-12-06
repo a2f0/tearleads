@@ -1,4 +1,5 @@
 import type { DatabaseTransaction } from "@tearleads/api-shared/postgres";
+import { BLOB_MUTATION_ERROR_CODES } from "@tearleads/validators/response";
 import {
   lockAccessManifestHeadRows,
   type StoredAccessManifestHead,
@@ -15,7 +16,11 @@ function assertEveryPlannedHeadWasLocked(
     expectedIds.length !== lockedIds.length ||
     expectedIds.some((objectId, index) => objectId !== lockedIds[index])
   ) {
-    throw new BlobMutationError("Blob content-key target heads are stale", 409);
+    throw new BlobMutationError(
+      "Blob content-key target heads are stale",
+      409,
+      BLOB_MUTATION_ERROR_CODES.attachmentAccessStateStale,
+    );
   }
 }
 

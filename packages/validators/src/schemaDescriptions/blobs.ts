@@ -307,7 +307,7 @@ describeSchema(
   BlobMutationFailureResponseSchema,
   "A refused attachment bind or detach.",
   {
-    code: "`container_unavailable` when a container the write depends on no longer exists; `attachment_document_changed` when the document has a committed update the request's `documentVersionVector` lacks, or, for a detach, when the binding was bound at a version holding an op no committed update declares. The client pulls, checks the slot again, and retries.",
+    code: "`container_unavailable` when a container the write depends on no longer exists; `attachment_access_state_stale` when a container manifest head, document link-set manifest head, or blob KEK target set advanced after the client fetched its writer projection (the client refreshes the projection, re-wraps and re-signs while reusing any completed stage, and retries); `attachment_document_changed` when the document has a committed update the request's `documentVersionVector` lacks, or, for a detach, when the binding was bound at a version holding an op no committed update declares. The client pulls, checks the slot again, and retries.",
   },
 );
 

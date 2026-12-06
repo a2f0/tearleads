@@ -168,9 +168,43 @@ read after commit, and its mode, as a create's `initialSync` does; the bind's
 import sends the document's held-back first update this way when its create and
 its only attachment's bind run in one pass. The client settles its queued row
 only when the acknowledgement names it; a bind refused with `400`, `403`, `404`,
-or `409` is sent once more without `documentSync`, and the row then syncs on its
-own. A lost response leaves the row queued; binding adoption by slot and
-update-id recovery are unchanged.
+or `409` (other than `attachment_document_changed` or
+`attachment_access_state_stale`, which follow the retries below) is sent once
+more without `documentSync`, and the row then syncs on its own. A lost response
+leaves the row queued; binding adoption by slot and update-id recovery are
+unchanged.
+
+### Access-State Currency And Stage-Reusing Replan
+
+Between fetching a document's writer projection, uploading multipart parts, and
+calling `POST /blobs/:blobId/attachment-bindings`, a concurrent container
+recitation, group policy commit, KEK rotation, or document link change can
+advance a container manifest head, the document link-set manifest head, or the
+document's derived blob KEK targets. Under its transaction locks, the API
+refuses the bind (or a detach citing stale container/document manifest heads)
+with `409` and code `attachment_access_state_stale`, rolling back without
+consuming or deleting the completed stage. Stale container KEK parent edges that
+require a container rekey (rather than a fresh projection) remain an uncoded
+`409` so the document's sync pass repairs the path first; malformed event
+dependencies, slot-generation conflicts, and already-existing blob IDs likewise
+remain uncoded `409` responses.
+
+Because staged ciphertext is encrypted under the blob's random 32-byte content
+key rather than container KEKs, the client does not re-encrypt or re-upload
+bytes after `409 attachment_access_state_stale`. Instead,
+[`BlobAttachmentService`](../../packages/client-sdk/src/workflows/blobs/blobAttachmentService.ts)
+evicts that document's cached writer projection, resolves and verifies a fresh
+projection (refusing any organization change with `KeyingVerificationError`),
+re-wraps the same content key to the current container KEK targets, recomputes
+the target and blob access manifest hashes, re-signs the `attachment.bind` event
+and write header against the kept `stageId`, and retries up to
+[`MAX_ACCESS_STATE_REFRESHES`](../../packages/client-sdk/src/workflows/blobs/upload/bindAtDocumentVersion.ts)
+(3) times per upload call. Any carried `documentSync` was signed against the
+initial access state and is dropped on replan so its queued update syncs on its
+own. Detach performs the same bounded projection refresh and re-sign on
+`409 attachment_access_state_stale`.
+[`AttachmentBindAccessState.tla`](../../formal/blob-attachments/AttachmentBindAccessState.tla)
+models this race and its safety and liveness properties.
 
 ### Document Version Precondition
 
@@ -242,7 +276,9 @@ carries the signed `attachment.detach` event and body,
 removed at, holding none of its own unsent ops, and an optional
 `processedThroughUpdateId`, sent and weighed as on a bind. The API verifies the
 active binding, signed event, document manifest, authorizing paths, and
-referenced principal policies. Then, still under the document head lock, it
+referenced principal policies, returning `409 attachment_access_state_stale` if
+a cited container or document manifest head advanced concurrently. Then, still
+under the document head lock, it
 refuses the detach with `409 attachment_document_changed` when a committed
 update holds an op that version lacks (the bind's check) or when the version the
 binding was bound at holds an op no committed update declares. A bind stores the
