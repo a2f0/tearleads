@@ -62,6 +62,20 @@ takes `recipientUserEncryptionKey`
 for the recipient's active user encryption key epoch instead of the removed
 `recipientEncapsulationPublicKey` option.
 
+## Document history restore
+
+`DocumentRestoreContent`
+([`documentRestore.ts`](../../../packages/client-sdk/src/data/documents/documentRestore.ts))
+accepts an optional `attachments` inventory (as returned by
+`DocumentHistory.viewAt(index)`). `restoreDocumentContent` writes text,
+structured fields, and rows synchronously, while `DocumentStore.restoreContent`
+also restores missing or replaced attachments from `content.attachments` using
+verified local blob bytes first and otherwise the API's document-scoped
+retention grace-period recovery endpoints
+(`/documents/:documentId/attachments/recoverable`), re-attaching verified
+plaintext under fresh post-revocation DEKs without deleting unrelated live
+attachments.
+
 ## Document icons
 
 `DocumentStore.setIcon(icon, options)` sets or clears the optional icon id

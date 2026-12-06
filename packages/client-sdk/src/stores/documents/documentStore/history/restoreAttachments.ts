@@ -157,6 +157,7 @@ export async function restoreMissingDocumentAttachments(
         mimeType: attachment.mimeType,
         name: attachment.name,
       },
+      { stillCurrent },
     );
   }
 }

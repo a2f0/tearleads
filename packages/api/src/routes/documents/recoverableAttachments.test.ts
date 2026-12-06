@@ -13,6 +13,7 @@ import {
   CONTENT_RECORD_ENCRYPTION_SUITE,
   computeAccessEventBodyHash,
   computeAccessEventHash,
+  computeBlobContentKeyTargetHash,
   type KeyingCanonicalJson,
   signAccessEvent,
   toFingerprint,
@@ -50,6 +51,70 @@ function randomHash(): string {
     .join("");
 }
 
+async function statusOf(
+  route: ReturnType<typeof createDocumentAttachmentsRoute>,
+  path: string,
+  headers: Record<string, string>,
+): Promise<number> {
+  return (await route.request(path, { headers })).status;
+}
+
+async function insertSignedBindEvent(input: {
+  readonly bindingId: string;
+  readonly blobId: string;
+  readonly documentId: string;
+  readonly documentManifestHash: string;
+  readonly organizationId: string;
+  readonly owner: TestUser;
+  readonly signedAt: string;
+  readonly slotId: string;
+}): Promise<{
+  readonly eventHash: string;
+  readonly signerKeyFingerprint: string;
+}> {
+  const body: AttachmentBindAccessEventBody = {
+    bindingId: input.bindingId,
+    blobId: input.blobId,
+    documentId: input.documentId,
+    documentManifestHash: input.documentManifestHash,
+    eventType: "attachment.bind",
+    expectedBindingId: null,
+    slotId: input.slotId,
+  };
+  const signerKeyFingerprint = await toFingerprint(
+    input.owner.signing.signingPublicKey,
+  );
+  const unsignedEvent: UnsignedAccessEvent = {
+    bodyHash: await computeAccessEventBodyHash(
+      body as unknown as KeyingCanonicalJson,
+    ),
+    dependencyManifestHashes: [input.documentManifestHash],
+    eventId: crypto.randomUUID(),
+    eventType: "attachment.bind",
+    objectId: input.blobId,
+    objectKind: "blob",
+    organizationId: input.organizationId,
+    previousManifestHash: null,
+    signedAt: input.signedAt,
+    signerDeviceId: "test-device",
+    signerKeyFingerprint,
+    signerUserId: input.owner.userId,
+    version: 1,
+  };
+  const signedEvent = await signAccessEvent(
+    unsignedEvent,
+    input.owner.signing.signingPrivateKey,
+  );
+  const eventHash = await computeAccessEventHash(signedEvent);
+  await db.insert(accessEvents).values({
+    ...signedEvent,
+    body: body as unknown as KeyingCanonicalJson,
+    eventHash,
+    signedAt: new Date(signedEvent.signedAt),
+  });
+  return { eventHash, signerKeyFingerprint };
+}
+
 async function seedAttachedBlob(input: {
   readonly bytes: Uint8Array;
   readonly documentId: string;
@@ -72,44 +137,15 @@ async function seedAttachedBlob(input: {
   if (!blob) throw new Error("Failed to create fixture blob");
 
   const bindingId = crypto.randomUUID();
-  const body: AttachmentBindAccessEventBody = {
+  const { eventHash, signerKeyFingerprint } = await insertSignedBindEvent({
     bindingId,
     blobId: blob.id,
     documentId: input.documentId,
     documentManifestHash: input.documentManifestHash,
-    eventType: "attachment.bind",
-    expectedBindingId: null,
-    slotId: input.slotId,
-  };
-  const unsignedEvent: UnsignedAccessEvent = {
-    bodyHash: await computeAccessEventBodyHash(
-      body as unknown as KeyingCanonicalJson,
-    ),
-    dependencyManifestHashes: [input.documentManifestHash],
-    eventId: crypto.randomUUID(),
-    eventType: "attachment.bind",
-    objectId: blob.id,
-    objectKind: "blob",
     organizationId: input.organizationId,
-    previousManifestHash: null,
+    owner: input.owner,
     signedAt: "2026-06-01T00:00:00.000Z",
-    signerDeviceId: "test-device",
-    signerKeyFingerprint: await toFingerprint(
-      input.owner.signing.signingPublicKey,
-    ),
-    signerUserId: input.owner.userId,
-    version: 1,
-  };
-  const signedEvent = await signAccessEvent(
-    unsignedEvent,
-    input.owner.signing.signingPrivateKey,
-  );
-  const eventHash = await computeAccessEventHash(signedEvent);
-  await db.insert(accessEvents).values({
-    ...signedEvent,
-    body: body as unknown as KeyingCanonicalJson,
-    eventHash,
-    signedAt: new Date(signedEvent.signedAt),
+    slotId: input.slotId,
   });
   await db.insert(attachmentBindings).values({
     attachmentEventHash: eventHash,
@@ -158,7 +194,7 @@ async function seedAttachedBlob(input: {
     targetHash: currentTargets.blobKeyTargetHash,
     version: 1,
     writerDeviceId: "test-device",
-    writerKeyFingerprint: unsignedEvent.signerKeyFingerprint,
+    writerKeyFingerprint: signerKeyFingerprint,
     writerUserId: input.owner.userId,
   };
   await db.insert(blobContentWriteHeaders).values({
@@ -240,91 +276,60 @@ test("recoverable detached attachment routes require write access and serve only
   const route = createDocumentAttachmentsRoute({ requireAuth, runtime });
 
   const encryptedBytes = new Uint8Array([1, 2, 3, 4, 5, 6]);
-  const activeBlob = await seedAttachedBlob({
-    bytes: encryptedBytes,
-    documentId: document.id,
-    documentManifestHash: document.manifestHash,
-    objectBytesByKey,
-    organizationId,
-    owner,
-    slotId: "active-slot",
-  });
-  const detachedOlder = await seedAttachedBlob({
-    bytes: new Uint8Array([9, 8, 7]),
-    documentId: document.id,
-    documentManifestHash: document.manifestHash,
-    objectBytesByKey,
-    organizationId,
-    owner,
-    slotId: "slot-a",
-  });
-  await db
-    .update(attachmentBindings)
-    .set({ detachedAt: new Date("2026-06-01T01:00:00.000Z") })
-    .where(eq(attachmentBindings.id, detachedOlder.bindingId));
-
-  const detachedNewer = await seedAttachedBlob({
-    bytes: encryptedBytes,
-    documentId: document.id,
-    documentManifestHash: document.manifestHash,
-    objectBytesByKey,
-    organizationId,
-    owner,
-    slotId: "slot-a",
-  });
-  await db
-    .update(attachmentBindings)
-    .set({ detachedAt: new Date("2026-06-01T02:00:00.000Z") })
-    .where(eq(attachmentBindings.id, detachedNewer.bindingId));
+  const seed = (slotId: string, bytes: Uint8Array) =>
+    seedAttachedBlob({
+      bytes,
+      documentId: document.id,
+      documentManifestHash: document.manifestHash,
+      objectBytesByKey,
+      organizationId,
+      owner,
+      slotId,
+    });
+  const detach = (bindingId: string, iso: string) =>
+    db
+      .update(attachmentBindings)
+      .set({ detachedAt: new Date(iso) })
+      .where(eq(attachmentBindings.id, bindingId));
+  const activeBlob = await seed("active-slot", encryptedBytes);
+  const detachedOlder = await seed("slot-a", new Uint8Array([9, 8, 7]));
+  await detach(detachedOlder.bindingId, "2026-06-01T01:00:00.000Z");
+  const detachedNewer = await seed("slot-a", encryptedBytes);
+  await detach(detachedNewer.bindingId, "2026-06-01T02:00:00.000Z");
 
   const ownerHeaders = { Authorization: `Bearer ${owner.token}` };
   const readerHeaders = { Authorization: `Bearer ${reader.token}` };
   const outsiderHeaders = { Authorization: `Bearer ${outsider.token}` };
 
+  const base = `/documents/${document.id}/attachments/recoverable`;
   // Confirm `reader` genuinely holds read access on active attachments.
   expect(
-    (
-      await route.request(`/documents/${document.id}/attachments`, {
-        headers: readerHeaders,
-      })
-    ).status,
+    await statusOf(
+      route,
+      `/documents/${document.id}/attachments`,
+      readerHeaders,
+    ),
   ).toBe(200);
 
   // Negative controls: read-only collaborator and outsider get 403 on all
   // recoverable endpoints without signing download URLs.
   for (const headers of [readerHeaders, outsiderHeaders]) {
+    expect(await statusOf(route, base, headers)).toBe(403);
     expect(
-      (
-        await route.request(
-          `/documents/${document.id}/attachments/recoverable`,
-          { headers },
-        )
-      ).status,
+      await statusOf(
+        route,
+        `${base}/${detachedNewer.blobId}/download`,
+        headers,
+      ),
     ).toBe(403);
     expect(
-      (
-        await route.request(
-          `/documents/${document.id}/attachments/recoverable/${detachedNewer.blobId}/download`,
-          { headers },
-        )
-      ).status,
-    ).toBe(403);
-    expect(
-      (
-        await route.request(
-          `/documents/${document.id}/attachments/recoverable/${detachedNewer.blobId}/bytes`,
-          { headers },
-        )
-      ).status,
+      await statusOf(route, `${base}/${detachedNewer.blobId}/bytes`, headers),
     ).toBe(403);
   }
   expect(createDownloadUrl).not.toHaveBeenCalled();
 
   // Writer lists only detached blobs, newest detachment first.
-  const listResponse = await route.request(
-    `/documents/${document.id}/attachments/recoverable`,
-    { headers: ownerHeaders },
-  );
+  const listResponse = await route.request(base, { headers: ownerHeaders });
   expect(listResponse.status).toBe(200);
   const listed = ListRecoverableDocumentAttachmentsResponseSchema.parse(
     await listResponse.json(),
@@ -337,25 +342,19 @@ test("recoverable detached attachment routes require write access and serve only
 
   // Active (non-detached) blob returns 404 on recoverable download/bytes.
   expect(
-    (
-      await route.request(
-        `/documents/${document.id}/attachments/recoverable/${activeBlob.blobId}/download`,
-        { headers: ownerHeaders },
-      )
-    ).status,
+    await statusOf(
+      route,
+      `${base}/${activeBlob.blobId}/download`,
+      ownerHeaders,
+    ),
   ).toBe(404);
   expect(
-    (
-      await route.request(
-        `/documents/${document.id}/attachments/recoverable/${activeBlob.blobId}/bytes`,
-        { headers: ownerHeaders },
-      )
-    ).status,
+    await statusOf(route, `${base}/${activeBlob.blobId}/bytes`, ownerHeaders),
   ).toBe(404);
 
   // Writer downloads signed metadata and raw encrypted bytes for detached blob.
   const downloadResponse = await route.request(
-    `/documents/${document.id}/attachments/recoverable/${detachedNewer.blobId}/download`,
+    `${base}/${detachedNewer.blobId}/download`,
     { headers: ownerHeaders },
   );
   expect(downloadResponse.status).toBe(200);
@@ -373,7 +372,7 @@ test("recoverable detached attachment routes require write access and serve only
     },
   });
   const bytesResponse = await route.request(
-    `/documents/${document.id}/attachments/recoverable/${detachedNewer.blobId}/bytes`,
+    `${base}/${detachedNewer.blobId}/bytes`,
     { headers: ownerHeaders },
   );
   expect(bytesResponse.status).toBe(200);
@@ -385,21 +384,114 @@ test("recoverable detached attachment routes require write access and serve only
   // Once GC prunes the `blobs` row, it disappears from list and returns 404.
   await db.delete(blobs).where(eq(blobs.id, detachedNewer.blobId));
   const afterPruneList = ListRecoverableDocumentAttachmentsResponseSchema.parse(
-    await (
-      await route.request(`/documents/${document.id}/attachments/recoverable`, {
-        headers: ownerHeaders,
-      })
-    ).json(),
+    await (await route.request(base, { headers: ownerHeaders })).json(),
   );
   expect(afterPruneList.map((item) => item.blobId)).toEqual([
     detachedOlder.blobId,
   ]);
   expect(
-    (
-      await route.request(
-        `/documents/${document.id}/attachments/recoverable/${detachedNewer.blobId}/download`,
-        { headers: ownerHeaders },
-      )
-    ).status,
+    await statusOf(
+      route,
+      `${base}/${detachedNewer.blobId}/download`,
+      ownerHeaders,
+    ),
   ).toBe(404);
+});
+
+test("recoverable listing derives blobKekTargets from latest bundle for later deduplicated bindings", async () => {
+  const owner = createTestUser();
+  await registerAndAuthenticate(owner);
+  const root = await bootstrapRoot(owner);
+  const document = await createDocument({ owner, root });
+  const organizationId = asVerifiedContainerManifest(root.bundle).state
+    .organizationId;
+  const objectBytesByKey = new Map<string, Uint8Array>();
+  const runtime = createServiceTestRuntime();
+  const route = createDocumentAttachmentsRoute({ requireAuth, runtime });
+
+  const original = await seedAttachedBlob({
+    bytes: new Uint8Array([4, 5, 6]),
+    documentId: document.id,
+    documentManifestHash: document.manifestHash,
+    objectBytesByKey,
+    organizationId,
+    owner,
+    slotId: "slot-original",
+  });
+  await db
+    .update(attachmentBindings)
+    .set({ detachedAt: new Date("2026-06-01T01:00:00.000Z") })
+    .where(eq(attachmentBindings.id, original.bindingId));
+
+  // Add a later binding on the same blob (simulating content-deduplicated rebind)
+  // whose bindingId is NOT in `writeHeader.authorization.activeBindingIds`, and
+  // update the blob's content-key bundle targets to include that later binding.
+  const laterBindingId = crypto.randomUUID();
+  const { eventHash: laterEventHash } = await insertSignedBindEvent({
+    bindingId: laterBindingId,
+    blobId: original.blobId,
+    documentId: document.id,
+    documentManifestHash: document.manifestHash,
+    organizationId,
+    owner,
+    signedAt: "2026-06-01T03:00:00.000Z",
+    slotId: "slot-later",
+  });
+  await db.insert(attachmentBindings).values({
+    attachmentEventHash: laterEventHash,
+    blobId: original.blobId,
+    detachedAt: new Date("2026-06-01T04:00:00.000Z"),
+    documentId: document.id,
+    documentManifestHash: document.manifestHash,
+    id: laterBindingId,
+    slotId: "slot-later",
+  });
+
+  const existingTargets = await db
+    .select()
+    .from(blobContentKeyTargets)
+    .where(eq(blobContentKeyTargets.bindingId, original.bindingId));
+  const template = existingTargets[0];
+  if (!template) throw new Error("Expected existing target row");
+  const laterTarget = {
+    bindingId: laterBindingId,
+    containerId: template.containerId,
+    containerKeyEpoch: template.containerKeyEpoch,
+    containerKeyEpochId: template.containerKeyEpochId,
+    containerManifestHash: template.containerManifestHash,
+    documentId: document.id,
+  };
+  const nextTargetHash = await computeBlobContentKeyTargetHash([laterTarget]);
+  await db
+    .update(blobContentKeyEpochs)
+    .set({ targetHash: nextTargetHash })
+    .where(eq(blobContentKeyEpochs.blobId, original.blobId));
+  await db
+    .delete(blobContentKeyTargets)
+    .where(eq(blobContentKeyTargets.bindingId, original.bindingId));
+  await db.insert(blobContentKeyTargets).values({
+    blobContentKeyEpochId: template.blobContentKeyEpochId,
+    bundleTargetHash: nextTargetHash,
+    ...laterTarget,
+    ...contentKeyEnvelopeFixture("Blob", `wrapped:${laterBindingId}`),
+  });
+
+  const response = await route.request(
+    `/documents/${document.id}/attachments/recoverable`,
+    { headers: { Authorization: `Bearer ${owner.token}` } },
+  );
+  expect(response.status).toBe(200);
+  const listed = ListRecoverableDocumentAttachmentsResponseSchema.parse(
+    await response.json(),
+  );
+  expect(listed).toHaveLength(1);
+  expect(listed[0]?.bindingId).toBe(laterBindingId);
+  expect(listed[0]?.blobKekTargets.activeBindingIds).toEqual([laterBindingId]);
+  expect(listed[0]?.blobKekTargets.blobKeyTargetHash).toBe(nextTargetHash);
+  // Write authorization keeps its original write-time targets because its hash
+  // differs from the derived `blobKekTargets`.
+  expect(listed[0]?.writeAuthorization.targets).toBeDefined();
+  expect(listed[0]?.writeAuthorization.activeBindingIds).toEqual([
+    original.bindingId,
+  ]);
 });

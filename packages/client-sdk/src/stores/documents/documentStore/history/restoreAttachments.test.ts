@@ -1,0 +1,282 @@
+import { expect, test } from "bun:test";
+import { createTestExecSql } from "@tearleads/test-utils";
+import { createBlobAttachmentServiceFixture } from "../../../../../test/helpers/workflows/blobAttachmentServiceFixture";
+import {
+  createBlobBytesResponse,
+  createFixtureBinding,
+  createUploadedAttachmentFixture,
+} from "../../../../../test/helpers/workflows/blobHydration";
+import {
+  type DocumentAttachment,
+  getDocumentAttachments,
+} from "../../../../data/documents/documentContent";
+import { defaultDocumentProjectorRegistry } from "../../../../data/documents/documentKinds";
+import { sqlDocumentsPersistence } from "../../../../data/persistence/documents/documentsPersistence";
+import { createDomainScope } from "../../../../data/shared/domainScope";
+import {
+  attachmentContentSha256,
+  createMemoryBlobStore,
+} from "../../../../workflows/blobs";
+import type { PrincipalPolicyService } from "../../../../workflows/principals/principalPolicyService";
+import type { DocumentsRuntime } from "../../types";
+import { attachFilesToDocumentStore } from "../attachments";
+import { noopDocumentStorePersistenceEffects } from "../documentStore.testFixtures";
+import { ensureDocumentStoreReady } from "../initialization";
+import { createDocumentStoreState, type DocumentStoreState } from "../state";
+import { restoreDocumentStoreContent } from "./restoreContent";
+
+const noop = () => undefined;
+
+function utf8(text: string): Uint8Array<ArrayBuffer> {
+  return new Uint8Array(new TextEncoder().encode(text));
+}
+
+function liveAttachments(state: DocumentStoreState): DocumentAttachment[] {
+  if (!state.doc) throw new Error("Expected initialized document");
+  return getDocumentAttachments(state.doc);
+}
+
+async function openAttachmentRestoreStore(input: {
+  readonly blobAttachments?: DocumentsRuntime["blobAttachments"];
+  readonly blobStore?: ReturnType<typeof createMemoryBlobStore>;
+  readonly documentId?: string | null;
+  readonly encapsulationKeyPair?: DocumentsRuntime["crypto"]["encapsulationKeyPair"];
+  readonly execSql: DocumentsRuntime["infra"]["execSql"];
+  readonly localId: string;
+  readonly online?: boolean;
+  readonly principalPolicies?: PrincipalPolicyService;
+}): Promise<{
+  readonly blobStore: ReturnType<typeof createMemoryBlobStore>;
+  readonly state: DocumentStoreState;
+}> {
+  const blobStore = input.blobStore ?? createMemoryBlobStore();
+  const runtime = {
+    apiClient: {} as DocumentsRuntime["apiClient"],
+    auth: {
+      isAuthenticated: Boolean(input.online),
+      organizationId: "org-1",
+      userId: "user-1",
+    },
+    blobAttachments: input.blobAttachments ?? ({} as never),
+    crypto: {
+      encapsulationKeyPair: input.encapsulationKeyPair ?? {
+        publicKey: new Uint8Array(32),
+        secretKey: new Uint8Array(32),
+      },
+      signingFingerprint: null,
+      signingKeyPair: null,
+    },
+    infra: {
+      blobStore,
+      dbStatus: "ready",
+      documentProjectors: defaultDocumentProjectorRegistry,
+      execSql: input.execSql,
+    },
+    principalPolicies:
+      input.principalPolicies ??
+      ({
+        createWarmer: () => async () => undefined,
+      } as unknown as PrincipalPolicyService),
+    resolveTrustedUserIdentity: async () => null,
+    state: {
+      containerId: "container",
+      domainScope: createDomainScope(),
+      events: [],
+      online: Boolean(input.online),
+      peerScope: null,
+    },
+    util: { log: noop, logError: noop },
+  } as unknown as DocumentsRuntime;
+
+  const state = createDocumentStoreState(
+    input.localId,
+    runtime,
+    sqlDocumentsPersistence,
+    noopDocumentStorePersistenceEffects,
+    input.documentId ?? null,
+    "seed",
+  );
+  if (!(await ensureDocumentStoreReady(state, noop))) {
+    throw new Error("Expected store to initialize");
+  }
+  return { blobStore, state };
+}
+
+test("restoreContent reuses verified local blob bytes and keeps unrelated live attachments", async () => {
+  const { close, execSql } = await createTestExecSql("restore-att-local");
+  try {
+    await sqlDocumentsPersistence.ensureSchema(execSql);
+    const { blobStore, state } = await openAttachmentRestoreStore({
+      execSql,
+      localId: "doc-local-reuse",
+    });
+
+    const liveBytes = utf8("unrelated live file");
+    await attachFilesToDocumentStore(state, noop, [
+      { bytes: liveBytes, mimeType: "text/plain", name: "live.txt" },
+    ]);
+
+    const missingBytes = utf8("cached locally");
+    const missingSha = await attachmentContentSha256(missingBytes);
+    const missingTarget: DocumentAttachment = {
+      byteLength: missingBytes.byteLength,
+      contentSha256: missingSha,
+      mimeType: "text/plain",
+      name: "cached.txt",
+      slotId: "slot-cached",
+    };
+    await blobStore.writeBytes("local-cache-key", missingBytes);
+    state.attachmentStorageKeyBySlotId["slot-cached"] = "local-cache-key";
+
+    const restored = await restoreDocumentStoreContent(state, noop, {
+      attachments: [missingTarget],
+      rows: [],
+      structuredFields: {},
+      text: "restored text",
+    });
+
+    expect(restored).toBe(true);
+    const attachments = liveAttachments(state);
+    expect(attachments.map((item) => item.name).sort()).toEqual([
+      "cached.txt",
+      "live.txt",
+    ]);
+    expect(state.snapshot.text).toBe("restored text");
+  } finally {
+    close();
+  }
+});
+
+test("restoreContent skips remote recovery when every target attachment already matches live", async () => {
+  const { close, execSql } = await createTestExecSql("restore-att-skip");
+  try {
+    await sqlDocumentsPersistence.ensureSchema(execSql);
+    let remoteLists = 0;
+    const fixture = await createUploadedAttachmentFixture();
+    const service = createBlobAttachmentServiceFixture({
+      api: {
+        getDocumentWriterProjection: async () => fixture.writerProjection,
+        getRecoverableDocumentAttachmentBytes: async () => null,
+        listRecoverableDocumentAttachments: async () => {
+          remoteLists += 1;
+          return [];
+        },
+      },
+      encapsulationSecretKey: fixture.secretKey,
+      execSql,
+    });
+    const { state } = await openAttachmentRestoreStore({
+      blobAttachments: service,
+      documentId: fixture.writerProjection.documentId,
+      encapsulationKeyPair: {
+        publicKey: new Uint8Array(32),
+        secretKey: fixture.secretKey,
+      },
+      execSql,
+      localId: "doc-skip-matching",
+      online: true,
+    });
+
+    await attachFilesToDocumentStore(state, noop, [
+      { bytes: fixture.bytes, mimeType: "text/plain", name: "existing.txt" },
+    ]);
+    const live = liveAttachments(state)[0];
+    if (!live) throw new Error("Expected attached slot");
+
+    const restored = await restoreDocumentStoreContent(state, noop, {
+      attachments: [live],
+      rows: [],
+      structuredFields: {},
+      text: "updated text",
+    });
+
+    expect(restored).toBe(true);
+    expect(remoteLists).toBe(0);
+    expect(liveAttachments(state)).toHaveLength(1);
+  } finally {
+    close();
+  }
+});
+
+test("restoreContent performs partial remote recovery and aborts cleanly if stillCurrent expires mid-download", async () => {
+  const fixture = await createUploadedAttachmentFixture();
+  await sqlDocumentsPersistence.ensureSchema(fixture.execSql);
+  const recoverable = {
+    ...createFixtureBinding(fixture),
+    detachedAt: "2026-06-01T00:00:00.000Z",
+  };
+  const prunedTarget: DocumentAttachment = {
+    byteLength: 5,
+    contentSha256: "f".repeat(64),
+    mimeType: "text/plain",
+    name: "pruned.txt",
+    slotId: "slot-pruned",
+  };
+
+  let expireDuringDownload = false;
+  let current = true;
+  const service = createBlobAttachmentServiceFixture({
+    api: {
+      getDocumentWriterProjection: async () => fixture.writerProjection,
+      getRecoverableDocumentAttachmentBytes: async (_documentId, blobId) => {
+        if (expireDuringDownload) {
+          current = false;
+        }
+        return createBlobBytesResponse({
+          blobId,
+          encryptedBytes: fixture.stagedBlob.encryptedBytes,
+          sha256: fixture.stagedBlob.sha256,
+        });
+      },
+      listRecoverableDocumentAttachments: async () => [recoverable],
+    },
+    encapsulationSecretKey: fixture.secretKey,
+    execSql: fixture.execSql,
+  });
+
+  // 1. Guard expiring mid-download aborts attachment write without throwing.
+  expireDuringDownload = true;
+  const aborted = await openAttachmentRestoreStore({
+    blobAttachments: service,
+    documentId: fixture.writerProjection.documentId,
+    encapsulationKeyPair: {
+      publicKey: new Uint8Array(32),
+      secretKey: fixture.secretKey,
+    },
+    execSql: fixture.execSql,
+    localId: "doc-expire-mid-download",
+    online: true,
+  });
+  aborted.state.resolveProjectionUserKey = fixture.resolveProjectionUserKey;
+  expect(
+    await restoreDocumentStoreContent(
+      aborted.state,
+      noop,
+      {
+        attachments: [fixture.attachment],
+        rows: [],
+        structuredFields: {},
+        text: "text before expire",
+      },
+      { stillCurrent: () => current },
+    ),
+  ).toBe(true);
+  expect(liveAttachments(aborted.state)).toEqual([]);
+
+  // 2. Partial recovery on the same store: available attachment restores while
+  // pruned one skips without breaking text restore.
+  expireDuringDownload = false;
+  current = true;
+  expect(
+    await restoreDocumentStoreContent(aborted.state, noop, {
+      attachments: [fixture.attachment, prunedTarget],
+      rows: [],
+      structuredFields: {},
+      text: "partial restored",
+    }),
+  ).toBe(true);
+  expect(aborted.state.snapshot.text).toBe("partial restored");
+  expect(liveAttachments(aborted.state).map((item) => item.slotId)).toEqual([
+    fixture.attachment.slotId,
+  ]);
+});

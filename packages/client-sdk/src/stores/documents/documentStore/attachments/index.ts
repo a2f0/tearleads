@@ -5,7 +5,10 @@ import {
 import { addDocumentAttachments } from "../../../../data/documents/documentContent";
 import type { PendingAttachmentRecord } from "../../../../workflows/documents";
 import { requestDocumentStoreSync } from "../../registry";
-import type { DocumentAttachmentUpload } from "../../types";
+import type {
+  DocumentAttachmentUpload,
+  DocumentMutationGuard,
+} from "../../types";
 import {
   deleteUnreferencedStagedAttachmentBytes,
   installPendingAttachmentRows,
@@ -141,15 +144,26 @@ async function persistAttachedFiles(
   requestDocumentStoreSync(state);
 }
 
+function isSlotAttachmentWriteCurrent(
+  state: DocumentStoreState,
+  writeGeneration: AttachmentWriteGeneration,
+  options: DocumentMutationGuard,
+): boolean {
+  return (
+    isAttachmentWriteGenerationCurrent(state, writeGeneration) &&
+    options.stillCurrent?.() !== false
+  );
+}
+
 async function persistSlotAttachmentFile(
   state: DocumentStoreState,
   slotId: string,
   file: DocumentAttachmentUpload,
   writeGeneration: AttachmentWriteGeneration,
+  options: DocumentMutationGuard = {},
 ) {
-  if (!isAttachmentWriteGenerationCurrent(state, writeGeneration)) return;
+  if (!isSlotAttachmentWriteCurrent(state, writeGeneration, options)) return;
   const currentDoc = state.doc;
-
   if (!currentDoc || !canAttachFiles(state)) {
     state.runtime.util.log(
       "Documents: slot attachments require a local key package.",
@@ -157,16 +171,15 @@ async function persistSlotAttachmentFile(
     return;
   }
   const generation = captureDocumentStoreSyncGeneration(state, currentDoc);
-  if (!generation) {
-    return;
-  }
+  if (!generation) return;
 
   const replacementAttachment = await buildAttachmentIntent(slotId, file);
   if (
-    !isAttachmentWriteGenerationCurrent(state, writeGeneration) ||
+    !isSlotAttachmentWriteCurrent(state, writeGeneration, options) ||
     state.doc !== currentDoc
-  )
+  ) {
     return;
+  }
   const rollbackSnapshot = exportFullHistorySnapshot(currentDoc).slice();
   addDocumentAttachments(currentDoc, [replacementAttachment]);
   const attachmentUpdate = pendingDeltaSinceBase(state, currentDoc);
@@ -313,10 +326,12 @@ export async function replaceAttachmentInDocumentStore(
   scheduleSync: () => void,
   slotId: string,
   file: DocumentAttachmentUpload,
+  options: DocumentMutationGuard = {},
 ) {
   let ready: boolean;
   try {
     ready = await ensureDocumentStoreReady(state, scheduleSync);
+    if (options.stillCurrent?.() === false) ready = false;
   } catch (error) {
     reportDocumentStoreWriteFailure(state, ATTACHMENT_FAILURE_MESSAGE, error);
     return;
@@ -333,7 +348,13 @@ export async function replaceAttachmentInDocumentStore(
     state.writeChain
       .catch(() => undefined)
       .then(async () =>
-        persistSlotAttachmentFile(state, slotId, file, writeGeneration),
+        persistSlotAttachmentFile(
+          state,
+          slotId,
+          file,
+          writeGeneration,
+          options,
+        ),
       )
       .catch((error: unknown) => {
         reportDocumentStoreWriteFailure(
