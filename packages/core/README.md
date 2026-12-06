@@ -7,12 +7,12 @@ Protobuf-generated TypeScript bindings.
 
 | Path | Responsibility |
 | --- | --- |
-| `proto/` | Protobuf v3 wire and FFI schemas, linted with Buf |
-| `crates/tearleads-proto/` | Rust Protobuf bindings compiled via `protox` and `prost-build` |
+| `proto/` | Protobuf v3 service and message schemas, linted with Buf |
+| `crates/tearleads-proto/` | Generated Rust message types, service handler traits, and RPC dispatchers (`protox` + `prost-build`) |
 | `crates/tearleads-core/` | Pure, Sans-I/O Rust crypto and protocol logic (no WASM/JS/I/O) |
 | `crates/tearleads-wasm/` | Thin `wasm32-unknown-unknown` `wasm-bindgen` FFI boundary |
-| `src/` | Generated Protobuf TypeScript codecs and typed WASM wrapper |
-| `scripts/` | WASM build and Protobuf codegen freshness scripts |
+| `src/` | Generated Protobuf TypeScript codecs + synchronous service clients and minimal RPC transport |
+| `scripts/` | WASM build, `@bufbuild/protoplugin` client generator, and Protobuf codegen freshness scripts |
 
 ## Commands
 

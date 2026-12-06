@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { cpus } from "node:os";
 import { resolve } from "node:path";
-import { TearleadsCoreClient } from "@tearleads/core";
+import { createPqcClient, type PqcServiceClient } from "@tearleads/core";
 import { loadLocalWasmTransport } from "@tearleads/core/bun";
 import {
   generateKemKeyPair,
@@ -88,7 +88,7 @@ interface WrappedRecipient {
 }
 
 async function wrapDekWithCore(
-  core: TearleadsCoreClient,
+  pqc: PqcServiceClient,
   dek: Uint8Array,
   publicKey: Uint8Array,
 ): Promise<WrappedRecipient[]> {
@@ -99,7 +99,7 @@ async function wrapDekWithCore(
     throw new Error("Recipient public key has invalid length");
   }
   const keyFingerprint = await toSha256Hex(publicKey);
-  const { ciphertext, sharedSecret } = core.mlKem1024Encapsulate(publicKey);
+  const { ciphertext, sharedSecret } = pqc.mlKem1024Encapsulate({ publicKey });
   const wrappingKey = await crypto.subtle.importKey(
     "raw",
     sharedSecret.slice(),
@@ -125,7 +125,7 @@ async function wrapDekWithCore(
 }
 
 async function unwrapDekWithCore(
-  core: TearleadsCoreClient,
+  pqc: PqcServiceClient,
   recipients: readonly WrappedRecipient[],
   secretKey: Uint8Array,
 ): Promise<Uint8Array> {
@@ -148,7 +148,10 @@ async function unwrapDekWithCore(
   if (wrappedKey.length < AES_GCM_TAG_BYTES) {
     throw new Error("Wrapped key ciphertext is too short");
   }
-  const sharedSecret = core.mlKem1024Decapsulate(kemCipherText, secretKey);
+  const { sharedSecret } = pqc.mlKem1024Decapsulate({
+    ciphertext: kemCipherText,
+    secretKey,
+  });
   const wrappingKey = await crypto.subtle.importKey(
     "raw",
     sharedSecret.slice(),
@@ -187,7 +190,7 @@ interface BenchFixtures {
   readonly dsaPublicKey: Uint8Array;
   readonly dsaSecretKey: Uint8Array;
   readonly signature: Uint8Array;
-  readonly batchItems: readonly {
+  readonly batchItems: {
     readonly signature: Uint8Array;
     readonly message: Uint8Array;
     readonly publicKey: Uint8Array;
@@ -197,16 +200,14 @@ interface BenchFixtures {
   readonly wrappedByCrypto: Awaited<ReturnType<typeof wrapDekForRecipients>>;
 }
 
-async function prepareFixtures(
-  core: TearleadsCoreClient,
-): Promise<BenchFixtures> {
+async function prepareFixtures(pqc: PqcServiceClient): Promise<BenchFixtures> {
   const dsaSeed = new Uint8Array(32).map((_, i) => i);
   const kemSeed = new Uint8Array(64).map((_, i) => i);
   const message = new Uint8Array(1024).map((_, i) => (i * 31) & 0xff);
   const dek = new Uint8Array(32).map((_, i) => (i * 17 + 5) & 0xff);
 
   const dsaPair = generateSigningKeyPair(dsaSeed);
-  const coreDsaPair = core.mlDsa87Keygen(dsaSeed);
+  const coreDsaPair = pqc.mlDsa87Keygen({ seed: dsaSeed });
   if (
     Buffer.compare(dsaPair.signingPublicKey, coreDsaPair.publicKey) !== 0 ||
     Buffer.compare(dsaPair.signingPrivateKey, coreDsaPair.secretKey) !== 0
@@ -217,11 +218,17 @@ async function prepareFixtures(
   }
 
   const signature = sign(message, dsaPair.signingPrivateKey);
-  const coreSignature = core.mlDsa87Sign(message, coreDsaPair.secretKey, {
+  const { signature: coreSignature } = pqc.mlDsa87Sign({
+    message,
+    secretKey: coreDsaPair.secretKey,
     deterministic: true,
   });
   if (
-    !core.mlDsa87Verify(signature, message, dsaPair.signingPublicKey) ||
+    !pqc.mlDsa87Verify({
+      signature,
+      message,
+      publicKey: dsaPair.signingPublicKey,
+    }).valid ||
     !verify(coreSignature, message, dsaPair.signingPublicKey)
   ) {
     throw new Error(
@@ -230,7 +237,7 @@ async function prepareFixtures(
   }
 
   const kemPair = generateKemKeyPair(kemSeed);
-  const coreKemPair = core.mlKem1024Keygen(kemSeed);
+  const coreKemPair = pqc.mlKem1024Keygen({ seed: kemSeed });
   if (
     Buffer.compare(kemPair.publicKey, coreKemPair.publicKey) !== 0 ||
     Buffer.compare(kemPair.secretKey, coreKemPair.secretKey) !== 0
@@ -242,7 +249,7 @@ async function prepareFixtures(
 
   const wrappedByCrypto = await wrapDekForRecipients(dek, [kemPair.publicKey]);
   const unwrappedByCore = await unwrapDekWithCore(
-    core,
+    pqc,
     wrappedByCrypto,
     kemPair.secretKey,
   );
@@ -272,7 +279,7 @@ async function prepareFixtures(
 }
 
 function buildDsaSpecs(
-  core: TearleadsCoreClient,
+  pqc: PqcServiceClient,
   fx: BenchFixtures,
 ): readonly OperationSpec[] {
   return [
@@ -285,7 +292,7 @@ function buildDsaSpecs(
         generateSigningKeyPair(fx.dsaSeed);
       },
       runWasm: () => {
-        core.mlDsa87Keygen(fx.dsaSeed);
+        pqc.mlDsa87Keygen({ seed: fx.dsaSeed });
       },
     },
     {
@@ -297,7 +304,10 @@ function buildDsaSpecs(
         sign(fx.message, fx.dsaSecretKey);
       },
       runWasm: () => {
-        core.mlDsa87Sign(fx.message, fx.dsaSecretKey);
+        pqc.mlDsa87Sign({
+          message: fx.message,
+          secretKey: fx.dsaSecretKey,
+        });
       },
     },
     {
@@ -311,7 +321,13 @@ function buildDsaSpecs(
         }
       },
       runWasm: () => {
-        if (!core.mlDsa87Verify(fx.signature, fx.message, fx.dsaPublicKey)) {
+        if (
+          !pqc.mlDsa87Verify({
+            signature: fx.signature,
+            message: fx.message,
+            publicKey: fx.dsaPublicKey,
+          }).valid
+        ) {
           throw new Error("core verify failed");
         }
       },
@@ -329,7 +345,7 @@ function buildDsaSpecs(
         }
       },
       runWasm: () => {
-        if (!core.mlDsa87VerifyBatch(fx.batchItems).allValid) {
+        if (!pqc.mlDsa87VerifyBatch({ items: fx.batchItems }).allValid) {
           throw new Error("core batch verify failed");
         }
       },
@@ -338,7 +354,7 @@ function buildDsaSpecs(
 }
 
 function buildKemSpecs(
-  core: TearleadsCoreClient,
+  pqc: PqcServiceClient,
   fx: BenchFixtures,
 ): readonly OperationSpec[] {
   return [
@@ -351,7 +367,7 @@ function buildKemSpecs(
         generateKemKeyPair(fx.kemSeed);
       },
       runWasm: () => {
-        core.mlKem1024Keygen(fx.kemSeed);
+        pqc.mlKem1024Keygen({ seed: fx.kemSeed });
       },
     },
     {
@@ -363,7 +379,7 @@ function buildKemSpecs(
         await wrapDekForRecipients(fx.dek, [fx.kemPublicKey]);
       },
       runWasm: async () => {
-        await wrapDekWithCore(core, fx.dek, fx.kemPublicKey);
+        await wrapDekWithCore(pqc, fx.dek, fx.kemPublicKey);
       },
     },
     {
@@ -375,7 +391,7 @@ function buildKemSpecs(
         await unwrapDek(fx.wrappedByCrypto, fx.kemSecretKey);
       },
       runWasm: async () => {
-        await unwrapDekWithCore(core, fx.wrappedByCrypto, fx.kemSecretKey);
+        await unwrapDekWithCore(pqc, fx.wrappedByCrypto, fx.kemSecretKey);
       },
     },
   ];
@@ -419,14 +435,14 @@ export async function runRustCoreBenchmarks(
   options: RunRustCoreBenchmarksOptions,
 ): Promise<RustCoreRunEntry> {
   const transport = await loadLocalWasmTransport();
-  const core = new TearleadsCoreClient(transport);
+  const pqc = createPqcClient(transport);
   const [wasm, fixtures] = await Promise.all([
     readWasmSize(),
-    prepareFixtures(core),
+    prepareFixtures(pqc),
   ]);
   const specs = [
-    ...buildDsaSpecs(core, fixtures),
-    ...buildKemSpecs(core, fixtures),
+    ...buildDsaSpecs(pqc, fixtures),
+    ...buildKemSpecs(pqc, fixtures),
   ];
   const operations: RustCoreOperationBenchmark[] = [];
   for (const spec of specs) {

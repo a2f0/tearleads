@@ -2,39 +2,21 @@ syntax = "proto3";
 
 package tearleads.core.v1;
 
-// Top-level request envelope sent across the JS <-> WASM FFI boundary.
-message CoreRequest {
-  oneof payload {
-    PingRequest ping = 1;
-    Sha256Request sha256 = 2;
-    CanonicalEnvelopeHashRequest canonical_envelope_hash = 3;
-    MlDsa87KeygenRequest ml_dsa87_keygen = 4;
-    MlDsa87SignRequest ml_dsa87_sign = 5;
-    MlDsa87VerifyRequest ml_dsa87_verify = 6;
-    MlDsa87VerifyBatchRequest ml_dsa87_verify_batch = 7;
-    MlKem1024KeygenRequest ml_kem1024_keygen = 8;
-    MlKem1024EncapsulateRequest ml_kem1024_encapsulate = 9;
-    MlKem1024DecapsulateRequest ml_kem1024_decapsulate = 10;
-    MlKem1024ValidatePublicKeyRequest ml_kem1024_validate_public_key = 11;
-  }
+// Generic RPC request envelope sent across the JS <-> WASM FFI boundary.
+// `method` is the fully qualified Protobuf RPC name, e.g.
+// "tearleads.core.v1.PqcService/MlDsa87Sign", and `payload` is the encoded
+// request message.
+message RpcRequest {
+  string method = 1;
+  bytes payload = 2;
 }
 
-// Top-level response envelope returned from the WASM boundary.
+// Generic RPC response envelope returned from the WASM boundary.
 // Structured errors are returned inside this message rather than panicking.
-message CoreResponse {
-  oneof payload {
-    ErrorResponse error = 1;
-    PingResponse ping = 2;
-    Sha256Response sha256 = 3;
-    CanonicalEnvelopeHashResponse canonical_envelope_hash = 4;
-    MlDsa87KeygenResponse ml_dsa87_keygen = 5;
-    MlDsa87SignResponse ml_dsa87_sign = 6;
-    MlDsa87VerifyResponse ml_dsa87_verify = 7;
-    MlDsa87VerifyBatchResponse ml_dsa87_verify_batch = 8;
-    MlKem1024KeygenResponse ml_kem1024_keygen = 9;
-    MlKem1024EncapsulateResponse ml_kem1024_encapsulate = 10;
-    MlKem1024DecapsulateResponse ml_kem1024_decapsulate = 11;
-    MlKem1024ValidatePublicKeyResponse ml_kem1024_validate_public_key = 12;
+message RpcResponse {
+  oneof result {
+    bytes payload = 1;
+    ErrorResponse error = 2;
   }
 }
 
@@ -43,11 +25,31 @@ enum ErrorCode {
   ERROR_CODE_DECODE_ERROR = 1;
   ERROR_CODE_INVALID_ARGUMENT = 2;
   ERROR_CODE_INTERNAL = 3;
+  ERROR_CODE_UNIMPLEMENTED = 4;
 }
 
 message ErrorResponse {
   ErrorCode code = 1;
   string message = 2;
+}
+
+// Core diagnostics and canonical hashing primitives.
+service CoreService {
+  rpc Ping(PingRequest) returns (PingResponse);
+  rpc Sha256(Sha256Request) returns (Sha256Response);
+  rpc CanonicalEnvelopeHash(CanonicalEnvelopeHashRequest) returns (CanonicalEnvelopeHashResponse);
+}
+
+// Post-quantum cryptography primitives (FIPS 204 ML-DSA-87 and FIPS 203 ML-KEM-1024).
+service PqcService {
+  rpc MlDsa87Keygen(MlDsa87KeygenRequest) returns (MlDsa87KeygenResponse);
+  rpc MlDsa87Sign(MlDsa87SignRequest) returns (MlDsa87SignResponse);
+  rpc MlDsa87Verify(MlDsa87VerifyRequest) returns (MlDsa87VerifyResponse);
+  rpc MlDsa87VerifyBatch(MlDsa87VerifyBatchRequest) returns (MlDsa87VerifyBatchResponse);
+  rpc MlKem1024Keygen(MlKem1024KeygenRequest) returns (MlKem1024KeygenResponse);
+  rpc MlKem1024Encapsulate(MlKem1024EncapsulateRequest) returns (MlKem1024EncapsulateResponse);
+  rpc MlKem1024Decapsulate(MlKem1024DecapsulateRequest) returns (MlKem1024DecapsulateResponse);
+  rpc MlKem1024ValidatePublicKey(MlKem1024ValidatePublicKeyRequest) returns (MlKem1024ValidatePublicKeyResponse);
 }
 
 message PingRequest {

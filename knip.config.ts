@@ -227,7 +227,7 @@ const baseConfig = {
     },
     "packages/core": {
       entry: ["src/**/*.test.ts"],
-      project: ["src/**/*.ts"],
+      project: ["src/**/*.ts", "scripts/**/*.ts"],
       ignore: ["src/generated/**"],
       ignoreBinaries: ["buf", "cargo-deny"],
     },
