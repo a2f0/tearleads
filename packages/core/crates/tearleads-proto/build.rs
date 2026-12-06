@@ -1,17 +1,144 @@
-//! Compiles the repository's `.proto` schemas into Rust types using `protox`
-//! and `prost-build` without requiring a system `protoc` binary.
+//! Compiles the repository's `.proto` schemas into Rust message types, service
+//! handler traits, and RPC dispatchers using `protox` and `prost-build` without
+//! requiring a system `protoc` binary.
 
-use std::path::PathBuf;
+use std::fmt::Write as _;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+struct TearleadsServiceGenerator;
+
+impl prost_build::ServiceGenerator for TearleadsServiceGenerator {
+    fn generate(&mut self, service: prost_build::Service, buf: &mut String) {
+        let trait_name = format!("{}Handler", service.name);
+        let dispatch_fn_name = format!("dispatch_{}", to_snake_case(&service.name));
+
+        let _ = writeln!(buf);
+        let _ = writeln!(
+            buf,
+            "/// Generated handler trait for `{}`.",
+            service.proto_name
+        );
+        let _ = writeln!(buf, "pub trait {trait_name} {{");
+        let _ = writeln!(buf, "    type Error;");
+        for method in &service.methods {
+            assert!(
+                !method.client_streaming && !method.server_streaming,
+                "streaming RPC {}.{} is not supported across the unary WASM FFI boundary",
+                service.proto_name,
+                method.proto_name
+            );
+            let _ = writeln!(
+                buf,
+                "    fn {name}(&self, request: {input}) -> Result<{output}, Self::Error>;",
+                name = method.name,
+                input = method.input_type,
+                output = method.output_type,
+            );
+        }
+        let _ = writeln!(buf, "}}");
+
+        let _ = writeln!(buf);
+        let _ = writeln!(
+            buf,
+            "/// Generated binary RPC dispatcher for `{}`.",
+            service.proto_name
+        );
+        let _ = writeln!(buf, "pub fn {dispatch_fn_name}<H, E>(");
+        let _ = writeln!(buf, "    handler: &H,");
+        let _ = writeln!(buf, "    method: &str,");
+        let _ = writeln!(buf, "    payload: &[u8],");
+        let _ = writeln!(
+            buf,
+            "    on_decode_error: impl FnOnce(prost::DecodeError) -> E,"
+        );
+        let _ = writeln!(buf, ") -> Option<Result<Vec<u8>, E>>");
+        let _ = writeln!(buf, "where");
+        let _ = writeln!(buf, "    H: {trait_name}<Error = E>,");
+        let _ = writeln!(buf, "{{");
+        let _ = writeln!(buf, "    match method {{");
+        for method in &service.methods {
+            let full_method = if service.package.is_empty() {
+                format!("{}/{}", service.proto_name, method.proto_name)
+            } else {
+                format!(
+                    "{}.{}/{}",
+                    service.package, service.proto_name, method.proto_name
+                )
+            };
+            let _ = writeln!(buf, "        \"{full_method}\" => Some(");
+            let _ = writeln!(
+                buf,
+                "            <{input} as prost::Message>::decode(payload)",
+                input = method.input_type
+            );
+            let _ = writeln!(buf, "                .map_err(on_decode_error)");
+            let _ = writeln!(
+                buf,
+                "                .and_then(|req| handler.{name}(req))",
+                name = method.name
+            );
+            let _ = writeln!(
+                buf,
+                "                .map(|resp| prost::Message::encode_to_vec(&resp)),"
+            );
+            let _ = writeln!(buf, "        ),");
+        }
+        let _ = writeln!(buf, "        _ => None,");
+        let _ = writeln!(buf, "    }}");
+        let _ = writeln!(buf, "}}");
+    }
+}
+
+fn to_snake_case(pascal: &str) -> String {
+    let mut out = String::with_capacity(pascal.len() + 4);
+    for (idx, ch) in pascal.chars().enumerate() {
+        if ch.is_uppercase() {
+            if idx > 0 {
+                out.push('_');
+            }
+            for lower in ch.to_lowercase() {
+                out.push(lower);
+            }
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+fn collect_proto_files(
+    dir: &Path,
+    out: &mut Vec<PathBuf>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    for entry in fs::read_dir(dir)? {
+        let path = entry?.path();
+        if path.is_dir() {
+            collect_proto_files(&path, out)?;
+        } else if path.extension().and_then(|ext| ext.to_str()) == Some("proto") {
+            out.push(path);
+        }
+    }
+    Ok(())
+}
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let manifest_dir = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR")?);
     let proto_root = manifest_dir.join("../../proto");
-    let core_proto = proto_root.join("tearleads/core/v1/core.proto");
 
-    println!("cargo:rerun-if-changed={}", core_proto.display());
+    let mut proto_files = Vec::new();
+    collect_proto_files(&proto_root, &mut proto_files)?;
+    proto_files.sort();
 
-    let file_descriptors = protox::compile([&core_proto], [&proto_root])?;
-    prost_build::Config::new().compile_fds(file_descriptors)?;
+    println!("cargo:rerun-if-changed={}", proto_root.display());
+    for file in &proto_files {
+        println!("cargo:rerun-if-changed={}", file.display());
+    }
+
+    let file_descriptors = protox::compile(&proto_files, [&proto_root])?;
+    let mut config = prost_build::Config::new();
+    config.service_generator(Box::new(TearleadsServiceGenerator));
+    config.compile_fds(file_descriptors)?;
 
     Ok(())
 }

@@ -75,6 +75,14 @@ and every member crate opts in via `[lints] workspace = true`:
   `wasm-opt -Oz` so Cloudflare Workers can use `initSync({ module })` with a
   static `.wasm` import while web, Capacitor, Electrobun, and Bun hosts load
   from bytes or URL.
+- **Generated service boundaries**: define unary Protobuf `service` RPCs in
+  [proto](../../packages/core/proto/).
+  [build.rs](../../packages/core/crates/tearleads-proto/build.rs) generates Rust
+  handler traits and binary RPC dispatchers, while
+  [protocGenTearleads.ts](../../packages/core/scripts/protocGenTearleads.ts)
+  generates synchronous TypeScript clients under
+  [generated](../../packages/core/src/generated/). Avoid hand-rolled per-method
+  client wrappers.
 - **Schema governance**: `buf lint` enforces Protobuf style;
   [checkProtoGenerated.sh](../../packages/core/scripts/checkProtoGenerated.sh)
   verifies committed TypeScript bindings under

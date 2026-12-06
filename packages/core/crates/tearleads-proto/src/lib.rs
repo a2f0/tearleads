@@ -1,6 +1,6 @@
 //! Generated Protobuf message types for Tearleads core.
 
-pub use prost::Message;
+pub use prost::{DecodeError, Message};
 
 /// Protobuf package `tearleads.core.v1`.
 #[allow(

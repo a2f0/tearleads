@@ -2,191 +2,73 @@
 // @generated from file tearleads/core/v1/core.proto (package tearleads.core.v1, syntax proto3)
 /* eslint-disable */
 
-import type { GenEnum, GenFile, GenMessage } from "@bufbuild/protobuf/codegenv2";
-import { enumDesc, fileDesc, messageDesc } from "@bufbuild/protobuf/codegenv2";
+import type { GenEnum, GenFile, GenMessage, GenService } from "@bufbuild/protobuf/codegenv2";
+import { enumDesc, fileDesc, messageDesc, serviceDesc } from "@bufbuild/protobuf/codegenv2";
 import type { Message } from "@bufbuild/protobuf";
 
 /**
  * Describes the file tearleads/core/v1/core.proto.
  */
 export const file_tearleads_core_v1_core: GenFile = /*@__PURE__*/
-  fileDesc("Chx0ZWFybGVhZHMvY29yZS92MS9jb3JlLnByb3RvEhF0ZWFybGVhZHMuY29yZS52MSKzBgoLQ29yZVJlcXVlc3QSLgoEcGluZxgBIAEoCzIeLnRlYXJsZWFkcy5jb3JlLnYxLlBpbmdSZXF1ZXN0SAASMgoGc2hhMjU2GAIgASgLMiAudGVhcmxlYWRzLmNvcmUudjEuU2hhMjU2UmVxdWVzdEgAElIKF2Nhbm9uaWNhbF9lbnZlbG9wZV9oYXNoGAMgASgLMi8udGVhcmxlYWRzLmNvcmUudjEuQ2Fub25pY2FsRW52ZWxvcGVIYXNoUmVxdWVzdEgAEkIKD21sX2RzYTg3X2tleWdlbhgEIAEoCzInLnRlYXJsZWFkcy5jb3JlLnYxLk1sRHNhODdLZXlnZW5SZXF1ZXN0SAASPgoNbWxfZHNhODdfc2lnbhgFIAEoCzIlLnRlYXJsZWFkcy5jb3JlLnYxLk1sRHNhODdTaWduUmVxdWVzdEgAEkIKD21sX2RzYTg3X3ZlcmlmeRgGIAEoCzInLnRlYXJsZWFkcy5jb3JlLnYxLk1sRHNhODdWZXJpZnlSZXF1ZXN0SAASTQoVbWxfZHNhODdfdmVyaWZ5X2JhdGNoGAcgASgLMiwudGVhcmxlYWRzLmNvcmUudjEuTWxEc2E4N1ZlcmlmeUJhdGNoUmVxdWVzdEgAEkYKEW1sX2tlbTEwMjRfa2V5Z2VuGAggASgLMikudGVhcmxlYWRzLmNvcmUudjEuTWxLZW0xMDI0S2V5Z2VuUmVxdWVzdEgAElAKFm1sX2tlbTEwMjRfZW5jYXBzdWxhdGUYCSABKAsyLi50ZWFybGVhZHMuY29yZS52MS5NbEtlbTEwMjRFbmNhcHN1bGF0ZVJlcXVlc3RIABJQChZtbF9rZW0xMDI0X2RlY2Fwc3VsYXRlGAogASgLMi4udGVhcmxlYWRzLmNvcmUudjEuTWxLZW0xMDI0RGVjYXBzdWxhdGVSZXF1ZXN0SAASXgoebWxfa2VtMTAyNF92YWxpZGF0ZV9wdWJsaWNfa2V5GAsgASgLMjQudGVhcmxlYWRzLmNvcmUudjEuTWxLZW0xMDI0VmFsaWRhdGVQdWJsaWNLZXlSZXF1ZXN0SABCCQoHcGF5bG9hZCLyBgoMQ29yZVJlc3BvbnNlEjEKBWVycm9yGAEgASgLMiAudGVhcmxlYWRzLmNvcmUudjEuRXJyb3JSZXNwb25zZUgAEi8KBHBpbmcYAiABKAsyHy50ZWFybGVhZHMuY29yZS52MS5QaW5nUmVzcG9uc2VIABIzCgZzaGEyNTYYAyABKAsyIS50ZWFybGVhZHMuY29yZS52MS5TaGEyNTZSZXNwb25zZUgAElMKF2Nhbm9uaWNhbF9lbnZlbG9wZV9oYXNoGAQgASgLMjAudGVhcmxlYWRzLmNvcmUudjEuQ2Fub25pY2FsRW52ZWxvcGVIYXNoUmVzcG9uc2VIABJDCg9tbF9kc2E4N19rZXlnZW4YBSABKAsyKC50ZWFybGVhZHMuY29yZS52MS5NbERzYTg3S2V5Z2VuUmVzcG9uc2VIABI/Cg1tbF9kc2E4N19zaWduGAYgASgLMiYudGVhcmxlYWRzLmNvcmUudjEuTWxEc2E4N1NpZ25SZXNwb25zZUgAEkMKD21sX2RzYTg3X3ZlcmlmeRgHIAEoCzIoLnRlYXJsZWFkcy5jb3JlLnYxLk1sRHNhODdWZXJpZnlSZXNwb25zZUgAEk4KFW1sX2RzYTg3X3ZlcmlmeV9iYXRjaBgIIAEoCzItLnRlYXJsZWFkcy5jb3JlLnYxLk1sRHNhODdWZXJpZnlCYXRjaFJlc3BvbnNlSAASRwoRbWxfa2VtMTAyNF9rZXlnZW4YCSABKAsyKi50ZWFybGVhZHMuY29yZS52MS5NbEtlbTEwMjRLZXlnZW5SZXNwb25zZUgAElEKFm1sX2tlbTEwMjRfZW5jYXBzdWxhdGUYCiABKAsyLy50ZWFybGVhZHMuY29yZS52MS5NbEtlbTEwMjRFbmNhcHN1bGF0ZVJlc3BvbnNlSAASUQoWbWxfa2VtMTAyNF9kZWNhcHN1bGF0ZRgLIAEoCzIvLnRlYXJsZWFkcy5jb3JlLnYxLk1sS2VtMTAyNERlY2Fwc3VsYXRlUmVzcG9uc2VIABJfCh5tbF9rZW0xMDI0X3ZhbGlkYXRlX3B1YmxpY19rZXkYDCABKAsyNS50ZWFybGVhZHMuY29yZS52MS5NbEtlbTEwMjRWYWxpZGF0ZVB1YmxpY0tleVJlc3BvbnNlSABCCQoHcGF5bG9hZCJMCg1FcnJvclJlc3BvbnNlEioKBGNvZGUYASABKA4yHC50ZWFybGVhZHMuY29yZS52MS5FcnJvckNvZGUSDwoHbWVzc2FnZRgCIAEoCSIeCgtQaW5nUmVxdWVzdBIPCgdtZXNzYWdlGAEgASgJIjUKDFBpbmdSZXNwb25zZRIPCgdtZXNzYWdlGAEgASgJEhQKDGNvcmVfdmVyc2lvbhgCIAEoCSIdCg1TaGEyNTZSZXF1ZXN0EgwKBGRhdGEYASABKAwiLQoOU2hhMjU2UmVzcG9uc2USDgoGZGlnZXN0GAEgASgMEgsKA2hleBgCIAEoCSJQChxDYW5vbmljYWxFbnZlbG9wZUhhc2hSZXF1ZXN0Eg4KBmRvbWFpbhgBIAEoCRIPCgd2ZXJzaW9uGAIgASgNEg8KB3BheWxvYWQYAyABKAwiPAodQ2Fub25pY2FsRW52ZWxvcGVIYXNoUmVzcG9uc2USDgoGZGlnZXN0GAEgASgMEgsKA2hleBgCIAEoCSIkChRNbERzYTg3S2V5Z2VuUmVxdWVzdBIMCgRzZWVkGAEgASgMIj8KFU1sRHNhODdLZXlnZW5SZXNwb25zZRISCgpwdWJsaWNfa2V5GAEgASgMEhIKCnNlY3JldF9rZXkYAiABKAwidQoSTWxEc2E4N1NpZ25SZXF1ZXN0Eg8KB21lc3NhZ2UYASABKAwSEgoKc2VjcmV0X2tleRgCIAEoDBISCgpyYW5kb21uZXNzGAMgASgMEg8KB2NvbnRleHQYBCABKAwSFQoNZGV0ZXJtaW5pc3RpYxgFIAEoCCIoChNNbERzYTg3U2lnblJlc3BvbnNlEhEKCXNpZ25hdHVyZRgBIAEoDCJfChRNbERzYTg3VmVyaWZ5UmVxdWVzdBIRCglzaWduYXR1cmUYASABKAwSDwoHbWVzc2FnZRgCIAEoDBISCgpwdWJsaWNfa2V5GAMgASgMEg8KB2NvbnRleHQYBCABKAwiJgoVTWxEc2E4N1ZlcmlmeVJlc3BvbnNlEg0KBXZhbGlkGAEgASgIIlMKGU1sRHNhODdWZXJpZnlCYXRjaFJlcXVlc3QSNgoFaXRlbXMYASADKAsyJy50ZWFybGVhZHMuY29yZS52MS5NbERzYTg3VmVyaWZ5UmVxdWVzdCJAChpNbERzYTg3VmVyaWZ5QmF0Y2hSZXNwb25zZRIRCglhbGxfdmFsaWQYASABKAgSDwoHcmVzdWx0cxgCIAMoCCImChZNbEtlbTEwMjRLZXlnZW5SZXF1ZXN0EgwKBHNlZWQYASABKAwiQQoXTWxLZW0xMDI0S2V5Z2VuUmVzcG9uc2USEgoKcHVibGljX2tleRgBIAEoDBISCgpzZWNyZXRfa2V5GAIgASgMIj8KG01sS2VtMTAyNEVuY2Fwc3VsYXRlUmVxdWVzdBISCgpwdWJsaWNfa2V5GAEgASgMEgwKBHNlZWQYAiABKAwiSQocTWxLZW0xMDI0RW5jYXBzdWxhdGVSZXNwb25zZRISCgpjaXBoZXJ0ZXh0GAEgASgMEhUKDXNoYXJlZF9zZWNyZXQYAiABKAwiRQobTWxLZW0xMDI0RGVjYXBzdWxhdGVSZXF1ZXN0EhIKCmNpcGhlcnRleHQYASABKAwSEgoKc2VjcmV0X2tleRgCIAEoDCI1ChxNbEtlbTEwMjREZWNhcHN1bGF0ZVJlc3BvbnNlEhUKDXNoYXJlZF9zZWNyZXQYASABKAwiNwohTWxLZW0xMDI0VmFsaWRhdGVQdWJsaWNLZXlSZXF1ZXN0EhIKCnB1YmxpY19rZXkYASABKAwiMwoiTWxLZW0xMDI0VmFsaWRhdGVQdWJsaWNLZXlSZXNwb25zZRINCgV2YWxpZBgBIAEoCCp+CglFcnJvckNvZGUSGgoWRVJST1JfQ09ERV9VTlNQRUNJRklFRBAAEhsKF0VSUk9SX0NPREVfREVDT0RFX0VSUk9SEAESHwobRVJST1JfQ09ERV9JTlZBTElEX0FSR1VNRU5UEAISFwoTRVJST1JfQ09ERV9JTlRFUk5BTBADYgZwcm90bzM");
+  fileDesc("Chx0ZWFybGVhZHMvY29yZS92MS9jb3JlLnByb3RvEhF0ZWFybGVhZHMuY29yZS52MSItCgpScGNSZXF1ZXN0Eg4KBm1ldGhvZBgBIAEoCRIPCgdwYXlsb2FkGAIgASgMIl0KC1JwY1Jlc3BvbnNlEhEKB3BheWxvYWQYASABKAxIABIxCgVlcnJvchgCIAEoCzIgLnRlYXJsZWFkcy5jb3JlLnYxLkVycm9yUmVzcG9uc2VIAEIICgZyZXN1bHQiTAoNRXJyb3JSZXNwb25zZRIqCgRjb2RlGAEgASgOMhwudGVhcmxlYWRzLmNvcmUudjEuRXJyb3JDb2RlEg8KB21lc3NhZ2UYAiABKAkiHgoLUGluZ1JlcXVlc3QSDwoHbWVzc2FnZRgBIAEoCSI1CgxQaW5nUmVzcG9uc2USDwoHbWVzc2FnZRgBIAEoCRIUCgxjb3JlX3ZlcnNpb24YAiABKAkiHQoNU2hhMjU2UmVxdWVzdBIMCgRkYXRhGAEgASgMIi0KDlNoYTI1NlJlc3BvbnNlEg4KBmRpZ2VzdBgBIAEoDBILCgNoZXgYAiABKAkiUAocQ2Fub25pY2FsRW52ZWxvcGVIYXNoUmVxdWVzdBIOCgZkb21haW4YASABKAkSDwoHdmVyc2lvbhgCIAEoDRIPCgdwYXlsb2FkGAMgASgMIjwKHUNhbm9uaWNhbEVudmVsb3BlSGFzaFJlc3BvbnNlEg4KBmRpZ2VzdBgBIAEoDBILCgNoZXgYAiABKAkiJAoUTWxEc2E4N0tleWdlblJlcXVlc3QSDAoEc2VlZBgBIAEoDCI/ChVNbERzYTg3S2V5Z2VuUmVzcG9uc2USEgoKcHVibGljX2tleRgBIAEoDBISCgpzZWNyZXRfa2V5GAIgASgMInUKEk1sRHNhODdTaWduUmVxdWVzdBIPCgdtZXNzYWdlGAEgASgMEhIKCnNlY3JldF9rZXkYAiABKAwSEgoKcmFuZG9tbmVzcxgDIAEoDBIPCgdjb250ZXh0GAQgASgMEhUKDWRldGVybWluaXN0aWMYBSABKAgiKAoTTWxEc2E4N1NpZ25SZXNwb25zZRIRCglzaWduYXR1cmUYASABKAwiXwoUTWxEc2E4N1ZlcmlmeVJlcXVlc3QSEQoJc2lnbmF0dXJlGAEgASgMEg8KB21lc3NhZ2UYAiABKAwSEgoKcHVibGljX2tleRgDIAEoDBIPCgdjb250ZXh0GAQgASgMIiYKFU1sRHNhODdWZXJpZnlSZXNwb25zZRINCgV2YWxpZBgBIAEoCCJTChlNbERzYTg3VmVyaWZ5QmF0Y2hSZXF1ZXN0EjYKBWl0ZW1zGAEgAygLMicudGVhcmxlYWRzLmNvcmUudjEuTWxEc2E4N1ZlcmlmeVJlcXVlc3QiQAoaTWxEc2E4N1ZlcmlmeUJhdGNoUmVzcG9uc2USEQoJYWxsX3ZhbGlkGAEgASgIEg8KB3Jlc3VsdHMYAiADKAgiJgoWTWxLZW0xMDI0S2V5Z2VuUmVxdWVzdBIMCgRzZWVkGAEgASgMIkEKF01sS2VtMTAyNEtleWdlblJlc3BvbnNlEhIKCnB1YmxpY19rZXkYASABKAwSEgoKc2VjcmV0X2tleRgCIAEoDCI/ChtNbEtlbTEwMjRFbmNhcHN1bGF0ZVJlcXVlc3QSEgoKcHVibGljX2tleRgBIAEoDBIMCgRzZWVkGAIgASgMIkkKHE1sS2VtMTAyNEVuY2Fwc3VsYXRlUmVzcG9uc2USEgoKY2lwaGVydGV4dBgBIAEoDBIVCg1zaGFyZWRfc2VjcmV0GAIgASgMIkUKG01sS2VtMTAyNERlY2Fwc3VsYXRlUmVxdWVzdBISCgpjaXBoZXJ0ZXh0GAEgASgMEhIKCnNlY3JldF9rZXkYAiABKAwiNQocTWxLZW0xMDI0RGVjYXBzdWxhdGVSZXNwb25zZRIVCg1zaGFyZWRfc2VjcmV0GAEgASgMIjcKIU1sS2VtMTAyNFZhbGlkYXRlUHVibGljS2V5UmVxdWVzdBISCgpwdWJsaWNfa2V5GAEgASgMIjMKIk1sS2VtMTAyNFZhbGlkYXRlUHVibGljS2V5UmVzcG9uc2USDQoFdmFsaWQYASABKAgqnAEKCUVycm9yQ29kZRIaChZFUlJPUl9DT0RFX1VOU1BFQ0lGSUVEEAASGwoXRVJST1JfQ09ERV9ERUNPREVfRVJST1IQARIfChtFUlJPUl9DT0RFX0lOVkFMSURfQVJHVU1FTlQQAhIXChNFUlJPUl9DT0RFX0lOVEVSTkFMEAMSHAoYRVJST1JfQ09ERV9VTklNUExFTUVOVEVEEAQyoQIKC0NvcmVTZXJ2aWNlEkcKBFBpbmcSHi50ZWFybGVhZHMuY29yZS52MS5QaW5nUmVxdWVzdBofLnRlYXJsZWFkcy5jb3JlLnYxLlBpbmdSZXNwb25zZRJNCgZTaGEyNTYSIC50ZWFybGVhZHMuY29yZS52MS5TaGEyNTZSZXF1ZXN0GiEudGVhcmxlYWRzLmNvcmUudjEuU2hhMjU2UmVzcG9uc2USegoVQ2Fub25pY2FsRW52ZWxvcGVIYXNoEi8udGVhcmxlYWRzLmNvcmUudjEuQ2Fub25pY2FsRW52ZWxvcGVIYXNoUmVxdWVzdBowLnRlYXJsZWFkcy5jb3JlLnYxLkNhbm9uaWNhbEVudmVsb3BlSGFzaFJlc3BvbnNlMo0HCgpQcWNTZXJ2aWNlEmIKDU1sRHNhODdLZXlnZW4SJy50ZWFybGVhZHMuY29yZS52MS5NbERzYTg3S2V5Z2VuUmVxdWVzdBooLnRlYXJsZWFkcy5jb3JlLnYxLk1sRHNhODdLZXlnZW5SZXNwb25zZRJcCgtNbERzYTg3U2lnbhIlLnRlYXJsZWFkcy5jb3JlLnYxLk1sRHNhODdTaWduUmVxdWVzdBomLnRlYXJsZWFkcy5jb3JlLnYxLk1sRHNhODdTaWduUmVzcG9uc2USYgoNTWxEc2E4N1ZlcmlmeRInLnRlYXJsZWFkcy5jb3JlLnYxLk1sRHNhODdWZXJpZnlSZXF1ZXN0GigudGVhcmxlYWRzLmNvcmUudjEuTWxEc2E4N1ZlcmlmeVJlc3BvbnNlEnEKEk1sRHNhODdWZXJpZnlCYXRjaBIsLnRlYXJsZWFkcy5jb3JlLnYxLk1sRHNhODdWZXJpZnlCYXRjaFJlcXVlc3QaLS50ZWFybGVhZHMuY29yZS52MS5NbERzYTg3VmVyaWZ5QmF0Y2hSZXNwb25zZRJoCg9NbEtlbTEwMjRLZXlnZW4SKS50ZWFybGVhZHMuY29yZS52MS5NbEtlbTEwMjRLZXlnZW5SZXF1ZXN0GioudGVhcmxlYWRzLmNvcmUudjEuTWxLZW0xMDI0S2V5Z2VuUmVzcG9uc2USdwoUTWxLZW0xMDI0RW5jYXBzdWxhdGUSLi50ZWFybGVhZHMuY29yZS52MS5NbEtlbTEwMjRFbmNhcHN1bGF0ZVJlcXVlc3QaLy50ZWFybGVhZHMuY29yZS52MS5NbEtlbTEwMjRFbmNhcHN1bGF0ZVJlc3BvbnNlEncKFE1sS2VtMTAyNERlY2Fwc3VsYXRlEi4udGVhcmxlYWRzLmNvcmUudjEuTWxLZW0xMDI0RGVjYXBzdWxhdGVSZXF1ZXN0Gi8udGVhcmxlYWRzLmNvcmUudjEuTWxLZW0xMDI0RGVjYXBzdWxhdGVSZXNwb25zZRKJAQoaTWxLZW0xMDI0VmFsaWRhdGVQdWJsaWNLZXkSNC50ZWFybGVhZHMuY29yZS52MS5NbEtlbTEwMjRWYWxpZGF0ZVB1YmxpY0tleVJlcXVlc3QaNS50ZWFybGVhZHMuY29yZS52MS5NbEtlbTEwMjRWYWxpZGF0ZVB1YmxpY0tleVJlc3BvbnNlYgZwcm90bzM");
 
 /**
- * Top-level request envelope sent across the JS <-> WASM FFI boundary.
+ * Generic RPC request envelope sent across the JS <-> WASM FFI boundary.
+ * `method` is the fully qualified Protobuf RPC name, e.g.
+ * "tearleads.core.v1.PqcService/MlDsa87Sign", and `payload` is the encoded
+ * request message.
  *
- * @generated from message tearleads.core.v1.CoreRequest
+ * @generated from message tearleads.core.v1.RpcRequest
  */
-export type CoreRequest = Message<"tearleads.core.v1.CoreRequest"> & {
+export type RpcRequest = Message<"tearleads.core.v1.RpcRequest"> & {
   /**
-   * @generated from oneof tearleads.core.v1.CoreRequest.payload
+   * @generated from field: string method = 1;
    */
-  payload: {
-    /**
-     * @generated from field: tearleads.core.v1.PingRequest ping = 1;
-     */
-    value: PingRequest;
-    case: "ping";
-  } | {
-    /**
-     * @generated from field: tearleads.core.v1.Sha256Request sha256 = 2;
-     */
-    value: Sha256Request;
-    case: "sha256";
-  } | {
-    /**
-     * @generated from field: tearleads.core.v1.CanonicalEnvelopeHashRequest canonical_envelope_hash = 3;
-     */
-    value: CanonicalEnvelopeHashRequest;
-    case: "canonicalEnvelopeHash";
-  } | {
-    /**
-     * @generated from field: tearleads.core.v1.MlDsa87KeygenRequest ml_dsa87_keygen = 4;
-     */
-    value: MlDsa87KeygenRequest;
-    case: "mlDsa87Keygen";
-  } | {
-    /**
-     * @generated from field: tearleads.core.v1.MlDsa87SignRequest ml_dsa87_sign = 5;
-     */
-    value: MlDsa87SignRequest;
-    case: "mlDsa87Sign";
-  } | {
-    /**
-     * @generated from field: tearleads.core.v1.MlDsa87VerifyRequest ml_dsa87_verify = 6;
-     */
-    value: MlDsa87VerifyRequest;
-    case: "mlDsa87Verify";
-  } | {
-    /**
-     * @generated from field: tearleads.core.v1.MlDsa87VerifyBatchRequest ml_dsa87_verify_batch = 7;
-     */
-    value: MlDsa87VerifyBatchRequest;
-    case: "mlDsa87VerifyBatch";
-  } | {
-    /**
-     * @generated from field: tearleads.core.v1.MlKem1024KeygenRequest ml_kem1024_keygen = 8;
-     */
-    value: MlKem1024KeygenRequest;
-    case: "mlKem1024Keygen";
-  } | {
-    /**
-     * @generated from field: tearleads.core.v1.MlKem1024EncapsulateRequest ml_kem1024_encapsulate = 9;
-     */
-    value: MlKem1024EncapsulateRequest;
-    case: "mlKem1024Encapsulate";
-  } | {
-    /**
-     * @generated from field: tearleads.core.v1.MlKem1024DecapsulateRequest ml_kem1024_decapsulate = 10;
-     */
-    value: MlKem1024DecapsulateRequest;
-    case: "mlKem1024Decapsulate";
-  } | {
-    /**
-     * @generated from field: tearleads.core.v1.MlKem1024ValidatePublicKeyRequest ml_kem1024_validate_public_key = 11;
-     */
-    value: MlKem1024ValidatePublicKeyRequest;
-    case: "mlKem1024ValidatePublicKey";
-  } | { case: undefined; value?: undefined };
+  method: string;
+
+  /**
+   * @generated from field: bytes payload = 2;
+   */
+  payload: Uint8Array;
 };
 
 /**
- * Describes the message tearleads.core.v1.CoreRequest.
- * Use `create(CoreRequestSchema)` to create a new message.
+ * Describes the message tearleads.core.v1.RpcRequest.
+ * Use `create(RpcRequestSchema)` to create a new message.
  */
-export const CoreRequestSchema: GenMessage<CoreRequest> = /*@__PURE__*/
+export const RpcRequestSchema: GenMessage<RpcRequest> = /*@__PURE__*/
   messageDesc(file_tearleads_core_v1_core, 0);
 
 /**
- * Top-level response envelope returned from the WASM boundary.
+ * Generic RPC response envelope returned from the WASM boundary.
  * Structured errors are returned inside this message rather than panicking.
  *
- * @generated from message tearleads.core.v1.CoreResponse
+ * @generated from message tearleads.core.v1.RpcResponse
  */
-export type CoreResponse = Message<"tearleads.core.v1.CoreResponse"> & {
+export type RpcResponse = Message<"tearleads.core.v1.RpcResponse"> & {
   /**
-   * @generated from oneof tearleads.core.v1.CoreResponse.payload
+   * @generated from oneof tearleads.core.v1.RpcResponse.result
    */
-  payload: {
+  result: {
     /**
-     * @generated from field: tearleads.core.v1.ErrorResponse error = 1;
+     * @generated from field: bytes payload = 1;
+     */
+    value: Uint8Array;
+    case: "payload";
+  } | {
+    /**
+     * @generated from field: tearleads.core.v1.ErrorResponse error = 2;
      */
     value: ErrorResponse;
     case: "error";
-  } | {
-    /**
-     * @generated from field: tearleads.core.v1.PingResponse ping = 2;
-     */
-    value: PingResponse;
-    case: "ping";
-  } | {
-    /**
-     * @generated from field: tearleads.core.v1.Sha256Response sha256 = 3;
-     */
-    value: Sha256Response;
-    case: "sha256";
-  } | {
-    /**
-     * @generated from field: tearleads.core.v1.CanonicalEnvelopeHashResponse canonical_envelope_hash = 4;
-     */
-    value: CanonicalEnvelopeHashResponse;
-    case: "canonicalEnvelopeHash";
-  } | {
-    /**
-     * @generated from field: tearleads.core.v1.MlDsa87KeygenResponse ml_dsa87_keygen = 5;
-     */
-    value: MlDsa87KeygenResponse;
-    case: "mlDsa87Keygen";
-  } | {
-    /**
-     * @generated from field: tearleads.core.v1.MlDsa87SignResponse ml_dsa87_sign = 6;
-     */
-    value: MlDsa87SignResponse;
-    case: "mlDsa87Sign";
-  } | {
-    /**
-     * @generated from field: tearleads.core.v1.MlDsa87VerifyResponse ml_dsa87_verify = 7;
-     */
-    value: MlDsa87VerifyResponse;
-    case: "mlDsa87Verify";
-  } | {
-    /**
-     * @generated from field: tearleads.core.v1.MlDsa87VerifyBatchResponse ml_dsa87_verify_batch = 8;
-     */
-    value: MlDsa87VerifyBatchResponse;
-    case: "mlDsa87VerifyBatch";
-  } | {
-    /**
-     * @generated from field: tearleads.core.v1.MlKem1024KeygenResponse ml_kem1024_keygen = 9;
-     */
-    value: MlKem1024KeygenResponse;
-    case: "mlKem1024Keygen";
-  } | {
-    /**
-     * @generated from field: tearleads.core.v1.MlKem1024EncapsulateResponse ml_kem1024_encapsulate = 10;
-     */
-    value: MlKem1024EncapsulateResponse;
-    case: "mlKem1024Encapsulate";
-  } | {
-    /**
-     * @generated from field: tearleads.core.v1.MlKem1024DecapsulateResponse ml_kem1024_decapsulate = 11;
-     */
-    value: MlKem1024DecapsulateResponse;
-    case: "mlKem1024Decapsulate";
-  } | {
-    /**
-     * @generated from field: tearleads.core.v1.MlKem1024ValidatePublicKeyResponse ml_kem1024_validate_public_key = 12;
-     */
-    value: MlKem1024ValidatePublicKeyResponse;
-    case: "mlKem1024ValidatePublicKey";
   } | { case: undefined; value?: undefined };
 };
 
 /**
- * Describes the message tearleads.core.v1.CoreResponse.
- * Use `create(CoreResponseSchema)` to create a new message.
+ * Describes the message tearleads.core.v1.RpcResponse.
+ * Use `create(RpcResponseSchema)` to create a new message.
  */
-export const CoreResponseSchema: GenMessage<CoreResponse> = /*@__PURE__*/
+export const RpcResponseSchema: GenMessage<RpcResponse> = /*@__PURE__*/
   messageDesc(file_tearleads_core_v1_core, 1);
 
 /**
@@ -721,6 +603,11 @@ export enum ErrorCode {
    * @generated from enum value: ERROR_CODE_INTERNAL = 3;
    */
   INTERNAL = 3,
+
+  /**
+   * @generated from enum value: ERROR_CODE_UNIMPLEMENTED = 4;
+   */
+  UNIMPLEMENTED = 4,
 }
 
 /**
@@ -728,4 +615,110 @@ export enum ErrorCode {
  */
 export const ErrorCodeSchema: GenEnum<ErrorCode> = /*@__PURE__*/
   enumDesc(file_tearleads_core_v1_core, 0);
+
+/**
+ * Core diagnostics and canonical hashing primitives.
+ *
+ * @generated from service tearleads.core.v1.CoreService
+ */
+export const CoreService: GenService<{
+  /**
+   * @generated from rpc tearleads.core.v1.CoreService.Ping
+   */
+  ping: {
+    methodKind: "unary";
+    input: typeof PingRequestSchema;
+    output: typeof PingResponseSchema;
+  },
+  /**
+   * @generated from rpc tearleads.core.v1.CoreService.Sha256
+   */
+  sha256: {
+    methodKind: "unary";
+    input: typeof Sha256RequestSchema;
+    output: typeof Sha256ResponseSchema;
+  },
+  /**
+   * @generated from rpc tearleads.core.v1.CoreService.CanonicalEnvelopeHash
+   */
+  canonicalEnvelopeHash: {
+    methodKind: "unary";
+    input: typeof CanonicalEnvelopeHashRequestSchema;
+    output: typeof CanonicalEnvelopeHashResponseSchema;
+  },
+}> = /*@__PURE__*/
+  serviceDesc(file_tearleads_core_v1_core, 0);
+
+/**
+ * Post-quantum cryptography primitives (FIPS 204 ML-DSA-87 and FIPS 203 ML-KEM-1024).
+ *
+ * @generated from service tearleads.core.v1.PqcService
+ */
+export const PqcService: GenService<{
+  /**
+   * @generated from rpc tearleads.core.v1.PqcService.MlDsa87Keygen
+   */
+  mlDsa87Keygen: {
+    methodKind: "unary";
+    input: typeof MlDsa87KeygenRequestSchema;
+    output: typeof MlDsa87KeygenResponseSchema;
+  },
+  /**
+   * @generated from rpc tearleads.core.v1.PqcService.MlDsa87Sign
+   */
+  mlDsa87Sign: {
+    methodKind: "unary";
+    input: typeof MlDsa87SignRequestSchema;
+    output: typeof MlDsa87SignResponseSchema;
+  },
+  /**
+   * @generated from rpc tearleads.core.v1.PqcService.MlDsa87Verify
+   */
+  mlDsa87Verify: {
+    methodKind: "unary";
+    input: typeof MlDsa87VerifyRequestSchema;
+    output: typeof MlDsa87VerifyResponseSchema;
+  },
+  /**
+   * @generated from rpc tearleads.core.v1.PqcService.MlDsa87VerifyBatch
+   */
+  mlDsa87VerifyBatch: {
+    methodKind: "unary";
+    input: typeof MlDsa87VerifyBatchRequestSchema;
+    output: typeof MlDsa87VerifyBatchResponseSchema;
+  },
+  /**
+   * @generated from rpc tearleads.core.v1.PqcService.MlKem1024Keygen
+   */
+  mlKem1024Keygen: {
+    methodKind: "unary";
+    input: typeof MlKem1024KeygenRequestSchema;
+    output: typeof MlKem1024KeygenResponseSchema;
+  },
+  /**
+   * @generated from rpc tearleads.core.v1.PqcService.MlKem1024Encapsulate
+   */
+  mlKem1024Encapsulate: {
+    methodKind: "unary";
+    input: typeof MlKem1024EncapsulateRequestSchema;
+    output: typeof MlKem1024EncapsulateResponseSchema;
+  },
+  /**
+   * @generated from rpc tearleads.core.v1.PqcService.MlKem1024Decapsulate
+   */
+  mlKem1024Decapsulate: {
+    methodKind: "unary";
+    input: typeof MlKem1024DecapsulateRequestSchema;
+    output: typeof MlKem1024DecapsulateResponseSchema;
+  },
+  /**
+   * @generated from rpc tearleads.core.v1.PqcService.MlKem1024ValidatePublicKey
+   */
+  mlKem1024ValidatePublicKey: {
+    methodKind: "unary";
+    input: typeof MlKem1024ValidatePublicKeyRequestSchema;
+    output: typeof MlKem1024ValidatePublicKeyResponseSchema;
+  },
+}> = /*@__PURE__*/
+  serviceDesc(file_tearleads_core_v1_core, 1);
 
