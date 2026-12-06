@@ -30,8 +30,6 @@ function requestContext(
       input.method,
       input.path,
       input.options,
-      undefined,
-      undefined,
       input.operation,
     )
   );

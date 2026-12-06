@@ -46,7 +46,7 @@ export async function readSessionJson(
   path: string,
   options: RequestResultOptions,
   session: AbortSignal | undefined,
-  operation?: Pick<HttpOperation, "method" | "path">,
+  operation: Pick<HttpOperation, "method" | "path">,
 ): Promise<RequestResult<unknown>> {
   try {
     const data: unknown = await response.json();

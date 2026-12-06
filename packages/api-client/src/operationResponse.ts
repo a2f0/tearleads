@@ -178,6 +178,7 @@ export async function decodeJsonOperationResponse(
       path,
       options,
       session,
+      operation,
     );
     if (requestRetired(session, options))
       return retiredRequest(operation.method, path);

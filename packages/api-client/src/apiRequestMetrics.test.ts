@@ -224,6 +224,15 @@ test("reported failures are tracked per identity separately from raw HTTP attemp
   metrics.reset("alice");
   expect(metrics.getReportedFailures("alice").size).toBe(0);
   expect(metrics.getReportedFailures("bob").get("GET /auth/sessions")).toBe(1);
+
+  // A deferred report captured before reset(identity) is dropped after reset.
+  const staleReport = metrics.prepareReportedFailure(
+    "alice",
+    documentSyncOperation,
+  );
+  metrics.reset("alice");
+  staleReport();
+  expect(metrics.getReportedFailures("alice").size).toBe(0);
 });
 
 test("ApiRequestRuntime records reported failures only when failure.report or reportError runs", async () => {

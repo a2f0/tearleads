@@ -132,6 +132,25 @@ export class ApiRequestMetrics {
   }
 
   /**
+   * Returns a one-shot recorder bound to `identity`'s current reset generation
+   * so a deferred `failure.report()` arriving after `reset(identity)` is
+   * dropped, matching `begin()`.
+   */
+  prepareReportedFailure(
+    identity: string | null,
+    operation: Pick<HttpOperation, "method" | "path">,
+  ): () => void {
+    const generation = this.generations.get(identity) ?? 0;
+    let recorded = false;
+    return () => {
+      if (recorded) return;
+      recorded = true;
+      if ((this.generations.get(identity) ?? 0) !== generation) return;
+      this.recordReportedFailure(identity, operation);
+    };
+  }
+
+  /**
    * Records an unrecovered failure surfaced via `failure.report()` or
    * `reportError()`. Keyed by operation template only: never URLs or IDs.
    */

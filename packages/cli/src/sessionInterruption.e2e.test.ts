@@ -177,8 +177,14 @@ test("a one-session command reports expiry without reauthenticating", async () =
   expect(requests.at(-1)).toContain("/auth/logout");
   await withSession(
     { apiBaseUrl, recoveryKey: seedPhrase },
-    async ({ sdk }) => {
+    async ({ sdk, assertNoFailures }) => {
       expect(await sdk.session.listSessions()).toHaveLength(1);
+      expireNextSessionList = true;
+      expect(await sdk.session.listSessions()).toHaveLength(2);
+      expect(
+        sdk.apiRequests.getSnapshot(sdk.identity.signingFingerprint).failed,
+      ).toBeGreaterThanOrEqual(1);
+      assertNoFailures();
     },
   );
 });

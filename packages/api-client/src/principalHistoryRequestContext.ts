@@ -24,12 +24,12 @@ export class PrincipalHistoryRequestContext {
     private readonly method: HttpMethod,
     private readonly path: string,
     options: RequestResultOptions | undefined,
+    private readonly operation: Pick<HttpOperation, "method" | "path">,
     // Requests of one operation share the identity they started under.
     private readonly identity = PrincipalHistoryRequestContext.captureIdentity(
       runtime,
     ),
     readOnly = method === "GET",
-    private readonly operation?: Pick<HttpOperation, "method" | "path">,
   ) {
     this.readOnly = readOnly;
     this.options = {
@@ -55,9 +55,9 @@ export class PrincipalHistoryRequestContext {
       this.method,
       this.path,
       options,
+      this.operation,
       this.identity,
       this.readOnly,
-      this.operation,
     );
   }
 

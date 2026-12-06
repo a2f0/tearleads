@@ -195,6 +195,7 @@ test("caller headers override derived headers case-insensitively", async () => {
         kind: "network",
         message: "offline",
         method: "POST",
+        operation: challengeOperation,
         path: "/auth/challenge",
         status: null,
         statusText: "",

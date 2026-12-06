@@ -106,9 +106,8 @@ export async function* readPrincipalPolicyPages(
     "GET",
     firstPath,
     options,
-    identity,
-    undefined,
     getPrincipalPolicyOperation,
+    identity,
   );
   let pinned = resume?.current;
   let pinnedBytes = resume?.bytes;

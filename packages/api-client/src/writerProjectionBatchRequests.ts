@@ -72,9 +72,9 @@ async function runCitedBatchRead<T>(
     "POST",
     spec.path,
     options,
+    spec.operation,
     undefined,
     true,
-    spec.operation,
   );
   const held =
     options.headers !== undefined

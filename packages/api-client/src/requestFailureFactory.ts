@@ -16,7 +16,7 @@ export interface CreateRequestFailureInput {
   readonly method: HttpMethod;
   readonly networkError?: ApiNetworkError | undefined;
   readonly onError: () => ((message: string) => void) | null;
-  readonly operation?: Pick<HttpOperation, "method" | "path"> | undefined;
+  readonly operation: Pick<HttpOperation, "method" | "path">;
   readonly path: string;
   readonly status: number | null;
   readonly statusText: string;
@@ -25,8 +25,12 @@ export interface CreateRequestFailureInput {
 export function createRequestFailure(
   input: CreateRequestFailureInput,
 ): RequestFailure {
-  const identity = input.instrumentation?.getIdentity() ?? null;
-  let recordedReport = false;
+  const recordReport = input.instrumentation
+    ? input.instrumentation.metrics.prepareReportedFailure(
+        input.instrumentation.getIdentity(),
+        input.operation,
+      )
+    : undefined;
   return {
     ...(input.code === undefined ? {} : { code: input.code }),
     kind: input.kind,
@@ -37,13 +41,7 @@ export function createRequestFailure(
     path: input.path,
     report: () => {
       if (input.kind === "cancelled") return;
-      if (!recordedReport && input.operation) {
-        recordedReport = true;
-        input.instrumentation?.metrics.recordReportedFailure(
-          identity,
-          input.operation,
-        );
-      }
+      recordReport?.();
       input.onError()?.(input.message);
     },
     status: input.status,

@@ -72,9 +72,8 @@ export async function* readProjectionPolicyHistoryPages(
     "GET",
     "/principals/history",
     options,
-    identity,
-    undefined,
     getProjectionPolicyHistoryOperation,
+    identity,
   );
   let pinnedBytes: string | undefined;
   while (true) {
