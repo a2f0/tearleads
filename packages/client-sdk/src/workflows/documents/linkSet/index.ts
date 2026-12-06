@@ -118,7 +118,7 @@ function readDocumentLinkSetPreviousEpoch(
 async function buildDocumentLinkSetMutationPlan(
   input: BuildDocumentLinkSetMutationPlanInput & {
     contentKey?: Uint8Array | undefined;
-    contentKeyRotated?: boolean | undefined;
+    contentKeyRotated: boolean;
     priorEntries?:
       | readonly VerifiedDocumentContentKeyKeyringEntry[]
       | undefined;
@@ -153,8 +153,7 @@ async function buildDocumentLinkSetMutationPlan(
   const targetHash = await computeDocumentContentKeyTargetHash(
     targetState.targets,
   );
-  const contentKeyRotated =
-    input.contentKeyRotated ?? input.operation === "unlink";
+  const { contentKeyRotated } = input;
   const resolved = await resolveLinkSetBundleArtifacts({
     ...input,
     authorizingContainerPathRefs: eventPlan.authorizingContainerPathRefs,

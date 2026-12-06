@@ -67,6 +67,49 @@ test("linking an unedited document in a revoke-rotated folder heals its stale bu
   expectNoSecurityIncidents(world);
 }, 120_000);
 
+// Unlinking a stale-bundle document out of a revoke-rotated folder while it
+// remains linked to another folder also heals cleanly (`epoch 1 -> 2`) with
+// zero security incidents.
+test("unlinking a stale-bundle document from a revoke-rotated folder heals cleanly", async () => {
+  world = await World.create();
+  const { alice, bob, folder, document, aliceDevice } =
+    await sharedFolder(world);
+  const aux = await world.createFolder(alice, world.root(alice), "Aux");
+  const carol = await world.register("carol");
+  await world.addToOrganization(alice, carol);
+  await world.shareWithUser(alice, aux, carol);
+
+  // Link into `Aux` first while healthy, then revoke Bob on `Shared` so the
+  // document's bundle becomes stale across its linked folders, then unlink
+  // `Shared` without editing first.
+  await world.linkDocument(alice, document, aux);
+  await world.revoke(alice, folder, bob);
+  const apiClient =
+    aliceDevice.sdk.containerContents.workflowRuntime().apiClient;
+  const staleProjection = await apiClient.getDocumentWriterProjection(
+    document.documentId,
+  );
+  expect(staleProjection?.contentKeyBundleStale).toBe(true);
+  expect(staleProjection?.contentKeyBundle.contentKeyEpoch).toBe(1);
+
+  await world.unlinkDocument(alice, document, folder);
+
+  const healedProjection = await apiClient.getDocumentWriterProjection(
+    document.documentId,
+  );
+  expect(healedProjection?.contentKeyBundleStale).toBeUndefined();
+  expect(healedProjection?.contentKeyBundle.contentKeyEpoch).toBe(2);
+
+  await world.editDocument(alice, document, "seed\nafter stale unlink\n");
+  const carolDevice = carol.devices[0];
+  if (!carolDevice) throw new Error("Expected Carol's device");
+  expect(await readText(carolDevice, world.documentRef(document))).toBe(
+    "seed\nafter stale unlink\n",
+  );
+  await expectAccess(world, document);
+  expectNoSecurityIncidents(world);
+}, 120_000);
+
 // Same stale-bundle heal when the unedited document also holds an active
 // attachment: linking rewraps the attachment blob to the post-revocation
 // folder KEK and the newly linked folder KEK alongside healing the document

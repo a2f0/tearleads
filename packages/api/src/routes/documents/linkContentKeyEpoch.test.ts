@@ -146,8 +146,6 @@ test("a stale-bundle link rotates the content-key epoch with verified artifacts 
   expect(beforeProjection.contentKeyBundleStale).toBe(true);
   expect(beforeProjection.contentKeyBundle.contentKeyEpoch).toBe(1);
 
-  const currentRootTarget = beforeProjection.documentKekTargets.targets[0];
-  if (!currentRootTarget) throw new Error("Expected current root target");
   const linkRequest = await buildDocumentLinkRequest({
     child,
     createdDocument: {
@@ -156,16 +154,10 @@ test("a stale-bundle link rotates the content-key epoch with verified artifacts 
         ...createdDocument.contentKeyBundle,
         targets: [
           {
-            containerId: String(Reflect.get(currentRootTarget, "containerId")),
-            containerManifestHash: String(
-              Reflect.get(currentRootTarget, "containerManifestHash"),
-            ),
-            containerKeyEpochId: String(
-              Reflect.get(currentRootTarget, "containerKeyEpochId"),
-            ),
-            containerKeyEpoch: Number(
-              Reflect.get(currentRootTarget, "containerKeyEpoch"),
-            ),
+            containerId: revokedKek.containerId,
+            containerManifestHash: revokedManifest.manifestHash,
+            containerKeyEpochId: revokedKek.containerKeyEpochId,
+            containerKeyEpoch: revokedKek.containerKeyEpoch,
             ...contentKeyEnvelopeFixture(
               "Document",
               `document-key:${createdDocument.id}:healed-root`,

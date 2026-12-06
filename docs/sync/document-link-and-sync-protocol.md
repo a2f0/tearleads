@@ -123,9 +123,14 @@ every remaining linked container's verified current KEK public key
 ([DocumentKeyringReachability](../../formal/document-sync/DocumentKeyringReachability.md)).
 No rotation baseline or empty-frontier proof is required. A link adds a
 container at the current `contentKeyEpoch` (wrapping the active DEK to the new
-target's KEK public key) without advancing the epoch; the API unconditionally
-refuses any `document.link` request that attempts to advance `contentKeyEpoch`
-with `409`.
+target's KEK public key) without advancing the epoch whenever the stored
+content-key bundle's targets are still current; the API refuses any
+`document.link` request that attempts to advance `contentKeyEpoch` against
+current targets with `409`. When an existing linked container's KEK has rotated
+since the bundle was written (`contentKeyBundleStale: true`), `document.link`
+heals the stale bundle in flight by advancing `contentKeyEpoch` by one with the
+same verified `signedBundle`, `predecessorBridge`, `sealedKeyring`, and
+ML-KEM-1024 wraps to every resulting linked container's current KEK public key.
 
 Encrypted [Loro sync](./loro-e2ee-sync-protocol.md) uses
 `POST /documents/:documentId/sync`.
