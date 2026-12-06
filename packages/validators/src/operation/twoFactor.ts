@@ -2,8 +2,10 @@ import { z } from "zod";
 import {
   isTwoFactorConfirmationRequest,
   isTwoFactorEnableRequest,
+  isTwoFactorSetupRequest,
   TwoFactorConfirmationRequestSchema,
   TwoFactorEnableRequestSchema,
+  TwoFactorSetupRequestSchema,
 } from "../request";
 import {
   ErrorResponseSchema,
@@ -15,6 +17,7 @@ import {
   TwoFactorEnableResponseSchema,
   TwoFactorErrorResponseSchema,
   TwoFactorRecoveryCodesResponseSchema,
+  TwoFactorRootKeyRequiredResponseSchema,
   TwoFactorSetupResponseSchema,
   TwoFactorStatusResponseSchema,
 } from "../response";
@@ -54,16 +57,19 @@ export const getTwoFactorStatusOperation = defineJsonOperation({
 
 export const beginTwoFactorSetupOperation = defineJsonOperation({
   auth: "session",
+  body: TwoFactorSetupRequestSchema,
   failureResponses: {
+    400: ErrorResponseSchema,
     401: SessionFailureResponseSchema,
+    403: TwoFactorRootKeyRequiredResponseSchema,
     409: TwoFactorErrorResponseSchema,
     500: ErrorResponseSchema,
   },
-  failureStatuses: [401, 409, 500],
+  failureStatuses: [400, 401, 403, 409, 500],
   id: "auth.twoFactor.setup",
   summary: "Start authenticator setup",
   description:
-    "Creates a new authenticator secret for the signed-in identity and returns it as an `otpauth://` URI and in base32. Nothing changes at sign-in until `POST /auth/two-factor/enable` confirms a code from it; starting again replaces an unconfirmed secret. An identity that already has two-factor authentication turned on gets 409.",
+    "Creates a new authenticator secret for the signed-in identity and returns it as an `otpauth://` URI, in base32, and with a `setupChallenge` binding the pending secret. Requires an ML-DSA-87 signature from the identity's root signing key over a fresh `POST /auth/challenge` value for the root fingerprint (`tearleads.auth.two-factor-setup.v1`); paired device keys and missing or invalid proofs get 403 `two_factor_root_key_required`. Nothing changes at sign-in until `POST /auth/two-factor/enable` confirms a code from it; starting again replaces an unconfirmed secret. An identity that already has two-factor authentication turned on gets 409.",
   method: "POST",
   params: TwoFactorPathParamsSchema,
   path: "/auth/two-factor/setup",
@@ -75,12 +81,15 @@ export const beginTwoFactorSetupOperation = defineJsonOperation({
 export const enableTwoFactorOperation = defineJsonOperation({
   auth: "session",
   body: TwoFactorEnableRequestSchema,
-  failureResponses: codeCheckedFailureResponses,
-  failureStatuses: codeCheckedFailureStatuses,
+  failureResponses: {
+    ...codeCheckedFailureResponses,
+    403: TwoFactorRootKeyRequiredResponseSchema,
+  },
+  failureStatuses: [400, 401, 403, 409, 429, 500],
   id: "auth.twoFactor.enable",
   summary: "Turn on two-factor authentication",
   description:
-    "Confirms the pending authenticator with its current code and turns on two-factor authentication. The response carries ten single-use recovery codes, shown only once. The calling session counts as having passed a second factor; the identity's other sessions are revoked, so each device signs in again with a code. A wrong code returns 400 and repeated wrong codes lock code entry for a while with 429.",
+    "Confirms the pending authenticator with its current code and an ML-DSA-87 signature from the identity's root signing key over the pending `setupChallenge` (`tearleads.auth.two-factor-enable.v1`), turning on two-factor authentication. Missing or invalid root-key proofs return 403 `two_factor_root_key_required` before checking the authenticator code or advancing lockout counters. The response carries ten single-use recovery codes, shown only once. The calling session counts as having passed a second factor; the identity's other sessions are revoked, so each device signs in again with a code. A wrong code returns 400 and repeated wrong codes lock code entry for a while with 429.",
   method: "POST",
   params: TwoFactorPathParamsSchema,
   path: "/auth/two-factor/enable",
@@ -123,6 +132,7 @@ export const regenerateTwoFactorRecoveryCodesOperation = defineJsonOperation({
   },
 });
 
+export const isBeginTwoFactorSetupOperationRequest = isTwoFactorSetupRequest;
 export const isEnableTwoFactorOperationRequest = isTwoFactorEnableRequest;
 export const isTwoFactorConfirmationOperationRequest =
   isTwoFactorConfirmationRequest;

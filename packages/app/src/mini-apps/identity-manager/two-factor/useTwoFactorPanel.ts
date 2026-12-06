@@ -17,6 +17,8 @@ const REFUSALS: Readonly<Record<string, string>> = {
   [TWO_FACTOR_ERROR_CODES.invalidCode]: "That code did not match. Try again.",
   [TWO_FACTOR_ERROR_CODES.locked]:
     "Too many incorrect codes. Wait 15 minutes, then try again.",
+  [TWO_FACTOR_ERROR_CODES.rootKeyRequired]:
+    "Turning on two-factor authentication requires a device with your recovery phrase.",
   [TWO_FACTOR_ERROR_CODES.setupMissing]:
     "Setup expired. Start again to get a new key.",
 };

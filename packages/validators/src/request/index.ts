@@ -16,6 +16,7 @@ export {
   isCreateDevicePairingRequest,
   isTwoFactorConfirmationRequest,
   isTwoFactorEnableRequest,
+  isTwoFactorSetupRequest,
   isVerifyRequest,
   type TwoFactorConfirmationRequest,
   TwoFactorConfirmationRequestSchema,
@@ -26,6 +27,8 @@ export {
   TwoFactorLoginCodeSchema,
   type TwoFactorMethod,
   TwoFactorMethodSchema,
+  type TwoFactorSetupRequest,
+  TwoFactorSetupRequestSchema,
   type VerifyRequest,
   VerifyRequestSchema,
 } from "./auth";

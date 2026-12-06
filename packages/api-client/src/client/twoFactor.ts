@@ -8,6 +8,7 @@ import {
 import type {
   TwoFactorConfirmationRequest,
   TwoFactorEnableRequest,
+  TwoFactorSetupRequest,
 } from "@tearleads/validators/request";
 import type {
   TwoFactorEnableResponse,
@@ -16,7 +17,7 @@ import type {
   TwoFactorStatusResponse,
 } from "@tearleads/validators/response";
 import { bindPrototypeMethods } from "../requestInternals";
-import type { RequestResult } from "../types";
+import type { RequestResult, RequestResultOptions } from "../types";
 import type { ApiClientContext } from "./apiClientContext";
 
 /**
@@ -34,10 +35,18 @@ export class TwoFactorArea {
     });
   }
 
-  beginTwoFactorSetupResult(): Promise<RequestResult<TwoFactorSetupResponse>> {
-    return this.context.transport.requestResult(beginTwoFactorSetupOperation, {
-      params: {},
-    });
+  beginTwoFactorSetupResult(
+    input: TwoFactorSetupRequest,
+    options?: Pick<RequestResultOptions, "retryOnSessionExpired">,
+  ): Promise<RequestResult<TwoFactorSetupResponse>> {
+    return this.context.transport.requestResult(
+      beginTwoFactorSetupOperation,
+      {
+        body: input,
+        params: {},
+      },
+      options,
+    );
   }
 
   enableTwoFactorResult(

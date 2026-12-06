@@ -366,6 +366,7 @@ export {
   disableTwoFactorOperation,
   enableTwoFactorOperation,
   getTwoFactorStatusOperation,
+  isBeginTwoFactorSetupOperationRequest,
   isBeginTwoFactorSetupOperationResponse,
   isEnableTwoFactorOperationRequest,
   isEnableTwoFactorOperationResponse,

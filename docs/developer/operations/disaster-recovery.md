@@ -153,7 +153,7 @@ for everything it can reach. Today's fleet behavior under endpoint ransomware:
 
 | Attack | Result | Scenario |
 | --- | --- | --- |
-| 2FA hostage from a compromised seedless device | **Open gap (`#3625`):** if the user has not turned on two-factor yet, a stolen paired device holding no recovery phrase can call `twoFactor.beginSetup` and `enable` under an attacker secret, immediately revoking every other device session and locking out cold recovery with the 24-word recovery phrase (`two_factor_required`). When the user already turned on their own two-factor, the stolen device cannot disable it or rotate recovery codes, and root recovery with that second factor evicts the stolen device even after it removes honest devices. | [`ransomwareAccountHostage`](../../../packages/chaos-monkey/src/scenarios/ransomwareAccountHostage.test.ts) |
+| 2FA hostage from a compromised seedless device | **Prevented:** `POST /auth/two-factor/setup` and `POST /auth/two-factor/enable` require an ML-DSA-87 signature from the identity's root signing key (`users.signing_public_key`), rejecting paired device keys and forged proofs with `403 two_factor_root_key_required` before checking authenticator codes or advancing lockouts. A compromised seedless device cannot enroll attacker-controlled two-factor or block cold recovery with the 24-word recovery phrase. When the user already enabled their own two-factor from a seed-backed device, the stolen device cannot disable it or rotate recovery codes, and root recovery with that second factor evicts the stolen device even after it removes honest devices. | [`ransomwareAccountHostage`](../../../packages/chaos-monkey/src/scenarios/ransomwareAccountHostage.test.ts) |
 | Authenticated mass purge ("wiper") by a `write` collaborator | **Open gap (`#3625`):** `POST /documents/{id}/purge` requires only `write` access and single-container cardinality, not Trash ancestry or `admin` authority. Valid signed purge proofs from one compromised writer cause every clean honest device to wipe its local copy on sync; only devices with unsynced offline edits keep a read-only copy in Recovery (`remotely_purged`). Restoring a pre-ransomware `.tbu` backup onto a fresh online device re-wipes those documents on sync; restoring onto a device that already observed the purge keeps `document_purge_checkpoints` and silently stops syncing those documents until copied into new ones. | [`ransomwareMassPurge`](../../../packages/chaos-monkey/src/scenarios/ransomwareMassPurge.test.ts) |
 | CRDT content encryption ("crypto-locker") and attachment detach | Text, structured fields, and rows survive in every device's full Loro operation log: after revoking the compromised writer, `documents.verifyHistory` attributes their uploads and `openHistory` plus `restoreContent` recovers every document forward across the fleet. **Open gap (`#3625`):** attachments detached during the attack become unavailable from the API immediately even during the 24-hour GC grace period ([attachment retention](../../sync/attachment-retention.md)) and are not restored by `restoreContent`. | [`ransomwareCryptoLocker`](../../../packages/chaos-monkey/src/scenarios/ransomwareCryptoLocker.test.ts) |
 
@@ -162,9 +162,9 @@ for everything it can reach. Today's fleet behavior under endpoint ransomware:
 1. **Evict first:** revoke the compromised collaborator's folder/group grants
    or remove the infected device from the user's device chain before restoring
    content, so the attacker cannot overwrite or re-purge recovered data. If
-   the victim had no two-factor and an attacker enrolled one, clearing the
-   attacker's `user_two_factor` rows after out-of-band verification before the
-   victim runs root recovery is *untested* (tracked in `#3625`).
+   every honest device was removed by a compromised paired device, run cold
+   recovery on a clean install with the 24-word recovery phrase (plus the
+   user's own second factor if enabled) and evict the infected device.
 2. **Isolate clean backups before restoring purged documents:** if the attacker
    issued signed purges, disconnect the restoring device from the network
    before restoring a pre-attack `.tbu` [local backup](../../backup-and-restore.md),

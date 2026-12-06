@@ -1,5 +1,9 @@
 import { expect } from "bun:test";
-import { generateSigningKeyPair } from "@tearleads/crypto";
+import {
+  generateSigningKeyPair,
+  ML_DSA87_SIGNATURE_BYTES,
+} from "@tearleads/crypto";
+import { bytesToBase64 } from "@tearleads/encoding";
 import { HttpResponse, http } from "msw";
 import {
   apiBaseUrl,
@@ -11,6 +15,10 @@ import { TwoFactorLoginError } from "./twoFactorLogin";
 
 const organizationId = "11111111-1111-4111-8111-111111111111";
 const userId = "22222222-2222-4222-8222-222222222222";
+const sampleRootSignature = bytesToBase64(
+  new Uint8Array(ML_DSA87_SIGNATURE_BYTES),
+);
+const sampleSetupChallenge = "d".repeat(64);
 
 function serveVerify(status: number, body: Record<string, unknown>) {
   const sent: unknown[] = [];
@@ -77,8 +85,25 @@ testApiClient(
         calls.push("status");
         return HttpResponse.json(status);
       }),
+      http.post(`${apiBaseUrl}/auth/two-factor/setup`, async ({ request }) => {
+        const body = (await request.json()) as { rootSignature: string };
+        calls.push(`setup:${body.rootSignature === sampleRootSignature}`);
+        return HttpResponse.json({
+          otpauthUri: "otpauth://totp/Tearleads:abc",
+          secret: "JBSWY3DPEHPK3PXP",
+          setupChallenge: sampleSetupChallenge,
+        });
+      }),
       http.post(`${apiBaseUrl}/auth/two-factor/enable`, async ({ request }) => {
-        calls.push(`enable:${JSON.stringify(await request.json())}`);
+        const body = (await request.json()) as {
+          code: string;
+          rememberDevice: boolean;
+          rootSignature: string;
+          setupChallenge: string;
+        };
+        calls.push(
+          `enable:${body.code}:${body.rememberDevice}:${body.rootSignature === sampleRootSignature}:${body.setupChallenge === sampleSetupChallenge}`,
+        );
         return HttpResponse.json({
           enabled: true,
           recoveryCodes: ["aaaaa-bbbbb"],
@@ -99,9 +124,23 @@ testApiClient(
       ok: true,
     });
     expect(
+      await client.beginTwoFactorSetupResult({
+        rootSignature: sampleRootSignature,
+      }),
+    ).toEqual({
+      data: {
+        otpauthUri: "otpauth://totp/Tearleads:abc",
+        secret: "JBSWY3DPEHPK3PXP",
+        setupChallenge: sampleSetupChallenge,
+      },
+      ok: true,
+    });
+    expect(
       await client.enableTwoFactorResult({
         code: "123456",
         rememberDevice: false,
+        rootSignature: sampleRootSignature,
+        setupChallenge: sampleSetupChallenge,
       }),
     ).toEqual({
       data: { enabled: true, recoveryCodes: ["aaaaa-bbbbb"] },
@@ -115,7 +154,8 @@ testApiClient(
     expect(refused.ok).toBe(false);
     expect(calls).toEqual([
       "status",
-      'enable:{"code":"123456","rememberDevice":false}',
+      "setup:true",
+      "enable:123456:false:true:true",
       'roster:{"required":true}',
     ]);
   },

@@ -68,6 +68,8 @@ export {
   CHALLENGE_TTL_SECONDS,
   canonicalAuthOrigin,
   generateChallenge,
+  twoFactorEnableSigningBytes,
+  twoFactorSetupSigningBytes,
 } from "./identity/challenge";
 export {
   decodeIdentityLink,
