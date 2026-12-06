@@ -1,13 +1,19 @@
-import type { NavigationMode } from "@tearleads/windowing";
-import { useMemo } from "react";
+import type {
+  LauncherPlacement,
+  LauncherRoutingMode,
+  NavigationMode,
+} from "@tearleads/windowing";
+import { type ReactNode, useMemo, useState } from "react";
 import type { AppHostConfig } from "../../../host/AppHostConfig";
 import {
   DualPaneProvider,
+  type PaneSide,
   PaneSideProvider,
   selfPaneLabel,
 } from "../../pane/dual-pane";
 import { PaneProvider } from "../../pane/runtime/PaneProvider";
 import { Pane } from "../../pane/shell/Pane";
+import { PeerSwitcher } from "./PeerSwitcher";
 import {
   localIdentityNamespaceForWorkspace,
   type WORKSPACE_IDS,
@@ -18,13 +24,20 @@ interface WorkspaceProps {
   active: boolean;
   navigationMode: NavigationMode;
   split: boolean;
+  splitEligible: boolean;
   workspaceId: (typeof WORKSPACE_IDS)[number];
 }
 
 interface WorkspacePaneProps {
   active: boolean;
+  activeLauncher?: boolean | undefined;
   label?: string | undefined;
-  side: "left" | "right";
+  routedHidden?: boolean | undefined;
+  routedLauncherPlacement?: LauncherPlacement | undefined;
+  routedTaskbarStart?: ReactNode;
+  routedVisible?: boolean | undefined;
+  routing?: LauncherRoutingMode | undefined;
+  side: PaneSide;
   split: boolean;
 }
 
@@ -33,6 +46,7 @@ interface WorkspacePanesProps {
   hostConfig: AppHostConfig;
   navigationMode: NavigationMode;
   split: boolean;
+  splitEligible: boolean;
 }
 
 function createWorkspaceHostConfig({
@@ -50,27 +64,138 @@ function createWorkspaceHostConfig({
   });
 }
 
-function PaneSurface({ active, label, side, split }: WorkspacePaneProps) {
+function PaneSurface({
+  active,
+  activeLauncher,
+  label,
+  routedHidden,
+  routedLauncherPlacement,
+  routedTaskbarStart,
+  routedVisible,
+  routing,
+  side,
+  split,
+}: WorkspacePaneProps) {
   const isLeft = side === "left";
   const className = `pane pane-${side}${active ? "" : " pane-hidden"}${!isLeft && !split ? " pane-unsplit" : ""}`;
 
   return (
     <Pane
-      active={isLeft && active}
+      active={activeLauncher ?? (isLeft && active)}
       className={className}
       label={label}
-      routedVisible={isLeft ? active : undefined}
+      routedClassName={`pane-${side}`}
+      routedHidden={routedHidden}
+      routedLauncherPlacement={routedLauncherPlacement}
+      routedTaskbarStart={routedTaskbarStart}
+      routedVisible={routedVisible ?? (isLeft ? active : undefined)}
+      routing={routing}
       windowedVisible={active && (isLeft || split)}
     />
   );
 }
 
+type DemoRoutedMode = "none" | "split" | "switcher";
+
+function resolveDemoRoutedMode({
+  isPeerDemo,
+  routed,
+  split,
+  splitEligible,
+}: {
+  isPeerDemo: boolean;
+  routed: boolean;
+  split: boolean;
+  splitEligible: boolean;
+}): DemoRoutedMode {
+  if (!isPeerDemo || !split || !routed) {
+    return "none";
+  }
+  return splitEligible ? "split" : "switcher";
+}
+
+function buildIsolatedPaneProps({
+  active,
+  activePeerSide,
+  demoRoutedMode,
+  isPeerDemo,
+  onSelectPeerSide,
+  routed,
+  side,
+  split,
+}: {
+  active: boolean;
+  activePeerSide: PaneSide;
+  demoRoutedMode: DemoRoutedMode;
+  isPeerDemo: boolean;
+  onSelectPeerSide: (side: PaneSide) => void;
+  routed: boolean;
+  side: PaneSide;
+  split: boolean;
+}): Omit<WorkspacePaneProps, "side" | "split"> {
+  const isLeft = side === "left";
+  // Peer demo panes stay memory-routed in both modes: neither peer owns the
+  // browser URL, and keeping `routing` stable preserves each peer's in-memory
+  // navigation stack across windowed ↔ routed toggles.
+  const routing: LauncherRoutingMode = isPeerDemo ? "memory" : "browser";
+  const label =
+    isPeerDemo && split && !routed ? selfPaneLabel(side) : undefined;
+
+  switch (demoRoutedMode) {
+    case "split":
+      return {
+        active,
+        activeLauncher: active && isLeft,
+        label,
+        routedHidden: false,
+        routedLauncherPlacement: "bottom",
+        routedTaskbarStart: (
+          <span className="routed-pane-peer-label">{selfPaneLabel(side)}</span>
+        ),
+        routedVisible: active,
+        routing,
+      };
+    case "switcher":
+      return {
+        active,
+        activeLauncher: active && activePeerSide === side,
+        label,
+        routedHidden: activePeerSide !== side,
+        routedLauncherPlacement: undefined,
+        routedTaskbarStart: (
+          <PeerSwitcher
+            activePeerSide={activePeerSide}
+            onSelectPeerSide={onSelectPeerSide}
+          />
+        ),
+        routedVisible: active,
+        routing,
+      };
+    case "none":
+      return {
+        active,
+        activeLauncher: active && isLeft,
+        label,
+        routedHidden: false,
+        routedLauncherPlacement: undefined,
+        routedTaskbarStart: undefined,
+        routedVisible: active && isLeft,
+        routing,
+      };
+  }
+}
+
 function IsolatedWorkspacePanes(props: WorkspacePanesProps) {
-  const { active, hostConfig, navigationMode, split } = props;
-  const showPeerLabels =
-    split &&
-    navigationMode !== "routed" &&
-    hostConfig.profile.features.panePeerUserIds;
+  const { active, hostConfig, navigationMode, split, splitEligible } = props;
+  const [activePeerSide, setActivePeerSide] = useState<PaneSide>("left");
+  const isPeerDemo = hostConfig.profile.features.panePeerUserIds;
+  const routed = navigationMode === "routed";
+  const demoRoutedMode = resolveDemoRoutedMode({
+    isPeerDemo,
+    routed,
+    split,
+    splitEligible,
+  });
 
   return (
     <>
@@ -78,8 +203,16 @@ function IsolatedWorkspacePanes(props: WorkspacePanesProps) {
         <PaneSideProvider key={side} side={side}>
           <PaneProvider autoProvisionEnabled={active} hostConfig={hostConfig}>
             <PaneSurface
-              active={active}
-              label={showPeerLabels ? selfPaneLabel(side) : undefined}
+              {...buildIsolatedPaneProps({
+                active,
+                activePeerSide,
+                demoRoutedMode,
+                isPeerDemo,
+                onSelectPeerSide: setActivePeerSide,
+                routed,
+                side,
+                split,
+              })}
               side={side}
               split={split}
             />
@@ -106,7 +239,14 @@ function SharedWorkspaceView({ active }: { active: boolean }) {
 }
 
 export function Workspace(props: WorkspaceProps) {
-  const { active, hostConfig, navigationMode, split, workspaceId } = props;
+  const {
+    active,
+    hostConfig,
+    navigationMode,
+    split,
+    splitEligible,
+    workspaceId,
+  } = props;
   // The isolated (demo) policy keeps a runtime per workspace, so it still scopes
   // the namespace by workspace id. The shared policy reuses the hoisted runtime
   // and must NOT re-scope, or it would mint a second identity/db per workspace.
@@ -127,6 +267,7 @@ export function Workspace(props: WorkspaceProps) {
           hostConfig={workspaceHostConfig}
           navigationMode={navigationMode}
           split={split}
+          splitEligible={splitEligible}
         />
       ) : (
         <SharedWorkspaceView active={active} />

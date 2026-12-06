@@ -103,6 +103,7 @@ test("storeBlobContentKeyBundle stores exact active binding targets", async () =
     new BlobContentKeyBundleError(
       "Blob content-key targets do not match current KEK targets",
       409,
+      "targets_mismatch",
     ),
   );
 });

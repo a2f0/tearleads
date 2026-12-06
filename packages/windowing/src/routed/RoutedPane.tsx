@@ -3,6 +3,8 @@ import {
   type ReactNode,
   type RefObject,
   useCallback,
+  useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -34,6 +36,7 @@ import {
 } from "../window/WindowSidebarContext";
 import { WindowStatusBarProvider } from "../window/WindowStatusBarContext";
 import "./RoutedPane.css";
+import { classNames } from "./classNames";
 import {
   type LauncherPlacement,
   loadLauncherPlacement,
@@ -88,8 +91,18 @@ export interface RoutedPaneProps {
    * the apps the session may not see. Defaults to the definition's order.
    */
   appIds?: ReadonlyArray<string> | undefined;
+  /** Extra classes for the shell root (for example, host grid placement). */
+  className?: string | undefined;
   /** Rides above the active app in the content pane. */
   contentTop?: ReactNode;
+  /** Hides the shell while keeping its subtree and state mounted. */
+  hidden?: boolean | undefined;
+  /**
+   * Fixes the tablet tier's launcher placement (for example, `"bottom"` in a
+   * split view where a side rail would crowd each pane). When set, the shell
+   * hides the side/bottom placement toggle and leaves localStorage untouched.
+   */
+  launcherPlacement?: LauncherPlacement | undefined;
   /**
    * Where the tablet tier's launcher placement persists in localStorage.
    * Defaults to `windowing.launcherPlacement`.
@@ -112,6 +125,8 @@ export interface RoutedPaneProps {
     | undefined;
   /** Native keyboard state, for a WebView whose resizing hides it. */
   subscribeKeyboardVisibility?: SubscribeKeyboardVisibility | undefined;
+  /** The taskbar's start-aligned slot, such as a pane label or switcher. */
+  taskbarStart?: ReactNode;
   /** The taskbar's end-aligned tray, such as the windowed/routed switch. */
   taskbarTray?: ReactNode;
 }
@@ -119,15 +134,22 @@ export interface RoutedPaneProps {
 interface RoutedPaneSurfaceProps
   extends Omit<
     RoutedPaneProps,
-    "AppBoundary" | "appIds" | "launcherPlacementStorageKey"
+    | "AppBoundary"
+    | "appIds"
+    | "launcherPlacement"
+    | "launcherPlacementStorageKey"
   > {
   AppBoundary: MiniAppBoundary;
   activeAppId: string;
+  allowLauncherPlacementToggle: boolean;
   appIds: ReadonlyArray<string>;
   launcherPlacement: LauncherPlacement;
+  navPanelId: string;
   navigationRailExpanded: boolean;
   onToggleLauncherPlacement: (wasOpen: boolean) => void;
   onToggleNavigationRail: () => void;
+  sheetId: string;
+  sidebarId: string;
   tier: RoutedLayoutTier;
 }
 
@@ -179,6 +201,7 @@ function RoutedPaneFooter({
         launcherPlacement={props.launcherPlacement}
         menuButtonRef={overlays.menuButtonRef}
         menuIcon={props.menuIcon}
+        navPanelId={props.navPanelId}
         onOpenStartMenuSettings={
           onOpenStartMenuSettings &&
           (() => {
@@ -189,9 +212,67 @@ function RoutedPaneFooter({
         onToggleDrawer={overlays.toggleDrawer}
         onToggleRail={props.onToggleNavigationRail}
         railExpanded={props.navigationRailExpanded}
+        sheetId={props.sheetId}
+        start={props.taskbarStart}
         tier={props.tier}
         tray={props.taskbarTray}
       />
+    </>
+  );
+}
+
+function RoutedPaneChrome({
+  hasSidebar,
+  overlays,
+  props,
+  sidebar,
+  sidebarVisible,
+}: {
+  hasSidebar: boolean;
+  overlays: ReturnType<typeof useRoutedPaneOverlays>;
+  props: RoutedPaneSurfaceProps;
+  sidebar: ReactNode;
+  sidebarVisible: boolean;
+}) {
+  const { activeAppId, launcherPlacement, navigationRailExpanded, tier } =
+    props;
+  return (
+    <>
+      <RoutedPaneAppBar
+        activeAppId={activeAppId}
+        hasSidebar={hasSidebar}
+        onToggleSidebar={overlays.toggleSidebar}
+        sidebarButtonRef={overlays.sidebarButtonRef}
+        sidebarExpanded={overlays.sidebarExpanded}
+        sidebarId={props.sidebarId}
+        tier={tier}
+      />
+      <RoutedPaneNav
+        activeAppId={activeAppId}
+        allowLauncherPlacementToggle={props.allowLauncherPlacementToggle}
+        appIds={props.appIds}
+        drawerOpen={overlays.drawerOpen}
+        launcherPlacement={launcherPlacement}
+        navPanelId={props.navPanelId}
+        onCloseDrawer={overlays.dismissDrawer}
+        onNavigateRail={overlays.closeDrawer}
+        onToggleLauncherPlacement={overlays.moveLauncher}
+        onToggleRail={props.onToggleNavigationRail}
+        railExpanded={navigationRailExpanded}
+        sheetId={props.sheetId}
+        tier={tier}
+      />
+      {sidebarVisible && (
+        <RoutedPaneSidebar
+          id={props.sidebarId}
+          onClose={
+            tier === "mobile" ? overlays.dismissSidebar : overlays.closeSidebar
+          }
+          tier={tier}
+        >
+          {sidebar}
+        </RoutedPaneSidebar>
+      )}
     </>
   );
 }
@@ -204,7 +285,7 @@ function RoutedPaneSurface(props: RoutedPaneSurfaceProps) {
   const { sidebar } = useWindowSidebar();
   const hasSidebar = hasWindowSidebar(sidebar);
   const mobileKeyboardVisible = useMobileKeyboardVisible(
-    tier === "mobile",
+    tier === "mobile" && !props.hidden,
     props.subscribeKeyboardVisibility,
   );
   const overlays = useRoutedPaneOverlays({
@@ -214,6 +295,7 @@ function RoutedPaneSurface(props: RoutedPaneSurfaceProps) {
     launcherPlacement,
     navigationRailExpanded,
     onToggleLauncherPlacement: props.onToggleLauncherPlacement,
+    surfaceRef,
     tier,
   });
   const sidebarVisible = hasSidebar && overlays.sidebarExpanded;
@@ -221,45 +303,27 @@ function RoutedPaneSurface(props: RoutedPaneSurfaceProps) {
 
   return (
     <section
-      className={`routed-pane routed-pane--${tier}`}
+      className={classNames(
+        "routed-pane",
+        `routed-pane--${tier}`,
+        props.className,
+      )}
       data-keyboard={mobileKeyboardVisible ? "open" : "closed"}
       data-keyboard-pane-host="true"
       data-launcher-placement={launcherPlacement}
       data-sidebar={sidebarVisible ? "open" : "closed"}
+      hidden={props.hidden}
       onKeyDown={handleKeyDown}
       ref={surfaceRef}
       role="application"
     >
-      <RoutedPaneAppBar
-        activeAppId={activeAppId}
+      <RoutedPaneChrome
         hasSidebar={hasSidebar}
-        onToggleSidebar={overlays.toggleSidebar}
-        sidebarButtonRef={overlays.sidebarButtonRef}
-        sidebarExpanded={overlays.sidebarExpanded}
-        tier={tier}
+        overlays={overlays}
+        props={props}
+        sidebar={sidebar}
+        sidebarVisible={sidebarVisible}
       />
-      <RoutedPaneNav
-        activeAppId={activeAppId}
-        appIds={props.appIds}
-        drawerOpen={overlays.drawerOpen}
-        launcherPlacement={launcherPlacement}
-        onCloseDrawer={overlays.dismissDrawer}
-        onNavigateRail={overlays.closeDrawer}
-        onToggleLauncherPlacement={overlays.moveLauncher}
-        onToggleRail={props.onToggleNavigationRail}
-        railExpanded={navigationRailExpanded}
-        tier={tier}
-      />
-      {sidebarVisible && (
-        <RoutedPaneSidebar
-          onClose={
-            tier === "mobile" ? overlays.dismissSidebar : overlays.closeSidebar
-          }
-          tier={tier}
-        >
-          {sidebar}
-        </RoutedPaneSidebar>
-      )}
       <RoutedPaneMain
         activeAppId={activeAppId}
         AppBoundary={props.AppBoundary}
@@ -308,17 +372,36 @@ function RoutedPaneWithRegistries(props: RoutedPaneSurfaceProps) {
 export function RoutedPane({
   AppBoundary = PassThroughBoundary,
   appIds,
+  launcherPlacement: fixedLauncherPlacement,
   launcherPlacementStorageKey = DEFAULT_LAUNCHER_PLACEMENT_STORAGE_KEY,
   ...props
 }: RoutedPaneProps) {
+  const idPrefix = useId();
   const tier = useRoutedLayoutTier();
   const {
     definition,
     route: { appId },
   } = useLauncherNavigationState();
-  const [launcherPlacement, setLauncherPlacement] = useState<LauncherPlacement>(
-    () => loadLauncherPlacement(launcherPlacementStorageKey),
-  );
+  const [storedLauncherPlacement, setStoredLauncherPlacement] =
+    useState<LauncherPlacement | null>(() =>
+      fixedLauncherPlacement === undefined
+        ? loadLauncherPlacement(launcherPlacementStorageKey)
+        : null,
+    );
+  const allowLauncherPlacementToggle = fixedLauncherPlacement === undefined;
+  useEffect(() => {
+    if (allowLauncherPlacementToggle && storedLauncherPlacement === null) {
+      setStoredLauncherPlacement(
+        loadLauncherPlacement(launcherPlacementStorageKey),
+      );
+    }
+  }, [
+    allowLauncherPlacementToggle,
+    launcherPlacementStorageKey,
+    storedLauncherPlacement,
+  ]);
+  const launcherPlacement =
+    fixedLauncherPlacement ?? storedLauncherPlacement ?? "side";
   const [navigationRailExpanded, setNavigationRailExpanded] = useState(false);
   // The route only ever names one of the launcher's apps, so the root route is
   // the one case that falls back to the home app.
@@ -334,12 +417,20 @@ export function RoutedPane({
   );
   const toggleLauncherPlacement = useCallback(
     (wasOpen: boolean) => {
-      const next = launcherPlacement === "side" ? "bottom" : "side";
+      if (!allowLauncherPlacementToggle) {
+        return;
+      }
+      const next =
+        (storedLauncherPlacement ?? "side") === "side" ? "bottom" : "side";
       setNavigationRailExpanded(next === "side" && wasOpen);
-      setLauncherPlacement(next);
+      setStoredLauncherPlacement(next);
       saveLauncherPlacement(launcherPlacementStorageKey, next);
     },
-    [launcherPlacement, launcherPlacementStorageKey],
+    [
+      allowLauncherPlacementToggle,
+      launcherPlacementStorageKey,
+      storedLauncherPlacement,
+    ],
   );
 
   if (activeAppId === null) {
@@ -352,11 +443,15 @@ export function RoutedPane({
       {...props}
       AppBoundary={AppBoundary}
       activeAppId={activeAppId}
+      allowLauncherPlacementToggle={allowLauncherPlacementToggle}
       appIds={offeredAppIds}
       launcherPlacement={launcherPlacement}
+      navPanelId={`${idPrefix}-nav-panel`}
       navigationRailExpanded={navigationRailExpanded}
       onToggleLauncherPlacement={toggleLauncherPlacement}
       onToggleNavigationRail={toggleNavigationRail}
+      sheetId={`${idPrefix}-sheet`}
+      sidebarId={`${idPrefix}-sidebar`}
       tier={tier}
     />
   );

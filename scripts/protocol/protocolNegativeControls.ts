@@ -1,5 +1,6 @@
 import { ACKNOWLEDGEMENT_NEGATIVE_CONTROLS } from "./protocolAcknowledgementNegativeControls";
 import { ANCESTOR_RECOVERY_NEGATIVE_CONTROLS } from "./protocolAncestorRecoveryNegativeControls";
+import { ATTACHMENT_ACCESS_NEGATIVE_CONTROLS } from "./protocolAttachmentAccessNegativeControls";
 import { ATTACHMENT_NEGATIVE_CONTROLS } from "./protocolAttachmentNegativeControls";
 import { CONTACT_PROFILE_NEGATIVE_CONTROLS } from "./protocolContactProfileNegativeControls";
 import { CONTAINER_ADOPTION_NEGATIVE_CONTROLS } from "./protocolContainerAdoptionNegativeControls";
@@ -64,6 +65,7 @@ export const NEGATIVE_CONTROLS: readonly NegativeControl[] = [
   ...GROUP_GRANT_REVOCATION_NEGATIVE_CONTROLS,
   ...CONTAINER_INTEREST_NEGATIVE_CONTROLS,
   ...HISTORICAL_POLICY_NEGATIVE_CONTROLS,
+  ...ATTACHMENT_ACCESS_NEGATIVE_CONTROLS,
   ...ATTACHMENT_NEGATIVE_CONTROLS,
   ...CONTACT_PROFILE_NEGATIVE_CONTROLS,
   ...CONTENT_WRITE_NEGATIVE_CONTROLS,

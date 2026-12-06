@@ -24,10 +24,10 @@
     "notice notice" auto
     "banner banner" auto
     "left   right" 1fr
-    / 1fr 1fr;
+    / minmax(0, 1fr) minmax(0, 1fr);
 }
 
-.tearleads-frame.layout--routed {
+.tearleads-frame.layout--routed:not(.layout--split) {
   grid-template:
     "notice" auto
     "banner" auto
@@ -37,6 +37,15 @@
 
 .tearleads-frame.layout--demo-peer-split .pane-right {
   border-left: var(--border-width) solid var(--color-hairline);
+}
+
+/* Only the outer edges of a side-by-side peer split touch device cutouts. */
+.tearleads-frame.layout--demo-peer-split .pane-left {
+  --safe-area-right: 0px;
+}
+
+.tearleads-frame.layout--demo-peer-split .pane-right {
+  --safe-area-left: 0px;
 }
 
 /* The runtime restart notice or, without it, a billing warning is the topmost

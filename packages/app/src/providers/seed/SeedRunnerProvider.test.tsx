@@ -13,11 +13,13 @@ import { DualPaneProvider, PaneSideProvider } from "../../shell/pane/dual-pane";
 import { PaneProvider } from "../../shell/pane/runtime/PaneProvider";
 import { AppRuntimeProvider } from "../AppRuntimeProvider";
 import { useIdentity } from "../identity/IdentityProvider";
+import { useLogEntries } from "../logging/LogProvider";
 import { useTearleads } from "../sdk/TearleadsProvider";
 import {
   type SeedRunnerContextValue,
   useSeedRunner,
 } from "./SeedRunnerProvider";
+import { SEED_RUN_TRACE_PATTERN } from "./seedRunTrace";
 
 afterEach(async () => {
   await cleanupPaneTestEnvironment();
@@ -33,10 +35,12 @@ test(
 
     const probe: {
       createNewIdentity: (() => Promise<boolean>) | null;
+      logMessages: readonly string[];
       runner: SeedRunnerContextValue | null;
       sdk: Tearleads | null;
     } = {
       createNewIdentity: null,
+      logMessages: [],
       runner: null,
       sdk: null,
     };
@@ -45,6 +49,7 @@ test(
       probe.runner = useSeedRunner();
       probe.sdk = useTearleads();
       probe.createNewIdentity = useIdentity().createIdentity;
+      probe.logMessages = useLogEntries().map((entry) => entry.message);
       return null;
     }
 
@@ -113,6 +118,28 @@ test(
       },
       { timeout: PANE_ASYNC_TEST_TIMEOUT_MS },
     );
+
+    expect(probe.logMessages).toContain("Activity: system-monitor.seed");
+    const structuredSeedLines = probe.logMessages
+      .filter((message) => message.startsWith("Seed: seed run="))
+      .map((message) => message.slice("Seed: ".length));
+    expect(structuredSeedLines.length).toBeGreaterThanOrEqual(4);
+    for (const line of structuredSeedLines) {
+      expect(line).toMatch(SEED_RUN_TRACE_PATTERN);
+    }
+    expect(structuredSeedLines).toContain(
+      "seed run=2 kind=sync-refusals phase=started",
+    );
+    expect(structuredSeedLines).toContain(
+      "seed run=2 kind=sync-refusals summary remote=false fixtures=16",
+    );
+    expect(
+      structuredSeedLines.some((line) =>
+        line.startsWith(
+          "seed run=2 kind=sync-refusals result=completed durationMs=",
+        ),
+      ),
+    ).toBe(true);
 
     view.unmount();
   },

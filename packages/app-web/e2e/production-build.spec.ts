@@ -27,17 +27,14 @@ const contentTypes: Record<string, string> = {
 async function assertDemoLayout(page: Page): Promise<void> {
   const originalViewport = page.viewportSize();
   await expect(page.locator(".layout--demo-peer-split")).toBeVisible();
-  // Both peers' trays are up, but the demo's profile leaves out the layout
-  // switch until the visitor turns it on in Settings.
+  // Both peers' trays are up, including the runtime layout switch.
   await expect(
     page.getByRole("button", { name: "Keyboard shortcuts" }),
   ).toHaveCount(2);
-  for (const name of [
-    "Switch to windowed layout",
-    "Switch to iPad / mobile layout",
-  ]) {
-    await expect(page.getByRole("button", { name })).toHaveCount(0);
-  }
+  const toRoutedButtons = page.getByRole("button", {
+    name: "Switch to iPad / mobile layout",
+  });
+  await expect(toRoutedButtons).toHaveCount(2);
   // Each peer's pane opens its app maximized, filling the pane.
   const panes = page.locator(".pane:not(.pane-hidden)");
   await expect(panes).toHaveCount(2);
@@ -46,8 +43,41 @@ async function assertDemoLayout(page: Page): Promise<void> {
       /window--maximized/,
     );
   }
+
+  // Runtime toggle switches both peers into side-by-side tablet panes with
+  // bottom launchers, and back to windows without dropping either peer.
+  await toRoutedButtons.first().click();
+  await expect(
+    page.locator(".layout--demo-peer-split.layout--routed"),
+  ).toBeVisible();
+  const routedPanes = page.locator(".routed-pane--tablet");
+  await expect(routedPanes).toHaveCount(2);
+  for (const pane of await routedPanes.all()) {
+    await expect(pane).toHaveAttribute("data-launcher-placement", "bottom");
+  }
+  await expect(
+    page.locator(".pane-left .routed-pane-taskbar-start"),
+  ).toHaveText("Peer 1");
+  await expect(
+    page.locator(".pane-right .routed-pane-taskbar-start"),
+  ).toHaveText("Peer 2");
+  await page
+    .getByRole("button", { name: "Switch to windowed layout" })
+    .first()
+    .click();
+  await expect(page.locator(".layout--demo-peer-split")).toBeVisible();
+  await expect(page.locator(".pane:not(.pane-hidden)")).toHaveCount(2);
+
+  // Below 1024px the demo collapses to one routed peer at a time with a peer
+  // switcher in the taskbar, then returns to the split when widened.
   await page.setViewportSize({ width: 900, height: 900 });
   await expect(page.locator(".layout--routed")).toBeVisible();
+  await expect(page.locator(".layout--demo-peer-split")).toHaveCount(0);
+  await expect(page.locator(".routed-pane.pane-left")).toBeVisible();
+  await expect(page.locator(".routed-pane.pane-right")).toBeHidden();
+  await page.getByRole("button", { name: "Peer 2" }).click();
+  await expect(page.locator(".routed-pane.pane-right")).toBeVisible();
+  await expect(page.locator(".routed-pane.pane-left")).toBeHidden();
   await page.setViewportSize({ width: 1440, height: 900 });
   await expect(page.locator(".layout--demo-peer-split")).toBeVisible();
   if (originalViewport) {

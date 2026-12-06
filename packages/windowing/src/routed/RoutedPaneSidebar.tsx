@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useRef } from "react";
+import { type ReactNode, useEffect, useId, useRef } from "react";
 import type { RoutedLayoutTier } from "../launcher/useRoutedLayoutTier";
 import {
   SidebarResizeHandle,
@@ -9,8 +9,6 @@ import "./RoutedPaneSidebar.css";
 const DEFAULT_WIDTH = 224;
 const FOCUSABLE_SELECTOR =
   'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
-// The routed shell renders one sidebar per page; the app bar's toggle names it.
-export const ROUTED_PANE_SIDEBAR_ID = "routed-pane-sidebar";
 
 function getResizeContainer(sidebar: HTMLElement) {
   // The app bar spans sidebar + content in both launcher placements. Its width
@@ -24,9 +22,11 @@ function getResizeContainer(sidebar: HTMLElement) {
 
 function RoutedPaneMobileSidebar({
   children,
+  id,
   onClose,
 }: {
   children: ReactNode;
+  id: string;
   onClose: () => void;
 }) {
   const dialogRef = useRef<HTMLDivElement>(null);
@@ -54,7 +54,7 @@ function RoutedPaneMobileSidebar({
         aria-label="Sidebar"
         aria-modal="true"
         className="routed-pane-sidebar"
-        id={ROUTED_PANE_SIDEBAR_ID}
+        id={id}
         role="dialog"
         tabIndex={-1}
       >
@@ -64,7 +64,13 @@ function RoutedPaneMobileSidebar({
   );
 }
 
-function RoutedPaneTabletSidebar({ children }: { children: ReactNode }) {
+function RoutedPaneTabletSidebar({
+  children,
+  id,
+}: {
+  children: ReactNode;
+  id: string;
+}) {
   const resize = useSidebarResize({
     defaultWidth: DEFAULT_WIDTH,
     initialWidth: null,
@@ -76,7 +82,7 @@ function RoutedPaneTabletSidebar({ children }: { children: ReactNode }) {
       <div
         className="routed-pane-sidebar"
         data-keyboard-pane="sidebar"
-        id={ROUTED_PANE_SIDEBAR_ID}
+        id={id}
         ref={resize.sidebarRef}
         style={resize.width === null ? undefined : { width: resize.width }}
         tabIndex={-1}
@@ -85,7 +91,7 @@ function RoutedPaneTabletSidebar({ children }: { children: ReactNode }) {
       </div>
       <SidebarResizeHandle
         className="routed-pane-sidebar-resize-handle"
-        controls={ROUTED_PANE_SIDEBAR_ID}
+        controls={id}
         currentWidth={resize.resolvedWidth}
         maxWidth={resize.maxWidth}
         onKeyDown={resize.handleKeyDown}
@@ -97,18 +103,23 @@ function RoutedPaneTabletSidebar({ children }: { children: ReactNode }) {
 
 export function RoutedPaneSidebar({
   children,
+  id,
   onClose,
   tier,
 }: {
   children: ReactNode;
+  id?: string | undefined;
   onClose: () => void;
   tier: RoutedLayoutTier;
 }) {
+  const fallbackId = useId();
+  const sidebarId = id ?? fallbackId;
+
   return tier === "mobile" ? (
-    <RoutedPaneMobileSidebar onClose={onClose}>
+    <RoutedPaneMobileSidebar id={sidebarId} onClose={onClose}>
       {children}
     </RoutedPaneMobileSidebar>
   ) : (
-    <RoutedPaneTabletSidebar>{children}</RoutedPaneTabletSidebar>
+    <RoutedPaneTabletSidebar id={sidebarId}>{children}</RoutedPaneTabletSidebar>
   );
 }

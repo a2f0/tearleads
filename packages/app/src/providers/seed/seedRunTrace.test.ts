@@ -1,0 +1,101 @@
+import { expect, test } from "bun:test";
+import {
+  classifySeedFailureReason,
+  createSeedRunTraceEmitter,
+  SEED_FAILURE_REASONS,
+  SEED_RUN_PHASES,
+  SEED_RUN_TRACE_PATTERN,
+} from "./seedRunTrace";
+import { createSeedAbortError } from "./seedSession";
+
+test("every emitted seed trace line matches the clipboard-safe pattern", () => {
+  const lines: string[] = [];
+  const continuity = createSeedRunTraceEmitter({
+    emit: (line) => lines.push(line),
+    kind: "continuity",
+    runId: 1,
+  });
+  const refusals = createSeedRunTraceEmitter({
+    emit: (line) => lines.push(line),
+    kind: "sync-refusals",
+    runId: 2,
+  });
+
+  for (const phase of SEED_RUN_PHASES) {
+    continuity.phase(phase);
+  }
+  continuity.expectedFailure("verified purge");
+  continuity.expectedFailure("recovered stale target");
+  continuity.expectedFailure("refused stale bind");
+  continuity.summary({
+    folders: 4,
+    kind: "continuity",
+    left: 1,
+    purged: 2,
+    shared: 3,
+    synced: 24,
+  });
+  continuity.result({ durationMs: 1234, status: "completed" });
+  continuity.result({ durationMs: 42, status: "cancelled" });
+  for (const reason of SEED_FAILURE_REASONS) {
+    continuity.result({ durationMs: 99, reason, status: "failed" });
+  }
+  refusals.summary({ fixtures: 16, kind: "sync-refusals", remote: false });
+  refusals.result({ durationMs: 120, status: "completed" });
+
+  for (const line of lines) {
+    expect(line).toMatch(SEED_RUN_TRACE_PATTERN);
+  }
+});
+
+test("classifySeedFailureReason maps known messages without leaking filenames or free text", () => {
+  expect(classifySeedFailureReason(createSeedAbortError())).toBe("aborted");
+  expect(
+    classifySeedFailureReason(
+      new Error(
+        "Could not upload seed attachment: household-refrigerator.jpg. Run seed again to resume.",
+      ),
+    ),
+  ).toBe("attachment-upload");
+  expect(
+    classifySeedFailureReason(
+      new Error(
+        "The attachment changed during upload: household-refrigerator.jpg. Run seed again to resume.",
+      ),
+    ),
+  ).toBe("attachment-changed");
+  expect(
+    classifySeedFailureReason(
+      new Error(
+        "The API did not answer completely, so the result may be partial: POST /blobs/{blobId}/attachment-bindings failed 1 time(s)",
+      ),
+    ),
+  ).toBe("api-failure");
+  expect(
+    classifySeedFailureReason(
+      new Error("Seed requires the signed-in account's personal organization."),
+    ),
+  ).toBe("wrong-org");
+  expect(
+    classifySeedFailureReason(
+      new Error("PRIVATE customer note exploded unexpectedly"),
+    ),
+  ).toBe("other");
+  expect(classifySeedFailureReason("not-an-error")).toBe("other");
+});
+
+test("seed trace pattern is anchored and rejects untrusted tokens", () => {
+  const rejected = [
+    "seed run=1 kind=continuity phase=started file=household-refrigerator.jpg",
+    "PRIVATE seed run=1 kind=continuity phase=started",
+    "seed run=1 kind=continuity phase=household-refrigerator",
+    "seed run=1 kind=continuity result=failed reason=household-refrigerator durationMs=10",
+    "seed run=1 kind=continuity expected-failure reason=other",
+    "seed run=1 kind=other phase=started",
+    "seed run=1 kind=sync-refusals summary synced=1 purged=0 folders=0 shared=0 left=0",
+  ];
+
+  for (const line of rejected) {
+    expect(line).not.toMatch(SEED_RUN_TRACE_PATTERN);
+  }
+});

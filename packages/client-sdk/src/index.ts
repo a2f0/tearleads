@@ -513,6 +513,8 @@ export type {
   WrapEncryptedBlobStoreOptions,
 } from "./workflows/blobs";
 export {
+  BLOB_BIND_TRACE_FRAGMENT,
+  BLOB_BIND_TRACE_PATTERN,
   BlobAttachmentService,
   blobByteSourceInputLength,
   createBlobByteSource,

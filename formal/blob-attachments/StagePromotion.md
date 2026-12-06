@@ -129,7 +129,9 @@ expires: part uploads recheck ownership and expiry, not membership, and binding
 needs current write access. The hourly cleanup removes the stage, so this
 residual is accepted. Organization purge tears down every row and object for
 the organization and is not modeled. Source authority for an existing blob is
-covered by [BlobSourceAuthority](./BlobSourceAuthority.md); the client side of
+covered by [BlobSourceAuthority](./BlobSourceAuthority.md); reusing a completed
+stage across concurrent access-state rotations is covered by
+[AttachmentBindAccessState](./AttachmentBindAccessState.md); the client side of
 detaching a pending attachment is covered by
 [PendingAttachmentDetach](./PendingAttachmentDetach.md). The model treats each
 database transaction as one step and orders them by the row locks production

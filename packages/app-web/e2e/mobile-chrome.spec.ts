@@ -52,7 +52,7 @@ test("mobile sidebar clears the top safe area and covers Explorer rows", async (
     (points) =>
       points.map(({ x, y }) => {
         const element = document.elementFromPoint(x, y);
-        if (element?.closest("#routed-pane-sidebar")) {
+        if (element?.closest(".routed-pane-sidebar")) {
           return "drawer";
         }
         return element?.closest(".routed-pane-scrim") ? "scrim" : "content";

@@ -79,9 +79,11 @@ process lifetimes; the cursor stays before it, so binds behind it are refused
 until it settles. That bound, not the cursor, limits how long one crafted update
 can stall binds on a document.
 
-The model also abstracts encryption, signatures, staging, and lost bind
-responses ([PendingAttachmentDetach](./PendingAttachmentDetach.md) covers
-those). It treats every foreign update as an edit, because the server compares
+The model also abstracts encryption, signatures, staging, lost bind
+responses ([PendingAttachmentDetach](./PendingAttachmentDetach.md)), and
+concurrent container/document access-state rotations
+([AttachmentBindAccessState](./AttachmentBindAccessState.md) covers those). It
+treats every foreign update as an edit, because the server compares
 whole-document versions, so an unrelated edit refuses the bind as well.
 
 Negative controls drop the server's version check, retry with a newer version

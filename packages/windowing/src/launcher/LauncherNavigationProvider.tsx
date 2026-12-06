@@ -5,7 +5,6 @@ import {
   useEffect,
   useMemo,
   useRef,
-  useState,
 } from "react";
 import { createRequiredContext } from "../createRequiredContext";
 import {
@@ -19,31 +18,29 @@ import {
   resolveLauncherHomeAppId,
 } from "./launcherDefinition";
 import { useMiniAppWindowRouteSegments } from "./MiniAppRouteSegmentsContext";
-import {
-  getNavigationHistoryAvailability,
-  type NavigationHistoryAvailability,
-  type NavigationHistoryEntry,
-} from "./navigationHistory";
+import { useMemoryRouteController } from "./memoryRoutedHistory";
+import type { NavigationHistoryAvailability } from "./navigationHistory";
 import type { NavigationMode } from "./navigationMode";
 import {
   type OpenMiniAppRequest,
   openMiniAppWindow,
   type PlaceMiniAppWindow,
 } from "./openMiniAppWindow";
-import {
-  ensureWindowHistoryEntry,
-  readWindowHistoryEntry,
-  resolvePoppedWindowHistoryEntry,
-  useRoutedHistoryStepActions,
-  useRoutedPathNavigator,
-} from "./routedPathNavigator";
+import { useBrowserRouteController } from "./routedPathNavigator";
 import {
   buildMiniAppPath,
   LAUNCHER_HOME_PATH,
   type LauncherRoute,
-  parseLauncherRoute,
 } from "./routePaths";
 import { useWindowedEntryWindows } from "./useWindowedEntryWindows";
+
+/**
+ * Where a launcher keeps its routed navigation history:
+ * - `browser` (default) binds to `window.location` and `window.history`.
+ * - `memory` keeps an isolated per-launcher history stack so multiple routed
+ *   shells can coexist on one page without competing over the browser URL.
+ */
+export type LauncherRoutingMode = "browser" | "memory";
 
 export interface LauncherNavigationActions<AppId extends string = string> {
   getMiniAppHref: (
@@ -88,9 +85,16 @@ interface LauncherNavigationProviderProps extends PropsWithChildren {
   placeWindow?: PlaceMiniAppWindow | undefined;
   /**
    * Whether windowed mode opens the app the browser's URL names. Defaults to
-   * true; a host with several launchers on one page enables it for one.
+   * true for `routing="browser"` and false for `routing="memory"`; a host with
+   * several browser-routed launchers on one page enables it for one.
    */
   routeWindowEnabled?: boolean | undefined;
+  /**
+   * Where routed navigation stores its history (`"browser"` by default). Pass
+   * `"memory"` when rendering multiple routed shells side by side. Keep the
+   * routing mode stable for the life of the provider.
+   */
+  routing?: LauncherRoutingMode | undefined;
 }
 
 interface LauncherNavigationRuntime {
@@ -113,10 +117,6 @@ const launcherNavigationStateContext =
     "useLauncherNavigationState requires LauncherNavigationProvider.",
   );
 const EMPTY_ROUTE_SEGMENTS: ReadonlyArray<string> = [];
-
-function readCurrentRoute(definition: LauncherDefinition): LauncherRoute {
-  return parseLauncherRoute(window.location.pathname, definition);
-}
 
 function LauncherNavigationWindowRuntimeBridge({
   defaultWindowEnabled,
@@ -173,45 +173,23 @@ function LauncherNavigationWindowRuntimeBridge({
 function useLauncherRouteController({
   definition,
   mode,
+  routing,
   runtimeRef,
 }: {
   definition: LauncherDefinition;
   mode: NavigationMode;
+  routing: LauncherRoutingMode;
   runtimeRef: MutableRefObject<LauncherNavigationRuntime>;
 }) {
-  const [route, setRoute] = useState<LauncherRoute>(() =>
-    readCurrentRoute(definition),
-  );
-  const [historyEntry, setHistoryEntryState] = useState<NavigationHistoryEntry>(
-    readWindowHistoryEntry,
-  );
-  const historyEntryRef = useRef(historyEntry);
-  const setHistoryEntry = useCallback((entry: NavigationHistoryEntry) => {
-    historyEntryRef.current = entry;
-    setHistoryEntryState(entry);
-  }, []);
-  const navigateRoutedPath = useRoutedPathNavigator({
-    historyEntryRef,
+  const browser = useBrowserRouteController({
+    definition,
+    enabled: routing === "browser",
+    mode,
     runtimeRef,
-    setHistoryEntry,
-    setRoute,
   });
-
-  useEffect(() => {
-    if (mode !== "routed") {
-      return;
-    }
-
-    const handlePopState = (event: PopStateEvent) => {
-      setHistoryEntry(resolvePoppedWindowHistoryEntry(event.state));
-      setRoute(readCurrentRoute(runtimeRef.current.definition));
-    };
-
-    setHistoryEntry(ensureWindowHistoryEntry(historyEntryRef.current.entryKey));
-    setRoute(readCurrentRoute(runtimeRef.current.definition));
-    window.addEventListener("popstate", handlePopState);
-    return () => window.removeEventListener("popstate", handlePopState);
-  }, [mode, runtimeRef, setHistoryEntry]);
+  const memory = useMemoryRouteController({ mode, runtimeRef });
+  const active = routing === "memory" ? memory : browser;
+  const { navigateRoutedPath } = active;
 
   const navigateMiniAppRoute = useCallback(
     ({
@@ -242,23 +220,14 @@ function useLauncherRouteController({
     [navigateRoutedPath],
   );
 
-  const { goBack, goForward } = useRoutedHistoryStepActions(
-    historyEntryRef,
-    setHistoryEntry,
-  );
-  const history = useMemo(
-    () => getNavigationHistoryAvailability(historyEntry.cursor),
-    [historyEntry.cursor],
-  );
-
   return {
-    goBack,
-    goForward,
-    history,
-    historyEntryKey: mode === "routed" ? historyEntry.entryKey : null,
+    goBack: active.goBack,
+    goForward: active.goForward,
+    history: active.history,
+    historyEntryKey: active.historyEntryKey,
     navigateHome,
     navigateMiniAppRoute,
-    route,
+    route: active.route,
   };
 }
 
@@ -322,8 +291,11 @@ export function LauncherNavigationProvider({
   definition,
   mode,
   placeWindow,
-  routeWindowEnabled = true,
+  routeWindowEnabled,
+  routing = "browser",
 }: LauncherNavigationProviderProps) {
+  const effectiveRouteWindowEnabled =
+    routeWindowEnabled ?? routing !== "memory";
   const runtimeRef = useRef<LauncherNavigationRuntime>({
     actions: {
       bringToFront: () => {},
@@ -347,6 +319,7 @@ export function LauncherNavigationProvider({
   } = useLauncherRouteController({
     definition,
     mode,
+    routing,
     runtimeRef,
   });
   const actions = useLauncherNavigationActionValue(
@@ -370,7 +343,7 @@ export function LauncherNavigationProvider({
           mode={mode}
           openMiniApp={actions.openMiniApp}
           placeWindow={placeWindow}
-          routeWindowEnabled={routeWindowEnabled}
+          routeWindowEnabled={effectiveRouteWindowEnabled}
           runtimeRef={runtimeRef}
         />
         {children}

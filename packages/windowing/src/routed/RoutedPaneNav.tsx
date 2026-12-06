@@ -1,90 +1,20 @@
-import {
-  type MouseEvent as ReactMouseEvent,
-  type PointerEvent as ReactPointerEvent,
-  useEffect,
-  useMemo,
-  useRef,
-} from "react";
+import { useId } from "react";
 import { useWindowingIcons } from "../icons/WindowingIcons";
 import type { WindowingIcon } from "../icons/windowingIcon";
-import {
-  useLauncherNavigationActions,
-  useLauncherNavigationState,
-} from "../launcher/LauncherNavigationProvider";
+import { useLauncherNavigationActions } from "../launcher/LauncherNavigationProvider";
 import { useLauncherEntryMenu } from "../launcher/useLauncherEntryMenu";
 import type { RoutedLayoutTier } from "../launcher/useRoutedLayoutTier";
 import { classNames } from "./classNames";
 import type { LauncherPlacement } from "./launcherPlacement";
 import { RoutedPanePlacementButton } from "./RoutedPanePlacementButton";
+import { RoutedPaneSheet } from "./RoutedPaneSheet";
+import {
+  isBrowserHandledNavClick,
+  keepFocusInLauncher,
+  useRoutedPaneNavItems,
+} from "./routedPaneNavItems";
 import { handleNavListKeyDown } from "./routedPaneNavKeyboard";
-import { useMobileSheetDrag } from "./useMobileSheetDrag";
 import "./RoutedPaneNav.css";
-
-export const ROUTED_PANE_NAV_PANEL_ID = "routed-pane-nav-panel";
-export const ROUTED_PANE_SHEET_ID = "routed-pane-sheet";
-
-interface RoutedPaneNavItem {
-  appId: string;
-  icon: WindowingIcon | undefined;
-  label: string;
-}
-
-// The launcher entries, in the order given, labeled from the definition.
-function useRoutedPaneNavItems(
-  appIds: ReadonlyArray<string>,
-): ReadonlyArray<RoutedPaneNavItem> {
-  const { definition } = useLauncherNavigationState();
-  return useMemo(
-    () =>
-      appIds.flatMap((appId) => {
-        const app = definition.apps[appId];
-        return app
-          ? [{ appId, icon: app.icon, label: app.iconLabel ?? app.title }]
-          : [];
-      }),
-    [appIds, definition],
-  );
-}
-
-// Let the browser handle modified clicks (Cmd/Ctrl/Shift/Alt + click,
-// middle-click) so the href still opens in a new tab/window; only intercept
-// a plain left-click for in-app navigation.
-function isBrowserHandledNavClick(
-  event: ReactMouseEvent<HTMLAnchorElement>,
-): boolean {
-  return (
-    event.button !== 0 ||
-    event.metaKey ||
-    event.ctrlKey ||
-    event.shiftKey ||
-    event.altKey
-  );
-}
-
-// A storage event can remove a focused launcher entry while the menu is open.
-function keepFocusInLauncher(link: HTMLAnchorElement | null) {
-  if (!link) return;
-  return () => {
-    const focused = link.ownerDocument.activeElement;
-    const popupId = link.getAttribute("aria-controls");
-    const popup = popupId ? link.ownerDocument.getElementById(popupId) : null;
-    if (!focused || (focused !== link && !popup?.contains(focused))) return;
-    const launcher = link.closest("aside");
-    queueMicrotask(() => {
-      if (
-        focused.isConnected ||
-        !launcher?.isConnected ||
-        launcher.getAttribute("aria-hidden") === "true" ||
-        link.ownerDocument.activeElement !== link.ownerDocument.body
-      )
-        return;
-      (
-        launcher.querySelector<HTMLElement>("a[href]") ??
-        launcher.querySelector("button")
-      )?.focus();
-    });
-  };
-}
 
 function RoutedPaneNavLink({
   appId,
@@ -173,9 +103,11 @@ function RoutedPaneNavPanel({
 
 function RoutedPaneRailToggle({
   expanded,
+  navPanelId,
   onToggle,
 }: {
   expanded: boolean;
+  navPanelId: string;
   onToggle: () => void;
 }) {
   const { sidebarToggle: SidebarToggleIcon } = useWindowingIcons();
@@ -185,7 +117,7 @@ function RoutedPaneRailToggle({
 
   return (
     <button
-      aria-controls={expanded ? ROUTED_PANE_NAV_PANEL_ID : undefined}
+      aria-controls={expanded ? navPanelId : undefined}
       aria-expanded={expanded}
       aria-label={label}
       className="routed-pane-iconbutton routed-pane-rail-toggle"
@@ -198,105 +130,55 @@ function RoutedPaneRailToggle({
   );
 }
 
-function RoutedPaneMobileNavTile({
-  active,
-  href,
-  icon: TileIcon,
-  label,
-  onSelect,
-}: {
-  active: boolean;
-  href: string;
-  icon: WindowingIcon | undefined;
-  label: string;
-  onSelect: () => void;
-}) {
-  return (
-    <a
-      ref={keepFocusInLauncher}
-      aria-current={active ? "page" : undefined}
-      className={classNames(
-        "routed-pane-sheet-tile",
-        active && "routed-pane-sheet-tile--active",
-      )}
-      href={href}
-      onClick={(event) => {
-        if (isBrowserHandledNavClick(event)) {
-          return;
-        }
-        event.preventDefault();
-        onSelect();
-      }}
-    >
-      {TileIcon && <TileIcon aria-hidden="true" size={32} />}
-      <span className="routed-pane-sheet-tile-label">{label}</span>
-    </a>
-  );
-}
-
-/**
- * The bottom-sheet navigation: every routed mini-app as a grid of square
- * icon-and-label tiles (styled after Explorer's New Document screen). Like the
- * tablet rail it carries no per-app contextual actions. Selecting a tile
- * navigates and dismisses.
- */
-function RoutedPaneMobileNav({
+function RoutedPaneRail({
   activeAppId,
+  allowLauncherPlacementToggle,
   appIds,
-  onNavigate,
+  launcherPlacement,
+  navPanelId,
+  onNavigateRail,
+  onToggleLauncherPlacement,
+  onToggleRail,
+  railExpanded,
 }: {
   activeAppId: string;
+  allowLauncherPlacementToggle: boolean;
   appIds: ReadonlyArray<string>;
-  onNavigate: () => void;
+  launcherPlacement: LauncherPlacement;
+  navPanelId: string;
+  onNavigateRail: () => void;
+  onToggleLauncherPlacement: () => void;
+  onToggleRail: () => void;
+  railExpanded: boolean;
 }) {
-  const { getMiniAppHref, openMiniApp } = useLauncherNavigationActions();
-  const visibleNavItems = useRoutedPaneNavItems(appIds);
-
   return (
-    <nav
-      aria-label="Apps"
-      className="routed-pane-sheet-grid"
-      onKeyDown={(event) =>
-        handleNavListKeyDown(event, "a.routed-pane-sheet-tile", true)
-      }
+    <aside
+      className={classNames(
+        "routed-pane-rail",
+        !railExpanded && "routed-pane-rail--collapsed",
+      )}
+      data-state={railExpanded ? "open" : "closed"}
     >
-      {visibleNavItems.map(({ appId, icon, label }) => (
-        <RoutedPaneMobileNavTile
-          key={appId}
-          active={activeAppId === appId}
-          href={getMiniAppHref(appId)}
-          icon={icon}
-          label={label}
-          onSelect={() => {
-            openMiniApp({ appId });
-            onNavigate();
-          }}
+      <RoutedPaneRailToggle
+        expanded={railExpanded}
+        navPanelId={navPanelId}
+        onToggle={onToggleRail}
+      />
+      {railExpanded && (
+        <RoutedPaneNavPanel
+          activeAppId={activeAppId}
+          appIds={appIds}
+          id={navPanelId}
+          onNavigate={onNavigateRail}
         />
-      ))}
-    </nav>
-  );
-}
-
-function RoutedPaneMobileSheetHandle({
-  dragging,
-  onClick,
-  onPointerDown,
-}: {
-  dragging: boolean;
-  onClick: (event: ReactMouseEvent<HTMLButtonElement>) => void;
-  onPointerDown: (event: ReactPointerEvent<HTMLButtonElement>) => void;
-}) {
-  return (
-    <button
-      aria-label="Dismiss menu"
-      className="routed-pane-sheet-handle"
-      data-dragging={dragging ? "true" : "false"}
-      type="button"
-      onClick={onClick}
-      onPointerDown={onPointerDown}
-    >
-      <span aria-hidden="true" />
-    </button>
+      )}
+      {allowLauncherPlacementToggle && (
+        <RoutedPanePlacementButton
+          launcherPlacement={launcherPlacement}
+          onToggle={onToggleLauncherPlacement}
+        />
+      )}
+    </aside>
   );
 }
 
@@ -307,116 +189,62 @@ function RoutedPaneMobileSheetHandle({
  */
 export function RoutedPaneNav({
   activeAppId,
+  allowLauncherPlacementToggle = true,
   appIds,
   drawerOpen,
   launcherPlacement,
+  navPanelId,
   onCloseDrawer,
   onNavigateRail,
   onToggleLauncherPlacement,
   onToggleRail,
   railExpanded,
+  sheetId,
   tier,
 }: {
   activeAppId: string;
+  allowLauncherPlacementToggle?: boolean | undefined;
   appIds: ReadonlyArray<string>;
   drawerOpen: boolean;
   launcherPlacement: LauncherPlacement;
+  navPanelId?: string | undefined;
   onCloseDrawer: () => void;
   onNavigateRail: () => void;
   onToggleLauncherPlacement: () => void;
   onToggleRail: () => void;
   railExpanded: boolean;
+  sheetId?: string | undefined;
   tier: RoutedLayoutTier;
 }) {
-  const sheetRef = useRef<HTMLElement>(null);
-  useEffect(() => {
-    if (drawerOpen && (tier === "mobile" || launcherPlacement === "bottom")) {
-      const sheet = sheetRef.current;
-      const tile = sheet?.querySelector<HTMLElement>(
-        '.routed-pane-sheet-tile[aria-current="page"]',
-      );
-      (
-        tile ??
-        sheet?.querySelector<HTMLElement>(".routed-pane-sheet-tile") ??
-        sheet?.querySelector<HTMLButtonElement>(".routed-pane-sheet-handle")
-      )?.focus();
-    }
-  }, [drawerOpen, launcherPlacement, tier]);
-
-  const mobileSheetDrag = useMobileSheetDrag({
-    drawerOpen:
-      (tier === "mobile" || launcherPlacement === "bottom") && drawerOpen,
-    onClose: onCloseDrawer,
-  });
+  const fallbackIdPrefix = useId();
 
   if (tier === "tablet" && launcherPlacement === "side") {
     return (
-      <aside
-        className={classNames(
-          "routed-pane-rail",
-          !railExpanded && "routed-pane-rail--collapsed",
-        )}
-        data-state={railExpanded ? "open" : "closed"}
-      >
-        <RoutedPaneRailToggle expanded={railExpanded} onToggle={onToggleRail} />
-        {railExpanded && (
-          <RoutedPaneNavPanel
-            activeAppId={activeAppId}
-            appIds={appIds}
-            id={ROUTED_PANE_NAV_PANEL_ID}
-            onNavigate={onNavigateRail}
-          />
-        )}
-        <RoutedPanePlacementButton
-          launcherPlacement={launcherPlacement}
-          onToggle={onToggleLauncherPlacement}
-        />
-      </aside>
+      <RoutedPaneRail
+        activeAppId={activeAppId}
+        allowLauncherPlacementToggle={allowLauncherPlacementToggle}
+        appIds={appIds}
+        launcherPlacement={launcherPlacement}
+        navPanelId={navPanelId ?? `${fallbackIdPrefix}-nav-panel`}
+        onNavigateRail={onNavigateRail}
+        onToggleLauncherPlacement={onToggleLauncherPlacement}
+        onToggleRail={onToggleRail}
+        railExpanded={railExpanded}
+      />
     );
   }
 
   return (
-    <>
-      {drawerOpen && (
-        <button
-          aria-label="Close menu"
-          className="routed-pane-scrim"
-          type="button"
-          onClick={onCloseDrawer}
-        />
-      )}
-      <aside
-        aria-hidden={!drawerOpen}
-        className="routed-pane-sheet"
-        ref={sheetRef}
-        data-dragging={mobileSheetDrag.dragging ? "true" : "false"}
-        data-open={drawerOpen ? "true" : "false"}
-        id={ROUTED_PANE_SHEET_ID}
-        style={
-          drawerOpen && mobileSheetDrag.dragOffset > 0
-            ? { transform: `translateY(${mobileSheetDrag.dragOffset}px)` }
-            : undefined
-        }
-      >
-        <div className="routed-pane-sheet-header">
-          <RoutedPaneMobileSheetHandle
-            dragging={mobileSheetDrag.dragging}
-            onClick={mobileSheetDrag.handleClick}
-            onPointerDown={mobileSheetDrag.handlePointerDown}
-          />
-          {tier === "tablet" && (
-            <RoutedPanePlacementButton
-              launcherPlacement={launcherPlacement}
-              onToggle={onToggleLauncherPlacement}
-            />
-          )}
-        </div>
-        <RoutedPaneMobileNav
-          activeAppId={activeAppId}
-          appIds={appIds}
-          onNavigate={onCloseDrawer}
-        />
-      </aside>
-    </>
+    <RoutedPaneSheet
+      activeAppId={activeAppId}
+      allowLauncherPlacementToggle={allowLauncherPlacementToggle}
+      appIds={appIds}
+      drawerOpen={drawerOpen}
+      launcherPlacement={launcherPlacement}
+      onCloseDrawer={onCloseDrawer}
+      onToggleLauncherPlacement={onToggleLauncherPlacement}
+      sheetId={sheetId ?? `${fallbackIdPrefix}-sheet`}
+      tier={tier}
+    />
   );
 }

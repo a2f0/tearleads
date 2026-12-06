@@ -257,7 +257,10 @@ async function verifyAndLockBindSlot(input: {
 
 async function verifyAndLockBindAuthorization(
   input: BindBlobAttachmentInput,
-  documentId: string,
+  bindBody: Pick<
+    ReturnType<typeof readBindRequestSession>["bindBody"],
+    "documentId" | "documentManifestHash"
+  >,
   tx: DatabaseTransaction,
 ) {
   // These queries share one transaction connection, so run sequentially.
@@ -267,7 +270,8 @@ async function verifyAndLockBindAuthorization(
     error: (message, status) => new BlobMutationError(message, status),
   });
   const proof = await verifyAttachmentAuthorizationProof({
-    bodyDocumentId: documentId,
+    bodyDocumentId: bindBody.documentId,
+    bodyDocumentManifestHash: bindBody.documentManifestHash,
     executor: tx,
     request: input.request,
   });
@@ -275,7 +279,7 @@ async function verifyAndLockBindAuthorization(
   const lockedContainerHeads = await lockAttachmentAuthorizationForShare({
     blobId: input.blobId,
     contentKeyTargets: input.request.contentKeyBundle.targets,
-    documentId,
+    documentId: bindBody.documentId,
     documentSync: input.request.documentSync,
     executor: tx,
     proof,
@@ -354,7 +358,7 @@ async function bindBlobAttachmentTransaction(
     userId: input.userId,
   });
   const { lockedContainerHeads, proof, signingPublicKey } =
-    await verifyAndLockBindAuthorization(input, bindBody.documentId, tx);
+    await verifyAndLockBindAuthorization(input, bindBody, tx);
   const { activeBinding, verifiedBinding } = await verifyAndLockBindSlot({
     bindBody,
     blobId: input.blobId,

@@ -138,6 +138,13 @@ Windowed mode never changes the URL. Where several launchers share a page,
 pass `routeWindowEnabled` to one: a launcher with it false at the entry skips
 that URL, and does not open it when enabled later.
 
+Pass `routing="memory"` ([`LauncherRoutingMode`](https://github.com/a2f0/tearleads/blob/main/packages/windowing/src/launcher/LauncherNavigationProvider.tsx))
+to isolate a launcher's routed history in memory instead of binding it to
+`window.location` and `window.history`, so multiple routed shells can coexist
+side by side without competing over the browser URL. Memory-routed launchers
+default `routeWindowEnabled` to `false` as well. Keep `routing` stable for the
+life of the provider.
+
 A new window opens at the request's `position`, or
 [`DEFAULT_MINI_APP_POSITION`](https://github.com/a2f0/tearleads/blob/main/packages/windowing/src/launcher/openMiniAppWindow.ts),
 at the app's `windowSize`. A host that places its apps itself passes the
@@ -259,14 +266,20 @@ menu bar.
 ```
 
 The host fills its chrome: `menuIcon` is the taskbar's centered launcher
-button, `taskbarTray` its end-aligned tray, `contentTop` rides above the active
-app, and `renderAboveTaskbar` draws a strip above the taskbar, told whether the
-phone's software keyboard is open. `appIds` narrows the apps the launcher
-offers, such as to those the session may see, and
-`subscribeKeyboardVisibility` reports a native keyboard a WebView hides.
-Overlays that should fill the content pane rather than the screen portal into
-`useRoutedPaneOverlayHost().host`. The shell sizes to the box its host gives
-`.routed-pane`, as a grid item or a block with a height. Tearleads dresses it in
+button, `taskbarStart` its optional leading slot (such as a pane label or peer
+switcher), `taskbarTray` its end-aligned tray, `contentTop` rides above the
+active app, and `renderAboveTaskbar` draws a strip above the taskbar, told
+whether the phone's software keyboard is open. `appIds` narrows the apps the
+launcher offers, such as to those the session may see, `className` adds host
+layout classes to `.routed-pane`, `hidden` hides the shell while keeping its
+subtree mounted, `launcherPlacement`
+([`LauncherPlacement`](https://github.com/a2f0/tearleads/blob/main/packages/windowing/src/routed/launcherPlacement.ts))
+fixes the tablet tier to `"side"` or `"bottom"` without showing the placement
+toggle or touching storage, and `subscribeKeyboardVisibility` reports a native
+keyboard a WebView hides. Overlays that should fill the content pane rather than
+the screen portal into `useRoutedPaneOverlayHost().host`. The shell sizes to the
+box its host gives `.routed-pane`, as a grid item or a block with a height.
+Tearleads dresses it in
 [`packages/app/src/shell/layout/routed/AppRoutedPane.tsx`][app-routed-pane].
 
 [start-menu-styles]: https://github.com/a2f0/tearleads/blob/main/packages/windowing/src/menu/StartMenu.css

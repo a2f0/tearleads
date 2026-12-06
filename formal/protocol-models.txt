@@ -56,6 +56,7 @@ formal/realtime/ContainerInterest.tla|formal/realtime/ContainerInterest.cfg
 formal/realtime/OrganizationReadModelStamps.tla|formal/realtime/OrganizationReadModelStamps.cfg
 formal/document-sync/AttachmentContentIdentity.tla|formal/document-sync/AttachmentContentIdentity.cfg
 formal/blob-attachments/BlobSourceAuthority.tla|formal/blob-attachments/BlobSourceAuthority.cfg
+formal/blob-attachments/AttachmentBindAccessState.tla|formal/blob-attachments/AttachmentBindAccessState.cfg
 formal/local-trust/DocumentMovePlacement.tla|formal/local-trust/DocumentMovePlacement.cfg
 formal/local-trust/PurgeRecovery.tla|formal/local-trust/PurgeRecovery.cfg
 formal/local-trust/SubtreePurgeScope.tla|formal/local-trust/SubtreePurgeScope.cfg

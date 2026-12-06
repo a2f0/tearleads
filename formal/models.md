@@ -358,6 +358,17 @@ Models under [`blob-attachments/`](./blob-attachments).
 ciphertext binding with original-author or source-read authority in addition
 to destination-write authority.
 
+### Attachment Bind Access-State Concurrency
+
+[`blob-attachments/AttachmentBindAccessState.tla`](./blob-attachments/AttachmentBindAccessState.tla)
+models an upload racing concurrent container recitations, group policy commits,
+KEK rotations, or document link changes between staging and binding: the API
+refuses stale container/document heads or KEK targets with
+`409 attachment_access_state_stale` while preserving the completed DEK-encrypted
+stage, and the uploader evicts its cached projection, re-wraps the same content
+key, drops any carried `documentSync`, re-signs, and retries without opening a
+second multipart stage ([mapping](./blob-attachments/AttachmentBindAccessState.md)).
+
 ### Attachment Bind and Detach Document Versions
 
 [`blob-attachments/AttachmentBindDocumentVersion.tla`](./blob-attachments/AttachmentBindDocumentVersion.tla)

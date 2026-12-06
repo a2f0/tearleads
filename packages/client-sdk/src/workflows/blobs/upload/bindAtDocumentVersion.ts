@@ -3,11 +3,19 @@ import type {
   DocumentSyncRequest,
 } from "@tearleads/validators/request";
 import type { BlobAttachmentBindResponse } from "@tearleads/validators/response";
-import { isAttachmentDocumentChanged } from "../../../data/blobs/attachments/responses";
+import {
+  isAttachmentAccessStateStale,
+  isAttachmentDocumentChanged,
+} from "../../../data/blobs/attachments/responses";
 import type {
   BlobAttachmentApi,
   UploadDocumentAttachmentRequest,
 } from "../../../data/blobs/attachments/types";
+import {
+  type BlobBindTraceAction,
+  type BlobBindTraceEmitter,
+  traceBlobBindFailed,
+} from "./bindTrace";
 
 /**
  * Pulls one upload call makes after binds the API refused for a newer
@@ -17,6 +25,15 @@ import type {
  * the uploader.
  */
 export const MAX_DOCUMENT_VERSION_REFRESHES = 3;
+
+/**
+ * Projection refreshes one upload or detach call makes after binds/detaches
+ * the API refused with `409 attachment_access_state_stale` because container
+ * manifest heads, the document manifest head, or blob KEK targets advanced
+ * concurrently. Each upload refresh reuses the completed stage without
+ * re-uploading bytes.
+ */
+export const MAX_ACCESS_STATE_REFRESHES = 3;
 
 type PlainBindRequest = Omit<
   BlobAttachmentBindRequest,
@@ -38,20 +55,45 @@ function bindFailure(apiClient: BlobAttachmentApi, blobId: string) {
  * other than a billing pause or an expired session, which rolled back the
  * binding with the update it carried), or anything else.
  */
-type BindRefusal = "documentChanged" | "refused" | "other";
+type BindRefusal = "accessStateStale" | "documentChanged" | "refused" | "other";
 
 function classifyBindRefusal(
   failure: ReturnType<typeof bindFailure>,
 ): BindRefusal {
   if (failure?.kind !== "http" || failure.status === null) return "other";
+  if (isAttachmentAccessStateStale(failure)) return "accessStateStale";
   if (isAttachmentDocumentChanged(failure)) return "documentChanged";
   return [400, 403, 404, 409].includes(failure.status) ? "refused" : "other";
+}
+
+function resolveBindFailureAction(input: {
+  readonly canBind: boolean;
+  readonly canRetryAccessStateStale: boolean;
+  readonly canRetryDocumentChanged: boolean;
+  readonly carried: boolean;
+  readonly refusal: BindRefusal;
+}): BlobBindTraceAction {
+  if (!input.canBind) return "stop";
+  if (input.refusal === "accessStateStale") {
+    return input.canRetryAccessStateStale ? "retry-projection" : "stop";
+  }
+  if (input.refusal === "documentChanged") {
+    return input.canRetryDocumentChanged ? "retry" : "stop";
+  }
+  if (input.carried && input.refusal === "refused") {
+    return "retry-without-sync";
+  }
+  return "stop";
 }
 
 interface BindInput {
   readonly apiClient: BlobAttachmentApi;
   readonly blobId: string;
+  readonly canRetryAccessStateStale: boolean;
+  readonly canRetryDocumentChanged: boolean;
+  readonly documentId: string;
   readonly documentSync: DocumentSyncRequest | undefined;
+  readonly onBindTrace?: BlobBindTraceEmitter | undefined;
   readonly organizationId: string;
   readonly plainRequest: BlobAttachmentBindRequest;
   readonly stillCurrent?: (() => boolean) | undefined;
@@ -77,12 +119,17 @@ export type DocumentVersionBindEnd =
    * longer asks for the bytes, or the caller's pull did not complete.
    */
   | { readonly status: "abandoned" }
+  /** The last bind was refused because container/document access state advanced. */
+  | { readonly status: "accessStateStale" }
   /** The last bind was refused because the document advanced again. */
   | { readonly status: "documentChanged" }
   /** The last bind failed for another reason, or was not sent. */
   | { readonly status: "failed" };
 
-export type DocumentVersionBindStatus = DocumentVersionBindEnd["status"];
+export type DocumentVersionBindStatus = Exclude<
+  DocumentVersionBindEnd["status"],
+  "accessStateStale"
+>;
 
 /**
  * The carried update adds no failure mode: a refused carry binds once more
@@ -91,6 +138,43 @@ export type DocumentVersionBindStatus = DocumentVersionBindEnd["status"];
  * refusal is read only from a request this attempt sent, never from an
  * earlier request's recorded failure.
  */
+function reportAndTraceBindFailure(input: {
+  readonly bind: BindInput;
+  readonly carried: boolean;
+  readonly failure: NonNullable<ReturnType<typeof bindFailure>>;
+  readonly stillActive: boolean;
+}): BindRefusal {
+  const classified = classifyBindRefusal(input.failure);
+  traceBlobBindFailed(input.bind.onBindTrace, {
+    action: resolveBindFailureAction({
+      canBind: input.stillActive,
+      canRetryAccessStateStale: input.bind.canRetryAccessStateStale,
+      canRetryDocumentChanged: input.bind.canRetryDocumentChanged,
+      carried: input.carried,
+      refusal: classified,
+    }),
+    blobId: input.bind.blobId,
+    carried: input.carried,
+    code: input.failure.code,
+    documentId: input.bind.documentId,
+    status: input.failure.status,
+  });
+  // Refusals for a newer document or a retryable stale access state are
+  // routine during concurrent edits or container recitations; every other
+  // recorded failure is still reported. Turning the client's reporting off
+  // also drops its own "Session refresh failed" diagnostic for a renewal that
+  // fails during a bind, which `report` does not replay.
+  const suppressReport =
+    classified === "documentChanged" ||
+    (classified === "accessStateStale" &&
+      input.stillActive &&
+      input.bind.canRetryAccessStateStale);
+  if (!suppressReport) {
+    input.failure.report?.();
+  }
+  return classified;
+}
+
 async function bindCarryingDocumentSync(
   input: BindInput,
 ): Promise<BindAttempt> {
@@ -116,16 +200,17 @@ async function bindCarryingDocumentSync(
     );
     const recorded = bindFailure(input.apiClient, input.blobId);
     const failure = response || recorded === earlier ? null : recorded;
-    // A refusal for a newer document is routine on a busy document and is
-    // retried; every other recorded failure is still reported. Turning the
-    // client's reporting off also drops its own "Session refresh failed"
-    // diagnostic for a renewal that fails during a bind, which `report`
-    // does not replay.
-    if (failure && classifyBindRefusal(failure) !== "documentChanged") {
-      failure.report?.();
-    }
+    const stillActive = canBind();
+    const classified = failure
+      ? reportAndTraceBindFailure({
+          bind: input,
+          carried: request.documentSync !== undefined,
+          failure,
+          stillActive,
+        })
+      : null;
     return {
-      refusal: failure && canBind() ? classifyBindRefusal(failure) : null,
+      refusal: stillActive ? classified : null,
       request,
       response,
     };
@@ -151,7 +236,7 @@ async function bindCarryingDocumentSync(
  * does not refuse it forever.
  */
 export async function bindAtVerifiedDocumentVersion(
-  input: Omit<BindInput, "plainRequest"> & {
+  input: Omit<BindInput, "canRetryDocumentChanged" | "plainRequest"> & {
     readonly plainRequest: PlainBindRequest;
     /** The processed cursor a bind citing `version` may carry. */
     readonly processedCursorFor: (
@@ -168,6 +253,7 @@ export async function bindAtVerifiedDocumentVersion(
     const cursor = await input.processedCursorFor(documentVersionVector);
     const { refusal, request, response } = await bindCarryingDocumentSync({
       ...input,
+      canRetryDocumentChanged: refreshes < MAX_DOCUMENT_VERSION_REFRESHES,
       plainRequest: {
         ...input.plainRequest,
         documentVersionVector,
@@ -175,6 +261,7 @@ export async function bindAtVerifiedDocumentVersion(
       },
     });
     if (response) return { request, response, status: "bound" };
+    if (refusal === "accessStateStale") return { status: "accessStateStale" };
     if (refusal !== "documentChanged") return { status: "failed" };
     if (refreshes >= MAX_DOCUMENT_VERSION_REFRESHES) {
       return { status: "documentChanged" };

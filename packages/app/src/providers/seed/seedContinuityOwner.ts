@@ -22,6 +22,7 @@ import {
   seedContinuityDocument,
 } from "./seedDocument";
 import { resolveSeedFolder } from "./seedFolderTarget";
+import type { SeedRunPhase } from "./seedRunTrace";
 import {
   type SeedProgressCallback,
   type SeedSession,
@@ -33,6 +34,7 @@ const SHARE_SYNC_IDLE_TIMEOUT_MS = 60_000;
 
 export interface SeedContinuityOwnerInput {
   readonly assets: ContinuityAssets;
+  readonly onPhase?: ((phase: SeedRunPhase) => void) | undefined;
   readonly onProgress?: SeedProgressCallback | undefined;
   readonly organizationId?: string | undefined;
   /** Optional verified peer user ID to share granted folders with (demo Peer 2). */
@@ -255,6 +257,37 @@ async function seedOwnerFolder(
   };
 }
 
+async function seedOwnerFolders(
+  run: SeedRun,
+  datasetFolders: readonly ContinuityFolder[],
+  shareFoldersWithUserId: string | null | undefined,
+  progress: ProgressCounter,
+) {
+  const totals = {
+    calendars: 0,
+    files: 0,
+    folders: 0,
+    left: 0,
+    notes: 0,
+    sharedFolders: 0,
+  };
+  for (const folder of datasetFolders) {
+    const seeded = await seedOwnerFolder(
+      run,
+      folder,
+      shareFoldersWithUserId,
+      progress,
+    );
+    totals.calendars += seeded.calendars;
+    totals.files += seeded.files;
+    totals.folders += seeded.folders;
+    totals.left += seeded.left;
+    totals.notes += seeded.notes;
+    totals.sharedFolders += seeded.sharedFolders;
+  }
+  return totals;
+}
+
 /**
  * Seeds the Continuity owner vault (contacts, root notes & structured files,
  * folders with their notes/files/calendars, and optional direct peer sharing)
@@ -287,6 +320,7 @@ export async function seedContinuityOwner(
   assertCurrent();
   reportStep(progress, "Preparing Contacts container");
   const contactsId = await ensureContactsContainer(sdk);
+  input.onPhase?.("account-ready");
   const run = createSeedRun(session, {
     rootId,
     signingPrivateKey,
@@ -303,6 +337,7 @@ export async function seedContinuityOwner(
   );
   assertCurrent();
   session.assertNoFailures();
+  input.onPhase?.("root-documents-done");
 
   let admittedPeerToMembers = false;
   const needsPeerSharing =
@@ -314,34 +349,21 @@ export async function seedContinuityOwner(
       session,
       input.shareFoldersWithUserId,
     );
+    if (admittedPeerToMembers) {
+      input.onPhase?.("peer-admitted");
+    }
   }
 
-  const totals = {
-    admittedPeerToMembers,
-    calendars: 0,
-    files: 0,
-    folders: 0,
-    left: 0,
-    notes: 0,
-    sharedFolders: 0,
-  };
-  for (const folder of datasetFolders) {
-    const seeded = await seedOwnerFolder(
-      run,
-      folder,
-      input.shareFoldersWithUserId,
-      progress,
-    );
-    totals.calendars += seeded.calendars;
-    totals.files += seeded.files;
-    totals.folders += seeded.folders;
-    totals.left += seeded.left;
-    totals.notes += seeded.notes;
-    totals.sharedFolders += seeded.sharedFolders;
-  }
+  const folderTotals = await seedOwnerFolders(
+    run,
+    datasetFolders,
+    input.shareFoldersWithUserId,
+    progress,
+  );
 
   assertCurrent();
   session.assertNoFailures();
+  input.onPhase?.("folders-done");
   input.onProgress?.({
     completed: progress.total,
     step: "Finalizing",
@@ -349,7 +371,8 @@ export async function seedContinuityOwner(
   });
 
   return {
-    ...totals,
+    admittedPeerToMembers,
+    ...folderTotals,
     purged: rootResult.purged,
     synced: rootResult.written,
   };

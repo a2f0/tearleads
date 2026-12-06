@@ -8,6 +8,9 @@ import {
 
 export interface LiveSeedSessionOptions {
   readonly log?: ((message: string) => void) | undefined;
+  readonly onExpectedFailure?:
+    | ((reason: ExpectedSeedFailure) => void)
+    | undefined;
   readonly sdk: Tearleads;
   readonly signal: AbortSignal;
 }
@@ -51,7 +54,7 @@ function createLogTracer(
 export function createLiveSeedSession(
   options: LiveSeedSessionOptions,
 ): SeedSession {
-  const { log, sdk, signal } = options;
+  const { log, onExpectedFailure, sdk, signal } = options;
   const userId = sdk.session.userId;
   if (!userId) {
     throw new Error("Seeding requires a signed-in account.");
@@ -62,6 +65,7 @@ export function createLiveSeedSession(
   const recordExpectedSeedFailure = (reason: ExpectedSeedFailure): void => {
     const endpoint = EXPECTED_SEED_FAILURE_ENDPOINTS[reason];
     expectedFailures.set(endpoint, (expectedFailures.get(endpoint) ?? 0) + 1);
+    onExpectedFailure?.(reason);
   };
 
   const assertNoFailures = (): void => {

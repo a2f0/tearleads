@@ -8,7 +8,10 @@ import {
 import { cleanup, renderHook } from "@testing-library/react";
 import type { PropsWithChildren } from "react";
 import { createTestAppHostConfig } from "../../../test/helpers/appTestHostConfig";
-import { APP_HOST_PROFILES } from "../../host/AppHostConfig";
+import {
+  APP_HOST_PROFILES,
+  type AppHostProfile,
+} from "../../host/AppHostConfig";
 import { TRAY_APPS } from "../../tray-apps/registry";
 import { createAppWindowingConfig } from "./appWindowingConfig";
 
@@ -17,12 +20,8 @@ afterEach(() => {
   localStorage.clear();
 });
 
-type ProfileId = keyof typeof APP_HOST_PROFILES;
-
-function renderTray(profile: ProfileId) {
-  const config = createAppWindowingConfig(
-    createTestAppHostConfig({ profile: APP_HOST_PROFILES[profile] }),
-  );
+function renderTray(profile: AppHostProfile) {
+  const config = createAppWindowingConfig(createTestAppHostConfig({ profile }));
   return renderHook(() => useOptionalSystemTray(), {
     wrapper: ({ children }: PropsWithChildren) => (
       <WindowingAppProvider config={config}>{children}</WindowingAppProvider>
@@ -31,11 +30,11 @@ function renderTray(profile: ProfileId) {
 }
 
 // The windows a pane opens on an empty desktop, in the windowed layout.
-function renderDefaultWindows(profile: ProfileId) {
+function renderDefaultWindows(profile: AppHostProfile) {
   const config = createAppWindowingConfig(
     createTestAppHostConfig({
       navigationMode: "windowed",
-      profile: APP_HOST_PROFILES[profile],
+      profile,
     }),
   );
   return renderHook(() => useWindowStateData().windows, {
@@ -48,35 +47,49 @@ function renderDefaultWindows(profile: ProfileId) {
 }
 
 test("every profile's tray defaults name a tray app", () => {
-  for (const profile of Object.values(APP_HOST_PROFILES)) {
-    const trayDefaults: Readonly<Record<string, boolean>> =
-      "trayDefaults" in profile ? profile.trayDefaults : {};
-    for (const id of Object.keys(trayDefaults)) {
+  const profiles: ReadonlyArray<AppHostProfile> =
+    Object.values(APP_HOST_PROFILES);
+  for (const profile of profiles) {
+    for (const id of Object.keys(profile.trayDefaults ?? {})) {
       expect(Object.keys(TRAY_APPS.apps)).toContain(id);
     }
   }
 });
 
-test("the demo starts with the layout switch off, and the app with it on", () => {
-  expect(renderTray("demo")?.isEnabled("navigation-mode")).toBe(false);
+test("both the demo and app start with the layout switch on in the tray", () => {
+  expect(renderTray(APP_HOST_PROFILES.demo)?.isEnabled("navigation-mode")).toBe(
+    true,
+  );
   cleanup();
-  expect(renderTray("app")?.isEnabled("navigation-mode")).toBe(true);
+  expect(renderTray(APP_HOST_PROFILES.app)?.isEnabled("navigation-mode")).toBe(
+    true,
+  );
 });
 
-test("a visitor who turned the layout switch on keeps it in the demo", () => {
+test("a profile's trayDefaults can disable a tray app while honoring a stored user override", () => {
+  const profileWithSwitchOff: AppHostProfile = {
+    ...APP_HOST_PROFILES.demo,
+    trayDefaults: { "navigation-mode": false },
+  };
+  expect(renderTray(profileWithSwitchOff)?.isEnabled("navigation-mode")).toBe(
+    false,
+  );
+  cleanup();
   localStorage.setItem(
     "tearleads.tray.disabled",
     JSON.stringify([{ enabled: "navigation-mode" }]),
   );
-  expect(renderTray("demo")?.isEnabled("navigation-mode")).toBe(true);
+  expect(renderTray(profileWithSwitchOff)?.isEnabled("navigation-mode")).toBe(
+    true,
+  );
 });
 
 test("the demo opens its windows maximized, and the app at their own size", () => {
-  const demo = renderDefaultWindows("demo");
+  const demo = renderDefaultWindows(APP_HOST_PROFILES.demo);
   expect(demo.length).toBeGreaterThan(0);
   expect(demo.every(({ maximized }) => maximized)).toBe(true);
   cleanup();
-  const app = renderDefaultWindows("app");
+  const app = renderDefaultWindows(APP_HOST_PROFILES.app);
   expect(app.length).toBeGreaterThan(0);
   expect(app.some(({ maximized }) => maximized)).toBe(false);
 });

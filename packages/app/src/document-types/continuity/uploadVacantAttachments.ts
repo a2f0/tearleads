@@ -124,6 +124,7 @@ export async function uploadVacantAttachments(
       documentId,
       slotId: intent.slotId,
       expectedBindingId: null,
+      onAccessStateStaleRetry: () => input.onRefusedStaleBind?.(),
       // Staging can take time. Recheck before sending the encrypted parts.
       onStageResolved: async () => {
         input.traceAttachment?.(`stage opened for ${intent.name}`);

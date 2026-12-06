@@ -7,8 +7,8 @@ export type ExpectedSeedFailure =
 
 /**
  * The endpoint each expected HTTP failure is counted against: verified purges,
- * successful stale-target retries, and binds refused for a newer document that
- * the importer pulled for and retried.
+ * successful stale-target retries, and binds refused for a newer document or
+ * stale container/document access state that the uploader refreshed and retried.
  */
 export const EXPECTED_SEED_FAILURE_ENDPOINTS: Readonly<
   Record<ExpectedSeedFailure, string>
