@@ -1,6 +1,7 @@
 /** Every document that carries abstraction-map tables, with its exact count. */
 export const EXPECTED_ABSTRACTION_MAP_TABLES: Readonly<Record<string, number>> =
   {
+    "formal/blob-attachments/AttachmentBindAccessState.md": 1,
     "formal/blob-attachments/AttachmentBindDocumentVersion.md": 1,
     "formal/blob-attachments/AttachmentReaddReconcile.md": 1,
     "formal/blob-attachments/AttachmentRemovedSlotDetach.md": 1,

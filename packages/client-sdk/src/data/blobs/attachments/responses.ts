@@ -96,6 +96,22 @@ type AttachmentRequestFailure = ReturnType<
 >;
 
 /**
+ * Whether the API refused a bind or detach because container manifest heads,
+ * the document link-set manifest head, or blob KEK targets advanced after the
+ * client resolved its writer projection; the client evicts the projection,
+ * re-wraps and re-signs (reusing any completed stage), and retries.
+ */
+export function isAttachmentAccessStateStale(
+  failure: AttachmentRequestFailure,
+): boolean {
+  return (
+    failure?.kind === "http" &&
+    failure.status === 409 &&
+    failure.code === BLOB_MUTATION_ERROR_CODES.attachmentAccessStateStale
+  );
+}
+
+/**
  * Whether the API refused a bind or detach because the document holds a
  * committed op the version it carried lacks; the client pulls, checks the
  * slot again, and retries at the newer version.

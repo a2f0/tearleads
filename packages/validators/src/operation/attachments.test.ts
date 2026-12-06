@@ -163,7 +163,13 @@ test("attachment OpenAPI documents shared inputs and responses", () => {
   expect(list.security).toEqual([{ bearerAuth: [] }]);
 });
 
-test("a bind or detach failure names a document that advanced past it", () => {
+test("a bind or detach failure names a stale access state or a newer document", () => {
+  expect(
+    BlobMutationFailureResponseSchema.parse({
+      code: "attachment_access_state_stale",
+      error: "authorizingContainerPathRefs[0][0] is stale",
+    }).code,
+  ).toBe("attachment_access_state_stale");
   expect(
     BlobMutationFailureResponseSchema.parse({
       code: "attachment_document_changed",

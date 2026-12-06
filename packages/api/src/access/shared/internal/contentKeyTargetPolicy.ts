@@ -163,6 +163,7 @@ interface ContentKeyTargetPolicyOptions<
 > {
   readonly computeTargetHash: (targets: readonly TTarget[]) => Promise<string>;
   readonly createError: (message: string, status: 400 | 409) => Error;
+  readonly createTargetsMismatchError?: (() => Error) | undefined;
   readonly envelopeKind: ContentKeyEnvelopeKind;
   readonly messages: ContentKeyTargetPolicyMessages;
   readonly targetIdentityEqual: (left: TTarget, right: TTarget) => boolean;
@@ -269,7 +270,9 @@ export function createContentKeyTargetPolicy<
         options.createError(options.messages.missingWrappedMaterial, 400),
       validateEnvelope: validateSubmittedEnvelope,
       createMismatchError: () =>
-        options.createError(options.messages.targetsMismatch, 409),
+        options.createTargetsMismatchError
+          ? options.createTargetsMismatchError()
+          : options.createError(options.messages.targetsMismatch, 409),
     });
   };
 

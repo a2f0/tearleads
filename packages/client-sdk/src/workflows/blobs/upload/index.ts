@@ -3,13 +3,8 @@ import type {
   AttachmentBindAccessEventBody,
   WriteHeader,
 } from "@tearleads/crypto";
-import {
-  computeBlobAccessManifestHash,
-  computeBlobContentKeyTargetHash,
-} from "@tearleads/crypto";
 import type {
   BlobAttachmentBindRequest,
-  BlobContentKeyBundleRequest,
   DocumentSyncRequest,
 } from "@tearleads/validators/request";
 import type { BlobAttachmentBindResponse } from "@tearleads/validators/response";
@@ -23,11 +18,6 @@ import {
   signBlobAttachmentEvent,
   signBlobAttachmentWriteHeader,
 } from "../../../data/blobs/attachments/events";
-import {
-  collectBlobContainerKeks,
-  verifiedBlobWrapTargetsFromDocumentProjection,
-  wrapBlobContentKey,
-} from "../../../data/blobs/attachments/projection";
 import { assertBlobAttachmentBindResponse } from "../../../data/blobs/attachments/responses";
 import type {
   BlobAttachmentApi,
@@ -37,133 +27,26 @@ import type {
   UploadDocumentAttachmentRequest,
   UploadDocumentAttachmentResult,
 } from "../../../data/blobs/attachments/types";
-import {
-  type BlobByteSource,
-  createBlobByteSource,
-} from "../../../data/blobs/blobContracts";
-import { assertDocumentKekPathsCurrent } from "../../../data/documents/shared/containerKek";
-import {
-  authorizingContainerPathRefs,
-  shouldRetryWithFreshProjection,
-} from "../../../data/documents/shared/projection";
-import {
-  type ProjectionVerificationOptions,
-  projectionVerificationOptions,
-} from "../../../data/documents/shared/projection/projectionVerificationOptions";
-import { uniqueSortedStrings } from "../../../data/documents/shared/readers";
+import { createBlobByteSource } from "../../../data/blobs/blobContracts";
+import { authorizingContainerPathRefs } from "../../../data/documents/shared/projection";
 import type { DocumentCreateAuthor } from "../../../data/documents/shared/types";
 import { readCanonicalRecord } from "../../../data/keying/canonicalJson";
 import { requireProjectionUserKeyResolver } from "../../../data/keyingProjectionVerification";
-import type { UnwrapSecretKey } from "../../../data/shared/unwrapSecretKeys";
-import type { ExecSql } from "../../../data/sqlite/sqlSchema";
-import { resolveBlobMutationWriterProjection } from "../verification/writerProjection";
+import {
+  type BlobAttachmentAccessMaterial,
+  resolveBlobAttachmentAccessMaterialWithRetry,
+} from "./accessMaterial";
 import { resolveMultipartUploadOptions } from "./automaticMultipartUpload";
 import {
   bindAtVerifiedDocumentVersion,
   type DocumentVersionBindStatus,
+  MAX_ACCESS_STATE_REFRESHES,
 } from "./bindAtDocumentVersion";
 import type { BlobBindTraceEmitter } from "./bindTrace";
-
-export type { DocumentVersionBindStatus };
-
 import { UploadPausedError } from "./multipartStageResolution";
 import { stageMultipartBlobAttachment } from "./multipartUpload";
 
-async function buildBlobAttachmentMaterial(
-  input: {
-    apiClient: BlobAttachmentApi;
-    bindingId: string;
-    blobId: string;
-    contentKey: Uint8Array;
-    contentKeyEpoch: number;
-    documentId: string;
-    execSql?: ExecSql | undefined;
-    isRemoteSyncBlocked?: ((organizationId: string) => boolean) | undefined;
-    nonceSeed?: Uint8Array | undefined;
-    partSize: number;
-    source: BlobByteSource;
-    sourceSnapshot?: BlobSourceSnapshot | undefined;
-    targetSecretKey: UnwrapSecretKey;
-    writerProjection?: UploadDocumentAttachmentRequest["writerProjection"];
-  } & ProjectionVerificationOptions,
-): Promise<BlobAttachmentMaterial | null> {
-  const resolved = await resolveBlobMutationWriterProjection({
-    apiClient: input.apiClient,
-    documentId: input.documentId,
-    errorLabel: "Blob attachment",
-    execSql: input.execSql,
-    isRemoteSyncBlocked: input.isRemoteSyncBlocked,
-    writerProjection: input.writerProjection,
-    ...projectionVerificationOptions(input),
-  });
-  if (!resolved) {
-    return null;
-  }
-  const { manifestIdentity, writerProjection } = resolved;
-
-  const targets = verifiedBlobWrapTargetsFromDocumentProjection({
-    bindingId: input.bindingId,
-    documentId: input.documentId,
-    writerProjection,
-  });
-  assertDocumentKekPathsCurrent(
-    writerProjection,
-    new Set(targets.map((target) => target.containerId)),
-  );
-  const knownContainerKeks = await collectBlobContainerKeks({
-    execSql: input.execSql,
-    secretKey: input.targetSecretKey,
-    writerProjection,
-    ...projectionVerificationOptions(input),
-  });
-  const targetHash = await computeBlobContentKeyTargetHash(targets);
-  const contentKeyBundle: BlobContentKeyBundleRequest = {
-    contentKeyEpoch: input.contentKeyEpoch,
-    targetHash,
-    targets: await wrapBlobContentKey({
-      blobId: input.blobId,
-      contentKey: input.contentKey,
-      contentKeyEpoch: input.contentKeyEpoch,
-      knownContainerKeks,
-      targets,
-      writerProjection,
-    }),
-  };
-  const encrypted = await prepareBlobEncryption({
-    blobId: input.blobId,
-    chunkSize: input.partSize,
-    contentKey: input.contentKey,
-    contentKeyBundle,
-    nonceSeed: input.nonceSeed,
-    organizationId: manifestIdentity.organizationId,
-    source: input.source,
-    sourceSnapshot: input.sourceSnapshot,
-  });
-  const blobAccessManifestHash = await computeBlobAccessManifestHash({
-    version: 1,
-    blobId: input.blobId,
-    organizationId: manifestIdentity.organizationId,
-    activeBindingIds: [input.bindingId],
-    documentManifestHashes: [manifestIdentity.manifestHash],
-    linkedContainerManifestHashes: uniqueSortedStrings(
-      targets.map((target) => target.containerManifestHash),
-    ),
-    linkedContainerKeyEpochIds: uniqueSortedStrings(
-      targets.map((target) => target.containerKeyEpochId),
-    ),
-    blobKeyTargetHash: targetHash,
-  });
-
-  return {
-    blobAccessManifestHash,
-    contentKeyBundle,
-    encrypted,
-    manifestIdentity,
-    targetHash,
-    targets,
-    writerProjection,
-  };
-}
+export type { DocumentVersionBindStatus };
 
 function blobAttachmentBindRequest(input: {
   body: AttachmentBindAccessEventBody;
@@ -203,12 +86,16 @@ interface StageAndBindInput {
   isRemoteSyncBlocked?: UploadDocumentAttachmentRequest["isRemoteSyncBlocked"];
   material: BlobAttachmentMaterial;
   multipart: NonNullable<UploadDocumentAttachmentRequest["multipart"]>;
+  onAccessStateStaleRetry?: (() => void) | undefined;
   onMultipartProgress?: MultipartUploadProgressListener | undefined;
   onStageResolved?: MultipartStageResolvedListener | undefined;
   onBindEnded?: PreparedUploadDocumentAttachmentRequest["onBindEnded"];
   onBindTrace?: BlobBindTraceEmitter | undefined;
   onStageUnavailable?: ((stageId: string) => Promise<void>) | undefined;
   processedCursorFor: BlobAttachmentCollaborators["processedCursorFor"];
+  refreshAccessMaterial: (
+    expectedOrganizationId: string,
+  ) => Promise<BlobAttachmentAccessMaterial | null>;
   signedAt: string;
   slotId: string;
   verifiedDocumentVersion: UploadDocumentAttachmentRequest["verifiedDocumentVersion"];
@@ -239,14 +126,12 @@ async function stageBlobBytes(input: StageAndBindInput) {
   }
 }
 
-async function stageAndBindBlobAttachment(input: StageAndBindInput): Promise<{
-  request: BlobAttachmentBindRequest;
-  response: BlobAttachmentBindResponse;
-  sha256: string;
-  byteLength: number;
-  writeHeader: WriteHeader;
-  writeHeaderHash: string;
-} | null> {
+async function signBindMaterial(
+  input: StageAndBindInput,
+  material: BlobAttachmentMaterial,
+  stageId: string,
+) {
+  const pathRefs = authorizingContainerPathRefs(material.writerProjection);
   const { body, event } = await signBlobAttachmentEvent({
     author: input.author,
     bindingId: input.bindingId,
@@ -254,81 +139,194 @@ async function stageAndBindBlobAttachment(input: StageAndBindInput): Promise<{
     documentId: input.documentId,
     eventId: input.eventId,
     expectedBindingId: input.expectedBindingId,
-    manifestIdentity: input.material.manifestIdentity,
+    manifestIdentity: material.manifestIdentity,
     signedAt: input.signedAt,
     slotId: input.slotId,
-    authorizingContainerPathRefs: authorizingContainerPathRefs(
-      input.material.writerProjection,
-    ),
+    authorizingContainerPathRefs: pathRefs,
   });
   const { writeHeader, writeHeaderHash } = await signBlobAttachmentWriteHeader({
-    authorizingContainerPathRefs: authorizingContainerPathRefs(
-      input.material.writerProjection,
-    ),
+    authorizingContainerPathRefs: pathRefs,
     author: input.author,
-    blobAccessManifestHash: input.material.blobAccessManifestHash,
+    blobAccessManifestHash: material.blobAccessManifestHash,
     blobId: input.blobId,
     contentKeyEpoch: input.contentKeyEpoch,
-    encrypted: input.material.encrypted,
-    manifestIdentity: input.material.manifestIdentity,
+    encrypted: material.encrypted,
+    manifestIdentity: material.manifestIdentity,
     signedAt: input.signedAt,
-    targetHash: input.material.targetHash,
+    targetHash: material.targetHash,
   });
-  const stageId = await stageBlobBytes(input);
-  if (!stageId) {
-    return null;
-  }
-
-  const plainRequest = blobAttachmentBindRequest({
-    body,
-    event,
-    material: input.material,
-    stageId,
-    writeHeader,
-  });
-  const bound = await bindAtVerifiedDocumentVersion({
-    apiClient: input.apiClient,
-    blobId: input.blobId,
-    documentId: input.documentId,
-    documentSync: input.documentSync,
-    onBindTrace: input.onBindTrace,
-    organizationId: input.material.manifestIdentity.organizationId,
-    plainRequest,
-    processedCursorFor: async (version) =>
-      input.processedCursorFor?.({ documentId: input.documentId, version }),
-    stillCurrent: input.stillCurrent,
-    isRemoteSyncBlocked: input.isRemoteSyncBlocked,
-    verifiedDocumentVersion: input.verifiedDocumentVersion,
-  });
-  input.onBindEnded?.(bound.status);
-  if (bound.status !== "bound" || input.stillCurrent?.() === false) {
-    return null;
-  }
-  const { request, response } = bound;
-
-  await assertBlobAttachmentBindResponse({
-    body,
-    bindingId: input.bindingId,
-    blobAccessManifestHash: input.material.blobAccessManifestHash,
-    blobId: input.blobId,
-    contentKeyBundle: input.material.contentKeyBundle,
-    documentId: input.documentId,
-    event,
-    manifestIdentity: input.material.manifestIdentity,
-    response,
-    slotId: input.slotId,
-    targetHash: input.material.targetHash,
-    writeHeaderHash,
-  });
-
   return {
-    request,
-    response,
-    sha256: input.material.encrypted.sha256,
-    byteLength: input.material.encrypted.byteLength,
+    body,
+    event,
+    plainRequest: blobAttachmentBindRequest({
+      body,
+      event,
+      material,
+      stageId,
+      writeHeader,
+    }),
     writeHeader,
     writeHeaderHash,
   };
+}
+
+async function refreshMaterialForStagedBind(
+  input: StageAndBindInput,
+  stagedOrganizationId: string,
+  encrypted: BlobAttachmentMaterial["encrypted"],
+): Promise<BlobAttachmentMaterial | null> {
+  input.onAccessStateStaleRetry?.();
+  input.apiClient.evictDocumentWriterProjection?.(input.documentId);
+  const refreshed = await input.refreshAccessMaterial(stagedOrganizationId);
+  if (!refreshed || input.stillCurrent?.() === false) {
+    return null;
+  }
+  return { ...refreshed, encrypted };
+}
+
+async function verifyBoundAttachmentResponse(input: {
+  readonly bound: {
+    readonly request: BlobAttachmentBindRequest;
+    readonly response: BlobAttachmentBindResponse;
+  };
+  readonly material: BlobAttachmentMaterial;
+  readonly signed: Awaited<ReturnType<typeof signBindMaterial>>;
+  readonly upload: StageAndBindInput;
+}) {
+  await assertBlobAttachmentBindResponse({
+    body: input.signed.body,
+    bindingId: input.upload.bindingId,
+    blobAccessManifestHash: input.material.blobAccessManifestHash,
+    blobId: input.upload.blobId,
+    contentKeyBundle: input.material.contentKeyBundle,
+    documentId: input.upload.documentId,
+    event: input.signed.event,
+    manifestIdentity: input.material.manifestIdentity,
+    response: input.bound.response,
+    slotId: input.upload.slotId,
+    targetHash: input.material.targetHash,
+    writeHeaderHash: input.signed.writeHeaderHash,
+  });
+  return {
+    request: input.bound.request,
+    response: input.bound.response,
+    sha256: input.material.encrypted.sha256,
+    byteLength: input.material.encrypted.byteLength,
+    writeHeader: input.signed.writeHeader,
+    writeHeaderHash: input.signed.writeHeaderHash,
+    writerProjection: input.material.writerProjection,
+  };
+}
+
+function canReplanStagedBind(input: {
+  readonly canRetryAccessStateStale: boolean;
+  readonly organizationId: string;
+  readonly status:
+    | "abandoned"
+    | "accessStateStale"
+    | "documentChanged"
+    | "failed";
+  readonly upload: StageAndBindInput;
+}): boolean {
+  return (
+    input.status === "accessStateStale" &&
+    input.canRetryAccessStateStale &&
+    input.upload.stillCurrent?.() !== false &&
+    !input.upload.isRemoteSyncBlocked?.(input.organizationId)
+  );
+}
+
+function runStagedBindAttempt(input: {
+  readonly accessRefreshes: number;
+  readonly canRetryAccessStateStale: boolean;
+  readonly plainRequest: Awaited<
+    ReturnType<typeof signBindMaterial>
+  >["plainRequest"];
+  readonly stagedOrganizationId: string;
+  readonly upload: StageAndBindInput;
+}) {
+  return bindAtVerifiedDocumentVersion({
+    apiClient: input.upload.apiClient,
+    blobId: input.upload.blobId,
+    canRetryAccessStateStale: input.canRetryAccessStateStale,
+    documentId: input.upload.documentId,
+    // A carried documentSync was signed against the initial access state;
+    // drop it after a stale-access replan so the queued row syncs on its own.
+    documentSync:
+      input.accessRefreshes === 0 ? input.upload.documentSync : undefined,
+    onBindTrace: input.upload.onBindTrace,
+    organizationId: input.stagedOrganizationId,
+    plainRequest: input.plainRequest,
+    processedCursorFor: async (version) =>
+      input.upload.processedCursorFor?.({
+        documentId: input.upload.documentId,
+        version,
+      }),
+    stillCurrent: input.upload.stillCurrent,
+    isRemoteSyncBlocked: input.upload.isRemoteSyncBlocked,
+    verifiedDocumentVersion: input.upload.verifiedDocumentVersion,
+  });
+}
+
+async function stageAndBindBlobAttachment(input: StageAndBindInput): Promise<{
+  request: BlobAttachmentBindRequest;
+  response: BlobAttachmentBindResponse;
+  sha256: string;
+  byteLength: number;
+  writeHeader: WriteHeader;
+  writeHeaderHash: string;
+  writerProjection: BlobAttachmentMaterial["writerProjection"];
+} | null> {
+  const stageId = await stageBlobBytes(input);
+  if (!stageId) return null;
+  const stagedOrganizationId = input.material.manifestIdentity.organizationId;
+  let material = input.material;
+
+  for (let accessRefreshes = 0; ; accessRefreshes += 1) {
+    const signed = await signBindMaterial(input, material, stageId);
+    const canRetryAccessStateStale =
+      accessRefreshes < MAX_ACCESS_STATE_REFRESHES;
+    const bound = await runStagedBindAttempt({
+      accessRefreshes,
+      canRetryAccessStateStale,
+      plainRequest: signed.plainRequest,
+      stagedOrganizationId,
+      upload: input,
+    });
+    if (bound.status === "bound") {
+      input.onBindEnded?.("bound");
+      if (input.stillCurrent?.() === false) return null;
+      return verifyBoundAttachmentResponse({
+        bound,
+        material,
+        signed,
+        upload: input,
+      });
+    }
+    if (
+      !canReplanStagedBind({
+        canRetryAccessStateStale,
+        organizationId: stagedOrganizationId,
+        status: bound.status,
+        upload: input,
+      })
+    ) {
+      input.onBindEnded?.(
+        bound.status === "accessStateStale" ? "failed" : bound.status,
+      );
+      return null;
+    }
+    const nextMaterial = await refreshMaterialForStagedBind(
+      input,
+      stagedOrganizationId,
+      material.encrypted,
+    );
+    if (!nextMaterial) {
+      input.onBindEnded?.("failed");
+      return null;
+    }
+    material = nextMaterial;
+  }
 }
 
 /** An upload whose source `inspectBlobSource` already snapshotted. */
@@ -344,46 +342,10 @@ export interface PreparedUploadDocumentAttachmentRequest
     | undefined;
 }
 
-function isStaleUploadProjection(error: unknown) {
-  return shouldRetryWithFreshProjection(
-    error,
-    (message) =>
-      message.startsWith("Container writer projection KEK") &&
-      message.includes("could not be unwrapped"),
-  );
-}
-
 function blobBindTraceLogger(
   log: BlobAttachmentCollaborators["log"],
 ): BlobBindTraceEmitter | undefined {
   return log ? (line) => log(`Documents: ${line}`) : undefined;
-}
-
-async function buildMaterialWithProjectionRetry(input: {
-  readonly apiClient: BlobAttachmentApi;
-  readonly buildMaterial: (
-    freshWriterProjection: UploadDocumentAttachmentRequest["writerProjection"],
-  ) => Promise<BlobAttachmentMaterial | null>;
-  readonly documentId: string;
-  readonly stillCurrent?: (() => boolean) | undefined;
-  readonly writerProjection?: UploadDocumentAttachmentRequest["writerProjection"];
-}): Promise<BlobAttachmentMaterial | null> {
-  try {
-    return await input.buildMaterial(input.writerProjection);
-  } catch (error) {
-    if (
-      input.stillCurrent?.() === false ||
-      !input.apiClient.evictDocumentWriterProjection ||
-      !isStaleUploadProjection(error)
-    ) {
-      throw error;
-    }
-
-    // The attachment binds to this document; only its projection was stale, so
-    // evict just it rather than wiping the whole projection cache.
-    input.apiClient.evictDocumentWriterProjection(input.documentId);
-    return input.buildMaterial(undefined);
-  }
 }
 
 export async function uploadPreparedDocumentAttachment(
@@ -402,6 +364,7 @@ export async function uploadPreparedDocumentAttachment(
     isRemoteSyncBlocked,
     nonceSeed,
     multipart,
+    onAccessStateStaleRetry,
     onBindEnded,
     onMultipartProgress,
     onStageResolved,
@@ -431,10 +394,11 @@ export async function uploadPreparedDocumentAttachment(
   const resolvedMultipart = resolveMultipartUploadOptions(multipart);
   const source = createBlobByteSource(bytes);
 
-  const buildMaterial = (
+  const resolveAccessMaterial = (
     freshWriterProjection: UploadDocumentAttachmentRequest["writerProjection"],
+    expectedOrganizationId?: string,
   ) =>
-    buildBlobAttachmentMaterial({
+    resolveBlobAttachmentAccessMaterialWithRetry({
       apiClient,
       bindingId,
       blobId,
@@ -442,25 +406,27 @@ export async function uploadPreparedDocumentAttachment(
       contentKeyEpoch,
       documentId,
       execSql,
+      expectedOrganizationId,
       isRemoteSyncBlocked,
-      nonceSeed,
-      partSize: resolvedMultipart.partSize,
       resolveProjectionUserKey: resolveProjectionUserKeyForUpload,
-      source,
-      sourceSnapshot,
       stillCurrent,
       targetSecretKey,
       warmReferencedPrincipalPolicies,
       writerProjection: freshWriterProjection,
     });
-  const material = await buildMaterialWithProjectionRetry({
-    apiClient,
-    buildMaterial,
-    documentId,
-    stillCurrent,
-    writerProjection,
+
+  const access = await resolveAccessMaterial(writerProjection);
+  if (!access) return null;
+  const encrypted = await prepareBlobEncryption({
+    blobId,
+    chunkSize: resolvedMultipart.partSize,
+    contentKey,
+    contentKeyBundle: access.contentKeyBundle,
+    nonceSeed,
+    organizationId: access.manifestIdentity.organizationId,
+    source,
+    sourceSnapshot,
   });
-  if (!material) return null;
   const result = await stageAndBindBlobAttachment({
     apiClient,
     author,
@@ -471,16 +437,19 @@ export async function uploadPreparedDocumentAttachment(
     documentSync,
     eventId,
     expectedBindingId,
-    material,
+    material: { ...access, encrypted },
     stillCurrent,
     isRemoteSyncBlocked,
     multipart: resolvedMultipart,
+    onAccessStateStaleRetry,
     onBindEnded,
     onBindTrace: blobBindTraceLogger(blobs.log),
     onMultipartProgress,
     onStageResolved,
     onStageUnavailable,
     processedCursorFor: blobs.processedCursorFor,
+    refreshAccessMaterial: (expectedOrganizationId) =>
+      resolveAccessMaterial(undefined, expectedOrganizationId),
     signedAt,
     slotId,
     verifiedDocumentVersion,
@@ -492,7 +461,6 @@ export async function uploadPreparedDocumentAttachment(
   return {
     blobId,
     bindingId,
-    writerProjection: material.writerProjection,
     ...result,
   };
 }

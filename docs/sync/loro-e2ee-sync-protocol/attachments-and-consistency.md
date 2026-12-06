@@ -145,13 +145,25 @@ group membership changes before the commit reaches the server.
 
 The commit fails closed:
 
-- the signed bind body commits to the document manifest hash, and the blob
-  content-key bundle to the derived target hash, that the client planned
+- the signed bind body commits to the document manifest hash, the authorizing
+  container path references to the current container manifest heads, and the
+  blob content-key bundle to the derived target hash that the client planned
   against
-- the server rejects the commit if either is stale or if the caller no longer
+- the server rejects the commit with `409 attachment_access_state_stale` if any
+  cited container head, document link-set head, or blob KEK target set is stale
+  (leaving the completed stage intact), or with `403` if the caller no longer
   has write permission
 
-The client then replans against the new manifest and key targets.
+Because staged bytes are encrypted under the blob's random content key rather
+than container KEKs, the client evicts the stale writer projection, re-wraps
+the same content key to the new container KEK targets, drops any carried
+`documentSync` signed against the old access state, re-signs the bind event and
+write header, and retries against the kept stage without re-uploading bytes
+(bounded by `MAX_ACCESS_STATE_REFRESHES`). Detach performs the same bounded
+projection refresh on `409 attachment_access_state_stale`. See
+[Access-State Currency And Stage-Reusing Replan](../../protocol-specification/blobs.md#access-state-currency-and-stage-reusing-replan)
+and
+[`AttachmentBindAccessState.tla`](../../../formal/blob-attachments/AttachmentBindAccessState.tla).
 
 ## Read-After-Write Consistency
 

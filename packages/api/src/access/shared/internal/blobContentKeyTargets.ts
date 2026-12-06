@@ -28,12 +28,16 @@ export interface StoredBlobContentKeyBundleWithTargets
 }
 
 export class BlobContentKeyBundleError extends Error {
+  readonly code?: "targets_mismatch";
+
   constructor(
     message: string,
     readonly status: 400 | 404 | 409,
+    code?: "targets_mismatch",
   ) {
     super(message);
     this.name = "BlobContentKeyBundleError";
+    if (code !== undefined) this.code = code;
   }
 }
 
@@ -62,6 +66,12 @@ const contentKeyTargetPolicy = createContentKeyTargetPolicy<
   computeTargetHash: computeBlobContentKeyTargetHash,
   createError: (message, status) =>
     new BlobContentKeyBundleError(message, status),
+  createTargetsMismatchError: () =>
+    new BlobContentKeyBundleError(
+      "Blob content-key targets do not match current KEK targets",
+      409,
+      "targets_mismatch",
+    ),
   envelopeKind: "Blob",
   messages: {
     duplicateTargets: "Blob content-key targets contain duplicates",

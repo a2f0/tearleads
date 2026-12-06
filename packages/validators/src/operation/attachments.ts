@@ -61,7 +61,7 @@ export const bindBlobAttachmentOperation = defineJsonOperation({
   id: "blobs.attachmentBindings.bind",
   summary: "Bind or replace a blob attachment",
   description:
-    "Attaches an encrypted blob to an attachment slot in a document, or replaces the slot's current binding, through a signed `attachment.bind` event. When it names a blob stage, the server assembles and verifies the staged upload and promotes it to committed blob storage; this is the only way to complete an upload. Requires write access through an authorizing container path; a stale binding or path head returns 409, and an organization without active billing returns 402.",
+    "Attaches an encrypted blob to an attachment slot in a document, or replaces the slot's current binding, through a signed `attachment.bind` event. When it names a blob stage, the server assembles and verifies the staged upload and promotes it to committed blob storage; this is the only way to complete an upload. Requires write access through an authorizing container path; a stale container manifest, document manifest, or blob KEK target set returns `409 attachment_access_state_stale` while keeping any completed stage intact for a replanned retry, a newer committed document returns `409 attachment_document_changed`, another stale binding returns 409, and an organization without active billing returns 402.",
   method: "POST",
   params: BlobAttachmentPathParamsSchema,
   path: "/blobs/{blobId}/attachment-bindings",
@@ -91,7 +91,7 @@ export const detachBlobAttachmentOperation = defineJsonOperation({
   id: "blobs.attachmentBindings.detach",
   summary: "Detach a blob attachment",
   description:
-    "Removes an active attachment binding from its document slot through a signed `attachment.detach` event. Requires write access through an authorizing container path. The detach carries the document version the client read when it found the slot removed; a document holding a committed op that version lacks, or a binding bound at a version holding such an op, returns `409 attachment_document_changed`. A blob left with no active binding is kept for the attachment-retention grace period before garbage collection.",
+    "Removes an active attachment binding from its document slot through a signed `attachment.detach` event. Requires write access through an authorizing container path; a stale container or document manifest head returns `409 attachment_access_state_stale`. The detach carries the document version the client read when it found the slot removed; a document holding a committed op that version lacks, or a binding bound at a version holding such an op, returns `409 attachment_document_changed`. A blob left with no active binding is kept for the attachment-retention grace period before garbage collection.",
   method: "POST",
   params: BlobAttachmentBindingPathParamsSchema,
   path: "/blobs/{blobId}/attachment-bindings/{bindingId}/detach",

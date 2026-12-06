@@ -16,6 +16,7 @@ export type BlobBindTraceEmitter = (line: string) => void;
 
 export const BLOB_BIND_TRACE_ACTIONS = [
   "retry",
+  "retry-projection",
   "retry-without-sync",
   "stop",
 ] as const;

@@ -2,6 +2,7 @@ import { KeyingVerificationError } from "@tearleads/crypto";
 import {
   BLOB_MUTATION_ERROR_CODES,
   type BlobMutationErrorCode,
+  DOCUMENT_SYNC_ERROR_CODES,
 } from "@tearleads/validators/response";
 import { BlobKekTargetError } from "../../../access/read/blobKekTargets";
 import { BlobContentKeyBundleError } from "../../../access/write/blobContentKeyStore";
@@ -12,17 +13,22 @@ import { PrincipalPolicyProjectionError } from "../../principals/principalPolicy
 import { BlobMutationError } from "./types";
 
 /**
- * The shared path resolver (`assertCurrentContainerPathRefGroups`) raises the
- * coded `container_unavailable` 409 as a document or container mutation error;
- * blob binds/detaches keep that code and drop every other one, which belongs
- * to the document/container envelopes rather than the blob envelope.
+ * The shared path resolver (`assertCurrentContainerPathRefGroups`) raises
+ * `container_unavailable` and `document_sync_state_stale` as document or
+ * container mutation errors; blob binds/detaches map those to the blob
+ * envelope (`container_unavailable` and `attachment_access_state_stale`) and
+ * drop every other code, which belongs to document/container envelopes.
  */
 function blobMutationErrorCode(
   code: string | undefined,
 ): BlobMutationErrorCode | undefined {
-  return code === BLOB_MUTATION_ERROR_CODES.containerUnavailable
-    ? BLOB_MUTATION_ERROR_CODES.containerUnavailable
-    : undefined;
+  if (code === BLOB_MUTATION_ERROR_CODES.containerUnavailable) {
+    return BLOB_MUTATION_ERROR_CODES.containerUnavailable;
+  }
+  if (code === DOCUMENT_SYNC_ERROR_CODES.stateStale) {
+    return BLOB_MUTATION_ERROR_CODES.attachmentAccessStateStale;
+  }
+  return undefined;
 }
 
 export function toMutationError(error: unknown): BlobMutationError | null {
@@ -51,7 +57,13 @@ export function toMutationError(error: unknown): BlobMutationError | null {
   }
 
   if (error instanceof BlobContentKeyBundleError) {
-    return new BlobMutationError(error.message, error.status);
+    return new BlobMutationError(
+      error.message,
+      error.status,
+      error.code === "targets_mismatch"
+        ? BLOB_MUTATION_ERROR_CODES.attachmentAccessStateStale
+        : undefined,
+    );
   }
 
   if (error instanceof BlobKekTargetError) {
