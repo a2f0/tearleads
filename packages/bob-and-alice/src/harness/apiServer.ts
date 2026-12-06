@@ -9,6 +9,19 @@ import {
 import { trace } from "./trace";
 
 let origin: Promise<string> | undefined;
+let resetRealtimeHubFn: (() => number) | undefined;
+
+/**
+ * Closes every open server-events WebSocket and replaces the in-process
+ * realtime gateway with an empty one, wiping all server-side interest state
+ * as a `RealtimeHub` Durable Object eviction or restart would.
+ */
+export function restartRealtimeHub(): number {
+  if (!resetRealtimeHubFn) {
+    throw new Error("API server has not started yet");
+  }
+  return resetRealtimeHubFn();
+}
 
 const httpSinkKey = "__tearleadsPerfScenarioHttpSink";
 
@@ -147,10 +160,28 @@ export function startApiServer(): Promise<string> {
       defaultRuntime.keyValueStore.get,
     );
     const consumeTicket = createWebSocketTicketConsumer(isLiveSession);
-    const realtimeGateway = createRealtimeGateway({
+    const openSockets = new Set<Bun.ServerWebSocket<WsSocketData>>();
+    let realtimeGateway = createRealtimeGateway({
       validateSession: isLiveSession,
     });
     realtimeGateway.start();
+    resetRealtimeHubFn = () => {
+      const sockets = [...openSockets];
+      openSockets.clear();
+      realtimeGateway.stop();
+      for (const socket of sockets) {
+        try {
+          socket.close(1012, "Realtime hub restarted");
+        } catch {
+          // Socket may already be closing.
+        }
+      }
+      realtimeGateway = createRealtimeGateway({
+        validateSession: isLiveSession,
+      });
+      realtimeGateway.start();
+      return sockets.length;
+    };
     const server = Bun.serve<WsSocketData>({
       hostname: "127.0.0.1",
       port: 0,
@@ -161,15 +192,39 @@ export function startApiServer(): Promise<string> {
         request.headers.get("upgrade")?.toLowerCase() === "websocket"
           ? upgradeEventsWebSocket(request, bunServer, consumeTicket)
           : serve(routeApp, request),
-      websocket: realtimeGateway.websocket,
+      websocket: {
+        get maxPayloadLength() {
+          return realtimeGateway.websocket.maxPayloadLength;
+        },
+        open(ws) {
+          openSockets.add(ws);
+          realtimeGateway.websocket.open(ws);
+        },
+        message(ws, message) {
+          return realtimeGateway.websocket.message(ws, message);
+        },
+        close(ws) {
+          openSockets.delete(ws);
+          realtimeGateway.websocket.close(ws);
+        },
+      },
     });
     // Proxies retain their per-device login origins, but identities share one
     // stable API domain, just as a deployment with an explicit domain does.
-    const routeApp = createRouteApp({
-      runtime: {
-        ...defaultRuntime,
-        identityTrustDomain: server.url.origin,
+    // Delegate `documentSyncCursorHmacKey` through a getter so chaos tests can
+    // rotate the cursor HMAC secret on the live server runtime.
+    const liveRuntime = {
+      ...defaultRuntime,
+      identityTrustDomain: server.url.origin,
+      get documentSyncCursorHmacKey() {
+        return defaultRuntime.documentSyncCursorHmacKey;
       },
+      set documentSyncCursorHmacKey(value: string) {
+        defaultRuntime.documentSyncCursorHmacKey = value;
+      },
+    };
+    const routeApp = createRouteApp({
+      runtime: liveRuntime,
     });
     return server.url.origin;
   })();
