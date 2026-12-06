@@ -1,6 +1,9 @@
 import { afterEach, expect, test } from "bun:test";
 import { act, cleanup, render } from "@testing-library/react";
-import { WindowStateProvider } from "../window/WindowStateProvider";
+import {
+  useWindowStateData,
+  WindowStateProvider,
+} from "../window/WindowStateProvider";
 import {
   type LauncherNavigationActions,
   LauncherNavigationProvider,
@@ -132,7 +135,6 @@ test("memory-routed launchers navigate independently without mutating window.his
           <LauncherNavigationProvider
             definition={TEST_DEFINITION}
             mode={mode}
-            routeWindowEnabled={false}
             routing="memory"
           >
             <Probe
@@ -146,7 +148,6 @@ test("memory-routed launchers navigate independently without mutating window.his
           <LauncherNavigationProvider
             definition={TEST_DEFINITION}
             mode={mode}
-            routeWindowEnabled={false}
             routing="memory"
           >
             <Probe
@@ -256,4 +257,28 @@ test("memory-routed launchers navigate independently without mutating window.his
     window.history.pushState = originalPush;
     window.history.replaceState = originalReplace;
   }
+});
+
+test("memory routing defaults routeWindowEnabled to false in windowed mode", () => {
+  window.history.replaceState(null, "", "/app/notes");
+  let windowAppIds: Array<string | undefined> = [];
+
+  function WindowProbe() {
+    windowAppIds = useWindowStateData().windows.map((entry) => entry.appId);
+    return null;
+  }
+
+  render(
+    <WindowStateProvider>
+      <LauncherNavigationProvider
+        definition={TEST_DEFINITION}
+        mode="windowed"
+        routing="memory"
+      >
+        <WindowProbe />
+      </LauncherNavigationProvider>
+    </WindowStateProvider>,
+  );
+
+  expect(windowAppIds).toEqual([]);
 });

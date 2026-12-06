@@ -3,6 +3,7 @@ import {
   type ReactNode,
   type RefObject,
   useCallback,
+  useEffect,
   useId,
   useMemo,
   useRef,
@@ -387,11 +388,20 @@ export function RoutedPane({
         ? loadLauncherPlacement(launcherPlacementStorageKey)
         : null,
     );
-  const launcherPlacement =
-    fixedLauncherPlacement ??
-    storedLauncherPlacement ??
-    loadLauncherPlacement(launcherPlacementStorageKey);
   const allowLauncherPlacementToggle = fixedLauncherPlacement === undefined;
+  useEffect(() => {
+    if (allowLauncherPlacementToggle && storedLauncherPlacement === null) {
+      setStoredLauncherPlacement(
+        loadLauncherPlacement(launcherPlacementStorageKey),
+      );
+    }
+  }, [
+    allowLauncherPlacementToggle,
+    launcherPlacementStorageKey,
+    storedLauncherPlacement,
+  ]);
+  const launcherPlacement =
+    fixedLauncherPlacement ?? storedLauncherPlacement ?? "side";
   const [navigationRailExpanded, setNavigationRailExpanded] = useState(false);
   // The route only ever names one of the launcher's apps, so the root route is
   // the one case that falls back to the home app.
@@ -410,10 +420,8 @@ export function RoutedPane({
       if (!allowLauncherPlacementToggle) {
         return;
       }
-      const current =
-        storedLauncherPlacement ??
-        loadLauncherPlacement(launcherPlacementStorageKey);
-      const next = current === "side" ? "bottom" : "side";
+      const next =
+        (storedLauncherPlacement ?? "side") === "side" ? "bottom" : "side";
       setNavigationRailExpanded(next === "side" && wasOpen);
       setStoredLauncherPlacement(next);
       saveLauncherPlacement(launcherPlacementStorageKey, next);

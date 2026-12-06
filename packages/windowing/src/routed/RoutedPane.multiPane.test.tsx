@@ -21,23 +21,40 @@ afterEach(() => {
   window.history.replaceState(null, "", "/");
 });
 
+function withTrackedLocalStorage(initial: Record<string, string> = {}) {
+  const original = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  const entries = new Map(Object.entries(initial));
+  const counts = { reads: 0, writes: 0 };
+  Object.defineProperty(globalThis, "localStorage", {
+    configurable: true,
+    value: {
+      getItem: (key: string) => {
+        counts.reads += 1;
+        return entries.get(key) ?? null;
+      },
+      removeItem: (key: string) => {
+        counts.writes += 1;
+        entries.delete(key);
+      },
+      setItem: (key: string, value: string) => {
+        counts.writes += 1;
+        entries.set(key, value);
+      },
+    },
+  });
+  return {
+    counts,
+    restore: () => {
+      if (original) {
+        Object.defineProperty(globalThis, "localStorage", original);
+      }
+    },
+  };
+}
+
 test("fixed bottom launcher hides the rail and placement toggle without touching storage", () => {
   const restoreMatchMedia = forceTabletRoutedTier();
-  const originalGetItem = globalThis.localStorage.getItem;
-  const originalSetItem = globalThis.localStorage.setItem;
-  let storageReads = 0;
-  let storageWrites = 0;
-  globalThis.localStorage.getItem = function getItemSpy(key: string) {
-    storageReads += 1;
-    return originalGetItem.call(this, key);
-  };
-  globalThis.localStorage.setItem = function setItemSpy(
-    key: string,
-    value: string,
-  ) {
-    storageWrites += 1;
-    return originalSetItem.call(this, key, value);
-  };
+  const storage = withTrackedLocalStorage();
 
   try {
     const view = renderRoutedPane({
@@ -61,11 +78,9 @@ test("fixed bottom launcher hides the rail and placement toggle without touching
         ?.getAttribute("data-open"),
     ).toBe("true");
     expect(view.queryByRole("button", { name: /Move launcher to/ })).toBeNull();
-    expect(storageReads).toBe(0);
-    expect(storageWrites).toBe(0);
+    expect(storage.counts).toEqual({ reads: 0, writes: 0 });
   } finally {
-    globalThis.localStorage.getItem = originalGetItem;
-    globalThis.localStorage.setItem = originalSetItem;
+    storage.restore();
     restoreMatchMedia();
   }
 });
@@ -238,6 +253,56 @@ test("hidden routed pane keeps its state mounted and ignores Escape", () => {
         ?.getAttribute("data-open"),
     ).toBe("true");
   } finally {
+    restoreMatchMedia();
+  }
+});
+
+test("releasing fixed launcherPlacement reads localStorage once instead of every render", () => {
+  const restoreMatchMedia = forceTabletRoutedTier();
+  const storage = withTrackedLocalStorage({
+    "windowing.launcherPlacement": "bottom",
+  });
+
+  function Harness({
+    fixed,
+    tick,
+  }: {
+    fixed: "bottom" | undefined;
+    tick: number;
+  }) {
+    return (
+      <WindowStateProvider>
+        <LauncherNavigationProvider
+          definition={TEST_LAUNCHER}
+          mode="routed"
+          routing="memory"
+        >
+          <RoutedPane
+            launcherPlacement={fixed}
+            menuIcon={<svg aria-hidden="true" />}
+            taskbarStart={<span>{tick}</span>}
+          />
+        </LauncherNavigationProvider>
+      </WindowStateProvider>
+    );
+  }
+
+  try {
+    const view = render(<Harness fixed="bottom" tick={0} />);
+    expect(storage.counts.reads).toBe(0);
+
+    view.rerender(<Harness fixed={undefined} tick={1} />);
+    expect(storage.counts.reads).toBe(1);
+    expect(
+      view.container
+        .querySelector(".routed-pane")
+        ?.getAttribute("data-launcher-placement"),
+    ).toBe("bottom");
+
+    view.rerender(<Harness fixed={undefined} tick={2} />);
+    expect(storage.counts.reads).toBe(1);
+  } finally {
+    storage.restore();
     restoreMatchMedia();
   }
 });

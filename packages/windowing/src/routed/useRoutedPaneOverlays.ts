@@ -33,7 +33,10 @@ function belongsToOtherRoutedPane(
 // `document` handles Escape first and calls `preventDefault()`, preventing a
 // background shell overlay from stealing Escape or focus underneath a dialog.
 // Ignore events owned by another mounted routed pane or while this pane is
-// hidden, so side-by-side panes dismiss only their own active overlay.
+// hidden, so side-by-side panes dismiss only their own active overlay; when
+// focus rests on `document.body`, the first visible pane with an open overlay
+// consumes Escape via `preventDefault()` so at most one overlay closes per key
+// press.
 function useEscapeToDismissOverlay(
   open: boolean,
   onDismiss: () => void,

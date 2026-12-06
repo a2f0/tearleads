@@ -85,12 +85,14 @@ interface LauncherNavigationProviderProps extends PropsWithChildren {
   placeWindow?: PlaceMiniAppWindow | undefined;
   /**
    * Whether windowed mode opens the app the browser's URL names. Defaults to
-   * true; a host with several launchers on one page enables it for one.
+   * true for `routing="browser"` and false for `routing="memory"`; a host with
+   * several browser-routed launchers on one page enables it for one.
    */
   routeWindowEnabled?: boolean | undefined;
   /**
    * Where routed navigation stores its history (`"browser"` by default). Pass
-   * `"memory"` when rendering multiple routed shells side by side.
+   * `"memory"` when rendering multiple routed shells side by side. Keep the
+   * routing mode stable for the life of the provider.
    */
   routing?: LauncherRoutingMode | undefined;
 }
@@ -289,9 +291,11 @@ export function LauncherNavigationProvider({
   definition,
   mode,
   placeWindow,
-  routeWindowEnabled = true,
+  routeWindowEnabled,
   routing = "browser",
 }: LauncherNavigationProviderProps) {
+  const effectiveRouteWindowEnabled =
+    routeWindowEnabled ?? routing !== "memory";
   const runtimeRef = useRef<LauncherNavigationRuntime>({
     actions: {
       bringToFront: () => {},
@@ -339,7 +343,7 @@ export function LauncherNavigationProvider({
           mode={mode}
           openMiniApp={actions.openMiniApp}
           placeWindow={placeWindow}
-          routeWindowEnabled={routeWindowEnabled}
+          routeWindowEnabled={effectiveRouteWindowEnabled}
           runtimeRef={runtimeRef}
         />
         {children}
