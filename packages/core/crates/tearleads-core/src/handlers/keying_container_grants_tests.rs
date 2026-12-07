@@ -316,6 +316,8 @@ fn a_path_is_answered_for_as_a_whole_and_for_each_container() {
 
 #[test]
 fn a_parent_edge_is_held_or_refused() {
+    const ABSENT: &str = "container parent manifest hash is not present in parent history";
+    const OTHER: &str = "container parent edge history contains the wrong parent container";
     use tearleads_proto::v1::{
         VerifyContainerParentEdgeRequest, VerifyContainerParentEdgeResponse,
         verify_container_parent_edge_response::Outcome as Edge,
@@ -339,8 +341,6 @@ fn a_parent_edge_is_held_or_refused() {
         Some(Edge::Refusal(refusal)) => assert_verification_refusal(&refusal, code, message),
         other => panic!("expected a refusal, got {other:?}"),
     };
-    const ABSENT: &str = "container parent manifest hash is not present in parent history";
-    const OTHER: &str = "container parent edge history contains the wrong parent container";
     let missing = KeyingVerificationCode::MissingDependency;
 
     assert!(matches!(
