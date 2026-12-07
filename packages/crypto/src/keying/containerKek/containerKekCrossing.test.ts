@@ -174,7 +174,7 @@ test("wraps that are no list are refused", async () => {
 
 test("a public key that is not text crosses in the evidence and is refused there", async () => {
   // Text longer than any public key is no key, and is not sent as one.
-  const long = "A".repeat(4100);
+  const long = "A".repeat(20_000);
   const manifest = {
     ...ROOT,
     state: { ...ROOT.state, containerKeyPublicKey: long },
