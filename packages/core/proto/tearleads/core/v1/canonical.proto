@@ -1,0 +1,125 @@
+syntax = "proto3";
+
+package tearleads.core.v1;
+
+import "tearleads/core/v1/keying.proto";
+
+// Canonical JSON, the domain-separated keying hashes computed over it, and the
+// signer names a signed artifact carries.
+//
+// Every keying signature and hash covers canonical JSON: object keys in UTF-16
+// code unit order, strings and numbers spelled as ECMAScript `JSON.stringify`
+// spells them, and no insignificant whitespace. A request carries a JSON text
+// and the core canonicalizes it, so nothing is ever hashed or signed over
+// Protobuf bytes. These messages carry signed or served artifacts, never a
+// secret.
+service CanonicalService {
+  rpc CanonicalizeJson(CanonicalizeJsonRequest) returns (CanonicalizeJsonResponse);
+  rpc KeyingDomainFrame(KeyingDomainFrameRequest) returns (KeyingDomainFrameResponse);
+  rpc KeyingDomainHash(KeyingDomainHashRequest) returns (KeyingDomainHashResponse);
+  rpc ListKeyingHashDomains(ListKeyingHashDomainsRequest) returns (ListKeyingHashDomainsResponse);
+  rpc CheckSignedName(CheckSignedNameRequest) returns (CheckSignedNameResponse);
+  rpc ParseArtifactSigner(ParseArtifactSignerRequest) returns (ParseArtifactSignerResponse);
+  rpc DeviceSignerName(DeviceSignerNameRequest) returns (DeviceSignerNameResponse);
+  rpc SameArtifactSigner(SameArtifactSignerRequest) returns (SameArtifactSignerResponse);
+}
+
+// `json` is one JSON value as text. It is refused as `invalid_shape` when it is
+// not JSON, repeats a key in one object, nests containers more than 128 deep,
+// escapes a lone surrogate, or holds a number that reads as negative zero or
+// as no finite double.
+message CanonicalizeJsonRequest {
+  string json = 1;
+}
+
+message CanonicalizeJsonResponse {
+  oneof outcome {
+    string canonical_json = 1;
+    KeyingRefusal refusal = 2;
+  }
+}
+
+// The bytes a signature covers: canonical JSON of
+// `{"domain": <domain>, "payload": <json>}`. `domain` must be a keying hash
+// domain the core lists; any other is refused as `invalid_domain`.
+message KeyingDomainFrameRequest {
+  string domain = 1;
+  string json = 2;
+}
+
+message KeyingDomainFrameResponse {
+  oneof outcome {
+    bytes frame = 1;
+    KeyingRefusal refusal = 2;
+  }
+}
+
+// SHA-256 of the frame `KeyingDomainFrame` returns for the same request.
+message KeyingDomainHashRequest {
+  string domain = 1;
+  string json = 2;
+}
+
+message KeyingDomainHashResponse {
+  oneof outcome {
+    bytes digest = 1;
+    KeyingRefusal refusal = 2;
+  }
+}
+
+message ListKeyingHashDomainsRequest {}
+
+// Every keying hash domain, in the core's declaration order.
+message ListKeyingHashDomainsResponse {
+  repeated string domains = 1;
+}
+
+// A name its signer chooses freely: at most `max_length` UTF-16 code units and
+// no control character. `label` names the field in the refusal message.
+message CheckSignedNameRequest {
+  string name = 1;
+  uint32 max_length = 2;
+  string label = 3;
+}
+
+// `refusal` is absent when the name is accepted.
+message CheckSignedNameResponse {
+  KeyingRefusal refusal = 1;
+}
+
+message ParseArtifactSignerRequest {
+  string device_name = 1;
+}
+
+// The device a signer name `device:<device id>:<state hash>` designates.
+message ArtifactSignerDevice {
+  string device_id = 1;
+  string state_hash = 2;
+}
+
+// `device` is absent when the name designates the user's root signing key,
+// which every name that is not a device signer name does.
+message ParseArtifactSignerResponse {
+  ArtifactSignerDevice device = 1;
+}
+
+message DeviceSignerNameRequest {
+  string device_id = 1;
+  string state_hash = 2;
+}
+
+// `name` is empty when the device id or the state hash is malformed.
+message DeviceSignerNameResponse {
+  string name = 1;
+}
+
+message SameArtifactSignerRequest {
+  string left = 1;
+  string right = 2;
+}
+
+// Whether both names designate the same signing authority: two root names
+// always do, and a device signer name only matches itself.
+message SameArtifactSignerResponse {
+  bool same = 1;
+}

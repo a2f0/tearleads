@@ -22,6 +22,7 @@ hmac = { version = "0.13", features = ["zeroize"] }
 prost = "0.14"
 prost-build = "0.14"
 protox = "0.9"
+ryu-js = { version = "1.0.4", default-features = false, features = ["small"] }
 sha2 = { version = "0.11", default-features = false, features = ["zeroize"] }
 thiserror = "2"
 wasm-bindgen = "0.2"

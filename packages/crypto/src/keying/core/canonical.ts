@@ -1,10 +1,12 @@
 import { isPlainObject } from "@tearleads/validators/isPlainObject";
-import { toFingerprint } from "../../primitives/fingerprint";
+import { bytesToHex } from "../../primitives/hex";
 import type { DocumentContentRecordMetadataInput } from "../writeHeader/writeHeaderTypes";
+import { canonicalClient } from "./canonicalClient";
 import type {
   KeyingCanonicalJson,
   KeyingCanonicalPayload,
 } from "./canonicalJsonTypes";
+import { throwCoreRefusal } from "./coreRefusal";
 import type { KeyingHashDomain } from "./keyingHashDomains";
 import { compareCanonicalStrings, throwVerification } from "./shared";
 
@@ -12,136 +14,195 @@ const TEXT_ENCODER = new TextEncoder();
 const DOCUMENT_PLAINTEXT_HASH_DOMAIN =
   "tearleads.document.content-record-plaintext";
 
-export function normalizeCanonicalJsonValue(
-  value: unknown,
-  label: string,
-): KeyingCanonicalJson {
-  if (typeof value === "string" && !value.isWellFormed()) {
-    throwVerification("invalid_shape", `${label} must be well-formed Unicode`);
+/**
+ * The deepest nesting of arrays and objects canonical JSON may have, which is
+ * `MAX_CANONICAL_JSON_DEPTH` of `@tearleads/core`. Signed artifacts nest fewer
+ * than twenty levels. The bound also ends the walk of a value that contains
+ * itself.
+ */
+const MAX_CANONICAL_JSON_DEPTH = 128;
+
+/*
+ * Canonical JSON is produced by `@tearleads/core`, which reads a JSON text. A
+ * JSON text cannot say what only a JavaScript value can be: an undefined
+ * property, an array hole, an object that is not plain, a value that contains
+ * itself, negative zero (`JSON.stringify` writes `0`), a number that is not
+ * finite (it writes `null`), or a lone surrogate. The guard below refuses
+ * those, and copies what it accepts so that the text handed to the core is the
+ * text of exactly the value it checked: each property is read once, and the
+ * copy holds plain data only.
+ */
+
+type PathSegment = number | string;
+
+interface GuardContext {
+  readonly label: string;
+  /** Where the walk is, for the label of a refusal. Empty at the root. */
+  readonly path: PathSegment[];
+  readonly sortKeys: boolean;
+}
+
+function refuseAt(context: GuardContext, problem: string): never {
+  let label = context.label;
+  for (const segment of context.path) {
+    label += typeof segment === "number" ? `[${segment}]` : `.${segment}`;
   }
-  if (
-    value === null ||
-    typeof value === "string" ||
-    typeof value === "boolean"
-  ) {
+  throwVerification("invalid_shape", `${label}${problem}`);
+}
+
+function guardArray(
+  value: readonly unknown[],
+  context: GuardContext,
+): KeyingCanonicalJson[] {
+  const items: KeyingCanonicalJson[] = [];
+  // A hole reads as undefined, which is refused like any other undefined.
+  for (let index = 0; index < value.length; index += 1) {
+    context.path.push(index);
+    items.push(guardValue(value[index], context));
+    context.path.pop();
+  }
+  return items;
+}
+
+function guardObject(
+  value: Record<string, unknown>,
+  context: GuardContext,
+): { [key: string]: KeyingCanonicalJson } {
+  const keys = Object.keys(value);
+  if (context.sortKeys) {
+    keys.sort(compareCanonicalStrings);
+  }
+  const entries: [string, KeyingCanonicalJson][] = [];
+  for (const key of keys) {
+    if (!key.isWellFormed()) {
+      refuseAt(context, " property name must be well-formed Unicode");
+    }
+    const item = value[key];
+    context.path.push(key);
+    if (item === undefined) {
+      refuseAt(context, " is undefined");
+    }
+    entries.push([key, guardValue(item, context)]);
+    context.path.pop();
+  }
+  // `fromEntries` defines own properties, so a "__proto__" key stays a key.
+  return Object.fromEntries(entries);
+}
+
+function guardValue(
+  value: unknown,
+  context: GuardContext,
+): KeyingCanonicalJson {
+  if (typeof value === "string") {
+    if (!value.isWellFormed()) {
+      refuseAt(context, " must be well-formed Unicode");
+    }
+    return value;
+  }
+  if (value === null || typeof value === "boolean") {
     return value;
   }
 
   if (typeof value === "number") {
     if (!Number.isFinite(value)) {
-      throwVerification(
-        "invalid_shape",
-        `${label} contains a non-finite number`,
-      );
+      refuseAt(context, " contains a non-finite number");
     }
-
     if (Object.is(value, -0)) {
-      throwVerification("invalid_shape", `${label} contains negative zero`);
+      refuseAt(context, " contains negative zero");
     }
     return value;
   }
 
-  if (Array.isArray(value)) {
-    return value.map((item, index) =>
-      normalizeCanonicalJsonValue(item, `${label}[${index}]`),
+  const isArray = Array.isArray(value);
+  if (!isArray && !isPlainObject(value)) {
+    refuseAt(context, " must be canonical JSON");
+  }
+  if (context.path.length >= MAX_CANONICAL_JSON_DEPTH) {
+    refuseAt(
+      context,
+      ` nests more than ${MAX_CANONICAL_JSON_DEPTH} levels deep`,
     );
   }
+  return isArray ? guardArray(value, context) : guardObject(value, context);
+}
 
-  if (!isPlainObject(value)) {
-    throwVerification("invalid_shape", `${label} must be canonical JSON`);
-  }
+/**
+ * Checks that `value` is canonical JSON and returns a copy of it with every
+ * object's keys in canonical order. `label` names the value in a refusal.
+ */
+export function normalizeCanonicalJsonValue(
+  value: unknown,
+  label: string,
+): KeyingCanonicalJson {
+  return guardValue(value, { label, path: [], sortKeys: true });
+}
 
-  return Object.fromEntries(
-    Object.keys(value)
-      .sort(compareCanonicalStrings)
-      .map((key) => {
-        if (!key.isWellFormed()) {
-          throwVerification(
-            "invalid_shape",
-            `${label} property name must be well-formed Unicode`,
-          );
-        }
-        const item = value[key];
-        if (item === undefined) {
-          throwVerification("invalid_shape", `${label}.${key} is undefined`);
-        }
-        return [key, normalizeCanonicalJsonValue(item, `${label}.${key}`)];
-      }),
+/** The JSON text of `value`, which the guard accepted, for the core to read. */
+function canonicalJsonText(value: unknown, label: string): string {
+  return JSON.stringify(
+    guardValue(value, { label, path: [], sortKeys: false }),
   );
 }
 
-function stringifyNormalizedCanonicalJson(value: KeyingCanonicalJson): string {
-  if (value === null) {
-    return "null";
+/**
+ * The JSON text of a domain frame's payload. The frame is the object
+ * `{ domain, payload }`, so a refusal names the payload as its property.
+ */
+function domainPayloadJsonText(payload: unknown): string {
+  if (payload === undefined) {
+    throwVerification("invalid_shape", "payload.payload is undefined");
   }
-
-  if (typeof value === "string") {
-    return JSON.stringify(value);
-  }
-
-  if (typeof value === "number") {
-    return JSON.stringify(value);
-  }
-
-  if (typeof value === "boolean") {
-    return value ? "true" : "false";
-  }
-
-  if (Array.isArray(value)) {
-    return `[${value.map((item) => stringifyNormalizedCanonicalJson(item)).join(",")}]`;
-  }
-
-  if (!isCanonicalJsonObject(value)) {
-    throwVerification("invalid_shape", "payload must be canonical JSON");
-  }
-
-  return `{${Object.keys(value)
-    .sort(compareCanonicalStrings)
-    .map((key) => {
-      const item = value[key];
-      if (item === undefined) {
-        throwVerification("invalid_shape", `payload.${key} is undefined`);
-      }
-      return `${JSON.stringify(key)}:${stringifyNormalizedCanonicalJson(item)}`;
-    })
-    .join(",")}}`;
+  return canonicalJsonText(payload, "payload.payload");
 }
 
-function isCanonicalJsonObject(
-  value: KeyingCanonicalJson,
-): value is { readonly [key: string]: KeyingCanonicalJson } {
-  return isPlainObject(value);
-}
-
-function stringifyCanonicalJson(value: KeyingCanonicalJson): string {
-  return stringifyNormalizedCanonicalJson(
-    normalizeCanonicalJsonValue(value, "payload"),
-  );
-}
-
+/**
+ * The bytes a keying signature covers: canonical JSON of
+ * `{ domain, payload }`, encoded as UTF-8.
+ */
 export function encodeDomainPayload(
   domain: KeyingHashDomain,
   payload: KeyingCanonicalJson,
 ): Uint8Array {
-  return TEXT_ENCODER.encode(
-    stringifyCanonicalJson({
-      domain,
-      payload,
-    }),
-  );
+  const { outcome } = canonicalClient.keyingDomainFrame({
+    domain,
+    json: domainPayloadJsonText(payload),
+  });
+  return outcome.case === "frame"
+    ? outcome.value
+    : throwCoreRefusal(outcome.value);
 }
 
+/**
+ * Canonical JSON of `value`: object keys in UTF-16 code unit order, strings
+ * and numbers as `JSON.stringify` spells them, and no whitespace.
+ */
 export function serializeKeyingCanonicalJson(
   value: KeyingCanonicalJson,
 ): string {
-  return stringifyCanonicalJson(value);
+  const { outcome } = canonicalClient.canonicalizeJson({
+    json: canonicalJsonText(value, "payload"),
+  });
+  return outcome.case === "canonicalJson"
+    ? outcome.value
+    : throwCoreRefusal(outcome.value);
 }
 
+/**
+ * Lowercase hex SHA-256 of `encodeDomainPayload(domain, payload)`. The digest
+ * is computed in one synchronous call; the promise is the signature callers
+ * were written against.
+ */
 export async function computeKeyingDomainHash(
   domain: KeyingHashDomain,
   payload: KeyingCanonicalJson,
 ): Promise<string> {
-  return toFingerprint(encodeDomainPayload(domain, payload));
+  const { outcome } = canonicalClient.keyingDomainHash({
+    domain,
+    json: domainPayloadJsonText(payload),
+  });
+  return outcome.case === "digest"
+    ? bytesToHex(outcome.value)
+    : throwCoreRefusal(outcome.value);
 }
 
 export function documentContentRecordMetadata(
@@ -180,6 +241,11 @@ export async function computeDocumentContentRecordCiphertextHash(
   );
 }
 
+/**
+ * HMAC-SHA256 of the domain-framed plaintext under a WebCrypto key. The key is
+ * not extractable, so this tag is computed by WebCrypto and not by
+ * `@tearleads/core`, which would need the key's bytes.
+ */
 export async function computeDocumentContentRecordPlaintextHash(
   plaintext: Uint8Array,
   plaintextHashKey: CryptoKey,

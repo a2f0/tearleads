@@ -1,4 +1,8 @@
 export {
+  type CanonicalServiceClient,
+  createCanonicalServiceClient,
+} from "./generated/tearleads/core/v1/canonical_client";
+export {
   type CoreServiceClient,
   createCoreServiceClient,
 } from "./generated/tearleads/core/v1/core_client";
@@ -6,6 +10,10 @@ export {
   createHashServiceClient,
   type HashServiceClient,
 } from "./generated/tearleads/core/v1/hash_client";
+export {
+  type KeyingRefusal,
+  KeyingVerificationCode,
+} from "./generated/tearleads/core/v1/keying_pb";
 export {
   createPqcServiceClient,
   type PqcServiceClient,

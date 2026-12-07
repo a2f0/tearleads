@@ -1,4 +1,9 @@
 import {
+  type CanonicalServiceClient,
+  createCanonicalServiceClient,
+} from "@tearleads/core";
+import {
+  bytesToHex,
   compareCanonicalStrings,
   computeKeyingDomainHash,
   type KeyingCanonicalJson,
@@ -6,9 +11,15 @@ import {
   serializeKeyingCanonicalJson,
   sha256Hex,
 } from "@tearleads/crypto";
-import { type BenchmarkSuite, crossCheck, type OperationSpec } from "../suite";
+import {
+  type BenchmarkSuite,
+  crossCheck,
+  type OperationSpec,
+  type SuiteContext,
+} from "../suite";
 
 const SORT_COUNT = 1000;
+const DOMAIN = "tearleads.keying.access-event-body";
 
 function hash(label: string): string {
   return sha256Hex(`tearleads.benchmark.${label}`);
@@ -50,8 +61,36 @@ function representativeArtifact(): Record<string, KeyingCanonicalJson> {
   };
 }
 
-async function prepare(): Promise<readonly OperationSpec[]> {
+/** `@tearleads/crypto` and `@tearleads/core` agree on the artifact. */
+function checkAgainstCore(
+  canonical: CanonicalServiceClient,
+  artifactJson: string,
+  expected: { readonly serialized: string; readonly domainHash: string },
+): void {
+  const serialized = canonical.canonicalizeJson({ json: artifactJson });
+  crossCheck(
+    serialized.outcome.case === "canonicalJson" &&
+      serialized.outcome.value === expected.serialized,
+    "canonical JSON differs between @tearleads/crypto and @tearleads/core",
+  );
+  const hashed = canonical.keyingDomainHash({
+    domain: DOMAIN,
+    json: artifactJson,
+  });
+  crossCheck(
+    hashed.outcome.case === "digest" &&
+      bytesToHex(hashed.outcome.value) === expected.domainHash,
+    "a keying domain hash differs between @tearleads/crypto and @tearleads/core",
+  );
+}
+
+async function prepare({
+  transport,
+}: SuiteContext): Promise<readonly OperationSpec[]> {
+  const canonical = createCanonicalServiceClient(transport);
   const artifact = representativeArtifact();
+  // What `@tearleads/crypto` hands the core: the artifact as a JSON text.
+  const artifactJson = JSON.stringify(artifact);
   const serialized = serializeKeyingCanonicalJson(artifact);
   const reversed = Object.fromEntries(Object.entries(artifact).reverse());
   // Deterministic and unsorted, with shared prefixes like real identifiers.
@@ -66,19 +105,15 @@ async function prepare(): Promise<readonly OperationSpec[]> {
     ) === serialized,
     "canonical JSON depends on the order the keys were inserted in",
   );
+  const domainHash = await computeKeyingDomainHash(DOMAIN, artifact);
   crossCheck(
-    (await computeKeyingDomainHash(
-      "tearleads.keying.access-event-body",
-      artifact,
-    )) ===
+    domainHash ===
       sha256Hex(
-        serializeKeyingCanonicalJson({
-          domain: "tearleads.keying.access-event-body",
-          payload: artifact,
-        }),
+        serializeKeyingCanonicalJson({ domain: DOMAIN, payload: artifact }),
       ),
     "a keying domain hash is not SHA-256 of the canonical domain frame",
   );
+  checkAgainstCore(canonical, artifactJson, { serialized, domainHash });
   crossCheck(
     sorted.every(
       (value, index) => index === 0 || (sorted[index - 1] ?? "") <= value,
@@ -92,9 +127,12 @@ async function prepare(): Promise<readonly OperationSpec[]> {
       group: "Canonical JSON",
       label: `Canonical JSON encode (${serialized.length.toLocaleString("en-US")} B artifact)`,
       iterationsPerSample: 3000,
-      activeBackend: "js",
+      activeBackend: "rust-wasm",
       runActive: () => {
         serializeKeyingCanonicalJson(artifact);
+      },
+      runRust: () => {
+        canonical.canonicalizeJson({ json: artifactJson });
       },
     },
     {
@@ -102,6 +140,7 @@ async function prepare(): Promise<readonly OperationSpec[]> {
       group: "Canonical JSON",
       label: "Canonical JSON guard (same artifact)",
       iterationsPerSample: 24000,
+      // Stays JavaScript: see the note on the suite.
       activeBackend: "js",
       runActive: () => {
         readKeyingCanonicalJson(artifact, "benchmark artifact");
@@ -112,12 +151,12 @@ async function prepare(): Promise<readonly OperationSpec[]> {
       group: "Keying hash",
       label: "Domain-separated keying hash (same artifact)",
       iterationsPerSample: 1500,
-      activeBackend: "js",
+      activeBackend: "rust-wasm",
       runActive: async () => {
-        await computeKeyingDomainHash(
-          "tearleads.keying.access-event-body",
-          artifact,
-        );
+        await computeKeyingDomainHash(DOMAIN, artifact);
+      },
+      runRust: () => {
+        canonical.keyingDomainHash({ domain: DOMAIN, json: artifactJson });
       },
     },
     {
@@ -125,6 +164,7 @@ async function prepare(): Promise<readonly OperationSpec[]> {
       group: "Canonical ordering",
       label: "Canonical ordering sort (1,000 strings)",
       iterationsPerSample: 450,
+      // Stays JavaScript: see the note on the suite.
       activeBackend: "js",
       runActive: () => {
         [...unsorted].sort(compareCanonicalStrings);
@@ -133,7 +173,21 @@ async function prepare(): Promise<readonly OperationSpec[]> {
   ];
 }
 
-/** Slice 2A: canonical JSON, ordering, and domain hashes behind `CanonicalService`. */
+/**
+ * Slice 2A: canonical JSON and domain hashes on `CanonicalService`.
+ *
+ * Two operations stay JavaScript and have no Rust arm:
+ *
+ * - The canonical JSON guard judges a JavaScript value (a cycle, a hole, an
+ *   object that is not plain), which a JSON text handed to the core cannot
+ *   carry.
+ * - Ordering is a comparator inside `Array.prototype.sort`. A call into the
+ *   core per comparison costs more than the comparison, and a bulk sort has to
+ *   carry the strings both ways: encoding and decoding 1,000 of them as
+ *   Protobuf took 96 microseconds on the machine that sorted them with the
+ *   comparator in 170 and with the default sort, which is the same code-unit
+ *   order, in 20. The core has its own comparator for what it sorts itself.
+ */
 export const canonicalSuite: BenchmarkSuite = {
   id: "canonical",
   label: "Canonical framing",

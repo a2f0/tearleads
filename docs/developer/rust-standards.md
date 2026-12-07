@@ -77,6 +77,10 @@ and every member crate opts in via `[lints] workspace = true`:
 - **Canonical signing rule**: Protobuf wire encoding is not canonical. Never
   hash or sign raw Protobuf bytes; always compute cryptographic digests and
   signatures over explicit domain-separated, length-prefixed canonical frames.
+  Keying artifacts are canonical JSON: read and write them with the
+  [canonical](../../packages/core/README.md#canonical-json-and-keying-refusals)
+  module, and sort with its `compare_canonical_strings`, never with `str`
+  order.
 - **Multi-runtime WASM loading & trap recovery**: build with
   `wasm-pack --target web` plus `wasm-opt -Oz`, then derive a URL-free
   `pkg/syncGlue.js` and base64-inlined `pkg/inline.js` via
