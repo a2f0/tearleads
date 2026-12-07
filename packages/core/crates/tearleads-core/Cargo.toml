@@ -13,12 +13,14 @@ fips203.workspace = true
 fips204.workspace = true
 hkdf.workspace = true
 hmac.workspace = true
+ryu-js.workspace = true
 sha2.workspace = true
 tearleads-proto = { path = "../tearleads-proto" }
 thiserror.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]
+serde_json.workspace = true
 unicode-normalization.workspace = true
 
 [lints]

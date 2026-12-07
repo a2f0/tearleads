@@ -18,7 +18,9 @@ Protobuf core under [`packages/core`](../../packages/core/).
   installing Rust. Full Rust formatting, Clippy, Cargo advisory, Protobuf, and
   Rust unit-test checks run in the conditional `core` job
   ([core.yml](../../.github/workflows/core.yml)) whenever
-  [core](../../packages/core/) or shared toolchain files change.
+  [core](../../packages/core/), the
+  [Lean vector fixture](../../formal/lean/README.md#vectors) its tests replay,
+  or shared toolchain files change.
 - **Disk space cleanup**: Rust `target/` and `wasm-pack` `pkg/` directories can
   grow to several gigabytes across parallel checkouts. Use
   `bun run agent-tool space --builds --apply` to purge them per checkout, and
@@ -77,6 +79,10 @@ and every member crate opts in via `[lints] workspace = true`:
 - **Canonical signing rule**: Protobuf wire encoding is not canonical. Never
   hash or sign raw Protobuf bytes; always compute cryptographic digests and
   signatures over explicit domain-separated, length-prefixed canonical frames.
+  Keying artifacts are canonical JSON: read and write them with the
+  [canonical](../../packages/core/README.md#canonical-json-and-keying-refusals)
+  module, and sort with its `compare_canonical_strings`, never with `str`
+  order.
 - **Multi-runtime WASM loading & trap recovery**: build with
   `wasm-pack --target web` plus `wasm-opt -Oz`, then derive a URL-free
   `pkg/syncGlue.js` and base64-inlined `pkg/inline.js` via

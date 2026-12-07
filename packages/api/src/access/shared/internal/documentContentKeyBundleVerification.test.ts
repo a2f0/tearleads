@@ -50,12 +50,19 @@ function makeStoredBundle(
 test("unexpected hashing errors are not converted into 400 bundle errors", async () => {
   const signedBundle = makeSignedBundle();
   const secret = "postgres://app:bundle-secret-99@db.internal:5432/prod";
-  // The bundle hash is computed in the Rust core: fail that crossing.
-  const coreSpy = spyOn(
+  // The bundle hash is computed by `@tearleads/core`: its transport fails for
+  // that call, and answers every other.
+  const dispatch = defaultCoreTransport.dispatch;
+  let hashingFailed = false;
+  const dispatchSpy = spyOn(
     defaultCoreTransport,
     "dispatch",
-  ).mockImplementationOnce(() => {
-    throw new Error(`crypto backend failed (${secret})`);
+  ).mockImplementation((request) => {
+    if (new TextDecoder().decode(request).includes("/KeyingDomainHash")) {
+      hashingFailed = true;
+      throw new Error(`crypto backend failed (${secret})`);
+    }
+    return dispatch(request);
   });
   let caught: unknown;
   try {
@@ -67,8 +74,9 @@ test("unexpected hashing errors are not converted into 400 bundle errors", async
   } catch (error) {
     caught = error;
   } finally {
-    coreSpy.mockRestore();
+    dispatchSpy.mockRestore();
   }
+  expect(hashingFailed).toBe(true);
   expect(caught).toBeInstanceOf(Error);
   expect(caught).not.toBeInstanceOf(DocumentContentKeyBundleError);
 });

@@ -1,10 +1,7 @@
 import { expect, spyOn } from "bun:test";
 import * as tearleadsCrypto from "@tearleads/crypto";
 import type { KnownProjectionCitationsRequest } from "@tearleads/validators/request";
-import {
-  type ContainerWriterProjectionResponse,
-  containerKekWireLevel,
-} from "@tearleads/validators/response";
+import type { ContainerWriterProjectionResponse } from "@tearleads/validators/response";
 import { toServedAccessManifestBundle } from "@tearleads/validators/util";
 import { HttpResponse, http } from "msw";
 import { createContainerWriterProjectionResponse } from "../test/helpers/apiClientTestFactories";
@@ -14,6 +11,7 @@ import {
   server,
   testApiClient,
 } from "../test/helpers/apiClientTestHarness";
+import { signedDirectory } from "../test/helpers/signedDirectory";
 import { encodeSingleContainerProjectionBatch } from "../test/helpers/writerProjectionWireTestHelpers";
 import { ApiClient } from "./ApiClient";
 import { ApiRequestRuntime } from "./apiRequestRuntime";
@@ -166,16 +164,19 @@ testApiClient(
   },
 );
 
+// Everything a citation's preparation hashes is hashed by `@tearleads/core`
+// before the call that asks for it returns, so no digest can be slow. What
+// can stall is the preparation itself, and that is what the bound is for.
 testApiClient(
   "a slow citation preparation stays within the citation bound and its abort",
   async () => {
     const hints = serve();
-    const kek = projection().containerKeks[0];
-    if (!kek) throw new Error("fixture KEK missing");
-    const level = containerKekWireLevel(kek);
-    const preparing = createDeferred<void>();
-    // Preparation hashes each KEK level in the Rust core, which cannot stall
-    // between tasks, so the stall is the preparation itself.
+    const directory = await signedDirectory("directory-v1");
+    const held = {
+      directoryState: directory.state,
+      directoryPayload: directory.payload,
+    };
+    let preparing = createDeferred<void>();
     const preparation = spyOn(
       tearleadsCrypto,
       "prepareHeldProjectionCitations",
@@ -185,7 +186,7 @@ testApiClient(
     });
     try {
       const client = new ApiClient(apiBaseUrl);
-      client.setVerifiedManifestCitations({ cite: async () => [level] });
+      client.setVerifiedManifestCitations({ cite: async () => [held] });
       expect(
         await within(
           client.getContainerWriterProjectionResult(projection().containerId, {
@@ -197,14 +198,18 @@ testApiClient(
         settled: true,
         value: { ok: true, data: projection() },
       });
+      // The read above waited on the preparation, which is what bounded it.
+      expect(preparation).toHaveBeenCalledTimes(1);
+      preparing = createDeferred<void>();
       const runtime = new ApiRequestRuntime(apiBaseUrl);
       const controller = new AbortController();
       const pending = singleContainerProjectionRead(
         runtime,
-        { cite: async () => [level] },
+        { cite: async () => [held] },
         { id: projection().containerId },
         { reportErrors: false, signal: controller.signal },
       );
+      // Abort only once this read is itself stalled in preparation.
       await preparing.promise;
       controller.abort();
       expect(await within(pending, MANIFEST_CITATION_DEADLINE_MS / 2)).toEqual({

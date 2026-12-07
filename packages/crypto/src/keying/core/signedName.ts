@@ -2,6 +2,8 @@ import {
   MAX_ACCESS_EVENT_NAME_LENGTH,
   MAX_WRITE_HEADER_WRITER_DEVICE_ID_LENGTH,
 } from "@tearleads/validators/util";
+import { canonicalClient } from "./canonicalClient";
+import { throwCoreRefusal } from "./coreRefusal";
 import { readString, throwVerification } from "./shared";
 
 /**
@@ -14,6 +16,12 @@ import { readString, throwVerification } from "./shared";
  * its shape, where it is parsed, and not by the store. The canonical
  * encoding a signature is made over refuses a lone surrogate too; the name
  * is held to it here so the parser alone decides what a name may be.
+ *
+ * `@tearleads/core` holds the length and character rule. The length is
+ * also judged here first: the name is untrusted, and one of any size must
+ * not be scanned or copied into the core only to be refused for its size. A
+ * lone surrogate is refused here too, because a string that carries one
+ * cannot be handed to the core as it is.
  */
 function readSignedName(
   record: Record<string, unknown>,
@@ -34,13 +42,12 @@ function readSignedName(
       `${label}.${key} must be well-formed Unicode`,
     );
   }
-  if (/\p{Cc}/u.test(name)) {
-    throwVerification(
-      "invalid_shape",
-      `${label}.${key} may not hold a control character`,
-    );
-  }
-  return name;
+  const { outcome } = canonicalClient.checkSignedName({
+    name,
+    maxLength,
+    label: `${label}.${key}`,
+  });
+  return outcome.case === "accepted" ? name : throwCoreRefusal(outcome.value);
 }
 
 /**

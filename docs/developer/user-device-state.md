@@ -308,7 +308,7 @@ a root sign-in.
 An access event's `signerDeviceId` and a write header's `writerDeviceId` are
 names the signer chooses and the signature covers. A device names itself and
 the chain state it signed under there, as `device:<deviceId>:<stateHash>`
-([`artifactSigner.ts`](../../packages/crypto/src/keying/core/artifactSigner.ts)).
+([`artifact_signer.rs`](../../packages/core/crates/tearleads-core/src/canonical/artifact_signer.rs)).
 Any other name means the user's root signing key (used during initial
 registration or cold recovery). The name only says which key to look for: the
 signature must still verify under that key, so a root key that names a device
