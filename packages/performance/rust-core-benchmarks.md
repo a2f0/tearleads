@@ -42,7 +42,7 @@ cross-checks them (a published test vector, a round trip, or agreement with
 | `identity` | 1B `IdentityService` | [`identity.ts`](src/rustCore/suites/identity.ts) |
 | `envelope` | 1C `EnvelopeService` | [`envelope.ts`](src/rustCore/suites/envelope.ts) |
 | `canonical` | 2A `CanonicalService` | [`canonical.ts`](src/rustCore/suites/canonical.ts) |
-| `transparency` | 2B `TransparencyService` | [`transparency.ts`](src/rustCore/suites/transparency.ts) |
+| `transparency` | 2B `TransparencyService` (migrated) | [`transparency.ts`](src/rustCore/suites/transparency.ts) |
 | `keying-document` | 3A `DocumentKeyingService` | [`keyingDocument.ts`](src/rustCore/suites/keyingDocument.ts) |
 | `keying-container` | 3B `ContainerKeyingService` | [`keyingContainer.ts`](src/rustCore/suites/keyingContainer.ts) |
 | `keying-principal` | 3C `PrincipalKeyingService` | [`keyingPrincipal.ts`](src/rustCore/suites/keyingPrincipal.ts) |

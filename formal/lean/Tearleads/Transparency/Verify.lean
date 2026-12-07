@@ -3,12 +3,12 @@ import Tearleads.Transparency.Tree
 /-!
 # Proof verification
 
-`assertTransparencyInclusion` and `assertTransparencyConsistency` from
-`transparencyProofs.ts`, check for check and in the same order, so each
-refusal carries the `KeyingVerificationCode` production throws. Input
-normalization (exact keys, integer and hash shapes) and the log-id and
-proof-size equality checks are outside the model: a proof's sizes are the
-checkpoint sizes here.
+`verify_inclusion` and `verify_consistency` from
+`packages/core/crates/tearleads-core/src/transparency/verify.rs`, check for
+check and in the same order, so each refusal carries the `RefusalCode`
+production reports, which is a `KeyingVerificationCode`. Input normalization
+(exact keys, integer and hash shapes) and the log-id and proof-size equality
+checks are outside the model: a proof's sizes are the checkpoint sizes here.
 -/
 
 namespace Tearleads.Transparency
@@ -40,7 +40,7 @@ def Outcome.name : Outcome → String
   | .accepted => "ok"
   | .refused code => code.name
 
-/-- `computeRoot` in `computeTransparencyInclusionRoot`. The audit path
+/-- `inclusion_root`. The audit path
 arrives reversed, so the outermost sibling is consumed first; the
 unconsumed rest is returned for the extra-node check. -/
 def inclusionRootAux (leafDigest : Digest) :
@@ -58,8 +58,9 @@ def inclusionRootAux (leafDigest : Digest) :
         inclusionRootAux leafDigest fuel (index - split) (size - split) rest
       pure (.node sibling computed, rest)
 
-/-- `assertTransparencyInclusion` against a checkpoint of `treeSize` and
-`rootDigest`. A zero `treeSize` models `readPositiveInteger` refusing it. -/
+/-- `verify_inclusion` against a checkpoint of `treeSize` and `rootDigest`.
+A zero `treeSize` is refused like any index outside the tree: none is below
+it. -/
 def verifyInclusion (leafDigest : Digest) (leafIndex treeSize : Nat)
     (rootDigest : Digest) (auditPath : List Digest) : Outcome :=
   if treeSize = 0 ∨ treeSize ≤ leafIndex then .refused .invalidShape
@@ -85,8 +86,7 @@ structure Walk where
   previousRoot : Digest
   currentRoot : Digest
 
-/-- One iteration of the node loop in
-`computeTransparencyConsistencyProofRoots`. -/
+/-- One iteration of the node loop in `consistency_roots`. -/
 def walkStep (walk : Walk) (node : Digest) : Except Code Walk :=
   if walk.second = 0 then .error .invalidShape
   else if walk.first % 2 = 1 ∨ walk.first = walk.second then
@@ -105,8 +105,7 @@ def walkStep (walk : Walk) (node : Digest) : Except Code Walk :=
       second := walk.second / 2
       currentRoot := .node walk.currentRoot node }
 
-/-- `computeTransparencyConsistencyProofRoots` for
-`0 < previousSize < size`. -/
+/-- `consistency_roots` for `0 < previousSize < size`. -/
 def consistencyRoots (previousSize size : Nat) (previousRoot : Digest)
     (nodes : List Digest) : Except Code (Digest × Digest) := do
   let (first, second) :=
@@ -121,7 +120,7 @@ def consistencyRoots (previousSize size : Nat) (previousRoot : Digest)
     if walk.second ≠ 0 then .error .missingDependency
     else pure (walk.previousRoot, walk.currentRoot)
 
-/-- `assertTransparencyConsistency` between a previous checkpoint
+/-- `verify_consistency` between a previous checkpoint
 (`previousSize`, `previousRoot`) and a current one (`size`, `currentRoot`). -/
 def verifyConsistency (previousSize : Nat) (previousRoot : Digest) (size : Nat)
     (currentRoot : Digest) (nodes : List Digest) : Outcome :=

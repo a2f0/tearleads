@@ -18,7 +18,9 @@ Protobuf core under [`packages/core`](../../packages/core/).
   installing Rust. Full Rust formatting, Clippy, Cargo advisory, Protobuf, and
   Rust unit-test checks run in the conditional `core` job
   ([core.yml](../../.github/workflows/core.yml)) whenever
-  [core](../../packages/core/) or shared toolchain files change.
+  [core](../../packages/core/), the
+  [Lean vector fixture](../../formal/lean/README.md#vectors) its tests replay,
+  or shared toolchain files change.
 - **Disk space cleanup**: Rust `target/` and `wasm-pack` `pkg/` directories can
   grow to several gigabytes across parallel checkouts. Use
   `bun run agent-tool space --builds --apply` to purge them per checkout, and

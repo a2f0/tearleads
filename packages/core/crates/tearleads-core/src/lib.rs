@@ -11,6 +11,7 @@ mod handlers;
 pub mod hash;
 /// FIPS 203 ML-KEM-1024 and FIPS 204 ML-DSA-87 post-quantum primitives.
 pub mod pqc;
+pub mod transparency;
 
 use tearleads_proto::Message;
 use tearleads_proto::v1::{ErrorCode, ErrorResponse, RpcRequest, RpcResponse, rpc_response};
