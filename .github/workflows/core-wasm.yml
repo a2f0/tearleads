@@ -51,7 +51,7 @@ jobs:
         run: sh scripts/lib/installDependencies.sh
 
       - name: Build @tearleads/core WASM
-        run: bun scripts/testing/runVerifiedTurbo.ts build --filter=@tearleads/core
+        run: bunx --no-install turbo run build --filter=@tearleads/core
 
       - name: Upload @tearleads/core WASM artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
