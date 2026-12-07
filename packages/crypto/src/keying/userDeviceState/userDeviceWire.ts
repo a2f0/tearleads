@@ -93,7 +93,17 @@ function fault(what: string): never {
   throw new Error(`a verified user device chain holds ${what}`);
 }
 
-/** A string of a verified chain, which a Protobuf string can hold whole. */
+/**
+ * A string a caller vouches for, which a Protobuf string can hold whole: one
+ * with a lone surrogate would cross as another string.
+ */
+export function trustedText(value: unknown, holder: string): string {
+  if (typeof value !== "string" || !value.isWellFormed()) {
+    throw new Error(`${holder} holds a value that is not text`);
+  }
+  return value;
+}
+
 function text(value: unknown, what: string): string {
   return typeof value === "string" && value.isWellFormed()
     ? value

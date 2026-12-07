@@ -20,8 +20,6 @@ pub struct AddedDeviceKeys<'t> {
     pub signing_public_key: JsValue<'t>,
     /// What the link holds as the device's encapsulation key.
     pub encapsulation_public_key: JsValue<'t>,
-    /// Where the link listed these keys, before they were ordered.
-    pub listed_at: usize,
 }
 
 /// `normalizeUserDeviceStateLink`: a link in canonical form, with exact keys,
@@ -64,12 +62,9 @@ impl<'t> UserDeviceStateLink<'t> {
             );
         };
         let (state, signature) = UserDeviceState::normalize_signed(record.get("state"))?;
-        let mut listed_at = 0_usize;
         let added_device_keys = normalize_sorted_unique_array(
             listed.iter(),
             |entry| {
-                let position = listed_at;
-                listed_at += 1;
                 let keys = assert_exact_keys(
                     entry,
                     &["deviceId", "encapsulationPublicKey", "signingPublicKey"],
@@ -79,7 +74,6 @@ impl<'t> UserDeviceStateLink<'t> {
                     device_id: read_uuid(keys, "deviceId", KEYS_LABEL)?,
                     signing_public_key: keys.get("signingPublicKey"),
                     encapsulation_public_key: keys.get("encapsulationPublicKey"),
-                    listed_at: position,
                 })
             },
             |keys| SortKey::from(keys.device_id),

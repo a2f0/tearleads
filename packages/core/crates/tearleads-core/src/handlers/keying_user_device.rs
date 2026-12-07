@@ -6,7 +6,7 @@
 //! request that is not well-formed is an RPC error.
 
 use tearleads_proto::v1::{
-    CheckUserDeviceStateSignatureRequest, CheckUserDeviceStateSignatureResponse,
+    ArtifactJson, CheckUserDeviceStateSignatureRequest, CheckUserDeviceStateSignatureResponse,
     DevicePairingCommitmentRequest, DevicePairingCommitmentResponse,
     NormalizeUserDeviceStateRequest, NormalizeUserDeviceStateResponse, UserDeviceStateNormalized,
     UserDeviceStateServiceHandler, UserDeviceStateTransitionRequest,
@@ -20,13 +20,45 @@ use crate::CoreError;
 use crate::keying::device::chain::{ChainMode, ChainRun, RootIdentity};
 use crate::keying::device::state::UserDeviceState;
 use crate::keying::device::transition::transition_mismatch;
-use crate::keying::limits::MAX_KEYING_ARTIFACT_JSON_BYTES;
+use crate::keying::limits::{
+    MAX_KEYING_ARTIFACT_JSON_BYTES, MAX_KEYING_ARTIFACT_NOTES, USER_DEVICE_CHAIN_PAGE_LIMIT,
+};
 use crate::keying::{JsValue, Obligations, device, read_artifact};
 
 #[path = "keying_user_device_wire.rs"]
 mod wire;
 
 pub(super) struct UserDeviceStateHandler;
+
+/// Holds the links of one request, together, to what one artifact may be:
+/// its text and what its notes carry, its notes, and no more links than one
+/// page of a chain. Each link is held to the bound of one artifact where it is
+/// read; without this a request of many links would grow the core, which
+/// never gives memory back, many times further than a request of one may.
+fn assert_links_fit_one_request(links: &[ArtifactJson]) -> Result<(), CoreError> {
+    let carried = links.iter().fold(0_usize, |bytes, link| {
+        let noted = link.notes.iter().fold(0_usize, |sum, note| {
+            let path = note
+                .path
+                .iter()
+                .fold(0_usize, |sum, segment| sum.saturating_add(segment.len()));
+            sum.saturating_add(path).saturating_add(note.utf16.len())
+        });
+        bytes.saturating_add(link.json.len()).saturating_add(noted)
+    });
+    let notes = links
+        .iter()
+        .fold(0_usize, |sum, link| sum.saturating_add(link.notes.len()));
+    if carried > MAX_KEYING_ARTIFACT_JSON_BYTES
+        || notes > MAX_KEYING_ARTIFACT_NOTES
+        || links.len() > USER_DEVICE_CHAIN_PAGE_LIMIT as usize
+    {
+        return Err(CoreError::InvalidArgument(
+            "links are larger than a keying request may carry".to_owned(),
+        ));
+    }
+    Ok(())
+}
 
 impl UserDeviceStateServiceHandler for UserDeviceStateHandler {
     type Error = CoreError;
@@ -116,18 +148,7 @@ impl UserDeviceStateServiceHandler for UserDeviceStateHandler {
         request: VerifyUserDeviceChainRequest,
     ) -> Result<VerifyUserDeviceChainResponse, Self::Error> {
         use verify_user_device_chain_response::Outcome;
-        // Each link is held to the bound of one artifact where it is read;
-        // together they are held to it here, so that a request of many links
-        // grows the core no further than a request of one artifact may.
-        let carried = request
-            .links
-            .iter()
-            .fold(0_usize, |bytes, link| bytes.saturating_add(link.json.len()));
-        if carried > MAX_KEYING_ARTIFACT_JSON_BYTES {
-            return Err(CoreError::InvalidArgument(
-                "links are larger than a keying request may carry".to_owned(),
-            ));
-        }
+        assert_links_fit_one_request(&request.links)?;
         let identity = RootIdentity::new(
             &request.user_id,
             &request.root_signing_public_key,
@@ -141,13 +162,14 @@ impl UserDeviceStateServiceHandler for UserDeviceStateHandler {
         let mut obligations = Obligations::new();
         let mut run = ChainRun::start(&identity, request.progress.map(trusted_chain), mode);
         for link in &request.links {
-            run = match run {
-                Ok(mut reading) => read_artifact(Some(link), "links", |link| {
-                    reading.advance(link, &mut obligations)
-                })?
-                .map(|()| reading),
-                refused @ Err(_) => refused,
-            };
+            // A refused link ends the run: nothing after it is read.
+            let Ok(reading) = run.as_mut() else { break };
+            let read = read_artifact(Some(link), "links", |link| {
+                reading.advance(link, &mut obligations)
+            })?;
+            if let Err(refusal) = read {
+                run = Err(refusal);
+            }
         }
         let outcome = match run.and_then(ChainRun::finish) {
             Ok(advance) => Outcome::Value(chain_advance(advance)),

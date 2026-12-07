@@ -14,6 +14,7 @@ import {
   type ArtifactJson,
   encodeArtifactJson,
   MAX_KEYING_ARTIFACT_JSON_LENGTH,
+  MAX_KEYING_ARTIFACT_NOTES,
 } from "../core/artifactJson";
 import {
   type KeyingOutcome,
@@ -45,6 +46,7 @@ import type {
   UserRootIdentity,
 } from "./userDeviceStateTypes";
 import {
+  trustedText,
   trustedUserDeviceChain,
   USER_DEVICE_STATE_LINK_BOUND,
   type UserDeviceChainAdvance,
@@ -115,22 +117,35 @@ interface ChainRun {
   readonly discharge: SignatureDischarge;
 }
 
-/** The links of one request, as they cross. */
-interface LinkWindow {
-  readonly links: ArtifactJson[];
-  /** A link read and held for the next request. */
-  readonly next: ArtifactJson | null;
-  /** What a link that cannot cross was refused with. */
-  readonly refused: { readonly error: unknown } | null;
-  /** No link is left to read. */
-  readonly done: boolean;
+/**
+ * The links of one request, as they cross, and why reading stopped: the
+ * request is full and more links may follow, the links are exhausted, or
+ * the next link cannot cross and is refused with `error`.
+ */
+type LinkWindow = { readonly links: ArtifactJson[] } & (
+  | { readonly status: "more"; readonly next: ArtifactJson | null }
+  | { readonly status: "exhausted" }
+  | { readonly status: "refused"; readonly error: unknown }
+);
+
+/**
+ * What a link costs a request: its text, and what its notes carry, in UTF-16
+ * code units, as `encodeArtifactJson` counts one artifact.
+ */
+function linkLength(link: ArtifactJson): number {
+  return link.notes.reduce(
+    (length, note) =>
+      note.path.reduce((sum, segment) => sum + segment.length, length) +
+      (note.utf16?.byteLength ?? 0) / 2,
+    link.json.length,
+  );
 }
 
 /**
  * Reads the links of one request: no more than `room` signatures may still be
- * held, and no more text than one request carries. A link is read only when
- * the request has room for it, as the verifier reads a link only once the
- * signatures held before it have settled.
+ * held, and together the links are no more than one artifact may be, in text
+ * and in notes. A link is read only when the request has room for it, as the
+ * verifier reads a link only once the signatures held before it have settled.
  */
 function readLinkWindow(
   links: Iterator<unknown>,
@@ -139,30 +154,30 @@ function readLinkWindow(
 ): LinkWindow {
   const window: ArtifactJson[] = [];
   let length = 0;
+  let notes = 0;
   let pending = held;
   for (;;) {
     if (window.length >= room) {
-      return { links: window, next: pending, refused: null, done: false };
+      return { status: "more", links: window, next: pending };
     }
     if (!pending) {
       const read = links.next();
-      if (read.done) {
-        return { links: window, next: null, refused: null, done: true };
-      }
+      if (read.done) return { status: "exhausted", links: window };
       try {
         pending = encodeArtifactJson(read.value, USER_DEVICE_STATE_LINK_BOUND);
       } catch (error) {
-        return { links: window, next: null, refused: { error }, done: true };
+        return { status: "refused", links: window, error };
       }
     }
-    if (
-      window.length > 0 &&
-      length + pending.json.length > MAX_KEYING_ARTIFACT_JSON_LENGTH
-    ) {
-      return { links: window, next: pending, refused: null, done: false };
+    length += linkLength(pending);
+    notes += pending.notes.length;
+    const full =
+      length > MAX_KEYING_ARTIFACT_JSON_LENGTH ||
+      notes > MAX_KEYING_ARTIFACT_NOTES;
+    if (window.length > 0 && full) {
+      return { status: "more", links: window, next: pending };
     }
     window.push(pending);
-    length += pending.json.length;
     pending = null;
   }
 }
@@ -248,12 +263,14 @@ function readLinks(
   readonly progress: UserDeviceChainProgress | null;
 } {
   const chainRules =
-    first && run.wholeChain && (!window.refused || progress !== null);
+    first &&
+    run.wholeChain &&
+    (window.status !== "refused" || progress !== null);
   if (window.links.length === 0 && !chainRules) {
     return { obligations: [], outcome: NOTHING_ASKED, progress };
   }
   const { obligations, outcome } = userDeviceStateClient.verifyUserDeviceChain({
-    userId: run.identity.userId,
+    userId: trustedText(run.identity.userId, "the pinned root identity"),
     rootSigningPublicKey: run.identity.rootSigningPublicKey,
     rootRecoveryPublicKey: run.identity.rootRecoveryPublicKey,
     progress: progress ? trustedUserDeviceChain(progress, true) : undefined,
@@ -292,19 +309,19 @@ async function runChain(run: ChainRun): Promise<UserDeviceChainProgress> {
       MAX_SIGNATURE_BATCH_ITEMS - held.length,
     );
     const read = readLinks(run, progress, window, first);
-    next = window.next;
+    next = window.status === "more" ? window.next : null;
     progress = read.progress;
     held = [...held, ...read.obligations];
     const settles =
       read.outcome.case !== "value" ||
-      window.done ||
+      window.status !== "more" ||
       held.length >= MAX_SIGNATURE_BATCH_ITEMS;
     if (settles) {
       await settleKeyingOutcome(held, read.outcome, run.discharge);
       held = [];
     }
-    if (window.refused) throw window.refused.error;
-    if (window.done) break;
+    if (window.status === "refused") throw window.error;
+    if (window.status === "exhausted") break;
   }
   if (!progress) {
     throw new Error("@tearleads/core accepted a user device chain of no state");

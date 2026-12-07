@@ -51,27 +51,6 @@ pub fn read_uuid<'t>(record: JsRecord<'t>, key: &str, label: &str) -> KeyingResu
     }
 }
 
-/// `readFixedBase64` and `readSizedBase64`: canonical base64 of exactly
-/// `bytes` bytes, returned as the string read.
-///
-/// # Errors
-///
-/// `invalid_shape` for anything else.
-pub fn read_base64_of_length<'t>(
-    record: JsRecord<'t>,
-    key: &str,
-    label: &str,
-    bytes: usize,
-) -> KeyingResult<&'t str> {
-    let text = record.get(key).well_formed_str();
-    match text.filter(|text| decode_canonical_base64_of_length(text, bytes).is_some()) {
-        Some(text) => Ok(text),
-        None => Err(invalid_shape(format!(
-            "{label}.{key} must be canonical base64 of {bytes} bytes"
-        ))),
-    }
-}
-
 /// The suite of a public key a state names by fingerprint.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KeySuite {

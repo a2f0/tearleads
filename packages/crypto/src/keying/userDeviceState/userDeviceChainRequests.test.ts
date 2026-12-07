@@ -168,6 +168,40 @@ test("links that together exceed one request cross in several, their signatures 
   expect(outcome(result)).toMatchObject({ code: "signature_mismatch" });
 });
 
+test("what links carry in notes counts toward one request as their text does", async () => {
+  const chain = await longChain(1);
+  const { identity } = chain;
+  // A property name with a lone surrogate is left out of a link's text and
+  // spelled only in its note: eight links of almost no text, and a fifth of
+  // what a request carries apiece.
+  const name = `\ud800${"a".repeat(MAX_KEYING_ARTIFACT_JSON_LENGTH / 5)}`;
+  const links = Array.from({ length: 8 }, () => ({ [name]: 1 }));
+  const requests = watchChainRequests();
+  const result = await verifyUserDeviceChain({
+    identity,
+    progress: chain.verified,
+    links: links as unknown as UserDeviceStateLink[],
+  });
+  expect(outcome(result)).toMatchObject({ ok: false, code: "invalid_shape" });
+  // The first link is refused, so only the first request is made: of the
+  // four links that fit, and not of all eight.
+  expect(requests.links()).toEqual([4]);
+});
+
+test("a pinned identity that is not text is a fault, and never an identity", async () => {
+  const chain = await longChain(1);
+  const result = await verifyUserDeviceChain({
+    identity: { ...chain.identity, userId: "\ud800" },
+    progress: { ...chain.verified, userId: "\ufffd" },
+    links: [],
+  });
+  expect(outcome(result)).toEqual({
+    ok: false,
+    code: "invalid_shape",
+    message: "the pinned root identity holds a value that is not text",
+  });
+});
+
 test("a link too large to cross is refused in its turn", async () => {
   const chain = await longChain(3);
   const { identity, links } = chain;
@@ -307,7 +341,7 @@ test("a signed state keeps a signature the core cannot answer with", async () =>
   const chain = await longChain(1);
   const [genesis] = chain.links;
   if (!genesis) throw new Error("missing link");
-  const state = { ...genesis.state, signature: "\ud800" };
+  const state = { ...genesis.state, signature: "a\ud800\u{1f600}" };
   expect(normalizeSignedUserDeviceState(state)).toEqual(state);
   expect(
     outcome(
@@ -317,4 +351,16 @@ test("a signed state keeps a signature the core cannot answer with", async () =>
       }),
     ),
   ).toMatchObject({ code: "signature_mismatch" });
+
+  // It is the signature that crossed: the state is read once.
+  let reads = 0;
+  const changing = Object.defineProperty({ ...genesis.state }, "signature", {
+    enumerable: true,
+    get: () => {
+      reads += 1;
+      return reads === 1 ? "\ud800" : "";
+    },
+  });
+  expect(normalizeSignedUserDeviceState(changing).signature).toBe("\ud800");
+  expect(reads).toBe(1);
 });

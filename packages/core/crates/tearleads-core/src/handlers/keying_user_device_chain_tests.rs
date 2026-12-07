@@ -13,7 +13,10 @@ use crate::handlers::testing::{
 };
 use crate::keying::base64::decode_canonical_base64;
 use crate::keying::device::vector_scene::scene_json;
-use crate::keying::limits::{MAX_KEYING_ARTIFACT_JSON_BYTES, ML_DSA87_SIGNATURE_BYTES};
+use crate::keying::limits::{
+    MAX_KEYING_ARTIFACT_JSON_BYTES, MAX_KEYING_ARTIFACT_NOTES, ML_DSA87_SIGNATURE_BYTES,
+    USER_DEVICE_CHAIN_PAGE_LIMIT,
+};
 use crate::pqc::ml_dsa87_verify;
 
 const SERVICE: &str = "tearleads.core.v1.UserDeviceStateService";
@@ -131,21 +134,48 @@ fn a_chain_of_no_link_and_no_progress_has_no_genesis() {
 
 #[test]
 fn links_are_held_together_to_what_one_artifact_may_carry() {
+    let refused_as_no_link = |request: &VerifyUserDeviceChainRequest| {
+        matches!(
+            verify_chain(request).unwrap().outcome,
+            Some(verify_user_device_chain_response::Outcome::Refusal(_))
+        )
+    };
+    let too_large = |request: &VerifyUserDeviceChainRequest| {
+        assert_malformed(
+            &verify_chain(request).unwrap_err(),
+            "links are larger than a keying request may carry",
+        );
+    };
     // A quarter of what a request may carry, with its quotation marks.
-    let filler = format!("\"{}\"", "a".repeat(MAX_KEYING_ARTIFACT_JSON_BYTES / 4 - 2));
+    let quarter = MAX_KEYING_ARTIFACT_JSON_BYTES / 4 - 2;
+    let filler = format!("\"{}\"", "a".repeat(quarter));
     let mut request = chain_request(&[]);
     request.links = vec![artifact(&filler); 4];
-    // Four links that each may cross, and together may: each is refused as
-    // no link.
-    assert!(matches!(
-        verify_chain(&request).unwrap().outcome,
-        Some(verify_user_device_chain_response::Outcome::Refusal(_))
-    ));
+    assert!(refused_as_no_link(&request));
     request.links.push(artifact(&filler));
-    assert_malformed(
-        &verify_chain(&request).unwrap_err(),
-        "links are larger than a keying request may carry",
+    too_large(&request);
+
+    // What a link's notes carry counts as its text does: a property the text
+    // leaves out is spelled only in its note.
+    let noted = noted_artifact(
+        "{}",
+        &["a".repeat(quarter).as_str()],
+        JsValueKind::HiddenKey,
+        &[],
     );
+    request.links = vec![noted.clone(); 4];
+    assert!(refused_as_no_link(&request));
+    request.links.push(noted);
+    too_large(&request);
+
+    // So do the notes themselves, and the links.
+    let one_note = noted_artifact("{}", &["a"], JsValueKind::HiddenKey, &[]);
+    request.links = vec![one_note.clone(); MAX_KEYING_ARTIFACT_NOTES];
+    assert!(refused_as_no_link(&request));
+    request.links.push(one_note);
+    too_large(&request);
+    request.links = vec![artifact("{}"); USER_DEVICE_CHAIN_PAGE_LIMIT as usize + 1];
+    too_large(&request);
 }
 
 fn normalize(state: ArtifactJson, signed: bool) -> normalize_user_device_state_response::Outcome {
