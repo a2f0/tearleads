@@ -169,7 +169,10 @@ function scalarText(value: unknown): number | null {
     : null;
 }
 
-/** Whether every field of `record` is a scalar, and how much text they hold. */
+/**
+ * How much text the fields of `record` hold, or null if one of them is no
+ * scalar. Each field is read once.
+ */
 function scalarFieldsText(record: Fields): number | null {
   let text = 0;
   for (const name of Object.getOwnPropertyNames(record)) {
@@ -180,21 +183,34 @@ function scalarFieldsText(record: Fields): number | null {
   return text;
 }
 
+/** The most fields an external authority has and is still surely short. */
+const SHORT_AUTHORITY_FIELDS = 12;
+
 /**
- * Whether a state is one the core hashes when it crosses alone. A state has
- * a bound of its own there (`PRINCIPAL_STATE_BOUND`), below the bound of a
- * request, so a longer state inside a chain must be refused as it is alone.
- * A state of scalar fields that hold little text is under it; any other is
- * measured as it crosses alone.
+ * How much text an external authority holds, or null if it is not surely
+ * short: it has a field that is no scalar, a symbol for a key, or more
+ * fields than a state's notes have room for.
  */
-function stateCrossesAlone(state: unknown): boolean {
-  if (!isObject(state)) return true;
-  const unsigned = pickFields(state, UNSIGNED_STATE_FIELDS);
+function authorityText(authority: unknown): number | null {
+  if (!isObject(authority)) return scalarText(authority);
+  return Object.getOwnPropertyNames(authority).length <=
+    SHORT_AUTHORITY_FIELDS &&
+    Object.getOwnPropertySymbols(authority).length === 0
+    ? scalarFieldsText(authority)
+    : null;
+}
+
+/**
+ * Whether an unsigned state is one the core hashes when it crosses alone. A
+ * state has a bound of its own there (`PRINCIPAL_STATE_BOUND`), below the
+ * bound of a request, so a longer state inside a chain must be refused as it
+ * is alone. A state of scalar fields that hold little text is under it; any
+ * other is measured as it crosses alone.
+ */
+function stateCrossesAlone(unsigned: Fields): boolean {
   const { externalAuthority, ...fields } = unsigned;
   const text = scalarFieldsText(fields);
-  const authority = isObject(externalAuthority)
-    ? scalarFieldsText(externalAuthority)
-    : scalarText(externalAuthority);
+  const authority = authorityText(externalAuthority);
   if (
     text !== null &&
     authority !== null &&
@@ -210,14 +226,26 @@ function stateCrossesAlone(state: unknown): boolean {
   }
 }
 
-function pickState(state: PrincipalPolicySignedState): unknown {
-  if (!isObject(state)) return state;
+/**
+ * A state as it crosses, or null if it must not cross: it is longer than a
+ * state may be. A value that is no object crosses as it is.
+ */
+function crossState(
+  state: PrincipalPolicySignedState,
+): { readonly crossed: unknown } | null {
+  if (!isObject(state)) return { crossed: state };
+  // The fields are read once: what is measured is what crosses.
+  const unsigned = pickFields(state, UNSIGNED_STATE_FIELDS);
+  if (!stateCrossesAlone(unsigned)) return null;
+  const { externalAuthority } = unsigned;
   return {
-    ...pickFields(state, UNSIGNED_STATE_FIELDS),
-    externalAuthority: pick(state.externalAuthority, HEAD_FIELDS),
-    stateHash: state.stateHash,
-    // Text that is no signature crosses as none: both are refused alike.
-    signature: crossedSignature(state.signature),
+    crossed: {
+      ...unsigned,
+      externalAuthority: pick(externalAuthority, HEAD_FIELDS),
+      stateHash: state.stateHash,
+      // Text that is no signature crosses as none: both are refused alike.
+      signature: crossedSignature(state.signature),
+    },
   };
 }
 
@@ -233,29 +261,26 @@ export interface CrossedPolicyEntry {
   readonly grants: readonly PrincipalContainerGrant[];
 }
 
-/** The state, projection, and grants of an entry, each as it crosses. */
+/**
+ * The state, projection, and grants of an entry, each as it crosses, or null
+ * if the state must not cross.
+ */
 function crossParts(
   state: PrincipalPolicySignedState,
-  projection: readonly PrincipalProjectionMember[],
-  grants: readonly PrincipalContainerGrant[],
+  givenProjection: readonly PrincipalProjectionMember[],
+  givenGrants: readonly PrincipalContainerGrant[],
 ) {
-  return {
-    state: pickState(state),
-    projection: pickEach(projection, pickMember),
-    grants: pickEach(grants, pickGrant),
-  };
-}
-
-function crossedEntry(
-  state: PrincipalPolicySignedState,
-  crossed: ReturnType<typeof crossParts>,
-): CrossedPolicyEntry {
-  return {
-    crossed,
+  const crossedState = crossState(state);
+  if (!crossedState) return null;
+  const projection = pickEach(givenProjection, pickMember);
+  const grants = pickEach(givenGrants, pickGrant);
+  const entry: CrossedPolicyEntry = {
+    crossed: { state: crossedState.crossed, projection, grants },
     state,
-    projection: isList(crossed.projection) ? crossed.projection : [],
-    grants: isList(crossed.grants) ? crossed.grants : [],
+    projection: isList(projection) ? projection : [],
+    grants: isList(grants) ? grants : [],
   };
+  return { state: crossedState.crossed, projection, grants, entry };
 }
 
 /** A chain entry as it crosses, or null if it must not cross. */
@@ -265,10 +290,7 @@ function crossEntry(
   if (!isObject(entry)) {
     return { crossed: entry, state: undefined, projection: [], grants: [] };
   }
-  // Each property is read once: what crosses is what is answered with.
-  const { state } = entry;
-  if (!stateCrossesAlone(state)) return null;
-  return crossedEntry(state, crossParts(state, entry.projection, entry.grants));
+  return crossParts(entry.state, entry.projection, entry.grants)?.entry ?? null;
 }
 
 /** A chain entry and its artifact, or null if it does not fit a request. */
@@ -414,12 +436,12 @@ export function crossPolicyChain(
   chain: PolicyChainToCross,
 ): CrossedPolicyChain | null {
   const before = crossPrevious(chain.previousStates);
-  if (!before || !stateCrossesAlone(chain.currentState)) return null;
   const current = crossParts(
     chain.currentState,
     chain.currentProjection,
     chain.currentGrants,
   );
+  if (!before || !current) return null;
   const { signers, publicKeys } = crossSigners(chain.signerPublicKeys);
   const artifacts = chain.currentArtifacts;
   const payloadCiphertext =
@@ -447,6 +469,6 @@ export function crossPolicyChain(
     signerPublicKeys: publicKeys,
     currentArtifacts: artifacts !== undefined,
     payloadCiphertext,
-    entries: [...before.entries, crossedEntry(chain.currentState, current)],
+    entries: [...before.entries, current.entry],
   };
 }
