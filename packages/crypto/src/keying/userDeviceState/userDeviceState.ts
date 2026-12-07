@@ -7,9 +7,11 @@ import {
   MAX_USER_KEY_EPOCH,
 } from "@tearleads/validators/util";
 import { toFingerprint } from "../../primitives/fingerprint";
+import { createDeferredSignatureChecks } from "../../signing/deferredSignatureChecks";
 import { sign } from "../../signing/sign";
 import { verifyHistorySignature } from "../../signing/verifiedHistorySignature";
 import { decodeCanonicalSignature } from "../../signing/verify";
+import type { SignatureVerificationInput } from "../../signing/verifyBatch";
 import {
   computeKeyingDomainHash,
   encodeDomainPayload,
@@ -333,6 +335,30 @@ export async function signUserDeviceState(
   };
 }
 
+/** The refusals that need no signature mathematics, then what is left to verify. */
+async function signatureToVerify(
+  state: SignedUserDeviceState,
+  signerPublicKey: Uint8Array,
+): Promise<SignatureVerificationInput> {
+  if ((await toFingerprint(signerPublicKey)) !== state.signerKeyFingerprint) {
+    throwVerification(
+      "signer_mismatch",
+      `${LABEL} signer fingerprint does not match the signer public key`,
+    );
+  }
+  const signature = decodeCanonicalSignature(state.signature);
+  if (!signature) throwSignatureInvalid();
+  return {
+    signature,
+    message: signingBytes(toUnsignedUserDeviceState(state)),
+    publicKey: signerPublicKey,
+  };
+}
+
+function throwSignatureInvalid(): never {
+  throwVerification("signature_mismatch", `${LABEL} signature is invalid`);
+}
+
 /**
  * Checks one state's signature against the key its signer fields name. Whether
  * that key may sign is the chain's question, not this function's.
@@ -341,21 +367,34 @@ export async function assertUserDeviceStateSignature(
   state: SignedUserDeviceState,
   signerPublicKey: Uint8Array,
 ): Promise<void> {
-  if ((await toFingerprint(signerPublicKey)) !== state.signerKeyFingerprint) {
-    throwVerification(
-      "signer_mismatch",
-      `${LABEL} signer fingerprint does not match the signer public key`,
-    );
+  const { signature, message, publicKey } = await signatureToVerify(
+    state,
+    signerPublicKey,
+  );
+  if (!verifyHistorySignature(signature, message, publicKey)) {
+    throwSignatureInvalid();
   }
-  const signature = decodeCanonicalSignature(state.signature);
-  if (
-    !signature ||
-    !verifyHistorySignature(
-      signature,
-      signingBytes(toUnsignedUserDeviceState(state)),
-      signerPublicKey,
-    )
-  ) {
-    throwVerification("signature_mismatch", `${LABEL} signature is invalid`);
-  }
+}
+
+/**
+ * `assertUserDeviceStateSignature` for a run of states whose signatures are
+ * verified together. `hold` refuses at once what needs no mathematics and
+ * holds the signature; nothing held is verified until `settle`, so a caller
+ * must settle before it reports anything, a refusal included.
+ */
+export function createUserDeviceStateSignatureChecks() {
+  const held = createDeferredSignatureChecks(verifyHistorySignature);
+  return {
+    async hold(
+      state: SignedUserDeviceState,
+      signerPublicKey: Uint8Array,
+    ): Promise<void> {
+      if (!held.hold(await signatureToVerify(state, signerPublicKey))) {
+        throwSignatureInvalid();
+      }
+    },
+    settle(): void {
+      if (!held.settle()) throwSignatureInvalid();
+    },
+  };
 }

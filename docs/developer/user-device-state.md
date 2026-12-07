@@ -189,7 +189,9 @@ far, in this order: shape, root identity, transition rules, key material, then
 the signature under the root key or the predecessor's device key.
 `verifyUserDeviceChain` folds links from genesis or from saved progress, and
 [`verifyUserDeviceStateBundle`](../../packages/crypto/src/keying/userDeviceState/userDeviceStateBundle.ts)
-also checks the envelopes and keyring a state signs.
+also checks the envelopes and keyring a state signs. The fold verifies
+[signatures together](../../packages/crypto/src/signing/deferredSignatureChecks.ts),
+at most 32 per call, and refuses exactly as link-by-link verification does.
 
 The result is a
 [`UserDeviceChainProgress`](../../packages/crypto/src/keying/userDeviceState/userDeviceStateTypes.ts):

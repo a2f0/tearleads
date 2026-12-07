@@ -41,6 +41,25 @@ if (TEARLEADS_TEST_FAST_SIGNATURES === "1") {
         valid,
       };
     },
+    mlDsa87VerifyBatch(request) {
+      const items = request?.items ?? [];
+      // The core refuses an empty batch; so does its stand-in.
+      if (items.length === 0) {
+        throw new Error("ML-DSA-87 batch verification requires an item");
+      }
+      const results = items.map((item) =>
+        fastMlDsa87.verify(
+          item.signature ?? new Uint8Array(),
+          item.message ?? new Uint8Array(),
+          item.publicKey ?? new Uint8Array(),
+        ),
+      );
+      return {
+        $typeName: "tearleads.core.v1.MlDsa87VerifyBatchResponse",
+        allValid: results.every(Boolean),
+        results,
+      };
+    },
   };
   mock.module("../primitives/pqcClient", () => ({
     pqcClient: fastPqcClient,
