@@ -175,8 +175,12 @@ export async function runLinuxRelease(
       ].join("\n"),
     );
     await write(
+      "packages/core/package.json",
+      '{"name":"@tearleads/core","private":true}',
+    );
+    await write(
       ".gitignore",
-      ".secrets/\nnode_modules/\nlocal.env\npackages/app-electrobun/build/\nbin/\npublished/\ncalls.log\ncontext.txt",
+      ".secrets/\nnode_modules/\nlocal.env\npackages/app-electrobun/build/\npackages/core/pkg/\nbin/\npublished/\ncalls.log\ncontext.txt",
     );
     await commitFixture(root);
     await write(
@@ -196,7 +200,18 @@ export async function runLinuxRelease(
     }
     await write(
       "bin/bun",
-      `#!/bin/sh\nprintf "bun %s\\n" "$*" >> "$RELEASE_TEST_LOG"\n${leakProbe}\nexec '${process.execPath}' "$@"`,
+      [
+        "#!/bin/sh",
+        'printf "bun %s\\n" "$*" >> "$RELEASE_TEST_LOG"',
+        leakProbe,
+        'case "$*" in',
+        '  "run --cwd "*"/packages/core build")',
+        '    mkdir -p "$RELEASE_TEST_ROOT/packages/core/pkg"',
+        '    for f in inline.js syncGlue.js tearleads_wasm.js tearleads_wasm_bg.wasm; do echo "$f" > "$RELEASE_TEST_ROOT/packages/core/pkg/$f"; done',
+        "    exit 0 ;;",
+        "esac",
+        `exec '${process.execPath}' "$@"`,
+      ].join("\n"),
     );
     await write("bin/docker", dockerStub);
     await write(

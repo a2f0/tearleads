@@ -74,7 +74,7 @@ trap cleanup EXIT
 trap 'exit 1' INT TERM
 # Build the platform-independent @tearleads/core WASM bundle on the host so the
 # Linux container does not need a Rust toolchain.
-bun run --cwd packages/core build
+bun run --cwd "$REPO_ROOT/packages/core" build
 # Only tracked working files plus the freshly built core WASM bundle enter
 # Docker; ignored build output, host dependencies, .git, and .secrets stay out.
 {

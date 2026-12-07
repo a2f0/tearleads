@@ -65,7 +65,14 @@ async function createCheckout(root: string, label: string) {
     "terraform/scripts/stripeEnv.sh",
   ])
     await cp(join(sourceRoot, path), join(root, path));
-  await write(join(root, ".gitignore"), ".secrets/\nnested/");
+  await write(
+    join(root, ".gitignore"),
+    ".secrets/\nnested/\npackages/core/pkg/",
+  );
+  await write(
+    join(root, "packages/core/package.json"),
+    '{"name":"@tearleads/core","private":true,"scripts":{"build":"mkdir -p pkg && touch pkg/inline.js pkg/syncGlue.js pkg/tearleads_wasm.js pkg/tearleads_wasm_bg.wasm"}}',
+  );
   await write(join(root, "checkout.txt"), label);
   for (const tier of ["prod", "staging"]) {
     await write(
