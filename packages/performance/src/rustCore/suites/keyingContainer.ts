@@ -1,4 +1,11 @@
 import {
+  type ContainerKeyingServiceClient,
+  createContainerKeyingServiceClient,
+  createPqcServiceClient,
+  type PqcServiceClient,
+} from "@tearleads/core";
+import {
+  bytesToHex,
   containerUserRecipientKeyFromHead,
   verifyContainerAccessManifest,
   verifyContainerKekState,
@@ -9,7 +16,12 @@ import {
   createContainerKeyEpochFixture,
   createContainerKeyWrap,
 } from "@tearleads/crypto/container-kek-test-fixtures";
-import { type BenchmarkSuite, crossCheck, type OperationSpec } from "../suite";
+import {
+  type BenchmarkSuite,
+  crossCheck,
+  type OperationSpec,
+  type SuiteContext,
+} from "../suite";
 import { createKeyingScenario } from "./keyingScenario";
 import { clearVerifiedSignatureCaches } from "./signatureCaches";
 
@@ -41,7 +53,48 @@ async function kekStateInput({ container }: Scenario) {
   };
 }
 
-async function prepare(): Promise<readonly OperationSpec[]> {
+interface AccessEventInput {
+  readonly body: Awaited<ReturnType<typeof createSignedContainerEvent>>["body"];
+  readonly event: Awaited<
+    ReturnType<typeof createSignedContainerEvent>
+  >["event"];
+  readonly signerPublicKey: Uint8Array;
+}
+
+/**
+ * The event through `@tearleads/core` directly: the service checks its
+ * structure, its hashes, and its signer, and names the signature it leaves
+ * to its caller, which the core's ML-DSA-87 then verifies. Returns the
+ * event's hash, or null for an event that is refused.
+ */
+function verifyAccessEventInCore(
+  keying: ContainerKeyingServiceClient,
+  pqc: PqcServiceClient,
+  { body, event, signerPublicKey }: AccessEventInput,
+): string | null {
+  const { obligations, outcome } = keying.verifyAccessEvent({
+    event: { json: JSON.stringify(event), notes: [] },
+    bodySource: {
+      case: "body",
+      value: { json: JSON.stringify(body), notes: [] },
+    },
+    signerPublicKey,
+  });
+  const [obligation] = obligations;
+  if (outcome.case !== "value" || !obligation || obligations.length !== 1) {
+    return null;
+  }
+  const { signature, message, publicKey } = obligation;
+  return pqc.mlDsa87Verify({ signature, message, publicKey }).valid
+    ? bytesToHex(outcome.value.eventHash)
+    : null;
+}
+
+async function prepare({
+  transport,
+}: SuiteContext): Promise<readonly OperationSpec[]> {
+  const keying = createContainerKeyingServiceClient(transport);
+  const pqc = createPqcServiceClient(transport);
   const scenario = await createKeyingScenario("benchmark-container");
   const signed = await createSignedContainerEvent({});
   const accessEvent = {
@@ -62,6 +115,15 @@ async function prepare(): Promise<readonly OperationSpec[]> {
   if (!verifiedEvent.ok) throw verifiedEvent.error;
   if (!verifiedManifest.ok) throw verifiedManifest.error;
   if (!verifiedKekState.ok) throw verifiedKekState.error;
+  crossCheck(
+    verifyAccessEventInCore(keying, pqc, accessEvent) ===
+      verifiedEvent.value.eventHash &&
+      verifyAccessEventInCore(keying, pqc, {
+        ...accessEvent,
+        body: { action: "revoke" },
+      }) === null,
+    "the core does not verify an access event as @tearleads/crypto does",
+  );
   crossCheck(
     !(
       await verifySignedAccessEvent({
@@ -85,10 +147,15 @@ async function prepare(): Promise<readonly OperationSpec[]> {
       group: "Access events",
       label: "Verify a signed access event (first sight)",
       iterationsPerSample: 120,
-      activeBackend: "js",
+      activeBackend: "rust-wasm",
       runActive: async () => {
         clearVerifiedSignatureCaches();
         if (!(await verifySignedAccessEvent(accessEvent)).ok) {
+          throw new Error("access event refused");
+        }
+      },
+      runRust: () => {
+        if (verifyAccessEventInCore(keying, pqc, accessEvent) === null) {
           throw new Error("access event refused");
         }
       },

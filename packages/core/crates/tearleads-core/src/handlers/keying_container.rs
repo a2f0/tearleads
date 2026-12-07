@@ -6,14 +6,57 @@
 //! request that is not well-formed is an RPC error.
 
 use tearleads_proto::v1::{
-    ContainerAccessStructuralHashRequest, ContainerAccessStructuralHashResponse,
-    ContainerKeyingServiceHandler, container_access_structural_hash_response,
+    AccessEventHashRequest, AccessEventHashResponse, AccessEventSigningInput,
+    AccessEventSigningInputRequest, AccessEventSigningInputResponse, AccessEventVerified,
+    AccessManifestCheckpointAccepted, CheckAccessManifestLocalCheckpointRequest,
+    CheckAccessManifestLocalCheckpointResponse, ContainerAccessStructuralHashRequest,
+    ContainerAccessStructuralHashResponse, ContainerKeyingServiceHandler,
+    NormalizeIdentityStateHeadRequest, NormalizeIdentityStateHeadResponse,
+    NormalizeReferencedPrincipalHeadRequest, NormalizeReferencedPrincipalHeadResponse,
+    NormalizeReferencedPrincipalHeadsRequest, NormalizeReferencedPrincipalHeadsResponse,
+    ReadAccessManifestRequest, ReadAccessManifestResponse, ReferencedPrincipalHeadList,
+    VerifyAccessEventRequest, VerifyAccessEventResponse, VerifyAccessManifestRequest,
+    VerifyAccessManifestResponse, VerifyIdentityStateCheckpointRequest,
+    VerifyIdentityStateCheckpointResponse, container_access_structural_hash_response,
 };
 
 use crate::CoreError;
-use crate::keying::{container, read_artifact};
+use crate::keying::container::access::{
+    self, AccessEvent, AccessEventBody, IdentityStateHead, ReferencedPrincipalHead,
+    UnsignedAccessEvent, wire,
+};
+use crate::keying::{
+    Draft, JsValue, KeyingResult, Obligations, container, read_artifact, read_artifacts,
+    refuse_error,
+};
 
 pub(super) struct ContainerKeyingHandler;
+
+/// The label the serializer of `@tearleads/crypto` names a value by. A
+/// normalizer's answer is canonical JSON, so one that is not is refused in
+/// the serializer's words.
+const ANSWER: &str = "payload";
+
+fn invalid(problem: &str) -> CoreError {
+    CoreError::InvalidArgument(problem.to_owned())
+}
+
+/// Answers `VerifyAccessEvent` for an event whose body is `body`.
+fn verify_access_event(
+    event: JsValue<'_>,
+    body: AccessEventBody<'_>,
+    signer_public_key: &[u8],
+    obligations: &mut Obligations,
+) -> KeyingResult<AccessEventVerified> {
+    let verified = access::verify_signed_access_event(body, event, signer_public_key, obligations)?;
+    Ok(AccessEventVerified {
+        event: Some(wire::event_value(
+            &verified.event.unsigned,
+            verified.event.signature.as_str(),
+        )),
+        event_hash: verified.event_hash.to_vec(),
+    })
+}
 
 impl ContainerKeyingServiceHandler for ContainerKeyingHandler {
     type Error = CoreError;
@@ -31,6 +74,255 @@ impl ContainerKeyingServiceHandler for ContainerKeyingHandler {
         Ok(ContainerAccessStructuralHashResponse {
             outcome: Some(match answer {
                 Ok(digest) => Outcome::Digest(digest.to_vec()),
+                Err(refusal) => Outcome::Refusal(refusal.into()),
+            }),
+        })
+    }
+
+    fn verify_access_event(
+        &self,
+        request: VerifyAccessEventRequest,
+    ) -> Result<VerifyAccessEventResponse, Self::Error> {
+        use tearleads_proto::v1::verify_access_event_request::BodySource;
+        use tearleads_proto::v1::verify_access_event_response::Outcome;
+        let mut obligations = Obligations::new();
+        let key = request.signer_public_key.as_slice();
+        let answer = match request.body_source.as_ref() {
+            Some(BodySource::Body(body)) => read_artifacts(
+                [(request.event.as_ref(), "event"), (Some(body), "body")],
+                |[event, body]| {
+                    verify_access_event(event, AccessEventBody::Value(body), key, &mut obligations)
+                },
+            )?,
+            Some(BodySource::BodyHash(hash)) => {
+                let hash = <[u8; 32]>::try_from(hash.as_slice())
+                    .map_err(|_| invalid("body_hash must be a SHA-256 digest"))?;
+                read_artifact(request.event.as_ref(), "event", |event| {
+                    verify_access_event(event, AccessEventBody::Hash(hash), key, &mut obligations)
+                })?
+            }
+            None => return Err(invalid("body is required")),
+        };
+        Ok(match answer {
+            Ok(value) => VerifyAccessEventResponse {
+                obligations: obligations.into_wire(),
+                outcome: Some(Outcome::Value(value)),
+            },
+            // The verifier refuses before it reaches the signature or not at
+            // all, so a refusal is the whole answer.
+            Err(refusal) => VerifyAccessEventResponse {
+                obligations: Vec::new(),
+                outcome: Some(Outcome::Refusal(refusal.into())),
+            },
+        })
+    }
+
+    fn access_event_hash(
+        &self,
+        request: AccessEventHashRequest,
+    ) -> Result<AccessEventHashResponse, Self::Error> {
+        use tearleads_proto::v1::access_event_hash_response::Outcome;
+        let answer = read_artifact(request.event.as_ref(), "event", |event| {
+            access::access_event_hash(&AccessEvent::normalize(event)?)
+        })?;
+        Ok(AccessEventHashResponse {
+            outcome: Some(match answer {
+                Ok(digest) => Outcome::Digest(digest.to_vec()),
+                Err(refusal) => Outcome::Refusal(refusal.into()),
+            }),
+        })
+    }
+
+    fn access_event_signing_input(
+        &self,
+        request: AccessEventSigningInputRequest,
+    ) -> Result<AccessEventSigningInputResponse, Self::Error> {
+        use tearleads_proto::v1::access_event_signing_input_response::Outcome;
+        let answer = read_artifact(request.event.as_ref(), "event", |event| {
+            let event = UnsignedAccessEvent::normalize(event)?;
+            Ok(AccessEventSigningInput {
+                signing_bytes: access::access_event_signing_bytes(&event)?,
+                event: Some(wire::event_value(&event, "")),
+            })
+        })?;
+        Ok(AccessEventSigningInputResponse {
+            outcome: Some(match answer {
+                Ok(value) => Outcome::Value(value),
+                Err(refusal) => Outcome::Refusal(refusal.into()),
+            }),
+        })
+    }
+
+    fn normalize_referenced_principal_head(
+        &self,
+        request: NormalizeReferencedPrincipalHeadRequest,
+    ) -> Result<NormalizeReferencedPrincipalHeadResponse, Self::Error> {
+        use tearleads_proto::v1::normalize_referenced_principal_head_response::Outcome;
+        let answer = read_artifact(request.head.as_ref(), "head", |head| {
+            let head = access::normalize_referenced_principal_head(head)?;
+            head.draft().guard(ANSWER)?;
+            Ok((&head).into())
+        })?;
+        Ok(NormalizeReferencedPrincipalHeadResponse {
+            outcome: Some(match answer {
+                Ok(value) => Outcome::Value(value),
+                Err(refusal) => Outcome::Refusal(refusal.into()),
+            }),
+        })
+    }
+
+    fn normalize_referenced_principal_heads(
+        &self,
+        request: NormalizeReferencedPrincipalHeadsRequest,
+    ) -> Result<NormalizeReferencedPrincipalHeadsResponse, Self::Error> {
+        use tearleads_proto::v1::normalize_referenced_principal_heads_response::Outcome;
+        let after = request
+            .after
+            .as_ref()
+            .map(wire::principal_key)
+            .transpose()?;
+        let answer = read_artifact(request.heads.as_ref(), "heads", |heads| {
+            let Some(heads) = heads.as_array() else {
+                return refuse_error("referenced principal heads must be an array");
+            };
+            let heads =
+                access::normalize_referenced_principal_heads_after(heads.iter(), after.as_ref())?;
+            Draft::Array(heads.iter().map(ReferencedPrincipalHead::draft).collect())
+                .guard(ANSWER)?;
+            Ok(ReferencedPrincipalHeadList {
+                heads: heads.iter().map(Into::into).collect(),
+            })
+        })?;
+        Ok(NormalizeReferencedPrincipalHeadsResponse {
+            outcome: Some(match answer {
+                Ok(value) => Outcome::Value(value),
+                Err(refusal) => Outcome::Refusal(refusal.into()),
+            }),
+        })
+    }
+
+    fn read_access_manifest(
+        &self,
+        request: ReadAccessManifestRequest,
+    ) -> Result<ReadAccessManifestResponse, Self::Error> {
+        use tearleads_proto::v1::read_access_manifest_response::Outcome;
+        let expected = request.expected_manifest_hash.as_ref();
+        let answer = wire::read_manifest(request.source.as_ref(), None, |manifest, _| {
+            if expected.is_some() {
+                access::verify_access_manifest_snapshot(&manifest, wire::cited(expected))?;
+            }
+            Ok((&manifest).into())
+        })?;
+        Ok(ReadAccessManifestResponse {
+            outcome: Some(match answer {
+                Ok(value) => Outcome::Value(value),
+                Err(refusal) => Outcome::Refusal(refusal.into()),
+            }),
+        })
+    }
+
+    fn verify_access_manifest(
+        &self,
+        request: VerifyAccessManifestRequest,
+    ) -> Result<VerifyAccessManifestResponse, Self::Error> {
+        use tearleads_proto::v1::verify_access_manifest_response::Outcome;
+        let expectations = wire::expectations(&request);
+        let checkpoint = request.checkpoint.as_ref();
+        let predecessors = wire::links(checkpoint);
+        let answer = wire::read_manifest(
+            request.source.as_ref(),
+            checkpoint.and_then(|path| path.local_checkpoint.as_ref()),
+            |manifest, local_checkpoint| {
+                let path = checkpoint
+                    .map(|path| wire::checkpoint_path(path, local_checkpoint, &predecessors));
+                access::verify_access_manifest(&manifest, &expectations, path.as_ref())?;
+                Ok((&manifest).into())
+            },
+        )?;
+        Ok(VerifyAccessManifestResponse {
+            outcome: Some(match answer {
+                Ok(value) => Outcome::Value(value),
+                Err(refusal) => Outcome::Refusal(refusal.into()),
+            }),
+        })
+    }
+
+    fn check_access_manifest_local_checkpoint(
+        &self,
+        request: CheckAccessManifestLocalCheckpointRequest,
+    ) -> Result<CheckAccessManifestLocalCheckpointResponse, Self::Error> {
+        use tearleads_proto::v1::check_access_manifest_local_checkpoint_response::Outcome;
+        let current = request
+            .current
+            .as_ref()
+            .map(wire::link)
+            .ok_or_else(|| invalid("current is required"))?;
+        let checkpoint = request
+            .checkpoint
+            .as_ref()
+            .ok_or_else(|| invalid("checkpoint is required"))?;
+        let predecessors = wire::links(Some(checkpoint));
+        let answer = read_artifact(
+            checkpoint.local_checkpoint.as_ref(),
+            "local_checkpoint",
+            |local_checkpoint| {
+                let path = wire::checkpoint_path(checkpoint, local_checkpoint, &predecessors);
+                let resume = access::check_access_manifest_local_checkpoint(&current, &path)?;
+                Ok(AccessManifestCheckpointAccepted {
+                    resume: resume.map(wire::resume_wire),
+                })
+            },
+        )?;
+        Ok(CheckAccessManifestLocalCheckpointResponse {
+            outcome: Some(match answer {
+                Ok(value) => Outcome::Value(value),
+                Err(refusal) => Outcome::Refusal(refusal.into()),
+            }),
+        })
+    }
+
+    fn normalize_identity_state_head(
+        &self,
+        request: NormalizeIdentityStateHeadRequest,
+    ) -> Result<NormalizeIdentityStateHeadResponse, Self::Error> {
+        use tearleads_proto::v1::normalize_identity_state_head_response::Outcome;
+        let answer = read_artifact(request.head.as_ref(), "head", |head| {
+            let head = IdentityStateHead::normalize(head)?;
+            head.draft().guard(ANSWER)?;
+            Ok((&head).into())
+        })?;
+        Ok(NormalizeIdentityStateHeadResponse {
+            outcome: Some(match answer {
+                Ok(value) => Outcome::Value(value),
+                Err(refusal) => Outcome::Refusal(refusal.into()),
+            }),
+        })
+    }
+
+    fn verify_identity_state_checkpoint(
+        &self,
+        request: VerifyIdentityStateCheckpointRequest,
+    ) -> Result<VerifyIdentityStateCheckpointResponse, Self::Error> {
+        use tearleads_proto::v1::verify_identity_state_checkpoint_response::Outcome;
+        let answer = read_artifacts(
+            [
+                (request.head.as_ref(), "head"),
+                (request.local_checkpoint.as_ref(), "local_checkpoint"),
+                (
+                    request.checkpoint_predecessors.as_ref(),
+                    "checkpoint_predecessors",
+                ),
+            ],
+            |[head, local_checkpoint, predecessors]| {
+                let head =
+                    access::verify_identity_state_checkpoint(head, local_checkpoint, predecessors)?;
+                head.draft().guard(ANSWER)?;
+                Ok((&head).into())
+            },
+        )?;
+        Ok(VerifyIdentityStateCheckpointResponse {
+            outcome: Some(match answer {
+                Ok(value) => Outcome::Value(value),
                 Err(refusal) => Outcome::Refusal(refusal.into()),
             }),
         })

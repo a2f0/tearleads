@@ -1,48 +1,18 @@
 import { bytesToBase64 } from "@tearleads/encoding";
-import { toFingerprint } from "../../primitives/fingerprint";
+import { hexToBytes } from "../../primitives/hex";
 import { sign } from "../../signing/sign";
-import { verifyHistorySignature as verify } from "../../signing/verifiedHistorySignature";
-import { decodeCanonicalSignature } from "../../signing/verify";
+import { verifyHistorySignature } from "../../signing/verifiedHistorySignature";
+import { encodeArtifactJson } from "../core/artifactJson";
 import {
   computeKeyingDomainHash,
-  encodeDomainPayload,
   normalizeCanonicalJsonValue,
 } from "../core/canonical";
-import type {
-  KeyingCanonicalJson,
-  KeyingCanonicalPayload,
-} from "../core/canonicalJsonTypes";
-import {
-  assertExactKeys,
-  expectedObjectKindForEventType,
-  normalizeAccessEventType,
-  normalizeAccessObjectKind,
-  normalizeUniqueSortedStrings,
-  readHashString,
-  readNullableHashString,
-  readPositiveInteger,
-  readSignedAt,
-  readString,
-  readStringArray,
-  readVersion,
-  runVerifier,
-  throwVerification,
-} from "../core/shared";
-import { readAccessEventName } from "../core/signedName";
+import type { KeyingCanonicalJson } from "../core/canonicalJsonTypes";
+import { containerKeyingClient } from "../core/containerKeyingClient";
+import { digestHex, settleKeyingOutcome } from "../core/coreKeying";
+import { throwCoreRefusal } from "../core/coreRefusal";
+import { runVerifier } from "../core/shared";
 import type { KeyingVerificationResult } from "../core/verificationError";
-import { normalizeReferencedUserDeviceHeads } from "../userDeviceState/userDeviceHead";
-import {
-  normalizeReferencedPrincipalHead,
-  normalizeReferencedPrincipalHeads,
-  referencedPrincipalKey,
-} from "./referencedPrincipalHead";
-
-export {
-  normalizeReferencedPrincipalHead,
-  normalizeReferencedPrincipalHeads,
-  referencedPrincipalKey,
-};
-
 import type {
   AccessEvent,
   UnsignedAccessEvent,
@@ -50,151 +20,58 @@ import type {
   VerifyAccessEventInput,
 } from "./accessEventTypes";
 import { makeVerifiedAccessEvent } from "./accessEventTypes";
-import type {
-  AccessManifest,
-  VerifiedAccessManifest,
-} from "./accessManifestTypes";
-import { makeVerifiedAccessManifest } from "./accessManifestTypes";
-import type { VerifyAccessManifestInput } from "./accessManifestVerificationTypes";
 import {
-  accessManifestCheckpointFromManifest,
-  verifyAccessManifestLocalCheckpoint,
-} from "./checkpoints";
+  encodeIfItFits,
+  hashHex,
+  listArtifactBound,
+  required,
+  unsignedEventFromValue,
+} from "./accessWire";
 
-function normalizeUnsignedAccessEvent(value: unknown): UnsignedAccessEvent {
-  const record = assertExactKeys(
-    value,
-    [
-      "bodyHash",
-      "dependencyManifestHashes",
-      "eventId",
-      "eventType",
-      "objectId",
-      "objectKind",
-      "organizationId",
-      "previousManifestHash",
-      "signedAt",
-      "signerDeviceId",
-      "signerKeyFingerprint",
-      "signerUserId",
-      "version",
-    ],
-    "access event",
-  );
-  const eventType = normalizeAccessEventType(record.eventType, "access event");
-  const objectKind = normalizeAccessObjectKind(
-    record.objectKind,
-    "access event",
-  );
-  const expectedObjectKind = expectedObjectKindForEventType(eventType);
+export {
+  computeAccessManifestHash,
+  verifyAccessManifest,
+} from "./accessManifest";
+export {
+  normalizeReferencedPrincipalHead,
+  normalizeReferencedPrincipalHeads,
+  referencedPrincipalKey,
+} from "./referencedPrincipalHead";
 
-  if (objectKind !== expectedObjectKind) {
-    throwVerification(
-      "object_mismatch",
-      `access event ${eventType} must use objectKind ${expectedObjectKind}`,
+/*
+ * Access events are normalized, hashed, and verified by `@tearleads/core`.
+ * What stays here is what the core does not do: signing with a private key,
+ * and checking the signature the core names as an obligation.
+ */
+
+/**
+ * An event is a record of ids and hashes and one list, of the manifests it
+ * depends on, that no `@tearleads/validators` limit caps: its bound is the
+ * longest any keying request carries.
+ */
+const EVENT_BOUND = listArtifactBound("access event");
+
+/**
+ * An event is accepted only on a signature under its signer's key. The core
+ * names that signature as its one obligation; an acceptance that named none,
+ * or one under another key, is a fault in the core and never an acceptance.
+ */
+function assertSignatureChecked(
+  obligations: readonly { readonly publicKey: Uint8Array }[],
+  signerPublicKey: Uint8Array,
+): void {
+  const [obligation] = obligations;
+  let sameKey =
+    obligations.length === 1 &&
+    obligation?.publicKey.length === signerPublicKey.length;
+  for (let index = 0; sameKey && index < signerPublicKey.length; index += 1) {
+    sameKey = obligation?.publicKey[index] === signerPublicKey[index];
+  }
+  if (!sameKey) {
+    throw new Error(
+      "@tearleads/core accepted an access event without its signer's signature",
     );
   }
-
-  return {
-    version: readVersion(record, "access event"),
-    eventId: readAccessEventName(record, "eventId"),
-    eventType,
-    objectKind,
-    objectId: readString(record, "objectId", "access event"),
-    organizationId: readString(record, "organizationId", "access event"),
-    previousManifestHash: readNullableHashString(
-      record,
-      "previousManifestHash",
-      "access event",
-    ),
-    dependencyManifestHashes: normalizeUniqueSortedStrings(
-      readStringArray(record, "dependencyManifestHashes", "access event"),
-      "access event dependencyManifestHashes",
-    ),
-    bodyHash: readHashString(record, "bodyHash", "access event"),
-    signerUserId: readString(record, "signerUserId", "access event"),
-    signerDeviceId: readAccessEventName(record, "signerDeviceId"),
-    signerKeyFingerprint: readHashString(
-      record,
-      "signerKeyFingerprint",
-      "access event",
-    ),
-    signedAt: readSignedAt(record, "signedAt", "access event"),
-  };
-}
-
-function normalizeAccessEvent(value: unknown): AccessEvent {
-  const record = assertExactKeys(
-    value,
-    [
-      "bodyHash",
-      "dependencyManifestHashes",
-      "eventId",
-      "eventType",
-      "objectId",
-      "objectKind",
-      "organizationId",
-      "previousManifestHash",
-      "signature",
-      "signedAt",
-      "signerDeviceId",
-      "signerKeyFingerprint",
-      "signerUserId",
-      "version",
-    ],
-    "access event",
-  );
-  const unsignedEvent = normalizeUnsignedAccessEvent({
-    version: record.version,
-    eventId: record.eventId,
-    eventType: record.eventType,
-    objectKind: record.objectKind,
-    objectId: record.objectId,
-    organizationId: record.organizationId,
-    previousManifestHash: record.previousManifestHash,
-    dependencyManifestHashes: record.dependencyManifestHashes,
-    bodyHash: record.bodyHash,
-    signerUserId: record.signerUserId,
-    signerDeviceId: record.signerDeviceId,
-    signerKeyFingerprint: record.signerKeyFingerprint,
-    signedAt: record.signedAt,
-  });
-
-  return {
-    ...unsignedEvent,
-    signature: readString(record, "signature", "access event"),
-  };
-}
-
-function unsignedAccessEventPayload(
-  event: UnsignedAccessEvent,
-): KeyingCanonicalPayload<UnsignedAccessEvent> {
-  return normalizeUnsignedAccessEvent(event);
-}
-
-function accessEventSigningBytes(event: UnsignedAccessEvent): Uint8Array {
-  return encodeDomainPayload(
-    "tearleads.keying.access-event-signing",
-    unsignedAccessEventPayload(event),
-  );
-}
-
-function toUnsignedAccessEvent(event: AccessEvent): UnsignedAccessEvent {
-  return {
-    version: event.version,
-    eventId: event.eventId,
-    eventType: event.eventType,
-    objectKind: event.objectKind,
-    objectId: event.objectId,
-    organizationId: event.organizationId,
-    previousManifestHash: event.previousManifestHash,
-    dependencyManifestHashes: event.dependencyManifestHashes,
-    bodyHash: event.bodyHash,
-    signerUserId: event.signerUserId,
-    signerDeviceId: event.signerDeviceId,
-    signerKeyFingerprint: event.signerKeyFingerprint,
-    signedAt: event.signedAt,
-  };
 }
 
 export async function computeAccessEventBodyHash(
@@ -203,31 +80,49 @@ export async function computeAccessEventBodyHash(
   return computeKeyingDomainHash("tearleads.keying.access-event-body", body);
 }
 
+/**
+ * Signs an event: `@tearleads/core` normalizes it and answers with the bytes
+ * its signature covers, in one call, and the private key signs them here.
+ */
 export async function signAccessEvent(
   event: UnsignedAccessEvent,
   signingPrivateKey: Uint8Array,
 ): Promise<AccessEvent> {
-  const normalizedEvent = normalizeUnsignedAccessEvent(event);
-  const signature = sign(
-    accessEventSigningBytes(normalizedEvent),
-    signingPrivateKey,
-  );
-
+  const { outcome } = containerKeyingClient.accessEventSigningInput({
+    event: encodeArtifactJson(event, EVENT_BOUND),
+  });
+  if (outcome.case !== "value") {
+    return throwCoreRefusal(outcome.value);
+  }
+  const signature = sign(outcome.value.signingBytes, signingPrivateKey);
   return {
-    ...normalizedEvent,
+    ...unsignedEventFromValue(required(outcome.value.event)),
     signature: bytesToBase64(signature),
   };
 }
 
+/**
+ * The hash an access manifest commits to as its `eventHash`: the event is
+ * normalized and hashed by `@tearleads/core`, in one call.
+ */
 export async function computeAccessEventHash(
   event: AccessEvent,
 ): Promise<string> {
-  const payload: KeyingCanonicalPayload<AccessEvent> =
-    normalizeAccessEvent(event);
-
-  return computeKeyingDomainHash("tearleads.keying.access-event", payload);
+  const { outcome } = containerKeyingClient.accessEventHash({
+    event: encodeArtifactJson(event, EVENT_BOUND),
+  });
+  return digestHex(outcome);
 }
 
+/**
+ * Verifies a signed event and its body. The body is checked to be canonical
+ * JSON here, as the first step always was; `@tearleads/core` then checks the
+ * event's structure, its body hash, and its signer's fingerprint in one call,
+ * and names the signature as an obligation, which is checked here through
+ * the signature history before the event is accepted.
+ *
+ * A body too long to cross whole crosses as its hash, computed in pieces.
+ */
 export async function verifySignedAccessEvent({
   body,
   event,
@@ -240,215 +135,29 @@ export async function verifySignedAccessEvent({
       body,
       "access event body",
     );
-    const normalizedEvent = normalizeAccessEvent(event);
-    const computedBodyHash = await computeAccessEventBodyHash(normalizedBody);
-
-    if (computedBodyHash !== normalizedEvent.bodyHash) {
-      throwVerification(
-        "hash_mismatch",
-        "access event body hash does not match body",
-      );
-    }
-
-    const signerKeyFingerprint = await toFingerprint(signerPublicKey);
-    if (signerKeyFingerprint !== normalizedEvent.signerKeyFingerprint) {
-      throwVerification(
-        "signer_mismatch",
-        "access event signer fingerprint does not match signer public key",
-      );
-    }
-
-    const signature = decodeCanonicalSignature(normalizedEvent.signature);
-    if (!signature) {
-      throwVerification("signature_mismatch", "access event signature invalid");
-    }
-
-    if (
-      !verify(
-        signature,
-        accessEventSigningBytes(toUnsignedAccessEvent(normalizedEvent)),
-        signerPublicKey,
-      )
-    ) {
-      throwVerification(
-        "signature_mismatch",
-        "access event signature verification failed",
-      );
-    }
-
+    const bodyArtifact = encodeIfItFits(normalizedBody);
+    const response = containerKeyingClient.verifyAccessEvent({
+      event: encodeArtifactJson(event, EVENT_BOUND),
+      bodySource: bodyArtifact
+        ? { case: "body", value: bodyArtifact }
+        : {
+            case: "bodyHash",
+            value: hexToBytes(await computeAccessEventBodyHash(normalizedBody)),
+          },
+      signerPublicKey: new Uint8Array(signerPublicKey),
+    });
+    const settled = await settleKeyingOutcome(
+      response.obligations,
+      response.outcome,
+      verifyHistorySignature.acceptedPrefixLength,
+    );
+    const verified = required(settled);
+    assertSignatureChecked(response.obligations, signerPublicKey);
+    const value = required(verified.event);
     return makeVerifiedAccessEvent({
-      event: normalizedEvent,
+      event: { ...unsignedEventFromValue(value), signature: value.signature },
       body: normalizedBody,
-      eventHash: await computeAccessEventHash(normalizedEvent),
-    });
-  });
-}
-
-export function normalizeAccessManifest(value: unknown): AccessManifest {
-  const record = assertExactKeys(
-    value,
-    [
-      "epoch",
-      "eventHash",
-      "grantRoot",
-      "keyTargetHash",
-      "objectId",
-      "objectKind",
-      "organizationId",
-      "previousManifestHash",
-      "referencedPrincipalHeads",
-      "referencedUserDeviceHeads",
-      "structuralHash",
-      "version",
-    ],
-    "access manifest",
-  );
-  const referencedPrincipalHeads = record.referencedPrincipalHeads;
-  const referencedUserDeviceHeads = record.referencedUserDeviceHeads;
-
-  if (!Array.isArray(referencedPrincipalHeads)) {
-    throwVerification(
-      "invalid_shape",
-      "access manifest.referencedPrincipalHeads must be an array",
-    );
-  }
-
-  if (!Array.isArray(referencedUserDeviceHeads)) {
-    throwVerification(
-      "invalid_shape",
-      "access manifest.referencedUserDeviceHeads must be an array",
-    );
-  }
-
-  return {
-    version: readVersion(record, "access manifest"),
-    objectKind: normalizeAccessObjectKind(record.objectKind, "access manifest"),
-    objectId: readString(record, "objectId", "access manifest"),
-    organizationId: readString(record, "organizationId", "access manifest"),
-    epoch: readPositiveInteger(record, "epoch", "access manifest"),
-    previousManifestHash: readNullableHashString(
-      record,
-      "previousManifestHash",
-      "access manifest",
-    ),
-    eventHash: readHashString(record, "eventHash", "access manifest"),
-    structuralHash: readHashString(record, "structuralHash", "access manifest"),
-    grantRoot: readHashString(record, "grantRoot", "access manifest"),
-    referencedPrincipalHeads: normalizeReferencedPrincipalHeads(
-      referencedPrincipalHeads,
-    ),
-    referencedUserDeviceHeads: normalizeReferencedUserDeviceHeads(
-      referencedUserDeviceHeads,
-    ),
-    keyTargetHash: readHashString(record, "keyTargetHash", "access manifest"),
-  };
-}
-
-export async function computeAccessManifestHash(
-  manifest: AccessManifest,
-): Promise<string> {
-  const payload: KeyingCanonicalPayload<AccessManifest> =
-    normalizeAccessManifest(manifest);
-
-  return computeKeyingDomainHash("tearleads.keying.access-manifest", payload);
-}
-
-function assertExpectedAccessObject(
-  expectedObject: VerifyAccessManifestInput["expectedObject"],
-  manifest: Pick<AccessManifest, "objectId" | "objectKind">,
-): void {
-  if (
-    expectedObject &&
-    (expectedObject.objectKind !== manifest.objectKind ||
-      expectedObject.objectId !== manifest.objectId)
-  ) {
-    throwVerification(
-      "object_mismatch",
-      "access manifest object does not match expected object",
-    );
-  }
-}
-
-export async function verifyAccessManifest({
-  checkpointPredecessors,
-  event,
-  expectedManifestHash,
-  expectedObject,
-  expectedPreviousManifestHash,
-  localCheckpoint,
-  manifest,
-}: VerifyAccessManifestInput): Promise<
-  KeyingVerificationResult<VerifiedAccessManifest>
-> {
-  return runVerifier(async () => {
-    const normalizedManifest = normalizeAccessManifest(manifest);
-    const manifestHash = await computeAccessManifestHash(normalizedManifest);
-
-    if (manifestHash !== expectedManifestHash) {
-      throwVerification(
-        "hash_mismatch",
-        "access manifest hash does not match expected hash",
-      );
-    }
-
-    if (event.eventHash !== normalizedManifest.eventHash) {
-      throwVerification(
-        "hash_mismatch",
-        "access manifest event hash does not match verified event",
-      );
-    }
-
-    if (
-      event.event.objectKind !== normalizedManifest.objectKind ||
-      event.event.objectId !== normalizedManifest.objectId ||
-      event.event.organizationId !== normalizedManifest.organizationId
-    ) {
-      throwVerification(
-        "object_mismatch",
-        "access manifest object does not match verified event",
-      );
-    }
-
-    if (
-      event.event.previousManifestHash !==
-      normalizedManifest.previousManifestHash
-    ) {
-      throwVerification(
-        "stale_predecessor",
-        "access manifest predecessor does not match verified event",
-      );
-    }
-
-    if (
-      expectedPreviousManifestHash !== undefined &&
-      expectedPreviousManifestHash !== normalizedManifest.previousManifestHash
-    ) {
-      throwVerification(
-        "stale_predecessor",
-        "access manifest predecessor does not match expected predecessor",
-      );
-    }
-
-    assertExpectedAccessObject(expectedObject, normalizedManifest);
-
-    const checkpoint = accessManifestCheckpointFromManifest({
-      manifest: normalizedManifest,
-      manifestHash,
-    });
-    verifyAccessManifestLocalCheckpoint({
-      current: {
-        ...checkpoint,
-        previousManifestHash: normalizedManifest.previousManifestHash,
-      },
-      localCheckpoint,
-      checkpointPredecessors,
-    });
-
-    return makeVerifiedAccessManifest({
-      manifest: normalizedManifest,
-      manifestHash,
-      event,
-      checkpoint,
+      eventHash: hashHex(verified.eventHash),
     });
   });
 }

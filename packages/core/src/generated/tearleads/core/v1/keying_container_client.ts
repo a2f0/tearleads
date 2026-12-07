@@ -3,8 +3,8 @@
 /* eslint-disable */
 
 import type { MessageInitShape } from "@bufbuild/protobuf";
-import type { ContainerAccessStructuralHashResponse } from "./keying_container_pb";
-import { ContainerAccessStructuralHashRequestSchema, ContainerAccessStructuralHashResponseSchema } from "./keying_container_pb";
+import type { AccessEventHashResponse, AccessEventSigningInputResponse, CheckAccessManifestLocalCheckpointResponse, ContainerAccessStructuralHashResponse, NormalizeIdentityStateHeadResponse, NormalizeReferencedPrincipalHeadResponse, NormalizeReferencedPrincipalHeadsResponse, ReadAccessManifestResponse, VerifyAccessEventResponse, VerifyAccessManifestResponse, VerifyIdentityStateCheckpointResponse } from "./keying_container_pb";
+import { AccessEventHashRequestSchema, AccessEventHashResponseSchema, AccessEventSigningInputRequestSchema, AccessEventSigningInputResponseSchema, CheckAccessManifestLocalCheckpointRequestSchema, CheckAccessManifestLocalCheckpointResponseSchema, ContainerAccessStructuralHashRequestSchema, ContainerAccessStructuralHashResponseSchema, NormalizeIdentityStateHeadRequestSchema, NormalizeIdentityStateHeadResponseSchema, NormalizeReferencedPrincipalHeadRequestSchema, NormalizeReferencedPrincipalHeadResponseSchema, NormalizeReferencedPrincipalHeadsRequestSchema, NormalizeReferencedPrincipalHeadsResponseSchema, ReadAccessManifestRequestSchema, ReadAccessManifestResponseSchema, VerifyAccessEventRequestSchema, VerifyAccessEventResponseSchema, VerifyAccessManifestRequestSchema, VerifyAccessManifestResponseSchema, VerifyIdentityStateCheckpointRequestSchema, VerifyIdentityStateCheckpointResponseSchema } from "./keying_container_pb";
 import type { CoreWasmTransport } from "../../../../transport";
 import { callCoreRpc } from "../../../../rpc";
 
@@ -22,12 +22,52 @@ import { callCoreRpc } from "../../../../rpc";
  */
 export interface ContainerKeyingServiceClient {
   readonly containerAccessStructuralHash: (request?: MessageInitShape<typeof ContainerAccessStructuralHashRequestSchema>) => ContainerAccessStructuralHashResponse;
+  readonly verifyAccessEvent: (request?: MessageInitShape<typeof VerifyAccessEventRequestSchema>) => VerifyAccessEventResponse;
+  readonly accessEventHash: (request?: MessageInitShape<typeof AccessEventHashRequestSchema>) => AccessEventHashResponse;
+  readonly accessEventSigningInput: (request?: MessageInitShape<typeof AccessEventSigningInputRequestSchema>) => AccessEventSigningInputResponse;
+  readonly normalizeReferencedPrincipalHead: (request?: MessageInitShape<typeof NormalizeReferencedPrincipalHeadRequestSchema>) => NormalizeReferencedPrincipalHeadResponse;
+  readonly normalizeReferencedPrincipalHeads: (request?: MessageInitShape<typeof NormalizeReferencedPrincipalHeadsRequestSchema>) => NormalizeReferencedPrincipalHeadsResponse;
+  readonly readAccessManifest: (request?: MessageInitShape<typeof ReadAccessManifestRequestSchema>) => ReadAccessManifestResponse;
+  readonly verifyAccessManifest: (request?: MessageInitShape<typeof VerifyAccessManifestRequestSchema>) => VerifyAccessManifestResponse;
+  readonly checkAccessManifestLocalCheckpoint: (request?: MessageInitShape<typeof CheckAccessManifestLocalCheckpointRequestSchema>) => CheckAccessManifestLocalCheckpointResponse;
+  readonly normalizeIdentityStateHead: (request?: MessageInitShape<typeof NormalizeIdentityStateHeadRequestSchema>) => NormalizeIdentityStateHeadResponse;
+  readonly verifyIdentityStateCheckpoint: (request?: MessageInitShape<typeof VerifyIdentityStateCheckpointRequestSchema>) => VerifyIdentityStateCheckpointResponse;
 }
 
 export function createContainerKeyingServiceClient(transport: CoreWasmTransport): ContainerKeyingServiceClient {
   return {
     containerAccessStructuralHash(request) {
       return callCoreRpc(transport, "tearleads.core.v1.ContainerKeyingService/ContainerAccessStructuralHash", ContainerAccessStructuralHashRequestSchema, ContainerAccessStructuralHashResponseSchema, request);
+    },
+    verifyAccessEvent(request) {
+      return callCoreRpc(transport, "tearleads.core.v1.ContainerKeyingService/VerifyAccessEvent", VerifyAccessEventRequestSchema, VerifyAccessEventResponseSchema, request);
+    },
+    accessEventHash(request) {
+      return callCoreRpc(transport, "tearleads.core.v1.ContainerKeyingService/AccessEventHash", AccessEventHashRequestSchema, AccessEventHashResponseSchema, request);
+    },
+    accessEventSigningInput(request) {
+      return callCoreRpc(transport, "tearleads.core.v1.ContainerKeyingService/AccessEventSigningInput", AccessEventSigningInputRequestSchema, AccessEventSigningInputResponseSchema, request);
+    },
+    normalizeReferencedPrincipalHead(request) {
+      return callCoreRpc(transport, "tearleads.core.v1.ContainerKeyingService/NormalizeReferencedPrincipalHead", NormalizeReferencedPrincipalHeadRequestSchema, NormalizeReferencedPrincipalHeadResponseSchema, request);
+    },
+    normalizeReferencedPrincipalHeads(request) {
+      return callCoreRpc(transport, "tearleads.core.v1.ContainerKeyingService/NormalizeReferencedPrincipalHeads", NormalizeReferencedPrincipalHeadsRequestSchema, NormalizeReferencedPrincipalHeadsResponseSchema, request);
+    },
+    readAccessManifest(request) {
+      return callCoreRpc(transport, "tearleads.core.v1.ContainerKeyingService/ReadAccessManifest", ReadAccessManifestRequestSchema, ReadAccessManifestResponseSchema, request);
+    },
+    verifyAccessManifest(request) {
+      return callCoreRpc(transport, "tearleads.core.v1.ContainerKeyingService/VerifyAccessManifest", VerifyAccessManifestRequestSchema, VerifyAccessManifestResponseSchema, request);
+    },
+    checkAccessManifestLocalCheckpoint(request) {
+      return callCoreRpc(transport, "tearleads.core.v1.ContainerKeyingService/CheckAccessManifestLocalCheckpoint", CheckAccessManifestLocalCheckpointRequestSchema, CheckAccessManifestLocalCheckpointResponseSchema, request);
+    },
+    normalizeIdentityStateHead(request) {
+      return callCoreRpc(transport, "tearleads.core.v1.ContainerKeyingService/NormalizeIdentityStateHead", NormalizeIdentityStateHeadRequestSchema, NormalizeIdentityStateHeadResponseSchema, request);
+    },
+    verifyIdentityStateCheckpoint(request) {
+      return callCoreRpc(transport, "tearleads.core.v1.ContainerKeyingService/VerifyIdentityStateCheckpoint", VerifyIdentityStateCheckpointRequestSchema, VerifyIdentityStateCheckpointResponseSchema, request);
     },
   };
 }

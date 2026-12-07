@@ -14,6 +14,16 @@ import "tearleads/core/v1/keying.proto";
 // messages carry signed or served artifacts, never a secret.
 service ContainerKeyingService {
   rpc ContainerAccessStructuralHash(ContainerAccessStructuralHashRequest) returns (ContainerAccessStructuralHashResponse);
+  rpc VerifyAccessEvent(VerifyAccessEventRequest) returns (VerifyAccessEventResponse);
+  rpc AccessEventHash(AccessEventHashRequest) returns (AccessEventHashResponse);
+  rpc AccessEventSigningInput(AccessEventSigningInputRequest) returns (AccessEventSigningInputResponse);
+  rpc NormalizeReferencedPrincipalHead(NormalizeReferencedPrincipalHeadRequest) returns (NormalizeReferencedPrincipalHeadResponse);
+  rpc NormalizeReferencedPrincipalHeads(NormalizeReferencedPrincipalHeadsRequest) returns (NormalizeReferencedPrincipalHeadsResponse);
+  rpc ReadAccessManifest(ReadAccessManifestRequest) returns (ReadAccessManifestResponse);
+  rpc VerifyAccessManifest(VerifyAccessManifestRequest) returns (VerifyAccessManifestResponse);
+  rpc CheckAccessManifestLocalCheckpoint(CheckAccessManifestLocalCheckpointRequest) returns (CheckAccessManifestLocalCheckpointResponse);
+  rpc NormalizeIdentityStateHead(NormalizeIdentityStateHeadRequest) returns (NormalizeIdentityStateHeadResponse);
+  rpc VerifyIdentityStateCheckpoint(VerifyIdentityStateCheckpointRequest) returns (VerifyIdentityStateCheckpointResponse);
 }
 
 // `structural` is where a container sits and what it is for: its parent and
@@ -27,6 +37,333 @@ message ContainerAccessStructuralHashRequest {
 message ContainerAccessStructuralHashResponse {
   oneof outcome {
     bytes digest = 1;
+    KeyingRefusal refusal = 2;
+  }
+}
+
+// --- Access events ---
+
+// An access event as its verifier normalized it: every field as the artifact
+// spells it, with `dependency_manifest_hashes` in canonical order. `signature`
+// is empty for an event that is not signed yet.
+message AccessEventValue {
+  string event_id = 1;
+  string event_type = 2;
+  string object_kind = 3;
+  string object_id = 4;
+  string organization_id = 5;
+  optional string previous_manifest_hash = 6;
+  repeated string dependency_manifest_hashes = 7;
+  string body_hash = 8;
+  string signer_user_id = 9;
+  string signer_device_id = 10;
+  string signer_key_fingerprint = 11;
+  string signed_at = 12;
+  string signature = 13;
+}
+
+// `event` is the signed event and `signer_public_key` the key it names. The
+// event's body crosses as `body`, already checked to be canonical JSON, or,
+// when it is too long to cross whole, as `body_hash`: its
+// `tearleads.keying.access-event-body` hash, computed in pieces.
+message VerifyAccessEventRequest {
+  ArtifactJson event = 1;
+  oneof body_source {
+    ArtifactJson body = 2;
+    bytes body_hash = 3;
+  }
+  bytes signer_public_key = 4;
+}
+
+// `event_hash` is the hash an access manifest commits to as its `eventHash`.
+message AccessEventVerified {
+  AccessEventValue event = 1;
+  bytes event_hash = 2;
+}
+
+// The one obligation is the event's signature over `AccessEventSigningInput`'s
+// bytes, under `signer_public_key`.
+message VerifyAccessEventResponse {
+  repeated SignatureObligation obligations = 1;
+  oneof outcome {
+    AccessEventVerified value = 2;
+    KeyingRefusal refusal = 3;
+  }
+}
+
+message AccessEventHashRequest {
+  ArtifactJson event = 1;
+}
+
+// `digest` is the SHA-256 of the normalized signed event, framed under
+// `tearleads.keying.access-event`.
+message AccessEventHashResponse {
+  oneof outcome {
+    bytes digest = 1;
+    KeyingRefusal refusal = 2;
+  }
+}
+
+// `event` is an event without its signature.
+message AccessEventSigningInputRequest {
+  ArtifactJson event = 1;
+}
+
+// `signing_bytes` is what the event's signature covers: the normalized event
+// framed under `tearleads.keying.access-event-signing`.
+message AccessEventSigningInput {
+  AccessEventValue event = 1;
+  bytes signing_bytes = 2;
+}
+
+message AccessEventSigningInputResponse {
+  oneof outcome {
+    AccessEventSigningInput value = 1;
+    KeyingRefusal refusal = 2;
+  }
+}
+
+// --- Referenced principal heads ---
+
+// The head of a principal's policy that an access manifest cites.
+message ReferencedPrincipalHeadValue {
+  string principal_type = 1;
+  string principal_id = 2;
+  double version = 3;
+  double key_epoch = 4;
+  string state_hash = 5;
+  string key_fingerprint = 6;
+}
+
+message NormalizeReferencedPrincipalHeadRequest {
+  ArtifactJson head = 1;
+}
+
+message NormalizeReferencedPrincipalHeadResponse {
+  oneof outcome {
+    ReferencedPrincipalHeadValue value = 1;
+    KeyingRefusal refusal = 2;
+  }
+}
+
+// Which principal a head is of.
+message ReferencedPrincipalKey {
+  string principal_type = 1;
+  string principal_id = 2;
+}
+
+// `heads` is an array of heads. A list too long to cross whole crosses as
+// consecutive parts of it in canonical order, each with `after`: the key of
+// the head before the part's first. A part whose first head is of that
+// principal is refused as a duplicate, as the whole list would be.
+message NormalizeReferencedPrincipalHeadsRequest {
+  ArtifactJson heads = 1;
+  ReferencedPrincipalKey after = 2;
+}
+
+message ReferencedPrincipalHeadList {
+  repeated ReferencedPrincipalHeadValue heads = 1;
+}
+
+// `value` holds the heads in canonical order of their keys.
+message NormalizeReferencedPrincipalHeadsResponse {
+  oneof outcome {
+    ReferencedPrincipalHeadList value = 1;
+    KeyingRefusal refusal = 2;
+  }
+}
+
+// --- Access manifests ---
+
+// A value of trusted evidence where a manifest holds a string or `null`, as
+// the TypeScript compares the two with `===`. With neither field set it is a
+// value that is no well-formed string and not `null`, which equals nothing a
+// manifest holds.
+message CitedText {
+  oneof value {
+    string text = 1;
+    // Always true: the value is `null`.
+    bool null = 2;
+  }
+}
+
+// An access manifest as its verifier normalized it, without its referenced
+// user device heads, which the caller normalized.
+message AccessManifestValue {
+  string object_kind = 1;
+  string object_id = 2;
+  string organization_id = 3;
+  double epoch = 4;
+  optional string previous_manifest_hash = 5;
+  string event_hash = 6;
+  string structural_hash = 7;
+  string grant_root = 8;
+  repeated ReferencedPrincipalHeadValue referenced_principal_heads = 9;
+  string key_target_hash = 10;
+}
+
+// `manifest_hash` is the SHA-256 of the normalized manifest, framed under
+// `tearleads.keying.access-manifest`.
+message AccessManifestRead {
+  AccessManifestValue manifest = 1;
+  bytes manifest_hash = 2;
+}
+
+// How an access manifest crosses.
+//
+// `manifest` is the manifest. Its `referencedUserDeviceHeads` are normalized
+// by `@tearleads/crypto` until the core normalizes user device heads: the
+// caller passes what that returned as `user_device_heads` (the normalized
+// array), or what it threw as `user_device_heads_refusal`, which the core
+// answers with where the TypeScript threw it.
+//
+// A manifest too long to cross whole crosses without its two lists of heads
+// (each an empty array) and with `detached_manifest_hash`: the hash of the
+// whole normalized manifest, which the caller computed in pieces from what
+// the core normalized. The core then normalizes the fields that crossed and
+// takes that hash as the manifest's.
+message AccessManifestSource {
+  ArtifactJson manifest = 1;
+  oneof user_device_heads_source {
+    ArtifactJson user_device_heads = 2;
+    KeyingRefusal user_device_heads_refusal = 3;
+  }
+  optional bytes detached_manifest_hash = 4;
+}
+
+// With `expected_manifest_hash`, the manifest is held to it as
+// `verifyAccessManifestSnapshot` holds a snapshot.
+message ReadAccessManifestRequest {
+  AccessManifestSource source = 1;
+  CitedText expected_manifest_hash = 2;
+}
+
+message ReadAccessManifestResponse {
+  oneof outcome {
+    AccessManifestRead value = 1;
+    KeyingRefusal refusal = 2;
+  }
+}
+
+// What a manifest's verifier reads of the verified event it follows.
+message AccessEventEvidence {
+  CitedText event_hash = 1;
+  CitedText object_kind = 2;
+  CitedText object_id = 3;
+  CitedText organization_id = 4;
+  CitedText previous_manifest_hash = 5;
+}
+
+// The object a caller expects a manifest to be of.
+message ExpectedAccessObject {
+  CitedText object_kind = 1;
+  CitedText object_id = 2;
+}
+
+// One verified manifest of a chain, as a checkpoint check reads it: its
+// checkpoint and the manifest it follows.
+message AccessManifestLink {
+  CitedText object_kind = 1;
+  CitedText object_id = 2;
+  CitedText organization_id = 3;
+  // Unset for an epoch that is no number.
+  optional double epoch = 4;
+  CitedText manifest_hash = 5;
+  CitedText previous_manifest_hash = 6;
+}
+
+// The local checkpoint a manifest must not fall behind, and the verified
+// manifests between the two. `local_checkpoint` is the checkpoint as the
+// caller holds it, whatever value that is.
+//
+// A path too long to cross in one request crosses in consecutive parts.
+// Every part but the last sets `more`, and is answered with where the next
+// part resumes; every part but the first carries that as `resume`.
+message AccessManifestCheckpointPath {
+  ArtifactJson local_checkpoint = 1;
+  repeated AccessManifestLink predecessors = 2;
+  AccessManifestChainResume resume = 3;
+  bool more = 4;
+}
+
+// Where a checkpoint path resumes: the epoch and predecessor its next
+// manifest must have.
+message AccessManifestChainResume {
+  double expected_epoch = 1;
+  CitedText expected_previous_manifest_hash = 2;
+}
+
+// `expected_previous_manifest_hash` is unset when the caller expects none in
+// particular. `checkpoint` is unset when the caller checks the manifest
+// against its local checkpoint in a call of its own.
+message VerifyAccessManifestRequest {
+  AccessManifestSource source = 1;
+  CitedText expected_manifest_hash = 2;
+  AccessEventEvidence event = 3;
+  ExpectedAccessObject expected_object = 4;
+  CitedText expected_previous_manifest_hash = 5;
+  AccessManifestCheckpointPath checkpoint = 6;
+}
+
+message VerifyAccessManifestResponse {
+  oneof outcome {
+    AccessManifestRead value = 1;
+    KeyingRefusal refusal = 2;
+  }
+}
+
+// `current` is the manifest being checked.
+message CheckAccessManifestLocalCheckpointRequest {
+  AccessManifestLink current = 1;
+  AccessManifestCheckpointPath checkpoint = 2;
+}
+
+// `resume` is set when the request had `more`, and the path so far extends
+// the checkpoint.
+message AccessManifestCheckpointAccepted {
+  AccessManifestChainResume resume = 1;
+}
+
+message CheckAccessManifestLocalCheckpointResponse {
+  oneof outcome {
+    AccessManifestCheckpointAccepted value = 1;
+    KeyingRefusal refusal = 2;
+  }
+}
+
+// --- Identity state ---
+
+// The head of an identity's state chain.
+message IdentityStateHeadValue {
+  string identity_id = 1;
+  double version = 2;
+  string state_hash = 3;
+  optional string previous_state_hash = 4;
+}
+
+message NormalizeIdentityStateHeadRequest {
+  ArtifactJson head = 1;
+}
+
+message NormalizeIdentityStateHeadResponse {
+  oneof outcome {
+    IdentityStateHeadValue value = 1;
+    KeyingRefusal refusal = 2;
+  }
+}
+
+// `local_checkpoint` is the checkpoint as the caller holds it, whatever value
+// that is, and `checkpoint_predecessors` the array of heads between it and
+// `head`, or `null` for none.
+message VerifyIdentityStateCheckpointRequest {
+  ArtifactJson head = 1;
+  ArtifactJson local_checkpoint = 2;
+  ArtifactJson checkpoint_predecessors = 3;
+}
+
+message VerifyIdentityStateCheckpointResponse {
+  oneof outcome {
+    IdentityStateHeadValue value = 1;
     KeyingRefusal refusal = 2;
   }
 }

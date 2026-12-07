@@ -4,7 +4,7 @@
 
 import type { GenFile, GenMessage, GenService } from "@bufbuild/protobuf/codegenv2";
 import { fileDesc, messageDesc, serviceDesc } from "@bufbuild/protobuf/codegenv2";
-import type { ArtifactJson, KeyingRefusal } from "./keying_pb";
+import type { ArtifactJson, KeyingRefusal, SignatureObligation } from "./keying_pb";
 import { file_tearleads_core_v1_keying } from "./keying_pb";
 import type { Message } from "@bufbuild/protobuf";
 
@@ -12,7 +12,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file tearleads/core/v1/keying_container.proto.
  */
 export const file_tearleads_core_v1_keying_container: GenFile = /*@__PURE__*/
-  fileDesc("Cih0ZWFybGVhZHMvY29yZS92MS9rZXlpbmdfY29udGFpbmVyLnByb3RvEhF0ZWFybGVhZHMuY29yZS52MSJbCiRDb250YWluZXJBY2Nlc3NTdHJ1Y3R1cmFsSGFzaFJlcXVlc3QSMwoKc3RydWN0dXJhbBgBIAEoCzIfLnRlYXJsZWFkcy5jb3JlLnYxLkFydGlmYWN0SnNvbiJ5CiVDb250YWluZXJBY2Nlc3NTdHJ1Y3R1cmFsSGFzaFJlc3BvbnNlEhAKBmRpZ2VzdBgBIAEoDEgAEjMKB3JlZnVzYWwYAiABKAsyIC50ZWFybGVhZHMuY29yZS52MS5LZXlpbmdSZWZ1c2FsSABCCQoHb3V0Y29tZTKtAQoWQ29udGFpbmVyS2V5aW5nU2VydmljZRKSAQodQ29udGFpbmVyQWNjZXNzU3RydWN0dXJhbEhhc2gSNy50ZWFybGVhZHMuY29yZS52MS5Db250YWluZXJBY2Nlc3NTdHJ1Y3R1cmFsSGFzaFJlcXVlc3QaOC50ZWFybGVhZHMuY29yZS52MS5Db250YWluZXJBY2Nlc3NTdHJ1Y3R1cmFsSGFzaFJlc3BvbnNlYgZwcm90bzM", [file_tearleads_core_v1_keying]);
+  fileDesc("Cih0ZWFybGVhZHMvY29yZS92MS9rZXlpbmdfY29udGFpbmVyLnByb3RvEhF0ZWFybGVhZHMuY29yZS52MSJbCiRDb250YWluZXJBY2Nlc3NTdHJ1Y3R1cmFsSGFzaFJlcXVlc3QSMwoKc3RydWN0dXJhbBgBIAEoCzIfLnRlYXJsZWFkcy5jb3JlLnYxLkFydGlmYWN0SnNvbiJ5CiVDb250YWluZXJBY2Nlc3NTdHJ1Y3R1cmFsSGFzaFJlc3BvbnNlEhAKBmRpZ2VzdBgBIAEoDEgAEjMKB3JlZnVzYWwYAiABKAsyIC50ZWFybGVhZHMuY29yZS52MS5LZXlpbmdSZWZ1c2FsSABCCQoHb3V0Y29tZSLoAgoQQWNjZXNzRXZlbnRWYWx1ZRIQCghldmVudF9pZBgBIAEoCRISCgpldmVudF90eXBlGAIgASgJEhMKC29iamVjdF9raW5kGAMgASgJEhEKCW9iamVjdF9pZBgEIAEoCRIXCg9vcmdhbml6YXRpb25faWQYBSABKAkSIwoWcHJldmlvdXNfbWFuaWZlc3RfaGFzaBgGIAEoCUgAiAEBEiIKGmRlcGVuZGVuY3lfbWFuaWZlc3RfaGFzaGVzGAcgAygJEhEKCWJvZHlfaGFzaBgIIAEoCRIWCg5zaWduZXJfdXNlcl9pZBgJIAEoCRIYChBzaWduZXJfZGV2aWNlX2lkGAogASgJEh4KFnNpZ25lcl9rZXlfZmluZ2VycHJpbnQYCyABKAkSEQoJc2lnbmVkX2F0GAwgASgJEhEKCXNpZ25hdHVyZRgNIAEoCUIZChdfcHJldmlvdXNfbWFuaWZlc3RfaGFzaCK6AQoYVmVyaWZ5QWNjZXNzRXZlbnRSZXF1ZXN0Ei4KBWV2ZW50GAEgASgLMh8udGVhcmxlYWRzLmNvcmUudjEuQXJ0aWZhY3RKc29uEi8KBGJvZHkYAiABKAsyHy50ZWFybGVhZHMuY29yZS52MS5BcnRpZmFjdEpzb25IABITCglib2R5X2hhc2gYAyABKAxIABIZChFzaWduZXJfcHVibGljX2tleRgEIAEoDEINCgtib2R5X3NvdXJjZSJdChNBY2Nlc3NFdmVudFZlcmlmaWVkEjIKBWV2ZW50GAEgASgLMiMudGVhcmxlYWRzLmNvcmUudjEuQWNjZXNzRXZlbnRWYWx1ZRISCgpldmVudF9oYXNoGAIgASgMItEBChlWZXJpZnlBY2Nlc3NFdmVudFJlc3BvbnNlEjsKC29ibGlnYXRpb25zGAEgAygLMiYudGVhcmxlYWRzLmNvcmUudjEuU2lnbmF0dXJlT2JsaWdhdGlvbhI3CgV2YWx1ZRgCIAEoCzImLnRlYXJsZWFkcy5jb3JlLnYxLkFjY2Vzc0V2ZW50VmVyaWZpZWRIABIzCgdyZWZ1c2FsGAMgASgLMiAudGVhcmxlYWRzLmNvcmUudjEuS2V5aW5nUmVmdXNhbEgAQgkKB291dGNvbWUiSAoWQWNjZXNzRXZlbnRIYXNoUmVxdWVzdBIuCgVldmVudBgBIAEoCzIfLnRlYXJsZWFkcy5jb3JlLnYxLkFydGlmYWN0SnNvbiJrChdBY2Nlc3NFdmVudEhhc2hSZXNwb25zZRIQCgZkaWdlc3QYASABKAxIABIzCgdyZWZ1c2FsGAIgASgLMiAudGVhcmxlYWRzLmNvcmUudjEuS2V5aW5nUmVmdXNhbEgAQgkKB291dGNvbWUiUAoeQWNjZXNzRXZlbnRTaWduaW5nSW5wdXRSZXF1ZXN0Ei4KBWV2ZW50GAEgASgLMh8udGVhcmxlYWRzLmNvcmUudjEuQXJ0aWZhY3RKc29uImQKF0FjY2Vzc0V2ZW50U2lnbmluZ0lucHV0EjIKBWV2ZW50GAEgASgLMiMudGVhcmxlYWRzLmNvcmUudjEuQWNjZXNzRXZlbnRWYWx1ZRIVCg1zaWduaW5nX2J5dGVzGAIgASgMIp4BCh9BY2Nlc3NFdmVudFNpZ25pbmdJbnB1dFJlc3BvbnNlEjsKBXZhbHVlGAEgASgLMioudGVhcmxlYWRzLmNvcmUudjEuQWNjZXNzRXZlbnRTaWduaW5nSW5wdXRIABIzCgdyZWZ1c2FsGAIgASgLMiAudGVhcmxlYWRzLmNvcmUudjEuS2V5aW5nUmVmdXNhbEgAQgkKB291dGNvbWUinQEKHFJlZmVyZW5jZWRQcmluY2lwYWxIZWFkVmFsdWUSFgoOcHJpbmNpcGFsX3R5cGUYASABKAkSFAoMcHJpbmNpcGFsX2lkGAIgASgJEg8KB3ZlcnNpb24YAyABKAESEQoJa2V5X2Vwb2NoGAQgASgBEhIKCnN0YXRlX2hhc2gYBSABKAkSFwoPa2V5X2ZpbmdlcnByaW50GAYgASgJIlgKJ05vcm1hbGl6ZVJlZmVyZW5jZWRQcmluY2lwYWxIZWFkUmVxdWVzdBItCgRoZWFkGAEgASgLMh8udGVhcmxlYWRzLmNvcmUudjEuQXJ0aWZhY3RKc29uIqwBCihOb3JtYWxpemVSZWZlcmVuY2VkUHJpbmNpcGFsSGVhZFJlc3BvbnNlEkAKBXZhbHVlGAEgASgLMi8udGVhcmxlYWRzLmNvcmUudjEuUmVmZXJlbmNlZFByaW5jaXBhbEhlYWRWYWx1ZUgAEjMKB3JlZnVzYWwYAiABKAsyIC50ZWFybGVhZHMuY29yZS52MS5LZXlpbmdSZWZ1c2FsSABCCQoHb3V0Y29tZSJGChZSZWZlcmVuY2VkUHJpbmNpcGFsS2V5EhYKDnByaW5jaXBhbF90eXBlGAEgASgJEhQKDHByaW5jaXBhbF9pZBgCIAEoCSKUAQooTm9ybWFsaXplUmVmZXJlbmNlZFByaW5jaXBhbEhlYWRzUmVxdWVzdBIuCgVoZWFkcxgBIAEoCzIfLnRlYXJsZWFkcy5jb3JlLnYxLkFydGlmYWN0SnNvbhI4CgVhZnRlchgCIAEoCzIpLnRlYXJsZWFkcy5jb3JlLnYxLlJlZmVyZW5jZWRQcmluY2lwYWxLZXkiXQobUmVmZXJlbmNlZFByaW5jaXBhbEhlYWRMaXN0Ej4KBWhlYWRzGAEgAygLMi8udGVhcmxlYWRzLmNvcmUudjEuUmVmZXJlbmNlZFByaW5jaXBhbEhlYWRWYWx1ZSKsAQopTm9ybWFsaXplUmVmZXJlbmNlZFByaW5jaXBhbEhlYWRzUmVzcG9uc2USPwoFdmFsdWUYASABKAsyLi50ZWFybGVhZHMuY29yZS52MS5SZWZlcmVuY2VkUHJpbmNpcGFsSGVhZExpc3RIABIzCgdyZWZ1c2FsGAIgASgLMiAudGVhcmxlYWRzLmNvcmUudjEuS2V5aW5nUmVmdXNhbEgAQgkKB291dGNvbWUiNAoJQ2l0ZWRUZXh0Eg4KBHRleHQYASABKAlIABIOCgRudWxsGAIgASgISABCBwoFdmFsdWUi1AIKE0FjY2Vzc01hbmlmZXN0VmFsdWUSEwoLb2JqZWN0X2tpbmQYASABKAkSEQoJb2JqZWN0X2lkGAIgASgJEhcKD29yZ2FuaXphdGlvbl9pZBgDIAEoCRINCgVlcG9jaBgEIAEoARIjChZwcmV2aW91c19tYW5pZmVzdF9oYXNoGAUgASgJSACIAQESEgoKZXZlbnRfaGFzaBgGIAEoCRIXCg9zdHJ1Y3R1cmFsX2hhc2gYByABKAkSEgoKZ3JhbnRfcm9vdBgIIAEoCRJTChpyZWZlcmVuY2VkX3ByaW5jaXBhbF9oZWFkcxgJIAMoCzIvLnRlYXJsZWFkcy5jb3JlLnYxLlJlZmVyZW5jZWRQcmluY2lwYWxIZWFkVmFsdWUSFwoPa2V5X3RhcmdldF9oYXNoGAogASgJQhkKF19wcmV2aW91c19tYW5pZmVzdF9oYXNoImUKEkFjY2Vzc01hbmlmZXN0UmVhZBI4CghtYW5pZmVzdBgBIAEoCzImLnRlYXJsZWFkcy5jb3JlLnYxLkFjY2Vzc01hbmlmZXN0VmFsdWUSFQoNbWFuaWZlc3RfaGFzaBgCIAEoDCKqAgoUQWNjZXNzTWFuaWZlc3RTb3VyY2USMQoIbWFuaWZlc3QYASABKAsyHy50ZWFybGVhZHMuY29yZS52MS5BcnRpZmFjdEpzb24SPAoRdXNlcl9kZXZpY2VfaGVhZHMYAiABKAsyHy50ZWFybGVhZHMuY29yZS52MS5BcnRpZmFjdEpzb25IABJFChl1c2VyX2RldmljZV9oZWFkc19yZWZ1c2FsGAMgASgLMiAudGVhcmxlYWRzLmNvcmUudjEuS2V5aW5nUmVmdXNhbEgAEiMKFmRldGFjaGVkX21hbmlmZXN0X2hhc2gYBCABKAxIAYgBAUIaChh1c2VyX2RldmljZV9oZWFkc19zb3VyY2VCGQoXX2RldGFjaGVkX21hbmlmZXN0X2hhc2gikgEKGVJlYWRBY2Nlc3NNYW5pZmVzdFJlcXVlc3QSNwoGc291cmNlGAEgASgLMicudGVhcmxlYWRzLmNvcmUudjEuQWNjZXNzTWFuaWZlc3RTb3VyY2USPAoWZXhwZWN0ZWRfbWFuaWZlc3RfaGFzaBgCIAEoCzIcLnRlYXJsZWFkcy5jb3JlLnYxLkNpdGVkVGV4dCKUAQoaUmVhZEFjY2Vzc01hbmlmZXN0UmVzcG9uc2USNgoFdmFsdWUYASABKAsyJS50ZWFybGVhZHMuY29yZS52MS5BY2Nlc3NNYW5pZmVzdFJlYWRIABIzCgdyZWZ1c2FsGAIgASgLMiAudGVhcmxlYWRzLmNvcmUudjEuS2V5aW5nUmVmdXNhbEgAQgkKB291dGNvbWUioAIKE0FjY2Vzc0V2ZW50RXZpZGVuY2USMAoKZXZlbnRfaGFzaBgBIAEoCzIcLnRlYXJsZWFkcy5jb3JlLnYxLkNpdGVkVGV4dBIxCgtvYmplY3Rfa2luZBgCIAEoCzIcLnRlYXJsZWFkcy5jb3JlLnYxLkNpdGVkVGV4dBIvCglvYmplY3RfaWQYAyABKAsyHC50ZWFybGVhZHMuY29yZS52MS5DaXRlZFRleHQSNQoPb3JnYW5pemF0aW9uX2lkGAQgASgLMhwudGVhcmxlYWRzLmNvcmUudjEuQ2l0ZWRUZXh0EjwKFnByZXZpb3VzX21hbmlmZXN0X2hhc2gYBSABKAsyHC50ZWFybGVhZHMuY29yZS52MS5DaXRlZFRleHQiegoURXhwZWN0ZWRBY2Nlc3NPYmplY3QSMQoLb2JqZWN0X2tpbmQYASABKAsyHC50ZWFybGVhZHMuY29yZS52MS5DaXRlZFRleHQSLwoJb2JqZWN0X2lkGAIgASgLMhwudGVhcmxlYWRzLmNvcmUudjEuQ2l0ZWRUZXh0IsACChJBY2Nlc3NNYW5pZmVzdExpbmsSMQoLb2JqZWN0X2tpbmQYASABKAsyHC50ZWFybGVhZHMuY29yZS52MS5DaXRlZFRleHQSLwoJb2JqZWN0X2lkGAIgASgLMhwudGVhcmxlYWRzLmNvcmUudjEuQ2l0ZWRUZXh0EjUKD29yZ2FuaXphdGlvbl9pZBgDIAEoCzIcLnRlYXJsZWFkcy5jb3JlLnYxLkNpdGVkVGV4dBISCgVlcG9jaBgEIAEoAUgAiAEBEjMKDW1hbmlmZXN0X2hhc2gYBSABKAsyHC50ZWFybGVhZHMuY29yZS52MS5DaXRlZFRleHQSPAoWcHJldmlvdXNfbWFuaWZlc3RfaGFzaBgGIAEoCzIcLnRlYXJsZWFkcy5jb3JlLnYxLkNpdGVkVGV4dEIICgZfZXBvY2gi4gEKHEFjY2Vzc01hbmlmZXN0Q2hlY2twb2ludFBhdGgSOQoQbG9jYWxfY2hlY2twb2ludBgBIAEoCzIfLnRlYXJsZWFkcy5jb3JlLnYxLkFydGlmYWN0SnNvbhI7CgxwcmVkZWNlc3NvcnMYAiADKAsyJS50ZWFybGVhZHMuY29yZS52MS5BY2Nlc3NNYW5pZmVzdExpbmsSPAoGcmVzdW1lGAMgASgLMiwudGVhcmxlYWRzLmNvcmUudjEuQWNjZXNzTWFuaWZlc3RDaGFpblJlc3VtZRIMCgRtb3JlGAQgASgIInoKGUFjY2Vzc01hbmlmZXN0Q2hhaW5SZXN1bWUSFgoOZXhwZWN0ZWRfZXBvY2gYASABKAESRQofZXhwZWN0ZWRfcHJldmlvdXNfbWFuaWZlc3RfaGFzaBgCIAEoCzIcLnRlYXJsZWFkcy5jb3JlLnYxLkNpdGVkVGV4dCKZAwobVmVyaWZ5QWNjZXNzTWFuaWZlc3RSZXF1ZXN0EjcKBnNvdXJjZRgBIAEoCzInLnRlYXJsZWFkcy5jb3JlLnYxLkFjY2Vzc01hbmlmZXN0U291cmNlEjwKFmV4cGVjdGVkX21hbmlmZXN0X2hhc2gYAiABKAsyHC50ZWFybGVhZHMuY29yZS52MS5DaXRlZFRleHQSNQoFZXZlbnQYAyABKAsyJi50ZWFybGVhZHMuY29yZS52MS5BY2Nlc3NFdmVudEV2aWRlbmNlEkAKD2V4cGVjdGVkX29iamVjdBgEIAEoCzInLnRlYXJsZWFkcy5jb3JlLnYxLkV4cGVjdGVkQWNjZXNzT2JqZWN0EkUKH2V4cGVjdGVkX3ByZXZpb3VzX21hbmlmZXN0X2hhc2gYBSABKAsyHC50ZWFybGVhZHMuY29yZS52MS5DaXRlZFRleHQSQwoKY2hlY2twb2ludBgGIAEoCzIvLnRlYXJsZWFkcy5jb3JlLnYxLkFjY2Vzc01hbmlmZXN0Q2hlY2twb2ludFBhdGgilgEKHFZlcmlmeUFjY2Vzc01hbmlmZXN0UmVzcG9uc2USNgoFdmFsdWUYASABKAsyJS50ZWFybGVhZHMuY29yZS52MS5BY2Nlc3NNYW5pZmVzdFJlYWRIABIzCgdyZWZ1c2FsGAIgASgLMiAudGVhcmxlYWRzLmNvcmUudjEuS2V5aW5nUmVmdXNhbEgAQgkKB291dGNvbWUiqAEKKUNoZWNrQWNjZXNzTWFuaWZlc3RMb2NhbENoZWNrcG9pbnRSZXF1ZXN0EjYKB2N1cnJlbnQYASABKAsyJS50ZWFybGVhZHMuY29yZS52MS5BY2Nlc3NNYW5pZmVzdExpbmsSQwoKY2hlY2twb2ludBgCIAEoCzIvLnRlYXJsZWFkcy5jb3JlLnYxLkFjY2Vzc01hbmlmZXN0Q2hlY2twb2ludFBhdGgiYAogQWNjZXNzTWFuaWZlc3RDaGVja3BvaW50QWNjZXB0ZWQSPAoGcmVzdW1lGAEgASgLMiwudGVhcmxlYWRzLmNvcmUudjEuQWNjZXNzTWFuaWZlc3RDaGFpblJlc3VtZSKyAQoqQ2hlY2tBY2Nlc3NNYW5pZmVzdExvY2FsQ2hlY2twb2ludFJlc3BvbnNlEkQKBXZhbHVlGAEgASgLMjMudGVhcmxlYWRzLmNvcmUudjEuQWNjZXNzTWFuaWZlc3RDaGVja3BvaW50QWNjZXB0ZWRIABIzCgdyZWZ1c2FsGAIgASgLMiAudGVhcmxlYWRzLmNvcmUudjEuS2V5aW5nUmVmdXNhbEgAQgkKB291dGNvbWUijAEKFklkZW50aXR5U3RhdGVIZWFkVmFsdWUSEwoLaWRlbnRpdHlfaWQYASABKAkSDwoHdmVyc2lvbhgCIAEoARISCgpzdGF0ZV9oYXNoGAMgASgJEiAKE3ByZXZpb3VzX3N0YXRlX2hhc2gYBCABKAlIAIgBAUIWChRfcHJldmlvdXNfc3RhdGVfaGFzaCJSCiFOb3JtYWxpemVJZGVudGl0eVN0YXRlSGVhZFJlcXVlc3QSLQoEaGVhZBgBIAEoCzIfLnRlYXJsZWFkcy5jb3JlLnYxLkFydGlmYWN0SnNvbiKgAQoiTm9ybWFsaXplSWRlbnRpdHlTdGF0ZUhlYWRSZXNwb25zZRI6CgV2YWx1ZRgBIAEoCzIpLnRlYXJsZWFkcy5jb3JlLnYxLklkZW50aXR5U3RhdGVIZWFkVmFsdWVIABIzCgdyZWZ1c2FsGAIgASgLMiAudGVhcmxlYWRzLmNvcmUudjEuS2V5aW5nUmVmdXNhbEgAQgkKB291dGNvbWUi0gEKJFZlcmlmeUlkZW50aXR5U3RhdGVDaGVja3BvaW50UmVxdWVzdBItCgRoZWFkGAEgASgLMh8udGVhcmxlYWRzLmNvcmUudjEuQXJ0aWZhY3RKc29uEjkKEGxvY2FsX2NoZWNrcG9pbnQYAiABKAsyHy50ZWFybGVhZHMuY29yZS52MS5BcnRpZmFjdEpzb24SQAoXY2hlY2twb2ludF9wcmVkZWNlc3NvcnMYAyABKAsyHy50ZWFybGVhZHMuY29yZS52MS5BcnRpZmFjdEpzb24iowEKJVZlcmlmeUlkZW50aXR5U3RhdGVDaGVja3BvaW50UmVzcG9uc2USOgoFdmFsdWUYASABKAsyKS50ZWFybGVhZHMuY29yZS52MS5JZGVudGl0eVN0YXRlSGVhZFZhbHVlSAASMwoHcmVmdXNhbBgCIAEoCzIgLnRlYXJsZWFkcy5jb3JlLnYxLktleWluZ1JlZnVzYWxIAEIJCgdvdXRjb21lMvoLChZDb250YWluZXJLZXlpbmdTZXJ2aWNlEpIBCh1Db250YWluZXJBY2Nlc3NTdHJ1Y3R1cmFsSGFzaBI3LnRlYXJsZWFkcy5jb3JlLnYxLkNvbnRhaW5lckFjY2Vzc1N0cnVjdHVyYWxIYXNoUmVxdWVzdBo4LnRlYXJsZWFkcy5jb3JlLnYxLkNvbnRhaW5lckFjY2Vzc1N0cnVjdHVyYWxIYXNoUmVzcG9uc2USbgoRVmVyaWZ5QWNjZXNzRXZlbnQSKy50ZWFybGVhZHMuY29yZS52MS5WZXJpZnlBY2Nlc3NFdmVudFJlcXVlc3QaLC50ZWFybGVhZHMuY29yZS52MS5WZXJpZnlBY2Nlc3NFdmVudFJlc3BvbnNlEmgKD0FjY2Vzc0V2ZW50SGFzaBIpLnRlYXJsZWFkcy5jb3JlLnYxLkFjY2Vzc0V2ZW50SGFzaFJlcXVlc3QaKi50ZWFybGVhZHMuY29yZS52MS5BY2Nlc3NFdmVudEhhc2hSZXNwb25zZRKAAQoXQWNjZXNzRXZlbnRTaWduaW5nSW5wdXQSMS50ZWFybGVhZHMuY29yZS52MS5BY2Nlc3NFdmVudFNpZ25pbmdJbnB1dFJlcXVlc3QaMi50ZWFybGVhZHMuY29yZS52MS5BY2Nlc3NFdmVudFNpZ25pbmdJbnB1dFJlc3BvbnNlEpsBCiBOb3JtYWxpemVSZWZlcmVuY2VkUHJpbmNpcGFsSGVhZBI6LnRlYXJsZWFkcy5jb3JlLnYxLk5vcm1hbGl6ZVJlZmVyZW5jZWRQcmluY2lwYWxIZWFkUmVxdWVzdBo7LnRlYXJsZWFkcy5jb3JlLnYxLk5vcm1hbGl6ZVJlZmVyZW5jZWRQcmluY2lwYWxIZWFkUmVzcG9uc2USngEKIU5vcm1hbGl6ZVJlZmVyZW5jZWRQcmluY2lwYWxIZWFkcxI7LnRlYXJsZWFkcy5jb3JlLnYxLk5vcm1hbGl6ZVJlZmVyZW5jZWRQcmluY2lwYWxIZWFkc1JlcXVlc3QaPC50ZWFybGVhZHMuY29yZS52MS5Ob3JtYWxpemVSZWZlcmVuY2VkUHJpbmNpcGFsSGVhZHNSZXNwb25zZRJxChJSZWFkQWNjZXNzTWFuaWZlc3QSLC50ZWFybGVhZHMuY29yZS52MS5SZWFkQWNjZXNzTWFuaWZlc3RSZXF1ZXN0Gi0udGVhcmxlYWRzLmNvcmUudjEuUmVhZEFjY2Vzc01hbmlmZXN0UmVzcG9uc2USdwoUVmVyaWZ5QWNjZXNzTWFuaWZlc3QSLi50ZWFybGVhZHMuY29yZS52MS5WZXJpZnlBY2Nlc3NNYW5pZmVzdFJlcXVlc3QaLy50ZWFybGVhZHMuY29yZS52MS5WZXJpZnlBY2Nlc3NNYW5pZmVzdFJlc3BvbnNlEqEBCiJDaGVja0FjY2Vzc01hbmlmZXN0TG9jYWxDaGVja3BvaW50EjwudGVhcmxlYWRzLmNvcmUudjEuQ2hlY2tBY2Nlc3NNYW5pZmVzdExvY2FsQ2hlY2twb2ludFJlcXVlc3QaPS50ZWFybGVhZHMuY29yZS52MS5DaGVja0FjY2Vzc01hbmlmZXN0TG9jYWxDaGVja3BvaW50UmVzcG9uc2USiQEKGk5vcm1hbGl6ZUlkZW50aXR5U3RhdGVIZWFkEjQudGVhcmxlYWRzLmNvcmUudjEuTm9ybWFsaXplSWRlbnRpdHlTdGF0ZUhlYWRSZXF1ZXN0GjUudGVhcmxlYWRzLmNvcmUudjEuTm9ybWFsaXplSWRlbnRpdHlTdGF0ZUhlYWRSZXNwb25zZRKSAQodVmVyaWZ5SWRlbnRpdHlTdGF0ZUNoZWNrcG9pbnQSNy50ZWFybGVhZHMuY29yZS52MS5WZXJpZnlJZGVudGl0eVN0YXRlQ2hlY2twb2ludFJlcXVlc3QaOC50ZWFybGVhZHMuY29yZS52MS5WZXJpZnlJZGVudGl0eVN0YXRlQ2hlY2twb2ludFJlc3BvbnNlYgZwcm90bzM", [file_tearleads_core_v1_keying]);
 
 /**
  * `structural` is where a container sits and what it is for: its parent and
@@ -67,6 +67,1199 @@ export const ContainerAccessStructuralHashResponseSchema: GenMessage<ContainerAc
   messageDesc(file_tearleads_core_v1_keying_container, 1);
 
 /**
+ * An access event as its verifier normalized it: every field as the artifact
+ * spells it, with `dependency_manifest_hashes` in canonical order. `signature`
+ * is empty for an event that is not signed yet.
+ *
+ * @generated from message tearleads.core.v1.AccessEventValue
+ */
+export type AccessEventValue = Message<"tearleads.core.v1.AccessEventValue"> & {
+  /**
+   * @generated from field: string event_id = 1;
+   */
+  eventId: string;
+
+  /**
+   * @generated from field: string event_type = 2;
+   */
+  eventType: string;
+
+  /**
+   * @generated from field: string object_kind = 3;
+   */
+  objectKind: string;
+
+  /**
+   * @generated from field: string object_id = 4;
+   */
+  objectId: string;
+
+  /**
+   * @generated from field: string organization_id = 5;
+   */
+  organizationId: string;
+
+  /**
+   * @generated from field: optional string previous_manifest_hash = 6;
+   */
+  previousManifestHash?: string | undefined;
+
+  /**
+   * @generated from field: repeated string dependency_manifest_hashes = 7;
+   */
+  dependencyManifestHashes: string[];
+
+  /**
+   * @generated from field: string body_hash = 8;
+   */
+  bodyHash: string;
+
+  /**
+   * @generated from field: string signer_user_id = 9;
+   */
+  signerUserId: string;
+
+  /**
+   * @generated from field: string signer_device_id = 10;
+   */
+  signerDeviceId: string;
+
+  /**
+   * @generated from field: string signer_key_fingerprint = 11;
+   */
+  signerKeyFingerprint: string;
+
+  /**
+   * @generated from field: string signed_at = 12;
+   */
+  signedAt: string;
+
+  /**
+   * @generated from field: string signature = 13;
+   */
+  signature: string;
+};
+
+/**
+ * Describes the message tearleads.core.v1.AccessEventValue.
+ * Use `create(AccessEventValueSchema)` to create a new message.
+ */
+export const AccessEventValueSchema: GenMessage<AccessEventValue> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_container, 2);
+
+/**
+ * `event` is the signed event and `signer_public_key` the key it names. The
+ * event's body crosses as `body`, already checked to be canonical JSON, or,
+ * when it is too long to cross whole, as `body_hash`: its
+ * `tearleads.keying.access-event-body` hash, computed in pieces.
+ *
+ * @generated from message tearleads.core.v1.VerifyAccessEventRequest
+ */
+export type VerifyAccessEventRequest = Message<"tearleads.core.v1.VerifyAccessEventRequest"> & {
+  /**
+   * @generated from field: tearleads.core.v1.ArtifactJson event = 1;
+   */
+  event?: ArtifactJson | undefined;
+
+  /**
+   * @generated from oneof tearleads.core.v1.VerifyAccessEventRequest.body_source
+   */
+  bodySource: {
+    /**
+     * @generated from field: tearleads.core.v1.ArtifactJson body = 2;
+     */
+    value: ArtifactJson;
+    case: "body";
+  } | {
+    /**
+     * @generated from field: bytes body_hash = 3;
+     */
+    value: Uint8Array;
+    case: "bodyHash";
+  } | { case: undefined; value?: undefined };
+
+  /**
+   * @generated from field: bytes signer_public_key = 4;
+   */
+  signerPublicKey: Uint8Array;
+};
+
+/**
+ * Describes the message tearleads.core.v1.VerifyAccessEventRequest.
+ * Use `create(VerifyAccessEventRequestSchema)` to create a new message.
+ */
+export const VerifyAccessEventRequestSchema: GenMessage<VerifyAccessEventRequest> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_container, 3);
+
+/**
+ * `event_hash` is the hash an access manifest commits to as its `eventHash`.
+ *
+ * @generated from message tearleads.core.v1.AccessEventVerified
+ */
+export type AccessEventVerified = Message<"tearleads.core.v1.AccessEventVerified"> & {
+  /**
+   * @generated from field: tearleads.core.v1.AccessEventValue event = 1;
+   */
+  event?: AccessEventValue | undefined;
+
+  /**
+   * @generated from field: bytes event_hash = 2;
+   */
+  eventHash: Uint8Array;
+};
+
+/**
+ * Describes the message tearleads.core.v1.AccessEventVerified.
+ * Use `create(AccessEventVerifiedSchema)` to create a new message.
+ */
+export const AccessEventVerifiedSchema: GenMessage<AccessEventVerified> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_container, 4);
+
+/**
+ * The one obligation is the event's signature over `AccessEventSigningInput`'s
+ * bytes, under `signer_public_key`.
+ *
+ * @generated from message tearleads.core.v1.VerifyAccessEventResponse
+ */
+export type VerifyAccessEventResponse = Message<"tearleads.core.v1.VerifyAccessEventResponse"> & {
+  /**
+   * @generated from field: repeated tearleads.core.v1.SignatureObligation obligations = 1;
+   */
+  obligations: SignatureObligation[];
+
+  /**
+   * @generated from oneof tearleads.core.v1.VerifyAccessEventResponse.outcome
+   */
+  outcome: {
+    /**
+     * @generated from field: tearleads.core.v1.AccessEventVerified value = 2;
+     */
+    value: AccessEventVerified;
+    case: "value";
+  } | {
+    /**
+     * @generated from field: tearleads.core.v1.KeyingRefusal refusal = 3;
+     */
+    value: KeyingRefusal;
+    case: "refusal";
+  } | { case: undefined; value?: undefined };
+};
+
+/**
+ * Describes the message tearleads.core.v1.VerifyAccessEventResponse.
+ * Use `create(VerifyAccessEventResponseSchema)` to create a new message.
+ */
+export const VerifyAccessEventResponseSchema: GenMessage<VerifyAccessEventResponse> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_container, 5);
+
+/**
+ * @generated from message tearleads.core.v1.AccessEventHashRequest
+ */
+export type AccessEventHashRequest = Message<"tearleads.core.v1.AccessEventHashRequest"> & {
+  /**
+   * @generated from field: tearleads.core.v1.ArtifactJson event = 1;
+   */
+  event?: ArtifactJson | undefined;
+};
+
+/**
+ * Describes the message tearleads.core.v1.AccessEventHashRequest.
+ * Use `create(AccessEventHashRequestSchema)` to create a new message.
+ */
+export const AccessEventHashRequestSchema: GenMessage<AccessEventHashRequest> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_container, 6);
+
+/**
+ * `digest` is the SHA-256 of the normalized signed event, framed under
+ * `tearleads.keying.access-event`.
+ *
+ * @generated from message tearleads.core.v1.AccessEventHashResponse
+ */
+export type AccessEventHashResponse = Message<"tearleads.core.v1.AccessEventHashResponse"> & {
+  /**
+   * @generated from oneof tearleads.core.v1.AccessEventHashResponse.outcome
+   */
+  outcome: {
+    /**
+     * @generated from field: bytes digest = 1;
+     */
+    value: Uint8Array;
+    case: "digest";
+  } | {
+    /**
+     * @generated from field: tearleads.core.v1.KeyingRefusal refusal = 2;
+     */
+    value: KeyingRefusal;
+    case: "refusal";
+  } | { case: undefined; value?: undefined };
+};
+
+/**
+ * Describes the message tearleads.core.v1.AccessEventHashResponse.
+ * Use `create(AccessEventHashResponseSchema)` to create a new message.
+ */
+export const AccessEventHashResponseSchema: GenMessage<AccessEventHashResponse> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_container, 7);
+
+/**
+ * `event` is an event without its signature.
+ *
+ * @generated from message tearleads.core.v1.AccessEventSigningInputRequest
+ */
+export type AccessEventSigningInputRequest = Message<"tearleads.core.v1.AccessEventSigningInputRequest"> & {
+  /**
+   * @generated from field: tearleads.core.v1.ArtifactJson event = 1;
+   */
+  event?: ArtifactJson | undefined;
+};
+
+/**
+ * Describes the message tearleads.core.v1.AccessEventSigningInputRequest.
+ * Use `create(AccessEventSigningInputRequestSchema)` to create a new message.
+ */
+export const AccessEventSigningInputRequestSchema: GenMessage<AccessEventSigningInputRequest> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_container, 8);
+
+/**
+ * `signing_bytes` is what the event's signature covers: the normalized event
+ * framed under `tearleads.keying.access-event-signing`.
+ *
+ * @generated from message tearleads.core.v1.AccessEventSigningInput
+ */
+export type AccessEventSigningInput = Message<"tearleads.core.v1.AccessEventSigningInput"> & {
+  /**
+   * @generated from field: tearleads.core.v1.AccessEventValue event = 1;
+   */
+  event?: AccessEventValue | undefined;
+
+  /**
+   * @generated from field: bytes signing_bytes = 2;
+   */
+  signingBytes: Uint8Array;
+};
+
+/**
+ * Describes the message tearleads.core.v1.AccessEventSigningInput.
+ * Use `create(AccessEventSigningInputSchema)` to create a new message.
+ */
+export const AccessEventSigningInputSchema: GenMessage<AccessEventSigningInput> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_container, 9);
+
+/**
+ * @generated from message tearleads.core.v1.AccessEventSigningInputResponse
+ */
+export type AccessEventSigningInputResponse = Message<"tearleads.core.v1.AccessEventSigningInputResponse"> & {
+  /**
+   * @generated from oneof tearleads.core.v1.AccessEventSigningInputResponse.outcome
+   */
+  outcome: {
+    /**
+     * @generated from field: tearleads.core.v1.AccessEventSigningInput value = 1;
+     */
+    value: AccessEventSigningInput;
+    case: "value";
+  } | {
+    /**
+     * @generated from field: tearleads.core.v1.KeyingRefusal refusal = 2;
+     */
+    value: KeyingRefusal;
+    case: "refusal";
+  } | { case: undefined; value?: undefined };
+};
+
+/**
+ * Describes the message tearleads.core.v1.AccessEventSigningInputResponse.
+ * Use `create(AccessEventSigningInputResponseSchema)` to create a new message.
+ */
+export const AccessEventSigningInputResponseSchema: GenMessage<AccessEventSigningInputResponse> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_container, 10);
+
+/**
+ * The head of a principal's policy that an access manifest cites.
+ *
+ * @generated from message tearleads.core.v1.ReferencedPrincipalHeadValue
+ */
+export type ReferencedPrincipalHeadValue = Message<"tearleads.core.v1.ReferencedPrincipalHeadValue"> & {
+  /**
+   * @generated from field: string principal_type = 1;
+   */
+  principalType: string;
+
+  /**
+   * @generated from field: string principal_id = 2;
+   */
+  principalId: string;
+
+  /**
+   * @generated from field: double version = 3;
+   */
+  version: number;
+
+  /**
+   * @generated from field: double key_epoch = 4;
+   */
+  keyEpoch: number;
+
+  /**
+   * @generated from field: string state_hash = 5;
+   */
+  stateHash: string;
+
+  /**
+   * @generated from field: string key_fingerprint = 6;
+   */
+  keyFingerprint: string;
+};
+
+/**
+ * Describes the message tearleads.core.v1.ReferencedPrincipalHeadValue.
+ * Use `create(ReferencedPrincipalHeadValueSchema)` to create a new message.
+ */
+export const ReferencedPrincipalHeadValueSchema: GenMessage<ReferencedPrincipalHeadValue> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_container, 11);
+
+/**
+ * @generated from message tearleads.core.v1.NormalizeReferencedPrincipalHeadRequest
+ */
+export type NormalizeReferencedPrincipalHeadRequest = Message<"tearleads.core.v1.NormalizeReferencedPrincipalHeadRequest"> & {
+  /**
+   * @generated from field: tearleads.core.v1.ArtifactJson head = 1;
+   */
+  head?: ArtifactJson | undefined;
+};
+
+/**
+ * Describes the message tearleads.core.v1.NormalizeReferencedPrincipalHeadRequest.
+ * Use `create(NormalizeReferencedPrincipalHeadRequestSchema)` to create a new message.
+ */
+export const NormalizeReferencedPrincipalHeadRequestSchema: GenMessage<NormalizeReferencedPrincipalHeadRequest> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_container, 12);
+
+/**
+ * @generated from message tearleads.core.v1.NormalizeReferencedPrincipalHeadResponse
+ */
+export type NormalizeReferencedPrincipalHeadResponse = Message<"tearleads.core.v1.NormalizeReferencedPrincipalHeadResponse"> & {
+  /**
+   * @generated from oneof tearleads.core.v1.NormalizeReferencedPrincipalHeadResponse.outcome
+   */
+  outcome: {
+    /**
+     * @generated from field: tearleads.core.v1.ReferencedPrincipalHeadValue value = 1;
+     */
+    value: ReferencedPrincipalHeadValue;
+    case: "value";
+  } | {
+    /**
+     * @generated from field: tearleads.core.v1.KeyingRefusal refusal = 2;
+     */
+    value: KeyingRefusal;
+    case: "refusal";
+  } | { case: undefined; value?: undefined };
+};
+
+/**
+ * Describes the message tearleads.core.v1.NormalizeReferencedPrincipalHeadResponse.
+ * Use `create(NormalizeReferencedPrincipalHeadResponseSchema)` to create a new message.
+ */
+export const NormalizeReferencedPrincipalHeadResponseSchema: GenMessage<NormalizeReferencedPrincipalHeadResponse> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_container, 13);
+
+/**
+ * Which principal a head is of.
+ *
+ * @generated from message tearleads.core.v1.ReferencedPrincipalKey
+ */
+export type ReferencedPrincipalKey = Message<"tearleads.core.v1.ReferencedPrincipalKey"> & {
+  /**
+   * @generated from field: string principal_type = 1;
+   */
+  principalType: string;
+
+  /**
+   * @generated from field: string principal_id = 2;
+   */
+  principalId: string;
+};
+
+/**
+ * Describes the message tearleads.core.v1.ReferencedPrincipalKey.
+ * Use `create(ReferencedPrincipalKeySchema)` to create a new message.
+ */
+export const ReferencedPrincipalKeySchema: GenMessage<ReferencedPrincipalKey> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_container, 14);
+
+/**
+ * `heads` is an array of heads. A list too long to cross whole crosses as
+ * consecutive parts of it in canonical order, each with `after`: the key of
+ * the head before the part's first. A part whose first head is of that
+ * principal is refused as a duplicate, as the whole list would be.
+ *
+ * @generated from message tearleads.core.v1.NormalizeReferencedPrincipalHeadsRequest
+ */
+export type NormalizeReferencedPrincipalHeadsRequest = Message<"tearleads.core.v1.NormalizeReferencedPrincipalHeadsRequest"> & {
+  /**
+   * @generated from field: tearleads.core.v1.ArtifactJson heads = 1;
+   */
+  heads?: ArtifactJson | undefined;
+
+  /**
+   * @generated from field: tearleads.core.v1.ReferencedPrincipalKey after = 2;
+   */
+  after?: ReferencedPrincipalKey | undefined;
+};
+
+/**
+ * Describes the message tearleads.core.v1.NormalizeReferencedPrincipalHeadsRequest.
+ * Use `create(NormalizeReferencedPrincipalHeadsRequestSchema)` to create a new message.
+ */
+export const NormalizeReferencedPrincipalHeadsRequestSchema: GenMessage<NormalizeReferencedPrincipalHeadsRequest> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_container, 15);
+
+/**
+ * @generated from message tearleads.core.v1.ReferencedPrincipalHeadList
+ */
+export type ReferencedPrincipalHeadList = Message<"tearleads.core.v1.ReferencedPrincipalHeadList"> & {
+  /**
+   * @generated from field: repeated tearleads.core.v1.ReferencedPrincipalHeadValue heads = 1;
+   */
+  heads: ReferencedPrincipalHeadValue[];
+};
+
+/**
+ * Describes the message tearleads.core.v1.ReferencedPrincipalHeadList.
+ * Use `create(ReferencedPrincipalHeadListSchema)` to create a new message.
+ */
+export const ReferencedPrincipalHeadListSchema: GenMessage<ReferencedPrincipalHeadList> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_container, 16);
+
+/**
+ * `value` holds the heads in canonical order of their keys.
+ *
+ * @generated from message tearleads.core.v1.NormalizeReferencedPrincipalHeadsResponse
+ */
+export type NormalizeReferencedPrincipalHeadsResponse = Message<"tearleads.core.v1.NormalizeReferencedPrincipalHeadsResponse"> & {
+  /**
+   * @generated from oneof tearleads.core.v1.NormalizeReferencedPrincipalHeadsResponse.outcome
+   */
+  outcome: {
+    /**
+     * @generated from field: tearleads.core.v1.ReferencedPrincipalHeadList value = 1;
+     */
+    value: ReferencedPrincipalHeadList;
+    case: "value";
+  } | {
+    /**
+     * @generated from field: tearleads.core.v1.KeyingRefusal refusal = 2;
+     */
+    value: KeyingRefusal;
+    case: "refusal";
+  } | { case: undefined; value?: undefined };
+};
+
+/**
+ * Describes the message tearleads.core.v1.NormalizeReferencedPrincipalHeadsResponse.
+ * Use `create(NormalizeReferencedPrincipalHeadsResponseSchema)` to create a new message.
+ */
+export const NormalizeReferencedPrincipalHeadsResponseSchema: GenMessage<NormalizeReferencedPrincipalHeadsResponse> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_container, 17);
+
+/**
+ * A value of trusted evidence where a manifest holds a string or `null`, as
+ * the TypeScript compares the two with `===`. With neither field set it is a
+ * value that is no well-formed string and not `null`, which equals nothing a
+ * manifest holds.
+ *
+ * @generated from message tearleads.core.v1.CitedText
+ */
+export type CitedText = Message<"tearleads.core.v1.CitedText"> & {
+  /**
+   * @generated from oneof tearleads.core.v1.CitedText.value
+   */
+  value: {
+    /**
+     * @generated from field: string text = 1;
+     */
+    value: string;
+    case: "text";
+  } | {
+    /**
+     * Always true: the value is `null`.
+     *
+     * @generated from field: bool null = 2;
+     */
+    value: boolean;
+    case: "null";
+  } | { case: undefined; value?: undefined };
+};
+
+/**
+ * Describes the message tearleads.core.v1.CitedText.
+ * Use `create(CitedTextSchema)` to create a new message.
+ */
+export const CitedTextSchema: GenMessage<CitedText> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_container, 18);
+
+/**
+ * An access manifest as its verifier normalized it, without its referenced
+ * user device heads, which the caller normalized.
+ *
+ * @generated from message tearleads.core.v1.AccessManifestValue
+ */
+export type AccessManifestValue = Message<"tearleads.core.v1.AccessManifestValue"> & {
+  /**
+   * @generated from field: string object_kind = 1;
+   */
+  objectKind: string;
+
+  /**
+   * @generated from field: string object_id = 2;
+   */
+  objectId: string;
+
+  /**
+   * @generated from field: string organization_id = 3;
+   */
+  organizationId: string;
+
+  /**
+   * @generated from field: double epoch = 4;
+   */
+  epoch: number;
+
+  /**
+   * @generated from field: optional string previous_manifest_hash = 5;
+   */
+  previousManifestHash?: string | undefined;
+
+  /**
+   * @generated from field: string event_hash = 6;
+   */
+  eventHash: string;
+
+  /**
+   * @generated from field: string structural_hash = 7;
+   */
+  structuralHash: string;
+
+  /**
+   * @generated from field: string grant_root = 8;
+   */
+  grantRoot: string;
+
+  /**
+   * @generated from field: repeated tearleads.core.v1.ReferencedPrincipalHeadValue referenced_principal_heads = 9;
+   */
+  referencedPrincipalHeads: ReferencedPrincipalHeadValue[];
+
+  /**
+   * @generated from field: string key_target_hash = 10;
+   */
+  keyTargetHash: string;
+};
+
+/**
+ * Describes the message tearleads.core.v1.AccessManifestValue.
+ * Use `create(AccessManifestValueSchema)` to create a new message.
+ */
+export const AccessManifestValueSchema: GenMessage<AccessManifestValue> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_container, 19);
+
+/**
+ * `manifest_hash` is the SHA-256 of the normalized manifest, framed under
+ * `tearleads.keying.access-manifest`.
+ *
+ * @generated from message tearleads.core.v1.AccessManifestRead
+ */
+export type AccessManifestRead = Message<"tearleads.core.v1.AccessManifestRead"> & {
+  /**
+   * @generated from field: tearleads.core.v1.AccessManifestValue manifest = 1;
+   */
+  manifest?: AccessManifestValue | undefined;
+
+  /**
+   * @generated from field: bytes manifest_hash = 2;
+   */
+  manifestHash: Uint8Array;
+};
+
+/**
+ * Describes the message tearleads.core.v1.AccessManifestRead.
+ * Use `create(AccessManifestReadSchema)` to create a new message.
+ */
+export const AccessManifestReadSchema: GenMessage<AccessManifestRead> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_container, 20);
+
+/**
+ * How an access manifest crosses.
+ *
+ * `manifest` is the manifest. Its `referencedUserDeviceHeads` are normalized
+ * by `@tearleads/crypto` until the core normalizes user device heads: the
+ * caller passes what that returned as `user_device_heads` (the normalized
+ * array), or what it threw as `user_device_heads_refusal`, which the core
+ * answers with where the TypeScript threw it.
+ *
+ * A manifest too long to cross whole crosses without its two lists of heads
+ * (each an empty array) and with `detached_manifest_hash`: the hash of the
+ * whole normalized manifest, which the caller computed in pieces from what
+ * the core normalized. The core then normalizes the fields that crossed and
+ * takes that hash as the manifest's.
+ *
+ * @generated from message tearleads.core.v1.AccessManifestSource
+ */
+export type AccessManifestSource = Message<"tearleads.core.v1.AccessManifestSource"> & {
+  /**
+   * @generated from field: tearleads.core.v1.ArtifactJson manifest = 1;
+   */
+  manifest?: ArtifactJson | undefined;
+
+  /**
+   * @generated from oneof tearleads.core.v1.AccessManifestSource.user_device_heads_source
+   */
+  userDeviceHeadsSource: {
+    /**
+     * @generated from field: tearleads.core.v1.ArtifactJson user_device_heads = 2;
+     */
+    value: ArtifactJson;
+    case: "userDeviceHeads";
+  } | {
+    /**
+     * @generated from field: tearleads.core.v1.KeyingRefusal user_device_heads_refusal = 3;
+     */
+    value: KeyingRefusal;
+    case: "userDeviceHeadsRefusal";
+  } | { case: undefined; value?: undefined };
+
+  /**
+   * @generated from field: optional bytes detached_manifest_hash = 4;
+   */
+  detachedManifestHash?: Uint8Array | undefined;
+};
+
+/**
+ * Describes the message tearleads.core.v1.AccessManifestSource.
+ * Use `create(AccessManifestSourceSchema)` to create a new message.
+ */
+export const AccessManifestSourceSchema: GenMessage<AccessManifestSource> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_container, 21);
+
+/**
+ * With `expected_manifest_hash`, the manifest is held to it as
+ * `verifyAccessManifestSnapshot` holds a snapshot.
+ *
+ * @generated from message tearleads.core.v1.ReadAccessManifestRequest
+ */
+export type ReadAccessManifestRequest = Message<"tearleads.core.v1.ReadAccessManifestRequest"> & {
+  /**
+   * @generated from field: tearleads.core.v1.AccessManifestSource source = 1;
+   */
+  source?: AccessManifestSource | undefined;
+
+  /**
+   * @generated from field: tearleads.core.v1.CitedText expected_manifest_hash = 2;
+   */
+  expectedManifestHash?: CitedText | undefined;
+};
+
+/**
+ * Describes the message tearleads.core.v1.ReadAccessManifestRequest.
+ * Use `create(ReadAccessManifestRequestSchema)` to create a new message.
+ */
+export const ReadAccessManifestRequestSchema: GenMessage<ReadAccessManifestRequest> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_container, 22);
+
+/**
+ * @generated from message tearleads.core.v1.ReadAccessManifestResponse
+ */
+export type ReadAccessManifestResponse = Message<"tearleads.core.v1.ReadAccessManifestResponse"> & {
+  /**
+   * @generated from oneof tearleads.core.v1.ReadAccessManifestResponse.outcome
+   */
+  outcome: {
+    /**
+     * @generated from field: tearleads.core.v1.AccessManifestRead value = 1;
+     */
+    value: AccessManifestRead;
+    case: "value";
+  } | {
+    /**
+     * @generated from field: tearleads.core.v1.KeyingRefusal refusal = 2;
+     */
+    value: KeyingRefusal;
+    case: "refusal";
+  } | { case: undefined; value?: undefined };
+};
+
+/**
+ * Describes the message tearleads.core.v1.ReadAccessManifestResponse.
+ * Use `create(ReadAccessManifestResponseSchema)` to create a new message.
+ */
+export const ReadAccessManifestResponseSchema: GenMessage<ReadAccessManifestResponse> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_container, 23);
+
+/**
+ * What a manifest's verifier reads of the verified event it follows.
+ *
+ * @generated from message tearleads.core.v1.AccessEventEvidence
+ */
+export type AccessEventEvidence = Message<"tearleads.core.v1.AccessEventEvidence"> & {
+  /**
+   * @generated from field: tearleads.core.v1.CitedText event_hash = 1;
+   */
+  eventHash?: CitedText | undefined;
+
+  /**
+   * @generated from field: tearleads.core.v1.CitedText object_kind = 2;
+   */
+  objectKind?: CitedText | undefined;
+
+  /**
+   * @generated from field: tearleads.core.v1.CitedText object_id = 3;
+   */
+  objectId?: CitedText | undefined;
+
+  /**
+   * @generated from field: tearleads.core.v1.CitedText organization_id = 4;
+   */
+  organizationId?: CitedText | undefined;
+
+  /**
+   * @generated from field: tearleads.core.v1.CitedText previous_manifest_hash = 5;
+   */
+  previousManifestHash?: CitedText | undefined;
+};
+
+/**
+ * Describes the message tearleads.core.v1.AccessEventEvidence.
+ * Use `create(AccessEventEvidenceSchema)` to create a new message.
+ */
+export const AccessEventEvidenceSchema: GenMessage<AccessEventEvidence> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_container, 24);
+
+/**
+ * The object a caller expects a manifest to be of.
+ *
+ * @generated from message tearleads.core.v1.ExpectedAccessObject
+ */
+export type ExpectedAccessObject = Message<"tearleads.core.v1.ExpectedAccessObject"> & {
+  /**
+   * @generated from field: tearleads.core.v1.CitedText object_kind = 1;
+   */
+  objectKind?: CitedText | undefined;
+
+  /**
+   * @generated from field: tearleads.core.v1.CitedText object_id = 2;
+   */
+  objectId?: CitedText | undefined;
+};
+
+/**
+ * Describes the message tearleads.core.v1.ExpectedAccessObject.
+ * Use `create(ExpectedAccessObjectSchema)` to create a new message.
+ */
+export const ExpectedAccessObjectSchema: GenMessage<ExpectedAccessObject> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_container, 25);
+
+/**
+ * One verified manifest of a chain, as a checkpoint check reads it: its
+ * checkpoint and the manifest it follows.
+ *
+ * @generated from message tearleads.core.v1.AccessManifestLink
+ */
+export type AccessManifestLink = Message<"tearleads.core.v1.AccessManifestLink"> & {
+  /**
+   * @generated from field: tearleads.core.v1.CitedText object_kind = 1;
+   */
+  objectKind?: CitedText | undefined;
+
+  /**
+   * @generated from field: tearleads.core.v1.CitedText object_id = 2;
+   */
+  objectId?: CitedText | undefined;
+
+  /**
+   * @generated from field: tearleads.core.v1.CitedText organization_id = 3;
+   */
+  organizationId?: CitedText | undefined;
+
+  /**
+   * Unset for an epoch that is no number.
+   *
+   * @generated from field: optional double epoch = 4;
+   */
+  epoch?: number | undefined;
+
+  /**
+   * @generated from field: tearleads.core.v1.CitedText manifest_hash = 5;
+   */
+  manifestHash?: CitedText | undefined;
+
+  /**
+   * @generated from field: tearleads.core.v1.CitedText previous_manifest_hash = 6;
+   */
+  previousManifestHash?: CitedText | undefined;
+};
+
+/**
+ * Describes the message tearleads.core.v1.AccessManifestLink.
+ * Use `create(AccessManifestLinkSchema)` to create a new message.
+ */
+export const AccessManifestLinkSchema: GenMessage<AccessManifestLink> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_container, 26);
+
+/**
+ * The local checkpoint a manifest must not fall behind, and the verified
+ * manifests between the two. `local_checkpoint` is the checkpoint as the
+ * caller holds it, whatever value that is.
+ *
+ * A path too long to cross in one request crosses in consecutive parts.
+ * Every part but the last sets `more`, and is answered with where the next
+ * part resumes; every part but the first carries that as `resume`.
+ *
+ * @generated from message tearleads.core.v1.AccessManifestCheckpointPath
+ */
+export type AccessManifestCheckpointPath = Message<"tearleads.core.v1.AccessManifestCheckpointPath"> & {
+  /**
+   * @generated from field: tearleads.core.v1.ArtifactJson local_checkpoint = 1;
+   */
+  localCheckpoint?: ArtifactJson | undefined;
+
+  /**
+   * @generated from field: repeated tearleads.core.v1.AccessManifestLink predecessors = 2;
+   */
+  predecessors: AccessManifestLink[];
+
+  /**
+   * @generated from field: tearleads.core.v1.AccessManifestChainResume resume = 3;
+   */
+  resume?: AccessManifestChainResume | undefined;
+
+  /**
+   * @generated from field: bool more = 4;
+   */
+  more: boolean;
+};
+
+/**
+ * Describes the message tearleads.core.v1.AccessManifestCheckpointPath.
+ * Use `create(AccessManifestCheckpointPathSchema)` to create a new message.
+ */
+export const AccessManifestCheckpointPathSchema: GenMessage<AccessManifestCheckpointPath> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_container, 27);
+
+/**
+ * Where a checkpoint path resumes: the epoch and predecessor its next
+ * manifest must have.
+ *
+ * @generated from message tearleads.core.v1.AccessManifestChainResume
+ */
+export type AccessManifestChainResume = Message<"tearleads.core.v1.AccessManifestChainResume"> & {
+  /**
+   * @generated from field: double expected_epoch = 1;
+   */
+  expectedEpoch: number;
+
+  /**
+   * @generated from field: tearleads.core.v1.CitedText expected_previous_manifest_hash = 2;
+   */
+  expectedPreviousManifestHash?: CitedText | undefined;
+};
+
+/**
+ * Describes the message tearleads.core.v1.AccessManifestChainResume.
+ * Use `create(AccessManifestChainResumeSchema)` to create a new message.
+ */
+export const AccessManifestChainResumeSchema: GenMessage<AccessManifestChainResume> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_container, 28);
+
+/**
+ * `expected_previous_manifest_hash` is unset when the caller expects none in
+ * particular. `checkpoint` is unset when the caller checks the manifest
+ * against its local checkpoint in a call of its own.
+ *
+ * @generated from message tearleads.core.v1.VerifyAccessManifestRequest
+ */
+export type VerifyAccessManifestRequest = Message<"tearleads.core.v1.VerifyAccessManifestRequest"> & {
+  /**
+   * @generated from field: tearleads.core.v1.AccessManifestSource source = 1;
+   */
+  source?: AccessManifestSource | undefined;
+
+  /**
+   * @generated from field: tearleads.core.v1.CitedText expected_manifest_hash = 2;
+   */
+  expectedManifestHash?: CitedText | undefined;
+
+  /**
+   * @generated from field: tearleads.core.v1.AccessEventEvidence event = 3;
+   */
+  event?: AccessEventEvidence | undefined;
+
+  /**
+   * @generated from field: tearleads.core.v1.ExpectedAccessObject expected_object = 4;
+   */
+  expectedObject?: ExpectedAccessObject | undefined;
+
+  /**
+   * @generated from field: tearleads.core.v1.CitedText expected_previous_manifest_hash = 5;
+   */
+  expectedPreviousManifestHash?: CitedText | undefined;
+
+  /**
+   * @generated from field: tearleads.core.v1.AccessManifestCheckpointPath checkpoint = 6;
+   */
+  checkpoint?: AccessManifestCheckpointPath | undefined;
+};
+
+/**
+ * Describes the message tearleads.core.v1.VerifyAccessManifestRequest.
+ * Use `create(VerifyAccessManifestRequestSchema)` to create a new message.
+ */
+export const VerifyAccessManifestRequestSchema: GenMessage<VerifyAccessManifestRequest> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_container, 29);
+
+/**
+ * @generated from message tearleads.core.v1.VerifyAccessManifestResponse
+ */
+export type VerifyAccessManifestResponse = Message<"tearleads.core.v1.VerifyAccessManifestResponse"> & {
+  /**
+   * @generated from oneof tearleads.core.v1.VerifyAccessManifestResponse.outcome
+   */
+  outcome: {
+    /**
+     * @generated from field: tearleads.core.v1.AccessManifestRead value = 1;
+     */
+    value: AccessManifestRead;
+    case: "value";
+  } | {
+    /**
+     * @generated from field: tearleads.core.v1.KeyingRefusal refusal = 2;
+     */
+    value: KeyingRefusal;
+    case: "refusal";
+  } | { case: undefined; value?: undefined };
+};
+
+/**
+ * Describes the message tearleads.core.v1.VerifyAccessManifestResponse.
+ * Use `create(VerifyAccessManifestResponseSchema)` to create a new message.
+ */
+export const VerifyAccessManifestResponseSchema: GenMessage<VerifyAccessManifestResponse> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_container, 30);
+
+/**
+ * `current` is the manifest being checked.
+ *
+ * @generated from message tearleads.core.v1.CheckAccessManifestLocalCheckpointRequest
+ */
+export type CheckAccessManifestLocalCheckpointRequest = Message<"tearleads.core.v1.CheckAccessManifestLocalCheckpointRequest"> & {
+  /**
+   * @generated from field: tearleads.core.v1.AccessManifestLink current = 1;
+   */
+  current?: AccessManifestLink | undefined;
+
+  /**
+   * @generated from field: tearleads.core.v1.AccessManifestCheckpointPath checkpoint = 2;
+   */
+  checkpoint?: AccessManifestCheckpointPath | undefined;
+};
+
+/**
+ * Describes the message tearleads.core.v1.CheckAccessManifestLocalCheckpointRequest.
+ * Use `create(CheckAccessManifestLocalCheckpointRequestSchema)` to create a new message.
+ */
+export const CheckAccessManifestLocalCheckpointRequestSchema: GenMessage<CheckAccessManifestLocalCheckpointRequest> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_container, 31);
+
+/**
+ * `resume` is set when the request had `more`, and the path so far extends
+ * the checkpoint.
+ *
+ * @generated from message tearleads.core.v1.AccessManifestCheckpointAccepted
+ */
+export type AccessManifestCheckpointAccepted = Message<"tearleads.core.v1.AccessManifestCheckpointAccepted"> & {
+  /**
+   * @generated from field: tearleads.core.v1.AccessManifestChainResume resume = 1;
+   */
+  resume?: AccessManifestChainResume | undefined;
+};
+
+/**
+ * Describes the message tearleads.core.v1.AccessManifestCheckpointAccepted.
+ * Use `create(AccessManifestCheckpointAcceptedSchema)` to create a new message.
+ */
+export const AccessManifestCheckpointAcceptedSchema: GenMessage<AccessManifestCheckpointAccepted> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_container, 32);
+
+/**
+ * @generated from message tearleads.core.v1.CheckAccessManifestLocalCheckpointResponse
+ */
+export type CheckAccessManifestLocalCheckpointResponse = Message<"tearleads.core.v1.CheckAccessManifestLocalCheckpointResponse"> & {
+  /**
+   * @generated from oneof tearleads.core.v1.CheckAccessManifestLocalCheckpointResponse.outcome
+   */
+  outcome: {
+    /**
+     * @generated from field: tearleads.core.v1.AccessManifestCheckpointAccepted value = 1;
+     */
+    value: AccessManifestCheckpointAccepted;
+    case: "value";
+  } | {
+    /**
+     * @generated from field: tearleads.core.v1.KeyingRefusal refusal = 2;
+     */
+    value: KeyingRefusal;
+    case: "refusal";
+  } | { case: undefined; value?: undefined };
+};
+
+/**
+ * Describes the message tearleads.core.v1.CheckAccessManifestLocalCheckpointResponse.
+ * Use `create(CheckAccessManifestLocalCheckpointResponseSchema)` to create a new message.
+ */
+export const CheckAccessManifestLocalCheckpointResponseSchema: GenMessage<CheckAccessManifestLocalCheckpointResponse> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_container, 33);
+
+/**
+ * The head of an identity's state chain.
+ *
+ * @generated from message tearleads.core.v1.IdentityStateHeadValue
+ */
+export type IdentityStateHeadValue = Message<"tearleads.core.v1.IdentityStateHeadValue"> & {
+  /**
+   * @generated from field: string identity_id = 1;
+   */
+  identityId: string;
+
+  /**
+   * @generated from field: double version = 2;
+   */
+  version: number;
+
+  /**
+   * @generated from field: string state_hash = 3;
+   */
+  stateHash: string;
+
+  /**
+   * @generated from field: optional string previous_state_hash = 4;
+   */
+  previousStateHash?: string | undefined;
+};
+
+/**
+ * Describes the message tearleads.core.v1.IdentityStateHeadValue.
+ * Use `create(IdentityStateHeadValueSchema)` to create a new message.
+ */
+export const IdentityStateHeadValueSchema: GenMessage<IdentityStateHeadValue> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_container, 34);
+
+/**
+ * @generated from message tearleads.core.v1.NormalizeIdentityStateHeadRequest
+ */
+export type NormalizeIdentityStateHeadRequest = Message<"tearleads.core.v1.NormalizeIdentityStateHeadRequest"> & {
+  /**
+   * @generated from field: tearleads.core.v1.ArtifactJson head = 1;
+   */
+  head?: ArtifactJson | undefined;
+};
+
+/**
+ * Describes the message tearleads.core.v1.NormalizeIdentityStateHeadRequest.
+ * Use `create(NormalizeIdentityStateHeadRequestSchema)` to create a new message.
+ */
+export const NormalizeIdentityStateHeadRequestSchema: GenMessage<NormalizeIdentityStateHeadRequest> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_container, 35);
+
+/**
+ * @generated from message tearleads.core.v1.NormalizeIdentityStateHeadResponse
+ */
+export type NormalizeIdentityStateHeadResponse = Message<"tearleads.core.v1.NormalizeIdentityStateHeadResponse"> & {
+  /**
+   * @generated from oneof tearleads.core.v1.NormalizeIdentityStateHeadResponse.outcome
+   */
+  outcome: {
+    /**
+     * @generated from field: tearleads.core.v1.IdentityStateHeadValue value = 1;
+     */
+    value: IdentityStateHeadValue;
+    case: "value";
+  } | {
+    /**
+     * @generated from field: tearleads.core.v1.KeyingRefusal refusal = 2;
+     */
+    value: KeyingRefusal;
+    case: "refusal";
+  } | { case: undefined; value?: undefined };
+};
+
+/**
+ * Describes the message tearleads.core.v1.NormalizeIdentityStateHeadResponse.
+ * Use `create(NormalizeIdentityStateHeadResponseSchema)` to create a new message.
+ */
+export const NormalizeIdentityStateHeadResponseSchema: GenMessage<NormalizeIdentityStateHeadResponse> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_container, 36);
+
+/**
+ * `local_checkpoint` is the checkpoint as the caller holds it, whatever value
+ * that is, and `checkpoint_predecessors` the array of heads between it and
+ * `head`, or `null` for none.
+ *
+ * @generated from message tearleads.core.v1.VerifyIdentityStateCheckpointRequest
+ */
+export type VerifyIdentityStateCheckpointRequest = Message<"tearleads.core.v1.VerifyIdentityStateCheckpointRequest"> & {
+  /**
+   * @generated from field: tearleads.core.v1.ArtifactJson head = 1;
+   */
+  head?: ArtifactJson | undefined;
+
+  /**
+   * @generated from field: tearleads.core.v1.ArtifactJson local_checkpoint = 2;
+   */
+  localCheckpoint?: ArtifactJson | undefined;
+
+  /**
+   * @generated from field: tearleads.core.v1.ArtifactJson checkpoint_predecessors = 3;
+   */
+  checkpointPredecessors?: ArtifactJson | undefined;
+};
+
+/**
+ * Describes the message tearleads.core.v1.VerifyIdentityStateCheckpointRequest.
+ * Use `create(VerifyIdentityStateCheckpointRequestSchema)` to create a new message.
+ */
+export const VerifyIdentityStateCheckpointRequestSchema: GenMessage<VerifyIdentityStateCheckpointRequest> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_container, 37);
+
+/**
+ * @generated from message tearleads.core.v1.VerifyIdentityStateCheckpointResponse
+ */
+export type VerifyIdentityStateCheckpointResponse = Message<"tearleads.core.v1.VerifyIdentityStateCheckpointResponse"> & {
+  /**
+   * @generated from oneof tearleads.core.v1.VerifyIdentityStateCheckpointResponse.outcome
+   */
+  outcome: {
+    /**
+     * @generated from field: tearleads.core.v1.IdentityStateHeadValue value = 1;
+     */
+    value: IdentityStateHeadValue;
+    case: "value";
+  } | {
+    /**
+     * @generated from field: tearleads.core.v1.KeyingRefusal refusal = 2;
+     */
+    value: KeyingRefusal;
+    case: "refusal";
+  } | { case: undefined; value?: undefined };
+};
+
+/**
+ * Describes the message tearleads.core.v1.VerifyIdentityStateCheckpointResponse.
+ * Use `create(VerifyIdentityStateCheckpointResponseSchema)` to create a new message.
+ */
+export const VerifyIdentityStateCheckpointResponseSchema: GenMessage<VerifyIdentityStateCheckpointResponse> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_container, 38);
+
+/**
  * Verification of the artifacts that say who may reach a container and under
  * which key: access events and manifests, container access manifests, and
  * container key-encryption-key state.
@@ -86,6 +1279,86 @@ export const ContainerKeyingService: GenService<{
     methodKind: "unary";
     input: typeof ContainerAccessStructuralHashRequestSchema;
     output: typeof ContainerAccessStructuralHashResponseSchema;
+  },
+  /**
+   * @generated from rpc tearleads.core.v1.ContainerKeyingService.VerifyAccessEvent
+   */
+  verifyAccessEvent: {
+    methodKind: "unary";
+    input: typeof VerifyAccessEventRequestSchema;
+    output: typeof VerifyAccessEventResponseSchema;
+  },
+  /**
+   * @generated from rpc tearleads.core.v1.ContainerKeyingService.AccessEventHash
+   */
+  accessEventHash: {
+    methodKind: "unary";
+    input: typeof AccessEventHashRequestSchema;
+    output: typeof AccessEventHashResponseSchema;
+  },
+  /**
+   * @generated from rpc tearleads.core.v1.ContainerKeyingService.AccessEventSigningInput
+   */
+  accessEventSigningInput: {
+    methodKind: "unary";
+    input: typeof AccessEventSigningInputRequestSchema;
+    output: typeof AccessEventSigningInputResponseSchema;
+  },
+  /**
+   * @generated from rpc tearleads.core.v1.ContainerKeyingService.NormalizeReferencedPrincipalHead
+   */
+  normalizeReferencedPrincipalHead: {
+    methodKind: "unary";
+    input: typeof NormalizeReferencedPrincipalHeadRequestSchema;
+    output: typeof NormalizeReferencedPrincipalHeadResponseSchema;
+  },
+  /**
+   * @generated from rpc tearleads.core.v1.ContainerKeyingService.NormalizeReferencedPrincipalHeads
+   */
+  normalizeReferencedPrincipalHeads: {
+    methodKind: "unary";
+    input: typeof NormalizeReferencedPrincipalHeadsRequestSchema;
+    output: typeof NormalizeReferencedPrincipalHeadsResponseSchema;
+  },
+  /**
+   * @generated from rpc tearleads.core.v1.ContainerKeyingService.ReadAccessManifest
+   */
+  readAccessManifest: {
+    methodKind: "unary";
+    input: typeof ReadAccessManifestRequestSchema;
+    output: typeof ReadAccessManifestResponseSchema;
+  },
+  /**
+   * @generated from rpc tearleads.core.v1.ContainerKeyingService.VerifyAccessManifest
+   */
+  verifyAccessManifest: {
+    methodKind: "unary";
+    input: typeof VerifyAccessManifestRequestSchema;
+    output: typeof VerifyAccessManifestResponseSchema;
+  },
+  /**
+   * @generated from rpc tearleads.core.v1.ContainerKeyingService.CheckAccessManifestLocalCheckpoint
+   */
+  checkAccessManifestLocalCheckpoint: {
+    methodKind: "unary";
+    input: typeof CheckAccessManifestLocalCheckpointRequestSchema;
+    output: typeof CheckAccessManifestLocalCheckpointResponseSchema;
+  },
+  /**
+   * @generated from rpc tearleads.core.v1.ContainerKeyingService.NormalizeIdentityStateHead
+   */
+  normalizeIdentityStateHead: {
+    methodKind: "unary";
+    input: typeof NormalizeIdentityStateHeadRequestSchema;
+    output: typeof NormalizeIdentityStateHeadResponseSchema;
+  },
+  /**
+   * @generated from rpc tearleads.core.v1.ContainerKeyingService.VerifyIdentityStateCheckpoint
+   */
+  verifyIdentityStateCheckpoint: {
+    methodKind: "unary";
+    input: typeof VerifyIdentityStateCheckpointRequestSchema;
+    output: typeof VerifyIdentityStateCheckpointResponseSchema;
   },
 }> = /*@__PURE__*/
   serviceDesc(file_tearleads_core_v1_keying_container, 0);

@@ -326,6 +326,20 @@ impl<'t> JsValue<'t> {
         matches!(self.classify_quietly(), JsType::Undefined)
     }
 
+    /// Whether the value is truthy, as `if (value)` reads it. Nothing is
+    /// handed out, so nothing is remembered. A big integer is not told from
+    /// the other values JSON has no form for, so a zero one reads as truthy.
+    #[must_use]
+    pub fn is_truthy(self) -> bool {
+        match self.classify_quietly() {
+            JsType::Undefined | JsType::Null => false,
+            JsType::Bool(flag) => flag,
+            JsType::Number(number) => number != 0.0 && !number.is_nan(),
+            JsType::String(text) => !text.is_empty(),
+            JsType::Array(_) | JsType::Object(_) | JsType::NotJson => true,
+        }
+    }
+
     /// The JSON the text holds here, and the notes at and below it.
     pub(super) const fn parts(self) -> (Option<&'t CanonicalJson<'t>>, Option<&'t NoteNode>) {
         (self.json, self.note)
