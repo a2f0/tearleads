@@ -38,6 +38,17 @@ impl<'t> Arguments<'t> {
             .unwrap_or_else(|| panic!("vector argument {name} must be a string"))
             .as_str()
     }
+
+    /// The argument `name` as a count.
+    pub(crate) fn count(self, name: &str) -> usize {
+        let number = self
+            .value(name)
+            .as_number()
+            .unwrap_or_else(|| panic!("vector argument {name} must be a number"));
+        format!("{number}")
+            .parse()
+            .unwrap_or_else(|_| panic!("vector argument {name} must be a count"))
+    }
 }
 
 fn field<'j, 'a>(object: &'j CanonicalObject<'a>, key: &str) -> &'j CanonicalJson<'a> {
@@ -58,9 +69,9 @@ fn note_kind(name: &str) -> proto::JsValueKind {
 }
 
 fn decode_hex(hex: &str) -> Vec<u8> {
-    hex.as_bytes()
-        .as_chunks::<2>()
-        .0
+    let (pairs, rest) = hex.as_bytes().as_chunks::<2>();
+    assert!(rest.is_empty(), "hex must spell whole bytes: {hex}");
+    pairs
         .iter()
         .map(|pair| u8::from_str_radix(core::str::from_utf8(pair).unwrap(), 16).unwrap())
         .collect()

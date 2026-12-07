@@ -1,0 +1,32 @@
+syntax = "proto3";
+
+package tearleads.core.v1;
+
+import "tearleads/core/v1/keying.proto";
+
+// Verification of the artifacts that say who may reach a container and under
+// which key: access events and manifests, container access manifests, and
+// container key-encryption-key state.
+//
+// An untrusted artifact crosses as an `ArtifactJson`. A response holds its
+// result or one `KeyingRefusal`, and names the signatures its result depends
+// on as `SignatureObligation`s; the core never checks a signature. These
+// messages carry signed or served artifacts, never a secret.
+service ContainerKeyingService {
+  rpc ContainerAccessStructuralHash(ContainerAccessStructuralHashRequest) returns (ContainerAccessStructuralHashResponse);
+}
+
+// `structural` is where a container sits and what it is for: its parent and
+// the parent's manifest, its system slot, and its metadata document.
+message ContainerAccessStructuralHashRequest {
+  ArtifactJson structural = 1;
+}
+
+// `digest` is the SHA-256 of the normalized state, framed under
+// `tearleads.keying.container-access-structural`.
+message ContainerAccessStructuralHashResponse {
+  oneof outcome {
+    bytes digest = 1;
+    KeyingRefusal refusal = 2;
+  }
+}

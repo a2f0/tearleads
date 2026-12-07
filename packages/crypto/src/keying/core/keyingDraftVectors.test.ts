@@ -64,7 +64,7 @@ const GUARDED: readonly (readonly [string, unknown])[] = [
   ],
   // A vector is one JSON object a line, itself read as canonical JSON, so it
   // has no room for a value at the depth limit. Those are tested where the
-  // guard is: `keying/tests/artifacts.rs` and artifactJson.test.ts.
+  // guard is: `keying/tests/values.rs` and artifactJson.test.ts.
   ["arrays nested 100 deep", nested(100)],
 ];
 

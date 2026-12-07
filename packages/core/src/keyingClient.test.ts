@@ -1,7 +1,10 @@
 import { beforeAll, describe, expect, test } from "bun:test";
 import { loadLocalWasmTransport } from "./bunLoader";
 import {
+  createContainerKeyingServiceClient,
   createDocumentKeyingServiceClient,
+  createPrincipalKeyingServiceClient,
+  createUserDeviceStateServiceClient,
   ErrorCode,
   JsValueKind,
   KeyingErrorKind,
@@ -38,15 +41,51 @@ describe("Generated keying service clients over Rust WASM", () => {
     contentRecordId: "123e4567-e89b-42d3-a456-426614174000",
   };
 
-  test("an accepted artifact is answered with its digest", () => {
-    const document = createDocumentKeyingServiceClient(transport);
-    const { outcome } = document.contentRecordNonceDomainHash({
-      domain: artifact(nonceDomain),
-    });
-    // What `@tearleads/crypto` computed for this domain before the core did.
-    expect(outcome.case === "digest" ? hex(outcome.value) : outcome.case).toBe(
-      "3525525510c4eee473e4a72bd25b1842d23731d918fff60185e8d3df36feaf4e",
+  test("each service answers an accepted artifact with its digest", () => {
+    const hash = "ab".repeat(32);
+    const digests = [
+      createDocumentKeyingServiceClient(transport).contentRecordNonceDomainHash(
+        { domain: artifact(nonceDomain) },
+      ),
+      createContainerKeyingServiceClient(
+        transport,
+      ).containerAccessStructuralHash({
+        structural: artifact({
+          parentContainerId: "container-parent",
+          parentManifestHash: hash,
+          systemSlot: `sys_v1_${"A-_z0".repeat(8)}abc`,
+          metadataDocumentId: "document-metadata",
+        }),
+      }),
+      createPrincipalKeyingServiceClient(transport).principalHistoryIndexLeaf({
+        state: artifact({
+          principalType: "group",
+          principalId: "group-1",
+          version: 7,
+          keyEpoch: 2,
+          keyFingerprint: hash,
+          stateHash: "cd".repeat(32),
+          signature: "c2lnbmF0dXJl",
+        }),
+      }),
+      createUserDeviceStateServiceClient(transport).devicePairingCommitment({
+        pairing: artifact({
+          pairingId: "pairing-1",
+          deviceId: "123e4567-e89b-42d3-a456-426614174000",
+          signingPublicKey: "c2lnbmluZw==",
+          encapsulationPublicKey: "ZW5jYXBzdWxhdGlvbg==",
+        }),
+      }),
+    ].map(({ outcome }) =>
+      outcome.case === "digest" ? hex(outcome.value) : outcome.case,
     );
+    // What `@tearleads/crypto` computed for these before the core did.
+    expect(digests).toEqual([
+      "3525525510c4eee473e4a72bd25b1842d23731d918fff60185e8d3df36feaf4e",
+      "14cd9098e943def7c4817d7ff9d896668fb4c46146f68cc8d3f5f5dc3394150c",
+      "745f5076aae5e66034268bdd7b306492321c1da9d3918cf31fe3567ffc6659d1",
+      "e775a688366223dfc97060a56c0f16198fda37720d9a9b2f0af98776a136c85a",
+    ]);
   });
 
   test("a refusal is an answer that names its error, code, and message", () => {

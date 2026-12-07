@@ -86,6 +86,7 @@ fn a_note_that_does_not_fit_the_text_is_malformed() {
         (&["a"], Kind::Unspecified),
         (&[], Kind::HiddenKey),
         (&["a", "key"], Kind::HiddenKey),
+        (&["well-formed"], Kind::IllFormedKey),
         (&[], Kind::Undefined),
     ];
     for misfit in misfits {

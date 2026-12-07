@@ -8,7 +8,10 @@ mod core;
 mod envelope;
 mod hash;
 mod identity;
+mod keying_container;
 mod keying_document;
+mod keying_principal;
+mod keying_user_device;
 mod pqc;
 mod transparency;
 
@@ -40,13 +43,16 @@ pub(crate) fn route_rpc(method: &str, payload: &[u8]) -> Result<Vec<u8>, CoreErr
 
     route_services!(method, payload;
         dispatch_canonical_service => canonical::CanonicalHandler,
+        dispatch_container_keying_service => keying_container::ContainerKeyingHandler,
         dispatch_core_service => core::CoreHandler,
         dispatch_document_keying_service => keying_document::DocumentKeyingHandler,
         dispatch_envelope_service => envelope::EnvelopeHandler,
         dispatch_hash_service => hash::HashHandler,
         dispatch_identity_service => identity::IdentityHandler,
         dispatch_pqc_service => pqc::PqcHandler,
+        dispatch_principal_keying_service => keying_principal::PrincipalKeyingHandler,
         dispatch_transparency_service => transparency::TransparencyHandler,
+        dispatch_user_device_state_service => keying_user_device::UserDeviceStateHandler,
     );
 
     Err(CoreError::Unimplemented(method.to_owned()))

@@ -1,4 +1,6 @@
-import { computeKeyingDomainHash } from "../core/canonical";
+import { encodeArtifactJson } from "../core/artifactJson";
+import { digestHex, recordArtifactBound } from "../core/coreKeying";
+import { principalKeyingClient } from "../core/principalKeyingClient";
 import { readHashString, throwVerification } from "../core/shared";
 import type { PrincipalPolicySignedState } from "../principalPolicy/principalPolicyTypes";
 import {
@@ -15,6 +17,8 @@ export interface PrincipalHistoryIndexNode {
 }
 
 export type PrincipalHistoryIndexFrontier = readonly (string | null)[];
+
+const LEAF_BOUND = recordArtifactBound("principal history leaf");
 
 export function normalizePrincipalHistoryIndexFrontier(
   value: unknown,
@@ -56,10 +60,23 @@ export function normalizePrincipalHistoryIndexFrontier(
   return frontier;
 }
 
+/** The leaf of fields already read from a state, hashed by the core. */
+async function leafDigest(fields: Record<string, unknown>): Promise<string> {
+  const { outcome } = principalKeyingClient.principalHistoryIndexLeaf({
+    state: encodeArtifactJson(fields, LEAF_BOUND),
+  });
+  return digestHex(outcome);
+}
+
+/**
+ * The leaf a signed principal state is in its principal's history index. The
+ * leaf covers these fields of the state and judges none of them: the state is
+ * verified where it is appended.
+ */
 export function principalHistoryIndexLeaf(
   state: PrincipalPolicySignedState,
 ): Promise<string> {
-  return computeKeyingDomainHash("tearleads.keying.principal-history-leaf", {
+  return leafDigest({
     principalType: state.principalType,
     principalId: state.principalId,
     version: state.version,

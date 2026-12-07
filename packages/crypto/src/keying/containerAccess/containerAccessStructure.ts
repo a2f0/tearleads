@@ -69,29 +69,3 @@ export function normalizeContainerAccessMetadata(
     ),
   };
 }
-
-export function normalizeContainerAccessStructuralState(
-  value: unknown,
-): ContainerAccessStructural & ContainerAccessMetadata {
-  const record = assertExactKeys(
-    value,
-    [
-      "metadataDocumentId",
-      "systemSlot",
-      "parentContainerId",
-      "parentManifestHash",
-    ],
-    "container access structural state",
-  );
-
-  return {
-    ...normalizeContainerAccessStructural({
-      parentContainerId: record.parentContainerId,
-      parentManifestHash: record.parentManifestHash,
-    }),
-    ...normalizeContainerAccessMetadata({
-      metadataDocumentId: record.metadataDocumentId,
-      systemSlot: record.systemSlot,
-    }),
-  };
-}

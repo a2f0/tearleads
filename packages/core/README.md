@@ -17,8 +17,8 @@ Protobuf-generated TypeScript bindings.
 ## Adding a service
 
 Each service owns its files, so services added in parallel meet only at the
-one-line steps. Keep those lists alphabetical. A keying service follows
-[porting a keying verifier](#porting-a-keying-verifier) too.
+one-line steps. Keep those lists alphabetical. The four keying services exist
+already: see [porting a keying verifier](#porting-a-keying-verifier).
 
 1. **Schema**: add `proto/tearleads/core/v1/<name>.proto` in package
    `tearleads.core.v1`, defining `<Name>Service` and its messages. Both
@@ -97,15 +97,20 @@ error class, code, and message, checked in the same order. Its adapter in
 | Service | Schema | Rust module | Handler | TypeScript client |
 | --- | --- | --- | --- | --- |
 | `DocumentKeyingService` | [`keying_document.proto`](proto/tearleads/core/v1/keying_document.proto) | [`keying/document/`](crates/tearleads-core/src/keying/document/mod.rs) | [`handlers/keying_document.rs`](crates/tearleads-core/src/handlers/keying_document.rs) | [`documentKeyingClient.ts`](../crypto/src/keying/core/documentKeyingClient.ts) |
+| `ContainerKeyingService` | [`keying_container.proto`](proto/tearleads/core/v1/keying_container.proto) | [`keying/container/`](crates/tearleads-core/src/keying/container/mod.rs) | [`handlers/keying_container.rs`](crates/tearleads-core/src/handlers/keying_container.rs) | [`containerKeyingClient.ts`](../crypto/src/keying/core/containerKeyingClient.ts) |
+| `PrincipalKeyingService` | [`keying_principal.proto`](proto/tearleads/core/v1/keying_principal.proto) | [`keying/principal/`](crates/tearleads-core/src/keying/principal/mod.rs) | [`handlers/keying_principal.rs`](crates/tearleads-core/src/handlers/keying_principal.rs) | [`principalKeyingClient.ts`](../crypto/src/keying/core/principalKeyingClient.ts) |
+| `UserDeviceStateService` | [`keying_user_device.proto`](proto/tearleads/core/v1/keying_user_device.proto) | [`keying/device/`](crates/tearleads-core/src/keying/device/mod.rs) | [`handlers/keying_user_device.rs`](crates/tearleads-core/src/handlers/keying_user_device.rs) | [`userDeviceStateClient.ts`](../crypto/src/keying/core/userDeviceStateClient.ts) |
 
 A port adds RPCs and messages to its service's schema, functions and files to
 its service's module, methods to its handler, and vector files under its
 service's directory in
-[`keying/vectors/`](crates/tearleads-core/src/keying/vectors/). A registered
-service's port does not touch `lib.rs`, `handlers/mod.rs`, `keying/mod.rs`,
-`src/index.ts`, or `keying.proto`. The other files of
-`keying/`, and `keying/core/` in `@tearleads/crypto`, are shared: change one in
-a pull request of its own, and add a limit to
+[`keying/vectors/`](crates/tearleads-core/src/keying/vectors/). The four
+services are registered, so a port does not touch `lib.rs`, `handlers/mod.rs`,
+`keying/mod.rs`, `src/index.ts`, or `keying.proto`. A directory name takes no
+underscore here, so a module that outgrows its `mod.rs` adds files beside it,
+and a handler's tests sit beside the handler (`keying_document_tests.rs`).
+The other files of `keying/`, and `keying/core/` in `@tearleads/crypto`, are
+shared: change one in a pull request of its own, and add a limit to
 [`limits.rs`](crates/tearleads-core/src/keying/limits.rs) in the pull request
 that first needs it.
 
@@ -129,10 +134,18 @@ that first needs it.
   `Error`), its code, and its message. In Rust, `keying::refuse(code, message)`
   is `throwVerification`; `refuse_error` and `refuse_principal_policy` are the
   other two. `keyingRefusalToError` and `throwCoreRefusal` rebuild the error.
-- **A signature is never checked in the core.** A response names each
-  signature its answer depends on as a `SignatureObligation`, in the order the
-  TypeScript verifier checked them, and `@tearleads/crypto` checks them through
-  the signing functions it has always used.
+- **A signature is never checked in the core.** Where the TypeScript checked
+  one, the port calls `Obligations::require` and goes on as if it held. Its
+  response carries `repeated SignatureObligation obligations` and
+  `oneof outcome { <value> value; KeyingRefusal refusal }`, where the refusal is
+  one reached after the last signature. A refusal reached before any signature
+  is the whole answer, with no obligations.
+  [`settleKeyingOutcome`](../crypto/src/keying/core/coreKeying.ts) checks the
+  obligations in order through `signing/`, throws the refusal of the first that
+  does not verify, and only then reads the outcome. Build a `Verified*` value
+  from nothing but what it returns. It takes the check to use:
+  `verifyHistorySignature.acceptedPrefixLength` where the TypeScript
+  remembered and batched signatures, and `verify` on each otherwise.
 
 ### What a request may carry
 
@@ -173,6 +186,7 @@ an `ArtifactJson` field of its own (`keying::read_artifacts`).
 | [`keying::enums`](crates/tearleads-core/src/keying/enums.rs) | `AccessEventType`, `ContainerAccessLevel`, and the other closed sets, with their `normalize_*` readers. |
 | [`keying::signed_name`](crates/tearleads-core/src/keying/signed_name.rs) | `read_signed_name`, `read_writer_device_id`, `read_access_event_name`, `read_bundle_signer_device_id`. |
 | `Draft`, `keying::domain_hash`, `domain_frame`, `canonical_text`, `normalize_canonical_json_value` | A payload as the TypeScript hands it to the serializer: build the object in the order the TypeScript writes it, from what readers returned. The guard refuses the first value JSON cannot say, in the serializer's words. |
+| `Obligations`, `decode_canonical_signature`, [`keying::base64`](crates/tearleads-core/src/keying/base64.rs) | The signatures left to check, and canonical base64: the one spelling an artifact may give bytes in. |
 | [`keying::limits`](crates/tearleads-core/src/keying/limits.rs) | The `@tearleads/validators` limits, held equal by `keyingLimits.test.ts`. |
 
 A reader returns a string as a `JsString` and an integer as an `f64` because
@@ -209,6 +223,32 @@ A port is held to its TypeScript by vectors recorded from it.
 3. Port, switch the TypeScript function to the service client, and delete the
    TypeScript it replaces. The vector test now runs through the adapter and
    keeps holding it to the file. Do not record again.
+
+In short, to port `verifyThing(input)`:
+
+```text
+1. crypto: thingVectors.test.ts with cases; KEYING_VECTORS=record bun test it; commit the .jsonl.
+2. keying_<service>.proto: rpc VerifyThing(VerifyThingRequest) returns (VerifyThingResponse);
+   request:  ArtifactJson thing = 1; typed fields for trusted evidence; bytes for keys.
+   response: repeated SignatureObligation obligations = 1;
+             oneof outcome { ThingVerified value = 2; KeyingRefusal refusal = 3; }
+3. bun run --cwd packages/core generate:proto
+4. keying/<service>/thing.rs:
+   pub fn verify_thing(thing: JsValue<'_>, .., obligations: &mut Obligations) -> KeyingResult<Thing>
+   - assert_exact_keys, read_*, normalize_* in the TypeScript's order, with its labels;
+   - refuse(code, "the TypeScript's message") where it throws;
+   - domain_hash / domain_frame over a Draft built in the TypeScript's property order;
+   - obligations.require(signature, frame, public_key, refusal) where it verifies a signature.
+5. keying/<service>/tests.rs: replay(include_str!("../vectors/<service>/thing.jsonl"), ..).
+6. handlers/keying_<service>.rs: read_artifact(request.thing.as_ref(), "thing", |thing| ..)?;
+   a refusal before any obligation is the outcome; one after travels with the obligations.
+7. crypto adapter, same name and signature, still async:
+   const response = client.verifyThing({ thing: encodeArtifactJson(input.thing, BOUND), .. });
+   const value = await settleKeyingOutcome(response.obligations, response.outcome);
+   return makeVerifiedThing({ ..built from value and the caller's evidence });
+8. Delete the TypeScript verifier; keep its tests and the vector test unchanged.
+9. cargo test, bun test in packages/crypto, check:fast; report the WASM size.
+```
 
 Where the core differs from the TypeScript it replaced, by construction:
 
