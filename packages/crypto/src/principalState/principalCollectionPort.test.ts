@@ -173,7 +173,10 @@ test("a collection longer than one request has the root of its whole text", asyn
 test("a collection longer than one request is refused as it is whole", async () => {
   const ids = scrambledIds(5000);
   // The same id twice, in what cross as two different runs or as one.
-  for (const repeated of [ids[0], ids[2500], ids[4999]]) {
+  // Runs are 2,048 items of the ordered collection, so the item at 2,047
+  // and its repeat fall in two runs; the others fall in one.
+  const ordered = [...ids].sort(canonical);
+  for (const repeated of [ordered[0], ordered[2047], ordered[4999]]) {
     const twice = [...ids, repeated ?? ""].map((userId) => ({ userId }));
     expect(normalizePrincipalStateMembers(twice)).toHaveLength(5001);
     await expect(computePrincipalMembershipRoot(twice)).rejects.toThrow(
@@ -198,7 +201,8 @@ test("a collection longer than one request is refused as it is whole", async () 
   expect(() =>
     normalizePrincipalStateMemberEnvelopes([
       ...refusedAt(140, { userKeyEpoch: 0 }),
-      enveloped(at(70)),
+      // The last envelope of the first run of 64, given twice.
+      enveloped(at(63)),
     ]),
   ).toThrow("duplicate member envelopes");
   expect(() =>
@@ -207,6 +211,73 @@ test("a collection longer than one request is refused as it is whole", async () 
       enveloped(at(70)),
     ]),
   ).toThrow("exactly 1568 bytes");
+});
+
+test("a long collection whose keys are not strings is refused, not thrown on", async () => {
+  const ids = scrambledIds(5000);
+  const keys: unknown[] = [7, undefined, Number.NaN, Symbol("key"), {}, null];
+  for (const key of keys) {
+    const members = ids.map((userId, index) => ({
+      userId: (index === 2500 ? key : userId) as string,
+    }));
+    expect(() => normalizePrincipalStateMembers(members)).toThrow(
+      "Principal state member userId must be a string",
+    );
+    await expect(computePrincipalMembershipRoot(members)).rejects.toThrow(
+      "Principal state member userId must be a string",
+    );
+  }
+  // Keys of two kinds among strings still cross in an order the core takes.
+  const mixed = ids.map((userId, index) => ({
+    userId: (index % 1000 === 0 ? keys[(index / 1000) % 3] : userId) as string,
+  }));
+  expect(() => normalizePrincipalStateMembers(mixed)).toThrow(
+    "Principal state member userId must be a string",
+  );
+});
+
+test("a long collection of long items crosses in runs that fit", async () => {
+  // 3,000 members of 200-character ids are 660 KiB of JSON: more than one
+  // request carries, in fewer items than a run may hold.
+  const ids = scrambledIds(3000).map((id) => `${id}-${"x".repeat(190)}`);
+  const sorted = [...ids].sort(canonical).map((userId) => ({ userId }));
+  const members = ids.map((userId) => ({ userId }));
+  expect(normalizePrincipalStateMembers(members)).toEqual(sorted);
+  expect(await computePrincipalMembershipRoot(members)).toBe(
+    await sha256Hex(JSON.stringify(sorted)),
+  );
+});
+
+test("a wrapped key of another type is refused as one that is not base64", () => {
+  // The recorded probes of `wrappedKey` stop at the ciphertext before it.
+  // With a ciphertext that is one, each is refused as the TypeScript
+  // refused it: `atob` of anything that is no canonical text.
+  const wrappedKeys: unknown[] = [
+    undefined,
+    null,
+    true,
+    0,
+    1.5,
+    Number.NaN,
+    "",
+    "text",
+    "a\ud800b",
+    [],
+    ["a", undefined],
+    { field: "value" },
+    new Map(),
+  ];
+  for (const wrappedKey of wrappedKeys) {
+    expect(() =>
+      normalizePrincipalStateMemberEnvelopes([
+        { ...enveloped("alice"), wrappedKey: wrappedKey as string },
+      ]),
+    ).toThrow(
+      wrappedKey === "" || wrappedKey === "text"
+        ? "Principal member envelope wrapped key must contain exactly 3184 bytes"
+        : "Principal member envelope wrapped key must use canonical base64 encoding",
+    );
+  }
 });
 
 test("a run the core did not order after the one before it is a fault", () => {

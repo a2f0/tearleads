@@ -33,7 +33,8 @@ import type {
  *
  * The core reads a field as the type its TypeScript declares. A value of
  * another type in a field the TypeScript did not check the type of (a user id,
- * a role) is no vector: principalStatePort.test.ts pins what the core answers.
+ * a role) is no vector: principalCollectionPort.test.ts pins what the core
+ * answers.
  */
 
 type Named = readonly (readonly [string, unknown])[];

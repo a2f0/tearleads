@@ -226,14 +226,24 @@ fn a_run_that_does_not_follow_the_one_before_it_is_not_read() {
         matches!(&empty, CoreError::InvalidArgument(message) if message.contains("must hold an item")),
         "{empty:?}"
     );
-    let forged = CollectionCarry {
-        hash_state: vec![1, 2, 3],
-        last_key: "a".to_owned(),
-    };
-    assert!(matches!(
-        step(kind, GRANT_RUNS[1], Some(&forged), false),
-        Err(CoreError::InvalidArgument(_))
-    ));
+    // A carry that holds no stream is not a run's answer. An empty state
+    // would start the hash over.
+    for hash_state in [Vec::new(), vec![1, 2, 3]] {
+        let forged = CollectionCarry {
+            hash_state,
+            last_key: "a".to_owned(),
+        };
+        for more in [false, true] {
+            assert!(
+                matches!(
+                    step(kind, GRANT_RUNS[1], Some(&forged), more),
+                    Err(CoreError::InvalidArgument(_))
+                ),
+                "{} bytes of state",
+                forged.hash_state.len()
+            );
+        }
+    }
 }
 
 #[test]
@@ -250,10 +260,7 @@ fn a_normalizer_keeps_a_duplicate_its_root_refuses_across_runs() {
         |value| kind.normalized_order(value, None).unwrap(),
     );
     assert_eq!(twice.unwrap(), [1, 0, 2]);
-    let after_a = CollectionCarry {
-        hash_state: Vec::new(),
-        last_key: "a".to_owned(),
-    };
+    let after_a = carried(step(kind, r#"[{"userId":"a"}]"#, None, true));
     let refusal = step(kind, run, Some(&after_a), false).unwrap().unwrap_err();
     assert_eq!(
         refusal,

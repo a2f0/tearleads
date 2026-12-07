@@ -49,7 +49,26 @@ function bound<T>(collection: PrincipalCollection<T>): KeyingArtifactBound {
   };
 }
 
-/** The items as the runs they cross in. A collection has at least one. */
+/**
+ * The most JSON text one run of a longer collection holds, in UTF-16 code
+ * units, as `JSON.stringify` measures its items. It is under the bound of a
+ * request by what the items' brackets, commas, and notes add.
+ */
+const RUN_TEXT_BUDGET = 384 * 1024;
+
+/**
+ * The items as the runs they cross in. A collection has at least one.
+ *
+ * A collection of more items than one request carries is ordered here by the
+ * key the core orders it by. An item whose key is no string is ordered as if
+ * its key were empty: the core refuses it when it reads it, and the order
+ * stays a total one whatever a key holds.
+ *
+ * The core reads every item of a run before it compares any two, as the
+ * TypeScript read a whole collection, but it reads one run at a time. So of
+ * a collection that crosses as runs and holds both an item given twice and
+ * an item that is refused, the refusal met in the earlier run is the answer.
+ */
 function runsOf<T>(
   collection: PrincipalCollection<T>,
   items: ReadonlyArray<T>,
@@ -58,13 +77,30 @@ function runsOf<T>(
   if (picked.length <= collection.runLength) {
     return [picked];
   }
-  picked.sort((left, right) =>
-    compareCanonicalStrings(collection.key(left), collection.key(right)),
-  );
+  const keyOf = (item: T): string => {
+    const key: unknown = collection.key(item);
+    return typeof key === "string" ? key : "";
+  };
+  const keyed = picked.map((item) => ({ item, key: keyOf(item) }));
+  keyed.sort((left, right) => compareCanonicalStrings(left.key, right.key));
   const runs: T[][] = [];
-  for (let start = 0; start < picked.length; start += collection.runLength) {
-    runs.push(picked.slice(start, start + collection.runLength));
+  let run: T[] = [];
+  let length = 0;
+  for (const { item } of keyed) {
+    // The text of an item `JSON.stringify` writes nothing for is `null`.
+    const text = (JSON.stringify(item) ?? "null").length;
+    if (
+      run.length > 0 &&
+      (run.length >= collection.runLength || length + text > RUN_TEXT_BUDGET)
+    ) {
+      runs.push(run);
+      run = [];
+      length = 0;
+    }
+    run.push(item);
+    length += text;
   }
+  runs.push(run);
   return runs;
 }
 

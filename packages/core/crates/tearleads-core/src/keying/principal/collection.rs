@@ -11,7 +11,9 @@ use core::cmp::Ordering;
 use super::items::{Given, Normalized, PrincipalCollectionKind};
 use crate::CoreError;
 use crate::canonical::compare_canonical_strings;
-use crate::hash::{sha256_bytes, sha256_stream_finalize, sha256_stream_update};
+use crate::hash::{
+    SHA256_STREAM_STATE_LEN, sha256_bytes, sha256_stream_finalize, sha256_stream_update,
+};
 use crate::keying::{JsValue, KeyingRefusal, KeyingResult};
 
 /// Why a run was not normalized.
@@ -155,6 +157,14 @@ pub(super) fn root_run(
     carry: Option<&CollectionCarry>,
     more: bool,
 ) -> Result<KeyingResult<RootStep>, CoreError> {
+    // A carry is what a run before this one was answered with, so it holds
+    // a stream that has absorbed that run. An empty state is a new stream,
+    // which would hash this run as if it were the collection's first.
+    if carry.is_some_and(|carry| carry.hash_state.len() != SHA256_STREAM_STATE_LEN) {
+        return Err(CoreError::InvalidArgument(
+            "a principal collection's carry must hold the hash of the runs before it".to_owned(),
+        ));
+    }
     let after = carry.map(|carry| carry.last_key.as_str());
     let normalized = match normalize_run(kind, items, after, true) {
         Ok(run) => run.items,
