@@ -1,3 +1,4 @@
+import { containerKeyingClient } from "../core/containerKeyingClient";
 import { runVerifier, throwVerification } from "../core/shared";
 import type { KeyingVerificationResult } from "../core/verificationError";
 import type { VerifiedDocumentLinkSetSnapshot } from "../documentAccess/documentAccessTypes";
@@ -8,8 +9,8 @@ import {
 } from "../documentAccess/documentLinkSetManifest";
 import {
   computeAccessManifestHash,
-  normalizeAccessManifest,
-} from "./accessEvent";
+  readAccessManifest,
+} from "./accessManifest";
 import type {
   VerifiedAccessManifestCheckpointEvidence,
   VerifiedAccessManifestSnapshot,
@@ -19,6 +20,7 @@ import type {
   AccessManifest,
   AccessManifestCheckpoint,
 } from "./accessManifestTypes";
+import { citedText } from "./accessWire";
 import {
   accessManifestCheckpointFromManifest,
   verifyAccessManifestLocalCheckpoint,
@@ -29,33 +31,36 @@ export type {
   VerifiedAccessManifestSnapshot,
 } from "./accessManifestSnapshotTypes";
 
-function verifiedAccessManifestSnapshot(input: {
-  readonly manifest: AccessManifest;
-  readonly manifestHash: string;
-}): VerifiedAccessManifestSnapshot {
-  return makeVerifiedAccessManifestSnapshot({
-    ...input,
-    checkpoint: accessManifestCheckpointFromManifest(input),
-  });
-}
-
+/**
+ * Holds a manifest to the hash its caller expects, as `@tearleads/core`
+ * decides it in one call.
+ */
 export async function verifyAccessManifestSnapshot(input: {
   readonly expectedManifestHash: string;
   readonly manifest: AccessManifest;
 }): Promise<KeyingVerificationResult<VerifiedAccessManifestSnapshot>> {
   return runVerifier(async () => {
-    const manifest = normalizeAccessManifest(input.manifest);
-    const manifestHash = await computeAccessManifestHash(manifest);
-    if (manifestHash !== input.expectedManifestHash) {
-      throwVerification(
-        "hash_mismatch",
-        "access manifest snapshot hash does not match expected hash",
-      );
-    }
-    return verifiedAccessManifestSnapshot({ manifest, manifestHash });
+    const read = await readAccessManifest(
+      input.manifest,
+      (source) =>
+        containerKeyingClient.readAccessManifest({
+          source,
+          expectedManifestHash: citedText(input.expectedManifestHash),
+        }).outcome,
+    );
+    return makeVerifiedAccessManifestSnapshot({
+      ...read,
+      checkpoint: accessManifestCheckpointFromManifest(read),
+    });
   });
 }
 
+/*
+ * `verifyDocumentLinkSetSnapshot` stays in TypeScript until document access
+ * moves into `@tearleads/core`: it derives a link set's manifest from its
+ * state, which is `keying/documentAccess`. Every rule it applies to the
+ * manifest itself is the core's, through the functions above.
+ */
 export async function verifyDocumentLinkSetSnapshot(input: {
   readonly checkpointPredecessors?:
     | readonly VerifiedAccessManifestCheckpointEvidence[]
