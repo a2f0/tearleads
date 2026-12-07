@@ -241,9 +241,9 @@ skip repeated signature mathematics. An appended suffix is verified normally. A
 second pass checks that the source has not changed while the transcript was
 computed, and verifies the signatures no remembered prefix covers
 [together](../../packages/crypto/src/signing/verifyBatch.ts), at most 32 in one
-call into the core. It verifies its own copy of each, taken as the copy is
-hashed, and remembers only the signatures ahead of the first one refused, as
-checking them one at a time would. Cache eviction repeats work; authorization,
+call into the core. It reads each entry once, verifies its own copy of the
+bytes it hashed, and remembers only the signatures ahead of the first one
+refused, as checking them one at a time would. Cache eviction repeats work; authorization,
 commitments, chain continuity, rotation and checkpoint checks still run on
 every verification.
 Shape, commitment, and chain authorization checks precede the signature pass; a

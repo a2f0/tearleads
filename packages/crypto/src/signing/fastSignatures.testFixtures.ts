@@ -42,7 +42,12 @@ if (TEARLEADS_TEST_FAST_SIGNATURES === "1") {
       };
     },
     mlDsa87VerifyBatch(request) {
-      const results = (request?.items ?? []).map((item) =>
+      const items = request?.items ?? [];
+      // The core refuses an empty batch; so does its stand-in.
+      if (items.length === 0) {
+        throw new Error("ML-DSA-87 batch verification requires an item");
+      }
+      const results = items.map((item) =>
         fastMlDsa87.verify(
           item.signature ?? new Uint8Array(),
           item.message ?? new Uint8Array(),

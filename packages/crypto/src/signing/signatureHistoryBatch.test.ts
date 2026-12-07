@@ -261,3 +261,28 @@ test("a source is not read past the batch in which a refusal is found", async ()
   ).toBe(false);
   expect(readOnSecondPass).toBe(MAX_SIGNATURE_BATCH_ITEMS);
 });
+
+test("an entry that reads differently each time is verified as it was hashed", async () => {
+  const entries = signedItems(3);
+  const [target] = entries;
+  if (!target) throw new Error("Missing entry");
+  const forgedSignature = ITEM_MUTATIONS.signature(target).signature;
+  const forged = replaced(entries, 0, {
+    ...target,
+    signature: forgedSignature,
+  });
+  for (const check of [batchedHistory().check, oneAtATimeHistory()]) {
+    // Forged when each pass hashes it, valid to any read after those two.
+    let reads = 0;
+    const shifting = {
+      message: target.message,
+      publicKey: target.publicKey,
+      get signature() {
+        reads += 1;
+        return reads > 2 ? target.signature : forgedSignature;
+      },
+    };
+    expect(await check(stream([shifting, ...entries.slice(1)]))).toBe(false);
+    expect(await check(stream(forged))).toBe(false);
+  }
+});

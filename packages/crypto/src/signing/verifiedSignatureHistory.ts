@@ -76,16 +76,22 @@ async function sourceStillVerifies(
   let index = 0;
   try {
     for await (const entry of entries()) {
+      // Each field is read once: what is hashed here is what is held.
+      const read = {
+        signature: entry.signature,
+        message: entry.message,
+        publicKey: entry.publicKey,
+      };
       const current = signatureVerificationDigest(
-        entry.signature,
-        entry.message,
-        entry.publicKey,
+        read.signature,
+        read.message,
+        read.publicKey,
       );
       if (digests[index] !== bytesToHex(current)) {
         unchecked.settle();
         return false;
       }
-      if (index >= verifiedThrough && !unchecked.hold(entry)) return false;
+      if (index >= verifiedThrough && !unchecked.hold(read)) return false;
       index += 1;
     }
   } catch (error) {

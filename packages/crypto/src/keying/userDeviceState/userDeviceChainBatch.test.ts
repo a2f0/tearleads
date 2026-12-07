@@ -202,12 +202,29 @@ test("an earlier refused signature is reported before a later link's structural 
     const expected = outcome(await oneLinkAtATime(identity, forgedEarlier));
     expect(expected).toMatchObject({ code: "signature_mismatch" });
     verifyHistorySignature.clear();
+    const core = watchCoreVerification();
     expect({
       name,
       ...outcome(
         await verifyUserDeviceChain({ identity, links: forgedEarlier }),
       ),
     }).toEqual({ name, ...expected });
+    // The refusal came from verifying the three links held before the break,
+    // and left remembered only the genesis signature ahead of the forged one.
+    expect({ name, ...core.counts() }).toEqual({
+      name,
+      single: 0,
+      batch: 1,
+      batched: [3],
+    });
+    expect(
+      (await verifyUserDeviceChain({ identity, links: links.slice(0, 3) })).ok,
+    ).toBe(true);
+    expect({ name, batched: core.counts().batched }).toEqual({
+      name,
+      batched: [3, 2],
+    });
+    mock.restore();
   }
 });
 

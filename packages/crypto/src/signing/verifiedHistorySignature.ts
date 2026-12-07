@@ -59,6 +59,25 @@ export function createHistorySignatureVerifier(
     remember(key);
     return true;
   };
+  /** The batched mathematics for the items not already remembered, by key. */
+  const decideUnremembered = (
+    items: readonly SignatureVerificationInput[],
+    keys: readonly string[],
+  ): Map<string, boolean> => {
+    const decided = new Map<string, boolean>();
+    if (!verifySignatures) return decided;
+    const unknown = new Map<string, SignatureVerificationInput>();
+    items.forEach((item, index) => {
+      const key = keys[index];
+      if (key !== undefined && !accepted.has(key)) unknown.set(key, item);
+    });
+    if (unknown.size === 0) return decided;
+    const valid = verifySignatures([...unknown.values()]);
+    [...unknown.keys()].forEach((key, position) => {
+      decided.set(key, valid[position] === true);
+    });
+    return decided;
+  };
   /**
    * How many leading `items` verify. It decides, and remembers, exactly what
    * `check` on each item in order up to the first refusal would: nothing at or
@@ -69,18 +88,7 @@ export function createHistorySignatureVerifier(
     items: readonly SignatureVerificationInput[],
   ): number => {
     const keys = items.map(keyOf);
-    const decided = new Map<string, boolean>();
-    if (verifySignatures) {
-      const unknown = new Map<string, SignatureVerificationInput>();
-      items.forEach((item, index) => {
-        const key = keys[index];
-        if (key !== undefined && !accepted.has(key)) unknown.set(key, item);
-      });
-      const valid = verifySignatures([...unknown.values()]);
-      [...unknown.keys()].forEach((key, position) => {
-        decided.set(key, valid[position] === true);
-      });
-    }
+    const decided = decideUnremembered(items, keys);
     for (const [index, item] of items.entries()) {
       const key = keys[index];
       if (key === undefined) return index;

@@ -44,7 +44,7 @@ export function createDeferredSignatureChecks(check: DeferrableSignatureCheck) {
   const settle = (): boolean => {
     const items = held;
     held = [];
-    refused ||= !everySignatureVerifies(check, items);
+    refused ||= items.length > 0 && !everySignatureVerifies(check, items);
     return !refused;
   };
   /**
@@ -53,12 +53,13 @@ export function createDeferredSignatureChecks(check: DeferrableSignatureCheck) {
    * False once a held signature is known to be refused.
    */
   const hold = (item: SignatureVerificationInput): boolean => {
+    if (refused) return false;
     held.push({
       signature: item.signature.slice(),
       message: item.message.slice(),
       publicKey: item.publicKey.slice(),
     });
-    return held.length < MAX_SIGNATURE_BATCH_ITEMS ? !refused : settle();
+    return held.length < MAX_SIGNATURE_BATCH_ITEMS || settle();
   };
   return { hold, settle };
 }
