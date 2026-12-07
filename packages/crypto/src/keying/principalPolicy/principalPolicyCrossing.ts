@@ -259,7 +259,7 @@ function crossSigners(
   const signers: unknown[] = [];
   const publicKeys: Uint8Array[] = [];
   for (let index = 0; index < signerPublicKeys.length; index += 1) {
-    const signer: unknown = signerPublicKeys[index];
+    const signer = signerPublicKeys[index];
     signers.push(pick(signer, ["userId", "signingKeyFingerprint"]));
     // A key that is no bytes crosses as no key, which the core refuses.
     publicKeys.push(
