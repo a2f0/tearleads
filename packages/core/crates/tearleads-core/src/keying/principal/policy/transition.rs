@@ -100,7 +100,7 @@ impl TransitionMismatchCode {
 
 /// The member a `Map` keyed by user id holds for `user_id`: the last of
 /// `projection`, which is in canonical order, with that id.
-fn member_of<'p, 't>(
+pub(in crate::keying::principal) fn member_of<'p, 't>(
     projection: &'p [PrincipalProjectionMember<'t>],
     user_id: &str,
 ) -> Option<&'p PrincipalProjectionMember<'t>> {

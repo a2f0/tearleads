@@ -164,6 +164,69 @@ function coreBundleVerifier(
   return verify;
 }
 
+/**
+ * Verifies a history page through `@tearleads/core` directly, as a verifier
+ * with nothing accepted hands it one: the core walks the page's entries,
+ * names the signature of each state, and appends them to an empty history
+ * index, in one crossing, and the signatures are then checked together.
+ * Throws if the page does not verify, which is checked once here.
+ */
+function coreHistoryVerifier(
+  context: SuiteContext,
+  entries: readonly object[],
+  signer: {
+    readonly userId: string;
+    readonly signingKeyFingerprint: string;
+    readonly signingPublicKey: Uint8Array;
+  },
+): () => void {
+  const principal = createPrincipalKeyingServiceClient(context.transport);
+  const pqc = createPqcClient(context.transport);
+  // The page as it crosses: no value of it needs a note.
+  const request = {
+    page: {
+      json: JSON.stringify({
+        principalType: "group",
+        principalId: PRINCIPAL_ID,
+        previous: null,
+        latestAuthority: null,
+        entries,
+        signers: [
+          {
+            userId: signer.userId,
+            signingKeyFingerprint: signer.signingKeyFingerprint,
+          },
+        ],
+        references: [],
+        checkpoint: null,
+        indexFrontier: [],
+      }),
+      notes: [],
+    },
+    signerPublicKeys: [signer.signingPublicKey],
+    more: false,
+  };
+  const verify = (): void => {
+    const { obligations, outcome } =
+      principal.verifyPrincipalPolicyHistoryPage(request);
+    crossCheck(
+      outcome.case === "value" &&
+        outcome.value.index?.root !== undefined &&
+        obligations.length === entries.length &&
+        pqc.mlDsa87VerifyBatch({
+          items: obligations.map(({ signature, message, publicKey }) => ({
+            signature,
+            message,
+            publicKey,
+          })),
+        }).allValid,
+      "@tearleads/core refuses a principal history page @tearleads/crypto accepts",
+    );
+  };
+  verify();
+  return verify;
+}
+
 /** The head a signed state is, as a policy bundle is expected to end at. */
 function headOf(state: {
   readonly version: number;
@@ -208,6 +271,7 @@ async function prepare(
   };
 
   const bundleInCore = coreBundleVerifier(context, bundle.bundle, head, signer);
+  const historyInCore = coreHistoryVerifier(context, page.entries, signer);
   const verifiedBundle = await verifyPrincipalPolicyBundle(bundle);
   if (!verifiedBundle.ok) throw verifiedBundle.error;
   crossCheck(
@@ -249,13 +313,14 @@ async function prepare(
       group: "Principal policy history",
       label: "Verify a policy history page (3 signed states, first sight)",
       iterationsPerSample: 30,
-      activeBackend: "js",
+      activeBackend: "rust-wasm",
       runActive: async () => {
         clearVerifiedSignatureCaches();
         if (!(await verifyHistory())) {
           throw new Error("principal policy history refused");
         }
       },
+      runRust: historyInCore,
     },
     {
       id: "keying-principal.verify-signed-state",

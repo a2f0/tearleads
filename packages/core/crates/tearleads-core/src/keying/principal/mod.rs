@@ -4,6 +4,7 @@
 
 mod collection;
 mod envelope;
+pub mod history;
 mod items;
 mod organization;
 pub mod policy;

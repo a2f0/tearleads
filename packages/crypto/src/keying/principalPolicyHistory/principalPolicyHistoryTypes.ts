@@ -11,6 +11,7 @@ import type {
   PrincipalPolicyStateChainEntry,
   ReferencedPrincipalHead,
 } from "../principalPolicy/principalPolicyTypes";
+import type { TransparencyInclusionProof } from "../transparency/transparencyTypes";
 import type { PrincipalHistoryIndexNode } from "./principalPolicyHistoryIndex";
 import type { PrincipalHistorySigner } from "./principalPolicyHistorySigners";
 
@@ -23,6 +24,13 @@ export interface PrincipalPolicyHistoryPage {
   readonly signerPublicKeys: readonly PrincipalPolicySignerPublicKey[];
   /** Already authenticated authority; never trust a server page directly. */
   readonly externalAuthority?: PrincipalPolicyExternalAuthority;
+}
+
+/** Untrusted material to select an entry from a locally verified prefix. */
+export interface PrincipalPolicyHistoryReferenceProof {
+  readonly reference: ReferencedPrincipalHead;
+  readonly entry: PrincipalPolicyStateChainEntry;
+  readonly proof: TransparencyInclusionProof;
 }
 
 export interface PrincipalPolicyHistoryInput {

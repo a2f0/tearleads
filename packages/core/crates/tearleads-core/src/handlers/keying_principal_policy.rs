@@ -23,7 +23,9 @@ fn places(entry: PolicyChainEntry<'_>) -> Places {
     (entry.projection_order, entry.grant_order)
 }
 
-fn order((projection, grants): Places) -> Result<PrincipalPolicyChainEntryOrder, CoreError> {
+pub(super) fn order(
+    (projection, grants): Places,
+) -> Result<PrincipalPolicyChainEntryOrder, CoreError> {
     let positions = |places: Vec<usize>| {
         places
             .into_iter()

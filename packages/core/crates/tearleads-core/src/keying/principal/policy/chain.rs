@@ -1,6 +1,7 @@
 //! A policy chain: the states of one principal, each authorized by the one
 //! before it.
 
+use super::super::PrincipalStateExternalAuthority;
 use super::authority::{ExternalAuthority, ExternalAuthorityProgress};
 use super::entry::PolicyChainEntry;
 use super::same_number;
@@ -28,8 +29,8 @@ pub struct PolicyChainPrincipal<'t> {
     pub principal_id: Option<&'t str>,
 }
 
-/// The walk of a chain from its first entry: what each entry is checked
-/// against besides the entry before it.
+/// The walk of a chain: what each entry is checked against besides the
+/// entry before it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PolicyChainWalk<'t, 'a> {
     principal: PolicyChainPrincipal<'t>,
@@ -50,6 +51,25 @@ impl<'t, 'a> PolicyChainWalk<'t, 'a> {
             authority,
             progress: ExternalAuthorityProgress::default(),
             next_version: 1.0,
+        }
+    }
+
+    /// A walk that goes on behind entries already admitted, as a history
+    /// verifier's next page does: `latest` is the head the last of them that
+    /// cited an external authority cited, and `next_version` the version
+    /// the next entry must have.
+    #[must_use]
+    pub const fn resume(
+        principal: PolicyChainPrincipal<'t>,
+        authority: &'a ExternalAuthority<'t>,
+        latest: Option<PrincipalStateExternalAuthority<'t>>,
+        next_version: f64,
+    ) -> Self {
+        Self {
+            principal,
+            authority,
+            progress: ExternalAuthorityProgress { latest },
+            next_version,
         }
     }
 

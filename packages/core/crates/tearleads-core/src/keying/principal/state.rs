@@ -94,7 +94,7 @@ pub struct PrincipalStateExternalAuthority<'t> {
 }
 
 impl<'t> PrincipalStateExternalAuthority<'t> {
-    fn read(value: JsValue<'t>) -> Option<Self> {
+    pub(super) fn read(value: JsValue<'t>) -> Option<Self> {
         let authority = value.as_record()?;
         let text = |field| {
             authority

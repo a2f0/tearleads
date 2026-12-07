@@ -159,11 +159,28 @@ function stateCrossesAlone(unsigned: Fields): boolean {
 }
 
 /**
+ * How a state's signature crosses: what crosses in its place, or null if the
+ * state must not cross for it.
+ */
+export type CrossSignature = (
+  signature: unknown,
+) => { crossed: unknown } | null;
+
+/**
+ * For a verifier that checks the signature: text that is no signature
+ * crosses as none, and both are refused alike.
+ */
+const asCheckedSignature: CrossSignature = (signature) => ({
+  crossed: crossedSignature(signature),
+});
+
+/**
  * A state as it crosses, or null if it must not cross: it is longer than a
  * state may be. A value that is no object crosses as it is.
  */
 export function crossState(
   state: PrincipalPolicySignedState,
+  crossSignature: CrossSignature = asCheckedSignature,
 ): { readonly crossed: unknown } | null {
   if (!isObject(state)) return { crossed: state };
   // Every field is read once: what is measured is what crosses.
@@ -178,13 +195,13 @@ export function crossState(
       ? readOnce(externalAuthority)
       : externalAuthority,
   };
-  if (!stateCrossesAlone(unsigned)) return null;
+  const signature = crossSignature(state.signature);
+  if (!signature || !stateCrossesAlone(unsigned)) return null;
   return {
     crossed: {
       ...unsigned,
       stateHash: state.stateHash,
-      // Text that is no signature crosses as none: both are refused alike.
-      signature: crossedSignature(state.signature),
+      signature: signature.crossed,
     },
   };
 }

@@ -1,27 +1,31 @@
-import type { PrincipalStateExternalAuthority } from "../../principalState/principalState";
+import { MAX_KEYING_ARTIFACT_JSON_LENGTH } from "../core/artifactJson";
+import { type KeyingOutcome, settleKeyingOutcome } from "../core/coreKeying";
+import { throwCoreRefusal } from "../core/coreRefusal";
 import { throwVerification } from "../core/shared";
-import {
-  normalizePrincipalPolicyStateChainEntry,
-  verifyInitialPrincipalPolicyChainEntry,
-  verifyPrincipalPolicyChainEntryIdentity,
-  verifySuccessorPrincipalPolicyChainEntry,
-} from "../principalPolicy/principalPolicyChainEntry";
-import {
-  createPrincipalPolicyExternalAuthorityVerifier,
-  verifyPrincipalPolicyExternalAuthorityProgress,
-} from "../principalPolicy/principalPolicyExternalAuthority";
-import { principalPolicyStateMatchesReference } from "../principalPolicy/principalPolicyReference";
-import { verifyPrincipalPolicyChainSignatures } from "../principalPolicy/principalPolicySignatures";
-import { buildPrincipalPolicySignerKeyMap } from "../principalPolicy/principalPolicySignerKeys";
+import { dischargePrincipalPolicySignatures } from "../principalPolicy/principalPolicySignatures";
+import { walkHistoryPageInCore } from "./principalPolicyHistoryPageCrossing";
+import { verifyOversizedPrincipalHistoryPage } from "./principalPolicyHistoryPageOversized";
 import type {
-  NormalizedPrincipalPolicyStateChainEntry,
-  PrincipalPolicyCheckpoint,
-  ReferencedPrincipalHead,
-} from "../principalPolicy/principalPolicyTypes";
+  PrincipalHistoryPageInput,
+  VerifiedPrincipalHistoryPage,
+} from "./principalPolicyHistoryPageTypes";
 import {
   PRINCIPAL_HISTORY_PAGE_ENTRY_LIMIT,
   type PrincipalPolicyHistoryPage,
 } from "./principalPolicyHistoryTypes";
+
+/*
+ * `@tearleads/core` verifies a history page (`keying/principal/history`
+ * there): its signer keys, its external authority, each entry and its link
+ * to the one before, the references and the checkpoint the verifier holds,
+ * and what an accepted page adds to the history index and to the signers.
+ * It names the signature of each state, and those are checked here, through
+ * the cache a page's signatures have always been checked through.
+ *
+ * The verifier's state stays in this package. What a page is accepted
+ * behind crosses with it, and nothing the core answers is published before
+ * the page's last signature holds.
+ */
 
 // Bump when page, chain, signer, or external-authority verification tightens.
 // Authenticated saved progress must then re-verify its omitted prefix.
@@ -50,89 +54,34 @@ function ownPage(page: PrincipalPolicyHistoryPage): PrincipalPolicyHistoryPage {
   return owned;
 }
 
-function assertPageCheckpoint(
-  entries: readonly NormalizedPrincipalPolicyStateChainEntry[],
-  checkpoint: PrincipalPolicyCheckpoint | null,
-): void {
-  if (!checkpoint) return;
-  const entry = entries.find(
-    (candidate) => candidate.state.version === checkpoint.version,
-  );
-  if (entry && entry.state.stateHash !== checkpoint.stateHash)
-    throwVerification(
-      "equivocation",
-      "principal history conflicts with the local checkpoint",
-    );
-}
-
-export async function verifyPrincipalHistoryPage(input: {
-  readonly page: PrincipalPolicyHistoryPage;
-  readonly principalId: string;
-  readonly principalType: ReferencedPrincipalHead["principalType"];
-  readonly previous: NormalizedPrincipalPolicyStateChainEntry | undefined;
-  readonly latestAuthority: PrincipalStateExternalAuthority | null;
-  readonly references: readonly ReferencedPrincipalHead[];
-  readonly checkpoint: PrincipalPolicyCheckpoint | null;
-}) {
-  const owned = ownPage(input.page);
-  const signerKeys = await buildPrincipalPolicySignerKeyMap(
-    owned.signerPublicKeys,
-  );
-  const authority = createPrincipalPolicyExternalAuthorityVerifier({
-    authority: owned.externalAuthority,
-  });
-  authority.latestReference = input.latestAuthority;
-  let previous = input.previous;
-  const entries: NormalizedPrincipalPolicyStateChainEntry[] = [];
-  for (const entry of owned.entries) {
-    const current = await normalizePrincipalPolicyStateChainEntry(entry);
-    verifyPrincipalPolicyChainEntryIdentity({
-      currentState: {
-        principalId: input.principalId,
-        principalType: input.principalType,
-      },
-      expectedVersion: (previous?.state.version ?? 0) + 1,
-      normalizedEntry: current,
-    });
-    if (previous)
-      verifySuccessorPrincipalPolicyChainEntry({
-        authorityVerifier: authority,
-        normalizedEntry: current,
-        previousEntry: previous,
-      });
-    else
-      verifyInitialPrincipalPolicyChainEntry({
-        authorityVerifier: authority,
-        normalizedEntry: current,
-      });
-    verifyPrincipalPolicyExternalAuthorityProgress({
-      entry: current,
-      verifier: authority,
-    });
-    if (
-      input.references.some(
-        (reference) =>
-          reference.version === current.state.version &&
-          !principalPolicyStateMatchesReference(current.state, reference),
-      )
-    )
-      throwVerification(
-        "hash_mismatch",
-        "principal history reference mismatch",
-      );
-    entries.push(current);
-    previous = current;
+/**
+ * The page, once every check accepts it and the signature of each of its
+ * states holds. `room` is the most one request to the core may carry: a page
+ * longer than that crosses in runs of its entries.
+ */
+export async function verifyPrincipalHistoryPage(
+  input: PrincipalHistoryPageInput,
+  room = MAX_KEYING_ARTIFACT_JSON_LENGTH,
+): Promise<VerifiedPrincipalHistoryPage> {
+  const page = ownPage(input.page);
+  const walked = walkHistoryPageInCore({ ...input, page }, room);
+  if (!walked) {
+    return verifyOversizedPrincipalHistoryPage({ ...input, page });
   }
-  await verifyPrincipalPolicyChainSignatures({
-    chain: entries,
-    signerPublicKeyByUserAndFingerprint: signerKeys,
-  });
-  assertPageCheckpoint(entries, input.checkpoint);
-  if (!previous)
-    throwVerification("missing_dependency", "principal history page is empty");
-  return {
-    entries,
-    last: previous,
-    latestAuthority: authority.latestReference,
-  };
+  // A state whose signature cannot be checked refuses the page before any
+  // signature's mathematics runs.
+  if (walked.unsigned) {
+    return throwCoreRefusal(walked.unsigned);
+  }
+  // The first signature that does not hold refuses the page; a refusal the
+  // core reached behind the signatures is read only once all of them hold.
+  const outcome: KeyingOutcome<VerifiedPrincipalHistoryPage> =
+    walked.afterSignatures
+      ? { case: "refusal", value: walked.afterSignatures }
+      : { case: "value", value: walked.accepted };
+  return settleKeyingOutcome(
+    walked.obligations,
+    outcome,
+    dischargePrincipalPolicySignatures,
+  );
 }

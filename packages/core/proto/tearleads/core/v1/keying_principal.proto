@@ -24,6 +24,8 @@ service PrincipalKeyingService {
   rpc OrganizationLeaveRequestFrame(OrganizationLeaveRequestFrameRequest) returns (OrganizationLeaveRequestFrameResponse);
   rpc NormalizePrincipalPolicyChainEntry(NormalizePrincipalPolicyChainEntryRequest) returns (NormalizePrincipalPolicyChainEntryResponse);
   rpc VerifyPrincipalPolicyChain(VerifyPrincipalPolicyChainRequest) returns (VerifyPrincipalPolicyChainResponse);
+  rpc VerifyPrincipalPolicyHistoryPage(VerifyPrincipalPolicyHistoryPageRequest) returns (VerifyPrincipalPolicyHistoryPageResponse);
+  rpc VerifyPrincipalPolicyHistoryReferences(VerifyPrincipalPolicyHistoryReferencesRequest) returns (VerifyPrincipalPolicyHistoryReferencesResponse);
 }
 
 // `state` is a signed principal state. The leaf covers its principal, version,
@@ -270,5 +272,120 @@ message VerifyPrincipalPolicyChainResponse {
   oneof outcome {
     PrincipalPolicyChainVerified value = 2;
     KeyingRefusal refusal = 3;
+  }
+}
+
+// One run of a principal policy history page: consecutive entries of the
+// page, and the verifier state they follow. A page that fits one request is
+// one run; a longer one crosses as several, each given what the run before
+// was answered with. The verifier's state stays with its caller, which
+// publishes it only once every run of the page is accepted and every
+// signature holds.
+//
+// `page` is one object:
+// - `principalType`, `principalId`: the principal the verifier is of;
+// - `previous`: the entry accepted last, `{ state, projection, grants }`, or
+//   `null` before the first;
+// - `latestAuthority`: the head the last entry that cited an external
+//   authority cited, or `null`;
+// - `entries`: the run's entries, oldest first;
+// - `signers`, `externalAuthority`: as in `VerifyPrincipalPolicyChainRequest`;
+// - `references`: the heads the verifier retains, which an entry at one's
+//   version must match;
+// - `checkpoint`: the verifier's local checkpoint, or `null`;
+// - `indexFrontier`: the frontier of the history index before the run, each
+//   level a hash or `null`, or `undefined` for a caller that keeps no index.
+//
+// `more` says another run of the page follows this one.
+message VerifyPrincipalPolicyHistoryPageRequest {
+  ArtifactJson page = 1;
+  repeated bytes signer_public_keys = 2;
+  bool more = 3;
+}
+
+// What the walk of a run found. `entries` holds one order for each entry.
+// `latest_authority_entry` is the place in the run of the last entry that
+// cites an external authority, absent if none does. `signer_bundles` holds,
+// for each entry, the identity bundle fingerprint the entry before it
+// committed for its signer, or its own projection if that one names no such
+// member, and is empty for a signer in neither.
+message PrincipalPolicyHistoryRun {
+  repeated PrincipalPolicyChainEntryOrder entries = 1;
+  optional uint32 latest_authority_entry = 2;
+  repeated string signer_bundles = 3;
+}
+
+// The history index once a run's entries are appended to it. `frontier` is
+// the new frontier, an empty level for one with no subtree. `nodes` is the
+// interior nodes the run made, each as its hash, its left child, and its
+// right child: 96 bytes a node, each node once. `root` is the root over
+// every entry so far, given only for a page's last run, with the nodes that
+// lead to it among `nodes`.
+message PrincipalHistoryIndexStep {
+  repeated bytes frontier = 1;
+  bytes nodes = 2;
+  optional bytes root = 3;
+}
+
+// A run every check accepted. `index` is absent for a caller that keeps none.
+message PrincipalPolicyHistoryRunAccepted {
+  PrincipalPolicyHistoryRun run = 1;
+  PrincipalHistoryIndexStep index = 2;
+}
+
+// A run whose entries link and whose page is refused all the same. `run`
+// lets the caller walk the page's later runs, whose refusal of an entry or a
+// link comes first; it never stands for acceptance.
+message PrincipalPolicyHistoryRunRefused {
+  KeyingRefusal refusal = 1;
+  PrincipalPolicyHistoryRun run = 2;
+}
+
+// The TypeScript verified a page in this order: every entry and link, then
+// that each state's signature can be checked, then the signatures, then the
+// local checkpoint. A page in several runs keeps it:
+// - `refusal` refuses an entry or a link, or the signer keys or the external
+//   authority. It is the page's answer.
+// - `unsigned` refuses a state whose signer has no key or whose signature is
+//   not one. It carries no obligation, and is the page's answer unless a
+//   later run answers `refusal`.
+// - `after_signatures` is reached behind the run's obligations. It is the
+//   page's answer if no run answers `refusal` or `unsigned` and every
+//   obligation of the page holds.
+// - `pending` accepts a run another follows, and `value` a page's last. The
+//   page stands only if every run was answered `pending` or `value` and
+//   every obligation of every run holds.
+message VerifyPrincipalPolicyHistoryPageResponse {
+  repeated SignatureObligation obligations = 1;
+  oneof outcome {
+    PrincipalPolicyHistoryRunAccepted value = 2;
+    KeyingRefusal refusal = 3;
+    PrincipalPolicyHistoryRunAccepted pending = 4;
+    PrincipalPolicyHistoryRunRefused unsigned = 5;
+    PrincipalPolicyHistoryRunRefused after_signatures = 6;
+  }
+}
+
+// Entries selected from a locally verified history, each with the proof that
+// it is in the history's index.
+//
+// `selection` is one object:
+// - `indexRootHash`, `treeSize`: the root of the verified history's index
+//   and the version of its current state;
+// - `items`: `{ reference, entry, proof }` each, where `reference` is the
+//   head selected, `entry` the chain entry said to be it, and `proof` a
+//   transparency inclusion proof of the entry's leaf.
+//
+// A selection too long for one request crosses as several, in order: each
+// item is checked on its own.
+message VerifyPrincipalPolicyHistoryReferencesRequest {
+  ArtifactJson selection = 1;
+}
+
+// One order for each item's entry.
+message VerifyPrincipalPolicyHistoryReferencesResponse {
+  oneof outcome {
+    PrincipalPolicyChainVerified value = 1;
+    KeyingRefusal refusal = 2;
   }
 }
