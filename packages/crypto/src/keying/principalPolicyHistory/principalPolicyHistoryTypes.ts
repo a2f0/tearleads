@@ -1,7 +1,7 @@
 import type {
   PrincipalProjectionMember,
   PrincipalStateExternalAuthority,
-} from "../../principalState/principalState";
+} from "../../principalState/principalStateTypes";
 import { throwVerification } from "../core/shared";
 import type { KeyingVerificationResult } from "../core/verificationError";
 import type { PrincipalPolicyExternalAuthority } from "../principalPolicy/principalPolicyExternalAuthorityTypes";

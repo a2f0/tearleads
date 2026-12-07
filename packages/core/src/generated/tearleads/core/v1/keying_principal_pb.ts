@@ -4,7 +4,7 @@
 
 import type { GenFile, GenMessage, GenService } from "@bufbuild/protobuf/codegenv2";
 import { fileDesc, messageDesc, serviceDesc } from "@bufbuild/protobuf/codegenv2";
-import type { ArtifactJson, KeyingRefusal } from "./keying_pb";
+import type { ArtifactJson, KeyingRefusal, SignatureObligation } from "./keying_pb";
 import { file_tearleads_core_v1_keying } from "./keying_pb";
 import type { Message } from "@bufbuild/protobuf";
 
@@ -12,7 +12,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file tearleads/core/v1/keying_principal.proto.
  */
 export const file_tearleads_core_v1_keying_principal: GenFile = /*@__PURE__*/
-  fileDesc("Cih0ZWFybGVhZHMvY29yZS92MS9rZXlpbmdfcHJpbmNpcGFsLnByb3RvEhF0ZWFybGVhZHMuY29yZS52MSJSCiBQcmluY2lwYWxIaXN0b3J5SW5kZXhMZWFmUmVxdWVzdBIuCgVzdGF0ZRgBIAEoCzIfLnRlYXJsZWFkcy5jb3JlLnYxLkFydGlmYWN0SnNvbiJ1CiFQcmluY2lwYWxIaXN0b3J5SW5kZXhMZWFmUmVzcG9uc2USEAoGZGlnZXN0GAEgASgMSAASMwoHcmVmdXNhbBgCIAEoCzIgLnRlYXJsZWFkcy5jb3JlLnYxLktleWluZ1JlZnVzYWxIAEIJCgdvdXRjb21lMqEBChZQcmluY2lwYWxLZXlpbmdTZXJ2aWNlEoYBChlQcmluY2lwYWxIaXN0b3J5SW5kZXhMZWFmEjMudGVhcmxlYWRzLmNvcmUudjEuUHJpbmNpcGFsSGlzdG9yeUluZGV4TGVhZlJlcXVlc3QaNC50ZWFybGVhZHMuY29yZS52MS5QcmluY2lwYWxIaXN0b3J5SW5kZXhMZWFmUmVzcG9uc2ViBnByb3RvMw", [file_tearleads_core_v1_keying]);
+  fileDesc("Cih0ZWFybGVhZHMvY29yZS92MS9rZXlpbmdfcHJpbmNpcGFsLnByb3RvEhF0ZWFybGVhZHMuY29yZS52MSJSCiBQcmluY2lwYWxIaXN0b3J5SW5kZXhMZWFmUmVxdWVzdBIuCgVzdGF0ZRgBIAEoCzIfLnRlYXJsZWFkcy5jb3JlLnYxLkFydGlmYWN0SnNvbiJ1CiFQcmluY2lwYWxIaXN0b3J5SW5kZXhMZWFmUmVzcG9uc2USEAoGZGlnZXN0GAEgASgMSAASMwoHcmVmdXNhbBgCIAEoCzIgLnRlYXJsZWFkcy5jb3JlLnYxLktleWluZ1JlZnVzYWxIAEIJCgdvdXRjb21lIlAKHk5vcm1hbGl6ZVByaW5jaXBhbFN0YXRlUmVxdWVzdBIuCgVzdGF0ZRgBIAEoCzIfLnRlYXJsZWFkcy5jb3JlLnYxLkFydGlmYWN0SnNvbiJyCh9Ob3JtYWxpemVQcmluY2lwYWxTdGF0ZVJlc3BvbnNlEg8KBWZyYW1lGAEgASgMSAASMwoHcmVmdXNhbBgCIAEoCzIgLnRlYXJsZWFkcy5jb3JlLnYxLktleWluZ1JlZnVzYWxIAEIJCgdvdXRjb21lIksKGVByaW5jaXBhbFN0YXRlSGFzaFJlcXVlc3QSLgoFc3RhdGUYASABKAsyHy50ZWFybGVhZHMuY29yZS52MS5BcnRpZmFjdEpzb24ibgoaUHJpbmNpcGFsU3RhdGVIYXNoUmVzcG9uc2USEAoGZGlnZXN0GAEgASgMSAASMwoHcmVmdXNhbBgCIAEoCzIgLnRlYXJsZWFkcy5jb3JlLnYxLktleWluZ1JlZnVzYWxIAEIJCgdvdXRjb21lImcKIVZlcmlmeVNpZ25lZFByaW5jaXBhbFN0YXRlUmVxdWVzdBIuCgVzdGF0ZRgBIAEoCzIfLnRlYXJsZWFkcy5jb3JlLnYxLkFydGlmYWN0SnNvbhISCgpwdWJsaWNfa2V5GAIgASgMIrIBCiJWZXJpZnlTaWduZWRQcmluY2lwYWxTdGF0ZVJlc3BvbnNlEjsKC29ibGlnYXRpb25zGAEgAygLMiYudGVhcmxlYWRzLmNvcmUudjEuU2lnbmF0dXJlT2JsaWdhdGlvbhIPCgV2YWx1ZRgCIAEoDEgAEjMKB3JlZnVzYWwYAyABKAsyIC50ZWFybGVhZHMuY29yZS52MS5LZXlpbmdSZWZ1c2FsSABCCQoHb3V0Y29tZSJXCiNPcmdhbml6YXRpb25SZXBsYWNlbWVudEZyYW1lUmVxdWVzdBIwCgdwYXlsb2FkGAEgASgLMh8udGVhcmxlYWRzLmNvcmUudjEuQXJ0aWZhY3RKc29uIncKJE9yZ2FuaXphdGlvblJlcGxhY2VtZW50RnJhbWVSZXNwb25zZRIPCgVmcmFtZRgBIAEoDEgAEjMKB3JlZnVzYWwYAiABKAsyIC50ZWFybGVhZHMuY29yZS52MS5LZXlpbmdSZWZ1c2FsSABCCQoHb3V0Y29tZSJyCiRWZXJpZnlPcmdhbml6YXRpb25SZXBsYWNlbWVudFJlcXVlc3QSNgoNYXV0aG9yaXphdGlvbhgBIAEoCzIfLnRlYXJsZWFkcy5jb3JlLnYxLkFydGlmYWN0SnNvbhISCgpwdWJsaWNfa2V5GAIgASgMIiEKH09yZ2FuaXphdGlvblJlcGxhY2VtZW50VmVyaWZpZWQi6QEKJVZlcmlmeU9yZ2FuaXphdGlvblJlcGxhY2VtZW50UmVzcG9uc2USOwoLb2JsaWdhdGlvbnMYASADKAsyJi50ZWFybGVhZHMuY29yZS52MS5TaWduYXR1cmVPYmxpZ2F0aW9uEkMKBXZhbHVlGAIgASgLMjIudGVhcmxlYWRzLmNvcmUudjEuT3JnYW5pemF0aW9uUmVwbGFjZW1lbnRWZXJpZmllZEgAEjMKB3JlZnVzYWwYAyABKAsyIC50ZWFybGVhZHMuY29yZS52MS5LZXlpbmdSZWZ1c2FsSABCCQoHb3V0Y29tZSJYCiRPcmdhbml6YXRpb25MZWF2ZVJlcXVlc3RGcmFtZVJlcXVlc3QSMAoHcGF5bG9hZBgBIAEoCzIfLnRlYXJsZWFkcy5jb3JlLnYxLkFydGlmYWN0SnNvbiJ4CiVPcmdhbml6YXRpb25MZWF2ZVJlcXVlc3RGcmFtZVJlc3BvbnNlEg8KBWZyYW1lGAEgASgMSAASMwoHcmVmdXNhbBgCIAEoCzIgLnRlYXJsZWFkcy5jb3JlLnYxLktleWluZ1JlZnVzYWxIAEIJCgdvdXRjb21lMt8HChZQcmluY2lwYWxLZXlpbmdTZXJ2aWNlEoYBChlQcmluY2lwYWxIaXN0b3J5SW5kZXhMZWFmEjMudGVhcmxlYWRzLmNvcmUudjEuUHJpbmNpcGFsSGlzdG9yeUluZGV4TGVhZlJlcXVlc3QaNC50ZWFybGVhZHMuY29yZS52MS5QcmluY2lwYWxIaXN0b3J5SW5kZXhMZWFmUmVzcG9uc2USgAEKF05vcm1hbGl6ZVByaW5jaXBhbFN0YXRlEjEudGVhcmxlYWRzLmNvcmUudjEuTm9ybWFsaXplUHJpbmNpcGFsU3RhdGVSZXF1ZXN0GjIudGVhcmxlYWRzLmNvcmUudjEuTm9ybWFsaXplUHJpbmNpcGFsU3RhdGVSZXNwb25zZRJxChJQcmluY2lwYWxTdGF0ZUhhc2gSLC50ZWFybGVhZHMuY29yZS52MS5QcmluY2lwYWxTdGF0ZUhhc2hSZXF1ZXN0Gi0udGVhcmxlYWRzLmNvcmUudjEuUHJpbmNpcGFsU3RhdGVIYXNoUmVzcG9uc2USiQEKGlZlcmlmeVNpZ25lZFByaW5jaXBhbFN0YXRlEjQudGVhcmxlYWRzLmNvcmUudjEuVmVyaWZ5U2lnbmVkUHJpbmNpcGFsU3RhdGVSZXF1ZXN0GjUudGVhcmxlYWRzLmNvcmUudjEuVmVyaWZ5U2lnbmVkUHJpbmNpcGFsU3RhdGVSZXNwb25zZRKPAQocT3JnYW5pemF0aW9uUmVwbGFjZW1lbnRGcmFtZRI2LnRlYXJsZWFkcy5jb3JlLnYxLk9yZ2FuaXphdGlvblJlcGxhY2VtZW50RnJhbWVSZXF1ZXN0GjcudGVhcmxlYWRzLmNvcmUudjEuT3JnYW5pemF0aW9uUmVwbGFjZW1lbnRGcmFtZVJlc3BvbnNlEpIBCh1WZXJpZnlPcmdhbml6YXRpb25SZXBsYWNlbWVudBI3LnRlYXJsZWFkcy5jb3JlLnYxLlZlcmlmeU9yZ2FuaXphdGlvblJlcGxhY2VtZW50UmVxdWVzdBo4LnRlYXJsZWFkcy5jb3JlLnYxLlZlcmlmeU9yZ2FuaXphdGlvblJlcGxhY2VtZW50UmVzcG9uc2USkgEKHU9yZ2FuaXphdGlvbkxlYXZlUmVxdWVzdEZyYW1lEjcudGVhcmxlYWRzLmNvcmUudjEuT3JnYW5pemF0aW9uTGVhdmVSZXF1ZXN0RnJhbWVSZXF1ZXN0GjgudGVhcmxlYWRzLmNvcmUudjEuT3JnYW5pemF0aW9uTGVhdmVSZXF1ZXN0RnJhbWVSZXNwb25zZWIGcHJvdG8z", [file_tearleads_core_v1_keying]);
 
 /**
  * `state` is a signed principal state. The leaf covers its principal, version,
@@ -68,6 +68,348 @@ export const PrincipalHistoryIndexLeafResponseSchema: GenMessage<PrincipalHistor
   messageDesc(file_tearleads_core_v1_keying_principal, 1);
 
 /**
+ * `state` is an unsigned principal state: the twenty fields a principal's
+ * signature covers.
+ *
+ * @generated from message tearleads.core.v1.NormalizePrincipalStateRequest
+ */
+export type NormalizePrincipalStateRequest = Message<"tearleads.core.v1.NormalizePrincipalStateRequest"> & {
+  /**
+   * @generated from field: tearleads.core.v1.ArtifactJson state = 1;
+   */
+  state?: ArtifactJson | undefined;
+};
+
+/**
+ * Describes the message tearleads.core.v1.NormalizePrincipalStateRequest.
+ * Use `create(NormalizePrincipalStateRequestSchema)` to create a new message.
+ */
+export const NormalizePrincipalStateRequestSchema: GenMessage<NormalizePrincipalStateRequest> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_principal, 2);
+
+/**
+ * `frame` is the bytes a principal state's signature covers: the JSON text of
+ * its fields under `tearleads.principal-state`, in the order they are signed.
+ * The normalized state is those fields.
+ *
+ * @generated from message tearleads.core.v1.NormalizePrincipalStateResponse
+ */
+export type NormalizePrincipalStateResponse = Message<"tearleads.core.v1.NormalizePrincipalStateResponse"> & {
+  /**
+   * @generated from oneof tearleads.core.v1.NormalizePrincipalStateResponse.outcome
+   */
+  outcome: {
+    /**
+     * @generated from field: bytes frame = 1;
+     */
+    value: Uint8Array;
+    case: "frame";
+  } | {
+    /**
+     * @generated from field: tearleads.core.v1.KeyingRefusal refusal = 2;
+     */
+    value: KeyingRefusal;
+    case: "refusal";
+  } | { case: undefined; value?: undefined };
+};
+
+/**
+ * Describes the message tearleads.core.v1.NormalizePrincipalStateResponse.
+ * Use `create(NormalizePrincipalStateResponseSchema)` to create a new message.
+ */
+export const NormalizePrincipalStateResponseSchema: GenMessage<NormalizePrincipalStateResponse> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_principal, 3);
+
+/**
+ * @generated from message tearleads.core.v1.PrincipalStateHashRequest
+ */
+export type PrincipalStateHashRequest = Message<"tearleads.core.v1.PrincipalStateHashRequest"> & {
+  /**
+   * @generated from field: tearleads.core.v1.ArtifactJson state = 1;
+   */
+  state?: ArtifactJson | undefined;
+};
+
+/**
+ * Describes the message tearleads.core.v1.PrincipalStateHashRequest.
+ * Use `create(PrincipalStateHashRequestSchema)` to create a new message.
+ */
+export const PrincipalStateHashRequestSchema: GenMessage<PrincipalStateHashRequest> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_principal, 4);
+
+/**
+ * `digest` is the SHA-256 of the state's frame.
+ *
+ * @generated from message tearleads.core.v1.PrincipalStateHashResponse
+ */
+export type PrincipalStateHashResponse = Message<"tearleads.core.v1.PrincipalStateHashResponse"> & {
+  /**
+   * @generated from oneof tearleads.core.v1.PrincipalStateHashResponse.outcome
+   */
+  outcome: {
+    /**
+     * @generated from field: bytes digest = 1;
+     */
+    value: Uint8Array;
+    case: "digest";
+  } | {
+    /**
+     * @generated from field: tearleads.core.v1.KeyingRefusal refusal = 2;
+     */
+    value: KeyingRefusal;
+    case: "refusal";
+  } | { case: undefined; value?: undefined };
+};
+
+/**
+ * Describes the message tearleads.core.v1.PrincipalStateHashResponse.
+ * Use `create(PrincipalStateHashResponseSchema)` to create a new message.
+ */
+export const PrincipalStateHashResponseSchema: GenMessage<PrincipalStateHashResponse> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_principal, 5);
+
+/**
+ * `state` is a signed principal state: an unsigned one and its `signature`.
+ * `public_key` is the ML-DSA-87 key the caller holds for the state's signer.
+ *
+ * @generated from message tearleads.core.v1.VerifySignedPrincipalStateRequest
+ */
+export type VerifySignedPrincipalStateRequest = Message<"tearleads.core.v1.VerifySignedPrincipalStateRequest"> & {
+  /**
+   * @generated from field: tearleads.core.v1.ArtifactJson state = 1;
+   */
+  state?: ArtifactJson | undefined;
+
+  /**
+   * @generated from field: bytes public_key = 2;
+   */
+  publicKey: Uint8Array;
+};
+
+/**
+ * Describes the message tearleads.core.v1.VerifySignedPrincipalStateRequest.
+ * Use `create(VerifySignedPrincipalStateRequestSchema)` to create a new message.
+ */
+export const VerifySignedPrincipalStateRequestSchema: GenMessage<VerifySignedPrincipalStateRequest> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_principal, 6);
+
+/**
+ * `value` is the state's frame, as in `NormalizePrincipalStateResponse`. It
+ * stands only if the one obligation holds: the state's signature over that
+ * frame under `public_key`.
+ *
+ * @generated from message tearleads.core.v1.VerifySignedPrincipalStateResponse
+ */
+export type VerifySignedPrincipalStateResponse = Message<"tearleads.core.v1.VerifySignedPrincipalStateResponse"> & {
+  /**
+   * @generated from field: repeated tearleads.core.v1.SignatureObligation obligations = 1;
+   */
+  obligations: SignatureObligation[];
+
+  /**
+   * @generated from oneof tearleads.core.v1.VerifySignedPrincipalStateResponse.outcome
+   */
+  outcome: {
+    /**
+     * @generated from field: bytes value = 2;
+     */
+    value: Uint8Array;
+    case: "value";
+  } | {
+    /**
+     * @generated from field: tearleads.core.v1.KeyingRefusal refusal = 3;
+     */
+    value: KeyingRefusal;
+    case: "refusal";
+  } | { case: undefined; value?: undefined };
+};
+
+/**
+ * Describes the message tearleads.core.v1.VerifySignedPrincipalStateResponse.
+ * Use `create(VerifySignedPrincipalStateResponseSchema)` to create a new message.
+ */
+export const VerifySignedPrincipalStateResponseSchema: GenMessage<VerifySignedPrincipalStateResponse> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_principal, 7);
+
+/**
+ * `payload` is an organization replacement authorization without its
+ * signature.
+ *
+ * @generated from message tearleads.core.v1.OrganizationReplacementFrameRequest
+ */
+export type OrganizationReplacementFrameRequest = Message<"tearleads.core.v1.OrganizationReplacementFrameRequest"> & {
+  /**
+   * @generated from field: tearleads.core.v1.ArtifactJson payload = 1;
+   */
+  payload?: ArtifactJson | undefined;
+};
+
+/**
+ * Describes the message tearleads.core.v1.OrganizationReplacementFrameRequest.
+ * Use `create(OrganizationReplacementFrameRequestSchema)` to create a new message.
+ */
+export const OrganizationReplacementFrameRequestSchema: GenMessage<OrganizationReplacementFrameRequest> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_principal, 8);
+
+/**
+ * `frame` is the bytes the authorization's signature covers: canonical JSON
+ * of its fields under `tearleads.organization-replacement.v2`.
+ *
+ * @generated from message tearleads.core.v1.OrganizationReplacementFrameResponse
+ */
+export type OrganizationReplacementFrameResponse = Message<"tearleads.core.v1.OrganizationReplacementFrameResponse"> & {
+  /**
+   * @generated from oneof tearleads.core.v1.OrganizationReplacementFrameResponse.outcome
+   */
+  outcome: {
+    /**
+     * @generated from field: bytes frame = 1;
+     */
+    value: Uint8Array;
+    case: "frame";
+  } | {
+    /**
+     * @generated from field: tearleads.core.v1.KeyingRefusal refusal = 2;
+     */
+    value: KeyingRefusal;
+    case: "refusal";
+  } | { case: undefined; value?: undefined };
+};
+
+/**
+ * Describes the message tearleads.core.v1.OrganizationReplacementFrameResponse.
+ * Use `create(OrganizationReplacementFrameResponseSchema)` to create a new message.
+ */
+export const OrganizationReplacementFrameResponseSchema: GenMessage<OrganizationReplacementFrameResponse> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_principal, 9);
+
+/**
+ * `authorization` is an organization replacement authorization its schema has
+ * accepted. `public_key` is the ML-DSA-87 key the caller holds for its signer.
+ *
+ * @generated from message tearleads.core.v1.VerifyOrganizationReplacementRequest
+ */
+export type VerifyOrganizationReplacementRequest = Message<"tearleads.core.v1.VerifyOrganizationReplacementRequest"> & {
+  /**
+   * @generated from field: tearleads.core.v1.ArtifactJson authorization = 1;
+   */
+  authorization?: ArtifactJson | undefined;
+
+  /**
+   * @generated from field: bytes public_key = 2;
+   */
+  publicKey: Uint8Array;
+};
+
+/**
+ * Describes the message tearleads.core.v1.VerifyOrganizationReplacementRequest.
+ * Use `create(VerifyOrganizationReplacementRequestSchema)` to create a new message.
+ */
+export const VerifyOrganizationReplacementRequestSchema: GenMessage<VerifyOrganizationReplacementRequest> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_principal, 10);
+
+/**
+ * The authorization stands as it was given if the one obligation holds: its
+ * signature over its frame under `public_key`.
+ *
+ * @generated from message tearleads.core.v1.OrganizationReplacementVerified
+ */
+export type OrganizationReplacementVerified = Message<"tearleads.core.v1.OrganizationReplacementVerified"> & {
+};
+
+/**
+ * Describes the message tearleads.core.v1.OrganizationReplacementVerified.
+ * Use `create(OrganizationReplacementVerifiedSchema)` to create a new message.
+ */
+export const OrganizationReplacementVerifiedSchema: GenMessage<OrganizationReplacementVerified> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_principal, 11);
+
+/**
+ * @generated from message tearleads.core.v1.VerifyOrganizationReplacementResponse
+ */
+export type VerifyOrganizationReplacementResponse = Message<"tearleads.core.v1.VerifyOrganizationReplacementResponse"> & {
+  /**
+   * @generated from field: repeated tearleads.core.v1.SignatureObligation obligations = 1;
+   */
+  obligations: SignatureObligation[];
+
+  /**
+   * @generated from oneof tearleads.core.v1.VerifyOrganizationReplacementResponse.outcome
+   */
+  outcome: {
+    /**
+     * @generated from field: tearleads.core.v1.OrganizationReplacementVerified value = 2;
+     */
+    value: OrganizationReplacementVerified;
+    case: "value";
+  } | {
+    /**
+     * @generated from field: tearleads.core.v1.KeyingRefusal refusal = 3;
+     */
+    value: KeyingRefusal;
+    case: "refusal";
+  } | { case: undefined; value?: undefined };
+};
+
+/**
+ * Describes the message tearleads.core.v1.VerifyOrganizationReplacementResponse.
+ * Use `create(VerifyOrganizationReplacementResponseSchema)` to create a new message.
+ */
+export const VerifyOrganizationReplacementResponseSchema: GenMessage<VerifyOrganizationReplacementResponse> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_principal, 12);
+
+/**
+ * `payload` is an organization leave request without its signature.
+ *
+ * @generated from message tearleads.core.v1.OrganizationLeaveRequestFrameRequest
+ */
+export type OrganizationLeaveRequestFrameRequest = Message<"tearleads.core.v1.OrganizationLeaveRequestFrameRequest"> & {
+  /**
+   * @generated from field: tearleads.core.v1.ArtifactJson payload = 1;
+   */
+  payload?: ArtifactJson | undefined;
+};
+
+/**
+ * Describes the message tearleads.core.v1.OrganizationLeaveRequestFrameRequest.
+ * Use `create(OrganizationLeaveRequestFrameRequestSchema)` to create a new message.
+ */
+export const OrganizationLeaveRequestFrameRequestSchema: GenMessage<OrganizationLeaveRequestFrameRequest> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_principal, 13);
+
+/**
+ * `frame` is the bytes the request's signature covers: canonical JSON of its
+ * fields under `tearleads.organization-leave-request.v3`.
+ *
+ * @generated from message tearleads.core.v1.OrganizationLeaveRequestFrameResponse
+ */
+export type OrganizationLeaveRequestFrameResponse = Message<"tearleads.core.v1.OrganizationLeaveRequestFrameResponse"> & {
+  /**
+   * @generated from oneof tearleads.core.v1.OrganizationLeaveRequestFrameResponse.outcome
+   */
+  outcome: {
+    /**
+     * @generated from field: bytes frame = 1;
+     */
+    value: Uint8Array;
+    case: "frame";
+  } | {
+    /**
+     * @generated from field: tearleads.core.v1.KeyingRefusal refusal = 2;
+     */
+    value: KeyingRefusal;
+    case: "refusal";
+  } | { case: undefined; value?: undefined };
+};
+
+/**
+ * Describes the message tearleads.core.v1.OrganizationLeaveRequestFrameResponse.
+ * Use `create(OrganizationLeaveRequestFrameResponseSchema)` to create a new message.
+ */
+export const OrganizationLeaveRequestFrameResponseSchema: GenMessage<OrganizationLeaveRequestFrameResponse> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_principal, 14);
+
+/**
  * Verification of the artifacts that say who a group or an organization is:
  * principal states, principal policies and their history, and organization
  * authorizations.
@@ -87,6 +429,54 @@ export const PrincipalKeyingService: GenService<{
     methodKind: "unary";
     input: typeof PrincipalHistoryIndexLeafRequestSchema;
     output: typeof PrincipalHistoryIndexLeafResponseSchema;
+  },
+  /**
+   * @generated from rpc tearleads.core.v1.PrincipalKeyingService.NormalizePrincipalState
+   */
+  normalizePrincipalState: {
+    methodKind: "unary";
+    input: typeof NormalizePrincipalStateRequestSchema;
+    output: typeof NormalizePrincipalStateResponseSchema;
+  },
+  /**
+   * @generated from rpc tearleads.core.v1.PrincipalKeyingService.PrincipalStateHash
+   */
+  principalStateHash: {
+    methodKind: "unary";
+    input: typeof PrincipalStateHashRequestSchema;
+    output: typeof PrincipalStateHashResponseSchema;
+  },
+  /**
+   * @generated from rpc tearleads.core.v1.PrincipalKeyingService.VerifySignedPrincipalState
+   */
+  verifySignedPrincipalState: {
+    methodKind: "unary";
+    input: typeof VerifySignedPrincipalStateRequestSchema;
+    output: typeof VerifySignedPrincipalStateResponseSchema;
+  },
+  /**
+   * @generated from rpc tearleads.core.v1.PrincipalKeyingService.OrganizationReplacementFrame
+   */
+  organizationReplacementFrame: {
+    methodKind: "unary";
+    input: typeof OrganizationReplacementFrameRequestSchema;
+    output: typeof OrganizationReplacementFrameResponseSchema;
+  },
+  /**
+   * @generated from rpc tearleads.core.v1.PrincipalKeyingService.VerifyOrganizationReplacement
+   */
+  verifyOrganizationReplacement: {
+    methodKind: "unary";
+    input: typeof VerifyOrganizationReplacementRequestSchema;
+    output: typeof VerifyOrganizationReplacementResponseSchema;
+  },
+  /**
+   * @generated from rpc tearleads.core.v1.PrincipalKeyingService.OrganizationLeaveRequestFrame
+   */
+  organizationLeaveRequestFrame: {
+    methodKind: "unary";
+    input: typeof OrganizationLeaveRequestFrameRequestSchema;
+    output: typeof OrganizationLeaveRequestFrameResponseSchema;
   },
 }> = /*@__PURE__*/
   serviceDesc(file_tearleads_core_v1_keying_principal, 0);

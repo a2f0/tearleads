@@ -1,6 +1,5 @@
 import {
   encodeUnsignedPrincipalState,
-  normalizeUnsignedPrincipalState,
   toUnsignedPrincipalState,
 } from "../../principalState/principalState";
 import { verifyHistorySignature } from "../../signing/verifiedHistorySignature";
@@ -25,7 +24,8 @@ export async function verifyPrincipalPolicyChainSignatures(input: {
           "missing_dependency",
           "principal policy signer public key is unavailable",
         );
-      const normalized = await normalizeUnsignedPrincipalState(
+      // Normalized and framed in one crossing into the core.
+      const message = encodeUnsignedPrincipalState(
         toUnsignedPrincipalState(state),
       );
       const signature = decodeCanonicalSignature(state.signature);
@@ -37,7 +37,7 @@ export async function verifyPrincipalPolicyChainSignatures(input: {
       }
       yield {
         signature,
-        message: encodeUnsignedPrincipalState(normalized),
+        message,
         publicKey,
       };
     }
