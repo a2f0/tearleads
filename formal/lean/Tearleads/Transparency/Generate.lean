@@ -3,15 +3,16 @@ import Tearleads.Transparency.Tree
 /-!
 # Proof generation
 
-`createTransparencyInclusionProof` and `createTransparencyConsistencyProof`
-from `transparencyTree.ts`, returning the leaf range each proof node is the
-root of instead of its hash.
+`create_inclusion_proof` and `create_consistency_proof` from
+`packages/core/crates/tearleads-core/src/transparency/tree.rs`, returning the
+leaf range each proof node is the root of instead of its hash.
 -/
 
 namespace Tearleads.Transparency
 
-/-- `createTransparencyInclusionAuditPath` over the range `[lo, lo + size)`
-for the leaf at offset `index` in it: deepest sibling first. -/
+/-- The audit path `create_inclusion_proof` builds over the range
+`[lo, lo + size)` for the leaf at offset `index` in it: deepest sibling
+first. -/
 def inclusionPathAux : Nat → Nat → Nat → Nat → List Range
   | 0, _, _, _ => []
   | fuel + 1, lo, size, index =>
@@ -27,8 +28,8 @@ def inclusionPathAux : Nat → Nat → Nat → Nat → List Range
 def inclusionPath (size index : Nat) : List Range :=
   inclusionPathAux size 0 size index
 
-/-- RFC 6962 `SUBPROOF`, as `createTransparencyConsistencyNodeHashes` walks
-it over the range `[lo, lo + size)`. -/
+/-- RFC 6962 `SUBPROOF`, as `create_consistency_proof` walks it over the
+range `[lo, lo + size)`. -/
 def subproofAux : Nat → Nat → Nat → Nat → Bool → List Range
   | 0, _, _, _, _ => []
   | fuel + 1, lo, previous, size, complete =>

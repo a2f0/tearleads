@@ -16,6 +16,11 @@ export {
   type PqcServiceClient,
 } from "./generated/tearleads/core/v1/pqc_client";
 export { ErrorCode } from "./generated/tearleads/core/v1/rpc_pb";
+export {
+  createTransparencyServiceClient,
+  type TransparencyServiceClient,
+} from "./generated/tearleads/core/v1/transparency_client";
+export { TransparencyRefusalCode } from "./generated/tearleads/core/v1/transparency_pb";
 export { createIdentityClient } from "./identityClient";
 export { createPqcClient } from "./pqcClient";
 export { callCoreRpc, TearleadsCoreError } from "./rpc";
