@@ -240,7 +240,11 @@ include shells. Orphan-route identity checks use the scoped
 `loadOrphanedDocumentSummary` read before requesting `requireHydrated: true`
 content. `ContainerNode.metadataReady` is false
 for remote folders awaiting metadata; consumers can hide these nodes without
-removing their sync registrations. `containerContents.documentQueries()` exposes
+removing their sync registrations. Such a folder's name and icon are
+placeholders, so `ensureSystemContainer` leaves its icon alone until the
+metadata arrives, and its
+[icon edit](../../../packages/client-sdk/src/stores/container-contents/systemContainers/systemContainerIcon.ts)
+never writes a name. `containerContents.documentQueries()` exposes
 `listPendingDownloads()` and
 [`PendingDownloadQueueItem`](../../../packages/client-sdk/src/workflows/container-contents/documentQueries/pendingDownloads.ts)
 for known document and folder metadata pulls (initial hydration or remaining
