@@ -4,6 +4,7 @@
 //! readers, serializer, and encodings, through their mirrors here.
 
 mod artifacts;
+mod encodings;
 mod guard;
 mod readers;
 mod values;

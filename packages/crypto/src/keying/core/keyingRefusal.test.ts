@@ -11,6 +11,7 @@ import {
 } from "../../principalState/principalPolicyValidationError";
 import { keyingRefusalToError } from "./coreRefusal";
 import { documentKeyingClient } from "./documentKeyingClient";
+import { principalKeyingClient } from "./principalKeyingClient";
 import {
   KEYING_VERIFICATION_CODES,
   KeyingVerificationError,
@@ -139,4 +140,15 @@ test("a refusal the core sends arrives as the error it names", () => {
       "content record nonce domain must be a plain object",
     ),
   );
+});
+
+test("a plain error the core sends arrives as a plain error", () => {
+  const { outcome } = principalKeyingClient.principalHistoryIndexLeaf({
+    state: { json: "[]", notes: [] },
+  });
+  const error = keyingRefusalToError(
+    outcome.case === "refusal" ? outcome.value : undefined,
+  );
+  expect(error.constructor).toBe(Error);
+  expect(error.message).toBe("principal history leaf needs a principal state");
 });

@@ -1,5 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import fc from "fast-check";
+import { computeContainerAccessStructuralHash } from "../containerAccess/containerAccessState";
+import { principalHistoryIndexLeaf } from "../principalPolicyHistory/principalPolicyHistoryIndex";
+import { computeDevicePairingCommitment } from "../userDeviceState/devicePairing";
 import { computeContentRecordNonceDomainHash } from "../writeHeader/writeHeader";
 import type { ContentRecordNonceDomain } from "../writeHeader/writeHeaderTypes";
 import {
@@ -7,7 +10,12 @@ import {
   canonicalJson,
   refusedValue,
 } from "./canonicalJson.testFixtures";
-import { legacyContentRecordNonceDomainHash } from "./legacyKeyingSeeds.testFixtures";
+import {
+  legacyContainerAccessStructuralHash,
+  legacyContentRecordNonceDomainHash,
+  legacyDevicePairingCommitment,
+  legacyPrincipalHistoryIndexLeaf,
+} from "./legacyKeyingSeeds.testFixtures";
 import { KeyingVerificationError } from "./verificationError";
 
 /*
@@ -112,6 +120,30 @@ const nonceDomain: ContentRecordNonceDomain = {
   contentRecordId: UUID,
 };
 
+const structural = {
+  parentContainerId: "container-parent",
+  parentManifestHash: HASH,
+  systemSlot: `sys_v1_${"A-_z0".repeat(8)}abc`,
+  metadataDocumentId: "document-metadata",
+};
+
+const leafFields = {
+  principalType: "group",
+  principalId: "group-1",
+  version: 7,
+  keyEpoch: 2,
+  keyFingerprint: HASH,
+  stateHash: HASH,
+  signature: "c2lnbmF0dXJl",
+};
+
+const pairing = {
+  pairingId: "pairing-1",
+  deviceId: UUID,
+  signingPublicKey: "c2lnbmluZw==",
+  encapsulationPublicKey: "ZW5jYXBzdWxhdGlvbg==",
+};
+
 // Each hash is typed for the artifact it reads; the property hands it more.
 type Hash = (value: never) => unknown;
 const SEEDS: readonly (readonly [
@@ -126,7 +158,29 @@ const SEEDS: readonly (readonly [
     computeContentRecordNonceDomainHash,
     legacyContentRecordNonceDomainHash,
   ],
+  [
+    "computeContainerAccessStructuralHash",
+    structural,
+    computeContainerAccessStructuralHash,
+    legacyContainerAccessStructuralHash,
+  ],
+  [
+    "principalHistoryIndexLeaf",
+    leafFields,
+    principalHistoryIndexLeaf,
+    legacyPrincipalHistoryIndexLeaf,
+  ],
+  [
+    "computeDevicePairingCommitment",
+    pairing,
+    computeDevicePairingCommitment,
+    legacyDevicePairingCommitment,
+  ],
 ];
+
+/** The hashes that read a whole artifact, and those over a value's fields. */
+const ARTIFACT_HASHES = SEEDS.slice(0, 2);
+const FIELD_HASHES = SEEDS.slice(2);
 
 describe("keying hashes in the core answer as their TypeScript did", () => {
   for (const [name, valid, hash, legacy] of SEEDS) {
@@ -143,7 +197,9 @@ describe("keying hashes in the core answer as their TypeScript did", () => {
         { numRuns: PROPERTY_RUNS },
       );
     });
+  }
 
+  for (const [name, , hash, legacy] of ARTIFACT_HASHES) {
     test(`${name} of what is not an object`, async () => {
       for (const value of [undefined, null, 1, "text", [], new Map()]) {
         expect(await outcomeOf(() => hash(value as never))).toEqual(
@@ -152,6 +208,25 @@ describe("keying hashes in the core answer as their TypeScript did", () => {
       }
     });
   }
+
+  test("a hash over a value's fields reads them from any value", async () => {
+    // A field is read as a property, so a value of any kind has them or not.
+    class State {
+      readonly principalType = "group";
+    }
+    for (const value of [new State(), "text", 1, [], new Map()]) {
+      for (const [, , hash, legacy] of FIELD_HASHES) {
+        expect(await outcomeOf(() => hash(value as never))).toEqual(
+          await outcomeOf(() => legacy(value as never)),
+        );
+      }
+    }
+    // Reading a field of nothing throws where it is read, not in the promise.
+    expect(() => principalHistoryIndexLeaf(null as never)).toThrow(TypeError);
+    expect(() => computeDevicePairingCommitment(undefined as never)).toThrow(
+      TypeError,
+    );
+  });
 });
 
 describe("where the core's answer differs from the TypeScript's", () => {
@@ -181,6 +256,37 @@ describe("where the core's answer differs from the TypeScript's", () => {
         "content record nonce domain is larger than a keying request carries",
       ],
     });
+    const long = "a".repeat(64 * 1024);
+    const others: readonly (readonly [() => unknown, string])[] = [
+      [
+        () =>
+          computeContainerAccessStructuralHash({
+            ...structural,
+            metadataDocumentId: long,
+          }),
+        "container access structural state",
+      ],
+      [
+        () =>
+          principalHistoryIndexLeaf({
+            ...leafFields,
+            signature: long,
+          } as never),
+        "principal history leaf",
+      ],
+      [
+        () => computeDevicePairingCommitment({ ...pairing, pairingId: long }),
+        "device pairing commitment",
+      ],
+    ];
+    for (const [hash, label] of others) {
+      expect(await outcomeOf(hash)).toEqual({
+        refused: [
+          "invalid_shape",
+          `${label} is larger than a keying request carries`,
+        ],
+      });
+    }
     // A shorter one crosses: the bound is on the whole text.
     const fits = { ...nonceDomain, organizationId: "a".repeat(60 * 1024) };
     expect(

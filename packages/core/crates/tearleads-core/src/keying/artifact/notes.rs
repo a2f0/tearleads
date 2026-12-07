@@ -204,7 +204,15 @@ fn note_fits(json: &CanonicalJson<'_>, path: &[String], kind: JsValueKind, utf16
         return false;
     };
     match last {
-        Some(_) => target.as_object().is_some(),
+        // The name of a property with a lone surrogate is spelled with a
+        // `U+FFFD` in place of it.
+        Some(name) => {
+            target.as_object().is_some()
+                && (kind != JsValueKind::IllFormedKey
+                    || name
+                        .chars()
+                        .any(|character| character == char::REPLACEMENT_CHARACTER))
+        }
         None => kind.has_stand_in(target, utf16),
     }
 }

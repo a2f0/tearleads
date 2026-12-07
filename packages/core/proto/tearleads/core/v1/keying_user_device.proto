@@ -1,0 +1,30 @@
+syntax = "proto3";
+
+package tearleads.core.v1;
+
+import "tearleads/core/v1/keying.proto";
+
+// Verification of a user's signed device state: the device chain, its key
+// epochs and keyrings, and device pairing.
+//
+// An untrusted artifact crosses as an `ArtifactJson`. A response holds its
+// result or one `KeyingRefusal`, and names the signatures its result depends
+// on as `SignatureObligation`s; the core never checks a signature. A secret
+// crosses as `bytes` in a message that is wiped when it is dropped.
+service UserDeviceStateService {
+  rpc DevicePairingCommitment(DevicePairingCommitmentRequest) returns (DevicePairingCommitmentResponse);
+}
+
+// `pairing` is a pairing's id and the new device's id and public keys.
+message DevicePairingCommitmentRequest {
+  ArtifactJson pairing = 1;
+}
+
+// `digest` is the SHA-256 of canonical JSON of
+// `{"domain": "tearleads.device-pairing.commitment", "payload": <pairing>}`.
+message DevicePairingCommitmentResponse {
+  oneof outcome {
+    bytes digest = 1;
+    KeyingRefusal refusal = 2;
+  }
+}

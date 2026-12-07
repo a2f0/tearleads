@@ -16,16 +16,24 @@
 //!   serializer does.
 //! - A [`KeyingRefusal`] is the error the TypeScript threw; [`refuse`] is
 //!   `throwVerification`.
+//! - [`Obligations`] holds the signatures a verifier reached. The core never
+//!   checks a signature: `@tearleads/crypto` checks them, in order.
 //! - [`limits`] holds the bounds verifiers enforce.
 //!
-//! Each keying service has a module of its own below, [`document`] the first.
-//! The crate's README says how to port a verifier into one.
+//! Each keying service has a module of its own below: [`document`],
+//! [`container`], [`principal`], and [`device`]. The crate's README says how
+//! to port a verifier into one.
 
 mod artifact;
+pub mod base64;
+pub mod container;
+pub mod device;
 pub mod document;
 pub mod enums;
 mod error;
 pub mod limits;
+mod obligation;
+pub mod principal;
 pub mod reader;
 mod signed_at;
 pub mod signed_name;
@@ -43,4 +51,5 @@ pub use self::error::{
     KeyingRefusal, KeyingRefusalKind, KeyingResult, KeyingVerificationCode,
     PrincipalPolicyValidationCode, refuse, refuse_error, refuse_principal_policy,
 };
+pub use self::obligation::{Obligations, SignatureObligation, decode_canonical_signature};
 pub use self::signed_at::is_canonical_signed_at;

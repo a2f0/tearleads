@@ -1,6 +1,6 @@
 import { base64ToBytes, bytesToBase64 } from "@tearleads/encoding";
 import { ML_KEM1024_PUBLIC_KEY_BYTES } from "../../encapsulation/generateKeyPair";
-import { hmacSha256Tag, sha256 } from "../../primitives/hashClient";
+import { hmacSha256Tag } from "../../primitives/hashClient";
 import { bytesToHex, hexToBytes } from "../../primitives/hex";
 import {
   ML_DSA87_PUBLIC_KEY_BYTES,
@@ -8,9 +8,13 @@ import {
 } from "../../signing/generateKeyPair";
 import { sign } from "../../signing/sign";
 import { verify } from "../../signing/verify";
+import { encodeArtifactJson } from "../core/artifactJson";
 import { serializeKeyingCanonicalJson } from "../core/canonical";
+import { digestHex, recordArtifactBound } from "../core/coreKeying";
+import { userDeviceStateClient } from "../core/userDeviceStateClient";
 
 const TEXT_ENCODER = new TextEncoder();
+const PAIRING_BOUND = recordArtifactBound("device pairing commitment");
 
 export const DEVICE_PAIRING_TOKEN_PREFIX = "tearleads-pair:v1:";
 export const DEVICE_PAIRING_NONCE_BYTES = 16;
@@ -152,19 +156,18 @@ export function verifyDevicePairingRequest(
 export function computeDevicePairingCommitment(
   input: DevicePairingRequestInput & { readonly pairingId: string },
 ): string {
-  const message = TEXT_ENCODER.encode(
-    serializeKeyingCanonicalJson({
-      domain: "tearleads.device-pairing.commitment",
-      payload: {
-        version: 1,
+  const { outcome } = userDeviceStateClient.devicePairingCommitment({
+    pairing: encodeArtifactJson(
+      {
         pairingId: input.pairingId,
         deviceId: input.deviceId,
         signingPublicKey: input.signingPublicKey,
         encapsulationPublicKey: input.encapsulationPublicKey,
       },
-    }),
-  );
-  return bytesToHex(sha256(message));
+      PAIRING_BOUND,
+    ),
+  });
+  return digestHex(outcome);
 }
 
 /**

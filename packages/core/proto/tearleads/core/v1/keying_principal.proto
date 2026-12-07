@@ -1,0 +1,33 @@
+syntax = "proto3";
+
+package tearleads.core.v1;
+
+import "tearleads/core/v1/keying.proto";
+
+// Verification of the artifacts that say who a group or an organization is:
+// principal states, principal policies and their history, and organization
+// authorizations.
+//
+// An untrusted artifact crosses as an `ArtifactJson`. A response holds its
+// result or one `KeyingRefusal`, and names the signatures its result depends
+// on as `SignatureObligation`s; the core never checks a signature. These
+// messages carry signed or served artifacts, never a secret.
+service PrincipalKeyingService {
+  rpc PrincipalHistoryIndexLeaf(PrincipalHistoryIndexLeafRequest) returns (PrincipalHistoryIndexLeafResponse);
+}
+
+// `state` is a signed principal state. The leaf covers its principal, version,
+// key epoch, key fingerprint, state hash, and signature, and nothing else of
+// it.
+message PrincipalHistoryIndexLeafRequest {
+  ArtifactJson state = 1;
+}
+
+// `digest` is the SHA-256 of those fields, framed under
+// `tearleads.keying.principal-history-leaf`.
+message PrincipalHistoryIndexLeafResponse {
+  oneof outcome {
+    bytes digest = 1;
+    KeyingRefusal refusal = 2;
+  }
+}

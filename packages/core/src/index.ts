@@ -25,6 +25,10 @@ export {
 } from "./generated/tearleads/core/v1/identity_client";
 export { SeedPhraseStatus } from "./generated/tearleads/core/v1/identity_pb";
 export {
+  type ContainerKeyingServiceClient,
+  createContainerKeyingServiceClient,
+} from "./generated/tearleads/core/v1/keying_container_client";
+export {
   createDocumentKeyingServiceClient,
   type DocumentKeyingServiceClient,
 } from "./generated/tearleads/core/v1/keying_document_client";
@@ -34,7 +38,16 @@ export {
   type KeyingRefusal,
   KeyingVerificationCode,
   PrincipalPolicyValidationCode,
+  type SignatureObligation,
 } from "./generated/tearleads/core/v1/keying_pb";
+export {
+  createPrincipalKeyingServiceClient,
+  type PrincipalKeyingServiceClient,
+} from "./generated/tearleads/core/v1/keying_principal_client";
+export {
+  createUserDeviceStateServiceClient,
+  type UserDeviceStateServiceClient,
+} from "./generated/tearleads/core/v1/keying_user_device_client";
 export {
   createPqcServiceClient,
   type PqcServiceClient,

@@ -1,7 +1,10 @@
 import { referencedPrincipalKey } from "../access/accessEvent";
 import { normalizeContainerKekWrappingPublicKey } from "../containerKek/containerKekWrapping";
+import { encodeArtifactJson } from "../core/artifactJson";
 import { computeKeyingDomainHash } from "../core/canonical";
 import type { KeyingCanonicalPayload } from "../core/canonicalJsonTypes";
+import { containerKeyingClient } from "../core/containerKeyingClient";
+import { digestHex, recordArtifactBound } from "../core/coreKeying";
 import {
   assertExactKeys,
   normalizeContainerAccessLevel,
@@ -23,7 +26,6 @@ import type { ReferencedUserDeviceHead } from "../userDeviceState/userDeviceStat
 import {
   normalizeContainerAccessMetadata,
   normalizeContainerAccessStructural,
-  normalizeContainerAccessStructuralState,
 } from "./containerAccessStructure";
 import type {
   ContainerAccessKeyState,
@@ -35,6 +37,10 @@ import type {
   ContainerGrantPrincipalHead,
 } from "./containerAccessTypes";
 import { normalizeContainerGrantPrincipalHeads } from "./containerGrantPrincipalHead";
+
+const STRUCTURAL_BOUND = recordArtifactBound(
+  "container access structural state",
+);
 
 export function normalizeContainerDirectGrant(
   value: unknown,
@@ -306,17 +312,17 @@ export function normalizeContainerAccessManifestState(
   };
 }
 
+/**
+ * The hash a container access manifest commits to as its `structuralHash`:
+ * the state is normalized and hashed by `@tearleads/core`, in one call.
+ */
 export async function computeContainerAccessStructuralHash(
   structural: ContainerAccessStructural & ContainerAccessMetadata,
 ): Promise<string> {
-  const payload: KeyingCanonicalPayload<
-    ContainerAccessStructural & ContainerAccessMetadata
-  > = normalizeContainerAccessStructuralState(structural);
-
-  return computeKeyingDomainHash(
-    "tearleads.keying.container-access-structural",
-    payload,
-  );
+  const { outcome } = containerKeyingClient.containerAccessStructuralHash({
+    structural: encodeArtifactJson(structural, STRUCTURAL_BOUND),
+  });
+  return digestHex(outcome);
 }
 
 export async function computeContainerDirectGrantRoot(
