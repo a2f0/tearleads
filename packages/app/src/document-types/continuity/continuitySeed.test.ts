@@ -13,6 +13,7 @@ import { continuityDocuments, type SeedDocument } from "./seedDocuments";
 interface Detail {
   readonly title: string;
   readonly imageCount?: number;
+  readonly pageCount?: number;
   readonly attributeCount?: number;
   readonly avatar?: string;
 }
@@ -107,12 +108,14 @@ test("pinned Continuity yields every promised document, title, image, and tracke
     ["birth_certificate", [expected.birthCertificate]],
     ["credit_card", [expected.creditCard]],
     ["image", expected.photos],
+    ["pdf", expected.pdfs],
     ["tool", expected.tools],
     ["appliance", expected.appliances],
     ["weight", [expected.weight]],
     ["blood_pressure", [expected.bloodPressure]],
     ["passcode", expected.passcodes],
   ];
+  expect(expected.pdfs.length).toBeGreaterThanOrEqual(3);
   for (const [kind, details] of promised) {
     const ofKind = promisedDocuments.filter(
       (document) => document.kind === kind,
@@ -126,6 +129,11 @@ test("pinned Continuity yields every promised document, title, image, and tracke
       const [document] = matches;
       if (!document) throw new Error(`Missing fixture for ${detail.title}`);
       expect(document.attachments).toHaveLength(detail.imageCount ?? 0);
+      const { byteLength, mimeType, pageCount } = document.fields ?? {};
+      if (kind === "pdf") {
+        expect(mimeType).toBe("application/pdf");
+        expect(pageCount).toBe(String(detail.pageCount));
+      }
       if (kind === "passcode") {
         expect(document.rows ?? []).toHaveLength(detail.attributeCount ?? 0);
       } else {
@@ -137,9 +145,15 @@ test("pinned Continuity yields every promised document, title, image, and tracke
         detail.avatar,
       );
       for (const attachment of document.attachments) {
-        expect((await readAttachment(attachment.file)).length).toBeGreaterThan(
-          0,
-        );
+        const bytes = await readAttachment(attachment.file);
+        expect(bytes.length).toBeGreaterThan(0);
+        if (kind === "pdf") {
+          expect(attachment.mimeType).toBe("application/pdf");
+          expect(bytes.length).toBe(Number(byteLength));
+          const text = new TextDecoder("ascii").decode(bytes);
+          expect(text.startsWith("%PDF-1.4\n")).toBe(true);
+          expect(text.endsWith("%%EOF\n")).toBe(true);
+        }
         if (
           (kind === "tool" || kind === "appliance") &&
           attachment.slot !== "receipt-image"

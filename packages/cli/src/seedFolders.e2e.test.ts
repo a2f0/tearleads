@@ -281,6 +281,13 @@ test("seedFolders shares each folder with its groups, seeds notes, calendars, an
     expect(writers.size).toBe(1 + note.additions.length);
 
     await expectFolderRecords(sdk, userId, familyDocs, records);
+    const expectedFamilyPdfs = family.files.filter(
+      ({ document }) => document.kind === "pdf",
+    );
+    expect(expectedFamilyPdfs.length).toBeGreaterThan(0);
+    expect(
+      familyDocs.filter(({ snapshot }) => snapshot.documentKind === "pdf"),
+    ).toHaveLength(expectedFamilyPdfs.length);
 
     const albumId = rootFolder(session, nodes, album.name);
     expect(await groupAccess(sdk, family.name, albumId)).toEqual(["write"]);
