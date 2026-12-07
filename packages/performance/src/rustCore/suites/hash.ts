@@ -181,8 +181,7 @@ function sha256Operations(
       group: "SHA-256",
       label: "Key fingerprint (1,568 B public key)",
       iterationsPerSample: 6000,
-      // `toFingerprint` is still WebCrypto: see the note on the suite.
-      activeBackend: "js",
+      activeBackend: "rust-wasm",
       runActive: async () => {
         await toFingerprint(publicKey);
       },
@@ -241,11 +240,8 @@ async function prepare({
 }
 
 /**
- * Slice 1A: SHA-256, HMAC-SHA256, and HKDF-SHA256 on `HashService`.
- *
- * Fingerprints stay on WebCrypto. `toFingerprint` computes every canonical
- * keying hash, and callers rely on its digest settling in a later task: with
- * a synchronous digest the app's dual-pane restore tests stop converging.
+ * Slices 1A and 1D: SHA-256, HMAC-SHA256, HKDF-SHA256, and key fingerprints
+ * on `HashService`.
  */
 export const hashSuite: BenchmarkSuite = {
   id: "hash",

@@ -1,4 +1,5 @@
 import { expect, spyOn } from "bun:test";
+import * as tearleadsCrypto from "@tearleads/crypto";
 import type { KnownProjectionCitationsRequest } from "@tearleads/validators/request";
 import {
   type ContainerWriterProjectionResponse,
@@ -166,15 +167,20 @@ testApiClient(
 );
 
 testApiClient(
-  "slow KEK level digests stay within the citation bound and its abort",
+  "a slow citation preparation stays within the citation bound and its abort",
   async () => {
     const hints = serve();
     const kek = projection().containerKeks[0];
     if (!kek) throw new Error("fixture KEK missing");
     const level = containerKekWireLevel(kek);
-    const hashing = createDeferred<void>();
-    const digest = spyOn(crypto.subtle, "digest").mockImplementation(() => {
-      hashing.resolve();
+    const preparing = createDeferred<void>();
+    // Preparation hashes each KEK level in the Rust core, which cannot stall
+    // between tasks, so the stall is the preparation itself.
+    const preparation = spyOn(
+      tearleadsCrypto,
+      "prepareHeldProjectionCitations",
+    ).mockImplementation(() => {
+      preparing.resolve();
       return new Promise(() => {});
     });
     try {
@@ -199,7 +205,7 @@ testApiClient(
         { id: projection().containerId },
         { reportErrors: false, signal: controller.signal },
       );
-      await hashing.promise;
+      await preparing.promise;
       controller.abort();
       expect(await within(pending, MANIFEST_CITATION_DEADLINE_MS / 2)).toEqual({
         settled: true,
@@ -207,7 +213,7 @@ testApiClient(
       });
       expect(hints).toEqual([undefined]);
     } finally {
-      digest.mockRestore();
+      preparation.mockRestore();
     }
   },
 );
