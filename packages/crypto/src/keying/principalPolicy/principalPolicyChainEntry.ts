@@ -87,8 +87,13 @@ export async function normalizePrincipalPolicyStateChainEntry(
   if (outcome.case !== "order") {
     return throwCoreRefusal(outcome.value);
   }
+  if (!crossed.state) {
+    throw new Error(
+      "@tearleads/core accepted a chain entry that holds no state",
+    );
+  }
   return {
-    state: entry.state,
+    state: crossed.state,
     projection: ordered(crossed.projection, outcome.value.projection),
     grants: ordered(crossed.grants, outcome.value.grants),
   };
