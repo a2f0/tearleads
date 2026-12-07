@@ -6,16 +6,15 @@ import {
   setDocumentRowFields,
 } from "../../../../data/documents/documentRowList";
 import { createPendingUpdateFields } from "../../../../data/documents/documentSync";
-import { requestDocumentStoreSync } from "../../registry";
 import type { DocumentMutationGuard, DocumentStore } from "../../types";
 import { ensureDocumentStoreReady } from "../initialization";
 import { chainQueuedWrite } from "../localWriteQueue";
-import { revalidateDocumentMutationIdentity } from "../mutationIdentityRevalidation";
 import {
-  advancePendingBaseVersion,
-  pendingDeltaSinceBase,
-  persistDocument,
-} from "../persistence";
+  finishCommittedLocalWrite,
+  revalidateMutationIdentityOrRetry,
+  runLocalWritePersistStep,
+} from "../localWriteQueue/localWriteSettlement";
+import { pendingDeltaSinceBase, persistDocument } from "../persistence";
 import {
   reportDocumentStoreWriteFailure,
   reportOrRetryBusyDocumentWrite,
@@ -25,10 +24,7 @@ import {
   type DocumentState,
   type DocumentStoreState,
 } from "../state";
-import {
-  captureDocumentStoreSyncGeneration,
-  isDocumentStoreSyncGenerationCurrent,
-} from "../sync/syncGeneration";
+import { captureDocumentStoreSyncGeneration } from "../sync/syncGeneration";
 import { resolveRowAttribution } from "./rowAttribution";
 
 // Fixed literal: a reported message must never carry row ids or field values.
@@ -48,58 +44,66 @@ async function persistRowMutation(
     return;
   }
   const generation = captureDocumentStoreSyncGeneration(state, currentDoc);
-  if (!generation) {
+  if (!generation || options.stillCurrent?.() === false) {
     return;
   }
 
-  if (options.stillCurrent?.() === false) return;
-  if (!mutate(currentDoc)) {
-    await revalidateDocumentMutationIdentity({ currentDoc, generation, state });
-    return;
-  }
-
-  const update = pendingDeltaSinceBase(state, currentDoc);
-  if (update.byteLength === 0) {
-    await revalidateDocumentMutationIdentity({ currentDoc, generation, state });
+  const mutated = mutate(currentDoc);
+  const update = mutated ? pendingDeltaSinceBase(state, currentDoc) : null;
+  const pendingUpdate =
+    update && update.byteLength > 0 ? createPendingUpdateFields(update) : null;
+  if (!pendingUpdate) {
+    const outcome = await revalidateMutationIdentityOrRetry({
+      generation,
+      state,
+      writeDoc: currentDoc,
+    });
+    if (outcome.kind === "retry") {
+      return persistRowMutation(
+        state,
+        expectedLocalWriteGeneration,
+        mutate,
+        options,
+      );
+    }
     return;
   }
   // Captured at delta time: the enqueued row proves coverage up to exactly
   // this version, so it is the frontier the persist below may publish.
   const coveredVersion = encodeVersionVector(currentDoc);
-
-  const pendingUpdate = createPendingUpdateFields(update);
-  if (!pendingUpdate) {
-    await revalidateDocumentMutationIdentity({ currentDoc, generation, state });
-    return;
-  }
   // From here until a persist covers it, the doc holds edits SQLite lacks.
   state.unsavedLocalEdits = true;
   // Row writes change neither prose nor structured fields; setReadySnapshot
   // always re-derives rows from the doc, so preserve the text/structured fields
   // in case this write overlaps an in-flight keystroke elsewhere.
-  const persisted = await persistDocument(
-    state,
-    currentDoc,
-    { snapshotEndVersion: coveredVersion },
-    {
-      pendingUpdate,
-      preserveSnapshotStructuredFields: true,
-      preserveSnapshotText: true,
-    },
+  const outcome = await runLocalWritePersistStep({
     generation,
-  );
-  if (
-    !persisted ||
-    persisted.pullContinuationSuperseded ||
-    persisted.syncIdentitySuperseded ||
-    !isDocumentStoreSyncGenerationCurrent(state, generation)
-  ) {
-    // Refused: the document was deleted while this persist was queued
-    // and the store is cleared — no state advance, no sync request.
-    return;
+    persist: () =>
+      persistDocument(
+        state,
+        currentDoc,
+        { snapshotEndVersion: coveredVersion },
+        {
+          pendingUpdate,
+          preserveSnapshotStructuredFields: true,
+          preserveSnapshotText: true,
+        },
+        generation,
+      ),
+    state,
+    writeDoc: currentDoc,
+  });
+  if (outcome.kind === "retry") {
+    return persistRowMutation(
+      state,
+      expectedLocalWriteGeneration,
+      mutate,
+      options,
+    );
   }
-  advancePendingBaseVersion(state, currentDoc);
-  requestDocumentStoreSync(state);
+  if (outcome.kind === "committed") {
+    finishCommittedLocalWrite(state, generation, currentDoc);
+  }
 }
 
 function queueRowMutation(

@@ -94,12 +94,13 @@ test("reclamation refuses a live blob whose key belongs to another organization"
 
 test("expired-stage cleanup refuses an object key outside the stage organization", async () => {
   const runtime = createServiceTestRuntime();
+  const organizationId = crypto.randomUUID();
   const stageId = crypto.randomUUID();
   const storageKey = `organizations/${crypto.randomUUID()}/blob-stages/${stageId}`;
   await uploadBlobObject(runtime.blobObjectStore, storageKey, "foreign bytes");
   await runtime.db.insert(blobStages).values({
     id: stageId,
-    organizationId: crypto.randomUUID(),
+    organizationId,
     storageKey,
     ownerUserId: crypto.randomUUID(),
     uploadId: "consumed-upload",
@@ -111,6 +112,7 @@ test("expired-stage cleanup refuses an object key outside the stage organization
   try {
     const summary = await cleanupExpiredBlobStages(runtime, {
       now: new Date(1),
+      organizationId,
     });
     expect(summary).toMatchObject({
       failedStages: 1,

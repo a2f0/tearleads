@@ -4,13 +4,6 @@ import {
   mergeVersionVectors,
   satisfiesVersionVector,
 } from "@tearleads/loro";
-import { DEFAULT_DOCUMENT_KIND } from "../../../data/documents/documentConstants";
-import {
-  type DocumentProjectorRegistry,
-  projectStoredDocumentState,
-} from "../../../data/documents/documentKinds";
-import type { DocumentSummary } from "../../../data/documents/documentSummary";
-import { normalizeEffectiveAccessLevel } from "../../../data/keying/accessLevel";
 import { errorMessage } from "../../../data/shared/errorMessage";
 import {
   type DocumentRecord,
@@ -21,11 +14,12 @@ import {
   type QueuedPendingUpdateRecord,
   runSerializedSqlMutation,
 } from "../../../workflows/documents";
+import { documentSummaryFromRecord } from "../documentRecordSummary";
 import { requestDocumentStoreSync } from "../registry";
 import { maybeCompactDocumentHistory } from "./history/documentHistoryCompaction";
 import {
-  importDurableDocumentHistory,
-  installDurableDocumentReload,
+  type DocumentMutationSettlement,
+  settleDocumentRecordInMutation,
 } from "./history/durableDocumentReload";
 import { runDocumentOrphanMaintenance } from "./orphanMaintenance";
 import {
@@ -36,50 +30,12 @@ import {
   type SaveDocumentRecordOptions,
   setReadySnapshot,
 } from "./state";
-import { createFreshPeerStoredDocument } from "./storedDocument";
 import { createdRemoteIdentityPersistenceHooks } from "./sync/createdRemoteIdentity";
 import {
   type DocumentStoreSyncGeneration,
+  isDocumentStoreSyncGenerationContextCurrent as isSyncGenerationContextCurrent,
   isDocumentStoreSyncGenerationCurrent as isSyncGenerationCurrent,
 } from "./sync/syncGeneration";
-
-/** The title Explorer lists for a stored record. */
-export function documentTitleFromRecord(
-  record: DocumentRecord,
-  documentProjectors: DocumentProjectorRegistry,
-): string {
-  return (
-    record.title ??
-    projectStoredDocumentState(
-      {
-        documentKind: record.documentKind ?? DEFAULT_DOCUMENT_KIND,
-        structuredFields: {},
-        text: record.text,
-      },
-      documentProjectors,
-    ).title
-  );
-}
-
-export function documentSummaryFromRecord(
-  record: DocumentRecord,
-  updatedAt: string,
-  documentProjectors: DocumentProjectorRegistry,
-): DocumentSummary {
-  return {
-    accessStateHash: record.accessStateHash ?? null,
-    effectiveAccessLevel: normalizeEffectiveAccessLevel(
-      record.effectiveAccessLevel,
-    ),
-    icon: record.icon && record.icon.length > 0 ? record.icon : null,
-    id: record.id,
-    containerId: record.containerId,
-    documentKind: record.documentKind ?? DEFAULT_DOCUMENT_KIND,
-    documentId: record.documentId,
-    title: documentTitleFromRecord(record, documentProjectors),
-    updatedAt,
-  };
-}
 
 function toPersistedDocumentRecord(
   persisted: NonNullable<Awaited<ReturnType<typeof persistDocumentState>>>,
@@ -122,7 +78,58 @@ function pendingBaseVersionForSave(
 
 type PersistDocumentRecordOptions = SaveDocumentRecordOptions & {
   assignsCreatedRemoteDocumentId?: boolean | undefined;
+  /**
+   * Install the winning durable history synchronously inside the serialized SQL
+   * mutation on a CAS loss so no local write can commit between the durable
+   * read and replacement install. Omitted during initial creation where
+   * `state.doc` is still null and initialization installs the live document.
+   */
+  reloadOnSuperseded?: boolean | undefined;
 };
+
+type SaveMutationSettlement =
+  | { readonly kind: "unsettled" }
+  | DocumentMutationSettlement;
+
+function createSaveCurrencyGuards(
+  state: DocumentStoreState,
+  expectedGeneration: DocumentStoreSyncGeneration | undefined,
+  stillCurrent: (() => boolean) | undefined,
+) {
+  return {
+    isContextCurrent: () =>
+      (!expectedGeneration ||
+        isSyncGenerationContextCurrent(state, expectedGeneration)) &&
+      stillCurrent?.() !== false,
+    isCurrent: () =>
+      (!expectedGeneration ||
+        isSyncGenerationCurrent(state, expectedGeneration)) &&
+      stillCurrent?.() !== false,
+  };
+}
+
+function emitCommittedDocumentSummary(input: {
+  createsPlacement: boolean;
+  nextRecord: DocumentRecord;
+  patch: Partial<DocumentRecord>;
+  previousDocumentId: string | null;
+  state: DocumentStoreState;
+  updatedAt: string | undefined;
+}): void {
+  if (input.updatedAt === undefined) return;
+  const { nextRecord, state } = input;
+  state.effects.emitPersistedDocument(
+    state.runtime.state.domainScope,
+    documentSummaryFromRecord(
+      nextRecord,
+      input.updatedAt,
+      state.runtime.infra.documentProjectors,
+    ),
+    input.createsPlacement ||
+      Object.hasOwn(input.patch, "containerId") ||
+      input.previousDocumentId !== nextRecord.documentId,
+  );
+}
 
 // Nullable without a generation too: an update-persist refuses (returns
 // null) when the durable row was deleted while the persist was queued — the
@@ -136,25 +143,30 @@ export async function saveDocumentRecord(
   expectedGeneration?: DocumentStoreSyncGeneration,
   commitSideEffect?: (transactionExecSql: ExecSql) => Promise<void>,
 ): Promise<PersistedDocumentRecord | null> {
-  const isCurrent = () =>
-    (!expectedGeneration ||
-      isSyncGenerationCurrent(state, expectedGeneration)) &&
-    options.stillCurrent?.() !== false;
+  const { isContextCurrent, isCurrent } = createSaveCurrencyGuards(
+    state,
+    expectedGeneration,
+    options.stillCurrent,
+  );
   const createsPlacement = state.record === null;
   const previousDocumentId = state.record?.documentId ?? null;
   const pendingBaseVersion = pendingBaseVersionForSave(state, options);
+  const createdIdentityHooks = createdRemoteIdentityPersistenceHooks({
+    assignsCreatedRemoteDocumentId:
+      options.assignsCreatedRemoteDocumentId === true,
+    currentDoc,
+    isCurrent,
+    previousDocumentId,
+    state,
+  });
+  const settlementRef: { current: SaveMutationSettlement } = {
+    current: { kind: "unsettled" },
+  };
   const persistenceInput = {
     acceptedPendingUpdateIds: options.acceptedPendingUpdateIds,
     attachmentRemoval: options.attachmentRemoval,
     attachmentStaging: options.attachmentStaging,
-    ...createdRemoteIdentityPersistenceHooks({
-      assignsCreatedRemoteDocumentId:
-        options.assignsCreatedRemoteDocumentId === true,
-      currentDoc,
-      isCurrent,
-      previousDocumentId,
-      state,
-    }),
+    canAdoptCreatedDocumentId: createdIdentityHooks.canAdoptCreatedDocumentId,
     clearRestoredFromBackup: options.clearRestoredFromBackup,
     clearSyncFailure: options.clearSyncFailure,
     ...(commitSideEffect ? { commitSideEffect } : {}),
@@ -171,6 +183,18 @@ export async function saveDocumentRecord(
     historyUpdates: options.historyUpdates,
     pendingUpdate: options.pendingUpdate,
     localId: state.localId,
+    onSettledInMutation: (
+      result: NonNullable<Awaited<ReturnType<typeof persistDocumentState>>>,
+    ) => {
+      createdIdentityHooks.onSettledInMutation(result);
+      if (!isCurrent()) return;
+      settlementRef.current = settleDocumentRecordInMutation({
+        previousDocumentId,
+        reloadOnSuperseded: options.reloadOnSuperseded === true,
+        result,
+        state,
+      });
+    },
     // Persist the durable outgoing-delta marker with every snapshot write so a
     // restart restores it (see initializeDocumentStore). A device-first
     // deferRemoteSync write leaves it BEHIND the snapshot version on purpose;
@@ -179,86 +203,38 @@ export async function saveDocumentRecord(
     patch: { ...patch, pendingBaseVersion },
     persistence: state.persistence,
   };
-  const persistedDocumentState =
+  const persistedDocumentState = await persistDocumentState(
     expectedGeneration || options.stillCurrent
-      ? await persistDocumentState({
-          ...persistenceInput,
-          // persistDocumentState rechecks after its own pre-save awaits and then
-          // immediately claims the executor mutation queue. A reset before that
-          // point aborts; a reset afterward cannot let replacement writes overtake.
-          canStartDurableMutation: isCurrent,
-        })
-      : await persistDocumentState(persistenceInput);
+      ? { ...persistenceInput, canStartDurableMutation: isCurrent }
+      : persistenceInput,
+  );
   if (!persistedDocumentState) {
     // With a stale generation the teardown that invalidated it owns the
     // state. A refused birth never owned a durable row and remains retryable.
     // For an existing record, refusal means another subsystem deleted its
     // durable row (the resurrect guard): retire that store so callers cannot
     // keep advancing state or syncing a document that no longer exists.
-    if (!createsPlacement && isCurrent()) {
-      markDocumentStoreRemoved(state);
-    }
+    if (!createsPlacement && isCurrent()) markDocumentStoreRemoved(state);
     void runDocumentOrphanMaintenance(state);
     return null;
   }
-  const { record: nextRecord, updatedAt } = persistedDocumentState;
-  if (!isCurrent()) {
-    return null;
+  const settlement = settlementRef.current;
+  if (settlement.kind === "unsettled") return null;
+  settlement.flushEffects();
+  const persistedRecord = toPersistedDocumentRecord(persistedDocumentState);
+  if (settlement.kind === "reloaded") {
+    return persistedRecord;
   }
-
-  state.record = persistedDocumentState.record;
-  state.pullContinuation = nextRecord.pullContinuation ?? null;
-  if (persistedDocumentState.pullContinuationSuperseded) {
-    state.pendingBaseVersion =
-      nextRecord.pendingBaseVersion ?? nextRecord.snapshotEndVersion;
-  }
-  if (previousDocumentId !== nextRecord.documentId) {
-    state.effects.registerDocumentIdentity(
-      state.runtime.state.domainScope,
-      nextRecord.id,
-      nextRecord.documentId,
-    );
-  }
-  if (updatedAt !== undefined) {
-    state.effects.emitPersistedDocument(
-      state.runtime.state.domainScope,
-      documentSummaryFromRecord(
-        nextRecord,
-        updatedAt,
-        state.runtime.infra.documentProjectors,
-      ),
-      createsPlacement ||
-        Object.hasOwn(patch, "containerId") ||
-        previousDocumentId !== nextRecord.documentId,
-    );
-  }
-  return toPersistedDocumentRecord(persistedDocumentState);
-}
-
-async function reloadSupersededDocumentState(
-  state: DocumentStoreState,
-  isCurrent: () => boolean,
-  historyRestoreState: PersistedDocumentRecord["historyRestoreState"],
-  previousDocumentId: string | null,
-  durableRecord: DocumentRecord,
-): Promise<DocumentState | null> {
-  if (historyRestoreState === undefined) {
-    throw new Error("Superseded document state omitted its durable history");
-  }
-  const replacementDoc = await createFreshPeerStoredDocument();
-  importDurableDocumentHistory(replacementDoc, historyRestoreState);
-  if (!isCurrent()) {
-    return null;
-  }
-  installDurableDocumentReload({
-    durableRecord,
+  if (!isContextCurrent()) return null;
+  emitCommittedDocumentSummary({
+    createsPlacement,
+    nextRecord: persistedDocumentState.record,
+    patch,
     previousDocumentId,
-    preserveQueuedWritesWhenIdentityMatches: true,
-    registerIdentityChange: false,
-    replacementDoc,
     state,
+    updatedAt: persistedDocumentState.updatedAt,
   });
-  return replacementDoc;
+  return persistedRecord;
 }
 
 export async function persistDocument(
@@ -269,16 +245,16 @@ export async function persistDocument(
   expectedGeneration?: DocumentStoreSyncGeneration,
   commitSideEffect?: (transactionExecSql: ExecSql) => Promise<void>,
 ): Promise<PersistedDocumentRecord | null> {
-  const isCurrent = () =>
-    (!expectedGeneration ||
-      isSyncGenerationCurrent(state, expectedGeneration)) &&
-    options.stillCurrent?.() !== false;
-  const previousDocumentId = state.record?.documentId ?? null;
+  const { isContextCurrent, isCurrent } = createSaveCurrencyGuards(
+    state,
+    expectedGeneration,
+    options.stillCurrent,
+  );
   const persistedRecord = await saveDocumentRecord(
     state,
     currentDoc,
     patch,
-    options,
+    { ...options, reloadOnSuperseded: true },
     expectedGeneration,
     commitSideEffect,
   );
@@ -286,9 +262,9 @@ export async function persistDocument(
     state,
     currentDoc,
     persistedRecord,
-    previousDocumentId,
     options,
     isCurrent,
+    isContextCurrent,
   );
 }
 
@@ -297,40 +273,36 @@ export async function publishPersistedDocument(
   state: DocumentStoreState,
   currentDoc: DocumentState,
   persistedRecord: PersistedDocumentRecord | null,
-  previousDocumentId: string | null,
   options: SaveDocumentRecordOptions,
   isCurrent: () => boolean,
+  isContextCurrent: () => boolean = isCurrent,
 ): Promise<PersistedDocumentRecord | null> {
   if (!persistedRecord) return null;
-  if (!isCurrent()) return null;
-
   if (
     persistedRecord.syncIdentitySuperseded ||
     persistedRecord.pullContinuationSuperseded
   ) {
-    // Reload the winning durable checkpoint/tail on every CAS loss, including
-    // another pane's history or security-context changes. A rejected sync
-    // candidate remains isolated from the live document and editor.
-    const replacementDoc = await reloadSupersededDocumentState(
-      state,
-      isCurrent,
-      persistedRecord.historyRestoreState,
-      previousDocumentId,
-      persistedRecord.record,
-    );
-    if (!replacementDoc) return null;
+    // Superseded saves already installed the winning durable history inside
+    // `saveDocumentRecord`'s serialized SQL mutation.
     return persistedRecord;
+  }
+
+  // The save already committed in SQLite. If a same-identity reload replaced
+  // `currentDoc` afterward, the replacement doc already carries this commit:
+  // skip publishing the retired `currentDoc` while returning the record so the
+  // writer knows its commit landed and does not re-apply it.
+  if (!isCurrent()) {
+    return isContextCurrent() ? persistedRecord : null;
   }
 
   setReadySnapshot(
     state,
     currentDoc,
     state.snapshot.syncing,
-    options.preserveSnapshotText && !persistedRecord.pullContinuationSuperseded
+    options.preserveSnapshotText
       ? state.snapshot.text
       : persistedRecord.record.text,
-    options.preserveSnapshotStructuredFields &&
-      !persistedRecord.pullContinuationSuperseded
+    options.preserveSnapshotStructuredFields
       ? state.snapshot.structuredFields
       : undefined,
   );

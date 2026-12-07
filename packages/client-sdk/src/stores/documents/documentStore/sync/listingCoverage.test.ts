@@ -59,7 +59,7 @@ afterEach(() => {
 
 /** A loaded store for a remote record that has completed a pull. */
 async function createLoadedStore(record: Record<string, unknown> = {}) {
-  const doc = await createFreshPeerStoredDocument();
+  const doc = createFreshPeerStoredDocument();
   const delayedSyncs: number[] = [];
   const runtime = {
     apiClient: {},

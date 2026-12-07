@@ -136,7 +136,9 @@ export async function recoverDroppedAttachmentSlots(
   if (!persistedCurrent(persisted)) {
     return;
   }
-  advancePendingBaseVersion(state, doc);
+  if (state.doc === doc) {
+    advancePendingBaseVersion(state, doc);
+  }
   state.runtime.util.log(
     `Documents: recovered ${recovered.length} attachment slot(s) from pending uploads after an interrupted write.`,
   );

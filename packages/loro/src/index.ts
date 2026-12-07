@@ -34,6 +34,7 @@ export {
   type VersionVectorSpan,
   versionVectorsEqual,
 } from "./document";
+export { createFreshPeerDocument } from "./freshPeerDocument";
 export {
   DEFAULT_HISTORY_SEGMENT_MAX_BYTES,
   DEFAULT_HISTORY_SEGMENT_TARGET_BYTES,

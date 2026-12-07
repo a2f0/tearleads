@@ -1,4 +1,8 @@
-import { createDocument, derivePeerId } from "@tearleads/loro";
+import {
+  createDocument,
+  createFreshPeerDocument,
+  derivePeerId,
+} from "@tearleads/loro";
 import { ensureDocumentAttachmentStructure } from "../../../data/documents/documentContent";
 import { ensureDocumentRowsStructure } from "../../../data/documents/documentRowList";
 import { DOCUMENTS_APP_KIND } from "../../../workflows/documents";
@@ -8,13 +12,16 @@ import {
 } from "../../../workflows/sync/coordination";
 import type { DocumentState, DocumentStoreState } from "./state";
 
+function initializeStoredDocumentStructure(doc: DocumentState): DocumentState {
+  ensureDocumentAttachmentStructure(doc);
+  ensureDocumentRowsStructure(doc);
+  return doc;
+}
+
 async function createStoredDocumentWithSeed(
   peerSeed: string,
 ): Promise<DocumentState> {
-  const createdDoc = await createDocument(peerSeed);
-  ensureDocumentAttachmentStructure(createdDoc);
-  ensureDocumentRowsStructure(createdDoc);
-  return createdDoc;
+  return initializeStoredDocumentStructure(await createDocument(peerSeed));
 }
 
 async function storedDocumentPeerSeed(
@@ -66,7 +73,9 @@ export async function storedDocumentPeer(
 /**
  * Rebuild after discarding non-durable local ops under a new peer. Reusing the
  * normal peer would reuse the discarded counters and corrupt the next edit.
+ * Synchronous so a superseded reload installs inside the serialized SQL
+ * mutation without yielding a turn for another write to commit in between.
  */
-export function createFreshPeerStoredDocument(): Promise<DocumentState> {
-  return createStoredDocumentWithSeed(crypto.randomUUID());
+export function createFreshPeerStoredDocument(): DocumentState {
+  return initializeStoredDocumentStructure(createFreshPeerDocument());
 }

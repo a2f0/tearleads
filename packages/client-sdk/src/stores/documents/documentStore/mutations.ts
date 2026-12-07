@@ -6,7 +6,6 @@ import {
   writeStoredDocumentFields,
 } from "../../../data/documents/documentKinds";
 import { createPendingUpdateFields } from "../../../data/documents/documentSync";
-import { requestDocumentStoreSync } from "../registry";
 import type {
   DocumentMutationOptions,
   DocumentStructuredFieldPatch,
@@ -22,12 +21,12 @@ import {
   type LocalWriteKey,
   type LocalWriteTicket,
 } from "./localWriteQueue";
-import { revalidateDocumentMutationIdentity } from "./mutationIdentityRevalidation";
 import {
-  advancePendingBaseVersion,
-  pendingDeltaSinceBase,
-  persistDocument,
-} from "./persistence";
+  finishCommittedLocalWrite,
+  revalidateMutationIdentityOrRetry,
+  runLocalWritePersistStep,
+} from "./localWriteQueue/localWriteSettlement";
+import { pendingDeltaSinceBase, persistDocument } from "./persistence";
 import {
   noteDocumentStoreWrite,
   reportDocumentStoreWriteFailure,
@@ -35,13 +34,15 @@ import {
 } from "./reportWriteFailure";
 import {
   canWriteDocument,
-  type DocumentState,
   type DocumentStoreState,
   type SaveDocumentRecordOptions,
   setDocumentSnapshot,
   setReadySnapshot,
 } from "./state";
-import { captureDocumentStoreSyncGeneration } from "./sync/syncGeneration";
+import {
+  captureDocumentStoreSyncGeneration,
+  isDocumentStoreSyncGenerationContextCurrent,
+} from "./sync/syncGeneration";
 
 // Fixed literals: a reported message must never carry document text or ids.
 const TEXT_FAILURE_MESSAGE = "Documents: local text persist failed";
@@ -56,16 +57,6 @@ function structuredMutationDurabilityOptions(
   }
   const pendingUpdate = createPendingUpdateFields(update);
   return pendingUpdate ? { pendingUpdate } : null;
-}
-
-function isDocumentLocalWriteCurrent(
-  state: DocumentStoreState,
-  writeGeneration: number,
-  writeDoc: DocumentState,
-): boolean {
-  return (
-    state.localWriteGeneration === writeGeneration && state.doc === writeDoc
-  );
 }
 
 export function settleDocumentLocalWrite(
@@ -139,11 +130,14 @@ async function writeDocumentText(
   // this write is the last one queued to carry them. Without such edits it
   // only revalidates, so a deferred birth keeps riding the next real edit.
   if (!textChanged && !state.unsavedLocalEdits) {
-    await revalidateDocumentMutationIdentity({
-      currentDoc: writeDoc,
+    const outcome = await revalidateMutationIdentityOrRetry({
       generation: syncGeneration,
       state,
+      writeDoc,
     });
+    if (outcome.kind === "retry") {
+      return writeDocumentText(state, writeGeneration, ticket, value);
+    }
     return;
   }
   if (textChanged) {
@@ -164,30 +158,37 @@ async function writeDocumentText(
   const pendingUpdate = createPendingUpdateFields(update);
   if (!pendingUpdate) {
     // Nothing outstanding to enqueue: still adopt a relinked identity.
-    await revalidateDocumentMutationIdentity({
-      currentDoc: writeDoc,
+    const outcome = await revalidateMutationIdentityOrRetry({
       generation: syncGeneration,
       state,
+      writeDoc,
     });
+    if (outcome.kind === "retry") {
+      return writeDocumentText(state, writeGeneration, ticket, value);
+    }
     return;
   }
   // From here until a persist covers it, the doc holds edits SQLite lacks.
   state.unsavedLocalEdits = true;
-  const persisted = await persistDocument(
+  const outcome = await runLocalWritePersistStep({
+    generation: syncGeneration,
+    persist: () =>
+      persistDocument(
+        state,
+        writeDoc,
+        { snapshotEndVersion: coveredVersion },
+        { pendingUpdate, preserveSnapshotText: true },
+        syncGeneration,
+      ),
     state,
     writeDoc,
-    { snapshotEndVersion: coveredVersion },
-    { pendingUpdate, preserveSnapshotText: true },
-    syncGeneration,
-  );
-  if (
-    !persisted ||
-    !isDocumentLocalWriteCurrent(state, writeGeneration, writeDoc)
-  ) {
-    return;
+  });
+  if (outcome.kind === "retry") {
+    return writeDocumentText(state, writeGeneration, ticket, value);
   }
-  advancePendingBaseVersion(state, writeDoc);
-  requestDocumentStoreSync(state);
+  if (outcome.kind === "committed") {
+    finishCommittedLocalWrite(state, syncGeneration, writeDoc);
+  }
 }
 
 function queueDocumentTextWrite(
@@ -298,11 +299,10 @@ async function writeDocumentStructuredFields(
   }
   const writeDoc = state.doc;
   const syncGeneration = captureDocumentStoreSyncGeneration(state, writeDoc);
-  if (!syncGeneration) {
+  if (!syncGeneration || options.stillCurrent?.() === false) {
     return;
   }
 
-  if (options.stillCurrent?.() === false) return;
   writeStoredDocumentFields(
     writeDoc,
     kind,
@@ -310,30 +310,25 @@ async function writeDocumentStructuredFields(
     state.runtime.infra.documentProjectors,
   );
   const update = pendingDeltaSinceBase(state, writeDoc);
-  if (update.byteLength === 0) {
-    await revalidateDocumentMutationIdentity({
-      currentDoc: writeDoc,
+  const durabilityOptions =
+    update.byteLength === 0
+      ? null
+      : structuredMutationDurabilityOptions(options, update);
+  if (!durabilityOptions) {
+    const outcome = await revalidateMutationIdentityOrRetry({
       generation: syncGeneration,
       state,
+      writeDoc,
     });
+    if (outcome.kind === "retry") {
+      return writeDocumentStructuredFields(state, write);
+    }
     return;
   }
   // Captured at delta time: the durable row written below (queue
   // dual-write or in-mutation tail append) proves coverage up to exactly
   // this version, so it is the frontier this persist may publish.
   const coveredVersion = encodeVersionVector(writeDoc);
-  const durabilityOptions = structuredMutationDurabilityOptions(
-    options,
-    update,
-  );
-  if (!durabilityOptions) {
-    await revalidateDocumentMutationIdentity({
-      currentDoc: writeDoc,
-      generation: syncGeneration,
-      state,
-    });
-    return;
-  }
   // From here until a persist covers it, the doc holds edits SQLite lacks.
   state.unsavedLocalEdits = true;
   // A deferred write advances the record's content frontier AHEAD of the
@@ -343,30 +338,38 @@ async function writeDocumentStructuredFields(
   // so the record frontier must never durably lead the tail row that
   // holds its content. Passed as an option (no pre-persist await) so this
   // write adds no extra hop that would change cross-store interleaving.
-  const persisted = await persistDocument(
+  const outcome = await runLocalWritePersistStep({
+    generation: syncGeneration,
+    persist: () =>
+      persistDocument(
+        state,
+        writeDoc,
+        { snapshotEndVersion: coveredVersion },
+        {
+          preserveSnapshotStructuredFields: true,
+          preserveSnapshotText: true,
+          ...durabilityOptions,
+        },
+        syncGeneration,
+      ),
     state,
     writeDoc,
-    { snapshotEndVersion: coveredVersion },
-    {
-      preserveSnapshotStructuredFields: true,
-      preserveSnapshotText: true,
-      ...durabilityOptions,
-    },
-    syncGeneration,
-  );
-  if (
-    !persisted ||
-    !isDocumentLocalWriteCurrent(state, writeGeneration, writeDoc)
-  ) {
-    return;
+  });
+  if (outcome.kind === "retry") {
+    return writeDocumentStructuredFields(state, write);
   }
+  if (outcome.kind !== "committed") return;
   if (options.deferRemoteSync) {
     // The history tail now holds the delta; the next edit enqueues it.
-    state.unsavedLocalEdits = false;
+    if (
+      isDocumentStoreSyncGenerationContextCurrent(state, syncGeneration) &&
+      state.doc === writeDoc
+    ) {
+      state.unsavedLocalEdits = false;
+    }
     return;
   }
-  advancePendingBaseVersion(state, writeDoc);
-  requestDocumentStoreSync(state);
+  finishCommittedLocalWrite(state, syncGeneration, writeDoc);
 }
 
 function queueDocumentStructuredFieldWrite(

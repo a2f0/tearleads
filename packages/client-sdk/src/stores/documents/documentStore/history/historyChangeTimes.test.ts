@@ -88,7 +88,7 @@ test("every document the store builds stamps its changes", async () => {
     for (const doc of [
       await createStoredDocument(state, undefined),
       // The replacement built after discarding non-durable local operations.
-      await createFreshPeerStoredDocument(),
+      createFreshPeerStoredDocument(),
     ]) {
       doc.getText("text").insert(0, "edit");
       doc.commit();

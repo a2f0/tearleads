@@ -5,19 +5,18 @@ import {
 } from "../../../../data/documents/documentRestore";
 import { createPendingUpdateFields } from "../../../../data/documents/documentSync";
 import type { DocumentRecord } from "../../../../workflows/documents";
-import { requestDocumentStoreSync } from "../../registry";
 import type {
   DocumentMutationGuard,
   DocumentRestoreOptions,
 } from "../../types";
 import { ensureDocumentStoreReady } from "../initialization";
 import { chainQueuedWrite } from "../localWriteQueue";
-import { settleDocumentLocalWrite } from "../mutations";
 import {
-  advancePendingBaseVersion,
-  pendingDeltaSinceBase,
-  persistDocument,
-} from "../persistence";
+  finishCommittedLocalWrite,
+  runLocalWritePersistStep,
+} from "../localWriteQueue/localWriteSettlement";
+import { settleDocumentLocalWrite } from "../mutations";
+import { pendingDeltaSinceBase, persistDocument } from "../persistence";
 import {
   reportDocumentStoreWriteFailure,
   retryDocumentStoreWorkWhileBusy,
@@ -30,7 +29,7 @@ import {
 } from "../state";
 import {
   captureDocumentStoreSyncGeneration,
-  type DocumentStoreSyncGeneration,
+  isDocumentStoreSyncGenerationContextCurrent,
   isDocumentStoreSyncGenerationCurrent,
 } from "../sync/syncGeneration";
 import { restoreMissingDocumentAttachments } from "./restoreAttachments";
@@ -119,43 +118,48 @@ async function persistRestoredContent(
     );
   if (!pendingUpdate) {
     // Already this content: nothing to save, only the identity to revalidate.
-    return isPersistedAndCurrent(
-      state,
+    const outcome = await runLocalWritePersistStep({
       generation,
-      await persistWithBusyRetry({}, saveOptions),
+      persist: () => persistWithBusyRetry({}, saveOptions),
+      state,
+      writeDoc: currentDoc,
+    });
+    if (outcome.kind === "retry") {
+      return persistRestoredContent(
+        state,
+        expectedLocalWriteGeneration,
+        content,
+        options,
+      );
+    }
+    return (
+      outcome.kind === "committed" &&
+      isDocumentStoreSyncGenerationContextCurrent(state, generation)
     );
   }
   const coveredVersion = encodeVersionVector(currentDoc);
   // From here until a persist covers it, the doc holds edits SQLite lacks.
   state.unsavedLocalEdits = true;
-  const persisted = await persistWithBusyRetry(
-    { snapshotEndVersion: coveredVersion },
-    { ...saveOptions, pendingUpdate },
-  );
-  if (!isPersistedAndCurrent(state, generation, persisted)) {
-    return false;
+  const outcome = await runLocalWritePersistStep({
+    generation,
+    persist: () =>
+      persistWithBusyRetry(
+        { snapshotEndVersion: coveredVersion },
+        { ...saveOptions, pendingUpdate },
+      ),
+    state,
+    writeDoc: currentDoc,
+  });
+  if (outcome.kind === "retry") {
+    return persistRestoredContent(
+      state,
+      expectedLocalWriteGeneration,
+      content,
+      options,
+    );
   }
-  advancePendingBaseVersion(state, currentDoc);
-  requestDocumentStoreSync(state);
-  return true;
-}
-
-/**
- * Whether a persist landed on the document this write started against. A
- * refused persist, a lost compare-and-set, or a superseded generation means
- * the store now holds something else.
- */
-function isPersistedAndCurrent(
-  state: DocumentStoreState,
-  generation: DocumentStoreSyncGeneration,
-  persisted: Awaited<ReturnType<typeof persistDocument>>,
-): boolean {
-  return (
-    persisted !== null &&
-    !persisted.pullContinuationSuperseded &&
-    !persisted.syncIdentitySuperseded &&
-    isDocumentStoreSyncGenerationCurrent(state, generation)
-  );
+  if (outcome.kind !== "committed") return false;
+  return finishCommittedLocalWrite(state, generation, currentDoc);
 }
 
 /**
