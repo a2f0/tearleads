@@ -166,12 +166,15 @@ raw outputs can contain credentials; never publish them or copy a prior run's
 credentials into the skill. Delete temporary release scratchpad records once
 the work ships.
 
-A `soft-reset` failure in `credentials` makes no cloud calls and releases its
-lock automatically; fix the reported issue and rerun the command (or rerun
-`prod` only if `staging` already completed under `both`). Any later failure or
-interruption preserves `~/.local/state/tearleads-soft-reset/<tier>.lock` and
-`private/` logs with no rollback: inspect live state per the infrastructure
-runbook and recover manually rather than blindly rerunning destructive steps.
+A `soft-reset` failure during pre-cloud local preflight (`credentials`,
+`install-dependencies`, `runtime-build`, `devkit-config`, `website-readiness`,
+or `web-readiness`) without interruption or automatic descendant cleanup makes
+no cloud calls and releases its lock automatically; fix the reported issue and
+rerun the command (or rerun `prod` only if `staging` already completed under
+`both`). Any cloud-phase, interrupted, or descendant-cleanup failure preserves
+`~/.local/state/tearleads-soft-reset/<tier>.lock` and `private/` logs with no
+rollback: inspect live state per the infrastructure runbook and recover
+manually rather than blindly rerunning destructive steps.
 For release phases, reuse success records only for the same run, revision, and
 artifact/build identity with provider readback, and never re-upload a build
 just because a logging or build-number capture helper failed. Continue

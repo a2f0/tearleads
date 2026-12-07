@@ -13,7 +13,7 @@ import {
 } from "node:fs";
 import { constants, homedir } from "node:os";
 import { basename, join } from "node:path";
-import { superviseCommand } from "./softResetProcess";
+import { DescendantCleanupError, superviseCommand } from "./softResetProcess";
 import type { InterruptPolicy } from "./softResetProcessState";
 
 type Status = "running" | "succeeded" | "failed" | "interrupted";
@@ -31,15 +31,10 @@ function formatElapsed(ms: number) {
   return `${Math.floor(ms / 60_000)}m${seconds}.${millis}s`;
 }
 
-// The first step checks only local state (clean source, overrides, schema,
-// secrets, tools) and calls no provider. softReset.ts declares it under this
-// name, so a run that fails there has nothing to recover and may release its
-// lock for a rerun.
-export const LOCAL_ONLY_STEP = "credentials";
-
-// How a run that did not succeed leaves its lock: released after a failure in
-// the local-only step, still held because that release failed, or preserved
-// for manual recovery after any later failure or an interruption.
+// How a run that did not succeed leaves its lock: released after a normal
+// failure during pre-cloud localStep() work, still held because that release
+// failed, or preserved for manual recovery after any cloud step, interruption,
+// terraform-state command, or automatic descendant cleanup.
 type LockEnding = "released" | "release-failed" | "preserved";
 
 function lockEnding(localFailure: boolean, released: boolean): LockEnding {
@@ -80,9 +75,16 @@ export class ResetRun {
   private readonly signals = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
   private interrupted: NodeJS.Signals | undefined;
   private interruptChild: (() => void) | undefined;
+  private cloudStepStarted = false;
+  private descendantCleanupTriggered = false;
+  private terraformPolicyUsed = false;
   private sequence = 0;
   private sha = "";
   private status: Status = "running";
+
+  get isInterrupted() {
+    return this.interrupted !== undefined;
+  }
 
   get sourceSha() {
     return this.sha;
@@ -156,6 +158,7 @@ export class ResetRun {
   ): Promise<string> {
     if (this.interrupted)
       throw new Error("Interrupted; manual recovery required.");
+    if (interruptPolicy === "terraform-state") this.terraformPolicyUsed = true;
     const prefix = join(this.privateDir, `command-${++this.sequence}`);
     writeFileSync(
       `${prefix}.json`,
@@ -180,6 +183,10 @@ export class ResetRun {
       try {
         code = await command.completed;
         await new Promise<void>((resolve) => setImmediate(resolve));
+      } catch (error) {
+        if (error instanceof DescendantCleanupError)
+          this.descendantCleanupTriggered = true;
+        throw error;
       } finally {
         this.interruptChild = undefined;
       }
@@ -231,7 +238,19 @@ export class ResetRun {
     refuseOverrides(this);
   }
 
+  async localStep<T>(label: string, effect: () => Promise<T>): Promise<T> {
+    return this.runStep(label, effect);
+  }
+
   async step<T>(label: string, effect: () => Promise<T>): Promise<T> {
+    this.cloudStepStarted = true;
+    return this.runStep(label, effect);
+  }
+
+  private async runStep<T>(
+    label: string,
+    effect: () => Promise<T>,
+  ): Promise<T> {
     const step: Step = { label, status: "running", elapsedMs: 0 };
     const start = performance.now();
     this.steps.push(step);
@@ -291,11 +310,16 @@ export class ResetRun {
   }
 
   private failedBeforeCloud() {
-    const [first, ...later] = this.steps;
+    if (
+      this.cloudStepStarted ||
+      this.descendantCleanupTriggered ||
+      this.terraformPolicyUsed
+    )
+      return false;
+    const last = this.steps.at(-1);
     return (
-      later.length === 0 &&
-      first?.label === LOCAL_ONLY_STEP &&
-      first.status === "failed"
+      last?.status === "failed" &&
+      this.steps.slice(0, -1).every((step) => step.status === "succeeded")
     );
   }
 
@@ -323,19 +347,19 @@ export class ResetRun {
   }
 
   // What the operator does next, by how the stopped run left its lock.
-  private recoveryAdvice(ending: LockEnding) {
+  private recoveryAdvice(ending: LockEnding, stoppedAt: string) {
     const record = `${this.dir}/timings.json`;
     switch (ending) {
       case "released": {
         const nextAction = this.priorTierCompleted
           ? `rerun ${this.tier} only (an earlier tier already completed)`
           : "rerun the command";
-        return `Stopped at ${LOCAL_ONLY_STEP}, before any cloud call, so no cloud resource changed. Released lock: ${this.lock}\nRead ${record} and the private command logs beside it, fix the reported configuration, then ${nextAction}.`;
+        return `Stopped at ${stoppedAt}, before any cloud call, so no ${this.tier} cloud resource changed. Released lock: ${this.lock}\nRead ${record} and the private command logs beside it, fix the reported issue, then ${nextAction}.`;
       }
       case "release-failed":
-        return `Stopped at ${LOCAL_ONLY_STEP}, before any cloud call, so no cloud resource changed, but the lock could not be released: ${this.lock}\nIdentify its owner from ${record} and docs/developer/operations/greenfield-reset.md before removing it.`;
+        return `Stopped at ${stoppedAt}, before any cloud call, so no ${this.tier} cloud resource changed, but the lock could not be released: ${this.lock}\nIdentify its owner from ${record} and docs/developer/operations/greenfield-reset.md before removing it.`;
       case "preserved":
-        return `Stopped at ${this.steps.at(-1)?.label ?? "startup"}. Maintenance or a partial rebuild may remain. No rollback occurred.\nPreserved lock: ${this.lock}\nRead ${record} and docs/developer/operations/greenfield-reset.md before manual recovery; do not rerun the reset.`;
+        return `Stopped at ${stoppedAt}. Maintenance or a partial rebuild may remain. No rollback occurred.\nPreserved lock: ${this.lock}\nRead ${record} and docs/developer/operations/greenfield-reset.md before manual recovery; do not rerun the reset.`;
     }
   }
 
@@ -343,7 +367,8 @@ export class ResetRun {
     await new Promise<void>((resolve) => setImmediate(resolve));
     if (success && !this.interrupted)
       success = this.release("cleanup", [this.privateDir, this.lock]);
-    // Keep the private logs: they hold the reason the credentials step failed.
+    const stoppedAt = this.steps.at(-1)?.label ?? "startup";
+    // Keep the private logs: they hold the reason the pre-cloud step failed.
     const local = !success && !this.interrupted && this.failedBeforeCloud();
     const released = local && this.release("release-lock", [this.lock]);
     this.status = this.interrupted
@@ -361,7 +386,9 @@ export class ResetRun {
     const total = Math.round(performance.now() - this.started);
     console.log(`total\t${this.status}\t${formatElapsed(total)}`);
     if (this.status !== "succeeded")
-      console.error(this.recoveryAdvice(lockEnding(local, released)));
+      console.error(
+        this.recoveryAdvice(lockEnding(local, released), stoppedAt),
+      );
     return this.status === "succeeded"
       ? 0
       : this.interrupted

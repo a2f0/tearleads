@@ -214,3 +214,42 @@ process.exit(result.exitCode);
     rmSync(failed.root, { recursive: true, force: true });
   }
 }, 60_000);
+
+test("both mode releases prod.lock when prod fails a local pre-cloud build after staging completes", () => {
+  const f = fixture();
+  try {
+    writeFileSync(join(f.root, "multi-tier"), "");
+    writeFileSync(join(f.root, "fail-after-staging-website"), "");
+    const result = Bun.spawnSync(
+      [
+        process.execPath,
+        join(f.repo, "scripts/deploy/softReset/softReset.ts"),
+        "both",
+        "--apply",
+        "--confirm",
+        "RESET staging AND prod APPLICATION DATA",
+      ],
+      { cwd: f.repo, env: f.env },
+    );
+    expect(result.exitCode).toBe(1);
+    expect(result.stderr.toString()).toContain(
+      "Stopped at website-readiness, before any cloud call, so no prod cloud resource changed.",
+    );
+    expect(result.stderr.toString()).toContain("rerun prod only");
+    expect(
+      f
+        .calls()
+        .some(
+          (call) =>
+            (call[0]?.startsWith("run-") ||
+              call[0] === "deployApiMaintenance.sh") &&
+            call[1] === "prod",
+        ),
+    ).toBe(false);
+    expect(
+      existsSync(join(f.home, ".local/state/tearleads-soft-reset/prod.lock")),
+    ).toBe(false);
+  } finally {
+    rmSync(f.root, { recursive: true, force: true });
+  }
+}, 30_000);

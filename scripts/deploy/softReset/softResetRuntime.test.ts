@@ -51,3 +51,41 @@ process.exitCode = await run.finish(success);
   },
   10_000,
 );
+
+test.each([
+  ["bounded-command", false],
+  ["terraform-state", true],
+] as const)(
+  "localStep failing with %s preservesLock=%s",
+  (policy, preservesLock) => {
+    const f = fixture();
+    try {
+      const driver = join(f.root, "local-policy.ts");
+      writeFileSync(
+        driver,
+        `
+import { ResetRun } from ${JSON.stringify(join(f.repo, "scripts/deploy/softReset/softResetRuntime.ts"))};
+const run = new ResetRun(${JSON.stringify(f.repo)}, "prod");
+try {
+  await run.localStep("runtime-build", () => run.exec(["missing-cancel-fixture-executable"], ${JSON.stringify(policy)}));
+} catch (error) { console.error(String(error)); }
+process.exitCode = await run.finish(false);
+`,
+      );
+      const result = Bun.spawnSync([process.execPath, driver], {
+        cwd: f.repo,
+        env: f.env,
+      });
+      expect(result.exitCode, result.stderr.toString()).toBe(1);
+      expect(
+        existsSync(join(f.home, ".local/state/tearleads-soft-reset/prod.lock")),
+      ).toBe(preservesLock);
+      expect(result.stderr.toString()).toContain(
+        preservesLock ? "Preserved lock:" : "Released lock:",
+      );
+    } finally {
+      rmSync(f.root, { recursive: true, force: true });
+    }
+  },
+  10_000,
+);
