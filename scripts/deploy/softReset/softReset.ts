@@ -27,8 +27,13 @@ import {
   parse,
   savedPlan,
 } from "./softResetPlans";
+import { DescendantCleanupError } from "./softResetProcess";
 import type { InterruptPolicy } from "./softResetProcessState";
-import { LOCAL_ONLY_STEP, ResetRun, refuseOverrides } from "./softResetRuntime";
+import {
+  LOCAL_ONLY_STEPS,
+  ResetRun,
+  refuseOverrides,
+} from "./softResetRuntime";
 
 function parseCredentialsIdentity(output: string): Identity {
   const { account, organization, domain } = parse(output);
@@ -50,17 +55,46 @@ async function preflight(run: ResetRun, siblingTiers: readonly ResetTier[]) {
       ["bash", "scripts/deploy/softReset/softResetPreflight.sh", tier, mode],
       mode === "api" ? "terraform-state" : "bounded-command",
     );
-  const { identity, hygiene } = await run.step(LOCAL_ONLY_STEP, async () => {
-    refuseOverrides(run);
-    for (const sibling of siblingTiers)
-      refuseOverrides({ root: run.root, tier: sibling });
-    const hygiene = checkResetHygiene(run.root);
-    await verifyMergedOriginHead(run);
-    const identity = parseCredentialsIdentity(await buildCheck("credentials"));
-    for (const sibling of siblingTiers)
-      parseCredentialsIdentity(await buildCheck("credentials", sibling));
-    return { identity, hygiene };
+  const { identity, hygiene } = await run.step(
+    LOCAL_ONLY_STEPS.credentials,
+    async () => {
+      refuseOverrides(run);
+      for (const sibling of siblingTiers)
+        refuseOverrides({ root: run.root, tier: sibling });
+      const hygiene = checkResetHygiene(run.root);
+      await verifyMergedOriginHead(run);
+      const identity = parseCredentialsIdentity(
+        await buildCheck("credentials"),
+      );
+      for (const sibling of siblingTiers)
+        parseCredentialsIdentity(await buildCheck("credentials", sibling));
+      return { identity, hygiene };
+    },
+  );
+  await run.step(LOCAL_ONLY_STEPS.installDependencies, () =>
+    run.exec(["bun", "install", "--frozen-lockfile"], "bounded-command"),
+  );
+  await run.step(LOCAL_ONLY_STEPS.runtimeBuild, () =>
+    run.exec(["bun", "run", "build:runtime"], "bounded-command"),
+  );
+  await run.step(LOCAL_ONLY_STEPS.devkitConfig, () =>
+    run.exec(
+      ["bun", "run", "--cwd", "packages/app-electrobun", "prepare:devkit"],
+      "bounded-command",
+    ),
+  );
+  await run.step(LOCAL_ONLY_STEPS.websiteReadiness, async () => {
+    try {
+      await buildCheck("website");
+    } catch (error) {
+      if (run.isInterrupted || error instanceof DescendantCleanupError)
+        throw error;
+      throw new Error(
+        "Website readiness failed; inspect private logs. For stale/incomplete provenance use the managed take-screenshots skill before starting a new authorized run.",
+      );
+    }
   });
+  await run.step(LOCAL_ONLY_STEPS.webReadiness, () => buildCheck("web"));
   const before = await run.step("inventory", async () => {
     const snapshot = await inventory(run, identity);
     recordInventory(run, "before", snapshot);
@@ -86,25 +120,6 @@ async function preflight(run: ResetRun, siblingTiers: readonly ResetTier[]) {
   const storage = await run.step("plan-destroy-storage", () =>
     savedPlan(run, identity, "storage", "delete"),
   );
-  await run.step("runtime-build", () =>
-    run.exec(["bun", "run", "build:runtime"], "bounded-command"),
-  );
-  await run.step("devkit-config", () =>
-    run.exec(
-      ["bun", "run", "--cwd", "packages/app-electrobun", "prepare:devkit"],
-      "bounded-command",
-    ),
-  );
-  await run.step("website-readiness", async () => {
-    try {
-      await buildCheck("website");
-    } catch {
-      throw new Error(
-        "Website readiness failed; inspect private logs. For stale/incomplete provenance use the managed take-screenshots skill before starting a new authorized run.",
-      );
-    }
-  });
-  await run.step("web-readiness", () => buildCheck("web"));
   await run.step("api-readiness", () => buildCheck("api"));
   return { identity, before, postgres, storage, hygiene };
 }
@@ -383,8 +398,8 @@ Deploy API (migrations), verify schema/empty data, deploy app/demo and website.
 Verify public health without creating accounts. Record step, plan, and reset summaries.
 When resetting both tiers, staging completes through restored service before prod starts.
 No native mobile/desktop builds or releases. Hostnames and downloads stay intact.
-A credentials failure releases the lock; fix it and rerun (or prod only after staging).
-Later failures preserve a blocking lock; recovery is manual, never a blind rerun.`);
+Pre-cloud local preflight failures (credentials, frozen install, local builds) release the lock; fix and rerun (or prod only after staging).
+Cloud-phase, interrupted, or descendant-cleanup failures preserve a blocking lock; recovery is manual, never a blind rerun.`);
     break;
   case "invalid":
     console.error(

@@ -114,6 +114,45 @@ function output(value: unknown) {
 }
 if (
   tool === "bun" &&
+  args[0] === "install" &&
+  args.includes("--frozen-lockfile") &&
+  fault("fail-install")
+) {
+  console.error("Frozen lockfile install failed.");
+  process.exit(6);
+}
+if (
+  tool === "bun" &&
+  args[0] === "install" &&
+  args.includes("--frozen-lockfile") &&
+  fault("leftover-install")
+) {
+  const ready = join(root, "leftover-install-ready");
+  Bun.spawn(
+    [
+      process.execPath,
+      "-e",
+      `const { writeFileSync } = require("node:fs");
+process.on("SIGTERM", () => process.exit(0));
+writeFileSync(${JSON.stringify(ready)}, String(process.pid));
+setInterval(() => {}, 1000);`,
+    ],
+    { stdout: "ignore", stderr: "ignore" },
+  );
+  while (!existsSync(ready)) await Bun.sleep(10);
+  process.exit(0);
+}
+if (
+  tool === "bun" &&
+  args[0] === "run" &&
+  args[1] === "build:runtime" &&
+  fault("fail-runtime-build")
+) {
+  console.error("Runtime build failed.");
+  process.exit(8);
+}
+if (
+  tool === "bun" &&
   args.includes("build") &&
   args.some((arg) => arg.endsWith("/packages/website")) &&
   fault("fail-website")

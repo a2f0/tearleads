@@ -59,12 +59,12 @@ absence of OpenAPI compatibility ignore files or Terraform overrides, and
 absence of active reset locks). Apply requires the exact tier and confirmation
 phrase; there is no default production tier, force flag, automatic retry, or
 resume mode, and `both` completes `staging` through restored service before
-starting `prod`. Run from a clean checkout merged into `origin/main` (checked
-when `origin` is configured) with dependencies installed. The source commit,
-tracked/untracked status, and absence of `postgres`/`storage`/`edge`/`website`
-overrides are checked before and after every phase. Coordinate exclusive
-provider access: the local lock does not serialize other machines or unrelated
-operator commands.
+starting `prod`. Run from a clean checkout merged into `origin/main` (when
+configured); the command runs `bun install --frozen-lockfile` before builds.
+The source commit, clean status, and absence of
+`postgres`/`storage`/`edge`/`website` overrides are checked before and after
+every phase. Coordinate exclusive provider access: the local lock does not
+serialize other machines or unrelated operator commands.
 
 ### Prerequisites and ordering
 
@@ -90,23 +90,21 @@ boundary. Soft reset separately validates the exact resource/action/identity
 scope and binds apply to the inspected bytes. Ordinary saved replacements or
 resource removals are not reclassified as full teardowns by this command.
 
-Before downtime the command verifies expected database/branch, Cloudflare
-account, blob bucket/endpoint, migration role, and unchanged hostnames. It
-requires healthy API/app/demo/site endpoints, plans with no actionable drift
-([narrow drift exceptions](soft-reset-drift.md)), direct read-only TLS database
-access, and authenticated blob listings. Saved destruction plans must match
-explicit resource/action allowlists: only the application database, its roles
-and Hyperdrive, and the blob bucket's configuration/token are allowed.
-It does not use the broader, immediately-applying `destroy-stack.sh` helper.
+Before cloud calls, the command checks local credentials and tools, runs
+`bun install --frozen-lockfile`, builds SQLite/SDK runtime dependencies,
+prepares **devkit configuration only** for website Astro discovery, and
+prebuilds website and both browser variants. Website prebuild validates existing
+screenshot provenance (missing, stale, dirty, or incomplete captures fail before
+cloud calls; use `take-screenshots` outside the reset to repair them).
 
-It then builds SQLite/SDK runtime dependencies, prepares **devkit configuration
-only** for the website's Astro discovery, and prebuilds website, both browser
-variants, and the API bundle. API preflight is Wrangler dry-run only, without
-Sentry uploads, migrations, or secret synchronization. Website prebuild uses
-existing screenshot provenance validators: missing, stale, dirty, or incomplete
-captures fail before maintenance. Use the managed `take-screenshots` skill
-outside the reset to repair captures; this command never recaptures them.
-These builds do not guarantee that a later provider upload will succeed.
+Before downtime it then verifies database/branch, Cloudflare account, blob
+bucket/endpoint, migration role, unchanged hostnames, healthy API/app/demo/site
+endpoints, no actionable drift ([narrow exceptions](soft-reset-drift.md)),
+direct read-only TLS database access, authenticated blob listings, and an API
+Wrangler dry-run (no Sentry uploads, migrations, or secret sync). Saved
+destruction plans match explicit resource/action allowlists (database, roles,
+Hyperdrive, blob bucket config/token), avoiding `destroy-stack.sh`. Prebuilds do
+not guarantee later provider uploads will succeed.
 
 The explicit data/deploy sequence is:
 
@@ -182,13 +180,14 @@ manual investigation. The grace period is not configurable through environment
 variables or CLI flags, and cancellation never starts a later reset step.
 
 Successful runs retain sanitized `identities-*.json`, `plan-summary.json`,
-`schema.json`, `summary.json`, and `timings.json` records, removing their
-private command outputs, saved plans, and owned lock. A run that fails in
-`credentials` (including local compatibility or unmerged-`origin/main` checks),
-which calls no provider, releases its lock so it can be fixed and rerun. Any
-other failed or interrupted run keeps its lock and private evidence, including
-sensitive credentials/plans, so an accidental fresh run is refused. A hard kill
-or host failure can leave a `running` phase; never read it as success.
+`schema.json`, `summary.json`, and `timings.json` records, removing private
+command outputs, saved plans, and owned lock. A run failing during pre-cloud
+local preflight (`credentials`, `install-dependencies`, `runtime-build`,
+`devkit-config`, `website-readiness`, or `web-readiness`) without interruption
+or automatic descendant cleanup releases its lock for a fixed rerun. Cloud,
+interrupted, or descendant-cleanup failures keep their lock and private
+evidence (including credentials/plans) so a fresh run is refused. A hard kill or
+host failure can leave a `running` phase; never read it as success.
 
 There is **no rollback**. On failure, stop and read the exact failed phase and
 its private command logs. Confirm the owner PID and its children are gone,
