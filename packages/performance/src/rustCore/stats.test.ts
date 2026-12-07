@@ -1,39 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import {
-  RUST_CORE_BENCHMARK_SCHEMA_VERSION,
-  type RustCoreOperationBenchmark,
-  type RustCoreRunEntry,
-} from "./schema";
-import {
   computeGeoMean,
   measureMedianOpMs,
-  parseExistingLedger,
+  speedupOver,
   summarizeRunTotals,
-  upsertBenchmarkRun,
 } from "./stats";
-
-function makeOp(
-  id: string,
-  jsBaselineMs: number,
-  rustWasmMs: number,
-  activeCryptoMs: number,
-  activeBackend: "js" | "rust-wasm" = "js",
-): RustCoreOperationBenchmark {
-  return {
-    id,
-    slice: "ML-DSA-87",
-    label: id,
-    unit: "ms",
-    iterationsPerSample: 10,
-    samples: 5,
-    jsBaselineMs,
-    rustWasmMs,
-    activeCryptoMs,
-    speedup: Math.round((jsBaselineMs / rustWasmMs) * 100) / 100,
-    activeSpeedup: Math.round((jsBaselineMs / activeCryptoMs) * 100) / 100,
-    activeBackend,
-  };
-}
+import { comparedOp, jsOnlyOp } from "./testFixtures";
 
 describe("rustCore benchmark stats", () => {
   test("computes geometric mean and run totals", () => {
@@ -42,15 +14,34 @@ describe("rustCore benchmark stats", () => {
     expect(() => computeGeoMean([0, 4])).toThrow();
 
     const ops = [
-      makeOp("a", 10, 2, 10, "js"),
-      makeOp("b", 20, 2, 2, "rust-wasm"),
+      comparedOp("a", 10, 2, 10, "js"),
+      comparedOp("b", 20, 2, 2, "rust-wasm"),
     ];
     const totals = summarizeRunTotals(ops);
     expect(totals.totalJsMs).toBe(30);
     expect(totals.totalRustWasmMs).toBe(4);
     expect(totals.totalActiveMs).toBe(12);
     expect(totals.geoMeanSpeedup).toBe(7.07);
-    expect(totals.activeGeoMeanSpeedup).toBe(3.16);
+    // Only "b" has migrated, so only its active speedup counts.
+    expect(totals.activeGeoMeanSpeedup).toBe(10);
+  });
+
+  test("operations without a Rust arm stay out of every Rust total", () => {
+    const compared = [
+      comparedOp("a", 10, 2, 10, "js"),
+      comparedOp("b", 20, 2, 2, "rust-wasm"),
+    ];
+    const withJsOnly = [...compared, jsOnlyOp("c", 1000, 2000)];
+    expect(summarizeRunTotals(withJsOnly)).toEqual(
+      summarizeRunTotals(compared),
+    );
+    expect(summarizeRunTotals([jsOnlyOp("c", 1000)])).toEqual({
+      geoMeanSpeedup: 1,
+      activeGeoMeanSpeedup: 1,
+      totalJsMs: 0,
+      totalRustWasmMs: 0,
+      totalActiveMs: 0,
+    });
   });
 
   test("measures median per-op milliseconds", async () => {
@@ -65,65 +56,25 @@ describe("rustCore benchmark stats", () => {
     );
     expect(calls).toBe(2 + 5 * 3);
     expect(ms).toBeGreaterThanOrEqual(0);
+
+    let asyncCalls = 0;
+    await measureMedianOpMs(
+      async () => {
+        await Promise.resolve();
+        asyncCalls++;
+      },
+      4,
+      2,
+      1,
+    );
+    expect(asyncCalls).toBe(1 + 4 * 2);
+    await expect(measureMedianOpMs(() => {}, 0, 1)).rejects.toThrow(
+      "at least 1",
+    );
   });
 
-  test("upserts runs by id preserving insertion order", () => {
-    const ops = [makeOp("a", 8, 1, 8, "js")];
-    const baseEntry: RustCoreRunEntry = {
-      id: "000-baseline",
-      label: "Baseline",
-      recordedAt: "2026-12-06T00:00:00.000Z",
-      revision: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-      runtime: { bun: "1.4.3", platform: "darwin", arch: "arm64", cpu: null },
-      wasm: { rawBytes: 111821, gzipBytes: 48416 },
-      ...summarizeRunTotals(ops),
-      operations: ops,
-    };
-    const first = upsertBenchmarkRun(null, baseEntry);
-    expect(first.schemaVersion).toBe(RUST_CORE_BENCHMARK_SCHEMA_VERSION);
-    expect(first.runs).toHaveLength(1);
-
-    const updated = upsertBenchmarkRun(first, {
-      ...baseEntry,
-      label: "Updated Baseline",
-    });
-    expect(updated.runs).toHaveLength(1);
-    expect(updated.runs[0]?.label).toBe("Updated Baseline");
-
-    const appended = upsertBenchmarkRun(updated, {
-      ...baseEntry,
-      id: "001-wired",
-      label: "Wired",
-    });
-    expect(appended.runs).toHaveLength(2);
-    expect(appended.runs.map((r) => r.id)).toEqual([
-      "000-baseline",
-      "001-wired",
-    ]);
-
-    const reparsed = parseExistingLedger(
-      JSON.stringify(appended),
-      "benchmarks.json",
-    );
-    expect(reparsed.runs).toHaveLength(2);
-    expect(() =>
-      parseExistingLedger("<<< conflict", "benchmarks.json"),
-    ).toThrow();
-    expect(() =>
-      parseExistingLedger(
-        JSON.stringify({ schemaVersion: 99, updatedAt: "now", runs: [] }),
-        "benchmarks.json",
-      ),
-    ).toThrow("Unsupported rust-core ledger schemaVersion");
-    expect(() =>
-      parseExistingLedger(
-        JSON.stringify({
-          schemaVersion: 1,
-          updatedAt: "now",
-          runs: [{ id: "bad" }],
-        }),
-        "benchmarks.json",
-      ),
-    ).toThrow("Malformed run entry");
+  test("a speedup survives a zero reading", () => {
+    expect(speedupOver(10, 4)).toBe(2.5);
+    expect(Number.isFinite(speedupOver(10, 0))).toBe(true);
   });
 });

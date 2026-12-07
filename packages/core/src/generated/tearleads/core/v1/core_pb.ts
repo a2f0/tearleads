@@ -2,96 +2,15 @@
 // @generated from file tearleads/core/v1/core.proto (package tearleads.core.v1, syntax proto3)
 /* eslint-disable */
 
-import type { GenEnum, GenFile, GenMessage, GenService } from "@bufbuild/protobuf/codegenv2";
-import { enumDesc, fileDesc, messageDesc, serviceDesc } from "@bufbuild/protobuf/codegenv2";
+import type { GenFile, GenMessage, GenService } from "@bufbuild/protobuf/codegenv2";
+import { fileDesc, messageDesc, serviceDesc } from "@bufbuild/protobuf/codegenv2";
 import type { Message } from "@bufbuild/protobuf";
 
 /**
  * Describes the file tearleads/core/v1/core.proto.
  */
 export const file_tearleads_core_v1_core: GenFile = /*@__PURE__*/
-  fileDesc("Chx0ZWFybGVhZHMvY29yZS92MS9jb3JlLnByb3RvEhF0ZWFybGVhZHMuY29yZS52MSItCgpScGNSZXF1ZXN0Eg4KBm1ldGhvZBgBIAEoCRIPCgdwYXlsb2FkGAIgASgMIl0KC1JwY1Jlc3BvbnNlEhEKB3BheWxvYWQYASABKAxIABIxCgVlcnJvchgCIAEoCzIgLnRlYXJsZWFkcy5jb3JlLnYxLkVycm9yUmVzcG9uc2VIAEIICgZyZXN1bHQiTAoNRXJyb3JSZXNwb25zZRIqCgRjb2RlGAEgASgOMhwudGVhcmxlYWRzLmNvcmUudjEuRXJyb3JDb2RlEg8KB21lc3NhZ2UYAiABKAkiHgoLUGluZ1JlcXVlc3QSDwoHbWVzc2FnZRgBIAEoCSI1CgxQaW5nUmVzcG9uc2USDwoHbWVzc2FnZRgBIAEoCRIUCgxjb3JlX3ZlcnNpb24YAiABKAkiHQoNU2hhMjU2UmVxdWVzdBIMCgRkYXRhGAEgASgMIi0KDlNoYTI1NlJlc3BvbnNlEg4KBmRpZ2VzdBgBIAEoDBILCgNoZXgYAiABKAkiUAocQ2Fub25pY2FsRW52ZWxvcGVIYXNoUmVxdWVzdBIOCgZkb21haW4YASABKAkSDwoHdmVyc2lvbhgCIAEoDRIPCgdwYXlsb2FkGAMgASgMIjwKHUNhbm9uaWNhbEVudmVsb3BlSGFzaFJlc3BvbnNlEg4KBmRpZ2VzdBgBIAEoDBILCgNoZXgYAiABKAkiJAoUTWxEc2E4N0tleWdlblJlcXVlc3QSDAoEc2VlZBgBIAEoDCI/ChVNbERzYTg3S2V5Z2VuUmVzcG9uc2USEgoKcHVibGljX2tleRgBIAEoDBISCgpzZWNyZXRfa2V5GAIgASgMInUKEk1sRHNhODdTaWduUmVxdWVzdBIPCgdtZXNzYWdlGAEgASgMEhIKCnNlY3JldF9rZXkYAiABKAwSEgoKcmFuZG9tbmVzcxgDIAEoDBIPCgdjb250ZXh0GAQgASgMEhUKDWRldGVybWluaXN0aWMYBSABKAgiKAoTTWxEc2E4N1NpZ25SZXNwb25zZRIRCglzaWduYXR1cmUYASABKAwiXwoUTWxEc2E4N1ZlcmlmeVJlcXVlc3QSEQoJc2lnbmF0dXJlGAEgASgMEg8KB21lc3NhZ2UYAiABKAwSEgoKcHVibGljX2tleRgDIAEoDBIPCgdjb250ZXh0GAQgASgMIiYKFU1sRHNhODdWZXJpZnlSZXNwb25zZRINCgV2YWxpZBgBIAEoCCJTChlNbERzYTg3VmVyaWZ5QmF0Y2hSZXF1ZXN0EjYKBWl0ZW1zGAEgAygLMicudGVhcmxlYWRzLmNvcmUudjEuTWxEc2E4N1ZlcmlmeVJlcXVlc3QiQAoaTWxEc2E4N1ZlcmlmeUJhdGNoUmVzcG9uc2USEQoJYWxsX3ZhbGlkGAEgASgIEg8KB3Jlc3VsdHMYAiADKAgiJgoWTWxLZW0xMDI0S2V5Z2VuUmVxdWVzdBIMCgRzZWVkGAEgASgMIkEKF01sS2VtMTAyNEtleWdlblJlc3BvbnNlEhIKCnB1YmxpY19rZXkYASABKAwSEgoKc2VjcmV0X2tleRgCIAEoDCI/ChtNbEtlbTEwMjRFbmNhcHN1bGF0ZVJlcXVlc3QSEgoKcHVibGljX2tleRgBIAEoDBIMCgRzZWVkGAIgASgMIkkKHE1sS2VtMTAyNEVuY2Fwc3VsYXRlUmVzcG9uc2USEgoKY2lwaGVydGV4dBgBIAEoDBIVCg1zaGFyZWRfc2VjcmV0GAIgASgMIkUKG01sS2VtMTAyNERlY2Fwc3VsYXRlUmVxdWVzdBISCgpjaXBoZXJ0ZXh0GAEgASgMEhIKCnNlY3JldF9rZXkYAiABKAwiNQocTWxLZW0xMDI0RGVjYXBzdWxhdGVSZXNwb25zZRIVCg1zaGFyZWRfc2VjcmV0GAEgASgMIjcKIU1sS2VtMTAyNFZhbGlkYXRlUHVibGljS2V5UmVxdWVzdBISCgpwdWJsaWNfa2V5GAEgASgMIjMKIk1sS2VtMTAyNFZhbGlkYXRlUHVibGljS2V5UmVzcG9uc2USDQoFdmFsaWQYASABKAgqnAEKCUVycm9yQ29kZRIaChZFUlJPUl9DT0RFX1VOU1BFQ0lGSUVEEAASGwoXRVJST1JfQ09ERV9ERUNPREVfRVJST1IQARIfChtFUlJPUl9DT0RFX0lOVkFMSURfQVJHVU1FTlQQAhIXChNFUlJPUl9DT0RFX0lOVEVSTkFMEAMSHAoYRVJST1JfQ09ERV9VTklNUExFTUVOVEVEEAQyoQIKC0NvcmVTZXJ2aWNlEkcKBFBpbmcSHi50ZWFybGVhZHMuY29yZS52MS5QaW5nUmVxdWVzdBofLnRlYXJsZWFkcy5jb3JlLnYxLlBpbmdSZXNwb25zZRJNCgZTaGEyNTYSIC50ZWFybGVhZHMuY29yZS52MS5TaGEyNTZSZXF1ZXN0GiEudGVhcmxlYWRzLmNvcmUudjEuU2hhMjU2UmVzcG9uc2USegoVQ2Fub25pY2FsRW52ZWxvcGVIYXNoEi8udGVhcmxlYWRzLmNvcmUudjEuQ2Fub25pY2FsRW52ZWxvcGVIYXNoUmVxdWVzdBowLnRlYXJsZWFkcy5jb3JlLnYxLkNhbm9uaWNhbEVudmVsb3BlSGFzaFJlc3BvbnNlMo0HCgpQcWNTZXJ2aWNlEmIKDU1sRHNhODdLZXlnZW4SJy50ZWFybGVhZHMuY29yZS52MS5NbERzYTg3S2V5Z2VuUmVxdWVzdBooLnRlYXJsZWFkcy5jb3JlLnYxLk1sRHNhODdLZXlnZW5SZXNwb25zZRJcCgtNbERzYTg3U2lnbhIlLnRlYXJsZWFkcy5jb3JlLnYxLk1sRHNhODdTaWduUmVxdWVzdBomLnRlYXJsZWFkcy5jb3JlLnYxLk1sRHNhODdTaWduUmVzcG9uc2USYgoNTWxEc2E4N1ZlcmlmeRInLnRlYXJsZWFkcy5jb3JlLnYxLk1sRHNhODdWZXJpZnlSZXF1ZXN0GigudGVhcmxlYWRzLmNvcmUudjEuTWxEc2E4N1ZlcmlmeVJlc3BvbnNlEnEKEk1sRHNhODdWZXJpZnlCYXRjaBIsLnRlYXJsZWFkcy5jb3JlLnYxLk1sRHNhODdWZXJpZnlCYXRjaFJlcXVlc3QaLS50ZWFybGVhZHMuY29yZS52MS5NbERzYTg3VmVyaWZ5QmF0Y2hSZXNwb25zZRJoCg9NbEtlbTEwMjRLZXlnZW4SKS50ZWFybGVhZHMuY29yZS52MS5NbEtlbTEwMjRLZXlnZW5SZXF1ZXN0GioudGVhcmxlYWRzLmNvcmUudjEuTWxLZW0xMDI0S2V5Z2VuUmVzcG9uc2USdwoUTWxLZW0xMDI0RW5jYXBzdWxhdGUSLi50ZWFybGVhZHMuY29yZS52MS5NbEtlbTEwMjRFbmNhcHN1bGF0ZVJlcXVlc3QaLy50ZWFybGVhZHMuY29yZS52MS5NbEtlbTEwMjRFbmNhcHN1bGF0ZVJlc3BvbnNlEncKFE1sS2VtMTAyNERlY2Fwc3VsYXRlEi4udGVhcmxlYWRzLmNvcmUudjEuTWxLZW0xMDI0RGVjYXBzdWxhdGVSZXF1ZXN0Gi8udGVhcmxlYWRzLmNvcmUudjEuTWxLZW0xMDI0RGVjYXBzdWxhdGVSZXNwb25zZRKJAQoaTWxLZW0xMDI0VmFsaWRhdGVQdWJsaWNLZXkSNC50ZWFybGVhZHMuY29yZS52MS5NbEtlbTEwMjRWYWxpZGF0ZVB1YmxpY0tleVJlcXVlc3QaNS50ZWFybGVhZHMuY29yZS52MS5NbEtlbTEwMjRWYWxpZGF0ZVB1YmxpY0tleVJlc3BvbnNlYgZwcm90bzM");
-
-/**
- * Generic RPC request envelope sent across the JS <-> WASM FFI boundary.
- * `method` is the fully qualified Protobuf RPC name, e.g.
- * "tearleads.core.v1.PqcService/MlDsa87Sign", and `payload` is the encoded
- * request message.
- *
- * @generated from message tearleads.core.v1.RpcRequest
- */
-export type RpcRequest = Message<"tearleads.core.v1.RpcRequest"> & {
-  /**
-   * @generated from field: string method = 1;
-   */
-  method: string;
-
-  /**
-   * @generated from field: bytes payload = 2;
-   */
-  payload: Uint8Array;
-};
-
-/**
- * Describes the message tearleads.core.v1.RpcRequest.
- * Use `create(RpcRequestSchema)` to create a new message.
- */
-export const RpcRequestSchema: GenMessage<RpcRequest> = /*@__PURE__*/
-  messageDesc(file_tearleads_core_v1_core, 0);
-
-/**
- * Generic RPC response envelope returned from the WASM boundary.
- * Structured errors are returned inside this message rather than panicking.
- *
- * @generated from message tearleads.core.v1.RpcResponse
- */
-export type RpcResponse = Message<"tearleads.core.v1.RpcResponse"> & {
-  /**
-   * @generated from oneof tearleads.core.v1.RpcResponse.result
-   */
-  result: {
-    /**
-     * @generated from field: bytes payload = 1;
-     */
-    value: Uint8Array;
-    case: "payload";
-  } | {
-    /**
-     * @generated from field: tearleads.core.v1.ErrorResponse error = 2;
-     */
-    value: ErrorResponse;
-    case: "error";
-  } | { case: undefined; value?: undefined };
-};
-
-/**
- * Describes the message tearleads.core.v1.RpcResponse.
- * Use `create(RpcResponseSchema)` to create a new message.
- */
-export const RpcResponseSchema: GenMessage<RpcResponse> = /*@__PURE__*/
-  messageDesc(file_tearleads_core_v1_core, 1);
-
-/**
- * @generated from message tearleads.core.v1.ErrorResponse
- */
-export type ErrorResponse = Message<"tearleads.core.v1.ErrorResponse"> & {
-  /**
-   * @generated from field: tearleads.core.v1.ErrorCode code = 1;
-   */
-  code: ErrorCode;
-
-  /**
-   * @generated from field: string message = 2;
-   */
-  message: string;
-};
-
-/**
- * Describes the message tearleads.core.v1.ErrorResponse.
- * Use `create(ErrorResponseSchema)` to create a new message.
- */
-export const ErrorResponseSchema: GenMessage<ErrorResponse> = /*@__PURE__*/
-  messageDesc(file_tearleads_core_v1_core, 2);
+  fileDesc("Chx0ZWFybGVhZHMvY29yZS92MS9jb3JlLnByb3RvEhF0ZWFybGVhZHMuY29yZS52MSIeCgtQaW5nUmVxdWVzdBIPCgdtZXNzYWdlGAEgASgJIjUKDFBpbmdSZXNwb25zZRIPCgdtZXNzYWdlGAEgASgJEhQKDGNvcmVfdmVyc2lvbhgCIAEoCSIdCg1TaGEyNTZSZXF1ZXN0EgwKBGRhdGEYASABKAwiLQoOU2hhMjU2UmVzcG9uc2USDgoGZGlnZXN0GAEgASgMEgsKA2hleBgCIAEoCSJQChxDYW5vbmljYWxFbnZlbG9wZUhhc2hSZXF1ZXN0Eg4KBmRvbWFpbhgBIAEoCRIPCgd2ZXJzaW9uGAIgASgNEg8KB3BheWxvYWQYAyABKAwiPAodQ2Fub25pY2FsRW52ZWxvcGVIYXNoUmVzcG9uc2USDgoGZGlnZXN0GAEgASgMEgsKA2hleBgCIAEoCTKhAgoLQ29yZVNlcnZpY2USRwoEUGluZxIeLnRlYXJsZWFkcy5jb3JlLnYxLlBpbmdSZXF1ZXN0Gh8udGVhcmxlYWRzLmNvcmUudjEuUGluZ1Jlc3BvbnNlEk0KBlNoYTI1NhIgLnRlYXJsZWFkcy5jb3JlLnYxLlNoYTI1NlJlcXVlc3QaIS50ZWFybGVhZHMuY29yZS52MS5TaGEyNTZSZXNwb25zZRJ6ChVDYW5vbmljYWxFbnZlbG9wZUhhc2gSLy50ZWFybGVhZHMuY29yZS52MS5DYW5vbmljYWxFbnZlbG9wZUhhc2hSZXF1ZXN0GjAudGVhcmxlYWRzLmNvcmUudjEuQ2Fub25pY2FsRW52ZWxvcGVIYXNoUmVzcG9uc2ViBnByb3RvMw");
 
 /**
  * @generated from message tearleads.core.v1.PingRequest
@@ -108,7 +27,7 @@ export type PingRequest = Message<"tearleads.core.v1.PingRequest"> & {
  * Use `create(PingRequestSchema)` to create a new message.
  */
 export const PingRequestSchema: GenMessage<PingRequest> = /*@__PURE__*/
-  messageDesc(file_tearleads_core_v1_core, 3);
+  messageDesc(file_tearleads_core_v1_core, 0);
 
 /**
  * @generated from message tearleads.core.v1.PingResponse
@@ -130,7 +49,7 @@ export type PingResponse = Message<"tearleads.core.v1.PingResponse"> & {
  * Use `create(PingResponseSchema)` to create a new message.
  */
 export const PingResponseSchema: GenMessage<PingResponse> = /*@__PURE__*/
-  messageDesc(file_tearleads_core_v1_core, 4);
+  messageDesc(file_tearleads_core_v1_core, 1);
 
 /**
  * @generated from message tearleads.core.v1.Sha256Request
@@ -147,7 +66,7 @@ export type Sha256Request = Message<"tearleads.core.v1.Sha256Request"> & {
  * Use `create(Sha256RequestSchema)` to create a new message.
  */
 export const Sha256RequestSchema: GenMessage<Sha256Request> = /*@__PURE__*/
-  messageDesc(file_tearleads_core_v1_core, 5);
+  messageDesc(file_tearleads_core_v1_core, 2);
 
 /**
  * @generated from message tearleads.core.v1.Sha256Response
@@ -169,7 +88,7 @@ export type Sha256Response = Message<"tearleads.core.v1.Sha256Response"> & {
  * Use `create(Sha256ResponseSchema)` to create a new message.
  */
 export const Sha256ResponseSchema: GenMessage<Sha256Response> = /*@__PURE__*/
-  messageDesc(file_tearleads_core_v1_core, 6);
+  messageDesc(file_tearleads_core_v1_core, 3);
 
 /**
  * Demonstrates domain-separated, length-prefixed canonical hashing.
@@ -200,7 +119,7 @@ export type CanonicalEnvelopeHashRequest = Message<"tearleads.core.v1.CanonicalE
  * Use `create(CanonicalEnvelopeHashRequestSchema)` to create a new message.
  */
 export const CanonicalEnvelopeHashRequestSchema: GenMessage<CanonicalEnvelopeHashRequest> = /*@__PURE__*/
-  messageDesc(file_tearleads_core_v1_core, 7);
+  messageDesc(file_tearleads_core_v1_core, 4);
 
 /**
  * @generated from message tearleads.core.v1.CanonicalEnvelopeHashResponse
@@ -222,399 +141,7 @@ export type CanonicalEnvelopeHashResponse = Message<"tearleads.core.v1.Canonical
  * Use `create(CanonicalEnvelopeHashResponseSchema)` to create a new message.
  */
 export const CanonicalEnvelopeHashResponseSchema: GenMessage<CanonicalEnvelopeHashResponse> = /*@__PURE__*/
-  messageDesc(file_tearleads_core_v1_core, 8);
-
-/**
- * FIPS 204 ML-DSA-87 key generation from an explicit 32-byte seed.
- *
- * @generated from message tearleads.core.v1.MlDsa87KeygenRequest
- */
-export type MlDsa87KeygenRequest = Message<"tearleads.core.v1.MlDsa87KeygenRequest"> & {
-  /**
-   * @generated from field: bytes seed = 1;
-   */
-  seed: Uint8Array;
-};
-
-/**
- * Describes the message tearleads.core.v1.MlDsa87KeygenRequest.
- * Use `create(MlDsa87KeygenRequestSchema)` to create a new message.
- */
-export const MlDsa87KeygenRequestSchema: GenMessage<MlDsa87KeygenRequest> = /*@__PURE__*/
-  messageDesc(file_tearleads_core_v1_core, 9);
-
-/**
- * @generated from message tearleads.core.v1.MlDsa87KeygenResponse
- */
-export type MlDsa87KeygenResponse = Message<"tearleads.core.v1.MlDsa87KeygenResponse"> & {
-  /**
-   * @generated from field: bytes public_key = 1;
-   */
-  publicKey: Uint8Array;
-
-  /**
-   * @generated from field: bytes secret_key = 2;
-   */
-  secretKey: Uint8Array;
-};
-
-/**
- * Describes the message tearleads.core.v1.MlDsa87KeygenResponse.
- * Use `create(MlDsa87KeygenResponseSchema)` to create a new message.
- */
-export const MlDsa87KeygenResponseSchema: GenMessage<MlDsa87KeygenResponse> = /*@__PURE__*/
-  messageDesc(file_tearleads_core_v1_core, 10);
-
-/**
- * FIPS 204 ML-DSA-87 signing.
- * Hedged signing (`deterministic = false` with 32-byte `randomness`) is the default.
- * Deterministic signing requires `deterministic = true` with empty `randomness`.
- * `context` is optional (empty by default, max 255 bytes per FIPS 204).
- *
- * @generated from message tearleads.core.v1.MlDsa87SignRequest
- */
-export type MlDsa87SignRequest = Message<"tearleads.core.v1.MlDsa87SignRequest"> & {
-  /**
-   * @generated from field: bytes message = 1;
-   */
-  message: Uint8Array;
-
-  /**
-   * @generated from field: bytes secret_key = 2;
-   */
-  secretKey: Uint8Array;
-
-  /**
-   * @generated from field: bytes randomness = 3;
-   */
-  randomness: Uint8Array;
-
-  /**
-   * @generated from field: bytes context = 4;
-   */
-  context: Uint8Array;
-
-  /**
-   * @generated from field: bool deterministic = 5;
-   */
-  deterministic: boolean;
-};
-
-/**
- * Describes the message tearleads.core.v1.MlDsa87SignRequest.
- * Use `create(MlDsa87SignRequestSchema)` to create a new message.
- */
-export const MlDsa87SignRequestSchema: GenMessage<MlDsa87SignRequest> = /*@__PURE__*/
-  messageDesc(file_tearleads_core_v1_core, 11);
-
-/**
- * @generated from message tearleads.core.v1.MlDsa87SignResponse
- */
-export type MlDsa87SignResponse = Message<"tearleads.core.v1.MlDsa87SignResponse"> & {
-  /**
-   * @generated from field: bytes signature = 1;
-   */
-  signature: Uint8Array;
-};
-
-/**
- * Describes the message tearleads.core.v1.MlDsa87SignResponse.
- * Use `create(MlDsa87SignResponseSchema)` to create a new message.
- */
-export const MlDsa87SignResponseSchema: GenMessage<MlDsa87SignResponse> = /*@__PURE__*/
-  messageDesc(file_tearleads_core_v1_core, 12);
-
-/**
- * FIPS 204 ML-DSA-87 single verification.
- *
- * @generated from message tearleads.core.v1.MlDsa87VerifyRequest
- */
-export type MlDsa87VerifyRequest = Message<"tearleads.core.v1.MlDsa87VerifyRequest"> & {
-  /**
-   * @generated from field: bytes signature = 1;
-   */
-  signature: Uint8Array;
-
-  /**
-   * @generated from field: bytes message = 2;
-   */
-  message: Uint8Array;
-
-  /**
-   * @generated from field: bytes public_key = 3;
-   */
-  publicKey: Uint8Array;
-
-  /**
-   * @generated from field: bytes context = 4;
-   */
-  context: Uint8Array;
-};
-
-/**
- * Describes the message tearleads.core.v1.MlDsa87VerifyRequest.
- * Use `create(MlDsa87VerifyRequestSchema)` to create a new message.
- */
-export const MlDsa87VerifyRequestSchema: GenMessage<MlDsa87VerifyRequest> = /*@__PURE__*/
-  messageDesc(file_tearleads_core_v1_core, 13);
-
-/**
- * @generated from message tearleads.core.v1.MlDsa87VerifyResponse
- */
-export type MlDsa87VerifyResponse = Message<"tearleads.core.v1.MlDsa87VerifyResponse"> & {
-  /**
-   * @generated from field: bool valid = 1;
-   */
-  valid: boolean;
-};
-
-/**
- * Describes the message tearleads.core.v1.MlDsa87VerifyResponse.
- * Use `create(MlDsa87VerifyResponseSchema)` to create a new message.
- */
-export const MlDsa87VerifyResponseSchema: GenMessage<MlDsa87VerifyResponse> = /*@__PURE__*/
-  messageDesc(file_tearleads_core_v1_core, 14);
-
-/**
- * FIPS 204 ML-DSA-87 batch verification in a single FFI crossing.
- *
- * @generated from message tearleads.core.v1.MlDsa87VerifyBatchRequest
- */
-export type MlDsa87VerifyBatchRequest = Message<"tearleads.core.v1.MlDsa87VerifyBatchRequest"> & {
-  /**
-   * @generated from field: repeated tearleads.core.v1.MlDsa87VerifyRequest items = 1;
-   */
-  items: MlDsa87VerifyRequest[];
-};
-
-/**
- * Describes the message tearleads.core.v1.MlDsa87VerifyBatchRequest.
- * Use `create(MlDsa87VerifyBatchRequestSchema)` to create a new message.
- */
-export const MlDsa87VerifyBatchRequestSchema: GenMessage<MlDsa87VerifyBatchRequest> = /*@__PURE__*/
-  messageDesc(file_tearleads_core_v1_core, 15);
-
-/**
- * @generated from message tearleads.core.v1.MlDsa87VerifyBatchResponse
- */
-export type MlDsa87VerifyBatchResponse = Message<"tearleads.core.v1.MlDsa87VerifyBatchResponse"> & {
-  /**
-   * @generated from field: bool all_valid = 1;
-   */
-  allValid: boolean;
-
-  /**
-   * @generated from field: repeated bool results = 2;
-   */
-  results: boolean[];
-};
-
-/**
- * Describes the message tearleads.core.v1.MlDsa87VerifyBatchResponse.
- * Use `create(MlDsa87VerifyBatchResponseSchema)` to create a new message.
- */
-export const MlDsa87VerifyBatchResponseSchema: GenMessage<MlDsa87VerifyBatchResponse> = /*@__PURE__*/
-  messageDesc(file_tearleads_core_v1_core, 16);
-
-/**
- * FIPS 203 ML-KEM-1024 key generation from an explicit 64-byte seed (d || z).
- *
- * @generated from message tearleads.core.v1.MlKem1024KeygenRequest
- */
-export type MlKem1024KeygenRequest = Message<"tearleads.core.v1.MlKem1024KeygenRequest"> & {
-  /**
-   * @generated from field: bytes seed = 1;
-   */
-  seed: Uint8Array;
-};
-
-/**
- * Describes the message tearleads.core.v1.MlKem1024KeygenRequest.
- * Use `create(MlKem1024KeygenRequestSchema)` to create a new message.
- */
-export const MlKem1024KeygenRequestSchema: GenMessage<MlKem1024KeygenRequest> = /*@__PURE__*/
-  messageDesc(file_tearleads_core_v1_core, 17);
-
-/**
- * @generated from message tearleads.core.v1.MlKem1024KeygenResponse
- */
-export type MlKem1024KeygenResponse = Message<"tearleads.core.v1.MlKem1024KeygenResponse"> & {
-  /**
-   * @generated from field: bytes public_key = 1;
-   */
-  publicKey: Uint8Array;
-
-  /**
-   * @generated from field: bytes secret_key = 2;
-   */
-  secretKey: Uint8Array;
-};
-
-/**
- * Describes the message tearleads.core.v1.MlKem1024KeygenResponse.
- * Use `create(MlKem1024KeygenResponseSchema)` to create a new message.
- */
-export const MlKem1024KeygenResponseSchema: GenMessage<MlKem1024KeygenResponse> = /*@__PURE__*/
-  messageDesc(file_tearleads_core_v1_core, 18);
-
-/**
- * FIPS 203 ML-KEM-1024 encapsulation using an explicit 32-byte randomness seed.
- *
- * @generated from message tearleads.core.v1.MlKem1024EncapsulateRequest
- */
-export type MlKem1024EncapsulateRequest = Message<"tearleads.core.v1.MlKem1024EncapsulateRequest"> & {
-  /**
-   * @generated from field: bytes public_key = 1;
-   */
-  publicKey: Uint8Array;
-
-  /**
-   * @generated from field: bytes seed = 2;
-   */
-  seed: Uint8Array;
-};
-
-/**
- * Describes the message tearleads.core.v1.MlKem1024EncapsulateRequest.
- * Use `create(MlKem1024EncapsulateRequestSchema)` to create a new message.
- */
-export const MlKem1024EncapsulateRequestSchema: GenMessage<MlKem1024EncapsulateRequest> = /*@__PURE__*/
-  messageDesc(file_tearleads_core_v1_core, 19);
-
-/**
- * @generated from message tearleads.core.v1.MlKem1024EncapsulateResponse
- */
-export type MlKem1024EncapsulateResponse = Message<"tearleads.core.v1.MlKem1024EncapsulateResponse"> & {
-  /**
-   * @generated from field: bytes ciphertext = 1;
-   */
-  ciphertext: Uint8Array;
-
-  /**
-   * @generated from field: bytes shared_secret = 2;
-   */
-  sharedSecret: Uint8Array;
-};
-
-/**
- * Describes the message tearleads.core.v1.MlKem1024EncapsulateResponse.
- * Use `create(MlKem1024EncapsulateResponseSchema)` to create a new message.
- */
-export const MlKem1024EncapsulateResponseSchema: GenMessage<MlKem1024EncapsulateResponse> = /*@__PURE__*/
-  messageDesc(file_tearleads_core_v1_core, 20);
-
-/**
- * FIPS 203 ML-KEM-1024 decapsulation.
- *
- * @generated from message tearleads.core.v1.MlKem1024DecapsulateRequest
- */
-export type MlKem1024DecapsulateRequest = Message<"tearleads.core.v1.MlKem1024DecapsulateRequest"> & {
-  /**
-   * @generated from field: bytes ciphertext = 1;
-   */
-  ciphertext: Uint8Array;
-
-  /**
-   * @generated from field: bytes secret_key = 2;
-   */
-  secretKey: Uint8Array;
-};
-
-/**
- * Describes the message tearleads.core.v1.MlKem1024DecapsulateRequest.
- * Use `create(MlKem1024DecapsulateRequestSchema)` to create a new message.
- */
-export const MlKem1024DecapsulateRequestSchema: GenMessage<MlKem1024DecapsulateRequest> = /*@__PURE__*/
-  messageDesc(file_tearleads_core_v1_core, 21);
-
-/**
- * @generated from message tearleads.core.v1.MlKem1024DecapsulateResponse
- */
-export type MlKem1024DecapsulateResponse = Message<"tearleads.core.v1.MlKem1024DecapsulateResponse"> & {
-  /**
-   * @generated from field: bytes shared_secret = 1;
-   */
-  sharedSecret: Uint8Array;
-};
-
-/**
- * Describes the message tearleads.core.v1.MlKem1024DecapsulateResponse.
- * Use `create(MlKem1024DecapsulateResponseSchema)` to create a new message.
- */
-export const MlKem1024DecapsulateResponseSchema: GenMessage<MlKem1024DecapsulateResponse> = /*@__PURE__*/
-  messageDesc(file_tearleads_core_v1_core, 22);
-
-/**
- * FIPS 203 section 7.2 encapsulation-key validation.
- *
- * @generated from message tearleads.core.v1.MlKem1024ValidatePublicKeyRequest
- */
-export type MlKem1024ValidatePublicKeyRequest = Message<"tearleads.core.v1.MlKem1024ValidatePublicKeyRequest"> & {
-  /**
-   * @generated from field: bytes public_key = 1;
-   */
-  publicKey: Uint8Array;
-};
-
-/**
- * Describes the message tearleads.core.v1.MlKem1024ValidatePublicKeyRequest.
- * Use `create(MlKem1024ValidatePublicKeyRequestSchema)` to create a new message.
- */
-export const MlKem1024ValidatePublicKeyRequestSchema: GenMessage<MlKem1024ValidatePublicKeyRequest> = /*@__PURE__*/
-  messageDesc(file_tearleads_core_v1_core, 23);
-
-/**
- * @generated from message tearleads.core.v1.MlKem1024ValidatePublicKeyResponse
- */
-export type MlKem1024ValidatePublicKeyResponse = Message<"tearleads.core.v1.MlKem1024ValidatePublicKeyResponse"> & {
-  /**
-   * @generated from field: bool valid = 1;
-   */
-  valid: boolean;
-};
-
-/**
- * Describes the message tearleads.core.v1.MlKem1024ValidatePublicKeyResponse.
- * Use `create(MlKem1024ValidatePublicKeyResponseSchema)` to create a new message.
- */
-export const MlKem1024ValidatePublicKeyResponseSchema: GenMessage<MlKem1024ValidatePublicKeyResponse> = /*@__PURE__*/
-  messageDesc(file_tearleads_core_v1_core, 24);
-
-/**
- * @generated from enum tearleads.core.v1.ErrorCode
- */
-export enum ErrorCode {
-  /**
-   * @generated from enum value: ERROR_CODE_UNSPECIFIED = 0;
-   */
-  UNSPECIFIED = 0,
-
-  /**
-   * @generated from enum value: ERROR_CODE_DECODE_ERROR = 1;
-   */
-  DECODE_ERROR = 1,
-
-  /**
-   * @generated from enum value: ERROR_CODE_INVALID_ARGUMENT = 2;
-   */
-  INVALID_ARGUMENT = 2,
-
-  /**
-   * @generated from enum value: ERROR_CODE_INTERNAL = 3;
-   */
-  INTERNAL = 3,
-
-  /**
-   * @generated from enum value: ERROR_CODE_UNIMPLEMENTED = 4;
-   */
-  UNIMPLEMENTED = 4,
-}
-
-/**
- * Describes the enum tearleads.core.v1.ErrorCode.
- */
-export const ErrorCodeSchema: GenEnum<ErrorCode> = /*@__PURE__*/
-  enumDesc(file_tearleads_core_v1_core, 0);
+  messageDesc(file_tearleads_core_v1_core, 5);
 
 /**
  * Core diagnostics and canonical hashing primitives.
@@ -648,77 +175,4 @@ export const CoreService: GenService<{
   },
 }> = /*@__PURE__*/
   serviceDesc(file_tearleads_core_v1_core, 0);
-
-/**
- * Post-quantum cryptography primitives (FIPS 204 ML-DSA-87 and FIPS 203 ML-KEM-1024).
- *
- * @generated from service tearleads.core.v1.PqcService
- */
-export const PqcService: GenService<{
-  /**
-   * @generated from rpc tearleads.core.v1.PqcService.MlDsa87Keygen
-   */
-  mlDsa87Keygen: {
-    methodKind: "unary";
-    input: typeof MlDsa87KeygenRequestSchema;
-    output: typeof MlDsa87KeygenResponseSchema;
-  },
-  /**
-   * @generated from rpc tearleads.core.v1.PqcService.MlDsa87Sign
-   */
-  mlDsa87Sign: {
-    methodKind: "unary";
-    input: typeof MlDsa87SignRequestSchema;
-    output: typeof MlDsa87SignResponseSchema;
-  },
-  /**
-   * @generated from rpc tearleads.core.v1.PqcService.MlDsa87Verify
-   */
-  mlDsa87Verify: {
-    methodKind: "unary";
-    input: typeof MlDsa87VerifyRequestSchema;
-    output: typeof MlDsa87VerifyResponseSchema;
-  },
-  /**
-   * @generated from rpc tearleads.core.v1.PqcService.MlDsa87VerifyBatch
-   */
-  mlDsa87VerifyBatch: {
-    methodKind: "unary";
-    input: typeof MlDsa87VerifyBatchRequestSchema;
-    output: typeof MlDsa87VerifyBatchResponseSchema;
-  },
-  /**
-   * @generated from rpc tearleads.core.v1.PqcService.MlKem1024Keygen
-   */
-  mlKem1024Keygen: {
-    methodKind: "unary";
-    input: typeof MlKem1024KeygenRequestSchema;
-    output: typeof MlKem1024KeygenResponseSchema;
-  },
-  /**
-   * @generated from rpc tearleads.core.v1.PqcService.MlKem1024Encapsulate
-   */
-  mlKem1024Encapsulate: {
-    methodKind: "unary";
-    input: typeof MlKem1024EncapsulateRequestSchema;
-    output: typeof MlKem1024EncapsulateResponseSchema;
-  },
-  /**
-   * @generated from rpc tearleads.core.v1.PqcService.MlKem1024Decapsulate
-   */
-  mlKem1024Decapsulate: {
-    methodKind: "unary";
-    input: typeof MlKem1024DecapsulateRequestSchema;
-    output: typeof MlKem1024DecapsulateResponseSchema;
-  },
-  /**
-   * @generated from rpc tearleads.core.v1.PqcService.MlKem1024ValidatePublicKey
-   */
-  mlKem1024ValidatePublicKey: {
-    methodKind: "unary";
-    input: typeof MlKem1024ValidatePublicKeyRequestSchema;
-    output: typeof MlKem1024ValidatePublicKeyResponseSchema;
-  },
-}> = /*@__PURE__*/
-  serviceDesc(file_tearleads_core_v1_core, 1);
 

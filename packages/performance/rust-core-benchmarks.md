@@ -1,0 +1,88 @@
+# Rust core benchmarks
+
+`bun run perf:rust-core` measures the `@tearleads/crypto` operations that are
+moving onto `@tearleads/core` (Rust WASM + Protobuf FFI), one suite per
+migration slice. It records the committed
+[benchmark ledger](results/rust-core/benchmarks.json) that the
+[metrics site](../metrics/README.md) renders as its Rust / WASM Core tab.
+
+Build the WASM core first: the run reads its size and calls it.
+
+```sh
+bun run --cwd packages/core build
+bun run perf:rust-core --samples 3
+bun run perf:rust-core --suite hash --suite envelope
+bun run perf:rust-core --record --id <NNN-name> --label '<what changed>' \
+  --pr <merged-pr-number>
+```
+
+| Flag | Meaning |
+| --- | --- |
+| `--samples <n>` | Timed batches per operation; the median is recorded. Default 7. |
+| `--suite <id>` | Run only this suite; repeat for several. Not with `--record`. |
+| `--record` | Append the run to the ledger. Needs `--id` and `--label`, and measures every suite. |
+| `--id`, `--label`, `--pr` | The recorded checkpoint's id, description, and merged pull request. |
+| `--output <path>` | Read and write another ledger file. |
+
+There is no backend flag. Each operation declares its backend in its suite
+file, which is the source of truth.
+
+## Suites
+
+Each file under [`src/rustCore/suites`](src/rustCore/suites/) exports one
+[`BenchmarkSuite`](src/rustCore/suite.ts): it builds deterministic fixtures,
+cross-checks them (a published test vector, a round trip, or agreement with
+`@tearleads/core`), and returns its operations. The
+[registry](src/rustCore/suites/index.ts) lists the suites in display order.
+
+| Suite id | Migration slice | File |
+| --- | --- | --- |
+| `pqc` | ML-DSA-87 and ML-KEM-1024 (migrated) | [`pqc.ts`](src/rustCore/suites/pqc.ts) |
+| `hash` | 1A `HashService` | [`hash.ts`](src/rustCore/suites/hash.ts) |
+| `identity` | 1B `IdentityService` | [`identity.ts`](src/rustCore/suites/identity.ts) |
+| `envelope` | 1C `EnvelopeService` | [`envelope.ts`](src/rustCore/suites/envelope.ts) |
+| `canonical` | 2A `CanonicalService` | [`canonical.ts`](src/rustCore/suites/canonical.ts) |
+| `transparency` | 2B `TransparencyService` | [`transparency.ts`](src/rustCore/suites/transparency.ts) |
+| `keying-document` | 3A `DocumentKeyingService` | [`keyingDocument.ts`](src/rustCore/suites/keyingDocument.ts) |
+| `keying-container` | 3B `ContainerKeyingService` | [`keyingContainer.ts`](src/rustCore/suites/keyingContainer.ts) |
+| `keying-principal` | 3C `PrincipalKeyingService` | [`keyingPrincipal.ts`](src/rustCore/suites/keyingPrincipal.ts) |
+| `keying-user-device` | 3D `UserDeviceStateService` | [`keyingUserDevice.ts`](src/rustCore/suites/keyingUserDevice.ts) |
+
+The keying suites build their signed artifacts from the test fixtures
+`@tearleads/crypto` exports. Verifiers that remember accepted signatures are
+timed at first sight: the suite clears those
+[caches](src/rustCore/suites/signatureCaches.ts) before each call.
+
+## What a run records
+
+Every operation records `activeCryptoMs`, the latency of the `@tearleads/crypto`
+export the product calls. The other figures depend on how far it has migrated:
+
+| Operation state | In the suite spec | Recorded |
+| --- | --- | --- |
+| Not yet migrated | `activeBackend: "js"`, no `runRust` | `rustWasmMs` and `speedup` are `null`; left out of every geometric mean and Rust total |
+| Rust service exists, not wired | `activeBackend: "js"`, `runRust` set | Both arms; counted in the Rust/WASM speedup |
+| Migrated | `activeBackend: "rust-wasm"`, `runRust` set | Both arms; counted in the wired total and the active speedup |
+
+`jsBaselineMs` is carried, not measured again: it is the operation's latency
+in the earliest recorded run that measured it on a JavaScript backend, named
+by `jsBaselineRunId`. A baseline recorded before a slice lands therefore
+survives the JavaScript code being deleted. A run refuses to start when an
+operation is active on `rust-wasm` and no recorded run measured it on
+JavaScript, so record the baseline before migrating. Only the latest recorded
+run can be recorded again; earlier runs are the source of later baselines.
+
+## Migrating a suite
+
+A slice that moves a suite's operations onto its Rust service edits only its
+own suite file:
+
+1. Create the generated client from the suite context, for example
+   `createHashServiceClient(context.transport)`, and cross-check its output
+   against the JavaScript result in `prepare`.
+2. Add `runRust` to each operation: the same input through that client.
+3. In the pull request that makes `@tearleads/crypto` call the Rust service,
+   set those operations to `activeBackend: "rust-wasm"`.
+
+Keep operation ids stable: baselines are carried by id. Do not edit the ledger
+in a feature pull request; the checkpoint is recorded from merged `main`.

@@ -99,9 +99,16 @@ and every member crate opts in via `[lints] workspace = true`:
   onto an isolated `ArrayBuffer` before zeroizing request and response wire
   buffers so public and secret keys never share a backing buffer.
 - **Generated service boundaries**: define unary Protobuf `service` RPCs in
-  [proto](../../packages/core/proto/).
+  [proto](../../packages/core/proto/), one file per service beside the shared
+  RPC envelope in
+  [rpc.proto](../../packages/core/proto/tearleads/core/v1/rpc.proto).
   [build.rs](../../packages/core/crates/tearleads-proto/build.rs) generates Rust
-  handler traits and binary RPC dispatchers, while
+  handler traits and binary RPC dispatchers; each service implements its trait
+  in its own file under
+  [handlers](../../packages/core/crates/tearleads-core/src/handlers/), where
+  [mod.rs](../../packages/core/crates/tearleads-core/src/handlers/mod.rs)
+  routes a method to its service with one line per service. Follow
+  [adding a service](../../packages/core/README.md#adding-a-service).
   [protocGenTearleads.ts](../../packages/core/scripts/protocGenTearleads.ts)
   generates synchronous TypeScript clients under
   [generated](../../packages/core/src/generated/). Avoid hand-rolled per-method

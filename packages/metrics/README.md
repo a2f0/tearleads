@@ -14,9 +14,15 @@ The static engineering, performance, and API surface metrics site at
 - **Rust / WASM core benchmarks**: read directly at build time from
   `packages/performance/results/rust-core/benchmarks.json`. Build the WASM core
   first (`bun run --filter @tearleads/core build`), then run
-  `bun run perf:rust-core --record` to benchmark Tearleads' active
-  `@tearleads/crypto` exports against `@tearleads/core` (Rust WASM + Protobuf
-  FFI) and record WASM binary size and speedups across migration checkpoints.
+  `bun run perf:rust-core --record --id <NNN-name> --label '<what changed>'`
+  to benchmark Tearleads' active `@tearleads/crypto` exports, one suite per
+  migration slice, and record WASM binary size and speedups across migration
+  checkpoints. The tab groups operations by slice: an operation with a Rust
+  service is compared against `@tearleads/core` (Rust WASM + Protobuf FFI),
+  and one still on JavaScript is listed as not yet migrated and left out of
+  the speedups. See the
+  [Rust core benchmarks](../performance/rust-core-benchmarks.md) for the
+  suites, the carried JavaScript baselines, and each flag.
 - **Codebase line counts**: read from `packages/metrics/data/codebaseLines.json`,
   which `bun run metrics:lines` updates incrementally from first-parent git
   history using `tokei`. It mirrors

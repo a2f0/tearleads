@@ -2,12 +2,14 @@ import { beforeAll, describe, expect, test } from "bun:test";
 import { create, fromBinary, toBinary } from "@bufbuild/protobuf";
 import { loadLocalWasmTransport } from "./bunLoader";
 import {
-  MlDsa87VerifyBatchResponseSchema,
   PingRequestSchema,
   PingResponseSchema,
+} from "./generated/tearleads/core/v1/core_pb";
+import { MlDsa87VerifyBatchResponseSchema } from "./generated/tearleads/core/v1/pqc_pb";
+import {
   RpcRequestSchema,
   RpcResponseSchema,
-} from "./generated/tearleads/core/v1/core_pb";
+} from "./generated/tearleads/core/v1/rpc_pb";
 import {
   type CoreServiceClient,
   callCoreRpc,

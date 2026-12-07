@@ -2,13 +2,13 @@ import type { MessageInitShape } from "@bufbuild/protobuf";
 import {
   createPqcServiceClient,
   type PqcServiceClient,
-} from "./generated/tearleads/core/v1/core_client";
-import {
-  ErrorCode,
-  type MlDsa87SignRequestSchema,
-  type MlDsa87VerifyBatchRequestSchema,
-  type MlKem1024EncapsulateRequestSchema,
-} from "./generated/tearleads/core/v1/core_pb";
+} from "./generated/tearleads/core/v1/pqc_client";
+import type {
+  MlDsa87SignRequestSchema,
+  MlDsa87VerifyBatchRequestSchema,
+  MlKem1024EncapsulateRequestSchema,
+} from "./generated/tearleads/core/v1/pqc_pb";
+import { ErrorCode } from "./generated/tearleads/core/v1/rpc_pb";
 import { TearleadsCoreError } from "./rpc";
 import type { CoreWasmTransport } from "./transport";
 

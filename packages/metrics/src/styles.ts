@@ -171,6 +171,10 @@ ${scopeRules(scopes)}
 .area-method{flex:none;width:7ch;color:var(--ink-3);font-weight:600}
 .area-path{color:var(--ink);overflow-wrap:anywhere}
 .section-api .two-col-charts{align-items:start}
+.core-suites{display:flex;flex-direction:column;gap:18px}
+.core-suite-name{margin:0;font-size:13px;font-weight:700;color:var(--ink)}
+.core-suite>.muted{margin:0;font-size:12px}
+.core-suite-row th{background:var(--surface-muted);color:var(--ink-2)}
 .core-bars{display:flex;flex-direction:column;gap:12px}
 .core-op-row{padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg)}
 .core-op-head{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px;flex-wrap:wrap}

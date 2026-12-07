@@ -7,8 +7,13 @@ import {
   loadRustCoreBenchmarks,
   RUST_CORE_BENCHMARK_SCHEMA_VERSION,
   type RustCoreBenchmarkLedger,
+  type RustCoreOperationBenchmark,
 } from "./rustCore";
-import { renderRustCoreView, rustCoreTabLabel } from "./rustCoreView";
+import {
+  renderRustCoreView,
+  rustCoreSummary,
+  rustCoreTabLabel,
+} from "./rustCoreView";
 
 const srcDir = dirname(fileURLToPath(import.meta.url));
 const benchmarksPath = resolve(
@@ -20,6 +25,72 @@ const benchmarksPath = resolve(
   "rust-core",
   "benchmarks.json",
 );
+
+function operation(
+  overrides: Partial<RustCoreOperationBenchmark> & { readonly id: string },
+): RustCoreOperationBenchmark {
+  return {
+    suite: "pqc",
+    slice: "Test",
+    label: overrides.id,
+    unit: "ms",
+    iterationsPerSample: 5,
+    samples: 3,
+    jsBaselineMs: 5,
+    jsBaselineRunId: "000-baseline",
+    rustWasmMs: 10,
+    activeCryptoMs: 10,
+    speedup: 0.5,
+    activeSpeedup: 0.5,
+    activeBackend: "rust-wasm",
+    ...overrides,
+  };
+}
+
+function ledgerOf(
+  operations: readonly RustCoreOperationBenchmark[],
+): RustCoreBenchmarkLedger {
+  return {
+    schemaVersion: RUST_CORE_BENCHMARK_SCHEMA_VERSION,
+    updatedAt: "2026-12-06T00:00:00.000Z",
+    runs: [
+      {
+        id: "001-fixture",
+        label: "Fixture",
+        recordedAt: "2026-12-06T00:00:00.000Z",
+        revision: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        runtime: { bun: "1.4.3", platform: "darwin", arch: "arm64", cpu: null },
+        wasm: { rawBytes: 100_000, gzipBytes: 40_000 },
+        geoMeanSpeedup: 0.5,
+        activeGeoMeanSpeedup: 0.5,
+        totalJsMs: 5,
+        totalRustWasmMs: 10,
+        totalActiveMs: 10,
+        suites: [
+          { id: "pqc", label: "Post-quantum" },
+          { id: "hash", label: "Hashing" },
+          { id: "envelope", label: "Envelopes" },
+        ],
+        operations,
+      },
+    ],
+  };
+}
+
+/** The on-disk shape of `ledgerOf`, with one operation field overridden. */
+function ledgerFile(operationOverrides: Record<string, unknown>): unknown {
+  const ledger = ledgerOf([operation({ id: "op" })]);
+  return {
+    ...ledger,
+    runs: ledger.runs.map((run) => ({
+      ...run,
+      operations: run.operations.map((op) => ({
+        ...op,
+        ...operationOverrides,
+      })),
+    })),
+  };
+}
 
 describe("rustCore metrics", () => {
   test("loads committed rust-core benchmarks and renders the view", async () => {
@@ -37,6 +108,7 @@ describe("rustCore metrics", () => {
     expect(label).toContain("Rust / WASM Core");
 
     const html = renderRustCoreView(ledger);
+    expect(html).toContain('id="core-slices"');
     expect(html).toContain('id="core-before-after"');
     expect(html).toContain('id="core-operations"');
     expect(html).toContain('id="core-history"');
@@ -44,159 +116,197 @@ describe("rustCore metrics", () => {
     expect(html).toContain("ML-KEM-1024");
   });
 
-  test("renders regression badges and proportional bars when WASM is slower than JS", () => {
-    const ledger: RustCoreBenchmarkLedger = {
-      schemaVersion: RUST_CORE_BENCHMARK_SCHEMA_VERSION,
-      updatedAt: "2026-12-06T00:00:00.000Z",
-      runs: [
-        {
-          id: "001-regression",
-          label: "Regression fixture",
-          recordedAt: "2026-12-06T00:00:00.000Z",
-          revision: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-          runtime: {
-            bun: "1.4.3",
-            platform: "darwin",
-            arch: "arm64",
-            cpu: null,
-          },
-          wasm: { rawBytes: 100_000, gzipBytes: 40_000 },
-          geoMeanSpeedup: 0.5,
-          activeGeoMeanSpeedup: 0.5,
-          totalJsMs: 5,
-          totalRustWasmMs: 10,
-          totalActiveMs: 10,
-          operations: [
-            {
-              id: "op.slow",
-              slice: "Test",
-              label: "Slow WASM op",
-              unit: "ms",
-              iterationsPerSample: 5,
-              samples: 3,
-              jsBaselineMs: 5,
-              rustWasmMs: 10,
-              activeCryptoMs: 10,
-              speedup: 0.5,
-              activeSpeedup: 0.5,
-              activeBackend: "rust-wasm",
-            },
-          ],
-        },
-      ],
-    };
+  test("the first two checkpoints keep their recorded numbers", async () => {
+    const ledger = await loadRustCoreBenchmarks(benchmarksPath);
+    const [baseline, wired] = ledger.runs;
+    expect(baseline).toMatchObject({
+      id: "000-pqc-core-baseline",
+      geoMeanSpeedup: 9.07,
+      totalJsMs: 106.7218,
+      totalRustWasmMs: 9.3641,
+    });
+    expect(wired).toMatchObject({
+      id: "001-pqc-wired",
+      geoMeanSpeedup: 8.63,
+      activeGeoMeanSpeedup: 8.8,
+      totalActiveMs: 9.7181,
+    });
+    expect(wired?.operations.map((op) => op.rustWasmMs)).toEqual([
+      0.5161, 0.9895, 0.3746, 7.5195, 0.1113, 0.1532, 0.1872,
+    ]);
+  });
 
-    const html = renderRustCoreView(ledger);
+  test("renders regression badges and proportional bars when WASM is slower than JS", () => {
+    const html = renderRustCoreView(
+      ledgerOf([operation({ id: "op.slow", label: "Slow WASM op" })]),
+    );
     expect(html).toContain("badge badge-bad");
     expect(html).toContain("2.00× slower");
     expect(html).toContain('style="width:50.0%"');
     expect(html).toContain('style="width:100.0%"');
   });
 
+  test("groups operations by slice and marks JS-only ones as not yet migrated", () => {
+    const ledger = ledgerOf([
+      operation({
+        id: "pqc.sign",
+        label: "Sign",
+        jsBaselineMs: 18,
+        rustWasmMs: 1,
+        activeCryptoMs: 1,
+        speedup: 18,
+        activeSpeedup: 18,
+      }),
+      operation({
+        id: "hash.sha256",
+        suite: "hash",
+        label: "SHA-256 small",
+        jsBaselineMs: 0.002,
+        rustWasmMs: null,
+        activeCryptoMs: 0.002,
+        speedup: null,
+        activeSpeedup: 1,
+        activeBackend: "js",
+      }),
+      operation({
+        id: "envelope.seal",
+        suite: "envelope",
+        label: "Seal",
+        activeBackend: "rust-wasm",
+      }),
+      operation({
+        id: "envelope.parse",
+        suite: "envelope",
+        label: "Parse",
+        activeBackend: "js",
+      }),
+    ]);
+    const html = renderRustCoreView(ledger);
+    const [latest] = ledger.runs;
+    if (!latest) throw new Error("missing run");
+
+    // The wired count and the headline cover the whole run.
+    expect(html).toContain('<strong class="kpi-val">2 / 4</strong>');
+    expect(rustCoreSummary(latest)).toBe(
+      "0.50× Rust/WASM crypto speedup across 3 compared operations (2 of 4 migrated)",
+    );
+    // One summary row per slice, in suite order, each with its own status.
+    const slices = html.slice(
+      html.indexOf('id="core-slices"'),
+      html.indexOf('id="core-before-after"'),
+    );
+    expect(slices.indexOf("Post-quantum")).toBeLessThan(
+      slices.indexOf("Hashing"),
+    );
+    expect(slices).toContain(
+      '<td>Hashing</td><td class="num">1</td><td class="num">0 / 1</td>',
+    );
+    expect(slices).toContain(
+      '<span class="badge badge-good">on Rust/WASM</span>',
+    );
+    expect(slices).toContain(
+      '<span class="badge badge-neutral">not yet migrated</span>',
+    );
+    expect(slices).toContain(
+      '<span class="badge badge-neutral">1 / 2 migrated</span>',
+    );
+    // A JS-only operation has no bars to compare and no invented speedup.
+    const bars = html.slice(
+      html.indexOf('id="core-before-after"'),
+      html.indexOf('id="core-operations"'),
+    );
+    expect(bars).not.toContain("SHA-256 small");
+    expect(bars).toContain(
+      "1 operation not yet migrated: JS baseline recorded, no Rust arm to compare.",
+    );
+    const table = html.slice(html.indexOf('id="core-operations"'));
+    expect(table).toContain(
+      '<th colspan="7" scope="colgroup">Hashing · 0 / 1 on Rust/WASM</th>',
+    );
+    expect(table).toContain(
+      '<td>SHA-256 small</td><td class="num">2.00 µs</td><td class="num">—</td><td class="num">2.00 µs</td><td class="num">—</td><td><span class="badge badge-neutral">js · not yet migrated</span></td>',
+    );
+    // Compared but not yet wired is plain "js": it has a Rust arm.
+    expect(table).toContain('<span class="badge badge-neutral">js</span>');
+  });
+
+  test("a run with no Rust arm renders without a speedup", () => {
+    const html = renderRustCoreView(
+      ledgerOf([
+        operation({
+          id: "hash.sha256",
+          suite: "hash",
+          rustWasmMs: null,
+          speedup: null,
+          activeBackend: "js",
+        }),
+      ]),
+    );
+    expect(html).toContain("No operation has a Rust arm yet");
+    expect(html).toContain('<strong class="kpi-val">0 / 1</strong>');
+  });
+
   test("rejects malformed rust-core benchmark files", async () => {
     const dir = await mkdtemp(join(tmpdir(), "rust-core-test-"));
     try {
-      const writeFixture = async (name: string, payload: unknown) => {
-        const path = join(dir, name);
+      let count = 0;
+      const refusal = async (payload: unknown, message: string) => {
+        const path = join(dir, `fixture-${count++}.json`);
         await writeFile(path, JSON.stringify(payload), "utf8");
-        return path;
+        await expect(loadRustCoreBenchmarks(path)).rejects.toThrow(message);
       };
+      const updatedAt = "2026-12-06T00:00:00.000Z";
 
-      const badSchema = await writeFixture("bad-schema.json", {
-        schemaVersion: 2,
-        updatedAt: "2026-12-06T00:00:00.000Z",
-        runs: [],
-      });
-      await expect(loadRustCoreBenchmarks(badSchema)).rejects.toThrow(
+      await refusal(
+        { schemaVersion: 1, updatedAt, runs: [] },
         "Unsupported rust-core benchmark schemaVersion",
       );
-
-      const emptyRuns = await writeFixture("empty-runs.json", {
-        schemaVersion: 1,
-        updatedAt: "2026-12-06T00:00:00.000Z",
-        runs: [],
-      });
-      await expect(loadRustCoreBenchmarks(emptyRuns)).rejects.toThrow(
+      await refusal(
+        {
+          schemaVersion: RUST_CORE_BENCHMARK_SCHEMA_VERSION,
+          updatedAt,
+          runs: [],
+        },
         "Expected non-empty runs array",
       );
-
-      const badUnit = await writeFixture("bad-unit.json", {
-        schemaVersion: 1,
-        updatedAt: "2026-12-06T00:00:00.000Z",
-        runs: [
-          {
-            id: "r1",
-            label: "Run",
-            recordedAt: "2026-12-06T00:00:00.000Z",
-            revision: "abc",
-            runtime: { bun: "1.4.3", platform: "darwin", arch: "arm64" },
-            wasm: { rawBytes: 1, gzipBytes: 1 },
-            geoMeanSpeedup: 1,
-            activeGeoMeanSpeedup: 1,
-            totalJsMs: 1,
-            totalRustWasmMs: 1,
-            totalActiveMs: 1,
-            operations: [
-              {
-                id: "op",
-                slice: "S",
-                label: "L",
-                unit: "us",
-                iterationsPerSample: 1,
-                samples: 1,
-                jsBaselineMs: 1,
-                rustWasmMs: 1,
-                activeCryptoMs: 1,
-                speedup: 1,
-                activeSpeedup: 1,
-                activeBackend: "js",
-              },
-            ],
-          },
-        ],
-      });
-      await expect(loadRustCoreBenchmarks(badUnit)).rejects.toThrow(
-        "Expected unit 'ms'",
-      );
-
-      const badBackend = await writeFixture("bad-backend.json", {
-        schemaVersion: 1,
-        updatedAt: "2026-12-06T00:00:00.000Z",
-        runs: [
-          {
-            id: "r1",
-            label: "Run",
-            recordedAt: "2026-12-06T00:00:00.000Z",
-            revision: "abc",
-            runtime: { bun: "1.4.3", platform: "darwin", arch: "arm64" },
-            wasm: { rawBytes: 1, gzipBytes: 1 },
-            geoMeanSpeedup: 1,
-            activeGeoMeanSpeedup: 1,
-            totalJsMs: 1,
-            totalRustWasmMs: 1,
-            totalActiveMs: 1,
-            operations: [
-              {
-                id: "op",
-                slice: "S",
-                label: "L",
-                unit: "ms",
-                iterationsPerSample: 1,
-                samples: 1,
-                jsBaselineMs: 1,
-                rustWasmMs: 1,
-                activeCryptoMs: 1,
-                speedup: 1,
-                activeSpeedup: 1,
-                activeBackend: "native",
-              },
-            ],
-          },
-        ],
-      });
-      await expect(loadRustCoreBenchmarks(badBackend)).rejects.toThrow(
+      await refusal(ledgerFile({ unit: "us" }), "Expected unit 'ms'");
+      await refusal(
+        ledgerFile({ activeBackend: "native" }),
         "Expected 'js' or 'rust-wasm'",
       );
+      await refusal(ledgerFile({ suite: "nope" }), "Unknown suite 'nope'");
+      await refusal(
+        ledgerFile({ jsBaselineRunId: undefined }),
+        "Expected non-empty string",
+      );
+      // A Rust latency and its speedup are recorded together or not at all.
+      await refusal(ledgerFile({ speedup: null }), "Expected finite number");
+      await refusal(
+        ledgerFile({ rustWasmMs: null, speedup: null }),
+        "Expected a Rust arm for a migrated operation",
+      );
+      const ledger = ledgerOf([operation({ id: "op" })]);
+      await refusal(
+        {
+          ...ledger,
+          runs: ledger.runs.map((run) => ({ ...run, suites: [] })),
+        },
+        "Expected non-empty suites array",
+      );
+
+      const jsOnlyPath = join(dir, "js-only.json");
+      await writeFile(
+        jsOnlyPath,
+        JSON.stringify(
+          ledgerFile({ rustWasmMs: null, speedup: null, activeBackend: "js" }),
+        ),
+        "utf8",
+      );
+      const jsOnly = await loadRustCoreBenchmarks(jsOnlyPath);
+      expect(jsOnly.runs[0]?.operations[0]).toMatchObject({
+        rustWasmMs: null,
+        speedup: null,
+      });
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

@@ -27,6 +27,10 @@ unlink rotations (`perf:baselines`), and a new device's first folder pull
 (`perf:hydration`). The [statement capture](#statement-capture) records API and
 SQLite statements for any package (`bun run perf:statements`).
 
+The [Rust core benchmarks](rust-core-benchmarks.md) (`bun run perf:rust-core`)
+time the `@tearleads/crypto` operations migrating onto `@tearleads/core`, one
+suite per migration slice.
+
 The [PostgreSQL plan analyzer and static inventory](plans-and-inventory.md)
 screen captured `SELECT`s with `EXPLAIN (GENERIC_PLAN)` (`bun run perf:plans`)
 and census API/SQLite tables, indexes, OpenAPI response fields, and canary
