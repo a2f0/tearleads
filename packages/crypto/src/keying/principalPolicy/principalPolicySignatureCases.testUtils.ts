@@ -31,11 +31,6 @@ export async function signerKeyCases(): Promise<NamedArgs[]> {
   const fingerprint = admin.signingKeyFingerprint;
   // SHA-256 of one hundred bytes of nine.
   const shortKeyFingerprint = await toFingerprint(new Uint8Array(100).fill(9));
-  const colon = await signed({
-    signerUserId: "user",
-    signerUserKeyFingerprint: `x:${fingerprint}`,
-    projection: [member("user", "admin")],
-  });
   const named: [string, Record<string, unknown>, boolean?][] = [
     ["a signer with no user", withKeys([{ ...admin, userId: "" }])],
     [
@@ -100,11 +95,6 @@ export async function signerKeyCases(): Promise<NamedArgs[]> {
           await signed({ signerUserKeyFingerprint: shortKeyFingerprint }),
         ),
       ),
-    ],
-    [
-      "a signer whose user and fingerprint meet at another colon",
-      withKeys([{ ...admin, userId: "user:x" }], snapshotOf(colon)),
-      true,
     ],
   ];
   return named.map(([name, args, reachesSignatures]) => ({

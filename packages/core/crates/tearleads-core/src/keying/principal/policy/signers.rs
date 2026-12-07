@@ -104,26 +104,20 @@ impl<'t, 'k> PolicySignerKeys<'t, 'k> {
         Ok(Self { keys })
     }
 
-    /// The key of the signer a state names. The TypeScript keys its map by
-    /// the user, a colon, and the fingerprint, and looks a state's signer up
-    /// by the same text, so a signer is found when those texts are one: a
-    /// fingerprint is 64 characters with no colon, so the key's is the end of
-    /// the state's text and its user the rest.
+    /// The key of the signer a state names: the key given for that user
+    /// under that fingerprint.
+    ///
+    /// The TypeScript keyed its map by the user, a colon, and the
+    /// fingerprint, and looked a state's signer up by the same text. A
+    /// state's fingerprint is any text, so `user` with the fingerprint
+    /// `x:<hex>` found the key of the user `user:x`. The user and the
+    /// fingerprint are compared each on its own here, and
+    /// `@tearleads/crypto` now looks up only a fingerprint that is one.
     #[must_use]
     pub fn key_for(&self, signer_user_id: &str, signer_key_fingerprint: &str) -> Option<&'k [u8]> {
-        let mut named =
-            String::with_capacity(signer_user_id.len() + signer_key_fingerprint.len() + 1);
-        named.push_str(signer_user_id);
-        named.push(':');
-        named.push_str(signer_key_fingerprint);
         self.keys
             .iter()
-            .find(|key| {
-                named
-                    .strip_suffix(key.fingerprint)
-                    .and_then(|rest| rest.strip_suffix(':'))
-                    == Some(key.user_id)
-            })
+            .find(|key| key.user_id == signer_user_id && key.fingerprint == signer_key_fingerprint)
             .map(|key| key.public_key)
     }
 }

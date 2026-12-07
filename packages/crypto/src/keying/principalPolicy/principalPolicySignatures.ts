@@ -9,6 +9,8 @@ import type { SignatureDischarge } from "../core/coreKeying";
 import { throwVerification } from "../core/shared";
 import type { NormalizedPrincipalPolicyStateChainEntry } from "./principalPolicyTypes";
 
+const SIGNER_KEY_FINGERPRINT = /^[0-9a-f]{64}$/;
+
 const verifyHistory = createSignatureHistoryVerifier();
 
 export async function verifyPrincipalPolicyChainSignatures(input: {
@@ -17,9 +19,16 @@ export async function verifyPrincipalPolicyChainSignatures(input: {
 }): Promise<void> {
   const valid = await verifyHistory(async function* () {
     for (const { state } of input.chain) {
-      const publicKey = input.signerPublicKeyByUserAndFingerprint.get(
-        `${state.signerUserId}:${state.signerUserKeyFingerprint}`,
-      );
+      // A signer's key is held under its user, a colon, and its fingerprint,
+      // which is 64 hex digits. Only a fingerprint of that form is looked
+      // up: any other could spell another user's key across the colon.
+      const publicKey = SIGNER_KEY_FINGERPRINT.test(
+        state.signerUserKeyFingerprint,
+      )
+        ? input.signerPublicKeyByUserAndFingerprint.get(
+            `${state.signerUserId}:${state.signerUserKeyFingerprint}`,
+          )
+        : undefined;
       if (!publicKey)
         throwVerification(
           "missing_dependency",

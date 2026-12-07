@@ -1,4 +1,3 @@
-import type { PrincipalPolicyChainVerified } from "@tearleads/core";
 import { ordered } from "../../principalState/principalCollectionKeying";
 import { settleKeyingOutcome } from "../core/coreKeying";
 import { principalKeyingClient } from "../core/principalKeyingClient";
@@ -33,6 +32,14 @@ export { verifyPrincipalPolicyCheckpoint } from "./principalPolicyCheckpoint";
  * crossing. It names the signature of each state, and those are checked
  * here, through the cache they have always been checked through.
  */
+
+/** What the core answers for a chain it accepts. */
+type VerifiedChain = Extract<
+  ReturnType<
+    typeof principalKeyingClient.verifyPrincipalPolicyChain
+  >["outcome"],
+  { case: "value" }
+>["value"];
 
 function areTheSameBytes(left: Uint8Array, right: Uint8Array): boolean {
   return (
@@ -73,7 +80,7 @@ async function settlePolicyChain(
       "@tearleads/core accepted a principal policy chain without its signatures",
     );
   }
-  const verified = await settleKeyingOutcome<PrincipalPolicyChainVerified>(
+  const verified = await settleKeyingOutcome<VerifiedChain>(
     response.obligations,
     response.outcome,
     dischargePrincipalPolicySignatures,

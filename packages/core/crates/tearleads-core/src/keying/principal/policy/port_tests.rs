@@ -400,3 +400,21 @@ fn a_transition_names_its_code_message_and_refusal() {
         );
     }
 }
+
+#[test]
+fn a_signer_is_found_by_its_user_and_its_fingerprint_and_not_by_their_text() {
+    let key = vec![vec![9; ML_DSA87_PUBLIC_KEY_BYTES]];
+    let fingerprint =
+        crate::encode_lower_hex(&crate::hash::sha256_bytes(&[9; ML_DSA87_PUBLIC_KEY_BYTES]));
+    let signers = format!(r#"[{{"userId":"user:x","signingKeyFingerprint":"{fingerprint}"}}]"#);
+    let found = read(&signers, |signers| {
+        let keys = PolicySignerKeys::read(signers, &key)?;
+        Ok((
+            keys.key_for("user:x", &fingerprint).is_some(),
+            // `user:x:<hex>` is also what `user` and `x:<hex>` spell.
+            keys.key_for("user", &format!("x:{fingerprint}")).is_some(),
+            keys.key_for("user:x", "").is_some(),
+        ))
+    });
+    assert_eq!(found, Ok((true, false, false)));
+}

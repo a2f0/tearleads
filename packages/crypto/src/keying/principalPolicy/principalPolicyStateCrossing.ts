@@ -134,13 +134,22 @@ function stateCrossesAlone(unsigned: Fields): boolean {
   const { externalAuthority, ...fields } = unsigned;
   const text = scalarFieldsText(fields);
   const authority = authorityText(externalAuthority);
-  if (
-    text !== null &&
-    authority !== null &&
-    text + authority <= SHORT_STATE_TEXT
-  ) {
+  // A field that holds an object, or an authority that is not surely short,
+  // would be read again to be measured. Such a state does not cross here:
+  // its chain is verified as one too long for a request is, which refuses
+  // or accepts the state as it does alone.
+  const holdsObjects =
+    text === null ||
+    (authority === null &&
+      (isPlainObject(externalAuthority) || Array.isArray(externalAuthority)));
+  if (holdsObjects) {
+    return false;
+  }
+  if (authority !== null && text + authority <= SHORT_STATE_TEXT) {
     return true;
   }
+  // Scalars only, or an authority that is no plain object and crosses as a
+  // value JSON has no form for: nothing here is read twice.
   try {
     encodeArtifactJson(unsigned, PRINCIPAL_STATE_BOUND);
     return true;

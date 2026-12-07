@@ -1,10 +1,15 @@
 import { afterEach, expect, mock, spyOn, test } from "bun:test";
 import { principalKeyingClient } from "../core/principalKeyingClient";
-import { verifyPrincipalPolicyBundle } from "./principalPolicy";
+import { createPrincipalPolicyHistoryVerifier } from "../principalPolicyHistory/principalPolicyHistory";
+import {
+  verifyPrincipalPolicyBundle,
+  verifyPrincipalPolicySnapshot,
+} from "./principalPolicy";
 import { normalizePrincipalPolicyStateChainEntry } from "./principalPolicyChainEntry";
 import { answerOf, chainOf } from "./principalPolicyPort.testFixtures";
 import {
   createPolicySigner,
+  policyMember,
   signPolicyState,
 } from "./principalPolicyTestFixtures";
 
@@ -95,8 +100,58 @@ test("a state's external authority crosses in a chain as it crosses alone", asyn
       "Principal state externalAuthority is invalid",
     );
   }
+  // An authority that holds an object is not read twice to be measured: its
+  // entry is normalized as one too long for a request is, to the same answer.
+  expect(
+    (await citing({ ...head, nested: { kept: [1, 2] } })).state.stateHash,
+  ).toBe(entry.state.stateHash);
   // An authority too long for a state is refused as the state is alone.
   await expect(citing({ ...head, note: "n".repeat(70_000) })).rejects.toThrow(
     "principal state is larger than a keying request carries",
   );
+});
+
+test("a signer is found by its user and its fingerprint, not by their text", async () => {
+  const signer = await createPolicySigner("user:x");
+  const fingerprint = signer.signingKeyFingerprint;
+  // `user:x:<hex>` is also what `user` and `x:<hex>` spell.
+  const claimed = {
+    ...signer,
+    userId: "user",
+    signingKeyFingerprint: `x:${fingerprint}`,
+  };
+  const { entry } = await signPolicyState({
+    principalId: "group-colon",
+    signer: claimed,
+    version: 1,
+    prevStateHash: null,
+    members: [{ userId: "user" }],
+    projection: [policyMember(claimed, "admin")],
+  });
+  const snapshot = {
+    currentState: entry.state,
+    currentProjection: entry.projection,
+    currentGrants: entry.grants,
+    previousStates: [],
+  };
+  const refused = {
+    ok: false,
+    code: "missing_dependency" as const,
+    message: "principal policy signer public key is unavailable",
+  };
+  expect(
+    await answerOf(
+      verifyPrincipalPolicySnapshot({ snapshot, signerPublicKeys: [signer] }),
+    ),
+  ).toEqual(refused);
+  // The checks a history page is verified with look a signer up alike.
+  const verifier = createPrincipalPolicyHistoryVerifier({
+    principalId: "group-colon",
+    principalType: "group",
+  });
+  expect(
+    await answerOf(
+      verifier.append({ entries: [entry], signerPublicKeys: [signer] }),
+    ),
+  ).toEqual(refused);
 });
