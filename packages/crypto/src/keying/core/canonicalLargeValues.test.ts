@@ -8,7 +8,11 @@ import {
   serializeKeyingCanonicalJson,
 } from "./canonical";
 import { canonicalClient } from "./canonicalClient";
-import { canonicalJson } from "./canonicalJson.testFixtures";
+import {
+  canonicalJson,
+  canonicalNumber,
+  MAX_NUMBER_TEXT_LENGTH,
+} from "./canonicalJson.testFixtures";
 import type { KeyingCanonicalJson } from "./canonicalJsonTypes";
 import { canonicalJsonPieces, MAX_INLINE_JSON_LENGTH } from "./canonicalPieces";
 import {
@@ -69,16 +73,44 @@ async function largestRequest(run: () => unknown): Promise<number> {
   return largest;
 }
 
-/** What the core answers for `json`, and how long each text it was handed is. */
+/** What the core answers for `json`, and each text it was handed. */
 function countingCore() {
-  const handed: number[] = [];
+  const handed: string[] = [];
   const canonicalize = (json: string) => {
-    handed.push(json.length);
+    handed.push(json);
     const { outcome } = canonicalClient.canonicalizeJson({ json });
     if (outcome.case !== "canonicalJson") throw new Error("refused");
     return outcome.value;
   };
   return { canonicalize, handed };
+}
+
+/**
+ * Holds the pieces `value` is written in at `limit` to the bytes of the
+ * TypeScript serializer and of `JSON.stringify` (which agree for a value
+ * whose keys are in canonical order or which has none), and holds each text
+ * handed to the core to the limit. A number or a literal is handed over
+ * alone whatever the limit, and nothing else is: it is never split, so a
+ * limit under its length cannot be met, and its length has a bound of its own.
+ */
+function expectSameBytesInPieces(value: unknown, limit: number): void {
+  const { canonicalize, handed } = countingCore();
+  const guarded = JSON.parse(JSON.stringify(value));
+  const pieces = canonicalJsonPieces(
+    guarded,
+    JSON.stringify(guarded),
+    canonicalize,
+    limit,
+  );
+  expect(pieces.join("")).toBe(legacySerializeCanonicalJson(value));
+  for (const json of handed) {
+    if (json.length > limit) {
+      const scalar: unknown = JSON.parse(json);
+      expect(scalar === null || typeof scalar !== "object").toBe(true);
+      expect(typeof scalar).not.toBe("string");
+      expect(json.length).toBeLessThanOrEqual(MAX_NUMBER_TEXT_LENGTH);
+    }
+  }
 }
 
 describe("a value too long to hand to the core whole", () => {
@@ -127,23 +159,56 @@ describe("a value too long to hand to the core whole", () => {
         canonicalJson,
         fc.integer({ min: 2, max: 200 }),
         (value, limit) => {
-          const { canonicalize, handed } = countingCore();
-          const guarded = JSON.parse(JSON.stringify(value));
-          const pieces = canonicalJsonPieces(
-            guarded,
-            JSON.stringify(guarded),
-            canonicalize,
-            limit,
-          );
-          expect(pieces.join("")).toBe(legacySerializeCanonicalJson(value));
-          // Nothing longer than the limit is handed over, but a lone scalar,
-          // and a number is at most 24 characters.
-          for (const length of handed) {
-            expect(length).toBeLessThanOrEqual(Math.max(limit, 24));
-          }
+          expectSameBytesInPieces(value, limit);
         },
       ),
       { numRuns: 500 },
+    );
+  });
+
+  test("a number is the same bytes wherever a part ends", () => {
+    // The longest spellings there are, and ones on each side of where the
+    // spelling turns to an exponent, at every limit around their lengths.
+    const numbers = [
+      -0.0000010032779246583351, 0.0000010032779246583351,
+      -0.000009999999999999999, -1.0032779246583351e-6, -1.0032779246583351e-7,
+      -9.999999999999997e-7, 1e-7, -1e-7, -1e-6, 1e21, -1e21,
+      -999999999999999900000, -1.0000000000000001e21, -2.2250738585072014e-308,
+      -1.7976931348623157e308, -5e-324,
+    ];
+    expect(JSON.stringify(numbers[0])).toBe("-0.0000010032779246583351");
+    expect(JSON.stringify(numbers[0])).toHaveLength(MAX_NUMBER_TEXT_LENGTH);
+    for (const [index, number] of numbers.entries()) {
+      const other = numbers[(index + 5) % numbers.length] ?? 0;
+      for (const value of [
+        number,
+        [number],
+        [number, other],
+        [other, number],
+        // What fast-check found (seed 228298386): a number of 25 code units
+        // alone in a part, where this suite allowed a part 24.
+        [{ "": [number] }, 2],
+        { a: number, b: [other, number], c: { "": number } },
+        [[number], [[other]], number],
+      ]) {
+        expect(serialize(value)).toBe(JSON.stringify(value));
+        for (let limit = 2; limit <= 64; limit += 1) {
+          expectSameBytesInPieces(value, limit);
+        }
+      }
+    }
+  });
+
+  test("no number is spelled longer than the longest one known", () => {
+    fc.assert(
+      fc.property(canonicalNumber, (number) => {
+        const { canonicalize } = countingCore();
+        const spelled = JSON.stringify(number);
+        expect(spelled.length).toBeLessThanOrEqual(MAX_NUMBER_TEXT_LENGTH);
+        expect(canonicalize(spelled)).toBe(spelled);
+        expect(canonicalize(`[${spelled}]`)).toBe(`[${spelled}]`);
+      }),
+      { numRuns: 2000 },
     );
   });
 
