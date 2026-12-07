@@ -3,8 +3,8 @@
 /* eslint-disable */
 
 import type { MessageInitShape } from "@bufbuild/protobuf";
-import type { CanonicalizeJsonResponse, CheckSignedNameResponse, DeviceSignerNameResponse, KeyingDomainFrameResponse, KeyingDomainHashResponse, ListKeyingHashDomainsResponse, ParseArtifactSignerResponse, SameArtifactSignerResponse } from "./canonical_pb";
-import { CanonicalizeJsonRequestSchema, CanonicalizeJsonResponseSchema, CheckSignedNameRequestSchema, CheckSignedNameResponseSchema, DeviceSignerNameRequestSchema, DeviceSignerNameResponseSchema, KeyingDomainFrameRequestSchema, KeyingDomainFrameResponseSchema, KeyingDomainHashRequestSchema, KeyingDomainHashResponseSchema, ListKeyingHashDomainsRequestSchema, ListKeyingHashDomainsResponseSchema, ParseArtifactSignerRequestSchema, ParseArtifactSignerResponseSchema, SameArtifactSignerRequestSchema, SameArtifactSignerResponseSchema } from "./canonical_pb";
+import type { CanonicalizeJsonResponse, CheckSignedNameResponse, DeviceSignerNameResponse, KeyingDomainFrameResponse, KeyingDomainHashResponse, ListKeyingHashDomainsResponse, ParseArtifactSignerResponse } from "./canonical_pb";
+import { CanonicalizeJsonRequestSchema, CanonicalizeJsonResponseSchema, CheckSignedNameRequestSchema, CheckSignedNameResponseSchema, DeviceSignerNameRequestSchema, DeviceSignerNameResponseSchema, KeyingDomainFrameRequestSchema, KeyingDomainFrameResponseSchema, KeyingDomainHashRequestSchema, KeyingDomainHashResponseSchema, ListKeyingHashDomainsRequestSchema, ListKeyingHashDomainsResponseSchema, ParseArtifactSignerRequestSchema, ParseArtifactSignerResponseSchema } from "./canonical_pb";
 import type { CoreWasmTransport } from "../../../../transport";
 import { callCoreRpc } from "../../../../rpc";
 
@@ -29,7 +29,6 @@ export interface CanonicalServiceClient {
   readonly checkSignedName: (request?: MessageInitShape<typeof CheckSignedNameRequestSchema>) => CheckSignedNameResponse;
   readonly parseArtifactSigner: (request?: MessageInitShape<typeof ParseArtifactSignerRequestSchema>) => ParseArtifactSignerResponse;
   readonly deviceSignerName: (request?: MessageInitShape<typeof DeviceSignerNameRequestSchema>) => DeviceSignerNameResponse;
-  readonly sameArtifactSigner: (request?: MessageInitShape<typeof SameArtifactSignerRequestSchema>) => SameArtifactSignerResponse;
 }
 
 export function createCanonicalServiceClient(transport: CoreWasmTransport): CanonicalServiceClient {
@@ -54,9 +53,6 @@ export function createCanonicalServiceClient(transport: CoreWasmTransport): Cano
     },
     deviceSignerName(request) {
       return callCoreRpc(transport, "tearleads.core.v1.CanonicalService/DeviceSignerName", DeviceSignerNameRequestSchema, DeviceSignerNameResponseSchema, request);
-    },
-    sameArtifactSigner(request) {
-      return callCoreRpc(transport, "tearleads.core.v1.CanonicalService/SameArtifactSigner", SameArtifactSignerRequestSchema, SameArtifactSignerResponseSchema, request);
     },
   };
 }

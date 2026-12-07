@@ -18,7 +18,8 @@ const DOCUMENT_PLAINTEXT_HASH_DOMAIN =
  * The deepest nesting of arrays and objects canonical JSON may have, which is
  * `MAX_CANONICAL_JSON_DEPTH` of `@tearleads/core`. Signed artifacts nest fewer
  * than twenty levels. The bound also ends the walk of a value that contains
- * itself.
+ * itself. For a domain frame it bounds the payload: the frame around it is one
+ * level more, and is hashed or signed, never read back.
  */
 const MAX_CANONICAL_JSON_DEPTH = 128;
 

@@ -2,8 +2,8 @@
 
 use super::vector_rows;
 use crate::canonical::{
-    CanonicalJson, CanonicalObject, KeyingHashDomain, encode_domain_payload, keying_domain_hash,
-    parse_canonical_json,
+    CanonicalJson, CanonicalObject, KeyingHashDomain, MAX_CANONICAL_JSON_DEPTH,
+    encode_domain_payload, keying_domain_hash, parse_canonical_json,
 };
 use crate::encode_lower_hex;
 
@@ -87,4 +87,25 @@ fn only_a_listed_domain_parses() {
     ] {
         assert_eq!(KeyingHashDomain::parse(text), None, "{text:?}");
     }
+}
+
+#[test]
+fn the_depth_limit_bounds_the_payload_and_not_the_frame_around_it() {
+    let at_limit = format!(
+        "{}{}",
+        "[".repeat(MAX_CANONICAL_JSON_DEPTH),
+        "]".repeat(MAX_CANONICAL_JSON_DEPTH)
+    );
+    let payload = parse_canonical_json(&at_limit).unwrap();
+    let frame = String::from_utf8(encode_domain_payload(
+        KeyingHashDomain::AccessEvent,
+        &payload,
+    ))
+    .unwrap();
+    assert_eq!(
+        frame,
+        format!("{{\"domain\":\"tearleads.keying.access-event\",\"payload\":{at_limit}}}")
+    );
+    // The frame is one level deeper, so it is written and never read back.
+    assert!(parse_canonical_json(&frame).is_err());
 }

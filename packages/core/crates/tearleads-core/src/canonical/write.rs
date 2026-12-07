@@ -128,19 +128,22 @@ impl CanonicalJson<'_> {
     }
 
     /// About how many bytes this value's canonical JSON takes: exact but for
-    /// escapes and for numbers, which are counted at a usual length. Sizing
+    /// escapes and for numbers, which are counted at a short length. Sizing
     /// the output with it writes a large value without regrowing the buffer,
     /// which matters most for the multi-megabyte strings a sealed keyring is.
     pub(super) fn canonical_len_hint(&self) -> usize {
         match self {
             Self::Null | Self::Bool(_) => 5,
-            Self::Number(_) => 8,
-            Self::String(text) => text.len() + 2,
-            Self::Array(items) => items
-                .iter()
-                .fold(2, |sum, item| sum + item.canonical_len_hint() + 1),
-            Self::Object(object) => object.entries().iter().fold(2, |sum, (key, item)| {
-                sum + key.len() + item.canonical_len_hint() + 4
+            Self::Number(_) => 4,
+            Self::String(text) => text.len().saturating_add(2),
+            Self::Array(items) => items.iter().fold(2_usize, |sum, item| {
+                sum.saturating_add(item.canonical_len_hint())
+                    .saturating_add(1)
+            }),
+            Self::Object(object) => object.entries().iter().fold(2_usize, |sum, (key, item)| {
+                sum.saturating_add(key.len())
+                    .saturating_add(item.canonical_len_hint())
+                    .saturating_add(4)
             }),
         }
     }

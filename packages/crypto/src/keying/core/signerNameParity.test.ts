@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, mock, spyOn, test } from "bun:test";
 import {
   MAX_ACCESS_EVENT_NAME_LENGTH,
   MAX_WRITE_HEADER_WRITER_DEVICE_ID_LENGTH,
@@ -31,6 +31,10 @@ import { KeyingVerificationError } from "./verificationError";
  */
 
 const PROPERTY_RUNS = 300;
+
+afterEach(() => {
+  mock.restore();
+});
 
 function outcomeOf(operation: () => unknown): unknown {
   try {
@@ -178,24 +182,6 @@ describe("signed name parity with the TypeScript reader", () => {
         ({ read, label, maxLength }, name) => {
           const actual = outcomeOf(() => read(name));
           const expected = legacyRead(name, maxLength, label);
-          if (
-            typeof name === "string" &&
-            name.length > maxLength &&
-            !name.isWellFormed()
-          ) {
-            // The one message that moved: a name both too long and holding a
-            // lone surrogate is refused for the surrogate, which is judged
-            // before the name can be handed to the core.
-            expect(actual).toEqual({
-              code: "invalid_shape",
-              message: `${label} must be well-formed Unicode`,
-            });
-            expect(expected).toEqual({
-              code: "invalid_shape",
-              message: `${label} may be at most ${maxLength} characters`,
-            });
-            return;
-          }
           expect(actual).toEqual(expected);
         },
       ),
@@ -277,5 +263,75 @@ describe("artifact signer parity with the TypeScript parser", () => {
       }),
       { numRuns: PROPERTY_RUNS },
     );
+  });
+});
+
+/*
+ * A name is untrusted, and the core's memory does not shrink once it has
+ * grown: a name of any size must be refused, or taken for a root name, without
+ * being copied into the core.
+ */
+describe("a name of any size", () => {
+  const huge = "a".repeat(4 * 1024 * 1024);
+  const deviceId = "11111111-1111-4111-8111-111111111111";
+  const stateHash = "a".repeat(64);
+
+  test("a signed name past its limit is refused before it reaches the core", () => {
+    const check = spyOn(canonicalClient, "checkSignedName");
+    for (const name of [huge, `${huge}\ud800`, "a".repeat(129)]) {
+      expect(
+        outcomeOf(() => readAccessEventName({ eventId: name }, "eventId")),
+      ).toEqual({
+        code: "invalid_shape",
+        message: `access event.eventId may be at most ${MAX_ACCESS_EVENT_NAME_LENGTH} characters`,
+      });
+    }
+    expect(check).not.toHaveBeenCalled();
+    // A name within the limit is the core's to judge.
+    expect(readAccessEventName({ eventId: "laptop" }, "eventId")).toBe(
+      "laptop",
+    );
+    expect(check).toHaveBeenCalledTimes(1);
+  });
+
+  test("only a name of a device signer name's length reaches the core", () => {
+    const parse = spyOn(canonicalClient, "parseArtifactSigner");
+    const name = deviceSignerName({ deviceId, stateHash });
+    for (const other of [huge, "", "root", name.slice(1), `${name} `]) {
+      expect(parseArtifactSigner(other)).toEqual({ kind: "root" });
+      expect(sameArtifactSignerDevice(other, huge)).toBe(true);
+    }
+    expect(sameArtifactSignerDevice(huge, `${huge}b`)).toBe(true);
+    expect(parse).not.toHaveBeenCalled();
+
+    expect(parseArtifactSigner(name).kind).toBe("device");
+    // The right length is not enough: the core still decides.
+    expect(parseArtifactSigner("x".repeat(name.length))).toEqual({
+      kind: "root",
+    });
+    expect(parse).toHaveBeenCalledTimes(2);
+    expect(sameArtifactSignerDevice(name, huge)).toBe(false);
+    expect(sameArtifactSignerDevice(huge, name)).toBe(false);
+    expect(sameArtifactSignerDevice(name, name)).toBe(true);
+  });
+
+  test("a device or state of the wrong length is refused before the core", () => {
+    const named = spyOn(canonicalClient, "deviceSignerName");
+    for (const input of [
+      { deviceId: huge, stateHash },
+      { deviceId, stateHash: huge },
+      { deviceId: `${deviceId}0`, stateHash },
+      { deviceId, stateHash: stateHash.slice(1) },
+    ]) {
+      expect(() => deviceSignerName(input)).toThrow(
+        "device signer name needs a device id and a state hash",
+      );
+    }
+    expect(named).not.toHaveBeenCalled();
+    // The right lengths are not enough: the core still decides.
+    expect(() =>
+      deviceSignerName({ deviceId: "x".repeat(36), stateHash }),
+    ).toThrow("device signer name needs a device id and a state hash");
+    expect(named).toHaveBeenCalledTimes(1);
   });
 });

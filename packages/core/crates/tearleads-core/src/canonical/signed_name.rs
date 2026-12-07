@@ -26,8 +26,9 @@ pub fn check_signed_name(
             "{label} must be a string"
         )));
     }
-    // A string has at most as many UTF-16 code units as UTF-8 bytes.
-    if name.len() > max_length && name.encode_utf16().count() > max_length {
+    // A string has at most as many UTF-16 code units as UTF-8 bytes, and
+    // looking for the unit past the limit never reads far beyond it.
+    if name.len() > max_length && name.encode_utf16().nth(max_length).is_some() {
         return Err(KeyingVerificationError::invalid_shape(format!(
             "{label} may be at most {max_length} characters"
         )));

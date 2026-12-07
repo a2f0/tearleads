@@ -194,7 +194,7 @@ fn check_signed_name_accepts_or_refuses_with_the_label() {
 }
 
 #[test]
-fn artifact_signer_methods_name_parse_and_compare_device_signers() {
+fn artifact_signer_methods_name_and_parse_device_signers() {
     let device_id = "11111111-1111-4111-8111-111111111111";
     let state_hash = "a".repeat(64);
     let named: DeviceSignerNameResponse = rpc_call(
@@ -234,21 +234,6 @@ fn artifact_signer_methods_name_parse_and_compare_device_signers() {
     );
     assert_eq!(parse("laptop").device, None);
     assert_eq!(parse(&format!("{}\n", named.name)).device, None);
-
-    let same = |left: &str, right: &str| -> bool {
-        let response: SameArtifactSignerResponse = rpc_call(
-            "tearleads.core.v1.CanonicalService/SameArtifactSigner",
-            &SameArtifactSignerRequest {
-                left: left.to_owned(),
-                right: right.to_owned(),
-            },
-        )
-        .unwrap();
-        response.same
-    };
-    assert!(same("root", "laptop"));
-    assert!(same(&named.name, &named.name));
-    assert!(!same(&named.name, "root"));
 }
 
 #[test]

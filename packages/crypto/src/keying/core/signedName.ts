@@ -17,9 +17,11 @@ import { readString, throwVerification } from "./shared";
  * encoding a signature is made over refuses a lone surrogate too; the name
  * is held to it here so the parser alone decides what a name may be.
  *
- * `@tearleads/core` holds the length and character rule. A lone surrogate
- * is refused here first, because a string that carries one cannot be handed
- * to the core as it is.
+ * `@tearleads/core` holds the length and character rule. The length is
+ * also judged here first: the name is untrusted, and one of any size must
+ * not be scanned or copied into the core only to be refused for its size. A
+ * lone surrogate is refused here too, because a string that carries one
+ * cannot be handed to the core as it is.
  */
 function readSignedName(
   record: Record<string, unknown>,
@@ -28,6 +30,12 @@ function readSignedName(
   maxLength: number,
 ): string {
   const name = readString(record, key, label);
+  if (name.length > maxLength) {
+    throwVerification(
+      "invalid_shape",
+      `${label}.${key} may be at most ${maxLength} characters`,
+    );
+  }
   if (!name.isWellFormed()) {
     throwVerification(
       "invalid_shape",

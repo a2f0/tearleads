@@ -120,11 +120,5 @@ describe("Generated CanonicalServiceClient over Rust WASM", () => {
     expect(
       canonical.parseArtifactSigner({ deviceName: `${name}\n` }).device,
     ).toBeUndefined();
-    expect(
-      canonical.sameArtifactSigner({ left: "root", right: "x" }).same,
-    ).toBe(true);
-    expect(canonical.sameArtifactSigner({ left: name, right: "x" }).same).toBe(
-      false,
-    );
   });
 });

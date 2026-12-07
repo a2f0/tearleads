@@ -88,12 +88,19 @@ keying_hash_domains! {
 
 /// The bytes a keying hash or signature covers: canonical JSON of
 /// `{"domain": <domain>, "payload": <payload>}`.
+///
+/// The frame is one level deeper than its payload. The depth limit of
+/// [`parse_canonical_json`](super::parse_canonical_json) bounds the payload:
+/// a frame is hashed or signed and never read back, so a payload at the limit
+/// still frames.
 #[must_use]
 pub fn encode_domain_payload(domain: KeyingHashDomain, payload: &CanonicalJson<'_>) -> Vec<u8> {
     // "domain" sorts before "payload", so this is the object's canonical form.
     const FRAME_OVERHEAD: usize = "{\"domain\":\"\",\"payload\":}".len();
     let mut frame = String::with_capacity(
-        FRAME_OVERHEAD + domain.as_str().len() + payload.canonical_len_hint(),
+        payload
+            .canonical_len_hint()
+            .saturating_add(FRAME_OVERHEAD + domain.as_str().len()),
     );
     frame.push_str("{\"domain\":");
     write_string(&mut frame, domain.as_str());

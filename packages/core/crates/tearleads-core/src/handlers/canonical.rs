@@ -7,15 +7,15 @@ use tearleads_proto::v1::{
     DeviceSignerNameRequest, DeviceSignerNameResponse, KeyingDomainFrameRequest,
     KeyingDomainFrameResponse, KeyingDomainHashRequest, KeyingDomainHashResponse,
     ListKeyingHashDomainsRequest, ListKeyingHashDomainsResponse, ParseArtifactSignerRequest,
-    ParseArtifactSignerResponse, SameArtifactSignerRequest, SameArtifactSignerResponse,
-    canonicalize_json_response, keying_domain_frame_response, keying_domain_hash_response,
+    ParseArtifactSignerResponse, canonicalize_json_response, keying_domain_frame_response,
+    keying_domain_hash_response,
 };
 
 use crate::CoreError;
 use crate::canonical::{
     ArtifactSigner, CanonicalJson, KeyingHashDomain, canonicalize_json, check_signed_name,
     device_signer_name, encode_domain_payload, keying_domain_hash, parse_artifact_signer,
-    parse_canonical_json, same_artifact_signer_device,
+    parse_canonical_json,
 };
 use crate::verification::{KeyingVerificationCode, KeyingVerificationError};
 
@@ -129,15 +129,6 @@ impl CanonicalServiceHandler for CanonicalHandler {
     ) -> Result<DeviceSignerNameResponse, Self::Error> {
         Ok(DeviceSignerNameResponse {
             name: device_signer_name(&request.device_id, &request.state_hash).unwrap_or_default(),
-        })
-    }
-
-    fn same_artifact_signer(
-        &self,
-        request: SameArtifactSignerRequest,
-    ) -> Result<SameArtifactSignerResponse, Self::Error> {
-        Ok(SameArtifactSignerResponse {
-            same: same_artifact_signer_device(&request.left, &request.right),
         })
     }
 }

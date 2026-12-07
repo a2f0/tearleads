@@ -66,6 +66,12 @@ fn a_signed_name_holds_no_control_character_and_is_not_empty() {
     ] {
         assert!(check_signed_name(&format!("lap{kept}top"), 128, "label").is_ok());
     }
+    // A name far past the limit is refused for its length all the same.
+    assert_eq!(
+        refusal(&"\u{1f600}".repeat(1_000_000), 128),
+        "access event.eventId may be at most 128 characters"
+    );
+    assert!(check_signed_name("laptop", 0, "label").is_err());
     // Length is judged first, as the TypeScript reader judged it.
     assert_eq!(
         refusal(&"\n".repeat(4), 3),

@@ -21,7 +21,6 @@ service CanonicalService {
   rpc CheckSignedName(CheckSignedNameRequest) returns (CheckSignedNameResponse);
   rpc ParseArtifactSigner(ParseArtifactSignerRequest) returns (ParseArtifactSignerResponse);
   rpc DeviceSignerName(DeviceSignerNameRequest) returns (DeviceSignerNameResponse);
-  rpc SameArtifactSigner(SameArtifactSignerRequest) returns (SameArtifactSignerResponse);
 }
 
 // `json` is one JSON value as text. It is refused as `invalid_shape` when it is
@@ -111,15 +110,4 @@ message DeviceSignerNameRequest {
 // `name` is empty when the device id or the state hash is malformed.
 message DeviceSignerNameResponse {
   string name = 1;
-}
-
-message SameArtifactSignerRequest {
-  string left = 1;
-  string right = 2;
-}
-
-// Whether both names designate the same signing authority: two root names
-// always do, and a device signer name only matches itself.
-message SameArtifactSignerResponse {
-  bool same = 1;
 }

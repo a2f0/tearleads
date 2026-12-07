@@ -23,15 +23,31 @@ export type ArtifactSigner =
       readonly stateHash: string;
     };
 
+const DEVICE_ID_LENGTH = 36;
+const STATE_HASH_LENGTH = 64;
+/** The length of every device signer name: `device:<deviceId>:<stateHash>`. */
+const DEVICE_SIGNER_NAME_LENGTH =
+  "device:".length + DEVICE_ID_LENGTH + ":".length + STATE_HASH_LENGTH;
+
+/*
+ * A name is untrusted and may be of any size. Only a string of exactly the
+ * length a device signer name has can be one, so only those cross into the
+ * core, which decides; any other is the root key without being copied there.
+ */
+
 /** The device name a device signs under while `stateHash` is its chain head. */
 export function deviceSignerName(input: {
   readonly deviceId: string;
   readonly stateHash: string;
 }): string {
-  const { name } = canonicalClient.deviceSignerName({
-    deviceId: input.deviceId,
-    stateHash: input.stateHash,
-  });
+  const name =
+    input.deviceId.length === DEVICE_ID_LENGTH &&
+    input.stateHash.length === STATE_HASH_LENGTH
+      ? canonicalClient.deviceSignerName({
+          deviceId: input.deviceId,
+          stateHash: input.stateHash,
+        }).name
+      : "";
   if (!name) {
     throw new Error("device signer name needs a device id and a state hash");
   }
@@ -39,6 +55,9 @@ export function deviceSignerName(input: {
 }
 
 export function parseArtifactSigner(deviceName: string): ArtifactSigner {
+  if (deviceName.length !== DEVICE_SIGNER_NAME_LENGTH) {
+    return { kind: "root" };
+  }
   const { device } = canonicalClient.parseArtifactSigner({ deviceName });
   return device
     ? {
@@ -55,5 +74,8 @@ export function parseArtifactSigner(deviceName: string): ArtifactSigner {
  * states may use `"root"`), whereas a device-signed name must match verbatim.
  */
 export function sameArtifactSignerDevice(left: string, right: string): boolean {
-  return canonicalClient.sameArtifactSigner({ left, right }).same;
+  const bothRoot =
+    parseArtifactSigner(left).kind === "root" &&
+    parseArtifactSigner(right).kind === "root";
+  return bothRoot || left === right;
 }
