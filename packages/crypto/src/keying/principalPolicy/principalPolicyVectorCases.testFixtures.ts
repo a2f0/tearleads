@@ -90,10 +90,22 @@ export async function policyWorld(): Promise<PolicyWorld> {
 
 /** `entry` beside another projection or other grants than its state's. */
 export function beside(
-  entry: VectorEntry,
-  parts: Partial<Pick<VectorEntry, "projection" | "grants" | "envelopes">>,
+  entry: VectorEntry | undefined,
+  parts: {
+    readonly projection?: readonly unknown[];
+    readonly grants?: readonly unknown[];
+  },
 ): VectorEntry {
-  return { ...entry, ...parts };
+  if (!entry) throw new Error("missing entry");
+  return { ...entry, ...(parts as Partial<VectorEntry>) };
+}
+
+/** `entry` with `fields` of its state replaced by values of any type. */
+export function withState(
+  entry: VectorEntry,
+  fields: Record<string, unknown>,
+): VectorEntry {
+  return { ...entry, state: { ...entry.state, ...fields } as never };
 }
 
 /** An external authority whose history is `heads`, the last one current. */

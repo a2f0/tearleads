@@ -85,10 +85,10 @@ export async function structuralCases(): Promise<NamedArgs[]> {
       "a projection with an uppercase fingerprint beside a refused state",
       snapshot(
         await chain({ signed: { keyEpoch: 0 } }, {}).then(([bad, next]) => [
-          beside(bad as VectorEntry, {
+          beside(bad, {
             projection: [member("user-admin", "admin", "AB")],
           }),
-          next as VectorEntry,
+          beside(next, {}),
         ]),
       ),
     ],
@@ -141,23 +141,19 @@ export async function structuralCases(): Promise<NamedArgs[]> {
     ],
     [
       "a projection that names a member twice",
-      snapshot([
-        beside(genesis[0] as VectorEntry, { projection: [ADMIN, ADMIN] }),
-      ]),
+      snapshot([beside(genesis[0], { projection: [ADMIN, ADMIN] })]),
     ],
     [
       "a projection with another role than the state's",
       snapshot([
-        beside(genesis[0] as VectorEntry, {
+        beside(genesis[0], {
           projection: [member("user-admin")],
         }),
       ]),
     ],
     [
       "a projection with a member the state does not count",
-      snapshot([
-        beside(genesis[0] as VectorEntry, { projection: [ADMIN, MEMBER_B] }),
-      ]),
+      snapshot([beside(genesis[0], { projection: [ADMIN, MEMBER_B] })]),
     ],
     [
       "a state whose membership root is of other members",
@@ -170,30 +166,28 @@ export async function structuralCases(): Promise<NamedArgs[]> {
     [
       "a grant of another level than there is",
       snapshot([
-        beside(genesis[0] as VectorEntry, {
-          grants: [
-            { containerId: "container-1", accessLevel: "owner" as never },
-          ],
+        beside(genesis[0], {
+          grants: [{ containerId: "container-1", accessLevel: "owner" }],
         }),
       ]),
     ],
     [
       "two grants on one container",
       snapshot([
-        beside(genesis[0] as VectorEntry, {
+        beside(genesis[0], {
           grants: [GRANT_READ, GRANT_WRITE],
         }),
       ]),
     ],
     [
       "a grant the state does not commit to",
-      snapshot([beside(genesis[0] as VectorEntry, { grants: [GRANT_READ] })]),
+      snapshot([beside(genesis[0], { grants: [GRANT_READ] })]),
     ],
     [
       "a state whose grant is omitted",
       snapshot(
         await chain({ grants: [GRANT_READ] }).then(([entry]) => [
-          beside(entry as VectorEntry, { grants: [] }),
+          beside(entry, { grants: [] }),
         ]),
       ),
     ],
@@ -201,7 +195,7 @@ export async function structuralCases(): Promise<NamedArgs[]> {
       "a state whose grant has another level",
       snapshot(
         await chain({ grants: [GRANT_READ] }).then(([entry]) => [
-          beside(entry as VectorEntry, { grants: [GRANT_WRITE] }),
+          beside(entry, { grants: [GRANT_WRITE] }),
         ]),
       ),
     ],
@@ -215,9 +209,7 @@ export async function structuralCases(): Promise<NamedArgs[]> {
       "a state with another hash and a refused grant",
       snapshot(
         await chain({ unsigned: { stateHash: "ab".repeat(32) } }).then(
-          ([entry]) => [
-            beside(entry as VectorEntry, { grants: [GRANT_READ, GRANT_WRITE] }),
-          ],
+          ([entry]) => [beside(entry, { grants: [GRANT_READ, GRANT_WRITE] })],
         ),
       ),
     ],

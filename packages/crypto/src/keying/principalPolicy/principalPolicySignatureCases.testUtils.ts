@@ -11,6 +11,7 @@ import {
   type NamedArgs,
   policyWorld,
   type VectorSignerKey,
+  withState,
 } from "./principalPolicyVectorCases.testFixtures";
 import {
   member,
@@ -146,13 +147,8 @@ export async function signatureCases(): Promise<NamedArgs[]> {
   if (!mixedFirst || !mixedSecond || !unsignedFirst || !unsignedSecond) {
     throw new Error("missing entry");
   }
-  const withSignature = (
-    entry: VectorEntry,
-    signature: unknown,
-  ): VectorEntry => ({
-    ...entry,
-    state: { ...entry.state, signature: signature as string },
-  });
+  const withSignature = (entry: VectorEntry, signature: unknown) =>
+    withState(entry, { signature });
   const signature = mixedFirst.state.signature;
   const accepted: [string, Record<string, unknown>][] = [
     ["a first state", args(await signed({}))],
@@ -219,12 +215,7 @@ export async function signatureCases(): Promise<NamedArgs[]> {
     ["a second admin's successor", args(mixed, [admin, second])],
     [
       "a state with other fields",
-      args([
-        {
-          ...mixedFirst,
-          state: { ...mixedFirst.state, note: "kept" } as never,
-        },
-      ]),
+      args([withState(mixedFirst, { note: "kept" })]),
     ],
     [
       "ids of other scripts",
@@ -263,13 +254,15 @@ export async function signatureCases(): Promise<NamedArgs[]> {
     stateHash: head2.stateHash,
     keyFingerprint: head2.keyFingerprint,
   };
-  const referenced = (name: string, change: Record<string, unknown>) =>
-    [
-      `a reference with another ${name}`,
-      args(mixed, [admin, second], {
-        expectedReference: { ...reference, ...change },
-      }),
-    ] as [string, Record<string, unknown>];
+  const referenced = (
+    name: string,
+    change: Record<string, unknown>,
+  ): [string, Record<string, unknown>] => [
+    `a reference with another ${name}`,
+    args(mixed, [admin, second], {
+      expectedReference: { ...reference, ...change },
+    }),
+  ];
   const afterSignatures: [string, Record<string, unknown>][] = [
     referenced("principal", { principalId: "group-2" }),
     referenced("principal type", { principalType: "organization" }),
