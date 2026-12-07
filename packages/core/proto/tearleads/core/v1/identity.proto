@@ -1,0 +1,94 @@
+syntax = "proto3";
+
+package tearleads.core.v1;
+
+// Identity seed phrases (24-word English BIP-39 over 256 bits of entropy), the
+// identity keys they derive, and the identity bundle commitment.
+//
+// Derivation suite `bip39-english-256-hkdf-sha256-ml-dsa87-ml-kem1024-v1`:
+// HKDF-SHA256 over the phrase's entropy yields the ML-DSA-87 and ML-KEM-1024
+// key generation seeds. The BIP-39 PBKDF2 seed is not part of this suite.
+service IdentityService {
+  rpc CreateSeedPhrase(CreateSeedPhraseRequest) returns (CreateSeedPhraseResponse);
+  rpc NormalizeSeedPhrase(NormalizeSeedPhraseRequest) returns (NormalizeSeedPhraseResponse);
+  rpc ValidateSeedPhrase(ValidateSeedPhraseRequest) returns (ValidateSeedPhraseResponse);
+  rpc DeriveIdentityKeyPairs(DeriveIdentityKeyPairsRequest) returns (DeriveIdentityKeyPairsResponse);
+  rpc UserIdentityBundleFingerprint(UserIdentityBundleFingerprintRequest) returns (UserIdentityBundleFingerprintResponse);
+}
+
+// What reading a seed phrase found. A reader checks the word count first, then
+// each word, then the checksum, and reports the first failure.
+enum SeedPhraseStatus {
+  SEED_PHRASE_STATUS_UNSPECIFIED = 0;
+  SEED_PHRASE_STATUS_VALID = 1;
+  // The phrase does not hold exactly 24 words.
+  SEED_PHRASE_STATUS_WRONG_WORD_COUNT = 2;
+  // A word is not in the BIP-39 English wordlist.
+  SEED_PHRASE_STATUS_UNKNOWN_WORD = 3;
+  // Every word is known, but the BIP-39 checksum does not match.
+  SEED_PHRASE_STATUS_INVALID_CHECKSUM = 4;
+}
+
+// Encodes exactly 32 bytes of entropy, which the host draws from its CSPRNG,
+// as a 24-word phrase.
+message CreateSeedPhraseRequest {
+  bytes entropy = 1;
+}
+
+message CreateSeedPhraseResponse {
+  string seed_phrase = 1;
+}
+
+// Lowercases a phrase and joins its words with single spaces. It does not
+// validate: any text normalizes.
+message NormalizeSeedPhraseRequest {
+  string seed_phrase = 1;
+}
+
+message NormalizeSeedPhraseResponse {
+  string seed_phrase = 1;
+}
+
+message ValidateSeedPhraseRequest {
+  string seed_phrase = 1;
+}
+
+message ValidateSeedPhraseResponse {
+  SeedPhraseStatus status = 1;
+}
+
+// An ML-DSA-87 signing key pair and an ML-KEM-1024 encapsulation key pair.
+message IdentityKeyPairs {
+  bytes signing_public_key = 1;
+  bytes signing_secret_key = 2;
+  bytes encapsulation_public_key = 3;
+  bytes encapsulation_secret_key = 4;
+}
+
+// Derives both identity key pairs from a seed phrase in one call, so the
+// entropy and the key generation seeds never leave the core.
+message DeriveIdentityKeyPairsRequest {
+  string seed_phrase = 1;
+}
+
+// `seed_phrase` (normalized) and `key_pairs` are set only when `status` is
+// `SEED_PHRASE_STATUS_VALID`.
+message DeriveIdentityKeyPairsResponse {
+  SeedPhraseStatus status = 1;
+  string seed_phrase = 2;
+  IdentityKeyPairs key_pairs = 3;
+}
+
+// The identity-link v1 commitment: lowercase hex SHA-256 over the compact
+// UTF-8 JSON array
+// `["tearleads.identity-link.v1",<identity_trust_domain>,<user_id>,"ML-DSA-87",<base64 signing key>,"ML-KEM-1024",<base64 encapsulation key>]`.
+message UserIdentityBundleFingerprintRequest {
+  string identity_trust_domain = 1;
+  string user_id = 2;
+  bytes signing_public_key = 3;
+  bytes encapsulation_public_key = 4;
+}
+
+message UserIdentityBundleFingerprintResponse {
+  string fingerprint = 1;
+}

@@ -5,8 +5,8 @@ primitives, key and content envelopes, signed principal state, and the
 verifiers for every signed keying artifact. Both sides of the trust boundary
 import the same code, so a client and the API agree on each canonical byte
 string, hash domain, and signature check. It depends only on
-`@tearleads/encoding`, `@tearleads/validators`, and audited `@noble` and
-`@scure` libraries.
+`@tearleads/core`, `@tearleads/encoding`, `@tearleads/validators`, and the
+audited `@noble/hashes` library.
 
 Public-key operations are post-quantum only: ML-KEM-1024 encapsulates keys and
 ML-DSA-87 signs, with AES-256-GCM for payloads and key wrapping. The

@@ -3,10 +3,16 @@ export {
   createCoreServiceClient,
 } from "./generated/tearleads/core/v1/core_client";
 export {
+  createIdentityServiceClient,
+  type IdentityServiceClient,
+} from "./generated/tearleads/core/v1/identity_client";
+export { SeedPhraseStatus } from "./generated/tearleads/core/v1/identity_pb";
+export {
   createPqcServiceClient,
   type PqcServiceClient,
 } from "./generated/tearleads/core/v1/pqc_client";
 export { ErrorCode } from "./generated/tearleads/core/v1/rpc_pb";
+export { createIdentityClient } from "./identityClient";
 export { createPqcClient } from "./pqcClient";
 export { callCoreRpc, TearleadsCoreError } from "./rpc";
 export type { CoreWasmTransport } from "./transport";

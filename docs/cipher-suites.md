@@ -98,7 +98,7 @@ derived from the organization metadata container KEK
 
 | KDF | Use | Location |
 | --- | --- | --- |
-| HKDF-SHA-256 | Identity signing/KEM seeds from BIP39 entropy | [`packages/crypto/src/identity/identitySeedPhrase.ts`](../packages/crypto/src/identity/identitySeedPhrase.ts) |
+| HKDF-SHA-256 | Identity signing/KEM seeds from BIP39 entropy | [`packages/core/crates/tearleads-core/src/identity.rs`](../packages/core/crates/tearleads-core/src/identity.rs), called through [`packages/crypto/src/identity/identitySeedPhrase.ts`](../packages/crypto/src/identity/identitySeedPhrase.ts) |
 | HKDF-SHA-256 | User encryption key seed, keyring seal key, device-label key, and device-descriptor key from a user key epoch secret; the pairing descriptor key from a pairing nonce | [`packages/crypto/src/keying/userDeviceState/userKeyEpoch.ts`](../packages/crypto/src/keying/userDeviceState/userKeyEpoch.ts), [`devicePairingDescriptor.ts`](../packages/crypto/src/keying/userDeviceState/devicePairingDescriptor.ts) |
 | HKDF-SHA-256 | Per-purpose local keys (sqlite, blob-store, identity-persistence) from the random root | [`packages/client-sdk/src/client/localKeyring/rootKey.ts`](../packages/client-sdk/src/client/localKeyring/rootKey.ts) |
 | HKDF-SHA-256 | Per-content-record AES-GCM keys | [`packages/client-sdk/src/data/documents/shared/crypto.ts`](../packages/client-sdk/src/data/documents/shared/crypto.ts), [`packages/client-sdk/src/data/blobs/attachments/blobRecordCrypto.ts`](../packages/client-sdk/src/data/blobs/attachments/blobRecordCrypto.ts) |
@@ -167,8 +167,8 @@ unencrypted files elsewhere.
 | Library | Provides |
 | --- | --- |
 | `@tearleads/core` (`fips203` + `fips204` Rust/WASM) | ML-KEM-1024, ML-DSA-87 |
+| `@tearleads/core` (in-crate BIP39 with the English wordlist, `hkdf` + `sha2` Rust/WASM) | 24-word mnemonic seed phrases, identity seed derivation, identity bundle fingerprints |
 | `@noble/hashes` | SHA-256, HKDF |
-| `@scure/bip39` | 24-word mnemonic seed phrases |
 | WebCrypto (`crypto.subtle`) | AES-GCM, HKDF, PBKDF2, HMAC, SHA-256, SHA-1 (client and server runtimes) |
 | `node:crypto` | SHA-256, HKDF (`hkdfSync`), HMAC, `randomBytes`, `timingSafeEqual` (server) |
 | SQLite3MultipleCiphers | At-rest database encryption codec |

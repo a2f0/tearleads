@@ -24,7 +24,6 @@
   },
   "dependencies": {
     "@noble/hashes": "2.4.0",
-    "@scure/bip39": "2.4.0",
     "@tearleads/core": "workspace:*",
     "@tearleads/encoding": "workspace:*",
     "@tearleads/validators": "workspace:*"
