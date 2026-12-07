@@ -44,6 +44,7 @@ export {
   createPrincipalKeyingServiceClient,
   type PrincipalKeyingServiceClient,
 } from "./generated/tearleads/core/v1/keying_principal_client";
+export { PrincipalCollectionKind } from "./generated/tearleads/core/v1/keying_principal_pb";
 export {
   createUserDeviceStateServiceClient,
   type UserDeviceStateServiceClient,
