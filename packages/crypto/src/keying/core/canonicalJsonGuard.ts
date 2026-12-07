@@ -6,7 +6,8 @@ import type { KeyingCanonicalJson } from "./canonicalJsonTypes";
  * Shape guard shared by the API and the client SDK for untrusted values that
  * become KeyingCanonicalJson: finite scalars, dense arrays, and plain objects,
  * with no reference cycles. It checks shape only; serializeKeyingCanonicalJson
- * still rejects negative zero, ill-formed Unicode, and undefined properties.
+ * still rejects negative zero, ill-formed Unicode, undefined properties, and
+ * nesting past 128 levels.
  */
 
 interface CanonicalJsonFrame {

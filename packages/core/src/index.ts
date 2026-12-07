@@ -1,5 +1,9 @@
 export { createEnvelopeClient } from "./envelopeClient";
 export {
+  type CanonicalServiceClient,
+  createCanonicalServiceClient,
+} from "./generated/tearleads/core/v1/canonical_client";
+export {
   type CoreServiceClient,
   createCoreServiceClient,
 } from "./generated/tearleads/core/v1/core_client";
@@ -21,10 +25,19 @@ export {
 } from "./generated/tearleads/core/v1/identity_client";
 export { SeedPhraseStatus } from "./generated/tearleads/core/v1/identity_pb";
 export {
+  type KeyingRefusal,
+  KeyingVerificationCode,
+} from "./generated/tearleads/core/v1/keying_pb";
+export {
   createPqcServiceClient,
   type PqcServiceClient,
 } from "./generated/tearleads/core/v1/pqc_client";
 export { ErrorCode } from "./generated/tearleads/core/v1/rpc_pb";
+export {
+  createTransparencyServiceClient,
+  type TransparencyServiceClient,
+} from "./generated/tearleads/core/v1/transparency_client";
+export { TransparencyRefusalCode } from "./generated/tearleads/core/v1/transparency_pb";
 export { createIdentityClient } from "./identityClient";
 export { createPqcClient } from "./pqcClient";
 export { callCoreRpc, TearleadsCoreError } from "./rpc";

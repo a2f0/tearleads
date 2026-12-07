@@ -296,6 +296,10 @@ devices would disagree. Sort with
 from `@tearleads/crypto` instead; a display-only sort that needs collation must
 pass an explicit locale and live outside these roots. Roots live in
 [`scripts/checks/canonicalOrdering.ts`](../../scripts/checks/canonicalOrdering.ts).
+Rust sorts with
+[`compare_canonical_strings`](../../packages/core/crates/tearleads-core/src/canonical/ordering.rs),
+the same UTF-16 code unit order; `str`'s own order compares UTF-8 bytes and
+differs for supplementary characters.
 
 ## API migration history
 

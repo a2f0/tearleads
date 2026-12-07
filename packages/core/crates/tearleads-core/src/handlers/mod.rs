@@ -3,11 +3,13 @@
 //! Adding a service takes one `mod` line and one line in the `route_services!`
 //! table below. Keep both lists alphabetical so parallel changes stay apart.
 
+mod canonical;
 mod core;
 mod envelope;
 mod hash;
 mod identity;
 mod pqc;
+mod transparency;
 
 use tearleads_proto::{DecodeError, v1 as proto};
 
@@ -36,11 +38,13 @@ pub(crate) fn route_rpc(method: &str, payload: &[u8]) -> Result<Vec<u8>, CoreErr
     }
 
     route_services!(method, payload;
+        dispatch_canonical_service => canonical::CanonicalHandler,
         dispatch_core_service => core::CoreHandler,
         dispatch_envelope_service => envelope::EnvelopeHandler,
         dispatch_hash_service => hash::HashHandler,
         dispatch_identity_service => identity::IdentityHandler,
         dispatch_pqc_service => pqc::PqcHandler,
+        dispatch_transparency_service => transparency::TransparencyHandler,
     );
 
     Err(CoreError::Unimplemented(method.to_owned()))

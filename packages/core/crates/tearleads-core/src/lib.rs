@@ -4,7 +4,7 @@
 //! network dependencies. All callers communicate via explicit data types or
 //! generated Protobuf RPC service dispatchers over `RpcRequest`/`RpcResponse`.
 
-/// Canonical, domain-separated byte framing for hashing.
+/// Canonical JSON, domain-separated framing, and signer names.
 pub mod canonical;
 /// AES-256-GCM and ML-KEM-1024 key wraps.
 pub mod envelope;
@@ -15,6 +15,9 @@ pub mod hash;
 pub mod identity;
 /// FIPS 203 ML-KEM-1024 and FIPS 204 ML-DSA-87 post-quantum primitives.
 pub mod pqc;
+pub mod transparency;
+/// Keying verification refusal codes.
+pub mod verification;
 
 use tearleads_proto::Message;
 use tearleads_proto::v1::{ErrorCode, ErrorResponse, RpcRequest, RpcResponse, rpc_response};

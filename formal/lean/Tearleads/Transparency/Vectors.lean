@@ -5,10 +5,12 @@ import Tearleads.Transparency.Theorems
 # Vector export
 
 Cases for `formal/lean/vectors/transparency.json`, which
-`packages/crypto/src/keying/transparency/transparencyLeanVectors.test.ts` replays through
-the production generator and verifiers. Every digest is named by the leaf
-range it is the root of, so the replay hashes the same ranges with the real
-domain hashes and must reach the outcome the model records here.
+`packages/core/crates/tearleads-core/src/transparency/lean_vectors.rs` replays
+through the production generator and verifiers, and
+`packages/crypto/src/keying/transparency/transparencyLeanVectors.test.ts`
+through their TypeScript callers. Every digest is named by the leaf range it
+is the root of, so each replay hashes the same ranges with the real domain
+hashes and must reach the outcome the model records here.
 
 Honest proofs cover every size pair through `maxHonestSize`; mutations of
 them cover every pair through `maxMutationSize`.

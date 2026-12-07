@@ -439,7 +439,8 @@ jobs:
 
   # The Lean toolchain is a multi-gigabyte install, so the proofs build only
   # when the Lean package or its tooling changes. The committed vectors are
-  # replayed through the TypeScript verifiers by check:fast on every change.
+  # replayed through the Rust engine by the core job whenever either changes,
+  # and through its TypeScript callers by check:fast on every change.
   proofs:
     name: Lean proofs
     runs-on: ubuntu-latest

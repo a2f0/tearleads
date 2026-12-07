@@ -67,7 +67,12 @@ export function ciScopes(
         ),
   );
   return {
-    core: common || paths.some((path) => /^(packages\/core\/)/.test(path)),
+    // The core's tests replay the Lean vector fixture.
+    core:
+      common ||
+      paths.some((path) =>
+        /^(packages\/core\/|formal\/lean\/vectors\/)/.test(path),
+      ),
     native:
       common ||
       paths.some(

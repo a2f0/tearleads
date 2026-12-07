@@ -158,7 +158,7 @@ PIN-code wrap suite: `pin-code-pbkdf2-sha256-aes-256-gcm`.
 
 | Primitive | Use | Location |
 | --- | --- | --- |
-| SHA-256 | Public-key fingerprints, canonical keying hashes | [`packages/crypto/src/primitives/fingerprint.ts`](../packages/crypto/src/primitives/fingerprint.ts), [`packages/crypto/src/keying/core/canonical.ts`](../packages/crypto/src/keying/core/canonical.ts) |
+| SHA-256 | Public-key fingerprints, canonical keying hashes | [`packages/crypto/src/primitives/fingerprint.ts`](../packages/crypto/src/primitives/fingerprint.ts), [`packages/crypto/src/keying/core/canonical.ts`](../packages/crypto/src/keying/core/canonical.ts) over the Rust core's [`canonical/domain.rs`](../packages/core/crates/tearleads-core/src/canonical/domain.rs) |
 | SHA-256 | Streamed blob ciphertext integrity | [`packages/crypto/src/primitives/incrementalSha256.ts`](../packages/crypto/src/primitives/incrementalSha256.ts), [`packages/api/src/utils/sha256.ts`](../packages/api/src/utils/sha256.ts) |
 | SHA-256 + `timingSafeEqual` | RevenueCat webhook shared-secret compare (constant-time, not HMAC) | [`packages/api/src/routes/billing/revenuecatWebhook.ts`](../packages/api/src/routes/billing/revenuecatWebhook.ts) |
 | SHA-1 | Bare SHA-1 for deterministic v5-style document / child-container ids (non-security) | [`packages/client-sdk/src/data/keying/stableUuid.ts`](../packages/client-sdk/src/data/keying/stableUuid.ts) |

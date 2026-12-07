@@ -1,4 +1,5 @@
 import { expect, spyOn, test } from "bun:test";
+import { defaultCoreTransport } from "@tearleads/core/wasm";
 import type { SignedDocumentContentKeyBundle } from "@tearleads/crypto";
 import { assertCarriedEpochArtifactsMatchExisting } from "./documentContentKeyBundleVerification";
 import {
@@ -49,9 +50,20 @@ function makeStoredBundle(
 test("unexpected hashing errors are not converted into 400 bundle errors", async () => {
   const signedBundle = makeSignedBundle();
   const secret = "postgres://app:bundle-secret-99@db.internal:5432/prod";
-  const digestSpy = spyOn(crypto.subtle, "digest").mockRejectedValueOnce(
-    new Error(`crypto backend failed (${secret})`),
-  );
+  // The bundle hash is computed by `@tearleads/core`: its transport fails for
+  // that call, and answers every other.
+  const dispatch = defaultCoreTransport.dispatch;
+  let hashingFailed = false;
+  const dispatchSpy = spyOn(
+    defaultCoreTransport,
+    "dispatch",
+  ).mockImplementation((request) => {
+    if (new TextDecoder().decode(request).includes("/KeyingDomainHash")) {
+      hashingFailed = true;
+      throw new Error(`crypto backend failed (${secret})`);
+    }
+    return dispatch(request);
+  });
   let caught: unknown;
   try {
     await assertCarriedEpochArtifactsMatchExisting({
@@ -62,8 +74,9 @@ test("unexpected hashing errors are not converted into 400 bundle errors", async
   } catch (error) {
     caught = error;
   } finally {
-    digestSpy.mockRestore();
+    dispatchSpy.mockRestore();
   }
+  expect(hashingFailed).toBe(true);
   expect(caught).toBeInstanceOf(Error);
   expect(caught).not.toBeInstanceOf(DocumentContentKeyBundleError);
 });
