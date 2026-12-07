@@ -268,6 +268,13 @@ test("an answer that is not what the core says it answers with is a fault, not a
     "@tearleads/core answered with wraps that are not the ones",
   );
   mock.restore();
+  // A target of five items.
+  answering((answer) => answer.replace('["user","alice",', '["user","a","e",'));
+  const five = await verify(rootScene);
+  expect(five.ok ? "" : five.error.message).toContain(
+    "@tearleads/core answered with a target that is none",
+  );
+  mock.restore();
   // A target that is no list of four texts.
   answering((answer) => answer.replace('["user","alice"', '{"user":"alice"'));
   const target = await verify(rootScene);

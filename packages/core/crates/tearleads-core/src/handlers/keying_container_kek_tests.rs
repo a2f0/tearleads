@@ -17,13 +17,18 @@ use crate::keying::limits::MAX_KEYING_ARTIFACT_JSON_BYTES;
 
 const SERVICE: &str = "tearleads.core.v1.ContainerKeyingService";
 
-/// The first vector the TypeScript recorded: a root that `alice` holds.
-fn root() -> String {
+/// The vector the TypeScript recorded whose name ends with `name`.
+fn vector(name: &str) -> String {
     include_str!("../keying/vectors/container/container_kek_state.jsonl")
         .lines()
-        .find(|line| !line.starts_with('#'))
+        .find(|line| line.starts_with(&format!(r#"{{"name":"verifyContainerKekState of {name}","#)))
         .unwrap()
         .to_owned()
+}
+
+/// A root that `alice` holds.
+fn root() -> String {
+    vector("a root")
 }
 
 /// The JSON of the value at `path` of a vector's line.
@@ -372,4 +377,45 @@ fn each_part_of_a_state_has_its_hash() {
         other => panic!("expected a refusal, got {other:?}"),
     }
     assert_malformed(&part_hash(None).unwrap_err(), "part is required");
+}
+
+#[test]
+fn a_cited_parent_manifest_is_held_to_the_hash_the_child_signed() {
+    let line = vector("a child a user, a group, and its parent hold");
+    // The vector notes a history the caller did not give as `undefined`.
+    let crossing =
+        at(&line, &["args", "crossing"]).replace(r#""containerManifestHistory":null,"#, "");
+    let child = |evidence: &str| VerifyContainerKekStateRequest {
+        key_epoch: Some(artifact(&at(&line, &["args", "input", "keyEpoch"]))),
+        wraps: Some(artifact(&at(&line, &["args", "input", "wraps"]))),
+        user_recipient_keys: Some(artifact(&at(
+            &line,
+            &["args", "input", "userRecipientKeys"],
+        ))),
+        evidence: Some(artifact(evidence)),
+        container_key_public_key: None,
+    };
+    accepted(&child(&crossing));
+    // The manifest `@tearleads/crypto` found for the citation is another's.
+    let cited = at(
+        &crossing,
+        &[
+            "containerManifest",
+            "creation",
+            "parentCitation",
+            "manifestHash",
+        ],
+    );
+    let other = cited.replace("a1", "a7");
+    let citation = at(
+        &crossing,
+        &["containerManifest", "creation", "parentCitation"],
+    );
+    let forged = crossing.replace(&citation, &citation.replace(&cited, &other));
+    assert_ne!(forged, crossing);
+    refused(
+        &child(&forged),
+        KeyingVerificationCode::MissingDependency,
+        "container KEK creation requires its signed parent citation",
+    );
 }
