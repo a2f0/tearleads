@@ -7,14 +7,11 @@ import {
 import { bytesToHex } from "../../primitives/hex";
 import type { DocumentContentRecordMetadataInput } from "../writeHeader/writeHeaderTypes";
 import { canonicalClient } from "./canonicalClient";
-import {
-  canonicalJsonPieces,
-  MAX_INLINE_JSON_LENGTH,
-} from "./canonicalHeldStrings";
 import type {
   KeyingCanonicalJson,
   KeyingCanonicalPayload,
 } from "./canonicalJsonTypes";
+import { canonicalJsonPieces, MAX_INLINE_JSON_LENGTH } from "./canonicalPieces";
 import { throwCoreRefusal } from "./coreRefusal";
 import type { KeyingHashDomain } from "./keyingHashDomains";
 import { compareCanonicalStrings, throwVerification } from "./shared";
@@ -176,28 +173,53 @@ function domainFrame(domain: KeyingHashDomain, json: string): Uint8Array {
     : throwCoreRefusal(outcome.value);
 }
 
-/** The frame of a payload too long to hand over whole, as its pieces. */
+/** How the core ends the frame of a `null` payload: the payload, then `}`. */
+const NULL_PAYLOAD_END = "null}";
+
+/**
+ * The frame of a payload too long to hand over whole, as its pieces: what the
+ * core writes before a payload, the payload's own pieces, and the closing
+ * brace.
+ */
 function domainFramePieces(
   domain: KeyingHashDomain,
   payload: KeyingCanonicalJson,
+  json: string,
 ): string[] {
-  return canonicalJsonPieces(payload, (json) =>
-    TEXT_DECODER.decode(domainFrame(domain, json)),
-  );
+  const frame = TEXT_DECODER.decode(domainFrame(domain, "null"));
+  if (!frame.endsWith(NULL_PAYLOAD_END)) {
+    throw new Error("@tearleads/core framed a payload in an unknown layout");
+  }
+  return [
+    frame.slice(0, -NULL_PAYLOAD_END.length),
+    ...canonicalJsonPieces(payload, json, canonicalize),
+    "}",
+  ];
 }
 
-/** SHA-256 of the pieces' UTF-8, each handed to the core in bounded slices. */
+/**
+ * SHA-256 of the pieces' UTF-8. The core hashes them in bounded slices, and
+ * short pieces are gathered so that each is not a call of its own.
+ */
 function sha256OfPieces(pieces: readonly string[]): Uint8Array {
   let state = SHA256_STREAM_START;
-  for (const piece of pieces) {
-    const next = absorbSha256(state, TEXT_ENCODER.encode(piece));
+  const absorb = (text: string) => {
+    const next = absorbSha256(state, TEXT_ENCODER.encode(text));
     if (next !== state) {
       state.fill(0);
     }
     state = next;
-  }
+  };
   try {
-    return finishSha256(state, new Uint8Array(0));
+    let gathered = "";
+    for (const piece of pieces) {
+      gathered += piece;
+      if (gathered.length >= MAX_INLINE_JSON_LENGTH) {
+        absorb(gathered);
+        gathered = "";
+      }
+    }
+    return finishSha256(state, TEXT_ENCODER.encode(gathered));
   } finally {
     state.fill(0);
   }
@@ -215,7 +237,7 @@ export function encodeDomainPayload(
   const json = JSON.stringify(guarded);
   return json.length <= MAX_INLINE_JSON_LENGTH
     ? domainFrame(domain, json)
-    : TEXT_ENCODER.encode(domainFramePieces(domain, guarded).join(""));
+    : TEXT_ENCODER.encode(domainFramePieces(domain, guarded, json).join(""));
 }
 
 /**
@@ -233,14 +255,14 @@ export function serializeKeyingCanonicalJson(
   const json = JSON.stringify(guarded);
   return json.length <= MAX_INLINE_JSON_LENGTH
     ? canonicalize(json)
-    : canonicalJsonPieces(guarded, canonicalize).join("");
+    : canonicalJsonPieces(guarded, json, canonicalize).join("");
 }
 
 /**
  * Lowercase hex SHA-256 of `encodeDomainPayload(domain, payload)`. The digest
  * is computed synchronously; the promise is the signature callers were
  * written against. A payload of ordinary size is hashed in one call into the
- * core, and a longer one in bounded slices.
+ * core, and a longer one as its pieces, in bounded slices.
  */
 export async function computeKeyingDomainHash(
   domain: KeyingHashDomain,
@@ -249,7 +271,7 @@ export async function computeKeyingDomainHash(
   const guarded = guardDomainPayload(payload);
   const json = JSON.stringify(guarded);
   if (json.length > MAX_INLINE_JSON_LENGTH) {
-    return bytesToHex(sha256OfPieces(domainFramePieces(domain, guarded)));
+    return bytesToHex(sha256OfPieces(domainFramePieces(domain, guarded, json)));
   }
   const { outcome } = canonicalClient.keyingDomainHash({ domain, json });
   if (outcome.case !== "digest") {

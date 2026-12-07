@@ -8,12 +8,9 @@ import {
   serializeKeyingCanonicalJson,
 } from "./canonical";
 import { canonicalClient } from "./canonicalClient";
-import {
-  canonicalJsonPieces,
-  MAX_INLINE_JSON_LENGTH,
-} from "./canonicalHeldStrings";
 import { canonicalJson } from "./canonicalJson.testFixtures";
 import type { KeyingCanonicalJson } from "./canonicalJsonTypes";
+import { canonicalJsonPieces, MAX_INLINE_JSON_LENGTH } from "./canonicalPieces";
 import {
   legacyDomainFrame,
   legacySerializeCanonicalJson,
@@ -21,10 +18,10 @@ import {
 
 /*
  * `@tearleads/core` never gives back the memory a request grew it to, so a
- * value that is megabytes of text must not be handed to it whole. Its long
- * strings are held back and written where the core leaves a mark for them.
- * The bytes are the same as for any other value: these tests hold them to
- * the TypeScript serializer the core replaced.
+ * value whose JSON text is long must not be handed to it whole. It is written
+ * as its parts, and the core is handed only parts within the limit. The bytes
+ * are the same as for any other value: these tests hold them to the
+ * TypeScript serializer the core replaced.
  */
 
 const DOMAIN = "tearleads.keying.access-event";
@@ -54,13 +51,6 @@ async function expectLegacyBytes(value: unknown): Promise<void> {
   expect(await computeKeyingDomainHash(DOMAIN, payload)).toBe(sha256Hex(frame));
 }
 
-/** Makes the random bits of a mark all zero, so a test can spell the mark. */
-function pinRandomBits(): void {
-  spyOn(crypto, "getRandomValues").mockImplementation(
-    <T extends ArrayBufferView | null>(array: T): T => array,
-  );
-}
-
 /** The size of the largest request handed to the core while `run` runs. */
 async function largestRequest(run: () => unknown): Promise<number> {
   const dispatch = defaultCoreTransport.dispatch;
@@ -79,42 +69,75 @@ async function largestRequest(run: () => unknown): Promise<number> {
   return largest;
 }
 
+/** What the core answers for `json`, and how long each text it was handed is. */
+function countingCore() {
+  const handed: number[] = [];
+  const canonicalize = (json: string) => {
+    handed.push(json.length);
+    const { outcome } = canonicalClient.canonicalizeJson({ json });
+    if (outcome.case !== "canonicalJson") throw new Error("refused");
+    return outcome.value;
+  };
+  return { canonicalize, handed };
+}
+
 describe("a value too long to hand to the core whole", () => {
-  test("is written to the same bytes wherever its long strings are", async () => {
+  test("is written to the same bytes whatever makes it long", async () => {
     const big = longText(MAX_INLINE_JSON_LENGTH + 1);
-    const medium = longText(300, "ä");
+    const medium = longText(300, "\u00e4");
+    const hashes = Array.from({ length: 6400 }, (_, index) =>
+      sha256Hex(`citation-${index}`),
+    );
     for (const value of [
       big,
       [big],
-      { z: big, a: 1, "\u{1f600}": medium, "": [medium, big, null] },
+      { z: big, a: 1, "\u{1f600}": medium, "\ue000": [medium, big, null] },
       { nested: { deeper: [{ text: big }, { text: medium }] }, n: 1.5e21 },
-      // The same long string twice, and a long key, which is never held.
-      { first: medium, second: medium, [longText(400, "k")]: big },
-      // A short string and a key beside the long ones stay where they are.
-      { short: "tearleads-held-string-", big, list: ["", "x", medium] },
+      // A key too long to hand over, and the same long string twice.
+      { first: big, second: big, [longText(MAX_INLINE_JSON_LENGTH, "k")]: 1 },
+      // Long with no long string in it: a write header's citations, numbers,
+      // and an object of many keys whose UTF-16 and UTF-8 order differ.
+      { version: 1, citations: hashes, signedAt: "2026-01-01T00:00:00.000Z" },
+      Array.from({ length: 30000 }, (_, index) => index / 7),
+      Object.fromEntries(
+        hashes.flatMap((hash, index) => [
+          [`${hash}\u{1f600}`, index],
+          [`${hash}\ue000`, [index, null]],
+          [`\uffff${index}`, { hash }],
+        ]),
+      ),
     ]) {
+      expect(JSON.stringify(value).length).toBeGreaterThan(
+        MAX_INLINE_JSON_LENGTH,
+      );
       await expectLegacyBytes(value);
     }
   });
 
-  test("is written to the same bytes for arbitrary values around it", async () => {
-    const big = longText(MAX_INLINE_JSON_LENGTH);
-    const longString = fc
-      .tuple(
-        fc.integer({ min: 200, max: 700 }),
-        fc.constantFrom("a", "ä", "中", '"', "\\", "\n", "\u{1f600}"),
-      )
-      .map(([length, fill]) => longText(length, fill));
-    await fc.assert(
-      fc.asyncProperty(
+  test("is written to the same bytes at any limit", () => {
+    // A small limit splits ordinary values everywhere a long one can split.
+    fc.assert(
+      fc.property(
         canonicalJson,
-        fc.array(longString, { maxLength: 6 }),
-        async (body, strings) => {
-          await expectLegacyBytes({ body, strings, big });
-          await expectLegacyBytes([strings, body, big, ...strings]);
+        fc.integer({ min: 2, max: 200 }),
+        (value, limit) => {
+          const { canonicalize, handed } = countingCore();
+          const guarded = JSON.parse(JSON.stringify(value));
+          const pieces = canonicalJsonPieces(
+            guarded,
+            JSON.stringify(guarded),
+            canonicalize,
+            limit,
+          );
+          expect(pieces.join("")).toBe(legacySerializeCanonicalJson(value));
+          // Nothing longer than the limit is handed over, but a lone scalar,
+          // and a number is at most 24 characters.
+          for (const length of handed) {
+            expect(length).toBeLessThanOrEqual(Math.max(limit, 24));
+          }
         },
       ),
-      { numRuns: 20 },
+      { numRuns: 500 },
     );
   });
 
@@ -126,6 +149,7 @@ describe("a value too long to hand to the core whole", () => {
         MAX_INLINE_JSON_LENGTH + length + 2,
       );
       await expectLegacyBytes(text);
+      await expectLegacyBytes([text, 1]);
     }
   });
 
@@ -133,21 +157,31 @@ describe("a value too long to hand to the core whole", () => {
     const megabytes = 4 * 1024 * 1024;
     const ciphertext = "A".repeat(megabytes);
     const keyring = { version: 1, sealed: ciphertext, iv: "AAAA" };
-    // A slice of text to hash, and the envelope around it.
-    const bound = MAX_INLINE_JSON_LENGTH + 1024;
-    expect(
-      await largestRequest(() => computeKeyingDomainHash(DOMAIN, ciphertext)),
-    ).toBeLessThanOrEqual(bound);
-    expect(
-      await largestRequest(() => computeKeyingDomainHash(DOMAIN, keyring)),
-    ).toBeLessThanOrEqual(bound);
-    expect(
-      await largestRequest(() => encodeDomainPayload(DOMAIN, keyring)),
-    ).toBeLessThan(1024);
-    expect(await largestRequest(() => serialize(keyring))).toBeLessThan(1024);
-    expect(await computeKeyingDomainHash(DOMAIN, keyring)).toBe(
-      sha256Hex(legacyDomainFrame(DOMAIN, keyring)),
+    const numbers = Array.from({ length: 400000 }, (_, index) => index);
+    const entries = Object.fromEntries(
+      numbers
+        .slice(0, 60000)
+        .map((index) => [`key-${index}`, `value-${index}`]),
     );
+    // A slice of text to hash, and the envelope around it.
+    const hashBound = 256 * 1024 + 1024;
+    // A part to canonicalize, which is ASCII here, and the envelope around it.
+    const partBound = MAX_INLINE_JSON_LENGTH + 1024;
+    for (const value of [ciphertext, keyring, numbers, entries]) {
+      const payload = value as KeyingCanonicalJson;
+      expect(
+        await largestRequest(() => computeKeyingDomainHash(DOMAIN, payload)),
+      ).toBeLessThanOrEqual(hashBound);
+      expect(
+        await largestRequest(() => encodeDomainPayload(DOMAIN, payload)),
+      ).toBeLessThanOrEqual(partBound);
+      expect(await largestRequest(() => serialize(value))).toBeLessThanOrEqual(
+        partBound,
+      );
+      expect(await computeKeyingDomainHash(DOMAIN, payload)).toBe(
+        sha256Hex(legacyDomainFrame(DOMAIN, value)),
+      );
+    }
   });
 
   test("a value of ordinary size still crosses once, whole", async () => {
@@ -157,53 +191,22 @@ describe("a value too long to hand to the core whole", () => {
     expect(calls).toHaveBeenCalledTimes(1);
   });
 
-  test("is refused, not misassembled, when a string imitates a mark", () => {
-    // With the random bits pinned, a value can hold the mark it will be given.
-    pinRandomBits();
-    const mark = `tearleads-held-string-${"0".repeat(32)}-0-`;
+  test("an unknown frame layout is a fault, not a guess", () => {
     const big = longText(MAX_INLINE_JSON_LENGTH);
-    for (const value of [
-      { imitation: mark, big },
-      { [mark]: 1, big, also: mark },
-      [mark, big],
-    ]) {
-      expect(() => serialize(value)).toThrow(
-        "canonical JSON could not be assembled around its strings",
-      );
-      expect(() =>
-        encodeDomainPayload(DOMAIN, value as KeyingCanonicalJson),
-      ).toThrow("canonical JSON could not be assembled around its strings");
-    }
-    // Unpinned, the same values are written like any other.
-    mock.restore();
-    expect(serialize({ imitation: mark, big })).toBe(
-      legacySerializeCanonicalJson({ imitation: mark, big }),
+    const framed = canonicalClient.keyingDomainFrame({
+      domain: DOMAIN,
+      json: "null",
+    });
+    spyOn(canonicalClient, "keyingDomainFrame").mockReturnValue({
+      ...framed,
+      outcome: {
+        case: "frame",
+        value: new TextEncoder().encode('{"payload":null,"domain":"x"}'),
+      },
+    });
+    expect(() => encodeDomainPayload(DOMAIN, big)).toThrow(
+      "framed a payload in an unknown layout",
     );
-  });
-
-  test("is assembled only when every mark comes back exactly once", () => {
-    pinRandomBits();
-    const mark = (index: number) =>
-      `"tearleads-held-string-${"0".repeat(32)}-${index}-"`;
-    const value = [longText(300, "a"), longText(300, "b")];
-    const assemble = (laidOut: string) =>
-      canonicalJsonPieces(value, () => laidOut).join("");
-    expect(assemble(`[${mark(0)},${mark(1)}]`)).toBe(JSON.stringify(value));
-    // The order is the core's to choose.
-    expect(assemble(`[${mark(1)},${mark(0)}]`)).toBe(
-      JSON.stringify([value[1], value[0]]),
-    );
-    for (const laidOut of [
-      `[${mark(0)}]`,
-      `[${mark(0)},${mark(0)}]`,
-      `[${mark(0)},${mark(1)},${mark(1)}]`,
-      `[${mark(0)},${mark(2)}]`,
-      "[]",
-    ]) {
-      expect(() => assemble(laidOut)).toThrow(
-        "canonical JSON could not be assembled around its strings",
-      );
-    }
   });
 
   test("a refusal reaches the caller from either path", async () => {
