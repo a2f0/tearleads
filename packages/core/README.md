@@ -17,7 +17,8 @@ Protobuf-generated TypeScript bindings.
 ## Adding a service
 
 Each service owns its files, so services added in parallel meet only at the
-one-line steps. Keep those lists alphabetical.
+one-line steps. Keep those lists alphabetical. A keying service follows
+[porting a keying verifier](#porting-a-keying-verifier) too.
 
 1. **Schema**: add `proto/tearleads/core/v1/<name>.proto` in package
    `tearleads.core.v1`, defining `<Name>Service` and its messages. Both
@@ -72,7 +73,7 @@ negative zero or as no finite double. A `__proto__` key is an ordinary key.
 The [vectors](crates/tearleads-core/src/canonical/vectors/) pin the bytes the
 TypeScript serializer produced before the core replaced it.
 
-A verifier answers a refused input with a
+The canonical module answers a refused input with a
 [`KeyingVerificationError`](crates/tearleads-core/src/verification.rs): one
 `KeyingVerificationCode` and a message. A refusal is an answer, not an RPC
 error, so a response message holds either its result or a `KeyingRefusal`
@@ -81,6 +82,134 @@ error, so a response message holds either its result or a `KeyingRefusal`
 the error its callers catch
 ([`coreRefusal.ts`](../crypto/src/keying/core/coreRefusal.ts)). Reserve
 `CoreError` for requests that are not well-formed at all.
+
+## Porting a keying verifier
+
+The keying verifiers of `@tearleads/crypto` move into
+[`keying`](crates/tearleads-core/src/keying/mod.rs) one at a time. A port
+accepts what its TypeScript accepted and refuses what it refused, with the same
+error class, code, and message, checked in the same order. Its adapter in
+`@tearleads/crypto` keeps the TypeScript function's name, signature, and
+`async`.
+
+### Where a port lives
+
+| Service | Schema | Rust module | Handler | TypeScript client |
+| --- | --- | --- | --- | --- |
+| `DocumentKeyingService` | [`keying_document.proto`](proto/tearleads/core/v1/keying_document.proto) | [`keying/document/`](crates/tearleads-core/src/keying/document/mod.rs) | [`handlers/keying_document.rs`](crates/tearleads-core/src/handlers/keying_document.rs) | [`documentKeyingClient.ts`](../crypto/src/keying/core/documentKeyingClient.ts) |
+
+A port adds RPCs and messages to its service's schema, functions and files to
+its service's module, methods to its handler, and vector files under its
+service's directory in
+[`keying/vectors/`](crates/tearleads-core/src/keying/vectors/). A registered
+service's port does not touch `lib.rs`, `handlers/mod.rs`, `keying/mod.rs`,
+`src/index.ts`, or `keying.proto`. The other files of
+`keying/`, and `keying/core/` in `@tearleads/crypto`, are shared: change one in
+a pull request of its own, and add a limit to
+[`limits.rs`](crates/tearleads-core/src/keying/limits.rs) in the pull request
+that first needs it.
+
+### What crosses
+
+- **An untrusted artifact** crosses as `ArtifactJson`: its JSON text and a note
+  for each value the text cannot say.
+  [`encodeArtifactJson`](../crypto/src/keying/core/artifactJson.ts) writes it and
+  `keying::read_artifact` reads it as a `JsValue`, the JavaScript value it was.
+  `undefined`, negative zero, a number that is not finite, a string or property
+  name with a lone surrogate, and an object that is not plain all read as what
+  the TypeScript reader saw, so the port refuses them as it did.
+- **Trusted evidence**, a value another verifier already accepted, crosses as
+  typed fields of the port's own request message, without signatures or
+  public keys. Check a string with `isWellFormed()` before it crosses: a
+  Protobuf `string` replaces a lone surrogate silently.
+- **Keys and secrets** cross as `bytes`. A message that carries a secret gets a
+  `Drop` impl in [`tearleads-proto`](crates/tearleads-proto/src/lib.rs).
+- **A refusal** crosses as `KeyingRefusal`, which names the error class
+  (`KeyingVerificationError`, `PrincipalPolicyValidationError`, or a plain
+  `Error`), its code, and its message. In Rust, `keying::refuse(code, message)`
+  is `throwVerification`; `refuse_error` and `refuse_principal_policy` are the
+  other two. `keyingRefusalToError` and `throwCoreRefusal` rebuild the error.
+- **A signature is never checked in the core.** A response names each
+  signature its answer depends on as a `SignatureObligation`, in the order the
+  TypeScript verifier checked them, and `@tearleads/crypto` checks them through
+  the signing functions it has always used.
+
+### What a request may carry
+
+The core never gives back memory a request grew it to, so an artifact is
+bounded before it crosses:
+
+- An adapter passes `encodeArtifactJson` the longest JSON text an artifact of
+  its kind has when every collection in it is at its `@tearleads/validators`
+  limit, and the refusal an artifact over those limits gets.
+  `recordArtifactBound` is the bound of a record of scalar fields: 64 KiB.
+- No artifact is longer than `MAX_KEYING_ARTIFACT_JSON_LENGTH` (512 KiB of
+  UTF-16 code units), holds more than `MAX_KEYING_ARTIFACT_VALUES` (32,768)
+  values, or needs more than `MAX_KEYING_ARTIFACT_NOTES` (64) notes.
+- An artifact whose size has no limit does not cross whole. Hash it in pieces,
+  as [`canonicalPieces.ts`](../crypto/src/keying/core/canonicalPieces.ts) does,
+  or send it in bounded parts.
+
+At those ceilings one request grows the core's memory to at most about 12 MiB
+(11.6 MiB measured for the costliest shape found: 16,370 one-entry objects and
+one long string, all in three-byte characters, through a verifier that copies
+its artifact into what it hashes). The largest artifact a client writes, a
+write header of about 430 KiB, takes 3.1 MiB, and a record at its 64 KiB bound
+at most 1.9 MiB. An idle core holds 1.1 MiB.
+
+Depth is counted from an artifact's root, and canonical JSON nests at most 128
+levels. A value whose depth is its own, such as a free-form event body, gets
+an `ArtifactJson` field of its own (`keying::read_artifacts`).
+
+### What to build with
+
+| Item | Use |
+| --- | --- |
+| `keying::read_artifact(message, field, verify)`, `read_artifacts` | Reads a request's artifacts and runs `verify` on them. A malformed artifact is a `CoreError`. |
+| `JsValue`, `JsType`, `JsRecord`, `JsArray`, `JsString` | The artifact as a JavaScript value: `classify`, `as_string`, `as_number`, `as_array`, `as_record`, `is_null`, `is_undefined`; `JsRecord::get`, `entries`, `own_keys`. |
+| [`keying::reader`](crates/tearleads-core/src/keying/reader.rs) | Every reader of `shared.ts` by its name in snake case: `assert_exact_keys`, `read_string`, `read_hash_string`, `read_positive_integer`, `read_signed_at`, `normalize_sorted_unique_array`, and the rest. A `*_value` function reads a value in hand. Integers are the `f64` the TypeScript reads. |
+| [`keying::enums`](crates/tearleads-core/src/keying/enums.rs) | `AccessEventType`, `ContainerAccessLevel`, and the other closed sets, with their `normalize_*` readers. |
+| [`keying::signed_name`](crates/tearleads-core/src/keying/signed_name.rs) | `read_signed_name`, `read_writer_device_id`, `read_access_event_name`, `read_bundle_signer_device_id`. |
+| `Draft`, `keying::domain_hash`, `domain_frame`, `canonical_text`, `normalize_canonical_json_value` | A payload as the TypeScript hands it to the serializer: build the object in the order the TypeScript writes it, from what readers returned. The guard refuses the first value JSON cannot say, in the serializer's words. |
+| [`keying::limits`](crates/tearleads-core/src/keying/limits.rs) | The `@tearleads/validators` limits, held equal by `keyingLimits.test.ts`. |
+
+A reader returns a string as a `JsString` and an integer as an `f64` because
+the TypeScript reader accepts a string with a lone surrogate and a negative
+zero, and refuses neither until it serializes them. Hand them to a `Draft` as
+they are and the port refuses them there too. If a port accepts after a reader
+handed it either, `read_artifact` turns its answer into an `invalid_shape`
+refusal: the JSON text holds a stand-in for both, and a verifier must not
+accept a value its artifact does not hold.
+
+### Vectors
+
+A port is held to its TypeScript by vectors recorded from it.
+
+1. Before changing the TypeScript, write a test beside it that lists cases and
+   calls [`expectKeyingVectorFile`](../crypto/src/keying/core/keyingVectors.testFixtures.ts)
+   with them, and record:
+   `KEYING_VECTORS=record bun test <the test>` (from `packages/crypto`). A case
+   is an operation name and its arguments; include every refusal the
+   verifier's tests and its fast-check properties reach, and
+   [`fieldProbeCases`](../crypto/src/keying/core/keyingVectorProbes.testFixtures.ts)
+   for each field. The file lands in `keying/vectors/<service>/`.
+2. Replay it in the service's Rust tests with
+   [`keying::vectors::replay`](crates/tearleads-core/src/keying/vectors.rs):
+   `replay(include_str!(..), |operation, args| ..)` runs the port on each
+   vector's arguments and asserts the recorded answer.
+3. Port, switch the TypeScript function to the service client, and delete the
+   TypeScript it replaces. The vector test now runs through the adapter and
+   keeps holding it to the file. Do not record again.
+
+Where the core differs from the TypeScript it replaced, by construction:
+
+- A lone surrogate in a refusal's message is `U+FFFD`.
+- An array's hole reads as `undefined`. `Array.prototype.map` skips a hole, so
+  a TypeScript reader that maps passes one on where the port refuses the item.
+- An artifact over its bound is refused where the TypeScript hashed any size.
+
+No artifact read from JSON has a hole, and none an honest client writes is
+over its bound.
 
 ## Commands
 

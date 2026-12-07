@@ -1,0 +1,31 @@
+syntax = "proto3";
+
+package tearleads.core.v1;
+
+import "tearleads/core/v1/keying.proto";
+
+// Verification of the artifacts that key a document's or a blob's content:
+// write headers, document content-key bundles, and document link sets.
+//
+// An untrusted artifact crosses as an `ArtifactJson`. A response holds its
+// result or one `KeyingRefusal`, and names the signatures its result depends
+// on as `SignatureObligation`s; the core never checks a signature. These
+// messages carry signed or served artifacts, never a secret.
+service DocumentKeyingService {
+  rpc ContentRecordNonceDomainHash(ContentRecordNonceDomainHashRequest) returns (ContentRecordNonceDomainHashResponse);
+}
+
+// `domain` is a content record's nonce domain: the object, key epoch, suite,
+// and record id that one record key and nonce are derived for.
+message ContentRecordNonceDomainHashRequest {
+  ArtifactJson domain = 1;
+}
+
+// `digest` is the SHA-256 of the normalized domain, framed under
+// `tearleads.keying.content-record-nonce-domain`.
+message ContentRecordNonceDomainHashResponse {
+  oneof outcome {
+    bytes digest = 1;
+    KeyingRefusal refusal = 2;
+  }
+}

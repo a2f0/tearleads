@@ -116,6 +116,9 @@ const ignoredPathPatterns = [
   /^packages\/validators\/src\/operation\/generatedOpenApi\.ts$/,
   /^packages\/core\/src\/generated\//,
   /^formal\/lean\/vectors\/[^/]+\.json$/,
+  // Keying vectors, recorded by packages/crypto's keyingVectors.testFixtures.ts
+  // (`KEYING_VECTORS=record`) and held current by the tests that record them.
+  /^packages\/core\/crates\/tearleads-core\/src\/keying\/vectors\/.+\.jsonl$/,
   // `bun run generate:test-timings` rewrites these Bun --timings tables.
   /^packages\/[^/]+\/test-timings\.json$/,
   // `bun run perf:epoch` generates structured performance snapshots and trend views.

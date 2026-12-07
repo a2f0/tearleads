@@ -5,7 +5,10 @@
     "test": {
       "inputs": [
         "$TURBO_EXTENDS$",
-        "$TURBO_ROOT$/formal/lean/vectors/transparency.json"
+        "$TURBO_ROOT$/formal/lean/vectors/transparency.json",
+        "$TURBO_ROOT$/packages/core/crates/tearleads-core/src/keying/limits.rs",
+        "$TURBO_ROOT$/packages/core/crates/tearleads-core/src/keying/enums.rs",
+        "$TURBO_ROOT$/packages/core/crates/tearleads-core/src/keying/vectors/**"
       ]
     }
   }

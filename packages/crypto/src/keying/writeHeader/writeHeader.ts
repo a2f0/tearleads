@@ -2,11 +2,14 @@ import { bytesToBase64 } from "@tearleads/encoding";
 import { toFingerprint } from "../../primitives/fingerprint";
 import { sign } from "../../signing/sign";
 import { decodeCanonicalSignature, verify } from "../../signing/verify";
+import { encodeArtifactJson } from "../core/artifactJson";
 import {
   computeKeyingDomainHash,
   encodeDomainPayload,
 } from "../core/canonical";
 import type { KeyingCanonicalPayload } from "../core/canonicalJsonTypes";
+import { digestHex, recordArtifactBound } from "../core/coreKeying";
+import { documentKeyingClient } from "../core/documentKeyingClient";
 import {
   assertExactKeys,
   normalizeContentObjectKind,
@@ -32,6 +35,8 @@ import type {
   WriteHeader,
 } from "./writeHeaderTypes";
 import { makeVerifiedWriteHeader } from "./writeHeaderTypes";
+
+const NONCE_DOMAIN_BOUND = recordArtifactBound("content record nonce domain");
 
 function normalizeUnsignedWriteHeader(value: unknown): UnsignedWriteHeader {
   const record = assertExactKeys(
@@ -178,62 +183,17 @@ function contentRecordNonceDomainFromHeader(
   };
 }
 
-function normalizeContentRecordNonceDomain(
-  value: unknown,
-): ContentRecordNonceDomain {
-  const record = assertExactKeys(
-    value,
-    [
-      "contentKeyEpoch",
-      "contentRecordId",
-      "encryptionSuite",
-      "objectId",
-      "objectKind",
-      "organizationId",
-      "version",
-    ],
-    "content record nonce domain",
-  );
-
-  return {
-    version: readVersion(record, "content record nonce domain"),
-    organizationId: readString(
-      record,
-      "organizationId",
-      "content record nonce domain",
-    ),
-    objectKind: normalizeContentObjectKind(
-      record.objectKind,
-      "content record nonce domain",
-    ),
-    objectId: readString(record, "objectId", "content record nonce domain"),
-    contentKeyEpoch: readPositiveInteger(
-      record,
-      "contentKeyEpoch",
-      "content record nonce domain",
-    ),
-    encryptionSuite: normalizeContentRecordEncryptionSuite(
-      record.encryptionSuite,
-      "content record nonce domain",
-    ),
-    contentRecordId: readContentRecordId(
-      record,
-      "contentRecordId",
-      "content record nonce domain",
-    ),
-  };
-}
-
+/**
+ * The hash a write header commits to as its `nonceDomainHash`: the domain is
+ * normalized and hashed by `@tearleads/core`, in one call.
+ */
 export async function computeContentRecordNonceDomainHash(
   domain: ContentRecordNonceDomain,
 ): Promise<string> {
-  const payload: KeyingCanonicalPayload<ContentRecordNonceDomain> =
-    normalizeContentRecordNonceDomain(domain);
-
-  return computeKeyingDomainHash(
-    "tearleads.keying.content-record-nonce-domain",
-    payload,
-  );
+  const { outcome } = documentKeyingClient.contentRecordNonceDomainHash({
+    domain: encodeArtifactJson(domain, NONCE_DOMAIN_BOUND),
+  });
+  return digestHex(outcome);
 }
 
 async function assertWriteHeaderNonceDomainHash(

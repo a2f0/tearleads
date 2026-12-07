@@ -10,12 +10,13 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file tearleads/core/v1/keying.proto.
  */
 export const file_tearleads_core_v1_keying: GenFile = /*@__PURE__*/
-  fileDesc("Ch50ZWFybGVhZHMvY29yZS92MS9rZXlpbmcucHJvdG8SEXRlYXJsZWFkcy5jb3JlLnYxIlkKDUtleWluZ1JlZnVzYWwSNwoEY29kZRgBIAEoDjIpLnRlYXJsZWFkcy5jb3JlLnYxLktleWluZ1ZlcmlmaWNhdGlvbkNvZGUSDwoHbWVzc2FnZRgCIAEoCSqOBQoWS2V5aW5nVmVyaWZpY2F0aW9uQ29kZRIoCiRLRVlJTkdfVkVSSUZJQ0FUSU9OX0NPREVfVU5TUEVDSUZJRUQQABIsCihLRVlJTkdfVkVSSUZJQ0FUSU9OX0NPREVfRFVQTElDQVRFX0VOVFJZEAESKQolS0VZSU5HX1ZFUklGSUNBVElPTl9DT0RFX0VRVUlWT0NBVElPThACEioKJktFWUlOR19WRVJJRklDQVRJT05fQ09ERV9IQVNIX01JU01BVENIEAMSKwonS0VZSU5HX1ZFUklGSUNBVElPTl9DT0RFX0lOVkFMSURfRE9NQUlOEAQSKgomS0VZSU5HX1ZFUklGSUNBVElPTl9DT0RFX0lOVkFMSURfU0hBUEUQBRIsCihLRVlJTkdfVkVSSUZJQ0FUSU9OX0NPREVfS0VZX0VQT0NIX1JFVVNFEAYSLworS0VZSU5HX1ZFUklGSUNBVElPTl9DT0RFX01JU1NJTkdfREVQRU5ERU5DWRAHEiwKKEtFWUlOR19WRVJJRklDQVRJT05fQ09ERV9PQkpFQ1RfTUlTTUFUQ0gQCBIlCiFLRVlJTkdfVkVSSUZJQ0FUSU9OX0NPREVfUk9MTEJBQ0sQCRIvCitLRVlJTkdfVkVSSUZJQ0FUSU9OX0NPREVfU0lHTkFUVVJFX01JU01BVENIEAoSLAooS0VZSU5HX1ZFUklGSUNBVElPTl9DT0RFX1NJR05FUl9NSVNNQVRDSBALEi4KKktFWUlOR19WRVJJRklDQVRJT05fQ09ERV9TVEFMRV9QUkVERUNFU1NPUhAMEikKJUtFWUlOR19WRVJJRklDQVRJT05fQ09ERV9VTkFVVEhPUklaRUQQDWIGcHJvdG8z");
+  fileDesc("Ch50ZWFybGVhZHMvY29yZS92MS9rZXlpbmcucHJvdG8SEXRlYXJsZWFkcy5jb3JlLnYxItIBCg1LZXlpbmdSZWZ1c2FsEjcKBGNvZGUYASABKA4yKS50ZWFybGVhZHMuY29yZS52MS5LZXlpbmdWZXJpZmljYXRpb25Db2RlEg8KB21lc3NhZ2UYAiABKAkSMAoEa2luZBgDIAEoDjIiLnRlYXJsZWFkcy5jb3JlLnYxLktleWluZ0Vycm9yS2luZBJFCgtwb2xpY3lfY29kZRgEIAEoDjIwLnRlYXJsZWFkcy5jb3JlLnYxLlByaW5jaXBhbFBvbGljeVZhbGlkYXRpb25Db2RlIkkKC0pzVmFsdWVOb3RlEgwKBHBhdGgYASADKAkSLAoEa2luZBgCIAEoDjIeLnRlYXJsZWFkcy5jb3JlLnYxLkpzVmFsdWVLaW5kIksKDEFydGlmYWN0SnNvbhIMCgRqc29uGAEgASgJEi0KBW5vdGVzGAIgAygLMh4udGVhcmxlYWRzLmNvcmUudjEuSnNWYWx1ZU5vdGUigAEKE1NpZ25hdHVyZU9ibGlnYXRpb24SEQoJc2lnbmF0dXJlGAEgASgMEg8KB21lc3NhZ2UYAiABKAwSEgoKcHVibGljX2tleRgDIAEoDBIxCgdmYWlsdXJlGAQgASgLMiAudGVhcmxlYWRzLmNvcmUudjEuS2V5aW5nUmVmdXNhbCqOBQoWS2V5aW5nVmVyaWZpY2F0aW9uQ29kZRIoCiRLRVlJTkdfVkVSSUZJQ0FUSU9OX0NPREVfVU5TUEVDSUZJRUQQABIsCihLRVlJTkdfVkVSSUZJQ0FUSU9OX0NPREVfRFVQTElDQVRFX0VOVFJZEAESKQolS0VZSU5HX1ZFUklGSUNBVElPTl9DT0RFX0VRVUlWT0NBVElPThACEioKJktFWUlOR19WRVJJRklDQVRJT05fQ09ERV9IQVNIX01JU01BVENIEAMSKwonS0VZSU5HX1ZFUklGSUNBVElPTl9DT0RFX0lOVkFMSURfRE9NQUlOEAQSKgomS0VZSU5HX1ZFUklGSUNBVElPTl9DT0RFX0lOVkFMSURfU0hBUEUQBRIsCihLRVlJTkdfVkVSSUZJQ0FUSU9OX0NPREVfS0VZX0VQT0NIX1JFVVNFEAYSLworS0VZSU5HX1ZFUklGSUNBVElPTl9DT0RFX01JU1NJTkdfREVQRU5ERU5DWRAHEiwKKEtFWUlOR19WRVJJRklDQVRJT05fQ09ERV9PQkpFQ1RfTUlTTUFUQ0gQCBIlCiFLRVlJTkdfVkVSSUZJQ0FUSU9OX0NPREVfUk9MTEJBQ0sQCRIvCitLRVlJTkdfVkVSSUZJQ0FUSU9OX0NPREVfU0lHTkFUVVJFX01JU01BVENIEAoSLAooS0VZSU5HX1ZFUklGSUNBVElPTl9DT0RFX1NJR05FUl9NSVNNQVRDSBALEi4KKktFWUlOR19WRVJJRklDQVRJT05fQ09ERV9TVEFMRV9QUkVERUNFU1NPUhAMEikKJUtFWUlOR19WRVJJRklDQVRJT05fQ09ERV9VTkFVVEhPUklaRUQQDSqoAQoPS2V5aW5nRXJyb3JLaW5kEiEKHUtFWUlOR19FUlJPUl9LSU5EX1VOU1BFQ0lGSUVEEAASIgoeS0VZSU5HX0VSUk9SX0tJTkRfVkVSSUZJQ0FUSU9OEAESGwoXS0VZSU5HX0VSUk9SX0tJTkRfRVJST1IQAhIxCi1LRVlJTkdfRVJST1JfS0lORF9QUklOQ0lQQUxfUE9MSUNZX1ZBTElEQVRJT04QAyrfAgodUHJpbmNpcGFsUG9saWN5VmFsaWRhdGlvbkNvZGUSMAosUFJJTkNJUEFMX1BPTElDWV9WQUxJREFUSU9OX0NPREVfVU5TUEVDSUZJRUQQABI1CjFQUklOQ0lQQUxfUE9MSUNZX1ZBTElEQVRJT05fQ09ERV9JTlZBTElEX0FSVElGQUNUEAESMgouUFJJTkNJUEFMX1BPTElDWV9WQUxJREFUSU9OX0NPREVfSU5WQUxJRF9TSEFQRRACEjIKLlBSSU5DSVBBTF9QT0xJQ1lfVkFMSURBVElPTl9DT0RFX01JU1NJTkdfU1RBVEUQAxIzCi9QUklOQ0lQQUxfUE9MSUNZX1ZBTElEQVRJT05fQ09ERV9TVEFURV9DT05GTElDVBAEEjgKNFBSSU5DSVBBTF9QT0xJQ1lfVkFMSURBVElPTl9DT0RFX1VOQVVUSE9SSVpFRF9TSUdORVIQBSqsAgoLSnNWYWx1ZUtpbmQSHQoZSlNfVkFMVUVfS0lORF9VTlNQRUNJRklFRBAAEhsKF0pTX1ZBTFVFX0tJTkRfVU5ERUZJTkVEEAESHwobSlNfVkFMVUVfS0lORF9ORUdBVElWRV9aRVJPEAISIwofSlNfVkFMVUVfS0lORF9OT05fRklOSVRFX05VTUJFUhADEhoKFkpTX1ZBTFVFX0tJTkRfTk9UX0pTT04QBBIjCh9KU19WQUxVRV9LSU5EX0lMTF9GT1JNRURfU1RSSU5HEAUSIAocSlNfVkFMVUVfS0lORF9JTExfRk9STUVEX0tFWRAGEhwKGEpTX1ZBTFVFX0tJTkRfSElEREVOX0tFWRAHEhoKFkpTX1ZBTFVFX0tJTkRfVE9PX0RFRVAQCGIGcHJvdG8z");
 
 /**
  * A refusal a keying service returns in its response. A refusal is an answer
  * about the input, so it is not an RPC error: a response holds either its
- * result or one refusal.
+ * result or one refusal. `kind` says which of `code` and `policy_code` the
+ * refusal has; the other is unspecified.
  *
  * @generated from message tearleads.core.v1.KeyingRefusal
  */
@@ -29,6 +30,16 @@ export type KeyingRefusal = Message<"tearleads.core.v1.KeyingRefusal"> & {
    * @generated from field: string message = 2;
    */
   message: string;
+
+  /**
+   * @generated from field: tearleads.core.v1.KeyingErrorKind kind = 3;
+   */
+  kind: KeyingErrorKind;
+
+  /**
+   * @generated from field: tearleads.core.v1.PrincipalPolicyValidationCode policy_code = 4;
+   */
+  policyCode: PrincipalPolicyValidationCode;
 };
 
 /**
@@ -37,6 +48,98 @@ export type KeyingRefusal = Message<"tearleads.core.v1.KeyingRefusal"> & {
  */
 export const KeyingRefusalSchema: GenMessage<KeyingRefusal> = /*@__PURE__*/
   messageDesc(file_tearleads_core_v1_keying, 0);
+
+/**
+ * One value of an artifact that its JSON text cannot say. `path` leads to it
+ * from the artifact's root: a property name for an object, a decimal index for
+ * an array. An empty path is the artifact itself.
+ *
+ * @generated from message tearleads.core.v1.JsValueNote
+ */
+export type JsValueNote = Message<"tearleads.core.v1.JsValueNote"> & {
+  /**
+   * @generated from field: repeated string path = 1;
+   */
+  path: string[];
+
+  /**
+   * @generated from field: tearleads.core.v1.JsValueKind kind = 2;
+   */
+  kind: JsValueKind;
+};
+
+/**
+ * Describes the message tearleads.core.v1.JsValueNote.
+ * Use `create(JsValueNoteSchema)` to create a new message.
+ */
+export const JsValueNoteSchema: GenMessage<JsValueNote> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying, 1);
+
+/**
+ * One untrusted artifact as it crosses into the core: its JSON text, and a
+ * note for each value the text cannot say, in the order a walk of the artifact
+ * meets them (an object's properties in `Object.keys` order). A verifier reads
+ * the artifact as the JavaScript value it was, so it refuses what the
+ * TypeScript verifier refused, in the same order.
+ *
+ * @generated from message tearleads.core.v1.ArtifactJson
+ */
+export type ArtifactJson = Message<"tearleads.core.v1.ArtifactJson"> & {
+  /**
+   * @generated from field: string json = 1;
+   */
+  json: string;
+
+  /**
+   * @generated from field: repeated tearleads.core.v1.JsValueNote notes = 2;
+   */
+  notes: JsValueNote[];
+};
+
+/**
+ * Describes the message tearleads.core.v1.ArtifactJson.
+ * Use `create(ArtifactJsonSchema)` to create a new message.
+ */
+export const ArtifactJsonSchema: GenMessage<ArtifactJson> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying, 2);
+
+/**
+ * A signature a verifier's answer depends on. The core checks structure,
+ * hashes, order, and authorization, and never a signature: it returns the
+ * signatures left to check, in the order the TypeScript verifier checked them,
+ * and the caller checks each before it trusts the answer. `failure` is the
+ * refusal the verifier gives when this signature does not verify.
+ *
+ * @generated from message tearleads.core.v1.SignatureObligation
+ */
+export type SignatureObligation = Message<"tearleads.core.v1.SignatureObligation"> & {
+  /**
+   * @generated from field: bytes signature = 1;
+   */
+  signature: Uint8Array;
+
+  /**
+   * @generated from field: bytes message = 2;
+   */
+  message: Uint8Array;
+
+  /**
+   * @generated from field: bytes public_key = 3;
+   */
+  publicKey: Uint8Array;
+
+  /**
+   * @generated from field: tearleads.core.v1.KeyingRefusal failure = 4;
+   */
+  failure?: KeyingRefusal | undefined;
+};
+
+/**
+ * Describes the message tearleads.core.v1.SignatureObligation.
+ * Use `create(SignatureObligationSchema)` to create a new message.
+ */
+export const SignatureObligationSchema: GenMessage<SignatureObligation> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying, 3);
 
 /**
  * Why a keying verifier refused its input. Each value is one
@@ -121,4 +224,170 @@ export enum KeyingVerificationCode {
  */
 export const KeyingVerificationCodeSchema: GenEnum<KeyingVerificationCode> = /*@__PURE__*/
   enumDesc(file_tearleads_core_v1_keying, 0);
+
+/**
+ * Which error of `@tearleads/crypto` a refusal is rebuilt as. A caller branches
+ * on the class of the error it catches, so a refusal keeps its class wherever
+ * its verifier runs.
+ *
+ * @generated from enum tearleads.core.v1.KeyingErrorKind
+ */
+export enum KeyingErrorKind {
+  /**
+   * @generated from enum value: KEYING_ERROR_KIND_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * `KeyingVerificationError`, with `KeyingRefusal.code`.
+   *
+   * @generated from enum value: KEYING_ERROR_KIND_VERIFICATION = 1;
+   */
+  VERIFICATION = 1,
+
+  /**
+   * A plain `Error`, which has a message and no code.
+   *
+   * @generated from enum value: KEYING_ERROR_KIND_ERROR = 2;
+   */
+  ERROR = 2,
+
+  /**
+   * `PrincipalPolicyValidationError`, with `KeyingRefusal.policy_code`.
+   *
+   * @generated from enum value: KEYING_ERROR_KIND_PRINCIPAL_POLICY_VALIDATION = 3;
+   */
+  PRINCIPAL_POLICY_VALIDATION = 3,
+}
+
+/**
+ * Describes the enum tearleads.core.v1.KeyingErrorKind.
+ */
+export const KeyingErrorKindSchema: GenEnum<KeyingErrorKind> = /*@__PURE__*/
+  enumDesc(file_tearleads_core_v1_keying, 1);
+
+/**
+ * The codes of `PrincipalPolicyValidationError`, spelled in upper snake case.
+ *
+ * @generated from enum tearleads.core.v1.PrincipalPolicyValidationCode
+ */
+export enum PrincipalPolicyValidationCode {
+  /**
+   * @generated from enum value: PRINCIPAL_POLICY_VALIDATION_CODE_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * @generated from enum value: PRINCIPAL_POLICY_VALIDATION_CODE_INVALID_ARTIFACT = 1;
+   */
+  INVALID_ARTIFACT = 1,
+
+  /**
+   * @generated from enum value: PRINCIPAL_POLICY_VALIDATION_CODE_INVALID_SHAPE = 2;
+   */
+  INVALID_SHAPE = 2,
+
+  /**
+   * @generated from enum value: PRINCIPAL_POLICY_VALIDATION_CODE_MISSING_STATE = 3;
+   */
+  MISSING_STATE = 3,
+
+  /**
+   * @generated from enum value: PRINCIPAL_POLICY_VALIDATION_CODE_STATE_CONFLICT = 4;
+   */
+  STATE_CONFLICT = 4,
+
+  /**
+   * @generated from enum value: PRINCIPAL_POLICY_VALIDATION_CODE_UNAUTHORIZED_SIGNER = 5;
+   */
+  UNAUTHORIZED_SIGNER = 5,
+}
+
+/**
+ * Describes the enum tearleads.core.v1.PrincipalPolicyValidationCode.
+ */
+export const PrincipalPolicyValidationCodeSchema: GenEnum<PrincipalPolicyValidationCode> = /*@__PURE__*/
+  enumDesc(file_tearleads_core_v1_keying, 2);
+
+/**
+ * What a JSON text cannot say about the JavaScript value it was written from.
+ * The text holds a stand-in at such a value, and a note names it.
+ *
+ * @generated from enum tearleads.core.v1.JsValueKind
+ */
+export enum JsValueKind {
+  /**
+   * @generated from enum value: JS_VALUE_KIND_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * `undefined`, as a property's value or an array's item or hole. The text
+   * holds `null`.
+   *
+   * @generated from enum value: JS_VALUE_KIND_UNDEFINED = 1;
+   */
+  UNDEFINED = 1,
+
+  /**
+   * Negative zero. The text holds `0`.
+   *
+   * @generated from enum value: JS_VALUE_KIND_NEGATIVE_ZERO = 2;
+   */
+  NEGATIVE_ZERO = 2,
+
+  /**
+   * A number that is not finite. The text holds `null`.
+   *
+   * @generated from enum value: JS_VALUE_KIND_NON_FINITE_NUMBER = 3;
+   */
+  NON_FINITE_NUMBER = 3,
+
+  /**
+   * A value JSON has no form for: a function, a symbol, a big integer, or an
+   * object that is neither an array nor a plain object. The text holds `null`.
+   *
+   * @generated from enum value: JS_VALUE_KIND_NOT_JSON = 4;
+   */
+  NOT_JSON = 4,
+
+  /**
+   * A string with a lone surrogate. The text holds the string with U+FFFD in
+   * place of each, so its length in UTF-16 code units is unchanged.
+   *
+   * @generated from enum value: JS_VALUE_KIND_ILL_FORMED_STRING = 5;
+   */
+  ILL_FORMED_STRING = 5,
+
+  /**
+   * A property whose name has a lone surrogate. The text leaves the property
+   * out; the note's last path segment is the name with U+FFFD in place of each.
+   *
+   * @generated from enum value: JS_VALUE_KIND_ILL_FORMED_KEY = 6;
+   */
+  ILL_FORMED_KEY = 6,
+
+  /**
+   * A property JSON leaves out but `Object.getOwnPropertyNames` or
+   * `Object.getOwnPropertySymbols` lists: one that is not enumerable, or one
+   * keyed by a symbol. The note's last path segment is its name.
+   *
+   * @generated from enum value: JS_VALUE_KIND_HIDDEN_KEY = 7;
+   */
+  HIDDEN_KEY = 7,
+
+  /**
+   * An array or object nested deeper than canonical JSON allows, which a value
+   * that contains itself always is. The text holds `null`.
+   *
+   * @generated from enum value: JS_VALUE_KIND_TOO_DEEP = 8;
+   */
+  TOO_DEEP = 8,
+}
+
+/**
+ * Describes the enum tearleads.core.v1.JsValueKind.
+ */
+export const JsValueKindSchema: GenEnum<JsValueKind> = /*@__PURE__*/
+  enumDesc(file_tearleads_core_v1_keying, 3);
 
