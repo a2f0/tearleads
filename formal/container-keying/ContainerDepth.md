@@ -12,7 +12,7 @@ path has depths zero through 99.
 | `Subtree` / `GuardSubtreeDepth` | `assertContainerMoveDepth` walks descendants and checks the deepest resulting depth |
 | `HonestReadsAvailable` | [`MAX_CONTAINER_PATH_LENGTH`](../../packages/validators/src/util/containerLimits.ts) bounds [`loadContainerAccessPath`](../../packages/api/src/workflows/containers/writerProjection/accessPaths.ts) and [`assertContainerChildPathFits`](../../packages/client-sdk/src/data/containers/shared/containerPathLimits.ts) |
 | `CommitMax` / `ApiReadMax` / `ClientReadMax` | the one shared `MAX_CONTAINER_PATH_LENGTH`: `assertContainerDepth` for commits, [`loadContainerPath`](../../packages/api/src/workflows/containers/writerProjection/accessPaths.ts) for API path reads, [`assertContainerPathLengthFits`](../../packages/client-sdk/src/data/containers/shared/containerPathLimits.ts) for client reads |
-| `GuardMoveCycle` / `PathsReachRoot` | [`deriveContainerMoveManifestState`](../../packages/crypto/src/keying/containerAccess/containerAccessTransitions.ts) refuses a destination parent path containing the moved container |
+| `GuardMoveCycle` / `PathsReachRoot` | [`verifyContainerAccessManifest`](../../packages/crypto/src/keying/containerAccess/containerAccess.ts), answered by the Rust core's [move rule](../../packages/core/crates/tearleads-core/src/keying/container/grants/change.rs), refuses a destination parent path containing the moved container |
 
 The bounded configuration explores five nodes and paths of up to three
 containers, including moves where the moved root fits but a descendant does

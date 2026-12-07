@@ -13,7 +13,7 @@ would prevent an honest delayed container from recovering its group key.
 | `WarmPolicy` | [`scopeReferencedPolicyForCache`](../../packages/client-sdk/src/workflows/principals/policyCache/principalPolicyCacheScope.ts), [`cachePrincipalPolicyBundle`](../../packages/client-sdk/src/workflows/principals/policyCache/index.ts) |
 | `DirectoryBindsChain` | [`directoryBindsGroupReference`](../../packages/client-sdk/src/workflows/principals/policyCache/principalPolicyOrganizationScope.ts), [`principalHeadMatchesReference`](../../packages/client-sdk/src/data/principalContracts/organizationAuthorityDescriptor.ts) |
 | `HasScopeProof` | [`createPolicyDirectoryLoader`](../../packages/client-sdk/src/workflows/principals/policyCache/principalPolicyOrganizationScope.ts), [`verifyOrganizationAdminPolicy`](../../packages/client-sdk/src/data/principalContracts/principalPolicyAdminSigners.ts) |
-| `ChooseParent` | [`requireContainerPathCurrentParent`](../../packages/crypto/src/keying/containerAccess/containerParentAuthority.ts) |
+| `ChooseParent` | [`verifyContainerAccessManifest`](../../packages/crypto/src/keying/containerAccess/containerAccess.ts), answered by the Rust core's [current parent check](../../packages/core/crates/tearleads-core/src/keying/container/grants/path.rs) |
 | `AdvanceDirectory` | [`runCommitOrganizationGroupPolicyWorkflow`](../../packages/api/src/workflows/principals/commitOrganizationGroupPolicy.ts) commits a group successor and the directory that binds it in one transaction |
 | `ParentEdgesStayInOrganization` | [`verifyContainerAccessManifest`](../../packages/crypto/src/keying/containerAccess/containerAccess.ts) |
 
