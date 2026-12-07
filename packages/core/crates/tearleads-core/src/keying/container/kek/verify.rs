@@ -62,7 +62,7 @@ fn verify<'t>(
 
     // A manifest that repeats an earlier one is met before a manifest of
     // another container that follows it.
-    let (authorized, wrong_container) = evidence.authorized(key_epoch.id.into())?;
+    let (authorized, wrong_container) = evidence.authorized()?;
     let hashes: Vec<JsValue<'t>> = authorized
         .iter()
         .map(|manifest| manifest.manifest_hash)

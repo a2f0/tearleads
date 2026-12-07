@@ -15,9 +15,10 @@ use crate::keying::{Draft, JsValue, KeyingResult, canonical_text, read_artifact,
 use crate::{CoreError, encode_lower_hex};
 
 /// The longest public key a request carries beside its evidence:
-/// `MAX_PUBLIC_KEY_TEXT_LENGTH` of `@tearleads/crypto`. An ML-KEM-1024 key
-/// is 2,092 characters of base64.
-const MAX_PUBLIC_KEY_TEXT_BYTES: usize = 4096;
+/// `MAX_PUBLIC_KEY_TEXT_LENGTH` of `@tearleads/crypto`, which is 4,096
+/// UTF-16 code units, each at most three bytes here. An ML-KEM-1024 key is
+/// 2,092 characters of base64.
+const MAX_PUBLIC_KEY_TEXT_BYTES: usize = 4096 * 3;
 
 /// The artifacts of a container KEK request, by the names of their fields.
 /// One a request does not carry reads as `undefined`.

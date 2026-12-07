@@ -12,13 +12,11 @@ use super::epoch::{
     is_container_kek_material_id, key_epoch_hash,
 };
 use super::evidence::{
-    Authorized, EpochHash, Evidence, ParentBinding, TextIndex, at, fault, listed,
+    Authorized, EpochHash, Evidence, ParentBinding, TextIndex, count, fault, list,
 };
 use crate::encode_lower_hex;
 use crate::keying::container::grants::js::{Operand, is_text};
-use crate::keying::{
-    Draft, JsArray, JsRecord, JsValue, KeyingResult, KeyingVerificationCode, refuse,
-};
+use crate::keying::{Draft, JsRecord, JsValue, KeyingResult, KeyingVerificationCode, refuse};
 
 fn missing<T>(message: &str) -> KeyingResult<T> {
     refuse(KeyingVerificationCode::MissingDependency, message)
@@ -105,78 +103,102 @@ pub(super) fn creation_parent_epoch_id(creation: JsRecord<'_>) -> KeyingResult<O
     )
 }
 
+/// The most key epochs a lineage counts: no container has more.
+const MAX_LINEAGE_EPOCHS: usize = 1 << 24;
+
 /// The epoch `pinned_epoch_id` names in the parent's signed lineage, as the
 /// binding a child of that epoch holds.
 ///
-/// The lineage crosses as `@tearleads/crypto` gathered it
-/// (`containerKekLineageEvidence.ts`): whether following each manifest to
-/// the one before it reached a first manifest, and the runs of consecutive
-/// manifests of one container at one key epoch, from the first. A run is
-/// where its two ids are among the lineage's distinct `ids`; the run that
-/// begins the pinned epoch also holds what its first manifest's event
-/// signed.
+/// The lineage crosses as its shape, which `@tearleads/crypto` gathered by
+/// following each manifest to the one before it
+/// (`containerKekLineageEvidence.ts`): whether that reached a first
+/// manifest; the distinct `containerIds` of its manifests; `epochs`, the key
+/// epochs it went through, in order, where a number counts consecutive
+/// epochs the lineage was not at before, a list of one number is an epoch
+/// it was at before, by when it first was, and `null` is manifests without
+/// a key; `headEpochId`, the id of the last of them; and `pinned`, the
+/// manifest that began the epoch the child is pinned to: its `position`
+/// among the distinct epochs, its `containerKeyEpochId` and `manifestHash`,
+/// and what its event signed.
 fn historical_binding<'t>(
     parent: JsRecord<'t>,
     pinned_epoch_id: Operand<'t>,
     lineage: JsValue<'t>,
 ) -> KeyingResult<ParentBinding<'t>> {
-    let incomplete = || missing("historical parent KEK requires its complete verified lineage");
     // A cited binding names no manifest to walk from: only a verified state
     // can anchor a historical epoch.
     if !parent.get("anchored").is_truthy() {
         return missing("historical parent KEK requires its verified parent state");
     }
     let container_id = parent.get("containerId");
-    let (ids, runs) = listed(lineage, "runs")?;
-    let complete = lineage
-        .as_record()
-        .is_some_and(|lineage| lineage.get("complete").is_truthy());
-    // The key epochs the lineage went through: each run that begins one, in
-    // order. A run without a key, or at the epoch of the one before it,
-    // begins none.
-    let mut previous_id = Operand::Null;
-    let mut began: Vec<(JsValue<'t>, Option<JsRecord<'t>>)> = Vec::new();
-    let mut same_container = true;
-    for run in runs.iter() {
-        let mut fields = run.as_array().into_iter().flat_map(JsArray::iter);
-        same_container &= Operand::from(at(&ids, fields.next())?).is(container_id);
-        let id = at(&ids, fields.next())?;
-        if id.is_truthy() && !previous_id.is(id) {
-            began.push((id, fields.next().and_then(JsValue::as_record)));
-            previous_id = id.into();
-        }
+    let epochs = list(lineage, "epochs")?;
+    let shape = lineage.as_record();
+    let field = |key| shape.map(|shape| shape.get(key));
+    let same_container = list(lineage, "containerIds")?
+        .iter()
+        .all(|held| Operand::from(held).is(container_id));
+    if !field("complete").is_some_and(JsValue::is_truthy) || !same_container {
+        return missing("historical parent KEK requires its complete verified lineage");
     }
-    if !complete || !same_container {
-        return incomplete();
-    }
-    let epoch_ids: Vec<JsValue<'t>> = began.iter().map(|(id, _)| *id).collect();
-    let reused = TextIndex::new(&epoch_ids).first_repeat();
-    let mut pinned = None;
-    for ((id, first), ordinal) in began.into_iter().zip(1_u32..) {
-        if usize::try_from(ordinal - 1).ok() == reused {
-            return reuse("parent lineage reuses a KEK epoch");
+    // The epoch the child is pinned to, if the lineage was ever at it.
+    let pinned = field("pinned")
+        .and_then(JsValue::as_record)
+        .filter(|pinned| pinned_epoch_id.is(pinned.get("containerKeyEpochId")));
+    let pinned_position =
+        pinned.and_then(|pinned| count(pinned.get("position"), MAX_LINEAGE_EPOCHS));
+    // How many distinct key epochs the lineage has been at, and which one
+    // it is at: an epoch is named by when it first was.
+    let mut distinct = 0_usize;
+    let mut latest: Option<usize> = None;
+    let mut resolved = None;
+    for epoch in epochs.iter() {
+        if epoch.is_null() {
+            continue;
         }
-        if pinned_epoch_id.is(id) {
-            let Some(first) = first else {
-                return Err(fault("holds no creation of the epoch a child is pinned to"));
-            };
-            let parent_epoch_id = creation_parent_epoch_id(first)?;
-            let manifest_hash = first.get("manifestHash");
+        if let Some(returned) = epoch.as_array() {
+            let position = returned
+                .iter()
+                .next()
+                .and_then(|position| count(position, distinct.saturating_sub(1)))
+                .filter(|_| distinct > 0)
+                .ok_or_else(|| fault("names a key epoch its lineage was not at"))?;
+            if latest != Some(position) {
+                return reuse("parent lineage reuses a KEK epoch");
+            }
+            continue;
+        }
+        let Some(fresh) = count(epoch, MAX_LINEAGE_EPOCHS).filter(|fresh| *fresh > 0) else {
+            return Err(fault("holds a lineage that is none"));
+        };
+        let began = distinct..distinct.saturating_add(fresh);
+        if let (Some(pinned), Some(position)) = (pinned, pinned_position)
+            && began.contains(&position)
+        {
+            // Every epoch before it was new, so it is the one after them.
+            let ordinal = u32::try_from(position.saturating_add(1)).unwrap_or(u32::MAX);
+            let parent_epoch_id = creation_parent_epoch_id(pinned)?;
+            let manifest_hash = pinned.get("manifestHash");
+            let id = pinned.get("containerKeyEpochId");
             let epoch = Draft::object([
                 ("id", id.into()),
                 ("containerId", container_id.into()),
                 ("keyEpoch", ordinal.into()),
                 ("accessManifestHash", manifest_hash.into()),
                 ("createdByManifestHash", manifest_hash.into()),
-                ("createdByEventHash", first.get("eventHash").into()),
+                ("createdByEventHash", pinned.get("eventHash").into()),
                 ("parentContainerKeyEpochId", parent_epoch_id.draft()),
             ]);
-            pinned = Some((id, epoch));
+            resolved = Some((id, epoch));
         }
+        distinct = began.end;
+        latest = distinct.checked_sub(1);
     }
-    let at_head = previous_id.is(parent.get("containerKeyEpochId"));
-    match pinned {
-        Some((id, epoch)) if at_head => Ok(ParentBinding {
+    let head = match (latest, field("headEpochId")) {
+        (Some(_), Some(head)) => Operand::from(head),
+        _ => Operand::Null,
+    };
+    match resolved {
+        Some((id, epoch)) if head.is(parent.get("containerKeyEpochId")) => Ok(ParentBinding {
             container_id,
             container_key_epoch_id: id,
             key_epoch_hash: EpochHash::Resolved(encode_lower_hex(&key_epoch_hash(epoch)?)),

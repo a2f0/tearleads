@@ -25,10 +25,11 @@ import type {
  *
  * A container's history has no limit a request could carry whole, so of
  * each manifest only what the core reads of that manifest crosses: the
- * container and the key epoch of every one, and more of the few the core
- * reads more of. Which those are is chosen here by what the served key
- * epoch and wraps name, and checked there: evidence that lacks what the core
- * needs is a fault, never an acceptance.
+ * container of every one, the hash and epoch of those at the served key
+ * epoch, and more of the few the core reads more of. Which key epoch a
+ * manifest is at, and which manifests the served key epoch and wraps name,
+ * is read here; evidence that lacks what the core needs is a fault there,
+ * never an acceptance.
  *
  * A value is read with `?.` so that one a caller did not fill in crosses as
  * `undefined`, where the core refuses it if it needs it, and is not a fault
@@ -160,10 +161,14 @@ function namedManifestEvidence(
 }
 
 /**
- * The container's verified history: the distinct container and key epoch
- * ids its manifests hold, and each manifest as where its two are among
- * them. A manifest at the served key epoch also crosses with its hash, its
- * epoch, and what the core reads of it by name.
+ * The container's verified history, in order, as the core reads it: the
+ * distinct container ids its manifests hold, and each manifest as where its
+ * container id is among them. A manifest at the served key epoch crosses as
+ * a list of that, its hash, its epoch, and what the core reads of it by
+ * name. One at another key epoch is read only for its container, so it
+ * crosses as that number alone, and consecutive ones of one container as
+ * one: a history of any length is as long, here, as its manifests at the
+ * served key epoch.
  */
 function historyEvidence(
   history: readonly Manifest[] | undefined,
@@ -172,23 +177,24 @@ function historyEvidence(
   parents: ManifestsByHash,
 ): unknown {
   if (history === undefined || history === null) return undefined;
-  const ids = indexer();
-  const manifests = Array.from(history, (manifest) => {
+  const containerIds = indexer();
+  const manifests: unknown[] = [];
+  for (const manifest of Array.from(history)) {
     const state = manifest?.state;
-    const place = [
-      ids.of(state?.containerId),
-      ids.of(state?.containerKeyEpochId),
-    ];
-    if (state?.containerKeyEpochId !== named.keyEpochId) return place;
+    const container = containerIds.of(state?.containerId);
+    if (state?.containerKeyEpochId !== named.keyEpochId) {
+      if (manifests.at(-1) !== container) manifests.push(container);
+      continue;
+    }
     const more = namedManifestEvidence(manifest, named, policies, parents);
-    return [
-      ...place,
+    manifests.push([
+      container,
       manifest?.manifestHash,
       state?.epoch,
       ...(more === undefined ? [] : [more]),
-    ];
-  });
-  return { ids: ids.values, manifests };
+    ]);
+  }
+  return { containerIds: containerIds.values, manifests };
 }
 
 /**

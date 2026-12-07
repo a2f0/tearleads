@@ -6,18 +6,21 @@
 //! `creation` (what its event signed), `recipients`, and
 //! `containerKeyPublicKey`, unless that crossed beside the evidence.
 //!
-//! A container's history has no limit a request could carry whole, so a
-//! manifest of it crosses as a list: where its container id and its key
-//! epoch id are among the history's distinct `ids`, and, for a manifest at
-//! the key epoch being verified, its hash, its epoch, and an object of what
-//! the core reads of it by name: its `creation` if the key epoch began at
-//! it, and its `parentContainerId` and `recipients` if a wrap was made at
-//! it. `@tearleads/crypto` chooses what to send by what the served artifacts
-//! name; the core holds every manifest at the key epoch to cross with its
-//! hash, and faults on one it must read and cannot.
+//! A container's history has no limit a request could carry whole, so of a
+//! manifest only what is read of it crosses. `@tearleads/crypto` says which
+//! key epoch a manifest is at: one at the key epoch being verified crosses
+//! as a list of where its container id is among the history's distinct
+//! `containerIds`, its hash, its epoch, and an object of what the core reads
+//! of it by name: its `creation` if the key epoch began at it, and its
+//! `parentContainerId` and `recipients` if a wrap was made at it. One at
+//! another key epoch is read only for its container and crosses as that
+//! number alone, consecutive ones of one container as one. The core faults
+//! on a manifest it must read and cannot.
 //!
 //! Each value is read as the JavaScript value it was and compared as the
 //! TypeScript compared it.
+
+use core::cmp::Ordering;
 
 use super::epoch::PublicKeySource;
 use crate::keying::container::grants::js::Operand;
@@ -30,44 +33,46 @@ pub(super) fn fault(problem: &str) -> KeyingRefusal {
     KeyingRefusal::error(["container KEK evidence ", problem].concat())
 }
 
+/// The count or position a number of evidence is: an integer from zero to
+/// `max`. Any other value is none.
+pub(super) fn count(value: JsValue<'_>, max: usize) -> Option<usize> {
+    let number = value.as_number()?;
+    // The first count that is not below the number, which is the number if
+    // the number is a count.
+    let (mut low, mut high) = (0, max);
+    while low < high {
+        let middle = low + (high - low) / 2;
+        if as_number(middle) < number {
+            low = middle + 1;
+        } else {
+            high = middle;
+        }
+    }
+    (as_number(low).partial_cmp(&number) == Some(Ordering::Equal)).then_some(low)
+}
+
+fn as_number(count: usize) -> f64 {
+    u32::try_from(count).map_or(f64::INFINITY, f64::from)
+}
+
 /// The value at `index` of `values`, for an index evidence holds as a number.
 pub(super) fn at<'t>(
     values: &[JsValue<'t>],
     index: Option<JsValue<'t>>,
 ) -> KeyingResult<JsValue<'t>> {
-    let number = index.and_then(JsValue::as_number);
-    // The first position that is not below the number, which is the number
-    // if it is a position.
-    let position = number.map(|number| {
-        let (mut low, mut high) = (0, values.len());
-        while low < high {
-            let middle = low + (high - low) / 2;
-            if u32::try_from(middle).map_or(f64::INFINITY, f64::from) < number {
-                low = middle + 1;
-            } else {
-                high = middle;
-            }
-        }
-        low
-    });
-    position
+    index
+        .and_then(|index| count(index, values.len()))
         .and_then(|position| values.get(position))
         .copied()
         .ok_or_else(|| fault("names an id it does not hold"))
 }
 
-/// A list of evidence and its distinct `ids`.
-pub(super) fn listed<'t>(
-    value: JsValue<'t>,
-    list: &str,
-) -> KeyingResult<(Vec<JsValue<'t>>, JsArray<'t>)> {
-    let record = value.as_record();
-    let ids = record.and_then(|record| record.get("ids").as_array());
-    let entries = record.and_then(|record| record.get(list).as_array());
-    match (ids, entries) {
-        (Some(ids), Some(entries)) => Ok((ids.iter().collect(), entries)),
-        _ => Err(fault("holds a history that is no list")),
-    }
+/// The items of the list `key` of evidence.
+pub(super) fn list<'t>(value: JsValue<'t>, key: &str) -> KeyingResult<JsArray<'t>> {
+    value
+        .as_record()
+        .and_then(|record| record.get(key).as_array())
+        .ok_or_else(|| fault("holds a history that is no list"))
 }
 
 /// One verified manifest of the container at the key epoch being verified.
@@ -216,20 +221,25 @@ impl<'t, 'k> Evidence<'t, 'k> {
     /// `buildAuthorizedContainerManifestMap`: the container's verified
     /// manifests that are at `epoch_id`, the current one last, and whether a
     /// manifest of another container ended the history before it.
-    pub(super) fn authorized(
-        &self,
-        epoch_id: Operand<'t>,
-    ) -> KeyingResult<(Vec<Authorized<'t>>, bool)> {
+    pub(super) fn authorized(&self) -> KeyingResult<(Vec<Authorized<'t>>, bool)> {
         let container_id = self.current.get("containerId");
         let mut authorized = Vec::new();
         if !self.history.is_undefined() {
-            let (ids, manifests) = listed(self.history, "manifests")?;
-            for manifest in manifests.iter() {
+            let container_ids: Vec<JsValue<'t>> =
+                list(self.history, "containerIds")?.iter().collect();
+            for manifest in list(self.history, "manifests")?.iter() {
+                // A manifest at another key epoch is its container alone.
                 let mut fields = manifest.as_array().into_iter().flat_map(JsArray::iter);
-                if !Operand::from(at(&ids, fields.next())?).is(container_id) {
+                let at_epoch = manifest.as_array().is_some();
+                let container = if at_epoch {
+                    fields.next()
+                } else {
+                    Some(manifest)
+                };
+                if !Operand::from(at(&container_ids, container)?).is(container_id) {
                     return Ok((authorized, true));
                 }
-                if !epoch_id.is(at(&ids, fields.next())?) {
+                if !at_epoch {
                     continue;
                 }
                 let (Some(manifest_hash), Some(epoch)) = (fields.next(), fields.next()) else {

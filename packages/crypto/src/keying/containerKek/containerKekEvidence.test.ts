@@ -71,7 +71,7 @@ const at = (value: Scene | undefined, key: string): unknown =>
   value === undefined ? undefined : Reflect.get(value, key);
 
 test("a manifest of the history crosses as little as the core reads of it", () => {
-  type History = { ids: unknown[]; manifests: unknown[][] };
+  type History = { containerIds: unknown[]; manifests: unknown[] };
   const evidence = (scene: Scene, wraps: unknown) =>
     containerKekStateEvidence(
       scene as unknown as VerifyContainerKekStateInput,
@@ -83,11 +83,10 @@ test("a manifest of the history crosses as little as the core reads of it", () =
   expect(at(cited.containerManifest, "recipients")).toBeDefined();
   // The first manifest began the key epoch and a wrap was made at it, so it
   // crosses with what its event signed and with its recipients.
-  expect(cited.containerManifestHistory.ids).toEqual([ROOT_ID, ROOT_EPOCH_1]);
+  expect(cited.containerManifestHistory.containerIds).toEqual([ROOT_ID]);
   expect(cited.containerManifestHistory.manifests).toEqual([
     [
       0,
-      1,
       ROOT.manifestHash,
       1,
       {
@@ -119,13 +118,13 @@ test("a manifest of the history crosses as little as the core reads of it", () =
     [BOB_WRAP],
   );
   expect(unnamed.containerManifestHistory.manifests).toEqual([
-    [0, 1, ROOT.manifestHash, 1],
+    [0, ROOT.manifestHash, 1],
   ]);
   const elsewhere = evidence(
     { ...grantedScene, keyEpoch: { ...ROOT_KEY_EPOCH, id: ROOT_EPOCH_2 } },
     "wraps",
   );
-  expect(elsewhere.containerManifestHistory.manifests).toEqual([[0, 1]]);
+  expect(elsewhere.containerManifestHistory.manifests).toEqual([0]);
   const apart = containerKekStateEvidence(
     grantedScene as unknown as VerifyContainerKekStateInput,
     ROOT_KEY_EPOCH,
@@ -135,52 +134,52 @@ test("a manifest of the history crosses as little as the core reads of it", () =
   expect(apart.containerManifest).not.toHaveProperty("containerKeyPublicKey");
 });
 
-test("a history of every manifest the API allows is verified in one call", async () => {
-  // 4,096 manifests, the most a request names, of which 1,024 are at the
-  // key epoch, the most the API lets one epoch have.
-  const other = manifestOf(
-    { ...rootKeyed, containerKeyEpochId: ROOT_EPOCH_2 },
-    "00",
+test("a history crosses as its manifests at the key epoch, however long it is", async () => {
+  // 1,024 manifests at the key epoch, the most the API lets one epoch have,
+  // after 20,000 at as many earlier epochs.
+  const earlier = Array.from({ length: 20_000 }, (_, index) =>
+    manifestOf(
+      { ...rootKeyed, containerKeyEpochId: `earlier-epoch-${index}` },
+      "00",
+    ),
   );
-  const history = [
-    ROOT,
-    ...Array.from({ length: 4095 }, (_, index) =>
-      index < 1023
-        ? manifestOf(
-            { ...rootKeyed, epoch: index + 2 },
-            (index + 256).toString(16).padStart(4, "0").slice(-2) +
-              index.toString(16).padStart(4, "0").slice(0, 0),
-            "container.grant",
-          )
-        : other,
-    ).map((manifest, index) => ({
-      ...manifest,
-      manifestHash: index.toString(16).padStart(64, "0"),
-    })),
-  ];
+  const atEpoch = Array.from({ length: 1023 }, (_, index) => ({
+    ...manifestOf({ ...rootKeyed, epoch: index + 2 }, "00", "container.grant"),
+    manifestHash: index.toString(16).padStart(64, "0"),
+  }));
+  const history = [...earlier, ROOT, ...atEpoch];
+  const scene: Scene = {
+    ...rootScene,
+    containerManifest: manifestOf(
+      { ...rootKeyed, epoch: 5000 },
+      "a9",
+      "container.grant",
+    ),
+    containerManifestHistory: history,
+  };
+  const evidence = containerKekStateEvidence(
+    scene as unknown as VerifyContainerKekStateInput,
+    at(scene, "keyEpoch"),
+    at(scene, "wraps"),
+  ) as { containerManifestHistory: { manifests: unknown[] } };
+  // The 20,000 are one mark; each of the 1,024 is itself.
+  expect(evidence.containerManifestHistory.manifests).toHaveLength(1025);
+  expect(evidence.containerManifestHistory.manifests[0]).toBe(0);
   const requests = await requestsOf(async () => {
-    const result = await verify({
-      ...rootScene,
-      containerManifest: manifestOf(
-        { ...rootKeyed, epoch: 5000 },
-        "a9",
-        "container.grant",
-      ),
-      containerManifestHistory: history,
-    });
+    const result = await verify(scene);
     if (!result.ok) throw result.error;
   });
   expect(requests).toHaveLength(1);
-  expect(requests[0]?.length).toBeLessThan(MAX_KEYING_ARTIFACT_JSON_LENGTH / 2);
+  expect(requests[0]?.length).toBeLessThan(MAX_KEYING_ARTIFACT_JSON_LENGTH / 4);
   // A manifest of another container among them is still found.
   const stray = manifestOf(
-    { ...rootKeyed, containerId: "container-other" },
+    { ...rootKeyed, containerId: "container-other", containerKeyEpochId: "x" },
     "b9",
   );
   expectVerificationError(
     await verify({
-      ...rootScene,
-      containerManifestHistory: [...history, stray],
+      ...scene,
+      containerManifestHistory: [...earlier, stray, ROOT, ...atEpoch],
     }),
     "object_mismatch",
   );
@@ -221,36 +220,47 @@ function longLineage(epochIds: readonly string[], length: number) {
   return lineage;
 }
 
-test("a parent's lineage crosses as its key epochs, however many manifests it has", async () => {
-  const lineage = longLineage([ROOT_EPOCH_1, ROOT_EPOCH_2], 10_000);
-  const head = lineage.at(-1);
+type Lineage = {
+  complete: boolean;
+  containerIds: unknown[];
+  epochs: unknown[];
+  headEpochId: unknown;
+  pinned: Scene | undefined;
+};
+
+/** A child pinned to the root's first epoch, over `lineage` of the root. */
+function pinnedOver(lineage: ReturnType<typeof longLineage>, head: string) {
   const scene: Scene = {
     ...pinnedScene,
-    parentKekState: { ...REKEYED_KEK, accessManifestHash: head?.manifestHash },
+    parentKekState: {
+      ...REKEYED_KEK,
+      accessManifestHash: lineage.at(-1)?.manifestHash,
+      containerKeyEpochId: head,
+    },
     parentManifestHistory: lineage,
   };
   const evidence = containerKekStateEvidence(
     scene as unknown as VerifyContainerKekStateInput,
     at(scene, "keyEpoch"),
     at(scene, "wraps"),
-  ) as {
-    parentLineage: { complete: boolean; ids: unknown[]; runs: unknown[][] };
-  };
-  expect(evidence.parentLineage.complete).toBe(true);
-  expect(evidence.parentLineage.ids).toEqual([
-    ROOT_ID,
+  ) as { parentLineage: Lineage };
+  return { scene, shape: evidence.parentLineage };
+}
+
+test("a parent's lineage crosses as one count, however many manifests and epochs it has", async () => {
+  // Every key epoch a container may have, three manifests at each.
+  const epochIds = [
     ROOT_EPOCH_1,
-    ROOT_EPOCH_2,
-  ]);
-  // Two runs, and the one the child is pinned to with what began it.
-  expect(evidence.parentLineage.runs.map((run) => run.slice(0, 2))).toEqual([
-    [0, 1],
-    [0, 2],
-  ]);
-  expect(at(evidence.parentLineage.runs[0]?.[2] as Scene, "manifestHash")).toBe(
-    ROOT.manifestHash,
-  );
-  expect(evidence.parentLineage.runs[1]).toHaveLength(2);
+    ...Array.from({ length: 65_535 }, (_, index) => `later-epoch-${index}`),
+  ];
+  const lineage = longLineage(epochIds, 3);
+  const { scene, shape } = pinnedOver(lineage, "later-epoch-65534");
+  expect(shape.complete).toBe(true);
+  expect(shape.containerIds).toEqual([ROOT_ID]);
+  expect(shape.epochs).toEqual([65_536]);
+  expect(shape.headEpochId).toBe("later-epoch-65534");
+  expect(at(shape.pinned, "position")).toBe(0);
+  expect(at(shape.pinned, "manifestHash")).toBe(ROOT.manifestHash);
   const requests = await requestsOf(async () => {
     const result = await verify(scene);
     if (!result.ok) throw result.error;
@@ -264,6 +274,29 @@ test("a parent's lineage crosses as its key epochs, however many manifests it ha
   expect(broken.ok ? "" : broken.error.message).toBe(
     "historical parent KEK requires its complete verified lineage",
   );
+});
+
+test("a lineage that returns to an epoch, or has manifests without a key, crosses as that", async () => {
+  const returned = pinnedOver(
+    longLineage([ROOT_EPOCH_1, ROOT_EPOCH_2, "third", ROOT_EPOCH_2], 2),
+    ROOT_EPOCH_2,
+  );
+  // Three new epochs, then the second of them again.
+  expect(returned.shape.epochs).toEqual([3, [1]]);
+  const refused = await verify(returned.scene);
+  expect(refused.ok ? "" : refused.error.message).toBe(
+    "parent lineage reuses a KEK epoch",
+  );
+  // Manifests without a key between two at one epoch do not end that epoch.
+  const keyless = longLineage([ROOT_EPOCH_1, ROOT_EPOCH_2], 4);
+  for (const index of [5, 6]) {
+    const manifest = keyless[index];
+    if (manifest)
+      manifest.state = { ...manifest.state, containerKeyEpochId: null };
+  }
+  const gapped = pinnedOver(keyless, ROOT_EPOCH_2);
+  expect(gapped.shape.epochs).toEqual([2, null]);
+  expect((await verify(gapped.scene)).ok).toBe(true);
 });
 
 test("no lineage is gathered where the core reads none", () => {

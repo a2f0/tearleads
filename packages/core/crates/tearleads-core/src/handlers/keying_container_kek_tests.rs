@@ -164,7 +164,7 @@ fn a_public_key_beside_the_evidence_is_the_key_the_epoch_is_held_to() {
     );
     // Text longer than any public key is not carried beside the evidence.
     assert_malformed(
-        &verify(&request_with_key_apart(&line, &"A".repeat(4097))).unwrap_err(),
+        &verify(&request_with_key_apart(&line, &"A".repeat(4096 * 3 + 1))).unwrap_err(),
         "container_key_public_key is longer than a public key",
     );
     // Without a key in either place the evidence's is `undefined`.
@@ -417,5 +417,66 @@ fn a_cited_parent_manifest_is_held_to_the_hash_the_child_signed() {
         &child(&forged),
         KeyingVerificationCode::MissingDependency,
         "container KEK creation requires its signed parent citation",
+    );
+}
+
+/// The request of a vector, with `rewrite` applied to its evidence.
+fn rewritten(name: &str, rewrite: impl Fn(&str) -> String) -> VerifyContainerKekStateRequest {
+    let line = vector(name);
+    let crossing = at(&line, &["args", "crossing"]);
+    let evidence = rewrite(&crossing);
+    assert_ne!(evidence, crossing, "{crossing}");
+    VerifyContainerKekStateRequest {
+        key_epoch: Some(artifact(&at(&line, &["args", "input", "keyEpoch"]))),
+        wraps: Some(artifact(&at(&line, &["args", "input", "wraps"]))),
+        user_recipient_keys: Some(artifact(&at(
+            &line,
+            &["args", "input", "userRecipientKeys"],
+        ))),
+        evidence: Some(artifact(&evidence)),
+        container_key_public_key: None,
+    }
+}
+
+#[test]
+fn a_position_in_evidence_is_an_integer_the_evidence_holds() {
+    let granted = "a root that granted bob after its epoch began";
+    for position in ["0.5", "-1", "1", "1e300", "\"0\"", "null"] {
+        refused(
+            &rewritten(granted, |crossing| {
+                crossing.replace(
+                    r#""manifests":[[0,"#,
+                    &format!(r#""manifests":[[{position},"#),
+                )
+            }),
+            KeyingVerificationCode::InvalidShape,
+            "container KEK evidence names an id it does not hold",
+        );
+    }
+    let pinned = "a child pinned to an epoch its parent has left";
+    let epochs = |epochs: &'static str| {
+        rewritten(pinned, move |crossing| {
+            crossing.replace(r#""epochs":[2]"#, &format!(r#""epochs":{epochs}"#))
+        })
+    };
+    for count in ["[1.5]", "[0]", "[-2]", "[\"2\"]"] {
+        refused(
+            &epochs(count),
+            KeyingVerificationCode::InvalidShape,
+            "container KEK evidence holds a lineage that is none",
+        );
+    }
+    for returned in ["[2,[2]]", "[2,[0.5]]", "[[0],2]", "[2,[]]"] {
+        refused(
+            &epochs(returned),
+            KeyingVerificationCode::InvalidShape,
+            "container KEK evidence names a key epoch its lineage was not at",
+        );
+    }
+    // An epoch the lineage was at before the one it is at now has returned.
+    refused(
+        &epochs("[2,[0]]"),
+        KeyingVerificationCode::KeyEpochReuse,
+        "parent lineage reuses a KEK epoch",
     );
 }
