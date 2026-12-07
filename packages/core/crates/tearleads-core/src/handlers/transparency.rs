@@ -7,10 +7,11 @@
 use tearleads_proto::v1::{
     CreateConsistencyProofRequest, CreateConsistencyProofResponse, CreateInclusionProofRequest,
     CreateInclusionProofResponse, MerkleNodeHashRequest, MerkleNodeHashResponse, MerkleRootRequest,
-    MerkleRootResponse, TransparencyCheckpoint, TransparencyRefusal, TransparencyRefusalCode,
-    TransparencyServiceHandler, VerifyConsistencyProofRequest, VerifyConsistencyProofResponse,
-    VerifyInclusionProofRequest, VerifyInclusionProofResponse, create_consistency_proof_response,
-    create_inclusion_proof_response,
+    MerkleRootResponse, TransparencyAcceptance, TransparencyCheckpoint, TransparencyRefusal,
+    TransparencyRefusalCode, TransparencyServiceHandler, VerifyConsistencyProofRequest,
+    VerifyConsistencyProofResponse, VerifyInclusionProofRequest, VerifyInclusionProofResponse,
+    create_consistency_proof_response, create_inclusion_proof_response,
+    verify_consistency_proof_response, verify_inclusion_proof_response,
 };
 
 use crate::CoreError;
@@ -145,6 +146,8 @@ impl TransparencyServiceHandler for TransparencyHandler {
         &self,
         request: VerifyInclusionProofRequest,
     ) -> Result<VerifyInclusionProofResponse, Self::Error> {
+        use verify_inclusion_proof_response::Outcome;
+
         let leaf_hash = digest(&request.leaf_hash, "leaf_hash")?;
         let checkpoint = checkpoint(request.checkpoint.as_ref(), "checkpoint")?;
         let proof = request
@@ -161,10 +164,12 @@ impl TransparencyServiceHandler for TransparencyHandler {
             )?,
         };
 
-        let verdict = transparency::verify_inclusion(&leaf_hash, &checkpoint, &proof);
+        let outcome = match transparency::verify_inclusion(&leaf_hash, &checkpoint, &proof) {
+            Ok(()) => Outcome::Accepted(TransparencyAcceptance {}),
+            Err(refused) => Outcome::Refusal(refusal(refused)),
+        };
         Ok(VerifyInclusionProofResponse {
-            accepted: verdict.is_ok(),
-            refusal: verdict.err().map(refusal),
+            outcome: Some(outcome),
         })
     }
 
@@ -172,6 +177,8 @@ impl TransparencyServiceHandler for TransparencyHandler {
         &self,
         request: VerifyConsistencyProofRequest,
     ) -> Result<VerifyConsistencyProofResponse, Self::Error> {
+        use verify_consistency_proof_response::Outcome;
+
         let previous = checkpoint(request.previous_checkpoint.as_ref(), "previous_checkpoint")?;
         let current = checkpoint(request.checkpoint.as_ref(), "checkpoint")?;
         let proof = request
@@ -188,10 +195,12 @@ impl TransparencyServiceHandler for TransparencyHandler {
             )?,
         };
 
-        let verdict = transparency::verify_consistency(&previous, &current, &proof);
+        let outcome = match transparency::verify_consistency(&previous, &current, &proof) {
+            Ok(()) => Outcome::Accepted(TransparencyAcceptance {}),
+            Err(refused) => Outcome::Refusal(refusal(refused)),
+        };
         Ok(VerifyConsistencyProofResponse {
-            accepted: verdict.is_ok(),
-            refusal: verdict.err().map(refusal),
+            outcome: Some(outcome),
         })
     }
 }

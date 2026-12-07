@@ -1,6 +1,10 @@
 import { beforeAll, describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { loadLocalWasmTransport } from "./bunLoader";
+import type {
+  VerifyConsistencyProofResponse,
+  VerifyInclusionProofResponse,
+} from "./generated/tearleads/core/v1/transparency_pb";
 import {
   createTransparencyServiceClient,
   ErrorCode,
@@ -45,6 +49,15 @@ function pack(digests: readonly Uint8Array[]): Uint8Array {
 
 function leaf(index: number): Uint8Array {
   return sha256(`binding-test-leaf-${index}`);
+}
+
+/** The code a verification refused with, or undefined when it did not refuse. */
+function refusalCode(
+  outcome:
+    | VerifyInclusionProofResponse["outcome"]
+    | VerifyConsistencyProofResponse["outcome"],
+): TransparencyRefusalCode | undefined {
+  return outcome.case === "refusal" ? outcome.value.code : undefined;
 }
 
 function invalidArgument(run: () => unknown, message: string): void {
@@ -106,17 +119,17 @@ describe("Generated TransparencyServiceClient over Rust WASM", () => {
       checkpoint,
       proof,
     });
-    expect(accepted.accepted).toBe(true);
-    expect(accepted.refusal).toBeUndefined();
+    expect(accepted.outcome.case).toBe("accepted");
 
     const refused = transparency.verifyInclusionProof({
       leafHash: l4,
       checkpoint,
       proof,
-    });
-    expect(refused.accepted).toBe(false);
-    expect(refused.refusal?.code).toBe(TransparencyRefusalCode.HASH_MISMATCH);
-    expect(refused.refusal?.message).toBe(
+    }).outcome;
+    expect(refused.case).toBe("refusal");
+    if (refused.case !== "refusal") return;
+    expect(refused.value.code).toBe(TransparencyRefusalCode.HASH_MISMATCH);
+    expect(refused.value.message).toBe(
       "transparency inclusion proof root does not match tree head",
     );
 
@@ -156,16 +169,15 @@ describe("Generated TransparencyServiceClient over Rust WASM", () => {
       checkpoint,
       proof,
     });
-    expect(accepted.accepted).toBe(true);
-    expect(accepted.refusal).toBeUndefined();
+    expect(accepted.outcome.case).toBe("accepted");
 
     const refused = transparency.verifyConsistencyProof({
       previousCheckpoint: { ...previousCheckpoint, logId: "another-log" },
       checkpoint,
       proof,
-    });
-    expect(refused.accepted).toBe(false);
-    expect(refused.refusal?.code).toBe(TransparencyRefusalCode.OBJECT_MISMATCH);
+    }).outcome;
+    expect(refused.case).toBe("refusal");
+    expect(refusalCode(refused)).toBe(TransparencyRefusalCode.OBJECT_MISMATCH);
 
     // A proof with no nodes is still a proof, not a missing outcome.
     const whole = transparency.createConsistencyProof({
@@ -195,10 +207,12 @@ describe("Generated TransparencyServiceClient over Rust WASM", () => {
           leafIndex: 0n,
           auditPath: new Uint8Array(nodes * DIGEST_BYTES),
         },
-      }).refusal?.code;
-    expect(verify(63)).toBe(TransparencyRefusalCode.MISSING_DEPENDENCY);
-    expect(verify(64)).toBe(TransparencyRefusalCode.HASH_MISMATCH);
-    expect(verify(65)).toBe(TransparencyRefusalCode.INVALID_SHAPE);
+      }).outcome;
+    expect(refusalCode(verify(63))).toBe(
+      TransparencyRefusalCode.MISSING_DEPENDENCY,
+    );
+    expect(refusalCode(verify(64))).toBe(TransparencyRefusalCode.HASH_MISMATCH);
+    expect(refusalCode(verify(65))).toBe(TransparencyRefusalCode.INVALID_SHAPE);
 
     // The empty tree is a prefix of every tree.
     const fromEmpty = transparency.verifyConsistencyProof({
@@ -210,14 +224,16 @@ describe("Generated TransparencyServiceClient over Rust WASM", () => {
       checkpoint: head,
       proof: { previousTreeSize: 0n, treeSize: largest },
     });
-    expect(fromEmpty.accepted).toBe(true);
+    expect(fromEmpty.outcome.case).toBe("accepted");
 
     const oneOff = transparency.verifyInclusionProof({
       leafHash: l0,
       checkpoint: head,
       proof: { treeSize: largest - 1n, leafIndex: 0n },
     });
-    expect(oneOff.refusal?.code).toBe(TransparencyRefusalCode.OBJECT_MISMATCH);
+    expect(refusalCode(oneOff.outcome)).toBe(
+      TransparencyRefusalCode.OBJECT_MISMATCH,
+    );
   });
 
   test("a malformed request is an invalid argument, never a verdict", () => {

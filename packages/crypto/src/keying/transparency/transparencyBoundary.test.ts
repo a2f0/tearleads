@@ -227,6 +227,48 @@ test("a proof far longer than any tree's is refused as extra nodes", async () =>
   ]);
 });
 
+test("log ids that differ only in a lone surrogate are not taken for one log", async () => {
+  const honest = await honestConsistency(3, 7);
+  const verify = async (previousLogId: string, logId: string) =>
+    verifyTransparencyConsistencyProof({
+      ...honest,
+      previousCheckpoint: {
+        ...honest.previousCheckpoint,
+        logId: previousLogId,
+      },
+      checkpoint: { ...honest.checkpoint, logId },
+    });
+
+  // Protobuf text would carry each of these as the same replacement character.
+  for (const [previousLogId, logId] of [
+    ["log-\ud800", "log-\ud801"],
+    ["log-\ud800", "log-\ufffd"],
+    ["log-\ufffd", "log-\udc00"],
+    ["log-\ud800", "log-\ud800"],
+  ] as const) {
+    const result = await verify(previousLogId, logId);
+    expect(result.ok).toBe(false);
+    expect(refused(result)[0]).toBe("invalid_shape");
+    expect(refused(result)[1]).toEndWith(".logId must be well-formed Unicode");
+  }
+  expect(refused(await verify("log-\ufffd", "log-\ufffe"))).toEqual([
+    "object_mismatch",
+    "transparency consistency proof log id does not match",
+  ]);
+  expect(
+    (await verify("log-\u00e9-\u{1f512}", "log-\u00e9-\u{1f512}")).ok,
+  ).toBe(true);
+
+  // An inclusion check never compares logs, so its checkpoint's id does not
+  // cross and is not read.
+  const inclusion = await honestInclusion(7, 5);
+  const included = await verifyTransparencyInclusionProof({
+    ...inclusion,
+    checkpoint: { ...inclusion.checkpoint, logId: "log-\ud800" },
+  });
+  expect(included.ok).toBe(true);
+});
+
 test("tree sizes cross exactly up to 64 bits and are refused beyond", async () => {
   const roots = await prefixRoots();
   const [emptyRoot = "", leaf = "", root = ""] = roots;

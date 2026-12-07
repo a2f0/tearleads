@@ -26,6 +26,22 @@ fn wire_checkpoint(tree_size: u64, root_hash: &[u8]) -> TransparencyCheckpoint {
     }
 }
 
+/// The refusal in an inclusion verdict, or `None` when it accepted.
+fn inclusion_refusal(response: VerifyInclusionProofResponse) -> Option<TransparencyRefusal> {
+    match response.outcome.unwrap() {
+        verify_inclusion_proof_response::Outcome::Accepted(TransparencyAcceptance {}) => None,
+        verify_inclusion_proof_response::Outcome::Refusal(refusal) => Some(refusal),
+    }
+}
+
+/// The refusal in a consistency verdict, or `None` when it accepted.
+fn consistency_refusal(response: VerifyConsistencyProofResponse) -> Option<TransparencyRefusal> {
+    match response.outcome.unwrap() {
+        verify_consistency_proof_response::Outcome::Accepted(TransparencyAcceptance {}) => None,
+        verify_consistency_proof_response::Outcome::Refusal(refusal) => Some(refusal),
+    }
+}
+
 fn refused(refusal: Option<TransparencyRefusal>) -> (TransparencyRefusalCode, String) {
     let refusal = refusal.unwrap();
     (refusal.code(), refusal.message)
@@ -173,13 +189,12 @@ fn proof_generation_answers_with_a_proof_or_a_refusal() {
 }
 
 #[test]
-fn verification_answers_accepted_or_exactly_one_refusal() {
+fn verification_answers_with_an_acceptance_or_a_refusal() {
     let tree = leaves(7);
     let honest = inclusion_request(&tree, 5);
     let accepted: VerifyInclusionProofResponse =
         rpc_call(&format!("{SERVICE}/VerifyInclusionProof"), &honest).unwrap();
-    assert!(accepted.accepted);
-    assert_eq!(accepted.refusal, None);
+    assert_eq!(inclusion_refusal(accepted), None);
 
     let foreign = VerifyInclusionProofRequest {
         leaf_hash: tree[4].to_vec(),
@@ -187,9 +202,8 @@ fn verification_answers_accepted_or_exactly_one_refusal() {
     };
     let refusal: VerifyInclusionProofResponse =
         rpc_call(&format!("{SERVICE}/VerifyInclusionProof"), &foreign).unwrap();
-    assert!(!refusal.accepted);
     assert_eq!(
-        refused(refusal.refusal),
+        refused(inclusion_refusal(refusal)),
         (
             TransparencyRefusalCode::HashMismatch,
             "transparency inclusion proof root does not match tree head".to_owned()
@@ -199,8 +213,7 @@ fn verification_answers_accepted_or_exactly_one_refusal() {
     let honest = consistency_request(&tree, 3);
     let accepted: VerifyConsistencyProofResponse =
         rpc_call(&format!("{SERVICE}/VerifyConsistencyProof"), &honest).unwrap();
-    assert!(accepted.accepted);
-    assert_eq!(accepted.refusal, None);
+    assert_eq!(consistency_refusal(accepted), None);
 
     let other_log = VerifyConsistencyProofRequest {
         previous_checkpoint: Some(TransparencyCheckpoint {
@@ -211,9 +224,8 @@ fn verification_answers_accepted_or_exactly_one_refusal() {
     };
     let refusal: VerifyConsistencyProofResponse =
         rpc_call(&format!("{SERVICE}/VerifyConsistencyProof"), &other_log).unwrap();
-    assert!(!refusal.accepted);
     assert_eq!(
-        refused(refusal.refusal),
+        refused(consistency_refusal(refusal)),
         (
             TransparencyRefusalCode::ObjectMismatch,
             "transparency consistency proof log id does not match".to_owned()
@@ -362,7 +374,10 @@ fn a_proof_crosses_with_at_most_one_node_past_the_longest() {
         )
     };
     assert_eq!(
-        refused(with_path(MAX_INCLUSION_PATH_LEN + 1).unwrap().refusal).0,
+        refused(inclusion_refusal(
+            with_path(MAX_INCLUSION_PATH_LEN + 1).unwrap()
+        ))
+        .0,
         TransparencyRefusalCode::InvalidShape
     );
     invalid_argument(
@@ -385,7 +400,10 @@ fn a_proof_crosses_with_at_most_one_node_past_the_longest() {
         )
     };
     assert_eq!(
-        refused(with_nodes(MAX_CONSISTENCY_PROOF_LEN + 1).unwrap().refusal).0,
+        refused(consistency_refusal(
+            with_nodes(MAX_CONSISTENCY_PROOF_LEN + 1).unwrap()
+        ))
+        .0,
         TransparencyRefusalCode::InvalidShape
     );
     invalid_argument(

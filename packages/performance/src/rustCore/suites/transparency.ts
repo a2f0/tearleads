@@ -50,6 +50,13 @@ function wireCheckpoint({
   return { logId, treeSize: BigInt(treeSize), rootHash: hexToBytes(rootHash) };
 }
 
+/** Whether a verification response is an acceptance. */
+function accepts(response: {
+  readonly outcome: { readonly case: string | undefined };
+}): boolean {
+  return response.outcome.case === "accepted";
+}
+
 /**
  * The root derived apart from the service: the node hash from the canonical
  * JSON engine, folded over a full tree level by level. A baseline is never
@@ -137,8 +144,8 @@ async function checkHonestProofs(
   crossCheck(
     (await verifyTransparencyInclusionProof(inclusion)).ok &&
       (await verifyTransparencyConsistencyProof(consistency)).ok &&
-      transparency.verifyInclusionProof(wireInclusion).accepted &&
-      transparency.verifyConsistencyProof(wireConsistency).accepted,
+      accepts(transparency.verifyInclusionProof(wireInclusion)) &&
+      accepts(transparency.verifyConsistencyProof(wireConsistency)),
     "an honest transparency proof does not verify",
   );
 }
@@ -165,14 +172,18 @@ async function checkForgedProofs(
       })
     ).ok;
   const refusedByCore =
-    !transparency.verifyInclusionProof({
-      ...fixtures.wireInclusion,
-      leafHash: hexToBytes(neighbor),
-    }).accepted &&
-    !transparency.verifyConsistencyProof({
-      ...fixtures.wireConsistency,
-      previousCheckpoint: wireCheckpoint(wrongPrevious),
-    }).accepted;
+    !accepts(
+      transparency.verifyInclusionProof({
+        ...fixtures.wireInclusion,
+        leafHash: hexToBytes(neighbor),
+      }),
+    ) &&
+    !accepts(
+      transparency.verifyConsistencyProof({
+        ...fixtures.wireConsistency,
+        previousCheckpoint: wireCheckpoint(wrongPrevious),
+      }),
+    );
   crossCheck(
     refusedByCrypto && refusedByCore,
     "a transparency proof verifies for a leaf or root it does not commit to",
@@ -211,7 +222,7 @@ function operations(
         }
       },
       runRust: () => {
-        if (!transparency.verifyInclusionProof(wireInclusion).accepted) {
+        if (!accepts(transparency.verifyInclusionProof(wireInclusion))) {
           throw new Error("inclusion proof refused");
         }
       },
@@ -228,7 +239,7 @@ function operations(
         }
       },
       runRust: () => {
-        if (!transparency.verifyConsistencyProof(wireConsistency).accepted) {
+        if (!accepts(transparency.verifyConsistencyProof(wireConsistency))) {
           throw new Error("consistency proof refused");
         }
       },

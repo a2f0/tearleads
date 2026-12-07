@@ -10,7 +10,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file tearleads/core/v1/transparency.proto.
  */
 export const file_tearleads_core_v1_transparency: GenFile = /*@__PURE__*/
-  fileDesc("CiR0ZWFybGVhZHMvY29yZS92MS90cmFuc3BhcmVuY3kucHJvdG8SEXRlYXJsZWFkcy5jb3JlLnYxImAKE1RyYW5zcGFyZW5jeVJlZnVzYWwSOAoEY29kZRgBIAEoDjIqLnRlYXJsZWFkcy5jb3JlLnYxLlRyYW5zcGFyZW5jeVJlZnVzYWxDb2RlEg8KB21lc3NhZ2UYAiABKAkiTgoWVHJhbnNwYXJlbmN5Q2hlY2twb2ludBIOCgZsb2dfaWQYASABKAkSEQoJdHJlZV9zaXplGAIgASgEEhEKCXJvb3RfaGFzaBgDIAEoDCJXChpUcmFuc3BhcmVuY3lJbmNsdXNpb25Qcm9vZhIRCgl0cmVlX3NpemUYASABKAQSEgoKbGVhZl9pbmRleBgCIAEoBBISCgphdWRpdF9wYXRoGAMgASgMImIKHFRyYW5zcGFyZW5jeUNvbnNpc3RlbmN5UHJvb2YSGgoScHJldmlvdXNfdHJlZV9zaXplGAEgASgEEhEKCXRyZWVfc2l6ZRgCIAEoBBITCgtub2RlX2hhc2hlcxgDIAEoDCIoChFNZXJrbGVSb290UmVxdWVzdBITCgtsZWFmX2hhc2hlcxgBIAEoDCInChJNZXJrbGVSb290UmVzcG9uc2USEQoJcm9vdF9oYXNoGAEgASgMIj4KFU1lcmtsZU5vZGVIYXNoUmVxdWVzdBIRCglsZWZ0X2hhc2gYASABKAwSEgoKcmlnaHRfaGFzaBgCIAEoDCIrChZNZXJrbGVOb2RlSGFzaFJlc3BvbnNlEhEKCW5vZGVfaGFzaBgBIAEoDCJGChtDcmVhdGVJbmNsdXNpb25Qcm9vZlJlcXVlc3QSEwoLbGVhZl9oYXNoZXMYASABKAwSEgoKbGVhZl9pbmRleBgCIAEoBCJ6ChxDcmVhdGVJbmNsdXNpb25Qcm9vZlJlc3BvbnNlEhQKCmF1ZGl0X3BhdGgYASABKAxIABI5CgdyZWZ1c2FsGAIgASgLMiYudGVhcmxlYWRzLmNvcmUudjEuVHJhbnNwYXJlbmN5UmVmdXNhbEgAQgkKB291dGNvbWUiUAodQ3JlYXRlQ29uc2lzdGVuY3lQcm9vZlJlcXVlc3QSEwoLbGVhZl9oYXNoZXMYASABKAwSGgoScHJldmlvdXNfdHJlZV9zaXplGAIgASgEIn0KHkNyZWF0ZUNvbnNpc3RlbmN5UHJvb2ZSZXNwb25zZRIVCgtub2RlX2hhc2hlcxgBIAEoDEgAEjkKB3JlZnVzYWwYAiABKAsyJi50ZWFybGVhZHMuY29yZS52MS5UcmFuc3BhcmVuY3lSZWZ1c2FsSABCCQoHb3V0Y29tZSKtAQobVmVyaWZ5SW5jbHVzaW9uUHJvb2ZSZXF1ZXN0EhEKCWxlYWZfaGFzaBgBIAEoDBI9CgpjaGVja3BvaW50GAIgASgLMikudGVhcmxlYWRzLmNvcmUudjEuVHJhbnNwYXJlbmN5Q2hlY2twb2ludBI8CgVwcm9vZhgDIAEoCzItLnRlYXJsZWFkcy5jb3JlLnYxLlRyYW5zcGFyZW5jeUluY2x1c2lvblByb29mImkKHFZlcmlmeUluY2x1c2lvblByb29mUmVzcG9uc2USEAoIYWNjZXB0ZWQYASABKAgSNwoHcmVmdXNhbBgCIAEoCzImLnRlYXJsZWFkcy5jb3JlLnYxLlRyYW5zcGFyZW5jeVJlZnVzYWwi5gEKHVZlcmlmeUNvbnNpc3RlbmN5UHJvb2ZSZXF1ZXN0EkYKE3ByZXZpb3VzX2NoZWNrcG9pbnQYASABKAsyKS50ZWFybGVhZHMuY29yZS52MS5UcmFuc3BhcmVuY3lDaGVja3BvaW50Ej0KCmNoZWNrcG9pbnQYAiABKAsyKS50ZWFybGVhZHMuY29yZS52MS5UcmFuc3BhcmVuY3lDaGVja3BvaW50Ej4KBXByb29mGAMgASgLMi8udGVhcmxlYWRzLmNvcmUudjEuVHJhbnNwYXJlbmN5Q29uc2lzdGVuY3lQcm9vZiJrCh5WZXJpZnlDb25zaXN0ZW5jeVByb29mUmVzcG9uc2USEAoIYWNjZXB0ZWQYASABKAgSNwoHcmVmdXNhbBgCIAEoCzImLnRlYXJsZWFkcy5jb3JlLnYxLlRyYW5zcGFyZW5jeVJlZnVzYWwq0wIKF1RyYW5zcGFyZW5jeVJlZnVzYWxDb2RlEikKJVRSQU5TUEFSRU5DWV9SRUZVU0FMX0NPREVfVU5TUEVDSUZJRUQQABIqCiZUUkFOU1BBUkVOQ1lfUkVGVVNBTF9DT0RFX0VRVUlWT0NBVElPThABEisKJ1RSQU5TUEFSRU5DWV9SRUZVU0FMX0NPREVfSEFTSF9NSVNNQVRDSBACEisKJ1RSQU5TUEFSRU5DWV9SRUZVU0FMX0NPREVfSU5WQUxJRF9TSEFQRRADEjAKLFRSQU5TUEFSRU5DWV9SRUZVU0FMX0NPREVfTUlTU0lOR19ERVBFTkRFTkNZEAQSLQopVFJBTlNQQVJFTkNZX1JFRlVTQUxfQ09ERV9PQkpFQ1RfTUlTTUFUQ0gQBRImCiJUUkFOU1BBUkVOQ1lfUkVGVVNBTF9DT0RFX1JPTExCQUNLEAYyxwUKE1RyYW5zcGFyZW5jeVNlcnZpY2USWQoKTWVya2xlUm9vdBIkLnRlYXJsZWFkcy5jb3JlLnYxLk1lcmtsZVJvb3RSZXF1ZXN0GiUudGVhcmxlYWRzLmNvcmUudjEuTWVya2xlUm9vdFJlc3BvbnNlEmUKDk1lcmtsZU5vZGVIYXNoEigudGVhcmxlYWRzLmNvcmUudjEuTWVya2xlTm9kZUhhc2hSZXF1ZXN0GikudGVhcmxlYWRzLmNvcmUudjEuTWVya2xlTm9kZUhhc2hSZXNwb25zZRJ3ChRDcmVhdGVJbmNsdXNpb25Qcm9vZhIuLnRlYXJsZWFkcy5jb3JlLnYxLkNyZWF0ZUluY2x1c2lvblByb29mUmVxdWVzdBovLnRlYXJsZWFkcy5jb3JlLnYxLkNyZWF0ZUluY2x1c2lvblByb29mUmVzcG9uc2USfQoWQ3JlYXRlQ29uc2lzdGVuY3lQcm9vZhIwLnRlYXJsZWFkcy5jb3JlLnYxLkNyZWF0ZUNvbnNpc3RlbmN5UHJvb2ZSZXF1ZXN0GjEudGVhcmxlYWRzLmNvcmUudjEuQ3JlYXRlQ29uc2lzdGVuY3lQcm9vZlJlc3BvbnNlEncKFFZlcmlmeUluY2x1c2lvblByb29mEi4udGVhcmxlYWRzLmNvcmUudjEuVmVyaWZ5SW5jbHVzaW9uUHJvb2ZSZXF1ZXN0Gi8udGVhcmxlYWRzLmNvcmUudjEuVmVyaWZ5SW5jbHVzaW9uUHJvb2ZSZXNwb25zZRJ9ChZWZXJpZnlDb25zaXN0ZW5jeVByb29mEjAudGVhcmxlYWRzLmNvcmUudjEuVmVyaWZ5Q29uc2lzdGVuY3lQcm9vZlJlcXVlc3QaMS50ZWFybGVhZHMuY29yZS52MS5WZXJpZnlDb25zaXN0ZW5jeVByb29mUmVzcG9uc2ViBnByb3RvMw");
+  fileDesc("CiR0ZWFybGVhZHMvY29yZS92MS90cmFuc3BhcmVuY3kucHJvdG8SEXRlYXJsZWFkcy5jb3JlLnYxImAKE1RyYW5zcGFyZW5jeVJlZnVzYWwSOAoEY29kZRgBIAEoDjIqLnRlYXJsZWFkcy5jb3JlLnYxLlRyYW5zcGFyZW5jeVJlZnVzYWxDb2RlEg8KB21lc3NhZ2UYAiABKAkiGAoWVHJhbnNwYXJlbmN5QWNjZXB0YW5jZSJOChZUcmFuc3BhcmVuY3lDaGVja3BvaW50Eg4KBmxvZ19pZBgBIAEoCRIRCgl0cmVlX3NpemUYAiABKAQSEQoJcm9vdF9oYXNoGAMgASgMIlcKGlRyYW5zcGFyZW5jeUluY2x1c2lvblByb29mEhEKCXRyZWVfc2l6ZRgBIAEoBBISCgpsZWFmX2luZGV4GAIgASgEEhIKCmF1ZGl0X3BhdGgYAyABKAwiYgocVHJhbnNwYXJlbmN5Q29uc2lzdGVuY3lQcm9vZhIaChJwcmV2aW91c190cmVlX3NpemUYASABKAQSEQoJdHJlZV9zaXplGAIgASgEEhMKC25vZGVfaGFzaGVzGAMgASgMIigKEU1lcmtsZVJvb3RSZXF1ZXN0EhMKC2xlYWZfaGFzaGVzGAEgASgMIicKEk1lcmtsZVJvb3RSZXNwb25zZRIRCglyb290X2hhc2gYASABKAwiPgoVTWVya2xlTm9kZUhhc2hSZXF1ZXN0EhEKCWxlZnRfaGFzaBgBIAEoDBISCgpyaWdodF9oYXNoGAIgASgMIisKFk1lcmtsZU5vZGVIYXNoUmVzcG9uc2USEQoJbm9kZV9oYXNoGAEgASgMIkYKG0NyZWF0ZUluY2x1c2lvblByb29mUmVxdWVzdBITCgtsZWFmX2hhc2hlcxgBIAEoDBISCgpsZWFmX2luZGV4GAIgASgEInoKHENyZWF0ZUluY2x1c2lvblByb29mUmVzcG9uc2USFAoKYXVkaXRfcGF0aBgBIAEoDEgAEjkKB3JlZnVzYWwYAiABKAsyJi50ZWFybGVhZHMuY29yZS52MS5UcmFuc3BhcmVuY3lSZWZ1c2FsSABCCQoHb3V0Y29tZSJQCh1DcmVhdGVDb25zaXN0ZW5jeVByb29mUmVxdWVzdBITCgtsZWFmX2hhc2hlcxgBIAEoDBIaChJwcmV2aW91c190cmVlX3NpemUYAiABKAQifQoeQ3JlYXRlQ29uc2lzdGVuY3lQcm9vZlJlc3BvbnNlEhUKC25vZGVfaGFzaGVzGAEgASgMSAASOQoHcmVmdXNhbBgCIAEoCzImLnRlYXJsZWFkcy5jb3JlLnYxLlRyYW5zcGFyZW5jeVJlZnVzYWxIAEIJCgdvdXRjb21lIq0BChtWZXJpZnlJbmNsdXNpb25Qcm9vZlJlcXVlc3QSEQoJbGVhZl9oYXNoGAEgASgMEj0KCmNoZWNrcG9pbnQYAiABKAsyKS50ZWFybGVhZHMuY29yZS52MS5UcmFuc3BhcmVuY3lDaGVja3BvaW50EjwKBXByb29mGAMgASgLMi0udGVhcmxlYWRzLmNvcmUudjEuVHJhbnNwYXJlbmN5SW5jbHVzaW9uUHJvb2YiowEKHFZlcmlmeUluY2x1c2lvblByb29mUmVzcG9uc2USPQoIYWNjZXB0ZWQYASABKAsyKS50ZWFybGVhZHMuY29yZS52MS5UcmFuc3BhcmVuY3lBY2NlcHRhbmNlSAASOQoHcmVmdXNhbBgCIAEoCzImLnRlYXJsZWFkcy5jb3JlLnYxLlRyYW5zcGFyZW5jeVJlZnVzYWxIAEIJCgdvdXRjb21lIuYBCh1WZXJpZnlDb25zaXN0ZW5jeVByb29mUmVxdWVzdBJGChNwcmV2aW91c19jaGVja3BvaW50GAEgASgLMikudGVhcmxlYWRzLmNvcmUudjEuVHJhbnNwYXJlbmN5Q2hlY2twb2ludBI9CgpjaGVja3BvaW50GAIgASgLMikudGVhcmxlYWRzLmNvcmUudjEuVHJhbnNwYXJlbmN5Q2hlY2twb2ludBI+CgVwcm9vZhgDIAEoCzIvLnRlYXJsZWFkcy5jb3JlLnYxLlRyYW5zcGFyZW5jeUNvbnNpc3RlbmN5UHJvb2YipQEKHlZlcmlmeUNvbnNpc3RlbmN5UHJvb2ZSZXNwb25zZRI9CghhY2NlcHRlZBgBIAEoCzIpLnRlYXJsZWFkcy5jb3JlLnYxLlRyYW5zcGFyZW5jeUFjY2VwdGFuY2VIABI5CgdyZWZ1c2FsGAIgASgLMiYudGVhcmxlYWRzLmNvcmUudjEuVHJhbnNwYXJlbmN5UmVmdXNhbEgAQgkKB291dGNvbWUq0wIKF1RyYW5zcGFyZW5jeVJlZnVzYWxDb2RlEikKJVRSQU5TUEFSRU5DWV9SRUZVU0FMX0NPREVfVU5TUEVDSUZJRUQQABIqCiZUUkFOU1BBUkVOQ1lfUkVGVVNBTF9DT0RFX0VRVUlWT0NBVElPThABEisKJ1RSQU5TUEFSRU5DWV9SRUZVU0FMX0NPREVfSEFTSF9NSVNNQVRDSBACEisKJ1RSQU5TUEFSRU5DWV9SRUZVU0FMX0NPREVfSU5WQUxJRF9TSEFQRRADEjAKLFRSQU5TUEFSRU5DWV9SRUZVU0FMX0NPREVfTUlTU0lOR19ERVBFTkRFTkNZEAQSLQopVFJBTlNQQVJFTkNZX1JFRlVTQUxfQ09ERV9PQkpFQ1RfTUlTTUFUQ0gQBRImCiJUUkFOU1BBUkVOQ1lfUkVGVVNBTF9DT0RFX1JPTExCQUNLEAYyxwUKE1RyYW5zcGFyZW5jeVNlcnZpY2USWQoKTWVya2xlUm9vdBIkLnRlYXJsZWFkcy5jb3JlLnYxLk1lcmtsZVJvb3RSZXF1ZXN0GiUudGVhcmxlYWRzLmNvcmUudjEuTWVya2xlUm9vdFJlc3BvbnNlEmUKDk1lcmtsZU5vZGVIYXNoEigudGVhcmxlYWRzLmNvcmUudjEuTWVya2xlTm9kZUhhc2hSZXF1ZXN0GikudGVhcmxlYWRzLmNvcmUudjEuTWVya2xlTm9kZUhhc2hSZXNwb25zZRJ3ChRDcmVhdGVJbmNsdXNpb25Qcm9vZhIuLnRlYXJsZWFkcy5jb3JlLnYxLkNyZWF0ZUluY2x1c2lvblByb29mUmVxdWVzdBovLnRlYXJsZWFkcy5jb3JlLnYxLkNyZWF0ZUluY2x1c2lvblByb29mUmVzcG9uc2USfQoWQ3JlYXRlQ29uc2lzdGVuY3lQcm9vZhIwLnRlYXJsZWFkcy5jb3JlLnYxLkNyZWF0ZUNvbnNpc3RlbmN5UHJvb2ZSZXF1ZXN0GjEudGVhcmxlYWRzLmNvcmUudjEuQ3JlYXRlQ29uc2lzdGVuY3lQcm9vZlJlc3BvbnNlEncKFFZlcmlmeUluY2x1c2lvblByb29mEi4udGVhcmxlYWRzLmNvcmUudjEuVmVyaWZ5SW5jbHVzaW9uUHJvb2ZSZXF1ZXN0Gi8udGVhcmxlYWRzLmNvcmUudjEuVmVyaWZ5SW5jbHVzaW9uUHJvb2ZSZXNwb25zZRJ9ChZWZXJpZnlDb25zaXN0ZW5jeVByb29mEjAudGVhcmxlYWRzLmNvcmUudjEuVmVyaWZ5Q29uc2lzdGVuY3lQcm9vZlJlcXVlc3QaMS50ZWFybGVhZHMuY29yZS52MS5WZXJpZnlDb25zaXN0ZW5jeVByb29mUmVzcG9uc2ViBnByb3RvMw");
 
 /**
  * @generated from message tearleads.core.v1.TransparencyRefusal
@@ -35,7 +35,25 @@ export const TransparencyRefusalSchema: GenMessage<TransparencyRefusal> = /*@__P
   messageDesc(file_tearleads_core_v1_transparency, 0);
 
 /**
+ * The engine accepted a proof. It says nothing more: its presence in a
+ * verification response is the acceptance.
+ *
+ * @generated from message tearleads.core.v1.TransparencyAcceptance
+ */
+export type TransparencyAcceptance = Message<"tearleads.core.v1.TransparencyAcceptance"> & {
+};
+
+/**
+ * Describes the message tearleads.core.v1.TransparencyAcceptance.
+ * Use `create(TransparencyAcceptanceSchema)` to create a new message.
+ */
+export const TransparencyAcceptanceSchema: GenMessage<TransparencyAcceptance> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_transparency, 1);
+
+/**
  * A point in a log's history: the root over its first `tree_size` leaves.
+ * `log_id` is compared as Unicode text, so a caller refuses an identifier
+ * that is not well-formed Unicode before it would be sent.
  *
  * @generated from message tearleads.core.v1.TransparencyCheckpoint
  */
@@ -61,7 +79,7 @@ export type TransparencyCheckpoint = Message<"tearleads.core.v1.TransparencyChec
  * Use `create(TransparencyCheckpointSchema)` to create a new message.
  */
 export const TransparencyCheckpointSchema: GenMessage<TransparencyCheckpoint> = /*@__PURE__*/
-  messageDesc(file_tearleads_core_v1_transparency, 1);
+  messageDesc(file_tearleads_core_v1_transparency, 2);
 
 /**
  * The audit path from leaf `leaf_index` to the root of a `tree_size` tree,
@@ -92,7 +110,7 @@ export type TransparencyInclusionProof = Message<"tearleads.core.v1.Transparency
  * Use `create(TransparencyInclusionProofSchema)` to create a new message.
  */
 export const TransparencyInclusionProofSchema: GenMessage<TransparencyInclusionProof> = /*@__PURE__*/
-  messageDesc(file_tearleads_core_v1_transparency, 2);
+  messageDesc(file_tearleads_core_v1_transparency, 3);
 
 /**
  * The RFC 9162 consistency proof that the first `previous_tree_size` leaves
@@ -124,7 +142,7 @@ export type TransparencyConsistencyProof = Message<"tearleads.core.v1.Transparen
  * Use `create(TransparencyConsistencyProofSchema)` to create a new message.
  */
 export const TransparencyConsistencyProofSchema: GenMessage<TransparencyConsistencyProof> = /*@__PURE__*/
-  messageDesc(file_tearleads_core_v1_transparency, 3);
+  messageDesc(file_tearleads_core_v1_transparency, 4);
 
 /**
  * The root over `leaf_hashes`. No leaves gives the empty-tree hash and one
@@ -144,7 +162,7 @@ export type MerkleRootRequest = Message<"tearleads.core.v1.MerkleRootRequest"> &
  * Use `create(MerkleRootRequestSchema)` to create a new message.
  */
 export const MerkleRootRequestSchema: GenMessage<MerkleRootRequest> = /*@__PURE__*/
-  messageDesc(file_tearleads_core_v1_transparency, 4);
+  messageDesc(file_tearleads_core_v1_transparency, 5);
 
 /**
  * @generated from message tearleads.core.v1.MerkleRootResponse
@@ -161,7 +179,7 @@ export type MerkleRootResponse = Message<"tearleads.core.v1.MerkleRootResponse">
  * Use `create(MerkleRootResponseSchema)` to create a new message.
  */
 export const MerkleRootResponseSchema: GenMessage<MerkleRootResponse> = /*@__PURE__*/
-  messageDesc(file_tearleads_core_v1_transparency, 5);
+  messageDesc(file_tearleads_core_v1_transparency, 6);
 
 /**
  * The hash of the interior node over two child hashes.
@@ -185,7 +203,7 @@ export type MerkleNodeHashRequest = Message<"tearleads.core.v1.MerkleNodeHashReq
  * Use `create(MerkleNodeHashRequestSchema)` to create a new message.
  */
 export const MerkleNodeHashRequestSchema: GenMessage<MerkleNodeHashRequest> = /*@__PURE__*/
-  messageDesc(file_tearleads_core_v1_transparency, 6);
+  messageDesc(file_tearleads_core_v1_transparency, 7);
 
 /**
  * @generated from message tearleads.core.v1.MerkleNodeHashResponse
@@ -202,7 +220,7 @@ export type MerkleNodeHashResponse = Message<"tearleads.core.v1.MerkleNodeHashRe
  * Use `create(MerkleNodeHashResponseSchema)` to create a new message.
  */
 export const MerkleNodeHashResponseSchema: GenMessage<MerkleNodeHashResponse> = /*@__PURE__*/
-  messageDesc(file_tearleads_core_v1_transparency, 7);
+  messageDesc(file_tearleads_core_v1_transparency, 8);
 
 /**
  * The audit path for leaf `leaf_index` of the tree over `leaf_hashes`.
@@ -226,7 +244,7 @@ export type CreateInclusionProofRequest = Message<"tearleads.core.v1.CreateInclu
  * Use `create(CreateInclusionProofRequestSchema)` to create a new message.
  */
 export const CreateInclusionProofRequestSchema: GenMessage<CreateInclusionProofRequest> = /*@__PURE__*/
-  messageDesc(file_tearleads_core_v1_transparency, 8);
+  messageDesc(file_tearleads_core_v1_transparency, 9);
 
 /**
  * @generated from message tearleads.core.v1.CreateInclusionProofResponse
@@ -255,7 +273,7 @@ export type CreateInclusionProofResponse = Message<"tearleads.core.v1.CreateIncl
  * Use `create(CreateInclusionProofResponseSchema)` to create a new message.
  */
 export const CreateInclusionProofResponseSchema: GenMessage<CreateInclusionProofResponse> = /*@__PURE__*/
-  messageDesc(file_tearleads_core_v1_transparency, 9);
+  messageDesc(file_tearleads_core_v1_transparency, 10);
 
 /**
  * The consistency proof from the first `previous_tree_size` leaves to all of
@@ -280,7 +298,7 @@ export type CreateConsistencyProofRequest = Message<"tearleads.core.v1.CreateCon
  * Use `create(CreateConsistencyProofRequestSchema)` to create a new message.
  */
 export const CreateConsistencyProofRequestSchema: GenMessage<CreateConsistencyProofRequest> = /*@__PURE__*/
-  messageDesc(file_tearleads_core_v1_transparency, 10);
+  messageDesc(file_tearleads_core_v1_transparency, 11);
 
 /**
  * @generated from message tearleads.core.v1.CreateConsistencyProofResponse
@@ -309,11 +327,11 @@ export type CreateConsistencyProofResponse = Message<"tearleads.core.v1.CreateCo
  * Use `create(CreateConsistencyProofResponseSchema)` to create a new message.
  */
 export const CreateConsistencyProofResponseSchema: GenMessage<CreateConsistencyProofResponse> = /*@__PURE__*/
-  messageDesc(file_tearleads_core_v1_transparency, 11);
+  messageDesc(file_tearleads_core_v1_transparency, 12);
 
 /**
  * Checks that `leaf_hash` is leaf `proof.leaf_index` of the tree `checkpoint`
- * commits to. The checkpoint's `log_id` is not consulted.
+ * commits to. The checkpoint's `log_id` is not consulted and may be empty.
  *
  * @generated from message tearleads.core.v1.VerifyInclusionProofRequest
  */
@@ -339,24 +357,31 @@ export type VerifyInclusionProofRequest = Message<"tearleads.core.v1.VerifyInclu
  * Use `create(VerifyInclusionProofRequestSchema)` to create a new message.
  */
 export const VerifyInclusionProofRequestSchema: GenMessage<VerifyInclusionProofRequest> = /*@__PURE__*/
-  messageDesc(file_tearleads_core_v1_transparency, 12);
+  messageDesc(file_tearleads_core_v1_transparency, 13);
 
 /**
- * Exactly one of `accepted` and `refusal` is set. A response with neither is
- * not a verdict, and callers treat it as a failure.
+ * A response with no outcome is not a verdict, and callers treat it as a
+ * failure.
  *
  * @generated from message tearleads.core.v1.VerifyInclusionProofResponse
  */
 export type VerifyInclusionProofResponse = Message<"tearleads.core.v1.VerifyInclusionProofResponse"> & {
   /**
-   * @generated from field: bool accepted = 1;
+   * @generated from oneof tearleads.core.v1.VerifyInclusionProofResponse.outcome
    */
-  accepted: boolean;
-
-  /**
-   * @generated from field: tearleads.core.v1.TransparencyRefusal refusal = 2;
-   */
-  refusal?: TransparencyRefusal | undefined;
+  outcome: {
+    /**
+     * @generated from field: tearleads.core.v1.TransparencyAcceptance accepted = 1;
+     */
+    value: TransparencyAcceptance;
+    case: "accepted";
+  } | {
+    /**
+     * @generated from field: tearleads.core.v1.TransparencyRefusal refusal = 2;
+     */
+    value: TransparencyRefusal;
+    case: "refusal";
+  } | { case: undefined; value?: undefined };
 };
 
 /**
@@ -364,7 +389,7 @@ export type VerifyInclusionProofResponse = Message<"tearleads.core.v1.VerifyIncl
  * Use `create(VerifyInclusionProofResponseSchema)` to create a new message.
  */
 export const VerifyInclusionProofResponseSchema: GenMessage<VerifyInclusionProofResponse> = /*@__PURE__*/
-  messageDesc(file_tearleads_core_v1_transparency, 13);
+  messageDesc(file_tearleads_core_v1_transparency, 14);
 
 /**
  * Checks that the tree at `previous_checkpoint` is a prefix of the tree at
@@ -394,24 +419,31 @@ export type VerifyConsistencyProofRequest = Message<"tearleads.core.v1.VerifyCon
  * Use `create(VerifyConsistencyProofRequestSchema)` to create a new message.
  */
 export const VerifyConsistencyProofRequestSchema: GenMessage<VerifyConsistencyProofRequest> = /*@__PURE__*/
-  messageDesc(file_tearleads_core_v1_transparency, 14);
+  messageDesc(file_tearleads_core_v1_transparency, 15);
 
 /**
- * Exactly one of `accepted` and `refusal` is set. A response with neither is
- * not a verdict, and callers treat it as a failure.
+ * A response with no outcome is not a verdict, and callers treat it as a
+ * failure.
  *
  * @generated from message tearleads.core.v1.VerifyConsistencyProofResponse
  */
 export type VerifyConsistencyProofResponse = Message<"tearleads.core.v1.VerifyConsistencyProofResponse"> & {
   /**
-   * @generated from field: bool accepted = 1;
+   * @generated from oneof tearleads.core.v1.VerifyConsistencyProofResponse.outcome
    */
-  accepted: boolean;
-
-  /**
-   * @generated from field: tearleads.core.v1.TransparencyRefusal refusal = 2;
-   */
-  refusal?: TransparencyRefusal | undefined;
+  outcome: {
+    /**
+     * @generated from field: tearleads.core.v1.TransparencyAcceptance accepted = 1;
+     */
+    value: TransparencyAcceptance;
+    case: "accepted";
+  } | {
+    /**
+     * @generated from field: tearleads.core.v1.TransparencyRefusal refusal = 2;
+     */
+    value: TransparencyRefusal;
+    case: "refusal";
+  } | { case: undefined; value?: undefined };
 };
 
 /**
@@ -419,7 +451,7 @@ export type VerifyConsistencyProofResponse = Message<"tearleads.core.v1.VerifyCo
  * Use `create(VerifyConsistencyProofResponseSchema)` to create a new message.
  */
 export const VerifyConsistencyProofResponseSchema: GenMessage<VerifyConsistencyProofResponse> = /*@__PURE__*/
-  messageDesc(file_tearleads_core_v1_transparency, 15);
+  messageDesc(file_tearleads_core_v1_transparency, 16);
 
 /**
  * Why the engine refused a request. Each value is the keying verification

@@ -40,7 +40,13 @@ message TransparencyRefusal {
   string message = 2;
 }
 
+// The engine accepted a proof. It says nothing more: its presence in a
+// verification response is the acceptance.
+message TransparencyAcceptance {}
+
 // A point in a log's history: the root over its first `tree_size` leaves.
+// `log_id` is compared as Unicode text, so a caller refuses an identifier
+// that is not well-formed Unicode before it would be sent.
 message TransparencyCheckpoint {
   string log_id = 1;
   uint64 tree_size = 2;
@@ -114,18 +120,20 @@ message CreateConsistencyProofResponse {
 }
 
 // Checks that `leaf_hash` is leaf `proof.leaf_index` of the tree `checkpoint`
-// commits to. The checkpoint's `log_id` is not consulted.
+// commits to. The checkpoint's `log_id` is not consulted and may be empty.
 message VerifyInclusionProofRequest {
   bytes leaf_hash = 1;
   TransparencyCheckpoint checkpoint = 2;
   TransparencyInclusionProof proof = 3;
 }
 
-// Exactly one of `accepted` and `refusal` is set. A response with neither is
-// not a verdict, and callers treat it as a failure.
+// A response with no outcome is not a verdict, and callers treat it as a
+// failure.
 message VerifyInclusionProofResponse {
-  bool accepted = 1;
-  TransparencyRefusal refusal = 2;
+  oneof outcome {
+    TransparencyAcceptance accepted = 1;
+    TransparencyRefusal refusal = 2;
+  }
 }
 
 // Checks that the tree at `previous_checkpoint` is a prefix of the tree at
@@ -136,9 +144,11 @@ message VerifyConsistencyProofRequest {
   TransparencyConsistencyProof proof = 3;
 }
 
-// Exactly one of `accepted` and `refusal` is set. A response with neither is
-// not a verdict, and callers treat it as a failure.
+// A response with no outcome is not a verdict, and callers treat it as a
+// failure.
 message VerifyConsistencyProofResponse {
-  bool accepted = 1;
-  TransparencyRefusal refusal = 2;
+  oneof outcome {
+    TransparencyAcceptance accepted = 1;
+    TransparencyRefusal refusal = 2;
+  }
 }
