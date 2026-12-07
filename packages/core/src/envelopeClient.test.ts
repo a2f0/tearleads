@@ -190,19 +190,21 @@ describe("EnvelopeService over Rust WASM", () => {
           }),
         ),
     };
-    let caught: unknown;
-    try {
-      createEnvelopeClient(shortTransport).wrapDek({
-        dek,
-        recipients: [{ publicKey }],
-      });
-    } catch (error) {
-      caught = error;
-    }
-    expect(caught).toBeInstanceOf(TearleadsCoreError);
-    if (caught instanceof TearleadsCoreError) {
-      expect(caught.code).toBe(ErrorCode.INTERNAL);
-      expect(caught.message).toContain("0 entries for 1 recipients");
+    // One recipient with no entry back, and no recipient with no refusal.
+    for (const recipients of [[{ publicKey }], []]) {
+      let caught: unknown;
+      try {
+        createEnvelopeClient(shortTransport).wrapDek({ dek, recipients });
+      } catch (error) {
+        caught = error;
+      }
+      expect(caught).toBeInstanceOf(TearleadsCoreError);
+      if (caught instanceof TearleadsCoreError) {
+        expect(caught.code).toBe(ErrorCode.INTERNAL);
+        expect(caught.message).toContain(
+          `0 entries for ${recipients.length} recipients`,
+        );
+      }
     }
   });
 

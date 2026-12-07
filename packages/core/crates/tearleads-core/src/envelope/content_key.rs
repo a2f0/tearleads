@@ -7,13 +7,12 @@
 //! binds a wrap to its object, key epoch, and container, and is authenticated
 //! by AES-256-GCM as well.
 
-use hkdf::Hkdf;
-use sha2::Sha256;
 use zeroize::Zeroizing;
 
 use super::aead::{AES_256_KEY_BYTES, AES_GCM_TAG_BYTES, aes_256_gcm_open, aes_256_gcm_seal};
 use super::kem_wrap_iv;
 use crate::CoreError;
+use crate::hash::hkdf_sha256;
 use crate::pqc::{ml_kem1024_decapsulate, ml_kem1024_encapsulate};
 
 /// Content key size in bytes.
@@ -35,14 +34,13 @@ pub struct ContentKeyWrap {
 fn derive_wrapping_key(
     shared_secret: &[u8],
     associated_data: &[u8],
-) -> Result<Zeroizing<[u8; AES_256_KEY_BYTES]>, CoreError> {
-    let mut key = Zeroizing::new([0u8; AES_256_KEY_BYTES]);
-    Hkdf::<Sha256>::new(Some(CONTENT_KEY_WRAP_HKDF_SALT), shared_secret)
-        .expand(associated_data, key.as_mut_slice())
-        .map_err(|_| {
-            CoreError::InvalidArgument("content-key wrapping key derivation failed".to_owned())
-        })?;
-    Ok(key)
+) -> Result<Zeroizing<Vec<u8>>, CoreError> {
+    hkdf_sha256(
+        shared_secret,
+        CONTENT_KEY_WRAP_HKDF_SALT,
+        associated_data,
+        AES_256_KEY_BYTES,
+    )
 }
 
 /// Seals `content_key` to `public_key`, bound to `associated_data`.

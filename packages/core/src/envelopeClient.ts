@@ -40,25 +40,28 @@ export function createEnvelopeClient(
     ...raw,
     wrapDek(request?: MessageInitShape<typeof WrapDekRequestSchema>) {
       const generatedSeeds: Uint8Array[] = [];
-      const recipients = (request?.recipients ?? []).map((recipient) => {
-        let seed = recipient.encapsulationSeed;
-        if (seed === undefined) {
-          seed = encapsulationSeed();
-          generatedSeeds.push(seed);
-        }
-        return {
-          publicKey: recipient.publicKey ?? new Uint8Array(),
-          encapsulationSeed: seed,
-        };
-      });
       try {
+        const recipients = (request?.recipients ?? []).map((recipient) => {
+          let seed = recipient.encapsulationSeed;
+          if (seed === undefined) {
+            seed = encapsulationSeed();
+            generatedSeeds.push(seed);
+          }
+          return {
+            publicKey: recipient.publicKey ?? new Uint8Array(),
+            encapsulationSeed: seed,
+          };
+        });
         const response = raw.wrapDek({
           dek: request?.dek ?? new Uint8Array(),
           recipients,
         });
+        // The core refuses a wrap for no recipients, so an accepted one has
+        // at least one entry and exactly one for each.
         if (
           response.refusal === WrapDekRefusal.UNSPECIFIED &&
-          response.wrapped.length !== recipients.length
+          (recipients.length === 0 ||
+            response.wrapped.length !== recipients.length)
         ) {
           throw new TearleadsCoreError(
             ErrorCode.INTERNAL,
