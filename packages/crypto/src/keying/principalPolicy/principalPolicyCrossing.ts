@@ -373,6 +373,18 @@ export interface CrossedPolicyChain {
 
 const TEXT_ENCODER = new TextEncoder();
 
+/**
+ * A signer's key as it crosses. A key that is no bytes crosses as no key,
+ * which the core refuses. Bytes of another realm are bytes.
+ */
+function bytesOf(key: unknown): Uint8Array {
+  if (key instanceof Uint8Array) return key;
+  return ArrayBuffer.isView(key) &&
+    Object.prototype.toString.call(key) === "[object Uint8Array]"
+    ? new Uint8Array(key.buffer, key.byteOffset, key.byteLength)
+    : new Uint8Array();
+}
+
 function crossSigners(
   signerPublicKeys: readonly PrincipalPolicySignerPublicKey[],
 ): {
@@ -387,12 +399,9 @@ function crossSigners(
       pick(signer, ["userId", "signingKeyFingerprint"]),
     ),
     // A key that is no bytes crosses as no key, which the core refuses.
-    publicKeys: signerPublicKeys.map((signer) => {
-      const key: unknown = isObject(signer)
-        ? signer.signingPublicKey
-        : undefined;
-      return key instanceof Uint8Array ? key : new Uint8Array();
-    }),
+    publicKeys: signerPublicKeys.map((signer) =>
+      bytesOf(isObject(signer) ? signer.signingPublicKey : undefined),
+    ),
   };
 }
 
