@@ -23,8 +23,6 @@
     "test:principal-history": "PRINCIPAL_HISTORY_BOUNDARY_TEST=1 bun test src/keying/principalPolicyHistory/principalPolicyHistoryAvailability.test.ts"
   },
   "dependencies": {
-    "@noble/hashes": "2.4.0",
-    "@scure/bip39": "2.4.0",
     "@tearleads/core": "workspace:*",
     "@tearleads/encoding": "workspace:*",
     "@tearleads/validators": "workspace:*"

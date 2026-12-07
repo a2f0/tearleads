@@ -1,5 +1,7 @@
 import { mock } from "bun:test";
-import type { PqcServiceClient } from "@tearleads/core";
+import { createHash } from "node:crypto";
+import type { IdentityServiceClient, PqcServiceClient } from "@tearleads/core";
+import { identityClient as realIdentityClient } from "../identity/identityClient";
 import { pqcClient as realPqcClient } from "../primitives/pqcClient";
 import { fastMlDsa87 } from "./fastMlDsa87.testFixtures";
 
@@ -63,5 +65,31 @@ if (TEARLEADS_TEST_FAST_SIGNATURES === "1") {
   };
   mock.module("../primitives/pqcClient", () => ({
     pqcClient: fastPqcClient,
+  }));
+
+  // The core derives a seed phrase's ML-DSA-87 keys itself, so the stand-in
+  // swaps them for stand-in keys seeded by the real public key: one phrase
+  // still yields one identity, and its keys sign under the stand-in above.
+  // mock.module rebinds the import, so the real derivation is captured first.
+  const deriveRealKeyPairs = realIdentityClient.deriveIdentityKeyPairs;
+  const fastIdentityClient: IdentityServiceClient = {
+    ...realIdentityClient,
+    deriveIdentityKeyPairs(request) {
+      const response = deriveRealKeyPairs(request);
+      if (response.keyPairs) {
+        const seed = createHash("sha256")
+          .update(response.keyPairs.signingPublicKey)
+          .digest();
+        const { publicKey, secretKey } = fastMlDsa87.keygen(
+          new Uint8Array(seed),
+        );
+        response.keyPairs.signingPublicKey = publicKey;
+        response.keyPairs.signingSecretKey = secretKey;
+      }
+      return response;
+    },
+  };
+  mock.module("../identity/identityClient", () => ({
+    identityClient: fastIdentityClient,
   }));
 }

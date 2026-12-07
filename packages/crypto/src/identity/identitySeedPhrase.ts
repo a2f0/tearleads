@@ -1,21 +1,7 @@
-import { hkdf } from "@noble/hashes/hkdf.js";
-import { sha256 } from "@noble/hashes/sha2.js";
-import {
-  entropyToMnemonic,
-  generateMnemonic,
-  mnemonicToEntropy,
-  validateMnemonic,
-} from "@scure/bip39";
-import { wordlist } from "@scure/bip39/wordlists/english.js";
-import {
-  type EncapsulationKeyPair,
-  generateKemKeyPair,
-  ML_KEM1024_SEED_BYTES,
-} from "../encapsulation/generateKeyPair";
-import {
-  generateSigningKeyPair,
-  type SigningKeyPair,
-} from "../signing/generateKeyPair";
+import { SeedPhraseStatus } from "@tearleads/core";
+import type { EncapsulationKeyPair } from "../encapsulation/generateKeyPair";
+import type { SigningKeyPair } from "../signing/generateKeyPair";
+import { identityClient } from "./identityClient";
 
 export const IDENTITY_SEED_PHRASE_DERIVATION_SUITE =
   "bip39-english-256-hkdf-sha256-ml-dsa87-ml-kem1024-v1";
@@ -23,68 +9,30 @@ export const IDENTITY_SEED_PHRASE_ENTROPY_BYTES = 32;
 export const IDENTITY_SEED_PHRASE_STRENGTH_BITS = 256;
 export const IDENTITY_SEED_PHRASE_WORDS = 24;
 
-const TEXT_ENCODER = new TextEncoder();
-const HKDF_SALT = TEXT_ENCODER.encode(
-  "tearleads.identity-seed-phrase.hkdf-salt.v1",
-);
-const SIGNING_SEED_INFO = TEXT_ENCODER.encode(
-  "tearleads.identity-seed-phrase.ml-dsa87-signing-seed.v1",
-);
-const ENCAPSULATION_SEED_INFO = TEXT_ENCODER.encode(
-  "tearleads.identity-seed-phrase.ml-kem1024-encapsulation-seed.v1",
-);
-const ML_DSA87_SEED_BYTES = 32;
-
 export interface IdentitySeedPhraseKeyPairs {
   readonly encapsulationKeyPair: EncapsulationKeyPair;
   readonly seedPhrase: string;
   readonly signingKeyPair: SigningKeyPair;
 }
 
-function seedPhraseWords(seedPhrase: string): readonly string[] {
-  return seedPhrase.trim().toLowerCase().split(/\s+/).filter(Boolean);
-}
+// The core reads a phrase as UTF-8. A lone surrogate reaches it as U+FFFD, so
+// text holding one comes back with U+FFFD in its place and stays invalid.
 
+/** Lowercases a phrase and joins its words with single spaces. */
 export function normalizeIdentitySeedPhrase(seedPhrase: string): string {
-  return seedPhraseWords(seedPhrase).join(" ");
+  return identityClient.normalizeSeedPhrase({ seedPhrase }).seedPhrase;
 }
 
 export function validateIdentitySeedPhrase(seedPhrase: string): boolean {
-  const normalized = normalizeIdentitySeedPhrase(seedPhrase);
   return (
-    seedPhraseWords(normalized).length === IDENTITY_SEED_PHRASE_WORDS &&
-    validateMnemonic(normalized, wordlist)
+    identityClient.validateSeedPhrase({ seedPhrase }).status ===
+    SeedPhraseStatus.VALID
   );
 }
 
-function readIdentitySeedPhraseEntropy(seedPhrase: string): {
-  readonly entropy: Uint8Array;
-  readonly normalizedSeedPhrase: string;
-} {
-  const normalizedSeedPhrase = normalizeIdentitySeedPhrase(seedPhrase);
-  if (
-    seedPhraseWords(normalizedSeedPhrase).length !== IDENTITY_SEED_PHRASE_WORDS
-  ) {
-    throw new Error(
-      `Identity seed phrase must contain ${IDENTITY_SEED_PHRASE_WORDS} words.`,
-    );
-  }
-  if (!validateMnemonic(normalizedSeedPhrase, wordlist)) {
-    throw new Error("Identity seed phrase is not a valid BIP39 phrase.");
-  }
-
-  const entropy = mnemonicToEntropy(normalizedSeedPhrase, wordlist);
-  if (entropy.length !== IDENTITY_SEED_PHRASE_ENTROPY_BYTES) {
-    throw new Error(
-      `Identity seed phrase must encode ${IDENTITY_SEED_PHRASE_ENTROPY_BYTES} bytes of entropy.`,
-    );
-  }
-
-  return { entropy, normalizedSeedPhrase };
-}
-
+/** A new phrase over 256 bits of entropy from the host CSPRNG. */
 export function createIdentitySeedPhrase(): string {
-  return generateMnemonic(wordlist, IDENTITY_SEED_PHRASE_STRENGTH_BITS);
+  return identityClient.createSeedPhrase().seedPhrase;
 }
 
 export function createIdentitySeedPhraseFromEntropy(
@@ -96,36 +44,37 @@ export function createIdentitySeedPhraseFromEntropy(
     );
   }
 
-  return entropyToMnemonic(entropy, wordlist);
+  return identityClient.createSeedPhrase({ entropy }).seedPhrase;
 }
 
-function deriveSeedMaterial(input: {
-  readonly entropy: Uint8Array;
-  readonly info: Uint8Array;
-  readonly length: number;
-}): Uint8Array {
-  return hkdf(sha256, input.entropy, HKDF_SALT, input.info, input.length);
-}
-
+/**
+ * Derives the identity's ML-DSA-87 and ML-KEM-1024 key pairs in one core
+ * call: the phrase's entropy and the HKDF-SHA256 key generation seeds stay
+ * inside the core.
+ */
 export function generateIdentityKeyPairsFromSeedPhrase(
   seedPhrase: string,
 ): IdentitySeedPhraseKeyPairs {
-  const { entropy, normalizedSeedPhrase } =
-    readIdentitySeedPhraseEntropy(seedPhrase);
-  const signingSeed = deriveSeedMaterial({
-    entropy,
-    info: SIGNING_SEED_INFO,
-    length: ML_DSA87_SEED_BYTES,
-  });
-  const encapsulationSeed = deriveSeedMaterial({
-    entropy,
-    info: ENCAPSULATION_SEED_INFO,
-    length: ML_KEM1024_SEED_BYTES,
-  });
+  const response = identityClient.deriveIdentityKeyPairs({ seedPhrase });
+  if (response.status === SeedPhraseStatus.WRONG_WORD_COUNT) {
+    throw new Error(
+      `Identity seed phrase must contain ${IDENTITY_SEED_PHRASE_WORDS} words.`,
+    );
+  }
+  if (response.status !== SeedPhraseStatus.VALID || !response.keyPairs) {
+    throw new Error("Identity seed phrase is not a valid BIP39 phrase.");
+  }
 
+  const { keyPairs } = response;
   return {
-    encapsulationKeyPair: generateKemKeyPair(encapsulationSeed),
-    seedPhrase: normalizedSeedPhrase,
-    signingKeyPair: generateSigningKeyPair(signingSeed),
+    encapsulationKeyPair: {
+      publicKey: keyPairs.encapsulationPublicKey,
+      secretKey: keyPairs.encapsulationSecretKey,
+    },
+    seedPhrase: response.seedPhrase,
+    signingKeyPair: {
+      signingPublicKey: keyPairs.signingPublicKey,
+      signingPrivateKey: keyPairs.signingSecretKey,
+    },
   };
 }
