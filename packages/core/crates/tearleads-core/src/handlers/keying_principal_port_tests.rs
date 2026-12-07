@@ -308,12 +308,27 @@ fn a_replacement_is_answered_with_its_signature_and_what_follows_it() {
         KeyingVerificationCode::SignatureMismatch,
         "Organization replacement signature is invalid",
     );
-    let Some(Outcome::Refusal(refusal)) = call("null").outcome else {
-        panic!("expected a refusal");
-    };
-    assert_verification_refusal(
-        &refusal,
-        KeyingVerificationCode::ObjectMismatch,
-        "Organization replacement authorization is missing or malformed",
-    );
+    // An authorization the schema would not have passed is refused, and its
+    // ids are never compared as anything but strings.
+    for malformed in [
+        "null".to_owned(),
+        signed
+            .replace(r#""organizationId":"o-2""#, r#""organizationId":null"#)
+            .replace(
+                r#""replacesOrganizationId":"o-1""#,
+                r#""replacesOrganizationId":null"#,
+            ),
+        signed.replace(r#""organizationId":"o-2","#, ""),
+    ] {
+        let response = call(&malformed);
+        assert_eq!(response.obligations.len(), 0);
+        let Some(Outcome::Refusal(refusal)) = response.outcome else {
+            panic!("expected a refusal");
+        };
+        assert_verification_refusal(
+            &refusal,
+            KeyingVerificationCode::ObjectMismatch,
+            "Organization replacement authorization is missing or malformed",
+        );
+    }
 }

@@ -131,11 +131,22 @@ pub fn verify_organization_replacement(
     let mismatch = || {
         KeyingRefusal::verification(KeyingVerificationCode::SignatureMismatch, SIGNATURE_INVALID)
     };
-    let Some(record) = authorization.as_record() else {
-        return refuse(
+    let malformed = || {
+        refuse(
             KeyingVerificationCode::ObjectMismatch,
             "Organization replacement authorization is missing or malformed",
-        );
+        )
+    };
+    let Some(record) = authorization.as_record() else {
+        return malformed();
+    };
+    // The schema makes both ids strings. They are compared below, so an
+    // authorization that reached here without one is refused, not compared.
+    let (Some(organization), Some(replaced)) = (
+        record.get("organizationId").well_formed_str(),
+        record.get("replacesOrganizationId").well_formed_str(),
+    ) else {
+        return malformed();
     };
     let signature = record
         .get("signature")
@@ -144,8 +155,7 @@ pub fn verify_organization_replacement(
         .ok_or_else(mismatch)?;
     let frame = organization_replacement_frame(authorization)?;
     obligations.require(signature, frame, public_key, mismatch());
-    let organization = record.get("organizationId").as_string();
-    if organization.is_some() && organization == record.get("replacesOrganizationId").as_string() {
+    if organization == replaced {
         return refuse(
             KeyingVerificationCode::ObjectMismatch,
             "Organization replacement does not name a fresh destination",

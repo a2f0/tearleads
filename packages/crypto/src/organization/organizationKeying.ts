@@ -6,6 +6,7 @@ import {
   throwCoreRefusal,
 } from "../keying/core/coreRefusal";
 import { principalKeyingClient } from "../keying/core/principalKeyingClient";
+import { throwVerification } from "../keying/core/shared";
 import { verify } from "../signing/verify";
 
 /*
@@ -49,6 +50,37 @@ export function organizationLeaveRequestFrame(payload: unknown): Uint8Array {
   );
 }
 
+/** Thrown, and caught below, for a leave request too long to cross. */
+class OversizeLeaveRequest extends Error {}
+
+/**
+ * The bytes a leave request's signature covers, or null for a request too
+ * long to be one. Its schema leaves two fields without a length, so a
+ * request that passed it can still be longer than a keying request carries;
+ * no signer writes one, and a verifier answers that it is not valid.
+ */
+export function organizationLeaveRequestFrameWithinBound(
+  payload: unknown,
+): Uint8Array | null {
+  try {
+    return frameOf(
+      principalKeyingClient.organizationLeaveRequestFrame({
+        payload: encodeArtifactJson(payload, {
+          maxLength: REQUEST_BOUND.maxLength,
+          refuseOversize: () => {
+            throw new OversizeLeaveRequest();
+          },
+        }),
+      }).outcome,
+    );
+  } catch (error) {
+    if (error instanceof OversizeLeaveRequest) {
+      return null;
+    }
+    throw error;
+  }
+}
+
 /**
  * Throws unless the core accepted `authorization` and the one signature its
  * answer depends on verifies under `publicKey`.
@@ -64,7 +96,17 @@ export function assertOrganizationReplacementVerified(
 ): void {
   const { obligations, outcome } =
     principalKeyingClient.verifyOrganizationReplacement({
-      authorization: encodeArtifactJson(authorization, REQUEST_BOUND),
+      // Every field of an authorization its schema accepted has a length
+      // but its signature, so one over the bound has a signature that is no
+      // signature, and is refused as that.
+      authorization: encodeArtifactJson(authorization, {
+        maxLength: REQUEST_BOUND.maxLength,
+        refuseOversize: () =>
+          throwVerification(
+            "signature_mismatch",
+            "Organization replacement signature is invalid",
+          ),
+      }),
       publicKey,
     });
   const refused = obligations.find(

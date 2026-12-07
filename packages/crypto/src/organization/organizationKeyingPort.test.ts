@@ -115,6 +115,59 @@ test("a leave request is signed and verified over the core's frame", () => {
   ).toBe(false);
 });
 
+test("a request too long to cross is refused as its verifier refuses", () => {
+  const head = {
+    principalId: crypto.randomUUID(),
+    version: 7,
+    keyEpoch: 2,
+    stateHash: "c".repeat(64),
+    keyFingerprint: "e".repeat(64),
+  };
+  const request = {
+    organizationId: crypto.randomUUID(),
+    userId: crypto.randomUUID(),
+    requestedAt: "2026-04-07T12:00:00.000Z",
+    signerDeviceId: "root",
+    signerKeyFingerprint: "f".repeat(64),
+    membersHead: head,
+  };
+  // The schema gives a head's hashes no length. Just under the bound a
+  // request still verifies; over it, it is not valid, and nothing throws.
+  const long = (length: number) => ({
+    ...request,
+    membersHead: { ...head, stateHash: "c".repeat(length) },
+  });
+  const under = signOrganizationLeaveRequest(long(60_000), keys);
+  expect(isValidOrganizationLeaveRequest(under, keys.signingPublicKey)).toBe(
+    true,
+  );
+  const signed = signOrganizationLeaveRequest(request, keys);
+  expect(
+    isValidOrganizationLeaveRequest(
+      { ...signed, ...long(70_000) },
+      keys.signingPublicKey,
+    ),
+  ).toBe(false);
+  expect(
+    refusalOf(() => organizationLeaveRequestSigningBytes(long(70_000))),
+  ).toEqual([
+    "invalid_shape",
+    "organization request is larger than a keying request carries",
+  ]);
+  // A replacement's only field without a length is its signature.
+  expect(
+    refusalOf(() =>
+      verifyOrganizationReplacementAuthorization(
+        { ...payload, signature: "A".repeat(70_000) },
+        keys.signingPublicKey,
+      ),
+    ),
+  ).toEqual([
+    "signature_mismatch",
+    "Organization replacement signature is invalid",
+  ]);
+});
+
 test("a refused signature wins over what is refused behind it", () => {
   const own = { ...payload, organizationId: payload.replacesOrganizationId };
   // Signed by its holder: the signature holds, so what follows it answers.

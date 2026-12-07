@@ -6,7 +6,10 @@ import {
 import type { SigningKeyPair } from "../signing/generateKeyPair";
 import { sign } from "../signing/sign";
 import { decodeCanonicalSignature, verify } from "../signing/verify";
-import { organizationLeaveRequestFrame } from "./organizationKeying";
+import {
+  organizationLeaveRequestFrame,
+  organizationLeaveRequestFrameWithinBound,
+} from "./organizationKeying";
 
 type LeaveRequestPayload = Omit<OrganizationLeaveRequest, "signature">;
 
@@ -43,11 +46,9 @@ export function isValidOrganizationLeaveRequest(
 ): value is OrganizationLeaveRequest {
   const parsed = OrganizationLeaveRequestSchema.safeParse(value);
   if (!parsed.success) return false;
-  const signature = decodeCanonicalSignature(parsed.data.signature);
+  const { signature: encoded, ...payload } = parsed.data;
+  const signature = decodeCanonicalSignature(encoded);
   if (!signature) return false;
-  return verify(
-    signature,
-    organizationLeaveRequestSigningBytes(parsed.data),
-    publicKey,
-  );
+  const frame = organizationLeaveRequestFrameWithinBound(payload);
+  return frame !== null && verify(signature, frame, publicKey);
 }
