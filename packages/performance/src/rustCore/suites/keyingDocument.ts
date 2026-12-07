@@ -189,6 +189,96 @@ function coreContentKeyBundleVerifier(
   };
 }
 
+type WriteHeaderInput = Awaited<ReturnType<typeof writeHeaderInput>>;
+
+/**
+ * The header through `@tearleads/core` directly: one call that checks all of
+ * the header but its signature, with its writer's authorization through the
+ * path to the document's container, and the signature it answers with
+ * checked by the core's ML-DSA-87. Returns the header's hash, or null.
+ */
+function coreWriteHeaderVerifier(
+  context: SuiteContext,
+  input: WriteHeaderInput,
+): () => Uint8Array | null {
+  const keying = createDocumentKeyingServiceClient(context.transport);
+  const pqc = createPqcServiceClient(context.transport);
+  const { documentKekTargets, documentManifest, authorizingContainerPaths } =
+    input.documentAuthorization;
+  // The paths as the core reads them: no container here cites a principal.
+  const containers = authorizingContainerPaths
+    .flat()
+    .map(({ manifestHash, state }) => ({
+      manifestHash,
+      state: {
+        containerId: state.containerId,
+        organizationId: state.organizationId,
+        parentContainerId: state.parentContainerId,
+        parentManifestHash: state.parentManifestHash,
+        systemSlot: state.systemSlot,
+        directGrants: state.directGrants,
+      },
+      principals: [],
+    }));
+  const request = {
+    header: artifact(input.header),
+    writerPublicKey: input.writerPublicKey,
+    evidence: artifact({
+      expectedAccessManifestHash: input.expectedAccessManifestHash,
+      expectedTargetHash: input.expectedTargetHash,
+      expectedObject: input.expectedObject,
+      historical: false,
+      documentAuthorization: {
+        documentManifest: {
+          manifestHash: documentManifest.manifestHash,
+          state: documentManifest.state,
+        },
+        documentKekTargets: {
+          documentId: documentKekTargets.documentId,
+          linkSetManifestHash: documentKekTargets.linkSetManifestHash,
+          documentKeyTargetHash: documentKekTargets.documentKeyTargetHash,
+          targets: documentKekTargets.targets,
+        },
+        containers,
+        authorizingContainerPaths: [containers.map((_, place) => place)],
+      },
+    }),
+  };
+  return () => {
+    const { obligations, outcome } = keying.verifyWriteHeader(request);
+    const held = obligations.every(
+      ({ signature, message, publicKey }) =>
+        pqc.mlDsa87Verify({ signature, message, publicKey }).valid,
+    );
+    return held && obligations.length === 1 && outcome.case === "value"
+      ? outcome.value.headerHash
+      : null;
+  };
+}
+
+function writeHeaderOperation(
+  writeHeader: WriteHeaderInput,
+  verifyWriteHeaderInCore: () => Uint8Array | null,
+): OperationSpec {
+  return {
+    id: "keying-document.verify-write-header",
+    group: "Write header",
+    label: "Verify an authorized document write header",
+    iterationsPerSample: 120,
+    activeBackend: "rust-wasm",
+    runActive: async () => {
+      if (!(await verifyWriteHeader(writeHeader)).ok) {
+        throw new Error("write header refused");
+      }
+    },
+    runRust: () => {
+      if (!verifyWriteHeaderInCore()) {
+        throw new Error("write header refused");
+      }
+    },
+  };
+}
+
 type LinkSetManifestInput = Parameters<typeof verifyDocumentLinkSetManifest>[0];
 
 /**
@@ -291,6 +381,8 @@ async function prepare(
     linkSetManifest,
   );
 
+  const verifyWriteHeaderInCore = coreWriteHeaderVerifier(context, writeHeader);
+
   const verifiedHeader = await verifyWriteHeader(writeHeader);
   const verifiedBundle = await verifyDocumentContentKeyBundle(contentKeyBundle);
   const verifiedManifest = await verifyDocumentLinkSetManifest(linkSetManifest);
@@ -300,6 +392,10 @@ async function prepare(
   crossCheck(
     hex(verifyContentKeyBundleInCore()) === verifiedBundle.value.bundleHash,
     "the core and @tearleads/crypto disagree on a content-key bundle",
+  );
+  crossCheck(
+    hex(verifyWriteHeaderInCore()) === verifiedHeader.value.headerHash,
+    "the core and @tearleads/crypto disagree on a write header",
   );
   crossCheck(
     verifyLinkSetManifestInCore() === verifiedManifest.value.manifestHash,
@@ -328,18 +424,7 @@ async function prepare(
   );
 
   return [
-    {
-      id: "keying-document.verify-write-header",
-      group: "Write header",
-      label: "Verify an authorized document write header",
-      iterationsPerSample: 120,
-      activeBackend: "js",
-      runActive: async () => {
-        if (!(await verifyWriteHeader(writeHeader)).ok) {
-          throw new Error("write header refused");
-        }
-      },
-    },
+    writeHeaderOperation(writeHeader, verifyWriteHeaderInCore),
     {
       id: "keying-document.verify-content-key-bundle",
       group: "Document content key",

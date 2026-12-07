@@ -44,7 +44,7 @@ function eventEvidence(event: VerifyDocumentLinkSetManifestInput["event"]) {
 }
 
 /** A verified link set as the core reads it: its hash and where it links. */
-function linkSetEvidence(
+export function linkSetEvidence(
   manifest:
     | {
         readonly manifestHash?: unknown;

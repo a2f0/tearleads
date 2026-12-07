@@ -33,6 +33,8 @@ service DocumentKeyingService {
   rpc VerifyDocumentLinkSetSnapshot(VerifyDocumentLinkSetSnapshotRequest) returns (VerifyDocumentLinkSetSnapshotResponse);
   rpc VerifyAttachmentEvent(VerifyAttachmentEventRequest) returns (VerifyAttachmentEventResponse);
   rpc VerifyDocumentPurgeEvent(VerifyDocumentPurgeEventRequest) returns (VerifyDocumentPurgeEventResponse);
+  rpc ReadWriteHeader(ReadWriteHeaderRequest) returns (ReadWriteHeaderResponse);
+  rpc VerifyWriteHeader(VerifyWriteHeaderRequest) returns (VerifyWriteHeaderResponse);
 }
 
 // `domain` is a content record's nonce domain: the object, key epoch, suite,
@@ -47,6 +49,54 @@ message ContentRecordNonceDomainHashResponse {
   oneof outcome {
     bytes digest = 1;
     KeyingRefusal refusal = 2;
+  }
+}
+
+// A write header the core read. `header` is the canonical JSON of the
+// normalized header. For a header read to be signed, `signing_bytes` is what
+// its signature covers: the canonical JSON of the header framed under
+// `tearleads.keying.write-header-signing`. For a signed header,
+// `header_hash` is its SHA-256 framed under `tearleads.keying.write-header`.
+message WriteHeaderRead {
+  string header = 1;
+  bytes signing_bytes = 2;
+  bytes header_hash = 3;
+}
+
+// `header` is a write header, read as a signed one when `signed` is set. One
+// that is not signed is read to be signed: it must commit to the nonce domain
+// its own fields name.
+message ReadWriteHeaderRequest {
+  ArtifactJson header = 1;
+  bool signed = 2;
+}
+
+message ReadWriteHeaderResponse {
+  oneof outcome {
+    WriteHeaderRead value = 1;
+    KeyingRefusal refusal = 2;
+  }
+}
+
+// `header` is a signed write header and `writer_public_key` the key it names.
+// `evidence` holds what the caller expects of the header and, for a document
+// or a blob, the verified key targets and the paths that authorize the
+// writer: `{ expectedAccessManifestHash, expectedTargetHash, expectedObject,
+// historical, documentAuthorization, blobAuthorization }`, each authorization
+// holding its paths as `VerifyDocumentLinkSetManifestRequest.paths` does.
+message VerifyWriteHeaderRequest {
+  ArtifactJson header = 1;
+  bytes writer_public_key = 2;
+  ArtifactJson evidence = 3;
+}
+
+// The one obligation is the header's signature over its signing bytes, under
+// `writer_public_key`. Everything else is checked before it.
+message VerifyWriteHeaderResponse {
+  repeated SignatureObligation obligations = 1;
+  oneof outcome {
+    WriteHeaderRead value = 2;
+    KeyingRefusal refusal = 3;
   }
 }
 

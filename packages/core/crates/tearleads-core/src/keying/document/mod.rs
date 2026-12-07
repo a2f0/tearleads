@@ -6,6 +6,7 @@ mod content_key_bridge;
 mod content_key_bundle;
 mod content_key_bundle_verification;
 mod content_key_keyring;
+pub mod header;
 mod js;
 
 pub use self::content_key_bridge::{

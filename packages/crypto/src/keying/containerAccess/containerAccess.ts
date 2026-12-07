@@ -48,7 +48,6 @@ export {
   deriveContainerAccessManifest,
 } from "./containerAccessState";
 export {
-  containerAccessLevelRank,
   principalPolicyMatchesReference,
   resolveContainerPathUserAccessLevel,
   resolveHistoricalContainerPathUserAccessLevel,

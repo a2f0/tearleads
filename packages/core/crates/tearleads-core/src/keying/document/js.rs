@@ -189,4 +189,16 @@ impl<'t> ValueSet<'t> {
             |text| self.has_text(text),
         )
     }
+
+    /// How many values the set holds.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.texts.len() + self.others.len()
+    }
+
+    /// Whether the set holds nothing.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
 }

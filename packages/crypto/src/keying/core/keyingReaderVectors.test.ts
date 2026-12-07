@@ -40,7 +40,7 @@ import {
   readAccessEventName,
   readBundleSignerDeviceId,
   readWriterDeviceId,
-} from "./signedName";
+} from "./signedName.testFixtures";
 
 /*
  * The readers of shared.ts and signedName.ts, recorded for their mirrors in
