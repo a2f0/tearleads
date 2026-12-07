@@ -1,9 +1,25 @@
+import type { SignatureObligation } from "@tearleads/core";
 import { base64ToBytes } from "@tearleads/encoding";
 import {
   MAX_USER_DEVICE_STATE_VERSION,
   MAX_USER_DEVICES,
 } from "@tearleads/validators/util";
-import { toFingerprint } from "../../primitives/fingerprint";
+import { bytesToHex } from "../../primitives/hex";
+import { verifyHistorySignature } from "../../signing/verifiedHistorySignature";
+import {
+  MAX_SIGNATURE_BATCH_ITEMS,
+  type SignatureVerificationInput,
+} from "../../signing/verifyBatch";
+import {
+  type ArtifactJson,
+  encodeArtifactJson,
+  MAX_KEYING_ARTIFACT_JSON_LENGTH,
+} from "../core/artifactJson";
+import {
+  type KeyingOutcome,
+  type SignatureDischarge,
+  settleKeyingOutcome,
+} from "../core/coreKeying";
 import {
   assertExactKeys,
   normalizeSortedUniqueArray,
@@ -13,29 +29,27 @@ import {
   throwVerification,
   toVerificationResult,
 } from "../core/shared";
+import { userDeviceStateClient } from "../core/userDeviceStateClient";
 import type { KeyingVerificationResult } from "../core/verificationError";
 import {
-  assertUserDeviceStateSignature,
-  computeUserDeviceStateHash,
-  createUserDeviceStateSignatureChecks,
+  historySignaturePrefix,
   normalizeSignedUserDeviceState,
-  toUnsignedUserDeviceState,
 } from "./userDeviceState";
-import { readFingerprintedKey, readUuid } from "./userDeviceStateFields";
-import {
-  addedUserDevices,
-  getUserDeviceStateTransitionMismatch,
-  throwUserDeviceStateTransitionError,
-} from "./userDeviceStateTransition";
+import { readUuid } from "./userDeviceStateFields";
 import type {
   SignedUserDeviceState,
   UserDeviceChainDevice,
-  UserDeviceChainKeyEpoch,
   UserDeviceChainProgress,
   UserDeviceStateCheckpoint,
   UserDeviceStateLink,
   UserRootIdentity,
 } from "./userDeviceStateTypes";
+import {
+  trustedUserDeviceChain,
+  USER_DEVICE_STATE_LINK_BOUND,
+  type UserDeviceChainAdvance,
+  userDeviceStateFromValue,
+} from "./userDeviceWire";
 
 export interface NormalizedUserDeviceStateLink {
   readonly state: SignedUserDeviceState;
@@ -85,160 +99,217 @@ export function normalizeUserDeviceStateLink(
   };
 }
 
-async function assertRootIdentity(
-  identity: UserRootIdentity,
-  bound: {
-    readonly userId: string;
-    readonly rootSigningKeyFingerprint: string;
-    readonly rootRecoveryKeyFingerprint: string;
-  },
-): Promise<void> {
-  if (
-    identity.userId !== bound.userId ||
-    (await toFingerprint(identity.rootSigningPublicKey)) !==
-      bound.rootSigningKeyFingerprint ||
-    (await toFingerprint(identity.rootRecoveryPublicKey)) !==
-      bound.rootRecoveryKeyFingerprint
-  ) {
-    throwVerification(
-      "object_mismatch",
-      "user device state does not belong to the pinned root identity",
-    );
-  }
+/** Checks a chain's signatures together, remembering each it accepts. */
+function historySignatureBatchPrefix(
+  signatures: readonly SignatureVerificationInput[],
+): number {
+  return verifyHistorySignature.acceptedPrefixLength(signatures);
 }
 
-/** The devices a link adds, with keys proven against their signed fingerprints. */
-async function readAddedDevices(
-  previous: UserDeviceChainProgress | null,
-  link: NormalizedUserDeviceStateLink,
-): Promise<UserDeviceChainDevice[]> {
-  const added = addedUserDevices(previous, link.state);
-  if (
-    added.length !== link.addedDeviceKeys.length ||
-    added.some(
-      (device, index) =>
-        device.deviceId !== link.addedDeviceKeys[index]?.deviceId,
-    )
-  ) {
-    throwVerification(
-      "missing_dependency",
-      "user device state link must carry keys for exactly the devices it adds",
-    );
-  }
-  return Promise.all(
-    added.map(async (device, index) => {
-      const keys = link.addedDeviceKeys[index];
-      return {
-        deviceId: device.deviceId,
-        signingPublicKey: await readFingerprintedKey({
-          suite: "ML-DSA-87",
-          fingerprint: device.signingKeyFingerprint,
-          label: "user device signing public key",
-          value: keys?.signingPublicKey,
-        }),
-        signingKeyFingerprint: device.signingKeyFingerprint,
-        encapsulationPublicKey: await readFingerprintedKey({
-          suite: "ML-KEM-1024",
-          fingerprint: device.encapsulationKeyFingerprint,
-          label: "user device encapsulation public key",
-          value: keys?.encapsulationPublicKey,
-        }),
-        encapsulationKeyFingerprint: device.encapsulationKeyFingerprint,
-        addedAt: device.addedAt,
-        addedVersion: link.state.version,
-        removedVersion: null,
-      };
-    }),
-  );
+interface ChainRun {
+  readonly identity: UserRootIdentity;
+  readonly progress: UserDeviceChainProgress | null;
+  readonly links: Iterable<unknown>;
+  /** The links are a chain's, read with `verifyUserDeviceChain`'s rules. */
+  readonly wholeChain: boolean;
+  readonly discharge: SignatureDischarge;
 }
 
-/** The key epoch a link opens, or null when it keeps the head's. */
-async function readOpenedKeyEpoch(
-  previous: UserDeviceChainProgress | null,
-  link: NormalizedUserDeviceStateLink,
-): Promise<UserDeviceChainKeyEpoch | null> {
-  const { state, userEncryptionPublicKey } = link;
-  const opens = !previous || state.keyEpoch !== previous.head.keyEpoch;
-  if (!opens) {
-    if (userEncryptionPublicKey !== null) {
-      throwVerification(
-        "invalid_shape",
-        "user device state link repeats a user encryption key the chain holds",
-      );
+/** The links of one request, as they cross. */
+interface LinkWindow {
+  readonly links: ArtifactJson[];
+  /** A link read and held for the next request. */
+  readonly next: ArtifactJson | null;
+  /** What a link that cannot cross was refused with. */
+  readonly refused: { readonly error: unknown } | null;
+  /** No link is left to read. */
+  readonly done: boolean;
+}
+
+/**
+ * Reads the links of one request: no more than `room` signatures may still be
+ * held, and no more text than one request carries. A link is read only when
+ * the request has room for it, as the verifier reads a link only once the
+ * signatures held before it have settled.
+ */
+function readLinkWindow(
+  links: Iterator<unknown>,
+  held: ArtifactJson | null,
+  room: number,
+): LinkWindow {
+  const window: ArtifactJson[] = [];
+  let length = 0;
+  let pending = held;
+  for (;;) {
+    if (window.length >= room) {
+      return { links: window, next: pending, refused: null, done: false };
     }
-    return null;
+    if (!pending) {
+      const read = links.next();
+      if (read.done) {
+        return { links: window, next: null, refused: null, done: true };
+      }
+      try {
+        pending = encodeArtifactJson(read.value, USER_DEVICE_STATE_LINK_BOUND);
+      } catch (error) {
+        return { links: window, next: null, refused: { error }, done: true };
+      }
+    }
+    if (
+      window.length > 0 &&
+      length + pending.json.length > MAX_KEYING_ARTIFACT_JSON_LENGTH
+    ) {
+      return { links: window, next: pending, refused: null, done: false };
+    }
+    window.push(pending);
+    length += pending.json.length;
+    pending = null;
   }
-  return {
-    keyEpoch: state.keyEpoch,
-    userEncryptionPublicKey: await readFingerprintedKey({
-      suite: "ML-KEM-1024",
-      fingerprint: state.userEncryptionKeyFingerprint,
-      label: "user encryption public key",
-      value: userEncryptionPublicKey,
-    }),
-    userEncryptionKeyFingerprint: state.userEncryptionKeyFingerprint,
-    openedVersion: state.version,
-  };
 }
 
-function signerPublicKey(
-  identity: UserRootIdentity,
-  previous: UserDeviceChainProgress | null,
-  state: SignedUserDeviceState,
-): Uint8Array {
-  if (state.signerKind === "root") return identity.rootSigningPublicKey;
-  const signer = previous?.devices.find(
-    (device) => device.deviceId === state.signerDeviceId,
+function hashes(stateHashes: Uint8Array): string[] {
+  const hex = bytesToHex(stateHashes);
+  return Array.from({ length: hex.length / 64 }, (_, index) =>
+    hex.slice(index * 64, (index + 1) * 64),
   );
-  if (!signer) {
-    throwVerification("unauthorized", "user device state signer is unknown");
-  }
-  return base64ToBytes(signer.signingPublicKey);
 }
 
-async function advance(
-  input: {
-    readonly identity: UserRootIdentity;
-    readonly progress: UserDeviceChainProgress | null;
-    readonly link: unknown;
-  },
-  assertSignature: typeof assertUserDeviceStateSignature,
-): Promise<UserDeviceChainProgress> {
-  const { identity, progress } = input;
-  const link = normalizeUserDeviceStateLink(input.link);
-  const { state } = link;
-  await assertRootIdentity(identity, state);
-  if (progress) await assertRootIdentity(identity, progress);
-  const mismatch = getUserDeviceStateTransitionMismatch({
-    previous: progress,
-    next: state,
-  });
-  if (mismatch) throwUserDeviceStateTransitionError(mismatch);
-  const added = await readAddedDevices(progress, link);
-  const opened = await readOpenedKeyEpoch(progress, link);
-  // Every cheap refusal is above: one ML-DSA verification is the costly step.
-  await assertSignature(state, signerPublicKey(identity, progress, state));
-  const head = toUnsignedUserDeviceState(state);
-  const kept = new Set(state.devices.map((device) => device.deviceId));
+/** `progress` extended by what the links of one request added to it. */
+function extendProgress(
+  progress: UserDeviceChainProgress | null,
+  advance: UserDeviceChainAdvance,
+): UserDeviceChainProgress | null {
+  // No link was read: the chain is the one given.
+  if (!advance.head) return progress;
+  const head = userDeviceStateFromValue(advance.head);
+  const removed = new Map(
+    advance.removedDeviceIndexes.map((position, index) => [
+      position,
+      advance.removedDeviceVersions[index],
+    ]),
+  );
   return {
-    userId: state.userId,
-    rootSigningKeyFingerprint: state.rootSigningKeyFingerprint,
-    rootRecoveryKeyFingerprint: state.rootRecoveryKeyFingerprint,
+    userId: head.userId,
+    rootSigningKeyFingerprint: head.rootSigningKeyFingerprint,
+    rootRecoveryKeyFingerprint: head.rootRecoveryKeyFingerprint,
     head,
     stateHashes: [
       ...(progress?.stateHashes ?? []),
-      await computeUserDeviceStateHash(head),
+      ...hashes(advance.stateHashes),
     ],
     devices: [
-      ...(progress?.devices ?? []).map((device) =>
-        device.removedVersion === null && !kept.has(device.deviceId)
-          ? { ...device, removedVersion: state.version }
-          : device,
-      ),
-      ...added,
+      ...(progress?.devices ?? []).map((device, index) => {
+        const removedVersion = removed.get(index);
+        return removedVersion === undefined
+          ? device
+          : { ...device, removedVersion };
+      }),
+      ...advance.addedDevices.map((device) => ({
+        deviceId: device.deviceId,
+        signingPublicKey: device.signingPublicKey,
+        signingKeyFingerprint: device.signingKeyFingerprint,
+        encapsulationPublicKey: device.encapsulationPublicKey,
+        encapsulationKeyFingerprint: device.encapsulationKeyFingerprint,
+        addedAt: device.addedAt,
+        addedVersion: device.addedVersion,
+        removedVersion: device.removedVersion ?? null,
+      })),
     ],
-    keyEpochs: [...(progress?.keyEpochs ?? []), ...(opened ? [opened] : [])],
+    keyEpochs: [
+      ...(progress?.keyEpochs ?? []),
+      ...advance.openedKeyEpochs.map((epoch) => ({
+        keyEpoch: epoch.keyEpoch,
+        userEncryptionPublicKey: epoch.userEncryptionPublicKey,
+        userEncryptionKeyFingerprint: epoch.userEncryptionKeyFingerprint,
+        openedVersion: epoch.openedVersion,
+      })),
+    ],
   };
+}
+
+const NOTHING_ASKED: KeyingOutcome<null> = { case: "value", value: null };
+
+/**
+ * Asks the core to read one request's links against `progress`, and answers
+ * the signatures it named, its outcome, and the chain those links leave.
+ *
+ * With no link to read there is nothing to ask but a chain's own rules, once:
+ * that saved progress is the pinned identity's, and that there is a genesis.
+ * A link that could not cross is refused ahead of the second.
+ */
+function readLinks(
+  run: ChainRun,
+  progress: UserDeviceChainProgress | null,
+  window: LinkWindow,
+  first: boolean,
+): {
+  readonly obligations: readonly SignatureObligation[];
+  readonly outcome: KeyingOutcome<unknown>;
+  readonly progress: UserDeviceChainProgress | null;
+} {
+  const chainRules =
+    first && run.wholeChain && (!window.refused || progress !== null);
+  if (window.links.length === 0 && !chainRules) {
+    return { obligations: [], outcome: NOTHING_ASKED, progress };
+  }
+  const { obligations, outcome } = userDeviceStateClient.verifyUserDeviceChain({
+    userId: run.identity.userId,
+    rootSigningPublicKey: run.identity.rootSigningPublicKey,
+    rootRecoveryPublicKey: run.identity.rootRecoveryPublicKey,
+    progress: progress ? trustedUserDeviceChain(progress, true) : undefined,
+    links: window.links,
+    wholeChain: first && run.wholeChain,
+  });
+  return {
+    obligations,
+    outcome,
+    progress:
+      outcome.case === "value"
+        ? extendProgress(progress, outcome.value)
+        : progress,
+  };
+}
+
+/**
+ * Reads links against a chain in `@tearleads/core` (`keying/device/chain.rs`)
+ * and checks the signatures it names here.
+ *
+ * The core reads a link against links whose signatures are still held, at
+ * most `MAX_SIGNATURE_BATCH_ITEMS` of them, and nothing leaves before they
+ * settle, progress or refusal: if a held signature is refused, that is the
+ * outcome, as it is one link at a time, and whatever was read past it is
+ * discarded.
+ */
+async function runChain(run: ChainRun): Promise<UserDeviceChainProgress> {
+  const links = run.links[Symbol.iterator]();
+  let progress = run.progress;
+  let held: SignatureObligation[] = [];
+  let next: ArtifactJson | null = null;
+  for (let first = true; ; first = false) {
+    const window = readLinkWindow(
+      links,
+      next,
+      MAX_SIGNATURE_BATCH_ITEMS - held.length,
+    );
+    const read = readLinks(run, progress, window, first);
+    next = window.next;
+    progress = read.progress;
+    held = [...held, ...read.obligations];
+    const settles =
+      read.outcome.case !== "value" ||
+      window.done ||
+      held.length >= MAX_SIGNATURE_BATCH_ITEMS;
+    if (settles) {
+      await settleKeyingOutcome(held, read.outcome, run.discharge);
+      held = [];
+    }
+    if (window.refused) throw window.refused.error;
+    if (window.done) break;
+  }
+  if (!progress) {
+    throw new Error("@tearleads/core accepted a user device chain of no state");
+  }
+  return progress;
 }
 
 /**
@@ -250,7 +321,15 @@ export function advanceUserDeviceChain(input: {
   readonly progress: UserDeviceChainProgress | null;
   readonly link: UserDeviceStateLink;
 }): Promise<KeyingVerificationResult<UserDeviceChainProgress>> {
-  return runVerifier(() => advance(input, assertUserDeviceStateSignature));
+  return runVerifier(() =>
+    runChain({
+      identity: input.identity,
+      progress: input.progress,
+      links: [input.link],
+      wholeChain: false,
+      discharge: historySignaturePrefix,
+    }),
+  );
 }
 
 /** Verifies `links` in order, starting from genesis or from `progress`. */
@@ -259,36 +338,15 @@ export function verifyUserDeviceChain(input: {
   readonly progress?: UserDeviceChainProgress | null;
   readonly links: readonly UserDeviceStateLink[];
 }): Promise<KeyingVerificationResult<UserDeviceChainProgress>> {
-  return runVerifier(async () => {
-    let progress = input.progress ?? null;
-    // With no link to verify, nothing else ties saved progress to `identity`.
-    if (progress) await assertRootIdentity(input.identity, progress);
-    // Signatures are held and verified together, so a link is read against
-    // links whose signatures are still held. Nothing leaves before they
-    // settle, progress or refusal: if a held signature is refused, that is
-    // the outcome, as it is one link at a time, and whatever was read past it
-    // is discarded.
-    const signatures = createUserDeviceStateSignatureChecks();
-    try {
-      for (const link of input.links) {
-        progress = await advance(
-          { identity: input.identity, progress, link },
-          signatures.hold,
-        );
-      }
-    } catch (error) {
-      signatures.settle();
-      throw error;
-    }
-    signatures.settle();
-    if (!progress) {
-      throwVerification(
-        "missing_dependency",
-        "user device chain has no genesis state",
-      );
-    }
-    return progress;
-  });
+  return runVerifier(() =>
+    runChain({
+      identity: input.identity,
+      progress: input.progress ?? null,
+      links: input.links,
+      wholeChain: true,
+      discharge: historySignatureBatchPrefix,
+    }),
+  );
 }
 
 export function userDeviceStateCheckpoint(

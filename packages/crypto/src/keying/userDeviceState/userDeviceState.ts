@@ -1,273 +1,48 @@
 import { bytesToBase64 } from "@tearleads/encoding";
-import {
-  MAX_DEVICE_SIGNED_USER_DEVICE_STATE_VERSION,
-  MAX_DEVICE_SIGNED_USER_KEY_EPOCH,
-  MAX_USER_DEVICE_STATE_VERSION,
-  MAX_USER_DEVICES,
-  MAX_USER_KEY_EPOCH,
-} from "@tearleads/validators/util";
-import { toFingerprint } from "../../primitives/fingerprint";
-import { createDeferredSignatureChecks } from "../../signing/deferredSignatureChecks";
+import { isPlainObject } from "@tearleads/validators/isPlainObject";
 import { sign } from "../../signing/sign";
 import { verifyHistorySignature } from "../../signing/verifiedHistorySignature";
-import { decodeCanonicalSignature } from "../../signing/verify";
 import type { SignatureVerificationInput } from "../../signing/verifyBatch";
-import {
-  computeKeyingDomainHash,
-  encodeDomainPayload,
-} from "../core/canonical";
-import type { KeyingCanonicalPayload } from "../core/canonicalJsonTypes";
-import {
-  assertExactKeys,
-  normalizeSortedUniqueArray,
-  readHashString,
-  readNullableHashString,
-  readPositiveInteger,
-  readSignedAt,
-  readString,
-  throwVerification,
-} from "../core/shared";
-import { readSealedUserDeviceDescriptor } from "./userDeviceDescriptor";
-import { readSealedUserDeviceLabel } from "./userDeviceLabel";
-import { readUuid } from "./userDeviceStateFields";
-import {
-  type SignedUserDeviceState,
-  type UnsignedUserDeviceState,
-  USER_DEVICE_STATE_SUITE,
-  type UserDeviceEntry,
-  type UserDeviceStateSignerKind,
+import { encodeArtifactJson } from "../core/artifactJson";
+import { digestHex, settleKeyingOutcome } from "../core/coreKeying";
+import { throwCoreRefusal } from "../core/coreRefusal";
+import { userDeviceStateClient } from "../core/userDeviceStateClient";
+import type {
+  SignedUserDeviceState,
+  UnsignedUserDeviceState,
 } from "./userDeviceStateTypes";
+import {
+  USER_DEVICE_STATE_BOUND,
+  userDeviceStateFromValue,
+} from "./userDeviceWire";
 
-const LABEL = "user device state";
-const UNSIGNED_KEYS = [
-  "devices",
-  "keyEnvelopesHash",
-  "keyEpoch",
-  "prevStateHash",
-  "rootRecoveryKeyFingerprint",
-  "rootSigningKeyFingerprint",
-  "sealedUserKeyringHash",
-  "signedAt",
-  "signerDeviceId",
-  "signerKeyFingerprint",
-  "signerKind",
-  "suite",
-  "userEncryptionKeyFingerprint",
-  "userId",
-  "version",
-] as const;
+/*
+ * A user's signed device state, read by `@tearleads/core`
+ * (`keying/device/state.rs`): its canonical form, its hash, and the bytes its
+ * signature covers. Signing stays here, with the private key.
+ */
 
-function readEncryptedLabel(value: unknown, label: string): string | null {
-  if (value === null) return null;
-  return readSealedUserDeviceLabel(value, `${label}.encryptedLabel`).base64;
-}
-
-function readEncryptedDescriptor(value: unknown, label: string): string | null {
-  if (value === null) return null;
-  return readSealedUserDeviceDescriptor(value, `${label}.encryptedDescriptor`)
-    .base64;
-}
-
-function normalizeUserDeviceEntry(value: unknown): UserDeviceEntry {
-  const label = `${LABEL}.devices[]`;
-  const record = assertExactKeys(
-    value,
-    [
-      "addedAt",
-      "deviceId",
-      "encapsulationKeyFingerprint",
-      "encryptedDescriptor",
-      "encryptedLabel",
-      "signingKeyFingerprint",
-    ],
-    label,
-  );
+/** A state in canonical form, with what the core derives from it. */
+function normalized(value: unknown, signed: boolean) {
+  const { outcome } = userDeviceStateClient.normalizeUserDeviceState({
+    state: encodeArtifactJson(value, USER_DEVICE_STATE_BOUND),
+    signed,
+  });
+  if (outcome.case !== "value") {
+    return throwCoreRefusal(outcome.value);
+  }
   return {
-    deviceId: readUuid(record, "deviceId", label),
-    signingKeyFingerprint: readHashString(
-      record,
-      "signingKeyFingerprint",
-      label,
-    ),
-    encapsulationKeyFingerprint: readHashString(
-      record,
-      "encapsulationKeyFingerprint",
-      label,
-    ),
-    addedAt: readSignedAt(record, "addedAt", label),
-    encryptedLabel: readEncryptedLabel(record.encryptedLabel, label),
-    encryptedDescriptor: readEncryptedDescriptor(
-      record.encryptedDescriptor,
-      label,
-    ),
+    state: userDeviceStateFromValue(outcome.value.state),
+    signature: outcome.value.signature,
+    stateHash: outcome.value.stateHash,
+    signingBytes: outcome.value.signingBytes,
   };
-}
-
-function readDevices(value: unknown): UserDeviceEntry[] {
-  if (!Array.isArray(value) || value.length > MAX_USER_DEVICES) {
-    throwVerification(
-      "invalid_shape",
-      `${LABEL}.devices must be an array of at most ${MAX_USER_DEVICES} devices`,
-    );
-  }
-  return normalizeSortedUniqueArray(
-    value,
-    normalizeUserDeviceEntry,
-    (device) => device.deviceId,
-    `${LABEL}.devices`,
-  );
-}
-
-function readSignerKind(value: unknown): UserDeviceStateSignerKind {
-  if (value !== "device" && value !== "root") {
-    throwVerification("invalid_domain", `${LABEL}.signerKind is unsupported`);
-  }
-  return value;
-}
-
-/** Every key a state names must be a different key. */
-function assertDistinctKeys(state: UnsignedUserDeviceState): void {
-  const signing = new Set([state.rootSigningKeyFingerprint]);
-  const encapsulation = new Set([
-    state.rootRecoveryKeyFingerprint,
-    state.userEncryptionKeyFingerprint,
-  ]);
-  if (encapsulation.size !== 2) {
-    throwVerification(
-      "duplicate_entry",
-      `${LABEL} reuses the recovery key as the user encryption key`,
-    );
-  }
-  for (const device of state.devices) {
-    if (
-      signing.has(device.signingKeyFingerprint) ||
-      encapsulation.has(device.encapsulationKeyFingerprint)
-    ) {
-      throwVerification(
-        "duplicate_entry",
-        `${LABEL}.devices reuses a key another entry or the root holds`,
-      );
-    }
-    signing.add(device.signingKeyFingerprint);
-    encapsulation.add(device.encapsulationKeyFingerprint);
-  }
-}
-
-function assertSigner(state: UnsignedUserDeviceState): void {
-  if (state.signerKind === "root") {
-    if (
-      state.signerDeviceId !== null ||
-      state.signerKeyFingerprint !== state.rootSigningKeyFingerprint
-    ) {
-      throwVerification(
-        "signer_mismatch",
-        `${LABEL} names a root signer that is not the root signing key`,
-      );
-    }
-    return;
-  }
-  // A device may sign its own removal, so it need not be in `devices`. The
-  // signer's key is its entry's when it has one, and no other entry's ever.
-  const entry = state.devices.find(
-    (device) => device.deviceId === state.signerDeviceId,
-  );
-  if (
-    state.signerDeviceId === null ||
-    state.signerKeyFingerprint === state.rootSigningKeyFingerprint ||
-    state.devices.some(
-      (device) =>
-        (device === entry) !==
-        (device.signingKeyFingerprint === state.signerKeyFingerprint),
-    )
-  ) {
-    throwVerification(
-      "signer_mismatch",
-      `${LABEL} names a device signer inconsistent with its devices`,
-    );
-  }
-  if (
-    state.version > MAX_DEVICE_SIGNED_USER_DEVICE_STATE_VERSION ||
-    state.keyEpoch > MAX_DEVICE_SIGNED_USER_KEY_EPOCH
-  ) {
-    throwVerification(
-      "unauthorized",
-      `${LABEL} version or key epoch is reserved for the root identity`,
-    );
-  }
 }
 
 export function normalizeUnsignedUserDeviceState(
   value: unknown,
 ): UnsignedUserDeviceState {
-  const record = assertExactKeys(value, UNSIGNED_KEYS, LABEL);
-  if (record.suite !== USER_DEVICE_STATE_SUITE) {
-    throwVerification("invalid_domain", `${LABEL}.suite is unsupported`);
-  }
-  const version = readPositiveInteger(record, "version", LABEL);
-  const keyEpoch = readPositiveInteger(record, "keyEpoch", LABEL);
-  // A key epoch opens at version 1 and advances by at most one per version.
-  if (
-    version > MAX_USER_DEVICE_STATE_VERSION ||
-    keyEpoch > version ||
-    keyEpoch > MAX_USER_KEY_EPOCH
-  ) {
-    throwVerification(
-      "invalid_shape",
-      `${LABEL} version or key epoch is out of range`,
-    );
-  }
-  const signerKind = readSignerKind(record.signerKind);
-  const state: UnsignedUserDeviceState = {
-    suite: USER_DEVICE_STATE_SUITE,
-    userId: readUuid(record, "userId", LABEL),
-    version,
-    prevStateHash: readNullableHashString(record, "prevStateHash", LABEL),
-    keyEpoch,
-    rootSigningKeyFingerprint: readHashString(
-      record,
-      "rootSigningKeyFingerprint",
-      LABEL,
-    ),
-    rootRecoveryKeyFingerprint: readHashString(
-      record,
-      "rootRecoveryKeyFingerprint",
-      LABEL,
-    ),
-    userEncryptionKeyFingerprint: readHashString(
-      record,
-      "userEncryptionKeyFingerprint",
-      LABEL,
-    ),
-    devices: readDevices(record.devices),
-    keyEnvelopesHash: readHashString(record, "keyEnvelopesHash", LABEL),
-    sealedUserKeyringHash: readNullableHashString(
-      record,
-      "sealedUserKeyringHash",
-      LABEL,
-    ),
-    signedAt: readSignedAt(record, "signedAt", LABEL),
-    signerKind,
-    signerDeviceId:
-      record.signerDeviceId === null
-        ? null
-        : readUuid(record, "signerDeviceId", LABEL),
-    signerKeyFingerprint: readHashString(record, "signerKeyFingerprint", LABEL),
-  };
-  if ((state.prevStateHash === null) !== (state.version === 1)) {
-    throwVerification(
-      "invalid_shape",
-      `${LABEL}.prevStateHash must be null exactly at version 1`,
-    );
-  }
-  if ((state.sealedUserKeyringHash === null) !== (state.keyEpoch === 1)) {
-    throwVerification(
-      "invalid_shape",
-      `${LABEL}.sealedUserKeyringHash must be null exactly at key epoch 1`,
-    );
-  }
-  assertDistinctKeys(state);
-  assertSigner(state);
-  return state;
+  return normalized(value, false).state;
 }
 
 export function toUnsignedUserDeviceState(
@@ -295,20 +70,16 @@ export function toUnsignedUserDeviceState(
 export function normalizeSignedUserDeviceState(
   value: unknown,
 ): SignedUserDeviceState {
-  const record = assertExactKeys(value, [...UNSIGNED_KEYS, "signature"], LABEL);
-  const { signature: _signature, ...unsigned } = record;
-  return {
-    ...normalizeUnsignedUserDeviceState(unsigned),
-    signature: readString(record, "signature", LABEL),
-  };
-}
-
-function signingBytes(state: UnsignedUserDeviceState): Uint8Array {
-  const payload: KeyingCanonicalPayload<UnsignedUserDeviceState> = state;
-  return encodeDomainPayload(
-    "tearleads.keying.user-device-state-signing",
-    payload,
-  );
+  const { state, signature } = normalized(value, true);
+  // The core accepted a signature it could not answer with: any string that
+  // is not empty is one, and a string with a lone surrogate is no Protobuf
+  // string. It is the one this state holds.
+  const { signature: held = signature } =
+    signature === undefined && isPlainObject(value) ? value : {};
+  if (typeof held !== "string") {
+    throw new Error("@tearleads/core answered without a state's signature");
+  }
+  return { ...state, signature: held };
 }
 
 /**
@@ -319,44 +90,30 @@ function signingBytes(state: UnsignedUserDeviceState): Uint8Array {
 export async function computeUserDeviceStateHash(
   state: UnsignedUserDeviceState,
 ): Promise<string> {
-  const payload: KeyingCanonicalPayload<UnsignedUserDeviceState> =
-    normalizeUnsignedUserDeviceState(toUnsignedUserDeviceState(state));
-  return computeKeyingDomainHash("tearleads.keying.user-device-state", payload);
+  const { stateHash } = normalized(toUnsignedUserDeviceState(state), false);
+  return digestHex({ case: "digest", value: stateHash });
 }
 
 export async function signUserDeviceState(
   state: UnsignedUserDeviceState,
   signingPrivateKey: Uint8Array,
 ): Promise<SignedUserDeviceState> {
-  const normalized = normalizeUnsignedUserDeviceState(state);
+  const { state: unsigned, signingBytes } = normalized(state, false);
   return {
-    ...normalized,
-    signature: bytesToBase64(sign(signingBytes(normalized), signingPrivateKey)),
+    ...unsigned,
+    signature: bytesToBase64(sign(signingBytes, signingPrivateKey)),
   };
 }
 
-/** The refusals that need no signature mathematics, then what is left to verify. */
-async function signatureToVerify(
-  state: SignedUserDeviceState,
-  signerPublicKey: Uint8Array,
-): Promise<SignatureVerificationInput> {
-  if ((await toFingerprint(signerPublicKey)) !== state.signerKeyFingerprint) {
-    throwVerification(
-      "signer_mismatch",
-      `${LABEL} signer fingerprint does not match the signer public key`,
-    );
-  }
-  const signature = decodeCanonicalSignature(state.signature);
-  if (!signature) throwSignatureInvalid();
-  return {
-    signature,
-    message: signingBytes(toUnsignedUserDeviceState(state)),
-    publicKey: signerPublicKey,
-  };
-}
-
-function throwSignatureInvalid(): never {
-  throwVerification("signature_mismatch", `${LABEL} signature is invalid`);
+/** Checks each signature alone, as a verifier of one state does. */
+export function historySignaturePrefix(
+  signatures: readonly SignatureVerificationInput[],
+): number {
+  const refused = signatures.findIndex(
+    ({ signature, message, publicKey }) =>
+      !verifyHistorySignature(signature, message, publicKey),
+  );
+  return refused < 0 ? signatures.length : refused;
 }
 
 /**
@@ -367,34 +124,13 @@ export async function assertUserDeviceStateSignature(
   state: SignedUserDeviceState,
   signerPublicKey: Uint8Array,
 ): Promise<void> {
-  const { signature, message, publicKey } = await signatureToVerify(
-    state,
+  const response = userDeviceStateClient.checkUserDeviceStateSignature({
+    state: encodeArtifactJson(state, USER_DEVICE_STATE_BOUND),
     signerPublicKey,
+  });
+  await settleKeyingOutcome(
+    response.obligations,
+    response.outcome,
+    historySignaturePrefix,
   );
-  if (!verifyHistorySignature(signature, message, publicKey)) {
-    throwSignatureInvalid();
-  }
-}
-
-/**
- * `assertUserDeviceStateSignature` for a run of states whose signatures are
- * verified together. `hold` refuses at once what needs no mathematics and
- * holds the signature; nothing held is verified until `settle`, so a caller
- * must settle before it reports anything, a refusal included.
- */
-export function createUserDeviceStateSignatureChecks() {
-  const held = createDeferredSignatureChecks(verifyHistorySignature);
-  return {
-    async hold(
-      state: SignedUserDeviceState,
-      signerPublicKey: Uint8Array,
-    ): Promise<void> {
-      if (!held.hold(await signatureToVerify(state, signerPublicKey))) {
-        throwSignatureInvalid();
-      }
-    },
-    settle(): void {
-      if (!held.settle()) throwSignatureInvalid();
-    },
-  };
 }

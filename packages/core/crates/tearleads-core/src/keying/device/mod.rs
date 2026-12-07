@@ -1,5 +1,20 @@
 //! User device keying: a user's signed device chain, its key epochs and
 //! keyrings, and device pairing. `UserDeviceStateService` answers from here.
+//!
+//! - [`state`] reads one signed state in canonical form and hashes it;
+//!   [`entry`] holds its parts.
+//! - [`transition`] decides whether a state may follow a verified chain.
+//! - [`link`] and [`chain`] read links, each a state with the public keys it
+//!   introduces, against the chain verified so far, which [`progress`] holds.
+//! - [`fields`] holds the readers these share.
+
+pub mod chain;
+pub mod entry;
+pub mod fields;
+pub mod link;
+pub mod progress;
+pub mod state;
+pub mod transition;
 
 use super::{Draft, JsValue, KeyingResult, canonical_text, refuse_error};
 use crate::hash::sha256_bytes;
@@ -43,3 +58,9 @@ pub fn device_pairing_commitment(pairing: JsValue<'_>) -> KeyingResult<[u8; 32]>
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod vector_chain;
+#[cfg(test)]
+pub(crate) mod vector_scene;
+#[cfg(test)]
+mod vector_tests;

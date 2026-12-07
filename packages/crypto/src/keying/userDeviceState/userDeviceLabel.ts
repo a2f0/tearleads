@@ -23,7 +23,7 @@ function additionalData(input: {
 }
 
 /** A sealed label is canonical base64 of an IV, 1 to 128 bytes, and a tag. */
-export function readSealedUserDeviceLabel(
+function readSealedUserDeviceLabel(
   value: unknown,
   label: string,
 ): { readonly base64: string; readonly bytes: Uint8Array } {

@@ -6,12 +6,25 @@
 //! request that is not well-formed is an RPC error.
 
 use tearleads_proto::v1::{
-    DevicePairingCommitmentRequest, DevicePairingCommitmentResponse, UserDeviceStateServiceHandler,
-    device_pairing_commitment_response,
+    CheckUserDeviceStateSignatureRequest, CheckUserDeviceStateSignatureResponse,
+    DevicePairingCommitmentRequest, DevicePairingCommitmentResponse,
+    NormalizeUserDeviceStateRequest, NormalizeUserDeviceStateResponse, UserDeviceStateNormalized,
+    UserDeviceStateServiceHandler, UserDeviceStateTransitionRequest,
+    UserDeviceStateTransitionResponse, VerifyUserDeviceChainRequest, VerifyUserDeviceChainResponse,
+    check_user_device_state_signature_response, device_pairing_commitment_response,
+    normalize_user_device_state_response, verify_user_device_chain_response,
 };
 
+use self::wire::{chain_advance, state_value, trusted_chain, trusted_state};
 use crate::CoreError;
-use crate::keying::{device, read_artifact};
+use crate::keying::device::chain::{ChainMode, ChainRun, RootIdentity};
+use crate::keying::device::state::UserDeviceState;
+use crate::keying::device::transition::transition_mismatch;
+use crate::keying::limits::MAX_KEYING_ARTIFACT_JSON_BYTES;
+use crate::keying::{JsValue, Obligations, device, read_artifact};
+
+#[path = "keying_user_device_wire.rs"]
+mod wire;
 
 pub(super) struct UserDeviceStateHandler;
 
@@ -35,9 +48,123 @@ impl UserDeviceStateServiceHandler for UserDeviceStateHandler {
             }),
         })
     }
+
+    fn normalize_user_device_state(
+        &self,
+        request: NormalizeUserDeviceStateRequest,
+    ) -> Result<NormalizeUserDeviceStateResponse, Self::Error> {
+        use normalize_user_device_state_response::Outcome;
+        let answer = read_artifact(request.state.as_ref(), "state", |state| {
+            let (state, signature) = if request.signed {
+                let (state, signature) = UserDeviceState::normalize_signed(state)?;
+                (state, Some(signature))
+            } else {
+                (UserDeviceState::normalize(state)?, None)
+            };
+            Ok(UserDeviceStateNormalized {
+                state_hash: state.hash()?.to_vec(),
+                signing_bytes: state.signing_bytes()?,
+                // A signature with a lone surrogate is no text a response can
+                // hold; the caller keeps the one it sent.
+                signature: signature
+                    .and_then(JsValue::well_formed_str)
+                    .map(str::to_owned),
+                state: Some(state_value(state)),
+            })
+        })?;
+        Ok(NormalizeUserDeviceStateResponse {
+            outcome: Some(match answer {
+                Ok(value) => Outcome::Value(value),
+                Err(refusal) => Outcome::Refusal(refusal.into()),
+            }),
+        })
+    }
+
+    fn check_user_device_state_signature(
+        &self,
+        request: CheckUserDeviceStateSignatureRequest,
+    ) -> Result<CheckUserDeviceStateSignatureResponse, Self::Error> {
+        use check_user_device_state_signature_response::Outcome;
+        let mut obligations = Obligations::new();
+        let answer = read_artifact(request.state.as_ref(), "state", |state| {
+            let (state, signature) = UserDeviceState::normalize_signed(state)?;
+            state.require_signature(signature, &request.signer_public_key, &mut obligations)
+        })?;
+        Ok(CheckUserDeviceStateSignatureResponse {
+            obligations: obligations.into_wire(),
+            outcome: Some(match answer {
+                Ok(()) => Outcome::Value(true),
+                Err(refusal) => Outcome::Refusal(refusal.into()),
+            }),
+        })
+    }
+
+    fn user_device_state_transition(
+        &self,
+        request: UserDeviceStateTransitionRequest,
+    ) -> Result<UserDeviceStateTransitionResponse, Self::Error> {
+        let previous = request.previous.map(trusted_chain);
+        let next = trusted_state(request.next, "next")?;
+        let mismatch = transition_mismatch(previous.as_ref(), &next);
+        Ok(UserDeviceStateTransitionResponse {
+            mismatch: mismatch.map_or_else(String::new, |mismatch| mismatch.as_str().to_owned()),
+        })
+    }
+
+    fn verify_user_device_chain(
+        &self,
+        request: VerifyUserDeviceChainRequest,
+    ) -> Result<VerifyUserDeviceChainResponse, Self::Error> {
+        use verify_user_device_chain_response::Outcome;
+        // Each link is held to the bound of one artifact where it is read;
+        // together they are held to it here, so that a request of many links
+        // grows the core no further than a request of one artifact may.
+        let carried = request
+            .links
+            .iter()
+            .fold(0_usize, |bytes, link| bytes.saturating_add(link.json.len()));
+        if carried > MAX_KEYING_ARTIFACT_JSON_BYTES {
+            return Err(CoreError::InvalidArgument(
+                "links are larger than a keying request may carry".to_owned(),
+            ));
+        }
+        let identity = RootIdentity::new(
+            &request.user_id,
+            &request.root_signing_public_key,
+            &request.root_recovery_public_key,
+        );
+        let mode = if request.whole_chain {
+            ChainMode::Chain
+        } else {
+            ChainMode::Link
+        };
+        let mut obligations = Obligations::new();
+        let mut run = ChainRun::start(&identity, request.progress.map(trusted_chain), mode);
+        for link in &request.links {
+            run = match run {
+                Ok(mut reading) => read_artifact(Some(link), "links", |link| {
+                    reading.advance(link, &mut obligations)
+                })?
+                .map(|()| reading),
+                refused @ Err(_) => refused,
+            };
+        }
+        let outcome = match run.and_then(ChainRun::finish) {
+            Ok(advance) => Outcome::Value(chain_advance(advance)),
+            Err(refusal) => Outcome::Refusal(refusal.into()),
+        };
+        Ok(VerifyUserDeviceChainResponse {
+            obligations: obligations.into_wire(),
+            outcome: Some(outcome),
+        })
+    }
 }
 
 // Directory names take no underscore here, so the tests sit beside this file.
 #[cfg(test)]
 #[path = "keying_user_device_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "keying_user_device_chain_tests.rs"]
+mod chain_tests;

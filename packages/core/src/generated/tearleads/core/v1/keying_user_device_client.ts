@@ -3,8 +3,8 @@
 /* eslint-disable */
 
 import type { MessageInitShape } from "@bufbuild/protobuf";
-import type { DevicePairingCommitmentResponse } from "./keying_user_device_pb";
-import { DevicePairingCommitmentRequestSchema, DevicePairingCommitmentResponseSchema } from "./keying_user_device_pb";
+import type { CheckUserDeviceStateSignatureResponse, DevicePairingCommitmentResponse, NormalizeUserDeviceStateResponse, UserDeviceStateTransitionResponse, VerifyUserDeviceChainResponse } from "./keying_user_device_pb";
+import { CheckUserDeviceStateSignatureRequestSchema, CheckUserDeviceStateSignatureResponseSchema, DevicePairingCommitmentRequestSchema, DevicePairingCommitmentResponseSchema, NormalizeUserDeviceStateRequestSchema, NormalizeUserDeviceStateResponseSchema, UserDeviceStateTransitionRequestSchema, UserDeviceStateTransitionResponseSchema, VerifyUserDeviceChainRequestSchema, VerifyUserDeviceChainResponseSchema } from "./keying_user_device_pb";
 import type { CoreWasmTransport } from "../../../../transport";
 import { callCoreRpc } from "../../../../rpc";
 
@@ -20,13 +20,29 @@ import { callCoreRpc } from "../../../../rpc";
  * @generated from service tearleads.core.v1.UserDeviceStateService
  */
 export interface UserDeviceStateServiceClient {
+  readonly checkUserDeviceStateSignature: (request?: MessageInitShape<typeof CheckUserDeviceStateSignatureRequestSchema>) => CheckUserDeviceStateSignatureResponse;
   readonly devicePairingCommitment: (request?: MessageInitShape<typeof DevicePairingCommitmentRequestSchema>) => DevicePairingCommitmentResponse;
+  readonly normalizeUserDeviceState: (request?: MessageInitShape<typeof NormalizeUserDeviceStateRequestSchema>) => NormalizeUserDeviceStateResponse;
+  readonly userDeviceStateTransition: (request?: MessageInitShape<typeof UserDeviceStateTransitionRequestSchema>) => UserDeviceStateTransitionResponse;
+  readonly verifyUserDeviceChain: (request?: MessageInitShape<typeof VerifyUserDeviceChainRequestSchema>) => VerifyUserDeviceChainResponse;
 }
 
 export function createUserDeviceStateServiceClient(transport: CoreWasmTransport): UserDeviceStateServiceClient {
   return {
+    checkUserDeviceStateSignature(request) {
+      return callCoreRpc(transport, "tearleads.core.v1.UserDeviceStateService/CheckUserDeviceStateSignature", CheckUserDeviceStateSignatureRequestSchema, CheckUserDeviceStateSignatureResponseSchema, request);
+    },
     devicePairingCommitment(request) {
       return callCoreRpc(transport, "tearleads.core.v1.UserDeviceStateService/DevicePairingCommitment", DevicePairingCommitmentRequestSchema, DevicePairingCommitmentResponseSchema, request);
+    },
+    normalizeUserDeviceState(request) {
+      return callCoreRpc(transport, "tearleads.core.v1.UserDeviceStateService/NormalizeUserDeviceState", NormalizeUserDeviceStateRequestSchema, NormalizeUserDeviceStateResponseSchema, request);
+    },
+    userDeviceStateTransition(request) {
+      return callCoreRpc(transport, "tearleads.core.v1.UserDeviceStateService/UserDeviceStateTransition", UserDeviceStateTransitionRequestSchema, UserDeviceStateTransitionResponseSchema, request);
+    },
+    verifyUserDeviceChain(request) {
+      return callCoreRpc(transport, "tearleads.core.v1.UserDeviceStateService/VerifyUserDeviceChain", VerifyUserDeviceChainRequestSchema, VerifyUserDeviceChainResponseSchema, request);
     },
   };
 }
