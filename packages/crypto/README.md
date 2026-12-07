@@ -78,6 +78,13 @@ string order; [`canonical.ts`](src/keying/core/canonical.ts) is the adapter:
   itself is), negative zero, a number that is not finite, and a lone
   surrogate. It hands the core the text of a copy it made while checking, so
   each property is read once.
+- The core keeps the memory a request grew it to, so a JSON text over 256 KiB
+  is not handed to it whole. Its string values of 256 characters or more are
+  held back ([`canonicalHeldStrings.ts`](src/keying/core/canonicalHeldStrings.ts)):
+  the core lays out the canonical form around a mark for each, the adapter
+  writes each string where its mark is, as `JSON.stringify` spells it, and a
+  hash is fed to the core's SHA-256 in slices. A megabyte ciphertext or sealed
+  keyring therefore never crosses in one piece.
 - The core refuses the rest: a repeated key, input after the value, nesting
   past the same 128 levels, an escaped lone surrogate, and a number that reads
   as negative zero or as no finite double.

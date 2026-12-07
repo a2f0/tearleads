@@ -1,7 +1,16 @@
 import { isPlainObject } from "@tearleads/validators/isPlainObject";
+import {
+  absorbSha256,
+  finishSha256,
+  SHA256_STREAM_START,
+} from "../../primitives/hashClient";
 import { bytesToHex } from "../../primitives/hex";
 import type { DocumentContentRecordMetadataInput } from "../writeHeader/writeHeaderTypes";
 import { canonicalClient } from "./canonicalClient";
+import {
+  canonicalJsonPieces,
+  MAX_INLINE_JSON_LENGTH,
+} from "./canonicalHeldStrings";
 import type {
   KeyingCanonicalJson,
   KeyingCanonicalPayload,
@@ -11,6 +20,8 @@ import type { KeyingHashDomain } from "./keyingHashDomains";
 import { compareCanonicalStrings, throwVerification } from "./shared";
 
 const TEXT_ENCODER = new TextEncoder();
+const TEXT_DECODER = new TextDecoder();
+const SHA256_DIGEST_BYTES = 32;
 const DOCUMENT_PLAINTEXT_HASH_DOMAIN =
   "tearleads.document.content-record-plaintext";
 
@@ -138,22 +149,58 @@ export function normalizeCanonicalJsonValue(
   return guardValue(value, { label, path: [], sortKeys: true });
 }
 
-/** The JSON text of `value`, which the guard accepted, for the core to read. */
-function canonicalJsonText(value: unknown, label: string): string {
-  return JSON.stringify(
-    guardValue(value, { label, path: [], sortKeys: false }),
-  );
-}
-
-/**
- * The JSON text of a domain frame's payload. The frame is the object
- * `{ domain, payload }`, so a refusal names the payload as its property.
- */
-function domainPayloadJsonText(payload: unknown): string {
+/** The guard's copy of a domain frame's payload. The frame is the object
+ * `{ domain, payload }`, so a refusal names the payload as its property. */
+function guardDomainPayload(payload: unknown): KeyingCanonicalJson {
   if (payload === undefined) {
     throwVerification("invalid_shape", "payload.payload is undefined");
   }
-  return canonicalJsonText(payload, "payload.payload");
+  return guardValue(payload, {
+    label: "payload.payload",
+    path: [],
+    sortKeys: false,
+  });
+}
+
+function canonicalize(json: string): string {
+  const { outcome } = canonicalClient.canonicalizeJson({ json });
+  return outcome.case === "canonicalJson"
+    ? outcome.value
+    : throwCoreRefusal(outcome.value);
+}
+
+function domainFrame(domain: KeyingHashDomain, json: string): Uint8Array {
+  const { outcome } = canonicalClient.keyingDomainFrame({ domain, json });
+  return outcome.case === "frame"
+    ? outcome.value
+    : throwCoreRefusal(outcome.value);
+}
+
+/** The frame of a payload too long to hand over whole, as its pieces. */
+function domainFramePieces(
+  domain: KeyingHashDomain,
+  payload: KeyingCanonicalJson,
+): string[] {
+  return canonicalJsonPieces(payload, (json) =>
+    TEXT_DECODER.decode(domainFrame(domain, json)),
+  );
+}
+
+/** SHA-256 of the pieces' UTF-8, each handed to the core in bounded slices. */
+function sha256OfPieces(pieces: readonly string[]): Uint8Array {
+  let state = SHA256_STREAM_START;
+  for (const piece of pieces) {
+    const next = absorbSha256(state, TEXT_ENCODER.encode(piece));
+    if (next !== state) {
+      state.fill(0);
+    }
+    state = next;
+  }
+  try {
+    return finishSha256(state, new Uint8Array(0));
+  } finally {
+    state.fill(0);
+  }
 }
 
 /**
@@ -164,13 +211,11 @@ export function encodeDomainPayload(
   domain: KeyingHashDomain,
   payload: KeyingCanonicalJson,
 ): Uint8Array {
-  const { outcome } = canonicalClient.keyingDomainFrame({
-    domain,
-    json: domainPayloadJsonText(payload),
-  });
-  return outcome.case === "frame"
-    ? outcome.value
-    : throwCoreRefusal(outcome.value);
+  const guarded = guardDomainPayload(payload);
+  const json = JSON.stringify(guarded);
+  return json.length <= MAX_INLINE_JSON_LENGTH
+    ? domainFrame(domain, json)
+    : TEXT_ENCODER.encode(domainFramePieces(domain, guarded).join(""));
 }
 
 /**
@@ -180,30 +225,40 @@ export function encodeDomainPayload(
 export function serializeKeyingCanonicalJson(
   value: KeyingCanonicalJson,
 ): string {
-  const { outcome } = canonicalClient.canonicalizeJson({
-    json: canonicalJsonText(value, "payload"),
+  const guarded = guardValue(value, {
+    label: "payload",
+    path: [],
+    sortKeys: false,
   });
-  return outcome.case === "canonicalJson"
-    ? outcome.value
-    : throwCoreRefusal(outcome.value);
+  const json = JSON.stringify(guarded);
+  return json.length <= MAX_INLINE_JSON_LENGTH
+    ? canonicalize(json)
+    : canonicalJsonPieces(guarded, canonicalize).join("");
 }
 
 /**
  * Lowercase hex SHA-256 of `encodeDomainPayload(domain, payload)`. The digest
- * is computed in one synchronous call; the promise is the signature callers
- * were written against.
+ * is computed synchronously; the promise is the signature callers were
+ * written against. A payload of ordinary size is hashed in one call into the
+ * core, and a longer one in bounded slices.
  */
 export async function computeKeyingDomainHash(
   domain: KeyingHashDomain,
   payload: KeyingCanonicalJson,
 ): Promise<string> {
-  const { outcome } = canonicalClient.keyingDomainHash({
-    domain,
-    json: domainPayloadJsonText(payload),
-  });
-  return outcome.case === "digest"
-    ? bytesToHex(outcome.value)
-    : throwCoreRefusal(outcome.value);
+  const guarded = guardDomainPayload(payload);
+  const json = JSON.stringify(guarded);
+  if (json.length > MAX_INLINE_JSON_LENGTH) {
+    return bytesToHex(sha256OfPieces(domainFramePieces(domain, guarded)));
+  }
+  const { outcome } = canonicalClient.keyingDomainHash({ domain, json });
+  if (outcome.case !== "digest") {
+    return throwCoreRefusal(outcome.value);
+  }
+  if (outcome.value.byteLength !== SHA256_DIGEST_BYTES) {
+    throw new Error("@tearleads/core answered with a digest of the wrong size");
+  }
+  return bytesToHex(outcome.value);
 }
 
 export function documentContentRecordMetadata(

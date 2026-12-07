@@ -98,10 +98,15 @@ describe("Generated CanonicalServiceClient over Rust WASM", () => {
   });
 
   test("signed names and signer names are judged by the core", () => {
-    const check = (name: string, maxLength: number) =>
-      canonical.checkSignedName({ name, maxLength, label: "event.name" })
-        .refusal?.message;
-    expect(check("laptop", 128)).toBeUndefined();
+    const check = (name: string, maxLength: number) => {
+      const { outcome } = canonical.checkSignedName({
+        name,
+        maxLength,
+        label: "event.name",
+      });
+      return outcome.case === "refusal" ? outcome.value.message : outcome.case;
+    };
+    expect(check("laptop", 128)).toBe("accepted");
     expect(check("laptop", 5)).toBe("event.name may be at most 5 characters");
     expect(check("lap\u0000top", 128)).toBe(
       "event.name may not hold a control character",

@@ -81,9 +81,14 @@ message CheckSignedNameRequest {
   string label = 3;
 }
 
-// `refusal` is absent when the name is accepted.
+message SignedNameAccepted {}
+
+// An answer names its outcome, so an empty one is neither.
 message CheckSignedNameResponse {
-  KeyingRefusal refusal = 1;
+  oneof outcome {
+    SignedNameAccepted accepted = 1;
+    KeyingRefusal refusal = 2;
+  }
 }
 
 message ParseArtifactSignerRequest {

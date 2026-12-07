@@ -174,23 +174,31 @@ fn check_signed_name_accepts_or_refuses_with_the_label() {
         )
         .unwrap()
     };
-    assert_eq!(call("laptop", 128).refusal, None);
-    assert_eq!(call("laptop", u32::MAX).refusal, None);
-    refused(
-        &call("laptop", 5).refusal.unwrap(),
-        WireCode::InvalidShape,
-        "write header.writerDeviceId may be at most 5 characters",
-    );
-    refused(
-        &call("lap\u{0}top", 128).refusal.unwrap(),
-        WireCode::InvalidShape,
-        "write header.writerDeviceId may not hold a control character",
-    );
-    refused(
-        &call("", 128).refusal.unwrap(),
-        WireCode::InvalidShape,
-        "write header.writerDeviceId must be a string",
-    );
+    let accepted = Some(check_signed_name_response::Outcome::Accepted(
+        SignedNameAccepted {},
+    ));
+    assert_eq!(call("laptop", 128).outcome, accepted);
+    assert_eq!(call("laptop", u32::MAX).outcome, accepted);
+    for (name, max_length, message) in [
+        (
+            "laptop",
+            5,
+            "write header.writerDeviceId may be at most 5 characters",
+        ),
+        (
+            "lap\u{0}top",
+            128,
+            "write header.writerDeviceId may not hold a control character",
+        ),
+        ("", 128, "write header.writerDeviceId must be a string"),
+    ] {
+        match call(name, max_length).outcome {
+            Some(check_signed_name_response::Outcome::Refusal(refusal)) => {
+                refused(&refusal, WireCode::InvalidShape, message);
+            }
+            other => panic!("expected a refusal for {name:?}, got {other:?}"),
+        }
+    }
 }
 
 #[test]

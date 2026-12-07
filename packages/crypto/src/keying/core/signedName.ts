@@ -42,15 +42,12 @@ function readSignedName(
       `${label}.${key} must be well-formed Unicode`,
     );
   }
-  const { refusal } = canonicalClient.checkSignedName({
+  const { outcome } = canonicalClient.checkSignedName({
     name,
     maxLength,
     label: `${label}.${key}`,
   });
-  if (refusal) {
-    throwCoreRefusal(refusal);
-  }
-  return name;
+  return outcome.case === "accepted" ? name : throwCoreRefusal(outcome.value);
 }
 
 /**

@@ -12,7 +12,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file tearleads/core/v1/canonical.proto.
  */
 export const file_tearleads_core_v1_canonical: GenFile = /*@__PURE__*/
-  fileDesc("CiF0ZWFybGVhZHMvY29yZS92MS9jYW5vbmljYWwucHJvdG8SEXRlYXJsZWFkcy5jb3JlLnYxIicKF0Nhbm9uaWNhbGl6ZUpzb25SZXF1ZXN0EgwKBGpzb24YASABKAkidAoYQ2Fub25pY2FsaXplSnNvblJlc3BvbnNlEhgKDmNhbm9uaWNhbF9qc29uGAEgASgJSAASMwoHcmVmdXNhbBgCIAEoCzIgLnRlYXJsZWFkcy5jb3JlLnYxLktleWluZ1JlZnVzYWxIAEIJCgdvdXRjb21lIjgKGEtleWluZ0RvbWFpbkZyYW1lUmVxdWVzdBIOCgZkb21haW4YASABKAkSDAoEanNvbhgCIAEoCSJsChlLZXlpbmdEb21haW5GcmFtZVJlc3BvbnNlEg8KBWZyYW1lGAEgASgMSAASMwoHcmVmdXNhbBgCIAEoCzIgLnRlYXJsZWFkcy5jb3JlLnYxLktleWluZ1JlZnVzYWxIAEIJCgdvdXRjb21lIjcKF0tleWluZ0RvbWFpbkhhc2hSZXF1ZXN0Eg4KBmRvbWFpbhgBIAEoCRIMCgRqc29uGAIgASgJImwKGEtleWluZ0RvbWFpbkhhc2hSZXNwb25zZRIQCgZkaWdlc3QYASABKAxIABIzCgdyZWZ1c2FsGAIgASgLMiAudGVhcmxlYWRzLmNvcmUudjEuS2V5aW5nUmVmdXNhbEgAQgkKB291dGNvbWUiHgocTGlzdEtleWluZ0hhc2hEb21haW5zUmVxdWVzdCIwCh1MaXN0S2V5aW5nSGFzaERvbWFpbnNSZXNwb25zZRIPCgdkb21haW5zGAEgAygJIkkKFkNoZWNrU2lnbmVkTmFtZVJlcXVlc3QSDAoEbmFtZRgBIAEoCRISCgptYXhfbGVuZ3RoGAIgASgNEg0KBWxhYmVsGAMgASgJIkwKF0NoZWNrU2lnbmVkTmFtZVJlc3BvbnNlEjEKB3JlZnVzYWwYASABKAsyIC50ZWFybGVhZHMuY29yZS52MS5LZXlpbmdSZWZ1c2FsIjEKGlBhcnNlQXJ0aWZhY3RTaWduZXJSZXF1ZXN0EhMKC2RldmljZV9uYW1lGAEgASgJIj0KFEFydGlmYWN0U2lnbmVyRGV2aWNlEhEKCWRldmljZV9pZBgBIAEoCRISCgpzdGF0ZV9oYXNoGAIgASgJIlYKG1BhcnNlQXJ0aWZhY3RTaWduZXJSZXNwb25zZRI3CgZkZXZpY2UYASABKAsyJy50ZWFybGVhZHMuY29yZS52MS5BcnRpZmFjdFNpZ25lckRldmljZSJAChdEZXZpY2VTaWduZXJOYW1lUmVxdWVzdBIRCglkZXZpY2VfaWQYASABKAkSEgoKc3RhdGVfaGFzaBgCIAEoCSIoChhEZXZpY2VTaWduZXJOYW1lUmVzcG9uc2USDAoEbmFtZRgBIAEoCTKlBgoQQ2Fub25pY2FsU2VydmljZRJrChBDYW5vbmljYWxpemVKc29uEioudGVhcmxlYWRzLmNvcmUudjEuQ2Fub25pY2FsaXplSnNvblJlcXVlc3QaKy50ZWFybGVhZHMuY29yZS52MS5DYW5vbmljYWxpemVKc29uUmVzcG9uc2USbgoRS2V5aW5nRG9tYWluRnJhbWUSKy50ZWFybGVhZHMuY29yZS52MS5LZXlpbmdEb21haW5GcmFtZVJlcXVlc3QaLC50ZWFybGVhZHMuY29yZS52MS5LZXlpbmdEb21haW5GcmFtZVJlc3BvbnNlEmsKEEtleWluZ0RvbWFpbkhhc2gSKi50ZWFybGVhZHMuY29yZS52MS5LZXlpbmdEb21haW5IYXNoUmVxdWVzdBorLnRlYXJsZWFkcy5jb3JlLnYxLktleWluZ0RvbWFpbkhhc2hSZXNwb25zZRJ6ChVMaXN0S2V5aW5nSGFzaERvbWFpbnMSLy50ZWFybGVhZHMuY29yZS52MS5MaXN0S2V5aW5nSGFzaERvbWFpbnNSZXF1ZXN0GjAudGVhcmxlYWRzLmNvcmUudjEuTGlzdEtleWluZ0hhc2hEb21haW5zUmVzcG9uc2USaAoPQ2hlY2tTaWduZWROYW1lEikudGVhcmxlYWRzLmNvcmUudjEuQ2hlY2tTaWduZWROYW1lUmVxdWVzdBoqLnRlYXJsZWFkcy5jb3JlLnYxLkNoZWNrU2lnbmVkTmFtZVJlc3BvbnNlEnQKE1BhcnNlQXJ0aWZhY3RTaWduZXISLS50ZWFybGVhZHMuY29yZS52MS5QYXJzZUFydGlmYWN0U2lnbmVyUmVxdWVzdBouLnRlYXJsZWFkcy5jb3JlLnYxLlBhcnNlQXJ0aWZhY3RTaWduZXJSZXNwb25zZRJrChBEZXZpY2VTaWduZXJOYW1lEioudGVhcmxlYWRzLmNvcmUudjEuRGV2aWNlU2lnbmVyTmFtZVJlcXVlc3QaKy50ZWFybGVhZHMuY29yZS52MS5EZXZpY2VTaWduZXJOYW1lUmVzcG9uc2ViBnByb3RvMw", [file_tearleads_core_v1_keying]);
+  fileDesc("CiF0ZWFybGVhZHMvY29yZS92MS9jYW5vbmljYWwucHJvdG8SEXRlYXJsZWFkcy5jb3JlLnYxIicKF0Nhbm9uaWNhbGl6ZUpzb25SZXF1ZXN0EgwKBGpzb24YASABKAkidAoYQ2Fub25pY2FsaXplSnNvblJlc3BvbnNlEhgKDmNhbm9uaWNhbF9qc29uGAEgASgJSAASMwoHcmVmdXNhbBgCIAEoCzIgLnRlYXJsZWFkcy5jb3JlLnYxLktleWluZ1JlZnVzYWxIAEIJCgdvdXRjb21lIjgKGEtleWluZ0RvbWFpbkZyYW1lUmVxdWVzdBIOCgZkb21haW4YASABKAkSDAoEanNvbhgCIAEoCSJsChlLZXlpbmdEb21haW5GcmFtZVJlc3BvbnNlEg8KBWZyYW1lGAEgASgMSAASMwoHcmVmdXNhbBgCIAEoCzIgLnRlYXJsZWFkcy5jb3JlLnYxLktleWluZ1JlZnVzYWxIAEIJCgdvdXRjb21lIjcKF0tleWluZ0RvbWFpbkhhc2hSZXF1ZXN0Eg4KBmRvbWFpbhgBIAEoCRIMCgRqc29uGAIgASgJImwKGEtleWluZ0RvbWFpbkhhc2hSZXNwb25zZRIQCgZkaWdlc3QYASABKAxIABIzCgdyZWZ1c2FsGAIgASgLMiAudGVhcmxlYWRzLmNvcmUudjEuS2V5aW5nUmVmdXNhbEgAQgkKB291dGNvbWUiHgocTGlzdEtleWluZ0hhc2hEb21haW5zUmVxdWVzdCIwCh1MaXN0S2V5aW5nSGFzaERvbWFpbnNSZXNwb25zZRIPCgdkb21haW5zGAEgAygJIkkKFkNoZWNrU2lnbmVkTmFtZVJlcXVlc3QSDAoEbmFtZRgBIAEoCRISCgptYXhfbGVuZ3RoGAIgASgNEg0KBWxhYmVsGAMgASgJIhQKElNpZ25lZE5hbWVBY2NlcHRlZCKUAQoXQ2hlY2tTaWduZWROYW1lUmVzcG9uc2USOQoIYWNjZXB0ZWQYASABKAsyJS50ZWFybGVhZHMuY29yZS52MS5TaWduZWROYW1lQWNjZXB0ZWRIABIzCgdyZWZ1c2FsGAIgASgLMiAudGVhcmxlYWRzLmNvcmUudjEuS2V5aW5nUmVmdXNhbEgAQgkKB291dGNvbWUiMQoaUGFyc2VBcnRpZmFjdFNpZ25lclJlcXVlc3QSEwoLZGV2aWNlX25hbWUYASABKAkiPQoUQXJ0aWZhY3RTaWduZXJEZXZpY2USEQoJZGV2aWNlX2lkGAEgASgJEhIKCnN0YXRlX2hhc2gYAiABKAkiVgobUGFyc2VBcnRpZmFjdFNpZ25lclJlc3BvbnNlEjcKBmRldmljZRgBIAEoCzInLnRlYXJsZWFkcy5jb3JlLnYxLkFydGlmYWN0U2lnbmVyRGV2aWNlIkAKF0RldmljZVNpZ25lck5hbWVSZXF1ZXN0EhEKCWRldmljZV9pZBgBIAEoCRISCgpzdGF0ZV9oYXNoGAIgASgJIigKGERldmljZVNpZ25lck5hbWVSZXNwb25zZRIMCgRuYW1lGAEgASgJMqUGChBDYW5vbmljYWxTZXJ2aWNlEmsKEENhbm9uaWNhbGl6ZUpzb24SKi50ZWFybGVhZHMuY29yZS52MS5DYW5vbmljYWxpemVKc29uUmVxdWVzdBorLnRlYXJsZWFkcy5jb3JlLnYxLkNhbm9uaWNhbGl6ZUpzb25SZXNwb25zZRJuChFLZXlpbmdEb21haW5GcmFtZRIrLnRlYXJsZWFkcy5jb3JlLnYxLktleWluZ0RvbWFpbkZyYW1lUmVxdWVzdBosLnRlYXJsZWFkcy5jb3JlLnYxLktleWluZ0RvbWFpbkZyYW1lUmVzcG9uc2USawoQS2V5aW5nRG9tYWluSGFzaBIqLnRlYXJsZWFkcy5jb3JlLnYxLktleWluZ0RvbWFpbkhhc2hSZXF1ZXN0GisudGVhcmxlYWRzLmNvcmUudjEuS2V5aW5nRG9tYWluSGFzaFJlc3BvbnNlEnoKFUxpc3RLZXlpbmdIYXNoRG9tYWlucxIvLnRlYXJsZWFkcy5jb3JlLnYxLkxpc3RLZXlpbmdIYXNoRG9tYWluc1JlcXVlc3QaMC50ZWFybGVhZHMuY29yZS52MS5MaXN0S2V5aW5nSGFzaERvbWFpbnNSZXNwb25zZRJoCg9DaGVja1NpZ25lZE5hbWUSKS50ZWFybGVhZHMuY29yZS52MS5DaGVja1NpZ25lZE5hbWVSZXF1ZXN0GioudGVhcmxlYWRzLmNvcmUudjEuQ2hlY2tTaWduZWROYW1lUmVzcG9uc2USdAoTUGFyc2VBcnRpZmFjdFNpZ25lchItLnRlYXJsZWFkcy5jb3JlLnYxLlBhcnNlQXJ0aWZhY3RTaWduZXJSZXF1ZXN0Gi4udGVhcmxlYWRzLmNvcmUudjEuUGFyc2VBcnRpZmFjdFNpZ25lclJlc3BvbnNlEmsKEERldmljZVNpZ25lck5hbWUSKi50ZWFybGVhZHMuY29yZS52MS5EZXZpY2VTaWduZXJOYW1lUmVxdWVzdBorLnRlYXJsZWFkcy5jb3JlLnYxLkRldmljZVNpZ25lck5hbWVSZXNwb25zZWIGcHJvdG8z", [file_tearleads_core_v1_keying]);
 
 /**
  * `json` is one JSON value as text. It is refused as `invalid_shape` when it is
@@ -236,15 +236,40 @@ export const CheckSignedNameRequestSchema: GenMessage<CheckSignedNameRequest> = 
   messageDesc(file_tearleads_core_v1_canonical, 8);
 
 /**
- * `refusal` is absent when the name is accepted.
+ * @generated from message tearleads.core.v1.SignedNameAccepted
+ */
+export type SignedNameAccepted = Message<"tearleads.core.v1.SignedNameAccepted"> & {
+};
+
+/**
+ * Describes the message tearleads.core.v1.SignedNameAccepted.
+ * Use `create(SignedNameAcceptedSchema)` to create a new message.
+ */
+export const SignedNameAcceptedSchema: GenMessage<SignedNameAccepted> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_canonical, 9);
+
+/**
+ * An answer names its outcome, so an empty one is neither.
  *
  * @generated from message tearleads.core.v1.CheckSignedNameResponse
  */
 export type CheckSignedNameResponse = Message<"tearleads.core.v1.CheckSignedNameResponse"> & {
   /**
-   * @generated from field: tearleads.core.v1.KeyingRefusal refusal = 1;
+   * @generated from oneof tearleads.core.v1.CheckSignedNameResponse.outcome
    */
-  refusal?: KeyingRefusal | undefined;
+  outcome: {
+    /**
+     * @generated from field: tearleads.core.v1.SignedNameAccepted accepted = 1;
+     */
+    value: SignedNameAccepted;
+    case: "accepted";
+  } | {
+    /**
+     * @generated from field: tearleads.core.v1.KeyingRefusal refusal = 2;
+     */
+    value: KeyingRefusal;
+    case: "refusal";
+  } | { case: undefined; value?: undefined };
 };
 
 /**
@@ -252,7 +277,7 @@ export type CheckSignedNameResponse = Message<"tearleads.core.v1.CheckSignedName
  * Use `create(CheckSignedNameResponseSchema)` to create a new message.
  */
 export const CheckSignedNameResponseSchema: GenMessage<CheckSignedNameResponse> = /*@__PURE__*/
-  messageDesc(file_tearleads_core_v1_canonical, 9);
+  messageDesc(file_tearleads_core_v1_canonical, 10);
 
 /**
  * @generated from message tearleads.core.v1.ParseArtifactSignerRequest
@@ -269,7 +294,7 @@ export type ParseArtifactSignerRequest = Message<"tearleads.core.v1.ParseArtifac
  * Use `create(ParseArtifactSignerRequestSchema)` to create a new message.
  */
 export const ParseArtifactSignerRequestSchema: GenMessage<ParseArtifactSignerRequest> = /*@__PURE__*/
-  messageDesc(file_tearleads_core_v1_canonical, 10);
+  messageDesc(file_tearleads_core_v1_canonical, 11);
 
 /**
  * The device a signer name `device:<device id>:<state hash>` designates.
@@ -293,7 +318,7 @@ export type ArtifactSignerDevice = Message<"tearleads.core.v1.ArtifactSignerDevi
  * Use `create(ArtifactSignerDeviceSchema)` to create a new message.
  */
 export const ArtifactSignerDeviceSchema: GenMessage<ArtifactSignerDevice> = /*@__PURE__*/
-  messageDesc(file_tearleads_core_v1_canonical, 11);
+  messageDesc(file_tearleads_core_v1_canonical, 12);
 
 /**
  * `device` is absent when the name designates the user's root signing key,
@@ -313,7 +338,7 @@ export type ParseArtifactSignerResponse = Message<"tearleads.core.v1.ParseArtifa
  * Use `create(ParseArtifactSignerResponseSchema)` to create a new message.
  */
 export const ParseArtifactSignerResponseSchema: GenMessage<ParseArtifactSignerResponse> = /*@__PURE__*/
-  messageDesc(file_tearleads_core_v1_canonical, 12);
+  messageDesc(file_tearleads_core_v1_canonical, 13);
 
 /**
  * @generated from message tearleads.core.v1.DeviceSignerNameRequest
@@ -335,7 +360,7 @@ export type DeviceSignerNameRequest = Message<"tearleads.core.v1.DeviceSignerNam
  * Use `create(DeviceSignerNameRequestSchema)` to create a new message.
  */
 export const DeviceSignerNameRequestSchema: GenMessage<DeviceSignerNameRequest> = /*@__PURE__*/
-  messageDesc(file_tearleads_core_v1_canonical, 13);
+  messageDesc(file_tearleads_core_v1_canonical, 14);
 
 /**
  * `name` is empty when the device id or the state hash is malformed.
@@ -354,7 +379,7 @@ export type DeviceSignerNameResponse = Message<"tearleads.core.v1.DeviceSignerNa
  * Use `create(DeviceSignerNameResponseSchema)` to create a new message.
  */
 export const DeviceSignerNameResponseSchema: GenMessage<DeviceSignerNameResponse> = /*@__PURE__*/
-  messageDesc(file_tearleads_core_v1_canonical, 14);
+  messageDesc(file_tearleads_core_v1_canonical, 15);
 
 /**
  * Canonical JSON, the domain-separated keying hashes computed over it, and the

@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, mock, spyOn, test } from "bun:test";
+import { KeyingVerificationCode as CoreCode } from "@tearleads/core";
 import {
   MAX_ACCESS_EVENT_NAME_LENGTH,
   MAX_WRITE_HEADER_WRITER_DEVICE_ID_LENGTH,
@@ -125,14 +126,20 @@ describe("signed name parity with the TypeScript reader", () => {
         ),
         fc.integer({ min: 0, max: 140 }),
         (name, maxLength) => {
-          const { refusal } = canonicalClient.checkSignedName({
+          const { outcome } = canonicalClient.checkSignedName({
             name,
             maxLength,
             label: "record.name",
           });
-          const judged: unknown = refusal
-            ? { code: "invalid_shape", message: refusal.message }
-            : { value: undefined };
+          const judged: unknown =
+            outcome.case === "refusal"
+              ? {
+                  code: (CoreCode[outcome.value.code] ?? "").toLowerCase(),
+                  message: outcome.value.message,
+                }
+              : {
+                  value: outcome.case === "accepted" ? undefined : "no answer",
+                };
           expect(judged).toEqual(
             outcomeOf(() =>
               legacyCheckSignedName(name, maxLength, "record.name"),
@@ -334,4 +341,20 @@ describe("a name of any size", () => {
     ).toThrow("device signer name needs a device id and a state hash");
     expect(named).toHaveBeenCalledTimes(1);
   });
+});
+
+test("an answer that names no outcome is a fault, not an acceptance", () => {
+  const answered = canonicalClient.checkSignedName({
+    name: "laptop",
+    maxLength: MAX_ACCESS_EVENT_NAME_LENGTH,
+    label: "access event.eventId",
+  });
+  expect(answered.outcome.case).toBe("accepted");
+  spyOn(canonicalClient, "checkSignedName").mockReturnValue({
+    ...answered,
+    outcome: { case: undefined, value: undefined },
+  });
+  expect(() => readAccessEventName({ eventId: "laptop" }, "eventId")).toThrow(
+    "neither a result nor a keying refusal",
+  );
 });

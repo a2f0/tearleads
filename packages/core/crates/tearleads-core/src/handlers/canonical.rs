@@ -7,8 +7,8 @@ use tearleads_proto::v1::{
     DeviceSignerNameRequest, DeviceSignerNameResponse, KeyingDomainFrameRequest,
     KeyingDomainFrameResponse, KeyingDomainHashRequest, KeyingDomainHashResponse,
     ListKeyingHashDomainsRequest, ListKeyingHashDomainsResponse, ParseArtifactSignerRequest,
-    ParseArtifactSignerResponse, canonicalize_json_response, keying_domain_frame_response,
-    keying_domain_hash_response,
+    ParseArtifactSignerResponse, SignedNameAccepted, canonicalize_json_response,
+    check_signed_name_response, keying_domain_frame_response, keying_domain_hash_response,
 };
 
 use crate::CoreError;
@@ -97,12 +97,15 @@ impl CanonicalServiceHandler for CanonicalHandler {
         &self,
         request: CheckSignedNameRequest,
     ) -> Result<CheckSignedNameResponse, Self::Error> {
+        use check_signed_name_response::Outcome;
         // A limit no `usize` holds is one no name exceeds.
         let max_length = usize::try_from(request.max_length).unwrap_or(usize::MAX);
+        let outcome = match check_signed_name(&request.name, max_length, &request.label) {
+            Ok(()) => Outcome::Accepted(SignedNameAccepted {}),
+            Err(refusal) => Outcome::Refusal(refusal.into()),
+        };
         Ok(CheckSignedNameResponse {
-            refusal: check_signed_name(&request.name, max_length, &request.label)
-                .err()
-                .map(Into::into),
+            outcome: Some(outcome),
         })
     }
 
