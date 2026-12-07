@@ -9,11 +9,11 @@ const healthyGraph = {
         {
           dependencyTypes: ["npm", "import"],
           matchesDoNotFollow: true,
-          module: "@noble/hashes/sha2.js",
-          resolved: "node_modules/@noble/hashes/sha2.js",
+          module: "@bufbuild/protobuf",
+          resolved: "node_modules/@bufbuild/protobuf/dist/esm/index.js",
         },
       ],
-      source: "packages/crypto/src/identity/identitySeedPhrase.ts",
+      source: "packages/core/src/rpc.ts",
     },
     {
       dependencies: [
@@ -57,7 +57,7 @@ describe("findDependencyCruiserGraphHealthViolations", () => {
       ]),
     ).toEqual([
       "packages/crypto/src: no modules were cruised",
-      "packages/crypto/src/identity/identitySeedPhrase.ts: expected terminal npm edge to @noble/hashes/sha2.js",
+      "packages/core/src/rpc.ts: expected terminal npm edge to @bufbuild/protobuf",
       "packages/crypto/src/keying/access/accessEvent.ts: expected workspace edge to packages/encoding/src/index.ts",
     ]);
   });
@@ -65,7 +65,7 @@ describe("findDependencyCruiserGraphHealthViolations", () => {
   test("requires npm dependencies to remain terminal graph nodes", () => {
     const nonTerminalGraph = {
       modules: healthyGraph.modules.map((module) =>
-        module.source === "packages/crypto/src/identity/identitySeedPhrase.ts"
+        module.source === "packages/core/src/rpc.ts"
           ? {
               ...module,
               dependencies: module.dependencies.map((dependency) => ({
@@ -83,7 +83,7 @@ describe("findDependencyCruiserGraphHealthViolations", () => {
         "packages/encoding/src",
       ]),
     ).toContain(
-      "packages/crypto/src/identity/identitySeedPhrase.ts: expected terminal npm edge to @noble/hashes/sha2.js",
+      "packages/core/src/rpc.ts: expected terminal npm edge to @bufbuild/protobuf",
     );
   });
 

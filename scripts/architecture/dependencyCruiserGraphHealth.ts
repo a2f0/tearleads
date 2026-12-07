@@ -1,6 +1,6 @@
 const knownNpmEdge = {
-  module: "@noble/hashes/sha2.js",
-  source: "packages/crypto/src/identity/identitySeedPhrase.ts",
+  module: "@bufbuild/protobuf",
+  source: "packages/core/src/rpc.ts",
 } as const;
 
 const knownWorkspaceEdge = {

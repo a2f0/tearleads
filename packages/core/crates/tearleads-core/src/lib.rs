@@ -11,6 +11,8 @@ pub mod envelope;
 mod handlers;
 /// Hash primitives.
 pub mod hash;
+/// Identity seed phrases, the keys they derive, and identity bundle commitments.
+pub mod identity;
 /// FIPS 203 ML-KEM-1024 and FIPS 204 ML-DSA-87 post-quantum primitives.
 pub mod pqc;
 
