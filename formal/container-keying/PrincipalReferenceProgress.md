@@ -10,7 +10,7 @@ not require a mutation of a deleted container when the group advances.
 | Model action or predicate | Production seam |
 | --- | --- |
 | `Commit` / `EnforceCurrent` | [`assertGroupReferenceHeadsCurrent`](../../packages/api/src/workflows/containers/mutations/shared/groupReferenceHeads.ts) compares all head fields with stored current states |
-| `Progresses` / `EnforceProgress` | [`assertContainerPrincipalReferencesProgress`](../../packages/crypto/src/keying/containerAccess/containerPrincipalReferences.ts) checks signed predecessor references |
+| `Progresses` / `EnforceProgress` | [`verifyContainerAccessManifest`](../../packages/crypto/src/keying/containerAccess/containerAccess.ts), answered by the Rust core's [reference progress check](../../packages/core/crates/tearleads-core/src/keying/container/grants/verify.rs), checks signed predecessor references |
 | `AdvanceGroup` | [`applyPrincipalContainerRematerializations`](../../packages/api/src/workflows/principals/principalContainerRematerialization.ts) updates direct grants atomically with the group |
 | `Delete` / `FilterDeletedGrants` | `deleteContainer`, [`listCurrentPrincipalContainerGrants`](../../packages/api/src/workflows/principals/principalContainerGrants.ts), [`livePrincipalContainerGrants`](../../packages/api/src/workflows/principals/principalContainerGrants.ts) preserve history and require mutations only for live containers |
 | `DeletedGrantsDoNotBlockProgress` | `applyPrincipalContainerRematerializations`, [`requireOrganizationGroupWithoutDeleteBlockers`](../../packages/api/src/workflows/organizations/groupDeletion.ts), [`assertOrganizationUsersHaveNoCurrentDirectContainerGrants`](../../packages/api/src/workflows/organizations/roster.ts) ignore retired grants |

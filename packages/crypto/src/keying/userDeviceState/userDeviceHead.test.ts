@@ -2,7 +2,6 @@ import { expect, test } from "bun:test";
 import { generateKemSeedAndKeyPair } from "../../encapsulation/generateKeyPair";
 import { generateUserDeviceKeys } from "../../identity/userDeviceKeys";
 import { generateSigningSeedAndKeyPair } from "../../signing/generateKeyPair";
-import { assertContainerUserDeviceReferencesProgress } from "../containerAccess/containerUserDeviceReferences";
 import { resolveContainerUserRecipientKey } from "../containerKek/containerUserRecipientKey";
 import {
   deriveUserRecipientKeyEpochId,
@@ -104,21 +103,4 @@ test("userDeviceChainMatchesReference resolves epoch keys and rejects mismatched
     userKeyEpoch: 2,
     userDeviceStateHash: head3.userDeviceStateHash,
   });
-
-  // Progress rules reject rollback and same-epoch equivocation.
-  expect(() =>
-    assertContainerUserDeviceReferencesProgress([head1], [head2]),
-  ).not.toThrow();
-  expect(() =>
-    assertContainerUserDeviceReferencesProgress([head2], [head3]),
-  ).not.toThrow();
-  expect(() =>
-    assertContainerUserDeviceReferencesProgress([head3], [head2]),
-  ).toThrow("regresses below");
-  expect(() =>
-    assertContainerUserDeviceReferencesProgress(
-      [head1],
-      [{ ...head2, keyFingerprint: head3.keyFingerprint }],
-    ),
-  ).toThrow("conflicts at the same key epoch");
 });

@@ -90,6 +90,71 @@ function verifyAccessEventInCore(
     : null;
 }
 
+type AccessManifestInput = Parameters<typeof verifyContainerAccessManifest>[0];
+
+const json = (value: unknown) => ({ json: JSON.stringify(value), notes: [] });
+
+/**
+ * The manifest of a root's `container.create` through `@tearleads/core`
+ * directly: one call reads the event's body, derives the state and its
+ * manifest, and holds the manifest as received to the expected hash.
+ * Returns the manifest's hash, or null for one that is refused.
+ */
+function verifyAccessManifestInCore(
+  keying: ContainerKeyingServiceClient,
+  { event, expectedManifestHash, manifest }: AccessManifestInput,
+): string | null {
+  const { outcome } = keying.verifyContainerAccessManifest({
+    body: json(event.body),
+    event: json({ eventHash: event.eventHash, event: event.event }),
+    previousManifest: json(null),
+    expectedManifestHash: {
+      value: { case: "text", value: expectedManifestHash },
+    },
+    manifest: json(manifest),
+  });
+  return outcome.case === "value" ? outcome.value.manifestHash : null;
+}
+
+function accessManifestOperation(
+  keying: ContainerKeyingServiceClient,
+  accessManifest: AccessManifestInput,
+): OperationSpec {
+  return {
+    id: "keying-container.verify-access-manifest",
+    group: "Container access",
+    label: "Verify a container access manifest",
+    iterationsPerSample: 240,
+    activeBackend: "rust-wasm",
+    runActive: async () => {
+      if (!(await verifyContainerAccessManifest(accessManifest)).ok) {
+        throw new Error("container access manifest refused");
+      }
+    },
+    runRust: () => {
+      if (verifyAccessManifestInCore(keying, accessManifest) === null) {
+        throw new Error("container access manifest refused");
+      }
+    },
+  };
+}
+
+/** Holds the core's verification of a manifest to this package's. */
+function crossCheckAccessManifest(
+  keying: ContainerKeyingServiceClient,
+  accessManifest: AccessManifestInput,
+  manifestHash: string,
+): void {
+  crossCheck(
+    verifyAccessManifestInCore(keying, accessManifest) === manifestHash &&
+      verifyAccessManifestInCore(keying, {
+        ...accessManifest,
+        expectedManifestHash: "0".repeat(64),
+      }) === null,
+    "the core does not verify a container access manifest as @tearleads/crypto does",
+  );
+}
+
 async function prepare({
   transport,
 }: SuiteContext): Promise<readonly OperationSpec[]> {
@@ -123,6 +188,11 @@ async function prepare({
         body: { action: "revoke" },
       }) === null,
     "the core does not verify an access event as @tearleads/crypto does",
+  );
+  crossCheckAccessManifest(
+    keying,
+    accessManifest,
+    verifiedManifest.value.manifestHash,
   );
   crossCheck(
     !(
@@ -160,18 +230,7 @@ async function prepare({
         }
       },
     },
-    {
-      id: "keying-container.verify-access-manifest",
-      group: "Container access",
-      label: "Verify a container access manifest",
-      iterationsPerSample: 240,
-      activeBackend: "js",
-      runActive: async () => {
-        if (!(await verifyContainerAccessManifest(accessManifest)).ok) {
-          throw new Error("container access manifest refused");
-        }
-      },
-    },
+    accessManifestOperation(keying, accessManifest),
     {
       id: "keying-container.verify-kek-state",
       group: "Container KEK",

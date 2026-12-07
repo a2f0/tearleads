@@ -26,7 +26,7 @@ export function containerAccessLevelRank(
   return 1;
 }
 
-export function mergeContainerAccessLevel(
+function mergeContainerAccessLevel(
   current: ContainerAccessLevel | null,
   incoming: ContainerAccessLevel,
 ): ContainerAccessLevel {

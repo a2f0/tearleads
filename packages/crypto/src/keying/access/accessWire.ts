@@ -126,7 +126,7 @@ export function encodeIfItFits(value: unknown): ArtifactJson | null {
 }
 
 /** What an artifact counts toward a bound: its text and what its notes carry. */
-function crossingLength({ json, notes }: ArtifactJson): number {
+export function crossingLength({ json, notes }: ArtifactJson): number {
   let length = json.length;
   for (const { path, utf16 } of notes) {
     for (const segment of path) length += segment.length;

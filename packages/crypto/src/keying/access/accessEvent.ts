@@ -33,11 +33,7 @@ export {
   computeAccessManifestHash,
   verifyAccessManifest,
 } from "./accessManifest";
-export {
-  normalizeReferencedPrincipalHead,
-  normalizeReferencedPrincipalHeads,
-  referencedPrincipalKey,
-} from "./referencedPrincipalHead";
+export { normalizeReferencedPrincipalHead } from "./referencedPrincipalHead";
 
 /*
  * Access events are normalized, hashed, and verified by `@tearleads/core`.

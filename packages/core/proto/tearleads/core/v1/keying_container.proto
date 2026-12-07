@@ -24,6 +24,10 @@ service ContainerKeyingService {
   rpc CheckAccessManifestLocalCheckpoint(CheckAccessManifestLocalCheckpointRequest) returns (CheckAccessManifestLocalCheckpointResponse);
   rpc NormalizeIdentityStateHead(NormalizeIdentityStateHeadRequest) returns (NormalizeIdentityStateHeadResponse);
   rpc VerifyIdentityStateCheckpoint(VerifyIdentityStateCheckpointRequest) returns (VerifyIdentityStateCheckpointResponse);
+  rpc NormalizeContainerAccessEventBody(NormalizeContainerAccessEventBodyRequest) returns (NormalizeContainerAccessEventBodyResponse);
+  rpc DeriveContainerAccessManifest(DeriveContainerAccessManifestRequest) returns (DeriveContainerAccessManifestResponse);
+  rpc ContainerAccessPartHash(ContainerAccessPartHashRequest) returns (ContainerAccessPartHashResponse);
+  rpc VerifyContainerAccessManifest(VerifyContainerAccessManifestRequest) returns (VerifyContainerAccessManifestResponse);
 }
 
 // `structural` is where a container sits and what it is for: its parent and
@@ -371,5 +375,134 @@ message VerifyIdentityStateCheckpointResponse {
     IdentityStateHeadValue value = 1;
     KeyingRefusal refusal = 2;
     bool chain_pending = 3;
+  }
+}
+
+// --- Container access ---
+
+// One direct grant of a container.
+message ContainerDirectGrantValue {
+  string access_level = 1;
+  string subject_id = 2;
+  string subject_type = 3;
+}
+
+// The head of a user's device chain that a container cites.
+message ReferencedUserDeviceHeadValue {
+  string user_id = 1;
+  string user_device_state_hash = 2;
+  double user_key_epoch = 3;
+  string key_fingerprint = 4;
+}
+
+// What a container access event body or manifest state holds, normalized. A
+// field its kind does not have is unset or empty: `event_type` is a body's,
+// and fields 2 to 6 a state's. A `container.grant` body holds its one grant
+// in `direct_grants`, and its head in the list of that head's kind.
+message ContainerAccessValue {
+  string event_type = 1;
+  string container_id = 2;
+  string organization_id = 3;
+  double epoch = 4;
+  optional string previous_manifest_hash = 5;
+  string event_hash = 6;
+  optional string parent_container_id = 7;
+  optional string parent_manifest_hash = 8;
+  string metadata_document_id = 9;
+  optional string system_slot = 10;
+  optional string container_key_epoch_id = 11;
+  optional string container_key_public_key = 12;
+  repeated ContainerDirectGrantValue direct_grants = 13;
+  repeated ReferencedPrincipalHeadValue referenced_principal_heads = 14;
+  repeated ReferencedUserDeviceHeadValue referenced_user_device_heads = 15;
+  string keyring_hash = 16;
+  string predecessor_bridge_hash = 17;
+  string subject_id = 18;
+  string subject_type = 19;
+}
+
+message NormalizeContainerAccessEventBodyRequest {
+  ArtifactJson body = 1;
+}
+
+message NormalizeContainerAccessEventBodyResponse {
+  oneof outcome {
+    ContainerAccessValue value = 1;
+    KeyingRefusal refusal = 2;
+  }
+}
+
+// A normalized state and the hashes its manifest commits to, each in
+// lowercase hex. `manifest_hash` is the hash of that manifest; it is empty
+// where the manifest was derived and not verified.
+message ContainerAccessManifestDerived {
+  ContainerAccessValue state = 1;
+  string structural_hash = 2;
+  string grant_root = 3;
+  string key_target_hash = 4;
+  string manifest_hash = 5;
+}
+
+message DeriveContainerAccessManifestRequest {
+  ArtifactJson state = 1;
+}
+
+message DeriveContainerAccessManifestResponse {
+  oneof outcome {
+    ContainerAccessManifestDerived value = 1;
+    KeyingRefusal refusal = 2;
+  }
+}
+
+// One part of a state: an array of grants, or a key epoch and its public key.
+message ContainerAccessPartHashRequest {
+  oneof part {
+    ArtifactJson direct_grants = 1;
+    ArtifactJson key_state = 2;
+  }
+}
+
+// `digest` is the SHA-256 of the normalized part, framed under
+// `tearleads.keying.container-access-direct-grants` or
+// `tearleads.keying.container-access-key-target`.
+message ContainerAccessPartHashResponse {
+  oneof outcome {
+    bytes digest = 1;
+    KeyingRefusal refusal = 2;
+  }
+}
+
+// A container access event and what its verifier is handed with it.
+//
+// `body` is the verified event's body. `event`, `previous_manifest`, and the
+// three paths are evidence: what `@tearleads/crypto` read of values other
+// verifiers accepted, in the shapes `keying::container::grants` documents. A
+// path the caller does not have is unset. Two answers that are not the
+// core's yet cross with the evidence: whether the event's signer is a member
+// of each principal a path cites (in the path), or a `container.create` body
+// cites (`body_member_principals`), and the metadata slot of the event's
+// organization, set when the body creates a container with a system slot.
+//
+// `manifest` is the manifest as it was received, if the caller has one, and
+// `checkpoint` the local checkpoint it is held to and the whole path to it;
+// unset, the caller checks the checkpoint in a call of its own.
+message VerifyContainerAccessManifestRequest {
+  ArtifactJson body = 1;
+  ArtifactJson event = 2;
+  ArtifactJson previous_manifest = 3;
+  ArtifactJson previous_container_path = 4;
+  ArtifactJson parent_container_path = 5;
+  ArtifactJson destination_parent_container_path = 6;
+  repeated ReferencedPrincipalKey body_member_principals = 7;
+  optional string organization_metadata_slot = 8;
+  CitedText expected_manifest_hash = 9;
+  ArtifactJson manifest = 10;
+  AccessManifestCheckpointPath checkpoint = 11;
+}
+
+message VerifyContainerAccessManifestResponse {
+  oneof outcome {
+    ContainerAccessManifestDerived value = 1;
+    KeyingRefusal refusal = 2;
   }
 }

@@ -1,4 +1,3 @@
-import { throwVerification } from "../core/shared";
 import {
   normalizeReferencedUserDeviceHeads,
   referencedUserDeviceKey,
@@ -32,42 +31,4 @@ export function removeReferencedUserDeviceHead(
         referencedUserDeviceKey(userHead) !== revokedGrant.subjectId,
     ),
   );
-}
-
-export function assertContainerUserDeviceReferencesProgress(
-  previous: readonly ReferencedUserDeviceHead[],
-  next: readonly ReferencedUserDeviceHead[],
-): void {
-  const previousById = new Map(
-    previous.map((head) => [referencedUserDeviceKey(head), head]),
-  );
-  for (const head of next) {
-    const prior = previousById.get(referencedUserDeviceKey(head));
-    if (!prior) continue;
-    if (head.userKeyEpoch < prior.userKeyEpoch) {
-      throwVerification(
-        "rollback",
-        "Container user device reference regresses below its signed predecessor",
-      );
-    }
-    if (
-      head.userDeviceStateHash === prior.userDeviceStateHash &&
-      (head.userKeyEpoch !== prior.userKeyEpoch ||
-        head.keyFingerprint !== prior.keyFingerprint)
-    ) {
-      throwVerification(
-        "equivocation",
-        "Container user device reference conflicts at the same state hash",
-      );
-    }
-    if (
-      head.userKeyEpoch === prior.userKeyEpoch &&
-      head.keyFingerprint !== prior.keyFingerprint
-    ) {
-      throwVerification(
-        "equivocation",
-        "Container user device reference conflicts at the same key epoch",
-      );
-    }
-  }
 }
