@@ -83,6 +83,18 @@ const preCloudFailures = [
     file: (f: ReturnType<typeof fixture>) => join(f.root, "fail-runtime-build"),
     expectNoCallsFile: false,
   },
+  {
+    cause: "a devkit config failure",
+    step: "devkit-config",
+    file: (f: ReturnType<typeof fixture>) => join(f.root, "fail-devkit"),
+    expectNoCallsFile: false,
+  },
+  {
+    cause: "a web build failure",
+    step: "web-readiness",
+    file: (f: ReturnType<typeof fixture>) => join(f.root, "fail-web"),
+    expectNoCallsFile: false,
+  },
 ];
 
 for (const { cause, step, file, expectNoCallsFile } of preCloudFailures) {
@@ -241,6 +253,59 @@ function alive(pid: number) {
     return false;
   }
 }
+
+test("SIGINT during local website-readiness preserves the lock and skips screenshot advice", async () => {
+  const f = fixture();
+  const lock = join(f.home, ".local/state/tearleads-soft-reset/prod.lock");
+  writeFileSync(join(f.root, "block-website"), "");
+  const child = Bun.spawn(f.command, {
+    cwd: f.repo,
+    env: f.env,
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  const stdout = new Response(child.stdout).text();
+  const stderr = new Response(child.stderr).text();
+  let pids: number[] = [];
+  try {
+    await waitFor(() => existsSync(join(f.root, "child-pids.json")), 15_000);
+    pids = JSON.parse(readFileSync(join(f.root, "child-pids.json"), "utf8"));
+    child.kill("SIGINT");
+    expect(
+      await Promise.race([
+        child.exited,
+        Bun.sleep(3000).then(() => {
+          throw new Error(
+            "reset did not terminate local preflight group within cleanup budget",
+          );
+        }),
+      ]),
+    ).toBe(130);
+    await waitFor(() => pids.every((pid) => !alive(pid)), 3000);
+    expect(f.records().record.status).toBe("interrupted");
+    expect(f.records().record.steps.at(-1)).toMatchObject({
+      label: "website-readiness",
+      status: "interrupted",
+    });
+    expect(hasCloudCall(f.calls())).toBe(false);
+    expect(existsSync(lock)).toBe(true);
+    const errText = await stderr;
+    expect(errText).toContain("Interrupted; manual recovery required.");
+    expect(errText).toContain("do not rerun");
+    expect(errText).not.toContain("take-screenshots");
+    expect(await stdout).toContain("total\tinterrupted");
+  } finally {
+    child.kill("SIGKILL");
+    for (const pid of pids) {
+      try {
+        process.kill(pid, "SIGKILL");
+      } catch {
+        /* already gone */
+      }
+    }
+    rmSync(f.root, { recursive: true, force: true });
+  }
+}, 25_000);
 
 test.each([
   ["SIGINT", 130],

@@ -31,24 +31,10 @@ function formatElapsed(ms: number) {
   return `${Math.floor(ms / 60_000)}m${seconds}.${millis}s`;
 }
 
-// Pre-cloud steps that check or prepare only local checkout/build state and
-// call no cloud provider, Terraform state, or deployed endpoint. softReset.ts
-// runs them before any cloud call, so a failure there (without interruption or
-// automatic descendant cleanup) has no cloud state to recover and may release
-// its lock for a rerun.
-export const LOCAL_ONLY_STEPS = {
-  credentials: "credentials",
-  installDependencies: "install-dependencies",
-  runtimeBuild: "runtime-build",
-  devkitConfig: "devkit-config",
-  websiteReadiness: "website-readiness",
-  webReadiness: "web-readiness",
-} as const;
-const localOnlyStepLabels = new Set<string>(Object.values(LOCAL_ONLY_STEPS));
-
-// How a run that did not succeed leaves its lock: released after a failure in
-// the local-only step, still held because that release failed, or preserved
-// for manual recovery after any later failure or an interruption.
+// How a run that did not succeed leaves its lock: released after a normal
+// failure during pre-cloud localStep() work, still held because that release
+// failed, or preserved for manual recovery after any cloud step, interruption,
+// terraform-state command, or automatic descendant cleanup.
 type LockEnding = "released" | "release-failed" | "preserved";
 
 function lockEnding(localFailure: boolean, released: boolean): LockEnding {
@@ -89,6 +75,7 @@ export class ResetRun {
   private readonly signals = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
   private interrupted: NodeJS.Signals | undefined;
   private interruptChild: (() => void) | undefined;
+  private cloudStepStarted = false;
   private descendantCleanupTriggered = false;
   private terraformPolicyUsed = false;
   private sequence = 0;
@@ -251,7 +238,19 @@ export class ResetRun {
     refuseOverrides(this);
   }
 
+  async localStep<T>(label: string, effect: () => Promise<T>): Promise<T> {
+    return this.runStep(label, effect);
+  }
+
   async step<T>(label: string, effect: () => Promise<T>): Promise<T> {
+    this.cloudStepStarted = true;
+    return this.runStep(label, effect);
+  }
+
+  private async runStep<T>(
+    label: string,
+    effect: () => Promise<T>,
+  ): Promise<T> {
     const step: Step = { label, status: "running", elapsedMs: 0 };
     const start = performance.now();
     this.steps.push(step);
@@ -311,12 +310,15 @@ export class ResetRun {
   }
 
   private failedBeforeCloud() {
-    if (this.descendantCleanupTriggered || this.terraformPolicyUsed)
+    if (
+      this.cloudStepStarted ||
+      this.descendantCleanupTriggered ||
+      this.terraformPolicyUsed
+    )
       return false;
     const last = this.steps.at(-1);
     return (
       last?.status === "failed" &&
-      this.steps.every((step) => localOnlyStepLabels.has(step.label)) &&
       this.steps.slice(0, -1).every((step) => step.status === "succeeded")
     );
   }

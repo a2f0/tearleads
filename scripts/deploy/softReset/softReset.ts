@@ -29,11 +29,7 @@ import {
 } from "./softResetPlans";
 import { DescendantCleanupError } from "./softResetProcess";
 import type { InterruptPolicy } from "./softResetProcessState";
-import {
-  LOCAL_ONLY_STEPS,
-  ResetRun,
-  refuseOverrides,
-} from "./softResetRuntime";
+import { ResetRun, refuseOverrides } from "./softResetRuntime";
 
 function parseCredentialsIdentity(output: string): Identity {
   const { account, organization, domain } = parse(output);
@@ -55,35 +51,30 @@ async function preflight(run: ResetRun, siblingTiers: readonly ResetTier[]) {
       ["bash", "scripts/deploy/softReset/softResetPreflight.sh", tier, mode],
       mode === "api" ? "terraform-state" : "bounded-command",
     );
-  const { identity, hygiene } = await run.step(
-    LOCAL_ONLY_STEPS.credentials,
-    async () => {
-      refuseOverrides(run);
-      for (const sibling of siblingTiers)
-        refuseOverrides({ root: run.root, tier: sibling });
-      const hygiene = checkResetHygiene(run.root);
-      await verifyMergedOriginHead(run);
-      const identity = parseCredentialsIdentity(
-        await buildCheck("credentials"),
-      );
-      for (const sibling of siblingTiers)
-        parseCredentialsIdentity(await buildCheck("credentials", sibling));
-      return { identity, hygiene };
-    },
-  );
-  await run.step(LOCAL_ONLY_STEPS.installDependencies, () =>
+  const { identity, hygiene } = await run.localStep("credentials", async () => {
+    refuseOverrides(run);
+    for (const sibling of siblingTiers)
+      refuseOverrides({ root: run.root, tier: sibling });
+    const hygiene = checkResetHygiene(run.root);
+    await verifyMergedOriginHead(run);
+    const identity = parseCredentialsIdentity(await buildCheck("credentials"));
+    for (const sibling of siblingTiers)
+      parseCredentialsIdentity(await buildCheck("credentials", sibling));
+    return { identity, hygiene };
+  });
+  await run.localStep("install-dependencies", () =>
     run.exec(["bun", "install", "--frozen-lockfile"], "bounded-command"),
   );
-  await run.step(LOCAL_ONLY_STEPS.runtimeBuild, () =>
+  await run.localStep("runtime-build", () =>
     run.exec(["bun", "run", "build:runtime"], "bounded-command"),
   );
-  await run.step(LOCAL_ONLY_STEPS.devkitConfig, () =>
+  await run.localStep("devkit-config", () =>
     run.exec(
       ["bun", "run", "--cwd", "packages/app-electrobun", "prepare:devkit"],
       "bounded-command",
     ),
   );
-  await run.step(LOCAL_ONLY_STEPS.websiteReadiness, async () => {
+  await run.localStep("website-readiness", async () => {
     try {
       await buildCheck("website");
     } catch (error) {
@@ -94,7 +85,7 @@ async function preflight(run: ResetRun, siblingTiers: readonly ResetTier[]) {
       );
     }
   });
-  await run.step(LOCAL_ONLY_STEPS.webReadiness, () => buildCheck("web"));
+  await run.localStep("web-readiness", () => buildCheck("web"));
   const before = await run.step("inventory", async () => {
     const snapshot = await inventory(run, identity);
     recordInventory(run, "before", snapshot);

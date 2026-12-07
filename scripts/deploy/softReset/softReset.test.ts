@@ -92,12 +92,19 @@ test("authorized reset completes only the application sequence with private timi
       (call) =>
         call[0] === "bun" && call[1] === "run" && call[2] === "build:runtime",
     );
+    const lastLocalBuildIndex = calls.findLastIndex(
+      (call) =>
+        call[0] === "bun" &&
+        call.includes("build") &&
+        call.some((arg) => /\/packages\/(website|app-web)$/.test(arg)),
+    );
     const firstCloudIndex = calls.findIndex((call) =>
       /^(run-.*-stack\.sh|curl|psql|aws)$/.test(call[0] ?? ""),
     );
     expect(installIndex).toBeGreaterThan(-1);
     expect(runtimeBuildIndex).toBeGreaterThan(installIndex);
-    expect(firstCloudIndex).toBeGreaterThan(runtimeBuildIndex);
+    expect(lastLocalBuildIndex).toBeGreaterThan(runtimeBuildIndex);
+    expect(firstCloudIndex).toBeGreaterThan(lastLocalBuildIndex);
     expect(
       calls.filter((call) =>
         call.some((arg) => /app-(capacitor|electrobun)/.test(arg)),

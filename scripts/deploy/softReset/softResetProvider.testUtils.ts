@@ -112,63 +112,7 @@ if (fault("fail") && readFileSync(join(root, "fail"), "utf8") === tool) {
 function output(value: unknown) {
   console.log(JSON.stringify(value));
 }
-if (
-  tool === "bun" &&
-  args[0] === "install" &&
-  args.includes("--frozen-lockfile") &&
-  fault("fail-install")
-) {
-  console.error("Frozen lockfile install failed.");
-  process.exit(6);
-}
-if (
-  tool === "bun" &&
-  args[0] === "install" &&
-  args.includes("--frozen-lockfile") &&
-  fault("leftover-install")
-) {
-  const ready = join(root, "leftover-install-ready");
-  Bun.spawn(
-    [
-      process.execPath,
-      "-e",
-      `const { writeFileSync } = require("node:fs");
-process.on("SIGTERM", () => process.exit(0));
-writeFileSync(${JSON.stringify(ready)}, String(process.pid));
-setInterval(() => {}, 1000);`,
-    ],
-    { stdout: "ignore", stderr: "ignore" },
-  );
-  while (!existsSync(ready)) await Bun.sleep(10);
-  process.exit(0);
-}
-if (
-  tool === "bun" &&
-  args[0] === "run" &&
-  args[1] === "build:runtime" &&
-  fault("fail-runtime-build")
-) {
-  console.error("Runtime build failed.");
-  process.exit(8);
-}
-if (
-  tool === "bun" &&
-  args.includes("build") &&
-  args.some((arg) => arg.endsWith("/packages/website")) &&
-  fault("fail-website")
-) {
-  console.error("Screenshot provenance is incomplete.");
-  process.exit(7);
-}
-if (tool === "deployApiMaintenance.sh" && fault("dirty-during-maintenance"))
-  writeFileSync(join(root, "repo/package.json"), '{"changed":true}');
-if (tool === "deployApiMaintenance.sh" && fault("replace-lock")) {
-  const lock = join(root, "home/.local/state/tearleads-soft-reset/prod.lock");
-  renameSync(lock, join(root, "original-lock"));
-  mkdirSync(lock);
-  writeFileSync(join(lock, "owner.json"), "foreign owner");
-}
-if (tool === "deployApiMaintenance.sh" && fault("block-maintenance")) {
+async function blockUntilKilled(fixtureRoot: string) {
   const child = Bun.spawn(
     [
       process.execPath,
@@ -178,12 +122,65 @@ if (tool === "deployApiMaintenance.sh" && fault("block-maintenance")) {
     { stdout: "ignore", stderr: "ignore" },
   );
   writeFileSync(
-    join(root, "child-pids.json"),
+    join(fixtureRoot, "child-pids.json"),
     JSON.stringify([process.pid, child.pid]),
   );
   process.on("SIGTERM", () => {});
   await new Promise(() => setInterval(() => {}, 1000));
 }
+if (tool === "bun") {
+  const isInstall = args[0] === "install" && args.includes("--frozen-lockfile");
+  const isWebsite =
+    args.includes("build") &&
+    args.some((arg) => arg.endsWith("/packages/website"));
+  if (isInstall && fault("fail-install")) process.exit(6);
+  if (isInstall && fault("leftover-install")) {
+    const ready = join(root, "leftover-install-ready");
+    Bun.spawn(
+      [
+        process.execPath,
+        "-e",
+        `const { writeFileSync } = require("node:fs"); process.on("SIGTERM", () => process.exit(0)); writeFileSync(${JSON.stringify(ready)}, String(process.pid)); setInterval(() => {}, 1000);`,
+      ],
+      { stdout: "ignore", stderr: "ignore" },
+    );
+    while (!existsSync(ready)) await Bun.sleep(10);
+    process.exit(0);
+  }
+  if (
+    args[0] === "run" &&
+    args[1] === "build:runtime" &&
+    fault("fail-runtime-build")
+  )
+    process.exit(8);
+  if (args.includes("prepare:devkit") && fault("fail-devkit")) process.exit(8);
+  if (
+    isWebsite &&
+    (fault("fail-website") ||
+      (fault("fail-after-staging-website") &&
+        fault("staging-website-deployed")))
+  ) {
+    console.error("Screenshot provenance is incomplete.");
+    process.exit(7);
+  }
+  if (isWebsite && fault("block-website")) await blockUntilKilled(root);
+  if (
+    args.includes("build") &&
+    args.some((arg) => arg.endsWith("/packages/app-web")) &&
+    fault("fail-web")
+  )
+    process.exit(8);
+}
+if (tool === "deployApiMaintenance.sh" && fault("dirty-during-maintenance"))
+  writeFileSync(join(root, "repo/package.json"), '{"changed":true}');
+if (tool === "deployApiMaintenance.sh" && fault("replace-lock")) {
+  const lock = join(root, "home/.local/state/tearleads-soft-reset/prod.lock");
+  renameSync(lock, join(root, "original-lock"));
+  mkdirSync(lock);
+  writeFileSync(join(lock, "owner.json"), "foreign owner");
+}
+if (tool === "deployApiMaintenance.sh" && fault("block-maintenance"))
+  await blockUntilKilled(root);
 if (tool === "deployApiMaintenance.sh") markTierState("maintenance-complete");
 if (
   tool === "deployApiMaintenance.sh" &&

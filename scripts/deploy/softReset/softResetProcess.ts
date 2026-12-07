@@ -41,10 +41,10 @@ function killGroup(pid: number | undefined, signal: NodeJS.Signals) {
   }
 }
 
-// Only tests inject a clock/scheduler. ResetRun always uses the production
-// clock and the fixed policy; neither environment nor CLI can shorten it.
 export class DescendantCleanupError extends Error {}
 
+// Only tests inject a clock/scheduler. ResetRun always uses the production
+// clock and the fixed policy; neither environment nor CLI can shorten it.
 export function superviseCommand(
   child: ChildProcess,
   policy: InterruptPolicy,
