@@ -1,33 +1,12 @@
 import { bytesToBase64 } from "@tearleads/encoding";
-import {
-  MAX_DOCUMENT_CONTENT_KEY_EPOCH,
-  MAX_DOCUMENT_SYNC_AUTHORIZATION_PATH_REFS,
-  MAX_DOCUMENT_SYNC_CONTENT_KEY_TARGETS,
-} from "@tearleads/validators/util";
-import { compareCanonicalStrings } from "../../primitives/canonicalOrdering";
-import { toFingerprint } from "../../primitives/fingerprint";
 import { sign } from "../../signing/sign";
-import { decodeCanonicalSignature, verify } from "../../signing/verify";
-import {
-  computeKeyingDomainHash,
-  encodeDomainPayload,
-} from "../core/canonical";
-import type { KeyingCanonicalPayload } from "../core/canonicalJsonTypes";
-import {
-  assertExactKeys,
-  readHashArray,
-  readHashString,
-  readNullableHashString,
-  readPositiveInteger,
-  readSignedAt,
-  readString,
-  readVersion,
-  runVerifier,
-  throwVerification,
-} from "../core/shared";
-import { readBundleSignerDeviceId } from "../core/signedName";
+import { encodeArtifactJson } from "../core/artifactJson";
+import { computeKeyingDomainHash } from "../core/canonical";
+import { digestHex, settleKeyingOutcome } from "../core/coreKeying";
+import { keyingRefusalToError } from "../core/coreRefusal";
+import { documentKeyingClient } from "../core/documentKeyingClient";
+import { runVerifier } from "../core/shared";
 import type { KeyingVerificationResult } from "../core/verificationError";
-import { assertDocumentContentKeyBundleArtifacts } from "./documentContentKeyBundleArtifacts";
 import {
   type DocumentContentKeyKeyring,
   type DocumentContentKeyPredecessorBridge,
@@ -36,252 +15,83 @@ import {
   type UnsignedDocumentContentKeyBundle,
   type VerifiedDocumentContentKeyBundle,
 } from "./documentContentKeyTypes";
+import {
+  asDouble,
+  BRIDGE_BOUND,
+  BUNDLE_BOUND,
+  type BundleSigningInputView,
+  type BundleVerifiedView,
+  type BundleView,
+  crossKeyring,
+  keyringFromView,
+  measuredSealedText,
+  outcomeValue,
+  signedBundleFromView,
+  unsignedBundleFromView,
+} from "./documentContentKeyWire";
 
-const LABEL = "document content-key bundle";
+/*
+ * Document content-key bundles are normalized, hashed, and verified by
+ * `@tearleads/core` (`keying/document/content_key_bundle.rs`). Signing one
+ * takes its signer's key, which stays here: the core normalizes the bundle
+ * and frames the bytes to sign.
+ */
 
-function readCanonicalManifestHashList(
-  value: unknown,
-  field: string,
-  maxLength: number,
-  maxLengthName: string,
-): string[] {
-  if (!Array.isArray(value)) {
-    throwVerification("invalid_shape", `${LABEL}.${field} must be an array`);
-  }
-  if (value.length === 0) {
-    throwVerification(
-      "missing_dependency",
-      `${LABEL}.${field} must include at least one manifest hash`,
-    );
-  }
-  if (value.length > maxLength) {
-    throwVerification(
-      "invalid_shape",
-      `${LABEL}.${field} exceeds ${maxLengthName}`,
-    );
-  }
-  const hashes = readHashArray(value, `${LABEL}.${field}`);
-  const canonical = [...new Set(hashes)].sort(compareCanonicalStrings);
-  if (hashes.length !== canonical.length) {
-    throwVerification(
-      "duplicate_entry",
-      `${LABEL}.${field} contains a duplicate manifest hash`,
-    );
-  }
-  if (hashes.some((hash, index) => hash !== canonical[index])) {
-    throwVerification(
-      "invalid_shape",
-      `${LABEL}.${field} must be canonically sorted`,
-    );
-  }
-  return hashes;
-}
-
-function readOpeningContainerManifestHashes(value: unknown): string[] {
-  return readCanonicalManifestHashList(
-    value,
-    "openingContainerManifestHashes",
-    MAX_DOCUMENT_SYNC_CONTENT_KEY_TARGETS,
-    "MAX_DOCUMENT_SYNC_CONTENT_KEY_TARGETS",
-  );
-}
-
-function readAuthorizingManifestHashes(value: unknown): string[] {
-  return readCanonicalManifestHashList(
-    value,
-    "authorizingManifestHashes",
-    MAX_DOCUMENT_SYNC_AUTHORIZATION_PATH_REFS,
-    "MAX_DOCUMENT_SYNC_AUTHORIZATION_PATH_REFS",
-  );
-}
-
-function assertEpochArtifactBindings(
-  bundle: Pick<
-    UnsignedDocumentContentKeyBundle,
-    "contentKeyEpoch" | "predecessorBridgeHash" | "sealedKeyringHash"
-  >,
-): void {
-  if (bundle.contentKeyEpoch > MAX_DOCUMENT_CONTENT_KEY_EPOCH) {
-    throwVerification(
-      "invalid_shape",
-      `${LABEL} contentKeyEpoch exceeds MAX_DOCUMENT_CONTENT_KEY_EPOCH`,
-    );
-  }
-  if (bundle.contentKeyEpoch === 1) {
-    if (
-      bundle.predecessorBridgeHash !== null ||
-      bundle.sealedKeyringHash !== null
-    ) {
-      throwVerification(
-        "invalid_shape",
-        `${LABEL} at epoch 1 must not carry a predecessor bridge or sealed keyring`,
-      );
-    }
-    return;
-  }
-  if (
-    bundle.predecessorBridgeHash === null ||
-    bundle.sealedKeyringHash === null
-  ) {
-    throwVerification(
-      "missing_dependency",
-      `${LABEL} past epoch 1 requires both predecessorBridgeHash and sealedKeyringHash`,
-    );
-  }
+function normalizeBundle(value: unknown, signed: boolean) {
+  const { outcome } = documentKeyingClient.normalizeDocumentContentKeyBundle({
+    bundle: encodeArtifactJson(value, BUNDLE_BOUND),
+    signed,
+  });
+  return outcomeValue<BundleView>(outcome);
 }
 
 export function normalizeUnsignedDocumentContentKeyBundle(
   value: unknown,
 ): UnsignedDocumentContentKeyBundle {
-  const record = assertExactKeys(
-    value,
-    [
-      "authorizingManifestHashes",
-      "contentKeyCommitment",
-      "contentKeyEpoch",
-      "documentId",
-      "linkSetManifestHash",
-      "openingContainerManifestHashes",
-      "organizationId",
-      "predecessorBridgeHash",
-      "sealedKeyringHash",
-      "signedAt",
-      "signerDeviceId",
-      "signerKeyFingerprint",
-      "signerUserId",
-      "version",
-    ],
-    LABEL,
-  );
-  const bundle: UnsignedDocumentContentKeyBundle = {
-    version: readVersion(record, LABEL),
-    documentId: readString(record, "documentId", LABEL),
-    organizationId: readString(record, "organizationId", LABEL),
-    linkSetManifestHash: readHashString(record, "linkSetManifestHash", LABEL),
-    openingContainerManifestHashes: readOpeningContainerManifestHashes(
-      record.openingContainerManifestHashes,
-    ),
-    authorizingManifestHashes: readAuthorizingManifestHashes(
-      record.authorizingManifestHashes,
-    ),
-    contentKeyEpoch: readPositiveInteger(record, "contentKeyEpoch", LABEL),
-    contentKeyCommitment: readHashString(record, "contentKeyCommitment", LABEL),
-    predecessorBridgeHash: readNullableHashString(
-      record,
-      "predecessorBridgeHash",
-      LABEL,
-    ),
-    sealedKeyringHash: readNullableHashString(
-      record,
-      "sealedKeyringHash",
-      LABEL,
-    ),
-    signerUserId: readString(record, "signerUserId", LABEL),
-    signerDeviceId: readBundleSignerDeviceId(record),
-    signerKeyFingerprint: readHashString(record, "signerKeyFingerprint", LABEL),
-    signedAt: readSignedAt(record, "signedAt", LABEL),
-  };
-  assertEpochArtifactBindings(bundle);
-  return bundle;
+  return unsignedBundleFromView(normalizeBundle(value, false));
 }
 
 export function normalizeSignedDocumentContentKeyBundle(
   value: unknown,
 ): SignedDocumentContentKeyBundle {
-  const record = assertExactKeys(
-    value,
-    [
-      "authorizingManifestHashes",
-      "contentKeyCommitment",
-      "contentKeyEpoch",
-      "documentId",
-      "linkSetManifestHash",
-      "openingContainerManifestHashes",
-      "organizationId",
-      "predecessorBridgeHash",
-      "sealedKeyringHash",
-      "signature",
-      "signedAt",
-      "signerDeviceId",
-      "signerKeyFingerprint",
-      "signerUserId",
-      "version",
-    ],
-    LABEL,
-  );
-  const unsigned = normalizeUnsignedDocumentContentKeyBundle({
-    version: record.version,
-    documentId: record.documentId,
-    organizationId: record.organizationId,
-    linkSetManifestHash: record.linkSetManifestHash,
-    openingContainerManifestHashes: record.openingContainerManifestHashes,
-    authorizingManifestHashes: record.authorizingManifestHashes,
-    contentKeyEpoch: record.contentKeyEpoch,
-    contentKeyCommitment: record.contentKeyCommitment,
-    predecessorBridgeHash: record.predecessorBridgeHash,
-    sealedKeyringHash: record.sealedKeyringHash,
-    signerUserId: record.signerUserId,
-    signerDeviceId: record.signerDeviceId,
-    signerKeyFingerprint: record.signerKeyFingerprint,
-    signedAt: record.signedAt,
-  });
-  return {
-    ...unsigned,
-    signature: readString(record, "signature", LABEL),
-  };
-}
-
-function toUnsignedBundle(
-  bundle: SignedDocumentContentKeyBundle,
-): UnsignedDocumentContentKeyBundle {
-  return {
-    version: bundle.version,
-    documentId: bundle.documentId,
-    organizationId: bundle.organizationId,
-    linkSetManifestHash: bundle.linkSetManifestHash,
-    openingContainerManifestHashes: bundle.openingContainerManifestHashes,
-    authorizingManifestHashes: bundle.authorizingManifestHashes,
-    contentKeyEpoch: bundle.contentKeyEpoch,
-    contentKeyCommitment: bundle.contentKeyCommitment,
-    predecessorBridgeHash: bundle.predecessorBridgeHash,
-    sealedKeyringHash: bundle.sealedKeyringHash,
-    signerUserId: bundle.signerUserId,
-    signerDeviceId: bundle.signerDeviceId,
-    signerKeyFingerprint: bundle.signerKeyFingerprint,
-    signedAt: bundle.signedAt,
-  };
-}
-
-function bundleSigningBytes(
-  bundle: UnsignedDocumentContentKeyBundle,
-): Uint8Array {
-  const payload: KeyingCanonicalPayload<UnsignedDocumentContentKeyBundle> =
-    normalizeUnsignedDocumentContentKeyBundle(bundle);
-  return encodeDomainPayload(
-    "tearleads.keying.document-content-key-bundle-signing",
-    payload,
-  );
+  return signedBundleFromView(normalizeBundle(value, true));
 }
 
 export async function computeDocumentContentKeyBundleHash(
   bundle: SignedDocumentContentKeyBundle,
 ): Promise<string> {
-  const payload: KeyingCanonicalPayload<SignedDocumentContentKeyBundle> =
-    normalizeSignedDocumentContentKeyBundle(bundle);
-  return computeKeyingDomainHash(
-    "tearleads.keying.document-content-key-bundle",
-    payload,
+  const { outcome } = documentKeyingClient.documentContentKeyBundleHash({
+    bundle: encodeArtifactJson(bundle, BUNDLE_BOUND),
+  });
+  return digestHex(outcome);
+}
+
+/**
+ * The normalized bundle and the bytes its signature covers, from one call
+ * into the core.
+ */
+export function documentContentKeyBundleSigningInput(bundle: unknown): {
+  readonly bundle: UnsignedDocumentContentKeyBundle;
+  readonly signingBytes: Uint8Array;
+} {
+  const { outcome } = documentKeyingClient.documentContentKeyBundleSigningInput(
+    { bundle: encodeArtifactJson(bundle, BUNDLE_BOUND) },
   );
+  const input = outcomeValue<BundleSigningInputView>(outcome);
+  return {
+    bundle: unsignedBundleFromView(input.bundle),
+    signingBytes: input.signingBytes,
+  };
 }
 
 export function signDocumentContentKeyBundle(
   bundle: UnsignedDocumentContentKeyBundle,
   signingPrivateKey: Uint8Array,
 ): SignedDocumentContentKeyBundle {
-  const normalized = normalizeUnsignedDocumentContentKeyBundle(bundle);
-  const signature = sign(bundleSigningBytes(normalized), signingPrivateKey);
+  const input = documentContentKeyBundleSigningInput(bundle);
+  const signature = sign(input.signingBytes, signingPrivateKey);
   return {
-    ...normalized,
+    ...input.bundle,
     signature: bytesToBase64(signature),
   };
 }
@@ -306,134 +116,120 @@ export interface VerifyDocumentContentKeyBundleInput {
   readonly sealedKeyring: DocumentContentKeyKeyring | null;
 }
 
-function assertExpectedHashListMatches(input: {
-  readonly actual: readonly string[];
-  readonly expected: readonly string[] | undefined;
-  readonly message: string;
-}): void {
-  if (input.expected === undefined) return;
-  const normalized = [...new Set(input.expected)].sort(compareCanonicalStrings);
-  if (
-    normalized.length !== input.actual.length ||
-    normalized.some((hash, index) => hash !== input.actual[index])
-  ) {
-    throwVerification("hash_mismatch", input.message);
-  }
-}
-
-function assertExpectedSignerBindings(
-  bundle: SignedDocumentContentKeyBundle,
+/**
+ * What the caller holds the bundle to, as it crosses: each value as it is,
+ * and none for one the caller left out. The expected epoch crosses beside
+ * these, as the number it is.
+ */
+function expectations(
   input: VerifyDocumentContentKeyBundleInput,
-): void {
-  if (
-    input.expectedSignerUserId !== undefined &&
-    bundle.signerUserId !== input.expectedSignerUserId
-  ) {
-    throwVerification(
-      "signer_mismatch",
-      `${LABEL} signerUserId does not match expected user`,
-    );
-  }
-  if (
-    input.expectedSignerDeviceId !== undefined &&
-    bundle.signerDeviceId !== input.expectedSignerDeviceId
-  ) {
-    throwVerification(
-      "signer_mismatch",
-      `${LABEL} signerDeviceId does not match expected device`,
-    );
-  }
+): Record<string, unknown> {
+  const given = {
+    expectedDocumentId: input.expectedDocumentId,
+    expectedOrganizationId: input.expectedOrganizationId,
+    expectedContentKeyCommitment: input.expectedContentKeyCommitment,
+    expectedLinkSetManifestHash: input.expectedLinkSetManifestHash,
+    expectedOpeningContainerManifestHashes:
+      input.expectedOpeningContainerManifestHashes,
+    expectedAuthorizingManifestHashes: input.expectedAuthorizingManifestHashes,
+    expectedPredecessorCommitment: input.expectedPredecessorCommitment,
+    expectedSignerUserId: input.expectedSignerUserId,
+    expectedSignerDeviceId: input.expectedSignerDeviceId,
+    requireSealedKeyring: input.requireSealedKeyring,
+  };
+  return Object.fromEntries(
+    Object.entries(given).filter(([, value]) => value !== undefined),
+  );
 }
 
-function assertExpectedBundleBindings(
-  bundle: SignedDocumentContentKeyBundle,
-  input: VerifyDocumentContentKeyBundleInput,
-): void {
-  if (bundle.documentId !== input.expectedDocumentId) {
-    throwVerification(
-      "object_mismatch",
-      `${LABEL} documentId does not match expected document`,
+type VerifyAnswer = ReturnType<
+  typeof documentKeyingClient.verifyDocumentContentKeyBundle
+>;
+
+/** What a request says of a sealed text that crossed in parts. */
+type SealedInParts =
+  | { readonly pending: true }
+  | { readonly canonical: boolean; readonly decodedBytes: number };
+
+/**
+ * Checks the signature of a bundle whose keyring's sealed text is not
+ * measured yet: `first` is the core's answer with the text pending. Throws
+ * the refusal the verifier reached before the signature, or the signature's
+ * own.
+ */
+async function assertSignatureBeforeMeasuring(
+  first: VerifyAnswer,
+): Promise<void> {
+  if (first.obligations.length === 0) {
+    // No verifier accepts without a signature: this is its refusal.
+    throw keyingRefusalToError(
+      first.outcome.case === "refusal" ? first.outcome.value : undefined,
     );
   }
-  if (bundle.organizationId !== input.expectedOrganizationId) {
-    throwVerification(
-      "object_mismatch",
-      `${LABEL} organizationId does not match expected organization`,
-    );
-  }
-  if (bundle.contentKeyEpoch < input.expectedContentKeyEpoch) {
-    throwVerification(
-      "rollback",
-      `${LABEL} contentKeyEpoch regresses behind expected epoch`,
-    );
-  }
-  if (bundle.contentKeyEpoch !== input.expectedContentKeyEpoch) {
-    throwVerification(
-      "object_mismatch",
-      `${LABEL} contentKeyEpoch does not match expected epoch`,
-    );
-  }
-  if (bundle.contentKeyCommitment !== input.expectedContentKeyCommitment) {
-    throwVerification(
-      "hash_mismatch",
-      `${LABEL} contentKeyCommitment does not match expected epoch commitment`,
-    );
-  }
-  if (
-    input.expectedLinkSetManifestHash !== undefined &&
-    bundle.linkSetManifestHash !== input.expectedLinkSetManifestHash
-  ) {
-    throwVerification(
-      "hash_mismatch",
-      `${LABEL} linkSetManifestHash does not match expected manifest`,
-    );
-  }
-  assertExpectedHashListMatches({
-    actual: bundle.openingContainerManifestHashes,
-    expected: input.expectedOpeningContainerManifestHashes,
-    message: `${LABEL} openingContainerManifestHashes do not match expected container manifests`,
+  await settleKeyingOutcome<null>(first.obligations, {
+    case: "value",
+    value: null,
   });
-  assertExpectedHashListMatches({
-    actual: bundle.authorizingManifestHashes,
-    expected: input.expectedAuthorizingManifestHashes,
-    message: `${LABEL} authorizingManifestHashes do not match expected authorizing container manifests`,
-  });
-  assertExpectedSignerBindings(bundle, input);
 }
 
+/**
+ * Verifies a signed bundle in one call into the core, which answers with the
+ * signature left to check and with what it found behind it: the bridge and
+ * the keyring are held to the bundle only once its signature holds.
+ *
+ * A keyring whose sealed text is too long to cross with it takes megabytes
+ * of work to measure and to hash, which only a bundle whose signature holds
+ * is owed. So the core is first asked with the text pending: its answer
+ * names the signature, or is a refusal reached before it. With the signature
+ * checked, the text is measured, the core is asked again, and the keyring is
+ * hashed here, in pieces: the verifier's last check, which the core leaves.
+ */
 export async function verifyDocumentContentKeyBundle(
   input: VerifyDocumentContentKeyBundleInput,
 ): Promise<KeyingVerificationResult<VerifiedDocumentContentKeyBundle>> {
   return runVerifier(async () => {
-    const bundle = normalizeSignedDocumentContentKeyBundle(input.bundle);
-    const signerKeyFingerprint = await toFingerprint(input.signerPublicKey);
-    if (signerKeyFingerprint !== bundle.signerKeyFingerprint) {
-      throwVerification(
-        "signer_mismatch",
-        `${LABEL} signer fingerprint does not match signer public key`,
+    const keyring = crossKeyring(input.sealedKeyring);
+    const request = {
+      bundle: encodeArtifactJson(input.bundle, BUNDLE_BOUND),
+      signerPublicKey: input.signerPublicKey,
+      expected: encodeArtifactJson(expectations(input), BUNDLE_BOUND),
+      expectedContentKeyEpoch: asDouble(input.expectedContentKeyEpoch),
+      predecessorBridge: encodeArtifactJson(
+        input.predecessorBridge,
+        BRIDGE_BOUND,
+      ),
+      sealedKeyring: keyring.keyring,
+    };
+    const ask = (sealedInParts?: SealedInParts): VerifyAnswer =>
+      documentKeyingClient.verifyDocumentContentKeyBundle(
+        sealedInParts ? { ...request, sealedInParts } : request,
       );
+    if (keyring.kind === "in-parts") {
+      await assertSignatureBeforeMeasuring(ask({ pending: true }));
     }
-    assertExpectedBundleBindings(bundle, input);
-    const signature = decodeCanonicalSignature(bundle.signature);
-    if (!signature) {
-      throwVerification("signature_mismatch", `${LABEL} signature is invalid`);
-    }
-    if (
-      !verify(
-        signature,
-        bundleSigningBytes(toUnsignedBundle(bundle)),
-        input.signerPublicKey,
-      )
-    ) {
-      throwVerification(
-        "signature_mismatch",
-        `${LABEL} signature verification failed`,
+    const response = ask(measuredSealedText(keyring).sealedInParts);
+    const verified = await settleKeyingOutcome<BundleVerifiedView>(
+      response.obligations,
+      response.outcome,
+    );
+    const bundle = signedBundleFromView(verified.bundle);
+    if (keyring.kind === "in-parts") {
+      if (verified.sealedKeyring === undefined) {
+        throw new Error(
+          "@tearleads/core accepted a bundle without its sealed keyring",
+        );
+      }
+      const sealedKeyringHash = await computeKeyingDomainHash(
+        "tearleads.keying.document-content-key-keyring",
+        { ...keyringFromView(verified.sealedKeyring, keyring.sealed) },
       );
+      if (sealedKeyringHash !== bundle.sealedKeyringHash) {
+        throw keyingRefusalToError(verified.sealedKeyringHashMismatch);
+      }
     }
-    await assertDocumentContentKeyBundleArtifacts(bundle, input);
     return makeVerifiedDocumentContentKeyBundle({
       bundle,
-      bundleHash: await computeDocumentContentKeyBundleHash(bundle),
+      bundleHash: digestHex({ case: "digest", value: verified.bundleHash }),
     });
   });
 }

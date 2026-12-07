@@ -13,6 +13,19 @@ import "tearleads/core/v1/keying.proto";
 // messages carry signed or served artifacts, never a secret.
 service DocumentKeyingService {
   rpc ContentRecordNonceDomainHash(ContentRecordNonceDomainHashRequest) returns (ContentRecordNonceDomainHashResponse);
+  rpc NormalizeDocumentContentKeyBundle(NormalizeDocumentContentKeyBundleRequest) returns (NormalizeDocumentContentKeyBundleResponse);
+  rpc DocumentContentKeyBundleHash(DocumentContentKeyBundleHashRequest) returns (DocumentContentKeyBundleHashResponse);
+  rpc DocumentContentKeyBundleSigningInput(DocumentContentKeyBundleSigningInputRequest) returns (DocumentContentKeyBundleSigningInputResponse);
+  rpc VerifyDocumentContentKeyBundle(VerifyDocumentContentKeyBundleRequest) returns (VerifyDocumentContentKeyBundleResponse);
+  rpc NormalizeDocumentContentKeyKeyring(NormalizeDocumentContentKeyKeyringRequest) returns (NormalizeDocumentContentKeyKeyringResponse);
+  rpc DocumentContentKeyKeyringHash(DocumentContentKeyKeyringHashRequest) returns (DocumentContentKeyKeyringHashResponse);
+  rpc CheckSealedDocumentContentKeyKeyringLength(CheckSealedDocumentContentKeyKeyringLengthRequest) returns (CheckSealedDocumentContentKeyKeyringLengthResponse);
+  rpc ExpectedSealedDocumentContentKeyKeyringBytes(ExpectedSealedDocumentContentKeyKeyringBytesRequest) returns (ExpectedSealedDocumentContentKeyKeyringBytesResponse);
+  rpc MeasureSealedDocumentContentKeyKeyringPart(MeasureSealedDocumentContentKeyKeyringPartRequest) returns (MeasureSealedDocumentContentKeyKeyringPartResponse);
+  rpc CheckDocumentContentKeyKeyringEntry(CheckDocumentContentKeyKeyringEntryRequest) returns (CheckDocumentContentKeyKeyringEntryResponse);
+  rpc NormalizeDocumentContentKeyPredecessorBridge(NormalizeDocumentContentKeyPredecessorBridgeRequest) returns (NormalizeDocumentContentKeyPredecessorBridgeResponse);
+  rpc DocumentContentKeyPredecessorBridgeHash(DocumentContentKeyPredecessorBridgeHashRequest) returns (DocumentContentKeyPredecessorBridgeHashResponse);
+  rpc CheckDocumentContentKeyPredecessorBridgeBinding(CheckDocumentContentKeyPredecessorBridgeBindingRequest) returns (CheckDocumentContentKeyPredecessorBridgeBindingResponse);
 }
 
 // `domain` is a content record's nonce domain: the object, key epoch, suite,
@@ -28,4 +41,278 @@ message ContentRecordNonceDomainHashResponse {
     bytes digest = 1;
     KeyingRefusal refusal = 2;
   }
+}
+
+// A document content-key bundle as its normalizer returns it: what a signer
+// says of one content-key epoch of a document. A hash is 64 lowercase
+// hexadecimal characters. `signature` is set for a signed bundle: the text
+// the bundle spells its signature in, which a normalizer does not decode.
+message DocumentContentKeyBundle {
+  string document_id = 1;
+  string organization_id = 2;
+  string link_set_manifest_hash = 3;
+  repeated string opening_container_manifest_hashes = 4;
+  repeated string authorizing_manifest_hashes = 5;
+  uint32 content_key_epoch = 6;
+  string content_key_commitment = 7;
+  optional string predecessor_bridge_hash = 8;
+  optional string sealed_keyring_hash = 9;
+  string signer_user_id = 10;
+  string signer_device_id = 11;
+  string signer_key_fingerprint = 12;
+  string signed_at = 13;
+  optional string signature = 14;
+}
+
+// `bundle` is a document content-key bundle, read as a signed one when
+// `signed` is set and as an unsigned one otherwise.
+message NormalizeDocumentContentKeyBundleRequest {
+  ArtifactJson bundle = 1;
+  bool signed = 2;
+}
+
+message NormalizeDocumentContentKeyBundleResponse {
+  oneof outcome {
+    DocumentContentKeyBundle value = 1;
+    KeyingRefusal refusal = 2;
+  }
+}
+
+// `bundle` is a signed document content-key bundle.
+message DocumentContentKeyBundleHashRequest {
+  ArtifactJson bundle = 1;
+}
+
+// `digest` is the SHA-256 of the normalized bundle, its signature included,
+// framed under `tearleads.keying.document-content-key-bundle`.
+message DocumentContentKeyBundleHashResponse {
+  oneof outcome {
+    bytes digest = 1;
+    KeyingRefusal refusal = 2;
+  }
+}
+
+// `bundle` is an unsigned document content-key bundle, about to be signed.
+message DocumentContentKeyBundleSigningInputRequest {
+  ArtifactJson bundle = 1;
+}
+
+// The normalized bundle and the bytes its signature covers: the bundle framed
+// under `tearleads.keying.document-content-key-bundle-signing`.
+message DocumentContentKeyBundleSigningInput {
+  DocumentContentKeyBundle bundle = 1;
+  bytes signing_bytes = 2;
+}
+
+message DocumentContentKeyBundleSigningInputResponse {
+  oneof outcome {
+    DocumentContentKeyBundleSigningInput value = 1;
+    KeyingRefusal refusal = 2;
+  }
+}
+
+// What the caller measured of a sealed keyring's `sealed` text when the text
+// is too long to cross in one request: the caller sends it in parts
+// (`MeasureSealedDocumentContentKeyKeyringPart`) and the keyring crosses with
+// a stand-in in its place. `canonical` says every part was canonical base64
+// and none but the last was padded; `decoded_bytes` is the bytes the parts
+// spell together.
+//
+// `pending` says the caller has not measured the text yet. Only
+// `VerifyDocumentContentKeyBundle` takes it: a caller measures megabytes only
+// for a bundle whose signature holds, so it first asks with the text pending,
+// checks the signature it is answered with, and asks again with the text
+// measured. An answer to a request with the text pending holds no value.
+message SealedKeyringTextInParts {
+  bool canonical = 1;
+  uint32 decoded_bytes = 2;
+  bool pending = 3;
+}
+
+// `bundle` is a signed document content-key bundle and `signer_public_key`
+// the key its signer is said to hold. `expected` is an object of what the
+// caller holds the bundle to, by the names `verifyDocumentContentKeyBundle`
+// of `@tearleads/crypto` gives its input: `expectedDocumentId` and the other
+// expectations but the epoch, and `requireSealedKeyring`. Each is compared as
+// JavaScript compares it, so it crosses as the value it was, and one the
+// caller left out is left out. `expected_content_key_epoch` is the caller's
+// `expectedContentKeyEpoch`, or not a number if it gave none: it crosses as
+// the double it is, because an artifact cannot tell an infinity from what is
+// not a number. `predecessor_bridge` and `sealed_keyring` are the artifacts
+// served with the bundle, or `null`.
+message VerifyDocumentContentKeyBundleRequest {
+  ArtifactJson bundle = 1;
+  bytes signer_public_key = 2;
+  ArtifactJson expected = 3;
+  double expected_content_key_epoch = 4;
+  ArtifactJson predecessor_bridge = 5;
+  ArtifactJson sealed_keyring = 6;
+  // Set when `sealed_keyring` crossed without its `sealed` text.
+  optional SealedKeyringTextInParts sealed_in_parts = 7;
+}
+
+// The verified bundle and its hash, both unset in the answer to a request
+// whose keyring's `sealed` text was pending. `sealed_keyring` is set when the request
+// said its keyring's `sealed` text crossed in parts: the keyring's other
+// fields as normalized, and the refusal the verifier gives when the keyring,
+// hashed with that text, is not the bundle's `sealed_keyring_hash`. The
+// caller hashes the keyring in pieces and holds the bundle to it.
+message DocumentContentKeyBundleVerified {
+  DocumentContentKeyBundle bundle = 1;
+  bytes bundle_hash = 2;
+  optional DocumentContentKeyKeyring sealed_keyring = 3;
+  optional KeyingRefusal sealed_keyring_hash_mismatch = 4;
+}
+
+// `obligations` holds the bundle's signature, when the verifier reached it.
+// A refusal reached before the signature has no obligation; one reached after
+// it, about the bridge or the keyring, travels behind the obligation.
+message VerifyDocumentContentKeyBundleResponse {
+  repeated SignatureObligation obligations = 1;
+  oneof outcome {
+    DocumentContentKeyBundleVerified value = 2;
+    KeyingRefusal refusal = 3;
+  }
+}
+
+// A sealed document content-key keyring as its normalizer returns it: the
+// content keys of a document's earlier epochs, sealed under its current one.
+// `sealed` is empty when the request said the text crossed in parts.
+message DocumentContentKeyKeyring {
+  string document_id = 1;
+  uint32 content_key_epoch = 2;
+  string content_key_commitment = 3;
+  string iv = 4;
+  string sealed = 5;
+}
+
+// `keyring` is a sealed document content-key keyring.
+message NormalizeDocumentContentKeyKeyringRequest {
+  ArtifactJson keyring = 1;
+  // Set when `keyring` crossed without its `sealed` text.
+  optional SealedKeyringTextInParts sealed_in_parts = 2;
+}
+
+message NormalizeDocumentContentKeyKeyringResponse {
+  oneof outcome {
+    DocumentContentKeyKeyring value = 1;
+    KeyingRefusal refusal = 2;
+  }
+}
+
+// `keyring` is a sealed document content-key keyring, whole.
+message DocumentContentKeyKeyringHashRequest {
+  ArtifactJson keyring = 1;
+}
+
+// `digest` is the SHA-256 of the normalized keyring, framed under
+// `tearleads.keying.document-content-key-keyring`.
+message DocumentContentKeyKeyringHashResponse {
+  oneof outcome {
+    bytes digest = 1;
+    KeyingRefusal refusal = 2;
+  }
+}
+
+// `keyring` is an object of a keyring's `sealed` and `contentKeyEpoch`, and
+// `content_key_epoch` the epoch its sealed text is held to.
+message CheckSealedDocumentContentKeyKeyringLengthRequest {
+  ArtifactJson keyring = 1;
+  double content_key_epoch = 2;
+  // Set when `keyring` crossed without its `sealed` text.
+  optional SealedKeyringTextInParts sealed_in_parts = 3;
+}
+
+// Without a refusal, the sealed text is as long as its epoch says.
+message CheckSealedDocumentContentKeyKeyringLengthResponse {
+  optional KeyingRefusal refusal = 1;
+}
+
+message ExpectedSealedDocumentContentKeyKeyringBytesRequest {
+  double content_key_epoch = 1;
+}
+
+// `byte_length` is the length of a keyring sealed at the epoch.
+message ExpectedSealedDocumentContentKeyKeyringBytesResponse {
+  oneof outcome {
+    uint32 byte_length = 1;
+    KeyingRefusal refusal = 2;
+  }
+}
+
+// `text` is one part of a sealed keyring's `sealed` text, cut at a multiple
+// of four characters, and `last` says no part follows it.
+message MeasureSealedDocumentContentKeyKeyringPartRequest {
+  string text = 1;
+  bool last = 2;
+}
+
+// `decoded_bytes` is set when the part is canonical base64 and, unless it is
+// the last, unpadded: the bytes it spells.
+message MeasureSealedDocumentContentKeyKeyringPartResponse {
+  optional uint32 decoded_bytes = 1;
+}
+
+// `entry` is an object of a keyring entry's `contentKeyCommitment`, the
+// `expectedCommitment` it is held to, and `epochText`: how JavaScript prints
+// the entry's epoch, for the refusal that names it. The entry's key material
+// does not cross.
+message CheckDocumentContentKeyKeyringEntryRequest {
+  ArtifactJson entry = 1;
+}
+
+// Without a refusal, the entry's commitment is the expected one.
+message CheckDocumentContentKeyKeyringEntryResponse {
+  optional KeyingRefusal refusal = 1;
+}
+
+// A document content-key predecessor bridge as its normalizer returns it: an
+// epoch's content key wrapped under the next epoch's.
+message DocumentContentKeyPredecessorBridge {
+  string document_id = 1;
+  uint32 predecessor_epoch = 2;
+  string predecessor_commitment = 3;
+  uint32 successor_epoch = 4;
+  string successor_commitment = 5;
+  string iv = 6;
+  string wrapped_key = 7;
+}
+
+// `bridge` is a document content-key predecessor bridge.
+message NormalizeDocumentContentKeyPredecessorBridgeRequest {
+  ArtifactJson bridge = 1;
+}
+
+message NormalizeDocumentContentKeyPredecessorBridgeResponse {
+  oneof outcome {
+    DocumentContentKeyPredecessorBridge value = 1;
+    KeyingRefusal refusal = 2;
+  }
+}
+
+// `bridge` is a document content-key predecessor bridge.
+message DocumentContentKeyPredecessorBridgeHashRequest {
+  ArtifactJson bridge = 1;
+}
+
+// `digest` is the SHA-256 of the normalized bridge, framed under
+// `tearleads.keying.document-content-key-predecessor-bridge`.
+message DocumentContentKeyPredecessorBridgeHashResponse {
+  oneof outcome {
+    bytes digest = 1;
+    KeyingRefusal refusal = 2;
+  }
+}
+
+// `binding` is an object of what a bridge about to be created binds: its
+// `documentId`, `predecessorEpoch`, `predecessorCommitment`, `successorEpoch`,
+// and `successorCommitment`.
+message CheckDocumentContentKeyPredecessorBridgeBindingRequest {
+  ArtifactJson binding = 1;
+}
+
+// Without a refusal, the bridge connects consecutive epochs of one document
+// under distinct commitments.
+message CheckDocumentContentKeyPredecessorBridgeBindingResponse {
+  optional KeyingRefusal refusal = 1;
 }

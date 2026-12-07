@@ -1,24 +1,15 @@
 import { base64ToBytes, bytesToBase64 } from "@tearleads/encoding";
-import { MAX_DOCUMENT_CONTENT_KEY_EPOCH } from "@tearleads/validators/util";
-import { decodeCanonicalBase64 } from "../../primitives/canonicalBase64";
 import {
   AES_256_KEY_BYTES,
-  AES_GCM_IV_BYTES,
-  AES_GCM_TAG_BYTES,
   decryptWithDek,
   encryptWithDek,
 } from "../../primitives/symmetric";
-import {
-  computeKeyingDomainHash,
-  serializeKeyingCanonicalJson,
-} from "../core/canonical";
-import {
-  assertExactKeys,
-  readHashString,
-  readPositiveInteger,
-  readString,
-  throwVerification,
-} from "../core/shared";
+import { encodeArtifactJson } from "../core/artifactJson";
+import { serializeKeyingCanonicalJson } from "../core/canonical";
+import { digestHex } from "../core/coreKeying";
+import { throwCoreRefusal } from "../core/coreRefusal";
+import { documentKeyingClient } from "../core/documentKeyingClient";
+import { throwVerification } from "../core/shared";
 import {
   assertDocumentContentKeyMatchesCommitment,
   deriveDocumentContentKeyArtifactSealKey,
@@ -28,17 +19,22 @@ import {
   type DocumentContentKeyPredecessorBridge,
   sameBytes,
 } from "./documentContentKeyTypes";
+import {
+  BRIDGE_BOUND,
+  type BridgeView,
+  bridgeFromView,
+  outcomeValue,
+} from "./documentContentKeyWire";
 
 const TEXT_ENCODER = new TextEncoder();
 const LABEL = "document content-key predecessor bridge";
 
-function canonicalBase64(value: string, label: string): Uint8Array {
-  return decodeCanonicalBase64({
-    value,
-    label,
-    onError: (message) => throwVerification("invalid_shape", message),
-  });
-}
+/*
+ * A bridge is normalized and hashed by `@tearleads/core`
+ * (`keying/document/content_key_bridge.rs`), which also holds a bridge about
+ * to be created to its epochs and commitments. Wrapping and unwrapping take
+ * the document's content keys, which stay here.
+ */
 
 function bridgeAdditionalData(input: {
   readonly documentId: string;
@@ -63,6 +59,10 @@ function bridgeAdditionalData(input: {
   );
 }
 
+/**
+ * Holds a bridge about to be created to consecutive epochs of one document
+ * under distinct commitments.
+ */
 function assertBridgeEpochsAndCommitments(input: {
   readonly documentId: string;
   readonly predecessorEpoch: number;
@@ -70,101 +70,42 @@ function assertBridgeEpochsAndCommitments(input: {
   readonly successorEpoch: number;
   readonly successorCommitment: string;
 }): void {
-  if (input.documentId.length === 0) {
-    throwVerification("invalid_shape", `${LABEL} documentId must not be empty`);
-  }
-  if (
-    input.successorEpoch < 2 ||
-    input.successorEpoch > MAX_DOCUMENT_CONTENT_KEY_EPOCH ||
-    input.predecessorEpoch !== input.successorEpoch - 1
-  ) {
-    throwVerification(
-      "invalid_shape",
-      `${LABEL} must connect consecutive epochs within [1, MAX_DOCUMENT_CONTENT_KEY_EPOCH]`,
-    );
-  }
-  if (input.predecessorCommitment === input.successorCommitment) {
-    throwVerification(
-      "key_epoch_reuse",
-      `${LABEL} must connect distinct epoch commitments`,
-    );
+  const { refusal } =
+    documentKeyingClient.checkDocumentContentKeyPredecessorBridgeBinding({
+      binding: encodeArtifactJson(
+        {
+          documentId: input.documentId,
+          predecessorEpoch: input.predecessorEpoch,
+          predecessorCommitment: input.predecessorCommitment,
+          successorEpoch: input.successorEpoch,
+          successorCommitment: input.successorCommitment,
+        },
+        BRIDGE_BOUND,
+      ),
+    });
+  if (refusal !== undefined) {
+    throwCoreRefusal(refusal);
   }
 }
 
 export function normalizeDocumentContentKeyPredecessorBridge(
   value: unknown,
 ): DocumentContentKeyPredecessorBridge {
-  const record = assertExactKeys(
-    value,
-    [
-      "documentId",
-      "iv",
-      "predecessorCommitment",
-      "predecessorEpoch",
-      "successorCommitment",
-      "successorEpoch",
-      "version",
-      "wrappedKey",
-      "wrappingSuite",
-    ],
-    LABEL,
-  );
-  const version = readPositiveInteger(record, "version", LABEL);
-  if (version !== 1) {
-    throwVerification("invalid_shape", `${LABEL} version is unsupported`);
-  }
-  const wrappingSuite = readString(record, "wrappingSuite", LABEL);
-  if (wrappingSuite !== DOCUMENT_CONTENT_KEY_PREDECESSOR_WRAP_SUITE) {
-    throwVerification(
-      "invalid_shape",
-      `${LABEL} wrapping suite is unsupported`,
-    );
-  }
-  const bridge: DocumentContentKeyPredecessorBridge = {
-    version: 1,
-    wrappingSuite: DOCUMENT_CONTENT_KEY_PREDECESSOR_WRAP_SUITE,
-    documentId: readString(record, "documentId", LABEL),
-    predecessorEpoch: readPositiveInteger(record, "predecessorEpoch", LABEL),
-    predecessorCommitment: readHashString(
-      record,
-      "predecessorCommitment",
-      LABEL,
-    ),
-    successorEpoch: readPositiveInteger(record, "successorEpoch", LABEL),
-    successorCommitment: readHashString(record, "successorCommitment", LABEL),
-    iv: readString(record, "iv", LABEL),
-    wrappedKey: readString(record, "wrappedKey", LABEL),
-  };
-  assertBridgeEpochsAndCommitments(bridge);
-  const iv = canonicalBase64(bridge.iv, `${LABEL}.iv`);
-  if (iv.byteLength !== AES_GCM_IV_BYTES) {
-    throwVerification("invalid_shape", `${LABEL} IV must be 12 bytes`);
-  }
-  const wrappedKey = canonicalBase64(bridge.wrappedKey, `${LABEL}.wrappedKey`);
-  if (wrappedKey.byteLength !== AES_256_KEY_BYTES + AES_GCM_TAG_BYTES) {
-    throwVerification("invalid_shape", `${LABEL} ciphertext must be 48 bytes`);
-  }
-  return bridge;
+  const { outcome } =
+    documentKeyingClient.normalizeDocumentContentKeyPredecessorBridge({
+      bridge: encodeArtifactJson(value, BRIDGE_BOUND),
+    });
+  return bridgeFromView(outcomeValue<BridgeView>(outcome));
 }
 
 export async function computeDocumentContentKeyPredecessorBridgeHash(
   value: unknown,
 ): Promise<string> {
-  const bridge = normalizeDocumentContentKeyPredecessorBridge(value);
-  return computeKeyingDomainHash(
-    "tearleads.keying.document-content-key-predecessor-bridge",
-    {
-      version: bridge.version,
-      wrappingSuite: bridge.wrappingSuite,
-      documentId: bridge.documentId,
-      predecessorEpoch: bridge.predecessorEpoch,
-      predecessorCommitment: bridge.predecessorCommitment,
-      successorEpoch: bridge.successorEpoch,
-      successorCommitment: bridge.successorCommitment,
-      iv: bridge.iv,
-      wrappedKey: bridge.wrappedKey,
-    },
-  );
+  const { outcome } =
+    documentKeyingClient.documentContentKeyPredecessorBridgeHash({
+      bridge: encodeArtifactJson(value, BRIDGE_BOUND),
+    });
+  return digestHex(outcome);
 }
 
 /**

@@ -1,27 +1,19 @@
 import { base64ToBytes, bytesToBase64 } from "@tearleads/encoding";
-import {
-  MAX_DOCUMENT_CONTENT_KEY_EPOCH,
-  sealedDocumentContentKeyKeyringBytes,
-} from "@tearleads/validators/util";
-import { decodeCanonicalBase64 } from "../../primitives/canonicalBase64";
 import { bytesToHex } from "../../primitives/hex";
 import {
   AES_256_KEY_BYTES,
-  AES_GCM_IV_BYTES,
   decryptWithDek,
   encryptWithDek,
 } from "../../primitives/symmetric";
+import { encodeArtifactJson } from "../core/artifactJson";
 import {
   computeKeyingDomainHash,
   serializeKeyingCanonicalJson,
 } from "../core/canonical";
-import {
-  assertExactKeys,
-  readHashString,
-  readPositiveInteger,
-  readString,
-  throwVerification,
-} from "../core/shared";
+import { digestHex } from "../core/coreKeying";
+import { throwCoreRefusal } from "../core/coreRefusal";
+import { documentKeyingClient } from "../core/documentKeyingClient";
+import { throwVerification } from "../core/shared";
 import {
   assertDocumentContentKeyMatchesCommitment,
   deriveDocumentContentKeyArtifactSealKey,
@@ -39,6 +31,17 @@ import {
   sameBytes,
   type VerifiedDocumentContentKeyKeyringEntry,
 } from "./documentContentKeyTypes";
+import {
+  asDouble,
+  type CrossedKeyring,
+  crossKeyring,
+  KEYRING_RECORD_BOUND,
+  type KeyringView,
+  keyringFromView,
+  measuredSealedText,
+  outcomeValue,
+  sealedTextOf,
+} from "./documentContentKeyWire";
 
 export {
   DOCUMENT_CONTENT_KEY_KEYRING_ENTRY_BYTES,
@@ -49,24 +52,27 @@ export {
 const TEXT_ENCODER = new TextEncoder();
 const LABEL = "document content-key keyring";
 
-function assertKeyringEpoch(contentKeyEpoch: number): void {
-  if (
-    !Number.isInteger(contentKeyEpoch) ||
-    contentKeyEpoch < 2 ||
-    contentKeyEpoch > MAX_DOCUMENT_CONTENT_KEY_EPOCH
-  ) {
-    throwVerification(
-      "invalid_shape",
-      `${LABEL} contentKeyEpoch must be an integer in [2, MAX_DOCUMENT_CONTENT_KEY_EPOCH]`,
-    );
-  }
-}
+/*
+ * A sealed keyring is normalized, hashed, and held to its length by
+ * `@tearleads/core` (`keying/document/content_key_keyring.rs`). Sealing and
+ * opening one take the document's content key, which stays here.
+ */
 
+/**
+ * The length of a keyring sealed at `contentKeyEpoch`, which holds one entry
+ * for each epoch before it. Refuses an epoch no keyring is sealed at.
+ */
 export function expectedSealedDocumentContentKeyKeyringBytes(
   contentKeyEpoch: number,
 ): number {
-  assertKeyringEpoch(contentKeyEpoch);
-  return sealedDocumentContentKeyKeyringBytes(contentKeyEpoch);
+  const { outcome } =
+    documentKeyingClient.expectedSealedDocumentContentKeyKeyringBytes({
+      contentKeyEpoch: asDouble(contentKeyEpoch),
+    });
+  if (outcome.case !== "byteLength") {
+    return throwCoreRefusal(outcome.value);
+  }
+  return outcome.value;
 }
 
 function keyringAdditionalData(input: {
@@ -88,100 +94,66 @@ function keyringAdditionalData(input: {
   );
 }
 
-function canonicalBase64(value: string, label: string): Uint8Array {
-  return decodeCanonicalBase64({
-    value,
-    label,
-    onError: (message) => throwVerification("invalid_shape", message),
+function normalizeCrossedKeyring(
+  crossed: CrossedKeyring,
+): DocumentContentKeyKeyring {
+  const { outcome } = documentKeyingClient.normalizeDocumentContentKeyKeyring({
+    keyring: crossed.keyring,
+    ...measuredSealedText(crossed),
   });
+  return keyringFromView(
+    outcomeValue<KeyringView>(outcome),
+    sealedTextOf(crossed),
+  );
 }
 
 export function normalizeDocumentContentKeyKeyring(
   value: unknown,
 ): DocumentContentKeyKeyring {
-  const record = assertExactKeys(
-    value,
-    [
-      "contentKeyCommitment",
-      "contentKeyEpoch",
-      "documentId",
-      "iv",
-      "sealed",
-      "sealingSuite",
-      "version",
-    ],
-    LABEL,
-  );
-  const version = readPositiveInteger(record, "version", LABEL);
-  if (version !== 1) {
-    throwVerification("invalid_shape", `${LABEL} version is unsupported`);
-  }
-  const sealingSuite = readString(record, "sealingSuite", LABEL);
-  if (sealingSuite !== DOCUMENT_CONTENT_KEY_KEYRING_SEAL_SUITE) {
-    throwVerification("invalid_shape", `${LABEL} sealing suite is unsupported`);
-  }
-  const keyring: DocumentContentKeyKeyring = {
-    version: 1,
-    sealingSuite: DOCUMENT_CONTENT_KEY_KEYRING_SEAL_SUITE,
-    documentId: readString(record, "documentId", LABEL),
-    contentKeyEpoch: readPositiveInteger(record, "contentKeyEpoch", LABEL),
-    contentKeyCommitment: readHashString(record, "contentKeyCommitment", LABEL),
-    iv: readString(record, "iv", LABEL),
-    sealed: readString(record, "sealed", LABEL),
-  };
-  if (keyring.documentId.length === 0) {
-    throwVerification("invalid_shape", `${LABEL} documentId must not be empty`);
-  }
-  assertKeyringEpoch(keyring.contentKeyEpoch);
-  const iv = canonicalBase64(keyring.iv, `${LABEL}.iv`);
-  if (iv.byteLength !== AES_GCM_IV_BYTES) {
-    throwVerification("invalid_shape", `${LABEL} IV must be 12 bytes`);
-  }
-  const sealed = canonicalBase64(keyring.sealed, `${LABEL}.sealed`);
-  if (
-    sealed.byteLength !==
-    expectedSealedDocumentContentKeyKeyringBytes(keyring.contentKeyEpoch)
-  ) {
-    throwVerification(
-      "invalid_shape",
-      `${LABEL} sealed length does not match its contentKeyEpoch`,
-    );
-  }
-  return keyring;
+  return normalizeCrossedKeyring(crossKeyring(value));
 }
 
+/**
+ * Holds a keyring's sealed text to `contentKeyEpoch`: canonical base64 of
+ * exactly the length a keyring sealed at that epoch has.
+ */
 export function assertSealedDocumentContentKeyKeyringLength(
   keyring: DocumentContentKeyKeyring,
   contentKeyEpoch: number,
 ): void {
-  const sealed = canonicalBase64(keyring.sealed, `${LABEL}.sealed`);
-  if (
-    keyring.contentKeyEpoch !== contentKeyEpoch ||
-    sealed.byteLength !==
-      expectedSealedDocumentContentKeyKeyringBytes(contentKeyEpoch)
-  ) {
-    throwVerification(
-      "invalid_shape",
-      `${LABEL} sealed length does not match its contentKeyEpoch`,
-    );
+  const crossed = crossKeyring({
+    sealed: keyring.sealed,
+    contentKeyEpoch: keyring.contentKeyEpoch,
+  });
+  const { refusal } =
+    documentKeyingClient.checkSealedDocumentContentKeyKeyringLength({
+      keyring: crossed.keyring,
+      contentKeyEpoch: asDouble(contentKeyEpoch),
+      ...measuredSealedText(crossed),
+    });
+  if (refusal !== undefined) {
+    throwCoreRefusal(refusal);
   }
 }
 
+/**
+ * The hash a bundle commits to as its `sealedKeyringHash`. A keyring that
+ * crosses whole is normalized and hashed in one call; one whose sealed text
+ * is too long to is normalized there and hashed here, in pieces.
+ */
 export async function computeDocumentContentKeyKeyringHash(
   value: unknown,
 ): Promise<string> {
-  const keyring = normalizeDocumentContentKeyKeyring(value);
+  const crossed = crossKeyring(value);
+  if (crossed.kind === "whole") {
+    const { outcome } = documentKeyingClient.documentContentKeyKeyringHash({
+      keyring: crossed.keyring,
+    });
+    return digestHex(outcome);
+  }
   return computeKeyingDomainHash(
     "tearleads.keying.document-content-key-keyring",
-    {
-      version: keyring.version,
-      sealingSuite: keyring.sealingSuite,
-      documentId: keyring.documentId,
-      contentKeyEpoch: keyring.contentKeyEpoch,
-      contentKeyCommitment: keyring.contentKeyCommitment,
-      iv: keyring.iv,
-      sealed: keyring.sealed,
-    },
+    { ...normalizeCrossedKeyring(crossed) },
   );
 }
 
@@ -194,7 +166,8 @@ async function assertSealableEntries(input: {
   readonly successorContentKey: Uint8Array;
   readonly successorContentKeyCommitment: string;
 }): Promise<void> {
-  assertKeyringEpoch(input.contentKeyEpoch);
+  // Refuses an epoch no keyring is sealed at; the length is checked later.
+  expectedSealedDocumentContentKeyKeyringBytes(input.contentKeyEpoch);
   if (input.entries.length !== input.contentKeyEpoch - 1) {
     throwVerification(
       "invalid_shape",
@@ -405,11 +378,20 @@ export async function verifyDocumentContentKeyKeyringEntry(input: {
   readonly entry: DocumentContentKeyKeyringEntry;
   readonly expectedCommitment: string;
 }): Promise<VerifiedDocumentContentKeyKeyringEntry> {
-  if (input.entry.contentKeyCommitment !== input.expectedCommitment) {
-    throwVerification(
-      "hash_mismatch",
-      `${LABEL} entry for epoch ${input.entry.contentKeyEpoch} does not match expected epoch commitment`,
-    );
+  // The core compares the commitments and words the refusal; `epochText` is
+  // how the refusal prints the entry's epoch.
+  const { refusal } = documentKeyingClient.checkDocumentContentKeyKeyringEntry({
+    entry: encodeArtifactJson(
+      {
+        contentKeyCommitment: input.entry.contentKeyCommitment,
+        expectedCommitment: input.expectedCommitment,
+        epochText: `${input.entry.contentKeyEpoch}`,
+      },
+      KEYRING_RECORD_BOUND,
+    ),
+  });
+  if (refusal !== undefined) {
+    throwCoreRefusal(refusal);
   }
   await assertDocumentContentKeyMatchesCommitment({
     contentKey: input.entry.keyMaterial,
