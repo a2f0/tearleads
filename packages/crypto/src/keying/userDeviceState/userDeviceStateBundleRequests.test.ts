@@ -225,3 +225,36 @@ test("a bundle's answer that advanced no chain is a fault, and never a bundle", 
     message: "@tearleads/core accepted a bundle of no state",
   });
 });
+
+test("a normalized bundle whose keys the core misplaced is a fault", async () => {
+  const { rotated } = await createRotatedUserDeviceChain();
+  const real = userDeviceStateClient.normalizeUserDeviceStateBundle;
+  spyOn(
+    userDeviceStateClient,
+    "normalizeUserDeviceStateBundle",
+  ).mockImplementation((request) => {
+    const response = real(request);
+    if (response.outcome.case === "value") {
+      response.outcome.value.addedDeviceKeys.push(
+        ...response.outcome.value.addedDeviceKeys,
+      );
+    }
+    return response;
+  });
+  const bundle = {
+    ...rotated.bundle,
+    link: {
+      ...rotated.bundle.link,
+      addedDeviceKeys: [
+        {
+          deviceId: crypto.randomUUID(),
+          signingPublicKey: "s",
+          encapsulationPublicKey: "e",
+        },
+      ],
+    },
+  };
+  expect(() => normalizeUserDeviceStateBundle(bundle)).toThrow(
+    "@tearleads/core answered without a bundle's link",
+  );
+});

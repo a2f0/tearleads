@@ -4,6 +4,8 @@
 //! its keys) out of the server's reach, signs its request with its own key,
 //! and is answered with a tag only the holder of the nonce could compute.
 
+use core::fmt;
+
 use hmac::{Hmac, KeyInit, Mac};
 use sha2::Sha256;
 use zeroize::Zeroizing;
@@ -73,8 +75,8 @@ fn hex_bytes(hex: &str) -> Zeroizing<Vec<u8>> {
 }
 
 /// What a pairing token holds, in lowercase hex. The nonce is a secret, so
-/// every part is wiped when the token is dropped.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// every part is wiped when the token is dropped, and none is printed.
+#[derive(Clone, PartialEq, Eq)]
 pub struct DevicePairingToken {
     /// The rendezvous id: 32 hex digits.
     pub pairing_id: Zeroizing<String>,
@@ -82,6 +84,14 @@ pub struct DevicePairingToken {
     pub pairing_nonce_hex: Zeroizing<String>,
     /// The commitment to the new device's keys: 64 hex digits.
     pub commitment_hex: Zeroizing<String>,
+}
+
+impl fmt::Debug for DevicePairingToken {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("DevicePairingToken")
+            .finish_non_exhaustive()
+    }
 }
 
 impl DevicePairingToken {

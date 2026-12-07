@@ -2,7 +2,7 @@ import { bytesToBase64 } from "@tearleads/encoding";
 import { bytesToHex } from "../../primitives/hex";
 import { sign } from "../../signing/sign";
 import { verify } from "../../signing/verify";
-import { encodeArtifactJson } from "../core/artifactJson";
+import { type ArtifactJson, encodeArtifactJson } from "../core/artifactJson";
 import { serializeKeyingCanonicalJson } from "../core/canonical";
 import { digestHex, recordArtifactBound } from "../core/coreKeying";
 import { throwCoreRefusal } from "../core/coreRefusal";
@@ -12,8 +12,31 @@ const TEXT_ENCODER = new TextEncoder();
 const PAIRING_BOUND = recordArtifactBound("device pairing commitment");
 /** Longer than a token, which is the longest text pairing accepts. */
 const MAX_PAIRING_TEXT_LENGTH = 256;
-const REQUEST_BOUND = recordArtifactBound("device pairing request");
 const APPROVAL_BOUND = recordArtifactBound("device pairing approval");
+
+/** Thrown, and caught here, for a pairing artifact too large to cross. */
+const TOO_LARGE = new Error("a device pairing artifact is too large to cross");
+/**
+ * The bound of an artifact a verifier answers `false` for when it is too
+ * large: a request with a key of the wrong size, or an approval that carries
+ * what no approval does, verifies nothing. It is not an error to be thrown.
+ */
+const UNVERIFIABLE_BOUND = {
+  maxLength: APPROVAL_BOUND.maxLength,
+  refuseOversize: (): never => {
+    throw TOO_LARGE;
+  },
+};
+
+/** `value` as it crosses, or null if it is too large to. */
+function crossingOrNull(value: unknown): ArtifactJson | null {
+  try {
+    return encodeArtifactJson(value, UNVERIFIABLE_BOUND);
+  } catch (error) {
+    if (error === TOO_LARGE) return null;
+    throw error;
+  }
+}
 
 export const DEVICE_PAIRING_TOKEN_PREFIX = "tearleads-pair:v1:";
 export const DEVICE_PAIRING_NONCE_BYTES = 16;
@@ -98,20 +121,17 @@ export function signDevicePairingRequest(input: {
 export function verifyDevicePairingRequest(
   input: DevicePairingRequestInput & { readonly selfSignature: string },
 ): boolean {
+  // Only what a request is crosses: whatever else its holder keeps beside
+  // it stays here.
+  const request = crossingOrNull({
+    deviceId: input.deviceId,
+    signingPublicKey: input.signingPublicKey,
+    encapsulationPublicKey: input.encapsulationPublicKey,
+    selfSignature: input.selfSignature,
+  });
+  if (!request) return false;
   const { obligations, outcome } =
-    userDeviceStateClient.verifyDevicePairingRequest({
-      // Only what a request is crosses: whatever else its holder keeps
-      // beside it stays here.
-      request: encodeArtifactJson(
-        {
-          deviceId: input.deviceId,
-          signingPublicKey: input.signingPublicKey,
-          encapsulationPublicKey: input.encapsulationPublicKey,
-          selfSignature: input.selfSignature,
-        },
-        REQUEST_BOUND,
-      ),
-    });
+    userDeviceStateClient.verifyDevicePairingRequest({ request });
   if (outcome.case !== "value") {
     return throwCoreRefusal(outcome.value);
   }
@@ -195,28 +215,15 @@ export function parseDevicePairingToken(
     : null;
 }
 
-/**
- * The approving device's answer as it crosses: what the tag covers, without
- * the nonce, which crosses beside it in a message the core wipes.
- */
-function approvalTag(
-  input: DevicePairingApprovalPayload & { readonly pairingNonceHex: string },
-  approvalTag?: string,
-) {
-  return userDeviceStateClient.devicePairingApprovalTag({
-    approval: encodeArtifactJson(
-      {
-        pairingId: input.pairingId,
-        userId: input.userId,
-        rootSigningPublicKey: input.rootSigningPublicKey,
-        rootRecoveryPublicKey: input.rootRecoveryPublicKey,
-        headStateHash: input.headStateHash,
-      },
-      APPROVAL_BOUND,
-    ),
-    pairingNonceHex: crossing(input.pairingNonceHex),
-    approvalTag: approvalTag === undefined ? undefined : crossing(approvalTag),
-  }).outcome;
+/** What an approval's tag covers: the nonce crosses beside it, not in it. */
+function approvalPayload(input: DevicePairingApprovalPayload) {
+  return {
+    pairingId: input.pairingId,
+    userId: input.userId,
+    rootSigningPublicKey: input.rootSigningPublicKey,
+    rootRecoveryPublicKey: input.rootRecoveryPublicKey,
+    headStateHash: input.headStateHash,
+  };
 }
 
 /**
@@ -226,13 +233,16 @@ function approvalTag(
 export function computeDevicePairingApprovalTag(
   input: DevicePairingApprovalPayload & { readonly pairingNonceHex: string },
 ): string {
-  const outcome = approvalTag(input);
+  const { outcome } = userDeviceStateClient.devicePairingApprovalTag({
+    approval: encodeArtifactJson(approvalPayload(input), APPROVAL_BOUND),
+    pairingNonceHex: crossing(input.pairingNonceHex),
+  });
   if (outcome.case !== "tag") {
     return throwCoreRefusal(
       outcome.case === "refusal" ? outcome.value : undefined,
     );
   }
-  return bytesToHex(outcome.value);
+  return digestHex({ case: "digest", value: outcome.value });
 }
 
 /** Verifies the approving device's HMAC-SHA-256 tag in constant time. */
@@ -242,7 +252,17 @@ export function verifyDevicePairingApprovalTag(
     readonly approvalTag: string;
   },
 ): boolean {
-  const outcome = approvalTag(input, input.approvalTag);
+  const pairingNonceHex = crossing(input.pairingNonceHex);
+  const approvalTag = crossing(input.approvalTag);
+  // An approval too large to cross is no approval this device computed a tag
+  // for; neither is one under no nonce or with no tag, which the core says.
+  const approval = crossingOrNull(approvalPayload(input));
+  if (!approval) return false;
+  const { outcome } = userDeviceStateClient.devicePairingApprovalTag({
+    approval,
+    pairingNonceHex,
+    approvalTag,
+  });
   if (outcome.case !== "verified") {
     return throwCoreRefusal(
       outcome.case === "refusal" ? outcome.value : undefined,

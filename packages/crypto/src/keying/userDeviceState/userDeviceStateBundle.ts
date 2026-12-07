@@ -224,7 +224,15 @@ export function normalizeUserDeviceStateBundle(value: unknown): {
     ? held.link
     : {};
   const { addedDeviceKeys: listed, userEncryptionPublicKey } = link;
-  if (signature === undefined || !Array.isArray(listed)) {
+  const positions = new Set(
+    normalized.addedDeviceKeys.map(({ listedAt }) => listedAt),
+  );
+  if (
+    signature === undefined ||
+    !Array.isArray(listed) ||
+    positions.size !== listed.length ||
+    normalized.addedDeviceKeys.length !== listed.length
+  ) {
     throw new Error("@tearleads/core answered without a bundle's link");
   }
   return {

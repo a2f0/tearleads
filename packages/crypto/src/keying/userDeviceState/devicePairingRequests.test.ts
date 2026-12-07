@@ -3,6 +3,7 @@ import { bytesToBase64 } from "@tearleads/encoding";
 import { generateUserDeviceKeys } from "../../identity/userDeviceKeys";
 import { userDeviceStateClient } from "../core/userDeviceStateClient";
 import {
+  computeDevicePairingApprovalTag,
   parseDevicePairingToken,
   signDevicePairingRequest,
   verifyDevicePairingApprovalTag,
@@ -89,4 +90,53 @@ test("pairing text crosses trimmed, and not at all past what pairing accepts", (
     }),
   ).toBe(false);
   expect(tagged.mock.calls.at(-1)?.[0]?.approvalTag).toBe("");
+});
+
+test("a request or an approval too large to cross verifies nothing, and throws nothing", () => {
+  const request = signedRequest();
+  const huge = "A".repeat(200_000);
+  for (const field of [
+    "deviceId",
+    "signingPublicKey",
+    "encapsulationPublicKey",
+    "selfSignature",
+  ] as const) {
+    expect(verifyDevicePairingRequest({ ...request, [field]: huge })).toBe(
+      false,
+    );
+  }
+  expect(
+    verifyDevicePairingRequest({
+      ...request,
+      deviceId: huge,
+      signingPublicKey: "AAAA",
+    }),
+  ).toBe(false);
+
+  const approval = {
+    pairingId: "0".repeat(32),
+    userId: crypto.randomUUID(),
+    rootSigningPublicKey: "s",
+    rootRecoveryPublicKey: "r",
+    headStateHash: "a".repeat(64),
+    pairingNonceHex: "1".repeat(32),
+  };
+  const approvalTag = computeDevicePairingApprovalTag(approval);
+  expect(approvalTag).toMatch(/^[0-9a-f]{64}$/);
+  expect(verifyDevicePairingApprovalTag({ ...approval, approvalTag })).toBe(
+    true,
+  );
+  for (const change of [
+    { headStateHash: huge },
+    { headStateHash: huge, pairingNonceHex: "none" },
+    { headStateHash: huge, approvalTag: "none" },
+  ]) {
+    expect(
+      verifyDevicePairingApprovalTag({ ...approval, approvalTag, ...change }),
+    ).toBe(false);
+  }
+  // Computing a tag over one is refused, as any artifact over its bound is.
+  expect(() =>
+    computeDevicePairingApprovalTag({ ...approval, headStateHash: huge }),
+  ).toThrow("device pairing approval is larger than a keying request carries");
 });
