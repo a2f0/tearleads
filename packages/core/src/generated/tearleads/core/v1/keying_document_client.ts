@@ -5,6 +5,8 @@
 import type { MessageInitShape } from "@bufbuild/protobuf";
 import type { CheckDocumentContentKeyKeyringEntryResponse, CheckDocumentContentKeyPredecessorBridgeBindingResponse, CheckSealedDocumentContentKeyKeyringLengthResponse, ContentRecordNonceDomainHashResponse, DocumentContentKeyBundleHashResponse, DocumentContentKeyBundleSigningInputResponse, DocumentContentKeyKeyringHashResponse, DocumentContentKeyPredecessorBridgeHashResponse, ExpectedSealedDocumentContentKeyKeyringBytesResponse, MeasureSealedDocumentContentKeyKeyringPartResponse, NormalizeDocumentContentKeyBundleResponse, NormalizeDocumentContentKeyKeyringResponse, NormalizeDocumentContentKeyPredecessorBridgeResponse, VerifyDocumentContentKeyBundleResponse } from "./keying_document_pb";
 import { CheckDocumentContentKeyKeyringEntryRequestSchema, CheckDocumentContentKeyKeyringEntryResponseSchema, CheckDocumentContentKeyPredecessorBridgeBindingRequestSchema, CheckDocumentContentKeyPredecessorBridgeBindingResponseSchema, CheckSealedDocumentContentKeyKeyringLengthRequestSchema, CheckSealedDocumentContentKeyKeyringLengthResponseSchema, ContentRecordNonceDomainHashRequestSchema, ContentRecordNonceDomainHashResponseSchema, DocumentContentKeyBundleHashRequestSchema, DocumentContentKeyBundleHashResponseSchema, DocumentContentKeyBundleSigningInputRequestSchema, DocumentContentKeyBundleSigningInputResponseSchema, DocumentContentKeyKeyringHashRequestSchema, DocumentContentKeyKeyringHashResponseSchema, DocumentContentKeyPredecessorBridgeHashRequestSchema, DocumentContentKeyPredecessorBridgeHashResponseSchema, ExpectedSealedDocumentContentKeyKeyringBytesRequestSchema, ExpectedSealedDocumentContentKeyKeyringBytesResponseSchema, MeasureSealedDocumentContentKeyKeyringPartRequestSchema, MeasureSealedDocumentContentKeyKeyringPartResponseSchema, NormalizeDocumentContentKeyBundleRequestSchema, NormalizeDocumentContentKeyBundleResponseSchema, NormalizeDocumentContentKeyKeyringRequestSchema, NormalizeDocumentContentKeyKeyringResponseSchema, NormalizeDocumentContentKeyPredecessorBridgeRequestSchema, NormalizeDocumentContentKeyPredecessorBridgeResponseSchema, VerifyDocumentContentKeyBundleRequestSchema, VerifyDocumentContentKeyBundleResponseSchema } from "./keying_document_pb";
+import type { DeriveDocumentLinkSetManifestResponse, NormalizeDocumentAccessBodyResponse, VerifyAttachmentEventResponse, VerifyDocumentLinkSetManifestResponse, VerifyDocumentLinkSetSnapshotResponse, VerifyDocumentPurgeEventResponse } from "./keying_document_access_pb";
+import { DeriveDocumentLinkSetManifestRequestSchema, DeriveDocumentLinkSetManifestResponseSchema, NormalizeDocumentAccessBodyRequestSchema, NormalizeDocumentAccessBodyResponseSchema, VerifyAttachmentEventRequestSchema, VerifyAttachmentEventResponseSchema, VerifyDocumentLinkSetManifestRequestSchema, VerifyDocumentLinkSetManifestResponseSchema, VerifyDocumentLinkSetSnapshotRequestSchema, VerifyDocumentLinkSetSnapshotResponseSchema, VerifyDocumentPurgeEventRequestSchema, VerifyDocumentPurgeEventResponseSchema } from "./keying_document_access_pb";
 import type { CoreWasmTransport } from "../../../../transport";
 import { callCoreRpc } from "../../../../rpc";
 
@@ -34,6 +36,12 @@ export interface DocumentKeyingServiceClient {
   readonly normalizeDocumentContentKeyPredecessorBridge: (request?: MessageInitShape<typeof NormalizeDocumentContentKeyPredecessorBridgeRequestSchema>) => NormalizeDocumentContentKeyPredecessorBridgeResponse;
   readonly documentContentKeyPredecessorBridgeHash: (request?: MessageInitShape<typeof DocumentContentKeyPredecessorBridgeHashRequestSchema>) => DocumentContentKeyPredecessorBridgeHashResponse;
   readonly checkDocumentContentKeyPredecessorBridgeBinding: (request?: MessageInitShape<typeof CheckDocumentContentKeyPredecessorBridgeBindingRequestSchema>) => CheckDocumentContentKeyPredecessorBridgeBindingResponse;
+  readonly normalizeDocumentAccessBody: (request?: MessageInitShape<typeof NormalizeDocumentAccessBodyRequestSchema>) => NormalizeDocumentAccessBodyResponse;
+  readonly deriveDocumentLinkSetManifest: (request?: MessageInitShape<typeof DeriveDocumentLinkSetManifestRequestSchema>) => DeriveDocumentLinkSetManifestResponse;
+  readonly verifyDocumentLinkSetManifest: (request?: MessageInitShape<typeof VerifyDocumentLinkSetManifestRequestSchema>) => VerifyDocumentLinkSetManifestResponse;
+  readonly verifyDocumentLinkSetSnapshot: (request?: MessageInitShape<typeof VerifyDocumentLinkSetSnapshotRequestSchema>) => VerifyDocumentLinkSetSnapshotResponse;
+  readonly verifyAttachmentEvent: (request?: MessageInitShape<typeof VerifyAttachmentEventRequestSchema>) => VerifyAttachmentEventResponse;
+  readonly verifyDocumentPurgeEvent: (request?: MessageInitShape<typeof VerifyDocumentPurgeEventRequestSchema>) => VerifyDocumentPurgeEventResponse;
 }
 
 export function createDocumentKeyingServiceClient(transport: CoreWasmTransport): DocumentKeyingServiceClient {
@@ -79,6 +87,24 @@ export function createDocumentKeyingServiceClient(transport: CoreWasmTransport):
     },
     checkDocumentContentKeyPredecessorBridgeBinding(request) {
       return callCoreRpc(transport, "tearleads.core.v1.DocumentKeyingService/CheckDocumentContentKeyPredecessorBridgeBinding", CheckDocumentContentKeyPredecessorBridgeBindingRequestSchema, CheckDocumentContentKeyPredecessorBridgeBindingResponseSchema, request);
+    },
+    normalizeDocumentAccessBody(request) {
+      return callCoreRpc(transport, "tearleads.core.v1.DocumentKeyingService/NormalizeDocumentAccessBody", NormalizeDocumentAccessBodyRequestSchema, NormalizeDocumentAccessBodyResponseSchema, request);
+    },
+    deriveDocumentLinkSetManifest(request) {
+      return callCoreRpc(transport, "tearleads.core.v1.DocumentKeyingService/DeriveDocumentLinkSetManifest", DeriveDocumentLinkSetManifestRequestSchema, DeriveDocumentLinkSetManifestResponseSchema, request);
+    },
+    verifyDocumentLinkSetManifest(request) {
+      return callCoreRpc(transport, "tearleads.core.v1.DocumentKeyingService/VerifyDocumentLinkSetManifest", VerifyDocumentLinkSetManifestRequestSchema, VerifyDocumentLinkSetManifestResponseSchema, request);
+    },
+    verifyDocumentLinkSetSnapshot(request) {
+      return callCoreRpc(transport, "tearleads.core.v1.DocumentKeyingService/VerifyDocumentLinkSetSnapshot", VerifyDocumentLinkSetSnapshotRequestSchema, VerifyDocumentLinkSetSnapshotResponseSchema, request);
+    },
+    verifyAttachmentEvent(request) {
+      return callCoreRpc(transport, "tearleads.core.v1.DocumentKeyingService/VerifyAttachmentEvent", VerifyAttachmentEventRequestSchema, VerifyAttachmentEventResponseSchema, request);
+    },
+    verifyDocumentPurgeEvent(request) {
+      return callCoreRpc(transport, "tearleads.core.v1.DocumentKeyingService/VerifyDocumentPurgeEvent", VerifyDocumentPurgeEventRequestSchema, VerifyDocumentPurgeEventResponseSchema, request);
     },
   };
 }

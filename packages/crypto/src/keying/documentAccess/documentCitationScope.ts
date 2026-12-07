@@ -1,15 +1,15 @@
-import type { VerifiedAccessEvent } from "../access/accessEventTypes";
 import type { VerifiedContainerAccessManifest } from "../containerAccess/containerAccessTypes";
 import { assertContainerPathIntegrity } from "../containerAccess/containerParentAuthority";
 import { throwVerification } from "../core/shared";
-import type {
-  DocumentAccessEventBody,
-  VerifiedDocumentLinkSetStateEvidence,
-} from "./documentAccessTypes";
 
 type Path = readonly VerifiedContainerAccessManifest[];
 
 /**
+ * `@tearleads/core` owns this rule (`assert_document_citation_scope` in
+ * `keying/document/access/scope.rs`) and applies it for link-set and
+ * attachment events. This copy remains for the write header's authority
+ * checks, which are still TypeScript; it goes when they move.
+ *
  * Historical readers reconstruct a path for every cited ancestor. Those
  * ancestor heads are evidence only when a scoped leaf's path contains them.
  * A writable path alone cannot license the rest of the citation set.
@@ -73,25 +73,4 @@ export function assertDocumentCitationScope(input: {
       `${input.label} authorizing citation lacks a supplied path`,
     );
   }
-}
-
-export function assertDocumentLinkSetCitationScope(input: {
-  readonly authorizingContainerPaths: readonly Path[] | undefined;
-  readonly body: DocumentAccessEventBody;
-  readonly event: VerifiedAccessEvent;
-  readonly previousManifest: VerifiedDocumentLinkSetStateEvidence | null;
-  readonly targetContainerPath: Path | undefined;
-}): void {
-  const previousIds = input.previousManifest?.state.linkedContainerIds ?? [];
-  assertDocumentCitationScope({
-    dependencyManifestHashes: input.event.event.dependencyManifestHashes,
-    label: input.body.eventType,
-    linkedContainerIds:
-      input.body.eventType === "document.unlink"
-        ? previousIds.filter((id) => id !== input.body.containerId)
-        : previousIds,
-    organizationId: input.event.event.organizationId,
-    paths: input.authorizingContainerPaths ?? [],
-    targetPath: input.targetContainerPath,
-  });
 }

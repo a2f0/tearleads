@@ -3,6 +3,7 @@ syntax = "proto3";
 package tearleads.core.v1;
 
 import "tearleads/core/v1/keying.proto";
+import "tearleads/core/v1/keying_document_access.proto";
 
 // Verification of the artifacts that key a document's or a blob's content:
 // write headers, document content-key bundles, and document link sets.
@@ -26,6 +27,12 @@ service DocumentKeyingService {
   rpc NormalizeDocumentContentKeyPredecessorBridge(NormalizeDocumentContentKeyPredecessorBridgeRequest) returns (NormalizeDocumentContentKeyPredecessorBridgeResponse);
   rpc DocumentContentKeyPredecessorBridgeHash(DocumentContentKeyPredecessorBridgeHashRequest) returns (DocumentContentKeyPredecessorBridgeHashResponse);
   rpc CheckDocumentContentKeyPredecessorBridgeBinding(CheckDocumentContentKeyPredecessorBridgeBindingRequest) returns (CheckDocumentContentKeyPredecessorBridgeBindingResponse);
+  rpc NormalizeDocumentAccessBody(NormalizeDocumentAccessBodyRequest) returns (NormalizeDocumentAccessBodyResponse);
+  rpc DeriveDocumentLinkSetManifest(DeriveDocumentLinkSetManifestRequest) returns (DeriveDocumentLinkSetManifestResponse);
+  rpc VerifyDocumentLinkSetManifest(VerifyDocumentLinkSetManifestRequest) returns (VerifyDocumentLinkSetManifestResponse);
+  rpc VerifyDocumentLinkSetSnapshot(VerifyDocumentLinkSetSnapshotRequest) returns (VerifyDocumentLinkSetSnapshotResponse);
+  rpc VerifyAttachmentEvent(VerifyAttachmentEventRequest) returns (VerifyAttachmentEventResponse);
+  rpc VerifyDocumentPurgeEvent(VerifyDocumentPurgeEventRequest) returns (VerifyDocumentPurgeEventResponse);
 }
 
 // `domain` is a content record's nonce domain: the object, key epoch, suite,

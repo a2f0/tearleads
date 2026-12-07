@@ -57,6 +57,7 @@ pub use self::path::{
 pub use self::rotation::{MoveBody, ReciteBody, RekeyBody, RevokeBody};
 pub use self::state::{ContainerAccessManifestState, DerivedContainerAccessManifest};
 pub use self::transition::EventEvidence;
+pub(crate) use self::verify::received_manifest;
 pub use self::verify::{
     ContainerAccessManifestInput, VerifiedContainerAccessManifest, verify_container_access_manifest,
 };

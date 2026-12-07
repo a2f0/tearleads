@@ -49,15 +49,3 @@ export function assertContainerPathIntegrity(
   // Do not compare creation-time parent hashes to served heads: an ancestor
   // can advance while a descendant retains its older signed citation (F1).
 }
-
-export function requireContainerPathLast(
-  path: readonly VerifiedContainerAccessManifest[] | undefined,
-  label: string,
-): VerifiedContainerAccessManifest {
-  const lastManifest = path?.at(-1);
-  if (!lastManifest) {
-    throwVerification("missing_dependency", `${label} path is required`);
-  }
-
-  return lastManifest;
-}

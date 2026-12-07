@@ -6,7 +6,10 @@
 
 use core::cmp::Ordering;
 
-use crate::keying::{JsString, JsType, JsValue};
+use std::collections::BTreeSet;
+
+use crate::keying::reader::SortKey;
+use crate::keying::{JsArray, JsString, JsType, JsValue};
 
 /// `left === right` for two numbers: no number equals `NaN`, and zero equals
 /// its negative.
@@ -86,4 +89,104 @@ pub(super) fn integer_within(number: f64, max: u32) -> Option<u32> {
 /// `label` and `rest` as one message: what a refusal says of an artifact.
 pub(super) fn labeled(label: &str, rest: &str) -> String {
     [label, rest].concat()
+}
+
+/// One side of a `===` a verifier holds a value of evidence to: another
+/// value of evidence or of an artifact, or a string a reader returned.
+#[derive(Debug, Clone, Copy)]
+pub enum Held<'t> {
+    /// A value as an artifact or evidence holds it.
+    Value(JsValue<'t>),
+    /// A string a reader returned.
+    Text(JsString<'t>),
+}
+
+impl<'t> From<JsValue<'t>> for Held<'t> {
+    fn from(value: JsValue<'t>) -> Self {
+        Self::Value(value)
+    }
+}
+
+impl<'t> From<JsString<'t>> for Held<'t> {
+    fn from(text: JsString<'t>) -> Self {
+        Self::Text(text)
+    }
+}
+
+impl<'t> From<&'t str> for Held<'t> {
+    fn from(text: &'t str) -> Self {
+        Self::Text(text.into())
+    }
+}
+
+impl Held<'_> {
+    /// `self === value`.
+    #[must_use]
+    pub fn is(self, value: JsValue<'_>) -> bool {
+        match self {
+            Self::Value(held) => strictly_equal(held, value),
+            Self::Text(text) => is_string(value, text),
+        }
+    }
+}
+
+/// `value === text`, where no text is `null`.
+pub(super) fn is_nullable_string(value: JsValue<'_>, text: Option<JsString<'_>>) -> bool {
+    text.map_or_else(|| value.is_null(), |text| is_string(value, text))
+}
+
+/// The values of a JavaScript `Set` or the items of an array, asked whether
+/// they hold a value: strings by their code units, and any other value by
+/// `===`.
+#[derive(Debug, Clone, Default)]
+pub struct ValueSet<'t> {
+    texts: BTreeSet<SortKey>,
+    others: Vec<JsValue<'t>>,
+}
+
+impl<'t> ValueSet<'t> {
+    /// The set of `values`.
+    #[must_use]
+    pub fn of(values: impl IntoIterator<Item = Held<'t>>) -> Self {
+        let mut set = Self::default();
+        set.extend(&mut values.into_iter());
+        set
+    }
+
+    /// The set of the items of `values`.
+    #[must_use]
+    pub fn of_array(values: JsArray<'t>) -> Self {
+        Self::of(values.iter().map(Held::Value))
+    }
+
+    fn extend(&mut self, values: &mut dyn Iterator<Item = Held<'t>>) {
+        for value in values {
+            let text = match value {
+                Held::Text(text) => Some(text),
+                Held::Value(value) => value.as_string(),
+            };
+            match (text, value) {
+                (Some(text), _) => {
+                    self.texts.insert(SortKey::from(text));
+                }
+                (None, Held::Value(value)) if !self.has(value) => self.others.push(value),
+                _ => {}
+            }
+        }
+    }
+
+    /// Whether the set holds the string `text`.
+    #[must_use]
+    pub fn has_text(&self, text: JsString<'_>) -> bool {
+        self.texts.contains(&SortKey::from(text))
+    }
+
+    /// Whether the set holds `value`.
+    #[must_use]
+    pub fn has(&self, value: JsValue<'_>) -> bool {
+        value.as_string().map_or_else(
+            || self.others.iter().any(|held| strictly_equal(*held, value)),
+            |text| self.has_text(text),
+        )
+    }
 }

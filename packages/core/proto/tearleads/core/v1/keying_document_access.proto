@@ -1,0 +1,179 @@
+syntax = "proto3";
+
+package tearleads.core.v1;
+
+import "tearleads/core/v1/keying.proto";
+import "tearleads/core/v1/keying_container.proto";
+
+// The messages of `DocumentKeyingService` for document access: the link set
+// that says which containers a document is in, the events that change it,
+// attachment events, and document purges.
+//
+// An untrusted artifact crosses as an `ArtifactJson`. What other verifiers
+// accepted crosses as `evidence`: one artifact `@tearleads/crypto` writes
+// from verified values, holding the fields the verifier reads of them, each
+// as the JavaScript value it is. A container path in it is as
+// `ResolveContainerPathAccessRequest.path` takes one. Several paths cross as
+// `containers`, each of their containers once, and `authorizingContainerPaths`,
+// each path as the places of its containers there: the paths that authorize
+// one event share their ancestors.
+
+// An event's body, by the events it is of: `document.link` and
+// `document.unlink`, `attachment.bind` and `attachment.detach`, or
+// `document.purge`.
+message NormalizeDocumentAccessBodyRequest {
+  oneof body {
+    ArtifactJson link_set = 1;
+    ArtifactJson attachment = 2;
+    ArtifactJson purge = 3;
+  }
+}
+
+// `json` is the canonical JSON of the normalized body.
+message NormalizeDocumentAccessBodyResponse {
+  oneof outcome {
+    string json = 1;
+    KeyingRefusal refusal = 2;
+  }
+}
+
+// What a link-set state derives. `state` is the canonical JSON of the
+// normalized state, and the three hashes, each in lowercase hex, are what its
+// access manifest commits to. `manifest_hash` is that manifest's, set where
+// it was hashed.
+message DocumentLinkSetDerived {
+  string state = 1;
+  string structural_hash = 2;
+  string grant_root = 3;
+  string key_target_hash = 4;
+  string manifest_hash = 5;
+}
+
+// With `state`, a link-set state, the answer holds the normalized state and
+// its three hashes. With `structural`, `{ linkedContainerIds }`, it holds
+// that state's structural hash alone. With neither it holds the grant root
+// and the key target hash, which are the same for every link set.
+message DeriveDocumentLinkSetManifestRequest {
+  oneof source {
+    ArtifactJson state = 1;
+    ArtifactJson structural = 2;
+  }
+}
+
+message DeriveDocumentLinkSetManifestResponse {
+  oneof outcome {
+    DocumentLinkSetDerived value = 1;
+    KeyingRefusal refusal = 2;
+  }
+}
+
+// `body` is the verified event's body. `evidence` holds the verified event,
+// the verified link set before it (or `null`), the path to the container the
+// body names, and whether the linked containers' paths are read as of the
+// states they cite: `{ event, previousManifest, targetContainerPath,
+// historical }`. `paths` holds the paths to the containers the document is
+// already in: `{ containers, authorizingContainerPaths }`.
+//
+// Paths too long to cross even with each container once cross as the core
+// answered for each before, in `ResolveContainerPathAccess`: `containers`
+// then holds the hashes of their manifests, and each path is
+// `{ organizationId, containerId, level, heads }`, the places of its
+// manifests there.
+//
+// `manifest` is the manifest as it was received, if the caller has one that
+// crosses with the rest; `received_apart` says it has one that does not, and
+// reads it after this call. `checkpoint` is the local checkpoint the manifest
+// is held to and the whole path to it; unset, the caller checks the
+// checkpoint in a call of its own.
+message VerifyDocumentLinkSetManifestRequest {
+  ArtifactJson body = 1;
+  ArtifactJson evidence = 2;
+  CitedText expected_manifest_hash = 3;
+  ArtifactJson manifest = 4;
+  bool received_apart = 5;
+  AccessManifestCheckpointPath checkpoint = 6;
+  ArtifactJson paths = 7;
+}
+
+// `derived_apart` answers a request that had `received_apart`: the event
+// derives a state whose manifest has the expected hash, and nothing is held
+// until the caller has verified the manifest it received.
+message VerifyDocumentLinkSetManifestResponse {
+  oneof outcome {
+    DocumentLinkSetDerived value = 1;
+    KeyingRefusal refusal = 2;
+    DocumentLinkSetDerived derived_apart = 3;
+  }
+}
+
+// `state` is a link-set state and `source` the manifest held as its
+// snapshot, which must have `expected_manifest_hash`, as the manifest the
+// state derives must. `checkpoint` is as for
+// `VerifyDocumentLinkSetManifestRequest`.
+//
+// Without `source` only the state is judged: the answer is `state_held` and
+// never a value.
+message VerifyDocumentLinkSetSnapshotRequest {
+  ArtifactJson state = 1;
+  CitedText expected_manifest_hash = 2;
+  AccessManifestSource source = 3;
+  AccessManifestCheckpointPath checkpoint = 4;
+}
+
+// `state` is the canonical JSON of the normalized state, set beside `value`.
+message VerifyDocumentLinkSetSnapshotResponse {
+  oneof outcome {
+    AccessManifestRead value = 1;
+    KeyingRefusal refusal = 2;
+    // Always true: the state derives a manifest of the expected hash.
+    bool state_held = 3;
+  }
+  string state = 4;
+}
+
+// `event` is a signed attachment event, `body` its body, and
+// `signer_public_key` the key the event names. `evidence` holds which event
+// the verifier is for, the verified link set of the document, the paths to
+// the containers that document is in, whether those are read as of the
+// states they cite, and what the caller expects the body to say:
+// `{ kind, documentManifest, containers, authorizingContainerPaths,
+// historical, expected }`.
+message VerifyAttachmentEventRequest {
+  ArtifactJson event = 1;
+  ArtifactJson body = 2;
+  bytes signer_public_key = 3;
+  ArtifactJson evidence = 4;
+}
+
+// `body` is the canonical JSON of the normalized body.
+message AttachmentEventVerified {
+  AccessEventVerified event = 1;
+  string body = 2;
+}
+
+// The one obligation is the event's signature. A refusal beside it is one
+// the verifier reaches after the signature holds.
+message VerifyAttachmentEventResponse {
+  repeated SignatureObligation obligations = 1;
+  oneof outcome {
+    AttachmentEventVerified value = 2;
+    KeyingRefusal refusal = 3;
+  }
+}
+
+// `body` is the body of a verified `document.purge` event. `evidence` holds
+// the event, the verified link set it purges, the path to the one container
+// that document is in, and the document the caller expects:
+// `{ event, documentManifest, authorizingContainerPath, expectedDocumentId }`.
+message VerifyDocumentPurgeEventRequest {
+  ArtifactJson body = 1;
+  ArtifactJson evidence = 2;
+}
+
+message VerifyDocumentPurgeEventResponse {
+  oneof outcome {
+    // Always true: the event purges the document it is held to.
+    bool held = 1;
+    KeyingRefusal refusal = 2;
+  }
+}
