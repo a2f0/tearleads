@@ -11,7 +11,11 @@ import { buildCodebaseClientPayload, renderCodebaseView } from "./codebaseView";
 import type { EpochLedger } from "./epochs";
 import { renderEpochsView } from "./epochsView";
 import type { RustCoreBenchmarkLedger } from "./rustCore";
-import { renderRustCoreView, rustCoreTabLabel } from "./rustCoreView";
+import {
+  renderRustCoreView,
+  rustCoreSummary,
+  rustCoreTabLabel,
+} from "./rustCoreView";
 import { renderStyles } from "./styles";
 import { DARK, FONT_SANS, LIGHT, themeCssVariables } from "./theme";
 import {
@@ -116,9 +120,7 @@ function renderIndexPage(input: RenderSiteInput): string {
     .join(" ");
   const clauses = [
     epochClause,
-    latestRustCore
-      ? `${latestRustCore.geoMeanSpeedup.toFixed(2)}× Rust/WASM crypto speedup across ${latestRustCore.operations.length} PQC ops`
-      : "",
+    latestRustCore ? rustCoreSummary(latestRustCore) : "",
     latestDay
       ? `${input.codebase.days.length} commit days of codebase lines through ${formatIsoDate(latestDay.date)}`
       : "",

@@ -1,20 +1,33 @@
 import { readFile } from "node:fs/promises";
 
-export const RUST_CORE_BENCHMARK_SCHEMA_VERSION = 1 as const;
+export const RUST_CORE_BENCHMARK_SCHEMA_VERSION = 2 as const;
 
 export type ActiveCryptoBackend = "js" | "rust-wasm";
 
+export interface RustCoreSuiteInfo {
+  readonly id: string;
+  readonly label: string;
+}
+
+/**
+ * One operation of a run. `rustWasmMs` and `speedup` are `null` while the
+ * operation has no Rust service: it is measured on JavaScript only.
+ */
 export interface RustCoreOperationBenchmark {
   readonly id: string;
+  /** Id of the run's suite (one per migration slice) this operation belongs to. */
+  readonly suite: string;
   readonly slice: string;
   readonly label: string;
   readonly unit: "ms";
   readonly iterationsPerSample: number;
   readonly samples: number;
   readonly jsBaselineMs: number;
-  readonly rustWasmMs: number;
+  /** The run that measured `jsBaselineMs` on a JavaScript backend. */
+  readonly jsBaselineRunId: string;
+  readonly rustWasmMs: number | null;
   readonly activeCryptoMs: number;
-  readonly speedup: number;
+  readonly speedup: number | null;
   readonly activeSpeedup: number;
   readonly activeBackend: ActiveCryptoBackend;
 }
@@ -39,11 +52,16 @@ export interface RustCoreRunEntry {
   readonly pr?: number;
   readonly runtime: RustCoreRuntimeInfo;
   readonly wasm: RustCoreWasmSize;
+  /** Geometric mean of `speedup` across operations with a Rust arm. */
   readonly geoMeanSpeedup: number;
+  /** Geometric mean of `activeSpeedup` across operations active on Rust/WASM. */
   readonly activeGeoMeanSpeedup: number;
+  /** The three totals cover only operations with a Rust arm. */
   readonly totalJsMs: number;
   readonly totalRustWasmMs: number;
   readonly totalActiveMs: number;
+  /** The suites measured, in display order. */
+  readonly suites: readonly RustCoreSuiteInfo[];
   readonly operations: readonly RustCoreOperationBenchmark[];
 }
 
@@ -99,8 +117,31 @@ function field(record: Record<string, unknown>, key: string): unknown {
   return record[key];
 }
 
+/** The Rust latency and its speedup: both recorded, or both `null`. */
+function parseRustArm(
+  rec: Record<string, unknown>,
+  activeBackend: ActiveCryptoBackend,
+  path: string,
+): Pick<RustCoreOperationBenchmark, "rustWasmMs" | "speedup"> {
+  const rustWasmMs = field(rec, "rustWasmMs");
+  const speedup = field(rec, "speedup");
+  if (rustWasmMs === null && speedup === null) {
+    if (activeBackend === "rust-wasm") {
+      throw new Error(
+        `Expected a Rust arm for a migrated operation at ${path}`,
+      );
+    }
+    return { rustWasmMs, speedup };
+  }
+  return {
+    rustWasmMs: requireNumber(rec, "rustWasmMs", path),
+    speedup: requireNumber(rec, "speedup", path),
+  };
+}
+
 function parseOperation(
   value: unknown,
+  suiteIds: ReadonlySet<string>,
   path: string,
 ): RustCoreOperationBenchmark {
   const rec = requireRecord(value, path);
@@ -108,23 +149,45 @@ function parseOperation(
   if (unit !== "ms") {
     throw new Error(`Expected unit 'ms' at ${path}.unit`);
   }
+  const suite = requireString(rec, "suite", path);
+  if (!suiteIds.has(suite)) {
+    throw new Error(`Unknown suite '${suite}' at ${path}.suite`);
+  }
+  const activeBackend = parseBackend(
+    field(rec, "activeBackend"),
+    `${path}.activeBackend`,
+  );
   return {
     id: requireString(rec, "id", path),
+    suite,
     slice: requireString(rec, "slice", path),
     label: requireString(rec, "label", path),
     unit,
     iterationsPerSample: requireNumber(rec, "iterationsPerSample", path),
     samples: requireNumber(rec, "samples", path),
     jsBaselineMs: requireNumber(rec, "jsBaselineMs", path),
-    rustWasmMs: requireNumber(rec, "rustWasmMs", path),
+    jsBaselineRunId: requireString(rec, "jsBaselineRunId", path),
+    ...parseRustArm(rec, activeBackend, path),
     activeCryptoMs: requireNumber(rec, "activeCryptoMs", path),
-    speedup: requireNumber(rec, "speedup", path),
     activeSpeedup: requireNumber(rec, "activeSpeedup", path),
-    activeBackend: parseBackend(
-      field(rec, "activeBackend"),
-      `${path}.activeBackend`,
-    ),
+    activeBackend,
   };
+}
+
+function parseSuites(value: unknown, path: string): RustCoreSuiteInfo[] {
+  if (!Array.isArray(value) || value.length === 0) {
+    throw new Error(`Expected non-empty suites array at ${path}`);
+  }
+  const seen = new Set<string>();
+  return value.map((item, idx) => {
+    const rec = requireRecord(item, `${path}[${idx}]`);
+    const id = requireString(rec, "id", `${path}[${idx}]`);
+    if (seen.has(id)) {
+      throw new Error(`Duplicate suite '${id}' at ${path}[${idx}]`);
+    }
+    seen.add(id);
+    return { id, label: requireString(rec, "label", `${path}[${idx}]`) };
+  });
 }
 
 function parseRunEntry(value: unknown, path: string): RustCoreRunEntry {
@@ -145,8 +208,10 @@ function parseRunEntry(value: unknown, path: string): RustCoreRunEntry {
       `Expected non-empty operations array at ${path}.operations`,
     );
   }
+  const suites = parseSuites(field(rec, "suites"), `${path}.suites`);
+  const suiteIds = new Set(suites.map((suite) => suite.id));
   const operations = rawOps.map((item, idx) =>
-    parseOperation(item, `${path}.operations[${idx}]`),
+    parseOperation(item, suiteIds, `${path}.operations[${idx}]`),
   );
 
   return {
@@ -170,6 +235,7 @@ function parseRunEntry(value: unknown, path: string): RustCoreRunEntry {
     totalJsMs: requireNumber(rec, "totalJsMs", path),
     totalRustWasmMs: requireNumber(rec, "totalRustWasmMs", path),
     totalActiveMs: requireNumber(rec, "totalActiveMs", path),
+    suites,
     operations,
   };
 }

@@ -1,0 +1,120 @@
+//! RPC handlers: one file per Protobuf service, plus the method router.
+//!
+//! Adding a service takes one `mod` line and one line in the `route_services!`
+//! table below. Keep both lists alphabetical so parallel changes stay apart.
+
+mod core;
+mod pqc;
+
+use tearleads_proto::{DecodeError, v1 as proto};
+
+use crate::CoreError;
+
+/// Tries each `generated dispatcher => handler` pair in order and returns the
+/// first service's result for `method`.
+macro_rules! route_services {
+    ($method:ident, $payload:ident; $($dispatch:ident => $handler:expr,)+) => {
+        $(
+            let on_decode_error = |err: DecodeError| CoreError::Decode(err.to_string());
+            if let Some(result) = proto::$dispatch(&$handler, $method, $payload, on_decode_error) {
+                return result;
+            }
+        )+
+    };
+}
+
+/// Routes one RPC to the service that owns `method` and returns the encoded
+/// response message.
+pub(crate) fn route_rpc(method: &str, payload: &[u8]) -> Result<Vec<u8>, CoreError> {
+    if method.is_empty() {
+        return Err(CoreError::InvalidArgument(
+            "RPC method must not be empty".to_owned(),
+        ));
+    }
+
+    route_services!(method, payload;
+        dispatch_core_service => core::CoreHandler,
+        dispatch_pqc_service => pqc::PqcHandler,
+    );
+
+    Err(CoreError::Unimplemented(method.to_owned()))
+}
+
+/// Shared helpers for handler tests.
+#[cfg(test)]
+pub(crate) mod testing {
+    use tearleads_proto::Message;
+    use tearleads_proto::v1::{ErrorResponse, RpcRequest, RpcResponse, rpc_response};
+
+    use crate::dispatch_bytes;
+
+    /// Sends `request` to `method` through the full encoded RPC path.
+    pub(crate) fn rpc_call<Req: Message, Resp: Message + Default>(
+        method: &str,
+        request: &Req,
+    ) -> Result<Resp, ErrorResponse> {
+        let envelope = RpcRequest {
+            method: method.to_owned(),
+            payload: request.encode_to_vec(),
+        };
+        let encoded_resp = dispatch_bytes(&envelope.encode_to_vec());
+        let resp = RpcResponse::decode(encoded_resp.as_slice()).unwrap();
+        match &resp.result {
+            Some(rpc_response::Result::Payload(bytes)) => {
+                Ok(Resp::decode(bytes.as_slice()).unwrap())
+            }
+            Some(rpc_response::Result::Error(err)) => Err(err.clone()),
+            None => panic!("expected RpcResponse result"),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use tearleads_proto::Message as _;
+    use tearleads_proto::v1::{
+        ErrorCode, PingRequest, PingResponse, RpcRequest, RpcResponse, rpc_response,
+    };
+
+    use super::testing::rpc_call;
+    use crate::dispatch_bytes;
+
+    #[test]
+    fn dispatch_bytes_returns_structured_error_on_empty_or_unknown_method() {
+        let encoded_empty = dispatch_bytes(&[]);
+        let resp_empty = RpcResponse::decode(encoded_empty.as_slice()).unwrap();
+        match &resp_empty.result {
+            Some(rpc_response::Result::Error(err)) => {
+                assert_eq!(err.code, i32::from(ErrorCode::InvalidArgument));
+                assert!(err.message.contains("method must not be empty"));
+            }
+            other => panic!("expected invalid argument response, got {other:?}"),
+        }
+
+        let err = rpc_call::<PingRequest, PingResponse>(
+            "tearleads.core.v1.UnknownService/Nope",
+            &PingRequest {
+                message: String::new(),
+            },
+        )
+        .unwrap_err();
+        assert_eq!(err.code, i32::from(ErrorCode::Unimplemented));
+    }
+
+    #[test]
+    fn dispatch_bytes_returns_decode_error_for_malformed_method_payload() {
+        let envelope = RpcRequest {
+            method: "tearleads.core.v1.CoreService/Ping".to_owned(),
+            payload: vec![0xff, 0xff, 0xff, 0xff, 0xff],
+        };
+        let encoded_resp = dispatch_bytes(&envelope.encode_to_vec());
+        let resp = RpcResponse::decode(encoded_resp.as_slice()).unwrap();
+        match &resp.result {
+            Some(rpc_response::Result::Error(err)) => {
+                assert_eq!(err.code, i32::from(ErrorCode::DecodeError));
+                assert!(err.message.contains("failed to decode request"));
+            }
+            other => panic!("expected decode error response, got {other:?}"),
+        }
+    }
+}

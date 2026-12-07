@@ -10,7 +10,7 @@ import {
   ErrorCode,
   RpcRequestSchema,
   RpcResponseSchema,
-} from "./generated/tearleads/core/v1/core_pb";
+} from "./generated/tearleads/core/v1/rpc_pb";
 import type { CoreWasmTransport } from "./transport";
 
 export class TearleadsCoreError extends Error {

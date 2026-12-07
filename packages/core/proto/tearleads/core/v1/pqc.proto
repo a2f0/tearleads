@@ -1,0 +1,103 @@
+syntax = "proto3";
+
+package tearleads.core.v1;
+
+// Post-quantum cryptography primitives (FIPS 204 ML-DSA-87 and FIPS 203 ML-KEM-1024).
+service PqcService {
+  rpc MlDsa87Keygen(MlDsa87KeygenRequest) returns (MlDsa87KeygenResponse);
+  rpc MlDsa87Sign(MlDsa87SignRequest) returns (MlDsa87SignResponse);
+  rpc MlDsa87Verify(MlDsa87VerifyRequest) returns (MlDsa87VerifyResponse);
+  rpc MlDsa87VerifyBatch(MlDsa87VerifyBatchRequest) returns (MlDsa87VerifyBatchResponse);
+  rpc MlKem1024Keygen(MlKem1024KeygenRequest) returns (MlKem1024KeygenResponse);
+  rpc MlKem1024Encapsulate(MlKem1024EncapsulateRequest) returns (MlKem1024EncapsulateResponse);
+  rpc MlKem1024Decapsulate(MlKem1024DecapsulateRequest) returns (MlKem1024DecapsulateResponse);
+  rpc MlKem1024ValidatePublicKey(MlKem1024ValidatePublicKeyRequest) returns (MlKem1024ValidatePublicKeyResponse);
+}
+
+// FIPS 204 ML-DSA-87 key generation from an explicit 32-byte seed.
+message MlDsa87KeygenRequest {
+  bytes seed = 1;
+}
+
+message MlDsa87KeygenResponse {
+  bytes public_key = 1;
+  bytes secret_key = 2;
+}
+
+// FIPS 204 ML-DSA-87 signing.
+// Hedged signing (`deterministic = false` with 32-byte `randomness`) is the default.
+// Deterministic signing requires `deterministic = true` with empty `randomness`.
+// `context` is optional (empty by default, max 255 bytes per FIPS 204).
+message MlDsa87SignRequest {
+  bytes message = 1;
+  bytes secret_key = 2;
+  bytes randomness = 3;
+  bytes context = 4;
+  bool deterministic = 5;
+}
+
+message MlDsa87SignResponse {
+  bytes signature = 1;
+}
+
+// FIPS 204 ML-DSA-87 single verification.
+message MlDsa87VerifyRequest {
+  bytes signature = 1;
+  bytes message = 2;
+  bytes public_key = 3;
+  bytes context = 4;
+}
+
+message MlDsa87VerifyResponse {
+  bool valid = 1;
+}
+
+// FIPS 204 ML-DSA-87 batch verification in a single FFI crossing.
+message MlDsa87VerifyBatchRequest {
+  repeated MlDsa87VerifyRequest items = 1;
+}
+
+message MlDsa87VerifyBatchResponse {
+  bool all_valid = 1;
+  repeated bool results = 2;
+}
+
+// FIPS 203 ML-KEM-1024 key generation from an explicit 64-byte seed (d || z).
+message MlKem1024KeygenRequest {
+  bytes seed = 1;
+}
+
+message MlKem1024KeygenResponse {
+  bytes public_key = 1;
+  bytes secret_key = 2;
+}
+
+// FIPS 203 ML-KEM-1024 encapsulation using an explicit 32-byte randomness seed.
+message MlKem1024EncapsulateRequest {
+  bytes public_key = 1;
+  bytes seed = 2;
+}
+
+message MlKem1024EncapsulateResponse {
+  bytes ciphertext = 1;
+  bytes shared_secret = 2;
+}
+
+// FIPS 203 ML-KEM-1024 decapsulation.
+message MlKem1024DecapsulateRequest {
+  bytes ciphertext = 1;
+  bytes secret_key = 2;
+}
+
+message MlKem1024DecapsulateResponse {
+  bytes shared_secret = 1;
+}
+
+// FIPS 203 section 7.2 encapsulation-key validation.
+message MlKem1024ValidatePublicKeyRequest {
+  bytes public_key = 1;
+}
+
+message MlKem1024ValidatePublicKeyResponse {
+  bool valid = 1;
+}

@@ -240,7 +240,8 @@ pub fn ml_kem1024_decapsulate(ciphertext: &[u8], secret_key: &[u8]) -> Result<Ve
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{encode_lower_hex, sha256_bytes};
+    use crate::encode_lower_hex;
+    use crate::hash::sha256_bytes;
 
     #[test]
     fn ml_dsa87_matches_noble_post_quantum_vectors() {

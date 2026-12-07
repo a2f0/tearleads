@@ -3,8 +3,8 @@
 /* eslint-disable */
 
 import type { MessageInitShape } from "@bufbuild/protobuf";
-import type { CanonicalEnvelopeHashResponse, MlDsa87KeygenResponse, MlDsa87SignResponse, MlDsa87VerifyBatchResponse, MlDsa87VerifyResponse, MlKem1024DecapsulateResponse, MlKem1024EncapsulateResponse, MlKem1024KeygenResponse, MlKem1024ValidatePublicKeyResponse, PingResponse, Sha256Response } from "./core_pb";
-import { CanonicalEnvelopeHashRequestSchema, CanonicalEnvelopeHashResponseSchema, MlDsa87KeygenRequestSchema, MlDsa87KeygenResponseSchema, MlDsa87SignRequestSchema, MlDsa87SignResponseSchema, MlDsa87VerifyBatchRequestSchema, MlDsa87VerifyBatchResponseSchema, MlDsa87VerifyRequestSchema, MlDsa87VerifyResponseSchema, MlKem1024DecapsulateRequestSchema, MlKem1024DecapsulateResponseSchema, MlKem1024EncapsulateRequestSchema, MlKem1024EncapsulateResponseSchema, MlKem1024KeygenRequestSchema, MlKem1024KeygenResponseSchema, MlKem1024ValidatePublicKeyRequestSchema, MlKem1024ValidatePublicKeyResponseSchema, PingRequestSchema, PingResponseSchema, Sha256RequestSchema, Sha256ResponseSchema } from "./core_pb";
+import type { CanonicalEnvelopeHashResponse, PingResponse, Sha256Response } from "./core_pb";
+import { CanonicalEnvelopeHashRequestSchema, CanonicalEnvelopeHashResponseSchema, PingRequestSchema, PingResponseSchema, Sha256RequestSchema, Sha256ResponseSchema } from "./core_pb";
 import type { CoreWasmTransport } from "../../../../transport";
 import { callCoreRpc } from "../../../../rpc";
 
@@ -29,51 +29,6 @@ export function createCoreServiceClient(transport: CoreWasmTransport): CoreServi
     },
     canonicalEnvelopeHash(request) {
       return callCoreRpc(transport, "tearleads.core.v1.CoreService/CanonicalEnvelopeHash", CanonicalEnvelopeHashRequestSchema, CanonicalEnvelopeHashResponseSchema, request);
-    },
-  };
-}
-
-/**
- * Post-quantum cryptography primitives (FIPS 204 ML-DSA-87 and FIPS 203 ML-KEM-1024).
- *
- * @generated from service tearleads.core.v1.PqcService
- */
-export interface PqcServiceClient {
-  readonly mlDsa87Keygen: (request?: MessageInitShape<typeof MlDsa87KeygenRequestSchema>) => MlDsa87KeygenResponse;
-  readonly mlDsa87Sign: (request?: MessageInitShape<typeof MlDsa87SignRequestSchema>) => MlDsa87SignResponse;
-  readonly mlDsa87Verify: (request?: MessageInitShape<typeof MlDsa87VerifyRequestSchema>) => MlDsa87VerifyResponse;
-  readonly mlDsa87VerifyBatch: (request?: MessageInitShape<typeof MlDsa87VerifyBatchRequestSchema>) => MlDsa87VerifyBatchResponse;
-  readonly mlKem1024Keygen: (request?: MessageInitShape<typeof MlKem1024KeygenRequestSchema>) => MlKem1024KeygenResponse;
-  readonly mlKem1024Encapsulate: (request?: MessageInitShape<typeof MlKem1024EncapsulateRequestSchema>) => MlKem1024EncapsulateResponse;
-  readonly mlKem1024Decapsulate: (request?: MessageInitShape<typeof MlKem1024DecapsulateRequestSchema>) => MlKem1024DecapsulateResponse;
-  readonly mlKem1024ValidatePublicKey: (request?: MessageInitShape<typeof MlKem1024ValidatePublicKeyRequestSchema>) => MlKem1024ValidatePublicKeyResponse;
-}
-
-export function createPqcServiceClient(transport: CoreWasmTransport): PqcServiceClient {
-  return {
-    mlDsa87Keygen(request) {
-      return callCoreRpc(transport, "tearleads.core.v1.PqcService/MlDsa87Keygen", MlDsa87KeygenRequestSchema, MlDsa87KeygenResponseSchema, request);
-    },
-    mlDsa87Sign(request) {
-      return callCoreRpc(transport, "tearleads.core.v1.PqcService/MlDsa87Sign", MlDsa87SignRequestSchema, MlDsa87SignResponseSchema, request);
-    },
-    mlDsa87Verify(request) {
-      return callCoreRpc(transport, "tearleads.core.v1.PqcService/MlDsa87Verify", MlDsa87VerifyRequestSchema, MlDsa87VerifyResponseSchema, request);
-    },
-    mlDsa87VerifyBatch(request) {
-      return callCoreRpc(transport, "tearleads.core.v1.PqcService/MlDsa87VerifyBatch", MlDsa87VerifyBatchRequestSchema, MlDsa87VerifyBatchResponseSchema, request);
-    },
-    mlKem1024Keygen(request) {
-      return callCoreRpc(transport, "tearleads.core.v1.PqcService/MlKem1024Keygen", MlKem1024KeygenRequestSchema, MlKem1024KeygenResponseSchema, request);
-    },
-    mlKem1024Encapsulate(request) {
-      return callCoreRpc(transport, "tearleads.core.v1.PqcService/MlKem1024Encapsulate", MlKem1024EncapsulateRequestSchema, MlKem1024EncapsulateResponseSchema, request);
-    },
-    mlKem1024Decapsulate(request) {
-      return callCoreRpc(transport, "tearleads.core.v1.PqcService/MlKem1024Decapsulate", MlKem1024DecapsulateRequestSchema, MlKem1024DecapsulateResponseSchema, request);
-    },
-    mlKem1024ValidatePublicKey(request) {
-      return callCoreRpc(transport, "tearleads.core.v1.PqcService/MlKem1024ValidatePublicKey", MlKem1024ValidatePublicKeyRequestSchema, MlKem1024ValidatePublicKeyResponseSchema, request);
     },
   };
 }
