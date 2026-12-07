@@ -177,6 +177,32 @@ test("a state too long to be a header is refused before it crosses", async () =>
   ]);
 });
 
+test("a signature too long to be one is refused as a signature", async () => {
+  // A header its signer accepted stays verifiable with its signature beside
+  // it, and text longer than a signature is refused as no signature.
+  const keys = generateSigningSeedAndKeyPair();
+  const signed = await signPrincipalState(state, keys.signingPrivateKey);
+  for (const signature of ["A".repeat(70_000), `${signed.signature}A`]) {
+    const result = await verifySignedPrincipalStateResult(
+      { ...signed, signature },
+      keys.signingPublicKey,
+    );
+    expect(result.ok ? null : result.error.code).toBe("signature_mismatch");
+  }
+  const refused = await verifySignedPrincipalStateResult(
+    { ...signed, version: 0, signature: "A".repeat(70_000) },
+    keys.signingPublicKey,
+  );
+  expect(refused.ok ? null : refused.error.code).toBe("invalid_shape");
+  // The longest header that is framed: a state just under the bound.
+  const long = having({ principalId: "p".repeat(62_000) });
+  const signedLong = await signPrincipalState(long, keys.signingPrivateKey);
+  expect(
+    (await verifySignedPrincipalStateResult(signedLong, keys.signingPublicKey))
+      .ok,
+  ).toBe(true);
+});
+
 test("a state verifies only once its signature has", async () => {
   const keys = generateSigningSeedAndKeyPair();
   const signed = await signPrincipalState(state, keys.signingPrivateKey);

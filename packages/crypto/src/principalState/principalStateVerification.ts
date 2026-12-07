@@ -8,6 +8,7 @@ import {
   KeyingVerificationError,
   type KeyingVerificationResult,
 } from "../keying/core/verificationError";
+import { ML_DSA87_SIGNATURE_BYTES } from "../signing/generateKeyPair";
 import { verifyHistorySignature } from "../signing/verifiedHistorySignature";
 import {
   PRINCIPAL_STATE_BOUND,
@@ -18,6 +19,21 @@ import type {
   SignedPrincipalState,
   UnsignedPrincipalState,
 } from "./principalStateTypes";
+
+/** The length of an ML-DSA-87 signature in canonical base64. */
+const SIGNATURE_TEXT_LENGTH = Math.ceil(ML_DSA87_SIGNATURE_BYTES / 3) * 4;
+
+/**
+ * A signed state is a state and its signature, so it may be longer than a
+ * state by a signature and its property name.
+ */
+const SIGNED_STATE_BOUND = {
+  maxLength:
+    PRINCIPAL_STATE_BOUND.maxLength +
+    SIGNATURE_TEXT_LENGTH +
+    ',"signature":""'.length,
+  refuseOversize: PRINCIPAL_STATE_BOUND.refuseOversize,
+};
 
 /**
  * Checks each signature through the cache of history signatures, as this
@@ -59,9 +75,19 @@ export async function verifySignedPrincipalStateResult(
 ): Promise<KeyingVerificationResult<UnsignedPrincipalState>> {
   let artifact: ReturnType<typeof encodeArtifactJson>;
   try {
+    const { signature } = state;
     artifact = encodeArtifactJson(
-      { ...toUnsignedPrincipalState(state), signature: state.signature },
-      PRINCIPAL_STATE_BOUND,
+      {
+        ...toUnsignedPrincipalState(state),
+        // Text longer than a signature's is no signature, whatever it
+        // says, and need not cross to be refused as one.
+        signature:
+          typeof signature === "string" &&
+          signature.length > SIGNATURE_TEXT_LENGTH
+            ? ""
+            : signature,
+      },
+      SIGNED_STATE_BOUND,
     );
   } catch (error) {
     // A value with no fields to read, or one too long to be a header.

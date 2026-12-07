@@ -86,12 +86,17 @@ impl PrincipalKeyingServiceHandler for PrincipalKeyingHandler {
         let mut obligations = Obligations::new();
         let answer = read_artifact(request.state.as_ref(), "state", |state| {
             principal::verify_signed_principal_state(state, &request.public_key, &mut obligations)
-                .map(|state| state.frame())
+                .map(|_| ())
         })?;
+        // The value is the state's frame, which its one obligation holds.
+        let frame = obligations
+            .as_slice()
+            .first()
+            .map(|obligation| obligation.message.clone());
         Ok(VerifySignedPrincipalStateResponse {
             obligations: obligations.into_wire(),
             outcome: Some(match answer {
-                Ok(frame) => Outcome::Value(frame),
+                Ok(()) => Outcome::Value(frame.unwrap_or_default()),
                 Err(refusal) => Outcome::Refusal(refusal.into()),
             }),
         })
