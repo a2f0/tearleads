@@ -160,3 +160,27 @@ test("an authenticated but empty key is refused as empty", async () => {
     "Wrapped key material is empty",
   );
 });
+
+test("a list longer than one core call wraps every recipient and keeps its refusals", async () => {
+  // 130 recipients cross in two calls of 128 and 2.
+  const pairs = Array.from({ length: 130 }, (_, index) => keyPair(index + 10));
+  const publicKeys = pairs.map((pair) => pair.publicKey);
+  const wrapped = await wrapDekForRecipients(dek, publicKeys);
+  expect(wrapped).toHaveLength(130);
+  for (const index of [0, 127, 128, 129]) {
+    const secretKey = pairs[index]?.secretKey ?? new Uint8Array();
+    expect(await unwrapDek(wrapped, secretKey)).toEqual(dek);
+  }
+
+  // A repeated key in the second call, and a short one, at its own index.
+  const repeated = [...publicKeys];
+  repeated[129] = publicKeys[0] ?? new Uint8Array();
+  await expect(wrapDekForRecipients(dek, repeated)).rejects.toThrow(
+    "Recipient public keys must be unique",
+  );
+  const short = [...publicKeys];
+  short[129] = publicKeys[129]?.subarray(1) ?? new Uint8Array();
+  await expect(wrapDekForRecipients(dek, short)).rejects.toThrow(
+    "Recipient public key[129] has invalid length",
+  );
+});
