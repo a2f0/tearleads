@@ -2,7 +2,7 @@ import { requestDocumentStoreSync } from "../../registry";
 import type { DocumentStoreState, PersistedDocumentRecord } from "../state";
 import {
   type DocumentStoreSyncGeneration,
-  isDocumentStoreSyncGenerationCurrent,
+  isDocumentStoreSyncGenerationContextCurrent,
 } from "../sync/syncGeneration";
 import { attachmentPersistNeedsFollowupSync } from "./attachmentPersistFollowup";
 
@@ -53,6 +53,7 @@ export function shouldAbortAttachmentPersistFollowup(
   return (
     persisted.pullContinuationSuperseded === true ||
     persisted.syncIdentitySuperseded === true ||
-    !isDocumentStoreSyncGenerationCurrent(state, syncGeneration)
+    !isAttachmentWriteGenerationCurrent(state, writeGeneration) ||
+    !isDocumentStoreSyncGenerationContextCurrent(state, syncGeneration)
   );
 }

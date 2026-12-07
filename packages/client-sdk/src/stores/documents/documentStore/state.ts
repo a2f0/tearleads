@@ -294,7 +294,7 @@ export function createDocumentStoreState(
   };
 }
 
-function emitDocumentStore(state: DocumentStoreState) {
+export function notifyDocumentStoreListeners(state: DocumentStoreState) {
   for (const listener of state.listeners) {
     listener();
   }
@@ -309,7 +309,7 @@ export function setDocumentSnapshot(
   }
 
   state.snapshot = next;
-  emitDocumentStore(state);
+  notifyDocumentStoreListeners(state);
 }
 
 function clearDocumentStoreState(
@@ -385,13 +385,13 @@ function resolveCurrentAuthorId(state: DocumentStoreState): string | null {
   return resolveDocumentCreateAuthor(state.runtime)?.signerUserId ?? null;
 }
 
-export function setReadySnapshot(
+export function stageReadySnapshot(
   state: DocumentStoreState,
   currentDoc: DocumentState,
   syncing: boolean,
   textOverride?: string,
   structuredFieldsOverride?: DocumentSnapshot["structuredFields"],
-) {
+): DocumentSnapshot | null {
   const attachments = getSnapshotAttachments(state, currentDoc);
   observeRecordedAttachmentSlots(state, attachments);
   const rows = getSnapshotRows(state, currentDoc);
@@ -415,7 +415,7 @@ export function setReadySnapshot(
           state.runtime.infra.documentProjectors,
         );
 
-  setDocumentSnapshot(state, {
+  const next: DocumentSnapshot = {
     attachments,
     ...getAttachmentSlotSnapshot(state, attachments),
     canAttach: canAttachFiles(state),
@@ -436,7 +436,32 @@ export function setReadySnapshot(
     title: projectedState.title,
     syncing,
     versionVector: encodeVersionVector(currentDoc),
-  });
+  };
+  if (areDocumentSnapshotsEqual(state.snapshot, next)) {
+    return null;
+  }
+  state.snapshot = next;
+  return next;
+}
+
+export function setReadySnapshot(
+  state: DocumentStoreState,
+  currentDoc: DocumentState,
+  syncing: boolean,
+  textOverride?: string,
+  structuredFieldsOverride?: DocumentSnapshot["structuredFields"],
+) {
+  if (
+    stageReadySnapshot(
+      state,
+      currentDoc,
+      syncing,
+      textOverride,
+      structuredFieldsOverride,
+    )
+  ) {
+    notifyDocumentStoreListeners(state);
+  }
 }
 
 export function setDocumentSyncing(

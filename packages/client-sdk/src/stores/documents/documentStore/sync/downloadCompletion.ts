@@ -1,6 +1,6 @@
 import type { DocumentRecord } from "../../../../workflows/documents";
 import { recordDomainCompletedDownload } from "../../../../workflows/sync/coordination";
-import { documentTitleFromRecord } from "../persistence";
+import { documentTitleFromRecord } from "../../documentRecordSummary";
 import type { DocumentStoreState } from "../state";
 
 /**

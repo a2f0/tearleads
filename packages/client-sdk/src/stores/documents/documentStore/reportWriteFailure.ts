@@ -14,6 +14,10 @@ class SupersededBusyRetryError extends Error {
   }
 }
 
+export function isSupersededBusyRetryError(error: unknown): boolean {
+  return error instanceof SupersededBusyRetryError;
+}
+
 export function retryDocumentStoreWorkWhileBusy<T>(
   state: DocumentStoreState,
   work: () => Promise<T>,

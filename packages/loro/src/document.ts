@@ -1,6 +1,7 @@
 import { base64ToBytes, bytesToBase64 } from "@tearleads/encoding";
 import { LoroDoc, VersionVector } from "loro-crdt";
 import { recordChangeTimestamps } from "./changeTimestamps";
+import { isPeerIdString, peerIdFromBytes } from "./freshPeerDocument";
 import { serializeCanonicalHistory } from "./historyCanonicalization";
 import { getImportBlobMetadata } from "./importMetadata";
 import { runLoroImport } from "./importRefusal";
@@ -11,10 +12,6 @@ export {
   loroDecoderIdentity,
 } from "./importMetadata";
 export { LoroReusedOperationIdError } from "./importRefusal";
-
-function isPeerIdString(value: string): value is `${number}` {
-  return /^\d+$/.test(value);
-}
 
 const MAX_POSTGRES_INTEGER = 2_147_483_647;
 
@@ -75,18 +72,7 @@ export async function derivePeerId(
   const digest = new Uint8Array(
     await crypto.subtle.digest("SHA-256", bytes.slice()),
   );
-  const view = new DataView(
-    digest.buffer,
-    digest.byteOffset,
-    digest.byteLength,
-  );
-  const peerId = (view.getBigUint64(0, false) || 1n).toString();
-
-  if (!isPeerIdString(peerId)) {
-    throw new Error("Failed to derive a numeric peer ID.");
-  }
-
-  return peerId;
+  return peerIdFromBytes(digest);
 }
 
 export async function createDocument(peerSeed: string | Uint8Array) {

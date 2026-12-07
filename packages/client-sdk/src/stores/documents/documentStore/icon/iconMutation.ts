@@ -2,17 +2,16 @@ import { encodeVersionVector } from "@tearleads/loro";
 import { writeStoredDocumentIcon } from "../../../../data/documents/documentIcon";
 import { createPendingUpdateFields } from "../../../../data/documents/documentSync";
 import type { DocumentRecord } from "../../../../workflows/documents";
-import { requestDocumentStoreSync } from "../../registry";
 import type { DocumentMutationGuard } from "../../types";
 import { ensureDocumentStoreReady } from "../initialization";
 import { chainQueuedWrite } from "../localWriteQueue";
-import { revalidateDocumentMutationIdentity } from "../mutationIdentityRevalidation";
-import { settleDocumentLocalWrite } from "../mutations";
 import {
-  advancePendingBaseVersion,
-  pendingDeltaSinceBase,
-  persistDocument,
-} from "../persistence";
+  finishCommittedLocalWrite,
+  revalidateMutationIdentityOrRetry,
+  runLocalWritePersistStep,
+} from "../localWriteQueue/localWriteSettlement";
+import { settleDocumentLocalWrite } from "../mutations";
+import { pendingDeltaSinceBase, persistDocument } from "../persistence";
 import {
   reportDocumentStoreWriteFailure,
   retryDocumentStoreWorkWhileBusy,
@@ -24,25 +23,12 @@ import {
 } from "../state";
 import {
   captureDocumentStoreSyncGeneration,
-  type DocumentStoreSyncGeneration,
+  isDocumentStoreSyncGenerationContextCurrent,
   isDocumentStoreSyncGenerationCurrent,
 } from "../sync/syncGeneration";
 
 // Fixed literal: a reported message must never carry document content or ids.
 const ICON_FAILURE_MESSAGE = "Documents: icon update failed";
-
-function isPersistedAndCurrent(
-  state: DocumentStoreState,
-  generation: DocumentStoreSyncGeneration,
-  persisted: Awaited<ReturnType<typeof persistDocument>>,
-): boolean {
-  return (
-    persisted !== null &&
-    !persisted.pullContinuationSuperseded &&
-    !persisted.syncIdentitySuperseded &&
-    isDocumentStoreSyncGenerationCurrent(state, generation)
-  );
-}
 
 /**
  * Apply and persist one icon update. Resolves true when the document durably
@@ -68,23 +54,35 @@ async function persistDocumentIcon(
   }
 
   const changed = writeStoredDocumentIcon(currentDoc, icon);
-  if (!changed && !state.unsavedLocalEdits) {
-    await revalidateDocumentMutationIdentity({ currentDoc, generation, state });
-    return (
-      isDocumentStoreSyncGenerationCurrent(state, generation) &&
-      options.stillCurrent?.() !== false
-    );
-  }
   if (changed) {
     currentDoc.commit();
   }
-  const update = pendingDeltaSinceBase(state, currentDoc);
   const pendingUpdate =
-    update.byteLength === 0 ? null : createPendingUpdateFields(update);
+    !changed && !state.unsavedLocalEdits
+      ? null
+      : (() => {
+          const update = pendingDeltaSinceBase(state, currentDoc);
+          return update.byteLength === 0
+            ? null
+            : createPendingUpdateFields(update);
+        })();
   if (!pendingUpdate) {
-    await revalidateDocumentMutationIdentity({ currentDoc, generation, state });
+    const outcome = await revalidateMutationIdentityOrRetry({
+      generation,
+      state,
+      writeDoc: currentDoc,
+    });
+    if (outcome.kind === "retry") {
+      return persistDocumentIcon(
+        state,
+        expectedLocalWriteGeneration,
+        icon,
+        options,
+      );
+    }
     return (
-      isDocumentStoreSyncGenerationCurrent(state, generation) &&
+      outcome.kind === "committed" &&
+      isDocumentStoreSyncGenerationContextCurrent(state, generation) &&
       options.stillCurrent?.() !== false
     );
   }
@@ -110,16 +108,26 @@ async function persistDocumentIcon(
 
   const coveredVersion = encodeVersionVector(currentDoc);
   state.unsavedLocalEdits = true;
-  const persisted = await persistWithBusyRetry(
-    { snapshotEndVersion: coveredVersion },
-    { ...saveOptions, pendingUpdate },
-  );
-  if (!isPersistedAndCurrent(state, generation, persisted)) {
-    return false;
+  const outcome = await runLocalWritePersistStep({
+    generation,
+    persist: () =>
+      persistWithBusyRetry(
+        { snapshotEndVersion: coveredVersion },
+        { ...saveOptions, pendingUpdate },
+      ),
+    state,
+    writeDoc: currentDoc,
+  });
+  if (outcome.kind === "retry") {
+    return persistDocumentIcon(
+      state,
+      expectedLocalWriteGeneration,
+      icon,
+      options,
+    );
   }
-  advancePendingBaseVersion(state, currentDoc);
-  requestDocumentStoreSync(state);
-  return true;
+  if (outcome.kind !== "committed") return false;
+  return finishCommittedLocalWrite(state, generation, currentDoc);
 }
 
 /**

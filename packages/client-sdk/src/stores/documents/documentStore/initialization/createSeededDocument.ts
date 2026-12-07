@@ -51,7 +51,7 @@ export interface SeededDocumentInput
 }
 
 function assertProjectedSeedContent(
-  doc: Awaited<ReturnType<typeof createFreshPeerStoredDocument>>,
+  doc: ReturnType<typeof createFreshPeerStoredDocument>,
   input: SeededDocumentInput,
   projectors: DocumentsRuntime["infra"]["documentProjectors"],
 ) {
@@ -78,11 +78,11 @@ function assertProjectedSeedContent(
     throw new Error("Invalid initial document fields.");
 }
 
-async function createSeedUpdate(
+function createSeedUpdate(
   runtime: DocumentsRuntime,
   input: SeededDocumentInput,
 ) {
-  const doc = await createFreshPeerStoredDocument();
+  const doc = createFreshPeerStoredDocument();
   const initialDocumentKind =
     input.initialDocumentKind ?? DEFAULT_DOCUMENT_KIND;
   const projectors = runtime.infra.documentProjectors;
@@ -156,7 +156,7 @@ export async function createSeededDocument(
       "The account or database scope changed during seeded creation.",
     );
   if (purged) return "purged";
-  const update = await createSeedUpdate(runtime, input);
+  const update = createSeedUpdate(runtime, input);
   const remote = new RemoteDocumentService({
     api: runtime.apiClient,
     execSql: runtime.infra.execSql,

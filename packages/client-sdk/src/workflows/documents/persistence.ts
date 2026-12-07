@@ -112,6 +112,9 @@ export async function persistDocumentState(
     return null;
   }
   return runSerializedSqlMutation(input.execSql, async (lockedExecSql) => {
+    if (input.canStartDurableMutation && !input.canStartDurableMutation()) {
+      return null;
+    }
     const result = await commitPreparedDocumentState({
       documentProjectors,
       lockedExecSql,

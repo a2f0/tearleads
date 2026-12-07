@@ -311,15 +311,30 @@ export function didDocumentStoreRemoteSyncRequestComplete(
   );
 }
 
+/**
+ * Whether everything in `generation` except `currentDoc` still matches:
+ * runtime, write generation, sync lane, and any remote-sync generation.
+ * Remains true after a same-identity reload replaces `state.doc` without
+ * resetting, relinking, or cancelling the operation.
+ */
+export function isDocumentStoreSyncGenerationContextCurrent(
+  state: DocumentStoreState,
+  generation: DocumentStoreSyncGeneration,
+): boolean {
+  return (
+    isDocumentStoreGenerationIdentityCurrent(state, generation) &&
+    (!("remoteSyncGeneration" in generation) ||
+      getRemoteSyncGeneration(state) === generation.remoteSyncGeneration)
+  );
+}
+
 export function isDocumentStoreSyncGenerationCurrent(
   state: DocumentStoreState,
   generation: DocumentStoreSyncGeneration,
 ): boolean {
   return (
     state.doc === generation.currentDoc &&
-    isDocumentStoreGenerationIdentityCurrent(state, generation) &&
-    (!("remoteSyncGeneration" in generation) ||
-      getRemoteSyncGeneration(state) === generation.remoteSyncGeneration)
+    isDocumentStoreSyncGenerationContextCurrent(state, generation)
   );
 }
 
