@@ -44,7 +44,15 @@ fn a_refused_artifact_is_answered_with_its_refusal_and_not_an_rpc_error() {
 #[test]
 fn a_noted_value_is_refused_as_the_value_it_was() {
     let stand_in = ACCEPTED.replace(r#""organization-1""#, r#""organization-\ufffd""#);
-    let noted = noted_artifact(&stand_in, &["organizationId"], JsValueKind::IllFormedString);
+    // The id the stand-in is of: its last code unit is a lone surrogate.
+    let mut id: Vec<u16> = "organization-".encode_utf16().collect();
+    id.push(0xd800);
+    let noted = noted_artifact(
+        &stand_in,
+        &["organizationId"],
+        JsValueKind::IllFormedString,
+        &id,
+    );
     match call(Some(noted)).unwrap().outcome {
         Some(Outcome::Refusal(refusal)) => assert_verification_refusal(
             &refusal,
@@ -60,7 +68,7 @@ fn a_request_that_is_not_well_formed_is_an_rpc_error() {
     assert_malformed(&call(None).unwrap_err(), "domain is required");
     let unread = call(Some(artifact("{"))).unwrap_err();
     assert!(unread.message.contains("domain is not canonical JSON"));
-    let misfit = noted_artifact(ACCEPTED, &["nowhere"], JsValueKind::Undefined);
+    let misfit = noted_artifact(ACCEPTED, &["nowhere"], JsValueKind::Undefined, &[]);
     assert_malformed(
         &call(Some(misfit)).unwrap_err(),
         "domain has a note that does not fit its JSON text",

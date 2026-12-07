@@ -161,6 +161,15 @@ const SORTED_SETS: readonly (readonly [string, readonly string[]])[] = [
   ["an astral string and a private use one", ["\ue000", "\u{1f600}", "z"]],
   ["a string and its prefix", ["ab", "a", ""]],
   ["strings that differ in case", ["B", "a", "A", "b"]],
+  // The core holds a stand-in for a lone surrogate. These are told apart, and
+  // ordered, only by what the strings are.
+  ["two strings with different lone surrogates", ["a\ud801", "a\ud800"]],
+  ["a lone surrogate and what stands in for it", ["a\ufffd", "a\ud800"]],
+  ["one string with a lone surrogate, twice", ["a\ud800", "a\ud800"]],
+  [
+    "a lone surrogate between astral and private use strings",
+    ["\ue000", "\ud800", "\u{1f600}", "z"],
+  ],
 ];
 
 const ITEM_SETS: readonly (readonly [string, readonly unknown[]])[] = [
@@ -188,6 +197,27 @@ const ITEM_SETS: readonly (readonly [string, readonly unknown[]])[] = [
   ],
   ["an item that is not an object", [{ id: "b", rank: 2 }, "a"]],
   ["an undefined item", [{ id: "b", rank: 2 }, undefined]],
+  [
+    "keys with different lone surrogates",
+    [
+      { id: "a\ud801", rank: 1 },
+      { id: "a\ud800", rank: 2 },
+    ],
+  ],
+  [
+    "a key with a lone surrogate and what stands in for it",
+    [
+      { id: "a\ufffd", rank: 1 },
+      { id: "a\ud800", rank: 2 },
+    ],
+  ],
+  [
+    "one key with a lone surrogate, twice",
+    [
+      { id: "a\ud800", rank: 1 },
+      { id: "a\ud800", rank: 2 },
+    ],
+  ],
   [
     "astral and private use keys",
     [

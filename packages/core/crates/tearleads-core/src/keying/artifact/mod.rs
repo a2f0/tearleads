@@ -21,9 +21,11 @@ use self::notes::note_tree;
 use self::value::Hazards;
 pub use self::value::{JsArray, JsRecord, JsString, JsType, JsValue};
 use super::error::{KeyingRefusal, KeyingResult, KeyingVerificationCode};
-use super::limits::{MAX_KEYING_ARTIFACT_JSON_BYTES, MAX_KEYING_ARTIFACT_NOTES};
+use super::limits::{
+    MAX_KEYING_ARTIFACT_JSON_BYTES, MAX_KEYING_ARTIFACT_NOTES, MAX_KEYING_ARTIFACT_VALUES,
+};
 use crate::CoreError;
-use crate::canonical::{CanonicalJson, parse_canonical_json};
+use crate::canonical::{CanonicalJson, parse_canonical_json_within};
 
 /// What a verifier that accepted is answered with when it was handed a value
 /// the JSON text only approximates. A verifier written to its TypeScript
@@ -48,7 +50,7 @@ impl<'a> Artifact<'a> {
         }
         // The adapter writes the text from a value it has scanned, so a text
         // that does not read is a malformed request and not a refusal.
-        let json = parse_canonical_json(&message.json)
+        let json = parse_canonical_json_within(&message.json, MAX_KEYING_ARTIFACT_VALUES)
             .map_err(|refusal| invalid(&format!("is not canonical JSON: {refusal}")))?;
         let notes = note_tree(&json, &message.notes, field)?;
         Ok(Self {

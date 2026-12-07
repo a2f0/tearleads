@@ -229,7 +229,10 @@ fn guard_draft<'t>(
     in_object: bool,
 ) -> KeyingResult<CanonicalJson<'t>> {
     match draft {
-        Draft::Json(json) => Ok(json),
+        Draft::Json(json) => {
+            refuse_too_deep(&json, place)?;
+            Ok(json)
+        }
         Draft::Number(number) => guard_number(number, place),
         Draft::String(text) if text.is_well_formed() => Ok(CanonicalJson::from(text.as_str())),
         Draft::String(_) => place.refuse(ILL_FORMED),
@@ -274,16 +277,34 @@ fn container_depth(json: &CanonicalJson<'_>) -> usize {
     }
 }
 
-/// The refusal for the first noted value below an object, in the order the
-/// TypeScript guard meets its properties.
-fn refuse_noted_properties<'t>(
-    object: &'t CanonicalObject<'t>,
-    note: &NoteNode,
-    place: &Place<'_>,
-) -> KeyingResult<()> {
-    // The guard meets properties in the order they were written, which is the
-    // order of the notes, or in canonical key order when it sorts keys. A few
-    // notes at most are below one object, so each is placed by insertion.
+/// Refuses the first array or object of `json`, a value with no notes, that
+/// is nested too deep when `json` is at `place`.
+fn refuse_too_deep(json: &CanonicalJson<'_>, place: &Place<'_>) -> KeyingResult<()> {
+    if place.depth + container_depth(json) <= MAX_CANONICAL_JSON_DEPTH {
+        return Ok(());
+    }
+    match json {
+        CanonicalJson::Array(items) => {
+            place.enter_container()?;
+            items.iter().enumerate().try_for_each(|(index, item)| {
+                refuse_too_deep(item, &place.below(Segment::Index(index)))
+            })
+        }
+        CanonicalJson::Object(object) => {
+            place.enter_container()?;
+            object.entries().iter().try_for_each(|(key, value)| {
+                refuse_too_deep(value, &place.below(Segment::Key(key)))
+            })
+        }
+        _ => Ok(()),
+    }
+}
+
+/// The noted properties of an object in the order the TypeScript guard meets
+/// them: the order they were written, which is the order of the notes, or
+/// canonical key order when it sorts keys. A few notes at most are below one
+/// object, so each is placed by insertion.
+fn noted_in_guard_order<'n>(note: &'n NoteNode, place: &Place<'_>) -> Vec<&'n (String, NoteChild)> {
     let mut noted: Vec<&(String, NoteChild)> = Vec::with_capacity(note.children().len());
     for entry in note.children() {
         let position = if place.sort_keys {
@@ -295,7 +316,26 @@ fn refuse_noted_properties<'t>(
         };
         noted.insert(position, entry);
     }
-    for (key, child) in noted {
+    noted
+}
+
+/// Guards an object of the artifact that has notes at or below its
+/// properties. Each property is guarded once: the noted ones first, in the
+/// guard's order, so the first of them to be refused is the one the
+/// TypeScript refuses, and then the rest.
+///
+/// The text does not say where a property without a note was written, so
+/// one of those nested too deep is refused after every noted property, where
+/// the TypeScript may have met it first.
+fn guard_noted_object<'t>(
+    object: &'t CanonicalObject<'t>,
+    note: &NoteNode,
+    place: &Place<'_>,
+) -> KeyingResult<CanonicalJson<'t>> {
+    let entries = object.entries();
+    let mut guarded: Vec<Option<CanonicalJson<'t>>> = Vec::new();
+    guarded.resize_with(entries.len(), || None);
+    for (key, child) in noted_in_guard_order(note, place) {
         match child {
             NoteChild::LeftOut(JsValueKind::IllFormedKey) => {
                 return place.refuse(" property name must be well-formed Unicode");
@@ -303,12 +343,29 @@ fn refuse_noted_properties<'t>(
             // The guard walks `Object.keys`, which does not list these.
             NoteChild::LeftOut(_) => {}
             NoteChild::Below(below) => {
-                let at = place.below(Segment::Key(key));
-                guard_json(object.get(key), Some(below), &at, true)?;
+                let found =
+                    entries.binary_search_by(|entry| compare_canonical_strings(&entry.0, key));
+                let slot = found
+                    .ok()
+                    .and_then(|index| Some((entries.get(index)?, guarded.get_mut(index)?)));
+                if let Some(((_, value), slot)) = slot {
+                    let at = place.below(Segment::Key(key));
+                    *slot = Some(guard_json(Some(value), Some(below), &at, true)?);
+                }
             }
         }
     }
-    Ok(())
+    let mut properties = Vec::with_capacity(entries.len());
+    for ((key, value), guarded) in entries.iter().zip(guarded) {
+        let item = match guarded {
+            Some(item) => item,
+            None => guard_json(Some(value), None, &place.below(Segment::Key(key)), true)?,
+        };
+        properties.push((key.clone(), item));
+    }
+    Ok(CanonicalJson::Object(CanonicalObject::from_entries(
+        properties,
+    )?))
 }
 
 /// Guards a value of the artifact: the JSON its text holds and the notes at
@@ -329,7 +386,12 @@ fn guard_json<'t>(
     let Some(json) = json else {
         return place.refuse(undefined);
     };
-    match note.and_then(NoteNode::kind) {
+    let Some(note) = note else {
+        // Nothing noted at or below: the value is copied as it is.
+        refuse_too_deep(json, place)?;
+        return Ok(json.clone());
+    };
+    match note.kind() {
         None => {}
         Some(JsValueKind::Undefined) => return place.refuse(undefined),
         Some(JsValueKind::NegativeZero) => return place.refuse(" contains negative zero"),
@@ -346,45 +408,27 @@ fn guard_json<'t>(
             return place.refuse(NOT_CANONICAL_JSON);
         }
     }
-    if !matches!(json, CanonicalJson::Array(_) | CanonicalJson::Object(_)) {
-        return Ok(json.clone());
-    }
-    place.enter_container()?;
-    // Nothing noted and nothing too deep: the value is copied as it is.
-    if note.is_none() && place.depth + container_depth(json) <= MAX_CANONICAL_JSON_DEPTH {
-        return Ok(json.clone());
-    }
     match json {
-        CanonicalJson::Array(items) => items
-            .iter()
-            .enumerate()
-            .map(|(index, item)| {
-                let below = note.and_then(|note| note.child(&index.to_string()));
-                guard_json(
-                    Some(item),
-                    below,
-                    &place.below(Segment::Index(index)),
-                    false,
-                )
-            })
-            .collect::<KeyingResult<Vec<_>>>()
-            .map(CanonicalJson::Array),
-        CanonicalJson::Object(object) => {
-            if let Some(note) = note {
-                refuse_noted_properties(object, note, place)?;
-            }
-            let guarded = object
-                .entries()
+        CanonicalJson::Array(items) => {
+            place.enter_container()?;
+            items
                 .iter()
-                .map(|(key, value)| {
-                    let below = note.and_then(|note| note.child(key));
-                    let at = place.below(Segment::Key(key));
-                    Ok((key.clone(), guard_json(Some(value), below, &at, true)?))
+                .enumerate()
+                .map(|(index, item)| {
+                    let below = note.child(&index.to_string());
+                    guard_json(
+                        Some(item),
+                        below,
+                        &place.below(Segment::Index(index)),
+                        false,
+                    )
                 })
-                .collect::<KeyingResult<Vec<_>>>()?;
-            Ok(CanonicalJson::Object(CanonicalObject::from_entries(
-                guarded,
-            )?))
+                .collect::<KeyingResult<Vec<_>>>()
+                .map(CanonicalJson::Array)
+        }
+        CanonicalJson::Object(object) => {
+            place.enter_container()?;
+            guard_noted_object(object, note, place)
         }
         scalar => Ok(scalar.clone()),
     }

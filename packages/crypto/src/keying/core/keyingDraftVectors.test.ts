@@ -15,7 +15,7 @@ import {
 /*
  * What `@tearleads/core` builds a keying verifier's hashes from, recorded
  * from the TypeScript it mirrors: the canonical serializer's guard
- * (`keying/draft.rs`).
+ * (`keying/artifact/draft.rs`).
  */
 
 const RECORDED_FROM = "Recorded from packages/crypto/src under Bun 1.4.3.";

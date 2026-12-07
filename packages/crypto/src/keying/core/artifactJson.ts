@@ -17,6 +17,7 @@ import { MAX_CANONICAL_JSON_DEPTH } from "./canonical";
  * - Each adapter states the longest JSON text an artifact of its kind has
  *   when every collection in it is at its `@tearleads/validators` limit, and
  *   refuses a longer one with the refusal an artifact over those limits gets.
+ *   The code units a note carries count toward the bound as text does.
  * - No bound is above `MAX_KEYING_ARTIFACT_JSON_LENGTH`, and no artifact holds
  *   more than `MAX_KEYING_ARTIFACT_VALUES` values or needs more than
  *   `MAX_KEYING_ARTIFACT_NOTES` notes.
@@ -48,16 +49,25 @@ export const MAX_KEYING_ARTIFACT_NOTES = 64;
 
 /** What an adapter allows an artifact of its kind to be. */
 export interface KeyingArtifactBound {
-  /** The longest JSON text of such an artifact, in UTF-16 code units. */
+  /**
+   * The longest JSON text of such an artifact, in UTF-16 code units, with
+   * the code units its notes carry counted in.
+   */
   readonly maxLength: number;
   /** Throws the refusal an artifact over the bound gets. */
   readonly refuseOversize: () => never;
 }
 
-/** One value the JSON text cannot say: where it is, and what it was. */
+/**
+ * One value the JSON text cannot say: where it is, and what it was. `utf16`
+ * is the code units of a string with a lone surrogate, two bytes each, high
+ * byte first: the core compares and sorts such strings by them, as JavaScript
+ * does, where the stand-ins of two different strings can be one text.
+ */
 interface JsValueNote {
   readonly path: string[];
   readonly kind: JsValueKind;
+  readonly utf16?: Uint8Array;
 }
 
 /** An artifact as it crosses: `ArtifactJson` of `@tearleads/core`. */
@@ -74,16 +84,46 @@ interface Scan {
   /** Where the scan is. Empty at the artifact itself. */
   readonly path: string[];
   values: number;
+  /**
+   * The least the artifact's text can be so far, in UTF-16 code units: the
+   * strings and property names met, which JSON writes no shorter than they
+   * are. An artifact over its bound is refused as soon as this is, before
+   * more of it is read or any of it is written.
+   */
+  least: number;
+  /** The code units the notes carry, which count toward the bound too. */
+  carried: number;
 }
 
-function note(scan: Scan, kind: JsValueKind, key?: string): void {
+function note(
+  scan: Scan,
+  kind: JsValueKind,
+  key?: string,
+  utf16?: Uint8Array,
+): void {
   if (scan.notes.length >= MAX_KEYING_ARTIFACT_NOTES) {
     scan.bound.refuseOversize();
   }
-  scan.notes.push({
-    path: key === undefined ? [...scan.path] : [...scan.path, key],
-    kind,
-  });
+  const path = key === undefined ? [...scan.path] : [...scan.path, key];
+  scan.notes.push(utf16 === undefined ? { path, kind } : { path, kind, utf16 });
+}
+
+/** Counts `units` more code units of text toward the artifact's bound. */
+function count(scan: Scan, units: number): void {
+  scan.least += units;
+  if (scan.least + scan.carried > scan.bound.maxLength) {
+    scan.bound.refuseOversize();
+  }
+}
+
+/** The code units of `text`, two bytes each, high byte first. */
+function codeUnits(text: string): Uint8Array {
+  const bytes = new Uint8Array(text.length * 2);
+  const view = new DataView(bytes.buffer);
+  for (let index = 0; index < text.length; index += 1) {
+    view.setUint16(index * 2, text.charCodeAt(index));
+  }
+  return bytes;
 }
 
 function standInForArray(value: readonly unknown[], scan: Scan): Json[] {
@@ -104,6 +144,7 @@ function standInForObject(
   const keys = Object.keys(value);
   const entries: [string, Json][] = [];
   for (const key of keys) {
+    count(scan, key.length);
     if (!key.isWellFormed()) {
       note(scan, JsValueKind.ILL_FORMED_KEY, key.toWellFormed());
       continue;
@@ -144,10 +185,14 @@ function standInForNumber(value: number, scan: Scan): Json {
 
 /** The string written for `value`: itself, or its stand-in and a note. */
 function standInForString(value: string, scan: Scan): string {
+  count(scan, value.length);
   if (value.isWellFormed()) {
     return value;
   }
-  note(scan, JsValueKind.ILL_FORMED_STRING);
+  // The note carries the string as well, so the string counts twice.
+  scan.carried += value.length;
+  count(scan, 0);
+  note(scan, JsValueKind.ILL_FORMED_STRING, undefined, codeUnits(value));
   return value.toWellFormed();
 }
 
@@ -192,20 +237,33 @@ function standIn(value: unknown, scan: Scan): Json {
  * a note for each value the text holds a stand-in for, in the order a walk of
  * `value` meets them. Refuses, as `bound` says to, an artifact whose text is
  * longer than the bound, or that holds more values or needs more notes than
- * any keying request carries.
+ * any keying request carries. One whose strings alone are over the bound is
+ * refused before its text is written.
  */
 export function encodeArtifactJson(
   value: unknown,
   bound: KeyingArtifactBound,
 ): ArtifactJson {
-  if (bound.maxLength > MAX_KEYING_ARTIFACT_JSON_LENGTH) {
+  // Written so that a bound that is no number is refused too.
+  if (
+    !(
+      bound.maxLength >= 0 && bound.maxLength <= MAX_KEYING_ARTIFACT_JSON_LENGTH
+    )
+  ) {
     throw new Error(
       `a keying artifact bound may be at most ${MAX_KEYING_ARTIFACT_JSON_LENGTH}`,
     );
   }
-  const scan: Scan = { bound, notes: [], path: [], values: 0 };
+  const scan: Scan = {
+    bound,
+    notes: [],
+    path: [],
+    values: 0,
+    least: 0,
+    carried: 0,
+  };
   const json = JSON.stringify(standIn(value, scan));
-  if (json.length > bound.maxLength) {
+  if (json.length + scan.carried > bound.maxLength) {
     bound.refuseOversize();
   }
   return { json, notes: scan.notes };

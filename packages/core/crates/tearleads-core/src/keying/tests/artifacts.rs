@@ -3,14 +3,44 @@
 use tearleads_proto::v1 as proto;
 
 use crate::CoreError;
-use crate::canonical::KeyingHashDomain;
-use crate::keying::limits::{MAX_KEYING_ARTIFACT_JSON_BYTES, MAX_KEYING_ARTIFACT_NOTES};
+use crate::canonical::{
+    CanonicalJson, KeyingHashDomain, parse_canonical_json, parse_canonical_json_within,
+};
+use crate::keying::limits::{
+    MAX_KEYING_ARTIFACT_JSON_BYTES, MAX_KEYING_ARTIFACT_NOTES, MAX_KEYING_ARTIFACT_VALUES,
+};
 use crate::keying::reader::{read_non_negative_integer, read_string};
 use crate::keying::{
-    Draft, JsType, KeyingRefusal, KeyingVerificationCode, canonical_text, domain_hash,
-    read_artifact, read_artifacts,
+    Draft, JsString, JsType, KeyingRefusal, KeyingVerificationCode, canonical_text, domain_hash,
+    normalize_canonical_json_value, read_artifact, read_artifacts, refuse_error,
 };
 
+/// The code units of the string a stand-in stands for when each `U+FFFD` in
+/// it was a lone surrogate.
+fn lone_surrogates(stand_in: &str) -> Vec<u8> {
+    stand_in
+        .encode_utf16()
+        .map(|unit| if unit == 0xfffd { 0xd800 } else { unit })
+        .flat_map(u16::to_be_bytes)
+        .collect()
+}
+
+/// The string `json` holds at `path`, if it holds one there.
+fn string_at(json: &str, path: &[&str]) -> Option<String> {
+    let parsed = parse_canonical_json(json).ok()?;
+    let mut value = &parsed;
+    for segment in path {
+        value = match value {
+            CanonicalJson::Object(object) => object.get(segment)?,
+            CanonicalJson::Array(items) => items.get(segment.parse::<usize>().ok()?)?,
+            _ => return None,
+        };
+    }
+    value.as_str().map(str::to_owned)
+}
+
+/// An artifact with `notes`. A note of a string with a lone surrogate
+/// carries the code units its stand-in in `json` stands for.
 fn artifact(json: &str, notes: &[(&[&str], proto::JsValueKind)]) -> proto::ArtifactJson {
     proto::ArtifactJson {
         json: json.to_owned(),
@@ -19,6 +49,11 @@ fn artifact(json: &str, notes: &[(&[&str], proto::JsValueKind)]) -> proto::Artif
             .map(|(path, kind)| proto::JsValueNote {
                 path: path.iter().map(|segment| (*segment).to_owned()).collect(),
                 kind: (*kind).into(),
+                utf16: (*kind == proto::JsValueKind::IllFormedString)
+                    .then(|| string_at(json, path))
+                    .flatten()
+                    .map(|stand_in| lone_surrogates(&stand_in))
+                    .unwrap_or_default(),
             })
             .collect(),
     }
@@ -61,6 +96,7 @@ fn a_request_larger_than_a_keying_request_carries_is_malformed() {
         .map(|index| proto::JsValueNote {
             path: vec![index.clone()],
             kind: proto::JsValueKind::Undefined.into(),
+            utf16: Vec::new(),
         })
         .collect();
     assert_eq!(
@@ -275,6 +311,7 @@ fn the_guard_counts_depth_from_where_it_starts() {
     cut.notes = vec![proto::JsValueNote {
         path,
         kind: proto::JsValueKind::TooDeep.into(),
+        utf16: Vec::new(),
     }];
     let refusal = read_artifact(Some(&cut), "state", |root| canonical_text(root.into()));
     assert_eq!(
@@ -296,4 +333,119 @@ fn the_guard_counts_depth_from_where_it_starts() {
             "[0]".repeat(127)
         )
     );
+}
+
+/// A note that refuses nothing sits at the bottom of a chain of objects. Each
+/// object on the way is guarded once, not once for each object above it.
+#[test]
+fn the_guard_visits_each_value_once_however_deep_a_note_is() {
+    let depth = 127;
+    let json = format!("{}1{}", "{\"a\":".repeat(depth), "}".repeat(depth));
+    let mut path = vec!["a"; depth - 1];
+    path.push("hidden");
+    let noted = artifact(&json, &[(&path, proto::JsValueKind::HiddenKey)]);
+    let text = read_artifact(Some(&noted), "state", |root| canonical_text(root.into()));
+    assert_eq!(text.unwrap().unwrap(), json);
+}
+
+#[test]
+fn canonical_json_built_by_a_verifier_is_held_to_the_depth_limit_where_it_is_put() {
+    let deepest = artifact(&nested(128, "1"), &[]);
+    let answer = read_artifact(Some(&deepest), "state", |root| {
+        // At the root it is as deep as canonical JSON may be.
+        let normalized = normalize_canonical_json_value(root, "thing")?;
+        assert_eq!(
+            canonical_text(Draft::Json(normalized.clone()))?,
+            nested(128, "1")
+        );
+        // One property down, its innermost array is one level too deep.
+        canonical_text(Draft::object([("value", Draft::Json(normalized))]))
+    });
+    assert_eq!(
+        answer.unwrap().unwrap_err().message,
+        format!(
+            "payload.value{} nests more than 128 levels deep",
+            "[0]".repeat(127)
+        )
+    );
+}
+
+#[test]
+fn an_artifact_of_more_values_than_a_keying_request_carries_is_malformed() {
+    // The array is one value and each item one more.
+    let items = |count: usize| format!("[{}]", vec!["0"; count].join(","));
+    let most = artifact(&items(MAX_KEYING_ARTIFACT_VALUES - 1), &[]);
+    assert!(read_artifact(Some(&most), "state", |_| Ok(())).is_ok());
+    let one_more = artifact(&items(MAX_KEYING_ARTIFACT_VALUES), &[]);
+    assert_eq!(
+        malformed(Some(&one_more)),
+        "state is not canonical JSON: canonical JSON holds more values than its reader allows"
+    );
+    assert!(parse_canonical_json_within("[1,[2]]", 4).is_ok());
+    assert!(parse_canonical_json_within("[1,[2]]", 3).is_err());
+}
+
+/// Asking what a value is hands nothing out: only a string with a lone
+/// surrogate or a negative zero that is returned is remembered.
+#[test]
+fn a_stand_in_that_is_looked_at_and_not_taken_does_not_taint_an_answer() {
+    use proto::JsValueKind as Kind;
+    let noted = artifact(
+        r#"{"id":"a�","n":0}"#,
+        &[
+            (&["id"], Kind::IllFormedString),
+            (&["n"], Kind::NegativeZero),
+        ],
+    );
+    let looked = read_artifact(Some(&noted), "state", |root| {
+        let record = root.as_record().unwrap();
+        let (id, n) = (record.get("id"), record.get("n"));
+        assert!(!id.is_null() && !id.is_undefined() && !n.is_null() && !n.is_undefined());
+        assert!(id.as_number().is_none() && id.as_array().is_none() && id.as_record().is_none());
+        assert!(n.as_string().is_none() && n.as_array().is_none() && n.as_record().is_none());
+        Ok(())
+    });
+    assert!(looked.unwrap().is_ok());
+    for field in ["id", "n"] {
+        let taken = read_artifact(Some(&noted), "state", |root| {
+            let value = root.as_record().unwrap().get(field);
+            assert!(value.as_string().is_some() || value.as_number().is_some());
+            Ok(())
+        });
+        assert!(taken.unwrap().is_err(), "{field}");
+    }
+}
+
+#[test]
+fn a_string_with_a_lone_surrogate_compares_as_the_string_it_is() {
+    let noted = artifact(
+        r#"["a�","a�","a�","b"]"#,
+        &[
+            (&["0"], proto::JsValueKind::IllFormedString),
+            (&["1"], proto::JsValueKind::IllFormedString),
+        ],
+    );
+    let answer = read_artifact(Some(&noted), "state", |root| {
+        let strings: Vec<JsString<'_>> = root
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| item.as_string().unwrap())
+            .collect();
+        let [lone, same, stand_in, other] = strings.as_slice() else {
+            panic!("four strings");
+        };
+        // The same lone surrogate twice is one string; its stand-in is another.
+        assert_eq!(lone, same);
+        assert_ne!(lone, stand_in);
+        assert_eq!(lone.as_str(), stand_in.as_str());
+        assert!(*stand_in == "a\u{fffd}" && *lone != "a\u{fffd}" && *other == "b");
+        assert_eq!((lone.well_formed(), other.well_formed()), (None, Some("b")));
+        assert_eq!((lone.utf16_len(), lone.is_well_formed()), (2, false));
+        // D800 sorts below FFFD, and both below "b".
+        assert_eq!(lone.canonical_cmp(*stand_in), core::cmp::Ordering::Less);
+        assert_eq!(stand_in.canonical_cmp(*other), core::cmp::Ordering::Less);
+        refuse_error::<()>("compared")
+    });
+    assert_eq!(answer.unwrap().unwrap_err().message, "compared");
 }

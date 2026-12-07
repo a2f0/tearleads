@@ -90,9 +90,15 @@ enum JsValueKind {
 // One value of an artifact that its JSON text cannot say. `path` leads to it
 // from the artifact's root: a property name for an object, a decimal index for
 // an array. An empty path is the artifact itself.
+//
+// `utf16` is set for a string with a lone surrogate, and for nothing else: the
+// string's UTF-16 code units, each as two bytes, high byte first. The text's
+// stand-in is what the string reads as; these are what it is, so two such
+// strings compare and sort as they do in JavaScript.
 message JsValueNote {
   repeated string path = 1;
   JsValueKind kind = 2;
+  bytes utf16 = 3;
 }
 
 // One untrusted artifact as it crosses into the core: its JSON text, and a

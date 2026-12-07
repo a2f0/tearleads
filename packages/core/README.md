@@ -144,8 +144,10 @@ bounded before it crosses:
   limit, and the refusal an artifact over those limits gets.
   `recordArtifactBound` is the bound of a record of scalar fields: 64 KiB.
 - No artifact is longer than `MAX_KEYING_ARTIFACT_JSON_LENGTH` (512 KiB of
-  UTF-16 code units), holds more than `MAX_KEYING_ARTIFACT_VALUES` (32,768)
-  values, or needs more than `MAX_KEYING_ARTIFACT_NOTES` (64) notes.
+  UTF-16 code units, the code units its notes carry counted in), holds more
+  than `MAX_KEYING_ARTIFACT_VALUES` (32,768) values, or needs more than
+  `MAX_KEYING_ARTIFACT_NOTES` (64) notes. The core holds a request to the
+  same three bounds and answers one over them with an RPC error.
 - An artifact whose size has no limit does not cross whole. Hash it in pieces,
   as [`canonicalPieces.ts`](../crypto/src/keying/core/canonicalPieces.ts) does,
   or send it in bounded parts.
@@ -167,7 +169,7 @@ an `ArtifactJson` field of its own (`keying::read_artifacts`).
 | --- | --- |
 | `keying::read_artifact(message, field, verify)`, `read_artifacts` | Reads a request's artifacts and runs `verify` on them. A malformed artifact is a `CoreError`. |
 | `JsValue`, `JsType`, `JsRecord`, `JsArray`, `JsString` | The artifact as a JavaScript value: `classify`, `as_string`, `as_number`, `as_array`, `as_record`, `is_null`, `is_undefined`; `JsRecord::get`, `entries`, `own_keys`. |
-| [`keying::reader`](crates/tearleads-core/src/keying/reader.rs) | Every reader of `shared.ts` by its name in snake case: `assert_exact_keys`, `read_string`, `read_hash_string`, `read_positive_integer`, `read_signed_at`, `normalize_sorted_unique_array`, and the rest. A `*_value` function reads a value in hand. Integers are the `f64` the TypeScript reads. |
+| [`keying::reader`](crates/tearleads-core/src/keying/reader.rs) | Every reader of `shared.ts` by its name in snake case: `assert_exact_keys`, `read_string`, `read_hash_string`, `read_positive_integer`, `read_signed_at`, `normalize_sorted_unique_array`, and the rest. A `*_value` function reads a value in hand. Integers are the `f64` the TypeScript reads. A set is keyed by a `SortKey`, built from the strings its TypeScript key is. |
 | [`keying::enums`](crates/tearleads-core/src/keying/enums.rs) | `AccessEventType`, `ContainerAccessLevel`, and the other closed sets, with their `normalize_*` readers. |
 | [`keying::signed_name`](crates/tearleads-core/src/keying/signed_name.rs) | `read_signed_name`, `read_writer_device_id`, `read_access_event_name`, `read_bundle_signer_device_id`. |
 | `Draft`, `keying::domain_hash`, `domain_frame`, `canonical_text`, `normalize_canonical_json_value` | A payload as the TypeScript hands it to the serializer: build the object in the order the TypeScript writes it, from what readers returned. The guard refuses the first value JSON cannot say, in the serializer's words. |
@@ -175,11 +177,18 @@ an `ArtifactJson` field of its own (`keying::read_artifacts`).
 
 A reader returns a string as a `JsString` and an integer as an `f64` because
 the TypeScript reader accepts a string with a lone surrogate and a negative
-zero, and refuses neither until it serializes them. Hand them to a `Draft` as
-they are and the port refuses them there too. If a port accepts after a reader
-handed it either, `read_artifact` turns its answer into an `invalid_shape`
-refusal: the JSON text holds a stand-in for both, and a verifier must not
-accept a value its artifact does not hold.
+zero, and refuses neither until it serializes them. A `JsString` compares,
+sorts, and measures by its UTF-16 code units, as the string does in
+JavaScript, so compare strings and not their `as_str()`, which spells a lone
+surrogate as `U+FFFD`. Hand both to a `Draft` as they are and the port refuses
+them where the TypeScript does. If a port accepts after a reader handed it
+either, `read_artifact` turns its answer into an `invalid_shape` refusal:
+neither is canonical JSON, so the TypeScript never accepted one it serialized.
+
+The parsed text and its notes are private to
+[`keying::artifact`](crates/tearleads-core/src/keying/artifact/mod.rs). A port
+reaches an artifact only as a `JsValue` and serializes what it read only as a
+`Draft`.
 
 ### Vectors
 

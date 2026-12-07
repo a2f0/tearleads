@@ -12,7 +12,6 @@ use super::error::{KeyingResult, KeyingVerificationCode, refuse};
 use super::limits::{SHA256_HEX_LENGTH, SIGNED_AT_CONTRACT};
 use super::signed_at::is_canonical_signed_at;
 use super::{JsRecord, JsString, JsType, JsValue};
-use crate::canonical::compare_canonical_strings;
 
 /// How a refusal names the value it is about: `<label>.<key>`.
 #[derive(Debug, Clone, Copy)]
@@ -361,19 +360,21 @@ pub fn read_hash_array<'t>(value: JsValue<'t>, label: &str) -> KeyingResult<Vec<
         .collect()
 }
 
-/// `normalizeUniqueSortedStrings`: `values` in canonical order.
+/// `normalizeUniqueSortedStrings`: `values` in canonical order. Strings are
+/// compared as JavaScript compares them, so two with lone surrogates are equal
+/// only if they are the same string.
 ///
 /// # Errors
 ///
 /// `duplicate_entry` if two are equal.
-pub fn normalize_unique_sorted_strings<S: AsRef<str>>(
+pub fn normalize_unique_sorted_strings<'t, S: Copy + Into<JsString<'t>>>(
     mut values: Vec<S>,
     label: &str,
 ) -> KeyingResult<Vec<S>> {
-    values.sort_by(|left, right| compare_canonical_strings(left.as_ref(), right.as_ref()));
+    values.sort_by(|left, right| (*left).into().canonical_cmp((*right).into()));
     let repeats = values
         .windows(2)
-        .any(|pair| matches!(pair, [left, right] if left.as_ref() == right.as_ref()));
+        .any(|pair| matches!(pair, [left, right] if (*left).into() == (*right).into()));
     if repeats {
         return refuse(
             KeyingVerificationCode::DuplicateEntry,
@@ -381,6 +382,34 @@ pub fn normalize_unique_sorted_strings<S: AsRef<str>>(
         );
     }
     Ok(values)
+}
+
+/// The string a set is ordered and held unique by, as the TypeScript builds
+/// one from a value's fields. It is held as UTF-16 code units, which is what
+/// `compareCanonicalStrings` orders by, so a key built from a string with a
+/// lone surrogate sorts and compares as it does in JavaScript.
+#[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub struct SortKey(Vec<u16>);
+
+impl SortKey {
+    /// An empty key.
+    #[must_use]
+    pub const fn new() -> Self {
+        Self(Vec::new())
+    }
+
+    /// The key with `part` appended, as a template literal appends a string.
+    #[must_use]
+    pub fn then<'t>(mut self, part: impl Into<JsString<'t>>) -> Self {
+        self.0.extend(part.into().utf16());
+        self
+    }
+}
+
+impl<'t, S: Into<JsString<'t>>> From<S> for SortKey {
+    fn from(text: S) -> Self {
+        Self::new().then(text)
+    }
 }
 
 /// `normalizeSortedUniqueArray`: every value normalized, in the canonical
@@ -393,7 +422,7 @@ pub fn normalize_unique_sorted_strings<S: AsRef<str>>(
 pub fn normalize_sorted_unique_array<'t, T>(
     values: impl IntoIterator<Item = JsValue<'t>>,
     normalize: impl FnMut(JsValue<'t>) -> KeyingResult<T>,
-    key: impl Fn(&T) -> String,
+    key: impl Fn(&T) -> SortKey,
     label: &str,
 ) -> KeyingResult<Vec<T>> {
     let mut keyed = values
@@ -401,7 +430,7 @@ pub fn normalize_sorted_unique_array<'t, T>(
         .map(normalize)
         .map(|normalized| normalized.map(|value| (key(&value), value)))
         .collect::<KeyingResult<Vec<_>>>()?;
-    keyed.sort_by(|left, right| compare_canonical_strings(&left.0, &right.0));
+    keyed.sort_by(|left, right| left.0.cmp(&right.0));
     let repeats = keyed
         .windows(2)
         .any(|pair| matches!(pair, [left, right] if left.0 == right.0));

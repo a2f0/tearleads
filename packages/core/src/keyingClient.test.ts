@@ -65,17 +65,24 @@ describe("Generated keying service clients over Rust WASM", () => {
 
   test("a note makes a stand-in read as the value it was", () => {
     const document = createDocumentKeyingServiceClient(transport);
-    const standIn = { ...nonceDomain, organizationId: "organization-\ufffd" };
-    const read = (notes: { path: string[]; kind: JsValueKind }[]) =>
+    const standIn = { ...nonceDomain, organizationId: "o\ufffd" };
+    const read = (
+      notes: { path: string[]; kind: JsValueKind; utf16?: Uint8Array }[],
+    ) =>
       document.contentRecordNonceDomainHash({
         domain: { json: JSON.stringify(standIn), notes },
       }).outcome;
     // The text alone is an id with a replacement character, which hashes.
     expect(read([]).case).toBe("digest");
-    expect(
-      read([{ path: ["organizationId"], kind: JsValueKind.ILL_FORMED_STRING }])
-        .value,
-    ).toMatchObject({
+    // With the note it is the id it stands for: "o" and a lone surrogate.
+    const noted = read([
+      {
+        path: ["organizationId"],
+        kind: JsValueKind.ILL_FORMED_STRING,
+        utf16: Uint8Array.of(0, 0x6f, 0xd8, 0),
+      },
+    ]);
+    expect(noted.value).toMatchObject({
       code: KeyingVerificationCode.INVALID_SHAPE,
       message: "payload.payload.organizationId must be well-formed Unicode",
     });

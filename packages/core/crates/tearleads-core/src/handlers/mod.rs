@@ -72,12 +72,20 @@ pub(crate) mod testing {
     }
 
     /// An artifact with one value its JSON text holds a stand-in for.
-    pub(crate) fn noted_artifact(json: &str, path: &[&str], kind: JsValueKind) -> ArtifactJson {
+    /// `utf16` is the code units of a string with a lone surrogate, and empty
+    /// for a value of any other kind.
+    pub(crate) fn noted_artifact(
+        json: &str,
+        path: &[&str],
+        kind: JsValueKind,
+        utf16: &[u16],
+    ) -> ArtifactJson {
         ArtifactJson {
             json: json.to_owned(),
             notes: vec![JsValueNote {
                 path: path.iter().map(|segment| (*segment).to_owned()).collect(),
                 kind: kind.into(),
+                utf16: utf16.iter().flat_map(|unit| unit.to_be_bytes()).collect(),
             }],
         }
     }

@@ -2,6 +2,7 @@ import { expect } from "bun:test";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { JsValueKind } from "@tearleads/core";
+import { bytesToHex } from "../../primitives/hex";
 import { PrincipalPolicyValidationError } from "../../principalState/principalPolicyValidationError";
 import {
   encodeArtifactJson,
@@ -100,9 +101,11 @@ async function vectorLine(
     throw new Error(`no operation ${vector.op} for vector ${vector.name}`);
   }
   const args = encodeArtifactJson(vector.args, VECTOR_BOUND);
-  const notes = args.notes.map(({ path, kind }) => ({
+  const notes = args.notes.map(({ path, kind, utf16 }) => ({
     path,
     kind: noteKindName(kind),
+    // The code units of a string with a lone surrogate, in hex.
+    ...(utf16 === undefined ? {} : { utf16: bytesToHex(utf16) }),
   }));
   // The arguments are written as the JSON they cross as, not as a string of it.
   return [

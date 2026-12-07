@@ -83,8 +83,6 @@ describe("a value JSON cannot say", () => {
       [new Date(0), "null", JsValueKind.NOT_JSON],
       [new Map(), "null", JsValueKind.NOT_JSON],
       [new (class Thing {})(), "null", JsValueKind.NOT_JSON],
-      ["a\ud800b", '"a\ufffdb"', JsValueKind.ILL_FORMED_STRING],
-      ["\udc00\ud800", '"\ufffd\ufffd"', JsValueKind.ILL_FORMED_STRING],
     ];
     for (const [value, json, kind] of cases) {
       expect(encode(value)).toEqual({ json, notes: [{ path: [], kind }] });
@@ -93,6 +91,25 @@ describe("a value JSON cannot say", () => {
         notes: [{ path: ["at", "0"], kind }],
       });
     }
+  });
+
+  test("carries the code units of a string with a lone surrogate", () => {
+    const kind = JsValueKind.ILL_FORMED_STRING;
+    expect(encode("a\ud800b")).toEqual({
+      json: '"a\ufffdb"',
+      notes: [
+        { path: [], kind, utf16: Uint8Array.of(0, 0x61, 0xd8, 0, 0, 0x62) },
+      ],
+    });
+    expect(encode({ at: ["\udc00\ud800", "\u{1f600}"] })).toEqual({
+      json: '{"at":["\ufffd\ufffd","\u{1f600}"]}',
+      notes: [
+        { path: ["at", "0"], kind, utf16: Uint8Array.of(0xdc, 0, 0xd8, 0) },
+      ],
+    });
+    // Two strings with one stand-in are told apart by what they are.
+    const [first, second] = encode(["a\ud800", "a\ud801"]).notes;
+    expect(first?.utf16).not.toEqual(second?.utf16);
   });
 
   test("keeps a string's length when its lone surrogates are replaced", () => {
@@ -188,11 +205,43 @@ describe("what a keying request may carry", () => {
     expect(() => encodeArtifactJson("1234567\n", tight)).toThrow(Oversized);
   });
 
-  test("is never more than the ceiling, whatever an adapter asks", () => {
-    const loose = { ...bound, maxLength: MAX_KEYING_ARTIFACT_JSON_LENGTH + 1 };
-    expect(() => encodeArtifactJson(null, loose)).toThrow(
-      "a keying artifact bound may be at most 524288",
+  test("is refused as soon as its strings are over the bound", () => {
+    const tight = { ...bound, maxLength: 10 };
+    let read = false;
+    const value = {
+      long: "12345678901",
+      get later() {
+        read = true;
+        return 1;
+      },
+    };
+    expect(() => encodeArtifactJson(value, tight)).toThrow(Oversized);
+    // Refused at the string, before the rest was read or anything written.
+    expect(read).toBe(false);
+    expect(() => encodeArtifactJson({ "12345678901": 1 }, tight)).toThrow(
+      Oversized,
     );
+  });
+
+  test("counts the code units its notes carry", () => {
+    const roomy = { ...bound, maxLength: 12 };
+    // Five units of text in quotes, and five more in the note.
+    expect(encodeArtifactJson("1234\ud800", roomy).notes).toHaveLength(1);
+    expect(() => encodeArtifactJson("12345\ud800", roomy)).toThrow(Oversized);
+    expect(encodeArtifactJson("1234567890", roomy).notes).toEqual([]);
+  });
+
+  test("is never more than the ceiling, whatever an adapter asks", () => {
+    for (const maxLength of [
+      MAX_KEYING_ARTIFACT_JSON_LENGTH + 1,
+      Number.POSITIVE_INFINITY,
+      Number.NaN,
+      -1,
+    ]) {
+      expect(() => encodeArtifactJson(null, { ...bound, maxLength })).toThrow(
+        "a keying artifact bound may be at most 524288",
+      );
+    }
     const atCeiling = "a".repeat(MAX_KEYING_ARTIFACT_JSON_LENGTH - 2);
     expect(encode(atCeiling).json).toHaveLength(
       MAX_KEYING_ARTIFACT_JSON_LENGTH,

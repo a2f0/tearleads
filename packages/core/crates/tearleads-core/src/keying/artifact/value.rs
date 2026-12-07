@@ -17,8 +17,9 @@ use crate::canonical::{CanonicalJson, CanonicalObject, compare_canonical_strings
 pub(super) struct Hazards {
     pub(super) root: Option<NoteNode>,
     /// Set when a string with a lone surrogate or a negative zero is handed
-    /// out. The text holds a stand-in for both, so a verifier that went on to
-    /// accept would have accepted another value than the artifact holds.
+    /// out. Neither is canonical JSON, so the TypeScript refuses both no later
+    /// than where it serializes them, and a verifier that went on to accept
+    /// would have lost one on the way.
     approximated: Cell<bool>,
 }
 
@@ -35,37 +36,76 @@ impl Hazards {
     }
 }
 
+/// The UTF-16 code units of a [`JsString`].
+#[derive(Debug, Clone)]
+enum CodeUnits<'t> {
+    WellFormed(core::str::EncodeUtf16<'t>),
+    IllFormed(core::slice::Iter<'t, [u8; 2]>),
+}
+
+impl Iterator for CodeUnits<'_> {
+    type Item = u16;
+
+    fn next(&mut self) -> Option<u16> {
+        match self {
+            Self::WellFormed(units) => units.next(),
+            Self::IllFormed(pairs) => pairs.next().map(|pair| u16::from_be_bytes(*pair)),
+        }
+    }
+}
+
 /// A string as a reader accepted it.
 ///
 /// A JavaScript string may hold a lone surrogate, which no `str` does. Such a
-/// string is ill-formed: [`as_str`](Self::as_str) has `U+FFFD` in place of
-/// each lone surrogate, and nothing it is compared with or written into may be
-/// trusted to be the string the artifact holds. Hash it only through a
-/// [`Draft`](super::Draft), which refuses it as the TypeScript serializer
-/// does.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+/// string is ill-formed. It compares, sorts, and measures here as it does in
+/// JavaScript, by its UTF-16 code units, but it has no `str`:
+/// [`as_str`](Self::as_str) has `U+FFFD` in place of each lone surrogate, for
+/// a message and for nothing else. Hash a `JsString` only through a
+/// [`Draft`](super::Draft), which refuses an ill-formed one as the TypeScript
+/// serializer does.
+#[derive(Debug, Clone, Copy)]
 pub struct JsString<'t> {
     text: &'t str,
-    ill_formed: bool,
+    /// The code units of an ill-formed string: two bytes each, high byte
+    /// first.
+    ill_formed: Option<&'t [u8]>,
 }
 
 impl<'t> JsString<'t> {
-    /// The text, with `U+FFFD` in place of each lone surrogate.
+    /// The text, with `U+FFFD` in place of each lone surrogate. Two different
+    /// ill-formed strings may have one text: compare strings, not texts.
     #[must_use]
     pub const fn as_str(self) -> &'t str {
         self.text
     }
 
+    /// The text, if the string has no lone surrogate.
+    #[must_use]
+    pub const fn well_formed(self) -> Option<&'t str> {
+        match self.ill_formed {
+            None => Some(self.text),
+            Some(_) => None,
+        }
+    }
+
     /// Whether the string has no lone surrogate, as `isWellFormed()` says.
     #[must_use]
     pub const fn is_well_formed(self) -> bool {
-        !self.ill_formed
+        self.ill_formed.is_none()
+    }
+
+    /// The string's UTF-16 code units, which are what JavaScript compares.
+    pub fn utf16(self) -> impl Iterator<Item = u16> + Clone + 't {
+        match self.ill_formed {
+            None => CodeUnits::WellFormed(self.text.encode_utf16()),
+            Some(units) => CodeUnits::IllFormed(units.as_chunks::<2>().0.iter()),
+        }
     }
 
     /// The string's `length`: its count of UTF-16 code units.
     #[must_use]
     pub fn utf16_len(self) -> usize {
-        self.text.encode_utf16().count()
+        self.utf16().count()
     }
 
     /// Whether the string's `length` is zero.
@@ -73,11 +113,42 @@ impl<'t> JsString<'t> {
     pub const fn is_empty(self) -> bool {
         self.text.is_empty()
     }
+
+    /// Where the string sorts against `other` in canonical order: by UTF-16
+    /// code unit, as `compareCanonicalStrings` orders them.
+    #[must_use]
+    pub fn canonical_cmp(self, other: Self) -> Ordering {
+        match (self.well_formed(), other.well_formed()) {
+            (Some(left), Some(right)) => compare_canonical_strings(left, right),
+            _ => self.utf16().cmp(other.utf16()),
+        }
+    }
 }
 
-impl AsRef<str> for JsString<'_> {
-    fn as_ref(&self) -> &str {
-        self.text
+/// `===`: the same code units.
+impl PartialEq for JsString<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        match (self.ill_formed, other.ill_formed) {
+            (None, None) => self.text == other.text,
+            (Some(left), Some(right)) => left == right,
+            // A string with a lone surrogate is not one without.
+            _ => false,
+        }
+    }
+}
+
+impl Eq for JsString<'_> {}
+
+/// `===` against a string that is well-formed because it is a `str`.
+impl PartialEq<str> for JsString<'_> {
+    fn eq(&self, other: &str) -> bool {
+        self.well_formed() == Some(other)
+    }
+}
+
+impl PartialEq<&str> for JsString<'_> {
+    fn eq(&self, other: &&str) -> bool {
+        self.well_formed() == Some(*other)
     }
 }
 
@@ -85,7 +156,7 @@ impl<'t> From<&'t str> for JsString<'t> {
     fn from(text: &'t str) -> Self {
         Self {
             text,
-            ill_formed: false,
+            ill_formed: None,
         }
     }
 }
@@ -132,24 +203,20 @@ impl<'t> JsValue<'t> {
         }
     }
 
-    /// What the value is. Handing out a string with a lone surrogate or a
-    /// negative zero is remembered: see [`read_artifact`](super::read_artifact).
-    #[must_use]
-    pub fn classify(self) -> JsType<'t> {
+    /// What the value is, without remembering that it was asked.
+    fn classify_quietly(self) -> JsType<'t> {
         let Some(json) = self.json else {
             return JsType::Undefined;
         };
-        let kind = self.note.and_then(NoteNode::kind);
-        match kind {
+        match self.note.and_then(NoteNode::kind) {
             Some(JsValueKind::Undefined) => return JsType::Undefined,
             Some(JsValueKind::NonFiniteNumber) => return JsType::Number(f64::NAN),
             Some(JsValueKind::NotJson | JsValueKind::TooDeep) => return JsType::NotJson,
-            Some(JsValueKind::NegativeZero) => {
-                self.hazards.approximated.set(true);
-                return JsType::Number(-0.0);
-            }
-            Some(JsValueKind::IllFormedString) => self.hazards.approximated.set(true),
-            Some(JsValueKind::IllFormedKey | JsValueKind::HiddenKey) | None => {}
+            Some(JsValueKind::NegativeZero) => return JsType::Number(-0.0),
+            Some(
+                JsValueKind::IllFormedString | JsValueKind::IllFormedKey | JsValueKind::HiddenKey,
+            )
+            | None => {}
         }
         match json {
             CanonicalJson::Null => JsType::Null,
@@ -157,7 +224,7 @@ impl<'t> JsValue<'t> {
             CanonicalJson::Number(number) => JsType::Number(number.get()),
             CanonicalJson::String(text) => JsType::String(JsString {
                 text,
-                ill_formed: kind == Some(JsValueKind::IllFormedString),
+                ill_formed: self.note.and_then(NoteNode::utf16),
             }),
             CanonicalJson::Array(items) => JsType::Array(JsArray {
                 items,
@@ -172,11 +239,31 @@ impl<'t> JsValue<'t> {
         }
     }
 
+    /// What the value is. Handing out a string with a lone surrogate or a
+    /// negative zero is remembered: see [`read_artifact`](super::read_artifact).
+    #[must_use]
+    pub fn classify(self) -> JsType<'t> {
+        let class = self.classify_quietly();
+        let approximated = match class {
+            JsType::String(text) => !text.is_well_formed(),
+            JsType::Number(number) => number == 0.0 && number.is_sign_negative(),
+            _ => false,
+        };
+        if approximated {
+            self.hazards.approximated.set(true);
+        }
+        class
+    }
+
     /// The string, if `typeof value === "string"`.
     #[must_use]
     pub fn as_string(self) -> Option<JsString<'t>> {
-        match self.classify() {
-            JsType::String(text) => Some(text),
+        match self.classify_quietly() {
+            // Only a string is handed out here, so only a string is remembered.
+            JsType::String(_) => match self.classify() {
+                JsType::String(text) => Some(text),
+                _ => None,
+            },
             _ => None,
         }
     }
@@ -184,8 +271,11 @@ impl<'t> JsValue<'t> {
     /// The number, if `typeof value === "number"`.
     #[must_use]
     pub fn as_number(self) -> Option<f64> {
-        match self.classify() {
-            JsType::Number(number) => Some(number),
+        match self.classify_quietly() {
+            JsType::Number(_) => match self.classify() {
+                JsType::Number(number) => Some(number),
+                _ => None,
+            },
             _ => None,
         }
     }
@@ -193,7 +283,7 @@ impl<'t> JsValue<'t> {
     /// The array, if `Array.isArray(value)`.
     #[must_use]
     pub fn as_array(self) -> Option<JsArray<'t>> {
-        match self.classify() {
+        match self.classify_quietly() {
             JsType::Array(array) => Some(array),
             _ => None,
         }
@@ -202,7 +292,7 @@ impl<'t> JsValue<'t> {
     /// The object, if `isPlainObject(value)`.
     #[must_use]
     pub fn as_record(self) -> Option<JsRecord<'t>> {
-        match self.classify() {
+        match self.classify_quietly() {
             JsType::Object(record) => Some(record),
             _ => None,
         }
@@ -211,13 +301,13 @@ impl<'t> JsValue<'t> {
     /// Whether `value === null`.
     #[must_use]
     pub fn is_null(self) -> bool {
-        matches!(self.classify(), JsType::Null)
+        matches!(self.classify_quietly(), JsType::Null)
     }
 
     /// Whether `value === undefined`.
     #[must_use]
     pub fn is_undefined(self) -> bool {
-        matches!(self.classify(), JsType::Undefined)
+        matches!(self.classify_quietly(), JsType::Undefined)
     }
 
     /// The JSON the text holds here, and the notes at and below it.

@@ -57,6 +57,15 @@ fn note_kind(name: &str) -> proto::JsValueKind {
         .unwrap_or_else(|| panic!("vector names an unknown note kind {name}"))
 }
 
+fn decode_hex(hex: &str) -> Vec<u8> {
+    hex.as_bytes()
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|pair| u8::from_str_radix(core::str::from_utf8(pair).unwrap(), 16).unwrap())
+        .collect()
+}
+
 fn notes(line: &CanonicalObject<'_>) -> Vec<proto::JsValueNote> {
     let Some(notes) = line.get("notes") else {
         return Vec::new();
@@ -75,6 +84,10 @@ fn notes(line: &CanonicalObject<'_>) -> Vec<proto::JsValueNote> {
                     .map(|segment| segment.as_str().expect("a path segment").to_owned())
                     .collect(),
                 kind: note_kind(text(note, "kind")).into(),
+                utf16: note
+                    .get("utf16")
+                    .map(|hex| decode_hex(hex.as_str().expect("utf16 must be hex")))
+                    .unwrap_or_default(),
             }
         })
         .collect()

@@ -7,7 +7,7 @@ use crate::keying::enums::{
     normalize_managed_principal_kind,
 };
 use crate::keying::reader::{
-    assert_exact_keys, normalize_sorted_unique_array, normalize_unique_sorted_strings,
+    SortKey, assert_exact_keys, normalize_sorted_unique_array, normalize_unique_sorted_strings,
     read_content_record_id, read_hash_array, read_hash_string, read_non_negative_integer,
     read_nullable_hash_string, read_nullable_string, read_positive_integer, read_signed_at,
     read_string, read_string_array, read_version,
@@ -89,7 +89,7 @@ fn set_normalizers_answer_as_the_typescript_normalizers_do() {
                     let items = normalize_sorted_unique_array(
                         values.iter(),
                         normalize_item,
-                        |item| item.0.as_str().to_owned(),
+                        |item| SortKey::from(item.0),
                         label,
                     )?;
                     Ok(Draft::Array(

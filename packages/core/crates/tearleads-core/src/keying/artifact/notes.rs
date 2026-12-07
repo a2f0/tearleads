@@ -56,8 +56,9 @@ impl JsValueKind {
         matches!(self, Self::IllFormedKey | Self::HiddenKey)
     }
 
-    /// Whether `stand_in` is what the JSON text holds at a value of this kind.
-    fn has_stand_in(self, stand_in: &CanonicalJson<'_>) -> bool {
+    /// Whether `stand_in` is what the JSON text holds at a value of this kind
+    /// whose note carries `utf16`.
+    fn has_stand_in(self, stand_in: &CanonicalJson<'_>, utf16: &[u8]) -> bool {
         match self {
             Self::Undefined | Self::NonFiniteNumber | Self::NotJson | Self::TooDeep => {
                 stand_in.is_null()
@@ -65,13 +66,32 @@ impl JsValueKind {
             Self::NegativeZero => stand_in
                 .as_number()
                 .is_some_and(|number| number.get() == 0.0),
-            Self::IllFormedString => stand_in.as_str().is_some_and(|text| {
-                text.chars()
-                    .any(|character| character == char::REPLACEMENT_CHARACTER)
-            }),
+            Self::IllFormedString => stand_in
+                .as_str()
+                .is_some_and(|text| is_ill_formed_spelling_of(utf16, text)),
             Self::IllFormedKey | Self::HiddenKey => false,
         }
     }
+}
+
+/// The UTF-16 code units a note carries: two bytes each, high byte first.
+pub(super) fn code_units(utf16: &[u8]) -> impl Iterator<Item = u16> + Clone + '_ {
+    utf16
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|pair| u16::from_be_bytes(*pair))
+}
+
+/// Whether `utf16` is a string with a lone surrogate whose stand-in is
+/// `text`: the same string with `U+FFFD` in place of each lone surrogate.
+fn is_ill_formed_spelling_of(utf16: &[u8], text: &str) -> bool {
+    let decoded = || char::decode_utf16(code_units(utf16));
+    utf16.len().is_multiple_of(2)
+        && decoded().any(|unit| unit.is_err())
+        && decoded()
+            .map(|unit| unit.unwrap_or(char::REPLACEMENT_CHARACTER))
+            .eq(text.chars())
 }
 
 /// What a note tree holds under one property name or array index.
@@ -87,6 +107,8 @@ pub(super) enum NoteChild {
 #[derive(Debug, Default)]
 pub(super) struct NoteNode {
     kind: Option<JsValueKind>,
+    /// The code units of a string with a lone surrogate; empty otherwise.
+    utf16: Vec<u8>,
     /// What is noted below, by property name or array index, in the order the
     /// first note under each arrived: the order a walk of the artifact meets
     /// them.
@@ -97,6 +119,12 @@ impl NoteNode {
     /// What the value itself was, if it is noted.
     pub(super) const fn kind(&self) -> Option<JsValueKind> {
         self.kind
+    }
+
+    /// The code units of the string this value was, if it is one with a lone
+    /// surrogate.
+    pub(super) fn utf16(&self) -> Option<&[u8]> {
+        (self.kind == Some(JsValueKind::IllFormedString)).then_some(self.utf16.as_slice())
     }
 
     pub(super) fn children(&self) -> &[(String, NoteChild)] {
@@ -113,8 +141,9 @@ impl NoteNode {
 
     /// Records a note at `path` below this value. False if `path` is noted
     /// already.
-    fn insert(&mut self, path: &[String], kind: JsValueKind) -> bool {
+    fn insert(&mut self, path: &[String], kind: JsValueKind, utf16: &[u8]) -> bool {
         let Some((segment, rest)) = path.split_first() else {
+            self.utf16 = utf16.to_vec();
             return self.kind.replace(kind).is_none();
         };
         if rest.is_empty() && kind.names_a_key() {
@@ -132,7 +161,7 @@ impl NoteNode {
                 .push((segment.clone(), NoteChild::Below(Self::default())));
         }
         match self.children.get_mut(position) {
-            Some((_, NoteChild::Below(child))) => child.insert(rest, kind),
+            Some((_, NoteChild::Below(child))) => child.insert(rest, kind, utf16),
             _ => false,
         }
     }
@@ -157,7 +186,11 @@ fn child_of<'j, 'a>(json: &'j CanonicalJson<'a>, segment: &str) -> Option<&'j Ca
 
 /// Whether `note` names a value of `json` and that value holds the note's
 /// stand-in.
-fn note_fits(json: &CanonicalJson<'_>, path: &[String], kind: JsValueKind) -> bool {
+fn note_fits(json: &CanonicalJson<'_>, path: &[String], kind: JsValueKind, utf16: &[u8]) -> bool {
+    // Only a string with a lone surrogate carries its code units.
+    if kind != JsValueKind::IllFormedString && !utf16.is_empty() {
+        return false;
+    }
     let (parents, last) = match path.split_last() {
         Some((last, parents)) if kind.names_a_key() => (parents, Some(last)),
         // A note that names a key has a key to name.
@@ -172,7 +205,7 @@ fn note_fits(json: &CanonicalJson<'_>, path: &[String], kind: JsValueKind) -> bo
     };
     match last {
         Some(_) => target.as_object().is_some(),
-        None => kind.has_stand_in(target),
+        None => kind.has_stand_in(target, utf16),
     }
 }
 
@@ -181,7 +214,7 @@ fn note_fits(json: &CanonicalJson<'_>, path: &[String], kind: JsValueKind) -> bo
 /// The adapter writes the notes, so a note that does not fit the text is a
 /// malformed request and not a refusal: a path that leads nowhere, a kind the
 /// core does not know, a value noted twice, or a value that does not hold its
-/// note's stand-in.
+/// note's stand-in or, for a string, is not the stand-in of its code units.
 pub(super) fn note_tree(
     json: &CanonicalJson<'_>,
     notes: &[proto::JsValueNote],
@@ -192,8 +225,10 @@ pub(super) fn note_tree(
     }
     let mut root = NoteNode::default();
     for note in notes {
-        let fits = JsValueKind::from_wire(note.kind)
-            .is_some_and(|kind| note_fits(json, &note.path, kind) && root.insert(&note.path, kind));
+        let fits = JsValueKind::from_wire(note.kind).is_some_and(|kind| {
+            note_fits(json, &note.path, kind, &note.utf16)
+                && root.insert(&note.path, kind, &note.utf16)
+        });
         if !fits {
             return Err(CoreError::InvalidArgument(format!(
                 "{field} has a note that does not fit its JSON text"
