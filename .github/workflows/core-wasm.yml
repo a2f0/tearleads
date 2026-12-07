@@ -59,4 +59,4 @@ jobs:
           name: tearleads-core-wasm
           path: packages/core/pkg
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 14

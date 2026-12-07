@@ -62,11 +62,12 @@ jobs:
       core_wasm_artifact: tearleads-core-wasm
 
   native:
-    needs: changes
+    needs: [changes, core-wasm]
     if: needs.changes.outputs.native == 'true'
     uses: ./.github/workflows/native-purchase-bridges.yml
     with:
       force: ${{ inputs.force || github.event_name == 'workflow_dispatch' }}
+      core_wasm_artifact: tearleads-core-wasm
 
   gate:
     name: CI gate

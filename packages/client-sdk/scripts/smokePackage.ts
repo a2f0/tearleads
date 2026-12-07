@@ -63,12 +63,42 @@ test("the published testing entry decodes an identity response", () => {
   });
   expect([...identity.signingPublicKey]).toEqual([3, 4]);
 });
+
+test("the bundled @tearleads/core WASM runs ML-DSA-87 and ML-KEM-1024", async () => {
+  const sdkRoot = new URL(".", import.meta.resolve("@tearleads/client-sdk"));
+  const {
+    generateSigningKeyPair,
+    sign,
+    verify,
+    generateKemKeyPair,
+    encryptForRecipients,
+    decryptAsRecipient,
+  } = await import(new URL("internal/crypto/index.js", sdkRoot));
+
+  const signingKeys = generateSigningKeyPair(
+    crypto.getRandomValues(new Uint8Array(32)),
+  );
+  const payload = new TextEncoder().encode("client-sdk wasm smoke");
+  const signature = sign(payload, signingKeys.signingPrivateKey);
+  expect(verify(signature, payload, signingKeys.signingPublicKey)).toBe(true);
+  expect(
+    verify(signature, new Uint8Array([1, 2, 3]), signingKeys.signingPublicKey),
+  ).toBe(false);
+
+  const kemKeys = generateKemKeyPair(
+    crypto.getRandomValues(new Uint8Array(64)),
+  );
+  const envelope = await encryptForRecipients(payload, [kemKeys.publicKey]);
+  const decrypted = await decryptAsRecipient(envelope, kemKeys.secretKey);
+  expect([...decrypted]).toEqual([...payload]);
+});
 `;
 
 // Node resolves ES modules strictly: every relative import needs its
 // extension, and every bare one a declared dependency. The SQLite worker files
 // must resolve through the export map, where a host's build finds them.
-const nodeImports = `import { existsSync } from "node:fs";
+const nodeImports = `import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 await import("@tearleads/client-sdk");
@@ -80,6 +110,19 @@ for (const file of ["worker.js", "sqlite3.wasm", "sqlite3-licenses.md"]) {
     throw new Error(file + " does not resolve to a file");
   }
 }
+const sdkRoot = new URL(".", import.meta.resolve("@tearleads/client-sdk"));
+const {
+  generateSigningKeyPair,
+  sign,
+  verify,
+} = await import(new URL("internal/crypto/index.js", sdkRoot));
+const signingKeys = generateSigningKeyPair(
+  crypto.getRandomValues(new Uint8Array(32)),
+);
+const payload = new TextEncoder().encode("node wasm smoke");
+const signature = sign(payload, signingKeys.signingPrivateKey);
+assert.equal(verify(signature, payload, signingKeys.signingPublicKey), true);
+assert.equal(verify(signature, new Uint8Array([0]), signingKeys.signingPublicKey), false);
 `;
 
 const typecheckSource = `import { Tearleads } from "@tearleads/client-sdk";
@@ -212,6 +255,15 @@ function checkConsumer(projectDir: string, tarball: string, installer: string) {
     ],
     projectDir,
   );
+  const bundled = readFileSync(
+    join(projectDir, "bundle", "bundle-entry.js"),
+    "utf8",
+  );
+  if (bundled.includes("tearleads_wasm_bg.wasm")) {
+    throw new Error(
+      "browser bundle contains an external tearleads_wasm_bg.wasm URL reference",
+    );
+  }
 }
 
 try {

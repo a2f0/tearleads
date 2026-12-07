@@ -43,7 +43,7 @@ jobs:
   persistence:
     name: Windows CEF persistence
     needs: core-wasm
-    if: always() && (needs.core-wasm.result == 'success' || needs.core-wasm.result == 'skipped')
+    if: "!cancelled() && (needs.core-wasm.result == 'success' || needs.core-wasm.result == 'skipped')"
     runs-on: windows-2025
     timeout-minutes: 20
 

@@ -1,6 +1,7 @@
 //! Generated Protobuf message types for Tearleads core.
 
 pub use prost::{DecodeError, Message};
+use zeroize::Zeroize as _;
 
 /// Protobuf package `tearleads.core.v1`.
 #[allow(
@@ -12,4 +13,73 @@ pub use prost::{DecodeError, Message};
 )]
 pub mod v1 {
     include!(concat!(env!("OUT_DIR"), "/tearleads.core.v1.rs"));
+}
+
+impl Drop for v1::RpcRequest {
+    fn drop(&mut self) {
+        self.payload.zeroize();
+    }
+}
+
+impl Drop for v1::RpcResponse {
+    fn drop(&mut self) {
+        if let Some(v1::rpc_response::Result::Payload(payload)) = &mut self.result {
+            payload.zeroize();
+        }
+    }
+}
+
+impl Drop for v1::MlDsa87KeygenRequest {
+    fn drop(&mut self) {
+        self.seed.zeroize();
+    }
+}
+
+impl Drop for v1::MlDsa87KeygenResponse {
+    fn drop(&mut self) {
+        self.secret_key.zeroize();
+    }
+}
+
+impl Drop for v1::MlDsa87SignRequest {
+    fn drop(&mut self) {
+        self.secret_key.zeroize();
+        self.randomness.zeroize();
+    }
+}
+
+impl Drop for v1::MlKem1024KeygenRequest {
+    fn drop(&mut self) {
+        self.seed.zeroize();
+    }
+}
+
+impl Drop for v1::MlKem1024KeygenResponse {
+    fn drop(&mut self) {
+        self.secret_key.zeroize();
+    }
+}
+
+impl Drop for v1::MlKem1024EncapsulateRequest {
+    fn drop(&mut self) {
+        self.seed.zeroize();
+    }
+}
+
+impl Drop for v1::MlKem1024EncapsulateResponse {
+    fn drop(&mut self) {
+        self.shared_secret.zeroize();
+    }
+}
+
+impl Drop for v1::MlKem1024DecapsulateRequest {
+    fn drop(&mut self) {
+        self.secret_key.zeroize();
+    }
+}
+
+impl Drop for v1::MlKem1024DecapsulateResponse {
+    fn drop(&mut self) {
+        self.shared_secret.zeroize();
+    }
 }

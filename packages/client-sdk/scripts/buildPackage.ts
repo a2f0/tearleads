@@ -100,14 +100,9 @@ async function copyCoreWasmRuntime(
   }
   const destPkgDir = join(outputDirectory(outDir, core), "pkg");
   await mkdir(destPkgDir, { recursive: true });
-  for (const file of ["inline.js", "tearleads_wasm.js"]) {
+  for (const file of ["inline.js", "syncGlue.js"]) {
     await cp(join(core.directory, "pkg", file), join(destPkgDir, file));
   }
-  await writeFile(
-    join(destPkgDir, "inline.d.ts"),
-    'import type { CoreWasmTransport } from "../transport.js";\nexport declare const defaultCoreTransport: CoreWasmTransport;\n',
-    "utf8",
-  );
 }
 
 // Maps each source export of a bundled package to its .ts file, so tsc

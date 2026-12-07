@@ -166,7 +166,7 @@ unencrypted files elsewhere.
 
 | Library | Provides |
 | --- | --- |
-| `@noble/post-quantum` | ML-KEM-1024, ML-DSA-87 |
+| `@tearleads/core` (`fips203` + `fips204` Rust/WASM) | ML-KEM-1024, ML-DSA-87 |
 | `@noble/hashes` | SHA-256, HKDF |
 | `@scure/bip39` | 24-word mnemonic seed phrases |
 | WebCrypto (`crypto.subtle`) | AES-GCM, HKDF, PBKDF2, HMAC, SHA-256, SHA-1 (client and server runtimes) |

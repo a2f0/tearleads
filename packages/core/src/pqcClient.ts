@@ -31,14 +31,19 @@ export function createPqcClient(
     ...raw,
     mlDsa87Sign(request?: MessageInitShape<typeof MlDsa87SignRequestSchema>) {
       const deterministic = request?.deterministic === true;
-      const randomness =
+      const generatedRandomness =
         deterministic || request?.randomness !== undefined
-          ? request?.randomness
+          ? undefined
           : crypto.getRandomValues(new Uint8Array(32));
-      return raw.mlDsa87Sign({
-        ...request,
-        ...(randomness === undefined ? {} : { randomness }),
-      });
+      const randomness = generatedRandomness ?? request?.randomness;
+      try {
+        return raw.mlDsa87Sign({
+          ...request,
+          ...(randomness === undefined ? {} : { randomness }),
+        });
+      } finally {
+        generatedRandomness?.fill(0);
+      }
     },
     mlDsa87VerifyBatch(
       request?: MessageInitShape<typeof MlDsa87VerifyBatchRequestSchema>,
@@ -62,11 +67,22 @@ export function createPqcClient(
     mlKem1024Encapsulate(
       request?: MessageInitShape<typeof MlKem1024EncapsulateRequestSchema>,
     ) {
-      const seed = request?.seed ?? crypto.getRandomValues(new Uint8Array(32));
-      return raw.mlKem1024Encapsulate({
-        ...request,
-        seed,
-      });
+      let generatedSeed: Uint8Array | undefined;
+      let seed: Uint8Array;
+      if (request?.seed !== undefined) {
+        seed = request.seed;
+      } else {
+        generatedSeed = crypto.getRandomValues(new Uint8Array(32));
+        seed = generatedSeed;
+      }
+      try {
+        return raw.mlKem1024Encapsulate({
+          ...request,
+          seed,
+        });
+      } finally {
+        generatedSeed?.fill(0);
+      }
     },
   };
 }

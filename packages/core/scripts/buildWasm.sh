@@ -9,6 +9,7 @@ OUT_DIR="$PKG_ROOT/pkg"
 
 if [ -n "${TEARLEADS_CORE_USE_PREBUILT_WASM:-}" ] &&
   [ -f "$OUT_DIR/inline.js" ] &&
+  [ -f "$OUT_DIR/syncGlue.js" ] &&
   [ -f "$OUT_DIR/tearleads_wasm.js" ] &&
   [ -f "$OUT_DIR/tearleads_wasm_bg.wasm" ]; then
   echo "Using prebuilt tearleads-core WASM in $OUT_DIR"
