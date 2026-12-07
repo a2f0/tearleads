@@ -318,16 +318,17 @@ message CheckAccessManifestLocalCheckpointRequest {
   AccessManifestCheckpointPath checkpoint = 2;
 }
 
-// `resume` is set when the request had `more`, and the path so far extends
-// the checkpoint.
-message AccessManifestCheckpointAccepted {
-  AccessManifestChainResume resume = 1;
-}
+// The manifest is held: the path leads to it, or there was nothing to hold it
+// to.
+message AccessManifestCheckpointAccepted {}
 
+// `resume` answers a request that had `more`, whose path so far extends the
+// checkpoint: nothing is accepted yet, and the next part resumes there.
 message CheckAccessManifestLocalCheckpointResponse {
   oneof outcome {
     AccessManifestCheckpointAccepted value = 1;
     KeyingRefusal refusal = 2;
+    AccessManifestChainResume resume = 3;
   }
 }
 
@@ -362,13 +363,13 @@ message VerifyIdentityStateCheckpointRequest {
 }
 
 // A request without `checkpoint_predecessors` asks only what the head and
-// its checkpoint decide between them. `chain_pending` then says that they
+// its checkpoint decide between them. `chain_pending` is the answer that they
 // decide nothing: the head is ahead of its checkpoint, and is not accepted
-// until the predecessors between them are read.
+// until the predecessors between them are read. It is always true.
 message VerifyIdentityStateCheckpointResponse {
   oneof outcome {
     IdentityStateHeadValue value = 1;
     KeyingRefusal refusal = 2;
+    bool chain_pending = 3;
   }
-  bool chain_pending = 3;
 }

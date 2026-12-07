@@ -107,6 +107,13 @@ describe("a checkpoint path too long to cross whole", () => {
 
   test("is not accepted on a part the core does not resume", () => {
     const check_ = containerKeyingClient.checkAccessManifestLocalCheckpoint;
+    // What a path that is held is answered with.
+    const settled = check_({
+      current: {},
+      checkpoint: { localCheckpoint: { json: "null", notes: [] } },
+    }).outcome;
+    if (settled.case !== "value") throw new Error("expected a held path");
+    const held = settled.value;
     let parts = 0;
     spyOn(
       containerKeyingClient,
@@ -115,14 +122,8 @@ describe("a checkpoint path too long to cross whole", () => {
       parts += 1;
       const answer = check_(request);
       // The second part is answered without where the third resumes.
-      return parts === 2 && answer.outcome.case === "value"
-        ? {
-            ...answer,
-            outcome: {
-              case: "value",
-              value: { ...answer.outcome.value, resume: undefined },
-            },
-          }
+      return parts === 2
+        ? { ...answer, outcome: { case: "value", value: held } }
         : answer;
     });
     expect(() => check(path)).toThrow(

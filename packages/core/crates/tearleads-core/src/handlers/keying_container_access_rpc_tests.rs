@@ -139,22 +139,17 @@ fn an_identity_head_ahead_of_its_checkpoint_is_pending_without_its_predecessors(
     // With its predecessors, of which there are none, the next head is held.
     let held = verify(&next, &checkpoint, Some("[]"));
     assert!(matches!(held.outcome, Some(Outcome::Value(_))));
-    assert!(!held.chain_pending);
     // Without them it is pending, whatever they would have said.
     let pending = verify(&next, &checkpoint, None);
-    assert!(matches!(pending.outcome, Some(Outcome::Value(_))));
-    assert!(pending.chain_pending);
+    assert_eq!(pending.outcome, Some(Outcome::ChainPending(true)));
     // What the head and checkpoint decide alone is decided either way.
     for predecessors in [None, Some("[]")] {
         let same = verify(&identity_head(1, None), &checkpoint, predecessors);
         assert!(matches!(same.outcome, Some(Outcome::Value(_))));
-        assert!(!same.chain_pending);
         let none = verify(&next, "null", predecessors);
         assert!(matches!(none.outcome, Some(Outcome::Value(_))));
-        assert!(!none.chain_pending);
         let older = checkpoint.replace(r#""version":1"#, r#""version":3"#);
         let refused = verify(&next, &older, predecessors);
-        assert!(!refused.chain_pending);
         let Some(Outcome::Refusal(refusal)) = refused.outcome else {
             panic!("expected a refusal");
         };

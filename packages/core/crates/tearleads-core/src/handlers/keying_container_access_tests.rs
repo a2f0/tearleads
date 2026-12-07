@@ -252,6 +252,11 @@ fn a_manifest_request_that_is_not_well_formed_is_an_rpc_error() {
         &read_manifest(Some(source(&manifest, unnamed)), None).unwrap_err(),
         "user_device_heads_refusal names no error",
     );
+    let object = Some(UserDeviceHeadsSource::UserDeviceHeads(artifact("{}")));
+    assert_malformed(
+        &read_manifest(Some(source(&manifest, object)), None).unwrap_err(),
+        "user_device_heads must be an array",
+    );
 }
 
 fn head_json(principal_id: &str) -> String {
@@ -355,7 +360,12 @@ fn a_checkpoint_request_without_its_manifest_is_an_rpc_error() {
     );
     // No checkpoint: nothing to hold the manifest to.
     let accepted = check(Some(AccessManifestLink::default()), Some(path)).unwrap();
-    assert!(accepted.outcome.is_some());
+    assert!(matches!(
+        accepted.outcome,
+        Some(
+            tearleads_proto::v1::check_access_manifest_local_checkpoint_response::Outcome::Value(_)
+        )
+    ));
 }
 
 #[test]

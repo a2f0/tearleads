@@ -81,25 +81,24 @@ export async function verifyIdentityStateCheckpoint({
     // that needs them is then refused for their length, where the
     // TypeScript read them: after everything else.
     const predecessors = encodeIfItFits(checkpointPredecessors);
-    const { chainPending, outcome } =
-      containerKeyingClient.verifyIdentityStateCheckpoint({
-        head: encodeArtifactJson(head, HEAD_BOUND),
-        localCheckpoint: encodeArtifactJson(
-          checkpointToCross(localCheckpoint),
-          IDENTITY_CHECKPOINT_BOUND,
-        ),
-        ...(predecessors && { checkpointPredecessors: predecessors }),
-      });
-    if (outcome.case !== "value") {
-      return throwCoreRefusal(outcome.value);
-    }
-    if (chainPending) {
+    const { outcome } = containerKeyingClient.verifyIdentityStateCheckpoint({
+      head: encodeArtifactJson(head, HEAD_BOUND),
+      localCheckpoint: encodeArtifactJson(
+        checkpointToCross(localCheckpoint),
+        IDENTITY_CHECKPOINT_BOUND,
+      ),
+      ...(predecessors && { checkpointPredecessors: predecessors }),
+    });
+    if (outcome.case === "chainPending") {
       if (predecessors) {
         throw new Error(
           "@tearleads/core left an identity state chain it was given unread",
         );
       }
       return PREDECESSORS_BOUND.refuseOversize();
+    }
+    if (outcome.case !== "value") {
+      return throwCoreRefusal(outcome.value);
     }
     const normalizedHead = identityStateHeadFromValue(outcome.value);
     const { identityId, version, stateHash } = normalizedHead;

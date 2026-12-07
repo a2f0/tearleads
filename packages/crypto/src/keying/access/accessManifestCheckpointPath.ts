@@ -118,24 +118,22 @@ export function checkLocalCheckpoint(
           more,
         },
       });
-    if (outcome.case !== "value") {
+    if (outcome.case === "refusal" || outcome.case === undefined) {
       throwCoreRefusal(outcome.value);
     }
-    if (!more) {
+    // A part with more to follow is answered with where the next resumes,
+    // or, for the first part only, as held: there is no checkpoint, or the
+    // manifest is the checkpoint's. The last part is answered as held.
+    // Any other answer is a fault, and never an acceptance.
+    if (outcome.case === "resume" && more) {
+      resume = outcome.value;
+      continue;
+    }
+    if (outcome.case === "value" && (!more || resume === undefined)) {
       return;
     }
-    const next = outcome.value.resume;
-    if (!next) {
-      // Only the first part may be answered as settled: there is no
-      // checkpoint, or the manifest is the checkpoint's. A part that
-      // resumed has links left to hold, so no resumption there is a fault.
-      if (resume !== undefined) {
-        throw new Error(
-          "@tearleads/core did not say where a checkpoint path resumes",
-        );
-      }
-      return;
-    }
-    resume = next;
+    throw new Error(
+      "@tearleads/core did not say where a checkpoint path resumes",
+    );
   }
 }

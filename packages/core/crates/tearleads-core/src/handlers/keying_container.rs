@@ -300,14 +300,13 @@ impl ContainerKeyingServiceHandler for ContainerKeyingHandler {
             |local_checkpoint| {
                 let path = wire::checkpoint_path(checkpoint, local_checkpoint, &predecessors);
                 let resume = access::check_access_manifest_local_checkpoint(&current, &path)?;
-                Ok(AccessManifestCheckpointAccepted {
-                    resume: resume.map(wire::resume_wire),
-                })
+                Ok(resume.map(wire::resume_wire))
             },
         )?;
         Ok(CheckAccessManifestLocalCheckpointResponse {
             outcome: Some(match answer {
-                Ok(value) => Outcome::Value(value),
+                Ok(Some(resume)) => Outcome::Resume(resume),
+                Ok(None) => Outcome::Value(AccessManifestCheckpointAccepted {}),
                 Err(refusal) => Outcome::Refusal(refusal.into()),
             }),
         })
@@ -336,7 +335,6 @@ impl ContainerKeyingServiceHandler for ContainerKeyingHandler {
         use tearleads_proto::v1::verify_identity_state_checkpoint_response::Outcome;
         let head = (request.head.as_ref(), "head");
         let local_checkpoint = (request.local_checkpoint.as_ref(), "local_checkpoint");
-        let mut chain_pending = false;
         let answer = match request.checkpoint_predecessors.as_ref() {
             Some(predecessors) => read_artifacts(
                 [
@@ -345,31 +343,29 @@ impl ContainerKeyingServiceHandler for ContainerKeyingHandler {
                     (Some(predecessors), "checkpoint_predecessors"),
                 ],
                 |[head, local_checkpoint, predecessors]| {
-                    identity_head_answer(&access::verify_identity_state_checkpoint(
+                    let head = access::verify_identity_state_checkpoint(
                         head,
                         local_checkpoint,
                         predecessors,
-                    )?)
+                    )?;
+                    identity_head_answer(&head).map(Outcome::Value)
                 },
             )?,
             // Without its predecessors, a head ahead of its checkpoint is
             // answered as pending and never as accepted.
             None => read_artifacts([head, local_checkpoint], |[head, local_checkpoint]| {
                 match access::identity_checkpoint_standing(head, local_checkpoint)? {
-                    IdentityCheckpointStanding::Settled(head) => identity_head_answer(&head),
+                    IdentityCheckpointStanding::Settled(head) => {
+                        identity_head_answer(&head).map(Outcome::Value)
+                    }
                     IdentityCheckpointStanding::Ahead(head, _) => {
-                        chain_pending = true;
-                        identity_head_answer(&head)
+                        identity_head_answer(&head).map(|_| Outcome::ChainPending(true))
                     }
                 }
             })?,
         };
         Ok(VerifyIdentityStateCheckpointResponse {
-            chain_pending: chain_pending && answer.is_ok(),
-            outcome: Some(match answer {
-                Ok(value) => Outcome::Value(value),
-                Err(refusal) => Outcome::Refusal(refusal.into()),
-            }),
+            outcome: Some(answer.unwrap_or_else(|refusal| Outcome::Refusal(refusal.into()))),
         })
     }
 }

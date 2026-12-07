@@ -16,7 +16,7 @@ use crate::CoreError;
 use crate::keying::enums::ManagedPrincipalKind;
 use crate::keying::{
     Draft, JsValue, KeyingRefusal, KeyingRefusalKind, KeyingResult, KeyingVerificationCode,
-    PrincipalPolicyValidationCode, read_artifacts, refuse_error,
+    PrincipalPolicyValidationCode, read_artifacts,
 };
 
 fn invalid(problem: &str) -> CoreError {
@@ -257,7 +257,13 @@ pub(crate) fn read_manifest<T>(
         .transpose()
         .map_err(|_| invalid("detached_manifest_hash must be a SHA-256 digest"))?;
     let (heads, refused) = match source.user_device_heads_source.as_ref() {
-        Some(UserDeviceHeadsSource::UserDeviceHeads(heads)) => (Some(heads), None),
+        // Normalized heads are a list; the text of anything else is not one.
+        Some(UserDeviceHeadsSource::UserDeviceHeads(heads)) if heads.json.starts_with('[') => {
+            (Some(heads), None)
+        }
+        Some(UserDeviceHeadsSource::UserDeviceHeads(_)) => {
+            return Err(invalid("user_device_heads must be an array"));
+        }
         Some(UserDeviceHeadsSource::UserDeviceHeadsRefusal(message)) => {
             (None, Some(refusal(message)?))
         }
@@ -282,9 +288,6 @@ pub(crate) fn read_manifest<T>(
             ),
         ],
         |[manifest, heads, local_checkpoint]| {
-            if refused.is_none() && heads.as_array().is_none() {
-                return refuse_error("user_device_heads must be an array");
-            }
             let heads = refused.map_or_else(
                 || UserDeviceHeads::Normalized(Draft::from(heads)),
                 UserDeviceHeads::Refused,
