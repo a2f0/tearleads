@@ -6,6 +6,7 @@ import {
   exportFullHistorySnapshot,
   getTextValue,
 } from "@tearleads/loro";
+import { DATABASE_TRANSACTION_BUSY_MESSAGE } from "@tearleads/sqlite-worker/types";
 import {
   flushMicrotasksUntil,
   noopSchedule,
@@ -16,9 +17,12 @@ import { getDocumentAttachments } from "../../../../data/documents/documentConte
 import { sqlDocumentsPersistence } from "../../../../data/persistence/documents/documentsPersistence";
 import { DocumentRecordRepository } from "../../../../data/persistence/documents/records";
 import { attachFilesToDocumentStore } from "../attachments";
+import { setDocumentStoreIcon } from "../icon/iconMutation";
 import { setDocumentStructuredFields, setDocumentText } from "../mutations";
+import { subscribeToDocumentStore } from "../state";
 import { captureDocumentStoreSyncGeneration } from "../sync/syncGeneration";
 import { reloadDocumentFromDurableHistory } from "./durableDocumentReload";
+import { restoreDocumentStoreContent } from "./restoreContent";
 
 test("superseded reload rolls back an in-flight write when access was revoked to read-only", async () => {
   let holdHistory = false;
@@ -242,6 +246,195 @@ test("superseded reload respects caller stillCurrent guard and drops mid-stage a
   } finally {
     release.resolve();
     releaseAttachStage.resolve();
+    env.close();
+  }
+});
+
+test("text write retries cleanly when a busy refusal races a superseded reload", async () => {
+  const loggedErrors: Array<{ cause: unknown; message: string | Error }> = [];
+  let holdHistory = false;
+  let failNextProjectionTableBusy = true;
+  let busyTriggered = false;
+  const entered = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+
+  const env = await openSupersededReloadFixture({
+    logError: (message, cause) => {
+      loggedErrors.push({ cause, message });
+    },
+    name: "superseded-reload-text-busy",
+    onSqlStatement: (sql) => {
+      if (failNextProjectionTableBusy && sql.includes("superseded_busy_proj")) {
+        failNextProjectionTableBusy = false;
+        busyTriggered = true;
+        throw new Error(DATABASE_TRANSACTION_BUSY_MESSAGE);
+      }
+    },
+    wrapPersistence: (base) => ({
+      ...base,
+      async loadDocumentWithHistoryRestoreState(...args) {
+        if (holdHistory) {
+          holdHistory = false;
+          entered.resolve();
+          await release.promise;
+        }
+        return base.loadDocumentWithHistoryRestoreState(...args);
+      },
+    }),
+  });
+
+  try {
+    // Install a fresh projector registry before starting the reload so
+    // setDocumentText's pre-save projection ensure queues behind the reload on
+    // the SQL lock and throws a raw busy refusal right after the replacement
+    // doc installs.
+    const previousProjectors = env.state.runtime.infra.documentProjectors;
+    env.state.runtime = {
+      ...env.state.runtime,
+      infra: {
+        ...env.state.runtime.infra,
+        documentProjectors: {
+          ...previousProjectors,
+          getClientProjectionTables: () => [
+            ...previousProjectors.getClientProjectionTables(),
+            {
+              createSql:
+                "CREATE TABLE IF NOT EXISTS superseded_busy_proj (id TEXT PRIMARY KEY)",
+              name: "superseded_busy_proj",
+            },
+          ],
+        },
+      },
+    };
+    const gen = captureDocumentStoreSyncGeneration(env.state, env.initialDoc);
+    if (!gen) throw new Error("Expected live generation");
+    holdHistory = true;
+    const reloaded = reloadDocumentFromDurableHistory({
+      expectedGeneration: gen,
+      preserveQueuedWritesWhenIdentityMatches: true,
+      state: env.state,
+    });
+    await entered.promise;
+
+    const write = setDocumentText(
+      env.state,
+      noopSchedule,
+      "survives busy reload",
+    );
+    expect(await flushMicrotasksUntil(() => env.state.unsavedLocalEdits)).toBe(
+      true,
+    );
+    release.resolve();
+    expect((await Promise.all([reloaded, write]))[0]).toBe(true);
+
+    expect(busyTriggered).toBe(true);
+    expect(loggedErrors).toEqual([]);
+    expect(env.state.doc).not.toBe(env.initialDoc);
+    if (!env.state.doc) throw new Error("Expected replacement doc");
+    expect(getTextValue(env.state.doc)).toBe("survives busy reload");
+    expect(env.state.snapshot.text).toBe("survives busy reload");
+    expect((await env.reopen()).snapshot.text).toBe("survives busy reload");
+  } finally {
+    release.resolve();
+    env.close();
+  }
+});
+
+for (const kind of ["icon", "restore"] as const) {
+  test(`${kind} write retries when a superseded busy retry races a reload`, async () => {
+    const loggedErrors: Array<{ cause: unknown; message: string | Error }> = [];
+    let failNextCommitBusy = false;
+    let finalizeRef: (() => Promise<unknown>) | null = null;
+    let reloadPromise: Promise<unknown> | null = null;
+
+    const env = await openSupersededReloadFixture({
+      logError: (message, cause) => {
+        loggedErrors.push({ cause, message });
+      },
+      name: `superseded-reload-${kind}-busy`,
+      wrapPersistence: (base) => ({
+        ...base,
+        async commitDocumentMutation(...args) {
+          if (failNextCommitBusy) {
+            failNextCommitBusy = false;
+            if (!finalizeRef) throw new Error("Expected finalize reference");
+            // Queue the superseded reload immediately so it installs the
+            // replacement doc during retryWhileDatabaseBusy's backoff.
+            reloadPromise = finalizeRef();
+            throw new Error(DATABASE_TRANSACTION_BUSY_MESSAGE);
+          }
+          return base.commitDocumentMutation(...args);
+        },
+      }),
+    });
+    finalizeRef = env.finalize;
+
+    try {
+      failNextCommitBusy = true;
+      const saved =
+        kind === "icon"
+          ? await setDocumentStoreIcon(
+              env.state,
+              noopSchedule,
+              "phosphor:sparkle",
+            )
+          : await restoreDocumentStoreContent(env.state, noopSchedule, {
+              rows: [],
+              structuredFields: {},
+              text: "restored after busy reload",
+            });
+      await reloadPromise;
+
+      expect(saved).toBe(true);
+      expect(loggedErrors).toEqual([]);
+      expect(env.state.doc).not.toBe(env.initialDoc);
+      if (kind === "icon") {
+        expect(env.state.snapshot.icon).toBe("phosphor:sparkle");
+        expect((await env.reopen()).snapshot.icon).toBe("phosphor:sparkle");
+      } else {
+        if (!env.state.doc) throw new Error("Expected replacement doc");
+        expect(getTextValue(env.state.doc)).toBe("restored after busy reload");
+        expect(env.state.snapshot.text).toBe("restored after busy reload");
+        expect((await env.reopen()).snapshot.text).toBe(
+          "restored after busy reload",
+        );
+      }
+    } finally {
+      env.close();
+    }
+  });
+}
+
+test("a throwing store subscriber during superseded reload does not wedge the SQL mutex", async () => {
+  const env = await openSupersededReloadFixture({
+    name: "superseded-reload-throwing-subscriber",
+  });
+
+  try {
+    // Advance SQLite from a second store view so the superseded reload stages
+    // a distinct snapshot and notifies listeners after releasing the SQL lock.
+    const otherPane = await env.reopen();
+    await setDocumentText(otherPane, noopSchedule, "other pane edit");
+
+    let throwOnReload = true;
+    const unsubscribe = subscribeToDocumentStore(env.state, () => {
+      if (throwOnReload) {
+        throwOnReload = false;
+        throw new Error("subscriber boom");
+      }
+    });
+
+    await expect(env.finalize()).rejects.toThrow("subscriber boom");
+    unsubscribe();
+
+    expect(env.state.doc).not.toBe(env.initialDoc);
+    expect(env.state.snapshot.text).toBe("other pane edit");
+    await setDocumentText(env.state, noopSchedule, "works after throw");
+    if (!env.state.doc) throw new Error("Expected live replacement doc");
+    expect(getTextValue(env.state.doc)).toBe("works after throw");
+    expect(env.state.snapshot.text).toBe("works after throw");
+    expect((await env.reopen()).snapshot.text).toBe("works after throw");
+  } finally {
     env.close();
   }
 });

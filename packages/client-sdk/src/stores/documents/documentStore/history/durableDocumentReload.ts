@@ -10,7 +10,8 @@ import {
   type DocumentState,
   type DocumentStoreState,
   markDocumentStoreRemoved,
-  setReadySnapshot,
+  notifyDocumentStoreListeners,
+  stageReadySnapshot,
 } from "../state";
 import { createFreshPeerStoredDocument } from "../storedDocument";
 import {
@@ -24,6 +25,10 @@ type DurableDocumentRecord = NonNullable<
 type DurableHistory = Awaited<
   ReturnType<DocumentStoreState["persistence"]["loadHistoryRestoreState"]>
 >;
+
+export type DocumentMutationSettlement =
+  | { readonly flushEffects: () => void; readonly kind: "settled" }
+  | { readonly flushEffects: () => void; readonly kind: "reloaded" };
 
 export function importDurableDocumentHistory(
   replacementDoc: DocumentState,
@@ -49,7 +54,7 @@ function installDurableDocumentReload(input: {
   /** The replacement imported the live doc, unsaved local edits included. */
   retainsLiveDocEdits?: boolean | undefined;
   state: DocumentStoreState;
-}): void {
+}): () => void {
   const { durableRecord, replacementDoc, state } = input;
   const previousDocumentId =
     input.previousDocumentId === undefined
@@ -73,22 +78,32 @@ function installDurableDocumentReload(input: {
   // Ops only the live doc held are gone unless the replacement imported them.
   if (!input.retainsLiveDocEdits) state.unsavedLocalEdits = false;
   state.writerProjection = null;
-  if (identityChanged && input.registerIdentityChange !== false) {
-    state.effects.registerDocumentIdentity(
-      state.runtime.state.domainScope,
-      durableRecord.id,
-      durableRecord.documentId,
-    );
-  }
+  const shouldRegisterIdentity =
+    identityChanged && input.registerIdentityChange !== false;
   const preserveOptimisticProjection =
     preserveQueuedWrites && state.pendingLocalWrites > 0;
-  setReadySnapshot(
+  const stagedSnapshot = stageReadySnapshot(
     state,
     replacementDoc,
     state.snapshot.syncing,
     preserveOptimisticProjection ? state.snapshot.text : undefined,
     preserveOptimisticProjection ? state.snapshot.structuredFields : undefined,
   );
+  return () => {
+    if (
+      shouldRegisterIdentity &&
+      state.record?.documentId === durableRecord.documentId
+    ) {
+      state.effects.registerDocumentIdentity(
+        state.runtime.state.domainScope,
+        durableRecord.id,
+        durableRecord.documentId,
+      );
+    }
+    if (stagedSnapshot !== null && state.snapshot === stagedSnapshot) {
+      notifyDocumentStoreListeners(state);
+    }
+  };
 }
 
 export function settleDocumentRecordInMutation(input: {
@@ -101,20 +116,20 @@ export function settleDocumentRecordInMutation(input: {
     readonly syncIdentitySuperseded?: true | undefined;
   };
   state: DocumentStoreState;
-}): { readonly supersededReloadInstalled: boolean } {
+}): DocumentMutationSettlement {
   const { previousDocumentId, result, state } = input;
   const superseded = Boolean(
     result.syncIdentitySuperseded || result.pullContinuationSuperseded,
   );
   if (superseded && input.reloadOnSuperseded) {
-    installSupersededDocumentReload({
+    const flushEffects = installSupersededDocumentReload({
       durableRecord: result.record,
       historyRestoreState: result.historyRestoreState,
       previousDocumentId,
       registerIdentityChange: true,
       state,
     });
-    return { supersededReloadInstalled: true };
+    return { flushEffects, kind: "reloaded" };
   }
   state.record = result.record;
   state.pullContinuation = result.record.pullContinuation ?? null;
@@ -122,23 +137,31 @@ export function settleDocumentRecordInMutation(input: {
     state.pendingBaseVersion =
       result.record.pendingBaseVersion ?? result.record.snapshotEndVersion;
   }
-  if (previousDocumentId !== result.record.documentId) {
-    state.effects.registerDocumentIdentity(
-      state.runtime.state.domainScope,
-      result.record.id,
-      result.record.documentId,
-    );
-  }
-  return { supersededReloadInstalled: false };
+  const identityChanged = previousDocumentId !== result.record.documentId;
+  return {
+    flushEffects: () => {
+      if (
+        identityChanged &&
+        state.record?.documentId === result.record.documentId
+      ) {
+        state.effects.registerDocumentIdentity(
+          state.runtime.state.domainScope,
+          result.record.id,
+          result.record.documentId,
+        );
+      }
+    },
+    kind: "settled",
+  };
 }
 
-export function installSupersededDocumentReload(input: {
+function installSupersededDocumentReload(input: {
   durableRecord: DurableDocumentRecord;
   historyRestoreState: DurableHistory | undefined;
   previousDocumentId: string | null;
   registerIdentityChange: boolean;
   state: DocumentStoreState;
-}): DocumentState {
+}): () => void {
   if (input.historyRestoreState === undefined) {
     throw new Error("Superseded document state omitted its durable history");
   }
@@ -146,7 +169,7 @@ export function installSupersededDocumentReload(input: {
   let installed = false;
   try {
     importDurableDocumentHistory(replacementDoc, input.historyRestoreState);
-    installDurableDocumentReload({
+    const flushEffects = installDurableDocumentReload({
       durableRecord: input.durableRecord,
       previousDocumentId: input.previousDocumentId,
       preserveQueuedWritesWhenIdentityMatches: true,
@@ -155,7 +178,7 @@ export function installSupersededDocumentReload(input: {
       state: input.state,
     });
     installed = true;
-    return replacementDoc;
+    return flushEffects;
   } finally {
     if (!installed && input.state.doc !== replacementDoc) {
       replacementDoc.free();
@@ -170,7 +193,7 @@ function installReloadedDurableDocument(input: {
   preserveQueuedWritesWhenIdentityMatches: boolean;
   sameIdentitySnapshot?: Uint8Array | undefined;
   state: DocumentStoreState;
-}): boolean {
+}): (() => void) | null {
   const { durableRecord, expectedGeneration, state } = input;
   const replacementDoc = createFreshPeerStoredDocument();
   let installed = false;
@@ -189,10 +212,10 @@ function installReloadedDurableDocument(input: {
     // installing that record/frontier beside the rebuilt CRDT.
     importDurableDocumentHistory(replacementDoc, input.historyRestoreState);
     if (!isDocumentStoreSyncGenerationCurrent(state, expectedGeneration)) {
-      return false;
+      return null;
     }
 
-    installDurableDocumentReload({
+    const flushEffects = installDurableDocumentReload({
       durableRecord,
       preserveQueuedWritesWhenIdentityMatches:
         input.preserveQueuedWritesWhenIdentityMatches,
@@ -201,7 +224,7 @@ function installReloadedDurableDocument(input: {
       state,
     });
     installed = true;
-    return true;
+    return flushEffects;
   } finally {
     if (!installed && state.doc !== replacementDoc) replacementDoc.free();
   }
@@ -218,7 +241,7 @@ export async function reloadDocumentFromDurableHistory(input: {
     return false;
   }
 
-  return retryWhileDatabaseBusy(
+  const flushEffects = await retryWhileDatabaseBusy(
     () =>
       runSerializedSqlMutation(
         state.runtime.infra.execSql,
@@ -226,7 +249,7 @@ export async function reloadDocumentFromDurableHistory(input: {
           if (
             !isDocumentStoreSyncGenerationCurrent(state, expectedGeneration)
           ) {
-            return false;
+            return null;
           }
           const { document: durableRecord, historyRestoreState } =
             await state.persistence.loadDocumentWithHistoryRestoreState(
@@ -235,7 +258,7 @@ export async function reloadDocumentFromDurableHistory(input: {
             );
           if (!durableRecord) {
             markDocumentStoreRemoved(state);
-            return false;
+            return null;
           }
           return installReloadedDurableDocument({
             durableRecord,
@@ -259,4 +282,7 @@ export async function reloadDocumentFromDurableHistory(input: {
       },
     },
   );
+  if (!flushEffects) return false;
+  flushEffects();
+  return true;
 }

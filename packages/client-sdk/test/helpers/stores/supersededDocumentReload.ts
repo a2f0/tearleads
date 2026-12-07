@@ -3,6 +3,7 @@ import { createDocument, getTextValue, importSnapshot } from "@tearleads/loro";
 import { createTestExecSql } from "@tearleads/test-utils";
 import type { BlobStore } from "../../../src/data/blobs/blobContracts";
 import { sqlDocumentsPersistence } from "../../../src/data/persistence/documents/documentsPersistence";
+import { createExecSql } from "../../../src/data/sqlite/sqlExec";
 import {
   createRemoteHistoryFixture,
   noopDocumentStorePersistenceEffects,
@@ -108,17 +109,32 @@ async function prepareSupersededSyncAttempt(input: {
  */
 export async function openSupersededReloadFixture(input: {
   readonly blobStore?: BlobStore;
+  readonly logError?: (message: string | Error, cause?: unknown) => void;
   readonly name: string;
+  readonly onSqlStatement?: (sql: string) => void;
   readonly wrapPersistence?: (
     base: DocumentsPersistence,
   ) => DocumentsPersistence;
 }) {
-  const { close, execSql } = await createTestExecSql(input.name);
-  await sqlDocumentsPersistence.ensureSchema(execSql);
+  const { close, execSql: rawExecSql } = await createTestExecSql(input.name);
+  const execSql = input.onSqlStatement
+    ? createExecSql({
+        exec: async ({ bind, rowMode, sql }) => {
+          input.onSqlStatement?.(sql);
+          const rows = await rawExecSql(
+            sql,
+            bind,
+            rowMode ? { rowMode } : undefined,
+          );
+          return { rows };
+        },
+      })
+    : rawExecSql;
+  await sqlDocumentsPersistence.ensureSchema(rawExecSql);
   const fixture = await createRemoteHistoryFixture();
   const localId = `${input.name}-local`;
   await seedInitialFixtureDocument({
-    execSql,
+    execSql: rawExecSql,
     fixture,
     localId,
     name: input.name,
@@ -128,12 +144,17 @@ export async function openSupersededReloadFixture(input: {
     fixture,
     requireRawHistory: false,
   });
-  const runtime = input.blobStore
-    ? {
-        ...baseRuntime,
-        infra: { ...baseRuntime.infra, blobStore: input.blobStore },
-      }
-    : baseRuntime;
+  const runtime = {
+    ...baseRuntime,
+    infra: {
+      ...baseRuntime.infra,
+      ...(input.blobStore ? { blobStore: input.blobStore } : {}),
+    },
+    util: {
+      ...baseRuntime.util,
+      ...(input.logError ? { logError: input.logError } : {}),
+    },
+  };
   const persistence = input.wrapPersistence
     ? input.wrapPersistence(sqlDocumentsPersistence)
     : sqlDocumentsPersistence;

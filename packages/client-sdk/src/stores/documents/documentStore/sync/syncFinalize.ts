@@ -191,7 +191,6 @@ async function persistSyncedDocument(
   const { synced } = syncAttempt;
   const updates = synced.decryptedUpdates;
   const candidate = currentDoc.fork();
-  const previousDocumentId = state.record?.documentId ?? null;
   const isCurrent = () =>
     isDocumentStoreSyncGenerationCurrent(state, generation);
   const scope = { appKind: DOCUMENTS_APP_KIND, localId: state.localId };
@@ -264,7 +263,6 @@ async function persistSyncedDocument(
       state,
       currentDoc,
       persisted,
-      previousDocumentId,
       options,
       isCurrent,
     );

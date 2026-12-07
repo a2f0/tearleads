@@ -18,7 +18,7 @@ import { documentSummaryFromRecord } from "../documentRecordSummary";
 import { requestDocumentStoreSync } from "../registry";
 import { maybeCompactDocumentHistory } from "./history/documentHistoryCompaction";
 import {
-  installSupersededDocumentReload,
+  type DocumentMutationSettlement,
   settleDocumentRecordInMutation,
 } from "./history/durableDocumentReload";
 import { runDocumentOrphanMaintenance } from "./orphanMaintenance";
@@ -87,9 +87,9 @@ type PersistDocumentRecordOptions = SaveDocumentRecordOptions & {
   reloadOnSuperseded?: boolean | undefined;
 };
 
-// Superseded records whose replacement document already installed inside
-// `saveDocumentRecord`'s SQL mutation lock.
-const reloadedPersistedRecords = new WeakSet<PersistedDocumentRecord>();
+type SaveMutationSettlement =
+  | { readonly kind: "unsettled" }
+  | DocumentMutationSettlement;
 
 function createSaveCurrencyGuards(
   state: DocumentStoreState,
@@ -159,8 +159,9 @@ export async function saveDocumentRecord(
     previousDocumentId,
     state,
   });
-  let settledInMutation = false;
-  let supersededReloadInstalled = false;
+  const settlementRef: { current: SaveMutationSettlement } = {
+    current: { kind: "unsettled" },
+  };
   const persistenceInput = {
     acceptedPendingUpdateIds: options.acceptedPendingUpdateIds,
     attachmentRemoval: options.attachmentRemoval,
@@ -187,13 +188,12 @@ export async function saveDocumentRecord(
     ) => {
       createdIdentityHooks.onSettledInMutation(result);
       if (!isCurrent()) return;
-      settledInMutation = true;
-      ({ supersededReloadInstalled } = settleDocumentRecordInMutation({
+      settlementRef.current = settleDocumentRecordInMutation({
         previousDocumentId,
         reloadOnSuperseded: options.reloadOnSuperseded === true,
         result,
         state,
-      }));
+      });
     },
     // Persist the durable outgoing-delta marker with every snapshot write so a
     // restart restores it (see initializeDocumentStore). A device-first
@@ -218,10 +218,11 @@ export async function saveDocumentRecord(
     void runDocumentOrphanMaintenance(state);
     return null;
   }
-  if (!settledInMutation) return null;
+  const settlement = settlementRef.current;
+  if (settlement.kind === "unsettled") return null;
+  settlement.flushEffects();
   const persistedRecord = toPersistedDocumentRecord(persistedDocumentState);
-  if (supersededReloadInstalled) {
-    reloadedPersistedRecords.add(persistedRecord);
+  if (settlement.kind === "reloaded") {
     return persistedRecord;
   }
   if (!isContextCurrent()) return null;
@@ -249,7 +250,6 @@ export async function persistDocument(
     expectedGeneration,
     options.stillCurrent,
   );
-  const previousDocumentId = state.record?.documentId ?? null;
   const persistedRecord = await saveDocumentRecord(
     state,
     currentDoc,
@@ -262,7 +262,6 @@ export async function persistDocument(
     state,
     currentDoc,
     persistedRecord,
-    previousDocumentId,
     options,
     isCurrent,
     isContextCurrent,
@@ -274,29 +273,17 @@ export async function publishPersistedDocument(
   state: DocumentStoreState,
   currentDoc: DocumentState,
   persistedRecord: PersistedDocumentRecord | null,
-  previousDocumentId: string | null,
   options: SaveDocumentRecordOptions,
   isCurrent: () => boolean,
   isContextCurrent: () => boolean = isCurrent,
 ): Promise<PersistedDocumentRecord | null> {
   if (!persistedRecord) return null;
-  if (reloadedPersistedRecords.has(persistedRecord)) {
-    return persistedRecord;
-  }
-
   if (
     persistedRecord.syncIdentitySuperseded ||
     persistedRecord.pullContinuationSuperseded
   ) {
-    if (!isCurrent()) return null;
-    // Fallback when a caller invoked saveDocumentRecord without in-lock reload.
-    installSupersededDocumentReload({
-      durableRecord: persistedRecord.record,
-      historyRestoreState: persistedRecord.historyRestoreState,
-      previousDocumentId,
-      registerIdentityChange: false,
-      state,
-    });
+    // Superseded saves already installed the winning durable history inside
+    // `saveDocumentRecord`'s serialized SQL mutation.
     return persistedRecord;
   }
 

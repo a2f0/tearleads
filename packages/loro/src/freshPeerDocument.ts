@@ -1,8 +1,17 @@
 import { LoroDoc } from "loro-crdt";
 import { recordChangeTimestamps } from "./changeTimestamps";
 
-function isPeerIdString(value: string): value is `${number}` {
+export function isPeerIdString(value: string): value is `${number}` {
   return /^\d+$/.test(value);
+}
+
+export function peerIdFromBytes(bytes: Uint8Array): `${number}` {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const peerId = (view.getBigUint64(0, false) || 1n).toString();
+  if (!isPeerIdString(peerId)) {
+    throw new Error("Failed to derive a numeric peer ID.");
+  }
+  return peerId;
 }
 
 /**
@@ -14,13 +23,8 @@ function isPeerIdString(value: string): value is `${number}` {
 export function createFreshPeerDocument(): LoroDoc {
   const bytes = new Uint8Array(8);
   crypto.getRandomValues(bytes);
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  const peerId = (view.getBigUint64(0, false) || 1n).toString();
-  if (!isPeerIdString(peerId)) {
-    throw new Error("Failed to derive a numeric peer ID.");
-  }
   const doc = new LoroDoc();
-  doc.setPeerId(peerId);
+  doc.setPeerId(peerIdFromBytes(bytes));
   recordChangeTimestamps(doc);
   return doc;
 }

@@ -60,7 +60,7 @@ function isRetryableReloadBusyError(
 }
 
 export type LocalWritePersistOutcome =
-  | { readonly kind: "committed"; readonly persisted: PersistedDocumentRecord }
+  | { readonly kind: "committed" }
   | { readonly kind: "retry" }
   | { readonly kind: "stop" };
 
@@ -105,7 +105,7 @@ export async function runLocalWritePersistStep(input: {
       : { kind: "stop" };
   }
   return isCommittedDocumentPersist(persisted)
-    ? { kind: "committed", persisted }
+    ? { kind: "committed" }
     : { kind: "stop" };
 }
 

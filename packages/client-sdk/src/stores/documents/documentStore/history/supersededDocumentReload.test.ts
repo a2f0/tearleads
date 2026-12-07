@@ -12,6 +12,8 @@ import { setDocumentStoreIcon } from "../icon/iconMutation";
 import { setDocumentStructuredFields, setDocumentText } from "../mutations";
 import { addRowToDocumentStore } from "../rows";
 import type { DocumentStoreState } from "../state";
+import { captureDocumentStoreSyncGeneration } from "../sync/syncGeneration";
+import { reloadDocumentFromDurableHistory } from "./durableDocumentReload";
 import { restoreDocumentStoreContent } from "./restoreContent";
 
 type ReloadPausePoint =
@@ -251,12 +253,6 @@ test("superseded reload after an edit commits does not duplicate rows or lose at
       },
     ]);
     await commitReached.promise;
-    const { reloadDocumentFromDurableHistory } = await import(
-      "./durableDocumentReload"
-    );
-    const { captureDocumentStoreSyncGeneration } = await import(
-      "../sync/syncGeneration"
-    );
     const liveDoc = env.state.doc;
     if (!liveDoc) throw new Error("Expected live doc");
     const gen = captureDocumentStoreSyncGeneration(env.state, liveDoc);
@@ -277,8 +273,94 @@ test("superseded reload after an edit commits does not duplicate rows or lose at
   }
 });
 
-test("superseded reload re-applies in-flight structured field, row, icon, and restore writes", async () => {
-  for (const kind of ["fields", "row", "icon", "restore"] as const) {
+test("post-commit reload lifts deferInitialUpdate and respects deferRemoteSync", async () => {
+  let holdNextCommit = false;
+  let commitReached = Promise.withResolvers<void>();
+  let releaseCommit = Promise.withResolvers<void>();
+
+  const env = await openSupersededReloadFixture({
+    name: "superseded-reload-defer-flags",
+    wrapPersistence: (base) => ({
+      ...base,
+      async commitDocumentMutation(...args) {
+        const result = await base.commitDocumentMutation(...args);
+        if (holdNextCommit) {
+          holdNextCommit = false;
+          commitReached.resolve();
+          await releaseCommit.promise;
+        }
+        return result;
+      },
+    }),
+  });
+
+  try {
+    // 1. A committed write followed by a same-identity reload lifts deferInitialUpdate.
+    env.state.deferInitialUpdate = true;
+    holdNextCommit = true;
+    const textWrite = setDocumentText(
+      env.state,
+      noopSchedule,
+      "lifts deferInitialUpdate",
+    );
+    await commitReached.promise;
+    const finalized = env.finalize();
+    await flushMicrotasksUntil(() => env.state.doc === env.initialDoc);
+    env.syncRequests.count = 0;
+    releaseCommit.resolve();
+    await Promise.all([textWrite, finalized]);
+    expect(env.state.doc).not.toBe(env.initialDoc);
+    expect(env.state.deferInitialUpdate).toBe(false);
+    expect(env.syncRequests.count).toBeGreaterThan(0);
+
+    // 2. A committed deferRemoteSync write followed by a same-identity reload
+    // skips requesting remote sync and does not clear unsaved edits on the new doc.
+    commitReached = Promise.withResolvers<void>();
+    releaseCommit = Promise.withResolvers<void>();
+    holdNextCommit = true;
+    const docBeforeDeferred = env.state.doc;
+    if (!docBeforeDeferred) throw new Error("Expected live doc");
+    const gen = captureDocumentStoreSyncGeneration(
+      env.state,
+      docBeforeDeferred,
+    );
+    if (!gen) throw new Error("Expected live generation");
+    const deferredWrite = setDocumentStructuredFields(
+      env.state,
+      noopSchedule,
+      "contact",
+      { firstName: "Deferred" },
+      { deferRemoteSync: true },
+    );
+    await commitReached.promise;
+    env.syncRequests.count = 0;
+    const reload = reloadDocumentFromDurableHistory({
+      expectedGeneration: gen,
+      preserveQueuedWritesWhenIdentityMatches: true,
+      state: env.state,
+    }).then((reloaded) => {
+      // Simulate a fresh unsaved edit on the replacement doc before the old
+      // deferred write's post-persist tail executes.
+      env.state.unsavedLocalEdits = true;
+      return reloaded;
+    });
+    releaseCommit.resolve();
+    const [, reloaded] = await Promise.all([deferredWrite, reload]);
+    expect(reloaded).toBe(true);
+    expect(env.state.doc).not.toBe(docBeforeDeferred);
+    expect(env.syncRequests.count).toBe(0);
+    expect(env.state.unsavedLocalEdits).toBe(true);
+    expect(env.state.snapshot.structuredFields).toMatchObject({
+      firstName: "Deferred",
+    });
+  } finally {
+    releaseCommit.resolve();
+    env.close();
+  }
+});
+
+for (const kind of ["fields", "row", "icon", "restore"] as const) {
+  test(`superseded reload re-applies in-flight ${kind} write`, async () => {
     let holdHistory = false;
     const entered = Promise.withResolvers<void>();
     const release = Promise.withResolvers<void>();
@@ -371,5 +453,5 @@ test("superseded reload re-applies in-flight structured field, row, icon, and re
       release.resolve();
       env.close();
     }
-  }
-});
+  });
+}
