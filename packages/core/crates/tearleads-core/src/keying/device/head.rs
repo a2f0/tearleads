@@ -11,9 +11,7 @@ use crate::keying::limits::{MAX_USER_DEVICE_STATE_VERSION, MAX_USER_KEY_EPOCH};
 use crate::keying::reader::{
     assert_exact_keys, read_hash_string, read_positive_integer, read_string,
 };
-use crate::keying::{
-    Draft, JsString, JsType, JsValue, KeyingResult, KeyingVerificationCode, refuse,
-};
+use crate::keying::{Draft, JsString, JsValue, KeyingResult, KeyingVerificationCode, refuse};
 
 const LABEL: &str = "referenced user device head";
 const CHECKPOINT_LABEL: &str = "user device state checkpoint";
@@ -332,8 +330,10 @@ impl ChainHistory {
     }
 
     /// `assertUserDeviceChainExtendsCheckpoint`: the chain holds the state a
-    /// device last accepted for the user. A checkpoint JavaScript reads as
-    /// false is no checkpoint.
+    /// device last accepted for the user. `null` and `undefined` are no
+    /// checkpoint. The TypeScript takes anything else JavaScript reads as
+    /// false for none too; its type has no such value, and a caller that
+    /// holds one decides that before it calls this.
     ///
     /// # Errors
     ///
@@ -341,13 +341,7 @@ impl ChainHistory {
     /// another user's; `rollback` for a chain older than the checkpoint; and
     /// `equivocation` for another state at the checkpoint's version.
     pub fn assert_extends_checkpoint(&self, checkpoint: JsValue<'_>) -> KeyingResult<()> {
-        let falsy = match checkpoint.classify() {
-            JsType::Undefined | JsType::Null | JsType::Bool(false) => true,
-            JsType::Number(number) => number == 0.0 || number.is_nan(),
-            JsType::String(text) => text.is_empty(),
-            _ => false,
-        };
-        if falsy {
+        if checkpoint.is_null() || checkpoint.is_undefined() {
             return Ok(());
         }
         let record = assert_exact_keys(

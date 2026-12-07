@@ -57,7 +57,7 @@ pub fn read_uuid<'t>(record: JsRecord<'t>, key: &str, label: &str) -> KeyingResu
 #[must_use]
 pub fn is_canonical_base64_of_length(text: &str, bytes: usize) -> bool {
     let spelled = text.as_bytes();
-    if spelled.len() != bytes.div_ceil(3) * 4 {
+    if bytes.div_ceil(3).checked_mul(4) != Some(spelled.len()) {
         return false;
     }
     let padding = (3 - bytes % 3) % 3;

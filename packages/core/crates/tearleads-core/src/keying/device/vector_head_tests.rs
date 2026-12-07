@@ -219,9 +219,12 @@ fn pairing_operation<'t>(operation: &str, args: Arguments<'t>) -> KeyingResult<D
             };
             Ok(Draft::object([
                 ("version", 1_u32.into()),
-                ("pairingId", token.pairing_id.into()),
-                ("pairingNonceHex", token.pairing_nonce_hex.into()),
-                ("commitmentHex", token.commitment_hex.into()),
+                ("pairingId", token.pairing_id.to_string().into()),
+                (
+                    "pairingNonceHex",
+                    token.pairing_nonce_hex.to_string().into(),
+                ),
+                ("commitmentHex", token.commitment_hex.to_string().into()),
             ]))
         }
         "formatDevicePairingToken" => {
@@ -231,6 +234,7 @@ fn pairing_operation<'t>(operation: &str, args: Arguments<'t>) -> KeyingResult<D
                 passed(token.get("pairingNonceHex")),
                 passed(token.get("commitmentHex")),
             )?
+            .to_string()
             .into())
         }
         "formatDevicePairingSasCode" => {

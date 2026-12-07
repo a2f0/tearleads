@@ -119,7 +119,9 @@ export function verifyUserDeviceStateBundle(input: {
       input.progress,
       verified?.advance,
     );
-    if (!verified || !progress) {
+    // A bundle has one link, so its advance has a head: an answer without
+    // one read no link, and the chain given is not the chain verified.
+    if (!verified?.advance?.head || !progress) {
       throw new Error("@tearleads/core accepted a bundle of no state");
     }
     return { progress, ...headArtifactsFromValue(verified.artifacts) };

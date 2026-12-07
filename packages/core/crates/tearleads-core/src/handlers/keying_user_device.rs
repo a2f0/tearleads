@@ -269,3 +269,7 @@ mod chain_tests;
 #[cfg(test)]
 #[path = "keying_user_device_bundle_tests.rs"]
 mod bundle_tests;
+
+#[cfg(test)]
+#[path = "keying_user_device_artifact_tests.rs"]
+mod artifact_tests;

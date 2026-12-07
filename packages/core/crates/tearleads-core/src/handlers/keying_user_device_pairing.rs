@@ -24,9 +24,9 @@ pub(super) fn parse_device_pairing_token_rpc(
     ParseDevicePairingTokenResponse {
         token: parse_device_pairing_token(&request.raw).map(|token| {
             proto::DevicePairingTokenValue {
-                pairing_id: token.pairing_id,
-                pairing_nonce_hex: token.pairing_nonce_hex,
-                commitment_hex: token.commitment_hex,
+                pairing_id: token.pairing_id.to_string(),
+                pairing_nonce_hex: token.pairing_nonce_hex.to_string(),
+                commitment_hex: token.commitment_hex.to_string(),
             }
         }),
     }
@@ -47,7 +47,7 @@ pub(super) fn format_device_pairing_token_rpc(
     );
     Ok(FormatDevicePairingTokenResponse {
         outcome: Some(match formatted {
-            Ok(value) => Outcome::Value(value),
+            Ok(value) => Outcome::Value(value.to_string()),
             Err(refusal) => Outcome::Refusal(refusal.into()),
         }),
     })

@@ -90,7 +90,7 @@ function referenceCases(scene: UserDeviceVectorScene): KeyingVectorCase[] {
     ...named(HEADS, {
       "no heads": { values: [] },
       "two heads": { values: [other, head] },
-      "two heads in order": { values: [head, other].sort() },
+      "two heads in the other order": { values: [head, other] },
       "one user twice": { values: [head, earlier] },
       "a head that is no head after a repeated user": {
         values: [head, head, null],

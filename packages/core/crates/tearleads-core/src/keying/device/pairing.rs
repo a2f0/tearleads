@@ -4,6 +4,8 @@
 //! its keys) out of the server's reach, signs its request with its own key,
 //! and is answered with a tag only the holder of the nonce could compute.
 
+use hmac::{Hmac, KeyInit, Mac};
+use sha2::Sha256;
 use zeroize::Zeroizing;
 
 use crate::hash::hmac_sha256;
@@ -47,36 +49,39 @@ pub fn js_trim(text: &str) -> &str {
 /// `text` trimmed and in lowercase, if that is `length` hex digits. Only an
 /// ASCII letter lowercases to a hex digit, so lowering ASCII is all of
 /// `toLowerCase()` that can matter.
-fn lower_hex(text: &str, length: usize) -> Option<String> {
-    let lowered = js_trim(text).to_ascii_lowercase();
-    let hex = lowered.len() == length
-        && lowered
-            .bytes()
-            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'));
-    hex.then_some(lowered)
+///
+/// The text may be a secret, the pairing nonce, so no copy is made of one
+/// that is not hex of its length, and the copy made is wiped when dropped.
+fn lower_hex(text: &str, length: usize) -> Option<Zeroizing<String>> {
+    let trimmed = js_trim(text);
+    let hex = trimmed.len() == length && trimmed.bytes().all(|byte| byte.is_ascii_hexdigit());
+    hex.then(|| Zeroizing::new(trimmed.to_ascii_lowercase()))
 }
 
-fn hex_bytes(hex: &str) -> Vec<u8> {
+fn hex_bytes(hex: &str) -> Zeroizing<Vec<u8>> {
     let nibble = |byte: u8| match byte {
         b'0'..=b'9' => byte - b'0',
         _ => byte.wrapping_sub(b'a').wrapping_add(10),
     };
     let (pairs, _) = hex.as_bytes().as_chunks::<2>();
-    pairs
-        .iter()
-        .map(|[high, low]| (nibble(*high) << 4) | nibble(*low))
-        .collect()
+    Zeroizing::new(
+        pairs
+            .iter()
+            .map(|[high, low]| (nibble(*high) << 4) | nibble(*low))
+            .collect(),
+    )
 }
 
-/// What a pairing token holds, in lowercase hex.
+/// What a pairing token holds, in lowercase hex. The nonce is a secret, so
+/// every part is wiped when the token is dropped.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DevicePairingToken {
     /// The rendezvous id: 32 hex digits.
-    pub pairing_id: String,
+    pub pairing_id: Zeroizing<String>,
     /// The pairing nonce: 32 hex digits. It never reaches the server.
-    pub pairing_nonce_hex: String,
+    pub pairing_nonce_hex: Zeroizing<String>,
     /// The commitment to the new device's keys: 64 hex digits.
-    pub commitment_hex: String,
+    pub commitment_hex: Zeroizing<String>,
 }
 
 impl DevicePairingToken {
@@ -117,12 +122,12 @@ pub fn format_device_pairing_token(
     pairing_id: &str,
     pairing_nonce_hex: &str,
     commitment_hex: &str,
-) -> KeyingResult<String> {
+) -> KeyingResult<Zeroizing<String>> {
     match DevicePairingToken::of(pairing_id, pairing_nonce_hex, commitment_hex) {
-        Some(token) => Ok(format!(
+        Some(token) => Ok(Zeroizing::new(format!(
             "{TOKEN_PREFIX}{}:{}:{}",
-            token.pairing_id, token.pairing_nonce_hex, token.commitment_hex
-        )),
+            *token.pairing_id, *token.pairing_nonce_hex, *token.commitment_hex
+        ))),
         None => refuse_error("Invalid device pairing token fields."),
     }
 }
@@ -236,7 +241,7 @@ fn approval_tag(approval: JsValue<'_>, nonce_hex: &str) -> KeyingResult<Zeroizin
     let Some(approval) = approval.as_record() else {
         return refuse_error("device pairing approval must be an object");
     };
-    let nonce = Zeroizing::new(hex_bytes(nonce_hex));
+    let nonce = hex_bytes(nonce_hex);
     hmac_sha256(&nonce, approval_message(approval)?.as_bytes())
         .map_err(|error| KeyingRefusal::error(error.to_string()))
 }
@@ -253,7 +258,7 @@ pub fn device_pairing_approval_tag(
     approval: JsValue<'_>,
     pairing_nonce_hex: &str,
 ) -> KeyingResult<Zeroizing<[u8; 32]>> {
-    let Some(nonce) = lower_hex(pairing_nonce_hex, 32).map(Zeroizing::new) else {
+    let Some(nonce) = lower_hex(pairing_nonce_hex, 32) else {
         return refuse_error("Device pairing nonce must be 32 hex characters.");
     };
     approval_tag(approval, &nonce)
@@ -271,16 +276,17 @@ pub fn verify_device_pairing_approval_tag(
     pairing_nonce_hex: &str,
     approval_tag_hex: &str,
 ) -> KeyingResult<bool> {
-    let nonce = lower_hex(pairing_nonce_hex, 32).map(Zeroizing::new);
+    let nonce = lower_hex(pairing_nonce_hex, 32);
     let (Some(nonce), Some(provided)) = (nonce, lower_hex(approval_tag_hex, 64)) else {
         return Ok(false);
     };
-    let expected = approval_tag(approval, &nonce)?;
-    let difference = expected
-        .iter()
-        .zip(hex_bytes(&provided))
-        .fold(0_u8, |difference, (left, right)| {
-            difference | (left ^ right)
-        });
-    Ok(difference == 0)
+    let Some(approval) = approval.as_record() else {
+        return refuse_error("device pairing approval must be an object");
+    };
+    let signed = approval_message(approval)?;
+    // The comparison is the HMAC implementation's, which is constant-time.
+    let mut mac = Hmac::<Sha256>::new_from_slice(&hex_bytes(&nonce))
+        .map_err(|_| KeyingRefusal::error("HMAC-SHA256 key was refused"))?;
+    mac.update(signed.as_bytes());
+    Ok(mac.verify_slice(&hex_bytes(&provided)).is_ok())
 }

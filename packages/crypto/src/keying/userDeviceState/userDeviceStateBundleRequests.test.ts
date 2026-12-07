@@ -199,3 +199,29 @@ test("an answer of the core that is not an advance is a fault, and never progres
     message: "@tearleads/core answered with no advance of a chain",
   });
 });
+
+test("a bundle's answer that advanced no chain is a fault, and never a bundle", async () => {
+  const { chain, previous, rotated } = await createRotatedUserDeviceChain();
+  const real = userDeviceStateClient.verifyUserDeviceStateBundle;
+  spyOn(
+    userDeviceStateClient,
+    "verifyUserDeviceStateBundle",
+  ).mockImplementation((request) => {
+    const response = real(request);
+    if (response.outcome.case === "value" && response.outcome.value.advance) {
+      response.outcome.value.advance.head = undefined;
+    }
+    return response;
+  });
+  // The chain given is verified, and is not the chain this bundle extends.
+  const result = await verifyUserDeviceStateBundle({
+    identity: chain.identity,
+    progress: previous,
+    bundle: rotated.bundle,
+  });
+  expect(outcome(result)).toEqual({
+    ok: false,
+    code: "invalid_shape",
+    message: "@tearleads/core accepted a bundle of no state",
+  });
+});

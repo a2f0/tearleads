@@ -10,6 +10,8 @@ import { userDeviceStateClient } from "../core/userDeviceStateClient";
 
 const TEXT_ENCODER = new TextEncoder();
 const PAIRING_BOUND = recordArtifactBound("device pairing commitment");
+/** Longer than a token, which is the longest text pairing accepts. */
+const MAX_PAIRING_TEXT_LENGTH = 256;
 const REQUEST_BOUND = recordArtifactBound("device pairing request");
 const APPROVAL_BOUND = recordArtifactBound("device pairing approval");
 
@@ -60,7 +62,11 @@ function pairingRequestMessage(input: DevicePairingRequestInput): Uint8Array {
  * string, which is none either.
  */
 function crossing(text: string): string {
-  return text.isWellFormed() ? text : "";
+  if (!text.isWellFormed()) return "";
+  // The core trims too. Trimming here bounds what crosses: nothing pairing
+  // accepts is as long as a token, however much white space is around it.
+  const trimmed = text.trim();
+  return trimmed.length > MAX_PAIRING_TEXT_LENGTH ? "" : trimmed;
 }
 
 /** Generates a 128-bit random pairing nonce (32 lowercase hex characters). */
@@ -94,7 +100,17 @@ export function verifyDevicePairingRequest(
 ): boolean {
   const { obligations, outcome } =
     userDeviceStateClient.verifyDevicePairingRequest({
-      request: encodeArtifactJson(input, REQUEST_BOUND),
+      // Only what a request is crosses: whatever else its holder keeps
+      // beside it stays here.
+      request: encodeArtifactJson(
+        {
+          deviceId: input.deviceId,
+          signingPublicKey: input.signingPublicKey,
+          encapsulationPublicKey: input.encapsulationPublicKey,
+          selfSignature: input.selfSignature,
+        },
+        REQUEST_BOUND,
+      ),
     });
   if (outcome.case !== "value") {
     return throwCoreRefusal(outcome.value);
