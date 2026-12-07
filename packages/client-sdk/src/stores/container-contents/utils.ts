@@ -14,6 +14,21 @@ function hasContainerMetadata(containerState: ContainerState): boolean {
   }
 }
 
+/**
+ * Whether this device holds the folder's metadata. False for a remote folder
+ * that a listing discovered and whose metadata document has not been
+ * downloaded yet: its name and icon are placeholders until then, not values
+ * the folder holds, so nothing may be decided from them or written back.
+ * Published as `ContainerNode.metadataReady`.
+ */
+export function isContainerMetadataReady(
+  containerState: ContainerState,
+): boolean {
+  return (
+    !containerState.record.documentId || hasContainerMetadata(containerState)
+  );
+}
+
 function hasPendingContainerTimestamp(container: ContainerRecord): boolean {
   const localUpdatedAt = container.localUpdatedAt ?? null;
   const serverUpdatedAt = container.serverUpdatedAt ?? null;
@@ -35,7 +50,7 @@ export function toContainerNode(containerState: ContainerState): ContainerNode {
     id: container.id,
     kind: "container",
     metadataDocumentId: container.metadataDocumentId ?? record.documentId,
-    metadataReady: !record.documentId || hasContainerMetadata(containerState),
+    metadataReady: isContainerMetadataReady(containerState),
     name: container.name,
     organizationId: container.organizationId,
     parentId: container.parentId,

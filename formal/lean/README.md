@@ -2,16 +2,17 @@
 
 A Lean 4 proof layer for the keying transparency log, Gate F3 of #2192. Lean
 never runs in production. The package states and proves properties of a model
-of the TypeScript Merkle code, and binds that model to the production code
-through a committed vector fixture that the TypeScript verifiers replay.
+of the Merkle engine in the Rust core, and binds that model to the engine
+through a committed vector fixture that `cargo test` replays through the Rust
+and the crypto package's tests replay through its TypeScript callers.
 
 ## Layout
 
 | Module | Production counterpart |
 | --- | --- |
-| [`Tearleads/Transparency/Tree.lean`](Tearleads/Transparency/Tree.lean) | `computeTransparencyMerkleRoot`, `largestPowerOfTwoLessThan`, and the empty and node hashes in [`transparencyTree.ts`](../../packages/crypto/src/keying/transparency/transparencyTree.ts) |
-| [`Tearleads/Transparency/Generate.lean`](Tearleads/Transparency/Generate.lean) | [`createTransparencyInclusionProof`](../../packages/crypto/src/keying/transparency/transparencyTree.ts) and [`createTransparencyConsistencyProof`](../../packages/crypto/src/keying/transparency/transparencyTree.ts) |
-| [`Tearleads/Transparency/Verify.lean`](Tearleads/Transparency/Verify.lean) | `assertTransparencyInclusion` and `assertTransparencyConsistency` in [`transparencyProofs.ts`](../../packages/crypto/src/keying/transparency/transparencyProofs.ts), check for check, with the same refusal codes |
+| [`Tearleads/Transparency/Tree.lean`](Tearleads/Transparency/Tree.lean) | [`merkle_root`](../../packages/core/crates/tearleads-core/src/transparency/tree.rs) and [`largest_power_of_two_less_than`](../../packages/core/crates/tearleads-core/src/transparency/tree.rs), and [`empty_tree_hash`](../../packages/core/crates/tearleads-core/src/transparency/frame.rs) and [`node_hash`](../../packages/core/crates/tearleads-core/src/transparency/frame.rs) |
+| [`Tearleads/Transparency/Generate.lean`](Tearleads/Transparency/Generate.lean) | [`create_inclusion_proof`](../../packages/core/crates/tearleads-core/src/transparency/tree.rs) and [`create_consistency_proof`](../../packages/core/crates/tearleads-core/src/transparency/tree.rs) |
+| [`Tearleads/Transparency/Verify.lean`](Tearleads/Transparency/Verify.lean) | [`verify_inclusion`](../../packages/core/crates/tearleads-core/src/transparency/verify.rs) and [`verify_consistency`](../../packages/core/crates/tearleads-core/src/transparency/verify.rs), check for check, with the same refusal codes |
 | [`Tearleads/Transparency/Theorems.lean`](Tearleads/Transparency/Theorems.lean) | The F3 theorem statements |
 | `*.lean` in [`formal/lean/Tearleads/Transparency/Proof/`](Tearleads/Transparency/Proof/) | Their proofs |
 | [`Tearleads/Transparency/Vectors.lean`](Tearleads/Transparency/Vectors.lean) | The cases in [`vectors/transparency.json`](vectors/transparency.json) |
@@ -98,14 +99,24 @@ the outcome the model reaches: `ok` or a
 - Cases labeled `empty-prefix-any-root` are accepted by design, because the
   empty tree is a prefix of every tree.
 
-[`transparencyLeanVectors.test.ts`](../../packages/crypto/src/keying/transparency/transparencyLeanVectors.test.ts)
-hashes the same ranges with the production domain hashes. It requires the
-production generators to produce every honest proof and the production verifiers
-to reach every recorded outcome, refusal code included. It runs in
-`test:protocol-conformance` and the crypto package tests. Restoring the #2186
-fold in
-[`transparencyProofs.ts`](../../packages/crypto/src/keying/transparency/transparencyProofs.ts)
-makes it fail at the `honest 5 → 6` case.
+Two suites replay the fixture. Each hashes the same ranges with the production
+domain hashes, requires the production generators to produce every honest proof,
+and requires the production verifiers to reach every recorded outcome, refusal
+code included:
+
+- [`lean_vectors.rs`](../../packages/core/crates/tearleads-core/src/transparency/lean_vectors.rs)
+  calls the Rust engine directly. It runs in `cargo test`
+  (`bun run --cwd packages/core test:rust`).
+- [`transparencyLeanVectors.test.ts`](../../packages/crypto/src/keying/transparency/transparencyLeanVectors.test.ts)
+  calls the `@tearleads/crypto` exports, which reach the same engine through
+  the core's `TransparencyService`, so it also covers the reading of untyped
+  input and the hexadecimal and integer conversions on the way. It runs in
+  `test:protocol-conformance` and the crypto package tests.
+
+Restoring the #2186 fold (dropping the `first == second` branch of
+`consistency_roots` in
+[`verify.rs`](../../packages/core/crates/tearleads-core/src/transparency/verify.rs))
+makes both fail at the `honest 5 → 6` case.
 
 ## Running
 
@@ -132,8 +143,9 @@ Both commands refuse `sorry`, `admit`, `native_decide`, `axiom`,
 included. `--wfail` catches `sorry`, but the others build without a warning.
 
 CI runs `check:protocol-proofs` in the `Lean proofs` job whenever this
-directory, its tooling, or the pinned toolchain changes. The replay suite runs
-on every change.
+directory, its tooling, or the pinned toolchain changes. The TypeScript replay
+runs on every change, and the Rust replay in the `Rust and WASM core` job
+whenever the core or the vector fixture changes.
 
 ## Limits
 
@@ -145,7 +157,7 @@ on every change.
 - Input normalization, log-id equality, and the proof-size versus
   checkpoint-size checks are outside the model. A proof's sizes are the
   checkpoint sizes.
-- The theorems hold for the model at every size, not for the TypeScript. The
+- The theorems hold for the model at every size, not for the Rust. The
   vectors bind the two only on sizes through 32 leaves and the mutation set:
   a production divergence that shows only on larger trees or other inputs is
   not caught by the replay.

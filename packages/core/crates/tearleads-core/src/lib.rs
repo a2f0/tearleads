@@ -13,6 +13,7 @@ pub mod hash;
 pub mod identity;
 /// FIPS 203 ML-KEM-1024 and FIPS 204 ML-DSA-87 post-quantum primitives.
 pub mod pqc;
+pub mod transparency;
 /// Keying verification refusal codes.
 pub mod verification;
 

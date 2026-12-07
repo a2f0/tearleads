@@ -1,0 +1,154 @@
+syntax = "proto3";
+
+package tearleads.core.v1;
+
+// The keying transparency log's Merkle tree: the RFC 9162 tree shape over
+// Tearleads domain-separated SHA-256 hashes, with inclusion and consistency
+// proofs.
+//
+// A digest is 32 raw bytes and a list of digests is their concatenation, so a
+// `bytes` field holding leaves, an audit path, or proof nodes is a whole
+// number of 32-byte digests. Leaf hashes, node hashes, and roots are public:
+// no message here carries a secret.
+//
+// A request the engine refuses on its merits (a proof that does not verify, an
+// index outside the tree) is answered with a `TransparencyRefusal`, not an RPC
+// error. An RPC error means the request itself was malformed.
+service TransparencyService {
+  rpc MerkleRoot(MerkleRootRequest) returns (MerkleRootResponse);
+  rpc MerkleNodeHash(MerkleNodeHashRequest) returns (MerkleNodeHashResponse);
+  rpc CreateInclusionProof(CreateInclusionProofRequest) returns (CreateInclusionProofResponse);
+  rpc CreateConsistencyProof(CreateConsistencyProofRequest) returns (CreateConsistencyProofResponse);
+  rpc VerifyInclusionProof(VerifyInclusionProofRequest) returns (VerifyInclusionProofResponse);
+  rpc VerifyConsistencyProof(VerifyConsistencyProofRequest) returns (VerifyConsistencyProofResponse);
+}
+
+// Why the engine refused a request. Each value is the keying verification
+// code of the same name.
+enum TransparencyRefusalCode {
+  TRANSPARENCY_REFUSAL_CODE_UNSPECIFIED = 0;
+  TRANSPARENCY_REFUSAL_CODE_EQUIVOCATION = 1;
+  TRANSPARENCY_REFUSAL_CODE_HASH_MISMATCH = 2;
+  TRANSPARENCY_REFUSAL_CODE_INVALID_SHAPE = 3;
+  TRANSPARENCY_REFUSAL_CODE_MISSING_DEPENDENCY = 4;
+  TRANSPARENCY_REFUSAL_CODE_OBJECT_MISMATCH = 5;
+  TRANSPARENCY_REFUSAL_CODE_ROLLBACK = 6;
+}
+
+message TransparencyRefusal {
+  TransparencyRefusalCode code = 1;
+  string message = 2;
+}
+
+// The engine accepted a proof. It says nothing more: its presence in a
+// verification response is the acceptance.
+message TransparencyAcceptance {}
+
+// A point in a log's history: the root over its first `tree_size` leaves.
+// `log_id` is compared as Unicode text, so a caller refuses an identifier
+// that is not well-formed Unicode before it would be sent.
+message TransparencyCheckpoint {
+  string log_id = 1;
+  uint64 tree_size = 2;
+  bytes root_hash = 3;
+}
+
+// The audit path from leaf `leaf_index` to the root of a `tree_size` tree,
+// ordered from the leaf's sibling up. At most 65 nodes cross: 64 is the
+// longest path any tree has, and one more is refused as an extra node.
+message TransparencyInclusionProof {
+  uint64 tree_size = 1;
+  uint64 leaf_index = 2;
+  bytes audit_path = 3;
+}
+
+// The RFC 9162 consistency proof that the first `previous_tree_size` leaves
+// of a `tree_size` tree are the earlier tree. At most 66 nodes cross: 65 is
+// the longest proof any pair of trees has, and one more is refused as an
+// extra node.
+message TransparencyConsistencyProof {
+  uint64 previous_tree_size = 1;
+  uint64 tree_size = 2;
+  bytes node_hashes = 3;
+}
+
+// The root over `leaf_hashes`. No leaves gives the empty-tree hash and one
+// leaf is its own root.
+message MerkleRootRequest {
+  bytes leaf_hashes = 1;
+}
+
+message MerkleRootResponse {
+  bytes root_hash = 1;
+}
+
+// The hash of the interior node over two child hashes.
+message MerkleNodeHashRequest {
+  bytes left_hash = 1;
+  bytes right_hash = 2;
+}
+
+message MerkleNodeHashResponse {
+  bytes node_hash = 1;
+}
+
+// The audit path for leaf `leaf_index` of the tree over `leaf_hashes`.
+message CreateInclusionProofRequest {
+  bytes leaf_hashes = 1;
+  uint64 leaf_index = 2;
+}
+
+message CreateInclusionProofResponse {
+  oneof outcome {
+    bytes audit_path = 1;
+    TransparencyRefusal refusal = 2;
+  }
+}
+
+// The consistency proof from the first `previous_tree_size` leaves to all of
+// `leaf_hashes`.
+message CreateConsistencyProofRequest {
+  bytes leaf_hashes = 1;
+  uint64 previous_tree_size = 2;
+}
+
+message CreateConsistencyProofResponse {
+  oneof outcome {
+    bytes node_hashes = 1;
+    TransparencyRefusal refusal = 2;
+  }
+}
+
+// Checks that `leaf_hash` is leaf `proof.leaf_index` of the tree `checkpoint`
+// commits to. The checkpoint's `log_id` is not consulted and may be empty.
+message VerifyInclusionProofRequest {
+  bytes leaf_hash = 1;
+  TransparencyCheckpoint checkpoint = 2;
+  TransparencyInclusionProof proof = 3;
+}
+
+// A response with no outcome is not a verdict, and callers treat it as a
+// failure.
+message VerifyInclusionProofResponse {
+  oneof outcome {
+    TransparencyAcceptance accepted = 1;
+    TransparencyRefusal refusal = 2;
+  }
+}
+
+// Checks that the tree at `previous_checkpoint` is a prefix of the tree at
+// `checkpoint`, both of one log.
+message VerifyConsistencyProofRequest {
+  TransparencyCheckpoint previous_checkpoint = 1;
+  TransparencyCheckpoint checkpoint = 2;
+  TransparencyConsistencyProof proof = 3;
+}
+
+// A response with no outcome is not a verdict, and callers treat it as a
+// failure.
+message VerifyConsistencyProofResponse {
+  oneof outcome {
+    TransparencyAcceptance accepted = 1;
+    TransparencyRefusal refusal = 2;
+  }
+}

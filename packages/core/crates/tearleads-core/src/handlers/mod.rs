@@ -8,6 +8,7 @@ mod core;
 mod hash;
 mod identity;
 mod pqc;
+mod transparency;
 
 use tearleads_proto::{DecodeError, v1 as proto};
 
@@ -41,6 +42,7 @@ pub(crate) fn route_rpc(method: &str, payload: &[u8]) -> Result<Vec<u8>, CoreErr
         dispatch_hash_service => hash::HashHandler,
         dispatch_identity_service => identity::IdentityHandler,
         dispatch_pqc_service => pqc::PqcHandler,
+        dispatch_transparency_service => transparency::TransparencyHandler,
     );
 
     Err(CoreError::Unimplemented(method.to_owned()))

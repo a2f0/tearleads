@@ -224,6 +224,9 @@ export interface ContainerContentsStore {
 }
 
 export interface EnsureSystemContainerOptions {
+  // The icon the folder should hold. A remote folder whose metadata has not
+  // been downloaded (`ContainerNode.metadataReady` is false) keeps what it
+  // has: its icon is not known until then.
   icon?: string | null | undefined;
   skipAdvancedManagedRoot?: boolean | undefined;
   // For local-first bootstrap paths where slow remote I/O must not block the

@@ -129,9 +129,18 @@ test("selects native, proof, and infrastructure checks without skipping their de
     proofs: false,
     terraform: false,
   });
+  // The core's tests replay the Lean vectors, so a change to the engine or to
+  // the vectors runs them. The Lean sources alone change neither.
+  for (const path of [
+    "packages/core/crates/tearleads-core/src/lib.rs",
+    "packages/core/crates/tearleads-core/src/transparency/verify.rs",
+    "formal/lean/vectors/transparency.json",
+  ]) {
+    expect(ciScopes([path]).core).toBe(true);
+  }
   expect(
-    ciScopes(["packages/core/crates/tearleads-core/src/lib.rs"]).core,
-  ).toBe(true);
+    ciScopes(["formal/lean/Tearleads/Transparency/Verify.lean"]).core,
+  ).toBe(false);
   expect(ciScopes(["packages/app-capacitor/ios/App/App.swift"]).native).toBe(
     true,
   );
@@ -155,9 +164,11 @@ test("selects native, proof, and infrastructure checks without skipping their de
   ]) {
     expect(ciScopes([path]).proofs).toBe(true);
   }
-  // The replay suite in Lint covers production changes against the committed
-  // vectors, so neither the TypeScript verifier nor the TLA+ models need Lean.
+  // The replay suites cover production changes against the committed vectors,
+  // so neither the Rust engine, its TypeScript callers, nor the TLA+ models
+  // need Lean.
   for (const path of [
+    "packages/core/crates/tearleads-core/src/transparency/verify.rs",
     "packages/crypto/src/keying/transparency/transparencyProofs.ts",
     "formal/document-sync/DocumentKeyringReachability.tla",
   ]) {
