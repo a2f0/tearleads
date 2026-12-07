@@ -12,11 +12,12 @@ use tearleads_proto::v1::{
 
 use super::{ANSWER, invalid, whole_checkpoint_path};
 use crate::CoreError;
-use crate::keying::container::access::wire as access_wire;
+use crate::keying::container::access::{ReferencedPrincipalKey, wire as access_wire};
 use crate::keying::container::grants::{
     self, ContainerAccessEventBody, ContainerAccessKeyState, ContainerAccessManifestInput,
     ContainerAccessManifestState, wire,
 };
+use crate::keying::enums::ManagedPrincipalKind;
 use crate::keying::limits::MAX_KEYING_ARTIFACT_JSON_BYTES;
 use crate::keying::{read_artifact, read_artifacts};
 
@@ -25,6 +26,10 @@ use crate::keying::{read_artifact, read_artifacts};
 /// state before it and writes the one after, so two states' worth of text is
 /// what a verification needs; the paths and the event cross in what is left.
 const MAX_VERIFICATION_JSON_BYTES: usize = 2 * MAX_KEYING_ARTIFACT_JSON_BYTES;
+
+/// The most principals `body_member_principals` names: a body that fits a
+/// request cites fewer heads than this, and each is named at most once.
+const MAX_BODY_MEMBER_PRINCIPALS: usize = 4096;
 
 /// An artifact a request does not carry, read as `undefined`.
 fn absent() -> ArtifactJson {
@@ -120,11 +125,22 @@ pub(super) fn verify_manifest(
     let checkpoint = request.checkpoint.as_ref();
     whole_checkpoint_path(checkpoint)?;
     let predecessors = access_wire::links(checkpoint);
+    if request.body_member_principals.len() > MAX_BODY_MEMBER_PRINCIPALS {
+        return Err(invalid(
+            "body_member_principals names more principals than a body cites",
+        ));
+    }
     let body_members = request
         .body_member_principals
         .iter()
-        .map(access_wire::principal_key)
-        .collect::<Result<Vec<_>, _>>()?;
+        .map(|member| {
+            Ok(ReferencedPrincipalKey {
+                principal_type: ManagedPrincipalKind::parse(&member.principal_type)
+                    .ok_or_else(|| invalid("body_member_principals names no principal type"))?,
+                principal_id: member.principal_id.as_str().into(),
+            })
+        })
+        .collect::<Result<Vec<_>, CoreError>>()?;
     let absent = absent();
     let artifacts = [
         (request.body.as_ref(), "body"),
@@ -160,9 +176,21 @@ pub(super) fn verify_manifest(
             "local_checkpoint",
         ),
     ];
-    let json_bytes = artifacts
-        .iter()
-        .filter_map(|(artifact, _)| *artifact)
+    // What the request carries counts; an artifact it does not carry, read
+    // as `undefined`, is none of its text.
+    let carried = [
+        request.body.as_ref(),
+        request.event.as_ref(),
+        request.previous_manifest.as_ref(),
+        request.previous_container_path.as_ref(),
+        request.parent_container_path.as_ref(),
+        request.destination_parent_container_path.as_ref(),
+        request.manifest.as_ref(),
+        checkpoint.and_then(|path| path.local_checkpoint.as_ref()),
+    ];
+    let json_bytes = carried
+        .into_iter()
+        .flatten()
         .fold(0_usize, |bytes, artifact| {
             bytes.saturating_add(carried_bytes(artifact))
         });

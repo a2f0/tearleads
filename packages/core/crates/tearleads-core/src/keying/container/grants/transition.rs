@@ -155,8 +155,8 @@ fn require_root_create_signer_admin(
     let is_admin = body
         .direct_grants
         .iter()
-        .filter(reaches_signer)
-        .any(|grant| container_access_level_rank(grant.access_level) >= admin);
+        .filter(|grant| container_access_level_rank(grant.access_level) >= admin)
+        .any(|grant| reaches_signer(&grant));
     if !is_admin {
         return refuse(
             KeyingVerificationCode::Unauthorized,

@@ -5,6 +5,11 @@ import { defaultCoreTransport } from "@tearleads/core/wasm";
 import { deriveOrganizationMetadataContainerSystemSlot } from "../../organization/organizationSystemSlot";
 import { MAX_CHECKPOINT_PATH_PART } from "../access/accessManifestCheckpointPath";
 import type { VerifyContainerAccessManifestInput } from "../access/accessManifestVerificationTypes";
+import { crossingLength, listArtifactBound } from "../access/accessWire";
+import {
+  encodeArtifactJson,
+  MAX_KEYING_ARTIFACT_JSON_LENGTH,
+} from "../core/artifactJson";
 import { containerKeyingClient } from "../core/containerKeyingClient";
 import { expectVerificationError } from "../core/verificationError.testFixtures";
 import { verifyContainerAccessManifest } from "./containerAccess";
@@ -260,6 +265,85 @@ test("a verification longer than a request carries is refused before it crosses"
     "container access verification is larger than a keying request carries",
   );
   expect(dispatch).not.toHaveBeenCalled();
+});
+
+/**
+ * A root's create whose evidence is `short` code units short of what one
+ * verification carries: two paths the create does not read fill the rest.
+ */
+async function sceneNearTheBound(short: number): Promise<Scene> {
+  const scene = await expecting(created(rootBody), stateOf(rootBody));
+  const filled = (fill: number): Scene => {
+    const filler = (length: number) => [
+      verified({ ...rootState, containerId: "c".repeat(length) }, "a1"),
+    ];
+    return {
+      ...scene,
+      previousContainerPath: filler(Math.floor(fill / 2)),
+      destinationParentContainerPath: filler(fill - Math.floor(fill / 2)),
+    };
+  };
+  const lengthOf = async (candidate: Scene) => {
+    const evidence = await containerAccessManifestEvidence(
+      candidate as unknown as VerifyContainerAccessManifestInput,
+    );
+    const bound = listArtifactBound("evidence");
+    return [
+      evidence.body,
+      evidence.event,
+      evidence.previousManifest,
+      evidence.previousContainerPath,
+      evidence.destinationParentContainerPath,
+    ].reduce<number>(
+      (sum, value) => sum + crossingLength(encodeArtifactJson(value, bound)),
+      0,
+    );
+  };
+  const room =
+    2 * MAX_KEYING_ARTIFACT_JSON_LENGTH - (await lengthOf(filled(0)));
+  return filled(room - short);
+}
+
+test("a manifest that does not fit beside the rest is read after the call, whatever value it is", async () => {
+  const scene = await sceneNearTheBound(0);
+  expect((await verify(scene)).ok).toBe(true);
+  for (const manifest of [0, "", false, Number.NaN]) {
+    const result = await verify({ ...scene, manifest });
+    expectVerificationError(result, "invalid_shape");
+    expect(result.ok ? "" : result.error.message).toBe(
+      "access manifest must be a plain object",
+    );
+  }
+  // One code unit more and nothing crosses.
+  const over = await verify(await sceneNearTheBound(-1));
+  expect(over.ok ? "" : over.error.message).toBe(
+    "container access verification is larger than a keying request carries",
+  );
+});
+
+test("a checkpoint that does not fit beside the rest is checked after the call", async () => {
+  const scene = await sceneNearTheBound(10);
+  const { expectedManifestHash } = scene;
+  const localCheckpoint = {
+    objectKind: "container",
+    objectId: "container-new",
+    organizationId: ORGANIZATION,
+    epoch: 1,
+    manifestHash: expectedManifestHash,
+  };
+  const apart = spyOn(
+    containerKeyingClient,
+    "checkAccessManifestLocalCheckpoint",
+  );
+  expect((await verify({ ...scene, localCheckpoint })).ok).toBe(true);
+  expect(apart).toHaveBeenCalledTimes(1);
+  expectVerificationError(
+    await verify({
+      ...scene,
+      localCheckpoint: { ...localCheckpoint, manifestHash: hash("00") },
+    }),
+    "equivocation",
+  );
 });
 
 test("a user is a member of a cited principal by the first policy that holds the cited state", () => {

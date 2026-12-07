@@ -133,14 +133,19 @@ function planCrossing(
   const receivedApart = manifest != null && received === undefined;
   const predecessors = checkpointPathLinks(checkpointPredecessors);
   const local = localCheckpointIfItCrosses(localCheckpoint);
+  // The checkpoint crosses only if it too fits beside everything else.
+  const checkpointCrosses =
+    !receivedApart &&
+    local !== null &&
+    predecessors.length <= MAX_CHECKPOINT_PATH_PART &&
+    fitInOneVerification([...crossing, received, local]);
   return {
     artifacts,
     received,
     receivedApart,
-    checkpoint:
-      !receivedApart && local && predecessors.length <= MAX_CHECKPOINT_PATH_PART
-        ? { localCheckpoint: local, predecessors }
-        : undefined,
+    checkpoint: checkpointCrosses
+      ? { localCheckpoint: local, predecessors }
+      : undefined,
   };
 }
 
@@ -157,7 +162,8 @@ async function holdToWhatCrossedApart(
   },
 ): Promise<void> {
   const { checkpointPredecessors, localCheckpoint, manifest } = input;
-  if (crossing.receivedApart && manifest) {
+  // Any manifest that was received and did not cross, whatever value it is.
+  if (crossing.receivedApart && manifest != null) {
     // The manifest as received, read in parts and held to the same event,
     // object, predecessor, and checkpoint.
     const result = await verifyAccessManifest({

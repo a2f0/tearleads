@@ -176,7 +176,19 @@ fn a_request_without_its_event_or_with_a_part_of_a_path_is_an_rpc_error() {
                 principal_id: "alice".to_owned(),
             }];
         }),
-        "after names no principal type",
+        "body_member_principals names no principal type",
+    );
+    assert_malformed(
+        &without(|request| {
+            request.body_member_principals = vec![
+                ReferencedPrincipalKey {
+                    principal_type: "group".to_owned(),
+                    principal_id: "group-1".to_owned(),
+                };
+                4097
+            ];
+        }),
+        "body_member_principals names more principals than a body cites",
     );
 }
 
@@ -191,9 +203,10 @@ fn a_request_is_held_to_two_artifacts_of_text_in_all() {
     let expected = derived_manifest_hash();
     let room = 2 * MAX_KEYING_ARTIFACT_JSON_BYTES - BODY.len() - event().len() - "null".len();
     let with_paths = |last: usize| VerifyContainerAccessManifestRequest {
-        // The manifest and the checkpoint it does not carry cross as `null`.
+        // The checkpoint's `null` is four bytes of the request's text; the
+        // manifest it does not carry is none.
         previous_container_path: Some(padding(room - room / 2)),
-        parent_container_path: Some(padding(room / 2 - 16)),
+        parent_container_path: Some(padding(room / 2 - 12)),
         destination_parent_container_path: Some(padding(last)),
         checkpoint: Some(AccessManifestCheckpointPath {
             local_checkpoint: Some(artifact("null")),
