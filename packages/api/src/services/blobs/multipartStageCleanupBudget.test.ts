@@ -70,67 +70,79 @@ test("expired stage cleanup claims a batch in one statement", async () => {
 
 test("a lease lost mid-batch stops object deletion for the rest", async () => {
   const { organizationId, runtime } = await stageExpiredUploads(3);
-  const store = runtime.blobObjectStore;
-  const aborted: string[] = [];
-  runtime.blobObjectStore = {
-    ...store,
-    abortMultipartUpload: async (input) => {
-      aborted.push(input.key);
-      return store.abortMultipartUpload(input);
-    },
-  };
-  const lost = new Error("lease lost");
-  let checks = 0;
-  const result = await cleanupExpiredBlobStages(
-    runtime,
-    { now: AFTER_EXPIRY(), organizationId },
-    {
-      assertObjectDeletionLease: async () => {
-        checks += 1;
-        // The renewals before the claim and before the second stage succeed.
-        if (checks > 2) throw lost;
+  try {
+    const store = runtime.blobObjectStore;
+    const aborted: string[] = [];
+    runtime.blobObjectStore = {
+      ...store,
+      abortMultipartUpload: async (input) => {
+        aborted.push(input.key);
+        return store.abortMultipartUpload(input);
       },
-    },
-  );
-  expect(aborted).toHaveLength(2);
-  expect(result).toMatchObject({
-    abortedMultipartUploads: 2,
-    deletedStages: 2,
-    failedStages: 1,
-    failures: [lost],
-  });
-  // The fenced stage stays claimed for the next sweep.
-  expect(
+    };
+    const lost = new Error("lease lost");
+    let checks = 0;
+    const result = await cleanupExpiredBlobStages(
+      runtime,
+      { now: AFTER_EXPIRY(), organizationId },
+      {
+        assertObjectDeletionLease: async () => {
+          checks += 1;
+          // The renewals before the claim and before the second stage succeed.
+          if (checks > 2) throw lost;
+        },
+      },
+    );
+    expect(aborted).toHaveLength(2);
+    expect(result).toMatchObject({
+      abortedMultipartUploads: 2,
+      deletedStages: 2,
+      failedStages: 1,
+      failures: [lost],
+    });
+    // The fenced stage stays claimed for the next sweep.
+    expect(
+      await runtime.db
+        .select({ id: blobStages.id })
+        .from(blobStages)
+        .where(eq(blobStages.organizationId, organizationId)),
+    ).toHaveLength(1);
+  } finally {
     await runtime.db
-      .select({ id: blobStages.id })
-      .from(blobStages)
-      .where(eq(blobStages.organizationId, organizationId)),
-  ).toHaveLength(1);
+      .delete(blobStages)
+      .where(eq(blobStages.organizationId, organizationId));
+  }
 });
 
 test("a lost lease fails every candidate and claims none", async () => {
   const { organizationId, runtime } = await stageExpiredUploads(2);
-  const lost = new Error("lease lost");
-  const result = await cleanupExpiredBlobStages(
-    runtime,
-    { now: AFTER_EXPIRY(), organizationId },
-    {
-      assertObjectDeletionLease: async () => {
-        throw lost;
+  try {
+    const lost = new Error("lease lost");
+    const result = await cleanupExpiredBlobStages(
+      runtime,
+      { now: AFTER_EXPIRY(), organizationId },
+      {
+        assertObjectDeletionLease: async () => {
+          throw lost;
+        },
       },
-    },
-  );
-  expect(result).toMatchObject({
-    deletedStages: 0,
-    failedStages: 2,
-    failures: [lost, lost],
-    scannedStages: 2,
-  });
-  const rows = await runtime.db
-    .select({ expiresAt: blobStages.expiresAt })
-    .from(blobStages)
-    .where(eq(blobStages.organizationId, organizationId));
-  // Unclaimed stages keep their own expiry instead of the claim's epoch mark.
-  expect(rows).toHaveLength(2);
-  for (const row of rows) expect(row.expiresAt.getTime()).toBeGreaterThan(0);
+    );
+    expect(result).toMatchObject({
+      deletedStages: 0,
+      failedStages: 2,
+      failures: [lost, lost],
+      scannedStages: 2,
+    });
+    const rows = await runtime.db
+      .select({ expiresAt: blobStages.expiresAt })
+      .from(blobStages)
+      .where(eq(blobStages.organizationId, organizationId));
+    // Unclaimed stages keep their own expiry instead of the claim's epoch mark.
+    expect(rows).toHaveLength(2);
+    for (const row of rows) expect(row.expiresAt.getTime()).toBeGreaterThan(0);
+  } finally {
+    await runtime.db
+      .delete(blobStages)
+      .where(eq(blobStages.organizationId, organizationId));
+  }
 });

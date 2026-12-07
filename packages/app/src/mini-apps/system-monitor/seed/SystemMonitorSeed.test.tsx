@@ -109,11 +109,17 @@ test(
       view.container.querySelector(".system-monitor-seed-status"),
     ).toBeNull();
 
+    const remoteButton = view.getByRole("button", {
+      name: "Seed Sync Refusals",
+    }) as HTMLButtonElement;
     const localButton = view.getByRole("button", {
       name: "Seed Local Fixtures Only",
     }) as HTMLButtonElement;
+    // Wait for auto-provisioning authentication to settle so session login
+    // cannot retire the continuity scope mid-seed.
     await waitFor(
       () => {
+        expect(remoteButton.disabled).toBe(false);
         expect(localButton.disabled).toBe(false);
       },
       { timeout: PANE_ASYNC_TEST_TIMEOUT_MS },
@@ -153,11 +159,17 @@ test(
     openSystemMonitor(view);
     fireEvent.click(await view.findByRole("tab", { name: "Seed" }));
 
+    const remoteButton = view.getByRole("button", {
+      name: "Seed Sync Refusals",
+    }) as HTMLButtonElement;
     const localButton = view.getByRole("button", {
       name: "Seed Local Fixtures Only",
     }) as HTMLButtonElement;
+    // Wait for auto-provisioning authentication to settle so session login
+    // cannot retire the continuity scope mid-seed.
     await waitFor(
       () => {
+        expect(remoteButton.disabled).toBe(false);
         expect(localButton.disabled).toBe(false);
       },
       { timeout: PANE_ASYNC_TEST_TIMEOUT_MS },
