@@ -1,9 +1,6 @@
 import { expect, spyOn } from "bun:test";
 import type { KnownProjectionCitationsRequest } from "@tearleads/validators/request";
-import {
-  type ContainerWriterProjectionResponse,
-  containerKekWireLevel,
-} from "@tearleads/validators/response";
+import type { ContainerWriterProjectionResponse } from "@tearleads/validators/response";
 import { toServedAccessManifestBundle } from "@tearleads/validators/util";
 import { HttpResponse, http } from "msw";
 import { createContainerWriterProjectionResponse } from "../test/helpers/apiClientTestFactories";
@@ -13,6 +10,7 @@ import {
   server,
   testApiClient,
 } from "../test/helpers/apiClientTestHarness";
+import { signedDirectory } from "../test/helpers/signedDirectory";
 import { encodeSingleContainerProjectionBatch } from "../test/helpers/writerProjectionWireTestHelpers";
 import { ApiClient } from "./ApiClient";
 import { ApiRequestRuntime } from "./apiRequestRuntime";
@@ -165,13 +163,18 @@ testApiClient(
   },
 );
 
+// A held KEK level's digest is computed by `@tearleads/core` before the call
+// that asks for it returns, so it cannot be slow. A held directory's state
+// hash is still a WebCrypto digest, which can.
 testApiClient(
-  "slow KEK level digests stay within the citation bound and its abort",
+  "slow directory digests stay within the citation bound and its abort",
   async () => {
     const hints = serve();
-    const kek = projection().containerKeks[0];
-    if (!kek) throw new Error("fixture KEK missing");
-    const level = containerKekWireLevel(kek);
+    const directory = await signedDirectory("directory-v1");
+    const held = {
+      directoryState: directory.state,
+      directoryPayload: directory.payload,
+    };
     const hashing = createDeferred<void>();
     const digest = spyOn(crypto.subtle, "digest").mockImplementation(() => {
       hashing.resolve();
@@ -179,7 +182,7 @@ testApiClient(
     });
     try {
       const client = new ApiClient(apiBaseUrl);
-      client.setVerifiedManifestCitations({ cite: async () => [level] });
+      client.setVerifiedManifestCitations({ cite: async () => [held] });
       expect(
         await within(
           client.getContainerWriterProjectionResult(projection().containerId, {
@@ -191,11 +194,13 @@ testApiClient(
         settled: true,
         value: { ok: true, data: projection() },
       });
+      // The read above waited on the digest, which is what bounded it.
+      expect(digest).toHaveBeenCalled();
       const runtime = new ApiRequestRuntime(apiBaseUrl);
       const controller = new AbortController();
       const pending = singleContainerProjectionRead(
         runtime,
-        { cite: async () => [level] },
+        { cite: async () => [held] },
         { id: projection().containerId },
         { reportErrors: false, signal: controller.signal },
       );

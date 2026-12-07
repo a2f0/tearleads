@@ -1,0 +1,30 @@
+syntax = "proto3";
+
+package tearleads.core.v1;
+
+// Why a keying verifier refused its input. Each value is one
+// `KeyingVerificationCode` of `@tearleads/crypto`, spelled in upper snake case.
+enum KeyingVerificationCode {
+  KEYING_VERIFICATION_CODE_UNSPECIFIED = 0;
+  KEYING_VERIFICATION_CODE_DUPLICATE_ENTRY = 1;
+  KEYING_VERIFICATION_CODE_EQUIVOCATION = 2;
+  KEYING_VERIFICATION_CODE_HASH_MISMATCH = 3;
+  KEYING_VERIFICATION_CODE_INVALID_DOMAIN = 4;
+  KEYING_VERIFICATION_CODE_INVALID_SHAPE = 5;
+  KEYING_VERIFICATION_CODE_KEY_EPOCH_REUSE = 6;
+  KEYING_VERIFICATION_CODE_MISSING_DEPENDENCY = 7;
+  KEYING_VERIFICATION_CODE_OBJECT_MISMATCH = 8;
+  KEYING_VERIFICATION_CODE_ROLLBACK = 9;
+  KEYING_VERIFICATION_CODE_SIGNATURE_MISMATCH = 10;
+  KEYING_VERIFICATION_CODE_SIGNER_MISMATCH = 11;
+  KEYING_VERIFICATION_CODE_STALE_PREDECESSOR = 12;
+  KEYING_VERIFICATION_CODE_UNAUTHORIZED = 13;
+}
+
+// A refusal a keying service returns in its response. A refusal is an answer
+// about the input, so it is not an RPC error: a response holds either its
+// result or one refusal.
+message KeyingRefusal {
+  KeyingVerificationCode code = 1;
+  string message = 2;
+}

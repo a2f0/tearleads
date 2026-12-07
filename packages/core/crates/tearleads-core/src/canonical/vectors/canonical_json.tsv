@@ -1,0 +1,63 @@
+# Canonical JSON: input JSON text and the canonical JSON it serializes to.
+# Columns (tab-separated): input, canonical (or !<refusal code>)
+# A "%xx" is one byte in hex: "%" itself and every byte outside printable ASCII.
+# Generated from the TypeScript implementation this crate replaced
+# (packages/crypto/src/keying/core/canonical.ts at c5d03a557) under Bun 1.4.3.
+# Do not edit: these pin the bytes every existing signature and hash covers.
+null	null
+true	true
+false	false
+0	0
+1	1
+-1	-1
+1.5	1.5
+""	""
+"a"	"a"
+"quote\" backslash\\ slash/ "	"quote\" backslash\\ slash/ "
+"\b\f\n\r\t"	"\b\f\n\r\t"
+"\u0000\u0001\u001f%7f%c2%80%c2%9f"	"\u0000\u0001\u001f%7f%c2%80%c2%9f"
+"\u0000\u0001\u001f\u007f\u0080\u009f"	"\u0000\u0001\u001f%7f%c2%80%c2%9f"
+"%e2%80%a8%e2%80%a9<>&'"	"%e2%80%a8%e2%80%a9<>&'"
+"\u2028\u2029<>&'"	"%e2%80%a8%e2%80%a9<>&'"
+"%c3%a4%c3%a9e%cc%81"	"%c3%a4%c3%a9e%cc%81"
+"\u00e4\u00e9e\u0301"	"%c3%a4%c3%a9e%cc%81"
+"%f0%9f%98%80%f0%90%80%80%f4%8f%bf%bf%ee%80%80%ef%bf%bf%ed%9f%bf"	"%f0%9f%98%80%f0%90%80%80%f4%8f%bf%bf%ee%80%80%ef%bf%bf%ed%9f%bf"
+"\ud83d\ude00\ud800\udc00\udbff\udfff\ue000\uffff\ud7ff"	"%f0%9f%98%80%f0%90%80%80%f4%8f%bf%bf%ee%80%80%ef%bf%bf%ed%9f%bf"
+[]	[]
+[[]]	[[]]
+[[[],{}],{}]	[[[],{}],{}]
+[1,"a",null,true,false,[2,[3]]]	[1,"a",null,true,false,[2,[3]]]
+{}	{}
+{"b":1,"a":2}	{"a":2,"b":1}
+{"a":{"y":"why","b":"bee"},"z":"last"}	{"a":{"b":"bee","y":"why"},"z":"last"}
+{"%c3%a4":"umlaut","z":"zed","a":"aye"}	{"a":"aye","z":"zed","%c3%a4":"umlaut"}
+{"\u00e4":"umlaut","z":"zed","a":"aye"}	{"a":"aye","z":"zed","%c3%a4":"umlaut"}
+{"%f0%9f%98%80":1,"%ee%80%80":2,"%ef%bf%bf":3,"%ed%9f%bf":4,"a":5,"%f0%90%80%80":6,"%f4%8f%bf%bf":7,"%ef%bd%9e":8}	{"a":5,"%ed%9f%bf":4,"%f0%90%80%80":6,"%f0%9f%98%80":1,"%f4%8f%bf%bf":7,"%ee%80%80":2,"%ef%bd%9e":8,"%ef%bf%bf":3}
+{"\ud83d\ude00":1,"\ue000":2,"\uffff":3,"\ud7ff":4,"a":5,"\ud800\udc00":6,"\udbff\udfff":7,"\uff5e":8}	{"a":5,"%ed%9f%bf":4,"%f0%90%80%80":6,"%f0%9f%98%80":1,"%f4%8f%bf%bf":7,"%ee%80%80":2,"%ef%bd%9e":8,"%ef%bf%bf":3}
+{"1":"one","9":"nine","10":"ten","01":"zero-one","-1":"minus","1.5":"frac"}	{"-1":"minus","01":"zero-one","1":"one","1.5":"frac","10":"ten","9":"nine"}
+{"":"empty"," ":"space","a":1,"aa":2,"a\u0000":3,"a ":4,"A":5,"B":6,"b":7,"_":8}	{"":"empty"," ":"space","A":5,"B":6,"_":8,"a":1,"a\u0000":3,"a ":4,"aa":2,"b":7}
+{"__proto__":{"nested":true},"constructor":"own","toString":1,"hasOwnProperty":null,"toJSON":"text"}	{"__proto__":{"nested":true},"constructor":"own","hasOwnProperty":null,"toJSON":"text","toString":1}
+{"key\"quote":1,"key\\slash":2,"key\nline":3,"key\ttab":4,"key\u0001":5}	{"key\u0001":5,"key\ttab":4,"key\nline":3,"key\"quote":1,"key\\slash":2}
+{"e":"e%cc%81","%c3%a9":1,"e%cc%81":2}	{"e":"e%cc%81","e%cc%81":2,"%c3%a9":1}
+{"e":"e\u0301","\u00e9":1,"e\u0301":2}	{"e":"e%cc%81","e%cc%81":2,"%c3%a9":1}
+{"list":[{"b":2,"a":1},{"d":[],"c":{}}],"n":[0,1e+21,1e-7,0.1,123456789012345680000]}	{"list":[{"a":1,"b":2},{"c":{},"d":[]}],"n":[0,1e+21,1e-7,0.1,123456789012345680000]}
+{"domain":"tearleads.keying.access-event-body","payload":{"fixture":"label"}}	{"domain":"tearleads.keying.access-event-body","payload":{"fixture":"label"}}
+ { "b" : [ 1 , 2 ] , "a" : null } 	{"a":null,"b":[1,2]}
+"\u0041\u00e4\ud83d\ude00\/"	"A%c3%a4%f0%9f%98%80/"
+"\uD83D\uDE00\u00E4"	"%f0%9f%98%80%c3%a4"
+{"\u0061":1,"b":2}	{"a":1,"b":2}
+[1.0,1.50,1E2,1e+2,1e-2,0.0,0e0,100e-2,-1.0e0]	[1,1.5,100,100,0.01,0,0,1,-1]
+1e21	1e+21
+1e-7	1e-7
+[true,false,null]	[true,false,null]
+-0	!invalid_shape
+[-0.0]	!invalid_shape
+{"a":{"b":-0e5}}	!invalid_shape
+1e999	!invalid_shape
+[-1e999]	!invalid_shape
+"\ud800"	!invalid_shape
+["\udfff"]	!invalid_shape
+{"a":"x\ud800y"}	!invalid_shape
+{"\ud800":1}	!invalid_shape
+"\ude00\ud83d"	!invalid_shape
+-1e-999	!invalid_shape

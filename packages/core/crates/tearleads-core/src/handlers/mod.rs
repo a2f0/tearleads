@@ -3,6 +3,7 @@
 //! Adding a service takes one `mod` line and one line in the `route_services!`
 //! table below. Keep both lists alphabetical so parallel changes stay apart.
 
+mod canonical;
 mod core;
 mod hash;
 mod identity;
@@ -36,6 +37,7 @@ pub(crate) fn route_rpc(method: &str, payload: &[u8]) -> Result<Vec<u8>, CoreErr
     }
 
     route_services!(method, payload;
+        dispatch_canonical_service => canonical::CanonicalHandler,
         dispatch_core_service => core::CoreHandler,
         dispatch_hash_service => hash::HashHandler,
         dispatch_identity_service => identity::IdentityHandler,

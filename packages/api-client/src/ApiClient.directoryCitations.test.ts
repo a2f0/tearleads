@@ -1,18 +1,7 @@
 import { expect } from "bun:test";
-import {
-  buildPrincipalStateSigningInput,
-  computePrincipalStateHash,
-  generateKemSeedAndKeyPair,
-  generateSigningSeedAndKeyPair,
-  signPrincipalState,
-  toFingerprint,
-} from "@tearleads/crypto";
-import { bytesToBase64 } from "@tearleads/encoding";
 import type {
   ContainerWriterProjectionResponse,
   HeldDirectoryCitation,
-  PrincipalStatePayloadResponse,
-  PrincipalStateResponse,
 } from "@tearleads/validators/response";
 import { HttpResponse, http } from "msw";
 import { createContainerWriterProjectionResponse } from "../test/helpers/apiClientTestFactories";
@@ -21,46 +10,12 @@ import {
   server,
   testApiClient,
 } from "../test/helpers/apiClientTestHarness";
+import {
+  DIRECTORY_ORGANIZATION_ID as ORGANIZATION_ID,
+  signedDirectory,
+} from "../test/helpers/signedDirectory";
 import { encodeSingleContainerProjectionBatch } from "../test/helpers/writerProjectionWireTestHelpers";
 import { ApiClient } from "./ApiClient";
-
-const ORGANIZATION_ID = "organization-1";
-const SIGNED_AT = "2026-11-17T00:00:00.000Z";
-
-async function signedDirectory(ciphertext: string): Promise<{
-  readonly state: PrincipalStateResponse;
-  readonly payload: PrincipalStatePayloadResponse;
-}> {
-  const signing = generateSigningSeedAndKeyPair();
-  const { publicKey } = generateKemSeedAndKeyPair();
-  const signed = await signPrincipalState(
-    await buildPrincipalStateSigningInput({
-      principalType: "organization",
-      principalId: ORGANIZATION_ID,
-      version: 1,
-      prevStateHash: null,
-      keyEpoch: 1,
-      encapsulationPublicKey: bytesToBase64(publicKey),
-      keyFingerprint: await toFingerprint(publicKey),
-      members: [{ userId: "user-1" }],
-      memberEnvelopes: [],
-      projection: [],
-      grants: [],
-      payloadCiphertext: ciphertext,
-      externalAuthority: null,
-      signedAt: SIGNED_AT,
-      signerDeviceId: "root",
-      signerUserId: "user-1",
-      signerUserKeyFingerprint: "e".repeat(64),
-    }),
-    signing.signingPrivateKey,
-  );
-  const stateHash = await computePrincipalStateHash(signed);
-  return {
-    state: { ...signed, stateHash, createdAt: SIGNED_AT },
-    payload: { ciphertext },
-  };
-}
 
 function projectionWith(
   directory: Awaited<ReturnType<typeof signedDirectory>>,
