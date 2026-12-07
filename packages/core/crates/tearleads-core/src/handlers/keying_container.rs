@@ -12,19 +12,22 @@ use tearleads_proto::v1::{
     CheckAccessManifestLocalCheckpointRequest, CheckAccessManifestLocalCheckpointResponse,
     ContainerAccessPartHashRequest, ContainerAccessPartHashResponse,
     ContainerAccessStructuralHashRequest, ContainerAccessStructuralHashResponse,
-    ContainerKeyingServiceHandler, DeriveContainerAccessManifestRequest,
-    DeriveContainerAccessManifestResponse, IdentityStateHeadValue,
-    NormalizeContainerAccessEventBodyRequest, NormalizeContainerAccessEventBodyResponse,
-    NormalizeIdentityStateHeadRequest, NormalizeIdentityStateHeadResponse,
-    NormalizeReferencedPrincipalHeadRequest, NormalizeReferencedPrincipalHeadResponse,
-    NormalizeReferencedPrincipalHeadsRequest, NormalizeReferencedPrincipalHeadsResponse,
-    ReadAccessManifestRequest, ReadAccessManifestResponse, ReferencedPrincipalHeadList,
-    ResolveContainerPathAccessRequest, ResolveContainerPathAccessResponse,
-    VerifyAccessEventRequest, VerifyAccessEventResponse, VerifyAccessManifestRequest,
-    VerifyAccessManifestResponse, VerifyContainerAccessManifestRequest,
-    VerifyContainerAccessManifestResponse, VerifyContainerParentEdgeRequest,
-    VerifyContainerParentEdgeResponse, VerifyIdentityStateCheckpointRequest,
-    VerifyIdentityStateCheckpointResponse, container_access_structural_hash_response,
+    ContainerKekPartHashRequest, ContainerKekPartHashResponse, ContainerKeyingServiceHandler,
+    DeriveContainerAccessManifestRequest, DeriveContainerAccessManifestResponse,
+    DeriveContainerKekRecipientTargetsRequest, DeriveContainerKekRecipientTargetsResponse,
+    IdentityStateHeadValue, NormalizeContainerAccessEventBodyRequest,
+    NormalizeContainerAccessEventBodyResponse, NormalizeIdentityStateHeadRequest,
+    NormalizeIdentityStateHeadResponse, NormalizeReferencedPrincipalHeadRequest,
+    NormalizeReferencedPrincipalHeadResponse, NormalizeReferencedPrincipalHeadsRequest,
+    NormalizeReferencedPrincipalHeadsResponse, ReadAccessManifestRequest,
+    ReadAccessManifestResponse, ReferencedPrincipalHeadList, ResolveContainerPathAccessRequest,
+    ResolveContainerPathAccessResponse, VerifyAccessEventRequest, VerifyAccessEventResponse,
+    VerifyAccessManifestRequest, VerifyAccessManifestResponse,
+    VerifyContainerAccessManifestRequest, VerifyContainerAccessManifestResponse,
+    VerifyContainerKekStateRequest, VerifyContainerKekStateResponse,
+    VerifyContainerParentEdgeRequest, VerifyContainerParentEdgeResponse,
+    VerifyIdentityStateCheckpointRequest, VerifyIdentityStateCheckpointResponse,
+    container_access_structural_hash_response,
 };
 
 use crate::CoreError;
@@ -424,6 +427,27 @@ impl ContainerKeyingServiceHandler for ContainerKeyingHandler {
     ) -> Result<VerifyContainerParentEdgeResponse, Self::Error> {
         grants::verify_parent_edge(&request)
     }
+
+    fn verify_container_kek_state(
+        &self,
+        request: VerifyContainerKekStateRequest,
+    ) -> Result<VerifyContainerKekStateResponse, Self::Error> {
+        kek::verify_state(&request)
+    }
+
+    fn derive_container_kek_recipient_targets(
+        &self,
+        request: DeriveContainerKekRecipientTargetsRequest,
+    ) -> Result<DeriveContainerKekRecipientTargetsResponse, Self::Error> {
+        kek::derive_recipient_targets(&request)
+    }
+
+    fn container_kek_part_hash(
+        &self,
+        request: ContainerKekPartHashRequest,
+    ) -> Result<ContainerKekPartHashResponse, Self::Error> {
+        kek::part_hash(&request)
+    }
 }
 
 // Directory names take no underscore here, so the rest of this service and
@@ -431,9 +455,16 @@ impl ContainerKeyingServiceHandler for ContainerKeyingHandler {
 #[path = "keying_container_grants.rs"]
 mod grants;
 
+#[path = "keying_container_kek.rs"]
+mod kek;
+
 #[cfg(test)]
 #[path = "keying_container_grants_tests.rs"]
 mod grants_tests;
+
+#[cfg(test)]
+#[path = "keying_container_kek_tests.rs"]
+mod kek_tests;
 
 #[cfg(test)]
 #[path = "keying_container_tests.rs"]

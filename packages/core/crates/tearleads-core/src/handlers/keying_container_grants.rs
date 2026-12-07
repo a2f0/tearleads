@@ -28,14 +28,14 @@ use crate::keying::{Draft, JsValue, KeyingResult, canonical_text, read_artifact,
 /// request hold together: two artifacts at their bound. An event reads the
 /// state before it and writes the one after, so two states' worth of text is
 /// what a verification needs; the paths and the event cross in what is left.
-const MAX_VERIFICATION_JSON_BYTES: usize = 2 * MAX_KEYING_ARTIFACT_JSON_BYTES;
+pub(super) const MAX_VERIFICATION_JSON_BYTES: usize = 2 * MAX_KEYING_ARTIFACT_JSON_BYTES;
 
 /// The most principals `body_member_principals` names: a body that fits a
 /// request cites fewer heads than this, and each is named at most once.
 const MAX_BODY_MEMBER_PRINCIPALS: usize = 4096;
 
 /// An artifact a request does not carry, read as `undefined`.
-fn absent() -> ArtifactJson {
+pub(super) fn absent() -> ArtifactJson {
     ArtifactJson {
         json: "null".to_owned(),
         notes: vec![JsValueNote {
@@ -48,7 +48,7 @@ fn absent() -> ArtifactJson {
 
 /// What an artifact counts toward a bound: its text and what its notes
 /// carry, as the reader of one artifact counts them.
-fn carried_bytes(artifact: &ArtifactJson) -> usize {
+pub(super) fn carried_bytes(artifact: &ArtifactJson) -> usize {
     artifact
         .notes
         .iter()

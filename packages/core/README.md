@@ -101,6 +101,11 @@ error class, code, and message, checked in the same order. Its adapter in
 | `PrincipalKeyingService` | [`keying_principal.proto`](proto/tearleads/core/v1/keying_principal.proto) | [`keying/principal/`](crates/tearleads-core/src/keying/principal/mod.rs) | [`handlers/keying_principal.rs`](crates/tearleads-core/src/handlers/keying_principal.rs) | [`principalKeyingClient.ts`](../crypto/src/keying/core/principalKeyingClient.ts) |
 | `UserDeviceStateService` | [`keying_user_device.proto`](proto/tearleads/core/v1/keying_user_device.proto) | [`keying/device/`](crates/tearleads-core/src/keying/device/mod.rs) | [`handlers/keying_user_device.rs`](crates/tearleads-core/src/handlers/keying_user_device.rs) | [`userDeviceStateClient.ts`](../crypto/src/keying/core/userDeviceStateClient.ts) |
 
+A schema that outgrows one file keeps its service where it is and moves a
+family of messages into a file beside it, which the service's file imports:
+[`keying_container_kek.proto`](proto/tearleads/core/v1/keying_container_kek.proto)
+holds the container KEK messages of `ContainerKeyingService`.
+
 A port adds RPCs and messages to its service's schema, functions and files to
 its service's module, methods to its handler, and vector files under its
 service's directory in

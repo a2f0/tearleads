@@ -41,26 +41,17 @@ fn atob_refuses(text: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'/'))
 }
 
-/// `normalizeContainerKekWrappingPublicKey`: an ML-KEM-1024 public key in
-/// canonical base64, or `None` for `null`.
+/// `normalizeContainerKekWrappingPublicKey` for text in hand: an ML-KEM-1024
+/// public key in canonical base64.
 ///
 /// # Errors
 ///
-/// `invalid_shape` for a value that is no base64 text, for text that does not
-/// spell exactly one key's bytes in canonical base64, and for a key whose
+/// `invalid_shape` for text that is no base64, for text that does not spell
+/// exactly one key's bytes in canonical base64, and for a key whose
 /// coefficients are out of range.
-pub fn normalize_container_kek_wrapping_public_key(
-    value: JsValue<'_>,
-) -> KeyingResult<Option<&str>> {
-    if value.is_null() {
-        return Ok(None);
-    }
-    // A string with a lone surrogate is no base64 text: `atob` throws for it.
-    let Some(text) = value.well_formed_str() else {
-        return refuse(KeyingVerificationCode::InvalidShape, NOT_BASE64);
-    };
+pub fn container_kek_wrapping_public_key(text: &str) -> KeyingResult<&str> {
     match decode_canonical_base64_of_length(text, ML_KEM1024_PUBLIC_KEY_BYTES) {
-        Some(bytes) if ml_kem1024_is_valid_public_key(&bytes) => Ok(Some(text)),
+        Some(bytes) if ml_kem1024_is_valid_public_key(&bytes) => Ok(text),
         Some(_) => refuse(
             KeyingVerificationCode::InvalidShape,
             "Container KEK public key has invalid ML-KEM coefficients",
@@ -71,6 +62,26 @@ pub fn normalize_container_kek_wrapping_public_key(
             "Container KEK public key must be canonical ML-KEM-1024",
         ),
     }
+}
+
+/// `normalizeContainerKekWrappingPublicKey`: an ML-KEM-1024 public key in
+/// canonical base64, or `None` for `null`.
+///
+/// # Errors
+///
+/// `invalid_shape` for a value that is no base64 text, then as
+/// [`container_kek_wrapping_public_key`].
+pub fn normalize_container_kek_wrapping_public_key(
+    value: JsValue<'_>,
+) -> KeyingResult<Option<&str>> {
+    if value.is_null() {
+        return Ok(None);
+    }
+    // A string with a lone surrogate is no base64 text: `atob` throws for it.
+    let Some(text) = value.well_formed_str() else {
+        return refuse(KeyingVerificationCode::InvalidShape, NOT_BASE64);
+    };
+    container_kek_wrapping_public_key(text).map(Some)
 }
 
 /// The key epoch a container is at, and that epoch's public key.

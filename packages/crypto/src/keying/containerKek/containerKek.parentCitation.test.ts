@@ -13,7 +13,6 @@ import {
   createVerifiedContainerKekStateFixture,
 } from "./containerKek.testFixtures";
 import { fixtureContainerKekMaterialId as kekId } from "./containerKekMaterial.testFixtures";
-import { creationParentEpochId } from "./containerKekParent";
 
 test("a child parent epoch must match its signed creation citation", async () => {
   const parent = await createContainerManifestFixture({
@@ -103,15 +102,38 @@ test("withholding either of two signed parent dependencies cannot select the aut
     parentManifestHash: cited.manifestHash,
     event,
   });
+  const parentKek = await createVerifiedContainerKekStateFixture({
+    manifest: cited,
+    recipientUserId: "owner",
+    recipientUserIds: [],
+  });
+  const keyEpoch = await createContainerKeyEpochFixture({
+    manifest: signed,
+    parentContainerKeyEpochId: parentKek.containerKeyEpochId,
+  });
+  const wrap = await createContainerKeyWrap({
+    containerKeyEpochId: keyEpoch.id,
+    recipientKind: "container",
+    recipientId: parentKek.containerId,
+    recipientKeyEpochId: parentKek.containerKeyEpochId,
+    recipientKeyFingerprint: parentKek.keyEpochHash,
+    wrapManifestHash: signed.manifestHash,
+  });
+  const verifyOver = (parents: (typeof cited)[]) =>
+    verifyContainerKekState({
+      containerManifest: signed,
+      keyEpoch,
+      parentKekState: parentKek,
+      parentManifestHistory: parents,
+      wraps: [wrap],
+    });
+  // The cited manifest names the parent epoch, with or without the other.
   for (const parents of [[cited, other], [cited]]) {
-    expect(
-      creationParentEpochId(
-        signed,
-        new Map(parents.map((parent) => [parent.manifestHash, parent])),
-      ),
-    ).toBe(cited.state.containerKeyEpochId);
+    expect((await verifyOver(parents)).ok).toBe(true);
   }
-  expect(() =>
-    creationParentEpochId(signed, new Map([[other.manifestHash, other]])),
-  ).toThrow("signed parent citation");
+  const withheld = await verifyOver([other]);
+  expectVerificationError(withheld, "missing_dependency");
+  expect(withheld.ok ? "" : withheld.error.message).toContain(
+    "signed parent citation",
+  );
 });

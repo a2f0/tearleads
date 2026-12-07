@@ -5,12 +5,12 @@
 //! and tests them with `if`. An [`Operand`] is either kind of value, compared
 //! and tested the same way.
 
-use crate::keying::{JsString, JsType, JsValue, KeyingResult, refuse_error};
+use crate::keying::{Draft, JsString, JsType, JsValue, KeyingResult, refuse_error};
 
 /// One side of a `===`: a value as an artifact holds it, or a string or
 /// `null` a reader returned.
 #[derive(Debug, Clone, Copy)]
-pub(super) enum Operand<'t> {
+pub(in crate::keying::container) enum Operand<'t> {
     /// A value of an artifact, whatever it is.
     Value(JsValue<'t>),
     /// A string a reader returned.
@@ -75,7 +75,7 @@ impl<'t> Operand<'t> {
         clippy::float_cmp,
         reason = "JavaScript compares these numbers exactly"
     )]
-    pub(super) fn is(self, other: impl Into<Self>) -> bool {
+    pub(in crate::keying::container) fn is(self, other: impl Into<Self>) -> bool {
         match (self.primitive(), other.into().primitive()) {
             (Some(Primitive::Undefined), Some(Primitive::Undefined))
             | (Some(Primitive::Null), Some(Primitive::Null)) => true,
@@ -86,8 +86,26 @@ impl<'t> Operand<'t> {
         }
     }
 
+    /// The string the operand is, if it is one.
+    pub(in crate::keying::container) fn text(self) -> Option<JsString<'t>> {
+        match self {
+            Self::Text(text) => Some(text),
+            Self::Value(value) => value.as_string(),
+            Self::Null => None,
+        }
+    }
+
+    /// The operand as the TypeScript hands it to the serializer.
+    pub(in crate::keying::container) fn draft(self) -> Draft<'t> {
+        match self {
+            Self::Text(text) => text.into(),
+            Self::Value(value) => value.into(),
+            Self::Null => Draft::null(),
+        }
+    }
+
     /// Whether `if (self)` holds.
-    pub(super) fn is_truthy(self) -> bool {
+    pub(in crate::keying::container) fn is_truthy(self) -> bool {
         match self {
             Self::Null => false,
             Self::Text(text) => !text.is_empty(),
@@ -97,7 +115,7 @@ impl<'t> Operand<'t> {
 }
 
 /// `value === text`.
-pub(super) fn is_text(value: JsValue<'_>, text: &str) -> bool {
+pub(in crate::keying::container) fn is_text(value: JsValue<'_>, text: &str) -> bool {
     value.as_string().is_some_and(|held| held == text)
 }
 
@@ -107,7 +125,11 @@ pub(super) fn is_text(value: JsValue<'_>, text: &str) -> bool {
 ///
 /// A plain error for evidence that is no object: the TypeScript would have
 /// thrown reading a property of it.
-pub(super) fn property<'t>(value: JsValue<'t>, key: &str, what: &str) -> KeyingResult<JsValue<'t>> {
+pub(in crate::keying::container) fn property<'t>(
+    value: JsValue<'t>,
+    key: &str,
+    what: &str,
+) -> KeyingResult<JsValue<'t>> {
     value.as_record().map_or_else(
         || refuse_error(format!("{what} is not an object")),
         |record| Ok(record.get(key)),

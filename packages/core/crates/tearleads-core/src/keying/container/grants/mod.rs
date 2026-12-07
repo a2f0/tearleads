@@ -27,7 +27,7 @@ mod body;
 mod change;
 mod edge;
 mod grant;
-mod js;
+pub(super) mod js;
 mod key;
 mod path;
 mod rotation;
@@ -39,6 +39,8 @@ pub(crate) mod wire;
 #[cfg(test)]
 mod tests;
 
+pub(super) use self::grant::sort_unique;
+
 pub use self::body::{ContainerAccessEventBody, CreateBody, GrantBody};
 pub use self::change::MAX_CONTAINER_RECITATION_EPOCH;
 pub use self::edge::{ParentEdgeStanding, ParentHistoryPart, verify_container_parent_edge};
@@ -47,7 +49,10 @@ pub use self::grant::{
     container_direct_grant_root, direct_grant_root, normalize_container_direct_grants,
     normalize_container_grant_principal_head, normalize_container_grant_principal_heads,
 };
-pub use self::key::{ContainerAccessKeyState, normalize_container_kek_wrapping_public_key};
+pub use self::key::{
+    ContainerAccessKeyState, container_kek_wrapping_public_key,
+    normalize_container_kek_wrapping_public_key,
+};
 pub use self::path::{
     ContainerPath, ContainerPathAccess, ContainerPathEntry, assert_container_path_integrity,
     container_access_level_value_rank, container_path_access, container_path_entry_access_levels,

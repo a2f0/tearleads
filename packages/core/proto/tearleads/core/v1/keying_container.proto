@@ -3,6 +3,7 @@ syntax = "proto3";
 package tearleads.core.v1;
 
 import "tearleads/core/v1/keying.proto";
+import "tearleads/core/v1/keying_container_kek.proto";
 
 // Verification of the artifacts that say who may reach a container and under
 // which key: access events and manifests, container access manifests, and
@@ -30,6 +31,9 @@ service ContainerKeyingService {
   rpc VerifyContainerAccessManifest(VerifyContainerAccessManifestRequest) returns (VerifyContainerAccessManifestResponse);
   rpc ResolveContainerPathAccess(ResolveContainerPathAccessRequest) returns (ResolveContainerPathAccessResponse);
   rpc VerifyContainerParentEdge(VerifyContainerParentEdgeRequest) returns (VerifyContainerParentEdgeResponse);
+  rpc VerifyContainerKekState(VerifyContainerKekStateRequest) returns (VerifyContainerKekStateResponse);
+  rpc DeriveContainerKekRecipientTargets(DeriveContainerKekRecipientTargetsRequest) returns (DeriveContainerKekRecipientTargetsResponse);
+  rpc ContainerKekPartHash(ContainerKekPartHashRequest) returns (ContainerKekPartHashResponse);
 }
 
 // `structural` is where a container sits and what it is for: its parent and

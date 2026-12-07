@@ -117,8 +117,10 @@ dropping `CheckSignedLineage` accepts an invented epoch, dropping
 leaves the writer unable to write.
 
 The production seams are
-[`resolveContainerKekParentBinding`](../packages/crypto/src/keying/containerKek/containerKekParent.ts)
-(signed historical epoch membership) and
+[`verifyContainerKekState`](../packages/crypto/src/keying/containerKek/containerKek.ts),
+whose core verifier resolves a pinned parent epoch from the parent's signed
+lineage ([lineage.rs](../packages/core/crates/tearleads-core/src/keying/container/kek/lineage.rs):
+signed historical epoch membership), and
 [`assertContainerKekParentEdgesCurrent`](../packages/api/src/access/shared/internal/containerKekTargets.ts)
 (current epochs required for writes). The API and SDK
 [`ancestorRotationRecovery.test.ts`](../packages/api/src/routes/documents/ancestorRotationRecovery.test.ts)

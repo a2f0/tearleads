@@ -1,0 +1,91 @@
+syntax = "proto3";
+
+package tearleads.core.v1;
+
+import "tearleads/core/v1/keying.proto";
+
+// The messages of `ContainerKeyingService` that are about a container's
+// key-encryption key: which key epoch a container is at, and who that
+// epoch's key is wrapped to. The service is in `keying_container.proto`.
+//
+// No key is unwrapped in the core and no secret crosses: a wrap is read and
+// never opened.
+//
+// `evidence` is what `@tearleads/crypto` read of values other verifiers
+// accepted, in the shapes `keying::container::kek` documents. One answer
+// that is not the core's yet crosses with it: whether a verified principal
+// policy holds the state a container cites for a group.
+//
+// An answer's `value` is canonical JSON: what the verifier returns, in the
+// names `@tearleads/crypto` gives it.
+
+// `key_epoch` is a container's key epoch and `wraps` the list of that
+// epoch's key wraps, both as served. A wrap's `kemCipherText` and
+// `wrappedKey` are held to be text that is not empty and are not read, so
+// each may cross as any such text in place of what it is.
+// `user_recipient_keys` is the list of the keys the caller resolved for the
+// container's users; unset, it is none.
+//
+// `container_key_public_key` is the public key the container's current
+// manifest publishes, where that is text: it is 2 KiB of base64, and it
+// crosses here in place of inside `evidence`.
+message VerifyContainerKekStateRequest {
+  ArtifactJson key_epoch = 1;
+  ArtifactJson wraps = 2;
+  ArtifactJson user_recipient_keys = 3;
+  ArtifactJson evidence = 4;
+  optional string container_key_public_key = 5;
+}
+
+// `value` holds the `keyEpochHash` of the key epoch, the `recipientTargets`
+// and their `keyTargetHash`, and `wraps`. A target is a list: its kind, its
+// recipient, the recipient's key epoch, and the fingerprint. `wraps` is, in
+// the canonical order of the wraps, where each is in the request's list.
+//
+// The key epoch and the wraps are accepted as the request holds them: a
+// normalized one has the values the request's has, so the answer does not
+// repeat them.
+message VerifyContainerKekStateResponse {
+  oneof outcome {
+    string value = 1;
+    KeyingRefusal refusal = 2;
+  }
+}
+
+// `user_recipient_keys` is as in `VerifyContainerKekStateRequest`, and
+// `evidence` the container's manifest and its parent's key state.
+message DeriveContainerKekRecipientTargetsRequest {
+  ArtifactJson user_recipient_keys = 1;
+  ArtifactJson evidence = 2;
+}
+
+// `value` is the list of who the container's key is wrapped to, in
+// canonical order, each as `VerifyContainerKekStateResponse` writes a target.
+message DeriveContainerKekRecipientTargetsResponse {
+  oneof outcome {
+    string value = 1;
+    KeyingRefusal refusal = 2;
+  }
+}
+
+// One part of a container KEK state: a key epoch, a list of recipient
+// targets, or what a key epoch id commits to: an object of a `containerId`,
+// a `keyEpoch`, and a `containerKeyPublicKey`.
+message ContainerKekPartHashRequest {
+  oneof part {
+    ArtifactJson key_epoch = 1;
+    ArtifactJson recipient_targets = 2;
+    ArtifactJson public_commitment = 3;
+  }
+}
+
+// `digest` is the SHA-256 of the normalized part, framed under
+// `tearleads.keying.container-key-epoch`,
+// `tearleads.keying.container-kek-recipient-targets`, or
+// `tearleads.keying.container-kek-public-commitment`.
+message ContainerKekPartHashResponse {
+  oneof outcome {
+    bytes digest = 1;
+    KeyingRefusal refusal = 2;
+  }
+}
