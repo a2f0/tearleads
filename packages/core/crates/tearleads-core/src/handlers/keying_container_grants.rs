@@ -118,19 +118,16 @@ pub(super) fn part_hash(
     })
 }
 
-pub(super) fn verify_manifest(
+/// The principals a request says its body's signer is a member of.
+fn body_members(
     request: &VerifyContainerAccessManifestRequest,
-) -> Result<VerifyContainerAccessManifestResponse, CoreError> {
-    use tearleads_proto::v1::verify_container_access_manifest_response::Outcome;
-    let checkpoint = request.checkpoint.as_ref();
-    whole_checkpoint_path(checkpoint)?;
-    let predecessors = access_wire::links(checkpoint);
+) -> Result<Vec<ReferencedPrincipalKey<'_>>, CoreError> {
     if request.body_member_principals.len() > MAX_BODY_MEMBER_PRINCIPALS {
         return Err(invalid(
             "body_member_principals names more principals than a body cites",
         ));
     }
-    let body_members = request
+    request
         .body_member_principals
         .iter()
         .map(|member| {
@@ -140,7 +137,47 @@ pub(super) fn verify_manifest(
                 principal_id: member.principal_id.as_str().into(),
             })
         })
-        .collect::<Result<Vec<_>, CoreError>>()?;
+        .collect()
+}
+
+/// Holds a request to the text one verification may carry.
+fn within_bound(request: &VerifyContainerAccessManifestRequest) -> Result<(), CoreError> {
+    let checkpoint = request.checkpoint.as_ref();
+    // What the request carries counts; an artifact it does not carry, read
+    // as `undefined`, is none of its text.
+    let carried = [
+        request.body.as_ref(),
+        request.event.as_ref(),
+        request.previous_manifest.as_ref(),
+        request.previous_container_path.as_ref(),
+        request.parent_container_path.as_ref(),
+        request.destination_parent_container_path.as_ref(),
+        request.manifest.as_ref(),
+        checkpoint.and_then(|path| path.local_checkpoint.as_ref()),
+    ];
+    let json_bytes = carried
+        .into_iter()
+        .flatten()
+        .fold(0_usize, |bytes, artifact| {
+            bytes.saturating_add(carried_bytes(artifact))
+        });
+    if json_bytes > MAX_VERIFICATION_JSON_BYTES {
+        return Err(invalid(
+            "container access verification is larger than a keying request carries",
+        ));
+    }
+    Ok(())
+}
+
+pub(super) fn verify_manifest(
+    request: &VerifyContainerAccessManifestRequest,
+) -> Result<VerifyContainerAccessManifestResponse, CoreError> {
+    use tearleads_proto::v1::verify_container_access_manifest_response::Outcome;
+    let checkpoint = request.checkpoint.as_ref();
+    whole_checkpoint_path(checkpoint)?;
+    let predecessors = access_wire::links(checkpoint);
+    let body_members = body_members(request)?;
+    within_bound(request)?;
     let absent = absent();
     let artifacts = [
         (request.body.as_ref(), "body"),
@@ -176,29 +213,6 @@ pub(super) fn verify_manifest(
             "local_checkpoint",
         ),
     ];
-    // What the request carries counts; an artifact it does not carry, read
-    // as `undefined`, is none of its text.
-    let carried = [
-        request.body.as_ref(),
-        request.event.as_ref(),
-        request.previous_manifest.as_ref(),
-        request.previous_container_path.as_ref(),
-        request.parent_container_path.as_ref(),
-        request.destination_parent_container_path.as_ref(),
-        request.manifest.as_ref(),
-        checkpoint.and_then(|path| path.local_checkpoint.as_ref()),
-    ];
-    let json_bytes = carried
-        .into_iter()
-        .flatten()
-        .fold(0_usize, |bytes, artifact| {
-            bytes.saturating_add(carried_bytes(artifact))
-        });
-    if json_bytes > MAX_VERIFICATION_JSON_BYTES {
-        return Err(invalid(
-            "container access verification is larger than a keying request carries",
-        ));
-    }
     let answer = read_artifacts(
         artifacts,
         |[
