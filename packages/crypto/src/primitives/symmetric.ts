@@ -33,6 +33,15 @@ function assertAesGcmCiphertext(encrypted: SymmetricCiphertext): void {
   }
 }
 
+/**
+ * AES-GCM refusing a ciphertext, as WebCrypto reports it. The Rust core's
+ * key unwraps reject with this so callers keep telling a failed tag from
+ * their own faults by the `OperationError` name.
+ */
+export function aesGcmAuthenticationError(): DOMException {
+  return new DOMException("AES-GCM authentication failed", "OperationError");
+}
+
 async function importSymmetricKey(
   keyBytes: Uint8Array,
   usage: "encrypt" | "decrypt",

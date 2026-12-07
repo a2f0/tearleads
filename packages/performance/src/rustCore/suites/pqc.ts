@@ -1,4 +1,9 @@
-import { createPqcClient, type PqcServiceClient } from "@tearleads/core";
+import {
+  createEnvelopeClient,
+  createPqcClient,
+  type EnvelopeServiceClient,
+  type PqcServiceClient,
+} from "@tearleads/core";
 import {
   generateKemKeyPair,
   generateSigningKeyPair,
@@ -14,7 +19,6 @@ import {
   type OperationSpec,
   sameBytes,
 } from "../suite";
-import { unwrapDekWithCore, wrapDekWithCore } from "./pqcDekWrap";
 
 interface PqcFixtures {
   readonly dsaSeed: Uint8Array;
@@ -34,7 +38,26 @@ interface PqcFixtures {
   readonly wrappedByCrypto: RecipientEntry[];
 }
 
-async function prepareFixtures(pqc: PqcServiceClient): Promise<PqcFixtures> {
+/** The recipient unwrap as one `EnvelopeService` call. */
+function unwrapDekWithCore(
+  envelope: EnvelopeServiceClient,
+  recipients: readonly RecipientEntry[],
+  secretKey: Uint8Array,
+): Uint8Array {
+  return envelope.unwrapDek({
+    recipients: recipients.map((recipient) => ({
+      keyFingerprint: recipient.keyFingerprint,
+      kemCiphertext: recipient.kemCipherText,
+      wrappedKey: recipient.wrappedKey,
+    })),
+    secretKey,
+  }).dek;
+}
+
+async function prepareFixtures(
+  pqc: PqcServiceClient,
+  envelope: EnvelopeServiceClient,
+): Promise<PqcFixtures> {
   const dsaSeed = new Uint8Array(32).map((_, i) => i);
   const kemSeed = new Uint8Array(64).map((_, i) => i);
   const message = new Uint8Array(1024).map((_, i) => (i * 31) & 0xff);
@@ -74,7 +97,7 @@ async function prepareFixtures(pqc: PqcServiceClient): Promise<PqcFixtures> {
   const wrappedByCrypto = await wrapDekForRecipients(dek, [kemPair.publicKey]);
   crossCheck(
     sameBytes(
-      await unwrapDekWithCore(pqc, wrappedByCrypto, kemPair.secretKey),
+      unwrapDekWithCore(envelope, wrappedByCrypto, kemPair.secretKey),
       dek,
     ),
     "a DEK wrapped by @tearleads/crypto does not unwrap through @tearleads/core",
@@ -175,7 +198,11 @@ function dsaSpecs(pqc: PqcServiceClient, fx: PqcFixtures): OperationSpec[] {
   ];
 }
 
-function kemSpecs(pqc: PqcServiceClient, fx: PqcFixtures): OperationSpec[] {
+function kemSpecs(
+  pqc: PqcServiceClient,
+  envelope: EnvelopeServiceClient,
+  fx: PqcFixtures,
+): OperationSpec[] {
   return [
     {
       id: "ml-kem-1024.keygen",
@@ -199,8 +226,11 @@ function kemSpecs(pqc: PqcServiceClient, fx: PqcFixtures): OperationSpec[] {
       runActive: async () => {
         await wrapDekForRecipients(fx.dek, [fx.kemPublicKey]);
       },
-      runRust: async () => {
-        await wrapDekWithCore(pqc, fx.dek, fx.kemPublicKey);
+      runRust: () => {
+        envelope.wrapDek({
+          dek: fx.dek,
+          recipients: [{ publicKey: fx.kemPublicKey }],
+        });
       },
     },
     {
@@ -212,8 +242,8 @@ function kemSpecs(pqc: PqcServiceClient, fx: PqcFixtures): OperationSpec[] {
       runActive: async () => {
         await unwrapDek(fx.wrappedByCrypto, fx.kemSecretKey);
       },
-      runRust: async () => {
-        await unwrapDekWithCore(pqc, fx.wrappedByCrypto, fx.kemSecretKey);
+      runRust: () => {
+        unwrapDekWithCore(envelope, fx.wrappedByCrypto, fx.kemSecretKey);
       },
     },
   ];
@@ -225,7 +255,8 @@ export const pqcSuite: BenchmarkSuite = {
   label: "Post-quantum signatures and key encapsulation",
   async prepare({ transport }) {
     const pqc = createPqcClient(transport);
-    const fixtures = await prepareFixtures(pqc);
-    return [...dsaSpecs(pqc, fixtures), ...kemSpecs(pqc, fixtures)];
+    const envelope = createEnvelopeClient(transport);
+    const fixtures = await prepareFixtures(pqc, envelope);
+    return [...dsaSpecs(pqc, fixtures), ...kemSpecs(pqc, envelope, fixtures)];
   },
 };
