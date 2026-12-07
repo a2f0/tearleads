@@ -6,6 +6,10 @@ import {
   verifyPrincipalPolicySnapshot,
 } from "./principalPolicy";
 import { normalizePrincipalPolicyStateChainEntry } from "./principalPolicyChainEntry";
+import {
+  createPrincipalPolicyExternalAuthorityVerifier,
+  externalAuthorityIncludesAdminSigner,
+} from "./principalPolicyExternalAuthority";
 import { answerOf, chainOf } from "./principalPolicyPort.testFixtures";
 import {
   createPolicySigner,
@@ -154,4 +158,63 @@ test("a signer is found by its user and its fingerprint, not by their text", asy
       verifier.append({ entries: [entry], signerPublicKeys: [signer] }),
     ),
   ).toEqual(refused);
+});
+
+test("an external authority head is its fields, not their text", () => {
+  const hash = "ab".repeat(32);
+  // `group:org:2:1:1:<hash>:f` is what both of these heads spell when their
+  // fields are joined with colons.
+  const held = {
+    principalType: "group" as const,
+    principalId: "org:2",
+    version: 1,
+    keyEpoch: 1,
+    stateHash: hash,
+    keyFingerprint: "f",
+  };
+  const shifted = {
+    ...held,
+    principalId: "org",
+    version: 2,
+    stateHash: `1:${hash}`,
+  };
+  const verifier = createPrincipalPolicyExternalAuthorityVerifier({
+    authority: {
+      currentHead: held,
+      states: [
+        {
+          head: held,
+          projection: [
+            { userId: "user", role: "admin", identityBundleFingerprint: hash },
+          ],
+        },
+      ],
+    },
+  });
+  const signs = (externalAuthority: typeof held) =>
+    externalAuthorityIncludesAdminSigner({
+      entry: { state: { externalAuthority, signerUserId: "user" } },
+      verifier,
+    });
+  expect(signs(held)).toBe(true);
+  expect(signs(shifted)).toBe(false);
+});
+
+test("a payload that is no text is refused on the long path as on the short", async () => {
+  const signer = await createPolicySigner();
+  const { bundle } = await chainOf(59, [signer]);
+  const whole = spyOn(principalKeyingClient, "verifyPrincipalPolicyChain");
+  expect(
+    await answerOf(
+      verifyPrincipalPolicyBundle({
+        bundle: { ...bundle, currentPayload: { ciphertext: 7 as never } },
+        signerPublicKeys: [signer],
+      }),
+    ),
+  ).toEqual({
+    ok: false,
+    code: "invalid_shape",
+    message: "principal policy payload ciphertext must be a string",
+  });
+  expect(whole).not.toHaveBeenCalled();
 });

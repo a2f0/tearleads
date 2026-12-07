@@ -2,7 +2,6 @@
 //! principal's policy whose admins may sign for this one.
 
 use super::super::PrincipalStateExternalAuthority;
-use super::super::text::push_number;
 use super::same_number;
 use crate::keying::{JsValue, KeyingResult, KeyingVerificationCode, refuse};
 
@@ -11,68 +10,70 @@ use crate::keying::{JsValue, KeyingResult, KeyingVerificationCode, refuse};
 /// `TypeError` or compared a value of another type.
 const INVALID_AUTHORITY: &str = "principal policy external authority is invalid";
 
-/// `externalAuthorityHeadKey`: a head's six fields joined by colons, as
-/// `Array.prototype.join` writes them. Two heads are one when their keys are.
-fn head_key(
-    principal_type: &str,
-    principal_id: &str,
+/// A policy head as an external authority and a state's citation name one:
+/// its six fields. Two heads are one when every field of one is the other's.
+///
+/// The TypeScript joined the fields with colons and compared the text, so
+/// two heads whose fields met at another colon were one head. A head's
+/// principal, state hash, and key fingerprint are any text, so a citation
+/// could name another head than the one it spelled. The fields are compared
+/// each on its own here and in `@tearleads/crypto`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Head<'t> {
+    principal_type: &'t str,
+    principal_id: &'t str,
     version: f64,
     key_epoch: f64,
-    state_hash: &str,
-    key_fingerprint: &str,
-) -> String {
-    let mut key = String::with_capacity(
-        principal_type.len() + principal_id.len() + state_hash.len() + key_fingerprint.len() + 48,
-    );
-    key.push_str(principal_type);
-    key.push(':');
-    key.push_str(principal_id);
-    key.push(':');
-    push_number(&mut key, version);
-    key.push(':');
-    push_number(&mut key, key_epoch);
-    key.push(':');
-    key.push_str(state_hash);
-    key.push(':');
-    key.push_str(key_fingerprint);
-    key
+    state_hash: &'t str,
+    key_fingerprint: &'t str,
 }
 
-/// The key of the head a principal state cites.
-fn reference_key(reference: &PrincipalStateExternalAuthority<'_>) -> String {
-    head_key(
-        "group",
-        reference.principal_id,
-        reference.version,
-        reference.key_epoch,
-        reference.state_hash,
-        reference.key_fingerprint,
-    )
-}
+impl<'t> Head<'t> {
+    /// The head a principal state cites.
+    const fn cited(reference: &PrincipalStateExternalAuthority<'t>) -> Self {
+        Self {
+            principal_type: "group",
+            principal_id: reference.principal_id,
+            version: reference.version,
+            key_epoch: reference.key_epoch,
+            state_hash: reference.state_hash,
+            key_fingerprint: reference.key_fingerprint,
+        }
+    }
 
-/// The key of a head given as evidence, if it is a head.
-fn evidence_key(head: JsValue<'_>) -> Option<String> {
-    let head = head.as_record()?;
-    let text = |field| head.get(field).well_formed_str();
-    let number = |field| {
-        head.get(field)
-            .as_number()
-            .filter(|number| number.is_finite())
-    };
-    Some(head_key(
-        text("principalType")?,
-        text("principalId")?,
-        number("version")?,
-        number("keyEpoch")?,
-        text("stateHash")?,
-        text("keyFingerprint")?,
-    ))
+    /// A head given as evidence, if it is a head.
+    fn evidence(head: JsValue<'t>) -> Option<Self> {
+        let head = head.as_record()?;
+        let text = |field| head.get(field).well_formed_str();
+        let number = |field| {
+            head.get(field)
+                .as_number()
+                .filter(|number| number.is_finite())
+        };
+        Some(Self {
+            principal_type: text("principalType")?,
+            principal_id: text("principalId")?,
+            version: number("version")?,
+            key_epoch: number("keyEpoch")?,
+            state_hash: text("stateHash")?,
+            key_fingerprint: text("keyFingerprint")?,
+        })
+    }
+
+    fn is(&self, other: &Self) -> bool {
+        self.principal_type == other.principal_type
+            && self.principal_id == other.principal_id
+            && same_number(self.version, other.version)
+            && same_number(self.key_epoch, other.key_epoch)
+            && self.state_hash == other.state_hash
+            && self.key_fingerprint == other.key_fingerprint
+    }
 }
 
 /// One state of the authority's history: its head, and its admins.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 struct AuthorityState<'t> {
-    key: String,
+    head: Head<'t>,
     admins: Vec<&'t str>,
 }
 
@@ -88,7 +89,7 @@ impl<'t> AuthorityState<'t> {
             }
         }
         Some(Self {
-            key: evidence_key(state.get("head"))?,
+            head: Head::evidence(state.get("head"))?,
             admins,
         })
     }
@@ -96,7 +97,7 @@ impl<'t> AuthorityState<'t> {
 
 /// `PrincipalPolicyExternalAuthority`: the verified state history of the
 /// policy that can authorize a principal from outside it.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct ExternalAuthority<'t> {
     states: Vec<AuthorityState<'t>>,
 }
@@ -126,7 +127,7 @@ impl<'t> ExternalAuthority<'t> {
             let Some(state) = AuthorityState::read(state) else {
                 return invalid();
             };
-            if states.iter().any(|held| held.key == state.key) {
+            if states.iter().any(|held| held.head.is(&state.head)) {
                 return refuse(
                     KeyingVerificationCode::DuplicateEntry,
                     "external authority contains a duplicate policy head",
@@ -134,12 +135,12 @@ impl<'t> ExternalAuthority<'t> {
             }
             states.push(state);
         }
-        let Some(current) = evidence_key(authority.get("currentHead")) else {
+        let Some(current) = Head::evidence(authority.get("currentHead")) else {
             return invalid();
         };
         // Bundle consistency only: the current head is not a freshness
         // requirement for historical citations.
-        if !states.iter().any(|held| held.key == current) {
+        if !states.iter().any(|held| held.head.is(&current)) {
             return refuse(
                 KeyingVerificationCode::MissingDependency,
                 "external authority current head is missing from its state history",
@@ -159,10 +160,10 @@ impl<'t> ExternalAuthority<'t> {
         let Some(reference) = reference else {
             return false;
         };
-        let key = reference_key(reference);
+        let cited = Head::cited(reference);
         self.states
             .iter()
-            .find(|state| state.key == key)
+            .find(|state| state.head.is(&cited))
             .is_some_and(|state| state.admins.contains(&signer))
     }
 }
@@ -193,7 +194,7 @@ impl<'t> ExternalAuthorityProgress<'t> {
             let rolled_back = reference.principal_id != previous.principal_id
                 || reference.version < previous.version
                 || (same_number(reference.version, previous.version)
-                    && reference_key(&reference) != reference_key(&previous));
+                    && !Head::cited(&reference).is(&Head::cited(&previous)));
             if rolled_back {
                 return refuse(
                     KeyingVerificationCode::Rollback,

@@ -418,3 +418,51 @@ fn a_signer_is_found_by_its_user_and_its_fingerprint_and_not_by_their_text() {
     });
     assert_eq!(found, Ok((true, false, false)));
 }
+
+#[test]
+fn an_external_authority_head_is_its_fields_and_not_their_text() {
+    use crate::keying::principal::PrincipalStateExternalAuthority;
+    let hash = "ab".repeat(32);
+    // `group:org:2:1:1:<hash>:f` is what both of these heads spell when
+    // their fields are joined with colons.
+    let held = format!(
+        r#"{{"principalType":"group","principalId":"org:2","version":1,"keyEpoch":1,"stateHash":"{hash}","keyFingerprint":"f"}}"#
+    );
+    let authority = format!(
+        r#"{{"currentHead":{held},"states":[{{"head":{held},"projection":[{{"userId":"user","role":"admin"}}]}}]}}"#
+    );
+    let shifted_hash = format!("1:{hash}");
+    let cited = |principal_id, version, state_hash| PrincipalStateExternalAuthority {
+        principal_id,
+        version,
+        key_epoch: 1.0,
+        state_hash,
+        key_fingerprint: "f",
+    };
+    let found = read(&authority, |value| {
+        let authority = ExternalAuthority::read(value)?;
+        Ok((
+            authority.includes_admin_signer(Some(&cited("org:2", 1.0, &hash)), "user"),
+            authority.includes_admin_signer(Some(&cited("org", 2.0, &shifted_hash)), "user"),
+        ))
+    });
+    assert_eq!(found, Ok((true, false)));
+
+    // Two citations at one version that differ only across a colon are two
+    // heads, so the second goes back on the first.
+    let mut progress = ExternalAuthorityProgress::default();
+    assert_eq!(progress.admit(Some(cited("org", 2.0, "1:h"))), Ok(()));
+    let mut other = cited("org", 2.0, "1");
+    other.key_fingerprint = "h:f";
+    let mut first = cited("org", 2.0, "1:h");
+    first.key_fingerprint = "f";
+    let mut progress = ExternalAuthorityProgress::default();
+    assert_eq!(progress.admit(Some(first)), Ok(()));
+    assert_eq!(
+        progress.admit(Some(other)),
+        Err(refusal(
+            KeyingVerificationCode::Rollback,
+            "principal policy external authority head rolled back",
+        ))
+    );
+}
