@@ -329,6 +329,9 @@ impl<'t> JsValue<'t> {
     /// Whether the value is truthy, as `if (value)` reads it. Nothing is
     /// handed out, so nothing is remembered. A big integer is not told from
     /// the other values JSON has no form for, so a zero one reads as truthy.
+    /// An infinity is not told from the number that is not one, so it reads
+    /// as falsy: a caller for whom that matters sends another truthy number
+    /// in its place.
     #[must_use]
     pub fn is_truthy(self) -> bool {
         match self.classify_quietly() {

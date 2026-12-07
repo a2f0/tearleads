@@ -4,10 +4,16 @@ import { containerKeyingClient } from "../core/containerKeyingClient";
 import { recordArtifactBound } from "../core/coreKeying";
 import { throwCoreRefusal } from "../core/coreRefusal";
 import { compareCanonicalStrings } from "../core/shared";
+import { KeyingVerificationError } from "../core/verificationError";
 import type { ReferencedPrincipalHead } from "../principalPolicy/principalPolicyTypes";
-import { encodeIfItFits, principalHeadFromValue } from "./accessWire";
+import {
+  encodeIfItFits,
+  listArtifactBound,
+  principalHeadFromValue,
+} from "./accessWire";
 
 const HEAD_BOUND = recordArtifactBound("referenced principal head");
+const LIST_BOUND = listArtifactBound("referenced principal heads");
 
 /** The head `value` holds, as `@tearleads/core` normalizes one. */
 export function normalizeReferencedPrincipalHead(
@@ -67,6 +73,36 @@ function normalizePart(
 }
 
 /**
+ * The heads of every part, as given. Every head is normalized before any two
+ * are held unique, as in a list that crosses whole: a principal cited twice
+ * inside one part is refused only if no later part holds a head that is not
+ * one.
+ */
+function normalizeEveryPart(
+  parts: readonly ArtifactJson[],
+): ReferencedPrincipalHead[] {
+  const heads: ReferencedPrincipalHead[] = [];
+  let repeated: KeyingVerificationError | undefined;
+  for (const part of parts) {
+    try {
+      heads.push(...normalizePart(part));
+    } catch (error) {
+      if (
+        !(error instanceof KeyingVerificationError) ||
+        error.code !== "duplicate_entry"
+      ) {
+        throw error;
+      }
+      repeated ??= error;
+    }
+  }
+  if (repeated) {
+    throw repeated;
+  }
+  return heads;
+}
+
+/**
  * Every head of `values`, in the canonical order of their keys, as
  * `@tearleads/core` normalizes them: in one call for a list that crosses
  * whole.
@@ -84,19 +120,21 @@ export function normalizeReferencedPrincipalHeads(
   if (Array.isArray(values) && values.length === 0) {
     return [];
   }
+  if (!Array.isArray(values)) {
+    // Not a list: it crosses as it is, and is refused as what it is.
+    return normalizePart(encodeArtifactJson(values, LIST_BOUND));
+  }
   const parts = headListParts(values);
   const [whole] = parts;
   if (whole && parts.length === 1) {
     return normalizePart(whole);
   }
-  const proposed = parts
-    .flatMap((part) => normalizePart(part))
-    .sort((left, right) =>
-      compareCanonicalStrings(
-        referencedPrincipalKey(left),
-        referencedPrincipalKey(right),
-      ),
-    );
+  const proposed = normalizeEveryPart(parts).sort((left, right) =>
+    compareCanonicalStrings(
+      referencedPrincipalKey(left),
+      referencedPrincipalKey(right),
+    ),
+  );
   const ordered: ReferencedPrincipalHead[] = [];
   for (const part of headListParts(proposed)) {
     ordered.push(...normalizePart(part, ordered.at(-1)));

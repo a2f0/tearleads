@@ -8,16 +8,17 @@
 use tearleads_proto::v1::{
     AccessEventHashRequest, AccessEventHashResponse, AccessEventSigningInput,
     AccessEventSigningInputRequest, AccessEventSigningInputResponse, AccessEventVerified,
-    AccessManifestCheckpointAccepted, CheckAccessManifestLocalCheckpointRequest,
-    CheckAccessManifestLocalCheckpointResponse, ContainerAccessStructuralHashRequest,
-    ContainerAccessStructuralHashResponse, ContainerKeyingServiceHandler,
-    NormalizeIdentityStateHeadRequest, NormalizeIdentityStateHeadResponse,
-    NormalizeReferencedPrincipalHeadRequest, NormalizeReferencedPrincipalHeadResponse,
-    NormalizeReferencedPrincipalHeadsRequest, NormalizeReferencedPrincipalHeadsResponse,
-    ReadAccessManifestRequest, ReadAccessManifestResponse, ReferencedPrincipalHeadList,
-    VerifyAccessEventRequest, VerifyAccessEventResponse, VerifyAccessManifestRequest,
-    VerifyAccessManifestResponse, VerifyIdentityStateCheckpointRequest,
-    VerifyIdentityStateCheckpointResponse, container_access_structural_hash_response,
+    AccessManifestCheckpointAccepted, AccessManifestCheckpointPath,
+    CheckAccessManifestLocalCheckpointRequest, CheckAccessManifestLocalCheckpointResponse,
+    ContainerAccessStructuralHashRequest, ContainerAccessStructuralHashResponse,
+    ContainerKeyingServiceHandler, NormalizeIdentityStateHeadRequest,
+    NormalizeIdentityStateHeadResponse, NormalizeReferencedPrincipalHeadRequest,
+    NormalizeReferencedPrincipalHeadResponse, NormalizeReferencedPrincipalHeadsRequest,
+    NormalizeReferencedPrincipalHeadsResponse, ReadAccessManifestRequest,
+    ReadAccessManifestResponse, ReferencedPrincipalHeadList, VerifyAccessEventRequest,
+    VerifyAccessEventResponse, VerifyAccessManifestRequest, VerifyAccessManifestResponse,
+    VerifyIdentityStateCheckpointRequest, VerifyIdentityStateCheckpointResponse,
+    container_access_structural_hash_response,
 };
 
 use crate::CoreError;
@@ -39,6 +40,19 @@ const ANSWER: &str = "payload";
 
 fn invalid(problem: &str) -> CoreError {
     CoreError::InvalidArgument(problem.to_owned())
+}
+
+/// The most verified manifests of a checkpoint path one request carries, as
+/// `MAX_CHECKPOINT_PATH_PART` of `@tearleads/crypto` splits a longer one.
+const MAX_CHECKPOINT_PATH_PART: usize = 2048;
+
+fn path_within_one_part(path: &AccessManifestCheckpointPath) -> Result<(), CoreError> {
+    if path.predecessors.len() > MAX_CHECKPOINT_PATH_PART {
+        return Err(invalid(
+            "checkpoint path part is longer than a request carries",
+        ));
+    }
+    Ok(())
 }
 
 /// Answers `VerifyAccessEvent` for an event whose body is `body`.
@@ -228,6 +242,12 @@ impl ContainerKeyingServiceHandler for ContainerKeyingHandler {
         use tearleads_proto::v1::verify_access_manifest_response::Outcome;
         let expectations = wire::expectations(&request);
         let checkpoint = request.checkpoint.as_ref();
+        // A manifest is verified against a whole path or none: a part of one
+        // would leave the manifest unheld and still be answered as accepted.
+        if checkpoint.is_some_and(|path| path.more || path.resume.is_some()) {
+            return Err(invalid("checkpoint must be a whole path"));
+        }
+        checkpoint.map_or(Ok(()), path_within_one_part)?;
         let predecessors = wire::links(checkpoint);
         let answer = wire::read_manifest(
             request.source.as_ref(),
@@ -261,6 +281,7 @@ impl ContainerKeyingServiceHandler for ContainerKeyingHandler {
             .checkpoint
             .as_ref()
             .ok_or_else(|| invalid("checkpoint is required"))?;
+        path_within_one_part(checkpoint)?;
         let predecessors = wire::links(Some(checkpoint));
         let answer = read_artifact(
             checkpoint.local_checkpoint.as_ref(),

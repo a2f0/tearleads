@@ -100,6 +100,17 @@ function headLists(manifest: unknown): {
 }
 
 /**
+ * Whether an object has a property a copy of its enumerable ones would lose:
+ * the core refuses such a manifest by that property's name.
+ */
+function hasHiddenKeys(value: object): boolean {
+  return (
+    Object.getOwnPropertyNames(value).length !== Object.keys(value).length ||
+    Object.getOwnPropertySymbols(value).length > 0
+  );
+}
+
+/**
  * A manifest's user device heads as `normalizeReferencedUserDeviceHeads`
  * answers for them. The user device verifier owns those heads and is not in
  * `@tearleads/core` yet, so its answer crosses with the manifest: the heads
@@ -124,11 +135,13 @@ function userDeviceHeadsOf(userDevice: readonly unknown[] | undefined): {
 function readWhole(manifest: unknown, ask: AskCore): ReadManifest | null {
   const artifact = encodeIfItFits(manifest);
   if (!artifact) return null;
-  const { normalized, refusal } = userDeviceHeadsOf(
-    headLists(manifest)?.userDevice,
-  );
-  const heads = refusal ? NO_HEADS : encodeIfItFits(normalized);
-  if (!heads || !fitTogether(artifact, heads)) return null;
+  const lists = headLists(manifest);
+  const { normalized, refusal } = userDeviceHeadsOf(lists?.userDevice);
+  const heads = refusal || !lists ? NO_HEADS : encodeIfItFits(normalized);
+  // Normalized heads that do not fit beside the manifest cross apart.
+  if (!heads || (heads !== NO_HEADS && !fitTogether(artifact, heads))) {
+    return null;
+  }
   const value = answered(
     ask({
       manifest: artifact,
@@ -159,22 +172,23 @@ async function readInParts(
   ask: AskCore,
 ): Promise<ReadManifest> {
   const lists = headLists(manifest);
-  if (!lists || !isPlainObject(manifest)) {
+  if (!lists || !isPlainObject(manifest) || hasHiddenKeys(manifest)) {
     // Not a manifest whose heads can cross apart: refused as too long.
-    encodeArtifactJson(manifest, MANIFEST_BOUND);
-    throw new Error("an access manifest crossed neither whole nor in parts");
+    return MANIFEST_BOUND.refuseOversize();
   }
+  // Read and written once: both calls are about the same fields.
+  const crossing = encodeArtifactJson(
+    {
+      ...manifest,
+      referencedPrincipalHeads: [],
+      referencedUserDeviceHeads: [],
+    },
+    MANIFEST_BOUND,
+  );
   const source = (
     detachedManifestHash?: Uint8Array,
   ): AccessManifestSourceInit => ({
-    manifest: encodeArtifactJson(
-      {
-        ...manifest,
-        referencedPrincipalHeads: [],
-        referencedUserDeviceHeads: [],
-      },
-      MANIFEST_BOUND,
-    ),
+    manifest: crossing,
     userDeviceHeadsSource: { case: "userDeviceHeads", value: NO_HEADS },
     detachedManifestHash,
   });

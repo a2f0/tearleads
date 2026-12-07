@@ -229,6 +229,30 @@ fn a_part_that_carries_nothing_is_not_an_answer() {
     .unwrap()
     .unwrap_err();
     assert_eq!(refusal.kind, KeyingRefusalKind::Error);
+
+    // Nor is a path that resumes at or before its checkpoint: it would skip
+    // what a manifest at the checkpoint's epoch is held to.
+    for expected_epoch in [1.0, 0.0, f64::NAN] {
+        let refusal = read_artifact(
+            Some(&artifact(checkpoint)),
+            "checkpoint",
+            |local_checkpoint| {
+                let path = AccessManifestCheckpointPath {
+                    local_checkpoint,
+                    predecessors: &[],
+                    resume: Some(ChainResume {
+                        expected_epoch,
+                        expected_previous_manifest_hash: Cited::Text("y"),
+                    }),
+                    more: false,
+                };
+                check_access_manifest_local_checkpoint(&current, &path)
+            },
+        )
+        .unwrap()
+        .unwrap_err();
+        assert_eq!(refusal.kind, KeyingRefusalKind::Error);
+    }
 }
 
 fn head_json(principal_id: &str) -> String {

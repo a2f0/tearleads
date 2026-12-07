@@ -432,4 +432,54 @@ mod access {
         let accepted = check(Some(AccessManifestLink::default()), Some(path)).unwrap();
         assert!(accepted.outcome.is_some());
     }
+
+    #[test]
+    fn a_manifest_is_verified_against_a_whole_checkpoint_path_or_none() {
+        use tearleads_proto::v1::{
+            AccessManifestChainResume, VerifyAccessManifestRequest, VerifyAccessManifestResponse,
+        };
+        let verify = |checkpoint: AccessManifestCheckpointPath| {
+            call::<_, VerifyAccessManifestResponse>(
+                "VerifyAccessManifest",
+                &VerifyAccessManifestRequest {
+                    source: Some(source(
+                        &manifest_json(HASH),
+                        Some(UserDeviceHeadsSource::UserDeviceHeads(artifact("[]"))),
+                    )),
+                    checkpoint: Some(checkpoint),
+                    ..VerifyAccessManifestRequest::default()
+                },
+            )
+        };
+        let whole = AccessManifestCheckpointPath {
+            local_checkpoint: Some(artifact("null")),
+            ..AccessManifestCheckpointPath::default()
+        };
+        // Held to nothing else, the manifest is refused for its hash.
+        assert!(verify(whole.clone()).unwrap().outcome.is_some());
+        let part = AccessManifestCheckpointPath {
+            more: true,
+            ..whole.clone()
+        };
+        assert_malformed(
+            &verify(part).unwrap_err(),
+            "checkpoint must be a whole path",
+        );
+        let resumed = AccessManifestCheckpointPath {
+            resume: Some(AccessManifestChainResume::default()),
+            ..whole.clone()
+        };
+        assert_malformed(
+            &verify(resumed).unwrap_err(),
+            "checkpoint must be a whole path",
+        );
+        let long = AccessManifestCheckpointPath {
+            predecessors: vec![AccessManifestLink::default(); 2049],
+            ..whole
+        };
+        assert_malformed(
+            &verify(long).unwrap_err(),
+            "checkpoint path part is longer than a request carries",
+        );
+    }
 }

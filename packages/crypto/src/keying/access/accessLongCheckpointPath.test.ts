@@ -12,7 +12,10 @@ import type {
   AccessManifestCheckpoint,
 } from "./accessManifestTypes";
 import type { AnyVerifiedAccessManifest } from "./accessManifestVerificationTypes";
-import { verifyAccessManifestLocalCheckpoint } from "./checkpoints";
+import {
+  verifyAccessManifestLocalCheckpoint,
+  verifyIdentityStateCheckpoint,
+} from "./checkpoints";
 
 /*
  * The verified manifests between a device's checkpoint and a manifest have
@@ -178,5 +181,51 @@ describe("a checkpoint path too long to cross whole", () => {
       }),
       "hash_mismatch",
     );
+  });
+});
+
+describe("a checkpoint that is an infinity", () => {
+  // Truthy, so it is a checkpoint, and no object, so it is refused: the
+  // core cannot tell it from the number that is not one, which is neither.
+  const current = {
+    objectKind: "container" as const,
+    objectId: "container-1",
+    organizationId: "organization-1",
+    epoch: 2,
+    manifestHash: hash("b2"),
+    previousManifestHash: hash("b1"),
+  };
+
+  test("is refused as a checkpoint that is no object", async () => {
+    for (const infinity of [
+      Number.POSITIVE_INFINITY,
+      Number.NEGATIVE_INFINITY,
+    ]) {
+      const localCheckpoint = infinity as unknown as AccessManifestCheckpoint;
+      expect(() =>
+        verifyAccessManifestLocalCheckpoint({
+          current,
+          localCheckpoint,
+          checkpointPredecessors: undefined,
+        }),
+      ).toThrow("access manifest checkpoint must be a plain object");
+      const identity = await verifyIdentityStateCheckpoint({
+        head: {
+          identityId: "identity-1",
+          version: 1,
+          stateHash: hash("a1"),
+          previousStateHash: null,
+        },
+        localCheckpoint: infinity as unknown as null,
+      });
+      expectVerificationError(identity, "invalid_shape");
+    }
+    expect(() =>
+      verifyAccessManifestLocalCheckpoint({
+        current,
+        localCheckpoint: Number.NaN as unknown as null,
+        checkpointPredecessors: undefined,
+      }),
+    ).not.toThrow();
   });
 });

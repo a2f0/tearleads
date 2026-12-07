@@ -7,6 +7,7 @@ import type { VerifiedAccessManifestCheckpointEvidence } from "./accessManifestS
 import type { AccessManifestCheckpoint } from "./accessManifestTypes";
 import {
   type AccessManifestLinkInit,
+  checkpointToCross,
   citedNumber,
   citedText,
 } from "./accessWire";
@@ -70,7 +71,10 @@ export function checkpointPathLinks(
 
 /** The local checkpoint as it crosses, whatever value the caller holds. */
 function encodeLocalCheckpoint(localCheckpoint: unknown): ArtifactJson {
-  return encodeArtifactJson(localCheckpoint, MANIFEST_CHECKPOINT_BOUND);
+  return encodeArtifactJson(
+    checkpointToCross(localCheckpoint),
+    MANIFEST_CHECKPOINT_BOUND,
+  );
 }
 
 /**

@@ -259,7 +259,56 @@ describe("a manifest too long to cross whole", () => {
   });
 });
 
+describe("a manifest at the edge of what crosses whole", () => {
+  test("is refused as what it is, not as a fault", async () => {
+    // One too long to cross beside anything, whose heads are no lists.
+    const filler = MAX_KEYING_ARTIFACT_JSON_LENGTH - 20;
+    for (const manifest of [
+      "m".repeat(MAX_KEYING_ARTIFACT_JSON_LENGTH - 2),
+      { objectId: "o".repeat(filler), referencedPrincipalHeads: 1 },
+    ]) {
+      const result = await verifyAccessManifestSnapshot({
+        manifest: manifest as unknown as AccessManifest,
+        expectedManifestHash: hash("00"),
+      });
+      expectVerificationError(result, "invalid_shape");
+    }
+  });
+
+  test("keeps a property its copy would lose", async () => {
+    const hidden = Object.defineProperty(manifestCiting(HEADS), "extra", {
+      value: 1,
+      enumerable: false,
+    });
+    expectVerificationError(
+      await verifyAccessManifestSnapshot({
+        manifest: hidden,
+        expectedManifestHash: hash("00"),
+      }),
+      "invalid_shape",
+    );
+  });
+});
+
 describe("a list of heads too long to cross whole", () => {
+  test("is refused for a head that is not one before a principal cited twice", () => {
+    // The repeat is in the first part and the head that is not one in the last.
+    const values = [HEADS[0], ...HEADS, { ...head(1), keyEpoch: 0 }];
+    expect(() => normalizeReferencedPrincipalHeads(values)).toThrow(
+      "referenced principal head.keyEpoch must be a positive integer",
+    );
+  });
+
+  test("is refused as what it is when it is no list", () => {
+    const text = "h".repeat(MAX_KEYING_ARTIFACT_JSON_LENGTH);
+    expect(() =>
+      normalizeReferencedPrincipalHeads(text as unknown as unknown[]),
+    ).toThrow("referenced principal heads is larger than a keying request");
+    expect(() =>
+      normalizeReferencedPrincipalHeads({} as unknown as unknown[]),
+    ).toThrow("referenced principal heads must be an array");
+  });
+
   test("is answered in canonical order", () => {
     expect(normalizeReferencedPrincipalHeads(HEADS)).toEqual(
       inCanonicalOrder(HEADS),

@@ -125,10 +125,21 @@ export function encodeIfItFits(value: unknown): ArtifactJson | null {
   }
 }
 
+/** What an artifact counts toward a bound: its text and what its notes carry. */
+function crossingLength({ json, notes }: ArtifactJson): number {
+  let length = json.length;
+  for (const { path, utf16 } of notes) {
+    for (const segment of path) length += segment.length;
+    length += (utf16?.byteLength ?? 0) / 2;
+  }
+  return length;
+}
+
 /** Whether two artifacts of one request are together no longer than one. */
 export function fitTogether(left: ArtifactJson, right: ArtifactJson): boolean {
   return (
-    left.json.length + right.json.length <= MAX_KEYING_ARTIFACT_JSON_LENGTH
+    crossingLength(left) + crossingLength(right) <=
+    MAX_KEYING_ARTIFACT_JSON_LENGTH
   );
 }
 
@@ -213,4 +224,18 @@ export function unsignedEventFromValue(value: EventValue): UnsignedAccessEvent {
     signerKeyFingerprint: value.signerKeyFingerprint,
     signedAt: value.signedAt,
   };
+}
+
+/**
+ * A local checkpoint as it crosses, whatever value its caller holds. The
+ * core reads a checkpoint that is not truthy as no checkpoint, and an
+ * artifact cannot tell an infinity, which is truthy, from the number that is
+ * not one, which is not. So an infinity crosses as another truthy number,
+ * which is refused as it is: as a checkpoint that is no object.
+ */
+export function checkpointToCross(localCheckpoint: unknown): unknown {
+  return localCheckpoint === Number.POSITIVE_INFINITY ||
+    localCheckpoint === Number.NEGATIVE_INFINITY
+    ? 1
+    : localCheckpoint;
 }

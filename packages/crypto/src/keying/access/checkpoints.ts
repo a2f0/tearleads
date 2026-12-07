@@ -14,7 +14,7 @@ import type {
   AccessManifest,
   AccessManifestCheckpoint,
 } from "./accessManifestTypes";
-import { listArtifactBound } from "./accessWire";
+import { checkpointToCross, listArtifactBound } from "./accessWire";
 import type {
   IdentityStateHead,
   VerifiedIdentityState,
@@ -75,7 +75,7 @@ export async function verifyIdentityStateCheckpoint({
     const { outcome } = containerKeyingClient.verifyIdentityStateCheckpoint({
       head: encodeArtifactJson(head, HEAD_BOUND),
       localCheckpoint: encodeArtifactJson(
-        localCheckpoint,
+        checkpointToCross(localCheckpoint),
         IDENTITY_CHECKPOINT_BOUND,
       ),
       checkpointPredecessors: encodeArtifactJson(

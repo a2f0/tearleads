@@ -22,6 +22,7 @@ import type {
 import { makeVerifiedAccessEvent } from "./accessEventTypes";
 import {
   encodeIfItFits,
+  fitTogether,
   hashHex,
   listArtifactBound,
   required,
@@ -135,9 +136,12 @@ export async function verifySignedAccessEvent({
       body,
       "access event body",
     );
-    const bodyArtifact = encodeIfItFits(normalizedBody);
+    const eventArtifact = encodeArtifactJson(event, EVENT_BOUND);
+    const wholeBody = encodeIfItFits(normalizedBody);
+    const bodyArtifact =
+      wholeBody && fitTogether(eventArtifact, wholeBody) ? wholeBody : null;
     const response = containerKeyingClient.verifyAccessEvent({
-      event: encodeArtifactJson(event, EVENT_BOUND),
+      event: eventArtifact,
       bodySource: bodyArtifact
         ? { case: "body", value: bodyArtifact }
         : {
