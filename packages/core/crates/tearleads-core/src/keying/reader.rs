@@ -11,7 +11,7 @@ use core::fmt;
 use super::error::{KeyingResult, KeyingVerificationCode, refuse};
 use super::limits::{SHA256_HEX_LENGTH, SIGNED_AT_CONTRACT};
 use super::signed_at::is_canonical_signed_at;
-use super::{JsRecord, JsString, JsType, JsValue};
+use super::{JsRecord, JsString, JsValue};
 
 /// How a refusal names the value it is about: `<label>.<key>`.
 #[derive(Debug, Clone, Copy)]
@@ -72,6 +72,16 @@ pub fn assert_exact_keys<'t>(
     Ok(record)
 }
 
+/// What `readString` refuses: anything but a string that is not empty. A
+/// reader that goes on to accept only a well-formed string checks this first
+/// and is handed nothing.
+fn require_string(value: JsValue<'_>, field: Field<'_>) -> KeyingResult<()> {
+    if !value.is_string() || value.well_formed_str() == Some("") {
+        return invalid_shape(format!("{field} must be a string"));
+    }
+    Ok(())
+}
+
 /// `readString` for a value in hand: a string that is not empty.
 ///
 /// # Errors
@@ -103,9 +113,11 @@ pub fn nullable_string_value<'t>(
     value: JsValue<'t>,
     field: Field<'_>,
 ) -> KeyingResult<Option<JsString<'t>>> {
-    match value.classify() {
-        JsType::Null => Ok(None),
-        JsType::String(text) if !text.is_empty() => Ok(Some(text)),
+    if value.is_null() {
+        return Ok(None);
+    }
+    match value.as_string() {
+        Some(text) if !text.is_empty() => Ok(Some(text)),
         _ => invalid_shape(format!("{field} must be null or string")),
     }
 }
@@ -130,11 +142,11 @@ pub fn read_nullable_string<'t>(
 /// `invalid_shape` unless the value is a string that is not empty, then
 /// `hash_mismatch` unless it is such a hash.
 pub fn hash_value<'t>(value: JsValue<'t>, field: Field<'_>) -> KeyingResult<&'t str> {
-    let text = string_value(value, field)?.as_str();
-    if !is_sha256_hex(text) {
-        return hash_mismatch(format!("{field} must be a 64-character lowercase hex hash"));
+    require_string(value, field)?;
+    match value.well_formed_str() {
+        Some(text) if is_sha256_hex(text) => Ok(text),
+        _ => hash_mismatch(format!("{field} must be a 64-character lowercase hex hash")),
     }
-    Ok(text)
 }
 
 /// `readHashString`.
@@ -155,9 +167,11 @@ pub fn nullable_hash_value<'t>(
     value: JsValue<'t>,
     field: Field<'_>,
 ) -> KeyingResult<Option<&'t str>> {
-    match value.classify() {
-        JsType::Null => Ok(None),
-        JsType::String(text) if is_sha256_hex(text.as_str()) => Ok(Some(text.as_str())),
+    if value.is_null() {
+        return Ok(None);
+    }
+    match value.well_formed_str() {
+        Some(text) if is_sha256_hex(text) => Ok(Some(text)),
         _ => hash_mismatch(format!(
             "{field} must be null or a 64-character lowercase hex hash"
         )),
@@ -198,12 +212,16 @@ fn is_uuid_v4(text: &str) -> bool {
 ///
 /// `invalid_shape` unless the value is such an id.
 pub fn content_record_id_value(value: JsValue<'_>, field: Field<'_>) -> KeyingResult<String> {
-    let text = string_value(value, field)?.as_str();
-    let lowered = text.to_ascii_lowercase();
-    if !text.is_ascii() || !is_uuid_v4(&lowered) {
-        return invalid_shape(format!("{field} must be a UUIDv4 content record id"));
+    require_string(value, field)?;
+    let lowered = value
+        .well_formed_str()
+        .filter(|text| text.is_ascii())
+        .map(str::to_ascii_lowercase)
+        .filter(|lowered| is_uuid_v4(lowered));
+    match lowered {
+        Some(id) => Ok(id),
+        None => invalid_shape(format!("{field} must be a UUIDv4 content record id")),
     }
-    Ok(lowered)
 }
 
 /// `readContentRecordId`.
@@ -297,11 +315,11 @@ pub fn read_version(record: JsRecord<'_>, label: &str) -> KeyingResult<u32> {
 /// `invalid_shape` unless the value is a string that is not empty and a
 /// canonical timestamp.
 pub fn signed_at_value<'t>(value: JsValue<'t>, field: Field<'_>) -> KeyingResult<&'t str> {
-    let text = string_value(value, field)?.as_str();
-    if !is_canonical_signed_at(text) {
-        return invalid_shape(format!("{field} must be {SIGNED_AT_CONTRACT}"));
+    require_string(value, field)?;
+    match value.well_formed_str() {
+        Some(text) if is_canonical_signed_at(text) => Ok(text),
+        _ => invalid_shape(format!("{field} must be {SIGNED_AT_CONTRACT}")),
     }
-    Ok(text)
 }
 
 /// `readSignedAt`.
@@ -351,8 +369,8 @@ pub fn read_hash_array<'t>(value: JsValue<'t>, label: &str) -> KeyingResult<Vec<
     items
         .iter()
         .enumerate()
-        .map(|(index, item)| match item.as_string() {
-            Some(text) if is_sha256_hex(text.as_str()) => Ok(text.as_str()),
+        .map(|(index, item)| match item.well_formed_str() {
+            Some(text) if is_sha256_hex(text) => Ok(text),
             _ => hash_mismatch(format!(
                 "{label}[{index}] must be a 64-character lowercase hex hash"
             )),

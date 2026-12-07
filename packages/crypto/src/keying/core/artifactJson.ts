@@ -17,7 +17,8 @@ import { MAX_CANONICAL_JSON_DEPTH } from "./canonical";
  * - Each adapter states the longest JSON text an artifact of its kind has
  *   when every collection in it is at its `@tearleads/validators` limit, and
  *   refuses a longer one with the refusal an artifact over those limits gets.
- *   The code units a note carries count toward the bound as text does.
+ *   What a note carries, its path and the code units of a string, counts
+ *   toward the bound as text does.
  * - No bound is above `MAX_KEYING_ARTIFACT_JSON_LENGTH`, and no artifact holds
  *   more than `MAX_KEYING_ARTIFACT_VALUES` values or needs more than
  *   `MAX_KEYING_ARTIFACT_NOTES` notes.
@@ -91,7 +92,10 @@ interface Scan {
    * more of it is read or any of it is written.
    */
   least: number;
-  /** The code units the notes carry, which count toward the bound too. */
+  /**
+   * The code units the notes carry, which count toward the bound too: each
+   * note's path, and the string of a note that carries one.
+   */
   carried: number;
 }
 
@@ -105,6 +109,12 @@ function note(
     scan.bound.refuseOversize();
   }
   const path = key === undefined ? [...scan.path] : [...scan.path, key];
+  // A note spells its whole path, and a property the text leaves out is
+  // spelled nowhere else, so every segment counts toward the bound.
+  for (const segment of path) {
+    scan.carried += segment.length;
+  }
+  count(scan, 0);
   scan.notes.push(utf16 === undefined ? { path, kind } : { path, kind, utf16 });
 }
 

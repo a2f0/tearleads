@@ -268,6 +268,22 @@ impl<'t> JsValue<'t> {
         }
     }
 
+    /// Whether `typeof value === "string"`.
+    #[must_use]
+    pub fn is_string(self) -> bool {
+        matches!(self.classify_quietly(), JsType::String(_))
+    }
+
+    /// The text, if the value is a string with no lone surrogate. A reader
+    /// that accepts only such a string asks this: it is handed no stand-in.
+    #[must_use]
+    pub fn well_formed_str(self) -> Option<&'t str> {
+        match self.classify_quietly() {
+            JsType::String(text) => text.well_formed(),
+            _ => None,
+        }
+    }
+
     /// The number, if `typeof value === "number"`.
     #[must_use]
     pub fn as_number(self) -> Option<f64> {

@@ -231,6 +231,25 @@ describe("what a keying request may carry", () => {
     expect(encodeArtifactJson("1234567890", roomy).notes).toEqual([]);
   });
 
+  test("counts what its notes spell", () => {
+    const tight = { ...bound, maxLength: 40 };
+    // A property the text leaves out is spelled only in its note.
+    expect(encodeArtifactJson({ [Symbol("s")]: 1 }, tight).json).toBe("{}");
+    expect(() =>
+      encodeArtifactJson({ [Symbol("s".repeat(40))]: 1 }, tight),
+    ).toThrow(Oversized);
+    const quiet = Object.defineProperty({}, "q".repeat(41), { value: 1 });
+    expect(() => encodeArtifactJson(quiet, tight)).toThrow(Oversized);
+    // A path is spelled again in every note below it.
+    const key = "k".repeat(10);
+    expect(
+      encodeArtifactJson({ [key]: [undefined] }, tight).notes,
+    ).toHaveLength(1);
+    expect(() =>
+      encodeArtifactJson({ [key]: [undefined, undefined] }, tight),
+    ).toThrow(Oversized);
+  });
+
   test("is never more than the ceiling, whatever an adapter asks", () => {
     for (const maxLength of [
       MAX_KEYING_ARTIFACT_JSON_LENGTH + 1,

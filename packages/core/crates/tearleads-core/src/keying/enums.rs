@@ -135,18 +135,15 @@ fn normalize<T>(
     field: &str,
     parse: impl FnOnce(&str) -> Option<T>,
 ) -> KeyingResult<T> {
-    value
-        .as_string()
-        .and_then(|text| parse(text.as_str()))
-        .map_or_else(
-            || {
-                refuse(
-                    KeyingVerificationCode::InvalidDomain,
-                    format!("{label}.{field} is unsupported"),
-                )
-            },
-            Ok,
-        )
+    value.well_formed_str().and_then(parse).map_or_else(
+        || {
+            refuse(
+                KeyingVerificationCode::InvalidDomain,
+                format!("{label}.{field} is unsupported"),
+            )
+        },
+        Ok,
+    )
 }
 
 /// `normalizeAccessEventType`.

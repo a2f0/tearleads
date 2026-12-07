@@ -105,6 +105,25 @@ fn a_request_larger_than_a_keying_request_carries_is_malformed() {
     );
     noted.notes.pop();
     assert!(read_artifact(Some(&noted), "state", |_| Ok(())).is_ok());
+
+    // What a note carries counts as the text does: the name of a property
+    // the text leaves out, and the code units of a string.
+    let long = "a".repeat(MAX_KEYING_ARTIFACT_JSON_BYTES);
+    let named = artifact("{}", &[(&[long.as_str()], proto::JsValueKind::HiddenKey)]);
+    assert_eq!(
+        malformed(Some(&named)),
+        "state is larger than a keying request may carry"
+    );
+    let mut spelled = artifact(
+        r#""a\ufffd""#,
+        &[(&[], proto::JsValueKind::IllFormedString)],
+    );
+    assert!(read_artifact(Some(&spelled), "state", |_| Ok(())).is_ok());
+    spelled.notes.first_mut().unwrap().utf16 = vec![0; MAX_KEYING_ARTIFACT_JSON_BYTES];
+    assert_eq!(
+        malformed(Some(&spelled)),
+        "state is larger than a keying request may carry"
+    );
 }
 
 #[test]

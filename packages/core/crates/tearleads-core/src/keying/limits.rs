@@ -107,17 +107,17 @@ pub const USER_DEVICE_CHAIN_PAGE_LIMIT: u32 = 64;
 
 // --- `@tearleads/crypto` (`keying/core/artifactJson.ts`) ---
 
-/// The longest JSON text one keying request may carry, in UTF-16 code units.
-/// The adapter refuses a longer artifact before it crosses.
+/// The longest one artifact may be, in UTF-16 code units: its JSON text and
+/// what its notes carry. The adapter refuses a longer one before it crosses.
 pub const MAX_KEYING_ARTIFACT_JSON_LENGTH: usize = 524_288;
-/// The most values (scalars, arrays, objects) the artifacts of one keying
-/// request may hold together. The adapter refuses more before they cross.
+/// The most values (scalars, arrays, objects) one artifact may hold. The
+/// adapter refuses more before they cross.
 pub const MAX_KEYING_ARTIFACT_VALUES: usize = 32_768;
 /// The most notes one artifact may carry.
 pub const MAX_KEYING_ARTIFACT_NOTES: usize = 64;
 
 // --- derived here ---
 
-/// The longest JSON text one artifact may be in UTF-8: a UTF-16 code unit is
-/// at most three bytes of UTF-8.
+/// The longest one artifact may be in bytes, its JSON text and what its notes
+/// carry together: a UTF-16 code unit is at most three bytes of UTF-8.
 pub const MAX_KEYING_ARTIFACT_JSON_BYTES: usize = MAX_KEYING_ARTIFACT_JSON_LENGTH * 3;

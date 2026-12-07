@@ -212,13 +212,19 @@ A port is held to its TypeScript by vectors recorded from it.
 
 Where the core differs from the TypeScript it replaced, by construction:
 
-- A lone surrogate in a refusal's message is `U+FFFD`.
+- A lone surrogate in a refusal's message is `U+FFFD`, and a property name
+  with one is ordered as that spelling of it is: after `U+E000` to `U+FFFC`
+  where JavaScript orders it before them. So `assertExactKeys` may list such
+  a name in another place, and of two refusals in one object the guard that
+  sorts keys may give the other.
 - An array's hole reads as `undefined`. `Array.prototype.map` skips a hole, so
   a TypeScript reader that maps passes one on where the port refuses the item.
+- A property that is not enumerable is listed among an object's keys and
+  reads as `undefined`, where the TypeScript reads its value.
 - An artifact over its bound is refused where the TypeScript hashed any size.
 
-No artifact read from JSON has a hole, and none an honest client writes is
-over its bound.
+No artifact read from JSON has a hole or a property that is not enumerable,
+and none an honest client writes is over its bound.
 
 ## Commands
 

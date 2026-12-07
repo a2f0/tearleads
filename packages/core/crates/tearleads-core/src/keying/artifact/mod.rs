@@ -43,7 +43,16 @@ impl<'a> Artifact<'a> {
     fn read(message: Option<&'a proto::ArtifactJson>, field: &str) -> Result<Self, CoreError> {
         let invalid = |problem: &str| CoreError::InvalidArgument(format!("{field} {problem}"));
         let message = message.ok_or_else(|| invalid("is required"))?;
-        if message.json.len() > MAX_KEYING_ARTIFACT_JSON_BYTES
+        // What the notes carry counts as the text does: a path is spelled in
+        // each note below it, and a property the text leaves out only there.
+        let carried = message.notes.iter().fold(0_usize, |bytes, note| {
+            let path = note
+                .path
+                .iter()
+                .fold(0_usize, |sum, segment| sum.saturating_add(segment.len()));
+            bytes.saturating_add(path).saturating_add(note.utf16.len())
+        });
+        if message.json.len().saturating_add(carried) > MAX_KEYING_ARTIFACT_JSON_BYTES
             || message.notes.len() > MAX_KEYING_ARTIFACT_NOTES
         {
             return Err(invalid("is larger than a keying request may carry"));
