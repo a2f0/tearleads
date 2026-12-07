@@ -1,7 +1,7 @@
 import type {
   PrincipalProjectionMember,
   PrincipalStateExternalAuthority,
-} from "../../principalState/principalState";
+} from "../../principalState/principalStateTypes";
 
 export interface PrincipalPolicyExternalAuthorityState {
   readonly head: PrincipalStateExternalAuthority;

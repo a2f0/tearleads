@@ -1,4 +1,8 @@
 import {
+  createPqcClient,
+  createPrincipalKeyingServiceClient,
+} from "@tearleads/core";
+import {
   createPrincipalPolicyHistoryVerifier,
   generateKemKeyPair,
   type ReferencedPrincipalHead,
@@ -16,6 +20,7 @@ import {
   crossCheck,
   type OperationSpec,
   patternBytes,
+  type SuiteContext,
 } from "../suite";
 import { clearVerifiedSignatureCaches } from "./signatureCaches";
 
@@ -55,16 +60,65 @@ async function policyChain() {
   return { signer, first, second, third };
 }
 
-async function prepare(): Promise<readonly OperationSpec[]> {
-  const { signer, first, second, third } = await policyChain();
-  const head: ReferencedPrincipalHead = {
+/**
+ * Verifies `state` through `@tearleads/core` directly: the core reads the
+ * state and names its signature, and the signature is then checked. Throws
+ * if the state does not verify, which is checked once here.
+ */
+function coreVerifier(
+  context: SuiteContext,
+  state: object,
+  publicKey: Uint8Array,
+): () => void {
+  const principal = createPrincipalKeyingServiceClient(context.transport);
+  const pqc = createPqcClient(context.transport);
+  // The signed state as it crosses: no value of it needs a note.
+  const artifact = { json: JSON.stringify(state), notes: [] };
+  const verify = (): void => {
+    const { obligations, outcome } = principal.verifySignedPrincipalState({
+      state: artifact,
+      publicKey,
+    });
+    const [obligation] = obligations;
+    crossCheck(
+      outcome.case === "value" &&
+        obligations.length === 1 &&
+        obligation !== undefined &&
+        pqc.mlDsa87Verify({
+          signature: obligation.signature,
+          message: obligation.message,
+          publicKey: obligation.publicKey,
+        }).valid,
+      "@tearleads/core refuses a signed principal state @tearleads/crypto accepts",
+    );
+  };
+  verify();
+  return verify;
+}
+
+/** The head a signed state is, as a policy bundle is expected to end at. */
+function headOf(state: {
+  readonly version: number;
+  readonly keyEpoch: number;
+  readonly stateHash: string;
+  readonly keyFingerprint: string;
+}): ReferencedPrincipalHead {
+  return {
     principalType: "group",
     principalId: PRINCIPAL_ID,
-    version: third.state.version,
-    keyEpoch: third.state.keyEpoch,
-    stateHash: third.state.stateHash,
-    keyFingerprint: third.state.keyFingerprint,
+    version: state.version,
+    keyEpoch: state.keyEpoch,
+    stateHash: state.stateHash,
+    keyFingerprint: state.keyFingerprint,
   };
+}
+
+async function prepare(
+  context: SuiteContext,
+): Promise<readonly OperationSpec[]> {
+  const { signer, first, second, third } = await policyChain();
+  const inCore = coreVerifier(context, third.state, signer.signingPublicKey);
+  const head = headOf(third.state);
   const bundle = {
     bundle: createBundle({
       current: third,
@@ -138,7 +192,7 @@ async function prepare(): Promise<readonly OperationSpec[]> {
       group: "Principal state",
       label: "Verify one signed principal state (first sight)",
       iterationsPerSample: 120,
-      activeBackend: "js",
+      activeBackend: "rust-wasm",
       runActive: async () => {
         clearVerifiedSignatureCaches();
         if (
@@ -150,6 +204,7 @@ async function prepare(): Promise<readonly OperationSpec[]> {
           throw new Error("signed principal state refused");
         }
       },
+      runRust: inCore,
     },
   ];
 }

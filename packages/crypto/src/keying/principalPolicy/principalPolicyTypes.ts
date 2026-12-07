@@ -3,7 +3,7 @@ import type {
   PrincipalProjectionMember,
   PrincipalStateMemberEnvelope,
   SignedPrincipalState,
-} from "../../principalState/principalState";
+} from "../../principalState/principalStateTypes";
 import type { PrincipalPolicyExternalAuthority } from "./principalPolicyExternalAuthorityTypes";
 
 export type ManagedPrincipalKind = "group" | "organization";

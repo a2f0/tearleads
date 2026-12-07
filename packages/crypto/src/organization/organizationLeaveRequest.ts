@@ -3,33 +3,17 @@ import {
   type OrganizationLeaveRequest,
   OrganizationLeaveRequestSchema,
 } from "@tearleads/validators/util";
-import { serializeKeyingCanonicalJson } from "../keying/core/canonical";
 import type { SigningKeyPair } from "../signing/generateKeyPair";
 import { sign } from "../signing/sign";
 import { decodeCanonicalSignature, verify } from "../signing/verify";
+import { organizationLeaveRequestFrame } from "./organizationKeying";
 
 type LeaveRequestPayload = Omit<OrganizationLeaveRequest, "signature">;
 
 export function organizationLeaveRequestSigningBytes(
   payload: LeaveRequestPayload,
 ): Uint8Array {
-  return new TextEncoder().encode(
-    serializeKeyingCanonicalJson({
-      domain: "tearleads.organization-leave-request.v3",
-      membersHead: {
-        keyEpoch: payload.membersHead.keyEpoch,
-        keyFingerprint: payload.membersHead.keyFingerprint,
-        principalId: payload.membersHead.principalId,
-        stateHash: payload.membersHead.stateHash,
-        version: payload.membersHead.version,
-      },
-      organizationId: payload.organizationId,
-      requestedAt: payload.requestedAt,
-      signerDeviceId: payload.signerDeviceId,
-      signerKeyFingerprint: payload.signerKeyFingerprint,
-      userId: payload.userId,
-    }),
-  );
+  return organizationLeaveRequestFrame(payload);
 }
 
 /** Signs a member's request to leave one organization. */

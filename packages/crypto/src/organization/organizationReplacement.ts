@@ -6,12 +6,14 @@ import {
   OrganizationReplacementAuthorizationSchema,
 } from "@tearleads/validators/util";
 import { sameArtifactSignerDevice } from "../keying/core/artifactSigner";
-import { serializeKeyingCanonicalJson } from "../keying/core/canonical";
 import { KeyingVerificationError } from "../keying/core/verificationError";
 import { computePrincipalStateHash } from "../principalState/principalState";
 import type { SigningKeyPair } from "../signing/generateKeyPair";
 import { sign } from "../signing/sign";
-import { decodeCanonicalSignature, verify } from "../signing/verify";
+import {
+  assertOrganizationReplacementVerified,
+  organizationReplacementFrame,
+} from "./organizationKeying";
 
 type AuthorizationPayload = Omit<
   OrganizationReplacementAuthorization,
@@ -152,24 +154,7 @@ export async function organizationReplacementAuthorizationPayload(
 export function organizationReplacementSigningBytes(
   payload: AuthorizationPayload,
 ): Uint8Array {
-  return new TextEncoder().encode(
-    serializeKeyingCanonicalJson({
-      domain: "tearleads.organization-replacement.v2",
-      replacesOrganizationId: payload.replacesOrganizationId,
-      organizationId: payload.organizationId,
-      rootContainerId: payload.rootContainerId,
-      userId: payload.userId,
-      organizationStateHash: payload.organizationStateHash,
-      adminGroupId: payload.adminGroupId,
-      adminGroupStateHash: payload.adminGroupStateHash,
-      memberGroupId: payload.memberGroupId,
-      memberGroupStateHash: payload.memberGroupStateHash,
-      rootManifestHash: payload.rootManifestHash,
-      rootMetadataDocumentId: payload.rootMetadataDocumentId,
-      signerDeviceId: payload.signerDeviceId,
-      signerKeyFingerprint: payload.signerKeyFingerprint,
-    }),
-  );
+  return organizationReplacementFrame(payload);
 }
 
 /** Only locally built personal genesis artifacts may receive this authorization. */
@@ -197,27 +182,7 @@ export function verifyOrganizationReplacementAuthorization(
   if (!parsed.success)
     invalid("Organization replacement authorization is missing or malformed");
   const authorization = parsed.data;
-  const signature = decodeCanonicalSignature(authorization.signature);
-  if (!signature) {
-    throw new KeyingVerificationError(
-      "signature_mismatch",
-      "Organization replacement signature is invalid",
-    );
-  }
-  if (
-    !verify(
-      signature,
-      organizationReplacementSigningBytes(authorization),
-      publicKey,
-    )
-  ) {
-    throw new KeyingVerificationError(
-      "signature_mismatch",
-      "Organization replacement signature is invalid",
-    );
-  }
-  if (authorization.organizationId === authorization.replacesOrganizationId)
-    invalid("Organization replacement does not name a fresh destination");
+  assertOrganizationReplacementVerified(authorization, publicKey);
   return Object.freeze({
     ...authorization,
     [VERIFIED_REPLACEMENT]: true as const,

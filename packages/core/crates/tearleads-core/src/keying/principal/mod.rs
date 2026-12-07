@@ -2,6 +2,18 @@
 //! and organization authorizations. `PrincipalKeyingService` answers from
 //! here.
 
+mod organization;
+mod state;
+mod text;
+
+pub use self::organization::{
+    organization_leave_request_frame, organization_replacement_frame,
+    verify_organization_replacement,
+};
+pub use self::state::{
+    PreviousStateHash, PrincipalState, PrincipalStateExternalAuthority,
+    verify_signed_principal_state,
+};
 use super::{Draft, JsValue, KeyingResult, domain_hash, refuse_error};
 use crate::canonical::KeyingHashDomain;
 

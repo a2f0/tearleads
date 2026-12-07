@@ -14,6 +14,12 @@ import "tearleads/core/v1/keying.proto";
 // messages carry signed or served artifacts, never a secret.
 service PrincipalKeyingService {
   rpc PrincipalHistoryIndexLeaf(PrincipalHistoryIndexLeafRequest) returns (PrincipalHistoryIndexLeafResponse);
+  rpc NormalizePrincipalState(NormalizePrincipalStateRequest) returns (NormalizePrincipalStateResponse);
+  rpc PrincipalStateHash(PrincipalStateHashRequest) returns (PrincipalStateHashResponse);
+  rpc VerifySignedPrincipalState(VerifySignedPrincipalStateRequest) returns (VerifySignedPrincipalStateResponse);
+  rpc OrganizationReplacementFrame(OrganizationReplacementFrameRequest) returns (OrganizationReplacementFrameResponse);
+  rpc VerifyOrganizationReplacement(VerifyOrganizationReplacementRequest) returns (VerifyOrganizationReplacementResponse);
+  rpc OrganizationLeaveRequestFrame(OrganizationLeaveRequestFrameRequest) returns (OrganizationLeaveRequestFrameResponse);
 }
 
 // `state` is a signed principal state. The leaf covers its principal, version,
@@ -28,6 +34,100 @@ message PrincipalHistoryIndexLeafRequest {
 message PrincipalHistoryIndexLeafResponse {
   oneof outcome {
     bytes digest = 1;
+    KeyingRefusal refusal = 2;
+  }
+}
+
+// `state` is an unsigned principal state: the twenty fields a principal's
+// signature covers.
+message NormalizePrincipalStateRequest {
+  ArtifactJson state = 1;
+}
+
+// `frame` is the bytes a principal state's signature covers: the JSON text of
+// its fields under `tearleads.principal-state`, in the order they are signed.
+// The normalized state is those fields.
+message NormalizePrincipalStateResponse {
+  oneof outcome {
+    bytes frame = 1;
+    KeyingRefusal refusal = 2;
+  }
+}
+
+message PrincipalStateHashRequest {
+  ArtifactJson state = 1;
+}
+
+// `digest` is the SHA-256 of the state's frame.
+message PrincipalStateHashResponse {
+  oneof outcome {
+    bytes digest = 1;
+    KeyingRefusal refusal = 2;
+  }
+}
+
+// `state` is a signed principal state: an unsigned one and its `signature`.
+// `public_key` is the ML-DSA-87 key the caller holds for the state's signer.
+message VerifySignedPrincipalStateRequest {
+  ArtifactJson state = 1;
+  bytes public_key = 2;
+}
+
+// `value` is the state's frame, as in `NormalizePrincipalStateResponse`. It
+// stands only if the one obligation holds: the state's signature over that
+// frame under `public_key`.
+message VerifySignedPrincipalStateResponse {
+  repeated SignatureObligation obligations = 1;
+  oneof outcome {
+    bytes value = 2;
+    KeyingRefusal refusal = 3;
+  }
+}
+
+// `payload` is an organization replacement authorization without its
+// signature.
+message OrganizationReplacementFrameRequest {
+  ArtifactJson payload = 1;
+}
+
+// `frame` is the bytes the authorization's signature covers: canonical JSON
+// of its fields under `tearleads.organization-replacement.v2`.
+message OrganizationReplacementFrameResponse {
+  oneof outcome {
+    bytes frame = 1;
+    KeyingRefusal refusal = 2;
+  }
+}
+
+// `authorization` is an organization replacement authorization its schema has
+// accepted. `public_key` is the ML-DSA-87 key the caller holds for its signer.
+message VerifyOrganizationReplacementRequest {
+  ArtifactJson authorization = 1;
+  bytes public_key = 2;
+}
+
+// The authorization stands as it was given if the one obligation holds: its
+// signature over its frame under `public_key`.
+message OrganizationReplacementVerified {}
+
+message VerifyOrganizationReplacementResponse {
+  repeated SignatureObligation obligations = 1;
+  oneof outcome {
+    OrganizationReplacementVerified value = 2;
+    KeyingRefusal refusal = 3;
+  }
+}
+
+// `payload` is an organization leave request without its signature.
+message OrganizationLeaveRequestFrameRequest {
+  ArtifactJson payload = 1;
+}
+
+// `frame` is the bytes the request's signature covers: canonical JSON of its
+// fields under `tearleads.organization-leave-request.v3`.
+message OrganizationLeaveRequestFrameResponse {
+  oneof outcome {
+    bytes frame = 1;
     KeyingRefusal refusal = 2;
   }
 }

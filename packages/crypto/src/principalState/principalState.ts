@@ -1,9 +1,8 @@
-import { base64ToBytes, bytesToBase64 } from "@tearleads/encoding";
-import {
-  isCanonicalSignedAt,
-  SIGNED_AT_CONTRACT,
-} from "@tearleads/validators/util";
-import { ML_KEM1024_PUBLIC_KEY_BYTES } from "../encapsulation/generateKeyPair";
+import { bytesToBase64 } from "@tearleads/encoding";
+import { encodeArtifactJson } from "../keying/core/artifactJson";
+import { digestHex, recordArtifactBound } from "../keying/core/coreKeying";
+import { throwCoreRefusal } from "../keying/core/coreRefusal";
+import { principalKeyingClient } from "../keying/core/principalKeyingClient";
 import { toFingerprint } from "../primitives/fingerprint";
 import { sign } from "../signing/sign";
 import { computePrincipalContainerGrantRoot } from "./principalContainerGrants";
@@ -19,14 +18,19 @@ import type {
   ManagedRecipientPrincipalType,
   PrincipalProjectionMember,
   PrincipalProjectionRole,
-  PrincipalStateExternalAuthority,
   PrincipalStateHeaderInput,
   PrincipalStateMember,
-  PrincipalStateMembershipMode,
   PrincipalStateSigningInput,
   SignedPrincipalState,
   UnsignedPrincipalState,
 } from "./principalStateTypes";
+
+/*
+ * A principal state is normalized, framed, and hashed by `@tearleads/core`
+ * (`keying/principal/state.rs` there). What is here carries a state across
+ * and gives back what the core answered. The collections a state commits to
+ * are still normalized and hashed below, in TypeScript.
+ */
 
 const TEXT_ENCODER = new TextEncoder();
 const TEXT_DECODER = new TextDecoder();
@@ -47,69 +51,8 @@ export type {
   UnsignedPrincipalState,
 } from "./principalStateTypes";
 
-function isValidPositiveInteger(value: number): boolean {
-  return Number.isSafeInteger(value) && value > 0;
-}
-
-function isValidNonNegativeInteger(value: number): boolean {
-  return Number.isInteger(value) && value >= 0;
-}
-
-function encodeNormalizedPrincipalStateMembers(
-  normalizedMembers: ReadonlyArray<PrincipalStateMember>,
-): Uint8Array {
-  return TEXT_ENCODER.encode(
-    JSON.stringify(
-      normalizedMembers.map((member) => ({
-        userId: member.userId,
-      })),
-    ),
-  );
-}
-
-function encodeNormalizedPrincipalProjectionMembers(
-  normalizedMembers: ReadonlyArray<PrincipalProjectionMember>,
-): Uint8Array {
-  return TEXT_ENCODER.encode(
-    JSON.stringify(
-      normalizedMembers.map((member) => ({
-        userId: member.userId,
-        role: member.role,
-        identityBundleFingerprint: member.identityBundleFingerprint,
-      })),
-    ),
-  );
-}
-
-export function encodeUnsignedPrincipalState(
-  state: UnsignedPrincipalState,
-): Uint8Array {
-  return TEXT_ENCODER.encode(
-    JSON.stringify({
-      domain: "tearleads.principal-state",
-      principalType: state.principalType,
-      principalId: state.principalId,
-      version: state.version,
-      prevStateHash: state.prevStateHash,
-      keyEpoch: state.keyEpoch,
-      encapsulationPublicKey: state.encapsulationPublicKey,
-      keyFingerprint: state.keyFingerprint,
-      membershipMode: state.membershipMode,
-      membershipRoot: state.membershipRoot,
-      memberEnvelopesRoot: state.memberEnvelopesRoot,
-      projectionRoot: state.projectionRoot,
-      grantRoot: state.grantRoot,
-      payloadCiphertextHash: state.payloadCiphertextHash,
-      memberCount: state.memberCount,
-      grantCount: state.grantCount,
-      externalAuthority: state.externalAuthority,
-      signedAt: state.signedAt,
-      signerDeviceId: state.signerDeviceId,
-      signerUserId: state.signerUserId,
-      signerUserKeyFingerprint: state.signerUserKeyFingerprint,
-    }),
-  );
-}
+/** A principal state is one record of scalar fields and one small object. */
+export const PRINCIPAL_STATE_BOUND = recordArtifactBound("principal state");
 
 export function toUnsignedPrincipalState(
   state: UnsignedPrincipalState,
@@ -138,213 +81,79 @@ export function toUnsignedPrincipalState(
   };
 }
 
-function isMembershipMode(
-  value: string,
-): value is PrincipalStateMembershipMode {
-  return value === "projection";
+/**
+ * The state a frame is of. A frame is the JSON text of a normalized state's
+ * fields behind its domain, so the state is those fields.
+ */
+export function principalStateOfFrame(
+  frame: Uint8Array,
+): UnsignedPrincipalState {
+  const {
+    domain: _domain,
+    ...state
+  }: { domain: string } & UnsignedPrincipalState = JSON.parse(
+    TEXT_DECODER.decode(frame),
+  );
+  return state;
 }
 
-function validatePrincipalStateIdentityFields(
+/**
+ * The bytes a principal state's signature and hash cover, once the core has
+ * accepted the state: `encodeUnsignedPrincipalState` of the normalized state.
+ */
+function principalStateFrame(state: UnsignedPrincipalState): Uint8Array {
+  const { outcome } = principalKeyingClient.normalizePrincipalState({
+    state: encodeArtifactJson(
+      toUnsignedPrincipalState(state),
+      PRINCIPAL_STATE_BOUND,
+    ),
+  });
+  return outcome.case === "frame"
+    ? outcome.value
+    : throwCoreRefusal(outcome.value);
+}
+
+/**
+ * The bytes a normalized principal state is signed over. The core frames a
+ * state only as it normalizes it, so a state that is not normalized is
+ * refused here where it once was encoded as it stood.
+ */
+export function encodeUnsignedPrincipalState(
   state: UnsignedPrincipalState,
-): void {
-  // Versions are counters, not a lifetime history budget. Keep every value
-  // exact across JSON, JavaScript arithmetic, and the database number mapping.
-  if (!Number.isSafeInteger(state.version) || state.version < 1) {
-    throw new Error("Principal state version must be a positive safe integer");
-  }
-
-  if (!isValidPositiveInteger(state.keyEpoch)) {
-    throw new Error(
-      "Principal state key epoch must be a positive safe integer",
-    );
-  }
-
-  if (state.principalId.length === 0) {
-    throw new Error("Principal state principalId cannot be empty");
-  }
-
-  if (state.encapsulationPublicKey.length === 0) {
-    throw new Error("Principal state encapsulationPublicKey cannot be empty");
-  }
-
-  if (state.keyFingerprint.length === 0) {
-    throw new Error("Principal state keyFingerprint cannot be empty");
-  }
-
-  if (
-    typeof state.signerDeviceId !== "string" ||
-    state.signerDeviceId.length === 0
-  ) {
-    throw new Error("Principal state signerDeviceId cannot be empty");
-  }
-
-  if (state.signerUserId.length === 0) {
-    throw new Error("Principal state signerUserId cannot be empty");
-  }
-
-  if (state.signerUserKeyFingerprint.length === 0) {
-    throw new Error("Principal state signerUserKeyFingerprint cannot be empty");
-  }
-
-  if (!isCanonicalSignedAt(state.signedAt)) {
-    throw new Error(`Principal state signedAt must be ${SIGNED_AT_CONTRACT}`);
-  }
-}
-
-function resolveMembershipMode(
-  membershipMode: string | undefined,
-): PrincipalStateMembershipMode {
-  if (!membershipMode || !isMembershipMode(membershipMode)) {
-    throw new Error("Principal state membershipMode is unsupported");
-  }
-  return membershipMode;
-}
-
-function requireNonEmptyHeaderString(
-  value: string | undefined,
-  message: string,
-): string {
-  if (typeof value !== "string" || value.length === 0) {
-    throw new Error(message);
-  }
-  return value;
-}
-
-function resolveMemberCount(state: UnsignedPrincipalState): number {
-  if (
-    typeof state.memberCount !== "number" ||
-    !isValidNonNegativeInteger(state.memberCount)
-  ) {
-    throw new Error(
-      "Principal state memberCount must be a non-negative integer",
-    );
-  }
-
-  return state.memberCount;
-}
-
-function normalizeExternalAuthority(
-  authority: PrincipalStateExternalAuthority | null,
-): PrincipalStateExternalAuthority | null {
-  if (authority === null) {
-    return null;
-  }
-
-  if (
-    authority.principalType !== "group" ||
-    authority.principalId.length === 0 ||
-    !Number.isSafeInteger(authority.version) ||
-    authority.version < 1 ||
-    !isValidPositiveInteger(authority.keyEpoch) ||
-    authority.stateHash.length === 0 ||
-    authority.keyFingerprint.length === 0
-  ) {
-    throw new Error("Principal state externalAuthority is invalid");
-  }
-
-  return {
-    principalType: "group",
-    principalId: authority.principalId,
-    version: authority.version,
-    keyEpoch: authority.keyEpoch,
-    stateHash: authority.stateHash,
-    keyFingerprint: authority.keyFingerprint,
-  };
-}
-
-async function validatePrincipalEncapsulationKey(
-  state: UnsignedPrincipalState,
-): Promise<void> {
-  let publicKey: Uint8Array;
-  try {
-    publicKey = base64ToBytes(state.encapsulationPublicKey);
-  } catch {
-    throwPrincipalPolicyValidationError(
-      "invalid_artifact",
-      "Principal state encapsulationPublicKey must use canonical base64 encoding",
-    );
-  }
-
-  if (bytesToBase64(publicKey) !== state.encapsulationPublicKey) {
-    throwPrincipalPolicyValidationError(
-      "invalid_artifact",
-      "Principal state encapsulationPublicKey must use canonical base64 encoding",
-    );
-  }
-
-  if (publicKey.length !== ML_KEM1024_PUBLIC_KEY_BYTES) {
-    throwPrincipalPolicyValidationError(
-      "invalid_artifact",
-      `Principal state encapsulationPublicKey must contain exactly ${ML_KEM1024_PUBLIC_KEY_BYTES} bytes`,
-    );
-  }
-
-  const publicKeyFingerprint = await toFingerprint(publicKey);
-  if (publicKeyFingerprint !== state.keyFingerprint) {
-    throwPrincipalPolicyValidationError(
-      "invalid_artifact",
-      "Principal state keyFingerprint does not match encapsulationPublicKey",
-    );
-  }
+): Uint8Array {
+  return principalStateFrame(state);
 }
 
 export async function normalizeUnsignedPrincipalState(
   state: UnsignedPrincipalState,
 ): Promise<UnsignedPrincipalState> {
-  validatePrincipalStateIdentityFields(state);
+  return principalStateOfFrame(principalStateFrame(state));
+}
 
-  const membershipMode = resolveMembershipMode(state.membershipMode);
-  const resolvedMembershipRoot = requireNonEmptyHeaderString(
-    state.membershipRoot,
-    "Principal state membershipRoot is required",
+function encodeNormalizedPrincipalStateMembers(
+  normalizedMembers: ReadonlyArray<PrincipalStateMember>,
+): Uint8Array {
+  return TEXT_ENCODER.encode(
+    JSON.stringify(
+      normalizedMembers.map((member) => ({
+        userId: member.userId,
+      })),
+    ),
   );
-  const resolvedProjectionRoot = requireNonEmptyHeaderString(
-    state.projectionRoot,
-    "Principal state projectionRoot is required",
-  );
-  const resolvedGrantRoot = requireNonEmptyHeaderString(
-    state.grantRoot,
-    "Principal state grantRoot is required",
-  );
-  const resolvedMemberEnvelopesRoot = requireNonEmptyHeaderString(
-    state.memberEnvelopesRoot,
-    "Principal state memberEnvelopesRoot is required",
-  );
-  const resolvedPayloadCiphertextHash = requireNonEmptyHeaderString(
-    state.payloadCiphertextHash,
-    "Principal state payloadCiphertextHash is required",
-  );
-  const memberCount = resolveMemberCount(state);
-  if (!isValidNonNegativeInteger(state.grantCount)) {
-    throw new Error(
-      "Principal state grantCount must be a non-negative integer",
-    );
-  }
+}
 
-  await validatePrincipalEncapsulationKey(state);
-
-  return {
-    principalType: state.principalType,
-    principalId: state.principalId,
-    version: state.version,
-    prevStateHash: state.prevStateHash,
-    keyEpoch: state.keyEpoch,
-    encapsulationPublicKey: state.encapsulationPublicKey,
-    keyFingerprint: state.keyFingerprint,
-    membershipMode,
-    membershipRoot: resolvedMembershipRoot,
-    memberEnvelopesRoot: resolvedMemberEnvelopesRoot,
-    projectionRoot: resolvedProjectionRoot,
-    grantRoot: resolvedGrantRoot,
-    payloadCiphertextHash: resolvedPayloadCiphertextHash,
-    memberCount,
-    grantCount: state.grantCount,
-    externalAuthority: normalizeExternalAuthority(state.externalAuthority),
-    signedAt: state.signedAt,
-    signerDeviceId: state.signerDeviceId,
-    signerUserId: state.signerUserId,
-    signerUserKeyFingerprint: state.signerUserKeyFingerprint,
-  };
+function encodeNormalizedPrincipalProjectionMembers(
+  normalizedMembers: ReadonlyArray<PrincipalProjectionMember>,
+): Uint8Array {
+  return TEXT_ENCODER.encode(
+    JSON.stringify(
+      normalizedMembers.map((member) => ({
+        userId: member.userId,
+        role: member.role,
+        identityBundleFingerprint: member.identityBundleFingerprint,
+      })),
+    ),
+  );
 }
 
 export function isManagedRecipientPrincipalType(
@@ -470,31 +279,29 @@ export async function buildPrincipalStateSigningInput(
 export async function serializeUnsignedPrincipalState(
   state: UnsignedPrincipalState,
 ): Promise<string> {
-  const normalizedState = await normalizeUnsignedPrincipalState(state);
-  return TEXT_DECODER.decode(encodeUnsignedPrincipalState(normalizedState));
+  return TEXT_DECODER.decode(principalStateFrame(state));
 }
 
 export async function computePrincipalStateHash(
   state: UnsignedPrincipalState,
 ): Promise<string> {
-  const normalizedState = await normalizeUnsignedPrincipalState(state);
-  return toFingerprint(encodeUnsignedPrincipalState(normalizedState));
+  return digestHex(
+    principalKeyingClient.principalStateHash({
+      state: encodeArtifactJson(
+        toUnsignedPrincipalState(state),
+        PRINCIPAL_STATE_BOUND,
+      ),
+    }).outcome,
+  );
 }
 
 export async function signPrincipalState(
   state: PrincipalStateSigningInput,
   secretKey: Uint8Array,
 ): Promise<SignedPrincipalState> {
-  const normalizedState = await normalizeUnsignedPrincipalState(
-    toUnsignedPrincipalState(state),
-  );
-  const signature = sign(
-    encodeUnsignedPrincipalState(normalizedState),
-    secretKey,
-  );
-
+  const frame = principalStateFrame(state);
   return {
-    ...normalizedState,
-    signature: bytesToBase64(signature),
+    ...principalStateOfFrame(frame),
+    signature: bytesToBase64(sign(frame, secretKey)),
   };
 }
