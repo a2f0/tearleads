@@ -4,7 +4,6 @@ import {
 } from "@tearleads/loro";
 import { addDocumentAttachments } from "../../../../data/documents/documentContent";
 import type { PendingAttachmentRecord } from "../../../../workflows/documents";
-import { requestDocumentStoreSync } from "../../registry";
 import type {
   DocumentAttachmentUpload,
   DocumentMutationGuard,
@@ -17,10 +16,8 @@ import {
 import { ensureDocumentStoreReady } from "../initialization";
 import { settleDeferredInitialUpdate } from "../initialization/deferredInitialUpdate";
 import { chainQueuedWrite } from "../localWriteQueue";
-import {
-  advancePendingBaseVersion,
-  pendingDeltaSinceBase,
-} from "../persistence";
+import { finishCommittedLocalWrite } from "../localWriteQueue/localWriteSettlement";
+import { pendingDeltaSinceBase } from "../persistence";
 import { reportDocumentStoreWriteFailure } from "../reportWriteFailure";
 import {
   canAttachFiles,
@@ -139,9 +136,8 @@ async function persistAttachedFiles(
     return;
   }
   installPendingAttachmentRows({ ...staged, state });
-  advancePendingBaseVersion(state, currentDoc);
   logAttachedFiles(state, files.length);
-  requestDocumentStoreSync(state);
+  finishCommittedLocalWrite(state, generation, currentDoc);
 }
 
 function isSlotAttachmentWriteCurrent(
@@ -302,9 +298,8 @@ async function persistSlotAttachmentFile(
     return;
   }
   installPendingAttachmentRows({ ...staged, state });
-  advancePendingBaseVersion(state, currentDoc);
   state.runtime.util.log(`Queued attachment ${file.name} for slot ${slotId}.`);
-  requestDocumentStoreSync(state);
+  finishCommittedLocalWrite(state, generation, currentDoc);
 }
 
 async function captureReadyAttachWrite(

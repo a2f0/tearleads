@@ -7,15 +7,11 @@ import {
   removeDocumentAttachment,
 } from "../../../../data/documents/documentContent";
 import { createPendingUpdateFields } from "../../../../data/documents/documentSync";
-import { requestDocumentStoreSync } from "../../registry";
 import { ensureDocumentStoreReady } from "../initialization";
 import { chainQueuedWrite } from "../localWriteQueue";
+import { finishCommittedLocalWrite } from "../localWriteQueue/localWriteSettlement";
 import { runDocumentOrphanMaintenance } from "../orphanMaintenance";
-import {
-  advancePendingBaseVersion,
-  pendingDeltaSinceBase,
-  persistDocument,
-} from "../persistence";
+import { pendingDeltaSinceBase, persistDocument } from "../persistence";
 import {
   reportDocumentStoreWriteFailure,
   retryDocumentStoreWorkWhileBusy,
@@ -45,7 +41,6 @@ import {
 } from "./attachmentWriteGeneration";
 
 function installCommittedAttachmentRemoval(input: {
-  currentDoc: NonNullable<DocumentStoreState["doc"]>;
   slotId: string;
   state: DocumentStoreState;
   storageKey: string | undefined;
@@ -81,13 +76,15 @@ function installCommittedAttachmentRemoval(input: {
     return;
   }
   removeLocalAttachmentSlot(state, slotId);
-  setReadySnapshot(
-    state,
-    input.currentDoc,
-    state.snapshot.syncing,
-    state.snapshot.text,
-    state.snapshot.structuredFields,
-  );
+  if (state.doc) {
+    setReadySnapshot(
+      state,
+      state.doc,
+      state.snapshot.syncing,
+      state.snapshot.text,
+      state.snapshot.structuredFields,
+    );
+  }
 }
 
 async function commitAttachmentRemoval(input: {
@@ -218,17 +215,15 @@ async function persistRemovedAttachment(
     return;
   }
   installCommittedAttachmentRemoval({
-    currentDoc,
     slotId,
     state,
     storageKey,
     syncedAttachment,
   });
-  advancePendingBaseVersion(state, currentDoc);
   state.runtime.util.log(
     `Removed attachment ${existingAttachment.name} from document ${state.localId}.`,
   );
-  requestDocumentStoreSync(state);
+  finishCommittedLocalWrite(state, generation, currentDoc);
 }
 
 export async function removeAttachmentFromDocumentStore(

@@ -95,7 +95,7 @@ async function createLoadedStore() {
     DOCUMENT_ID,
   );
   state.record = LOADED_RECORD;
-  state.doc = await createFreshPeerStoredDocument();
+  state.doc = createFreshPeerStoredDocument();
   state.syncLane = {
     requestSync: () => undefined,
     requestSyncAfter: (delayMs) => {

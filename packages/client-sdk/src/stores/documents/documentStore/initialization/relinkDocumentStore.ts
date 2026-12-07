@@ -1,8 +1,9 @@
 import type { DocumentSummary } from "../../../../data/documents/documentSummary";
+import { documentSummaryFromRecord } from "../../documentRecordSummary";
 import type { DocumentStoreRelinkInput } from "../../types";
 import { chainIdentityWrite } from "../identityWriteChain";
 import type { DocumentRelinkCommitSideEffect } from "../internalRelink";
-import { documentSummaryFromRecord, persistDocument } from "../persistence";
+import { persistDocument } from "../persistence";
 import type { DocumentStoreState } from "../state";
 import {
   captureDocumentStoreSyncGeneration,

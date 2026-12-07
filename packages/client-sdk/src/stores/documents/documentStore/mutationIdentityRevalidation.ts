@@ -1,13 +1,17 @@
 import { persistDocument } from "./persistence";
-import type { DocumentState, DocumentStoreState } from "./state";
+import type {
+  DocumentState,
+  DocumentStoreState,
+  PersistedDocumentRecord,
+} from "./state";
 import type { DocumentStoreSyncGeneration } from "./sync/syncGeneration";
 
-export async function revalidateDocumentMutationIdentity(input: {
+export function revalidateDocumentMutationIdentity(input: {
   currentDoc: DocumentState;
   generation: DocumentStoreSyncGeneration;
   state: DocumentStoreState;
-}): Promise<void> {
-  await persistDocument(
+}): Promise<PersistedDocumentRecord | null> {
+  return persistDocument(
     input.state,
     input.currentDoc,
     {},

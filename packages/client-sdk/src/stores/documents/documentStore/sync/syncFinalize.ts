@@ -222,6 +222,7 @@ async function persistSyncedDocument(
           documentVersion: encodeVersionVector(candidate),
           spans: updates,
         }),
+        reloadOnSuperseded: true,
       },
       generation,
       async (transactionExecSql) => {

@@ -40,7 +40,7 @@ export function importDurableDocumentHistory(
   }
 }
 
-export function installDurableDocumentReload(input: {
+function installDurableDocumentReload(input: {
   durableRecord: DurableDocumentRecord;
   previousDocumentId?: string | null | undefined;
   preserveQueuedWritesWhenIdentityMatches: boolean;
@@ -91,16 +91,88 @@ export function installDurableDocumentReload(input: {
   );
 }
 
-async function installReloadedDurableDocument(input: {
+export function settleDocumentRecordInMutation(input: {
+  previousDocumentId: string | null;
+  reloadOnSuperseded: boolean;
+  result: {
+    readonly historyRestoreState?: DurableHistory | undefined;
+    readonly pullContinuationSuperseded?: true | undefined;
+    readonly record: DurableDocumentRecord;
+    readonly syncIdentitySuperseded?: true | undefined;
+  };
+  state: DocumentStoreState;
+}): { readonly supersededReloadInstalled: boolean } {
+  const { previousDocumentId, result, state } = input;
+  const superseded = Boolean(
+    result.syncIdentitySuperseded || result.pullContinuationSuperseded,
+  );
+  if (superseded && input.reloadOnSuperseded) {
+    installSupersededDocumentReload({
+      durableRecord: result.record,
+      historyRestoreState: result.historyRestoreState,
+      previousDocumentId,
+      registerIdentityChange: true,
+      state,
+    });
+    return { supersededReloadInstalled: true };
+  }
+  state.record = result.record;
+  state.pullContinuation = result.record.pullContinuation ?? null;
+  if (result.pullContinuationSuperseded) {
+    state.pendingBaseVersion =
+      result.record.pendingBaseVersion ?? result.record.snapshotEndVersion;
+  }
+  if (previousDocumentId !== result.record.documentId) {
+    state.effects.registerDocumentIdentity(
+      state.runtime.state.domainScope,
+      result.record.id,
+      result.record.documentId,
+    );
+  }
+  return { supersededReloadInstalled: false };
+}
+
+export function installSupersededDocumentReload(input: {
+  durableRecord: DurableDocumentRecord;
+  historyRestoreState: DurableHistory | undefined;
+  previousDocumentId: string | null;
+  registerIdentityChange: boolean;
+  state: DocumentStoreState;
+}): DocumentState {
+  if (input.historyRestoreState === undefined) {
+    throw new Error("Superseded document state omitted its durable history");
+  }
+  const replacementDoc = createFreshPeerStoredDocument();
+  let installed = false;
+  try {
+    importDurableDocumentHistory(replacementDoc, input.historyRestoreState);
+    installDurableDocumentReload({
+      durableRecord: input.durableRecord,
+      previousDocumentId: input.previousDocumentId,
+      preserveQueuedWritesWhenIdentityMatches: true,
+      registerIdentityChange: input.registerIdentityChange,
+      replacementDoc,
+      state: input.state,
+    });
+    installed = true;
+    return replacementDoc;
+  } finally {
+    if (!installed && input.state.doc !== replacementDoc) {
+      replacementDoc.free();
+    }
+  }
+}
+
+function installReloadedDurableDocument(input: {
   durableRecord: DurableDocumentRecord;
   expectedGeneration: DocumentStoreSyncGeneration;
   historyRestoreState: DurableHistory;
   preserveQueuedWritesWhenIdentityMatches: boolean;
   sameIdentitySnapshot?: Uint8Array | undefined;
   state: DocumentStoreState;
-}): Promise<boolean> {
+}): boolean {
   const { durableRecord, expectedGeneration, state } = input;
-  const replacementDoc = await createFreshPeerStoredDocument();
+  const replacementDoc = createFreshPeerStoredDocument();
   let installed = false;
   try {
     const canRestoreCapturedSnapshot = Boolean(
