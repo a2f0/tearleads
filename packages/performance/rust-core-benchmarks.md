@@ -39,7 +39,7 @@ cross-checks them (a published test vector, a round trip, or agreement with
 | --- | --- | --- |
 | `pqc` | ML-DSA-87 and ML-KEM-1024 (migrated) | [`pqc.ts`](src/rustCore/suites/pqc.ts) |
 | `hash` | 1A `HashService` (migrated) | [`hash.ts`](src/rustCore/suites/hash.ts) |
-| `identity` | 1B `IdentityService` | [`identity.ts`](src/rustCore/suites/identity.ts) |
+| `identity` | 1B `IdentityService` (migrated) | [`identity.ts`](src/rustCore/suites/identity.ts) |
 | `envelope` | 1C `EnvelopeService` | [`envelope.ts`](src/rustCore/suites/envelope.ts) |
 | `canonical` | 2A `CanonicalService` | [`canonical.ts`](src/rustCore/suites/canonical.ts) |
 | `transparency` | 2B `TransparencyService` (migrated) | [`transparency.ts`](src/rustCore/suites/transparency.ts) |

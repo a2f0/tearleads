@@ -5,6 +5,7 @@
 
 mod core;
 mod hash;
+mod identity;
 mod pqc;
 mod transparency;
 
@@ -37,6 +38,7 @@ pub(crate) fn route_rpc(method: &str, payload: &[u8]) -> Result<Vec<u8>, CoreErr
     route_services!(method, payload;
         dispatch_core_service => core::CoreHandler,
         dispatch_hash_service => hash::HashHandler,
+        dispatch_identity_service => identity::IdentityHandler,
         dispatch_pqc_service => pqc::PqcHandler,
         dispatch_transparency_service => transparency::TransparencyHandler,
     );
