@@ -1,6 +1,4 @@
 import { afterEach, expect, mock, spyOn, test } from "bun:test";
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
 import { defaultCoreTransport } from "@tearleads/core/wasm";
 import { deriveOrganizationMetadataContainerSystemSlot } from "../../organization/organizationSystemSlot";
 import { MAX_CHECKPOINT_PATH_PART } from "../access/accessManifestCheckpointPath";
@@ -13,17 +11,11 @@ import {
 import { containerKeyingClient } from "../core/containerKeyingClient";
 import { expectVerificationError } from "../core/verificationError.testFixtures";
 import { verifyContainerAccessManifest } from "./containerAccess";
-import {
-  containerAccessManifestEvidence,
-  containerPathEvidence,
-  isReferencedPrincipalMember,
-} from "./containerAccessEvidence";
+import { containerAccessManifestEvidence } from "./containerAccessEvidence";
 import {
   EVENT_HASH,
   eventOf,
   expecting,
-  GROUP,
-  GROUP_ROOT,
   key1,
   key2,
   manifestOf,
@@ -33,13 +25,11 @@ import {
   rotation,
   type Scene,
 } from "./containerAccessManifestVectorScenes.testFixtures";
-import { MAX_CONTAINER_RECITATION_EPOCH } from "./containerAccessReciteBody";
 import {
   grant,
   groupHead,
   hash,
   ORGANIZATION,
-  policyOf,
   rootState,
   userHead,
   verified,
@@ -250,21 +240,81 @@ test("a verification longer than a request carries is refused before it crosses"
     "container access manifest state is larger than a keying request carries",
   );
 
-  // Artifacts each within their bound and together past the request's.
-  const large = verified(stateWith(1400), "a1");
-  const crowd = [large, large, large];
+  // A body, a state, and an event each within their bound and together past
+  // the request's: nothing of them can cross apart.
+  const large = verified(stateWith(1500), "a1");
+  const { referencedUserDeviceHeads } = large.state;
   expect(
     await refusalOf({
-      ...onRoot(rekey),
+      ...onRoot(
+        { ...rekey, referencedUserDeviceHeads },
+        {
+          dependencyManifestHashes: Array.from({ length: 6000 }, (_, index) =>
+            index.toString(16).padStart(64, "0"),
+          ),
+        },
+      ),
       previousManifest: large,
-      previousContainerPath: crowd,
-      parentContainerPath: crowd,
-      destinationParentContainerPath: crowd,
+      previousContainerPath: [ROOT],
     }),
   ).toBe(
     "container access verification is larger than a keying request carries",
   );
   expect(dispatch).not.toHaveBeenCalled();
+});
+
+test("paths too long to cross with a verification cross as what each container allows", async () => {
+  const users = Array.from(
+    { length: 1400 },
+    (_, index) => `user-${String(index).padStart(5, "0")}`,
+  );
+  const state = {
+    ...rootState,
+    directGrants: [
+      grant("user", "alice"),
+      ...users.map((id) => grant("user", id, "read")),
+    ],
+    referencedUserDeviceHeads: [
+      userHead("alice"),
+      ...users.map((id) => userHead(id)),
+    ],
+  };
+  const large = verified(state, "a1");
+  const { referencedUserDeviceHeads } = state;
+  // The paths a rekey does not read still cross; three large containers
+  // each are more than the request carries beside the state.
+  const crowd = [large, large, large];
+  const scene = await expecting(
+    {
+      ...onRoot({ ...rekey, referencedUserDeviceHeads }),
+      previousManifest: large,
+      previousContainerPath: [large],
+      parentContainerPath: crowd,
+      destinationParentContainerPath: crowd,
+    },
+    {
+      ...rootAfter(key2),
+      directGrants: state.directGrants,
+      referencedUserDeviceHeads,
+    },
+  );
+  const answers = spyOn(containerKeyingClient, "resolveContainerPathAccess");
+  expect((await verify(scene)).ok).toBe(true);
+  expect(answers).toHaveBeenCalled();
+  // The answers decide as the grants do: a reader may not rekey.
+  const byReader = await verify({
+    ...scene,
+    event: eventOf(
+      { ...rekey, referencedUserDeviceHeads },
+      { signerUserId: "user-00007" },
+    ),
+  });
+  expectVerificationError(byReader, "unauthorized");
+  // And the path is still held to the manifest it must end at.
+  expectVerificationError(
+    await verify({ ...scene, previousContainerPath: [verified(state, "a9")] }),
+    "missing_dependency",
+  );
 });
 
 /**
@@ -314,8 +364,8 @@ test("a manifest that does not fit beside the rest is read after the call, whate
       "access manifest must be a plain object",
     );
   }
-  // One code unit more and nothing crosses.
-  const over = await verify(await sceneNearTheBound(-1));
+  // Past the bound by more than the fillers' grants, nothing crosses.
+  const over = await verify(await sceneNearTheBound(-1000));
   expect(over.ok ? "" : over.error.message).toBe(
     "container access verification is larger than a keying request carries",
   );
@@ -344,101 +394,4 @@ test("a checkpoint that does not fit beside the rest is checked after the call",
     }),
     "equivocation",
   );
-});
-
-test("a user is a member of a cited principal by the first policy that holds the cited state", () => {
-  const older = groupHead("group-1", { version: 2, stateHash: hash("a0") });
-  const policy = policyOf(
-    GROUP,
-    ["bob"],
-    [{ state: older, projection: [{ userId: "alice" }], grants: [] }],
-  );
-  const ask = (
-    membershipAt: "current" | "referenced",
-    userId: string,
-    reference: unknown,
-    policies: readonly unknown[] = [policy],
-  ) =>
-    isReferencedPrincipalMember(
-      { membershipAt, principalPolicies: policies as never, userId },
-      reference as never,
-    );
-  expect(ask("current", "bob", GROUP)).toBe(true);
-  expect(ask("current", "alice", GROUP)).toBe(false);
-  // A cited older state reads the current members now, and its own then.
-  expect(ask("current", "bob", older)).toBe(true);
-  expect(ask("referenced", "bob", older)).toBe(false);
-  expect(ask("referenced", "alice", older)).toBe(true);
-  expect(ask("current", "bob", groupHead("group-2"))).toBe(false);
-  expect(ask("current", "bob", { ...GROUP, keyFingerprint: hash("00") })).toBe(
-    false,
-  );
-  // The first policy that holds the state decides, whatever a later one says.
-  expect(
-    ask("current", "alice", GROUP, [policy, policyOf(GROUP, ["alice"])]),
-  ).toBe(false);
-
-  const question = {
-    membershipAt: "current",
-    principalPolicies: [policy],
-    userId: "bob",
-  };
-  expect(containerPathEvidence(undefined, question as never)).toBeUndefined();
-  expect(
-    containerPathEvidence([GROUP_ROOT] as never, question as never),
-  ).toEqual([
-    {
-      manifestHash: GROUP_ROOT.manifestHash,
-      state: {
-        containerId: rootState.containerId,
-        organizationId: ORGANIZATION,
-        parentContainerId: null,
-        parentManifestHash: null,
-        systemSlot: null,
-        directGrants: GROUP_ROOT.state.directGrants,
-      },
-      principals: [["group", "group-1", true]],
-    },
-  ]);
-});
-
-test("a create's body names the cited principals its signer is a member of", async () => {
-  const body = {
-    ...rootBody,
-    referencedPrincipalHeads: [
-      GROUP,
-      groupHead("group-2"),
-      null,
-      { ...GROUP, version: "3" },
-    ],
-  };
-  const evidence = await containerAccessManifestEvidence({
-    ...created(body),
-    expectedManifestHash: hash("00"),
-    principalPolicies: [
-      policyOf(GROUP, ["alice"]),
-      policyOf(groupHead("group-2"), ["bob"]),
-    ],
-  } as unknown as VerifyContainerAccessManifestInput);
-  expect(evidence.bodyMembers).toEqual([
-    { principalType: "group", principalId: "group-1" },
-  ]);
-  expect(evidence.organizationMetadataSlot).toBeUndefined();
-  expect(evidence.previousManifest).toBeNull();
-  expect(evidence.parentContainerPath).toBeUndefined();
-});
-
-test("the core holds a re-citation to this package's last epoch", () => {
-  const source = readFileSync(
-    resolve(
-      import.meta.dir,
-      "../../../../core/crates/tearleads-core/src/keying/container/grants/change.rs",
-    ),
-    "utf8",
-  );
-  const [, epoch] =
-    /^pub const MAX_CONTAINER_RECITATION_EPOCH: u32 = ([0-9]+);$/m.exec(
-      source,
-    ) ?? [];
-  expect(Number(epoch)).toBe(MAX_CONTAINER_RECITATION_EPOCH);
 });

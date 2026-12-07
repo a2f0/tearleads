@@ -159,3 +159,75 @@ fn manifests_answer_as_the_typescript_did() {
     );
     assert!(ran > 130, "{ran} vectors ran");
 }
+
+/// A level as the TypeScript returns one: the value the grant holds, or
+/// `null`.
+fn level(level: Option<JsValue<'_>>) -> Draft<'_> {
+    level.map_or_else(Draft::null, Draft::from)
+}
+
+fn path_answer<'t>(operation: &str, args: Arguments<'t>) -> KeyingResult<Draft<'t>> {
+    if operation == "verifyContainerParentEdge" {
+        let crossing = args.record("crossing");
+        assert_eq!(
+            verify_container_parent_edge(args.value("crossing"), ParentHistoryPart::WHOLE)?,
+            ParentEdgeStanding::Held
+        );
+        let child = crossing.get("child").as_record().unwrap();
+        return Ok(Draft::object([
+            ("childContainerId", child.get("containerId").into()),
+            ("childManifestHash", child.get("manifestHash").into()),
+            ("parentContainerId", child.get("parentContainerId").into()),
+            ("parentManifestHash", child.get("parentManifestHash").into()),
+        ]));
+    }
+    let path = ContainerPath::read(args.value("crossing"))?;
+    let path = path.entries();
+    if operation == "assertContainerPathIntegrity" {
+        assert_container_path_integrity(path, args.text("label"))?;
+        return Ok(Draft::null());
+    }
+    let input = args.record("input");
+    let user_id = input.get("userId");
+    match operation {
+        "requireContainerPathUserAccess" => {
+            let minimum = input.get("minimumAccessLevel").well_formed_str().unwrap();
+            require_container_path_user_access(
+                path,
+                input.get("label").well_formed_str().unwrap(),
+                crate::keying::enums::ContainerAccessLevel::parse(minimum).unwrap(),
+                user_id,
+            )?;
+            return Ok(Draft::null());
+        }
+        "resolveContainerPathUserAccessLevel" => {
+            assert_container_path_integrity(path, "container authorization")?;
+        }
+        "resolveHistoricalContainerPathUserAccessLevel" => {
+            assert_container_path_integrity(path, "historical container authorization")?;
+        }
+        "resolveContainerStatePathUserAccessLevel" => {}
+        other => panic!("unknown operation {other}"),
+    }
+    let resolved = resolve_container_path_user_access_level(path, user_id)?;
+    // What each container allows by its own grants adds up to the same.
+    let by_container = container_path_entry_access_levels(path, user_id)?
+        .into_iter()
+        .flatten()
+        .map(container_access_level_value_rank)
+        .max();
+    assert_eq!(
+        resolved.map(container_access_level_value_rank),
+        by_container
+    );
+    Ok(level(resolved))
+}
+
+#[test]
+fn paths_answer_as_the_typescript_did() {
+    let ran = replay(
+        include_str!("../../vectors/container/container_path_access.jsonl"),
+        path_answer,
+    );
+    assert!(ran > 600, "{ran} vectors ran");
+}

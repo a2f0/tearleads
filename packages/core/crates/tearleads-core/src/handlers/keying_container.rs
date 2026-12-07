@@ -19,9 +19,11 @@ use tearleads_proto::v1::{
     NormalizeReferencedPrincipalHeadRequest, NormalizeReferencedPrincipalHeadResponse,
     NormalizeReferencedPrincipalHeadsRequest, NormalizeReferencedPrincipalHeadsResponse,
     ReadAccessManifestRequest, ReadAccessManifestResponse, ReferencedPrincipalHeadList,
+    ResolveContainerPathAccessRequest, ResolveContainerPathAccessResponse,
     VerifyAccessEventRequest, VerifyAccessEventResponse, VerifyAccessManifestRequest,
     VerifyAccessManifestResponse, VerifyContainerAccessManifestRequest,
-    VerifyContainerAccessManifestResponse, VerifyIdentityStateCheckpointRequest,
+    VerifyContainerAccessManifestResponse, VerifyContainerParentEdgeRequest,
+    VerifyContainerParentEdgeResponse, VerifyIdentityStateCheckpointRequest,
     VerifyIdentityStateCheckpointResponse, container_access_structural_hash_response,
 };
 
@@ -407,6 +409,20 @@ impl ContainerKeyingServiceHandler for ContainerKeyingHandler {
         request: VerifyContainerAccessManifestRequest,
     ) -> Result<VerifyContainerAccessManifestResponse, Self::Error> {
         grants::verify_manifest(&request)
+    }
+
+    fn resolve_container_path_access(
+        &self,
+        request: ResolveContainerPathAccessRequest,
+    ) -> Result<ResolveContainerPathAccessResponse, Self::Error> {
+        grants::resolve_path_access(&request)
+    }
+
+    fn verify_container_parent_edge(
+        &self,
+        request: VerifyContainerParentEdgeRequest,
+    ) -> Result<VerifyContainerParentEdgeResponse, Self::Error> {
+        grants::verify_parent_edge(&request)
     }
 }
 

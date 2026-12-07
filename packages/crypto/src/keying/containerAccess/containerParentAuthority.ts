@@ -1,6 +1,14 @@
 import { throwVerification } from "../core/shared";
 import type { VerifiedContainerAccessManifest } from "./containerAccessTypes";
 
+/*
+ * These helpers are synchronous and run in loops, and one call into
+ * `@tearleads/core` costs many times what they do, so they keep a TypeScript
+ * implementation. The rules are the core's (`keying/container/grants/path.rs`),
+ * which `verifyContainerAccessManifest` runs; `containerPathAccessParity.test.ts`
+ * holds this file to them for any path, policies, and user.
+ */
+
 /** Validate topology before combining grants from individually verified heads. */
 export function assertContainerPathIntegrity(
   path: readonly VerifiedContainerAccessManifest[],

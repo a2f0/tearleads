@@ -28,6 +28,7 @@ import type { KeyingVerificationResult } from "../core/verificationError";
 import { BODY_BOUND } from "./containerAccessBodies";
 import {
   type ContainerAccessManifestEvidence,
+  type ContainerPathEvidenceEntry,
   containerAccessManifestEvidence,
 } from "./containerAccessEvidence";
 import { STATE_BOUND } from "./containerAccessState";
@@ -37,6 +38,7 @@ import type {
 } from "./containerAccessTypes";
 import { makeVerifiedContainerAccessManifest } from "./containerAccessTypes";
 import { manifestFromDerived, stateFromValue } from "./containerAccessWire";
+import { answerContainerPathGrants, PATH_BOUND } from "./containerPathCrossing";
 
 export { normalizeContainerAccessEventBody } from "./containerAccessBodies";
 export {
@@ -57,7 +59,6 @@ export {
 type Input = VerifyContainerAccessManifestInput;
 
 const EVENT_BOUND = listArtifactBound("access event");
-const PATH_BOUND = listArtifactBound("container path");
 
 /**
  * The most JSON text one verification hands the core: two artifacts at their
@@ -68,22 +69,13 @@ const PATH_BOUND = listArtifactBound("container path");
 const MAX_VERIFICATION_JSON_LENGTH = 2 * MAX_KEYING_ARTIFACT_JSON_LENGTH;
 
 /** The verified values of a verification, each as the artifact it crosses as. */
-function encodeEvidence(evidence: ContainerAccessManifestEvidence) {
-  const path = (value: unknown[] | undefined) =>
-    value && encodeArtifactJson(value, PATH_BOUND);
-  return {
-    body: encodeArtifactJson(evidence.body, BODY_BOUND),
-    event: encodeArtifactJson(evidence.event, EVENT_BOUND),
-    previousManifest: encodeArtifactJson(
-      evidence.previousManifest,
-      STATE_BOUND,
-    ),
-    previousContainerPath: path(evidence.previousContainerPath),
-    parentContainerPath: path(evidence.parentContainerPath),
-    destinationParentContainerPath: path(
-      evidence.destinationParentContainerPath,
-    ),
-  };
+interface EvidenceArtifacts {
+  readonly body: ArtifactJson;
+  readonly event: ArtifactJson;
+  readonly previousManifest: ArtifactJson;
+  readonly previousContainerPath: ArtifactJson | undefined;
+  readonly parentContainerPath: ArtifactJson | undefined;
+  readonly destinationParentContainerPath: ArtifactJson | undefined;
 }
 
 /** Whether artifacts are together no longer than one verification carries. */
@@ -97,9 +89,99 @@ function fitInOneVerification(
   return length <= MAX_VERIFICATION_JSON_LENGTH;
 }
 
+function refuseTooLong(): never {
+  return throwVerification(
+    "invalid_shape",
+    "container access verification is larger than a keying request carries",
+  );
+}
+
+type Paths = Pick<
+  ContainerAccessManifestEvidence,
+  | "destinationParentContainerPath"
+  | "parentContainerPath"
+  | "previousContainerPath"
+>;
+
+/**
+ * The evidence as it crosses. The body, the event, and the state before it
+ * cross whole or not at all. Paths that do not fit, each or beside the rest,
+ * cross as their containers and what the core answers each one's grants
+ * allow the event's signer: an ancestor's grants are then no part of this
+ * request.
+ */
+function encodeEvidence(
+  evidence: ContainerAccessManifestEvidence,
+  signerUserId: unknown,
+): EvidenceArtifacts {
+  const fixed = {
+    body: encodeArtifactJson(evidence.body, BODY_BOUND),
+    event: encodeArtifactJson(evidence.event, EVENT_BOUND),
+    previousManifest: encodeArtifactJson(
+      evidence.previousManifest,
+      STATE_BOUND,
+    ),
+  };
+  if (!fitInOneVerification(Object.values(fixed))) {
+    refuseTooLong();
+  }
+  const encodePaths = (
+    paths: Paths,
+    encode: (path: readonly unknown[]) => ArtifactJson | null,
+  ) => {
+    const encoded = {
+      previousContainerPath:
+        paths.previousContainerPath && encode(paths.previousContainerPath),
+      parentContainerPath:
+        paths.parentContainerPath && encode(paths.parentContainerPath),
+      destinationParentContainerPath:
+        paths.destinationParentContainerPath &&
+        encode(paths.destinationParentContainerPath),
+    };
+    const {
+      destinationParentContainerPath,
+      parentContainerPath,
+      previousContainerPath,
+    } = encoded;
+    // Null is a path that alone is too long to cross.
+    return destinationParentContainerPath !== null &&
+      parentContainerPath !== null &&
+      previousContainerPath !== null &&
+      fitInOneVerification([
+        ...Object.values(fixed),
+        destinationParentContainerPath,
+        parentContainerPath,
+        previousContainerPath,
+      ])
+      ? {
+          ...fixed,
+          destinationParentContainerPath,
+          parentContainerPath,
+          previousContainerPath,
+        }
+      : null;
+  };
+  const answered = (path: ContainerPathEvidenceEntry[] | undefined) =>
+    path && answerContainerPathGrants(path, signerUserId);
+  return (
+    encodePaths(evidence, encodeIfItFits) ??
+    encodePaths(
+      {
+        previousContainerPath: answered(evidence.previousContainerPath),
+        parentContainerPath: answered(evidence.parentContainerPath),
+        destinationParentContainerPath: answered(
+          evidence.destinationParentContainerPath,
+        ),
+      },
+      (path) => encodeArtifactJson(path, PATH_BOUND),
+    ) ??
+    refuseTooLong()
+  );
+}
+
 /** What of a verification crosses in its one call, and what is left. */
 interface Crossing {
-  readonly artifacts: ReturnType<typeof encodeEvidence>;
+  readonly artifacts: EvidenceArtifacts;
   /** The manifest as received, if it crosses with the rest. */
   readonly received: ArtifactJson | undefined;
   /** Whether a manifest was received that is read after the call. */
@@ -114,17 +196,11 @@ interface Crossing {
 }
 
 function planCrossing(
-  { checkpointPredecessors, localCheckpoint, manifest }: Input,
+  { checkpointPredecessors, event, localCheckpoint, manifest }: Input,
   evidence: ContainerAccessManifestEvidence,
 ): Crossing {
-  const artifacts = encodeEvidence(evidence);
+  const artifacts = encodeEvidence(evidence, event.event.signerUserId);
   const crossing = Object.values(artifacts);
-  if (!fitInOneVerification(crossing)) {
-    throwVerification(
-      "invalid_shape",
-      "container access verification is larger than a keying request carries",
-    );
-  }
   const encoded = manifest == null ? undefined : encodeIfItFits(manifest);
   const received =
     encoded && fitInOneVerification([...crossing, encoded])
