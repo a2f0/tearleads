@@ -2,6 +2,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { parseCliArgs } from "./cli";
 import {
+  assertRunCanBeRecorded,
   collectJsBaselines,
   parseExistingLedger,
   upsertBenchmarkRun,
@@ -48,6 +49,7 @@ function selectSuites(suiteIds: readonly string[]): readonly BenchmarkSuite[] {
 async function main(): Promise<void> {
   const options = parseCliArgs(process.argv.slice(2));
   const existing = await readExistingLedger(options.outputPath);
+  if (options.record) assertRunCanBeRecorded(existing, options.id);
 
   const entry = await runRustCoreBenchmarks({
     id: options.id,

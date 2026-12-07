@@ -52,6 +52,16 @@ describe("rustCore benchmark runner", () => {
       return () => assertRecordableSpecs([{ suite: one, specs }], baselines);
     };
     expect(check([])).toThrow("has no operations");
+    const twice = suite("one", [spec({ id: "a" })]);
+    expect(() =>
+      assertRecordableSpecs(
+        [
+          { suite: twice, specs: [spec({ id: "a" })] },
+          { suite: twice, specs: [spec({ id: "b" })] },
+        ],
+        NO_BASELINES,
+      ),
+    ).toThrow("Duplicate benchmark suite id 'one'");
     expect(check([spec({ id: "a" }), spec({ id: "a" })])).toThrow(
       "Duplicate benchmark operation id 'a'",
     );

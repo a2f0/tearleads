@@ -40,6 +40,8 @@ test("the backend is declared per operation, not on the command line", () => {
   expect(() => parseCliArgs(["--backend", "rust-wasm"])).toThrow(
     "Unknown argument: --backend",
   );
+  // An unknown flag is named as such even when nothing follows it.
+  expect(() => parseCliArgs(["--help"])).toThrow("Unknown argument: --help");
   expect(() => parseCliArgs(["--samples", "0"])).toThrow("positive integer");
   expect(() => parseCliArgs(["--id"])).toThrow("--id requires a value");
 });

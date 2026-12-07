@@ -231,19 +231,28 @@ describe("rustCore metrics", () => {
   });
 
   test("a run with no Rust arm renders without a speedup", () => {
-    const html = renderRustCoreView(
-      ledgerOf([
-        operation({
-          id: "hash.sha256",
-          suite: "hash",
-          rustWasmMs: null,
-          speedup: null,
-          activeBackend: "js",
-        }),
-      ]),
-    );
+    const ledger = ledgerOf([
+      operation({
+        id: "hash.sha256",
+        suite: "hash",
+        rustWasmMs: null,
+        speedup: null,
+        activeSpeedup: 1,
+        activeBackend: "js",
+      }),
+    ]);
+    const html = renderRustCoreView(ledger);
     expect(html).toContain("No operation has a Rust arm yet");
     expect(html).toContain('<strong class="kpi-val">0 / 1</strong>');
+    // No Rust arm means no speedup anywhere, not a neutral-looking 1.00×.
+    expect(html).not.toContain("0.50×");
+    expect(html).not.toContain("1.00×");
+    expect(rustCoreTabLabel(ledger)).toBe("Rust / WASM Core");
+    const [run] = ledger.runs;
+    if (!run) throw new Error("missing run");
+    expect(rustCoreSummary(run)).toBe(
+      "1 crypto operations benchmarked ahead of their Rust/WASM migration",
+    );
   });
 
   test("rejects malformed rust-core benchmark files", async () => {
@@ -292,6 +301,16 @@ describe("rustCore metrics", () => {
           runs: ledger.runs.map((run) => ({ ...run, suites: [] })),
         },
         "Expected non-empty suites array",
+      );
+      await refusal(
+        {
+          ...ledger,
+          runs: ledger.runs.map((run) => ({
+            ...run,
+            suites: [...run.suites, { id: "pqc", label: "Again" }],
+          })),
+        },
+        "Duplicate suite 'pqc'",
       );
 
       const jsOnlyPath = join(dir, "js-only.json");

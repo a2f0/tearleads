@@ -7,7 +7,6 @@ export const DEFAULT_LEDGER_PATH = resolve(
 );
 
 const UNRECORDED_RUN_ID = "unrecorded";
-
 export interface CliOptions {
   readonly record: boolean;
   readonly id: string;
@@ -39,66 +38,106 @@ function parsePositiveInt(value: string, flag: string): number {
   return parsed;
 }
 
+interface ParsedFlags {
+  record: boolean;
+  id: string | undefined;
+  label: string | undefined;
+  samples: number;
+  pr: number | undefined;
+  outputPath: string;
+  readonly suiteIds: string[];
+}
+
+/** How each value-taking flag is stored. */
+const VALUE_FLAGS: ReadonlyMap<
+  string,
+  (flags: ParsedFlags, value: string) => void
+> = new Map([
+  [
+    "--id",
+    (flags, value) => {
+      flags.id = value;
+    },
+  ],
+  [
+    "--label",
+    (flags, value) => {
+      flags.label = value;
+    },
+  ],
+  [
+    "--samples",
+    (flags, value) => {
+      flags.samples = parsePositiveInt(value, "--samples");
+    },
+  ],
+  [
+    "--pr",
+    (flags, value) => {
+      flags.pr = parsePositiveInt(value, "--pr");
+    },
+  ],
+  [
+    "--output",
+    (flags, value) => {
+      flags.outputPath = resolve(value);
+    },
+  ],
+  [
+    "--suite",
+    (flags, value) => {
+      flags.suiteIds.push(value);
+    },
+  ],
+]);
+
+function readFlags(argv: readonly string[]): ParsedFlags {
+  const flags: ParsedFlags = {
+    record: false,
+    id: undefined,
+    label: undefined,
+    samples: 7,
+    pr: undefined,
+    outputPath: DEFAULT_LEDGER_PATH,
+    suiteIds: [],
+  };
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i] ?? "";
+    if (arg === "--record") {
+      flags.record = true;
+      continue;
+    }
+    const store = VALUE_FLAGS.get(arg);
+    if (!store) {
+      throw new Error(`Unknown argument: ${arg}`);
+    }
+    store(flags, requireFlagValue(argv, i, arg));
+    i++;
+  }
+  return flags;
+}
+
 /**
  * Each operation's backend is declared in its suite file, so there is no
  * backend flag. A recorded run names itself and measures every suite: a
  * partial run would drop the other suites from the latest checkpoint.
  */
 export function parseCliArgs(argv: readonly string[]): CliOptions {
-  let record = false;
-  let id: string | undefined;
-  let label: string | undefined;
-  let samples = 7;
-  let pr: number | undefined;
-  let outputPath = DEFAULT_LEDGER_PATH;
-  const suiteIds: string[] = [];
-
-  for (let i = 0; i < argv.length; i++) {
-    const arg = argv[i] ?? "";
-    if (arg === "--record") {
-      record = true;
-      continue;
-    }
-    const value = requireFlagValue(argv, i, arg);
-    i++;
-    switch (arg) {
-      case "--id":
-        id = value;
-        break;
-      case "--label":
-        label = value;
-        break;
-      case "--samples":
-        samples = parsePositiveInt(value, arg);
-        break;
-      case "--pr":
-        pr = parsePositiveInt(value, arg);
-        break;
-      case "--output":
-        outputPath = resolve(value);
-        break;
-      case "--suite":
-        suiteIds.push(value);
-        break;
-      default:
-        throw new Error(`Unknown argument: ${arg}`);
-    }
-  }
-
-  if (record && (id === undefined || label === undefined)) {
+  const flags = readFlags(argv);
+  if (flags.record && (flags.id === undefined || flags.label === undefined)) {
     throw new Error("--record requires --id and --label");
   }
-  if (record && suiteIds.length > 0) {
+  if (flags.record && flags.suiteIds.length > 0) {
     throw new Error("--record measures every suite; drop --suite");
   }
 
   return {
-    record,
-    id: id ?? UNRECORDED_RUN_ID,
-    label: label ?? "Unrecorded run",
-    samples,
-    ...(pr === undefined ? {} : { pr }),
-    outputPath,
-    suiteIds,
+    record: flags.record,
+    id: flags.id ?? UNRECORDED_RUN_ID,
+    label: flags.label ?? "Unrecorded run",
+    samples: flags.samples,
+    ...(flags.pr === undefined ? {} : { pr: flags.pr }),
+    outputPath: flags.outputPath,
+    suiteIds: flags.suiteIds,
   };
 }

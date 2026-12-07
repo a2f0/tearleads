@@ -73,8 +73,15 @@ describe("rustCore benchmark stats", () => {
     );
   });
 
-  test("a speedup survives a zero reading", () => {
+  test("a speedup is always positive, so a geometric mean can hold it", () => {
     expect(speedupOver(10, 4)).toBe(2.5);
+    // A zero reading on either side, and an arm over 200 times slower.
     expect(Number.isFinite(speedupOver(10, 0))).toBe(true);
+    expect(speedupOver(0, 4)).toBe(0.01);
+    expect(speedupOver(0, 0)).toBe(0.01);
+    expect(speedupOver(1, 1000)).toBe(0.01);
+    expect(() =>
+      computeGeoMean([speedupOver(0, 4), speedupOver(1, 1000)]),
+    ).not.toThrow();
   });
 });

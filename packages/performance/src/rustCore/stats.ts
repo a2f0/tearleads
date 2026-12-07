@@ -10,9 +10,13 @@ function roundMs(value: number): number {
   return Math.round(value * 1_000_000) / 1_000_000;
 }
 
-/** `baselineMs / measuredMs`, guarded against a zero reading. */
+/**
+ * `baselineMs / measuredMs` to two decimals, never below 0.01: a ratio that
+ * rounds to zero (a zero baseline reading, or an arm over 200 times slower)
+ * would otherwise poison the geometric mean, which needs positive values.
+ */
 export function speedupOver(baselineMs: number, measuredMs: number): number {
-  return round2(baselineMs / Math.max(measuredMs, 0.000001));
+  return Math.max(0.01, round2(baselineMs / Math.max(measuredMs, 0.000001)));
 }
 
 /**

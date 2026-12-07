@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { readFile } from "node:fs/promises";
 import { DEFAULT_LEDGER_PATH } from "./cli";
 import {
+  assertRunCanBeRecorded,
   collectJsBaselines,
   parseExistingLedger,
   upsertBenchmarkRun,
@@ -65,6 +66,13 @@ describe("rustCore benchmark ledger", () => {
     expect(() => upsertBenchmarkRun(appended, first)).toThrow(
       "cannot be replaced",
     );
+    // The same refusal is available before anything is measured.
+    expect(() => assertRunCanBeRecorded(appended, "000-baseline")).toThrow(
+      "cannot be replaced",
+    );
+    expect(() => assertRunCanBeRecorded(appended, "001-wired")).not.toThrow();
+    expect(() => assertRunCanBeRecorded(appended, "002-new")).not.toThrow();
+    expect(() => assertRunCanBeRecorded(null, "000-baseline")).not.toThrow();
 
     const reparsed = parseExistingLedger(
       JSON.stringify(appended),
@@ -125,6 +133,25 @@ describe("rustCore benchmark ledger", () => {
         "ledger",
       ),
     ).toThrow("Malformed run entry");
+    const [run] = [runEntry("000-baseline", [comparedOp("a", 8, 1, 8)])];
+    const withSuites = (suites: unknown) =>
+      JSON.stringify({
+        schemaVersion: RUST_CORE_BENCHMARK_SCHEMA_VERSION,
+        updatedAt: "now",
+        runs: [{ ...run, suites }],
+      });
+    expect(() =>
+      parseExistingLedger(
+        withSuites([
+          { id: "pqc", label: "One" },
+          { id: "pqc", label: "Two" },
+        ]),
+        "l",
+      ),
+    ).toThrow("Duplicate suite 'pqc'");
+    expect(() =>
+      parseExistingLedger(withSuites([{ id: "", label: "Empty" }]), "l"),
+    ).toThrow("Malformed suite");
     expect(() =>
       parseExistingLedger(ledgerJson({ suite: "nope" }), "l"),
     ).toThrow("Unknown suite 'nope'");

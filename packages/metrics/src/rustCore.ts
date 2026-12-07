@@ -178,12 +178,15 @@ function parseSuites(value: unknown, path: string): RustCoreSuiteInfo[] {
   if (!Array.isArray(value) || value.length === 0) {
     throw new Error(`Expected non-empty suites array at ${path}`);
   }
+  const seen = new Set<string>();
   return value.map((item, idx) => {
     const rec = requireRecord(item, `${path}[${idx}]`);
-    return {
-      id: requireString(rec, "id", `${path}[${idx}]`),
-      label: requireString(rec, "label", `${path}[${idx}]`),
-    };
+    const id = requireString(rec, "id", `${path}[${idx}]`);
+    if (seen.has(id)) {
+      throw new Error(`Duplicate suite '${id}' at ${path}[${idx}]`);
+    }
+    seen.add(id);
+    return { id, label: requireString(rec, "label", `${path}[${idx}]`) };
   });
 }
 

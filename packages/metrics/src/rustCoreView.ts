@@ -118,16 +118,29 @@ function suiteStatusBadge(group: SuiteGroup): Badge {
   };
 }
 
+/** The run's Rust/WASM speedup, or `null` when no operation has a Rust arm. */
+function comparedSpeedup(run: RustCoreRunEntry): string | null {
+  return comparedOperations(run.operations).length === 0
+    ? null
+    : formatSpeedup(run.geoMeanSpeedup);
+}
+
 export function rustCoreTabLabel(ledger: RustCoreBenchmarkLedger): string {
   const latest = ledger.runs.at(-1);
-  if (!latest) return "Rust / WASM Core";
-  return `Rust / WASM Core (${formatSpeedup(latest.geoMeanSpeedup)})`;
+  const speedup = latest ? comparedSpeedup(latest) : null;
+  return speedup === null
+    ? "Rust / WASM Core"
+    : `Rust / WASM Core (${speedup})`;
 }
 
 /** The headline for the page description: speedup over the compared operations. */
 export function rustCoreSummary(run: RustCoreRunEntry): string {
+  const speedup = comparedSpeedup(run);
+  if (speedup === null) {
+    return `${run.operations.length} crypto operations benchmarked ahead of their Rust/WASM migration`;
+  }
   const compared = comparedOperations(run.operations).length;
-  return `${formatSpeedup(run.geoMeanSpeedup)} Rust/WASM crypto speedup across ${compared} compared operations (${migratedCount(run.operations)} of ${run.operations.length} migrated)`;
+  return `${speedup} Rust/WASM crypto speedup across ${compared} compared operations (${migratedCount(run.operations)} of ${run.operations.length} migrated)`;
 }
 
 function kpiCard(input: {
@@ -178,7 +191,7 @@ function renderKpis(latest: RustCoreRunEntry): string {
     kpiCard({
       dim: "Geo-mean speedup",
       label: "Rust/WASM vs JS baseline",
-      value: compared.length === 0 ? "—" : formatSpeedup(latest.geoMeanSpeedup),
+      value: comparedSpeedup(latest) ?? "—",
       ...(compared.length === 0
         ? {}
         : {
@@ -342,7 +355,7 @@ function renderRunHistory(runs: readonly RustCoreRunEntry[]): string {
       const prLink = run.pr
         ? `<a href="${GITHUB_REPO_URL}/pull/${run.pr}">#${run.pr}</a>`
         : "—";
-      return `<tr><td><code>${escapeHtml(run.id)}</code></td><td>${escapeHtml(formatIsoDate(run.recordedAt.slice(0, 10)))}</td><td>${revLink}</td><td>${prLink}</td><td class="num">${escapeHtml(formatKb(run.wasm.gzipBytes))}</td><td class="num">${escapeHtml(formatSpeedup(run.geoMeanSpeedup))}</td><td class="num">${migratedCount(run.operations)}/${run.operations.length}</td><td>${escapeHtml(run.label)}</td></tr>`;
+      return `<tr><td><code>${escapeHtml(run.id)}</code></td><td>${escapeHtml(formatIsoDate(run.recordedAt.slice(0, 10)))}</td><td>${revLink}</td><td>${prLink}</td><td class="num">${escapeHtml(formatKb(run.wasm.gzipBytes))}</td><td class="num">${escapeHtml(comparedSpeedup(run) ?? "—")}</td><td class="num">${migratedCount(run.operations)}/${run.operations.length}</td><td>${escapeHtml(run.label)}</td></tr>`;
     })
     .join("\n");
 

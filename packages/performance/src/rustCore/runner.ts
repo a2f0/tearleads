@@ -82,15 +82,20 @@ function assertMigratedSpecIsRecordable(
 
 /**
  * Refuses a spec the ledger could not record truthfully, before anything is
- * measured: a duplicate id, a migrated operation with no Rust arm, or a
- * migrated operation whose JavaScript latency was never recorded.
+ * measured: a duplicate suite or operation id, a migrated operation with no
+ * Rust arm, or a migrated operation whose JavaScript latency was never recorded.
  */
 export function assertRecordableSpecs(
   prepared: readonly PreparedSuite[],
   jsBaselines: ReadonlyMap<string, JsBaseline>,
 ): void {
   const seen = new Set<string>();
+  const seenSuites = new Set<string>();
   for (const { suite, specs } of prepared) {
+    if (seenSuites.has(suite.id)) {
+      throw new Error(`Duplicate benchmark suite id '${suite.id}'`);
+    }
+    seenSuites.add(suite.id);
     if (specs.length === 0) {
       throw new Error(`Suite '${suite.id}' has no operations`);
     }

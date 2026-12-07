@@ -15,12 +15,22 @@ function validateSuites(raw: unknown, path: string): RustCoreSuiteInfo[] {
   if (!Array.isArray(raw) || raw.length === 0) {
     throw new Error(`Expected non-empty suites at ${path}`);
   }
+  const seen = new Set<string>();
   return raw.map((suite: unknown, index) => {
     const id = isObject(suite) ? Reflect.get(suite, "id") : undefined;
     const label = isObject(suite) ? Reflect.get(suite, "label") : undefined;
-    if (typeof id !== "string" || typeof label !== "string") {
+    if (
+      typeof id !== "string" ||
+      typeof label !== "string" ||
+      id.length === 0 ||
+      label.length === 0
+    ) {
       throw new Error(`Malformed suite at ${path}[${index}]`);
     }
+    if (seen.has(id)) {
+      throw new Error(`Duplicate suite '${id}' at ${path}[${index}]`);
+    }
+    seen.add(id);
     return { id, label };
   });
 }
@@ -216,22 +226,32 @@ export function collectJsBaselines(
 }
 
 /**
- * Appends `entry`, or replaces the latest run when it has the same id. An
- * earlier run is never replaced: later runs carry its JavaScript baselines.
+ * Refuses a run id that names an earlier recorded run: only the latest run
+ * can be recorded again, since later runs carry an earlier run's JavaScript
+ * baselines. Checked before measuring, so a refused run costs nothing.
  */
+export function assertRunCanBeRecorded(
+  existing: RustCoreBenchmarkLedger | null,
+  runId: string,
+): void {
+  const runs = existing?.runs ?? [];
+  const index = runs.findIndex((run) => run.id === runId);
+  if (index >= 0 && index !== runs.length - 1) {
+    throw new Error(
+      `Run '${runId}' is not the latest recorded run and cannot be replaced; record under a new id`,
+    );
+  }
+}
+
+/** Appends `entry`, or replaces the latest run when it has the same id. */
 export function upsertBenchmarkRun(
   existing: RustCoreBenchmarkLedger | null,
   entry: RustCoreRunEntry,
 ): RustCoreBenchmarkLedger {
+  assertRunCanBeRecorded(existing, entry.id);
   const runs = existing ? [...existing.runs] : [];
-  const index = runs.findIndex((run) => run.id === entry.id);
-  if (index >= 0 && index !== runs.length - 1) {
-    throw new Error(
-      `Run '${entry.id}' is not the latest recorded run and cannot be replaced; record under a new id`,
-    );
-  }
-  if (index >= 0) {
-    runs[index] = entry;
+  if (runs.at(-1)?.id === entry.id) {
+    runs[runs.length - 1] = entry;
   } else {
     runs.push(entry);
   }

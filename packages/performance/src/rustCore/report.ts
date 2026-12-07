@@ -10,6 +10,11 @@ function operationRow(op: RustCoreOperationBenchmark): string {
   return `| ${op.label} | ${formatMs(op.jsBaselineMs)} | ${rust} | ${formatMs(op.activeCryptoMs)} | ${speedup} | ${op.activeBackend} |`;
 }
 
+/** A geometric mean over no operations is not a speedup of one. */
+function geoMean(value: number, operationCount: number): string {
+  return operationCount === 0 ? "n/a" : `${value.toFixed(2)}x`;
+}
+
 /** The run as plain text: a summary, then one table per suite. */
 export function formatReport(entry: RustCoreRunEntry): string {
   const compared = entry.operations.filter((op) => op.rustWasmMs !== null);
@@ -20,8 +25,8 @@ export function formatReport(entry: RustCoreRunEntry): string {
     `Rust/WASM Core Benchmark: ${entry.id} (${entry.label})`,
     `WASM size: ${(entry.wasm.gzipBytes / 1024).toFixed(1)} KB gzip (${(entry.wasm.rawBytes / 1024).toFixed(1)} KB raw)`,
     `Active on rust-wasm: ${migrated.length} / ${entry.operations.length} operations`,
-    `Geo-mean speedup (Rust/WASM vs JS, ${compared.length} compared operations): ${entry.geoMeanSpeedup.toFixed(2)}x`,
-    `Active geo-mean speedup (${migrated.length} migrated operations): ${entry.activeGeoMeanSpeedup.toFixed(2)}x`,
+    `Geo-mean speedup (Rust/WASM vs JS, ${compared.length} compared operations): ${geoMean(entry.geoMeanSpeedup, compared.length)}`,
+    `Active geo-mean speedup (${migrated.length} migrated operations): ${geoMean(entry.activeGeoMeanSpeedup, migrated.length)}`,
   ];
   for (const suite of entry.suites) {
     lines.push(
