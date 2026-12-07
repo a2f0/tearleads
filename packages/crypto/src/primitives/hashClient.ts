@@ -33,11 +33,14 @@ export function absorbSha256(
   let next = state;
   for (let offset = 0; offset < data.byteLength; offset += RPC_SLICE_BYTES) {
     const previous = next;
-    next = hashClient.sha256StreamUpdate({
-      state: previous,
-      data: data.subarray(offset, offset + RPC_SLICE_BYTES),
-    }).state;
-    if (previous !== state) previous.fill(0);
+    try {
+      next = hashClient.sha256StreamUpdate({
+        state: previous,
+        data: data.subarray(offset, offset + RPC_SLICE_BYTES),
+      }).state;
+    } finally {
+      if (previous !== state) previous.fill(0);
+    }
   }
   return next;
 }

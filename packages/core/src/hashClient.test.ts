@@ -141,7 +141,9 @@ describe("Generated HashServiceClient over Rust WASM", () => {
       "3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865",
     );
     const ikm = patternBytes(32);
-    for (const length of [0, 1, 32, 33, 64, 8160]) {
+    // Some node:crypto builds refuse a zero-length output, so it has no oracle.
+    expect(hash.hkdfSha256({ ikm, length: 0 }).okm).toHaveLength(0);
+    for (const length of [1, 32, 33, 64, 8160]) {
       for (const salt of [new Uint8Array(), utf8("salt")]) {
         const info = utf8("tearleads.test.info");
         expect(hex(hash.hkdfSha256({ ikm, salt, info, length }).okm)).toBe(
