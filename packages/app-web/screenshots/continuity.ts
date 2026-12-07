@@ -56,6 +56,17 @@ export interface EquipmentExpectation extends DocumentExpectation {
   avatar: string;
 }
 
+export interface PdfExpectation extends DocumentExpectation {
+  pageCount: number;
+  fields: {
+    fileName: string;
+    mimeType: string;
+    sourceLastModified: string;
+    byteLength: string;
+    pageCount: string;
+  };
+}
+
 export interface PasscodeExpectation {
   title: string;
   fields: Readonly<Record<string, string>>;
@@ -90,6 +101,7 @@ export const seedExpectations = JSON.parse(
   birthCertificate: DocumentExpectation;
   creditCard: DocumentExpectation;
   photos: DocumentExpectation[];
+  pdfs: PdfExpectation[];
   tools: EquipmentExpectation[];
   appliances: EquipmentExpectation[];
   weight: TrackerExpectation;
@@ -185,6 +197,8 @@ if (
   ![...seedExpectations.tools, ...seedExpectations.appliances].every(
     ({ avatar }) => avatar,
   ) ||
+  !seedExpectations.pdfs.some(({ folder }) => !folder) ||
+  !seedExpectations.pdfs.some(({ folder }) => Boolean(folder)) ||
   seedExpectations.weight.rowCount < 2 ||
   seedExpectations.bloodPressure.rowCount < 2
 ) {

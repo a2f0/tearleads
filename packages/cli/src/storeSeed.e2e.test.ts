@@ -63,7 +63,7 @@ test("seed reruns from its store, and verify-seed reads from an empty device", a
   );
   const seeded = [
     `Synced ${documents.length} Continuity documents to your production account.`,
-    "Seeded 2 folders with 1 note, 6 files, and 1 calendar.",
+    "Seeded 2 folders with 1 note, 7 files, and 1 calendar.",
   ];
 
   const cold = await run("seed");

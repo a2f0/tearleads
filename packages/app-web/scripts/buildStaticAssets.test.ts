@@ -39,5 +39,14 @@ test("buildStaticAssets copies Continuity dataset only for the demo variant", as
         join(distDir, "continuity/tearleads/expectations.json"),
       ).exists(),
     ).toBe(true);
+    for (const pdf of [
+      "alder-grove-statement-2026-09.pdf",
+      "juniper-lane-mortgage-2026-09.pdf",
+      "reyes-okafor-marriage-filing-2019.pdf",
+    ]) {
+      expect(
+        await Bun.file(join(distDir, `continuity/tearleads/${pdf}`)).exists(),
+      ).toBe(true);
+    }
   });
 });
