@@ -41,39 +41,6 @@ function currentMoveResult<
   return isCurrent() ? result : "abandoned";
 }
 
-async function resolveMoveIntentLocalUpdatedAt(input: {
-  containerId: string;
-  isCurrent: () => boolean;
-  remoteUpdatedAt: string;
-  state: ContainerMoveIntentSyncState;
-}): Promise<string | null> {
-  if (!input.isCurrent()) {
-    return null;
-  }
-  const previousLocalUpdatedAt =
-    input.state.containersById.get(input.containerId)?.container
-      .localUpdatedAt ?? null;
-  if (
-    !previousLocalUpdatedAt ||
-    previousLocalUpdatedAt.localeCompare(input.remoteUpdatedAt) <= 0
-  ) {
-    return input.remoteUpdatedAt;
-  }
-
-  const execSql = input.state.runtime.infra.execSql;
-  const containersWithPendingMetadataUpdates =
-    await input.state.persistence.listContainerIdsWithPendingUpdates(execSql, [
-      input.containerId,
-    ]);
-  if (!input.isCurrent()) {
-    return null;
-  }
-
-  return containersWithPendingMetadataUpdates.includes(input.containerId)
-    ? previousLocalUpdatedAt
-    : input.remoteUpdatedAt;
-}
-
 export async function persistAcceptedMoveIntent(input: {
   host: ContainerMoveIntentSyncHost;
   isCurrent: () => boolean;
@@ -103,15 +70,6 @@ export async function persistAcceptedMoveIntent(input: {
   if (!input.isCurrent()) {
     return abandon();
   }
-  const localUpdatedAt = await resolveMoveIntentLocalUpdatedAt({
-    containerId: intent.containerId,
-    isCurrent: input.isCurrent,
-    remoteUpdatedAt: moved.updatedAt,
-    state,
-  });
-  if (!input.isCurrent() || localUpdatedAt === null) {
-    return abandon();
-  }
   const persistenceCandidate =
     await createDetachedContainerMetadataState(containerState);
   if (!input.isCurrent()) {
@@ -137,7 +95,6 @@ export async function persistAcceptedMoveIntent(input: {
     },
     false,
     {
-      localUpdatedAt,
       serverTimestamps: {
         createdAt: moved.createdAt,
         updatedAt: moved.updatedAt,

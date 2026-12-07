@@ -32,6 +32,7 @@ import {
   type ContainerMoveIntentSyncStatus,
 } from "./containerContentsPersistenceTypes";
 import { settleContainerCreateIntentRevision } from "./containerCreateIntentSettlement";
+import { clampSettledContainerLocalUpdatedAtById } from "./containerMutationClock";
 
 function parseCreateIntentSyncStatus(
   value: unknown,
@@ -317,7 +318,16 @@ async function markCreateIntentRevisionSynced(
   const outcome = await getClientSQLitePersistenceRuntime(
     execSql,
   ).guardedTransaction(
-    async (tx) => settleContainerCreateIntentRevision({ ...input, tx }),
+    async (tx) => {
+      const settled = await settleContainerCreateIntentRevision({
+        ...input,
+        tx,
+      });
+      if (settled === "synced") {
+        await clampSettledContainerLocalUpdatedAtById(tx, input.containerId);
+      }
+      return settled;
+    },
     input.stillCurrent,
     { behavior: "immediate" },
   );

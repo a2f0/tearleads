@@ -54,6 +54,7 @@ export const EXPECTED_ABSTRACTION_MAP_TABLES: Readonly<Record<string, number>> =
     "formal/document-sync/SyncLaneConcurrency.md": 1,
     "formal/local-trust/UnacknowledgedInput.md": 1,
     "formal/local-trust/ContainerCreateAdoption.md": 1,
+    "formal/local-trust/ContainerClockDiscipline.md": 1,
     "formal/local-trust/ContainerMoveReplay.md": 1,
     "formal/local-trust/SystemSlotFold.md": 1,
     "formal/local-trust/CanonicalMeSelection.md": 1,

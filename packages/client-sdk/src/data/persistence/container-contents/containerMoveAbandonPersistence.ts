@@ -4,6 +4,7 @@ import { getClientSQLitePersistenceRuntime } from "../../sqlite/sqlitePersistenc
 import type { ExecSql } from "../../sqlite/sqlSchema";
 import type { ContainerMoveIntentRevisionInput } from "./containerContentsPersistenceTypes";
 import { deleteContainerMoveIntentRevision } from "./containerIntentPersistence";
+import { clampSettledContainerLocalUpdatedAtById } from "./containerMutationClock";
 import {
   type RecordLocalSyncNoticeInput,
   recordLocalSyncNoticeInTransaction,
@@ -34,6 +35,7 @@ export async function abandonStoredMoveIntentRevision(
         .set({ parentId: input.previousParentContainerId })
         .where(eq(containers.id, input.containerId))
         .run();
+      await clampSettledContainerLocalUpdatedAtById(tx, input.containerId);
       if (input.notice) {
         await recordLocalSyncNoticeInTransaction(tx, input.notice);
       }

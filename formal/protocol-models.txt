@@ -47,6 +47,7 @@ formal/local-trust/SystemDestination.tla|formal/local-trust/SystemDestination.cf
 formal/local-trust/SystemSlotFold.tla|formal/local-trust/SystemSlotFold.cfg
 formal/local-trust/UnacknowledgedInput.tla|formal/local-trust/UnacknowledgedInput.cfg
 formal/local-trust/ContainerCreateAdoption.tla|formal/local-trust/ContainerCreateAdoption.cfg
+formal/local-trust/ContainerClockDiscipline.tla|formal/local-trust/ContainerClockDiscipline.cfg
 formal/local-trust/ContainerMoveReplay.tla|formal/local-trust/ContainerMoveReplay.cfg
 formal/local-trust/QueuedDocumentCreate.tla|formal/local-trust/QueuedDocumentCreate.cfg
 formal/local-trust/ProfileDocumentIdentity.tla|formal/local-trust/ProfileDocumentIdentity.cfg

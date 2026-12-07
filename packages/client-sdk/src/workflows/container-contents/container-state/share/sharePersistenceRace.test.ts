@@ -5,6 +5,7 @@ import { createTestExecSql } from "@tearleads/test-utils";
 import type { ContainerWriterProjectionResponse } from "@tearleads/validators/response";
 import type { ContainerContentsPersistence } from "../../containerPersistence";
 import { defaultContainerContentsPersistence } from "../../containerPersistence";
+import { createContainerDocumentQueriesFromRuntime } from "../../documentQueries";
 import {
   createInitializedContainerMetadataDocument,
   readContainerMetadataValue,
@@ -58,7 +59,22 @@ for (const variant of ["new share", "duplicate share"] as const) {
         database.execSql,
         containerState.container,
         containerState.record,
+        {
+          localUpdatedAt: "2026-01-01T00:00:00.000Z",
+          serverTimestamps: {
+            createdAt: "2026-01-01T00:00:00.000Z",
+            updatedAt: "2026-01-01T00:00:00.000Z",
+          },
+        },
       );
+      const savedInitial =
+        await defaultContainerContentsPersistence.loadContainerMetadataState(
+          database.execSql,
+          containerId,
+        );
+      if (savedInitial) {
+        containerState.container = savedInitial.container;
+      }
       const liveDoc = containerState.doc;
       let concurrentUpdates = "";
       const persistence: ContainerContentsPersistence = {
@@ -168,6 +184,14 @@ for (const variant of ["new share", "duplicate share"] as const) {
         accessStateHash: "access-after-share",
         metadataUpdates: concurrentUpdates,
       });
+      expect(containerState.container).toMatchObject({
+        localUpdatedAt: "2026-01-02T00:00:00.000Z",
+        serverUpdatedAt: "2026-01-02T00:00:00.000Z",
+      });
+      const queries = createContainerDocumentQueriesFromRuntime({
+        infra: { execSql: database.execSql },
+      });
+      expect(await queries.listPendingWrites()).toEqual([]);
       expect(result.record).toBe(containerState.record);
     } finally {
       database.close();

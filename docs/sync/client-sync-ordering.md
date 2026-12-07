@@ -51,6 +51,7 @@ A queued structural retry retains the phase barrier during its backoff.
   - [Structural Phase](./client-sync-ordering/structural-phase.md#structural-phase)
   - [Discovery watermark order](./client-sync-ordering/structural-phase.md#discovery-watermark-order)
   - [Container metadata under lost hints](./client-sync-ordering/structural-phase.md#container-metadata-under-lost-hints)
+  - [Container clock discipline](./client-sync-ordering/structural-phase.md#container-clock-discipline)
 - [Document and blob phases](./client-sync-ordering/document-and-blob-phases.md)
   - [Document Phase](./client-sync-ordering/document-and-blob-phases.md#document-phase)
   - [Remote pull eligibility](./client-sync-ordering/document-and-blob-phases.md#remote-pull-eligibility)
