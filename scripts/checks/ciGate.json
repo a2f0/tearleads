@@ -1,6 +1,7 @@
 {
   "required": [
     "changes",
+    "core-wasm",
     "lint",
     "models",
     "build",

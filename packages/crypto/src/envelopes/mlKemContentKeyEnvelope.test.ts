@@ -1,5 +1,4 @@
 import { describe, expect, test } from "bun:test";
-import { ml_kem1024 } from "@noble/post-quantum/ml-kem.js";
 import { base64ToBytes, bytesToBase64 } from "@tearleads/encoding";
 import { wrapDekForRecipients } from "../encapsulation/wrapDek";
 import {
@@ -13,6 +12,7 @@ import {
 } from "../keying/containerKek/contentKeyTargetTypes";
 import { serializeKeyingCanonicalJson } from "../keying/core/canonical";
 import { toFingerprint } from "../primitives/fingerprint";
+import { pqcClient } from "../primitives/pqcClient";
 import {
   ContentKeyEnvelopeError,
   type ContentKeyWrapBinding,
@@ -393,7 +393,10 @@ describe("ML-KEM-1024 content-key envelopes", () => {
     // Independently decapsulate and derive the AES-256-GCM key from the
     // documented salt, canonical AAD/info, and leading 12-byte IV.
     const kemCipherText = base64ToBytes(wrapped.wrappingMetadata.kemCipherText);
-    const sharedSecret = ml_kem1024.decapsulate(kemCipherText, pair.secretKey);
+    const { sharedSecret } = pqcClient.mlKem1024Decapsulate({
+      ciphertext: kemCipherText,
+      secretKey: pair.secretKey,
+    });
     const expectedAad = new TextEncoder().encode(
       serializeKeyingCanonicalJson({
         domain: "tearleads.content-key-kem-wrap.aad",

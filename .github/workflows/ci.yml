@@ -49,22 +49,30 @@ jobs:
           CI_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: bun scripts/checks/ciChanges.ts
 
-  windows:
-    uses: ./.github/workflows/electrobun-windows.yml
+  core-wasm:
+    uses: ./.github/workflows/core-wasm.yml
     with:
       force: ${{ inputs.force || github.event_name == 'workflow_dispatch' }}
 
+  windows:
+    needs: core-wasm
+    uses: ./.github/workflows/electrobun-windows.yml
+    with:
+      force: ${{ inputs.force || github.event_name == 'workflow_dispatch' }}
+      core_wasm_artifact: tearleads-core-wasm
+
   native:
-    needs: changes
+    needs: [changes, core-wasm]
     if: needs.changes.outputs.native == 'true'
     uses: ./.github/workflows/native-purchase-bridges.yml
     with:
       force: ${{ inputs.force || github.event_name == 'workflow_dispatch' }}
+      core_wasm_artifact: tearleads-core-wasm
 
   gate:
     name: CI gate
     if: always()
-    needs: [changes, lint, models, build, test, e2e, postgres-concurrency, windows, core, native, proofs, terraform]
+    needs: [changes, core-wasm, lint, models, build, test, e2e, postgres-concurrency, windows, core, native, proofs, terraform]
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -84,6 +92,7 @@ jobs:
 
   lint:
     name: Lint
+    needs: core-wasm
     runs-on: ubuntu-latest
 
     steps:
@@ -121,6 +130,9 @@ jobs:
       - name: Install dependencies
         run: sh scripts/lib/installDependencies.sh
 
+      - name: Restore @tearleads/core WASM
+        uses: ./.github/actions/use-core-wasm
+
       # Pre-push lints a pushed branch only where hooks are installed, so a
       # pull request opened from any other clone is checked here. The name is
       # untrusted input: it reaches the shell only through the environment.
@@ -157,6 +169,7 @@ jobs:
   # remaining package tests alongside the TypeScript and web builds.
   build:
     name: Build and test
+    needs: core-wasm
     runs-on: ubuntu-latest
     timeout-minutes: 30
 
@@ -196,6 +209,9 @@ jobs:
       - name: Install dependencies
         run: sh scripts/lib/installDependencies.sh
 
+      - name: Restore @tearleads/core WASM
+        uses: ./.github/actions/use-core-wasm
+
       - name: Build workspace packages
         run: bun run build:packages
 
@@ -229,6 +245,7 @@ jobs:
   # file's usual time.
   test:
     name: Test (${{ matrix.suite }})
+    needs: core-wasm
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
@@ -281,6 +298,9 @@ jobs:
       - name: Install dependencies
         run: sh scripts/lib/installDependencies.sh
 
+      - name: Restore @tearleads/core WASM
+        uses: ./.github/actions/use-core-wasm
+
       # SUITE_ARGS is a fixed matrix value: split on spaces, it reaches the
       # package's test script after Turbo's `--`.
       - name: Run tests
@@ -300,6 +320,7 @@ jobs:
   # hashes the shard argument, so a shard replays until a change reaches it.
   e2e:
     name: Web E2E (${{ matrix.shard }})
+    needs: core-wasm
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
@@ -338,6 +359,9 @@ jobs:
       - name: Install dependencies
         run: sh scripts/lib/installDependencies.sh
 
+      - name: Restore @tearleads/core WASM
+        uses: ./.github/actions/use-core-wasm
+
       # Only the shard's browsers: most shards need Chromium alone.
       - name: Install Playwright browsers
         run: |
@@ -363,6 +387,7 @@ jobs:
 
   postgres-concurrency:
     name: Postgres concurrency
+    needs: core-wasm
     runs-on: ubuntu-latest
     timeout-minutes: 20
 
@@ -402,6 +427,9 @@ jobs:
 
       - name: Install dependencies
         run: sh scripts/lib/installDependencies.sh
+
+      - name: Restore @tearleads/core WASM
+        uses: ./.github/actions/use-core-wasm
 
       - name: Run Postgres concurrency lane
         env:
@@ -456,37 +484,6 @@ jobs:
         run: ./scripts/checks/checkTerraform.sh
 
   core:
-    name: Rust and WASM core
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
     needs: changes
     if: needs.changes.outputs.core == 'true'
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Set up Rust, WASM, and Protobuf tooling
-        uses: jdx/mise-action@f5be966e4a917d54244728e6a5fdcd1d93a35e6c # v5.2.6
-        with:
-          version: 2026.11.8
-          install_args: bun rust aqua:WebAssembly/binaryen aqua:rustwasm/wasm-pack aqua:bufbuild/buf aqua:EmbarkStudios/cargo-deny
-          cache: true
-
-      - name: Ensure Rust toolchain targets and components
-        run: |
-          rustup target add wasm32-unknown-unknown
-          rustup component add clippy rustfmt
-
-      - name: Install dependencies
-        run: sh scripts/lib/installDependencies.sh
-
-      - name: Lint Rust, Cargo advisories, and Protobuf
-        run: |
-          bun run --cwd packages/core lint:rust
-          bun run --cwd packages/core lint:rust:deny
-          bun run --cwd packages/core lint:proto
-          bun run --cwd packages/core lint:proto:fresh
-
-      - name: Test Rust, build WASM, and run TypeScript bindings tests
-        run: bun run --cwd packages/core test:all
+    uses: ./.github/workflows/core.yml

@@ -58,8 +58,8 @@ test("the published manifest is consumable outside the workspace", () => {
     }
   }
   expect(Object.keys(manifest.dependencies)).toEqual([
+    "@bufbuild/protobuf",
     "@noble/hashes",
-    "@noble/post-quantum",
     "@scure/bip39",
     "drizzle-orm",
     "loro-crdt",

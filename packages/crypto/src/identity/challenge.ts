@@ -1,5 +1,5 @@
-import { randomBytes } from "@noble/post-quantum/utils.js";
 import { serializeKeyingCanonicalJson } from "../keying/index";
+import { randomBytes } from "../primitives/randomBytes";
 
 const TEXT_ENCODER = new TextEncoder();
 

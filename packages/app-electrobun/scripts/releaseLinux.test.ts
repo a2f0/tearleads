@@ -34,6 +34,13 @@ for (const tier of ["staging", "production"]) {
     expect(result.context).toContain(
       "packages/app-electrobun/scripts/releaseLinux.sh",
     );
+    for (const coreAsset of [
+      "packages/core/pkg/inline.js",
+      "packages/core/pkg/syncGlue.js",
+      "packages/core/pkg/tearleads_wasm.js",
+      "packages/core/pkg/tearleads_wasm_bg.wasm",
+    ])
+      expect(result.context).toContain(coreAsset);
     for (const excluded of [".secrets", "node_modules", ".git/", "local.env"])
       expect(result.context).not.toContain(excluded);
     const uploads = result.calls.filter((call) => call.startsWith("upload"));
@@ -67,10 +74,11 @@ test("the host uploads maps under HEAD before smoke testing and publishing, outs
     result.calls.findIndex((call) => call.startsWith("upload")),
   );
   const bun = result.calls.filter((call) => call.startsWith("bun "));
-  expect(bun).toHaveLength(2);
-  expect(bun[0]).toStartWith("bun --no-env-file --config=/dev/null /");
-  expect(bun[0]).toContain("/uploadDeferredSourceMaps.ts staging linux-x64 ");
-  expect(bun[1]).toContain("/publishLinuxRelease.ts ");
+  expect(bun).toHaveLength(3);
+  expect(bun[0]).toEndWith("/packages/core build");
+  expect(bun[1]).toStartWith("bun --no-env-file --config=/dev/null /");
+  expect(bun[1]).toContain("/uploadDeferredSourceMaps.ts staging linux-x64 ");
+  expect(bun[2]).toContain("/publishLinuxRelease.ts ");
   expect(result.built.filter((path) => path.endsWith(".map"))).toEqual([]);
 });
 
@@ -165,9 +173,15 @@ for (const suffix of ["Setup.tar.gz", "update.json", "tar.zst"]) {
       `link-${suffix}`,
     );
     expect(upload.exitCode).toBe(1);
+    expect(upload.calls.some((call) => /^(upload|sourcemaps)/.test(call))).toBe(
+      false,
+    );
     expect(
-      upload.calls.some((call) => /^(upload|sourcemaps|bun)/.test(call)),
-    ).toBe(false);
+      upload.calls.filter(
+        (call) =>
+          call.startsWith("bun ") && !call.endsWith("/packages/core build"),
+      ),
+    ).toEqual([]);
     expect(Object.values(upload.published).join()).not.toContain(
       "SENTRY_AUTH_TOKEN",
     );
@@ -179,7 +193,12 @@ test("build mode leaves AWS and Sentry untouched", async () => {
   expect(result.exitCode, result.stderr).toBe(0);
   expect(result.calls).not.toContain("credentials");
   expect(result.calls.some((call) => call.startsWith("upload"))).toBe(false);
-  expect(result.calls.some((call) => call.startsWith("bun"))).toBe(false);
+  expect(result.calls.filter((call) => call.startsWith("bun "))).toHaveLength(
+    1,
+  );
+  expect(result.calls.find((call) => call.startsWith("bun "))).toEndWith(
+    "/packages/core build",
+  );
   expect(result.calls).not.toContain("token-leak");
 });
 

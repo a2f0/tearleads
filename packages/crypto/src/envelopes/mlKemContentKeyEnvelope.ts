@@ -1,4 +1,3 @@
-import { ml_kem1024 } from "@noble/post-quantum/ml-kem.js";
 import { bytesToBase64 } from "@tearleads/encoding";
 import { isPlainObject } from "@tearleads/validators/isPlainObject";
 import {
@@ -15,6 +14,7 @@ import { serializeKeyingCanonicalJson } from "../keying/core/canonical";
 import { assertExactKeys } from "../keying/core/shared";
 import { decodeCanonicalBase64 } from "../primitives/canonicalBase64";
 import { toFingerprint } from "../primitives/fingerprint";
+import { pqcClient } from "../primitives/pqcClient";
 import {
   AES_256_KEY_BYTES,
   AES_GCM_IV_BYTES,
@@ -249,8 +249,8 @@ export async function wrapContentKeyToContainerPublicKey<
     input.binding,
     publicKeyFingerprint,
   );
-  const { cipherText: kemCipherText, sharedSecret } =
-    ml_kem1024.encapsulate(publicKeyBytes);
+  const { ciphertext: kemCipherText, sharedSecret } =
+    pqcClient.mlKem1024Encapsulate({ publicKey: publicKeyBytes });
   try {
     const wrappingKey = await deriveKemAesWrappingKey(
       sharedSecret,
@@ -338,10 +338,10 @@ export async function unwrapContentKeyFromContainerKek(input: {
       input.binding,
       publicKeyFingerprint,
     );
-    const sharedSecret = ml_kem1024.decapsulate(
-      decoded.kemCipherText,
-      pair.secretKey,
-    );
+    const { sharedSecret } = pqcClient.mlKem1024Decapsulate({
+      ciphertext: decoded.kemCipherText,
+      secretKey: pair.secretKey,
+    });
     try {
       const wrappingKey = await deriveKemAesWrappingKey(
         sharedSecret,

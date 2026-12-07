@@ -38,6 +38,7 @@ const successful = () => ({
       terraform: "false",
     },
   },
+  "core-wasm": { result: "success" },
   lint: { result: "success" },
   models: { result: "success" },
   build: { result: "success" },
@@ -102,6 +103,7 @@ test("requires every applicable check and permits only explicitly irrelevant ski
   }
   for (const job of [
     "changes",
+    "core-wasm",
     "lint",
     "models",
     "build",
@@ -319,7 +321,7 @@ test("the required gate always evaluates all jobs and platform workflows are cal
   // The push gate runs no tests, so the browser suite runs only here.
   expect(e2e?.if).toBeUndefined();
   expect(windows?.if).toBeUndefined();
-  for (const job of ["windows", "native", "models"]) {
+  for (const job of ["core-wasm", "core", "windows", "native", "models"]) {
     const path = ci.jobs[job]?.uses;
     expect(path).toBeDefined();
     const platform = Bun.YAML.parse(

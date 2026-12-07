@@ -5,13 +5,16 @@
 //! JS glue minimal and preventing Rust panics from crossing into host runtimes.
 
 use wasm_bindgen::prelude::wasm_bindgen;
+use zeroize::Zeroize as _;
 
 /// Executes an encoded `tearleads.core.v1.RpcRequest` and returns an encoded
 /// `tearleads.core.v1.RpcResponse`.
 #[wasm_bindgen]
 #[must_use]
-pub fn dispatch(request_bytes: &[u8]) -> Vec<u8> {
-    tearleads_core::dispatch_bytes(request_bytes)
+pub fn dispatch(mut request_bytes: Vec<u8>) -> Vec<u8> {
+    let response = tearleads_core::dispatch_bytes(&request_bytes);
+    request_bytes.zeroize();
+    response
 }
 
 /// Returns the semantic version of the compiled core module.

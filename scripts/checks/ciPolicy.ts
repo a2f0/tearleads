@@ -62,7 +62,7 @@ export function ciScopes(
   const common = paths.some((path) =>
     path === "bun.lock"
       ? lockfileChangeIsCommon(lockfiles)
-      : /^(\.github\/workflows\/|scripts\/checks\/ci|\.mise\.toml$|\.nvmrc$|mise\.lock$|package\.json$)/.test(
+      : /^(\.github\/(actions|workflows)\/|scripts\/checks\/ci|\.mise\.toml$|\.nvmrc$|mise\.lock$|package\.json$)/.test(
           path,
         ),
   );

@@ -6,7 +6,16 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./bun": "./src/bunLoader.ts"
+    "./bun": "./src/bunLoader.ts",
+    "./wasm": {
+      "types": "./src/wasm.d.ts",
+      "default": "./pkg/inline.js"
+    },
+    "./pkg/syncGlue.js": {
+      "types": "./src/wasmBindgen.d.ts",
+      "default": "./pkg/syncGlue.js"
+    },
+    "./pkg/tearleads_wasm_bg.wasm": "./pkg/tearleads_wasm_bg.wasm"
   },
   "scripts": {
     "build": "bash ./scripts/buildWasm.sh",

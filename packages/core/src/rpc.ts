@@ -24,6 +24,40 @@ export class TearleadsCoreError extends Error {
 }
 
 /**
+ * Copies every decoded `Uint8Array` field onto its own isolated `ArrayBuffer`.
+ *
+ * `fromBinary` returns `subarray` views into the single response buffer, which
+ * would otherwise cause `publicKey` and `secretKey` fields from the same
+ * response to share an underlying `ArrayBuffer` (leaking secret bytes across
+ * structured-clone boundaries like `postMessage` or IndexedDB) and would be
+ * cleared when the response buffer is zeroed below.
+ */
+function detachBytesFields(value: unknown): void {
+  if (typeof value !== "object" || value === null) {
+    return;
+  }
+  if (Array.isArray(value)) {
+    for (let index = 0; index < value.length; index += 1) {
+      const item: unknown = value[index];
+      if (item instanceof Uint8Array) {
+        value[index] = item.slice();
+      } else {
+        detachBytesFields(item);
+      }
+    }
+    return;
+  }
+  for (const key of Object.keys(value)) {
+    const entry: unknown = Reflect.get(value, key);
+    if (entry instanceof Uint8Array) {
+      Reflect.set(value, key, entry.slice());
+    } else {
+      detachBytesFields(entry);
+    }
+  }
+}
+
+/**
  * Executes a single unary Protobuf RPC synchronously across the WASM FFI
  * boundary, returning the decoded response message or throwing a structured
  * `TearleadsCoreError`.
@@ -40,22 +74,31 @@ export function callCoreRpc<Req extends DescMessage, Resp extends DescMessage>(
     RpcRequestSchema,
     create(RpcRequestSchema, { method, payload }),
   );
-  const responseBytes = transport.dispatch(envelope);
-  const response = fromBinary(RpcResponseSchema, responseBytes);
+  let responseBytes: Uint8Array | undefined;
+  try {
+    responseBytes = transport.dispatch(envelope);
+    const response = fromBinary(RpcResponseSchema, responseBytes);
 
-  if (response.result.case === "error") {
-    throw new TearleadsCoreError(
-      response.result.value.code,
-      response.result.value.message,
-    );
+    if (response.result.case === "error") {
+      throw new TearleadsCoreError(
+        response.result.value.code,
+        response.result.value.message,
+      );
+    }
+
+    if (response.result.case !== "payload") {
+      throw new TearleadsCoreError(
+        ErrorCode.INTERNAL,
+        `empty RPC response for ${method}`,
+      );
+    }
+
+    const decoded = fromBinary(responseSchema, response.result.value);
+    detachBytesFields(decoded);
+    return decoded;
+  } finally {
+    payload.fill(0);
+    envelope.fill(0);
+    responseBytes?.fill(0);
   }
-
-  if (response.result.case !== "payload") {
-    throw new TearleadsCoreError(
-      ErrorCode.INTERNAL,
-      `empty RPC response for ${method}`,
-    );
-  }
-
-  return fromBinary(responseSchema, response.result.value);
 }

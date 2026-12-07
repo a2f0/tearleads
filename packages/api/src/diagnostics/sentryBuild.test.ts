@@ -1,14 +1,26 @@
 import { expect, test } from "bun:test";
-import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const script = new URL("../../scripts/sentryBuild.sh", import.meta.url)
   .pathname;
 
-async function runBuild(mode = "ok", tier = "staging") {
+async function runBuild(
+  mode = "ok",
+  tier = "staging",
+  options: { withCorePackage?: boolean } = {},
+) {
   const { PATH } = process.env;
   const root = await mkdtemp(join(tmpdir(), "api-sentry-build-"));
+  const apiDir = options.withCorePackage ? join(root, "packages", "api") : root;
   const calls = join(root, "calls");
   const fixture = `#!/bin/bash
 set -euo pipefail
@@ -34,6 +46,10 @@ case "$(basename "$0")" in
       if [[ "$TEST_MODE" == upload-failure ]]; then exit 7; fi
     fi ;;
   bunx)
+    if [[ "$*" == *"turbo run build --filter=@tearleads/core"* ]]; then
+      printf 'core|%s\\n' "$*" >> "$TEST_CALLS"
+      exit 0
+    fi
     printf 'build|%s\\n' "$*" >> "$TEST_CALLS"
     output=''
     while [[ $# -gt 0 ]]; do
@@ -47,6 +63,11 @@ case "$(basename "$0")" in
 esac
 `;
   try {
+    if (options.withCorePackage) {
+      await mkdir(apiDir, { recursive: true });
+      await mkdir(join(root, "packages", "core"), { recursive: true });
+      await writeFile(join(root, "packages", "core", "package.json"), "{}");
+    }
     for (const name of ["git", "bun", "bunx"]) {
       await writeFile(join(root, name), fixture);
       await chmod(join(root, name), 0o700);
@@ -59,7 +80,7 @@ esac
         '. "$1"; configure_api_sentry "$3" && build_api_worker "$2" "$3" "$2/config.jsonc" "$2/bundle"',
         "bash",
         script,
-        root,
+        apiDir,
         tier,
       ],
       {
@@ -131,9 +152,21 @@ test.each([
   if (mode !== "upload-failure") expect(result.calls).not.toContain("upload|");
 });
 
-test("unconfigured diagnostics still build but do not upload", async () => {
-  const result = await runBuild("disabled");
+test("unconfigured diagnostics still build @tearleads/core and the Worker without uploading", async () => {
+  const result = await runBuild("disabled", "staging", {
+    withCorePackage: true,
+  });
   expect(result.exitCode).toBe(0);
+  expect(result.calls).toContain("core|");
   expect(result.calls).toContain("build|");
   expect(result.calls).not.toContain("upload|");
+});
+
+test("builds @tearleads/core WASM before bundling the Worker in a monorepo checkout", async () => {
+  const result = await runBuild("ok", "staging", { withCorePackage: true });
+  expect(result.exitCode).toBe(0);
+  const [coreBuild, workerBuild, upload] = result.calls.trim().split("\n");
+  expect(coreBuild).toContain("turbo run build --filter=@tearleads/core");
+  expect(workerBuild).toContain("--dry-run");
+  expect(upload).toContain("sourcemaps upload");
 });

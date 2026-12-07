@@ -7,6 +7,10 @@ on:
         description: Execute checks without reading Turbo cache entries
         type: boolean
         default: false
+      core_wasm_artifact:
+        description: Optional prebuilt @tearleads/core WASM artifact uploaded by caller CI
+        type: string
+        default: ""
   workflow_dispatch:
 
 env:
@@ -20,8 +24,16 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  core-wasm:
+    if: inputs.core_wasm_artifact == ''
+    uses: ./.github/workflows/core-wasm.yml
+    with:
+      force: ${{ inputs.force || github.event_name == 'workflow_dispatch' }}
+
   android:
     name: Android purchase bridge
+    needs: core-wasm
+    if: "!cancelled() && (needs.core-wasm.result == 'success' || needs.core-wasm.result == 'skipped')"
     runs-on: ubuntu-latest
     timeout-minutes: 20
 
@@ -62,6 +74,11 @@ jobs:
 
       - name: Install dependencies
         run: sh scripts/lib/installDependencies.sh
+
+      - name: Restore @tearleads/core WASM
+        uses: ./.github/actions/use-core-wasm
+        with:
+          artifact: ${{ inputs.core_wasm_artifact || 'tearleads-core-wasm' }}
 
       - name: Compile and test Android purchase bridge
         run: bun scripts/testing/runVerifiedTurbo.ts test:native-android-ci

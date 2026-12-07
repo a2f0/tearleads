@@ -50,6 +50,7 @@ export async function buildPackage(outDir: string): Promise<void> {
         await relocate(fromDir, outputDirectory(outDir, workspace));
       }
     }
+    await copyCoreWasmRuntime(workspaces, outDir);
     await rewriteWorkspaceSpecifiers(workspaces, outDir);
     run([
       process.execPath,
@@ -70,11 +71,38 @@ export async function buildPackage(outDir: string): Promise<void> {
 }
 
 function sourceExportTargets(manifest: WorkspaceManifest) {
-  return Object.entries(manifest.exports).flatMap(([subpath, target]) =>
-    typeof target === "string" && /^\.\/src\/.+\.ts$/.test(target)
-      ? [{ specifier: `${manifest.name}${subpath.slice(1)}`, target }]
-      : [],
-  );
+  return Object.entries(manifest.exports).flatMap(([subpath, target]) => {
+    if (typeof target === "string" && /^\.\/src\/.+\.ts$/.test(target)) {
+      return [{ specifier: `${manifest.name}${subpath.slice(1)}`, target }];
+    }
+    if (
+      typeof target === "object" &&
+      /^\.\/src\/.+\.d\.ts$/.test(target.types)
+    ) {
+      return [
+        {
+          specifier: `${manifest.name}${subpath.slice(1)}`,
+          target: target.types,
+        },
+      ];
+    }
+    return [];
+  });
+}
+
+async function copyCoreWasmRuntime(
+  workspaces: Map<string, Workspace>,
+  outDir: string,
+) {
+  const core = workspaces.get("@tearleads/core");
+  if (!core) {
+    return;
+  }
+  const destPkgDir = join(outputDirectory(outDir, core), "pkg");
+  await mkdir(destPkgDir, { recursive: true });
+  for (const file of ["inline.js", "syncGlue.js"]) {
+    await cp(join(core.directory, "pkg", file), join(destPkgDir, file));
+  }
 }
 
 // Maps each source export of a bundled package to its .ts file, so tsc
@@ -192,13 +220,21 @@ function specifierTargets(workspaces: Map<string, Workspace>, outDir: string) {
   const targets = new Map<string, string>();
   for (const workspace of workspaces.values()) {
     const directory = outputDirectory(outDir, workspace);
-    for (const { specifier, target } of sourceExportTargets(
-      workspace.manifest,
+    for (const [subpath, target] of Object.entries(
+      workspace.manifest.exports,
     )) {
-      targets.set(
-        specifier,
-        join(directory, target.replace(/^\.\/src\/(.+)\.ts$/, "$1.js")),
-      );
+      const specifier = `${workspace.manifest.name}${subpath.slice(1)}`;
+      if (typeof target === "string" && /^\.\/src\/.+\.ts$/.test(target)) {
+        targets.set(
+          specifier,
+          join(directory, target.replace(/^\.\/src\/(.+)\.ts$/, "$1.js")),
+        );
+      } else if (
+        typeof target === "object" &&
+        target.default === "./pkg/inline.js"
+      ) {
+        targets.set(specifier, join(directory, "pkg", "inline.js"));
+      }
     }
   }
   return targets;

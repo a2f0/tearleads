@@ -72,11 +72,21 @@ cleanup() {
 }
 trap cleanup EXIT
 trap 'exit 1' INT TERM
-# Only tracked working files enter Docker. Stage new source files before building;
-# ignored output, host dependencies, .git, and .secrets never enter the context.
-git -c core.fsmonitor=false ls-files -z | while IFS= read -r -d '' file; do
-  if [[ -e "$file" || -L "$file" ]]; then printf '%s\0' "$file"; fi
-done | COPYFILE_DISABLE=1 tar --null -T - -czf "$TEMP_DIR/source.tar.gz"
+# Build the platform-independent @tearleads/core WASM bundle on the host so the
+# Linux container does not need a Rust toolchain.
+bun run --cwd "$REPO_ROOT/packages/core" build
+# Only tracked working files plus the freshly built core WASM bundle enter
+# Docker; ignored build output, host dependencies, .git, and .secrets stay out.
+{
+  git -c core.fsmonitor=false ls-files -z | while IFS= read -r -d '' file; do
+    if [[ -e "$file" || -L "$file" ]]; then printf '%s\0' "$file"; fi
+  done
+  printf '%s\0' \
+    packages/core/pkg/inline.js \
+    packages/core/pkg/syncGlue.js \
+    packages/core/pkg/tearleads_wasm.js \
+    packages/core/pkg/tearleads_wasm_bg.wasm
+} | COPYFILE_DISABLE=1 tar --null -T - -czf "$TEMP_DIR/source.tar.gz"
 export BUILD_GIT_SHA
 BUILD_GIT_SHA="$(git rev-parse HEAD)"
 # linux/amd64 is Hutch's linux-x64 target. Its source maps upload under that

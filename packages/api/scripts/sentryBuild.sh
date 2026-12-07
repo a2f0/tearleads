@@ -38,6 +38,9 @@ build_api_worker() {
     echo "ERROR: API source-map publishing requires a clean checkout." >&2
     return 1
   fi
+  if [[ -f "$api_dir/../core/package.json" ]]; then
+    (cd "$api_dir/../.." && bunx --no-install turbo run build --filter=@tearleads/core) || return 1
+  fi
   defines_text="$(cd "$api_dir" && bun scripts/workerDefines.ts)" || return 1
   while IFS= read -r define; do
     [[ -n "$define" ]] && defines+=(--define "$define")

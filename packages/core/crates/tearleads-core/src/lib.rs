@@ -326,11 +326,11 @@ mod tests {
         };
         let encoded_resp = dispatch_bytes(&envelope.encode_to_vec());
         let resp = RpcResponse::decode(encoded_resp.as_slice()).unwrap();
-        match resp.result {
+        match &resp.result {
             Some(rpc_response::Result::Payload(bytes)) => {
                 Ok(Resp::decode(bytes.as_slice()).unwrap())
             }
-            Some(rpc_response::Result::Error(err)) => Err(err),
+            Some(rpc_response::Result::Error(err)) => Err(err.clone()),
             None => panic!("expected RpcResponse result"),
         }
     }
@@ -389,7 +389,7 @@ mod tests {
     fn dispatch_bytes_returns_structured_error_on_invalid_protobuf() {
         let encoded_resp = dispatch_bytes(&[0xff, 0xff, 0xff, 0xff, 0xff]);
         let resp = RpcResponse::decode(encoded_resp.as_slice()).unwrap();
-        match resp.result {
+        match &resp.result {
             Some(rpc_response::Result::Error(err)) => {
                 assert_eq!(err.code, i32::from(ErrorCode::DecodeError));
                 assert!(err.message.contains("failed to decode request"));
@@ -402,7 +402,7 @@ mod tests {
     fn dispatch_bytes_returns_structured_error_on_empty_or_unknown_method() {
         let encoded_empty = dispatch_bytes(&[]);
         let resp_empty = RpcResponse::decode(encoded_empty.as_slice()).unwrap();
-        match resp_empty.result {
+        match &resp_empty.result {
             Some(rpc_response::Result::Error(err)) => {
                 assert_eq!(err.code, i32::from(ErrorCode::InvalidArgument));
                 assert!(err.message.contains("method must not be empty"));
@@ -428,7 +428,7 @@ mod tests {
         };
         let encoded_resp = dispatch_bytes(&envelope.encode_to_vec());
         let resp = RpcResponse::decode(encoded_resp.as_slice()).unwrap();
-        match resp.result {
+        match &resp.result {
             Some(rpc_response::Result::Error(err)) => {
                 assert_eq!(err.code, i32::from(ErrorCode::DecodeError));
                 assert!(err.message.contains("failed to decode request"));

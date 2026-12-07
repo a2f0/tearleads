@@ -1,5 +1,5 @@
-import { ml_kem1024 } from "@noble/post-quantum/ml-kem.js";
-import { randomBytes } from "@noble/post-quantum/utils.js";
+import { pqcClient } from "../primitives/pqcClient";
+import { randomBytes } from "../primitives/randomBytes";
 
 export const ML_KEM1024_PUBLIC_KEY_BYTES = 1568;
 export const ML_KEM1024_SECRET_KEY_BYTES = 3168;
@@ -17,7 +17,8 @@ export function generateKemKeyPair(seed: Uint8Array): EncapsulationKeyPair {
     throw new Error("ML-KEM-1024 seed must be 64 bytes");
   }
 
-  return ml_kem1024.keygen(seed);
+  const { publicKey, secretKey } = pqcClient.mlKem1024Keygen({ seed });
+  return { publicKey, secretKey };
 }
 
 export function generateKemSeedAndKeyPair(): EncapsulationKeyPair {
@@ -31,16 +32,5 @@ export function generateKemSeedAndKeyPair(): EncapsulationKeyPair {
  */
 export function isMlKem1024PublicKey(bytes: Uint8Array): boolean {
   if (bytes.length !== ML_KEM1024_PUBLIC_KEY_BYTES) return false;
-  for (let offset = 0; offset < bytes.length - 32; offset += 3) {
-    const first = bytes[offset] ?? 0;
-    const middle = bytes[offset + 1] ?? 0;
-    const last = bytes[offset + 2] ?? 0;
-    if (
-      (first | ((middle & 15) << 8)) >= 3329 ||
-      ((middle >> 4) | (last << 4)) >= 3329
-    ) {
-      return false;
-    }
-  }
-  return true;
+  return pqcClient.mlKem1024ValidatePublicKey({ publicKey: bytes }).valid;
 }

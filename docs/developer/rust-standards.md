@@ -8,11 +8,17 @@ Protobuf core under [`packages/core`](../../packages/core/).
 - **Zero committed binaries**: `agent-tool.json` sets
   `"binaries": { "allow": [] }`. Compiled artifacts (`target/`, `pkg/`,
   `*.wasm`) stay gitignored and are built from source in CI or local builds.
-- **Scoped CI (`core` job)**: [ci.yml](../../.github/workflows/ci.yml) runs the
-  Rust, WASM, and Protobuf checks in its conditional `core` job whenever
-  [core](../../packages/core/) or shared toolchain files
-  change, keeping TS-only pull requests free of Rust compilation overhead while
-  gating `CI gate` on every core change.
+- **CI artifact sharing (`core-wasm` and `core` jobs)**:
+  [ci.yml](../../.github/workflows/ci.yml) runs
+  [core-wasm.yml](../../.github/workflows/core-wasm.yml) (Turbo-cached) to build
+  and upload `packages/core/pkg` once per CI run so downstream lint, build,
+  test, web E2E, Postgres concurrency, Windows, and Android lanes restore the
+  prebuilt WASM bundle via
+  [use-core-wasm](../../.github/actions/use-core-wasm/action.yml) without
+  installing Rust. Full Rust formatting, Clippy, Cargo advisory, Protobuf, and
+  Rust unit-test checks run in the conditional `core` job
+  ([core.yml](../../.github/workflows/core.yml)) whenever
+  [core](../../packages/core/) or shared toolchain files change.
 - **Disk space cleanup**: Rust `target/` and `wasm-pack` `pkg/` directories can
   grow to several gigabytes across parallel checkouts. Use
   `bun run agent-tool space --builds --apply` to purge them per checkout, and
@@ -71,10 +77,27 @@ and every member crate opts in via `[lints] workspace = true`:
 - **Canonical signing rule**: Protobuf wire encoding is not canonical. Never
   hash or sign raw Protobuf bytes; always compute cryptographic digests and
   signatures over explicit domain-separated, length-prefixed canonical frames.
-- **Multi-runtime WASM loading**: build with `wasm-pack --target web` plus
-  `wasm-opt -Oz` so Cloudflare Workers can use `initSync({ module })` with a
-  static `.wasm` import while web, Capacitor, Electrobun, and Bun hosts load
-  from bytes or URL.
+- **Multi-runtime WASM loading & trap recovery**: build with
+  `wasm-pack --target web` plus `wasm-opt -Oz`, then derive a URL-free
+  `pkg/syncGlue.js` and base64-inlined `pkg/inline.js` via
+  [emitInlineWasm.ts](../../packages/core/scripts/emitInlineWasm.ts).
+  `@tearleads/core/wasm` initializes synchronously across browsers, Capacitor,
+  Electrobun, Node, Bun, and the published `@tearleads/client-sdk` package,
+  while Cloudflare Workers alias `@tearleads/core/wasm` to
+  [worker/core/index.ts](../../packages/api/src/worker/core/index.ts) using a
+  static `.wasm` import. Both transports share `createWasmTransport`, which
+  zeroizes linear memory and re-instantiates the module after a
+  `WebAssembly.RuntimeError` trap. Local API Worker deploys
+  ([sentryBuild.sh](../../packages/api/scripts/sentryBuild.sh)) build
+  `@tearleads/core` via Turbo before `wrangler deploy --dry-run`, requiring the
+  mise-pinned Rust, `wasm-pack`, and `binaryen` toolchain (or a prebuilt
+  `packages/core/pkg` with `TEARLEADS_CORE_USE_PREBUILT_WASM=1`).
+- **Secret isolation and zeroization across FFI**: secret-bearing Protobuf
+  messages zeroize their buffers on drop in Rust, `tearleads-wasm` and
+  `syncGlue.js` wipe WASM linear-memory request/response slices, and
+  [rpc.ts](../../packages/core/src/rpc.ts) copies every decoded `Uint8Array`
+  onto an isolated `ArrayBuffer` before zeroizing request and response wire
+  buffers so public and secret keys never share a backing buffer.
 - **Generated service boundaries**: define unary Protobuf `service` RPCs in
   [proto](../../packages/core/proto/).
   [build.rs](../../packages/core/crates/tearleads-proto/build.rs) generates Rust
