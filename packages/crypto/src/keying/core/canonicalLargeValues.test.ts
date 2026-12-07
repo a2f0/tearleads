@@ -90,6 +90,12 @@ describe("a value too long to hand to the core whole", () => {
     );
     for (const value of [
       big,
+      // Surrogate pairs at even and at odd offsets, so that whichever way a
+      // hash is fed in slices, a slice would end inside one.
+      [
+        "\u{1f600}".repeat(MAX_INLINE_JSON_LENGTH),
+        `a${"\u{1f600}".repeat(MAX_INLINE_JSON_LENGTH)}`,
+      ],
       [big],
       { z: big, a: 1, "\u{1f600}": medium, "\ue000": [medium, big, null] },
       { nested: { deeper: [{ text: big }, { text: medium }] }, n: 1.5e21 },
@@ -182,6 +188,33 @@ describe("a value too long to hand to the core whole", () => {
         sha256Hex(legacyDomainFrame(DOMAIN, value)),
       );
     }
+  });
+
+  test("a value nested deep in long containers is spelled out once", async () => {
+    // 120 containers, each too long to hand over because of what is inside.
+    let value: unknown = Array.from({ length: 30000 }, (_, index) => index);
+    for (let level = 0; level < 120; level += 1) {
+      value = level % 2 === 0 ? [value, "pad"] : { nested: value, pad: 1 };
+    }
+    const length = JSON.stringify(value).length;
+    expect(length).toBeGreaterThan(MAX_INLINE_JSON_LENGTH);
+    await expectLegacyBytes(value);
+
+    const stringify = JSON.stringify;
+    let spelled = 0;
+    JSON.stringify = ((subject: unknown) => {
+      const text = stringify(subject);
+      spelled += text.length;
+      return text;
+    }) as typeof JSON.stringify;
+    try {
+      await computeKeyingDomainHash(DOMAIN, value as KeyingCanonicalJson);
+    } finally {
+      JSON.stringify = stringify;
+    }
+    // Once to see that it is long, once to measure, once to hand over; not
+    // once for each of the 120 containers around it.
+    expect(spelled).toBeLessThan(length * 5);
   });
 
   test("a value of ordinary size still crosses once, whole", async () => {

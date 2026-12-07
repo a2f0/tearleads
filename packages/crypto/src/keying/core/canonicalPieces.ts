@@ -29,6 +29,8 @@ interface Writer {
   readonly limit: number;
   /** The canonical text so far, in order. */
   readonly pieces: string[];
+  /** The length of each container's JSON text, measured once. */
+  readonly lengths: WeakMap<object, number>;
 }
 
 /** One item of an array, or one entry of an object behind its quoted key. */
@@ -36,6 +38,46 @@ interface Member {
   /** Empty for an array's item; `"key":` for an object's entry. */
   readonly prefix: string;
   readonly value: KeyingCanonicalJson;
+}
+
+function isContainer(
+  value: KeyingCanonicalJson,
+): value is
+  | readonly KeyingCanonicalJson[]
+  | { readonly [key: string]: KeyingCanonicalJson } {
+  return typeof value === "object" && value !== null;
+}
+
+/**
+ * The length of `value`'s JSON text. A container's is the sum of its
+ * members', kept so that a value nested in many long containers is measured
+ * once and not once for each of them.
+ */
+function jsonLength(value: KeyingCanonicalJson, writer: Writer): number {
+  if (!isContainer(value)) {
+    return JSON.stringify(value).length;
+  }
+  const known = writer.lengths.get(value);
+  if (known !== undefined) {
+    return known;
+  }
+  // The brackets, then each member and the comma before all but the first.
+  let length = 2;
+  if (Array.isArray(value)) {
+    const items: readonly KeyingCanonicalJson[] = value;
+    for (const item of items) {
+      length += jsonLength(item, writer) + 1;
+    }
+    length -= items.length === 0 ? 0 : 1;
+  } else {
+    const entries = Object.entries(value);
+    for (const [key, item] of entries) {
+      length += JSON.stringify(key).length + jsonLength(item, writer) + 2;
+    }
+    length -= entries.length === 0 ? 0 : 1;
+  }
+  writer.lengths.set(value, length);
+  return length;
 }
 
 /**
@@ -68,14 +110,13 @@ function writeMembers(
 
   pieces.push(open);
   for (const { prefix, value } of members) {
-    const text = JSON.stringify(value);
-    const length = prefix.length + text.length;
+    const length = prefix.length + jsonLength(value, writer);
     if (brackets + length > limit) {
       // Too long to be a run even alone: written by itself, behind its key.
       writeRun();
       pieces.push(separator, prefix);
       separator = ",";
-      writeValue(value, text, writer);
+      writeValue(value, writer);
       continue;
     }
     // One more for the comma when the run already has a member.
@@ -84,24 +125,35 @@ function writeMembers(
       writeRun();
     }
     runLength += length + (run.length === 0 ? 0 : 1);
-    run.push(prefix + text);
+    run.push(prefix + JSON.stringify(value));
   }
   writeRun();
   pieces.push(close);
 }
 
-/** Writes `value`, whose JSON text is `text`. */
+/**
+ * Writes `value`. `text` is its JSON text when the caller already has it. A
+ * value is turned into text only where it is written, so one nested in many
+ * long containers is not spelled out again for each.
+ */
 function writeValue(
   value: KeyingCanonicalJson,
-  text: string,
   writer: Writer,
+  text?: string,
 ): void {
-  if (text.length <= writer.limit) {
-    writer.pieces.push(writer.canonicalize(text));
+  if (!isContainer(value)) {
+    const spelled = text ?? JSON.stringify(value);
+    // A string too long to hand over is spelled here. A number or a literal
+    // is never long; the core spells it whatever the limit.
+    writer.pieces.push(
+      typeof value === "string" && spelled.length > writer.limit
+        ? spelled
+        : writer.canonicalize(spelled),
+    );
     return;
   }
-  if (typeof value === "string") {
-    writer.pieces.push(text);
+  if (jsonLength(value, writer) <= writer.limit) {
+    writer.pieces.push(writer.canonicalize(text ?? JSON.stringify(value)));
     return;
   }
   if (Array.isArray(value)) {
@@ -114,23 +166,18 @@ function writeValue(
     );
     return;
   }
-  if (value !== null && typeof value === "object") {
-    const entries = Object.entries(value).sort(([left], [right]) =>
-      compareCanonicalStrings(left, right),
-    );
-    writeMembers(
-      entries.map(([key, item]) => ({
-        prefix: `${JSON.stringify(key)}:`,
-        value: item,
-      })),
-      "{",
-      "}",
-      writer,
-    );
-    return;
-  }
-  // A number or a literal is never long; the core spells it whatever the limit.
-  writer.pieces.push(writer.canonicalize(text));
+  const entries = Object.entries(value).sort(([left], [right]) =>
+    compareCanonicalStrings(left, right),
+  );
+  writeMembers(
+    entries.map(([key, item]) => ({
+      prefix: `${JSON.stringify(key)}:`,
+      value: item,
+    })),
+    "{",
+    "}",
+    writer,
+  );
 }
 
 /**
@@ -145,7 +192,18 @@ export function canonicalJsonPieces(
   canonicalize: (json: string) => string,
   limit: number = MAX_INLINE_JSON_LENGTH,
 ): string[] {
-  const writer: Writer = { canonicalize, limit, pieces: [] };
-  writeValue(value, json, writer);
+  const writer: Writer = {
+    canonicalize,
+    limit,
+    pieces: [],
+    lengths: new WeakMap(),
+  };
+  if (isContainer(value)) {
+    // The text of a long container is of no use: its parts are what is written.
+    writer.lengths.set(value, json.length);
+    writeValue(value, writer);
+  } else {
+    writeValue(value, writer, json);
+  }
   return writer.pieces;
 }

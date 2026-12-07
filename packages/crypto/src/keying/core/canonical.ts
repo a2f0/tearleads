@@ -198,17 +198,30 @@ function domainFramePieces(
 }
 
 /**
- * SHA-256 of the pieces' UTF-8. The core hashes them in bounded slices, and
+ * SHA-256 of the pieces' UTF-8. Text is encoded and handed to the core a
+ * slice at a time, so neither side holds a long piece's bytes at once, and
  * short pieces are gathered so that each is not a call of its own.
  */
 function sha256OfPieces(pieces: readonly string[]): Uint8Array {
   let state = SHA256_STREAM_START;
   const absorb = (text: string) => {
-    const next = absorbSha256(state, TEXT_ENCODER.encode(text));
-    if (next !== state) {
-      state.fill(0);
+    for (let start = 0; start < text.length; ) {
+      let end = Math.min(start + MAX_INLINE_JSON_LENGTH, text.length);
+      // A surrogate pair is one character: it is not encoded in two halves.
+      const last = text.charCodeAt(end - 1);
+      if (end < text.length && last >= 0xd800 && last <= 0xdbff) {
+        end -= 1;
+      }
+      const next = absorbSha256(
+        state,
+        TEXT_ENCODER.encode(text.slice(start, end)),
+      );
+      if (next !== state) {
+        state.fill(0);
+      }
+      state = next;
+      start = end;
     }
-    state = next;
   };
   try {
     let gathered = "";
@@ -219,7 +232,8 @@ function sha256OfPieces(pieces: readonly string[]): Uint8Array {
         gathered = "";
       }
     }
-    return finishSha256(state, TEXT_ENCODER.encode(gathered));
+    absorb(gathered);
+    return finishSha256(state, new Uint8Array(0));
   } finally {
     state.fill(0);
   }
