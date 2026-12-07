@@ -1,13 +1,17 @@
+import { ordered } from "../../principalState/principalCollectionKeying";
 import {
   computePrincipalStateHash,
   normalizePrincipalProjectionMembers,
   type PrincipalProjectionMember,
 } from "../../principalState/principalState";
+import { throwCoreRefusal } from "../core/coreRefusal";
+import { principalKeyingClient } from "../core/principalKeyingClient";
 import { throwVerification } from "../core/shared";
 import {
   verifyPrincipalPolicyGrantCommitments,
   verifyPrincipalPolicyProjectionCommitments,
 } from "./principalPolicyCommitments";
+import { crossPolicyChainEntry } from "./principalPolicyCrossing";
 import {
   externalAuthorityIncludesAdminSigner,
   type PrincipalPolicyExternalAuthorityVerifier,
@@ -31,7 +35,12 @@ function projectionIncludesAdminUser(
   );
 }
 
-export async function normalizePrincipalPolicyStateChainEntry(
+/**
+ * An entry too long for one keying request: its projection and grants are
+ * normalized and hashed by the core in runs, and compared with the state's
+ * commitments here. principalPolicyOversized.ts says why this stays.
+ */
+async function normalizeOversizedPrincipalPolicyStateChainEntry(
   entry: PrincipalPolicyStateChainEntry,
 ): Promise<NormalizedPrincipalPolicyStateChainEntry> {
   const projection = normalizePrincipalProjectionMembers(entry.projection);
@@ -57,6 +66,31 @@ export async function normalizePrincipalPolicyStateChainEntry(
     state: entry.state,
     projection,
     grants,
+  };
+}
+
+/**
+ * The entry, once its state hashes to the hash it is given with and commits
+ * to its projection and its grants. `@tearleads/core` reads the entry in one
+ * crossing and answers where each member and grant stands when normalized.
+ */
+export async function normalizePrincipalPolicyStateChainEntry(
+  entry: PrincipalPolicyStateChainEntry,
+): Promise<NormalizedPrincipalPolicyStateChainEntry> {
+  const crossed = crossPolicyChainEntry(entry);
+  if (!crossed) {
+    return normalizeOversizedPrincipalPolicyStateChainEntry(entry);
+  }
+  const { outcome } = principalKeyingClient.normalizePrincipalPolicyChainEntry({
+    entry: crossed.artifact,
+  });
+  if (outcome.case !== "order") {
+    return throwCoreRefusal(outcome.value);
+  }
+  return {
+    state: entry.state,
+    projection: ordered(crossed.projection, outcome.value.projection),
+    grants: ordered(crossed.grants, outcome.value.grants),
   };
 }
 

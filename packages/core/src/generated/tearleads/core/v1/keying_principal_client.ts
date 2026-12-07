@@ -3,8 +3,8 @@
 /* eslint-disable */
 
 import type { MessageInitShape } from "@bufbuild/protobuf";
-import type { NormalizePrincipalCollectionResponse, NormalizePrincipalStateResponse, OrganizationLeaveRequestFrameResponse, OrganizationReplacementFrameResponse, PrincipalCollectionRootResponse, PrincipalHistoryIndexLeafResponse, PrincipalStateHashResponse, VerifyOrganizationReplacementResponse, VerifySignedPrincipalStateResponse } from "./keying_principal_pb";
-import { NormalizePrincipalCollectionRequestSchema, NormalizePrincipalCollectionResponseSchema, NormalizePrincipalStateRequestSchema, NormalizePrincipalStateResponseSchema, OrganizationLeaveRequestFrameRequestSchema, OrganizationLeaveRequestFrameResponseSchema, OrganizationReplacementFrameRequestSchema, OrganizationReplacementFrameResponseSchema, PrincipalCollectionRootRequestSchema, PrincipalCollectionRootResponseSchema, PrincipalHistoryIndexLeafRequestSchema, PrincipalHistoryIndexLeafResponseSchema, PrincipalStateHashRequestSchema, PrincipalStateHashResponseSchema, VerifyOrganizationReplacementRequestSchema, VerifyOrganizationReplacementResponseSchema, VerifySignedPrincipalStateRequestSchema, VerifySignedPrincipalStateResponseSchema } from "./keying_principal_pb";
+import type { NormalizePrincipalCollectionResponse, NormalizePrincipalPolicyChainEntryResponse, NormalizePrincipalStateResponse, OrganizationLeaveRequestFrameResponse, OrganizationReplacementFrameResponse, PrincipalCollectionRootResponse, PrincipalHistoryIndexLeafResponse, PrincipalStateHashResponse, VerifyOrganizationReplacementResponse, VerifyPrincipalPolicyChainResponse, VerifySignedPrincipalStateResponse } from "./keying_principal_pb";
+import { NormalizePrincipalCollectionRequestSchema, NormalizePrincipalCollectionResponseSchema, NormalizePrincipalPolicyChainEntryRequestSchema, NormalizePrincipalPolicyChainEntryResponseSchema, NormalizePrincipalStateRequestSchema, NormalizePrincipalStateResponseSchema, OrganizationLeaveRequestFrameRequestSchema, OrganizationLeaveRequestFrameResponseSchema, OrganizationReplacementFrameRequestSchema, OrganizationReplacementFrameResponseSchema, PrincipalCollectionRootRequestSchema, PrincipalCollectionRootResponseSchema, PrincipalHistoryIndexLeafRequestSchema, PrincipalHistoryIndexLeafResponseSchema, PrincipalStateHashRequestSchema, PrincipalStateHashResponseSchema, VerifyOrganizationReplacementRequestSchema, VerifyOrganizationReplacementResponseSchema, VerifyPrincipalPolicyChainRequestSchema, VerifyPrincipalPolicyChainResponseSchema, VerifySignedPrincipalStateRequestSchema, VerifySignedPrincipalStateResponseSchema } from "./keying_principal_pb";
 import type { CoreWasmTransport } from "../../../../transport";
 import { callCoreRpc } from "../../../../rpc";
 
@@ -30,6 +30,8 @@ export interface PrincipalKeyingServiceClient {
   readonly organizationReplacementFrame: (request?: MessageInitShape<typeof OrganizationReplacementFrameRequestSchema>) => OrganizationReplacementFrameResponse;
   readonly verifyOrganizationReplacement: (request?: MessageInitShape<typeof VerifyOrganizationReplacementRequestSchema>) => VerifyOrganizationReplacementResponse;
   readonly organizationLeaveRequestFrame: (request?: MessageInitShape<typeof OrganizationLeaveRequestFrameRequestSchema>) => OrganizationLeaveRequestFrameResponse;
+  readonly normalizePrincipalPolicyChainEntry: (request?: MessageInitShape<typeof NormalizePrincipalPolicyChainEntryRequestSchema>) => NormalizePrincipalPolicyChainEntryResponse;
+  readonly verifyPrincipalPolicyChain: (request?: MessageInitShape<typeof VerifyPrincipalPolicyChainRequestSchema>) => VerifyPrincipalPolicyChainResponse;
 }
 
 export function createPrincipalKeyingServiceClient(transport: CoreWasmTransport): PrincipalKeyingServiceClient {
@@ -60,6 +62,12 @@ export function createPrincipalKeyingServiceClient(transport: CoreWasmTransport)
     },
     organizationLeaveRequestFrame(request) {
       return callCoreRpc(transport, "tearleads.core.v1.PrincipalKeyingService/OrganizationLeaveRequestFrame", OrganizationLeaveRequestFrameRequestSchema, OrganizationLeaveRequestFrameResponseSchema, request);
+    },
+    normalizePrincipalPolicyChainEntry(request) {
+      return callCoreRpc(transport, "tearleads.core.v1.PrincipalKeyingService/NormalizePrincipalPolicyChainEntry", NormalizePrincipalPolicyChainEntryRequestSchema, NormalizePrincipalPolicyChainEntryResponseSchema, request);
+    },
+    verifyPrincipalPolicyChain(request) {
+      return callCoreRpc(transport, "tearleads.core.v1.PrincipalKeyingService/VerifyPrincipalPolicyChain", VerifyPrincipalPolicyChainRequestSchema, VerifyPrincipalPolicyChainResponseSchema, request);
     },
   };
 }

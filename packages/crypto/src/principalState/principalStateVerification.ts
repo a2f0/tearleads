@@ -30,7 +30,7 @@ const BASE64_TEXT = /^[A-Za-z0-9+/=]+$/;
  * which the core refuses as no signature. So what a state's signature holds
  * never makes its header too long to read.
  */
-function crossedSignature(signature: unknown): string {
+export function crossedSignature(signature: unknown): string {
   return typeof signature === "string" &&
     signature.length === SIGNATURE_TEXT_LENGTH &&
     BASE64_TEXT.test(signature)
