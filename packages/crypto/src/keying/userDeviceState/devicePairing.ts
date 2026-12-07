@@ -1,30 +1,23 @@
-import { base64ToBytes, bytesToBase64 } from "@tearleads/encoding";
-import { ML_KEM1024_PUBLIC_KEY_BYTES } from "../../encapsulation/generateKeyPair";
-import { hmacSha256Tag } from "../../primitives/hashClient";
-import { bytesToHex, hexToBytes } from "../../primitives/hex";
-import {
-  ML_DSA87_PUBLIC_KEY_BYTES,
-  ML_DSA87_SIGNATURE_BYTES,
-} from "../../signing/generateKeyPair";
+import { bytesToBase64 } from "@tearleads/encoding";
+import { bytesToHex } from "../../primitives/hex";
 import { sign } from "../../signing/sign";
 import { verify } from "../../signing/verify";
 import { encodeArtifactJson } from "../core/artifactJson";
 import { serializeKeyingCanonicalJson } from "../core/canonical";
 import { digestHex, recordArtifactBound } from "../core/coreKeying";
+import { throwCoreRefusal } from "../core/coreRefusal";
 import { userDeviceStateClient } from "../core/userDeviceStateClient";
 
 const TEXT_ENCODER = new TextEncoder();
 const PAIRING_BOUND = recordArtifactBound("device pairing commitment");
+const REQUEST_BOUND = recordArtifactBound("device pairing request");
+const APPROVAL_BOUND = recordArtifactBound("device pairing approval");
 
 export const DEVICE_PAIRING_TOKEN_PREFIX = "tearleads-pair:v1:";
 export const DEVICE_PAIRING_NONCE_BYTES = 16;
 export const DEVICE_PAIRING_ID_HEX_LENGTH = 32;
 export const DEVICE_PAIRING_NONCE_HEX_LENGTH = DEVICE_PAIRING_NONCE_BYTES * 2;
 export const DEVICE_PAIRING_COMMITMENT_HEX_LENGTH = 64;
-const DEVICE_PAIRING_SAS_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
-
-const LOWER_HEX_32 = /^[0-9a-f]{32}$/;
-const LOWER_HEX_64 = /^[0-9a-f]{64}$/;
 
 export interface DevicePairingToken {
   readonly version: 1;
@@ -47,19 +40,6 @@ export interface DevicePairingApprovalPayload {
   readonly headStateHash: string;
 }
 
-function decodeCanonicalBase64(
-  value: string,
-  expectedLength: number,
-): Uint8Array | null {
-  try {
-    const bytes = base64ToBytes(value);
-    if (bytes.byteLength !== expectedLength) return null;
-    return bytesToBase64(bytes) === value ? bytes : null;
-  } catch {
-    return null;
-  }
-}
-
 function pairingRequestMessage(input: DevicePairingRequestInput): Uint8Array {
   return TEXT_ENCODER.encode(
     serializeKeyingCanonicalJson({
@@ -74,31 +54,13 @@ function pairingRequestMessage(input: DevicePairingRequestInput): Uint8Array {
   );
 }
 
-function pairingApprovalMessage(
-  input: DevicePairingApprovalPayload,
-): Uint8Array {
-  return TEXT_ENCODER.encode(
-    serializeKeyingCanonicalJson({
-      domain: "tearleads.device-pairing.approval",
-      payload: {
-        version: 1,
-        pairingId: input.pairingId,
-        userId: input.userId,
-        rootSigningPublicKey: input.rootSigningPublicKey,
-        rootRecoveryPublicKey: input.rootRecoveryPublicKey,
-        headStateHash: input.headStateHash,
-      },
-    }),
-  );
-}
-
-function constantTimeBytesEqual(left: Uint8Array, right: Uint8Array): boolean {
-  if (left.byteLength !== right.byteLength) return false;
-  let diff = 0;
-  for (let index = 0; index < left.byteLength; index += 1) {
-    diff |= (left[index] ?? 0) ^ (right[index] ?? 0);
-  }
-  return diff === 0;
+/**
+ * A string as it crosses into the core. One with a lone surrogate is none of
+ * what pairing accepts, and no Protobuf string: it crosses as the empty
+ * string, which is none either.
+ */
+function crossing(text: string): string {
+  return text.isWellFormed() ? text : "";
 }
 
 /** Generates a 128-bit random pairing nonce (32 lowercase hex characters). */
@@ -130,22 +92,25 @@ export function signDevicePairingRequest(input: {
 export function verifyDevicePairingRequest(
   input: DevicePairingRequestInput & { readonly selfSignature: string },
 ): boolean {
-  const signingPublicKey = decodeCanonicalBase64(
-    input.signingPublicKey,
-    ML_DSA87_PUBLIC_KEY_BYTES,
-  );
-  const encapsulationPublicKey = decodeCanonicalBase64(
-    input.encapsulationPublicKey,
-    ML_KEM1024_PUBLIC_KEY_BYTES,
-  );
-  const signature = decodeCanonicalBase64(
-    input.selfSignature,
-    ML_DSA87_SIGNATURE_BYTES,
-  );
-  if (!signingPublicKey || !encapsulationPublicKey || !signature) {
-    return false;
+  const { obligations, outcome } =
+    userDeviceStateClient.verifyDevicePairingRequest({
+      request: encodeArtifactJson(input, REQUEST_BOUND),
+    });
+  if (outcome.case !== "value") {
+    return throwCoreRefusal(outcome.value);
   }
-  return verify(signature, pairingRequestMessage(input), signingPublicKey);
+  // The core judged the request's sizes and encodings; its self-signature is
+  // the one thing left, and the request holds exactly when that verifies.
+  const [selfSignature] = obligations;
+  if (!outcome.value) return false;
+  if (!selfSignature || obligations.length !== 1) {
+    throw new Error("@tearleads/core named no signature for a pairing request");
+  }
+  return verify(
+    selfSignature.signature,
+    selfSignature.message,
+    selfSignature.publicKey,
+  );
 }
 
 /**
@@ -175,77 +140,67 @@ export function computeDevicePairingCommitment(
  * (`XXXX-XXXX`) from the pairing commitment hex.
  */
 export function formatDevicePairingSasCode(commitmentHex: string): string {
-  const normalized = commitmentHex.trim().toLowerCase();
-  if (!LOWER_HEX_64.test(normalized)) {
-    throw new Error("Device pairing commitment must be 64 hex characters.");
-  }
-  const bytes = hexToBytes(normalized);
-  // Read the leading 40 bits (5 bytes) as eight 5-bit alphabet indices.
-  const b0 = bytes[0] ?? 0;
-  const b1 = bytes[1] ?? 0;
-  const b2 = bytes[2] ?? 0;
-  const b3 = bytes[3] ?? 0;
-  const b4 = bytes[4] ?? 0;
-  const indices = [
-    b0 >> 3,
-    ((b0 & 0x07) << 2) | (b1 >> 6),
-    (b1 >> 1) & 0x1f,
-    ((b1 & 0x01) << 4) | (b2 >> 4),
-    ((b2 & 0x0f) << 1) | (b3 >> 7),
-    (b3 >> 2) & 0x1f,
-    ((b3 & 0x03) << 3) | (b4 >> 5),
-    b4 & 0x1f,
-  ];
-  const chars = indices.map(
-    (index) => DEVICE_PAIRING_SAS_ALPHABET[index] ?? "",
-  );
-  return `${chars.slice(0, 4).join("")}-${chars.slice(4).join("")}`;
+  const { outcome } = userDeviceStateClient.formatDevicePairingSasCode({
+    commitmentHex: crossing(commitmentHex),
+  });
+  return outcome.case === "value"
+    ? outcome.value
+    : throwCoreRefusal(outcome.value);
 }
 
 /** Formats a pairing token string for QR codes and copy/paste entry. */
 export function formatDevicePairingToken(token: DevicePairingToken): string {
-  const pairingId = token.pairingId.trim().toLowerCase();
-  const pairingNonceHex = token.pairingNonceHex.trim().toLowerCase();
-  const commitmentHex = token.commitmentHex.trim().toLowerCase();
-  if (
-    !LOWER_HEX_32.test(pairingId) ||
-    !LOWER_HEX_32.test(pairingNonceHex) ||
-    !LOWER_HEX_64.test(commitmentHex)
-  ) {
-    throw new Error("Invalid device pairing token fields.");
-  }
-  return `${DEVICE_PAIRING_TOKEN_PREFIX}${pairingId}:${pairingNonceHex}:${commitmentHex}`;
+  const { outcome } = userDeviceStateClient.formatDevicePairingToken({
+    token: {
+      pairingId: crossing(token.pairingId),
+      pairingNonceHex: crossing(token.pairingNonceHex),
+      commitmentHex: crossing(token.commitmentHex),
+    },
+  });
+  return outcome.case === "value"
+    ? outcome.value
+    : throwCoreRefusal(outcome.value);
 }
 
 /** Parses and validates a scanned or pasted device pairing token. */
 export function parseDevicePairingToken(
   raw: string,
 ): DevicePairingToken | null {
-  const trimmed = raw.trim();
-  if (!trimmed.startsWith(DEVICE_PAIRING_TOKEN_PREFIX)) {
-    return null;
-  }
-  const remainder = trimmed.slice(DEVICE_PAIRING_TOKEN_PREFIX.length);
-  const parts = remainder.split(":");
-  if (parts.length !== 3) {
-    return null;
-  }
-  const pairingId = (parts[0] ?? "").toLowerCase();
-  const pairingNonceHex = (parts[1] ?? "").toLowerCase();
-  const commitmentHex = (parts[2] ?? "").toLowerCase();
-  if (
-    !LOWER_HEX_32.test(pairingId) ||
-    !LOWER_HEX_32.test(pairingNonceHex) ||
-    !LOWER_HEX_64.test(commitmentHex)
-  ) {
-    return null;
-  }
-  return {
-    version: 1,
-    pairingId,
-    pairingNonceHex,
-    commitmentHex,
-  };
+  const { token } = userDeviceStateClient.parseDevicePairingToken({
+    raw: crossing(raw),
+  });
+  return token
+    ? {
+        version: 1,
+        pairingId: token.pairingId,
+        pairingNonceHex: token.pairingNonceHex,
+        commitmentHex: token.commitmentHex,
+      }
+    : null;
+}
+
+/**
+ * The approving device's answer as it crosses: what the tag covers, without
+ * the nonce, which crosses beside it in a message the core wipes.
+ */
+function approvalTag(
+  input: DevicePairingApprovalPayload & { readonly pairingNonceHex: string },
+  approvalTag?: string,
+) {
+  return userDeviceStateClient.devicePairingApprovalTag({
+    approval: encodeArtifactJson(
+      {
+        pairingId: input.pairingId,
+        userId: input.userId,
+        rootSigningPublicKey: input.rootSigningPublicKey,
+        rootRecoveryPublicKey: input.rootRecoveryPublicKey,
+        headStateHash: input.headStateHash,
+      },
+      APPROVAL_BOUND,
+    ),
+    pairingNonceHex: crossing(input.pairingNonceHex),
+    approvalTag: approvalTag === undefined ? undefined : crossing(approvalTag),
+  }).outcome;
 }
 
 /**
@@ -255,13 +210,13 @@ export function parseDevicePairingToken(
 export function computeDevicePairingApprovalTag(
   input: DevicePairingApprovalPayload & { readonly pairingNonceHex: string },
 ): string {
-  const nonceHex = input.pairingNonceHex.trim().toLowerCase();
-  if (!LOWER_HEX_32.test(nonceHex)) {
-    throw new Error("Device pairing nonce must be 32 hex characters.");
+  const outcome = approvalTag(input);
+  if (outcome.case !== "tag") {
+    return throwCoreRefusal(
+      outcome.case === "refusal" ? outcome.value : undefined,
+    );
   }
-  return bytesToHex(
-    hmacSha256Tag(hexToBytes(nonceHex), pairingApprovalMessage(input)),
-  );
+  return bytesToHex(outcome.value);
 }
 
 /** Verifies the approving device's HMAC-SHA-256 tag in constant time. */
@@ -271,14 +226,11 @@ export function verifyDevicePairingApprovalTag(
     readonly approvalTag: string;
   },
 ): boolean {
-  const nonceHex = input.pairingNonceHex.trim().toLowerCase();
-  const providedHex = input.approvalTag.trim().toLowerCase();
-  if (!LOWER_HEX_32.test(nonceHex) || !LOWER_HEX_64.test(providedHex)) {
-    return false;
+  const outcome = approvalTag(input, input.approvalTag);
+  if (outcome.case !== "verified") {
+    return throwCoreRefusal(
+      outcome.case === "refusal" ? outcome.value : undefined,
+    );
   }
-  const expected = hmacSha256Tag(
-    hexToBytes(nonceHex),
-    pairingApprovalMessage(input),
-  );
-  return constantTimeBytesEqual(expected, hexToBytes(providedHex));
+  return outcome.value;
 }

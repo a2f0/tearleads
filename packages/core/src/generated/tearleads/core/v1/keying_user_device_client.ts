@@ -3,8 +3,8 @@
 /* eslint-disable */
 
 import type { MessageInitShape } from "@bufbuild/protobuf";
-import type { CheckUserDeviceStateSignatureResponse, DevicePairingCommitmentResponse, NormalizeUserDeviceStateResponse, UserDeviceStateTransitionResponse, VerifyUserDeviceChainResponse } from "./keying_user_device_pb";
-import { CheckUserDeviceStateSignatureRequestSchema, CheckUserDeviceStateSignatureResponseSchema, DevicePairingCommitmentRequestSchema, DevicePairingCommitmentResponseSchema, NormalizeUserDeviceStateRequestSchema, NormalizeUserDeviceStateResponseSchema, UserDeviceStateTransitionRequestSchema, UserDeviceStateTransitionResponseSchema, VerifyUserDeviceChainRequestSchema, VerifyUserDeviceChainResponseSchema } from "./keying_user_device_pb";
+import type { CheckUserDeviceStateSignatureResponse, DevicePairingApprovalTagResponse, DevicePairingCommitmentResponse, FormatDevicePairingSasCodeResponse, FormatDevicePairingTokenResponse, NormalizeSealedUserKeyringResponse, NormalizeUserDeviceStateBundleResponse, NormalizeUserDeviceStateResponse, NormalizeUserKeyEnvelopesResponse, ParseDevicePairingTokenResponse, UserDeviceStateTransitionResponse, VerifyDevicePairingRequestResponse, VerifyUserDeviceChainResponse, VerifyUserDeviceHeadArtifactsResponse, VerifyUserDeviceStateBundleResponse } from "./keying_user_device_pb";
+import { CheckUserDeviceStateSignatureRequestSchema, CheckUserDeviceStateSignatureResponseSchema, DevicePairingApprovalTagRequestSchema, DevicePairingApprovalTagResponseSchema, DevicePairingCommitmentRequestSchema, DevicePairingCommitmentResponseSchema, FormatDevicePairingSasCodeRequestSchema, FormatDevicePairingSasCodeResponseSchema, FormatDevicePairingTokenRequestSchema, FormatDevicePairingTokenResponseSchema, NormalizeSealedUserKeyringRequestSchema, NormalizeSealedUserKeyringResponseSchema, NormalizeUserDeviceStateBundleRequestSchema, NormalizeUserDeviceStateBundleResponseSchema, NormalizeUserDeviceStateRequestSchema, NormalizeUserDeviceStateResponseSchema, NormalizeUserKeyEnvelopesRequestSchema, NormalizeUserKeyEnvelopesResponseSchema, ParseDevicePairingTokenRequestSchema, ParseDevicePairingTokenResponseSchema, UserDeviceStateTransitionRequestSchema, UserDeviceStateTransitionResponseSchema, VerifyDevicePairingRequestRequestSchema, VerifyDevicePairingRequestResponseSchema, VerifyUserDeviceChainRequestSchema, VerifyUserDeviceChainResponseSchema, VerifyUserDeviceHeadArtifactsRequestSchema, VerifyUserDeviceHeadArtifactsResponseSchema, VerifyUserDeviceStateBundleRequestSchema, VerifyUserDeviceStateBundleResponseSchema } from "./keying_user_device_pb";
 import type { CoreWasmTransport } from "../../../../transport";
 import { callCoreRpc } from "../../../../rpc";
 
@@ -21,10 +21,20 @@ import { callCoreRpc } from "../../../../rpc";
  */
 export interface UserDeviceStateServiceClient {
   readonly checkUserDeviceStateSignature: (request?: MessageInitShape<typeof CheckUserDeviceStateSignatureRequestSchema>) => CheckUserDeviceStateSignatureResponse;
+  readonly devicePairingApprovalTag: (request?: MessageInitShape<typeof DevicePairingApprovalTagRequestSchema>) => DevicePairingApprovalTagResponse;
   readonly devicePairingCommitment: (request?: MessageInitShape<typeof DevicePairingCommitmentRequestSchema>) => DevicePairingCommitmentResponse;
+  readonly formatDevicePairingSasCode: (request?: MessageInitShape<typeof FormatDevicePairingSasCodeRequestSchema>) => FormatDevicePairingSasCodeResponse;
+  readonly formatDevicePairingToken: (request?: MessageInitShape<typeof FormatDevicePairingTokenRequestSchema>) => FormatDevicePairingTokenResponse;
+  readonly normalizeSealedUserKeyring: (request?: MessageInitShape<typeof NormalizeSealedUserKeyringRequestSchema>) => NormalizeSealedUserKeyringResponse;
   readonly normalizeUserDeviceState: (request?: MessageInitShape<typeof NormalizeUserDeviceStateRequestSchema>) => NormalizeUserDeviceStateResponse;
+  readonly normalizeUserDeviceStateBundle: (request?: MessageInitShape<typeof NormalizeUserDeviceStateBundleRequestSchema>) => NormalizeUserDeviceStateBundleResponse;
+  readonly normalizeUserKeyEnvelopes: (request?: MessageInitShape<typeof NormalizeUserKeyEnvelopesRequestSchema>) => NormalizeUserKeyEnvelopesResponse;
+  readonly parseDevicePairingToken: (request?: MessageInitShape<typeof ParseDevicePairingTokenRequestSchema>) => ParseDevicePairingTokenResponse;
   readonly userDeviceStateTransition: (request?: MessageInitShape<typeof UserDeviceStateTransitionRequestSchema>) => UserDeviceStateTransitionResponse;
+  readonly verifyDevicePairingRequest: (request?: MessageInitShape<typeof VerifyDevicePairingRequestRequestSchema>) => VerifyDevicePairingRequestResponse;
   readonly verifyUserDeviceChain: (request?: MessageInitShape<typeof VerifyUserDeviceChainRequestSchema>) => VerifyUserDeviceChainResponse;
+  readonly verifyUserDeviceHeadArtifacts: (request?: MessageInitShape<typeof VerifyUserDeviceHeadArtifactsRequestSchema>) => VerifyUserDeviceHeadArtifactsResponse;
+  readonly verifyUserDeviceStateBundle: (request?: MessageInitShape<typeof VerifyUserDeviceStateBundleRequestSchema>) => VerifyUserDeviceStateBundleResponse;
 }
 
 export function createUserDeviceStateServiceClient(transport: CoreWasmTransport): UserDeviceStateServiceClient {
@@ -32,17 +42,47 @@ export function createUserDeviceStateServiceClient(transport: CoreWasmTransport)
     checkUserDeviceStateSignature(request) {
       return callCoreRpc(transport, "tearleads.core.v1.UserDeviceStateService/CheckUserDeviceStateSignature", CheckUserDeviceStateSignatureRequestSchema, CheckUserDeviceStateSignatureResponseSchema, request);
     },
+    devicePairingApprovalTag(request) {
+      return callCoreRpc(transport, "tearleads.core.v1.UserDeviceStateService/DevicePairingApprovalTag", DevicePairingApprovalTagRequestSchema, DevicePairingApprovalTagResponseSchema, request);
+    },
     devicePairingCommitment(request) {
       return callCoreRpc(transport, "tearleads.core.v1.UserDeviceStateService/DevicePairingCommitment", DevicePairingCommitmentRequestSchema, DevicePairingCommitmentResponseSchema, request);
+    },
+    formatDevicePairingSasCode(request) {
+      return callCoreRpc(transport, "tearleads.core.v1.UserDeviceStateService/FormatDevicePairingSasCode", FormatDevicePairingSasCodeRequestSchema, FormatDevicePairingSasCodeResponseSchema, request);
+    },
+    formatDevicePairingToken(request) {
+      return callCoreRpc(transport, "tearleads.core.v1.UserDeviceStateService/FormatDevicePairingToken", FormatDevicePairingTokenRequestSchema, FormatDevicePairingTokenResponseSchema, request);
+    },
+    normalizeSealedUserKeyring(request) {
+      return callCoreRpc(transport, "tearleads.core.v1.UserDeviceStateService/NormalizeSealedUserKeyring", NormalizeSealedUserKeyringRequestSchema, NormalizeSealedUserKeyringResponseSchema, request);
     },
     normalizeUserDeviceState(request) {
       return callCoreRpc(transport, "tearleads.core.v1.UserDeviceStateService/NormalizeUserDeviceState", NormalizeUserDeviceStateRequestSchema, NormalizeUserDeviceStateResponseSchema, request);
     },
+    normalizeUserDeviceStateBundle(request) {
+      return callCoreRpc(transport, "tearleads.core.v1.UserDeviceStateService/NormalizeUserDeviceStateBundle", NormalizeUserDeviceStateBundleRequestSchema, NormalizeUserDeviceStateBundleResponseSchema, request);
+    },
+    normalizeUserKeyEnvelopes(request) {
+      return callCoreRpc(transport, "tearleads.core.v1.UserDeviceStateService/NormalizeUserKeyEnvelopes", NormalizeUserKeyEnvelopesRequestSchema, NormalizeUserKeyEnvelopesResponseSchema, request);
+    },
+    parseDevicePairingToken(request) {
+      return callCoreRpc(transport, "tearleads.core.v1.UserDeviceStateService/ParseDevicePairingToken", ParseDevicePairingTokenRequestSchema, ParseDevicePairingTokenResponseSchema, request);
+    },
     userDeviceStateTransition(request) {
       return callCoreRpc(transport, "tearleads.core.v1.UserDeviceStateService/UserDeviceStateTransition", UserDeviceStateTransitionRequestSchema, UserDeviceStateTransitionResponseSchema, request);
     },
+    verifyDevicePairingRequest(request) {
+      return callCoreRpc(transport, "tearleads.core.v1.UserDeviceStateService/VerifyDevicePairingRequest", VerifyDevicePairingRequestRequestSchema, VerifyDevicePairingRequestResponseSchema, request);
+    },
     verifyUserDeviceChain(request) {
       return callCoreRpc(transport, "tearleads.core.v1.UserDeviceStateService/VerifyUserDeviceChain", VerifyUserDeviceChainRequestSchema, VerifyUserDeviceChainResponseSchema, request);
+    },
+    verifyUserDeviceHeadArtifacts(request) {
+      return callCoreRpc(transport, "tearleads.core.v1.UserDeviceStateService/VerifyUserDeviceHeadArtifacts", VerifyUserDeviceHeadArtifactsRequestSchema, VerifyUserDeviceHeadArtifactsResponseSchema, request);
+    },
+    verifyUserDeviceStateBundle(request) {
+      return callCoreRpc(transport, "tearleads.core.v1.UserDeviceStateService/VerifyUserDeviceStateBundle", VerifyUserDeviceStateBundleRequestSchema, VerifyUserDeviceStateBundleResponseSchema, request);
     },
   };
 }

@@ -2,7 +2,7 @@ import { bytesToBase64 } from "@tearleads/encoding";
 import { sign } from "../../signing/sign";
 import { verifyHistorySignature } from "../../signing/verifiedHistorySignature";
 import type { SignatureVerificationInput } from "../../signing/verifyBatch";
-import { type ArtifactJson, encodeArtifactJson } from "../core/artifactJson";
+import { encodeArtifactJson } from "../core/artifactJson";
 import { digestHex, settleKeyingOutcome } from "../core/coreKeying";
 import { throwCoreRefusal } from "../core/coreRefusal";
 import { userDeviceStateClient } from "../core/userDeviceStateClient";
@@ -11,6 +11,7 @@ import type {
   UnsignedUserDeviceState,
 } from "./userDeviceStateTypes";
 import {
+  illFormedSignature,
   USER_DEVICE_STATE_BOUND,
   userDeviceStateFromValue,
 } from "./userDeviceWire";
@@ -20,28 +21,6 @@ import {
  * (`keying/device/state.rs`): its canonical form, its hash, and the bytes its
  * signature covers. Signing stays here, with the private key.
  */
-
-/**
- * The signature a signed state holds when it is one the core cannot answer
- * with: any string that is not empty is a signature, and one with a lone
- * surrogate is no Protobuf string. It is read from the artifact that crossed,
- * whose note holds its code units, and not from the state a second time.
- */
-function illFormedSignature(artifact: ArtifactJson): string | undefined {
-  const note = artifact.notes.find(
-    ({ path, utf16 }) =>
-      path.length === 1 && path[0] === "signature" && utf16 !== undefined,
-  );
-  if (!note?.utf16) return undefined;
-  const units = new DataView(
-    note.utf16.buffer,
-    note.utf16.byteOffset,
-    note.utf16.byteLength,
-  );
-  return Array.from({ length: units.byteLength / 2 }, (_, index) =>
-    String.fromCharCode(units.getUint16(index * 2)),
-  ).join("");
-}
 
 /** A state in canonical form, with what the core derives from it. */
 function normalized(value: unknown, signed: boolean) {
@@ -55,7 +34,8 @@ function normalized(value: unknown, signed: boolean) {
   }
   return {
     state: userDeviceStateFromValue(outcome.value.state),
-    signature: outcome.value.signature ?? illFormedSignature(artifact),
+    signature:
+      outcome.value.signature ?? illFormedSignature(artifact, ["signature"]),
     stateHash: outcome.value.stateHash,
     signingBytes: outcome.value.signingBytes,
   };

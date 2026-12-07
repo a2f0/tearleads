@@ -1,36 +1,91 @@
-import {
-  assertExactKeys,
-  runVerifier,
-  throwVerification,
-} from "../core/shared";
+import { isPlainObject } from "@tearleads/validators/isPlainObject";
+import { encodeArtifactJson } from "../core/artifactJson";
+import { recordArtifactBound, settleKeyingOutcome } from "../core/coreKeying";
+import { throwCoreRefusal } from "../core/coreRefusal";
+import { runVerifier, throwVerification } from "../core/shared";
+import { userDeviceStateClient } from "../core/userDeviceStateClient";
 import type { KeyingVerificationResult } from "../core/verificationError";
-import {
-  advanceUserDeviceChain,
-  type NormalizedUserDeviceStateLink,
-  normalizeUserDeviceStateLink,
-} from "./userDeviceChain";
+import { extendUserDeviceChainProgress } from "./userDeviceChain";
+import { historySignaturePrefix } from "./userDeviceState";
 import type {
   SealedUserKeyring,
+  SignedUserDeviceState,
   UserDeviceChainProgress,
   UserDeviceStateBundle,
   UserKeyEnvelope,
   UserRootIdentity,
 } from "./userDeviceStateTypes";
 import {
-  assertUserKeyEnvelopesMatchState,
-  normalizeUserKeyEnvelopes,
-  unwrapUserKeyEpochSecret,
-} from "./userKeyEnvelopes";
-import {
-  assertSealedUserKeyringMatchesState,
-  normalizeSealedUserKeyring,
-  openUserKeyring,
-} from "./userKeyring";
+  headArtifactsFromValue,
+  illFormedSignature,
+  SEALED_USER_KEYRING_BOUND,
+  trustedText,
+  trustedUserDeviceChain,
+  trustedUserDeviceState,
+  USER_DEVICE_STATE_LINK_BOUND,
+  USER_KEY_ENVELOPES_BOUND,
+  userDeviceStateFromValue,
+} from "./userDeviceWire";
+import { unwrapUserKeyEpochSecret } from "./userKeyEnvelopes";
+import { openUserKeyring } from "./userKeyring";
+
+/*
+ * A state with the private-to-the-user artifacts it commits to, read by
+ * `@tearleads/core` (`keying/device/bundle.rs`).
+ */
+
+const BUNDLE_BOUND = recordArtifactBound("user device state bundle");
 
 export interface VerifiedUserDeviceStateBundle {
   readonly progress: UserDeviceChainProgress;
   readonly keyEnvelopes: UserKeyEnvelope[];
   readonly sealedUserKeyring: SealedUserKeyring | null;
+}
+
+export interface NormalizedUserDeviceStateLink {
+  readonly state: SignedUserDeviceState;
+  readonly addedDeviceKeys: readonly {
+    readonly deviceId: string;
+    readonly signingPublicKey: unknown;
+    readonly encapsulationPublicKey: unknown;
+  }[];
+  readonly userEncryptionPublicKey: unknown;
+}
+
+/**
+ * A bundle with `null` for the value of each property it has: all the core
+ * needs to judge that a bundle is its three parts and nothing else. A bundle
+ * at its limits is longer than one artifact may be, so the parts themselves
+ * cross beside it.
+ */
+function bundleShell(bundle: unknown): unknown {
+  if (!isPlainObject(bundle)) return null;
+  const shell: object = Object.create(Object.getPrototypeOf(bundle));
+  for (const key of Reflect.ownKeys(bundle)) {
+    Object.defineProperty(shell, key, {
+      value: null,
+      enumerable: Object.prototype.propertyIsEnumerable.call(bundle, key),
+    });
+  }
+  return shell;
+}
+
+/** A bundle as it crosses: its shape, and each of its parts. */
+function bundleParts(bundle: unknown) {
+  const held: Record<string, unknown> = isPlainObject(bundle) ? bundle : {};
+  const { link, keyEnvelopes, sealedUserKeyring } = held;
+  return {
+    held: { link },
+    crossing: {
+      bundle: encodeArtifactJson(bundleShell(bundle), BUNDLE_BOUND),
+      link: encodeArtifactJson(link, USER_DEVICE_STATE_LINK_BOUND),
+      keyEnvelopes: encodeArtifactJson(keyEnvelopes, USER_KEY_ENVELOPES_BOUND),
+      sealedUserKeyring: encodeArtifactJson(
+        sealedUserKeyring,
+        SEALED_USER_KEYRING_BOUND,
+      ),
+    },
+  };
 }
 
 /**
@@ -45,29 +100,29 @@ export function verifyUserDeviceStateBundle(input: {
   readonly bundle: UserDeviceStateBundle;
 }): Promise<KeyingVerificationResult<VerifiedUserDeviceStateBundle>> {
   return runVerifier(async () => {
-    const bundle = assertExactKeys(
-      input.bundle,
-      ["keyEnvelopes", "link", "sealedUserKeyring"],
-      "user device state bundle",
-    );
-    const advanced = await advanceUserDeviceChain({
-      identity: input.identity,
-      progress: input.progress,
-      link: input.bundle.link,
+    const { identity } = input;
+    const response = userDeviceStateClient.verifyUserDeviceStateBundle({
+      userId: trustedText(identity.userId, "the pinned root identity"),
+      rootSigningPublicKey: identity.rootSigningPublicKey,
+      rootRecoveryPublicKey: identity.rootRecoveryPublicKey,
+      progress: input.progress
+        ? trustedUserDeviceChain(input.progress, true)
+        : undefined,
+      ...bundleParts(input.bundle).crossing,
     });
-    if (!advanced.ok) throw advanced.error;
-    const progress = advanced.value;
-    return {
-      progress,
-      keyEnvelopes: await assertUserKeyEnvelopesMatchState(
-        progress.head,
-        bundle.keyEnvelopes,
-      ),
-      sealedUserKeyring: await assertSealedUserKeyringMatchesState(
-        progress.head,
-        bundle.sealedUserKeyring,
-      ),
-    };
+    const verified = await settleKeyingOutcome(
+      response.obligations,
+      response.outcome,
+      historySignaturePrefix,
+    );
+    const progress = extendUserDeviceChainProgress(
+      input.progress,
+      verified?.advance,
+    );
+    if (!verified || !progress) {
+      throw new Error("@tearleads/core accepted a bundle of no state");
+    }
+    return { progress, ...headArtifactsFromValue(verified.artifacts) };
   });
 }
 
@@ -81,17 +136,26 @@ export function verifyUserDeviceHeadArtifacts(input: {
   readonly keyEnvelopes: unknown;
   readonly sealedUserKeyring: unknown;
 }): Promise<KeyingVerificationResult<VerifiedUserDeviceStateBundle>> {
-  return runVerifier(async () => ({
-    progress: input.progress,
-    keyEnvelopes: await assertUserKeyEnvelopesMatchState(
-      input.progress.head,
-      input.keyEnvelopes,
-    ),
-    sealedUserKeyring: await assertSealedUserKeyringMatchesState(
-      input.progress.head,
-      input.sealedUserKeyring,
-    ),
-  }));
+  return runVerifier(async () => {
+    const { outcome } = userDeviceStateClient.verifyUserDeviceHeadArtifacts({
+      head: trustedUserDeviceState(input.progress.head),
+      keyEnvelopes: encodeArtifactJson(
+        input.keyEnvelopes,
+        USER_KEY_ENVELOPES_BOUND,
+      ),
+      sealedUserKeyring: encodeArtifactJson(
+        input.sealedUserKeyring,
+        SEALED_USER_KEYRING_BOUND,
+      ),
+    });
+    if (outcome.case !== "value") {
+      return throwCoreRefusal(outcome.value);
+    }
+    return {
+      progress: input.progress,
+      ...headArtifactsFromValue(outcome.value),
+    };
+  });
 }
 
 /**
@@ -142,17 +206,40 @@ export function normalizeUserDeviceStateBundle(value: unknown): {
   readonly keyEnvelopes: UserKeyEnvelope[];
   readonly sealedUserKeyring: SealedUserKeyring | null;
 } {
-  const bundle = assertExactKeys(
-    value,
-    ["keyEnvelopes", "link", "sealedUserKeyring"],
-    "user device state bundle",
-  );
+  const { held, crossing } = bundleParts(value);
+  const { outcome } =
+    userDeviceStateClient.normalizeUserDeviceStateBundle(crossing);
+  if (outcome.case !== "value") {
+    return throwCoreRefusal(outcome.value);
+  }
+  const normalized = outcome.value;
+  const signature =
+    normalized.signature ??
+    illFormedSignature(crossing.link, ["state", "signature"]);
+  // The core judged the link's shape; nothing judges the keys it lists or
+  // the user key beside them, so they are the link's own, as they were.
+  const link: Record<string, unknown> = isPlainObject(held.link)
+    ? held.link
+    : {};
+  const { addedDeviceKeys: listed, userEncryptionPublicKey } = link;
+  if (signature === undefined || !Array.isArray(listed)) {
+    throw new Error("@tearleads/core answered without a bundle's link");
+  }
   return {
-    link: normalizeUserDeviceStateLink(bundle.link),
-    keyEnvelopes: normalizeUserKeyEnvelopes(bundle.keyEnvelopes),
-    sealedUserKeyring:
-      bundle.sealedUserKeyring === null
-        ? null
-        : normalizeSealedUserKeyring(bundle.sealedUserKeyring),
+    link: {
+      state: { ...userDeviceStateFromValue(normalized.state), signature },
+      addedDeviceKeys: normalized.addedDeviceKeys.map(
+        ({ deviceId, listedAt }) => {
+          const keys: unknown = listed[listedAt];
+          if (!isPlainObject(keys)) {
+            throw new Error("@tearleads/core answered with keys no link lists");
+          }
+          const { encapsulationPublicKey, signingPublicKey } = keys;
+          return { deviceId, encapsulationPublicKey, signingPublicKey };
+        },
+      ),
+      userEncryptionPublicKey,
+    },
+    ...headArtifactsFromValue(normalized.artifacts),
   };
 }

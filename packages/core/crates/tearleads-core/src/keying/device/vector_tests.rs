@@ -10,7 +10,7 @@ use crate::encode_lower_hex;
 use crate::keying::vectors::{Arguments, replay};
 use crate::keying::{Draft, JsValue, KeyingResult, Obligations};
 
-fn normalized_signed(state: JsValue<'_>) -> KeyingResult<Draft<'_>> {
+pub(super) fn normalized_signed(state: JsValue<'_>) -> KeyingResult<Draft<'_>> {
     let (state, signature) = UserDeviceState::normalize_signed(state)?;
     let Draft::Object(mut fields) = state.draft() else {
         unreachable!("a state is drafted as an object");
@@ -41,14 +41,14 @@ fn states_normalize_and_hash_as_the_typescript_did() {
 }
 
 /// The pinned identity a vector spells: its user id and root keys.
-struct Pinned<'t> {
+pub(super) struct Pinned<'t> {
     user_id: &'t str,
     root_signing_public_key: Vec<u8>,
     root_recovery_public_key: Vec<u8>,
 }
 
 impl<'t> Pinned<'t> {
-    fn read(args: Arguments<'t>) -> Self {
+    pub(super) fn read(args: Arguments<'t>) -> Self {
         let identity = args.record("identity");
         Self {
             user_id: identity
@@ -61,7 +61,7 @@ impl<'t> Pinned<'t> {
         }
     }
 
-    fn identity(&self) -> RootIdentity<'_> {
+    pub(super) fn identity(&self) -> RootIdentity<'_> {
         RootIdentity::new(
             self.user_id,
             &self.root_signing_public_key,

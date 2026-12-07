@@ -51,6 +51,52 @@ pub fn read_uuid<'t>(record: JsRecord<'t>, key: &str, label: &str) -> KeyingResu
     }
 }
 
+/// Whether `text` is canonical base64 of exactly `bytes` bytes, decided
+/// without decoding it: an envelope's ciphertext and a keyring's sealed
+/// entries are long, and only their spelling is judged here.
+#[must_use]
+pub fn is_canonical_base64_of_length(text: &str, bytes: usize) -> bool {
+    let spelled = text.as_bytes();
+    if spelled.len() != bytes.div_ceil(3) * 4 {
+        return false;
+    }
+    let padding = (3 - bytes % 3) % 3;
+    let (data, pad) = spelled.split_at(spelled.len() - padding);
+    // The last character before padding carries spare bits, which the
+    // canonical spelling leaves zero: two of them for one byte of padding,
+    // four for two.
+    let spare_bits_are_zero = match (padding, data.last().and_then(|last| sextet(*last))) {
+        (0, _) => true,
+        (1, Some(last)) => last.trailing_zeros() >= 2,
+        (_, Some(last)) => last.trailing_zeros() >= 4,
+        (_, None) => false,
+    };
+    spare_bits_are_zero
+        && pad.iter().all(|byte| *byte == b'=')
+        && data.iter().all(|byte| sextet(*byte).is_some())
+}
+
+/// `readFixedBase64` and `readSizedBase64`: canonical base64 of exactly
+/// `bytes` bytes, returned as the string read.
+///
+/// # Errors
+///
+/// `invalid_shape` for anything else.
+pub fn read_base64_of_length<'t>(
+    record: JsRecord<'t>,
+    key: &str,
+    label: &str,
+    bytes: usize,
+) -> KeyingResult<&'t str> {
+    let text = record.get(key).well_formed_str();
+    match text.filter(|text| is_canonical_base64_of_length(text, bytes)) {
+        Some(text) => Ok(text),
+        None => Err(invalid_shape(format!(
+            "{label}.{key} must be canonical base64 of {bytes} bytes"
+        ))),
+    }
+}
+
 /// The suite of a public key a state names by fingerprint.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KeySuite {

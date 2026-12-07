@@ -4,38 +4,31 @@ import {
   SEALED_USER_KEYRING_AEAD_OVERHEAD_BYTES,
   SEALED_USER_KEYRING_ENTRY_BYTES,
   SEALED_USER_KEYRING_HEADER_BYTES,
-  sealedUserKeyringBytes,
   USER_KEY_EPOCH_SECRET_BYTES,
 } from "@tearleads/validators/util";
 import { bytesToHex, hexToBytes } from "../../primitives/hex";
 import {
-  AES_GCM_IV_BYTES,
   AES_GCM_TAG_BYTES,
   decryptWithDek,
   encryptWithDek,
 } from "../../primitives/symmetric";
-import {
-  computeKeyingDomainHash,
-  serializeKeyingCanonicalJson,
-} from "../core/canonical";
-import type { KeyingCanonicalPayload } from "../core/canonicalJsonTypes";
-import {
-  assertExactKeys,
-  readHashString,
-  readPositiveInteger,
-  throwVerification,
-} from "../core/shared";
-import {
-  readFixedBase64,
-  readSizedBase64,
-  readUuid,
-} from "./userDeviceStateFields";
+import { encodeArtifactJson } from "../core/artifactJson";
+import { serializeKeyingCanonicalJson } from "../core/canonical";
+import { digestHex } from "../core/coreKeying";
+import { throwCoreRefusal } from "../core/coreRefusal";
+import { throwVerification } from "../core/shared";
+import { userDeviceStateClient } from "../core/userDeviceStateClient";
 import {
   type SealedUserKeyring,
   type UnsignedUserDeviceState,
   USER_KEYRING_SEAL_SUITE,
   type UserKeyringEntry,
 } from "./userDeviceStateTypes";
+import {
+  SEALED_USER_KEYRING_BOUND,
+  sealedUserKeyringFromValue,
+  trustedUserDeviceState,
+} from "./userDeviceWire";
 import {
   computeUserEncryptionKeyFingerprint,
   deriveUserKeyringSealKey,
@@ -78,59 +71,31 @@ function additionalData(keyring: {
   );
 }
 
-export function normalizeSealedUserKeyring(value: unknown): SealedUserKeyring {
-  const record = assertExactKeys(
-    value,
-    [
-      "iv",
-      "keyEpoch",
-      "sealed",
-      "sealingSuite",
-      "userEncryptionKeyFingerprint",
-      "userId",
-      "version",
-    ],
-    LABEL,
+/** A keyring in canonical form, and the hash a state signs it by. */
+function normalized(value: unknown) {
+  const { outcome } = userDeviceStateClient.normalizeSealedUserKeyring({
+    sealedUserKeyring: encodeArtifactJson(value, SEALED_USER_KEYRING_BOUND),
+  });
+  if (outcome.case !== "value") {
+    return throwCoreRefusal(outcome.value);
+  }
+  const sealedUserKeyring = sealedUserKeyringFromValue(
+    outcome.value.sealedUserKeyring,
   );
-  if (record.version !== 1 || record.sealingSuite !== USER_KEYRING_SEAL_SUITE) {
-    throwVerification(
-      "invalid_domain",
-      `${LABEL} version or suite is unsupported`,
-    );
+  if (!sealedUserKeyring) {
+    throw new Error("@tearleads/core answered without a sealed user keyring");
   }
-  const keyEpoch = readPositiveInteger(record, "keyEpoch", LABEL);
-  if (keyEpoch < 2 || keyEpoch > MAX_USER_KEY_EPOCH) {
-    throwVerification(
-      "invalid_shape",
-      `${LABEL}.keyEpoch must be in [2, ${MAX_USER_KEY_EPOCH}]`,
-    );
-  }
-  return {
-    version: 1,
-    sealingSuite: USER_KEYRING_SEAL_SUITE,
-    userId: readUuid(record, "userId", LABEL),
-    keyEpoch,
-    userEncryptionKeyFingerprint: readHashString(
-      record,
-      "userEncryptionKeyFingerprint",
-      LABEL,
-    ),
-    iv: readFixedBase64(record, "iv", LABEL, AES_GCM_IV_BYTES),
-    sealed: readSizedBase64(
-      record,
-      "sealed",
-      LABEL,
-      sealedUserKeyringBytes(keyEpoch),
-    ),
-  };
+  return { keyring: sealedUserKeyring, hash: outcome.value.hash };
+}
+
+export function normalizeSealedUserKeyring(value: unknown): SealedUserKeyring {
+  return normalized(value).keyring;
 }
 
 export async function computeSealedUserKeyringHash(
   value: unknown,
 ): Promise<string> {
-  const payload: KeyingCanonicalPayload<SealedUserKeyring> =
-    normalizeSealedUserKeyring(value);
-  return computeKeyingDomainHash("tearleads.keying.user-keyring", payload);
+  return digestHex({ case: "digest", value: normalized(value).hash });
 }
 
 /**
@@ -141,36 +106,14 @@ export async function assertSealedUserKeyringMatchesState(
   state: UnsignedUserDeviceState,
   value: unknown,
 ): Promise<SealedUserKeyring | null> {
-  if (value === null || state.sealedUserKeyringHash === null) {
-    if (value !== null || state.sealedUserKeyringHash !== null) {
-      throwVerification(
-        "missing_dependency",
-        `${LABEL} must be present exactly when its state commits to one`,
-      );
-    }
-    return null;
+  const { outcome } = userDeviceStateClient.verifyUserDeviceHeadArtifacts({
+    head: trustedUserDeviceState(state),
+    sealedUserKeyring: encodeArtifactJson(value, SEALED_USER_KEYRING_BOUND),
+  });
+  if (outcome.case !== "value") {
+    return throwCoreRefusal(outcome.value);
   }
-  const keyring = normalizeSealedUserKeyring(value);
-  if (
-    (await computeSealedUserKeyringHash(keyring)) !==
-    state.sealedUserKeyringHash
-  ) {
-    throwVerification(
-      "hash_mismatch",
-      `${LABEL} does not match the hash its state signs`,
-    );
-  }
-  if (
-    keyring.userId !== state.userId ||
-    keyring.keyEpoch !== state.keyEpoch ||
-    keyring.userEncryptionKeyFingerprint !== state.userEncryptionKeyFingerprint
-  ) {
-    throwVerification(
-      "object_mismatch",
-      `${LABEL} is sealed for a different user or key epoch than its state`,
-    );
-  }
-  return keyring;
+  return sealedUserKeyringFromValue(outcome.value.sealedUserKeyring);
 }
 
 async function encodeEntries(

@@ -6,12 +6,22 @@
 //! - [`transition`] decides whether a state may follow a verified chain.
 //! - [`link`] and [`chain`] read links, each a state with the public keys it
 //!   introduces, against the chain verified so far, which [`progress`] holds.
+//! - [`envelopes`] and [`keyring`] read the artifacts a state commits to, and
+//!   [`bundle`] a state with them.
+//! - [`head`] reads a chain's head as another artifact cites it, and answers
+//!   what a verified chain holds about its own history.
+//! - [`pairing`] reads a pairing's token, request, and approval.
 //! - [`fields`] holds the readers these share.
 
+pub mod bundle;
 pub mod chain;
 pub mod entry;
+pub mod envelopes;
 pub mod fields;
+pub mod head;
+pub mod keyring;
 pub mod link;
+pub mod pairing;
 pub mod progress;
 pub mod state;
 pub mod transition;
@@ -59,7 +69,11 @@ pub fn device_pairing_commitment(pairing: JsValue<'_>) -> KeyingResult<[u8; 32]>
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+mod vector_bundle_tests;
+#[cfg(test)]
 mod vector_chain;
+#[cfg(test)]
+mod vector_head_tests;
 #[cfg(test)]
 pub(crate) mod vector_scene;
 #[cfg(test)]
