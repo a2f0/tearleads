@@ -25,6 +25,7 @@
 
 mod body;
 mod change;
+mod edge;
 mod grant;
 mod js;
 mod key;
@@ -40,6 +41,7 @@ mod tests;
 
 pub use self::body::{ContainerAccessEventBody, CreateBody, GrantBody};
 pub use self::change::MAX_CONTAINER_RECITATION_EPOCH;
+pub use self::edge::verify_container_parent_edge;
 pub use self::grant::{
     ContainerDirectGrant, assert_heads_match_direct_grants, container_access_level_rank,
     container_direct_grant_root, direct_grant_root, normalize_container_direct_grants,
@@ -48,6 +50,7 @@ pub use self::grant::{
 pub use self::key::{ContainerAccessKeyState, normalize_container_kek_wrapping_public_key};
 pub use self::path::{
     ContainerPath, ContainerPathEntry, assert_container_path_integrity,
+    container_access_level_value_rank, container_path_entry_access_levels,
     require_container_path_last, require_container_path_user_access,
     resolve_container_path_user_access_level,
 };

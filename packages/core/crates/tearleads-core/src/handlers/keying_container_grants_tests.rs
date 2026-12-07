@@ -271,3 +271,78 @@ fn a_body_and_a_state_are_answered_as_values_or_refusals() {
     .unwrap_err();
     assert_malformed(&no_part, "part is required");
 }
+
+#[test]
+fn a_path_is_answered_for_as_a_whole_and_for_each_container() {
+    use tearleads_proto::v1::{
+        ResolveContainerPathAccessRequest, ResolveContainerPathAccessResponse,
+        resolve_container_path_access_response::Outcome as Access,
+    };
+    const PATH: &str = r#"[{"manifestHash":"a1","state":{"containerId":"root","organizationId":"o","parentContainerId":null,"parentManifestHash":null,"systemSlot":null,"directGrants":[{"accessLevel":"write","subjectId":"alice","subjectType":"user"}]},"principals":[]},{"manifestHash":"a2","state":{"containerId":"child","organizationId":"o","parentContainerId":"root","parentManifestHash":"a1","systemSlot":null},"level":"admin"},{"manifestHash":"a3","state":{"containerId":"leaf","organizationId":"o","parentContainerId":"child","parentManifestHash":"a2","systemSlot":null},"level":null}]"#;
+    let resolve = |label: Option<&str>, minimum: Option<&str>, user: &str| {
+        rpc_call::<_, ResolveContainerPathAccessResponse>(
+            &format!("{SERVICE}/ResolveContainerPathAccess"),
+            &ResolveContainerPathAccessRequest {
+                path: Some(artifact(PATH)),
+                user_id: Some(artifact(user)),
+                label: label.map(str::to_owned),
+                minimum_access_level: minimum.map(str::to_owned),
+            },
+        )
+    };
+    // A container whose grants were answered before is read by that answer.
+    match resolve(Some("a path"), Some("admin"), r#""alice""#)
+        .unwrap()
+        .outcome
+    {
+        Some(Access::Value(access)) => {
+            assert_eq!(access.level, r#""admin""#);
+            assert_eq!(
+                access.container_levels,
+                [r#""write""#, r#""admin""#, "null"]
+            );
+        }
+        other => panic!("expected an answer, got {other:?}"),
+    }
+    assert_malformed(
+        &resolve(None, Some("admin"), r#""alice""#).unwrap_err(),
+        "minimum_access_level needs a label",
+    );
+    assert_malformed(
+        &resolve(Some("a path"), Some("owner"), r#""alice""#).unwrap_err(),
+        "minimum_access_level names no access level",
+    );
+}
+
+#[test]
+fn a_parent_edge_is_held_or_refused() {
+    use tearleads_proto::v1::{
+        VerifyContainerParentEdgeRequest, VerifyContainerParentEdgeResponse,
+        verify_container_parent_edge_response::Outcome as Edge,
+    };
+    let verify = |history: &str| {
+        let edge = format!(
+            r#"{{"child":{{"containerId":"child","manifestHash":"a2","parentContainerId":"root","parentManifestHash":"a1"}},"parentHistory":{history}}}"#
+        );
+        rpc_call::<_, VerifyContainerParentEdgeResponse>(
+            &format!("{SERVICE}/VerifyContainerParentEdge"),
+            &VerifyContainerParentEdgeRequest {
+                edge: Some(artifact(&edge)),
+            },
+        )
+        .unwrap()
+        .outcome
+    };
+    assert!(matches!(
+        verify(r#"[["root","a0"],["root","a1"]]"#),
+        Some(Edge::Value(_))
+    ));
+    match verify(r#"[["root","a0"]]"#) {
+        Some(Edge::Refusal(refusal)) => assert_verification_refusal(
+            &refusal,
+            KeyingVerificationCode::MissingDependency,
+            "container parent manifest hash is not present in parent history",
+        ),
+        other => panic!("expected a refusal, got {other:?}"),
+    }
+}

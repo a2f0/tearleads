@@ -28,6 +28,8 @@ service ContainerKeyingService {
   rpc DeriveContainerAccessManifest(DeriveContainerAccessManifestRequest) returns (DeriveContainerAccessManifestResponse);
   rpc ContainerAccessPartHash(ContainerAccessPartHashRequest) returns (ContainerAccessPartHashResponse);
   rpc VerifyContainerAccessManifest(VerifyContainerAccessManifestRequest) returns (VerifyContainerAccessManifestResponse);
+  rpc ResolveContainerPathAccess(ResolveContainerPathAccessRequest) returns (ResolveContainerPathAccessResponse);
+  rpc VerifyContainerParentEdge(VerifyContainerParentEdgeRequest) returns (VerifyContainerParentEdgeResponse);
 }
 
 // `structural` is where a container sits and what it is for: its parent and
@@ -503,6 +505,51 @@ message VerifyContainerAccessManifestRequest {
 message VerifyContainerAccessManifestResponse {
   oneof outcome {
     ContainerAccessManifestDerived value = 1;
+    KeyingRefusal refusal = 2;
+  }
+}
+
+// `path` is a container path's evidence, as `VerifyContainerAccessManifest`
+// takes one, and `user_id` the user it is read for, whatever value that is.
+// With `label` the path is first held to start at a root, stay in one
+// organization, and be contiguous, and is named by it in a refusal. With
+// `minimum_access_level` too, the path must not be empty and must allow the
+// user at least that level.
+message ResolveContainerPathAccessRequest {
+  ArtifactJson path = 1;
+  ArtifactJson user_id = 2;
+  optional string label = 3;
+  optional string minimum_access_level = 4;
+}
+
+// What a path allows a user, each level as the JSON of the value the grant
+// that allows it holds, or `null` for none: `level` over the whole path, and
+// `container_levels` for each container by its own grants.
+message ContainerPathAccess {
+  string level = 1;
+  repeated string container_levels = 2;
+}
+
+message ResolveContainerPathAccessResponse {
+  oneof outcome {
+    ContainerPathAccess value = 1;
+    KeyingRefusal refusal = 2;
+  }
+}
+
+// `edge` is evidence: `{ child, parentHistory }`, the child holding its
+// `parentContainerId` and `parentManifestHash`, and the history one
+// `[containerId, manifestHash]` for each verified manifest of the parent.
+message VerifyContainerParentEdgeRequest {
+  ArtifactJson edge = 1;
+}
+
+// The child cites a manifest its parent has had.
+message ContainerParentEdgeHeld {}
+
+message VerifyContainerParentEdgeResponse {
+  oneof outcome {
+    ContainerParentEdgeHeld value = 1;
     KeyingRefusal refusal = 2;
   }
 }

@@ -39,6 +39,12 @@ pub struct ContainerPathEntry<'t> {
     /// For each principal head the container cites, its type, its id, and
     /// whether the user is a member of it.
     pub principals: JsValue<'t>,
+    /// The most the container's own grants allow the user, where the core
+    /// answered that for this container in a call of its own
+    /// ([`container_path_entry_access_levels`]) and the evidence holds the
+    /// answer in place of the grants: a level, or `null` for none. It is
+    /// `undefined` for a container whose grants crossed.
+    pub level: JsValue<'t>,
 }
 
 /// A container path, root first.
@@ -78,6 +84,7 @@ impl<'t> ContainerPath<'t> {
                     system_slot: of("systemSlot")?,
                     direct_grants: of("directGrants")?,
                     principals: property(entry, "principals", ENTRY)?,
+                    level: property(entry, "level", ENTRY)?,
                 })
             })
             .collect::<KeyingResult<Vec<_>>>()?;
@@ -198,15 +205,29 @@ pub(super) fn require_container_path_current_parent<'t>(
     Ok(())
 }
 
-/// The rank of a level a grant of evidence names: as `containerAccessLevelRank`
-/// ranks any value, `read`'s for one that is neither `admin` nor `write`.
-fn rank_of(level: JsValue<'_>) -> u8 {
+/// `containerAccessLevelRank` of a level as evidence holds it: `read`'s for
+/// any value that is neither `admin` nor `write`, as the TypeScript ranks one.
+#[must_use]
+pub fn container_access_level_value_rank(level: JsValue<'_>) -> u8 {
     if is_text(level, ContainerAccessLevel::Admin.as_str()) {
         container_access_level_rank(ContainerAccessLevel::Admin)
     } else if is_text(level, ContainerAccessLevel::Write.as_str()) {
         container_access_level_rank(ContainerAccessLevel::Write)
     } else {
         container_access_level_rank(ContainerAccessLevel::Read)
+    }
+}
+
+/// The higher of two levels, the first winning a tie as the first grant does.
+fn higher<'t>(current: Option<JsValue<'t>>, incoming: JsValue<'t>) -> JsValue<'t> {
+    match current {
+        Some(current)
+            if container_access_level_value_rank(incoming)
+                <= container_access_level_value_rank(current) =>
+        {
+            current
+        }
+        _ => incoming,
     }
 }
 
@@ -239,9 +260,59 @@ fn is_member<'t>(
     Ok(false)
 }
 
-/// The most the grants of a path allow `user_id`: the highest level among
-/// the grants made to the user, or to a principal the evidence says the user
-/// is a member of. `None` if no grant reaches the user.
+/// The most one container's own grants allow `user_id`: the highest level
+/// among the grants made to the user, or to a principal the evidence says the
+/// user is a member of. A level is returned as the grant holds it.
+fn entry_access_level<'t>(
+    manifest: &ContainerPathEntry<'t>,
+    user_id: JsValue<'t>,
+) -> KeyingResult<Option<JsValue<'t>>> {
+    if !manifest.level.is_undefined() {
+        // Answered for this container before: a level, or `null` for none.
+        return Ok(manifest.level.is_truthy().then_some(manifest.level));
+    }
+    let Some(grants) = manifest.direct_grants.as_array() else {
+        return refuse_error("container path directGrants is not a list");
+    };
+    let mut highest = None;
+    for grant in grants.iter() {
+        // A grant that is no object names no subject, so it reaches no one.
+        let Some(grant) = grant.as_record() else {
+            continue;
+        };
+        let level = grant.get("accessLevel");
+        let (subject_type, subject_id) = (grant.get("subjectType"), grant.get("subjectId"));
+        let reaches = if is_text(subject_type, "user") {
+            Operand::from(subject_id).is(user_id)
+        } else {
+            is_member(manifest.principals, subject_type, subject_id)?
+        };
+        if reaches && level.is_truthy() {
+            highest = Some(higher(highest, level));
+        }
+    }
+    Ok(highest)
+}
+
+/// What each container of a path allows `user_id` by its own grants, in the
+/// path's order. `@tearleads/crypto` asks this for the containers of a path
+/// too long to cross with a verification, and hands the answers back in
+/// place of their grants ([`ContainerPathEntry::level`]).
+///
+/// # Errors
+///
+/// A plain error for evidence that is not a path's.
+pub fn container_path_entry_access_levels<'t>(
+    path: &[ContainerPathEntry<'t>],
+    user_id: JsValue<'t>,
+) -> KeyingResult<Vec<Option<JsValue<'t>>>> {
+    path.iter()
+        .map(|manifest| entry_access_level(manifest, user_id))
+        .collect()
+}
+
+/// The most the grants of a path allow `user_id`, as the grant that allows it
+/// holds the level. `None` if no grant reaches the user.
 ///
 /// This is the lookup behind `resolveContainerPathUserAccessLevel`,
 /// `resolveHistoricalContainerPathUserAccessLevel`, and
@@ -255,38 +326,14 @@ fn is_member<'t>(
 pub fn resolve_container_path_user_access_level<'t>(
     path: &[ContainerPathEntry<'t>],
     user_id: JsValue<'t>,
-) -> KeyingResult<Option<ContainerAccessLevel>> {
-    let mut highest: Option<JsValue<'t>> = None;
+) -> KeyingResult<Option<JsValue<'t>>> {
+    let mut highest = None;
     for manifest in path {
-        let Some(grants) = manifest.direct_grants.as_array() else {
-            return refuse_error("container path directGrants is not a list");
-        };
-        for grant in grants.iter() {
-            // A grant that is no object names no subject, so it reaches no one.
-            let Some(grant) = grant.as_record() else {
-                continue;
-            };
-            let level = grant.get("accessLevel");
-            let (subject_type, subject_id) = (grant.get("subjectType"), grant.get("subjectId"));
-            let reaches = if is_text(subject_type, "user") {
-                Operand::from(subject_id).is(user_id)
-            } else {
-                is_member(manifest.principals, subject_type, subject_id)?
-            };
-            if reaches
-                && level.is_truthy()
-                && highest.is_none_or(|highest| rank_of(level) > rank_of(highest))
-            {
-                highest = Some(level);
-            }
+        if let Some(level) = entry_access_level(manifest, user_id)? {
+            highest = Some(higher(highest, level));
         }
     }
-    Ok(highest.map(|level| {
-        level
-            .well_formed_str()
-            .and_then(ContainerAccessLevel::parse)
-            .unwrap_or(ContainerAccessLevel::Read)
-    }))
+    Ok(highest)
 }
 
 /// `requireContainerPathUserAccess`: the path is sound and allows `user_id`
@@ -308,7 +355,7 @@ pub fn require_container_path_user_access<'t>(
     }
     assert_container_path_integrity(path, label)?;
     let allowed = resolve_container_path_user_access_level(path, user_id)?.is_some_and(|level| {
-        container_access_level_rank(level) >= container_access_level_rank(minimum)
+        container_access_level_value_rank(level) >= container_access_level_rank(minimum)
     });
     if !allowed {
         return refuse(

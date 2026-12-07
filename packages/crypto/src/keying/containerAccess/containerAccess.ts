@@ -28,6 +28,7 @@ import type { KeyingVerificationResult } from "../core/verificationError";
 import { BODY_BOUND } from "./containerAccessBodies";
 import {
   type ContainerAccessManifestEvidence,
+  type ContainerPathEvidenceEntry,
   containerAccessManifestEvidence,
 } from "./containerAccessEvidence";
 import { STATE_BOUND } from "./containerAccessState";
@@ -37,6 +38,7 @@ import type {
 } from "./containerAccessTypes";
 import { makeVerifiedContainerAccessManifest } from "./containerAccessTypes";
 import { manifestFromDerived, stateFromValue } from "./containerAccessWire";
+import { answerContainerPathGrants, PATH_BOUND } from "./containerPathCrossing";
 
 export { normalizeContainerAccessEventBody } from "./containerAccessBodies";
 export {
@@ -57,7 +59,6 @@ export {
 type Input = VerifyContainerAccessManifestInput;
 
 const EVENT_BOUND = listArtifactBound("access event");
-const PATH_BOUND = listArtifactBound("container path");
 
 /**
  * The most JSON text one verification hands the core: two artifacts at their
@@ -69,7 +70,7 @@ const MAX_VERIFICATION_JSON_LENGTH = 2 * MAX_KEYING_ARTIFACT_JSON_LENGTH;
 
 /** The verified values of a verification, each as the artifact it crosses as. */
 function encodeEvidence(evidence: ContainerAccessManifestEvidence) {
-  const path = (value: unknown[] | undefined) =>
+  const path = (value: readonly unknown[] | undefined) =>
     value && encodeArtifactJson(value, PATH_BOUND);
   return {
     body: encodeArtifactJson(evidence.body, BODY_BOUND),
@@ -113,11 +114,34 @@ interface Crossing {
     | undefined;
 }
 
+/**
+ * The evidence as it crosses. Paths that do not fit beside the rest cross as
+ * their containers and what the core answers each one's grants allow the
+ * event's signer: an ancestor's grants are then no part of this request.
+ */
+function encodeEvidenceWithin(
+  evidence: ContainerAccessManifestEvidence,
+  signerUserId: unknown,
+): ReturnType<typeof encodeEvidence> {
+  const whole = encodeEvidence(evidence);
+  if (fitInOneVerification(Object.values(whole))) return whole;
+  const answered = (path: ContainerPathEvidenceEntry[] | undefined) =>
+    path && answerContainerPathGrants(path, signerUserId);
+  return encodeEvidence({
+    ...evidence,
+    previousContainerPath: answered(evidence.previousContainerPath),
+    parentContainerPath: answered(evidence.parentContainerPath),
+    destinationParentContainerPath: answered(
+      evidence.destinationParentContainerPath,
+    ),
+  });
+}
+
 function planCrossing(
-  { checkpointPredecessors, localCheckpoint, manifest }: Input,
+  { checkpointPredecessors, event, localCheckpoint, manifest }: Input,
   evidence: ContainerAccessManifestEvidence,
 ): Crossing {
-  const artifacts = encodeEvidence(evidence);
+  const artifacts = encodeEvidenceWithin(evidence, event.event.signerUserId);
   const crossing = Object.values(artifacts);
   if (!fitInOneVerification(crossing)) {
     throwVerification(

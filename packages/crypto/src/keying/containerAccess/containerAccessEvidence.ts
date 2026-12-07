@@ -6,7 +6,10 @@ import type {
   PrincipalPolicyAuthorization,
   ReferencedPrincipalHead,
 } from "../principalPolicy/principalPolicyTypes";
-import type { VerifiedContainerAccessManifest } from "./containerAccessTypes";
+import type {
+  VerifiedContainerAccessManifest,
+  VerifyContainerParentEdgeInput,
+} from "./containerAccessTypes";
 
 /*
  * What `@tearleads/core` reads of the verified values a container access
@@ -53,6 +56,20 @@ type PathEntry = Pick<VerifiedContainerAccessManifest, "state"> & {
   readonly manifestHash?: string;
 };
 
+/** One container of a path's evidence. */
+export interface ContainerPathEvidenceEntry {
+  readonly manifestHash: unknown;
+  /** The fields of the container's state the core reads. */
+  readonly state: Readonly<Record<string, unknown>>;
+  /** Each cited principal's type and id, and whether the user is a member. */
+  readonly principals?: readonly unknown[];
+  /**
+   * What the core answered the container's grants allow the user, where that
+   * crosses in place of the grants and principals.
+   */
+  readonly level?: unknown;
+}
+
 /**
  * A container path as the core reads it: of each container, where it sits,
  * its direct grants, and for each principal head it cites whether the user
@@ -61,7 +78,7 @@ type PathEntry = Pick<VerifiedContainerAccessManifest, "state"> & {
 export function containerPathEvidence(
   path: readonly PathEntry[] | undefined,
   question: ContainerMembershipQuestion,
-): unknown[] | undefined {
+): ContainerPathEvidenceEntry[] | undefined {
   return path?.map(({ manifestHash, state }) => ({
     manifestHash,
     state: {
@@ -78,6 +95,28 @@ export function containerPathEvidence(
       isReferencedPrincipalMember(question, head),
     ]),
   }));
+}
+
+/**
+ * A container and the history of its parent's manifests, as the core reads
+ * them to hold the edge between the two.
+ */
+export function containerParentEdgeEvidence({
+  child,
+  parentHistory,
+}: VerifyContainerParentEdgeInput): unknown {
+  return {
+    child: {
+      containerId: child.state.containerId,
+      manifestHash: child.manifestHash,
+      parentContainerId: child.state.parentContainerId,
+      parentManifestHash: child.state.parentManifestHash,
+    },
+    parentHistory: parentHistory.map((parent) => [
+      parent.state.containerId,
+      parent.manifestHash,
+    ]),
+  };
 }
 
 function isPrincipalReference(
@@ -136,9 +175,11 @@ export interface ContainerAccessManifestEvidence {
   readonly body: unknown;
   readonly event: unknown;
   readonly previousManifest: unknown;
-  readonly previousContainerPath: unknown[] | undefined;
-  readonly parentContainerPath: unknown[] | undefined;
-  readonly destinationParentContainerPath: unknown[] | undefined;
+  readonly previousContainerPath: ContainerPathEvidenceEntry[] | undefined;
+  readonly parentContainerPath: ContainerPathEvidenceEntry[] | undefined;
+  readonly destinationParentContainerPath:
+    | ContainerPathEvidenceEntry[]
+    | undefined;
   readonly bodyMembers: { principalType: string; principalId: string }[];
   readonly organizationMetadataSlot: string | undefined;
 }

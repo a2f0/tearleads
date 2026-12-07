@@ -1,57 +1,45 @@
-import { ok, throwVerification, toVerificationResult } from "../core/shared";
+import { listArtifactBound } from "../access/accessWire";
+import { encodeArtifactJson } from "../core/artifactJson";
+import { containerKeyingClient } from "../core/containerKeyingClient";
+import { throwCoreRefusal } from "../core/coreRefusal";
+import { ok, toVerificationResult } from "../core/shared";
 import type { KeyingVerificationResult } from "../core/verificationError";
+import { containerParentEdgeEvidence } from "./containerAccessEvidence";
 import type {
   VerifiedContainerParentEdge,
   VerifyContainerParentEdgeInput,
 } from "./containerAccessTypes";
 import { makeVerifiedContainerParentEdge } from "./containerAccessTypes";
 
-export function verifyContainerParentEdge({
-  child,
-  parentHistory,
-}: VerifyContainerParentEdgeInput): KeyingVerificationResult<VerifiedContainerParentEdge> {
+const EDGE_BOUND = listArtifactBound("container parent edge history");
+
+/**
+ * Holds the edge from a container to its parent, as `@tearleads/core` decides
+ * it in one call: the container cites a manifest its parent has had.
+ */
+export function verifyContainerParentEdge(
+  input: VerifyContainerParentEdgeInput,
+): KeyingVerificationResult<VerifiedContainerParentEdge> {
   try {
-    if (!child.state.parentContainerId || !child.state.parentManifestHash) {
-      throwVerification(
-        "missing_dependency",
-        "container parent edge requires a parent manifest hash",
+    const { outcome } = containerKeyingClient.verifyContainerParentEdge({
+      edge: encodeArtifactJson(containerParentEdgeEvidence(input), EDGE_BOUND),
+    });
+    if (outcome.case !== "value") {
+      return throwCoreRefusal(outcome.value);
+    }
+    const { child } = input;
+    const { parentContainerId, parentManifestHash } = child.state;
+    if (!parentContainerId || !parentManifestHash) {
+      throw new Error(
+        "@tearleads/core held a parent edge of a container that cites no parent",
       );
     }
-
-    if (parentHistory.length === 0) {
-      throwVerification(
-        "missing_dependency",
-        "container parent edge requires parent manifest history",
-      );
-    }
-
-    for (const parentManifest of parentHistory) {
-      if (parentManifest.state.containerId !== child.state.parentContainerId) {
-        throwVerification(
-          "object_mismatch",
-          "container parent edge history contains the wrong parent container",
-        );
-      }
-    }
-
-    if (
-      !parentHistory.some(
-        (parentManifest) =>
-          parentManifest.manifestHash === child.state.parentManifestHash,
-      )
-    ) {
-      throwVerification(
-        "missing_dependency",
-        "container parent manifest hash is not present in parent history",
-      );
-    }
-
     return ok(
       makeVerifiedContainerParentEdge({
         childContainerId: child.state.containerId,
         childManifestHash: child.manifestHash,
-        parentContainerId: child.state.parentContainerId,
-        parentManifestHash: child.state.parentManifestHash,
+        parentContainerId,
+        parentManifestHash,
       }),
     );
   } catch (error) {

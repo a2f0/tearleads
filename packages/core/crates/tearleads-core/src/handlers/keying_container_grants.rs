@@ -4,10 +4,12 @@
 
 use tearleads_proto::v1::{
     ArtifactJson, ContainerAccessPartHashRequest, ContainerAccessPartHashResponse,
-    DeriveContainerAccessManifestRequest, DeriveContainerAccessManifestResponse, JsValueKind,
-    JsValueNote, NormalizeContainerAccessEventBodyRequest,
-    NormalizeContainerAccessEventBodyResponse, VerifyContainerAccessManifestRequest,
-    VerifyContainerAccessManifestResponse,
+    ContainerParentEdgeHeld, ContainerPathAccess, DeriveContainerAccessManifestRequest,
+    DeriveContainerAccessManifestResponse, JsValueKind, JsValueNote,
+    NormalizeContainerAccessEventBodyRequest, NormalizeContainerAccessEventBodyResponse,
+    ResolveContainerPathAccessRequest, ResolveContainerPathAccessResponse,
+    VerifyContainerAccessManifestRequest, VerifyContainerAccessManifestResponse,
+    VerifyContainerParentEdgeRequest, VerifyContainerParentEdgeResponse,
 };
 
 use super::{ANSWER, invalid, whole_checkpoint_path};
@@ -17,9 +19,10 @@ use crate::keying::container::grants::{
     self, ContainerAccessEventBody, ContainerAccessKeyState, ContainerAccessManifestInput,
     ContainerAccessManifestState, wire,
 };
+use crate::keying::enums::ContainerAccessLevel;
 use crate::keying::enums::ManagedPrincipalKind;
 use crate::keying::limits::MAX_KEYING_ARTIFACT_JSON_BYTES;
-use crate::keying::{read_artifact, read_artifacts};
+use crate::keying::{Draft, JsValue, KeyingResult, canonical_text, read_artifact, read_artifacts};
 
 /// The most JSON text the artifacts of one `VerifyContainerAccessManifest`
 /// request hold together: two artifacts at their bound. An event reads the
@@ -252,6 +255,79 @@ pub(super) fn verify_manifest(
     Ok(VerifyContainerAccessManifestResponse {
         outcome: Some(match answer {
             Ok(value) => Outcome::Value(value),
+            Err(refusal) => Outcome::Refusal(refusal.into()),
+        }),
+    })
+}
+
+/// A level as an answer carries it: the JSON of the value the grant holds,
+/// or `null` for none.
+fn level_json(level: Option<JsValue<'_>>) -> KeyingResult<String> {
+    canonical_text(level.map_or_else(Draft::null, Draft::from))
+}
+
+pub(super) fn resolve_path_access(
+    request: &ResolveContainerPathAccessRequest,
+) -> Result<ResolveContainerPathAccessResponse, CoreError> {
+    use tearleads_proto::v1::resolve_container_path_access_response::Outcome;
+    let label = request.label.as_deref();
+    let minimum = request
+        .minimum_access_level
+        .as_deref()
+        .map(|level| {
+            ContainerAccessLevel::parse(level)
+                .ok_or_else(|| invalid("minimum_access_level names no access level"))
+        })
+        .transpose()?;
+    if minimum.is_some() && label.is_none() {
+        return Err(invalid("minimum_access_level needs a label"));
+    }
+    let answer = read_artifacts(
+        [
+            (request.path.as_ref(), "path"),
+            (request.user_id.as_ref(), "user_id"),
+        ],
+        |[path, user_id]| {
+            let path = grants::ContainerPath::read(path)?;
+            let path = path.entries();
+            match (label, minimum) {
+                (Some(label), Some(minimum)) => {
+                    grants::require_container_path_user_access(path, label, minimum, user_id)?;
+                }
+                (Some(label), None) => grants::assert_container_path_integrity(path, label)?,
+                (None, _) => {}
+            }
+            Ok(ContainerPathAccess {
+                level: level_json(grants::resolve_container_path_user_access_level(
+                    path, user_id,
+                )?)?,
+                container_levels: grants::container_path_entry_access_levels(path, user_id)?
+                    .into_iter()
+                    .map(level_json)
+                    .collect::<KeyingResult<_>>()?,
+            })
+        },
+    )?;
+    Ok(ResolveContainerPathAccessResponse {
+        outcome: Some(match answer {
+            Ok(value) => Outcome::Value(value),
+            Err(refusal) => Outcome::Refusal(refusal.into()),
+        }),
+    })
+}
+
+pub(super) fn verify_parent_edge(
+    request: &VerifyContainerParentEdgeRequest,
+) -> Result<VerifyContainerParentEdgeResponse, CoreError> {
+    use tearleads_proto::v1::verify_container_parent_edge_response::Outcome;
+    let answer = read_artifact(
+        request.edge.as_ref(),
+        "edge",
+        grants::verify_container_parent_edge,
+    )?;
+    Ok(VerifyContainerParentEdgeResponse {
+        outcome: Some(match answer {
+            Ok(()) => Outcome::Value(ContainerParentEdgeHeld {}),
             Err(refusal) => Outcome::Refusal(refusal.into()),
         }),
     })
