@@ -1,9 +1,6 @@
+import { isContainerSystemSlot } from "@tearleads/validators/containerSystemSlot";
 import { sha256 } from "../../primitives/hashClient";
 import { bytesToHex } from "../../primitives/hex";
-import {
-  normalizeContainerAccessMetadata,
-  normalizeContainerAccessStructural,
-} from "../containerAccess/containerAccessStructure";
 import {
   computeKeyingDomainHash,
   serializeKeyingCanonicalJson,
@@ -14,9 +11,12 @@ import {
   normalizeContentObjectKind,
   normalizeContentRecordEncryptionSuite,
   readContentRecordId,
+  readNullableHashString,
+  readNullableString,
   readPositiveInteger,
   readString,
   readVersion,
+  throwVerification,
 } from "./shared";
 
 /*
@@ -68,6 +68,48 @@ export function legacyContentRecordNonceDomainHash(
   );
 }
 
+const STRUCTURAL = "container access structural state";
+const METADATA = "container access metadata state";
+
+function legacyStructural(parentId: unknown, parentHash: unknown) {
+  const parentContainerId = readNullableString(
+    { parentContainerId: parentId },
+    "parentContainerId",
+    STRUCTURAL,
+  );
+  const parentManifestHash = readNullableHashString(
+    { parentManifestHash: parentHash },
+    "parentManifestHash",
+    STRUCTURAL,
+  );
+  if ((parentContainerId === null) !== (parentManifestHash === null)) {
+    throwVerification(
+      "invalid_shape",
+      "container access parent id and parent manifest hash must both be present or both be null",
+    );
+  }
+  return { parentContainerId, parentManifestHash };
+}
+
+function legacyMetadata(documentId: unknown, slot: unknown) {
+  const systemSlot = readNullableString(
+    { systemSlot: slot },
+    "systemSlot",
+    METADATA,
+  );
+  if (systemSlot !== null && !isContainerSystemSlot(systemSlot)) {
+    throwVerification("invalid_shape", "container system slot is invalid");
+  }
+  return {
+    systemSlot,
+    metadataDocumentId: readString(
+      { metadataDocumentId: documentId },
+      "metadataDocumentId",
+      METADATA,
+    ),
+  };
+}
+
 export function legacyContainerAccessStructuralHash(
   value: unknown,
 ): Promise<string> {
@@ -84,14 +126,8 @@ export function legacyContainerAccessStructuralHash(
   return computeKeyingDomainHash(
     "tearleads.keying.container-access-structural",
     {
-      ...normalizeContainerAccessStructural({
-        parentContainerId: record.parentContainerId,
-        parentManifestHash: record.parentManifestHash,
-      }),
-      ...normalizeContainerAccessMetadata({
-        metadataDocumentId: record.metadataDocumentId,
-        systemSlot: record.systemSlot,
-      }),
+      ...legacyStructural(record.parentContainerId, record.parentManifestHash),
+      ...legacyMetadata(record.metadataDocumentId, record.systemSlot),
     },
   );
 }

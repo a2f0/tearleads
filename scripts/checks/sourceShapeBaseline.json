@@ -99,6 +99,10 @@
       "lines": 626,
       "bytes": 47294
     },
+    "packages/core/proto/tearleads/core/v1/keying_container.proto": {
+      "lines": 508,
+      "bytes": 17432
+    },
     "packages/crypto/src/index.ts": {
       "lines": 590,
       "bytes": 19238

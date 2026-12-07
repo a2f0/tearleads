@@ -10,7 +10,7 @@ import {
   verifyContainerAccessManifest,
 } from "../index";
 import { createContainerManifestFixture } from "./containerAccess.testFixtures";
-import { normalizeContainerRekeyAccessEventBody } from "./containerAccessRekeyBody";
+import { normalizeContainerAccessEventBody } from "./containerAccessBodies";
 
 test("a rekey advances a managed-principal pin without changing grants", async () => {
   const writerUserId = "writer-user";
@@ -110,19 +110,19 @@ test("rekeys require explicit principal heads, including an empty list", () => {
     keyringHash: "1".repeat(64),
     predecessorBridgeHash: "0".repeat(64),
   };
-  expect(() => normalizeContainerRekeyAccessEventBody(body)).toThrow();
+  expect(() => normalizeContainerAccessEventBody(body)).toThrow();
   expect(() =>
-    normalizeContainerRekeyAccessEventBody({
+    normalizeContainerAccessEventBody({
       ...body,
       referencedPrincipalHeads: null,
       referencedUserDeviceHeads: [],
     }),
   ).toThrow("must be an array");
   expect(
-    normalizeContainerRekeyAccessEventBody({
+    normalizeContainerAccessEventBody({
       ...body,
       referencedPrincipalHeads: [],
       referencedUserDeviceHeads: [],
-    }).referencedPrincipalHeads,
-  ).toEqual([]);
+    }),
+  ).toHaveProperty("referencedPrincipalHeads", []);
 });

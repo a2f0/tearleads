@@ -3,8 +3,8 @@
 /* eslint-disable */
 
 import type { MessageInitShape } from "@bufbuild/protobuf";
-import type { AccessEventHashResponse, AccessEventSigningInputResponse, CheckAccessManifestLocalCheckpointResponse, ContainerAccessStructuralHashResponse, NormalizeIdentityStateHeadResponse, NormalizeReferencedPrincipalHeadResponse, NormalizeReferencedPrincipalHeadsResponse, ReadAccessManifestResponse, VerifyAccessEventResponse, VerifyAccessManifestResponse, VerifyIdentityStateCheckpointResponse } from "./keying_container_pb";
-import { AccessEventHashRequestSchema, AccessEventHashResponseSchema, AccessEventSigningInputRequestSchema, AccessEventSigningInputResponseSchema, CheckAccessManifestLocalCheckpointRequestSchema, CheckAccessManifestLocalCheckpointResponseSchema, ContainerAccessStructuralHashRequestSchema, ContainerAccessStructuralHashResponseSchema, NormalizeIdentityStateHeadRequestSchema, NormalizeIdentityStateHeadResponseSchema, NormalizeReferencedPrincipalHeadRequestSchema, NormalizeReferencedPrincipalHeadResponseSchema, NormalizeReferencedPrincipalHeadsRequestSchema, NormalizeReferencedPrincipalHeadsResponseSchema, ReadAccessManifestRequestSchema, ReadAccessManifestResponseSchema, VerifyAccessEventRequestSchema, VerifyAccessEventResponseSchema, VerifyAccessManifestRequestSchema, VerifyAccessManifestResponseSchema, VerifyIdentityStateCheckpointRequestSchema, VerifyIdentityStateCheckpointResponseSchema } from "./keying_container_pb";
+import type { AccessEventHashResponse, AccessEventSigningInputResponse, CheckAccessManifestLocalCheckpointResponse, ContainerAccessPartHashResponse, ContainerAccessStructuralHashResponse, DeriveContainerAccessManifestResponse, NormalizeContainerAccessEventBodyResponse, NormalizeIdentityStateHeadResponse, NormalizeReferencedPrincipalHeadResponse, NormalizeReferencedPrincipalHeadsResponse, ReadAccessManifestResponse, VerifyAccessEventResponse, VerifyAccessManifestResponse, VerifyContainerAccessManifestResponse, VerifyIdentityStateCheckpointResponse } from "./keying_container_pb";
+import { AccessEventHashRequestSchema, AccessEventHashResponseSchema, AccessEventSigningInputRequestSchema, AccessEventSigningInputResponseSchema, CheckAccessManifestLocalCheckpointRequestSchema, CheckAccessManifestLocalCheckpointResponseSchema, ContainerAccessPartHashRequestSchema, ContainerAccessPartHashResponseSchema, ContainerAccessStructuralHashRequestSchema, ContainerAccessStructuralHashResponseSchema, DeriveContainerAccessManifestRequestSchema, DeriveContainerAccessManifestResponseSchema, NormalizeContainerAccessEventBodyRequestSchema, NormalizeContainerAccessEventBodyResponseSchema, NormalizeIdentityStateHeadRequestSchema, NormalizeIdentityStateHeadResponseSchema, NormalizeReferencedPrincipalHeadRequestSchema, NormalizeReferencedPrincipalHeadResponseSchema, NormalizeReferencedPrincipalHeadsRequestSchema, NormalizeReferencedPrincipalHeadsResponseSchema, ReadAccessManifestRequestSchema, ReadAccessManifestResponseSchema, VerifyAccessEventRequestSchema, VerifyAccessEventResponseSchema, VerifyAccessManifestRequestSchema, VerifyAccessManifestResponseSchema, VerifyContainerAccessManifestRequestSchema, VerifyContainerAccessManifestResponseSchema, VerifyIdentityStateCheckpointRequestSchema, VerifyIdentityStateCheckpointResponseSchema } from "./keying_container_pb";
 import type { CoreWasmTransport } from "../../../../transport";
 import { callCoreRpc } from "../../../../rpc";
 
@@ -32,6 +32,10 @@ export interface ContainerKeyingServiceClient {
   readonly checkAccessManifestLocalCheckpoint: (request?: MessageInitShape<typeof CheckAccessManifestLocalCheckpointRequestSchema>) => CheckAccessManifestLocalCheckpointResponse;
   readonly normalizeIdentityStateHead: (request?: MessageInitShape<typeof NormalizeIdentityStateHeadRequestSchema>) => NormalizeIdentityStateHeadResponse;
   readonly verifyIdentityStateCheckpoint: (request?: MessageInitShape<typeof VerifyIdentityStateCheckpointRequestSchema>) => VerifyIdentityStateCheckpointResponse;
+  readonly normalizeContainerAccessEventBody: (request?: MessageInitShape<typeof NormalizeContainerAccessEventBodyRequestSchema>) => NormalizeContainerAccessEventBodyResponse;
+  readonly deriveContainerAccessManifest: (request?: MessageInitShape<typeof DeriveContainerAccessManifestRequestSchema>) => DeriveContainerAccessManifestResponse;
+  readonly containerAccessPartHash: (request?: MessageInitShape<typeof ContainerAccessPartHashRequestSchema>) => ContainerAccessPartHashResponse;
+  readonly verifyContainerAccessManifest: (request?: MessageInitShape<typeof VerifyContainerAccessManifestRequestSchema>) => VerifyContainerAccessManifestResponse;
 }
 
 export function createContainerKeyingServiceClient(transport: CoreWasmTransport): ContainerKeyingServiceClient {
@@ -68,6 +72,18 @@ export function createContainerKeyingServiceClient(transport: CoreWasmTransport)
     },
     verifyIdentityStateCheckpoint(request) {
       return callCoreRpc(transport, "tearleads.core.v1.ContainerKeyingService/VerifyIdentityStateCheckpoint", VerifyIdentityStateCheckpointRequestSchema, VerifyIdentityStateCheckpointResponseSchema, request);
+    },
+    normalizeContainerAccessEventBody(request) {
+      return callCoreRpc(transport, "tearleads.core.v1.ContainerKeyingService/NormalizeContainerAccessEventBody", NormalizeContainerAccessEventBodyRequestSchema, NormalizeContainerAccessEventBodyResponseSchema, request);
+    },
+    deriveContainerAccessManifest(request) {
+      return callCoreRpc(transport, "tearleads.core.v1.ContainerKeyingService/DeriveContainerAccessManifest", DeriveContainerAccessManifestRequestSchema, DeriveContainerAccessManifestResponseSchema, request);
+    },
+    containerAccessPartHash(request) {
+      return callCoreRpc(transport, "tearleads.core.v1.ContainerKeyingService/ContainerAccessPartHash", ContainerAccessPartHashRequestSchema, ContainerAccessPartHashResponseSchema, request);
+    },
+    verifyContainerAccessManifest(request) {
+      return callCoreRpc(transport, "tearleads.core.v1.ContainerKeyingService/VerifyContainerAccessManifest", VerifyContainerAccessManifestRequestSchema, VerifyContainerAccessManifestResponseSchema, request);
     },
   };
 }

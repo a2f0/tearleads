@@ -3,6 +3,7 @@
 //! from here.
 
 pub mod access;
+pub mod grants;
 
 use super::reader::{
     assert_exact_keys, read_nullable_hash_string, read_nullable_string, read_string,
