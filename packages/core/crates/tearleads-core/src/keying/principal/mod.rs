@@ -2,10 +2,23 @@
 //! and organization authorizations. `PrincipalKeyingService` answers from
 //! here.
 
+mod collection;
+mod envelope;
+mod items;
 mod organization;
 mod state;
 mod text;
 
+pub use self::collection::{CollectionCarry, RootStep};
+pub use self::envelope::PrincipalStateMemberEnvelope;
+pub use self::items::{
+    PrincipalCollectionKind, PrincipalContainerGrant, PrincipalProjectionMember,
+    PrincipalStateMember, normalize_principal_container_grants,
+    normalize_principal_projection_members, normalize_principal_state_member_envelopes,
+    normalize_principal_state_members, principal_container_grant_root,
+    principal_member_envelopes_root, principal_membership_root, principal_projection_root,
+    principal_state_payload_ciphertext_hash,
+};
 pub use self::organization::{
     organization_leave_request_frame, organization_replacement_frame,
     verify_organization_replacement,

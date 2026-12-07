@@ -1,3 +1,4 @@
+import { PrincipalCollectionKind } from "@tearleads/core";
 import { bytesToBase64 } from "@tearleads/encoding";
 import { encodeArtifactJson } from "../keying/core/artifactJson";
 import { digestHex, recordArtifactBound } from "../keying/core/coreKeying";
@@ -5,15 +6,14 @@ import { throwCoreRefusal } from "../keying/core/coreRefusal";
 import { principalKeyingClient } from "../keying/core/principalKeyingClient";
 import { toFingerprint } from "../primitives/fingerprint";
 import { sign } from "../signing/sign";
+import {
+  normalizePrincipalCollection,
+  type PrincipalCollection,
+  principalCollectionRoot,
+} from "./principalCollectionKeying";
 import { computePrincipalContainerGrantRoot } from "./principalContainerGrants";
 import { computePrincipalMemberEnvelopesRoot } from "./principalMemberEnvelopes";
 import { throwPrincipalPolicyValidationError } from "./principalPolicyValidationError";
-import {
-  comparePrincipalProjectionMembers,
-  comparePrincipalStateMembers,
-  hasDuplicateNormalizedPrincipalProjectionMembers,
-  hasDuplicateNormalizedPrincipalStateMembers,
-} from "./principalStateMembers";
 import type {
   ManagedRecipientPrincipalType,
   PrincipalProjectionMember,
@@ -26,10 +26,9 @@ import type {
 } from "./principalStateTypes";
 
 /*
- * A principal state is normalized, framed, and hashed by `@tearleads/core`
- * (`keying/principal/state.rs` there). What is here carries a state across
- * and gives back what the core answered. The collections a state commits to
- * are still normalized and hashed below, in TypeScript.
+ * Principal states are normalized, framed, and hashed by `@tearleads/core`
+ * (`keying/principal` there). What is here carries a state or a collection
+ * across and gives back what the core answered.
  */
 
 const TEXT_ENCODER = new TextEncoder();
@@ -130,32 +129,6 @@ export async function normalizeUnsignedPrincipalState(
   return principalStateOfFrame(principalStateFrame(state));
 }
 
-function encodeNormalizedPrincipalStateMembers(
-  normalizedMembers: ReadonlyArray<PrincipalStateMember>,
-): Uint8Array {
-  return TEXT_ENCODER.encode(
-    JSON.stringify(
-      normalizedMembers.map((member) => ({
-        userId: member.userId,
-      })),
-    ),
-  );
-}
-
-function encodeNormalizedPrincipalProjectionMembers(
-  normalizedMembers: ReadonlyArray<PrincipalProjectionMember>,
-): Uint8Array {
-  return TEXT_ENCODER.encode(
-    JSON.stringify(
-      normalizedMembers.map((member) => ({
-        userId: member.userId,
-        role: member.role,
-        identityBundleFingerprint: member.identityBundleFingerprint,
-      })),
-    ),
-  );
-}
-
 export function isManagedRecipientPrincipalType(
   value: string,
 ): value is ManagedRecipientPrincipalType {
@@ -168,12 +141,41 @@ export function isPrincipalProjectionRole(
   return value === "member" || value === "admin";
 }
 
+/** Members and projection members are a few dozen characters of JSON each. */
+const SMALL_ITEM_RUN_LENGTH = 2048;
+
+const MEMBERS: PrincipalCollection<PrincipalStateMember> = {
+  kind: PrincipalCollectionKind.MEMBERS,
+  runLength: SMALL_ITEM_RUN_LENGTH,
+  pick: (member) => ({ userId: member.userId }),
+  key: (member) => member.userId,
+  refuseOversize: () =>
+    throwPrincipalPolicyValidationError(
+      "invalid_shape",
+      "Principal state members are larger than a keying request carries",
+    ),
+};
+
+const PROJECTION: PrincipalCollection<PrincipalProjectionMember> = {
+  kind: PrincipalCollectionKind.PROJECTION,
+  runLength: SMALL_ITEM_RUN_LENGTH,
+  pick: (member) => ({
+    userId: member.userId,
+    role: member.role,
+    identityBundleFingerprint: member.identityBundleFingerprint,
+  }),
+  key: (member) => member.userId,
+  refuseOversize: () =>
+    throwPrincipalPolicyValidationError(
+      "invalid_shape",
+      "Principal projection is larger than a keying request carries",
+    ),
+};
+
 export function normalizePrincipalStateMembers(
   members: ReadonlyArray<PrincipalStateMember>,
 ): PrincipalStateMember[] {
-  return members
-    .map((member) => ({ userId: member.userId }))
-    .sort(comparePrincipalStateMembers);
+  return normalizePrincipalCollection(MEMBERS, members);
 }
 
 export function derivePrincipalProjectionMembers(
@@ -189,59 +191,26 @@ export function derivePrincipalProjectionMembers(
 export function normalizePrincipalProjectionMembers(
   members: ReadonlyArray<PrincipalProjectionMember>,
 ): PrincipalProjectionMember[] {
-  return members
-    .map((member) => {
-      if (
-        typeof member.identityBundleFingerprint !== "string" ||
-        !/^[a-f0-9]{64}$/u.test(member.identityBundleFingerprint)
-      ) {
-        throwPrincipalPolicyValidationError(
-          "invalid_shape",
-          "Principal projection identity bundle fingerprint must be lowercase SHA-256",
-        );
-      }
-      return {
-        userId: member.userId,
-        role: member.role,
-        identityBundleFingerprint: member.identityBundleFingerprint,
-      };
-    })
-    .sort(comparePrincipalProjectionMembers);
+  return normalizePrincipalCollection(PROJECTION, members);
 }
 
 export async function computePrincipalMembershipRoot(
   members: ReadonlyArray<PrincipalStateMember>,
 ): Promise<string> {
-  const normalizedMembers = normalizePrincipalStateMembers(members);
-
-  if (hasDuplicateNormalizedPrincipalStateMembers(normalizedMembers)) {
-    throw new Error("Principal state cannot contain duplicate members");
-  }
-
-  return toFingerprint(
-    encodeNormalizedPrincipalStateMembers(normalizedMembers),
-  );
+  return principalCollectionRoot(MEMBERS, members);
 }
 
 export async function computePrincipalProjectionRoot(
   members: ReadonlyArray<PrincipalProjectionMember>,
 ): Promise<string> {
-  const normalizedMembers = normalizePrincipalProjectionMembers(members);
-
-  if (hasDuplicateNormalizedPrincipalProjectionMembers(normalizedMembers)) {
-    throw new Error(
-      "Principal state projection cannot contain duplicate members",
-    );
-  }
-
-  return toFingerprint(
-    encodeNormalizedPrincipalProjectionMembers(normalizedMembers),
-  );
+  return principalCollectionRoot(PROJECTION, members);
 }
 
 export async function computePrincipalStatePayloadCiphertextHash(
   ciphertext: string,
 ): Promise<string> {
+  // SHA-256 of text, with no rule of its own: the same digest as a key
+  // fingerprint, which stays on WebCrypto because it is faster there.
   return toFingerprint(TEXT_ENCODER.encode(ciphertext));
 }
 

@@ -32,7 +32,7 @@ const SIGNATURE_MISMATCH: &str = "Principal state signature verification failed"
 
 /// The number, if `Number.isSafeInteger` accepts the value and it is at
 /// least one.
-fn positive_safe_integer(value: JsValue<'_>) -> Option<f64> {
+pub(super) fn positive_safe_integer(value: JsValue<'_>) -> Option<f64> {
     value.as_number().filter(|number| {
         number.is_finite() && number.fract() == 0.0 && (1.0..=MAX_SAFE_INTEGER).contains(number)
     })

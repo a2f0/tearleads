@@ -17,6 +17,8 @@ service PrincipalKeyingService {
   rpc NormalizePrincipalState(NormalizePrincipalStateRequest) returns (NormalizePrincipalStateResponse);
   rpc PrincipalStateHash(PrincipalStateHashRequest) returns (PrincipalStateHashResponse);
   rpc VerifySignedPrincipalState(VerifySignedPrincipalStateRequest) returns (VerifySignedPrincipalStateResponse);
+  rpc NormalizePrincipalCollection(NormalizePrincipalCollectionRequest) returns (NormalizePrincipalCollectionResponse);
+  rpc PrincipalCollectionRoot(PrincipalCollectionRootRequest) returns (PrincipalCollectionRootResponse);
   rpc OrganizationReplacementFrame(OrganizationReplacementFrameRequest) returns (OrganizationReplacementFrameResponse);
   rpc VerifyOrganizationReplacement(VerifyOrganizationReplacementRequest) returns (VerifyOrganizationReplacementResponse);
   rpc OrganizationLeaveRequestFrame(OrganizationLeaveRequestFrameRequest) returns (OrganizationLeaveRequestFrameResponse);
@@ -80,6 +82,76 @@ message VerifySignedPrincipalStateResponse {
   repeated SignatureObligation obligations = 1;
   oneof outcome {
     bytes value = 2;
+    KeyingRefusal refusal = 3;
+  }
+}
+
+// The collections a principal state commits to by a root.
+enum PrincipalCollectionKind {
+  PRINCIPAL_COLLECTION_KIND_UNSPECIFIED = 0;
+  // `{ userId }`, ordered by user id.
+  PRINCIPAL_COLLECTION_KIND_MEMBERS = 1;
+  // A member's wrapped principal key, ordered by user id.
+  PRINCIPAL_COLLECTION_KIND_MEMBER_ENVELOPES = 2;
+  // `{ userId, role, identityBundleFingerprint }`, ordered by user id.
+  PRINCIPAL_COLLECTION_KIND_PROJECTION = 3;
+  // `{ accessLevel, containerId }`, ordered by container id.
+  PRINCIPAL_COLLECTION_KIND_GRANTS = 4;
+}
+
+// A collection has no size limit, so one too long for a request crosses as
+// runs: consecutive stretches of the collection in its canonical order. The
+// core orders a run it is given, so a collection that fits one request
+// crosses as it is; of a longer one the caller orders the items and the core
+// refuses a run that does not follow the one before it.
+//
+// `after_key` is absent for a collection's first run. For a later run it is
+// the ordering key of the last item of the run before: a user id, or a
+// grant's container id.
+message NormalizePrincipalCollectionRequest {
+  PrincipalCollectionKind kind = 1;
+  ArtifactJson items = 2;
+  optional string after_key = 3;
+}
+
+// Where each item of a run stands once the run is normalized: `positions[i]`
+// is the index, in the run as it was given, of the item that is `i`th in
+// canonical order. Every item of the run is named once. A normalized item is
+// the item at that index, with the fields its root covers.
+message PrincipalCollectionOrder {
+  repeated uint32 positions = 1;
+}
+
+message NormalizePrincipalCollectionResponse {
+  oneof outcome {
+    PrincipalCollectionOrder order = 1;
+    KeyingRefusal refusal = 2;
+  }
+}
+
+// What a collection's root carries from one run to the next: the state of the
+// SHA-256 stream over the runs so far, and the ordering key of their last
+// item. It is valid only for the build of the core that produced it.
+message PrincipalCollectionCarry {
+  bytes hash_state = 1;
+  string last_key = 2;
+}
+
+// `carry` is absent for a collection's first run and is otherwise the carry
+// the run before was answered with. `more` says another run follows.
+message PrincipalCollectionRootRequest {
+  PrincipalCollectionKind kind = 1;
+  ArtifactJson items = 2;
+  PrincipalCollectionCarry carry = 3;
+  bool more = 4;
+}
+
+// `digest` is the root: the SHA-256 of the JSON text of the whole normalized
+// collection. A run that another follows is answered with `carry` instead.
+message PrincipalCollectionRootResponse {
+  oneof outcome {
+    bytes digest = 1;
+    PrincipalCollectionCarry carry = 2;
     KeyingRefusal refusal = 3;
   }
 }

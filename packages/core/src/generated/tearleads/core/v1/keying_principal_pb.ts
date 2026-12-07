@@ -2,8 +2,8 @@
 // @generated from file tearleads/core/v1/keying_principal.proto (package tearleads.core.v1, syntax proto3)
 /* eslint-disable */
 
-import type { GenFile, GenMessage, GenService } from "@bufbuild/protobuf/codegenv2";
-import { fileDesc, messageDesc, serviceDesc } from "@bufbuild/protobuf/codegenv2";
+import type { GenEnum, GenFile, GenMessage, GenService } from "@bufbuild/protobuf/codegenv2";
+import { enumDesc, fileDesc, messageDesc, serviceDesc } from "@bufbuild/protobuf/codegenv2";
 import type { ArtifactJson, KeyingRefusal, SignatureObligation } from "./keying_pb";
 import { file_tearleads_core_v1_keying } from "./keying_pb";
 import type { Message } from "@bufbuild/protobuf";
@@ -12,7 +12,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file tearleads/core/v1/keying_principal.proto.
  */
 export const file_tearleads_core_v1_keying_principal: GenFile = /*@__PURE__*/
-  fileDesc("Cih0ZWFybGVhZHMvY29yZS92MS9rZXlpbmdfcHJpbmNpcGFsLnByb3RvEhF0ZWFybGVhZHMuY29yZS52MSJSCiBQcmluY2lwYWxIaXN0b3J5SW5kZXhMZWFmUmVxdWVzdBIuCgVzdGF0ZRgBIAEoCzIfLnRlYXJsZWFkcy5jb3JlLnYxLkFydGlmYWN0SnNvbiJ1CiFQcmluY2lwYWxIaXN0b3J5SW5kZXhMZWFmUmVzcG9uc2USEAoGZGlnZXN0GAEgASgMSAASMwoHcmVmdXNhbBgCIAEoCzIgLnRlYXJsZWFkcy5jb3JlLnYxLktleWluZ1JlZnVzYWxIAEIJCgdvdXRjb21lIlAKHk5vcm1hbGl6ZVByaW5jaXBhbFN0YXRlUmVxdWVzdBIuCgVzdGF0ZRgBIAEoCzIfLnRlYXJsZWFkcy5jb3JlLnYxLkFydGlmYWN0SnNvbiJyCh9Ob3JtYWxpemVQcmluY2lwYWxTdGF0ZVJlc3BvbnNlEg8KBWZyYW1lGAEgASgMSAASMwoHcmVmdXNhbBgCIAEoCzIgLnRlYXJsZWFkcy5jb3JlLnYxLktleWluZ1JlZnVzYWxIAEIJCgdvdXRjb21lIksKGVByaW5jaXBhbFN0YXRlSGFzaFJlcXVlc3QSLgoFc3RhdGUYASABKAsyHy50ZWFybGVhZHMuY29yZS52MS5BcnRpZmFjdEpzb24ibgoaUHJpbmNpcGFsU3RhdGVIYXNoUmVzcG9uc2USEAoGZGlnZXN0GAEgASgMSAASMwoHcmVmdXNhbBgCIAEoCzIgLnRlYXJsZWFkcy5jb3JlLnYxLktleWluZ1JlZnVzYWxIAEIJCgdvdXRjb21lImcKIVZlcmlmeVNpZ25lZFByaW5jaXBhbFN0YXRlUmVxdWVzdBIuCgVzdGF0ZRgBIAEoCzIfLnRlYXJsZWFkcy5jb3JlLnYxLkFydGlmYWN0SnNvbhISCgpwdWJsaWNfa2V5GAIgASgMIrIBCiJWZXJpZnlTaWduZWRQcmluY2lwYWxTdGF0ZVJlc3BvbnNlEjsKC29ibGlnYXRpb25zGAEgAygLMiYudGVhcmxlYWRzLmNvcmUudjEuU2lnbmF0dXJlT2JsaWdhdGlvbhIPCgV2YWx1ZRgCIAEoDEgAEjMKB3JlZnVzYWwYAyABKAsyIC50ZWFybGVhZHMuY29yZS52MS5LZXlpbmdSZWZ1c2FsSABCCQoHb3V0Y29tZSJXCiNPcmdhbml6YXRpb25SZXBsYWNlbWVudEZyYW1lUmVxdWVzdBIwCgdwYXlsb2FkGAEgASgLMh8udGVhcmxlYWRzLmNvcmUudjEuQXJ0aWZhY3RKc29uIncKJE9yZ2FuaXphdGlvblJlcGxhY2VtZW50RnJhbWVSZXNwb25zZRIPCgVmcmFtZRgBIAEoDEgAEjMKB3JlZnVzYWwYAiABKAsyIC50ZWFybGVhZHMuY29yZS52MS5LZXlpbmdSZWZ1c2FsSABCCQoHb3V0Y29tZSJyCiRWZXJpZnlPcmdhbml6YXRpb25SZXBsYWNlbWVudFJlcXVlc3QSNgoNYXV0aG9yaXphdGlvbhgBIAEoCzIfLnRlYXJsZWFkcy5jb3JlLnYxLkFydGlmYWN0SnNvbhISCgpwdWJsaWNfa2V5GAIgASgMIiEKH09yZ2FuaXphdGlvblJlcGxhY2VtZW50VmVyaWZpZWQi6QEKJVZlcmlmeU9yZ2FuaXphdGlvblJlcGxhY2VtZW50UmVzcG9uc2USOwoLb2JsaWdhdGlvbnMYASADKAsyJi50ZWFybGVhZHMuY29yZS52MS5TaWduYXR1cmVPYmxpZ2F0aW9uEkMKBXZhbHVlGAIgASgLMjIudGVhcmxlYWRzLmNvcmUudjEuT3JnYW5pemF0aW9uUmVwbGFjZW1lbnRWZXJpZmllZEgAEjMKB3JlZnVzYWwYAyABKAsyIC50ZWFybGVhZHMuY29yZS52MS5LZXlpbmdSZWZ1c2FsSABCCQoHb3V0Y29tZSJYCiRPcmdhbml6YXRpb25MZWF2ZVJlcXVlc3RGcmFtZVJlcXVlc3QSMAoHcGF5bG9hZBgBIAEoCzIfLnRlYXJsZWFkcy5jb3JlLnYxLkFydGlmYWN0SnNvbiJ4CiVPcmdhbml6YXRpb25MZWF2ZVJlcXVlc3RGcmFtZVJlc3BvbnNlEg8KBWZyYW1lGAEgASgMSAASMwoHcmVmdXNhbBgCIAEoCzIgLnRlYXJsZWFkcy5jb3JlLnYxLktleWluZ1JlZnVzYWxIAEIJCgdvdXRjb21lMt8HChZQcmluY2lwYWxLZXlpbmdTZXJ2aWNlEoYBChlQcmluY2lwYWxIaXN0b3J5SW5kZXhMZWFmEjMudGVhcmxlYWRzLmNvcmUudjEuUHJpbmNpcGFsSGlzdG9yeUluZGV4TGVhZlJlcXVlc3QaNC50ZWFybGVhZHMuY29yZS52MS5QcmluY2lwYWxIaXN0b3J5SW5kZXhMZWFmUmVzcG9uc2USgAEKF05vcm1hbGl6ZVByaW5jaXBhbFN0YXRlEjEudGVhcmxlYWRzLmNvcmUudjEuTm9ybWFsaXplUHJpbmNpcGFsU3RhdGVSZXF1ZXN0GjIudGVhcmxlYWRzLmNvcmUudjEuTm9ybWFsaXplUHJpbmNpcGFsU3RhdGVSZXNwb25zZRJxChJQcmluY2lwYWxTdGF0ZUhhc2gSLC50ZWFybGVhZHMuY29yZS52MS5QcmluY2lwYWxTdGF0ZUhhc2hSZXF1ZXN0Gi0udGVhcmxlYWRzLmNvcmUudjEuUHJpbmNpcGFsU3RhdGVIYXNoUmVzcG9uc2USiQEKGlZlcmlmeVNpZ25lZFByaW5jaXBhbFN0YXRlEjQudGVhcmxlYWRzLmNvcmUudjEuVmVyaWZ5U2lnbmVkUHJpbmNpcGFsU3RhdGVSZXF1ZXN0GjUudGVhcmxlYWRzLmNvcmUudjEuVmVyaWZ5U2lnbmVkUHJpbmNpcGFsU3RhdGVSZXNwb25zZRKPAQocT3JnYW5pemF0aW9uUmVwbGFjZW1lbnRGcmFtZRI2LnRlYXJsZWFkcy5jb3JlLnYxLk9yZ2FuaXphdGlvblJlcGxhY2VtZW50RnJhbWVSZXF1ZXN0GjcudGVhcmxlYWRzLmNvcmUudjEuT3JnYW5pemF0aW9uUmVwbGFjZW1lbnRGcmFtZVJlc3BvbnNlEpIBCh1WZXJpZnlPcmdhbml6YXRpb25SZXBsYWNlbWVudBI3LnRlYXJsZWFkcy5jb3JlLnYxLlZlcmlmeU9yZ2FuaXphdGlvblJlcGxhY2VtZW50UmVxdWVzdBo4LnRlYXJsZWFkcy5jb3JlLnYxLlZlcmlmeU9yZ2FuaXphdGlvblJlcGxhY2VtZW50UmVzcG9uc2USkgEKHU9yZ2FuaXphdGlvbkxlYXZlUmVxdWVzdEZyYW1lEjcudGVhcmxlYWRzLmNvcmUudjEuT3JnYW5pemF0aW9uTGVhdmVSZXF1ZXN0RnJhbWVSZXF1ZXN0GjgudGVhcmxlYWRzLmNvcmUudjEuT3JnYW5pemF0aW9uTGVhdmVSZXF1ZXN0RnJhbWVSZXNwb25zZWIGcHJvdG8z", [file_tearleads_core_v1_keying]);
+  fileDesc("Cih0ZWFybGVhZHMvY29yZS92MS9rZXlpbmdfcHJpbmNpcGFsLnByb3RvEhF0ZWFybGVhZHMuY29yZS52MSJSCiBQcmluY2lwYWxIaXN0b3J5SW5kZXhMZWFmUmVxdWVzdBIuCgVzdGF0ZRgBIAEoCzIfLnRlYXJsZWFkcy5jb3JlLnYxLkFydGlmYWN0SnNvbiJ1CiFQcmluY2lwYWxIaXN0b3J5SW5kZXhMZWFmUmVzcG9uc2USEAoGZGlnZXN0GAEgASgMSAASMwoHcmVmdXNhbBgCIAEoCzIgLnRlYXJsZWFkcy5jb3JlLnYxLktleWluZ1JlZnVzYWxIAEIJCgdvdXRjb21lIlAKHk5vcm1hbGl6ZVByaW5jaXBhbFN0YXRlUmVxdWVzdBIuCgVzdGF0ZRgBIAEoCzIfLnRlYXJsZWFkcy5jb3JlLnYxLkFydGlmYWN0SnNvbiJyCh9Ob3JtYWxpemVQcmluY2lwYWxTdGF0ZVJlc3BvbnNlEg8KBWZyYW1lGAEgASgMSAASMwoHcmVmdXNhbBgCIAEoCzIgLnRlYXJsZWFkcy5jb3JlLnYxLktleWluZ1JlZnVzYWxIAEIJCgdvdXRjb21lIksKGVByaW5jaXBhbFN0YXRlSGFzaFJlcXVlc3QSLgoFc3RhdGUYASABKAsyHy50ZWFybGVhZHMuY29yZS52MS5BcnRpZmFjdEpzb24ibgoaUHJpbmNpcGFsU3RhdGVIYXNoUmVzcG9uc2USEAoGZGlnZXN0GAEgASgMSAASMwoHcmVmdXNhbBgCIAEoCzIgLnRlYXJsZWFkcy5jb3JlLnYxLktleWluZ1JlZnVzYWxIAEIJCgdvdXRjb21lImcKIVZlcmlmeVNpZ25lZFByaW5jaXBhbFN0YXRlUmVxdWVzdBIuCgVzdGF0ZRgBIAEoCzIfLnRlYXJsZWFkcy5jb3JlLnYxLkFydGlmYWN0SnNvbhISCgpwdWJsaWNfa2V5GAIgASgMIrIBCiJWZXJpZnlTaWduZWRQcmluY2lwYWxTdGF0ZVJlc3BvbnNlEjsKC29ibGlnYXRpb25zGAEgAygLMiYudGVhcmxlYWRzLmNvcmUudjEuU2lnbmF0dXJlT2JsaWdhdGlvbhIPCgV2YWx1ZRgCIAEoDEgAEjMKB3JlZnVzYWwYAyABKAsyIC50ZWFybGVhZHMuY29yZS52MS5LZXlpbmdSZWZ1c2FsSABCCQoHb3V0Y29tZSK1AQojTm9ybWFsaXplUHJpbmNpcGFsQ29sbGVjdGlvblJlcXVlc3QSOAoEa2luZBgBIAEoDjIqLnRlYXJsZWFkcy5jb3JlLnYxLlByaW5jaXBhbENvbGxlY3Rpb25LaW5kEi4KBWl0ZW1zGAIgASgLMh8udGVhcmxlYWRzLmNvcmUudjEuQXJ0aWZhY3RKc29uEhYKCWFmdGVyX2tleRgDIAEoCUgAiAEBQgwKCl9hZnRlcl9rZXkiLQoYUHJpbmNpcGFsQ29sbGVjdGlvbk9yZGVyEhEKCXBvc2l0aW9ucxgBIAMoDSKkAQokTm9ybWFsaXplUHJpbmNpcGFsQ29sbGVjdGlvblJlc3BvbnNlEjwKBW9yZGVyGAEgASgLMisudGVhcmxlYWRzLmNvcmUudjEuUHJpbmNpcGFsQ29sbGVjdGlvbk9yZGVySAASMwoHcmVmdXNhbBgCIAEoCzIgLnRlYXJsZWFkcy5jb3JlLnYxLktleWluZ1JlZnVzYWxIAEIJCgdvdXRjb21lIkAKGFByaW5jaXBhbENvbGxlY3Rpb25DYXJyeRISCgpoYXNoX3N0YXRlGAEgASgMEhAKCGxhc3Rfa2V5GAIgASgJItQBCh5QcmluY2lwYWxDb2xsZWN0aW9uUm9vdFJlcXVlc3QSOAoEa2luZBgBIAEoDjIqLnRlYXJsZWFkcy5jb3JlLnYxLlByaW5jaXBhbENvbGxlY3Rpb25LaW5kEi4KBWl0ZW1zGAIgASgLMh8udGVhcmxlYWRzLmNvcmUudjEuQXJ0aWZhY3RKc29uEjoKBWNhcnJ5GAMgASgLMisudGVhcmxlYWRzLmNvcmUudjEuUHJpbmNpcGFsQ29sbGVjdGlvbkNhcnJ5EgwKBG1vcmUYBCABKAgisQEKH1ByaW5jaXBhbENvbGxlY3Rpb25Sb290UmVzcG9uc2USEAoGZGlnZXN0GAEgASgMSAASPAoFY2FycnkYAiABKAsyKy50ZWFybGVhZHMuY29yZS52MS5QcmluY2lwYWxDb2xsZWN0aW9uQ2FycnlIABIzCgdyZWZ1c2FsGAMgASgLMiAudGVhcmxlYWRzLmNvcmUudjEuS2V5aW5nUmVmdXNhbEgAQgkKB291dGNvbWUiVwojT3JnYW5pemF0aW9uUmVwbGFjZW1lbnRGcmFtZVJlcXVlc3QSMAoHcGF5bG9hZBgBIAEoCzIfLnRlYXJsZWFkcy5jb3JlLnYxLkFydGlmYWN0SnNvbiJ3CiRPcmdhbml6YXRpb25SZXBsYWNlbWVudEZyYW1lUmVzcG9uc2USDwoFZnJhbWUYASABKAxIABIzCgdyZWZ1c2FsGAIgASgLMiAudGVhcmxlYWRzLmNvcmUudjEuS2V5aW5nUmVmdXNhbEgAQgkKB291dGNvbWUicgokVmVyaWZ5T3JnYW5pemF0aW9uUmVwbGFjZW1lbnRSZXF1ZXN0EjYKDWF1dGhvcml6YXRpb24YASABKAsyHy50ZWFybGVhZHMuY29yZS52MS5BcnRpZmFjdEpzb24SEgoKcHVibGljX2tleRgCIAEoDCIhCh9Pcmdhbml6YXRpb25SZXBsYWNlbWVudFZlcmlmaWVkIukBCiVWZXJpZnlPcmdhbml6YXRpb25SZXBsYWNlbWVudFJlc3BvbnNlEjsKC29ibGlnYXRpb25zGAEgAygLMiYudGVhcmxlYWRzLmNvcmUudjEuU2lnbmF0dXJlT2JsaWdhdGlvbhJDCgV2YWx1ZRgCIAEoCzIyLnRlYXJsZWFkcy5jb3JlLnYxLk9yZ2FuaXphdGlvblJlcGxhY2VtZW50VmVyaWZpZWRIABIzCgdyZWZ1c2FsGAMgASgLMiAudGVhcmxlYWRzLmNvcmUudjEuS2V5aW5nUmVmdXNhbEgAQgkKB291dGNvbWUiWAokT3JnYW5pemF0aW9uTGVhdmVSZXF1ZXN0RnJhbWVSZXF1ZXN0EjAKB3BheWxvYWQYASABKAsyHy50ZWFybGVhZHMuY29yZS52MS5BcnRpZmFjdEpzb24ieAolT3JnYW5pemF0aW9uTGVhdmVSZXF1ZXN0RnJhbWVSZXNwb25zZRIPCgVmcmFtZRgBIAEoDEgAEjMKB3JlZnVzYWwYAiABKAsyIC50ZWFybGVhZHMuY29yZS52MS5LZXlpbmdSZWZ1c2FsSABCCQoHb3V0Y29tZSrrAQoXUHJpbmNpcGFsQ29sbGVjdGlvbktpbmQSKQolUFJJTkNJUEFMX0NPTExFQ1RJT05fS0lORF9VTlNQRUNJRklFRBAAEiUKIVBSSU5DSVBBTF9DT0xMRUNUSU9OX0tJTkRfTUVNQkVSUxABEi4KKlBSSU5DSVBBTF9DT0xMRUNUSU9OX0tJTkRfTUVNQkVSX0VOVkVMT1BFUxACEigKJFBSSU5DSVBBTF9DT0xMRUNUSU9OX0tJTkRfUFJPSkVDVElPThADEiQKIFBSSU5DSVBBTF9DT0xMRUNUSU9OX0tJTkRfR1JBTlRTEAQy9AkKFlByaW5jaXBhbEtleWluZ1NlcnZpY2UShgEKGVByaW5jaXBhbEhpc3RvcnlJbmRleExlYWYSMy50ZWFybGVhZHMuY29yZS52MS5QcmluY2lwYWxIaXN0b3J5SW5kZXhMZWFmUmVxdWVzdBo0LnRlYXJsZWFkcy5jb3JlLnYxLlByaW5jaXBhbEhpc3RvcnlJbmRleExlYWZSZXNwb25zZRKAAQoXTm9ybWFsaXplUHJpbmNpcGFsU3RhdGUSMS50ZWFybGVhZHMuY29yZS52MS5Ob3JtYWxpemVQcmluY2lwYWxTdGF0ZVJlcXVlc3QaMi50ZWFybGVhZHMuY29yZS52MS5Ob3JtYWxpemVQcmluY2lwYWxTdGF0ZVJlc3BvbnNlEnEKElByaW5jaXBhbFN0YXRlSGFzaBIsLnRlYXJsZWFkcy5jb3JlLnYxLlByaW5jaXBhbFN0YXRlSGFzaFJlcXVlc3QaLS50ZWFybGVhZHMuY29yZS52MS5QcmluY2lwYWxTdGF0ZUhhc2hSZXNwb25zZRKJAQoaVmVyaWZ5U2lnbmVkUHJpbmNpcGFsU3RhdGUSNC50ZWFybGVhZHMuY29yZS52MS5WZXJpZnlTaWduZWRQcmluY2lwYWxTdGF0ZVJlcXVlc3QaNS50ZWFybGVhZHMuY29yZS52MS5WZXJpZnlTaWduZWRQcmluY2lwYWxTdGF0ZVJlc3BvbnNlEo8BChxOb3JtYWxpemVQcmluY2lwYWxDb2xsZWN0aW9uEjYudGVhcmxlYWRzLmNvcmUudjEuTm9ybWFsaXplUHJpbmNpcGFsQ29sbGVjdGlvblJlcXVlc3QaNy50ZWFybGVhZHMuY29yZS52MS5Ob3JtYWxpemVQcmluY2lwYWxDb2xsZWN0aW9uUmVzcG9uc2USgAEKF1ByaW5jaXBhbENvbGxlY3Rpb25Sb290EjEudGVhcmxlYWRzLmNvcmUudjEuUHJpbmNpcGFsQ29sbGVjdGlvblJvb3RSZXF1ZXN0GjIudGVhcmxlYWRzLmNvcmUudjEuUHJpbmNpcGFsQ29sbGVjdGlvblJvb3RSZXNwb25zZRKPAQocT3JnYW5pemF0aW9uUmVwbGFjZW1lbnRGcmFtZRI2LnRlYXJsZWFkcy5jb3JlLnYxLk9yZ2FuaXphdGlvblJlcGxhY2VtZW50RnJhbWVSZXF1ZXN0GjcudGVhcmxlYWRzLmNvcmUudjEuT3JnYW5pemF0aW9uUmVwbGFjZW1lbnRGcmFtZVJlc3BvbnNlEpIBCh1WZXJpZnlPcmdhbml6YXRpb25SZXBsYWNlbWVudBI3LnRlYXJsZWFkcy5jb3JlLnYxLlZlcmlmeU9yZ2FuaXphdGlvblJlcGxhY2VtZW50UmVxdWVzdBo4LnRlYXJsZWFkcy5jb3JlLnYxLlZlcmlmeU9yZ2FuaXphdGlvblJlcGxhY2VtZW50UmVzcG9uc2USkgEKHU9yZ2FuaXphdGlvbkxlYXZlUmVxdWVzdEZyYW1lEjcudGVhcmxlYWRzLmNvcmUudjEuT3JnYW5pemF0aW9uTGVhdmVSZXF1ZXN0RnJhbWVSZXF1ZXN0GjgudGVhcmxlYWRzLmNvcmUudjEuT3JnYW5pemF0aW9uTGVhdmVSZXF1ZXN0RnJhbWVSZXNwb25zZWIGcHJvdG8z", [file_tearleads_core_v1_keying]);
 
 /**
  * `state` is a signed principal state. The leaf covers its principal, version,
@@ -232,6 +232,193 @@ export const VerifySignedPrincipalStateResponseSchema: GenMessage<VerifySignedPr
   messageDesc(file_tearleads_core_v1_keying_principal, 7);
 
 /**
+ * A collection has no size limit, so one too long for a request crosses as
+ * runs: consecutive stretches of the collection in its canonical order. The
+ * core orders a run it is given, so a collection that fits one request
+ * crosses as it is; of a longer one the caller orders the items and the core
+ * refuses a run that does not follow the one before it.
+ *
+ * `after_key` is absent for a collection's first run. For a later run it is
+ * the ordering key of the last item of the run before: a user id, or a
+ * grant's container id.
+ *
+ * @generated from message tearleads.core.v1.NormalizePrincipalCollectionRequest
+ */
+export type NormalizePrincipalCollectionRequest = Message<"tearleads.core.v1.NormalizePrincipalCollectionRequest"> & {
+  /**
+   * @generated from field: tearleads.core.v1.PrincipalCollectionKind kind = 1;
+   */
+  kind: PrincipalCollectionKind;
+
+  /**
+   * @generated from field: tearleads.core.v1.ArtifactJson items = 2;
+   */
+  items?: ArtifactJson | undefined;
+
+  /**
+   * @generated from field: optional string after_key = 3;
+   */
+  afterKey?: string | undefined;
+};
+
+/**
+ * Describes the message tearleads.core.v1.NormalizePrincipalCollectionRequest.
+ * Use `create(NormalizePrincipalCollectionRequestSchema)` to create a new message.
+ */
+export const NormalizePrincipalCollectionRequestSchema: GenMessage<NormalizePrincipalCollectionRequest> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_principal, 8);
+
+/**
+ * Where each item of a run stands once the run is normalized: `positions[i]`
+ * is the index, in the run as it was given, of the item that is `i`th in
+ * canonical order. Every item of the run is named once. A normalized item is
+ * the item at that index, with the fields its root covers.
+ *
+ * @generated from message tearleads.core.v1.PrincipalCollectionOrder
+ */
+export type PrincipalCollectionOrder = Message<"tearleads.core.v1.PrincipalCollectionOrder"> & {
+  /**
+   * @generated from field: repeated uint32 positions = 1;
+   */
+  positions: number[];
+};
+
+/**
+ * Describes the message tearleads.core.v1.PrincipalCollectionOrder.
+ * Use `create(PrincipalCollectionOrderSchema)` to create a new message.
+ */
+export const PrincipalCollectionOrderSchema: GenMessage<PrincipalCollectionOrder> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_principal, 9);
+
+/**
+ * @generated from message tearleads.core.v1.NormalizePrincipalCollectionResponse
+ */
+export type NormalizePrincipalCollectionResponse = Message<"tearleads.core.v1.NormalizePrincipalCollectionResponse"> & {
+  /**
+   * @generated from oneof tearleads.core.v1.NormalizePrincipalCollectionResponse.outcome
+   */
+  outcome: {
+    /**
+     * @generated from field: tearleads.core.v1.PrincipalCollectionOrder order = 1;
+     */
+    value: PrincipalCollectionOrder;
+    case: "order";
+  } | {
+    /**
+     * @generated from field: tearleads.core.v1.KeyingRefusal refusal = 2;
+     */
+    value: KeyingRefusal;
+    case: "refusal";
+  } | { case: undefined; value?: undefined };
+};
+
+/**
+ * Describes the message tearleads.core.v1.NormalizePrincipalCollectionResponse.
+ * Use `create(NormalizePrincipalCollectionResponseSchema)` to create a new message.
+ */
+export const NormalizePrincipalCollectionResponseSchema: GenMessage<NormalizePrincipalCollectionResponse> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_principal, 10);
+
+/**
+ * What a collection's root carries from one run to the next: the state of the
+ * SHA-256 stream over the runs so far, and the ordering key of their last
+ * item. It is valid only for the build of the core that produced it.
+ *
+ * @generated from message tearleads.core.v1.PrincipalCollectionCarry
+ */
+export type PrincipalCollectionCarry = Message<"tearleads.core.v1.PrincipalCollectionCarry"> & {
+  /**
+   * @generated from field: bytes hash_state = 1;
+   */
+  hashState: Uint8Array;
+
+  /**
+   * @generated from field: string last_key = 2;
+   */
+  lastKey: string;
+};
+
+/**
+ * Describes the message tearleads.core.v1.PrincipalCollectionCarry.
+ * Use `create(PrincipalCollectionCarrySchema)` to create a new message.
+ */
+export const PrincipalCollectionCarrySchema: GenMessage<PrincipalCollectionCarry> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_principal, 11);
+
+/**
+ * `carry` is absent for a collection's first run and is otherwise the carry
+ * the run before was answered with. `more` says another run follows.
+ *
+ * @generated from message tearleads.core.v1.PrincipalCollectionRootRequest
+ */
+export type PrincipalCollectionRootRequest = Message<"tearleads.core.v1.PrincipalCollectionRootRequest"> & {
+  /**
+   * @generated from field: tearleads.core.v1.PrincipalCollectionKind kind = 1;
+   */
+  kind: PrincipalCollectionKind;
+
+  /**
+   * @generated from field: tearleads.core.v1.ArtifactJson items = 2;
+   */
+  items?: ArtifactJson | undefined;
+
+  /**
+   * @generated from field: tearleads.core.v1.PrincipalCollectionCarry carry = 3;
+   */
+  carry?: PrincipalCollectionCarry | undefined;
+
+  /**
+   * @generated from field: bool more = 4;
+   */
+  more: boolean;
+};
+
+/**
+ * Describes the message tearleads.core.v1.PrincipalCollectionRootRequest.
+ * Use `create(PrincipalCollectionRootRequestSchema)` to create a new message.
+ */
+export const PrincipalCollectionRootRequestSchema: GenMessage<PrincipalCollectionRootRequest> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_principal, 12);
+
+/**
+ * `digest` is the root: the SHA-256 of the JSON text of the whole normalized
+ * collection. A run that another follows is answered with `carry` instead.
+ *
+ * @generated from message tearleads.core.v1.PrincipalCollectionRootResponse
+ */
+export type PrincipalCollectionRootResponse = Message<"tearleads.core.v1.PrincipalCollectionRootResponse"> & {
+  /**
+   * @generated from oneof tearleads.core.v1.PrincipalCollectionRootResponse.outcome
+   */
+  outcome: {
+    /**
+     * @generated from field: bytes digest = 1;
+     */
+    value: Uint8Array;
+    case: "digest";
+  } | {
+    /**
+     * @generated from field: tearleads.core.v1.PrincipalCollectionCarry carry = 2;
+     */
+    value: PrincipalCollectionCarry;
+    case: "carry";
+  } | {
+    /**
+     * @generated from field: tearleads.core.v1.KeyingRefusal refusal = 3;
+     */
+    value: KeyingRefusal;
+    case: "refusal";
+  } | { case: undefined; value?: undefined };
+};
+
+/**
+ * Describes the message tearleads.core.v1.PrincipalCollectionRootResponse.
+ * Use `create(PrincipalCollectionRootResponseSchema)` to create a new message.
+ */
+export const PrincipalCollectionRootResponseSchema: GenMessage<PrincipalCollectionRootResponse> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_principal, 13);
+
+/**
  * `payload` is an organization replacement authorization without its
  * signature.
  *
@@ -249,7 +436,7 @@ export type OrganizationReplacementFrameRequest = Message<"tearleads.core.v1.Org
  * Use `create(OrganizationReplacementFrameRequestSchema)` to create a new message.
  */
 export const OrganizationReplacementFrameRequestSchema: GenMessage<OrganizationReplacementFrameRequest> = /*@__PURE__*/
-  messageDesc(file_tearleads_core_v1_keying_principal, 8);
+  messageDesc(file_tearleads_core_v1_keying_principal, 14);
 
 /**
  * `frame` is the bytes the authorization's signature covers: canonical JSON
@@ -281,7 +468,7 @@ export type OrganizationReplacementFrameResponse = Message<"tearleads.core.v1.Or
  * Use `create(OrganizationReplacementFrameResponseSchema)` to create a new message.
  */
 export const OrganizationReplacementFrameResponseSchema: GenMessage<OrganizationReplacementFrameResponse> = /*@__PURE__*/
-  messageDesc(file_tearleads_core_v1_keying_principal, 9);
+  messageDesc(file_tearleads_core_v1_keying_principal, 15);
 
 /**
  * `authorization` is an organization replacement authorization its schema has
@@ -306,7 +493,7 @@ export type VerifyOrganizationReplacementRequest = Message<"tearleads.core.v1.Ve
  * Use `create(VerifyOrganizationReplacementRequestSchema)` to create a new message.
  */
 export const VerifyOrganizationReplacementRequestSchema: GenMessage<VerifyOrganizationReplacementRequest> = /*@__PURE__*/
-  messageDesc(file_tearleads_core_v1_keying_principal, 10);
+  messageDesc(file_tearleads_core_v1_keying_principal, 16);
 
 /**
  * The authorization stands as it was given if the one obligation holds: its
@@ -322,7 +509,7 @@ export type OrganizationReplacementVerified = Message<"tearleads.core.v1.Organiz
  * Use `create(OrganizationReplacementVerifiedSchema)` to create a new message.
  */
 export const OrganizationReplacementVerifiedSchema: GenMessage<OrganizationReplacementVerified> = /*@__PURE__*/
-  messageDesc(file_tearleads_core_v1_keying_principal, 11);
+  messageDesc(file_tearleads_core_v1_keying_principal, 17);
 
 /**
  * @generated from message tearleads.core.v1.VerifyOrganizationReplacementResponse
@@ -356,7 +543,7 @@ export type VerifyOrganizationReplacementResponse = Message<"tearleads.core.v1.V
  * Use `create(VerifyOrganizationReplacementResponseSchema)` to create a new message.
  */
 export const VerifyOrganizationReplacementResponseSchema: GenMessage<VerifyOrganizationReplacementResponse> = /*@__PURE__*/
-  messageDesc(file_tearleads_core_v1_keying_principal, 12);
+  messageDesc(file_tearleads_core_v1_keying_principal, 18);
 
 /**
  * `payload` is an organization leave request without its signature.
@@ -375,7 +562,7 @@ export type OrganizationLeaveRequestFrameRequest = Message<"tearleads.core.v1.Or
  * Use `create(OrganizationLeaveRequestFrameRequestSchema)` to create a new message.
  */
 export const OrganizationLeaveRequestFrameRequestSchema: GenMessage<OrganizationLeaveRequestFrameRequest> = /*@__PURE__*/
-  messageDesc(file_tearleads_core_v1_keying_principal, 13);
+  messageDesc(file_tearleads_core_v1_keying_principal, 19);
 
 /**
  * `frame` is the bytes the request's signature covers: canonical JSON of its
@@ -407,7 +594,53 @@ export type OrganizationLeaveRequestFrameResponse = Message<"tearleads.core.v1.O
  * Use `create(OrganizationLeaveRequestFrameResponseSchema)` to create a new message.
  */
 export const OrganizationLeaveRequestFrameResponseSchema: GenMessage<OrganizationLeaveRequestFrameResponse> = /*@__PURE__*/
-  messageDesc(file_tearleads_core_v1_keying_principal, 14);
+  messageDesc(file_tearleads_core_v1_keying_principal, 20);
+
+/**
+ * The collections a principal state commits to by a root.
+ *
+ * @generated from enum tearleads.core.v1.PrincipalCollectionKind
+ */
+export enum PrincipalCollectionKind {
+  /**
+   * @generated from enum value: PRINCIPAL_COLLECTION_KIND_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * `{ userId }`, ordered by user id.
+   *
+   * @generated from enum value: PRINCIPAL_COLLECTION_KIND_MEMBERS = 1;
+   */
+  MEMBERS = 1,
+
+  /**
+   * A member's wrapped principal key, ordered by user id.
+   *
+   * @generated from enum value: PRINCIPAL_COLLECTION_KIND_MEMBER_ENVELOPES = 2;
+   */
+  MEMBER_ENVELOPES = 2,
+
+  /**
+   * `{ userId, role, identityBundleFingerprint }`, ordered by user id.
+   *
+   * @generated from enum value: PRINCIPAL_COLLECTION_KIND_PROJECTION = 3;
+   */
+  PROJECTION = 3,
+
+  /**
+   * `{ accessLevel, containerId }`, ordered by container id.
+   *
+   * @generated from enum value: PRINCIPAL_COLLECTION_KIND_GRANTS = 4;
+   */
+  GRANTS = 4,
+}
+
+/**
+ * Describes the enum tearleads.core.v1.PrincipalCollectionKind.
+ */
+export const PrincipalCollectionKindSchema: GenEnum<PrincipalCollectionKind> = /*@__PURE__*/
+  enumDesc(file_tearleads_core_v1_keying_principal, 0);
 
 /**
  * Verification of the artifacts that say who a group or an organization is:
@@ -453,6 +686,22 @@ export const PrincipalKeyingService: GenService<{
     methodKind: "unary";
     input: typeof VerifySignedPrincipalStateRequestSchema;
     output: typeof VerifySignedPrincipalStateResponseSchema;
+  },
+  /**
+   * @generated from rpc tearleads.core.v1.PrincipalKeyingService.NormalizePrincipalCollection
+   */
+  normalizePrincipalCollection: {
+    methodKind: "unary";
+    input: typeof NormalizePrincipalCollectionRequestSchema;
+    output: typeof NormalizePrincipalCollectionResponseSchema;
+  },
+  /**
+   * @generated from rpc tearleads.core.v1.PrincipalKeyingService.PrincipalCollectionRoot
+   */
+  principalCollectionRoot: {
+    methodKind: "unary";
+    input: typeof PrincipalCollectionRootRequestSchema;
+    output: typeof PrincipalCollectionRootResponseSchema;
   },
   /**
    * @generated from rpc tearleads.core.v1.PrincipalKeyingService.OrganizationReplacementFrame

@@ -5,25 +5,46 @@
 //! [`read_artifact`]. A refusal is an answer, carried in the response; only a
 //! request that is not well-formed is an RPC error.
 
+use tearleads_proto::v1 as proto;
 use tearleads_proto::v1::{
+    NormalizePrincipalCollectionRequest, NormalizePrincipalCollectionResponse,
     NormalizePrincipalStateRequest, NormalizePrincipalStateResponse,
     OrganizationLeaveRequestFrameRequest, OrganizationLeaveRequestFrameResponse,
     OrganizationReplacementFrameRequest, OrganizationReplacementFrameResponse,
-    OrganizationReplacementVerified, PrincipalHistoryIndexLeafRequest,
+    OrganizationReplacementVerified, PrincipalCollectionRootRequest,
+    PrincipalCollectionRootResponse, PrincipalHistoryIndexLeafRequest,
     PrincipalHistoryIndexLeafResponse, PrincipalKeyingServiceHandler, PrincipalStateHashRequest,
     PrincipalStateHashResponse, VerifyOrganizationReplacementRequest,
     VerifyOrganizationReplacementResponse, VerifySignedPrincipalStateRequest,
-    VerifySignedPrincipalStateResponse, normalize_principal_state_response,
-    organization_leave_request_frame_response, organization_replacement_frame_response,
+    VerifySignedPrincipalStateResponse, normalize_principal_collection_response,
+    normalize_principal_state_response, organization_leave_request_frame_response,
+    organization_replacement_frame_response, principal_collection_root_response,
     principal_history_index_leaf_response, principal_state_hash_response,
     verify_organization_replacement_response, verify_signed_principal_state_response,
 };
 
 use crate::CoreError;
-use crate::keying::principal::{self, PrincipalState};
+use crate::keying::principal::{
+    self, CollectionCarry, PrincipalCollectionKind, PrincipalState, RootStep,
+};
 use crate::keying::{Obligations, read_artifact};
 
 pub(super) struct PrincipalKeyingHandler;
+
+/// The kind of collection a request names.
+fn collection_kind(kind: i32) -> Result<PrincipalCollectionKind, CoreError> {
+    match proto::PrincipalCollectionKind::try_from(kind) {
+        Ok(proto::PrincipalCollectionKind::Members) => Ok(PrincipalCollectionKind::Members),
+        Ok(proto::PrincipalCollectionKind::MemberEnvelopes) => {
+            Ok(PrincipalCollectionKind::MemberEnvelopes)
+        }
+        Ok(proto::PrincipalCollectionKind::Projection) => Ok(PrincipalCollectionKind::Projection),
+        Ok(proto::PrincipalCollectionKind::Grants) => Ok(PrincipalCollectionKind::Grants),
+        Ok(proto::PrincipalCollectionKind::Unspecified) | Err(_) => Err(
+            CoreError::InvalidArgument("kind must name a principal collection".to_owned()),
+        ),
+    }
+}
 
 impl PrincipalKeyingServiceHandler for PrincipalKeyingHandler {
     type Error = CoreError;
@@ -108,6 +129,77 @@ impl PrincipalKeyingServiceHandler for PrincipalKeyingHandler {
         })
     }
 
+    fn normalize_principal_collection(
+        &self,
+        request: NormalizePrincipalCollectionRequest,
+    ) -> Result<NormalizePrincipalCollectionResponse, Self::Error> {
+        use normalize_principal_collection_response::Outcome;
+        let kind = collection_kind(request.kind)?;
+        // A run that does not follow the one before it is a malformed
+        // request. It is kept apart from the verifier's answer, which
+        // `read_artifact` must see as the refusal or the value it is.
+        let mut malformed = None;
+        let answer = read_artifact(request.items.as_ref(), "items", |items| {
+            kind.normalized_order(items, request.after_key.as_deref())
+                .unwrap_or_else(|error| {
+                    malformed = Some(error);
+                    Ok(Vec::new())
+                })
+        })?;
+        if let Some(error) = malformed {
+            return Err(error);
+        }
+        Ok(NormalizePrincipalCollectionResponse {
+            outcome: Some(match answer {
+                Ok(order) => Outcome::Order(proto::PrincipalCollectionOrder {
+                    positions: order
+                        .into_iter()
+                        .map(u32::try_from)
+                        .collect::<Result<_, _>>()
+                        .map_err(|_| {
+                            CoreError::InvalidArgument(
+                                "items holds more than a run of a collection may".to_owned(),
+                            )
+                        })?,
+                }),
+                Err(refusal) => Outcome::Refusal(refusal.into()),
+            }),
+        })
+    }
+
+    fn principal_collection_root(
+        &self,
+        request: PrincipalCollectionRootRequest,
+    ) -> Result<PrincipalCollectionRootResponse, Self::Error> {
+        use principal_collection_root_response::Outcome;
+        let kind = collection_kind(request.kind)?;
+        let carry = request.carry.map(|carry| CollectionCarry {
+            hash_state: carry.hash_state,
+            last_key: carry.last_key,
+        });
+        let mut malformed = None;
+        let answer = read_artifact(request.items.as_ref(), "items", |items| {
+            kind.root_run(items, carry.as_ref(), request.more)
+                .unwrap_or_else(|error| {
+                    malformed = Some(error);
+                    Ok(RootStep::Root([0; 32]))
+                })
+        })?;
+        if let Some(error) = malformed {
+            return Err(error);
+        }
+        Ok(PrincipalCollectionRootResponse {
+            outcome: Some(match answer {
+                Ok(RootStep::Root(digest)) => Outcome::Digest(digest.to_vec()),
+                Ok(RootStep::Carry(carry)) => Outcome::Carry(proto::PrincipalCollectionCarry {
+                    hash_state: carry.hash_state,
+                    last_key: carry.last_key,
+                }),
+                Err(refusal) => Outcome::Refusal(refusal.into()),
+            }),
+        })
+    }
+
     fn organization_replacement_frame(
         &self,
         request: OrganizationReplacementFrameRequest,
@@ -171,3 +263,7 @@ mod tests;
 #[cfg(test)]
 #[path = "keying_principal_port_tests.rs"]
 mod port_tests;
+
+#[cfg(test)]
+#[path = "keying_principal_collection_tests.rs"]
+mod collection_tests;

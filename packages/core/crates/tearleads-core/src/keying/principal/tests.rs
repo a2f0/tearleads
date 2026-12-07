@@ -14,6 +14,8 @@ fn the_history_index_leaf_answers_as_the_typescript_did() {
     assert!(ran > 150, "{ran} vectors ran");
 }
 
+#[path = "collection_tests.rs"]
+mod collection_tests;
 #[path = "port_tests.rs"]
 mod port_tests;
 #[path = "vector_tests.rs"]
