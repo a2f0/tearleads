@@ -11,7 +11,7 @@ use tearleads_proto::v1::{
     AccessManifestCheckpointAccepted, AccessManifestCheckpointPath,
     CheckAccessManifestLocalCheckpointRequest, CheckAccessManifestLocalCheckpointResponse,
     ContainerAccessStructuralHashRequest, ContainerAccessStructuralHashResponse,
-    ContainerKeyingServiceHandler, NormalizeIdentityStateHeadRequest,
+    ContainerKeyingServiceHandler, IdentityStateHeadValue, NormalizeIdentityStateHeadRequest,
     NormalizeIdentityStateHeadResponse, NormalizeReferencedPrincipalHeadRequest,
     NormalizeReferencedPrincipalHeadResponse, NormalizeReferencedPrincipalHeadsRequest,
     NormalizeReferencedPrincipalHeadsResponse, ReadAccessManifestRequest,
@@ -23,8 +23,8 @@ use tearleads_proto::v1::{
 
 use crate::CoreError;
 use crate::keying::container::access::{
-    self, AccessEvent, AccessEventBody, IdentityStateHead, ReferencedPrincipalHead,
-    UnsignedAccessEvent, wire,
+    self, AccessEvent, AccessEventBody, IdentityCheckpointStanding, IdentityStateHead,
+    ReferencedPrincipalHead, UnsignedAccessEvent, wire,
 };
 use crate::keying::{
     Draft, JsValue, KeyingResult, Obligations, container, read_artifact, read_artifacts,
@@ -53,6 +53,12 @@ fn path_within_one_part(path: &AccessManifestCheckpointPath) -> Result<(), CoreE
         ));
     }
     Ok(())
+}
+
+/// A head as its answer carries it, refused if canonical JSON cannot say it.
+fn identity_head_answer(head: &IdentityStateHead<'_>) -> KeyingResult<IdentityStateHeadValue> {
+    head.draft().guard(ANSWER)?;
+    Ok(head.into())
 }
 
 /// Answers `VerifyAccessEvent` for an event whose body is `body`.
@@ -247,6 +253,11 @@ impl ContainerKeyingServiceHandler for ContainerKeyingHandler {
         if checkpoint.is_some_and(|path| path.more || path.resume.is_some()) {
             return Err(invalid("checkpoint must be a whole path"));
         }
+        // A path names its checkpoint, whatever value that is: a path with
+        // none would read as a manifest held to nothing.
+        if checkpoint.is_some_and(|path| path.local_checkpoint.is_none()) {
+            return Err(invalid("local_checkpoint is required"));
+        }
         checkpoint.map_or(Ok(()), path_within_one_part)?;
         let predecessors = wire::links(checkpoint);
         let answer = wire::read_manifest(
@@ -308,9 +319,7 @@ impl ContainerKeyingServiceHandler for ContainerKeyingHandler {
     ) -> Result<NormalizeIdentityStateHeadResponse, Self::Error> {
         use tearleads_proto::v1::normalize_identity_state_head_response::Outcome;
         let answer = read_artifact(request.head.as_ref(), "head", |head| {
-            let head = IdentityStateHead::normalize(head)?;
-            head.draft().guard(ANSWER)?;
-            Ok((&head).into())
+            identity_head_answer(&IdentityStateHead::normalize(head)?)
         })?;
         Ok(NormalizeIdentityStateHeadResponse {
             outcome: Some(match answer {
@@ -325,23 +334,38 @@ impl ContainerKeyingServiceHandler for ContainerKeyingHandler {
         request: VerifyIdentityStateCheckpointRequest,
     ) -> Result<VerifyIdentityStateCheckpointResponse, Self::Error> {
         use tearleads_proto::v1::verify_identity_state_checkpoint_response::Outcome;
-        let answer = read_artifacts(
-            [
-                (request.head.as_ref(), "head"),
-                (request.local_checkpoint.as_ref(), "local_checkpoint"),
-                (
-                    request.checkpoint_predecessors.as_ref(),
-                    "checkpoint_predecessors",
-                ),
-            ],
-            |[head, local_checkpoint, predecessors]| {
-                let head =
-                    access::verify_identity_state_checkpoint(head, local_checkpoint, predecessors)?;
-                head.draft().guard(ANSWER)?;
-                Ok((&head).into())
-            },
-        )?;
+        let head = (request.head.as_ref(), "head");
+        let local_checkpoint = (request.local_checkpoint.as_ref(), "local_checkpoint");
+        let mut chain_pending = false;
+        let answer = match request.checkpoint_predecessors.as_ref() {
+            Some(predecessors) => read_artifacts(
+                [
+                    head,
+                    local_checkpoint,
+                    (Some(predecessors), "checkpoint_predecessors"),
+                ],
+                |[head, local_checkpoint, predecessors]| {
+                    identity_head_answer(&access::verify_identity_state_checkpoint(
+                        head,
+                        local_checkpoint,
+                        predecessors,
+                    )?)
+                },
+            )?,
+            // Without its predecessors, a head ahead of its checkpoint is
+            // answered as pending and never as accepted.
+            None => read_artifacts([head, local_checkpoint], |[head, local_checkpoint]| {
+                match access::identity_checkpoint_standing(head, local_checkpoint)? {
+                    IdentityCheckpointStanding::Settled(head) => identity_head_answer(&head),
+                    IdentityCheckpointStanding::Ahead(head, _) => {
+                        chain_pending = true;
+                        identity_head_answer(&head)
+                    }
+                }
+            })?,
+        };
         Ok(VerifyIdentityStateCheckpointResponse {
+            chain_pending: chain_pending && answer.is_ok(),
             outcome: Some(match answer {
                 Ok(value) => Outcome::Value(value),
                 Err(refusal) => Outcome::Refusal(refusal.into()),
@@ -354,3 +378,7 @@ impl ContainerKeyingServiceHandler for ContainerKeyingHandler {
 #[cfg(test)]
 #[path = "keying_container_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "keying_container_access_tests.rs"]
+mod access_tests;

@@ -232,7 +232,7 @@ fn a_part_that_carries_nothing_is_not_an_answer() {
 
     // Nor is a path that resumes at or before its checkpoint: it would skip
     // what a manifest at the checkpoint's epoch is held to.
-    for expected_epoch in [1.0, 0.0, f64::NAN] {
+    for expected_epoch in [1.0, 0.0, 2.5, f64::INFINITY, f64::NAN] {
         let refusal = read_artifact(
             Some(&artifact(checkpoint)),
             "checkpoint",

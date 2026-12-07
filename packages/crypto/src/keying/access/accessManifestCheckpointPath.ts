@@ -121,10 +121,21 @@ export function checkLocalCheckpoint(
     if (outcome.case !== "value") {
       throwCoreRefusal(outcome.value);
     }
-    // No resumption: the path is done, or nothing was left to check.
-    if (!more || !outcome.value.resume) {
+    if (!more) {
       return;
     }
-    resume = outcome.value.resume;
+    const next = outcome.value.resume;
+    if (!next) {
+      // Only the first part may be answered as settled: there is no
+      // checkpoint, or the manifest is the checkpoint's. A part that
+      // resumed has links left to hold, so no resumption there is a fault.
+      if (resume !== undefined) {
+        throw new Error(
+          "@tearleads/core did not say where a checkpoint path resumes",
+        );
+      }
+      return;
+    }
+    resume = next;
   }
 }

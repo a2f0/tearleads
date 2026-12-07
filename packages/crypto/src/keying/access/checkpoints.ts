@@ -14,7 +14,11 @@ import type {
   AccessManifest,
   AccessManifestCheckpoint,
 } from "./accessManifestTypes";
-import { checkpointToCross, listArtifactBound } from "./accessWire";
+import {
+  checkpointToCross,
+  encodeIfItFits,
+  listArtifactBound,
+} from "./accessWire";
 import type {
   IdentityStateHead,
   VerifiedIdentityState,
@@ -72,19 +76,30 @@ export async function verifyIdentityStateCheckpoint({
   KeyingVerificationResult<VerifiedIdentityState>
 > {
   return runVerifier(async () => {
-    const { outcome } = containerKeyingClient.verifyIdentityStateCheckpoint({
-      head: encodeArtifactJson(head, HEAD_BOUND),
-      localCheckpoint: encodeArtifactJson(
-        checkpointToCross(localCheckpoint),
-        IDENTITY_CHECKPOINT_BOUND,
-      ),
-      checkpointPredecessors: encodeArtifactJson(
-        checkpointPredecessors,
-        PREDECESSORS_BOUND,
-      ),
-    });
+    // Predecessors too long to cross are left out, and the core answers
+    // what the head and its checkpoint decide without them. Only a head
+    // that needs them is then refused for their length, where the
+    // TypeScript read them: after everything else.
+    const predecessors = encodeIfItFits(checkpointPredecessors);
+    const { chainPending, outcome } =
+      containerKeyingClient.verifyIdentityStateCheckpoint({
+        head: encodeArtifactJson(head, HEAD_BOUND),
+        localCheckpoint: encodeArtifactJson(
+          checkpointToCross(localCheckpoint),
+          IDENTITY_CHECKPOINT_BOUND,
+        ),
+        ...(predecessors && { checkpointPredecessors: predecessors }),
+      });
     if (outcome.case !== "value") {
       return throwCoreRefusal(outcome.value);
+    }
+    if (chainPending) {
+      if (predecessors) {
+        throw new Error(
+          "@tearleads/core left an identity state chain it was given unread",
+        );
+      }
+      return PREDECESSORS_BOUND.refuseOversize();
     }
     const normalizedHead = identityStateHeadFromValue(outcome.value);
     const { identityId, version, stateHash } = normalizedHead;

@@ -105,6 +105,31 @@ describe("a checkpoint path too long to cross whole", () => {
     ).toThrow("access manifest chain does not extend the local checkpoint");
   });
 
+  test("is not accepted on a part the core does not resume", () => {
+    const check_ = containerKeyingClient.checkAccessManifestLocalCheckpoint;
+    let parts = 0;
+    spyOn(
+      containerKeyingClient,
+      "checkAccessManifestLocalCheckpoint",
+    ).mockImplementation((request) => {
+      parts += 1;
+      const answer = check_(request);
+      // The second part is answered without where the third resumes.
+      return parts === 2 && answer.outcome.case === "value"
+        ? {
+            ...answer,
+            outcome: {
+              case: "value",
+              value: { ...answer.outcome.value, resume: undefined },
+            },
+          }
+        : answer;
+    });
+    expect(() => check(path)).toThrow(
+      "did not say where a checkpoint path resumes",
+    );
+  });
+
   test("is not read for a manifest at its checkpoint", () => {
     const calls = spyOn(
       containerKeyingClient,
@@ -227,5 +252,61 @@ describe("a checkpoint that is an infinity", () => {
         checkpointPredecessors: undefined,
       }),
     ).not.toThrow();
+  });
+});
+
+describe("identity predecessors too long to cross", () => {
+  const headAt = (version: number) => ({
+    identityId: "identity-1",
+    version,
+    stateHash: hash(version.toString(16).padStart(2, "0").slice(-2)),
+    previousStateHash:
+      version === 1
+        ? null
+        : hash((version - 1).toString(16).padStart(2, "0").slice(-2)),
+  });
+  const checkpoint = {
+    identityId: "identity-1",
+    version: 1,
+    stateHash: headAt(1).stateHash,
+  };
+  const long = Array.from({ length: 4000 }, (_, index) => headAt(index + 2));
+
+  test("are not read where nothing needs them", async () => {
+    for (const input of [
+      { head: headAt(1) },
+      { head: headAt(1), localCheckpoint: checkpoint },
+    ]) {
+      const result = await verifyIdentityStateCheckpoint({
+        ...input,
+        checkpointPredecessors: long,
+      });
+      expect(result.ok).toBe(true);
+    }
+    // What the head and checkpoint decide is refused first.
+    expectVerificationError(
+      await verifyIdentityStateCheckpoint({
+        head: { ...headAt(4002), identityId: "identity-2" },
+        localCheckpoint: checkpoint,
+        checkpointPredecessors: long,
+      }),
+      "object_mismatch",
+    );
+  });
+
+  test("are refused as too long for a head that needs them", async () => {
+    for (const version of [2, 4002]) {
+      const result = await verifyIdentityStateCheckpoint({
+        head: headAt(version),
+        localCheckpoint: checkpoint,
+        checkpointPredecessors: long,
+      });
+      expectVerificationError(result, "invalid_shape");
+      if (!result.ok) {
+        expect(result.error.message).toBe(
+          "identity state checkpoint predecessors is larger than a keying request carries",
+        );
+      }
+    }
   });
 });

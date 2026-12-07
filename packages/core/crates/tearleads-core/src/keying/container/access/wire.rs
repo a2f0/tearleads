@@ -16,7 +16,7 @@ use crate::CoreError;
 use crate::keying::enums::ManagedPrincipalKind;
 use crate::keying::{
     Draft, JsValue, KeyingRefusal, KeyingRefusalKind, KeyingResult, KeyingVerificationCode,
-    PrincipalPolicyValidationCode, read_artifacts,
+    PrincipalPolicyValidationCode, read_artifacts, refuse_error,
 };
 
 fn invalid(problem: &str) -> CoreError {
@@ -282,6 +282,9 @@ pub(crate) fn read_manifest<T>(
             ),
         ],
         |[manifest, heads, local_checkpoint]| {
+            if refused.is_none() && heads.as_array().is_none() {
+                return refuse_error("user_device_heads must be an array");
+            }
             let heads = refused.map_or_else(
                 || UserDeviceHeads::Normalized(Draft::from(heads)),
                 UserDeviceHeads::Refused,

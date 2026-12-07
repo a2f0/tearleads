@@ -97,25 +97,31 @@ fn normalize_predecessors(predecessors: JsValue<'_>) -> KeyingResult<Vec<Identit
     heads.iter().map(IdentityStateHead::normalize).collect()
 }
 
-/// `verifyIdentityStateCheckpoint`: the head `head` holds, held to the local
-/// checkpoint. `local_checkpoint` is the checkpoint as its caller holds it: a
-/// value that is not truthy is no checkpoint. `predecessors` is the array of
-/// heads between the checkpoint and `head`, or nothing.
+/// What a head and its local checkpoint decide between them.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum IdentityCheckpointStanding<'t> {
+    /// The head is accepted: there is no checkpoint, or the head is it.
+    Settled(IdentityStateHead<'t>),
+    /// The head is ahead of the checkpoint, and is accepted only if the
+    /// heads between them lead from one to the other.
+    Ahead(IdentityStateHead<'t>, IdentityStateCheckpoint<'t>),
+}
+
+/// The first half of `verifyIdentityStateCheckpoint`: everything it decides
+/// before it reads a predecessor.
 ///
 /// # Errors
 ///
-/// The refusal the TypeScript gives: for a head or checkpoint that is not
+/// The refusal the TypeScript gives for a head or checkpoint that is not
 /// one, a head of another identity, behind its checkpoint, or in conflict
-/// with it, and for predecessors that do not lead from the checkpoint to the
-/// head.
-pub fn verify_identity_state_checkpoint<'t>(
+/// with it.
+pub fn identity_checkpoint_standing<'t>(
     head: JsValue<'t>,
     local_checkpoint: JsValue<'t>,
-    predecessors: JsValue<'t>,
-) -> KeyingResult<IdentityStateHead<'t>> {
+) -> KeyingResult<IdentityCheckpointStanding<'t>> {
     let head = IdentityStateHead::normalize(head)?;
     if !local_checkpoint.is_truthy() {
-        return Ok(head);
+        return Ok(IdentityCheckpointStanding::Settled(head));
     }
     let checkpoint = IdentityStateCheckpoint::normalize(local_checkpoint)?;
     if head.identity_id != checkpoint.identity_id {
@@ -141,8 +147,29 @@ pub fn verify_identity_state_checkpoint<'t>(
                 "identity state head conflicts with the local checkpoint",
             );
         }
-        return Ok(head);
+        return Ok(IdentityCheckpointStanding::Settled(head));
     }
+    Ok(IdentityCheckpointStanding::Ahead(head, checkpoint))
+}
+
+/// `verifyIdentityStateCheckpoint`: the head `head` holds, held to the local
+/// checkpoint. `local_checkpoint` is the checkpoint as its caller holds it: a
+/// value that is not truthy is no checkpoint. `predecessors` is the array of
+/// heads between the checkpoint and `head`, or nothing.
+///
+/// # Errors
+///
+/// As [`identity_checkpoint_standing`], and for predecessors that do not
+/// lead from the checkpoint to the head.
+pub fn verify_identity_state_checkpoint<'t>(
+    head: JsValue<'t>,
+    local_checkpoint: JsValue<'t>,
+    predecessors: JsValue<'t>,
+) -> KeyingResult<IdentityStateHead<'t>> {
+    let (head, checkpoint) = match identity_checkpoint_standing(head, local_checkpoint)? {
+        IdentityCheckpointStanding::Settled(head) => return Ok(head),
+        IdentityCheckpointStanding::Ahead(head, checkpoint) => (head, checkpoint),
+    };
     let mut expected_version = checkpoint.version + 1.0;
     let mut expected_previous_hash = checkpoint.state_hash;
     let chain = normalize_predecessors(predecessors)?;

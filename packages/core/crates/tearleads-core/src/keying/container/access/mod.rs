@@ -40,7 +40,8 @@ pub use self::event::{
     access_event_hash, access_event_signing_bytes, verify_signed_access_event,
 };
 pub use self::identity::{
-    IdentityStateCheckpoint, IdentityStateHead, verify_identity_state_checkpoint,
+    IdentityCheckpointStanding, IdentityStateCheckpoint, IdentityStateHead,
+    identity_checkpoint_standing, verify_identity_state_checkpoint,
 };
 pub use self::manifest::{
     AccessEventEvidence, AccessManifest, AccessManifestExpectations, ExpectedAccessObject,

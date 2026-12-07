@@ -361,9 +361,14 @@ message VerifyIdentityStateCheckpointRequest {
   ArtifactJson checkpoint_predecessors = 3;
 }
 
+// A request without `checkpoint_predecessors` asks only what the head and
+// its checkpoint decide between them. `chain_pending` then says that they
+// decide nothing: the head is ahead of its checkpoint, and is not accepted
+// until the predecessors between them are read.
 message VerifyIdentityStateCheckpointResponse {
   oneof outcome {
     IdentityStateHeadValue value = 1;
     KeyingRefusal refusal = 2;
   }
+  bool chain_pending = 3;
 }

@@ -132,7 +132,10 @@ pub fn check_access_manifest_local_checkpoint<'e>(
     let checkpoint = AccessManifestCheckpoint::normalize(path.local_checkpoint)?;
     let mut expected = if let Some(resume) = path.resume {
         // A path resumes past its checkpoint, where the part before it ended.
-        if resume.expected_epoch.is_nan() || resume.expected_epoch <= checkpoint.epoch {
+        if !resume.expected_epoch.is_finite()
+            || resume.expected_epoch.fract() != 0.0
+            || resume.expected_epoch <= checkpoint.epoch
+        {
             return refuse_error("checkpoint path resumes before its checkpoint");
         }
         resume
