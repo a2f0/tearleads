@@ -8,25 +8,16 @@ import {
 import { MAX_KEYING_ARTIFACT_JSON_LENGTH } from "../core/artifactJson";
 import { expectVerificationError } from "../core/verificationError.testFixtures";
 import { verifyContainerKekState } from "./containerKek";
-import {
-  containerKekRecipientEvidence,
-  containerKekStateEvidence,
-} from "./containerKekEvidence";
 import type {
   DeriveContainerKekRecipientTargetsInput,
   VerifyContainerKekStateInput,
 } from "./containerKekTypes";
 import {
-  ALICE,
   ALICE_KEY,
   BOB_WRAP,
-  childScene,
   GRANTED,
-  GROUP,
-  GROUP_POLICY,
   grantedScene,
   ROOT,
-  ROOT_KEK,
   ROOT_WRAP,
   rootScene,
   type Scene,
@@ -66,9 +57,6 @@ async function requestsOf(run: () => Promise<unknown>): Promise<string[]> {
 const occurrences = (text: string, part: string) => text.split(part).length - 1;
 
 const { keyEpoch: ROOT_KEY_EPOCH } = rootScene as { keyEpoch: Scene };
-/** One property of a value a test reads back as it crossed. */
-const at = (value: Scene | undefined, key: string): unknown =>
-  value === undefined ? undefined : Reflect.get(value, key);
 
 test("a container KEK state is verified in one call, without its ciphertext", async () => {
   const kemCipherText = `kem-${"A".repeat(2088)}`;
@@ -185,6 +173,16 @@ test("wraps that are no list are refused", async () => {
 });
 
 test("a public key that is not text crosses in the evidence and is refused there", async () => {
+  // Text longer than any public key is no key, and is not sent as one.
+  const long = "A".repeat(4100);
+  const manifest = {
+    ...ROOT,
+    state: { ...ROOT.state, containerKeyPublicKey: long },
+  };
+  const result = await verify({ ...rootScene, containerManifest: manifest });
+  expect(result.ok ? "" : result.error.message).toBe(
+    "Container KEK public key must be canonical ML-KEM-1024",
+  );
   for (const containerKeyPublicKey of [undefined, 7, "\ud800"]) {
     const manifest = {
       ...ROOT,
@@ -195,67 +193,6 @@ test("a public key that is not text crosses in the evidence and is refused there
       "Container KEK public key must be base64",
     );
   }
-});
-
-test("only a manifest a wrap cites crosses with its recipients", () => {
-  const evidence = (wraps: unknown) =>
-    containerKekStateEvidence(
-      grantedScene as unknown as VerifyContainerKekStateInput,
-      wraps,
-    ) as {
-      containerManifest: Scene;
-      containerManifestHistory: Scene[];
-    };
-  const cited = evidence([ROOT_WRAP, BOB_WRAP]);
-  expect(at(cited.containerManifest, "recipients")).toBeDefined();
-  expect(at(cited.containerManifest, "containerKeyPublicKey")).toBe(KEY_1);
-  expect(at(cited.containerManifestHistory[0], "recipients")).toEqual({
-    directGrants: [["user", "alice"]],
-    principals: [],
-    userDeviceHeads: [ALICE],
-  });
-  // The current manifest always does; one of the history no wrap cites, or
-  // that wraps that are no list cannot cite, does not.
-  for (const wraps of [[BOB_WRAP], "wraps", [null, "wrap"]]) {
-    const uncited = evidence(wraps);
-    expect(at(uncited.containerManifest, "recipients")).toBeDefined();
-    expect(uncited.containerManifestHistory[0]).not.toHaveProperty(
-      "recipients",
-    );
-  }
-  const apart = containerKekStateEvidence(
-    grantedScene as unknown as VerifyContainerKekStateInput,
-    [],
-    { publicKeyCrossesApart: true },
-  ) as { containerManifest: Scene };
-  expect(apart.containerManifest).not.toHaveProperty("containerKeyPublicKey");
-});
-
-test("a principal head crosses with whether a verified policy holds its state", () => {
-  const evidence = (principalPolicies: unknown) =>
-    containerKekRecipientEvidence({
-      ...childScene,
-      principalPolicies,
-    } as unknown as DeriveContainerKekRecipientTargetsInput) as {
-      containerManifest: { recipients: { principals: unknown[] } };
-      parentKekState: Scene;
-    };
-  expect(
-    evidence([GROUP_POLICY]).containerManifest.recipients.principals,
-  ).toEqual([[GROUP, true]]);
-  expect(evidence([]).containerManifest.recipients.principals).toEqual([
-    [GROUP, false],
-  ]);
-  // A verified state anchors a historical epoch; a cited binding does not.
-  expect(at(evidence([]).parentKekState, "anchored")).toBe(true);
-  const { accessManifestHash: _, ...binding } = ROOT_KEK;
-  const cited = containerKekRecipientEvidence({
-    ...childScene,
-    parentKekState: binding,
-  } as unknown as DeriveContainerKekRecipientTargetsInput) as {
-    parentKekState: Scene;
-  };
-  expect(at(cited.parentKekState, "anchored")).toBe(false);
 });
 
 test("a value the caller did not fill in crosses as undefined and is no fault here", async () => {
@@ -290,7 +227,10 @@ test("a state too long to cross is refused, and none is read in part", async () 
   const requests = await requestsOf(async () => {
     const together = await verify({
       ...rootScene,
-      keyEpoch: { ...ROOT_KEY_EPOCH, id: most },
+      containerManifest: {
+        ...ROOT,
+        state: { ...ROOT.state, organizationId: most },
+      },
       userRecipientKeys: [{ ...ALICE_KEY, userId: most }],
       wraps: [{ ...ROOT_WRAP, recipientId: most }],
     });

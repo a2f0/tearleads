@@ -12,11 +12,13 @@ use super::epoch::{
     is_container_kek_material_id, key_epoch_hash,
 };
 use super::evidence::{
-    EpochHash, Evidence, Manifest, ManifestIndex, ParentBinding, TextIndex, fault,
+    Authorized, EpochHash, Evidence, ParentBinding, TextIndex, at, fault, listed,
 };
 use crate::encode_lower_hex;
 use crate::keying::container::grants::js::{Operand, is_text};
-use crate::keying::{Draft, JsRecord, JsValue, KeyingResult, KeyingVerificationCode, refuse};
+use crate::keying::{
+    Draft, JsArray, JsRecord, JsValue, KeyingResult, KeyingVerificationCode, refuse,
+};
 
 fn missing<T>(message: &str) -> KeyingResult<T> {
     refuse(KeyingVerificationCode::MissingDependency, message)
@@ -31,10 +33,10 @@ fn reuse<T>(message: &str) -> KeyingResult<T> {
 /// that manifest publishes.
 pub(super) fn assert_epoch_matches_manifest<'t>(
     epoch: &ContainerKeyEpoch<'t>,
-    current: Manifest<'t>,
+    current: JsRecord<'t>,
     public_key: PublicKeySource<'t, '_>,
 ) -> KeyingResult<()> {
-    let epoch_id = current.container_key_epoch_id();
+    let epoch_id = current.get("containerKeyEpochId");
     if epoch_id.is_null() {
         return missing("container KEK state requires a container key epoch id");
     }
@@ -50,7 +52,7 @@ pub(super) fn assert_epoch_matches_manifest<'t>(
     if epoch.id != epoch_text {
         return reuse("container KEK state does not match the current access manifest");
     }
-    if !current.is("containerId", epoch.container_id) {
+    if !Operand::from(current.get("containerId")).is(epoch.container_id) {
         return refuse(
             KeyingVerificationCode::ObjectMismatch,
             "container key epoch belongs to the wrong container",
@@ -75,122 +77,104 @@ pub(super) fn assert_epoch_matches_manifest<'t>(
 
 /// `creationParentEpochId`: the parent key epoch a manifest's container was
 /// at when the manifest's event cited its parent, or `null` for a root.
-/// `parents` holds the parent's verified manifests.
-pub(super) fn creation_parent_epoch_id<'t>(
-    manifest: Manifest<'t>,
-    parents: &ManifestIndex<'_, 't>,
-) -> KeyingResult<Operand<'t>> {
-    let parent_id = manifest.get("parentContainerId");
+/// `creation` is what the manifest's event signed, and its `parentCitation`
+/// the manifest of the parent it cites, as `@tearleads/crypto` found it by
+/// its hash among the parent's verified manifests.
+pub(super) fn creation_parent_epoch_id(creation: JsRecord<'_>) -> KeyingResult<Operand<'_>> {
+    let parent_id = creation.get("parentContainerId");
     if parent_id.is_null() {
         return Ok(Operand::Null);
     }
-    let hash = manifest.get("parentManifestHash");
-    let cited = manifest
+    let hash = creation.get("parentManifestHash");
+    let cited = creation
         .get("dependencyManifestHashes")
         .as_array()
         .is_some_and(|hashes| hashes.iter().any(|held| Operand::from(held).is(hash)));
-    let parent = parents.get(hash.into()).filter(|parent| {
+    let parent = creation.get("parentCitation").as_record().filter(|parent| {
+        let is = |key, value: JsValue<'_>| Operand::from(parent.get(key)).is(value);
         hash.is_truthy()
             && cited
-            && parent.container_key_epoch_id().is_truthy()
-            && parent.is("containerId", parent_id)
-            && parent.is("organizationId", manifest.get("organizationId"))
+            && is("manifestHash", hash)
+            && parent.get("containerKeyEpochId").is_truthy()
+            && is("containerId", parent_id)
+            && is("organizationId", creation.get("organizationId"))
     });
     parent.map_or_else(
         || missing("container KEK creation requires its signed parent citation"),
-        |parent| Ok(parent.container_key_epoch_id().into()),
+        |parent| Ok(parent.get("containerKeyEpochId").into()),
     )
-}
-
-/// The parent's manifests from its first to the one `parent` is at.
-fn parent_lineage<'t>(
-    head: JsValue<'t>,
-    container_id: JsValue<'t>,
-    parents: &ManifestIndex<'_, 't>,
-    count: usize,
-) -> KeyingResult<Vec<Manifest<'t>>> {
-    let incomplete = || missing("historical parent KEK requires its complete verified lineage");
-    let mut lineage = Vec::new();
-    let mut seen = vec![false; count];
-    let mut hash = head;
-    while !hash.is_null() {
-        let Some(position) = parents.position(hash.into()) else {
-            return incomplete();
-        };
-        let fresh = seen
-            .get_mut(position)
-            .is_some_and(|seen| !core::mem::replace(seen, true));
-        match parents.get(hash.into()) {
-            Some(manifest) if fresh && manifest.is("containerId", container_id) => {
-                lineage.push(manifest);
-                hash = manifest.get("previousManifestHash");
-            }
-            _ => return incomplete(),
-        }
-    }
-    lineage.reverse();
-    Ok(lineage)
 }
 
 /// The epoch `pinned_epoch_id` names in the parent's signed lineage, as the
 /// binding a child of that epoch holds.
+///
+/// The lineage crosses as `@tearleads/crypto` gathered it
+/// (`containerKekLineageEvidence.ts`): whether following each manifest to
+/// the one before it reached a first manifest, and the runs of consecutive
+/// manifests of one container at one key epoch, from the first. A run is
+/// where its two ids are among the lineage's distinct `ids`; the run that
+/// begins the pinned epoch also holds what its first manifest's event
+/// signed.
 fn historical_binding<'t>(
     parent: JsRecord<'t>,
     pinned_epoch_id: Operand<'t>,
-    evidence: &Evidence<'t, '_>,
+    lineage: JsValue<'t>,
 ) -> KeyingResult<ParentBinding<'t>> {
-    let field = |key| parent.get(key);
+    let incomplete = || missing("historical parent KEK requires its complete verified lineage");
     // A cited binding names no manifest to walk from: only a verified state
     // can anchor a historical epoch.
-    if !field("anchored").is_truthy() {
+    if !parent.get("anchored").is_truthy() {
         return missing("historical parent KEK requires its verified parent state");
     }
-    let container_id = field("containerId");
-    let parents = ManifestIndex::new(&evidence.parent_history);
-    let lineage = parent_lineage(
-        field("accessManifestHash"),
-        container_id,
-        &parents,
-        evidence.parent_history.len(),
-    )?;
-    // The key epochs the lineage went through: each manifest that begins
-    // one, in order. A manifest without a key, or at the epoch of the one
-    // before it, begins none.
+    let container_id = parent.get("containerId");
+    let (ids, runs) = listed(lineage, "runs")?;
+    let complete = lineage
+        .as_record()
+        .is_some_and(|lineage| lineage.get("complete").is_truthy());
+    // The key epochs the lineage went through: each run that begins one, in
+    // order. A run without a key, or at the epoch of the one before it,
+    // begins none.
     let mut previous_id = Operand::Null;
-    let mut began: Vec<Manifest<'t>> = Vec::new();
-    for manifest in lineage {
-        let id = manifest.container_key_epoch_id();
+    let mut began: Vec<(JsValue<'t>, Option<JsRecord<'t>>)> = Vec::new();
+    let mut same_container = true;
+    for run in runs.iter() {
+        let mut fields = run.as_array().into_iter().flat_map(JsArray::iter);
+        same_container &= Operand::from(at(&ids, fields.next())?).is(container_id);
+        let id = at(&ids, fields.next())?;
         if id.is_truthy() && !previous_id.is(id) {
-            began.push(manifest);
+            began.push((id, fields.next().and_then(JsValue::as_record)));
             previous_id = id.into();
         }
     }
-    let ids: Vec<JsValue<'t>> = began
-        .iter()
-        .map(|manifest| manifest.container_key_epoch_id())
-        .collect();
-    let reused = TextIndex::new(&ids).first_repeat();
+    if !complete || !same_container {
+        return incomplete();
+    }
+    let epoch_ids: Vec<JsValue<'t>> = began.iter().map(|(id, _)| *id).collect();
+    let reused = TextIndex::new(&epoch_ids).first_repeat();
     let mut pinned = None;
-    for (manifest, ordinal) in began.into_iter().zip(1_u32..) {
-        let id = manifest.container_key_epoch_id();
+    for ((id, first), ordinal) in began.into_iter().zip(1_u32..) {
         if usize::try_from(ordinal - 1).ok() == reused {
             return reuse("parent lineage reuses a KEK epoch");
         }
         if pinned_epoch_id.is(id) {
-            let parent_epoch_id = creation_parent_epoch_id(manifest, &parents)?;
+            let Some(first) = first else {
+                return Err(fault("holds no creation of the epoch a child is pinned to"));
+            };
+            let parent_epoch_id = creation_parent_epoch_id(first)?;
+            let manifest_hash = first.get("manifestHash");
             let epoch = Draft::object([
                 ("id", id.into()),
                 ("containerId", container_id.into()),
                 ("keyEpoch", ordinal.into()),
-                ("accessManifestHash", manifest.hash().into()),
-                ("createdByManifestHash", manifest.hash().into()),
-                ("createdByEventHash", manifest.get("eventHash").into()),
+                ("accessManifestHash", manifest_hash.into()),
+                ("createdByManifestHash", manifest_hash.into()),
+                ("createdByEventHash", first.get("eventHash").into()),
                 ("parentContainerKeyEpochId", parent_epoch_id.draft()),
             ]);
             pinned = Some((id, epoch));
         }
     }
-    let at_head = previous_id.is(field("containerKeyEpochId"));
+    let at_head = previous_id.is(parent.get("containerKeyEpochId"));
     match pinned {
         Some((id, epoch)) if at_head => Ok(ParentBinding {
             container_id,
@@ -203,36 +187,30 @@ fn historical_binding<'t>(
 
 /// `resolveContainerKekParentBinding`: the parent key epoch `epoch` is held
 /// to. That is the epoch of the parent state the caller verified, unless the
-/// caller allows a historical epoch, gave the parent's lineage, and the
+/// caller allows a historical epoch, gave the parent's history, and the
 /// child is pinned to another epoch than the parent is at.
 pub(super) fn resolve_parent_binding<'t>(
     epoch: &ContainerKeyEpoch<'t>,
     evidence: &Evidence<'t, '_>,
 ) -> KeyingResult<Option<ParentBinding<'t>>> {
-    if !evidence.parent.is_truthy() {
+    let Some(cited) = ParentBinding::cited(evidence.parent)? else {
         return Ok(None);
-    }
-    let Some(parent) = evidence.parent.as_record() else {
-        return Err(fault("holds a parent key state that is none"));
     };
-    let field = |key| parent.get(key);
     let pinned_epoch_id = Operand::from(epoch.parent_container_key_epoch_id);
     let historical = evidence.allow_historical_parent_epoch && evidence.has_parent_history;
-    if pinned_epoch_id.is(field("containerKeyEpochId")) || !historical {
-        return Ok(Some(ParentBinding {
-            container_id: field("containerId"),
-            container_key_epoch_id: field("containerKeyEpochId"),
-            key_epoch_hash: EpochHash::Cited(field("keyEpochHash")),
-        }));
+    match evidence.parent.as_record() {
+        Some(parent) if historical && !pinned_epoch_id.is(cited.container_key_epoch_id) => {
+            historical_binding(parent, pinned_epoch_id, evidence.parent_lineage).map(Some)
+        }
+        _ => Ok(Some(cited)),
     }
-    historical_binding(parent, pinned_epoch_id, evidence).map(Some)
 }
 
 /// `assertContainerKeyEpochParentBinding`: a root's key epoch names no
 /// parent epoch, and a child's names the epoch of its parent's key state.
 pub(super) fn assert_parent_binding<'t>(
     epoch: &ContainerKeyEpoch<'t>,
-    current: Manifest<'t>,
+    current: JsRecord<'t>,
     parent: Option<&ParentBinding<'t>>,
 ) -> KeyingResult<()> {
     let pinned = Operand::from(epoch.parent_container_key_epoch_id);
@@ -264,24 +242,25 @@ pub(super) fn assert_parent_binding<'t>(
 /// `assertContainerKeyEpochManifestBinding`: the key epoch began at the
 /// first signed manifest of its id, which names the parent epoch the key
 /// epoch does. `authorized` holds the container's verified manifests at this
-/// key epoch.
+/// key epoch, and `hashes` their hashes.
 pub(super) fn assert_manifest_binding<'t>(
     epoch: &ContainerKeyEpoch<'t>,
-    authorized: &ManifestIndex<'_, 't>,
-    authorized_manifests: &[Manifest<'t>],
-    evidence: &Evidence<'t, '_>,
+    authorized: &[Authorized<'t>],
+    hashes: &TextIndex,
 ) -> KeyingResult<()> {
-    let (Some(_), Some(created_by)) = (
-        authorized.get(epoch.access_manifest_hash.into()),
-        authorized.get(epoch.created_by_manifest_hash.into()),
-    ) else {
+    let created_by = hashes
+        .position(epoch.access_manifest_hash.into())
+        .and(hashes.position(epoch.created_by_manifest_hash.into()))
+        .and_then(|position| authorized.get(position));
+    let Some(created_by) = created_by else {
         return missing("container key epoch requires verified creation manifest history");
     };
-    let event_type = created_by.get("eventType");
-    let created_at = created_by.get("epoch").as_number();
-    let earlier = authorized_manifests.iter().any(|manifest| {
+    let creation = created_by.creation()?;
+    let event_type = creation.get("eventType");
+    let created_at = created_by.epoch.as_number();
+    let earlier = authorized.iter().any(|manifest| {
         manifest
-            .get("epoch")
+            .epoch
             .as_number()
             .zip(created_at)
             .is_some_and(|(epoch, created_at)| epoch < created_at)
@@ -290,12 +269,10 @@ pub(super) fn assert_manifest_binding<'t>(
     {
         return reuse("container key epoch creation must be its first signed manifest");
     }
-    let parents = ManifestIndex::new(&evidence.parent_history);
-    let signed_parent_epoch_id = creation_parent_epoch_id(created_by, &parents)?;
-    if !signed_parent_epoch_id.is(epoch.parent_container_key_epoch_id) {
+    if !creation_parent_epoch_id(creation)?.is(epoch.parent_container_key_epoch_id) {
         return reuse("container key epoch parent does not match its signed creation citation");
     }
-    if !created_by.is("eventHash", epoch.created_by_event_hash) {
+    if !Operand::from(creation.get("eventHash")).is(epoch.created_by_event_hash) {
         return refuse(
             KeyingVerificationCode::HashMismatch,
             "container key epoch created-by event hash does not match manifest",

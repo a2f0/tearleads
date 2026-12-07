@@ -18,7 +18,9 @@ import {
   crossKeyEpoch,
   crossWraps,
   kekArtifact,
+  keyEpochArtifact,
   keyEpochAsAccepted,
+  MAX_PUBLIC_KEY_TEXT_LENGTH,
   targetFromAnswer,
   wrapsAsAccepted,
 } from "./containerKekWire";
@@ -35,7 +37,7 @@ export async function computeContainerKeyEpochHash(
   keyEpoch: ContainerKeyEpoch,
 ): Promise<string> {
   const { outcome } = containerKeyingClient.containerKekPartHash({
-    part: { case: "keyEpoch", value: kekArtifact(keyEpoch) },
+    part: { case: "keyEpoch", value: keyEpochArtifact(keyEpoch) },
   });
   return digestHex(outcome);
 }
@@ -61,10 +63,12 @@ export async function verifyContainerKekState(
     const epoch = crossKeyEpoch(input.keyEpoch);
     const wraps = crossWraps(input.wraps);
     // The public key is 2 KiB of base64: it crosses as text beside the
-    // evidence, which then holds none, unless it is not text at all.
+    // evidence, which then holds none, unless it is no text a key could be.
     const publicKey: unknown = containerManifest?.state?.containerKeyPublicKey;
     const containerKeyPublicKey =
-      typeof publicKey === "string" && publicKey.isWellFormed()
+      typeof publicKey === "string" &&
+      publicKey.length <= MAX_PUBLIC_KEY_TEXT_LENGTH &&
+      publicKey.isWellFormed()
         ? publicKey
         : undefined;
     const artifacts = {
@@ -72,12 +76,15 @@ export async function verifyContainerKekState(
       wraps: kekArtifact(wraps.wraps),
       userRecipientKeys: kekArtifact(userRecipientKeys),
       evidence: kekArtifact(
-        containerKekStateEvidence(input, wraps.wraps, {
+        containerKekStateEvidence(input, epoch.read, wraps.wraps, {
           publicKeyCrossesApart: containerKeyPublicKey !== undefined,
         }),
       ),
     };
-    assertRequestCrosses(Object.values(artifacts));
+    assertRequestCrosses(
+      Object.values(artifacts),
+      containerKeyPublicKey?.length,
+    );
     const { outcome } = containerKeyingClient.verifyContainerKekState({
       ...artifacts,
       containerKeyPublicKey,

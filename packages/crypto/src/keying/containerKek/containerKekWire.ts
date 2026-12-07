@@ -6,7 +6,7 @@ import {
   type KeyingArtifactBound,
   MAX_KEYING_ARTIFACT_JSON_LENGTH,
 } from "../core/artifactJson";
-import type { KeyingOutcome } from "../core/coreKeying";
+import { type KeyingOutcome, recordArtifactBound } from "../core/coreKeying";
 import { throwCoreRefusal } from "../core/coreRefusal";
 import { normalizeKekRecipientKind } from "../core/shared";
 import type {
@@ -35,14 +35,31 @@ const KEK_BOUND: KeyingArtifactBound = listArtifactBound("container KEK state");
  */
 const MAX_REQUEST_LENGTH = 2 * MAX_KEYING_ARTIFACT_JSON_LENGTH;
 
+const KEY_EPOCH_BOUND: KeyingArtifactBound = recordArtifactBound(
+  "container key epoch",
+);
+
 /** `value` as an artifact of a container KEK request. */
 export function kekArtifact(value: unknown): ArtifactJson {
   return encodeArtifactJson(value, KEK_BOUND);
 }
 
-/** Refuses artifacts that are together more than one request carries. */
-export function assertRequestCrosses(artifacts: readonly ArtifactJson[]): void {
-  let length = 0;
+/**
+ * The longest public key that crosses as text beside the evidence, in
+ * UTF-16 code units: an ML-KEM-1024 key is 2,092 of base64. A longer text
+ * is no such key, and crosses in the evidence to be refused as one.
+ */
+export const MAX_PUBLIC_KEY_TEXT_LENGTH = 4096;
+
+/**
+ * Refuses artifacts that are together more than one request carries.
+ * `besideLength` is what crosses beside them as text.
+ */
+export function assertRequestCrosses(
+  artifacts: readonly ArtifactJson[],
+  besideLength = 0,
+): void {
+  let length = besideLength;
   for (const artifact of artifacts) length += crossingLength(artifact);
   if (length > MAX_REQUEST_LENGTH) KEK_BOUND.refuseOversize();
 }
@@ -50,6 +67,12 @@ export function assertRequestCrosses(artifacts: readonly ArtifactJson[]): void {
 /** What stands in a wrap for text the core holds and does not read. */
 const HELD_TEXT = "-";
 const HELD_KEYS = ["kemCipherText", "wrappedKey"] as const;
+
+/** A value as it was read to cross, and whether that made a copy of it. */
+interface ReadOnce {
+  readonly value: unknown;
+  readonly copied: boolean;
+}
 
 /**
  * `value` as it was read here, once: a copy of an object whose own
@@ -60,11 +83,11 @@ const HELD_KEYS = ["kemCipherText", "wrappedKey"] as const;
  * The core judges the text written from this copy, so what it accepts is
  * the copy: a value built from the copy holds exactly what the core read.
  */
-function readOnce(value: unknown): unknown {
+function readOnce(value: unknown): ReadOnce {
   return isPlainObject(value) &&
     Reflect.ownKeys(value).length === Object.keys(value).length
-    ? { ...value }
-    : value;
+    ? { value: { ...value }, copied: true }
+    : { value, copied: false };
 }
 
 /** A key epoch as it crosses, and as it was read for that. */
@@ -73,9 +96,14 @@ export interface CrossedKeyEpoch {
   readonly read: unknown;
 }
 
+/** `keyEpoch` as an artifact: one record of scalar fields. */
+export function keyEpochArtifact(keyEpoch: unknown): ArtifactJson {
+  return encodeArtifactJson(keyEpoch, KEY_EPOCH_BOUND);
+}
+
 export function crossKeyEpoch(keyEpoch: unknown): CrossedKeyEpoch {
-  const read = readOnce(keyEpoch);
-  return { keyEpoch: kekArtifact(read), read };
+  const { value: read } = readOnce(keyEpoch);
+  return { keyEpoch: keyEpochArtifact(read), read };
 }
 
 /** Wraps as they cross, and each as it was read for that. */
@@ -98,19 +126,20 @@ function standIn(text: unknown): unknown {
  */
 export function crossWraps(wraps: unknown): CrossedWraps {
   if (!Array.isArray(wraps)) return { wraps, read: [] };
+  // Each item is taken from the list once, and read once.
   const read = Array.from(wraps, readOnce);
-  const crossed = read.map((wrap, index) => {
+  const crossed = read.map(({ copied, value }) => {
     // Only a wrap that was copied is rewritten: any other value crosses as
-    // the caller handed it, with whatever the copy would have dropped.
-    if (!isPlainObject(wrap) || wrap === wraps[index]) return wrap;
+    // the caller handed it, with whatever a copy would have dropped.
+    if (!copied || !isPlainObject(value)) return value;
     // A wrap keeps the properties it has: one that lacks either gains none.
-    const lean = { ...wrap };
+    const lean = { ...value };
     for (const key of HELD_KEYS) {
       if (Object.hasOwn(lean, key)) lean[key] = standIn(lean[key]);
     }
     return lean;
   });
-  return { wraps: crossed, read };
+  return { wraps: crossed, read: read.map(({ value }) => value) };
 }
 
 function fault(what: string): never {
@@ -185,8 +214,9 @@ export function keyEpochAsAccepted({
  * recipient's key epoch, and the fingerprint, in that order.
  */
 export function targetFromAnswer(value: unknown): ContainerKekRecipientTarget {
-  const [recipientKind, recipientId, recipientKeyEpochId, fingerprint] =
-    answerList(value);
+  const target = answerList(value);
+  if (target.length !== 4) return fault("with a target that is none");
+  const [recipientKind, recipientId, recipientKeyEpochId, fingerprint] = target;
   return {
     recipientKind: normalizeKekRecipientKind(
       recipientKind,

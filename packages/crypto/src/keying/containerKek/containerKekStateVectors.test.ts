@@ -49,7 +49,7 @@ function verifyCase([name, scene]: NamedScene): KeyingVectorCase {
     op: VERIFY,
     args: {
       input: withoutPublicKeys(scene),
-      crossing: containerKekStateEvidence(input, input.wraps),
+      crossing: containerKekStateEvidence(input, input.keyEpoch, input.wraps),
     },
   };
 }
@@ -206,6 +206,9 @@ test("container KEK states answer as their recorded vectors say", async () => {
       "reads of the verified values in it.",
       "Recorded from packages/crypto/src/keying/containerKek at c03bd462e,",
       "before the core replaced it, under Bun 1.4.3.",
+      "Each answer is the TypeScript's. `crossing` is the evidence as",
+      "containerKekEvidence.ts writes it now: its shape changed once after",
+      "the port, and every answer was held equal to the one recorded.",
     ],
     [
       ...scenes.map(verifyCase),

@@ -14,6 +14,11 @@ use crate::keying::container::kek::{self, ContainerKekStateInput, VerifiedContai
 use crate::keying::{Draft, JsValue, KeyingResult, canonical_text, read_artifact, read_artifacts};
 use crate::{CoreError, encode_lower_hex};
 
+/// The longest public key a request carries beside its evidence:
+/// `MAX_PUBLIC_KEY_TEXT_LENGTH` of `@tearleads/crypto`. An ML-KEM-1024 key
+/// is 2,092 characters of base64.
+const MAX_PUBLIC_KEY_TEXT_BYTES: usize = 4096;
+
 /// The artifacts of a container KEK request, by the names of their fields.
 /// One a request does not carry reads as `undefined`.
 struct Artifacts<'r> {
@@ -31,8 +36,10 @@ type Read<'t> = [JsValue<'t>; 4];
 ///
 /// The artifacts are held together to the text one verification may carry:
 /// two artifacts at their bound, as a container access verification is.
+/// `beside_bytes` is the text the request carries beside its artifacts.
 fn answer_with(
     artifacts: &Artifacts<'_>,
+    beside_bytes: usize,
     answer: &mut dyn for<'t> FnMut(Read<'t>) -> KeyingResult<Draft<'t>>,
 ) -> Result<KeyingResult<String>, CoreError> {
     let absent = absent();
@@ -45,7 +52,7 @@ fn answer_with(
     let json_bytes = artifacts
         .iter()
         .filter_map(|(artifact, _)| *artifact)
-        .fold(0_usize, |bytes, artifact| {
+        .fold(beside_bytes, |bytes, artifact| {
             bytes.saturating_add(carried_bytes(artifact))
         });
     if json_bytes > MAX_VERIFICATION_JSON_BYTES {
@@ -100,7 +107,14 @@ pub(super) fn verify_state(
         user_recipient_keys: request.user_recipient_keys.as_ref(),
         evidence: request.evidence.as_ref(),
     };
-    let answer = answer_with(&artifacts, &mut |[
+    let public_key = request.container_key_public_key.as_deref();
+    let beside_bytes = public_key.map_or(0, str::len);
+    if beside_bytes > MAX_PUBLIC_KEY_TEXT_BYTES {
+        return Err(invalid(
+            "container_key_public_key is longer than a public key",
+        ));
+    }
+    let answer = answer_with(&artifacts, beside_bytes, &mut |[
         key_epoch,
         wraps,
         user_recipient_keys,
@@ -111,7 +125,7 @@ pub(super) fn verify_state(
             wraps,
             user_recipient_keys,
             evidence,
-            container_key_public_key: request.container_key_public_key.as_deref(),
+            container_key_public_key: public_key,
         })?;
         Ok(state_answer(&verified))
     })?;
@@ -133,7 +147,12 @@ pub(super) fn derive_recipient_targets(
         user_recipient_keys: request.user_recipient_keys.as_ref(),
         evidence: request.evidence.as_ref(),
     };
-    let answer = answer_with(&artifacts, &mut |[_, _, user_recipient_keys, evidence]| {
+    let answer = answer_with(&artifacts, 0, &mut |[
+        _,
+        _,
+        user_recipient_keys,
+        evidence,
+    ]| {
         let targets = kek::derive_container_kek_recipient_targets(user_recipient_keys, evidence)?;
         Ok(kek::targets_answer(&targets))
     })?;

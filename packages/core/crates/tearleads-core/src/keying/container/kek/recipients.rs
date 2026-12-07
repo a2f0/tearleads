@@ -8,7 +8,7 @@
 use core::cmp::Ordering;
 
 use super::epoch::MAX_SAFE_INTEGER;
-use super::evidence::{EpochHash, Manifest, ParentBinding, fault};
+use super::evidence::{EpochHash, ParentBinding, fault};
 use super::user_key::{ContainerUserRecipientKey, user_recipient_keys};
 use crate::canonical::KeyingHashDomain;
 use crate::keying::container::access::{
@@ -344,15 +344,17 @@ fn container_target<'t>(
 }
 
 /// `deriveContainerKekRecipientTargetsOrThrow`: who the container's key is
-/// wrapped to at `manifest`, in the canonical order of the targets' keys.
+/// wrapped to at a manifest, in the canonical order of the targets' keys.
+/// `parent_container_id` and `recipients` are the manifest's.
 /// `parent` is the parent's key state and `user_keys` the key of each user
 /// the caller resolved.
 pub(super) fn derive_targets<'t>(
-    manifest: Manifest<'t>,
+    parent_container_id: JsValue<'t>,
+    recipients: JsValue<'t>,
     parent: Option<&ParentBinding<'t>>,
     user_keys: &[ContainerUserRecipientKey<'t>],
 ) -> KeyingResult<Vec<ContainerKekRecipientTarget<'t>>> {
-    let recipients = manifest.get("recipients").as_record();
+    let recipients = recipients.as_record();
     let lists = recipients.and_then(|recipients| {
         Some((
             recipients.get("directGrants").as_array()?,
@@ -375,7 +377,6 @@ pub(super) fn derive_targets<'t>(
             principal_target(subject_type, subject_id, principals)?
         });
     }
-    let parent_container_id = manifest.get("parentContainerId");
     if parent_container_id.is_truthy() {
         let Some(parent) = parent else {
             return missing("container KEK target derivation requires verified parent KEK state");
@@ -415,9 +416,16 @@ pub fn derive_container_kek_recipient_targets<'t>(
             return Err(fault("is no object"));
         };
         let user_keys = self::user_recipient_keys(user_recipient_keys)?;
-        let manifest = Manifest::read(evidence.get("containerManifest"))?;
+        let Some(manifest) = evidence.get("containerManifest").as_record() else {
+            return Err(fault("holds a manifest that is none"));
+        };
         let parent = ParentBinding::cited(evidence.get("parentKekState"))?;
-        derive_targets(manifest, parent.as_ref(), &user_keys)
+        derive_targets(
+            manifest.get("parentContainerId"),
+            manifest.get("recipients"),
+            parent.as_ref(),
+            &user_keys,
+        )
     };
     derive().map_err(super::as_verification)
 }

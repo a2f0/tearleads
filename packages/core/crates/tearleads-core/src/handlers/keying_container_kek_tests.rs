@@ -157,6 +157,11 @@ fn a_public_key_beside_the_evidence_is_the_key_the_epoch_is_held_to() {
         KeyingVerificationCode::InvalidShape,
         "Container KEK public key must be base64",
     );
+    // Text longer than any public key is not carried beside the evidence.
+    assert_malformed(
+        &verify(&request_with_key_apart(&line, &"A".repeat(4097))).unwrap_err(),
+        "container_key_public_key is longer than a public key",
+    );
     // Without a key in either place the evidence's is `undefined`.
     let neither = VerifyContainerKekStateRequest {
         container_key_public_key: None,

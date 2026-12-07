@@ -2,7 +2,7 @@
 //! epoch and its wraps are the ones its verified manifests call for.
 
 use super::epoch::ContainerKeyEpoch;
-use super::evidence::{Evidence, Manifest, ManifestIndex};
+use super::evidence::{Authorized, Evidence, TextIndex};
 use super::lineage::{
     assert_epoch_matches_manifest, assert_manifest_binding, assert_parent_binding,
     resolve_parent_binding,
@@ -50,25 +50,6 @@ pub struct VerifiedContainerKekState<'t> {
     pub wraps: Vec<ContainerKeyWrap<'t>>,
 }
 
-/// `buildAuthorizedContainerManifestMap`: the container's verified
-/// manifests that are at `epoch`, the current one last.
-fn authorized_manifests<'t>(
-    epoch: &ContainerKeyEpoch<'t>,
-    evidence: &Evidence<'t, '_>,
-) -> (Vec<Manifest<'t>>, bool) {
-    let container_id = evidence.current.get("containerId");
-    let mut authorized = Vec::new();
-    for manifest in evidence.history.iter().chain([&evidence.current]) {
-        if !manifest.is("containerId", container_id) {
-            return (authorized, true);
-        }
-        if manifest.is("containerKeyEpochId", epoch.id) {
-            authorized.push(*manifest);
-        }
-    }
-    (authorized, false)
-}
-
 fn verify<'t>(
     input: &ContainerKekStateInput<'t, '_>,
 ) -> KeyingResult<VerifiedContainerKekState<'t>> {
@@ -81,9 +62,13 @@ fn verify<'t>(
 
     // A manifest that repeats an earlier one is met before a manifest of
     // another container that follows it.
-    let (authorized, wrong_container) = authorized_manifests(&key_epoch, &evidence);
-    let index = ManifestIndex::new(&authorized);
-    if index.first_repeat().is_some() {
+    let (authorized, wrong_container) = evidence.authorized(key_epoch.id.into())?;
+    let hashes: Vec<JsValue<'t>> = authorized
+        .iter()
+        .map(|manifest| manifest.manifest_hash)
+        .collect();
+    let hashes = TextIndex::new(&hashes);
+    if hashes.first_repeat().is_some() {
         return refuse(
             KeyingVerificationCode::DuplicateEntry,
             "container KEK history contains a duplicate manifest",
@@ -95,19 +80,27 @@ fn verify<'t>(
             "container KEK history contains the wrong container",
         );
     }
-    assert_manifest_binding(&key_epoch, &index, &authorized, &evidence)?;
+    assert_manifest_binding(&key_epoch, &authorized, &hashes)?;
 
     let user_keys = user_recipient_keys(input.user_recipient_keys)?;
-    let recipient_targets = derive_targets(evidence.current, parent, &user_keys)?;
+    let recipients = |manifest: &Authorized<'t>| {
+        let (parent_container_id, recipients) = manifest.recipients()?;
+        derive_targets(parent_container_id, recipients, parent, &user_keys)
+    };
+    // The current manifest is the last of those at this key epoch.
+    let current = authorized.len().saturating_sub(1);
+    let recipient_targets = authorized
+        .last()
+        .map(recipients)
+        .transpose()?
+        .unwrap_or_default();
     let Some(wraps) = input.wraps.as_array() else {
         return Err(fault("is beside wraps that are no list"));
     };
     let wraps = normalize_wraps(wraps.iter())?;
-    // The recipients of each manifest a wrap was made at, derived once. The
-    // current manifest is the last of those at this key epoch.
+    // The recipients of each manifest a wrap was made at, derived once.
     let mut derived: Vec<Option<Vec<ContainerKekRecipientTarget<'t>>>> =
         authorized.iter().map(|_| None).collect();
-    let current = authorized.len().saturating_sub(1);
     for wrap in &wraps {
         if wrap.container_key_epoch_id != key_epoch.id {
             return refuse(
@@ -115,7 +108,7 @@ fn verify<'t>(
                 "container key wrap belongs to the wrong key epoch",
             );
         }
-        let made_at = index
+        let made_at = hashes
             .position(wrap.wrap_manifest_hash.into())
             .and_then(|position| {
                 Some((
@@ -135,7 +128,7 @@ fn verify<'t>(
             continue;
         }
         if targets.is_none() {
-            *targets = Some(derive_targets(*manifest, parent, &user_keys)?);
+            *targets = Some(recipients(manifest)?);
         }
         assert_wrap_justified(wrap, targets.as_deref().unwrap_or_default())?;
     }
