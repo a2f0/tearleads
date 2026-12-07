@@ -84,13 +84,11 @@ export function createWasmTransport(getModule) {
         }
     };
     const callWithRecovery = (fn) => {
-        ensureInitialized();
         try {
+            ensureInitialized();
             return fn();
         } catch (error) {
-            if (error instanceof WebAssembly.RuntimeError) {
-                resetSync();
-            }
+            resetSync();
             throw error;
         }
     };

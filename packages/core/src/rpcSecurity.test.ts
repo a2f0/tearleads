@@ -99,7 +99,8 @@ describe("@tearleads/core RPC secret isolation and sync glue", () => {
     expect(syncGlueSource).not.toContain("new URL(");
     expect(syncGlueSource).not.toContain("tearleads_wasm_bg.wasm");
 
-    // Minimal valid WebAssembly module exporting memory (1 page), no-op
+    // Minimal valid WebAssembly module exporting memory (1 page initialized
+    // with nonzero bytes [0xde, 0xad, 0xbe, 0xef] at offset 0), no-op
     // __wbindgen_start and __wbindgen_free, and a core_version function that
     // executes `unreachable` to trigger a genuine WebAssembly.RuntimeError.
     const encodeExport = (name: string, kind: number, index: number) => {
@@ -132,6 +133,8 @@ describe("@tearleads/core RPC secret isolation and sync glue", () => {
         ...section(7, exportsBody),
         // Code: fn0=nop, fn1=unreachable, fn2=nop
         ...section(10, [3, 2, 0, 0x0b, 3, 0, 0x00, 0x0b, 2, 0, 0x0b]),
+        // Data: memory 0, offset i32.const 0, 4 nonzero sentinel bytes
+        ...section(11, [1, 0, 0x41, 0, 0x0b, 4, 0xde, 0xad, 0xbe, 0xef]),
       ]),
     );
 
@@ -141,21 +144,54 @@ describe("@tearleads/core RPC secret isolation and sync glue", () => {
     resetSync();
     const realModule = new WebAssembly.Module(wasmBytes);
     let getModuleCalls = 0;
-    const transport = createWasmTransport(() => {
+    const getModule = () => {
       getModuleCalls += 1;
       return getModuleCalls === 1 ? trappingModule : realModule;
+    };
+    const transportA = createWasmTransport(getModule);
+    const transportB = createWasmTransport(getModule);
+
+    // Capture the trapping WebAssembly instance's linear memory so we can verify
+    // resetSync zeroizes it on trap.
+    const OriginalInstance = WebAssembly.Instance;
+    let trappedMemory: WebAssembly.Memory | undefined;
+    WebAssembly.Instance = new Proxy(OriginalInstance, {
+      construct(target, args, newTarget) {
+        const instance: WebAssembly.Instance = Reflect.construct(
+          target,
+          args,
+          newTarget,
+        );
+        if (trappedMemory === undefined) {
+          const memory: unknown = Reflect.get(instance.exports, "memory");
+          if (memory instanceof WebAssembly.Memory) {
+            trappedMemory = memory;
+          }
+        }
+        return instance;
+      },
     });
-
-    // First call traps with a real WebAssembly.RuntimeError inside callWithRecovery.
-    expect(() => transport.coreVersion()).toThrow(WebAssembly.RuntimeError);
+    try {
+      // First call traps with a real WebAssembly.RuntimeError inside callWithRecovery.
+      expect(() => transportA.coreVersion()).toThrow(WebAssembly.RuntimeError);
+    } finally {
+      WebAssembly.Instance = OriginalInstance;
+    }
     expect(getModuleCalls).toBe(1);
+    expect(trappedMemory).toBeDefined();
+    expect(
+      new Uint8Array(trappedMemory?.buffer ?? new ArrayBuffer(0)).every(
+        (byte) => byte === 0,
+      ),
+    ).toBe(true);
 
-    // Same transport automatically re-instantiates on the next call and succeeds.
-    expect(transport.coreVersion()).toMatch(/^\d+\.\d+\.\d+/);
+    // A sibling transport re-instantiates cleanly because state is shared via
+    // module-wide `wasm === undefined`, not a stale per-transport boolean.
+    expect(transportB.coreVersion()).toMatch(/^\d+\.\d+\.\d+/);
     expect(getModuleCalls).toBe(2);
 
-    // Subsequent calls reuse the recovered instance without re-instantiating.
-    expect(transport.coreVersion()).toMatch(/^\d+\.\d+\.\d+/);
+    // Both transports reuse the recovered instance without re-instantiating.
+    expect(transportA.coreVersion()).toMatch(/^\d+\.\d+\.\d+/);
     expect(getModuleCalls).toBe(2);
   });
 });

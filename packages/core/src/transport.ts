@@ -3,8 +3,8 @@
  *
  * Host runtimes initialize the compiled WebAssembly module in whatever way
  * fits their environment (static `.wasm` import + `createWasmTransport` on
- * Cloudflare Workers, the inline base64 loader in browsers/Capacitor/Electrobun
- * /Node/Bun, or `loadLocalWasmTransport` in workspace tests).
+ * Cloudflare Workers, the inline base64 loader in browsers, Capacitor,
+ * Electrobun, Node, and Bun, or `loadLocalWasmTransport` in workspace tests).
  */
 export interface CoreWasmTransport {
   /**

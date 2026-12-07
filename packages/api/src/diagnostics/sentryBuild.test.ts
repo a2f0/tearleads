@@ -156,6 +156,7 @@ test("unconfigured diagnostics still build but do not upload", async () => {
   const result = await runBuild("disabled");
   expect(result.exitCode).toBe(0);
   expect(result.calls).toContain("build|");
+  expect(result.calls).not.toContain("core|");
   expect(result.calls).not.toContain("upload|");
 });
 
