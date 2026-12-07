@@ -1,0 +1,137 @@
+syntax = "proto3";
+
+package tearleads.core.v1;
+
+// AES-256-GCM and the ML-KEM-1024 key wraps built on it.
+//
+// The core draws no randomness: the host supplies every nonce and every
+// ML-KEM-1024 encapsulation seed.
+service EnvelopeService {
+  rpc AesGcmSeal(AesGcmSealRequest) returns (AesGcmSealResponse);
+  rpc AesGcmOpen(AesGcmOpenRequest) returns (AesGcmOpenResponse);
+  rpc WrapDek(WrapDekRequest) returns (WrapDekResponse);
+  rpc UnwrapDek(UnwrapDekRequest) returns (UnwrapDekResponse);
+  rpc WrapContentKey(WrapContentKeyRequest) returns (WrapContentKeyResponse);
+  rpc UnwrapContentKey(UnwrapContentKeyRequest) returns (UnwrapContentKeyResponse);
+}
+
+// AES-256-GCM encryption under a 32-byte key and a 12-byte IV.
+message AesGcmSealRequest {
+  bytes key = 1;
+  bytes iv = 2;
+  bytes plaintext = 3;
+  bytes additional_data = 4;
+}
+
+// `ciphertext` ends with the 16-byte authentication tag.
+message AesGcmSealResponse {
+  bytes ciphertext = 1;
+}
+
+// AES-256-GCM decryption of a ciphertext that ends with its 16-byte tag.
+message AesGcmOpenRequest {
+  bytes key = 1;
+  bytes iv = 2;
+  bytes ciphertext = 3;
+  bytes additional_data = 4;
+}
+
+// `plaintext` is set only when `authenticated` is true.
+message AesGcmOpenResponse {
+  bool authenticated = 1;
+  bytes plaintext = 2;
+}
+
+// One recipient of a wrapped key: its ML-KEM-1024 public key and the 32-byte
+// seed for its encapsulation.
+message DekRecipient {
+  bytes public_key = 1;
+  bytes encapsulation_seed = 2;
+}
+
+// A key wrapped for one recipient. `key_fingerprint` is the lowercase hex
+// SHA-256 of the recipient's public key, and the AES-256-GCM IV is the first
+// 12 bytes of `kem_ciphertext`.
+message WrappedDek {
+  string key_fingerprint = 1;
+  bytes kem_ciphertext = 2;
+  bytes wrapped_key = 3;
+}
+
+// Wraps `dek` for every recipient: ML-KEM-1024 encapsulation, the public key
+// fingerprint, and AES-256-GCM under the shared secret, which never leaves
+// the core.
+message WrapDekRequest {
+  bytes dek = 1;
+  repeated DekRecipient recipients = 2;
+}
+
+enum WrapDekRefusal {
+  WRAP_DEK_REFUSAL_UNSPECIFIED = 0;
+  WRAP_DEK_REFUSAL_EMPTY_KEY = 1;
+  WRAP_DEK_REFUSAL_NO_RECIPIENTS = 2;
+  // `refused_recipient_index` names the recipient.
+  WRAP_DEK_REFUSAL_PUBLIC_KEY_LENGTH = 3;
+  WRAP_DEK_REFUSAL_DUPLICATE_RECIPIENT = 4;
+}
+
+// `wrapped` holds one entry per recipient, in request order, unless `refusal`
+// is set.
+message WrapDekResponse {
+  repeated WrappedDek wrapped = 1;
+  WrapDekRefusal refusal = 2;
+  uint32 refused_recipient_index = 3;
+}
+
+// Unwraps the entry whose fingerprint matches the public key inside
+// `secret_key`.
+message UnwrapDekRequest {
+  repeated WrappedDek recipients = 1;
+  bytes secret_key = 2;
+}
+
+enum UnwrapDekRefusal {
+  UNWRAP_DEK_REFUSAL_UNSPECIFIED = 0;
+  UNWRAP_DEK_REFUSAL_SECRET_KEY_LENGTH = 1;
+  UNWRAP_DEK_REFUSAL_NO_MATCHING_RECIPIENT = 2;
+  UNWRAP_DEK_REFUSAL_KEM_CIPHERTEXT_LENGTH = 3;
+  UNWRAP_DEK_REFUSAL_WRAPPED_KEY_TOO_SHORT = 4;
+  UNWRAP_DEK_REFUSAL_AUTHENTICATION_FAILED = 5;
+}
+
+// `dek` is set only when `refusal` is unspecified.
+message UnwrapDekResponse {
+  bytes dek = 1;
+  UnwrapDekRefusal refusal = 2;
+}
+
+// Seals a 32-byte content key to an ML-KEM-1024 public key. The AES-256-GCM
+// key is HKDF-SHA-256 of the encapsulated shared secret, salted with
+// "tearleads.content-key-kem-wrap.hkdf-salt.v1" and with `associated_data` as
+// its info. The IV is the first 12 bytes of the KEM ciphertext, and
+// `associated_data` is authenticated. The shared secret never leaves the core.
+message WrapContentKeyRequest {
+  bytes public_key = 1;
+  bytes encapsulation_seed = 2;
+  bytes content_key = 3;
+  bytes associated_data = 4;
+}
+
+message WrapContentKeyResponse {
+  bytes kem_ciphertext = 1;
+  bytes wrapped_key = 2;
+}
+
+// Opens a content-key wrap with the ML-KEM-1024 secret key it was sealed to.
+message UnwrapContentKeyRequest {
+  bytes secret_key = 1;
+  bytes kem_ciphertext = 2;
+  bytes wrapped_key = 3;
+  bytes associated_data = 4;
+}
+
+// `content_key` is set only when `authenticated` is true.
+message UnwrapContentKeyResponse {
+  bool authenticated = 1;
+  bytes content_key = 2;
+}

@@ -13,12 +13,12 @@ import {
 import { serializeKeyingCanonicalJson } from "../keying/core/canonical";
 import { assertExactKeys } from "../keying/core/shared";
 import { decodeCanonicalBase64 } from "../primitives/canonicalBase64";
+import { envelopeClient } from "../primitives/envelopeClient";
 import { toFingerprint } from "../primitives/fingerprint";
-import { pqcClient } from "../primitives/pqcClient";
 import {
   AES_256_KEY_BYTES,
-  AES_GCM_IV_BYTES,
   AES_GCM_TAG_BYTES,
+  aesGcmAuthenticationError,
 } from "../primitives/symmetric";
 import {
   ContentKeyEnvelopeError,
@@ -28,9 +28,6 @@ import {
 } from "./contentKeyEnvelope";
 
 const TEXT_ENCODER = new TextEncoder();
-const KEM_WRAP_HKDF_SALT = TEXT_ENCODER.encode(
-  "tearleads.content-key-kem-wrap.hkdf-salt.v1",
-);
 
 export type MlKemContentKeyWrapSuite =
   | typeof BLOB_CONTENT_KEY_KEM_WRAP_SUITE
@@ -109,7 +106,9 @@ function assertValidBinding(binding: ContentKeyWrapBinding): void {
 }
 
 /**
- * Canonical AAD and HKDF info for a public-key content-key wrap. Binds the
+ * Canonical AAD and HKDF info for a public-key content-key wrap: the core
+ * derives the AES-256-GCM wrapping key from the ML-KEM-1024 shared secret
+ * with HKDF-SHA-256 over this info, and authenticates it as AAD. Binds the
  * wrapped DEK to its object kind, object id, content-key epoch, container
  * target epoch, and container wrapping public key fingerprint so a server can
  * never replay or transplant a wrap across objects, epochs, or containers.
@@ -132,41 +131,6 @@ function mlKemContentKeyWrapAssociatedData(
       },
     }),
   );
-}
-
-async function deriveKemAesWrappingKey(
-  sharedSecret: Uint8Array,
-  info: Uint8Array<ArrayBuffer>,
-  usage: "decrypt" | "encrypt",
-): Promise<CryptoKey> {
-  const secretCopy = sharedSecret.slice();
-  let hkdfKey: CryptoKey;
-  try {
-    hkdfKey = await crypto.subtle.importKey("raw", secretCopy, "HKDF", false, [
-      "deriveBits",
-    ]);
-  } finally {
-    secretCopy.fill(0);
-  }
-  const keyBits = new Uint8Array(
-    await crypto.subtle.deriveBits(
-      {
-        name: "HKDF",
-        hash: "SHA-256",
-        salt: KEM_WRAP_HKDF_SALT,
-        info,
-      },
-      hkdfKey,
-      AES_256_KEY_BYTES * 8,
-    ),
-  );
-  try {
-    return await crypto.subtle.importKey("raw", keyBits, "AES-GCM", false, [
-      usage,
-    ]);
-  } finally {
-    keyBits.fill(0);
-  }
 }
 
 /** Checks public ML-KEM envelope structure; authentication still needs the container KEK. */
@@ -249,32 +213,18 @@ export async function wrapContentKeyToContainerPublicKey<
     input.binding,
     publicKeyFingerprint,
   );
-  const { ciphertext: kemCipherText, sharedSecret } =
-    pqcClient.mlKem1024Encapsulate({ publicKey: publicKeyBytes });
-  try {
-    const wrappingKey = await deriveKemAesWrappingKey(
-      sharedSecret,
-      aad,
-      "encrypt",
-    );
-    const iv = kemCipherText.slice(0, AES_GCM_IV_BYTES);
-    const wrappedBytes = new Uint8Array(
-      await crypto.subtle.encrypt(
-        { name: "AES-GCM", iv, additionalData: aad },
-        wrappingKey,
-        input.contentKey.slice(),
-      ),
-    );
-    return {
-      wrappedKey: bytesToBase64(wrappedBytes),
-      wrappingMetadata: {
-        suite: ML_KEM_CONTENT_KEY_WRAP_SUITES[input.binding.kind],
-        kemCipherText: bytesToBase64(kemCipherText),
-      },
-    };
-  } finally {
-    sharedSecret.fill(0);
-  }
+  const { kemCiphertext, wrappedKey } = envelopeClient.wrapContentKey({
+    publicKey: publicKeyBytes,
+    contentKey: input.contentKey,
+    associatedData: aad,
+  });
+  return {
+    wrappedKey: bytesToBase64(wrappedKey),
+    wrappingMetadata: {
+      suite: ML_KEM_CONTENT_KEY_WRAP_SUITES[input.binding.kind],
+      kemCipherText: bytesToBase64(kemCiphertext),
+    },
+  };
 }
 
 /**
@@ -338,41 +288,24 @@ export async function unwrapContentKeyFromContainerKek(input: {
       input.binding,
       publicKeyFingerprint,
     );
-    const { sharedSecret } = pqcClient.mlKem1024Decapsulate({
-      ciphertext: decoded.kemCipherText,
+    const opened = envelopeClient.unwrapContentKey({
       secretKey: pair.secretKey,
+      kemCiphertext: decoded.kemCipherText,
+      wrappedKey: decoded.wrappedKey,
+      associatedData: aad,
     });
-    try {
-      const wrappingKey = await deriveKemAesWrappingKey(
-        sharedSecret,
-        aad,
-        "decrypt",
+    if (!opened.authenticated) {
+      throw new ContentKeyEnvelopeError(
+        `${input.binding.kind} content-key unwrap failed authentication`,
+        { cause: aesGcmAuthenticationError() },
       );
-      const iv = decoded.kemCipherText.slice(0, AES_GCM_IV_BYTES);
-      let plaintext: Uint8Array;
-      try {
-        plaintext = new Uint8Array(
-          await crypto.subtle.decrypt(
-            { name: "AES-GCM", iv, additionalData: aad },
-            wrappingKey,
-            decoded.wrappedKey.slice(),
-          ),
-        );
-      } catch (error) {
-        throw new ContentKeyEnvelopeError(
-          `${input.binding.kind} content-key unwrap failed authentication`,
-          { cause: error },
-        );
-      }
-      if (plaintext.byteLength !== AES_256_KEY_BYTES) {
-        throw new ContentKeyEnvelopeError(
-          `${input.binding.kind} unwrapped content key has invalid length`,
-        );
-      }
-      return plaintext;
-    } finally {
-      sharedSecret.fill(0);
     }
+    if (opened.contentKey.byteLength !== AES_256_KEY_BYTES) {
+      throw new ContentKeyEnvelopeError(
+        `${input.binding.kind} unwrapped content key has invalid length`,
+      );
+    }
+    return opened.contentKey;
   } finally {
     pair.secretKey.fill(0);
   }

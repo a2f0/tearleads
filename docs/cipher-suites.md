@@ -16,7 +16,7 @@ SSH host keys (Ed25519, and RSA/ECDSA in the Terraform stacks).
 | --- | --- | --- |
 | ML-KEM-1024 (Kyber) | FIPS 203, NIST L5 | Key encapsulation (wrap keys to recipients) |
 | ML-DSA-87 (Dilithium) | FIPS 204, NIST L5 | Signatures |
-| AES-256-GCM | WebCrypto AEAD | Application payload encryption and key wrapping |
+| AES-256-GCM | NIST SP 800-38D AEAD | Application payload encryption and key wrapping |
 | HKDF-SHA-256 | RFC 5869 | Per-record and per-purpose key derivation |
 | PBKDF2-SHA-256 | Password KDF | PIN, passphrase, and backup key derivation |
 | SHA-256 | Hash | Fingerprints, canonical hashes, integrity |
@@ -40,6 +40,14 @@ SSH host keys (Ed25519, and RSA/ECDSA in the Terraform stacks).
 | Wrap a user key epoch secret to each device and the recovery key | [`packages/crypto/src/keying/userDeviceState/userKeyEnvelopes.ts`](../packages/crypto/src/keying/userDeviceState/userKeyEnvelopes.ts) |
 | Identity key-package probe envelope | [`packages/client-sdk/src/client/identity/keyPackage.ts`](../packages/client-sdk/src/client/identity/keyPackage.ts) |
 | Identity keypair generation | [`packages/crypto/src/encapsulation/generateKeyPair.ts`](../packages/crypto/src/encapsulation/generateKeyPair.ts) |
+
+Each wrap and unwrap is one call into the Rust core's
+[`EnvelopeService`](../packages/core/proto/tearleads/core/v1/envelope.proto):
+ML-KEM-1024 encapsulation or decapsulation, the SHA-256 public-key fingerprint,
+and AES-256-GCM over the key (after HKDF-SHA-256 for a content-key wrap). The
+shared secret and the derived wrapping key stay in zeroized core memory and
+never reach JavaScript. The host supplies the encapsulation seed from its
+CSPRNG, and the AES-GCM IV is the first 12 bytes of the KEM ciphertext.
 
 Container-KEK-to-principal wrap suite: `tearleads.container-kek-wrap.ml-kem-1024-aes-256-gcm`.
 Document and blob [content keys](./glossary/keys.md#content-key) are never
@@ -74,7 +82,7 @@ a domain-separated HKDF-SHA-256 seed; signed container events and
 | Seal document DEK history keyring under current DEK (`#3588` crypto foundation) | `tearleads.document.content-key-keyring.aes-256-gcm-current-dek` — [`packages/crypto/src/keying/documentContentKey/documentContentKeyKeyring.ts`](../packages/crypto/src/keying/documentContentKey/documentContentKeyKeyring.ts); fixed-width plaintext (8-byte header + 64 bytes per predecessor epoch) sealed under a domain-separated HKDF-SHA-256 seal key derived from the current DEK |
 | Seal a user's earlier key epoch secrets, and device labels and descriptors, under the current key epoch | `tearleads.user-keyring.aes-256-gcm.v1` — [`packages/crypto/src/keying/userDeviceState/userKeyring.ts`](../packages/crypto/src/keying/userDeviceState/userKeyring.ts), [`userDeviceLabel.ts`](../packages/crypto/src/keying/userDeviceState/userDeviceLabel.ts), [`userDeviceDescriptor.ts`](../packages/crypto/src/keying/userDeviceState/userDeviceDescriptor.ts); the keyring's AAD binds the user, key epoch and user encryption key, a label's or descriptor's the user and device |
 | Seal a new device's descriptor into the pairing rendezvous | AES-256-GCM under an HKDF-SHA-256 key from the out-of-band pairing nonce (`tearleads.device-pairing.descriptor.aes-256-gcm.v1`) — [`devicePairingDescriptor.ts`](../packages/crypto/src/keying/userDeviceState/devicePairingDescriptor.ts); AAD binds the device |
-| DEK wrapping under a KEM shared secret | [`packages/crypto/src/encapsulation/wrapDek.ts`](../packages/crypto/src/encapsulation/wrapDek.ts) |
+| DEK wrapping under a KEM shared secret (in the Rust core) | [`packages/crypto/src/encapsulation/wrapDek.ts`](../packages/crypto/src/encapsulation/wrapDek.ts), [`packages/core/crates/tearleads-core/src/envelope/dek.rs`](../packages/core/crates/tearleads-core/src/envelope/dek.rs) |
 | Local keyring root-key wrapping (`account-root` envelope) | [`packages/client-sdk/src/client/localKeyring/aesGcmWrapping.ts`](../packages/client-sdk/src/client/localKeyring/aesGcmWrapping.ts) |
 | Local identity package at rest | [`packages/app/src/providers/identity/localIdentityPackageCrypto.ts`](../packages/app/src/providers/identity/localIdentityPackageCrypto.ts) |
 | Local OPFS blob store at rest (authenticated 5 MiB chunks) | [`packages/client-sdk/src/data/blobs/encryptedBlobStore.ts`](../packages/client-sdk/src/data/blobs/encryptedBlobStore.ts), [`encryptedBlobByteSource.ts`](../packages/client-sdk/src/data/blobs/encryptedBlobByteSource.ts) |
@@ -84,6 +92,42 @@ a domain-separated HKDF-SHA-256 seed; signed container events and
 Core helpers:
 [`packages/crypto/src/primitives/symmetric.ts`](../packages/crypto/src/primitives/symmetric.ts)
 (32-byte key, 12-byte IV, 16-byte tag).
+
+#### Where AES-256-GCM runs
+
+Two implementations produce the same bytes. Payload encryption, at every
+size, runs on WebCrypto. The Rust core's `aes-gcm` runs only inside the
+[ML-KEM key wraps](#ml-kem-1024-key-encapsulation), where the 32-byte key it
+seals is already inside the core for the same call.
+
+The core's AES is portable code compiled to WebAssembly, with no hardware AES
+or carry-less multiply, so it tops out near 36 MiB/s. The table gives the
+median microseconds to seal one payload on WebCrypto and in the core, the
+core figure including the call across the boundary (Apple M2 Pro):
+
+| Payload | Bun 1.4 | Chromium 156 | WebKit 27.2 |
+| --- | ---: | ---: | ---: |
+| 32 B | 18.7 / 6.9 | 4.3 / 9.4 | 33.3 / 7.3 |
+| 256 B | 17.6 / 13.2 | 4.1 / 14.9 | 34.0 / 13.3 |
+| 1 KiB | 15.1 / 35.6 | 4.7 / 37.1 | 33.3 / 36.0 |
+| 4 KiB | 17.7 / 122 | 6.6 / 126 | 40.0 / 121 |
+| 64 KiB | 43.9 / 1,809 | 30.0 / 1,862 | 83.3 / 1,850 |
+| 1 MiB | 350 / 29,140 | 550 / 29,417 | 667 / 28,833 |
+| 5 MiB (one blob chunk) | 1,325 / 152,460 | 2,667 / 147,483 | 2,500 / 141,833 |
+
+At a blob chunk the core is 55 to 115 times slower to seal and up to 121
+times slower to open, so document and blob content records stay on
+WebCrypto. Below 256 bytes the core is faster in Bun and WebKit but slower
+in Chromium, whose WebCrypto call costs about 4 microseconds, so no size
+threshold is free of a regression and the small keyring and predecessor-key
+seals stay on WebCrypto too.
+
+Blob and document envelope framing (header encoding and parsing) also stays
+in TypeScript, where the API runs it on every write. Carrying an envelope
+into the core and back costs as much as handling it in JavaScript, or more,
+before the core does any work: 3.3 microseconds against 2.3 to encode a blob
+header and 6.2 to parse one, and 16 against 5 to parse a 4 KiB document
+update (2,034 against 847 at 1 MiB).
 
 The [principal policy](./glossary/principals.md#principal-policy-state) payload
 is only its ciphertext, with no suite label, and the payload itself is base64
@@ -166,7 +210,7 @@ unencrypted files elsewhere.
 
 | Library | Provides |
 | --- | --- |
-| `@tearleads/core` (`fips203` + `fips204` Rust/WASM) | ML-KEM-1024, ML-DSA-87 |
+| `@tearleads/core` (`fips203`, `fips204`, `aes-gcm`, and `hkdf` Rust/WASM) | ML-KEM-1024, ML-DSA-87, and the AES-256-GCM and HKDF-SHA-256 inside ML-KEM key wraps |
 | `@noble/hashes` | SHA-256, HKDF |
 | `@scure/bip39` | 24-word mnemonic seed phrases |
 | WebCrypto (`crypto.subtle`) | AES-GCM, HKDF, PBKDF2, HMAC, SHA-256, SHA-1 (client and server runtimes) |

@@ -83,3 +83,65 @@ impl Drop for v1::MlKem1024DecapsulateResponse {
         self.shared_secret.zeroize();
     }
 }
+
+impl Drop for v1::AesGcmSealRequest {
+    fn drop(&mut self) {
+        self.key.zeroize();
+        self.plaintext.zeroize();
+    }
+}
+
+impl Drop for v1::AesGcmOpenRequest {
+    fn drop(&mut self) {
+        self.key.zeroize();
+    }
+}
+
+impl Drop for v1::AesGcmOpenResponse {
+    fn drop(&mut self) {
+        self.plaintext.zeroize();
+    }
+}
+
+impl Drop for v1::DekRecipient {
+    fn drop(&mut self) {
+        self.encapsulation_seed.zeroize();
+    }
+}
+
+impl Drop for v1::WrapDekRequest {
+    fn drop(&mut self) {
+        self.dek.zeroize();
+    }
+}
+
+impl Drop for v1::UnwrapDekRequest {
+    fn drop(&mut self) {
+        self.secret_key.zeroize();
+    }
+}
+
+impl Drop for v1::UnwrapDekResponse {
+    fn drop(&mut self) {
+        self.dek.zeroize();
+    }
+}
+
+impl Drop for v1::WrapContentKeyRequest {
+    fn drop(&mut self) {
+        self.encapsulation_seed.zeroize();
+        self.content_key.zeroize();
+    }
+}
+
+impl Drop for v1::UnwrapContentKeyRequest {
+    fn drop(&mut self) {
+        self.secret_key.zeroize();
+    }
+}
+
+impl Drop for v1::UnwrapContentKeyResponse {
+    fn drop(&mut self) {
+        self.content_key.zeroize();
+    }
+}

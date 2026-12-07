@@ -1,10 +1,15 @@
 import {
+  createEnvelopeClient,
+  type EnvelopeServiceClient,
+} from "@tearleads/core";
+import {
   BLOB_CHUNK_SIZE_BYTES,
   BLOB_ENCRYPTED_BYTES_FORMAT,
   BLOB_ENCRYPTED_BYTES_VERSION,
   type BlobEnvelopeV2Header,
   CONTENT_RECORD_ENCRYPTION_SUITE,
   type ContentKeyWrapBinding,
+  DOCUMENT_CONTENT_KEY_KEM_WRAP_SUITE,
   DOCUMENT_ENCRYPTED_LORO_UPDATE_FORMAT,
   decryptAsRecipient,
   decryptWithDek,
@@ -16,6 +21,8 @@ import {
   joinBlobPartBytes,
   parseBlobEnvelopeV2,
   parseDocumentEncryptedUpdate,
+  serializeKeyingCanonicalJson,
+  toFingerprint,
   unwrapContentKeyFromContainerKek,
   wrapContentKeyToContainerPublicKey,
 } from "@tearleads/crypto";
@@ -40,16 +47,34 @@ function kemPair(seedOffset: number) {
   return generateKemKeyPair(patternBytes(64, 23, seedOffset));
 }
 
-async function symmetricSpecs(): Promise<OperationSpec[]> {
+/**
+ * `encryptWithDek` and `decryptWithDek` stay on WebCrypto, whose hardware AES
+ * outruns the core's portable one, so these four stay `js`. Their Rust arm is
+ * the comparison that decided it.
+ */
+async function symmetricSpecs(
+  envelope: EnvelopeServiceClient,
+): Promise<OperationSpec[]> {
   const dek = patternBytes(32, 17, 5);
   const small = patternBytes(SMALL_BYTES);
   const large = patternBytes(LARGE_BYTES, 61, 9);
   const sealedSmall = await encryptWithDek(small, dek);
   const sealedLarge = await encryptWithDek(large, dek);
+  const coreSeal = (plaintext: Uint8Array, iv: Uint8Array) =>
+    envelope.aesGcmSeal({ key: dek, iv, plaintext });
+  const coreOpen = (sealed: { iv: Uint8Array; ciphertext: Uint8Array }) =>
+    envelope.aesGcmOpen({ key: dek, ...sealed });
   crossCheck(
     sameBytes(await decryptWithDek(sealedSmall, dek), small) &&
       sameBytes(await decryptWithDek(sealedLarge, dek), large),
     "AES-256-GCM does not open what it sealed",
+  );
+  crossCheck(
+    sameBytes(
+      coreSeal(small, sealedSmall.iv).ciphertext,
+      sealedSmall.ciphertext,
+    ) && sameBytes(coreOpen(sealedLarge).plaintext, large),
+    "AES-256-GCM differs between @tearleads/crypto and @tearleads/core",
   );
   return [
     {
@@ -61,6 +86,9 @@ async function symmetricSpecs(): Promise<OperationSpec[]> {
       runActive: async () => {
         await encryptWithDek(small, dek);
       },
+      runRust: () => {
+        coreSeal(small, sealedSmall.iv);
+      },
     },
     {
       id: "envelope.aes-gcm-open-4kb",
@@ -70,6 +98,9 @@ async function symmetricSpecs(): Promise<OperationSpec[]> {
       activeBackend: "js",
       runActive: async () => {
         await decryptWithDek(sealedSmall, dek);
+      },
+      runRust: () => {
+        coreOpen(sealedSmall);
       },
     },
     {
@@ -81,6 +112,9 @@ async function symmetricSpecs(): Promise<OperationSpec[]> {
       runActive: async () => {
         await encryptWithDek(large, dek);
       },
+      runRust: () => {
+        coreSeal(large, sealedLarge.iv);
+      },
     },
     {
       id: "envelope.aes-gcm-open-1mb",
@@ -91,19 +125,46 @@ async function symmetricSpecs(): Promise<OperationSpec[]> {
       runActive: async () => {
         await decryptWithDek(sealedLarge, dek);
       },
+      runRust: () => {
+        coreOpen(sealedLarge);
+      },
     },
   ];
 }
 
-async function recipientSpecs(): Promise<OperationSpec[]> {
+async function recipientSpecs(
+  envelope: EnvelopeServiceClient,
+): Promise<OperationSpec[]> {
   const recipients = [kemPair(1), kemPair(2), kemPair(3)];
   const publicKeys = recipients.map((pair) => pair.publicKey);
   const lastSecretKey = recipients[2]?.secretKey ?? new Uint8Array();
   const payload = patternBytes(1024, 19, 2);
-  const envelope = await encryptForRecipients(payload, publicKeys);
+  const payloadKey = patternBytes(32, 29, 3);
+  const iv = patternBytes(12, 5, 1);
+  const sealed = await encryptForRecipients(payload, publicKeys);
   crossCheck(
-    sameBytes(await decryptAsRecipient(envelope, lastSecretKey), payload),
+    sameBytes(await decryptAsRecipient(sealed, lastSecretKey), payload),
     "a recipient cannot open an envelope encrypted to it",
+  );
+  const coreRecipients = sealed.recipients.map((recipient) => ({
+    keyFingerprint: recipient.keyFingerprint,
+    kemCiphertext: recipient.kemCipherText,
+    wrappedKey: recipient.wrappedKey,
+  }));
+  const coreDecrypt = () => {
+    const { dek } = envelope.unwrapDek({
+      recipients: coreRecipients,
+      secretKey: lastSecretKey,
+    });
+    return envelope.aesGcmOpen({
+      key: dek,
+      iv: sealed.iv,
+      ciphertext: sealed.ciphertext,
+    }).plaintext;
+  };
+  crossCheck(
+    sameBytes(coreDecrypt(), payload),
+    "@tearleads/core cannot open an envelope @tearleads/crypto encrypted",
   );
   return [
     {
@@ -111,9 +172,16 @@ async function recipientSpecs(): Promise<OperationSpec[]> {
       group: "Recipient envelopes",
       label: "Encrypt 1 KB for 3 ML-KEM-1024 recipients",
       iterationsPerSample: 150,
-      activeBackend: "js",
+      activeBackend: "rust-wasm",
       runActive: async () => {
         await encryptForRecipients(payload, publicKeys);
+      },
+      runRust: () => {
+        envelope.aesGcmSeal({ key: payloadKey, iv, plaintext: payload });
+        envelope.wrapDek({
+          dek: payloadKey,
+          recipients: publicKeys.map((publicKey) => ({ publicKey })),
+        });
       },
     },
     {
@@ -121,9 +189,12 @@ async function recipientSpecs(): Promise<OperationSpec[]> {
       group: "Recipient envelopes",
       label: "Decrypt 1 KB as one of 3 recipients",
       iterationsPerSample: 300,
-      activeBackend: "js",
+      activeBackend: "rust-wasm",
       runActive: async () => {
-        await decryptAsRecipient(envelope, lastSecretKey);
+        await decryptAsRecipient(sealed, lastSecretKey);
+      },
+      runRust: () => {
+        coreDecrypt();
       },
     },
   ];
@@ -212,16 +283,101 @@ function framingSpecs(): OperationSpec[] {
   ];
 }
 
-async function contentKeySpecs(): Promise<OperationSpec[]> {
+const CONTENT_KEY_BINDING: ContentKeyWrapBinding & {
+  readonly kind: "Document";
+} = {
+  kind: "Document",
+  objectId: "document-benchmark",
+  contentKeyEpoch: 2,
+  containerId: "container-benchmark",
+  containerKeyEpochId: "tearleads.container-kek.v1.sha256:benchmark",
+};
+
+/**
+ * The content-key wrap through `@tearleads/core` directly, bound to the
+ * associated data `@tearleads/crypto` builds for `CONTENT_KEY_BINDING`.
+ */
+async function coreContentKeyArms(
+  envelope: EnvelopeServiceClient,
+  input: {
+    readonly containerKek: Uint8Array;
+    readonly containerKeyPublicKey: string;
+    readonly contentKey: Uint8Array;
+  },
+): Promise<{ readonly wrap: () => void; readonly unwrap: () => void }> {
+  const binding = CONTENT_KEY_BINDING;
+  const publicKey = new Uint8Array(
+    Buffer.from(input.containerKeyPublicKey, "base64"),
+  );
+  const associatedData = new TextEncoder().encode(
+    serializeKeyingCanonicalJson({
+      domain: "tearleads.content-key-kem-wrap.aad",
+      payload: {
+        version: 1,
+        suite: DOCUMENT_CONTENT_KEY_KEM_WRAP_SUITE,
+        objectId: binding.objectId,
+        contentKeyEpoch: binding.contentKeyEpoch,
+        containerId: binding.containerId,
+        containerKeyEpochId: binding.containerKeyEpochId,
+        containerKeyPublicKeyFingerprint: await toFingerprint(publicKey),
+      },
+    }),
+  );
+  const wrapTo = (wrapPublicKey: Uint8Array) =>
+    envelope.wrapContentKey({
+      publicKey: wrapPublicKey,
+      contentKey: input.contentKey,
+      associatedData,
+    });
+  const wrappedByCore = wrapTo(publicKey);
+  crossCheck(
+    sameBytes(
+      await unwrapContentKeyFromContainerKek({
+        binding,
+        containerKek: input.containerKek,
+        envelope: {
+          wrappedKey: base64(wrappedByCore.wrappedKey),
+          wrappingMetadata: {
+            suite: DOCUMENT_CONTENT_KEY_KEM_WRAP_SUITE,
+            kemCipherText: base64(wrappedByCore.kemCiphertext),
+          },
+        },
+      }),
+      input.contentKey,
+    ),
+    "@tearleads/crypto cannot unwrap a content key @tearleads/core wrapped",
+  );
+  // The container's secret key never leaves `@tearleads/crypto`, so the Rust
+  // unwrap arm opens a wrap sealed to a key pair of the suite's own.
+  const ownPair = kemPair(7);
+  const wrappedToOwnPair = wrapTo(ownPair.publicKey);
+  const unwrap = () =>
+    envelope.unwrapContentKey({
+      secretKey: ownPair.secretKey,
+      kemCiphertext: wrappedToOwnPair.kemCiphertext,
+      wrappedKey: wrappedToOwnPair.wrappedKey,
+      associatedData,
+    });
+  crossCheck(
+    sameBytes(unwrap().contentKey, input.contentKey),
+    "@tearleads/core cannot unwrap a content key it wrapped",
+  );
+  return {
+    wrap: () => {
+      wrapTo(publicKey);
+    },
+    unwrap: () => {
+      unwrap();
+    },
+  };
+}
+
+async function contentKeySpecs(
+  envelope: EnvelopeServiceClient,
+): Promise<OperationSpec[]> {
   const containerKek = patternBytes(32, 11, 8);
   const contentKey = patternBytes(32, 3, 42);
-  const binding: ContentKeyWrapBinding & { readonly kind: "Document" } = {
-    kind: "Document",
-    objectId: "document-benchmark",
-    contentKeyEpoch: 2,
-    containerId: "container-benchmark",
-    containerKeyEpochId: "tearleads.container-kek.v1.sha256:benchmark",
-  };
+  const binding = CONTENT_KEY_BINDING;
   const containerKeyPublicKey = await deriveContainerKekWrappingPublicKey({
     containerId: binding.containerId,
     keyMaterial: containerKek,
@@ -243,13 +399,18 @@ async function contentKeySpecs(): Promise<OperationSpec[]> {
     ),
     "a content key does not unwrap from the container KEK it was wrapped to",
   );
+  const core = await coreContentKeyArms(envelope, {
+    containerKek,
+    containerKeyPublicKey,
+    contentKey,
+  });
   return [
     {
       id: "envelope.content-key-wrap",
       group: "ML-KEM content-key envelope",
       label: "Wrap a content key to a container public key",
       iterationsPerSample: 300,
-      activeBackend: "js",
+      activeBackend: "rust-wasm",
       runActive: async () => {
         await wrapContentKeyToContainerPublicKey({
           binding,
@@ -257,13 +418,14 @@ async function contentKeySpecs(): Promise<OperationSpec[]> {
           contentKey,
         });
       },
+      runRust: core.wrap,
     },
     {
       id: "envelope.content-key-unwrap",
       group: "ML-KEM content-key envelope",
       label: "Unwrap a content key with the container KEK",
       iterationsPerSample: 180,
-      activeBackend: "js",
+      activeBackend: "rust-wasm",
       runActive: async () => {
         await unwrapContentKeyFromContainerKek({
           binding,
@@ -272,20 +434,27 @@ async function contentKeySpecs(): Promise<OperationSpec[]> {
           expectedContainerKeyPublicKey: containerKeyPublicKey,
         });
       },
+      runRust: core.unwrap,
     },
   ];
 }
 
-/** Slice 1C: AES-256-GCM, recipient wraps, and binary envelopes behind `EnvelopeService`. */
+/**
+ * Slice 1C: the ML-KEM-1024 key wraps run on `EnvelopeService`. Payload
+ * AES-256-GCM stays on WebCrypto, and envelope framing has no Rust arm:
+ * carrying a header or an update into the core and back costs as much as
+ * encoding or parsing it in JavaScript does.
+ */
 export const envelopeSuite: BenchmarkSuite = {
   id: "envelope",
   label: "Symmetric encryption and envelopes",
-  async prepare() {
+  async prepare({ transport }) {
+    const envelope = createEnvelopeClient(transport);
     return [
-      ...(await symmetricSpecs()),
-      ...(await recipientSpecs()),
+      ...(await symmetricSpecs(envelope)),
+      ...(await recipientSpecs(envelope)),
       ...framingSpecs(),
-      ...(await contentKeySpecs()),
+      ...(await contentKeySpecs(envelope)),
     ];
   },
 };

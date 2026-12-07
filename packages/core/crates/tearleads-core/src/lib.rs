@@ -6,6 +6,8 @@
 
 /// Canonical, domain-separated byte framing for hashing.
 pub mod canonical;
+/// AES-256-GCM and ML-KEM-1024 key wraps.
+pub mod envelope;
 mod handlers;
 /// Hash primitives.
 pub mod hash;

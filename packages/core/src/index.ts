@@ -1,7 +1,16 @@
+export { createEnvelopeClient } from "./envelopeClient";
 export {
   type CoreServiceClient,
   createCoreServiceClient,
 } from "./generated/tearleads/core/v1/core_client";
+export {
+  createEnvelopeServiceClient,
+  type EnvelopeServiceClient,
+} from "./generated/tearleads/core/v1/envelope_client";
+export {
+  UnwrapDekRefusal,
+  WrapDekRefusal,
+} from "./generated/tearleads/core/v1/envelope_pb";
 export {
   createPqcServiceClient,
   type PqcServiceClient,

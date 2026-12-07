@@ -1,63 +1,46 @@
-import { toFingerprint } from "../primitives/fingerprint";
-import { pqcClient } from "../primitives/pqcClient";
-import { AES_GCM_IV_BYTES } from "../primitives/symmetric";
-import { ML_KEM1024_PUBLIC_KEY_BYTES } from "./generateKeyPair";
+import { WrapDekRefusal } from "@tearleads/core";
+import { envelopeClient } from "../primitives/envelopeClient";
 import type { RecipientEntry } from "./types";
+
+function wrapRefusalMessage(refusal: WrapDekRefusal, index: number): string {
+  switch (refusal) {
+    case WrapDekRefusal.EMPTY_KEY:
+      return "Wrapped key material must not be empty";
+    case WrapDekRefusal.NO_RECIPIENTS:
+      return "At least one recipient public key is required";
+    case WrapDekRefusal.PUBLIC_KEY_LENGTH:
+      return `Recipient public key[${index}] has invalid length`;
+    case WrapDekRefusal.DUPLICATE_RECIPIENT:
+      return "Recipient public keys must be unique";
+    default:
+      return `Key wrap was refused with code ${refusal}`;
+  }
+}
 
 /**
  * Wrap an existing DEK for multiple recipients using ML-KEM-1024.
  * Unlike encryptForRecipients, this does not encrypt a payload —
  * it only wraps the key material for each recipient.
+ *
+ * One core call encapsulates to every recipient, fingerprints its public key,
+ * and seals the DEK under the shared secret, which never reaches JavaScript.
  */
 export async function wrapDekForRecipients(
   dek: Uint8Array,
   recipientPublicKeys: Uint8Array[],
 ): Promise<RecipientEntry[]> {
-  if (dek.length === 0) {
-    throw new Error("Wrapped key material must not be empty");
+  const response = envelopeClient.wrapDek({
+    dek,
+    recipients: recipientPublicKeys.map((publicKey) => ({ publicKey })),
+  });
+  if (response.refusal !== WrapDekRefusal.UNSPECIFIED) {
+    throw new Error(
+      wrapRefusalMessage(response.refusal, response.refusedRecipientIndex),
+    );
   }
-  if (recipientPublicKeys.length === 0) {
-    throw new Error("At least one recipient public key is required");
-  }
-
-  const fingerprints = await Promise.all(
-    recipientPublicKeys.map(async (publicKey, index) => {
-      if (publicKey.length !== ML_KEM1024_PUBLIC_KEY_BYTES) {
-        throw new Error(`Recipient public key[${index}] has invalid length`);
-      }
-      return toFingerprint(publicKey);
-    }),
-  );
-  if (new Set(fingerprints).size !== fingerprints.length) {
-    throw new Error("Recipient public keys must be unique");
-  }
-
-  return Promise.all(
-    recipientPublicKeys.map(async (publicKey, index) => {
-      const { ciphertext: kemCipherText, sharedSecret } =
-        pqcClient.mlKem1024Encapsulate({ publicKey });
-
-      const wrappingKey = await crypto.subtle.importKey(
-        "raw",
-        sharedSecret.slice(),
-        "AES-GCM",
-        false,
-        ["encrypt"],
-      );
-      const wrappedKeyIv = kemCipherText.slice(0, AES_GCM_IV_BYTES);
-      const wrappedKey = new Uint8Array(
-        await crypto.subtle.encrypt(
-          { name: "AES-GCM", iv: wrappedKeyIv },
-          wrappingKey,
-          dek.slice(),
-        ),
-      );
-
-      return {
-        keyFingerprint: fingerprints[index] ?? "",
-        kemCipherText,
-        wrappedKey,
-      };
-    }),
-  );
+  return response.wrapped.map((entry) => ({
+    keyFingerprint: entry.keyFingerprint,
+    kemCipherText: entry.kemCiphertext,
+    wrappedKey: entry.wrappedKey,
+  }));
 }
