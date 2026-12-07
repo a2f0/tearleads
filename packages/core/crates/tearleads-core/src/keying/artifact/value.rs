@@ -414,7 +414,21 @@ impl<'t> JsRecord<'t> {
 
     /// The enumerable string-keyed properties, as `Object.entries` lists
     /// them, in canonical key order.
+    ///
+    /// A property whose name has a lone surrogate is one of them in
+    /// JavaScript, and the text leaves it out. So listing the properties of
+    /// an object that has one is remembered as a stand-in handed out is: a
+    /// verifier that goes through an object's properties cannot accept an
+    /// artifact that had one more than it saw.
     pub fn entries(self) -> impl Iterator<Item = (&'t str, JsValue<'t>)> {
+        let ill_formed_key = self.note.is_some_and(|note| {
+            note.children()
+                .iter()
+                .any(|(_, child)| matches!(child, NoteChild::LeftOut(JsValueKind::IllFormedKey)))
+        });
+        if ill_formed_key {
+            self.hazards.approximated.set(true);
+        }
         self.object.entries().iter().map(move |(key, value)| {
             let note = self.note.and_then(|note| note.child(key));
             (key.as_ref(), self.as_value().child(Some(value), note))

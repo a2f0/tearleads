@@ -263,26 +263,9 @@ fn guard_draft<'t>(
     }
 }
 
-/// How many arrays and objects are nested at `json`, itself included.
-fn container_depth(json: &CanonicalJson<'_>) -> usize {
-    let deepest = |items: &mut dyn Iterator<Item = &CanonicalJson<'_>>| {
-        items.map(container_depth).max().unwrap_or(0) + 1
-    };
-    match json {
-        CanonicalJson::Array(items) => deepest(&mut items.iter()),
-        CanonicalJson::Object(object) => {
-            deepest(&mut object.entries().iter().map(|entry| &entry.1))
-        }
-        _ => 0,
-    }
-}
-
 /// Refuses the first array or object of `json`, a value with no notes, that
 /// is nested too deep when `json` is at `place`.
 fn refuse_too_deep(json: &CanonicalJson<'_>, place: &Place<'_>) -> KeyingResult<()> {
-    if place.depth + container_depth(json) <= MAX_CANONICAL_JSON_DEPTH {
-        return Ok(());
-    }
     match json {
         CanonicalJson::Array(items) => {
             place.enter_container()?;

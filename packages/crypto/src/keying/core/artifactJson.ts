@@ -154,11 +154,11 @@ function standInForObject(
   const keys = Object.keys(value);
   const entries: [string, Json][] = [];
   for (const key of keys) {
-    count(scan, key.length);
     if (!key.isWellFormed()) {
       note(scan, JsValueKind.ILL_FORMED_KEY, key.toWellFormed());
       continue;
     }
+    count(scan, key.length);
     scan.path.push(key);
     entries.push([key, standIn(value[key], scan)]);
     scan.path.pop();
