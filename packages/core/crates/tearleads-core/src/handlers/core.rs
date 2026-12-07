@@ -1,12 +1,11 @@
-//! `CoreService`: diagnostics and canonical hashing.
+//! `CoreService`: diagnostics and canonical envelope hashing.
 
 use tearleads_proto::v1::{
     CanonicalEnvelopeHashRequest, CanonicalEnvelopeHashResponse, CoreServiceHandler, PingRequest,
-    PingResponse, Sha256Request, Sha256Response,
+    PingResponse,
 };
 
 use crate::canonical::canonical_envelope_hash;
-use crate::hash::sha256_bytes;
 use crate::{CORE_VERSION, CoreError, encode_lower_hex};
 
 pub(super) struct CoreHandler;
@@ -18,14 +17,6 @@ impl CoreServiceHandler for CoreHandler {
         Ok(PingResponse {
             message: request.message,
             core_version: CORE_VERSION.to_owned(),
-        })
-    }
-
-    fn sha256(&self, request: Sha256Request) -> Result<Sha256Response, Self::Error> {
-        let digest = sha256_bytes(&request.data);
-        Ok(Sha256Response {
-            hex: encode_lower_hex(&digest),
-            digest: digest.to_vec(),
         })
     }
 

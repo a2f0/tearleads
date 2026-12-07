@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import type { ContainerContentsStore } from "@tearleads/client-sdk";
-import { deriveOrganizationTrashSystemSlot } from "@tearleads/validators/containerSystemSlot";
+import { deriveOrganizationTrashSystemSlot } from "@tearleads/crypto";
 import { act, cleanup, fireEvent, within } from "@testing-library/react";
 import { ContainerTreeProbe } from "../../../../test/helpers/dual-pane/ContainerTreeProbe";
 import {

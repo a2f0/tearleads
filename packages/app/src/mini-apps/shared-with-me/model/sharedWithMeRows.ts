@@ -2,7 +2,7 @@ import type {
   ContainerNode,
   ContainerShareAccessLevel,
 } from "@tearleads/client-sdk";
-import { deriveOrganizationTrashSystemSlot } from "@tearleads/validators/containerSystemSlot";
+import { deriveOrganizationTrashSystemSlot } from "@tearleads/crypto";
 import { CONTACTS_CONTAINER_NAME } from "../../../stores/systemContainers";
 
 /** A container this user can reach whose parent they cannot. */

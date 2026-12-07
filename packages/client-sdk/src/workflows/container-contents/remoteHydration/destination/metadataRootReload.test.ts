@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
+import { deriveOrganizationMetadataContainerSystemSlot } from "@tearleads/crypto";
 import { createTestExecSql } from "@tearleads/test-utils";
-import { deriveOrganizationMetadataContainerSystemSlot } from "@tearleads/validators/containerSystemSlot";
 import type { ContainerWriterProjectionResponse } from "@tearleads/validators/response";
 import { createMutationResponseFromRequest } from "../../../../../test/helpers/data/containerFixtures";
 import {

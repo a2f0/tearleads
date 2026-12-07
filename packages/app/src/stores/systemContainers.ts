@@ -13,11 +13,13 @@ import {
   ORGANIZATION_ROSTER_PROFILE_CONTAINER_NAME,
 } from "@tearleads/client-sdk";
 import {
-  type ContainerSystemSlot,
   deriveOrganizationSystemSlot,
   deriveOrganizationTrashSystemSlot,
-  ORGANIZATION_TRASH_SLOT_NAMESPACE,
   organizationRosterProfileContainerSystemSlot,
+} from "@tearleads/crypto";
+import {
+  type ContainerSystemSlot,
+  ORGANIZATION_TRASH_SLOT_NAMESPACE,
 } from "@tearleads/validators/containerSystemSlot";
 import type { ThemeIconId } from "../components/icons/storedIcon";
 

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { deriveOrganizationMetadataContainerSystemSlot } from "@tearleads/validators/containerSystemSlot";
+import { deriveOrganizationMetadataContainerSystemSlot } from "../../organization/organizationSystemSlot";
 import { generateSigningSeedAndKeyPair } from "../../signing/generateKeyPair";
 import { createVerifiedContainerAccessEvent } from "../access/accessEvent.testFixtures";
 import { containerWrappingPublicKeyForTest } from "../containerKek/containerWrapping.testFixtures";

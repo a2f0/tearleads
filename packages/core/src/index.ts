@@ -3,6 +3,10 @@ export {
   createCoreServiceClient,
 } from "./generated/tearleads/core/v1/core_client";
 export {
+  createHashServiceClient,
+  type HashServiceClient,
+} from "./generated/tearleads/core/v1/hash_client";
+export {
   createIdentityServiceClient,
   type IdentityServiceClient,
 } from "./generated/tearleads/core/v1/identity_client";

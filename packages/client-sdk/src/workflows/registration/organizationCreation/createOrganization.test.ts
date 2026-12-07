@@ -1,11 +1,11 @@
 import { expect, test } from "bun:test";
 import {
   computeUserIdentityBundleFingerprint,
+  deriveOrganizationTrashSystemSlot,
   generateKemSeedAndKeyPair,
   generateSigningSeedAndKeyPair,
 } from "@tearleads/crypto";
 import { createTestExecSql } from "@tearleads/test-utils";
-import { deriveOrganizationTrashSystemSlot } from "@tearleads/validators/containerSystemSlot";
 import {
   type CreateOrganizationRequest,
   isCreateOrganizationRequest,

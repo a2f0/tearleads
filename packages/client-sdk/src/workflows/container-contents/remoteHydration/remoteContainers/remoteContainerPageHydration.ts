@@ -1,4 +1,4 @@
-import { listsContainerHeldDocuments } from "@tearleads/validators/containerSystemSlot";
+import { listsContainerHeldDocuments } from "@tearleads/crypto";
 import { MAX_CONTAINER_PARENT_LANES } from "@tearleads/validators/request";
 import {
   createPrincipalPolicyOperation,

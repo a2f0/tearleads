@@ -9,7 +9,7 @@ import {
   organizationRosterEntries,
   users,
 } from "@tearleads/api-shared/schema";
-import { deriveOrganizationRosterProfileContainerSystemSlot } from "@tearleads/validators/containerSystemSlot";
+import { deriveOrganizationRosterProfileContainerSystemSlot } from "@tearleads/crypto";
 import type { OrganizationDirectoryUserResponse } from "@tearleads/validators/response";
 import { and, eq, inArray, isNull, ne } from "drizzle-orm";
 import { uniqueSortedStrings } from "../../utils/array";

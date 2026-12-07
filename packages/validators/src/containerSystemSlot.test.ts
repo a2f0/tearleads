@@ -1,40 +1,20 @@
 import { expect, test } from "bun:test";
 import {
-  deriveOrganizationMetadataContainerSystemSlot,
-  deriveOrganizationRosterProfileContainerSystemSlot,
-  deriveOrganizationTrashSystemSlot,
   formatContainerSystemSlot,
   isContainerSystemSlot,
-  listsContainerHeldDocuments,
-  organizationRosterProfileContainerSystemSlot,
+  isNullableContainerSystemSlot,
 } from "./containerSystemSlot";
 
-const ORGANIZATION_ID = "00000000-0000-4000-8000-000000000001";
-
-test("organization system slots retain their deterministic namespaces", async () => {
-  expect(
-    await deriveOrganizationRosterProfileContainerSystemSlot({
-      organizationId: ORGANIZATION_ID,
-    }),
-  ).toBe("sys_v1_JD38_d_o8HZoET2G7K6ga0Xop6qjTqT0h1w4fb2RK4c");
-  expect(deriveOrganizationTrashSystemSlot(ORGANIZATION_ID)).toBe(
-    "sys_v1_QN6iwXZi76J5Y-QeG2fCqFuf649c4_hcwfmCxceaLDM",
+test("a formatted 32-byte digest satisfies the wire schema", () => {
+  const slot = formatContainerSystemSlot(
+    new Uint8Array(32).map((_, index) => (index * 37 + 251) & 0xff),
   );
-  expect(
-    await deriveOrganizationMetadataContainerSystemSlot({
-      organizationId: ORGANIZATION_ID,
-    }),
-  ).toBe("sys_v1_vPgWEmQY7pwEgVLirgGJ3M9J3esua5Yxs1t0F0kCB8o");
-});
-
-test("derived organization slots satisfy the wire schema", async () => {
-  expect(
-    isContainerSystemSlot(
-      await deriveOrganizationRosterProfileContainerSystemSlot({
-        organizationId: crypto.randomUUID(),
-      }),
-    ),
-  ).toBe(true);
+  expect(slot).toBe("sys_v1_-yBFao-02f4jSG2St9wBJktwlbrfBClOc5i94gcsUXY");
+  expect(isContainerSystemSlot(slot)).toBe(true);
+  expect(isNullableContainerSystemSlot(slot)).toBe(true);
+  expect(isNullableContainerSystemSlot(null)).toBe(true);
+  expect(isContainerSystemSlot(slot.slice(0, -1))).toBe(false);
+  expect(isContainerSystemSlot(`${slot}=`)).toBe(false);
 });
 
 test("system slot formatting rejects non-SHA-256 digest lengths", () => {
@@ -44,37 +24,4 @@ test("system slot formatting rejects non-SHA-256 digest lengths", () => {
   expect(() => formatContainerSystemSlot(new Uint8Array(33))).toThrow(
     "exactly 32 bytes",
   );
-});
-
-test("listsContainerHeldDocuments gates roster-profile listings on admin access", () => {
-  const rosterSlot =
-    organizationRosterProfileContainerSystemSlot(ORGANIZATION_ID);
-  expect(
-    listsContainerHeldDocuments({
-      effectiveAccessLevel: "admin",
-      organizationId: ORGANIZATION_ID,
-      systemSlot: rosterSlot,
-    }),
-  ).toBe(true);
-  expect(
-    listsContainerHeldDocuments({
-      effectiveAccessLevel: "write",
-      organizationId: ORGANIZATION_ID,
-      systemSlot: rosterSlot,
-    }),
-  ).toBe(false);
-  expect(
-    listsContainerHeldDocuments({
-      effectiveAccessLevel: "read",
-      organizationId: ORGANIZATION_ID,
-      systemSlot: rosterSlot,
-    }),
-  ).toBe(false);
-  expect(
-    listsContainerHeldDocuments({
-      effectiveAccessLevel: "read",
-      organizationId: ORGANIZATION_ID,
-      systemSlot: null,
-    }),
-  ).toBe(true);
 });

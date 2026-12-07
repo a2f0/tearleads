@@ -26,7 +26,6 @@
     "test": "bun test src"
   },
   "dependencies": {
-    "@noble/hashes": "2.4.0",
     "zod": "catalog:"
   },
   "devDependencies": {

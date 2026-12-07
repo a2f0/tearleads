@@ -282,7 +282,6 @@
       "name": "@tearleads/crypto",
       "version": "0.1.49",
       "dependencies": {
-        "@noble/hashes": "2.4.0",
         "@tearleads/core": "workspace:*",
         "@tearleads/encoding": "workspace:*",
         "@tearleads/validators": "workspace:*",
@@ -410,7 +409,6 @@
       "name": "@tearleads/validators",
       "version": "0.1.102",
       "dependencies": {
-        "@noble/hashes": "2.4.0",
         "zod": "catalog:",
       },
       "devDependencies": {

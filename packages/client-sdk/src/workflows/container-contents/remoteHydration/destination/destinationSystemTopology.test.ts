@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import {
   deriveOrganizationMetadataContainerSystemSlot,
   deriveOrganizationTrashSystemSlot,
-} from "@tearleads/validators/containerSystemSlot";
+} from "@tearleads/crypto";
 import { assertSystemDestinationTopology } from "./destinationSystemTopology";
 
 test("a signed Trash destination must be a child of the data root", async () => {

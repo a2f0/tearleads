@@ -1,6 +1,6 @@
 import { accessManifestDocumentLinkProjection } from "@tearleads/api-shared/schema";
 import type { ContainerAccessLevel } from "@tearleads/crypto";
-import { organizationRosterProfileContainerSystemSlot } from "@tearleads/validators/containerSystemSlot";
+import { organizationRosterProfileContainerSystemSlot } from "@tearleads/crypto";
 import type {
   ContainerDocumentHead,
   ContainerDocumentSummary,

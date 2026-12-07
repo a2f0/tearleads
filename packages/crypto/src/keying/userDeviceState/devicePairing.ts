@@ -1,7 +1,6 @@
-import { hmac } from "@noble/hashes/hmac.js";
-import { sha256 } from "@noble/hashes/sha2.js";
 import { base64ToBytes, bytesToBase64 } from "@tearleads/encoding";
 import { ML_KEM1024_PUBLIC_KEY_BYTES } from "../../encapsulation/generateKeyPair";
+import { hmacSha256Tag, sha256 } from "../../primitives/hashClient";
 import { bytesToHex, hexToBytes } from "../../primitives/hex";
 import {
   ML_DSA87_PUBLIC_KEY_BYTES,
@@ -258,7 +257,7 @@ export function computeDevicePairingApprovalTag(
     throw new Error("Device pairing nonce must be 32 hex characters.");
   }
   return bytesToHex(
-    hmac(sha256, hexToBytes(nonceHex), pairingApprovalMessage(input)),
+    hmacSha256Tag(hexToBytes(nonceHex), pairingApprovalMessage(input)),
   );
 }
 
@@ -274,8 +273,7 @@ export function verifyDevicePairingApprovalTag(
   if (!LOWER_HEX_32.test(nonceHex) || !LOWER_HEX_64.test(providedHex)) {
     return false;
   }
-  const expected = hmac(
-    sha256,
+  const expected = hmacSha256Tag(
     hexToBytes(nonceHex),
     pairingApprovalMessage(input),
   );

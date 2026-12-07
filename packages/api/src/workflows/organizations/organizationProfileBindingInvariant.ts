@@ -1,7 +1,7 @@
 import type { DatabaseSession } from "@tearleads/api-shared/postgres";
 import { containers, organizations } from "@tearleads/api-shared/schema";
 import type { VerifiedDocumentLinkSetManifest } from "@tearleads/crypto";
-import { deriveOrganizationMetadataContainerSystemSlot } from "@tearleads/validators/containerSystemSlot";
+import { deriveOrganizationMetadataContainerSystemSlot } from "@tearleads/crypto";
 import { and, eq } from "drizzle-orm";
 import { DocumentMutationError } from "../documents/mutations/errors";
 

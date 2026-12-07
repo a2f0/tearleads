@@ -166,9 +166,8 @@ unencrypted files elsewhere.
 
 | Library | Provides |
 | --- | --- |
-| `@tearleads/core` (`fips203` + `fips204` Rust/WASM) | ML-KEM-1024, ML-DSA-87 |
-| `@tearleads/core` (in-crate BIP39 with the English wordlist, `hkdf` + `sha2` Rust/WASM) | 24-word mnemonic seed phrases, identity seed derivation, identity bundle fingerprints |
-| `@noble/hashes` | SHA-256, HKDF |
+| `@tearleads/core` (`fips203` + `fips204` + RustCrypto `sha2`, `hmac`, `hkdf` Rust/WASM) | ML-KEM-1024, ML-DSA-87, and the SHA-256, HMAC-SHA-256, and HKDF-SHA-256 that `@tearleads/crypto` computes synchronously (its [`hashClient.ts`](../packages/crypto/src/primitives/hashClient.ts)) |
+| `@tearleads/core` (in-crate BIP39 with the English wordlist, Rust/WASM) | 24-word mnemonic seed phrases, HKDF-SHA-256 identity seed derivation, and identity bundle fingerprints ([`identity.rs`](../packages/core/crates/tearleads-core/src/identity.rs)) |
 | WebCrypto (`crypto.subtle`) | AES-GCM, HKDF, PBKDF2, HMAC, SHA-256, SHA-1 (client and server runtimes) |
 | `node:crypto` | SHA-256, HKDF (`hkdfSync`), HMAC, `randomBytes`, `timingSafeEqual` (server) |
 | SQLite3MultipleCiphers | At-rest database encryption codec |

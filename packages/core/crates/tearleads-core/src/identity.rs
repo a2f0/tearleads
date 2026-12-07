@@ -24,12 +24,11 @@ mod wordlist;
 
 use core::fmt;
 
-use hkdf::Hkdf;
-use sha2::Sha256;
 use zeroize::Zeroizing;
 
 pub use self::bundle::user_identity_bundle_fingerprint;
 use crate::CoreError;
+use crate::hash::{hkdf_sha256_expand, hkdf_sha256_extract};
 use crate::pqc::{ML_DSA87_SEED_BYTES, ML_KEM1024_SEED_BYTES, ml_dsa87_keygen, ml_kem1024_keygen};
 
 /// Entropy bytes behind an identity seed phrase.
@@ -70,10 +69,10 @@ impl fmt::Debug for SeedPhrase {
 
 /// The key generation seeds an identity's entropy derives.
 pub struct IdentitySeeds {
-    /// The ML-DSA-87 key generation seed.
-    pub signing: Zeroizing<[u8; ML_DSA87_SEED_BYTES]>,
-    /// The ML-KEM-1024 key generation seed (`d || z`).
-    pub encapsulation: Zeroizing<[u8; ML_KEM1024_SEED_BYTES]>,
+    /// The 32-byte ML-DSA-87 key generation seed.
+    pub signing: Zeroizing<Vec<u8>>,
+    /// The 64-byte ML-KEM-1024 key generation seed (`d || z`).
+    pub encapsulation: Zeroizing<Vec<u8>>,
 }
 
 impl fmt::Debug for IdentitySeeds {
@@ -149,17 +148,6 @@ pub fn read_seed_phrase(seed_phrase: &str) -> Result<SeedPhrase, SeedPhraseError
     })
 }
 
-fn expand_seed<const N: usize>(
-    hkdf: &Hkdf<Sha256>,
-    info: &[u8],
-) -> Result<Zeroizing<[u8; N]>, CoreError> {
-    let mut seed = Zeroizing::new([0u8; N]);
-    hkdf.expand(info, seed.as_mut_slice()).map_err(|_| {
-        CoreError::InvalidArgument("identity seed length exceeds the HKDF-SHA256 limit".to_owned())
-    })?;
-    Ok(seed)
-}
-
 /// Derives the identity's key generation seeds from its entropy.
 ///
 /// # Errors
@@ -169,10 +157,14 @@ fn expand_seed<const N: usize>(
 pub fn derive_identity_seeds(
     entropy: &[u8; SEED_PHRASE_ENTROPY_BYTES],
 ) -> Result<IdentitySeeds, CoreError> {
-    let hkdf = Hkdf::<Sha256>::new(Some(HKDF_SALT), entropy);
+    let prk = hkdf_sha256_extract(HKDF_SALT, entropy);
     Ok(IdentitySeeds {
-        signing: expand_seed(&hkdf, SIGNING_SEED_INFO)?,
-        encapsulation: expand_seed(&hkdf, ENCAPSULATION_SEED_INFO)?,
+        signing: hkdf_sha256_expand(prk.as_slice(), SIGNING_SEED_INFO, ML_DSA87_SEED_BYTES)?,
+        encapsulation: hkdf_sha256_expand(
+            prk.as_slice(),
+            ENCAPSULATION_SEED_INFO,
+            ML_KEM1024_SEED_BYTES,
+        )?,
     })
 }
 

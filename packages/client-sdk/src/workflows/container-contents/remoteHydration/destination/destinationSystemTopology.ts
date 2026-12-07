@@ -1,8 +1,8 @@
-import { KeyingVerificationError } from "@tearleads/crypto";
 import {
   deriveOrganizationMetadataContainerSystemSlot,
   deriveOrganizationTrashSystemSlot,
-} from "@tearleads/validators/containerSystemSlot";
+  KeyingVerificationError,
+} from "@tearleads/crypto";
 
 /** All fields come from the verified path, including parents absent from the local tree. */
 export async function assertSystemDestinationTopology(input: {

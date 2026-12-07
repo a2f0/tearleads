@@ -5,8 +5,8 @@ import {
   documents,
   organizationRosterEntries,
 } from "@tearleads/api-shared/schema";
+import { deriveOrganizationRosterProfileContainerSystemSlot } from "@tearleads/crypto";
 import { createTestUser, type TestUser } from "@tearleads/test-utils";
-import { deriveOrganizationRosterProfileContainerSystemSlot } from "@tearleads/validators/containerSystemSlot";
 import {
   isDocumentLinkSetMutationResponse,
   isOrganizationReadModelResponse,

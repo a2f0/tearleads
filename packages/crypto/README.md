@@ -5,8 +5,9 @@ primitives, key and content envelopes, signed principal state, and the
 verifiers for every signed keying artifact. Both sides of the trust boundary
 import the same code, so a client and the API agree on each canonical byte
 string, hash domain, and signature check. It depends only on
-`@tearleads/core`, `@tearleads/encoding`, `@tearleads/validators`, and the
-audited `@noble/hashes` library.
+`@tearleads/core` (the Rust core that computes its post-quantum primitives,
+SHA-256, HMAC-SHA-256, HKDF-SHA-256, and identity seed phrases),
+`@tearleads/encoding`, and `@tearleads/validators`.
 
 Public-key operations are post-quantum only: ML-KEM-1024 encapsulates keys and
 ML-DSA-87 signs, with AES-256-GCM for payloads and key wrapping. The
@@ -18,13 +19,13 @@ how the pieces fit.
 
 | Path | Contents |
 | --- | --- |
-| [`src/primitives`](src/primitives/) | AES-256-GCM payloads, SHA-256 fingerprints and incremental hashing, hex encoding, and canonical string ordering |
+| [`src/primitives`](src/primitives/) | AES-256-GCM payloads, SHA-256, HMAC-SHA-256, and HKDF-SHA-256 on the Rust core, fingerprints and incremental hashing, hex encoding, and canonical string ordering |
 | [`src/encapsulation`](src/encapsulation/) | ML-KEM key pairs, recipient encryption, and DEK wrapping |
 | [`src/signing`](src/signing/) | ML-DSA key pairs, signing, verification, and signature histories |
 | [`src/envelopes`](src/envelopes/) | Content-key envelopes, encrypted blob envelopes and content metadata, and encrypted document updates |
 | [`src/identity`](src/identity/) | Sign-in challenges, the BIP39 identity seed phrase, per-device key generation, identity links, canonical identity trust domains, and identity bundle fingerprints |
 | [`src/principalState`](src/principalState/) | Signed group and organization principal state, container grants, and member envelopes |
-| [`src/organization`](src/organization/) | Encrypted group metadata and signed organization leave and replacement requests |
+| [`src/organization`](src/organization/) | Encrypted group metadata, organization system container slots, and signed organization leave and replacement requests |
 | [`src/keying`](src/keying/) | The keying protocol's signed artifacts and their verifiers; [`index.ts`](src/keying/index.ts) lists its public functions |
 
 The keying folders:

@@ -1,5 +1,3 @@
-import { hkdf } from "@noble/hashes/hkdf.js";
-import { sha256 } from "@noble/hashes/sha2.js";
 import { USER_KEY_EPOCH_SECRET_BYTES } from "@tearleads/validators/util";
 import {
   type EncapsulationKeyPair,
@@ -7,6 +5,7 @@ import {
   ML_KEM1024_SEED_BYTES,
 } from "../../encapsulation/generateKeyPair";
 import { toFingerprint } from "../../primitives/fingerprint";
+import { hkdfSha256Key } from "../../primitives/hashClient";
 import { AES_256_KEY_BYTES } from "../../primitives/symmetric";
 import { throwVerification } from "../core/shared";
 
@@ -36,7 +35,7 @@ function assertSecret(secret: Uint8Array): void {
 
 function derive(secret: Uint8Array, info: Uint8Array, length: number) {
   assertSecret(secret);
-  return hkdf(sha256, secret, HKDF_SALT, info, length);
+  return hkdfSha256Key(secret, HKDF_SALT, info, length);
 }
 
 /**

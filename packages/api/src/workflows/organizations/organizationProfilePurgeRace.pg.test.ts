@@ -5,8 +5,8 @@ import {
   documents,
   organizations,
 } from "@tearleads/api-shared/schema";
+import { deriveOrganizationMetadataContainerSystemSlot } from "@tearleads/crypto";
 import { createTestUser } from "@tearleads/test-utils";
-import { deriveOrganizationMetadataContainerSystemSlot } from "@tearleads/validators/containerSystemSlot";
 import { eq } from "drizzle-orm";
 import { authenticate } from "../../../test/helpers/authenticate";
 import { buildDocumentPurgeRequest } from "../../../test/helpers/documentPurge";
