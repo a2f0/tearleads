@@ -22,18 +22,21 @@ import type {
 
 /** The length of an ML-DSA-87 signature in canonical base64. */
 const SIGNATURE_TEXT_LENGTH = Math.ceil(ML_DSA87_SIGNATURE_BYTES / 3) * 4;
+const BASE64_TEXT = /^[A-Za-z0-9+/=]+$/;
 
 /**
- * A signed state is a state and its signature, so it may be longer than a
- * state by a signature and its property name.
+ * The signature as it crosses. Only text of a signature's length in the
+ * base64 alphabet can be one; anything else crosses as the empty string,
+ * which the core refuses as no signature. So what a state's signature holds
+ * never makes its header too long to read.
  */
-const SIGNED_STATE_BOUND = {
-  maxLength:
-    PRINCIPAL_STATE_BOUND.maxLength +
-    SIGNATURE_TEXT_LENGTH +
-    ',"signature":""'.length,
-  refuseOversize: PRINCIPAL_STATE_BOUND.refuseOversize,
-};
+function crossedSignature(signature: unknown): string {
+  return typeof signature === "string" &&
+    signature.length === SIGNATURE_TEXT_LENGTH &&
+    BASE64_TEXT.test(signature)
+    ? signature
+    : "";
+}
 
 /**
  * Checks each signature through the cache of history signatures, as this
@@ -75,19 +78,18 @@ export async function verifySignedPrincipalStateResult(
 ): Promise<KeyingVerificationResult<UnsignedPrincipalState>> {
   let artifact: ReturnType<typeof encodeArtifactJson>;
   try {
-    const { signature } = state;
+    const signature = crossedSignature(state.signature);
     artifact = encodeArtifactJson(
+      { ...toUnsignedPrincipalState(state), signature },
       {
-        ...toUnsignedPrincipalState(state),
-        // Text longer than a signature's is no signature, whatever it
-        // says, and need not cross to be refused as one.
-        signature:
-          typeof signature === "string" &&
-          signature.length > SIGNATURE_TEXT_LENGTH
-            ? ""
-            : signature,
+        // A signed state is a state and its signature: it may be longer
+        // than a state by the signature's property and no more.
+        maxLength:
+          PRINCIPAL_STATE_BOUND.maxLength +
+          ',"signature":""'.length +
+          signature.length,
+        refuseOversize: PRINCIPAL_STATE_BOUND.refuseOversize,
       },
-      SIGNED_STATE_BOUND,
     );
   } catch (error) {
     // A value with no fields to read, or one too long to be a header.

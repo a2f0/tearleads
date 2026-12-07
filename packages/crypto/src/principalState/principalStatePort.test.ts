@@ -182,9 +182,18 @@ test("a signature too long to be one is refused as a signature", async () => {
   // it, and text longer than a signature is refused as no signature.
   const keys = generateSigningSeedAndKeyPair();
   const signed = await signPrincipalState(state, keys.signingPrivateKey);
-  for (const signature of ["A".repeat(70_000), `${signed.signature}A`]) {
+  const notSignatures: unknown[] = [
+    "A".repeat(70_000),
+    `${signed.signature}A`,
+    "\u0000".repeat(signed.signature.length),
+    "\ud800".repeat(signed.signature.length),
+    Array.from({ length: 40_000 }, () => "signature"),
+    { signature: signed.signature },
+    null,
+  ];
+  for (const signature of notSignatures) {
     const result = await verifySignedPrincipalStateResult(
-      { ...signed, signature },
+      { ...signed, signature: signature as string },
       keys.signingPublicKey,
     );
     expect(result.ok ? null : result.error.code).toBe("signature_mismatch");
@@ -194,6 +203,14 @@ test("a signature too long to be one is refused as a signature", async () => {
     keys.signingPublicKey,
   );
   expect(refused.ok ? null : refused.error.code).toBe("invalid_shape");
+  // A header too long to read is that, whatever its signature holds.
+  for (const signature of ["", "A".repeat(70_000), signed.signature]) {
+    const tooLong = await verifySignedPrincipalStateResult(
+      { ...having({ principalId: "p".repeat(66_000) }), signature },
+      keys.signingPublicKey,
+    );
+    expect(tooLong.ok ? null : tooLong.error.code).toBe("invalid_shape");
+  }
   // The longest header that is framed: a state just under the bound.
   const long = having({ principalId: "p".repeat(62_000) });
   const signedLong = await signPrincipalState(long, keys.signingPrivateKey);

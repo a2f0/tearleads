@@ -93,12 +93,18 @@ impl PrincipalKeyingServiceHandler for PrincipalKeyingHandler {
             .as_slice()
             .first()
             .map(|obligation| obligation.message.clone());
+        let outcome = match (answer, frame) {
+            (Ok(()), Some(frame)) => Outcome::Value(frame),
+            (Ok(()), None) => {
+                return Err(CoreError::InvalidArgument(
+                    "a principal state was accepted without its signature".to_owned(),
+                ));
+            }
+            (Err(refusal), _) => Outcome::Refusal(refusal.into()),
+        };
         Ok(VerifySignedPrincipalStateResponse {
             obligations: obligations.into_wire(),
-            outcome: Some(match answer {
-                Ok(()) => Outcome::Value(frame.unwrap_or_default()),
-                Err(refusal) => Outcome::Refusal(refusal.into()),
-            }),
+            outcome: Some(outcome),
         })
     }
 
