@@ -1,7 +1,5 @@
-import {
-  type ContainerSystemSlot,
-  deriveOrganizationSystemSlot,
-} from "@tearleads/validators/containerSystemSlot";
+import { deriveOrganizationSystemSlot } from "@tearleads/crypto";
+import type { ContainerSystemSlot } from "@tearleads/validators/containerSystemSlot";
 import type { CreateOrganizationGroupRequest } from "@tearleads/validators/request";
 import { deriveStableDocumentId } from "../../data/documents/shared/stableDocumentId";
 import { deriveSystemContainerId } from "../container-contents";

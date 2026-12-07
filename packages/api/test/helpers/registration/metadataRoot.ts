@@ -2,7 +2,7 @@ import {
   buildRootContainerCreatePlan,
   rootContainerWriterProjectionFromCreatePlan,
 } from "@tearleads/client-sdk";
-import { deriveOrganizationMetadataContainerSystemSlot } from "@tearleads/validators/containerSystemSlot";
+import { deriveOrganizationMetadataContainerSystemSlot } from "@tearleads/crypto";
 import type { CreateOrganizationGroupRequest } from "@tearleads/validators/request";
 
 export async function createRegistrationMetadataRoot(input: {

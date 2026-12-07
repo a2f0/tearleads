@@ -5,12 +5,12 @@ import type {
   ContainerMoveAccessEventBody,
   VerifiedContainerAccessManifest,
 } from "@tearleads/crypto";
-import { containerWrappingPublicKeyForTest } from "@tearleads/crypto/container-wrapping-test-fixtures";
-import { createTestUser } from "@tearleads/test-utils";
 import {
   deriveOrganizationMetadataContainerSystemSlot,
   deriveOrganizationTrashSystemSlot,
-} from "@tearleads/validators/containerSystemSlot";
+} from "@tearleads/crypto";
+import { containerWrappingPublicKeyForTest } from "@tearleads/crypto/container-wrapping-test-fixtures";
+import { createTestUser } from "@tearleads/test-utils";
 import {
   MAX_CONTAINER_KEY_EPOCH,
   MAX_DOCUMENT_CONTENT_KEY_EPOCH,

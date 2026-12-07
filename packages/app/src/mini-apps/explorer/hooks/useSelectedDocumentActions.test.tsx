@@ -7,7 +7,7 @@ import type {
   MoveDocumentToContainerInput,
 } from "@tearleads/client-sdk";
 import { syncedContainerDocumentObjectSyncState } from "@tearleads/client-sdk";
-import { deriveOrganizationTrashSystemSlot } from "@tearleads/validators/containerSystemSlot";
+import { deriveOrganizationTrashSystemSlot } from "@tearleads/crypto";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { createCanonicalSelfContactIdentity } from "../model/canonicalSelfContact.testUtils";
 import { createExplorerContainerRulesContext } from "../model/containerRules";

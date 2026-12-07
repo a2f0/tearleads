@@ -1,8 +1,8 @@
 import { expect } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
 import { containers } from "@tearleads/api-shared/schema";
+import { deriveOrganizationMetadataContainerSystemSlot } from "@tearleads/crypto";
 import type { TestUser } from "@tearleads/test-utils";
-import { deriveOrganizationMetadataContainerSystemSlot } from "@tearleads/validators/containerSystemSlot";
 import { and, asc, eq, isNull } from "drizzle-orm";
 import { expectedDiscoveryId } from "./discoveryTimestamp";
 

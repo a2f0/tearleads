@@ -1,6 +1,5 @@
-import { hkdf } from "@noble/hashes/hkdf.js";
-import { sha256 } from "@noble/hashes/sha2.js";
 import { base64ToBytes, bytesToBase64 } from "@tearleads/encoding";
+import { hkdfSha256Key, sha256 } from "../../primitives/hashClient";
 import {
   AES_GCM_IV_BYTES,
   AES_GCM_TAG_BYTES,
@@ -47,8 +46,7 @@ export function ownPrincipalHistoryProgressProtection(
   // Derive synchronously, before yielding to callers that own mutable buffers.
   const ownedKey = new Uint8Array(localKey);
   try {
-    const key = hkdf(
-      sha256,
+    const key = hkdfSha256Key(
       ownedKey,
       utf8.encode(DOMAIN),
       // Separate each normalized operation/scope/revision into its own key.

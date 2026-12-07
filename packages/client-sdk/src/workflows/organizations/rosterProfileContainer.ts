@@ -4,7 +4,7 @@ import { createDocument, exportAllUpdates } from "@tearleads/loro";
 export {
   deriveOrganizationMetadataContainerSystemSlot,
   deriveOrganizationRosterProfileContainerSystemSlot,
-} from "@tearleads/validators/containerSystemSlot";
+} from "@tearleads/crypto";
 
 import {
   initializeStoredDocumentKind,

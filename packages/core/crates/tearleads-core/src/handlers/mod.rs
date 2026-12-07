@@ -5,6 +5,7 @@
 
 mod core;
 mod envelope;
+mod hash;
 mod pqc;
 
 use tearleads_proto::{DecodeError, v1 as proto};
@@ -36,6 +37,7 @@ pub(crate) fn route_rpc(method: &str, payload: &[u8]) -> Result<Vec<u8>, CoreErr
     route_services!(method, payload;
         dispatch_core_service => core::CoreHandler,
         dispatch_envelope_service => envelope::EnvelopeHandler,
+        dispatch_hash_service => hash::HashHandler,
         dispatch_pqc_service => pqc::PqcHandler,
     );
 

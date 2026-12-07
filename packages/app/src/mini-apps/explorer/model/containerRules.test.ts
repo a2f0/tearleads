@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import type { ContainerNode, DocumentSummary } from "@tearleads/client-sdk";
 import { syncedContainerDocumentObjectSyncState } from "@tearleads/client-sdk";
-import { deriveOrganizationTrashSystemSlot } from "@tearleads/validators/containerSystemSlot";
+import { deriveOrganizationTrashSystemSlot } from "@tearleads/crypto";
 import { createCanonicalSelfContactIdentity } from "./canonicalSelfContact.testUtils";
 import {
   canAddDocumentToContainerByRules,

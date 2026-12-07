@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
+import { deriveOrganizationTrashSystemSlot } from "@tearleads/crypto";
 import { bytesToBase64 } from "@tearleads/encoding";
 import { exportAllUpdates } from "@tearleads/loro";
 import { createMockApiClient } from "@tearleads/test-utils";
-import { deriveOrganizationTrashSystemSlot } from "@tearleads/validators/containerSystemSlot";
 import {
   createParentProjection,
   createParentProjectionUserKeyResolver,

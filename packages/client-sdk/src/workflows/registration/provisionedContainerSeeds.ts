@@ -1,9 +1,9 @@
 import {
   type AccessEvent,
   type ContainerAccessManifestState,
+  deriveOrganizationMetadataContainerSystemSlot,
   parseArtifactSigner,
 } from "@tearleads/crypto";
-import { deriveOrganizationMetadataContainerSystemSlot } from "@tearleads/validators/containerSystemSlot";
 import type { ExecSql, ExecSqlClientLike } from "../../data/sqlite/sqlSchema";
 import {
   captureSessionRoleResetEpoch,

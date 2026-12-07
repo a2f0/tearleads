@@ -12,6 +12,10 @@ export {
   WrapDekRefusal,
 } from "./generated/tearleads/core/v1/envelope_pb";
 export {
+  createHashServiceClient,
+  type HashServiceClient,
+} from "./generated/tearleads/core/v1/hash_client";
+export {
   createPqcServiceClient,
   type PqcServiceClient,
 } from "./generated/tearleads/core/v1/pqc_client";

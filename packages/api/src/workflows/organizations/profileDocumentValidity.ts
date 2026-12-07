@@ -5,7 +5,7 @@ import {
   containerMetadataDocuments,
   containers,
 } from "@tearleads/api-shared/schema";
-import { deriveOrganizationMetadataContainerSystemSlot } from "@tearleads/validators/containerSystemSlot";
+import { deriveOrganizationMetadataContainerSystemSlot } from "@tearleads/crypto";
 import { and, eq, isNull } from "drizzle-orm";
 
 /**

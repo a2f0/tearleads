@@ -14,6 +14,7 @@ import {
   type CoreServiceClient,
   callCoreRpc,
   createCoreServiceClient,
+  createHashServiceClient,
   createPqcClient,
   createPqcServiceClient,
   ErrorCode,
@@ -25,12 +26,16 @@ describe("Generated CoreServiceClient & PqcServiceClient over Rust WASM", () => 
   let core: CoreServiceClient;
   let pqc: PqcServiceClient;
   let coreVersion: string;
+  let sha256Hex: (data: Uint8Array) => string;
 
   beforeAll(async () => {
     const transport = await loadLocalWasmTransport();
     coreVersion = transport.coreVersion();
     core = createCoreServiceClient(transport);
     pqc = createPqcServiceClient(transport);
+    const hash = createHashServiceClient(transport);
+    sha256Hex = (data) =>
+      Buffer.from(hash.sha256({ data }).digest).toString("hex");
   });
 
   test("round-trips ping requests and reports core version", () => {
@@ -38,14 +43,6 @@ describe("Generated CoreServiceClient & PqcServiceClient over Rust WASM", () => 
     expect(result.message).toBe("hello from bun");
     expect(result.coreVersion).toBe(coreVersion);
     expect(result.coreVersion).toMatch(/^\d+\.\d+\.\d+/);
-  });
-
-  test("computes SHA-256 matching NIST empty vector", () => {
-    const result = core.sha256({ data: new Uint8Array() });
-    expect(result.hex).toBe(
-      "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-    );
-    expect(result.digest.length).toBe(32);
   });
 
   test("computes domain-separated canonical envelope hashes", () => {
@@ -162,10 +159,10 @@ describe("Generated CoreServiceClient & PqcServiceClient over Rust WASM", () => 
     const { publicKey, secretKey } = pqc.mlDsa87Keygen({ seed });
     expect(publicKey.length).toBe(2592);
     expect(secretKey.length).toBe(4896);
-    expect(core.sha256({ data: publicKey }).hex).toBe(
+    expect(sha256Hex(publicKey)).toBe(
       "91dc389cfaa01470b7f66eee45a4ae9026d154817c754dfe22298b3fa241ffcd",
     );
-    expect(core.sha256({ data: secretKey }).hex).toBe(
+    expect(sha256Hex(secretKey)).toBe(
       "764d3e223ed90c07bc91a0ab6ecd170e5c66ffe39f7039298596039a36005435",
     );
 
@@ -176,7 +173,7 @@ describe("Generated CoreServiceClient & PqcServiceClient over Rust WASM", () => 
       deterministic: true,
     });
     expect(sigDet.length).toBe(4627);
-    expect(core.sha256({ data: sigDet }).hex).toBe(
+    expect(sha256Hex(sigDet)).toBe(
       "e0ae199f5752baa7e15038df2a6a174f17947a4f66d105c25f21ad18be3a4a1a",
     );
     expect(
@@ -196,7 +193,7 @@ describe("Generated CoreServiceClient & PqcServiceClient over Rust WASM", () => 
       secretKey,
       randomness,
     });
-    expect(core.sha256({ data: sigHedged }).hex).toBe(
+    expect(sha256Hex(sigHedged)).toBe(
       "930638af6913c596a57f55fe1b8c5cf0c3fee04094dc95a6a81d793a3e46b1f0",
     );
 
@@ -316,10 +313,10 @@ describe("Generated CoreServiceClient & PqcServiceClient over Rust WASM", () => 
         publicKey: new Uint8Array(1568).fill(0xff),
       }).valid,
     ).toBe(false);
-    expect(core.sha256({ data: publicKey }).hex).toBe(
+    expect(sha256Hex(publicKey)).toBe(
       "c7b8fa0aa471d5ae18922d6ccad5b31e1d84f92ae723abfd13747018740a8530",
     );
-    expect(core.sha256({ data: secretKey }).hex).toBe(
+    expect(sha256Hex(secretKey)).toBe(
       "3a2a676c5a242ee683cb6097c8f3e64fbef4d90267f9250ec2beab8f99621fad",
     );
 
@@ -330,7 +327,7 @@ describe("Generated CoreServiceClient & PqcServiceClient over Rust WASM", () => 
     });
     expect(ciphertext.length).toBe(1568);
     expect(sharedSecret.length).toBe(32);
-    expect(core.sha256({ data: ciphertext }).hex).toBe(
+    expect(sha256Hex(ciphertext)).toBe(
       "1fe22ad629280fa1dc35fb4e640ab7cef0eae704976517f163d599966f231e9d",
     );
     expect(Buffer.from(sharedSecret).toString("hex")).toBe(

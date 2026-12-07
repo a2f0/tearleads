@@ -29,6 +29,58 @@ impl Drop for v1::RpcResponse {
     }
 }
 
+impl Drop for v1::Sha256Request {
+    fn drop(&mut self) {
+        self.data.zeroize();
+    }
+}
+
+impl Drop for v1::Sha256StreamUpdateRequest {
+    fn drop(&mut self) {
+        self.state.zeroize();
+        self.data.zeroize();
+    }
+}
+
+impl Drop for v1::Sha256StreamUpdateResponse {
+    fn drop(&mut self) {
+        self.state.zeroize();
+    }
+}
+
+impl Drop for v1::Sha256StreamFinalizeRequest {
+    fn drop(&mut self) {
+        self.state.zeroize();
+        self.data.zeroize();
+    }
+}
+
+impl Drop for v1::HmacSha256Request {
+    fn drop(&mut self) {
+        self.key.zeroize();
+        self.data.zeroize();
+    }
+}
+
+impl Drop for v1::HmacSha256Response {
+    fn drop(&mut self) {
+        self.tag.zeroize();
+    }
+}
+
+impl Drop for v1::HkdfSha256Request {
+    fn drop(&mut self) {
+        self.ikm.zeroize();
+        self.salt.zeroize();
+    }
+}
+
+impl Drop for v1::HkdfSha256Response {
+    fn drop(&mut self) {
+        self.okm.zeroize();
+    }
+}
+
 impl Drop for v1::MlDsa87KeygenRequest {
     fn drop(&mut self) {
         self.seed.zeroize();

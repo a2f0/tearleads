@@ -210,8 +210,8 @@ unencrypted files elsewhere.
 
 | Library | Provides |
 | --- | --- |
-| `@tearleads/core` (`fips203`, `fips204`, `aes-gcm`, and `hkdf` Rust/WASM) | ML-KEM-1024, ML-DSA-87, and the AES-256-GCM and HKDF-SHA-256 inside ML-KEM key wraps |
-| `@noble/hashes` | SHA-256, HKDF |
+| `@tearleads/core` (`fips203` + `fips204` + RustCrypto `sha2`, `hmac`, `hkdf`, `aes-gcm` Rust/WASM) | ML-KEM-1024, ML-DSA-87, the SHA-256, HMAC-SHA-256, and HKDF-SHA-256 that `@tearleads/crypto` computes synchronously (its [`hashClient.ts`](../packages/crypto/src/primitives/hashClient.ts)), and the AES-256-GCM and HKDF-SHA-256 inside ML-KEM key wraps |
+| `@noble/hashes` | HKDF-SHA-256 for identity seeds ([`identitySeedPhrase.ts`](../packages/crypto/src/identity/identitySeedPhrase.ts)) |
 | `@scure/bip39` | 24-word mnemonic seed phrases |
 | WebCrypto (`crypto.subtle`) | AES-GCM, HKDF, PBKDF2, HMAC, SHA-256, SHA-1 (client and server runtimes) |
 | `node:crypto` | SHA-256, HKDF (`hkdfSync`), HMAC, `randomBytes`, `timingSafeEqual` (server) |

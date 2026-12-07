@@ -2,9 +2,9 @@ import { expect } from "bun:test";
 import {
   derivePrincipalRecipientKeyEpochId,
   generateKemSeedAndKeyPair,
+  organizationRosterProfileContainerSystemSlot,
 } from "@tearleads/crypto";
 import { createTestUser } from "@tearleads/test-utils";
-import { organizationRosterProfileContainerSystemSlot } from "@tearleads/validators/containerSystemSlot";
 import { isContainerCreateWithMetadataDocumentResponse } from "@tearleads/validators/response";
 import invariant from "invariant";
 import {

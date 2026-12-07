@@ -3,19 +3,18 @@
 /* eslint-disable */
 
 import type { MessageInitShape } from "@bufbuild/protobuf";
-import type { CanonicalEnvelopeHashResponse, PingResponse, Sha256Response } from "./core_pb";
-import { CanonicalEnvelopeHashRequestSchema, CanonicalEnvelopeHashResponseSchema, PingRequestSchema, PingResponseSchema, Sha256RequestSchema, Sha256ResponseSchema } from "./core_pb";
+import type { CanonicalEnvelopeHashResponse, PingResponse } from "./core_pb";
+import { CanonicalEnvelopeHashRequestSchema, CanonicalEnvelopeHashResponseSchema, PingRequestSchema, PingResponseSchema } from "./core_pb";
 import type { CoreWasmTransport } from "../../../../transport";
 import { callCoreRpc } from "../../../../rpc";
 
 /**
- * Core diagnostics and canonical hashing primitives.
+ * Core diagnostics and canonical envelope hashing.
  *
  * @generated from service tearleads.core.v1.CoreService
  */
 export interface CoreServiceClient {
   readonly ping: (request?: MessageInitShape<typeof PingRequestSchema>) => PingResponse;
-  readonly sha256: (request?: MessageInitShape<typeof Sha256RequestSchema>) => Sha256Response;
   readonly canonicalEnvelopeHash: (request?: MessageInitShape<typeof CanonicalEnvelopeHashRequestSchema>) => CanonicalEnvelopeHashResponse;
 }
 
@@ -23,9 +22,6 @@ export function createCoreServiceClient(transport: CoreWasmTransport): CoreServi
   return {
     ping(request) {
       return callCoreRpc(transport, "tearleads.core.v1.CoreService/Ping", PingRequestSchema, PingResponseSchema, request);
-    },
-    sha256(request) {
-      return callCoreRpc(transport, "tearleads.core.v1.CoreService/Sha256", Sha256RequestSchema, Sha256ResponseSchema, request);
     },
     canonicalEnvelopeHash(request) {
       return callCoreRpc(transport, "tearleads.core.v1.CoreService/CanonicalEnvelopeHash", CanonicalEnvelopeHashRequestSchema, CanonicalEnvelopeHashResponseSchema, request);

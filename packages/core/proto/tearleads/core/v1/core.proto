@@ -2,10 +2,9 @@ syntax = "proto3";
 
 package tearleads.core.v1;
 
-// Core diagnostics and canonical hashing primitives.
+// Core diagnostics and canonical envelope hashing.
 service CoreService {
   rpc Ping(PingRequest) returns (PingResponse);
-  rpc Sha256(Sha256Request) returns (Sha256Response);
   rpc CanonicalEnvelopeHash(CanonicalEnvelopeHashRequest) returns (CanonicalEnvelopeHashResponse);
 }
 
@@ -16,15 +15,6 @@ message PingRequest {
 message PingResponse {
   string message = 1;
   string core_version = 2;
-}
-
-message Sha256Request {
-  bytes data = 1;
-}
-
-message Sha256Response {
-  bytes digest = 1;
-  string hex = 2;
 }
 
 // Demonstrates domain-separated, length-prefixed canonical hashing.

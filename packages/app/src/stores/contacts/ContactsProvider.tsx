@@ -3,10 +3,8 @@ import type {
   ContainerNode,
   DocumentSummary,
 } from "@tearleads/client-sdk";
-import {
-  type ContainerSystemSlot,
-  deriveOrganizationTrashSystemSlot,
-} from "@tearleads/validators/containerSystemSlot";
+import { deriveOrganizationTrashSystemSlot } from "@tearleads/crypto";
+import type { ContainerSystemSlot } from "@tearleads/validators/containerSystemSlot";
 import {
   createContext,
   type PropsWithChildren,

@@ -2,10 +2,10 @@ import {
   computeContainerKekRecipientTargetHash,
   computeContainerKeyEpochHash,
   deriveContainerKekWrappingPublicKey,
+  deriveOrganizationMetadataContainerSystemSlot,
   normalizeContainerAccessEventBody,
   readKeyingCanonicalJson,
 } from "@tearleads/crypto";
-import { deriveOrganizationMetadataContainerSystemSlot } from "@tearleads/validators/containerSystemSlot";
 import {
   buildContainerCreateBody,
   buildContainerCreateKeyEpoch,

@@ -5,7 +5,7 @@ import {
   type DocumentSummary,
   syncedContainerDocumentObjectSyncState,
 } from "@tearleads/client-sdk";
-import { deriveOrganizationTrashSystemSlot } from "@tearleads/validators/containerSystemSlot";
+import { deriveOrganizationTrashSystemSlot } from "@tearleads/crypto";
 import { renderHook, waitFor } from "@testing-library/react";
 import type { RuntimeSnapshot } from "../../../providers/sdk/TearleadsProvider";
 import { useExplorerContextMenuDocumentState } from "../hooks/useExplorerContextMenuDocumentState";

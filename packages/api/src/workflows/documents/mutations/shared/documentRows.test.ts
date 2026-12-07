@@ -6,7 +6,7 @@ import {
   documents,
   organizationRosterEntries,
 } from "@tearleads/api-shared/schema";
-import { organizationRosterProfileContainerSystemSlot } from "@tearleads/validators/containerSystemSlot";
+import { organizationRosterProfileContainerSystemSlot } from "@tearleads/crypto";
 import { eq } from "drizzle-orm";
 import {
   touchContainers,

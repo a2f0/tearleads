@@ -3,7 +3,7 @@ import type {
   PrincipalPolicyAuthorization,
   VerifiedContainerAccessManifest,
 } from "@tearleads/crypto";
-import { deriveOrganizationMetadataContainerSystemSlot } from "@tearleads/validators/containerSystemSlot";
+import { deriveOrganizationMetadataContainerSystemSlot } from "@tearleads/crypto";
 import {
   documentCreateSeedSyncRequest,
   type OrganizationProvisioningRequest,

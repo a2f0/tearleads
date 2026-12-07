@@ -8,7 +8,7 @@ import type {
 import {
   deriveOrganizationMetadataContainerSystemSlot,
   organizationRosterProfileContainerSystemSlot,
-} from "@tearleads/validators/containerSystemSlot";
+} from "@tearleads/crypto";
 import { eq } from "drizzle-orm";
 import { ContainerMutationError } from "../errors";
 import type { OrganizationBuiltinGrantSubjects } from "../types";

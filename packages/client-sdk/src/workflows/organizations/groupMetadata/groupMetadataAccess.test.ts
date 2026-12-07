@@ -1,10 +1,10 @@
 import { expect, test } from "bun:test";
 import {
+  deriveOrganizationMetadataContainerSystemSlot,
   deriveUserRecipientKeyEpochId,
   generateKemSeedAndKeyPair,
 } from "@tearleads/crypto";
 import { createTestExecSql } from "@tearleads/test-utils";
-import { deriveOrganizationMetadataContainerSystemSlot } from "@tearleads/validators/containerSystemSlot";
 import {
   createParentProjection,
   createParentProjectionUserKeyResolver,

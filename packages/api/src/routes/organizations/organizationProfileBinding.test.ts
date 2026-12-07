@@ -6,8 +6,8 @@ import {
   organizations,
   users,
 } from "@tearleads/api-shared/schema";
+import { deriveOrganizationMetadataContainerSystemSlot } from "@tearleads/crypto";
 import { createTestUser, type TestUser } from "@tearleads/test-utils";
-import { deriveOrganizationMetadataContainerSystemSlot } from "@tearleads/validators/containerSystemSlot";
 import { eq } from "drizzle-orm";
 import invariant from "invariant";
 import { authenticate } from "../../../test/helpers/authenticate";

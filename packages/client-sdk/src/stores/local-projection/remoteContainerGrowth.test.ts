@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { organizationRosterProfileContainerSystemSlot } from "@tearleads/validators/containerSystemSlot";
+import { organizationRosterProfileContainerSystemSlot } from "@tearleads/crypto";
 import { hasRemoteBackedContainerMembershipGrowth } from "./remoteContainerGrowth";
 import type { LocalProjectionSnapshot } from "./types";
 

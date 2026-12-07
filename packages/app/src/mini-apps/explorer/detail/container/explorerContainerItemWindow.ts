@@ -5,7 +5,7 @@ import type {
   ContainerItemSortKey,
   ContainerNode,
 } from "@tearleads/client-sdk";
-import { deriveOrganizationTrashSystemSlot } from "@tearleads/validators/containerSystemSlot";
+import { deriveOrganizationTrashSystemSlot } from "@tearleads/crypto";
 import { useEffect, useMemo, useState } from "react";
 import { explorerDocumentQueryContainerId } from "../../../../stores/explorer/orphanedDocuments";
 import { useStableOrganizationIds } from "../../../../stores/sync-queues/useRecoverySummary";

@@ -10,7 +10,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file tearleads/core/v1/core.proto.
  */
 export const file_tearleads_core_v1_core: GenFile = /*@__PURE__*/
-  fileDesc("Chx0ZWFybGVhZHMvY29yZS92MS9jb3JlLnByb3RvEhF0ZWFybGVhZHMuY29yZS52MSIeCgtQaW5nUmVxdWVzdBIPCgdtZXNzYWdlGAEgASgJIjUKDFBpbmdSZXNwb25zZRIPCgdtZXNzYWdlGAEgASgJEhQKDGNvcmVfdmVyc2lvbhgCIAEoCSIdCg1TaGEyNTZSZXF1ZXN0EgwKBGRhdGEYASABKAwiLQoOU2hhMjU2UmVzcG9uc2USDgoGZGlnZXN0GAEgASgMEgsKA2hleBgCIAEoCSJQChxDYW5vbmljYWxFbnZlbG9wZUhhc2hSZXF1ZXN0Eg4KBmRvbWFpbhgBIAEoCRIPCgd2ZXJzaW9uGAIgASgNEg8KB3BheWxvYWQYAyABKAwiPAodQ2Fub25pY2FsRW52ZWxvcGVIYXNoUmVzcG9uc2USDgoGZGlnZXN0GAEgASgMEgsKA2hleBgCIAEoCTKhAgoLQ29yZVNlcnZpY2USRwoEUGluZxIeLnRlYXJsZWFkcy5jb3JlLnYxLlBpbmdSZXF1ZXN0Gh8udGVhcmxlYWRzLmNvcmUudjEuUGluZ1Jlc3BvbnNlEk0KBlNoYTI1NhIgLnRlYXJsZWFkcy5jb3JlLnYxLlNoYTI1NlJlcXVlc3QaIS50ZWFybGVhZHMuY29yZS52MS5TaGEyNTZSZXNwb25zZRJ6ChVDYW5vbmljYWxFbnZlbG9wZUhhc2gSLy50ZWFybGVhZHMuY29yZS52MS5DYW5vbmljYWxFbnZlbG9wZUhhc2hSZXF1ZXN0GjAudGVhcmxlYWRzLmNvcmUudjEuQ2Fub25pY2FsRW52ZWxvcGVIYXNoUmVzcG9uc2ViBnByb3RvMw");
+  fileDesc("Chx0ZWFybGVhZHMvY29yZS92MS9jb3JlLnByb3RvEhF0ZWFybGVhZHMuY29yZS52MSIeCgtQaW5nUmVxdWVzdBIPCgdtZXNzYWdlGAEgASgJIjUKDFBpbmdSZXNwb25zZRIPCgdtZXNzYWdlGAEgASgJEhQKDGNvcmVfdmVyc2lvbhgCIAEoCSJQChxDYW5vbmljYWxFbnZlbG9wZUhhc2hSZXF1ZXN0Eg4KBmRvbWFpbhgBIAEoCRIPCgd2ZXJzaW9uGAIgASgNEg8KB3BheWxvYWQYAyABKAwiPAodQ2Fub25pY2FsRW52ZWxvcGVIYXNoUmVzcG9uc2USDgoGZGlnZXN0GAEgASgMEgsKA2hleBgCIAEoCTLSAQoLQ29yZVNlcnZpY2USRwoEUGluZxIeLnRlYXJsZWFkcy5jb3JlLnYxLlBpbmdSZXF1ZXN0Gh8udGVhcmxlYWRzLmNvcmUudjEuUGluZ1Jlc3BvbnNlEnoKFUNhbm9uaWNhbEVudmVsb3BlSGFzaBIvLnRlYXJsZWFkcy5jb3JlLnYxLkNhbm9uaWNhbEVudmVsb3BlSGFzaFJlcXVlc3QaMC50ZWFybGVhZHMuY29yZS52MS5DYW5vbmljYWxFbnZlbG9wZUhhc2hSZXNwb25zZWIGcHJvdG8z");
 
 /**
  * @generated from message tearleads.core.v1.PingRequest
@@ -52,45 +52,6 @@ export const PingResponseSchema: GenMessage<PingResponse> = /*@__PURE__*/
   messageDesc(file_tearleads_core_v1_core, 1);
 
 /**
- * @generated from message tearleads.core.v1.Sha256Request
- */
-export type Sha256Request = Message<"tearleads.core.v1.Sha256Request"> & {
-  /**
-   * @generated from field: bytes data = 1;
-   */
-  data: Uint8Array;
-};
-
-/**
- * Describes the message tearleads.core.v1.Sha256Request.
- * Use `create(Sha256RequestSchema)` to create a new message.
- */
-export const Sha256RequestSchema: GenMessage<Sha256Request> = /*@__PURE__*/
-  messageDesc(file_tearleads_core_v1_core, 2);
-
-/**
- * @generated from message tearleads.core.v1.Sha256Response
- */
-export type Sha256Response = Message<"tearleads.core.v1.Sha256Response"> & {
-  /**
-   * @generated from field: bytes digest = 1;
-   */
-  digest: Uint8Array;
-
-  /**
-   * @generated from field: string hex = 2;
-   */
-  hex: string;
-};
-
-/**
- * Describes the message tearleads.core.v1.Sha256Response.
- * Use `create(Sha256ResponseSchema)` to create a new message.
- */
-export const Sha256ResponseSchema: GenMessage<Sha256Response> = /*@__PURE__*/
-  messageDesc(file_tearleads_core_v1_core, 3);
-
-/**
  * Demonstrates domain-separated, length-prefixed canonical hashing.
  * Cryptographic hashes are computed over an explicit canonical byte framing,
  * never over raw Protobuf wire bytes.
@@ -119,7 +80,7 @@ export type CanonicalEnvelopeHashRequest = Message<"tearleads.core.v1.CanonicalE
  * Use `create(CanonicalEnvelopeHashRequestSchema)` to create a new message.
  */
 export const CanonicalEnvelopeHashRequestSchema: GenMessage<CanonicalEnvelopeHashRequest> = /*@__PURE__*/
-  messageDesc(file_tearleads_core_v1_core, 4);
+  messageDesc(file_tearleads_core_v1_core, 2);
 
 /**
  * @generated from message tearleads.core.v1.CanonicalEnvelopeHashResponse
@@ -141,10 +102,10 @@ export type CanonicalEnvelopeHashResponse = Message<"tearleads.core.v1.Canonical
  * Use `create(CanonicalEnvelopeHashResponseSchema)` to create a new message.
  */
 export const CanonicalEnvelopeHashResponseSchema: GenMessage<CanonicalEnvelopeHashResponse> = /*@__PURE__*/
-  messageDesc(file_tearleads_core_v1_core, 5);
+  messageDesc(file_tearleads_core_v1_core, 3);
 
 /**
- * Core diagnostics and canonical hashing primitives.
+ * Core diagnostics and canonical envelope hashing.
  *
  * @generated from service tearleads.core.v1.CoreService
  */
@@ -156,14 +117,6 @@ export const CoreService: GenService<{
     methodKind: "unary";
     input: typeof PingRequestSchema;
     output: typeof PingResponseSchema;
-  },
-  /**
-   * @generated from rpc tearleads.core.v1.CoreService.Sha256
-   */
-  sha256: {
-    methodKind: "unary";
-    input: typeof Sha256RequestSchema;
-    output: typeof Sha256ResponseSchema;
   },
   /**
    * @generated from rpc tearleads.core.v1.CoreService.CanonicalEnvelopeHash
