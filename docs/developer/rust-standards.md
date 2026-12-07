@@ -83,6 +83,10 @@ and every member crate opts in via `[lints] workspace = true`:
   [canonical](../../packages/core/README.md#canonical-json-and-keying-refusals)
   module, and sort with its `compare_canonical_strings`, never with `str`
   order.
+- **Keying verifiers**: a verifier ported from `@tearleads/crypto` answers as
+  its TypeScript did, held to it by recorded vectors, and never checks a
+  signature. Follow
+  [porting a keying verifier](../../packages/core/README.md#porting-a-keying-verifier).
 - **Multi-runtime WASM loading & trap recovery**: build with
   `wasm-pack --target web` plus `wasm-opt -Oz`, then derive a URL-free
   `pkg/syncGlue.js` and base64-inlined `pkg/inline.js` via

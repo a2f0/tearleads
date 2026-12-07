@@ -2,6 +2,9 @@ syntax = "proto3";
 
 package tearleads.core.v1;
 
+// Messages every keying service shares. This file defines no service: each
+// keying service has its own file and imports these.
+
 // Why a keying verifier refused its input. Each value is one
 // `KeyingVerificationCode` of `@tearleads/crypto`, spelled in upper snake case.
 enum KeyingVerificationCode {
@@ -21,10 +24,101 @@ enum KeyingVerificationCode {
   KEYING_VERIFICATION_CODE_UNAUTHORIZED = 13;
 }
 
+// Which error of `@tearleads/crypto` a refusal is rebuilt as. A caller branches
+// on the class of the error it catches, so a refusal keeps its class wherever
+// its verifier runs.
+enum KeyingErrorKind {
+  KEYING_ERROR_KIND_UNSPECIFIED = 0;
+  // `KeyingVerificationError`, with `KeyingRefusal.code`.
+  KEYING_ERROR_KIND_VERIFICATION = 1;
+  // A plain `Error`, which has a message and no code.
+  KEYING_ERROR_KIND_ERROR = 2;
+  // `PrincipalPolicyValidationError`, with `KeyingRefusal.policy_code`.
+  KEYING_ERROR_KIND_PRINCIPAL_POLICY_VALIDATION = 3;
+}
+
+// The codes of `PrincipalPolicyValidationError`, spelled in upper snake case.
+enum PrincipalPolicyValidationCode {
+  PRINCIPAL_POLICY_VALIDATION_CODE_UNSPECIFIED = 0;
+  PRINCIPAL_POLICY_VALIDATION_CODE_INVALID_ARTIFACT = 1;
+  PRINCIPAL_POLICY_VALIDATION_CODE_INVALID_SHAPE = 2;
+  PRINCIPAL_POLICY_VALIDATION_CODE_MISSING_STATE = 3;
+  PRINCIPAL_POLICY_VALIDATION_CODE_STATE_CONFLICT = 4;
+  PRINCIPAL_POLICY_VALIDATION_CODE_UNAUTHORIZED_SIGNER = 5;
+}
+
 // A refusal a keying service returns in its response. A refusal is an answer
 // about the input, so it is not an RPC error: a response holds either its
-// result or one refusal.
+// result or one refusal. `kind` says which of `code` and `policy_code` the
+// refusal has; the other is unspecified.
 message KeyingRefusal {
   KeyingVerificationCode code = 1;
   string message = 2;
+  KeyingErrorKind kind = 3;
+  PrincipalPolicyValidationCode policy_code = 4;
+}
+
+// What a JSON text cannot say about the JavaScript value it was written from.
+// The text holds a stand-in at such a value, and a note names it.
+enum JsValueKind {
+  JS_VALUE_KIND_UNSPECIFIED = 0;
+  // `undefined`, as a property's value or an array's item or hole. The text
+  // holds `null`.
+  JS_VALUE_KIND_UNDEFINED = 1;
+  // Negative zero. The text holds `0`.
+  JS_VALUE_KIND_NEGATIVE_ZERO = 2;
+  // A number that is not finite. The text holds `null`.
+  JS_VALUE_KIND_NON_FINITE_NUMBER = 3;
+  // A value JSON has no form for: a function, a symbol, a big integer, or an
+  // object that is neither an array nor a plain object. The text holds `null`.
+  JS_VALUE_KIND_NOT_JSON = 4;
+  // A string with a lone surrogate. The text holds the string with U+FFFD in
+  // place of each, so its length in UTF-16 code units is unchanged.
+  JS_VALUE_KIND_ILL_FORMED_STRING = 5;
+  // A property whose name has a lone surrogate. The text leaves the property
+  // out; the note's last path segment is the name with U+FFFD in place of each.
+  JS_VALUE_KIND_ILL_FORMED_KEY = 6;
+  // A property JSON leaves out but `Object.getOwnPropertyNames` or
+  // `Object.getOwnPropertySymbols` lists: one that is not enumerable, or one
+  // keyed by a symbol. The note's last path segment is its name.
+  JS_VALUE_KIND_HIDDEN_KEY = 7;
+  // An array or object nested deeper than canonical JSON allows, which a value
+  // that contains itself always is. The text holds `null`.
+  JS_VALUE_KIND_TOO_DEEP = 8;
+}
+
+// One value of an artifact that its JSON text cannot say. `path` leads to it
+// from the artifact's root: a property name for an object, a decimal index for
+// an array. An empty path is the artifact itself.
+//
+// `utf16` is set for a string with a lone surrogate, and for nothing else: the
+// string's UTF-16 code units, each as two bytes, high byte first. The text's
+// stand-in is what the string reads as; these are what it is, so two such
+// strings compare and sort as they do in JavaScript.
+message JsValueNote {
+  repeated string path = 1;
+  JsValueKind kind = 2;
+  bytes utf16 = 3;
+}
+
+// One untrusted artifact as it crosses into the core: its JSON text, and a
+// note for each value the text cannot say, in the order a walk of the artifact
+// meets them (an object's properties in `Object.keys` order). A verifier reads
+// the artifact as the JavaScript value it was, so it refuses what the
+// TypeScript verifier refused, in the same order.
+message ArtifactJson {
+  string json = 1;
+  repeated JsValueNote notes = 2;
+}
+
+// A signature a verifier's answer depends on. The core checks structure,
+// hashes, order, and authorization, and never a signature: it returns the
+// signatures left to check, in the order the TypeScript verifier checked them,
+// and the caller checks each before it trusts the answer. `failure` is the
+// refusal the verifier gives when this signature does not verify.
+message SignatureObligation {
+  bytes signature = 1;
+  bytes message = 2;
+  bytes public_key = 3;
+  KeyingRefusal failure = 4;
 }

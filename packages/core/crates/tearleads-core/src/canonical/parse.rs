@@ -40,6 +40,8 @@ fn small_integer(digits: &str, negative: bool) -> Option<f64> {
 struct Reader<'a> {
     text: &'a str,
     position: usize,
+    /// How many more values may be read.
+    values_left: usize,
 }
 
 impl<'a> Reader<'a> {
@@ -78,6 +80,12 @@ impl<'a> Reader<'a> {
     }
 
     fn value(&mut self, depth: usize) -> Refused<CanonicalJson<'a>> {
+        let Some(values_left) = self.values_left.checked_sub(1) else {
+            return Err(KeyingVerificationError::invalid_shape(
+                "canonical JSON holds more values than its reader allows",
+            ));
+        };
+        self.values_left = values_left;
         match self.peek() {
             Some(b'{') => self.object(depth + 1),
             Some(b'[') => self.array(depth + 1),
@@ -339,7 +347,27 @@ impl<'a> Reader<'a> {
 /// escapes a lone surrogate, or when a number reads as negative zero or as no
 /// finite double.
 pub fn parse_canonical_json(text: &str) -> Result<CanonicalJson<'_>, KeyingVerificationError> {
-    let mut reader = Reader { text, position: 0 };
+    parse_canonical_json_within(text, usize::MAX)
+}
+
+/// [`parse_canonical_json`] for a text that may hold at most `max_values`
+/// values, each scalar, array, and object counted as one. A value costs more
+/// memory to hold than a short one takes to spell, so a reader of untrusted
+/// text bounds their number as well as the text's length.
+///
+/// # Errors
+///
+/// As [`parse_canonical_json`], and an `invalid_shape` refusal when `text`
+/// holds more than `max_values` values, given before the next is built.
+pub fn parse_canonical_json_within(
+    text: &str,
+    max_values: usize,
+) -> Result<CanonicalJson<'_>, KeyingVerificationError> {
+    let mut reader = Reader {
+        text,
+        position: 0,
+        values_left: max_values,
+    };
     reader.skip_whitespace();
     let value = reader.value(0)?;
     reader.skip_whitespace();

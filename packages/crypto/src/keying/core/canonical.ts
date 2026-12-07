@@ -29,7 +29,7 @@ const DOCUMENT_PLAINTEXT_HASH_DOMAIN =
  * itself. For a domain frame it bounds the payload: the frame around it is one
  * level more, and is hashed or signed, never read back.
  */
-const MAX_CANONICAL_JSON_DEPTH = 128;
+export const MAX_CANONICAL_JSON_DEPTH = 128;
 
 /*
  * Canonical JSON is produced by `@tearleads/core`, which reads a JSON text. A

@@ -8,6 +8,7 @@ mod core;
 mod envelope;
 mod hash;
 mod identity;
+mod keying_document;
 mod pqc;
 mod transparency;
 
@@ -40,6 +41,7 @@ pub(crate) fn route_rpc(method: &str, payload: &[u8]) -> Result<Vec<u8>, CoreErr
     route_services!(method, payload;
         dispatch_canonical_service => canonical::CanonicalHandler,
         dispatch_core_service => core::CoreHandler,
+        dispatch_document_keying_service => keying_document::DocumentKeyingHandler,
         dispatch_envelope_service => envelope::EnvelopeHandler,
         dispatch_hash_service => hash::HashHandler,
         dispatch_identity_service => identity::IdentityHandler,
@@ -54,9 +56,58 @@ pub(crate) fn route_rpc(method: &str, payload: &[u8]) -> Result<Vec<u8>, CoreErr
 #[cfg(test)]
 pub(crate) mod testing {
     use tearleads_proto::Message;
-    use tearleads_proto::v1::{ErrorResponse, RpcRequest, RpcResponse, rpc_response};
+    use tearleads_proto::v1::{
+        ArtifactJson, ErrorCode, ErrorResponse, JsValueKind, JsValueNote, KeyingErrorKind,
+        KeyingRefusal, KeyingVerificationCode, RpcRequest, RpcResponse, rpc_response,
+    };
 
     use crate::dispatch_bytes;
+
+    /// An artifact whose JSON text says all of it.
+    pub(crate) fn artifact(json: &str) -> ArtifactJson {
+        ArtifactJson {
+            json: json.to_owned(),
+            notes: Vec::new(),
+        }
+    }
+
+    /// An artifact with one value its JSON text holds a stand-in for.
+    /// `utf16` is the code units of a string with a lone surrogate, and empty
+    /// for a value of any other kind.
+    pub(crate) fn noted_artifact(
+        json: &str,
+        path: &[&str],
+        kind: JsValueKind,
+        utf16: &[u16],
+    ) -> ArtifactJson {
+        ArtifactJson {
+            json: json.to_owned(),
+            notes: vec![JsValueNote {
+                path: path.iter().map(|segment| (*segment).to_owned()).collect(),
+                kind: kind.into(),
+                utf16: utf16.iter().flat_map(|unit| unit.to_be_bytes()).collect(),
+            }],
+        }
+    }
+
+    /// Asserts `refusal` is the `KeyingVerificationError` of `code` and
+    /// `message`.
+    pub(crate) fn assert_verification_refusal(
+        refusal: &KeyingRefusal,
+        code: KeyingVerificationCode,
+        message: &str,
+    ) {
+        assert_eq!(refusal.kind, i32::from(KeyingErrorKind::Verification));
+        assert_eq!(refusal.code, i32::from(code));
+        assert_eq!(refusal.policy_code, 0);
+        assert_eq!(refusal.message, message);
+    }
+
+    /// Asserts `error` is the RPC error of a request that is not well-formed.
+    pub(crate) fn assert_malformed(error: &ErrorResponse, message: &str) {
+        assert_eq!(error.code, i32::from(ErrorCode::InvalidArgument));
+        assert_eq!(error.message, format!("invalid argument: {message}"));
+    }
 
     /// Sends `request` to `method` through the full encoded RPC path.
     pub(crate) fn rpc_call<Req: Message, Resp: Message + Default>(

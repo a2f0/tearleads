@@ -25,8 +25,15 @@ export {
 } from "./generated/tearleads/core/v1/identity_client";
 export { SeedPhraseStatus } from "./generated/tearleads/core/v1/identity_pb";
 export {
+  createDocumentKeyingServiceClient,
+  type DocumentKeyingServiceClient,
+} from "./generated/tearleads/core/v1/keying_document_client";
+export {
+  JsValueKind,
+  KeyingErrorKind,
   type KeyingRefusal,
   KeyingVerificationCode,
+  PrincipalPolicyValidationCode,
 } from "./generated/tearleads/core/v1/keying_pb";
 export {
   createPqcServiceClient,

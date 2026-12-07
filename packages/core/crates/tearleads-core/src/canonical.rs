@@ -27,7 +27,9 @@ pub use self::artifact_signer::{
 };
 pub use self::domain::{KeyingHashDomain, encode_domain_payload, keying_domain_hash};
 pub use self::ordering::compare_canonical_strings;
-pub use self::parse::{MAX_CANONICAL_JSON_DEPTH, canonicalize_json, parse_canonical_json};
+pub use self::parse::{
+    MAX_CANONICAL_JSON_DEPTH, canonicalize_json, parse_canonical_json, parse_canonical_json_within,
+};
 pub use self::signed_name::check_signed_name;
 pub use self::value::{CanonicalJson, CanonicalNumber, CanonicalObject};
 use crate::CoreError;

@@ -130,6 +130,8 @@ impl From<KeyingVerificationError> for proto::KeyingRefusal {
         Self {
             code: proto::KeyingVerificationCode::from(error.code).into(),
             message: error.message,
+            kind: proto::KeyingErrorKind::Verification.into(),
+            policy_code: proto::PrincipalPolicyValidationCode::Unspecified.into(),
         }
     }
 }
@@ -185,6 +187,11 @@ mod tests {
             i32::from(proto::KeyingVerificationCode::HashMismatch)
         );
         assert_eq!(refusal.message, "hash differs");
+        assert_eq!(
+            refusal.kind,
+            i32::from(proto::KeyingErrorKind::Verification)
+        );
+        assert_eq!(refusal.policy_code, 0);
         assert_eq!(
             KeyingVerificationError::invalid_shape("bad").to_string(),
             "bad"
