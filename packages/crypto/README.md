@@ -6,9 +6,8 @@ verifiers for every signed keying artifact. Both sides of the trust boundary
 import the same code, so a client and the API agree on each canonical byte
 string, hash domain, and signature check. It depends only on
 `@tearleads/core` (the Rust core that computes its post-quantum primitives,
-SHA-256, HMAC-SHA-256, and HKDF-SHA-256), `@tearleads/encoding`,
-`@tearleads/validators`, and audited `@noble` and `@scure` libraries for the
-identity seed phrase.
+SHA-256, HMAC-SHA-256, HKDF-SHA-256, and identity seed phrases),
+`@tearleads/encoding`, and `@tearleads/validators`.
 
 Public-key operations are post-quantum only: ML-KEM-1024 encapsulates keys and
 ML-DSA-87 signs, with AES-256-GCM for payloads and key wrapping. The

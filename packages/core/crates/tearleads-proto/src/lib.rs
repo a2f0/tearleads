@@ -135,3 +135,52 @@ impl Drop for v1::MlKem1024DecapsulateResponse {
         self.shared_secret.zeroize();
     }
 }
+
+impl Drop for v1::CreateSeedPhraseRequest {
+    fn drop(&mut self) {
+        self.entropy.zeroize();
+    }
+}
+
+impl Drop for v1::CreateSeedPhraseResponse {
+    fn drop(&mut self) {
+        self.seed_phrase.zeroize();
+    }
+}
+
+impl Drop for v1::NormalizeSeedPhraseRequest {
+    fn drop(&mut self) {
+        self.seed_phrase.zeroize();
+    }
+}
+
+impl Drop for v1::NormalizeSeedPhraseResponse {
+    fn drop(&mut self) {
+        self.seed_phrase.zeroize();
+    }
+}
+
+impl Drop for v1::ValidateSeedPhraseRequest {
+    fn drop(&mut self) {
+        self.seed_phrase.zeroize();
+    }
+}
+
+impl Drop for v1::DeriveIdentityKeyPairsRequest {
+    fn drop(&mut self) {
+        self.seed_phrase.zeroize();
+    }
+}
+
+impl Drop for v1::DeriveIdentityKeyPairsResponse {
+    fn drop(&mut self) {
+        self.seed_phrase.zeroize();
+    }
+}
+
+impl Drop for v1::IdentityKeyPairs {
+    fn drop(&mut self) {
+        self.signing_secret_key.zeroize();
+        self.encapsulation_secret_key.zeroize();
+    }
+}
