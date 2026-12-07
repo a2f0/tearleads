@@ -232,6 +232,30 @@ describe("Generated IdentityServiceClient over Rust WASM", () => {
     ).toMatch(/^[0-9a-f]{64}$/);
   });
 
+  test("createIdentityClient refuses an unset or unknown seed phrase status", () => {
+    // An empty payload decodes to the unset status; `08 63` is status 99.
+    for (const payload of [new Uint8Array(), Uint8Array.of(0x08, 0x63)]) {
+      const damaged = createIdentityClient({
+        coreVersion: () => "0.0.0-test",
+        dispatch: () =>
+          toBinary(
+            RpcResponseSchema,
+            create(RpcResponseSchema, {
+              result: { case: "payload", value: payload },
+            }),
+          ),
+      });
+      for (const read of [
+        () => damaged.validateSeedPhrase({ seedPhrase: ALL_ONES_PHRASE }),
+        () => damaged.deriveIdentityKeyPairs({ seedPhrase: ALL_ONES_PHRASE }),
+      ]) {
+        const error = coreError(read);
+        expect(error.code).toBe(ErrorCode.INTERNAL);
+        expect(error.message).toContain("unknown status");
+      }
+    }
+  });
+
   test("createIdentityClient refuses key pairs that disagree with the status", () => {
     const keyPairs = {
       signingPublicKey: new Uint8Array(2592),
@@ -262,8 +286,7 @@ describe("Generated IdentityServiceClient over Rust WASM", () => {
       });
 
     for (const response of [
-      // Keys without a VALID status, including the unset default.
-      { seedPhrase: ALL_ONES_PHRASE, keyPairs },
+      // Keys or a phrase without a VALID status.
       {
         status: SeedPhraseStatus.INVALID_CHECKSUM,
         seedPhrase: ALL_ONES_PHRASE,

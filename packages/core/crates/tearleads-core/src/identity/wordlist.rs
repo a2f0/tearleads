@@ -9,6 +9,8 @@
 
 mod english;
 
+use zeroize::Zeroizing;
+
 use self::english::{RECORD_BYTES, RECORDS};
 
 /// Number of words in a BIP-39 wordlist.
@@ -36,11 +38,11 @@ pub(super) fn position_of(word: &[u8]) -> Option<u16> {
     if word.len() > MAX_WORD_BYTES || !word.iter().all(u8::is_ascii_lowercase) {
         return None;
     }
-    let mut record = [PADDING; RECORD_BYTES];
+    let mut record = Zeroizing::new([PADDING; RECORD_BYTES]);
     for (slot, &byte) in record.iter_mut().zip(word) {
         *slot = byte;
     }
-    let index = records().binary_search(&record).ok()?;
+    let index = records().binary_search(&*record).ok()?;
     u16::try_from(index).ok()
 }
 

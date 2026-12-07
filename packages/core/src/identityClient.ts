@@ -8,6 +8,7 @@ import {
   type DeriveIdentityKeyPairsRequestSchema,
   SeedPhraseStatus,
   type UserIdentityBundleFingerprintRequestSchema,
+  type ValidateSeedPhraseRequestSchema,
 } from "./generated/tearleads/core/v1/identity_pb";
 import { ErrorCode } from "./generated/tearleads/core/v1/rpc_pb";
 import { TearleadsCoreError } from "./rpc";
@@ -29,12 +30,34 @@ function requireWellFormed(label: string, value: string | undefined): void {
   }
 }
 
+const SEED_PHRASE_OUTCOMES: ReadonlySet<SeedPhraseStatus> = new Set([
+  SeedPhraseStatus.VALID,
+  SeedPhraseStatus.WRONG_WORD_COUNT,
+  SeedPhraseStatus.UNKNOWN_WORD,
+  SeedPhraseStatus.INVALID_CHECKSUM,
+]);
+
+/**
+ * The core always reports one of the four outcomes. An unset or unknown
+ * status is a damaged response, not a refused phrase.
+ */
+function requireSeedPhraseOutcome(status: SeedPhraseStatus): void {
+  if (!SEED_PHRASE_OUTCOMES.has(status)) {
+    throw new TearleadsCoreError(
+      ErrorCode.INTERNAL,
+      `seed phrase reading returned an unknown status ${status}`,
+    );
+  }
+}
+
 /**
  * Wraps the generated Sans-I/O `IdentityServiceClient` with the host CSPRNG
  * default and transport-boundary checks:
  * - `createSeedPhrase`: draws 32 bytes of entropy from
  *   `crypto.getRandomValues` unless explicit `entropy` is passed, and wipes
  *   what it drew.
+ * - `validateSeedPhrase` and `deriveIdentityKeyPairs`: refuse a response
+ *   whose status is unset or unknown.
  * - `deriveIdentityKeyPairs`: verifies that a response carries a normalized
  *   phrase and key pairs exactly when its status is `VALID`.
  * - `userIdentityBundleFingerprint`: refuses text holding a lone surrogate,
@@ -62,6 +85,13 @@ export function createIdentityClient(
         entropy.fill(0);
       }
     },
+    validateSeedPhrase(
+      request?: MessageInitShape<typeof ValidateSeedPhraseRequestSchema>,
+    ) {
+      const response = raw.validateSeedPhrase(request);
+      requireSeedPhraseOutcome(response.status);
+      return response;
+    },
     deriveIdentityKeyPairs(
       request?: MessageInitShape<typeof DeriveIdentityKeyPairsRequestSchema>,
     ) {
@@ -71,13 +101,18 @@ export function createIdentityClient(
         response.keyPairs !== undefined && response.seedPhrase !== "";
       const empty =
         response.keyPairs === undefined && response.seedPhrase === "";
-      if (valid ? !derived : !empty) {
+      try {
+        requireSeedPhraseOutcome(response.status);
+        if (valid ? !derived : !empty) {
+          throw new TearleadsCoreError(
+            ErrorCode.INTERNAL,
+            "identity key derivation returned keys that disagree with its status",
+          );
+        }
+      } catch (error) {
         response.keyPairs?.signingSecretKey.fill(0);
         response.keyPairs?.encapsulationSecretKey.fill(0);
-        throw new TearleadsCoreError(
-          ErrorCode.INTERNAL,
-          "identity key derivation returned keys that disagree with its status",
-        );
+        throw error;
       }
       return response;
     },

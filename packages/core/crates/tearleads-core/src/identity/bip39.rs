@@ -60,8 +60,8 @@ pub(super) fn encode(entropy: &[u8; ENTROPY_BYTES]) -> Option<Zeroizing<String>>
     Some(phrase)
 }
 
-/// Decodes 24 wordlist positions into their entropy, or `None` when the
-/// checksum does not match. Each position is below 2048.
+/// Decodes 24 wordlist positions into their entropy, or `None` when a
+/// position is not below 2048 or the checksum does not match.
 pub(super) fn decode(indices: &[u16; WORD_COUNT]) -> Option<Zeroizing<[u8; ENTROPY_BYTES]>> {
     let mut framed = Zeroizing::new([0u8; FRAMED_BYTES]);
     let mut slots = framed.iter_mut();
@@ -69,7 +69,12 @@ pub(super) fn decode(indices: &[u16; WORD_COUNT]) -> Option<Zeroizing<[u8; ENTRO
     let mut carry: u32 = 0;
     let mut bits: u32 = 0;
     for &index in indices {
-        carry = (carry << WORD_BITS) | (u32::from(index) & WORD_MASK);
+        let index = u32::from(index);
+        if index > WORD_MASK {
+            carry.zeroize();
+            return None;
+        }
+        carry = (carry << WORD_BITS) | index;
         bits += WORD_BITS;
         while bits >= 8 {
             bits -= 8;
@@ -122,6 +127,25 @@ mod tests {
                 assert_eq!(usize::from(index), (start + offset) % WORDLIST_WORDS);
             }
             assert_eq!(*decode(&indices).unwrap(), entropy);
+        }
+    }
+
+    #[test]
+    fn decode_refuses_a_position_outside_the_wordlist() {
+        // Masked to 11 bits, 2048 would read as `abandon` and pass.
+        let phrase = encode(&[0u8; ENTROPY_BYTES]).unwrap();
+        let mut indices = [0u16; WORD_COUNT];
+        for (slot, word) in indices.iter_mut().zip(phrase.split(' ')) {
+            *slot = position_of(word.as_bytes()).unwrap();
+        }
+        assert_eq!(*decode(&indices).unwrap(), [0u8; ENTROPY_BYTES]);
+
+        for position in 0..WORD_COUNT - 1 {
+            for outside in [2048u16, 4096, u16::MAX - 2047] {
+                let mut changed = indices;
+                changed[position] = outside;
+                assert!(decode(&changed).is_none(), "position {position}");
+            }
         }
     }
 
