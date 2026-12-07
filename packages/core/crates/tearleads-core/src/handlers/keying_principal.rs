@@ -154,8 +154,13 @@ impl PrincipalKeyingServiceHandler for PrincipalKeyingHandler {
                 Ok(order) => Outcome::Order(proto::PrincipalCollectionOrder {
                     positions: order
                         .into_iter()
-                        .filter_map(|position| u32::try_from(position).ok())
-                        .collect(),
+                        .map(u32::try_from)
+                        .collect::<Result<_, _>>()
+                        .map_err(|_| {
+                            CoreError::InvalidArgument(
+                                "items holds more than a run of a collection may".to_owned(),
+                            )
+                        })?,
                 }),
                 Err(refusal) => Outcome::Refusal(refusal.into()),
             }),

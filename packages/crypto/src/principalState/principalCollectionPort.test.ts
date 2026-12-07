@@ -215,7 +215,19 @@ test("a collection longer than one request is refused as it is whole", async () 
 
 test("a long collection whose keys are not strings is refused, not thrown on", async () => {
   const ids = scrambledIds(5000);
-  const keys: unknown[] = [7, undefined, Number.NaN, Symbol("key"), {}, null];
+  const cyclic: { self?: unknown } = {};
+  cyclic.self = cyclic;
+  const keys: unknown[] = [
+    7,
+    undefined,
+    Number.NaN,
+    Symbol("key"),
+    {},
+    null,
+    1n,
+    cyclic,
+    { toJSON: () => "user" },
+  ];
   for (const key of keys) {
     const members = ids.map((userId, index) => ({
       userId: (index === 2500 ? key : userId) as string,
@@ -246,6 +258,22 @@ test("a long collection of long items crosses in runs that fit", async () => {
   expect(await computePrincipalMembershipRoot(members)).toBe(
     await sha256Hex(JSON.stringify(sorted)),
   );
+});
+
+test("a collection long by its text alone crosses in runs", async () => {
+  // 2,000 members are fewer than a run may hold, and with 300-character
+  // ids their text is longer than one request carries.
+  const ids = scrambledIds(2000).map((id) => `${id}-${"y".repeat(290)}`);
+  const sorted = [...ids].sort(canonical).map((userId) => ({ userId }));
+  const members = ids.map((userId) => ({ userId }));
+  expect(normalizePrincipalStateMembers(members)).toEqual(sorted);
+  expect(await computePrincipalMembershipRoot(members)).toBe(
+    await sha256Hex(JSON.stringify(sorted)),
+  );
+  // One id repeated is refused across those runs as it is in one.
+  await expect(
+    computePrincipalMembershipRoot([...members, { userId: ids[0] ?? "" }]),
+  ).rejects.toThrow("Principal state cannot contain duplicate members");
 });
 
 test("a wrapped key of another type is refused as one that is not base64", () => {

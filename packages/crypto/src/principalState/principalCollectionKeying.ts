@@ -50,19 +50,38 @@ function bound<T>(collection: PrincipalCollection<T>): KeyingArtifactBound {
 }
 
 /**
- * The most JSON text one run of a longer collection holds, in UTF-16 code
- * units, as `JSON.stringify` measures its items. It is under the bound of a
- * request by what the items' brackets, commas, and notes add.
+ * The most text one run holds, in UTF-16 code units, as `weightOf` measures
+ * its items. It is under the bound of a request by what escaping and notes
+ * can add to an honest item.
  */
 const RUN_TEXT_BUDGET = 384 * 1024;
 
 /**
+ * About how long the JSON text of a picked item is: its property names, its
+ * strings, and room for anything else. It reads no more of a value than its
+ * type, so it does not throw on a value JSON cannot say; the artifact's own
+ * scan refuses a run that turns out longer than a request carries.
+ */
+function weightOf(item: unknown): number {
+  if (typeof item !== "object" || item === null) {
+    return 8;
+  }
+  let weight = 2;
+  for (const [name, value] of Object.entries(item)) {
+    weight += name.length + 4;
+    weight += typeof value === "string" ? value.length + 2 : 24;
+  }
+  return weight;
+}
+
+/**
  * The items as the runs they cross in. A collection has at least one.
  *
- * A collection of more items than one request carries is ordered here by the
- * key the core orders it by. An item whose key is no string is ordered as if
- * its key were empty: the core refuses it when it reads it, and the order
- * stays a total one whatever a key holds.
+ * A collection that fits one request crosses whole and the core orders it.
+ * A longer one, by its count or by its text, is ordered here by the key the
+ * core orders it by. An item whose key is no string is ordered as if its key
+ * were empty: the core refuses it when it reads it, and the order stays a
+ * total one whatever a key holds.
  *
  * The core reads every item of a run before it compares any two, as the
  * TypeScript read a whole collection, but it reads one run at a time. So of
@@ -73,32 +92,34 @@ function runsOf<T>(
   collection: PrincipalCollection<T>,
   items: ReadonlyArray<T>,
 ): T[][] {
-  const picked = items.map(collection.pick);
-  if (picked.length <= collection.runLength) {
-    return [picked];
+  const weighed = items.map((given) => {
+    const item = collection.pick(given);
+    return { item, weight: weightOf(item) };
+  });
+  const text = weighed.reduce((sum, { weight }) => sum + weight, 0);
+  if (weighed.length <= collection.runLength && text <= RUN_TEXT_BUDGET) {
+    return [weighed.map(({ item }) => item)];
   }
   const keyOf = (item: T): string => {
     const key: unknown = collection.key(item);
     return typeof key === "string" ? key : "";
   };
-  const keyed = picked.map((item) => ({ item, key: keyOf(item) }));
+  const keyed = weighed.map((entry) => ({ ...entry, key: keyOf(entry.item) }));
   keyed.sort((left, right) => compareCanonicalStrings(left.key, right.key));
   const runs: T[][] = [];
   let run: T[] = [];
   let length = 0;
-  for (const { item } of keyed) {
-    // The text of an item `JSON.stringify` writes nothing for is `null`.
-    const text = (JSON.stringify(item) ?? "null").length;
+  for (const { item, weight } of keyed) {
     if (
       run.length > 0 &&
-      (run.length >= collection.runLength || length + text > RUN_TEXT_BUDGET)
+      (run.length >= collection.runLength || length + weight > RUN_TEXT_BUDGET)
     ) {
       runs.push(run);
       run = [];
       length = 0;
     }
     run.push(item);
-    length += text;
+    length += weight;
   }
   runs.push(run);
   return runs;

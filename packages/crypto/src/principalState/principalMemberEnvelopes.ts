@@ -1,4 +1,8 @@
-import { KeyingErrorKind, PrincipalCollectionKind } from "@tearleads/core";
+import {
+  KeyingErrorKind,
+  PrincipalCollectionKind,
+  PrincipalPolicyValidationCode,
+} from "@tearleads/core";
 import { keyingRefusalToError } from "../keying/core/coreRefusal";
 import {
   normalizePrincipalCollection,
@@ -39,7 +43,8 @@ const ENVELOPES: PrincipalCollection<PrincipalStateMemberEnvelope> = {
   },
   // Every refusal of an envelope is this error, as it was in TypeScript.
   refused: (refusal) =>
-    refusal?.kind === KeyingErrorKind.PRINCIPAL_POLICY_VALIDATION
+    refusal?.kind === KeyingErrorKind.PRINCIPAL_POLICY_VALIDATION &&
+    refusal.policyCode === PrincipalPolicyValidationCode.INVALID_ARTIFACT
       ? new PrincipalMemberEnvelopeValidationError(refusal.message)
       : keyingRefusalToError(refusal),
 };
