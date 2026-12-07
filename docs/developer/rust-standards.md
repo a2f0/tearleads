@@ -86,7 +86,12 @@ and every member crate opts in via `[lints] workspace = true`:
   while Cloudflare Workers alias `@tearleads/core/wasm` to
   [worker/core/index.ts](../../packages/api/src/worker/core/index.ts) using a
   static `.wasm` import. Both transports share `createWasmTransport`, which
-  resets and re-instantiates the module after a `WebAssembly.RuntimeError` trap.
+  zeroizes linear memory and re-instantiates the module after a
+  `WebAssembly.RuntimeError` trap. Local API Worker deploys
+  ([sentryBuild.sh](../../packages/api/scripts/sentryBuild.sh)) build
+  `@tearleads/core` via Turbo before `wrangler deploy --dry-run`, requiring the
+  mise-pinned Rust, `wasm-pack`, and `binaryen` toolchain (or a prebuilt
+  `packages/core/pkg` with `TEARLEADS_CORE_USE_PREBUILT_WASM=1`).
 - **Secret isolation and zeroization across FFI**: secret-bearing Protobuf
   messages zeroize their buffers on drop in Rust, `tearleads-wasm` and
   `syncGlue.js` wipe WASM linear-memory request/response slices, and

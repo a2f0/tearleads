@@ -163,9 +163,9 @@ function consumerTsconfig(
   });
 }
 
-const bundleEntry = `import { Tearleads } from "@tearleads/client-sdk";
+const bundleEntry = `import { registerIdentity, Tearleads } from "@tearleads/client-sdk";
 import { purgeOpfsSqliteDatabase } from "@tearleads/client-sdk/sqlite";
-console.log(Tearleads, purgeOpfsSqliteDatabase);
+console.log(Tearleads, registerIdentity, purgeOpfsSqliteDatabase);
 `;
 
 function writeConsumer(projectDir: string, tarball: string) {
@@ -259,6 +259,11 @@ function checkConsumer(projectDir: string, tarball: string, installer: string) {
     join(projectDir, "bundle", "bundle-entry.js"),
     "utf8",
   );
+  if (!bundled.includes("createWasmTransport")) {
+    throw new Error(
+      "browser bundle did not include @tearleads/core syncGlue; bundle assertion would be vacuous",
+    );
+  }
   if (bundled.includes("tearleads_wasm_bg.wasm")) {
     throw new Error(
       "browser bundle contains an external tearleads_wasm_bg.wasm URL reference",

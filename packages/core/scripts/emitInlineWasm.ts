@@ -46,11 +46,31 @@ function buildSyncGlue(rawGlue: string): string {
     ].join("\n"),
   );
 
+  // Verify wasm-bindgen's internal module state declarations before generating
+  // resetSync so future wasm-bindgen upgrades fail at build time, never at trap time.
+  for (const requiredDecl of [
+    "let wasmModule, wasmInstance, wasm;",
+    "let cachedUint8ArrayMemory0 = null;",
+  ]) {
+    if (!syncGlue.includes(requiredDecl)) {
+      throw new Error(
+        `Expected wasm-bindgen declaration "${requiredDecl}" in tearleads_wasm.js; cannot emit resetSync`,
+      );
+    }
+  }
+
   // Remove the @ts-self-types pragma pointing at the full web declaration file.
   syncGlue = syncGlue.replace(/^\/\* @ts-self-types=.*?\*\/\n?/, "");
 
   syncGlue += `
 function resetSync() {
+    try {
+        if (wasm !== undefined && wasm.memory && wasm.memory.buffer) {
+            new Uint8Array(wasm.memory.buffer).fill(0);
+        }
+    } catch {
+        // Best-effort wipe if linear memory is already detached after a trap.
+    }
     wasm = undefined;
     wasmInstance = undefined;
     wasmModule = undefined;
@@ -58,11 +78,9 @@ function resetSync() {
 }
 
 export function createWasmTransport(getModule) {
-    let initialized = false;
     const ensureInitialized = () => {
-        if (!initialized) {
+        if (wasm === undefined) {
             initSync({ module: getModule() });
-            initialized = true;
         }
     };
     const callWithRecovery = (fn) => {
@@ -71,7 +89,6 @@ export function createWasmTransport(getModule) {
             return fn();
         } catch (error) {
             if (error instanceof WebAssembly.RuntimeError) {
-                initialized = false;
                 resetSync();
             }
             throw error;

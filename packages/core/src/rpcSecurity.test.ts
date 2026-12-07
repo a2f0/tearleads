@@ -89,7 +89,7 @@ describe("@tearleads/core RPC secret isolation and sync glue", () => {
     expect(capturedEnvelope?.every((byte) => byte === 0)).toBe(true);
   });
 
-  test("syncGlue.js omits external .wasm URL fallbacks and supports re-initialization", async () => {
+  test("syncGlue.js omits external .wasm URL fallbacks and recovers from WebAssembly traps", async () => {
     const pkgDir = resolve(import.meta.dir, "../pkg");
     const [syncGlueSource, wasmBytes] = await Promise.all([
       readFile(resolve(pkgDir, "syncGlue.js"), "utf8"),
@@ -99,25 +99,63 @@ describe("@tearleads/core RPC secret isolation and sync glue", () => {
     expect(syncGlueSource).not.toContain("new URL(");
     expect(syncGlueSource).not.toContain("tearleads_wasm_bg.wasm");
 
+    // Minimal valid WebAssembly module exporting memory (1 page), no-op
+    // __wbindgen_start and __wbindgen_free, and a core_version function that
+    // executes `unreachable` to trigger a genuine WebAssembly.RuntimeError.
+    const encodeExport = (name: string, kind: number, index: number) => {
+      const encoded = new TextEncoder().encode(name);
+      return [encoded.length, ...encoded, kind, index];
+    };
+    const section = (id: number, body: number[]) => [id, body.length, ...body];
+    const exportsBody = [
+      4,
+      ...encodeExport("memory", 2, 0),
+      ...encodeExport("__wbindgen_start", 0, 0),
+      ...encodeExport("core_version", 0, 1),
+      ...encodeExport("__wbindgen_free", 0, 2),
+    ];
+    const trappingModule = new WebAssembly.Module(
+      new Uint8Array([
+        0x00,
+        0x61,
+        0x73,
+        0x6d,
+        0x01,
+        0x00,
+        0x00,
+        0x00,
+        // Types: 0 = () -> (), 1 = (i32, i32, i32) -> ()
+        ...section(1, [2, 0x60, 0, 0, 0x60, 3, 0x7f, 0x7f, 0x7f, 0]),
+        // Functions: fn0=type0, fn1=type0, fn2=type1
+        ...section(3, [3, 0, 0, 1]),
+        ...section(5, [1, 0, 1]),
+        ...section(7, exportsBody),
+        // Code: fn0=nop, fn1=unreachable, fn2=nop
+        ...section(10, [3, 2, 0, 0x0b, 3, 0, 0x00, 0x0b, 2, 0, 0x0b]),
+      ]),
+    );
+
     const { createWasmTransport, resetSync } = await import(
       resolve(pkgDir, "syncGlue.js")
     );
-    const compiled = new WebAssembly.Module(wasmBytes);
+    resetSync();
+    const realModule = new WebAssembly.Module(wasmBytes);
     let getModuleCalls = 0;
     const transport = createWasmTransport(() => {
       getModuleCalls += 1;
-      return compiled;
+      return getModuleCalls === 1 ? trappingModule : realModule;
     });
-    expect(transport.coreVersion()).toMatch(/^\d+\.\d+\.\d+/);
+
+    // First call traps with a real WebAssembly.RuntimeError inside callWithRecovery.
+    expect(() => transport.coreVersion()).toThrow(WebAssembly.RuntimeError);
     expect(getModuleCalls).toBe(1);
 
-    // After resetting WASM state, a fresh transport re-instantiates cleanly.
-    resetSync();
-    const recovered = createWasmTransport(() => {
-      getModuleCalls += 1;
-      return compiled;
-    });
-    expect(recovered.coreVersion()).toMatch(/^\d+\.\d+\.\d+/);
+    // Same transport automatically re-instantiates on the next call and succeeds.
+    expect(transport.coreVersion()).toMatch(/^\d+\.\d+\.\d+/);
+    expect(getModuleCalls).toBe(2);
+
+    // Subsequent calls reuse the recovered instance without re-instantiating.
+    expect(transport.coreVersion()).toMatch(/^\d+\.\d+\.\d+/);
     expect(getModuleCalls).toBe(2);
   });
 });
