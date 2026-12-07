@@ -1,27 +1,18 @@
-import { runVerifier, throwVerification } from "../core/shared";
+import { ordered } from "../../principalState/principalCollectionKeying";
+import { settleKeyingOutcome } from "../core/coreKeying";
+import { principalKeyingClient } from "../core/principalKeyingClient";
+import { runVerifier } from "../core/shared";
 import type { KeyingVerificationResult } from "../core/verificationError";
 import {
-  normalizePrincipalPolicyStateChainEntry,
-  verifyInitialPrincipalPolicyChainEntry,
-  verifyPrincipalPolicyChainEntryIdentity,
-  verifySuccessorPrincipalPolicyChainEntry,
-} from "./principalPolicyChainEntry";
-import {
-  createPrincipalPolicyExternalAuthorityVerifier,
-  verifyPrincipalPolicyExternalAuthorityProgress,
-} from "./principalPolicyExternalAuthority";
+  type CrossedPolicyChain,
+  crossPolicyChain,
+} from "./principalPolicyCrossing";
 import { verifyPrincipalPolicyMemberEnvelopes } from "./principalPolicyMemberEnvelopes";
+import { verifyOversizedPrincipalPolicyChain } from "./principalPolicyOversized";
 import { verifyPrincipalPolicyPayload } from "./principalPolicyPayload";
-import { principalPolicyStateMatchesReference } from "./principalPolicyReference";
-import { verifyPrincipalPolicyChainSignatures } from "./principalPolicySignatures";
-import { buildPrincipalPolicySignerKeyMap } from "./principalPolicySignerKeys";
+import { dischargePrincipalPolicySignatures } from "./principalPolicySignatures";
 import type {
   NormalizedPrincipalPolicyStateChainEntry,
-  PrincipalPolicyCheckpoint,
-  PrincipalPolicySignedState,
-  PrincipalPolicySignerPublicKey,
-  PrincipalPolicySnapshot,
-  ReferencedPrincipalHead,
   VerifiedPrincipalPolicy,
   VerifiedPrincipalPolicySnapshot,
   VerifyPrincipalPolicyBundleInput,
@@ -32,211 +23,110 @@ import {
   makeVerifiedPrincipalPolicySnapshot,
 } from "./principalPolicyTypes";
 
-function verifyPrincipalPolicyReference(input: {
-  readonly chain: readonly NormalizedPrincipalPolicyStateChainEntry[];
-  readonly expectedReference: ReferencedPrincipalHead | undefined;
-  readonly currentState: PrincipalPolicySignedState;
-}): void {
-  const { currentState, expectedReference } = input;
+export { verifyPrincipalPolicyCheckpoint } from "./principalPolicyCheckpoint";
 
-  if (!expectedReference) {
-    return;
-  }
+/*
+ * `@tearleads/core` verifies a principal's policy chain (`keying/principal/
+ * policy` there): every entry, every link between two, the expected
+ * reference, the local checkpoint, and a bundle's current artifacts, in one
+ * crossing. It names the signature of each state, and those are checked
+ * here, through the cache they have always been checked through.
+ */
 
-  if (
-    expectedReference.principalType !== currentState.principalType ||
-    expectedReference.principalId !== currentState.principalId
-  ) {
-    throwVerification(
-      "object_mismatch",
-      "principal policy bundle does not match referenced principal",
-    );
-  }
+/** What the core answers for a chain it accepts. */
+type VerifiedChain = Extract<
+  ReturnType<
+    typeof principalKeyingClient.verifyPrincipalPolicyChain
+  >["outcome"],
+  { case: "value" }
+>["value"];
 
-  const matchingEntry = input.chain.find((entry) =>
-    principalPolicyStateMatchesReference(entry.state, expectedReference),
+function areTheSameBytes(left: Uint8Array, right: Uint8Array): boolean {
+  return (
+    left.byteLength === right.byteLength &&
+    left.every((byte, index) => byte === right[index])
   );
-
-  if (!matchingEntry) {
-    throwVerification(
-      "hash_mismatch",
-      "principal policy bundle does not match referenced principal head",
-    );
-  }
 }
 
-export function verifyPrincipalPolicyCheckpoint(input: {
-  readonly chain: readonly NormalizedPrincipalPolicyStateChainEntry[];
-  readonly currentState: PrincipalPolicySignedState;
-  readonly localCheckpoint: PrincipalPolicyCheckpoint | null | undefined;
-}): void {
-  const { currentState, localCheckpoint } = input;
-
-  if (!localCheckpoint) {
-    return;
-  }
-
-  if (
-    localCheckpoint.principalType !== currentState.principalType ||
-    localCheckpoint.principalId !== currentState.principalId
-  ) {
-    throwVerification(
-      "object_mismatch",
-      "principal policy checkpoint does not match current principal",
+/**
+ * The chain's normalized entries, once the core has accepted the chain and
+ * the signature of each of its states holds.
+ */
+async function settlePolicyChain(
+  crossed: CrossedPolicyChain,
+): Promise<NormalizedPrincipalPolicyStateChainEntry[]> {
+  const chain = crossed.entries;
+  const response = principalKeyingClient.verifyPrincipalPolicyChain({
+    policy: crossed.policy,
+    signerPublicKeys: crossed.signerPublicKeys,
+    currentArtifacts: crossed.currentArtifacts,
+    payloadCiphertext: crossed.payloadCiphertext,
+  });
+  // An accepted chain stands on one signature for each of its states, each
+  // under a key its caller gave: an answer that names any other is a fault.
+  const { obligations } = response;
+  const everyStateIsSigned =
+    obligations.length === chain.length &&
+    obligations.every(
+      ({ signature, publicKey }) =>
+        signature.byteLength > 0 &&
+        crossed.signerPublicKeys.some((key) => areTheSameBytes(key, publicKey)),
+    );
+  if (response.outcome.case === "value" && !everyStateIsSigned) {
+    throw new Error(
+      "@tearleads/core accepted a principal policy chain without its signatures",
     );
   }
-
-  if (currentState.version < localCheckpoint.version) {
-    throwVerification(
-      "rollback",
-      "principal policy state is older than the local checkpoint",
-    );
-  }
-
-  if (
-    currentState.version === localCheckpoint.version &&
-    currentState.stateHash !== localCheckpoint.stateHash
-  ) {
-    throwVerification(
-      "equivocation",
-      "principal policy state conflicts with the local checkpoint",
-    );
-  }
-
-  if (currentState.version === localCheckpoint.version) {
-    return;
-  }
-
-  const checkpointEntry = input.chain.find(
-    (entry) => entry.state.version === localCheckpoint.version,
+  const verified = await settleKeyingOutcome<VerifiedChain>(
+    response.obligations,
+    response.outcome,
+    dischargePrincipalPolicySignatures,
   );
-  if (
-    !checkpointEntry ||
-    checkpointEntry.state.stateHash !== localCheckpoint.stateHash
-  ) {
-    throwVerification(
-      "stale_predecessor",
-      "principal policy chain does not extend the local checkpoint",
+  if (verified.entries.length !== chain.length) {
+    throw new Error(
+      "@tearleads/core answered for a principal policy chain it was not given",
     );
   }
+  return chain.map((given, index) => {
+    const order = verified.entries[index];
+    if (!order || !given.state) {
+      throw new Error("@tearleads/core lost a principal policy chain entry");
+    }
+    return {
+      state: given.state,
+      projection: ordered(given.projection, order.projection),
+      grants: ordered(given.grants, order.grants),
+    };
+  });
 }
 
-function verifyPrincipalPolicyChainShape(input: {
-  readonly chainLength: number;
-  readonly currentState: PrincipalPolicySignedState;
-}): void {
-  if (input.chainLength !== input.currentState.version) {
-    throwVerification(
-      "missing_dependency",
-      "principal policy chain length does not match current state version",
+function verifiedFields(
+  history: NormalizedPrincipalPolicyStateChainEntry[],
+): Omit<VerifiedPrincipalPolicySnapshot, symbol> {
+  const current = history.at(-1);
+  if (!current) {
+    throw new Error(
+      "a verified principal policy chain holds its current state",
     );
   }
-}
-
-async function verifyPrincipalPolicyChain(input: {
-  readonly bundle: PrincipalPolicySnapshot;
-  readonly externalAuthority: VerifyPrincipalPolicyBundleInput["externalAuthority"];
-  readonly signerPublicKeyByUserAndFingerprint: ReadonlyMap<string, Uint8Array>;
-}): Promise<NormalizedPrincipalPolicyStateChainEntry[]> {
-  const chain = [
-    ...input.bundle.previousStates,
-    {
-      state: input.bundle.currentState,
-      projection: input.bundle.currentProjection,
-      grants: input.bundle.currentGrants,
+  const { state } = current;
+  return {
+    principalType: state.principalType,
+    principalId: state.principalId,
+    version: state.version,
+    keyEpoch: state.keyEpoch,
+    stateHash: state.stateHash,
+    state,
+    projection: current.projection,
+    grants: current.grants,
+    history,
+    checkpoint: {
+      principalType: state.principalType,
+      principalId: state.principalId,
+      version: state.version,
+      stateHash: state.stateHash,
     },
-  ];
-
-  verifyPrincipalPolicyChainShape({
-    chainLength: chain.length,
-    currentState: input.bundle.currentState,
-  });
-
-  const normalizedChain: NormalizedPrincipalPolicyStateChainEntry[] = [];
-  const authorityVerifier = createPrincipalPolicyExternalAuthorityVerifier({
-    authority: input.externalAuthority,
-  });
-
-  for (let index = 0; index < chain.length; index += 1) {
-    const entry = chain[index];
-    if (!entry) {
-      throwVerification(
-        "missing_dependency",
-        "principal policy chain entry is missing",
-      );
-    }
-
-    const normalizedEntry =
-      await normalizePrincipalPolicyStateChainEntry(entry);
-
-    verifyPrincipalPolicyChainEntryIdentity({
-      currentState: input.bundle.currentState,
-      expectedVersion: index + 1,
-      normalizedEntry,
-    });
-
-    const previousEntry = normalizedChain[index - 1];
-    if (previousEntry) {
-      verifySuccessorPrincipalPolicyChainEntry({
-        authorityVerifier,
-        normalizedEntry,
-        previousEntry,
-      });
-    } else {
-      verifyInitialPrincipalPolicyChainEntry({
-        authorityVerifier,
-        normalizedEntry,
-      });
-    }
-
-    verifyPrincipalPolicyExternalAuthorityProgress({
-      entry: normalizedEntry,
-      verifier: authorityVerifier,
-    });
-
-    normalizedChain.push(normalizedEntry);
-  }
-
-  await verifyPrincipalPolicyChainSignatures({
-    chain: normalizedChain,
-    signerPublicKeyByUserAndFingerprint:
-      input.signerPublicKeyByUserAndFingerprint,
-  });
-  return normalizedChain;
-}
-
-async function verifyPrincipalPolicyAuthorizationEvidence(input: {
-  readonly bundle: PrincipalPolicySnapshot;
-  readonly externalAuthority: VerifyPrincipalPolicyBundleInput["externalAuthority"];
-  readonly expectedReference: ReferencedPrincipalHead | undefined;
-  readonly localCheckpoint: PrincipalPolicyCheckpoint | null | undefined;
-  readonly signerPublicKeys: readonly PrincipalPolicySignerPublicKey[];
-}): Promise<{
-  readonly currentEntry: NormalizedPrincipalPolicyStateChainEntry;
-  readonly normalizedChain: NormalizedPrincipalPolicyStateChainEntry[];
-}> {
-  const signerPublicKeyByUserAndFingerprint =
-    await buildPrincipalPolicySignerKeyMap(input.signerPublicKeys);
-  const normalizedChain = await verifyPrincipalPolicyChain({
-    bundle: input.bundle,
-    externalAuthority: input.externalAuthority,
-    signerPublicKeyByUserAndFingerprint,
-  });
-  const currentEntry = normalizedChain.at(-1);
-  if (!currentEntry) {
-    throwVerification("missing_dependency", "principal policy chain is empty");
-  }
-  verifyPrincipalPolicyReference({
-    chain: normalizedChain,
-    currentState: currentEntry.state,
-    expectedReference: input.expectedReference,
-  });
-  verifyPrincipalPolicyCheckpoint({
-    chain: normalizedChain,
-    currentState: currentEntry.state,
-    localCheckpoint: input.localCheckpoint,
-  });
-  return { currentEntry, normalizedChain };
+  };
 }
 
 export async function verifyPrincipalPolicyBundle({
@@ -249,35 +139,35 @@ export async function verifyPrincipalPolicyBundle({
   KeyingVerificationResult<VerifiedPrincipalPolicy>
 > {
   return runVerifier(async () => {
-    const { currentEntry, normalizedChain } =
-      await verifyPrincipalPolicyAuthorizationEvidence({
+    const crossed = crossPolicyChain({
+      previousStates: bundle.previousStates,
+      currentState: bundle.currentState,
+      currentProjection: bundle.currentProjection,
+      currentGrants: bundle.currentGrants,
+      signerPublicKeys,
+      externalAuthority,
+      expectedReference,
+      localCheckpoint,
+      currentArtifacts: {
+        ciphertext: bundle.currentPayload?.ciphertext,
+        memberEnvelopes: bundle.currentMemberEnvelopes,
+      },
+    });
+    if (!crossed) {
+      const { normalizedChain } = await verifyOversizedPrincipalPolicyChain({
         bundle,
         externalAuthority,
         expectedReference,
         localCheckpoint,
         signerPublicKeys,
       });
-
-    await verifyPrincipalPolicyPayload({ bundle });
-    await verifyPrincipalPolicyMemberEnvelopes({ bundle });
-
-    return makeVerifiedPrincipalPolicy({
-      principalType: currentEntry.state.principalType,
-      principalId: currentEntry.state.principalId,
-      version: currentEntry.state.version,
-      keyEpoch: currentEntry.state.keyEpoch,
-      stateHash: currentEntry.state.stateHash,
-      state: currentEntry.state,
-      projection: currentEntry.projection,
-      grants: currentEntry.grants,
-      history: normalizedChain,
-      checkpoint: {
-        principalType: currentEntry.state.principalType,
-        principalId: currentEntry.state.principalId,
-        version: currentEntry.state.version,
-        stateHash: currentEntry.state.stateHash,
-      },
-    });
+      await verifyPrincipalPolicyPayload({ bundle });
+      await verifyPrincipalPolicyMemberEnvelopes({ bundle });
+      return makeVerifiedPrincipalPolicy(verifiedFields(normalizedChain));
+    }
+    return makeVerifiedPrincipalPolicy(
+      verifiedFields(await settlePolicyChain(crossed)),
+    );
   });
 }
 
@@ -290,30 +180,30 @@ export async function verifyPrincipalPolicySnapshot({
   KeyingVerificationResult<VerifiedPrincipalPolicySnapshot>
 > {
   return runVerifier(async () => {
-    const { currentEntry, normalizedChain } =
-      await verifyPrincipalPolicyAuthorizationEvidence({
+    const crossed = crossPolicyChain({
+      previousStates: snapshot.previousStates,
+      currentState: snapshot.currentState,
+      currentProjection: snapshot.currentProjection,
+      currentGrants: snapshot.currentGrants,
+      signerPublicKeys,
+      externalAuthority,
+      expectedReference,
+      localCheckpoint: null,
+    });
+    if (!crossed) {
+      const { normalizedChain } = await verifyOversizedPrincipalPolicyChain({
         bundle: snapshot,
         externalAuthority,
         expectedReference,
         localCheckpoint: null,
         signerPublicKeys,
       });
-    return makeVerifiedPrincipalPolicySnapshot({
-      principalType: currentEntry.state.principalType,
-      principalId: currentEntry.state.principalId,
-      version: currentEntry.state.version,
-      keyEpoch: currentEntry.state.keyEpoch,
-      stateHash: currentEntry.state.stateHash,
-      state: currentEntry.state,
-      projection: currentEntry.projection,
-      grants: currentEntry.grants,
-      history: normalizedChain,
-      checkpoint: {
-        principalType: currentEntry.state.principalType,
-        principalId: currentEntry.state.principalId,
-        version: currentEntry.state.version,
-        stateHash: currentEntry.state.stateHash,
-      },
-    });
+      return makeVerifiedPrincipalPolicySnapshot(
+        verifiedFields(normalizedChain),
+      );
+    }
+    return makeVerifiedPrincipalPolicySnapshot(
+      verifiedFields(await settlePolicyChain(crossed)),
+    );
   });
 }

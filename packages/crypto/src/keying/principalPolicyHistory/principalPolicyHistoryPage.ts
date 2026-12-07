@@ -25,7 +25,7 @@ import {
 
 // Bump when page, chain, signer, or external-authority verification tightens.
 // Authenticated saved progress must then re-verify its omitted prefix.
-export const PRINCIPAL_HISTORY_VERIFICATION_REVISION = 4;
+export const PRINCIPAL_HISTORY_VERIFICATION_REVISION = 5;
 
 function assertPageBudget(page: PrincipalPolicyHistoryPage): void {
   if (

@@ -22,6 +22,8 @@ service PrincipalKeyingService {
   rpc OrganizationReplacementFrame(OrganizationReplacementFrameRequest) returns (OrganizationReplacementFrameResponse);
   rpc VerifyOrganizationReplacement(VerifyOrganizationReplacementRequest) returns (VerifyOrganizationReplacementResponse);
   rpc OrganizationLeaveRequestFrame(OrganizationLeaveRequestFrameRequest) returns (OrganizationLeaveRequestFrameResponse);
+  rpc NormalizePrincipalPolicyChainEntry(NormalizePrincipalPolicyChainEntryRequest) returns (NormalizePrincipalPolicyChainEntryResponse);
+  rpc VerifyPrincipalPolicyChain(VerifyPrincipalPolicyChainRequest) returns (VerifyPrincipalPolicyChainResponse);
 }
 
 // `state` is a signed principal state. The leaf covers its principal, version,
@@ -201,5 +203,72 @@ message OrganizationLeaveRequestFrameResponse {
   oneof outcome {
     bytes frame = 1;
     KeyingRefusal refusal = 2;
+  }
+}
+
+// `entry` is one entry of a principal's policy chain: `{ state, projection,
+// grants }`, where `state` is a signed principal state with its `stateHash`.
+message NormalizePrincipalPolicyChainEntryRequest {
+  ArtifactJson entry = 1;
+}
+
+// Where the projection and the grants of an accepted chain entry stand once
+// they are normalized, each as a `PrincipalCollectionOrder` says: `projection[i]`
+// is the index, in the projection as it was given, of the member that is
+// `i`th in canonical order, and `grants` likewise.
+message PrincipalPolicyChainEntryOrder {
+  repeated uint32 projection = 1;
+  repeated uint32 grants = 2;
+}
+
+// `order` stands for the normalized entry: the state as it was given, which
+// hashes to its `stateHash` and commits to the projection and the grants.
+message NormalizePrincipalPolicyChainEntryResponse {
+  oneof outcome {
+    PrincipalPolicyChainEntryOrder order = 1;
+    KeyingRefusal refusal = 2;
+  }
+}
+
+// A principal's whole policy chain and what it is verified against.
+//
+// `policy` is one object:
+// - `previousStates`, `currentState`, `currentProjection`, `currentGrants`:
+//   the chain, as a policy bundle or snapshot holds it;
+// - `signers`: `{ userId, signingKeyFingerprint }` of each signer whose key
+//   the caller holds, with the key at the same place in `signer_public_keys`;
+// - `externalAuthority`: the verified history of the policy that may
+//   authorize this one from outside, each state as its head and the
+//   `{ userId, role }` of its members, or `undefined`;
+// - `expectedReference`: the head the chain must hold, or `undefined`;
+// - `localCheckpoint`: the state the caller has accepted, or `null`;
+// - `currentMemberEnvelopes`: a bundle's member envelopes.
+//
+// `current_artifacts` says the chain is a bundle's: `payload_ciphertext`, the
+// UTF-8 of its payload's ciphertext, and `currentMemberEnvelopes` are then
+// checked against the current state. `payload_ciphertext` is absent for a
+// payload that held no text.
+message VerifyPrincipalPolicyChainRequest {
+  ArtifactJson policy = 1;
+  repeated bytes signer_public_keys = 2;
+  bool current_artifacts = 3;
+  optional bytes payload_ciphertext = 4;
+}
+
+// One order for each entry of the chain, oldest first.
+message PrincipalPolicyChainVerified {
+  repeated PrincipalPolicyChainEntryOrder entries = 1;
+}
+
+// The chain stands only if every obligation holds: the signature of each of
+// its states, oldest first, over that state's frame, under the key given for
+// its signer. A state whose signer has no key, or whose signature is not
+// canonical base64 of a signature, refuses the chain with no obligation: the
+// TypeScript read every signature before it checked one.
+message VerifyPrincipalPolicyChainResponse {
+  repeated SignatureObligation obligations = 1;
+  oneof outcome {
+    PrincipalPolicyChainVerified value = 2;
+    KeyingRefusal refusal = 3;
   }
 }

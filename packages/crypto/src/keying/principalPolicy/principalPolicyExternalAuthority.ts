@@ -20,17 +20,23 @@ export interface PrincipalPolicyExternalAuthorityVerifier {
   latestReference: PrincipalStateExternalAuthority | null;
 }
 
+/**
+ * A head's six fields as one text no other head has. The fields were once
+ * joined with colons, so two heads whose fields met at another colon were
+ * one head: a head's principal, state hash, and key fingerprint are any
+ * text. JSON keeps each field apart, and a number apart from its text.
+ */
 function externalAuthorityHeadKey(
   head: PrincipalStateExternalAuthority,
 ): string {
-  return [
+  return JSON.stringify([
     head.principalType,
     head.principalId,
     head.version,
     head.keyEpoch,
     head.stateHash,
     head.keyFingerprint,
-  ].join(":");
+  ]);
 }
 
 function externalAuthorityHeadsEqual(

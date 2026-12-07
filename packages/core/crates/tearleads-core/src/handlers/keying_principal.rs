@@ -8,6 +8,7 @@
 use tearleads_proto::v1 as proto;
 use tearleads_proto::v1::{
     NormalizePrincipalCollectionRequest, NormalizePrincipalCollectionResponse,
+    NormalizePrincipalPolicyChainEntryRequest, NormalizePrincipalPolicyChainEntryResponse,
     NormalizePrincipalStateRequest, NormalizePrincipalStateResponse,
     OrganizationLeaveRequestFrameRequest, OrganizationLeaveRequestFrameResponse,
     OrganizationReplacementFrameRequest, OrganizationReplacementFrameResponse,
@@ -15,7 +16,8 @@ use tearleads_proto::v1::{
     PrincipalCollectionRootResponse, PrincipalHistoryIndexLeafRequest,
     PrincipalHistoryIndexLeafResponse, PrincipalKeyingServiceHandler, PrincipalStateHashRequest,
     PrincipalStateHashResponse, VerifyOrganizationReplacementRequest,
-    VerifyOrganizationReplacementResponse, VerifySignedPrincipalStateRequest,
+    VerifyOrganizationReplacementResponse, VerifyPrincipalPolicyChainRequest,
+    VerifyPrincipalPolicyChainResponse, VerifySignedPrincipalStateRequest,
     VerifySignedPrincipalStateResponse, normalize_principal_collection_response,
     normalize_principal_state_response, organization_leave_request_frame_response,
     organization_replacement_frame_response, principal_collection_root_response,
@@ -28,6 +30,9 @@ use crate::keying::principal::{
     self, CollectionCarry, PrincipalCollectionKind, PrincipalState, RootStep,
 };
 use crate::keying::{Obligations, read_artifact};
+
+#[path = "keying_principal_policy.rs"]
+mod policy;
 
 pub(super) struct PrincipalKeyingHandler;
 
@@ -253,6 +258,20 @@ impl PrincipalKeyingServiceHandler for PrincipalKeyingHandler {
             }),
         })
     }
+
+    fn normalize_principal_policy_chain_entry(
+        &self,
+        request: NormalizePrincipalPolicyChainEntryRequest,
+    ) -> Result<NormalizePrincipalPolicyChainEntryResponse, Self::Error> {
+        policy::normalize_chain_entry(&request)
+    }
+
+    fn verify_principal_policy_chain(
+        &self,
+        request: VerifyPrincipalPolicyChainRequest,
+    ) -> Result<VerifyPrincipalPolicyChainResponse, Self::Error> {
+        policy::verify_chain(&request)
+    }
 }
 
 // Directory names take no underscore here, so the tests sit beside this file.
@@ -267,3 +286,7 @@ mod port_tests;
 #[cfg(test)]
 #[path = "keying_principal_collection_tests.rs"]
 mod collection_tests;
+
+#[cfg(test)]
+#[path = "keying_principal_policy_tests.rs"]
+mod policy_tests;

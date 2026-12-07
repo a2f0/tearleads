@@ -5,6 +5,7 @@ import {
 import {
   createPrincipalPolicyHistoryVerifier,
   generateKemKeyPair,
+  type PrincipalPolicyBundle,
   type ReferencedPrincipalHead,
   verifyPrincipalPolicyBundle,
   verifySignedPrincipalState,
@@ -96,6 +97,73 @@ function coreVerifier(
   return verify;
 }
 
+/**
+ * Verifies a policy bundle through `@tearleads/core` directly: the core
+ * reads the chain, its expected head, and its current artifacts in one
+ * crossing and names the signature of each state, and the signatures are
+ * then checked together. Throws if the bundle does not verify, which is
+ * checked once here.
+ */
+function coreBundleVerifier(
+  context: SuiteContext,
+  bundle: PrincipalPolicyBundle,
+  expectedReference: ReferencedPrincipalHead,
+  signer: {
+    readonly userId: string;
+    readonly signingKeyFingerprint: string;
+    readonly signingPublicKey: Uint8Array;
+  },
+): () => void {
+  const principal = createPrincipalKeyingServiceClient(context.transport);
+  const pqc = createPqcClient(context.transport);
+  // The bundle as it crosses: no value of it needs a note.
+  const policy = {
+    json: JSON.stringify({
+      previousStates: bundle.previousStates,
+      currentState: bundle.currentState,
+      currentProjection: bundle.currentProjection,
+      currentGrants: bundle.currentGrants,
+      signers: [
+        {
+          userId: signer.userId,
+          signingKeyFingerprint: signer.signingKeyFingerprint,
+        },
+      ],
+      expectedReference,
+      localCheckpoint: null,
+      currentMemberEnvelopes: bundle.currentMemberEnvelopes,
+    }),
+    notes: [],
+  };
+  const request = {
+    policy,
+    signerPublicKeys: [signer.signingPublicKey],
+    currentArtifacts: true,
+    payloadCiphertext: new TextEncoder().encode(
+      bundle.currentPayload.ciphertext,
+    ),
+  };
+  const states = bundle.previousStates.length + 1;
+  const verify = (): void => {
+    const { obligations, outcome } =
+      principal.verifyPrincipalPolicyChain(request);
+    crossCheck(
+      outcome.case === "value" &&
+        obligations.length === states &&
+        pqc.mlDsa87VerifyBatch({
+          items: obligations.map(({ signature, message, publicKey }) => ({
+            signature,
+            message,
+            publicKey,
+          })),
+        }).allValid,
+      "@tearleads/core refuses a principal policy bundle @tearleads/crypto accepts",
+    );
+  };
+  verify();
+  return verify;
+}
+
 /** The head a signed state is, as a policy bundle is expected to end at. */
 function headOf(state: {
   readonly version: number;
@@ -139,6 +207,7 @@ async function prepare(
     return (await verifier.append(page)).ok && verifier.finish(head).ok;
   };
 
+  const bundleInCore = coreBundleVerifier(context, bundle.bundle, head, signer);
   const verifiedBundle = await verifyPrincipalPolicyBundle(bundle);
   if (!verifiedBundle.ok) throw verifiedBundle.error;
   crossCheck(
@@ -166,13 +235,14 @@ async function prepare(
       group: "Principal policy",
       label: "Verify a policy bundle (3 signed states, first sight)",
       iterationsPerSample: 30,
-      activeBackend: "js",
+      activeBackend: "rust-wasm",
       runActive: async () => {
         clearVerifiedSignatureCaches();
         if (!(await verifyPrincipalPolicyBundle(bundle)).ok) {
           throw new Error("principal policy bundle refused");
         }
       },
+      runRust: bundleInCore,
     },
     {
       id: "keying-principal.verify-policy-history",

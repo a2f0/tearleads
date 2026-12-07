@@ -12,7 +12,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file tearleads/core/v1/keying_principal.proto.
  */
 export const file_tearleads_core_v1_keying_principal: GenFile = /*@__PURE__*/
-  fileDesc("Cih0ZWFybGVhZHMvY29yZS92MS9rZXlpbmdfcHJpbmNpcGFsLnByb3RvEhF0ZWFybGVhZHMuY29yZS52MSJSCiBQcmluY2lwYWxIaXN0b3J5SW5kZXhMZWFmUmVxdWVzdBIuCgVzdGF0ZRgBIAEoCzIfLnRlYXJsZWFkcy5jb3JlLnYxLkFydGlmYWN0SnNvbiJ1CiFQcmluY2lwYWxIaXN0b3J5SW5kZXhMZWFmUmVzcG9uc2USEAoGZGlnZXN0GAEgASgMSAASMwoHcmVmdXNhbBgCIAEoCzIgLnRlYXJsZWFkcy5jb3JlLnYxLktleWluZ1JlZnVzYWxIAEIJCgdvdXRjb21lIlAKHk5vcm1hbGl6ZVByaW5jaXBhbFN0YXRlUmVxdWVzdBIuCgVzdGF0ZRgBIAEoCzIfLnRlYXJsZWFkcy5jb3JlLnYxLkFydGlmYWN0SnNvbiJyCh9Ob3JtYWxpemVQcmluY2lwYWxTdGF0ZVJlc3BvbnNlEg8KBWZyYW1lGAEgASgMSAASMwoHcmVmdXNhbBgCIAEoCzIgLnRlYXJsZWFkcy5jb3JlLnYxLktleWluZ1JlZnVzYWxIAEIJCgdvdXRjb21lIksKGVByaW5jaXBhbFN0YXRlSGFzaFJlcXVlc3QSLgoFc3RhdGUYASABKAsyHy50ZWFybGVhZHMuY29yZS52MS5BcnRpZmFjdEpzb24ibgoaUHJpbmNpcGFsU3RhdGVIYXNoUmVzcG9uc2USEAoGZGlnZXN0GAEgASgMSAASMwoHcmVmdXNhbBgCIAEoCzIgLnRlYXJsZWFkcy5jb3JlLnYxLktleWluZ1JlZnVzYWxIAEIJCgdvdXRjb21lImcKIVZlcmlmeVNpZ25lZFByaW5jaXBhbFN0YXRlUmVxdWVzdBIuCgVzdGF0ZRgBIAEoCzIfLnRlYXJsZWFkcy5jb3JlLnYxLkFydGlmYWN0SnNvbhISCgpwdWJsaWNfa2V5GAIgASgMIrIBCiJWZXJpZnlTaWduZWRQcmluY2lwYWxTdGF0ZVJlc3BvbnNlEjsKC29ibGlnYXRpb25zGAEgAygLMiYudGVhcmxlYWRzLmNvcmUudjEuU2lnbmF0dXJlT2JsaWdhdGlvbhIPCgV2YWx1ZRgCIAEoDEgAEjMKB3JlZnVzYWwYAyABKAsyIC50ZWFybGVhZHMuY29yZS52MS5LZXlpbmdSZWZ1c2FsSABCCQoHb3V0Y29tZSK1AQojTm9ybWFsaXplUHJpbmNpcGFsQ29sbGVjdGlvblJlcXVlc3QSOAoEa2luZBgBIAEoDjIqLnRlYXJsZWFkcy5jb3JlLnYxLlByaW5jaXBhbENvbGxlY3Rpb25LaW5kEi4KBWl0ZW1zGAIgASgLMh8udGVhcmxlYWRzLmNvcmUudjEuQXJ0aWZhY3RKc29uEhYKCWFmdGVyX2tleRgDIAEoCUgAiAEBQgwKCl9hZnRlcl9rZXkiLQoYUHJpbmNpcGFsQ29sbGVjdGlvbk9yZGVyEhEKCXBvc2l0aW9ucxgBIAMoDSKkAQokTm9ybWFsaXplUHJpbmNpcGFsQ29sbGVjdGlvblJlc3BvbnNlEjwKBW9yZGVyGAEgASgLMisudGVhcmxlYWRzLmNvcmUudjEuUHJpbmNpcGFsQ29sbGVjdGlvbk9yZGVySAASMwoHcmVmdXNhbBgCIAEoCzIgLnRlYXJsZWFkcy5jb3JlLnYxLktleWluZ1JlZnVzYWxIAEIJCgdvdXRjb21lIkAKGFByaW5jaXBhbENvbGxlY3Rpb25DYXJyeRISCgpoYXNoX3N0YXRlGAEgASgMEhAKCGxhc3Rfa2V5GAIgASgJItQBCh5QcmluY2lwYWxDb2xsZWN0aW9uUm9vdFJlcXVlc3QSOAoEa2luZBgBIAEoDjIqLnRlYXJsZWFkcy5jb3JlLnYxLlByaW5jaXBhbENvbGxlY3Rpb25LaW5kEi4KBWl0ZW1zGAIgASgLMh8udGVhcmxlYWRzLmNvcmUudjEuQXJ0aWZhY3RKc29uEjoKBWNhcnJ5GAMgASgLMisudGVhcmxlYWRzLmNvcmUudjEuUHJpbmNpcGFsQ29sbGVjdGlvbkNhcnJ5EgwKBG1vcmUYBCABKAgisQEKH1ByaW5jaXBhbENvbGxlY3Rpb25Sb290UmVzcG9uc2USEAoGZGlnZXN0GAEgASgMSAASPAoFY2FycnkYAiABKAsyKy50ZWFybGVhZHMuY29yZS52MS5QcmluY2lwYWxDb2xsZWN0aW9uQ2FycnlIABIzCgdyZWZ1c2FsGAMgASgLMiAudGVhcmxlYWRzLmNvcmUudjEuS2V5aW5nUmVmdXNhbEgAQgkKB291dGNvbWUiVwojT3JnYW5pemF0aW9uUmVwbGFjZW1lbnRGcmFtZVJlcXVlc3QSMAoHcGF5bG9hZBgBIAEoCzIfLnRlYXJsZWFkcy5jb3JlLnYxLkFydGlmYWN0SnNvbiJ3CiRPcmdhbml6YXRpb25SZXBsYWNlbWVudEZyYW1lUmVzcG9uc2USDwoFZnJhbWUYASABKAxIABIzCgdyZWZ1c2FsGAIgASgLMiAudGVhcmxlYWRzLmNvcmUudjEuS2V5aW5nUmVmdXNhbEgAQgkKB291dGNvbWUicgokVmVyaWZ5T3JnYW5pemF0aW9uUmVwbGFjZW1lbnRSZXF1ZXN0EjYKDWF1dGhvcml6YXRpb24YASABKAsyHy50ZWFybGVhZHMuY29yZS52MS5BcnRpZmFjdEpzb24SEgoKcHVibGljX2tleRgCIAEoDCIhCh9Pcmdhbml6YXRpb25SZXBsYWNlbWVudFZlcmlmaWVkIukBCiVWZXJpZnlPcmdhbml6YXRpb25SZXBsYWNlbWVudFJlc3BvbnNlEjsKC29ibGlnYXRpb25zGAEgAygLMiYudGVhcmxlYWRzLmNvcmUudjEuU2lnbmF0dXJlT2JsaWdhdGlvbhJDCgV2YWx1ZRgCIAEoCzIyLnRlYXJsZWFkcy5jb3JlLnYxLk9yZ2FuaXphdGlvblJlcGxhY2VtZW50VmVyaWZpZWRIABIzCgdyZWZ1c2FsGAMgASgLMiAudGVhcmxlYWRzLmNvcmUudjEuS2V5aW5nUmVmdXNhbEgAQgkKB291dGNvbWUiWAokT3JnYW5pemF0aW9uTGVhdmVSZXF1ZXN0RnJhbWVSZXF1ZXN0EjAKB3BheWxvYWQYASABKAsyHy50ZWFybGVhZHMuY29yZS52MS5BcnRpZmFjdEpzb24ieAolT3JnYW5pemF0aW9uTGVhdmVSZXF1ZXN0RnJhbWVSZXNwb25zZRIPCgVmcmFtZRgBIAEoDEgAEjMKB3JlZnVzYWwYAiABKAsyIC50ZWFybGVhZHMuY29yZS52MS5LZXlpbmdSZWZ1c2FsSABCCQoHb3V0Y29tZSrrAQoXUHJpbmNpcGFsQ29sbGVjdGlvbktpbmQSKQolUFJJTkNJUEFMX0NPTExFQ1RJT05fS0lORF9VTlNQRUNJRklFRBAAEiUKIVBSSU5DSVBBTF9DT0xMRUNUSU9OX0tJTkRfTUVNQkVSUxABEi4KKlBSSU5DSVBBTF9DT0xMRUNUSU9OX0tJTkRfTUVNQkVSX0VOVkVMT1BFUxACEigKJFBSSU5DSVBBTF9DT0xMRUNUSU9OX0tJTkRfUFJPSkVDVElPThADEiQKIFBSSU5DSVBBTF9DT0xMRUNUSU9OX0tJTkRfR1JBTlRTEAQy9AkKFlByaW5jaXBhbEtleWluZ1NlcnZpY2UShgEKGVByaW5jaXBhbEhpc3RvcnlJbmRleExlYWYSMy50ZWFybGVhZHMuY29yZS52MS5QcmluY2lwYWxIaXN0b3J5SW5kZXhMZWFmUmVxdWVzdBo0LnRlYXJsZWFkcy5jb3JlLnYxLlByaW5jaXBhbEhpc3RvcnlJbmRleExlYWZSZXNwb25zZRKAAQoXTm9ybWFsaXplUHJpbmNpcGFsU3RhdGUSMS50ZWFybGVhZHMuY29yZS52MS5Ob3JtYWxpemVQcmluY2lwYWxTdGF0ZVJlcXVlc3QaMi50ZWFybGVhZHMuY29yZS52MS5Ob3JtYWxpemVQcmluY2lwYWxTdGF0ZVJlc3BvbnNlEnEKElByaW5jaXBhbFN0YXRlSGFzaBIsLnRlYXJsZWFkcy5jb3JlLnYxLlByaW5jaXBhbFN0YXRlSGFzaFJlcXVlc3QaLS50ZWFybGVhZHMuY29yZS52MS5QcmluY2lwYWxTdGF0ZUhhc2hSZXNwb25zZRKJAQoaVmVyaWZ5U2lnbmVkUHJpbmNpcGFsU3RhdGUSNC50ZWFybGVhZHMuY29yZS52MS5WZXJpZnlTaWduZWRQcmluY2lwYWxTdGF0ZVJlcXVlc3QaNS50ZWFybGVhZHMuY29yZS52MS5WZXJpZnlTaWduZWRQcmluY2lwYWxTdGF0ZVJlc3BvbnNlEo8BChxOb3JtYWxpemVQcmluY2lwYWxDb2xsZWN0aW9uEjYudGVhcmxlYWRzLmNvcmUudjEuTm9ybWFsaXplUHJpbmNpcGFsQ29sbGVjdGlvblJlcXVlc3QaNy50ZWFybGVhZHMuY29yZS52MS5Ob3JtYWxpemVQcmluY2lwYWxDb2xsZWN0aW9uUmVzcG9uc2USgAEKF1ByaW5jaXBhbENvbGxlY3Rpb25Sb290EjEudGVhcmxlYWRzLmNvcmUudjEuUHJpbmNpcGFsQ29sbGVjdGlvblJvb3RSZXF1ZXN0GjIudGVhcmxlYWRzLmNvcmUudjEuUHJpbmNpcGFsQ29sbGVjdGlvblJvb3RSZXNwb25zZRKPAQocT3JnYW5pemF0aW9uUmVwbGFjZW1lbnRGcmFtZRI2LnRlYXJsZWFkcy5jb3JlLnYxLk9yZ2FuaXphdGlvblJlcGxhY2VtZW50RnJhbWVSZXF1ZXN0GjcudGVhcmxlYWRzLmNvcmUudjEuT3JnYW5pemF0aW9uUmVwbGFjZW1lbnRGcmFtZVJlc3BvbnNlEpIBCh1WZXJpZnlPcmdhbml6YXRpb25SZXBsYWNlbWVudBI3LnRlYXJsZWFkcy5jb3JlLnYxLlZlcmlmeU9yZ2FuaXphdGlvblJlcGxhY2VtZW50UmVxdWVzdBo4LnRlYXJsZWFkcy5jb3JlLnYxLlZlcmlmeU9yZ2FuaXphdGlvblJlcGxhY2VtZW50UmVzcG9uc2USkgEKHU9yZ2FuaXphdGlvbkxlYXZlUmVxdWVzdEZyYW1lEjcudGVhcmxlYWRzLmNvcmUudjEuT3JnYW5pemF0aW9uTGVhdmVSZXF1ZXN0RnJhbWVSZXF1ZXN0GjgudGVhcmxlYWRzLmNvcmUudjEuT3JnYW5pemF0aW9uTGVhdmVSZXF1ZXN0RnJhbWVSZXNwb25zZWIGcHJvdG8z", [file_tearleads_core_v1_keying]);
+  fileDesc("Cih0ZWFybGVhZHMvY29yZS92MS9rZXlpbmdfcHJpbmNpcGFsLnByb3RvEhF0ZWFybGVhZHMuY29yZS52MSJSCiBQcmluY2lwYWxIaXN0b3J5SW5kZXhMZWFmUmVxdWVzdBIuCgVzdGF0ZRgBIAEoCzIfLnRlYXJsZWFkcy5jb3JlLnYxLkFydGlmYWN0SnNvbiJ1CiFQcmluY2lwYWxIaXN0b3J5SW5kZXhMZWFmUmVzcG9uc2USEAoGZGlnZXN0GAEgASgMSAASMwoHcmVmdXNhbBgCIAEoCzIgLnRlYXJsZWFkcy5jb3JlLnYxLktleWluZ1JlZnVzYWxIAEIJCgdvdXRjb21lIlAKHk5vcm1hbGl6ZVByaW5jaXBhbFN0YXRlUmVxdWVzdBIuCgVzdGF0ZRgBIAEoCzIfLnRlYXJsZWFkcy5jb3JlLnYxLkFydGlmYWN0SnNvbiJyCh9Ob3JtYWxpemVQcmluY2lwYWxTdGF0ZVJlc3BvbnNlEg8KBWZyYW1lGAEgASgMSAASMwoHcmVmdXNhbBgCIAEoCzIgLnRlYXJsZWFkcy5jb3JlLnYxLktleWluZ1JlZnVzYWxIAEIJCgdvdXRjb21lIksKGVByaW5jaXBhbFN0YXRlSGFzaFJlcXVlc3QSLgoFc3RhdGUYASABKAsyHy50ZWFybGVhZHMuY29yZS52MS5BcnRpZmFjdEpzb24ibgoaUHJpbmNpcGFsU3RhdGVIYXNoUmVzcG9uc2USEAoGZGlnZXN0GAEgASgMSAASMwoHcmVmdXNhbBgCIAEoCzIgLnRlYXJsZWFkcy5jb3JlLnYxLktleWluZ1JlZnVzYWxIAEIJCgdvdXRjb21lImcKIVZlcmlmeVNpZ25lZFByaW5jaXBhbFN0YXRlUmVxdWVzdBIuCgVzdGF0ZRgBIAEoCzIfLnRlYXJsZWFkcy5jb3JlLnYxLkFydGlmYWN0SnNvbhISCgpwdWJsaWNfa2V5GAIgASgMIrIBCiJWZXJpZnlTaWduZWRQcmluY2lwYWxTdGF0ZVJlc3BvbnNlEjsKC29ibGlnYXRpb25zGAEgAygLMiYudGVhcmxlYWRzLmNvcmUudjEuU2lnbmF0dXJlT2JsaWdhdGlvbhIPCgV2YWx1ZRgCIAEoDEgAEjMKB3JlZnVzYWwYAyABKAsyIC50ZWFybGVhZHMuY29yZS52MS5LZXlpbmdSZWZ1c2FsSABCCQoHb3V0Y29tZSK1AQojTm9ybWFsaXplUHJpbmNpcGFsQ29sbGVjdGlvblJlcXVlc3QSOAoEa2luZBgBIAEoDjIqLnRlYXJsZWFkcy5jb3JlLnYxLlByaW5jaXBhbENvbGxlY3Rpb25LaW5kEi4KBWl0ZW1zGAIgASgLMh8udGVhcmxlYWRzLmNvcmUudjEuQXJ0aWZhY3RKc29uEhYKCWFmdGVyX2tleRgDIAEoCUgAiAEBQgwKCl9hZnRlcl9rZXkiLQoYUHJpbmNpcGFsQ29sbGVjdGlvbk9yZGVyEhEKCXBvc2l0aW9ucxgBIAMoDSKkAQokTm9ybWFsaXplUHJpbmNpcGFsQ29sbGVjdGlvblJlc3BvbnNlEjwKBW9yZGVyGAEgASgLMisudGVhcmxlYWRzLmNvcmUudjEuUHJpbmNpcGFsQ29sbGVjdGlvbk9yZGVySAASMwoHcmVmdXNhbBgCIAEoCzIgLnRlYXJsZWFkcy5jb3JlLnYxLktleWluZ1JlZnVzYWxIAEIJCgdvdXRjb21lIkAKGFByaW5jaXBhbENvbGxlY3Rpb25DYXJyeRISCgpoYXNoX3N0YXRlGAEgASgMEhAKCGxhc3Rfa2V5GAIgASgJItQBCh5QcmluY2lwYWxDb2xsZWN0aW9uUm9vdFJlcXVlc3QSOAoEa2luZBgBIAEoDjIqLnRlYXJsZWFkcy5jb3JlLnYxLlByaW5jaXBhbENvbGxlY3Rpb25LaW5kEi4KBWl0ZW1zGAIgASgLMh8udGVhcmxlYWRzLmNvcmUudjEuQXJ0aWZhY3RKc29uEjoKBWNhcnJ5GAMgASgLMisudGVhcmxlYWRzLmNvcmUudjEuUHJpbmNpcGFsQ29sbGVjdGlvbkNhcnJ5EgwKBG1vcmUYBCABKAgisQEKH1ByaW5jaXBhbENvbGxlY3Rpb25Sb290UmVzcG9uc2USEAoGZGlnZXN0GAEgASgMSAASPAoFY2FycnkYAiABKAsyKy50ZWFybGVhZHMuY29yZS52MS5QcmluY2lwYWxDb2xsZWN0aW9uQ2FycnlIABIzCgdyZWZ1c2FsGAMgASgLMiAudGVhcmxlYWRzLmNvcmUudjEuS2V5aW5nUmVmdXNhbEgAQgkKB291dGNvbWUiVwojT3JnYW5pemF0aW9uUmVwbGFjZW1lbnRGcmFtZVJlcXVlc3QSMAoHcGF5bG9hZBgBIAEoCzIfLnRlYXJsZWFkcy5jb3JlLnYxLkFydGlmYWN0SnNvbiJ3CiRPcmdhbml6YXRpb25SZXBsYWNlbWVudEZyYW1lUmVzcG9uc2USDwoFZnJhbWUYASABKAxIABIzCgdyZWZ1c2FsGAIgASgLMiAudGVhcmxlYWRzLmNvcmUudjEuS2V5aW5nUmVmdXNhbEgAQgkKB291dGNvbWUicgokVmVyaWZ5T3JnYW5pemF0aW9uUmVwbGFjZW1lbnRSZXF1ZXN0EjYKDWF1dGhvcml6YXRpb24YASABKAsyHy50ZWFybGVhZHMuY29yZS52MS5BcnRpZmFjdEpzb24SEgoKcHVibGljX2tleRgCIAEoDCIhCh9Pcmdhbml6YXRpb25SZXBsYWNlbWVudFZlcmlmaWVkIukBCiVWZXJpZnlPcmdhbml6YXRpb25SZXBsYWNlbWVudFJlc3BvbnNlEjsKC29ibGlnYXRpb25zGAEgAygLMiYudGVhcmxlYWRzLmNvcmUudjEuU2lnbmF0dXJlT2JsaWdhdGlvbhJDCgV2YWx1ZRgCIAEoCzIyLnRlYXJsZWFkcy5jb3JlLnYxLk9yZ2FuaXphdGlvblJlcGxhY2VtZW50VmVyaWZpZWRIABIzCgdyZWZ1c2FsGAMgASgLMiAudGVhcmxlYWRzLmNvcmUudjEuS2V5aW5nUmVmdXNhbEgAQgkKB291dGNvbWUiWAokT3JnYW5pemF0aW9uTGVhdmVSZXF1ZXN0RnJhbWVSZXF1ZXN0EjAKB3BheWxvYWQYASABKAsyHy50ZWFybGVhZHMuY29yZS52MS5BcnRpZmFjdEpzb24ieAolT3JnYW5pemF0aW9uTGVhdmVSZXF1ZXN0RnJhbWVSZXNwb25zZRIPCgVmcmFtZRgBIAEoDEgAEjMKB3JlZnVzYWwYAiABKAsyIC50ZWFybGVhZHMuY29yZS52MS5LZXlpbmdSZWZ1c2FsSABCCQoHb3V0Y29tZSJbCilOb3JtYWxpemVQcmluY2lwYWxQb2xpY3lDaGFpbkVudHJ5UmVxdWVzdBIuCgVlbnRyeRgBIAEoCzIfLnRlYXJsZWFkcy5jb3JlLnYxLkFydGlmYWN0SnNvbiJECh5QcmluY2lwYWxQb2xpY3lDaGFpbkVudHJ5T3JkZXISEgoKcHJvamVjdGlvbhgBIAMoDRIOCgZncmFudHMYAiADKA0isAEKKk5vcm1hbGl6ZVByaW5jaXBhbFBvbGljeUNoYWluRW50cnlSZXNwb25zZRJCCgVvcmRlchgBIAEoCzIxLnRlYXJsZWFkcy5jb3JlLnYxLlByaW5jaXBhbFBvbGljeUNoYWluRW50cnlPcmRlckgAEjMKB3JlZnVzYWwYAiABKAsyIC50ZWFybGVhZHMuY29yZS52MS5LZXlpbmdSZWZ1c2FsSABCCQoHb3V0Y29tZSLDAQohVmVyaWZ5UHJpbmNpcGFsUG9saWN5Q2hhaW5SZXF1ZXN0Ei8KBnBvbGljeRgBIAEoCzIfLnRlYXJsZWFkcy5jb3JlLnYxLkFydGlmYWN0SnNvbhIaChJzaWduZXJfcHVibGljX2tleXMYAiADKAwSGQoRY3VycmVudF9hcnRpZmFjdHMYAyABKAgSHwoScGF5bG9hZF9jaXBoZXJ0ZXh0GAQgASgMSACIAQFCFQoTX3BheWxvYWRfY2lwaGVydGV4dCJiChxQcmluY2lwYWxQb2xpY3lDaGFpblZlcmlmaWVkEkIKB2VudHJpZXMYASADKAsyMS50ZWFybGVhZHMuY29yZS52MS5QcmluY2lwYWxQb2xpY3lDaGFpbkVudHJ5T3JkZXIi4wEKIlZlcmlmeVByaW5jaXBhbFBvbGljeUNoYWluUmVzcG9uc2USOwoLb2JsaWdhdGlvbnMYASADKAsyJi50ZWFybGVhZHMuY29yZS52MS5TaWduYXR1cmVPYmxpZ2F0aW9uEkAKBXZhbHVlGAIgASgLMi8udGVhcmxlYWRzLmNvcmUudjEuUHJpbmNpcGFsUG9saWN5Q2hhaW5WZXJpZmllZEgAEjMKB3JlZnVzYWwYAyABKAsyIC50ZWFybGVhZHMuY29yZS52MS5LZXlpbmdSZWZ1c2FsSABCCQoHb3V0Y29tZSrrAQoXUHJpbmNpcGFsQ29sbGVjdGlvbktpbmQSKQolUFJJTkNJUEFMX0NPTExFQ1RJT05fS0lORF9VTlNQRUNJRklFRBAAEiUKIVBSSU5DSVBBTF9DT0xMRUNUSU9OX0tJTkRfTUVNQkVSUxABEi4KKlBSSU5DSVBBTF9DT0xMRUNUSU9OX0tJTkRfTUVNQkVSX0VOVkVMT1BFUxACEigKJFBSSU5DSVBBTF9DT0xMRUNUSU9OX0tJTkRfUFJPSkVDVElPThADEiQKIFBSSU5DSVBBTF9DT0xMRUNUSU9OX0tJTkRfR1JBTlRTEAQypAwKFlByaW5jaXBhbEtleWluZ1NlcnZpY2UShgEKGVByaW5jaXBhbEhpc3RvcnlJbmRleExlYWYSMy50ZWFybGVhZHMuY29yZS52MS5QcmluY2lwYWxIaXN0b3J5SW5kZXhMZWFmUmVxdWVzdBo0LnRlYXJsZWFkcy5jb3JlLnYxLlByaW5jaXBhbEhpc3RvcnlJbmRleExlYWZSZXNwb25zZRKAAQoXTm9ybWFsaXplUHJpbmNpcGFsU3RhdGUSMS50ZWFybGVhZHMuY29yZS52MS5Ob3JtYWxpemVQcmluY2lwYWxTdGF0ZVJlcXVlc3QaMi50ZWFybGVhZHMuY29yZS52MS5Ob3JtYWxpemVQcmluY2lwYWxTdGF0ZVJlc3BvbnNlEnEKElByaW5jaXBhbFN0YXRlSGFzaBIsLnRlYXJsZWFkcy5jb3JlLnYxLlByaW5jaXBhbFN0YXRlSGFzaFJlcXVlc3QaLS50ZWFybGVhZHMuY29yZS52MS5QcmluY2lwYWxTdGF0ZUhhc2hSZXNwb25zZRKJAQoaVmVyaWZ5U2lnbmVkUHJpbmNpcGFsU3RhdGUSNC50ZWFybGVhZHMuY29yZS52MS5WZXJpZnlTaWduZWRQcmluY2lwYWxTdGF0ZVJlcXVlc3QaNS50ZWFybGVhZHMuY29yZS52MS5WZXJpZnlTaWduZWRQcmluY2lwYWxTdGF0ZVJlc3BvbnNlEo8BChxOb3JtYWxpemVQcmluY2lwYWxDb2xsZWN0aW9uEjYudGVhcmxlYWRzLmNvcmUudjEuTm9ybWFsaXplUHJpbmNpcGFsQ29sbGVjdGlvblJlcXVlc3QaNy50ZWFybGVhZHMuY29yZS52MS5Ob3JtYWxpemVQcmluY2lwYWxDb2xsZWN0aW9uUmVzcG9uc2USgAEKF1ByaW5jaXBhbENvbGxlY3Rpb25Sb290EjEudGVhcmxlYWRzLmNvcmUudjEuUHJpbmNpcGFsQ29sbGVjdGlvblJvb3RSZXF1ZXN0GjIudGVhcmxlYWRzLmNvcmUudjEuUHJpbmNpcGFsQ29sbGVjdGlvblJvb3RSZXNwb25zZRKPAQocT3JnYW5pemF0aW9uUmVwbGFjZW1lbnRGcmFtZRI2LnRlYXJsZWFkcy5jb3JlLnYxLk9yZ2FuaXphdGlvblJlcGxhY2VtZW50RnJhbWVSZXF1ZXN0GjcudGVhcmxlYWRzLmNvcmUudjEuT3JnYW5pemF0aW9uUmVwbGFjZW1lbnRGcmFtZVJlc3BvbnNlEpIBCh1WZXJpZnlPcmdhbml6YXRpb25SZXBsYWNlbWVudBI3LnRlYXJsZWFkcy5jb3JlLnYxLlZlcmlmeU9yZ2FuaXphdGlvblJlcGxhY2VtZW50UmVxdWVzdBo4LnRlYXJsZWFkcy5jb3JlLnYxLlZlcmlmeU9yZ2FuaXphdGlvblJlcGxhY2VtZW50UmVzcG9uc2USkgEKHU9yZ2FuaXphdGlvbkxlYXZlUmVxdWVzdEZyYW1lEjcudGVhcmxlYWRzLmNvcmUudjEuT3JnYW5pemF0aW9uTGVhdmVSZXF1ZXN0RnJhbWVSZXF1ZXN0GjgudGVhcmxlYWRzLmNvcmUudjEuT3JnYW5pemF0aW9uTGVhdmVSZXF1ZXN0RnJhbWVSZXNwb25zZRKhAQoiTm9ybWFsaXplUHJpbmNpcGFsUG9saWN5Q2hhaW5FbnRyeRI8LnRlYXJsZWFkcy5jb3JlLnYxLk5vcm1hbGl6ZVByaW5jaXBhbFBvbGljeUNoYWluRW50cnlSZXF1ZXN0Gj0udGVhcmxlYWRzLmNvcmUudjEuTm9ybWFsaXplUHJpbmNpcGFsUG9saWN5Q2hhaW5FbnRyeVJlc3BvbnNlEokBChpWZXJpZnlQcmluY2lwYWxQb2xpY3lDaGFpbhI0LnRlYXJsZWFkcy5jb3JlLnYxLlZlcmlmeVByaW5jaXBhbFBvbGljeUNoYWluUmVxdWVzdBo1LnRlYXJsZWFkcy5jb3JlLnYxLlZlcmlmeVByaW5jaXBhbFBvbGljeUNoYWluUmVzcG9uc2ViBnByb3RvMw", [file_tearleads_core_v1_keying]);
 
 /**
  * `state` is a signed principal state. The leaf covers its principal, version,
@@ -597,6 +597,195 @@ export const OrganizationLeaveRequestFrameResponseSchema: GenMessage<Organizatio
   messageDesc(file_tearleads_core_v1_keying_principal, 20);
 
 /**
+ * `entry` is one entry of a principal's policy chain: `{ state, projection,
+ * grants }`, where `state` is a signed principal state with its `stateHash`.
+ *
+ * @generated from message tearleads.core.v1.NormalizePrincipalPolicyChainEntryRequest
+ */
+export type NormalizePrincipalPolicyChainEntryRequest = Message<"tearleads.core.v1.NormalizePrincipalPolicyChainEntryRequest"> & {
+  /**
+   * @generated from field: tearleads.core.v1.ArtifactJson entry = 1;
+   */
+  entry?: ArtifactJson | undefined;
+};
+
+/**
+ * Describes the message tearleads.core.v1.NormalizePrincipalPolicyChainEntryRequest.
+ * Use `create(NormalizePrincipalPolicyChainEntryRequestSchema)` to create a new message.
+ */
+export const NormalizePrincipalPolicyChainEntryRequestSchema: GenMessage<NormalizePrincipalPolicyChainEntryRequest> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_principal, 21);
+
+/**
+ * Where the projection and the grants of an accepted chain entry stand once
+ * they are normalized, each as a `PrincipalCollectionOrder` says: `projection[i]`
+ * is the index, in the projection as it was given, of the member that is
+ * `i`th in canonical order, and `grants` likewise.
+ *
+ * @generated from message tearleads.core.v1.PrincipalPolicyChainEntryOrder
+ */
+export type PrincipalPolicyChainEntryOrder = Message<"tearleads.core.v1.PrincipalPolicyChainEntryOrder"> & {
+  /**
+   * @generated from field: repeated uint32 projection = 1;
+   */
+  projection: number[];
+
+  /**
+   * @generated from field: repeated uint32 grants = 2;
+   */
+  grants: number[];
+};
+
+/**
+ * Describes the message tearleads.core.v1.PrincipalPolicyChainEntryOrder.
+ * Use `create(PrincipalPolicyChainEntryOrderSchema)` to create a new message.
+ */
+export const PrincipalPolicyChainEntryOrderSchema: GenMessage<PrincipalPolicyChainEntryOrder> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_principal, 22);
+
+/**
+ * `order` stands for the normalized entry: the state as it was given, which
+ * hashes to its `stateHash` and commits to the projection and the grants.
+ *
+ * @generated from message tearleads.core.v1.NormalizePrincipalPolicyChainEntryResponse
+ */
+export type NormalizePrincipalPolicyChainEntryResponse = Message<"tearleads.core.v1.NormalizePrincipalPolicyChainEntryResponse"> & {
+  /**
+   * @generated from oneof tearleads.core.v1.NormalizePrincipalPolicyChainEntryResponse.outcome
+   */
+  outcome: {
+    /**
+     * @generated from field: tearleads.core.v1.PrincipalPolicyChainEntryOrder order = 1;
+     */
+    value: PrincipalPolicyChainEntryOrder;
+    case: "order";
+  } | {
+    /**
+     * @generated from field: tearleads.core.v1.KeyingRefusal refusal = 2;
+     */
+    value: KeyingRefusal;
+    case: "refusal";
+  } | { case: undefined; value?: undefined };
+};
+
+/**
+ * Describes the message tearleads.core.v1.NormalizePrincipalPolicyChainEntryResponse.
+ * Use `create(NormalizePrincipalPolicyChainEntryResponseSchema)` to create a new message.
+ */
+export const NormalizePrincipalPolicyChainEntryResponseSchema: GenMessage<NormalizePrincipalPolicyChainEntryResponse> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_principal, 23);
+
+/**
+ * A principal's whole policy chain and what it is verified against.
+ *
+ * `policy` is one object:
+ * - `previousStates`, `currentState`, `currentProjection`, `currentGrants`:
+ *   the chain, as a policy bundle or snapshot holds it;
+ * - `signers`: `{ userId, signingKeyFingerprint }` of each signer whose key
+ *   the caller holds, with the key at the same place in `signer_public_keys`;
+ * - `externalAuthority`: the verified history of the policy that may
+ *   authorize this one from outside, each state as its head and the
+ *   `{ userId, role }` of its members, or `undefined`;
+ * - `expectedReference`: the head the chain must hold, or `undefined`;
+ * - `localCheckpoint`: the state the caller has accepted, or `null`;
+ * - `currentMemberEnvelopes`: a bundle's member envelopes.
+ *
+ * `current_artifacts` says the chain is a bundle's: `payload_ciphertext`, the
+ * UTF-8 of its payload's ciphertext, and `currentMemberEnvelopes` are then
+ * checked against the current state. `payload_ciphertext` is absent for a
+ * payload that held no text.
+ *
+ * @generated from message tearleads.core.v1.VerifyPrincipalPolicyChainRequest
+ */
+export type VerifyPrincipalPolicyChainRequest = Message<"tearleads.core.v1.VerifyPrincipalPolicyChainRequest"> & {
+  /**
+   * @generated from field: tearleads.core.v1.ArtifactJson policy = 1;
+   */
+  policy?: ArtifactJson | undefined;
+
+  /**
+   * @generated from field: repeated bytes signer_public_keys = 2;
+   */
+  signerPublicKeys: Uint8Array[];
+
+  /**
+   * @generated from field: bool current_artifacts = 3;
+   */
+  currentArtifacts: boolean;
+
+  /**
+   * @generated from field: optional bytes payload_ciphertext = 4;
+   */
+  payloadCiphertext?: Uint8Array | undefined;
+};
+
+/**
+ * Describes the message tearleads.core.v1.VerifyPrincipalPolicyChainRequest.
+ * Use `create(VerifyPrincipalPolicyChainRequestSchema)` to create a new message.
+ */
+export const VerifyPrincipalPolicyChainRequestSchema: GenMessage<VerifyPrincipalPolicyChainRequest> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_principal, 24);
+
+/**
+ * One order for each entry of the chain, oldest first.
+ *
+ * @generated from message tearleads.core.v1.PrincipalPolicyChainVerified
+ */
+export type PrincipalPolicyChainVerified = Message<"tearleads.core.v1.PrincipalPolicyChainVerified"> & {
+  /**
+   * @generated from field: repeated tearleads.core.v1.PrincipalPolicyChainEntryOrder entries = 1;
+   */
+  entries: PrincipalPolicyChainEntryOrder[];
+};
+
+/**
+ * Describes the message tearleads.core.v1.PrincipalPolicyChainVerified.
+ * Use `create(PrincipalPolicyChainVerifiedSchema)` to create a new message.
+ */
+export const PrincipalPolicyChainVerifiedSchema: GenMessage<PrincipalPolicyChainVerified> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_principal, 25);
+
+/**
+ * The chain stands only if every obligation holds: the signature of each of
+ * its states, oldest first, over that state's frame, under the key given for
+ * its signer. A state whose signer has no key, or whose signature is not
+ * canonical base64 of a signature, refuses the chain with no obligation: the
+ * TypeScript read every signature before it checked one.
+ *
+ * @generated from message tearleads.core.v1.VerifyPrincipalPolicyChainResponse
+ */
+export type VerifyPrincipalPolicyChainResponse = Message<"tearleads.core.v1.VerifyPrincipalPolicyChainResponse"> & {
+  /**
+   * @generated from field: repeated tearleads.core.v1.SignatureObligation obligations = 1;
+   */
+  obligations: SignatureObligation[];
+
+  /**
+   * @generated from oneof tearleads.core.v1.VerifyPrincipalPolicyChainResponse.outcome
+   */
+  outcome: {
+    /**
+     * @generated from field: tearleads.core.v1.PrincipalPolicyChainVerified value = 2;
+     */
+    value: PrincipalPolicyChainVerified;
+    case: "value";
+  } | {
+    /**
+     * @generated from field: tearleads.core.v1.KeyingRefusal refusal = 3;
+     */
+    value: KeyingRefusal;
+    case: "refusal";
+  } | { case: undefined; value?: undefined };
+};
+
+/**
+ * Describes the message tearleads.core.v1.VerifyPrincipalPolicyChainResponse.
+ * Use `create(VerifyPrincipalPolicyChainResponseSchema)` to create a new message.
+ */
+export const VerifyPrincipalPolicyChainResponseSchema: GenMessage<VerifyPrincipalPolicyChainResponse> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_principal, 26);
+
+/**
  * The collections a principal state commits to by a root.
  *
  * @generated from enum tearleads.core.v1.PrincipalCollectionKind
@@ -726,6 +915,22 @@ export const PrincipalKeyingService: GenService<{
     methodKind: "unary";
     input: typeof OrganizationLeaveRequestFrameRequestSchema;
     output: typeof OrganizationLeaveRequestFrameResponseSchema;
+  },
+  /**
+   * @generated from rpc tearleads.core.v1.PrincipalKeyingService.NormalizePrincipalPolicyChainEntry
+   */
+  normalizePrincipalPolicyChainEntry: {
+    methodKind: "unary";
+    input: typeof NormalizePrincipalPolicyChainEntryRequestSchema;
+    output: typeof NormalizePrincipalPolicyChainEntryResponseSchema;
+  },
+  /**
+   * @generated from rpc tearleads.core.v1.PrincipalKeyingService.VerifyPrincipalPolicyChain
+   */
+  verifyPrincipalPolicyChain: {
+    methodKind: "unary";
+    input: typeof VerifyPrincipalPolicyChainRequestSchema;
+    output: typeof VerifyPrincipalPolicyChainResponseSchema;
   },
 }> = /*@__PURE__*/
   serviceDesc(file_tearleads_core_v1_keying_principal, 0);

@@ -162,7 +162,10 @@ export function principalCollectionRoot<T>(
  * where the `i`th of them stood in the run. An answer that does not name
  * every item of the run once is a fault in the core.
  */
-function ordered<T>(run: ReadonlyArray<T>, positions: readonly number[]): T[] {
+export function ordered<T>(
+  run: ReadonlyArray<T>,
+  positions: readonly number[],
+): T[] {
   const taken = new Set<number>();
   const items: T[] = [];
   for (const position of positions) {
