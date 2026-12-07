@@ -13,7 +13,7 @@
  */
 
 import { execFileSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -97,6 +97,22 @@ function createEndpointMeter(worktreeDir: string): EndpointMeter {
         600_000,
       );
       installedLockfile = lockfile;
+    }
+    const corePkgJson = join(worktreeDir, "packages", "core", "package.json");
+    const coreInlineJs = join(
+      worktreeDir,
+      "packages",
+      "core",
+      "pkg",
+      "inline.js",
+    );
+    if (existsSync(corePkgJson) && !existsSync(coreInlineJs)) {
+      mkdirSync(dirname(coreInlineJs), { recursive: true });
+      writeFileSync(
+        coreInlineJs,
+        'export const defaultCoreTransport = { dispatch() { throw new Error("WASM unavailable during route probing"); }, coreVersion() { return "0.0.0-probe"; } };\n',
+        "utf8",
+      );
     }
     const stdout = runIsolated("bun", [probePath, apiDir], apiDir, 120_000);
     return normalizeHonoRoutes(parseProbeOutput(stdout));

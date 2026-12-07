@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-12-06T22:49:56.954Z",
+  "updatedAt": "2026-12-07T01:11:44.706Z",
   "runs": [
     {
       "id": "000-pqc-core-baseline",
@@ -121,6 +121,128 @@
           "speedup": 7.13,
           "activeSpeedup": 1,
           "activeBackend": "js"
+        }
+      ]
+    },
+    {
+      "id": "001-pqc-wired",
+      "label": "Wired @tearleads/crypto ML-DSA-87 & ML-KEM-1024 to @tearleads/core (retired @noble/post-quantum)",
+      "recordedAt": "2026-12-07T01:11:44.706Z",
+      "revision": "b3a228c21921457341c27cc17b4eec1b998e9ef7",
+      "pr": 3680,
+      "runtime": {
+        "bun": "1.4.3",
+        "platform": "darwin",
+        "arch": "arm64",
+        "cpu": "Apple M2 Pro"
+      },
+      "wasm": {
+        "rawBytes": 114158,
+        "gzipBytes": 49714
+      },
+      "geoMeanSpeedup": 8.63,
+      "activeGeoMeanSpeedup": 8.8,
+      "totalJsMs": 106.7218,
+      "totalRustWasmMs": 9.8514,
+      "totalActiveMs": 9.7181,
+      "operations": [
+        {
+          "id": "ml-dsa-87.keygen",
+          "slice": "ML-DSA-87",
+          "label": "ML-DSA-87 keygen",
+          "unit": "ms",
+          "iterationsPerSample": 15,
+          "samples": 7,
+          "jsBaselineMs": 3.0149,
+          "rustWasmMs": 0.5161,
+          "activeCryptoMs": 0.5252,
+          "speedup": 5.84,
+          "activeSpeedup": 5.74,
+          "activeBackend": "rust-wasm"
+        },
+        {
+          "id": "ml-dsa-87.sign",
+          "slice": "ML-DSA-87",
+          "label": "ML-DSA-87 sign (1 KB payload, hedged)",
+          "unit": "ms",
+          "iterationsPerSample": 10,
+          "samples": 7,
+          "jsBaselineMs": 18.1229,
+          "rustWasmMs": 0.9895,
+          "activeCryptoMs": 0.8105,
+          "speedup": 18.32,
+          "activeSpeedup": 22.36,
+          "activeBackend": "rust-wasm"
+        },
+        {
+          "id": "ml-dsa-87.verify",
+          "slice": "ML-DSA-87",
+          "label": "ML-DSA-87 verify (1 KB payload)",
+          "unit": "ms",
+          "iterationsPerSample": 15,
+          "samples": 7,
+          "jsBaselineMs": 3.9157,
+          "rustWasmMs": 0.3746,
+          "activeCryptoMs": 0.3716,
+          "speedup": 10.45,
+          "activeSpeedup": 10.54,
+          "activeBackend": "rust-wasm"
+        },
+        {
+          "id": "ml-dsa-87.verify-batch-20",
+          "slice": "ML-DSA-87",
+          "label": "ML-DSA-87 verify batch (×20)",
+          "unit": "ms",
+          "iterationsPerSample": 2,
+          "samples": 7,
+          "jsBaselineMs": 78.6269,
+          "rustWasmMs": 7.5195,
+          "activeCryptoMs": 7.5499,
+          "speedup": 10.46,
+          "activeSpeedup": 10.41,
+          "activeBackend": "rust-wasm"
+        },
+        {
+          "id": "ml-kem-1024.keygen",
+          "slice": "ML-KEM-1024",
+          "label": "ML-KEM-1024 keygen",
+          "unit": "ms",
+          "iterationsPerSample": 30,
+          "samples": 7,
+          "jsBaselineMs": 0.7708,
+          "rustWasmMs": 0.1113,
+          "activeCryptoMs": 0.1095,
+          "speedup": 6.93,
+          "activeSpeedup": 7.04,
+          "activeBackend": "rust-wasm"
+        },
+        {
+          "id": "ml-kem-1024.wrap-dek",
+          "slice": "ML-KEM-1024",
+          "label": "ML-KEM-1024 DEK wrap (encaps + AES-GCM)",
+          "unit": "ms",
+          "iterationsPerSample": 25,
+          "samples": 7,
+          "jsBaselineMs": 0.9843,
+          "rustWasmMs": 0.1532,
+          "activeCryptoMs": 0.1623,
+          "speedup": 6.42,
+          "activeSpeedup": 6.06,
+          "activeBackend": "rust-wasm"
+        },
+        {
+          "id": "ml-kem-1024.unwrap-dek",
+          "slice": "ML-KEM-1024",
+          "label": "ML-KEM-1024 DEK unwrap (decaps + AES-GCM)",
+          "unit": "ms",
+          "iterationsPerSample": 25,
+          "samples": 7,
+          "jsBaselineMs": 1.2863,
+          "rustWasmMs": 0.1872,
+          "activeCryptoMs": 0.1891,
+          "speedup": 6.87,
+          "activeSpeedup": 6.8,
+          "activeBackend": "rust-wasm"
         }
       ]
     }
