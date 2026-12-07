@@ -99,99 +99,129 @@ describe("@tearleads/core RPC secret isolation and sync glue", () => {
     expect(syncGlueSource).not.toContain("new URL(");
     expect(syncGlueSource).not.toContain("tearleads_wasm_bg.wasm");
 
-    // Minimal valid WebAssembly module exporting memory (1 page initialized
-    // with nonzero bytes [0xde, 0xad, 0xbe, 0xef] at offset 0), no-op
-    // __wbindgen_start and __wbindgen_free, and a core_version function that
-    // executes `unreachable` to trigger a genuine WebAssembly.RuntimeError.
+    // Build minimal valid WebAssembly modules with 1 page of linear memory
+    // initialized to [0xde, 0xad, 0xbe, 0xef] at offset 0 for each fault mode:
+    // - "trap": core_version executes `unreachable` (WebAssembly.RuntimeError)
+    // - "init-trap": __wbindgen_start executes `unreachable` during initSync
+    // - "stack-overflow": core_version recurses infinitely (RangeError)
     const encodeExport = (name: string, kind: number, index: number) => {
       const encoded = new TextEncoder().encode(name);
       return [encoded.length, ...encoded, kind, index];
     };
     const section = (id: number, body: number[]) => [id, body.length, ...body];
-    const exportsBody = [
-      4,
-      ...encodeExport("memory", 2, 0),
-      ...encodeExport("__wbindgen_start", 0, 0),
-      ...encodeExport("core_version", 0, 1),
-      ...encodeExport("__wbindgen_free", 0, 2),
-    ];
-    const trappingModule = new WebAssembly.Module(
-      new Uint8Array([
-        0x00,
-        0x61,
-        0x73,
-        0x6d,
-        0x01,
-        0x00,
-        0x00,
-        0x00,
-        // Types: 0 = () -> (), 1 = (i32, i32, i32) -> ()
-        ...section(1, [2, 0x60, 0, 0, 0x60, 3, 0x7f, 0x7f, 0x7f, 0]),
-        // Functions: fn0=type0, fn1=type0, fn2=type1
-        ...section(3, [3, 0, 0, 1]),
-        ...section(5, [1, 0, 1]),
-        ...section(7, exportsBody),
-        // Code: fn0=nop, fn1=unreachable, fn2=nop
-        ...section(10, [3, 2, 0, 0x0b, 3, 0, 0x00, 0x0b, 2, 0, 0x0b]),
-        // Data: memory 0, offset i32.const 0, 4 nonzero sentinel bytes
-        ...section(11, [1, 0, 0x41, 0, 0x0b, 4, 0xde, 0xad, 0xbe, 0xef]),
-      ]),
-    );
+    const buildFaultModule = (
+      mode: "trap" | "init-trap" | "stack-overflow",
+    ) => {
+      const exportsBody = [
+        4,
+        ...encodeExport("memory", 2, 0),
+        ...encodeExport("__wbindgen_start", 0, 0),
+        ...encodeExport("core_version", 0, 1),
+        ...encodeExport("__wbindgen_free", 0, 2),
+      ];
+      const nopBody = [2, 0, 0x0b];
+      const unreachableBody = [3, 0, 0x00, 0x0b];
+      const recurseBody = [4, 0, 0x10, 0x01, 0x0b];
+      const fn0 = mode === "init-trap" ? unreachableBody : nopBody;
+      const fn1 =
+        mode === "trap"
+          ? unreachableBody
+          : mode === "stack-overflow"
+            ? recurseBody
+            : nopBody;
+      return new WebAssembly.Module(
+        new Uint8Array([
+          0x00,
+          0x61,
+          0x73,
+          0x6d,
+          0x01,
+          0x00,
+          0x00,
+          0x00,
+          // Types: 0 = () -> (), 1 = (i32, i32, i32) -> ()
+          ...section(1, [2, 0x60, 0, 0, 0x60, 3, 0x7f, 0x7f, 0x7f, 0]),
+          // Functions: fn0=type0, fn1=type0, fn2=type1
+          ...section(3, [3, 0, 0, 1]),
+          ...section(5, [1, 0, 1]),
+          ...section(7, exportsBody),
+          ...section(10, [3, ...fn0, ...fn1, ...nopBody]),
+          // Data: memory 0, offset i32.const 0, 4 nonzero sentinel bytes
+          ...section(11, [1, 0, 0x41, 0, 0x0b, 4, 0xde, 0xad, 0xbe, 0xef]),
+        ]),
+      );
+    };
 
     const { createWasmTransport, resetSync } = await import(
       resolve(pkgDir, "syncGlue.js")
     );
-    resetSync();
     const realModule = new WebAssembly.Module(wasmBytes);
-    let getModuleCalls = 0;
-    const getModule = () => {
-      getModuleCalls += 1;
-      return getModuleCalls === 1 ? trappingModule : realModule;
-    };
-    const transportA = createWasmTransport(getModule);
-    const transportB = createWasmTransport(getModule);
 
-    // Capture the trapping WebAssembly instance's linear memory so we can verify
-    // resetSync zeroizes it on trap.
-    const OriginalInstance = WebAssembly.Instance;
-    let trappedMemory: WebAssembly.Memory | undefined;
-    WebAssembly.Instance = new Proxy(OriginalInstance, {
-      construct(target, args, newTarget) {
-        const instance: WebAssembly.Instance = Reflect.construct(
-          target,
-          args,
-          newTarget,
-        );
-        if (trappedMemory === undefined) {
-          const memory: unknown = Reflect.get(instance.exports, "memory");
-          if (memory instanceof WebAssembly.Memory) {
-            trappedMemory = memory;
+    const runRecoveryScenario = (
+      mode: "trap" | "init-trap" | "stack-overflow",
+    ) => {
+      resetSync();
+      const faultModule = buildFaultModule(mode);
+      let getModuleCalls = 0;
+      const getModule = () => {
+        getModuleCalls += 1;
+        return getModuleCalls === 1 ? faultModule : realModule;
+      };
+      const transportA = createWasmTransport(getModule);
+      const transportB = createWasmTransport(getModule);
+
+      // Capture the faulting instance's linear memory to verify resetSync wipes it.
+      const OriginalInstance = WebAssembly.Instance;
+      let faultMemory: WebAssembly.Memory | undefined;
+      WebAssembly.Instance = new Proxy(OriginalInstance, {
+        construct(target, args, newTarget) {
+          const instance: WebAssembly.Instance = Reflect.construct(
+            target,
+            args,
+            newTarget,
+          );
+          if (faultMemory === undefined) {
+            const memory: unknown = Reflect.get(instance.exports, "memory");
+            if (memory instanceof WebAssembly.Memory) {
+              faultMemory = memory;
+            }
           }
-        }
-        return instance;
-      },
-    });
-    try {
-      // First call traps with a real WebAssembly.RuntimeError inside callWithRecovery.
-      expect(() => transportA.coreVersion()).toThrow(WebAssembly.RuntimeError);
-    } finally {
-      WebAssembly.Instance = OriginalInstance;
-    }
-    expect(getModuleCalls).toBe(1);
-    expect(trappedMemory).toBeDefined();
-    expect(
-      new Uint8Array(trappedMemory?.buffer ?? new ArrayBuffer(0)).every(
-        (byte) => byte === 0,
-      ),
-    ).toBe(true);
+          return instance;
+        },
+      });
+      let caught: unknown;
+      try {
+        transportA.coreVersion();
+      } catch (error) {
+        caught = error;
+      } finally {
+        WebAssembly.Instance = OriginalInstance;
+      }
 
-    // A sibling transport re-instantiates cleanly because state is shared via
-    // module-wide `wasm === undefined`, not a stale per-transport boolean.
-    expect(transportB.coreVersion()).toMatch(/^\d+\.\d+\.\d+/);
-    expect(getModuleCalls).toBe(2);
+      if (mode === "stack-overflow") {
+        expect(caught).toBeInstanceOf(RangeError);
+        expect(caught).not.toBeInstanceOf(WebAssembly.RuntimeError);
+      } else {
+        expect(caught).toBeInstanceOf(WebAssembly.RuntimeError);
+      }
+      expect(getModuleCalls).toBe(1);
+      expect(faultMemory).toBeDefined();
+      expect(
+        new Uint8Array(faultMemory?.buffer ?? new ArrayBuffer(0)).every(
+          (byte) => byte === 0,
+        ),
+      ).toBe(true);
 
-    // Both transports reuse the recovered instance without re-instantiating.
-    expect(transportA.coreVersion()).toMatch(/^\d+\.\d+\.\d+/);
-    expect(getModuleCalls).toBe(2);
+      // Both transports share module-wide initialization state, so a sibling
+      // transport re-instantiates cleanly and subsequent calls reuse it.
+      expect(transportB.coreVersion()).toMatch(/^\d+\.\d+\.\d+/);
+      expect(getModuleCalls).toBe(2);
+      expect(transportA.coreVersion()).toMatch(/^\d+\.\d+\.\d+/);
+      expect(getModuleCalls).toBe(2);
+    };
+
+    runRecoveryScenario("trap");
+    runRecoveryScenario("init-trap");
+    runRecoveryScenario("stack-overflow");
   });
 });

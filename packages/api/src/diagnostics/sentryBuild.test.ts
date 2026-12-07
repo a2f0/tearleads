@@ -152,11 +152,13 @@ test.each([
   if (mode !== "upload-failure") expect(result.calls).not.toContain("upload|");
 });
 
-test("unconfigured diagnostics still build but do not upload", async () => {
-  const result = await runBuild("disabled");
+test("unconfigured diagnostics still build @tearleads/core and the Worker without uploading", async () => {
+  const result = await runBuild("disabled", "staging", {
+    withCorePackage: true,
+  });
   expect(result.exitCode).toBe(0);
+  expect(result.calls).toContain("core|");
   expect(result.calls).toContain("build|");
-  expect(result.calls).not.toContain("core|");
   expect(result.calls).not.toContain("upload|");
 });
 
