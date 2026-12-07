@@ -41,6 +41,20 @@ if (TEARLEADS_TEST_FAST_SIGNATURES === "1") {
         valid,
       };
     },
+    mlDsa87VerifyBatch(request) {
+      const results = (request?.items ?? []).map((item) =>
+        fastMlDsa87.verify(
+          item.signature ?? new Uint8Array(),
+          item.message ?? new Uint8Array(),
+          item.publicKey ?? new Uint8Array(),
+        ),
+      );
+      return {
+        $typeName: "tearleads.core.v1.MlDsa87VerifyBatchResponse",
+        allValid: results.every(Boolean),
+        results,
+      };
+    },
   };
   mock.module("../primitives/pqcClient", () => ({
     pqcClient: fastPqcClient,

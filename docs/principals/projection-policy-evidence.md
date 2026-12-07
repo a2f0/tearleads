@@ -239,8 +239,13 @@ bytes, canonical signed messages, and resolved public keys. Every replay hashes
 all supplied inputs again, and only an identical previously verified prefix can
 skip repeated signature mathematics. An appended suffix is verified normally. A
 second pass checks that the source has not changed while the transcript was
-computed. Cache eviction repeats work; authorization, commitments, chain
-continuity, rotation and checkpoint checks still run on every verification.
+computed, and verifies the signatures no remembered prefix covers
+[together](../../packages/crypto/src/signing/verifyBatch.ts), at most 32 in one
+call into the core. It verifies its own copy of each, taken as the copy is
+hashed, and remembers only the signatures ahead of the first one refused, as
+checking them one at a time would. Cache eviction repeats work; authorization,
+commitments, chain continuity, rotation and checkpoint checks still run on
+every verification.
 Shape, commitment, and chain authorization checks precede the signature pass; a
 proof with multiple defects reports the first of those structural/authorization
 failures. A structurally valid proof with a forged signature still reports

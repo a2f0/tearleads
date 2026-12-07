@@ -1,15 +1,14 @@
 import { bytesToHex } from "../primitives/hex";
 import { createIncrementalSha256 } from "../primitives/incrementalSha256";
 import {
+  createDeferredSignatureChecks,
+  type DeferrableSignatureCheck,
+} from "./deferredSignatureChecks";
+import {
   signatureVerificationDigest,
   verifyHistorySignature,
 } from "./verifiedHistorySignature";
-
-interface SignatureInput {
-  readonly signature: Uint8Array;
-  readonly message: Uint8Array;
-  readonly publicKey: Uint8Array;
-}
+import type { SignatureVerificationInput } from "./verifyBatch";
 
 const DOMAIN = new TextEncoder().encode("tearleads.signature-history.v1");
 
@@ -23,26 +22,77 @@ function remember(accepted: Set<string>, key: string, capacity: number): void {
   }
 }
 
-// A provider changing its input between passes must never make a cached
-// prefix cover different bytes, nor add/remove an unchecked signature.
-function entryStillVerifies(
-  entry: SignatureInput,
-  digest: string | undefined,
-  unchecked: boolean,
-  verifySignature: (
-    ...args: Parameters<typeof verifyHistorySignature>
-  ) => boolean,
-): boolean {
-  const current = signatureVerificationDigest(
-    entry.signature,
-    entry.message,
-    entry.publicKey,
-  );
-  if (digest !== bytesToHex(current)) return false;
-  return (
-    !unchecked ||
-    verifySignature(entry.signature, entry.message, entry.publicKey)
-  );
+interface SignatureTranscript {
+  /** One digest per entry, in order. */
+  readonly digests: readonly string[];
+  /** The digest of the whole ordered transcript. */
+  readonly key: string;
+  /** How many leading entries a remembered transcript already covers. */
+  readonly verifiedThrough: number;
+}
+
+type SignatureSource = () => AsyncIterable<SignatureVerificationInput>;
+
+async function readTranscript(
+  entries: SignatureSource,
+  accepted: Set<string>,
+): Promise<SignatureTranscript> {
+  const digests: string[] = [];
+  let prefix = DOMAIN;
+  let verifiedThrough = 0;
+  for await (const entry of entries()) {
+    const digest = signatureVerificationDigest(
+      entry.signature,
+      entry.message,
+      entry.publicKey,
+    );
+    digests.push(bytesToHex(digest));
+    const hash = createIncrementalSha256();
+    hash.update(prefix);
+    hash.update(digest);
+    prefix = hash.digest();
+    const key = bytesToHex(prefix);
+    if (accepted.delete(key)) {
+      accepted.add(key);
+      verifiedThrough = digests.length;
+    }
+  }
+  return { digests, key: bytesToHex(prefix), verifiedThrough };
+}
+
+/**
+ * A provider changing its input between passes must never make a cached
+ * prefix cover different bytes, nor add/remove an unchecked signature.
+ * Unchecked signatures are held and verified together; every way out settles
+ * them first, so the signatures remembered are the ones that verified ahead
+ * of the first refusal, as they are when each is verified as it is read.
+ */
+async function sourceStillVerifies(
+  entries: SignatureSource,
+  { digests, verifiedThrough }: SignatureTranscript,
+  verifySignature: DeferrableSignatureCheck,
+): Promise<boolean> {
+  const unchecked = createDeferredSignatureChecks(verifySignature);
+  let index = 0;
+  try {
+    for await (const entry of entries()) {
+      const current = signatureVerificationDigest(
+        entry.signature,
+        entry.message,
+        entry.publicKey,
+      );
+      if (digests[index] !== bytesToHex(current)) {
+        unchecked.settle();
+        return false;
+      }
+      if (index >= verifiedThrough && !unchecked.hold(entry)) return false;
+      index += 1;
+    }
+  } catch (error) {
+    if (!unchecked.settle()) return false;
+    throw error;
+  }
+  return unchecked.settle() && index === digests.length;
 }
 
 /**
@@ -52,47 +102,16 @@ function entryStillVerifies(
  * signature cache. The two passes retain only one digest per input, not proofs.
  */
 export function createSignatureHistoryVerifier(
-  verifySignature: (
-    ...args: Parameters<typeof verifyHistorySignature>
-  ) => boolean = verifyHistorySignature,
+  verifySignature: DeferrableSignatureCheck = verifyHistorySignature,
   capacity = 128,
 ) {
   const accepted = new Set<string>();
-  const check = async (
-    entries: () => AsyncIterable<SignatureInput>,
-  ): Promise<boolean> => {
-    const digests: string[] = [];
-    let prefix = DOMAIN;
-    let verifiedThrough = 0;
-    for await (const entry of entries()) {
-      const digest = signatureVerificationDigest(
-        entry.signature,
-        entry.message,
-        entry.publicKey,
-      );
-      digests.push(bytesToHex(digest));
-      const hash = createIncrementalSha256();
-      hash.update(prefix);
-      hash.update(digest);
-      prefix = hash.digest();
-      const key = bytesToHex(prefix);
-      if (accepted.delete(key)) {
-        accepted.add(key);
-        verifiedThrough = digests.length;
-      }
+  const check = async (entries: SignatureSource): Promise<boolean> => {
+    const transcript = await readTranscript(entries, accepted);
+    if (!(await sourceStillVerifies(entries, transcript, verifySignature))) {
+      return false;
     }
-    let index = 0;
-    for await (const entry of entries()) {
-      const unchecked = index >= verifiedThrough;
-      if (
-        !entryStillVerifies(entry, digests[index], unchecked, verifySignature)
-      )
-        return false;
-      index += 1;
-    }
-    if (index !== digests.length) return false;
-    const key = bytesToHex(prefix);
-    remember(accepted, key, capacity);
+    remember(accepted, transcript.key, capacity);
     return true;
   };
   return Object.assign(check, { clear: () => accepted.clear() });

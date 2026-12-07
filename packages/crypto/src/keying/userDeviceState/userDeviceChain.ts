@@ -17,6 +17,7 @@ import type { KeyingVerificationResult } from "../core/verificationError";
 import {
   assertUserDeviceStateSignature,
   computeUserDeviceStateHash,
+  createUserDeviceStateSignatureChecks,
   normalizeSignedUserDeviceState,
   toUnsignedUserDeviceState,
 } from "./userDeviceState";
@@ -195,11 +196,14 @@ function signerPublicKey(
   return base64ToBytes(signer.signingPublicKey);
 }
 
-async function advance(input: {
-  readonly identity: UserRootIdentity;
-  readonly progress: UserDeviceChainProgress | null;
-  readonly link: unknown;
-}): Promise<UserDeviceChainProgress> {
+async function advance(
+  input: {
+    readonly identity: UserRootIdentity;
+    readonly progress: UserDeviceChainProgress | null;
+    readonly link: unknown;
+  },
+  assertSignature: typeof assertUserDeviceStateSignature,
+): Promise<UserDeviceChainProgress> {
   const { identity, progress } = input;
   const link = normalizeUserDeviceStateLink(input.link);
   const { state } = link;
@@ -213,10 +217,7 @@ async function advance(input: {
   const added = await readAddedDevices(progress, link);
   const opened = await readOpenedKeyEpoch(progress, link);
   // Every cheap refusal is above: one ML-DSA verification is the costly step.
-  await assertUserDeviceStateSignature(
-    state,
-    signerPublicKey(identity, progress, state),
-  );
+  await assertSignature(state, signerPublicKey(identity, progress, state));
   const head = toUnsignedUserDeviceState(state);
   const kept = new Set(state.devices.map((device) => device.deviceId));
   return {
@@ -249,7 +250,7 @@ export function advanceUserDeviceChain(input: {
   readonly progress: UserDeviceChainProgress | null;
   readonly link: UserDeviceStateLink;
 }): Promise<KeyingVerificationResult<UserDeviceChainProgress>> {
-  return runVerifier(() => advance(input));
+  return runVerifier(() => advance(input, assertUserDeviceStateSignature));
 }
 
 /** Verifies `links` in order, starting from genesis or from `progress`. */
@@ -262,9 +263,24 @@ export function verifyUserDeviceChain(input: {
     let progress = input.progress ?? null;
     // With no link to verify, nothing else ties saved progress to `identity`.
     if (progress) await assertRootIdentity(input.identity, progress);
-    for (const link of input.links) {
-      progress = await advance({ identity: input.identity, progress, link });
+    // Signatures are held and verified together, so a link is read against
+    // links whose signatures are still held. Nothing leaves before they
+    // settle, progress or refusal: if a held signature is refused, that is
+    // the outcome, as it is one link at a time, and whatever was read past it
+    // is discarded.
+    const signatures = createUserDeviceStateSignatureChecks();
+    try {
+      for (const link of input.links) {
+        progress = await advance(
+          { identity: input.identity, progress, link },
+          signatures.hold,
+        );
+      }
+    } catch (error) {
+      signatures.settle();
+      throw error;
     }
+    signatures.settle();
     if (!progress) {
       throwVerification(
         "missing_dependency",
