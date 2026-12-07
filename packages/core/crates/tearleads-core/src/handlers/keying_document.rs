@@ -11,7 +11,8 @@ use tearleads_proto::v1::{
     CheckDocumentContentKeyPredecessorBridgeBindingResponse,
     CheckSealedDocumentContentKeyKeyringLengthRequest,
     CheckSealedDocumentContentKeyKeyringLengthResponse, ContentRecordNonceDomainHashRequest,
-    ContentRecordNonceDomainHashResponse, DocumentContentKeyBundleHashRequest,
+    ContentRecordNonceDomainHashResponse, DeriveDocumentLinkSetManifestRequest,
+    DeriveDocumentLinkSetManifestResponse, DocumentContentKeyBundleHashRequest,
     DocumentContentKeyBundleHashResponse, DocumentContentKeyBundleSigningInputRequest,
     DocumentContentKeyBundleSigningInputResponse, DocumentContentKeyKeyringHashRequest,
     DocumentContentKeyKeyringHashResponse, DocumentContentKeyPredecessorBridgeHashRequest,
@@ -19,12 +20,17 @@ use tearleads_proto::v1::{
     ExpectedSealedDocumentContentKeyKeyringBytesRequest,
     ExpectedSealedDocumentContentKeyKeyringBytesResponse,
     MeasureSealedDocumentContentKeyKeyringPartRequest,
-    MeasureSealedDocumentContentKeyKeyringPartResponse, NormalizeDocumentContentKeyBundleRequest,
+    MeasureSealedDocumentContentKeyKeyringPartResponse, NormalizeDocumentAccessBodyRequest,
+    NormalizeDocumentAccessBodyResponse, NormalizeDocumentContentKeyBundleRequest,
     NormalizeDocumentContentKeyBundleResponse, NormalizeDocumentContentKeyKeyringRequest,
     NormalizeDocumentContentKeyKeyringResponse,
     NormalizeDocumentContentKeyPredecessorBridgeRequest,
-    NormalizeDocumentContentKeyPredecessorBridgeResponse, VerifyDocumentContentKeyBundleRequest,
-    VerifyDocumentContentKeyBundleResponse, content_record_nonce_domain_hash_response,
+    NormalizeDocumentContentKeyPredecessorBridgeResponse, VerifyAttachmentEventRequest,
+    VerifyAttachmentEventResponse, VerifyDocumentContentKeyBundleRequest,
+    VerifyDocumentContentKeyBundleResponse, VerifyDocumentLinkSetManifestRequest,
+    VerifyDocumentLinkSetManifestResponse, VerifyDocumentLinkSetSnapshotRequest,
+    VerifyDocumentLinkSetSnapshotResponse, VerifyDocumentPurgeEventRequest,
+    VerifyDocumentPurgeEventResponse, content_record_nonce_domain_hash_response,
 };
 
 use crate::CoreError;
@@ -145,10 +151,57 @@ impl DocumentKeyingServiceHandler for DocumentKeyingHandler {
     ) -> Result<CheckDocumentContentKeyPredecessorBridgeBindingResponse, Self::Error> {
         content_key::check_bridge_binding(&request)
     }
+
+    fn normalize_document_access_body(
+        &self,
+        request: NormalizeDocumentAccessBodyRequest,
+    ) -> Result<NormalizeDocumentAccessBodyResponse, Self::Error> {
+        access::normalize_body(&request)
+    }
+
+    fn derive_document_link_set_manifest(
+        &self,
+        request: DeriveDocumentLinkSetManifestRequest,
+    ) -> Result<DeriveDocumentLinkSetManifestResponse, Self::Error> {
+        access::derive_manifest(&request)
+    }
+
+    fn verify_document_link_set_manifest(
+        &self,
+        request: VerifyDocumentLinkSetManifestRequest,
+    ) -> Result<VerifyDocumentLinkSetManifestResponse, Self::Error> {
+        access::verify_manifest(&request)
+    }
+
+    fn verify_document_link_set_snapshot(
+        &self,
+        request: VerifyDocumentLinkSetSnapshotRequest,
+    ) -> Result<VerifyDocumentLinkSetSnapshotResponse, Self::Error> {
+        access::verify_snapshot(&request)
+    }
+
+    fn verify_attachment_event(
+        &self,
+        request: VerifyAttachmentEventRequest,
+    ) -> Result<VerifyAttachmentEventResponse, Self::Error> {
+        access::verify_attachment_event(&request)
+    }
+
+    fn verify_document_purge_event(
+        &self,
+        request: VerifyDocumentPurgeEventRequest,
+    ) -> Result<VerifyDocumentPurgeEventResponse, Self::Error> {
+        access::verify_purge_event(&request)
+    }
 }
 
 // Directory names take no underscore here, so this handler's other files sit
-// beside it: the document content-key methods, and the tests.
+// beside it: the document access and content-key methods, and the tests.
+#[path = "keying_document_access.rs"]
+mod access;
+#[cfg(test)]
+#[path = "keying_document_access_tests.rs"]
+mod access_tests;
 #[path = "keying_document_content_key.rs"]
 mod content_key;
 #[cfg(test)]

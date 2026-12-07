@@ -1,325 +1,179 @@
+import { verifyAccessManifest } from "../access/accessEvent";
 import {
-  computeAccessManifestHash,
-  verifyAccessManifest,
-} from "../access/accessEvent";
-import type { VerifiedAccessEvent } from "../access/accessEventTypes";
+  checkpointPathLinks,
+  localCheckpointIfItCrosses,
+  MAX_CHECKPOINT_PATH_PART,
+} from "../access/accessManifestCheckpointPath";
+import type { AccessManifest } from "../access/accessManifestTypes";
 import type { VerifyDocumentLinkSetManifestInput } from "../access/accessManifestVerificationTypes";
-import type { VerifiedContainerAccessManifest } from "../containerAccess/containerAccessTypes";
-import { runVerifier, throwVerification } from "../core/shared";
+import { citedText, encodeIfItFits, required } from "../access/accessWire";
+import {
+  accessManifestCheckpointFromManifest,
+  verifyAccessManifestLocalCheckpoint,
+} from "../access/checkpoints";
+import { encodeArtifactJson } from "../core/artifactJson";
+import { throwCoreRefusal } from "../core/coreRefusal";
+import { documentKeyingClient } from "../core/documentKeyingClient";
+import { runVerifier } from "../core/shared";
 import type { KeyingVerificationResult } from "../core/verificationError";
-import type { PrincipalPolicyAuthorization as Policy } from "../principalPolicy/principalPolicyTypes";
-import {
-  requireAnyDocumentLinkedContainerWriteAccess,
-  requireDocumentContainerPathWriteAccess,
-} from "./documentAccessAuthorization";
-import { normalizeDocumentAccessEventBody } from "./documentAccessBody";
-import type {
-  DocumentAccessEventBody,
-  DocumentLinkAccessEventBody,
-  DocumentLinkSetManifestState,
-  DocumentUnlinkAccessEventBody,
-  VerifiedDocumentLinkSetManifest,
-  VerifiedDocumentLinkSetStateEvidence,
-} from "./documentAccessTypes";
+import { documentLinkSetManifestEvidence } from "./documentAccessEvidence";
+import type { VerifiedDocumentLinkSetManifest } from "./documentAccessTypes";
 import { makeVerifiedDocumentLinkSetManifest } from "./documentAccessTypes";
-import { assertDocumentBlobRewrapScope } from "./documentBlobRewraps";
-import { assertDocumentLinkSetCitationScope } from "./documentCitationScope";
 import {
-  deriveDocumentLinkSetManifest,
-  normalizeDocumentLinkSetManifestState,
-} from "./documentLinkSetManifest";
+  BODY_BOUND,
+  crossEvidence,
+  type DerivedLinkSet,
+  fitInOneVerification,
+  linkSetStateFromJson,
+  manifestFromDerived,
+} from "./documentAccessWire";
 
-type DocumentLinkSetManifestDerivationInput = {
-  readonly authorizationMembership: "current" | "referenced";
-  readonly body: DocumentAccessEventBody;
-  readonly event: VerifiedAccessEvent;
-  readonly previousManifest: VerifiedDocumentLinkSetStateEvidence | null;
-  readonly targetContainerPath:
-    | readonly VerifiedContainerAccessManifest[]
-    | undefined;
-  readonly authorizingContainerPaths:
-    | readonly (readonly VerifiedContainerAccessManifest[])[]
-    | undefined;
-  readonly principalPolicies: readonly Policy[];
-};
+type Input = VerifyDocumentLinkSetManifestInput;
 
-interface PreviousDocumentLinkSetTransition {
-  readonly nextBase: Omit<DocumentLinkSetManifestState, "linkedContainerIds">;
-  readonly previousState: DocumentLinkSetManifestState;
+/**
+ * What the core derived for an event, which a request that set
+ * `receivedApart` is answered with apart from an acceptance. Any other
+ * answer to either kind of request is a fault, and never an acceptance.
+ */
+function derivedOf(
+  outcome: ReturnType<
+    (typeof documentKeyingClient)["verifyDocumentLinkSetManifest"]
+  >["outcome"],
+  receivedApart: boolean,
+): DerivedLinkSet {
+  if (outcome.case === "refusal" || outcome.case === undefined) {
+    return throwCoreRefusal(outcome.value);
+  }
+  if ((outcome.case === "derivedApart") !== receivedApart) {
+    throw new Error(
+      "@tearleads/core answered a link-set verification it was not asked",
+    );
+  }
+  return outcome.value;
 }
 
-function assertDocumentAccessEventDomain(
-  input: DocumentLinkSetManifestDerivationInput,
-): void {
-  const { body, event } = input;
-
-  if (event.event.objectKind !== "document") {
-    throwVerification(
-      "object_mismatch",
-      "document access event must target a document",
-    );
-  }
-
-  if (body.eventType !== event.event.eventType) {
-    throwVerification(
-      "invalid_domain",
-      "document access event body type does not match event type",
-    );
-  }
-}
-
-function preparePreviousDocumentLinkSetTransition(
-  input: DocumentLinkSetManifestDerivationInput,
-): PreviousDocumentLinkSetTransition {
-  const { event, previousManifest } = input;
-
-  if (!previousManifest) {
-    throwVerification(
-      "missing_dependency",
-      `${input.body.eventType} requires the previous document link-set manifest`,
-    );
-  }
-
-  if (event.event.previousManifestHash !== previousManifest.manifestHash) {
-    throwVerification(
-      "stale_predecessor",
-      "document access event previous manifest does not match supplied previous manifest",
-    );
-  }
-
-  if (
-    previousManifest.state.documentId !== event.event.objectId ||
-    previousManifest.state.organizationId !== event.event.organizationId
-  ) {
-    throwVerification(
-      "object_mismatch",
-      "document access previous manifest targets the wrong document",
-    );
-  }
-
-  assertDocumentLinkSetCitationScope(input);
-  return {
-    previousState: previousManifest.state,
-    nextBase: {
-      version: 1,
-      documentId: previousManifest.state.documentId,
-      organizationId: previousManifest.state.organizationId,
-      epoch: previousManifest.state.epoch + 1,
-      previousManifestHash: previousManifest.manifestHash,
-      eventHash: event.eventHash,
+/** What of a verification crosses in its one call. */
+function planCrossing(input: Input) {
+  const { checkpointPredecessors, localCheckpoint, manifest } = input;
+  const body = encodeArtifactJson(input.event.body, BODY_BOUND);
+  // The verified values, and apart from them the paths to the containers
+  // the document is in: a document in many deep containers has thousands.
+  const [verified, authorizing] = crossEvidence(
+    (write) => {
+      const { containers, authorizingContainerPaths, ...rest } =
+        documentLinkSetManifestEvidence(input, write).evidence;
+      return [rest, { containers, authorizingContainerPaths }];
     },
+    [body],
+  );
+  const evidence = required(verified);
+  const paths = required(authorizing);
+  const encoded = manifest == null ? undefined : encodeIfItFits(manifest);
+  // The manifest as received, if it crosses with the rest.
+  const received =
+    encoded && fitInOneVerification([body, evidence, paths, encoded])
+      ? encoded
+      : undefined;
+  // Whether a manifest was received that is read after the call.
+  const receivedApart = manifest != null && received === undefined;
+  const predecessors = checkpointPathLinks(checkpointPredecessors);
+  const local = localCheckpointIfItCrosses(localCheckpoint);
+  // The checkpoint crosses only if it too fits beside everything else.
+  const checkpoint =
+    !receivedApart &&
+    local !== null &&
+    predecessors.length <= MAX_CHECKPOINT_PATH_PART &&
+    fitInOneVerification([body, evidence, paths, received, local])
+      ? { localCheckpoint: local, predecessors }
+      : undefined;
+  return {
+    body,
+    evidence,
+    paths,
+    manifest: received,
+    receivedApart,
+    checkpoint,
   };
 }
 
-function deriveInitialDocumentLinkSetManifestState(
-  input: DocumentLinkSetManifestDerivationInput,
-  body: DocumentLinkAccessEventBody,
-): DocumentLinkSetManifestState {
-  if (body.blobRewraps.length !== 0) {
-    throwVerification(
-      "invalid_shape",
-      "initial document.link cannot rewrap attachments",
-    );
-  }
-  if (input.event.event.previousManifestHash !== null) {
-    throwVerification(
-      "stale_predecessor",
-      "initial document.link must not have a previous manifest",
-    );
-  }
-
-  assertDocumentLinkSetCitationScope(input);
-  requireDocumentContainerPathWriteAccess({
-    authorizationMembership: input.authorizationMembership,
-    containerId: body.containerId,
-    event: input.event,
-    label: "document.link target",
-    manifestHash: body.containerManifestHash,
-    organizationId: input.event.event.organizationId,
-    path: input.targetContainerPath,
-    principalPolicies: input.principalPolicies,
-  });
-
-  return normalizeDocumentLinkSetManifestState({
-    version: 1,
-    documentId: input.event.event.objectId,
-    organizationId: input.event.event.organizationId,
-    epoch: 1,
-    previousManifestHash: null,
-    eventHash: input.event.eventHash,
-    linkedContainerIds: [body.containerId],
-  });
-}
-
-function deriveDocumentLinkManifestState(
-  input: DocumentLinkSetManifestDerivationInput,
-  body: DocumentLinkAccessEventBody,
-  previous: PreviousDocumentLinkSetTransition,
-): DocumentLinkSetManifestState {
-  if (previous.previousState.linkedContainerIds.includes(body.containerId)) {
-    throwVerification(
-      "duplicate_entry",
-      "document.link target container is already linked",
-    );
-  }
-
-  requireAnyDocumentLinkedContainerWriteAccess({
-    authorizationMembership: input.authorizationMembership,
-    event: input.event,
-    label: "document.link existing access",
-    linkedContainerIds: previous.previousState.linkedContainerIds,
-    organizationId: previous.previousState.organizationId,
-    paths: input.authorizingContainerPaths,
-    principalPolicies: input.principalPolicies,
-  });
-  requireDocumentContainerPathWriteAccess({
-    authorizationMembership: input.authorizationMembership,
-    containerId: body.containerId,
-    event: input.event,
-    label: "document.link target",
-    manifestHash: body.containerManifestHash,
-    organizationId: previous.previousState.organizationId,
-    path: input.targetContainerPath,
-    principalPolicies: input.principalPolicies,
-  });
-
-  return normalizeDocumentLinkSetManifestState({
-    ...previous.nextBase,
-    linkedContainerIds: [
-      ...previous.previousState.linkedContainerIds,
-      body.containerId,
-    ],
-  });
-}
-
-function deriveDocumentUnlinkManifestState(
-  input: DocumentLinkSetManifestDerivationInput,
-  body: DocumentUnlinkAccessEventBody,
-  previous: PreviousDocumentLinkSetTransition,
-): DocumentLinkSetManifestState {
-  if (!previous.previousState.linkedContainerIds.includes(body.containerId)) {
-    throwVerification(
-      "missing_dependency",
-      "document.unlink target container is not linked",
-    );
-  }
-
-  const remainingLinkedContainerIds =
-    previous.previousState.linkedContainerIds.filter(
-      (containerId) => containerId !== body.containerId,
-    );
-
-  if (remainingLinkedContainerIds.length === 0) {
-    throwVerification(
-      "missing_dependency",
-      "document.unlink must leave at least one linked container",
-    );
-  }
-
-  requireDocumentContainerPathWriteAccess({
-    authorizationMembership: input.authorizationMembership,
-    containerId: body.containerId,
-    event: input.event,
-    label: "document.unlink target",
-    manifestHash: body.containerManifestHash,
-    organizationId: previous.previousState.organizationId,
-    path: input.targetContainerPath,
-    principalPolicies: input.principalPolicies,
-  });
-  requireAnyDocumentLinkedContainerWriteAccess({
-    authorizationMembership: input.authorizationMembership,
-    event: input.event,
-    label: "document.unlink remaining access",
-    linkedContainerIds: remainingLinkedContainerIds,
-    organizationId: previous.previousState.organizationId,
-    paths: input.authorizingContainerPaths,
-    principalPolicies: input.principalPolicies,
-  });
-
-  return normalizeDocumentLinkSetManifestState({
-    ...previous.nextBase,
-    linkedContainerIds: remainingLinkedContainerIds,
-  });
-}
-
-function deriveDocumentLinkSetManifestStateFromEvent(
-  input: DocumentLinkSetManifestDerivationInput,
-): DocumentLinkSetManifestState {
-  assertDocumentAccessEventDomain(input);
-
-  if (input.body.eventType === "document.link" && !input.previousManifest) {
-    return deriveInitialDocumentLinkSetManifestState(input, input.body);
-  }
-
-  const previous = preparePreviousDocumentLinkSetTransition(input);
-
-  if (input.body.eventType === "document.link") {
-    return deriveDocumentLinkManifestState(input, input.body, previous);
-  }
-
-  return deriveDocumentUnlinkManifestState(input, input.body, previous);
-}
-
-export async function verifyDocumentLinkSetManifest({
-  authorizationMembership = "current",
-  authorizingContainerPaths,
-  checkpointPredecessors,
-  event,
-  expectedManifestHash,
-  localCheckpoint,
-  manifest,
-  previousManifest = null,
-  principalPolicies = [],
-  targetContainerPath,
-}: VerifyDocumentLinkSetManifestInput): Promise<
-  KeyingVerificationResult<VerifiedDocumentLinkSetManifest>
-> {
-  return runVerifier(async () => {
-    const body = normalizeDocumentAccessEventBody(event.body);
-    const state = deriveDocumentLinkSetManifestStateFromEvent({
-      authorizationMembership,
-      authorizingContainerPaths,
-      body,
-      event,
-      previousManifest,
-      principalPolicies,
-      targetContainerPath,
-    });
-    assertDocumentBlobRewrapScope(body.blobRewraps, state);
-    const derivedManifest = await deriveDocumentLinkSetManifest(state);
-    const derivedManifestHash =
-      await computeAccessManifestHash(derivedManifest);
-
-    if (derivedManifestHash !== expectedManifestHash) {
-      throwVerification(
-        "hash_mismatch",
-        "document link-set manifest hash does not match derived state",
-      );
-    }
-
-    const verifiedManifest = await verifyAccessManifest({
-      manifest: manifest ?? derivedManifest,
-      expectedManifestHash,
-      event,
+/**
+ * Holds a verified manifest to what did not cross with it, where the
+ * TypeScript checked it: last.
+ */
+async function holdToWhatCrossedApart(
+  input: Input,
+  crossing: ReturnType<typeof planCrossing>,
+  verified: {
+    readonly manifest: AccessManifest;
+    readonly manifestHash: string;
+  },
+): Promise<void> {
+  const { checkpointPredecessors, localCheckpoint, manifest } = input;
+  if (crossing.receivedApart && manifest != null) {
+    // The manifest as received, read in parts and held to the same event,
+    // object, predecessor, and checkpoint.
+    const result = await verifyAccessManifest({
+      manifest,
+      expectedManifestHash: input.expectedManifestHash,
+      event: input.event,
       expectedObject: {
         objectKind: "document",
-        objectId: state.documentId,
+        objectId: verified.manifest.objectId,
       },
-      expectedPreviousManifestHash: state.previousManifestHash,
+      expectedPreviousManifestHash: verified.manifest.previousManifestHash,
       localCheckpoint,
       checkpointPredecessors,
     });
+    if (!result.ok) throw result.error;
+  } else if (!crossing.checkpoint) {
+    verifyAccessManifestLocalCheckpoint({
+      current: {
+        ...accessManifestCheckpointFromManifest(verified),
+        previousManifestHash: verified.manifest.previousManifestHash,
+      },
+      localCheckpoint,
+      checkpointPredecessors,
+    });
+  }
+}
 
-    if (!verifiedManifest.ok) {
-      throw verifiedManifest.error;
+/**
+ * Verifies the manifest a link-set event leaves behind, as `@tearleads/core`
+ * decides it in one call: the event's body, the state it leaves the
+ * document's link set in, the manifest of that state, its expected hash, and
+ * its local checkpoint.
+ *
+ * Two things cross apart, after that call and where the TypeScript checked
+ * them: a manifest as received that is too long to cross beside the rest,
+ * which `verifyAccessManifest` then reads in parts, and a checkpoint path
+ * too long for one call.
+ */
+export async function verifyDocumentLinkSetManifest(
+  input: Input,
+): Promise<KeyingVerificationResult<VerifiedDocumentLinkSetManifest>> {
+  return runVerifier(async () => {
+    const crossing = planCrossing(input);
+    const { outcome } = documentKeyingClient.verifyDocumentLinkSetManifest({
+      ...crossing,
+      expectedManifestHash: citedText(input.expectedManifestHash),
+    });
+    const derived = derivedOf(outcome, crossing.receivedApart);
+    const state = linkSetStateFromJson(derived.state);
+    const verified = {
+      manifest: manifestFromDerived(derived, state),
+      manifestHash: derived.manifestHash,
+    };
+    if (verified.manifestHash !== input.expectedManifestHash) {
+      throw new Error(
+        "@tearleads/core accepted a manifest that does not have its expected hash",
+      );
     }
-
+    await holdToWhatCrossedApart(input, crossing, verified);
     return makeVerifiedDocumentLinkSetManifest({
-      manifest: verifiedManifest.value.manifest,
-      manifestHash: verifiedManifest.value.manifestHash,
-      event,
+      ...verified,
+      event: input.event,
       state,
-      checkpoint: verifiedManifest.value.checkpoint,
+      checkpoint: accessManifestCheckpointFromManifest(verified),
     });
   });
 }

@@ -189,8 +189,83 @@ function coreContentKeyBundleVerifier(
   };
 }
 
+type LinkSetManifestInput = Parameters<typeof verifyDocumentLinkSetManifest>[0];
+
+/**
+ * The manifest of a document's first link through `@tearleads/core`
+ * directly: one call reads the event's body, derives the link set's state
+ * and its manifest, checks the signer's write access through the path to
+ * the linked container, and holds the manifest as received to the expected
+ * hash. Returns the manifest's hash, or null for one that is refused.
+ */
+function coreLinkSetManifestVerifier(
+  context: SuiteContext,
+  { event, expectedManifestHash, manifest, ...input }: LinkSetManifestInput,
+): () => string | null {
+  const keying = createDocumentKeyingServiceClient(context.transport);
+  // A path as the core reads one: no container here cites a principal.
+  const path = (input.targetContainerPath ?? []).map(
+    ({ manifestHash, state }) => ({
+      manifestHash,
+      state: {
+        containerId: state.containerId,
+        organizationId: state.organizationId,
+        parentContainerId: state.parentContainerId,
+        parentManifestHash: state.parentManifestHash,
+        systemSlot: state.systemSlot,
+        directGrants: state.directGrants,
+      },
+      principals: [],
+    }),
+  );
+  const request = {
+    body: artifact(event.body),
+    evidence: artifact({
+      event: { eventHash: event.eventHash, event: event.event },
+      previousManifest: null,
+      historical: false,
+      targetContainerPath: path,
+    }),
+    paths: artifact({
+      containers: path,
+      authorizingContainerPaths: [path.map((_, place) => place)],
+    }),
+    expectedManifestHash: {
+      value: { case: "text" as const, value: expectedManifestHash },
+    },
+    manifest: artifact(manifest),
+  };
+  return () => {
+    const { outcome } = keying.verifyDocumentLinkSetManifest(request);
+    return outcome.case === "value" ? outcome.value.manifestHash : null;
+  };
+}
+
 function hex(bytes: Uint8Array | null): string | null {
   return bytes && Buffer.from(bytes).toString("hex");
+}
+
+function linkSetManifestOperation(
+  linkSetManifest: LinkSetManifestInput,
+  verifyLinkSetManifestInCore: () => string | null,
+): OperationSpec {
+  return {
+    id: "keying-document.verify-link-set-manifest",
+    group: "Document access",
+    label: "Verify a document link-set manifest",
+    iterationsPerSample: 600,
+    activeBackend: "rust-wasm",
+    runActive: async () => {
+      if (!(await verifyDocumentLinkSetManifest(linkSetManifest)).ok) {
+        throw new Error("link-set manifest refused");
+      }
+    },
+    runRust: () => {
+      if (!verifyLinkSetManifestInCore()) {
+        throw new Error("link-set manifest refused");
+      }
+    },
+  };
 }
 
 async function prepare(
@@ -211,6 +286,11 @@ async function prepare(
     authorizingContainerPaths: [[scenario.container]],
   };
 
+  const verifyLinkSetManifestInCore = coreLinkSetManifestVerifier(
+    context,
+    linkSetManifest,
+  );
+
   const verifiedHeader = await verifyWriteHeader(writeHeader);
   const verifiedBundle = await verifyDocumentContentKeyBundle(contentKeyBundle);
   const verifiedManifest = await verifyDocumentLinkSetManifest(linkSetManifest);
@@ -220,6 +300,10 @@ async function prepare(
   crossCheck(
     hex(verifyContentKeyBundleInCore()) === verifiedBundle.value.bundleHash,
     "the core and @tearleads/crypto disagree on a content-key bundle",
+  );
+  crossCheck(
+    verifyLinkSetManifestInCore() === verifiedManifest.value.manifestHash,
+    "the core and @tearleads/crypto disagree on a link-set manifest",
   );
   crossCheck(
     !(
@@ -273,18 +357,7 @@ async function prepare(
         }
       },
     },
-    {
-      id: "keying-document.verify-link-set-manifest",
-      group: "Document access",
-      label: "Verify a document link-set manifest",
-      iterationsPerSample: 600,
-      activeBackend: "js",
-      runActive: async () => {
-        if (!(await verifyDocumentLinkSetManifest(linkSetManifest)).ok) {
-          throw new Error("link-set manifest refused");
-        }
-      },
-    },
+    linkSetManifestOperation(linkSetManifest, verifyLinkSetManifestInCore),
   ];
 }
 

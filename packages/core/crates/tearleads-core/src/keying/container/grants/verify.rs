@@ -210,7 +210,7 @@ fn cited(value: JsValue<'_>) -> Cited<'_> {
 
 /// The manifest as it was received, normalized as `verifyAccessManifest`
 /// normalizes one.
-fn received_manifest(value: JsValue<'_>) -> KeyingResult<AccessManifest<'_>> {
+pub(crate) fn received_manifest(value: JsValue<'_>) -> KeyingResult<AccessManifest<'_>> {
     let user_heads = value
         .as_record()
         .and_then(|manifest| manifest.get("referencedUserDeviceHeads").as_array())

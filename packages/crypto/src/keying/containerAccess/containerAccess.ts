@@ -47,11 +47,9 @@ export {
   computeContainerDirectGrantRoot,
   deriveContainerAccessManifest,
 } from "./containerAccessState";
-export { requireContainerPathLast } from "./containerParentAuthority";
 export {
   containerAccessLevelRank,
   principalPolicyMatchesReference,
-  requireContainerPathUserAccess,
   resolveContainerPathUserAccessLevel,
   resolveHistoricalContainerPathUserAccessLevel,
 } from "./containerPathAccess";

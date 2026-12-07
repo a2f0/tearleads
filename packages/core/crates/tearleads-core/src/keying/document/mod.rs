@@ -1,6 +1,7 @@
 //! Document keying: write headers, document content-key bundles, and document
 //! link sets. `DocumentKeyingService` answers from here.
 
+pub mod access;
 mod content_key_bridge;
 mod content_key_bundle;
 mod content_key_bundle_verification;
@@ -23,6 +24,7 @@ pub use self::content_key_keyring::{
     check_keyring_entry_commitment, document_content_key_keyring_hash,
     expected_sealed_keyring_bytes, sealed_keyring_part_bytes,
 };
+pub use self::js::{Held, ValueSet};
 use super::enums::{
     ContentObjectKind, normalize_content_object_kind, normalize_content_record_encryption_suite,
 };

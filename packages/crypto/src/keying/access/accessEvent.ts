@@ -53,7 +53,7 @@ const EVENT_BOUND = listArtifactBound("access event");
  * names that signature as its one obligation; an acceptance that named none,
  * or one under another key, is a fault in the core and never an acceptance.
  */
-function assertSignatureChecked(
+export function assertSignatureChecked(
   obligations: readonly { readonly publicKey: Uint8Array }[],
   signerPublicKey: Uint8Array,
 ): void {
