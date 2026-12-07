@@ -115,10 +115,43 @@ export const anyText = fc
 
 const key = fc.oneof(fc.constantFrom(...EDGE_KEYS), wellFormedText);
 
+/**
+ * The most code units `JSON.stringify` spells a double in: a sign, `0.`, five
+ * zeros, and seventeen digits, as in `-0.0000010032779246583351`. Below 1e-6
+ * the spelling turns to an exponent, which is at most 24 code units
+ * (`-2.2250738585072014e-308`), and an integer below 1e21 is at most 22.
+ */
+export const MAX_NUMBER_TEXT_LENGTH = 25;
+
+/** The power of ten at each edge of a notation, and of the format. */
+const NOTATION_EXPONENTS = [
+  -324, -308, -300, -9, -8, -7, -6, -5, -4, -1, 0, 15, 16, 17, 19, 20, 21, 22,
+  300, 307,
+];
+
+/**
+ * A double beside a power of ten where its spelling changes: most have
+ * seventeen digits, so those from 1e-6 to 1e-5 are the longest spellings
+ * there are, and those on either side of 1e-6 and of 1e21 are written with
+ * and without an exponent.
+ */
+const notationEdgeNumber = fc
+  .tuple(
+    fc.double({ min: 1, max: 10, maxExcluded: true, noNaN: true }),
+    fc.constantFrom(...NOTATION_EXPONENTS),
+    fc.boolean(),
+  )
+  .map(([digits, exponent, negative]) => {
+    const value = Number(`${digits}e${exponent}`);
+    return negative ? -value : value;
+  })
+  .filter((value) => Number.isFinite(value) && value !== 0);
+
 /** A finite double other than negative zero. */
 export const canonicalNumber = fc
   .oneof(
     fc.constantFrom(...EDGE_NUMBERS),
+    notationEdgeNumber,
     fc.integer(),
     fc.integer({ min: -1000, max: 1000 }).map((value) => value / 100),
     fc.maxSafeInteger(),
