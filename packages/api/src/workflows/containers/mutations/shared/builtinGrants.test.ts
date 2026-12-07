@@ -14,11 +14,11 @@ import type {
   ContainerDirectGrant,
   VerifiedContainerAccessManifest,
 } from "@tearleads/crypto";
-import { createTestUser } from "@tearleads/test-utils";
 import {
   deriveOrganizationMetadataContainerSystemSlot,
   organizationRosterProfileContainerSystemSlot,
-} from "@tearleads/validators/containerSystemSlot";
+} from "@tearleads/crypto";
+import { createTestUser } from "@tearleads/test-utils";
 import { eq } from "drizzle-orm";
 import invariant from "invariant";
 import { storeChildContainerAccessManifest } from "../../../../../test/helpers/containerManifests";

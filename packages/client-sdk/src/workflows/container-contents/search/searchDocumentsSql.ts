@@ -1,4 +1,4 @@
-import { deriveOrganizationTrashSystemSlot } from "@tearleads/validators/containerSystemSlot";
+import { deriveOrganizationTrashSystemSlot } from "@tearleads/crypto";
 import { HIDDEN_DOCUMENT_SUMMARY_KINDS } from "../../../data/documents/documentSummary";
 import { readRowNumber } from "../../../data/sqlite/rows/sqlRowReaders";
 import {

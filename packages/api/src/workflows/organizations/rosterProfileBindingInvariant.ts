@@ -4,7 +4,7 @@ import {
   organizationRosterEntries,
 } from "@tearleads/api-shared/schema";
 import type { VerifiedDocumentLinkSetManifest } from "@tearleads/crypto";
-import { deriveOrganizationRosterProfileContainerSystemSlot } from "@tearleads/validators/containerSystemSlot";
+import { deriveOrganizationRosterProfileContainerSystemSlot } from "@tearleads/crypto";
 import { and, eq, inArray } from "drizzle-orm";
 import { DocumentMutationError } from "../documents/mutations/errors";
 import { listValidRosterProfileDocumentIds } from "./rosterProfileDocumentValidity";

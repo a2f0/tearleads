@@ -1,4 +1,4 @@
-import { deriveOrganizationMetadataContainerSystemSlot } from "@tearleads/validators/containerSystemSlot";
+import { deriveOrganizationMetadataContainerSystemSlot } from "../../organization/organizationSystemSlot";
 import { throwVerification } from "../core/shared";
 import type { ContainerCreateAccessEventBody } from "./containerAccessTypes";
 

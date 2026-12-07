@@ -1,7 +1,5 @@
-import {
-  type ContainerSystemSlot,
-  deriveOrganizationMetadataContainerSystemSlot,
-} from "@tearleads/validators/containerSystemSlot";
+import { deriveOrganizationMetadataContainerSystemSlot } from "@tearleads/crypto";
+import type { ContainerSystemSlot } from "@tearleads/validators/containerSystemSlot";
 import { getContainerContentsStoreLogLabel } from "../logLabel";
 import type { ContainerWriteGuard } from "../remoteWrites/writeGeneration";
 import type { ContainerContentsStoreSyncAgent } from "../syncAgent";

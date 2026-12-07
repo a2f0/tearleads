@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { organizationRosterProfileContainerSystemSlot } from "@tearleads/validators/containerSystemSlot";
+import { organizationRosterProfileContainerSystemSlot } from "@tearleads/crypto";
 import {
   isAutomaticRootCatchupContainerNode,
   isForeignSystemContainerNode,

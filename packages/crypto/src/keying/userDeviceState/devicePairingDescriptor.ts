@@ -1,5 +1,4 @@
-import { hkdf } from "@noble/hashes/hkdf.js";
-import { sha256 } from "@noble/hashes/sha2.js";
+import { hkdfSha256Key } from "../../primitives/hashClient";
 import { hexToBytes } from "../../primitives/hex";
 import { AES_256_KEY_BYTES } from "../../primitives/symmetric";
 import { throwVerification } from "../core/shared";
@@ -38,8 +37,7 @@ function pairingDescriptorKey(pairingNonceHex: string): Uint8Array {
       "Device pairing nonce must be 32 lowercase hex characters",
     );
   }
-  return hkdf(
-    sha256,
+  return hkdfSha256Key(
     hexToBytes(pairingNonceHex),
     HKDF_SALT,
     HKDF_INFO,

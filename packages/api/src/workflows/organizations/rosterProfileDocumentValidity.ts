@@ -5,7 +5,7 @@ import {
   containerMetadataDocuments,
   containers,
 } from "@tearleads/api-shared/schema";
-import { deriveOrganizationRosterProfileContainerSystemSlot } from "@tearleads/validators/containerSystemSlot";
+import { deriveOrganizationRosterProfileContainerSystemSlot } from "@tearleads/crypto";
 import { and, eq, inArray } from "drizzle-orm";
 import { uniqueSortedStrings } from "../../utils/array";
 

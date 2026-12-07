@@ -1,7 +1,9 @@
 import { expect, test } from "bun:test";
-import { deviceSignerName } from "@tearleads/crypto";
+import {
+  deriveOrganizationMetadataContainerSystemSlot,
+  deviceSignerName,
+} from "@tearleads/crypto";
 import { createNativeTestExecSql } from "@tearleads/test-utils";
-import { deriveOrganizationMetadataContainerSystemSlot } from "@tearleads/validators/containerSystemSlot";
 import { loadVerifiedSessionRoles } from "../../data/persistence/container-contents/verifiedSessionRootPersistence";
 import type { ExecSql, ExecSqlClientLike } from "../../data/sqlite/sqlSchema";
 import {

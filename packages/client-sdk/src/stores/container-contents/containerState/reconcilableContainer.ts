@@ -1,4 +1,4 @@
-import { listsContainerHeldDocuments } from "@tearleads/validators/containerSystemSlot";
+import { listsContainerHeldDocuments } from "@tearleads/crypto";
 import type { ContainerNode } from "../types";
 
 /**

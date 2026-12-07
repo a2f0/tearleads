@@ -2,10 +2,8 @@ import type {
   ContainerContentsContextValue,
   ContainerNode,
 } from "@tearleads/client-sdk";
-import {
-  type ContainerSystemSlot,
-  deriveOrganizationTrashSystemSlot,
-} from "@tearleads/validators/containerSystemSlot";
+import { deriveOrganizationTrashSystemSlot } from "@tearleads/crypto";
+import type { ContainerSystemSlot } from "@tearleads/validators/containerSystemSlot";
 import {
   allUserSystemContainerSlots,
   CONTACTS_CONTAINER_NAME,

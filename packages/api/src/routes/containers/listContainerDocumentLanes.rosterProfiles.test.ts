@@ -8,9 +8,11 @@ import {
   documents,
   organizationRosterEntries,
 } from "@tearleads/api-shared/schema";
-import { toFingerprint } from "@tearleads/crypto";
+import {
+  organizationRosterProfileContainerSystemSlot,
+  toFingerprint,
+} from "@tearleads/crypto";
 import { createTestUser } from "@tearleads/test-utils";
-import { organizationRosterProfileContainerSystemSlot } from "@tearleads/validators/containerSystemSlot";
 import { isContainerMutationResponse } from "@tearleads/validators/response";
 import { eq } from "drizzle-orm";
 import invariant from "invariant";

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { deriveOrganizationMetadataContainerSystemSlot } from "@tearleads/validators/containerSystemSlot";
+import { deriveOrganizationMetadataContainerSystemSlot } from "@tearleads/crypto";
 import { createCurrentOrganizationRuntimeFixture } from "../../../../test/helpers/workflows/currentOrganizationRuntime";
 import { withPrincipalPolicies } from "../../../../test/helpers/workflows/principalPolicyServiceFixture";
 import {

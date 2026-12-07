@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { syncedContainerDocumentObjectSyncState } from "@tearleads/client-sdk";
-import { deriveOrganizationTrashSystemSlot } from "@tearleads/validators/containerSystemSlot";
+import { deriveOrganizationTrashSystemSlot } from "@tearleads/crypto";
 import { resolveExplorerDeleteTrashTarget } from "./ExplorerSystemContainers";
 
 // Org-aware delete-to-trash resolution: a document under a foreign shared root

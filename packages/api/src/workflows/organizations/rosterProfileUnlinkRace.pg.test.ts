@@ -4,8 +4,8 @@ import {
   containers,
   organizationRosterEntries,
 } from "@tearleads/api-shared/schema";
+import { deriveOrganizationRosterProfileContainerSystemSlot } from "@tearleads/crypto";
 import { createTestUser } from "@tearleads/test-utils";
-import { deriveOrganizationRosterProfileContainerSystemSlot } from "@tearleads/validators/containerSystemSlot";
 import { and, eq } from "drizzle-orm";
 import { authenticate } from "../../../test/helpers/authenticate";
 import { currentDocumentLinkRows } from "../../../test/helpers/currentDocumentLinks";

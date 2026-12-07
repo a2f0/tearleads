@@ -1,11 +1,11 @@
 import {
   type ContainerAccessManifestState,
   decryptGroupMetadata,
+  deriveOrganizationMetadataContainerSystemSlot,
   type GroupMetadataKey,
   type ReferencedPrincipalHead,
   readGroupMetadata,
 } from "@tearleads/crypto";
-import { deriveOrganizationMetadataContainerSystemSlot } from "@tearleads/validators/containerSystemSlot";
 import type { ContainerWriterProjectionResponse } from "@tearleads/validators/response";
 import {
   getTargetContainerContext,
