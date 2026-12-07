@@ -1,16 +1,96 @@
 import {
+  createPqcServiceClient,
+  createUserDeviceStateServiceClient,
+} from "@tearleads/core";
+import {
   verifyUserDeviceChain,
   verifyUserDeviceHeadArtifacts,
   verifyUserDeviceStateBundle,
 } from "@tearleads/crypto";
 import { createRotatedUserDeviceChain } from "@tearleads/crypto/user-device-state-test-fixtures";
-import { type BenchmarkSuite, crossCheck, type OperationSpec } from "../suite";
+import {
+  type BenchmarkSuite,
+  crossCheck,
+  type OperationSpec,
+  type SuiteContext,
+} from "../suite";
 import { clearVerifiedSignatureCaches } from "./signatureCaches";
 
-async function prepare(): Promise<readonly OperationSpec[]> {
+/** An honest artifact as it crosses: its JSON, which needs no note. */
+function artifact(value: unknown) {
+  return { json: JSON.stringify(value), notes: [] };
+}
+
+type RotatedChain = Awaited<ReturnType<typeof createRotatedUserDeviceChain>>;
+
+/** Verifying the whole chain: through `@tearleads/crypto`, and in the core. */
+async function chainOperation(
+  context: SuiteContext,
+  chain: RotatedChain["chain"],
+): Promise<OperationSpec> {
+  const core = createUserDeviceStateServiceClient(context.transport);
+  const pqc = createPqcServiceClient(context.transport);
+  const chainInput = { identity: chain.identity, links: chain.links };
+  const chainRequest = {
+    userId: chain.identity.userId,
+    rootSigningPublicKey: chain.identity.rootSigningPublicKey,
+    rootRecoveryPublicKey: chain.identity.rootRecoveryPublicKey,
+    links: chain.links.map(artifact),
+    wholeChain: true,
+  };
+  // The core reads the chain and names its signatures, which are then
+  // verified in the core too, in one batch, as `@tearleads/crypto` does.
+  const verifyInCore = (request: typeof chainRequest): boolean => {
+    const { obligations, outcome } = core.verifyUserDeviceChain(request);
+    return (
+      outcome.case === "value" &&
+      obligations.length === request.links.length &&
+      pqc.mlDsa87VerifyBatch({
+        items: obligations.map(({ signature, message, publicKey }) => ({
+          signature,
+          message,
+          publicKey,
+        })),
+      }).allValid
+    );
+  };
+  const verified = await verifyUserDeviceChain(chainInput);
+  if (!verified.ok) throw verified.error;
+  const withoutGenesis = { links: chain.links.slice(1) };
+  crossCheck(
+    verifyInCore(chainRequest) &&
+      !verifyInCore({
+        ...chainRequest,
+        links: withoutGenesis.links.map(artifact),
+      }) &&
+      !(await verifyUserDeviceChain({ ...chainInput, ...withoutGenesis })).ok,
+    "a user device chain verifier accepts a chain it should refuse",
+  );
+  return {
+    id: "keying-user-device.verify-chain",
+    group: "Device chain",
+    label: "Verify a device chain (genesis + rotation, first sight)",
+    iterationsPerSample: 60,
+    activeBackend: "rust-wasm",
+    runActive: async () => {
+      clearVerifiedSignatureCaches();
+      if (!(await verifyUserDeviceChain(chainInput)).ok) {
+        throw new Error("user device chain refused");
+      }
+    },
+    runRust: () => {
+      if (!verifyInCore(chainRequest)) {
+        throw new Error("user device chain refused");
+      }
+    },
+  };
+}
+
+async function prepare(
+  context: SuiteContext,
+): Promise<readonly OperationSpec[]> {
   // Two devices from genesis, then a key rotation one of them signed.
   const { chain, previous, rotated } = await createRotatedUserDeviceChain();
-  const chainInput = { identity: chain.identity, links: chain.links };
   const bundleInput = {
     identity: chain.identity,
     progress: previous,
@@ -22,21 +102,13 @@ async function prepare(): Promise<readonly OperationSpec[]> {
     sealedUserKeyring: rotated.bundle.sealedUserKeyring,
   };
 
-  const verifiedChain = await verifyUserDeviceChain(chainInput);
   const verifiedBundle = await verifyUserDeviceStateBundle(bundleInput);
   const verifiedArtifacts = await verifyUserDeviceHeadArtifacts(headArtifacts);
-  if (!verifiedChain.ok) throw verifiedChain.error;
   if (!verifiedBundle.ok) throw verifiedBundle.error;
   if (!verifiedArtifacts.ok) throw verifiedArtifacts.error;
   crossCheck(
-    !(
-      await verifyUserDeviceChain({
-        identity: chain.identity,
-        links: chain.links.slice(1),
-      })
-    ).ok &&
-      !(await verifyUserDeviceStateBundle({ ...bundleInput, progress: null }))
-        .ok &&
+    !(await verifyUserDeviceStateBundle({ ...bundleInput, progress: null }))
+      .ok &&
       !(
         await verifyUserDeviceHeadArtifacts({
           ...headArtifacts,
@@ -47,19 +119,7 @@ async function prepare(): Promise<readonly OperationSpec[]> {
   );
 
   return [
-    {
-      id: "keying-user-device.verify-chain",
-      group: "Device chain",
-      label: "Verify a device chain (genesis + rotation, first sight)",
-      iterationsPerSample: 60,
-      activeBackend: "js",
-      runActive: async () => {
-        clearVerifiedSignatureCaches();
-        if (!(await verifyUserDeviceChain(chainInput)).ok) {
-          throw new Error("user device chain refused");
-        }
-      },
-    },
+    await chainOperation(context, chain),
     {
       id: "keying-user-device.verify-state-bundle",
       group: "Device state",

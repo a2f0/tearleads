@@ -4,12 +4,6 @@ import {
   isCanonicalBase64OfLength,
   isUuidV4String,
 } from "@tearleads/validators/util";
-import {
-  isMlKem1024PublicKey,
-  ML_KEM1024_PUBLIC_KEY_BYTES,
-} from "../../encapsulation/generateKeyPair";
-import { toFingerprint } from "../../primitives/fingerprint";
-import { ML_DSA87_PUBLIC_KEY_BYTES } from "../../signing/generateKeyPair";
 import { readString, throwVerification } from "../core/shared";
 
 export function readUuid(
@@ -74,43 +68,4 @@ export function readSizedBase64(
     );
   }
   return value;
-}
-
-const PUBLIC_KEY_BYTES = {
-  "ML-DSA-87": ML_DSA87_PUBLIC_KEY_BYTES,
-  "ML-KEM-1024": ML_KEM1024_PUBLIC_KEY_BYTES,
-} as const;
-
-/**
- * Reads a canonical base64 public key and proves `fingerprint` names it. An
- * ML-KEM key must also be one encapsulation accepts: a signed fingerprint
- * says which key a device published, not that the key is well formed.
- */
-export async function readFingerprintedKey(input: {
-  readonly suite: keyof typeof PUBLIC_KEY_BYTES;
-  readonly fingerprint: string;
-  readonly label: string;
-  readonly value: unknown;
-}): Promise<string> {
-  const bytes = PUBLIC_KEY_BYTES[input.suite];
-  if (!isCanonicalBase64OfLength(input.value, bytes)) {
-    throwVerification(
-      "invalid_shape",
-      `${input.label} must be canonical base64 of ${bytes} bytes`,
-    );
-  }
-  const key = base64ToBytes(input.value);
-  if (input.suite === "ML-KEM-1024" && !isMlKem1024PublicKey(key)) {
-    throwVerification(
-      "invalid_shape",
-      `${input.label} has invalid ML-KEM coefficients`,
-    );
-  }
-  if ((await toFingerprint(key)) !== input.fingerprint) {
-    throwVerification(
-      "hash_mismatch",
-      `${input.label} does not match its signed fingerprint`,
-    );
-  }
-  return input.value;
 }

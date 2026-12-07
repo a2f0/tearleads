@@ -4,7 +4,7 @@
 
 import type { GenFile, GenMessage, GenService } from "@bufbuild/protobuf/codegenv2";
 import { fileDesc, messageDesc, serviceDesc } from "@bufbuild/protobuf/codegenv2";
-import type { ArtifactJson, KeyingRefusal } from "./keying_pb";
+import type { ArtifactJson, KeyingRefusal, SignatureObligation } from "./keying_pb";
 import { file_tearleads_core_v1_keying } from "./keying_pb";
 import type { Message } from "@bufbuild/protobuf";
 
@@ -12,7 +12,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file tearleads/core/v1/keying_user_device.proto.
  */
 export const file_tearleads_core_v1_keying_user_device: GenFile = /*@__PURE__*/
-  fileDesc("Cip0ZWFybGVhZHMvY29yZS92MS9rZXlpbmdfdXNlcl9kZXZpY2UucHJvdG8SEXRlYXJsZWFkcy5jb3JlLnYxIlIKHkRldmljZVBhaXJpbmdDb21taXRtZW50UmVxdWVzdBIwCgdwYWlyaW5nGAEgASgLMh8udGVhcmxlYWRzLmNvcmUudjEuQXJ0aWZhY3RKc29uInMKH0RldmljZVBhaXJpbmdDb21taXRtZW50UmVzcG9uc2USEAoGZGlnZXN0GAEgASgMSAASMwoHcmVmdXNhbBgCIAEoCzIgLnRlYXJsZWFkcy5jb3JlLnYxLktleWluZ1JlZnVzYWxIAEIJCgdvdXRjb21lMpsBChZVc2VyRGV2aWNlU3RhdGVTZXJ2aWNlEoABChdEZXZpY2VQYWlyaW5nQ29tbWl0bWVudBIxLnRlYXJsZWFkcy5jb3JlLnYxLkRldmljZVBhaXJpbmdDb21taXRtZW50UmVxdWVzdBoyLnRlYXJsZWFkcy5jb3JlLnYxLkRldmljZVBhaXJpbmdDb21taXRtZW50UmVzcG9uc2ViBnByb3RvMw", [file_tearleads_core_v1_keying]);
+  fileDesc("Cip0ZWFybGVhZHMvY29yZS92MS9rZXlpbmdfdXNlcl9kZXZpY2UucHJvdG8SEXRlYXJsZWFkcy5jb3JlLnYxIlIKHkRldmljZVBhaXJpbmdDb21taXRtZW50UmVxdWVzdBIwCgdwYWlyaW5nGAEgASgLMh8udGVhcmxlYWRzLmNvcmUudjEuQXJ0aWZhY3RKc29uInMKH0RldmljZVBhaXJpbmdDb21taXRtZW50UmVzcG9uc2USEAoGZGlnZXN0GAEgASgMSAASMwoHcmVmdXNhbBgCIAEoCzIgLnRlYXJsZWFkcy5jb3JlLnYxLktleWluZ1JlZnVzYWxIAEIJCgdvdXRjb21lIvEBChRVc2VyRGV2aWNlRW50cnlWYWx1ZRIRCglkZXZpY2VfaWQYASABKAkSHwoXc2lnbmluZ19rZXlfZmluZ2VycHJpbnQYAiABKAkSJQodZW5jYXBzdWxhdGlvbl9rZXlfZmluZ2VycHJpbnQYAyABKAkSEAoIYWRkZWRfYXQYBCABKAkSHAoPZW5jcnlwdGVkX2xhYmVsGAUgASgJSACIAQESIQoUZW5jcnlwdGVkX2Rlc2NyaXB0b3IYBiABKAlIAYgBAUISChBfZW5jcnlwdGVkX2xhYmVsQhcKFV9lbmNyeXB0ZWRfZGVzY3JpcHRvciKJBAoUVXNlckRldmljZVN0YXRlVmFsdWUSDwoHdXNlcl9pZBgBIAEoCRIPCgd2ZXJzaW9uGAIgASgBEhwKD3ByZXZfc3RhdGVfaGFzaBgDIAEoCUgAiAEBEhEKCWtleV9lcG9jaBgEIAEoARIkChxyb290X3NpZ25pbmdfa2V5X2ZpbmdlcnByaW50GAUgASgJEiUKHXJvb3RfcmVjb3Zlcnlfa2V5X2ZpbmdlcnByaW50GAYgASgJEicKH3VzZXJfZW5jcnlwdGlvbl9rZXlfZmluZ2VycHJpbnQYByABKAkSOAoHZGV2aWNlcxgIIAMoCzInLnRlYXJsZWFkcy5jb3JlLnYxLlVzZXJEZXZpY2VFbnRyeVZhbHVlEhoKEmtleV9lbnZlbG9wZXNfaGFzaBgJIAEoCRIlChhzZWFsZWRfdXNlcl9rZXlyaW5nX2hhc2gYCiABKAlIAYgBARIRCglzaWduZWRfYXQYCyABKAkSEwoLc2lnbmVyX2tpbmQYDCABKAkSHQoQc2lnbmVyX2RldmljZV9pZBgNIAEoCUgCiAEBEh4KFnNpZ25lcl9rZXlfZmluZ2VycHJpbnQYDiABKAlCEgoQX3ByZXZfc3RhdGVfaGFzaEIbChlfc2VhbGVkX3VzZXJfa2V5cmluZ19oYXNoQhMKEV9zaWduZXJfZGV2aWNlX2lkIukBChlVc2VyRGV2aWNlQ2hhaW5EZXZpY2VWaWV3EhEKCWRldmljZV9pZBgBIAEoCRIfChdzaWduaW5nX2tleV9maW5nZXJwcmludBgCIAEoCRIlCh1lbmNhcHN1bGF0aW9uX2tleV9maW5nZXJwcmludBgDIAEoCRIQCghhZGRlZF9hdBgEIAEoCRIOCgZhY3RpdmUYBSABKAgSHAoSc2lnbmluZ19wdWJsaWNfa2V5GAYgASgMSAASIgoYc2lnbmluZ19wdWJsaWNfa2V5X2Vycm9yGAcgASgJSABCDQoLc2lnbmluZ19rZXki4AIKE1VzZXJEZXZpY2VDaGFpblZpZXcSDwoHdXNlcl9pZBgBIAEoCRIkChxyb290X3NpZ25pbmdfa2V5X2ZpbmdlcnByaW50GAIgASgJEiUKHXJvb3RfcmVjb3Zlcnlfa2V5X2ZpbmdlcnByaW50GAMgASgJEhQKDGhlYWRfdmVyc2lvbhgEIAEoARIWCg5oZWFkX2tleV9lcG9jaBgFIAEoARIsCiRoZWFkX3VzZXJfZW5jcnlwdGlvbl9rZXlfZmluZ2VycHJpbnQYBiABKAkSHAoPaGVhZF9zdGF0ZV9oYXNoGAcgASgJSACIAQESPQoHZGV2aWNlcxgIIAMoCzIsLnRlYXJsZWFkcy5jb3JlLnYxLlVzZXJEZXZpY2VDaGFpbkRldmljZVZpZXcSHgoWa2V5X2Vwb2NoX2ZpbmdlcnByaW50cxgJIAMoCUISChBfaGVhZF9zdGF0ZV9oYXNoImEKH05vcm1hbGl6ZVVzZXJEZXZpY2VTdGF0ZVJlcXVlc3QSLgoFc3RhdGUYASABKAsyHy50ZWFybGVhZHMuY29yZS52MS5BcnRpZmFjdEpzb24SDgoGc2lnbmVkGAIgASgIIqQBChlVc2VyRGV2aWNlU3RhdGVOb3JtYWxpemVkEjYKBXN0YXRlGAEgASgLMicudGVhcmxlYWRzLmNvcmUudjEuVXNlckRldmljZVN0YXRlVmFsdWUSFgoJc2lnbmF0dXJlGAIgASgJSACIAQESEgoKc3RhdGVfaGFzaBgDIAEoDBIVCg1zaWduaW5nX2J5dGVzGAQgASgMQgwKCl9zaWduYXR1cmUioQEKIE5vcm1hbGl6ZVVzZXJEZXZpY2VTdGF0ZVJlc3BvbnNlEj0KBXZhbHVlGAEgASgLMiwudGVhcmxlYWRzLmNvcmUudjEuVXNlckRldmljZVN0YXRlTm9ybWFsaXplZEgAEjMKB3JlZnVzYWwYAiABKAsyIC50ZWFybGVhZHMuY29yZS52MS5LZXlpbmdSZWZ1c2FsSABCCQoHb3V0Y29tZSJxCiRDaGVja1VzZXJEZXZpY2VTdGF0ZVNpZ25hdHVyZVJlcXVlc3QSLgoFc3RhdGUYASABKAsyHy50ZWFybGVhZHMuY29yZS52MS5BcnRpZmFjdEpzb24SGQoRc2lnbmVyX3B1YmxpY19rZXkYAiABKAwitQEKJUNoZWNrVXNlckRldmljZVN0YXRlU2lnbmF0dXJlUmVzcG9uc2USOwoLb2JsaWdhdGlvbnMYASADKAsyJi50ZWFybGVhZHMuY29yZS52MS5TaWduYXR1cmVPYmxpZ2F0aW9uEg8KBXZhbHVlGAIgASgISAASMwoHcmVmdXNhbBgDIAEoCzIgLnRlYXJsZWFkcy5jb3JlLnYxLktleWluZ1JlZnVzYWxIAEIJCgdvdXRjb21lIqUBCiBVc2VyRGV2aWNlU3RhdGVUcmFuc2l0aW9uUmVxdWVzdBI9CghwcmV2aW91cxgBIAEoCzImLnRlYXJsZWFkcy5jb3JlLnYxLlVzZXJEZXZpY2VDaGFpblZpZXdIAIgBARI1CgRuZXh0GAIgASgLMicudGVhcmxlYWRzLmNvcmUudjEuVXNlckRldmljZVN0YXRlVmFsdWVCCwoJX3ByZXZpb3VzIjUKIVVzZXJEZXZpY2VTdGF0ZVRyYW5zaXRpb25SZXNwb25zZRIQCghtaXNtYXRjaBgBIAEoCSKDAgocVmVyaWZ5VXNlckRldmljZUNoYWluUmVxdWVzdBIPCgd1c2VyX2lkGAEgASgJEh8KF3Jvb3Rfc2lnbmluZ19wdWJsaWNfa2V5GAIgASgMEiAKGHJvb3RfcmVjb3ZlcnlfcHVibGljX2tleRgDIAEoDBI9Cghwcm9ncmVzcxgEIAEoCzImLnRlYXJsZWFkcy5jb3JlLnYxLlVzZXJEZXZpY2VDaGFpblZpZXdIAIgBARIuCgVsaW5rcxgFIAMoCzIfLnRlYXJsZWFkcy5jb3JlLnYxLkFydGlmYWN0SnNvbhITCgt3aG9sZV9jaGFpbhgGIAEoCEILCglfcHJvZ3Jlc3MikAIKGlVzZXJEZXZpY2VDaGFpbkRldmljZVZhbHVlEhEKCWRldmljZV9pZBgBIAEoCRIaChJzaWduaW5nX3B1YmxpY19rZXkYAiABKAkSHwoXc2lnbmluZ19rZXlfZmluZ2VycHJpbnQYAyABKAkSIAoYZW5jYXBzdWxhdGlvbl9wdWJsaWNfa2V5GAQgASgJEiUKHWVuY2Fwc3VsYXRpb25fa2V5X2ZpbmdlcnByaW50GAUgASgJEhAKCGFkZGVkX2F0GAYgASgJEhUKDWFkZGVkX3ZlcnNpb24YByABKA0SHAoPcmVtb3ZlZF92ZXJzaW9uGAggASgNSACIAQFCEgoQX3JlbW92ZWRfdmVyc2lvbiKWAQocVXNlckRldmljZUNoYWluS2V5RXBvY2hWYWx1ZRIRCglrZXlfZXBvY2gYASABKA0SIgoadXNlcl9lbmNyeXB0aW9uX3B1YmxpY19rZXkYAiABKAkSJwofdXNlcl9lbmNyeXB0aW9uX2tleV9maW5nZXJwcmludBgDIAEoCRIWCg5vcGVuZWRfdmVyc2lvbhgEIAEoDSLGAgoWVXNlckRldmljZUNoYWluQWR2YW5jZRI6CgRoZWFkGAEgASgLMicudGVhcmxlYWRzLmNvcmUudjEuVXNlckRldmljZVN0YXRlVmFsdWVIAIgBARIUCgxzdGF0ZV9oYXNoZXMYAiABKAwSHgoWcmVtb3ZlZF9kZXZpY2VfaW5kZXhlcxgDIAMoDRIfChdyZW1vdmVkX2RldmljZV92ZXJzaW9ucxgEIAMoDRJECg1hZGRlZF9kZXZpY2VzGAUgAygLMi0udGVhcmxlYWRzLmNvcmUudjEuVXNlckRldmljZUNoYWluRGV2aWNlVmFsdWUSSgoRb3BlbmVkX2tleV9lcG9jaHMYBiADKAsyLy50ZWFybGVhZHMuY29yZS52MS5Vc2VyRGV2aWNlQ2hhaW5LZXlFcG9jaFZhbHVlQgcKBV9oZWFkItgBCh1WZXJpZnlVc2VyRGV2aWNlQ2hhaW5SZXNwb25zZRI7CgtvYmxpZ2F0aW9ucxgBIAMoCzImLnRlYXJsZWFkcy5jb3JlLnYxLlNpZ25hdHVyZU9ibGlnYXRpb24SOgoFdmFsdWUYAiABKAsyKS50ZWFybGVhZHMuY29yZS52MS5Vc2VyRGV2aWNlQ2hhaW5BZHZhbmNlSAASMwoHcmVmdXNhbBgDIAEoCzIgLnRlYXJsZWFkcy5jb3JlLnYxLktleWluZ1JlZnVzYWxIAEIJCgdvdXRjb21lMrsFChZVc2VyRGV2aWNlU3RhdGVTZXJ2aWNlEpIBCh1DaGVja1VzZXJEZXZpY2VTdGF0ZVNpZ25hdHVyZRI3LnRlYXJsZWFkcy5jb3JlLnYxLkNoZWNrVXNlckRldmljZVN0YXRlU2lnbmF0dXJlUmVxdWVzdBo4LnRlYXJsZWFkcy5jb3JlLnYxLkNoZWNrVXNlckRldmljZVN0YXRlU2lnbmF0dXJlUmVzcG9uc2USgAEKF0RldmljZVBhaXJpbmdDb21taXRtZW50EjEudGVhcmxlYWRzLmNvcmUudjEuRGV2aWNlUGFpcmluZ0NvbW1pdG1lbnRSZXF1ZXN0GjIudGVhcmxlYWRzLmNvcmUudjEuRGV2aWNlUGFpcmluZ0NvbW1pdG1lbnRSZXNwb25zZRKDAQoYTm9ybWFsaXplVXNlckRldmljZVN0YXRlEjIudGVhcmxlYWRzLmNvcmUudjEuTm9ybWFsaXplVXNlckRldmljZVN0YXRlUmVxdWVzdBozLnRlYXJsZWFkcy5jb3JlLnYxLk5vcm1hbGl6ZVVzZXJEZXZpY2VTdGF0ZVJlc3BvbnNlEoYBChlVc2VyRGV2aWNlU3RhdGVUcmFuc2l0aW9uEjMudGVhcmxlYWRzLmNvcmUudjEuVXNlckRldmljZVN0YXRlVHJhbnNpdGlvblJlcXVlc3QaNC50ZWFybGVhZHMuY29yZS52MS5Vc2VyRGV2aWNlU3RhdGVUcmFuc2l0aW9uUmVzcG9uc2USegoVVmVyaWZ5VXNlckRldmljZUNoYWluEi8udGVhcmxlYWRzLmNvcmUudjEuVmVyaWZ5VXNlckRldmljZUNoYWluUmVxdWVzdBowLnRlYXJsZWFkcy5jb3JlLnYxLlZlcmlmeVVzZXJEZXZpY2VDaGFpblJlc3BvbnNlYgZwcm90bzM", [file_tearleads_core_v1_keying]);
 
 /**
  * `pairing` is a pairing's id and the new device's id and public keys.
@@ -66,6 +66,688 @@ export const DevicePairingCommitmentResponseSchema: GenMessage<DevicePairingComm
   messageDesc(file_tearleads_core_v1_keying_user_device, 1);
 
 /**
+ * One active device of a user device state.
+ *
+ * @generated from message tearleads.core.v1.UserDeviceEntryValue
+ */
+export type UserDeviceEntryValue = Message<"tearleads.core.v1.UserDeviceEntryValue"> & {
+  /**
+   * @generated from field: string device_id = 1;
+   */
+  deviceId: string;
+
+  /**
+   * @generated from field: string signing_key_fingerprint = 2;
+   */
+  signingKeyFingerprint: string;
+
+  /**
+   * @generated from field: string encapsulation_key_fingerprint = 3;
+   */
+  encapsulationKeyFingerprint: string;
+
+  /**
+   * @generated from field: string added_at = 4;
+   */
+  addedAt: string;
+
+  /**
+   * @generated from field: optional string encrypted_label = 5;
+   */
+  encryptedLabel?: string | undefined;
+
+  /**
+   * @generated from field: optional string encrypted_descriptor = 6;
+   */
+  encryptedDescriptor?: string | undefined;
+};
+
+/**
+ * Describes the message tearleads.core.v1.UserDeviceEntryValue.
+ * Use `create(UserDeviceEntryValueSchema)` to create a new message.
+ */
+export const UserDeviceEntryValueSchema: GenMessage<UserDeviceEntryValue> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_user_device, 2);
+
+/**
+ * A user device state without its signature, in canonical form: every field
+ * read, its devices ordered by id. Its suite is the one suite there is.
+ *
+ * In a response it is a state the core read from an artifact. In a request it
+ * is one the caller holds as verified: trusted evidence, which the core does
+ * not read again. `version` and `key_epoch` are the numbers JavaScript holds,
+ * and `signer_kind` is `device` or `root`, as a state spells it.
+ *
+ * @generated from message tearleads.core.v1.UserDeviceStateValue
+ */
+export type UserDeviceStateValue = Message<"tearleads.core.v1.UserDeviceStateValue"> & {
+  /**
+   * @generated from field: string user_id = 1;
+   */
+  userId: string;
+
+  /**
+   * @generated from field: double version = 2;
+   */
+  version: number;
+
+  /**
+   * @generated from field: optional string prev_state_hash = 3;
+   */
+  prevStateHash?: string | undefined;
+
+  /**
+   * @generated from field: double key_epoch = 4;
+   */
+  keyEpoch: number;
+
+  /**
+   * @generated from field: string root_signing_key_fingerprint = 5;
+   */
+  rootSigningKeyFingerprint: string;
+
+  /**
+   * @generated from field: string root_recovery_key_fingerprint = 6;
+   */
+  rootRecoveryKeyFingerprint: string;
+
+  /**
+   * @generated from field: string user_encryption_key_fingerprint = 7;
+   */
+  userEncryptionKeyFingerprint: string;
+
+  /**
+   * @generated from field: repeated tearleads.core.v1.UserDeviceEntryValue devices = 8;
+   */
+  devices: UserDeviceEntryValue[];
+
+  /**
+   * @generated from field: string key_envelopes_hash = 9;
+   */
+  keyEnvelopesHash: string;
+
+  /**
+   * @generated from field: optional string sealed_user_keyring_hash = 10;
+   */
+  sealedUserKeyringHash?: string | undefined;
+
+  /**
+   * @generated from field: string signed_at = 11;
+   */
+  signedAt: string;
+
+  /**
+   * @generated from field: string signer_kind = 12;
+   */
+  signerKind: string;
+
+  /**
+   * @generated from field: optional string signer_device_id = 13;
+   */
+  signerDeviceId?: string | undefined;
+
+  /**
+   * @generated from field: string signer_key_fingerprint = 14;
+   */
+  signerKeyFingerprint: string;
+};
+
+/**
+ * Describes the message tearleads.core.v1.UserDeviceStateValue.
+ * Use `create(UserDeviceStateValueSchema)` to create a new message.
+ */
+export const UserDeviceStateValueSchema: GenMessage<UserDeviceStateValue> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_user_device, 3);
+
+/**
+ * A device a verified chain has held, as the chain's rules read it. `active`
+ * says no state has removed it.
+ *
+ * The signing key is set for a device that may sign a state the request
+ * holds: `signing_public_key` is its bytes, and `signing_public_key_error` is
+ * what decoding the chain's spelling of it threw, which is then the refusal
+ * of a state that device signs.
+ *
+ * @generated from message tearleads.core.v1.UserDeviceChainDeviceView
+ */
+export type UserDeviceChainDeviceView = Message<"tearleads.core.v1.UserDeviceChainDeviceView"> & {
+  /**
+   * @generated from field: string device_id = 1;
+   */
+  deviceId: string;
+
+  /**
+   * @generated from field: string signing_key_fingerprint = 2;
+   */
+  signingKeyFingerprint: string;
+
+  /**
+   * @generated from field: string encapsulation_key_fingerprint = 3;
+   */
+  encapsulationKeyFingerprint: string;
+
+  /**
+   * @generated from field: string added_at = 4;
+   */
+  addedAt: string;
+
+  /**
+   * @generated from field: bool active = 5;
+   */
+  active: boolean;
+
+  /**
+   * @generated from oneof tearleads.core.v1.UserDeviceChainDeviceView.signing_key
+   */
+  signingKey: {
+    /**
+     * @generated from field: bytes signing_public_key = 6;
+     */
+    value: Uint8Array;
+    case: "signingPublicKey";
+  } | {
+    /**
+     * @generated from field: string signing_public_key_error = 7;
+     */
+    value: string;
+    case: "signingPublicKeyError";
+  } | { case: undefined; value?: undefined };
+};
+
+/**
+ * Describes the message tearleads.core.v1.UserDeviceChainDeviceView.
+ * Use `create(UserDeviceChainDeviceViewSchema)` to create a new message.
+ */
+export const UserDeviceChainDeviceViewSchema: GenMessage<UserDeviceChainDeviceView> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_user_device, 4);
+
+/**
+ * A chain verified from genesis to its head, as the chain's rules read it:
+ * trusted evidence, without the public keys it holds. Whoever restores a
+ * chain vouches for it. `head_state_hash` is absent for a chain that records
+ * no state hash, and `key_epoch_fingerprints` holds the fingerprint of each
+ * key epoch's user encryption key, oldest first.
+ *
+ * @generated from message tearleads.core.v1.UserDeviceChainView
+ */
+export type UserDeviceChainView = Message<"tearleads.core.v1.UserDeviceChainView"> & {
+  /**
+   * @generated from field: string user_id = 1;
+   */
+  userId: string;
+
+  /**
+   * @generated from field: string root_signing_key_fingerprint = 2;
+   */
+  rootSigningKeyFingerprint: string;
+
+  /**
+   * @generated from field: string root_recovery_key_fingerprint = 3;
+   */
+  rootRecoveryKeyFingerprint: string;
+
+  /**
+   * @generated from field: double head_version = 4;
+   */
+  headVersion: number;
+
+  /**
+   * @generated from field: double head_key_epoch = 5;
+   */
+  headKeyEpoch: number;
+
+  /**
+   * @generated from field: string head_user_encryption_key_fingerprint = 6;
+   */
+  headUserEncryptionKeyFingerprint: string;
+
+  /**
+   * @generated from field: optional string head_state_hash = 7;
+   */
+  headStateHash?: string | undefined;
+
+  /**
+   * @generated from field: repeated tearleads.core.v1.UserDeviceChainDeviceView devices = 8;
+   */
+  devices: UserDeviceChainDeviceView[];
+
+  /**
+   * @generated from field: repeated string key_epoch_fingerprints = 9;
+   */
+  keyEpochFingerprints: string[];
+};
+
+/**
+ * Describes the message tearleads.core.v1.UserDeviceChainView.
+ * Use `create(UserDeviceChainViewSchema)` to create a new message.
+ */
+export const UserDeviceChainViewSchema: GenMessage<UserDeviceChainView> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_user_device, 5);
+
+/**
+ * `state` is a user device state; `signed` says it carries its signature.
+ *
+ * @generated from message tearleads.core.v1.NormalizeUserDeviceStateRequest
+ */
+export type NormalizeUserDeviceStateRequest = Message<"tearleads.core.v1.NormalizeUserDeviceStateRequest"> & {
+  /**
+   * @generated from field: tearleads.core.v1.ArtifactJson state = 1;
+   */
+  state?: ArtifactJson | undefined;
+
+  /**
+   * @generated from field: bool signed = 2;
+   */
+  signed: boolean;
+};
+
+/**
+ * Describes the message tearleads.core.v1.NormalizeUserDeviceStateRequest.
+ * Use `create(NormalizeUserDeviceStateRequestSchema)` to create a new message.
+ */
+export const NormalizeUserDeviceStateRequestSchema: GenMessage<NormalizeUserDeviceStateRequest> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_user_device, 6);
+
+/**
+ * A state in canonical form. `signature` is the signature of a signed state,
+ * which is any string that is not empty; it is absent for one with a lone
+ * surrogate, which a Protobuf string cannot hold and the caller keeps.
+ * `state_hash` is the SHA-256 a successor and every citation name, and
+ * `signing_bytes` are the bytes the state's signature covers.
+ *
+ * @generated from message tearleads.core.v1.UserDeviceStateNormalized
+ */
+export type UserDeviceStateNormalized = Message<"tearleads.core.v1.UserDeviceStateNormalized"> & {
+  /**
+   * @generated from field: tearleads.core.v1.UserDeviceStateValue state = 1;
+   */
+  state?: UserDeviceStateValue | undefined;
+
+  /**
+   * @generated from field: optional string signature = 2;
+   */
+  signature?: string | undefined;
+
+  /**
+   * @generated from field: bytes state_hash = 3;
+   */
+  stateHash: Uint8Array;
+
+  /**
+   * @generated from field: bytes signing_bytes = 4;
+   */
+  signingBytes: Uint8Array;
+};
+
+/**
+ * Describes the message tearleads.core.v1.UserDeviceStateNormalized.
+ * Use `create(UserDeviceStateNormalizedSchema)` to create a new message.
+ */
+export const UserDeviceStateNormalizedSchema: GenMessage<UserDeviceStateNormalized> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_user_device, 7);
+
+/**
+ * @generated from message tearleads.core.v1.NormalizeUserDeviceStateResponse
+ */
+export type NormalizeUserDeviceStateResponse = Message<"tearleads.core.v1.NormalizeUserDeviceStateResponse"> & {
+  /**
+   * @generated from oneof tearleads.core.v1.NormalizeUserDeviceStateResponse.outcome
+   */
+  outcome: {
+    /**
+     * @generated from field: tearleads.core.v1.UserDeviceStateNormalized value = 1;
+     */
+    value: UserDeviceStateNormalized;
+    case: "value";
+  } | {
+    /**
+     * @generated from field: tearleads.core.v1.KeyingRefusal refusal = 2;
+     */
+    value: KeyingRefusal;
+    case: "refusal";
+  } | { case: undefined; value?: undefined };
+};
+
+/**
+ * Describes the message tearleads.core.v1.NormalizeUserDeviceStateResponse.
+ * Use `create(NormalizeUserDeviceStateResponseSchema)` to create a new message.
+ */
+export const NormalizeUserDeviceStateResponseSchema: GenMessage<NormalizeUserDeviceStateResponse> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_user_device, 8);
+
+/**
+ * `state` is a signed user device state, and `signer_public_key` the key its
+ * signature is to verify under. Whether that key may sign is not asked.
+ *
+ * @generated from message tearleads.core.v1.CheckUserDeviceStateSignatureRequest
+ */
+export type CheckUserDeviceStateSignatureRequest = Message<"tearleads.core.v1.CheckUserDeviceStateSignatureRequest"> & {
+  /**
+   * @generated from field: tearleads.core.v1.ArtifactJson state = 1;
+   */
+  state?: ArtifactJson | undefined;
+
+  /**
+   * @generated from field: bytes signer_public_key = 2;
+   */
+  signerPublicKey: Uint8Array;
+};
+
+/**
+ * Describes the message tearleads.core.v1.CheckUserDeviceStateSignatureRequest.
+ * Use `create(CheckUserDeviceStateSignatureRequestSchema)` to create a new message.
+ */
+export const CheckUserDeviceStateSignatureRequestSchema: GenMessage<CheckUserDeviceStateSignatureRequest> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_user_device, 9);
+
+/**
+ * `value` is true when the signature's key and encoding hold: the signature
+ * is then the one obligation.
+ *
+ * @generated from message tearleads.core.v1.CheckUserDeviceStateSignatureResponse
+ */
+export type CheckUserDeviceStateSignatureResponse = Message<"tearleads.core.v1.CheckUserDeviceStateSignatureResponse"> & {
+  /**
+   * @generated from field: repeated tearleads.core.v1.SignatureObligation obligations = 1;
+   */
+  obligations: SignatureObligation[];
+
+  /**
+   * @generated from oneof tearleads.core.v1.CheckUserDeviceStateSignatureResponse.outcome
+   */
+  outcome: {
+    /**
+     * @generated from field: bool value = 2;
+     */
+    value: boolean;
+    case: "value";
+  } | {
+    /**
+     * @generated from field: tearleads.core.v1.KeyingRefusal refusal = 3;
+     */
+    value: KeyingRefusal;
+    case: "refusal";
+  } | { case: undefined; value?: undefined };
+};
+
+/**
+ * Describes the message tearleads.core.v1.CheckUserDeviceStateSignatureResponse.
+ * Use `create(CheckUserDeviceStateSignatureResponseSchema)` to create a new message.
+ */
+export const CheckUserDeviceStateSignatureResponseSchema: GenMessage<CheckUserDeviceStateSignatureResponse> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_user_device, 10);
+
+/**
+ * Whether `next` may follow `previous`, which is absent to ask of genesis.
+ *
+ * @generated from message tearleads.core.v1.UserDeviceStateTransitionRequest
+ */
+export type UserDeviceStateTransitionRequest = Message<"tearleads.core.v1.UserDeviceStateTransitionRequest"> & {
+  /**
+   * @generated from field: optional tearleads.core.v1.UserDeviceChainView previous = 1;
+   */
+  previous?: UserDeviceChainView | undefined;
+
+  /**
+   * @generated from field: tearleads.core.v1.UserDeviceStateValue next = 2;
+   */
+  next?: UserDeviceStateValue | undefined;
+};
+
+/**
+ * Describes the message tearleads.core.v1.UserDeviceStateTransitionRequest.
+ * Use `create(UserDeviceStateTransitionRequestSchema)` to create a new message.
+ */
+export const UserDeviceStateTransitionRequestSchema: GenMessage<UserDeviceStateTransitionRequest> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_user_device, 11);
+
+/**
+ * `mismatch` names why the state may not follow, as `@tearleads/crypto`
+ * spells it (`key_reuse`), and is empty if it may.
+ *
+ * @generated from message tearleads.core.v1.UserDeviceStateTransitionResponse
+ */
+export type UserDeviceStateTransitionResponse = Message<"tearleads.core.v1.UserDeviceStateTransitionResponse"> & {
+  /**
+   * @generated from field: string mismatch = 1;
+   */
+  mismatch: string;
+};
+
+/**
+ * Describes the message tearleads.core.v1.UserDeviceStateTransitionResponse.
+ * Use `create(UserDeviceStateTransitionResponseSchema)` to create a new message.
+ */
+export const UserDeviceStateTransitionResponseSchema: GenMessage<UserDeviceStateTransitionResponse> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_user_device, 12);
+
+/**
+ * Links to read, in order, against `progress`, the chain verified so far
+ * (absent to read genesis), under the pinned root identity.
+ *
+ * `whole_chain` says the links are a chain's and not one link: `progress` is
+ * then held to the identity before any link is read, and a request with no
+ * progress and no link is refused as a chain with no genesis.
+ *
+ * @generated from message tearleads.core.v1.VerifyUserDeviceChainRequest
+ */
+export type VerifyUserDeviceChainRequest = Message<"tearleads.core.v1.VerifyUserDeviceChainRequest"> & {
+  /**
+   * @generated from field: string user_id = 1;
+   */
+  userId: string;
+
+  /**
+   * @generated from field: bytes root_signing_public_key = 2;
+   */
+  rootSigningPublicKey: Uint8Array;
+
+  /**
+   * @generated from field: bytes root_recovery_public_key = 3;
+   */
+  rootRecoveryPublicKey: Uint8Array;
+
+  /**
+   * @generated from field: optional tearleads.core.v1.UserDeviceChainView progress = 4;
+   */
+  progress?: UserDeviceChainView | undefined;
+
+  /**
+   * @generated from field: repeated tearleads.core.v1.ArtifactJson links = 5;
+   */
+  links: ArtifactJson[];
+
+  /**
+   * @generated from field: bool whole_chain = 6;
+   */
+  wholeChain: boolean;
+};
+
+/**
+ * Describes the message tearleads.core.v1.VerifyUserDeviceChainRequest.
+ * Use `create(VerifyUserDeviceChainRequestSchema)` to create a new message.
+ */
+export const VerifyUserDeviceChainRequestSchema: GenMessage<VerifyUserDeviceChainRequest> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_user_device, 13);
+
+/**
+ * A device a link adds, with keys proven against their signed fingerprints.
+ * `removed_version` is set if a later link of the request removed it.
+ *
+ * @generated from message tearleads.core.v1.UserDeviceChainDeviceValue
+ */
+export type UserDeviceChainDeviceValue = Message<"tearleads.core.v1.UserDeviceChainDeviceValue"> & {
+  /**
+   * @generated from field: string device_id = 1;
+   */
+  deviceId: string;
+
+  /**
+   * @generated from field: string signing_public_key = 2;
+   */
+  signingPublicKey: string;
+
+  /**
+   * @generated from field: string signing_key_fingerprint = 3;
+   */
+  signingKeyFingerprint: string;
+
+  /**
+   * @generated from field: string encapsulation_public_key = 4;
+   */
+  encapsulationPublicKey: string;
+
+  /**
+   * @generated from field: string encapsulation_key_fingerprint = 5;
+   */
+  encapsulationKeyFingerprint: string;
+
+  /**
+   * @generated from field: string added_at = 6;
+   */
+  addedAt: string;
+
+  /**
+   * @generated from field: uint32 added_version = 7;
+   */
+  addedVersion: number;
+
+  /**
+   * @generated from field: optional uint32 removed_version = 8;
+   */
+  removedVersion?: number | undefined;
+};
+
+/**
+ * Describes the message tearleads.core.v1.UserDeviceChainDeviceValue.
+ * Use `create(UserDeviceChainDeviceValueSchema)` to create a new message.
+ */
+export const UserDeviceChainDeviceValueSchema: GenMessage<UserDeviceChainDeviceValue> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_user_device, 14);
+
+/**
+ * A key epoch a link opens.
+ *
+ * @generated from message tearleads.core.v1.UserDeviceChainKeyEpochValue
+ */
+export type UserDeviceChainKeyEpochValue = Message<"tearleads.core.v1.UserDeviceChainKeyEpochValue"> & {
+  /**
+   * @generated from field: uint32 key_epoch = 1;
+   */
+  keyEpoch: number;
+
+  /**
+   * @generated from field: string user_encryption_public_key = 2;
+   */
+  userEncryptionPublicKey: string;
+
+  /**
+   * @generated from field: string user_encryption_key_fingerprint = 3;
+   */
+  userEncryptionKeyFingerprint: string;
+
+  /**
+   * @generated from field: uint32 opened_version = 4;
+   */
+  openedVersion: number;
+};
+
+/**
+ * Describes the message tearleads.core.v1.UserDeviceChainKeyEpochValue.
+ * Use `create(UserDeviceChainKeyEpochValueSchema)` to create a new message.
+ */
+export const UserDeviceChainKeyEpochValueSchema: GenMessage<UserDeviceChainKeyEpochValue> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_user_device, 15);
+
+/**
+ * What the links add to the chain they were read against: the new head
+ * (absent if there was no link), each link's state hash in order (32 bytes
+ * each, concatenated), and the devices and key epochs the links removed,
+ * added, and opened.
+ *
+ * A device of the request's `progress` that a link removed is named by its
+ * position in `progress.devices`: `removed_device_indexes` holds the
+ * positions, and `removed_device_versions` the version that removed each.
+ *
+ * @generated from message tearleads.core.v1.UserDeviceChainAdvance
+ */
+export type UserDeviceChainAdvance = Message<"tearleads.core.v1.UserDeviceChainAdvance"> & {
+  /**
+   * @generated from field: optional tearleads.core.v1.UserDeviceStateValue head = 1;
+   */
+  head?: UserDeviceStateValue | undefined;
+
+  /**
+   * @generated from field: bytes state_hashes = 2;
+   */
+  stateHashes: Uint8Array;
+
+  /**
+   * @generated from field: repeated uint32 removed_device_indexes = 3;
+   */
+  removedDeviceIndexes: number[];
+
+  /**
+   * @generated from field: repeated uint32 removed_device_versions = 4;
+   */
+  removedDeviceVersions: number[];
+
+  /**
+   * @generated from field: repeated tearleads.core.v1.UserDeviceChainDeviceValue added_devices = 5;
+   */
+  addedDevices: UserDeviceChainDeviceValue[];
+
+  /**
+   * @generated from field: repeated tearleads.core.v1.UserDeviceChainKeyEpochValue opened_key_epochs = 6;
+   */
+  openedKeyEpochs: UserDeviceChainKeyEpochValue[];
+};
+
+/**
+ * Describes the message tearleads.core.v1.UserDeviceChainAdvance.
+ * Use `create(UserDeviceChainAdvanceSchema)` to create a new message.
+ */
+export const UserDeviceChainAdvanceSchema: GenMessage<UserDeviceChainAdvance> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_user_device, 16);
+
+/**
+ * The obligations are the links' signatures, in order. A refusal reached at a
+ * link follows the obligations of the links before it.
+ *
+ * @generated from message tearleads.core.v1.VerifyUserDeviceChainResponse
+ */
+export type VerifyUserDeviceChainResponse = Message<"tearleads.core.v1.VerifyUserDeviceChainResponse"> & {
+  /**
+   * @generated from field: repeated tearleads.core.v1.SignatureObligation obligations = 1;
+   */
+  obligations: SignatureObligation[];
+
+  /**
+   * @generated from oneof tearleads.core.v1.VerifyUserDeviceChainResponse.outcome
+   */
+  outcome: {
+    /**
+     * @generated from field: tearleads.core.v1.UserDeviceChainAdvance value = 2;
+     */
+    value: UserDeviceChainAdvance;
+    case: "value";
+  } | {
+    /**
+     * @generated from field: tearleads.core.v1.KeyingRefusal refusal = 3;
+     */
+    value: KeyingRefusal;
+    case: "refusal";
+  } | { case: undefined; value?: undefined };
+};
+
+/**
+ * Describes the message tearleads.core.v1.VerifyUserDeviceChainResponse.
+ * Use `create(VerifyUserDeviceChainResponseSchema)` to create a new message.
+ */
+export const VerifyUserDeviceChainResponseSchema: GenMessage<VerifyUserDeviceChainResponse> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_user_device, 17);
+
+/**
  * Verification of a user's signed device state: the device chain, its key
  * epochs and keyrings, and device pairing.
  *
@@ -78,12 +760,44 @@ export const DevicePairingCommitmentResponseSchema: GenMessage<DevicePairingComm
  */
 export const UserDeviceStateService: GenService<{
   /**
+   * @generated from rpc tearleads.core.v1.UserDeviceStateService.CheckUserDeviceStateSignature
+   */
+  checkUserDeviceStateSignature: {
+    methodKind: "unary";
+    input: typeof CheckUserDeviceStateSignatureRequestSchema;
+    output: typeof CheckUserDeviceStateSignatureResponseSchema;
+  },
+  /**
    * @generated from rpc tearleads.core.v1.UserDeviceStateService.DevicePairingCommitment
    */
   devicePairingCommitment: {
     methodKind: "unary";
     input: typeof DevicePairingCommitmentRequestSchema;
     output: typeof DevicePairingCommitmentResponseSchema;
+  },
+  /**
+   * @generated from rpc tearleads.core.v1.UserDeviceStateService.NormalizeUserDeviceState
+   */
+  normalizeUserDeviceState: {
+    methodKind: "unary";
+    input: typeof NormalizeUserDeviceStateRequestSchema;
+    output: typeof NormalizeUserDeviceStateResponseSchema;
+  },
+  /**
+   * @generated from rpc tearleads.core.v1.UserDeviceStateService.UserDeviceStateTransition
+   */
+  userDeviceStateTransition: {
+    methodKind: "unary";
+    input: typeof UserDeviceStateTransitionRequestSchema;
+    output: typeof UserDeviceStateTransitionResponseSchema;
+  },
+  /**
+   * @generated from rpc tearleads.core.v1.UserDeviceStateService.VerifyUserDeviceChain
+   */
+  verifyUserDeviceChain: {
+    methodKind: "unary";
+    input: typeof VerifyUserDeviceChainRequestSchema;
+    output: typeof VerifyUserDeviceChainResponseSchema;
   },
 }> = /*@__PURE__*/
   serviceDesc(file_tearleads_core_v1_keying_user_device, 0);

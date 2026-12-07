@@ -12,7 +12,11 @@ import "tearleads/core/v1/keying.proto";
 // on as `SignatureObligation`s; the core never checks a signature. A secret
 // crosses as `bytes` in a message that is wiped when it is dropped.
 service UserDeviceStateService {
+  rpc CheckUserDeviceStateSignature(CheckUserDeviceStateSignatureRequest) returns (CheckUserDeviceStateSignatureResponse);
   rpc DevicePairingCommitment(DevicePairingCommitmentRequest) returns (DevicePairingCommitmentResponse);
+  rpc NormalizeUserDeviceState(NormalizeUserDeviceStateRequest) returns (NormalizeUserDeviceStateResponse);
+  rpc UserDeviceStateTransition(UserDeviceStateTransitionRequest) returns (UserDeviceStateTransitionResponse);
+  rpc VerifyUserDeviceChain(VerifyUserDeviceChainRequest) returns (VerifyUserDeviceChainResponse);
 }
 
 // `pairing` is a pairing's id and the new device's id and public keys.
@@ -26,5 +30,192 @@ message DevicePairingCommitmentResponse {
   oneof outcome {
     bytes digest = 1;
     KeyingRefusal refusal = 2;
+  }
+}
+
+// One active device of a user device state.
+message UserDeviceEntryValue {
+  string device_id = 1;
+  string signing_key_fingerprint = 2;
+  string encapsulation_key_fingerprint = 3;
+  string added_at = 4;
+  optional string encrypted_label = 5;
+  optional string encrypted_descriptor = 6;
+}
+
+// A user device state without its signature, in canonical form: every field
+// read, its devices ordered by id. Its suite is the one suite there is.
+//
+// In a response it is a state the core read from an artifact. In a request it
+// is one the caller holds as verified: trusted evidence, which the core does
+// not read again. `version` and `key_epoch` are the numbers JavaScript holds,
+// and `signer_kind` is `device` or `root`, as a state spells it.
+message UserDeviceStateValue {
+  string user_id = 1;
+  double version = 2;
+  optional string prev_state_hash = 3;
+  double key_epoch = 4;
+  string root_signing_key_fingerprint = 5;
+  string root_recovery_key_fingerprint = 6;
+  string user_encryption_key_fingerprint = 7;
+  repeated UserDeviceEntryValue devices = 8;
+  string key_envelopes_hash = 9;
+  optional string sealed_user_keyring_hash = 10;
+  string signed_at = 11;
+  string signer_kind = 12;
+  optional string signer_device_id = 13;
+  string signer_key_fingerprint = 14;
+}
+
+// A device a verified chain has held, as the chain's rules read it. `active`
+// says no state has removed it.
+//
+// The signing key is set for a device that may sign a state the request
+// holds: `signing_public_key` is its bytes, and `signing_public_key_error` is
+// what decoding the chain's spelling of it threw, which is then the refusal
+// of a state that device signs.
+message UserDeviceChainDeviceView {
+  string device_id = 1;
+  string signing_key_fingerprint = 2;
+  string encapsulation_key_fingerprint = 3;
+  string added_at = 4;
+  bool active = 5;
+  oneof signing_key {
+    bytes signing_public_key = 6;
+    string signing_public_key_error = 7;
+  }
+}
+
+// A chain verified from genesis to its head, as the chain's rules read it:
+// trusted evidence, without the public keys it holds. Whoever restores a
+// chain vouches for it. `head_state_hash` is absent for a chain that records
+// no state hash, and `key_epoch_fingerprints` holds the fingerprint of each
+// key epoch's user encryption key, oldest first.
+message UserDeviceChainView {
+  string user_id = 1;
+  string root_signing_key_fingerprint = 2;
+  string root_recovery_key_fingerprint = 3;
+  double head_version = 4;
+  double head_key_epoch = 5;
+  string head_user_encryption_key_fingerprint = 6;
+  optional string head_state_hash = 7;
+  repeated UserDeviceChainDeviceView devices = 8;
+  repeated string key_epoch_fingerprints = 9;
+}
+
+// `state` is a user device state; `signed` says it carries its signature.
+message NormalizeUserDeviceStateRequest {
+  ArtifactJson state = 1;
+  bool signed = 2;
+}
+
+// A state in canonical form. `signature` is the signature of a signed state,
+// which is any string that is not empty; it is absent for one with a lone
+// surrogate, which a Protobuf string cannot hold and the caller keeps.
+// `state_hash` is the SHA-256 a successor and every citation name, and
+// `signing_bytes` are the bytes the state's signature covers.
+message UserDeviceStateNormalized {
+  UserDeviceStateValue state = 1;
+  optional string signature = 2;
+  bytes state_hash = 3;
+  bytes signing_bytes = 4;
+}
+
+message NormalizeUserDeviceStateResponse {
+  oneof outcome {
+    UserDeviceStateNormalized value = 1;
+    KeyingRefusal refusal = 2;
+  }
+}
+
+// `state` is a signed user device state, and `signer_public_key` the key its
+// signature is to verify under. Whether that key may sign is not asked.
+message CheckUserDeviceStateSignatureRequest {
+  ArtifactJson state = 1;
+  bytes signer_public_key = 2;
+}
+
+// `value` is true when the signature's key and encoding hold: the signature
+// is then the one obligation.
+message CheckUserDeviceStateSignatureResponse {
+  repeated SignatureObligation obligations = 1;
+  oneof outcome {
+    bool value = 2;
+    KeyingRefusal refusal = 3;
+  }
+}
+
+// Whether `next` may follow `previous`, which is absent to ask of genesis.
+message UserDeviceStateTransitionRequest {
+  optional UserDeviceChainView previous = 1;
+  UserDeviceStateValue next = 2;
+}
+
+// `mismatch` names why the state may not follow, as `@tearleads/crypto`
+// spells it (`key_reuse`), and is empty if it may.
+message UserDeviceStateTransitionResponse {
+  string mismatch = 1;
+}
+
+// Links to read, in order, against `progress`, the chain verified so far
+// (absent to read genesis), under the pinned root identity.
+//
+// `whole_chain` says the links are a chain's and not one link: `progress` is
+// then held to the identity before any link is read, and a request with no
+// progress and no link is refused as a chain with no genesis.
+message VerifyUserDeviceChainRequest {
+  string user_id = 1;
+  bytes root_signing_public_key = 2;
+  bytes root_recovery_public_key = 3;
+  optional UserDeviceChainView progress = 4;
+  repeated ArtifactJson links = 5;
+  bool whole_chain = 6;
+}
+
+// A device a link adds, with keys proven against their signed fingerprints.
+// `removed_version` is set if a later link of the request removed it.
+message UserDeviceChainDeviceValue {
+  string device_id = 1;
+  string signing_public_key = 2;
+  string signing_key_fingerprint = 3;
+  string encapsulation_public_key = 4;
+  string encapsulation_key_fingerprint = 5;
+  string added_at = 6;
+  uint32 added_version = 7;
+  optional uint32 removed_version = 8;
+}
+
+// A key epoch a link opens.
+message UserDeviceChainKeyEpochValue {
+  uint32 key_epoch = 1;
+  string user_encryption_public_key = 2;
+  string user_encryption_key_fingerprint = 3;
+  uint32 opened_version = 4;
+}
+
+// What the links add to the chain they were read against: the new head
+// (absent if there was no link), each link's state hash in order (32 bytes
+// each, concatenated), and the devices and key epochs the links removed,
+// added, and opened.
+//
+// A device of the request's `progress` that a link removed is named by its
+// position in `progress.devices`: `removed_device_indexes` holds the
+// positions, and `removed_device_versions` the version that removed each.
+message UserDeviceChainAdvance {
+  optional UserDeviceStateValue head = 1;
+  bytes state_hashes = 2;
+  repeated uint32 removed_device_indexes = 3;
+  repeated uint32 removed_device_versions = 4;
+  repeated UserDeviceChainDeviceValue added_devices = 5;
+  repeated UserDeviceChainKeyEpochValue opened_key_epochs = 6;
+}
+
+// The obligations are the links' signatures, in order. A refusal reached at a
+// link follows the obligations of the links before it.
+message VerifyUserDeviceChainResponse {
+  repeated SignatureObligation obligations = 1;
+  oneof outcome {
+    UserDeviceChainAdvance value = 2;
+    KeyingRefusal refusal = 3;
   }
 }
