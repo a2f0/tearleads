@@ -221,7 +221,7 @@ test("a verification longer than a request carries is refused before it crosses"
       ...users(count).map((id) => userHead(id)),
     ],
   });
-  const crossed = spyOn(containerKeyingClient, "verifyContainerAccessManifest");
+  const dispatch = spyOn(defaultCoreTransport, "dispatch");
   const refusalOf = async (scene: Scene) => {
     const result = await verify(scene);
     expectVerificationError(result, "invalid_shape");
@@ -260,7 +260,7 @@ test("a verification longer than a request carries is refused before it crosses"
   ).toBe(
     "container access verification is larger than a keying request carries",
   );
-  expect(crossed).not.toHaveBeenCalled();
+  expect(dispatch).not.toHaveBeenCalled();
 });
 
 test("paths too long to cross with a verification cross as what each container allows", async () => {

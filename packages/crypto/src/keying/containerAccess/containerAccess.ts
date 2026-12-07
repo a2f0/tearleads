@@ -69,22 +69,13 @@ const EVENT_BOUND = listArtifactBound("access event");
 const MAX_VERIFICATION_JSON_LENGTH = 2 * MAX_KEYING_ARTIFACT_JSON_LENGTH;
 
 /** The verified values of a verification, each as the artifact it crosses as. */
-function encodeEvidence(evidence: ContainerAccessManifestEvidence) {
-  const path = (value: readonly unknown[] | undefined) =>
-    value && encodeArtifactJson(value, PATH_BOUND);
-  return {
-    body: encodeArtifactJson(evidence.body, BODY_BOUND),
-    event: encodeArtifactJson(evidence.event, EVENT_BOUND),
-    previousManifest: encodeArtifactJson(
-      evidence.previousManifest,
-      STATE_BOUND,
-    ),
-    previousContainerPath: path(evidence.previousContainerPath),
-    parentContainerPath: path(evidence.parentContainerPath),
-    destinationParentContainerPath: path(
-      evidence.destinationParentContainerPath,
-    ),
-  };
+interface EvidenceArtifacts {
+  readonly body: ArtifactJson;
+  readonly event: ArtifactJson;
+  readonly previousManifest: ArtifactJson;
+  readonly previousContainerPath: ArtifactJson | undefined;
+  readonly parentContainerPath: ArtifactJson | undefined;
+  readonly destinationParentContainerPath: ArtifactJson | undefined;
 }
 
 /** Whether artifacts are together no longer than one verification carries. */
@@ -98,9 +89,99 @@ function fitInOneVerification(
   return length <= MAX_VERIFICATION_JSON_LENGTH;
 }
 
+function refuseTooLong(): never {
+  return throwVerification(
+    "invalid_shape",
+    "container access verification is larger than a keying request carries",
+  );
+}
+
+type Paths = Pick<
+  ContainerAccessManifestEvidence,
+  | "destinationParentContainerPath"
+  | "parentContainerPath"
+  | "previousContainerPath"
+>;
+
+/**
+ * The evidence as it crosses. The body, the event, and the state before it
+ * cross whole or not at all. Paths that do not fit, each or beside the rest,
+ * cross as their containers and what the core answers each one's grants
+ * allow the event's signer: an ancestor's grants are then no part of this
+ * request.
+ */
+function encodeEvidence(
+  evidence: ContainerAccessManifestEvidence,
+  signerUserId: unknown,
+): EvidenceArtifacts {
+  const fixed = {
+    body: encodeArtifactJson(evidence.body, BODY_BOUND),
+    event: encodeArtifactJson(evidence.event, EVENT_BOUND),
+    previousManifest: encodeArtifactJson(
+      evidence.previousManifest,
+      STATE_BOUND,
+    ),
+  };
+  if (!fitInOneVerification(Object.values(fixed))) {
+    refuseTooLong();
+  }
+  const encodePaths = (
+    paths: Paths,
+    encode: (path: readonly unknown[]) => ArtifactJson | null,
+  ) => {
+    const encoded = {
+      previousContainerPath:
+        paths.previousContainerPath && encode(paths.previousContainerPath),
+      parentContainerPath:
+        paths.parentContainerPath && encode(paths.parentContainerPath),
+      destinationParentContainerPath:
+        paths.destinationParentContainerPath &&
+        encode(paths.destinationParentContainerPath),
+    };
+    const {
+      destinationParentContainerPath,
+      parentContainerPath,
+      previousContainerPath,
+    } = encoded;
+    // Null is a path that alone is too long to cross.
+    return destinationParentContainerPath !== null &&
+      parentContainerPath !== null &&
+      previousContainerPath !== null &&
+      fitInOneVerification([
+        ...Object.values(fixed),
+        destinationParentContainerPath,
+        parentContainerPath,
+        previousContainerPath,
+      ])
+      ? {
+          ...fixed,
+          destinationParentContainerPath,
+          parentContainerPath,
+          previousContainerPath,
+        }
+      : null;
+  };
+  const answered = (path: ContainerPathEvidenceEntry[] | undefined) =>
+    path && answerContainerPathGrants(path, signerUserId);
+  return (
+    encodePaths(evidence, encodeIfItFits) ??
+    encodePaths(
+      {
+        previousContainerPath: answered(evidence.previousContainerPath),
+        parentContainerPath: answered(evidence.parentContainerPath),
+        destinationParentContainerPath: answered(
+          evidence.destinationParentContainerPath,
+        ),
+      },
+      (path) => encodeArtifactJson(path, PATH_BOUND),
+    ) ??
+    refuseTooLong()
+  );
+}
+
 /** What of a verification crosses in its one call, and what is left. */
 interface Crossing {
-  readonly artifacts: ReturnType<typeof encodeEvidence>;
+  readonly artifacts: EvidenceArtifacts;
   /** The manifest as received, if it crosses with the rest. */
   readonly received: ArtifactJson | undefined;
   /** Whether a manifest was received that is read after the call. */
@@ -114,41 +195,12 @@ interface Crossing {
     | undefined;
 }
 
-/**
- * The evidence as it crosses. Paths that do not fit beside the rest cross as
- * their containers and what the core answers each one's grants allow the
- * event's signer: an ancestor's grants are then no part of this request.
- */
-function encodeEvidenceWithin(
-  evidence: ContainerAccessManifestEvidence,
-  signerUserId: unknown,
-): ReturnType<typeof encodeEvidence> {
-  const whole = encodeEvidence(evidence);
-  if (fitInOneVerification(Object.values(whole))) return whole;
-  const answered = (path: ContainerPathEvidenceEntry[] | undefined) =>
-    path && answerContainerPathGrants(path, signerUserId);
-  return encodeEvidence({
-    ...evidence,
-    previousContainerPath: answered(evidence.previousContainerPath),
-    parentContainerPath: answered(evidence.parentContainerPath),
-    destinationParentContainerPath: answered(
-      evidence.destinationParentContainerPath,
-    ),
-  });
-}
-
 function planCrossing(
   { checkpointPredecessors, event, localCheckpoint, manifest }: Input,
   evidence: ContainerAccessManifestEvidence,
 ): Crossing {
-  const artifacts = encodeEvidenceWithin(evidence, event.event.signerUserId);
+  const artifacts = encodeEvidence(evidence, event.event.signerUserId);
   const crossing = Object.values(artifacts);
-  if (!fitInOneVerification(crossing)) {
-    throwVerification(
-      "invalid_shape",
-      "container access verification is larger than a keying request carries",
-    );
-  }
   const encoded = manifest == null ? undefined : encodeIfItFits(manifest);
   const received =
     encoded && fitInOneVerification([...crossing, encoded])

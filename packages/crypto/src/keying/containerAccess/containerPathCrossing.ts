@@ -1,8 +1,9 @@
-import { listArtifactBound, required } from "../access/accessWire";
 import {
-  encodeArtifactJson,
-  MAX_KEYING_ARTIFACT_JSON_LENGTH,
-} from "../core/artifactJson";
+  encodeIfItFits,
+  listArtifactBound,
+  required,
+} from "../access/accessWire";
+import { encodeArtifactJson } from "../core/artifactJson";
 import { containerKeyingClient } from "../core/containerKeyingClient";
 import { recordArtifactBound } from "../core/coreKeying";
 import { throwCoreRefusal } from "../core/coreRefusal";
@@ -57,8 +58,25 @@ export function resolveContainerPathAccessInCore(input: {
   };
 }
 
-/** How much of a path crosses in one call that answers for its containers. */
-const MAX_PART_LENGTH = MAX_KEYING_ARTIFACT_JSON_LENGTH / 2;
+/**
+ * `items` as the consecutive parts that each cross in one call: all of them
+ * if `crosses` says they fit every bound of an artifact, and otherwise
+ * halves, split again until each does. One item that alone does not fit is a
+ * part of its own, for its caller's bound to refuse.
+ */
+export function partsThatCross<Item>(
+  items: readonly Item[],
+  crosses: (part: readonly Item[]) => boolean,
+): (readonly Item[])[] {
+  if (items.length <= 1 || crosses(items)) {
+    return [items];
+  }
+  const middle = Math.ceil(items.length / 2);
+  return [
+    ...partsThatCross(items.slice(0, middle), crosses),
+    ...partsThatCross(items.slice(middle), crosses),
+  ];
+}
 
 /**
  * `path` with each container's grants and cited principals replaced by what
@@ -70,30 +88,21 @@ export function answerContainerPathGrants(
   path: readonly ContainerPathEvidenceEntry[],
   userId: unknown,
 ): ContainerPathEvidenceEntry[] {
-  const answered: ContainerPathEvidenceEntry[] = [];
-  let part: ContainerPathEvidenceEntry[] = [];
-  let length = 0;
-  const flush = () => {
-    if (part.length === 0) return;
+  const parts = partsThatCross(path, (part) => encodeIfItFits(part) !== null);
+  return parts.flatMap((part) => {
     const { containerLevels } = resolveContainerPathAccessInCore({
       path: part,
       userId,
     });
-    for (const [index, { manifestHash, state }] of part.entries()) {
+    return part.map(({ manifestHash, state }, index) => {
       const { directGrants: _, ...where } = state;
       // `undefined` is no answer; the core's is a level or null.
       const level: unknown = required(containerLevels[index]);
-      answered.push({ manifestHash, state: where, level });
-    }
-    part = [];
-    length = 0;
-  };
-  for (const entry of path) {
-    const entryLength = JSON.stringify(entry)?.length ?? 0;
-    if (length + entryLength > MAX_PART_LENGTH) flush();
-    part.push(entry);
-    length += entryLength;
-  }
-  flush();
-  return answered;
+      return {
+        ...(manifestHash !== undefined && { manifestHash }),
+        state: where,
+        level,
+      };
+    });
+  });
 }

@@ -17,7 +17,7 @@ use crate::CoreError;
 use crate::keying::container::access::{ReferencedPrincipalKey, wire as access_wire};
 use crate::keying::container::grants::{
     self, ContainerAccessEventBody, ContainerAccessKeyState, ContainerAccessManifestInput,
-    ContainerAccessManifestState, wire,
+    ContainerAccessManifestState, ParentEdgeStanding, ParentHistoryPart, wire,
 };
 use crate::keying::enums::ContainerAccessLevel;
 use crate::keying::enums::ManagedPrincipalKind;
@@ -289,19 +289,11 @@ pub(super) fn resolve_path_access(
         ],
         |[path, user_id]| {
             let path = grants::ContainerPath::read(path)?;
-            let path = path.entries();
-            match (label, minimum) {
-                (Some(label), Some(minimum)) => {
-                    grants::require_container_path_user_access(path, label, minimum, user_id)?;
-                }
-                (Some(label), None) => grants::assert_container_path_integrity(path, label)?,
-                (None, _) => {}
-            }
+            let access = grants::container_path_access(path.entries(), user_id, label, minimum)?;
             Ok(ContainerPathAccess {
-                level: level_json(grants::resolve_container_path_user_access_level(
-                    path, user_id,
-                )?)?,
-                container_levels: grants::container_path_entry_access_levels(path, user_id)?
+                level: level_json(access.level)?,
+                container_levels: access
+                    .container_levels
                     .into_iter()
                     .map(level_json)
                     .collect::<KeyingResult<_>>()?,
@@ -320,14 +312,17 @@ pub(super) fn verify_parent_edge(
     request: &VerifyContainerParentEdgeRequest,
 ) -> Result<VerifyContainerParentEdgeResponse, CoreError> {
     use tearleads_proto::v1::verify_container_parent_edge_response::Outcome;
-    let answer = read_artifact(
-        request.edge.as_ref(),
-        "edge",
-        grants::verify_container_parent_edge,
-    )?;
+    let part = ParentHistoryPart {
+        cited_before: request.cited_before,
+        more: request.more,
+    };
+    let answer = read_artifact(request.edge.as_ref(), "edge", |edge| {
+        grants::verify_container_parent_edge(edge, part)
+    })?;
     Ok(VerifyContainerParentEdgeResponse {
         outcome: Some(match answer {
-            Ok(()) => Outcome::Value(ContainerParentEdgeHeld {}),
+            Ok(ParentEdgeStanding::Held) => Outcome::Value(ContainerParentEdgeHeld {}),
+            Ok(ParentEdgeStanding::Pending { cited }) => Outcome::CitedPending(cited),
             Err(refusal) => Outcome::Refusal(refusal.into()),
         }),
     })

@@ -327,13 +327,62 @@ pub fn resolve_container_path_user_access_level<'t>(
     path: &[ContainerPathEntry<'t>],
     user_id: JsValue<'t>,
 ) -> KeyingResult<Option<JsValue<'t>>> {
-    let mut highest = None;
-    for manifest in path {
-        if let Some(level) = entry_access_level(manifest, user_id)? {
-            highest = Some(higher(highest, level));
-        }
+    container_path_access(path, user_id, None, None).map(|access| access.level)
+}
+
+/// What a path allows a user.
+#[derive(Debug, Clone)]
+pub struct ContainerPathAccess<'t> {
+    /// The most the path allows the user, as the grant that allows it holds
+    /// the level; `None` if no grant reaches the user.
+    pub level: Option<JsValue<'t>>,
+    /// The same for each container, by its own grants, in the path's order.
+    pub container_levels: Vec<Option<JsValue<'t>>>,
+}
+
+/// Reads what `path` allows `user_id` once, under the checks its caller
+/// names: with `label`, [`assert_container_path_integrity`]; with `minimum`
+/// too, `requireContainerPathUserAccess`.
+///
+/// # Errors
+///
+/// With `minimum`, `missing_dependency` for an empty path; with `label`, the
+/// refusal of [`assert_container_path_integrity`]; then, with `minimum`,
+/// `unauthorized` if the path allows the user less. A plain error for
+/// evidence that is not a path's.
+pub fn container_path_access<'t>(
+    path: &[ContainerPathEntry<'t>],
+    user_id: JsValue<'t>,
+    label: Option<&str>,
+    minimum: Option<ContainerAccessLevel>,
+) -> KeyingResult<ContainerPathAccess<'t>> {
+    let named = label.unwrap_or("container");
+    if minimum.is_some() && path.is_empty() {
+        return missing(format!("{named} path is required"));
     }
-    Ok(highest)
+    if let Some(label) = label {
+        assert_container_path_integrity(path, label)?;
+    }
+    let container_levels = container_path_entry_access_levels(path, user_id)?;
+    let level = container_levels
+        .iter()
+        .flatten()
+        .fold(None, |highest, level| Some(higher(highest, *level)));
+    let allowed = minimum.is_none_or(|minimum| {
+        level.is_some_and(|level| {
+            container_access_level_value_rank(level) >= container_access_level_rank(minimum)
+        })
+    });
+    if let (false, Some(minimum)) = (allowed, minimum) {
+        return refuse(
+            KeyingVerificationCode::Unauthorized,
+            format!("{named} signer lacks {} access", minimum.as_str()),
+        );
+    }
+    Ok(ContainerPathAccess {
+        level,
+        container_levels,
+    })
 }
 
 /// `requireContainerPathUserAccess`: the path is sound and allows `user_id`
@@ -350,18 +399,5 @@ pub fn require_container_path_user_access<'t>(
     minimum: ContainerAccessLevel,
     user_id: JsValue<'t>,
 ) -> KeyingResult<()> {
-    if path.is_empty() {
-        return missing(format!("{label} path is required"));
-    }
-    assert_container_path_integrity(path, label)?;
-    let allowed = resolve_container_path_user_access_level(path, user_id)?.is_some_and(|level| {
-        container_access_level_value_rank(level) >= container_access_level_rank(minimum)
-    });
-    if !allowed {
-        return refuse(
-            KeyingVerificationCode::Unauthorized,
-            format!("{label} signer lacks {} access", minimum.as_str()),
-        );
-    }
-    Ok(())
+    container_path_access(path, user_id, Some(label), Some(minimum)).map(|_| ())
 }

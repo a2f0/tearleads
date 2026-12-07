@@ -320,7 +320,7 @@ fn a_parent_edge_is_held_or_refused() {
         VerifyContainerParentEdgeRequest, VerifyContainerParentEdgeResponse,
         verify_container_parent_edge_response::Outcome as Edge,
     };
-    let verify = |history: &str| {
+    let call = |history: &str, more: bool, cited_before: Option<bool>| {
         let edge = format!(
             r#"{{"child":{{"containerId":"child","manifestHash":"a2","parentContainerId":"root","parentManifestHash":"a1"}},"parentHistory":{history}}}"#
         );
@@ -328,21 +328,109 @@ fn a_parent_edge_is_held_or_refused() {
             &format!("{SERVICE}/VerifyContainerParentEdge"),
             &VerifyContainerParentEdgeRequest {
                 edge: Some(artifact(&edge)),
+                more,
+                cited_before,
             },
         )
         .unwrap()
         .outcome
     };
+    let refused = |outcome, code, message: &str| match outcome {
+        Some(Edge::Refusal(refusal)) => assert_verification_refusal(&refusal, code, message),
+        other => panic!("expected a refusal, got {other:?}"),
+    };
+    const ABSENT: &str = "container parent manifest hash is not present in parent history";
+    const OTHER: &str = "container parent edge history contains the wrong parent container";
+    let missing = KeyingVerificationCode::MissingDependency;
+
     assert!(matches!(
-        verify(r#"[["root","a0"],["root","a1"]]"#),
+        call(r#"[["root","a0"],["root","a1"]]"#, false, None),
         Some(Edge::Value(_))
     ));
-    match verify(r#"[["root","a0"]]"#) {
-        Some(Edge::Refusal(refusal)) => assert_verification_refusal(
+    refused(call(r#"[["root","a0"]]"#, false, None), missing, ABSENT);
+
+    // A part with more to follow holds nothing: it says what it has met.
+    assert!(matches!(
+        call(r#"[["root","a0"]]"#, true, None),
+        Some(Edge::CitedPending(false))
+    ));
+    assert!(matches!(
+        call(r#"[["root","a1"]]"#, true, Some(false)),
+        Some(Edge::CitedPending(true))
+    ));
+    assert!(matches!(
+        call(r#"[["root","a0"]]"#, true, Some(true)),
+        Some(Edge::CitedPending(true))
+    ));
+    // The last part decides, by what every part met.
+    assert!(matches!(
+        call(r#"[["root","a0"]]"#, false, Some(true)),
+        Some(Edge::Value(_))
+    ));
+    refused(
+        call(r#"[["root","a0"]]"#, false, Some(false)),
+        missing,
+        ABSENT,
+    );
+    // A manifest of another container is refused in whichever part holds it.
+    refused(
+        call(r#"[["other","a1"]]"#, true, Some(true)),
+        KeyingVerificationCode::ObjectMismatch,
+        OTHER,
+    );
+    // Only a whole history may be empty, and is refused for it.
+    refused(
+        call("[]", false, None),
+        missing,
+        "container parent edge requires parent manifest history",
+    );
+    assert!(matches!(
+        call("[]", false, Some(true)),
+        Some(Edge::Refusal(refusal)) if refusal.code == 0
+    ));
+}
+
+#[test]
+fn a_path_request_without_its_path_or_user_is_an_rpc_error() {
+    use tearleads_proto::v1::{
+        ResolveContainerPathAccessRequest, ResolveContainerPathAccessResponse,
+        VerifyContainerParentEdgeRequest, VerifyContainerParentEdgeResponse,
+        resolve_container_path_access_response::Outcome as Access,
+    };
+    let resolve = |request: &ResolveContainerPathAccessRequest| {
+        rpc_call::<_, ResolveContainerPathAccessResponse>(
+            &format!("{SERVICE}/ResolveContainerPathAccess"),
+            request,
+        )
+    };
+    let whole = ResolveContainerPathAccessRequest {
+        path: Some(artifact("[]")),
+        user_id: Some(artifact(r#""alice""#)),
+        label: Some("a move".to_owned()),
+        minimum_access_level: Some("read".to_owned()),
+    };
+    match resolve(&whole).unwrap().outcome {
+        Some(Access::Refusal(refusal)) => assert_verification_refusal(
             &refusal,
             KeyingVerificationCode::MissingDependency,
-            "container parent manifest hash is not present in parent history",
+            "a move path is required",
         ),
         other => panic!("expected a refusal, got {other:?}"),
     }
+    let without_path = ResolveContainerPathAccessRequest {
+        path: None,
+        ..whole.clone()
+    };
+    assert_malformed(&resolve(&without_path).unwrap_err(), "path is required");
+    let without_user = ResolveContainerPathAccessRequest {
+        user_id: None,
+        ..whole
+    };
+    assert_malformed(&resolve(&without_user).unwrap_err(), "user_id is required");
+    let without_edge = rpc_call::<_, VerifyContainerParentEdgeResponse>(
+        &format!("{SERVICE}/VerifyContainerParentEdge"),
+        &VerifyContainerParentEdgeRequest::default(),
+    )
+    .unwrap_err();
+    assert_malformed(&without_edge, "edge is required");
 }

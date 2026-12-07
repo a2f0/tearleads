@@ -58,7 +58,7 @@ type PathEntry = Pick<VerifiedContainerAccessManifest, "state"> & {
 
 /** One container of a path's evidence. */
 export interface ContainerPathEvidenceEntry {
-  readonly manifestHash: unknown;
+  readonly manifestHash?: unknown;
   /** The fields of the container's state the core reads. */
   readonly state: Readonly<Record<string, unknown>>;
   /** Each cited principal's type and id, and whether the user is a member. */
@@ -97,25 +97,38 @@ export function containerPathEvidence(
   }));
 }
 
+/** What the core reads of a container to hold the edge to its parent. */
+export function containerParentEdgeChild({
+  child,
+}: VerifyContainerParentEdgeInput): Readonly<Record<string, unknown>> {
+  return {
+    containerId: child.state.containerId,
+    manifestHash: child.manifestHash,
+    parentContainerId: child.state.parentContainerId,
+    parentManifestHash: child.state.parentManifestHash,
+  };
+}
+
+/** A parent's verified manifests, each as its container and its hash. */
+export function containerParentHistoryEvidence({
+  parentHistory,
+}: VerifyContainerParentEdgeInput): (readonly unknown[])[] {
+  return parentHistory.map((parent) => [
+    parent.state.containerId,
+    parent.manifestHash,
+  ]);
+}
+
 /**
  * A container and the history of its parent's manifests, as the core reads
  * them to hold the edge between the two.
  */
-export function containerParentEdgeEvidence({
-  child,
-  parentHistory,
-}: VerifyContainerParentEdgeInput): unknown {
+export function containerParentEdgeEvidence(
+  input: VerifyContainerParentEdgeInput,
+): unknown {
   return {
-    child: {
-      containerId: child.state.containerId,
-      manifestHash: child.manifestHash,
-      parentContainerId: child.state.parentContainerId,
-      parentManifestHash: child.state.parentManifestHash,
-    },
-    parentHistory: parentHistory.map((parent) => [
-      parent.state.containerId,
-      parent.manifestHash,
-    ]),
+    child: containerParentEdgeChild(input),
+    parentHistory: containerParentHistoryEvidence(input),
   };
 }
 

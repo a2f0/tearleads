@@ -540,16 +540,26 @@ message ResolveContainerPathAccessResponse {
 // `edge` is evidence: `{ child, parentHistory }`, the child holding its
 // `parentContainerId` and `parentManifestHash`, and the history one
 // `[containerId, manifestHash]` for each verified manifest of the parent.
+//
+// A history too long to cross whole crosses in consecutive parts. Every part
+// but the last sets `more`, and is answered with whether the manifest the
+// child cites has been met so far; every part but the first carries that as
+// `cited_before`.
 message VerifyContainerParentEdgeRequest {
   ArtifactJson edge = 1;
+  bool more = 2;
+  optional bool cited_before = 3;
 }
 
 // The child cites a manifest its parent has had.
 message ContainerParentEdgeHeld {}
 
+// `cited_pending` answers a request that had `more`: nothing is held yet, and
+// it says whether a part so far held the cited manifest.
 message VerifyContainerParentEdgeResponse {
   oneof outcome {
     ContainerParentEdgeHeld value = 1;
     KeyingRefusal refusal = 2;
+    bool cited_pending = 3;
   }
 }
