@@ -1,9 +1,5 @@
 import { encodeVersionVector, exportUpdatesSince } from "@tearleads/loro";
-import {
-  getDefaultContainerName,
-  readContainerMetadataValue,
-  writeContainerMetadataValue,
-} from "../../../workflows/container-contents/metadata/containerMetadataDocument";
+import { writeContainerMetadataValue } from "../../../workflows/container-contents/metadata/containerMetadataDocument";
 import {
   createDetachedContainerMetadataState,
   installDetachedContainerMetadataState,
@@ -17,6 +13,7 @@ import type {
   ContainerState,
 } from "../syncAgent";
 import type { ContainerContentsStoreState } from "../types";
+import { isContainerMetadataReady } from "../utils";
 
 type PersistSystemContainerIcon = (
   containerState: ContainerState,
@@ -30,6 +27,20 @@ function normalizeSystemContainerIcon(
   return icon?.trim() || null;
 }
 
+/**
+ * Gives a system folder its icon when the folder holds a different one.
+ *
+ * A remote folder whose metadata has not been downloaded is left alone, and
+ * reported as applied: its icon here is a placeholder, so there is nothing to
+ * compare, and the download brings the icon its creator wrote. Editing it now
+ * would race that download, in an order nothing fixes, and upload an edit
+ * decided from a placeholder.
+ *
+ * The edit writes the icon and nothing else. A name read back from the
+ * document and written again would be a second edit, and for a folder with no
+ * name yet it would be the placeholder default, which can then win over the
+ * creator's name on every device.
+ */
 export async function applySystemContainerIcon(input: {
   readonly containerState: ContainerState;
   readonly icon: string | null | undefined;
@@ -39,6 +50,7 @@ export async function applySystemContainerIcon(input: {
   readonly isCurrent?: ContainerWriteGuard | undefined;
 }): Promise<boolean> {
   const isCurrent = input.isCurrent ?? (() => true);
+  if (!isContainerMetadataReady(input.containerState)) return true;
   const icon = normalizeSystemContainerIcon(input.icon);
   const currentIcon = input.containerState.container.icon ?? null;
   if (currentIcon === icon) {
@@ -50,15 +62,8 @@ export async function applySystemContainerIcon(input: {
     input.containerState,
   );
   if (!isCurrent()) return false;
-  const metadata = readContainerMetadataValue(
-    persistenceCandidate.doc,
-    getDefaultContainerName(persistenceCandidate.container.parentId),
-  );
   const sourceVersionVector = encodeVersionVector(persistenceCandidate.doc);
-  writeContainerMetadataValue(persistenceCandidate.doc, {
-    ...metadata,
-    icon,
-  });
+  writeContainerMetadataValue(persistenceCandidate.doc, { icon });
   const update = exportUpdatesSince(
     persistenceCandidate.doc,
     sourceVersionVector,
