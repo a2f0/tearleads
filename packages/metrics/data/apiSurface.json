@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-07T01:12:54.083Z",
+  "generatedAt": "2026-12-07T03:44:48.605Z",
   "days": [
     {"date":"2026-03-21","revision":"ae9d6cd0c356e8aef1c664766046f77e4d73011d","endpoints":0},
     {"date":"2026-03-22","revision":"6e6203b00b116444b476537db2a66ff8b58f5fb2","endpoints":0},
@@ -242,6 +242,6 @@
     {"date":"2026-12-03","revision":"9b66cf6792cf449496877fca8ac80e5efa46e30a","endpoints":99,"removed":["PUT /blobs/stages/multipart/{stageId}/parts/{partNumber}/bytes"]},
     {"date":"2026-12-04","revision":"84c5c5252e328dbd257b375e24f24804afcd5eaa","endpoints":106,"added":["POST /auth/device-pairing","GET /auth/device-pairing/{pairingId}","DELETE /auth/device-pairing/{pairingId}","POST /auth/device-pairing/{pairingId}/complete","GET /auth/device-pairing/{pairingId}/status","GET /documents/{documentId}/dek-log","GET /root/jobs","GET /root/jobs/{jobId}/runs","GET /root/jobs/{jobId}/runs/{runId}"],"removed":["GET /containers/{containerId}/replacement-authorizations/{replacesOrganizationId}","POST /documents/{documentId}/peer-owners/allow-restore"]},
     {"date":"2026-12-05","revision":"e5dc1d6438078c03be1052bc4fd9c14f9b16b705","endpoints":101,"removed":["POST /documents/{documentId}/baseline-stages","GET /documents/{documentId}/baseline-stages/{baselineId}","DELETE /documents/{documentId}/baseline-stages/{baselineId}","PUT /documents/{documentId}/baseline-stages/{baselineId}/segments/{segmentIndex}","PUT /documents/{documentId}/baseline-stages/{baselineId}/segments/{segmentIndex}/write-header"]},
-    {"date":"2026-12-06","revision":"b3a228c21921457341c27cc17b4eec1b998e9ef7","endpoints":104,"added":["GET /documents/{documentId}/attachments/recoverable","GET /documents/{documentId}/attachments/recoverable/{blobId}/bytes","GET /documents/{documentId}/attachments/recoverable/{blobId}/download"]}
+    {"date":"2026-12-06","revision":"e2cd2f1a95e023a4447558cafd497f1e40419758","endpoints":104,"added":["GET /documents/{documentId}/attachments/recoverable","GET /documents/{documentId}/attachments/recoverable/{blobId}/bytes","GET /documents/{documentId}/attachments/recoverable/{blobId}/download"]}
   ]
 }
