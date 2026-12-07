@@ -3,6 +3,7 @@ import { isPlainObject } from "@tearleads/validators/isPlainObject";
 import {
   MAX_DOCUMENT_SYNC_AUTHORIZATION_PATH_REFS,
   MAX_DOCUMENT_SYNC_CONTENT_KEY_TARGETS,
+  MAX_SEALED_DOCUMENT_CONTENT_KEY_KEYRING_BASE64_LENGTH,
   SHA256_HEX_LENGTH,
 } from "@tearleads/validators/util";
 import {
@@ -213,15 +214,17 @@ interface SealedTextInParts {
   readonly decodedBytes: number;
 }
 
-/** A keyring as it crosses. */
-export interface CrossedKeyring {
-  /** The keyring, with a stand-in for a sealed text that crossed in parts. */
-  readonly keyring: ArtifactJson;
-  /** Set when the sealed text crossed in parts. */
-  readonly sealedInParts?: SealedTextInParts;
-  /** The sealed text that crossed in parts: read once, and used as read. */
-  readonly sealed?: string;
-}
+/**
+ * A keyring as it crosses: whole, or with a stand-in for a sealed text that
+ * crosses in parts. `sealed` is that text: read once, and used as read.
+ */
+export type CrossedKeyring =
+  | { readonly kind: "whole"; readonly keyring: ArtifactJson }
+  | {
+      readonly kind: "in-parts";
+      readonly keyring: ArtifactJson;
+      readonly sealed: string;
+    };
 
 /**
  * Sends `sealed` to the core in parts and adds up what they spell. The core
@@ -250,40 +253,82 @@ function measureSealedText(sealed: string): SealedTextInParts {
 }
 
 /**
+ * `keyring` with `value` as its `sealed` property, and every other property
+ * as it is: its accessors are not called, and its keys that are not
+ * enumerable or are symbols stay, so the core reads the keys `keyring` has.
+ */
+function withSealed(
+  keyring: Record<string, unknown>,
+  sealed: PropertyDescriptor,
+  value: unknown,
+): unknown {
+  return Object.create(Object.getPrototypeOf(keyring), {
+    ...Object.getOwnPropertyDescriptors(keyring),
+    sealed: {
+      value,
+      enumerable: sealed.enumerable ?? false,
+      writable: true,
+      configurable: true,
+    },
+  });
+}
+
+/**
  * `keyring` as it crosses into the core. A keyring whose `sealed` property
- * holds a long string crosses with a stand-in there, and the string in
- * parts; the stand-in keeps every other property as it was, so the core
- * reads the keys and values `keyring` has. Any other value crosses whole,
- * and is refused as oversized if it is too long to.
+ * holds a long string crosses with a stand-in there; its text is measured in
+ * parts when the request that carries it is written. Any other value crosses
+ * whole, and is refused as oversized if it is too long to. The `sealed`
+ * property is read once, whether it is a value or an accessor.
  */
 export function crossKeyring(keyring: unknown): CrossedKeyring {
   const sealed = isPlainObject(keyring)
     ? Object.getOwnPropertyDescriptor(keyring, "sealed")
     : undefined;
-  const text: unknown = sealed?.value;
-  if (
-    sealed === undefined ||
-    typeof text !== "string" ||
-    text.length <= MAX_INLINE_SEALED_LENGTH
-  ) {
-    return { keyring: encodeArtifactJson(keyring, INLINE_KEYRING_BOUND) };
+  if (!isPlainObject(keyring) || sealed === undefined) {
+    return {
+      kind: "whole",
+      keyring: encodeArtifactJson(keyring, INLINE_KEYRING_BOUND),
+    };
   }
-  const standIn: unknown = Object.create(Object.getPrototypeOf(keyring), {
-    ...Object.getOwnPropertyDescriptors(keyring),
-    sealed: { ...sealed, value: SEALED_STAND_IN },
-  });
+  const text: unknown = Reflect.get(keyring, "sealed");
+  if (typeof text !== "string" || text.length <= MAX_INLINE_SEALED_LENGTH) {
+    return {
+      kind: "whole",
+      keyring: encodeArtifactJson(
+        withSealed(keyring, sealed, text),
+        INLINE_KEYRING_BOUND,
+      ),
+    };
+  }
+  // No keyring is sealed at an epoch past the last, so no sealed text is
+  // longer than that epoch's: a longer one is refused before it is measured.
+  if (text.length > MAX_SEALED_DOCUMENT_CONTENT_KEY_KEYRING_BASE64_LENGTH) {
+    KEYRING_RECORD_BOUND.refuseOversize();
+  }
   return {
-    keyring: encodeArtifactJson(standIn, KEYRING_RECORD_BOUND),
-    sealedInParts: measureSealedText(text),
+    kind: "in-parts",
+    keyring: encodeArtifactJson(
+      withSealed(keyring, sealed, SEALED_STAND_IN),
+      KEYRING_RECORD_BOUND,
+    ),
     sealed: text,
   };
 }
 
-/** The request fields a crossed keyring fills, under the name `field`. */
-export function sealedInPartsField(
+/** The text of a keyring whose sealed text crossed in parts. */
+export function sealedTextOf(crossed: CrossedKeyring): string | undefined {
+  return crossed.kind === "in-parts" ? crossed.sealed : undefined;
+}
+
+/**
+ * The request field that says what a crossed keyring's sealed text came to:
+ * none for a keyring that crossed whole, and the measure of one that did
+ * not, taken here.
+ */
+export function measuredSealedText(
   crossed: CrossedKeyring,
 ): { sealedInParts: SealedTextInParts } | Record<string, never> {
-  return crossed.sealedInParts === undefined
-    ? {}
-    : { sealedInParts: crossed.sealedInParts };
+  return crossed.kind === "in-parts"
+    ? { sealedInParts: measureSealedText(crossed.sealed) }
+    : {};
 }

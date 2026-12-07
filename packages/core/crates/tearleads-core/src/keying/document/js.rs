@@ -30,14 +30,23 @@ pub(super) fn is_str(value: JsValue<'_>, text: &str) -> bool {
 /// `left === right`. Two arrays or two objects are never the same one here:
 /// each crossed as a value of its own.
 pub(super) fn strictly_equal(left: JsValue<'_>, right: JsValue<'_>) -> bool {
-    if let (Some(left), Some(right)) = (left.well_formed_str(), right.well_formed_str()) {
-        return left == right;
+    if left.is_string() || right.is_string() {
+        return match (left.well_formed_str(), right.well_formed_str()) {
+            (Some(left), Some(right)) => left == right,
+            // A string with a lone surrogate is not one without, and is no
+            // value of another type. Only two such strings are read to be
+            // compared, by their code units.
+            (None, None) => left
+                .as_string()
+                .zip(right.as_string())
+                .is_some_and(|(left, right)| left == right),
+            _ => false,
+        };
     }
     match (left.classify(), right.classify()) {
         (JsType::Undefined, JsType::Undefined) | (JsType::Null, JsType::Null) => true,
         (JsType::Bool(left), JsType::Bool(right)) => left == right,
         (JsType::Number(left), JsType::Number(right)) => same_number(left, right),
-        (JsType::String(left), JsType::String(right)) => left == right,
         _ => false,
     }
 }

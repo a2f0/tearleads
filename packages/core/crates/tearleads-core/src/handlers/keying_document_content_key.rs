@@ -68,11 +68,23 @@ fn bridge_view(
     }
 }
 
-fn sealed_text(in_parts: Option<&proto::SealedKeyringTextInParts>) -> SealedText {
-    in_parts.map_or(SealedText::Whole, |parts| SealedText::InParts {
-        canonical: parts.canonical,
-        decoded_bytes: u64::from(parts.decoded_bytes),
-    })
+/// How a request says its keyring's sealed text crossed. Only the bundle
+/// verifier answers a request whose text is not measured yet.
+fn sealed_text(
+    in_parts: Option<&proto::SealedKeyringTextInParts>,
+    may_be_pending: bool,
+) -> Result<SealedText, CoreError> {
+    match in_parts {
+        None => Ok(SealedText::Whole),
+        Some(parts) if !parts.pending => Ok(SealedText::InParts {
+            canonical: parts.canonical,
+            decoded_bytes: u64::from(parts.decoded_bytes),
+        }),
+        Some(_) if may_be_pending => Ok(SealedText::Unmeasured),
+        Some(_) => Err(CoreError::InvalidArgument(
+            "sealed_in_parts must be measured".to_owned(),
+        )),
+    }
 }
 
 fn refusal_of(answer: KeyingResult<()>) -> Option<proto::KeyingRefusal> {
@@ -143,6 +155,7 @@ pub(super) fn verify_bundle(
     request: &proto::VerifyDocumentContentKeyBundleRequest,
 ) -> Result<proto::VerifyDocumentContentKeyBundleResponse, CoreError> {
     use proto::verify_document_content_key_bundle_response::Outcome;
+    let sealed_text = sealed_text(request.sealed_in_parts.as_ref(), true)?;
     let mut obligations = Obligations::new();
     let answer = read_artifacts(
         [
@@ -165,10 +178,15 @@ pub(super) fn verify_bundle(
                     require_sealed_keyring: expected
                         .as_record()
                         .map_or(expected, |expected| expected.get("requireSealedKeyring")),
-                    sealed_text: sealed_text(request.sealed_in_parts.as_ref()),
+                    sealed_text,
                 },
                 &mut obligations,
             )?;
+            // With the sealed text unmeasured nothing is accepted: the
+            // answer names the signature, and holds no bundle to build on.
+            if sealed_text == SealedText::Unmeasured {
+                return Ok(proto::DocumentContentKeyBundleVerified::default());
+            }
             let unhashed = verified.unhashed_sealed_keyring.as_ref();
             Ok(proto::DocumentContentKeyBundleVerified {
                 bundle: Some(bundle_view(&verified.bundle)),
@@ -192,11 +210,9 @@ pub(super) fn normalize_keyring(
     request: &proto::NormalizeDocumentContentKeyKeyringRequest,
 ) -> Result<proto::NormalizeDocumentContentKeyKeyringResponse, CoreError> {
     use proto::normalize_document_content_key_keyring_response::Outcome;
+    let sealed_text = sealed_text(request.sealed_in_parts.as_ref(), false)?;
     let answer = read_artifact(request.keyring.as_ref(), "keyring", |keyring| {
-        let keyring = DocumentContentKeyKeyring::normalize(
-            keyring,
-            sealed_text(request.sealed_in_parts.as_ref()),
-        )?;
+        let keyring = DocumentContentKeyKeyring::normalize(keyring, sealed_text)?;
         keyring.guard()?;
         Ok(keyring_view(&keyring))
     })?;
@@ -228,12 +244,9 @@ pub(super) fn keyring_hash(
 pub(super) fn check_sealed_keyring_length(
     request: &proto::CheckSealedDocumentContentKeyKeyringLengthRequest,
 ) -> Result<proto::CheckSealedDocumentContentKeyKeyringLengthResponse, CoreError> {
+    let sealed_text = sealed_text(request.sealed_in_parts.as_ref(), false)?;
     let answer = read_artifact(request.keyring.as_ref(), "keyring", |keyring| {
-        document::assert_sealed_keyring_length(
-            keyring,
-            request.content_key_epoch,
-            sealed_text(request.sealed_in_parts.as_ref()),
-        )
+        document::assert_sealed_keyring_length(keyring, request.content_key_epoch, sealed_text)
     })?;
     Ok(proto::CheckSealedDocumentContentKeyKeyringLengthResponse {
         refusal: refusal_of(answer),

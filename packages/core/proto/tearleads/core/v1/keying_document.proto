@@ -112,14 +112,21 @@ message DocumentContentKeyBundleSigningInputResponse {
 }
 
 // What the caller measured of a sealed keyring's `sealed` text when the text
-// is too long to cross in one request: the caller sent it in parts
-// (`MeasureSealedDocumentContentKeyKeyringPart`) and the keyring crossed with
+// is too long to cross in one request: the caller sends it in parts
+// (`MeasureSealedDocumentContentKeyKeyringPart`) and the keyring crosses with
 // a stand-in in its place. `canonical` says every part was canonical base64
 // and none but the last was padded; `decoded_bytes` is the bytes the parts
 // spell together.
+//
+// `pending` says the caller has not measured the text yet. Only
+// `VerifyDocumentContentKeyBundle` takes it: a caller measures megabytes only
+// for a bundle whose signature holds, so it first asks with the text pending,
+// checks the signature it is answered with, and asks again with the text
+// measured. An answer to a request with the text pending holds no value.
 message SealedKeyringTextInParts {
   bool canonical = 1;
   uint32 decoded_bytes = 2;
+  bool pending = 3;
 }
 
 // `bundle` is a signed document content-key bundle and `signer_public_key`
@@ -144,7 +151,8 @@ message VerifyDocumentContentKeyBundleRequest {
   optional SealedKeyringTextInParts sealed_in_parts = 7;
 }
 
-// The verified bundle and its hash. `sealed_keyring` is set when the request
+// The verified bundle and its hash, both unset in the answer to a request
+// whose keyring's `sealed` text was pending. `sealed_keyring` is set when the request
 // said its keyring's `sealed` text crossed in parts: the keyring's other
 // fields as normalized, and the refusal the verifier gives when the keyring,
 // hashed with that text, is not the bundle's `sealed_keyring_hash`. The

@@ -24,8 +24,8 @@ import {
   type BundleView,
   crossKeyring,
   keyringFromView,
+  measuredSealedText,
   outcomeValue,
-  sealedInPartsField,
   signedBundleFromView,
   unsignedBundleFromView,
 } from "./documentContentKeyWire";
@@ -142,17 +142,54 @@ function expectations(
   );
 }
 
+type VerifyAnswer = ReturnType<
+  typeof documentKeyingClient.verifyDocumentContentKeyBundle
+>;
+
+/** What a request says of a sealed text that crossed in parts. */
+type SealedInParts =
+  | { readonly pending: true }
+  | { readonly canonical: boolean; readonly decodedBytes: number };
+
+/**
+ * Checks the signature of a bundle whose keyring's sealed text is not
+ * measured yet: `first` is the core's answer with the text pending. Throws
+ * the refusal the verifier reached before the signature, or the signature's
+ * own.
+ */
+async function assertSignatureBeforeMeasuring(
+  first: VerifyAnswer,
+): Promise<void> {
+  if (first.obligations.length === 0) {
+    // No verifier accepts without a signature: this is its refusal.
+    throw keyingRefusalToError(
+      first.outcome.case === "refusal" ? first.outcome.value : undefined,
+    );
+  }
+  await settleKeyingOutcome<null>(first.obligations, {
+    case: "value",
+    value: null,
+  });
+}
+
 /**
  * Verifies a signed bundle in one call into the core, which answers with the
  * signature left to check and with what it found behind it: the bridge and
  * the keyring are held to the bundle only once its signature holds.
+ *
+ * A keyring whose sealed text is too long to cross with it takes megabytes
+ * of work to measure and to hash, which only a bundle whose signature holds
+ * is owed. So the core is first asked with the text pending: its answer
+ * names the signature, or is a refusal reached before it. With the signature
+ * checked, the text is measured, the core is asked again, and the keyring is
+ * hashed here, in pieces: the verifier's last check, which the core leaves.
  */
 export async function verifyDocumentContentKeyBundle(
   input: VerifyDocumentContentKeyBundleInput,
 ): Promise<KeyingVerificationResult<VerifiedDocumentContentKeyBundle>> {
   return runVerifier(async () => {
     const keyring = crossKeyring(input.sealedKeyring);
-    const response = documentKeyingClient.verifyDocumentContentKeyBundle({
+    const request = {
       bundle: encodeArtifactJson(input.bundle, BUNDLE_BOUND),
       signerPublicKey: input.signerPublicKey,
       expected: encodeArtifactJson(expectations(input), BUNDLE_BOUND),
@@ -162,16 +199,21 @@ export async function verifyDocumentContentKeyBundle(
         BRIDGE_BOUND,
       ),
       sealedKeyring: keyring.keyring,
-      ...sealedInPartsField(keyring),
-    });
+    };
+    const ask = (sealedInParts?: SealedInParts): VerifyAnswer =>
+      documentKeyingClient.verifyDocumentContentKeyBundle(
+        sealedInParts ? { ...request, sealedInParts } : request,
+      );
+    if (keyring.kind === "in-parts") {
+      await assertSignatureBeforeMeasuring(ask({ pending: true }));
+    }
+    const response = ask(measuredSealedText(keyring).sealedInParts);
     const verified = await settleKeyingOutcome<BundleVerifiedView>(
       response.obligations,
       response.outcome,
     );
     const bundle = signedBundleFromView(verified.bundle);
-    // A keyring whose sealed text crossed in parts is hashed here, in
-    // pieces: the core checked all else of it and left this, its last check.
-    if (keyring.sealed !== undefined) {
+    if (keyring.kind === "in-parts") {
       if (verified.sealedKeyring === undefined) {
         throw new Error(
           "@tearleads/core accepted a bundle without its sealed keyring",

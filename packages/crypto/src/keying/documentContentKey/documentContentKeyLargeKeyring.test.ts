@@ -1,6 +1,10 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
+import { defaultCoreTransport } from "@tearleads/core/wasm";
 import { base64ToBytes, bytesToBase64 } from "@tearleads/encoding";
-import { sealedDocumentContentKeyKeyringBytes } from "@tearleads/validators/util";
+import {
+  MAX_SEALED_DOCUMENT_CONTENT_KEY_KEYRING_BASE64_LENGTH,
+  sealedDocumentContentKeyKeyringBytes,
+} from "@tearleads/validators/util";
 import { toFingerprint } from "../../primitives/fingerprint";
 import { generateSigningKeyPair } from "../../signing/generateKeyPair";
 import { computeKeyingDomainHash } from "../core/canonical";
@@ -201,17 +205,39 @@ describe("a keyring whose sealed text crosses in parts", () => {
     ).toEqual(canonical);
   });
 
-  test("reads its sealed text once", () => {
-    let reads = 0;
-    const keyring = {
-      ...long,
-      get documentId() {
-        reads += 1;
-        return long.documentId;
-      },
-    };
-    expect(normalizeDocumentContentKeyKeyring(keyring)).toEqual(long);
-    expect(reads).toBe(1);
+  test("reads its sealed text once, as a value or through an accessor", () => {
+    for (const keyring of [long, vectorKeyring()]) {
+      let reads = 0;
+      const accessed = {
+        ...keyring,
+        get sealed() {
+          reads += 1;
+          return keyring.sealed;
+        },
+      };
+      expect(normalizeDocumentContentKeyKeyring(accessed)).toEqual(keyring);
+      expect(reads).toBe(1);
+    }
+  });
+
+  test("is refused unmeasured when no epoch seals a text so long", () => {
+    const tooLong = "A".repeat(
+      MAX_SEALED_DOCUMENT_CONTENT_KEY_KEYRING_BASE64_LENGTH + 4,
+    );
+    const dispatch = spyOn(defaultCoreTransport, "dispatch");
+    try {
+      expect(
+        refusalOf(() =>
+          normalizeDocumentContentKeyKeyring({ ...long, sealed: tooLong }),
+        ),
+      ).toEqual([
+        "invalid_shape",
+        "document content-key keyring is larger than a keying request carries",
+      ]);
+      expect(dispatch).not.toHaveBeenCalled();
+    } finally {
+      dispatch.mockRestore();
+    }
   });
 });
 
@@ -287,6 +313,61 @@ describe("a bundle whose keyring crosses in parts", () => {
     expect(forged.ok).toBe(false);
     if (!forged.ok) {
       expect(forged.error.code).toBe("signature_mismatch");
+    }
+  });
+
+  /** The methods of the core `run` calls, in order. */
+  async function methodsCalled(run: () => Promise<unknown>): Promise<string[]> {
+    const methods: string[] = [];
+    const dispatch = defaultCoreTransport.dispatch;
+    const spy = spyOn(defaultCoreTransport, "dispatch").mockImplementation(
+      (request) => {
+        // A request starts with its method, read here before the transport
+        // has the bytes.
+        const text = new TextDecoder().decode(request.subarray(0, 120));
+        const method = [
+          "MeasureSealedDocumentContentKeyKeyringPart",
+          "VerifyDocumentContentKeyBundle",
+          "MlDsa87Verify",
+        ].find((name) => text.includes(`/${name}`));
+        methods.push(method ?? text);
+        return dispatch(request);
+      },
+    );
+    try {
+      await run();
+      return methods;
+    } finally {
+      spy.mockRestore();
+    }
+  }
+
+  test("has its keyring measured only once its signature holds", async () => {
+    const input = await signedInput();
+    const measure = "MeasureSealedDocumentContentKeyKeyringPart";
+    expect(
+      (await methodsCalled(() => verifyDocumentContentKeyBundle(input))).filter(
+        (method) => method === measure,
+      ).length,
+    ).toBeGreaterThan(3);
+
+    const tampered = base64ToBytes(input.bundle.signature);
+    tampered[0] = (tampered[0] ?? 0) ^ 1;
+    const forged = {
+      ...input,
+      bundle: { ...input.bundle, signature: bytesToBase64(tampered) },
+    };
+    expect(
+      await methodsCalled(() => verifyDocumentContentKeyBundle(forged)),
+    ).toEqual(["VerifyDocumentContentKeyBundle", "MlDsa87Verify"]);
+    const unexpected = { ...input, expectedDocumentId: "document-2" };
+    expect(
+      await methodsCalled(() => verifyDocumentContentKeyBundle(unexpected)),
+    ).toEqual(["VerifyDocumentContentKeyBundle"]);
+    const refused = await verifyDocumentContentKeyBundle(unexpected);
+    expect(refused.ok).toBe(false);
+    if (!refused.ok) {
+      expect(refused.error.code).toBe("object_mismatch");
     }
   });
 });

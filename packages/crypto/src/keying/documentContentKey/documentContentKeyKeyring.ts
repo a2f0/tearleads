@@ -38,8 +38,9 @@ import {
   KEYRING_RECORD_BOUND,
   type KeyringView,
   keyringFromView,
+  measuredSealedText,
   outcomeValue,
-  sealedInPartsField,
+  sealedTextOf,
 } from "./documentContentKeyWire";
 
 export {
@@ -98,9 +99,12 @@ function normalizeCrossedKeyring(
 ): DocumentContentKeyKeyring {
   const { outcome } = documentKeyingClient.normalizeDocumentContentKeyKeyring({
     keyring: crossed.keyring,
-    ...sealedInPartsField(crossed),
+    ...measuredSealedText(crossed),
   });
-  return keyringFromView(outcomeValue<KeyringView>(outcome), crossed.sealed);
+  return keyringFromView(
+    outcomeValue<KeyringView>(outcome),
+    sealedTextOf(crossed),
+  );
 }
 
 export function normalizeDocumentContentKeyKeyring(
@@ -125,7 +129,7 @@ export function assertSealedDocumentContentKeyKeyringLength(
     documentKeyingClient.checkSealedDocumentContentKeyKeyringLength({
       keyring: crossed.keyring,
       contentKeyEpoch: asDouble(contentKeyEpoch),
-      ...sealedInPartsField(crossed),
+      ...measuredSealedText(crossed),
     });
   if (refusal !== undefined) {
     throwCoreRefusal(refusal);
@@ -141,7 +145,7 @@ export async function computeDocumentContentKeyKeyringHash(
   value: unknown,
 ): Promise<string> {
   const crossed = crossKeyring(value);
-  if (crossed.sealed === undefined) {
+  if (crossed.kind === "whole") {
     const { outcome } = documentKeyingClient.documentContentKeyKeyringHash({
       keyring: crossed.keyring,
     });

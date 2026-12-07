@@ -52,6 +52,11 @@ pub enum SealedText {
         /// The bytes the parts spell together.
         decoded_bytes: u64,
     },
+    /// In parts that are not measured yet. Nothing is asked of the text, so
+    /// an answer reached with it is no acceptance: it says only what is
+    /// refused whatever the text is, and which signatures to check before
+    /// the text is worth measuring.
+    Unmeasured,
 }
 
 /// A sealed document content-key keyring as its normalizer returns it.
@@ -121,9 +126,10 @@ pub fn expected_sealed_keyring_bytes(content_key_epoch: f64) -> KeyingResult<usi
         .saturating_add(SEALED_DOCUMENT_CONTENT_KEY_KEYRING_AEAD_OVERHEAD_BYTES))
 }
 
-/// The bytes a sealed text spells, however it crossed. `Err` is the refusal
-/// of a text that is not canonical base64.
-fn sealed_bytes(sealed: JsValue<'_>, text: SealedText) -> KeyingResult<u64> {
+/// The bytes a sealed text spells, however it crossed, or `None` for one
+/// that is not measured yet. `Err` is the refusal of a text that is not
+/// canonical base64.
+fn sealed_bytes(sealed: JsValue<'_>, text: SealedText) -> KeyingResult<Option<u64>> {
     let decoded = match text {
         SealedText::Whole => sealed
             .well_formed_str()
@@ -133,12 +139,17 @@ fn sealed_bytes(sealed: JsValue<'_>, text: SealedText) -> KeyingResult<u64> {
             canonical,
             decoded_bytes,
         } => canonical.then_some(decoded_bytes),
+        SealedText::Unmeasured => return Ok(None),
     };
-    decoded.ok_or_else(sealed_not_canonical)
+    decoded.map(Some).ok_or_else(sealed_not_canonical)
 }
 
-fn has_length(decoded_bytes: u64, expected_bytes: usize) -> bool {
-    u64::try_from(expected_bytes).is_ok_and(|expected| expected == decoded_bytes)
+/// Whether a sealed text of `decoded_bytes` has the expected length. One
+/// that is not measured yet is not held to any.
+fn has_length(decoded_bytes: Option<u64>, expected_bytes: usize) -> bool {
+    decoded_bytes.is_none_or(|decoded| {
+        u64::try_from(expected_bytes).is_ok_and(|expected| expected == decoded)
+    })
 }
 
 /// The bytes one part of a sealed text spells: `text` is a part cut at a
@@ -212,7 +223,7 @@ impl<'t> DocumentContentKeyKeyring<'t> {
             iv: iv.as_str(),
             sealed: match text {
                 SealedText::Whole => record.get("sealed").well_formed_str(),
-                SealedText::InParts { .. } => None,
+                SealedText::InParts { .. } | SealedText::Unmeasured => None,
             },
         })
     }

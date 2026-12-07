@@ -165,6 +165,7 @@ fn in_parts(canonical: bool, decoded_bytes: usize) -> proto::SealedKeyringTextIn
     proto::SealedKeyringTextInParts {
         canonical,
         decoded_bytes: u32::try_from(decoded_bytes).unwrap(),
+        pending: false,
     }
 }
 
@@ -228,6 +229,31 @@ fn a_bundle_whose_keyring_crossed_in_parts_leaves_the_keyring_hash_to_its_caller
         KeyingVerificationCode::HashMismatch,
         "document content-key bundle sealedKeyringHash does not match sealed keyring",
     );
+
+    // With the text not measured yet, the answer names the signature to
+    // check first and holds nothing to accept.
+    let pending = proto::SealedKeyringTextInParts {
+        pending: true,
+        ..proto::SealedKeyringTextInParts::default()
+    };
+    request.sealed_in_parts = Some(pending);
+    let response = verify(&request);
+    assert_eq!(response.obligations.len(), 1);
+    assert_eq!(
+        response.outcome,
+        Some(Verified::Value(
+            proto::DocumentContentKeyBundleVerified::default()
+        ))
+    );
+    let unmeasured = rpc_call::<_, proto::NormalizeDocumentContentKeyKeyringResponse>(
+        &format!("{SERVICE}/NormalizeDocumentContentKeyKeyring"),
+        &proto::NormalizeDocumentContentKeyKeyringRequest {
+            keyring: Some(artifact(&stand_in)),
+            sealed_in_parts: Some(pending),
+        },
+    )
+    .unwrap_err();
+    assert_malformed(&unmeasured, "sealed_in_parts must be measured");
 
     // All else of the keyring is still checked before its hash is left over.
     request.sealed_in_parts = Some(in_parts(true, sealed_bytes(3)));
