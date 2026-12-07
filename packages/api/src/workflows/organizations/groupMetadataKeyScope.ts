@@ -1,6 +1,6 @@
 import type { DatabaseSession } from "@tearleads/api-shared/postgres";
 import { containerKeyEpochs, containers } from "@tearleads/api-shared/schema";
-import { deriveOrganizationMetadataContainerSystemSlot } from "@tearleads/validators/containerSystemSlot";
+import { deriveOrganizationMetadataContainerSystemSlot } from "@tearleads/crypto";
 import { eq } from "drizzle-orm";
 
 /**

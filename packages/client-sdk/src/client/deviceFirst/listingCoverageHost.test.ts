@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
+import { organizationRosterProfileContainerSystemSlot } from "@tearleads/crypto";
 import { encodeVersionVectorCounters } from "@tearleads/loro";
 import { createMockApiClient, createTestExecSql } from "@tearleads/test-utils";
-import { organizationRosterProfileContainerSystemSlot } from "@tearleads/validators/containerSystemSlot";
 import {
   createInternalRuntimeFixture,
   createWorkflowInputFixture,

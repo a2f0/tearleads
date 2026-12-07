@@ -1,5 +1,4 @@
-import { hkdf } from "@noble/hashes/hkdf.js";
-import { sha256 } from "@noble/hashes/sha2.js";
+import { hkdfSha256Key } from "../../primitives/hashClient";
 import { bytesToHex } from "../../primitives/hex";
 import { AES_256_KEY_BYTES } from "../../primitives/symmetric";
 import { serializeKeyingCanonicalJson } from "../core/canonical";
@@ -119,8 +118,7 @@ export function deriveDocumentContentKeyArtifactSealKey(input: {
       },
     }),
   );
-  return hkdf(
-    sha256,
+  return hkdfSha256Key(
     input.contentKey,
     DOCUMENT_CONTENT_RECORD_HKDF_SALT,
     info,

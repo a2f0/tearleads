@@ -1,7 +1,7 @@
 import type { DatabaseTransaction } from "@tearleads/api-shared/postgres";
 import { containers } from "@tearleads/api-shared/schema";
 import type { VerifiedContainerAccessManifest } from "@tearleads/crypto";
-import { deriveOrganizationMetadataContainerSystemSlot } from "@tearleads/validators/containerSystemSlot";
+import { deriveOrganizationMetadataContainerSystemSlot } from "@tearleads/crypto";
 import { eq, sql } from "drizzle-orm";
 import { intExpression, uuidValue } from "../../../../utils/postgresSql";
 import type { LiveContainerRow } from "../../liveContainerRows";

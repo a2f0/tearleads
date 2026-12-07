@@ -1,4 +1,7 @@
-import { createCoreServiceClient } from "@tearleads/core";
+import {
+  createHashServiceClient,
+  type HashServiceClient,
+} from "@tearleads/core";
 import {
   bytesToHex,
   createIncrementalSha256,
@@ -14,6 +17,7 @@ import {
   type OperationSpec,
   patternBytes,
   type SuiteContext,
+  sameBytes,
 } from "../suite";
 
 const CHUNK_BYTES = 4 * 1024;
@@ -26,6 +30,20 @@ function incrementalDigestHex(data: Uint8Array): string {
     hash.update(data.subarray(offset, offset + CHUNK_BYTES));
   }
   return bytesToHex(hash.digest());
+}
+
+/** The same chunks through the service, carrying the stream state per call. */
+function streamedDigest(hash: HashServiceClient, data: Uint8Array): Uint8Array {
+  let state: Uint8Array = new Uint8Array();
+  let offset = 0;
+  for (; offset + CHUNK_BYTES < data.byteLength; offset += CHUNK_BYTES) {
+    state = hash.sha256StreamUpdate({
+      state,
+      data: data.subarray(offset, offset + CHUNK_BYTES),
+    }).state;
+  }
+  return hash.sha256StreamFinalize({ state, data: data.subarray(offset) })
+    .digest;
 }
 
 /** Published vectors, so a baseline is never recorded for a wrong digest. */
@@ -55,43 +73,81 @@ function checkKnownVectors(): void {
   );
 }
 
-async function prepare({
-  transport,
-}: SuiteContext): Promise<readonly OperationSpec[]> {
-  const small = patternBytes(32);
-  const large = patternBytes(LARGE_BYTES);
-  const message = patternBytes(1024, 17, 3);
-  const key = patternBytes(32, 13, 1);
-  const salt = utf8.encode("tearleads.benchmark.hkdf-salt.v1");
-  const info = utf8.encode("tearleads.benchmark.hkdf-info.v1");
-  // An ML-KEM-1024 public key's length: the input most fingerprints hash.
-  const publicKey = patternBytes(1568, 29, 11);
+interface HashFixtures {
+  readonly small: Uint8Array;
+  readonly large: Uint8Array;
+  readonly message: Uint8Array;
+  readonly key: Uint8Array;
+  readonly salt: Uint8Array;
+  readonly info: Uint8Array;
+  readonly publicKey: Uint8Array;
+}
 
-  checkKnownVectors();
-  const core = createCoreServiceClient(transport);
+function buildFixtures(): HashFixtures {
+  return {
+    small: patternBytes(32),
+    large: patternBytes(LARGE_BYTES),
+    message: patternBytes(1024, 17, 3),
+    key: patternBytes(32, 13, 1),
+    salt: utf8.encode("tearleads.benchmark.hkdf-salt.v1"),
+    info: utf8.encode("tearleads.benchmark.hkdf-info.v1"),
+    // An ML-KEM-1024 public key's length: the input most fingerprints hash.
+    publicKey: patternBytes(1568, 29, 11),
+  };
+}
+
+/** `@tearleads/crypto` and `@tearleads/core` agree on every fixture. */
+async function checkAgainstCore(
+  hash: HashServiceClient,
+  { large, message, key, salt, info, publicKey }: HashFixtures,
+): Promise<void> {
   const largeHex = sha256Hex(large);
   crossCheck(
-    core.sha256({ data: large }).hex === largeHex,
+    bytesToHex(hash.sha256({ data: large }).digest) === largeHex,
     "SHA-256 differs between @tearleads/crypto and @tearleads/core",
   );
   crossCheck(
-    incrementalDigestHex(large) === largeHex,
+    incrementalDigestHex(large) === largeHex &&
+      bytesToHex(streamedDigest(hash, large)) === largeHex,
     "incremental SHA-256 differs from the one-shot digest",
   );
   crossCheck(
-    (await toFingerprint(publicKey)) === sha256Hex(publicKey),
-    "fingerprint differs from the SHA-256 hex digest",
+    (await toFingerprint(publicKey)) ===
+      bytesToHex(hash.sha256({ data: publicKey }).digest),
+    "fingerprint differs from the SHA-256 digest of @tearleads/core",
   );
+  crossCheck(
+    sameBytes(
+      hash.hmacSha256({ key, data: message }).tag,
+      hmacSha256(key, message),
+    ),
+    "HMAC-SHA256 differs between @tearleads/crypto and @tearleads/core",
+  );
+  crossCheck(
+    sameBytes(
+      hash.hkdfSha256({ ikm: key, salt, info, length: 64 }).okm,
+      hkdfSha256(key, salt, info, 64),
+    ),
+    "HKDF-SHA256 differs between @tearleads/crypto and @tearleads/core",
+  );
+}
 
+function sha256Operations(
+  hash: HashServiceClient,
+  { small, large, publicKey }: HashFixtures,
+): readonly OperationSpec[] {
   return [
     {
       id: "hash.sha256-32b",
       group: "SHA-256",
       label: "SHA-256 hex digest (32 B)",
       iterationsPerSample: 30000,
-      activeBackend: "js",
+      activeBackend: "rust-wasm",
       runActive: () => {
         sha256Hex(small);
+      },
+      runRust: () => {
+        hash.sha256({ data: small });
       },
     },
     {
@@ -99,9 +155,12 @@ async function prepare({
       group: "SHA-256",
       label: "SHA-256 hex digest (64 KB)",
       iterationsPerSample: 300,
-      activeBackend: "js",
+      activeBackend: "rust-wasm",
       runActive: () => {
         sha256Hex(large);
+      },
+      runRust: () => {
+        hash.sha256({ data: large });
       },
     },
     {
@@ -109,9 +168,12 @@ async function prepare({
       group: "SHA-256",
       label: "Incremental SHA-256 (64 KB in 4 KB chunks)",
       iterationsPerSample: 300,
-      activeBackend: "js",
+      activeBackend: "rust-wasm",
       runActive: () => {
         incrementalDigestHex(large);
+      },
+      runRust: () => {
+        streamedDigest(hash, large);
       },
     },
     {
@@ -119,19 +181,34 @@ async function prepare({
       group: "SHA-256",
       label: "Key fingerprint (1,568 B public key)",
       iterationsPerSample: 6000,
+      // `toFingerprint` is still WebCrypto: see the note on the suite.
       activeBackend: "js",
       runActive: async () => {
         await toFingerprint(publicKey);
       },
+      runRust: () => {
+        hash.sha256({ data: publicKey });
+      },
     },
+  ];
+}
+
+function keyedOperations(
+  hash: HashServiceClient,
+  { message, key, salt, info }: HashFixtures,
+): readonly OperationSpec[] {
+  return [
     {
       id: "hash.hmac-sha256",
       group: "HMAC-SHA256",
       label: "HMAC-SHA256 (32 B key, 1 KB message)",
       iterationsPerSample: 9000,
-      activeBackend: "js",
+      activeBackend: "rust-wasm",
       runActive: () => {
         hmacSha256(key, message);
+      },
+      runRust: () => {
+        hash.hmacSha256({ key, data: message });
       },
     },
     {
@@ -139,15 +216,37 @@ async function prepare({
       group: "HKDF-SHA256",
       label: "HKDF-SHA256 (32 B input, 64 B output)",
       iterationsPerSample: 12000,
-      activeBackend: "js",
+      activeBackend: "rust-wasm",
       runActive: () => {
         hkdfSha256(key, salt, info, 64);
+      },
+      runRust: () => {
+        hash.hkdfSha256({ ikm: key, salt, info, length: 64 });
       },
     },
   ];
 }
 
-/** Slice 1A: the `@noble/hashes` and WebCrypto digests behind `HashService`. */
+async function prepare({
+  transport,
+}: SuiteContext): Promise<readonly OperationSpec[]> {
+  const fixtures = buildFixtures();
+  const hash = createHashServiceClient(transport);
+  checkKnownVectors();
+  await checkAgainstCore(hash, fixtures);
+  return [
+    ...sha256Operations(hash, fixtures),
+    ...keyedOperations(hash, fixtures),
+  ];
+}
+
+/**
+ * Slice 1A: SHA-256, HMAC-SHA256, and HKDF-SHA256 on `HashService`.
+ *
+ * Fingerprints stay on WebCrypto. `toFingerprint` computes every canonical
+ * keying hash, and callers rely on its digest settling in a later task: with
+ * a synchronous digest the app's dual-pane restore tests stop converging.
+ */
 export const hashSuite: BenchmarkSuite = {
   id: "hash",
   label: "Hashing and key derivation",

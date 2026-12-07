@@ -2,11 +2,11 @@ import { afterAll, expect, test } from "bun:test";
 import { db } from "@tearleads/api-shared/postgres";
 import { containers, organizations, users } from "@tearleads/api-shared/schema";
 import {
+  deriveOrganizationMetadataContainerSystemSlot,
   generateKemSeedAndKeyPair,
   generateSigningSeedAndKeyPair,
   toFingerprint,
 } from "@tearleads/crypto";
-import { deriveOrganizationMetadataContainerSystemSlot } from "@tearleads/validators/containerSystemSlot";
 import { eq } from "drizzle-orm";
 import invariant from "invariant";
 import { createRegistrationRequestBody } from "../../../test/helpers/api";

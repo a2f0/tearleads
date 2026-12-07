@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { deriveOrganizationTrashSystemSlot } from "@tearleads/validators/containerSystemSlot";
+import { deriveOrganizationTrashSystemSlot } from "@tearleads/crypto";
 import { EXPLORER_TRASH_CONTAINER_NAME } from "../systemContainers";
 import { isContainerUnderTrash } from "./ExplorerSystemContainers";
 

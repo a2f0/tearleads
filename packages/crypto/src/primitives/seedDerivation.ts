@@ -1,6 +1,4 @@
-import { hkdf } from "@noble/hashes/hkdf.js";
-import { hmac } from "@noble/hashes/hmac.js";
-import { sha256 } from "@noble/hashes/sha2.js";
+import { hkdfSha256Key, hmacSha256Tag, sha256 } from "./hashClient";
 import { bytesToHex } from "./hex";
 
 const textEncoder = new TextEncoder();
@@ -19,7 +17,7 @@ export function hmacSha256(
   key: Uint8Array,
   data: string | Uint8Array,
 ): Uint8Array {
-  return new Uint8Array(hmac(sha256, key, toBytes(data)));
+  return hmacSha256Tag(key, toBytes(data));
 }
 
 /** HKDF-SHA256 derived bytes matching Node's `hkdfSync("sha256", ...)`. */
@@ -29,7 +27,5 @@ export function hkdfSha256(
   info: string | Uint8Array,
   length: number,
 ): Uint8Array {
-  return new Uint8Array(
-    hkdf(sha256, ikm, toBytes(salt), toBytes(info), length),
-  );
+  return hkdfSha256Key(ikm, toBytes(salt), toBytes(info), length);
 }

@@ -1,7 +1,7 @@
 import { db } from "@tearleads/api-shared/postgres";
 import { containerKeyEpochs, containers } from "@tearleads/api-shared/schema";
 import type { GroupMetadataKey } from "@tearleads/crypto";
-import { deriveOrganizationMetadataContainerSystemSlot } from "@tearleads/validators/containerSystemSlot";
+import { deriveOrganizationMetadataContainerSystemSlot } from "@tearleads/crypto";
 import { and, desc, eq } from "drizzle-orm";
 import invariant from "invariant";
 

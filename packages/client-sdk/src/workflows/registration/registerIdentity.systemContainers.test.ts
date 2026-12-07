@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test";
 import {
+  deriveOrganizationTrashSystemSlot,
   generateKemSeedAndKeyPair,
   generateSigningSeedAndKeyPair,
 } from "@tearleads/crypto";
-import { deriveOrganizationTrashSystemSlot } from "@tearleads/validators/containerSystemSlot";
 import { LEGAL_TERMS_VERSION } from "@tearleads/validators/legalTerms";
 import {
   documentCreateSeedSyncRequest,

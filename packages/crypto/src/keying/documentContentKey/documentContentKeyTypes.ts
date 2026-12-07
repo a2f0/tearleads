@@ -1,4 +1,4 @@
-import { sha256 } from "@noble/hashes/sha2.js";
+import { sha256 } from "../../primitives/hashClient";
 import { verifiedBrandValue } from "../core/keyingVerifiedBrand";
 
 export const DOCUMENT_CONTENT_KEY_PREDECESSOR_WRAP_SUITE =

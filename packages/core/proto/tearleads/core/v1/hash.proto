@@ -1,0 +1,71 @@
+syntax = "proto3";
+
+package tearleads.core.v1;
+
+// SHA-256 (FIPS 180-4), HMAC-SHA256 (RFC 2104), and HKDF-SHA256 (RFC 5869).
+service HashService {
+  rpc Sha256(Sha256Request) returns (Sha256Response);
+  rpc Sha256StreamUpdate(Sha256StreamUpdateRequest) returns (Sha256StreamUpdateResponse);
+  rpc Sha256StreamFinalize(Sha256StreamFinalizeRequest) returns (Sha256StreamFinalizeResponse);
+  rpc HmacSha256(HmacSha256Request) returns (HmacSha256Response);
+  rpc HkdfSha256(HkdfSha256Request) returns (HkdfSha256Response);
+}
+
+// One-shot SHA-256 over `data`.
+message Sha256Request {
+  bytes data = 1;
+}
+
+message Sha256Response {
+  reserved 2;
+  reserved "hex";
+
+  bytes digest = 1;
+}
+
+// Streaming SHA-256 for input that is not held as one buffer. The core keeps
+// no state between calls: the caller carries `state` from each response into
+// the next request. An empty `state` starts a new stream. A state is opaque,
+// valid only for the core build that produced it, and never persisted.
+message Sha256StreamUpdateRequest {
+  bytes state = 1;
+  bytes data = 2;
+}
+
+message Sha256StreamUpdateResponse {
+  bytes state = 1;
+}
+
+// Absorbs the final `data` (which may be empty) and returns the digest of
+// everything the stream absorbed.
+message Sha256StreamFinalizeRequest {
+  bytes state = 1;
+  bytes data = 2;
+}
+
+message Sha256StreamFinalizeResponse {
+  bytes digest = 1;
+}
+
+// HMAC-SHA256 over `data` with a `key` of any length.
+message HmacSha256Request {
+  bytes key = 1;
+  bytes data = 2;
+}
+
+message HmacSha256Response {
+  bytes tag = 1;
+}
+
+// HKDF-SHA256 extract-then-expand. An empty `salt` is the RFC 5869 default of
+// 32 zero bytes. `length` is the output size in bytes, at most 8,160.
+message HkdfSha256Request {
+  bytes ikm = 1;
+  bytes salt = 2;
+  bytes info = 3;
+  uint32 length = 4;
+}
+
+message HkdfSha256Response {
+  bytes okm = 1;
+}

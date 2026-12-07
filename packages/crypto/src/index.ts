@@ -501,6 +501,14 @@ export {
   type VerifiedOrganizationReplacementAuthorization,
   verifyOrganizationReplacementAuthorization,
 } from "./organization/organizationReplacement";
+export {
+  deriveOrganizationMetadataContainerSystemSlot,
+  deriveOrganizationRosterProfileContainerSystemSlot,
+  deriveOrganizationSystemSlot,
+  deriveOrganizationTrashSystemSlot,
+  listsContainerHeldDocuments,
+  organizationRosterProfileContainerSystemSlot,
+} from "./organization/organizationSystemSlot";
 export { compareCanonicalStrings } from "./primitives/canonicalOrdering";
 export { toFingerprint } from "./primitives/fingerprint";
 export { bytesToHex, hexToBytes } from "./primitives/hex";
