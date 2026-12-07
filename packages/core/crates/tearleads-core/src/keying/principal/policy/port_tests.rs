@@ -143,8 +143,8 @@ fn a_refusal_after_the_signatures_keeps_them() {
 }
 
 #[test]
-fn a_state_whose_signature_cannot_be_checked_is_recorded_with_none_and_ends_the_record() {
-    // No key for the signer of either state: one obligation, with no key.
+fn a_state_whose_signature_cannot_be_checked_refuses_the_chain_with_none_recorded() {
+    // No key for the signer of either state.
     let (answer, obligations) = verified(
         &with(
             &member_added(),
@@ -154,47 +154,32 @@ fn a_state_whose_signature_cannot_be_checked_is_recorded_with_none_and_ends_the_
         "snapshot",
         None,
     );
-    assert_eq!(answer, Ok(2));
-    let [unsigned] = obligations.as_slice() else {
-        panic!(
-            "expected one obligation, got {}",
-            obligations.as_slice().len()
-        );
-    };
     assert_eq!(
-        (unsigned.signature.len(), unsigned.public_key.len()),
-        (0, 0)
-    );
-    assert_eq!(
-        unsigned.failure,
-        refusal(
+        answer,
+        Err(refusal(
             KeyingVerificationCode::MissingDependency,
             "principal policy signer public key is unavailable",
-        )
+        ))
     );
+    assert_eq!(obligations.as_slice().len(), 0);
 
     // The second state's signature is no signature: the first state's is
-    // recorded, then the second's with none, under its signer's key.
+    // not recorded either, so no mathematics runs for a chain that is
+    // refused whatever it says.
     let args = member_added();
     // The current state is written ahead of the states before it.
     let second_signature = args.find(r#""signature":""#).unwrap();
     let mut unsigned_second = args.clone();
     unsigned_second.insert(second_signature + r#""signature":""#.len(), '!');
     let (answer, obligations) = snapshot(&unsigned_second);
-    assert_eq!(answer, Ok(2));
-    let [first, second] = obligations.as_slice() else {
-        panic!(
-            "expected two obligations, got {}",
-            obligations.as_slice().len()
-        );
-    };
-    assert_eq!(first.signature.len(), ML_DSA87_SIGNATURE_BYTES);
-    assert_eq!(second.signature.len(), 0);
-    assert_eq!(second.public_key.len(), ML_DSA87_PUBLIC_KEY_BYTES);
     assert_eq!(
-        second.failure.verification_code(),
-        Some(KeyingVerificationCode::SignatureMismatch)
+        answer,
+        Err(refusal(
+            KeyingVerificationCode::SignatureMismatch,
+            "principal policy state signature verification failed",
+        ))
     );
+    assert_eq!(obligations.as_slice().len(), 0);
 }
 
 #[test]

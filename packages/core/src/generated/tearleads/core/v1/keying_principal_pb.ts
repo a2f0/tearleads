@@ -747,14 +747,10 @@ export const PrincipalPolicyChainVerifiedSchema: GenMessage<PrincipalPolicyChain
 
 /**
  * The chain stands only if every obligation holds: the signature of each of
- * its states, oldest first, over that state's frame.
- *
- * An obligation with an empty `signature` is a state whose signature cannot
- * be checked: its signer's key was not given (`public_key` is empty too), or
- * its signature is not canonical base64 of a signature. Nothing is recorded
- * after it. The caller refuses with the `failure` of the first such
- * obligation before it checks any other signature, as the TypeScript read
- * every signature before it checked one.
+ * its states, oldest first, over that state's frame, under the key given for
+ * its signer. A state whose signer has no key, or whose signature is not
+ * canonical base64 of a signature, refuses the chain with no obligation: the
+ * TypeScript read every signature before it checked one.
  *
  * @generated from message tearleads.core.v1.VerifyPrincipalPolicyChainResponse
  */

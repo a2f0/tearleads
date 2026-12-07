@@ -132,38 +132,39 @@ fn signature_mismatch() -> KeyingRefusal {
 /// `verifyPrincipalPolicyChainSignatures`: records the signature of each
 /// state of `chain`, in order, as an obligation.
 ///
-/// The TypeScript reads a chain's signatures twice. Its first reading
+/// The TypeScript reads a chain's signatures twice, and its first reading
 /// refuses a state whose signer has no key, or whose signature is not
 /// canonical base64 of a signature, before any signature's mathematics
-/// runs. Such a state is recorded as an obligation with no signature, which
-/// no key verifies, and nothing after it is recorded: whoever discharges the
-/// obligations must refuse with the failure of the first that has no
-/// signature before it checks any other.
+/// runs. So every state's key and signature are read here before any
+/// obligation is recorded: such a state refuses the chain with no signature
+/// left to check.
+///
+/// # Errors
+///
+/// For the first state it applies to: `missing_dependency` for a signer
+/// with no key, or `signature_mismatch` for a signature that is none.
 pub fn require_policy_chain_signatures(
     chain: &[PolicyChainEntry<'_>],
     keys: &PolicySignerKeys<'_, '_>,
     obligations: &mut Obligations,
-) {
+) -> KeyingResult<()> {
+    let mut read = Vec::with_capacity(chain.len());
     for entry in chain {
         let state = &entry.state;
         let Some(public_key) =
             keys.key_for(state.signer_user_id, state.signer_user_key_fingerprint)
         else {
-            obligations.require(
-                Vec::new(),
-                Vec::new(),
-                &[],
-                KeyingRefusal::verification(
-                    KeyingVerificationCode::MissingDependency,
-                    "principal policy signer public key is unavailable",
-                ),
+            return refuse(
+                KeyingVerificationCode::MissingDependency,
+                "principal policy signer public key is unavailable",
             );
-            return;
         };
         let Some(signature) = entry.signature.and_then(decode_canonical_signature) else {
-            obligations.require(Vec::new(), Vec::new(), public_key, signature_mismatch());
-            return;
+            return Err(signature_mismatch());
         };
+        read.push((signature, public_key));
+    }
+    for (entry, (signature, public_key)) in chain.iter().zip(read) {
         obligations.require(
             signature,
             entry.frame.clone(),
@@ -171,4 +172,5 @@ pub fn require_policy_chain_signatures(
             signature_mismatch(),
         );
     }
+    Ok(())
 }

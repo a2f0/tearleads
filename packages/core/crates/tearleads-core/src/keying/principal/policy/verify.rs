@@ -210,15 +210,16 @@ pub struct VerifiedPolicyChain<'t> {
 /// input with no current artifacts: the chain, once the signature of each of
 /// its states holds.
 ///
-/// No signature is checked here. Each is recorded in `obligations`, as
-/// [`require_policy_chain_signatures`] says, and the answer stands only if
-/// every one holds. A refusal that leaves `obligations` empty was reached
-/// before any signature; any other was reached after the last.
+/// No signature is checked here. Each is recorded in `obligations`, and the
+/// answer stands only if every one holds. A refusal that records no
+/// signature was reached before any was checked; any other was reached
+/// after the last.
 ///
 /// # Errors
 ///
 /// As the TypeScript refuses, in its order: the signer keys, the chain's
-/// length, the external authority, each entry and its link, and then, behind
+/// length, the external authority, each entry and its link, a state whose
+/// signature cannot be checked, and then, behind
 /// the signatures, the expected reference, the local checkpoint, the
 /// payload, and the member envelopes. An error that is no
 /// `KeyingVerificationError` is `invalid_shape` with its message, as
@@ -232,7 +233,7 @@ pub fn verify_principal_policy<'t>(
         Ok((keys, verify_chain(input)?))
     };
     let (keys, chain) = before_signatures().map_err(as_verifier_refusal)?;
-    require_policy_chain_signatures(&chain, &keys, obligations);
+    require_policy_chain_signatures(&chain, &keys, obligations)?;
     let after_signatures = || {
         let Some(current) = chain.last() else {
             return refuse(

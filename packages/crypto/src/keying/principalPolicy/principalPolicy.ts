@@ -64,18 +64,15 @@ async function settlePolicyChain(
   });
   // An accepted chain stands on one signature for each of its states, each
   // under a key its caller gave: an answer that names any other is a fault.
-  // An obligation with no signature is a state the discharge refuses.
   const { obligations } = response;
   const everyStateIsSigned =
     obligations.length === chain.length &&
-    obligations.every(({ publicKey }) =>
-      crossed.signerPublicKeys.some((key) => areTheSameBytes(key, publicKey)),
+    obligations.every(
+      ({ signature, publicKey }) =>
+        signature.byteLength > 0 &&
+        crossed.signerPublicKeys.some((key) => areTheSameBytes(key, publicKey)),
     );
-  if (
-    response.outcome.case === "value" &&
-    !obligations.some(({ signature }) => signature.byteLength === 0) &&
-    !everyStateIsSigned
-  ) {
+  if (response.outcome.case === "value" && !everyStateIsSigned) {
     throw new Error(
       "@tearleads/core accepted a principal policy chain without its signatures",
     );

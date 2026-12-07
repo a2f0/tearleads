@@ -255,15 +255,18 @@ function crossSigners(
   if (!isList(signerPublicKeys)) {
     return { signers: signerPublicKeys, publicKeys: [] };
   }
-  return {
-    signers: signerPublicKeys.map((signer) =>
-      pick(signer, ["userId", "signingKeyFingerprint"]),
-    ),
+  // One pass: each signer is read once, and a hole reads as no signer.
+  const signers: unknown[] = [];
+  const publicKeys: Uint8Array[] = [];
+  for (let index = 0; index < signerPublicKeys.length; index += 1) {
+    const signer: unknown = signerPublicKeys[index];
+    signers.push(pick(signer, ["userId", "signingKeyFingerprint"]));
     // A key that is no bytes crosses as no key, which the core refuses.
-    publicKeys: signerPublicKeys.map((signer) =>
+    publicKeys.push(
       bytesOf(isObject(signer) ? signer.signingPublicKey : undefined),
-    ),
-  };
+    );
+  }
+  return { signers, publicKeys };
 }
 
 /** The chain's entries before its current one as they cross. */

@@ -36,17 +36,10 @@ fn grants<'t>(entry: &PolicyChainEntry<'t>) -> Draft<'t> {
 }
 
 /// Stands in for the signature mathematics, as the vector test's stand-in
-/// does. An obligation with no signature is refused before anything is
-/// asked; a signature or key of the wrong length is refused unasked; and
+/// does: a signature or key of the wrong length is refused unasked, and
 /// every other signature verifies or does not as `signatures_verify` says.
 fn discharge<'t>(obligations: &Obligations, signatures_verify: bool) -> KeyingResult<Draft<'t>> {
     let obligations = obligations.as_slice();
-    if let Some(unasked) = obligations
-        .iter()
-        .find(|obligation| obligation.signature.is_empty())
-    {
-        return Err(unasked.failure.clone());
-    }
     let asked: Vec<Draft<'t>> = obligations
         .iter()
         .filter(|obligation| {
