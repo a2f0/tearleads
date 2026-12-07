@@ -1,6 +1,28 @@
 //! Document keying: write headers, document content-key bundles, and document
 //! link sets. `DocumentKeyingService` answers from here.
 
+mod content_key_bridge;
+mod content_key_bundle;
+mod content_key_bundle_verification;
+mod content_key_keyring;
+mod js;
+
+pub use self::content_key_bridge::{
+    BridgeBinding, DOCUMENT_CONTENT_KEY_PREDECESSOR_WRAP_SUITE,
+    DocumentContentKeyPredecessorBridge, check_bridge_binding,
+    document_content_key_predecessor_bridge_hash,
+};
+pub use self::content_key_bundle::{DocumentContentKeyBundle, document_content_key_bundle_hash};
+pub use self::content_key_bundle_verification::{
+    DocumentContentKeyBundleInput, VerifiedDocumentContentKeyBundle, sealed_keyring_hash_mismatch,
+    verify_document_content_key_bundle,
+};
+pub use self::content_key_keyring::{
+    DOCUMENT_CONTENT_KEY_KEYRING_SEAL_SUITE, DocumentContentKeyKeyring,
+    MAX_SEALED_KEYRING_PART_BYTES, SealedText, assert_sealed_keyring_length,
+    check_keyring_entry_commitment, document_content_key_keyring_hash,
+    expected_sealed_keyring_bytes, sealed_keyring_part_bytes,
+};
 use super::enums::{
     ContentObjectKind, normalize_content_object_kind, normalize_content_record_encryption_suite,
 };
@@ -93,5 +115,7 @@ pub fn content_record_nonce_domain_hash(domain: JsValue<'_>) -> KeyingResult<[u8
     )
 }
 
+#[cfg(test)]
+mod content_key_tests;
 #[cfg(test)]
 mod tests;

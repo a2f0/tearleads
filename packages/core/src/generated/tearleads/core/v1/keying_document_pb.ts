@@ -4,7 +4,7 @@
 
 import type { GenFile, GenMessage, GenService } from "@bufbuild/protobuf/codegenv2";
 import { fileDesc, messageDesc, serviceDesc } from "@bufbuild/protobuf/codegenv2";
-import type { ArtifactJson, KeyingRefusal } from "./keying_pb";
+import type { ArtifactJson, KeyingRefusal, SignatureObligation } from "./keying_pb";
 import { file_tearleads_core_v1_keying } from "./keying_pb";
 import type { Message } from "@bufbuild/protobuf";
 
@@ -12,7 +12,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file tearleads/core/v1/keying_document.proto.
  */
 export const file_tearleads_core_v1_keying_document: GenFile = /*@__PURE__*/
-  fileDesc("Cid0ZWFybGVhZHMvY29yZS92MS9rZXlpbmdfZG9jdW1lbnQucHJvdG8SEXRlYXJsZWFkcy5jb3JlLnYxIlYKI0NvbnRlbnRSZWNvcmROb25jZURvbWFpbkhhc2hSZXF1ZXN0Ei8KBmRvbWFpbhgBIAEoCzIfLnRlYXJsZWFkcy5jb3JlLnYxLkFydGlmYWN0SnNvbiJ4CiRDb250ZW50UmVjb3JkTm9uY2VEb21haW5IYXNoUmVzcG9uc2USEAoGZGlnZXN0GAEgASgMSAASMwoHcmVmdXNhbBgCIAEoCzIgLnRlYXJsZWFkcy5jb3JlLnYxLktleWluZ1JlZnVzYWxIAEIJCgdvdXRjb21lMqkBChVEb2N1bWVudEtleWluZ1NlcnZpY2USjwEKHENvbnRlbnRSZWNvcmROb25jZURvbWFpbkhhc2gSNi50ZWFybGVhZHMuY29yZS52MS5Db250ZW50UmVjb3JkTm9uY2VEb21haW5IYXNoUmVxdWVzdBo3LnRlYXJsZWFkcy5jb3JlLnYxLkNvbnRlbnRSZWNvcmROb25jZURvbWFpbkhhc2hSZXNwb25zZWIGcHJvdG8z", [file_tearleads_core_v1_keying]);
+  fileDesc("Cid0ZWFybGVhZHMvY29yZS92MS9rZXlpbmdfZG9jdW1lbnQucHJvdG8SEXRlYXJsZWFkcy5jb3JlLnYxIlYKI0NvbnRlbnRSZWNvcmROb25jZURvbWFpbkhhc2hSZXF1ZXN0Ei8KBmRvbWFpbhgBIAEoCzIfLnRlYXJsZWFkcy5jb3JlLnYxLkFydGlmYWN0SnNvbiJ4CiRDb250ZW50UmVjb3JkTm9uY2VEb21haW5IYXNoUmVzcG9uc2USEAoGZGlnZXN0GAEgASgMSAASMwoHcmVmdXNhbBgCIAEoCzIgLnRlYXJsZWFkcy5jb3JlLnYxLktleWluZ1JlZnVzYWxIAEIJCgdvdXRjb21lIvoDChhEb2N1bWVudENvbnRlbnRLZXlCdW5kbGUSEwoLZG9jdW1lbnRfaWQYASABKAkSFwoPb3JnYW5pemF0aW9uX2lkGAIgASgJEh4KFmxpbmtfc2V0X21hbmlmZXN0X2hhc2gYAyABKAkSKQohb3BlbmluZ19jb250YWluZXJfbWFuaWZlc3RfaGFzaGVzGAQgAygJEiMKG2F1dGhvcml6aW5nX21hbmlmZXN0X2hhc2hlcxgFIAMoCRIZChFjb250ZW50X2tleV9lcG9jaBgGIAEoDRIeChZjb250ZW50X2tleV9jb21taXRtZW50GAcgASgJEiQKF3ByZWRlY2Vzc29yX2JyaWRnZV9oYXNoGAggASgJSACIAQESIAoTc2VhbGVkX2tleXJpbmdfaGFzaBgJIAEoCUgBiAEBEhYKDnNpZ25lcl91c2VyX2lkGAogASgJEhgKEHNpZ25lcl9kZXZpY2VfaWQYCyABKAkSHgoWc2lnbmVyX2tleV9maW5nZXJwcmludBgMIAEoCRIRCglzaWduZWRfYXQYDSABKAkSFgoJc2lnbmF0dXJlGA4gASgJSAKIAQFCGgoYX3ByZWRlY2Vzc29yX2JyaWRnZV9oYXNoQhYKFF9zZWFsZWRfa2V5cmluZ19oYXNoQgwKCl9zaWduYXR1cmUiawooTm9ybWFsaXplRG9jdW1lbnRDb250ZW50S2V5QnVuZGxlUmVxdWVzdBIvCgZidW5kbGUYASABKAsyHy50ZWFybGVhZHMuY29yZS52MS5BcnRpZmFjdEpzb24SDgoGc2lnbmVkGAIgASgIIqkBCilOb3JtYWxpemVEb2N1bWVudENvbnRlbnRLZXlCdW5kbGVSZXNwb25zZRI8CgV2YWx1ZRgBIAEoCzIrLnRlYXJsZWFkcy5jb3JlLnYxLkRvY3VtZW50Q29udGVudEtleUJ1bmRsZUgAEjMKB3JlZnVzYWwYAiABKAsyIC50ZWFybGVhZHMuY29yZS52MS5LZXlpbmdSZWZ1c2FsSABCCQoHb3V0Y29tZSJWCiNEb2N1bWVudENvbnRlbnRLZXlCdW5kbGVIYXNoUmVxdWVzdBIvCgZidW5kbGUYASABKAsyHy50ZWFybGVhZHMuY29yZS52MS5BcnRpZmFjdEpzb24ieAokRG9jdW1lbnRDb250ZW50S2V5QnVuZGxlSGFzaFJlc3BvbnNlEhAKBmRpZ2VzdBgBIAEoDEgAEjMKB3JlZnVzYWwYAiABKAsyIC50ZWFybGVhZHMuY29yZS52MS5LZXlpbmdSZWZ1c2FsSABCCQoHb3V0Y29tZSJeCitEb2N1bWVudENvbnRlbnRLZXlCdW5kbGVTaWduaW5nSW5wdXRSZXF1ZXN0Ei8KBmJ1bmRsZRgBIAEoCzIfLnRlYXJsZWFkcy5jb3JlLnYxLkFydGlmYWN0SnNvbiJ6CiREb2N1bWVudENvbnRlbnRLZXlCdW5kbGVTaWduaW5nSW5wdXQSOwoGYnVuZGxlGAEgASgLMisudGVhcmxlYWRzLmNvcmUudjEuRG9jdW1lbnRDb250ZW50S2V5QnVuZGxlEhUKDXNpZ25pbmdfYnl0ZXMYAiABKAwiuAEKLERvY3VtZW50Q29udGVudEtleUJ1bmRsZVNpZ25pbmdJbnB1dFJlc3BvbnNlEkgKBXZhbHVlGAEgASgLMjcudGVhcmxlYWRzLmNvcmUudjEuRG9jdW1lbnRDb250ZW50S2V5QnVuZGxlU2lnbmluZ0lucHV0SAASMwoHcmVmdXNhbBgCIAEoCzIgLnRlYXJsZWFkcy5jb3JlLnYxLktleWluZ1JlZnVzYWxIAEIJCgdvdXRjb21lIkQKGFNlYWxlZEtleXJpbmdUZXh0SW5QYXJ0cxIRCgljYW5vbmljYWwYASABKAgSFQoNZGVjb2RlZF9ieXRlcxgCIAEoDSKfAwolVmVyaWZ5RG9jdW1lbnRDb250ZW50S2V5QnVuZGxlUmVxdWVzdBIvCgZidW5kbGUYASABKAsyHy50ZWFybGVhZHMuY29yZS52MS5BcnRpZmFjdEpzb24SGQoRc2lnbmVyX3B1YmxpY19rZXkYAiABKAwSMQoIZXhwZWN0ZWQYAyABKAsyHy50ZWFybGVhZHMuY29yZS52MS5BcnRpZmFjdEpzb24SIgoaZXhwZWN0ZWRfY29udGVudF9rZXlfZXBvY2gYBCABKAESOwoScHJlZGVjZXNzb3JfYnJpZGdlGAUgASgLMh8udGVhcmxlYWRzLmNvcmUudjEuQXJ0aWZhY3RKc29uEjcKDnNlYWxlZF9rZXlyaW5nGAYgASgLMh8udGVhcmxlYWRzLmNvcmUudjEuQXJ0aWZhY3RKc29uEkkKD3NlYWxlZF9pbl9wYXJ0cxgHIAEoCzIrLnRlYXJsZWFkcy5jb3JlLnYxLlNlYWxlZEtleXJpbmdUZXh0SW5QYXJ0c0gAiAEBQhIKEF9zZWFsZWRfaW5fcGFydHMiwAIKIERvY3VtZW50Q29udGVudEtleUJ1bmRsZVZlcmlmaWVkEjsKBmJ1bmRsZRgBIAEoCzIrLnRlYXJsZWFkcy5jb3JlLnYxLkRvY3VtZW50Q29udGVudEtleUJ1bmRsZRITCgtidW5kbGVfaGFzaBgCIAEoDBJJCg5zZWFsZWRfa2V5cmluZxgDIAEoCzIsLnRlYXJsZWFkcy5jb3JlLnYxLkRvY3VtZW50Q29udGVudEtleUtleXJpbmdIAIgBARJLChxzZWFsZWRfa2V5cmluZ19oYXNoX21pc21hdGNoGAQgASgLMiAudGVhcmxlYWRzLmNvcmUudjEuS2V5aW5nUmVmdXNhbEgBiAEBQhEKD19zZWFsZWRfa2V5cmluZ0IfCh1fc2VhbGVkX2tleXJpbmdfaGFzaF9taXNtYXRjaCLrAQomVmVyaWZ5RG9jdW1lbnRDb250ZW50S2V5QnVuZGxlUmVzcG9uc2USOwoLb2JsaWdhdGlvbnMYASADKAsyJi50ZWFybGVhZHMuY29yZS52MS5TaWduYXR1cmVPYmxpZ2F0aW9uEkQKBXZhbHVlGAIgASgLMjMudGVhcmxlYWRzLmNvcmUudjEuRG9jdW1lbnRDb250ZW50S2V5QnVuZGxlVmVyaWZpZWRIABIzCgdyZWZ1c2FsGAMgASgLMiAudGVhcmxlYWRzLmNvcmUudjEuS2V5aW5nUmVmdXNhbEgAQgkKB291dGNvbWUihwEKGURvY3VtZW50Q29udGVudEtleUtleXJpbmcSEwoLZG9jdW1lbnRfaWQYASABKAkSGQoRY29udGVudF9rZXlfZXBvY2gYAiABKA0SHgoWY29udGVudF9rZXlfY29tbWl0bWVudBgDIAEoCRIKCgJpdhgEIAEoCRIOCgZzZWFsZWQYBSABKAkivAEKKU5vcm1hbGl6ZURvY3VtZW50Q29udGVudEtleUtleXJpbmdSZXF1ZXN0EjAKB2tleXJpbmcYASABKAsyHy50ZWFybGVhZHMuY29yZS52MS5BcnRpZmFjdEpzb24SSQoPc2VhbGVkX2luX3BhcnRzGAIgASgLMisudGVhcmxlYWRzLmNvcmUudjEuU2VhbGVkS2V5cmluZ1RleHRJblBhcnRzSACIAQFCEgoQX3NlYWxlZF9pbl9wYXJ0cyKrAQoqTm9ybWFsaXplRG9jdW1lbnRDb250ZW50S2V5S2V5cmluZ1Jlc3BvbnNlEj0KBXZhbHVlGAEgASgLMiwudGVhcmxlYWRzLmNvcmUudjEuRG9jdW1lbnRDb250ZW50S2V5S2V5cmluZ0gAEjMKB3JlZnVzYWwYAiABKAsyIC50ZWFybGVhZHMuY29yZS52MS5LZXlpbmdSZWZ1c2FsSABCCQoHb3V0Y29tZSJYCiREb2N1bWVudENvbnRlbnRLZXlLZXlyaW5nSGFzaFJlcXVlc3QSMAoHa2V5cmluZxgBIAEoCzIfLnRlYXJsZWFkcy5jb3JlLnYxLkFydGlmYWN0SnNvbiJ5CiVEb2N1bWVudENvbnRlbnRLZXlLZXlyaW5nSGFzaFJlc3BvbnNlEhAKBmRpZ2VzdBgBIAEoDEgAEjMKB3JlZnVzYWwYAiABKAsyIC50ZWFybGVhZHMuY29yZS52MS5LZXlpbmdSZWZ1c2FsSABCCQoHb3V0Y29tZSLfAQoxQ2hlY2tTZWFsZWREb2N1bWVudENvbnRlbnRLZXlLZXlyaW5nTGVuZ3RoUmVxdWVzdBIwCgdrZXlyaW5nGAEgASgLMh8udGVhcmxlYWRzLmNvcmUudjEuQXJ0aWZhY3RKc29uEhkKEWNvbnRlbnRfa2V5X2Vwb2NoGAIgASgBEkkKD3NlYWxlZF9pbl9wYXJ0cxgDIAEoCzIrLnRlYXJsZWFkcy5jb3JlLnYxLlNlYWxlZEtleXJpbmdUZXh0SW5QYXJ0c0gAiAEBQhIKEF9zZWFsZWRfaW5fcGFydHMieAoyQ2hlY2tTZWFsZWREb2N1bWVudENvbnRlbnRLZXlLZXlyaW5nTGVuZ3RoUmVzcG9uc2USNgoHcmVmdXNhbBgBIAEoCzIgLnRlYXJsZWFkcy5jb3JlLnYxLktleWluZ1JlZnVzYWxIAIgBAUIKCghfcmVmdXNhbCJQCjNFeHBlY3RlZFNlYWxlZERvY3VtZW50Q29udGVudEtleUtleXJpbmdCeXRlc1JlcXVlc3QSGQoRY29udGVudF9rZXlfZXBvY2gYASABKAEijQEKNEV4cGVjdGVkU2VhbGVkRG9jdW1lbnRDb250ZW50S2V5S2V5cmluZ0J5dGVzUmVzcG9uc2USFQoLYnl0ZV9sZW5ndGgYASABKA1IABIzCgdyZWZ1c2FsGAIgASgLMiAudGVhcmxlYWRzLmNvcmUudjEuS2V5aW5nUmVmdXNhbEgAQgkKB291dGNvbWUiTwoxTWVhc3VyZVNlYWxlZERvY3VtZW50Q29udGVudEtleUtleXJpbmdQYXJ0UmVxdWVzdBIMCgR0ZXh0GAEgASgJEgwKBGxhc3QYAiABKAgiYgoyTWVhc3VyZVNlYWxlZERvY3VtZW50Q29udGVudEtleUtleXJpbmdQYXJ0UmVzcG9uc2USGgoNZGVjb2RlZF9ieXRlcxgBIAEoDUgAiAEBQhAKDl9kZWNvZGVkX2J5dGVzIlwKKkNoZWNrRG9jdW1lbnRDb250ZW50S2V5S2V5cmluZ0VudHJ5UmVxdWVzdBIuCgVlbnRyeRgBIAEoCzIfLnRlYXJsZWFkcy5jb3JlLnYxLkFydGlmYWN0SnNvbiJxCitDaGVja0RvY3VtZW50Q29udGVudEtleUtleXJpbmdFbnRyeVJlc3BvbnNlEjYKB3JlZnVzYWwYASABKAsyIC50ZWFybGVhZHMuY29yZS52MS5LZXlpbmdSZWZ1c2FsSACIAQFCCgoIX3JlZnVzYWwizQEKI0RvY3VtZW50Q29udGVudEtleVByZWRlY2Vzc29yQnJpZGdlEhMKC2RvY3VtZW50X2lkGAEgASgJEhkKEXByZWRlY2Vzc29yX2Vwb2NoGAIgASgNEh4KFnByZWRlY2Vzc29yX2NvbW1pdG1lbnQYAyABKAkSFwoPc3VjY2Vzc29yX2Vwb2NoGAQgASgNEhwKFHN1Y2Nlc3Nvcl9jb21taXRtZW50GAUgASgJEgoKAml2GAYgASgJEhMKC3dyYXBwZWRfa2V5GAcgASgJImYKM05vcm1hbGl6ZURvY3VtZW50Q29udGVudEtleVByZWRlY2Vzc29yQnJpZGdlUmVxdWVzdBIvCgZicmlkZ2UYASABKAsyHy50ZWFybGVhZHMuY29yZS52MS5BcnRpZmFjdEpzb24ivwEKNE5vcm1hbGl6ZURvY3VtZW50Q29udGVudEtleVByZWRlY2Vzc29yQnJpZGdlUmVzcG9uc2USRwoFdmFsdWUYASABKAsyNi50ZWFybGVhZHMuY29yZS52MS5Eb2N1bWVudENvbnRlbnRLZXlQcmVkZWNlc3NvckJyaWRnZUgAEjMKB3JlZnVzYWwYAiABKAsyIC50ZWFybGVhZHMuY29yZS52MS5LZXlpbmdSZWZ1c2FsSABCCQoHb3V0Y29tZSJhCi5Eb2N1bWVudENvbnRlbnRLZXlQcmVkZWNlc3NvckJyaWRnZUhhc2hSZXF1ZXN0Ei8KBmJyaWRnZRgBIAEoCzIfLnRlYXJsZWFkcy5jb3JlLnYxLkFydGlmYWN0SnNvbiKDAQovRG9jdW1lbnRDb250ZW50S2V5UHJlZGVjZXNzb3JCcmlkZ2VIYXNoUmVzcG9uc2USEAoGZGlnZXN0GAEgASgMSAASMwoHcmVmdXNhbBgCIAEoCzIgLnRlYXJsZWFkcy5jb3JlLnYxLktleWluZ1JlZnVzYWxIAEIJCgdvdXRjb21lImoKNkNoZWNrRG9jdW1lbnRDb250ZW50S2V5UHJlZGVjZXNzb3JCcmlkZ2VCaW5kaW5nUmVxdWVzdBIwCgdiaW5kaW5nGAEgASgLMh8udGVhcmxlYWRzLmNvcmUudjEuQXJ0aWZhY3RKc29uIn0KN0NoZWNrRG9jdW1lbnRDb250ZW50S2V5UHJlZGVjZXNzb3JCcmlkZ2VCaW5kaW5nUmVzcG9uc2USNgoHcmVmdXNhbBgBIAEoCzIgLnRlYXJsZWFkcy5jb3JlLnYxLktleWluZ1JlZnVzYWxIAIgBAUIKCghfcmVmdXNhbDL4EgoVRG9jdW1lbnRLZXlpbmdTZXJ2aWNlEo8BChxDb250ZW50UmVjb3JkTm9uY2VEb21haW5IYXNoEjYudGVhcmxlYWRzLmNvcmUudjEuQ29udGVudFJlY29yZE5vbmNlRG9tYWluSGFzaFJlcXVlc3QaNy50ZWFybGVhZHMuY29yZS52MS5Db250ZW50UmVjb3JkTm9uY2VEb21haW5IYXNoUmVzcG9uc2USngEKIU5vcm1hbGl6ZURvY3VtZW50Q29udGVudEtleUJ1bmRsZRI7LnRlYXJsZWFkcy5jb3JlLnYxLk5vcm1hbGl6ZURvY3VtZW50Q29udGVudEtleUJ1bmRsZVJlcXVlc3QaPC50ZWFybGVhZHMuY29yZS52MS5Ob3JtYWxpemVEb2N1bWVudENvbnRlbnRLZXlCdW5kbGVSZXNwb25zZRKPAQocRG9jdW1lbnRDb250ZW50S2V5QnVuZGxlSGFzaBI2LnRlYXJsZWFkcy5jb3JlLnYxLkRvY3VtZW50Q29udGVudEtleUJ1bmRsZUhhc2hSZXF1ZXN0GjcudGVhcmxlYWRzLmNvcmUudjEuRG9jdW1lbnRDb250ZW50S2V5QnVuZGxlSGFzaFJlc3BvbnNlEqcBCiREb2N1bWVudENvbnRlbnRLZXlCdW5kbGVTaWduaW5nSW5wdXQSPi50ZWFybGVhZHMuY29yZS52MS5Eb2N1bWVudENvbnRlbnRLZXlCdW5kbGVTaWduaW5nSW5wdXRSZXF1ZXN0Gj8udGVhcmxlYWRzLmNvcmUudjEuRG9jdW1lbnRDb250ZW50S2V5QnVuZGxlU2lnbmluZ0lucHV0UmVzcG9uc2USlQEKHlZlcmlmeURvY3VtZW50Q29udGVudEtleUJ1bmRsZRI4LnRlYXJsZWFkcy5jb3JlLnYxLlZlcmlmeURvY3VtZW50Q29udGVudEtleUJ1bmRsZVJlcXVlc3QaOS50ZWFybGVhZHMuY29yZS52MS5WZXJpZnlEb2N1bWVudENvbnRlbnRLZXlCdW5kbGVSZXNwb25zZRKhAQoiTm9ybWFsaXplRG9jdW1lbnRDb250ZW50S2V5S2V5cmluZxI8LnRlYXJsZWFkcy5jb3JlLnYxLk5vcm1hbGl6ZURvY3VtZW50Q29udGVudEtleUtleXJpbmdSZXF1ZXN0Gj0udGVhcmxlYWRzLmNvcmUudjEuTm9ybWFsaXplRG9jdW1lbnRDb250ZW50S2V5S2V5cmluZ1Jlc3BvbnNlEpIBCh1Eb2N1bWVudENvbnRlbnRLZXlLZXlyaW5nSGFzaBI3LnRlYXJsZWFkcy5jb3JlLnYxLkRvY3VtZW50Q29udGVudEtleUtleXJpbmdIYXNoUmVxdWVzdBo4LnRlYXJsZWFkcy5jb3JlLnYxLkRvY3VtZW50Q29udGVudEtleUtleXJpbmdIYXNoUmVzcG9uc2USuQEKKkNoZWNrU2VhbGVkRG9jdW1lbnRDb250ZW50S2V5S2V5cmluZ0xlbmd0aBJELnRlYXJsZWFkcy5jb3JlLnYxLkNoZWNrU2VhbGVkRG9jdW1lbnRDb250ZW50S2V5S2V5cmluZ0xlbmd0aFJlcXVlc3QaRS50ZWFybGVhZHMuY29yZS52MS5DaGVja1NlYWxlZERvY3VtZW50Q29udGVudEtleUtleXJpbmdMZW5ndGhSZXNwb25zZRK/AQosRXhwZWN0ZWRTZWFsZWREb2N1bWVudENvbnRlbnRLZXlLZXlyaW5nQnl0ZXMSRi50ZWFybGVhZHMuY29yZS52MS5FeHBlY3RlZFNlYWxlZERvY3VtZW50Q29udGVudEtleUtleXJpbmdCeXRlc1JlcXVlc3QaRy50ZWFybGVhZHMuY29yZS52MS5FeHBlY3RlZFNlYWxlZERvY3VtZW50Q29udGVudEtleUtleXJpbmdCeXRlc1Jlc3BvbnNlErkBCipNZWFzdXJlU2VhbGVkRG9jdW1lbnRDb250ZW50S2V5S2V5cmluZ1BhcnQSRC50ZWFybGVhZHMuY29yZS52MS5NZWFzdXJlU2VhbGVkRG9jdW1lbnRDb250ZW50S2V5S2V5cmluZ1BhcnRSZXF1ZXN0GkUudGVhcmxlYWRzLmNvcmUudjEuTWVhc3VyZVNlYWxlZERvY3VtZW50Q29udGVudEtleUtleXJpbmdQYXJ0UmVzcG9uc2USpAEKI0NoZWNrRG9jdW1lbnRDb250ZW50S2V5S2V5cmluZ0VudHJ5Ej0udGVhcmxlYWRzLmNvcmUudjEuQ2hlY2tEb2N1bWVudENvbnRlbnRLZXlLZXlyaW5nRW50cnlSZXF1ZXN0Gj4udGVhcmxlYWRzLmNvcmUudjEuQ2hlY2tEb2N1bWVudENvbnRlbnRLZXlLZXlyaW5nRW50cnlSZXNwb25zZRK/AQosTm9ybWFsaXplRG9jdW1lbnRDb250ZW50S2V5UHJlZGVjZXNzb3JCcmlkZ2USRi50ZWFybGVhZHMuY29yZS52MS5Ob3JtYWxpemVEb2N1bWVudENvbnRlbnRLZXlQcmVkZWNlc3NvckJyaWRnZVJlcXVlc3QaRy50ZWFybGVhZHMuY29yZS52MS5Ob3JtYWxpemVEb2N1bWVudENvbnRlbnRLZXlQcmVkZWNlc3NvckJyaWRnZVJlc3BvbnNlErABCidEb2N1bWVudENvbnRlbnRLZXlQcmVkZWNlc3NvckJyaWRnZUhhc2gSQS50ZWFybGVhZHMuY29yZS52MS5Eb2N1bWVudENvbnRlbnRLZXlQcmVkZWNlc3NvckJyaWRnZUhhc2hSZXF1ZXN0GkIudGVhcmxlYWRzLmNvcmUudjEuRG9jdW1lbnRDb250ZW50S2V5UHJlZGVjZXNzb3JCcmlkZ2VIYXNoUmVzcG9uc2USyAEKL0NoZWNrRG9jdW1lbnRDb250ZW50S2V5UHJlZGVjZXNzb3JCcmlkZ2VCaW5kaW5nEkkudGVhcmxlYWRzLmNvcmUudjEuQ2hlY2tEb2N1bWVudENvbnRlbnRLZXlQcmVkZWNlc3NvckJyaWRnZUJpbmRpbmdSZXF1ZXN0GkoudGVhcmxlYWRzLmNvcmUudjEuQ2hlY2tEb2N1bWVudENvbnRlbnRLZXlQcmVkZWNlc3NvckJyaWRnZUJpbmRpbmdSZXNwb25zZWIGcHJvdG8z", [file_tearleads_core_v1_keying]);
 
 /**
  * `domain` is a content record's nonce domain: the object, key epoch, suite,
@@ -67,6 +67,959 @@ export const ContentRecordNonceDomainHashResponseSchema: GenMessage<ContentRecor
   messageDesc(file_tearleads_core_v1_keying_document, 1);
 
 /**
+ * A document content-key bundle as its normalizer returns it: what a signer
+ * says of one content-key epoch of a document. A hash is 64 lowercase
+ * hexadecimal characters. `signature` is set for a signed bundle: the text
+ * the bundle spells its signature in, which a normalizer does not decode.
+ *
+ * @generated from message tearleads.core.v1.DocumentContentKeyBundle
+ */
+export type DocumentContentKeyBundle = Message<"tearleads.core.v1.DocumentContentKeyBundle"> & {
+  /**
+   * @generated from field: string document_id = 1;
+   */
+  documentId: string;
+
+  /**
+   * @generated from field: string organization_id = 2;
+   */
+  organizationId: string;
+
+  /**
+   * @generated from field: string link_set_manifest_hash = 3;
+   */
+  linkSetManifestHash: string;
+
+  /**
+   * @generated from field: repeated string opening_container_manifest_hashes = 4;
+   */
+  openingContainerManifestHashes: string[];
+
+  /**
+   * @generated from field: repeated string authorizing_manifest_hashes = 5;
+   */
+  authorizingManifestHashes: string[];
+
+  /**
+   * @generated from field: uint32 content_key_epoch = 6;
+   */
+  contentKeyEpoch: number;
+
+  /**
+   * @generated from field: string content_key_commitment = 7;
+   */
+  contentKeyCommitment: string;
+
+  /**
+   * @generated from field: optional string predecessor_bridge_hash = 8;
+   */
+  predecessorBridgeHash?: string | undefined;
+
+  /**
+   * @generated from field: optional string sealed_keyring_hash = 9;
+   */
+  sealedKeyringHash?: string | undefined;
+
+  /**
+   * @generated from field: string signer_user_id = 10;
+   */
+  signerUserId: string;
+
+  /**
+   * @generated from field: string signer_device_id = 11;
+   */
+  signerDeviceId: string;
+
+  /**
+   * @generated from field: string signer_key_fingerprint = 12;
+   */
+  signerKeyFingerprint: string;
+
+  /**
+   * @generated from field: string signed_at = 13;
+   */
+  signedAt: string;
+
+  /**
+   * @generated from field: optional string signature = 14;
+   */
+  signature?: string | undefined;
+};
+
+/**
+ * Describes the message tearleads.core.v1.DocumentContentKeyBundle.
+ * Use `create(DocumentContentKeyBundleSchema)` to create a new message.
+ */
+export const DocumentContentKeyBundleSchema: GenMessage<DocumentContentKeyBundle> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_document, 2);
+
+/**
+ * `bundle` is a document content-key bundle, read as a signed one when
+ * `signed` is set and as an unsigned one otherwise.
+ *
+ * @generated from message tearleads.core.v1.NormalizeDocumentContentKeyBundleRequest
+ */
+export type NormalizeDocumentContentKeyBundleRequest = Message<"tearleads.core.v1.NormalizeDocumentContentKeyBundleRequest"> & {
+  /**
+   * @generated from field: tearleads.core.v1.ArtifactJson bundle = 1;
+   */
+  bundle?: ArtifactJson | undefined;
+
+  /**
+   * @generated from field: bool signed = 2;
+   */
+  signed: boolean;
+};
+
+/**
+ * Describes the message tearleads.core.v1.NormalizeDocumentContentKeyBundleRequest.
+ * Use `create(NormalizeDocumentContentKeyBundleRequestSchema)` to create a new message.
+ */
+export const NormalizeDocumentContentKeyBundleRequestSchema: GenMessage<NormalizeDocumentContentKeyBundleRequest> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_document, 3);
+
+/**
+ * @generated from message tearleads.core.v1.NormalizeDocumentContentKeyBundleResponse
+ */
+export type NormalizeDocumentContentKeyBundleResponse = Message<"tearleads.core.v1.NormalizeDocumentContentKeyBundleResponse"> & {
+  /**
+   * @generated from oneof tearleads.core.v1.NormalizeDocumentContentKeyBundleResponse.outcome
+   */
+  outcome: {
+    /**
+     * @generated from field: tearleads.core.v1.DocumentContentKeyBundle value = 1;
+     */
+    value: DocumentContentKeyBundle;
+    case: "value";
+  } | {
+    /**
+     * @generated from field: tearleads.core.v1.KeyingRefusal refusal = 2;
+     */
+    value: KeyingRefusal;
+    case: "refusal";
+  } | { case: undefined; value?: undefined };
+};
+
+/**
+ * Describes the message tearleads.core.v1.NormalizeDocumentContentKeyBundleResponse.
+ * Use `create(NormalizeDocumentContentKeyBundleResponseSchema)` to create a new message.
+ */
+export const NormalizeDocumentContentKeyBundleResponseSchema: GenMessage<NormalizeDocumentContentKeyBundleResponse> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_document, 4);
+
+/**
+ * `bundle` is a signed document content-key bundle.
+ *
+ * @generated from message tearleads.core.v1.DocumentContentKeyBundleHashRequest
+ */
+export type DocumentContentKeyBundleHashRequest = Message<"tearleads.core.v1.DocumentContentKeyBundleHashRequest"> & {
+  /**
+   * @generated from field: tearleads.core.v1.ArtifactJson bundle = 1;
+   */
+  bundle?: ArtifactJson | undefined;
+};
+
+/**
+ * Describes the message tearleads.core.v1.DocumentContentKeyBundleHashRequest.
+ * Use `create(DocumentContentKeyBundleHashRequestSchema)` to create a new message.
+ */
+export const DocumentContentKeyBundleHashRequestSchema: GenMessage<DocumentContentKeyBundleHashRequest> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_document, 5);
+
+/**
+ * `digest` is the SHA-256 of the normalized bundle, its signature included,
+ * framed under `tearleads.keying.document-content-key-bundle`.
+ *
+ * @generated from message tearleads.core.v1.DocumentContentKeyBundleHashResponse
+ */
+export type DocumentContentKeyBundleHashResponse = Message<"tearleads.core.v1.DocumentContentKeyBundleHashResponse"> & {
+  /**
+   * @generated from oneof tearleads.core.v1.DocumentContentKeyBundleHashResponse.outcome
+   */
+  outcome: {
+    /**
+     * @generated from field: bytes digest = 1;
+     */
+    value: Uint8Array;
+    case: "digest";
+  } | {
+    /**
+     * @generated from field: tearleads.core.v1.KeyingRefusal refusal = 2;
+     */
+    value: KeyingRefusal;
+    case: "refusal";
+  } | { case: undefined; value?: undefined };
+};
+
+/**
+ * Describes the message tearleads.core.v1.DocumentContentKeyBundleHashResponse.
+ * Use `create(DocumentContentKeyBundleHashResponseSchema)` to create a new message.
+ */
+export const DocumentContentKeyBundleHashResponseSchema: GenMessage<DocumentContentKeyBundleHashResponse> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_document, 6);
+
+/**
+ * `bundle` is an unsigned document content-key bundle, about to be signed.
+ *
+ * @generated from message tearleads.core.v1.DocumentContentKeyBundleSigningInputRequest
+ */
+export type DocumentContentKeyBundleSigningInputRequest = Message<"tearleads.core.v1.DocumentContentKeyBundleSigningInputRequest"> & {
+  /**
+   * @generated from field: tearleads.core.v1.ArtifactJson bundle = 1;
+   */
+  bundle?: ArtifactJson | undefined;
+};
+
+/**
+ * Describes the message tearleads.core.v1.DocumentContentKeyBundleSigningInputRequest.
+ * Use `create(DocumentContentKeyBundleSigningInputRequestSchema)` to create a new message.
+ */
+export const DocumentContentKeyBundleSigningInputRequestSchema: GenMessage<DocumentContentKeyBundleSigningInputRequest> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_document, 7);
+
+/**
+ * The normalized bundle and the bytes its signature covers: the bundle framed
+ * under `tearleads.keying.document-content-key-bundle-signing`.
+ *
+ * @generated from message tearleads.core.v1.DocumentContentKeyBundleSigningInput
+ */
+export type DocumentContentKeyBundleSigningInput = Message<"tearleads.core.v1.DocumentContentKeyBundleSigningInput"> & {
+  /**
+   * @generated from field: tearleads.core.v1.DocumentContentKeyBundle bundle = 1;
+   */
+  bundle?: DocumentContentKeyBundle | undefined;
+
+  /**
+   * @generated from field: bytes signing_bytes = 2;
+   */
+  signingBytes: Uint8Array;
+};
+
+/**
+ * Describes the message tearleads.core.v1.DocumentContentKeyBundleSigningInput.
+ * Use `create(DocumentContentKeyBundleSigningInputSchema)` to create a new message.
+ */
+export const DocumentContentKeyBundleSigningInputSchema: GenMessage<DocumentContentKeyBundleSigningInput> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_document, 8);
+
+/**
+ * @generated from message tearleads.core.v1.DocumentContentKeyBundleSigningInputResponse
+ */
+export type DocumentContentKeyBundleSigningInputResponse = Message<"tearleads.core.v1.DocumentContentKeyBundleSigningInputResponse"> & {
+  /**
+   * @generated from oneof tearleads.core.v1.DocumentContentKeyBundleSigningInputResponse.outcome
+   */
+  outcome: {
+    /**
+     * @generated from field: tearleads.core.v1.DocumentContentKeyBundleSigningInput value = 1;
+     */
+    value: DocumentContentKeyBundleSigningInput;
+    case: "value";
+  } | {
+    /**
+     * @generated from field: tearleads.core.v1.KeyingRefusal refusal = 2;
+     */
+    value: KeyingRefusal;
+    case: "refusal";
+  } | { case: undefined; value?: undefined };
+};
+
+/**
+ * Describes the message tearleads.core.v1.DocumentContentKeyBundleSigningInputResponse.
+ * Use `create(DocumentContentKeyBundleSigningInputResponseSchema)` to create a new message.
+ */
+export const DocumentContentKeyBundleSigningInputResponseSchema: GenMessage<DocumentContentKeyBundleSigningInputResponse> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_document, 9);
+
+/**
+ * What the caller measured of a sealed keyring's `sealed` text when the text
+ * is too long to cross in one request: the caller sent it in parts
+ * (`MeasureSealedDocumentContentKeyKeyringPart`) and the keyring crossed with
+ * a stand-in in its place. `canonical` says every part was canonical base64
+ * and none but the last was padded; `decoded_bytes` is the bytes the parts
+ * spell together.
+ *
+ * @generated from message tearleads.core.v1.SealedKeyringTextInParts
+ */
+export type SealedKeyringTextInParts = Message<"tearleads.core.v1.SealedKeyringTextInParts"> & {
+  /**
+   * @generated from field: bool canonical = 1;
+   */
+  canonical: boolean;
+
+  /**
+   * @generated from field: uint32 decoded_bytes = 2;
+   */
+  decodedBytes: number;
+};
+
+/**
+ * Describes the message tearleads.core.v1.SealedKeyringTextInParts.
+ * Use `create(SealedKeyringTextInPartsSchema)` to create a new message.
+ */
+export const SealedKeyringTextInPartsSchema: GenMessage<SealedKeyringTextInParts> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_document, 10);
+
+/**
+ * `bundle` is a signed document content-key bundle and `signer_public_key`
+ * the key its signer is said to hold. `expected` is an object of what the
+ * caller holds the bundle to, by the names `verifyDocumentContentKeyBundle`
+ * of `@tearleads/crypto` gives its input: `expectedDocumentId` and the other
+ * expectations but the epoch, and `requireSealedKeyring`. Each is compared as
+ * JavaScript compares it, so it crosses as the value it was, and one the
+ * caller left out is left out. `expected_content_key_epoch` is the caller's
+ * `expectedContentKeyEpoch`, or not a number if it gave none: it crosses as
+ * the double it is, because an artifact cannot tell an infinity from what is
+ * not a number. `predecessor_bridge` and `sealed_keyring` are the artifacts
+ * served with the bundle, or `null`.
+ *
+ * @generated from message tearleads.core.v1.VerifyDocumentContentKeyBundleRequest
+ */
+export type VerifyDocumentContentKeyBundleRequest = Message<"tearleads.core.v1.VerifyDocumentContentKeyBundleRequest"> & {
+  /**
+   * @generated from field: tearleads.core.v1.ArtifactJson bundle = 1;
+   */
+  bundle?: ArtifactJson | undefined;
+
+  /**
+   * @generated from field: bytes signer_public_key = 2;
+   */
+  signerPublicKey: Uint8Array;
+
+  /**
+   * @generated from field: tearleads.core.v1.ArtifactJson expected = 3;
+   */
+  expected?: ArtifactJson | undefined;
+
+  /**
+   * @generated from field: double expected_content_key_epoch = 4;
+   */
+  expectedContentKeyEpoch: number;
+
+  /**
+   * @generated from field: tearleads.core.v1.ArtifactJson predecessor_bridge = 5;
+   */
+  predecessorBridge?: ArtifactJson | undefined;
+
+  /**
+   * @generated from field: tearleads.core.v1.ArtifactJson sealed_keyring = 6;
+   */
+  sealedKeyring?: ArtifactJson | undefined;
+
+  /**
+   * Set when `sealed_keyring` crossed without its `sealed` text.
+   *
+   * @generated from field: optional tearleads.core.v1.SealedKeyringTextInParts sealed_in_parts = 7;
+   */
+  sealedInParts?: SealedKeyringTextInParts | undefined;
+};
+
+/**
+ * Describes the message tearleads.core.v1.VerifyDocumentContentKeyBundleRequest.
+ * Use `create(VerifyDocumentContentKeyBundleRequestSchema)` to create a new message.
+ */
+export const VerifyDocumentContentKeyBundleRequestSchema: GenMessage<VerifyDocumentContentKeyBundleRequest> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_document, 11);
+
+/**
+ * The verified bundle and its hash. `sealed_keyring` is set when the request
+ * said its keyring's `sealed` text crossed in parts: the keyring's other
+ * fields as normalized, and the refusal the verifier gives when the keyring,
+ * hashed with that text, is not the bundle's `sealed_keyring_hash`. The
+ * caller hashes the keyring in pieces and holds the bundle to it.
+ *
+ * @generated from message tearleads.core.v1.DocumentContentKeyBundleVerified
+ */
+export type DocumentContentKeyBundleVerified = Message<"tearleads.core.v1.DocumentContentKeyBundleVerified"> & {
+  /**
+   * @generated from field: tearleads.core.v1.DocumentContentKeyBundle bundle = 1;
+   */
+  bundle?: DocumentContentKeyBundle | undefined;
+
+  /**
+   * @generated from field: bytes bundle_hash = 2;
+   */
+  bundleHash: Uint8Array;
+
+  /**
+   * @generated from field: optional tearleads.core.v1.DocumentContentKeyKeyring sealed_keyring = 3;
+   */
+  sealedKeyring?: DocumentContentKeyKeyring | undefined;
+
+  /**
+   * @generated from field: optional tearleads.core.v1.KeyingRefusal sealed_keyring_hash_mismatch = 4;
+   */
+  sealedKeyringHashMismatch?: KeyingRefusal | undefined;
+};
+
+/**
+ * Describes the message tearleads.core.v1.DocumentContentKeyBundleVerified.
+ * Use `create(DocumentContentKeyBundleVerifiedSchema)` to create a new message.
+ */
+export const DocumentContentKeyBundleVerifiedSchema: GenMessage<DocumentContentKeyBundleVerified> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_document, 12);
+
+/**
+ * `obligations` holds the bundle's signature, when the verifier reached it.
+ * A refusal reached before the signature has no obligation; one reached after
+ * it, about the bridge or the keyring, travels behind the obligation.
+ *
+ * @generated from message tearleads.core.v1.VerifyDocumentContentKeyBundleResponse
+ */
+export type VerifyDocumentContentKeyBundleResponse = Message<"tearleads.core.v1.VerifyDocumentContentKeyBundleResponse"> & {
+  /**
+   * @generated from field: repeated tearleads.core.v1.SignatureObligation obligations = 1;
+   */
+  obligations: SignatureObligation[];
+
+  /**
+   * @generated from oneof tearleads.core.v1.VerifyDocumentContentKeyBundleResponse.outcome
+   */
+  outcome: {
+    /**
+     * @generated from field: tearleads.core.v1.DocumentContentKeyBundleVerified value = 2;
+     */
+    value: DocumentContentKeyBundleVerified;
+    case: "value";
+  } | {
+    /**
+     * @generated from field: tearleads.core.v1.KeyingRefusal refusal = 3;
+     */
+    value: KeyingRefusal;
+    case: "refusal";
+  } | { case: undefined; value?: undefined };
+};
+
+/**
+ * Describes the message tearleads.core.v1.VerifyDocumentContentKeyBundleResponse.
+ * Use `create(VerifyDocumentContentKeyBundleResponseSchema)` to create a new message.
+ */
+export const VerifyDocumentContentKeyBundleResponseSchema: GenMessage<VerifyDocumentContentKeyBundleResponse> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_document, 13);
+
+/**
+ * A sealed document content-key keyring as its normalizer returns it: the
+ * content keys of a document's earlier epochs, sealed under its current one.
+ * `sealed` is empty when the request said the text crossed in parts.
+ *
+ * @generated from message tearleads.core.v1.DocumentContentKeyKeyring
+ */
+export type DocumentContentKeyKeyring = Message<"tearleads.core.v1.DocumentContentKeyKeyring"> & {
+  /**
+   * @generated from field: string document_id = 1;
+   */
+  documentId: string;
+
+  /**
+   * @generated from field: uint32 content_key_epoch = 2;
+   */
+  contentKeyEpoch: number;
+
+  /**
+   * @generated from field: string content_key_commitment = 3;
+   */
+  contentKeyCommitment: string;
+
+  /**
+   * @generated from field: string iv = 4;
+   */
+  iv: string;
+
+  /**
+   * @generated from field: string sealed = 5;
+   */
+  sealed: string;
+};
+
+/**
+ * Describes the message tearleads.core.v1.DocumentContentKeyKeyring.
+ * Use `create(DocumentContentKeyKeyringSchema)` to create a new message.
+ */
+export const DocumentContentKeyKeyringSchema: GenMessage<DocumentContentKeyKeyring> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_document, 14);
+
+/**
+ * `keyring` is a sealed document content-key keyring.
+ *
+ * @generated from message tearleads.core.v1.NormalizeDocumentContentKeyKeyringRequest
+ */
+export type NormalizeDocumentContentKeyKeyringRequest = Message<"tearleads.core.v1.NormalizeDocumentContentKeyKeyringRequest"> & {
+  /**
+   * @generated from field: tearleads.core.v1.ArtifactJson keyring = 1;
+   */
+  keyring?: ArtifactJson | undefined;
+
+  /**
+   * Set when `keyring` crossed without its `sealed` text.
+   *
+   * @generated from field: optional tearleads.core.v1.SealedKeyringTextInParts sealed_in_parts = 2;
+   */
+  sealedInParts?: SealedKeyringTextInParts | undefined;
+};
+
+/**
+ * Describes the message tearleads.core.v1.NormalizeDocumentContentKeyKeyringRequest.
+ * Use `create(NormalizeDocumentContentKeyKeyringRequestSchema)` to create a new message.
+ */
+export const NormalizeDocumentContentKeyKeyringRequestSchema: GenMessage<NormalizeDocumentContentKeyKeyringRequest> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_document, 15);
+
+/**
+ * @generated from message tearleads.core.v1.NormalizeDocumentContentKeyKeyringResponse
+ */
+export type NormalizeDocumentContentKeyKeyringResponse = Message<"tearleads.core.v1.NormalizeDocumentContentKeyKeyringResponse"> & {
+  /**
+   * @generated from oneof tearleads.core.v1.NormalizeDocumentContentKeyKeyringResponse.outcome
+   */
+  outcome: {
+    /**
+     * @generated from field: tearleads.core.v1.DocumentContentKeyKeyring value = 1;
+     */
+    value: DocumentContentKeyKeyring;
+    case: "value";
+  } | {
+    /**
+     * @generated from field: tearleads.core.v1.KeyingRefusal refusal = 2;
+     */
+    value: KeyingRefusal;
+    case: "refusal";
+  } | { case: undefined; value?: undefined };
+};
+
+/**
+ * Describes the message tearleads.core.v1.NormalizeDocumentContentKeyKeyringResponse.
+ * Use `create(NormalizeDocumentContentKeyKeyringResponseSchema)` to create a new message.
+ */
+export const NormalizeDocumentContentKeyKeyringResponseSchema: GenMessage<NormalizeDocumentContentKeyKeyringResponse> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_document, 16);
+
+/**
+ * `keyring` is a sealed document content-key keyring, whole.
+ *
+ * @generated from message tearleads.core.v1.DocumentContentKeyKeyringHashRequest
+ */
+export type DocumentContentKeyKeyringHashRequest = Message<"tearleads.core.v1.DocumentContentKeyKeyringHashRequest"> & {
+  /**
+   * @generated from field: tearleads.core.v1.ArtifactJson keyring = 1;
+   */
+  keyring?: ArtifactJson | undefined;
+};
+
+/**
+ * Describes the message tearleads.core.v1.DocumentContentKeyKeyringHashRequest.
+ * Use `create(DocumentContentKeyKeyringHashRequestSchema)` to create a new message.
+ */
+export const DocumentContentKeyKeyringHashRequestSchema: GenMessage<DocumentContentKeyKeyringHashRequest> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_document, 17);
+
+/**
+ * `digest` is the SHA-256 of the normalized keyring, framed under
+ * `tearleads.keying.document-content-key-keyring`.
+ *
+ * @generated from message tearleads.core.v1.DocumentContentKeyKeyringHashResponse
+ */
+export type DocumentContentKeyKeyringHashResponse = Message<"tearleads.core.v1.DocumentContentKeyKeyringHashResponse"> & {
+  /**
+   * @generated from oneof tearleads.core.v1.DocumentContentKeyKeyringHashResponse.outcome
+   */
+  outcome: {
+    /**
+     * @generated from field: bytes digest = 1;
+     */
+    value: Uint8Array;
+    case: "digest";
+  } | {
+    /**
+     * @generated from field: tearleads.core.v1.KeyingRefusal refusal = 2;
+     */
+    value: KeyingRefusal;
+    case: "refusal";
+  } | { case: undefined; value?: undefined };
+};
+
+/**
+ * Describes the message tearleads.core.v1.DocumentContentKeyKeyringHashResponse.
+ * Use `create(DocumentContentKeyKeyringHashResponseSchema)` to create a new message.
+ */
+export const DocumentContentKeyKeyringHashResponseSchema: GenMessage<DocumentContentKeyKeyringHashResponse> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_document, 18);
+
+/**
+ * `keyring` is an object of a keyring's `sealed` and `contentKeyEpoch`, and
+ * `content_key_epoch` the epoch its sealed text is held to.
+ *
+ * @generated from message tearleads.core.v1.CheckSealedDocumentContentKeyKeyringLengthRequest
+ */
+export type CheckSealedDocumentContentKeyKeyringLengthRequest = Message<"tearleads.core.v1.CheckSealedDocumentContentKeyKeyringLengthRequest"> & {
+  /**
+   * @generated from field: tearleads.core.v1.ArtifactJson keyring = 1;
+   */
+  keyring?: ArtifactJson | undefined;
+
+  /**
+   * @generated from field: double content_key_epoch = 2;
+   */
+  contentKeyEpoch: number;
+
+  /**
+   * Set when `keyring` crossed without its `sealed` text.
+   *
+   * @generated from field: optional tearleads.core.v1.SealedKeyringTextInParts sealed_in_parts = 3;
+   */
+  sealedInParts?: SealedKeyringTextInParts | undefined;
+};
+
+/**
+ * Describes the message tearleads.core.v1.CheckSealedDocumentContentKeyKeyringLengthRequest.
+ * Use `create(CheckSealedDocumentContentKeyKeyringLengthRequestSchema)` to create a new message.
+ */
+export const CheckSealedDocumentContentKeyKeyringLengthRequestSchema: GenMessage<CheckSealedDocumentContentKeyKeyringLengthRequest> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_document, 19);
+
+/**
+ * Without a refusal, the sealed text is as long as its epoch says.
+ *
+ * @generated from message tearleads.core.v1.CheckSealedDocumentContentKeyKeyringLengthResponse
+ */
+export type CheckSealedDocumentContentKeyKeyringLengthResponse = Message<"tearleads.core.v1.CheckSealedDocumentContentKeyKeyringLengthResponse"> & {
+  /**
+   * @generated from field: optional tearleads.core.v1.KeyingRefusal refusal = 1;
+   */
+  refusal?: KeyingRefusal | undefined;
+};
+
+/**
+ * Describes the message tearleads.core.v1.CheckSealedDocumentContentKeyKeyringLengthResponse.
+ * Use `create(CheckSealedDocumentContentKeyKeyringLengthResponseSchema)` to create a new message.
+ */
+export const CheckSealedDocumentContentKeyKeyringLengthResponseSchema: GenMessage<CheckSealedDocumentContentKeyKeyringLengthResponse> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_document, 20);
+
+/**
+ * @generated from message tearleads.core.v1.ExpectedSealedDocumentContentKeyKeyringBytesRequest
+ */
+export type ExpectedSealedDocumentContentKeyKeyringBytesRequest = Message<"tearleads.core.v1.ExpectedSealedDocumentContentKeyKeyringBytesRequest"> & {
+  /**
+   * @generated from field: double content_key_epoch = 1;
+   */
+  contentKeyEpoch: number;
+};
+
+/**
+ * Describes the message tearleads.core.v1.ExpectedSealedDocumentContentKeyKeyringBytesRequest.
+ * Use `create(ExpectedSealedDocumentContentKeyKeyringBytesRequestSchema)` to create a new message.
+ */
+export const ExpectedSealedDocumentContentKeyKeyringBytesRequestSchema: GenMessage<ExpectedSealedDocumentContentKeyKeyringBytesRequest> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_document, 21);
+
+/**
+ * `byte_length` is the length of a keyring sealed at the epoch.
+ *
+ * @generated from message tearleads.core.v1.ExpectedSealedDocumentContentKeyKeyringBytesResponse
+ */
+export type ExpectedSealedDocumentContentKeyKeyringBytesResponse = Message<"tearleads.core.v1.ExpectedSealedDocumentContentKeyKeyringBytesResponse"> & {
+  /**
+   * @generated from oneof tearleads.core.v1.ExpectedSealedDocumentContentKeyKeyringBytesResponse.outcome
+   */
+  outcome: {
+    /**
+     * @generated from field: uint32 byte_length = 1;
+     */
+    value: number;
+    case: "byteLength";
+  } | {
+    /**
+     * @generated from field: tearleads.core.v1.KeyingRefusal refusal = 2;
+     */
+    value: KeyingRefusal;
+    case: "refusal";
+  } | { case: undefined; value?: undefined };
+};
+
+/**
+ * Describes the message tearleads.core.v1.ExpectedSealedDocumentContentKeyKeyringBytesResponse.
+ * Use `create(ExpectedSealedDocumentContentKeyKeyringBytesResponseSchema)` to create a new message.
+ */
+export const ExpectedSealedDocumentContentKeyKeyringBytesResponseSchema: GenMessage<ExpectedSealedDocumentContentKeyKeyringBytesResponse> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_document, 22);
+
+/**
+ * `text` is one part of a sealed keyring's `sealed` text, cut at a multiple
+ * of four characters, and `last` says no part follows it.
+ *
+ * @generated from message tearleads.core.v1.MeasureSealedDocumentContentKeyKeyringPartRequest
+ */
+export type MeasureSealedDocumentContentKeyKeyringPartRequest = Message<"tearleads.core.v1.MeasureSealedDocumentContentKeyKeyringPartRequest"> & {
+  /**
+   * @generated from field: string text = 1;
+   */
+  text: string;
+
+  /**
+   * @generated from field: bool last = 2;
+   */
+  last: boolean;
+};
+
+/**
+ * Describes the message tearleads.core.v1.MeasureSealedDocumentContentKeyKeyringPartRequest.
+ * Use `create(MeasureSealedDocumentContentKeyKeyringPartRequestSchema)` to create a new message.
+ */
+export const MeasureSealedDocumentContentKeyKeyringPartRequestSchema: GenMessage<MeasureSealedDocumentContentKeyKeyringPartRequest> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_document, 23);
+
+/**
+ * `decoded_bytes` is set when the part is canonical base64 and, unless it is
+ * the last, unpadded: the bytes it spells.
+ *
+ * @generated from message tearleads.core.v1.MeasureSealedDocumentContentKeyKeyringPartResponse
+ */
+export type MeasureSealedDocumentContentKeyKeyringPartResponse = Message<"tearleads.core.v1.MeasureSealedDocumentContentKeyKeyringPartResponse"> & {
+  /**
+   * @generated from field: optional uint32 decoded_bytes = 1;
+   */
+  decodedBytes?: number | undefined;
+};
+
+/**
+ * Describes the message tearleads.core.v1.MeasureSealedDocumentContentKeyKeyringPartResponse.
+ * Use `create(MeasureSealedDocumentContentKeyKeyringPartResponseSchema)` to create a new message.
+ */
+export const MeasureSealedDocumentContentKeyKeyringPartResponseSchema: GenMessage<MeasureSealedDocumentContentKeyKeyringPartResponse> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_document, 24);
+
+/**
+ * `entry` is an object of a keyring entry's `contentKeyCommitment`, the
+ * `expectedCommitment` it is held to, and `epochText`: how JavaScript prints
+ * the entry's epoch, for the refusal that names it. The entry's key material
+ * does not cross.
+ *
+ * @generated from message tearleads.core.v1.CheckDocumentContentKeyKeyringEntryRequest
+ */
+export type CheckDocumentContentKeyKeyringEntryRequest = Message<"tearleads.core.v1.CheckDocumentContentKeyKeyringEntryRequest"> & {
+  /**
+   * @generated from field: tearleads.core.v1.ArtifactJson entry = 1;
+   */
+  entry?: ArtifactJson | undefined;
+};
+
+/**
+ * Describes the message tearleads.core.v1.CheckDocumentContentKeyKeyringEntryRequest.
+ * Use `create(CheckDocumentContentKeyKeyringEntryRequestSchema)` to create a new message.
+ */
+export const CheckDocumentContentKeyKeyringEntryRequestSchema: GenMessage<CheckDocumentContentKeyKeyringEntryRequest> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_document, 25);
+
+/**
+ * Without a refusal, the entry's commitment is the expected one.
+ *
+ * @generated from message tearleads.core.v1.CheckDocumentContentKeyKeyringEntryResponse
+ */
+export type CheckDocumentContentKeyKeyringEntryResponse = Message<"tearleads.core.v1.CheckDocumentContentKeyKeyringEntryResponse"> & {
+  /**
+   * @generated from field: optional tearleads.core.v1.KeyingRefusal refusal = 1;
+   */
+  refusal?: KeyingRefusal | undefined;
+};
+
+/**
+ * Describes the message tearleads.core.v1.CheckDocumentContentKeyKeyringEntryResponse.
+ * Use `create(CheckDocumentContentKeyKeyringEntryResponseSchema)` to create a new message.
+ */
+export const CheckDocumentContentKeyKeyringEntryResponseSchema: GenMessage<CheckDocumentContentKeyKeyringEntryResponse> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_document, 26);
+
+/**
+ * A document content-key predecessor bridge as its normalizer returns it: an
+ * epoch's content key wrapped under the next epoch's.
+ *
+ * @generated from message tearleads.core.v1.DocumentContentKeyPredecessorBridge
+ */
+export type DocumentContentKeyPredecessorBridge = Message<"tearleads.core.v1.DocumentContentKeyPredecessorBridge"> & {
+  /**
+   * @generated from field: string document_id = 1;
+   */
+  documentId: string;
+
+  /**
+   * @generated from field: uint32 predecessor_epoch = 2;
+   */
+  predecessorEpoch: number;
+
+  /**
+   * @generated from field: string predecessor_commitment = 3;
+   */
+  predecessorCommitment: string;
+
+  /**
+   * @generated from field: uint32 successor_epoch = 4;
+   */
+  successorEpoch: number;
+
+  /**
+   * @generated from field: string successor_commitment = 5;
+   */
+  successorCommitment: string;
+
+  /**
+   * @generated from field: string iv = 6;
+   */
+  iv: string;
+
+  /**
+   * @generated from field: string wrapped_key = 7;
+   */
+  wrappedKey: string;
+};
+
+/**
+ * Describes the message tearleads.core.v1.DocumentContentKeyPredecessorBridge.
+ * Use `create(DocumentContentKeyPredecessorBridgeSchema)` to create a new message.
+ */
+export const DocumentContentKeyPredecessorBridgeSchema: GenMessage<DocumentContentKeyPredecessorBridge> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_document, 27);
+
+/**
+ * `bridge` is a document content-key predecessor bridge.
+ *
+ * @generated from message tearleads.core.v1.NormalizeDocumentContentKeyPredecessorBridgeRequest
+ */
+export type NormalizeDocumentContentKeyPredecessorBridgeRequest = Message<"tearleads.core.v1.NormalizeDocumentContentKeyPredecessorBridgeRequest"> & {
+  /**
+   * @generated from field: tearleads.core.v1.ArtifactJson bridge = 1;
+   */
+  bridge?: ArtifactJson | undefined;
+};
+
+/**
+ * Describes the message tearleads.core.v1.NormalizeDocumentContentKeyPredecessorBridgeRequest.
+ * Use `create(NormalizeDocumentContentKeyPredecessorBridgeRequestSchema)` to create a new message.
+ */
+export const NormalizeDocumentContentKeyPredecessorBridgeRequestSchema: GenMessage<NormalizeDocumentContentKeyPredecessorBridgeRequest> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_document, 28);
+
+/**
+ * @generated from message tearleads.core.v1.NormalizeDocumentContentKeyPredecessorBridgeResponse
+ */
+export type NormalizeDocumentContentKeyPredecessorBridgeResponse = Message<"tearleads.core.v1.NormalizeDocumentContentKeyPredecessorBridgeResponse"> & {
+  /**
+   * @generated from oneof tearleads.core.v1.NormalizeDocumentContentKeyPredecessorBridgeResponse.outcome
+   */
+  outcome: {
+    /**
+     * @generated from field: tearleads.core.v1.DocumentContentKeyPredecessorBridge value = 1;
+     */
+    value: DocumentContentKeyPredecessorBridge;
+    case: "value";
+  } | {
+    /**
+     * @generated from field: tearleads.core.v1.KeyingRefusal refusal = 2;
+     */
+    value: KeyingRefusal;
+    case: "refusal";
+  } | { case: undefined; value?: undefined };
+};
+
+/**
+ * Describes the message tearleads.core.v1.NormalizeDocumentContentKeyPredecessorBridgeResponse.
+ * Use `create(NormalizeDocumentContentKeyPredecessorBridgeResponseSchema)` to create a new message.
+ */
+export const NormalizeDocumentContentKeyPredecessorBridgeResponseSchema: GenMessage<NormalizeDocumentContentKeyPredecessorBridgeResponse> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_document, 29);
+
+/**
+ * `bridge` is a document content-key predecessor bridge.
+ *
+ * @generated from message tearleads.core.v1.DocumentContentKeyPredecessorBridgeHashRequest
+ */
+export type DocumentContentKeyPredecessorBridgeHashRequest = Message<"tearleads.core.v1.DocumentContentKeyPredecessorBridgeHashRequest"> & {
+  /**
+   * @generated from field: tearleads.core.v1.ArtifactJson bridge = 1;
+   */
+  bridge?: ArtifactJson | undefined;
+};
+
+/**
+ * Describes the message tearleads.core.v1.DocumentContentKeyPredecessorBridgeHashRequest.
+ * Use `create(DocumentContentKeyPredecessorBridgeHashRequestSchema)` to create a new message.
+ */
+export const DocumentContentKeyPredecessorBridgeHashRequestSchema: GenMessage<DocumentContentKeyPredecessorBridgeHashRequest> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_document, 30);
+
+/**
+ * `digest` is the SHA-256 of the normalized bridge, framed under
+ * `tearleads.keying.document-content-key-predecessor-bridge`.
+ *
+ * @generated from message tearleads.core.v1.DocumentContentKeyPredecessorBridgeHashResponse
+ */
+export type DocumentContentKeyPredecessorBridgeHashResponse = Message<"tearleads.core.v1.DocumentContentKeyPredecessorBridgeHashResponse"> & {
+  /**
+   * @generated from oneof tearleads.core.v1.DocumentContentKeyPredecessorBridgeHashResponse.outcome
+   */
+  outcome: {
+    /**
+     * @generated from field: bytes digest = 1;
+     */
+    value: Uint8Array;
+    case: "digest";
+  } | {
+    /**
+     * @generated from field: tearleads.core.v1.KeyingRefusal refusal = 2;
+     */
+    value: KeyingRefusal;
+    case: "refusal";
+  } | { case: undefined; value?: undefined };
+};
+
+/**
+ * Describes the message tearleads.core.v1.DocumentContentKeyPredecessorBridgeHashResponse.
+ * Use `create(DocumentContentKeyPredecessorBridgeHashResponseSchema)` to create a new message.
+ */
+export const DocumentContentKeyPredecessorBridgeHashResponseSchema: GenMessage<DocumentContentKeyPredecessorBridgeHashResponse> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_document, 31);
+
+/**
+ * `binding` is an object of what a bridge about to be created binds: its
+ * `documentId`, `predecessorEpoch`, `predecessorCommitment`, `successorEpoch`,
+ * and `successorCommitment`.
+ *
+ * @generated from message tearleads.core.v1.CheckDocumentContentKeyPredecessorBridgeBindingRequest
+ */
+export type CheckDocumentContentKeyPredecessorBridgeBindingRequest = Message<"tearleads.core.v1.CheckDocumentContentKeyPredecessorBridgeBindingRequest"> & {
+  /**
+   * @generated from field: tearleads.core.v1.ArtifactJson binding = 1;
+   */
+  binding?: ArtifactJson | undefined;
+};
+
+/**
+ * Describes the message tearleads.core.v1.CheckDocumentContentKeyPredecessorBridgeBindingRequest.
+ * Use `create(CheckDocumentContentKeyPredecessorBridgeBindingRequestSchema)` to create a new message.
+ */
+export const CheckDocumentContentKeyPredecessorBridgeBindingRequestSchema: GenMessage<CheckDocumentContentKeyPredecessorBridgeBindingRequest> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_document, 32);
+
+/**
+ * Without a refusal, the bridge connects consecutive epochs of one document
+ * under distinct commitments.
+ *
+ * @generated from message tearleads.core.v1.CheckDocumentContentKeyPredecessorBridgeBindingResponse
+ */
+export type CheckDocumentContentKeyPredecessorBridgeBindingResponse = Message<"tearleads.core.v1.CheckDocumentContentKeyPredecessorBridgeBindingResponse"> & {
+  /**
+   * @generated from field: optional tearleads.core.v1.KeyingRefusal refusal = 1;
+   */
+  refusal?: KeyingRefusal | undefined;
+};
+
+/**
+ * Describes the message tearleads.core.v1.CheckDocumentContentKeyPredecessorBridgeBindingResponse.
+ * Use `create(CheckDocumentContentKeyPredecessorBridgeBindingResponseSchema)` to create a new message.
+ */
+export const CheckDocumentContentKeyPredecessorBridgeBindingResponseSchema: GenMessage<CheckDocumentContentKeyPredecessorBridgeBindingResponse> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_document, 33);
+
+/**
  * Verification of the artifacts that key a document's or a blob's content:
  * write headers, document content-key bundles, and document link sets.
  *
@@ -85,6 +1038,110 @@ export const DocumentKeyingService: GenService<{
     methodKind: "unary";
     input: typeof ContentRecordNonceDomainHashRequestSchema;
     output: typeof ContentRecordNonceDomainHashResponseSchema;
+  },
+  /**
+   * @generated from rpc tearleads.core.v1.DocumentKeyingService.NormalizeDocumentContentKeyBundle
+   */
+  normalizeDocumentContentKeyBundle: {
+    methodKind: "unary";
+    input: typeof NormalizeDocumentContentKeyBundleRequestSchema;
+    output: typeof NormalizeDocumentContentKeyBundleResponseSchema;
+  },
+  /**
+   * @generated from rpc tearleads.core.v1.DocumentKeyingService.DocumentContentKeyBundleHash
+   */
+  documentContentKeyBundleHash: {
+    methodKind: "unary";
+    input: typeof DocumentContentKeyBundleHashRequestSchema;
+    output: typeof DocumentContentKeyBundleHashResponseSchema;
+  },
+  /**
+   * @generated from rpc tearleads.core.v1.DocumentKeyingService.DocumentContentKeyBundleSigningInput
+   */
+  documentContentKeyBundleSigningInput: {
+    methodKind: "unary";
+    input: typeof DocumentContentKeyBundleSigningInputRequestSchema;
+    output: typeof DocumentContentKeyBundleSigningInputResponseSchema;
+  },
+  /**
+   * @generated from rpc tearleads.core.v1.DocumentKeyingService.VerifyDocumentContentKeyBundle
+   */
+  verifyDocumentContentKeyBundle: {
+    methodKind: "unary";
+    input: typeof VerifyDocumentContentKeyBundleRequestSchema;
+    output: typeof VerifyDocumentContentKeyBundleResponseSchema;
+  },
+  /**
+   * @generated from rpc tearleads.core.v1.DocumentKeyingService.NormalizeDocumentContentKeyKeyring
+   */
+  normalizeDocumentContentKeyKeyring: {
+    methodKind: "unary";
+    input: typeof NormalizeDocumentContentKeyKeyringRequestSchema;
+    output: typeof NormalizeDocumentContentKeyKeyringResponseSchema;
+  },
+  /**
+   * @generated from rpc tearleads.core.v1.DocumentKeyingService.DocumentContentKeyKeyringHash
+   */
+  documentContentKeyKeyringHash: {
+    methodKind: "unary";
+    input: typeof DocumentContentKeyKeyringHashRequestSchema;
+    output: typeof DocumentContentKeyKeyringHashResponseSchema;
+  },
+  /**
+   * @generated from rpc tearleads.core.v1.DocumentKeyingService.CheckSealedDocumentContentKeyKeyringLength
+   */
+  checkSealedDocumentContentKeyKeyringLength: {
+    methodKind: "unary";
+    input: typeof CheckSealedDocumentContentKeyKeyringLengthRequestSchema;
+    output: typeof CheckSealedDocumentContentKeyKeyringLengthResponseSchema;
+  },
+  /**
+   * @generated from rpc tearleads.core.v1.DocumentKeyingService.ExpectedSealedDocumentContentKeyKeyringBytes
+   */
+  expectedSealedDocumentContentKeyKeyringBytes: {
+    methodKind: "unary";
+    input: typeof ExpectedSealedDocumentContentKeyKeyringBytesRequestSchema;
+    output: typeof ExpectedSealedDocumentContentKeyKeyringBytesResponseSchema;
+  },
+  /**
+   * @generated from rpc tearleads.core.v1.DocumentKeyingService.MeasureSealedDocumentContentKeyKeyringPart
+   */
+  measureSealedDocumentContentKeyKeyringPart: {
+    methodKind: "unary";
+    input: typeof MeasureSealedDocumentContentKeyKeyringPartRequestSchema;
+    output: typeof MeasureSealedDocumentContentKeyKeyringPartResponseSchema;
+  },
+  /**
+   * @generated from rpc tearleads.core.v1.DocumentKeyingService.CheckDocumentContentKeyKeyringEntry
+   */
+  checkDocumentContentKeyKeyringEntry: {
+    methodKind: "unary";
+    input: typeof CheckDocumentContentKeyKeyringEntryRequestSchema;
+    output: typeof CheckDocumentContentKeyKeyringEntryResponseSchema;
+  },
+  /**
+   * @generated from rpc tearleads.core.v1.DocumentKeyingService.NormalizeDocumentContentKeyPredecessorBridge
+   */
+  normalizeDocumentContentKeyPredecessorBridge: {
+    methodKind: "unary";
+    input: typeof NormalizeDocumentContentKeyPredecessorBridgeRequestSchema;
+    output: typeof NormalizeDocumentContentKeyPredecessorBridgeResponseSchema;
+  },
+  /**
+   * @generated from rpc tearleads.core.v1.DocumentKeyingService.DocumentContentKeyPredecessorBridgeHash
+   */
+  documentContentKeyPredecessorBridgeHash: {
+    methodKind: "unary";
+    input: typeof DocumentContentKeyPredecessorBridgeHashRequestSchema;
+    output: typeof DocumentContentKeyPredecessorBridgeHashResponseSchema;
+  },
+  /**
+   * @generated from rpc tearleads.core.v1.DocumentKeyingService.CheckDocumentContentKeyPredecessorBridgeBinding
+   */
+  checkDocumentContentKeyPredecessorBridgeBinding: {
+    methodKind: "unary";
+    input: typeof CheckDocumentContentKeyPredecessorBridgeBindingRequestSchema;
+    output: typeof CheckDocumentContentKeyPredecessorBridgeBindingResponseSchema;
   },
 }> = /*@__PURE__*/
   serviceDesc(file_tearleads_core_v1_keying_document, 0);

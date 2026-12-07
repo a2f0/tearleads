@@ -1,4 +1,8 @@
 import {
+  createDocumentKeyingServiceClient,
+  createPqcServiceClient,
+} from "@tearleads/core";
+import {
   computeDocumentContentKeyKeyringHash,
   computeDocumentContentKeyPredecessorBridgeHash,
   createDocumentContentKeyPredecessorBridge,
@@ -17,6 +21,7 @@ import {
   crossCheck,
   type OperationSpec,
   patternBytes,
+  type SuiteContext,
 } from "../suite";
 import { createKeyingScenario } from "./keyingScenario";
 
@@ -133,10 +138,71 @@ async function contentKeyBundleInput(scenario: Scenario) {
   };
 }
 
-async function prepare(): Promise<readonly OperationSpec[]> {
+type ContentKeyBundleInput = Awaited<ReturnType<typeof contentKeyBundleInput>>;
+
+/** An artifact every value of which JSON can say. */
+function artifact(value: unknown) {
+  return { json: JSON.stringify(value), notes: [] };
+}
+
+/**
+ * The bundle through `@tearleads/core` directly: one call that checks all of
+ * the bundle but its signature, and the signature it answers with checked by
+ * the core's ML-DSA-87. Returns the bundle's hash, or null if refused.
+ */
+function coreContentKeyBundleVerifier(
+  context: SuiteContext,
+  input: ContentKeyBundleInput,
+): () => Uint8Array | null {
+  const keying = createDocumentKeyingServiceClient(context.transport);
+  const pqc = createPqcServiceClient(context.transport);
+  const { bundle, signerPublicKey, predecessorBridge, sealedKeyring } = input;
+  const { expectedContentKeyEpoch, requireSealedKeyring, ...expected } = input;
+  const request = {
+    bundle: artifact(bundle),
+    signerPublicKey,
+    expected: artifact({
+      expectedDocumentId: expected.expectedDocumentId,
+      expectedOrganizationId: expected.expectedOrganizationId,
+      expectedContentKeyCommitment: expected.expectedContentKeyCommitment,
+      expectedLinkSetManifestHash: expected.expectedLinkSetManifestHash,
+      expectedOpeningContainerManifestHashes:
+        expected.expectedOpeningContainerManifestHashes,
+      expectedAuthorizingManifestHashes:
+        expected.expectedAuthorizingManifestHashes,
+      expectedPredecessorCommitment: expected.expectedPredecessorCommitment,
+      expectedSignerUserId: expected.expectedSignerUserId,
+      requireSealedKeyring,
+    }),
+    expectedContentKeyEpoch,
+    predecessorBridge: artifact(predecessorBridge),
+    sealedKeyring: artifact(sealedKeyring),
+  };
+  return () => {
+    const { obligations, outcome } =
+      keying.verifyDocumentContentKeyBundle(request);
+    const held = obligations.every(
+      ({ signature, message, publicKey }) =>
+        pqc.mlDsa87Verify({ signature, message, publicKey }).valid,
+    );
+    return held && outcome.case === "value" ? outcome.value.bundleHash : null;
+  };
+}
+
+function hex(bytes: Uint8Array | null): string | null {
+  return bytes && Buffer.from(bytes).toString("hex");
+}
+
+async function prepare(
+  context: SuiteContext,
+): Promise<readonly OperationSpec[]> {
   const scenario = await createKeyingScenario("benchmark-document");
   const writeHeader = await writeHeaderInput(scenario);
   const contentKeyBundle = await contentKeyBundleInput(scenario);
+  const verifyContentKeyBundleInCore = coreContentKeyBundleVerifier(
+    context,
+    contentKeyBundle,
+  );
   const linkSetManifest = {
     manifest: scenario.documentManifest.manifest,
     expectedManifestHash: scenario.documentManifest.manifestHash,
@@ -151,6 +217,10 @@ async function prepare(): Promise<readonly OperationSpec[]> {
   if (!verifiedHeader.ok) throw verifiedHeader.error;
   if (!verifiedBundle.ok) throw verifiedBundle.error;
   if (!verifiedManifest.ok) throw verifiedManifest.error;
+  crossCheck(
+    hex(verifyContentKeyBundleInCore()) === verifiedBundle.value.bundleHash,
+    "the core and @tearleads/crypto disagree on a content-key bundle",
+  );
   crossCheck(
     !(
       await verifyWriteHeader({
@@ -191,9 +261,14 @@ async function prepare(): Promise<readonly OperationSpec[]> {
       group: "Document content key",
       label: "Verify an epoch-2 content-key bundle",
       iterationsPerSample: 120,
-      activeBackend: "js",
+      activeBackend: "rust-wasm",
       runActive: async () => {
         if (!(await verifyDocumentContentKeyBundle(contentKeyBundle)).ok) {
+          throw new Error("content-key bundle refused");
+        }
+      },
+      runRust: () => {
+        if (!verifyContentKeyBundleInCore()) {
           throw new Error("content-key bundle refused");
         }
       },

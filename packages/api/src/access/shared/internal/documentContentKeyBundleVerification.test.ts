@@ -58,7 +58,11 @@ test("unexpected hashing errors are not converted into 400 bundle errors", async
     defaultCoreTransport,
     "dispatch",
   ).mockImplementation((request) => {
-    if (new TextDecoder().decode(request).includes("/KeyingDomainHash")) {
+    if (
+      new TextDecoder()
+        .decode(request)
+        .includes("/DocumentContentKeyBundleHash")
+    ) {
       hashingFailed = true;
       throw new Error(`crypto backend failed (${secret})`);
     }
