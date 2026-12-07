@@ -70,15 +70,15 @@ export async function verifyPrincipalHistoryPage(
   }
   // A state whose signature cannot be checked refuses the page before any
   // signature's mathematics runs.
-  if (walked.unsigned) {
-    return throwCoreRefusal(walked.unsigned);
+  if (walked.status === "unsigned") {
+    return throwCoreRefusal(walked.refusal);
   }
   // The first signature that does not hold refuses the page; a refusal the
   // core reached behind the signatures is read only once all of them hold.
   const outcome: KeyingOutcome<VerifiedPrincipalHistoryPage> =
-    walked.afterSignatures
-      ? { case: "refusal", value: walked.afterSignatures }
-      : { case: "value", value: walked.accepted };
+    walked.status === "accepted"
+      ? { case: "value", value: walked.page }
+      : { case: "refusal", value: walked.refusal };
   return settleKeyingOutcome(
     walked.obligations,
     outcome,

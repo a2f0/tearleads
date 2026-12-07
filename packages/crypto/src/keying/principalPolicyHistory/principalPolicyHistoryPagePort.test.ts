@@ -13,7 +13,10 @@ import {
   type VectorEntry,
   withPolicySignaturesSaidTo,
 } from "../principalPolicy/principalPolicyVectors.testFixtures";
-import { createPrincipalPolicyHistoryVerifier } from "./principalPolicyHistory";
+import {
+  createPrincipalPolicyHistoryVerifier,
+  createPrincipalPolicyHistoryVerifierWithin,
+} from "./principalPolicyHistory";
 import {
   appendPrincipalHistoryIndex,
   createPrincipalHistoryIndexProof,
@@ -192,6 +195,32 @@ test("a page with entries too long to cross is verified as it always was", async
   expect(
     finished.value.signers.map((signer) => signer.identityBundleFingerprint),
   ).toEqual(["11".repeat(32)]);
+});
+
+test("room is never more than a request has, and keys that leave none do not cross", async () => {
+  const append = async (room: number, page: readonly VectorEntry[]) => {
+    const crossed = watchPages();
+    const verifier = createPrincipalPolicyHistoryVerifierWithin(GROUP, room);
+    const { value } = await withPolicySignaturesSaidTo(true, () =>
+      verifier.append(pageOf(page)),
+    );
+    const runs = crossed.mock.calls.length;
+    crossed.mockRestore();
+    if (!value.ok) throw value.error;
+    return { runs, throughVersion: value.value.throughVersion };
+  };
+  // More room than a request has is a request's room: the page is in runs.
+  const wide = await append(16 * 1024 * 1024, entries);
+  expect(wide.throughVersion).toBe(STATES);
+  expect(wide.runs).toBeGreaterThan(1);
+  // The signer's key alone is more than this room, and exactly this room:
+  // the page is verified as one too long to cross is.
+  for (const room of [2_000, 2_592]) {
+    expect(await append(room, entries.slice(0, 3))).toEqual({
+      runs: 0,
+      throughVersion: 3,
+    });
+  }
 });
 
 type PageResponse = ReturnType<

@@ -59,9 +59,10 @@ test("history pages answer as their recorded vectors say", async () => {
  * A page longer than a keying request crosses into the core in runs of its
  * entries. A verifier given less room than a request has crosses the
  * vectors' short pages that way, and must answer for each as for the page
- * whole. With the signer keys beside it, a run then holds the entry before
- * it and one or two signed states; a page with more keys has no room for
- * that and is verified as one too long to cross is.
+ * whole. A signer key takes 2,592 code units of that room. With one or two
+ * keys beside it, a run holds the entry before it and one or two signed
+ * states; a page left less room than that is verified as one too long to
+ * cross is, and answers the same.
  */
 test.each([30_000, 22_000])(
   "pages that cross in runs of %d code units answer as the same vectors say",
