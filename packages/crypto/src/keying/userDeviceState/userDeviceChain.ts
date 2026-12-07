@@ -1,9 +1,6 @@
 import type { SignatureObligation } from "@tearleads/core";
 import { base64ToBytes } from "@tearleads/encoding";
-import {
-  MAX_USER_DEVICE_STATE_VERSION,
-  MAX_USER_DEVICES,
-} from "@tearleads/validators/util";
+import { MAX_USER_DEVICE_STATE_VERSION } from "@tearleads/validators/util";
 import { bytesToHex } from "../../primitives/hex";
 import { verifyHistorySignature } from "../../signing/verifiedHistorySignature";
 import {
@@ -23,7 +20,6 @@ import {
 } from "../core/coreKeying";
 import {
   assertExactKeys,
-  normalizeSortedUniqueArray,
   readHashString,
   readPositiveInteger,
   runVerifier,
@@ -32,13 +28,9 @@ import {
 } from "../core/shared";
 import { userDeviceStateClient } from "../core/userDeviceStateClient";
 import type { KeyingVerificationResult } from "../core/verificationError";
-import {
-  historySignaturePrefix,
-  normalizeSignedUserDeviceState,
-} from "./userDeviceState";
+import { historySignaturePrefix } from "./userDeviceState";
 import { readUuid } from "./userDeviceStateFields";
 import type {
-  SignedUserDeviceState,
   UserDeviceChainDevice,
   UserDeviceChainProgress,
   UserDeviceStateCheckpoint,
@@ -52,54 +44,6 @@ import {
   type UserDeviceChainAdvance,
   userDeviceStateFromValue,
 } from "./userDeviceWire";
-
-export interface NormalizedUserDeviceStateLink {
-  readonly state: SignedUserDeviceState;
-  readonly addedDeviceKeys: readonly {
-    readonly deviceId: string;
-    readonly signingPublicKey: unknown;
-    readonly encapsulationPublicKey: unknown;
-  }[];
-  readonly userEncryptionPublicKey: unknown;
-}
-
-/** A link in canonical form: exact keys, a normalized state, keys by device. */
-export function normalizeUserDeviceStateLink(
-  value: unknown,
-): NormalizedUserDeviceStateLink {
-  const record = assertExactKeys(
-    value,
-    ["addedDeviceKeys", "state", "userEncryptionPublicKey"],
-    "user device state link",
-  );
-  if (
-    !Array.isArray(record.addedDeviceKeys) ||
-    record.addedDeviceKeys.length > MAX_USER_DEVICES
-  ) {
-    throwVerification(
-      "invalid_shape",
-      `user device state link.addedDeviceKeys must be an array of at most ${MAX_USER_DEVICES} devices`,
-    );
-  }
-  return {
-    state: normalizeSignedUserDeviceState(record.state),
-    addedDeviceKeys: normalizeSortedUniqueArray(
-      record.addedDeviceKeys,
-      (entry) => {
-        const label = "user device state link.addedDeviceKeys[]";
-        const keys = assertExactKeys(
-          entry,
-          ["deviceId", "encapsulationPublicKey", "signingPublicKey"],
-          label,
-        );
-        return { ...keys, deviceId: readUuid(keys, "deviceId", label) };
-      },
-      (entry) => entry.deviceId,
-      "user device state link.addedDeviceKeys",
-    ),
-    userEncryptionPublicKey: record.userEncryptionPublicKey,
-  };
-}
 
 /** Checks a chain's signatures together, remembering each it accepts. */
 function historySignatureBatchPrefix(
@@ -161,9 +105,11 @@ function readLinkWindow(
       return { status: "more", links: window, next: pending };
     }
     if (!pending) {
-      const read = links.next();
-      if (read.done) return { status: "exhausted", links: window };
+      // A link that cannot be read is refused in its turn, like one that
+      // cannot cross: behind the links, and the signatures, before it.
       try {
+        const read = links.next();
+        if (read.done) return { status: "exhausted", links: window };
         pending = encodeArtifactJson(read.value, USER_DEVICE_STATE_LINK_BOUND);
       } catch (error) {
         return { status: "refused", links: window, error };
@@ -183,6 +129,9 @@ function readLinkWindow(
 }
 
 function hashes(stateHashes: Uint8Array): string[] {
+  if (stateHashes.byteLength % 32 !== 0) {
+    throw new Error("@tearleads/core answered with state hashes of no size");
+  }
   const hex = bytesToHex(stateHashes);
   return Array.from({ length: hex.length / 64 }, (_, index) =>
     hex.slice(index * 64, (index + 1) * 64),
@@ -190,10 +139,16 @@ function hashes(stateHashes: Uint8Array): string[] {
 }
 
 /** `progress` extended by what the links of one request added to it. */
-function extendProgress(
+export function extendUserDeviceChainProgress(
   progress: UserDeviceChainProgress | null,
-  advance: UserDeviceChainAdvance,
+  advance: UserDeviceChainAdvance | undefined,
 ): UserDeviceChainProgress | null {
+  if (
+    !advance ||
+    advance.removedDeviceIndexes.length !== advance.removedDeviceVersions.length
+  ) {
+    throw new Error("@tearleads/core answered with no advance of a chain");
+  }
   // No link was read: the chain is the one given.
   if (!advance.head) return progress;
   const head = userDeviceStateFromValue(advance.head);
@@ -282,7 +237,7 @@ function readLinks(
     outcome,
     progress:
       outcome.case === "value"
-        ? extendProgress(progress, outcome.value)
+        ? extendUserDeviceChainProgress(progress, outcome.value)
         : progress,
   };
 }

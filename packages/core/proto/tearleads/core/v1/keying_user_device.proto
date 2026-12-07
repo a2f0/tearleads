@@ -13,10 +13,20 @@ import "tearleads/core/v1/keying.proto";
 // crosses as `bytes` in a message that is wiped when it is dropped.
 service UserDeviceStateService {
   rpc CheckUserDeviceStateSignature(CheckUserDeviceStateSignatureRequest) returns (CheckUserDeviceStateSignatureResponse);
+  rpc DevicePairingApprovalTag(DevicePairingApprovalTagRequest) returns (DevicePairingApprovalTagResponse);
   rpc DevicePairingCommitment(DevicePairingCommitmentRequest) returns (DevicePairingCommitmentResponse);
+  rpc FormatDevicePairingSasCode(FormatDevicePairingSasCodeRequest) returns (FormatDevicePairingSasCodeResponse);
+  rpc FormatDevicePairingToken(FormatDevicePairingTokenRequest) returns (FormatDevicePairingTokenResponse);
+  rpc NormalizeSealedUserKeyring(NormalizeSealedUserKeyringRequest) returns (NormalizeSealedUserKeyringResponse);
   rpc NormalizeUserDeviceState(NormalizeUserDeviceStateRequest) returns (NormalizeUserDeviceStateResponse);
+  rpc NormalizeUserDeviceStateBundle(NormalizeUserDeviceStateBundleRequest) returns (NormalizeUserDeviceStateBundleResponse);
+  rpc NormalizeUserKeyEnvelopes(NormalizeUserKeyEnvelopesRequest) returns (NormalizeUserKeyEnvelopesResponse);
+  rpc ParseDevicePairingToken(ParseDevicePairingTokenRequest) returns (ParseDevicePairingTokenResponse);
   rpc UserDeviceStateTransition(UserDeviceStateTransitionRequest) returns (UserDeviceStateTransitionResponse);
+  rpc VerifyDevicePairingRequest(VerifyDevicePairingRequestRequest) returns (VerifyDevicePairingRequestResponse);
   rpc VerifyUserDeviceChain(VerifyUserDeviceChainRequest) returns (VerifyUserDeviceChainResponse);
+  rpc VerifyUserDeviceHeadArtifacts(VerifyUserDeviceHeadArtifactsRequest) returns (VerifyUserDeviceHeadArtifactsResponse);
+  rpc VerifyUserDeviceStateBundle(VerifyUserDeviceStateBundleRequest) returns (VerifyUserDeviceStateBundleResponse);
 }
 
 // `pairing` is a pairing's id and the new device's id and public keys.
@@ -216,6 +226,227 @@ message VerifyUserDeviceChainResponse {
   repeated SignatureObligation obligations = 1;
   oneof outcome {
     UserDeviceChainAdvance value = 2;
+    KeyingRefusal refusal = 3;
+  }
+}
+
+// The key epoch's secret wrapped to one active device, or, with no
+// `device_id`, to the recovery key. The ciphertext and the wrapped key are in
+// canonical base64, as the envelope spells them.
+message UserKeyEnvelopeValue {
+  optional string device_id = 1;
+  string recipient_key_fingerprint = 2;
+  string kem_cipher_text = 3;
+  string wrapped_key = 4;
+}
+
+// Every predecessor key epoch's secret, sealed under `key_epoch`. The core
+// reads the keyring's envelope and never opens it.
+message SealedUserKeyringValue {
+  string user_id = 1;
+  uint32 key_epoch = 2;
+  string user_encryption_key_fingerprint = 3;
+  string iv = 4;
+  string sealed = 5;
+}
+
+message NormalizeUserKeyEnvelopesRequest {
+  ArtifactJson key_envelopes = 1;
+}
+
+// An envelope set in canonical form, device envelopes by device id and the
+// recovery envelope last, and the SHA-256 a state commits to it by.
+message UserKeyEnvelopesNormalized {
+  repeated UserKeyEnvelopeValue key_envelopes = 1;
+  bytes hash = 2;
+}
+
+message NormalizeUserKeyEnvelopesResponse {
+  oneof outcome {
+    UserKeyEnvelopesNormalized value = 1;
+    KeyingRefusal refusal = 2;
+  }
+}
+
+message NormalizeSealedUserKeyringRequest {
+  ArtifactJson sealed_user_keyring = 1;
+}
+
+// A keyring in canonical form and the SHA-256 a state commits to it by.
+message SealedUserKeyringNormalized {
+  SealedUserKeyringValue sealed_user_keyring = 1;
+  bytes hash = 2;
+}
+
+message NormalizeSealedUserKeyringResponse {
+  oneof outcome {
+    SealedUserKeyringNormalized value = 1;
+    KeyingRefusal refusal = 2;
+  }
+}
+
+// The envelopes and keyring served for `head`, a state the caller holds as
+// verified. A part that is absent is not asked about; a keyring that is
+// present may be `null`, which is what a state at key epoch 1 has.
+message VerifyUserDeviceHeadArtifactsRequest {
+  UserDeviceStateValue head = 1;
+  optional ArtifactJson key_envelopes = 2;
+  optional ArtifactJson sealed_user_keyring = 3;
+}
+
+// The artifacts a state commits to, in canonical form. `sealed_user_keyring`
+// is absent at key epoch 1, and for a request that did not ask about it.
+message UserDeviceHeadArtifacts {
+  repeated UserKeyEnvelopeValue key_envelopes = 1;
+  optional SealedUserKeyringValue sealed_user_keyring = 2;
+}
+
+message VerifyUserDeviceHeadArtifactsResponse {
+  oneof outcome {
+    UserDeviceHeadArtifacts value = 1;
+    KeyingRefusal refusal = 2;
+  }
+}
+
+// One link with the envelopes and keyring its state signs, read against
+// `progress` under the pinned root identity. A bundle at its limits is longer
+// than one artifact may be, so its parts cross apart: `bundle` is the bundle
+// with `null` for each part's value, and `link`, `key_envelopes`, and
+// `sealed_user_keyring` are the parts.
+message VerifyUserDeviceStateBundleRequest {
+  string user_id = 1;
+  bytes root_signing_public_key = 2;
+  bytes root_recovery_public_key = 3;
+  optional UserDeviceChainView progress = 4;
+  ArtifactJson bundle = 5;
+  ArtifactJson link = 6;
+  ArtifactJson key_envelopes = 7;
+  ArtifactJson sealed_user_keyring = 8;
+}
+
+message UserDeviceStateBundleVerified {
+  UserDeviceChainAdvance advance = 1;
+  UserDeviceHeadArtifacts artifacts = 2;
+}
+
+// The obligation is the link's signature. The envelopes and the keyring are
+// read after it, so their refusal follows it.
+message VerifyUserDeviceStateBundleResponse {
+  repeated SignatureObligation obligations = 1;
+  oneof outcome {
+    UserDeviceStateBundleVerified value = 2;
+    KeyingRefusal refusal = 3;
+  }
+}
+
+// A bundle's parts, as `VerifyUserDeviceStateBundleRequest` carries them.
+message NormalizeUserDeviceStateBundleRequest {
+  ArtifactJson bundle = 1;
+  ArtifactJson link = 2;
+  ArtifactJson key_envelopes = 3;
+  ArtifactJson sealed_user_keyring = 4;
+}
+
+// A device's keys as a link lists them: the device, and where in the link's
+// `addedDeviceKeys` its keys are. Nothing has judged the keys, so the caller
+// keeps them.
+message UserDeviceAddedKeysPosition {
+  string device_id = 1;
+  uint32 listed_at = 2;
+}
+
+// A bundle in canonical form, without verifying it. `signature` is absent
+// for one with a lone surrogate, as in `UserDeviceStateNormalized`, and
+// `added_device_keys` is ordered by device id.
+message UserDeviceStateBundleNormalized {
+  UserDeviceStateValue state = 1;
+  optional string signature = 2;
+  repeated UserDeviceAddedKeysPosition added_device_keys = 3;
+  UserDeviceHeadArtifacts artifacts = 4;
+}
+
+message NormalizeUserDeviceStateBundleResponse {
+  oneof outcome {
+    UserDeviceStateBundleNormalized value = 1;
+    KeyingRefusal refusal = 2;
+  }
+}
+
+// What a pairing token holds, in lowercase hex: a rendezvous id and a nonce
+// of 32 digits each, and a commitment of 64. The nonce is a secret the server
+// never holds, so a message with a token is wiped when it is dropped.
+message DevicePairingTokenValue {
+  string pairing_id = 1;
+  string pairing_nonce_hex = 2;
+  string commitment_hex = 3;
+}
+
+// `raw` is a scanned or pasted text.
+message ParseDevicePairingTokenRequest {
+  string raw = 1;
+}
+
+// `token` is absent for a text that spells no token.
+message ParseDevicePairingTokenResponse {
+  optional DevicePairingTokenValue token = 1;
+}
+
+// The parts of a token as a caller holds them: they are trimmed and lowered.
+message FormatDevicePairingTokenRequest {
+  DevicePairingTokenValue token = 1;
+}
+
+message FormatDevicePairingTokenResponse {
+  oneof outcome {
+    string value = 1;
+    KeyingRefusal refusal = 2;
+  }
+}
+
+message FormatDevicePairingSasCodeRequest {
+  string commitment_hex = 1;
+}
+
+// `value` is the code two people compare: `XXXX-XXXX`.
+message FormatDevicePairingSasCodeResponse {
+  oneof outcome {
+    string value = 1;
+    KeyingRefusal refusal = 2;
+  }
+}
+
+// `request` is a new device's pairing request: its id, its public keys, and
+// its self-signature.
+message VerifyDevicePairingRequestRequest {
+  ArtifactJson request = 1;
+}
+
+// `value` is false for a request whose keys or signature are not canonical
+// base64 of their sizes. When it is true the one obligation is the request's
+// self-signature, and the request holds exactly when that verifies.
+message VerifyDevicePairingRequestResponse {
+  repeated SignatureObligation obligations = 1;
+  oneof outcome {
+    bool value = 2;
+    KeyingRefusal refusal = 3;
+  }
+}
+
+// `approval` is the approving device's answer: the pairing's id, the user,
+// the root public keys, and the committed head. With `approval_tag` the tag
+// is verified; without it the tag is computed.
+message DevicePairingApprovalTagRequest {
+  ArtifactJson approval = 1;
+  string pairing_nonce_hex = 2;
+  optional string approval_tag = 3;
+}
+
+// `tag` is the HMAC-SHA-256 of the approval under the pairing nonce, and
+// `verified` whether the tag given is that tag.
+message DevicePairingApprovalTagResponse {
+  oneof outcome {
+    bytes tag = 1;
+    bool verified = 2;
     KeyingRefusal refusal = 3;
   }
 }

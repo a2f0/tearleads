@@ -5,17 +5,25 @@ import {
   MAX_USER_DEVICE_DESCRIPTOR_BYTES,
   MAX_USER_DEVICE_LABEL_BYTES,
   MAX_USER_DEVICES,
+  MAX_USER_KEY_EPOCH,
   ML_DSA87_PUBLIC_KEY_BYTES,
   ML_DSA87_SIGNATURE_BYTES,
   ML_KEM1024_PUBLIC_KEY_BYTES,
   SEALED_USER_DEVICE_LABEL_OVERHEAD_BYTES,
+  sealedUserKeyringBytes,
+  USER_KEY_EPOCH_SECRET_BYTES,
 } from "@tearleads/validators/util";
-import type { KeyingArtifactBound } from "../core/artifactJson";
+import { ML_KEM1024_CIPHERTEXT_BYTES } from "../../encapsulation/generateKeyPair";
+import { AES_GCM_TAG_BYTES } from "../../primitives/symmetric";
+import type { ArtifactJson, KeyingArtifactBound } from "../core/artifactJson";
 import { throwVerification } from "../core/shared";
 import {
+  type SealedUserKeyring,
   type UnsignedUserDeviceState,
   USER_DEVICE_STATE_SUITE,
+  USER_KEYRING_SEAL_SUITE,
   type UserDeviceChainProgress,
+  type UserKeyEnvelope,
 } from "./userDeviceStateTypes";
 
 /*
@@ -39,6 +47,10 @@ type ValueOf<Outcome> = Outcome extends {
 /** A state in canonical form, as the core answers with one. */
 export type UserDeviceStateValue = NonNullable<
   ValueOf<ReturnType<Client["normalizeUserDeviceState"]>["outcome"]>["state"]
+>;
+/** The envelopes and keyring a state commits to, as the core answers. */
+export type UserDeviceHeadArtifactsValue = ValueOf<
+  ReturnType<Client["verifyUserDeviceHeadArtifacts"]>["outcome"]
 >;
 /** What the links of one request add to the chain they were read against. */
 export type UserDeviceChainAdvance = ValueOf<
@@ -83,6 +95,21 @@ function bound(label: string, maxLength: number): KeyingArtifactBound {
 
 /** The longest a state with `MAX_USER_DEVICES` devices is, signed or not. */
 export const USER_DEVICE_STATE_BOUND = bound("user device state", STATE_LENGTH);
+/** The longest an envelope set is: one for each device, and recovery's. */
+export const USER_KEY_ENVELOPES_BOUND = bound(
+  "user key envelopes",
+  (MAX_USER_DEVICES + 1) *
+    (5 * PROPERTY_LENGTH +
+      2 * SCALAR_LENGTH +
+      base64Length(ML_KEM1024_CIPHERTEXT_BYTES) +
+      base64Length(USER_KEY_EPOCH_SECRET_BYTES + AES_GCM_TAG_BYTES)),
+);
+/** The longest a keyring is: one sealed under the last key epoch. */
+export const SEALED_USER_KEYRING_BOUND = bound(
+  "sealed user keyring",
+  7 * (PROPERTY_LENGTH + SCALAR_LENGTH) +
+    base64Length(sealedUserKeyringBytes(MAX_USER_KEY_EPOCH)),
+);
 /** The longest a link is whose state adds `MAX_USER_DEVICES` devices. */
 export const USER_DEVICE_STATE_LINK_BOUND = bound(
   "user device state link",
@@ -265,4 +292,82 @@ export function trustedUserDeviceChain(
       text(epoch.userEncryptionKeyFingerprint, what),
     ),
   };
+}
+
+type EnvelopeValue = UserDeviceHeadArtifactsValue["keyEnvelopes"][number];
+type KeyringValue = NonNullable<
+  UserDeviceHeadArtifactsValue["sealedUserKeyring"]
+>;
+
+/** The envelopes the core answered with, as this package holds them. */
+export function userKeyEnvelopesFromValue(
+  values: readonly EnvelopeValue[],
+): UserKeyEnvelope[] {
+  return values.map((envelope) => ({
+    recipientKind: envelope.deviceId === undefined ? "recovery" : "device",
+    deviceId: envelope.deviceId ?? null,
+    recipientKeyFingerprint: envelope.recipientKeyFingerprint,
+    kemCipherText: envelope.kemCipherText,
+    wrappedKey: envelope.wrappedKey,
+  }));
+}
+
+/** The keyring the core answered with, as this package holds one. */
+export function sealedUserKeyringFromValue(
+  keyring: KeyringValue | undefined,
+): SealedUserKeyring | null {
+  if (!keyring) return null;
+  return {
+    version: 1,
+    sealingSuite: USER_KEYRING_SEAL_SUITE,
+    userId: keyring.userId,
+    keyEpoch: keyring.keyEpoch,
+    userEncryptionKeyFingerprint: keyring.userEncryptionKeyFingerprint,
+    iv: keyring.iv,
+    sealed: keyring.sealed,
+  };
+}
+
+/** The envelopes and keyring a state commits to, as this package holds them. */
+export function headArtifactsFromValue(
+  value: UserDeviceHeadArtifactsValue | undefined,
+): {
+  keyEnvelopes: UserKeyEnvelope[];
+  sealedUserKeyring: SealedUserKeyring | null;
+} {
+  if (!value) {
+    throw new Error("@tearleads/core answered without a state's artifacts");
+  }
+  return {
+    keyEnvelopes: userKeyEnvelopesFromValue(value.keyEnvelopes),
+    sealedUserKeyring: sealedUserKeyringFromValue(value.sealedUserKeyring),
+  };
+}
+
+/**
+ * The signature a signed state holds when it is one the core cannot answer
+ * with: any string that is not empty is a signature, and one with a lone
+ * surrogate is no Protobuf string. It is read from the artifact that crossed,
+ * whose note at `path` holds its code units, and not from the state a second
+ * time.
+ */
+export function illFormedSignature(
+  artifact: ArtifactJson,
+  path: readonly string[],
+): string | undefined {
+  const note = artifact.notes.find(
+    (candidate) =>
+      candidate.utf16 !== undefined &&
+      candidate.path.length === path.length &&
+      candidate.path.every((segment, index) => segment === path[index]),
+  );
+  if (!note?.utf16) return undefined;
+  const units = new DataView(
+    note.utf16.buffer,
+    note.utf16.byteOffset,
+    note.utf16.byteLength,
+  );
+  return Array.from({ length: units.byteLength / 2 }, (_, index) =>
+    String.fromCharCode(units.getUint16(index * 2)),
+  ).join("");
 }

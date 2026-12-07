@@ -246,3 +246,31 @@ impl Drop for v1::IdentityKeyPairs {
         self.encapsulation_secret_key.zeroize();
     }
 }
+
+impl Drop for v1::DevicePairingTokenValue {
+    fn drop(&mut self) {
+        self.pairing_nonce_hex.zeroize();
+    }
+}
+
+impl Drop for v1::ParseDevicePairingTokenRequest {
+    fn drop(&mut self) {
+        self.raw.zeroize();
+    }
+}
+
+impl Drop for v1::FormatDevicePairingTokenResponse {
+    fn drop(&mut self) {
+        if let Some(v1::format_device_pairing_token_response::Outcome::Value(token)) =
+            &mut self.outcome
+        {
+            token.zeroize();
+        }
+    }
+}
+
+impl Drop for v1::DevicePairingApprovalTagRequest {
+    fn drop(&mut self) {
+        self.pairing_nonce_hex.zeroize();
+    }
+}

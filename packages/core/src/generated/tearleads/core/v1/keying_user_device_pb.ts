@@ -12,7 +12,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file tearleads/core/v1/keying_user_device.proto.
  */
 export const file_tearleads_core_v1_keying_user_device: GenFile = /*@__PURE__*/
-  fileDesc("Cip0ZWFybGVhZHMvY29yZS92MS9rZXlpbmdfdXNlcl9kZXZpY2UucHJvdG8SEXRlYXJsZWFkcy5jb3JlLnYxIlIKHkRldmljZVBhaXJpbmdDb21taXRtZW50UmVxdWVzdBIwCgdwYWlyaW5nGAEgASgLMh8udGVhcmxlYWRzLmNvcmUudjEuQXJ0aWZhY3RKc29uInMKH0RldmljZVBhaXJpbmdDb21taXRtZW50UmVzcG9uc2USEAoGZGlnZXN0GAEgASgMSAASMwoHcmVmdXNhbBgCIAEoCzIgLnRlYXJsZWFkcy5jb3JlLnYxLktleWluZ1JlZnVzYWxIAEIJCgdvdXRjb21lIvEBChRVc2VyRGV2aWNlRW50cnlWYWx1ZRIRCglkZXZpY2VfaWQYASABKAkSHwoXc2lnbmluZ19rZXlfZmluZ2VycHJpbnQYAiABKAkSJQodZW5jYXBzdWxhdGlvbl9rZXlfZmluZ2VycHJpbnQYAyABKAkSEAoIYWRkZWRfYXQYBCABKAkSHAoPZW5jcnlwdGVkX2xhYmVsGAUgASgJSACIAQESIQoUZW5jcnlwdGVkX2Rlc2NyaXB0b3IYBiABKAlIAYgBAUISChBfZW5jcnlwdGVkX2xhYmVsQhcKFV9lbmNyeXB0ZWRfZGVzY3JpcHRvciKJBAoUVXNlckRldmljZVN0YXRlVmFsdWUSDwoHdXNlcl9pZBgBIAEoCRIPCgd2ZXJzaW9uGAIgASgBEhwKD3ByZXZfc3RhdGVfaGFzaBgDIAEoCUgAiAEBEhEKCWtleV9lcG9jaBgEIAEoARIkChxyb290X3NpZ25pbmdfa2V5X2ZpbmdlcnByaW50GAUgASgJEiUKHXJvb3RfcmVjb3Zlcnlfa2V5X2ZpbmdlcnByaW50GAYgASgJEicKH3VzZXJfZW5jcnlwdGlvbl9rZXlfZmluZ2VycHJpbnQYByABKAkSOAoHZGV2aWNlcxgIIAMoCzInLnRlYXJsZWFkcy5jb3JlLnYxLlVzZXJEZXZpY2VFbnRyeVZhbHVlEhoKEmtleV9lbnZlbG9wZXNfaGFzaBgJIAEoCRIlChhzZWFsZWRfdXNlcl9rZXlyaW5nX2hhc2gYCiABKAlIAYgBARIRCglzaWduZWRfYXQYCyABKAkSEwoLc2lnbmVyX2tpbmQYDCABKAkSHQoQc2lnbmVyX2RldmljZV9pZBgNIAEoCUgCiAEBEh4KFnNpZ25lcl9rZXlfZmluZ2VycHJpbnQYDiABKAlCEgoQX3ByZXZfc3RhdGVfaGFzaEIbChlfc2VhbGVkX3VzZXJfa2V5cmluZ19oYXNoQhMKEV9zaWduZXJfZGV2aWNlX2lkIukBChlVc2VyRGV2aWNlQ2hhaW5EZXZpY2VWaWV3EhEKCWRldmljZV9pZBgBIAEoCRIfChdzaWduaW5nX2tleV9maW5nZXJwcmludBgCIAEoCRIlCh1lbmNhcHN1bGF0aW9uX2tleV9maW5nZXJwcmludBgDIAEoCRIQCghhZGRlZF9hdBgEIAEoCRIOCgZhY3RpdmUYBSABKAgSHAoSc2lnbmluZ19wdWJsaWNfa2V5GAYgASgMSAASIgoYc2lnbmluZ19wdWJsaWNfa2V5X2Vycm9yGAcgASgJSABCDQoLc2lnbmluZ19rZXki4AIKE1VzZXJEZXZpY2VDaGFpblZpZXcSDwoHdXNlcl9pZBgBIAEoCRIkChxyb290X3NpZ25pbmdfa2V5X2ZpbmdlcnByaW50GAIgASgJEiUKHXJvb3RfcmVjb3Zlcnlfa2V5X2ZpbmdlcnByaW50GAMgASgJEhQKDGhlYWRfdmVyc2lvbhgEIAEoARIWCg5oZWFkX2tleV9lcG9jaBgFIAEoARIsCiRoZWFkX3VzZXJfZW5jcnlwdGlvbl9rZXlfZmluZ2VycHJpbnQYBiABKAkSHAoPaGVhZF9zdGF0ZV9oYXNoGAcgASgJSACIAQESPQoHZGV2aWNlcxgIIAMoCzIsLnRlYXJsZWFkcy5jb3JlLnYxLlVzZXJEZXZpY2VDaGFpbkRldmljZVZpZXcSHgoWa2V5X2Vwb2NoX2ZpbmdlcnByaW50cxgJIAMoCUISChBfaGVhZF9zdGF0ZV9oYXNoImEKH05vcm1hbGl6ZVVzZXJEZXZpY2VTdGF0ZVJlcXVlc3QSLgoFc3RhdGUYASABKAsyHy50ZWFybGVhZHMuY29yZS52MS5BcnRpZmFjdEpzb24SDgoGc2lnbmVkGAIgASgIIqQBChlVc2VyRGV2aWNlU3RhdGVOb3JtYWxpemVkEjYKBXN0YXRlGAEgASgLMicudGVhcmxlYWRzLmNvcmUudjEuVXNlckRldmljZVN0YXRlVmFsdWUSFgoJc2lnbmF0dXJlGAIgASgJSACIAQESEgoKc3RhdGVfaGFzaBgDIAEoDBIVCg1zaWduaW5nX2J5dGVzGAQgASgMQgwKCl9zaWduYXR1cmUioQEKIE5vcm1hbGl6ZVVzZXJEZXZpY2VTdGF0ZVJlc3BvbnNlEj0KBXZhbHVlGAEgASgLMiwudGVhcmxlYWRzLmNvcmUudjEuVXNlckRldmljZVN0YXRlTm9ybWFsaXplZEgAEjMKB3JlZnVzYWwYAiABKAsyIC50ZWFybGVhZHMuY29yZS52MS5LZXlpbmdSZWZ1c2FsSABCCQoHb3V0Y29tZSJxCiRDaGVja1VzZXJEZXZpY2VTdGF0ZVNpZ25hdHVyZVJlcXVlc3QSLgoFc3RhdGUYASABKAsyHy50ZWFybGVhZHMuY29yZS52MS5BcnRpZmFjdEpzb24SGQoRc2lnbmVyX3B1YmxpY19rZXkYAiABKAwitQEKJUNoZWNrVXNlckRldmljZVN0YXRlU2lnbmF0dXJlUmVzcG9uc2USOwoLb2JsaWdhdGlvbnMYASADKAsyJi50ZWFybGVhZHMuY29yZS52MS5TaWduYXR1cmVPYmxpZ2F0aW9uEg8KBXZhbHVlGAIgASgISAASMwoHcmVmdXNhbBgDIAEoCzIgLnRlYXJsZWFkcy5jb3JlLnYxLktleWluZ1JlZnVzYWxIAEIJCgdvdXRjb21lIqUBCiBVc2VyRGV2aWNlU3RhdGVUcmFuc2l0aW9uUmVxdWVzdBI9CghwcmV2aW91cxgBIAEoCzImLnRlYXJsZWFkcy5jb3JlLnYxLlVzZXJEZXZpY2VDaGFpblZpZXdIAIgBARI1CgRuZXh0GAIgASgLMicudGVhcmxlYWRzLmNvcmUudjEuVXNlckRldmljZVN0YXRlVmFsdWVCCwoJX3ByZXZpb3VzIjUKIVVzZXJEZXZpY2VTdGF0ZVRyYW5zaXRpb25SZXNwb25zZRIQCghtaXNtYXRjaBgBIAEoCSKDAgocVmVyaWZ5VXNlckRldmljZUNoYWluUmVxdWVzdBIPCgd1c2VyX2lkGAEgASgJEh8KF3Jvb3Rfc2lnbmluZ19wdWJsaWNfa2V5GAIgASgMEiAKGHJvb3RfcmVjb3ZlcnlfcHVibGljX2tleRgDIAEoDBI9Cghwcm9ncmVzcxgEIAEoCzImLnRlYXJsZWFkcy5jb3JlLnYxLlVzZXJEZXZpY2VDaGFpblZpZXdIAIgBARIuCgVsaW5rcxgFIAMoCzIfLnRlYXJsZWFkcy5jb3JlLnYxLkFydGlmYWN0SnNvbhITCgt3aG9sZV9jaGFpbhgGIAEoCEILCglfcHJvZ3Jlc3MikAIKGlVzZXJEZXZpY2VDaGFpbkRldmljZVZhbHVlEhEKCWRldmljZV9pZBgBIAEoCRIaChJzaWduaW5nX3B1YmxpY19rZXkYAiABKAkSHwoXc2lnbmluZ19rZXlfZmluZ2VycHJpbnQYAyABKAkSIAoYZW5jYXBzdWxhdGlvbl9wdWJsaWNfa2V5GAQgASgJEiUKHWVuY2Fwc3VsYXRpb25fa2V5X2ZpbmdlcnByaW50GAUgASgJEhAKCGFkZGVkX2F0GAYgASgJEhUKDWFkZGVkX3ZlcnNpb24YByABKA0SHAoPcmVtb3ZlZF92ZXJzaW9uGAggASgNSACIAQFCEgoQX3JlbW92ZWRfdmVyc2lvbiKWAQocVXNlckRldmljZUNoYWluS2V5RXBvY2hWYWx1ZRIRCglrZXlfZXBvY2gYASABKA0SIgoadXNlcl9lbmNyeXB0aW9uX3B1YmxpY19rZXkYAiABKAkSJwofdXNlcl9lbmNyeXB0aW9uX2tleV9maW5nZXJwcmludBgDIAEoCRIWCg5vcGVuZWRfdmVyc2lvbhgEIAEoDSLGAgoWVXNlckRldmljZUNoYWluQWR2YW5jZRI6CgRoZWFkGAEgASgLMicudGVhcmxlYWRzLmNvcmUudjEuVXNlckRldmljZVN0YXRlVmFsdWVIAIgBARIUCgxzdGF0ZV9oYXNoZXMYAiABKAwSHgoWcmVtb3ZlZF9kZXZpY2VfaW5kZXhlcxgDIAMoDRIfChdyZW1vdmVkX2RldmljZV92ZXJzaW9ucxgEIAMoDRJECg1hZGRlZF9kZXZpY2VzGAUgAygLMi0udGVhcmxlYWRzLmNvcmUudjEuVXNlckRldmljZUNoYWluRGV2aWNlVmFsdWUSSgoRb3BlbmVkX2tleV9lcG9jaHMYBiADKAsyLy50ZWFybGVhZHMuY29yZS52MS5Vc2VyRGV2aWNlQ2hhaW5LZXlFcG9jaFZhbHVlQgcKBV9oZWFkItgBCh1WZXJpZnlVc2VyRGV2aWNlQ2hhaW5SZXNwb25zZRI7CgtvYmxpZ2F0aW9ucxgBIAMoCzImLnRlYXJsZWFkcy5jb3JlLnYxLlNpZ25hdHVyZU9ibGlnYXRpb24SOgoFdmFsdWUYAiABKAsyKS50ZWFybGVhZHMuY29yZS52MS5Vc2VyRGV2aWNlQ2hhaW5BZHZhbmNlSAASMwoHcmVmdXNhbBgDIAEoCzIgLnRlYXJsZWFkcy5jb3JlLnYxLktleWluZ1JlZnVzYWxIAEIJCgdvdXRjb21lMrsFChZVc2VyRGV2aWNlU3RhdGVTZXJ2aWNlEpIBCh1DaGVja1VzZXJEZXZpY2VTdGF0ZVNpZ25hdHVyZRI3LnRlYXJsZWFkcy5jb3JlLnYxLkNoZWNrVXNlckRldmljZVN0YXRlU2lnbmF0dXJlUmVxdWVzdBo4LnRlYXJsZWFkcy5jb3JlLnYxLkNoZWNrVXNlckRldmljZVN0YXRlU2lnbmF0dXJlUmVzcG9uc2USgAEKF0RldmljZVBhaXJpbmdDb21taXRtZW50EjEudGVhcmxlYWRzLmNvcmUudjEuRGV2aWNlUGFpcmluZ0NvbW1pdG1lbnRSZXF1ZXN0GjIudGVhcmxlYWRzLmNvcmUudjEuRGV2aWNlUGFpcmluZ0NvbW1pdG1lbnRSZXNwb25zZRKDAQoYTm9ybWFsaXplVXNlckRldmljZVN0YXRlEjIudGVhcmxlYWRzLmNvcmUudjEuTm9ybWFsaXplVXNlckRldmljZVN0YXRlUmVxdWVzdBozLnRlYXJsZWFkcy5jb3JlLnYxLk5vcm1hbGl6ZVVzZXJEZXZpY2VTdGF0ZVJlc3BvbnNlEoYBChlVc2VyRGV2aWNlU3RhdGVUcmFuc2l0aW9uEjMudGVhcmxlYWRzLmNvcmUudjEuVXNlckRldmljZVN0YXRlVHJhbnNpdGlvblJlcXVlc3QaNC50ZWFybGVhZHMuY29yZS52MS5Vc2VyRGV2aWNlU3RhdGVUcmFuc2l0aW9uUmVzcG9uc2USegoVVmVyaWZ5VXNlckRldmljZUNoYWluEi8udGVhcmxlYWRzLmNvcmUudjEuVmVyaWZ5VXNlckRldmljZUNoYWluUmVxdWVzdBowLnRlYXJsZWFkcy5jb3JlLnYxLlZlcmlmeVVzZXJEZXZpY2VDaGFpblJlc3BvbnNlYgZwcm90bzM", [file_tearleads_core_v1_keying]);
+  fileDesc("Cip0ZWFybGVhZHMvY29yZS92MS9rZXlpbmdfdXNlcl9kZXZpY2UucHJvdG8SEXRlYXJsZWFkcy5jb3JlLnYxIlIKHkRldmljZVBhaXJpbmdDb21taXRtZW50UmVxdWVzdBIwCgdwYWlyaW5nGAEgASgLMh8udGVhcmxlYWRzLmNvcmUudjEuQXJ0aWZhY3RKc29uInMKH0RldmljZVBhaXJpbmdDb21taXRtZW50UmVzcG9uc2USEAoGZGlnZXN0GAEgASgMSAASMwoHcmVmdXNhbBgCIAEoCzIgLnRlYXJsZWFkcy5jb3JlLnYxLktleWluZ1JlZnVzYWxIAEIJCgdvdXRjb21lIvEBChRVc2VyRGV2aWNlRW50cnlWYWx1ZRIRCglkZXZpY2VfaWQYASABKAkSHwoXc2lnbmluZ19rZXlfZmluZ2VycHJpbnQYAiABKAkSJQodZW5jYXBzdWxhdGlvbl9rZXlfZmluZ2VycHJpbnQYAyABKAkSEAoIYWRkZWRfYXQYBCABKAkSHAoPZW5jcnlwdGVkX2xhYmVsGAUgASgJSACIAQESIQoUZW5jcnlwdGVkX2Rlc2NyaXB0b3IYBiABKAlIAYgBAUISChBfZW5jcnlwdGVkX2xhYmVsQhcKFV9lbmNyeXB0ZWRfZGVzY3JpcHRvciKJBAoUVXNlckRldmljZVN0YXRlVmFsdWUSDwoHdXNlcl9pZBgBIAEoCRIPCgd2ZXJzaW9uGAIgASgBEhwKD3ByZXZfc3RhdGVfaGFzaBgDIAEoCUgAiAEBEhEKCWtleV9lcG9jaBgEIAEoARIkChxyb290X3NpZ25pbmdfa2V5X2ZpbmdlcnByaW50GAUgASgJEiUKHXJvb3RfcmVjb3Zlcnlfa2V5X2ZpbmdlcnByaW50GAYgASgJEicKH3VzZXJfZW5jcnlwdGlvbl9rZXlfZmluZ2VycHJpbnQYByABKAkSOAoHZGV2aWNlcxgIIAMoCzInLnRlYXJsZWFkcy5jb3JlLnYxLlVzZXJEZXZpY2VFbnRyeVZhbHVlEhoKEmtleV9lbnZlbG9wZXNfaGFzaBgJIAEoCRIlChhzZWFsZWRfdXNlcl9rZXlyaW5nX2hhc2gYCiABKAlIAYgBARIRCglzaWduZWRfYXQYCyABKAkSEwoLc2lnbmVyX2tpbmQYDCABKAkSHQoQc2lnbmVyX2RldmljZV9pZBgNIAEoCUgCiAEBEh4KFnNpZ25lcl9rZXlfZmluZ2VycHJpbnQYDiABKAlCEgoQX3ByZXZfc3RhdGVfaGFzaEIbChlfc2VhbGVkX3VzZXJfa2V5cmluZ19oYXNoQhMKEV9zaWduZXJfZGV2aWNlX2lkIukBChlVc2VyRGV2aWNlQ2hhaW5EZXZpY2VWaWV3EhEKCWRldmljZV9pZBgBIAEoCRIfChdzaWduaW5nX2tleV9maW5nZXJwcmludBgCIAEoCRIlCh1lbmNhcHN1bGF0aW9uX2tleV9maW5nZXJwcmludBgDIAEoCRIQCghhZGRlZF9hdBgEIAEoCRIOCgZhY3RpdmUYBSABKAgSHAoSc2lnbmluZ19wdWJsaWNfa2V5GAYgASgMSAASIgoYc2lnbmluZ19wdWJsaWNfa2V5X2Vycm9yGAcgASgJSABCDQoLc2lnbmluZ19rZXki4AIKE1VzZXJEZXZpY2VDaGFpblZpZXcSDwoHdXNlcl9pZBgBIAEoCRIkChxyb290X3NpZ25pbmdfa2V5X2ZpbmdlcnByaW50GAIgASgJEiUKHXJvb3RfcmVjb3Zlcnlfa2V5X2ZpbmdlcnByaW50GAMgASgJEhQKDGhlYWRfdmVyc2lvbhgEIAEoARIWCg5oZWFkX2tleV9lcG9jaBgFIAEoARIsCiRoZWFkX3VzZXJfZW5jcnlwdGlvbl9rZXlfZmluZ2VycHJpbnQYBiABKAkSHAoPaGVhZF9zdGF0ZV9oYXNoGAcgASgJSACIAQESPQoHZGV2aWNlcxgIIAMoCzIsLnRlYXJsZWFkcy5jb3JlLnYxLlVzZXJEZXZpY2VDaGFpbkRldmljZVZpZXcSHgoWa2V5X2Vwb2NoX2ZpbmdlcnByaW50cxgJIAMoCUISChBfaGVhZF9zdGF0ZV9oYXNoImEKH05vcm1hbGl6ZVVzZXJEZXZpY2VTdGF0ZVJlcXVlc3QSLgoFc3RhdGUYASABKAsyHy50ZWFybGVhZHMuY29yZS52MS5BcnRpZmFjdEpzb24SDgoGc2lnbmVkGAIgASgIIqQBChlVc2VyRGV2aWNlU3RhdGVOb3JtYWxpemVkEjYKBXN0YXRlGAEgASgLMicudGVhcmxlYWRzLmNvcmUudjEuVXNlckRldmljZVN0YXRlVmFsdWUSFgoJc2lnbmF0dXJlGAIgASgJSACIAQESEgoKc3RhdGVfaGFzaBgDIAEoDBIVCg1zaWduaW5nX2J5dGVzGAQgASgMQgwKCl9zaWduYXR1cmUioQEKIE5vcm1hbGl6ZVVzZXJEZXZpY2VTdGF0ZVJlc3BvbnNlEj0KBXZhbHVlGAEgASgLMiwudGVhcmxlYWRzLmNvcmUudjEuVXNlckRldmljZVN0YXRlTm9ybWFsaXplZEgAEjMKB3JlZnVzYWwYAiABKAsyIC50ZWFybGVhZHMuY29yZS52MS5LZXlpbmdSZWZ1c2FsSABCCQoHb3V0Y29tZSJxCiRDaGVja1VzZXJEZXZpY2VTdGF0ZVNpZ25hdHVyZVJlcXVlc3QSLgoFc3RhdGUYASABKAsyHy50ZWFybGVhZHMuY29yZS52MS5BcnRpZmFjdEpzb24SGQoRc2lnbmVyX3B1YmxpY19rZXkYAiABKAwitQEKJUNoZWNrVXNlckRldmljZVN0YXRlU2lnbmF0dXJlUmVzcG9uc2USOwoLb2JsaWdhdGlvbnMYASADKAsyJi50ZWFybGVhZHMuY29yZS52MS5TaWduYXR1cmVPYmxpZ2F0aW9uEg8KBXZhbHVlGAIgASgISAASMwoHcmVmdXNhbBgDIAEoCzIgLnRlYXJsZWFkcy5jb3JlLnYxLktleWluZ1JlZnVzYWxIAEIJCgdvdXRjb21lIqUBCiBVc2VyRGV2aWNlU3RhdGVUcmFuc2l0aW9uUmVxdWVzdBI9CghwcmV2aW91cxgBIAEoCzImLnRlYXJsZWFkcy5jb3JlLnYxLlVzZXJEZXZpY2VDaGFpblZpZXdIAIgBARI1CgRuZXh0GAIgASgLMicudGVhcmxlYWRzLmNvcmUudjEuVXNlckRldmljZVN0YXRlVmFsdWVCCwoJX3ByZXZpb3VzIjUKIVVzZXJEZXZpY2VTdGF0ZVRyYW5zaXRpb25SZXNwb25zZRIQCghtaXNtYXRjaBgBIAEoCSKDAgocVmVyaWZ5VXNlckRldmljZUNoYWluUmVxdWVzdBIPCgd1c2VyX2lkGAEgASgJEh8KF3Jvb3Rfc2lnbmluZ19wdWJsaWNfa2V5GAIgASgMEiAKGHJvb3RfcmVjb3ZlcnlfcHVibGljX2tleRgDIAEoDBI9Cghwcm9ncmVzcxgEIAEoCzImLnRlYXJsZWFkcy5jb3JlLnYxLlVzZXJEZXZpY2VDaGFpblZpZXdIAIgBARIuCgVsaW5rcxgFIAMoCzIfLnRlYXJsZWFkcy5jb3JlLnYxLkFydGlmYWN0SnNvbhITCgt3aG9sZV9jaGFpbhgGIAEoCEILCglfcHJvZ3Jlc3MikAIKGlVzZXJEZXZpY2VDaGFpbkRldmljZVZhbHVlEhEKCWRldmljZV9pZBgBIAEoCRIaChJzaWduaW5nX3B1YmxpY19rZXkYAiABKAkSHwoXc2lnbmluZ19rZXlfZmluZ2VycHJpbnQYAyABKAkSIAoYZW5jYXBzdWxhdGlvbl9wdWJsaWNfa2V5GAQgASgJEiUKHWVuY2Fwc3VsYXRpb25fa2V5X2ZpbmdlcnByaW50GAUgASgJEhAKCGFkZGVkX2F0GAYgASgJEhUKDWFkZGVkX3ZlcnNpb24YByABKA0SHAoPcmVtb3ZlZF92ZXJzaW9uGAggASgNSACIAQFCEgoQX3JlbW92ZWRfdmVyc2lvbiKWAQocVXNlckRldmljZUNoYWluS2V5RXBvY2hWYWx1ZRIRCglrZXlfZXBvY2gYASABKA0SIgoadXNlcl9lbmNyeXB0aW9uX3B1YmxpY19rZXkYAiABKAkSJwofdXNlcl9lbmNyeXB0aW9uX2tleV9maW5nZXJwcmludBgDIAEoCRIWCg5vcGVuZWRfdmVyc2lvbhgEIAEoDSLGAgoWVXNlckRldmljZUNoYWluQWR2YW5jZRI6CgRoZWFkGAEgASgLMicudGVhcmxlYWRzLmNvcmUudjEuVXNlckRldmljZVN0YXRlVmFsdWVIAIgBARIUCgxzdGF0ZV9oYXNoZXMYAiABKAwSHgoWcmVtb3ZlZF9kZXZpY2VfaW5kZXhlcxgDIAMoDRIfChdyZW1vdmVkX2RldmljZV92ZXJzaW9ucxgEIAMoDRJECg1hZGRlZF9kZXZpY2VzGAUgAygLMi0udGVhcmxlYWRzLmNvcmUudjEuVXNlckRldmljZUNoYWluRGV2aWNlVmFsdWUSSgoRb3BlbmVkX2tleV9lcG9jaHMYBiADKAsyLy50ZWFybGVhZHMuY29yZS52MS5Vc2VyRGV2aWNlQ2hhaW5LZXlFcG9jaFZhbHVlQgcKBV9oZWFkItgBCh1WZXJpZnlVc2VyRGV2aWNlQ2hhaW5SZXNwb25zZRI7CgtvYmxpZ2F0aW9ucxgBIAMoCzImLnRlYXJsZWFkcy5jb3JlLnYxLlNpZ25hdHVyZU9ibGlnYXRpb24SOgoFdmFsdWUYAiABKAsyKS50ZWFybGVhZHMuY29yZS52MS5Vc2VyRGV2aWNlQ2hhaW5BZHZhbmNlSAASMwoHcmVmdXNhbBgDIAEoCzIgLnRlYXJsZWFkcy5jb3JlLnYxLktleWluZ1JlZnVzYWxIAEIJCgdvdXRjb21lIo0BChRVc2VyS2V5RW52ZWxvcGVWYWx1ZRIWCglkZXZpY2VfaWQYASABKAlIAIgBARIhChlyZWNpcGllbnRfa2V5X2ZpbmdlcnByaW50GAIgASgJEhcKD2tlbV9jaXBoZXJfdGV4dBgDIAEoCRITCgt3cmFwcGVkX2tleRgEIAEoCUIMCgpfZGV2aWNlX2lkIoEBChZTZWFsZWRVc2VyS2V5cmluZ1ZhbHVlEg8KB3VzZXJfaWQYASABKAkSEQoJa2V5X2Vwb2NoGAIgASgNEicKH3VzZXJfZW5jcnlwdGlvbl9rZXlfZmluZ2VycHJpbnQYAyABKAkSCgoCaXYYBCABKAkSDgoGc2VhbGVkGAUgASgJIloKIE5vcm1hbGl6ZVVzZXJLZXlFbnZlbG9wZXNSZXF1ZXN0EjYKDWtleV9lbnZlbG9wZXMYASABKAsyHy50ZWFybGVhZHMuY29yZS52MS5BcnRpZmFjdEpzb24iagoaVXNlcktleUVudmVsb3Blc05vcm1hbGl6ZWQSPgoNa2V5X2VudmVsb3BlcxgBIAMoCzInLnRlYXJsZWFkcy5jb3JlLnYxLlVzZXJLZXlFbnZlbG9wZVZhbHVlEgwKBGhhc2gYAiABKAwiowEKIU5vcm1hbGl6ZVVzZXJLZXlFbnZlbG9wZXNSZXNwb25zZRI+CgV2YWx1ZRgBIAEoCzItLnRlYXJsZWFkcy5jb3JlLnYxLlVzZXJLZXlFbnZlbG9wZXNOb3JtYWxpemVkSAASMwoHcmVmdXNhbBgCIAEoCzIgLnRlYXJsZWFkcy5jb3JlLnYxLktleWluZ1JlZnVzYWxIAEIJCgdvdXRjb21lImEKIU5vcm1hbGl6ZVNlYWxlZFVzZXJLZXlyaW5nUmVxdWVzdBI8ChNzZWFsZWRfdXNlcl9rZXlyaW5nGAEgASgLMh8udGVhcmxlYWRzLmNvcmUudjEuQXJ0aWZhY3RKc29uInMKG1NlYWxlZFVzZXJLZXlyaW5nTm9ybWFsaXplZBJGChNzZWFsZWRfdXNlcl9rZXlyaW5nGAEgASgLMikudGVhcmxlYWRzLmNvcmUudjEuU2VhbGVkVXNlcktleXJpbmdWYWx1ZRIMCgRoYXNoGAIgASgMIqUBCiJOb3JtYWxpemVTZWFsZWRVc2VyS2V5cmluZ1Jlc3BvbnNlEj8KBXZhbHVlGAEgASgLMi4udGVhcmxlYWRzLmNvcmUudjEuU2VhbGVkVXNlcktleXJpbmdOb3JtYWxpemVkSAASMwoHcmVmdXNhbBgCIAEoCzIgLnRlYXJsZWFkcy5jb3JlLnYxLktleWluZ1JlZnVzYWxIAEIJCgdvdXRjb21lIocCCiRWZXJpZnlVc2VyRGV2aWNlSGVhZEFydGlmYWN0c1JlcXVlc3QSNQoEaGVhZBgBIAEoCzInLnRlYXJsZWFkcy5jb3JlLnYxLlVzZXJEZXZpY2VTdGF0ZVZhbHVlEjsKDWtleV9lbnZlbG9wZXMYAiABKAsyHy50ZWFybGVhZHMuY29yZS52MS5BcnRpZmFjdEpzb25IAIgBARJBChNzZWFsZWRfdXNlcl9rZXlyaW5nGAMgASgLMh8udGVhcmxlYWRzLmNvcmUudjEuQXJ0aWZhY3RKc29uSAGIAQFCEAoOX2tleV9lbnZlbG9wZXNCFgoUX3NlYWxlZF91c2VyX2tleXJpbmcivgEKF1VzZXJEZXZpY2VIZWFkQXJ0aWZhY3RzEj4KDWtleV9lbnZlbG9wZXMYASADKAsyJy50ZWFybGVhZHMuY29yZS52MS5Vc2VyS2V5RW52ZWxvcGVWYWx1ZRJLChNzZWFsZWRfdXNlcl9rZXlyaW5nGAIgASgLMikudGVhcmxlYWRzLmNvcmUudjEuU2VhbGVkVXNlcktleXJpbmdWYWx1ZUgAiAEBQhYKFF9zZWFsZWRfdXNlcl9rZXlyaW5nIqQBCiVWZXJpZnlVc2VyRGV2aWNlSGVhZEFydGlmYWN0c1Jlc3BvbnNlEjsKBXZhbHVlGAEgASgLMioudGVhcmxlYWRzLmNvcmUudjEuVXNlckRldmljZUhlYWRBcnRpZmFjdHNIABIzCgdyZWZ1c2FsGAIgASgLMiAudGVhcmxlYWRzLmNvcmUudjEuS2V5aW5nUmVmdXNhbEgAQgkKB291dGNvbWUimgMKIlZlcmlmeVVzZXJEZXZpY2VTdGF0ZUJ1bmRsZVJlcXVlc3QSDwoHdXNlcl9pZBgBIAEoCRIfChdyb290X3NpZ25pbmdfcHVibGljX2tleRgCIAEoDBIgChhyb290X3JlY292ZXJ5X3B1YmxpY19rZXkYAyABKAwSPQoIcHJvZ3Jlc3MYBCABKAsyJi50ZWFybGVhZHMuY29yZS52MS5Vc2VyRGV2aWNlQ2hhaW5WaWV3SACIAQESLwoGYnVuZGxlGAUgASgLMh8udGVhcmxlYWRzLmNvcmUudjEuQXJ0aWZhY3RKc29uEi0KBGxpbmsYBiABKAsyHy50ZWFybGVhZHMuY29yZS52MS5BcnRpZmFjdEpzb24SNgoNa2V5X2VudmVsb3BlcxgHIAEoCzIfLnRlYXJsZWFkcy5jb3JlLnYxLkFydGlmYWN0SnNvbhI8ChNzZWFsZWRfdXNlcl9rZXlyaW5nGAggASgLMh8udGVhcmxlYWRzLmNvcmUudjEuQXJ0aWZhY3RKc29uQgsKCV9wcm9ncmVzcyKaAQodVXNlckRldmljZVN0YXRlQnVuZGxlVmVyaWZpZWQSOgoHYWR2YW5jZRgBIAEoCzIpLnRlYXJsZWFkcy5jb3JlLnYxLlVzZXJEZXZpY2VDaGFpbkFkdmFuY2USPQoJYXJ0aWZhY3RzGAIgASgLMioudGVhcmxlYWRzLmNvcmUudjEuVXNlckRldmljZUhlYWRBcnRpZmFjdHMi5QEKI1ZlcmlmeVVzZXJEZXZpY2VTdGF0ZUJ1bmRsZVJlc3BvbnNlEjsKC29ibGlnYXRpb25zGAEgAygLMiYudGVhcmxlYWRzLmNvcmUudjEuU2lnbmF0dXJlT2JsaWdhdGlvbhJBCgV2YWx1ZRgCIAEoCzIwLnRlYXJsZWFkcy5jb3JlLnYxLlVzZXJEZXZpY2VTdGF0ZUJ1bmRsZVZlcmlmaWVkSAASMwoHcmVmdXNhbBgDIAEoCzIgLnRlYXJsZWFkcy5jb3JlLnYxLktleWluZ1JlZnVzYWxIAEIJCgdvdXRjb21lIv0BCiVOb3JtYWxpemVVc2VyRGV2aWNlU3RhdGVCdW5kbGVSZXF1ZXN0Ei8KBmJ1bmRsZRgBIAEoCzIfLnRlYXJsZWFkcy5jb3JlLnYxLkFydGlmYWN0SnNvbhItCgRsaW5rGAIgASgLMh8udGVhcmxlYWRzLmNvcmUudjEuQXJ0aWZhY3RKc29uEjYKDWtleV9lbnZlbG9wZXMYAyABKAsyHy50ZWFybGVhZHMuY29yZS52MS5BcnRpZmFjdEpzb24SPAoTc2VhbGVkX3VzZXJfa2V5cmluZxgEIAEoCzIfLnRlYXJsZWFkcy5jb3JlLnYxLkFydGlmYWN0SnNvbiJDChtVc2VyRGV2aWNlQWRkZWRLZXlzUG9zaXRpb24SEQoJZGV2aWNlX2lkGAEgASgJEhEKCWxpc3RlZF9hdBgCIAEoDSKJAgofVXNlckRldmljZVN0YXRlQnVuZGxlTm9ybWFsaXplZBI2CgVzdGF0ZRgBIAEoCzInLnRlYXJsZWFkcy5jb3JlLnYxLlVzZXJEZXZpY2VTdGF0ZVZhbHVlEhYKCXNpZ25hdHVyZRgCIAEoCUgAiAEBEkkKEWFkZGVkX2RldmljZV9rZXlzGAMgAygLMi4udGVhcmxlYWRzLmNvcmUudjEuVXNlckRldmljZUFkZGVkS2V5c1Bvc2l0aW9uEj0KCWFydGlmYWN0cxgEIAEoCzIqLnRlYXJsZWFkcy5jb3JlLnYxLlVzZXJEZXZpY2VIZWFkQXJ0aWZhY3RzQgwKCl9zaWduYXR1cmUirQEKJk5vcm1hbGl6ZVVzZXJEZXZpY2VTdGF0ZUJ1bmRsZVJlc3BvbnNlEkMKBXZhbHVlGAEgASgLMjIudGVhcmxlYWRzLmNvcmUudjEuVXNlckRldmljZVN0YXRlQnVuZGxlTm9ybWFsaXplZEgAEjMKB3JlZnVzYWwYAiABKAsyIC50ZWFybGVhZHMuY29yZS52MS5LZXlpbmdSZWZ1c2FsSABCCQoHb3V0Y29tZSJgChdEZXZpY2VQYWlyaW5nVG9rZW5WYWx1ZRISCgpwYWlyaW5nX2lkGAEgASgJEhkKEXBhaXJpbmdfbm9uY2VfaGV4GAIgASgJEhYKDmNvbW1pdG1lbnRfaGV4GAMgASgJIi0KHlBhcnNlRGV2aWNlUGFpcmluZ1Rva2VuUmVxdWVzdBILCgNyYXcYASABKAkiawofUGFyc2VEZXZpY2VQYWlyaW5nVG9rZW5SZXNwb25zZRI+CgV0b2tlbhgBIAEoCzIqLnRlYXJsZWFkcy5jb3JlLnYxLkRldmljZVBhaXJpbmdUb2tlblZhbHVlSACIAQFCCAoGX3Rva2VuIlwKH0Zvcm1hdERldmljZVBhaXJpbmdUb2tlblJlcXVlc3QSOQoFdG9rZW4YASABKAsyKi50ZWFybGVhZHMuY29yZS52MS5EZXZpY2VQYWlyaW5nVG9rZW5WYWx1ZSJzCiBGb3JtYXREZXZpY2VQYWlyaW5nVG9rZW5SZXNwb25zZRIPCgV2YWx1ZRgBIAEoCUgAEjMKB3JlZnVzYWwYAiABKAsyIC50ZWFybGVhZHMuY29yZS52MS5LZXlpbmdSZWZ1c2FsSABCCQoHb3V0Y29tZSI7CiFGb3JtYXREZXZpY2VQYWlyaW5nU2FzQ29kZVJlcXVlc3QSFgoOY29tbWl0bWVudF9oZXgYASABKAkidQoiRm9ybWF0RGV2aWNlUGFpcmluZ1Nhc0NvZGVSZXNwb25zZRIPCgV2YWx1ZRgBIAEoCUgAEjMKB3JlZnVzYWwYAiABKAsyIC50ZWFybGVhZHMuY29yZS52MS5LZXlpbmdSZWZ1c2FsSABCCQoHb3V0Y29tZSJVCiFWZXJpZnlEZXZpY2VQYWlyaW5nUmVxdWVzdFJlcXVlc3QSMAoHcmVxdWVzdBgBIAEoCzIfLnRlYXJsZWFkcy5jb3JlLnYxLkFydGlmYWN0SnNvbiKyAQoiVmVyaWZ5RGV2aWNlUGFpcmluZ1JlcXVlc3RSZXNwb25zZRI7CgtvYmxpZ2F0aW9ucxgBIAMoCzImLnRlYXJsZWFkcy5jb3JlLnYxLlNpZ25hdHVyZU9ibGlnYXRpb24SDwoFdmFsdWUYAiABKAhIABIzCgdyZWZ1c2FsGAMgASgLMiAudGVhcmxlYWRzLmNvcmUudjEuS2V5aW5nUmVmdXNhbEgAQgkKB291dGNvbWUimwEKH0RldmljZVBhaXJpbmdBcHByb3ZhbFRhZ1JlcXVlc3QSMQoIYXBwcm92YWwYASABKAsyHy50ZWFybGVhZHMuY29yZS52MS5BcnRpZmFjdEpzb24SGQoRcGFpcmluZ19ub25jZV9oZXgYAiABKAkSGQoMYXBwcm92YWxfdGFnGAMgASgJSACIAQFCDwoNX2FwcHJvdmFsX3RhZyKFAQogRGV2aWNlUGFpcmluZ0FwcHJvdmFsVGFnUmVzcG9uc2USDQoDdGFnGAEgASgMSAASEgoIdmVyaWZpZWQYAiABKAhIABIzCgdyZWZ1c2FsGAMgASgLMiAudGVhcmxlYWRzLmNvcmUudjEuS2V5aW5nUmVmdXNhbEgAQgkKB291dGNvbWUysxAKFlVzZXJEZXZpY2VTdGF0ZVNlcnZpY2USkgEKHUNoZWNrVXNlckRldmljZVN0YXRlU2lnbmF0dXJlEjcudGVhcmxlYWRzLmNvcmUudjEuQ2hlY2tVc2VyRGV2aWNlU3RhdGVTaWduYXR1cmVSZXF1ZXN0GjgudGVhcmxlYWRzLmNvcmUudjEuQ2hlY2tVc2VyRGV2aWNlU3RhdGVTaWduYXR1cmVSZXNwb25zZRKDAQoYRGV2aWNlUGFpcmluZ0FwcHJvdmFsVGFnEjIudGVhcmxlYWRzLmNvcmUudjEuRGV2aWNlUGFpcmluZ0FwcHJvdmFsVGFnUmVxdWVzdBozLnRlYXJsZWFkcy5jb3JlLnYxLkRldmljZVBhaXJpbmdBcHByb3ZhbFRhZ1Jlc3BvbnNlEoABChdEZXZpY2VQYWlyaW5nQ29tbWl0bWVudBIxLnRlYXJsZWFkcy5jb3JlLnYxLkRldmljZVBhaXJpbmdDb21taXRtZW50UmVxdWVzdBoyLnRlYXJsZWFkcy5jb3JlLnYxLkRldmljZVBhaXJpbmdDb21taXRtZW50UmVzcG9uc2USiQEKGkZvcm1hdERldmljZVBhaXJpbmdTYXNDb2RlEjQudGVhcmxlYWRzLmNvcmUudjEuRm9ybWF0RGV2aWNlUGFpcmluZ1Nhc0NvZGVSZXF1ZXN0GjUudGVhcmxlYWRzLmNvcmUudjEuRm9ybWF0RGV2aWNlUGFpcmluZ1Nhc0NvZGVSZXNwb25zZRKDAQoYRm9ybWF0RGV2aWNlUGFpcmluZ1Rva2VuEjIudGVhcmxlYWRzLmNvcmUudjEuRm9ybWF0RGV2aWNlUGFpcmluZ1Rva2VuUmVxdWVzdBozLnRlYXJsZWFkcy5jb3JlLnYxLkZvcm1hdERldmljZVBhaXJpbmdUb2tlblJlc3BvbnNlEokBChpOb3JtYWxpemVTZWFsZWRVc2VyS2V5cmluZxI0LnRlYXJsZWFkcy5jb3JlLnYxLk5vcm1hbGl6ZVNlYWxlZFVzZXJLZXlyaW5nUmVxdWVzdBo1LnRlYXJsZWFkcy5jb3JlLnYxLk5vcm1hbGl6ZVNlYWxlZFVzZXJLZXlyaW5nUmVzcG9uc2USgwEKGE5vcm1hbGl6ZVVzZXJEZXZpY2VTdGF0ZRIyLnRlYXJsZWFkcy5jb3JlLnYxLk5vcm1hbGl6ZVVzZXJEZXZpY2VTdGF0ZVJlcXVlc3QaMy50ZWFybGVhZHMuY29yZS52MS5Ob3JtYWxpemVVc2VyRGV2aWNlU3RhdGVSZXNwb25zZRKVAQoeTm9ybWFsaXplVXNlckRldmljZVN0YXRlQnVuZGxlEjgudGVhcmxlYWRzLmNvcmUudjEuTm9ybWFsaXplVXNlckRldmljZVN0YXRlQnVuZGxlUmVxdWVzdBo5LnRlYXJsZWFkcy5jb3JlLnYxLk5vcm1hbGl6ZVVzZXJEZXZpY2VTdGF0ZUJ1bmRsZVJlc3BvbnNlEoYBChlOb3JtYWxpemVVc2VyS2V5RW52ZWxvcGVzEjMudGVhcmxlYWRzLmNvcmUudjEuTm9ybWFsaXplVXNlcktleUVudmVsb3Blc1JlcXVlc3QaNC50ZWFybGVhZHMuY29yZS52MS5Ob3JtYWxpemVVc2VyS2V5RW52ZWxvcGVzUmVzcG9uc2USgAEKF1BhcnNlRGV2aWNlUGFpcmluZ1Rva2VuEjEudGVhcmxlYWRzLmNvcmUudjEuUGFyc2VEZXZpY2VQYWlyaW5nVG9rZW5SZXF1ZXN0GjIudGVhcmxlYWRzLmNvcmUudjEuUGFyc2VEZXZpY2VQYWlyaW5nVG9rZW5SZXNwb25zZRKGAQoZVXNlckRldmljZVN0YXRlVHJhbnNpdGlvbhIzLnRlYXJsZWFkcy5jb3JlLnYxLlVzZXJEZXZpY2VTdGF0ZVRyYW5zaXRpb25SZXF1ZXN0GjQudGVhcmxlYWRzLmNvcmUudjEuVXNlckRldmljZVN0YXRlVHJhbnNpdGlvblJlc3BvbnNlEokBChpWZXJpZnlEZXZpY2VQYWlyaW5nUmVxdWVzdBI0LnRlYXJsZWFkcy5jb3JlLnYxLlZlcmlmeURldmljZVBhaXJpbmdSZXF1ZXN0UmVxdWVzdBo1LnRlYXJsZWFkcy5jb3JlLnYxLlZlcmlmeURldmljZVBhaXJpbmdSZXF1ZXN0UmVzcG9uc2USegoVVmVyaWZ5VXNlckRldmljZUNoYWluEi8udGVhcmxlYWRzLmNvcmUudjEuVmVyaWZ5VXNlckRldmljZUNoYWluUmVxdWVzdBowLnRlYXJsZWFkcy5jb3JlLnYxLlZlcmlmeVVzZXJEZXZpY2VDaGFpblJlc3BvbnNlEpIBCh1WZXJpZnlVc2VyRGV2aWNlSGVhZEFydGlmYWN0cxI3LnRlYXJsZWFkcy5jb3JlLnYxLlZlcmlmeVVzZXJEZXZpY2VIZWFkQXJ0aWZhY3RzUmVxdWVzdBo4LnRlYXJsZWFkcy5jb3JlLnYxLlZlcmlmeVVzZXJEZXZpY2VIZWFkQXJ0aWZhY3RzUmVzcG9uc2USjAEKG1ZlcmlmeVVzZXJEZXZpY2VTdGF0ZUJ1bmRsZRI1LnRlYXJsZWFkcy5jb3JlLnYxLlZlcmlmeVVzZXJEZXZpY2VTdGF0ZUJ1bmRsZVJlcXVlc3QaNi50ZWFybGVhZHMuY29yZS52MS5WZXJpZnlVc2VyRGV2aWNlU3RhdGVCdW5kbGVSZXNwb25zZWIGcHJvdG8z", [file_tearleads_core_v1_keying]);
 
 /**
  * `pairing` is a pairing's id and the new device's id and public keys.
@@ -748,6 +748,842 @@ export const VerifyUserDeviceChainResponseSchema: GenMessage<VerifyUserDeviceCha
   messageDesc(file_tearleads_core_v1_keying_user_device, 17);
 
 /**
+ * The key epoch's secret wrapped to one active device, or, with no
+ * `device_id`, to the recovery key. The ciphertext and the wrapped key are in
+ * canonical base64, as the envelope spells them.
+ *
+ * @generated from message tearleads.core.v1.UserKeyEnvelopeValue
+ */
+export type UserKeyEnvelopeValue = Message<"tearleads.core.v1.UserKeyEnvelopeValue"> & {
+  /**
+   * @generated from field: optional string device_id = 1;
+   */
+  deviceId?: string | undefined;
+
+  /**
+   * @generated from field: string recipient_key_fingerprint = 2;
+   */
+  recipientKeyFingerprint: string;
+
+  /**
+   * @generated from field: string kem_cipher_text = 3;
+   */
+  kemCipherText: string;
+
+  /**
+   * @generated from field: string wrapped_key = 4;
+   */
+  wrappedKey: string;
+};
+
+/**
+ * Describes the message tearleads.core.v1.UserKeyEnvelopeValue.
+ * Use `create(UserKeyEnvelopeValueSchema)` to create a new message.
+ */
+export const UserKeyEnvelopeValueSchema: GenMessage<UserKeyEnvelopeValue> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_user_device, 18);
+
+/**
+ * Every predecessor key epoch's secret, sealed under `key_epoch`. The core
+ * reads the keyring's envelope and never opens it.
+ *
+ * @generated from message tearleads.core.v1.SealedUserKeyringValue
+ */
+export type SealedUserKeyringValue = Message<"tearleads.core.v1.SealedUserKeyringValue"> & {
+  /**
+   * @generated from field: string user_id = 1;
+   */
+  userId: string;
+
+  /**
+   * @generated from field: uint32 key_epoch = 2;
+   */
+  keyEpoch: number;
+
+  /**
+   * @generated from field: string user_encryption_key_fingerprint = 3;
+   */
+  userEncryptionKeyFingerprint: string;
+
+  /**
+   * @generated from field: string iv = 4;
+   */
+  iv: string;
+
+  /**
+   * @generated from field: string sealed = 5;
+   */
+  sealed: string;
+};
+
+/**
+ * Describes the message tearleads.core.v1.SealedUserKeyringValue.
+ * Use `create(SealedUserKeyringValueSchema)` to create a new message.
+ */
+export const SealedUserKeyringValueSchema: GenMessage<SealedUserKeyringValue> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_user_device, 19);
+
+/**
+ * @generated from message tearleads.core.v1.NormalizeUserKeyEnvelopesRequest
+ */
+export type NormalizeUserKeyEnvelopesRequest = Message<"tearleads.core.v1.NormalizeUserKeyEnvelopesRequest"> & {
+  /**
+   * @generated from field: tearleads.core.v1.ArtifactJson key_envelopes = 1;
+   */
+  keyEnvelopes?: ArtifactJson | undefined;
+};
+
+/**
+ * Describes the message tearleads.core.v1.NormalizeUserKeyEnvelopesRequest.
+ * Use `create(NormalizeUserKeyEnvelopesRequestSchema)` to create a new message.
+ */
+export const NormalizeUserKeyEnvelopesRequestSchema: GenMessage<NormalizeUserKeyEnvelopesRequest> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_user_device, 20);
+
+/**
+ * An envelope set in canonical form, device envelopes by device id and the
+ * recovery envelope last, and the SHA-256 a state commits to it by.
+ *
+ * @generated from message tearleads.core.v1.UserKeyEnvelopesNormalized
+ */
+export type UserKeyEnvelopesNormalized = Message<"tearleads.core.v1.UserKeyEnvelopesNormalized"> & {
+  /**
+   * @generated from field: repeated tearleads.core.v1.UserKeyEnvelopeValue key_envelopes = 1;
+   */
+  keyEnvelopes: UserKeyEnvelopeValue[];
+
+  /**
+   * @generated from field: bytes hash = 2;
+   */
+  hash: Uint8Array;
+};
+
+/**
+ * Describes the message tearleads.core.v1.UserKeyEnvelopesNormalized.
+ * Use `create(UserKeyEnvelopesNormalizedSchema)` to create a new message.
+ */
+export const UserKeyEnvelopesNormalizedSchema: GenMessage<UserKeyEnvelopesNormalized> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_user_device, 21);
+
+/**
+ * @generated from message tearleads.core.v1.NormalizeUserKeyEnvelopesResponse
+ */
+export type NormalizeUserKeyEnvelopesResponse = Message<"tearleads.core.v1.NormalizeUserKeyEnvelopesResponse"> & {
+  /**
+   * @generated from oneof tearleads.core.v1.NormalizeUserKeyEnvelopesResponse.outcome
+   */
+  outcome: {
+    /**
+     * @generated from field: tearleads.core.v1.UserKeyEnvelopesNormalized value = 1;
+     */
+    value: UserKeyEnvelopesNormalized;
+    case: "value";
+  } | {
+    /**
+     * @generated from field: tearleads.core.v1.KeyingRefusal refusal = 2;
+     */
+    value: KeyingRefusal;
+    case: "refusal";
+  } | { case: undefined; value?: undefined };
+};
+
+/**
+ * Describes the message tearleads.core.v1.NormalizeUserKeyEnvelopesResponse.
+ * Use `create(NormalizeUserKeyEnvelopesResponseSchema)` to create a new message.
+ */
+export const NormalizeUserKeyEnvelopesResponseSchema: GenMessage<NormalizeUserKeyEnvelopesResponse> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_user_device, 22);
+
+/**
+ * @generated from message tearleads.core.v1.NormalizeSealedUserKeyringRequest
+ */
+export type NormalizeSealedUserKeyringRequest = Message<"tearleads.core.v1.NormalizeSealedUserKeyringRequest"> & {
+  /**
+   * @generated from field: tearleads.core.v1.ArtifactJson sealed_user_keyring = 1;
+   */
+  sealedUserKeyring?: ArtifactJson | undefined;
+};
+
+/**
+ * Describes the message tearleads.core.v1.NormalizeSealedUserKeyringRequest.
+ * Use `create(NormalizeSealedUserKeyringRequestSchema)` to create a new message.
+ */
+export const NormalizeSealedUserKeyringRequestSchema: GenMessage<NormalizeSealedUserKeyringRequest> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_user_device, 23);
+
+/**
+ * A keyring in canonical form and the SHA-256 a state commits to it by.
+ *
+ * @generated from message tearleads.core.v1.SealedUserKeyringNormalized
+ */
+export type SealedUserKeyringNormalized = Message<"tearleads.core.v1.SealedUserKeyringNormalized"> & {
+  /**
+   * @generated from field: tearleads.core.v1.SealedUserKeyringValue sealed_user_keyring = 1;
+   */
+  sealedUserKeyring?: SealedUserKeyringValue | undefined;
+
+  /**
+   * @generated from field: bytes hash = 2;
+   */
+  hash: Uint8Array;
+};
+
+/**
+ * Describes the message tearleads.core.v1.SealedUserKeyringNormalized.
+ * Use `create(SealedUserKeyringNormalizedSchema)` to create a new message.
+ */
+export const SealedUserKeyringNormalizedSchema: GenMessage<SealedUserKeyringNormalized> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_user_device, 24);
+
+/**
+ * @generated from message tearleads.core.v1.NormalizeSealedUserKeyringResponse
+ */
+export type NormalizeSealedUserKeyringResponse = Message<"tearleads.core.v1.NormalizeSealedUserKeyringResponse"> & {
+  /**
+   * @generated from oneof tearleads.core.v1.NormalizeSealedUserKeyringResponse.outcome
+   */
+  outcome: {
+    /**
+     * @generated from field: tearleads.core.v1.SealedUserKeyringNormalized value = 1;
+     */
+    value: SealedUserKeyringNormalized;
+    case: "value";
+  } | {
+    /**
+     * @generated from field: tearleads.core.v1.KeyingRefusal refusal = 2;
+     */
+    value: KeyingRefusal;
+    case: "refusal";
+  } | { case: undefined; value?: undefined };
+};
+
+/**
+ * Describes the message tearleads.core.v1.NormalizeSealedUserKeyringResponse.
+ * Use `create(NormalizeSealedUserKeyringResponseSchema)` to create a new message.
+ */
+export const NormalizeSealedUserKeyringResponseSchema: GenMessage<NormalizeSealedUserKeyringResponse> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_user_device, 25);
+
+/**
+ * The envelopes and keyring served for `head`, a state the caller holds as
+ * verified. A part that is absent is not asked about; a keyring that is
+ * present may be `null`, which is what a state at key epoch 1 has.
+ *
+ * @generated from message tearleads.core.v1.VerifyUserDeviceHeadArtifactsRequest
+ */
+export type VerifyUserDeviceHeadArtifactsRequest = Message<"tearleads.core.v1.VerifyUserDeviceHeadArtifactsRequest"> & {
+  /**
+   * @generated from field: tearleads.core.v1.UserDeviceStateValue head = 1;
+   */
+  head?: UserDeviceStateValue | undefined;
+
+  /**
+   * @generated from field: optional tearleads.core.v1.ArtifactJson key_envelopes = 2;
+   */
+  keyEnvelopes?: ArtifactJson | undefined;
+
+  /**
+   * @generated from field: optional tearleads.core.v1.ArtifactJson sealed_user_keyring = 3;
+   */
+  sealedUserKeyring?: ArtifactJson | undefined;
+};
+
+/**
+ * Describes the message tearleads.core.v1.VerifyUserDeviceHeadArtifactsRequest.
+ * Use `create(VerifyUserDeviceHeadArtifactsRequestSchema)` to create a new message.
+ */
+export const VerifyUserDeviceHeadArtifactsRequestSchema: GenMessage<VerifyUserDeviceHeadArtifactsRequest> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_user_device, 26);
+
+/**
+ * The artifacts a state commits to, in canonical form. `sealed_user_keyring`
+ * is absent at key epoch 1, and for a request that did not ask about it.
+ *
+ * @generated from message tearleads.core.v1.UserDeviceHeadArtifacts
+ */
+export type UserDeviceHeadArtifacts = Message<"tearleads.core.v1.UserDeviceHeadArtifacts"> & {
+  /**
+   * @generated from field: repeated tearleads.core.v1.UserKeyEnvelopeValue key_envelopes = 1;
+   */
+  keyEnvelopes: UserKeyEnvelopeValue[];
+
+  /**
+   * @generated from field: optional tearleads.core.v1.SealedUserKeyringValue sealed_user_keyring = 2;
+   */
+  sealedUserKeyring?: SealedUserKeyringValue | undefined;
+};
+
+/**
+ * Describes the message tearleads.core.v1.UserDeviceHeadArtifacts.
+ * Use `create(UserDeviceHeadArtifactsSchema)` to create a new message.
+ */
+export const UserDeviceHeadArtifactsSchema: GenMessage<UserDeviceHeadArtifacts> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_user_device, 27);
+
+/**
+ * @generated from message tearleads.core.v1.VerifyUserDeviceHeadArtifactsResponse
+ */
+export type VerifyUserDeviceHeadArtifactsResponse = Message<"tearleads.core.v1.VerifyUserDeviceHeadArtifactsResponse"> & {
+  /**
+   * @generated from oneof tearleads.core.v1.VerifyUserDeviceHeadArtifactsResponse.outcome
+   */
+  outcome: {
+    /**
+     * @generated from field: tearleads.core.v1.UserDeviceHeadArtifacts value = 1;
+     */
+    value: UserDeviceHeadArtifacts;
+    case: "value";
+  } | {
+    /**
+     * @generated from field: tearleads.core.v1.KeyingRefusal refusal = 2;
+     */
+    value: KeyingRefusal;
+    case: "refusal";
+  } | { case: undefined; value?: undefined };
+};
+
+/**
+ * Describes the message tearleads.core.v1.VerifyUserDeviceHeadArtifactsResponse.
+ * Use `create(VerifyUserDeviceHeadArtifactsResponseSchema)` to create a new message.
+ */
+export const VerifyUserDeviceHeadArtifactsResponseSchema: GenMessage<VerifyUserDeviceHeadArtifactsResponse> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_user_device, 28);
+
+/**
+ * One link with the envelopes and keyring its state signs, read against
+ * `progress` under the pinned root identity. A bundle at its limits is longer
+ * than one artifact may be, so its parts cross apart: `bundle` is the bundle
+ * with `null` for each part's value, and `link`, `key_envelopes`, and
+ * `sealed_user_keyring` are the parts.
+ *
+ * @generated from message tearleads.core.v1.VerifyUserDeviceStateBundleRequest
+ */
+export type VerifyUserDeviceStateBundleRequest = Message<"tearleads.core.v1.VerifyUserDeviceStateBundleRequest"> & {
+  /**
+   * @generated from field: string user_id = 1;
+   */
+  userId: string;
+
+  /**
+   * @generated from field: bytes root_signing_public_key = 2;
+   */
+  rootSigningPublicKey: Uint8Array;
+
+  /**
+   * @generated from field: bytes root_recovery_public_key = 3;
+   */
+  rootRecoveryPublicKey: Uint8Array;
+
+  /**
+   * @generated from field: optional tearleads.core.v1.UserDeviceChainView progress = 4;
+   */
+  progress?: UserDeviceChainView | undefined;
+
+  /**
+   * @generated from field: tearleads.core.v1.ArtifactJson bundle = 5;
+   */
+  bundle?: ArtifactJson | undefined;
+
+  /**
+   * @generated from field: tearleads.core.v1.ArtifactJson link = 6;
+   */
+  link?: ArtifactJson | undefined;
+
+  /**
+   * @generated from field: tearleads.core.v1.ArtifactJson key_envelopes = 7;
+   */
+  keyEnvelopes?: ArtifactJson | undefined;
+
+  /**
+   * @generated from field: tearleads.core.v1.ArtifactJson sealed_user_keyring = 8;
+   */
+  sealedUserKeyring?: ArtifactJson | undefined;
+};
+
+/**
+ * Describes the message tearleads.core.v1.VerifyUserDeviceStateBundleRequest.
+ * Use `create(VerifyUserDeviceStateBundleRequestSchema)` to create a new message.
+ */
+export const VerifyUserDeviceStateBundleRequestSchema: GenMessage<VerifyUserDeviceStateBundleRequest> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_user_device, 29);
+
+/**
+ * @generated from message tearleads.core.v1.UserDeviceStateBundleVerified
+ */
+export type UserDeviceStateBundleVerified = Message<"tearleads.core.v1.UserDeviceStateBundleVerified"> & {
+  /**
+   * @generated from field: tearleads.core.v1.UserDeviceChainAdvance advance = 1;
+   */
+  advance?: UserDeviceChainAdvance | undefined;
+
+  /**
+   * @generated from field: tearleads.core.v1.UserDeviceHeadArtifacts artifacts = 2;
+   */
+  artifacts?: UserDeviceHeadArtifacts | undefined;
+};
+
+/**
+ * Describes the message tearleads.core.v1.UserDeviceStateBundleVerified.
+ * Use `create(UserDeviceStateBundleVerifiedSchema)` to create a new message.
+ */
+export const UserDeviceStateBundleVerifiedSchema: GenMessage<UserDeviceStateBundleVerified> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_user_device, 30);
+
+/**
+ * The obligation is the link's signature. The envelopes and the keyring are
+ * read after it, so their refusal follows it.
+ *
+ * @generated from message tearleads.core.v1.VerifyUserDeviceStateBundleResponse
+ */
+export type VerifyUserDeviceStateBundleResponse = Message<"tearleads.core.v1.VerifyUserDeviceStateBundleResponse"> & {
+  /**
+   * @generated from field: repeated tearleads.core.v1.SignatureObligation obligations = 1;
+   */
+  obligations: SignatureObligation[];
+
+  /**
+   * @generated from oneof tearleads.core.v1.VerifyUserDeviceStateBundleResponse.outcome
+   */
+  outcome: {
+    /**
+     * @generated from field: tearleads.core.v1.UserDeviceStateBundleVerified value = 2;
+     */
+    value: UserDeviceStateBundleVerified;
+    case: "value";
+  } | {
+    /**
+     * @generated from field: tearleads.core.v1.KeyingRefusal refusal = 3;
+     */
+    value: KeyingRefusal;
+    case: "refusal";
+  } | { case: undefined; value?: undefined };
+};
+
+/**
+ * Describes the message tearleads.core.v1.VerifyUserDeviceStateBundleResponse.
+ * Use `create(VerifyUserDeviceStateBundleResponseSchema)` to create a new message.
+ */
+export const VerifyUserDeviceStateBundleResponseSchema: GenMessage<VerifyUserDeviceStateBundleResponse> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_user_device, 31);
+
+/**
+ * A bundle's parts, as `VerifyUserDeviceStateBundleRequest` carries them.
+ *
+ * @generated from message tearleads.core.v1.NormalizeUserDeviceStateBundleRequest
+ */
+export type NormalizeUserDeviceStateBundleRequest = Message<"tearleads.core.v1.NormalizeUserDeviceStateBundleRequest"> & {
+  /**
+   * @generated from field: tearleads.core.v1.ArtifactJson bundle = 1;
+   */
+  bundle?: ArtifactJson | undefined;
+
+  /**
+   * @generated from field: tearleads.core.v1.ArtifactJson link = 2;
+   */
+  link?: ArtifactJson | undefined;
+
+  /**
+   * @generated from field: tearleads.core.v1.ArtifactJson key_envelopes = 3;
+   */
+  keyEnvelopes?: ArtifactJson | undefined;
+
+  /**
+   * @generated from field: tearleads.core.v1.ArtifactJson sealed_user_keyring = 4;
+   */
+  sealedUserKeyring?: ArtifactJson | undefined;
+};
+
+/**
+ * Describes the message tearleads.core.v1.NormalizeUserDeviceStateBundleRequest.
+ * Use `create(NormalizeUserDeviceStateBundleRequestSchema)` to create a new message.
+ */
+export const NormalizeUserDeviceStateBundleRequestSchema: GenMessage<NormalizeUserDeviceStateBundleRequest> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_user_device, 32);
+
+/**
+ * A device's keys as a link lists them: the device, and where in the link's
+ * `addedDeviceKeys` its keys are. Nothing has judged the keys, so the caller
+ * keeps them.
+ *
+ * @generated from message tearleads.core.v1.UserDeviceAddedKeysPosition
+ */
+export type UserDeviceAddedKeysPosition = Message<"tearleads.core.v1.UserDeviceAddedKeysPosition"> & {
+  /**
+   * @generated from field: string device_id = 1;
+   */
+  deviceId: string;
+
+  /**
+   * @generated from field: uint32 listed_at = 2;
+   */
+  listedAt: number;
+};
+
+/**
+ * Describes the message tearleads.core.v1.UserDeviceAddedKeysPosition.
+ * Use `create(UserDeviceAddedKeysPositionSchema)` to create a new message.
+ */
+export const UserDeviceAddedKeysPositionSchema: GenMessage<UserDeviceAddedKeysPosition> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_user_device, 33);
+
+/**
+ * A bundle in canonical form, without verifying it. `signature` is absent
+ * for one with a lone surrogate, as in `UserDeviceStateNormalized`, and
+ * `added_device_keys` is ordered by device id.
+ *
+ * @generated from message tearleads.core.v1.UserDeviceStateBundleNormalized
+ */
+export type UserDeviceStateBundleNormalized = Message<"tearleads.core.v1.UserDeviceStateBundleNormalized"> & {
+  /**
+   * @generated from field: tearleads.core.v1.UserDeviceStateValue state = 1;
+   */
+  state?: UserDeviceStateValue | undefined;
+
+  /**
+   * @generated from field: optional string signature = 2;
+   */
+  signature?: string | undefined;
+
+  /**
+   * @generated from field: repeated tearleads.core.v1.UserDeviceAddedKeysPosition added_device_keys = 3;
+   */
+  addedDeviceKeys: UserDeviceAddedKeysPosition[];
+
+  /**
+   * @generated from field: tearleads.core.v1.UserDeviceHeadArtifacts artifacts = 4;
+   */
+  artifacts?: UserDeviceHeadArtifacts | undefined;
+};
+
+/**
+ * Describes the message tearleads.core.v1.UserDeviceStateBundleNormalized.
+ * Use `create(UserDeviceStateBundleNormalizedSchema)` to create a new message.
+ */
+export const UserDeviceStateBundleNormalizedSchema: GenMessage<UserDeviceStateBundleNormalized> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_user_device, 34);
+
+/**
+ * @generated from message tearleads.core.v1.NormalizeUserDeviceStateBundleResponse
+ */
+export type NormalizeUserDeviceStateBundleResponse = Message<"tearleads.core.v1.NormalizeUserDeviceStateBundleResponse"> & {
+  /**
+   * @generated from oneof tearleads.core.v1.NormalizeUserDeviceStateBundleResponse.outcome
+   */
+  outcome: {
+    /**
+     * @generated from field: tearleads.core.v1.UserDeviceStateBundleNormalized value = 1;
+     */
+    value: UserDeviceStateBundleNormalized;
+    case: "value";
+  } | {
+    /**
+     * @generated from field: tearleads.core.v1.KeyingRefusal refusal = 2;
+     */
+    value: KeyingRefusal;
+    case: "refusal";
+  } | { case: undefined; value?: undefined };
+};
+
+/**
+ * Describes the message tearleads.core.v1.NormalizeUserDeviceStateBundleResponse.
+ * Use `create(NormalizeUserDeviceStateBundleResponseSchema)` to create a new message.
+ */
+export const NormalizeUserDeviceStateBundleResponseSchema: GenMessage<NormalizeUserDeviceStateBundleResponse> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_user_device, 35);
+
+/**
+ * What a pairing token holds, in lowercase hex: a rendezvous id and a nonce
+ * of 32 digits each, and a commitment of 64. The nonce is a secret the server
+ * never holds, so a message with a token is wiped when it is dropped.
+ *
+ * @generated from message tearleads.core.v1.DevicePairingTokenValue
+ */
+export type DevicePairingTokenValue = Message<"tearleads.core.v1.DevicePairingTokenValue"> & {
+  /**
+   * @generated from field: string pairing_id = 1;
+   */
+  pairingId: string;
+
+  /**
+   * @generated from field: string pairing_nonce_hex = 2;
+   */
+  pairingNonceHex: string;
+
+  /**
+   * @generated from field: string commitment_hex = 3;
+   */
+  commitmentHex: string;
+};
+
+/**
+ * Describes the message tearleads.core.v1.DevicePairingTokenValue.
+ * Use `create(DevicePairingTokenValueSchema)` to create a new message.
+ */
+export const DevicePairingTokenValueSchema: GenMessage<DevicePairingTokenValue> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_user_device, 36);
+
+/**
+ * `raw` is a scanned or pasted text.
+ *
+ * @generated from message tearleads.core.v1.ParseDevicePairingTokenRequest
+ */
+export type ParseDevicePairingTokenRequest = Message<"tearleads.core.v1.ParseDevicePairingTokenRequest"> & {
+  /**
+   * @generated from field: string raw = 1;
+   */
+  raw: string;
+};
+
+/**
+ * Describes the message tearleads.core.v1.ParseDevicePairingTokenRequest.
+ * Use `create(ParseDevicePairingTokenRequestSchema)` to create a new message.
+ */
+export const ParseDevicePairingTokenRequestSchema: GenMessage<ParseDevicePairingTokenRequest> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_user_device, 37);
+
+/**
+ * `token` is absent for a text that spells no token.
+ *
+ * @generated from message tearleads.core.v1.ParseDevicePairingTokenResponse
+ */
+export type ParseDevicePairingTokenResponse = Message<"tearleads.core.v1.ParseDevicePairingTokenResponse"> & {
+  /**
+   * @generated from field: optional tearleads.core.v1.DevicePairingTokenValue token = 1;
+   */
+  token?: DevicePairingTokenValue | undefined;
+};
+
+/**
+ * Describes the message tearleads.core.v1.ParseDevicePairingTokenResponse.
+ * Use `create(ParseDevicePairingTokenResponseSchema)` to create a new message.
+ */
+export const ParseDevicePairingTokenResponseSchema: GenMessage<ParseDevicePairingTokenResponse> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_user_device, 38);
+
+/**
+ * The parts of a token as a caller holds them: they are trimmed and lowered.
+ *
+ * @generated from message tearleads.core.v1.FormatDevicePairingTokenRequest
+ */
+export type FormatDevicePairingTokenRequest = Message<"tearleads.core.v1.FormatDevicePairingTokenRequest"> & {
+  /**
+   * @generated from field: tearleads.core.v1.DevicePairingTokenValue token = 1;
+   */
+  token?: DevicePairingTokenValue | undefined;
+};
+
+/**
+ * Describes the message tearleads.core.v1.FormatDevicePairingTokenRequest.
+ * Use `create(FormatDevicePairingTokenRequestSchema)` to create a new message.
+ */
+export const FormatDevicePairingTokenRequestSchema: GenMessage<FormatDevicePairingTokenRequest> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_user_device, 39);
+
+/**
+ * @generated from message tearleads.core.v1.FormatDevicePairingTokenResponse
+ */
+export type FormatDevicePairingTokenResponse = Message<"tearleads.core.v1.FormatDevicePairingTokenResponse"> & {
+  /**
+   * @generated from oneof tearleads.core.v1.FormatDevicePairingTokenResponse.outcome
+   */
+  outcome: {
+    /**
+     * @generated from field: string value = 1;
+     */
+    value: string;
+    case: "value";
+  } | {
+    /**
+     * @generated from field: tearleads.core.v1.KeyingRefusal refusal = 2;
+     */
+    value: KeyingRefusal;
+    case: "refusal";
+  } | { case: undefined; value?: undefined };
+};
+
+/**
+ * Describes the message tearleads.core.v1.FormatDevicePairingTokenResponse.
+ * Use `create(FormatDevicePairingTokenResponseSchema)` to create a new message.
+ */
+export const FormatDevicePairingTokenResponseSchema: GenMessage<FormatDevicePairingTokenResponse> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_user_device, 40);
+
+/**
+ * @generated from message tearleads.core.v1.FormatDevicePairingSasCodeRequest
+ */
+export type FormatDevicePairingSasCodeRequest = Message<"tearleads.core.v1.FormatDevicePairingSasCodeRequest"> & {
+  /**
+   * @generated from field: string commitment_hex = 1;
+   */
+  commitmentHex: string;
+};
+
+/**
+ * Describes the message tearleads.core.v1.FormatDevicePairingSasCodeRequest.
+ * Use `create(FormatDevicePairingSasCodeRequestSchema)` to create a new message.
+ */
+export const FormatDevicePairingSasCodeRequestSchema: GenMessage<FormatDevicePairingSasCodeRequest> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_user_device, 41);
+
+/**
+ * `value` is the code two people compare: `XXXX-XXXX`.
+ *
+ * @generated from message tearleads.core.v1.FormatDevicePairingSasCodeResponse
+ */
+export type FormatDevicePairingSasCodeResponse = Message<"tearleads.core.v1.FormatDevicePairingSasCodeResponse"> & {
+  /**
+   * @generated from oneof tearleads.core.v1.FormatDevicePairingSasCodeResponse.outcome
+   */
+  outcome: {
+    /**
+     * @generated from field: string value = 1;
+     */
+    value: string;
+    case: "value";
+  } | {
+    /**
+     * @generated from field: tearleads.core.v1.KeyingRefusal refusal = 2;
+     */
+    value: KeyingRefusal;
+    case: "refusal";
+  } | { case: undefined; value?: undefined };
+};
+
+/**
+ * Describes the message tearleads.core.v1.FormatDevicePairingSasCodeResponse.
+ * Use `create(FormatDevicePairingSasCodeResponseSchema)` to create a new message.
+ */
+export const FormatDevicePairingSasCodeResponseSchema: GenMessage<FormatDevicePairingSasCodeResponse> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_user_device, 42);
+
+/**
+ * `request` is a new device's pairing request: its id, its public keys, and
+ * its self-signature.
+ *
+ * @generated from message tearleads.core.v1.VerifyDevicePairingRequestRequest
+ */
+export type VerifyDevicePairingRequestRequest = Message<"tearleads.core.v1.VerifyDevicePairingRequestRequest"> & {
+  /**
+   * @generated from field: tearleads.core.v1.ArtifactJson request = 1;
+   */
+  request?: ArtifactJson | undefined;
+};
+
+/**
+ * Describes the message tearleads.core.v1.VerifyDevicePairingRequestRequest.
+ * Use `create(VerifyDevicePairingRequestRequestSchema)` to create a new message.
+ */
+export const VerifyDevicePairingRequestRequestSchema: GenMessage<VerifyDevicePairingRequestRequest> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_user_device, 43);
+
+/**
+ * `value` is false for a request whose keys or signature are not canonical
+ * base64 of their sizes. When it is true the one obligation is the request's
+ * self-signature, and the request holds exactly when that verifies.
+ *
+ * @generated from message tearleads.core.v1.VerifyDevicePairingRequestResponse
+ */
+export type VerifyDevicePairingRequestResponse = Message<"tearleads.core.v1.VerifyDevicePairingRequestResponse"> & {
+  /**
+   * @generated from field: repeated tearleads.core.v1.SignatureObligation obligations = 1;
+   */
+  obligations: SignatureObligation[];
+
+  /**
+   * @generated from oneof tearleads.core.v1.VerifyDevicePairingRequestResponse.outcome
+   */
+  outcome: {
+    /**
+     * @generated from field: bool value = 2;
+     */
+    value: boolean;
+    case: "value";
+  } | {
+    /**
+     * @generated from field: tearleads.core.v1.KeyingRefusal refusal = 3;
+     */
+    value: KeyingRefusal;
+    case: "refusal";
+  } | { case: undefined; value?: undefined };
+};
+
+/**
+ * Describes the message tearleads.core.v1.VerifyDevicePairingRequestResponse.
+ * Use `create(VerifyDevicePairingRequestResponseSchema)` to create a new message.
+ */
+export const VerifyDevicePairingRequestResponseSchema: GenMessage<VerifyDevicePairingRequestResponse> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_user_device, 44);
+
+/**
+ * `approval` is the approving device's answer: the pairing's id, the user,
+ * the root public keys, and the committed head. With `approval_tag` the tag
+ * is verified; without it the tag is computed.
+ *
+ * @generated from message tearleads.core.v1.DevicePairingApprovalTagRequest
+ */
+export type DevicePairingApprovalTagRequest = Message<"tearleads.core.v1.DevicePairingApprovalTagRequest"> & {
+  /**
+   * @generated from field: tearleads.core.v1.ArtifactJson approval = 1;
+   */
+  approval?: ArtifactJson | undefined;
+
+  /**
+   * @generated from field: string pairing_nonce_hex = 2;
+   */
+  pairingNonceHex: string;
+
+  /**
+   * @generated from field: optional string approval_tag = 3;
+   */
+  approvalTag?: string | undefined;
+};
+
+/**
+ * Describes the message tearleads.core.v1.DevicePairingApprovalTagRequest.
+ * Use `create(DevicePairingApprovalTagRequestSchema)` to create a new message.
+ */
+export const DevicePairingApprovalTagRequestSchema: GenMessage<DevicePairingApprovalTagRequest> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_user_device, 45);
+
+/**
+ * `tag` is the HMAC-SHA-256 of the approval under the pairing nonce, and
+ * `verified` whether the tag given is that tag.
+ *
+ * @generated from message tearleads.core.v1.DevicePairingApprovalTagResponse
+ */
+export type DevicePairingApprovalTagResponse = Message<"tearleads.core.v1.DevicePairingApprovalTagResponse"> & {
+  /**
+   * @generated from oneof tearleads.core.v1.DevicePairingApprovalTagResponse.outcome
+   */
+  outcome: {
+    /**
+     * @generated from field: bytes tag = 1;
+     */
+    value: Uint8Array;
+    case: "tag";
+  } | {
+    /**
+     * @generated from field: bool verified = 2;
+     */
+    value: boolean;
+    case: "verified";
+  } | {
+    /**
+     * @generated from field: tearleads.core.v1.KeyingRefusal refusal = 3;
+     */
+    value: KeyingRefusal;
+    case: "refusal";
+  } | { case: undefined; value?: undefined };
+};
+
+/**
+ * Describes the message tearleads.core.v1.DevicePairingApprovalTagResponse.
+ * Use `create(DevicePairingApprovalTagResponseSchema)` to create a new message.
+ */
+export const DevicePairingApprovalTagResponseSchema: GenMessage<DevicePairingApprovalTagResponse> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_user_device, 46);
+
+/**
  * Verification of a user's signed device state: the device chain, its key
  * epochs and keyrings, and device pairing.
  *
@@ -768,12 +1604,44 @@ export const UserDeviceStateService: GenService<{
     output: typeof CheckUserDeviceStateSignatureResponseSchema;
   },
   /**
+   * @generated from rpc tearleads.core.v1.UserDeviceStateService.DevicePairingApprovalTag
+   */
+  devicePairingApprovalTag: {
+    methodKind: "unary";
+    input: typeof DevicePairingApprovalTagRequestSchema;
+    output: typeof DevicePairingApprovalTagResponseSchema;
+  },
+  /**
    * @generated from rpc tearleads.core.v1.UserDeviceStateService.DevicePairingCommitment
    */
   devicePairingCommitment: {
     methodKind: "unary";
     input: typeof DevicePairingCommitmentRequestSchema;
     output: typeof DevicePairingCommitmentResponseSchema;
+  },
+  /**
+   * @generated from rpc tearleads.core.v1.UserDeviceStateService.FormatDevicePairingSasCode
+   */
+  formatDevicePairingSasCode: {
+    methodKind: "unary";
+    input: typeof FormatDevicePairingSasCodeRequestSchema;
+    output: typeof FormatDevicePairingSasCodeResponseSchema;
+  },
+  /**
+   * @generated from rpc tearleads.core.v1.UserDeviceStateService.FormatDevicePairingToken
+   */
+  formatDevicePairingToken: {
+    methodKind: "unary";
+    input: typeof FormatDevicePairingTokenRequestSchema;
+    output: typeof FormatDevicePairingTokenResponseSchema;
+  },
+  /**
+   * @generated from rpc tearleads.core.v1.UserDeviceStateService.NormalizeSealedUserKeyring
+   */
+  normalizeSealedUserKeyring: {
+    methodKind: "unary";
+    input: typeof NormalizeSealedUserKeyringRequestSchema;
+    output: typeof NormalizeSealedUserKeyringResponseSchema;
   },
   /**
    * @generated from rpc tearleads.core.v1.UserDeviceStateService.NormalizeUserDeviceState
@@ -784,6 +1652,30 @@ export const UserDeviceStateService: GenService<{
     output: typeof NormalizeUserDeviceStateResponseSchema;
   },
   /**
+   * @generated from rpc tearleads.core.v1.UserDeviceStateService.NormalizeUserDeviceStateBundle
+   */
+  normalizeUserDeviceStateBundle: {
+    methodKind: "unary";
+    input: typeof NormalizeUserDeviceStateBundleRequestSchema;
+    output: typeof NormalizeUserDeviceStateBundleResponseSchema;
+  },
+  /**
+   * @generated from rpc tearleads.core.v1.UserDeviceStateService.NormalizeUserKeyEnvelopes
+   */
+  normalizeUserKeyEnvelopes: {
+    methodKind: "unary";
+    input: typeof NormalizeUserKeyEnvelopesRequestSchema;
+    output: typeof NormalizeUserKeyEnvelopesResponseSchema;
+  },
+  /**
+   * @generated from rpc tearleads.core.v1.UserDeviceStateService.ParseDevicePairingToken
+   */
+  parseDevicePairingToken: {
+    methodKind: "unary";
+    input: typeof ParseDevicePairingTokenRequestSchema;
+    output: typeof ParseDevicePairingTokenResponseSchema;
+  },
+  /**
    * @generated from rpc tearleads.core.v1.UserDeviceStateService.UserDeviceStateTransition
    */
   userDeviceStateTransition: {
@@ -792,12 +1684,36 @@ export const UserDeviceStateService: GenService<{
     output: typeof UserDeviceStateTransitionResponseSchema;
   },
   /**
+   * @generated from rpc tearleads.core.v1.UserDeviceStateService.VerifyDevicePairingRequest
+   */
+  verifyDevicePairingRequest: {
+    methodKind: "unary";
+    input: typeof VerifyDevicePairingRequestRequestSchema;
+    output: typeof VerifyDevicePairingRequestResponseSchema;
+  },
+  /**
    * @generated from rpc tearleads.core.v1.UserDeviceStateService.VerifyUserDeviceChain
    */
   verifyUserDeviceChain: {
     methodKind: "unary";
     input: typeof VerifyUserDeviceChainRequestSchema;
     output: typeof VerifyUserDeviceChainResponseSchema;
+  },
+  /**
+   * @generated from rpc tearleads.core.v1.UserDeviceStateService.VerifyUserDeviceHeadArtifacts
+   */
+  verifyUserDeviceHeadArtifacts: {
+    methodKind: "unary";
+    input: typeof VerifyUserDeviceHeadArtifactsRequestSchema;
+    output: typeof VerifyUserDeviceHeadArtifactsResponseSchema;
+  },
+  /**
+   * @generated from rpc tearleads.core.v1.UserDeviceStateService.VerifyUserDeviceStateBundle
+   */
+  verifyUserDeviceStateBundle: {
+    methodKind: "unary";
+    input: typeof VerifyUserDeviceStateBundleRequestSchema;
+    output: typeof VerifyUserDeviceStateBundleResponseSchema;
   },
 }> = /*@__PURE__*/
   serviceDesc(file_tearleads_core_v1_keying_user_device, 0);

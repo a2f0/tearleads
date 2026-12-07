@@ -1,121 +1,49 @@
 import { base64ToBytes, bytesToBase64 } from "@tearleads/encoding";
-import {
-  MAX_USER_DEVICES,
-  USER_KEY_EPOCH_SECRET_BYTES,
-} from "@tearleads/validators/util";
-import {
-  isMlKem1024PublicKey,
-  ML_KEM1024_CIPHERTEXT_BYTES,
-} from "../../encapsulation/generateKeyPair";
+import { USER_KEY_EPOCH_SECRET_BYTES } from "@tearleads/validators/util";
+import { isMlKem1024PublicKey } from "../../encapsulation/generateKeyPair";
 import { unwrapDek } from "../../encapsulation/unwrapDek";
 import { wrapDekForRecipients } from "../../encapsulation/wrapDek";
 import { toFingerprint } from "../../primitives/fingerprint";
-import { AES_GCM_TAG_BYTES } from "../../primitives/symmetric";
-import { computeKeyingDomainHash } from "../core/canonical";
-import type { KeyingCanonicalPayload } from "../core/canonicalJsonTypes";
-import {
-  assertExactKeys,
-  compareCanonicalStrings,
-  normalizeSortedUniqueArray,
-  readHashString,
-  throwVerification,
-} from "../core/shared";
-import { readFixedBase64, readUuid } from "./userDeviceStateFields";
+import { encodeArtifactJson } from "../core/artifactJson";
+import { digestHex } from "../core/coreKeying";
+import { throwCoreRefusal } from "../core/coreRefusal";
+import { throwVerification } from "../core/shared";
+import { userDeviceStateClient } from "../core/userDeviceStateClient";
 import type {
   UnsignedUserDeviceState,
   UserKeyEnvelope,
 } from "./userDeviceStateTypes";
+import {
+  headArtifactsFromValue,
+  trustedUserDeviceState,
+  USER_KEY_ENVELOPES_BOUND,
+  userKeyEnvelopesFromValue,
+} from "./userDeviceWire";
 import { computeUserEncryptionKeyFingerprint } from "./userKeyEpoch";
 
-const LABEL = "user key envelope";
-
-function normalizeUserKeyEnvelope(value: unknown): UserKeyEnvelope {
-  const record = assertExactKeys(
-    value,
-    [
-      "deviceId",
-      "kemCipherText",
-      "recipientKeyFingerprint",
-      "recipientKind",
-      "wrappedKey",
-    ],
-    LABEL,
-  );
-  const { recipientKind } = record;
-  if (recipientKind !== "device" && recipientKind !== "recovery") {
-    throwVerification(
-      "invalid_domain",
-      `${LABEL}.recipientKind is unsupported`,
-    );
-  }
-  if ((recipientKind === "recovery") !== (record.deviceId === null)) {
-    throwVerification(
-      "invalid_shape",
-      `${LABEL}.deviceId must be null exactly for the recovery envelope`,
-    );
+/** An envelope set in canonical form, and the hash a state signs it by. */
+function normalized(value: unknown) {
+  const { outcome } = userDeviceStateClient.normalizeUserKeyEnvelopes({
+    keyEnvelopes: encodeArtifactJson(value, USER_KEY_ENVELOPES_BOUND),
+  });
+  if (outcome.case !== "value") {
+    return throwCoreRefusal(outcome.value);
   }
   return {
-    recipientKind,
-    deviceId:
-      recipientKind === "recovery" ? null : readUuid(record, "deviceId", LABEL),
-    recipientKeyFingerprint: readHashString(
-      record,
-      "recipientKeyFingerprint",
-      LABEL,
-    ),
-    kemCipherText: readFixedBase64(
-      record,
-      "kemCipherText",
-      LABEL,
-      ML_KEM1024_CIPHERTEXT_BYTES,
-    ),
-    wrappedKey: readFixedBase64(
-      record,
-      "wrappedKey",
-      LABEL,
-      USER_KEY_EPOCH_SECRET_BYTES + AES_GCM_TAG_BYTES,
-    ),
+    envelopes: userKeyEnvelopesFromValue(outcome.value.keyEnvelopes),
+    hash: outcome.value.hash,
   };
 }
 
 /** Device envelopes by device id, then the one recovery envelope. */
-function envelopeOrderKey(envelope: UserKeyEnvelope): string {
-  return envelope.deviceId === null
-    ? "recovery"
-    : `device:${envelope.deviceId}`;
-}
-
 export function normalizeUserKeyEnvelopes(value: unknown): UserKeyEnvelope[] {
-  if (!Array.isArray(value) || value.length > MAX_USER_DEVICES + 1) {
-    throwVerification(
-      "invalid_shape",
-      `user key envelopes must be an array of at most ${MAX_USER_DEVICES} device envelopes and the recovery envelope`,
-    );
-  }
-  const envelopes = normalizeSortedUniqueArray(
-    value,
-    normalizeUserKeyEnvelope,
-    envelopeOrderKey,
-    "user key envelopes",
-  );
-  if (envelopes.at(-1)?.recipientKind !== "recovery") {
-    throwVerification(
-      "missing_dependency",
-      "user key envelopes must include the recovery envelope",
-    );
-  }
-  return envelopes;
+  return normalized(value).envelopes;
 }
 
 export async function computeUserKeyEnvelopesHash(
   value: unknown,
 ): Promise<string> {
-  const payload: KeyingCanonicalPayload<UserKeyEnvelope[]> =
-    normalizeUserKeyEnvelopes(value);
-  return computeKeyingDomainHash(
-    "tearleads.keying.user-key-envelopes",
-    payload,
-  );
+  return digestHex({ case: "digest", value: normalized(value).hash });
 }
 
 /**
@@ -126,40 +54,14 @@ export async function assertUserKeyEnvelopesMatchState(
   state: UnsignedUserDeviceState,
   value: unknown,
 ): Promise<UserKeyEnvelope[]> {
-  const envelopes = normalizeUserKeyEnvelopes(value);
-  if (
-    (await computeUserKeyEnvelopesHash(envelopes)) !== state.keyEnvelopesHash
-  ) {
-    throwVerification(
-      "hash_mismatch",
-      "user key envelopes do not match the hash their state signs",
-    );
+  const { outcome } = userDeviceStateClient.verifyUserDeviceHeadArtifacts({
+    head: trustedUserDeviceState(state),
+    keyEnvelopes: encodeArtifactJson(value, USER_KEY_ENVELOPES_BOUND),
+  });
+  if (outcome.case !== "value") {
+    return throwCoreRefusal(outcome.value);
   }
-  const expected = [
-    ...state.devices
-      .map((device) => ({
-        deviceId: device.deviceId,
-        fingerprint: device.encapsulationKeyFingerprint,
-      }))
-      .sort((left, right) =>
-        compareCanonicalStrings(left.deviceId, right.deviceId),
-      ),
-    { deviceId: null, fingerprint: state.rootRecoveryKeyFingerprint },
-  ];
-  if (
-    envelopes.length !== expected.length ||
-    envelopes.some(
-      (envelope, index) =>
-        envelope.deviceId !== expected[index]?.deviceId ||
-        envelope.recipientKeyFingerprint !== expected[index]?.fingerprint,
-    )
-  ) {
-    throwVerification(
-      "object_mismatch",
-      "user key envelopes do not cover exactly the active devices and the recovery key",
-    );
-  }
-  return envelopes;
+  return headArtifactsFromValue(outcome.value).keyEnvelopes;
 }
 
 export async function wrapUserKeyEpochSecret(input: {
