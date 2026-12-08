@@ -2,8 +2,7 @@ import { homedir } from "node:os";
 import { commandNameFromArgv, runCli } from "./cli";
 import type { CliContext } from "./cliContext";
 import { readLine, readPassword, readSecret } from "./prompt";
-import { createKeychainRecoveryKeyStore } from "./recoveryKeyStore";
-import { createSecretServiceRecoveryKeyStore } from "./secretServiceRecoveryKeyStore";
+import { createNativeRecoveryKeyStore } from "./recoveryKeyStore";
 import { runSeedCommandWithDeadline } from "./seedCommandLifetime";
 import { resolveDataDir } from "./storage/storagePaths";
 import { targets } from "./targets";
@@ -32,10 +31,9 @@ try {
 const context: CliContext = {
   apiBaseUrl: (target) => targets[target],
   dataDir,
-  keyStore:
-    platform === "linux"
-      ? createSecretServiceRecoveryKeyStore()
-      : createKeychainRecoveryKeyStore(),
+  keyStore: createNativeRecoveryKeyStore({
+    platform: platform === "linux" ? "linux" : "darwin",
+  }),
   readLine,
   readPassword,
   readRecoveryKey: readSecret,

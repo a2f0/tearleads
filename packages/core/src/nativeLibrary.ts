@@ -2,7 +2,7 @@ import { dlopen, FFIType, type Pointer, ptr, toArrayBuffer } from "bun:ffi";
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
-const EXPECTED_NATIVE_ABI_VERSION = 2;
+const EXPECTED_NATIVE_ABI_VERSION = 3;
 const UTF8_DECODER = new TextDecoder();
 
 const NATIVE_SYMBOLS = {
@@ -83,6 +83,43 @@ const NATIVE_SYMBOLS = {
       FFIType.u64,
       FFIType.ptr,
       FFIType.u64,
+      FFIType.ptr,
+      FFIType.ptr,
+    ],
+    returns: FFIType.i32,
+  },
+  tearleads_native_keychain_get: {
+    args: [
+      FFIType.ptr,
+      FFIType.u64,
+      FFIType.ptr,
+      FFIType.u64,
+      FFIType.ptr,
+      FFIType.ptr,
+      FFIType.ptr,
+    ],
+    returns: FFIType.i32,
+  },
+  tearleads_native_keychain_set: {
+    args: [
+      FFIType.ptr,
+      FFIType.u64,
+      FFIType.ptr,
+      FFIType.u64,
+      FFIType.ptr,
+      FFIType.u64,
+      FFIType.ptr,
+      FFIType.ptr,
+    ],
+    returns: FFIType.i32,
+  },
+  tearleads_native_keychain_delete: {
+    args: [
+      FFIType.ptr,
+      FFIType.u64,
+      FFIType.ptr,
+      FFIType.u64,
+      FFIType.ptr,
       FFIType.ptr,
       FFIType.ptr,
     ],
