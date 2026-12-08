@@ -10,8 +10,8 @@ const require = createRequire(import.meta.url);
 
 /**
  * Node/Bun filesystem loader for the pinned `@a2f0/continuity` dataset. Kept
- * outside `continuity/index.ts` so browser bundles importing `app/continuity`
- * never pull in Node builtins.
+ * outside `continuity/index.ts` so browser bundles importing
+ * `@tearleads/app-domain/continuity` never pull in Node builtins.
  */
 export function loadContinuityAssets(
   seedPath = require.resolve("@a2f0/continuity/genesis/tearleads/seed.json"),

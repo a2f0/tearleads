@@ -1,5 +1,6 @@
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { appDomainSubsystems } from "./appDomainSubsystems";
 import { clientSdkSubsystems } from "./clientSdkSubsystems";
 import {
   packageSourcePath,
@@ -260,6 +261,7 @@ export const subsystems: readonly Subsystem[] = [
     ],
   },
   ...clientSdkSubsystems,
+  ...appDomainSubsystems,
   {
     name: "Explorer",
     package: "app",
@@ -474,6 +476,7 @@ export const subsystems: readonly Subsystem[] = [
 export const registeredSubsystemSourcePaths: readonly string[] = [
   packageSourcePath.api,
   packageSourcePath.clientSdk,
+  packageSourcePath.appDomain,
   packageSourcePath.app,
 ];
 

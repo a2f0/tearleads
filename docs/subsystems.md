@@ -20,7 +20,9 @@ axes.
 - [`scripts/architecture/subsystems.ts`](../scripts/architecture/subsystems.ts)
   is the machine-readable manifest: each subsystem lists the path prefixes and
   exact files it owns. The client SDK's rows live in
-  [`scripts/architecture/clientSdkSubsystems.ts`](../scripts/architecture/clientSdkSubsystems.ts).
+  [`scripts/architecture/clientSdkSubsystems.ts`](../scripts/architecture/clientSdkSubsystems.ts)
+  and `@tearleads/app-domain`'s rows live in
+  [`scripts/architecture/appDomainSubsystems.ts`](../scripts/architecture/appDomainSubsystems.ts).
 - The `subsystem-registry-covers-every-source-file` architecture check requires
   every production source file in a registered package to map to **exactly one**
   subsystem, so a new file with no home fails `bun run lint:architecture`
@@ -34,7 +36,8 @@ axes.
   [SDK seams](developer/client-sdk/client-sdk-seams/boundaries-and-tests.md#subsystem-layers).
 
 Registered packages: [`packages/api`](../packages/api/),
-[`packages/client-sdk`](../packages/client-sdk/), and
+[`packages/client-sdk`](../packages/client-sdk/),
+[`packages/app-domain`](../packages/app-domain/), and
 [`packages/app`](../packages/app/).
 
 ## Registry
@@ -95,6 +98,15 @@ Registered packages: [`packages/api`](../packages/api/),
 | **SDK Shared Utilities** | Helpers every layer uses with no subsystem of their own: error messages, record readers, User Timing measures, the listener-set subscription primitive, per-key work queues, cancellable reads, timestamp selection, and the workflow runtime input contract. | direct import | [`data/shared/dependencyUnavailable.ts`](../packages/client-sdk/src/data/shared/dependencyUnavailable.ts), [`data/shared/errorMessage.ts`](../packages/client-sdk/src/data/shared/errorMessage.ts), [`data/shared/recordReaders.ts`](../packages/client-sdk/src/data/shared/recordReaders.ts), [`data/shared/userTiming.ts`](../packages/client-sdk/src/data/shared/userTiming.ts), [`data/shared/listenerSet.ts`](../packages/client-sdk/src/data/shared/listenerSet.ts), [`data/shared/keyedQueue.ts`](../packages/client-sdk/src/data/shared/keyedQueue.ts), [`data/shared/unwrapSecretKeys.ts`](../packages/client-sdk/src/data/shared/unwrapSecretKeys.ts), [`data/shared/waitForRead.ts`](../packages/client-sdk/src/data/shared/waitForRead.ts), [`data/persistence/latestTimestamp.ts`](../packages/client-sdk/src/data/persistence/latestTimestamp.ts), [`workflows/shared/`](../packages/client-sdk/src/workflows/shared/) |
 | **SDK Runtime & Composition Root** | The `Tearleads` facade that wires every SDK subsystem object, the runtime-snapshot projector, the SQLite database handle, the events/network/API-version state, logging, the platform I/O capability contracts (`NetworkStatusSource`, `FileSaver`), and the package root entry point. | `new Tearleads(options)`; the package root index | [`Tearleads.ts`](../packages/client-sdk/src/Tearleads.ts), [`TearleadsOptions.ts`](../packages/client-sdk/src/TearleadsOptions.ts), [`client/index.ts`](../packages/client-sdk/src/client/index.ts), [`client/runtime/`](../packages/client-sdk/src/client/runtime/), [`client/host/`](../packages/client-sdk/src/client/host/), [`index.ts`](../packages/client-sdk/src/index.ts) |
 
+### App Domain — [`packages/app-domain/src/`](../packages/app-domain/src/)
+
+| Subsystem | Owns | Public seam | Source paths |
+| --- | --- | --- | --- |
+| **Document Projectors** | Headless client SQLite document projection schemas, SQL projection helpers, and app document projector definitions shared by the app and CLI. | [`document-projectors/appDocumentProjectors`](../packages/app-domain/src/document-projectors/appDocumentProjectors.ts) | [`document-projectors/`](../packages/app-domain/src/document-projectors/) |
+| **Headless Document Definitions** | React-free structured document definitions, field/attachment helpers, the passcode domain contract, and pinned Continuity dataset definitions and loaders. | [`document-types/continuity`](../packages/app-domain/src/document-types/continuity/index.ts); [`document-types/passcode`](../packages/app-domain/src/document-types/passcode/index.ts) | [`document-types/`](../packages/app-domain/src/document-types/) |
+| **Seed Orchestration** | Headless Continuity seeding workflows for accounts, folders, documents, and sync-refusal scenarios shared by the app and CLI. | [`providers/seed`](../packages/app-domain/src/providers/seed/index.ts) | [`providers/seed/`](../packages/app-domain/src/providers/seed/) |
+| **App Domain Containers & Profiles** | System container definitions and provisioned container constants, document authority and identity-candidate queries, org roster/profile document helpers, and Rust view-model adapters. | [`host/provisionedSystemContainers`](../packages/app-domain/src/host/provisionedSystemContainers.ts); [`stores/systemContainers`](../packages/app-domain/src/stores/systemContainers.ts) | [`host/`](../packages/app-domain/src/host/), [`stores/`](../packages/app-domain/src/stores/), [`utils/`](../packages/app-domain/src/utils/) |
+
 ### App — [`packages/app/src/`](../packages/app/src/)
 
 | Subsystem | Owns | Public seam | Source paths |
@@ -131,8 +143,10 @@ Registered packages: [`packages/api`](../packages/api/),
    [`scripts/architecture/subsystems.ts`](../scripts/architecture/subsystems.ts)
    (or
    [`clientSdkSubsystems.ts`](../scripts/architecture/clientSdkSubsystems.ts)
-   for the client SDK) so the owning subsystem's `paths` claim the new file, or
-   add a new subsystem entry.
+   for the client SDK, or
+   [`appDomainSubsystems.ts`](../scripts/architecture/appDomainSubsystems.ts)
+   for `@tearleads/app-domain`) so the owning subsystem's `paths` claim the new
+   file, or add a new subsystem entry.
 2. Mirror the change in the table above.
 3. Run `bun run lint:architecture`. The coverage check reports any file that
    maps to zero or several subsystems; the docs check reports table/manifest
