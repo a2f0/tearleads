@@ -29,6 +29,7 @@ import type { DocumentAvatarSource } from "../../../../document-types/shared/ava
 import { isExplorerOrphanedDocumentsId } from "../../../../stores/explorer/orphanedDocuments";
 import { isAttentionSyncStatus } from "../../../shared/explorer-items/ObjectSyncStateBadge";
 import { SearchQueryInput } from "../../../shared/search/SearchQueryInput";
+import { useOpenSearchFocus } from "../../../shared/search/useOpenSearchFocus";
 import type { ExplorerContextMenuTarget } from "../../context-menu/ExplorerContextMenu";
 import { useExplorerContainerFileDropTarget } from "../../hooks/useExplorerContainerFileDropTarget";
 import type { ExplorerUploadManager } from "../../hooks/useExplorerUploadManager";
@@ -38,7 +39,6 @@ import {
   type ExplorerFolderHeaderSearch,
   useExplorerFolderHeaderSearch,
 } from "../../search/useExplorerFolderHeaderSearch";
-import { useExplorerOpenSearchFocus } from "../../search/useExplorerOpenSearchFocus";
 import { ExplorerContainerIcon } from "../../shared/ExplorerContainerIcon";
 import { ExplorerSyncStateBadge } from "../../shared/ExplorerSyncStateBadge";
 import { useExplorerItemAvatarUrls } from "../../shared/explorerDocumentAvatar";
@@ -406,7 +406,7 @@ export function ExplorerContainerDetail(params: ExplorerContainerDetailProps) {
     uploadManager,
   });
   const search = useExplorerFolderHeaderSearch(selectedNode.id);
-  useExplorerOpenSearchFocus(search.header.inputRef, {
+  useOpenSearchFocus(search.header.inputRef, {
     onConsumed: params.onAutoFocusSearchConsumed,
     openingFocus: params.openingFocus,
     requested: params.shouldAutoFocusSearch,

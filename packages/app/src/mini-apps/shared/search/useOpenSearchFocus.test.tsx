@@ -1,0 +1,72 @@
+import { afterEach, expect, test } from "bun:test";
+import { act, cleanup, render } from "@testing-library/react";
+import { useRef } from "react";
+import {
+  type OpenSearchFocusRequest,
+  useOpenSearchFocus,
+  useOpenSearchFocusRequest,
+} from "./useOpenSearchFocus";
+
+afterEach(() => {
+  cleanup();
+});
+
+function SearchContent(props: { readonly request: OpenSearchFocusRequest }) {
+  const inputRef = useRef<HTMLInputElement>(null);
+  useOpenSearchFocus(inputRef, props.request);
+  return <input aria-label="Search" ref={inputRef} type="search" />;
+}
+
+// An app that asks once, above its setup gate, and remounts its content for
+// each workspace, as Calendar does.
+function OpeningApp(props: {
+  readonly ready: boolean;
+  readonly scope: string;
+}) {
+  const request = useOpenSearchFocusRequest();
+  return props.ready ? (
+    <SearchContent key={props.scope} request={request} />
+  ) : (
+    <p>Setting up</p>
+  );
+}
+
+// A nav link or desktop icon that opened the app, outside any window.
+function focusOpener() {
+  const opener = document.createElement("button");
+  document.body.append(opener);
+  opener.focus();
+  return { opener, remove: () => opener.remove() };
+}
+
+test("the element focused as an app opens hands focus to its search box once the gate opens", () => {
+  const { opener, remove } = focusOpener();
+  try {
+    const view = render(<OpeningApp ready={false} scope="home" />);
+    expect(document.activeElement).toBe(opener);
+
+    view.rerender(<OpeningApp ready scope="home" />);
+    expect(document.activeElement).toBe(
+      view.getByRole("searchbox", { name: "Search" }),
+    );
+  } finally {
+    remove();
+  }
+});
+
+test("content remounted after the request settles leaves focus where it is", () => {
+  const { opener, remove } = focusOpener();
+  try {
+    const view = render(<OpeningApp ready scope="home" />);
+    const first = view.getByRole("searchbox", { name: "Search" });
+    expect(document.activeElement).toBe(first);
+
+    act(() => opener.focus());
+    view.rerender(<OpeningApp ready scope="work" />);
+    const second = view.getByRole("searchbox", { name: "Search" });
+    expect(second).not.toBe(first);
+    expect(document.activeElement).toBe(opener);
+  } finally {
+    remove();
+  }
+});

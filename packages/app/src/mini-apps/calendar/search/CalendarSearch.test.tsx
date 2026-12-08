@@ -9,7 +9,13 @@ import {
   hasPendingLocalDocumentWrites,
   type SearchCalendarItemsResult,
 } from "@tearleads/client-sdk";
-import { cleanup, fireEvent, waitFor, within } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../../../test/helpers/msw/server";
 import { renderLifecyclePane } from "../../../../test/helpers/paneLifecycleTestUtils";
 import {
@@ -205,6 +211,13 @@ test(
 
     const calendarWindow = await openCalendarWindow(view);
     const cal = within(calendarWindow);
+    const searchInput = cal.getByRole<HTMLInputElement>("searchbox", {
+      name: "Search calendar events",
+    });
+    // Calendar opens with its search box focused, as Explorer does, once:
+    // focus moved away is not taken back while the user works.
+    await waitFor(() => expect(document.activeElement).toBe(searchInput));
+    act(() => searchInput.blur());
     await createCalendar(view, calendarWindow, "Work");
     await createCalendar(view, calendarWindow, "Personal");
 
@@ -235,9 +248,6 @@ test(
     if (!calendarRoot) throw new Error("Expected .calendar-app root.");
 
     // Pressing "/" focuses the Calendar search input.
-    const searchInput = cal.getByRole<HTMLInputElement>("searchbox", {
-      name: "Search calendar events",
-    });
     expect(document.activeElement).not.toBe(searchInput);
     fireEvent.keyDown(calendarRoot, { key: "/" });
     expect(document.activeElement).toBe(searchInput);

@@ -7,8 +7,8 @@ import type {
 import { type DragEvent, type MouseEvent, useEffect } from "react";
 import type { AvatarUrlById } from "../../../../document-types/shared/avatar/useAvatarUrls";
 import { explorerDocumentRouteContainerId } from "../../../../stores/explorer/orphanedDocuments";
+import { isFocusInPopup } from "../../../shared/popupFocus";
 import type { ExplorerContextMenuTarget } from "../../context-menu/ExplorerContextMenu";
-import { isFocusInExplorerPopup } from "../../shared/explorerPopupFocus";
 
 // What the item list's views — the table's two row sizes and the grid — share:
 // the props the detail pane hands every view, and the frame behavior each view
@@ -186,7 +186,7 @@ function shouldAbortExplorerAutoFocus(
   if (!(active instanceof HTMLElement) || active === doc.body) {
     return false;
   }
-  if (isFocusInExplorerPopup(doc)) {
+  if (isFocusInPopup(doc)) {
     return true;
   }
   const contentPane = frame?.closest('[data-keyboard-pane="content"]') ?? null;

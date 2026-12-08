@@ -1,8 +1,8 @@
 /**
- * Whether focus sits in a dialog or popup menu, which Explorer's one-shot
+ * Whether focus sits in a dialog or popup menu, which a one-shot
  * auto-focus must never take it from.
  */
-export function isFocusInExplorerPopup(doc: Document): boolean {
+export function isFocusInPopup(doc: Document): boolean {
   const active = doc.activeElement;
   return (
     active instanceof HTMLElement &&
