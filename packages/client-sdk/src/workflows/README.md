@@ -358,7 +358,10 @@ Document stores use the `blobs` facade's
 `runtime.blobAttachments`. Its `withExpectedDownloads(documentId, sizesBySlot)`
 bounds verification reads to known file sizes. The facade also exports
 [`createLazyEncryptedBlobStore`](../data/blobs/encryptedBlobStore.ts) for async
-keyring providers. Stores implement
+keyring providers and [`wrapEncryptedBlobStore`](../data/blobs/encryptedBlobStore.ts)
+with an optional synchronous `aead` ([`BlobChunkAeadCipher`](../data/blobs/encryptedBlobByteSource.ts))
+backend for native hosts using a raw 32-byte key (call `blobStore.close?.()` on
+teardown to wipe copied key bytes). Stores implement
 [`BlobByteSource`](../data/blobs/blobContracts.ts) through `openByteSource` and
 `writeByteSource` for replayable range reads and multipart uploads bounded by
 the 5 MiB chunk size. Pass an abort signal to `withExpectedDownloads` to cancel

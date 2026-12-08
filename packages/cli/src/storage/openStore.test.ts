@@ -12,8 +12,12 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { wrapEncryptedBlobStore } from "@tearleads/client-sdk";
+import { createFileBlobStore } from "./fileBlobStore";
 import { type OpenStore, openStore } from "./openStore";
+import { deriveStorageKey } from "./storageKeys";
 import { acquireStoreLock } from "./storageLock";
+import { storeLocation } from "./storagePaths";
 
 const IDENTITY = {
   signingFingerprint: "a".repeat(64),
@@ -215,4 +219,50 @@ test("a store that cannot be opened is left as found and frees its lock", async 
   );
   expect(existsSync(join(directory, "lock"))).toBe(false);
   expect(statSync(join(directory, "state.db")).size).toBe(8192);
+});
+
+test("native AEAD encrypted blobs interoperate byte-for-byte with WebCrypto", async () => {
+  const dataDir = dataDirectory();
+  const request = { dataDir, target: "staging" } as const;
+  const location = storeLocation(
+    dataDir,
+    request.target,
+    IDENTITY.signingFingerprint,
+  );
+  const nativePayload = new TextEncoder().encode("written by native Rust AEAD");
+  const webPayload = new TextEncoder().encode("written by WebCrypto AEAD");
+
+  const first = await open(request, IDENTITY);
+  await first.blobStore.writeBytes("from-native", nativePayload);
+  first.close();
+
+  // Open the same blob directory through the default WebCrypto backend (no `aead` option).
+  const webStore = wrapEncryptedBlobStore(
+    createFileBlobStore({
+      assertWritable: () => undefined,
+      directory: location.blobDirectory,
+      nameKey: deriveStorageKey({
+        purpose: "blob-names",
+        signingPrivateKey: IDENTITY.signingPrivateKey,
+        target: request.target,
+      }),
+    }),
+    {
+      key: deriveStorageKey({
+        purpose: "blobs",
+        signingPrivateKey: IDENTITY.signingPrivateKey,
+        target: request.target,
+      }),
+      namespace: IDENTITY.signingFingerprint,
+    },
+  );
+  expect(await webStore.readBytes("from-native")).toEqual(nativePayload);
+  await webStore.writeBytes("from-webcrypto", webPayload);
+
+  // Read back the WebCrypto-written blob through the CLI's native Rust AEAD store.
+  const second = await open(request, IDENTITY);
+  expect(await second.blobStore.readBytes("from-webcrypto")).toEqual(
+    webPayload,
+  );
+  second.close();
 });

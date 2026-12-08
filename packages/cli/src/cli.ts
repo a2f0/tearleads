@@ -1,3 +1,4 @@
+import { installNativeCoreTransport } from "@tearleads/core/native";
 import type { CliContext, CommandInput } from "./cliContext";
 import {
   type CommandOperands,
@@ -112,6 +113,10 @@ export async function runCli(
     write: (line) => context.stderr(line),
   });
   try {
+    // Fail closed for every executed command (after --help / arg validation)
+    // so CLI invocations never silently fall back to the inline WASM bundle on
+    // a missing or ABI-mismatched native library.
+    installNativeCoreTransport();
     await commands[command.name]({
       context,
       ...options,

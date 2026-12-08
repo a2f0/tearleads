@@ -4,6 +4,10 @@ import {
   wrapEncryptedBlobStore,
 } from "@tearleads/client-sdk";
 import type { ExecSqlClientLike } from "@tearleads/client-sdk/sqlite";
+import {
+  nativeAes256GcmOpen,
+  nativeAes256GcmSeal,
+} from "@tearleads/core/native";
 import type { TargetName } from "../targets";
 import { createFileBlobStore } from "./fileBlobStore";
 import {
@@ -106,22 +110,41 @@ export async function openStore(
       } finally {
         sqliteKey.fill(0);
       }
-      const blobStore = wrapEncryptedBlobStore(
-        createFileBlobStore({
-          assertWritable: () => lock.assertHeld(),
-          directory: location.blobDirectory,
-          nameKey: key("blob-names"),
-        }),
-        { key: key("blobs"), namespace: signingFingerprint },
-      );
+      let blobStore: BlobStore;
+      try {
+        const blobKey = key("blobs");
+        try {
+          blobStore = wrapEncryptedBlobStore(
+            createFileBlobStore({
+              assertWritable: () => lock.assertHeld(),
+              directory: location.blobDirectory,
+              nameKey: key("blob-names"),
+            }),
+            {
+              aead: { open: nativeAes256GcmOpen, seal: nativeAes256GcmSeal },
+              key: blobKey,
+              namespace: signingFingerprint,
+            },
+          );
+        } finally {
+          blobKey.fill(0);
+        }
+      } catch (error) {
+        database.close();
+        throw error;
+      }
       return {
         blobStore,
         client: database.client,
         close() {
           try {
-            database.close();
+            blobStore.close?.();
           } finally {
-            lock.release();
+            try {
+              database.close();
+            } finally {
+              lock.release();
+            }
           }
         },
         // A fresh copy each time: the SDK wipes the key after each use.

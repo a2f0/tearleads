@@ -17,12 +17,16 @@ use tearleads_client::ports::{
     WebSocketPort, WebSocketState,
 };
 use tearleads_ffi::native_host::{NativeEffectOutcome, NativeHostRuntime, cli_host_capabilities};
+use tearleads_proto::Message as _;
+use tearleads_proto::v1::{PingRequest, PingResponse, RpcRequest, RpcResponse, rpc_response};
 use tearleads_sqlite::NativeSqliteConnection;
 
 use crate::{
-    NATIVE_ABI_VERSION, tearleads_native_abi_version, tearleads_native_free,
-    tearleads_native_sqlite_close, tearleads_native_sqlite_exec,
-    tearleads_native_sqlite_open_memory,
+    NATIVE_ABI_VERSION, tearleads_native_abi_version, tearleads_native_aead_open,
+    tearleads_native_aead_seal, tearleads_native_backup_chunk_open,
+    tearleads_native_backup_chunk_seal, tearleads_native_core_version,
+    tearleads_native_dispatch_rpc, tearleads_native_free, tearleads_native_sqlite_close,
+    tearleads_native_sqlite_exec, tearleads_native_sqlite_open_memory,
 };
 
 struct NoopHttp;
@@ -226,4 +230,227 @@ fn native_host_runtime_executes_sql_effects_via_native_sqlite() {
         result.rows[0].columns.get("v"),
         Some(&SqlValue::Text("native".to_owned()))
     );
+}
+
+#[test]
+fn c_abi_dispatch_rpc_and_core_version_round_trip() {
+    let mut out_ptr = 0_u64;
+    let mut out_len = 0_u64;
+    let rc = unsafe { tearleads_native_core_version(&raw mut out_ptr, &raw mut out_len) };
+    assert_eq!(rc, 0);
+    let version = String::from_utf8(read_and_free(out_ptr, out_len)).unwrap();
+    assert_eq!(version, tearleads_core::CORE_VERSION);
+
+    let envelope = RpcRequest {
+        method: "tearleads.core.v1.CoreService/Ping".to_owned(),
+        payload: PingRequest {
+            message: "native-rpc".to_owned(),
+        }
+        .encode_to_vec(),
+    };
+    let req_bytes = envelope.encode_to_vec();
+    let rc = unsafe {
+        tearleads_native_dispatch_rpc(
+            req_bytes.as_ptr(),
+            u64::try_from(req_bytes.len()).unwrap(),
+            &raw mut out_ptr,
+            &raw mut out_len,
+        )
+    };
+    assert_eq!(rc, 0);
+    let resp_bytes = read_and_free(out_ptr, out_len);
+    let resp = RpcResponse::decode(resp_bytes.as_slice()).unwrap();
+    let Some(rpc_response::Result::Payload(ref payload)) = resp.result else {
+        panic!("expected payload response");
+    };
+    let ping = PingResponse::decode(payload.as_slice()).unwrap();
+    assert_eq!(ping.message, "native-rpc");
+
+    // Null input pointer with non-zero length returns structured invalid error.
+    let rc = unsafe {
+        tearleads_native_dispatch_rpc(ptr::null(), 4, &raw mut out_ptr, &raw mut out_len)
+    };
+    assert_eq!(rc, 1);
+    let err: Value = serde_json::from_slice(&read_and_free(out_ptr, out_len)).unwrap();
+    assert_eq!(err["kind"], "invalid");
+}
+
+#[test]
+fn c_abi_aead_and_backup_chunk_round_trip_and_tamper_detection() {
+    let key = [0x42_u8; 32];
+    let iv = [0x11_u8; 12];
+    let aad = b"tearleads-blob-aad";
+    let plaintext = b"native aes-256-gcm payload";
+
+    let mut out_ptr = 0_u64;
+    let mut out_len = 0_u64;
+    let rc = unsafe {
+        tearleads_native_aead_seal(
+            key.as_ptr(),
+            32,
+            iv.as_ptr(),
+            12,
+            aad.as_ptr(),
+            u64::try_from(aad.len()).unwrap(),
+            plaintext.as_ptr(),
+            u64::try_from(plaintext.len()).unwrap(),
+            &raw mut out_ptr,
+            &raw mut out_len,
+        )
+    };
+    assert_eq!(rc, 0);
+    let mut ciphertext = read_and_free(out_ptr, out_len);
+    assert_eq!(ciphertext.len(), plaintext.len() + 16);
+
+    let rc = unsafe {
+        tearleads_native_aead_open(
+            key.as_ptr(),
+            32,
+            iv.as_ptr(),
+            12,
+            aad.as_ptr(),
+            u64::try_from(aad.len()).unwrap(),
+            ciphertext.as_ptr(),
+            u64::try_from(ciphertext.len()).unwrap(),
+            &raw mut out_ptr,
+            &raw mut out_len,
+        )
+    };
+    assert_eq!(rc, 0);
+    assert_eq!(read_and_free(out_ptr, out_len), plaintext);
+
+    // Tamper ciphertext body byte and confirm authentication fails with kind="crypto".
+    ciphertext[0] ^= 0xff;
+    let rc = unsafe {
+        tearleads_native_aead_open(
+            key.as_ptr(),
+            32,
+            iv.as_ptr(),
+            12,
+            aad.as_ptr(),
+            u64::try_from(aad.len()).unwrap(),
+            ciphertext.as_ptr(),
+            u64::try_from(ciphertext.len()).unwrap(),
+            &raw mut out_ptr,
+            &raw mut out_len,
+        )
+    };
+    assert_eq!(rc, 1);
+    let err: Value = serde_json::from_slice(&read_and_free(out_ptr, out_len)).unwrap();
+    assert_eq!(err["kind"], "crypto");
+
+    // Restore body byte, tamper auth tag byte, and confirm authentication fails.
+    ciphertext[0] ^= 0xff;
+    let last_idx = ciphertext.len() - 1;
+    ciphertext[last_idx] ^= 0xff;
+    let rc = unsafe {
+        tearleads_native_aead_open(
+            key.as_ptr(),
+            32,
+            iv.as_ptr(),
+            12,
+            aad.as_ptr(),
+            u64::try_from(aad.len()).unwrap(),
+            ciphertext.as_ptr(),
+            u64::try_from(ciphertext.len()).unwrap(),
+            &raw mut out_ptr,
+            &raw mut out_len,
+        )
+    };
+    assert_eq!(rc, 1);
+    let err: Value = serde_json::from_slice(&read_and_free(out_ptr, out_len)).unwrap();
+    assert_eq!(err["kind"], "crypto");
+}
+
+#[test]
+fn c_abi_aead_empty_payload_round_trip() {
+    let key = [0x42_u8; 32];
+    let iv = [0x11_u8; 12];
+    let mut out_ptr = 0_u64;
+    let mut out_len = 0_u64;
+
+    // Empty plaintext & AAD with null pointers.
+    let rc = unsafe {
+        tearleads_native_aead_seal(
+            key.as_ptr(),
+            32,
+            iv.as_ptr(),
+            12,
+            ptr::null(),
+            0,
+            ptr::null(),
+            0,
+            &raw mut out_ptr,
+            &raw mut out_len,
+        )
+    };
+    assert_eq!(rc, 0);
+    let empty_ct = read_and_free(out_ptr, out_len);
+    assert_eq!(empty_ct.len(), 16);
+    let rc = unsafe {
+        tearleads_native_aead_open(
+            key.as_ptr(),
+            32,
+            iv.as_ptr(),
+            12,
+            ptr::null(),
+            0,
+            empty_ct.as_ptr(),
+            u64::try_from(empty_ct.len()).unwrap(),
+            &raw mut out_ptr,
+            &raw mut out_len,
+        )
+    };
+    assert_eq!(rc, 0);
+    assert_eq!(read_and_free(out_ptr, out_len), Vec::<u8>::new());
+}
+
+#[test]
+fn c_abi_backup_chunk_round_trip() {
+    let key = [0x42_u8; 32];
+    let iv = [0x11_u8; 12];
+    let plaintext = b"native aes-256-gcm payload";
+    let mut out_ptr = 0_u64;
+    let mut out_len = 0_u64;
+    // `.tbu` v19 backup chunk seal/open round-trip (56-byte file header + 12-byte chunk header).
+    let file_header = [0x01_u8; 56];
+    let chunk_header = [0x02_u8; 12];
+    let rc = unsafe {
+        tearleads_native_backup_chunk_seal(
+            key.as_ptr(),
+            32,
+            iv.as_ptr(),
+            12,
+            7,
+            file_header.as_ptr(),
+            56,
+            chunk_header.as_ptr(),
+            12,
+            plaintext.as_ptr(),
+            u64::try_from(plaintext.len()).unwrap(),
+            &raw mut out_ptr,
+            &raw mut out_len,
+        )
+    };
+    assert_eq!(rc, 0);
+    let chunk_ct = read_and_free(out_ptr, out_len);
+    let rc = unsafe {
+        tearleads_native_backup_chunk_open(
+            key.as_ptr(),
+            32,
+            iv.as_ptr(),
+            12,
+            7,
+            file_header.as_ptr(),
+            56,
+            chunk_header.as_ptr(),
+            12,
+            chunk_ct.as_ptr(),
+            u64::try_from(chunk_ct.len()).unwrap(),
+            &raw mut out_ptr,
+            &raw mut out_len,
+        )
+    };
+    assert_eq!(rc, 0);
+    assert_eq!(read_and_free(out_ptr, out_len), plaintext);
 }

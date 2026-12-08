@@ -34,6 +34,7 @@ export {
 } from "../../data/blobs/blobContracts";
 export { createBlobStore } from "../../data/blobs/createBlobStore";
 export type {
+  BlobChunkAeadCipher,
   EncryptedBlobStoreCipher,
   EncryptedBlobStoreKey,
   EncryptedBlobStoreOptions,

@@ -499,6 +499,7 @@ export type {
   BlobByteSource,
   BlobByteSourceInput,
   BlobBytes,
+  BlobChunkAeadCipher,
   BlobStore,
   DecryptDocumentAttachmentBlobRequest,
   DetachDocumentAttachmentRequest,

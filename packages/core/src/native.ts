@@ -1,4 +1,22 @@
 export {
+  createNativeCoreTransport,
+  installNativeCoreTransport,
+  isNativeCoreTransportInstalled,
+  type NativeAeadOpenInput,
+  type NativeAeadSealInput,
+  type NativeBackupChunkOpenInput,
+  type NativeBackupChunkSealInput,
+  NativeBulkCryptoError,
+  type NativeBulkCryptoErrorKind,
+  NativeCoreError,
+  type NativeCoreErrorKind,
+  nativeAes256GcmOpen,
+  nativeAes256GcmSeal,
+  nativeOpenBackupChunk,
+  nativeSealBackupChunk,
+  uninstallNativeCoreTransport,
+} from "./nativeCore";
+export {
   type NativePersistentDatabaseOptions,
   type NativeSqlArrayRow,
   type NativeSqlBind,

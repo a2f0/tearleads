@@ -7,6 +7,7 @@ import {
 } from "./blobContracts";
 import {
   AES_GCM_TAG_BYTES,
+  asBlobBytes,
   chunkAdditionalData,
   deriveChunkIv,
   ENCRYPTED_BLOB_CHUNK_SIZE,
@@ -15,10 +16,46 @@ import {
   type ParsedEncryptedBlobEnvelope,
 } from "./encryptedBlobEnvelope";
 
+/**
+ * Synchronous AES-256-GCM backend for chunked encrypted blob storage.
+ *
+ * When `open()` throws an error whose string `kind` property is one of
+ * `"unavailable"`, `"busy"`, `"panic"`, or `"io"`, the blob store propagates
+ * that host/runtime failure unchanged. All other failures (including
+ * `"crypto"`, `"invalid"`, or untyped errors) are wrapped in
+ * {@link BlobIntegrityError} to match WebCrypto authentication behavior.
+ */
+export interface BlobChunkAeadCipher {
+  open(input: {
+    readonly aad: Uint8Array;
+    readonly ciphertext: Uint8Array;
+    readonly iv: Uint8Array;
+    readonly key: Uint8Array;
+  }): Uint8Array;
+  seal(input: {
+    readonly aad: Uint8Array;
+    readonly iv: Uint8Array;
+    readonly key: Uint8Array;
+    readonly plaintext: Uint8Array;
+  }): Uint8Array;
+}
+
+export type BlobChunkKeyMaterial =
+  | {
+      readonly assertOpen: () => void;
+      readonly key: CryptoKey;
+      readonly kind: "cryptoKey";
+    }
+  | {
+      readonly aead: BlobChunkAeadCipher;
+      readonly kind: "aead";
+      readonly readKey: () => BlobBytes;
+    };
+
 interface BlobEncryptionContext {
   readonly headerBytes: BlobBytes;
   readonly iv: BlobBytes;
-  readonly key: CryptoKey;
+  readonly keyMaterial: BlobChunkKeyMaterial;
   readonly namespace: string;
   readonly storageKey: string;
 }
@@ -54,12 +91,11 @@ function chunkCiphertextByteLength(
   );
 }
 
-function encryptionAlgorithm(
+function chunkCipherParams(
   context: BlobEncryptionContext,
   chunkIndex: number,
-): AesGcmParams {
+): { readonly additionalData: BlobBytes; readonly iv: BlobBytes } {
   return {
-    name: "AES-GCM",
     iv: deriveChunkIv(context.iv, chunkIndex),
     additionalData: chunkAdditionalData({
       chunkIndex,
@@ -68,6 +104,21 @@ function encryptionAlgorithm(
       storageKey: context.storageKey,
     }),
   };
+}
+
+function isNonIntegrityAeadError(error: unknown): boolean {
+  if (typeof error !== "object" || error === null) {
+    return false;
+  }
+  const kind = Reflect.get(error, "kind");
+  // Host/runtime failures propagate intact; `"crypto"` and `"invalid"` (e.g.
+  // truncated ciphertext or bad tag) map to BlobIntegrityError like WebCrypto.
+  return (
+    kind === "unavailable" ||
+    kind === "busy" ||
+    kind === "panic" ||
+    kind === "io"
+  );
 }
 
 async function encryptChunk(
@@ -83,10 +134,27 @@ async function encryptChunk(
     chunkIndex * ENCRYPTED_BLOB_CHUNK_SIZE,
     plaintextByteLength,
   );
+  const { additionalData, iv } = chunkCipherParams(input, chunkIndex);
+  if (input.keyMaterial.kind === "aead") {
+    const key = input.keyMaterial.readKey();
+    const sealed = asBlobBytes(
+      input.keyMaterial.aead.seal({
+        aad: additionalData,
+        iv,
+        key,
+        plaintext,
+      }),
+    );
+    if (sealed.byteLength !== plaintext.byteLength + AES_GCM_TAG_BYTES) {
+      throw new Error("Unexpected ciphertext length.");
+    }
+    return sealed;
+  }
+  input.keyMaterial.assertOpen();
   return new Uint8Array(
     await crypto.subtle.encrypt(
-      encryptionAlgorithm(input, chunkIndex),
-      input.key,
+      { additionalData, iv, name: "AES-GCM" },
+      input.keyMaterial.key,
       plaintext,
     ),
   );
@@ -102,17 +170,44 @@ async function decryptChunk(
     ciphertextOffset(prefixByteLength, chunkIndex),
     chunkCiphertextByteLength(envelope.plaintextByteLength, chunkIndex),
   );
+  const { additionalData, iv } = chunkCipherParams(input, chunkIndex);
+  const expectedByteLength = getChunkPlaintextByteLength(
+    envelope.plaintextByteLength,
+    chunkIndex,
+  );
+  if (input.keyMaterial.kind === "aead") {
+    const key = input.keyMaterial.readKey();
+    try {
+      const plaintext = asBlobBytes(
+        input.keyMaterial.aead.open({
+          aad: additionalData,
+          ciphertext,
+          iv,
+          key,
+        }),
+      );
+      if (plaintext.byteLength !== expectedByteLength) {
+        plaintext.fill(0);
+        throw new Error("Unexpected plaintext length.");
+      }
+      return plaintext;
+    } catch (error) {
+      if (isNonIntegrityAeadError(error)) {
+        throw error;
+      }
+      throw new BlobIntegrityError(
+        "Encrypted blob store payload could not be decrypted.",
+      );
+    }
+  }
+  input.keyMaterial.assertOpen();
   try {
     const plaintext = new Uint8Array(
       await crypto.subtle.decrypt(
-        encryptionAlgorithm(input, chunkIndex),
-        input.key,
+        { additionalData, iv, name: "AES-GCM" },
+        input.keyMaterial.key,
         ciphertext,
       ),
-    );
-    const expectedByteLength = getChunkPlaintextByteLength(
-      envelope.plaintextByteLength,
-      chunkIndex,
     );
     if (plaintext.byteLength !== expectedByteLength) {
       throw new Error("Unexpected plaintext length.");
