@@ -41,7 +41,11 @@ demo variants for the tier and publishes `tearleads-app-<tier>` and
 `tearleads-demo-<tier>`; the tier's edge Terraform stack attaches the hostnames.
 The full tier deployments
 ([`scripts/deploy/deployStaging.sh`](../../scripts/deploy/deployStaging.sh),
-[`scripts/deploy/deployProduction.sh`][file-1]) include it. See the
+[`scripts/deploy/deployProduction.sh`][file-1]) include it, after preparing
+the workspace with
+[`scripts/lib/prepareWorkspace.sh`](../../scripts/lib/prepareWorkspace.sh);
+run that first when deploying app-web alone from a freshly pulled checkout,
+since the build loads the gitignored `@tearleads/core` WASM bundle. See the
 [infrastructure guide](../../docs/developer/infrastructure.md#public-hostnames)
 for hostnames and indexing, and [click
 tracking](../../docs/developer/operations/click-tracking.md) and the [Stripe

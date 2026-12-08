@@ -21,6 +21,7 @@ const fixtures: readonly TierFixture[] = [
       "../../../scripts/deploy/deployStaging.sh",
     ),
     commands: [
+      ["workspace", "scripts/lib/prepareWorkspace.sh"],
       ["storage", "terraform/scripts/prepare-storage.sh"],
       ["postgres", "terraform/scripts/prepare-postgres.sh"],
       ["api", "packages/api/scripts/deployApi.sh"],
@@ -39,6 +40,7 @@ const fixtures: readonly TierFixture[] = [
       "../../../scripts/deploy/deployProduction.sh",
     ),
     commands: [
+      ["workspace", "scripts/lib/prepareWorkspace.sh"],
       ["storage", "terraform/scripts/prepare-storage.sh"],
       ["postgres", "terraform/scripts/prepare-postgres.sh"],
       ["api", "packages/api/scripts/deployApi.sh"],
@@ -105,6 +107,7 @@ for (const fixture of fixtures) {
         expect(exitCode, stderr).toBe(0);
         if (flag) expect(stdout).toContain("skipped (--skip-terraform)");
         expect((await readFile(logPath, "utf8")).trim().split("\n")).toEqual([
+          "workspace|",
           ...(flag
             ? []
             : [`storage|${fixture.tier}`, `postgres|${fixture.tier}`]),

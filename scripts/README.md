@@ -90,12 +90,16 @@ the loader's link, and the hook-installing
 [`git/postinstall.ts`](git/postinstall.ts), and is part of `check:fast`.
 
 Those release shortcuts then run
-[`lib/prepareWorkspace.sh`](lib/prepareWorkspace.sh) before building: it
-installs the locked dependencies and builds the gitignored `@tearleads/core`
-WASM bundle through Turbo's cache, so a checkout pulled since its last install
-builds what it holds instead of failing to resolve a new workspace dependency
-or shipping a stale core. `bun run test:install-dependencies` covers it with
-the install it shares with CI, and is part of `check:fast`.
+[`lib/prepareWorkspace.sh`](lib/prepareWorkspace.sh) before building, as do
+the full tier deploys
+([`deploy/deployStaging.sh`](deploy/deployStaging.sh) and
+[`deploy/deployProduction.sh`](deploy/deployProduction.sh)) before their
+first Terraform apply: it installs the locked dependencies and builds the
+gitignored `@tearleads/core` WASM bundle through Turbo's cache, so a checkout
+pulled since its last install builds what it holds instead of failing to
+resolve a new workspace dependency or shipping a stale core.
+`bun run test:install-dependencies` covers it with the install it shares with
+CI, and is part of `check:fast`.
 
 [`release/publishNpmPackage.sh`](release/publishNpmPackage.sh) publishes a
 package to npm by its directory name: `windowing` or `client-sdk`.
