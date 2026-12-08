@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-08T02:51:18.461Z",
+  "generatedAt": "2026-12-08T13:46:20.446Z",
   "days": [
     {"date":"2026-03-21","revision":"ae9d6cd0c356e8aef1c664766046f77e4d73011d","endpoints":0},
     {"date":"2026-03-22","revision":"6e6203b00b116444b476537db2a66ff8b58f5fb2","endpoints":0},
@@ -243,6 +243,7 @@
     {"date":"2026-12-04","revision":"84c5c5252e328dbd257b375e24f24804afcd5eaa","endpoints":106,"added":["POST /auth/device-pairing","GET /auth/device-pairing/{pairingId}","DELETE /auth/device-pairing/{pairingId}","POST /auth/device-pairing/{pairingId}/complete","GET /auth/device-pairing/{pairingId}/status","GET /documents/{documentId}/dek-log","GET /root/jobs","GET /root/jobs/{jobId}/runs","GET /root/jobs/{jobId}/runs/{runId}"],"removed":["GET /containers/{containerId}/replacement-authorizations/{replacesOrganizationId}","POST /documents/{documentId}/peer-owners/allow-restore"]},
     {"date":"2026-12-05","revision":"e5dc1d6438078c03be1052bc4fd9c14f9b16b705","endpoints":101,"removed":["POST /documents/{documentId}/baseline-stages","GET /documents/{documentId}/baseline-stages/{baselineId}","DELETE /documents/{documentId}/baseline-stages/{baselineId}","PUT /documents/{documentId}/baseline-stages/{baselineId}/segments/{segmentIndex}","PUT /documents/{documentId}/baseline-stages/{baselineId}/segments/{segmentIndex}/write-header"]},
     {"date":"2026-12-06","revision":"4ef743171e8ee86e3cf7c468484b1513553b23d9","endpoints":104,"added":["GET /documents/{documentId}/attachments/recoverable","GET /documents/{documentId}/attachments/recoverable/{blobId}/bytes","GET /documents/{documentId}/attachments/recoverable/{blobId}/download"]},
-    {"date":"2026-12-07","revision":"f95bbde49baec416b40bfdc34930f33462f291fc","endpoints":104}
+    {"date":"2026-12-07","revision":"25cbf378a229525ccc947d0278a94cf5b7844163","endpoints":104},
+    {"date":"2026-12-08","revision":"be13d2f487d72d097211b29e9f190e9ee5aeabc6","endpoints":104}
   ]
 }
