@@ -126,6 +126,7 @@ test("locked macOS Keychain surfaces OS reason and unlock hint without leaking s
     "Could not save the recovery key in the Keychain (Keychain OSStatus -25308: User interaction is not allowed.).",
   );
   expect(saveMessage).toContain("security unlock-keychain");
+  expect(saveMessage).toContain("Keychain Access");
   expect(saveMessage).not.toContain("abandon");
 
   await expect(keychain.store.read("production", FP_A)).rejects.toThrow(
@@ -134,6 +135,20 @@ test("locked macOS Keychain surfaces OS reason and unlock hint without leaking s
   await expect(
     keychain.store.saveIndex("production", INDEX_VALUE),
   ).rejects.toThrow("security unlock-keychain");
+});
+
+test("unsupported platform surfaces native unavailable error without spoofing macOS", async () => {
+  const unsupported = fakeKeychain({
+    failError: () => ({
+      kind: "unavailable",
+      message: "Native OS keychain is supported on macOS and Linux only.",
+    }),
+    platform: "other",
+  });
+  expect(unsupported.store.label).toBe("the credential store");
+  await expect(unsupported.store.read("production", FP_A)).rejects.toThrow(
+    "Could not read the recovery key from the credential store (Native OS keychain is supported on macOS and Linux only.).",
+  );
 });
 
 test("locked or unavailable Linux Secret Service surfaces desktop keyring hint", async () => {

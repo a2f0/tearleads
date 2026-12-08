@@ -482,10 +482,10 @@ Names from the API are printed with control characters escaped.
 you paused, so it never downloads paused content, and does not list what an
 earlier run saved of it.
 
-The recovery key is the whole identity: anyone holding it can act as you.
-On macOS it reaches the Keychain in-process through `Security.framework`, never
-through a process argument or subprocess. On Linux it reaches the desktop
-keyring in-process over D-Bus Secret Service (`@tearleads/core/native`).
+The recovery key is the whole identity: anyone holding it can act as you. On
+macOS it reaches the Keychain in-process via `Security.framework`, so items
+trust the running binary (after an older CLI or Bun upgrade, delete the old item
+in Keychain Access and re-run `login`). On Linux it uses D-Bus Secret Service.
 
 ## Tests
 

@@ -29,25 +29,43 @@ export const RECOVERY_KEY_SERVICE = "com.tearleads.cli.recovery-key";
 /** The service holding each target's saved-identity list and active pointer. */
 export const IDENTITIES_SERVICE = "com.tearleads.cli.identities";
 
-export type KeychainPlatform = "darwin" | "linux";
+export type KeychainPlatform = "darwin" | "linux" | "other";
 
 interface PlatformCopy {
+  readonly alwaysHintOnOps: boolean;
   readonly label: string;
   readonly unlockHint: string;
 }
 
 const PLATFORM_COPY: Record<KeychainPlatform, PlatformCopy> = {
   darwin: {
+    alwaysHintOnOps: false,
     label: "the Keychain",
     unlockHint:
-      "If this terminal runs inside tmux, screen, or SSH, run `security unlock-keychain` or use a Terminal window in your desktop session",
+      "If this terminal runs inside tmux, screen, or SSH, run `security unlock-keychain` or use a Terminal window in your desktop session; if the item was created by an older CLI or Bun build, delete it in Keychain Access and run `tearleads login` again",
   },
   linux: {
+    alwaysHintOnOps: true,
     label: "the keyring",
     unlockHint:
       "tearleads keeps recovery keys in the desktop keyring (GNOME Keyring or another Secret Service), which logging in to the desktop unlocks; run it from a terminal in that session",
   },
+  other: {
+    alwaysHintOnOps: false,
+    label: "the credential store",
+    unlockHint:
+      "tearleads keeps recovery keys in the macOS Keychain or a Linux desktop keyring only",
+  },
 };
+
+function resolveKeychainPlatform(
+  platform: string = process.platform,
+): KeychainPlatform {
+  if (platform === "darwin" || platform === "linux") {
+    return platform;
+  }
+  return "other";
+}
 
 /** The account/name under which an identity's recovery key is filed. */
 export function recoveryKeyAccount(
@@ -103,7 +121,6 @@ export interface NativeRecoveryKeyStoreOptions {
 }
 
 interface KeychainContext {
-  readonly alwaysHintOnOps: boolean;
   readonly backend: NativeKeychainBackend;
   readonly copy: PlatformCopy;
 }
@@ -118,7 +135,7 @@ function readKeychainItem(
     ctx.copy,
     `read ${noun} from ${ctx.copy.label}`,
     () => ctx.backend.get(service, account),
-    { alwaysHint: ctx.alwaysHintOnOps },
+    { alwaysHint: ctx.copy.alwaysHintOnOps },
   );
 }
 
@@ -132,7 +149,7 @@ function removeKeychainItem(
     ctx.copy,
     `remove ${noun} from ${ctx.copy.label}`,
     () => ctx.backend.delete(service, account),
-    { alwaysHint: ctx.alwaysHintOnOps },
+    { alwaysHint: ctx.copy.alwaysHintOnOps },
   );
 }
 
@@ -158,7 +175,7 @@ function saveKeychainItem(
     ctx.copy,
     `verify ${noun} in ${ctx.copy.label}`,
     () => ctx.backend.get(service, account),
-    { alwaysHint: ctx.alwaysHintOnOps },
+    { alwaysHint: ctx.copy.alwaysHintOnOps },
   );
   if (saved !== value) {
     throw new Error(
@@ -176,10 +193,8 @@ function saveKeychainItem(
 export function createNativeRecoveryKeyStore(
   options: NativeRecoveryKeyStoreOptions = {},
 ): RecoveryKeyStore {
-  const platform: KeychainPlatform =
-    options.platform ?? (process.platform === "linux" ? "linux" : "darwin");
+  const platform = options.platform ?? resolveKeychainPlatform();
   const ctx: KeychainContext = {
-    alwaysHintOnOps: platform === "linux",
     backend: options.backend ?? createNativeKeychainBackend(),
     copy: PLATFORM_COPY[platform],
   };

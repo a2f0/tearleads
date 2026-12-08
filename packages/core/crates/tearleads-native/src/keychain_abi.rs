@@ -85,13 +85,14 @@ mod platform {
     const ERR_SEC_ITEM_NOT_FOUND: i32 = -25300;
     const ERR_SEC_INTERACTION_NOT_ALLOWED: i32 = -25308;
 
-    fn map_error(err: SecurityError) -> KeychainError {
+    pub(super) fn map_error(err: SecurityError) -> KeychainError {
         let code = err.code();
         let detail = format!("Keychain OSStatus {code}: {err}");
         match code {
-            ERR_SEC_INTERACTION_NOT_ALLOWED | ERR_SEC_AUTH_FAILED | ERR_SEC_USER_CANCELED => {
-                KeychainError::Locked(detail)
-            }
+            ERR_SEC_INTERACTION_NOT_ALLOWED => KeychainError::Locked(format!(
+                "{detail} (Keychain is locked, or this item is owned by another executable)"
+            )),
+            ERR_SEC_AUTH_FAILED | ERR_SEC_USER_CANCELED => KeychainError::Locked(detail),
             ERR_SEC_NO_SUCH_KEYCHAIN => KeychainError::Unavailable(detail),
             ERR_SEC_INVALID_OWNER_EDIT => KeychainError::Keychain(format!(
                 "{detail} (existing item is owned by another application; delete it in Keychain Access or with `security delete-generic-password` and retry)"
@@ -135,7 +136,7 @@ mod platform {
 
     use super::KeychainError;
 
-    fn map_error(err: &Error) -> KeychainError {
+    pub(super) fn map_error(err: &Error) -> KeychainError {
         match err {
             Error::Locked | Error::Prompt => KeychainError::Locked(err.to_string()),
             Error::Unavailable | Error::NoResult | Error::PromptDisconnected => {
@@ -145,8 +146,14 @@ mod platform {
         }
     }
 
-    fn item_attributes<'a>(service: &'a str, account: &'a str) -> HashMap<&'a str, &'a str> {
-        HashMap::from([("service", service), ("name", account)])
+    // Matches `Bun.secrets`'s `com.oven-sh.bun.Secret` libsecret schema
+    // (`service` + `account` string attributes) so existing Linux keyring items
+    // written before the native migration read back and replace cleanly.
+    pub(super) fn item_attributes<'a>(
+        service: &'a str,
+        account: &'a str,
+    ) -> HashMap<&'a str, &'a str> {
+        HashMap::from([("service", service), ("account", account)])
     }
 
     pub(super) fn get(
@@ -155,6 +162,8 @@ mod platform {
     ) -> Result<Option<Zeroizing<Vec<u8>>>, KeychainError> {
         let ss = SecretService::connect(EncryptionType::Dh).map_err(|err| map_error(&err))?;
         let collection = ss.get_default_collection().map_err(|err| map_error(&err))?;
+        // Non-prompting D-Bus `Locked` property check so a locked keyring fails
+        // immediately instead of blocking the calling thread on a GUI dialog.
         collection
             .ensure_unlocked()
             .map_err(|err| map_error(&err))?;
@@ -189,14 +198,14 @@ mod platform {
                 "text/plain",
             )
             .map_err(|err| map_error(&err))?;
-        // Remove any older duplicate entry (for example a legacy libsecret item
-        // carrying an extra `xdg:schema` attribute) after the new item is stored.
-        let matching = collection
-            .search_items(item_attributes(service_name, account))
-            .map_err(|err| map_error(&err))?;
-        for item in &matching {
-            if item.item_path != created.item_path {
-                item.delete().map_err(|err| map_error(&err))?;
+        // Best-effort cleanup of any older duplicate entry (for example a legacy
+        // `Bun.secrets` libsecret item carrying `xdg:schema`) after the new item
+        // is safely stored; never fail a completed save if cleanup errors.
+        if let Ok(matching) = collection.search_items(item_attributes(service_name, account)) {
+            for item in &matching {
+                if item.item_path != created.item_path {
+                    let _ = item.delete();
+                }
             }
         }
         Ok(())

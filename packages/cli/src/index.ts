@@ -31,9 +31,7 @@ try {
 const context: CliContext = {
   apiBaseUrl: (target) => targets[target],
   dataDir,
-  keyStore: createNativeRecoveryKeyStore({
-    platform: platform === "linux" ? "linux" : "darwin",
-  }),
+  keyStore: createNativeRecoveryKeyStore(),
   readLine,
   readPassword,
   readRecoveryKey: readSecret,
