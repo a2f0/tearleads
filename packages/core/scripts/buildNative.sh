@@ -30,10 +30,16 @@ if [ -n "${TEARLEADS_CORE_USE_PREBUILT_WASM:-}" ]; then
     echo "Using prebuilt tearleads-native library in $NATIVE_DIR/$LIB_NAME"
     exit 0
   fi
-  if [ -f "$OUT_DIR/inline.js" ]; then
-    echo "Skipping tearleads-native build under TEARLEADS_CORE_USE_PREBUILT_WASM ($LIB_NAME not present for this platform)"
+  # CI builds the shared `tearleads-core-wasm` artifact on ubuntu-latest, so
+  # Linux CI jobs (including all CLI shards) must always find the prebuilt .so.
+  # Non-Linux CI jobs (Windows Electrobun, macOS purchase bridges) consume only
+  # the WASM bundle and do not install Rust or run the CLI.
+  if [ "$uname_s" != "Linux" ] && [ -z "${TEARLEADS_CORE_REQUIRE_NATIVE:-}" ] && [ -f "$OUT_DIR/inline.js" ]; then
+    echo "Skipping tearleads-native build under TEARLEADS_CORE_USE_PREBUILT_WASM on $uname_s (WASM-only CI lane)"
     exit 0
   fi
+  echo "error: TEARLEADS_CORE_USE_PREBUILT_WASM is set but prebuilt $NATIVE_DIR/$LIB_NAME is missing" >&2
+  exit 1
 fi
 
 cargo build --release -p tearleads-native

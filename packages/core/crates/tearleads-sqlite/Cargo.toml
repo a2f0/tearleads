@@ -15,11 +15,15 @@ thiserror.workspace = true
 zeroize.workspace = true
 
 [build-dependencies]
-cc = "1"
-sqlite3mc-src = "207.1"
+cc.workspace = true
+sqlite3mc-src.workspace = true
 
+# Mirrors `[workspace.lints]` except `unsafe_code = "deny"` (instead of
+# `"forbid"`) so C FFI calls stay isolated to documented `#[allow(unsafe_code)]`
+# blocks. Cargo does not support overriding a single key when inheriting
+# `[lints] workspace = true`.
 [lints.rust]
-unsafe_code = "warn"
+unsafe_code = "deny"
 missing_debug_implementations = "warn"
 missing_docs = "warn"
 unreachable_pub = "warn"

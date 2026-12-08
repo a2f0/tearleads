@@ -120,9 +120,12 @@ fn bind_json_values(
         Value::Object(map) => {
             for (key, value) in map {
                 let idx = resolve_named_param_index(stmt, key)?;
-                if idx > 0 {
-                    bind_one_json(db, stmt, idx, value)?;
+                if idx <= 0 {
+                    return Err(NativeSqliteError::InvalidInput(format!(
+                        "Unknown SQL bind parameter: {key}"
+                    )));
                 }
+                bind_one_json(db, stmt, idx, value)?;
             }
             Ok(())
         }
@@ -263,7 +266,7 @@ fn collect_json_rows(
                 RowMode::Array => {
                     let mut row = Vec::with_capacity(usize::try_from(col_count).unwrap_or(0));
                     for col in 0..col_count {
-                        row.push(read_column_json(stmt, col));
+                        row.push(read_column_json(stmt, col)?);
                     }
                     out_rows.push(Value::Array(row));
                 }
@@ -271,7 +274,7 @@ fn collect_json_rows(
                     let mut row = Map::with_capacity(usize::try_from(col_count).unwrap_or(0));
                     for (idx, name) in col_names.iter().enumerate() {
                         if let Ok(col) = c_int::try_from(idx) {
-                            row.insert(name.clone(), read_column_json(stmt, col));
+                            row.insert(name.clone(), read_column_json(stmt, col)?);
                         }
                     }
                     out_rows.push(Value::Object(row));
@@ -283,20 +286,26 @@ fn collect_json_rows(
     }
 }
 
+const MAX_JS_SAFE_INTEGER: i64 = (1_i64 << 53) - 1;
+
 #[allow(unsafe_code)]
-fn read_column_json(stmt: *mut ffi::sqlite3_stmt, col: c_int) -> Value {
+fn read_column_json(stmt: *mut ffi::sqlite3_stmt, col: c_int) -> Result<Value, NativeSqliteError> {
     // SAFETY: `stmt` is positioned on a row and `col` is in range.
     match unsafe { ffi::sqlite3_column_type(stmt, col) } {
         ffi::SQLITE_INTEGER => {
             // SAFETY: Valid column index on active row.
-            Value::Number(Number::from(unsafe {
-                ffi::sqlite3_column_int64(stmt, col)
-            }))
+            let int_val = unsafe { ffi::sqlite3_column_int64(stmt, col) };
+            if !(-MAX_JS_SAFE_INTEGER..=MAX_JS_SAFE_INTEGER).contains(&int_val) {
+                return Err(NativeSqliteError::InvalidInput(format!(
+                    "SQLite integer {int_val} exceeds JS Number.MAX_SAFE_INTEGER; cast to TEXT or use StoragePort."
+                )));
+            }
+            Ok(Value::Number(Number::from(int_val)))
         }
         ffi::SQLITE_FLOAT => {
             // SAFETY: Valid column index on active row.
             let float_val = unsafe { ffi::sqlite3_column_double(stmt, col) };
-            Number::from_f64(float_val).map_or(Value::Null, Value::Number)
+            Ok(Number::from_f64(float_val).map_or(Value::Null, Value::Number))
         }
         ffi::SQLITE_TEXT => {
             // SAFETY: Valid column index on active row.
@@ -304,33 +313,18 @@ fn read_column_json(stmt: *mut ffi::sqlite3_stmt, col: c_int) -> Value {
             // SAFETY: Valid column index on active row.
             let len = unsafe { ffi::sqlite3_column_bytes(stmt, col) };
             if ptr.is_null() || len <= 0 {
-                Value::String(String::new())
+                Ok(Value::String(String::new()))
             } else {
                 let byte_len = usize::try_from(len).unwrap_or(0);
                 // SAFETY: SQLite guarantees `ptr` points to `byte_len` valid bytes.
                 let slice = unsafe { std::slice::from_raw_parts(ptr, byte_len) };
-                Value::String(String::from_utf8_lossy(slice).into_owned())
+                Ok(Value::String(String::from_utf8_lossy(slice).into_owned()))
             }
         }
-        ffi::SQLITE_BLOB => {
-            // SAFETY: Valid column index on active row.
-            let ptr = unsafe { ffi::sqlite3_column_blob(stmt, col) };
-            // SAFETY: Valid column index on active row.
-            let len = unsafe { ffi::sqlite3_column_bytes(stmt, col) };
-            if ptr.is_null() || len <= 0 {
-                Value::Array(Vec::new())
-            } else {
-                let byte_len = usize::try_from(len).unwrap_or(0);
-                // SAFETY: SQLite guarantees `ptr` points to `byte_len` valid bytes.
-                let slice = unsafe { std::slice::from_raw_parts(ptr.cast::<u8>(), byte_len) };
-                Value::Array(
-                    slice
-                        .iter()
-                        .map(|&b| Value::Number(Number::from(b)))
-                        .collect(),
-                )
-            }
-        }
-        _ => Value::Null,
+        ffi::SQLITE_BLOB => Err(NativeSqliteError::InvalidInput(
+            "SQLite BLOB result columns are not supported by exec_json; convert with hex() or use StoragePort."
+                .to_owned(),
+        )),
+        _ => Ok(Value::Null),
     }
 }

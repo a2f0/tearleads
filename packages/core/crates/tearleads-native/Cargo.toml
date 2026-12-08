@@ -20,8 +20,12 @@ zeroize.workspace = true
 tearleads-client = { path = "../tearleads-client" }
 tearleads-ffi = { path = "../tearleads-ffi" }
 
+# Mirrors `[workspace.lints]` except `unsafe_code = "deny"` (instead of
+# `"forbid"`) so C ABI exports stay isolated to documented `#[allow(unsafe_code)]`
+# blocks. Cargo does not support overriding a single key when inheriting
+# `[lints] workspace = true`.
 [lints.rust]
-unsafe_code = "warn"
+unsafe_code = "deny"
 missing_debug_implementations = "warn"
 missing_docs = "warn"
 unreachable_pub = "warn"

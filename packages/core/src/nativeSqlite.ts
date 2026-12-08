@@ -1,4 +1,4 @@
-import { ptr } from "bun:ffi";
+import { FFIType, JSCallback, ptr } from "bun:ffi";
 import {
   decodeNativeUtf8,
   loadNativeLibrary,
@@ -24,10 +24,21 @@ export interface NativeSqliteExecOptions {
   readonly rowMode?: NativeSqlRowMode;
 }
 
+export interface NativePersistentDatabaseOptions {
+  /**
+   * Invoked by the native VFS before every file lock, write, truncate,
+   * creation, and journal deletion (including during `close()` rollback).
+   * Throwing aborts the SQLite I/O with `SQLITE_IOERR` and propagates the
+   * thrown error with SQLite's error attached as its `cause`.
+   */
+  readonly assertWritable?: (() => void) | undefined;
+}
+
 export type NativeSqliteErrorKind =
   | "notadb"
   | "eloop"
   | "temp_file"
+  | "lock_lost"
   | "busy"
   | "invalid"
   | "sqlite"
@@ -38,6 +49,7 @@ function normalizeErrorKind(kind: string): NativeSqliteErrorKind {
     case "notadb":
     case "eloop":
     case "temp_file":
+    case "lock_lost":
     case "busy":
     case "invalid":
     case "sqlite":
@@ -136,24 +148,83 @@ export interface NativeSqliteDatabase {
   close(): void;
 }
 
+interface GuardHandle {
+  readonly addr: bigint;
+  clearError(): void;
+  close(): void;
+  takeError(): unknown;
+}
+
+function createGuardHandle(
+  assertWritable: (() => void) | undefined,
+): GuardHandle | undefined {
+  if (!assertWritable) return undefined;
+  let capturedError: unknown;
+  const callback = new JSCallback(
+    () => {
+      try {
+        assertWritable();
+        return 0;
+      } catch (error) {
+        capturedError ??= error;
+        return 1;
+      }
+    },
+    { args: [], returns: FFIType.i32 },
+  );
+  if (callback.ptr === null) {
+    callback.close();
+    throw new NativeSqliteError(
+      "invalid",
+      "Failed to allocate native SQLite write-guard callback.",
+    );
+  }
+  const addr = BigInt(callback.ptr);
+  return {
+    addr,
+    clearError() {
+      capturedError = undefined;
+    },
+    close() {
+      capturedError = undefined;
+      callback.close();
+    },
+    takeError() {
+      const error = capturedError;
+      capturedError = undefined;
+      return error;
+    },
+  };
+}
+
 function toNativeError(
   library: NativeLibrary,
   errPtr: bigint,
   errLen: bigint,
   fallbackMessage: string,
-): NativeSqliteError {
+  guard: GuardHandle | undefined,
+): Error {
   const bytes = takeNativeOutputBytes(library, errPtr, errLen);
   const envelope = parseNativeErrorEnvelope(bytes, fallbackMessage);
-  return new NativeSqliteError(
+  const nativeError = new NativeSqliteError(
     normalizeErrorKind(envelope.kind),
     envelope.message,
     envelope.sqliteMessage,
   );
+  const captured = guard?.takeError();
+  if (nativeError.kind === "lock_lost" && captured instanceof Error) {
+    if (captured.cause === undefined && nativeError.sqliteMessage) {
+      captured.cause = new Error(nativeError.sqliteMessage);
+    }
+    return captured;
+  }
+  return nativeError;
 }
 
 function wrapHandle(
   library: NativeLibrary,
   handle: bigint,
+  guard: GuardHandle | undefined,
 ): NativeSqliteDatabase {
   let closed = false;
   const outPtr = new BigUint64Array(1);
@@ -164,6 +235,7 @@ function wrapHandle(
       if (closed) {
         throw new NativeSqliteError("invalid", "SQLite connection is closed.");
       }
+      guard?.clearError();
       const rowMode: NativeSqlRowMode = options.rowMode ?? "object";
       const payload = UTF8_ENCODER.encode(
         JSON.stringify({
@@ -189,8 +261,10 @@ function wrapHandle(
           ptrAddr,
           byteLength,
           "Native SQLite statement execution failed.",
+          guard,
         );
       }
+      guard?.clearError();
       const outputBytes = takeNativeOutputBytes(library, ptrAddr, byteLength);
       const parsed: unknown = JSON.parse(decodeNativeUtf8(outputBytes));
       return { rows: parseSqlRows(parsed, rowMode) };
@@ -198,7 +272,12 @@ function wrapHandle(
     close() {
       if (closed) return;
       closed = true;
-      library.symbols.tearleads_native_sqlite_close(handle);
+      guard?.clearError();
+      try {
+        library.symbols.tearleads_native_sqlite_close(handle);
+      } finally {
+        guard?.close();
+      }
     },
   };
 }
@@ -220,19 +299,22 @@ export function openNativeMemoryDatabase(): NativeSqliteDatabase {
       outErrPtr[0] ?? 0n,
       outErrLen[0] ?? 0n,
       "Failed to open native in-memory SQLite database.",
+      undefined,
     );
   }
-  return wrapHandle(library, outHandle[0] ?? 0n);
+  return wrapHandle(library, outHandle[0] ?? 0n, undefined);
 }
 
 /**
  * Opens a persistent ChaCha20-encrypted native `SQLite3MultipleCiphers`
- * database at `databaseFile`, enforcing `0600` creation mode, symlink refusal,
- * and temporary-file refusal.
+ * database at `databaseFile`, enforcing `0600` creation mode, atomic
+ * `O_NOFOLLOW` symlink refusal, temporary-file refusal, and optional VFS
+ * write-guard checks on every lock, write, truncate, create, and delete.
  */
 export function openNativePersistentDatabase(
   databaseFile: string,
   key: Uint8Array,
+  options?: NativePersistentDatabaseOptions,
 ): NativeSqliteDatabase {
   if (key.byteLength !== SQLITE_KEY_BYTES) {
     throw new NativeSqliteError(
@@ -245,6 +327,7 @@ export function openNativePersistentDatabase(
   if (pathBytes.byteLength === 0) {
     throw new NativeSqliteError("invalid", "Database path must not be empty.");
   }
+  const guard = createGuardHandle(options?.assertWritable);
   // Copy key into a dedicated tightly-sized buffer so subarray views and zeroing
   // never touch caller memory.
   const keyCopy = new Uint8Array(SQLITE_KEY_BYTES);
@@ -252,12 +335,14 @@ export function openNativePersistentDatabase(
   const outHandle = new BigUint64Array(1);
   const outErrPtr = new BigUint64Array(1);
   const outErrLen = new BigUint64Array(1);
+  let opened = false;
   try {
     const rc = library.symbols.tearleads_native_sqlite_open_persistent(
       ptr(pathBytes),
       BigInt(pathBytes.byteLength),
       ptr(keyCopy),
       BigInt(keyCopy.byteLength),
+      guard?.addr ?? 0n,
       ptr(outHandle),
       ptr(outErrPtr),
       ptr(outErrLen),
@@ -268,10 +353,15 @@ export function openNativePersistentDatabase(
         outErrPtr[0] ?? 0n,
         outErrLen[0] ?? 0n,
         `Failed to open native SQLite database at ${databaseFile}.`,
+        guard,
       );
     }
-    return wrapHandle(library, outHandle[0] ?? 0n);
+    opened = true;
+    return wrapHandle(library, outHandle[0] ?? 0n, guard);
   } finally {
     keyCopy.fill(0);
+    if (!opened) {
+      guard?.close();
+    }
   }
 }

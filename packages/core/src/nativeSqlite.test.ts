@@ -66,6 +66,22 @@ describe("@tearleads/core/native SQLite", () => {
           rowMode: "object",
         }).rows,
       ).toEqual([{ title: "t1" }]);
+
+      expect(() =>
+        db.exec({
+          sql: "SELECT :k AS k",
+          bind: { wrong: "v" },
+          rowMode: "object",
+        }),
+      ).toThrow(/Unknown SQL bind parameter/u);
+
+      expect(() =>
+        db.exec({ sql: "SELECT zeroblob(4)", rowMode: "array" }),
+      ).toThrow(/BLOB result columns are not supported/u);
+
+      expect(() =>
+        db.exec({ sql: "SELECT 9007199254740992", rowMode: "array" }),
+      ).toThrow(/MAX_SAFE_INTEGER/u);
     } finally {
       db.close();
       db.close();

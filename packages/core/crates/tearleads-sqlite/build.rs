@@ -25,6 +25,7 @@ fn main() {
         .define("SQLITE_DEFAULT_PAGE_SIZE", "8192")
         .define("SQLITE_DEFAULT_AUTOVACUUM", "0")
         .define("SQLITE_DEFAULT_CACHE_SIZE", "-16384")
+        .define("SQLITE_DEFAULT_FILE_PERMISSIONS", "0600")
         .define("SQLITE_DEFAULT_RECURSIVE_TRIGGERS", "1")
         .define("SQLITE_DEFAULT_SYNCHRONOUS", "2")
         .define("SQLITE_DQS", "0")

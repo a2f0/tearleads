@@ -6,6 +6,8 @@ mod error;
 #[cfg(not(target_arch = "wasm32"))]
 mod ffi;
 #[cfg(not(target_arch = "wasm32"))]
+mod guard;
+#[cfg(not(target_arch = "wasm32"))]
 mod json_exec;
 #[cfg(not(target_arch = "wasm32"))]
 mod storage_port;
@@ -14,6 +16,8 @@ mod tests;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use error::NativeSqliteError;
+#[cfg(not(target_arch = "wasm32"))]
+pub use guard::WriteGuard;
 #[cfg(not(target_arch = "wasm32"))]
 pub use json_exec::RowMode;
 
@@ -27,6 +31,7 @@ mod connection {
     use zeroize::Zeroizing;
 
     use crate::error::{NativeSqliteError, classify_sqlite_error, sqlite_code_name};
+    use crate::guard::{GuardRegistration, WriteGuard, tearleads_sqlite_path_guard};
     use crate::{RowMode, ffi};
 
     static INIT_RESULT: OnceLock<Result<(), i32>> = OnceLock::new();
@@ -48,6 +53,7 @@ mod connection {
     /// Owned native `SQLite3MultipleCiphers` connection.
     pub struct NativeSqliteConnection {
         db: *mut ffi::sqlite3,
+        guard_registration: Option<GuardRegistration>,
     }
 
     // SAFETY: `tearleads-sqlite` compiles SQLite with `SQLITE_THREADSAFE=1`
@@ -60,6 +66,7 @@ mod connection {
         fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
             f.debug_struct("NativeSqliteConnection")
                 .field("open", &(!self.db.is_null()))
+                .field("guarded", &self.guard_registration.is_some())
                 .finish()
         }
     }
@@ -69,11 +76,14 @@ mod connection {
         fn drop(&mut self) {
             if !self.db.is_null() {
                 // SAFETY: `self.db` is an owned connection handle from `sqlite3_open_v2`.
+                // Close while `guard_registration` is still active so any rollback or
+                // journal deletion obeys the store write guard.
                 unsafe {
                     let _ = ffi::sqlite3_close_v2(self.db);
                 }
                 self.db = ptr::null_mut();
             }
+            self.guard_registration = None;
         }
     }
 
@@ -81,7 +91,7 @@ mod connection {
         #[allow(unsafe_code)]
         let result = INIT_RESULT.get_or_init(|| {
             // SAFETY: `tearleads_sqlite_init` is guarded by `OnceLock` so it runs once.
-            let rc = unsafe { ffi::tearleads_sqlite_init() };
+            let rc = unsafe { ffi::tearleads_sqlite_init(tearleads_sqlite_path_guard) };
             if rc == ffi::SQLITE_OK {
                 Ok(())
             } else {
@@ -142,7 +152,10 @@ mod connection {
             // SAFETY: `filename` is a static NUL-terminated string and `db` is an out-pointer.
             let rc =
                 unsafe { ffi::sqlite3_open_v2(filename.as_ptr(), &raw mut db, flags, ptr::null()) };
-            let mut conn = Self { db };
+            let mut conn = Self {
+                db,
+                guard_registration: None,
+            };
             if rc != ffi::SQLITE_OK {
                 return Err(classify_sqlite_error(conn.db, rc));
             }
@@ -158,8 +171,26 @@ mod connection {
         /// Returns [`NativeSqliteError::NotADatabase`] for wrong key/corrupt file,
         /// [`NativeSqliteError::SymlinkRefused`] for symbolic links, or another
         /// [`NativeSqliteError`] on SQLite/input failure.
-        #[allow(unsafe_code)]
         pub fn open_persistent(path: &str, key: &[u8; 32]) -> Result<Self, NativeSqliteError> {
+            Self::open_persistent_with_guard(path, key, None)
+        }
+
+        /// Opens a persistent ChaCha20-encrypted database at `path`, optionally
+        /// enforcing `guard` inside the native VFS before every file lock,
+        /// write, truncate, creation, and journal deletion (including during
+        /// `Drop` rollback).
+        ///
+        /// # Errors
+        /// Returns [`NativeSqliteError::NotADatabase`] for wrong key/corrupt file,
+        /// [`NativeSqliteError::SymlinkRefused`] for symbolic links,
+        /// [`NativeSqliteError::LockLost`] when `guard` rejects VFS I/O, or
+        /// another [`NativeSqliteError`] on SQLite/input failure.
+        #[allow(unsafe_code)]
+        pub fn open_persistent_with_guard(
+            path: &str,
+            key: &[u8; 32],
+            guard: Option<&WriteGuard>,
+        ) -> Result<Self, NativeSqliteError> {
             ensure_initialized()?;
             if path.is_empty() {
                 return Err(NativeSqliteError::InvalidInput(
@@ -169,6 +200,8 @@ mod connection {
             let c_path = CString::new(path).map_err(|_| {
                 NativeSqliteError::InvalidInput("Database path contains NUL byte.".to_owned())
             })?;
+            let guard_registration =
+                guard.map(|write_guard| GuardRegistration::register(path, write_guard));
             let mut db: *mut ffi::sqlite3 = ptr::null_mut();
             let flags = ffi::SQLITE_OPEN_READWRITE | ffi::SQLITE_OPEN_CREATE;
             // SAFETY: Clears thread-local open reason and retrieves static VFS name.
@@ -178,7 +211,10 @@ mod connection {
             };
             // SAFETY: `c_path` and `vfs_name` are NUL-terminated; `db` is an out-pointer.
             let rc = unsafe { ffi::sqlite3_open_v2(c_path.as_ptr(), &raw mut db, flags, vfs_name) };
-            let mut conn = Self { db };
+            let mut conn = Self {
+                db,
+                guard_registration,
+            };
             if rc != ffi::SQLITE_OK {
                 return Err(classify_sqlite_error(conn.db, rc));
             }

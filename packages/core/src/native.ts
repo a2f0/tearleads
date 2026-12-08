@@ -1,4 +1,5 @@
 export {
+  type NativePersistentDatabaseOptions,
   type NativeSqlArrayRow,
   type NativeSqlBind,
   type NativeSqliteDatabase,

@@ -1,10 +1,12 @@
 //! C ABI SQLite connection registry and statement execution entry points.
 
 use std::collections::BTreeMap;
+use std::ffi::c_int;
+use std::ptr;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use serde_json::Value;
-use tearleads_sqlite::{NativeSqliteConnection, NativeSqliteError, RowMode};
+use tearleads_sqlite::{NativeSqliteConnection, NativeSqliteError, RowMode, WriteGuard};
 use zeroize::Zeroizing;
 
 use crate::buffer::{
@@ -147,7 +149,32 @@ pub unsafe extern "C" fn tearleads_native_sqlite_open_memory(
     }
 }
 
+#[allow(unsafe_code)]
+unsafe fn decode_guard_fn(guard_fn_addr: u64) -> Result<Option<WriteGuard>, String> {
+    if guard_fn_addr == 0 {
+        return Ok(None);
+    }
+    let addr = usize::try_from(guard_fn_addr)
+        .map_err(|_| "Write guard callback pointer overflow.".to_owned())?;
+    let raw_ptr = ptr::with_exposed_provenance::<()>(addr);
+    // SAFETY: Caller passes a valid `extern "C" fn() -> c_int` trampoline pointer
+    // that stays alive until `tearleads_native_sqlite_close` returns.
+    let callback: extern "C" fn() -> c_int = unsafe { std::mem::transmute(raw_ptr) };
+    Ok(Some(Arc::new(move || {
+        if callback() == 0 {
+            Ok(())
+        } else {
+            Err("Store write guard refused SQLite I/O.".to_owned())
+        }
+    })))
+}
+
 /// Opens a persistent ChaCha20-encrypted `SQLite3MultipleCiphers` connection.
+///
+/// If `guard_fn_addr` is non-zero, it must point to an `extern "C" fn() -> i32`
+/// callback returning `0` while writes are permitted and non-zero once the
+/// store lock is lost; the callback must remain valid until
+/// [`tearleads_native_sqlite_close`] returns.
 ///
 /// # Safety
 /// `path_ptr`/`path_len` and `key_ptr`/`key_len` must reference valid readable memory for the
@@ -159,6 +186,7 @@ pub unsafe extern "C" fn tearleads_native_sqlite_open_persistent(
     path_len: u64,
     key_ptr: *const u8,
     key_len: u64,
+    guard_fn_addr: u64,
     out_handle: *mut u64,
     out_err_ptr: *mut u64,
     out_err_len: *mut u64,
@@ -210,8 +238,15 @@ pub unsafe extern "C" fn tearleads_native_sqlite_open_persistent(
                 );
                 return STATUS_ERROR;
             };
+            let guard = match decode_guard_fn(guard_fn_addr) {
+                Ok(guard) => guard,
+                Err(msg) => {
+                    write_error_json("invalid", &msg, None, out_err_ptr, out_err_len);
+                    return STATUS_ERROR;
+                }
+            };
             let key = Zeroizing::new(key_array);
-            match NativeSqliteConnection::open_persistent(path, &key) {
+            match NativeSqliteConnection::open_persistent_with_guard(path, &key, guard.as_ref()) {
                 Ok(conn) => match register_connection(conn) {
                     Ok(handle) => {
                         *out_handle = handle;

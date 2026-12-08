@@ -24,6 +24,7 @@ const NATIVE_SYMBOLS = {
       FFIType.u64,
       FFIType.ptr,
       FFIType.u64,
+      FFIType.u64,
       FFIType.ptr,
       FFIType.ptr,
       FFIType.ptr,

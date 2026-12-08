@@ -28,6 +28,13 @@ pub enum NativeSqliteError {
         /// Underlying SQLite error text.
         sqlite_message: String,
     },
+    /// The caller's store write guard rejected a VFS lock, write, truncate,
+    /// create, or delete operation.
+    #[error("Store write guard refused SQLite I/O: {sqlite_message}")]
+    LockLost {
+        /// Underlying SQLite error text (e.g. `SQLITE_IOERR`).
+        sqlite_message: String,
+    },
     /// SQLite lock/busy error (`SQLITE_BUSY` / `SQLITE_LOCKED`).
     #[error("{sqlite_message}")]
     Busy {
@@ -57,6 +64,7 @@ impl NativeSqliteError {
             Self::NotADatabase { .. } => "notadb",
             Self::SymlinkRefused { .. } => "eloop",
             Self::TempFileRefused { .. } => "temp_file",
+            Self::LockLost { .. } => "lock_lost",
             Self::Busy { .. } => "busy",
             Self::InvalidInput(_) => "invalid",
             Self::Sqlite { .. } => "sqlite",
@@ -70,6 +78,7 @@ impl NativeSqliteError {
             Self::NotADatabase { sqlite_message }
             | Self::SymlinkRefused { sqlite_message }
             | Self::TempFileRefused { sqlite_message }
+            | Self::LockLost { sqlite_message }
             | Self::Busy { sqlite_message, .. }
             | Self::Sqlite { sqlite_message, .. } => Some(sqlite_message.as_str()),
             Self::InvalidInput(_) => None,
@@ -148,6 +157,7 @@ pub(crate) fn classify_sqlite_error(db: *mut ffi::sqlite3, code: c_int) -> Nativ
         ffi::TEARLEADS_OPEN_REASON_SYMLINK_ELOOP => {
             NativeSqliteError::SymlinkRefused { sqlite_message }
         }
+        ffi::TEARLEADS_OPEN_REASON_LOCK_LOST => NativeSqliteError::LockLost { sqlite_message },
         _ => match code & 0xff {
             ffi::SQLITE_NOTADB => NativeSqliteError::NotADatabase { sqlite_message },
             ffi::SQLITE_BUSY | ffi::SQLITE_LOCKED => NativeSqliteError::Busy {

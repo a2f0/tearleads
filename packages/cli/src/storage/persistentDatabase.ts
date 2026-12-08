@@ -42,20 +42,6 @@ const KEY_BYTES = 32;
 // a newer handle for the same path.
 const openDatabaseTokens = new Map<string, symbol>();
 
-function claimDatabasePath(databaseFile: string): () => void {
-  const key = resolve(databaseFile);
-  if (openDatabaseTokens.has(key)) {
-    throw new Error(`${databaseFile} is already open in this process.`);
-  }
-  const token = Symbol(key);
-  openDatabaseTokens.set(key, token);
-  return () => {
-    if (openDatabaseTokens.get(key) === token) {
-      openDatabaseTokens.delete(key);
-    }
-  };
-}
-
 function translateOpenError(databaseFile: string, error: unknown): unknown {
   if (error instanceof NativeSqliteError && error.kind === "notadb") {
     return new StoreUnreadableError(databaseFile, error);
@@ -82,23 +68,24 @@ export async function openPersistentDatabase({
   if (key.byteLength !== KEY_BYTES) {
     throw new Error(`A store key is ${KEY_BYTES} bytes.`);
   }
-  lock.assertHeld();
-  const releasePath = claimDatabasePath(databaseFile);
+  const pathKey = resolve(databaseFile);
+  if (openDatabaseTokens.has(pathKey)) {
+    throw new Error(`${databaseFile} is already open in this process.`);
+  }
+  const token = Symbol(pathKey);
+  openDatabaseTokens.set(pathKey, token);
 
   let database: NativeSqliteDatabase | undefined;
-  let closed = false;
   const close = () => {
-    if (closed) return;
-    closed = true;
-    try {
-      database?.close();
-    } finally {
-      releasePath();
-    }
+    if (openDatabaseTokens.get(pathKey) !== token) return;
+    openDatabaseTokens.delete(pathKey);
+    database?.close();
   };
 
   try {
-    database = openNativePersistentDatabase(databaseFile, key);
+    database = openNativePersistentDatabase(databaseFile, key, {
+      assertWritable: () => lock.assertHeld(),
+    });
   } catch (error) {
     close();
     throw translateOpenError(databaseFile, error);
@@ -106,10 +93,7 @@ export async function openPersistentDatabase({
 
   const opened = database;
   const client: ExecSqlClientLike = {
-    exec: async (options) => {
-      lock.assertHeld();
-      return opened.exec(options);
-    },
+    exec: async (options) => opened.exec(options),
   };
   try {
     await ensureLocalSchemaMigrated(createExecSql(client));

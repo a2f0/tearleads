@@ -58,6 +58,97 @@ fn memory_connection_supports_fts5_binds_and_storage_port() {
         )
         .unwrap();
     assert_eq!(named, vec![json!({ "msg": "hi", "n": 42 })]);
+
+    let unknown_bind = conn
+        .exec_json(
+            "SELECT :greeting AS msg",
+            Some(&json!({ "typo": "hi" })),
+            RowMode::Object,
+        )
+        .unwrap_err();
+    assert!(matches!(unknown_bind, NativeSqliteError::InvalidInput(_)));
+
+    let blob_err = conn
+        .exec_json("SELECT zeroblob(4)", None, RowMode::Array)
+        .unwrap_err();
+    assert!(matches!(blob_err, NativeSqliteError::InvalidInput(_)));
+
+    let unsafe_int = conn
+        .exec_json("SELECT 9007199254740992", None, RowMode::Array)
+        .unwrap_err();
+    assert!(matches!(unsafe_int, NativeSqliteError::InvalidInput(_)));
+}
+
+#[test]
+fn write_guard_aborts_mid_statement_and_returns_lock_lost() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let dir = temp_dir("guard");
+    let db_path = dir.join("state.db");
+    let path_str = db_path.to_str().unwrap();
+    let key = [11_u8; 32];
+
+    let allow_until = Arc::new(AtomicUsize::new(usize::MAX));
+    let calls = Arc::new(AtomicUsize::new(0));
+    let guard_allow = Arc::clone(&allow_until);
+    let guard_calls = Arc::clone(&calls);
+
+    let write_guard: crate::WriteGuard = Arc::new(move || {
+        let n = guard_calls.fetch_add(1, Ordering::SeqCst);
+        if n >= guard_allow.load(Ordering::SeqCst) {
+            Err("lost the lock".to_owned())
+        } else {
+            Ok(())
+        }
+    });
+    let mut conn =
+        NativeSqliteConnection::open_persistent_with_guard(path_str, &key, Some(&write_guard))
+            .unwrap();
+
+    conn.exec_json(
+        "CREATE TABLE notes (body TEXT NOT NULL)",
+        None,
+        RowMode::Array,
+    )
+    .unwrap();
+    conn.exec_json(
+        "INSERT INTO notes (body) VALUES ('kept')",
+        None,
+        RowMode::Array,
+    )
+    .unwrap();
+    conn.exec_json("PRAGMA cache_size=5", None, RowMode::Array)
+        .unwrap();
+
+    // Allow lock acquisition and journal creation, then fail mid-statement as
+    // dirty pages spill to disk through `xWrite`.
+    let current = calls.load(Ordering::SeqCst);
+    allow_until.store(current + 5, Ordering::SeqCst);
+
+    let err = conn
+        .exec_json(
+            "WITH RECURSIVE c(v) AS (SELECT 1 UNION ALL SELECT v + 1 FROM c WHERE v < 2000) \
+             INSERT INTO notes (body) SELECT 'row-' || v || hex(zeroblob(40)) FROM c",
+            None,
+            RowMode::Array,
+        )
+        .unwrap_err();
+    assert!(
+        matches!(err, NativeSqliteError::LockLost { ref sqlite_message } if sqlite_message.contains("SQLITE_IOERR")),
+        "unexpected error: {err:?}"
+    );
+    assert!(calls.load(Ordering::SeqCst) > current + 5);
+
+    // Re-allow lock and confirm the aborted write never committed.
+    allow_until.store(usize::MAX, Ordering::SeqCst);
+    let rows = conn
+        .exec_json("SELECT body FROM notes", None, RowMode::Object)
+        .unwrap();
+    assert_eq!(rows, vec![json!({ "body": "kept" })]);
+
+    drop(conn);
+    let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]
