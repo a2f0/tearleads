@@ -462,6 +462,9 @@ export type {
 export type {
   BackupByteSink,
   BackupByteSource,
+  BackupChunkCipher,
+  BackupChunkOpenInput,
+  BackupChunkSealInput,
   BackupHeader,
   BackupManifest,
   BackupProgress,

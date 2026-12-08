@@ -1,5 +1,8 @@
 import { validateBackupManifest } from "../../data/backup/backupChunkValidation";
-import { copyToArrayBufferBytes } from "../../data/backup/backupCrypto";
+import {
+  type BackupChunkCipher,
+  copyToArrayBufferBytes,
+} from "../../data/backup/backupCrypto";
 import {
   BackupRestoreConflictError,
   type BackupSecurityIncidentRecorder,
@@ -35,6 +38,7 @@ import {
 
 export interface RestoreLocalBackupFromSourceInput {
   readonly blobStore: BlobStore;
+  readonly chunkCipher?: BackupChunkCipher | undefined;
   readonly execSql: ExecSql;
   readonly onProgress?: BackupProgressCallback | undefined;
   readonly password?: string | undefined;
@@ -197,6 +201,7 @@ export async function restoreLocalBackupFromSource(
 ): Promise<RestoreLocalBackupResult> {
   input.onProgress?.({ current: 0, phase: "preparing", total: 1 });
   const archive = await decodeBackupArchive({
+    chunkCipher: input.chunkCipher,
     onDecrypt: () =>
       input.onProgress?.({ current: 0, phase: "decrypting", total: 1 }),
     onProgress: input.onProgress,
@@ -204,17 +209,21 @@ export async function restoreLocalBackupFromSource(
     source: input.source,
   });
 
-  const summary = await restoreBackupDatabasePayload({
-    blobStore: input.blobStore,
-    blobs: archive.blobs,
-    database: archive.database,
-    execSql: input.execSql,
-    manifest: archive.manifest,
-    onProgress: input.onProgress,
-    securityIncidents: input.securityIncidents,
-  });
+  try {
+    const summary = await restoreBackupDatabasePayload({
+      blobStore: input.blobStore,
+      blobs: archive.blobs,
+      database: archive.database,
+      execSql: input.execSql,
+      manifest: archive.manifest,
+      onProgress: input.onProgress,
+      securityIncidents: input.securityIncidents,
+    });
 
-  return { manifest: archive.manifest, summary };
+    return { manifest: archive.manifest, summary };
+  } finally {
+    archive.close();
+  }
 }
 
 export async function restoreLocalBackupBytes(

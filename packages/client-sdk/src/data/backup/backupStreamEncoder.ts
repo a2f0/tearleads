@@ -15,7 +15,8 @@ import {
   MAX_BACKUP_DECOMPRESSED_CHUNK_BYTES,
 } from "./backupConstants";
 import {
-  buildBackupChunkAad,
+  type BackupChunkCipher,
+  type BackupEncryptionKey,
   deriveBackupKey,
   encryptBackupChunk,
   randomBackupBytes,
@@ -45,11 +46,12 @@ const TEXT_ENCODER = new TextEncoder();
 export interface PreparedBackupEncryption {
   readonly baseIv: BlobBytes | null;
   readonly fileHeaderBytes: BlobBytes;
-  readonly key: CryptoKey | null;
+  readonly key: BackupEncryptionKey | null;
 }
 
 export interface EncodeBackupToSinkInput {
   readonly blobs: ReadonlyArray<BackupBlobStreamEntry>;
+  readonly chunkCipher?: BackupChunkCipher | undefined;
   readonly createdAt?: string | undefined;
   readonly database: BackupDatabaseData;
   readonly kdfIterations?: number | undefined;
@@ -191,7 +193,7 @@ interface ChunkWriter {
 function createChunkWriter(input: {
   readonly baseIv: BlobBytes | null;
   readonly fileHeaderBytes: BlobBytes;
-  readonly key: CryptoKey | null;
+  readonly key: BackupEncryptionKey | null;
   readonly sink: BackupByteSink;
 }): ChunkWriter {
   let chunkIndex = 0;
@@ -221,9 +223,10 @@ function createChunkWriter(input: {
     const payloadBytes: BlobBytes =
       input.key !== null && input.baseIv !== null
         ? await encryptBackupChunk({
-            aad: buildBackupChunkAad(input.fileHeaderBytes, chunkHeaderBytes),
             baseIv: input.baseIv,
+            chunkHeaderBytes,
             chunkIndex,
+            fileHeaderBytes: input.fileHeaderBytes,
             key: input.key,
             plaintext: bodyPlaintext,
           })
@@ -245,6 +248,7 @@ function createChunkWriter(input: {
 }
 
 export async function prepareBackupEncryption(input: {
+  readonly chunkCipher?: BackupChunkCipher | undefined;
   readonly kdfIterations?: number | undefined;
   readonly onProgress?: BackupProgressCallback | undefined;
   readonly password?: string | undefined;
@@ -272,6 +276,7 @@ export async function prepareBackupEncryption(input: {
   });
   input.onProgress?.({ current: 0, phase: "encrypting", total: 1 });
   const key = await deriveBackupKey({
+    chunkCipher: input.chunkCipher,
     iterations,
     password: input.password,
     salt,
@@ -370,41 +375,57 @@ export async function encodeBackupToSink(
     version: BACKUP_FORMAT_VERSION,
   };
 
-  const { baseIv, fileHeaderBytes, key } =
-    input.preparedEncryption ??
-    (await prepareBackupEncryption({
+  if (input.preparedEncryption && input.chunkCipher) {
+    throw new Error(
+      "Cannot specify both preparedEncryption and chunkCipher; pass chunkCipher to prepareBackupEncryption instead.",
+    );
+  }
+  let encryption: PreparedBackupEncryption;
+  let ownedKey: BackupEncryptionKey | null = null;
+  if (input.preparedEncryption) {
+    encryption = input.preparedEncryption;
+  } else {
+    encryption = await prepareBackupEncryption({
+      chunkCipher: input.chunkCipher,
       kdfIterations: input.kdfIterations,
       onProgress: input.onProgress,
       password: input.password,
-    }));
+    });
+    ownedKey = encryption.key;
+  }
+  const { baseIv, fileHeaderBytes, key } = encryption;
 
-  await input.sink.write(fileHeaderBytes);
-  const writer = createChunkWriter({
-    baseIv,
-    fileHeaderBytes,
-    key,
-    sink: input.sink,
-  });
+  try {
+    await input.sink.write(fileHeaderBytes);
+    const writer = createChunkWriter({
+      baseIv,
+      fileHeaderBytes,
+      key,
+      sink: input.sink,
+    });
 
-  await writer.writeJsonChunk({
-    chunkType: BackupChunkType.MANIFEST,
-    value: manifest,
-  });
-  await writeDatabaseChunks(writer, input.database);
-  await writeBlobChunks({
-    blobs: input.blobs,
-    onProgress: input.onProgress,
-    writer,
-  });
+    await writer.writeJsonChunk({
+      chunkType: BackupChunkType.MANIFEST,
+      value: manifest,
+    });
+    await writeDatabaseChunks(writer, input.database);
+    await writeBlobChunks({
+      blobs: input.blobs,
+      onProgress: input.onProgress,
+      writer,
+    });
 
-  const endSummary: BackupEndSummary = {
-    ...summary,
-    chunkCount: writer.chunkCount() + 1,
-  };
-  await writer.writeJsonChunk({
-    chunkType: BackupChunkType.END,
-    value: endSummary,
-  });
+    const endSummary: BackupEndSummary = {
+      ...summary,
+      chunkCount: writer.chunkCount() + 1,
+    };
+    await writer.writeJsonChunk({
+      chunkType: BackupChunkType.END,
+      value: endSummary,
+    });
 
-  return { manifest, summary };
+    return { manifest, summary };
+  } finally {
+    ownedKey?.wipe();
+  }
 }

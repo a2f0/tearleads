@@ -4,6 +4,11 @@ export {
   BACKUP_HEADER_SIZE,
   BACKUP_MIME_TYPE,
 } from "../../data/backup/backupConstants";
+export type {
+  BackupChunkCipher,
+  BackupChunkOpenInput,
+  BackupChunkSealInput,
+} from "../../data/backup/backupCrypto";
 export {
   backupFileRequiresPassword,
   readBackupFileHeader,
