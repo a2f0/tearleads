@@ -1,21 +1,18 @@
 import { ordered } from "../../principalState/principalCollectionKeying";
-import {
-  computePrincipalStateHash,
-  normalizePrincipalProjectionMembers,
-  type PrincipalProjectionMember,
-} from "../../principalState/principalState";
+import type { PrincipalProjectionMember } from "../../principalState/principalState";
+import { encodeArtifactJson } from "../core/artifactJson";
 import { throwCoreRefusal } from "../core/coreRefusal";
 import { principalKeyingClient } from "../core/principalKeyingClient";
 import { throwVerification } from "../core/shared";
-import {
-  verifyPrincipalPolicyGrantCommitments,
-  verifyPrincipalPolicyProjectionCommitments,
-} from "./principalPolicyCommitments";
 import { crossPolicyChainEntry } from "./principalPolicyCrossing";
 import {
   externalAuthorityIncludesAdminSigner,
   type PrincipalPolicyExternalAuthorityVerifier,
 } from "./principalPolicyExternalAuthority";
+import {
+  STEP_BOUND,
+  streamDetachedEntry,
+} from "./principalPolicyStreamCrossing";
 import {
   getPrincipalPolicyTransitionMismatch,
   throwPrincipalPolicyTransitionError,
@@ -36,50 +33,47 @@ function projectionIncludesAdminUser(
 }
 
 /**
- * An entry too long for one keying request: its projection and grants are
- * normalized and hashed by the core in runs, and compared with the state's
- * commitments here. principalPolicyOversized.ts says why this stays.
+ * An entry too long for one keying request: its projection and grants stream
+ * through `@tearleads/core` via `StepPrincipalPolicy` into detached summaries,
+ * then `NormalizePrincipalPolicyChainEntry` verifies the state and commitments.
  */
-async function normalizeOversizedPrincipalPolicyStateChainEntry(
+function normalizeDetachedPolicyChainEntry(
   entry: PrincipalPolicyStateChainEntry,
-): Promise<NormalizedPrincipalPolicyStateChainEntry> {
-  const projection = normalizePrincipalProjectionMembers(entry.projection);
-  const computedStateHash = await computePrincipalStateHash(entry.state);
-
-  if (computedStateHash !== entry.state.stateHash) {
-    throwVerification(
-      "hash_mismatch",
-      "principal policy state hash does not match signed state",
+): NormalizedPrincipalPolicyStateChainEntry {
+  const streamed = streamDetachedEntry(entry);
+  const { outcome } = principalKeyingClient.normalizePrincipalPolicyChainEntry({
+    entry: encodeArtifactJson(streamed.crossed, STEP_BOUND),
+  });
+  if (outcome.case !== "order") {
+    return throwCoreRefusal(outcome.value);
+  }
+  if (!streamed.state) {
+    throw new Error(
+      "@tearleads/core accepted a chain entry that holds no state",
     );
   }
-
-  await verifyPrincipalPolicyProjectionCommitments({
-    projection,
-    state: entry.state,
-  });
-  const grants = await verifyPrincipalPolicyGrantCommitments({
-    grants: entry.grants,
-    state: entry.state,
-  });
-
   return {
-    state: entry.state,
-    projection,
-    grants,
+    state: streamed.state,
+    projection: streamed.detached
+      ? [...streamed.projection]
+      : ordered(streamed.projection, outcome.value.projection),
+    grants: streamed.detached
+      ? [...streamed.grants]
+      : ordered(streamed.grants, outcome.value.grants),
   };
 }
 
 /**
  * The entry, once its state hashes to the hash it is given with and commits
  * to its projection and its grants. `@tearleads/core` reads the entry in one
- * crossing and answers where each member and grant stands when normalized.
+ * crossing when it fits, or via detached streamed summaries when oversized.
  */
 export async function normalizePrincipalPolicyStateChainEntry(
   entry: PrincipalPolicyStateChainEntry,
 ): Promise<NormalizedPrincipalPolicyStateChainEntry> {
   const crossed = crossPolicyChainEntry(entry);
   if (!crossed) {
-    return normalizeOversizedPrincipalPolicyStateChainEntry(entry);
+    return normalizeDetachedPolicyChainEntry(entry);
   }
   const { outcome } = principalKeyingClient.normalizePrincipalPolicyChainEntry({
     entry: crossed.artifact,

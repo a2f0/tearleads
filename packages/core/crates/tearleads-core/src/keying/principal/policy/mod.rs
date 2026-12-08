@@ -12,6 +12,7 @@ mod current;
 mod entry;
 mod reference;
 mod signers;
+mod stream;
 mod transition;
 mod verify;
 
@@ -35,6 +36,7 @@ pub use self::reference::{
     resolve_principal_policy_references, verify_principal_policy_checkpoint,
 };
 pub use self::signers::{PolicySignerKeys, require_policy_chain_signatures};
+pub use self::stream::step_principal_policy;
 pub(super) use self::transition::member_of;
 pub use self::transition::{TransitionMismatchCode, principal_policy_transition_mismatch};
 pub use self::verify::{
@@ -47,5 +49,7 @@ pub(super) fn same_number(left: f64, right: f64) -> bool {
     left.partial_cmp(&right) == Some(Ordering::Equal)
 }
 
+#[cfg(test)]
+mod stream_tests;
 #[cfg(test)]
 mod tests;

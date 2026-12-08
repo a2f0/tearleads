@@ -107,6 +107,8 @@ pub(super) fn chain_input<'t: 'k, 'k>(
             state: policy.get("currentState"),
             projection: policy.get("currentProjection"),
             grants: policy.get("currentGrants"),
+            detached_projection: None,
+            detached_grants: None,
         },
         signers: get("signerPublicKeys"),
         signer_public_keys: keys,
@@ -115,6 +117,7 @@ pub(super) fn chain_input<'t: 'k, 'k>(
         local_checkpoint: get("localCheckpoint"),
         current_artifacts: payload.map(|payload| PolicyCurrentArtifacts {
             payload_ciphertext: Some(payload),
+            payload_ciphertext_hash: None,
             member_envelopes: policy.get("currentMemberEnvelopes"),
         }),
     }

@@ -6,7 +6,7 @@ use super::authority::{ExternalAuthority, ExternalAuthorityProgress};
 use super::entry::PolicyChainEntry;
 use super::same_number;
 use super::transition::principal_policy_transition_mismatch;
-use crate::keying::{KeyingResult, KeyingVerificationCode, refuse};
+use crate::keying::{KeyingResult, KeyingVerificationCode, refuse, refuse_error};
 
 const CITES_AUTHORITY: &str =
     "directly authorized principal policy state cannot cite external authority";
@@ -87,6 +87,9 @@ impl<'t, 'a> PolicyChainWalk<'t, 'a> {
         entry: &PolicyChainEntry<'t>,
         previous: Option<&PolicyChainEntry<'t>>,
     ) -> KeyingResult<()> {
+        if entry.is_detached() || previous.is_some_and(PolicyChainEntry::is_detached) {
+            return refuse_error("detached policy entries require streamed chain transitions");
+        }
         // `verifyPrincipalPolicyChainEntryIdentity`.
         if Some(entry.state.principal_type) != self.principal.principal_type
             || Some(entry.state.principal_id) != self.principal.principal_id

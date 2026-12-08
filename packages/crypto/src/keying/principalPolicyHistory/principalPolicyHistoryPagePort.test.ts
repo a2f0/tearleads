@@ -1,4 +1,4 @@
-import { beforeAll, expect, spyOn, test } from "bun:test";
+import { afterEach, beforeAll, expect, mock, spyOn, test } from "bun:test";
 import { principalKeyingClient } from "../core/principalKeyingClient";
 import { expectVerificationError } from "../principalPolicy/principalPolicyTestFixtures";
 import {
@@ -55,6 +55,10 @@ beforeAll(async () => {
   entries = await world.signed(...steps(STATES));
 });
 
+afterEach(() => {
+  mock.restore();
+});
+
 function pageOf(given: readonly VectorEntry[]): PrincipalPolicyHistoryPage {
   return {
     entries: given.map(chainEntry),
@@ -80,7 +84,6 @@ test("a page longer than a keying request is verified by the core in runs", asyn
     () => verifier.append(pageOf(entries)),
   );
   const runs = crossed.mock.calls.map(([request]) => request?.more);
-  crossed.mockRestore();
   if (!appended.ok) throw appended.error;
   // Every run but the page's last says another follows.
   expect(runs.length).toBeGreaterThan(1);
@@ -136,7 +139,6 @@ test("a long page is refused in the order of a short one, and publishes nothing"
   const crossed = watchPages();
   const refused = await append([unsigned, ...rest]);
   expect(crossed.mock.calls.length).toBeGreaterThan(1);
-  crossed.mockRestore();
   expectVerificationError(refused, "signature_mismatch");
   // Of two states that cannot be checked, in two runs, the first refuses.
   const bySecond = await world.signed(
@@ -185,7 +187,6 @@ test("a page with entries too long to cross is verified as it always was", async
   );
   // Neither page fits a request: the core is never asked to walk one.
   expect(crossed.mock.calls.length).toBe(0);
-  crossed.mockRestore();
   const [appended] = results;
   if (!appended?.ok) throw new Error("the first page was refused");
   for (const result of results) {
@@ -197,12 +198,13 @@ test("a page with entries too long to cross is verified as it always was", async
   expect(
     finished.value.signers.map((signer) => signer.identityBundleFingerprint),
   ).toEqual(["11".repeat(32)]);
-  // An entry of it selected back is too long to cross too, and is accepted
-  // by the checks a selection always had.
+  // An entry of it selected back is too long for one request, so it streams
+  // through StepPrincipalPolicy and verifies in core.
   const selections = spyOn(
     principalKeyingClient,
     "verifyPrincipalPolicyHistoryReferences",
   );
+  const stepped = spyOn(principalKeyingClient, "stepPrincipalPolicy");
   const nodes = new Map(
     results.flatMap((result) =>
       result.ok ? result.value.indexNodes.map((node) => [node.hash, node]) : [],
@@ -223,8 +225,8 @@ test("a page with entries too long to cross is verified as it always was", async
       },
     ],
   });
-  expect(selections.mock.calls.length).toBe(0);
-  selections.mockRestore();
+  expect(selections.mock.calls.length).toBe(1);
+  expect(stepped.mock.calls.length).toBeGreaterThan(1);
   if (!selected.ok) throw selected.error;
   expect(
     selected.value.retainedEntries.map((entry) => entry.state.version),
@@ -453,7 +455,7 @@ test("a selection longer than a keying request is checked by the core in order",
     "@tearleads/core answered for history references it was not given",
   );
 
-  // An entry whose signature is longer than one is not handed to the core.
+  // An entry whose signature is longer than one crosses detached into core.
   crossed.mockClear();
   const long = {
     ...first,
@@ -468,8 +470,7 @@ test("a selection longer than a keying request is checked by the core in order",
     }),
     "hash_mismatch",
   );
-  expect(crossed.mock.calls.length).toBe(0);
-  crossed.mockRestore();
+  expect(crossed.mock.calls.length).toBe(1);
 });
 
 test("an index of more states than a page is appended in several requests", async () => {
@@ -481,7 +482,6 @@ test("an index of more states than a page is appended in several requests", asyn
     false,
     true,
   ]);
-  crossed.mockRestore();
   // The same index a page at a time: its frontier, root, and nodes.
   const first = await appendPrincipalHistoryIndex([], states.slice(0, 100));
   const rest = await appendPrincipalHistoryIndex(

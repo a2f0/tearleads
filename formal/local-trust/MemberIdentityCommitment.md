@@ -10,7 +10,7 @@ collision-free commitment premise of [identity-chain admission](./MemberIdentity
 | --- | --- |
 | `Fingerprint` / `BindCompleteBundle` | [`computeUserIdentityBundleFingerprint`](../../packages/crypto/src/identity/userIdentityBundle.ts) hashes the canonical identity-link tuple, including deployment domain, user ID, suite tags, signing key and KEM key |
 | `Projection` / `BindProjection` | The Rust core's [`PrincipalProjectionMember`](../../packages/core/crates/tearleads-core/src/keying/principal/items.rs) writes `identityBundleFingerprint` into the text of the projection; [`computePrincipalProjectionRoot`](../../packages/crypto/src/principalState/principalState.ts) hashes it and [`encodeUnsignedPrincipalState`](../../packages/crypto/src/principalState/principalState.ts) signs the root |
-| `Receive` / `AcceptedBundleIsCommitted` | [`verifyPrincipalPolicyProjectionCommitments`](../../packages/crypto/src/keying/principalPolicy/principalPolicyCommitments.ts) checks the signed projection; [`assertIdentityCommitment`](../../packages/client-sdk/src/workflows/organizations/memberships/rosterVouchedAdmission.ts) compares its bundle hash with the locally pinned full identity |
+| `Receive` / `AcceptedBundleIsCommitted` | [`normalizePrincipalPolicyStateChainEntry`](../../packages/crypto/src/keying/principalPolicy/principalPolicyChainEntry.ts) (backed by the Rust [entry normalizer](../../packages/core/crates/tearleads-core/src/keying/principal/policy/entry.rs)) checks the signed projection; [`assertIdentityCommitment`](../../packages/client-sdk/src/workflows/organizations/memberships/rosterVouchedAdmission.ts) compares its bundle hash with the locally pinned full identity |
 | `Continue` / `CheckContinuingIdentity` | [`getPrincipalPolicyTransitionMismatch`](../../packages/crypto/src/keying/principalPolicy/principalPolicyTransition.ts) calls [`getPrincipalMemberIdentityMismatch`](../../packages/crypto/src/keying/principalPolicy/principalPolicyTransition.ts); both API transition validation and client history verification use that shared check |
 | `ContinuingIdentityIsImmutable` | `member_identity_changed` becomes a client `hash_mismatch` rather than allowing an authorized writer to replace a continuing member's identity |
 | `MembershipRoot` | [`computePrincipalMembershipRoot`](../../packages/crypto/src/principalState/principalState.ts) still commits only the user-ID set; [`computePrincipalMemberEnvelopesRoot`](../../packages/crypto/src/principalState/principalMemberEnvelopes.ts) retains the existing envelope commitment |
@@ -21,7 +21,9 @@ The concrete sources are
 [`principalState.ts`](../../packages/crypto/src/principalState/principalState.ts)
 over the Rust core's
 [`keying/principal`](../../packages/core/crates/tearleads-core/src/keying/principal/mod.rs),
-[`principalPolicyCommitments.ts`](../../packages/crypto/src/keying/principalPolicy/principalPolicyCommitments.ts),
+[`principalPolicyChainEntry.ts`](../../packages/crypto/src/keying/principalPolicy/principalPolicyChainEntry.ts)
+over the Rust core's
+[`entry.rs`](../../packages/core/crates/tearleads-core/src/keying/principal/policy/entry.rs),
 [`principalPolicyTransition.ts`](../../packages/crypto/src/keying/principalPolicy/principalPolicyTransition.ts),
 [API transition validation](../../packages/api/src/access/shared/internal/principalStateValidation.ts),
 [API registered-key validation](../../packages/api/src/workflows/principals/principalIdentityBundles.ts),

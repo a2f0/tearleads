@@ -3,7 +3,9 @@
 
 use super::authority::ExternalAuthority;
 use super::chain::{PolicyChainPrincipal, PolicyChainWalk};
-use super::current::{verify_principal_policy_member_envelopes, verify_principal_policy_payload};
+use super::current::{
+    verify_principal_policy_member_envelopes, verify_principal_policy_payload_artifact,
+};
 use super::entry::{
     PolicyChainEntry, PolicyChainEntryInput, as_verifier_refusal, normalize_policy_chain_entry,
 };
@@ -18,6 +20,8 @@ pub struct PolicyCurrentArtifacts<'t, 'k> {
     /// The UTF-8 of the payload's ciphertext, or `None` if the payload held
     /// no text.
     pub payload_ciphertext: Option<&'k [u8]>,
+    /// Pre-streamed SHA-256 hex hash of an oversized payload ciphertext.
+    pub payload_ciphertext_hash: Option<&'t str>,
     /// `currentMemberEnvelopes`.
     pub member_envelopes: JsValue<'t>,
 }
@@ -244,7 +248,7 @@ pub fn verify_principal_policy<'t>(
         check_reference(&chain, current, input.expected_reference)?;
         check_checkpoint(&chain, current, input.local_checkpoint)?;
         if let Some(artifacts) = &input.current_artifacts {
-            verify_principal_policy_payload(artifacts.payload_ciphertext, current)?;
+            verify_principal_policy_payload_artifact(artifacts, current)?;
             verify_principal_policy_member_envelopes(artifacts.member_envelopes, current)?;
         }
         Ok(())

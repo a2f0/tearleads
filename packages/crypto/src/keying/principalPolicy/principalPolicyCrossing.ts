@@ -72,7 +72,7 @@ function pickEach<T>(
   return isList(value) ? value.map((item) => pickItem(item)) : value;
 }
 
-function pickMember(member: PrincipalProjectionMember) {
+export function pickMember(member: PrincipalProjectionMember) {
   return isObject(member)
     ? {
         userId: member.userId,
@@ -82,7 +82,7 @@ function pickMember(member: PrincipalProjectionMember) {
     : member;
 }
 
-function pickGrant(grant: PrincipalContainerGrant) {
+export function pickGrant(grant: PrincipalContainerGrant) {
   return isObject(grant)
     ? { accessLevel: grant.accessLevel, containerId: grant.containerId }
     : grant;
@@ -102,7 +102,7 @@ export const CHECKPOINT_FIELDS = [
   "version",
   "stateHash",
 ];
-const ENVELOPE_FIELDS = [
+export const ENVELOPE_FIELDS = [
   "userId",
   "userDeviceStateHash",
   "userKeyEpoch",

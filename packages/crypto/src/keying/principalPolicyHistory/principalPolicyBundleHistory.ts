@@ -1,87 +1,16 @@
 import { runVerifier, throwVerification } from "../core/shared";
 import type { KeyingVerificationResult } from "../core/verificationError";
-import { normalizePrincipalPolicyStateChainEntry } from "../principalPolicy/principalPolicyChainEntry";
 import type {
-  NormalizedPrincipalPolicyStateChainEntry,
   PrincipalPolicyBundle,
-  PrincipalPolicySignedState,
-  PrincipalPolicyStateChainEntry,
   VerifiedPrincipalPolicy,
 } from "../principalPolicy/principalPolicyTypes";
 import { makeVerifiedPrincipalPolicy } from "../principalPolicy/principalPolicyTypes";
 import { verifyPrincipalPolicyCurrent } from "../principalPolicyCurrent/principalPolicyCurrent";
 import { verifyBundleHistoryInCore } from "./principalPolicyBundleHistoryCrossing";
 import {
-  appendPrincipalHistoryIndex,
-  type PrincipalHistoryIndexFrontier,
-} from "./principalPolicyHistoryIndex";
-import {
   ownVerifiedPrincipalPolicyHistory,
-  PRINCIPAL_HISTORY_PAGE_ENTRY_LIMIT,
   type VerifiedPrincipalPolicyHistory,
 } from "./principalPolicyHistoryTypes";
-
-function assertBundleEntryInScope(
-  state: PrincipalPolicySignedState,
-  index: number,
-  current: Pick<VerifiedPrincipalPolicy, "principalId" | "principalType">,
-): void {
-  if (
-    state.version !== index + 1 ||
-    state.principalType !== current.principalType ||
-    state.principalId !== current.principalId
-  )
-    throwVerification(
-      "object_mismatch",
-      "principal bundle history scope or order differs",
-    );
-}
-
-/** A full page, or the final entry, appends the pending batch to the index. */
-function closesIndexPage(
-  batchLength: number,
-  index: number,
-  version: number,
-): boolean {
-  return (
-    batchLength === PRINCIPAL_HISTORY_PAGE_ENTRY_LIMIT || index === version - 1
-  );
-}
-
-/**
- * A bundle with an entry that cannot cross into `@tearleads/core`, held to
- * the history by the TypeScript the core replaced for every other: each
- * entry is still normalized and hashed by the core, a call each, and its
- * place and the index root are compared here.
- */
-async function verifyOversizedBundleHistory(
-  current: Pick<VerifiedPrincipalPolicy, "principalId" | "principalType">,
-  indexRootHash: string,
-  given: readonly PrincipalPolicyStateChainEntry[],
-): Promise<NormalizedPrincipalPolicyStateChainEntry[]> {
-  const entries: NormalizedPrincipalPolicyStateChainEntry[] = [];
-  let frontier: PrincipalHistoryIndexFrontier = [];
-  let rootHash: string | null = null;
-  let batch: PrincipalPolicySignedState[] = [];
-  for (const [index, one] of given.entries()) {
-    const entry = await normalizePrincipalPolicyStateChainEntry(one);
-    assertBundleEntryInScope(entry.state, index, current);
-    entries.push(entry);
-    batch.push(entry.state);
-    if (closesIndexPage(batch.length, index, given.length)) {
-      const appended = await appendPrincipalHistoryIndex(frontier, batch);
-      frontier = appended.frontier;
-      rootHash = appended.rootHash;
-      batch = [];
-    }
-  }
-  if (rootHash !== indexRootHash)
-    throwVerification(
-      "hash_mismatch",
-      "principal bundle history differs from verified history",
-    );
-  return entries;
-}
 
 /** Check a complete bundle against locally verified history without replaying signatures. */
 export function verifyPrincipalPolicyBundleAgainstHistory(input: {
@@ -125,13 +54,7 @@ export function verifyPrincipalPolicyBundleAgainstHistory(input: {
       principalId: current.principalId,
       indexRootHash: history.indexRootHash,
     };
-    const entries =
-      verifyBundleHistoryInCore(scope, given) ??
-      (await verifyOversizedBundleHistory(
-        current,
-        history.indexRootHash,
-        given,
-      ));
+    const entries = verifyBundleHistoryInCore(scope, given);
     return makeVerifiedPrincipalPolicy({
       principalType: current.principalType,
       principalId: current.principalId,

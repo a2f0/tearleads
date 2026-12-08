@@ -1,11 +1,10 @@
 import { ordered } from "../../principalState/principalCollectionKeying";
 import { SIGNATURE_TEXT_LENGTH } from "../../principalState/principalStateVerification";
-import type { ArtifactJson } from "../core/artifactJson";
+import { type ArtifactJson, encodeArtifactJson } from "../core/artifactJson";
 import { throwCoreRefusal } from "../core/coreRefusal";
 import { principalKeyingClient } from "../core/principalKeyingClient";
 import {
   artifactIfItFits,
-  type CrossedPolicyEntry,
   crossEntry,
   HEAD_FIELDS,
 } from "../principalPolicy/principalPolicyCrossing";
@@ -14,14 +13,20 @@ import {
   isObject,
   pick,
 } from "../principalPolicy/principalPolicyStateCrossing";
+import {
+  STEP_BOUND,
+  type StreamedPolicyEntry,
+  streamDetachedEntry,
+} from "../principalPolicy/principalPolicyStreamCrossing";
 import type { NormalizedPrincipalPolicyStateChainEntry } from "../principalPolicy/principalPolicyTypes";
 import type { PrincipalPolicyHistoryReferenceProof } from "./principalPolicyHistoryTypes";
 
 /*
  * How entries selected from a verified history cross into `@tearleads/core`:
  * each with its reference and its proof, as many to a request as fit one.
- * The core checks each on its own, in order, so a selection in several
- * requests is refused where it is in one.
+ * Entries too large for a single request or carrying non-standard signatures
+ * stream through `StepPrincipalPolicy` into detached summaries, preserving
+ * exact item-by-item refusal order.
  */
 
 /** The verified history a selection is from. */
@@ -33,8 +38,7 @@ export interface HistorySelection {
 /**
  * A history leaf covers its state's signature, whatever it holds, and no
  * verifier of a selection checks one. So a signature crosses as it is if it
- * is no longer than a signature's text, and its state does not cross
- * otherwise: the leaf of a longer one is hashed as the TypeScript hashes it.
+ * is no longer than a signature's text, and crosses detached otherwise.
  */
 export const asHashedSignature: CrossSignature = (signature) => {
   const short =
@@ -46,7 +50,7 @@ export const asHashedSignature: CrossSignature = (signature) => {
 
 interface CrossedItem {
   readonly crossed: unknown;
-  readonly entry: CrossedPolicyEntry;
+  readonly entry: StreamedPolicyEntry;
 }
 
 /** The most leading items of `rest` that fit one request, as they cross. */
@@ -76,24 +80,18 @@ function crossProof(proof: unknown): unknown {
   return Object.is(leafIndex, -0) ? { ...proof, leafIndex: 0 } : proof;
 }
 
-/** The items of a selection as they cross, or null if one must not cross. */
-function crossItems(
-  selected: readonly PrincipalPolicyHistoryReferenceProof[],
-): CrossedItem[] | null {
-  const items: CrossedItem[] = [];
-  for (const item of selected) {
-    const entry = crossEntry(item.entry, asHashedSignature);
-    if (!entry) return null;
-    items.push({
-      entry,
-      crossed: {
-        reference: pick(item.reference, HEAD_FIELDS),
-        entry: entry.crossed,
-        proof: crossProof(item.proof),
-      },
-    });
-  }
-  return items;
+function wrapItem(
+  item: PrincipalPolicyHistoryReferenceProof,
+  entry: StreamedPolicyEntry,
+): CrossedItem {
+  return {
+    entry,
+    crossed: {
+      reference: pick(item.reference, HEAD_FIELDS),
+      entry: entry.crossed,
+      proof: crossProof(item.proof),
+    },
+  };
 }
 
 /** The items of one request, normalized as the core answers they stand. */
@@ -120,29 +118,74 @@ function acceptedItems(
     }
     return {
       state: entry.state,
-      projection: ordered(entry.projection, order.projection),
-      grants: ordered(entry.grants, order.grants),
+      projection: entry.detached
+        ? [...entry.projection]
+        : ordered(entry.projection, order.projection),
+      grants: entry.detached
+        ? [...entry.grants]
+        : ordered(entry.grants, order.grants),
     };
   });
 }
 
+function flushInline(
+  selection: HistorySelection,
+  pending: readonly CrossedItem[],
+  accepted: NormalizedPrincipalPolicyStateChainEntry[],
+): void {
+  let rest = pending;
+  while (rest.length > 0) {
+    const request = nextRequest(selection, rest);
+    if (!request) {
+      // Single item did not fit inline: caller handles it via detached stream.
+      throw new Error("unexpected oversized item in inline history batch");
+    }
+    rest = rest.slice(request.given.length);
+    accepted.push(...acceptedItems(request.given, request.artifact));
+  }
+}
+
 /**
  * The selected entries, normalized, once the core accepts each as the entry
- * its reference cites and as a leaf of the history's index; or null if the
- * selection cannot cross, which its caller then verifies as it always was.
+ * its reference cites and as a leaf of the history's index. Always executes
+ * in `@tearleads/core`, streaming oversized items through `StepPrincipalPolicy`.
  * Throws the core's refusal of the first item it refuses.
  */
 export function selectHistoryEntriesInCore(
   selection: HistorySelection,
   selected: readonly PrincipalPolicyHistoryReferenceProof[],
-): NormalizedPrincipalPolicyStateChainEntry[] | null {
+): NormalizedPrincipalPolicyStateChainEntry[] {
   const accepted: NormalizedPrincipalPolicyStateChainEntry[] = [];
-  let rest: readonly CrossedItem[] | null = crossItems(selected);
-  while (rest && rest.length > 0) {
-    const request = nextRequest(selection, rest);
-    if (!request) return null;
-    rest = rest.slice(request.given.length);
-    accepted.push(...acceptedItems(request.given, request.artifact));
+  let pending: CrossedItem[] = [];
+
+  for (const item of selected) {
+    const inline = crossEntry(item.entry, asHashedSignature);
+    if (inline) {
+      const wrapped = wrapItem(item, { ...inline, detached: false });
+      if (artifactIfItFits({ ...selection, items: [wrapped.crossed] })) {
+        pending.push(wrapped);
+        continue;
+      }
+    }
+    // Flush earlier inline items first so refusals fire in exact input order.
+    if (pending.length > 0) {
+      flushInline(selection, pending, accepted);
+      pending = [];
+    }
+    const streamed = streamDetachedEntry(item.entry, {
+      crossSignature: asHashedSignature,
+      enforceLeafBound: true,
+    });
+    const wrapped = wrapItem(item, streamed);
+    const artifact = encodeArtifactJson(
+      { ...selection, items: [wrapped.crossed] },
+      STEP_BOUND,
+    );
+    accepted.push(...acceptedItems([wrapped], artifact));
   }
-  return rest ? accepted : null;
+
+  if (pending.length > 0) {
+    flushInline(selection, pending, accepted);
+  }
+  return accepted;
 }
