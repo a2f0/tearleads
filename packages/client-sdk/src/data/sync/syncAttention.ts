@@ -1,4 +1,4 @@
-import { getRustSyncClient } from "./rustSyncClient";
+import { getRustSyncClient } from "../shared/rustClient";
 
 /**
  * Closed user-facing attention categories and typed refusal codes shared across
@@ -92,6 +92,9 @@ export function classifySyncRefusalCode(
   const response = getRustSyncClient().classifySyncRefusal({
     refusalCode: code,
   });
+  if (!response.valid) {
+    throw new Error(`@tearleads/core refused sync refusal code: ${code}`);
+  }
   return response.attentionCategory as SyncAttentionCategory;
 }
 
@@ -154,7 +157,7 @@ export function classifySyncSubmitRefusal(
 ): SyncRefusalCode {
   const response = getRustSyncClient().classifySyncSubmitRefusal({
     code: failure.code ?? "",
-    hasStatus: failure.status !== null,
+    hasStatus: failure.status != null,
     message: failure.message,
     status: failure.status ?? 0,
   });

@@ -3,6 +3,7 @@ import {
   SyncLaneRequestStatus,
   SyncLaneRunStatus,
 } from "@tearleads/core";
+import { getRustSyncClient } from "../shared/rustClient";
 import { runCoordinatorLane } from "./coordinatorLaneRun";
 import type {
   DomainSyncCoordinatorState,
@@ -12,7 +13,6 @@ import {
   hasPendingLaneWork,
   publishSyncCoordinatorSnapshot,
 } from "./coordinatorState";
-import { getRustSyncClient } from "./rustSyncClient";
 import type { SyncPass } from "./syncLaneConfig";
 import {
   type SyncLaneRequest,

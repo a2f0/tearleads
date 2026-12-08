@@ -1,20 +1,9 @@
-import {
-  type ClientSyncServiceClient,
-  createClientSyncServiceClient,
-  PurgeReplacementDomain,
-} from "@tearleads/core";
-import { defaultCoreTransport } from "@tearleads/core/wasm";
+import { PurgeReplacementDomain } from "@tearleads/core";
 import {
   deriveStableDocumentId,
   SELF_CONTACT_DOCUMENT_ID_PREFIX,
 } from "../../data/documents/shared/stableDocumentId";
-
-let syncClient: ClientSyncServiceClient | null = null;
-
-function getSyncClient(): ClientSyncServiceClient {
-  syncClient ??= createClientSyncServiceClient(defaultCoreTransport);
-  return syncClient;
-}
+import { getRustSyncClient } from "../../data/shared/rustClient";
 
 export interface PurgeReplacementIdInput {
   readonly organizationId: string;
@@ -55,26 +44,25 @@ interface PreparedDocumentItem {
 async function prepareDocumentItems(
   rows: readonly PurgeDocumentInput[],
 ): Promise<PreparedDocumentItem[]> {
-  const prepared: PreparedDocumentItem[] = [];
-  for (const row of rows) {
-    if (row.appKind !== "documents") continue;
-    const isCanonicalSelfContact = row.localId.startsWith(
-      SELF_CONTACT_DOCUMENT_ID_PREFIX,
-    );
-    const previousId =
-      row.documentId ??
-      row.recoveryDocumentId ??
-      (isCanonicalSelfContact
-        ? await deriveStableDocumentId(row.localId)
-        : null);
-    if (previousId === null) continue;
-    prepared.push({
-      isCanonicalSelfContact,
-      localId: row.localId,
-      previousId,
-    });
-  }
-  return prepared;
+  const results = await Promise.all(
+    rows
+      .filter((row) => row.appKind === "documents")
+      .map(async (row): Promise<PreparedDocumentItem | null> => {
+        const isCanonicalSelfContact = row.localId.startsWith(
+          SELF_CONTACT_DOCUMENT_ID_PREFIX,
+        );
+        const previousId =
+          row.documentId ??
+          row.recoveryDocumentId ??
+          (isCanonicalSelfContact
+            ? await deriveStableDocumentId(row.localId)
+            : null);
+        return previousId === null
+          ? null
+          : { isCanonicalSelfContact, localId: row.localId, previousId };
+      }),
+  );
+  return results.filter((item): item is PreparedDocumentItem => item !== null);
 }
 
 /**
@@ -85,7 +73,7 @@ async function prepareDocumentItems(
 export async function derivePurgeReplacementContainerId(
   input: PurgeReplacementIdInput,
 ): Promise<string> {
-  return getSyncClient().derivePurgeReplacementId({
+  return getRustSyncClient().derivePurgeReplacementId({
     domain: PurgeReplacementDomain.CONTAINER,
     organizationId: input.organizationId,
     previousId: input.previousId,
@@ -101,7 +89,7 @@ export async function derivePurgeReplacementContainerId(
 export async function derivePurgeReplacementDocumentId(
   input: PurgeReplacementIdInput,
 ): Promise<string> {
-  return getSyncClient().derivePurgeReplacementId({
+  return getRustSyncClient().derivePurgeReplacementId({
     domain: PurgeReplacementDomain.DOCUMENT,
     organizationId: input.organizationId,
     previousId: input.previousId,
@@ -136,11 +124,18 @@ export async function buildPurgeReplacementIdMaps(input: {
     })),
   ];
 
-  const { replacementIds } = getSyncClient().derivePurgeReplacementIdsBatch({
-    items: batchItems,
-    organizationId,
-    secret: idDerivationSecret,
-  });
+  const { replacementIds } = getRustSyncClient().derivePurgeReplacementIdsBatch(
+    {
+      items: batchItems,
+      organizationId,
+      secret: idDerivationSecret,
+    },
+  );
+  if (replacementIds.length !== batchItems.length) {
+    throw new Error(
+      `@tearleads/core returned ${replacementIds.length} purge replacement ids for ${batchItems.length} inputs`,
+    );
+  }
 
   const containerIds = new Map<string, string>();
   uniqueContainers.forEach((previousId, index) => {

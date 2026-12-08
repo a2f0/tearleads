@@ -2,7 +2,7 @@ import {
   OrgSyncPauseReadEventKind,
   OrgSyncPauseReadStatus,
 } from "@tearleads/core";
-import { getRustSyncClient } from "./rustSyncClient";
+import { getRustSyncClient } from "../shared/rustClient";
 
 /**
  * The read of a scope's persisted organization sync pauses, backed by

@@ -3,7 +3,7 @@ import {
   UnacknowledgedCatchUpEventKind,
   UnacknowledgedCatchUpStatus,
 } from "@tearleads/core";
-import { getReconciliationSyncClient } from "./rustSyncClient";
+import { getRustSyncClient } from "../../data/shared/rustClient";
 
 /**
  * Periodic catch-up scheduler for sessions that stay online and authenticated
@@ -143,14 +143,13 @@ export function transitionUnacknowledgedCatchUp(
 ): UnacknowledgedCatchUpTransition {
   const encoded = encodeEvent(state, event);
   const currentRun = state.status === "running" ? state.run : null;
-  const response =
-    getReconciliationSyncClient().transitionUnacknowledgedCatchUp({
-      eligible: encoded.eligible,
-      eventKind: encoded.eventKind,
-      eventRunId: encoded.eventRunId,
-      runId: currentRun === null ? 0n : STATE_RUN_ID,
-      status: toProtoStatus(state),
-    });
+  const response = getRustSyncClient().transitionUnacknowledgedCatchUp({
+    eligible: encoded.eligible,
+    eventKind: encoded.eventKind,
+    eventRunId: encoded.eventRunId,
+    runId: currentRun === null ? 0n : STATE_RUN_ID,
+    status: toProtoStatus(state),
+  });
   const effect = fromProtoEffect(response.effect);
   switch (response.status) {
     case UnacknowledgedCatchUpStatus.STOPPED:
@@ -165,7 +164,9 @@ export function transitionUnacknowledgedCatchUp(
           ? currentRun
           : encoded.eventRun;
       if (run === null) {
-        return { effect, state: IDLE_STATE };
+        throw new Error(
+          "@tearleads/core returned a running unacknowledged catch-up state without a run token",
+        );
       }
       return { effect, state: { run, status: "running" } };
     }

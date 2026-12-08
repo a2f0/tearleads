@@ -4,7 +4,7 @@ import {
   SyncLaneRunEventKind,
   SyncLaneRunStatus,
 } from "@tearleads/core";
-import { getRustSyncClient } from "./rustSyncClient";
+import { getRustSyncClient } from "../shared/rustClient";
 
 /**
  * A pump lane's lifecycle as two orthogonal machines backed by

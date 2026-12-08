@@ -2,6 +2,17 @@
 //!
 //! Aligned with `formal/document-sync/OutgoingQueueMerge.tla` and
 //! `formal/document-sync/DeferredTailSettlement.tla`.
+//!
+//! Termination argument:
+//! - Settling at least one update strictly shrinks the finite pending pool, so
+//!   re-arming while `outgoing_update_count > settled_update_count` terminates.
+//! - Re-keying conflicted pending updates without settling terminates for an
+//!   honest server (each fresh id can conflict once), and is capped at
+//!   [`MAX_CONSECUTIVE_REKEY_ONLY_PASSES`] against a buggy or malicious server
+//!   that loops 409 responses on a `completed` lane.
+//! - A server that under-settles without settling or re-keying never drives a
+//!   tight success-path spin; any exhausted pending update immediately stops
+//!   re-arming and resets the counter.
 
 /// Maximum consecutive rekey-only passes allowed before pausing self-rearm.
 pub const MAX_CONSECUTIVE_REKEY_ONLY_PASSES: u32 = 3;

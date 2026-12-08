@@ -1,4 +1,4 @@
-import { getRustSyncClient } from "./rustSyncClient";
+import { getRustSyncClient } from "../shared/rustClient";
 
 /**
  * Decide whether a sync lane should re-arm itself on the success path after

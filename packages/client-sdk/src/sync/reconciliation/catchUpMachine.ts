@@ -1,5 +1,5 @@
 import { CatchUpEventKind, CatchUpStatus } from "@tearleads/core";
-import { getReconciliationSyncClient } from "./rustSyncClient";
+import { getRustSyncClient } from "../../data/shared/rustClient";
 
 /**
  * Where the catch-up after an acknowledged connection stands, backed by
@@ -178,7 +178,7 @@ export function transitionCatchUp(
   event: CatchUpEvent,
 ): CatchUpState {
   const encoded = encodeEvent(state, event);
-  const response = getReconciliationSyncClient().transitionCatchUp({
+  const response = getRustSyncClient().transitionCatchUp({
     eventAcknowledgements: encoded.eventAcknowledgements ?? 0n,
     eventContainerId: encoded.eventContainerId ?? "",
     eventContainerIds: encoded.eventContainerIds ?? [],
@@ -200,7 +200,9 @@ export function transitionCatchUp(
       ? currentWait
       : encoded.eventWait;
   if (wait === null) {
-    return IDLE_CATCH_UP;
+    throw new Error(
+      "@tearleads/core returned a non-idle catch-up state without a wait handle",
+    );
   }
   const pendingGenerations = new Map<string, number>();
   for (const entry of next.pendingGenerations) {

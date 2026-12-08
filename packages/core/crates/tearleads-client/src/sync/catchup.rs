@@ -1,5 +1,20 @@
 //! Sans-I/O catch-up state machine aligned with
 //! `formal/document-sync/CatchUpCoordination.tla`.
+//!
+//! Transition table:
+//! | state          | event                                              | next                                           |
+//! | -------------- | -------------------------------------------------- | ---------------------------------------------- |
+//! | idle           | acknowledged(w)                                    | awaitingCrawl(w, ack=1, listedSince={})        |
+//! | awaitingCrawl  | acknowledged(_)                                    | awaitingCrawl(same w, ack+1, listedSince={})   |
+//! | awaitingTurn   | acknowledged(w2)                                   | awaitingCrawl(w2, ack=1, listedSince={})       |
+//! | overdue        | acknowledged(w2)                                   | awaitingCrawl(w2, ack=1, listedSince={})       |
+//! | awaitingCrawl  | crawlSettled(same w)                               | awaitingTurn(same w)                           |
+//! | awaitingTurn   | turnOverdue(same w)                                | overdue(same w)                                |
+//! | awaiting*      | opened(c) / alreadyOwed(same w, cs)                | add to listedNow (exempt from deferral)        |
+//! | non-idle       | listed(same w, same ack, matching pendingGen)      | add eligible containers to listedSince         |
+//! | non-idle       | pendingDiscovery(c)                                | remove c from listedSince, bump pendingGen[c]  |
+//! | non-idle       | turnTaken(same w)                                  | idle                                           |
+//! | any            | stopped                                            | idle                                           |
 
 use std::collections::{BTreeMap, BTreeSet};
 

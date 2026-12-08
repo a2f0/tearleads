@@ -1,5 +1,5 @@
 import { SharedRefreshEventKind, SharedRefreshStatus } from "@tearleads/core";
-import { getReconciliationSyncClient } from "./rustSyncClient";
+import { getRustSyncClient } from "../../data/shared/rustClient";
 
 /**
  * One shared refresh's lifecycle, backed by `tearleads-client`
@@ -55,7 +55,7 @@ export function transitionSharedRefresh(
   const currentStatus = toProtoStatus(state);
   const waiters =
     state.status === "queued" || state.status === "running" ? state.waiters : 0;
-  const response = getReconciliationSyncClient().transitionSharedRefresh({
+  const response = getRustSyncClient().transitionSharedRefresh({
     eventKind: toProtoEvent(event),
     status: currentStatus,
     waiters,

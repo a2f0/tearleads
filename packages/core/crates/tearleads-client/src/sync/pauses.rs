@@ -1,4 +1,14 @@
 //! Organization sync pause read and per-organization pause/resume map machines.
+//!
+//! Fail-closed read contract: if reading persisted pauses fails, sync holds all
+//! organizations (`organization_sync_pauses_unreadable == true`) across the
+//! `Failed` state and any subsequent `Reading { after_failure: true }` retry
+//! until a read succeeds (`Read`).
+//!
+//! Disjoint map contract: organizations absent from the map sync normally;
+//! present entries are either `Paused` (takes precedence over stale resume
+//! rows on `Loaded`) or `ResumeOwed { nonce }` (cleared only when an expected
+//! nonce matches).
 
 use std::collections::{BTreeMap, BTreeSet};
 

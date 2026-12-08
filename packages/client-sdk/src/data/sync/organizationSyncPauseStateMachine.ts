@@ -2,7 +2,7 @@ import {
   OrgSyncPauseEntryStatus,
   OrgSyncPauseMapEventKind,
 } from "@tearleads/core";
-import { getRustSyncClient } from "./rustSyncClient";
+import { getRustSyncClient } from "../shared/rustClient";
 
 /**
  * Per-organization pause / resume-catch-up state backed by `tearleads-client`

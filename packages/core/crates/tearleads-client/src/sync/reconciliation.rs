@@ -3,6 +3,43 @@
 //!
 //! Aligned with `formal/document-sync/DiscoveryLaneResumption.tla` and
 //! `formal/local-trust/UnacknowledgedInput.tla`.
+//!
+//! ### `SharedRefreshState` transition table
+//! | state    | event    | next                                   |
+//! | -------- | -------- | -------------------------------------- |
+//! | queued   | joined   | queued(waiters + 1)                    |
+//! | running  | joined   | running(waiters + 1)                   |
+//! | queued   | withdrew | queued(waiters - 1), or stopping at 0  |
+//! | running  | withdrew | running(waiters - 1), or stopping at 0 |
+//! | queued   | started  | running(waiters)                       |
+//! | stopping | started  | stopping (never runs)                  |
+//! | any      | settled  | settled                                |
+//!
+//! ### `UnacknowledgedCatchUpState` transition table
+//! | state     | event                        | next          | effect   |
+//! | --------- | ---------------------------- | ------------- | -------- |
+//! | stopped   | start(eligible)              | scheduled     | schedule |
+//! | stopped   | start(!eligible)             | idle          | none     |
+//! | idle      | evaluate(eligible)           | scheduled     | schedule |
+//! | idle      | sweep-started                | running       | none     |
+//! | scheduled | evaluate(!eligible)          | idle          | cancel   |
+//! | scheduled | sweep-started                | running       | cancel   |
+//! | scheduled | timer-fired(eligible)        | running       | run      |
+//! | scheduled | timer-fired(!eligible)       | idle          | none     |
+//! | scheduled | stop                         | stopped       | cancel   |
+//! | running   | sweep-settled(same, elig)    | scheduled     | schedule |
+//! | running   | sweep-settled(same, !elig)   | idle          | none     |
+//!
+//! ### `OwedDiscoveryResumeState` transition table
+//! | state                    | event                              | next                     | resume |
+//! | ------------------------ | ---------------------------------- | ------------------------ | ------ |
+//! | awaiting-hydration       | hydrated(ack)                      | done                     | false  |
+//! | awaiting-hydration       | hydrated(!ack, Some(a))            | awaiting-ack(a)          | false  |
+//! | awaiting-hydration       | hydrated(!ack, None)               | done                     | true   |
+//! | awaiting-ack(a)          | runtime(same pending attempt a)    | unchanged                | false  |
+//! | awaiting-ack(a)          | runtime(settled, ack)              | done                     | false  |
+//! | awaiting-ack(a)          | runtime(ended/replaced, !ack)      | done                     | true   |
+//! | any                      | reset                              | awaiting-hydration       | false  |
 
 /// Lifecycle state of a shared reconciliation refresh.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -301,11 +338,13 @@ pub const fn transition_owed_discovery_resume(
             let OwedDiscoveryResumeState::AwaitingAcknowledgement { attempt } = state else {
                 return (state, false);
             };
-            if acknowledged {
-                return (OwedDiscoveryResumeState::Done, false);
-            }
+            // Matches `connectAttemptWaitMachine.observe`: while the same connect
+            // attempt is still pending, stay waiting regardless of `acknowledged`.
             if matches!(pending_connect_attempt, Some(pending) if pending == attempt) {
-                (state, false)
+                return (state, false);
+            }
+            if acknowledged {
+                (OwedDiscoveryResumeState::Done, false)
             } else {
                 (OwedDiscoveryResumeState::Done, true)
             }
@@ -358,6 +397,16 @@ mod tests {
             o1,
             OwedDiscoveryResumeState::AwaitingAcknowledgement { attempt: 3 }
         );
+        // Same pending attempt stays waiting even if `acknowledged` is true.
+        let (o_same, r_same) = transition_owed_discovery_resume(
+            o1,
+            OwedDiscoveryResumeEvent::Runtime {
+                acknowledged: true,
+                pending_connect_attempt: Some(3),
+            },
+        );
+        assert!(!r_same);
+        assert_eq!(o_same, o1);
         let (o2, r_o2) = transition_owed_discovery_resume(
             o1,
             OwedDiscoveryResumeEvent::Runtime {

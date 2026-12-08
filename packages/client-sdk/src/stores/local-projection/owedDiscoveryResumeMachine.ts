@@ -1,17 +1,8 @@
 import {
-  type ClientSyncServiceClient,
-  createClientSyncServiceClient,
   OwedDiscoveryResumeEventKind,
   OwedDiscoveryResumeStatus,
 } from "@tearleads/core";
-import { defaultCoreTransport } from "@tearleads/core/wasm";
-
-let syncClient: ClientSyncServiceClient | null = null;
-
-function getSyncClient(): ClientSyncServiceClient {
-  syncClient ??= createClientSyncServiceClient(defaultCoreTransport);
-  return syncClient;
-}
+import { getRustSyncClient } from "../../data/shared/rustClient";
 
 /**
  * Decides when a start lists the document lanes an earlier boot left owed,
@@ -62,7 +53,7 @@ export function transitionOwedDiscoveryResume(
       : event.type === "hydrated"
         ? OwedDiscoveryResumeEventKind.HYDRATED
         : OwedDiscoveryResumeEventKind.RUNTIME;
-  const response = getSyncClient().transitionOwedDiscoveryResume({
+  const response = getRustSyncClient().transitionOwedDiscoveryResume({
     acknowledged: event.type === "reset" ? false : event.acknowledged,
     attempt:
       state.status === "awaiting-acknowledgement"

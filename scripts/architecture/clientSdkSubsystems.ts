@@ -371,6 +371,7 @@ export const clientSdkSubsystems: readonly Subsystem[] = [
       `${sdk}/data/shared/dependencyUnavailable.ts`,
       `${sdk}/data/shared/errorMessage.ts`,
       `${sdk}/data/shared/recordReaders.ts`,
+      `${sdk}/data/shared/rustClient.ts`,
       `${sdk}/data/shared/userTiming.ts`,
       `${sdk}/data/shared/listenerSet.ts`,
       `${sdk}/data/shared/keyedQueue.ts`,
