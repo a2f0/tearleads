@@ -23,22 +23,17 @@ const MD5_SHIFTS = new Uint8Array([
   21,
 ]);
 
-function roundStep(
-  index: number,
-  b: number,
-  c: number,
-  d: number,
-): readonly [f: number, wordIndex: number] {
-  if (index < 16) {
-    return [(b & c) | (~b & d), index];
-  }
-  if (index < 32) {
-    return [(d & b) | (~d & c), (5 * index + 1) & 15];
-  }
-  if (index < 48) {
-    return [b ^ c ^ d, (3 * index + 5) & 15];
-  }
-  return [c ^ (b | ~d), (7 * index) & 15];
+const MD5_WORD_INDEX = new Uint8Array([
+  0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 1, 6, 11, 0, 5, 10, 15,
+  4, 9, 14, 3, 8, 13, 2, 7, 12, 5, 8, 11, 14, 1, 4, 7, 10, 13, 0, 3, 6, 9, 12,
+  15, 2, 0, 7, 14, 5, 12, 3, 10, 1, 8, 15, 6, 13, 4, 11, 2, 9,
+]);
+
+function roundF(index: number, b: number, c: number, d: number): number {
+  if (index < 16) return (b & c) | (~b & d);
+  if (index < 32) return (d & b) | (~d & c);
+  if (index < 48) return b ^ c ^ d;
+  return c ^ (b | ~d);
 }
 
 function transformBlock(
@@ -57,7 +52,8 @@ function transformBlock(
   let d = state[3] ?? 0;
 
   for (let index = 0; index < 64; index += 1) {
-    const [f, wordIndex] = roundStep(index, b, c, d);
+    const f = roundF(index, b, c, d);
+    const wordIndex = MD5_WORD_INDEX[index] ?? 0;
     const shift = MD5_SHIFTS[index] ?? 0;
     const sum = (a + f + (MD5_K[index] ?? 0) + (words[wordIndex] ?? 0)) | 0;
     const rotated = (sum << shift) | (sum >>> (32 - shift));
@@ -74,8 +70,9 @@ function transformBlock(
 }
 
 /**
- * RFC 1321 MD5 digest. Used strictly for S3/R2 `Content-MD5` integrity headers
- * on already-encrypted multipart blob parts (never for security or keying).
+ * RFC 1321 MD5 digest. Kept private to this blob-route helper and never
+ * re-exported from the package root; used strictly for S3/R2 `Content-MD5`
+ * integrity headers on already-encrypted multipart blob parts.
  */
 function md5(bytes: Uint8Array): Uint8Array {
   const state = new Int32Array([
