@@ -100,7 +100,7 @@ export function updateDocumentStoreRuntime(
   observeDocumentListingHints(state);
   refreshDocumentStoreSyncLane(state, domainScopeChanged);
   if (domainScopeChanged) {
-    state.lastEventCount = 0;
+    state.lastEventCount = nextRuntime.state.events.length;
     state.locallyAcceptedUpdateIds = new Set();
     state.remoteUpdatePending = false;
     state.writerProjection = null;

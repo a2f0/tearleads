@@ -27,6 +27,9 @@ export function startScopeDocumentSignals(input: {
     const workflowInput = runtimeService.workflowInput();
     if (workflowInput.state.domainScope !== domainScope) return;
 
+    const onError = (message: string, error: unknown) => {
+      workflowInput.util.logError(message, error);
+    };
     const dbReady = workflowInput.infra.dbStatus === "ready";
     const { events } = workflowInput.state;
     if (events.length > observedEventCount) {
@@ -36,7 +39,7 @@ export function startScopeDocumentSignals(input: {
         domainScope,
         events,
         previousCount,
-        { deliverToStores: dbReady },
+        { deliverToStores: dbReady, onError },
       );
     }
 
@@ -56,10 +59,14 @@ export function startScopeDocumentSignals(input: {
       lastConnectionGeneration = connectionGeneration;
       lastPendingConnectAttempt = pendingConnectAttempt;
       if (dbReady) {
-        syncScopeConnectionToDocumentStores(domainScope, {
-          connectionGeneration,
-          pendingConnectAttempt,
-        });
+        syncScopeConnectionToDocumentStores(
+          domainScope,
+          {
+            connectionGeneration,
+            pendingConnectAttempt,
+          },
+          { onError },
+        );
       }
     }
   };

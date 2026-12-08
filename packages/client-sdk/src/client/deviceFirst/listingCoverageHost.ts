@@ -71,7 +71,10 @@ export function createListingCoverageHost(
       await requestRemoteSyncsOfRecordsSavedElsewhere(domainScope, execSql);
       // Attachment binds do not move a document's update count or access head,
       // so a listing owes no read for bytes still missing after a gap.
-      requestRemoteSyncsOfStoresAwaitingAttachments(domainScope);
+      requestRemoteSyncsOfStoresAwaitingAttachments(domainScope, {
+        onError: (message, error) =>
+          runtimeService.workflowInput().util.logError(message, error),
+      });
       // Housekeeping comes last, so its failure costs no read.
       await forgetUnheldDocumentListingReads(execSql);
       await forgetUnheldDocumentLaneListings(execSql);

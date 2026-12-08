@@ -211,8 +211,7 @@ function registerBackingStoreHooks(input: {
       input.state.runtime.infra.dbStatus === "ready" &&
       input.state.startupProbe.status !== "onDemand" &&
       !input.state.relinkedElsewhere &&
-      input.state.record?.documentId !== null &&
-      input.state.record?.documentId !== undefined &&
+      Boolean(input.state.record?.documentId) &&
       awaitsAttachmentCopy(input.state),
     deliverRemoteEvents: (events) => {
       if (

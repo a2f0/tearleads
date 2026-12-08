@@ -51,6 +51,20 @@ export function forwardDocumentStoreScopeSignals(
   });
 }
 
+type ScopeSignalErrorHandler = (message: string, error: unknown) => void;
+
+function invokeStoreScopeSignal(
+  run: () => void,
+  message: string,
+  onError?: ScopeSignalErrorHandler | undefined,
+): void {
+  try {
+    run();
+  } catch (error) {
+    onError?.(message, error);
+  }
+}
+
 /**
  * Records new update hints in the scope's listing coverage and delivers newly
  * arrived events to affected registered document stores, including stores that
@@ -60,7 +74,10 @@ export function dispatchScopeRemoteEventsToDocumentStores(
   domainScope: DomainScope,
   events: ReadonlyArray<unknown>,
   sinceIndex: number,
-  options?: { readonly deliverToStores?: boolean | undefined },
+  options?: {
+    readonly deliverToStores?: boolean | undefined;
+    readonly onError?: ScopeSignalErrorHandler | undefined;
+  },
 ): void {
   getOrCreateDocumentListingCoverage(domainScope).observeEvents(events);
   if (options?.deliverToStores === false) return;
@@ -68,9 +85,14 @@ export function dispatchScopeRemoteEventsToDocumentStores(
   const newEvents = events.slice(sinceIndex);
   if (newEvents.length === 0) return;
 
+  const onError = options?.onError;
   if (newEvents.some(isContainerProjectionInvalidationHint)) {
     for (const store of listRegisteredDocumentStores(domainScope)) {
-      scopeSignalHooks.get(store)?.deliverRemoteEvents(events);
+      invokeStoreScopeSignal(
+        () => scopeSignalHooks.get(store)?.deliverRemoteEvents(events),
+        "Documents: failed to deliver scope remote events to store",
+        onError,
+      );
     }
     return;
   }
@@ -87,7 +109,11 @@ export function dispatchScopeRemoteEventsToDocumentStores(
       documentId,
     );
     if (store) {
-      scopeSignalHooks.get(store)?.deliverRemoteEvents(events);
+      invokeStoreScopeSignal(
+        () => scopeSignalHooks.get(store)?.deliverRemoteEvents(events),
+        "Documents: failed to deliver scope remote events to store",
+        onError,
+      );
     }
   }
 }
@@ -99,9 +125,14 @@ export function dispatchScopeRemoteEventsToDocumentStores(
 export function syncScopeConnectionToDocumentStores(
   domainScope: DomainScope,
   connection: ScopeDocumentConnectionState,
+  options?: { readonly onError?: ScopeSignalErrorHandler | undefined },
 ): void {
   for (const store of listRegisteredDocumentStores(domainScope)) {
-    scopeSignalHooks.get(store)?.syncConnection(connection);
+    invokeStoreScopeSignal(
+      () => scopeSignalHooks.get(store)?.syncConnection(connection),
+      "Documents: failed to sync scope connection state to store",
+      options?.onError,
+    );
   }
 }
 
@@ -113,12 +144,19 @@ export function syncScopeConnectionToDocumentStores(
  */
 export function requestRemoteSyncsOfStoresAwaitingAttachments(
   domainScope: DomainScope,
+  options?: { readonly onError?: ScopeSignalErrorHandler | undefined },
 ): number {
   let requested = 0;
   for (const store of listRegisteredDocumentStores(domainScope)) {
-    if (!scopeSignalHooks.get(store)?.awaitsAttachmentCopy()) continue;
-    store.requestRemoteSync();
-    requested += 1;
+    invokeStoreScopeSignal(
+      () => {
+        if (!scopeSignalHooks.get(store)?.awaitsAttachmentCopy()) return;
+        store.requestRemoteSync();
+        requested += 1;
+      },
+      "Documents: failed to request attachment catch-up sync for store",
+      options?.onError,
+    );
   }
   return requested;
 }
