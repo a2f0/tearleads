@@ -109,6 +109,15 @@ export async function runMacosRelease(
       ].join("\n"),
     );
     await write(
+      "scripts/lib/prepareWorkspace.sh",
+      [
+        "#!/bin/sh",
+        'echo workspace >> "$RELEASE_TEST_LOG"',
+        tokenLeakProbe,
+        '[ "$RELEASE_TEST_FAILURE" != workspace ] || exit 5',
+      ].join("\n"),
+    );
+    await write(
       "bin/bunx",
       `#!/bin/sh\necho dependencies >> "$RELEASE_TEST_LOG"\n${tokenLeakProbe}`,
     );

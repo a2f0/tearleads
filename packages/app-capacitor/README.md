@@ -124,7 +124,10 @@ The repository-root wrappers run the store lanes with release guards:
 
 All of them delegate to
 [`scripts/release/nativeRelease.sh`](../../scripts/release/nativeRelease.sh).
-They default
+Before Fastlane starts, they run
+[`scripts/lib/prepareWorkspace.sh`](../../scripts/lib/prepareWorkspace.sh),
+which installs the locked dependencies and builds the `@tearleads/core` WASM
+bundle, so a release after a pull needs no manual `bun install`. They default
 `VITE_API_BASE_URL` to the tier's API (`https://api.tearleads.com` or
 `https://api-staging.tearleads.com`), reject a dev-only or cross-tier API or
 WebSocket URL and a RevenueCat Test Store or wrong-store key, and let upload

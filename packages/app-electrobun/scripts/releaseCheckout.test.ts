@@ -113,7 +113,11 @@ for (const [entry, { command, step }] of Object.entries(entries)) {
     );
     const result = await runRelease(clean, command(clean), hostile);
     expect(result.exitCode, result.stderr).toBe(3);
-    expect(result.steps).toEqual(["secrets checkout", step(clean)]);
+    expect(result.steps).toEqual([
+      "secrets checkout",
+      `step workspace ${clean.checkout} ${clean.head} checkout`,
+      step(clean),
+    ]);
     expectBound(result.gitCalls, clean);
   });
 }

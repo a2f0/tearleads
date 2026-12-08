@@ -109,7 +109,7 @@
     "test:soft-reset": "bun test ./scripts/deploy/softReset/",
     "test:database-reference": "bun test ./scripts/docs/",
     "test:dev-scripts": "bun test ./scripts/dev/backup.test.ts ./scripts/dev/restore.test.ts ./scripts/dev/restoreKeepass.test.ts ./scripts/dev/restoreMatrixSecrets.test.ts ./scripts/dev/seedFromContinuity.test.ts ./scripts/dev/seedSyncRefusals.test.ts",
-    "test:install-dependencies": "cd scripts/lib && bun test installDependencies.test.ts",
+    "test:install-dependencies": "cd scripts/lib && bun test installDependencies.test.ts prepareWorkspace.test.ts",
     "test:npm-publish": "cd scripts/release && bun test releasePlan.test.ts publishPolicy.test.ts publishNpmPackage.test.ts waitForCi.test.ts",
     "test:biome:promises": "bun scripts/testing/testBiomePromises.ts",
     "test:turbo": "bun run test:turbo:bun && bun run test:turbo:e2e",

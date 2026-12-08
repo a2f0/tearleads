@@ -69,9 +69,16 @@ async function createCheckout(root: string, label: string) {
     join(root, ".gitignore"),
     ".secrets/\nnested/\npackages/core/pkg/",
   );
+  // Records which checkout, commit and secrets it prepared, then builds the
+  // core bundle a Linux build context carries.
   await write(
-    join(root, "packages/core/package.json"),
-    '{"name":"@tearleads/core","private":true,"scripts":{"build":"mkdir -p pkg && touch pkg/inline.js pkg/syncGlue.js pkg/tearleads_wasm.js pkg/tearleads_wasm_bg.wasm"}}',
+    join(root, "scripts/lib/prepareWorkspace.sh"),
+    [
+      "#!/bin/sh",
+      `printf 'step workspace %s %s %s\\n' "$(git rev-parse --show-toplevel)" "$(git rev-parse HEAD)" "$RELEASE_TEST_SECRETS" >> "$RELEASE_TEST_LOG"`,
+      "mkdir -p packages/core/pkg",
+      "touch packages/core/pkg/inline.js packages/core/pkg/syncGlue.js packages/core/pkg/tearleads_wasm.js packages/core/pkg/tearleads_wasm_bg.wasm",
+    ].join("\n"),
   );
   await write(join(root, "checkout.txt"), label);
   for (const tier of ["prod", "staging"]) {

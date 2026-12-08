@@ -19,7 +19,7 @@ below. Invoke them by path from the checkout or its parent workspace, for exampl
 | [`docs/`](docs/) | Generated documentation sources: `bun run generate:database-reference` writes the website's [database schema reference](../docs/database/) from each package's Drizzle schema and its doc comments, and `bun run lint:database-reference`, in `check:fast`, fails when it is stale. |
 | [`git/`](git/) | Hook installation and hook sources; the pre-push hook is agent-tool's push gate, and the root `postinstall` installs them after `bun install` in a checkout with none. |
 | [`keychain/`](keychain/) | Manual macOS keychain utilities. |
-| [`lib/`](lib/) | Helpers shared across script groups, including timings, build metadata, release environment guards, and the retried CI dependency install. |
+| [`lib/`](lib/) | Helpers shared across script groups, including timings, build metadata, release environment guards, the retried CI dependency install, and the release workspace preparation. |
 | [`localstack/`](localstack/) | Local S3 setup, shutdown, and reset commands. |
 | [`postgres/`](postgres/) | Development database setup, migration, and reset commands. |
 | [`protocol/`](protocol/) | Formal protocol checks, trace generation and projection, negative controls, and their tests. |
@@ -88,6 +88,14 @@ gitignored Gradle wrapper jar in a scratch build, since the Android build
 cannot configure before `cap sync`. `bun run test:clone-setup` covers these,
 the loader's link, and the hook-installing
 [`git/postinstall.ts`](git/postinstall.ts), and is part of `check:fast`.
+
+Those release shortcuts then run
+[`lib/prepareWorkspace.sh`](lib/prepareWorkspace.sh) before building: it
+installs the locked dependencies and builds the gitignored `@tearleads/core`
+WASM bundle through Turbo's cache, so a checkout pulled since its last install
+builds what it holds instead of failing to resolve a new workspace dependency
+or shipping a stale core. `bun run test:install-dependencies` covers it with
+the install it shares with CI, and is part of `check:fast`.
 
 [`release/publishNpmPackage.sh`](release/publishNpmPackage.sh) publishes a
 package to npm by its directory name: `windowing` or `client-sdk`.

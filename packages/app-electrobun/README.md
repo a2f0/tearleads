@@ -81,6 +81,10 @@ Like the iOS and Android wrappers, `*Release.sh` defaults to production and
 `*StagingRelease.sh` selects staging. Each supports `--help` and accepts no tier
 argument. Dispatch is shared in
 [`scripts/release/desktopRelease.sh`](../../scripts/release/desktopRelease.sh).
+After their clean-checkout checks, the macOS and Linux drivers run
+[`scripts/lib/prepareWorkspace.sh`](../../scripts/lib/prepareWorkspace.sh),
+which installs the locked dependencies and builds the `@tearleads/core` WASM
+bundle, so a release after a pull needs no manual `bun install`.
 
 Signing uses the installed Developer ID Application identity. Set
 `ELECTROBUN_DEVELOPER_ID` if more than one is installed. Notarization uses
@@ -184,17 +188,19 @@ The development launcher runs Turbo explicitly with Bun, including when the
 Linux smoke test uses an isolated home directory. The container ships Bun and
 does not require a separate Node executable for this launcher.
 
-Only Git-tracked working files enter the Docker context; stage new source files
-before building. Host `node_modules`, ignored build output, `.git`, and
-`.secrets` are excluded. The host supplies the source commit and public desktop
-Sentry DSNs as build arguments; R2 credentials and the Sentry upload token stay
-on the host. Local source edits are included in build mode. Upload refuses
-staged, unstaged, or untracked files before any Bun process runs, so the release
-identity names the committed source. Both release drivers resolve their own
-checkout through symlinks and clear inherited `GIT_*` variables. Clean-source
-checks disable `core.excludesFile` and `core.fsmonitor`: host ignore rules cannot
-hide untracked Bun configuration, and Git cannot run a filesystem-monitor hook.
-The Linux Docker context listing also disables filesystem-monitor hooks.
+Only Git-tracked working files, plus the `@tearleads/core` WASM bundle the host
+builds so the container needs no Rust toolchain, enter the Docker context; stage
+new source files before building. Host `node_modules`, other ignored build
+output, `.git`, and `.secrets` are excluded. The host supplies the source commit
+and public desktop Sentry DSNs as build arguments; R2 credentials and the Sentry
+upload token stay on the host. Local source edits are included in build mode.
+Upload refuses staged, unstaged, or untracked files before any Bun process runs,
+so the release identity names the committed source. Both release drivers resolve
+their own checkout through symlinks and clear inherited `GIT_*` variables.
+Clean-source checks disable `core.excludesFile` and `core.fsmonitor`: host
+ignore rules cannot hide untracked Bun configuration, and Git cannot run a
+filesystem-monitor hook. The Linux Docker context listing also disables
+filesystem-monitor hooks.
 
 The container build stages source maps outside the app and removes every map
 from the build directory, but uploads nothing

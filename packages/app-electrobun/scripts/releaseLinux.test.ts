@@ -28,9 +28,12 @@ for (const tier of ["staging", "production"]) {
   test(`${tier} builds x64 in Docker and publishes a matched installer and updater`, async () => {
     const result = await runLinuxRelease(["upload", tier]);
     expect(result.exitCode, result.stderr).toBe(0);
-    expect(
-      result.calls.find((call) => call.startsWith("docker build")),
-    ).toContain("--platform linux/amd64");
+    const dockerBuild = result.calls.findIndex((call) =>
+      call.startsWith("docker build"),
+    );
+    expect(result.calls[dockerBuild]).toContain("--platform linux/amd64");
+    expect(result.calls.indexOf("workspace")).toBeGreaterThanOrEqual(0);
+    expect(result.calls.indexOf("workspace")).toBeLessThan(dockerBuild);
     expect(result.context).toContain(
       "packages/app-electrobun/scripts/releaseLinux.sh",
     );
@@ -74,11 +77,10 @@ test("the host uploads maps under HEAD before smoke testing and publishing, outs
     result.calls.findIndex((call) => call.startsWith("upload")),
   );
   const bun = result.calls.filter((call) => call.startsWith("bun "));
-  expect(bun).toHaveLength(3);
-  expect(bun[0]).toEndWith("/packages/core build");
-  expect(bun[1]).toStartWith("bun --no-env-file --config=/dev/null /");
-  expect(bun[1]).toContain("/uploadDeferredSourceMaps.ts staging linux-x64 ");
-  expect(bun[2]).toContain("/publishLinuxRelease.ts ");
+  expect(bun).toHaveLength(2);
+  expect(bun[0]).toStartWith("bun --no-env-file --config=/dev/null /");
+  expect(bun[0]).toContain("/uploadDeferredSourceMaps.ts staging linux-x64 ");
+  expect(bun[1]).toContain("/publishLinuxRelease.ts ");
   expect(result.built.filter((path) => path.endsWith(".map"))).toEqual([]);
 });
 
@@ -176,12 +178,7 @@ for (const suffix of ["Setup.tar.gz", "update.json", "tar.zst"]) {
     expect(upload.calls.some((call) => /^(upload|sourcemaps)/.test(call))).toBe(
       false,
     );
-    expect(
-      upload.calls.filter(
-        (call) =>
-          call.startsWith("bun ") && !call.endsWith("/packages/core build"),
-      ),
-    ).toEqual([]);
+    expect(upload.calls.filter((call) => call.startsWith("bun "))).toEqual([]);
     expect(Object.values(upload.published).join()).not.toContain(
       "SENTRY_AUTH_TOKEN",
     );
@@ -193,13 +190,21 @@ test("build mode leaves AWS and Sentry untouched", async () => {
   expect(result.exitCode, result.stderr).toBe(0);
   expect(result.calls).not.toContain("credentials");
   expect(result.calls.some((call) => call.startsWith("upload"))).toBe(false);
-  expect(result.calls.filter((call) => call.startsWith("bun "))).toHaveLength(
-    1,
-  );
-  expect(result.calls.find((call) => call.startsWith("bun "))).toEndWith(
-    "/packages/core build",
-  );
+  expect(result.calls).toContain("workspace");
+  expect(result.calls.filter((call) => call.startsWith("bun "))).toEqual([]);
   expect(result.calls).not.toContain("token-leak");
+});
+
+test("a failed workspace preparation stops before Docker or publishing", async () => {
+  const result = await runLinuxRelease(["upload", "production"], "workspace");
+  expect(result.exitCode).toBe(5);
+  expect(result.calls).toEqual([
+    "secrets prod",
+    "credentials",
+    "docker info",
+    "workspace",
+  ]);
+  expect(result.published[result.discovery]).toBe("previous discovery\n");
 });
 
 for (const field of ["platform", "arch", "channel"]) {

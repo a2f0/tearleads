@@ -38,6 +38,10 @@ settings. Explicitly exported environment variables take precedence. Without
 NATIVE_RELEASE_SECRETS_DIR, a clone with no .secrets is first linked to the
 shared matrix-secrets/tearleads folder when one exists.
 
+Before Fastlane starts, the wrapper installs the locked dependencies and builds
+the @tearleads/core WASM bundle, so a checkout pulled since its last install
+builds what it holds.
+
 When the platform/tier Sentry DSN is configured, the build uploads JavaScript
 source maps before native packaging. Maps and the private SENTRY_AUTH_TOKEN are
 excluded from the app. An upload failure stops the build/upload wrapper.
@@ -92,6 +96,12 @@ APP_STORE_CONNECT_ISSUER_ID, and TEAM_ID. The private key defaults to
 .secrets/<tier>/AuthKey_<key-id>.p8.
 EOF
   fi
+}
+
+# A pull can add a workspace dependency or change the gitignored @tearleads/core
+# WASM bundle the web build loads; bring both up to date before Fastlane starts.
+native_release_prepare_workspace() {
+  sh "$native_script_dir/../lib/prepareWorkspace.sh"
 }
 
 native_release_ensure_android_wrapper() {
@@ -295,6 +305,7 @@ native_release_main() {
   export NATIVE_RELEASE_TIER="$native_tier"
   native_release_link_secrets
   native_release_guard_environment "$native_platform" "$native_tier"
+  native_release_prepare_workspace
   [ "$native_platform" != android ] || native_release_ensure_android_wrapper
   native_command="$(native_release_bun_command "$native_platform" "$native_action" "$native_tier")"
   echo "${native_action}ing ${native_tier} ${native_platform} release (NATIVE_RELEASE_TIER=${native_tier})"

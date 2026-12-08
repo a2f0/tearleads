@@ -73,6 +73,8 @@ else
   export BUN_PUBLIC_WS_URL=wss://api.tearleads.com/events
 fi
 
+# Link any dependency a pull added before the workspace build resolves it.
+sh "$REPO_ROOT/scripts/lib/prepareWorkspace.sh"
 bunx turbo run build --filter='app-electrobun^...'
 sh "$REPO_ROOT/scripts/lib/buildBrandImages.sh" electrobun
 sh "$PACKAGE_DIR/scripts/buildElectrobun.sh" --env="$CHANNEL"
