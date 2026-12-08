@@ -25,7 +25,58 @@ use tearleads_sqlite::{NativeSqliteConnection, RowMode};
 use tearleads_viewmodels::slice::SliceId;
 use tearleads_viewmodels::store::ViewModelSession;
 
-use crate::runner::BenchCase;
+use crate::runner::{BenchCase, BenchCaseMeta, BenchSuiteGroup, SuiteBuilder};
+
+/// Protobuf wire tag for `RpcResponse.payload` (field 1, length-delimited = `(1 << 3) | 2`).
+const RPC_RESPONSE_PAYLOAD_TAG: u8 = 0x0a;
+
+const RPC_CASES: &[BenchCaseMeta] = &[
+    BenchCaseMeta {
+        id: "rpc.ping",
+        iterations: 5_000,
+    },
+    BenchCaseMeta {
+        id: "rpc.sha256-32b",
+        iterations: 2_000,
+    },
+    BenchCaseMeta {
+        id: "rpc.evaluate-capabilities",
+        iterations: 2_000,
+    },
+    BenchCaseMeta {
+        id: "rpc.viewmodel-touch-slices",
+        iterations: 2_000,
+    },
+];
+
+const CLIENT_CASES: &[BenchCaseMeta] = &[BenchCaseMeta {
+    id: "client.evaluate-capabilities",
+    iterations: 10_000,
+}];
+
+const VIEWMODEL_CASES: &[BenchCaseMeta] = &[BenchCaseMeta {
+    id: "viewmodels.touch-slices",
+    iterations: 10_000,
+}];
+
+const SQLITE_CASES: &[BenchCaseMeta] = &[
+    BenchCaseMeta {
+        id: "sqlite.memory-select-100-object",
+        iterations: 100,
+    },
+    BenchCaseMeta {
+        id: "sqlite.memory-select-100-array",
+        iterations: 100,
+    },
+    BenchCaseMeta {
+        id: "sqlite.memory-fts5-query",
+        iterations: 200,
+    },
+    BenchCaseMeta {
+        id: "sqlite.memory-insert-100",
+        iterations: 25,
+    },
+];
 
 fn encode_rpc<Req: tearleads_proto::Message>(method: &str, request: &Req) -> Vec<u8> {
     RpcRequest {
@@ -33,6 +84,15 @@ fn encode_rpc<Req: tearleads_proto::Message>(method: &str, request: &Req) -> Vec
         payload: request.encode_to_vec(),
     }
     .encode_to_vec()
+}
+
+fn assert_rpc_payload(response_bytes: &[u8]) -> Result<(), String> {
+    if response_bytes.first() == Some(&RPC_RESPONSE_PAYLOAD_TAG) {
+        return Ok(());
+    }
+    let decoded = RpcResponse::decode(response_bytes)
+        .map_err(|err| format!("invalid RpcResponse bytes: {err}"))?;
+    Err(format!("expected RpcResponse payload, got {decoded:?}"))
 }
 
 fn push_rpc_cases(cases: &mut Vec<BenchCase>) -> Result<(), String> {
@@ -43,7 +103,8 @@ fn push_rpc_cases(cases: &mut Vec<BenchCase>) -> Result<(), String> {
         },
     );
     cases.push(BenchCase::new("rpc.ping", "rpc", 5_000, move || {
-        let _ = black_box(dispatch_bytes(black_box(&ping_req)));
+        let out = dispatch_bytes(black_box(&ping_req));
+        assert_rpc_payload(black_box(&out))
     }));
 
     let sha_req = encode_rpc(
@@ -53,7 +114,8 @@ fn push_rpc_cases(cases: &mut Vec<BenchCase>) -> Result<(), String> {
         },
     );
     cases.push(BenchCase::new("rpc.sha256-32b", "rpc", 2_000, move || {
-        let _ = black_box(dispatch_bytes(black_box(&sha_req)));
+        let out = dispatch_bytes(black_box(&sha_req));
+        assert_rpc_payload(black_box(&out))
     }));
 
     let cap_req = encode_rpc(
@@ -73,7 +135,8 @@ fn push_rpc_cases(cases: &mut Vec<BenchCase>) -> Result<(), String> {
         "rpc",
         2_000,
         move || {
-            let _ = black_box(dispatch_bytes(black_box(&cap_req)));
+            let out = dispatch_bytes(black_box(&cap_req));
+            assert_rpc_payload(black_box(&out))
         },
     ));
 
@@ -112,13 +175,14 @@ fn push_rpc_cases(cases: &mut Vec<BenchCase>) -> Result<(), String> {
         "rpc",
         2_000,
         move || {
-            let _ = black_box(dispatch_bytes(black_box(&touch_req)));
+            let out = dispatch_bytes(black_box(&touch_req));
+            assert_rpc_payload(black_box(&out))
         },
     ));
     Ok(())
 }
 
-fn push_client_and_viewmodel_cases(cases: &mut Vec<BenchCase>) {
+fn push_client_cases(cases: &mut Vec<BenchCase>) {
     let cap_matrix = HostCapabilities {
         target_platform: TargetPlatform::Native,
         storage_backend: Some(StorageBackend::NativeSqlite),
@@ -140,10 +204,16 @@ fn push_client_and_viewmodel_cases(cases: &mut Vec<BenchCase>) {
         "client",
         10_000,
         move || {
-            let _ = black_box(evaluate_capabilities(black_box(&cap_matrix)));
+            let eval = evaluate_capabilities(black_box(&cap_matrix));
+            if !black_box(eval.valid) {
+                return Err("evaluate_capabilities reported invalid native matrix".to_owned());
+            }
+            Ok(())
         },
     ));
+}
 
+fn push_viewmodel_cases(cases: &mut Vec<BenchCase>) {
     let mut session = ViewModelSession::new(1, "bench-direct".to_owned());
     let slices = [SliceId::SyncQueues, SliceId::Explorer, SliceId::SyncQueues];
     cases.push(BenchCase::new(
@@ -151,7 +221,11 @@ fn push_client_and_viewmodel_cases(cases: &mut Vec<BenchCase>) {
         "viewmodels",
         10_000,
         move || {
-            let _ = black_box(session.mark_dirty(black_box(&slices)));
+            let dirty = session.mark_dirty(black_box(&slices));
+            if black_box(dirty.len()) != 2 {
+                return Err(format!("expected 2 dirty slices, got {}", dirty.len()));
+            }
+            Ok(())
         },
     ));
 }
@@ -205,11 +279,17 @@ fn push_sqlite_cases(cases: &mut Vec<BenchCase>) -> Result<(), String> {
         "sqlite",
         100,
         move || {
-            let _ = black_box(conn_obj.exec_json(
-                "SELECT id, folder_id, title, updated_at FROM docs ORDER BY updated_at DESC",
-                None,
-                RowMode::Object,
-            ));
+            let rows = conn_obj
+                .exec_json(
+                    "SELECT id, folder_id, title, updated_at FROM docs ORDER BY updated_at DESC",
+                    None,
+                    RowMode::Object,
+                )
+                .map_err(|err| err.to_string())?;
+            if black_box(rows.len()) != 100 {
+                return Err(format!("expected 100 object rows, got {}", rows.len()));
+            }
+            Ok(())
         },
     ));
 
@@ -219,11 +299,17 @@ fn push_sqlite_cases(cases: &mut Vec<BenchCase>) -> Result<(), String> {
         "sqlite",
         100,
         move || {
-            let _ = black_box(conn_arr.exec_json(
-                "SELECT id, folder_id, title, updated_at FROM docs ORDER BY updated_at DESC",
-                None,
-                RowMode::Array,
-            ));
+            let rows = conn_arr
+                .exec_json(
+                    "SELECT id, folder_id, title, updated_at FROM docs ORDER BY updated_at DESC",
+                    None,
+                    RowMode::Array,
+                )
+                .map_err(|err| err.to_string())?;
+            if black_box(rows.len()) != 100 {
+                return Err(format!("expected 100 array rows, got {}", rows.len()));
+            }
+            Ok(())
         },
     ));
 
@@ -234,11 +320,17 @@ fn push_sqlite_cases(cases: &mut Vec<BenchCase>) -> Result<(), String> {
         "sqlite",
         200,
         move || {
-            let _ = black_box(conn_fts.exec_json(
-                "SELECT id, title, bm25(docs_fts) AS rank FROM docs_fts WHERE docs_fts MATCH ?1 ORDER BY rank LIMIT 20",
-                Some(&fts_bind),
-                RowMode::Object,
-            ));
+            let rows = conn_fts
+                .exec_json(
+                    "SELECT id, title, bm25(docs_fts) AS rank FROM docs_fts WHERE docs_fts MATCH ?1 ORDER BY rank LIMIT 20",
+                    Some(&fts_bind),
+                    RowMode::Object,
+                )
+                .map_err(|err| err.to_string())?;
+            if black_box(rows.len()) != 20 {
+                return Err(format!("expected 20 fts5 rows, got {}", rows.len()));
+            }
+            Ok(())
         },
     ));
 
@@ -256,28 +348,54 @@ fn push_sqlite_cases(cases: &mut Vec<BenchCase>) -> Result<(), String> {
         "sqlite",
         25,
         move || {
-            let _ = conn_write.exec_json("BEGIN; DELETE FROM scratch;", None, RowMode::Array);
+            let _ = conn_write
+                .exec_json("BEGIN; DELETE FROM scratch;", None, RowMode::Array)
+                .map_err(|err| err.to_string())?;
             for i in 0..100_i64 {
                 let bind = json!([i, "payload-row"]);
-                let _ = black_box(conn_write.exec_json(
-                    "INSERT INTO scratch (id, payload) VALUES (?1, ?2)",
-                    Some(&bind),
-                    RowMode::Array,
-                ));
+                let _ = black_box(
+                    conn_write
+                        .exec_json(
+                            "INSERT INTO scratch (id, payload) VALUES (?1, ?2)",
+                            Some(&bind),
+                            RowMode::Array,
+                        )
+                        .map_err(|err| err.to_string())?,
+                );
             }
-            let _ = conn_write.exec_json("COMMIT;", None, RowMode::Array);
+            let _ = conn_write
+                .exec_json("COMMIT;", None, RowMode::Array)
+                .map_err(|err| err.to_string())?;
+            Ok(())
         },
     ));
     Ok(())
 }
 
-/// Registers RPC dispatch, client-engine, `ViewModel`, and native SQLite benchmarks.
-///
-/// # Errors
-/// Returns a diagnostic string if fixture setup fails.
-pub(crate) fn register_workspace_suites(cases: &mut Vec<BenchCase>) -> Result<(), String> {
-    push_rpc_cases(cases)?;
-    push_client_and_viewmodel_cases(cases);
-    push_sqlite_cases(cases)?;
-    Ok(())
+/// Returns lazy suite descriptors for RPC dispatch, client-engine, `ViewModel`,
+/// and native SQLite benchmarks.
+#[must_use]
+pub(crate) fn workspace_suite_groups() -> Vec<BenchSuiteGroup> {
+    vec![
+        BenchSuiteGroup {
+            suite: "rpc",
+            cases: RPC_CASES,
+            builder: SuiteBuilder::Fallible(push_rpc_cases),
+        },
+        BenchSuiteGroup {
+            suite: "client",
+            cases: CLIENT_CASES,
+            builder: SuiteBuilder::Infallible(push_client_cases),
+        },
+        BenchSuiteGroup {
+            suite: "viewmodels",
+            cases: VIEWMODEL_CASES,
+            builder: SuiteBuilder::Infallible(push_viewmodel_cases),
+        },
+        BenchSuiteGroup {
+            suite: "sqlite",
+            cases: SQLITE_CASES,
+            builder: SuiteBuilder::Fallible(push_sqlite_cases),
+        },
+    ]
 }

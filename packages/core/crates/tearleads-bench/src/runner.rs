@@ -6,7 +6,59 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use crate::alloc_tracker::{AllocationStats, measure_allocations};
+use crate::alloc_tracker::measure_allocations;
+
+/// Static metadata for one benchmark case, usable before constructing fixtures.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct BenchCaseMeta {
+    /// Stable dotted identifier (e.g. `pqc.ml-dsa-87.sign`).
+    pub(crate) id: &'static str,
+    /// Iterations executed per timed sample batch.
+    pub(crate) iterations: u32,
+}
+
+/// Fixture builder for a suite group.
+pub(crate) enum SuiteBuilder {
+    /// Suite setup that cannot fail.
+    Infallible(fn(&mut Vec<BenchCase>)),
+    /// Suite setup that may fail while preparing fixtures.
+    Fallible(fn(&mut Vec<BenchCase>) -> Result<(), String>),
+}
+
+impl SuiteBuilder {
+    /// Runs the suite's fixture builder and appends its cases to `cases`.
+    ///
+    /// # Errors
+    /// Propagates any fixture initialization failure for fallible suites.
+    pub(crate) fn build(&self, cases: &mut Vec<BenchCase>) -> Result<(), String> {
+        match self {
+            Self::Infallible(builder) => {
+                builder(cases);
+                Ok(())
+            }
+            Self::Fallible(builder) => builder(cases),
+        }
+    }
+}
+
+/// A lazy suite group whose fixtures are constructed only when a case matches `--filter`.
+pub(crate) struct BenchSuiteGroup {
+    /// Logical suite group (e.g. `pqc`, `hash`, `rpc`, `sqlite`).
+    pub(crate) suite: &'static str,
+    /// Static list of cases produced by `builder`.
+    pub(crate) cases: &'static [BenchCaseMeta],
+    /// Fixture builder for this suite.
+    pub(crate) builder: SuiteBuilder,
+}
+
+impl fmt::Debug for BenchSuiteGroup {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("BenchSuiteGroup")
+            .field("suite", &self.suite)
+            .field("cases", &self.cases)
+            .finish_non_exhaustive()
+    }
+}
 
 /// One benchmarkable native Rust operation.
 pub(crate) struct BenchCase {
@@ -16,7 +68,7 @@ pub(crate) struct BenchCase {
     pub(crate) suite: &'static str,
     /// Iterations executed per timed sample batch.
     pub(crate) iterations: u32,
-    run: Box<dyn FnMut()>,
+    run: Box<dyn FnMut() -> Result<(), String>>,
 }
 
 impl fmt::Debug for BenchCase {
@@ -32,7 +84,7 @@ impl fmt::Debug for BenchCase {
 impl BenchCase {
     /// Creates a new benchmark case with a deterministic iteration count.
     #[must_use]
-    pub(crate) fn new<F: FnMut() + 'static>(
+    pub(crate) fn new<F: FnMut() -> Result<(), String> + 'static>(
         id: &'static str,
         suite: &'static str,
         iterations: u32,
@@ -44,6 +96,14 @@ impl BenchCase {
             iterations: iterations.max(1),
             run: Box::new(run),
         }
+    }
+
+    /// Executes one iteration and verifies that the operation succeeded.
+    ///
+    /// # Errors
+    /// Returns a diagnostic message if the benchmarked operation fails.
+    pub(crate) fn run_once(&mut self) -> Result<(), String> {
+        (self.run)().map_err(|err| format!("{}: {err}", self.id))
     }
 }
 
@@ -153,7 +213,7 @@ pub(crate) struct BenchResult {
     pub(crate) reallocs_per_op: u64,
     /// Cumulative bytes allocated per single operation.
     pub(crate) alloc_bytes_per_op: u64,
-    /// Peak live heap bytes observed during one single operation.
+    /// Peak net heap delta observed during one single operation.
     pub(crate) peak_live_bytes: u64,
 }
 
@@ -165,21 +225,26 @@ fn percentile(sorted: &[f64], numerator: usize, denominator: usize) -> f64 {
     sorted.get(idx).copied().unwrap_or(0.0)
 }
 
-fn measure_case(case: &mut BenchCase, samples: usize) -> BenchResult {
-    // Warm up caches and one-time static initializers before measuring.
+fn matches_filter(suite: &str, id: &str, filter: Option<&str>) -> bool {
+    filter.is_none_or(|needle| id.contains(needle) || suite.contains(needle))
+}
+
+fn measure_case(case: &mut BenchCase, samples: usize) -> Result<BenchResult, String> {
+    // Warm up caches and verify the operation succeeds before timing.
     let warmup_iters = case.iterations.min(5);
     for _ in 0..warmup_iters {
-        (case.run)();
+        case.run_once()?;
     }
 
-    // Measure exact heap allocations for a single clean operation while timing is off.
-    let alloc: AllocationStats = measure_allocations(|| (case.run)());
+    // Measure heap churn for a single clean operation while timing is off.
+    let (alloc, alloc_outcome) = measure_allocations(|| case.run_once());
+    alloc_outcome?;
 
     let mut per_op_ns = Vec::with_capacity(samples);
     for _ in 0..samples {
         let start = Instant::now();
         for _ in 0..case.iterations {
-            (case.run)();
+            case.run_once()?;
         }
         let elapsed_ns = start.elapsed().as_nanos();
         #[allow(clippy::cast_precision_loss)]
@@ -188,7 +253,7 @@ fn measure_case(case: &mut BenchCase, samples: usize) -> BenchResult {
     }
     per_op_ns.sort_by(f64::total_cmp);
 
-    BenchResult {
+    Ok(BenchResult {
         id: case.id.to_owned(),
         suite: case.suite.to_owned(),
         iterations: case.iterations,
@@ -201,18 +266,20 @@ fn measure_case(case: &mut BenchCase, samples: usize) -> BenchResult {
         reallocs_per_op: alloc.reallocs,
         alloc_bytes_per_op: alloc.alloc_bytes,
         peak_live_bytes: alloc.peak_live_bytes,
-    }
+    })
 }
 
-fn run_duration_loop(case: &mut BenchCase, duration_ms: u64) -> BenchResult {
-    (case.run)();
-    let alloc: AllocationStats = measure_allocations(|| (case.run)());
+fn run_duration_loop(case: &mut BenchCase, duration_ms: u64) -> Result<BenchResult, String> {
+    case.run_once()?;
+    let (alloc, alloc_outcome) = measure_allocations(|| case.run_once());
+    alloc_outcome?;
+
     let deadline = Instant::now() + Duration::from_millis(duration_ms);
     let start = Instant::now();
     let mut total_iters: u64 = 0;
     while Instant::now() < deadline {
         for _ in 0..case.iterations {
-            (case.run)();
+            case.run_once()?;
         }
         total_iters = total_iters.saturating_add(u64::from(case.iterations));
     }
@@ -223,7 +290,7 @@ fn run_duration_loop(case: &mut BenchCase, duration_ms: u64) -> BenchResult {
     } else {
         (elapsed_ns as f64) / (total_iters as f64)
     };
-    BenchResult {
+    Ok(BenchResult {
         id: case.id.to_owned(),
         suite: case.suite.to_owned(),
         iterations: case.iterations,
@@ -236,7 +303,7 @@ fn run_duration_loop(case: &mut BenchCase, duration_ms: u64) -> BenchResult {
         reallocs_per_op: alloc.reallocs,
         alloc_bytes_per_op: alloc.alloc_bytes,
         peak_live_bytes: alloc.peak_live_bytes,
-    }
+    })
 }
 
 fn format_duration_ns(ns: f64) -> String {
@@ -278,54 +345,20 @@ fn results_to_json(results: &[BenchResult]) -> Value {
     })
 }
 
-/// Executes matching benchmarks and writes the text or JSON report to stdout.
-///
-/// # Errors
-/// Returns an error if no benchmarks match `--filter` or writing to stdout fails.
-pub(crate) fn execute(mut cases: Vec<BenchCase>, opts: &CliOptions) -> Result<(), String> {
-    if let Some(filter) = &opts.filter {
-        cases.retain(|case| {
-            case.id.contains(filter.as_str()) || case.suite.contains(filter.as_str())
-        });
-    }
-    if cases.is_empty() {
-        return Err("no benchmark cases matched the requested --filter".to_owned());
-    }
-
-    let mut out = io::stdout().lock();
-    if opts.list {
-        for case in &cases {
-            writeln!(
-                out,
-                "{}\t{}\t(iters={})",
-                case.suite, case.id, case.iterations
-            )
-            .map_err(|err| format!("stdout write failed: {err}"))?;
-        }
-        return Ok(());
-    }
-
-    let results: Vec<BenchResult> = cases
-        .iter_mut()
-        .map(|case| match opts.duration_ms {
-            Some(duration_ms) => run_duration_loop(case, duration_ms),
-            None => measure_case(case, opts.samples),
-        })
-        .collect();
-
-    if opts.json {
-        let payload = serde_json::to_string_pretty(&results_to_json(&results))
-            .map_err(|err| format!("json serialization failed: {err}"))?;
-        writeln!(out, "{payload}").map_err(|err| format!("stdout write failed: {err}"))?;
-        return Ok(());
-    }
-
+fn write_markdown_report(
+    out: &mut impl io::Write,
+    results: &[BenchResult],
+    opts: &CliOptions,
+) -> Result<(), String> {
+    let mode_label = match opts.duration_ms {
+        Some(duration_ms) => format!("duration={duration_ms} ms"),
+        None => format!("samples={}", opts.samples),
+    };
     writeln!(
         out,
-        "Native Rust Core Benchmarks ({}/{}, samples={})",
+        "Native Rust Core Benchmarks ({}/{}, {mode_label})",
         std::env::consts::OS,
         std::env::consts::ARCH,
-        opts.samples
     )
     .map_err(|err| format!("stdout write failed: {err}"))?;
     writeln!(
@@ -335,7 +368,7 @@ pub(crate) fn execute(mut cases: Vec<BenchCase>, opts: &CliOptions) -> Result<()
     .map_err(|err| format!("stdout write failed: {err}"))?;
     writeln!(out, "| --- | --- | ---: | ---: | ---: | ---: | ---: |")
         .map_err(|err| format!("stdout write failed: {err}"))?;
-    for row in &results {
+    for row in results {
         writeln!(
             out,
             "| {} | {} | {} | {} | {} | {} | {} |",
@@ -350,6 +383,68 @@ pub(crate) fn execute(mut cases: Vec<BenchCase>, opts: &CliOptions) -> Result<()
         .map_err(|err| format!("stdout write failed: {err}"))?;
     }
     Ok(())
+}
+
+/// Executes matching benchmark suites lazily and writes the text or JSON report to stdout.
+///
+/// # Errors
+/// Returns an error if no benchmarks match `--filter`, fixture setup or a
+/// benchmark operation fails, or writing to stdout fails.
+pub(crate) fn execute_groups(groups: &[BenchSuiteGroup], opts: &CliOptions) -> Result<(), String> {
+    let filter = opts.filter.as_deref();
+    let matching_meta: Vec<(&'static str, BenchCaseMeta)> = groups
+        .iter()
+        .flat_map(|group| {
+            group
+                .cases
+                .iter()
+                .copied()
+                .filter(move |meta| matches_filter(group.suite, meta.id, filter))
+                .map(move |meta| (group.suite, meta))
+        })
+        .collect();
+    if matching_meta.is_empty() {
+        return Err("no benchmark cases matched the requested --filter".to_owned());
+    }
+
+    let mut out = io::stdout().lock();
+    if opts.list {
+        for (suite, meta) in &matching_meta {
+            writeln!(out, "{suite}\t{}\t(iters={})", meta.id, meta.iterations)
+                .map_err(|err| format!("stdout write failed: {err}"))?;
+        }
+        return Ok(());
+    }
+
+    let mut cases = Vec::new();
+    for group in groups {
+        let group_matches = group
+            .cases
+            .iter()
+            .any(|meta| matches_filter(group.suite, meta.id, filter));
+        if group_matches {
+            group.builder.build(&mut cases)?;
+        }
+    }
+    cases.retain(|case| matches_filter(case.suite, case.id, filter));
+
+    let mut results = Vec::with_capacity(cases.len());
+    for case in &mut cases {
+        let result = match opts.duration_ms {
+            Some(duration_ms) => run_duration_loop(case, duration_ms)?,
+            None => measure_case(case, opts.samples)?,
+        };
+        results.push(result);
+    }
+
+    if opts.json {
+        let payload = serde_json::to_string_pretty(&results_to_json(&results))
+            .map_err(|err| format!("json serialization failed: {err}"))?;
+        writeln!(out, "{payload}").map_err(|err| format!("stdout write failed: {err}"))?;
+        return Ok(());
+    }
+
+    write_markdown_report(&mut out, &results, opts)
 }
 
 #[cfg(test)]
@@ -367,5 +462,18 @@ mod tests {
         assert!(parse_args(["--samples", "0"]).is_err());
         assert!(parse_args(["--duration-ms", "0"]).is_err());
         assert!(parse_args(["--bogus"]).is_err());
+    }
+
+    #[test]
+    fn markdown_header_reports_duration_in_duration_mode() {
+        let mut buf = Vec::new();
+        let opts = CliOptions {
+            duration_ms: Some(2500),
+            ..CliOptions::default()
+        };
+        write_markdown_report(&mut buf, &[], &opts).unwrap();
+        let rendered = String::from_utf8(buf).unwrap();
+        assert!(rendered.contains("duration=2500 ms"));
+        assert!(!rendered.contains("samples="));
     }
 }

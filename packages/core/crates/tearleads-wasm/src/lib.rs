@@ -298,7 +298,11 @@ mod tests {
         let expected_clippy = parse_lint_section(&root_toml, "[workspace.lints.clippy]");
         assert!(!expected_clippy.is_empty());
 
-        for crate_dir in ["crates/tearleads-wasm", "crates/tearleads-native"] {
+        for crate_dir in [
+            "crates/tearleads-wasm",
+            "crates/tearleads-native",
+            "crates/tearleads-bench",
+        ] {
             let crate_toml =
                 fs::read_to_string(workspace_root.join(crate_dir).join("Cargo.toml")).unwrap();
             assert_eq!(
