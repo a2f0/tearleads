@@ -33,9 +33,9 @@ The abstraction maps to production at these seams:
 | `SyncAuthority` | the ancestor's own projection fetched by `ApiClient.getContainerWriterProjection` |
 | `DeviceWrite` | a content write citing the heads `verifyContainerWriterProjection` verified, which the API commits only against the current path through `assertCurrentContainerPath` |
 | `RollbackOk` / `ForkOk` | [`verifyAccessManifestLocalCheckpoint`](../../packages/crypto/src/keying/access/checkpoints.ts) (rollback, equivocation, and a chain that does not extend the checkpoint); [`verifyPrincipalPolicyCheckpoint`](../../packages/crypto/src/keying/principalPolicy/principalPolicyCheckpoint.ts) |
-| `CitationOk` | [`assertCitedAncestorsDoNotRegress`](../../packages/client-sdk/src/data/keyingProjectionVerification/container/containerAncestorCitations.ts); [`verifyPrincipalPolicyExternalAuthorityProgress`](../../packages/crypto/src/keying/principalPolicy/principalPolicyExternalAuthority.ts) |
+| `CitationOk` | [`assertCitedAncestorsDoNotRegress`](../../packages/client-sdk/src/data/keyingProjectionVerification/container/containerAncestorCitations.ts); [`verifyPrincipalPolicyBundle`](../../packages/crypto/src/keying/principalPolicy/principalPolicy.ts) and [`verifyPrincipalHistoryPage`](../../packages/crypto/src/keying/principalPolicyHistory/principalPolicyHistoryPage.ts) |
 | `ServedAuthorityOk` | [`assertServedAncestorsDescendFromCitations`](../../packages/client-sdk/src/data/keyingProjectionVerification/container/containerAncestorCitations.ts) on a checkpoint-enforced current path |
-| `SignerOk` | the signer authorized by [`verifyContainerAccessManifest`](../../packages/crypto/src/keying/containerAccess/containerAccess.ts) against the path [`resolveCitedAncestorPath`](../../packages/client-sdk/src/data/keyingProjectionVerification/container/containerAncestorCitations.ts) rebuilds from the event's citations; [`verifyDocumentLinkSetManifest`](../../packages/crypto/src/keying/documentAccess/documentAccess.ts) against the linked-container paths a document event cites; [`externalAuthorityIncludesAdminSigner`](../../packages/crypto/src/keying/principalPolicy/principalPolicyExternalAuthority.ts) |
+| `SignerOk` | the signer authorized by [`verifyContainerAccessManifest`](../../packages/crypto/src/keying/containerAccess/containerAccess.ts) against the path [`resolveCitedAncestorPath`](../../packages/client-sdk/src/data/keyingProjectionVerification/container/containerAncestorCitations.ts) rebuilds from the event's citations; [`verifyDocumentLinkSetManifest`](../../packages/crypto/src/keying/documentAccess/documentAccess.ts) against the linked-container paths a document event cites; [`verifyPrincipalPolicyBundle`](../../packages/crypto/src/keying/principalPolicy/principalPolicy.ts) and [`verifyPrincipalHistoryPage`](../../packages/crypto/src/keying/principalPolicyHistory/principalPolicyHistoryPage.ts) |
 
 Container authorization can also flow through a group: its signed policy
 reference supplies the signer's membership at commit. The group projection
@@ -67,7 +67,7 @@ committing new work.
 `StaleHeadOk` and `StaleChainOk` have no production seam by design. The first
 requires a head newer than the device's checkpoint to cite the served current
 authority head. The second requires every chain entry newer than the
-checkpoint to cite it, a rule `verifyPrincipalPolicyExternalAuthorityProgress`
+checkpoint to cite it, a rule external-authority progress verification
 does not apply. Both stay in the model as parameters, `FALSE` in every
 registered configuration, so the negative controls below can show what each
 would cost.

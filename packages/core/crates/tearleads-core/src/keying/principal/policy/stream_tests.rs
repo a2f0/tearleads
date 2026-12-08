@@ -250,13 +250,13 @@ fn multi_chunk_streaming_verifies_current_and_rejects_replay_and_out_of_order() 
     );
     let m_bob = member_json("bob", "member", &fx.fp);
     let p_c1 = step_ok(&format!(
-        r#"{{"kind":"projection","items":[{}],"queryAdminUserIds":["alice","bob"],"more":true}}"#,
+        r#"{{"kind":"projection","items":[{}],"queryUserIds":["alice","bob"],"more":true}}"#,
         fx.m_alice
     ));
     let p_carry = json_str(&p_c1, "carry");
     let proj_h = json_str(
         &step_ok(&format!(
-            r#"{{"kind":"projection","items":[{m_bob}],"carry":"{p_carry}","queryAdminUserIds":["alice","bob"],"more":false}}"#
+            r#"{{"kind":"projection","items":[{m_bob}],"carry":"{p_carry}","queryUserIds":["alice","bob"],"more":false}}"#
         )),
         "summary",
     );
@@ -314,9 +314,11 @@ fn multi_chunk_streaming_verifies_current_and_rejects_replay_and_out_of_order() 
         })
         .unwrap()
         .unwrap();
-        assert_eq!(verified.member_count, 2);
-        assert!(verified.is_admin("alice"));
-        assert!(!verified.is_admin("bob"));
+        assert_eq!(verified.member_count(), 2);
+        assert_eq!(verified.is_admin("alice"), Ok(true));
+        assert_eq!(verified.is_admin("bob"), Ok(false));
+        assert_eq!(verified.bundle_for("alice"), Ok(Some(fx.fp.as_str())));
+        assert!(verified.is_admin("unqueried").is_err());
         Ok(())
     })
     .unwrap()
@@ -465,6 +467,7 @@ fn cross_chunk_duplicates_precedence_and_fail_closed_chain_walk() {
         Some(step_principal_policy_response::Outcome::Refusal(_))
     ));
 
+    // Detached initial entry without querying signer fails closed; with query succeeds.
     let fc_entry = format!(
         r#"{{"state":{},"detachedProjection":"{}","detachedGrants":"{}"}}"#,
         fx.state,
@@ -484,7 +487,7 @@ fn cross_chunk_duplicates_precedence_and_fail_closed_chain_walk() {
         let err = walk.admit(&entry, None).unwrap_err();
         assert_eq!(
             err.message,
-            "detached policy entries require streamed chain transitions"
+            "detached projection did not query required user"
         );
         Ok(())
     })

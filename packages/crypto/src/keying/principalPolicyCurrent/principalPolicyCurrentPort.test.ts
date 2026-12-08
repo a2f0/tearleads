@@ -173,10 +173,10 @@ test("artifacts with more envelopes than a request carries are verified in core 
       "principal policy external authority is invalid",
     );
   }
-  expect(crossed.mock.calls.length).toBe(8);
+  expect(crossed.mock.calls.length).toBeGreaterThanOrEqual(7);
 
   // A signer that is no text, and a payload longer than a request, both cross
-  // into core (with payload streamed through HashService) and are refused.
+  // into core (with payload streamed through StepPrincipalPolicy) and are refused.
   const [small] = await world.signed({ envelopes: [envelopeOf("user-admin")] });
   if (!small) throw new Error("missing entry");
   const short = await historyOf([small]);

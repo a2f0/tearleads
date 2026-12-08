@@ -3,10 +3,11 @@
 use core::cmp::Ordering;
 
 use super::super::{PreviousStateHash, PrincipalContainerGrant, PrincipalProjectionMember};
-use super::entry::PolicyChainEntry;
+use super::entry::{EntryGrants, EntryProjection, PolicyChainEntry};
 use super::same_number;
+use super::stream_store::take_detached_diff;
 use crate::canonical::compare_canonical_strings;
-use crate::keying::{KeyingRefusal, KeyingVerificationCode};
+use crate::keying::{KeyingRefusal, KeyingResult, KeyingVerificationCode, refuse_error};
 
 /// `PrincipalPolicyTransitionMismatchCode`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -158,46 +159,133 @@ fn changes_an_identity(
     })
 }
 
-/// `getPrincipalPolicyTransitionMismatch`: why `current` may not follow
-/// `previous`, or `None` if it may.
-#[must_use]
-pub fn principal_policy_transition_mismatch(
+fn header_transition_mismatch(
     previous: &PolicyChainEntry<'_>,
     current: &PolicyChainEntry<'_>,
-) -> Option<TransitionMismatchCode> {
+) -> Result<(bool, bool), TransitionMismatchCode> {
     use TransitionMismatchCode as Code;
     let (before, now) = (&previous.state, &current.state);
     if now.principal_type != before.principal_type || now.principal_id != before.principal_id {
-        return Some(Code::PrincipalMismatch);
+        return Err(Code::PrincipalMismatch);
     }
     if !same_number(now.version, before.version + 1.0) {
-        return Some(Code::VersionNotContiguous);
+        return Err(Code::VersionNotContiguous);
     }
     if now.prev_state_hash != PreviousStateHash::Hash(previous.state_hash) {
-        return Some(Code::PreviousHashMismatch);
+        return Err(Code::PreviousHashMismatch);
     }
     if now.key_epoch < before.key_epoch {
-        return Some(Code::KeyEpochDecrease);
+        return Err(Code::KeyEpochDecrease);
     }
     if now.key_epoch > before.key_epoch + 1.0 {
-        return Some(Code::KeyEpochJump);
+        return Err(Code::KeyEpochJump);
     }
     let key_changed = now.encapsulation_public_key != before.encapsulation_public_key
         || now.key_fingerprint != before.key_fingerprint;
     let same_epoch = same_number(now.key_epoch, before.key_epoch);
     if same_epoch && key_changed {
-        return Some(Code::KeyChangeWithoutEpoch);
+        return Err(Code::KeyChangeWithoutEpoch);
     }
     if now.key_epoch > before.key_epoch && !key_changed {
-        return Some(Code::EpochAdvanceWithoutKeyMaterial);
+        return Err(Code::EpochAdvanceWithoutKeyMaterial);
     }
-    let not_rotated = now.key_epoch <= before.key_epoch;
-    if shrinks(&previous.projection, &current.projection) && (not_rotated || !key_changed) {
-        return Some(Code::ShrinkWithoutKeyRotation);
+    Ok((now.key_epoch <= before.key_epoch, key_changed))
+}
+
+/// Transition verification supporting both inline and core-authenticated
+/// detached entries. Fails closed if a required detached diff handle is
+/// missing, invalid, consumed, or bound to different collection roots.
+pub(super) fn check_policy_transition(
+    previous: &PolicyChainEntry<'_>,
+    current: &PolicyChainEntry<'_>,
+) -> KeyingResult<()> {
+    let (not_rotated, key_changed) = match header_transition_mismatch(previous, current) {
+        Ok(flags) => flags,
+        Err(code) => return Err(code.refusal()),
+    };
+    let (shrunk, identity_changed) = match (&previous.projection, &current.projection) {
+        (
+            EntryProjection::Inline { members: prev, .. },
+            EntryProjection::Inline { members: curr, .. },
+        ) => (shrinks(prev, curr), changes_an_identity(prev, curr)),
+        _ if previous.state.projection_root == current.state.projection_root => (false, false),
+        _ => {
+            let Some(handle) = current.detached_projection_diff else {
+                return refuse_error("detached projection transition requires diff handle");
+            };
+            let diff = take_detached_diff(handle, false)??;
+            if diff.prev_root != previous.state.projection_root
+                || diff.curr_root != current.state.projection_root
+            {
+                return refuse_error("detached projection diff roots do not match entries");
+            }
+            (diff.flag_a, diff.flag_b)
+        }
+    };
+    if shrunk && (not_rotated || !key_changed) {
+        return Err(TransitionMismatchCode::ShrinkWithoutKeyRotation.refusal());
     }
-    if drops_a_grant(&previous.grants, &current.grants) && not_rotated {
-        return Some(Code::GrantRemovalWithoutKeyRotation);
+    if not_rotated {
+        let dropped = match (&previous.grants, &current.grants) {
+            (
+                EntryGrants::Inline { grants: prev, .. },
+                EntryGrants::Inline { grants: curr, .. },
+            ) => drops_a_grant(prev, curr),
+            _ if previous.state.grant_root == current.state.grant_root => false,
+            _ => {
+                let Some(handle) = current.detached_grants_diff else {
+                    return refuse_error("detached grants transition requires diff handle");
+                };
+                let diff = take_detached_diff(handle, true)??;
+                if diff.prev_root != previous.state.grant_root
+                    || diff.curr_root != current.state.grant_root
+                {
+                    return refuse_error("detached grants diff roots do not match entries");
+                }
+                diff.flag_a
+            }
+        };
+        if dropped {
+            return Err(TransitionMismatchCode::GrantRemovalWithoutKeyRotation.refusal());
+        }
     }
-    changes_an_identity(&previous.projection, &current.projection)
-        .then_some(Code::MemberIdentityChanged)
+    if identity_changed {
+        return Err(TransitionMismatchCode::MemberIdentityChanged.refusal());
+    }
+    Ok(())
+}
+
+/// `getPrincipalPolicyTransitionMismatch`: why inline `current` may not follow
+/// inline `previous`, or `None` if it may.
+#[must_use]
+pub fn principal_policy_transition_mismatch(
+    previous: &PolicyChainEntry<'_>,
+    current: &PolicyChainEntry<'_>,
+) -> Option<TransitionMismatchCode> {
+    let (not_rotated, key_changed) = match header_transition_mismatch(previous, current) {
+        Ok(flags) => flags,
+        Err(code) => return Some(code),
+    };
+    let (
+        EntryProjection::Inline {
+            members: prev_p, ..
+        },
+        EntryProjection::Inline {
+            members: curr_p, ..
+        },
+    ) = (&previous.projection, &current.projection)
+    else {
+        return None;
+    };
+    if shrinks(prev_p, curr_p) && (not_rotated || !key_changed) {
+        return Some(TransitionMismatchCode::ShrinkWithoutKeyRotation);
+    }
+    if let (EntryGrants::Inline { grants: prev_g, .. }, EntryGrants::Inline { grants: curr_g, .. }) =
+        (&previous.grants, &current.grants)
+        && drops_a_grant(prev_g, curr_g)
+        && not_rotated
+    {
+        return Some(TransitionMismatchCode::GrantRemovalWithoutKeyRotation);
+    }
+    changes_an_identity(prev_p, curr_p).then_some(TransitionMismatchCode::MemberIdentityChanged)
 }

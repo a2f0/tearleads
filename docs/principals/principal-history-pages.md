@@ -31,10 +31,11 @@ the signature checks stay in `@tearleads/crypto`, which hands the core what the
 page is accepted behind and publishes nothing the core answers before the
 page's last signature passes. A page longer than one keying request (512 KiB)
 crosses in runs of its entries and is refused in the order a single request
-refuses it. A page that cannot cross that way, because one entry does not fit a
-request beside the entry before it (two entries of about 1,500 members each),
-is verified by the TypeScript checks in
-[`principalPolicyHistoryPageOversized.ts`](../../packages/crypto/src/keying/principalPolicyHistory/principalPolicyHistoryPageOversized.ts).
+refuses it. Entries, transition diffs, external authorities, and signer keys
+that do not fit a single request stream through `StepPrincipalPolicy` into
+detached handles via
+[`principalPolicyHistoryPageDetached.ts`](../../packages/crypto/src/keying/principalPolicyHistory/principalPolicyHistoryPageDetached.ts),
+so every page still verifies inside `@tearleads/core`.
 
 Between pages it retains an index frontier (at most 53 hashes), the latest
 checked entry, the most recent external admin citation, the observed

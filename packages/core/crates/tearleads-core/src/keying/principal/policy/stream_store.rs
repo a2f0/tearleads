@@ -1,17 +1,17 @@
 //! Process-local bounded handle store for `StepPrincipalPolicy` carries and
 //! finalized detached summaries.
 //!
-//! Storing carries and summaries inside Rust memory behind single-use opaque
-//! handles ensures no caller can forge, mutate, replay, or suppress streamed
-//! roots, counts, admin lists, duplicate flags, or deferred refusals.
+//! Storing carries and summaries inside Rust memory behind sequential `u64`
+//! single-use handles ensures a caller cannot mutate, replay, or suppress
+//! streamed roots, counts, member lookups, transition flags, or deferred
+//! refusals; every summary root is bound to the signed state that consumes it.
 
 use std::sync::{Mutex, PoisonError};
 
 use super::super::items::PrincipalCollectionKind;
 use crate::keying::{JsValue, KeyingResult, refuse_error};
 
-const MAX_STORED_CARRIES: usize = 64;
-const MAX_STORED_SUMMARIES: usize = 256;
+const MAX_STORED_ENTRIES: usize = 320;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum CollectionStep {
@@ -40,7 +40,27 @@ pub(super) struct DetachedProjectionSummary {
     pub(super) membership_root: String,
     pub(super) member_count: usize,
     pub(super) duplicate_seen: bool,
-    pub(super) matched_admins: Vec<String>,
+    /// Exact user IDs checked across every chunk of this stream.
+    pub(super) queried_users: Vec<String>,
+    /// Flat triples `[user_id, "1" | "", identity_bundle_fingerprint]` for queried members.
+    pub(super) matched_triples: Vec<String>,
+}
+
+/// Core-owned summary of a streamed projection or grants transition diff.
+pub(super) struct DetachedDiff {
+    pub(super) is_grants: bool,
+    pub(super) prev_root: String,
+    pub(super) curr_root: String,
+    pub(super) flag_a: bool,
+    pub(super) flag_b: bool,
+}
+
+/// Detached signer key set stored as parallel `Vec<String>` (`[uid, fp, ...]`)
+/// and `Vec<Vec<u8>>` (`[public_key, ...]`) to avoid extra `Vec` monomorphizations.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(super) struct DetachedSignerKeys {
+    pub(super) meta: Vec<String>,
+    pub(super) keys: Vec<Vec<u8>>,
 }
 
 pub(super) enum CarryState {
@@ -51,79 +71,76 @@ pub(super) enum CarryState {
         last_key: String,
         count: usize,
         dup: bool,
-        admins: Vec<String>,
+        queried: Vec<String>,
+        matched: Vec<String>,
     },
-    Payload {
-        hash_state: Vec<u8>,
+    Diff {
+        is_grants: bool,
+        prev_hash: Option<Vec<u8>>,
+        curr_hash: Option<Vec<u8>>,
+        last_key: String,
+        flag_a: bool,
+        flag_b: bool,
     },
+    SignerKeys(DetachedSignerKeys),
+    Payload(Vec<u8>),
 }
 
 pub(super) enum DetachedSummary {
-    Projection(DetachedProjectionSummary),
+    Projection(KeyingResult<DetachedProjectionSummary>),
     Grants(KeyingResult<(String, usize)>),
     MemberEnvelopes(KeyingResult<(String, String)>),
+    Diff(KeyingResult<DetachedDiff>),
+    SignerKeys(DetachedSignerKeys),
     PayloadHash(String),
+}
+
+enum StoredEntry {
+    Carry(CarryState),
+    Summary(DetachedSummary),
 }
 
 struct StepStore {
     next_id: u64,
-    carries: Vec<(u64, CarryState)>,
-    summaries: Vec<(u64, DetachedSummary)>,
+    entries: Vec<(u64, StoredEntry)>,
 }
 
 impl StepStore {
     const fn new() -> Self {
         Self {
             next_id: 1,
-            carries: Vec::new(),
-            summaries: Vec::new(),
+            entries: Vec::new(),
         }
     }
 
-    fn alloc_id(&mut self) -> u64 {
+    fn insert(&mut self, entry: StoredEntry) -> u64 {
+        if self.entries.len() >= MAX_STORED_ENTRIES {
+            self.entries.remove(0);
+        }
         let id = self.next_id;
         self.next_id = self.next_id.wrapping_add(1).max(1);
+        self.entries.push((id, entry));
         id
     }
 
-    fn insert_carry(&mut self, state: CarryState) -> u64 {
-        if self.carries.len() >= MAX_STORED_CARRIES {
-            self.carries.remove(0);
-        }
-        let id = self.alloc_id();
-        self.carries.push((id, state));
-        id
-    }
-
-    fn take_carry(&mut self, id: u64) -> Option<CarryState> {
-        let pos = self.carries.iter().position(|(stored, _)| *stored == id)?;
-        Some(self.carries.remove(pos).1)
-    }
-
-    fn insert_summary(&mut self, summary: DetachedSummary) -> u64 {
-        if self.summaries.len() >= MAX_STORED_SUMMARIES {
-            self.summaries.remove(0);
-        }
-        let id = self.alloc_id();
-        self.summaries.push((id, summary));
-        id
-    }
-
-    fn take_summary(&mut self, id: u64) -> Option<DetachedSummary> {
-        let pos = self
-            .summaries
-            .iter()
-            .position(|(stored, _)| *stored == id)?;
-        Some(self.summaries.remove(pos).1)
+    fn take(&mut self, id: u64) -> Option<StoredEntry> {
+        let pos = self.entries.iter().position(|(stored, _)| *stored == id)?;
+        Some(self.entries.remove(pos).1)
     }
 }
 
 static STEP_STORE: Mutex<Option<StepStore>> = Mutex::new(None);
 
-fn with_store<T>(f: impl FnOnce(&mut StepStore) -> T) -> T {
+#[inline(never)]
+fn store_insert(entry: StoredEntry) -> u64 {
     let mut guard = STEP_STORE.lock().unwrap_or_else(PoisonError::into_inner);
-    let store = guard.get_or_insert_with(StepStore::new);
-    f(store)
+    guard.get_or_insert_with(StepStore::new).insert(entry)
+}
+
+#[inline(never)]
+fn store_take(id: u64) -> Option<StoredEntry> {
+    let mut guard = STEP_STORE.lock().unwrap_or_else(PoisonError::into_inner);
+    guard.get_or_insert_with(StepStore::new).take(id)
 }
 
 pub(super) fn parse_handle_id(value: JsValue<'_>) -> Option<u64> {
@@ -134,59 +151,119 @@ pub(super) fn parse_handle_id(value: JsValue<'_>) -> Option<u64> {
 }
 
 pub(super) fn insert_carry(state: CarryState) -> u64 {
-    with_store(|store| store.insert_carry(state))
+    store_insert(StoredEntry::Carry(state))
 }
 
 pub(super) fn take_carry(id: u64) -> Option<CarryState> {
-    with_store(|store| store.take_carry(id))
+    match store_take(id) {
+        Some(StoredEntry::Carry(state)) => Some(state),
+        _ => None,
+    }
 }
 
 pub(super) fn insert_summary(summary: DetachedSummary) -> u64 {
-    with_store(|store| store.insert_summary(summary))
+    store_insert(StoredEntry::Summary(summary))
+}
+
+#[inline(never)]
+fn take_summary(
+    id: Option<u64>,
+    invalid_msg: &str,
+    missing_msg: &str,
+) -> KeyingResult<DetachedSummary> {
+    let Some(id) = id else {
+        return refuse_error(invalid_msg);
+    };
+    match store_take(id) {
+        Some(StoredEntry::Summary(summary)) => Ok(summary),
+        _ => refuse_error(missing_msg),
+    }
 }
 
 pub(super) fn take_detached_projection(
     value: JsValue<'_>,
-) -> KeyingResult<DetachedProjectionSummary> {
-    let Some(id) = parse_handle_id(value) else {
-        return refuse_error("detached projection handle is invalid");
-    };
-    match with_store(|store| store.take_summary(id)) {
-        Some(DetachedSummary::Projection(summary)) => Ok(summary),
-        _ => refuse_error("unknown or consumed detached projection handle"),
+) -> KeyingResult<KeyingResult<DetachedProjectionSummary>> {
+    const MISSING: &str = "unknown or consumed detached projection handle";
+    match take_summary(
+        parse_handle_id(value),
+        "detached projection handle is invalid",
+        MISSING,
+    )? {
+        DetachedSummary::Projection(summary) => Ok(summary),
+        _ => refuse_error(MISSING),
     }
 }
 
 pub(super) fn take_detached_grants(
     value: JsValue<'_>,
 ) -> KeyingResult<KeyingResult<(String, usize)>> {
-    let Some(id) = parse_handle_id(value) else {
-        return refuse_error("detached grants handle is invalid");
-    };
-    match with_store(|store| store.take_summary(id)) {
-        Some(DetachedSummary::Grants(summary)) => Ok(summary),
-        _ => refuse_error("unknown or consumed detached grants handle"),
+    const MISSING: &str = "unknown or consumed detached grants handle";
+    match take_summary(
+        parse_handle_id(value),
+        "detached grants handle is invalid",
+        MISSING,
+    )? {
+        DetachedSummary::Grants(summary) => Ok(summary),
+        _ => refuse_error(MISSING),
     }
 }
 
 pub(super) fn take_detached_envelopes(
     value: JsValue<'_>,
 ) -> KeyingResult<KeyingResult<(String, String)>> {
-    let Some(id) = parse_handle_id(value) else {
-        return refuse_error("detached member envelopes handle is invalid");
+    const MISSING: &str = "unknown or consumed detached member envelopes handle";
+    match take_summary(
+        parse_handle_id(value),
+        "detached member envelopes handle is invalid",
+        MISSING,
+    )? {
+        DetachedSummary::MemberEnvelopes(summary) => Ok(summary),
+        _ => refuse_error(MISSING),
+    }
+}
+
+pub(super) fn take_detached_diff(
+    id: Option<u64>,
+    is_grants: bool,
+) -> KeyingResult<KeyingResult<DetachedDiff>> {
+    let (invalid, missing) = if is_grants {
+        (
+            "detached grants diff handle is invalid",
+            "unknown or consumed detached grants diff handle",
+        )
+    } else {
+        (
+            "detached projection diff handle is invalid",
+            "unknown or consumed detached projection diff handle",
+        )
     };
-    match with_store(|store| store.take_summary(id)) {
-        Some(DetachedSummary::MemberEnvelopes(summary)) => Ok(summary),
-        _ => refuse_error("unknown or consumed detached member envelopes handle"),
+    match take_summary(id, invalid, missing)? {
+        DetachedSummary::Diff(Ok(diff)) if diff.is_grants == is_grants => Ok(Ok(diff)),
+        DetachedSummary::Diff(Err(refusal)) => Ok(Err(refusal)),
+        _ => refuse_error(missing),
+    }
+}
+
+pub(super) fn take_detached_signer_keys(value: JsValue<'_>) -> KeyingResult<DetachedSignerKeys> {
+    const MISSING: &str = "unknown or consumed detached signer keys handle";
+    match take_summary(
+        parse_handle_id(value),
+        "detached signer keys handle is invalid",
+        MISSING,
+    )? {
+        DetachedSummary::SignerKeys(keys) => Ok(keys),
+        _ => refuse_error(MISSING),
     }
 }
 
 pub(super) fn take_detached_payload_hash(value: JsValue<'_>) -> KeyingResult<String> {
-    let Some(id) = parse_handle_id(value) else {
-        return refuse_error("detached payload hash handle is invalid");
-    };
-    match with_store(|store| store.take_summary(id)) {
-        Some(DetachedSummary::PayloadHash(hash)) => Ok(hash),
-        _ => refuse_error("unknown or consumed detached payload hash handle"),
+    const MISSING: &str = "unknown or consumed detached payload hash handle";
+    match take_summary(
+        parse_handle_id(value),
+        "detached payload hash handle is invalid",
+        MISSING,
+    )? {
+        DetachedSummary::PayloadHash(hash) => Ok(hash),
+        _ => refuse_error(MISSING),
     }
 }

@@ -1,10 +1,20 @@
-import type { PrincipalStateMemberEnvelope } from "../../principalState/principalStateTypes";
+import { bytesToBase64 } from "@tearleads/encoding";
+import { compareCanonicalStrings } from "../../primitives/canonicalOrdering";
+import type {
+  PrincipalContainerGrant,
+  PrincipalProjectionMember,
+  PrincipalStateMemberEnvelope,
+} from "../../principalState/principalStateTypes";
 import { encodeArtifactJson } from "../core/artifactJson";
 import { principalKeyingClient } from "../core/principalKeyingClient";
 import {
+  artifactIfItFits,
+  bytesOf,
   ENVELOPE_FIELDS,
   HEAD_FIELDS,
   pickAuthority,
+  pickGrant,
+  pickMember,
 } from "./principalPolicyCrossing";
 import type { PrincipalPolicyExternalAuthority } from "./principalPolicyExternalAuthorityTypes";
 import { isObject, pick, pickFields } from "./principalPolicyStateCrossing";
@@ -20,14 +30,20 @@ import {
   weightOf,
   wellFormedUnique,
 } from "./principalPolicyStreamCrossing";
-import type { PrincipalPolicyMemberEnvelopes } from "./principalPolicyTypes";
+import type {
+  PrincipalPolicyMemberEnvelopes,
+  PrincipalPolicySignerPublicKey,
+} from "./principalPolicyTypes";
 
 /*
  * Bounded streaming helpers for principal-policy side artifacts: member
- * envelopes, payload ciphertexts, and external authorities.
+ * envelopes, payload ciphertexts, external authorities, transition diffs,
+ * and detached signer key sets.
  */
 
 const ENVELOPE_RUN_COUNT = 48;
+const SIGNER_KEY_RUN_COUNT = 64;
+const DIFF_TEXT_BUDGET = 320 * 1024;
 // Worst-case JSON escaping expands one UTF-16 code unit to 6 bytes (48k * 6 < 512 KiB).
 const PAYLOAD_UTF16_SLICE = 48_000;
 
@@ -187,4 +203,198 @@ export function compactExternalAuthorityInCore(
       compactAuthorityState(state, query),
     ),
   };
+}
+
+interface TaggedDiffItem<T> {
+  readonly side: 0 | 1;
+  readonly item: T;
+  readonly key: string;
+  readonly weight: number;
+}
+
+function diffChunkLimit<T>(merged: readonly TaggedDiffItem<T>[]): number {
+  let limit = 0;
+  let weight = 0;
+  while (limit < merged.length && limit < SMALL_RUN_COUNT) {
+    const entry = merged[limit];
+    if (!entry) break;
+    if (limit > 0 && weight + entry.weight > DIFF_TEXT_BUDGET) break;
+    weight += entry.weight;
+    limit += 1;
+  }
+  return limit;
+}
+
+function alignDiffCount<T>(
+  merged: readonly TaggedDiffItem<T>[],
+  count: number,
+  minCount: number,
+): number {
+  if (count >= merged.length) return count;
+  const nextKey = merged[count]?.key;
+  let aligned = count;
+  while (aligned > 0 && merged[aligned - 1]?.key === nextKey) {
+    aligned -= 1;
+  }
+  return aligned === 0 ? Math.min(minCount, merged.length) : aligned;
+}
+
+function splitDiffSides<T>(slice: readonly TaggedDiffItem<T>[]): {
+  readonly prev: T[];
+  readonly curr: T[];
+} {
+  const prev: T[] = [];
+  const curr: T[] = [];
+  for (const entry of slice) {
+    if (entry.side === 0) prev.push(entry.item);
+    else curr.push(entry.item);
+  }
+  return { prev, curr };
+}
+
+function nextDiffPayload<T>(
+  kind: "projection_diff" | "grants_diff",
+  merged: readonly TaggedDiffItem<T>[],
+  carry: string | undefined,
+): { readonly count: number; readonly payload: unknown } {
+  // Never split a matching prev/curr key pair across chunks.
+  const minCount =
+    merged.length >= 2 && merged[0]?.key === merged[1]?.key ? 2 : 1;
+  let count = Math.max(minCount, diffChunkLimit(merged));
+  while (count >= minCount) {
+    const aligned = alignDiffCount(merged, count, minCount);
+    const { prev, curr } = splitDiffSides(merged.slice(0, aligned));
+    const payload = {
+      kind,
+      prev,
+      curr,
+      carry,
+      more: aligned < merged.length,
+    };
+    if (artifactIfItFits(payload)) {
+      return { count: aligned, payload };
+    }
+    if (count === minCount) break;
+    count = Math.max(minCount, Math.floor(count / 2));
+  }
+  return STEP_BOUND.refuseOversize();
+}
+
+function streamOrderedDiff<T>(
+  kind: "projection_diff" | "grants_diff",
+  prevItems: readonly T[],
+  currItems: readonly T[],
+  pickItem: (item: T) => T,
+  keyOf: (item: T) => unknown,
+): string {
+  if (
+    !Array.isArray(prevItems) ||
+    !Array.isArray(currItems) ||
+    (prevItems.length === 0 && currItems.length === 0)
+  ) {
+    const res = runPolicyStep({
+      kind,
+      prev: Array.isArray(prevItems) ? [] : prevItems,
+      curr: Array.isArray(currItems) ? [] : currItems,
+      more: false,
+    });
+    return requireSummary(res, kind);
+  }
+  const prevSorted = sortByKey(prevItems, pickItem, keyOf);
+  const currSorted = sortByKey(currItems, pickItem, keyOf);
+  const merged: TaggedDiffItem<T>[] = [
+    ...prevSorted.map((entry) => ({ side: 0 as const, ...entry })),
+    ...currSorted.map((entry) => ({ side: 1 as const, ...entry })),
+  ];
+  merged.sort(
+    (left, right) =>
+      compareCanonicalStrings(left.key, right.key) || left.side - right.side,
+  );
+  let rest: readonly TaggedDiffItem<T>[] = merged;
+  let carry: string | undefined;
+  while (rest.length > 0) {
+    const step = nextDiffPayload(kind, rest, carry);
+    const res = runPolicyStep(step.payload);
+    if (res.summary !== undefined) {
+      return res.summary;
+    }
+    if (!res.carry) {
+      throw new Error(`@tearleads/core omitted ${kind} carry handle`);
+    }
+    rest = rest.slice(step.count);
+    carry = res.carry;
+  }
+  throw new Error(`@tearleads/core did not finalize ${kind} stream`);
+}
+
+/** Stream a canonical merge-join projection transition diff in Rust. */
+export function streamDetachedProjectionDiff(
+  prev: readonly PrincipalProjectionMember[],
+  curr: readonly PrincipalProjectionMember[],
+): string {
+  return streamOrderedDiff("projection_diff", prev, curr, pickMember, (m) =>
+    isObject(m) ? m.userId : "",
+  );
+}
+
+/** Stream a canonical merge-join grants transition diff in Rust. */
+export function streamDetachedGrantsDiff(
+  prev: readonly PrincipalContainerGrant[],
+  curr: readonly PrincipalContainerGrant[],
+): string {
+  return streamOrderedDiff("grants_diff", prev, curr, pickGrant, (g) =>
+    isObject(g) ? g.containerId : "",
+  );
+}
+
+/** Stream signer public keys into a core-owned detached handle. */
+export function streamDetachedSignerKeys(
+  signerPublicKeys: readonly PrincipalPolicySignerPublicKey[],
+): string {
+  if (!Array.isArray(signerPublicKeys) || signerPublicKeys.length === 0) {
+    const res = runPolicyStep({
+      kind: "signer_keys",
+      items: signerPublicKeys,
+      more: false,
+    });
+    return requireSummary(res, "signer keys");
+  }
+  const prepared: { readonly item: unknown; readonly weight: number }[] = [];
+  for (let index = 0; index < signerPublicKeys.length; index += 1) {
+    const signer = signerPublicKeys[index];
+    if (!isObject(signer)) {
+      prepared.push({ item: signer, weight: 8 });
+      continue;
+    }
+    const { signingPublicKey } = signer;
+    const keyBytes = bytesOf(signingPublicKey);
+    const publicKeyBase64 =
+      keyBytes.byteLength > 0 ? bytesToBase64(keyBytes) : "";
+    const item = {
+      ...pickFields(signer, ["userId", "signingKeyFingerprint"]),
+      publicKeyBase64,
+    };
+    prepared.push({ item, weight: weightOf(item) });
+  }
+  let rest: readonly { readonly item: unknown; readonly weight: number }[] =
+    prepared;
+  let carry: string | undefined;
+  while (rest.length > 0) {
+    const chunk = nextChunk(rest, SIGNER_KEY_RUN_COUNT, (items, more) => ({
+      kind: "signer_keys",
+      items,
+      carry,
+      more,
+    }));
+    const res = runPolicyStep(chunk.payload);
+    if (res.summary !== undefined) {
+      return res.summary;
+    }
+    if (!res.carry) {
+      throw new Error("@tearleads/core omitted signer keys carry handle");
+    }
+    rest = rest.slice(chunk.items.length);
+    carry = res.carry;
+  }
+  throw new Error("@tearleads/core did not finalize signer keys stream");
 }

@@ -38,6 +38,9 @@ pub struct PolicyChainInput<'t, 'k> {
     pub signers: JsValue<'t>,
     /// Each signer's public key, at its signer's place.
     pub signer_public_keys: &'k [Vec<u8>],
+    /// Detached signer-keys handle from `StepPrincipalPolicy`, mutually
+    /// exclusive with `signer_public_keys`.
+    pub detached_signer_keys: Option<JsValue<'t>>,
     /// `externalAuthority`.
     pub external_authority: JsValue<'t>,
     /// `expectedReference`.
@@ -233,7 +236,11 @@ pub fn verify_principal_policy<'t>(
     obligations: &mut Obligations,
 ) -> KeyingResult<VerifiedPolicyChain<'t>> {
     let before_signatures = || {
-        let keys = PolicySignerKeys::read(input.signers, input.signer_public_keys)?;
+        let keys = PolicySignerKeys::read_or_detached(
+            input.signers,
+            input.signer_public_keys,
+            input.detached_signer_keys,
+        )?;
         Ok((keys, verify_chain(input)?))
     };
     let (keys, chain) = before_signatures().map_err(as_verifier_refusal)?;

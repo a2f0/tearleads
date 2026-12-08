@@ -9,6 +9,7 @@ use std::borrow::Cow;
 use super::super::PrincipalStateMember;
 use super::super::collection::{RunError, normalize_run, out_of_order, write_items};
 use super::super::items::Normalized;
+use super::stream_chain::{step_diff, step_signer_keys};
 use super::stream_store::{
     CarryState, CollectionStep, DetachedProjectionSummary, DetachedSummary, insert_carry,
     insert_summary, parse_handle_id, take_carry,
@@ -20,7 +21,7 @@ use crate::keying::{
 };
 use crate::{CoreError, encode_lower_hex};
 
-fn bad_step(message: &str) -> CoreError {
+pub(super) fn bad_step(message: &str) -> CoreError {
     CoreError::InvalidArgument(message.to_owned())
 }
 
@@ -70,7 +71,11 @@ fn write_order(out: &mut String, order: &[usize]) -> Result<(), CoreError> {
     Ok(())
 }
 
-fn format_handle_json(order: Option<&[usize]>, field: &str, id: u64) -> Result<String, CoreError> {
+pub(super) fn format_handle_json(
+    order: Option<&[usize]>,
+    field: &str,
+    id: u64,
+) -> Result<String, CoreError> {
     let mut out = String::from("{");
     if let Some(order) = order {
         out.push_str(r#""order":"#);
@@ -85,7 +90,7 @@ fn format_handle_json(order: Option<&[usize]>, field: &str, id: u64) -> Result<S
     Ok(out)
 }
 
-fn read_bool(value: JsValue<'_>) -> Result<bool, CoreError> {
+pub(super) fn read_bool(value: JsValue<'_>) -> Result<bool, CoreError> {
     match value.classify() {
         JsType::Undefined => Ok(false),
         JsType::Bool(flag) => Ok(flag),
@@ -97,22 +102,27 @@ fn read_string_list(value: JsValue<'_>) -> Result<Vec<&str>, CoreError> {
     if value.is_undefined() || value.is_null() {
         return Ok(Vec::new());
     }
-    value
-        .as_array()
-        .ok_or_else(|| bad_step("expected string array"))?
-        .iter()
-        .map(|item| {
-            item.well_formed_str()
-                .ok_or_else(|| bad_step("expected string element"))
-        })
-        .collect()
+    let Some(array) = value.as_array() else {
+        return Err(bad_step("expected string array"));
+    };
+    let mut out = Vec::with_capacity(array.len());
+    for item in array.iter() {
+        let Some(text) = item.well_formed_str() else {
+            return Err(bad_step("expected string element"));
+        };
+        out.push(text);
+    }
+    Ok(out)
 }
 
-fn step_stream_bytes(
+pub(super) fn step_stream_bytes(
     prev: Option<&[u8]>,
     items: &[Normalized<'_>],
     more: bool,
 ) -> Result<(Option<Vec<u8>>, Option<String>), CoreError> {
+    if more && items.is_empty() {
+        return Ok((prev.map(<[u8]>::to_vec), None));
+    }
     let mut text = String::from(if prev.is_none() { "[" } else { "" });
     write_items(&mut text, items, prev.is_none());
     if !more {
@@ -136,7 +146,8 @@ struct TakenCollectionCarry {
     after: Option<String>,
     count: usize,
     dup: bool,
-    admins: Vec<String>,
+    queried: Vec<String>,
+    matched: Vec<String>,
 }
 
 fn take_collection_carry(
@@ -150,7 +161,8 @@ fn take_collection_carry(
             after: None,
             count: 0,
             dup: false,
-            admins: Vec::new(),
+            queried: Vec::new(),
+            matched: Vec::new(),
         });
     }
     let id = parse_handle_id(value).ok_or_else(|| bad_step("invalid step carry handle"))?;
@@ -162,14 +174,16 @@ fn take_collection_carry(
             last_key,
             count,
             dup,
-            admins,
+            queried,
+            matched,
         }) if mode == step => Ok(TakenCollectionCarry {
             primary: Some(primary),
             secondary,
             after: Some(last_key),
             count,
             dup,
-            admins,
+            queried,
+            matched,
         }),
         _ => Err(bad_step("unknown or mismatched step carry handle")),
     }
@@ -180,11 +194,54 @@ fn store_deferred_refusal(
     refusal: KeyingRefusal,
 ) -> Result<String, CoreError> {
     let summary = match step {
+        CollectionStep::Projection => DetachedSummary::Projection(Err(refusal)),
         CollectionStep::Grants => DetachedSummary::Grants(Err(refusal)),
         CollectionStep::MemberEnvelopes => DetachedSummary::MemberEnvelopes(Err(refusal)),
-        CollectionStep::Projection => return Err(bad_step("projection refusal is not deferred")),
     };
     format_handle_json(None, "summary", insert_summary(summary))
+}
+
+fn track_projection_chunk(
+    carry: &mut TakenCollectionCarry,
+    items: &[Normalized<'_>],
+    record: JsRecord<'_>,
+) -> Result<(), CoreError> {
+    if carry.after.is_none() {
+        carry.queried = read_string_list(record.get("queryUserIds"))?
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+    }
+    if carry
+        .after
+        .as_deref()
+        .is_some_and(|key| items.first().is_some_and(|first| first.key() == key))
+        || items
+            .windows(2)
+            .any(|pair| matches!(pair, [a, b] if a.key() == b.key()))
+    {
+        carry.dup = true;
+    }
+    for item in items {
+        if let Normalized::Projection(member) = item
+            && carry.queried.iter().any(|uid| uid == member.user_id)
+            && !carry
+                .matched
+                .as_chunks::<3>()
+                .0
+                .iter()
+                .any(|[uid, _, _]| uid == member.user_id)
+        {
+            carry.matched.push(member.user_id.to_owned());
+            carry
+                .matched
+                .push(if member.role == "admin" { "1" } else { "" }.to_owned());
+            carry
+                .matched
+                .push(member.identity_bundle_fingerprint.to_owned());
+        }
+    }
+    Ok(())
 }
 
 fn step_collection(
@@ -202,35 +259,11 @@ fn step_collection(
         Ok(run) => run,
         Err(RunError::OutOfOrder) => return Err(out_of_order()),
         Err(RunError::Refused(refusal)) => {
-            return if step == CollectionStep::Projection {
-                Ok(Err(refusal))
-            } else {
-                Ok(Ok(store_deferred_refusal(step, refusal)?))
-            };
+            return Ok(Ok(store_deferred_refusal(step, refusal)?));
         }
     };
     if step == CollectionStep::Projection {
-        if carry
-            .after
-            .as_deref()
-            .is_some_and(|key| run.items.first().is_some_and(|first| first.key() == key))
-            || run
-                .items
-                .windows(2)
-                .any(|pair| matches!(pair, [a, b] if a.key() == b.key()))
-        {
-            carry.dup = true;
-        }
-        let query = read_string_list(record.get("queryAdminUserIds"))?;
-        for item in &run.items {
-            if let Normalized::Projection(member) = item
-                && member.role == "admin"
-                && query.contains(&member.user_id)
-                && !carry.admins.iter().any(|uid| uid == member.user_id)
-            {
-                carry.admins.push(member.user_id.to_owned());
-            }
-        }
+        track_projection_chunk(&mut carry, &run.items, record)?;
     }
     let count = carry
         .count
@@ -264,19 +297,21 @@ fn step_collection(
             last_key,
             count,
             dup: carry.dup,
-            admins: carry.admins,
+            queried: carry.queried,
+            matched: carry.matched,
         });
         return Ok(Ok(format_handle_json(order, "carry", id)?));
     }
     let primary_root = final_primary.unwrap_or_default();
     let summary = match step {
-        CollectionStep::Projection => DetachedSummary::Projection(DetachedProjectionSummary {
+        CollectionStep::Projection => DetachedSummary::Projection(Ok(DetachedProjectionSummary {
             projection_root: primary_root,
             membership_root: final_secondary.unwrap_or_default(),
             member_count: count,
             duplicate_seen: carry.dup,
-            matched_admins: carry.admins,
-        }),
+            queried_users: carry.queried,
+            matched_triples: carry.matched,
+        })),
         CollectionStep::Grants => DetachedSummary::Grants(Ok((primary_root, count))),
         CollectionStep::MemberEnvelopes => DetachedSummary::MemberEnvelopes(Ok((
             primary_root,
@@ -302,7 +337,7 @@ fn step_payload(record: JsRecord<'_>) -> Result<KeyingResult<String>, CoreError>
     } else {
         let id = parse_handle_id(carry_val).ok_or_else(|| bad_step("invalid payload carry"))?;
         match take_carry(id) {
-            Some(CarryState::Payload { hash_state }) => Some(hash_state),
+            Some(CarryState::Payload(hash_state)) => Some(hash_state),
             _ => return Err(bad_step("unknown or mismatched payload carry handle")),
         }
     };
@@ -311,7 +346,7 @@ fn step_payload(record: JsRecord<'_>) -> Result<KeyingResult<String>, CoreError>
         return Ok(Ok(format_handle_json(
             None,
             "carry",
-            insert_carry(CarryState::Payload { hash_state: next }),
+            insert_carry(CarryState::Payload(next)),
         )?));
     }
     let digest = match prev {
@@ -371,6 +406,9 @@ pub fn step_principal_policy(input: JsValue<'_>) -> Result<KeyingResult<String>,
         "projection" => step_collection(CollectionStep::Projection, record),
         "grants" => step_collection(CollectionStep::Grants, record),
         "member_envelopes" => step_collection(CollectionStep::MemberEnvelopes, record),
+        "projection_diff" => step_diff(false, record),
+        "grants_diff" => step_diff(true, record),
+        "signer_keys" => step_signer_keys(record),
         "payload" => step_payload(record),
         "external_authority" => step_external_authority(record),
         _ => Err(bad_step("unknown principal policy step kind")),

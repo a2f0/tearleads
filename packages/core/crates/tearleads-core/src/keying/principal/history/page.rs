@@ -3,8 +3,8 @@
 
 use super::super::policy::{
     ExternalAuthority, PolicyChainEntry, PolicyChainEntryInput, PolicyChainPrincipal,
-    PolicyChainWalk, PolicySignerKeys, as_verifier_refusal, member_of,
-    normalize_policy_chain_entry, require_policy_chain_signatures,
+    PolicyChainWalk, PolicySignerKeys, as_verifier_refusal, normalize_policy_chain_entry,
+    require_policy_chain_signatures,
 };
 use super::super::{PrincipalStateExternalAuthority, history_index_leaf};
 use super::index::HistoryIndex;
@@ -31,6 +31,9 @@ pub struct HistoryPageInput<'t, 'k> {
     pub signers: JsValue<'t>,
     /// Each signer's public key, at its signer's place.
     pub signer_public_keys: &'k [Vec<u8>],
+    /// Detached signer-keys handle from `StepPrincipalPolicy`, mutually
+    /// exclusive with `signer_public_keys`.
+    pub detached_signer_keys: Option<JsValue<'t>>,
     /// `externalAuthority`.
     pub external_authority: JsValue<'t>,
     /// The heads the verifier retains, as it normalized them: an array, or
@@ -224,17 +227,21 @@ fn walk_run<'t>(
             walked.walk.latest_authority_entry = Some(place);
         }
         let signer = entry.state.signer_user_id;
-        let committed = before
-            .and_then(|before| member_of(&before.projection, signer))
-            .or_else(|| member_of(&entry.projection, signer));
+        let committed = match before {
+            Some(before) => match before.bundle_for(signer)? {
+                Some(fp) => Some(fp),
+                None => entry.bundle_for(signer)?,
+            },
+            None => entry.bundle_for(signer)?,
+        };
         walked
             .walk
             .signer_bundles
-            .push(committed.map(|member| member.identity_bundle_fingerprint.to_owned()));
-        walked
-            .walk
-            .orders
-            .push((entry.projection_order.clone(), entry.grant_order.clone()));
+            .push(committed.map(str::to_owned));
+        walked.walk.orders.push((
+            entry.projection_order().to_vec(),
+            entry.grant_order().to_vec(),
+        ));
         walked.states.push(given.state);
         walked.chain.push(entry);
     }
@@ -295,8 +302,12 @@ pub fn verify_history_page(
     obligations: &mut Obligations,
 ) -> Result<HistoryPageAccepted, HistoryPageFailure> {
     let held = Held::read(input)?;
-    let keys =
-        PolicySignerKeys::read(input.signers, input.signer_public_keys).map_err(structure)?;
+    let keys = PolicySignerKeys::read_or_detached(
+        input.signers,
+        input.signer_public_keys,
+        input.detached_signer_keys,
+    )
+    .map_err(structure)?;
     let authority = ExternalAuthority::read(input.external_authority).map_err(structure)?;
     let Walked {
         chain,
