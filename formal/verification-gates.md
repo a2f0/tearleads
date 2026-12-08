@@ -81,12 +81,15 @@ the production generators produce the proofs. The [Lean](./lean/README.md)
 theorems prove Merkle inclusion and consistency completeness and soundness for
 every tree size (Gate F3), as well as container path-access additivity, grant
 monotonicity, ancestor-revoke semantics, checkpoint descendancy, anti-rollback,
-no same-epoch fork, and KEK lineage no-reuse over arbitrary lengths and
-histories (Gate F4), re-checked by `leanchecker-paranoid`. They are about the
-symbolic models, which the committed vector replays bind to both Rust and
-TypeScript production code on bounded inputs. Broader multi-party keying
-histories, signature verification, and storage atomicity remain covered by the
-property tests and bounded TLA+ models.
+no same-epoch fork, and KEK lineage non-latest epoch reuse refusal over
+arbitrary lengths and histories (Gate F4), re-checked by
+`leanchecker-paranoid`. They are about the symbolic models (see
+[Limits](./lean/README.md#limits) for checks outside the models), which the
+committed vector replays bind to both Rust and TypeScript production code on
+bounded inputs (through 32 leaves / 16-leaf mutations for transparency; 11
+path-access, 11 checkpoint, and 7 KEK lineage cases for Gate F4). Broader
+multi-party keying histories, signature verification, and storage atomicity
+remain covered by the property tests and bounded TLA+ models.
 
 ## Member identity commitments and chains
 
