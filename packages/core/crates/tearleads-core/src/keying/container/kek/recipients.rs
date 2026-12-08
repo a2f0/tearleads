@@ -17,6 +17,7 @@ use crate::keying::container::access::{
 use crate::keying::container::grants::js::{Operand, is_text};
 use crate::keying::container::grants::sort_unique;
 use crate::keying::enums::{KekRecipientKind, normalize_kek_recipient_kind};
+use crate::keying::principal::policy::PrincipalPolicyDirectory;
 use crate::keying::reader::{
     Field, SortKey, assert_exact_keys, hash_value, read_hash_string, read_string, string_value,
 };
@@ -251,19 +252,28 @@ fn principal_target<'t>(
     subject_type: JsValue<'t>,
     subject_id: JsValue<'t>,
     principals: JsArray<'t>,
+    principal_policies: Option<&PrincipalPolicyDirectory<'t>>,
 ) -> KeyingResult<ContainerKekRecipientTarget<'t>> {
     let cited = principals.iter().find_map(|entry| {
+        if let Some(record) = entry.as_record() {
+            return (Operand::from(record.get("principalType")).is(subject_type)
+                && Operand::from(record.get("principalId")).is(subject_id))
+            .then(|| {
+                let matched = principal_policies.is_some_and(|dir| dir.matches_reference(entry));
+                (entry, matched)
+            });
+        }
         let mut fields = entry.as_array()?.iter();
         let (head, policy_held) = (fields.next()?, fields.next()?);
         let record = head.as_record()?;
         (Operand::from(record.get("principalType")).is(subject_type)
             && Operand::from(record.get("principalId")).is(subject_id))
-        .then_some((head, policy_held))
+        .then_some((head, policy_held.is_truthy()))
     });
     let Some((head, policy_held)) = cited else {
         return missing("container KEK target derivation requires a referenced principal head");
     };
-    if !policy_held.is_truthy() {
+    if !policy_held {
         return missing("container KEK target derivation requires the verified principal policy");
     }
     let (head, id) = derive_principal_recipient_key_epoch_id(head)?;
@@ -353,6 +363,7 @@ pub(super) fn derive_targets<'t>(
     recipients: JsValue<'t>,
     parent: Option<&ParentBinding<'t>>,
     user_keys: &[ContainerUserRecipientKey<'t>],
+    principal_policies: Option<&PrincipalPolicyDirectory<'t>>,
 ) -> KeyingResult<Vec<ContainerKekRecipientTarget<'t>>> {
     let recipients = recipients.as_record();
     let lists = recipients.and_then(|recipients| {
@@ -374,7 +385,7 @@ pub(super) fn derive_targets<'t>(
         targets.push(if is_text(subject_type, "user") {
             user_target(subject_id, user_heads, user_keys)?
         } else {
-            principal_target(subject_type, subject_id, principals)?
+            principal_target(subject_type, subject_id, principals, principal_policies)?
         });
     }
     if parent_container_id.is_truthy() {
@@ -420,11 +431,13 @@ pub fn derive_container_kek_recipient_targets<'t>(
             return Err(fault("holds a manifest that is none"));
         };
         let parent = ParentBinding::cited(evidence.get("parentKekState"))?;
+        let principal_policies = PrincipalPolicyDirectory::read(evidence.get("principalPolicies"))?;
         derive_targets(
             manifest.get("parentContainerId"),
             manifest.get("recipients"),
             parent.as_ref(),
             &user_keys,
+            principal_policies.as_ref(),
         )
     };
     derive().map_err(super::as_verification)

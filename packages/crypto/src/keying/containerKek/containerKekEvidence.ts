@@ -1,6 +1,9 @@
 import { isPlainObject } from "@tearleads/validators/isPlainObject";
-import { principalPolicyMatchesReference } from "../containerAccess/containerAccess";
 import type { VerifiedContainerAccessManifest } from "../containerAccess/containerAccessTypes";
+import {
+  principalPolicyHeadsEvidence,
+  resolveReferencedPrincipalMatchesInCore,
+} from "../principalPolicy/principalPolicyCrossingLookup";
 import type { PrincipalPolicyAuthorization } from "../principalPolicy/principalPolicyTypes";
 import {
   creationEvidence,
@@ -17,11 +20,10 @@ import type {
 
 /*
  * What `@tearleads/core` reads of the verified values a container KEK
- * verifier is handed. Nothing here judges an artifact. A value another
- * verifier accepted crosses as the fields the TypeScript read of it, and one
- * answer that is not the core's yet crosses beside them: whether a verified
- * principal policy holds the state a container cites, which
- * `principalPolicyMatchesReference` of `keying/containerAccess` decides.
+ * verifier is handed. Nothing here judges an artifact. Verified principal
+ * policies cross as stripped heads (`principalPolicies`) for the core to match
+ * directly; when a policy collection exceeds one request's budget, cited heads
+ * are matched through streamed `ResolvePrincipalPolicyReferences` calls first.
  *
  * A container's history has no limit a request could carry whole, so of
  * each manifest only what the core reads of that manifest crosses: the
@@ -39,25 +41,56 @@ import type {
 type Policies = readonly PrincipalPolicyAuthorization[];
 type Manifest = VerifiedContainerAccessManifest;
 type Evidence = Record<string, unknown>;
+type ResolvedMatches = ReadonlyMap<unknown, boolean>;
+
+/**
+ * Matches all principal heads cited by `manifests` against `policies` via
+ * streamed Rust `ResolvePrincipalPolicyReferences` RPCs.
+ */
+export function resolveContainerKekPolicyMatches(
+  manifests: readonly (Manifest | undefined)[],
+  policies: Policies,
+): ResolvedMatches {
+  const heads: unknown[] = [];
+  const seen = new Set<unknown>();
+  for (const manifest of manifests) {
+    const referenced = manifest?.state?.referencedPrincipalHeads;
+    if (!Array.isArray(referenced)) continue;
+    for (const head of referenced) {
+      if (seen.has(head)) continue;
+      seen.add(head);
+      heads.push(head);
+    }
+  }
+  const matches = resolveReferencedPrincipalMatchesInCore(heads, policies);
+  const map = new Map<unknown, boolean>();
+  for (let index = 0; index < heads.length; index += 1) {
+    map.set(heads[index], matches[index] ?? false);
+  }
+  return map;
+}
 
 /**
  * What decides who a container's key is wrapped to: its direct grants, each
- * as its subject's type and id; each principal head it cites and whether a
- * verified policy holds that state; and the user device heads it cites.
+ * as its subject's type and id; each principal head it cites (raw when
+ * `principalPolicies` crosses inline, or paired with its Rust-resolved match
+ * boolean on the streamed fallback); and the user device heads it cites.
  */
-function recipientEvidence(manifest: Manifest, policies: Policies): unknown {
+function recipientEvidence(
+  manifest: Manifest,
+  resolvedMatches?: ResolvedMatches,
+): unknown {
   const state = manifest?.state;
+  const heads = state?.referencedPrincipalHeads;
   return {
     directGrants: state?.directGrants?.map((grant) => [
       grant?.subjectType,
       grant?.subjectId,
     ]),
-    principals: state?.referencedPrincipalHeads?.map((head) => [
-      head,
-      policies.some((policy) =>
-        principalPolicyMatchesReference({ policy, reference: head }),
-      ),
-    ]),
+    principals:
+      resolvedMatches === undefined
+        ? heads
+        : heads?.map((head) => [head, resolvedMatches.get(head) ?? false]),
     userDeviceHeads: state?.referencedUserDeviceHeads,
   };
 }
@@ -87,17 +120,25 @@ function parentEvidence(
  * The verified values `deriveContainerKekRecipientTargets` is handed, as the
  * core reads them.
  */
-export function containerKekRecipientEvidence({
-  containerManifest,
-  parentKekState,
-  principalPolicies = [],
-}: DeriveContainerKekRecipientTargetsInput): unknown {
+export function containerKekRecipientEvidence(
+  {
+    containerManifest,
+    parentKekState,
+    principalPolicies = [],
+  }: DeriveContainerKekRecipientTargetsInput,
+  { resolvedMatches }: { readonly resolvedMatches?: ResolvedMatches } = {},
+): unknown {
+  const policies =
+    resolvedMatches === undefined
+      ? principalPolicyHeadsEvidence(principalPolicies)
+      : undefined;
   return {
     containerManifest: {
       parentContainerId: containerManifest?.state?.parentContainerId,
-      recipients: recipientEvidence(containerManifest, principalPolicies),
+      recipients: recipientEvidence(containerManifest, resolvedMatches),
     },
     parentKekState: parentEvidence(parentKekState),
+    ...(policies === undefined ? {} : { principalPolicies: policies }),
   };
 }
 
@@ -142,7 +183,7 @@ function namedBy(keyEpoch: unknown, wraps: unknown): Named {
 function namedManifestEvidence(
   manifest: Manifest,
   named: Named,
-  policies: Policies,
+  resolvedMatches: ResolvedMatches | undefined,
   parents: ManifestsByHash,
 ): Evidence | undefined {
   const hash = manifest?.manifestHash;
@@ -154,7 +195,7 @@ function namedManifestEvidence(
     ...(wrappedAt
       ? {
           parentContainerId: manifest?.state?.parentContainerId,
-          recipients: recipientEvidence(manifest, policies),
+          recipients: recipientEvidence(manifest, resolvedMatches),
         }
       : {}),
   };
@@ -173,7 +214,7 @@ function namedManifestEvidence(
 function historyEvidence(
   history: readonly Manifest[] | undefined,
   named: Named,
-  policies: Policies,
+  resolvedMatches: ResolvedMatches | undefined,
   parents: ManifestsByHash,
 ): unknown {
   if (history === undefined || history === null) return undefined;
@@ -186,7 +227,12 @@ function historyEvidence(
       if (manifests.at(-1) !== container) manifests.push(container);
       continue;
     }
-    const more = namedManifestEvidence(manifest, named, policies, parents);
+    const more = namedManifestEvidence(
+      manifest,
+      named,
+      resolvedMatches,
+      parents,
+    );
     manifests.push([
       container,
       manifest?.manifestHash,
@@ -218,7 +264,13 @@ export function containerKekStateEvidence(
   >,
   keyEpoch: unknown,
   wraps: unknown,
-  { publicKeyCrossesApart = false } = {},
+  {
+    publicKeyCrossesApart = false,
+    resolvedMatches,
+  }: {
+    readonly publicKeyCrossesApart?: boolean;
+    readonly resolvedMatches?: ResolvedMatches;
+  } = {},
 ): unknown {
   const named = namedBy(keyEpoch, wraps);
   let byHash: ReadonlyMap<unknown, Manifest> | undefined;
@@ -233,6 +285,10 @@ export function containerKekStateEvidence(
   };
   const state = containerManifest?.state;
   const allowed = Boolean(allowHistoricalParentEpoch);
+  const policies =
+    resolvedMatches === undefined
+      ? principalPolicyHeadsEvidence(principalPolicies)
+      : undefined;
   return {
     containerManifest: {
       manifestHash: containerManifest?.manifestHash,
@@ -241,7 +297,7 @@ export function containerKekStateEvidence(
       epoch: state?.epoch,
       parentContainerId: state?.parentContainerId,
       creation: creationEvidence(containerManifest, parents),
-      recipients: recipientEvidence(containerManifest, principalPolicies),
+      recipients: recipientEvidence(containerManifest, resolvedMatches),
       ...(publicKeyCrossesApart
         ? {}
         : { containerKeyPublicKey: state?.containerKeyPublicKey }),
@@ -249,7 +305,7 @@ export function containerKekStateEvidence(
     containerManifestHistory: historyEvidence(
       containerManifestHistory,
       named,
-      principalPolicies,
+      resolvedMatches,
       parents,
     ),
     parentKekState: parentEvidence(parentKekState),
@@ -264,5 +320,6 @@ export function containerKekStateEvidence(
           parents,
         })
       : undefined,
+    ...(policies === undefined ? {} : { principalPolicies: policies }),
   };
 }

@@ -51,6 +51,16 @@ export function kekArtifact(value: unknown): ArtifactJson {
  */
 export const MAX_PUBLIC_KEY_TEXT_LENGTH = 4096;
 
+/** Whether artifacts and optional text beside them fit in one request. */
+export function requestFits(
+  artifacts: readonly ArtifactJson[],
+  besideLength = 0,
+): boolean {
+  let length = besideLength;
+  for (const artifact of artifacts) length += crossingLength(artifact);
+  return length <= MAX_REQUEST_LENGTH;
+}
+
 /**
  * Refuses artifacts that are together more than one request carries.
  * `besideLength` is what crosses beside them as text.
@@ -59,9 +69,7 @@ export function assertRequestCrosses(
   artifacts: readonly ArtifactJson[],
   besideLength = 0,
 ): void {
-  let length = besideLength;
-  for (const artifact of artifacts) length += crossingLength(artifact);
-  if (length > MAX_REQUEST_LENGTH) KEK_BOUND.refuseOversize();
+  if (!requestFits(artifacts, besideLength)) KEK_BOUND.refuseOversize();
 }
 
 /** What stands in a wrap for text the core holds and does not read. */

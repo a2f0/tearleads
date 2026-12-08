@@ -1,6 +1,9 @@
 import { isPlainObject } from "@tearleads/validators/isPlainObject";
 import type { VerifyContainerAccessManifestInput } from "../access/accessManifestVerificationTypes";
-import { principalPolicyEntryForReference } from "../principalPolicy/principalPolicyReference";
+import {
+  principalPolicyDirectoryEvidence,
+  resolveReferencedPrincipalMembersInCore,
+} from "../principalPolicy/principalPolicyCrossingLookup";
 import type {
   PrincipalPolicyAuthorization,
   ReferencedPrincipalHead,
@@ -12,42 +15,18 @@ import type {
 
 /*
  * What `@tearleads/core` reads of the verified values a container access
- * verifier is handed. Nothing here judges an artifact. A value another
- * verifier accepted crosses as the fields the TypeScript read of it, and
- * what a verifier that is not in the core yet answers about one crosses
- * beside it:
- *
- * - whether a user is a member of the principal a container cites, which
- *   `principalPolicyEntryForReference` of `keying/principalPolicy` decides.
+ * verifier is handed. Nothing here judges an artifact. Principal policy
+ * reference matching and membership evaluation run in `@tearleads/core`,
+ * either inline via stripped `principalPolicies` evidence or via streamed
+ * `ResolvePrincipalPolicyReferences` + `CheckPrincipalPolicyMember` RPCs
+ * when a policy directory exceeds one verification request's bound.
  */
 
 /** Whose membership a path's group grants are read for, and as of when. */
 export interface ContainerMembershipQuestion {
   readonly membershipAt: "current" | "referenced";
   readonly principalPolicies: readonly PrincipalPolicyAuthorization[];
-  readonly userId: string;
-}
-
-/**
- * Whether the user is a member of the principal `reference` cites: the first
- * policy that holds the cited state decides, by its current projection or by
- * the projection of the cited state.
- */
-export function isReferencedPrincipalMember(
-  { membershipAt, principalPolicies, userId }: ContainerMembershipQuestion,
-  reference: ReferencedPrincipalHead,
-): boolean {
-  const policy = principalPolicies.find(
-    (candidate) =>
-      principalPolicyEntryForReference({ policy: candidate, reference }) !==
-      undefined,
-  );
-  if (!policy) return false;
-  const projection =
-    membershipAt === "current"
-      ? policy.projection
-      : principalPolicyEntryForReference({ policy, reference })?.projection;
-  return projection?.some((member) => member.userId === userId) ?? false;
+  readonly userId: unknown;
 }
 
 type PathEntry = Pick<VerifiedContainerAccessManifest, "state"> & {
@@ -59,7 +38,11 @@ export interface ContainerPathEvidenceEntry {
   readonly manifestHash?: unknown;
   /** The fields of the container's state the core reads. */
   readonly state: Readonly<Record<string, unknown>>;
-  /** Each cited principal's type and id, and whether the user is a member. */
+  /**
+   * Cited principal heads (raw `ReferencedPrincipalHead` records when
+   * `principalPolicies` crosses inline, or `[principalType, principalId, member]`
+   * tuples resolved via streamed core RPCs when the policy directory is oversized).
+   */
   readonly principals?: readonly unknown[];
   /**
    * What the core answered the container's grants allow the user, where that
@@ -69,13 +52,53 @@ export interface ContainerPathEvidenceEntry {
 }
 
 /**
+ * Resolves membership for every principal head cited in `path` via streamed
+ * core RPCs (`ResolvePrincipalPolicyReferences` + `CheckPrincipalPolicyMember`).
+ */
+export function resolveContainerPathEntryMembers(
+  path: readonly ContainerPathEvidenceEntry[],
+  question: ContainerMembershipQuestion,
+): ContainerPathEvidenceEntry[] {
+  const heads: unknown[] = [];
+  const headIndices: number[][] = [];
+  for (const entry of path) {
+    const indices: number[] = [];
+    if (Array.isArray(entry.principals)) {
+      for (const principal of entry.principals) {
+        if (isPlainObject(principal)) {
+          indices.push(heads.length);
+          heads.push(principal);
+        }
+      }
+    }
+    headIndices.push(indices);
+  }
+  if (heads.length === 0) return [...path];
+  const members = resolveReferencedPrincipalMembersInCore(heads, question);
+  return path.map((entry, entryIndex) => {
+    const indices = headIndices[entryIndex] ?? [];
+    if (indices.length === 0 || !Array.isArray(entry.principals)) return entry;
+    let cursor = 0;
+    return {
+      ...entry,
+      principals: entry.principals.map((principal) => {
+        if (!isPlainObject(principal)) return principal;
+        const headIndex = indices[cursor++];
+        const isMember =
+          headIndex === undefined ? false : (members[headIndex] ?? false);
+        const { principalType, principalId } = principal;
+        return [principalType, principalId, isMember];
+      }),
+    };
+  });
+}
+
+/**
  * A container path as the core reads it: of each container, where it sits,
- * its direct grants, and for each principal head it cites whether the user
- * is a member of that principal.
+ * its direct grants, and the principal heads it cites.
  */
 export function containerPathEvidence(
   path: readonly PathEntry[] | undefined,
-  question: ContainerMembershipQuestion,
 ): ContainerPathEvidenceEntry[] | undefined {
   return path?.map(({ manifestHash, state }) => ({
     manifestHash,
@@ -87,11 +110,7 @@ export function containerPathEvidence(
       systemSlot: state.systemSlot,
       directGrants: state.directGrants,
     },
-    principals: state.referencedPrincipalHeads.map((head) => [
-      head.principalType,
-      head.principalId,
-      isReferencedPrincipalMember(question, head),
-    ]),
+    principals: state.referencedPrincipalHeads,
   }));
 }
 
@@ -153,19 +172,21 @@ function isPrincipalReference(
 }
 
 /**
- * The principals a `container.create` body cites of which the user is a
- * member. A head the body's normalizer refuses is none of them.
+ * Resolves the `container.create` body's cited principal memberships via
+ * streamed core RPCs when `principalPolicies` cannot cross inline.
  */
-function bodyMemberPrincipals(
+export function resolveBodyMemberPrincipalsInCore(
   body: unknown,
   question: ContainerMembershipQuestion,
 ): { principalType: string; principalId: string }[] {
   if (!isPlainObject(body)) return [];
   const { eventType, referencedPrincipalHeads: heads } = body;
   if (eventType !== "container.create" || !Array.isArray(heads)) return [];
-  return heads
-    .filter(isPrincipalReference)
-    .filter((head) => isReferencedPrincipalMember(question, head))
+  const validHeads = heads.filter(isPrincipalReference);
+  if (validHeads.length === 0) return [];
+  const members = resolveReferencedPrincipalMembersInCore(validHeads, question);
+  return validHeads
+    .filter((_, index) => members[index] === true)
     .map(({ principalType, principalId }) => ({ principalType, principalId }));
 }
 
@@ -179,7 +200,7 @@ export interface ContainerAccessManifestEvidence {
   readonly destinationParentContainerPath:
     | ContainerPathEvidenceEntry[]
     | undefined;
-  readonly bodyMembers: { principalType: string; principalId: string }[];
+  readonly principalPolicies: Readonly<Record<string, unknown>> | undefined;
 }
 
 /**
@@ -195,11 +216,6 @@ export function containerAccessManifestEvidence({
   previousManifest = null,
   principalPolicies = [],
 }: VerifyContainerAccessManifestInput): ContainerAccessManifestEvidence {
-  const question: ContainerMembershipQuestion = {
-    membershipAt: authorizationMembership,
-    principalPolicies,
-    userId: event.event.signerUserId,
-  };
   return {
     body: event.body,
     event: {
@@ -220,15 +236,14 @@ export function containerAccessManifestEvidence({
           state: previousManifest.state,
         }
       : previousManifest,
-    previousContainerPath: containerPathEvidence(
-      previousContainerPath,
-      question,
-    ),
-    parentContainerPath: containerPathEvidence(parentContainerPath, question),
+    previousContainerPath: containerPathEvidence(previousContainerPath),
+    parentContainerPath: containerPathEvidence(parentContainerPath),
     destinationParentContainerPath: containerPathEvidence(
       destinationParentContainerPath,
-      question,
     ),
-    bodyMembers: bodyMemberPrincipals(event.body, question),
+    principalPolicies: principalPolicyDirectoryEvidence(
+      principalPolicies,
+      authorizationMembership,
+    ),
   };
 }

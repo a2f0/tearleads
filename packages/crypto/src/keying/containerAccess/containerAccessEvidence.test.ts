@@ -2,10 +2,11 @@ import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import type { VerifyContainerAccessManifestInput } from "../access/accessManifestVerificationTypes";
+import { resolveReferencedPrincipalMembersInCore } from "../principalPolicy/principalPolicyCrossingLookup";
 import {
   containerAccessManifestEvidence,
   containerPathEvidence,
-  isReferencedPrincipalMember,
+  resolveBodyMemberPrincipalsInCore,
 } from "./containerAccessEvidence";
 import {
   eventOf,
@@ -25,8 +26,8 @@ import {
 } from "./containerAccessVectors.testFixtures";
 
 /*
- * What `@tearleads/crypto` still answers for the core's container access
- * verifier, and the one limit the two hold in common.
+ * How container access evidence and streamed principal policy lookups cross
+ * into `@tearleads/core`, and the one limit the two hold in common.
  */
 
 const rootBody = {
@@ -48,7 +49,7 @@ const created = (body: Record<string, unknown>) => ({
   }),
 });
 
-test("a user is a member of a cited principal by the first policy that holds the cited state", () => {
+test("streamed core principal lookup resolves membership by the first policy holding the cited state", () => {
   const older = groupHead("group-1", { version: 2, stateHash: hash("a0") });
   const policy = policyOf(
     GROUP,
@@ -61,10 +62,11 @@ test("a user is a member of a cited principal by the first policy that holds the
     reference: unknown,
     policies: readonly unknown[] = [policy],
   ) =>
-    isReferencedPrincipalMember(
-      { membershipAt, principalPolicies: policies as never, userId },
-      reference as never,
-    );
+    resolveReferencedPrincipalMembersInCore([reference], {
+      membershipAt,
+      principalPolicies: policies as never,
+      userId,
+    })[0];
   expect(ask("current", "bob", GROUP)).toBe(true);
   expect(ask("current", "alice", GROUP)).toBe(false);
   // A cited older state reads the current members now, and its own then.
@@ -80,15 +82,8 @@ test("a user is a member of a cited principal by the first policy that holds the
     ask("current", "alice", GROUP, [policy, policyOf(GROUP, ["alice"])]),
   ).toBe(false);
 
-  const question = {
-    membershipAt: "current",
-    principalPolicies: [policy],
-    userId: "bob",
-  };
-  expect(containerPathEvidence(undefined, question as never)).toBeUndefined();
-  expect(
-    containerPathEvidence([GROUP_ROOT] as never, question as never),
-  ).toEqual([
+  expect(containerPathEvidence(undefined)).toBeUndefined();
+  expect(containerPathEvidence([GROUP_ROOT] as never)).toEqual([
     {
       manifestHash: GROUP_ROOT.manifestHash,
       state: {
@@ -99,12 +94,12 @@ test("a user is a member of a cited principal by the first policy that holds the
         systemSlot: null,
         directGrants: GROUP_ROOT.state.directGrants,
       },
-      principals: [["group", "group-1", true]],
+      principals: GROUP_ROOT.state.referencedPrincipalHeads,
     },
   ]);
 });
 
-test("a create's body names the cited principals its signer is a member of", async () => {
+test("containerAccessManifestEvidence carries stripped policies and streamed fallback resolves body members in core", () => {
   const body = {
     ...rootBody,
     referencedPrincipalHeads: [
@@ -114,17 +109,29 @@ test("a create's body names the cited principals its signer is a member of", asy
       { ...GROUP, version: "3" },
     ],
   };
+  const policies = [
+    policyOf(GROUP, ["alice"]),
+    policyOf(groupHead("group-2"), ["bob"]),
+  ];
   const evidence = containerAccessManifestEvidence({
     ...created(body),
     expectedManifestHash: hash("00"),
-    principalPolicies: [
-      policyOf(GROUP, ["alice"]),
-      policyOf(groupHead("group-2"), ["bob"]),
-    ],
+    principalPolicies: policies,
   } as unknown as VerifyContainerAccessManifestInput);
-  expect(evidence.bodyMembers).toEqual([
-    { principalType: "group", principalId: "group-1" },
-  ]);
+  expect(evidence.principalPolicies).toEqual({
+    membershipAt: "current",
+    policies: [
+      { current: GROUP, currentMembers: ["alice"], history: [] },
+      { current: groupHead("group-2"), currentMembers: ["bob"], history: [] },
+    ],
+  });
+  expect(
+    resolveBodyMemberPrincipalsInCore(body, {
+      membershipAt: "current",
+      principalPolicies: policies as never,
+      userId: "alice",
+    }),
+  ).toEqual([{ principalType: "group", principalId: "group-1" }]);
   expect(evidence.previousManifest).toBeNull();
   expect(evidence.parentContainerPath).toBeUndefined();
 });

@@ -1,10 +1,14 @@
 import { normalizeReferencedPrincipalHead } from "../access/accessEvent";
+import { encodeIfItFits } from "../access/accessWire";
 import { containerKeyingClient } from "../core/containerKeyingClient";
 import { digestHex } from "../core/coreKeying";
 import { ok, toVerificationResult } from "../core/shared";
 import type { KeyingVerificationResult } from "../core/verificationError";
 import type { ReferencedPrincipalHead } from "../principalPolicy/principalPolicyTypes";
-import { containerKekRecipientEvidence } from "./containerKekEvidence";
+import {
+  containerKekRecipientEvidence,
+  resolveContainerKekPolicyMatches,
+} from "./containerKekEvidence";
 import type {
   ContainerKekRecipientTarget,
   DeriveContainerKekRecipientTargetsInput,
@@ -14,6 +18,7 @@ import {
   answerOf,
   assertRequestCrosses,
   kekArtifact,
+  requestFits,
   targetFromAnswer,
 } from "./containerKekWire";
 
@@ -49,10 +54,22 @@ export function deriveContainerKekRecipientTargets(
   input: DeriveContainerKekRecipientTargetsInput,
 ): KeyingVerificationResult<readonly ContainerKekRecipientTarget[]> {
   try {
-    const request = {
-      userRecipientKeys: kekArtifact(input.userRecipientKeys),
-      evidence: kekArtifact(containerKekRecipientEvidence(input)),
-    };
+    const userRecipientKeys = kekArtifact(input.userRecipientKeys);
+    const inlineEvidence = encodeIfItFits(containerKekRecipientEvidence(input));
+    const evidence =
+      inlineEvidence && requestFits([userRecipientKeys, inlineEvidence])
+        ? inlineEvidence
+        : (input.principalPolicies?.length ?? 0) > 0
+          ? kekArtifact(
+              containerKekRecipientEvidence(input, {
+                resolvedMatches: resolveContainerKekPolicyMatches(
+                  [input.containerManifest],
+                  input.principalPolicies ?? [],
+                ),
+              }),
+            )
+          : kekArtifact(containerKekRecipientEvidence(input));
+    const request = { userRecipientKeys, evidence };
     assertRequestCrosses(Object.values(request));
     const { outcome } =
       containerKeyingClient.deriveContainerKekRecipientTargets(request);

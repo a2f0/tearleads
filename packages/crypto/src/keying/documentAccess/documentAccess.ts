@@ -66,6 +66,7 @@ function planCrossing(input: Input) {
         chains,
         authorizingContainerPaths,
         pathHashes,
+        principalPolicies,
         ...rest
       } = documentLinkSetManifestEvidence(input, write).evidence;
       return [
@@ -75,6 +76,7 @@ function planCrossing(input: Input) {
           chains,
           authorizingContainerPaths,
           pathHashes,
+          principalPolicies,
         }),
       ];
     },

@@ -31,6 +31,8 @@ service PrincipalKeyingService {
   rpc ResolvePrincipalHistoryIndexProof(ResolvePrincipalHistoryIndexProofRequest) returns (ResolvePrincipalHistoryIndexProofResponse);
   rpc VerifyPrincipalPolicyCurrent(VerifyPrincipalPolicyCurrentRequest) returns (VerifyPrincipalPolicyCurrentResponse);
   rpc VerifyPrincipalPolicyBundleHistory(VerifyPrincipalPolicyBundleHistoryRequest) returns (VerifyPrincipalPolicyBundleHistoryResponse);
+  rpc ResolvePrincipalPolicyReferences(ResolvePrincipalPolicyReferencesRequest) returns (ResolvePrincipalPolicyReferencesResponse);
+  rpc CheckPrincipalPolicyMember(CheckPrincipalPolicyMemberRequest) returns (CheckPrincipalPolicyMemberResponse);
 }
 
 // `state` is a signed principal state. The leaf covers its principal, version,
@@ -393,4 +395,38 @@ message VerifyPrincipalPolicyHistoryReferencesResponse {
     PrincipalPolicyChainVerified value = 1;
     KeyingRefusal refusal = 2;
   }
+}
+
+// Matches cited `references` (JSON array of ReferencedPrincipalHead) against
+// a bounded chunk of policy heads `entries` (JSON array of
+// `[policyIndex, isCurrent, historyIndex, head]`). Returns one match per
+// reference in `references` order; `matched: false` means no entry in this
+// chunk matched.
+message ResolvePrincipalPolicyReferencesRequest {
+  ArtifactJson references = 1;
+  ArtifactJson entries = 2;
+}
+
+message ResolvedPrincipalPolicyReference {
+  bool matched = 1;
+  uint32 policy_index = 2;
+  bool is_current = 3;
+  uint32 history_index = 4;
+}
+
+message ResolvePrincipalPolicyReferencesResponse {
+  repeated ResolvedPrincipalPolicyReference matches = 1;
+  KeyingRefusal refusal = 2;
+}
+
+// Checks whether `user_id` appears in a bounded chunk of `member_user_ids`
+// (JSON array of projection user IDs) under JavaScript `===` equality.
+message CheckPrincipalPolicyMemberRequest {
+  ArtifactJson member_user_ids = 1;
+  ArtifactJson user_id = 2;
+}
+
+message CheckPrincipalPolicyMemberResponse {
+  bool is_member = 1;
+  KeyingRefusal refusal = 2;
 }

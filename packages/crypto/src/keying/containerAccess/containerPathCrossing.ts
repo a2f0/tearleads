@@ -1,13 +1,23 @@
 import {
+  crossingLength,
   encodeIfItFits,
   listArtifactBound,
   required,
 } from "../access/accessWire";
-import { encodeArtifactJson } from "../core/artifactJson";
+import {
+  type ArtifactJson,
+  encodeArtifactJson,
+  MAX_KEYING_ARTIFACT_JSON_LENGTH,
+} from "../core/artifactJson";
 import { containerKeyingClient } from "../core/containerKeyingClient";
 import { recordArtifactBound } from "../core/coreKeying";
 import { throwCoreRefusal } from "../core/coreRefusal";
-import type { ContainerPathEvidenceEntry } from "./containerAccessEvidence";
+import { principalPolicyDirectoryEvidence } from "../principalPolicy/principalPolicyCrossingLookup";
+import {
+  type ContainerMembershipQuestion,
+  type ContainerPathEvidenceEntry,
+  resolveContainerPathEntryMembers,
+} from "./containerAccessEvidence";
 import type { ContainerAccessLevel } from "./containerAccessTypes";
 
 /*
@@ -22,6 +32,7 @@ import type { ContainerAccessLevel } from "./containerAccessTypes";
 /** The bound of a path's evidence, whose containers and grants no limit caps. */
 export const PATH_BOUND = listArtifactBound("container path");
 const USER_BOUND = recordArtifactBound("container path user");
+const MAX_PATH_REQUEST_LENGTH = 2 * MAX_KEYING_ARTIFACT_JSON_LENGTH;
 
 /** What the core answers about a path. */
 interface ContainerPathAccess {
@@ -42,12 +53,14 @@ export function resolveContainerPathAccessInCore(input: {
   readonly userId: unknown;
   readonly label?: string | undefined;
   readonly minimumAccessLevel?: ContainerAccessLevel | undefined;
+  readonly principalPolicies?: ArtifactJson | undefined;
 }): ContainerPathAccess {
   const { outcome } = containerKeyingClient.resolveContainerPathAccess({
     path: encodeArtifactJson(input.path, PATH_BOUND),
     userId: encodeArtifactJson(input.userId, USER_BOUND),
     label: input.label,
     minimumAccessLevel: input.minimumAccessLevel,
+    principalPolicies: input.principalPolicies,
   });
   const access =
     outcome.case === "value" ? outcome.value : throwCoreRefusal(outcome.value);
@@ -80,19 +93,59 @@ export function partsThatCross<Item>(
 
 /**
  * `path` with each container's grants and cited principals replaced by what
- * the core answers those grants allow `userId`. The core reads that answer
- * where it would have read the grants, so a path too long to cross with a
- * verification crosses as its containers and one level each.
+ * the core answers those grants allow `question.userId`. The core reads that
+ * answer where it would have read the grants, so a path too long to cross
+ * with a verification crosses as its containers and one level each.
  */
 export function answerContainerPathGrants(
   path: readonly ContainerPathEvidenceEntry[],
-  userId: unknown,
+  question: ContainerMembershipQuestion,
 ): ContainerPathEvidenceEntry[] {
-  const parts = partsThatCross(path, (part) => encodeIfItFits(part) !== null);
+  const directory = principalPolicyDirectoryEvidence(
+    question.principalPolicies,
+    question.membershipAt,
+  );
+  const encodedPolicies =
+    directory === undefined ? undefined : encodeIfItFits(directory);
+  const userArtifact = encodeArtifactJson(question.userId, USER_BOUND);
+  const policiesSize = encodedPolicies ? crossingLength(encodedPolicies) : 0;
+  const userSize = crossingLength(userArtifact);
+  const useStreamedPolicies =
+    directory !== undefined && encodedPolicies === null;
+  const resolvedPath = useStreamedPolicies
+    ? resolveContainerPathEntryMembers(path, question)
+    : path;
+  const inlinePolicies = useStreamedPolicies
+    ? undefined
+    : (encodedPolicies ?? undefined);
+
+  const parts = partsThatCross(resolvedPath, (part) => {
+    const encodedPart = encodeIfItFits(part);
+    if (!encodedPart) return false;
+    return (
+      crossingLength(encodedPart) +
+        userSize +
+        (inlinePolicies ? policiesSize : 0) <=
+      MAX_PATH_REQUEST_LENGTH
+    );
+  });
   return parts.flatMap((part) => {
+    const encodedPart = encodeIfItFits(part);
+    let callPath: readonly ContainerPathEvidenceEntry[] = part;
+    let callPolicies: ArtifactJson | undefined = inlinePolicies;
+    if (
+      inlinePolicies &&
+      (!encodedPart ||
+        crossingLength(encodedPart) + userSize + policiesSize >
+          MAX_PATH_REQUEST_LENGTH)
+    ) {
+      callPath = resolveContainerPathEntryMembers(part, question);
+      callPolicies = undefined;
+    }
     const { containerLevels } = resolveContainerPathAccessInCore({
-      path: part,
-      userId,
+      path: callPath,
+      userId: question.userId,
+      principalPolicies: callPolicies,
     });
     return part.map(({ manifestHash, state }, index) => {
       const { directGrants: _, ...where } = state;

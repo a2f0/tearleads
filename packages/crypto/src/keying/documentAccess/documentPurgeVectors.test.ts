@@ -309,5 +309,6 @@ test("document purge events answer as their recorded vectors say", async () => {
         return true;
       },
     },
+    { ignoreCrossing: true },
   );
 });

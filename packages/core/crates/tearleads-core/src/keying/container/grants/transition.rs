@@ -14,6 +14,7 @@ use super::path::{
 use super::state::{ContainerAccessManifestState, KeySource, Source, StateSource};
 use crate::keying::container::access::ReferencedPrincipalKey;
 use crate::keying::enums::{AccessObjectKind, ContainerAccessLevel, ContainerGrantSubjectType};
+use crate::keying::principal::policy::{PolicyHeadValue, PrincipalPolicyDirectory};
 use crate::keying::{
     JsRecord, JsType, JsValue, KeyingResult, KeyingVerificationCode, refuse, refuse_error,
 };
@@ -75,6 +76,8 @@ pub(super) struct Transition<'a, 't> {
     pub(super) destination_parent_container_path: &'a ContainerPath<'t>,
     /// The principals a create body cites of which the signer is a member.
     pub(super) body_members: &'a [ReferencedPrincipalKey<'a>],
+    /// Inline principal policy directory for reference & membership evaluation.
+    pub(super) principal_policies: Option<&'a PrincipalPolicyDirectory<'t>>,
 }
 
 /// The manifest an event follows.
@@ -149,7 +152,21 @@ fn require_root_create_signer_admin(
                 head.principal_type.as_str() == grant.subject_type.as_str()
                     && head.principal_id == grant.subject_id
             })
-            .is_some_and(|head| input.body_members.contains(&head.key())),
+            .is_some_and(|head| {
+                if let Some(policies) = input.principal_policies {
+                    let ref_head = PolicyHeadValue {
+                        principal_type: head.principal_type.as_str(),
+                        principal_id: head.principal_id,
+                        version: head.version,
+                        key_epoch: head.key_epoch,
+                        state_hash: head.state_hash,
+                        key_fingerprint: head.key_fingerprint,
+                    };
+                    policies.is_referenced_head_member(&ref_head, input.event.signer_user_id)
+                } else {
+                    input.body_members.contains(&head.key())
+                }
+            }),
     };
     let admin = container_access_level_rank(ContainerAccessLevel::Admin);
     let is_admin = body
@@ -219,6 +236,7 @@ fn derive_create<'t>(
             "container.create",
             minimum,
             event.signer_user_id,
+            input.principal_policies,
         )?;
     }
     ContainerAccessManifestState::read(StateSource {

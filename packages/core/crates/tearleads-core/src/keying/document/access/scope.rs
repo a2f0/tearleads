@@ -10,6 +10,7 @@ use crate::keying::container::grants::{
 };
 use crate::keying::document::js::{Held, ValueSet};
 use crate::keying::enums::ContainerAccessLevel;
+use crate::keying::principal::policy::PrincipalPolicyDirectory;
 use crate::keying::{JsValue, KeyingResult, KeyingVerificationCode};
 
 /// `requireEventDependency`: a verified event signs `manifest_hash` as one of
@@ -177,7 +178,14 @@ impl<'t> PathReader<'t> {
         // A path the core answered for before was held sound then, and its
         // containers hold what their grants allow the user.
         let label = (!path.answered).then_some(label);
-        let level = container_path_access(path.entries, self.user_id, label, None)?.level;
+        let level = container_path_access(
+            path.entries,
+            self.user_id,
+            label,
+            None,
+            path.principal_policies,
+        )?
+        .level;
         Ok(level.is_some_and(|level| {
             container_access_level_value_rank(level) >= container_access_level_rank(minimum)
         }))
@@ -212,6 +220,7 @@ pub fn require_document_container_path_write_access<'t>(
     container: &SignedContainer<'_, 't>,
     dependency_manifest_hashes: JsValue<'t>,
     user_id: JsValue<'t>,
+    principal_policies: Option<&PrincipalPolicyDirectory<'t>>,
 ) -> KeyingResult<()> {
     let manifest = require_container_path_last(path, label)?;
     if !container.container_id.is(manifest.container_id)
@@ -231,7 +240,13 @@ pub fn require_document_container_path_write_access<'t>(
         );
     }
     require_event_dependency(dependency_manifest_hashes, container.manifest_hash, label)?;
-    require_container_path_user_access(path, label, ContainerAccessLevel::Write, user_id)
+    require_container_path_user_access(
+        path,
+        label,
+        ContainerAccessLevel::Write,
+        user_id,
+        principal_policies,
+    )
 }
 
 /// `requireAnyDocumentLinkedContainerWriteAccess`: one of `paths` leads to a

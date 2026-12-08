@@ -146,12 +146,6 @@ const POLICIES: readonly (readonly [string, readonly unknown[]])[] = [
   ["a policy its member left", [LEFT]],
 ];
 
-const question = (
-  membershipAt: "current" | "referenced",
-  principalPolicies: readonly unknown[],
-  userId: string,
-) => ({ membershipAt, principalPolicies: principalPolicies as never, userId });
-
 function resolveCases(): KeyingVectorCase[] {
   const cases: KeyingVectorCase[] = [];
   for (const [pathName, path] of PATHS) {
@@ -166,10 +160,7 @@ function resolveCases(): KeyingVectorCase[] {
             op: RESOLVE,
             args: {
               input,
-              crossing: containerPathEvidence(
-                path as never,
-                question("current", principalPolicies, userId),
-              ),
+              crossing: containerPathEvidence(path as never),
             },
           },
           {
@@ -177,10 +168,7 @@ function resolveCases(): KeyingVectorCase[] {
             op: HISTORICAL,
             args: {
               input,
-              crossing: containerPathEvidence(
-                path as never,
-                question("referenced", principalPolicies, userId),
-              ),
+              crossing: containerPathEvidence(path as never),
             },
           },
           {
@@ -194,7 +182,6 @@ function resolveCases(): KeyingVectorCase[] {
               },
               crossing: containerPathEvidence(
                 path.map(({ state }) => ({ state })) as never,
-                question("current", principalPolicies, userId),
               ),
             },
           },
@@ -227,10 +214,7 @@ function requireCases(): KeyingVectorCase[] {
           op: REQUIRE,
           args: {
             input,
-            crossing: containerPathEvidence(
-              path as never,
-              question(membershipAt ?? "current", [LEFT], userId),
-            ),
+            crossing: containerPathEvidence(path as never),
           },
         });
       }
@@ -289,10 +273,7 @@ const cases: KeyingVectorCase[] = [
     args: {
       label: "a path",
       path,
-      crossing: containerPathEvidence(
-        path as never,
-        question("current", [], "alice"),
-      ),
+      crossing: containerPathEvidence(path as never),
     },
   })),
   ...resolveCases(),
@@ -358,5 +339,6 @@ test("container paths answer as their recorded vectors say", async () => {
         };
       },
     },
+    { ignoreCrossing: true },
   );
 });

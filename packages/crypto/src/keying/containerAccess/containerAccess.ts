@@ -28,8 +28,10 @@ import type { KeyingVerificationResult } from "../core/verificationError";
 import { BODY_BOUND } from "./containerAccessBodies";
 import {
   type ContainerAccessManifestEvidence,
+  type ContainerMembershipQuestion,
   type ContainerPathEvidenceEntry,
   containerAccessManifestEvidence,
+  resolveBodyMemberPrincipalsInCore,
 } from "./containerAccessEvidence";
 import { STATE_BOUND } from "./containerAccessState";
 import type {
@@ -73,6 +75,15 @@ interface EvidenceArtifacts {
   readonly previousContainerPath: ArtifactJson | undefined;
   readonly parentContainerPath: ArtifactJson | undefined;
   readonly destinationParentContainerPath: ArtifactJson | undefined;
+  readonly principalPolicies: ArtifactJson | undefined;
+}
+
+interface EncodedEvidence {
+  readonly artifacts: EvidenceArtifacts;
+  readonly bodyMemberPrincipals: {
+    readonly principalType: string;
+    readonly principalId: string;
+  }[];
 }
 
 /** Whether artifacts are together no longer than one verification carries. */
@@ -108,9 +119,9 @@ type Paths = Pick<
  * request.
  */
 function encodeEvidence(
+  input: Input,
   evidence: ContainerAccessManifestEvidence,
-  signerUserId: unknown,
-): EvidenceArtifacts {
+): EncodedEvidence {
   const fixed = {
     body: encodeArtifactJson(evidence.body, BODY_BOUND),
     event: encodeArtifactJson(evidence.event, EVENT_BOUND),
@@ -125,6 +136,7 @@ function encodeEvidence(
   const encodePaths = (
     paths: Paths,
     encode: (path: readonly unknown[]) => ArtifactJson | null,
+    principalPolicies: ArtifactJson | undefined,
   ) => {
     const encoded = {
       previousContainerPath:
@@ -149,36 +161,64 @@ function encodeEvidence(
         destinationParentContainerPath,
         parentContainerPath,
         previousContainerPath,
+        principalPolicies,
       ])
       ? {
           ...fixed,
           destinationParentContainerPath,
           parentContainerPath,
           previousContainerPath,
+          principalPolicies,
         }
       : null;
   };
+  const inlinePolicies =
+    evidence.principalPolicies === undefined
+      ? undefined
+      : encodeIfItFits(evidence.principalPolicies);
+  if (inlinePolicies !== null) {
+    const inline = encodePaths(evidence, encodeIfItFits, inlinePolicies);
+    if (inline) {
+      return { artifacts: inline, bodyMemberPrincipals: [] };
+    }
+  }
+  const question: ContainerMembershipQuestion = {
+    membershipAt: input.authorizationMembership ?? "current",
+    principalPolicies: input.principalPolicies ?? [],
+    userId: input.event.event.signerUserId,
+  };
   const answered = (path: ContainerPathEvidenceEntry[] | undefined) =>
-    path && answerContainerPathGrants(path, signerUserId);
-  return (
-    encodePaths(evidence, encodeIfItFits) ??
-    encodePaths(
-      {
-        previousContainerPath: answered(evidence.previousContainerPath),
-        parentContainerPath: answered(evidence.parentContainerPath),
-        destinationParentContainerPath: answered(
-          evidence.destinationParentContainerPath,
-        ),
-      },
-      (path) => encodeArtifactJson(path, PATH_BOUND),
-    ) ??
-    refuseTooLong()
+    path && answerContainerPathGrants(path, question);
+  const answeredArtifacts = encodePaths(
+    {
+      previousContainerPath: answered(evidence.previousContainerPath),
+      parentContainerPath: answered(evidence.parentContainerPath),
+      destinationParentContainerPath: answered(
+        evidence.destinationParentContainerPath,
+      ),
+    },
+    (path) => encodeArtifactJson(path, PATH_BOUND),
+    undefined,
   );
+  if (!answeredArtifacts) {
+    refuseTooLong();
+  }
+  return {
+    artifacts: answeredArtifacts,
+    bodyMemberPrincipals: resolveBodyMemberPrincipalsInCore(
+      evidence.body,
+      question,
+    ).filter(({ principalId }) => principalId.isWellFormed()),
+  };
 }
 
 /** What of a verification crosses in its one call, and what is left. */
 interface Crossing {
   readonly artifacts: EvidenceArtifacts;
+  readonly bodyMemberPrincipals: {
+    readonly principalType: string;
+    readonly principalId: string;
+  }[];
   /** The manifest as received, if it crosses with the rest. */
   readonly received: ArtifactJson | undefined;
   /** Whether a manifest was received that is read after the call. */
@@ -193,10 +233,11 @@ interface Crossing {
 }
 
 function planCrossing(
-  { checkpointPredecessors, event, localCheckpoint, manifest }: Input,
+  input: Input,
   evidence: ContainerAccessManifestEvidence,
 ): Crossing {
-  const artifacts = encodeEvidence(evidence, event.event.signerUserId);
+  const { checkpointPredecessors, localCheckpoint, manifest } = input;
+  const { artifacts, bodyMemberPrincipals } = encodeEvidence(input, evidence);
   const crossing = Object.values(artifacts);
   const encoded = manifest == null ? undefined : encodeIfItFits(manifest);
   const received =
@@ -214,6 +255,7 @@ function planCrossing(
     fitInOneVerification([...crossing, received, local]);
   return {
     artifacts,
+    bodyMemberPrincipals,
     received,
     receivedApart,
     checkpoint: checkpointCrosses
@@ -283,9 +325,7 @@ export async function verifyContainerAccessManifest(
     const crossing = planCrossing(input, evidence);
     const { outcome } = containerKeyingClient.verifyContainerAccessManifest({
       ...crossing.artifacts,
-      bodyMemberPrincipals: evidence.bodyMembers.filter(({ principalId }) =>
-        principalId.isWellFormed(),
-      ),
+      bodyMemberPrincipals: crossing.bodyMemberPrincipals,
       expectedManifestHash: citedText(input.expectedManifestHash),
       manifest: crossing.received,
       checkpoint: crossing.checkpoint,

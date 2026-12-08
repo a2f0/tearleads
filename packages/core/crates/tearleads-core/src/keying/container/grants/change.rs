@@ -130,6 +130,7 @@ fn signer_access(
         label,
         minimum,
         input.event.signer_user_id,
+        input.principal_policies,
     )
 }
 
@@ -341,6 +342,7 @@ pub(super) fn moved<'t>(
         label,
         ContainerAccessLevel::Write,
         input.event.signer_user_id,
+        input.principal_policies,
     )?;
     let moved = state.get("containerId");
     if destination

@@ -77,6 +77,7 @@ async function verifyAttachmentEvent(
         chains,
         authorizingContainerPaths,
         pathHashes,
+        principalPolicies,
         ...rest
       } = attachmentEventEvidence(kind, input, write);
       return [
@@ -86,6 +87,7 @@ async function verifyAttachmentEvent(
           chains,
           authorizingContainerPaths,
           pathHashes,
+          principalPolicies,
         }),
       ];
     },

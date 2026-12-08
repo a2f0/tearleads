@@ -124,11 +124,21 @@ export interface ExpectKeyingVectorFileOptions {
    * `args.input`, and the recorded `ok`/`refused` answer stay strictly checked.
    */
   readonly ignoredCrossingFields?: readonly string[];
+  /**
+   * When true, keeps a frozen pre-port `args.crossing` recording immutable
+   * after the internal crossing wire format evolved, while still asserting
+   * exact parity on header, name, op, `args.input` (and all non-crossing
+   * args/notes), and `ok`/`refused` answers.
+   */
+  readonly ignoreCrossing?: boolean;
 }
 
-function stripIgnoredCrossingFields(
+function stripIgnoredCrossing(
   line: string,
-  ignoredFields: ReadonlySet<string>,
+  options: {
+    readonly ignoreCrossing: boolean;
+    readonly ignoredFields: ReadonlySet<string> | null;
+  },
 ): string {
   if (line === "" || line.startsWith("#")) {
     return line;
@@ -139,23 +149,35 @@ function stripIgnoredCrossingFields(
     [key: string]: unknown;
   };
   const { notes: rawNotes, args: rawArgs, ...restEntry } = entry;
-  const rawCrossing = rawArgs?.crossing;
-  const crossing = rawCrossing
-    ? Object.fromEntries(
+  let args = rawArgs;
+  let notes = rawNotes;
+  if (options.ignoreCrossing) {
+    if (rawArgs) {
+      const { crossing: _crossing, ...restArgs } = rawArgs;
+      args = restArgs;
+    }
+    notes = rawNotes?.filter((note) => note.path?.[0] !== "crossing");
+  } else if (options.ignoredFields) {
+    const { ignoredFields } = options;
+    const rawCrossing = rawArgs?.crossing;
+    if (rawArgs && rawCrossing) {
+      const crossing = Object.fromEntries(
         Object.entries(rawCrossing).filter(([key]) => !ignoredFields.has(key)),
-      )
-    : rawCrossing;
-  const notes = rawNotes?.filter(
-    (note) =>
-      !(
-        note.path?.[0] === "crossing" &&
-        typeof note.path[1] === "string" &&
-        ignoredFields.has(note.path[1])
-      ),
-  );
+      );
+      args = { ...rawArgs, crossing };
+    }
+    notes = rawNotes?.filter(
+      (note) =>
+        !(
+          note.path?.[0] === "crossing" &&
+          typeof note.path[1] === "string" &&
+          ignoredFields.has(note.path[1])
+        ),
+    );
+  }
   return JSON.stringify({
     ...restEntry,
-    args: rawArgs ? { ...rawArgs, crossing } : rawArgs,
+    args,
     ...(notes && notes.length > 0 ? { notes } : {}),
   });
 }
@@ -198,17 +220,20 @@ export async function expectKeyingVectorFile(
   }
   const recorded = readFileSync(path, "utf8").split("\n");
   const current = text.split("\n");
+  const ignoreCrossing = options?.ignoreCrossing ?? false;
   const ignoredFields = options?.ignoredCrossingFields?.length
     ? new Set(options.ignoredCrossingFields)
     : null;
   // Line by line, so that a failure shows the vector and not the file.
   for (const [index, line] of current.entries()) {
     const expectedLine = recorded[index] ?? "";
-    if (!ignoredFields) {
+    if (!ignoreCrossing && !ignoredFields) {
       expect(line).toBe(expectedLine);
     } else {
-      expect(stripIgnoredCrossingFields(line, ignoredFields)).toBe(
-        stripIgnoredCrossingFields(expectedLine, ignoredFields),
+      expect(
+        stripIgnoredCrossing(line, { ignoreCrossing, ignoredFields }),
+      ).toBe(
+        stripIgnoredCrossing(expectedLine, { ignoreCrossing, ignoredFields }),
       );
     }
   }

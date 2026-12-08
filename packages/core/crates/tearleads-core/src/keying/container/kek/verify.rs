@@ -85,7 +85,13 @@ fn verify<'t>(
     let user_keys = user_recipient_keys(input.user_recipient_keys)?;
     let recipients = |manifest: &Authorized<'t>| {
         let (parent_container_id, recipients) = manifest.recipients()?;
-        derive_targets(parent_container_id, recipients, parent, &user_keys)
+        derive_targets(
+            parent_container_id,
+            recipients,
+            parent,
+            &user_keys,
+            evidence.principal_policies.as_ref(),
+        )
     };
     // The current manifest is the last of those at this key epoch.
     let current = authorized.len().saturating_sub(1);

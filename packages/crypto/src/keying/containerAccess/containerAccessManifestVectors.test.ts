@@ -71,9 +71,9 @@ test("container access manifests answer as their recorded vectors say", async ()
         return { manifest, manifestHash, state, checkpoint };
       },
     },
-    // The historical f048d88be recording predates removing organizationMetadataSlot
-    // from crossing evidence; keep the vector file immutable while still checking
-    // every remaining crossing field, note, input, and answer.
-    { ignoredCrossingFields: ["organizationMetadataSlot"] },
+    // The historical f048d88be recording predates moving system slot derivation
+    // and principal policy lookup into Rust; keep the vector file immutable
+    // while strictly checking every input, note, and answer.
+    { ignoreCrossing: true },
   );
 });

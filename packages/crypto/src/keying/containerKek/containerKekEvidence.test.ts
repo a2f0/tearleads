@@ -326,7 +326,7 @@ test("no lineage is gathered where the core reads none", () => {
   ).toBeUndefined();
 });
 
-test("a principal head crosses with whether a verified policy holds its state", () => {
+test("a principal head crosses raw beside stripped verified policy heads", () => {
   const evidence = (principalPolicies: unknown) =>
     containerKekRecipientEvidence({
       ...childScene,
@@ -334,15 +334,20 @@ test("a principal head crosses with whether a verified policy holds its state", 
     } as unknown as DeriveContainerKekRecipientTargetsInput) as {
       containerManifest: { recipients: { principals: unknown[] } };
       parentKekState: Scene;
+      principalPolicies?: unknown;
     };
-  expect(
-    evidence([GROUP_POLICY]).containerManifest.recipients.principals,
-  ).toEqual([[GROUP, true]]);
-  expect(evidence([]).containerManifest.recipients.principals).toEqual([
-    [GROUP, false],
+  const withPolicy = evidence([GROUP_POLICY]);
+  expect(withPolicy.containerManifest.recipients.principals).toEqual([GROUP]);
+  expect(withPolicy.principalPolicies).toEqual([
+    { current: GROUP, history: [] },
   ]);
+  const withoutPolicy = evidence([]);
+  expect(withoutPolicy.containerManifest.recipients.principals).toEqual([
+    GROUP,
+  ]);
+  expect(withoutPolicy.principalPolicies).toBeUndefined();
   // A verified state anchors a historical epoch; a cited binding does not.
-  expect(at(evidence([]).parentKekState, "anchored")).toBe(true);
+  expect(at(withoutPolicy.parentKekState, "anchored")).toBe(true);
   const { accessManifestHash: _, ...binding } = ROOT_KEK;
   const cited = containerKekRecipientEvidence({
     ...childScene,
