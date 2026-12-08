@@ -1,9 +1,12 @@
+import {
+  OrgSyncPauseReadEventKind,
+  OrgSyncPauseReadStatus,
+} from "@tearleads/core";
+import { getRustSyncClient } from "../shared/rustClient";
+
 /**
- * The read of a scope's persisted organization sync pauses. The sync lanes
- * read the pauses from memory, so whether memory reflects storage decides
- * whether they may sync at all: a device that failed to read its pauses
- * cannot tell which organizations to hold, and holds them all until a read
- * succeeds. `read` carries the settled read so later callers share it.
+ * The read of a scope's persisted organization sync pauses, backed by
+ * `tearleads-client` (`ClientSyncService`).
  */
 export type OrganizationSyncPauseRead =
   | { readonly status: "unread" }
@@ -35,26 +38,65 @@ export function organizationSyncPausesUnreadable(
   );
 }
 
+function toProtoReadStatus(state: OrganizationSyncPauseRead): {
+  readonly status: OrgSyncPauseReadStatus;
+  readonly afterFailure: boolean;
+} {
+  switch (state.status) {
+    case "unread":
+      return { afterFailure: false, status: OrgSyncPauseReadStatus.UNREAD };
+    case "reading":
+      return {
+        afterFailure: state.afterFailure,
+        status: OrgSyncPauseReadStatus.READING,
+      };
+    case "read":
+      return { afterFailure: false, status: OrgSyncPauseReadStatus.READ };
+    case "failed":
+      return { afterFailure: false, status: OrgSyncPauseReadStatus.FAILED };
+  }
+}
+
+function toProtoReadEvent(
+  event: OrganizationSyncPauseReadEvent,
+): OrgSyncPauseReadEventKind {
+  switch (event.type) {
+    case "start":
+      return OrgSyncPauseReadEventKind.START;
+    case "succeed":
+      return OrgSyncPauseReadEventKind.SUCCEED;
+    case "fail":
+      return OrgSyncPauseReadEventKind.FAIL;
+  }
+}
+
 export function transitionOrganizationSyncPauseRead(
   state: OrganizationSyncPauseRead,
   event: OrganizationSyncPauseReadEvent,
 ): OrganizationSyncPauseRead {
-  switch (event.type) {
-    case "start":
-      // A read in flight or settled is shared, never restarted.
-      return state.status === "unread" || state.status === "failed"
-        ? {
-            afterFailure: state.status === "failed",
-            read: event.read,
-            status: "reading",
-          }
-        : state;
-    case "succeed":
-      return state.status === "reading"
-        ? { read: state.read, status: "read" }
-        : state;
-    case "fail":
-      // Dropping the read lets a later call retry it.
-      return state.status === "reading" ? { status: "failed" } : state;
+  const encoded = toProtoReadStatus(state);
+  const response = getRustSyncClient().transitionOrgSyncPauseRead({
+    afterFailure: encoded.afterFailure,
+    eventKind: toProtoReadEvent(event),
+    status: encoded.status,
+  });
+  if (!response.changed) {
+    return state;
+  }
+  switch (response.status) {
+    case OrgSyncPauseReadStatus.READING:
+      if (event.type !== "start") return state;
+      return {
+        afterFailure: response.afterFailure,
+        read: event.read,
+        status: "reading",
+      };
+    case OrgSyncPauseReadStatus.READ:
+      if (state.status !== "reading") return state;
+      return { read: state.read, status: "read" };
+    case OrgSyncPauseReadStatus.FAILED:
+      return { status: "failed" };
+    default:
+      return UNREAD_ORGANIZATION_SYNC_PAUSES;
   }
 }

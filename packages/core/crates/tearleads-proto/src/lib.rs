@@ -304,3 +304,15 @@ impl Drop for v1::DevicePairingApprovalTagRequest {
         self.pairing_nonce_hex.zeroize();
     }
 }
+
+impl Drop for client::v1::DerivePurgeReplacementIdRequest {
+    fn drop(&mut self) {
+        self.secret.zeroize();
+    }
+}
+
+impl Drop for client::v1::DerivePurgeReplacementIdsBatchRequest {
+    fn drop(&mut self) {
+        self.secret.zeroize();
+    }
+}

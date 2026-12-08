@@ -13,6 +13,9 @@ mod handlers;
 /// Core I/O port traits (`StoragePort`, `HttpPort`, `WebSocketPort`,
 /// `ClockPort`, `RngPort`, `BulkCryptoPort`, `HostCapabilityPort`).
 pub mod ports;
+/// Sans-I/O sync coordination, pause/resume, attention, reconciliation, and
+/// purge-replacement ID derivation.
+pub mod sync;
 
 use tearleads_proto::Message;
 use tearleads_proto::v1::{ErrorCode, ErrorResponse, RpcRequest, RpcResponse, rpc_response};
@@ -275,14 +278,14 @@ mod tests {
             i32::from(ProtoBulkCryptoBackend::WebCrypto)
         );
         assert!(invalid_web.requires_web_crypto_bulk_aead);
-        // Capacitor with unspecified key material defaults to RawBytes (no warning
-        // when reuse_database_worker=true); explicitly requesting NonExtractableCryptoKey
-        // warns about WKWebView structured-clone compatibility.
         assert_eq!(invalid_web.warnings.len(), 3);
     }
 
     #[test]
     fn evaluate_capabilities_checks_webview_key_material_storage() {
+        // Capacitor with unspecified key material defaults to RawBytes (no warning
+        // when reuse_database_worker=true); explicitly requesting NonExtractableCryptoKey
+        // warns about WKWebView structured-clone compatibility.
         let capacitor_default: EvaluateCapabilitiesResponse = call_rpc(
             "tearleads.client.v1.ClientEngineService/EvaluateCapabilities",
             &EvaluateCapabilitiesRequest {

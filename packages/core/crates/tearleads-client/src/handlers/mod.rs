@@ -1,6 +1,8 @@
 //! RPC handlers and dispatcher for `tearleads.client.v1.*`.
 
 mod engine;
+mod sync;
+mod sync_codec;
 
 use tearleads_proto::DecodeError;
 use tearleads_proto::client::v1 as proto;
@@ -28,6 +30,7 @@ pub(crate) fn route_rpc(method: &str, payload: &[u8]) -> Result<Vec<u8>, ClientE
 
     route_client_services!(method, payload;
         dispatch_client_engine_service => engine::ClientEngineHandler,
+        dispatch_client_sync_service => sync::ClientSyncHandler,
     );
 
     Err(ClientError::Unimplemented(method.to_owned()))

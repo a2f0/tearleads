@@ -1,7 +1,11 @@
+import { getRustSyncClient } from "../shared/rustClient";
+
 /**
  * Closed user-facing attention categories and typed refusal codes shared across
  * local persistence, sync write-paths, pending-write queues, document sync
- * states, and UI surfaces.
+ * states, and UI surfaces. Rust (`tearleads-client::sync::attention`) is the
+ * single source of truth; the fixed 24-code taxonomy is cached after its first
+ * lookup per code so UI render rollups stay O(1) with zero FFI overhead.
  */
 export const SYNC_ATTENTION_CATEGORIES = [
   "waiting",
@@ -47,47 +51,77 @@ export const SYNC_REFUSAL_CODES = [
 
 export type SyncRefusalCode = (typeof SYNC_REFUSAL_CODES)[number];
 
+function parseSyncAttentionCategory(value: string): SyncAttentionCategory {
+  for (const category of SYNC_ATTENTION_CATEGORIES) {
+    if (category === value) return category;
+  }
+  throw new Error(
+    `@tearleads/core returned unknown sync attention category: ${value}`,
+  );
+}
+
 const SYNC_REFUSAL_CODE_SET: ReadonlySet<string> = new Set(SYNC_REFUSAL_CODES);
 
-const REFUSAL_CATEGORY_MAP: Record<SyncRefusalCode, SyncAttentionCategory> = {
-  ancestor_repair_inaccessible: "sync-problem",
-  attachment_upload_failed: "sync-problem",
-  awaiting_parent_listing: "waiting",
-  billing_paused: "waiting",
-  carried_rekey_limit_reached: "limit-exceeded",
-  destination_deleted: "limit-exceeded",
-  foreign_container_create: "sync-problem",
-  incoming_update_quarantined: "sync-problem",
-  key_epoch_limit: "limit-exceeded",
-  missing_local_container: "access-lost",
-  move_access_denied: "access-lost",
-  move_partially_applied: "access-lost",
-  parent_not_synced: "waiting",
-  path_too_deep: "limit-exceeded",
-  peer_ownership_terminal: "sync-problem",
-  rekey_attempts_exhausted: "sync-problem",
-  remote_not_found_uncoded: "sync-problem",
-  remotely_purged: "access-lost",
-  request_too_large: "limit-exceeded",
-  revalidation_refused: "sync-problem",
-  server_rejected: "sync-problem",
-  slot_taken: "waiting",
-  two_factor_required: "waiting",
-  write_access_denied: "access-lost",
+function requireSyncRefusalCode(value: string): SyncRefusalCode {
+  for (const code of SYNC_REFUSAL_CODES) {
+    if (code === value) return code;
+  }
+  throw new Error(
+    `@tearleads/core returned unknown sync refusal code: ${value}`,
+  );
+}
+
+interface CachedRefusalClassification {
+  readonly category: SyncAttentionCategory;
+  readonly priority: number;
+}
+
+const refusalClassificationCache = new Map<
+  SyncRefusalCode,
+  CachedRefusalClassification
+>();
+const categoryPriorityCache = new Map<SyncAttentionCategory, number>([
+  ["lifecycle", 4],
+]);
+
+function readRefusalClassification(
+  code: SyncRefusalCode,
+): CachedRefusalClassification {
+  const cached = refusalClassificationCache.get(code);
+  if (cached) return cached;
+  const response = getRustSyncClient().classifySyncRefusal({
+    refusalCode: code,
+  });
+  if (!response.valid) {
+    throw new Error(`@tearleads/core refused sync refusal code: ${code}`);
+  }
+  const entry: CachedRefusalClassification = {
+    category: parseSyncAttentionCategory(response.attentionCategory),
+    priority: response.priority,
+  };
+  refusalClassificationCache.set(code, entry);
+  categoryPriorityCache.set(entry.category, entry.priority);
+  return entry;
+}
+
+const CATEGORY_REPRESENTATIVE_CODE: Partial<
+  Record<SyncAttentionCategory, SyncRefusalCode>
+> = {
+  "access-lost": "write_access_denied",
+  "limit-exceeded": "request_too_large",
+  "sync-problem": "server_rejected",
+  waiting: "billing_paused",
 };
 
-/**
- * Precedence when rolling up multiple refusal codes on one object into a
- * single headline attention category: errors and access loss outrank passive
- * waits.
- */
-const ATTENTION_CATEGORY_PRIORITY: Record<SyncAttentionCategory, number> = {
-  "sync-problem": 0,
-  "access-lost": 1,
-  "limit-exceeded": 2,
-  waiting: 3,
-  lifecycle: 4,
-};
+function readCategoryPriority(category: SyncAttentionCategory): number {
+  const cached = categoryPriorityCache.get(category);
+  if (cached !== undefined) return cached;
+  const representative = CATEGORY_REPRESENTATIVE_CODE[category];
+  if (representative) {
+    return readRefusalClassification(representative).priority;
+  }
+  return 4;
+}
 
 export type LocalSyncNoticeKind = "container_move_reverted";
 
@@ -118,14 +152,14 @@ export function parseSyncRefusalCode(value: unknown): SyncRefusalCode | null {
 export function classifySyncRefusalCode(
   code: SyncRefusalCode,
 ): SyncAttentionCategory {
-  return REFUSAL_CATEGORY_MAP[code];
+  return readRefusalClassification(code).category;
 }
 
 export function compareSyncAttentionCategories(
   left: SyncAttentionCategory,
   right: SyncAttentionCategory,
 ): number {
-  return ATTENTION_CATEGORY_PRIORITY[left] - ATTENTION_CATEGORY_PRIORITY[right];
+  return readCategoryPriority(left) - readCategoryPriority(right);
 }
 
 export function pickPrimarySyncRefusalCode(
@@ -135,7 +169,7 @@ export function pickPrimarySyncRefusalCode(
   let chosenPriority = Number.POSITIVE_INFINITY;
   for (const code of codes) {
     if (!code) continue;
-    const priority = ATTENTION_CATEGORY_PRIORITY[classifySyncRefusalCode(code)];
+    const { priority } = readRefusalClassification(code);
     if (priority < chosenPriority) {
       chosen = code;
       chosenPriority = priority;
@@ -171,61 +205,18 @@ export function resolveIntentSyncStatusFallbackCode(
   }
 }
 
-const KEY_EPOCH_LIMIT_PATTERN = /MAX_(?:DOCUMENT_CONTENT|CONTAINER)_KEY_EPOCH/u;
-
 /**
  * Maps a structured HTTP or workflow refusal into the closed `SyncRefusalCode`
- * taxonomy so persistence and UI never need to parse error text.
- *
- * `KEY_EPOCH_LIMIT_PATTERN` is a temporary fallback until key-epoch bound
- * 400 responses carry a dedicated API error code.
+ * taxonomy via `tearleads-client`.
  */
 export function classifySyncSubmitRefusal(
   failure: SyncFailureClassificationInput,
 ): SyncRefusalCode {
-  if (failure.status === 402) {
-    return "billing_paused";
-  }
-  if (
-    failure.status === 403 &&
-    failure.code === "organization_two_factor_required"
-  ) {
-    return "two_factor_required";
-  }
-  if (
-    failure.code === "document_ancestor_repair_inaccessible" ||
-    failure.code === "document_ancestor_repair_refused"
-  ) {
-    return "ancestor_repair_inaccessible";
-  }
-  if (failure.status === 403 || failure.code === "unauthorized") {
-    return "write_access_denied";
-  }
-  switch (failure.code) {
-    case "document_sync_request_too_large":
-      return "request_too_large";
-    case "container_path_too_deep":
-      return "path_too_deep";
-    case "container_carried_rekey_limit_reached":
-      return "carried_rekey_limit_reached";
-    case "document_sync_rekey_exhausted":
-      return "rekey_attempts_exhausted";
-    case "document_sync_peer_owned":
-    case "document_sync_dependency_uncommitted":
-      return "peer_ownership_terminal";
-    case "container_not_found":
-    case "container_unavailable":
-      return "destination_deleted";
-    case "document_missing_local_container":
-      return "missing_local_container";
-    default:
-      break;
-  }
-  if (failure.status === 404) {
-    return "remote_not_found_uncoded";
-  }
-  if (KEY_EPOCH_LIMIT_PATTERN.test(failure.message)) {
-    return "key_epoch_limit";
-  }
-  return "server_rejected";
+  const response = getRustSyncClient().classifySyncSubmitRefusal({
+    code: failure.code ?? "",
+    hasStatus: failure.status != null,
+    message: failure.message,
+    status: failure.status ?? 0,
+  });
+  return requireSyncRefusalCode(response.refusalCode);
 }

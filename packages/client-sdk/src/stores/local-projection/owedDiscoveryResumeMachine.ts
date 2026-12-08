@@ -1,34 +1,12 @@
 import {
-  type ConnectAttemptWaitTransition,
-  NO_CONNECT_ATTEMPT_WAIT,
-  transitionConnectAttemptWait,
-} from "../../workflows/shared/connectAttemptWaitMachine";
+  OwedDiscoveryResumeEventKind,
+  OwedDiscoveryResumeStatus,
+} from "@tearleads/core";
+import { getRustSyncClient } from "../../data/shared/rustClient";
 
 /**
- * Decides when a start lists the document lanes an earlier boot left owed
- * ([owed document lanes](../../../../../docs/developer/client-sdk/device-first.md#owed-document-lanes)).
- * The catch-up after an acknowledged connection lists every owed lane, so a
- * start whose connect attempt is still pending waits for that
- * acknowledgement instead of listing owed lanes in both. A start with no
- * attempt pending (offline, realtime unavailable, between retries), or whose
- * attempt ends without an acknowledgement, resumes the owed lanes itself.
- * Whether it waits is decided by `connectAttemptWaitMachine.ts`, as for the
- * other work an acknowledgement does; a resume handed to the catch-up is
- * done, since that catch-up's own record survives a lost connection.
- *
- * | State | Event | Next | Resume |
- * | --- | --- | --- | --- |
- * | awaiting-hydration | hydrated, acknowledgement latched | done | no |
- * | awaiting-hydration | hydrated, attempt pending | awaiting-acknowledgement | no |
- * | awaiting-hydration | hydrated, no attempt pending | done | yes |
- * | awaiting-acknowledgement | runtime, the same attempt pending | unchanged | no |
- * | awaiting-acknowledgement | runtime, attempt settled, acknowledged | done | no |
- * | awaiting-acknowledgement | runtime, attempt ended or replaced | done | yes |
- * | any | reset | awaiting-hydration | no |
- *
- * Other events leave the state unchanged. That is the whole guarantee: a
- * connection that starts or is acknowledged after the resume ran is a new
- * catch-up, which lists the lanes still owed and the ones its crawl is served.
+ * Decides when a start lists the document lanes an earlier boot left owed,
+ * backed by `tearleads-client` (`ClientSyncService.TransitionOwedDiscoveryResume`).
  */
 export type OwedDiscoveryResumeState =
   | { readonly status: "awaiting-hydration" }
@@ -51,56 +29,67 @@ export const INITIAL_OWED_DISCOVERY_RESUME: OwedDiscoveryResumeState = {
 };
 
 const DONE: OwedDiscoveryResumeState = { status: "done" };
-/** What a waiting resume waits to do: list the owed lanes. */
-const RESUME = "resume" as const;
 
-function afterWait(next: ConnectAttemptWaitTransition<typeof RESUME>): {
-  readonly resume: boolean;
-  readonly state: OwedDiscoveryResumeState;
-} {
-  if (next.state.status === "waiting") {
-    return {
-      resume: false,
-      state: {
-        attempt: next.state.attempt,
-        status: "awaiting-acknowledgement",
-      },
-    };
+function toProtoStatus(
+  state: OwedDiscoveryResumeState,
+): OwedDiscoveryResumeStatus {
+  switch (state.status) {
+    case "awaiting-hydration":
+      return OwedDiscoveryResumeStatus.AWAITING_HYDRATION;
+    case "awaiting-acknowledgement":
+      return OwedDiscoveryResumeStatus.AWAITING_ACKNOWLEDGEMENT;
+    case "done":
+      return OwedDiscoveryResumeStatus.DONE;
   }
-  return { resume: next.released !== undefined, state: DONE };
 }
 
 export function transitionOwedDiscoveryResume(
   state: OwedDiscoveryResumeState,
   event: OwedDiscoveryResumeEvent,
 ): { readonly resume: boolean; readonly state: OwedDiscoveryResumeState } {
-  if (event.type === "reset") {
-    return { resume: false, state: INITIAL_OWED_DISCOVERY_RESUME };
+  const eventKind =
+    event.type === "reset"
+      ? OwedDiscoveryResumeEventKind.RESET
+      : event.type === "hydrated"
+        ? OwedDiscoveryResumeEventKind.HYDRATED
+        : OwedDiscoveryResumeEventKind.RUNTIME;
+  const response = getRustSyncClient().transitionOwedDiscoveryResume({
+    acknowledged: event.type === "reset" ? false : event.acknowledged,
+    attempt:
+      state.status === "awaiting-acknowledgement"
+        ? BigInt(Math.max(0, Math.trunc(state.attempt)))
+        : 0n,
+    eventKind,
+    hasPendingConnectAttempt:
+      event.type !== "reset" && event.pendingConnectAttempt !== undefined,
+    pendingConnectAttempt:
+      event.type !== "reset" && event.pendingConnectAttempt !== undefined
+        ? BigInt(Math.max(0, Math.trunc(event.pendingConnectAttempt)))
+        : 0n,
+    status: toProtoStatus(state),
+  });
+  switch (response.status) {
+    case OwedDiscoveryResumeStatus.AWAITING_HYDRATION:
+      return { resume: response.resume, state: INITIAL_OWED_DISCOVERY_RESUME };
+    case OwedDiscoveryResumeStatus.AWAITING_ACKNOWLEDGEMENT: {
+      const attempt = Number(response.attempt);
+      if (
+        state.status === "awaiting-acknowledgement" &&
+        state.attempt === attempt
+      ) {
+        return { resume: response.resume, state };
+      }
+      return {
+        resume: response.resume,
+        state: {
+          attempt,
+          status: "awaiting-acknowledgement",
+        },
+      };
+    }
+    default:
+      return { resume: response.resume, state: DONE };
   }
-  if (event.type === "hydrated") {
-    if (state.status !== "awaiting-hydration") return { resume: false, state };
-    if (event.acknowledged) return { resume: false, state: DONE };
-    return afterWait(
-      transitionConnectAttemptWait(NO_CONNECT_ATTEMPT_WAIT, {
-        pendingConnectAttempt: event.pendingConnectAttempt,
-        request: RESUME,
-        type: "hold",
-      }),
-    );
-  }
-  if (state.status !== "awaiting-acknowledgement") {
-    return { resume: false, state };
-  }
-  return afterWait(
-    transitionConnectAttemptWait(
-      { attempt: state.attempt, request: RESUME, status: "waiting" },
-      {
-        acknowledged: event.acknowledged,
-        pendingConnectAttempt: event.pendingConnectAttempt,
-        type: "observe",
-      },
-    ),
-  );
 }
 
 /**
