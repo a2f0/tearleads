@@ -9,14 +9,13 @@ use super::transition::{EventEvidence, Transition, derive_state};
 use crate::encode_lower_hex;
 use crate::keying::container::access::{
     AccessEventEvidence, AccessManifest, AccessManifestCheckpointPath, AccessManifestExpectations,
-    Cited, ExpectedAccessObject, ReferencedPrincipalHead, ReferencedPrincipalKey, UserDeviceHeads,
+    Cited, ExpectedAccessObject, ReferencedPrincipalHead, ReferencedPrincipalKey,
     hash_access_manifest, normalize_referenced_principal_head, verify_access_manifest,
 };
-use crate::keying::device::head::{
-    ReferencedUserDeviceHead, normalize_referenced_user_device_heads,
-};
+use crate::keying::container::derive_organization_metadata_container_system_slot;
+use crate::keying::device::head::ReferencedUserDeviceHead;
 use crate::keying::enums::AccessObjectKind;
-use crate::keying::{Draft, JsValue, KeyingResult, KeyingVerificationCode, refuse, refuse_error};
+use crate::keying::{JsValue, KeyingResult, KeyingVerificationCode, refuse, refuse_error};
 
 /// An event's body, the verified values its verifier is handed, and what its
 /// caller holds the outcome to.
@@ -39,9 +38,6 @@ pub struct ContainerAccessManifestInput<'a, 't> {
     /// The principals a `container.create` body cites of which the event's
     /// signer is a member, by the principal policies the caller holds.
     pub body_members: &'a [ReferencedPrincipalKey<'a>],
-    /// The metadata slot of the event's organization, which a caller derives
-    /// for a body that creates a container with a system slot.
-    pub organization_metadata_slot: Option<&'a str>,
     /// The hash the derived manifest must have.
     pub expected_manifest_hash: Cited<'a>,
     /// The manifest as it was received; `null` or `undefined` for none.
@@ -65,7 +61,7 @@ pub struct VerifiedContainerAccessManifest<'t> {
 /// is a root with a system slot; every other slot is a child's.
 fn assert_system_topology(
     body: &ContainerAccessEventBody<'_>,
-    organization_metadata_slot: Option<&str>,
+    event: JsValue<'_>,
 ) -> KeyingResult<()> {
     let ContainerAccessEventBody::Create(body) = body else {
         return Ok(());
@@ -73,9 +69,18 @@ fn assert_system_topology(
     let Some(slot) = body.system_slot else {
         return Ok(());
     };
-    let Some(metadata_slot) = organization_metadata_slot else {
-        return refuse_error("the organization's metadata slot did not cross with its event");
+    let Some(organization_id) = event
+        .as_record()
+        .and_then(|record| record.get("event").as_record())
+        .map(|inner| inner.get("organizationId"))
+        .and_then(JsValue::well_formed_str)
+    else {
+        return refuse(
+            KeyingVerificationCode::InvalidShape,
+            "container system slot requires a valid event organizationId",
+        );
     };
+    let metadata_slot = derive_organization_metadata_container_system_slot(organization_id)?;
     let is_root = body.parent_container_id.is_none();
     if slot == metadata_slot && !is_root {
         return refuse(
@@ -208,25 +213,6 @@ fn cited(value: JsValue<'_>) -> Cited<'_> {
     value.well_formed_str().map_or(Cited::Other, Cited::Text)
 }
 
-/// The manifest as it was received, normalized as `verifyAccessManifest`
-/// normalizes one.
-pub(crate) fn received_manifest(value: JsValue<'_>) -> KeyingResult<AccessManifest<'_>> {
-    let user_heads = value
-        .as_record()
-        .and_then(|manifest| manifest.get("referencedUserDeviceHeads").as_array())
-        .map_or_else(
-            // The manifest is refused before its heads are read.
-            || UserDeviceHeads::Normalized(Draft::Array(Vec::new())),
-            |heads| match normalize_referenced_user_device_heads(heads.iter()) {
-                Ok(heads) => UserDeviceHeads::Normalized(Draft::Array(
-                    heads.iter().map(ReferencedUserDeviceHead::draft).collect(),
-                )),
-                Err(refusal) => UserDeviceHeads::Refused(refusal),
-            },
-        );
-    AccessManifest::normalize(value, user_heads)
-}
-
 /// `verifyContainerAccessManifest`: reads the event's body, derives the state
 /// the event leaves its container in, and holds the manifest of that state to
 /// the hash the caller expects, to the event, and to the local checkpoint.
@@ -242,7 +228,7 @@ pub fn verify_container_access_manifest<'t>(
     input: &ContainerAccessManifestInput<'_, 't>,
 ) -> KeyingResult<VerifiedContainerAccessManifest<'t>> {
     let body = ContainerAccessEventBody::normalize(input.body)?;
-    assert_system_topology(&body, input.organization_metadata_slot)?;
+    assert_system_topology(&body, input.event)?;
     let event = EventEvidence::read(input.event)?;
     let state = derive_state(&Transition {
         body: &body,
@@ -316,7 +302,7 @@ fn verify_derived(
     if input.manifest.is_null() || input.manifest.is_undefined() {
         verify_access_manifest(&hashed, &expectations, input.checkpoint)?;
     } else {
-        let received = hash_access_manifest(received_manifest(input.manifest)?, None)?;
+        let received = hash_access_manifest(AccessManifest::normalize(input.manifest)?, None)?;
         verify_access_manifest(&received, &expectations, input.checkpoint)?;
     }
     Ok(manifest_hash)

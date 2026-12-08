@@ -16,10 +16,10 @@ use super::scope::{
 };
 use crate::encode_lower_hex;
 use crate::keying::container::access::{
-    AccessEventEvidence, AccessManifestCheckpointPath, AccessManifestExpectations, Cited,
-    ExpectedAccessObject, hash_access_manifest, verify_access_manifest,
+    AccessEventEvidence, AccessManifest, AccessManifestCheckpointPath, AccessManifestExpectations,
+    Cited, ExpectedAccessObject, hash_access_manifest, verify_access_manifest,
 };
-use crate::keying::container::grants::{ContainerPath, EventEvidence, received_manifest};
+use crate::keying::container::grants::{ContainerPath, EventEvidence};
 use crate::keying::document::js::{Held, ValueSet, is_str, is_string, strictly_equal};
 use crate::keying::enums::{AccessEventType, AccessObjectKind};
 use crate::keying::{JsType, JsValue, KeyingResult, KeyingVerificationCode, refuse};
@@ -393,7 +393,7 @@ pub fn verify_document_link_set_manifest<'t>(
             verify_access_manifest(&hashed, &expectations, input.checkpoint)?;
         }
         ReceivedManifest::Whole(manifest) => {
-            let received = hash_access_manifest(received_manifest(manifest)?, None)?;
+            let received = hash_access_manifest(AccessManifest::normalize(manifest)?, None)?;
             verify_access_manifest(&received, &expectations, input.checkpoint)?;
         }
     }

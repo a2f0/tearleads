@@ -289,7 +289,7 @@ impl DerivedDocumentLinkSetManifest<'_> {
             structural_hash: &self.structural_hash,
             grant_root: &self.grant_root,
             referenced_principal_heads: Vec::new(),
-            referenced_user_device_heads: Draft::Array(Vec::new()),
+            referenced_user_device_heads: Vec::new(),
             key_target_hash: &self.key_target_hash,
         }
     }

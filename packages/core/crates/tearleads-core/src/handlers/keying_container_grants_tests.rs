@@ -54,7 +54,7 @@ fn derived_manifest_hash() -> String {
     // manifest is hashed through the access manifest reader.
     use tearleads_proto::v1::{
         AccessManifestSource, ReadAccessManifestRequest, ReadAccessManifestResponse,
-        access_manifest_source::UserDeviceHeadsSource, read_access_manifest_response,
+        read_access_manifest_response,
     };
     let state = format!(
         r#"{{"version":1,"containerId":"container-1","organizationId":"organization-1","epoch":1,"previousManifestHash":null,"eventHash":"{HASH}",{}"#,
@@ -83,9 +83,6 @@ fn derived_manifest_hash() -> String {
         &ReadAccessManifestRequest {
             source: Some(AccessManifestSource {
                 manifest: Some(artifact(&manifest)),
-                user_device_heads_source: Some(UserDeviceHeadsSource::UserDeviceHeads(artifact(
-                    heads,
-                ))),
                 detached_manifest_hash: None,
             }),
             expected_manifest_hash: None,

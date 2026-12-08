@@ -1,5 +1,4 @@
 import { isPlainObject } from "@tearleads/validators/isPlainObject";
-import { deriveOrganizationMetadataContainerSystemSlot } from "../../organization/organizationSystemSlot";
 import type { VerifyContainerAccessManifestInput } from "../access/accessManifestVerificationTypes";
 import { principalPolicyEntryForReference } from "../principalPolicy/principalPolicyReference";
 import type {
@@ -19,8 +18,7 @@ import type {
  * beside it:
  *
  * - whether a user is a member of the principal a container cites, which
- *   `principalPolicyEntryForReference` of `keying/principalPolicy` decides;
- * - an organization's metadata slot, which `organization/` derives.
+ *   `principalPolicyEntryForReference` of `keying/principalPolicy` decides.
  */
 
 /** Whose membership a path's group grants are read for, and as of when. */
@@ -171,18 +169,6 @@ function bodyMemberPrincipals(
     .map(({ principalType, principalId }) => ({ principalType, principalId }));
 }
 
-/** The metadata slot of the organization a system container is created in. */
-async function organizationMetadataSlot(
-  body: unknown,
-  organizationId: string,
-): Promise<string | undefined> {
-  if (!isPlainObject(body)) return undefined;
-  const { eventType, systemSlot } = body;
-  return eventType === "container.create" && typeof systemSlot === "string"
-    ? deriveOrganizationMetadataContainerSystemSlot({ organizationId })
-    : undefined;
-}
-
 /** What `verifyContainerAccessManifest` hands the core, before it is encoded. */
 export interface ContainerAccessManifestEvidence {
   readonly body: unknown;
@@ -194,14 +180,13 @@ export interface ContainerAccessManifestEvidence {
     | ContainerPathEvidenceEntry[]
     | undefined;
   readonly bodyMembers: { principalType: string; principalId: string }[];
-  readonly organizationMetadataSlot: string | undefined;
 }
 
 /**
  * The verified values `verifyContainerAccessManifest` is handed, as the core
  * reads them.
  */
-export async function containerAccessManifestEvidence({
+export function containerAccessManifestEvidence({
   authorizationMembership = "current",
   destinationParentContainerPath,
   event,
@@ -209,7 +194,7 @@ export async function containerAccessManifestEvidence({
   previousContainerPath,
   previousManifest = null,
   principalPolicies = [],
-}: VerifyContainerAccessManifestInput): Promise<ContainerAccessManifestEvidence> {
+}: VerifyContainerAccessManifestInput): ContainerAccessManifestEvidence {
   const question: ContainerMembershipQuestion = {
     membershipAt: authorizationMembership,
     principalPolicies,
@@ -245,9 +230,5 @@ export async function containerAccessManifestEvidence({
       question,
     ),
     bodyMembers: bodyMemberPrincipals(event.body, question),
-    organizationMetadataSlot: await organizationMetadataSlot(
-      event.body,
-      event.event.organizationId,
-    ),
   };
 }

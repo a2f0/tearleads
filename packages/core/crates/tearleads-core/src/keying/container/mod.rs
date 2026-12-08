@@ -9,11 +9,63 @@ pub mod kek;
 use super::reader::{
     assert_exact_keys, read_nullable_hash_string, read_nullable_string, read_string,
 };
-use super::{Draft, JsString, JsValue, KeyingResult, KeyingVerificationCode, domain_hash, refuse};
+use super::{
+    Draft, JsString, JsValue, KeyingResult, KeyingVerificationCode, canonical_text, domain_hash,
+    refuse,
+};
 use crate::canonical::KeyingHashDomain;
+use crate::hash::sha256_bytes;
 
 const STRUCTURAL: &str = "container access structural state";
 const METADATA: &str = "container access metadata state";
+const ORGANIZATION_METADATA_SLOT_NAMESPACE: &str = "tearleads.organization-metadata";
+
+const fn base64url_char(sextet: u8) -> char {
+    match sextet & 0x3f {
+        v @ 0..=25 => (b'A' + v) as char,
+        v @ 26..=51 => (b'a' + (v - 26)) as char,
+        v @ 52..=61 => (b'0' + (v - 52)) as char,
+        62 => '-',
+        _ => '_',
+    }
+}
+
+fn format_container_system_slot(digest: &[u8; 32]) -> String {
+    let mut slot = String::with_capacity(7 + 43);
+    slot.push_str("sys_v1_");
+    let (triples, tail) = digest.as_chunks::<3>();
+    for &[a, b, c] in triples {
+        slot.push(base64url_char(a >> 2));
+        slot.push(base64url_char(((a & 0x03) << 4) | (b >> 4)));
+        slot.push(base64url_char(((b & 0x0f) << 2) | (c >> 6)));
+        slot.push(base64url_char(c & 0x3f));
+    }
+    if let [a, b] = *tail {
+        slot.push(base64url_char(a >> 2));
+        slot.push(base64url_char(((a & 0x03) << 4) | (b >> 4)));
+        slot.push(base64url_char((b & 0x0f) << 2));
+    }
+    slot
+}
+
+/// `deriveOrganizationMetadataContainerSystemSlot`: the deterministic system
+/// slot reserved for an organization's metadata root container.
+///
+/// # Errors
+///
+/// The serializer's refusal if the canonical JSON payload cannot be encoded.
+pub fn derive_organization_metadata_container_system_slot(
+    organization_id: &str,
+) -> KeyingResult<String> {
+    let label = canonical_text(Draft::object([
+        ("namespace", ORGANIZATION_METADATA_SLOT_NAMESPACE.into()),
+        ("organizationId", organization_id.into()),
+        ("version", 1_u32.into()),
+    ]))?;
+    Ok(format_container_system_slot(&sha256_bytes(
+        label.as_bytes(),
+    )))
+}
 
 /// Whether `text` is a container system slot: `sys_v1_` and 43 characters of
 /// the URL base64 alphabet, as `isContainerSystemSlot` of

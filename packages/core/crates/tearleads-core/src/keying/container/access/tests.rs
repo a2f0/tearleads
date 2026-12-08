@@ -7,14 +7,8 @@ mod direct;
 
 use super::*;
 use crate::encode_lower_hex;
-use crate::keying::reader::{
-    SortKey, assert_exact_keys, normalize_sorted_unique_array, read_hash_string,
-    read_positive_integer, read_string,
-};
 use crate::keying::vectors::{Arguments, replay};
-use crate::keying::{
-    Draft, JsRecord, JsString, JsValue, KeyingResult, KeyingVerificationCode, Obligations, refuse,
-};
+use crate::keying::{Draft, JsRecord, JsValue, KeyingResult, Obligations};
 
 fn hex<'t>(digest: [u8; 32]) -> Draft<'t> {
     encode_lower_hex(&digest).into()
@@ -40,88 +34,8 @@ fn record(value: JsValue<'_>) -> JsRecord<'_> {
     value.as_record().expect("evidence must be an object")
 }
 
-const USER_HEAD: &str = "referenced user device head";
-
-struct UserHead<'t> {
-    user_id: JsString<'t>,
-    state_hash: &'t str,
-    key_epoch: f64,
-    key_fingerprint: &'t str,
-}
-
-/// `normalizeReferencedUserDeviceHead`, which the user device verifier owns
-/// and `@tearleads/crypto` still runs: mirrored here so that the vectors,
-/// which hold whole manifests, replay.
-fn normalize_user_head(value: JsValue<'_>) -> KeyingResult<UserHead<'_>> {
-    let record = assert_exact_keys(
-        value,
-        &[
-            "keyFingerprint",
-            "userDeviceStateHash",
-            "userId",
-            "userKeyEpoch",
-        ],
-        USER_HEAD,
-    )?;
-    let key_epoch = read_positive_integer(record, "userKeyEpoch", USER_HEAD)?;
-    if key_epoch > 4096.0 {
-        return refuse(
-            KeyingVerificationCode::InvalidShape,
-            "referenced user device head.userKeyEpoch exceeds maximum",
-        );
-    }
-    Ok(UserHead {
-        user_id: read_string(record, "userId", USER_HEAD)?,
-        state_hash: read_hash_string(record, "userDeviceStateHash", USER_HEAD)?,
-        key_epoch,
-        key_fingerprint: read_hash_string(record, "keyFingerprint", USER_HEAD)?,
-    })
-}
-
-/// What `normalizeReferencedUserDeviceHeads` answers for a manifest's heads.
-fn user_device_heads(manifest: JsValue<'_>) -> UserDeviceHeads<'_> {
-    let heads = manifest
-        .as_record()
-        .and_then(|manifest| manifest.get("referencedUserDeviceHeads").as_array());
-    let Some(heads) = heads else {
-        // The manifest is refused before its heads are read.
-        return UserDeviceHeads::Normalized(Draft::Array(Vec::new()));
-    };
-    let normalized = normalize_sorted_unique_array(
-        heads.iter(),
-        normalize_user_head,
-        |head| SortKey::from(head.user_id),
-        "referencedUserDeviceHeads",
-    );
-    match normalized {
-        Ok(heads) => UserDeviceHeads::Normalized(Draft::Array(
-            heads
-                .into_iter()
-                .map(|head| {
-                    Draft::object([
-                        ("userId", head.user_id.into()),
-                        ("userDeviceStateHash", head.state_hash.into()),
-                        ("userKeyEpoch", head.key_epoch.into()),
-                        ("keyFingerprint", head.key_fingerprint.into()),
-                    ])
-                })
-                .collect(),
-        )),
-        Err(mut refusal) => {
-            if refusal.verification_code() == Some(KeyingVerificationCode::DuplicateEntry) {
-                "referencedUserDeviceHeads contains a duplicate user"
-                    .clone_into(&mut refusal.message);
-            }
-            UserDeviceHeads::Refused(refusal)
-        }
-    }
-}
-
 fn hashed(manifest: JsValue<'_>) -> KeyingResult<HashedAccessManifest<'_>> {
-    hash_access_manifest(
-        AccessManifest::normalize(manifest, user_device_heads(manifest))?,
-        None,
-    )
+    hash_access_manifest(AccessManifest::normalize(manifest)?, None)
 }
 
 /// A verified manifest's answer, as the vectors record one.

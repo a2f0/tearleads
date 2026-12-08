@@ -45,7 +45,7 @@ pub use self::identity::{
 };
 pub use self::manifest::{
     AccessEventEvidence, AccessManifest, AccessManifestExpectations, ExpectedAccessObject,
-    HashedAccessManifest, UserDeviceHeads, hash_access_manifest, verify_access_manifest,
+    HashedAccessManifest, hash_access_manifest, verify_access_manifest,
     verify_access_manifest_snapshot,
 };
 pub use self::principal::{

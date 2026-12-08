@@ -200,8 +200,8 @@ message CitedText {
   }
 }
 
-// An access manifest as its verifier normalized it, without its referenced
-// user device heads, which the caller normalized.
+// An access manifest as its verifier normalized it, including its referenced
+// principal and user device heads in canonical order.
 message AccessManifestValue {
   string object_kind = 1;
   string object_id = 2;
@@ -213,6 +213,7 @@ message AccessManifestValue {
   string grant_root = 8;
   repeated ReferencedPrincipalHeadValue referenced_principal_heads = 9;
   string key_target_hash = 10;
+  repeated ReferencedUserDeviceHeadValue referenced_user_device_heads = 11;
 }
 
 // `manifest_hash` is the SHA-256 of the normalized manifest, framed under
@@ -224,11 +225,8 @@ message AccessManifestRead {
 
 // How an access manifest crosses.
 //
-// `manifest` is the manifest. Its `referencedUserDeviceHeads` are normalized
-// by `@tearleads/crypto` until the core normalizes user device heads: the
-// caller passes what that returned as `user_device_heads` (the normalized
-// array), or what it threw as `user_device_heads_refusal`, which the core
-// answers with where the TypeScript threw it.
+// `manifest` is the manifest, including its `referencedPrincipalHeads` and
+// `referencedUserDeviceHeads`, which the core normalizes directly.
 //
 // A manifest too long to cross whole crosses without its two lists of heads
 // (each an empty array) and with `detached_manifest_hash`: the hash of the
@@ -236,11 +234,9 @@ message AccessManifestRead {
 // the core normalized. The core then normalizes the fields that crossed and
 // takes that hash as the manifest's.
 message AccessManifestSource {
+  reserved 2, 3;
+  reserved "user_device_heads", "user_device_heads_refusal";
   ArtifactJson manifest = 1;
-  oneof user_device_heads_source {
-    ArtifactJson user_device_heads = 2;
-    KeyingRefusal user_device_heads_refusal = 3;
-  }
   optional bytes detached_manifest_hash = 4;
 }
 
@@ -486,16 +482,17 @@ message ContainerAccessPartHashResponse {
 // `body` is the verified event's body. `event`, `previous_manifest`, and the
 // three paths are evidence: what `@tearleads/crypto` read of values other
 // verifiers accepted, in the shapes `keying::container::grants` documents. A
-// path the caller does not have is unset. Two answers that are not the
-// core's yet cross with the evidence: whether the event's signer is a member
-// of each principal a path cites (in the path), or a `container.create` body
-// cites (`body_member_principals`), and the metadata slot of the event's
-// organization, set when the body creates a container with a system slot.
+// path the caller does not have is unset. Whether the event's signer is a
+// member of each principal a path cites (in the path) or a `container.create`
+// body cites (`body_member_principals`) crosses with the evidence; the
+// organization metadata system slot is derived directly inside the core.
 //
 // `manifest` is the manifest as it was received, if the caller has one, and
 // `checkpoint` the local checkpoint it is held to and the whole path to it;
 // unset, the caller checks the checkpoint in a call of its own.
 message VerifyContainerAccessManifestRequest {
+  reserved 8;
+  reserved "organization_metadata_slot";
   ArtifactJson body = 1;
   ArtifactJson event = 2;
   ArtifactJson previous_manifest = 3;
@@ -503,7 +500,6 @@ message VerifyContainerAccessManifestRequest {
   ArtifactJson parent_container_path = 5;
   ArtifactJson destination_parent_container_path = 6;
   repeated ReferencedPrincipalKey body_member_principals = 7;
-  optional string organization_metadata_slot = 8;
   CitedText expected_manifest_hash = 9;
   ArtifactJson manifest = 10;
   AccessManifestCheckpointPath checkpoint = 11;

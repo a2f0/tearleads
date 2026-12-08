@@ -10,30 +10,19 @@ use super::principal::{ReferencedPrincipalHead, normalize_referenced_principal_h
 use crate::canonical::KeyingHashDomain;
 use crate::encode_lower_hex;
 use crate::hash::sha256_bytes;
+use crate::keying::device::head::{
+    ReferencedUserDeviceHead, normalize_referenced_user_device_heads,
+};
 use crate::keying::enums::{AccessObjectKind, normalize_access_object_kind};
 use crate::keying::reader::{
     assert_exact_keys, read_hash_string, read_nullable_hash_string, read_positive_integer,
     read_string, read_version,
 };
 use crate::keying::{
-    Draft, JsString, JsValue, KeyingRefusal, KeyingResult, KeyingVerificationCode, domain_frame,
-    refuse,
+    Draft, JsString, JsValue, KeyingResult, KeyingVerificationCode, domain_frame, refuse,
 };
 
 const LABEL: &str = "access manifest";
-
-/// A manifest's `referencedUserDeviceHeads` as the user device verifier
-/// normalized them. Those heads are that verifier's to read, so a manifest's
-/// normalizer is handed what it answered.
-#[derive(Debug, Clone)]
-pub enum UserDeviceHeads<'t> {
-    /// The normalized heads, in canonical order.
-    Normalized(Draft<'t>),
-    /// The refusal the heads got, which the manifest gets where the
-    /// TypeScript reads them: after its principal heads and before its
-    /// `keyTargetHash`.
-    Refused(KeyingRefusal),
-}
 
 /// What an access event left its object's access as.
 #[derive(Debug, Clone)]
@@ -56,8 +45,8 @@ pub struct AccessManifest<'t> {
     pub grant_root: &'t str,
     /// The principal policy heads the manifest cites, in canonical order.
     pub referenced_principal_heads: Vec<ReferencedPrincipalHead<'t>>,
-    /// The user device heads the manifest cites, normalized.
-    pub referenced_user_device_heads: Draft<'t>,
+    /// The user device heads the manifest cites, in canonical order.
+    pub referenced_user_device_heads: Vec<ReferencedUserDeviceHead<'t>>,
     /// The hash of the object's key targets.
     pub key_target_hash: &'t str,
 }
@@ -69,10 +58,7 @@ impl<'t> AccessManifest<'t> {
     ///
     /// The refusal of the first field that is not what a manifest requires,
     /// in the order the TypeScript reads them.
-    pub fn normalize(
-        value: JsValue<'t>,
-        user_device_heads: UserDeviceHeads<'t>,
-    ) -> KeyingResult<Self> {
+    pub fn normalize(value: JsValue<'t>) -> KeyingResult<Self> {
         let record = assert_exact_keys(
             value,
             &[
@@ -97,12 +83,12 @@ impl<'t> AccessManifest<'t> {
                 "access manifest.referencedPrincipalHeads must be an array",
             );
         };
-        if record.get("referencedUserDeviceHeads").as_array().is_none() {
+        let Some(user_device_heads) = record.get("referencedUserDeviceHeads").as_array() else {
             return refuse(
                 KeyingVerificationCode::InvalidShape,
                 "access manifest.referencedUserDeviceHeads must be an array",
             );
-        }
+        };
         read_version(record, LABEL)?;
         Ok(Self {
             object_kind: normalize_access_object_kind(record.get("objectKind"), LABEL)?,
@@ -120,10 +106,9 @@ impl<'t> AccessManifest<'t> {
             referenced_principal_heads: normalize_referenced_principal_heads(
                 principal_heads.iter(),
             )?,
-            referenced_user_device_heads: match user_device_heads {
-                UserDeviceHeads::Normalized(heads) => heads,
-                UserDeviceHeads::Refused(refusal) => return Err(refusal),
-            },
+            referenced_user_device_heads: normalize_referenced_user_device_heads(
+                user_device_heads.iter(),
+            )?,
             key_target_hash: read_hash_string(record, "keyTargetHash", LABEL)?,
         })
     }
@@ -136,6 +121,11 @@ impl<'t> AccessManifest<'t> {
             .iter()
             .map(ReferencedPrincipalHead::draft)
             .collect();
+        let user_device_heads: Vec<Draft<'t>> = self
+            .referenced_user_device_heads
+            .iter()
+            .map(ReferencedUserDeviceHead::draft)
+            .collect();
         Draft::object([
             ("version", 1_u32.into()),
             ("objectKind", self.object_kind.as_str().into()),
@@ -147,10 +137,7 @@ impl<'t> AccessManifest<'t> {
             ("structuralHash", self.structural_hash.into()),
             ("grantRoot", self.grant_root.into()),
             ("referencedPrincipalHeads", Draft::Array(principal_heads)),
-            (
-                "referencedUserDeviceHeads",
-                self.referenced_user_device_heads.clone(),
-            ),
+            ("referencedUserDeviceHeads", Draft::Array(user_device_heads)),
             ("keyTargetHash", self.key_target_hash.into()),
         ])
     }

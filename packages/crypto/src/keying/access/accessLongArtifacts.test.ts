@@ -418,10 +418,6 @@ describe("an answer of the core that is not one", () => {
     const answered = containerKeyingClient.readAccessManifest({
       source: {
         manifest: { json: JSON.stringify(manifest), notes: [] },
-        userDeviceHeadsSource: {
-          case: "userDeviceHeads",
-          value: { json: "[]", notes: [] },
-        },
       },
     });
     if (answered.outcome.case !== "value") throw new Error("expected a value");

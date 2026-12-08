@@ -114,7 +114,7 @@ test("a create's body names the cited principals its signer is a member of", asy
       { ...GROUP, version: "3" },
     ],
   };
-  const evidence = await containerAccessManifestEvidence({
+  const evidence = containerAccessManifestEvidence({
     ...created(body),
     expectedManifestHash: hash("00"),
     principalPolicies: [
@@ -125,7 +125,6 @@ test("a create's body names the cited principals its signer is a member of", asy
   expect(evidence.bodyMembers).toEqual([
     { principalType: "group", principalId: "group-1" },
   ]);
-  expect(evidence.organizationMetadataSlot).toBeUndefined();
   expect(evidence.previousManifest).toBeNull();
   expect(evidence.parentContainerPath).toBeUndefined();
 });

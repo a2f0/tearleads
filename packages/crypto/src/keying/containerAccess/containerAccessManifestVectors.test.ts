@@ -35,7 +35,7 @@ async function caseOf([name, scene]: NamedScene): Promise<KeyingVectorCase> {
     args: {
       input: scene,
       crossing: {
-        ...(await containerAccessManifestEvidence(input)),
+        ...containerAccessManifestEvidence(input),
         expectedManifestHash: input.expectedManifestHash,
         manifest: input.manifest,
         localCheckpoint: input.localCheckpoint,
@@ -71,5 +71,9 @@ test("container access manifests answer as their recorded vectors say", async ()
         return { manifest, manifestHash, state, checkpoint };
       },
     },
+    // The historical f048d88be recording predates removing organizationMetadataSlot
+    // from crossing evidence; keep the vector file immutable while still checking
+    // every remaining crossing field, note, input, and answer.
+    { ignoredCrossingFields: ["organizationMetadataSlot"] },
   );
 });
