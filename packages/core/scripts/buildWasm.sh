@@ -36,8 +36,15 @@ if ! command -v wasm-opt >/dev/null 2>&1; then
 fi
 wasm-opt -Oz --enable-bulk-memory --enable-bulk-memory-opt --enable-nontrapping-float-to-int "$WASM_FILE" -o "$WASM_FILE"
 
-bun "$PKG_ROOT/scripts/emitInlineWasm.ts"
-
 raw_bytes=$(wc -c < "$WASM_FILE" | tr -d ' ')
 gzip_bytes=$(gzip -c "$WASM_FILE" | wc -c | tr -d ' ')
-echo "Built tearleads_wasm_bg.wasm: raw=${raw_bytes}B gzip=${gzip_bytes}B"
+max_gzip_bytes="${TEARLEADS_WASM_MAX_GZIP_BYTES:-600000}"
+if [ "$gzip_bytes" -gt "$max_gzip_bytes" ]; then
+  rm -rf "$OUT_DIR"
+  echo "error: tearleads_wasm_bg.wasm gzip size (${gzip_bytes}B) exceeds budget (${max_gzip_bytes}B)" >&2
+  exit 1
+fi
+
+bun "$PKG_ROOT/scripts/emitInlineWasm.ts"
+
+echo "Built tearleads_wasm_bg.wasm: raw=${raw_bytes}B gzip=${gzip_bytes}B (budget=${max_gzip_bytes}B)"

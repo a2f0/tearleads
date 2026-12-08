@@ -153,6 +153,7 @@ describe("rustCore benchmark runner", () => {
       "keying-container",
       "keying-principal",
       "keying-user-device",
+      "client-engine",
     ]);
     const ids = entry.operations.map((op) => op.id);
     expect(new Set(ids).size).toBe(ids.length);

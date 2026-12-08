@@ -1,0 +1,78 @@
+syntax = "proto3";
+
+package tearleads.viewmodels.v1;
+
+// Slice-scoped, revision-tracked headless ViewModel session registry.
+service ViewModelService {
+  rpc CreateViewModelSession(CreateViewModelSessionRequest) returns (CreateViewModelSessionResponse);
+  rpc DisposeViewModelSession(DisposeViewModelSessionRequest) returns (DisposeViewModelSessionResponse);
+  rpc DisposeScopeSessions(DisposeScopeSessionsRequest) returns (DisposeScopeSessionsResponse);
+  rpc ListSliceRevisions(ListSliceRevisionsRequest) returns (ListSliceRevisionsResponse);
+  rpc TouchSlices(TouchSlicesRequest) returns (TouchSlicesResponse);
+}
+
+enum SliceId {
+  SLICE_ID_UNSPECIFIED = 0;
+  SLICE_ID_RUNTIME = 1;
+  SLICE_ID_EXPLORER = 2;
+  SLICE_ID_DOCUMENT_SESSION = 3;
+  SLICE_ID_DOCUMENT_HISTORY = 4;
+  SLICE_ID_CALENDAR = 5;
+  SLICE_ID_SYNC_QUEUES = 6;
+  SLICE_ID_ORG_MANAGER = 7;
+  SLICE_ID_FAVORITES = 8;
+  SLICE_ID_CONTACTS = 9;
+  SLICE_ID_SYSTEM_MONITOR = 10;
+}
+
+message SliceRevision {
+  SliceId slice = 1;
+  uint64 revision = 2;
+}
+
+message CreateViewModelSessionRequest {
+  string scope_key = 1;
+}
+
+message CreateViewModelSessionResponse {
+  uint64 session_id = 1;
+  repeated SliceRevision revisions = 2;
+}
+
+message DisposeViewModelSessionRequest {
+  uint64 session_id = 1;
+  string scope_key = 2;
+}
+
+message DisposeViewModelSessionResponse {
+  bool disposed = 1;
+}
+
+message DisposeScopeSessionsRequest {
+  string scope_key = 1;
+}
+
+message DisposeScopeSessionsResponse {
+  uint32 disposed_count = 1;
+}
+
+message ListSliceRevisionsRequest {
+  uint64 session_id = 1;
+  string scope_key = 2;
+}
+
+message ListSliceRevisionsResponse {
+  uint64 session_id = 1;
+  repeated SliceRevision revisions = 2;
+}
+
+message TouchSlicesRequest {
+  uint64 session_id = 1;
+  string scope_key = 2;
+  repeated SliceId slices = 3;
+}
+
+message TouchSlicesResponse {
+  uint64 session_id = 1;
+  repeated SliceRevision dirty_revisions = 2;
+}

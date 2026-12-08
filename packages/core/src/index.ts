@@ -1,5 +1,15 @@
 export { createEnvelopeClient } from "./envelopeClient";
 export {
+  type ClientEngineServiceClient,
+  createClientEngineServiceClient,
+} from "./generated/tearleads/client/v1/engine_client";
+export {
+  BulkCryptoBackend,
+  KeyMaterialStorage,
+  StorageBackend,
+  TargetPlatform,
+} from "./generated/tearleads/client/v1/engine_pb";
+export {
   type CanonicalServiceClient,
   createCanonicalServiceClient,
 } from "./generated/tearleads/core/v1/canonical_client";
@@ -59,6 +69,11 @@ export {
   type TransparencyServiceClient,
 } from "./generated/tearleads/core/v1/transparency_client";
 export { TransparencyRefusalCode } from "./generated/tearleads/core/v1/transparency_pb";
+export {
+  createViewModelServiceClient,
+  type ViewModelServiceClient,
+} from "./generated/tearleads/viewmodels/v1/viewmodel_client";
+export { SliceId } from "./generated/tearleads/viewmodels/v1/viewmodel_pb";
 export { createIdentityClient } from "./identityClient";
 export { createPqcClient } from "./pqcClient";
 export { callCoreRpc, TearleadsCoreError } from "./rpc";

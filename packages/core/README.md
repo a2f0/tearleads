@@ -7,12 +7,17 @@ Protobuf-generated TypeScript bindings.
 
 | Path | Responsibility |
 | --- | --- |
-| `proto/tearleads/core/v1/` | Protobuf v3 schemas in one package, linted with Buf: [`rpc.proto`](proto/tearleads/core/v1/rpc.proto) holds the RPC envelope and error codes, and each service has its own file |
+| `proto/tearleads/core/v1/` | Core trust-kernel Protobuf v3 schemas (`rpc.proto` + one file per service) |
+| `proto/tearleads/client/v1/` | Client-engine Protobuf v3 schemas (`engine.proto` diagnostics and host capability evaluation) |
+| `proto/tearleads/viewmodels/v1/` | Headless slice-scoped ViewModel Protobuf v3 schemas (`viewmodel.proto` session and slice revision registry) |
 | `crates/tearleads-proto/` | Generated Rust message types, service handler traits, and RPC dispatchers (`protox` + `prost-build`), plus `Drop` zeroization for secret-bearing messages |
-| `crates/tearleads-core/` | Pure, Sans-I/O Rust crypto and protocol logic (no WASM/JS/I/O): one module per domain and one [handler](crates/tearleads-core/src/handlers/) file per service |
-| `crates/tearleads-wasm/` | Thin `wasm32-unknown-unknown` `wasm-bindgen` FFI boundary |
+| `crates/tearleads-core/` | Pure, Sans-I/O Rust crypto and protocol trust kernel (no WASM/JS/I/O) |
+| `crates/tearleads-client/` | Pure, Sans-I/O Rust client engine, core I/O port traits (`StoragePort`, `HttpPort`, `WebSocketPort`, `ClockPort`, `RngPort`, `BulkCryptoPort`, `HostCapabilityPort`), and domain state machines (no WASM/UI) |
+| `crates/tearleads-viewmodels/` | UI-framework-agnostic, slice-scoped ViewModel layer (`SliceId`, `SliceRevision`, `ViewModelSession`, zero WASM/DOM/UI) |
+| `crates/tearleads-wasm/` | Thin `wasm32-unknown-unknown` `wasm-bindgen` FFI boundary routing core, client, and ViewModel namespaces |
+| `crates/tearleads-ffi/` | Native-target host FFI boundary (zero `wasm-bindgen`, zero `unsafe`) for native mobile, desktop, and CLI hosts |
 | `src/` | Generated Protobuf TypeScript codecs + synchronous service clients and minimal RPC transport |
-| `scripts/` | WASM build, `@bufbuild/protoplugin` client generator, and Protobuf codegen freshness scripts |
+| `scripts/` | WASM build with gzip size budget (`TEARLEADS_WASM_MAX_GZIP_BYTES`), `@bufbuild/protoplugin` client generator, and Protobuf codegen freshness scripts |
 
 ## Adding a service
 

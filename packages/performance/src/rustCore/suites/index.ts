@@ -1,5 +1,6 @@
 import type { BenchmarkSuite } from "../suite";
 import { canonicalSuite } from "./canonical";
+import { clientEngineSuite } from "./clientEngine";
 import { envelopeSuite } from "./envelope";
 import { hashSuite } from "./hash";
 import { identitySuite } from "./identity";
@@ -26,4 +27,5 @@ export const BENCHMARK_SUITES: readonly BenchmarkSuite[] = [
   keyingContainerSuite,
   keyingPrincipalSuite,
   keyingUserDeviceSuite,
+  clientEngineSuite,
 ];
