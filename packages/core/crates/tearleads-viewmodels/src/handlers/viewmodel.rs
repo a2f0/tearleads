@@ -10,7 +10,7 @@ use tearleads_proto::viewmodels::v1::{
 
 use crate::ViewModelError;
 use crate::slice::{SliceId, SliceRevision};
-use crate::store::with_global_registry;
+use crate::store::{MAX_SCOPE_KEY_LEN, with_global_registry};
 
 pub(super) struct ViewModelHandler;
 
@@ -19,6 +19,11 @@ fn require_scope_key(scope_key: &str) -> Result<(), ViewModelError> {
         return Err(ViewModelError::InvalidArgument(
             "scope_key must not be empty".to_owned(),
         ));
+    }
+    if scope_key.len() > MAX_SCOPE_KEY_LEN {
+        return Err(ViewModelError::InvalidArgument(format!(
+            "scope_key exceeds maximum length ({MAX_SCOPE_KEY_LEN} bytes)"
+        )));
     }
     Ok(())
 }

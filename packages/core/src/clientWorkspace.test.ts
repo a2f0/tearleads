@@ -145,5 +145,9 @@ describe("@tearleads/core client engine and ViewModel workspace services", () =>
       const disposed = viewmodels.disposeScopeSessions({ scopeKey });
       expect(disposed.disposedCount).toBe(1);
     }
+
+    expect(() =>
+      viewmodels.createViewModelSession({ scopeKey: "x".repeat(257) }),
+    ).toThrow("maximum length");
   });
 });

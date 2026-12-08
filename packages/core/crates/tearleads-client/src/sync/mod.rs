@@ -1,0 +1,17 @@
+//! Sans-I/O sync coordination, pause/resume, attention classification,
+//! reconciliation state machines, and deterministic purge replacement IDs.
+
+/// Closed user-facing sync attention categories and refusal codes.
+pub mod attention;
+/// Catch-up state machine aligned with `CatchUpCoordination.tla`.
+pub mod catchup;
+/// Sync lane run/request state machines and coordinator pump admission.
+pub mod lane;
+/// Organization sync pause read and map state machines.
+pub mod pauses;
+/// Deterministic HKDF-SHA256 purge replacement identifier derivation.
+pub mod purge_ids;
+/// Reconciliation catch-up, shared refresh, unacknowledged polling, and owed discovery.
+pub mod reconciliation;
+/// Outgoing update settlement and re-arm decision guard.
+pub mod settlement;

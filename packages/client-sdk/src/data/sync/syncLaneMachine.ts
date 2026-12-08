@@ -1,10 +1,15 @@
+import {
+  SyncLaneRequestEventKind,
+  SyncLaneRequestStatus,
+  SyncLaneRunEventKind,
+  SyncLaneRunStatus,
+} from "@tearleads/core";
+import { getRustSyncClient } from "./rustSyncClient";
+
 /**
- * A pump lane's lifecycle as two orthogonal machines. The run says who owns
- * the lane's callback; the request says whether another pass is owed. A
- * request may be pending in every run phase: one arriving during a run is
- * coalesced and survives that run's settlement (docs/sync/client-sync-ordering.md).
- * Tags (`token`, `notBeforeAtMs`) let only the run, watchdog verdict, backoff
- * timer, or delay timer that is still current move its machine.
+ * A pump lane's lifecycle as two orthogonal machines backed by
+ * `tearleads-client` (`ClientSyncService`). The run says who owns the lane's
+ * callback; the request says whether another pass is owed.
  */
 
 export type SyncLaneRun =
@@ -39,42 +44,108 @@ export const IDLE_SYNC_LANE_RUN: SyncLaneRun = { status: "idle" };
 export const NO_SYNC_LANE_REQUEST: SyncLaneRequest = { status: "none" };
 const QUEUED_SYNC_LANE_REQUEST: SyncLaneRequest = { status: "queued" };
 
-function assertNever(value: never): never {
-  throw new Error(`Unhandled sync lane event: ${JSON.stringify(value)}`);
+const STATE_TOKEN_ID = 1n;
+const EVENT_TOKEN_ID = 2n;
+
+function toProtoRunStatus(run: SyncLaneRun): SyncLaneRunStatus {
+  switch (run.status) {
+    case "idle":
+      return SyncLaneRunStatus.IDLE;
+    case "running":
+      return SyncLaneRunStatus.RUNNING;
+    case "abandoned":
+      return SyncLaneRunStatus.ABANDONED;
+    case "backingOff":
+      return SyncLaneRunStatus.BACKING_OFF;
+  }
 }
 
-function ownsToken(run: SyncLaneRun, token: object): boolean {
-  return run.status !== "idle" && run.token === token;
+function toProtoRunEvent(event: SyncLaneRunEvent): SyncLaneRunEventKind {
+  switch (event.type) {
+    case "start":
+      return SyncLaneRunEventKind.START;
+    case "settle":
+      return SyncLaneRunEventKind.SETTLE;
+    case "time-out":
+      return SyncLaneRunEventKind.TIME_OUT;
+    case "back-off":
+      return SyncLaneRunEventKind.BACK_OFF;
+    case "backoff-expire":
+      return SyncLaneRunEventKind.BACKOFF_EXPIRE;
+  }
 }
 
 export function transitionSyncLaneRun(
   run: SyncLaneRun,
   event: SyncLaneRunEvent,
 ): SyncLaneRun {
+  const currentToken = run.status === "idle" ? null : run.token;
+  const eventTokenId =
+    currentToken !== null && currentToken === event.token
+      ? STATE_TOKEN_ID
+      : EVENT_TOKEN_ID;
+  const response = getRustSyncClient().transitionSyncLaneRun({
+    eventKind: toProtoRunEvent(event),
+    eventTokenId,
+    state: {
+      status: toProtoRunStatus(run),
+      tokenId: currentToken === null ? 0n : STATE_TOKEN_ID,
+    },
+  });
+  const next = response.state;
+  if (!next || next.status === SyncLaneRunStatus.IDLE) {
+    return IDLE_SYNC_LANE_RUN;
+  }
+  const token =
+    next.tokenId === STATE_TOKEN_ID && currentToken !== null
+      ? currentToken
+      : event.token;
+  if (
+    next.status === toProtoRunStatus(run) &&
+    currentToken !== null &&
+    token === currentToken
+  ) {
+    return run;
+  }
+  if (next.status === SyncLaneRunStatus.RUNNING) {
+    return { status: "running", token };
+  }
+  if (next.status === SyncLaneRunStatus.ABANDONED) {
+    return { status: "abandoned", token };
+  }
+  return { status: "backingOff", token };
+}
+
+function toProtoRequestStatus(req: SyncLaneRequest): SyncLaneRequestStatus {
+  switch (req.status) {
+    case "none":
+      return SyncLaneRequestStatus.NONE;
+    case "queued":
+      return SyncLaneRequestStatus.QUEUED;
+    case "delayed":
+      return SyncLaneRequestStatus.DELAYED;
+  }
+}
+
+function toProtoRequestEvent(event: SyncLaneRequestEvent): {
+  readonly kind: SyncLaneRequestEventKind;
+  readonly notBeforeAtMs: bigint;
+} {
   switch (event.type) {
-    case "start":
-      return run.status === "idle"
-        ? { status: "running", token: event.token }
-        : run;
-    case "settle":
-      return (run.status === "running" || run.status === "abandoned") &&
-        ownsToken(run, event.token)
-        ? IDLE_SYNC_LANE_RUN
-        : run;
-    case "time-out":
-      return run.status === "running" && ownsToken(run, event.token)
-        ? { status: "abandoned", token: event.token }
-        : run;
-    case "back-off":
-      return run.status === "idle"
-        ? { status: "backingOff", token: event.token }
-        : run;
-    case "backoff-expire":
-      return run.status === "backingOff" && ownsToken(run, event.token)
-        ? IDLE_SYNC_LANE_RUN
-        : run;
-    default:
-      return assertNever(event);
+    case "request":
+      return { kind: SyncLaneRequestEventKind.REQUEST, notBeforeAtMs: 0n };
+    case "request-after":
+      return {
+        kind: SyncLaneRequestEventKind.REQUEST_AFTER,
+        notBeforeAtMs: BigInt(Math.max(0, Math.trunc(event.notBeforeAtMs))),
+      };
+    case "delay-elapse":
+      return {
+        kind: SyncLaneRequestEventKind.DELAY_ELAPSE,
+        notBeforeAtMs: BigInt(Math.max(0, Math.trunc(event.notBeforeAtMs))),
+      };
+    case "clear":
+      return { kind: SyncLaneRequestEventKind.CLEAR, notBeforeAtMs: 0n };
   }
 }
 
@@ -82,28 +153,30 @@ export function transitionSyncLaneRequest(
   request: SyncLaneRequest,
   event: SyncLaneRequestEvent,
 ): SyncLaneRequest {
-  switch (event.type) {
-    case "request":
-      return request.status === "queued" ? request : QUEUED_SYNC_LANE_REQUEST;
-    case "request-after":
-      if (request.status === "queued") return request;
-      if (
-        request.status === "delayed" &&
-        request.notBeforeAtMs <= event.notBeforeAtMs
-      ) {
-        return request;
-      }
-      return { status: "delayed", notBeforeAtMs: event.notBeforeAtMs };
-    case "delay-elapse":
-      return request.status === "delayed" &&
-        request.notBeforeAtMs === event.notBeforeAtMs
-        ? QUEUED_SYNC_LANE_REQUEST
-        : request;
-    case "clear":
-      return request.status === "none" ? request : NO_SYNC_LANE_REQUEST;
-    default:
-      return assertNever(event);
+  const protoEvent = toProtoRequestEvent(event);
+  const response = getRustSyncClient().transitionSyncLaneRequest({
+    eventKind: protoEvent.kind,
+    notBeforeAtMs: protoEvent.notBeforeAtMs,
+    state: {
+      notBeforeAtMs:
+        request.status === "delayed"
+          ? BigInt(Math.max(0, Math.trunc(request.notBeforeAtMs)))
+          : 0n,
+      status: toProtoRequestStatus(request),
+    },
+  });
+  const next = response.state;
+  if (!next || next.status === SyncLaneRequestStatus.NONE) {
+    return request.status === "none" ? request : NO_SYNC_LANE_REQUEST;
   }
+  if (next.status === SyncLaneRequestStatus.QUEUED) {
+    return request.status === "queued" ? request : QUEUED_SYNC_LANE_REQUEST;
+  }
+  const notBeforeAtMs = Number(next.notBeforeAtMs);
+  if (request.status === "delayed" && request.notBeforeAtMs === notBeforeAtMs) {
+    return request;
+  }
+  return { notBeforeAtMs, status: "delayed" };
 }
 
 /** A live callback (running or abandoned) still owns the lane. */

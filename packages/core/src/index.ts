@@ -10,6 +10,31 @@ export {
   TargetPlatform,
 } from "./generated/tearleads/client/v1/engine_pb";
 export {
+  type ClientSyncServiceClient,
+  createClientSyncServiceClient,
+} from "./generated/tearleads/client/v1/sync_client";
+export {
+  CatchUpEventKind,
+  CatchUpStatus,
+  OrgSyncPauseEntryStatus,
+  OrgSyncPauseMapEventKind,
+  OrgSyncPauseReadEventKind,
+  OrgSyncPauseReadStatus,
+  OwedDiscoveryResumeEventKind,
+  OwedDiscoveryResumeStatus,
+  PurgeReplacementDomain,
+  SharedRefreshEventKind,
+  SharedRefreshStatus,
+  SyncLanePhase as CoreSyncLanePhase,
+  SyncLaneRequestEventKind,
+  SyncLaneRequestStatus,
+  SyncLaneRunEventKind,
+  SyncLaneRunStatus,
+  UnacknowledgedCatchUpEffect as CoreUnacknowledgedCatchUpEffect,
+  UnacknowledgedCatchUpEventKind,
+  UnacknowledgedCatchUpStatus,
+} from "./generated/tearleads/client/v1/sync_pb";
+export {
   type CanonicalServiceClient,
   createCanonicalServiceClient,
 } from "./generated/tearleads/core/v1/canonical_client";

@@ -1,22 +1,9 @@
+import { SharedRefreshEventKind, SharedRefreshStatus } from "@tearleads/core";
+import { getReconciliationSyncClient } from "./rustSyncClient";
+
 /**
- * One shared refresh's lifecycle. Callers join while it is queued behind an
- * earlier refresh or running; a caller with a signal can withdraw. Once every
- * caller has withdrawn it is stopping: it never starts if still queued, and a
- * running one stops at its next safe boundary. A caller without a signal
- * never withdraws, so it keeps the refresh going.
- *
- * | state    | event    | next                                   |
- * | -------- | -------- | -------------------------------------- |
- * | queued   | joined   | queued(waiters + 1)                    |
- * | running  | joined   | running(waiters + 1)                   |
- * | queued   | withdrew | queued(waiters - 1), or stopping at 0  |
- * | running  | withdrew | running(waiters - 1), or stopping at 0 |
- * | queued   | started  | running(waiters)                       |
- * | stopping | started  | stopping: it never runs                |
- * | any      | settled  | settled                                |
- *
- * Joining a stopping or settled refresh, and starting one that is already
- * running, are ignored; callers start a new refresh instead.
+ * One shared refresh's lifecycle, backed by `tearleads-client`
+ * (`ClientSyncService.TransitionSharedRefresh`).
  */
 export type SharedRefreshState =
   | { readonly status: "queued"; readonly waiters: number }
@@ -35,33 +22,55 @@ export const QUEUED_SHARED_REFRESH: SharedRefreshState = {
   waiters: 0,
 };
 
+function toProtoStatus(state: SharedRefreshState): SharedRefreshStatus {
+  switch (state.status) {
+    case "queued":
+      return SharedRefreshStatus.QUEUED;
+    case "running":
+      return SharedRefreshStatus.RUNNING;
+    case "stopping":
+      return SharedRefreshStatus.STOPPING;
+    case "settled":
+      return SharedRefreshStatus.SETTLED;
+  }
+}
+
+function toProtoEvent(event: SharedRefreshEvent): SharedRefreshEventKind {
+  switch (event.type) {
+    case "joined":
+      return SharedRefreshEventKind.JOINED;
+    case "withdrew":
+      return SharedRefreshEventKind.WITHDREW;
+    case "started":
+      return SharedRefreshEventKind.STARTED;
+    case "settled":
+      return SharedRefreshEventKind.SETTLED;
+  }
+}
+
 export function transitionSharedRefresh(
   state: SharedRefreshState,
   event: SharedRefreshEvent,
 ): SharedRefreshState {
-  switch (event.type) {
-    case "joined":
-      return state.status === "queued" || state.status === "running"
-        ? { status: state.status, waiters: state.waiters + 1 }
-        : state;
-    case "withdrew":
-      if (state.status !== "queued" && state.status !== "running") {
-        return state;
-      }
-      return state.waiters <= 1
-        ? { status: "stopping" }
-        : { status: state.status, waiters: state.waiters - 1 };
-    case "started":
-      return state.status === "queued"
-        ? { status: "running", waiters: state.waiters }
-        : state;
-    case "settled":
-      return { status: "settled" };
-    default:
-      return assertNever(event);
+  const currentStatus = toProtoStatus(state);
+  const waiters =
+    state.status === "queued" || state.status === "running" ? state.waiters : 0;
+  const response = getReconciliationSyncClient().transitionSharedRefresh({
+    eventKind: toProtoEvent(event),
+    status: currentStatus,
+    waiters,
+  });
+  if (response.status === currentStatus && response.waiters === waiters) {
+    return state;
   }
-}
-
-function assertNever(value: never): never {
-  throw new Error(`Unhandled shared refresh event: ${JSON.stringify(value)}`);
+  switch (response.status) {
+    case SharedRefreshStatus.QUEUED:
+      return { status: "queued", waiters: response.waiters };
+    case SharedRefreshStatus.RUNNING:
+      return { status: "running", waiters: response.waiters };
+    case SharedRefreshStatus.STOPPING:
+      return { status: "stopping" };
+    default:
+      return { status: "settled" };
+  }
 }

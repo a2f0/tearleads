@@ -137,7 +137,7 @@ function getSyncLanePhaseRank(state: SyncLaneOrderInput): number {
   return SYNC_LANE_PHASE_RANK[state.config.phase ?? DEFAULT_SYNC_LANE_PHASE];
 }
 
-export function compareSyncLaneOrder(
+function compareSyncLaneOrder(
   left: SyncLaneOrderInput,
   right: SyncLaneOrderInput,
 ): number {

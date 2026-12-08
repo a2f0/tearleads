@@ -10,14 +10,16 @@ use crate::slice::{SliceId, SliceObserver, SliceRevision};
 /// linear memory on `wasm32`.
 pub const MAX_VIEWMODEL_SESSIONS: usize = 128;
 
+/// Maximum byte length of a `scope_key` retained in a `ViewModelSession`.
+pub const MAX_SCOPE_KEY_LEN: usize = 256;
+
 /// One scoped `ViewModel` session (typically 1:1 with a Tearleads `DomainScope`
 /// or isolated demo pane).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ViewModelSession {
     /// Opaque session identifier allocated by [`SessionRegistry`].
     pub id: u64,
-    /// Caller-supplied scope key (e.g. database + identity + session epoch).
-    pub scope_key: String,
+    scope_key: String,
     revisions: [SliceRevision; SliceId::ALL.len()],
 }
 
@@ -30,6 +32,12 @@ impl ViewModelSession {
             scope_key,
             revisions: [SliceRevision::default(); SliceId::ALL.len()],
         }
+    }
+
+    /// Returns the immutable scope key that owns this session.
+    #[must_use]
+    pub fn scope_key(&self) -> &str {
+        &self.scope_key
     }
 
     /// Reads the current revision of `slice`.

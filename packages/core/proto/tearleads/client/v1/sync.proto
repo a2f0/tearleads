@@ -1,0 +1,402 @@
+syntax = "proto3";
+
+package tearleads.client.v1;
+
+// Sans-I/O sync coordination, pause/resume, attention classification,
+// reconciliation state machines, and deterministic purge replacement IDs.
+service ClientSyncService {
+  rpc TransitionSyncLaneRun(TransitionSyncLaneRunRequest) returns (TransitionSyncLaneRunResponse);
+  rpc TransitionSyncLaneRequest(TransitionSyncLaneRequestRequest) returns (TransitionSyncLaneRequestResponse);
+  rpc SelectCoordinatorLane(SelectCoordinatorLaneRequest) returns (SelectCoordinatorLaneResponse);
+  rpc TransitionOrgSyncPauseRead(TransitionOrgSyncPauseReadRequest) returns (TransitionOrgSyncPauseReadResponse);
+  rpc TransitionOrgSyncPauseMap(TransitionOrgSyncPauseMapRequest) returns (TransitionOrgSyncPauseMapResponse);
+  rpc SettleOutgoingPass(SettleOutgoingPassRequest) returns (SettleOutgoingPassResponse);
+  rpc ClassifySyncRefusal(ClassifySyncRefusalRequest) returns (ClassifySyncRefusalResponse);
+  rpc PickPrimarySyncRefusal(PickPrimarySyncRefusalRequest) returns (PickPrimarySyncRefusalResponse);
+  rpc ClassifySyncSubmitRefusal(ClassifySyncSubmitRefusalRequest) returns (ClassifySyncSubmitRefusalResponse);
+  rpc TransitionCatchUp(TransitionCatchUpRequest) returns (TransitionCatchUpResponse);
+  rpc TransitionSharedRefresh(TransitionSharedRefreshRequest) returns (TransitionSharedRefreshResponse);
+  rpc TransitionUnacknowledgedCatchUp(TransitionUnacknowledgedCatchUpRequest) returns (TransitionUnacknowledgedCatchUpResponse);
+  rpc TransitionOwedDiscoveryResume(TransitionOwedDiscoveryResumeRequest) returns (TransitionOwedDiscoveryResumeResponse);
+  rpc DerivePurgeReplacementId(DerivePurgeReplacementIdRequest) returns (DerivePurgeReplacementIdResponse);
+  rpc DerivePurgeReplacementIdsBatch(DerivePurgeReplacementIdsBatchRequest) returns (DerivePurgeReplacementIdsBatchResponse);
+}
+
+enum SyncLaneRunStatus {
+  SYNC_LANE_RUN_STATUS_UNSPECIFIED = 0;
+  SYNC_LANE_RUN_STATUS_IDLE = 1;
+  SYNC_LANE_RUN_STATUS_RUNNING = 2;
+  SYNC_LANE_RUN_STATUS_ABANDONED = 3;
+  SYNC_LANE_RUN_STATUS_BACKING_OFF = 4;
+}
+
+enum SyncLaneRunEventKind {
+  SYNC_LANE_RUN_EVENT_KIND_UNSPECIFIED = 0;
+  SYNC_LANE_RUN_EVENT_KIND_START = 1;
+  SYNC_LANE_RUN_EVENT_KIND_SETTLE = 2;
+  SYNC_LANE_RUN_EVENT_KIND_TIME_OUT = 3;
+  SYNC_LANE_RUN_EVENT_KIND_BACK_OFF = 4;
+  SYNC_LANE_RUN_EVENT_KIND_BACKOFF_EXPIRE = 5;
+}
+
+message SyncLaneRunState {
+  SyncLaneRunStatus status = 1;
+  uint64 token_id = 2;
+}
+
+message TransitionSyncLaneRunRequest {
+  SyncLaneRunState state = 1;
+  SyncLaneRunEventKind event_kind = 2;
+  uint64 event_token_id = 3;
+}
+
+message TransitionSyncLaneRunResponse {
+  SyncLaneRunState state = 1;
+}
+
+enum SyncLaneRequestStatus {
+  SYNC_LANE_REQUEST_STATUS_UNSPECIFIED = 0;
+  SYNC_LANE_REQUEST_STATUS_NONE = 1;
+  SYNC_LANE_REQUEST_STATUS_QUEUED = 2;
+  SYNC_LANE_REQUEST_STATUS_DELAYED = 3;
+}
+
+enum SyncLaneRequestEventKind {
+  SYNC_LANE_REQUEST_EVENT_KIND_UNSPECIFIED = 0;
+  SYNC_LANE_REQUEST_EVENT_KIND_REQUEST = 1;
+  SYNC_LANE_REQUEST_EVENT_KIND_REQUEST_AFTER = 2;
+  SYNC_LANE_REQUEST_EVENT_KIND_DELAY_ELAPSE = 3;
+  SYNC_LANE_REQUEST_EVENT_KIND_CLEAR = 4;
+}
+
+message SyncLaneRequestState {
+  SyncLaneRequestStatus status = 1;
+  uint64 not_before_at_ms = 2;
+}
+
+message TransitionSyncLaneRequestRequest {
+  SyncLaneRequestState state = 1;
+  SyncLaneRequestEventKind event_kind = 2;
+  uint64 not_before_at_ms = 3;
+}
+
+message TransitionSyncLaneRequestResponse {
+  SyncLaneRequestState state = 1;
+}
+
+enum SyncLanePhase {
+  SYNC_LANE_PHASE_UNSPECIFIED = 0;
+  SYNC_LANE_PHASE_STRUCTURAL = 1;
+  SYNC_LANE_PHASE_DOCUMENT = 2;
+  SYNC_LANE_PHASE_BLOB = 3;
+}
+
+message CoordinatorLaneCandidate {
+  string key = 1;
+  SyncLanePhase phase = 2;
+  bool pump_driven = 3;
+  SyncLaneRunState run = 4;
+  SyncLaneRequestState request = 5;
+  int32 priority = 6;
+  uint64 last_run_order = 7;
+  uint64 registration_index = 8;
+  bool is_active_worker = 9;
+}
+
+message SelectCoordinatorLaneRequest {
+  repeated CoordinatorLaneCandidate lanes = 1;
+  uint64 now_ms = 2;
+  bool disposed = 3;
+}
+
+message SelectCoordinatorLaneResponse {
+  bool has_runnable_work = 1;
+  bool structural_pending = 2;
+  bool has_admitted_lane = 3;
+  string admitted_lane_key = 4;
+}
+
+enum OrgSyncPauseReadStatus {
+  ORG_SYNC_PAUSE_READ_STATUS_UNSPECIFIED = 0;
+  ORG_SYNC_PAUSE_READ_STATUS_UNREAD = 1;
+  ORG_SYNC_PAUSE_READ_STATUS_READING = 2;
+  ORG_SYNC_PAUSE_READ_STATUS_READ = 3;
+  ORG_SYNC_PAUSE_READ_STATUS_FAILED = 4;
+}
+
+enum OrgSyncPauseReadEventKind {
+  ORG_SYNC_PAUSE_READ_EVENT_KIND_UNSPECIFIED = 0;
+  ORG_SYNC_PAUSE_READ_EVENT_KIND_START = 1;
+  ORG_SYNC_PAUSE_READ_EVENT_KIND_SUCCEED = 2;
+  ORG_SYNC_PAUSE_READ_EVENT_KIND_FAIL = 3;
+}
+
+message TransitionOrgSyncPauseReadRequest {
+  OrgSyncPauseReadStatus status = 1;
+  bool after_failure = 2;
+  OrgSyncPauseReadEventKind event_kind = 3;
+}
+
+message TransitionOrgSyncPauseReadResponse {
+  OrgSyncPauseReadStatus status = 1;
+  bool after_failure = 2;
+  bool unreadable = 3;
+  bool changed = 4;
+}
+
+enum OrgSyncPauseEntryStatus {
+  ORG_SYNC_PAUSE_ENTRY_STATUS_UNSPECIFIED = 0;
+  ORG_SYNC_PAUSE_ENTRY_STATUS_PAUSED = 1;
+  ORG_SYNC_PAUSE_ENTRY_STATUS_RESUME_OWED = 2;
+}
+
+message OrgSyncPauseEntry {
+  string organization_id = 1;
+  OrgSyncPauseEntryStatus status = 2;
+  string nonce = 3;
+}
+
+enum OrgSyncPauseMapEventKind {
+  ORG_SYNC_PAUSE_MAP_EVENT_KIND_UNSPECIFIED = 0;
+  ORG_SYNC_PAUSE_MAP_EVENT_KIND_LOADED = 1;
+  ORG_SYNC_PAUSE_MAP_EVENT_KIND_REPLACED = 2;
+  ORG_SYNC_PAUSE_MAP_EVENT_KIND_CLEARED = 3;
+}
+
+message OrgResumeNonce {
+  string organization_id = 1;
+  string nonce = 2;
+}
+
+message TransitionOrgSyncPauseMapRequest {
+  repeated OrgSyncPauseEntry entries = 1;
+  OrgSyncPauseMapEventKind event_kind = 2;
+  repeated string paused_organization_ids = 3;
+  repeated OrgResumeNonce resume_nonces = 4;
+}
+
+message TransitionOrgSyncPauseMapResponse {
+  repeated OrgSyncPauseEntry entries = 1;
+}
+
+message SettleOutgoingPassRequest {
+  uint32 rekey_only_pass_count = 1;
+  uint32 exhausted_pending_update_count = 2;
+  uint32 outgoing_update_count = 3;
+  uint32 rekeyed_update_count = 4;
+  uint32 settled_update_count = 5;
+}
+
+message SettleOutgoingPassResponse {
+  uint32 next_rekey_only_pass_count = 1;
+  bool should_rearm = 2;
+}
+
+message ClassifySyncRefusalRequest {
+  string refusal_code = 1;
+}
+
+message ClassifySyncRefusalResponse {
+  bool valid = 1;
+  string attention_category = 2;
+  uint32 priority = 3;
+}
+
+message PickPrimarySyncRefusalRequest {
+  repeated string refusal_codes = 1;
+}
+
+message PickPrimarySyncRefusalResponse {
+  bool has_primary = 1;
+  string primary_refusal_code = 2;
+}
+
+message ClassifySyncSubmitRefusalRequest {
+  bool has_status = 1;
+  int32 status = 2;
+  string code = 3;
+  string message = 4;
+}
+
+message ClassifySyncSubmitRefusalResponse {
+  string refusal_code = 1;
+  string attention_category = 2;
+}
+
+enum CatchUpStatus {
+  CATCH_UP_STATUS_UNSPECIFIED = 0;
+  CATCH_UP_STATUS_IDLE = 1;
+  CATCH_UP_STATUS_AWAITING_CRAWL = 2;
+  CATCH_UP_STATUS_AWAITING_TURN = 3;
+  CATCH_UP_STATUS_OVERDUE = 4;
+}
+
+enum CatchUpEventKind {
+  CATCH_UP_EVENT_KIND_UNSPECIFIED = 0;
+  CATCH_UP_EVENT_KIND_ACKNOWLEDGED = 1;
+  CATCH_UP_EVENT_KIND_CRAWL_SETTLED = 2;
+  CATCH_UP_EVENT_KIND_TURN_OVERDUE = 3;
+  CATCH_UP_EVENT_KIND_OPENED = 4;
+  CATCH_UP_EVENT_KIND_ALREADY_OWED = 5;
+  CATCH_UP_EVENT_KIND_LISTED = 6;
+  CATCH_UP_EVENT_KIND_PENDING_DISCOVERY = 7;
+  CATCH_UP_EVENT_KIND_TURN_TAKEN = 8;
+  CATCH_UP_EVENT_KIND_STOPPED = 9;
+}
+
+message ContainerPendingGeneration {
+  string container_id = 1;
+  uint64 generation = 2;
+}
+
+message CatchUpStateProto {
+  CatchUpStatus status = 1;
+  uint64 wait_id = 2;
+  uint64 acknowledgements = 3;
+  repeated string listed_now_container_ids = 4;
+  repeated string listed_since_container_ids = 5;
+  repeated ContainerPendingGeneration pending_generations = 6;
+}
+
+message TransitionCatchUpRequest {
+  CatchUpStateProto state = 1;
+  CatchUpEventKind event_kind = 2;
+  uint64 event_wait_id = 3;
+  uint64 event_acknowledgements = 4;
+  string event_container_id = 5;
+  repeated string event_container_ids = 6;
+  repeated ContainerPendingGeneration event_pending_generations = 7;
+}
+
+message TransitionCatchUpResponse {
+  CatchUpStateProto state = 1;
+  bool changed = 2;
+}
+
+enum SharedRefreshStatus {
+  SHARED_REFRESH_STATUS_UNSPECIFIED = 0;
+  SHARED_REFRESH_STATUS_QUEUED = 1;
+  SHARED_REFRESH_STATUS_RUNNING = 2;
+  SHARED_REFRESH_STATUS_STOPPING = 3;
+  SHARED_REFRESH_STATUS_SETTLED = 4;
+}
+
+enum SharedRefreshEventKind {
+  SHARED_REFRESH_EVENT_KIND_UNSPECIFIED = 0;
+  SHARED_REFRESH_EVENT_KIND_JOINED = 1;
+  SHARED_REFRESH_EVENT_KIND_WITHDREW = 2;
+  SHARED_REFRESH_EVENT_KIND_STARTED = 3;
+  SHARED_REFRESH_EVENT_KIND_SETTLED = 4;
+}
+
+message TransitionSharedRefreshRequest {
+  SharedRefreshStatus status = 1;
+  uint32 waiters = 2;
+  SharedRefreshEventKind event_kind = 3;
+}
+
+message TransitionSharedRefreshResponse {
+  SharedRefreshStatus status = 1;
+  uint32 waiters = 2;
+}
+
+enum UnacknowledgedCatchUpStatus {
+  UNACKNOWLEDGED_CATCH_UP_STATUS_UNSPECIFIED = 0;
+  UNACKNOWLEDGED_CATCH_UP_STATUS_STOPPED = 1;
+  UNACKNOWLEDGED_CATCH_UP_STATUS_IDLE = 2;
+  UNACKNOWLEDGED_CATCH_UP_STATUS_SCHEDULED = 3;
+  UNACKNOWLEDGED_CATCH_UP_STATUS_RUNNING = 4;
+}
+
+enum UnacknowledgedCatchUpEventKind {
+  UNACKNOWLEDGED_CATCH_UP_EVENT_KIND_UNSPECIFIED = 0;
+  UNACKNOWLEDGED_CATCH_UP_EVENT_KIND_START = 1;
+  UNACKNOWLEDGED_CATCH_UP_EVENT_KIND_EVALUATE = 2;
+  UNACKNOWLEDGED_CATCH_UP_EVENT_KIND_SWEEP_STARTED = 3;
+  UNACKNOWLEDGED_CATCH_UP_EVENT_KIND_TIMER_FIRED = 4;
+  UNACKNOWLEDGED_CATCH_UP_EVENT_KIND_SWEEP_SETTLED = 5;
+  UNACKNOWLEDGED_CATCH_UP_EVENT_KIND_STOP = 6;
+}
+
+enum UnacknowledgedCatchUpEffect {
+  UNACKNOWLEDGED_CATCH_UP_EFFECT_UNSPECIFIED = 0;
+  UNACKNOWLEDGED_CATCH_UP_EFFECT_NONE = 1;
+  UNACKNOWLEDGED_CATCH_UP_EFFECT_SCHEDULE = 2;
+  UNACKNOWLEDGED_CATCH_UP_EFFECT_CANCEL = 3;
+  UNACKNOWLEDGED_CATCH_UP_EFFECT_RUN = 4;
+}
+
+message TransitionUnacknowledgedCatchUpRequest {
+  UnacknowledgedCatchUpStatus status = 1;
+  uint64 run_id = 2;
+  UnacknowledgedCatchUpEventKind event_kind = 3;
+  bool eligible = 4;
+  uint64 event_run_id = 5;
+}
+
+message TransitionUnacknowledgedCatchUpResponse {
+  UnacknowledgedCatchUpStatus status = 1;
+  uint64 run_id = 2;
+  UnacknowledgedCatchUpEffect effect = 3;
+}
+
+enum OwedDiscoveryResumeStatus {
+  OWED_DISCOVERY_RESUME_STATUS_UNSPECIFIED = 0;
+  OWED_DISCOVERY_RESUME_STATUS_AWAITING_HYDRATION = 1;
+  OWED_DISCOVERY_RESUME_STATUS_AWAITING_ACKNOWLEDGEMENT = 2;
+  OWED_DISCOVERY_RESUME_STATUS_DONE = 3;
+}
+
+enum OwedDiscoveryResumeEventKind {
+  OWED_DISCOVERY_RESUME_EVENT_KIND_UNSPECIFIED = 0;
+  OWED_DISCOVERY_RESUME_EVENT_KIND_HYDRATED = 1;
+  OWED_DISCOVERY_RESUME_EVENT_KIND_RUNTIME = 2;
+  OWED_DISCOVERY_RESUME_EVENT_KIND_RESET = 3;
+}
+
+message TransitionOwedDiscoveryResumeRequest {
+  OwedDiscoveryResumeStatus status = 1;
+  uint64 attempt = 2;
+  OwedDiscoveryResumeEventKind event_kind = 3;
+  bool acknowledged = 4;
+  bool has_pending_connect_attempt = 5;
+  uint64 pending_connect_attempt = 6;
+}
+
+message TransitionOwedDiscoveryResumeResponse {
+  OwedDiscoveryResumeStatus status = 1;
+  uint64 attempt = 2;
+  bool resume = 3;
+}
+
+enum PurgeReplacementDomain {
+  PURGE_REPLACEMENT_DOMAIN_UNSPECIFIED = 0;
+  PURGE_REPLACEMENT_DOMAIN_CONTAINER = 1;
+  PURGE_REPLACEMENT_DOMAIN_DOCUMENT = 2;
+}
+
+message DerivePurgeReplacementIdRequest {
+  PurgeReplacementDomain domain = 1;
+  string organization_id = 2;
+  string previous_id = 3;
+  bytes secret = 4;
+}
+
+message DerivePurgeReplacementIdResponse {
+  string replacement_id = 1;
+}
+
+message PurgeReplacementBatchItem {
+  PurgeReplacementDomain domain = 1;
+  string previous_id = 2;
+}
+
+message DerivePurgeReplacementIdsBatchRequest {
+  string organization_id = 1;
+  bytes secret = 2;
+  repeated PurgeReplacementBatchItem items = 3;
+}
+
+message DerivePurgeReplacementIdsBatchResponse {
+  repeated string replacement_ids = 1;
+}

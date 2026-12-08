@@ -1,7 +1,13 @@
+import {
+  OrgSyncPauseEntryStatus,
+  OrgSyncPauseMapEventKind,
+} from "@tearleads/core";
+import { getRustSyncClient } from "./rustSyncClient";
+
 /**
- * Per-organization pause / resume-catch-up state. Organizations absent from
- * the map are actively syncing with no owed reset crawl; paused and
- * resume-owed states are disjoint by construction.
+ * Per-organization pause / resume-catch-up state backed by `tearleads-client`
+ * (`ClientSyncService`). Organizations absent from the map are actively syncing
+ * with no owed reset crawl; paused and resume-owed states are disjoint.
  */
 export type OrganizationSyncPauseEntryState =
   | { readonly status: "paused" }
@@ -34,61 +40,79 @@ export type OrganizationSyncPauseEvent =
 export const EMPTY_ORGANIZATION_SYNC_PAUSE_MAP: OrganizationSyncPauseMap =
   new Map();
 
-function loadPauseMap(
-  event: Extract<OrganizationSyncPauseEvent, { readonly type: "loaded" }>,
-): OrganizationSyncPauseMap {
-  const next = new Map<string, OrganizationSyncPauseEntryState>();
-  for (const [organizationId, nonce] of event.resumeResets) {
-    if (!event.paused.has(organizationId)) {
-      next.set(organizationId, { nonce, status: "resumeOwed" });
-    }
+function encodeEntries(state: OrganizationSyncPauseMap) {
+  const entries = [];
+  for (const [organizationId, entry] of state) {
+    entries.push(
+      entry.status === "paused"
+        ? {
+            nonce: "",
+            organizationId,
+            status: OrgSyncPauseEntryStatus.PAUSED,
+          }
+        : {
+            nonce: entry.nonce,
+            organizationId,
+            status: OrgSyncPauseEntryStatus.RESUME_OWED,
+          },
+    );
   }
-  for (const organizationId of event.paused) {
-    next.set(organizationId, { status: "paused" });
-  }
-  return next;
+  return entries;
 }
 
-function replacePauseMap(
-  state: OrganizationSyncPauseMap,
-  event: Extract<OrganizationSyncPauseEvent, { readonly type: "replaced" }>,
-): OrganizationSyncPauseMap {
-  const next = new Map(state);
-  for (const organizationId of event.paused) {
-    next.set(organizationId, { status: "paused" });
+function encodeMapEvent(event: OrganizationSyncPauseEvent) {
+  switch (event.type) {
+    case "loaded":
+      return {
+        eventKind: OrgSyncPauseMapEventKind.LOADED,
+        pausedOrganizationIds: [...event.paused],
+        resumeNonces: [...event.resumeResets.entries()].map(
+          ([organizationId, nonce]) => ({ nonce, organizationId }),
+        ),
+      };
+    case "replaced":
+      return {
+        eventKind: OrgSyncPauseMapEventKind.REPLACED,
+        pausedOrganizationIds: [...event.paused],
+        resumeNonces: event.resumed.map(({ organizationId, resumeNonce }) => ({
+          nonce: resumeNonce,
+          organizationId,
+        })),
+      };
+    case "cleared":
+      return {
+        eventKind: OrgSyncPauseMapEventKind.CLEARED,
+        pausedOrganizationIds: [],
+        resumeNonces: [...event.expectedResets.entries()].map(
+          ([organizationId, nonce]) => ({ nonce, organizationId }),
+        ),
+      };
   }
-  for (const { organizationId, resumeNonce } of event.resumed) {
-    next.set(organizationId, { nonce: resumeNonce, status: "resumeOwed" });
-  }
-  return next;
-}
-
-function clearPauseMap(
-  state: OrganizationSyncPauseMap,
-  event: Extract<OrganizationSyncPauseEvent, { readonly type: "cleared" }>,
-): OrganizationSyncPauseMap {
-  const next = new Map(state);
-  for (const [organizationId, nonce] of event.expectedResets) {
-    const entry = next.get(organizationId);
-    if (entry?.status === "resumeOwed" && entry.nonce === nonce) {
-      next.delete(organizationId);
-    }
-  }
-  return next;
 }
 
 export function transitionOrganizationSyncPauseMap(
   state: OrganizationSyncPauseMap,
   event: OrganizationSyncPauseEvent,
 ): OrganizationSyncPauseMap {
-  switch (event.type) {
-    case "loaded":
-      return loadPauseMap(event);
-    case "replaced":
-      return replacePauseMap(state, event);
-    case "cleared":
-      return clearPauseMap(state, event);
+  const encoded = encodeMapEvent(event);
+  const response = getRustSyncClient().transitionOrgSyncPauseMap({
+    entries: encodeEntries(state),
+    eventKind: encoded.eventKind,
+    pausedOrganizationIds: encoded.pausedOrganizationIds,
+    resumeNonces: encoded.resumeNonces,
+  });
+  const next = new Map<string, OrganizationSyncPauseEntryState>();
+  for (const entry of response.entries) {
+    if (entry.status === OrgSyncPauseEntryStatus.PAUSED) {
+      next.set(entry.organizationId, { status: "paused" });
+    } else if (entry.status === OrgSyncPauseEntryStatus.RESUME_OWED) {
+      next.set(entry.organizationId, {
+        nonce: entry.nonce,
+        status: "resumeOwed",
+      });
+    }
   }
+  return next;
 }
 
 export function selectPausedOrganizationIds(

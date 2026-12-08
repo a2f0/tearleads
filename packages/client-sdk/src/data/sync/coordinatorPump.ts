@@ -1,3 +1,8 @@
+import {
+  CoreSyncLanePhase,
+  SyncLaneRequestStatus,
+  SyncLaneRunStatus,
+} from "@tearleads/core";
 import { runCoordinatorLane } from "./coordinatorLaneRun";
 import type {
   DomainSyncCoordinatorState,
@@ -7,14 +12,14 @@ import {
   hasPendingLaneWork,
   publishSyncCoordinatorSnapshot,
 } from "./coordinatorState";
+import { getRustSyncClient } from "./rustSyncClient";
 import type { SyncPass } from "./syncLaneConfig";
 import {
-  hasPendingRequest,
-  isRequestDue,
-  ownsLiveRun,
+  type SyncLaneRequest,
+  type SyncLaneRun,
   transitionSyncLaneRequest,
 } from "./syncLaneMachine";
-import { compareSyncLaneOrder, createSyncTimestamp } from "./syncTelemetry";
+import { createSyncTimestamp } from "./syncTelemetry";
 
 export interface SyncIdleOptions {
   intervalMs?: number;
@@ -36,101 +41,99 @@ function delay(ms: number): Promise<void> {
 function readLanePriority(lane: SyncLaneState): number {
   try {
     const priority = lane.config.priority?.() ?? 0;
-    return Number.isFinite(priority) ? priority : 0;
+    return Number.isFinite(priority) ? Math.trunc(priority) : 0;
   } catch {
     return 0;
   }
 }
 
-function compareRequestedLanes(
-  left: SyncLaneState,
-  right: SyncLaneState,
-): number {
-  if (
-    (left.config.phase ?? "document") !== (right.config.phase ?? "document")
-  ) {
-    return compareSyncLaneOrder(left, right);
+function toProtoPhase(
+  phase: SyncLaneState["config"]["phase"],
+): CoreSyncLanePhase {
+  if (phase === "structural") return CoreSyncLanePhase.STRUCTURAL;
+  if (phase === "blob") return CoreSyncLanePhase.BLOB;
+  return CoreSyncLanePhase.DOCUMENT;
+}
+
+function toProtoRun(run: SyncLaneRun) {
+  switch (run.status) {
+    case "idle":
+      return { status: SyncLaneRunStatus.IDLE, tokenId: 0n };
+    case "running":
+      return { status: SyncLaneRunStatus.RUNNING, tokenId: 1n };
+    case "abandoned":
+      return { status: SyncLaneRunStatus.ABANDONED, tokenId: 1n };
+    case "backingOff":
+      return { status: SyncLaneRunStatus.BACKING_OFF, tokenId: 1n };
   }
-  return (
-    readLanePriority(left) - readLanePriority(right) ||
-    left.lastRunOrder - right.lastRunOrder ||
-    compareSyncLaneOrder(left, right)
-  );
 }
 
-// An abandoned run still owns its lane. Its eventual settlement will restart
-// the pump; trying to restart earlier would spin without runnable work. A
-// backing-off lane counts: a structural one still holds the phase barrier.
-function isRequestedLaneAvailable(lane: SyncLaneState): boolean {
-  return (
-    lane.pumpDriven && hasPendingRequest(lane.request) && !ownsLiveRun(lane.run)
-  );
+function toProtoRequest(request: SyncLaneRequest) {
+  switch (request.status) {
+    case "none":
+      return { notBeforeAtMs: 0n, status: SyncLaneRequestStatus.NONE };
+    case "queued":
+      return { notBeforeAtMs: 0n, status: SyncLaneRequestStatus.QUEUED };
+    case "delayed":
+      return {
+        notBeforeAtMs: BigInt(Math.max(0, Math.trunc(request.notBeforeAtMs))),
+        status: SyncLaneRequestStatus.DELAYED,
+      };
+  }
 }
 
-function canStartRequestedLane(lane: SyncLaneState, nowMs: number): boolean {
-  return (
-    lane.pumpDriven &&
-    lane.run.status === "idle" &&
-    isRequestDue(lane.request, nowMs)
-  );
+function queryRustCoordinator(
+  lanes: Iterable<SyncLaneState>,
+  running: ReadonlyMap<SyncLaneState, unknown>,
+  disposed: boolean,
+) {
+  const laneList = Array.from(lanes);
+  const byKey = new Map<string, SyncLaneState>();
+  const candidates = laneList.map((lane) => {
+    byKey.set(lane.key, lane);
+    return {
+      isActiveWorker: running.has(lane),
+      key: lane.key,
+      lastRunOrder: BigInt(Math.max(0, lane.lastRunOrder)),
+      phase: toProtoPhase(lane.config.phase),
+      priority: readLanePriority(lane),
+      pumpDriven: lane.pumpDriven,
+      registrationIndex: BigInt(Math.max(0, lane.registrationIndex)),
+      request: toProtoRequest(lane.request),
+      run: toProtoRun(lane.run),
+    };
+  });
+  const response = getRustSyncClient().selectCoordinatorLane({
+    disposed,
+    lanes: candidates,
+    nowMs: BigInt(Date.now()),
+  });
+  return { byKey, response };
 }
 
 function hasRunnableLaneWork(laneValues: Iterable<SyncLaneState>): boolean {
-  const lanes = Array.from(laneValues);
-  const structuralPending = lanes.some(
-    (lane) =>
-      lane.config.phase === "structural" && isRequestedLaneAvailable(lane),
-  );
-  const now = Date.now();
-  for (const lane of lanes) {
-    if (
-      (!structuralPending || lane.config.phase === "structural") &&
-      canStartRequestedLane(lane, now)
-    ) {
-      return true;
-    }
-  }
-
-  return false;
-}
-
-function selectNextRequestedLane(
-  lanes: Iterable<SyncLaneState>,
-): SyncLaneState | null {
-  let selectedLane: SyncLaneState | null = null;
-  const now = Date.now();
-
-  for (const lane of lanes) {
-    if (!canStartRequestedLane(lane, now)) {
-      continue;
-    }
-    if (!selectedLane || compareRequestedLanes(lane, selectedLane) < 0) {
-      selectedLane = lane;
-    }
-  }
-
-  return selectedLane;
+  const { response } = queryRustCoordinator(laneValues, new Map(), false);
+  return response.hasRunnableWork;
 }
 
 /**
- * The selected lane if a worker may start it now: the pool has room, no
- * structural lane runs, and phases never mix (a structural lane waits for
- * every running lane; others wait for pending structural work).
+ * Selects and admits the next lane through `tearleads-client`, enforcing
+ * `DOCUMENT_LANE_CONCURRENCY`, the structural phase barrier, and priority /
+ * fairness tie-breaking (`SyncLaneConcurrency.tla`).
  */
-function admittedLane(
-  lane: SyncLaneState | null,
+function selectNextRequestedLane(
+  lanes: Iterable<SyncLaneState>,
   running: ReadonlyMap<SyncLaneState, unknown>,
-  structuralPending: boolean,
+  disposed: boolean,
 ): SyncLaneState | null {
-  if (!lane) return null;
-  const structuralRunning = Array.from(running.keys()).some(
-    (candidate) => candidate.config.phase === "structural",
-  );
-  const blocked =
-    running.size >= DOCUMENT_LANE_CONCURRENCY ||
-    structuralRunning ||
-    (lane.config.phase === "structural" ? running.size > 0 : structuralPending);
-  return blocked ? null : lane;
+  if (running.size >= DOCUMENT_LANE_CONCURRENCY) {
+    return null;
+  }
+  const { byKey, response } = queryRustCoordinator(lanes, running, disposed);
+  if (!response.hasAdmittedLane) {
+    return null;
+  }
+  return byKey.get(response.admittedLaneKey) ?? null;
 }
 
 async function runRequestedSyncLanes(
@@ -146,18 +149,11 @@ async function runRequestedSyncLanes(
     const wakeup = new Promise<void>((resolve) => {
       state.wakePump = resolve;
     });
-    let lane = state.disposed
-      ? null
-      : selectNextRequestedLane(state.lanes.values());
-    // Only a pump callback holds the barrier: an upload session on the same
-    // key owns nothing the pump waits for, and hasRunnableLaneWork ignores it.
-    const structuralPending = Array.from(state.lanes.values()).some(
-      (candidate) =>
-        candidate.config.phase === "structural" &&
-        ((candidate.pumpDriven && candidate.run.status === "running") ||
-          isRequestedLaneAvailable(candidate)),
+    const lane = selectNextRequestedLane(
+      state.lanes.values(),
+      running,
+      state.disposed,
     );
-    lane = admittedLane(lane, running, structuralPending);
     if (lane) {
       const startedLane = lane;
       lane.lastRunOrder = ++state.nextRunOrder;
@@ -235,8 +231,8 @@ export function requestLaneSyncAfter(
     return;
   }
   const request = transitionSyncLaneRequest(lane.request, {
-    type: "request-after",
     notBeforeAtMs: Date.now() + Math.max(0, delayMs),
+    type: "request-after",
   });
   lane.request = request;
   markLaneRequested(lane, createSyncTimestamp());
@@ -249,8 +245,8 @@ export function requestLaneSyncAfter(
   setTimeout(
     () => {
       const next = transitionSyncLaneRequest(lane.request, {
-        type: "delay-elapse",
         notBeforeAtMs: scheduledAtMs,
+        type: "delay-elapse",
       });
       if (coordinatorState.disposed || next === lane.request) {
         return;

@@ -1,32 +1,13 @@
+import {
+  CoreUnacknowledgedCatchUpEffect,
+  UnacknowledgedCatchUpEventKind,
+  UnacknowledgedCatchUpStatus,
+} from "@tearleads/core";
+import { getReconciliationSyncClient } from "./rustSyncClient";
+
 /**
  * Periodic catch-up scheduler for sessions that stay online and authenticated
- * without an acknowledged realtime connection.
- *
- * A start whose connection is never acknowledged runs one catch-up sweep
- * immediately via `owed-discovery`. While realtime remains unacknowledged,
- * this machine schedules bounded watermarked catch-up sweeps so peer writes
- * made after startup still reach settled lanes (including across flapping
- * reconnect attempts that never acknowledge). Whenever realtime connects,
- * prerequisites drop, or the service stops, any pending timer is cancelled
- * immediately so a healthy realtime session schedules zero timers and sends
- * zero polling requests.
- *
- * | State | Event | Next | Effect |
- * | --- | --- | --- | --- |
- * | stopped | start (eligible) | scheduled | schedule |
- * | stopped | start (!eligible) | idle | none |
- * | idle | evaluate (eligible) | scheduled | schedule |
- * | idle | sweep-started | running | none |
- * | idle | stop | stopped | none |
- * | scheduled | evaluate (!eligible) | idle | cancel |
- * | scheduled | sweep-started | running | cancel |
- * | scheduled | timer-fired (eligible) | running | run |
- * | scheduled | timer-fired (!eligible) | idle | none |
- * | scheduled | stop | stopped | cancel |
- * | running | sweep-settled (same run, eligible) | scheduled | schedule |
- * | running | sweep-settled (same run, !eligible) | idle | none |
- * | running | sweep-started (newer run) | running (new) | none |
- * | running | stop | stopped | none |
+ * without an acknowledged realtime connection, backed by `tearleads-client`.
  */
 export type UnacknowledgedCatchUpState =
   | { readonly status: "stopped" }
@@ -70,77 +51,125 @@ export const STOPPED_UNACKNOWLEDGED_CATCH_UP: UnacknowledgedCatchUpState = {
 
 const IDLE_STATE: UnacknowledgedCatchUpState = { status: "idle" };
 const SCHEDULED_STATE: UnacknowledgedCatchUpState = { status: "scheduled" };
+const STATE_RUN_ID = 1n;
+const EVENT_RUN_ID = 2n;
 
-function scheduleOrIdle(eligible: boolean): UnacknowledgedCatchUpTransition {
-  return eligible
-    ? { effect: "schedule", state: SCHEDULED_STATE }
-    : { effect: "none", state: IDLE_STATE };
+function toProtoStatus(
+  state: UnacknowledgedCatchUpState,
+): UnacknowledgedCatchUpStatus {
+  switch (state.status) {
+    case "stopped":
+      return UnacknowledgedCatchUpStatus.STOPPED;
+    case "idle":
+      return UnacknowledgedCatchUpStatus.IDLE;
+    case "scheduled":
+      return UnacknowledgedCatchUpStatus.SCHEDULED;
+    case "running":
+      return UnacknowledgedCatchUpStatus.RUNNING;
+  }
 }
 
-function transitionIdle(
+function fromProtoEffect(
+  effect: CoreUnacknowledgedCatchUpEffect,
+): UnacknowledgedCatchUpEffect {
+  switch (effect) {
+    case CoreUnacknowledgedCatchUpEffect.SCHEDULE:
+      return "schedule";
+    case CoreUnacknowledgedCatchUpEffect.CANCEL:
+      return "cancel";
+    case CoreUnacknowledgedCatchUpEffect.RUN:
+      return "run";
+    default:
+      return "none";
+  }
+}
+
+function encodeEvent(
   state: UnacknowledgedCatchUpState,
   event: UnacknowledgedCatchUpEvent,
-): UnacknowledgedCatchUpTransition {
-  if (event.type === "evaluate") return scheduleOrIdle(event.eligible);
-  if (event.type === "sweep-started") {
-    return { effect: "none", state: { run: event.run, status: "running" } };
+) {
+  const currentRun = state.status === "running" ? state.run : null;
+  const resolveRunId = (run: object) =>
+    currentRun !== null && currentRun === run ? STATE_RUN_ID : EVENT_RUN_ID;
+  switch (event.type) {
+    case "start":
+      return {
+        eligible: event.eligible,
+        eventKind: UnacknowledgedCatchUpEventKind.START,
+        eventRun: null,
+        eventRunId: 0n,
+      };
+    case "evaluate":
+      return {
+        eligible: event.eligible,
+        eventKind: UnacknowledgedCatchUpEventKind.EVALUATE,
+        eventRun: null,
+        eventRunId: 0n,
+      };
+    case "sweep-started":
+      return {
+        eligible: false,
+        eventKind: UnacknowledgedCatchUpEventKind.SWEEP_STARTED,
+        eventRun: event.run,
+        eventRunId: resolveRunId(event.run),
+      };
+    case "timer-fired":
+      return {
+        eligible: event.eligible,
+        eventKind: UnacknowledgedCatchUpEventKind.TIMER_FIRED,
+        eventRun: event.run,
+        eventRunId: resolveRunId(event.run),
+      };
+    case "sweep-settled":
+      return {
+        eligible: event.eligible,
+        eventKind: UnacknowledgedCatchUpEventKind.SWEEP_SETTLED,
+        eventRun: event.run,
+        eventRunId: resolveRunId(event.run),
+      };
+    case "stop":
+      return {
+        eligible: false,
+        eventKind: UnacknowledgedCatchUpEventKind.STOP,
+        eventRun: null,
+        eventRunId: 0n,
+      };
   }
-  return { effect: "none", state };
-}
-
-function transitionScheduled(
-  state: UnacknowledgedCatchUpState,
-  event: UnacknowledgedCatchUpEvent,
-): UnacknowledgedCatchUpTransition {
-  if (event.type === "evaluate") {
-    return event.eligible
-      ? { effect: "none", state }
-      : { effect: "cancel", state: IDLE_STATE };
-  }
-  if (event.type === "sweep-started") {
-    return { effect: "cancel", state: { run: event.run, status: "running" } };
-  }
-  if (event.type === "timer-fired") {
-    return event.eligible
-      ? { effect: "run", state: { run: event.run, status: "running" } }
-      : { effect: "none", state: IDLE_STATE };
-  }
-  return { effect: "none", state };
-}
-
-function transitionRunning(
-  state: Extract<UnacknowledgedCatchUpState, { readonly status: "running" }>,
-  event: UnacknowledgedCatchUpEvent,
-): UnacknowledgedCatchUpTransition {
-  if (event.type === "sweep-started") {
-    return { effect: "none", state: { run: event.run, status: "running" } };
-  }
-  if (event.type === "sweep-settled" && state.run === event.run) {
-    return scheduleOrIdle(event.eligible);
-  }
-  return { effect: "none", state };
 }
 
 export function transitionUnacknowledgedCatchUp(
   state: UnacknowledgedCatchUpState,
   event: UnacknowledgedCatchUpEvent,
 ): UnacknowledgedCatchUpTransition {
-  if (event.type === "stop") {
-    return {
-      effect: state.status === "scheduled" ? "cancel" : "none",
-      state: STOPPED_UNACKNOWLEDGED_CATCH_UP,
-    };
-  }
-  switch (state.status) {
-    case "stopped":
-      return event.type === "start"
-        ? scheduleOrIdle(event.eligible)
-        : { effect: "none", state };
-    case "idle":
-      return transitionIdle(state, event);
-    case "scheduled":
-      return transitionScheduled(state, event);
-    case "running":
-      return transitionRunning(state, event);
+  const encoded = encodeEvent(state, event);
+  const currentRun = state.status === "running" ? state.run : null;
+  const response =
+    getReconciliationSyncClient().transitionUnacknowledgedCatchUp({
+      eligible: encoded.eligible,
+      eventKind: encoded.eventKind,
+      eventRunId: encoded.eventRunId,
+      runId: currentRun === null ? 0n : STATE_RUN_ID,
+      status: toProtoStatus(state),
+    });
+  const effect = fromProtoEffect(response.effect);
+  switch (response.status) {
+    case UnacknowledgedCatchUpStatus.STOPPED:
+      return { effect, state: STOPPED_UNACKNOWLEDGED_CATCH_UP };
+    case UnacknowledgedCatchUpStatus.IDLE:
+      return { effect, state: IDLE_STATE };
+    case UnacknowledgedCatchUpStatus.SCHEDULED:
+      return { effect, state: SCHEDULED_STATE };
+    case UnacknowledgedCatchUpStatus.RUNNING: {
+      const run =
+        response.runId === STATE_RUN_ID && currentRun !== null
+          ? currentRun
+          : encoded.eventRun;
+      if (run === null) {
+        return { effect, state: IDLE_STATE };
+      }
+      return { effect, state: { run, status: "running" } };
+    }
+    default:
+      return { effect, state };
   }
 }
