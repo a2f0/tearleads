@@ -4,6 +4,9 @@
 //! framework types so React (`useSyncExternalStore`), Leptos/Dioxus, or native
 //! `SwiftUI`/Compose frontends can all bind directly to the same `ViewModel`s.
 
+/// Headless document-type catalog, calendar recurrence, to-do ordering, and
+/// document editor state machines.
+pub mod documents;
 mod handlers;
 /// Headless runtime lifecycle state machines and host profile policy (`SliceId::Runtime`).
 pub mod runtime;

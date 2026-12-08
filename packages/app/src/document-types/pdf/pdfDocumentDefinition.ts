@@ -1,4 +1,3 @@
-import { FilePdfIcon } from "../../components/icons/themedIcons";
 import {
   createFileDocumentType,
   readPdfDocumentFieldsFromRecord,
@@ -8,7 +7,6 @@ export const PDF_DOCUMENT_KIND = "pdf";
 const PDF_DOCUMENT_UNTITLED_TITLE = "Untitled PDF";
 
 export const pdfDocumentProjectorDefinition = createFileDocumentType({
-  createIcon: FilePdfIcon,
   createLabel: "PDF",
   kind: PDF_DOCUMENT_KIND,
   label: "PDF",

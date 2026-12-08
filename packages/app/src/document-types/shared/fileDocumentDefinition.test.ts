@@ -1,12 +1,10 @@
 import { expect, test } from "bun:test";
-import { FileIcon } from "../../components/icons/themedIcons";
 import {
   createFileDocumentType,
   readFileDocumentFieldsFromRecord,
 } from "./fileDocumentDefinition";
 
 const definition = createFileDocumentType({
-  createIcon: FileIcon,
   createLabel: "File",
   kind: "test_file",
   label: "file",

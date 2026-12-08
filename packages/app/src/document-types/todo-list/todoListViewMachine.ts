@@ -1,3 +1,6 @@
+import { TodoListViewEventKind, TodoListViewStatus } from "@tearleads/core";
+import { getRustDocumentProjectorClient } from "../../utils/rustViewModels";
+
 /**
  * What the to-do list view is doing besides showing the list.
  *
@@ -81,134 +84,191 @@ export function activeTodoEditingItemId(
   }
 }
 
-// Opening an editor or a confirmation starts only from the list or an open
-// editor; while a confirmation is up the list behind it is inert.
-function isInteractive(state: TodoListViewState): boolean {
-  return state.status === "browsing" || state.status === "editing";
-}
-
-function resumeOrBrowse(itemId: string | null): TodoListViewState {
-  return itemId === null ? BROWSING : { itemId, status: "editing" };
-}
-
-function onWriteAccessChanged(
-  state: TodoListViewState,
-  canWrite: boolean,
-): TodoListViewState {
-  if (!canWrite) return state.status === "locked" ? state : LOCKED;
-  return state.status === "locked" ? BROWSING : state;
-}
-
-function onEditOpened(
-  state: TodoListViewState,
-  itemId: string,
-): TodoListViewState {
-  if (!isInteractive(state)) return state;
-  return state.status === "editing" && state.itemId === itemId
-    ? state
-    : { itemId, status: "editing" };
-}
-
-function onConfirmationCancelled(state: TodoListViewState): TodoListViewState {
-  if (
-    state.status === "confirming-delete" ||
-    state.status === "confirming-clear"
-  ) {
-    return resumeOrBrowse(state.returnItemId);
+function encodeTodoState(state: TodoListViewState): {
+  currentItemId: string;
+  currentReturnItemId: string | undefined;
+  status: TodoListViewStatus;
+} {
+  switch (state.status) {
+    case "browsing":
+      return {
+        currentItemId: "",
+        currentReturnItemId: undefined,
+        status: TodoListViewStatus.BROWSING,
+      };
+    case "confirming-clear":
+      return {
+        currentItemId: "",
+        currentReturnItemId: state.returnItemId ?? undefined,
+        status: TodoListViewStatus.CONFIRMING_CLEAR,
+      };
+    case "confirming-delete":
+      return {
+        currentItemId: state.itemId,
+        currentReturnItemId: state.returnItemId ?? undefined,
+        status: TodoListViewStatus.CONFIRMING_DELETE,
+      };
+    case "editing":
+      return {
+        currentItemId: state.itemId,
+        currentReturnItemId: undefined,
+        status: TodoListViewStatus.EDITING,
+      };
+    case "locked":
+      return {
+        currentItemId: "",
+        currentReturnItemId: undefined,
+        status: TodoListViewStatus.LOCKED,
+      };
+    default: {
+      const unreachable: never = state;
+      throw new Error(`Unknown to-do view state ${String(unreachable)}`);
+    }
   }
-  return state;
 }
 
-function onConfirmationConfirmed(
-  state: TodoListViewState,
-  removedIds: ReadonlySet<string> | undefined,
-): TodoListViewState {
-  if (state.status === "confirming-delete") {
-    const kept =
-      state.returnItemId !== null &&
-      state.returnItemId !== state.itemId &&
-      !removedIds?.has(state.returnItemId)
-        ? state.returnItemId
-        : null;
-    return resumeOrBrowse(kept);
-  }
-  if (state.status === "confirming-clear") {
-    const kept =
-      state.returnItemId !== null && !removedIds?.has(state.returnItemId)
-        ? state.returnItemId
-        : null;
-    return resumeOrBrowse(kept);
-  }
-  return state;
-}
-
-function keepReturnItemId(
-  returnItemId: string | null,
-  itemIds: ReadonlySet<string>,
-): string | null {
-  return returnItemId !== null && itemIds.has(returnItemId)
-    ? returnItemId
+function currentReturnItemIdOf(state: TodoListViewState): string | null {
+  return state.status === "confirming-clear" ||
+    state.status === "confirming-delete"
+    ? state.returnItemId
     : null;
 }
 
-function onItemsChanged(
-  state: TodoListViewState,
-  itemIds: ReadonlySet<string>,
-  completedCount: number,
-): TodoListViewState {
-  if (state.status === "confirming-clear") {
-    const kept = keepReturnItemId(state.returnItemId, itemIds);
-    if (completedCount === 0) return resumeOrBrowse(kept);
-    return kept === state.returnItemId
-      ? state
-      : { returnItemId: null, status: "confirming-clear" };
-  }
-  if (state.status === "confirming-delete") {
-    const kept = keepReturnItemId(state.returnItemId, itemIds);
-    if (!itemIds.has(state.itemId)) return resumeOrBrowse(kept);
-    return kept === state.returnItemId
-      ? state
-      : { ...state, returnItemId: null };
-  }
-  return state.status === "editing" && !itemIds.has(state.itemId)
-    ? BROWSING
-    : state;
+function currentItemIdOf(state: TodoListViewState): string | null {
+  return state.status === "editing" || state.status === "confirming-delete"
+    ? state.itemId
+    : null;
 }
 
-/** Pure transition; events that change nothing return the same state. */
-export function transitionTodoListView(
+function encodeTodoEvent(
   state: TodoListViewState,
   event: TodoListViewEvent,
-): TodoListViewState {
+): {
+  canWrite: boolean;
+  completedCount: number;
+  count: number;
+  currentItemPresent: boolean;
+  eventItemId: string;
+  eventKind: TodoListViewEventKind;
+  returnItemPresent: boolean;
+  returnItemRemoved: boolean;
+} {
+  const base = {
+    canWrite: false,
+    completedCount: 0,
+    count: 0,
+    currentItemPresent: false,
+    eventItemId: "",
+    returnItemPresent: false,
+    returnItemRemoved: false,
+  };
   switch (event.type) {
     case "write-access-changed":
-      return onWriteAccessChanged(state, event.canWrite);
-    case "edit-opened":
-      return onEditOpened(state, event.itemId);
-    case "edit-closed":
-      return state.status === "editing" ? BROWSING : state;
-    case "delete-requested":
-      if (!isInteractive(state)) return state;
       return {
-        itemId: event.itemId,
-        returnItemId: state.status === "editing" ? state.itemId : null,
-        status: "confirming-delete",
+        ...base,
+        canWrite: event.canWrite,
+        eventKind: TodoListViewEventKind.WRITE_ACCESS_CHANGED,
+      };
+    case "edit-opened":
+      return {
+        ...base,
+        eventItemId: event.itemId,
+        eventKind: TodoListViewEventKind.EDIT_OPENED,
+      };
+    case "edit-closed":
+      return { ...base, eventKind: TodoListViewEventKind.EDIT_CLOSED };
+    case "delete-requested":
+      return {
+        ...base,
+        eventItemId: event.itemId,
+        eventKind: TodoListViewEventKind.DELETE_REQUESTED,
       };
     case "clear-requested":
-      if (!isInteractive(state) || event.count <= 0) return state;
       return {
-        returnItemId: state.status === "editing" ? state.itemId : null,
-        status: "confirming-clear",
+        ...base,
+        count: event.count,
+        eventKind: TodoListViewEventKind.CLEAR_REQUESTED,
       };
     case "confirmation-cancelled":
-      return onConfirmationCancelled(state);
-    case "confirmation-confirmed":
-      return onConfirmationConfirmed(state, event.removedIds);
-    case "items-changed":
-      return onItemsChanged(state, event.itemIds, event.completedCount);
+      return {
+        ...base,
+        eventKind: TodoListViewEventKind.CONFIRMATION_CANCELLED,
+      };
+    case "confirmation-confirmed": {
+      const returnId = currentReturnItemIdOf(state);
+      return {
+        ...base,
+        eventKind: TodoListViewEventKind.CONFIRMATION_CONFIRMED,
+        returnItemRemoved:
+          returnId !== null && event.removedIds?.has(returnId) === true,
+      };
+    }
+    case "items-changed": {
+      const itemId = currentItemIdOf(state);
+      const returnId = currentReturnItemIdOf(state);
+      return {
+        ...base,
+        completedCount: event.completedCount,
+        currentItemPresent: itemId !== null && event.itemIds.has(itemId),
+        eventKind: TodoListViewEventKind.ITEMS_CHANGED,
+        returnItemPresent: returnId !== null && event.itemIds.has(returnId),
+      };
+    }
     default: {
       const unreachable: never = event;
       throw new Error(`Unknown to-do list view event ${String(unreachable)}`);
     }
   }
+}
+
+function decodeTodoState(
+  status: TodoListViewStatus,
+  itemId: string,
+  returnItemId: string | undefined,
+): TodoListViewState {
+  switch (status) {
+    case TodoListViewStatus.BROWSING:
+      return BROWSING;
+    case TodoListViewStatus.CONFIRMING_CLEAR:
+      return {
+        returnItemId: returnItemId ?? null,
+        status: "confirming-clear",
+      };
+    case TodoListViewStatus.CONFIRMING_DELETE:
+      return {
+        itemId,
+        returnItemId: returnItemId ?? null,
+        status: "confirming-delete",
+      };
+    case TodoListViewStatus.EDITING:
+      return { itemId, status: "editing" };
+    case TodoListViewStatus.LOCKED:
+      return LOCKED;
+    default:
+      throw new Error(`Unexpected to-do list view status: ${status}`);
+  }
+}
+
+/**
+ * Pure transition backed by `tearleads-viewmodels`; events that change nothing
+ * return the same state.
+ */
+export function transitionTodoListView(
+  state: TodoListViewState,
+  event: TodoListViewEvent,
+): TodoListViewState {
+  const encodedState = encodeTodoState(state);
+  const encodedEvent = encodeTodoEvent(state, event);
+  const response = getRustDocumentProjectorClient().transitionTodoListView({
+    ...encodedState,
+    ...encodedEvent,
+  });
+  if (!response.changed) {
+    return state;
+  }
+  return decodeTodoState(
+    response.status,
+    response.itemId,
+    response.returnItemId,
+  );
 }

@@ -13,6 +13,7 @@ import {
   isDocumentPhoto,
   selectDocumentAvatar,
 } from "../documentPhotos";
+import { getDocumentAvatarFallbackIcon } from "../documentTypeIcons";
 import { DocumentAvatarControl } from "./DocumentAvatarControl";
 
 export function DocumentAvatar({
@@ -68,7 +69,7 @@ export function DocumentAvatar({
       avatarUrl={preview && imageUrlBySlotId[preview.slotId]}
       canEdit={canEdit}
       displayName={displayName}
-      fallbackIcon={capability.avatarFallbackIcon}
+      fallbackIcon={getDocumentAvatarFallbackIcon(definition.kind)}
       hasAvatar={!!selected}
       onApplyAvatar={apply}
       onRemoveAvatar={() => apply(null)}

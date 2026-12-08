@@ -4,7 +4,6 @@ import {
   type StoredDocumentKind,
   type ValidatedDocumentFields,
 } from "@tearleads/client-sdk";
-import { CertificateIcon } from "../../components/icons/themedIcons";
 import { createBirthdayCalendarExtractor } from "../shared/documentCalendarExtractors";
 import {
   addDateOnlyFormatIssue,
@@ -63,7 +62,6 @@ export function readBirthCertificateFieldsFromRecord(
 
 export const birthCertificateDocumentProjectorDefinition: AppDocumentProjectorDefinition =
   {
-    createIcon: CertificateIcon,
     createLabel: "Birth Certificate",
     extractCalendarItems: createBirthdayCalendarExtractor({
       fieldKey: "dateOfBirth",

@@ -1,7 +1,5 @@
 import type { DocumentProjectorDefinition } from "@tearleads/client-sdk";
-import type { ThemedIcon } from "../components/icons/iconGlyph";
-
-import type { DocumentPhotoCapability } from "./shared/documentPhotos";
+import type { DocumentPhotoSlotCapability } from "./shared/documentPhotos";
 
 export interface DocumentTypeAppProps {
   containerId?: string | null;
@@ -15,9 +13,13 @@ export interface DocumentTypeAppProps {
   readOnly?: boolean | undefined;
 }
 
+/**
+ * UI-framework-free document projector definition shared by headless hosts
+ * (CLI, tests, Rust ViewModel projections) and the React app registry. Icon
+ * glyphs and React components are attached separately in `registry.ts`.
+ */
 export interface AppDocumentProjectorDefinition
   extends DocumentProjectorDefinition {
-  photos?: DocumentPhotoCapability | undefined;
-  createIcon: ThemedIcon;
+  photos?: DocumentPhotoSlotCapability | undefined;
   createLabel: string;
 }

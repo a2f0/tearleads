@@ -7,6 +7,7 @@ import {
   ENV_FILE_VARIABLE_VALUE_FIELD,
   parseEnvFileText,
 } from "@tearleads/client-sdk";
+import { getRustDocumentProjectorClient } from "../utils/rustViewModels";
 import { AUDIO_DOCUMENT_KIND } from "./audio/audioDocumentDefinition";
 import { ENV_FILE_DOCUMENT_KIND } from "./env-file/envFileDocumentDefinition";
 import { GENERIC_FILE_DOCUMENT_KIND } from "./generic-file/genericFileDocumentDefinition";
@@ -14,11 +15,7 @@ import { IMAGE_DOCUMENT_KIND } from "./image/imageDocumentDefinition";
 import { JSON_FILE_DOCUMENT_KIND } from "./json-file/jsonFileDocumentDefinition";
 import { APP_DEFAULT_DOCUMENT_KIND } from "./note/noteDocumentDefinition";
 import { PDF_DOCUMENT_KIND } from "./pdf/pdfDocumentDefinition";
-import {
-  getFileExtension,
-  inferFileMimeType,
-  normalizeMimeType,
-} from "./shared/fileMimeType";
+import { inferFileMimeType } from "./shared/fileMimeType";
 import { VIDEO_DOCUMENT_KIND } from "./video/videoDocumentDefinition";
 
 export const TEXT_FILE_IMPORT_MAX_BYTES = 5 * 1024 * 1024;
@@ -40,11 +37,6 @@ interface DocumentFileImporter {
   importFile: (file: File) => Promise<DocumentFileImportResult>;
   maxByteLength: number;
 }
-
-const TEXT_EXTENSIONS = new Set(["csv", "md", "txt"]);
-const IMAGE_EXTENSIONS = new Set(["gif", "jpeg", "jpg", "png", "svg", "webp"]);
-const AUDIO_EXTENSIONS = new Set(["m4a", "mp3", "ogg", "wav"]);
-const VIDEO_EXTENSIONS = new Set(["m4v", "mov", "mp4", "ogv", "webm"]);
 
 function formatSourceLastModified(lastModified: number): string {
   if (!Number.isFinite(lastModified) || lastModified <= 0) {
@@ -255,75 +247,22 @@ const genericFileImporter: DocumentFileImporter = {
   maxByteLength: BINARY_FILE_IMPORT_MAX_BYTES,
 };
 
-function getImporterForMimeType(mimeType: string): DocumentFileImporter | null {
-  if (mimeType === "application/json" || mimeType.endsWith("+json")) {
-    return jsonFileImporter;
-  }
-  if (mimeType.startsWith("text/") || mimeType === "application/csv") {
-    return noteFileImporter;
-  }
-  if (mimeType.startsWith("image/")) {
-    return imageFileImporter;
-  }
-  if (mimeType.startsWith("audio/")) {
-    return audioFileImporter;
-  }
-  if (mimeType.startsWith("video/")) {
-    return videoFileImporter;
-  }
-  if (mimeType === "application/pdf") {
-    return pdfFileImporter;
-  }
-
-  return null;
-}
-
-function getImporterForExtension(
-  extension: string,
-): DocumentFileImporter | null {
-  if (extension === "json") {
-    return jsonFileImporter;
-  }
-  if (TEXT_EXTENSIONS.has(extension)) {
-    return noteFileImporter;
-  }
-  if (IMAGE_EXTENSIONS.has(extension)) {
-    return imageFileImporter;
-  }
-  if (AUDIO_EXTENSIONS.has(extension)) {
-    return audioFileImporter;
-  }
-  if (VIDEO_EXTENSIONS.has(extension)) {
-    return videoFileImporter;
-  }
-  if (extension === "pdf") {
-    return pdfFileImporter;
-  }
-
-  return null;
-}
-
-function isEnvFileName(fileName: string): boolean {
-  const normalized = fileName.trim().toLowerCase();
-  return (
-    normalized === ".env" ||
-    normalized.startsWith(".env.") ||
-    normalized.endsWith(".env") ||
-    /\.env\.[a-z0-9-_]+$/u.test(normalized)
-  );
-}
+const IMPORTER_BY_KIND = new Map<string, DocumentFileImporter>([
+  [APP_DEFAULT_DOCUMENT_KIND, noteFileImporter],
+  [ENV_FILE_DOCUMENT_KIND, envFileImporter],
+  [JSON_FILE_DOCUMENT_KIND, jsonFileImporter],
+  [IMAGE_DOCUMENT_KIND, imageFileImporter],
+  [AUDIO_DOCUMENT_KIND, audioFileImporter],
+  [VIDEO_DOCUMENT_KIND, videoFileImporter],
+  [PDF_DOCUMENT_KIND, pdfFileImporter],
+  [GENERIC_FILE_DOCUMENT_KIND, genericFileImporter],
+]);
 
 export function getDocumentFileImporter(file: File): DocumentFileImporter {
-  if (isEnvFileName(file.name)) {
-    return envFileImporter;
-  }
-
-  const mimeImporter = getImporterForMimeType(normalizeMimeType(file.type));
-  if (mimeImporter) {
-    return mimeImporter;
-  }
-
-  return (
-    getImporterForExtension(getFileExtension(file.name)) ?? genericFileImporter
-  );
+  const { documentKind } =
+    getRustDocumentProjectorClient().classifyDocumentFileImport({
+      declaredMimeType: file.type,
+      fileName: file.name,
+    });
+  return IMPORTER_BY_KIND.get(documentKind) ?? genericFileImporter;
 }

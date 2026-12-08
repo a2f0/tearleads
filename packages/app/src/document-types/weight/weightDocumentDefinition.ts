@@ -3,7 +3,6 @@ import {
   type DocumentRowSummary,
   readStringDocumentField,
 } from "@tearleads/client-sdk";
-import { CarrotIcon } from "../../components/icons/themedIcons";
 import type { AppDocumentProjectorDefinition } from "../types";
 
 export const WEIGHT_DOCUMENT_KIND = "weight";
@@ -112,7 +111,6 @@ function validateWeightRows(
 
 export const weightDocumentProjectorDefinition: AppDocumentProjectorDefinition =
   {
-    createIcon: CarrotIcon,
     createLabel: "Weight",
     kind: WEIGHT_DOCUMENT_KIND,
     label: "weight tracker",

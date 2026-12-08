@@ -14,12 +14,19 @@ import {
 export const AVATAR_PHOTO_FIELD = "avatarPhotoSlotId";
 
 /**
+ * Headless photo-gallery slot descriptor attached to React-free document
+ * projectors. UI shells pair it with `avatarFallbackIcon` in `registry.ts`.
+ */
+export interface DocumentPhotoSlotCapability {
+  readonly slotId: string;
+}
+
+/**
  * A document kind's photo gallery. Every kind with one can pick a gallery
  * photo as its avatar; `avatarFallbackIcon` stands in while none is chosen, in
  * the document's avatar control and wherever the document is listed.
  */
-export interface DocumentPhotoCapability {
-  readonly slotId: string;
+export interface DocumentPhotoCapability extends DocumentPhotoSlotCapability {
   readonly avatarFallbackIcon: IconGlyph;
 }
 
@@ -28,7 +35,7 @@ export function photoCollectionSlot(slotId: string) {
 }
 
 export function isDocumentPhoto(
-  photos: DocumentPhotoCapability,
+  photos: DocumentPhotoSlotCapability,
   attachment: DocumentAttachment,
 ) {
   return (
@@ -38,7 +45,7 @@ export function isDocumentPhoto(
 }
 
 export function findDocumentAvatar(
-  photos: DocumentPhotoCapability,
+  photos: DocumentPhotoSlotCapability,
   snapshot: Pick<DocumentSnapshot, "attachments" | "structuredFields">,
 ) {
   const slotId = snapshot.structuredFields[AVATAR_PHOTO_FIELD];
@@ -79,7 +86,7 @@ export type AvatarChoice =
 
 async function prepareAvatarPhoto(
   store: DocumentStore,
-  photos: DocumentPhotoCapability,
+  photos: DocumentPhotoSlotCapability,
   choice: NonNullable<AvatarChoice>,
   current: () => boolean,
 ): Promise<DocumentAttachment | null> {
@@ -125,7 +132,7 @@ const latestSelection = new WeakMap<DocumentStore, object>();
 export async function selectDocumentAvatar(
   store: DocumentStore,
   kind: string,
-  photos: DocumentPhotoCapability,
+  photos: DocumentPhotoSlotCapability,
   choice: AvatarChoice,
   isCurrent: () => boolean = () => true,
 ) {
@@ -171,7 +178,7 @@ export async function selectDocumentAvatar(
 
 export function removeDocumentPhoto(
   store: DocumentStore,
-  photos: DocumentPhotoCapability,
+  photos: DocumentPhotoSlotCapability,
   slotId: string,
 ) {
   const snapshot = store.getSnapshot();

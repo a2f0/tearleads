@@ -9,7 +9,6 @@ import {
   type StoredDocumentKind,
   type ValidatedDocumentFields,
 } from "@tearleads/client-sdk";
-import { CreditCardIcon } from "../../components/icons/themedIcons";
 import { createExpirationCalendarExtractor } from "../shared/documentCalendarExtractors";
 import {
   addFormatIssue,
@@ -111,7 +110,6 @@ function extractCreditCardSearchText(
 
 export const creditCardDocumentProjectorDefinition: AppDocumentProjectorDefinition =
   {
-    createIcon: CreditCardIcon,
     createLabel: "Credit Card",
     extractCalendarItems: createExpirationCalendarExtractor({
       fieldKey: "expirationDate",

@@ -1,5 +1,7 @@
 import {
+  createDocumentProjectorServiceClient,
   createRuntimeViewModelServiceClient,
+  type DocumentProjectorServiceClient,
   ErrorCode,
   type RuntimeViewModelServiceClient,
   TearleadsCoreError,
@@ -7,6 +9,7 @@ import {
 import { defaultCoreTransport } from "@tearleads/core/wasm";
 
 let runtimeViewModelClient: RuntimeViewModelServiceClient | null = null;
+let documentProjectorClient: DocumentProjectorServiceClient | null = null;
 
 const INVALID_ARGUMENT_PREFIX = "invalid argument: ";
 
@@ -18,6 +21,16 @@ export function getRustRuntimeViewModelClient(): RuntimeViewModelServiceClient {
   runtimeViewModelClient ??=
     createRuntimeViewModelServiceClient(defaultCoreTransport);
   return runtimeViewModelClient;
+}
+
+/**
+ * Shared synchronous `DocumentProjectorService` client backed by
+ * `tearleads-viewmodels` in `@tearleads/core`.
+ */
+export function getRustDocumentProjectorClient(): DocumentProjectorServiceClient {
+  documentProjectorClient ??=
+    createDocumentProjectorServiceClient(defaultCoreTransport);
+  return documentProjectorClient;
 }
 
 /**

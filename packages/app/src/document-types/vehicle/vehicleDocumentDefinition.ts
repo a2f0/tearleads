@@ -6,7 +6,6 @@ import {
   type StoredDocumentKind,
   type ValidatedDocumentFields,
 } from "@tearleads/client-sdk";
-import { CarIcon } from "../../components/icons/themedIcons";
 import type { DocumentAttachmentSlot } from "../shared/documentAttachmentUtils";
 import { createExpirationCalendarExtractor } from "../shared/documentCalendarExtractors";
 import {
@@ -15,7 +14,7 @@ import {
   structuredFieldsProjector,
 } from "../shared/documentFieldUtils";
 import {
-  type DocumentPhotoCapability,
+  type DocumentPhotoSlotCapability,
   photoCollectionSlot,
 } from "../shared/documentPhotos";
 import {
@@ -154,8 +153,7 @@ function deriveVehicleTitle(fields: VehicleDocumentFields): string {
   return plate.length > 0 ? `Vehicle ${plate}` : untitledTitle;
 }
 
-const VEHICLE_PHOTOS: DocumentPhotoCapability = {
-  avatarFallbackIcon: CarIcon,
+const VEHICLE_PHOTOS: DocumentPhotoSlotCapability = {
   slotId: "vehicle-photos",
 };
 
@@ -179,7 +177,6 @@ function projectVehicle(input: DocumentProjectorInput): DocumentProjection {
 }
 
 export const vehicleDocumentProjectorDefinition = {
-  createIcon: CarIcon,
   createLabel: "Vehicle",
   extractCalendarItems: createExpirationCalendarExtractor({
     fieldKey: "expirationDate",

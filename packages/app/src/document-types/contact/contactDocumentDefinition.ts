@@ -9,22 +9,20 @@ import {
   type StoredDocumentKind,
   type ValidatedDocumentFields,
 } from "@tearleads/client-sdk";
-import { AddressBookIcon, UserIcon } from "../../components/icons/themedIcons";
 import { createBirthdayCalendarExtractor } from "../shared/documentCalendarExtractors";
 import {
   addDateOnlyFormatIssue,
   structuredFieldsProjector,
 } from "../shared/documentFieldUtils";
-import type { DocumentPhotoCapability } from "../shared/documentPhotos";
+import type { DocumentPhotoSlotCapability } from "../shared/documentPhotos";
 import type { AppDocumentProjectorDefinition } from "../types";
 
 export const CONTACT_DOCUMENT_KIND = "contact" satisfies StoredDocumentKind;
 
 // A person reads as a silhouette until a photo is chosen, not as the
 // address-book glyph that stands for the document kind.
-export const CONTACT_PHOTOS: DocumentPhotoCapability = {
+export const CONTACT_PHOTOS: DocumentPhotoSlotCapability = {
   slotId: "contact-photos",
-  avatarFallbackIcon: UserIcon,
 };
 
 export type ContactDocumentFields = {
@@ -107,7 +105,6 @@ function extractContactSearchText(
 export const contactDocumentProjectorDefinition: AppDocumentProjectorDefinition =
   {
     photos: CONTACT_PHOTOS,
-    createIcon: AddressBookIcon,
     createLabel: "Contact",
     extractCalendarItems: createBirthdayCalendarExtractor({
       fieldKey: "birthday",

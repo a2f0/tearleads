@@ -1,4 +1,3 @@
-import { FileAudioIcon } from "../../components/icons/themedIcons";
 import {
   createFileDocumentType,
   readAudioDocumentFieldsFromRecord,
@@ -8,7 +7,6 @@ export const AUDIO_DOCUMENT_KIND = "audio";
 const AUDIO_DOCUMENT_UNTITLED_TITLE = "Untitled audio";
 
 export const audioDocumentProjectorDefinition = createFileDocumentType({
-  createIcon: FileAudioIcon,
   createLabel: "Audio",
   kind: AUDIO_DOCUMENT_KIND,
   label: "audio",

@@ -15,7 +15,6 @@ import {
   readStringDocumentField,
   type StoredDocumentKind,
 } from "@tearleads/client-sdk";
-import { ListChecksIcon } from "../../components/icons/themedIcons";
 import {
   addDateOnlyFormatIssue,
   addFormatIssue,
@@ -165,7 +164,6 @@ function extractTodoListCalendarItems(
 }
 
 export const todoListDocumentProjectorDefinition = {
-  createIcon: ListChecksIcon,
   createLabel: "To-Do List",
   extractCalendarItems: extractTodoListCalendarItems,
   extractSearchText: extractTodoListSearchText,

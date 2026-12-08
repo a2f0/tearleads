@@ -1,4 +1,3 @@
-import { ImageIcon } from "../../components/icons/themedIcons";
 import {
   createFileDocumentType,
   readImageDocumentFieldsFromRecord,
@@ -8,7 +7,6 @@ export const IMAGE_DOCUMENT_KIND = "image";
 const IMAGE_DOCUMENT_UNTITLED_TITLE = "Untitled image";
 
 export const imageDocumentProjectorDefinition = createFileDocumentType({
-  createIcon: ImageIcon,
   createLabel: "Image",
   kind: IMAGE_DOCUMENT_KIND,
   label: "image",

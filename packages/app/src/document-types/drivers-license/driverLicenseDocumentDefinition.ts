@@ -4,7 +4,6 @@ import {
   type StoredDocumentKind,
   type ValidatedDocumentFields,
 } from "@tearleads/client-sdk";
-import { IdentificationCardIcon } from "../../components/icons/themedIcons";
 import { createExpirationCalendarExtractor } from "../shared/documentCalendarExtractors";
 import {
   addDateOnlyFormatIssue,
@@ -41,7 +40,6 @@ export function readDriverLicenseFieldsFromRecord(
 
 export const driverLicenseDocumentProjectorDefinition: AppDocumentProjectorDefinition =
   {
-    createIcon: IdentificationCardIcon,
     createLabel: "Driver's License",
     extractCalendarItems: createExpirationCalendarExtractor({
       fieldKey: "expirationDate",

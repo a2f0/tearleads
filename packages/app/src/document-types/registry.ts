@@ -5,6 +5,7 @@ import {
 import type { ComponentType } from "react";
 import type { ThemedIcon } from "../components/icons/iconGlyph";
 import { FileIcon } from "../components/icons/themedIcons";
+import { getRustDocumentProjectorClient } from "../utils/rustViewModels";
 import { ApplianceDocumentApp } from "./appliance/ApplianceApp";
 import { APPLIANCE_DOCUMENT_KIND } from "./appliance/applianceDocumentDefinition";
 import { AudioDocumentApp } from "./audio/AudioDocumentApp";
@@ -53,14 +54,15 @@ import {
   APP_DOCUMENT_TYPE_PROJECTOR_DEFINITIONS,
 } from "./projectors";
 import type { DocumentPhotoCapability } from "./shared/documentPhotos";
+import {
+  getDocumentAvatarFallbackIcon,
+  getDocumentTypeIconForKind,
+} from "./shared/documentTypeIcons";
 import { TodoListDocumentApp } from "./todo-list/TodoListApp";
 import { TODO_LIST_DOCUMENT_KIND } from "./todo-list/todoListDocumentDefinition";
 import { ToolDocumentApp } from "./tool/ToolApp";
 import { TOOL_DOCUMENT_KIND } from "./tool/toolDocumentDefinition";
-import type {
-  AppDocumentProjectorDefinition,
-  DocumentTypeAppProps,
-} from "./types";
+import type { DocumentTypeAppProps } from "./types";
 import { VehicleDocumentApp } from "./vehicle/VehicleApp";
 import { VEHICLE_DOCUMENT_KIND } from "./vehicle/vehicleDocumentDefinition";
 import { VideoDocumentApp } from "./video/VideoDocumentApp";
@@ -68,14 +70,14 @@ import { VIDEO_DOCUMENT_KIND } from "./video/videoDocumentDefinition";
 import { WeightDocumentApp } from "./weight/WeightApp";
 import { WEIGHT_DOCUMENT_KIND } from "./weight/weightDocumentDefinition";
 
-interface DocumentTypeDefinition
-  extends Pick<AppDocumentProjectorDefinition, "photos"> {
+interface DocumentTypeDefinition {
   App: ComponentType<DocumentTypeAppProps>;
   /** Optional specialized container view; other kinds get the default notes view. */
   ContainerView?: ComponentType<ContainerViewProps> | undefined;
   createIcon: ThemedIcon;
   createLabel: string;
   kind: StoredDocumentKind;
+  photos?: DocumentPhotoCapability | undefined;
 }
 
 const documentTypeAppsByKind = new Map<
@@ -122,48 +124,38 @@ export const DOCUMENT_TYPE_DEFINITIONS: ReadonlyArray<DocumentTypeDefinition> =
         `Document type ${definition.kind} is missing a React app registration.`,
       );
     }
+    const createIcon = getDocumentTypeIconForKind(definition.kind);
+    const photos: DocumentPhotoCapability | undefined = definition.photos
+      ? {
+          avatarFallbackIcon: getDocumentAvatarFallbackIcon(definition.kind),
+          slotId: definition.photos.slotId,
+        }
+      : undefined;
 
     return {
       App,
-      photos: definition.photos,
       ContainerView: containerViewsByKind.get(definition.kind),
-      createIcon: definition.createIcon,
+      createIcon,
       createLabel: definition.createLabel,
       kind: definition.kind,
+      photos,
     };
   });
-
-// File-backed kinds enter the workspace through upload, not the
-// "New Document" picker, so they are excluded from creation.
-const UPLOAD_ONLY_DOCUMENT_KINDS: ReadonlySet<StoredDocumentKind> = new Set([
-  JSON_FILE_DOCUMENT_KIND,
-  IMAGE_DOCUMENT_KIND,
-  AUDIO_DOCUMENT_KIND,
-  VIDEO_DOCUMENT_KIND,
-  PDF_DOCUMENT_KIND,
-  GENERIC_FILE_DOCUMENT_KIND,
-]);
-
-// A file-backed document carries its uploaded bytes as an attachment, so it is
-// the only family for which "Download" is meaningful (notes, contacts, cards,
-// JSON, and env files have no blob to save).
-const FILE_BACKED_DOCUMENT_KINDS: ReadonlySet<StoredDocumentKind> = new Set([
-  IMAGE_DOCUMENT_KIND,
-  AUDIO_DOCUMENT_KIND,
-  VIDEO_DOCUMENT_KIND,
-  PDF_DOCUMENT_KIND,
-  GENERIC_FILE_DOCUMENT_KIND,
-]);
 
 export function isFileBackedDocumentKind(
   kind: StoredDocumentKind | null,
 ): boolean {
-  return kind !== null && FILE_BACKED_DOCUMENT_KINDS.has(kind);
+  if (kind === null) return false;
+  return getRustDocumentProjectorClient().classifyDocumentKind({ kind })
+    .isFileBacked;
 }
 
 export const CREATABLE_DOCUMENT_TYPE_DEFINITIONS: ReadonlyArray<DocumentTypeDefinition> =
   DOCUMENT_TYPE_DEFINITIONS.filter(
-    (definition) => !UPLOAD_ONLY_DOCUMENT_KINDS.has(definition.kind),
+    (definition) =>
+      getRustDocumentProjectorClient().classifyDocumentKind({
+        kind: definition.kind,
+      }).isCreatable,
   );
 
 const documentTypeDefinitionByKind = new Map(

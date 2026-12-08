@@ -1,5 +1,4 @@
 import type { StoredDocumentKind } from "@tearleads/client-sdk";
-import { WrenchIcon } from "../../components/icons/themedIcons";
 import type { DocumentFieldOption } from "../shared/documentFieldOptions";
 import { createEquipmentDocumentType } from "../shared/equipmentDocumentDefinition";
 
@@ -21,7 +20,6 @@ export const TOOL_TYPE_OPTIONS: ReadonlyArray<DocumentFieldOption> = [
 ];
 
 export const toolDocumentProjectorDefinition = createEquipmentDocumentType({
-  createIcon: WrenchIcon,
   createLabel: "Tool",
   kind: TOOL_DOCUMENT_KIND,
   label: "tool",

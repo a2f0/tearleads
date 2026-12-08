@@ -1,0 +1,364 @@
+syntax = "proto3";
+
+package tearleads.viewmodels.v1;
+
+// Headless Rust document-type catalog, calendar recurrence engine, to-do
+// fractional ordering/recurrence, and document view/editing state machines
+// (`SliceId::DocumentSession` / `SliceId::Calendar`).
+service DocumentProjectorService {
+  // Classifies a stored document kind (upload-only, file-backed, creatable).
+  rpc ClassifyDocumentKind(ClassifyDocumentKindRequest) returns (ClassifyDocumentKindResponse);
+
+  // Infers canonical MIME type from a file name and declared MIME string.
+  rpc InferFileMimeType(InferFileMimeTypeRequest) returns (InferFileMimeTypeResponse);
+
+  // Classifies an uploaded file into its target document kind and size policy.
+  rpc ClassifyDocumentFileImport(ClassifyDocumentFileImportRequest) returns (ClassifyDocumentFileImportResponse);
+
+  // Performs exact ISO calendar date arithmetic (addDays, diffDays, addMonths, week bounds).
+  rpc CalendarDateMath(CalendarDateMathRequest) returns (CalendarDateMathResponse);
+
+  // Expands a one-off or recurring calendar event into occurrences over `[range_start, range_end]`.
+  rpc ExpandCalendarOccurrences(ExpandCalendarOccurrencesRequest) returns (ExpandCalendarOccurrencesResponse);
+
+  // Resolves the single representative occurrence relative to `today_iso`.
+  rpc ResolveRepresentativeOccurrence(ResolveRepresentativeOccurrenceRequest) returns (ResolveRepresentativeOccurrenceResponse);
+
+  // Generates a base-62 fractional order key strictly between `lower` and `upper`.
+  rpc OrderKeyBetween(OrderKeyBetweenRequest) returns (OrderKeyBetweenResponse);
+
+  // Plans the minimal fractional order key writes to place `moving_id` at `index`.
+  rpc PlanOrderPlacement(PlanOrderPlacementRequest) returns (PlanOrderPlacementResponse);
+
+  // Computes the next recurring to-do due date and due-status bucket.
+  rpc ComputeTodoRecurrence(ComputeTodoRecurrenceRequest) returns (ComputeTodoRecurrenceResponse);
+
+  // Transitions structured-document view/edit mode (`structuredDocumentEditingMachine.ts`).
+  rpc TransitionStructuredDocumentEditing(TransitionStructuredDocumentEditingRequest) returns (TransitionStructuredDocumentEditingResponse);
+
+  // Transitions to-do list view / confirmation overlay (`todoListViewMachine.ts`).
+  rpc TransitionTodoListView(TransitionTodoListViewRequest) returns (TransitionTodoListViewResponse);
+
+  // Transitions standalone calendar document editor (`calendarDocumentMachine.ts`).
+  rpc TransitionCalendarDocumentView(TransitionCalendarDocumentViewRequest) returns (TransitionCalendarDocumentViewResponse);
+
+  // Transitions PDF inline preview load/error state (`fileDocumentPdfPreviewMachine.ts`).
+  rpc TransitionPdfPreview(TransitionPdfPreviewRequest) returns (TransitionPdfPreviewResponse);
+
+  // Transitions primary document save gate (`primaryDocumentSaveMachine.ts`).
+  rpc TransitionPrimaryDocumentSave(TransitionPrimaryDocumentSaveRequest) returns (TransitionPrimaryDocumentSaveResponse);
+}
+
+message ClassifyDocumentKindRequest {
+  string kind = 1;
+}
+
+message ClassifyDocumentKindResponse {
+  bool is_upload_only = 1;
+  bool is_file_backed = 2;
+  bool is_creatable = 3;
+}
+
+message InferFileMimeTypeRequest {
+  string file_name = 1;
+  string declared_mime_type = 2;
+}
+
+message InferFileMimeTypeResponse {
+  string extension = 1;
+  string normalized_declared_mime = 2;
+  string inferred_mime_type = 3;
+}
+
+message ClassifyDocumentFileImportRequest {
+  string file_name = 1;
+  string declared_mime_type = 2;
+}
+
+message ClassifyDocumentFileImportResponse {
+  string document_kind = 1;
+  string inferred_mime_type = 2;
+  bool is_binary_max_size = 3;
+}
+
+enum CalendarDateMathOp {
+  CALENDAR_DATE_MATH_OP_UNSPECIFIED = 0;
+  CALENDAR_DATE_MATH_OP_ADD_DAYS = 1;
+  CALENDAR_DATE_MATH_OP_DIFF_DAYS = 2;
+  CALENDAR_DATE_MATH_OP_ADD_MONTHS_ANCHORED = 3;
+  CALENDAR_DATE_MATH_OP_START_OF_WEEK = 4;
+  CALENDAR_DATE_MATH_OP_END_OF_WEEK = 5;
+}
+
+message CalendarDateMathRequest {
+  CalendarDateMathOp op = 1;
+  string date_iso = 2;
+  string end_date_iso = 3;
+  int32 delta = 4;
+  uint32 week_starts_on = 5;
+}
+
+message CalendarDateMathResponse {
+  string date_iso = 1;
+  int32 diff_days = 2;
+}
+
+message CalendarOccurrenceSpan {
+  string start_date = 1;
+  string end_date = 2;
+}
+
+message ExpandCalendarOccurrencesRequest {
+  string start_date = 1;
+  string end_date = 2;
+  string repeat = 3;
+  double repeat_interval = 4;
+  optional string repeat_until = 5;
+  repeated string exdates = 6;
+  string range_start = 7;
+  string range_end = 8;
+  optional uint32 limit = 9;
+}
+
+message ExpandCalendarOccurrencesResponse {
+  repeated CalendarOccurrenceSpan occurrences = 1;
+}
+
+message ResolveRepresentativeOccurrenceRequest {
+  string start_date = 1;
+  string end_date = 2;
+  string repeat = 3;
+  double repeat_interval = 4;
+  optional string repeat_until = 5;
+  repeated string exdates = 6;
+  string today_iso = 7;
+}
+
+message ResolveRepresentativeOccurrenceResponse {
+  string start_date = 1;
+  string end_date = 2;
+}
+
+message OrderKeyBetweenRequest {
+  optional string lower = 1;
+  optional string upper = 2;
+}
+
+message OrderKeyBetweenResponse {
+  string key = 1;
+}
+
+message OrderedSiblingMessage {
+  string id = 1;
+  string order = 2;
+}
+
+message PlanOrderPlacementRequest {
+  repeated OrderedSiblingMessage siblings = 1;
+  double index = 2;
+  string moving_id = 3;
+}
+
+message PlanOrderPlacementResponse {
+  repeated OrderedSiblingMessage writes = 1;
+}
+
+enum TodoDueStatus {
+  TODO_DUE_STATUS_UNSPECIFIED = 0;
+  TODO_DUE_STATUS_NONE = 1;
+  TODO_DUE_STATUS_OVERDUE = 2;
+  TODO_DUE_STATUS_TODAY = 3;
+  TODO_DUE_STATUS_UPCOMING = 4;
+}
+
+message ComputeTodoRecurrenceRequest {
+  string due_date = 1;
+  string repeat = 2;
+  string today_iso = 3;
+}
+
+message ComputeTodoRecurrenceResponse {
+  string next_due_date = 1;
+  TodoDueStatus due_status = 2;
+}
+
+enum StructuredEditingStatus {
+  STRUCTURED_EDITING_STATUS_UNSPECIFIED = 0;
+  STRUCTURED_EDITING_STATUS_EDITING = 1;
+  STRUCTURED_EDITING_STATUS_LOCKED = 2;
+  STRUCTURED_EDITING_STATUS_VIEWING = 3;
+  STRUCTURED_EDITING_STATUS_WAITING_FOR_WRITE_ACCESS = 4;
+}
+
+enum StructuredEditingEventKind {
+  STRUCTURED_EDITING_EVENT_KIND_UNSPECIFIED = 0;
+  STRUCTURED_EDITING_EVENT_KIND_EDIT_ENTERED = 1;
+  STRUCTURED_EDITING_EVENT_KIND_INITIAL_EDIT_REQUESTED = 2;
+  STRUCTURED_EDITING_EVENT_KIND_TOGGLED = 3;
+  STRUCTURED_EDITING_EVENT_KIND_WRITE_ACCESS_CHANGED = 4;
+}
+
+message TransitionStructuredDocumentEditingRequest {
+  StructuredEditingStatus status = 1;
+  StructuredEditingEventKind event_kind = 2;
+  bool can_write = 3;
+}
+
+message TransitionStructuredDocumentEditingResponse {
+  StructuredEditingStatus status = 1;
+  bool changed = 2;
+}
+
+enum TodoListViewStatus {
+  TODO_LIST_VIEW_STATUS_UNSPECIFIED = 0;
+  TODO_LIST_VIEW_STATUS_BROWSING = 1;
+  TODO_LIST_VIEW_STATUS_CONFIRMING_CLEAR = 2;
+  TODO_LIST_VIEW_STATUS_CONFIRMING_DELETE = 3;
+  TODO_LIST_VIEW_STATUS_EDITING = 4;
+  TODO_LIST_VIEW_STATUS_LOCKED = 5;
+}
+
+enum TodoListViewEventKind {
+  TODO_LIST_VIEW_EVENT_KIND_UNSPECIFIED = 0;
+  TODO_LIST_VIEW_EVENT_KIND_CLEAR_REQUESTED = 1;
+  TODO_LIST_VIEW_EVENT_KIND_CONFIRMATION_CANCELLED = 2;
+  TODO_LIST_VIEW_EVENT_KIND_CONFIRMATION_CONFIRMED = 3;
+  TODO_LIST_VIEW_EVENT_KIND_DELETE_REQUESTED = 4;
+  TODO_LIST_VIEW_EVENT_KIND_EDIT_CLOSED = 5;
+  TODO_LIST_VIEW_EVENT_KIND_EDIT_OPENED = 6;
+  TODO_LIST_VIEW_EVENT_KIND_ITEMS_CHANGED = 7;
+  TODO_LIST_VIEW_EVENT_KIND_WRITE_ACCESS_CHANGED = 8;
+}
+
+message TransitionTodoListViewRequest {
+  TodoListViewStatus status = 1;
+  string current_item_id = 2;
+  optional string current_return_item_id = 3;
+  TodoListViewEventKind event_kind = 4;
+  double count = 5;
+  string event_item_id = 6;
+  bool can_write = 7;
+  bool current_item_present = 8;
+  bool return_item_present = 9;
+  bool return_item_removed = 10;
+  double completed_count = 11;
+}
+
+message TransitionTodoListViewResponse {
+  TodoListViewStatus status = 1;
+  string item_id = 2;
+  optional string return_item_id = 3;
+  bool changed = 4;
+}
+
+enum CalendarDocumentViewStatus {
+  CALENDAR_DOCUMENT_VIEW_STATUS_UNSPECIFIED = 0;
+  CALENDAR_DOCUMENT_VIEW_STATUS_BROWSING = 1;
+  CALENDAR_DOCUMENT_VIEW_STATUS_CONFIRMING_DELETE = 2;
+  CALENDAR_DOCUMENT_VIEW_STATUS_CREATING = 3;
+  CALENDAR_DOCUMENT_VIEW_STATUS_EDITING = 4;
+  CALENDAR_DOCUMENT_VIEW_STATUS_LOCKED = 5;
+}
+
+enum CalendarDocumentViewEventKind {
+  CALENDAR_DOCUMENT_VIEW_EVENT_KIND_UNSPECIFIED = 0;
+  CALENDAR_DOCUMENT_VIEW_EVENT_KIND_CREATE_OPENED = 1;
+  CALENDAR_DOCUMENT_VIEW_EVENT_KIND_CREATE_SAVED = 2;
+  CALENDAR_DOCUMENT_VIEW_EVENT_KIND_DELETE_CANCELLED = 3;
+  CALENDAR_DOCUMENT_VIEW_EVENT_KIND_DELETE_CONFIRMED = 4;
+  CALENDAR_DOCUMENT_VIEW_EVENT_KIND_DELETE_REQUESTED = 5;
+  CALENDAR_DOCUMENT_VIEW_EVENT_KIND_EDIT_OPENED = 6;
+  CALENDAR_DOCUMENT_VIEW_EVENT_KIND_EDIT_SAVED = 7;
+  CALENDAR_DOCUMENT_VIEW_EVENT_KIND_EDITOR_CLOSED = 8;
+  CALENDAR_DOCUMENT_VIEW_EVENT_KIND_EVENTS_CHANGED = 9;
+  CALENDAR_DOCUMENT_VIEW_EVENT_KIND_WRITE_ACCESS_CHANGED = 10;
+}
+
+message TransitionCalendarDocumentViewRequest {
+  CalendarDocumentViewStatus status = 1;
+  string current_event_id = 2;
+  double current_request_id = 3;
+  optional double current_return_request_id = 4;
+  CalendarDocumentViewEventKind event_kind = 5;
+  string event_id = 6;
+  double event_request_id = 7;
+  bool current_event_present = 8;
+  bool can_write = 9;
+}
+
+message TransitionCalendarDocumentViewResponse {
+  CalendarDocumentViewStatus status = 1;
+  string event_id = 2;
+  double request_id = 3;
+  optional double return_request_id = 4;
+  bool changed = 5;
+}
+
+enum PdfPreviewStatus {
+  PDF_PREVIEW_STATUS_UNSPECIFIED = 0;
+  PDF_PREVIEW_STATUS_IDLE = 1;
+  PDF_PREVIEW_STATUS_LOADING = 2;
+  PDF_PREVIEW_STATUS_LOADED = 3;
+  PDF_PREVIEW_STATUS_FAILED = 4;
+}
+
+enum PdfPreviewEventKind {
+  PDF_PREVIEW_EVENT_KIND_UNSPECIFIED = 0;
+  PDF_PREVIEW_EVENT_KIND_CLEARED = 1;
+  PDF_PREVIEW_EVENT_KIND_LOAD_STARTED = 2;
+  PDF_PREVIEW_EVENT_KIND_BYTES_LOADED = 3;
+  PDF_PREVIEW_EVENT_KIND_LOAD_FAILED = 4;
+  PDF_PREVIEW_EVENT_KIND_OPEN_STARTED = 5;
+  PDF_PREVIEW_EVENT_KIND_OPEN_FAILED = 6;
+}
+
+message TransitionPdfPreviewRequest {
+  PdfPreviewStatus status = 1;
+  double current_run = 2;
+  string current_storage_key = 3;
+  optional string current_open_error = 4;
+  string current_message = 5;
+  PdfPreviewEventKind event_kind = 6;
+  double event_run = 7;
+  string event_storage_key = 8;
+  string event_message = 9;
+}
+
+message TransitionPdfPreviewResponse {
+  PdfPreviewStatus status = 1;
+  double run = 2;
+  string storage_key = 3;
+  optional string open_error = 4;
+  string message = 5;
+  bool use_event_bytes = 6;
+  bool changed = 7;
+}
+
+enum PrimaryDocumentSaveStatus {
+  PRIMARY_DOCUMENT_SAVE_STATUS_UNSPECIFIED = 0;
+  PRIMARY_DOCUMENT_SAVE_STATUS_IDLE = 1;
+  PRIMARY_DOCUMENT_SAVE_STATUS_SAVING = 2;
+  PRIMARY_DOCUMENT_SAVE_STATUS_FAILED = 3;
+}
+
+enum PrimaryDocumentSaveEventKind {
+  PRIMARY_DOCUMENT_SAVE_EVENT_KIND_UNSPECIFIED = 0;
+  PRIMARY_DOCUMENT_SAVE_EVENT_KIND_SAVE = 1;
+  PRIMARY_DOCUMENT_SAVE_EVENT_KIND_SAVED = 2;
+  PRIMARY_DOCUMENT_SAVE_EVENT_KIND_FAILED = 3;
+}
+
+message TransitionPrimaryDocumentSaveRequest {
+  PrimaryDocumentSaveStatus status = 1;
+  string current_error = 2;
+  PrimaryDocumentSaveEventKind event_kind = 3;
+  bool same_request = 4;
+  string event_error = 5;
+}
+
+message TransitionPrimaryDocumentSaveResponse {
+  PrimaryDocumentSaveStatus status = 1;
+  string error = 2;
+  bool use_event_request = 3;
+  bool changed = 4;
+}

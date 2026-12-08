@@ -3,7 +3,6 @@ import {
   type DocumentRowSummary,
   readStringDocumentField,
 } from "@tearleads/client-sdk";
-import { HeartbeatIcon } from "../../components/icons/themedIcons";
 import type { AppDocumentProjectorDefinition } from "../types";
 
 export const BLOOD_PRESSURE_DOCUMENT_KIND = "blood_pressure";
@@ -99,7 +98,6 @@ function validateBloodPressureRows(
 
 export const bloodPressureDocumentProjectorDefinition: AppDocumentProjectorDefinition =
   {
-    createIcon: HeartbeatIcon,
     createLabel: "Blood Pressure",
     kind: BLOOD_PRESSURE_DOCUMENT_KIND,
     label: "blood pressure tracker",
