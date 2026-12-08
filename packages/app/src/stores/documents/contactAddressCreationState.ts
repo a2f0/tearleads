@@ -1,3 +1,6 @@
+import { ContactAddressEventKind, ContactAddressStatus } from "@tearleads/core";
+import { getRustSliceViewModelClient } from "../../utils/rustViewModels";
+
 type Fields = Readonly<Record<string, string>>;
 
 export type ContactAddressCreationState =
@@ -15,35 +18,111 @@ type Event =
   | { type: "edit"; fields: Fields }
   | { type: "saved" };
 
-function buildEditPatch(
-  state: Extract<
-    ContactAddressCreationState,
-    { status: "identified" | "updating" }
-  >,
-  nextFields: Fields,
-): Fields {
-  return Object.fromEntries(
-    Object.entries(nextFields).filter(
-      ([key, value]) =>
-        value !== state.fields[key] ||
-        (state.status === "updating" && key in state.patch),
-    ),
-  );
+function toEntries(fields: Fields): Array<{ key: string; value: string }> {
+  return Object.entries(fields).map(([key, value]) => ({ key, value }));
 }
 
-function transitionEditEvent(
-  state: ContactAddressCreationState,
-  nextFields: Fields,
-): ContactAddressCreationState {
-  if (state.status !== "identified" && state.status !== "updating") {
-    return state;
+function fromEntries(
+  entries: ReadonlyArray<{ readonly key: string; readonly value: string }>,
+): Fields {
+  return Object.fromEntries(entries.map(({ key, value }) => [key, value]));
+}
+
+function encodeAddressState(state: ContactAddressCreationState): {
+  currentFields: Array<{ key: string; value: string }>;
+  currentId: string;
+  currentPatch: Array<{ key: string; value: string }>;
+  status: ContactAddressStatus;
+} {
+  switch (state.status) {
+    case "creating":
+      return {
+        currentFields: [],
+        currentId: "",
+        currentPatch: [],
+        status: ContactAddressStatus.CREATING,
+      };
+    case "refused":
+      return {
+        currentFields: [],
+        currentId: "",
+        currentPatch: [],
+        status: ContactAddressStatus.REFUSED,
+      };
+    case "unconfirmed":
+      return {
+        currentFields: toEntries(state.fields),
+        currentId: state.id,
+        currentPatch: [],
+        status: ContactAddressStatus.UNCONFIRMED,
+      };
+    case "identified":
+      return {
+        currentFields: toEntries(state.fields),
+        currentId: state.id,
+        currentPatch: [],
+        status: ContactAddressStatus.IDENTIFIED,
+      };
+    case "updating":
+      return {
+        currentFields: toEntries(state.fields),
+        currentId: state.id,
+        currentPatch: toEntries(state.patch),
+        status: ContactAddressStatus.UPDATING,
+      };
   }
-  return {
-    status: "updating",
-    id: state.id,
-    fields: nextFields,
-    patch: buildEditPatch(state, nextFields),
-  };
+}
+
+function encodeAddressEvent(event: Event): {
+  eventExists: boolean;
+  eventFields: Array<{ key: string; value: string }>;
+  eventId: string;
+  eventKind: ContactAddressEventKind;
+} {
+  switch (event.type) {
+    case "refused":
+      return {
+        eventExists: false,
+        eventFields: [],
+        eventId: "",
+        eventKind: ContactAddressEventKind.REFUSED,
+      };
+    case "retry":
+      return {
+        eventExists: false,
+        eventFields: [],
+        eventId: "",
+        eventKind: ContactAddressEventKind.RETRY,
+      };
+    case "returned":
+      return {
+        eventExists: false,
+        eventFields: toEntries(event.fields),
+        eventId: event.id,
+        eventKind: ContactAddressEventKind.RETURNED,
+      };
+    case "reconciled":
+      return {
+        eventExists: event.exists,
+        eventFields: [],
+        eventId: "",
+        eventKind: ContactAddressEventKind.RECONCILED,
+      };
+    case "edit":
+      return {
+        eventExists: false,
+        eventFields: toEntries(event.fields),
+        eventId: "",
+        eventKind: ContactAddressEventKind.EDIT,
+      };
+    case "saved":
+      return {
+        eventExists: false,
+        eventFields: [],
+        eventId: "",
+        eventKind: ContactAddressEventKind.SAVED,
+      };
+  }
 }
 
 // A thrown SDK call with no returned id stays "creating": there is no safe
@@ -54,31 +133,39 @@ export function transitionContactAddressCreation(
   state: ContactAddressCreationState,
   event: Event,
 ): ContactAddressCreationState {
-  switch (event.type) {
-    case "refused":
-      return state.status === "creating" ? { status: "refused" } : state;
-    case "retry":
-      return state.status === "refused" ? { status: "creating" } : state;
-    case "returned":
-      return state.status === "creating"
-        ? { status: "unconfirmed", id: event.id, fields: event.fields }
-        : state;
-    case "reconciled":
-      // Only reconcile against a clean store after flushing pending deltas.
-      // An absent published row alone does not rule out a failed live creation.
-      if (state.status !== "unconfirmed") return state;
-      return event.exists
-        ? { status: "identified", id: state.id, fields: state.fields }
-        : { status: "creating" };
-    case "edit":
-      return transitionEditEvent(state, event.fields);
-    case "saved":
-      return state.status === "updating"
-        ? { status: "identified", id: state.id, fields: state.fields }
-        : state;
-    default: {
-      const exhaustive: never = event;
-      return exhaustive;
-    }
+  const response =
+    getRustSliceViewModelClient().transitionContactAddressCreation({
+      ...encodeAddressState(state),
+      ...encodeAddressEvent(event),
+    });
+  if (!response.changed) {
+    return state;
+  }
+  switch (response.status) {
+    case ContactAddressStatus.CREATING:
+      return { status: "creating" };
+    case ContactAddressStatus.REFUSED:
+      return { status: "refused" };
+    case ContactAddressStatus.UNCONFIRMED:
+      return {
+        fields: fromEntries(response.fields),
+        id: response.id,
+        status: "unconfirmed",
+      };
+    case ContactAddressStatus.IDENTIFIED:
+      return {
+        fields: fromEntries(response.fields),
+        id: response.id,
+        status: "identified",
+      };
+    case ContactAddressStatus.UPDATING:
+      return {
+        fields: fromEntries(response.fields),
+        id: response.id,
+        patch: fromEntries(response.patch),
+        status: "updating",
+      };
+    default:
+      throw new Error(`Unexpected contact address status: ${response.status}`);
   }
 }

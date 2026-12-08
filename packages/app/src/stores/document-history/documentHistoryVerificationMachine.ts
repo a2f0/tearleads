@@ -6,6 +6,13 @@ import type {
   DocumentHistoryVerificationUnavailable,
   DocumentHistoryVersion,
 } from "@tearleads/client-sdk";
+import {
+  DocHistoryVerificationEffectKind,
+  DocHistoryVerificationEventKind,
+  DocHistoryVerificationResultKind,
+  DocHistoryVerificationStatus,
+} from "@tearleads/core";
+import { getRustSliceViewModelClient } from "../../utils/rustViewModels";
 
 /**
  * Why a check reached no verdict: the SDK's reasons, and `capture_outdated`
@@ -24,16 +31,6 @@ type PlainUnavailableReason = Exclude<
 /**
  * Checking the capture on screen against the signed uploads the server
  * holds, tagged with the request that started it.
- *
- * - `idle`: nothing asked. The history shown is this device's copy, unchecked.
- * - `checking`: a check is running against the capture whose newest version
- *   is `captureVersion`. `progress` is null until the first page is read.
- * - `verified`: wherever this device and the server both hold an operation,
- *   it is the same one. `report` says who uploaded what.
- * - `mismatch`: some operation differs. `signed` replays the history built
- *   from the signed uploads; whoever leaves this state closes it.
- * - `unavailable`: no verdict, for `reason`.
- * - `failed`: the check threw something that is none of the above.
  */
 export type DocumentHistoryVerificationState =
   | { readonly status: "idle" }
@@ -115,11 +112,7 @@ export const IDLE_DOCUMENT_HISTORY_VERIFICATION: DocumentHistoryVerificationStat
 
 /**
  * The ranges a check verified, for the history on screen: each credits a run
- * of operations to the signed upload that first carried it. Null when no
- * check of the capture has reached a verdict, and on a mismatch while this
- * device's copy is shown: a range is matched by peer and counter, and a
- * mismatch says some operation both histories hold differs, so the device's
- * copy of it is not the one the upload carried.
+ * of operations to the signed upload that first carried it.
  */
 export function verifiedDocumentHistoryRanges(
   state: DocumentHistoryVerificationState,
@@ -131,155 +124,352 @@ export function verifiedDocumentHistoryRanges(
     : null;
 }
 
-type CheckingState = Extract<
-  DocumentHistoryVerificationState,
-  { status: "checking" }
->;
-
 const NO_EFFECTS: ReadonlyArray<DocumentHistoryVerificationEffect> = [];
 
-function stay(
-  state: DocumentHistoryVerificationState,
-): DocumentHistoryVerificationStep {
-  return { effects: NO_EFFECTS, state };
+interface EncodedVersionEntry {
+  counter: number;
+  peerId: string;
 }
 
-/** What must be stopped or closed when `state` is left for good. */
-function leave(
-  state: DocumentHistoryVerificationState,
-): ReadonlyArray<DocumentHistoryVerificationEffect> {
-  if (state.status === "checking") {
-    return [{ run: state.run, type: "abort" }];
+function toVersionEntries(
+  version: DocumentHistoryVersion,
+): EncodedVersionEntry[] {
+  return version.map(({ counter, peerId }) => ({ counter, peerId }));
+}
+
+function encodeVerificationState(state: DocumentHistoryVerificationState): {
+  currentCaptureVersion: EncodedVersionEntry[];
+  currentContentKeyEpoch: number | undefined;
+  currentMessage: string;
+  currentReason: string;
+  currentRun: number;
+  status: DocHistoryVerificationStatus;
+} {
+  const base: {
+    currentCaptureVersion: EncodedVersionEntry[];
+    currentContentKeyEpoch: number | undefined;
+    currentMessage: string;
+    currentReason: string;
+    currentRun: number;
+  } = {
+    currentCaptureVersion: [],
+    currentContentKeyEpoch: undefined,
+    currentMessage: "",
+    currentReason: "",
+    currentRun: 0,
+  };
+  switch (state.status) {
+    case "idle":
+      return { ...base, status: DocHistoryVerificationStatus.IDLE };
+    case "checking":
+      return {
+        ...base,
+        currentCaptureVersion: toVersionEntries(state.captureVersion),
+        currentRun: state.run,
+        status: DocHistoryVerificationStatus.CHECKING,
+      };
+    case "verified":
+      return {
+        ...base,
+        currentRun: state.run,
+        status: DocHistoryVerificationStatus.VERIFIED,
+      };
+    case "mismatch":
+      return {
+        ...base,
+        currentRun: state.run,
+        status: DocHistoryVerificationStatus.MISMATCH,
+      };
+    case "unavailable":
+      return {
+        ...base,
+        currentContentKeyEpoch:
+          state.reason === "epoch_key_unreachable"
+            ? state.contentKeyEpoch
+            : undefined,
+        currentReason: state.reason,
+        currentRun: state.run,
+        status: DocHistoryVerificationStatus.UNAVAILABLE,
+      };
+    case "failed":
+      return {
+        ...base,
+        currentMessage: state.message,
+        currentRun: state.run,
+        status: DocHistoryVerificationStatus.FAILED,
+      };
   }
-  if (state.status === "mismatch") {
-    return [{ signed: state.signed, type: "close-signed" }];
-  }
-  return NO_EFFECTS;
 }
 
-/** A version's entries come in no set order: compare them as a set. */
-function isSameVersion(
-  left: DocumentHistoryVersion,
-  right: DocumentHistoryVersion,
-): boolean {
-  if (left.length !== right.length) return false;
-  const counters = new Map(
-    left.map(({ counter, peerId }) => [peerId, counter]),
-  );
-  return right.every(({ counter, peerId }) => counters.get(peerId) === counter);
-}
-
-function unavailable(
-  run: number,
-  result: DocumentHistoryVerificationUnavailable,
-): DocumentHistoryVerificationState {
-  return result.reason === "epoch_key_unreachable"
-    ? {
-        contentKeyEpoch: result.contentKeyEpoch,
-        reason: result.reason,
-        run,
-        status: "unavailable",
-      }
-    : { reason: result.reason, run, status: "unavailable" };
-}
-
-/** The running check's result, as the state it leads to. */
-function settle(
-  state: CheckingState,
-  result: DocumentHistoryVerification | null,
-): DocumentHistoryVerificationStep {
-  const { run } = state;
+function encodeSettledResult(result: DocumentHistoryVerification | null): {
+  eventContentKeyEpoch: number | undefined;
+  eventLocalVersion: EncodedVersionEntry[];
+  eventResultKind: DocHistoryVerificationResultKind;
+  eventUnavailableReason: string;
+} {
   if (result === null) {
-    return stay({ reason: "interrupted", run, status: "unavailable" });
-  }
-  if (result.status === "unavailable") return stay(unavailable(run, result));
-  const { localVersion, ranges, serverAhead, voidUpdateCount } = result;
-  if (!isSameVersion(localVersion, state.captureVersion)) {
     return {
-      effects: dropped(result),
-      state: { reason: "capture_outdated", run, status: "unavailable" },
+      eventContentKeyEpoch: undefined,
+      eventLocalVersion: [],
+      eventResultKind: DocHistoryVerificationResultKind.NULL,
+      eventUnavailableReason: "",
     };
   }
-  const report = { localVersion, ranges, serverAhead, voidUpdateCount };
-  return stay(
-    result.status === "mismatch"
-      ? { report, run, signed: result.signed, status: "mismatch" }
-      : { report, run, status: "verified" },
-  );
+  if (result.status === "unavailable") {
+    if (result.reason === "epoch_key_unreachable") {
+      return {
+        eventContentKeyEpoch: result.contentKeyEpoch,
+        eventLocalVersion: [],
+        eventResultKind:
+          DocHistoryVerificationResultKind.UNAVAILABLE_EPOCH_UNREACHABLE,
+        eventUnavailableReason: result.reason,
+      };
+    }
+    return {
+      eventContentKeyEpoch: undefined,
+      eventLocalVersion: [],
+      eventResultKind: DocHistoryVerificationResultKind.UNAVAILABLE_PLAIN,
+      eventUnavailableReason: result.reason,
+    };
+  }
+  return {
+    eventContentKeyEpoch: undefined,
+    eventLocalVersion: toVersionEntries(result.localVersion),
+    eventResultKind:
+      result.status === "mismatch"
+        ? DocHistoryVerificationResultKind.MISMATCH
+        : DocHistoryVerificationResultKind.VERIFIED,
+    eventUnavailableReason: "",
+  };
 }
 
-/** A result no state will hold: its signed replay, if any, is closed. */
-function dropped(
-  result: DocumentHistoryVerification | null,
-): ReadonlyArray<DocumentHistoryVerificationEffect> {
-  return result?.status === "mismatch"
-    ? [{ signed: result.signed, type: "close-signed" }]
-    : NO_EFFECTS;
+function encodeVerificationEvent(event: DocumentHistoryVerificationEvent): {
+  eventContentKeyEpoch: number | undefined;
+  eventKind: DocHistoryVerificationEventKind;
+  eventLocalVersion: EncodedVersionEntry[];
+  eventMessage: string;
+  eventResultKind: DocHistoryVerificationResultKind;
+  eventRun: number;
+  eventUnavailableReason: string;
+} {
+  const base: {
+    eventContentKeyEpoch: number | undefined;
+    eventLocalVersion: EncodedVersionEntry[];
+    eventMessage: string;
+    eventResultKind: DocHistoryVerificationResultKind;
+    eventRun: number;
+    eventUnavailableReason: string;
+  } = {
+    eventContentKeyEpoch: undefined,
+    eventLocalVersion: [],
+    eventMessage: "",
+    eventResultKind: DocHistoryVerificationResultKind.UNSPECIFIED,
+    eventRun: 0,
+    eventUnavailableReason: "",
+  };
+  switch (event.type) {
+    case "requested":
+      return {
+        ...base,
+        eventKind: DocHistoryVerificationEventKind.REQUESTED,
+        eventRun: event.run,
+      };
+    case "progressed":
+      return {
+        ...base,
+        eventKind: DocHistoryVerificationEventKind.PROGRESSED,
+        eventRun: event.run,
+      };
+    case "settled":
+      return {
+        ...base,
+        ...encodeSettledResult(event.result),
+        eventKind: DocHistoryVerificationEventKind.SETTLED,
+        eventRun: event.run,
+      };
+    case "failed":
+      return {
+        ...base,
+        eventKind: DocHistoryVerificationEventKind.FAILED,
+        eventMessage: event.message,
+        eventRun: event.run,
+      };
+    case "capture-changed":
+      return {
+        ...base,
+        eventKind: DocHistoryVerificationEventKind.CAPTURE_CHANGED,
+      };
+  }
 }
 
-function isRunning(
+function decodeVerificationEffects(
   state: DocumentHistoryVerificationState,
+  event: DocumentHistoryVerificationEvent,
+  rawEffects: ReadonlyArray<DocHistoryVerificationEffectKind>,
+): ReadonlyArray<DocumentHistoryVerificationEffect> {
+  if (rawEffects.length === 0) return NO_EFFECTS;
+  const out: DocumentHistoryVerificationEffect[] = [];
+  for (const kind of rawEffects) {
+    if (
+      kind === DocHistoryVerificationEffectKind.ABORT_STATE_RUN &&
+      state.status === "checking"
+    ) {
+      out.push({ run: state.run, type: "abort" });
+    } else if (
+      kind === DocHistoryVerificationEffectKind.CLOSE_STATE_SIGNED &&
+      state.status === "mismatch"
+    ) {
+      out.push({ signed: state.signed, type: "close-signed" });
+    } else if (
+      kind === DocHistoryVerificationEffectKind.CLOSE_EVENT_SIGNED &&
+      event.type === "settled" &&
+      event.result?.status === "mismatch"
+    ) {
+      out.push({ signed: event.result.signed, type: "close-signed" });
+    }
+  }
+  return out;
+}
+
+function parsePlainUnavailableReason(reason: string): PlainUnavailableReason {
+  switch (reason) {
+    case "capture_outdated":
+    case "interrupted":
+    case "not_synced":
+    case "offline":
+    case "rejected":
+    case "too_large":
+    case "unsettled":
+      return reason;
+    default:
+      throw new Error(`Unexpected verification unavailable reason: ${reason}`);
+  }
+}
+
+function decodeUnavailableState(
   run: number,
-): state is CheckingState {
-  return state.status === "checking" && state.run === run;
+  reason: string,
+  contentKeyEpoch: number | undefined,
+): DocumentHistoryVerificationState {
+  if (reason === "epoch_key_unreachable" && contentKeyEpoch !== undefined) {
+    return {
+      contentKeyEpoch,
+      reason: "epoch_key_unreachable",
+      run,
+      status: "unavailable",
+    };
+  }
+  return {
+    reason: parsePlainUnavailableReason(reason),
+    run,
+    status: "unavailable",
+  };
+}
+
+function decodeSettledReport(event: DocumentHistoryVerificationEvent): {
+  readonly report: DocumentHistoryVerificationReport;
+  readonly signed: DocumentHistory | null;
+} {
+  if (
+    event.type !== "settled" ||
+    event.result === null ||
+    event.result.status === "unavailable"
+  ) {
+    throw new Error("Verification settled transition missing report");
+  }
+  const { localVersion, ranges, serverAhead, voidUpdateCount } = event.result;
+  return {
+    report: { localVersion, ranges, serverAhead, voidUpdateCount },
+    signed: event.result.status === "mismatch" ? event.result.signed : null,
+  };
 }
 
 /**
- * Pure transition. It returns the state to enter and the effects the caller
- * runs on entering it; an ignored event returns the same state reference.
- * Only the running check may report progress, settle, or fail. A signed
- * replay is closed by an effect exactly once: when its `mismatch` state is
- * left, or at once when the result that brought it is not taken.
- *
- * | state \ event | requested                | progressed (run) | settled (run)                     | failed (run) | capture-changed       |
- * | ------------- | ------------------------ | ---------------- | --------------------------------- | ------------ | --------------------- |
- * | idle          | checking                 | (same)           | (same)                            | (same)       | (same)                |
- * | checking      | checking, abort the old  | progress         | verified, mismatch or unavailable | failed       | idle, abort           |
- * | verified      | checking                 | (same)           | (same)                            | (same)       | idle                  |
- * | mismatch      | checking, close `signed` | (same)           | (same)                            | (same)       | idle, close `signed`  |
- * | unavailable   | checking                 | (same)           | (same)                            | (same)       | idle                  |
- * | failed        | checking                 | (same)           | (same)                            | (same)       | idle                  |
- *
- * A `settled` that is not the running check's changes nothing, and closes the
- * signed replay it brought. A result for a history newer than the capture is
- * `unavailable` (`capture_outdated`), its signed replay closed.
+ * Pure transition backed by `tearleads-viewmodels`. Returns the state to enter
+ * and the effects the caller runs on entering it; an ignored event returns the
+ * same state reference.
  */
 export function transitionDocumentHistoryVerification(
   state: DocumentHistoryVerificationState,
   event: DocumentHistoryVerificationEvent,
 ): DocumentHistoryVerificationStep {
-  switch (event.type) {
-    case "requested":
+  const response =
+    getRustSliceViewModelClient().transitionDocumentHistoryVerification({
+      ...encodeVerificationState(state),
+      ...encodeVerificationEvent(event),
+    });
+  const effects = decodeVerificationEffects(state, event, response.effects);
+  if (!response.changed) {
+    return { effects, state };
+  }
+  switch (response.status) {
+    case DocHistoryVerificationStatus.IDLE:
+      return { effects, state: IDLE_DOCUMENT_HISTORY_VERIFICATION };
+    case DocHistoryVerificationStatus.CHECKING:
+      if (
+        response.useEventProgress &&
+        event.type === "progressed" &&
+        state.status === "checking"
+      ) {
+        return { effects, state: { ...state, progress: event.progress } };
+      }
+      if (event.type !== "requested") {
+        throw new Error("Verification checking transition missing request");
+      }
       return {
-        effects: leave(state),
+        effects,
         state: {
           captureVersion: event.captureVersion,
           progress: null,
-          run: event.run,
+          run: response.run,
           status: "checking",
         },
       };
-    case "progressed":
-      return isRunning(state, event.run)
-        ? stay({ ...state, progress: event.progress })
-        : stay(state);
-    case "settled":
-      return isRunning(state, event.run)
-        ? settle(state, event.result)
-        : { effects: dropped(event.result), state };
-    case "failed":
-      return isRunning(state, event.run)
-        ? stay({ message: event.message, run: state.run, status: "failed" })
-        : stay(state);
-    case "capture-changed":
-      return state.status === "idle"
-        ? stay(state)
-        : { effects: leave(state), state: IDLE_DOCUMENT_HISTORY_VERIFICATION };
+    case DocHistoryVerificationStatus.VERIFIED:
+      return {
+        effects,
+        state: {
+          report: decodeSettledReport(event).report,
+          run: response.run,
+          status: "verified",
+        },
+      };
+    case DocHistoryVerificationStatus.MISMATCH: {
+      const settled = decodeSettledReport(event);
+      if (settled.signed === null) {
+        throw new Error("Verification mismatch transition missing signed copy");
+      }
+      return {
+        effects,
+        state: {
+          report: settled.report,
+          run: response.run,
+          signed: settled.signed,
+          status: "mismatch",
+        },
+      };
+    }
+    case DocHistoryVerificationStatus.UNAVAILABLE:
+      return {
+        effects,
+        state: decodeUnavailableState(
+          response.run,
+          response.reason,
+          response.contentKeyEpoch,
+        ),
+      };
+    case DocHistoryVerificationStatus.FAILED:
+      return {
+        effects,
+        state: {
+          message: response.message,
+          run: response.run,
+          status: "failed",
+        },
+      };
     default:
-      return assertNever(event);
+      throw new Error(
+        `Unexpected document history verification status: ${response.status}`,
+      );
   }
-}
-
-function assertNever(value: never): never {
-  throw new Error(`Unhandled event: ${JSON.stringify(value)}`);
 }

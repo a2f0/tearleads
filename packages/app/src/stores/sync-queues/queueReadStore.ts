@@ -1,3 +1,9 @@
+import { SliceId } from "@tearleads/core";
+import {
+  createRustSliceStore,
+  getSharedAppViewModelHub,
+  type VersionedSliceSnapshot,
+} from "../../utils/rustViewModels";
 import { unknownErrorMessage } from "../../utils/unknownErrorMessage";
 import {
   IDLE_QUEUE_READ_LOOP,
@@ -20,6 +26,7 @@ import {
  */
 export interface QueueReadStore<TSource, TItem> {
   getSnapshot: () => QueueReadState<TItem>;
+  getVersionedSnapshot: () => VersionedSliceSnapshot<QueueReadState<TItem>>;
   /** Re-read at once, for Refresh; ignored while nothing watches. */
   readNow: () => void;
   subscribe: (listener: () => void) => () => void;
@@ -57,11 +64,15 @@ export function createQueueReadStore<TSource, TItem>(
   options: QueueReadStoreOptions<TSource, TItem>,
 ): QueueReadStore<TSource, TItem> {
   let state: QueueReadState<TItem> = INITIAL_QUEUE_READ;
-  // What views read: the newest state that changed what they show, so a read
-  // starting, which only retags the state, does not re-render them.
-  let snapshot = state;
+  // What views read: the newest state that changed what they show, backed by
+  // `SliceId.SYNC_QUEUES` revision tracking so a read starting, which only
+  // retags the state, does not re-render views.
+  const sliceStore = createRustSliceStore<QueueReadState<TItem>>(
+    getSharedAppViewModelHub(),
+    SliceId.SYNC_QUEUES,
+    state,
+  );
   let loop = IDLE_QUEUE_READ_LOOP;
-  const listeners = new Set<() => void>();
   // Open watches, oldest first; the newest one's source is read.
   const watches: Array<{ readonly source: TSource }> = [];
   let stopFollowingChanges: (() => void) | null = null;
@@ -75,9 +86,8 @@ export function createQueueReadStore<TSource, TItem>(
     const next = transitionQueueRead(state, event);
     if (next === state) return;
     state = next;
-    if (looksTheSame(snapshot, next)) return;
-    snapshot = next;
-    for (const listener of listeners) listener();
+    if (looksTheSame(sliceStore.getSnapshot(), next)) return;
+    sliceStore.publish(next);
   }
 
   function step(event: QueueReadLoopEvent) {
@@ -131,16 +141,12 @@ export function createQueueReadStore<TSource, TItem>(
   }
 
   return {
-    getSnapshot: () => snapshot,
+    getSnapshot: sliceStore.getSnapshot,
+    getVersionedSnapshot: sliceStore.getVersionedSnapshot,
     readNow() {
       if (watches.length > 0) step({ immediate: true, type: "requested" });
     },
-    subscribe(listener) {
-      listeners.add(listener);
-      return () => {
-        listeners.delete(listener);
-      };
-    },
+    subscribe: sliceStore.subscribe,
     watch(source) {
       const entry = { source };
       const previousSource = currentSource();

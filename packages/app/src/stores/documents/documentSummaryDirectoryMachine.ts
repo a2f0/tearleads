@@ -1,3 +1,6 @@
+import { DocSummaryDirEventKind, DocSummaryDirStatus } from "@tearleads/core";
+import { getRustSliceViewModelClient } from "../../utils/rustViewModels";
+
 /**
  * Phase of one document-summary directory subscription's load loop.
  *
@@ -35,8 +38,60 @@ const LOADING_WITH_RELOAD: DocumentSummaryDirectoryState = {
 };
 const DISPOSED: DocumentSummaryDirectoryState = { status: "disposed" };
 
+function encodeDirStatus(
+  state: DocumentSummaryDirectoryState,
+): DocSummaryDirStatus {
+  switch (state.status) {
+    case "idle":
+      return DocSummaryDirStatus.IDLE;
+    case "loading":
+      return DocSummaryDirStatus.LOADING;
+    case "loading-with-reload":
+      return DocSummaryDirStatus.LOADING_WITH_RELOAD;
+    case "disposed":
+      return DocSummaryDirStatus.DISPOSED;
+  }
+}
+
+function encodeDirEvent(
+  event: DocumentSummaryDirectoryEvent,
+): DocSummaryDirEventKind {
+  switch (event.type) {
+    case "load-requested":
+      return DocSummaryDirEventKind.LOAD_REQUESTED;
+    case "persisted":
+      return DocSummaryDirEventKind.PERSISTED;
+    case "pass-started":
+      return DocSummaryDirEventKind.PASS_STARTED;
+    case "loop-finished":
+      return DocSummaryDirEventKind.LOOP_FINISHED;
+    case "disposed":
+      return DocSummaryDirEventKind.DISPOSED;
+  }
+}
+
+function decodeDirStatus(
+  status: DocSummaryDirStatus,
+): DocumentSummaryDirectoryState {
+  switch (status) {
+    case DocSummaryDirStatus.IDLE:
+      return DIRECTORY_IDLE;
+    case DocSummaryDirStatus.LOADING:
+      return LOADING;
+    case DocSummaryDirStatus.LOADING_WITH_RELOAD:
+      return LOADING_WITH_RELOAD;
+    case DocSummaryDirStatus.DISPOSED:
+      return DISPOSED;
+    default:
+      throw new Error(
+        `Unexpected document summary directory status: ${status}`,
+      );
+  }
+}
+
 /**
- * Pure transition; returns the same reference for events that change nothing.
+ * Pure transition backed by `tearleads-viewmodels`; returns the same reference
+ * for events that change nothing.
  *
  * | state \ event       | load-requested      | persisted           | pass-started | loop-finished | disposed |
  * | ------------------- | ------------------- | ------------------- | ------------ | ------------- | -------- |
@@ -49,31 +104,13 @@ export function transitionDocumentSummaryDirectory(
   state: DocumentSummaryDirectoryState,
   event: DocumentSummaryDirectoryEvent,
 ): DocumentSummaryDirectoryState {
-  if (state.status === "disposed") return state;
-  switch (event.type) {
-    case "load-requested":
-      return state.status === "idle" ? LOADING : queueReload(state);
-    case "persisted":
-      return queueReload(state);
-    case "pass-started":
-      return state.status === "loading-with-reload" ? LOADING : state;
-    case "loop-finished":
-      return state.status === "idle" ? state : DIRECTORY_IDLE;
-    case "disposed":
-      return DISPOSED;
-    default:
-      return assertNever(event);
+  const response =
+    getRustSliceViewModelClient().transitionDocumentSummaryDirectory({
+      eventKind: encodeDirEvent(event),
+      status: encodeDirStatus(state),
+    });
+  if (!response.changed) {
+    return state;
   }
-}
-
-function queueReload(
-  state: DocumentSummaryDirectoryState,
-): DocumentSummaryDirectoryState {
-  return state.status === "loading" ? LOADING_WITH_RELOAD : state;
-}
-
-function assertNever(value: never): never {
-  throw new Error(
-    `Unhandled document summary directory event: ${JSON.stringify(value)}`,
-  );
+  return decodeDirStatus(response.status);
 }

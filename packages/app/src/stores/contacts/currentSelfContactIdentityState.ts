@@ -1,3 +1,5 @@
+import { SelfContactEventKind, SelfContactStatus } from "@tearleads/core";
+import { getRustSliceViewModelClient } from "../../utils/rustViewModels";
 import type { CurrentSelfContactIdentity } from "./currentSelfContactIdentity";
 
 export interface SelfContactIdentitySource {
@@ -101,36 +103,79 @@ type SelfContactIdentityEvent =
       readonly admission: SelfContactIdentityAdmission;
     };
 
+function encodeSelfContactStatus(
+  state: SelfContactIdentityState,
+): SelfContactStatus {
+  switch (state.status) {
+    case "pending":
+      return SelfContactStatus.PENDING;
+    case "failed":
+      return SelfContactStatus.FAILED;
+    case "absent":
+      return SelfContactStatus.ABSENT;
+    case "ready":
+      return SelfContactStatus.READY;
+    case "refreshing":
+      return SelfContactStatus.REFRESHING;
+  }
+}
+
+function encodeSelfContactEventKind(
+  event: SelfContactIdentityEvent,
+): SelfContactEventKind {
+  switch (event.type) {
+    case "started":
+      return SelfContactEventKind.STARTED;
+    case "resolved":
+      return SelfContactEventKind.RESOLVED;
+    case "failed":
+      return SelfContactEventKind.FAILED;
+    case "absent":
+      return SelfContactEventKind.ABSENT;
+  }
+}
+
 export function transitionSelfContactIdentity(
   state: SelfContactIdentityState,
   event: SelfContactIdentityEvent,
 ): SelfContactIdentityState {
-  if (event.type === "absent") {
-    return { status: "absent", request: event.request, ...event.admission };
-  }
-  if (event.type === "started") {
-    if (
-      (state.status === "ready" || state.status === "refreshing") &&
-      state.request.source === event.request.source &&
-      event.preserve
-    ) {
-      return { ...state, status: "refreshing", request: event.request };
-    }
-    return { status: "pending", request: event.request };
-  }
-  if (
-    (state.status !== "pending" && state.status !== "refreshing") ||
-    state.request !== event.request
-  )
+  const response = getRustSliceViewModelClient().transitionSelfContactIdentity({
+    eventKind: encodeSelfContactEventKind(event),
+    preserve: event.type === "started" ? event.preserve : false,
+    sameRequest: state.request === event.request,
+    sameSource: state.request.source === event.request.source,
+    status: encodeSelfContactStatus(state),
+  });
+  if (!response.changed) {
     return state;
-  switch (event.type) {
-    case "resolved":
-      return {
-        status: "ready",
-        request: event.request,
-        ...event.authority,
-      };
-    case "failed":
+  }
+  switch (response.status) {
+    case SelfContactStatus.ABSENT:
+      if (event.type !== "absent") {
+        throw new Error("Self-contact absent transition missing admission");
+      }
+      return { status: "absent", request: event.request, ...event.admission };
+    case SelfContactStatus.REFRESHING:
+      if (
+        !response.preserveStateAuthority ||
+        (state.status !== "ready" && state.status !== "refreshing")
+      ) {
+        throw new Error("Self-contact refreshing transition missing authority");
+      }
+      return { ...state, status: "refreshing", request: event.request };
+    case SelfContactStatus.PENDING:
+      return { status: "pending", request: event.request };
+    case SelfContactStatus.READY:
+      if (event.type !== "resolved") {
+        throw new Error("Self-contact ready transition missing authority");
+      }
+      return { status: "ready", request: event.request, ...event.authority };
+    case SelfContactStatus.FAILED:
+      if (event.type !== "failed") {
+        throw new Error("Self-contact failed transition missing error");
+      }
       return { status: "failed", request: event.request, error: event.error };
+    default:
+      throw new Error(`Unexpected self-contact status: ${response.status}`);
   }
 }

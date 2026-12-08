@@ -1,3 +1,9 @@
+import {
+  DocHistoryRestoreEventKind,
+  DocHistoryRestoreStatus,
+} from "@tearleads/core";
+import { getRustSliceViewModelClient } from "../../utils/rustViewModels";
+
 /**
  * Restoring the version on screen, tagged with the request that started it.
  *
@@ -51,48 +57,143 @@ export const IDLE_DOCUMENT_HISTORY_RESTORE: DocumentHistoryRestoreState = {
   status: "idle",
 };
 
+function encodeRestoreState(state: DocumentHistoryRestoreState): {
+  currentFailedCount: number;
+  currentIndex: number;
+  currentRun: number;
+  currentVersionTime: string | undefined;
+  status: DocHistoryRestoreStatus;
+} {
+  switch (state.status) {
+    case "idle":
+      return {
+        currentFailedCount: 0,
+        currentIndex: 0,
+        currentRun: 0,
+        currentVersionTime: undefined,
+        status: DocHistoryRestoreStatus.IDLE,
+      };
+    case "confirming":
+      return {
+        currentFailedCount: 0,
+        currentIndex: state.index,
+        currentRun: 0,
+        currentVersionTime: state.versionTime ?? undefined,
+        status: DocHistoryRestoreStatus.CONFIRMING,
+      };
+    case "restoring":
+      return {
+        currentFailedCount: 0,
+        currentIndex: state.index,
+        currentRun: state.run,
+        currentVersionTime: undefined,
+        status: DocHistoryRestoreStatus.RESTORING,
+      };
+    case "refused":
+      return {
+        currentFailedCount: 0,
+        currentIndex: 0,
+        currentRun: 0,
+        currentVersionTime: undefined,
+        status: DocHistoryRestoreStatus.REFUSED,
+      };
+    case "attachments_partial":
+      return {
+        currentFailedCount: state.failedCount,
+        currentIndex: 0,
+        currentRun: 0,
+        currentVersionTime: undefined,
+        status: DocHistoryRestoreStatus.ATTACHMENTS_PARTIAL,
+      };
+  }
+}
+
+function encodeRestoreEvent(event: DocumentHistoryRestoreEvent): {
+  eventFailedAttachments: number | undefined;
+  eventIndex: number;
+  eventKind: DocHistoryRestoreEventKind;
+  eventRestored: boolean;
+  eventRun: number;
+  eventVersionTime: string | undefined;
+} {
+  const base = {
+    eventFailedAttachments: undefined,
+    eventIndex: 0,
+    eventRestored: false,
+    eventRun: 0,
+    eventVersionTime: undefined,
+  };
+  switch (event.type) {
+    case "requested":
+      return {
+        ...base,
+        eventIndex: event.index,
+        eventKind: DocHistoryRestoreEventKind.REQUESTED,
+        eventVersionTime: event.versionTime ?? undefined,
+      };
+    case "cancelled":
+      return { ...base, eventKind: DocHistoryRestoreEventKind.CANCELLED };
+    case "confirmed":
+      return {
+        ...base,
+        eventKind: DocHistoryRestoreEventKind.CONFIRMED,
+        eventRun: event.run,
+      };
+    case "finished":
+      return {
+        ...base,
+        eventFailedAttachments: event.failedAttachments,
+        eventKind: DocHistoryRestoreEventKind.FINISHED,
+        eventRestored: event.restored,
+        eventRun: event.run,
+      };
+    case "stop-changed":
+      return { ...base, eventKind: DocHistoryRestoreEventKind.STOP_CHANGED };
+  }
+}
+
 /**
- * Pure transition; returns the same reference for ignored events. Only the
- * current run may finish a restore, and a restore in flight cannot be
- * cancelled or replaced.
- *
- * | state \ event | requested  | cancelled | confirmed | finished (run)    | stop-changed |
- * | ------------- | ---------- | --------- | --------- | ----------------- | ------------ |
- * | idle          | confirming | (same)    | (same)    | (same)            | (same)       |
- * | confirming    | confirming | idle      | restoring | (same)            | idle         |
- * | restoring     | (same)     | (same)    | (same)    | idle or refused   | (same)       |
- * | refused       | confirming | idle      | (same)    | (same)            | idle         |
+ * Pure transition backed by `tearleads-viewmodels`; returns the same reference
+ * for ignored events. Only the current run may finish a restore, and a restore
+ * in flight cannot be cancelled or replaced.
  */
 export function transitionDocumentHistoryRestore(
   state: DocumentHistoryRestoreState,
   event: DocumentHistoryRestoreEvent,
 ): DocumentHistoryRestoreState {
-  if (state.status === "restoring") {
-    if (event.type !== "finished" || event.run !== state.run) return state;
-    if (!event.restored) return { status: "refused" };
-    if (event.failedAttachments && event.failedAttachments > 0) {
+  const response =
+    getRustSliceViewModelClient().transitionDocumentHistoryRestore({
+      ...encodeRestoreState(state),
+      ...encodeRestoreEvent(event),
+    });
+  if (!response.changed) {
+    return state;
+  }
+  switch (response.status) {
+    case DocHistoryRestoreStatus.IDLE:
+      return IDLE_DOCUMENT_HISTORY_RESTORE;
+    case DocHistoryRestoreStatus.CONFIRMING:
       return {
-        failedCount: event.failedAttachments,
+        index: response.index,
+        status: "confirming",
+        versionTime: response.versionTime ?? null,
+      };
+    case DocHistoryRestoreStatus.RESTORING:
+      return {
+        index: response.index,
+        run: response.run,
+        status: "restoring",
+      };
+    case DocHistoryRestoreStatus.REFUSED:
+      return { status: "refused" };
+    case DocHistoryRestoreStatus.ATTACHMENTS_PARTIAL:
+      return {
+        failedCount: response.failedCount,
         status: "attachments_partial",
       };
-    }
-    return IDLE_DOCUMENT_HISTORY_RESTORE;
-  }
-  switch (event.type) {
-    case "requested":
-      return {
-        index: event.index,
-        status: "confirming",
-        versionTime: event.versionTime,
-      };
-    case "cancelled":
-    case "stop-changed":
-      return state.status === "idle" ? state : IDLE_DOCUMENT_HISTORY_RESTORE;
-    case "confirmed":
-      return state.status === "confirming"
-        ? { index: state.index, run: event.run, status: "restoring" }
-        : state;
     default:
-      return state;
+      throw new Error(
+        `Unexpected document history restore status: ${response.status}`,
+      );
   }
 }

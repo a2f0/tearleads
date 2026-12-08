@@ -1,0 +1,418 @@
+syntax = "proto3";
+
+package tearleads.viewmodels.v1;
+
+import "tearleads/viewmodels/v1/slices_history.proto";
+
+// Headless Rust store state machines partitioned across ViewModel slices
+// (`DocumentHistory`, `SyncQueues`, `Explorer`, `DocumentSession`, `Contacts`,
+// `OrgManager`).
+service SliceViewModelService {
+  // Transitions document history replay (`documentHistoryMachine.ts`).
+  rpc TransitionDocumentHistory(TransitionDocumentHistoryRequest) returns (TransitionDocumentHistoryResponse);
+
+  // Transitions document history copy confirmation/save (`documentHistoryCopyMachine.ts`).
+  rpc TransitionDocumentHistoryCopy(TransitionDocumentHistoryCopyRequest) returns (TransitionDocumentHistoryCopyResponse);
+
+  // Transitions document history restore (`documentHistoryRestoreMachine.ts`).
+  rpc TransitionDocumentHistoryRestore(TransitionDocumentHistoryRestoreRequest) returns (TransitionDocumentHistoryRestoreResponse);
+
+  // Transitions document history signed-upload verification (`documentHistoryVerificationMachine.ts`).
+  rpc TransitionDocumentHistoryVerification(TransitionDocumentHistoryVerificationRequest) returns (TransitionDocumentHistoryVerificationResponse);
+
+  // Transitions durable SDK queue read state (`queueReadMachine.ts`).
+  rpc TransitionQueueRead(TransitionQueueReadRequest) returns (TransitionQueueReadResponse);
+
+  // Transitions coalesced queue read scheduling loop (`queueReadLoopMachine.ts`).
+  rpc TransitionQueueReadLoop(TransitionQueueReadLoopRequest) returns (TransitionQueueReadLoopResponse);
+
+  // Transitions Explorer file upload item lifecycle (`explorerUploadItemMachine.ts`).
+  rpc TransitionExplorerUploadItem(TransitionExplorerUploadItemRequest) returns (TransitionExplorerUploadItemResponse);
+
+  // Transitions Explorer document summary load state (`documentSummaryLoadMachine.ts`).
+  rpc TransitionDocumentSummaryLoad(TransitionDocumentSummaryLoadRequest) returns (TransitionDocumentSummaryLoadResponse);
+
+  // Transitions document-summary directory load loop (`documentSummaryDirectoryMachine.ts`).
+  rpc TransitionDocumentSummaryDirectory(TransitionDocumentSummaryDirectoryRequest) returns (TransitionDocumentSummaryDirectoryResponse);
+
+  // Transitions scoped attribution read state (`attributionReadMachine.ts`).
+  rpc TransitionAttributionRead(TransitionAttributionReadRequest) returns (TransitionAttributionReadResponse);
+
+  // Transitions contact address creation/patch state (`contactAddressCreationState.ts`).
+  rpc TransitionContactAddressCreation(TransitionContactAddressCreationRequest) returns (TransitionContactAddressCreationResponse);
+
+  // Transitions canonical self-contact identity state (`currentSelfContactIdentityState.ts`).
+  rpc TransitionSelfContactIdentity(TransitionSelfContactIdentityRequest) returns (TransitionSelfContactIdentityResponse);
+
+  // Transitions organization roster names load state (`organizationRosterNamesState.ts`).
+  rpc TransitionOrganizationRosterNames(TransitionOrganizationRosterNamesRequest) returns (TransitionOrganizationRosterNamesResponse);
+
+  // Transitions admin roster profile hydration loop (`rosterProfileHydrationMachine.ts`).
+  rpc TransitionRosterProfileHydration(TransitionRosterProfileHydrationRequest) returns (TransitionRosterProfileHydrationResponse);
+}
+
+enum QueueReadStatus {
+  QUEUE_READ_STATUS_UNSPECIFIED = 0;
+  QUEUE_READ_STATUS_LOADING = 1;
+  QUEUE_READ_STATUS_READY = 2;
+  QUEUE_READ_STATUS_FAILED = 3;
+}
+
+enum QueueReadEventKind {
+  QUEUE_READ_EVENT_KIND_UNSPECIFIED = 0;
+  QUEUE_READ_EVENT_KIND_READ_STARTED = 1;
+  QUEUE_READ_EVENT_KIND_READ_FINISHED = 2;
+  QUEUE_READ_EVENT_KIND_READ_FAILED = 3;
+}
+
+enum QueueItemsSource {
+  QUEUE_ITEMS_SOURCE_UNSPECIFIED = 0;
+  QUEUE_ITEMS_SOURCE_NONE = 1;
+  QUEUE_ITEMS_SOURCE_KEEP_STATE = 2;
+  QUEUE_ITEMS_SOURCE_USE_EVENT = 3;
+}
+
+message TransitionQueueReadRequest {
+  QueueReadStatus status = 1;
+  double current_read = 2;
+  string current_message = 3;
+  QueueReadEventKind event_kind = 4;
+  double event_read = 5;
+  string event_message = 6;
+}
+
+message TransitionQueueReadResponse {
+  QueueReadStatus status = 1;
+  double read = 2;
+  string message = 3;
+  QueueItemsSource items_source = 4;
+  bool changed = 5;
+}
+
+enum QueueReadLoopStatus {
+  QUEUE_READ_LOOP_STATUS_UNSPECIFIED = 0;
+  QUEUE_READ_LOOP_STATUS_IDLE = 1;
+  QUEUE_READ_LOOP_STATUS_WAITING = 2;
+  QUEUE_READ_LOOP_STATUS_READING = 3;
+}
+
+enum QueueReadLoopRerun {
+  QUEUE_READ_LOOP_RERUN_UNSPECIFIED = 0;
+  QUEUE_READ_LOOP_RERUN_NONE = 1;
+  QUEUE_READ_LOOP_RERUN_SOON = 2;
+  QUEUE_READ_LOOP_RERUN_NOW = 3;
+}
+
+enum QueueReadLoopEventKind {
+  QUEUE_READ_LOOP_EVENT_KIND_UNSPECIFIED = 0;
+  QUEUE_READ_LOOP_EVENT_KIND_REQUESTED = 1;
+  QUEUE_READ_LOOP_EVENT_KIND_DELAY_ELAPSED = 2;
+  QUEUE_READ_LOOP_EVENT_KIND_READ_SETTLED = 3;
+  QUEUE_READ_LOOP_EVENT_KIND_UNWATCHED = 4;
+}
+
+message TransitionQueueReadLoopRequest {
+  QueueReadLoopStatus status = 1;
+  double current_reads = 2;
+  QueueReadLoopRerun current_rerun = 3;
+  QueueReadLoopEventKind event_kind = 4;
+  bool event_immediate = 5;
+  bool event_watched = 6;
+}
+
+message TransitionQueueReadLoopResponse {
+  QueueReadLoopStatus status = 1;
+  double reads = 2;
+  QueueReadLoopRerun rerun = 3;
+  bool changed = 4;
+}
+
+enum ExplorerUploadStatus {
+  EXPLORER_UPLOAD_STATUS_UNSPECIFIED = 0;
+  EXPLORER_UPLOAD_STATUS_QUEUED = 1;
+  EXPLORER_UPLOAD_STATUS_IMPORTING = 2;
+  EXPLORER_UPLOAD_STATUS_IMPORTED = 3;
+  EXPLORER_UPLOAD_STATUS_UPLOADED = 4;
+  EXPLORER_UPLOAD_STATUS_REMOVED = 5;
+  EXPLORER_UPLOAD_STATUS_FAILED = 6;
+  EXPLORER_UPLOAD_STATUS_CANCELLED = 7;
+}
+
+enum ExplorerUploadEventKind {
+  EXPLORER_UPLOAD_EVENT_KIND_UNSPECIFIED = 0;
+  EXPLORER_UPLOAD_EVENT_KIND_IMPORT_STARTED = 1;
+  EXPLORER_UPLOAD_EVENT_KIND_IMPORTED = 2;
+  EXPLORER_UPLOAD_EVENT_KIND_FILE_FAILED = 3;
+  EXPLORER_UPLOAD_EVENT_KIND_SELECTION_FAILED = 4;
+  EXPLORER_UPLOAD_EVENT_KIND_CANCELLED = 5;
+  EXPLORER_UPLOAD_EVENT_KIND_UPLOAD_CONFIRMED = 6;
+  EXPLORER_UPLOAD_EVENT_KIND_DOCUMENT_MISSING = 7;
+}
+
+message TransitionExplorerUploadItemRequest {
+  ExplorerUploadStatus status = 1;
+  optional string current_error = 2;
+  optional string current_local_id = 3;
+  repeated string current_storage_keys = 4;
+  ExplorerUploadEventKind event_kind = 5;
+  string event_local_id = 6;
+  repeated string event_storage_keys = 7;
+  string event_error = 8;
+}
+
+message TransitionExplorerUploadItemResponse {
+  ExplorerUploadStatus status = 1;
+  optional string error = 2;
+  optional string local_id = 3;
+  repeated string storage_keys = 4;
+  bool changed = 5;
+}
+
+enum DocSummaryLoadStatus {
+  DOC_SUMMARY_LOAD_STATUS_UNSPECIFIED = 0;
+  DOC_SUMMARY_LOAD_STATUS_LOADING = 1;
+  DOC_SUMMARY_LOAD_STATUS_LOADED = 2;
+  DOC_SUMMARY_LOAD_STATUS_MISSING = 3;
+  DOC_SUMMARY_LOAD_STATUS_FAILED = 4;
+}
+
+enum DocSummaryLoadEventKind {
+  DOC_SUMMARY_LOAD_EVENT_KIND_UNSPECIFIED = 0;
+  DOC_SUMMARY_LOAD_EVENT_KIND_KNOWN = 1;
+  DOC_SUMMARY_LOAD_EVENT_KIND_LOAD_STARTED = 2;
+  DOC_SUMMARY_LOAD_EVENT_KIND_LOAD_FINISHED = 3;
+  DOC_SUMMARY_LOAD_EVENT_KIND_LOAD_FAILED = 4;
+}
+
+message TransitionDocumentSummaryLoadRequest {
+  DocSummaryLoadStatus status = 1;
+  double current_request = 2;
+  string current_message = 3;
+  DocSummaryLoadEventKind event_kind = 4;
+  double event_request = 5;
+  bool event_has_summary = 6;
+  bool event_same_summary = 7;
+  string event_message = 8;
+}
+
+message TransitionDocumentSummaryLoadResponse {
+  DocSummaryLoadStatus status = 1;
+  double request = 2;
+  string message = 3;
+  bool use_event_summary = 4;
+  bool changed = 5;
+}
+
+enum DocSummaryDirStatus {
+  DOC_SUMMARY_DIR_STATUS_UNSPECIFIED = 0;
+  DOC_SUMMARY_DIR_STATUS_IDLE = 1;
+  DOC_SUMMARY_DIR_STATUS_LOADING = 2;
+  DOC_SUMMARY_DIR_STATUS_LOADING_WITH_RELOAD = 3;
+  DOC_SUMMARY_DIR_STATUS_DISPOSED = 4;
+}
+
+enum DocSummaryDirEventKind {
+  DOC_SUMMARY_DIR_EVENT_KIND_UNSPECIFIED = 0;
+  DOC_SUMMARY_DIR_EVENT_KIND_LOAD_REQUESTED = 1;
+  DOC_SUMMARY_DIR_EVENT_KIND_PERSISTED = 2;
+  DOC_SUMMARY_DIR_EVENT_KIND_PASS_STARTED = 3;
+  DOC_SUMMARY_DIR_EVENT_KIND_LOOP_FINISHED = 4;
+  DOC_SUMMARY_DIR_EVENT_KIND_DISPOSED = 5;
+}
+
+message TransitionDocumentSummaryDirectoryRequest {
+  DocSummaryDirStatus status = 1;
+  DocSummaryDirEventKind event_kind = 2;
+}
+
+message TransitionDocumentSummaryDirectoryResponse {
+  DocSummaryDirStatus status = 1;
+  bool changed = 2;
+}
+
+enum AttributionReadStatus {
+  ATTRIBUTION_READ_STATUS_UNSPECIFIED = 0;
+  ATTRIBUTION_READ_STATUS_IDLE = 1;
+  ATTRIBUTION_READ_STATUS_LOADING = 2;
+  ATTRIBUTION_READ_STATUS_UNAVAILABLE = 3;
+  ATTRIBUTION_READ_STATUS_READY = 4;
+}
+
+enum AttributionReadEventKind {
+  ATTRIBUTION_READ_EVENT_KIND_UNSPECIFIED = 0;
+  ATTRIBUTION_READ_EVENT_KIND_REQUEST = 1;
+  ATTRIBUTION_READ_EVENT_KIND_FAILED = 2;
+  ATTRIBUTION_READ_EVENT_KIND_LOADED = 3;
+}
+
+enum AttributionPreviousSource {
+  ATTRIBUTION_PREVIOUS_SOURCE_UNSPECIFIED = 0;
+  ATTRIBUTION_PREVIOUS_SOURCE_NONE = 1;
+  ATTRIBUTION_PREVIOUS_SOURCE_STATE_RESULT = 2;
+  ATTRIBUTION_PREVIOUS_SOURCE_STATE_PREVIOUS = 3;
+}
+
+message TransitionAttributionReadRequest {
+  AttributionReadStatus status = 1;
+  bool current_prior_settled = 2;
+  AttributionReadEventKind event_kind = 3;
+  bool event_has_request = 4;
+  bool event_same_request = 5;
+  bool event_same_scope = 6;
+}
+
+message TransitionAttributionReadResponse {
+  AttributionReadStatus status = 1;
+  bool next_prior_settled = 2;
+  AttributionPreviousSource previous_source = 3;
+  bool use_event_request = 4;
+  bool use_event_result = 5;
+  bool changed = 6;
+}
+
+enum ContactAddressStatus {
+  CONTACT_ADDRESS_STATUS_UNSPECIFIED = 0;
+  CONTACT_ADDRESS_STATUS_CREATING = 1;
+  CONTACT_ADDRESS_STATUS_REFUSED = 2;
+  CONTACT_ADDRESS_STATUS_UNCONFIRMED = 3;
+  CONTACT_ADDRESS_STATUS_IDENTIFIED = 4;
+  CONTACT_ADDRESS_STATUS_UPDATING = 5;
+}
+
+enum ContactAddressEventKind {
+  CONTACT_ADDRESS_EVENT_KIND_UNSPECIFIED = 0;
+  CONTACT_ADDRESS_EVENT_KIND_REFUSED = 1;
+  CONTACT_ADDRESS_EVENT_KIND_RETRY = 2;
+  CONTACT_ADDRESS_EVENT_KIND_RETURNED = 3;
+  CONTACT_ADDRESS_EVENT_KIND_RECONCILED = 4;
+  CONTACT_ADDRESS_EVENT_KIND_EDIT = 5;
+  CONTACT_ADDRESS_EVENT_KIND_SAVED = 6;
+}
+
+message StringFieldEntry {
+  string key = 1;
+  string value = 2;
+}
+
+message TransitionContactAddressCreationRequest {
+  ContactAddressStatus status = 1;
+  string current_id = 2;
+  repeated StringFieldEntry current_fields = 3;
+  repeated StringFieldEntry current_patch = 4;
+  ContactAddressEventKind event_kind = 5;
+  string event_id = 6;
+  repeated StringFieldEntry event_fields = 7;
+  bool event_exists = 8;
+}
+
+message TransitionContactAddressCreationResponse {
+  ContactAddressStatus status = 1;
+  string id = 2;
+  repeated StringFieldEntry fields = 3;
+  repeated StringFieldEntry patch = 4;
+  bool changed = 5;
+}
+
+enum SelfContactStatus {
+  SELF_CONTACT_STATUS_UNSPECIFIED = 0;
+  SELF_CONTACT_STATUS_PENDING = 1;
+  SELF_CONTACT_STATUS_FAILED = 2;
+  SELF_CONTACT_STATUS_ABSENT = 3;
+  SELF_CONTACT_STATUS_READY = 4;
+  SELF_CONTACT_STATUS_REFRESHING = 5;
+}
+
+enum SelfContactEventKind {
+  SELF_CONTACT_EVENT_KIND_UNSPECIFIED = 0;
+  SELF_CONTACT_EVENT_KIND_STARTED = 1;
+  SELF_CONTACT_EVENT_KIND_RESOLVED = 2;
+  SELF_CONTACT_EVENT_KIND_FAILED = 3;
+  SELF_CONTACT_EVENT_KIND_ABSENT = 4;
+}
+
+message TransitionSelfContactIdentityRequest {
+  SelfContactStatus status = 1;
+  SelfContactEventKind event_kind = 2;
+  bool same_request = 3;
+  bool same_source = 4;
+  bool preserve = 5;
+}
+
+message TransitionSelfContactIdentityResponse {
+  SelfContactStatus status = 1;
+  bool preserve_state_authority = 2;
+  bool changed = 3;
+}
+
+enum OrgRosterNamesStatus {
+  ORG_ROSTER_NAMES_STATUS_UNSPECIFIED = 0;
+  ORG_ROSTER_NAMES_STATUS_INACTIVE = 1;
+  ORG_ROSTER_NAMES_STATUS_LOADING = 2;
+  ORG_ROSTER_NAMES_STATUS_FAILED = 3;
+  ORG_ROSTER_NAMES_STATUS_READY = 4;
+}
+
+enum OrgRosterNamesEventKind {
+  ORG_ROSTER_NAMES_EVENT_KIND_UNSPECIFIED = 0;
+  ORG_ROSTER_NAMES_EVENT_KIND_SCOPE_CHANGED = 1;
+  ORG_ROSTER_NAMES_EVENT_KIND_LOADED = 2;
+  ORG_ROSTER_NAMES_EVENT_KIND_FAILED = 3;
+}
+
+message TransitionOrganizationRosterNamesRequest {
+  OrgRosterNamesStatus status = 1;
+  string current_scope_key = 2;
+  OrgRosterNamesEventKind event_kind = 3;
+  optional string event_scope_key = 4;
+  bool event_has_directory = 5;
+}
+
+message TransitionOrganizationRosterNamesResponse {
+  OrgRosterNamesStatus status = 1;
+  string scope_key = 2;
+  bool use_event_payload = 3;
+  bool changed = 4;
+}
+
+enum RosterHydrationStatus {
+  ROSTER_HYDRATION_STATUS_UNSPECIFIED = 0;
+  ROSTER_HYDRATION_STATUS_DISABLED = 1;
+  ROSTER_HYDRATION_STATUS_IDLE = 2;
+  ROSTER_HYDRATION_STATUS_AWAITING_CONTAINER = 3;
+  ROSTER_HYDRATION_STATUS_RUNNING = 4;
+  ROSTER_HYDRATION_STATUS_WAITING_BUSY = 5;
+  ROSTER_HYDRATION_STATUS_DONE = 6;
+}
+
+enum RosterHydrationEventKind {
+  ROSTER_HYDRATION_EVENT_KIND_UNSPECIFIED = 0;
+  ROSTER_HYDRATION_EVENT_KIND_PROFILES_MISSING = 1;
+  ROSTER_HYDRATION_EVENT_KIND_CONTAINERS_CHANGED = 2;
+  ROSTER_HYDRATION_EVENT_KIND_CONTAINER_MISSING = 3;
+  ROSTER_HYDRATION_EVENT_KIND_FINISHED = 4;
+  ROSTER_HYDRATION_EVENT_KIND_BUSY = 5;
+  ROSTER_HYDRATION_EVENT_KIND_BUSY_PAUSE_ENDED = 6;
+}
+
+enum RosterBindingsSource {
+  ROSTER_BINDINGS_SOURCE_UNSPECIFIED = 0;
+  ROSTER_BINDINGS_SOURCE_NONE = 1;
+  ROSTER_BINDINGS_SOURCE_KEEP_STATE = 2;
+  ROSTER_BINDINGS_SOURCE_USE_EVENT = 3;
+}
+
+message TransitionRosterProfileHydrationRequest {
+  RosterHydrationStatus status = 1;
+  double current_attempt = 2;
+  bool current_containers_changed = 3;
+  RosterHydrationEventKind event_kind = 4;
+  bool event_has_bindings = 5;
+}
+
+message TransitionRosterProfileHydrationResponse {
+  RosterHydrationStatus status = 1;
+  double attempt = 2;
+  bool containers_changed = 3;
+  RosterBindingsSource bindings_source = 4;
+  bool changed = 5;
+}

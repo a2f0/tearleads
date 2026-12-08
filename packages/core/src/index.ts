@@ -200,6 +200,49 @@ export {
   SystemBootstrapStatus as CoreSystemBootstrapStatus,
 } from "./generated/tearleads/viewmodels/v1/runtime_pb";
 export {
+  createSliceViewModelServiceClient,
+  type SliceViewModelServiceClient,
+} from "./generated/tearleads/viewmodels/v1/slices_client";
+export {
+  DocHistoryCopyEventKind,
+  DocHistoryCopyStatus,
+  DocHistoryEventKind,
+  DocHistoryRestoreEventKind,
+  DocHistoryRestoreStatus,
+  DocHistorySource,
+  DocHistoryStatus,
+  DocHistoryVerificationEffectKind,
+  DocHistoryVerificationEventKind,
+  DocHistoryVerificationResultKind,
+  DocHistoryVerificationStatus,
+} from "./generated/tearleads/viewmodels/v1/slices_history_pb";
+export {
+  AttributionPreviousSource,
+  AttributionReadEventKind,
+  AttributionReadStatus,
+  ContactAddressEventKind,
+  ContactAddressStatus,
+  DocSummaryDirEventKind,
+  DocSummaryDirStatus,
+  DocSummaryLoadEventKind,
+  DocSummaryLoadStatus,
+  ExplorerUploadEventKind,
+  ExplorerUploadStatus,
+  OrgRosterNamesEventKind,
+  OrgRosterNamesStatus,
+  QueueItemsSource,
+  QueueReadEventKind,
+  QueueReadLoopEventKind,
+  QueueReadLoopRerun,
+  QueueReadLoopStatus,
+  QueueReadStatus,
+  RosterBindingsSource,
+  RosterHydrationEventKind,
+  RosterHydrationStatus,
+  SelfContactEventKind,
+  SelfContactStatus,
+} from "./generated/tearleads/viewmodels/v1/slices_pb";
+export {
   createViewModelServiceClient,
   type ViewModelServiceClient,
 } from "./generated/tearleads/viewmodels/v1/viewmodel_client";

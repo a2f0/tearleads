@@ -12,6 +12,8 @@ mod handlers;
 pub mod runtime;
 /// Subscribable slice identifiers, revision counters, snapshots, and observers.
 pub mod slice;
+/// Headless store state machines partitioned across ViewModel slices.
+pub mod slices;
 /// Scoped ViewModel sessions and bounded session registry.
 pub mod store;
 

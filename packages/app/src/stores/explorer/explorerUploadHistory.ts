@@ -4,6 +4,11 @@ import {
   getDomainSyncCoordinatorSnapshot,
   subscribeToDomainSyncCoordinator,
 } from "@tearleads/client-sdk";
+import { SliceId } from "@tearleads/core";
+import {
+  createRustSliceStore,
+  getSharedAppViewModelHub,
+} from "../../utils/rustViewModels";
 import {
   type ExplorerUploadItem,
   type ExplorerUploadItemEvent,
@@ -56,41 +61,57 @@ function trimRetainedUploadItems(
   return trimmed;
 }
 
+function applyUploadEvent(
+  items: ReadonlyArray<ExplorerUploadItem>,
+  ids: ReadonlySet<string>,
+  event: ExplorerUploadItemEvent,
+): ReadonlyArray<ExplorerUploadItem> | null {
+  let changed = false;
+  const next = items.map((item) => {
+    if (!ids.has(item.id)) return item;
+    const updated = transitionExplorerUploadItem(item, event);
+    if (updated !== item) changed = true;
+    return updated;
+  });
+  return changed ? next : null;
+}
+
 function createExplorerUploadHistory(
   domainScope: DomainScope,
 ): ExplorerUploadHistory {
-  let items: ReadonlyArray<ExplorerUploadItem> = [];
+  const sliceStore = createRustSliceStore<ReadonlyArray<ExplorerUploadItem>>(
+    getSharedAppViewModelHub(),
+    SliceId.EXPLORER,
+    [],
+  );
   let nextId = 0;
   let queries: UploadConfirmationQueries | null = null;
   let stopWatching: (() => void) | null = null;
-  const listeners = new Set<() => void>();
   // The lane run each imported item was last checked after, so one completed
   // run is confirmed at most once.
   const checkedRunByItemId = new Map<string, number>();
 
   function publish(next: ReadonlyArray<ExplorerUploadItem>) {
-    if (next === items) return;
-    items = next;
-    for (const listener of listeners) listener();
+    if (next === sliceStore.getSnapshot()) return;
+    sliceStore.publish(next);
     watchWhileImported();
   }
 
   function dispatch(itemIds: Iterable<string>, event: ExplorerUploadItemEvent) {
-    const ids = new Set(itemIds);
-    let changed = false;
-    const next = items.map((item) => {
-      if (!ids.has(item.id)) return item;
-      const updated = transitionExplorerUploadItem(item, event);
-      if (updated !== item) changed = true;
-      return updated;
-    });
-    if (changed) publish(next);
+    const next = applyUploadEvent(
+      sliceStore.getSnapshot(),
+      new Set(itemIds),
+      event,
+    );
+    if (next !== null) publish(next);
   }
 
   // Follow the sync coordinator only while an imported item awaits its
   // confirmation, so a settled history costs nothing.
   function watchWhileImported() {
-    const awaiting = items.some((item) => item.status === "imported");
+    const awaiting = sliceStore
+      .getSnapshot()
+      .some((item) => item.status === "imported");
     if (awaiting) {
       stopWatching ??= subscribeToDomainSyncCoordinator(
         domainScope,
@@ -113,7 +134,7 @@ function createExplorerUploadHistory(
         lane,
       ]),
     );
-    for (const item of items) {
+    for (const item of sliceStore.getSnapshot()) {
       if (item.status !== "imported" || item.localId === null) continue;
       const lane = lanes.get(`documents:${item.localId}`);
       if (lane?.status !== "complete") continue;
@@ -146,10 +167,12 @@ function createExplorerUploadHistory(
   return {
     add(added) {
       if (added.length > 0)
-        publish(trimRetainedUploadItems([...items, ...added]));
+        publish(
+          trimRetainedUploadItems([...sliceStore.getSnapshot(), ...added]),
+        );
     },
     dispatch,
-    getSnapshot: () => items,
+    getSnapshot: sliceStore.getSnapshot,
     nextItemId() {
       nextId += 1;
       return `upload-${nextId}`;
@@ -159,12 +182,7 @@ function createExplorerUploadHistory(
       queries = next;
       watchWhileImported();
     },
-    subscribe(listener) {
-      listeners.add(listener);
-      return () => {
-        listeners.delete(listener);
-      };
-    },
+    subscribe: sliceStore.subscribe,
   };
 }
 
