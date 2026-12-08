@@ -1,10 +1,10 @@
-import type { DocumentRow } from "@tearleads/client-sdk";
 import {
   PASSCODE_ATTRIBUTE_NAME_FIELD,
   PASSCODE_ATTRIBUTE_PROTECTED,
   PASSCODE_ATTRIBUTE_PROTECTED_FIELD,
   PASSCODE_ATTRIBUTE_VALUE_FIELD,
-} from "./passcodeDocumentDefinition";
+} from "@tearleads/app-domain/document-types/passcode/passcodeDocumentDefinition";
+import type { DocumentRow } from "@tearleads/client-sdk";
 
 /** One of KeePass's "Additional attributes", read from a document row. */
 export interface PasscodeAttribute {

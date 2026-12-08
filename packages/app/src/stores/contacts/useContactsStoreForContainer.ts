@@ -1,10 +1,10 @@
+import { isDocumentsAuthorityCurrent } from "@tearleads/app-domain/stores/documents/documentsAuthority";
 import type { ResolvedUserIdentity, Tearleads } from "@tearleads/client-sdk";
 import { toFingerprint } from "@tearleads/crypto";
 import { bytesToBase64 } from "@tearleads/encoding";
 import { useEffect, useMemo } from "react";
 import { useTearleads } from "../../providers/sdk/TearleadsProvider";
 import { useRuntimeScopedMemo } from "../../providers/sdk/useRuntimeScopedMemo";
-import { isDocumentsAuthorityCurrent } from "../documents/documentsAuthority";
 import { useDocumentsAuthorityGeneration } from "../documents/useDocumentsAuthorityGeneration";
 import {
   type ContactsRuntime,

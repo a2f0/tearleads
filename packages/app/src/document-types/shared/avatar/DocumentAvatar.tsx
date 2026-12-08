@@ -1,3 +1,11 @@
+import { isAutomaticBlobPreviewAllowed } from "@tearleads/app-domain/document-types/shared/documentAttachmentUtils";
+import {
+  findAvatarCrop,
+  findDocumentAvatar,
+  isDocumentPhoto,
+  selectDocumentAvatar,
+} from "@tearleads/app-domain/document-types/shared/documentPhotos";
+import type { AppDocumentProjectorDefinition } from "@tearleads/app-domain/document-types/types";
 import type { BlobStore } from "@tearleads/client-sdk";
 import { useContext, useLayoutEffect, useMemo } from "react";
 import {
@@ -5,14 +13,6 @@ import {
   DocumentWriteScopeContext,
   useDocument,
 } from "../../../stores/documents/DocumentsProvider";
-import type { AppDocumentProjectorDefinition } from "../../types";
-import { isAutomaticBlobPreviewAllowed } from "../documentAttachmentUtils";
-import {
-  findAvatarCrop,
-  findDocumentAvatar,
-  isDocumentPhoto,
-  selectDocumentAvatar,
-} from "../documentPhotos";
 import { getDocumentAvatarFallbackIcon } from "../documentTypeIcons";
 import { DocumentAvatarControl } from "./DocumentAvatarControl";
 

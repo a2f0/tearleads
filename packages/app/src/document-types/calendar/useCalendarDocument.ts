@@ -1,19 +1,19 @@
-import { isDatabaseUnavailableError } from "@tearleads/client-sdk";
-import { useCallback, useMemo } from "react";
-import { useLog } from "../../providers/logging/LogProvider";
-import { useDocument } from "../../stores/documents/DocumentsProvider";
 import {
   CALENDAR_DOCUMENT_KIND,
   type CalendarDocumentFields,
   readCalendarFieldValues,
-} from "./calendarDocumentDefinition";
+} from "@tearleads/app-domain/document-types/calendar/calendarDocumentDefinition";
 import {
   type CalendarEventDraft,
   calendarEventDraftToRowFields,
   compareCalendarEvents,
   diffCalendarEventRowFields,
   readCalendarEventFromRow,
-} from "./calendarEventFields";
+} from "@tearleads/app-domain/document-types/calendar/calendarEventFields";
+import { isDatabaseUnavailableError } from "@tearleads/client-sdk";
+import { useCallback, useMemo } from "react";
+import { useLog } from "../../providers/logging/LogProvider";
+import { useDocument } from "../../stores/documents/DocumentsProvider";
 
 export function useCalendarDocument() {
   const document = useDocument();

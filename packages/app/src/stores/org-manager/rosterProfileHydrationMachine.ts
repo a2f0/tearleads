@@ -1,9 +1,9 @@
+import { getRustSliceViewModelClient } from "@tearleads/app-domain/utils/rustViewModels";
 import {
   RosterBindingsSource,
   RosterHydrationEventKind,
   RosterHydrationStatus,
 } from "@tearleads/core";
-import { getRustSliceViewModelClient } from "../../utils/rustViewModels";
 import type { RosterProfileBinding } from "./rosterProfileDisplayNames";
 
 type Bindings = ReadonlyArray<RosterProfileBinding>;

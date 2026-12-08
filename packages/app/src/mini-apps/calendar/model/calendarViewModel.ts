@@ -1,5 +1,4 @@
-import type { CalendarItemRow, CalendarSourceRow } from "@tearleads/client-sdk";
-import { resolveCalendarItemColorCssVar } from "../../../document-types/calendar/calendarColors";
+import { resolveCalendarItemColorCssVar } from "@tearleads/app-domain/document-types/calendar/calendarColors";
 import {
   addDaysIso,
   type CalendarOccurrence,
@@ -7,7 +6,8 @@ import {
   expandCalendarOccurrences,
   startOfMonthIso,
   startOfWeekIso,
-} from "../../../document-types/calendar/calendarRecurrence";
+} from "@tearleads/app-domain/document-types/calendar/calendarRecurrence";
+import type { CalendarItemRow, CalendarSourceRow } from "@tearleads/client-sdk";
 import type {
   CalendarViewMode,
   CalendarWeekStart,

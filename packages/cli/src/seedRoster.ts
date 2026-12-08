@@ -3,8 +3,11 @@ import {
   continuityRosterActions,
   createGroupMembersSeed,
   seedRosterEntry,
-} from "app/continuity";
-import { deriveSeedRecoveryKey, settleSeedStep } from "app/seed";
+} from "@tearleads/app-domain/continuity";
+import {
+  deriveSeedRecoveryKey,
+  settleSeedStep,
+} from "@tearleads/app-domain/seed";
 import type { LegalTermsAgreement } from "./legalTerms";
 import { registerAccount } from "./registerAccount";
 import { type CliSession, withSession } from "./session";

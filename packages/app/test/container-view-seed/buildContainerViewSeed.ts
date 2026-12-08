@@ -1,3 +1,5 @@
+import { CONTACT_PHOTOS } from "@tearleads/app-domain/document-types/contact/contactDocumentDefinition";
+import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "@tearleads/app-domain/document-types/projectors";
 import {
   createMemoryBlobStore,
   type DocumentStore,
@@ -7,8 +9,6 @@ import {
 } from "@tearleads/client-sdk";
 import { emptyVersionVector } from "@tearleads/loro";
 import { createTestExecSql } from "@tearleads/test-utils";
-import { CONTACT_PHOTOS } from "../../src/document-types/contact/contactDocumentDefinition";
-import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "../../src/document-types/projectors";
 
 function waitForTree(
   tree: ReturnType<Tearleads["containerContents"]["openTree"]>,

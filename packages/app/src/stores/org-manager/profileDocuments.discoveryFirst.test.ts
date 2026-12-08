@@ -1,4 +1,9 @@
 import { expect, test } from "bun:test";
+import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "@tearleads/app-domain/document-types/projectors";
+import {
+  createOrganizationProfileDocument,
+  createRosterProfileDocument,
+} from "@tearleads/app-domain/stores/org-manager/profileDocuments";
 import {
   type Documents,
   defaultDocumentsPersistence,
@@ -9,11 +14,6 @@ import {
   Tearleads,
 } from "@tearleads/client-sdk";
 import { createTestExecSql } from "@tearleads/test-utils";
-import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "../../document-types/projectors";
-import {
-  createOrganizationProfileDocument,
-  createRosterProfileDocument,
-} from "./profileDocuments";
 
 const ORGANIZATION_ID = "00000000-0000-4000-8000-000000000001";
 const USER_ID = "00000000-0000-4000-8000-000000000002";

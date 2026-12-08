@@ -1,20 +1,20 @@
 import {
-  createDocumentHeadLinkSetLoader,
-  type DocumentStore,
-  defaultDocumentsPersistence,
-  deriveStableDocumentId,
-  loadPersistedDocumentContent,
-} from "@tearleads/client-sdk";
-import {
   APP_DOCUMENT_PROJECTOR_DEFINITIONS,
   continuityContactsDefinition,
   continuityDocuments,
   continuitySeedTag,
   prepareContinuityAttachments,
   withContinuityAvatar,
-} from "app/continuity";
-import { loadContinuityAssets } from "app/continuity/node";
-import { resolveSeedAccount, seedLocalId } from "app/seed";
+} from "@tearleads/app-domain/continuity";
+import { loadContinuityAssets } from "@tearleads/app-domain/continuity/node";
+import { resolveSeedAccount, seedLocalId } from "@tearleads/app-domain/seed";
+import {
+  createDocumentHeadLinkSetLoader,
+  type DocumentStore,
+  defaultDocumentsPersistence,
+  deriveStableDocumentId,
+  loadPersistedDocumentContent,
+} from "@tearleads/client-sdk";
 import type { CommandInput } from "../cliContext";
 import type { CliSession } from "../session";
 import {

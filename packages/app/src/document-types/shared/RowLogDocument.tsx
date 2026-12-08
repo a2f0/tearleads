@@ -1,3 +1,7 @@
+import type {
+  RowLogColumn,
+  RowLogDefinition,
+} from "@tearleads/app-domain/document-types/shared/rowLogModel";
 import { type ReactNode, useCallback } from "react";
 import type { RowWriterResolver } from "../../stores/documents/useDocumentRowWriters";
 import {
@@ -8,7 +12,6 @@ import {
   rowLogDetailFields,
   toRowLogEntries,
 } from "./RowLogControls";
-import type { RowLogColumn, RowLogDefinition } from "./rowLogModel";
 import { TrackerDocument } from "./TrackerDocument";
 import { TrackerIndexTable } from "./TrackerIndexTable";
 import type { TrackerReadColumn } from "./TrackerReadTable";

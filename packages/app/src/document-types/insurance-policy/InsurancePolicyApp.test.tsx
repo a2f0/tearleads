@@ -1,4 +1,8 @@
 import { afterEach, expect, test } from "bun:test";
+import {
+  type InsurancePolicyDocumentFields,
+  readInsurancePolicyFieldValues,
+} from "@tearleads/app-domain/document-types/insurance-policy/insurancePolicyDocumentDefinition";
 import { hasPendingLocalDocumentWrites } from "@tearleads/client-sdk";
 import {
   cleanup,
@@ -22,10 +26,6 @@ import {
 } from "../../../test/helpers/paneTestUtils";
 import { createPersistedPaneStorage } from "../../../test/helpers/persistedPaneStorage";
 import { InsurancePolicyFields } from "./InsurancePolicyApp";
-import {
-  type InsurancePolicyDocumentFields,
-  readInsurancePolicyFieldValues,
-} from "./insurancePolicyDocumentDefinition";
 
 afterEach(async () => {
   cleanup();

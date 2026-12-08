@@ -1,6 +1,6 @@
+import type { DocumentAttachmentSlot } from "@tearleads/app-domain/document-types/shared/documentAttachmentUtils";
 import type { BlobInfo } from "@tearleads/client-sdk";
 import { createContext, type PropsWithChildren, useContext } from "react";
-import type { DocumentAttachmentSlot } from "./documentAttachmentUtils";
 
 // A document-types-owned seam for "choose an existing blob for a slot". The
 // host (currently the Explorer mini-app, via its blob-browser panel) supplies

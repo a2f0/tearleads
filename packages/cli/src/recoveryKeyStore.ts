@@ -1,3 +1,8 @@
+import {
+  createNativeKeychainBackend,
+  type NativeKeychainBackend,
+  NativeKeychainError,
+} from "@tearleads/core/native";
 import { isSigningFingerprint } from "./signingFingerprint";
 import type { TargetName } from "./targets";
 
@@ -19,28 +24,48 @@ export interface RecoveryKeyStore {
   saveIndex(target: TargetName, value: string): Promise<void>;
 }
 
-export interface CommandResult {
-  readonly exitCode: number;
-  readonly stderr: string;
-  readonly stdout: string;
-}
-
-/** Runs a command, writing `stdin` to it; secrets travel only on stdin. */
-export type CommandRunner = (
-  command: readonly string[],
-  stdin?: string,
-) => Promise<CommandResult>;
-
 /** The service every saved recovery key is filed under, one item per identity. */
 export const RECOVERY_KEY_SERVICE = "com.tearleads.cli.recovery-key";
 /** The service holding each target's saved-identity list and active pointer. */
 export const IDENTITIES_SERVICE = "com.tearleads.cli.identities";
-// `security` exits 44 when no item matches.
-const KEYCHAIN_ITEM_NOT_FOUND = 44;
-/** A non-secret value for diagnostic writes, which run under `<target>.probe`. */
-export const PROBE_PASSWORD = "tearleads-cli-probe";
-const KEYCHAIN_UNLOCK_HINT =
-  "If this terminal runs inside tmux, screen, or SSH, run `security unlock-keychain` or use a Terminal window in your desktop session";
+
+export type KeychainPlatform = "darwin" | "linux" | "other";
+
+interface PlatformCopy {
+  readonly alwaysHintOnOps: boolean;
+  readonly label: string;
+  readonly unlockHint: string;
+}
+
+const PLATFORM_COPY: Record<KeychainPlatform, PlatformCopy> = {
+  darwin: {
+    alwaysHintOnOps: false,
+    label: "the Keychain",
+    unlockHint:
+      "If this terminal runs inside tmux, screen, or SSH, run `security unlock-keychain` or use a Terminal window in your desktop session; if the item was created by an older CLI or Bun build, delete it in Keychain Access and run `tearleads login` again",
+  },
+  linux: {
+    alwaysHintOnOps: true,
+    label: "the keyring",
+    unlockHint:
+      "tearleads keeps recovery keys in the desktop keyring (GNOME Keyring or another Secret Service), which logging in to the desktop unlocks; run it from a terminal in that session",
+  },
+  other: {
+    alwaysHintOnOps: false,
+    label: "the credential store",
+    unlockHint:
+      "tearleads keeps recovery keys in the macOS Keychain or a Linux desktop keyring only",
+  },
+};
+
+function resolveKeychainPlatform(
+  platform: string = process.platform,
+): KeychainPlatform {
+  if (platform === "darwin" || platform === "linux") {
+    return platform;
+  }
+  return "other";
+}
 
 /** The account/name under which an identity's recovery key is filed. */
 export function recoveryKeyAccount(
@@ -53,128 +78,132 @@ export function recoveryKeyAccount(
   return `${target}:${signingFingerprint}`;
 }
 
-const runCommand: CommandRunner = async (command, stdin) => {
-  const child = Bun.spawn([...command], {
-    stdin: stdin === undefined ? "ignore" : new TextEncoder().encode(stdin),
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-  const [stdout, stderr, exitCode] = await Promise.all([
-    new Response(child.stdout).text(),
-    new Response(child.stderr).text(),
-    child.exited,
-  ]);
-  return { exitCode, stderr, stdout };
-};
-
 /**
- * What `security` said about a failure, on one line, with `secret` removed
- * wherever it appears.
+ * Formats an OS keychain failure on one line, removing `secret` wherever it
+ * appears so recovery keys never leak into error messages.
  */
-function describeFailure(result: CommandResult, secret?: string): string {
-  let text = result.stderr;
+function describeFailure(error: unknown, secret?: string): string {
+  let text = error instanceof Error ? error.message : String(error);
   if (secret) text = text.split(secret).join("[recovery key]");
-  text = text.replace(/\s+/gu, " ").trim();
-  return text.length > 0
-    ? `security exited ${result.exitCode}: ${text}`
-    : `security exited ${result.exitCode} without an error message`;
+  return text.replace(/\s+/gu, " ").trim();
 }
 
-function keychainItemArgs(service: string, account: string): readonly string[] {
-  return ["-s", service, "-a", account];
+function shouldAttachUnlockHint(error: unknown, alwaysHint: boolean): boolean {
+  if (alwaysHint) return true;
+  return (
+    error instanceof NativeKeychainError &&
+    (error.kind === "locked" || error.kind === "unavailable")
+  );
 }
 
-async function readKeychainItem(
-  run: CommandRunner,
+function runKeychainOp<T>(
+  copy: PlatformCopy,
+  failure: string,
+  work: () => T,
+  options?: { readonly alwaysHint?: boolean; readonly redactSecret?: string },
+): T {
+  try {
+    return work();
+  } catch (error) {
+    const detail = describeFailure(error, options?.redactSecret);
+    const suffix = shouldAttachUnlockHint(error, options?.alwaysHint === true)
+      ? ` ${copy.unlockHint}.`
+      : "";
+    throw new Error(`Could not ${failure} (${detail}).${suffix}`, {
+      cause: error,
+    });
+  }
+}
+
+export interface NativeRecoveryKeyStoreOptions {
+  readonly backend?: NativeKeychainBackend | undefined;
+  readonly platform?: KeychainPlatform | undefined;
+}
+
+interface KeychainContext {
+  readonly backend: NativeKeychainBackend;
+  readonly copy: PlatformCopy;
+}
+
+function readKeychainItem(
+  ctx: KeychainContext,
   service: string,
   account: string,
   noun: string,
-): Promise<string | null> {
-  const result = await run([
-    "security",
-    "find-generic-password",
-    ...keychainItemArgs(service, account),
-    "-w",
-  ]);
-  if (result.exitCode === KEYCHAIN_ITEM_NOT_FOUND) return null;
-  if (result.exitCode !== 0) {
-    throw new Error(
-      `Could not read ${noun} from the Keychain (${describeFailure(result)}).`,
-    );
-  }
-  return result.stdout.trim();
+): string | null {
+  return runKeychainOp(
+    ctx.copy,
+    `read ${noun} from ${ctx.copy.label}`,
+    () => ctx.backend.get(service, account),
+    { alwaysHint: ctx.copy.alwaysHintOnOps },
+  );
 }
 
-async function removeKeychainItem(
-  run: CommandRunner,
+function removeKeychainItem(
+  ctx: KeychainContext,
   service: string,
   account: string,
   noun: string,
-): Promise<boolean> {
-  const result = await run([
-    "security",
-    "delete-generic-password",
-    ...keychainItemArgs(service, account),
-  ]);
-  if (result.exitCode === KEYCHAIN_ITEM_NOT_FOUND) return false;
-  if (result.exitCode !== 0) {
-    throw new Error(
-      `Could not remove ${noun} from the Keychain (${describeFailure(result)}).`,
-    );
-  }
-  return true;
+): boolean {
+  return runKeychainOp(
+    ctx.copy,
+    `remove ${noun} from ${ctx.copy.label}`,
+    () => ctx.backend.delete(service, account),
+    { alwaysHint: ctx.copy.alwaysHintOnOps },
+  );
 }
 
-async function diagnoseSaveFailure(
-  run: CommandRunner,
-  target: TargetName,
-  interactive: CommandResult,
-  recoveryKey: string,
-): Promise<string> {
-  const probeAccount = `${target}.probe`;
-  const probe = await run([
-    "security",
-    "add-generic-password",
-    "-U",
-    ...keychainItemArgs(RECOVERY_KEY_SERVICE, probeAccount),
-    "-w",
-    PROBE_PASSWORD,
-  ]);
-  await run([
-    "security",
-    "delete-generic-password",
-    ...keychainItemArgs(RECOVERY_KEY_SERVICE, probeAccount),
-  ]);
-  if (probe.exitCode !== 0) {
-    return `${describeFailure(probe)}. ${KEYCHAIN_UNLOCK_HINT}`;
+function saveKeychainItem(
+  ctx: KeychainContext,
+  service: string,
+  account: string,
+  value: string,
+  noun: string,
+  redactSecret?: string,
+): void {
+  const failure = `save ${noun} in ${ctx.copy.label}`;
+  runKeychainOp(
+    ctx.copy,
+    failure,
+    () => ctx.backend.set(service, account, value),
+    {
+      alwaysHint: true,
+      ...(redactSecret === undefined ? {} : { redactSecret }),
+    },
+  );
+  const saved = runKeychainOp(
+    ctx.copy,
+    `verify ${noun} in ${ctx.copy.label}`,
+    () => ctx.backend.get(service, account),
+    { alwaysHint: ctx.copy.alwaysHintOnOps },
+  );
+  if (saved !== value) {
+    throw new Error(
+      `Could not ${failure}: ${ctx.copy.label} accepted it, but it did not read back.`,
+    );
   }
-  if (interactive.exitCode !== 0 || interactive.stderr.trim().length > 0) {
-    return describeFailure(interactive, recoveryKey);
-  }
-  return "the Keychain accepted a test entry, but the recovery key did not read back";
 }
 
 /**
- * The macOS login Keychain, through `security`. Saving a recovery key goes
- * through `security -i` so the secret is read from stdin and never appears in
- * a process argument list. `security -i` reports success even when its command
- * fails, so a failed save repeats the write non-interactively with a throwaway
- * value to learn macOS's reason, then deletes that entry.
- *
- * The saved-identities index holds only non-secret metadata (signing
- * fingerprints, user IDs, and local labels, never recovery keys). Writing it
- * through `add-generic-password -w` avoids `security -i`'s 4 KiB stdin line
- * buffer and gives direct exit codes, at the trade-off that the encoded index
- * is briefly visible in process arguments while `security` runs.
+ * Native OS credential store backed by `@tearleads/core/native` (macOS
+ * Security.framework Keychain or Linux pure-Rust D-Bus Secret Service).
+ * Secrets travel directly in-process over zeroized native buffers, never
+ * through subprocess arguments, stdin pipes, or `libsecret` probe writes.
  */
-export function createKeychainRecoveryKeyStore(
-  run: CommandRunner = runCommand,
+export function createNativeRecoveryKeyStore(
+  options: NativeRecoveryKeyStoreOptions = {},
 ): RecoveryKeyStore {
+  const platform = options.platform ?? resolveKeychainPlatform();
+  const ctx: KeychainContext = {
+    backend: options.backend ?? createNativeKeychainBackend(),
+    copy: PLATFORM_COPY[platform],
+  };
+
   return {
-    label: "the Keychain",
+    label: ctx.copy.label,
     async read(target, signingFingerprint) {
       return readKeychainItem(
-        run,
+        ctx,
         RECOVERY_KEY_SERVICE,
         recoveryKeyAccount(target, signingFingerprint),
         "the recovery key",
@@ -182,7 +211,7 @@ export function createKeychainRecoveryKeyStore(
     },
     async readIndex(target) {
       return readKeychainItem(
-        run,
+        ctx,
         IDENTITIES_SERVICE,
         target,
         "the saved identities",
@@ -190,7 +219,7 @@ export function createKeychainRecoveryKeyStore(
     },
     async remove(target, signingFingerprint) {
       return removeKeychainItem(
-        run,
+        ctx,
         RECOVERY_KEY_SERVICE,
         recoveryKeyAccount(target, signingFingerprint),
         "the recovery key",
@@ -198,7 +227,7 @@ export function createKeychainRecoveryKeyStore(
     },
     async removeIndex(target) {
       return removeKeychainItem(
-        run,
+        ctx,
         IDENTITIES_SERVICE,
         target,
         "the saved identities",
@@ -206,54 +235,30 @@ export function createKeychainRecoveryKeyStore(
     },
     async removeLegacy(target) {
       return removeKeychainItem(
-        run,
+        ctx,
         RECOVERY_KEY_SERVICE,
         target,
         "the legacy recovery key",
       );
     },
     async save(target, signingFingerprint, recoveryKey) {
-      const account = recoveryKeyAccount(target, signingFingerprint);
-      // Normalized keys hold only lowercase words and single spaces, so
-      // double quotes delimit them safely.
-      const result = await run(
-        ["security", "-i"],
-        `add-generic-password -U -s ${RECOVERY_KEY_SERVICE} -a ${account} -w "${recoveryKey}"\n`,
-      );
-      const saved = await this.read(target, signingFingerprint).catch(
-        () => null,
-      );
-      if (result.exitCode === 0 && saved === recoveryKey) return;
-      const reason = await diagnoseSaveFailure(
-        run,
-        target,
-        result,
+      saveKeychainItem(
+        ctx,
+        RECOVERY_KEY_SERVICE,
+        recoveryKeyAccount(target, signingFingerprint),
         recoveryKey,
-      );
-      throw new Error(
-        `Could not save the recovery key in the Keychain: ${reason}.`,
+        "the recovery key",
+        recoveryKey,
       );
     },
     async saveIndex(target, value) {
-      const result = await run([
-        "security",
-        "add-generic-password",
-        "-U",
-        ...keychainItemArgs(IDENTITIES_SERVICE, target),
-        "-w",
+      saveKeychainItem(
+        ctx,
+        IDENTITIES_SERVICE,
+        target,
         value,
-      ]);
-      if (result.exitCode !== 0) {
-        throw new Error(
-          `Could not save the saved identities in the Keychain: ${describeFailure(result)}. ${KEYCHAIN_UNLOCK_HINT}.`,
-        );
-      }
-      const saved = await this.readIndex(target).catch(() => null);
-      if (saved !== value) {
-        throw new Error(
-          "Could not save the saved identities in the Keychain: the Keychain accepted it, but it did not read back.",
-        );
-      }
+        "the saved identities",
+      );
     },
   };
 }

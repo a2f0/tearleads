@@ -2,7 +2,7 @@
 // and carries the chosen blob back. This is the pick's lifecycle, kept apart
 // from the provider that runs its navigation.
 
-import type { DocumentAttachmentAccept } from "../../../document-types/shared/documentAttachmentUtils";
+import type { DocumentAttachmentAccept } from "@tearleads/app-domain/document-types/shared/documentAttachmentUtils";
 
 export interface BlobPickTarget {
   containerId: string;

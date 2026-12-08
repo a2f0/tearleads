@@ -1,7 +1,7 @@
+import { isDocumentsAuthorityCurrent } from "@tearleads/app-domain/stores/documents/documentsAuthority";
 import { useEffect, useLayoutEffect, useMemo, useReducer, useRef } from "react";
 import { useTearleads } from "../../../providers/sdk/TearleadsProvider";
 import type { useDocument } from "../../../stores/documents/DocumentsProvider";
-import { isDocumentsAuthorityCurrent } from "../../../stores/documents/documentsAuthority";
 import { useDocumentsAuthorityGeneration } from "../../../stores/documents/useDocumentsAuthorityGeneration";
 import { transitionProfileDocumentRequest } from "./profileDocumentRequestMachine";
 

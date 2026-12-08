@@ -29,12 +29,12 @@ removes the active (or named) identity's key and [local data](#local-data),
 or every saved identity for the target with `--all`.
 
 On Linux, the keyring is the one logging in to the desktop unlocks; Linux Mint,
-Ubuntu, and other GNOME-based desktops include it and libsecret. Run the CLI
-from a terminal in that desktop session. Outside one, such as over SSH with
+Ubuntu, and other GNOME-based desktops include a Secret Service daemon. Run the
+CLI from a terminal in that desktop session. Outside one, such as over SSH with
 nobody logged in to the desktop, the keyring is locked or unreachable, and a
 command that needs the saved key fails with the keyring's reason. To work
-without the Keychain or a keyring at all, skip `login` and pass
-[`--key-stdin`](#one-time-keys) to each command instead.
+without a Keychain or keyring, skip `login` and pass
+[`--key-stdin`](#one-time-keys) instead.
 
 ## Usage
 
@@ -482,10 +482,10 @@ Names from the API are printed with control characters escaped.
 you paused, so it never downloads paused content, and does not list what an
 earlier run saved of it.
 
-The recovery key is the whole identity: anyone holding it can act as you.
-On macOS it reaches the Keychain through `security -i` on stdin, never through
-a process argument. On Linux it goes to the keyring through libsecret inside
-the CLI process (`Bun.secrets`).
+The recovery key is the whole identity: anyone holding it can act as you. On
+macOS it reaches the Keychain in-process via `Security.framework`, so items
+trust the running binary (after an older CLI or Bun upgrade, delete the old item
+in Keychain Access and re-run `login`). On Linux it uses D-Bus Secret Service.
 
 ## Tests
 

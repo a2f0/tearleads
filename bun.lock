@@ -96,8 +96,8 @@
       "name": "app",
       "version": "0.1.364",
       "dependencies": {
-        "@a2f0/continuity": "catalog:",
         "@phosphor-icons/react": "2.1.10",
+        "@tearleads/app-domain": "workspace:*",
         "@tearleads/client-sdk": "workspace:*",
         "@tearleads/core": "workspace:*",
         "@tearleads/crypto": "workspace:*",
@@ -162,6 +162,24 @@
         "@vitejs/plugin-react": "6.2.1",
         "vite": "8.3.5",
         "vite-plugin-wasm": "3.6.0",
+      },
+    },
+    "packages/app-domain": {
+      "name": "@tearleads/app-domain",
+      "version": "0.1.0",
+      "dependencies": {
+        "@a2f0/continuity": "catalog:",
+        "@tearleads/client-sdk": "workspace:*",
+        "@tearleads/core": "workspace:*",
+        "@tearleads/crypto": "workspace:*",
+        "@tearleads/loro": "workspace:*",
+        "@tearleads/validators": "workspace:*",
+        "drizzle-orm": "0.45.4",
+      },
+      "devDependencies": {
+        "@tearleads/encoding": "workspace:*",
+        "@tearleads/test-utils": "workspace:*",
+        "@types/bun": "catalog:",
       },
     },
     "packages/app-electrobun": {
@@ -236,12 +254,12 @@
       "name": "@tearleads/cli",
       "version": "0.1.29",
       "dependencies": {
+        "@tearleads/app-domain": "workspace:*",
         "@tearleads/client-sdk": "workspace:*",
         "@tearleads/core": "workspace:*",
         "@tearleads/crypto": "workspace:*",
         "@tearleads/keepass": "workspace:*",
         "@tearleads/matrix-secrets": "workspace:*",
-        "app": "workspace:*",
       },
       "devDependencies": {
         "@tearleads/api": "workspace:*",
@@ -1157,6 +1175,8 @@
     "@tearleads/api-client": ["@tearleads/api-client@workspace:packages/api-client"],
 
     "@tearleads/api-shared": ["@tearleads/api-shared@workspace:packages/api-shared"],
+
+    "@tearleads/app-domain": ["@tearleads/app-domain@workspace:packages/app-domain"],
 
     "@tearleads/bob-and-alice": ["@tearleads/bob-and-alice@workspace:packages/bob-and-alice"],
 
@@ -2237,6 +2257,8 @@
     "@testing-library/dom/aria-query": ["aria-query@5.3.0", "", { "dependencies": { "dequal": "^2.0.3" } }, "sha512-b0P0sZPKtyu8HkeRAfCq0IfURZK+SuwMjY1UXGBU27wpAiTwQAIlq56IbIO+ytk/JjS1fMR14ee5WBBfKi5J6A=="],
 
     "anymatch/picomatch": ["picomatch@2.3.2", "", {}, "sha512-V7+vQEJ06Z+c5tSye8S+nHUfI51xoXIXjHQ99cQtKUkQqqO1kO/KCJUfZXuB47h/YBlDhah2H3hdUGXn8ie0oA=="],
+
+    "app-web/@a2f0/continuity": ["@a2f0/continuity@github:a2f0/continuity#0816c7f", {}, "a2f0-continuity-0816c7f", "sha512-8C8EX5J6R3cm/aHfyERku0VDFYNvnvSsugfcfBHX6OW5xhSgNDsvHBjLKl7VsC8rkLcnCvjO4hwAcWanqdZATw=="],
 
     "astro/cookie": ["cookie@2.0.1", "", {}, "sha512-yuToqVvRrj6pfDXREyQAAv8SkAEk/8GS3jQRTiUMm66TVtBYmqQeoEjL2Lmq8Rpo6271vH76InTChTitEAm65w=="],
 

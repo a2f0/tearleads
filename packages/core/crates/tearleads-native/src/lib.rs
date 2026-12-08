@@ -1,11 +1,14 @@
 //! C ABI native shared library (`cdylib` / `rlib`) exposing Tearleads native
-//! Rust engines (`tearleads-sqlite`, `tearleads-ffi` RPC dispatch, and
-//! `NativeBulkCrypto`) to non-`wasm32` hosts such as the Bun CLI.
+//! Rust engines (`tearleads-sqlite`, `tearleads-ffi` RPC dispatch,
+//! `NativeBulkCrypto`, and native OS keychain storage) to non-`wasm32` hosts
+//! such as the Bun CLI.
 
 #[cfg(not(target_arch = "wasm32"))]
 mod buffer;
 #[cfg(not(target_arch = "wasm32"))]
 mod core_abi;
+#[cfg(not(target_arch = "wasm32"))]
+mod keychain_abi;
 #[cfg(not(target_arch = "wasm32"))]
 mod sqlite_abi;
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -18,13 +21,17 @@ pub use core_abi::{
     tearleads_native_dispatch_rpc,
 };
 #[cfg(not(target_arch = "wasm32"))]
+pub use keychain_abi::{
+    tearleads_native_keychain_delete, tearleads_native_keychain_get, tearleads_native_keychain_set,
+};
+#[cfg(not(target_arch = "wasm32"))]
 pub use sqlite_abi::{
     tearleads_native_sqlite_close, tearleads_native_sqlite_exec,
     tearleads_native_sqlite_open_memory, tearleads_native_sqlite_open_persistent,
 };
 
 /// Current C ABI contract version for `tearleads-native`.
-pub const NATIVE_ABI_VERSION: u32 = 2;
+pub const NATIVE_ABI_VERSION: u32 = 3;
 
 /// Returns the C ABI version implemented by this shared library.
 #[cfg(not(target_arch = "wasm32"))]

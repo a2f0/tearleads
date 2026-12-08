@@ -1,8 +1,8 @@
+import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "@tearleads/app-domain/continuity";
 import {
   type BackupSummary,
   createBackupFileName,
 } from "@tearleads/client-sdk";
-import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "app/continuity";
 import {
   assertBackupPasswordStdinCompatible,
   resolveBackupPassword,

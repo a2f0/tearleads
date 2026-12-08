@@ -1,3 +1,4 @@
+import { isSeedAbortError } from "@tearleads/app-domain/providers/seed/seedSession";
 import {
   createContext,
   type Dispatch,
@@ -35,7 +36,6 @@ import {
   createSeedRunTraceEmitter,
   type SeedRunTraceEmitter,
 } from "./seedRunTrace";
-import { isSeedAbortError } from "./seedSession";
 
 export interface StartContinuitySeedOptions {
   readonly peerLabel?: string | undefined;

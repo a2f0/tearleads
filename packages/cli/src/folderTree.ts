@@ -1,9 +1,9 @@
-import type { ContainerNode } from "@tearleads/client-sdk";
 import {
   type LoadedFolderTree,
   loadFolderTree as loadSharedFolderTree,
   uniqueFolderName,
-} from "app/seed";
+} from "@tearleads/app-domain/seed";
+import type { ContainerNode } from "@tearleads/client-sdk";
 import { printable } from "./printable";
 import type { CliSession } from "./session";
 

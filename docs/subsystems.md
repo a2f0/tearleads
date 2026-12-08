@@ -20,7 +20,9 @@ axes.
 - [`scripts/architecture/subsystems.ts`](../scripts/architecture/subsystems.ts)
   is the machine-readable manifest: each subsystem lists the path prefixes and
   exact files it owns. The client SDK's rows live in
-  [`scripts/architecture/clientSdkSubsystems.ts`](../scripts/architecture/clientSdkSubsystems.ts).
+  [`scripts/architecture/clientSdkSubsystems.ts`](../scripts/architecture/clientSdkSubsystems.ts)
+  and `@tearleads/app-domain`'s rows live in
+  [`scripts/architecture/appDomainSubsystems.ts`](../scripts/architecture/appDomainSubsystems.ts).
 - The `subsystem-registry-covers-every-source-file` architecture check requires
   every production source file in a registered package to map to **exactly one**
   subsystem, so a new file with no home fails `bun run lint:architecture`
@@ -34,7 +36,8 @@ axes.
   [SDK seams](developer/client-sdk/client-sdk-seams/boundaries-and-tests.md#subsystem-layers).
 
 Registered packages: [`packages/api`](../packages/api/),
-[`packages/client-sdk`](../packages/client-sdk/), and
+[`packages/client-sdk`](../packages/client-sdk/),
+[`packages/app-domain`](../packages/app-domain/), and
 [`packages/app`](../packages/app/).
 
 ## Registry
@@ -95,6 +98,15 @@ Registered packages: [`packages/api`](../packages/api/),
 | **SDK Shared Utilities** | Helpers every layer uses with no subsystem of their own: error messages, record readers, User Timing measures, the listener-set subscription primitive, per-key work queues, cancellable reads, timestamp selection, and the workflow runtime input contract. | direct import | [`data/shared/dependencyUnavailable.ts`](../packages/client-sdk/src/data/shared/dependencyUnavailable.ts), [`data/shared/errorMessage.ts`](../packages/client-sdk/src/data/shared/errorMessage.ts), [`data/shared/recordReaders.ts`](../packages/client-sdk/src/data/shared/recordReaders.ts), [`data/shared/userTiming.ts`](../packages/client-sdk/src/data/shared/userTiming.ts), [`data/shared/listenerSet.ts`](../packages/client-sdk/src/data/shared/listenerSet.ts), [`data/shared/keyedQueue.ts`](../packages/client-sdk/src/data/shared/keyedQueue.ts), [`data/shared/unwrapSecretKeys.ts`](../packages/client-sdk/src/data/shared/unwrapSecretKeys.ts), [`data/shared/waitForRead.ts`](../packages/client-sdk/src/data/shared/waitForRead.ts), [`data/persistence/latestTimestamp.ts`](../packages/client-sdk/src/data/persistence/latestTimestamp.ts), [`workflows/shared/`](../packages/client-sdk/src/workflows/shared/) |
 | **SDK Runtime & Composition Root** | The `Tearleads` facade that wires every SDK subsystem object, the runtime-snapshot projector, the SQLite database handle, the events/network/API-version state, logging, the platform I/O capability contracts (`NetworkStatusSource`, `FileSaver`), and the package root entry point. | `new Tearleads(options)`; the package root index | [`Tearleads.ts`](../packages/client-sdk/src/Tearleads.ts), [`TearleadsOptions.ts`](../packages/client-sdk/src/TearleadsOptions.ts), [`client/index.ts`](../packages/client-sdk/src/client/index.ts), [`client/runtime/`](../packages/client-sdk/src/client/runtime/), [`client/host/`](../packages/client-sdk/src/client/host/), [`index.ts`](../packages/client-sdk/src/index.ts) |
 
+### App Domain — [`packages/app-domain/src/`](../packages/app-domain/src/)
+
+| Subsystem | Owns | Public seam | Source paths |
+| --- | --- | --- | --- |
+| **Document Projectors** | Headless client SQLite document projection schemas, SQL projection helpers, and app document projector definitions shared by the app and CLI. | [`document-projectors/appDocumentProjectors`](../packages/app-domain/src/document-projectors/appDocumentProjectors.ts) | [`document-projectors/`](../packages/app-domain/src/document-projectors/) |
+| **Headless Document Definitions** | React-free structured document definitions, field/attachment helpers, the passcode domain contract, and pinned Continuity dataset definitions and loaders. | [`document-types/continuity`](../packages/app-domain/src/document-types/continuity/index.ts); [`document-types/passcode`](../packages/app-domain/src/document-types/passcode/index.ts) | [`document-types/`](../packages/app-domain/src/document-types/) |
+| **Seed Orchestration** | Headless Continuity seeding workflows for accounts, folders, documents, and sync-refusal scenarios shared by the app and CLI. | [`providers/seed`](../packages/app-domain/src/providers/seed/index.ts) | [`providers/seed/`](../packages/app-domain/src/providers/seed/) |
+| **App Domain Containers & Profiles** | System container definitions and provisioned container constants, document authority and identity-candidate queries, org roster/profile document helpers, and Rust view-model adapters. | [`host/provisionedSystemContainers`](../packages/app-domain/src/host/provisionedSystemContainers.ts); [`stores/systemContainers`](../packages/app-domain/src/stores/systemContainers.ts) | [`host/`](../packages/app-domain/src/host/), [`stores/`](../packages/app-domain/src/stores/), [`utils/`](../packages/app-domain/src/utils/) |
+
 ### App — [`packages/app/src/`](../packages/app/src/)
 
 | Subsystem | Owns | Public seam | Source paths |
@@ -113,15 +125,14 @@ Registered packages: [`packages/api`](../packages/api/),
 | **Backup & Restore** | The backup-and-restore mini-app: export/import of on-device state. | [`mini-apps/backup-restore`](../packages/app/src/mini-apps/backup-restore/) | [`mini-apps/backup-restore/`](../packages/app/src/mini-apps/backup-restore/) |
 | **Mini-App Platform** | The window/mini-app host: the mini-app registry and its windowing launcher definition, the SDK-independent message bus, the app-shell-to-pane launcher bridge, the bootstrap/unlock gates, and shared cross-mini-app building blocks (e.g. blob-pick host, search results). | [`mini-apps/registry`](../packages/app/src/mini-apps/registry.ts); [`mini-apps/shared/bus`](../packages/app/src/mini-apps/shared/bus/bus.tsx); [`mini-apps/shared`](../packages/app/src/mini-apps/shared/) | [`mini-apps/catalog.ts`](../packages/app/src/mini-apps/catalog.ts), [`mini-apps/registry.ts`](../packages/app/src/mini-apps/registry.ts), [`mini-apps/shared/`](../packages/app/src/mini-apps/shared/), [`mini-apps/types.ts`](../packages/app/src/mini-apps/types.ts) |
 | **Tray Apps** | The system tray's apps and their registry for `@tearleads/windowing`'s `SystemTray`: the theme switch, layout switch, keyboard shortcuts, pair device, sync status, and network control, each in its own folder, plus the tray the shells mount with its Settings menu item. Tray apps import no mini-app, and mini-apps import no tray app. Surface: the registry and `AppSystemTray`. | [`tray-apps/registry`](../packages/app/src/tray-apps/registry.ts); [`tray-apps/AppSystemTray`](../packages/app/src/tray-apps/AppSystemTray.tsx) | [`tray-apps/`](../packages/app/src/tray-apps/) |
-| **Document Types** | Shared document-type building blocks (note, contact, image, pdf, audio, file, cards) plus the type registry, importers, and projector definitions consumed by mini-apps. | [`document-types/registry`](../packages/app/src/document-types/registry.ts); [`document-types/projectors`](../packages/app/src/document-types/projectors.ts) | [`document-types/`](../packages/app/src/document-types/) |
-| **Document Projectors** | App-side client projections that derive structured document state (contact, credit-card, driver-license) for the projector registry. | [`document-projectors/appDocumentProjectors`](../packages/app/src/document-projectors/appDocumentProjectors.ts) | [`document-projectors/`](../packages/app/src/document-projectors/) |
+| **Document Types** | Shared UI document-type building blocks (note, contact, image, pdf, audio, file, cards) plus the type registry and importers consumed by mini-apps (headless definitions and projectors live in `@tearleads/app-domain`). | [`document-types/registry`](../packages/app/src/document-types/registry.ts) | [`document-types/`](../packages/app/src/document-types/) |
 | **App Shell** | The app's shells: layout and workspaces, the windowed pane that hosts mini-app windows and its footer taskbar, and the routed shell's chrome. Composes the app's windowing config (layout, tray, windows) with the runtime, navigation, and the mini-apps it renders. | [`shell/layout/Layout`](../packages/app/src/shell/layout/Layout.tsx); [`shell/pane/shell/Pane`](../packages/app/src/shell/pane/shell/Pane.tsx) | [`shell/`](../packages/app/src/shell/) |
 | **Shared Components** | Reusable presentation below the shells: the mini-app UI kit (controls, tables, overlays, the error boundary) and shared components. Loads no mini-app. | `components/*` | [`components/`](../packages/app/src/components/) |
 | **App Providers & Runtime** | The app composition root: the React provider stack (SDK, db, crypto, identity, events, host, local-keyring, logging, system-bootstrap), host config, and the app entry point. | [`providers/AppRuntimeProvider`](../packages/app/src/providers/AppRuntimeProvider.tsx); [`App.tsx`](../packages/app/src/App.tsx) | [`providers/`](../packages/app/src/providers/), [`host/`](../packages/app/src/host/), [`App.tsx`](../packages/app/src/App.tsx), [`client.tsx`](../packages/app/src/client.tsx) |
 | **Navigation** | Launcher navigation for mini-app ids, the user's start screen, the identity-link launch bridge, and touch row sizing. | [`navigation/AppNavigationProvider`](../packages/app/src/navigation/AppNavigationProvider.tsx) | [`navigation/`](../packages/app/src/navigation/) |
 | **Theming** | Themes and wallpapers: the theme list and the theme and wallpaper sections of the app's `@tearleads/windowing` config (stamps `<html data-theme>`), and Settings, which also switches tray apps on and off. Tokens: `@tearleads/ui`'s [`styles.css`](../packages/ui/src/styles.css). | [`theme/displaySettings`](../packages/app/src/theme/displaySettings.ts); [`theme/themes`](../packages/app/src/theme/themes.ts); [`mini-apps/settings`](../packages/app/src/mini-apps/settings/) | [`theme/`](../packages/app/src/theme/); [`mini-apps/settings/`](../packages/app/src/mini-apps/settings/) |
 | **App Identity Provisioning** | Identity bootstrap: the identity autopilot, first-launch account naming, key-package backup, registration hooks, and the demo-only friendly peer bootstrap (auto-imported peer contact, peer-labeled self/org names). | [`identity/IdentityAutopilot`](../packages/app/src/identity/IdentityAutopilot.tsx); [`identity/useRegisterCurrentIdentity`](../packages/app/src/identity/useRegisterCurrentIdentity.ts); [`demo/DemoPeerBootstrap`](../packages/app/src/demo/DemoPeerBootstrap.tsx) | [`identity/`](../packages/app/src/identity/), [`demo/`](../packages/app/src/demo/) |
-| **App Document & Device State** | App-side domain state machines for documents, their history replay, and device-first projection, the sync-queue read stores the tray, System Monitor, and Explorer share, plus the system-containers store and its org-aware Trash resolver. | [`stores/documents`](../packages/app/src/stores/documents/); [`stores/device-first`](../packages/app/src/stores/device-first/); [`stores/sync-queues`](../packages/app/src/stores/sync-queues/) | [`stores/documents/`](../packages/app/src/stores/documents/), [`stores/document-history/`](../packages/app/src/stores/document-history/), [`stores/device-first/`](../packages/app/src/stores/device-first/), [`stores/sync-queues/`](../packages/app/src/stores/sync-queues/), [`stores/systemContainers.ts`](../packages/app/src/stores/systemContainers.ts), [`stores/systemContainerTrash.ts`](../packages/app/src/stores/systemContainerTrash.ts) |
+| **App Document & Device State** | App-side domain state machines for documents, their history replay, and device-first projection, the sync-queue read stores the tray, System Monitor, and Explorer share, plus the org-aware Trash resolver. | [`stores/documents`](../packages/app/src/stores/documents/); [`stores/device-first`](../packages/app/src/stores/device-first/); [`stores/sync-queues`](../packages/app/src/stores/sync-queues/) | [`stores/documents/`](../packages/app/src/stores/documents/), [`stores/document-history/`](../packages/app/src/stores/document-history/), [`stores/device-first/`](../packages/app/src/stores/device-first/), [`stores/sync-queues/`](../packages/app/src/stores/sync-queues/), [`stores/systemContainerTrash.ts`](../packages/app/src/stores/systemContainerTrash.ts) |
 | **App Utilities** | App-neutral helpers: byte-size, date, and duration formatting, error-message normalization, clipboard-safe billing traces, file downloads, keyboard activation, stored preferences, and async derived state. | `utils/*` direct import | [`utils/`](../packages/app/src/utils/) |
 
 <!-- subsystems:end -->
@@ -132,8 +143,10 @@ Registered packages: [`packages/api`](../packages/api/),
    [`scripts/architecture/subsystems.ts`](../scripts/architecture/subsystems.ts)
    (or
    [`clientSdkSubsystems.ts`](../scripts/architecture/clientSdkSubsystems.ts)
-   for the client SDK) so the owning subsystem's `paths` claim the new file, or
-   add a new subsystem entry.
+   for the client SDK, or
+   [`appDomainSubsystems.ts`](../scripts/architecture/appDomainSubsystems.ts)
+   for `@tearleads/app-domain`) so the owning subsystem's `paths` claim the new
+   file, or add a new subsystem entry.
 2. Mirror the change in the table above.
 3. Run `bun run lint:architecture`. The coverage check reports any file that
    maps to zero or several subsystems; the docs check reports table/manifest

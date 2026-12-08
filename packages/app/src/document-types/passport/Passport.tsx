@@ -1,3 +1,8 @@
+import {
+  PASSPORT_ATTACHMENT_SLOTS,
+  type PassportDocumentFields,
+  readPassportFields,
+} from "@tearleads/app-domain/document-types/passport/passportDocument";
 import { useId } from "react";
 import type { useDocument } from "../../stores/documents/DocumentsProvider";
 import { DocumentAttachmentSlots } from "../shared/DocumentAttachmentSlots";
@@ -9,11 +14,6 @@ import {
   useStructuredDocumentEditAction,
 } from "../shared/StructuredDocument";
 import { useAttachedStructuredDocument } from "../shared/useAttachedStructuredDocument";
-import {
-  PASSPORT_ATTACHMENT_SLOTS,
-  type PassportDocumentFields,
-  readPassportFields,
-} from "./passportDocument";
 
 type PassportStructuredFieldSetter = ReturnType<
   typeof useDocument

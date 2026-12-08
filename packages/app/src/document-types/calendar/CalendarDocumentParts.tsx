@@ -1,3 +1,11 @@
+import {
+  CALENDAR_COLORS,
+  resolveCalendarColorId,
+} from "@tearleads/app-domain/document-types/calendar/calendarColors";
+import {
+  CALENDAR_FIELDS,
+  type CalendarDocumentFields,
+} from "@tearleads/app-domain/document-types/calendar/calendarDocumentDefinition";
 import { type FormEvent, useId, useRef, useState } from "react";
 import { CalendarIcon, PlusIcon } from "../../components/icons/themedIcons";
 import {
@@ -14,11 +22,6 @@ import {
   StructuredDocumentReadFields,
 } from "../shared/StructuredDocument";
 import { CalendarColorPicker } from "./CalendarColorPicker";
-import { CALENDAR_COLORS, resolveCalendarColorId } from "./calendarColors";
-import {
-  CALENDAR_FIELDS,
-  type CalendarDocumentFields,
-} from "./calendarDocumentDefinition";
 
 export function CalendarHeaderFields(params: {
   disabled: boolean;

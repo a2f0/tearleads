@@ -1,3 +1,14 @@
+import {
+  toWeightUnit,
+  WEIGHT_DOCUMENT_KIND,
+  WEIGHT_MEASURED_AT_FIELD,
+  WEIGHT_MEASUREMENT_FIELD,
+  WEIGHT_NOTES_FIELD,
+  WEIGHT_TRACKER_NAME_FIELD,
+  WEIGHT_UNIT_FIELD,
+  WEIGHT_UNITS,
+  type WeightUnit,
+} from "@tearleads/app-domain/document-types/weight/weightDocumentDefinition";
 import { useId } from "react";
 import { MiniAppSelect } from "../../components/mini-app/MiniAppLayout";
 import type { RowWriterResolver } from "../../stores/documents/useDocumentRowWriters";
@@ -15,17 +26,6 @@ import { WeightGraph } from "./WeightGraph";
 import { WeightQuickAdd, type WeightQuickEntry } from "./WeightQuickAdd";
 import { WeightEntryReadRow } from "./WeightReadRow";
 import { WeightReadTable } from "./WeightReadTable";
-import {
-  toWeightUnit,
-  WEIGHT_DOCUMENT_KIND,
-  WEIGHT_MEASURED_AT_FIELD,
-  WEIGHT_MEASUREMENT_FIELD,
-  WEIGHT_NOTES_FIELD,
-  WEIGHT_TRACKER_NAME_FIELD,
-  WEIGHT_UNIT_FIELD,
-  WEIGHT_UNITS,
-  type WeightUnit,
-} from "./weightDocumentDefinition";
 import {
   readTrackerUnitField,
   toWeightEntryRows,

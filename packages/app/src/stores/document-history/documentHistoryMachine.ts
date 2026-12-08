@@ -1,3 +1,4 @@
+import { getRustSliceViewModelClient } from "@tearleads/app-domain/utils/rustViewModels";
 import type {
   DocumentHistory,
   DocumentHistoryChange,
@@ -8,7 +9,6 @@ import {
   DocHistorySource,
   DocHistoryStatus,
 } from "@tearleads/core";
-import { getRustSliceViewModelClient } from "../../utils/rustViewModels";
 
 /** One replayed stop: the document as it was, and what that stop changed. */
 export interface ShownDocumentHistoryStop {

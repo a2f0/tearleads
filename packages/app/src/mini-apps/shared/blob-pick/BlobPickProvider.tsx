@@ -1,3 +1,4 @@
+import { getAttachmentSlotAccept } from "@tearleads/app-domain/document-types/shared/documentAttachmentUtils";
 import type {
   BlobInfo,
   BlobInfoInput,
@@ -21,7 +22,6 @@ import {
   DocumentBlobPickProvider,
   type DocumentBlobPickRequest,
 } from "../../../document-types/shared/DocumentBlobPickContext";
-import { getAttachmentSlotAccept } from "../../../document-types/shared/documentAttachmentUtils";
 import {
   type BlobPickEvent,
   type BlobPickTarget,

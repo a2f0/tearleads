@@ -1,9 +1,9 @@
-import type { CalendarSearchResultRow } from "@tearleads/client-sdk";
-import { resolveCalendarItemColorCssVar } from "../../../document-types/calendar/calendarColors";
+import { resolveCalendarItemColorCssVar } from "@tearleads/app-domain/document-types/calendar/calendarColors";
 import {
   type CalendarOccurrence,
   resolveRepresentativeOccurrence,
-} from "../../../document-types/calendar/calendarRecurrence";
+} from "@tearleads/app-domain/document-types/calendar/calendarRecurrence";
+import type { CalendarSearchResultRow } from "@tearleads/client-sdk";
 
 export type CalendarSearchSortMode = "date" | "relevance";
 

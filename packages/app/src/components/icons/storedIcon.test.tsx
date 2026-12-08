@@ -1,4 +1,8 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import {
+  CONTACTS_CONTAINER_ICON,
+  EXPLORER_TRASH_CONTAINER_ICON,
+} from "@tearleads/app-domain/stores/systemContainers";
 import { cleanup, render, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import type { IconGlyph } from "./iconGlyph";
@@ -6,7 +10,11 @@ import type { IconPack } from "./iconPack";
 import { createTestIconPack } from "./iconPack.testFixtures";
 import { IconPackContext } from "./iconPackContext";
 import { PHOSPHOR_ICON_PACK } from "./packs/phosphor/phosphorPack";
-import { getStoredIconComponent, themeIconId } from "./storedIcon";
+import {
+  getStoredIconComponent,
+  type ThemeIconId,
+  themeIconId,
+} from "./storedIcon";
 import { FolderIcon, TrashIcon } from "./themedIcons";
 
 afterEach(cleanup);
@@ -75,6 +83,22 @@ describe("stored icon ids", () => {
     const Trash = resolve("theme:trash");
     const view = render(withActivePack(TEST_PACK, <Trash />));
     expect(drawn(view)).toEqual({ glyph: "trash", pack: "test" });
+  });
+
+  test("system-container icon constants stay valid theme icon ids", () => {
+    const iconIds: ReadonlyArray<ThemeIconId> = [
+      CONTACTS_CONTAINER_ICON,
+      EXPLORER_TRASH_CONTAINER_ICON,
+    ];
+    for (const iconId of iconIds) {
+      const Glyph = resolve(iconId, FolderIcon);
+      const view = render(withActivePack(TEST_PACK, <Glyph />));
+      expect(drawn(view)).toEqual({
+        glyph: iconId.slice("theme:".length),
+        pack: "test",
+      });
+      view.unmount();
+    }
   });
 
   test("pack ids draw from their own pack whichever pack is active", async () => {

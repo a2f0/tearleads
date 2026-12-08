@@ -1,6 +1,6 @@
+import { getRustSliceViewModelClient } from "@tearleads/app-domain/utils/rustViewModels";
 import type { DocumentSummary } from "@tearleads/client-sdk";
 import { DocSummaryLoadEventKind, DocSummaryLoadStatus } from "@tearleads/core";
-import { getRustSliceViewModelClient } from "../../utils/rustViewModels";
 
 /**
  * The summary of a document a route names by local id, tagged with the load

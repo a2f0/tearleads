@@ -1,4 +1,7 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
+import type { DocumentAttachmentUpload } from "@tearleads/app-domain/document-types/shared/documentAttachmentUtils";
+import { readEquipmentFields } from "@tearleads/app-domain/document-types/shared/equipmentDocumentDefinition";
+import { toolDocumentProjectorDefinition } from "@tearleads/app-domain/document-types/tool/toolDocumentDefinition";
 import {
   type BlobInfo,
   createDomainScope,
@@ -9,13 +12,10 @@ import type { PropsWithChildren } from "react";
 import { LogProvider } from "../../providers/logging/LogProvider";
 import * as Runtime from "../../providers/sdk/TearleadsProvider";
 import * as Documents from "../../stores/documents/DocumentsProvider";
-import { toolDocumentProjectorDefinition } from "../tool/toolDocumentDefinition";
 import {
   DocumentBlobPickProvider,
   type DocumentBlobPickRequest,
 } from "./DocumentBlobPickContext";
-import type { DocumentAttachmentUpload } from "./documentAttachmentUtils";
-import { readEquipmentFields } from "./equipmentDocumentDefinition";
 import { useAttachedStructuredDocument } from "./useAttachedStructuredDocument";
 
 afterEach(cleanup);

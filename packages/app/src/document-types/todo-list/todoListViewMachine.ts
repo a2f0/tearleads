@@ -1,5 +1,5 @@
+import { getRustDocumentProjectorClient } from "@tearleads/app-domain/utils/rustViewModels";
 import { TodoListViewEventKind, TodoListViewStatus } from "@tearleads/core";
-import { getRustDocumentProjectorClient } from "../../utils/rustViewModels";
 
 /**
  * What the to-do list view is doing besides showing the list.

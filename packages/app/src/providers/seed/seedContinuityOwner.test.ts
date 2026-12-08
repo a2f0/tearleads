@@ -1,4 +1,8 @@
 import { afterEach, expect, test } from "bun:test";
+import { openReadyContainerTree } from "@tearleads/app-domain/document-types/continuity/contactsContainer";
+import type { ContinuityAssetReader } from "@tearleads/app-domain/document-types/continuity/continuityAssets";
+import { captureContinuityScope } from "@tearleads/app-domain/document-types/continuity/continuityScope";
+import type { SeedProgressUpdate } from "@tearleads/app-domain/providers/seed/seedSession";
 import { getOrCreateDomainSyncCoordinator } from "@tearleads/client-sdk";
 import { createIdentitySeedPhrase, sha256Hex } from "@tearleads/crypto";
 import { createTestExecSql } from "@tearleads/test-utils";
@@ -8,11 +12,7 @@ import {
   resetMockServer,
   useTestApiAppHandlers,
 } from "../../../test/helpers/msw/server";
-import { openReadyContainerTree } from "../../document-types/continuity/contactsContainer";
-import type { ContinuityAssetReader } from "../../document-types/continuity/continuityAssets";
-import { captureContinuityScope } from "../../document-types/continuity/continuityScope";
 import { runBrowserContinuitySeed } from "./browserSeedExecution";
-import type { SeedProgressUpdate } from "./seedSession";
 
 afterEach(resetMockServer, MOCK_SERVER_RESET_TIMEOUT_MS);
 

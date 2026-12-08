@@ -1,18 +1,18 @@
+import {
+  findTrashSystemContainerSlot,
+  getExplorerVisibleSystemSlots,
+  resolveActiveUserSystemContainerSlot,
+} from "@tearleads/app-domain/stores/explorer/ExplorerSystemContainers";
+import {
+  type BuiltInSystemContainer,
+  deriveBuiltInSystemContainers,
+  findUserSystemContainer,
+} from "@tearleads/app-domain/stores/systemContainers";
 import type { ContainerNode } from "@tearleads/client-sdk";
 import type { ContainerSystemSlot } from "@tearleads/validators/containerSystemSlot";
 import { useMemo } from "react";
 import { useUserSystemContainers } from "../../providers/system-bootstrap/UserSystemContainersProvider";
 import { useAsyncDerivedState } from "../../utils/useAsyncDerivedState";
-import {
-  type BuiltInSystemContainer,
-  deriveBuiltInSystemContainers,
-  findUserSystemContainer,
-} from "../systemContainers";
-import {
-  findTrashSystemContainerSlot,
-  getExplorerVisibleSystemSlots,
-  resolveActiveUserSystemContainerSlot,
-} from "./ExplorerSystemContainers";
 
 interface ExplorerSystemProvisioning {
   builtInSystemContainers: ReadonlyArray<BuiltInSystemContainer>;

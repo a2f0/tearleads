@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
+import type { DocumentAttachmentSlot } from "@tearleads/app-domain/document-types/shared/documentAttachmentUtils";
 import type { DocumentAttachment } from "@tearleads/client-sdk";
 import { cleanup, fireEvent, render } from "@testing-library/react";
 import { DocumentAttachmentSlots } from "./DocumentAttachmentSlots";
@@ -6,7 +7,6 @@ import {
   DocumentBlobOpenProvider,
   type DocumentBlobOpenRequest,
 } from "./DocumentBlobOpenContext";
-import type { DocumentAttachmentSlot } from "./documentAttachmentUtils";
 
 afterEach(cleanup);
 

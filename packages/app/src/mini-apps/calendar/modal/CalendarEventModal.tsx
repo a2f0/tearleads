@@ -1,3 +1,8 @@
+import { CALENDAR_DOCUMENT_KIND } from "@tearleads/app-domain/document-types/calendar/calendarDocumentDefinition";
+import {
+  type CalendarEventDraft,
+  createEmptyCalendarEventDraft,
+} from "@tearleads/app-domain/document-types/calendar/calendarEventFields";
 import type { CalendarItemRow, CalendarSourceRow } from "@tearleads/client-sdk";
 import {
   type Dispatch,
@@ -19,11 +24,6 @@ import {
 } from "../../../components/mini-app/MiniAppLayout";
 import { CalendarDeleteDialog } from "../../../document-types/calendar/CalendarDocumentParts";
 import { CalendarEventForm } from "../../../document-types/calendar/CalendarEventForm";
-import { CALENDAR_DOCUMENT_KIND } from "../../../document-types/calendar/calendarDocumentDefinition";
-import {
-  type CalendarEventDraft,
-  createEmptyCalendarEventDraft,
-} from "../../../document-types/calendar/calendarEventFields";
 import { useCalendarDocument } from "../../../document-types/calendar/useCalendarDocument";
 import { DocumentsProvider } from "../../../stores/documents/DocumentsProvider";
 import { CALENDAR_LABELS } from "../labels";

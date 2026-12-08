@@ -1,3 +1,4 @@
+import type { BuiltInSystemContainer } from "@tearleads/app-domain/stores/systemContainers";
 import type {
   ContainerNode,
   ContainerShareAccessLevel,
@@ -6,7 +7,6 @@ import type {
   PurgeOptions,
   ReconciliationService,
 } from "@tearleads/client-sdk";
-import type { BuiltInSystemContainer } from "../../../stores/systemContainers";
 
 export interface ExplorerModelExplorer {
   builtInSystemContainers: ReadonlyArray<BuiltInSystemContainer>;

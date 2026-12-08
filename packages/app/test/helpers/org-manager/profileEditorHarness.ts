@@ -1,4 +1,5 @@
 import { expect, spyOn } from "bun:test";
+import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "@tearleads/app-domain/document-types/projectors";
 import {
   type ContainerNode,
   defaultDocumentsPersistence,
@@ -11,7 +12,6 @@ import {
 } from "@tearleads/client-sdk";
 import { createTestExecSql } from "@tearleads/test-utils";
 import { useSyncExternalStore } from "react";
-import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "../../../src/document-types/projectors";
 import * as SdkProvider from "../../../src/providers/sdk/TearleadsProvider";
 import * as OrgManagerProvider from "../../../src/stores/org-manager/OrgManagerProvider";
 

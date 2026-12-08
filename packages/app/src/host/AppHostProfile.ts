@@ -1,4 +1,8 @@
 import {
+  getRustRuntimeViewModelClient,
+  unwrapRustViewModelInvalidArgument,
+} from "@tearleads/app-domain/utils/rustViewModels";
+import {
   CorePaneRuntimePolicy,
   CorePreferredNavigationMode,
 } from "@tearleads/core";
@@ -8,10 +12,6 @@ import type {
   WindowingAppWindows,
 } from "@tearleads/windowing";
 import { APP_THEMES, type ThemeId } from "../theme/themes";
-import {
-  getRustRuntimeViewModelClient,
-  unwrapRustViewModelInvalidArgument,
-} from "../utils/rustViewModels";
 
 export type PaneRuntimePolicy = "shared" | "isolated";
 

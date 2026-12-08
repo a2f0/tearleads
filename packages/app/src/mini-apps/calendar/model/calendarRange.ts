@@ -3,7 +3,7 @@ import {
   diffDaysIso,
   MAX_CALENDAR_ISO_DATE,
   MIN_CALENDAR_ISO_DATE,
-} from "../../../document-types/calendar/calendarRecurrence";
+} from "@tearleads/app-domain/document-types/calendar/calendarRecurrence";
 
 export { MAX_CALENDAR_ISO_DATE, MIN_CALENDAR_ISO_DATE };
 

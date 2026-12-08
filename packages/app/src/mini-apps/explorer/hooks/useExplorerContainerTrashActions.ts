@@ -1,3 +1,7 @@
+import {
+  isExplorerContainerUnderTrash,
+  resolveExplorerDeleteTrashTarget,
+} from "@tearleads/app-domain/stores/explorer/ExplorerSystemContainers";
 import type {
   DocumentSummary,
   PurgeDocumentResult,
@@ -5,10 +9,6 @@ import type {
 import { ContainerPathTooDeepError } from "@tearleads/client-sdk";
 import { useCallback, useLayoutEffect, useRef } from "react";
 import type { RuntimeSnapshot } from "../../../providers/sdk/TearleadsProvider";
-import {
-  isExplorerContainerUnderTrash,
-  resolveExplorerDeleteTrashTarget,
-} from "../../../stores/explorer/ExplorerSystemContainers";
 import {
   resolveDeleteToTrashTarget,
   TrashUnavailableError,

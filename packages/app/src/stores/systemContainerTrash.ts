@@ -1,16 +1,16 @@
+import {
+  isExplorerContainerUnderTrash,
+  resolveExplorerDeleteTrashTarget,
+} from "@tearleads/app-domain/stores/explorer/ExplorerSystemContainers";
+import {
+  EXPLORER_TRASH_CONTAINER_ICON,
+  EXPLORER_TRASH_CONTAINER_NAME,
+} from "@tearleads/app-domain/stores/systemContainers";
 import type {
   ContainerContentsStore,
   ContainerNode,
 } from "@tearleads/client-sdk";
 import type { ContainerSystemSlot } from "@tearleads/validators/containerSystemSlot";
-import {
-  isExplorerContainerUnderTrash,
-  resolveExplorerDeleteTrashTarget,
-} from "./explorer/ExplorerSystemContainers";
-import {
-  EXPLORER_TRASH_CONTAINER_ICON,
-  EXPLORER_TRASH_CONTAINER_NAME,
-} from "./systemContainers";
 
 // deferRemoteBootstrap creates the Trash locally so a not-yet-synced /
 // payment-lapsed org still gets one; adding deferRemoteSync would suppress the

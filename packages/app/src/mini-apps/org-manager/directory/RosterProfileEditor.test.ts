@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import {
   getRosterProfileDisplayName,
   getRosterProfileDocumentRelinkInput,
-} from "../../../stores/org-manager/profileDocuments";
+} from "@tearleads/app-domain/stores/org-manager/profileDocuments";
 
 test("roster profile editor relinks cached profile records to the profile container", () => {
   expect(

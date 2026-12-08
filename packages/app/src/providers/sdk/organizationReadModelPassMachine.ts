@@ -1,8 +1,8 @@
+import { getRustRuntimeViewModelClient } from "@tearleads/app-domain/utils/rustViewModels";
 import {
   ReconciliationPassEventKind,
   ReconciliationPassStatus,
 } from "@tearleads/core";
-import { getRustRuntimeViewModelClient } from "../../utils/rustViewModels";
 import {
   isSameOrganizationReadModelScope,
   type OrganizationReadModelScope,

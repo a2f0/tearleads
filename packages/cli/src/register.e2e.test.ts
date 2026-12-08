@@ -3,6 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { initializeApiDatabase, routeApp } from "@tearleads/api/test-runtime";
+import { PROVISIONED_SYSTEM_CONTAINER_SPECS } from "@tearleads/app-domain/provisionedSystemContainers";
 import {
   createMemoryBlobStore,
   LEGAL_DOCUMENT_URLS,
@@ -10,7 +11,6 @@ import {
   Tearleads,
 } from "@tearleads/client-sdk";
 import { createIdentitySeedPhrase } from "@tearleads/crypto";
-import { PROVISIONED_SYSTEM_CONTAINER_SPECS } from "app/host/provisionedSystemContainers";
 import { runCli } from "./cli";
 import { serveCliTestApi, testContext } from "./cli.testUtils";
 import { loadFolderTree } from "./folderTree";

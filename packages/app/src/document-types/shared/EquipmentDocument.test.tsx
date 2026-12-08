@@ -1,15 +1,15 @@
 import { afterEach, expect, test } from "bun:test";
-import { cleanup, fireEvent, render } from "@testing-library/react";
-import { WithWindowToolbar } from "../../../test/helpers/windowToolbarProbe";
 import {
   APPLIANCE_TYPE_OPTIONS,
   applianceDocumentProjectorDefinition,
-} from "../appliance/applianceDocumentDefinition";
+} from "@tearleads/app-domain/document-types/appliance/applianceDocumentDefinition";
+import type { EquipmentDocumentFields } from "@tearleads/app-domain/document-types/shared/equipmentDocumentDefinition";
+import { cleanup, fireEvent, render } from "@testing-library/react";
+import { WithWindowToolbar } from "../../../test/helpers/windowToolbarProbe";
 import {
   EquipmentDocumentFieldsPane,
   EquipmentFields,
 } from "./EquipmentDocument";
-import type { EquipmentDocumentFields } from "./equipmentDocumentDefinition";
 
 afterEach(cleanup);
 

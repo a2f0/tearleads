@@ -28,6 +28,7 @@ import { miniAppNames } from "./subsystems";
 import { findWorkspaceRegistryViolations } from "./workspaceRegistryContract";
 
 const appSrc = packageSourcePath.app;
+const appDomainSrc = packageSourcePath.appDomain;
 const sdkSrc = packageSourcePath.clientSdk;
 const appPresentationEntryPoints = [
   `${appSrc}/components`,
@@ -36,9 +37,7 @@ const appPresentationEntryPoints = [
   `${appSrc}/shell`,
   `${appSrc}/tray-apps`,
 ];
-const appDocumentProjectionSourcePaths = new Set([
-  `${appSrc}/document-types/projectors.ts`,
-]);
+const appDomainSourceEntryPoints = [appDomainSrc];
 const appMiniAppBusSourcePath = `${appSrc}/mini-apps/shared/bus/bus.tsx`;
 const appPaneProviderSourcePath = `${appSrc}/shell/pane/runtime/PaneProvider.tsx`;
 const appTearleadsSubscriptionHelperPath = `${appSrc}/providers/sdk/useTearleadsSubscription.ts`;
@@ -75,15 +74,6 @@ const clientSdkPrefixedFacadeAliasPattern =
 // As a substring match it can over-match inside larger identifiers (accepted).
 const clientSdkProductUiVocabularyPattern =
   /\b(?:Explorer|MiniApp|OrgManager|explorer|mini-apps?|org-manager)/;
-
-async function listAppPresentationSourceFiles(
-  dirPath: string,
-): Promise<string[]> {
-  const productionSourceFiles = await listProductionSourceFiles(dirPath);
-  return productionSourceFiles.filter(
-    (filePath) => !appDocumentProjectionSourcePaths.has(filePath),
-  );
-}
 
 async function listAppSourceFilesOutsideTearleadsSubscriptionHelper(
   dirPath: string,
@@ -161,11 +151,18 @@ function isPaneRuntimeProviderBypassImport(specifier: string): boolean {
 const architectureChecks: ArchitectureCheck[] = [
   createSourceTextCheck({
     entryPoints: appPresentationEntryPoints,
-    listFiles: listAppPresentationSourceFiles,
+    listFiles: listProductionSourceFiles,
     message:
       "App presentation files should go through stores or providers instead of accepting, passing, or importing raw ExecSql values.",
     name: "app-presentation-does-not-thread-raw-sql-executors",
     pattern: rawSqlExecutorPattern,
+  }),
+  createModuleSpecifierCheck({
+    entryPoints: appDomainSourceEntryPoints,
+    matches: isReactImport,
+    message:
+      "Headless app-domain source must stay React-free so the CLI and non-React hosts can consume it directly.",
+    name: "app-domain-source-does-not-import-react",
   }),
   createModuleSpecifierCheck({
     entryPoints: clientSdkSourceEntryPoints,

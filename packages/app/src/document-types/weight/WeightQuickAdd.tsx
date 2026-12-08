@@ -1,11 +1,11 @@
+import {
+  isValidWeightMeasurement,
+  type WeightUnit,
+} from "@tearleads/app-domain/document-types/weight/weightDocumentDefinition";
 import { TrackerInputField } from "../shared/TrackerFormControls";
 import { TrackerQuickAdd } from "../shared/TrackerQuickAdd";
 import { currentTrackerDateTime } from "../shared/trackerValues";
 import type { AddTrackerRow } from "../shared/useSavedTrackerRows";
-import {
-  isValidWeightMeasurement,
-  type WeightUnit,
-} from "./weightDocumentDefinition";
 
 export interface WeightQuickEntry {
   measuredAt: string;

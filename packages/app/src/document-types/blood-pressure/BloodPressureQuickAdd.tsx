@@ -1,8 +1,8 @@
+import { isValidBloodPressureMeasurement } from "@tearleads/app-domain/document-types/blood-pressure/bloodPressureDocumentDefinition";
 import { TrackerInputField } from "../shared/TrackerFormControls";
 import { TrackerQuickAdd } from "../shared/TrackerQuickAdd";
 import { currentTrackerDateTime } from "../shared/trackerValues";
 import type { AddTrackerRow } from "../shared/useSavedTrackerRows";
-import { isValidBloodPressureMeasurement } from "./bloodPressureDocumentDefinition";
 
 export interface BloodPressureQuickReading {
   diastolic: string;

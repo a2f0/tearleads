@@ -1,8 +1,8 @@
+import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "@tearleads/app-domain/document-types/projectors";
 import {
   type ContainerItemRow,
   getStoredDocumentTypeLabel,
 } from "@tearleads/client-sdk";
-import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "../../../document-types/projectors";
 
 export const SHARED_ITEM_LABELS = {
   columnsMenuButton: "Columns",

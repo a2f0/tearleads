@@ -1,3 +1,5 @@
+import { contactProjection } from "@tearleads/app-domain/document-projectors/contactProjectionSchema";
+import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "@tearleads/app-domain/document-types/projectors";
 import {
   DOCUMENTS_APP_KIND,
   defaultDocumentsPersistence,
@@ -10,9 +12,7 @@ import {
   getSQLitePersistenceRuntime,
 } from "@tearleads/client-sdk/sqlite";
 import { and, eq } from "drizzle-orm";
-import { contactProjection } from "../../document-projectors/contactProjectionSchema";
 import type { ContactEntry } from "../../document-types/contact/contactDocumentModel";
-import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "../../document-types/projectors";
 
 const contactProjectionSchemaPromises = new WeakMap<ExecSql, Promise<void>>();
 

@@ -1,14 +1,14 @@
 import {
+  isAutomaticBlobPreviewAllowed,
+  readAutomaticPreviewBlobBytes,
+} from "@tearleads/app-domain/document-types/shared/documentAttachmentUtils";
+import {
   type BlobStore,
   type DocumentAttachment,
   isDatabaseUnavailableError,
 } from "@tearleads/client-sdk";
 import { useEffect, useMemo, useState } from "react";
 import { MiniAppImageViewer } from "../../components/mini-app/MiniAppLayout";
-import {
-  isAutomaticBlobPreviewAllowed,
-  readAutomaticPreviewBlobBytes,
-} from "./documentAttachmentUtils";
 import {
   getMediaPreviewKind,
   isPreviewableMediaMimeType,

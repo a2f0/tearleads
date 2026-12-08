@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
+import { AUTOMATIC_BLOB_PREVIEW_MAX_BYTES } from "@tearleads/app-domain/document-types/shared/documentAttachmentUtils";
 import type { BlobStore, DocumentAttachment } from "@tearleads/client-sdk";
 import { cleanup, renderHook, waitFor } from "@testing-library/react";
-import { AUTOMATIC_BLOB_PREVIEW_MAX_BYTES } from "./documentAttachmentUtils";
 import { useFileDocumentMediaPreview } from "./FileDocumentPreview";
 
 // The document intent records a small image...

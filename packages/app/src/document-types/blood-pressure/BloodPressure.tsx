@@ -1,3 +1,12 @@
+import {
+  BLOOD_PRESSURE_DIASTOLIC_FIELD,
+  BLOOD_PRESSURE_DOCUMENT_KIND,
+  BLOOD_PRESSURE_MEASURED_AT_FIELD,
+  BLOOD_PRESSURE_NOTES_FIELD,
+  BLOOD_PRESSURE_PULSE_FIELD,
+  BLOOD_PRESSURE_SYSTOLIC_FIELD,
+  BLOOD_PRESSURE_TRACKER_NAME_FIELD,
+} from "@tearleads/app-domain/document-types/blood-pressure/bloodPressureDocumentDefinition";
 import { useId } from "react";
 import type { RowWriterResolver } from "../../stores/documents/useDocumentRowWriters";
 import { StructuredDocument } from "../shared/StructuredDocument";
@@ -17,15 +26,6 @@ import {
 } from "./BloodPressureQuickAdd";
 import { BloodPressureReadingReadRow } from "./BloodPressureReadRow";
 import { BloodPressureReadTable } from "./BloodPressureReadTable";
-import {
-  BLOOD_PRESSURE_DIASTOLIC_FIELD,
-  BLOOD_PRESSURE_DOCUMENT_KIND,
-  BLOOD_PRESSURE_MEASURED_AT_FIELD,
-  BLOOD_PRESSURE_NOTES_FIELD,
-  BLOOD_PRESSURE_PULSE_FIELD,
-  BLOOD_PRESSURE_SYSTOLIC_FIELD,
-  BLOOD_PRESSURE_TRACKER_NAME_FIELD,
-} from "./bloodPressureDocumentDefinition";
 import {
   type BloodPressureReadingRow,
   toBloodPressureReadingRows,

@@ -1,9 +1,9 @@
-import type { BlobStore } from "@tearleads/client-sdk";
-import { useEffect, useRef, useState } from "react";
 import {
   isAutomaticBlobPreviewAllowed,
   readAutomaticPreviewBlobBytes,
-} from "../documentAttachmentUtils";
+} from "@tearleads/app-domain/document-types/shared/documentAttachmentUtils";
+import type { BlobStore } from "@tearleads/client-sdk";
+import { useEffect, useRef, useState } from "react";
 import type { DocumentAvatarRef } from "./documentAvatarRef";
 
 /** One document, keyed by its local id, and the avatar it has chosen. */

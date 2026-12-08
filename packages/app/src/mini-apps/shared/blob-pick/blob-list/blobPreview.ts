@@ -1,9 +1,9 @@
-import type { BlobInfo, BlobStore } from "@tearleads/client-sdk";
-import { useEffect, useState } from "react";
 import {
   isAutomaticBlobPreviewAllowed,
   isImageDocumentAttachmentBlob,
-} from "../../../../document-types/shared/documentAttachmentUtils";
+} from "@tearleads/app-domain/document-types/shared/documentAttachmentUtils";
+import type { BlobInfo, BlobStore } from "@tearleads/client-sdk";
+import { useEffect, useState } from "react";
 import { unknownErrorMessage } from "../../../../utils/unknownErrorMessage";
 
 const BLOB_TEXT_PREVIEW_LIMIT = 64 * 1024;

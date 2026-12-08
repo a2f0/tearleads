@@ -1,20 +1,20 @@
 import { expect, test } from "bun:test";
 import { initializeApiDatabase, routeApp } from "@tearleads/api/test-runtime";
 import {
-  addDocumentAttachments,
-  type DocumentStore,
-  deriveStableDocumentId,
-  writeStoredDocumentFields,
-} from "@tearleads/client-sdk";
-import {
   APP_DOCUMENT_PROJECTOR_DEFINITIONS,
   continuityDocuments,
   continuitySeedTag,
   ensureContactsContainer,
   prepareContinuityAttachments,
-} from "app/continuity";
-import { loadContinuityAssets } from "app/continuity/node";
-import { resolveSeedAccount, seedLocalId } from "app/seed";
+} from "@tearleads/app-domain/continuity";
+import { loadContinuityAssets } from "@tearleads/app-domain/continuity/node";
+import { resolveSeedAccount, seedLocalId } from "@tearleads/app-domain/seed";
+import {
+  addDocumentAttachments,
+  type DocumentStore,
+  deriveStableDocumentId,
+  writeStoredDocumentFields,
+} from "@tearleads/client-sdk";
 import { runCli } from "./cli";
 import {
   saveTestIdentity,

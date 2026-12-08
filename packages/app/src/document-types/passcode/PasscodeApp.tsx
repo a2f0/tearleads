@@ -1,3 +1,8 @@
+import {
+  PASSCODE_DOCUMENT_KIND,
+  type PasscodeDocumentFields,
+  readPasscodeFieldValues,
+} from "@tearleads/app-domain/document-types/passcode/passcodeDocumentDefinition";
 import { useMemo } from "react";
 import { createDocumentTypeApp } from "../shared/createDocumentTypeApp";
 import {
@@ -8,11 +13,6 @@ import { useTrackerDocument } from "../shared/useTrackerDocument";
 import { PasscodeEditView } from "./PasscodeEditView";
 import { PasscodeReadView } from "./PasscodeReadView";
 import { toPasscodeAttributes } from "./passcodeAttributes";
-import {
-  PASSCODE_DOCUMENT_KIND,
-  type PasscodeDocumentFields,
-  readPasscodeFieldValues,
-} from "./passcodeDocumentDefinition";
 import "./Passcode.css";
 
 function Passcode(params: {

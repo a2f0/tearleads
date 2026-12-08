@@ -1,5 +1,11 @@
 import { expect, test } from "bun:test";
 import {
+  PASSCODE_DOCUMENT_KIND,
+  PASSCODE_FIELD_KEYS,
+  passcodeDocumentProjectorDefinition,
+} from "@tearleads/app-domain/document-types/passcode/passcodeDocumentDefinition";
+import { APP_DOCUMENT_PROJECTOR_DEFINITIONS as projectors } from "@tearleads/app-domain/document-types/projectors";
+import {
   type DocumentProjection,
   type DocumentRowSummary,
   initializeStoredDocumentKind,
@@ -7,13 +13,7 @@ import {
   writeStoredDocumentFields,
 } from "@tearleads/client-sdk";
 import { createDocument } from "@tearleads/loro";
-import { APP_DOCUMENT_PROJECTOR_DEFINITIONS as projectors } from "../projectors";
 import { formatPasscodeExpiry } from "./passcodeAttributes";
-import {
-  PASSCODE_DOCUMENT_KIND,
-  PASSCODE_FIELD_KEYS,
-  passcodeDocumentProjectorDefinition,
-} from "./passcodeDocumentDefinition";
 
 function project(
   structuredFields: Record<string, string>,

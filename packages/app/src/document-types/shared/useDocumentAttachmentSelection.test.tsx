@@ -1,12 +1,12 @@
 import { afterEach, expect, test } from "bun:test";
-import { act, cleanup, renderHook } from "@testing-library/react";
-import type { PropsWithChildren } from "react";
-import { LogProvider } from "../../providers/logging/LogProvider";
-import { toolDocumentProjectorDefinition } from "../tool/toolDocumentDefinition";
 import {
   type DocumentAttachmentUpload,
   expandAttachmentSlots,
-} from "./documentAttachmentUtils";
+} from "@tearleads/app-domain/document-types/shared/documentAttachmentUtils";
+import { toolDocumentProjectorDefinition } from "@tearleads/app-domain/document-types/tool/toolDocumentDefinition";
+import { act, cleanup, renderHook } from "@testing-library/react";
+import type { PropsWithChildren } from "react";
+import { LogProvider } from "../../providers/logging/LogProvider";
 import { useDocumentAttachmentSelection } from "./useDocumentAttachmentSelection";
 
 afterEach(cleanup);

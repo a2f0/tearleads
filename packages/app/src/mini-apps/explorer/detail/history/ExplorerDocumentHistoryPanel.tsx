@@ -1,3 +1,4 @@
+import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "@tearleads/app-domain/document-types/projectors";
 import {
   DEFAULT_DOCUMENT_KIND,
   type DocumentSummary,
@@ -11,7 +12,6 @@ import {
   MiniAppPanel,
   MiniAppStatus,
 } from "../../../../components/mini-app/MiniAppLayout";
-import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "../../../../document-types/projectors";
 import { getDocumentTypeDefinition } from "../../../../document-types/registry";
 import { useTearleads } from "../../../../providers/sdk/TearleadsProvider";
 import { localDocumentHistory } from "../../../../stores/document-history/documentHistoryMachine";

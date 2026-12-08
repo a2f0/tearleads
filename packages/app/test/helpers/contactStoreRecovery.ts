@@ -1,3 +1,4 @@
+import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "@tearleads/app-domain/document-types/projectors";
 import {
   createDocumentsWorkflowRuntime,
   defaultDocumentsPersistence,
@@ -5,7 +6,6 @@ import {
   subscribeToPersistedDocuments,
 } from "@tearleads/client-sdk";
 import { createMockApiClient } from "@tearleads/test-utils";
-import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "../../src/document-types/projectors";
 import {
   type ContactsRuntime,
   getSelfContactLocalId,

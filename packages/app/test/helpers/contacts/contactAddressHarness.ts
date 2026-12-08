@@ -1,10 +1,10 @@
+import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "@tearleads/app-domain/document-types/projectors";
 import type { DocumentStore } from "@tearleads/client-sdk";
 import {
   createDocumentsWorkflowRuntime,
   openDocumentStore,
 } from "@tearleads/client-sdk";
 import { createMockApiClient } from "@tearleads/test-utils";
-import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "../../../src/document-types/projectors";
 import {
   createContactsStore,
   getSelfContactLocalId,

@@ -1,3 +1,8 @@
+import { TODO_ITEM_FIELDS } from "@tearleads/app-domain/document-types/todo-list/todoItemFields";
+import {
+  TODO_LIST_DOCUMENT_KIND,
+  type TodoListDocumentFields,
+} from "@tearleads/app-domain/document-types/todo-list/todoListDocumentDefinition";
 import { isDatabaseUnavailableError } from "@tearleads/client-sdk";
 import { useCallback, useMemo, useRef } from "react";
 import { useLog } from "../../providers/logging/LogProvider";
@@ -5,16 +10,11 @@ import { useDocument } from "../../stores/documents/DocumentsProvider";
 import { useDocumentRowWriters } from "../../stores/documents/useDocumentRowWriters";
 import { useDocumentRowEditing } from "../shared/useDocumentRowEditing";
 import { planAddItem, type TodoRowWrite } from "./todoItemActions";
-import { TODO_ITEM_FIELDS } from "./todoItemFields";
 import {
   buildTodoListModel,
   type TodoListModel,
   type TodoSortMode,
 } from "./todoItems";
-import {
-  TODO_LIST_DOCUMENT_KIND,
-  type TodoListDocumentFields,
-} from "./todoListDocumentDefinition";
 
 type TodoDocument = ReturnType<typeof useDocument>;
 type RowOverlay = ReturnType<typeof useDocumentRowEditing>;

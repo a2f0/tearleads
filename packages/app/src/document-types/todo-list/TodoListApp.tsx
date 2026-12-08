@@ -1,3 +1,4 @@
+import { TODO_LIST_DOCUMENT_KIND } from "@tearleads/app-domain/document-types/todo-list/todoListDocumentDefinition";
 import { createDocumentTypeApp } from "../shared/createDocumentTypeApp";
 import { StructuredDocument } from "../shared/StructuredDocument";
 import type { TodoRowContext } from "./TodoItemRow";
@@ -10,7 +11,6 @@ import {
   TodoListToolbar,
 } from "./TodoListParts";
 import { TodoQuickAdd } from "./TodoQuickAdd";
-import { TODO_LIST_DOCUMENT_KIND } from "./todoListDocumentDefinition";
 import { useTodoListController } from "./useTodoListController";
 import "./TodoList.css";
 

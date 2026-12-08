@@ -1,5 +1,5 @@
+import { readAutomaticPreviewBlobBytes } from "@tearleads/app-domain/document-types/shared/documentAttachmentUtils";
 import type { BlobStore } from "@tearleads/client-sdk";
-import { readAutomaticPreviewBlobBytes } from "./documentAttachmentUtils";
 
 /** Filesystem reads previews may have outstanding at once, across documents. */
 export const PREVIEW_READ_PERMITS = 4;

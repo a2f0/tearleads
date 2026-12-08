@@ -1,3 +1,9 @@
+import {
+  PASSCODE_ATTRIBUTE_NAME_FIELD,
+  PASSCODE_ATTRIBUTE_PROTECTED,
+  PASSCODE_ATTRIBUTE_PROTECTED_FIELD,
+  PASSCODE_ATTRIBUTE_VALUE_FIELD,
+} from "@tearleads/app-domain/document-types/passcode/passcodeDocumentDefinition";
 import { useId } from "react";
 import { PlusIcon, TrashIcon } from "../../components/icons/themedIcons";
 import { MiniAppInfoSection } from "../../components/mini-app/layout/MiniAppSection";
@@ -10,12 +16,6 @@ import {
   newPasscodeAttributeCells,
   type PasscodeAttribute,
 } from "./passcodeAttributes";
-import {
-  PASSCODE_ATTRIBUTE_NAME_FIELD,
-  PASSCODE_ATTRIBUTE_PROTECTED,
-  PASSCODE_ATTRIBUTE_PROTECTED_FIELD,
-  PASSCODE_ATTRIBUTE_VALUE_FIELD,
-} from "./passcodeDocumentDefinition";
 
 export interface PasscodeAttributeOperations {
   addRow: (cells: Readonly<Record<string, string>>) => unknown;

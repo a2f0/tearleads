@@ -1,8 +1,8 @@
-import { MiniAppSelectMenu } from "../../components/mini-app/controls/MiniAppSelectMenu";
 import {
   type DocumentFieldOption,
   getDocumentFieldOptionLabel,
-} from "./documentFieldOptions";
+} from "@tearleads/app-domain/document-types/shared/documentFieldOptions";
+import { MiniAppSelectMenu } from "../../components/mini-app/controls/MiniAppSelectMenu";
 
 const CLEAR_OPTION_LABEL = "None";
 

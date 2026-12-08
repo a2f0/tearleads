@@ -1,9 +1,9 @@
-import type { Tearleads } from "@tearleads/client-sdk";
 import type {
   ExpectedSeedFailure,
   SeedSession,
   SeedTracer,
-} from "./seedSession";
+} from "@tearleads/app-domain/providers/seed/seedSession";
+import type { Tearleads } from "@tearleads/client-sdk";
 
 export interface LiveSeedSessionOptions {
   readonly log?: ((message: string) => void) | undefined;

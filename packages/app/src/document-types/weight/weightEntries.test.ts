@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import type { WeightUnit } from "./weightDocumentDefinition";
+import type { WeightUnit } from "@tearleads/app-domain/document-types/weight/weightDocumentDefinition";
 import type { WeightEntryRow } from "./weightEntries";
 import { formatWeight, formatWeightChange } from "./weightEntries";
 

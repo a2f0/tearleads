@@ -1,4 +1,11 @@
 import { expect, test } from "bun:test";
+import { CONTACT_PHOTOS } from "@tearleads/app-domain/document-types/contact/contactDocumentDefinition";
+import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "@tearleads/app-domain/document-types/projectors";
+import {
+  AVATAR_PHOTO_FIELD,
+  isDocumentPhoto,
+  selectDocumentAvatar,
+} from "@tearleads/app-domain/document-types/shared/documentPhotos";
 import {
   createDocumentStore,
   createDocumentsWorkflowRuntime,
@@ -8,13 +15,6 @@ import { generateKemSeedAndKeyPair } from "@tearleads/crypto";
 import { createMockApiClient } from "@tearleads/test-utils";
 import { createSqlRuntimeBase } from "../../../test/helpers/createSqlRuntime";
 import { waitForCondition } from "../../../test/helpers/waitForCondition";
-import { CONTACT_PHOTOS } from "../../document-types/contact/contactDocumentDefinition";
-import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "../../document-types/projectors";
-import {
-  AVATAR_PHOTO_FIELD,
-  isDocumentPhoto,
-  selectDocumentAvatar,
-} from "../../document-types/shared/documentPhotos";
 import { type ContactsRuntime, createContactsStore } from "./contactStore";
 
 const CONTACTS_CONTAINER_ID = "builtin-contacts-container";

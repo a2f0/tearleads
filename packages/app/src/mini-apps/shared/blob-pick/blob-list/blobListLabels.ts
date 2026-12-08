@@ -1,4 +1,4 @@
-import type { DocumentAttachmentAccept } from "../../../../document-types/shared/documentAttachmentUtils";
+import type { DocumentAttachmentAccept } from "@tearleads/app-domain/document-types/shared/documentAttachmentUtils";
 
 // Self-contained labels for the shared blob-list surface. Kept independent of
 // any mini-app's label catalog so the surface can render in the Explorer and the

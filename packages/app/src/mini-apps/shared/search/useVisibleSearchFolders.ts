@@ -1,3 +1,8 @@
+import { getVisibleExplorerNodes } from "@tearleads/app-domain/stores/explorer/ExplorerSystemContainers";
+import {
+  CONTACTS_CONTAINER_NAME,
+  isTrashSystemContainerNode,
+} from "@tearleads/app-domain/stores/systemContainers";
 import type { ContainerNode } from "@tearleads/client-sdk";
 import type { ContainerSystemSlot } from "@tearleads/validators/containerSystemSlot";
 import { useMemo } from "react";
@@ -6,12 +11,7 @@ import {
   useTearleadsRuntime,
 } from "../../../providers/sdk/TearleadsProvider";
 import { useTearleadsExternalStoreSnapshot } from "../../../providers/sdk/useTearleadsSubscription";
-import { getVisibleExplorerNodes } from "../../../stores/explorer/ExplorerSystemContainers";
 import { useExplorerSystemProvisioning } from "../../../stores/explorer/useExplorerSystemProvisioning";
-import {
-  CONTACTS_CONTAINER_NAME,
-  isTrashSystemContainerNode,
-} from "../../../stores/systemContainers";
 import { buildSortedContainerSelectOptions } from "../containers/containerTreeModel";
 
 // System containers from outside the current organization that a search still

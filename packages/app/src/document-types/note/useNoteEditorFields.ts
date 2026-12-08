@@ -1,3 +1,7 @@
+import {
+  type DocumentAttachmentSlot,
+  readDocumentAttachmentUpload,
+} from "@tearleads/app-domain/document-types/shared/documentAttachmentUtils";
 import type {
   BlobStore,
   DocumentAttachment,
@@ -22,10 +26,6 @@ import {
 } from "../../stores/documents/DocumentsProvider";
 import { downloadBytesAsFile } from "../../utils/downloadFile";
 import type { AttachmentPreviewNoticeSource } from "../shared/AttachmentPreviewNotice";
-import {
-  type DocumentAttachmentSlot,
-  readDocumentAttachmentUpload,
-} from "../shared/documentAttachmentUtils";
 import { useAttachmentImageUrls } from "../shared/useAttachmentImageUrls";
 import { useBlobPickAttachment } from "../shared/useBlobPickAttachment";
 

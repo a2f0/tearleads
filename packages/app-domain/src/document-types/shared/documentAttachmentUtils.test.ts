@@ -214,7 +214,7 @@ test("file attachment upload preserves the lazy File source", async () => {
   const upload = await readDocumentAttachmentUpload(file);
 
   expect(upload.bytes).toBe(file);
-  expect(upload.mimeType).toBe(file.type);
+  expect(upload.mimeType).toBe("text/plain");
   expect(upload.name).toBe("file.txt");
 });
 

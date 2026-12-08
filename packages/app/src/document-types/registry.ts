@@ -1,3 +1,34 @@
+import { APPLIANCE_DOCUMENT_KIND } from "@tearleads/app-domain/document-types/appliance/applianceDocumentDefinition";
+import { AUDIO_DOCUMENT_KIND } from "@tearleads/app-domain/document-types/audio/audioDocumentDefinition";
+import { BIRTH_CERTIFICATE_DOCUMENT_KIND } from "@tearleads/app-domain/document-types/birth-certificate/birthCertificateDocumentDefinition";
+import { BLOOD_PRESSURE_DOCUMENT_KIND } from "@tearleads/app-domain/document-types/blood-pressure/bloodPressureDocumentDefinition";
+import { CALENDAR_DOCUMENT_KIND } from "@tearleads/app-domain/document-types/calendar/calendarDocumentDefinition";
+import { CONTACT_DOCUMENT_KIND } from "@tearleads/app-domain/document-types/contact/contactDocumentDefinition";
+import { CREDIT_CARD_DOCUMENT_KIND } from "@tearleads/app-domain/document-types/credit-card/creditCardDocumentDefinition";
+import { DRIVER_LICENSE_DOCUMENT_KIND } from "@tearleads/app-domain/document-types/drivers-license/driverLicenseDocumentDefinition";
+import { ENV_FILE_DOCUMENT_KIND } from "@tearleads/app-domain/document-types/env-file/envFileDocumentDefinition";
+import { EYEGLASS_PRESCRIPTION_DOCUMENT_KIND } from "@tearleads/app-domain/document-types/eyeglass-prescription/eyeglassPrescriptionDocumentDefinition";
+import { GENERIC_FILE_DOCUMENT_KIND } from "@tearleads/app-domain/document-types/generic-file/genericFileDocumentDefinition";
+import { IMAGE_DOCUMENT_KIND } from "@tearleads/app-domain/document-types/image/imageDocumentDefinition";
+import { INSURANCE_POLICY_DOCUMENT_KIND } from "@tearleads/app-domain/document-types/insurance-policy/insurancePolicyDocumentDefinition";
+import { JSON_FILE_DOCUMENT_KIND } from "@tearleads/app-domain/document-types/json-file/jsonFileDocumentDefinition";
+import { LICENSE_DOCUMENT_KIND } from "@tearleads/app-domain/document-types/license/licenseDocumentDefinition";
+import { MEDICATION_DOCUMENT_KIND } from "@tearleads/app-domain/document-types/medication/medicationDocumentDefinition";
+import { PASSCODE_DOCUMENT_KIND } from "@tearleads/app-domain/document-types/passcode/passcodeDocumentDefinition";
+import { PASSPORT_DOCUMENT_KIND } from "@tearleads/app-domain/document-types/passport/passportDocumentDefinition";
+import { PDF_DOCUMENT_KIND } from "@tearleads/app-domain/document-types/pdf/pdfDocumentDefinition";
+import {
+  APP_DEFAULT_DOCUMENT_KIND,
+  APP_DOCUMENT_PROJECTOR_DEFINITIONS,
+  APP_DOCUMENT_TYPE_PROJECTOR_DEFINITIONS,
+} from "@tearleads/app-domain/document-types/projectors";
+import { TODO_LIST_DOCUMENT_KIND } from "@tearleads/app-domain/document-types/todo-list/todoListDocumentDefinition";
+import { TOOL_DOCUMENT_KIND } from "@tearleads/app-domain/document-types/tool/toolDocumentDefinition";
+import type { DocumentTypeAppProps } from "@tearleads/app-domain/document-types/types";
+import { VEHICLE_DOCUMENT_KIND } from "@tearleads/app-domain/document-types/vehicle/vehicleDocumentDefinition";
+import { VIDEO_DOCUMENT_KIND } from "@tearleads/app-domain/document-types/video/videoDocumentDefinition";
+import { WEIGHT_DOCUMENT_KIND } from "@tearleads/app-domain/document-types/weight/weightDocumentDefinition";
+import { getRustDocumentProjectorClient } from "@tearleads/app-domain/utils/rustViewModels";
 import {
   getStoredDocumentTypeLabel,
   type StoredDocumentKind,
@@ -5,70 +36,39 @@ import {
 import type { ComponentType } from "react";
 import type { ThemedIcon } from "../components/icons/iconGlyph";
 import { FileIcon } from "../components/icons/themedIcons";
-import { getRustDocumentProjectorClient } from "../utils/rustViewModels";
 import { ApplianceDocumentApp } from "./appliance/ApplianceApp";
-import { APPLIANCE_DOCUMENT_KIND } from "./appliance/applianceDocumentDefinition";
 import { AudioDocumentApp } from "./audio/AudioDocumentApp";
-import { AUDIO_DOCUMENT_KIND } from "./audio/audioDocumentDefinition";
 import { BirthCertificateDocumentApp } from "./birth-certificate/BirthCertificateApp";
-import { BIRTH_CERTIFICATE_DOCUMENT_KIND } from "./birth-certificate/birthCertificateDocumentDefinition";
 import { BloodPressureDocumentApp } from "./blood-pressure/BloodPressureApp";
-import { BLOOD_PRESSURE_DOCUMENT_KIND } from "./blood-pressure/bloodPressureDocumentDefinition";
 import { CalendarDocumentApp } from "./calendar/CalendarDocumentApp";
-import { CALENDAR_DOCUMENT_KIND } from "./calendar/calendarDocumentDefinition";
 import { ContactDocumentApp } from "./contact/ContactDocumentApp";
-import { CONTACT_DOCUMENT_KIND } from "./contact/contactDocumentDefinition";
 import { ContactContainerView } from "./container-views/contact/ContactContainerView";
 import type { ContainerViewProps } from "./container-views/shared/containerViewTypes";
 import { CreditCardDocumentApp } from "./credit-card/CreditCardApp";
-import { CREDIT_CARD_DOCUMENT_KIND } from "./credit-card/creditCardDocumentDefinition";
 import { DefaultLoroDocumentApp } from "./default-loro/DefaultLoroDocumentApp";
 import { DriverLicenseDocumentApp } from "./drivers-license/DriverLicenseApp";
-import { DRIVER_LICENSE_DOCUMENT_KIND } from "./drivers-license/driverLicenseDocumentDefinition";
 import { EnvFileDocumentApp } from "./env-file/EnvFileApp";
-import { ENV_FILE_DOCUMENT_KIND } from "./env-file/envFileDocumentDefinition";
 import { EyeglassPrescriptionDocumentApp } from "./eyeglass-prescription/EyeglassPrescriptionApp";
-import { EYEGLASS_PRESCRIPTION_DOCUMENT_KIND } from "./eyeglass-prescription/eyeglassPrescriptionDocumentDefinition";
 import { GenericFileDocumentApp } from "./generic-file/GenericFileDocumentApp";
-import { GENERIC_FILE_DOCUMENT_KIND } from "./generic-file/genericFileDocumentDefinition";
 import { ImageDocumentApp } from "./image/ImageDocumentApp";
-import { IMAGE_DOCUMENT_KIND } from "./image/imageDocumentDefinition";
 import { InsurancePolicyDocumentApp } from "./insurance-policy/InsurancePolicyApp";
-import { INSURANCE_POLICY_DOCUMENT_KIND } from "./insurance-policy/insurancePolicyDocumentDefinition";
 import { JsonFileDocumentApp } from "./json-file/JsonFileDocumentApp";
-import { JSON_FILE_DOCUMENT_KIND } from "./json-file/jsonFileDocumentDefinition";
 import { LicenseDocumentApp } from "./license/LicenseApp";
-import { LICENSE_DOCUMENT_KIND } from "./license/licenseDocumentDefinition";
 import { MedicationDocumentApp } from "./medication/MedicationApp";
-import { MEDICATION_DOCUMENT_KIND } from "./medication/medicationDocumentDefinition";
 import { NoteDocumentApp } from "./note/NoteDocumentApp";
 import { PasscodeDocumentApp } from "./passcode/PasscodeApp";
-import { PASSCODE_DOCUMENT_KIND } from "./passcode/passcodeDocumentDefinition";
 import { PassportDocumentApp } from "./passport/PassportApp";
-import { PASSPORT_DOCUMENT_KIND } from "./passport/passportDocumentDefinition";
 import { PdfDocumentApp } from "./pdf/PdfDocumentApp";
-import { PDF_DOCUMENT_KIND } from "./pdf/pdfDocumentDefinition";
-import {
-  APP_DEFAULT_DOCUMENT_KIND,
-  APP_DOCUMENT_PROJECTOR_DEFINITIONS,
-  APP_DOCUMENT_TYPE_PROJECTOR_DEFINITIONS,
-} from "./projectors";
 import type { DocumentPhotoCapability } from "./shared/documentPhotos";
 import {
   getDocumentAvatarFallbackIcon,
   getDocumentTypeIconForKind,
 } from "./shared/documentTypeIcons";
 import { TodoListDocumentApp } from "./todo-list/TodoListApp";
-import { TODO_LIST_DOCUMENT_KIND } from "./todo-list/todoListDocumentDefinition";
 import { ToolDocumentApp } from "./tool/ToolApp";
-import { TOOL_DOCUMENT_KIND } from "./tool/toolDocumentDefinition";
-import type { DocumentTypeAppProps } from "./types";
 import { VehicleDocumentApp } from "./vehicle/VehicleApp";
-import { VEHICLE_DOCUMENT_KIND } from "./vehicle/vehicleDocumentDefinition";
 import { VideoDocumentApp } from "./video/VideoDocumentApp";
-import { VIDEO_DOCUMENT_KIND } from "./video/videoDocumentDefinition";
 import { WeightDocumentApp } from "./weight/WeightApp";
-import { WEIGHT_DOCUMENT_KIND } from "./weight/weightDocumentDefinition";
 
 interface DocumentTypeDefinition {
   App: ComponentType<DocumentTypeAppProps>;

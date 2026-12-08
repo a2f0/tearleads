@@ -1,4 +1,8 @@
 import { afterEach, expect, test } from "bun:test";
+import {
+  readVehicleFieldValues,
+  type VehicleDocumentFields,
+} from "@tearleads/app-domain/document-types/vehicle/vehicleDocumentDefinition";
 import { hasPendingLocalDocumentWrites } from "@tearleads/client-sdk";
 import {
   cleanup,
@@ -22,10 +26,6 @@ import {
 } from "../../../test/helpers/paneTestUtils";
 import { createPersistedPaneStorage } from "../../../test/helpers/persistedPaneStorage";
 import { VehicleFields } from "./VehicleApp";
-import {
-  readVehicleFieldValues,
-  type VehicleDocumentFields,
-} from "./vehicleDocumentDefinition";
 
 afterEach(async () => {
   cleanup();

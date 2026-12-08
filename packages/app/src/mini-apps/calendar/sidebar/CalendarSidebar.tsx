@@ -1,3 +1,7 @@
+import {
+  resolveCalendarColorCssVar,
+  resolveCalendarItemColorCssVar,
+} from "@tearleads/app-domain/document-types/calendar/calendarColors";
 import type { CalendarSourceRow } from "@tearleads/client-sdk";
 import { useId } from "react";
 import {
@@ -9,10 +13,6 @@ import {
   MiniAppCheckbox,
   MiniAppSidebar,
 } from "../../../components/mini-app/MiniAppLayout";
-import {
-  resolveCalendarColorCssVar,
-  resolveCalendarItemColorCssVar,
-} from "../../../document-types/calendar/calendarColors";
 import type { CalendarDateContextMenuHandler } from "../context-menu/CalendarContextMenu";
 import { CALENDAR_CATEGORY_LABELS, CALENDAR_LABELS } from "../labels";
 import type {

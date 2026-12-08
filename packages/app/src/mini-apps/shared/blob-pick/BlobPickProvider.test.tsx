@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
+import type { DocumentAttachmentSlot } from "@tearleads/app-domain/document-types/shared/documentAttachmentUtils";
 import type { BlobInfo, BlobInfoList } from "@tearleads/client-sdk";
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { useState } from "react";
@@ -7,7 +8,6 @@ import {
   useDocumentBlobOpen,
 } from "../../../document-types/shared/DocumentBlobOpenContext";
 import { useDocumentBlobPick } from "../../../document-types/shared/DocumentBlobPickContext";
-import type { DocumentAttachmentSlot } from "../../../document-types/shared/documentAttachmentUtils";
 import { BlobPickProvider, useBlobPick } from "./BlobPickProvider";
 
 afterEach(cleanup);

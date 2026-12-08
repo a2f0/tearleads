@@ -6,6 +6,7 @@
     { "path": "packages/api-cli" },
     { "path": "packages/api-shared" },
     { "path": "packages/app" },
+    { "path": "packages/app-domain" },
     { "path": "packages/app-web" },
     { "path": "packages/app-capacitor" },
     { "path": "packages/app-electrobun" },

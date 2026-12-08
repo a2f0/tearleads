@@ -1,3 +1,12 @@
+import {
+  isValidWeightMeasurement,
+  toWeightUnit,
+  WEIGHT_MEASURED_AT_FIELD,
+  WEIGHT_MEASUREMENT_FIELD,
+  WEIGHT_NOTES_FIELD,
+  WEIGHT_UNIT_FIELD,
+  type WeightUnit,
+} from "@tearleads/app-domain/document-types/weight/weightDocumentDefinition";
 import type { DocumentRow } from "@tearleads/client-sdk";
 import type { RowWriterResolver } from "../../stores/documents/useDocumentRowWriters";
 import type { RowDetailField } from "../shared/DocumentRowDetail";
@@ -12,15 +21,6 @@ import {
   formatTrackerMeasuredAt,
   TRACKER_EMPTY_VALUE,
 } from "../shared/trackerValues";
-import {
-  isValidWeightMeasurement,
-  toWeightUnit,
-  WEIGHT_MEASURED_AT_FIELD,
-  WEIGHT_MEASUREMENT_FIELD,
-  WEIGHT_NOTES_FIELD,
-  WEIGHT_UNIT_FIELD,
-  type WeightUnit,
-} from "./weightDocumentDefinition";
 
 export interface WeightEntryRow extends TrackerRow {
   weight: string;

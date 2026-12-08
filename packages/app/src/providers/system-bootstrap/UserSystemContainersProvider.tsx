@@ -1,14 +1,14 @@
 import {
+  deriveUserSystemContainers,
+  type SystemContainerScope,
+  type UserSystemContainer,
+} from "@tearleads/app-domain/stores/systemContainers";
+import {
   createContext,
   type PropsWithChildren,
   useContext,
   useMemo,
 } from "react";
-import {
-  deriveUserSystemContainers,
-  type SystemContainerScope,
-  type UserSystemContainer,
-} from "../../stores/systemContainers";
 import { useAsyncDerivedState } from "../../utils/useAsyncDerivedState";
 import { useTearleads, useTearleadsRuntime } from "../sdk/TearleadsProvider";
 

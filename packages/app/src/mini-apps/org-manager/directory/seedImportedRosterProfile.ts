@@ -1,4 +1,4 @@
-import type { RosterProfileNames } from "../../../stores/org-manager/profileDocuments";
+import type { RosterProfileNames } from "@tearleads/app-domain/stores/org-manager/profileDocuments";
 import type { OrgManagerMutationsParams } from "../hooks/orgManagerMutationsTypes";
 import { ORG_MANAGER_LABELS } from "../labels";
 

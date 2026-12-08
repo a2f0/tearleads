@@ -1,18 +1,18 @@
-import { useId, useState } from "react";
-import { DocumentFieldOptionSelect } from "./DocumentFieldOptionSelect";
 import {
   type DocumentFieldOption,
   getDocumentFieldOptionLabel,
-} from "./documentFieldOptions";
+} from "@tearleads/app-domain/document-types/shared/documentFieldOptions";
+import {
+  getVisibleVariantFields,
+  type VariantDocumentFieldDefinition,
+} from "@tearleads/app-domain/document-types/shared/variantDocumentFieldModel";
+import { useId, useState } from "react";
+import { DocumentFieldOptionSelect } from "./DocumentFieldOptionSelect";
 import {
   StructuredDocumentField,
   StructuredDocumentFields,
   StructuredDocumentReadFields,
 } from "./StructuredDocument";
-import {
-  getVisibleVariantFields,
-  type VariantDocumentFieldDefinition,
-} from "./variantDocumentFieldModel";
 
 /** The picker that chooses a document's type, shown above its fields. */
 export interface VariantDocumentTypeField<Key extends string = string> {

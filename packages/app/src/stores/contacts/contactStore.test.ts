@@ -1,4 +1,6 @@
 import { expect, test } from "bun:test";
+import { contactProjection } from "@tearleads/app-domain/document-projectors/contactProjectionSchema";
+import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "@tearleads/app-domain/document-types/projectors";
 import type { ResolvedUserIdentity } from "@tearleads/client-sdk";
 import {
   createDocumentsWorkflowRuntime,
@@ -15,8 +17,6 @@ import { bytesToBase64 } from "@tearleads/encoding";
 import { createMockApiClient } from "@tearleads/test-utils";
 import { createSqlRuntimeBase } from "../../../test/helpers/createSqlRuntime";
 import { waitForCondition } from "../../../test/helpers/waitForCondition";
-import { contactProjection } from "../../document-projectors/contactProjectionSchema";
-import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "../../document-types/projectors";
 import {
   type ContactsRuntime,
   createContactsStore,

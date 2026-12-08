@@ -1,9 +1,13 @@
 import { expect, test } from "bun:test";
 import {
-  type CommandResult,
-  type CommandRunner,
-  createKeychainRecoveryKeyStore,
+  type NativeKeychainBackend,
+  NativeKeychainError,
+  type NativeKeychainErrorKind,
+} from "@tearleads/core/native";
+import {
+  createNativeRecoveryKeyStore,
   IDENTITIES_SERVICE,
+  type KeychainPlatform,
   RECOVERY_KEY_SERVICE,
 } from "./recoveryKeyStore";
 
@@ -12,170 +16,182 @@ const KEY_B = "about above absent";
 const FP_A = "a".repeat(64);
 const FP_B = "b".repeat(64);
 const INDEX_VALUE = "v1.eyJhY3RpdmUiOm51bGwsImlkZW50aXRpZXMiOltdfQ";
-const LOCKED =
-  "security: SecKeychainItemCreateFromContent (<default>): User interaction is not allowed.";
 
 interface FakeKeychainOptions {
-  /** Drop non-interactive writes so read-back does not match. */
-  readonly dropDirectWrites?: boolean;
-  /** Every write fails; `security -i` still exits 0, as it does on macOS. */
-  readonly locked?: boolean;
-  /** `security -i` drops the write and prints this on stderr. */
-  readonly interactiveStderr?: string;
+  readonly dropWrites?: boolean;
+  readonly failError?: (
+    op: "get" | "set" | "delete",
+    secret?: string,
+  ) => { readonly kind: NativeKeychainErrorKind; readonly message: string };
+  readonly platform?: KeychainPlatform;
 }
 
 function fakeKeychain(options: FakeKeychainOptions = {}) {
   const items = new Map<string, string>();
-  const calls: { command: readonly string[]; stdin: string | undefined }[] = [];
   const key = (service: string, account: string) => `${service}\0${account}`;
-  const result = (
-    exitCode: number,
-    stdout = "",
-    stderr = "",
-  ): CommandResult => ({
-    exitCode,
-    stderr,
-    stdout,
-  });
-  const run: CommandRunner = async (command, stdin) => {
-    calls.push({ command, stdin });
-    const service = command[command.indexOf("-s") + 1] ?? "";
-    const account = command[command.indexOf("-a") + 1] ?? "";
-    switch (command[1]) {
-      case "find-generic-password": {
-        const value = items.get(key(service, account));
-        return value === undefined ? result(44) : result(0, `${value}\n`);
-      }
-      case "delete-generic-password":
-        return items.delete(key(service, account)) ? result(0) : result(44);
-      case "add-generic-password": {
-        if (options.locked) return result(152, "", LOCKED);
-        if (!options.dropDirectWrites) {
-          items.set(
-            key(service, account),
-            command[command.indexOf("-w") + 1] ?? "",
-          );
-        }
-        return result(0);
-      }
-      case "-i": {
-        if (options.locked) return result(0, "", LOCKED);
-        if (options.interactiveStderr !== undefined) {
-          return result(0, "", options.interactiveStderr);
-        }
-        const match = /-s (\S+) -a (\S+) -w "([^"]*)"\n$/u.exec(stdin ?? "");
-        if (match?.[1] && match[2] && match[3] !== undefined) {
-          items.set(key(match[1], match[2]), match[3]);
-        }
-        return result(0);
-      }
-      default:
-        return result(1);
+  const maybeThrow = (op: "get" | "set" | "delete", secret?: string) => {
+    const failure = options.failError?.(op, secret);
+    if (failure) {
+      throw new NativeKeychainError(failure.kind, failure.message);
     }
   };
-  return { calls, items, store: createKeychainRecoveryKeyStore(run) };
+  const backend: NativeKeychainBackend = {
+    delete(service, account) {
+      maybeThrow("delete");
+      return items.delete(key(service, account));
+    },
+    get(service, account) {
+      maybeThrow("get");
+      return items.get(key(service, account)) ?? null;
+    },
+    set(service, account, secret) {
+      maybeThrow("set", secret);
+      if (!options.dropWrites) {
+        items.set(key(service, account), secret);
+      }
+    },
+  };
+  return {
+    items,
+    store: createNativeRecoveryKeyStore({
+      backend,
+      platform: options.platform ?? "darwin",
+    }),
+  };
 }
 
-test("saving passes the key on stdin, never in an argument", async () => {
-  const keychain = fakeKeychain();
-  await keychain.store.save("production", FP_A, KEY);
+test.each<KeychainPlatform>(["darwin", "linux"])(
+  "keys and indexes round-trip per target and fingerprint (%s)",
+  async (platform) => {
+    const keychain = fakeKeychain({ platform });
+    expect(keychain.store.label).toBe(
+      platform === "darwin" ? "the Keychain" : "the keyring",
+    );
 
-  expect(await keychain.store.read("production", FP_A)).toBe(KEY);
-  for (const { command } of keychain.calls) {
-    expect(command.join(" ")).not.toContain("abandon");
-  }
-  expect(keychain.calls[0]?.stdin).toContain(
-    `-s ${RECOVERY_KEY_SERVICE} -a production:${FP_A} -w "${KEY}"`,
-  );
-});
+    expect(await keychain.store.read("staging", FP_A)).toBeNull();
+    expect(await keychain.store.remove("staging", FP_A)).toBe(false);
 
-test("reading or removing a missing key reports its absence", async () => {
-  const keychain = fakeKeychain();
+    await keychain.store.save("staging", FP_A, KEY);
+    await keychain.store.save("staging", FP_B, KEY_B);
+    expect(await keychain.store.read("staging", FP_A)).toBe(KEY);
+    expect(await keychain.store.read("staging", FP_B)).toBe(KEY_B);
+    expect(await keychain.store.read("production", FP_A)).toBeNull();
+    expect(keychain.items.has(`${RECOVERY_KEY_SERVICE}\0staging:${FP_A}`)).toBe(
+      true,
+    );
 
-  expect(await keychain.store.read("staging", FP_A)).toBeNull();
-  expect(await keychain.store.remove("staging", FP_A)).toBe(false);
-  await keychain.store.save("staging", FP_A, KEY);
-  expect(await keychain.store.remove("staging", FP_A)).toBe(true);
-  expect(await keychain.store.read("staging", FP_A)).toBeNull();
-});
+    expect(await keychain.store.remove("staging", FP_A)).toBe(true);
+    expect(await keychain.store.read("staging", FP_A)).toBeNull();
+    expect(await keychain.store.read("staging", FP_B)).toBe(KEY_B);
 
-test("keys are kept per target and signing fingerprint", async () => {
-  const keychain = fakeKeychain();
-  await keychain.store.save("staging", FP_A, KEY);
-  await keychain.store.save("staging", FP_B, KEY_B);
+    await expect(keychain.store.read("staging", "not-a-fp")).rejects.toThrow(
+      "A saved recovery key is named for a signing fingerprint.",
+    );
 
-  expect(await keychain.store.read("staging", FP_A)).toBe(KEY);
-  expect(await keychain.store.read("staging", FP_B)).toBe(KEY_B);
-  expect(await keychain.store.read("production", FP_A)).toBeNull();
-  await expect(keychain.store.read("staging", "not-a-fp")).rejects.toThrow(
-    "A saved recovery key is named for a signing fingerprint.",
-  );
-});
-
-test("the saved-identities index is kept per target under its own service", async () => {
-  const keychain = fakeKeychain();
-
-  expect(await keychain.store.readIndex("production")).toBeNull();
-  expect(await keychain.store.removeIndex("production")).toBe(false);
-  await keychain.store.saveIndex("production", INDEX_VALUE);
-  expect(await keychain.store.readIndex("production")).toBe(INDEX_VALUE);
-  expect(await keychain.store.readIndex("staging")).toBeNull();
-  expect(keychain.items.has(`${IDENTITIES_SERVICE}\0production`)).toBe(true);
-  expect(await keychain.store.removeIndex("production")).toBe(true);
-  expect(await keychain.store.readIndex("production")).toBeNull();
-});
+    expect(await keychain.store.readIndex("production")).toBeNull();
+    expect(await keychain.store.removeIndex("production")).toBe(false);
+    await keychain.store.saveIndex("production", INDEX_VALUE);
+    expect(await keychain.store.readIndex("production")).toBe(INDEX_VALUE);
+    expect(await keychain.store.readIndex("staging")).toBeNull();
+    expect(keychain.items.has(`${IDENTITIES_SERVICE}\0production`)).toBe(true);
+    expect(await keychain.store.removeIndex("production")).toBe(true);
+    expect(await keychain.store.readIndex("production")).toBeNull();
+  },
+);
 
 test("removeLegacy removes a pre-multi-identity single-key item without reading it", async () => {
   const keychain = fakeKeychain();
   keychain.items.set(`${RECOVERY_KEY_SERVICE}\0production`, KEY);
 
-  // Greenfield: per-fingerprint read ignores legacy `-a <target>` items.
   expect(await keychain.store.read("production", FP_A)).toBeNull();
   expect(await keychain.store.removeLegacy("staging")).toBe(false);
   expect(await keychain.store.removeLegacy("production")).toBe(true);
   expect(keychain.items.has(`${RECOVERY_KEY_SERVICE}\0production`)).toBe(false);
 });
 
-test("a failed save reports macOS's reason from a throwaway probe write", async () => {
-  const keychain = fakeKeychain({ locked: true });
+test("locked macOS Keychain surfaces OS reason and unlock hint without leaking secret", async () => {
+  const keychain = fakeKeychain({
+    failError: () => ({
+      kind: "locked",
+      message: "Keychain OSStatus -25308: User interaction is not allowed.",
+    }),
+    platform: "darwin",
+  });
 
-  const error = await keychain.store
+  const saveError = await keychain.store
     .save("production", FP_A, KEY)
     .catch((caught: unknown) => caught);
-  expect(error).toBeInstanceOf(Error);
-  const message = error instanceof Error ? error.message : "";
-  expect(message).toContain(
-    "Could not save the recovery key in the Keychain: security exited 152:",
+  const saveMessage = saveError instanceof Error ? saveError.message : "";
+  expect(saveMessage).toContain(
+    "Could not save the recovery key in the Keychain (Keychain OSStatus -25308: User interaction is not allowed.).",
   );
-  expect(message).toContain("User interaction is not allowed.");
-  expect(message).toContain("security unlock-keychain");
-  expect(message).not.toContain("abandon");
-  // The probe carries no secret and leaves nothing behind.
-  const probe = keychain.calls.find(
-    ({ command }) => command[1] === "add-generic-password",
-  );
-  expect(probe?.command).toContain("production.probe");
-  expect(probe?.command.join(" ")).not.toContain("abandon");
-  expect(keychain.items.size).toBe(0);
-});
+  expect(saveMessage).toContain("security unlock-keychain");
+  expect(saveMessage).toContain("Keychain Access");
+  expect(saveMessage).not.toContain("abandon");
 
-test("a failed index save reports the Keychain error and unlock hint", async () => {
-  const locked = fakeKeychain({ locked: true });
+  await expect(keychain.store.read("production", FP_A)).rejects.toThrow(
+    "security unlock-keychain",
+  );
   await expect(
-    locked.store.saveIndex("production", INDEX_VALUE),
+    keychain.store.saveIndex("production", INDEX_VALUE),
   ).rejects.toThrow("security unlock-keychain");
+});
 
-  const dropped = fakeKeychain({ dropDirectWrites: true });
-  await expect(
-    dropped.store.saveIndex("production", INDEX_VALUE),
-  ).rejects.toThrow(
-    "Could not save the saved identities in the Keychain: the Keychain accepted it, but it did not read back.",
+test("unsupported platform surfaces native unavailable error without spoofing macOS", async () => {
+  const unsupported = fakeKeychain({
+    failError: () => ({
+      kind: "unavailable",
+      message: "Native OS keychain is supported on macOS and Linux only.",
+    }),
+    platform: "other",
+  });
+  expect(unsupported.store.label).toBe("the credential store");
+  await expect(unsupported.store.read("production", FP_A)).rejects.toThrow(
+    "Could not read the recovery key from the credential store (Native OS keychain is supported on macOS and Linux only.).",
   );
 });
 
-test("security's own output is shown with the recovery key removed", async () => {
+test("locked or unavailable Linux Secret Service surfaces desktop keyring hint", async () => {
+  const locked = fakeKeychain({
+    failError: () => ({
+      kind: "locked",
+      message: "SS Error: object locked",
+    }),
+    platform: "linux",
+  });
+
+  await expect(locked.store.read("production", FP_A)).rejects.toThrow(
+    "Could not read the recovery key from the keyring (SS Error: object locked).",
+  );
+  await expect(locked.store.readIndex("production")).rejects.toThrow(
+    "desktop keyring",
+  );
+  await expect(locked.store.remove("production", FP_A)).rejects.toThrow(
+    "desktop keyring",
+  );
+  await expect(locked.store.removeLegacy("production")).rejects.toThrow(
+    "desktop keyring",
+  );
+
+  const unavailable = fakeKeychain({
+    failError: () => ({
+      kind: "unavailable",
+      message: "no secret service provider or dbus session found",
+    }),
+    platform: "linux",
+  });
+  await expect(unavailable.store.read("production", FP_A)).rejects.toThrow(
+    "Could not read the recovery key from the keyring (no secret service provider or dbus session found).",
+  );
+});
+
+test("backend errors echoing the recovery key redact it before throwing", async () => {
   const keychain = fakeKeychain({
-    interactiveStderr: `add-generic-password: rejected "${KEY}"\n`,
+    failError: (_op, secret) => ({
+      kind: "keychain",
+      message: `rejected "${secret ?? ""}"\n`,
+    }),
+    platform: "darwin",
   });
 
   const error = await keychain.store
@@ -183,22 +199,22 @@ test("security's own output is shown with the recovery key removed", async () =>
     .catch((caught: unknown) => caught);
   const message = error instanceof Error ? error.message : "";
   expect(message).toContain(
-    'security exited 0: add-generic-password: rejected "[recovery key]"',
+    'Could not save the recovery key in the Keychain (rejected "[recovery key]").',
   );
   expect(message).not.toContain("abandon");
-  expect(keychain.items.has(`${RECOVERY_KEY_SERVICE}\0production.probe`)).toBe(
-    false,
-  );
 });
 
-test("a silent dropped save says the Keychain itself accepts writes", async () => {
-  const keychain = fakeKeychain({ interactiveStderr: "" });
+test("dropped writes fail read-back verification on both platforms", async () => {
+  const mac = fakeKeychain({ dropWrites: true, platform: "darwin" });
+  await expect(mac.store.save("production", FP_A, KEY)).rejects.toThrow(
+    "Could not save the recovery key in the Keychain: the Keychain accepted it, but it did not read back.",
+  );
+  await expect(mac.store.saveIndex("production", INDEX_VALUE)).rejects.toThrow(
+    "Could not save the saved identities in the Keychain: the Keychain accepted it, but it did not read back.",
+  );
 
-  const error = await keychain.store
-    .save("production", FP_A, KEY)
-    .catch((caught: unknown) => caught);
-  const message = error instanceof Error ? error.message : "";
-  expect(message).toBe(
-    "Could not save the recovery key in the Keychain: the Keychain accepted a test entry, but the recovery key did not read back.",
+  const linux = fakeKeychain({ dropWrites: true, platform: "linux" });
+  await expect(linux.store.save("production", FP_A, KEY)).rejects.toThrow(
+    "Could not save the recovery key in the keyring: the keyring accepted it, but it did not read back.",
   );
 });

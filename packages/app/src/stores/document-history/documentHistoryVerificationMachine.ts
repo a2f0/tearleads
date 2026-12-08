@@ -1,3 +1,4 @@
+import { getRustSliceViewModelClient } from "@tearleads/app-domain/utils/rustViewModels";
 import type {
   DocumentHistory,
   DocumentHistoryVerification,
@@ -12,7 +13,6 @@ import {
   DocHistoryVerificationResultKind,
   DocHistoryVerificationStatus,
 } from "@tearleads/core";
-import { getRustSliceViewModelClient } from "../../utils/rustViewModels";
 
 /**
  * Why a check reached no verdict: the SDK's reasons, and `capture_outdated`

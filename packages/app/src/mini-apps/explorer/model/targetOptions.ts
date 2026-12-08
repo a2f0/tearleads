@@ -1,5 +1,5 @@
+import { isContainerUnderTrash } from "@tearleads/app-domain/stores/explorer/ExplorerSystemContainers";
 import type { ContainerNode, DocumentSummary } from "@tearleads/client-sdk";
-import { isContainerUnderTrash } from "../../../stores/explorer/ExplorerSystemContainers";
 import { isExplorerOrphanedDocumentsId } from "../../../stores/explorer/orphanedDocuments";
 import {
   canCreateChildContainerByRules,

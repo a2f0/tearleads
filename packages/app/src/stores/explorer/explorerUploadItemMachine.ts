@@ -1,5 +1,5 @@
+import { getRustSliceViewModelClient } from "@tearleads/app-domain/utils/rustViewModels";
 import { ExplorerUploadEventKind, ExplorerUploadStatus } from "@tearleads/core";
-import { getRustSliceViewModelClient } from "../../utils/rustViewModels";
 
 /**
  * One file's upload, from selection to a confirmed remote copy.

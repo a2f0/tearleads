@@ -1,12 +1,12 @@
 import { afterEach, expect, mock, spyOn, test } from "bun:test";
-import { act, cleanup, render, waitFor } from "@testing-library/react";
-import { useEffect } from "react";
 import {
   findExplorerSystemNode,
   findUserSystemContainerNode,
   resolveActiveUserSystemContainerSlot,
-} from "../../stores/explorer/ExplorerSystemContainers";
-import * as SystemContainers from "../../stores/systemContainers";
+} from "@tearleads/app-domain/stores/explorer/ExplorerSystemContainers";
+import * as SystemContainers from "@tearleads/app-domain/stores/systemContainers";
+import { act, cleanup, render, waitFor } from "@testing-library/react";
+import { useEffect } from "react";
 import * as TearleadsProvider from "../sdk/TearleadsProvider";
 import {
   UserSystemContainersProvider,

@@ -1,5 +1,5 @@
+import { isDocumentsAuthorityCurrent } from "@tearleads/app-domain/stores/documents/documentsAuthority";
 import type { LocalProjectionView, Tearleads } from "@tearleads/client-sdk";
-import { isDocumentsAuthorityCurrent } from "../documents/documentsAuthority";
 import { loadCurrentSelfContactIdentity } from "./currentSelfContactIdentity";
 import type { SelfContactIdentitySource } from "./currentSelfContactIdentityState";
 import { subscribeToSelfContactIdentityDiscovery } from "./selfContactIdentityDiscovery";
