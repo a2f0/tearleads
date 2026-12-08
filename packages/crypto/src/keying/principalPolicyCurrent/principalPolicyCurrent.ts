@@ -1,9 +1,5 @@
-import { runVerifier, throwVerification } from "../core/shared";
+import { runVerifier } from "../core/shared";
 import type { KeyingVerificationResult } from "../core/verificationError";
-import { normalizePrincipalPolicyStateChainEntry } from "../principalPolicy/principalPolicyChainEntry";
-import { verifyPrincipalPolicyMemberEnvelopes } from "../principalPolicy/principalPolicyMemberEnvelopes";
-import { verifyPrincipalPolicyPayload } from "../principalPolicy/principalPolicyPayload";
-import { principalPolicyStateMatchesReference } from "../principalPolicy/principalPolicyReference";
 import type {
   PrincipalPolicyCurrent,
   PrincipalPolicyStateChainEntry,
@@ -13,7 +9,9 @@ import {
   ownVerifiedPrincipalPolicyHistory,
   type VerifiedPrincipalPolicyHistory,
 } from "../principalPolicyHistory/principalPolicyHistoryTypes";
+import { verifyCurrentInCore } from "./principalPolicyCurrentCrossing";
 import { issueVerifiedPrincipalPolicyCurrent } from "./principalPolicyCurrentEvidence";
+import { verifyOversizedCurrent } from "./principalPolicyCurrentOversized";
 
 export type {
   PrincipalPolicyCurrent,
@@ -42,23 +40,9 @@ export function verifyPrincipalPolicyCurrent(input: {
     const history = ownVerifiedPrincipalPolicyHistory(input.history);
     const expected = history.currentEntry;
     const retained = history.retainedEntries.map(mutableEntry);
-    const entry = await normalizePrincipalPolicyStateChainEntry({
-      state: current.currentState,
-      projection: current.currentProjection,
-      grants: current.currentGrants,
-    });
-    // The state hash commits the signed header, not its signature bytes. Keep
-    // both tied to the accepted entry when validating rows read from storage.
-    if (
-      !principalPolicyStateMatchesReference(entry.state, expected.state) ||
-      entry.state.signature !== expected.state.signature
-    )
-      throwVerification(
-        "hash_mismatch",
-        "current principal policy does not match verified history",
-      );
-    await verifyPrincipalPolicyPayload({ bundle: current });
-    await verifyPrincipalPolicyMemberEnvelopes({ bundle: current });
+    const toVerify = { current, expected: expected.state };
+    const entry =
+      verifyCurrentInCore(toVerify) ?? (await verifyOversizedCurrent(toVerify));
     return issueVerifiedPrincipalPolicyCurrent(
       {
         principalType: entry.state.principalType,

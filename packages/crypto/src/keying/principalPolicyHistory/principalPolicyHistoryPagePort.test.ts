@@ -471,3 +471,29 @@ test("a selection longer than a keying request is checked by the core in order",
   expect(crossed.mock.calls.length).toBe(0);
   crossed.mockRestore();
 });
+
+test("an index of more states than a page is appended in several requests", async () => {
+  const many = await world.signed(...steps(129));
+  const states = many.map((entry) => entry.state);
+  const crossed = spyOn(principalKeyingClient, "appendPrincipalHistoryIndex");
+  const whole = await appendPrincipalHistoryIndex([], states);
+  expect(crossed.mock.calls.map(([request]) => request?.root)).toEqual([
+    false,
+    true,
+  ]);
+  crossed.mockRestore();
+  // The same index a page at a time: its frontier, root, and nodes.
+  const first = await appendPrincipalHistoryIndex([], states.slice(0, 100));
+  const rest = await appendPrincipalHistoryIndex(
+    first.frontier,
+    states.slice(100),
+  );
+  expect(whole.frontier).toEqual(rest.frontier);
+  expect(whole.rootHash).toBe(rest.rootHash);
+  const hashes = whole.nodes.map((node) => node.hash);
+  expect(new Set(hashes).size).toBe(hashes.length);
+  // 128 nodes join 129 leaves, and the root's path adds none twice.
+  expect(
+    new Set([...first.nodes, ...rest.nodes].map((node) => node.hash)),
+  ).toEqual(new Set([...hashes, ...first.nodes.map((node) => node.hash)]));
+});

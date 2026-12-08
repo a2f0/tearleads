@@ -1,0 +1,122 @@
+syntax = "proto3";
+
+package tearleads.core.v1;
+
+import "tearleads/core/v1/keying.proto";
+
+// The messages of `PrincipalKeyingService` that are about a history's index
+// and about what is held to a verified history: the index proof walk, a
+// policy's current state, and a whole bundle. The service is in
+// `keying_principal.proto`.
+
+// Leaves appended to a history index: `frontier` as an index step gives
+// one, `leaves` the 32-byte leaf hashes, and `root` whether the root over
+// every leaf is wanted. With no leaves it answers a frontier's root.
+message AppendPrincipalHistoryIndexRequest {
+  repeated bytes frontier = 1;
+  bytes leaves = 2;
+  bool root = 3;
+}
+
+// The index with the leaves appended, as a `PrincipalHistoryIndexStep` of
+// `keying_principal.proto` holds one: the frontier, the nodes made, 96 bytes
+// each, and the root if it was asked.
+message AppendPrincipalHistoryIndexResponse {
+  repeated bytes frontier = 1;
+  bytes nodes = 2;
+  optional bytes root = 3;
+}
+
+// The proof that one state is in a history's index, from a node store its
+// caller reads. `walk` is one object: `rootHash`, `treeSize`, `version`, and
+// `nodes`, which is `undefined` for the first step. That step answers
+// `path`; the caller then reads a node a level, each by the hash the node
+// above names, and gives what the store answered, from the root down.
+message ResolvePrincipalHistoryIndexProofRequest {
+  ArtifactJson walk = 1;
+}
+
+// At each level from the root down, whether the state is under the right
+// child.
+message PrincipalHistoryIndexPath {
+  repeated bool right = 1;
+}
+
+// `audit_path` is the siblings from the leaf's up, 32 bytes each.
+message PrincipalHistoryIndexProof {
+  bytes leaf_hash = 1;
+  bytes audit_path = 2;
+}
+
+// `refusal` is of the version, the root, or the first node that is missing,
+// names a child that is no hash, or is not the hash of its children.
+message ResolvePrincipalHistoryIndexProofResponse {
+  oneof outcome {
+    PrincipalHistoryIndexProof proof = 1;
+    PrincipalHistoryIndexPath path = 2;
+    KeyingRefusal refusal = 3;
+  }
+}
+
+// The current state of a principal's policy and the artifacts beside it,
+// held to what a local verifier accepted.
+//
+// `current` is one object:
+// - `entry`: `{ state, projection, grants }`;
+// - `expected`: `{ head, signature }` of the state a verified history, or a
+//   current policy issued from one, holds; `undefined` for a successor its
+//   caller has already verified as a history page;
+// - `mutation`: `undefined`, or `{ signerUserId, externalAuthority,
+//   latestAuthority }` for the next signer of a group's policy;
+// - `memberEnvelopes`: the member envelopes of the state.
+//
+// `payload_ciphertext` is the UTF-8 of the payload's ciphertext, absent for
+// a payload that held no text.
+message VerifyPrincipalPolicyCurrentRequest {
+  ArtifactJson current = 1;
+  optional bytes payload_ciphertext = 2;
+}
+
+// No signature is named: the state is one a history verifier accepted.
+// Where an entry's members and grants stand once normalized, as a
+// `PrincipalPolicyChainEntryOrder` of `keying_principal.proto` says.
+message PrincipalPolicyEntryPlaces {
+  repeated uint32 projection = 1;
+  repeated uint32 grants = 2;
+}
+
+message VerifyPrincipalPolicyCurrentResponse {
+  oneof outcome {
+    PrincipalPolicyEntryPlaces order = 1;
+    KeyingRefusal refusal = 2;
+  }
+}
+
+// One run of a whole policy bundle's states, oldest first, held to a
+// verified history without replaying a signature.
+//
+// `run` is one object: `principalType` and `principalId` of the history;
+// `firstVersion`, the version the run's first entry must have; `entries`;
+// `indexFrontier`, the index of the entries before the run; and, for a
+// bundle's last run, `expectedRootHash`, the history's index root.
+message VerifyPrincipalPolicyBundleHistoryRequest {
+  ArtifactJson run = 1;
+  bool more = 2;
+}
+
+// `pending` accepts a run another follows; only `value`, of the last run,
+// says the bundle's states are the history's.
+// One run of a bundle accepted: the places of each entry, and the frontier
+// of the index with the run's entries appended.
+message PrincipalPolicyBundleHistoryRun {
+  repeated PrincipalPolicyEntryPlaces entries = 1;
+  repeated bytes frontier = 2;
+}
+
+message VerifyPrincipalPolicyBundleHistoryResponse {
+  oneof outcome {
+    PrincipalPolicyBundleHistoryRun value = 1;
+    PrincipalPolicyBundleHistoryRun pending = 2;
+    KeyingRefusal refusal = 3;
+  }
+}

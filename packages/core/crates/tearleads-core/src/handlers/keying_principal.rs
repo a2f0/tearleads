@@ -35,6 +35,8 @@ use crate::keying::{Obligations, read_artifact};
 
 #[path = "keying_principal_history.rs"]
 mod history;
+#[path = "keying_principal_history_index.rs"]
+mod history_index;
 #[path = "keying_principal_policy.rs"]
 mod policy;
 
@@ -284,6 +286,34 @@ impl PrincipalKeyingServiceHandler for PrincipalKeyingHandler {
         history::verify_page(&request)
     }
 
+    fn append_principal_history_index(
+        &self,
+        request: proto::AppendPrincipalHistoryIndexRequest,
+    ) -> Result<proto::AppendPrincipalHistoryIndexResponse, Self::Error> {
+        history_index::append_index(&request)
+    }
+
+    fn resolve_principal_history_index_proof(
+        &self,
+        request: proto::ResolvePrincipalHistoryIndexProofRequest,
+    ) -> Result<proto::ResolvePrincipalHistoryIndexProofResponse, Self::Error> {
+        history_index::resolve_proof(&request)
+    }
+
+    fn verify_principal_policy_current(
+        &self,
+        request: proto::VerifyPrincipalPolicyCurrentRequest,
+    ) -> Result<proto::VerifyPrincipalPolicyCurrentResponse, Self::Error> {
+        policy::verify_current(&request)
+    }
+
+    fn verify_principal_policy_bundle_history(
+        &self,
+        request: proto::VerifyPrincipalPolicyBundleHistoryRequest,
+    ) -> Result<proto::VerifyPrincipalPolicyBundleHistoryResponse, Self::Error> {
+        history_index::verify_bundle(&request)
+    }
+
     fn verify_principal_policy_history_references(
         &self,
         request: VerifyPrincipalPolicyHistoryReferencesRequest,
@@ -312,3 +342,7 @@ mod policy_tests;
 #[cfg(test)]
 #[path = "keying_principal_history_tests.rs"]
 mod history_tests;
+
+#[cfg(test)]
+#[path = "keying_principal_history_index_tests.rs"]
+mod history_index_tests;

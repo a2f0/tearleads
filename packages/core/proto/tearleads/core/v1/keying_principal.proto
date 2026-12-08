@@ -3,6 +3,7 @@ syntax = "proto3";
 package tearleads.core.v1;
 
 import "tearleads/core/v1/keying.proto";
+import "tearleads/core/v1/keying_principal_history.proto";
 
 // Verification of the artifacts that say who a group or an organization is:
 // principal states, principal policies and their history, and organization
@@ -26,6 +27,10 @@ service PrincipalKeyingService {
   rpc VerifyPrincipalPolicyChain(VerifyPrincipalPolicyChainRequest) returns (VerifyPrincipalPolicyChainResponse);
   rpc VerifyPrincipalPolicyHistoryPage(VerifyPrincipalPolicyHistoryPageRequest) returns (VerifyPrincipalPolicyHistoryPageResponse);
   rpc VerifyPrincipalPolicyHistoryReferences(VerifyPrincipalPolicyHistoryReferencesRequest) returns (VerifyPrincipalPolicyHistoryReferencesResponse);
+  rpc AppendPrincipalHistoryIndex(AppendPrincipalHistoryIndexRequest) returns (AppendPrincipalHistoryIndexResponse);
+  rpc ResolvePrincipalHistoryIndexProof(ResolvePrincipalHistoryIndexProofRequest) returns (ResolvePrincipalHistoryIndexProofResponse);
+  rpc VerifyPrincipalPolicyCurrent(VerifyPrincipalPolicyCurrentRequest) returns (VerifyPrincipalPolicyCurrentResponse);
+  rpc VerifyPrincipalPolicyBundleHistory(VerifyPrincipalPolicyBundleHistoryRequest) returns (VerifyPrincipalPolicyBundleHistoryResponse);
 }
 
 // `state` is a signed principal state. The leaf covers its principal, version,

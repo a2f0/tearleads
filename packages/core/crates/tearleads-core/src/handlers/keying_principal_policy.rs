@@ -5,16 +5,19 @@ use tearleads_proto::v1::{
     NormalizePrincipalPolicyChainEntryRequest, NormalizePrincipalPolicyChainEntryResponse,
     PrincipalPolicyChainEntryOrder, PrincipalPolicyChainVerified,
     VerifyPrincipalPolicyChainRequest, VerifyPrincipalPolicyChainResponse,
+    VerifyPrincipalPolicyCurrentRequest, VerifyPrincipalPolicyCurrentResponse,
     normalize_principal_policy_chain_entry_response, verify_principal_policy_chain_response,
+    verify_principal_policy_current_response,
 };
 
 use crate::CoreError;
 use crate::keying::limits::MAX_KEYING_ARTIFACT_JSON_LENGTH;
 use crate::keying::principal::policy::{
-    PolicyChainEntry, PolicyChainEntryInput, PolicyChainInput, PolicyCurrentArtifacts,
-    normalize_policy_chain_entry, verify_principal_policy,
+    CurrentMutation, ExpectedCurrent, MalformedCurrent, PolicyChainEntry, PolicyChainEntryInput,
+    PolicyChainInput, PolicyCurrentArtifacts, PolicyCurrentInput, normalize_policy_chain_entry,
+    verify_policy_current, verify_principal_policy,
 };
-use crate::keying::{KeyingResult, Obligations, read_artifact};
+use crate::keying::{JsRecord, JsValue, KeyingResult, Obligations, read_artifact};
 
 /// Where the items of a normalized collection stood as they were given.
 type Places = (Vec<usize>, Vec<usize>);
@@ -118,5 +121,98 @@ pub(super) fn verify_chain(
     Ok(VerifyPrincipalPolicyChainResponse {
         obligations: obligations.into_wire(),
         outcome: Some(outcome),
+    })
+}
+
+/// Whether a verifier holds `value`: it is neither `undefined` nor `null`.
+fn is_held(value: JsValue<'_>) -> bool {
+    !value.is_undefined() && !value.is_null()
+}
+
+/// A record a verifier may hold.
+enum Held<'t> {
+    /// `undefined` or `null`.
+    Nothing,
+    /// A record.
+    Record(JsRecord<'t>),
+    /// Neither: no verifier sends it.
+    Malformed,
+}
+
+impl<'t> Held<'t> {
+    fn read(value: JsValue<'t>) -> Self {
+        if !is_held(value) {
+            return Self::Nothing;
+        }
+        value.as_record().map_or(Self::Malformed, Self::Record)
+    }
+
+    /// The record, `None` for nothing, or `Err` for a malformed value.
+    fn record(self) -> Result<Option<JsRecord<'t>>, ()> {
+        match self {
+            Self::Nothing => Ok(None),
+            Self::Record(record) => Ok(Some(record)),
+            Self::Malformed => Err(()),
+        }
+    }
+}
+
+pub(super) fn verify_current(
+    request: &VerifyPrincipalPolicyCurrentRequest,
+) -> Result<VerifyPrincipalPolicyCurrentResponse, CoreError> {
+    use verify_principal_policy_current_response::Outcome;
+    if request.payload_ciphertext.as_ref().map_or(0, Vec::len) > MAX_KEYING_ARTIFACT_JSON_LENGTH {
+        return Err(CoreError::InvalidArgument(
+            "current carries more payload than a keying request may".to_owned(),
+        ));
+    }
+    let mut fault = Some("current must be an object");
+    let answer = read_artifact(request.current.as_ref(), "current", |current| {
+        let Some(current) = current.as_record() else {
+            return KeyingResult::Ok((Vec::new(), Vec::new()));
+        };
+        let (Some(entry), Ok(expected), Ok(mutation)) = (
+            PolicyChainEntryInput::of(current.get("entry")).ok(),
+            Held::read(current.get("expected")).record(),
+            Held::read(current.get("mutation")).record(),
+        ) else {
+            return Ok((Vec::new(), Vec::new()));
+        };
+        let input = PolicyCurrentInput {
+            entry,
+            expected: expected.map(|expected| ExpectedCurrent {
+                head: expected.get("head"),
+                signature: expected.get("signature"),
+            }),
+            mutation: mutation.map(|mutation| CurrentMutation {
+                signer_user_id: mutation.get("signerUserId"),
+                external_authority: mutation.get("externalAuthority"),
+                latest_authority: Some(mutation.get("latestAuthority"))
+                    .filter(|head| is_held(*head)),
+            }),
+            artifacts: PolicyCurrentArtifacts {
+                payload_ciphertext: request.payload_ciphertext.as_deref(),
+                member_envelopes: current.get("memberEnvelopes"),
+            },
+        };
+        match verify_policy_current(&input) {
+            Ok(answer) => {
+                fault = None;
+                answer.map(places)
+            }
+            Err(MalformedCurrent(what)) => {
+                fault = Some(what);
+                Ok((Vec::new(), Vec::new()))
+            }
+        }
+    })?;
+    if let Some(what) = fault {
+        return Err(CoreError::InvalidArgument(what.to_owned()));
+    }
+    Ok(VerifyPrincipalPolicyCurrentResponse {
+        outcome: Some(match answer {
+            Ok(places) => Outcome::Order(super::history_index::entry_places(order(places)?)),
+            Err(refusal) => Outcome::Refusal(refusal.into()),
+        }),
     })
 }

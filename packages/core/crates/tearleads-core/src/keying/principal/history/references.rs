@@ -60,7 +60,7 @@ impl Proof {
 
 /// `number` as a `u64`, if it is an integer from zero to below `2^64`: what
 /// `wireSize` of `@tearleads/crypto` lets cross. No number is cast.
-fn wire_size(number: f64) -> Option<u64> {
+pub(super) fn wire_size(number: f64) -> Option<u64> {
     if number.is_nan() || number < 0.0 || number.fract() != 0.0 {
         return None;
     }

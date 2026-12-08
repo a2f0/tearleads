@@ -2,12 +2,15 @@ import { runVerifier, throwVerification } from "../core/shared";
 import type { KeyingVerificationResult } from "../core/verificationError";
 import { normalizePrincipalPolicyStateChainEntry } from "../principalPolicy/principalPolicyChainEntry";
 import type {
+  NormalizedPrincipalPolicyStateChainEntry,
   PrincipalPolicyBundle,
   PrincipalPolicySignedState,
+  PrincipalPolicyStateChainEntry,
   VerifiedPrincipalPolicy,
 } from "../principalPolicy/principalPolicyTypes";
 import { makeVerifiedPrincipalPolicy } from "../principalPolicy/principalPolicyTypes";
 import { verifyPrincipalPolicyCurrent } from "../principalPolicyCurrent/principalPolicyCurrent";
+import { verifyBundleHistoryInCore } from "./principalPolicyBundleHistoryCrossing";
 import {
   appendPrincipalHistoryIndex,
   type PrincipalHistoryIndexFrontier,
@@ -45,6 +48,41 @@ function closesIndexPage(
   );
 }
 
+/**
+ * A bundle with an entry that cannot cross into `@tearleads/core`, held to
+ * the history by the TypeScript the core replaced for every other: each
+ * entry is still normalized and hashed by the core, a call each, and its
+ * place and the index root are compared here.
+ */
+async function verifyOversizedBundleHistory(
+  current: Pick<VerifiedPrincipalPolicy, "principalId" | "principalType">,
+  indexRootHash: string,
+  given: readonly PrincipalPolicyStateChainEntry[],
+): Promise<NormalizedPrincipalPolicyStateChainEntry[]> {
+  const entries: NormalizedPrincipalPolicyStateChainEntry[] = [];
+  let frontier: PrincipalHistoryIndexFrontier = [];
+  let rootHash: string | null = null;
+  let batch: PrincipalPolicySignedState[] = [];
+  for (const [index, one] of given.entries()) {
+    const entry = await normalizePrincipalPolicyStateChainEntry(one);
+    assertBundleEntryInScope(entry.state, index, current);
+    entries.push(entry);
+    batch.push(entry.state);
+    if (closesIndexPage(batch.length, index, given.length)) {
+      const appended = await appendPrincipalHistoryIndex(frontier, batch);
+      frontier = appended.frontier;
+      rootHash = appended.rootHash;
+      batch = [];
+    }
+  }
+  if (rootHash !== indexRootHash)
+    throwVerification(
+      "hash_mismatch",
+      "principal bundle history differs from verified history",
+    );
+  return entries;
+}
+
 /** Check a complete bundle against locally verified history without replaying signatures. */
 export function verifyPrincipalPolicyBundleAgainstHistory(input: {
   readonly bundle: PrincipalPolicyBundle;
@@ -74,41 +112,26 @@ export function verifyPrincipalPolicyBundleAgainstHistory(input: {
     });
     if (!verified.ok) throw verified.error;
     const current = verified.value;
-    const entries: Array<
-      NonNullable<VerifiedPrincipalPolicy["history"]>[number]
-    > = [];
-    let frontier: PrincipalHistoryIndexFrontier = [];
-    let rootHash: string | null = null;
-    let batch: PrincipalPolicySignedState[] = [];
-    for (let index = 0; index < current.version; index += 1) {
-      const entry = await normalizePrincipalPolicyStateChainEntry(
-        index === current.version - 1
-          ? {
-              state: current.state,
-              projection: current.projection,
-              grants: current.grants,
-            }
-          : bundle.previousStates[index],
-      );
-      assertBundleEntryInScope(entry.state, index, current);
-      entries.push({
-        state: entry.state,
-        projection: [...entry.projection],
-        grants: [...entry.grants],
-      });
-      batch.push(entry.state);
-      if (closesIndexPage(batch.length, index, current.version)) {
-        const appended = await appendPrincipalHistoryIndex(frontier, batch);
-        frontier = appended.frontier;
-        rootHash = appended.rootHash;
-        batch = [];
-      }
-    }
-    if (rootHash !== history.indexRootHash)
-      throwVerification(
-        "hash_mismatch",
-        "principal bundle history differs from verified history",
-      );
+    const given = [
+      ...bundle.previousStates,
+      {
+        state: current.state,
+        projection: current.projection,
+        grants: current.grants,
+      },
+    ];
+    const scope = {
+      principalType: current.principalType,
+      principalId: current.principalId,
+      indexRootHash: history.indexRootHash,
+    };
+    const entries =
+      verifyBundleHistoryInCore(scope, given) ??
+      (await verifyOversizedBundleHistory(
+        current,
+        history.indexRootHash,
+        given,
+      ));
     return makeVerifiedPrincipalPolicy({
       principalType: current.principalType,
       principalId: current.principalId,
@@ -118,7 +141,11 @@ export function verifyPrincipalPolicyBundleAgainstHistory(input: {
       state: current.state,
       projection: current.projection,
       grants: current.grants,
-      history: entries,
+      history: entries.map((entry) => ({
+        state: entry.state,
+        projection: [...entry.projection],
+        grants: [...entry.grants],
+      })),
       checkpoint: current.checkpoint,
     });
   });

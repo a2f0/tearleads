@@ -22,7 +22,7 @@ use crate::keying::principal::policy::PolicyChainPrincipal;
 use crate::keying::{KeyingResult, Obligations, read_artifact};
 use crate::transparency::{Digest, digest_from_hex};
 
-fn malformed(MalformedHistory(what): MalformedHistory) -> CoreError {
+pub(super) fn malformed(MalformedHistory(what): MalformedHistory) -> CoreError {
     CoreError::InvalidArgument(what.to_owned())
 }
 
@@ -45,7 +45,7 @@ fn run(walk: HistoryPageWalk) -> Result<PrincipalPolicyHistoryRun, CoreError> {
     })
 }
 
-fn index_step(index: &HistoryIndex, root: Option<Digest>) -> PrincipalHistoryIndexStep {
+pub(super) fn index_step(index: &HistoryIndex, root: Option<Digest>) -> PrincipalHistoryIndexStep {
     let mut nodes = Vec::with_capacity(index.nodes().len() * 96);
     for node in index.nodes() {
         nodes.extend_from_slice(&node.hash);
