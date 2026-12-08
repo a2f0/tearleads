@@ -18,6 +18,7 @@ Protobuf-generated TypeScript bindings.
 | `crates/tearleads-ffi/` | Native-target host FFI boundary and non-`wasm32` `NativeHostRuntime` / `NativeBulkCrypto` composition (zero `wasm-bindgen`, zero `unsafe`) for native mobile (`UniFFI` Swift/Kotlin), desktop, and CLI hosts |
 | `crates/tearleads-sqlite/` | Native `SQLite3MultipleCiphers` driver (`StoragePort` + JSON query executor + POSIX VFS enforcing `0600` mode, symlink refusal, and temp-file refusal) for non-`wasm32` hosts |
 | `crates/tearleads-native/` | Native C ABI shared library (`cdylib` / `rlib`) exposing `tearleads-sqlite`, `tearleads-ffi` RPC dispatch, `NativeBulkCrypto` AEAD, and native OS keychain storage (macOS Security.framework + Linux pure-Rust D-Bus Secret Service) to Bun CLI (`@tearleads/core/native`); exports are compile-time checked against [`native-abi.json`](native-abi.json) |
+| `crates/tearleads-bench/` | Native Rust microbenchmark and counting-allocator heap/peak-memory profiler (`bench:rust`, `profile:rust`, root `perf:rust-native`) covering `tearleads-core`, `tearleads-ffi`, `tearleads-client`, `tearleads-viewmodels`, and `tearleads-sqlite` |
 | `native-abi.json` | Single-source-of-truth C ABI manifest checked by `tearleads-native/build.rs` and rendered to [`src/generatedNativeAbi.ts`](src/generatedNativeAbi.ts) |
 | `src/` | Generated Protobuf TypeScript codecs + synchronous service clients, minimal RPC transport, and `bun:ffi` native bridge (`@tearleads/core/native`) |
 | `scripts/` | Direct `cargo` WASM build with gzip size budget (`TEARLEADS_WASM_MAX_GZIP_BYTES`), native `cdylib` build (`buildNative.sh`), type-checked WASM runtime (`wasmRuntime.ts`), `@bufbuild/protoplugin` client generator, and Protobuf + native-ABI freshness scripts |
@@ -294,18 +295,21 @@ bun run --cwd packages/core lint:native-abi:fresh
 bun run --cwd packages/core lint:rust
 bun run --cwd packages/core lint:rust:deny
 bun run --cwd packages/core build
+bun run --cwd packages/core bench:rust
+bun run --cwd packages/core profile:rust -- --filter pqc --duration-ms 5000
 bun run --cwd packages/core profile:wasm-size -- --symbols
 bun run --cwd packages/core test:all
 ```
 
 Cargo profiles in [`Cargo.toml`](Cargo.toml): `release` (`opt-level = "z"`) keeps
 `tearleads-wasm` under the gzip size ceiling, `release-native` (`opt-level = 3`)
-optimizes `tearleads-native` for speed, `profiling` adds debug symbols on top of
-`release-native` for CPU sampling (`cargo test --profile profiling --no-run`
-under `sample`, `xctrace`, `perf`, or `samply`), and `wasm-profiling` preserves
-symbols for `profile:wasm-size -- --symbols` (`bun run perf:wasm-size`; default
-mode measures the shipped `pkg/tearleads_wasm_bg.wasm` gate, while `--symbols`
-reports pre-bindgen crate/function attribution).
+optimizes `tearleads-native` and `tearleads-bench` (`bun run perf:rust-native`)
+for speed, `profiling` adds debug symbols on top of `release-native` for CPU
+sampling (`profile:rust -- --filter <op> --duration-ms 5000` under `sample`,
+`xctrace`, `perf`, or `samply`), and `wasm-profiling` preserves symbols for
+`profile:wasm-size -- --symbols` (`bun run perf:wasm-size`; default mode
+measures the shipped `pkg/tearleads_wasm_bg.wasm` gate, while `--symbols`
+reports crate/function attribution).
 
 See [Rust repository standards](../../docs/developer/rust-standards.md) for the
 lint policy, WASM binary hygiene rules, and Protobuf canonicalization rule.
