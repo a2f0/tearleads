@@ -622,22 +622,34 @@ provider-start fallback. Keep restore/claim/bind atomic. See
 ### Local document search
 
 `tearleads.containerContents.ensureDocumentSearchIndex(options?)` initializes
-the encrypted SQLite search backing table (`document_search_content`) and its
-external-content hybrid FTS5 virtual tables (`document_search_fts_word` with
-`unicode61` and `document_search_fts_trigram` with `trigram`), incrementally
-syncing hydrated local documents whose `snapshot_end_version` or index version
-changed in bounded batches and single-flighting per database: a caller joins a
-run in progress unless it passes `fresh: true`, which waits out a run begun
-before the call and shares only a later one (as does
+the encrypted SQLite search backing tables (`document_search_content` and
+`container_search_content`) and their external-content hybrid FTS5 virtual
+tables (`document_search_fts_word` / `container_search_fts_word` with
+`unicode61` and `document_search_fts_trigram` / `container_search_fts_trigram`
+with `trigram`), reconciling container names via
+[`syncContainerSearchIndex`](../../../packages/client-sdk/src/data/persistence/container-contents/containerSearchIndexPersistence.ts)
+(and [`ensureContainerSearchSchema`](../../../packages/client-sdk/src/data/persistence/container-contents/containerSearchIndexPersistence.ts))
+and incrementally syncing hydrated local documents whose `snapshot_end_version`
+or index version changed in bounded batches and single-flighting per database: a
+caller joins a run in progress unless it passes `fresh: true`, which waits out a
+run begun before the call and shares only a later one (as does
 `ensureDocumentCalendarIndex`).
 `tearleads.containerContents.searchDocuments(input)` (and the lower-level
 [`searchLocalDocuments`](../../../packages/client-sdk/src/workflows/container-contents/search/searchDocuments.ts)
-workflow) searches hydrated local documents globally or within a folder subtree,
-ranking word/prefix matches ahead of mid-token trigram substring matches,
-excluding hidden document kinds, hidden tombstone holds, and unhydrated remote
-discovery shells (reported in `unhydratedDocumentCount`). Document projector
-definitions may supply `extractSearchText` to exclude sensitive fields from
-indexed text and snippets.
+workflow) searches hydrated local documents and visible containers (folders)
+globally or within a folder subtree (excluding the currently scoped folder
+itself), ranking word/prefix matches ahead of mid-token trigram substring
+matches, returning discriminated
+[`DocumentSearchResultRow`](../../../packages/client-sdk/src/workflows/container-contents/search/searchTypes.ts)
+rows ([`DocumentSearchDocumentRow`](../../../packages/client-sdk/src/workflows/container-contents/search/searchTypes.ts)
+with `itemKind: "document"` and
+[`DocumentSearchContainerRow`](../../../packages/client-sdk/src/workflows/container-contents/search/searchTypes.ts)
+with `itemKind: "container"`), supporting `itemKinds`
+([`DocumentSearchItemKind`](../../../packages/client-sdk/src/workflows/container-contents/search/searchTypes.ts))
+and `documentKinds` filtering, and excluding hidden document kinds, hidden
+tombstone holds, and unhydrated remote discovery shells (reported in
+`unhydratedDocumentCount`). Document projector definitions may supply
+`extractSearchText` to exclude sensitive fields from indexed text and snippets.
 
 ### Local calendar index
 

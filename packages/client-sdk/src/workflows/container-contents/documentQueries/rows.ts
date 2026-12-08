@@ -89,16 +89,7 @@ export function mapContainerItemRow(
       itemKind: "container",
       name: readRowString(row, "name"),
       ...(organizationId !== null ? { organizationId } : {}),
-      syncState: readContainerDocumentObjectSyncState(row, {
-        localOnly:
-          !readRowNonEmptyString(row, "server_created_at") ||
-          !readRowNonEmptyString(row, "metadata_document_id"),
-        localTimestampPending: hasPendingLocalTimestamp(
-          row,
-          "local_updated_at",
-          "server_updated_at",
-        ),
-      }),
+      syncState: mapContainerContentsContainerSyncStateRow(row),
       updatedAt: readRowNonEmptyString(row, "updated_at"),
     };
   }
@@ -173,6 +164,21 @@ export function mapContainerContentsDocumentSummaryRow(
     title: readRowString(row, "title"),
     updatedAt: readRowString(row, "updated_at"),
   };
+}
+
+export function mapContainerContentsContainerSyncStateRow(
+  row: Record<string, unknown>,
+): ContainerDocumentObjectSyncState {
+  return readContainerDocumentObjectSyncState(row, {
+    localOnly:
+      !readRowNonEmptyString(row, "server_created_at") ||
+      !readRowNonEmptyString(row, "metadata_document_id"),
+    localTimestampPending: hasPendingLocalTimestamp(
+      row,
+      "local_updated_at",
+      "server_updated_at",
+    ),
+  });
 }
 
 export function mapContainerContentsDocumentSyncStateRow(

@@ -17,6 +17,7 @@ import {
   createNoteDoc,
   createPersistedDocument,
   ensureSearchTestSchemas,
+  searchRowId,
 } from "../../workflows/container-contents/search/searchDocuments.testFixtures";
 import type { ContainerContents } from "../containerContents";
 import type { InternalRuntime } from "../runtime/workflowRuntime";
@@ -129,7 +130,7 @@ test("a retained device-first scope indexes saved documents for search and calen
       query: "Packing",
       scope: { kind: "global" },
     });
-    expect(found.rows.map((row) => row.localId)).toEqual(["note-1"]);
+    expect(found.rows.map(searchRowId)).toEqual(["note-1"]);
 
     // A deletion refreshes too, so hosts re-run queries over the index.
     const calendarRevision = documentIndexes.getSnapshot().calendar.revision;

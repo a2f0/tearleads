@@ -15,6 +15,7 @@ import { AppNavigationTestProvider } from "../../../test/helpers/appNavigationTe
 import { createMiniApps } from "../../../test/helpers/miniAppBusFixtures";
 import { createRealSearchSdkFixture } from "../../../test/helpers/realSearchSdkFixture";
 import { MiniAppBusProvider } from "../shared/bus/bus";
+import { SEARCH_LABELS } from "./labels";
 import { Search } from "./Search";
 
 const activeSpies: Array<{ mockRestore: () => void }> = [];
@@ -181,7 +182,7 @@ describe("Search mini-app real Tearleads SDK integration", () => {
       nonEmptySearchCalls.length = 0;
       fireEvent.change(input, { target: { value: "no-such-document-xyz" } });
       await waitFor(() => {
-        expect(view?.getByText("No matching documents")).toBeTruthy();
+        expect(view?.getByText(SEARCH_LABELS.emptyNoMatchesTitle)).toBeTruthy();
       });
       await act(async () => {
         await Promise.resolve();
@@ -195,7 +196,7 @@ describe("Search mini-app real Tearleads SDK integration", () => {
       fireEvent.change(input, { target: { value: "another-missing-query" } });
       await waitFor(() => {
         expect(nonEmptySearchCalls.length).toBe(1);
-        expect(view?.getByText("No matching documents")).toBeTruthy();
+        expect(view?.getByText(SEARCH_LABELS.emptyNoMatchesTitle)).toBeTruthy();
       });
       expect(nonEmptySearchCalls).toEqual([
         { limit: 29, query: "another-missing-query" },
@@ -249,7 +250,7 @@ describe("Search mini-app real Tearleads SDK integration", () => {
       // Initial non-matching search stays on the prompt panel while in flight.
       fireEvent.change(input, { target: { value: "missing-term" } });
       await waitFor(() => expect(pending.length).toBe(1));
-      expect(view.getByText("Search local documents")).toBeTruthy();
+      expect(view.getByText(SEARCH_LABELS.emptyPromptTitle)).toBeTruthy();
       expect(view.queryByText(/Searching/i)).toBeNull();
       expect(view.container.querySelector("table")).toBeNull();
 
@@ -258,7 +259,7 @@ describe("Search mini-app real Tearleads SDK integration", () => {
         await Promise.resolve();
       });
       await waitFor(() => {
-        expect(view?.getByText("No matching documents")).toBeTruthy();
+        expect(view?.getByText(SEARCH_LABELS.emptyNoMatchesTitle)).toBeTruthy();
         expect(view?.getByText("0 matches")).toBeTruthy();
       });
       const settledEmptyPanel = view.container.querySelector(
@@ -270,7 +271,7 @@ describe("Search mini-app real Tearleads SDK integration", () => {
       // mounted while in flight instead of flashing table headers or "Searching…".
       fireEvent.change(input, { target: { value: "missing-terms" } });
       await waitFor(() => expect(pending.length).toBe(1));
-      expect(view.getByText("No matching documents")).toBeTruthy();
+      expect(view.getByText(SEARCH_LABELS.emptyNoMatchesTitle)).toBeTruthy();
       expect(view.getByText("0 matches")).toBeTruthy();
       expect(view.queryByText(/Searching/i)).toBeNull();
       expect(view.container.querySelector("table")).toBeNull();
@@ -281,7 +282,7 @@ describe("Search mini-app real Tearleads SDK integration", () => {
       // Backspacing while a search is still in flight keeps the surface steady too.
       fireEvent.change(input, { target: { value: "missing-term" } });
       await waitFor(() => expect(pending.length).toBe(2));
-      expect(view.getByText("No matching documents")).toBeTruthy();
+      expect(view.getByText(SEARCH_LABELS.emptyNoMatchesTitle)).toBeTruthy();
       expect(view.getByText("0 matches")).toBeTruthy();
       expect(view.queryByText(/Searching/i)).toBeNull();
       expect(view.container.querySelector("table")).toBeNull();
@@ -296,7 +297,7 @@ describe("Search mini-app real Tearleads SDK integration", () => {
         await Promise.resolve();
       });
       await waitFor(() => {
-        expect(view?.getByText("No matching documents")).toBeTruthy();
+        expect(view?.getByText(SEARCH_LABELS.emptyNoMatchesTitle)).toBeTruthy();
       });
       expect(view.container.querySelector(".mini-app-state-panel")).toBe(
         settledEmptyPanel,
@@ -304,7 +305,7 @@ describe("Search mini-app real Tearleads SDK integration", () => {
 
       // Clearing back to empty immediately restores the prompt and hides count.
       fireEvent.change(input, { target: { value: "" } });
-      expect(view.getByText("Search local documents")).toBeTruthy();
+      expect(view.getByText(SEARCH_LABELS.emptyPromptTitle)).toBeTruthy();
       expect(view.queryByText("0 matches")).toBeNull();
     } finally {
       view?.unmount();

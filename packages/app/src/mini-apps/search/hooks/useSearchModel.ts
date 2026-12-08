@@ -1,7 +1,7 @@
 import type {
   ContainerNode,
   DocumentIndexState,
-  DocumentSearchResultRow,
+  DocumentSearchDocumentRow,
   DocumentSearchSort,
   DocumentSearchSortKey,
 } from "@tearleads/client-sdk";
@@ -33,7 +33,7 @@ export interface SearchModel {
   readonly nodesById: ReadonlyMap<string, ContainerNode>;
   readonly online: boolean;
   readonly openContainingFolder: (containerId: string) => void;
-  readonly openDocument: (row: DocumentSearchResultRow) => void;
+  readonly openDocument: (row: DocumentSearchDocumentRow) => void;
   readonly query: string;
   readonly queryState: SearchQueryState;
   readonly scopeKind: "folder" | "global";
@@ -71,6 +71,7 @@ export function useSearchModel(params: {
     currentOrganizationId: scope.currentOrganizationId,
     documentKindsFilterList: scope.documentKindsFilterList,
     effectiveQuery: scope.effectiveQuery,
+    itemKindsFilterList: scope.itemKindsFilterList,
     createInitialState: () =>
       createRestoredSearchQueryState(scope.restoredSnapshot),
     limit: params.limit,
@@ -91,7 +92,7 @@ export function useSearchModel(params: {
   });
 
   const openDocument = useCallback(
-    (row: DocumentSearchResultRow) => {
+    (row: DocumentSearchDocumentRow) => {
       persistNow();
       openMiniApp({
         appId: "explorer",

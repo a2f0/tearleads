@@ -34,6 +34,7 @@ const SAMPLE_RESULT: DocumentSearchResultRow = {
   containerId: "root-folder",
   documentId: "remote-1",
   documentKind: "note",
+  itemKind: "document",
   linkedContainerCount: 1,
   localId: "doc-budget",
   matchSource: "word",
@@ -65,10 +66,11 @@ function renderSearchTable(overrides: Partial<SearchResultTableProps> = {}) {
     <SearchResultTable
       avatarUrlByLocalId={{}}
       compact={false}
-      contextRowLocalId={null}
+      contextRowKey={null}
       frameRef={createRef<HTMLDivElement>()}
       isSearching={false}
       nodesById={new Map([[ROOT_NODE.id, ROOT_NODE]])}
+      onOpenContainer={() => undefined}
       onOpenDocument={() => undefined}
       onRowContextMenu={() => undefined}
       onSort={() => undefined}

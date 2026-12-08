@@ -65,6 +65,7 @@ const PASSPORT_ROW: DocumentSearchResultRow = {
   containerId: "folder-root",
   documentId: "remote-passport",
   documentKind: "note",
+  itemKind: "document",
   linkedContainerCount: 1,
   localId: "doc-passport",
   matchSource: "word",

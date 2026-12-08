@@ -12,6 +12,8 @@ import {
   createNoteDoc,
   createPersistedDocument,
   ensureSearchTestSchemas,
+  expectDocumentRow,
+  searchRowId,
 } from "./searchDocuments.testFixtures";
 
 describe("searchLocalDocuments filters, sorting, pagination, attachments, and Unicode short terms", () => {
@@ -82,8 +84,10 @@ describe("searchLocalDocuments filters, sorting, pagination, attachments, and Un
         query: "invoice_88421",
         scope: { kind: "global" },
       });
-      expect(attachmentHit.rows.map((r) => r.localId)).toEqual(["doc-alpha"]);
-      expect(attachmentHit.rows[0]?.snippet?.field).toBe("attachment");
+      expect(attachmentHit.rows.map(searchRowId)).toEqual(["doc-alpha"]);
+      expect(expectDocumentRow(attachmentHit.rows[0]).snippet?.field).toBe(
+        "attachment",
+      );
 
       // Mixed non-ASCII 1-char short term + trigram substring folds Unicode diacritics cleanly.
       const unicodeMixedHit = await searchLocalDocuments({
@@ -91,19 +95,42 @@ describe("searchLocalDocuments filters, sorting, pagination, attachments, and Un
         query: "ü 98421",
         scope: { kind: "global" },
       });
-      expect(unicodeMixedHit.rows.map((r) => r.localId)).toEqual(["doc-alpha"]);
+      expect(unicodeMixedHit.rows.map(searchRowId)).toEqual(["doc-alpha"]);
 
-      // documentKinds filter restricts results to requested kinds.
+      // documentKinds filter restricts results to requested kinds (excluding folders).
       const contactOnly = await searchLocalDocuments({
         documentKinds: ["contact"],
         execSql,
         query: "Project",
         scope: { kind: "global" },
       });
-      expect(contactOnly.rows.map((r) => r.localId)).toEqual(["doc-gamma"]);
+      expect(contactOnly.rows.map(searchRowId)).toEqual(["doc-gamma"]);
       expect(contactOnly.totalCount).toBe(1);
 
-      // Sort by name descending and paginate with limit/offset.
+      // itemKinds filter restricts results to folders only or documents only.
+      const foldersOnly = await searchLocalDocuments({
+        execSql,
+        itemKinds: ["container"],
+        query: "Project",
+        scope: { kind: "global" },
+      });
+      expect(foldersOnly.rows.map(searchRowId)).toEqual(["folder-1"]);
+      expect(foldersOnly.totalCount).toBe(1);
+
+      const documentsOnly = await searchLocalDocuments({
+        execSql,
+        itemKinds: ["document"],
+        query: "Project",
+        scope: { kind: "global" },
+        sort: { direction: "desc", key: "name" },
+      });
+      expect(documentsOnly.rows.map(searchRowId)).toEqual([
+        "doc-gamma",
+        "doc-beta",
+        "doc-alpha",
+      ]);
+
+      // Sort by name descending and paginate with limit/offset across folders and documents.
       const page1 = await searchLocalDocuments({
         execSql,
         limit: 2,
@@ -112,11 +139,8 @@ describe("searchLocalDocuments filters, sorting, pagination, attachments, and Un
         scope: { kind: "global" },
         sort: { direction: "desc", key: "name" },
       });
-      expect(page1.totalCount).toBe(3);
-      expect(page1.rows.map((r) => r.localId)).toEqual([
-        "doc-gamma",
-        "doc-beta",
-      ]);
+      expect(page1.totalCount).toBe(4);
+      expect(page1.rows.map(searchRowId)).toEqual(["folder-1", "doc-gamma"]);
 
       const page2 = await searchLocalDocuments({
         execSql,
@@ -126,8 +150,8 @@ describe("searchLocalDocuments filters, sorting, pagination, attachments, and Un
         scope: { kind: "global" },
         sort: { direction: "desc", key: "name" },
       });
-      expect(page2.totalCount).toBe(3);
-      expect(page2.rows.map((r) => r.localId)).toEqual(["doc-alpha"]);
+      expect(page2.totalCount).toBe(4);
+      expect(page2.rows.map(searchRowId)).toEqual(["doc-beta", "doc-alpha"]);
 
       // Sort by modified descending.
       const byModified = await searchLocalDocuments({
@@ -136,21 +160,23 @@ describe("searchLocalDocuments filters, sorting, pagination, attachments, and Un
         scope: { kind: "global" },
         sort: { direction: "desc", key: "modified" },
       });
-      expect(byModified.rows.map((r) => r.localId)).toEqual([
+      expect(byModified.rows.map(searchRowId)).toEqual([
         "doc-beta",
         "doc-gamma",
         "doc-alpha",
+        "folder-1",
       ]);
 
-      // Sort by type ascending ("contact" before "note").
+      // Sort by type ascending ("contact" before "folder" before "note").
       const byType = await searchLocalDocuments({
         execSql,
         query: "Project",
         scope: { kind: "global" },
         sort: { direction: "asc", key: "type" },
       });
-      expect(byType.rows.map((r) => r.localId)).toEqual([
+      expect(byType.rows.map(searchRowId)).toEqual([
         "doc-gamma",
+        "folder-1",
         "doc-alpha",
         "doc-beta",
       ]);
@@ -335,7 +361,7 @@ describe("searchLocalDocuments filters, sorting, pagination, attachments, and Un
         scope: { kind: "global", trashContainerIds: ["trash-folder"] },
         visibleSystemSlots: ["contacts-slot", "trash-slot"],
       });
-      expect(globalResult.rows.map((r) => r.localId)).toEqual(["doc-contact"]);
+      expect(globalResult.rows.map(searchRowId)).toEqual(["doc-contact"]);
 
       // Direct folder search against a hidden system container or its subfolder returns nothing.
       const directHidden = await searchLocalDocuments({
@@ -374,7 +400,7 @@ describe("searchLocalDocuments filters, sorting, pagination, attachments, and Un
         },
         visibleSystemSlots: ["contacts-slot", "trash-slot"],
       });
-      expect(rootResult.rows.map((r) => r.localId)).toEqual(["doc-contact"]);
+      expect(rootResult.rows.map(searchRowId)).toEqual(["doc-contact"]);
 
       // Explicitly searching Trash itself still returns documents in Trash.
       const directTrash = await searchLocalDocuments({
@@ -388,7 +414,7 @@ describe("searchLocalDocuments filters, sorting, pagination, attachments, and Un
         },
         visibleSystemSlots: ["contacts-slot", "trash-slot"],
       });
-      expect(directTrash.rows.map((r) => r.localId)).toEqual(["doc-trash"]);
+      expect(directTrash.rows.map(searchRowId)).toEqual(["doc-trash"]);
 
       // Folder search rooted inside a parent cycle terminates cleanly.
       const cycleResult = await searchLocalDocuments({
@@ -400,7 +426,7 @@ describe("searchLocalDocuments filters, sorting, pagination, attachments, and Un
           kind: "folder",
         },
       });
-      expect(cycleResult.rows.map((r) => r.localId)).toEqual(["doc-cycle"]);
+      expect(cycleResult.rows.map(searchRowId)).toEqual(["doc-cycle"]);
     } finally {
       close();
     }

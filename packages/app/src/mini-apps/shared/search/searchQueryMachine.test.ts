@@ -12,6 +12,7 @@ const SAMPLE_ROW: DocumentSearchResultRow = {
   containerId: "folder-1",
   documentId: null,
   documentKind: "note",
+  itemKind: "document",
   linkedContainerCount: 1,
   localId: "doc-1",
   matchSource: "word",

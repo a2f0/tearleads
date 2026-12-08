@@ -1,4 +1,5 @@
 import type {
+  DocumentSearchItemKind,
   DocumentSearchScope,
   DocumentSearchSort,
   StoredDocumentKind,
@@ -38,6 +39,7 @@ function startEmptySearchRefresh(params: {
   readonly queryInput: {
     readonly currentOrganizationId: string | null;
     readonly documentKinds: ReadonlyArray<StoredDocumentKind> | undefined;
+    readonly itemKinds: ReadonlyArray<DocumentSearchItemKind> | undefined;
     readonly scope: DocumentSearchScope;
     readonly visibleForeignSystemContainerNames: ReadonlyArray<string>;
     readonly visibleSystemSlots: ReadonlyArray<string>;
@@ -75,6 +77,9 @@ export interface DocumentSearchQueryParams {
     | ReadonlyArray<StoredDocumentKind>
     | undefined;
   readonly effectiveQuery: string;
+  readonly itemKindsFilterList?:
+    | ReadonlyArray<DocumentSearchItemKind>
+    | undefined;
   /** Builds the state to open on, called once at mount (a restored entry). */
   readonly createInitialState?: (() => SearchQueryState) | undefined;
   readonly limit: number;
@@ -94,6 +99,9 @@ interface SearchQueryInputs {
     | ReadonlyArray<StoredDocumentKind>
     | undefined;
   readonly effectiveQuery: string;
+  readonly itemKindsFilterList:
+    | ReadonlyArray<DocumentSearchItemKind>
+    | undefined;
   readonly progressRefreshRevision: number;
   readonly queryToken: SearchQueryToken;
   readonly refreshRevision: number;
@@ -117,6 +125,7 @@ function startActiveSearchRequest(params: {
   readonly queryInput: {
     readonly currentOrganizationId: string | null;
     readonly documentKinds: ReadonlyArray<StoredDocumentKind> | undefined;
+    readonly itemKinds: ReadonlyArray<DocumentSearchItemKind> | undefined;
     readonly scope: DocumentSearchScope;
     readonly visibleForeignSystemContainerNames: ReadonlyArray<string>;
     readonly visibleSystemSlots: ReadonlyArray<string>;
@@ -185,6 +194,7 @@ function runSearchQueryEffect(params: {
   const baseInput = {
     currentOrganizationId: currentInputs.currentOrganizationId,
     documentKinds: currentInputs.documentKindsFilterList,
+    itemKinds: currentInputs.itemKindsFilterList,
     scope: currentInputs.searchScope,
     visibleForeignSystemContainerNames:
       currentInputs.visibleForeignSystemContainerNames,
@@ -226,6 +236,7 @@ function useSearchQueryInputs(
     currentOrganizationId,
     documentKindsFilterList,
     effectiveQuery,
+    itemKindsFilterList,
     refreshRevision,
     searchScope,
     sort,
@@ -242,6 +253,7 @@ function useSearchQueryInputs(
       currentOrganizationId,
       documentKindsFilterList,
       effectiveQuery: trimmed,
+      itemKindsFilterList,
       progressRefreshRevision: activeProgressRefreshRevision,
       queryToken: Symbol("search-query"),
       refreshRevision,
@@ -256,6 +268,7 @@ function useSearchQueryInputs(
       containersReady,
       currentOrganizationId,
       documentKindsFilterList,
+      itemKindsFilterList,
       refreshRevision,
       searchScope,
       sort,

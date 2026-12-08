@@ -153,7 +153,10 @@ export {
   createContainerContentsWorkflowRuntimeFromSnapshot,
 } from "./runtime";
 export {
+  type DocumentSearchContainerRow,
+  type DocumentSearchDocumentRow,
   type DocumentSearchInput,
+  type DocumentSearchItemKind,
   type DocumentSearchMatchField,
   type DocumentSearchResult,
   type DocumentSearchResultRow,
@@ -163,7 +166,9 @@ export {
   type DocumentSearchSort,
   type DocumentSearchSortDirection,
   type DocumentSearchSortKey,
+  ensureContainerSearchSchema,
   searchLocalDocuments,
+  syncContainerSearchIndex,
 } from "./search";
 export type {
   ContainerDocumentObjectSyncState,

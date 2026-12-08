@@ -7,8 +7,10 @@ import {
 } from "@tearleads/app-domain/stores/systemContainers";
 import {
   type ContainerNode,
+  defaultContainerContentsPersistence,
   syncedContainerDocumentObjectSyncState,
 } from "@tearleads/client-sdk";
+import type { ExecSql } from "@tearleads/client-sdk/sqlite";
 import type { ContainerSystemSlot } from "@tearleads/validators/containerSystemSlot";
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import {
@@ -403,6 +405,49 @@ test("files dropped on the matches import into the open folder", async () => {
       }),
     ).toBe(false);
     expect(imports).toEqual([["folder-root", 1]]);
+  } finally {
+    dispose();
+  }
+});
+
+test("folder search matches child folders, excludes the scoped folder itself, and opens matched folders", async () => {
+  const { dispose, fixture, input, openedFolders, view } =
+    await renderHomeFolder("explorer-folder-search-containers");
+  try {
+    const execSql = fixture.database.execSql as ExecSql;
+    await defaultContainerContentsPersistence.saveContainer(
+      execSql,
+      {
+        effectiveAccessLevel: "admin",
+        icon: null,
+        id: "folder-home-sub",
+        metadataDocumentId: null,
+        name: "Home Subfolder",
+        organizationId: "org-1",
+        parentId: "folder-root",
+        systemSlot: null,
+      },
+      null,
+      { localUpdatedAt: "2026-01-03T00:00:00.000Z" },
+    );
+
+    fireEvent.change(input, { target: { value: "Home" } });
+    const subfolderMatch = await waitFor(() => {
+      const match = view.container.querySelector<HTMLElement>(
+        '[data-container-id="folder-home-sub"]',
+      );
+      if (!match) {
+        throw new Error("Expected matching child folder row.");
+      }
+      return match;
+    });
+    expect(
+      view.container.querySelector('[data-container-id="folder-root"]'),
+    ).toBeNull();
+
+    fireEvent.click(subfolderMatch);
+    expect(openedFolders).toEqual(["folder-home-sub"]);
+    expect(fixture.loggedErrors).toEqual([]);
   } finally {
     dispose();
   }

@@ -47,6 +47,7 @@ import {
   type DocumentSearchInput,
   type DocumentSearchResult,
   searchLocalDocuments,
+  syncContainerSearchIndex,
 } from "../../workflows/container-contents/search";
 import { createContainerDocumentObjectSyncState } from "../../workflows/container-contents/syncState";
 import {
@@ -133,7 +134,10 @@ export type {
   PendingWriteQueueOperationStatus,
 } from "../../workflows/container-contents/pendingWrites";
 export type {
+  DocumentSearchContainerRow,
+  DocumentSearchDocumentRow,
   DocumentSearchInput,
+  DocumentSearchItemKind,
   DocumentSearchMatchField,
   DocumentSearchResult,
   DocumentSearchResultRow,
@@ -403,17 +407,23 @@ class ContainerContentsService implements ContainerContents {
     });
   }
 
-  ensureDocumentSearchIndex(
+  async ensureDocumentSearchIndex(
     options?: EnsureDocumentSearchIndexOptions | undefined,
   ): Promise<DocumentSearchBackfillStatus> {
     const runtime = this.runtimeService.workflowInput();
     const execSql = readyExecSql(runtime);
     if (!execSql) {
-      return Promise.resolve({
+      return {
         aborted: false,
         indexedCount: 0,
         indexedThisRun: 0,
         totalCount: 0,
+      };
+    }
+    if (!options?.signal?.aborted) {
+      await syncContainerSearchIndex(execSql, {
+        fresh: options?.fresh,
+        signal: options?.signal,
       });
     }
     return backfillDocumentSearchIndex(execSql, {

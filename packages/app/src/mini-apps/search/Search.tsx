@@ -3,7 +3,7 @@ import {
   useContextMenuState,
   useMiniAppRouteSegments,
 } from "@tearleads/windowing";
-import { type RefObject, useCallback, useRef } from "react";
+import { type RefObject, useCallback, useMemo, useRef } from "react";
 import { useMiniAppItemView } from "../../components/mini-app/item-view/miniAppItemView";
 import {
   MiniAppRoot,
@@ -20,7 +20,11 @@ import {
   SearchResultsBody,
 } from "../shared/search/SearchResultsBody";
 import { SearchErrorBanners } from "../shared/search/SearchStatusBanners";
-import { readDisplayedSearchResults } from "../shared/search/searchQueryMachine";
+import {
+  getSearchResultRowKey,
+  isDocumentSearchRow,
+  readDisplayedSearchResults,
+} from "../shared/search/searchQueryMachine";
 import { useSearchResultsViewport } from "../shared/search/useSearchResultsViewport";
 import type { MiniAppId } from "../types";
 import { useSearchEscapeClear } from "./hooks/useSearchEscapeClear";
@@ -114,6 +118,14 @@ function SearchToolbarFromModel(props: {
   );
 }
 
+function useSearchContentAvatarUrls(
+  model: SearchModel,
+  rows: ReadonlyArray<DocumentSearchResultRow>,
+) {
+  const documentRows = useMemo(() => rows.filter(isDocumentSearchRow), [rows]);
+  return useDocumentRowAvatarUrls(model.documentAvatarSource, documentRows);
+}
+
 function SearchContent() {
   const panelRef = useRef<HTMLDivElement | null>(null);
   const scope = useSearchScopeState();
@@ -145,11 +157,7 @@ function SearchContent() {
     () => focusSearchQueryInput(escapeClear.queryInputRef.current),
     [escapeClear.queryInputRef],
   );
-
-  const avatarUrlByLocalId = useDocumentRowAvatarUrls(
-    model.documentAvatarSource,
-    rows,
-  );
+  const avatarUrlByLocalId = useSearchContentAvatarUrls(model, rows);
   const { closeContextMenu, contextMenu, openContextMenu } =
     useContextMenuState<DocumentSearchResultRow>();
   const contextRow = contextMenu?.id ?? null;
@@ -175,12 +183,13 @@ function SearchContent() {
         <SearchResultsBody
           avatarUrlByLocalId={avatarUrlByLocalId}
           backfillState={model.backfillState}
-          contextRowLocalId={contextRow?.localId ?? null}
+          contextRowKey={contextRow ? getSearchResultRowKey(contextRow) : null}
           hasQuery={hasQuery}
           isSearching={model.queryState.status === "searching"}
           noMatchesDescription={SEARCH_LABELS.emptyNoMatchesDescription}
           nodesById={model.nodesById}
           onFocusSearch={focusSearch}
+          onOpenContainer={model.openContainingFolder}
           onOpenDocument={model.openDocument}
           onRowContextMenu={openContextMenu}
           onSort={model.toggleSort}

@@ -490,6 +490,122 @@
       ]
     },
     {
+      "name": "container_search_content",
+      "kind": "table",
+      "source": "packages/client-sdk/src/data/sqlite/schema/containerSearchSchema.ts",
+      "description": "Local full-text search backing table for containers (folders).\n\nEach row mirrors a `containers` row's resolved display name, normalized for\nsearch. An explicit `INTEGER PRIMARY KEY` column (`search_rowid`) anchors\nboth external-content FTS5 virtual tables (`container_search_fts_word` with\n`unicode61` and `container_search_fts_trigram` with `trigram`) so SQLite\n`VACUUM` never renumbers rowids under FTS5.\n\nBecause the FTS5 virtual tables are purely derived, local database backups\nexport this regular table and rebuild both FTS5 indexes on restore.",
+      "columns": [
+        {
+          "name": "search_rowid",
+          "type": "integer",
+          "notNull": false,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Integer primary key (an alias of the SQLite rowid) assigned on insert.\nBoth FTS5 indexes use it as their rowid."
+        },
+        {
+          "name": "container_id",
+          "type": "text",
+          "notNull": true,
+          "default": null,
+          "primaryKey": false,
+          "unique": true,
+          "enumValues": null,
+          "description": "Container id matching `containers.id`."
+        },
+        {
+          "name": "source_name",
+          "type": "text",
+          "notNull": true,
+          "default": "''",
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Raw resolved display name (`COALESCE(display_name, ...)` from\n`containers`) when the row was indexed, used to detect renames in SQL\nwithout re-normalizing unchanged rows."
+        },
+        {
+          "name": "name",
+          "type": "text",
+          "notNull": true,
+          "default": "''",
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "The container's normalized display name, at most 1,024 characters."
+        }
+      ],
+      "primaryKeys": [
+        {
+          "name": "container_search_content_search_rowid_pk",
+          "columns": [
+            "search_rowid"
+          ],
+          "description": null
+        }
+      ],
+      "uniqueConstraints": [],
+      "indexes": [],
+      "foreignKeys": [],
+      "checks": [],
+      "ddl": [
+        "CREATE TABLE IF NOT EXISTS \"container_search_content\" (\n  \"search_rowid\" INTEGER PRIMARY KEY,\n  \"container_id\" TEXT NOT NULL UNIQUE,\n  \"source_name\" TEXT NOT NULL DEFAULT '',\n  \"name\" TEXT NOT NULL DEFAULT ''\n)"
+      ]
+    },
+    {
+      "name": "container_search_fts_trigram",
+      "kind": "virtual",
+      "source": "packages/client-sdk/src/data/sqlite/schema/containerSearchSchema.ts",
+      "description": "Substring index over `container_search_content`: the word index's shape with\nthe `trigram` tokenizer, so a query can match inside folder names.",
+      "columns": [
+        {
+          "name": "name",
+          "type": "",
+          "notNull": false,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Trigram index of the same-named `container_search_content` column.\nA match reads the text back from that table's row."
+        }
+      ],
+      "primaryKeys": [],
+      "uniqueConstraints": [],
+      "indexes": [],
+      "foreignKeys": [],
+      "checks": [],
+      "ddl": [
+        "CREATE VIRTUAL TABLE IF NOT EXISTS \"container_search_fts_trigram\" USING fts5(\n  name,\n  content='container_search_content',\n  content_rowid='search_rowid',\n  tokenize='trigram remove_diacritics 1'\n)"
+      ]
+    },
+    {
+      "name": "container_search_fts_word",
+      "kind": "virtual",
+      "source": "packages/client-sdk/src/data/sqlite/schema/containerSearchSchema.ts",
+      "description": "Word index over `container_search_content`: an external-content FTS5 table\nkeyed by `search_rowid`, tokenized with `unicode61` (diacritics removed). It\nkeeps no copy of the text. Search persistence writes it with each content\nrow and rebuilds it when it is created over existing rows, such as after a\nlocal backup restore.",
+      "columns": [
+        {
+          "name": "name",
+          "type": "",
+          "notNull": false,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "Word index of the same-named `container_search_content` column. A\nmatch reads the text back from that table's row."
+        }
+      ],
+      "primaryKeys": [],
+      "uniqueConstraints": [],
+      "indexes": [],
+      "foreignKeys": [],
+      "checks": [],
+      "ddl": [
+        "CREATE VIRTUAL TABLE IF NOT EXISTS \"container_search_fts_word\" USING fts5(\n  name,\n  content='container_search_content',\n  content_rowid='search_rowid',\n  tokenize='unicode61 remove_diacritics 2'\n)"
+      ]
+    },
+    {
       "name": "container_sync_watermarks",
       "kind": "table",
       "source": "packages/client-sdk/src/data/sqlite/schema/containerSyncWatermarkSchema.ts",
