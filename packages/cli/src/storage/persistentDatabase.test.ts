@@ -168,6 +168,49 @@ test("a command that lost its lock cannot read or write the store", async () => 
   ]);
 });
 
+test("losing the lock mid-statement aborts the write inside SQLite", async () => {
+  const directory = storeDirectory();
+  let calls = 0;
+  let failAt = Number.POSITIVE_INFINITY;
+  const lock: StoreLock = {
+    assertHeld() {
+      calls += 1;
+      if (calls >= failAt) throw new Error("lost the lock mid-write");
+    },
+    release() {},
+  };
+  const database = await openPersistentDatabase({
+    databaseFile: join(directory, "state.db"),
+    key: KEY,
+    lock,
+  });
+  cleanups.push(() => database.close());
+  const run = (sql: string) => database.client.exec({ sql });
+  await run("CREATE TABLE notes (body TEXT NOT NULL)");
+  await run("INSERT INTO notes (body) VALUES ('kept')");
+  await run("PRAGMA cache_size=5");
+
+  // Allow lock acquisition and journal creation, then drop the lock mid-statement
+  // while dirty pages spill through `xWrite`.
+  const before = calls;
+  failAt = before + 5;
+  const refused = run(
+    "WITH RECURSIVE c(v) AS (SELECT 1 UNION ALL SELECT v + 1 FROM c WHERE v < 2000) INSERT INTO notes (body) SELECT 'row-' || v || hex(zeroblob(40)) FROM c",
+  ).catch((error: unknown) => error);
+  expect(await refused).toBeInstanceOf(Error);
+  expect(await refused).toHaveProperty("message", "lost the lock mid-write");
+  expect(await refused).toHaveProperty(
+    "cause.message",
+    expect.stringContaining("SQLITE_IOERR"),
+  );
+  expect(calls).toBeGreaterThan(before + 5);
+
+  failAt = Number.POSITIVE_INFINITY;
+  expect((await run("SELECT body FROM notes")).rows).toEqual([
+    { body: "kept" },
+  ]);
+});
+
 test("an error nobody collected is not blamed on a later statement", async () => {
   let held = true;
   const lock: StoreLock = {

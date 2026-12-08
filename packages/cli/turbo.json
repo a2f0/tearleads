@@ -7,8 +7,7 @@
       "dependsOn": [
         "$TURBO_EXTENDS$",
         "app#runtime-sources",
-        "@tearleads/api#runtime-sources",
-        "@tearleads/sqlite-worker#runtime-sources"
+        "@tearleads/api#runtime-sources"
       ]
     },
     "start": {

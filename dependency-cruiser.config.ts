@@ -31,7 +31,7 @@ const noOrphanPathExemptionPattern = [
   "^packages/app/src/test/",
   "^packages/sqlite-instance/src/(assets|index)\\.ts$",
   "^packages/sqlite-worker/src/assets\\.ts$",
-  "^packages/core/src/(bunLoader|index)\\.ts$",
+  "^packages/core/src/(bunLoader|index|native)\\.ts$",
   "^packages/website/src/",
 ]
   .map((pattern) => `(?:${pattern})`)
@@ -105,10 +105,9 @@ const standardRules = [
       // this resolver rule also permits generated declaration references (for
       // example Astro's `.astro/types.d.ts`) before their build has run.
       preCompilationOnly: false,
-      // The Workers runtime provides `cloudflare:workers` to the bundle; it is
-      // declared ambiently in packages/api/src/worker/cloudflare.d.ts. Astro
-      // provides its virtual modules (`astro:content`) to the website build.
-      pathNot: "^(cloudflare|astro):",
+      // Runtime-provided virtual modules: Workers (`cloudflare:workers`),
+      // Astro (`astro:content`), and Bun native adapters (`bun:ffi`).
+      pathNot: "^(cloudflare|astro|bun):",
     },
   },
   {

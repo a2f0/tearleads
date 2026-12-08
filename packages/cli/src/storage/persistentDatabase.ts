@@ -1,13 +1,14 @@
+import { resolve } from "node:path";
 import {
   createExecSql,
   type ExecSqlClientLike,
   ensureLocalSchemaMigrated,
 } from "@tearleads/client-sdk/sqlite";
 import {
-  execDatabaseStatement,
-  loadSqlite3,
-} from "@tearleads/sqlite-worker/load-sqlite3";
-import { posixVfsFor } from "./posixSqliteVfs";
+  type NativeSqliteDatabase,
+  NativeSqliteError,
+  openNativePersistentDatabase,
+} from "@tearleads/core/native";
 import type { StoreLock } from "./storageLock";
 
 interface PersistentDatabaseOptions {
@@ -36,20 +37,23 @@ export class StoreUnreadableError extends Error {
 
 const KEY_BYTES = 32;
 
-function toHex(bytes: Uint8Array): string {
-  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join(
-    "",
-  );
-}
+// Tracks open persistent database paths in this process so a second open of the
+// same store fails fast and a repeated close on an earlier handle cannot touch
+// a newer handle for the same path.
+const openDatabaseTokens = new Map<string, symbol>();
 
-function isNotADatabase(error: unknown): boolean {
-  return error instanceof Error && error.message.includes("SQLITE_NOTADB");
+function translateOpenError(databaseFile: string, error: unknown): unknown {
+  if (error instanceof NativeSqliteError && error.kind === "notadb") {
+    return new StoreUnreadableError(databaseFile, error);
+  }
+  return error;
 }
 
 /**
  * Opens the encrypted database at `databaseFile`, creating it if there is
  * none, and brings its schema to this build's version. A crash mid-write is
- * undone from the rollback journal here, on the next open.
+ * undone from the rollback journal here, on the next open; journal creation
+ * and commit directory syncs are handled by SQLite's native Unix VFS.
  *
  * Fails, leaving the file as it was, when the key does not read it
  * (`StoreUnreadableError`) or a newer build wrote its schema.
@@ -65,58 +69,32 @@ export async function openPersistentDatabase({
   if (key.byteLength !== KEY_BYTES) {
     throw new Error(`A store key is ${KEY_BYTES} bytes.`);
   }
-  const sqlite3 = await loadSqlite3();
-  const vfs = posixVfsFor(sqlite3);
-  const dismiss = vfs.admit(databaseFile, () => lock.assertHeld());
-  /**
-   * A failed statement as the file-system or lock error behind it, when there
-   * is one, with SQLite's own error as its cause.
-   */
-  const explain = (error: unknown): unknown => {
-    const behind = vfs.takeLastError();
-    if (isNotADatabase(error))
-      return new StoreUnreadableError(databaseFile, error);
-    if (!(behind instanceof Error)) return error;
-    behind.cause ??= error;
-    return behind;
+  const pathKey = resolve(databaseFile);
+  if (openDatabaseTokens.has(pathKey)) {
+    throw new Error(`${databaseFile} is already open in this process.`);
+  }
+  const token = Symbol(pathKey);
+  openDatabaseTokens.set(pathKey, token);
+
+  let database: NativeSqliteDatabase | undefined;
+  const close = () => {
+    if (openDatabaseTokens.get(pathKey) !== token) return;
+    openDatabaseTokens.delete(pathKey);
+    database?.close();
   };
 
-  let database: InstanceType<typeof sqlite3.oo1.DB> | undefined;
-  const close = () => {
-    try {
-      database?.close();
-    } finally {
-      dismiss();
-    }
-  };
-  vfs.takeLastError();
   try {
-    database = new sqlite3.oo1.DB(databaseFile, "c", vfs.cipherVfsName);
-    database.exec("PRAGMA cipher='chacha20'");
-    database.exec(`PRAGMA key='${toHex(key)}'`);
-    // The codec does not encrypt temporary files, and the VFS refuses them.
-    database.exec("PRAGMA temp_store=MEMORY");
-    // A rollback journal needs no shared memory, which this VFS lacks.
-    database.exec("PRAGMA journal_mode=DELETE");
-    // The first read of the file: a wrong key or a damaged file fails here.
-    database.exec("SELECT count(*) FROM sqlite_master");
+    database = openNativePersistentDatabase(databaseFile, key, {
+      assertWritable: () => lock.assertHeld(),
+    });
   } catch (error) {
     close();
-    throw explain(error);
+    throw translateOpenError(databaseFile, error);
   }
 
   const opened = database;
   const client: ExecSqlClientLike = {
-    exec: async (options) => {
-      // An error no statement collected, as from a failed close, is not this
-      // statement's.
-      vfs.takeLastError();
-      try {
-        return { rows: execDatabaseStatement(opened, options) };
-      } catch (error) {
-        throw explain(error);
-      }
-    },
+    exec: async (options) => opened.exec(options),
   };
   try {
     await ensureLocalSchemaMigrated(createExecSql(client));

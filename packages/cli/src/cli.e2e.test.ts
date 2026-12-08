@@ -375,7 +375,6 @@ test("while tracing, stray console output is labeled with its source", async () 
     if (request !== "GET /organization-memberships") return;
     console.log("");
     console.warn("from a dependency", { code: 7 }, new Error("deep cause"));
-    console.warn("Ignoring inability to install 'opfs' sqlite3_vfs:", "x");
   };
 
   expect(await runCli(["ls", "--trace"], context)).toBe(0);

@@ -41,7 +41,11 @@ Workspace-level lints live in
 and every member crate opts in via `[lints] workspace = true`:
 
 - **Memory and panic safety**:
-  - `unsafe_code = "forbid"` across the workspace.
+  - `unsafe_code = "forbid"` across the workspace (`tearleads-proto`,
+    `tearleads-core`, `tearleads-client`, `tearleads-viewmodels`,
+    `tearleads-wasm`, `tearleads-ffi`). Native C FFI is isolated strictly inside
+    `tearleads-sqlite` and `tearleads-native` (`unsafe_code = "deny"` with
+    narrow `#[allow(unsafe_code)]` blocks and `// SAFETY:` comments).
   - `clippy::unwrap_used = "deny"`, `clippy::expect_used = "deny"`,
     `clippy::panic = "deny"`, `clippy::indexing_slicing = "deny"`,
     `clippy::todo = "deny"`, `clippy::unimplemented = "deny"`,

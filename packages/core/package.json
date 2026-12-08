@@ -7,6 +7,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./bun": "./src/bunLoader.ts",
+    "./native": "./src/native.ts",
     "./wasm": {
       "types": "./src/wasm.d.ts",
       "default": "./pkg/inline.js"
@@ -18,7 +19,9 @@
     "./pkg/tearleads_wasm_bg.wasm": "./pkg/tearleads_wasm_bg.wasm"
   },
   "scripts": {
-    "build": "bash ./scripts/buildWasm.sh",
+    "build": "bash ./scripts/buildWasm.sh && bash ./scripts/buildNative.sh",
+    "build:native": "bash ./scripts/buildNative.sh",
+    "build:wasm": "bash ./scripts/buildWasm.sh",
     "check": "tsc -p tsconfig.json --noEmit",
     "generate:proto": "buf generate",
     "lint:proto": "buf lint",
