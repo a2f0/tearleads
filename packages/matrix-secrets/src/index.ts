@@ -3,6 +3,9 @@ export type {
   MatrixSecretsBinaryFile,
   MatrixSecretsFile,
   MatrixSecretsFolder,
+  MatrixSecretsOutputContents,
+  MatrixSecretsOutputFile,
+  MatrixSecretsOutputFolder,
   MatrixSecretsSkipped,
   MatrixSecretsTextFile,
   MatrixSecretsTree,
@@ -15,3 +18,10 @@ export {
   type MatrixSecretsReadOptions,
   readMatrixSecrets,
 } from "./readMatrixSecrets";
+export {
+  checkMatrixSecretsTarget,
+  type MatrixSecretsTarget,
+  MatrixSecretsWriteError,
+  type MatrixSecretsWriteErrorCode,
+  writeMatrixSecrets,
+} from "./writeMatrixSecrets";

@@ -91,6 +91,14 @@ export interface MatrixSecretsRestoreOptions {
   readonly folderName?: string | undefined;
 }
 
+/** `export-matrix-secrets <directory>` and its options. */
+export interface MatrixSecretsExportOptions {
+  /** The folder to write into, which must be missing or empty. */
+  readonly directory: string;
+  /** `--name`: the folder to export, by its name under the root or its ID. */
+  readonly folderName?: string | undefined;
+}
+
 /** `storage <action>`: show where local data is, what is there, or remove it. */
 export type StorageAction = "path" | "status" | "clear";
 
@@ -113,6 +121,7 @@ export interface CommandInput {
   /** `logout --all`: remove every saved identity for the target. */
   readonly logoutAll?: boolean;
   readonly matrixSecrets?: MatrixSecretsRestoreOptions | undefined;
+  readonly matrixSecretsExport?: MatrixSecretsExportOptions | undefined;
   readonly organizationId: string | undefined;
   /** `seed --roster`: also seed the dataset's groups and their members. */
   readonly roster?: boolean;

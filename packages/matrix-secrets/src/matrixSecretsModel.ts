@@ -55,3 +55,22 @@ export interface MatrixSecretsBinaryFile extends MatrixSecretsFileBase {
 }
 
 export type MatrixSecretsFile = MatrixSecretsBinaryFile | MatrixSecretsTextFile;
+
+/**
+ * What `writeMatrixSecrets` writes into a directory: its files and
+ * subfolders. Names are the entries' own, one path segment each.
+ */
+export interface MatrixSecretsOutputContents {
+  readonly files: readonly MatrixSecretsOutputFile[];
+  readonly folders: readonly MatrixSecretsOutputFolder[];
+}
+
+export interface MatrixSecretsOutputFolder extends MatrixSecretsOutputContents {
+  readonly name: string;
+}
+
+export interface MatrixSecretsOutputFile {
+  readonly name: string;
+  /** Text is written as UTF-8. */
+  readonly contents: string | Uint8Array;
+}
