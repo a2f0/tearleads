@@ -40,7 +40,7 @@ fn leaves_are_appended_to_a_frontier_and_its_root_answered_when_asked() {
         leaves: leaves[..3].concat(),
         root: false,
     };
-    let three = append(&request).unwrap().index.unwrap();
+    let three = append(&request).unwrap();
     assert_eq!(three.root, None);
     assert_eq!(three.nodes.len(), 96);
     // The rest appended to that frontier is the index of all five.
@@ -49,7 +49,7 @@ fn leaves_are_appended_to_a_frontier_and_its_root_answered_when_asked() {
         leaves: leaves[3..].concat(),
         root: true,
     };
-    let five = append(&rest).unwrap().index.unwrap();
+    let five = append(&rest).unwrap();
     assert_eq!(five.root, Some(merkle_root(&leaves).to_vec()));
     // No leaves: the root of the frontier as it is.
     let root_only = AppendPrincipalHistoryIndexRequest {
@@ -57,7 +57,7 @@ fn leaves_are_appended_to_a_frontier_and_its_root_answered_when_asked() {
         leaves: Vec::new(),
         root: true,
     };
-    assert_eq!(append(&root_only).unwrap().index.unwrap().root, five.root);
+    assert_eq!(append(&root_only).unwrap().root, five.root);
 
     let frontier_message = "frontier must hold a hash or nothing at each level";
     let leaves_message = "leaves must hold at most a page of 32-byte leaf hashes";
@@ -276,6 +276,30 @@ fn a_current_state_is_held_to_what_is_expected_and_to_its_artifacts() {
         KeyingVerificationCode::Unauthorized,
         "group mutation signer is not an authority admin",
     );
+    // An authority whose current head is no group's head authorizes no one.
+    let head = |kind: &str| {
+        format!(
+            r#"{{"principalType":"{kind}","principalId":"admins-1","version":3,"keyEpoch":1,"stateHash":"{0}","keyFingerprint":"{0}"}}"#,
+            "34".repeat(32)
+        )
+    };
+    let by_authority = |kind: &str| {
+        format!(
+            r#"{{"signerUserId":"user-x","latestAuthority":null,"externalAuthority":{{"currentHead":{0},"states":[{{"head":{0},"projection":[{{"userId":"user-x","role":"admin"}}]}}]}}}}"#,
+            head(kind)
+        )
+    };
+    assert!(matches!(
+        verify_current(&current_request(&[("mutation", &by_authority("group"))]))
+            .unwrap()
+            .outcome,
+        Some(Outcome::Order(_))
+    ));
+    refused(
+        &current_request(&[("mutation", &by_authority("organization"))]),
+        KeyingVerificationCode::InvalidShape,
+        "principal policy external authority is invalid",
+    );
     let admin = r#"{"signerUserId":"user-admin","latestAuthority":null}"#;
     assert!(matches!(
         verify_current(&current_request(&[("mutation", admin)]))
@@ -370,8 +394,8 @@ fn a_bundle_run_is_pending_until_the_last_names_the_historys_root() {
     else {
         panic!("expected a pending run");
     };
-    assert_eq!(pending.run.unwrap().entries.len(), 3);
-    let frontier = pending.index.unwrap().frontier;
+    assert_eq!(pending.entries.len(), 3);
+    let frontier = pending.frontier;
     assert_eq!(frontier.iter().map(Vec::len).collect::<Vec<_>>(), [32, 32]);
     // The root over those states, named by the last run, accepts the bundle.
     let leaves = AppendPrincipalHistoryIndexRequest {
@@ -379,7 +403,7 @@ fn a_bundle_run_is_pending_until_the_last_names_the_historys_root() {
         leaves: Vec::new(),
         root: true,
     };
-    let root = append(&leaves).unwrap().index.unwrap().root.unwrap();
+    let root = append(&leaves).unwrap().root.unwrap();
     let root: [u8; 32] = root.try_into().unwrap();
     let named = format!(r#""{}""#, hex(&root));
     let Some(Outcome::Value(accepted)) =
@@ -389,7 +413,7 @@ fn a_bundle_run_is_pending_until_the_last_names_the_historys_root() {
     else {
         panic!("expected an accepted bundle");
     };
-    assert_eq!(accepted.run.unwrap().entries.len(), 3);
+    assert_eq!(accepted.entries.len(), 3);
     // Another root than the states' is refused; a run that is the last
     // must name one, and no other may.
     let other = format!(r#""{}""#, "ab".repeat(32));

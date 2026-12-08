@@ -211,7 +211,7 @@ pub(super) fn verify_current(
     }
     Ok(VerifyPrincipalPolicyCurrentResponse {
         outcome: Some(match answer {
-            Ok(places) => Outcome::Order(order(places)?),
+            Ok(places) => Outcome::Order(super::history_index::entry_places(order(places)?)),
             Err(refusal) => Outcome::Refusal(refusal.into()),
         }),
     })

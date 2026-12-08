@@ -97,8 +97,8 @@ const DIGEST_BYTES = 32;
 const MAX_LEAVES_PER_REQUEST = 128;
 
 /** What the core answers an index is once leaves are appended to it. */
-type IndexStep = NonNullable<
-  ReturnType<typeof principalKeyingClient.appendPrincipalHistoryIndex>["index"]
+type IndexStep = ReturnType<
+  typeof principalKeyingClient.appendPrincipalHistoryIndex
 >;
 
 function nodeHash(packed: Uint8Array, offset: number): string {
@@ -106,8 +106,8 @@ function nodeHash(packed: Uint8Array, offset: number): string {
 }
 
 /** An index step as this package holds one: hashes in lowercase hex. */
-function readIndexStep(step: IndexStep | undefined) {
-  if (!step || step.nodes.byteLength % (3 * DIGEST_BYTES) !== 0) {
+function readIndexStep(step: IndexStep) {
+  if (step.nodes.byteLength % (3 * DIGEST_BYTES) !== 0) {
     throw new Error("@tearleads/core answered with a malformed history index");
   }
   const nodes: PrincipalHistoryIndexNode[] = [];
@@ -154,7 +154,7 @@ function appendLeaves(
         frontier: pack(levels),
         leaves: packDigests(leaves, "principal history leaf"),
         root: last,
-      }).index,
+      }),
     );
     for (const node of step.nodes) {
       if (!nodes.has(node.hash)) nodes.set(node.hash, node);

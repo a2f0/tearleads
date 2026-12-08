@@ -3,8 +3,8 @@
 
 use tearleads_proto::v1::{
     AppendPrincipalHistoryIndexRequest, AppendPrincipalHistoryIndexResponse,
-    PrincipalHistoryIndexPath, PrincipalHistoryIndexProof, PrincipalPolicyHistoryRun,
-    PrincipalPolicyHistoryRunAccepted, ResolvePrincipalHistoryIndexProofRequest,
+    PrincipalHistoryIndexPath, PrincipalHistoryIndexProof, PrincipalPolicyBundleHistoryRun,
+    PrincipalPolicyEntryPlaces, ResolvePrincipalHistoryIndexProofRequest,
     ResolvePrincipalHistoryIndexProofResponse, VerifyPrincipalPolicyBundleHistoryRequest,
     VerifyPrincipalPolicyBundleHistoryResponse, resolve_principal_history_index_proof_response,
     verify_principal_policy_bundle_history_response,
@@ -20,6 +20,16 @@ use crate::keying::principal::history::{
 use crate::keying::principal::policy::PolicyChainPrincipal;
 use crate::keying::{KeyingResult, read_artifact};
 use crate::transparency::{Digest, digest_from_hex};
+
+/// An entry's order as this file's responses carry one.
+pub(super) fn entry_places(
+    order: tearleads_proto::v1::PrincipalPolicyChainEntryOrder,
+) -> PrincipalPolicyEntryPlaces {
+    PrincipalPolicyEntryPlaces {
+        projection: order.projection,
+        grants: order.grants,
+    }
+}
 
 const NOT_A_FRONTIER: MalformedHistory =
     MalformedHistory("frontier must hold a hash or nothing at each level");
@@ -56,8 +66,11 @@ pub(super) fn append_index(
         index.append(*leaf);
     }
     let root = if request.root { index.root() } else { None };
+    let step = index_step(&index, root);
     Ok(AppendPrincipalHistoryIndexResponse {
-        index: Some(index_step(&index, root)),
+        frontier: step.frontier,
+        nodes: step.nodes,
+        root: step.root,
     })
 }
 
@@ -160,13 +173,16 @@ pub(super) fn verify_bundle(
     }
     let outcome = match (answer, accepted) {
         (Ok(()), Some((places, index))) => {
-            let run = PrincipalPolicyHistoryRunAccepted {
-                run: Some(PrincipalPolicyHistoryRun {
-                    entries: places.into_iter().map(order).collect::<Result<_, _>>()?,
-                    latest_authority_entry: None,
-                    signer_bundles: Vec::new(),
-                }),
-                index: Some(index_step(&index, None)),
+            let run = PrincipalPolicyBundleHistoryRun {
+                entries: places
+                    .into_iter()
+                    .map(|places| order(places).map(entry_places))
+                    .collect::<Result<_, _>>()?,
+                frontier: index
+                    .frontier()
+                    .iter()
+                    .map(|level| level.map_or_else(Vec::new, |hash| hash.to_vec()))
+                    .collect(),
             };
             if request.more {
                 Outcome::Pending(run)

@@ -166,6 +166,23 @@ test("artifacts with more envelopes than a request carries are verified as they 
     history: short.history,
   });
   if (!issued.ok) throw issued.error;
+  // On artifacts that do cross, the core refuses the same authority.
+  crossed.mockClear();
+  const organization = { ...head, principalType: "organization" };
+  const underOrganization = await verifyPrincipalPolicyCurrentMutation({
+    current: currentOf(small),
+    policy: issued.value,
+    signerUserId: "user-x",
+    externalAuthority: {
+      currentHead: organization,
+      states: [{ ...authority.states[0], head: organization }],
+    } as never,
+  });
+  expectVerificationError(underOrganization, "invalid_shape");
+  expect(!underOrganization.ok && underOrganization.error.message).toBe(
+    "principal policy external authority is invalid",
+  );
+  expect(crossed.mock.calls.length).toBe(1);
   crossed.mockClear();
   for (const signerUserId of [5, "user-\ud800"]) {
     expectVerificationError(

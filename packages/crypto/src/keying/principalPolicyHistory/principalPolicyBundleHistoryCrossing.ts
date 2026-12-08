@@ -74,8 +74,8 @@ function verifyRun(run: Run) {
   if ((outcome.case === "pending") !== run.more) {
     return fault("answered a bundle history run as another run of it");
   }
-  const { run: walked, index } = outcome.value;
-  if (!walked || !index || walked.entries.length !== run.given.length) {
+  const walked = outcome.value;
+  if (walked.entries.length !== run.given.length) {
     return fault("answered for a bundle history run it was not given");
   }
   const entries = run.given.map((entry, place) => {
@@ -89,7 +89,7 @@ function verifyRun(run: Run) {
       grants: ordered(entry.grants, order.grants),
     };
   });
-  const frontier = index.frontier.map((level) =>
+  const frontier = walked.frontier.map((level) =>
     level.byteLength === 0 ? null : unpackDigest(level),
   );
   return { entries, frontier };
