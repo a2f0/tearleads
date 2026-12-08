@@ -207,6 +207,15 @@ fn historical_binding<'t>(
     }
 }
 
+#[cfg(test)]
+pub(crate) fn check_historical_lineage<'t>(
+    parent: JsRecord<'t>,
+    pinned_epoch_id: JsValue<'t>,
+    lineage: JsValue<'t>,
+) -> KeyingResult<()> {
+    historical_binding(parent, pinned_epoch_id.into(), lineage).map(|_| ())
+}
+
 /// `resolveContainerKekParentBinding`: the parent key epoch `epoch` is held
 /// to. That is the epoch of the parent state the caller verified, unless the
 /// caller allows a historical epoch, gave the parent's history, and the

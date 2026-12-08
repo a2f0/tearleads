@@ -1,10 +1,12 @@
 # Lean proofs
 
-A Lean 4 proof layer for the keying transparency log, Gate F3 of #2192. Lean
-never runs in production. The package states and proves properties of a model
-of the Merkle engine in the Rust core, and binds that model to the engine
-through a committed vector fixture that `cargo test` replays through the Rust
-and the crypto package's tests replay through its TypeScript callers.
+A Lean 4 proof layer for the keying transparency log (Gate F3 of #2192) and
+container access, checkpoint, and KEK lineage algebra (Gate F4 of #2682). Lean
+never runs in production. The package states and proves properties of models of
+the Rust core engines, re-checks compiled artifacts with `leanchecker-paranoid`,
+and binds those models to production code through committed vector fixtures
+that `cargo test` replays through Rust and `@tearleads/crypto` replays through
+TypeScript.
 
 ## Layout
 
@@ -16,6 +18,9 @@ and the crypto package's tests replay through its TypeScript callers.
 | [`Tearleads/Transparency/Theorems.lean`](Tearleads/Transparency/Theorems.lean) | The F3 theorem statements |
 | `*.lean` in [`formal/lean/Tearleads/Transparency/Proof/`](Tearleads/Transparency/Proof/) | Their proofs |
 | [`Tearleads/Transparency/Vectors.lean`](Tearleads/Transparency/Vectors.lean) | The cases in [`vectors/transparency.json`](vectors/transparency.json) |
+| [`Tearleads/Access/PathAccess.lean`](Tearleads/Access/PathAccess.lean) | [`resolve_container_path_user_access_level`](../../packages/core/crates/tearleads-core/src/keying/container/grants/path.rs) and [`resolveContainerStatePathUserAccessLevel`](../../packages/crypto/src/keying/containerAccess/containerPathAccess.ts) |
+| [`Tearleads/Access/CheckpointLineage.lean`](Tearleads/Access/CheckpointLineage.lean) | [`check_access_manifest_local_checkpoint`](../../packages/core/crates/tearleads-core/src/keying/container/access/checkpoint.rs), [`verifyAccessManifestLocalCheckpoint`](../../packages/crypto/src/keying/access/checkpoints.ts), and [`lineage.rs`](../../packages/core/crates/tearleads-core/src/keying/container/kek/lineage.rs) |
+| [`Tearleads/Access/Vectors.lean`](Tearleads/Access/Vectors.lean) | The cases in [`vectors/access.json`](vectors/access.json) |
 
 Every recursive definition takes explicit fuel and recurses structurally on it.
 The public wrappers pass the tree size, which always bounds the depth, and
@@ -53,6 +58,29 @@ weakened model:
 The soundness theorems rely on the symbolic digest: `Digest.node` is
 injective, so an accepted proof's nodes must be the honest ones. With a real
 hash they read "or a collision exists".
+
+### Access, checkpoint, and lineage algebra (Gate F4 of #2682)
+
+[`Tearleads/Access/PathAccess.lean`](Tearleads/Access/PathAccess.lean) and
+[`Tearleads/Access/CheckpointLineage.lean`](Tearleads/Access/CheckpointLineage.lean)
+prove the Gate F4 invariants over arbitrary path lengths, predecessor chains,
+and key-epoch histories:
+
+| Theorem | Statement | Module |
+| --- | --- | --- |
+| `resolvePathAccess_append` | Effective path access is additive across root-to-leaf path concatenation via `maxLevel` | [`PathAccess.lean`](Tearleads/Access/PathAccess.lean) |
+| `resolvePathAccess_monotone_grant` | Adding grants to any container along a path cannot lower effective access | [`PathAccess.lean`](Tearleads/Access/PathAccess.lean) |
+| `ancestor_revoke_removes_access` | Revoking grants on an ancestor prefix removes access unless a descendant re-grants (`ancestor_revoke_no_access_iff`) | [`PathAccess.lean`](Tearleads/Access/PathAccess.lean) |
+| `descends_refl`, `descends_trans`, `descends_antisymm` | Verified checkpoint descendancy (`DescendsFrom`) forms a partial order | [`CheckpointLineage.lean`](Tearleads/Access/CheckpointLineage.lean) |
+| `verifyLocalCheckpoint_accepted_descends` | Every manifest accepted by `verifyLocalCheckpoint` descends from the local checkpoint | [`CheckpointLineage.lean`](Tearleads/Access/CheckpointLineage.lean) |
+| `rollback_always_refused` | Any manifest below the local checkpoint epoch is refused with `rollback` | [`CheckpointLineage.lean`](Tearleads/Access/CheckpointLineage.lean) |
+| `same_epoch_equivocation_refused` | A conflicting hash at the local checkpoint epoch is refused with `equivocation` | [`CheckpointLineage.lean`](Tearleads/Access/CheckpointLineage.lean) |
+| `no_same_epoch_fork` | Distinct indices in an accepted checkpoint chain never share an epoch | [`CheckpointLineage.lean`](Tearleads/Access/CheckpointLineage.lean) |
+| `lineage_non_latest_reuse_refused` | Returning to any previously seen KEK epoch other than the latest is refused with `key_epoch_reuse` | [`CheckpointLineage.lean`](Tearleads/Access/CheckpointLineage.lean) |
+
+Every Gate F4 theorem uses `#guard_msgs` on `#print axioms` and stays strictly
+constructive (at most `[propext, Quot.sound]`, zero `Classical.choice` or
+`sorryAx`).
 
 ## How the proofs go
 
@@ -118,6 +146,22 @@ Restoring the #2186 fold (dropping the `first == second` branch of
 [`verify.rs`](../../packages/core/crates/tearleads-core/src/transparency/verify.rs))
 makes both fail at the `honest 5 → 6` case.
 
+`lake exe access-vectors` prints
+[`vectors/access.json`](vectors/access.json), covering path-access resolution
+(all four outcomes: `null`, `read`, `write`, `admin`), local checkpoint
+verification (`ok`, `object_mismatch`, `rollback`, `equivocation`,
+`stale_predecessor`), and KEK lineage epoch-reuse (`ok`, `key_epoch_reuse`):
+
+- [`lean_vectors.rs`](../../packages/core/crates/tearleads-core/src/keying/container/lean_vectors.rs)
+  replays all three sections through the Rust core (`resolve_container_path_user_access_level`,
+  `check_access_manifest_local_checkpoint`, and `kek/lineage.rs`).
+- [`accessLeanVectors.test.ts`](../../packages/crypto/src/keying/containerAccess/accessLeanVectors.test.ts)
+  replays all three sections through `@tearleads/crypto`
+  (`resolveContainerStatePathUserAccessLevel`,
+  `verifyAccessManifestLocalCheckpoint`, and `verifyContainerKekState` with
+  `allowHistoricalParentEpoch: true`). It runs in `test:protocol-conformance`
+  and the crypto package tests.
+
 ## Running
 
 The toolchain is pinned in [`.mise.toml`](../../.mise.toml) and
@@ -133,31 +177,71 @@ bun run generate:protocol-proof-vectors
 
 `check:protocol-proofs` requires the mise pin,
 [`lean-toolchain`](lean-toolchain), and `lake --version` to agree, builds the
-package with `lake build --wfail`, and fails if the regenerated fixture differs
-from the committed one. `generate:protocol-proof-vectors` rewrites the fixture
-instead. `LEAN_TOOLCHAIN_ROOT` points both at a toolchain outside mise. Editors
-using `elan` pick up [`lean-toolchain`](lean-toolchain) directly.
+package with `lake build --wfail`, re-checks the compiled `Tearleads` module
+independently with `lake env leanchecker-paranoid Tearleads`, and fails if any
+regenerated fixture differs from the committed one.
+`generate:protocol-proof-vectors` rewrites the fixtures instead.
+`LEAN_TOOLCHAIN_ROOT` points both at a toolchain outside mise. Editors using
+`elan` pick up [`lean-toolchain`](lean-toolchain) directly.
 
 Both commands refuse `sorry`, `admit`, `native_decide`, `axiom`,
 `implemented_by`, `extern`, and `unsafe` anywhere in the sources, comments
 included. `--wfail` catches `sorry`, but the others build without a warning.
 
 CI runs `check:protocol-proofs` in the `Lean proofs` job whenever this
-directory, its tooling, or the pinned toolchain changes. The TypeScript replay
-runs on every change, and the Rust replay in the `Rust and WASM core` job
-whenever the core or the vector fixture changes.
+directory, its tooling, or the pinned toolchain changes. The TypeScript replays
+run on every change, and the Rust replays in the `Rust and WASM core` job
+whenever the core or a vector fixture changes.
+
+## Charon and Aeneas Rust-to-Lean extraction evaluation
+
+Wave 4 of #3682 (advancing #2682) evaluated replacing the hand-written Lean
+models + vector replays with direct Rust → Lean extraction via Charon and
+Aeneas over
+[`packages/core/crates/tearleads-core/src/transparency/`](../../packages/core/crates/tearleads-core/src/transparency/)
+and
+[`packages/core/crates/tearleads-core/src/keying/`](../../packages/core/crates/tearleads-core/src/keying/):
+
+- **Toolchain and build-isolation conflict**: Charon requires a specific pinned
+  nightly `rustc` toolchain (this workspace pins stable Rust in
+  [`.mise.toml`](../../.mise.toml)), and generated Aeneas Lean code depends on
+  the external `AeneasVerif/aeneas` Lake library over git/network. This package
+  intentionally keeps zero Lake dependencies so `check:protocol-proofs` builds
+  offline in CI without network fetches.
+- **Rust subset coverage**: `transparency/{tree,verify}.rs` uses
+  `split_at_checked`, `is_multiple_of`, `u64::try_from`, `&mut &[Digest]`, and
+  `sha2::Sha256`; `keying/` uses `JsValue<'t>`, `BTreeSet`, `BTreeMap`, and
+  `f64` for JS-number parity. Extracting them cleanly would require carving out
+  a separate `no_std`/pure-Rust verification sub-crate constrained to Charon's
+  supported subset, duplicating or wrapping types that today execute directly
+  over protobuf/JS evidence.
+- **Decision**: Retain the zero-dependency Lean 4 model + `leanchecker-paranoid`
+  kernel re-check + dual Rust/TypeScript vector replay architecture for now.
+  Revisit Charon/Aeneas only if upstream supports stable `rustc` and a vendored
+  or offline Aeneas standard library, starting from a small isolated pure-Rust
+  transparency proof crate.
 
 ## Limits
 
 - The digest is symbolic. The model assumes a collision-free hash with leaf,
-  node, and empty-tree inputs kept apart. That holds only if callers pass leaf
-  hashes from
-  [`computeTransparencyLeafHash`](../../packages/crypto/src/keying/transparency/transparencyLeaf.ts),
-  never an arbitrary digest.
+  node, and empty-tree inputs kept apart. Production callers go through
+  [`verifyTransparencyProof`](../../packages/crypto/src/keying/transparency/transparency.ts),
+  which computes leaf digests via
+  [`computeTransparencyLeafHash`](../../packages/crypto/src/keying/transparency/transparencyLeaf.ts)
+  under the `"tearleads.keying.transparency-leaf"` domain, disjoint from
+  `"tearleads.keying.transparency-node"` and
+  `"tearleads.keying.transparency-empty-tree"` (tested in
+  [`transparencyProofs.test.ts`](../../packages/crypto/src/keying/transparency/transparencyProofs.test.ts)).
+  Callers invoking the lower-level `verifyTransparencyInclusionProof` directly
+  must likewise supply digests produced by `computeTransparencyLeafHash`.
 - Input normalization, log-id equality, and the proof-size versus
-  checkpoint-size checks are outside the model. A proof's sizes are the
-  checkpoint sizes.
-- The theorems hold for the model at every size, not for the Rust. The
-  vectors bind the two only on sizes through 32 leaves and the mutation set:
-  a production divergence that shows only on larger trees or other inputs is
-  not caught by the replay.
+  checkpoint-size checks are outside the transparency model. A proof's sizes
+  are the checkpoint sizes. In `CheckpointLineage.lean`, absent/falsy
+  `local_checkpoint` (which Rust accepts as `Ok(None)`) and non-numeric
+  `current.epoch == None` are likewise outside the symbolic model.
+- The theorems hold for the models at every size, not directly for compiled
+  Rust native/WASM code. The committed vector fixtures bind the Lean models to
+  Rust and TypeScript on bounded inputs: sizes through 32 leaves plus
+  mutations through 16 leaves for transparency, and 11 path-access, 11
+  checkpoint, and 7 KEK lineage cases for Gate F4 access algebra. A production
+  divergence that shows only outside those bounds is not caught by the replay.

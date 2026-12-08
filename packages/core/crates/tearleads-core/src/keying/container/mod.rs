@@ -113,4 +113,6 @@ pub fn container_access_structural_hash(structural: JsValue<'_>) -> KeyingResult
 }
 
 #[cfg(test)]
+mod lean_vectors;
+#[cfg(test)]
 mod tests;

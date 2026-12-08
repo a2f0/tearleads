@@ -1,10 +1,12 @@
 /**
- * Builds the Lean proof package in formal/lean, which kernel-checks every
- * theorem in it, and regenerates formal/lean/vectors/transparency.json from
- * its vector exporter. `--check` verifies the committed fixture matches
- * instead of writing it. The replay suite
- * (packages/crypto/src/keying/transparency/transparencyLeanVectors.test.ts) drives the
- * fixture through the production generator and verifiers.
+ * Builds the Lean proof package in formal/lean, re-checks its compiled
+ * artifacts with the standalone paranoid kernel checker
+ * (`leanchecker-paranoid`), and regenerates the Lean vector fixtures
+ * (`formal/lean/vectors/transparency.json` and
+ * `formal/lean/vectors/access.json`) from their vector exporters. `--check`
+ * verifies every committed fixture matches instead of writing it. The replay
+ * suites drive these fixtures through the Rust core and `@tearleads/crypto`
+ * production verifiers.
  */
 
 import { join } from "node:path";
@@ -14,9 +16,24 @@ import {
   LEAN_PROJECT,
   resolveLeanTools,
   runLake,
+  runLeanChecker,
 } from "./leanTools";
 
-const FIXTURE_PATH = `${LEAN_PROJECT}/vectors/transparency.json`;
+interface VectorTarget {
+  readonly executable: string;
+  readonly fixturePath: string;
+}
+
+const VECTOR_TARGETS: readonly VectorTarget[] = [
+  {
+    executable: "transparency-vectors",
+    fixturePath: `${LEAN_PROJECT}/vectors/transparency.json`,
+  },
+  {
+    executable: "access-vectors",
+    fixturePath: `${LEAN_PROJECT}/vectors/access.json`,
+  },
+];
 
 function fail(message: string): never {
   console.error(`Error: ${message}`);
@@ -39,21 +56,42 @@ const build = runLake(root, tools, ["build", "--wfail"]);
 if (!build.ok) {
   fail(`lake build failed:\n${build.output}`);
 }
-const exported = runLake(root, tools, ["exe", "transparency-vectors"]);
-if (!exported.ok) {
-  fail(`the vector exporter failed:\n${exported.output}`);
+
+const kernelCheck = runLeanChecker(root, tools, "Tearleads");
+if (!kernelCheck.ok) {
+  fail(`leanchecker-paranoid failed:\n${kernelCheck.output}`);
 }
 
-const fixtureFile = Bun.file(join(root, FIXTURE_PATH));
-if (arguments_[0] === "--check") {
-  const actual = (await fixtureFile.exists()) ? await fixtureFile.text() : null;
-  if (actual !== exported.stdout) {
+const checkOnly = arguments_[0] === "--check";
+const verifiedPaths: string[] = [];
+
+for (const target of VECTOR_TARGETS) {
+  const exported = runLake(root, tools, ["exe", target.executable]);
+  if (!exported.ok) {
     fail(
-      `${FIXTURE_PATH} is stale; run \`bun run generate:protocol-proof-vectors\` and commit the result.`,
+      `the vector exporter \`${target.executable}\` failed:\n${exported.output}`,
     );
   }
-  console.log(`Lean proofs build and ${FIXTURE_PATH} is current.`);
-} else {
-  await Bun.write(fixtureFile, exported.stdout);
-  console.log(`Wrote ${FIXTURE_PATH}.`);
+
+  const fixtureFile = Bun.file(join(root, target.fixturePath));
+  if (checkOnly) {
+    const actual = (await fixtureFile.exists())
+      ? await fixtureFile.text()
+      : null;
+    if (actual !== exported.stdout) {
+      fail(
+        `${target.fixturePath} is stale; run \`bun run generate:protocol-proof-vectors\` and commit the result.`,
+      );
+    }
+    verifiedPaths.push(target.fixturePath);
+  } else {
+    await Bun.write(fixtureFile, exported.stdout);
+    console.log(`Wrote ${target.fixturePath}.`);
+  }
+}
+
+if (checkOnly) {
+  console.log(
+    `Lean proofs build, pass leanchecker-paranoid, and ${verifiedPaths.join(", ")} are current.`,
+  );
 }

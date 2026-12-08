@@ -5,7 +5,7 @@
  * and refuses proof escapes that `lake build --wfail` does not report.
  */
 import { spawnSync } from "node:child_process";
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 export const LEAN_PROJECT = "formal/lean";
@@ -13,6 +13,7 @@ export const LEAN_PROJECT = "formal/lean";
 export interface LeanTools {
   readonly binDir: string;
   readonly lake: string;
+  readonly leancheckerParanoid: string;
 }
 
 export interface LakeRunResult {
@@ -134,8 +135,14 @@ export function resolveLeanTools(root: string): LeanTools {
   }
   const binDir = resolve(toolchainRoot, "bin");
   const lake = join(binDir, "lake");
+  const leancheckerParanoid = join(binDir, "leanchecker-paranoid");
   checkLeanVersion(root, lake);
-  return { binDir, lake };
+  if (!existsSync(leancheckerParanoid)) {
+    fail(
+      `${leancheckerParanoid} is missing from the pinned Lean toolchain; verify the github:leanprover/lean4 installation.`,
+    );
+  }
+  return { binDir, lake, leancheckerParanoid };
 }
 
 export function runLake(
@@ -147,4 +154,17 @@ export function runLake(
     cwd: join(root, LEAN_PROJECT),
     path: tools.binDir,
   });
+}
+
+/**
+ * Re-checks compiled `.olean` artifacts with the standalone paranoid kernel
+ * checker bundled in the pinned Lean toolchain (`leanchecker-paranoid`),
+ * verifying every exported declaration independently of the elaborator.
+ */
+export function runLeanChecker(
+  root: string,
+  tools: LeanTools,
+  moduleName: string,
+): LakeRunResult {
+  return runLake(root, tools, ["env", tools.leancheckerParanoid, moduleName]);
 }

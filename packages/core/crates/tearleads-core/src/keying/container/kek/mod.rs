@@ -34,6 +34,8 @@ mod verify;
 mod wraps;
 
 #[cfg(test)]
+pub(super) use self::lineage::check_historical_lineage;
+#[cfg(test)]
 mod content_key_tests;
 #[cfg(test)]
 mod tests;

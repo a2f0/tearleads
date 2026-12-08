@@ -27,6 +27,7 @@ test("mise discovers protocol tools from the selected checkout", () => {
       "toolchain/bin/lake",
       '#!/bin/sh\necho "Lake (Lean version 4.1.0)"\n',
     );
+    repo.write("toolchain/bin/leanchecker-paranoid", "#!/bin/sh\nexit 0\n");
     repo.write(
       "bin/mise",
       [
@@ -39,7 +40,12 @@ test("mise discovers protocol tools from the selected checkout", () => {
         "esac",
       ].join("\n"),
     );
-    for (const file of ["bin/mise", "toolchain/bin/java", "toolchain/bin/lake"])
+    for (const file of [
+      "bin/mise",
+      "toolchain/bin/java",
+      "toolchain/bin/lake",
+      "toolchain/bin/leanchecker-paranoid",
+    ])
       chmodSync(join(root, file), 0o755);
     const protocol = resolve(import.meta.dir, "../../protocol");
     const toolchain = join(basename(root), "toolchain");
@@ -59,8 +65,9 @@ test("mise discovers protocol tools from the selected checkout", () => {
       import { resolveLeanTools } from ${JSON.stringify(join(protocol, "leanTools.ts"))};
       import { resolveTlcTools } from ${JSON.stringify(join(protocol, "tlcTools.ts"))};
       const root = ${JSON.stringify(root)};
+      const lean = resolveLeanTools(root);
       const tools = resolveTlcTools(root);
-      console.log(JSON.stringify([resolveLeanTools(root).lake, tools.jarPath, tools.javaBin]));
+      console.log(JSON.stringify([lean.lake, lean.leancheckerParanoid, tools.jarPath, tools.javaBin]));
     `,
         ],
         {
@@ -71,6 +78,7 @@ test("mise discovers protocol tools from the selected checkout", () => {
       expect(child.exitCode, child.stderr.toString()).toBe(0);
       expect(JSON.parse(child.stdout.toString())).toEqual([
         join(root, "toolchain/bin/lake"),
+        join(root, "toolchain/bin/leanchecker-paranoid"),
         join(root, "toolchain/tla2tools.jar"),
         join(root, "toolchain/bin/java"),
       ]);
