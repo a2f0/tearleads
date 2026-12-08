@@ -1,8 +1,9 @@
 import { LocalSchemaStatus } from "@tearleads/core";
 import { getRustPersistenceClient } from "../../shared/rustClient";
-import type {
-  LocalSchemaMigration,
-  LocalSchemaStep,
+import {
+  LOCAL_SCHEMA_BASELINE,
+  type LocalSchemaMigration,
+  type LocalSchemaStep,
 } from "./localSchemaMigrations";
 
 /**
@@ -75,10 +76,12 @@ export function classifyLocalSchema(input: {
   const pending = input.migrations.filter((migration) =>
     pendingVersions.has(migration.version),
   );
-  const record = response.recordSteps.map(({ name, version }) => ({
-    name,
-    version,
-  }));
+  const record = response.recordSteps.map(({ name, version }) =>
+    version === LOCAL_SCHEMA_BASELINE.version &&
+    name === LOCAL_SCHEMA_BASELINE.name
+      ? LOCAL_SCHEMA_BASELINE
+      : { name, version },
+  );
 
   switch (response.status) {
     case LocalSchemaStatus.FRESH:
@@ -95,8 +98,12 @@ export function classifyLocalSchema(input: {
         supported: response.supported,
         version: response.version,
       };
-    default:
+    case LocalSchemaStatus.DIVERGED:
       return { reason: response.divergedReason, status: "diverged" };
+    default:
+      throw new Error(
+        `@tearleads/core returned unexpected local schema status: ${String(response.status)}`,
+      );
   }
 }
 

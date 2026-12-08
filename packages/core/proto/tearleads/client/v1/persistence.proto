@@ -89,7 +89,6 @@ message ClassifyLocalSchemaResponse {
   string diverged_reason = 4;
   repeated LocalSchemaStepMessage record_steps = 5;
   repeated uint32 pending_versions = 6;
-  optional string error_message = 7;
 }
 
 enum DatabaseFailureKind {

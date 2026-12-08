@@ -76,12 +76,20 @@ fn escape_fts_double_quoted(value: &str) -> String {
     out
 }
 
+fn is_js_whitespace(ch: char) -> bool {
+    ch.is_whitespace() || ch == '\u{feff}'
+}
+
+fn trim_js_whitespace(value: &str) -> &str {
+    value.trim_matches(is_js_whitespace)
+}
+
 fn tokenize_user_search_query(raw_query: &str) -> Vec<ParsedSearchTerm> {
-    let trimmed = raw_query.trim();
+    let trimmed = trim_js_whitespace(raw_query);
     let mut terms = Vec::new();
     let mut rest = trimmed;
     while !rest.is_empty() && terms.len() < MAX_SEARCH_TERMS {
-        rest = rest.trim_start();
+        rest = rest.trim_start_matches(is_js_whitespace);
         if rest.is_empty() {
             break;
         }
@@ -94,7 +102,11 @@ fn tokenize_user_search_query(raw_query: &str) -> Vec<ParsedSearchTerm> {
                 None => (after_open, ""),
             };
             rest = next_rest;
-            let normalized: String = raw_phrase.split_whitespace().collect::<Vec<_>>().join(" ");
+            let normalized: String = raw_phrase
+                .split(is_js_whitespace)
+                .filter(|part| !part.is_empty())
+                .collect::<Vec<_>>()
+                .join(" ");
             if !normalized.is_empty() {
                 terms.push(ParsedSearchTerm {
                     phrase: true,
@@ -104,9 +116,9 @@ fn tokenize_user_search_query(raw_query: &str) -> Vec<ParsedSearchTerm> {
         } else {
             let end = rest
                 .char_indices()
-                .find(|&(_, ch)| ch.is_whitespace() || ch == '"')
+                .find(|&(_, ch)| is_js_whitespace(ch) || ch == '"')
                 .map_or(rest.len(), |(idx, _)| idx);
-            let token = rest.get(..end).unwrap_or("").trim();
+            let token = trim_js_whitespace(rest.get(..end).unwrap_or(""));
             rest = rest.get(end..).unwrap_or("");
             if !token.is_empty() {
                 terms.push(ParsedSearchTerm {

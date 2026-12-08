@@ -28,6 +28,8 @@ export interface DocumentSearchProjection {
   readonly title: string;
 }
 
+const MAX_INT32 = 0x7fff_ffff;
+
 /**
  * Collapse control characters and whitespace and cap to `maxChars` UTF-16 code
  * units without splitting surrogate pairs (`tearleads-client`).
@@ -36,11 +38,15 @@ export function normalizeDocumentSearchText(
   value: string,
   maxChars: number,
 ): string {
-  if (maxChars <= 0 || value.length === 0) {
+  if (Number.isNaN(maxChars) || maxChars <= 0 || value.length === 0) {
     return "";
   }
+  const boundedMaxChars =
+    !Number.isFinite(maxChars) || maxChars > MAX_INT32
+      ? MAX_INT32
+      : Math.trunc(maxChars);
   return getRustPersistenceClient().normalizeDocumentSearchText({
-    maxChars: Math.trunc(maxChars),
+    maxChars: boundedMaxChars,
     value,
   }).text;
 }

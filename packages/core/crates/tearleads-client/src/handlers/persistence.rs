@@ -24,8 +24,7 @@ use crate::persistence::calendar::{
     normalize_document_calendar_projection,
 };
 use crate::persistence::migrations::{
-    LocalSchemaState, classify_local_schema, local_schema_state_error,
-    validate_local_schema_migrations,
+    LocalSchemaState, classify_local_schema, validate_local_schema_migrations,
 };
 use crate::persistence::projections::{
     extract_default_document_search_projection, normalize_document_search_text,
@@ -80,7 +79,6 @@ impl proto::ClientPersistenceServiceHandler for ClientPersistenceHandler {
             .collect();
         let ledger_arg = (!request.ledger_malformed).then_some(ledger_pairs.as_slice());
         let state = classify_local_schema(ledger_arg, request.has_user_tables, &migration_pairs);
-        let error_message = local_schema_state_error(&state);
 
         let to_steps = |steps: Vec<crate::persistence::migrations::LocalSchemaStep>| {
             steps
@@ -100,7 +98,6 @@ impl proto::ClientPersistenceServiceHandler for ClientPersistenceHandler {
                 diverged_reason: String::new(),
                 record_steps: to_steps(record),
                 pending_versions: Vec::new(),
-                error_message,
             },
             LocalSchemaState::Legacy {
                 record,
@@ -112,7 +109,6 @@ impl proto::ClientPersistenceServiceHandler for ClientPersistenceHandler {
                 diverged_reason: String::new(),
                 record_steps: to_steps(record),
                 pending_versions,
-                error_message,
             },
             LocalSchemaState::Behind {
                 version,
@@ -124,7 +120,6 @@ impl proto::ClientPersistenceServiceHandler for ClientPersistenceHandler {
                 diverged_reason: String::new(),
                 record_steps: Vec::new(),
                 pending_versions,
-                error_message,
             },
             LocalSchemaState::Current { version } => ClassifyLocalSchemaResponse {
                 status: LocalSchemaStatus::Current.into(),
@@ -133,7 +128,6 @@ impl proto::ClientPersistenceServiceHandler for ClientPersistenceHandler {
                 diverged_reason: String::new(),
                 record_steps: Vec::new(),
                 pending_versions: Vec::new(),
-                error_message,
             },
             LocalSchemaState::Ahead { version, supported } => ClassifyLocalSchemaResponse {
                 status: LocalSchemaStatus::Ahead.into(),
@@ -142,7 +136,6 @@ impl proto::ClientPersistenceServiceHandler for ClientPersistenceHandler {
                 diverged_reason: String::new(),
                 record_steps: Vec::new(),
                 pending_versions: Vec::new(),
-                error_message,
             },
             LocalSchemaState::Diverged { reason } => ClassifyLocalSchemaResponse {
                 status: LocalSchemaStatus::Diverged.into(),
@@ -151,7 +144,6 @@ impl proto::ClientPersistenceServiceHandler for ClientPersistenceHandler {
                 diverged_reason: reason,
                 record_steps: Vec::new(),
                 pending_versions: Vec::new(),
-                error_message,
             },
         };
         Ok(response)

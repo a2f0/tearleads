@@ -22,7 +22,7 @@ export type {
   LocalSchemaStep,
 };
 
-const LOCAL_SCHEMA_BASELINE: LocalSchemaStep = {
+export const LOCAL_SCHEMA_BASELINE: LocalSchemaStep = {
   name: "baseline",
   version: 1,
 };

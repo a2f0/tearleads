@@ -37,12 +37,17 @@ function collectErrorCauseChain(error: unknown): {
 export function isDatabaseUnavailableError(error: unknown): boolean {
   const { hasUnavailableInstance, messages } = collectErrorCauseChain(error);
   if (messages.length === 0) return false;
-  const response = getRustPersistenceClient().classifyDatabaseErrorChain({
-    busyMessage: "",
-    hasUnavailableErrorInstance: hasUnavailableInstance,
-    messages,
-  });
-  return response.kind === CoreDatabaseFailureKind.UNAVAILABLE;
+  if (hasUnavailableInstance) return true;
+  try {
+    const response = getRustPersistenceClient().classifyDatabaseErrorChain({
+      busyMessage: "",
+      hasUnavailableErrorInstance: false,
+      messages,
+    });
+    return response.kind === CoreDatabaseFailureKind.UNAVAILABLE;
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -52,12 +57,16 @@ export function isDatabaseUnavailableError(error: unknown): boolean {
 export function isDatabaseTransactionBusyError(error: unknown): boolean {
   const { messages } = collectErrorCauseChain(error);
   if (messages.length === 0) return false;
-  const response = getRustPersistenceClient().classifyDatabaseErrorChain({
-    busyMessage: DATABASE_TRANSACTION_BUSY_MESSAGE,
-    hasUnavailableErrorInstance: false,
-    messages,
-  });
-  return response.kind === CoreDatabaseFailureKind.BUSY;
+  try {
+    const response = getRustPersistenceClient().classifyDatabaseErrorChain({
+      busyMessage: DATABASE_TRANSACTION_BUSY_MESSAGE,
+      hasUnavailableErrorInstance: false,
+      messages,
+    });
+    return response.kind === CoreDatabaseFailureKind.BUSY;
+  } catch {
+    return false;
+  }
 }
 
 /**
