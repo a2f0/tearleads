@@ -1,8 +1,10 @@
 import type {
   FinishDevicePairingOptions,
   FinishDevicePairingOutcome,
+  IdentityKeyPackage,
   RecoverWithSeedPhraseOptions,
   RecoverWithSeedPhraseOutcome,
+  Tearleads,
 } from "@tearleads/client-sdk";
 import {
   generateIdentityKeyPairsFromSeedPhrase,
@@ -12,27 +14,241 @@ import {
 import { type MutableRefObject, useCallback } from "react";
 import { useDetectDeviceDescriptor } from "../host/useDetectDeviceDescriptor";
 import type { useTearleads } from "../sdk/TearleadsProvider";
+import { prepareForIdentityTransition } from "./identityRuntimeTransition";
+import type {
+  LocalIdentityRepository,
+  LocalIdentitySummary,
+} from "./localIdentityRegistry";
+
+export interface CompleteDevicePairingOptions
+  extends FinishDevicePairingOptions {
+  /**
+   * When true and another identity is currently active, persist its session and
+   * transition cleanly to the paired account (keeping the previous identity in
+   * the local registry and rolling back if completion fails or needs 2FA).
+   */
+  readonly switchActiveIdentity?: boolean | undefined;
+}
 
 interface DevicePairingAndRecoveryActionsInput {
+  readonly clearDatabase?: (() => void) | undefined;
   readonly ensureIdentityDatabaseReady: (
     signingFingerprint: string,
   ) => Promise<void>;
   readonly generationIdRef: MutableRefObject<number>;
   readonly generationInFlight: MutableRefObject<boolean>;
+  readonly localPersistence?: LocalIdentityRepository | null | undefined;
+  readonly onIdentitiesChanged?:
+    | ((identities: readonly LocalIdentitySummary[]) => void)
+    | undefined;
   readonly persistLocalIdentity: () => Promise<void>;
+  readonly persistSessionBeforeIdentityTransition?:
+    | (() => Promise<void>)
+    | undefined;
   readonly setTransitionInFlight: (inFlight: boolean) => void;
   readonly tearleads: ReturnType<typeof useTearleads>;
   readonly transitionInFlightRef: MutableRefObject<boolean>;
+}
+
+interface PreviousPairingIdentity {
+  readonly keyPackage: IdentityKeyPackage;
+  readonly session: Tearleads["session"]["snapshot"];
+  readonly signingFingerprint: string;
+}
+
+function assertGenerationCurrent(
+  generationIdRef: MutableRefObject<number>,
+  generationId: number,
+): void {
+  if (generationIdRef.current !== generationId) {
+    throw new Error("Identity transition was superseded.");
+  }
+}
+
+async function capturePreviousIdentity(input: {
+  readonly generationId: number;
+  readonly generationIdRef: MutableRefObject<number>;
+  readonly localPersistence: LocalIdentityRepository | null | undefined;
+  readonly onIdentitiesChanged:
+    | ((identities: readonly LocalIdentitySummary[]) => void)
+    | undefined;
+  readonly persistSessionBeforeIdentityTransition:
+    | (() => Promise<void>)
+    | undefined;
+  readonly previousSigningFingerprint: string;
+  readonly tearleads: ReturnType<typeof useTearleads>;
+}): Promise<PreviousPairingIdentity> {
+  const keyPackage = await input.tearleads.identity.exportKeyPackage();
+  assertGenerationCurrent(input.generationIdRef, input.generationId);
+  if (keyPackage.signingFingerprint !== input.previousSigningFingerprint) {
+    throw new Error(
+      "Current identity fingerprint does not match its key package.",
+    );
+  }
+  await input.persistSessionBeforeIdentityTransition?.();
+  assertGenerationCurrent(input.generationIdRef, input.generationId);
+  const session = { ...input.tearleads.session.snapshot };
+  if (input.localPersistence) {
+    const identities = await input.localPersistence.upsert(keyPackage);
+    assertGenerationCurrent(input.generationIdRef, input.generationId);
+    input.onIdentitiesChanged?.(identities);
+  }
+  return {
+    keyPackage,
+    session,
+    signingFingerprint: input.previousSigningFingerprint,
+  };
+}
+
+async function clearPreviousIdentity(input: {
+  readonly clearDatabase: (() => void) | undefined;
+  readonly tearleads: ReturnType<typeof useTearleads>;
+}): Promise<void> {
+  prepareForIdentityTransition(input.tearleads);
+  input.clearDatabase?.();
+  await input.tearleads.identity.setKeyPairs({
+    encapsulationKeyPair: null,
+    signingKeyPair: null,
+  });
+}
+
+async function rollbackPreviousIdentity(input: {
+  readonly clearDatabase: (() => void) | undefined;
+  readonly ensureIdentityDatabaseReady: (
+    signingFingerprint: string,
+  ) => Promise<void>;
+  readonly generationId: number;
+  readonly generationIdRef: MutableRefObject<number>;
+  readonly localPersistence: LocalIdentityRepository | null | undefined;
+  readonly onIdentitiesChanged:
+    | ((identities: readonly LocalIdentitySummary[]) => void)
+    | undefined;
+  readonly previous: PreviousPairingIdentity;
+  readonly tearleads: ReturnType<typeof useTearleads>;
+}): Promise<void> {
+  if (input.generationIdRef.current !== input.generationId) {
+    return;
+  }
+  try {
+    prepareForIdentityTransition(input.tearleads);
+    input.clearDatabase?.();
+    await input.tearleads.identity.setKeyPairs({
+      encapsulationKeyPair: null,
+      signingKeyPair: null,
+    });
+    assertGenerationCurrent(input.generationIdRef, input.generationId);
+    const restored = await input.tearleads.identity.importKeyPackage(
+      input.previous.keyPackage,
+    );
+    assertGenerationCurrent(input.generationIdRef, input.generationId);
+    if (
+      restored &&
+      restored.signingFingerprint !== input.previous.signingFingerprint
+    ) {
+      throw new Error("Identity fingerprint does not match its key package.");
+    }
+    await input.ensureIdentityDatabaseReady(input.previous.signingFingerprint);
+    assertGenerationCurrent(input.generationIdRef, input.generationId);
+    if (input.localPersistence) {
+      const identities = await input.localPersistence.setActive(
+        input.previous.signingFingerprint,
+      );
+      assertGenerationCurrent(input.generationIdRef, input.generationId);
+      input.onIdentitiesChanged?.(identities);
+    }
+    input.tearleads.session.setContext(input.previous.session);
+  } catch (rollbackError: unknown) {
+    input.tearleads.logError(
+      "Failed to restore previous identity after pairing",
+      rollbackError,
+    );
+  }
+}
+
+async function runCompleteDevicePairing(input: {
+  readonly deps: DevicePairingAndRecoveryActionsInput;
+  readonly options?: CompleteDevicePairingOptions | undefined;
+  readonly pairingId: string;
+  readonly previousSigningFingerprint: string | null;
+  readonly signingFingerprint: string;
+}): Promise<FinishDevicePairingOutcome> {
+  const { deps, options, pairingId, previousSigningFingerprint } = input;
+  const generationId = deps.generationIdRef.current + 1;
+  deps.generationIdRef.current = generationId;
+  deps.transitionInFlightRef.current = true;
+  deps.setTransitionInFlight(true);
+  let previous: PreviousPairingIdentity | null = null;
+  let tornDown = false;
+  const restore = () =>
+    previous && tornDown
+      ? rollbackPreviousIdentity({
+          clearDatabase: deps.clearDatabase,
+          ensureIdentityDatabaseReady: deps.ensureIdentityDatabaseReady,
+          generationId,
+          generationIdRef: deps.generationIdRef,
+          localPersistence: deps.localPersistence,
+          onIdentitiesChanged: deps.onIdentitiesChanged,
+          previous,
+          tearleads: deps.tearleads,
+        })
+      : Promise.resolve();
+  try {
+    if (previousSigningFingerprint !== null) {
+      previous = await capturePreviousIdentity({
+        generationId,
+        generationIdRef: deps.generationIdRef,
+        localPersistence: deps.localPersistence,
+        onIdentitiesChanged: deps.onIdentitiesChanged,
+        persistSessionBeforeIdentityTransition:
+          deps.persistSessionBeforeIdentityTransition,
+        previousSigningFingerprint,
+        tearleads: deps.tearleads,
+      });
+      tornDown = true;
+      await clearPreviousIdentity({
+        clearDatabase: deps.clearDatabase,
+        tearleads: deps.tearleads,
+      });
+    }
+    await deps.ensureIdentityDatabaseReady(input.signingFingerprint);
+    const finishOptions: FinishDevicePairingOptions | undefined =
+      options?.twoFactor ? { twoFactor: options.twoFactor } : undefined;
+    const outcome = await deps.tearleads.devices.finishPairing(
+      pairingId,
+      finishOptions,
+    );
+    if (outcome.status === "paired") {
+      await deps.persistLocalIdentity().catch((error: unknown) => {
+        deps.tearleads.logError(
+          "Failed to persist paired local identity",
+          error,
+        );
+      });
+      return outcome;
+    }
+    await restore();
+    return outcome;
+  } catch (error: unknown) {
+    await restore();
+    throw error;
+  } finally {
+    deps.transitionInFlightRef.current = false;
+    deps.setTransitionInFlight(false);
+  }
 }
 
 function useCompleteDevicePairingAction(
   input: DevicePairingAndRecoveryActionsInput,
 ) {
   const {
+    clearDatabase,
     ensureIdentityDatabaseReady,
     generationIdRef,
     generationInFlight,
+    localPersistence,
+    onIdentitiesChanged,
     persistLocalIdentity,
+    persistSessionBeforeIdentityTransition,
     setTransitionInFlight,
     tearleads,
     transitionInFlightRef,
@@ -41,7 +257,7 @@ function useCompleteDevicePairingAction(
     async (
       pairingId: string,
       signingFingerprint: string,
-      options?: FinishDevicePairingOptions,
+      options?: CompleteDevicePairingOptions,
     ): Promise<FinishDevicePairingOutcome> => {
       if (generationInFlight.current || transitionInFlightRef.current) {
         return {
@@ -50,44 +266,45 @@ function useCompleteDevicePairingAction(
         };
       }
       const currentFingerprint = tearleads.identity.signingFingerprint;
-      if (
+      const switching =
         currentFingerprint !== null &&
-        currentFingerprint !== signingFingerprint
-      ) {
+        currentFingerprint !== signingFingerprint;
+      if (switching && !options?.switchActiveIdentity) {
         return {
           reason:
             "Clear or switch away from the active identity before pairing another account.",
           status: "unavailable",
         };
       }
-      generationIdRef.current += 1;
-      transitionInFlightRef.current = true;
-      setTransitionInFlight(true);
-      try {
-        await ensureIdentityDatabaseReady(signingFingerprint);
-        const outcome = await tearleads.devices.finishPairing(
-          pairingId,
-          options,
-        );
-        if (outcome.status === "paired") {
-          await persistLocalIdentity().catch((error: unknown) => {
-            tearleads.logError(
-              "Failed to persist paired local identity",
-              error,
-            );
-          });
-        }
-        return outcome;
-      } finally {
-        transitionInFlightRef.current = false;
-        setTransitionInFlight(false);
-      }
+      return runCompleteDevicePairing({
+        deps: {
+          clearDatabase,
+          ensureIdentityDatabaseReady,
+          generationIdRef,
+          generationInFlight,
+          localPersistence,
+          onIdentitiesChanged,
+          persistLocalIdentity,
+          persistSessionBeforeIdentityTransition,
+          setTransitionInFlight,
+          tearleads,
+          transitionInFlightRef,
+        },
+        options,
+        pairingId,
+        previousSigningFingerprint: switching ? currentFingerprint : null,
+        signingFingerprint,
+      });
     },
     [
+      clearDatabase,
       ensureIdentityDatabaseReady,
       generationIdRef,
       generationInFlight,
+      localPersistence,
+      onIdentitiesChanged,
       persistLocalIdentity,
+      persistSessionBeforeIdentityTransition,
       setTransitionInFlight,
       tearleads,
       transitionInFlightRef,

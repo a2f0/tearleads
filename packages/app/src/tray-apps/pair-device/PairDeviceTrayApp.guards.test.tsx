@@ -1,7 +1,7 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { createIdentitySeedPhraseFromEntropy } from "@tearleads/crypto";
 import { ScreensaverProvider, useScreensaver } from "@tearleads/windowing";
-import { act, fireEvent, waitFor } from "@testing-library/react";
+import { act, fireEvent, waitFor, within } from "@testing-library/react";
 import { type ReactNode, useEffect, useState } from "react";
 import { createFakeIndexedDb } from "../../../test/helpers/fakeIndexedDb";
 import {
@@ -78,7 +78,7 @@ test("switching identities or signing out closes an open pairing dialog", async 
   const keyPackage = await tearleads.identity.exportKeyPackage();
 
   openPairDeviceDialog(view);
-  expect(view.getByRole("dialog", { name: "Pair a new device" })).toBeTruthy();
+  expect(view.getByRole("dialog", { name: "Pair Device" })).toBeTruthy();
 
   const otherSeed = createIdentitySeedPhraseFromEntropy(
     new Uint8Array(32).fill(0x34),
@@ -94,17 +94,18 @@ test("switching identities or signing out closes an open pairing dialog", async 
   });
   expect(view.queryByRole("dialog")).toBeNull();
 
-  // Signing out closes the dialog and hides the tray app.
+  // Signing out closes an open approve dialog while leaving Pair Device available
+  // to pair this device with another account.
   openPairDeviceDialog(view);
-  expect(view.getByRole("dialog", { name: "Pair a new device" })).toBeTruthy();
+  expect(view.getByRole("dialog", { name: "Pair Device" })).toBeTruthy();
   await act(async () => {
     tearleads.session.logout();
   });
   expect(view.queryByRole("dialog")).toBeNull();
-  expect(view.queryByRole("button", { name: "Pair Device" })).toBeNull();
+  expect(view.getByRole("button", { name: "Pair Device" })).toBeTruthy();
 });
 
-test("locking the local keyring hides the tray app and closes an open dialog", async () => {
+test("locking the local keyring hides the tray app and closes open dialogs in either direction", async () => {
   const originalIndexedDB = globalThis.indexedDB;
   const hadIndexedDB = "indexedDB" in globalThis;
   const lockRef: { current: ReturnType<typeof useLocalKeyringLock> | null } = {
@@ -113,16 +114,33 @@ test("locking the local keyring hides the tray app and closes an open dialog", a
 
   try {
     Reflect.set(globalThis, "indexedDB", createFakeIndexedDb());
-    const { view } = await renderPairDeviceInRuntime(PairDeviceTrayApp, 0x36, {
-      browserManagedKeyring: true,
-      extra: (
-        <LockProbe
-          onReady={(lock) => {
-            lockRef.current = lock;
-          }}
-        />
-      ),
+    const { tearleads, view } = await renderPairDeviceInRuntime(
+      PairDeviceTrayApp,
+      0x36,
+      {
+        browserManagedKeyring: true,
+        extra: (
+          <LockProbe
+            onReady={(lock) => {
+              lockRef.current = lock;
+            }}
+          />
+        ),
+      },
+    );
+    spyOn(tearleads.devices, "startPairing").mockResolvedValue({
+      pairing: {
+        expiresAt: "2026-12-04T12:00:00.000Z",
+        pairingId: "pairing-lock-1",
+        sasCode: "LOCK-TEST",
+        token: "tearleads-pair:v1:lock",
+      },
+      status: "started",
     });
+    const cancelPairing = spyOn(
+      tearleads.devices,
+      "cancelPairing",
+    ).mockResolvedValue(undefined);
 
     await waitFor(() => expect(lockRef.current?.canManagePinCode).toBe(true));
     const keyring = lockRef.current?.createLocalKeyring?.();
@@ -138,9 +156,13 @@ test("locking the local keyring hides the tray app and closes an open dialog", a
     });
 
     openPairDeviceDialog(view);
-    expect(
-      view.getByRole("dialog", { name: "Pair a new device" }),
-    ).toBeTruthy();
+    const dialog = view.getByRole("dialog", { name: "Pair Device" });
+    fireEvent.click(
+      within(dialog).getByRole("tab", { name: "Pair this device" }),
+    );
+    await waitFor(() => {
+      expect(within(dialog).getByText("LOCK-TEST")).toBeTruthy();
+    });
 
     act(() => {
       expect(lockRef.current?.lock()).toBe(true);
@@ -148,6 +170,7 @@ test("locking the local keyring hides the tray app and closes an open dialog", a
     await waitFor(() => expect(lockRef.current?.isLocked).toBe(true));
     expect(view.queryByRole("dialog")).toBeNull();
     expect(view.queryByRole("button", { name: "Pair Device" })).toBeNull();
+    expect(cancelPairing).toHaveBeenCalledWith("pairing-lock-1");
 
     await act(async () => {
       await expect(lockRef.current?.unlock("824913")).resolves.toBe(true);
@@ -185,22 +208,22 @@ test("starting the screensaver hides the tray app and closes an open dialog", as
 
   await view.findByRole("button", { name: "Pair Device" });
   openPairDeviceDialog(view);
-  expect(view.getByRole("dialog", { name: "Pair a new device" })).toBeTruthy();
+  expect(view.getByRole("dialog", { name: "Pair Device" })).toBeTruthy();
 
   act(() => {
     screensaverRef.current?.start();
   });
-  expect(view.queryByRole("dialog", { name: "Pair a new device" })).toBeNull();
+  expect(view.queryByRole("dialog", { name: "Pair Device" })).toBeNull();
   expect(view.queryByRole("button", { name: "Pair Device" })).toBeNull();
 
   act(() => {
     screensaverRef.current?.stop();
   });
   expect(await view.findByRole("button", { name: "Pair Device" })).toBeTruthy();
-  expect(view.queryByRole("dialog", { name: "Pair a new device" })).toBeNull();
+  expect(view.queryByRole("dialog", { name: "Pair Device" })).toBeNull();
 });
 
-test("hides while an identity transition is in flight and closes an open dialog", async () => {
+test("hides while an external identity transition is in flight and closes an open dialog", async () => {
   const identityRef: { current: ReturnType<typeof useIdentity> | null } = {
     current: null,
   };
@@ -232,9 +255,7 @@ test("hides while an identity transition is in flight and closes an open dialog"
 
   try {
     openPairDeviceDialog(view);
-    expect(
-      view.getByRole("dialog", { name: "Pair a new device" }),
-    ).toBeTruthy();
+    expect(view.getByRole("dialog", { name: "Pair Device" })).toBeTruthy();
 
     let transitionPromise: Promise<void> | undefined;
     act(() => {
