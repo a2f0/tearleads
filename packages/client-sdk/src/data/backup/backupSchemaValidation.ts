@@ -1,10 +1,12 @@
 import { BackupCreateKind } from "@tearleads/core";
-import { getRustBackupClient } from "../shared/rustClient";
+import {
+  getRustBackupClient,
+  unwrapRustInvalidArgument,
+} from "../shared/rustClient";
 import {
   assertRestorableLocalSchemaLedger,
   LOCAL_SCHEMA_MIGRATIONS_TABLE,
 } from "../sqlite/sqlSchema";
-import { runRustBackup } from "./backupTableValidation";
 import type { BackupIndex, BackupTable } from "./backupTypes";
 import { validatePrincipalIdentityBackupTable } from "./principalBackupValidation";
 
@@ -40,7 +42,7 @@ export function validateBackupSchema(input: {
   );
   const client = getRustBackupClient();
   for (const table of input.tables) {
-    const response = runRustBackup(() =>
+    const response = unwrapRustInvalidArgument(() =>
       client.validateBackupCreateStatement({
         hasTableName: false,
         kind: BackupCreateKind.TABLE,
@@ -52,7 +54,7 @@ export function validateBackupSchema(input: {
     validatePrincipalIdentityBackupTable(table, () => response.declaredColumns);
   }
   for (const index of input.indexes) {
-    runRustBackup(() =>
+    unwrapRustInvalidArgument(() =>
       client.validateBackupCreateStatement({
         hasTableName: true,
         kind: BackupCreateKind.INDEX,

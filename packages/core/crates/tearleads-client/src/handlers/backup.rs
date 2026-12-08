@@ -63,14 +63,19 @@ fn encode_value(value: BackupSqlValue) -> BackupSqlValueMessage {
     BackupSqlValueMessage { kind: Some(kind) }
 }
 
-fn decode_row(msg: BackupSqlRowMessage) -> BackupRow {
-    BackupRow {
-        fields: msg
-            .fields
-            .into_iter()
-            .map(|field| (field.column, decode_value(field.value)))
-            .collect(),
+fn decode_row(msg: BackupSqlRowMessage) -> Result<BackupRow, ClientError> {
+    let mut seen = std::collections::HashSet::with_capacity(msg.fields.len());
+    let mut fields = Vec::with_capacity(msg.fields.len());
+    for field in msg.fields {
+        if !seen.insert(field.column.clone()) {
+            return Err(ClientError::InvalidArgument(format!(
+                "Backup row contains duplicate column {}",
+                field.column
+            )));
+        }
+        fields.push((field.column, decode_value(field.value)));
     }
+    Ok(BackupRow { fields })
 }
 
 fn encode_row(row: BackupRow) -> BackupSqlRowMessage {
@@ -86,13 +91,18 @@ fn encode_row(row: BackupRow) -> BackupSqlRowMessage {
     }
 }
 
-fn decode_table(msg: BackupTableMessage) -> BackupTable {
-    BackupTable {
+fn decode_table(msg: BackupTableMessage) -> Result<BackupTable, ClientError> {
+    let rows = msg
+        .rows
+        .into_iter()
+        .map(decode_row)
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(BackupTable {
         name: msg.name,
         sql: msg.sql,
         columns: msg.columns,
-        rows: msg.rows.into_iter().map(decode_row).collect(),
-    }
+        rows,
+    })
 }
 
 fn encode_table(table: BackupTable) -> BackupTableMessage {
@@ -249,12 +259,12 @@ impl proto::ClientBackupServiceHandler for ClientBackupHandler {
             ClientError::InvalidArgument("Unsupported security anchor kind".to_owned())
         })?;
         let current = if request.has_current {
-            request.current.map(decode_table)
+            request.current.map(decode_table).transpose()?
         } else {
             None
         };
         let restored = if request.has_restored {
-            request.restored.map(decode_table)
+            request.restored.map(decode_table).transpose()?
         } else {
             None
         };
@@ -322,7 +332,7 @@ impl proto::ClientBackupServiceHandler for ClientBackupHandler {
         &self,
         request: ValidateSecurityIncidentIdentityRequest,
     ) -> Result<ValidateSecurityIncidentIdentityResponse, Self::Error> {
-        let row = request.row.map(decode_row).unwrap_or_default();
+        let row = request.row.map(decode_row).transpose()?.unwrap_or_default();
         validate_security_incident_identity(&row).map_err(map_backup_err)?;
         Ok(ValidateSecurityIncidentIdentityResponse { valid: true })
     }

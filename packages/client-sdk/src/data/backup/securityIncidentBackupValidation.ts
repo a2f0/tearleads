@@ -1,5 +1,8 @@
-import { getRustBackupClient } from "../shared/rustClient";
-import { encodeBackupRowProto, runRustBackup } from "./backupTableValidation";
+import {
+  getRustBackupClient,
+  unwrapRustInvalidArgument,
+} from "../shared/rustClient";
+import { encodeBackupRowProto } from "./backupTableValidation";
 import type { BackupSqlRow } from "./backupTypes";
 
 export const incidentIdentityColumns = [
@@ -16,7 +19,7 @@ export const incidentIdentityColumns = [
 export async function validateSecurityIncidentBackupIdentity(
   row: BackupSqlRow,
 ): Promise<void> {
-  runRustBackup(() =>
+  unwrapRustInvalidArgument(() =>
     getRustBackupClient().validateSecurityIncidentIdentity({
       row: encodeBackupRowProto(row),
     }),

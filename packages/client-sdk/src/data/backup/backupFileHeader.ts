@@ -1,5 +1,8 @@
 import { type BlobBytes, readExactBlobBytes } from "../blobs/blobContracts";
-import { getRustBackupClient } from "../shared/rustClient";
+import {
+  getRustBackupClient,
+  unwrapRustInvalidArgument,
+} from "../shared/rustClient";
 import {
   BACKUP_FORMAT_VERSION,
   BACKUP_HEADER_SIZE,
@@ -7,7 +10,6 @@ import {
   type BackupChunkTypeValue,
 } from "./backupConstants";
 import { copyToArrayBufferBytes } from "./backupCrypto";
-import { runRustBackup } from "./backupTableValidation";
 import type {
   BackupByteSource,
   BackupChunkHeader,
@@ -37,7 +39,7 @@ export function encodeBackupFileHeader(input: {
   readonly kdfIterations?: number | undefined;
   readonly salt?: Uint8Array | undefined;
 }): BlobBytes {
-  const response = runRustBackup(() =>
+  const response = unwrapRustInvalidArgument(() =>
     getRustBackupClient().encodeBackupFileHeader({
       baseIv: input.baseIv ?? new Uint8Array(),
       encrypted: input.encrypted,
@@ -50,7 +52,7 @@ export function encodeBackupFileHeader(input: {
 }
 
 function parseBackupFileHeader(bytes: Uint8Array): BackupHeader {
-  const response = runRustBackup(() =>
+  const response = unwrapRustInvalidArgument(() =>
     getRustBackupClient().parseBackupFileHeader({ bytes }),
   );
   if (response.version !== BACKUP_FORMAT_VERSION) {
@@ -83,7 +85,7 @@ export function encodeBackupChunkHeader(input: {
   readonly compressed: boolean;
   readonly payloadLength: number;
 }): BlobBytes {
-  const response = runRustBackup(() =>
+  const response = unwrapRustInvalidArgument(() =>
     getRustBackupClient().encodeBackupChunkHeader({
       chunkIndex: input.chunkIndex,
       chunkType: input.chunkType,
@@ -98,7 +100,7 @@ export function parseBackupChunkHeader(
   bytes: Uint8Array,
   expectedChunkIndex: number,
 ): BackupChunkHeader {
-  const response = runRustBackup(() =>
+  const response = unwrapRustInvalidArgument(() =>
     getRustBackupClient().parseBackupChunkHeader({
       bytes,
       expectedChunkIndex,

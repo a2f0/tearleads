@@ -1,30 +1,14 @@
-import {
-  type BackupSqlRowMessage,
-  type BackupTableMessage,
-  type DocumentPurgeConflictInfo,
-  type SecurityAnchorKind,
-  TearleadsCoreError,
+import type {
+  BackupSqlRowMessage,
+  BackupTableMessage,
+  DocumentPurgeConflictInfo,
+  SecurityAnchorKind,
 } from "@tearleads/core";
-import { getRustBackupClient } from "../shared/rustClient";
+import {
+  getRustBackupClient,
+  unwrapRustInvalidArgument,
+} from "../shared/rustClient";
 import type { BackupSqlRow, BackupSqlValue, BackupTable } from "./backupTypes";
-
-const INVALID_ARG_PREFIX = "invalid argument: ";
-
-export function runRustBackup<T>(fn: () => T): T {
-  try {
-    return fn();
-  } catch (error) {
-    if (
-      error instanceof TearleadsCoreError &&
-      error.message.startsWith(INVALID_ARG_PREFIX)
-    ) {
-      throw new Error(error.message.slice(INVALID_ARG_PREFIX.length), {
-        cause: error,
-      });
-    }
-    throw error;
-  }
-}
 
 type ProtoSqlValueInit =
   | { kind: { case: "isNull"; value: true } }
@@ -47,12 +31,12 @@ export function encodeBackupRowProto(row: BackupSqlRow): {
     value: ProtoSqlValueInit;
   }>;
 } {
-  return {
-    fields: Object.entries(row).map(([column, value]) => ({
-      column,
-      value: encodeSqlValue(value ?? null),
-    })),
-  };
+  const fields: Array<{ column: string; value: ProtoSqlValueInit }> = [];
+  for (const [column, value] of Object.entries(row)) {
+    if (value === undefined) continue;
+    fields.push({ column, value: encodeSqlValue(value) });
+  }
+  return { fields };
 }
 
 function decodeBackupRowProto(row: BackupSqlRowMessage): BackupSqlRow {
@@ -95,7 +79,7 @@ export function mergeRustAnchorTable(input: {
   readonly onPurgeConflict?: (conflict: DocumentPurgeConflictInfo) => never;
   readonly restored: BackupTable | null;
 }): BackupTable | null {
-  const response = runRustBackup(() =>
+  const response = unwrapRustInvalidArgument(() =>
     getRustBackupClient().mergeSecurityAnchorTable({
       ...(input.current
         ? { current: encodeBackupTableProto(input.current) }

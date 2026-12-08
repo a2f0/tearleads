@@ -1,8 +1,8 @@
-import { getRustBackupClient } from "../shared/rustClient";
 import {
-  runRustBackup,
-  uniqueBackupTableByName,
-} from "./backupTableValidation";
+  getRustBackupClient,
+  unwrapRustInvalidArgument,
+} from "../shared/rustClient";
+import { uniqueBackupTableByName } from "./backupTableValidation";
 import type { BackupIndex, BackupTable } from "./backupTypes";
 import {
   ACCESS_MANIFEST_CHECKPOINT_COLUMNS,
@@ -69,7 +69,7 @@ export function mergeSecurityAnchorBackupIndexes(input: {
   readonly currentTableNames: ReadonlySet<string>;
   readonly restored: ReadonlyArray<BackupIndex>;
 }): BackupIndex[] {
-  const response = runRustBackup(() =>
+  const response = unwrapRustInvalidArgument(() =>
     getRustBackupClient().mergeSecurityAnchorIndexes({
       current: input.current.map((idx) => ({
         name: idx.name,

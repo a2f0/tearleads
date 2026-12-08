@@ -31,7 +31,6 @@ impl BackupRow {
     pub fn get(&self, column: &str) -> Option<&BackupSqlValue> {
         self.fields
             .iter()
-            .rev()
             .find(|(key, _)| key == column)
             .map(|(_, value)| value)
     }
@@ -260,7 +259,10 @@ const fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
 
 /// Parses an ISO-8601 date or timestamp into UTC milliseconds since Unix epoch.
 ///
-/// Accepts `YYYY-MM-DD`, `YYYY-MM-DD[T ]HH:MM(:SS(.f+))?(Z|[+-]HH:MM)`.
+/// Accepts `YYYY-MM-DD` and `YYYY-MM-DD[T ]HH:MM(:SS(.f+))?(Z|[+-]HH:MM)`.
+/// Zone-less date-time strings (such as SQLite's `datetime('now')`) are
+/// interpreted as UTC; non-ISO formats (such as RFC 2822 strings) are
+/// intentionally rejected so timestamp parsing is locale- and runtime-neutral.
 #[must_use]
 pub fn parse_iso_timestamp_ms(raw: &str) -> Option<i64> {
     let bytes = raw.trim().as_bytes();

@@ -53,10 +53,17 @@ fn read_quoted_token(
     invalid_schema()
 }
 
+/// Matches SQLite's own lexer (`sqlite3Isspace`): ASCII whitespace only.
+/// Non-ASCII characters like U+FEFF (BOM), U+0085 (NEL), or U+00A0 (NBSP) are
+/// NOT whitespace in SQLite and therefore must not be silently skipped.
+fn is_sqlite_whitespace(ch: char) -> bool {
+    matches!(ch, ' ' | '\t' | '\n' | '\r' | '\x0c' | '\x0b')
+}
+
 fn skip_whitespace_or_comment(sql: &str, offset: usize) -> Result<Option<usize>, BackupError> {
     let rest = sql.get(offset..).unwrap_or("");
     if let Some(ch) = rest.chars().next()
-        && ch.is_whitespace()
+        && is_sqlite_whitespace(ch)
     {
         return Ok(Some(offset + ch.len_utf8()));
     }
@@ -77,8 +84,14 @@ fn skip_whitespace_or_comment(sql: &str, offset: usize) -> Result<Option<usize>,
     Ok(None)
 }
 
+/// Matches SQLite's unquoted identifier/keyword characters: ASCII
+/// alphanumeric, `_`, `$`, and non-ASCII UTF-8 scalars (excluding BOM/NBSP/NEL
+/// control/format whitespace that would diverge from SQLite tokenization).
 fn is_word_char(ch: char) -> bool {
-    ch.is_alphanumeric() || ch == '_' || ch == '$'
+    ch.is_ascii_alphanumeric()
+        || ch == '_'
+        || ch == '$'
+        || (!ch.is_ascii() && !ch.is_whitespace() && !ch.is_control() && ch != '\u{feff}')
 }
 
 fn schema_tokens(sql: &str) -> Result<Vec<SqlToken>, BackupError> {

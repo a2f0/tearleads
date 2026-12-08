@@ -1,7 +1,9 @@
 import type { BlobBytes } from "../blobs/blobContracts";
-import { getRustBackupClient } from "../shared/rustClient";
+import {
+  getRustBackupClient,
+  unwrapRustInvalidArgument,
+} from "../shared/rustClient";
 import { BACKUP_KEY_BITS } from "./backupConstants";
-import { runRustBackup } from "./backupTableValidation";
 
 const TEXT_ENCODER = new TextEncoder();
 
@@ -48,7 +50,7 @@ function deriveBackupChunkIv(
   baseIv: Uint8Array,
   chunkIndex: number,
 ): BlobBytes {
-  const response = runRustBackup(() =>
+  const response = unwrapRustInvalidArgument(() =>
     getRustBackupClient().deriveBackupChunkIv({ baseIv, chunkIndex }),
   );
   return copyToArrayBufferBytes(response.iv);
@@ -58,7 +60,7 @@ export function buildBackupChunkAad(
   fileHeaderBytes: Uint8Array,
   chunkHeaderBytes: Uint8Array,
 ): BlobBytes {
-  const response = runRustBackup(() =>
+  const response = unwrapRustInvalidArgument(() =>
     getRustBackupClient().buildBackupChunkAad({
       chunkHeaderBytes,
       fileHeaderBytes,

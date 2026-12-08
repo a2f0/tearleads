@@ -1,11 +1,8 @@
-import {
-  type DocumentPurgeConflictInfo,
-  SecurityAnchorKind,
-} from "@tearleads/core";
+import { SecurityAnchorKind } from "@tearleads/core";
 import { KeyingVerificationError } from "@tearleads/crypto";
 import type { SecurityIncidentContext } from "../shared/securityIncidents";
 import { mergeRustAnchorTable } from "./backupTableValidation";
-import type { BackupTable } from "./backupTypes";
+import type { BackupSqlRow, BackupTable } from "./backupTypes";
 import { incidentIdentityColumns } from "./securityIncidentBackupValidation";
 
 export const DOCUMENT_PURGE_CHECKPOINT_TABLE_NAME =
@@ -26,6 +23,28 @@ export const SECURITY_INCIDENT_COLUMNS: ReadonlyArray<string> = [
   "occurrence_count",
 ];
 
+const PURGE_CONFLICT_LABEL = "Document purge checkpoint";
+
+function requireConflictString(row: BackupSqlRow, column: string): string {
+  const value = row[column];
+  if (typeof value !== "string" || value.trim().length === 0) {
+    throw new Error(
+      `${PURGE_CONFLICT_LABEL} backup has an invalid ${column} value`,
+    );
+  }
+  return value;
+}
+
+function requireConflictHash(row: BackupSqlRow, column: string): string {
+  const value = requireConflictString(row, column);
+  if (!/^[0-9a-f]{64}$/.test(value)) {
+    throw new Error(
+      `${PURGE_CONFLICT_LABEL} backup has an invalid ${column} value`,
+    );
+  }
+  return value;
+}
+
 /**
  * Raised when a restored backup's `document_purge_checkpoints` row disagrees
  * with the locally verified purge checkpoint.
@@ -34,24 +53,36 @@ export class DocumentPurgeCheckpointConflictError extends KeyingVerificationErro
   readonly documentId: string;
   readonly incident: SecurityIncidentContext;
 
-  constructor(conflict: DocumentPurgeConflictInfo) {
+  constructor(current: BackupSqlRow, restored: BackupSqlRow) {
     super(
       "object_mismatch",
       "Backup disagrees with the local document purge checkpoint",
     );
     this.name = "DocumentPurgeCheckpointConflictError";
-    this.documentId = conflict.documentId;
+    this.documentId = requireConflictString(current, "document_id");
     this.incident = {
       evidenceHashes: {
-        current_document_manifest_hash: conflict.currentDocumentManifestHash,
-        current_purge_event_hash: conflict.currentPurgeEventHash,
-        restored_document_manifest_hash: conflict.restoredDocumentManifestHash,
-        restored_purge_event_hash: conflict.restoredPurgeEventHash,
+        current_document_manifest_hash: requireConflictHash(
+          current,
+          "document_manifest_hash",
+        ),
+        current_purge_event_hash: requireConflictHash(
+          current,
+          "purge_event_hash",
+        ),
+        restored_document_manifest_hash: requireConflictHash(
+          restored,
+          "document_manifest_hash",
+        ),
+        restored_purge_event_hash: requireConflictHash(
+          restored,
+          "purge_event_hash",
+        ),
       },
-      objectId: conflict.documentId,
+      objectId: this.documentId,
       objectKind: "document",
       operation: "backup.restore",
-      organizationId: conflict.organizationId,
+      organizationId: requireConflictString(current, "organization_id"),
     };
   }
 }
@@ -69,7 +100,20 @@ export function mergeDocumentPurgeCheckpointBackupTables(
     current: input.current,
     kind: SecurityAnchorKind.DOCUMENT_PURGE_CHECKPOINTS,
     onPurgeConflict: (conflict) => {
-      throw new DocumentPurgeCheckpointConflictError(conflict);
+      throw new DocumentPurgeCheckpointConflictError(
+        {
+          document_id: conflict.documentId,
+          document_manifest_hash: conflict.currentDocumentManifestHash,
+          organization_id: conflict.organizationId,
+          purge_event_hash: conflict.currentPurgeEventHash,
+        },
+        {
+          document_id: conflict.documentId,
+          document_manifest_hash: conflict.restoredDocumentManifestHash,
+          organization_id: conflict.organizationId,
+          purge_event_hash: conflict.restoredPurgeEventHash,
+        },
+      );
     },
     restored: input.restored,
   });
