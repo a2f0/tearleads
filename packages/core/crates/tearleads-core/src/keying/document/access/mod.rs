@@ -47,7 +47,7 @@ pub use self::authority::{
     require_write_access_through_committed_document_target,
 };
 pub use self::body::DocumentAccessEventBody;
-pub use self::evidence::{AuthorizingPath, LinkSetEvidence, read_container_paths};
+pub use self::evidence::{AuthorizingPath, AuthorizingPaths, LinkSetEvidence};
 pub use self::link_set::{
     DerivedDocumentLinkSetManifest, DocumentLinkSetManifestState, document_link_set_grant_root,
     document_link_set_key_target_hash, document_link_set_structural_hash,

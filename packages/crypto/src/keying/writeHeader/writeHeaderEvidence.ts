@@ -1,5 +1,6 @@
 import { isPlainObject } from "@tearleads/validators/isPlainObject";
 import {
+  type AuthorizingPathsEvidence,
   linkSetEvidence,
   type PathWriter,
   WHOLE_PATHS,
@@ -41,6 +42,16 @@ function targetsEvidence(
   }));
 }
 
+/** An authorization as the core reads it: its key targets and its paths. */
+type AuthorizationEvidence = AuthorizingPathsEvidence & Record<string, unknown>;
+
+/** What `verifyWriteHeader` hands the core, before it is encoded. */
+export interface WriteHeaderEvidence {
+  readonly [expectation: string]: unknown;
+  readonly documentAuthorization: AuthorizationEvidence | undefined;
+  readonly blobAuthorization: AuthorizationEvidence | undefined;
+}
+
 /**
  * The verified values `verifyWriteHeader` is handed and what it holds the
  * header to, as the core reads them. `historical` says the authorizing paths
@@ -57,7 +68,7 @@ export function writeHeaderEvidence(
     header,
   }: VerifyWriteHeaderInput,
   write: PathWriter = WHOLE_PATHS,
-): unknown {
+): WriteHeaderEvidence {
   const membershipAt =
     authorizationMembership === "referenced" ? "referenced" : "current";
   const pathsOf = (authorization: Authorization) =>

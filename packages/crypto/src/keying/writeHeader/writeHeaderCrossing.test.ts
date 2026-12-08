@@ -152,8 +152,15 @@ test("the largest header a document's writer signs verifies with its paths", asy
     const result = await verifyWriteHeader(candidate);
     return result.ok ? "" : result.error.message;
   };
+  // A historical reader hands over a path for every manifest the header
+  // cites: 6,400 paths, each the first containers of one of the 64.
+  const everyPrefix = paths.flatMap((path) =>
+    path.map((_, depth) => path.slice(0, depth + 1)),
+  );
+  expect(everyPrefix).toHaveLength(MAX_DOCUMENT_SYNC_AUTHORIZATION_PATH_REFS);
   const methods = await verifying(async () => {
     expect(await refusalOf(input(paths))).toBe("");
+    expect(await refusalOf(input(everyPrefix))).toBe("");
     // The same rules decide paths that cross as hashes.
     expect(await refusalOf(input(paths, "mallory"))).toBe(
       "write header signer lacks write access through a committed linked container target",
@@ -176,5 +183,5 @@ test("the largest header a document's writer signs verifies with its paths", asy
   });
   expect(
     methods.filter((method) => method === "VerifyWriteHeader"),
-  ).toHaveLength(4);
+  ).toHaveLength(5);
 }, 120_000);

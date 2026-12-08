@@ -2,7 +2,7 @@
 //! signer can write through one: `documentCitationScope.ts` and
 //! `documentAccessAuthorization.ts` of `@tearleads/crypto`.
 
-use super::evidence::{AuthorizingPath, list, refuse_of};
+use super::evidence::{AuthorizingPath, AuthorizingPaths, list, refuse_of};
 use crate::keying::container::grants::{
     ContainerPathEntry, assert_container_path_integrity, container_access_level_rank,
     container_access_level_value_rank, container_path_access, require_container_path_last,
@@ -56,7 +56,7 @@ pub struct CitationScope<'a, 't> {
     /// The organization every path in scope stays in.
     pub organization_id: Held<'t>,
     /// The authorizing paths.
-    pub paths: &'a [AuthorizingPath<'t>],
+    pub paths: &'a AuthorizingPaths<'t>,
     /// The path to the container the change names, which is in scope.
     pub target_path: &'a [ContainerPathEntry<'t>],
 }
@@ -76,18 +76,18 @@ pub struct CitationScope<'a, 't> {
 /// scope does; `missing_dependency` for a citation no path in scope holds.
 pub fn assert_document_citation_scope(scope: &CitationScope<'_, '_>) -> KeyingResult<()> {
     let label = scope.label;
-    for path in scope.paths {
+    for path in scope.paths.iter() {
         // A path the core answered for before was held sound there, or
         // refused: that refusal is given here, where a path is held sound.
-        if let Some(refusal) = &path.refused {
+        if let Some(refusal) = path.refused {
             return Err(refusal.clone());
         }
-        if path.answered.is_none() {
-            assert_container_path_integrity(&path.entries, label)?;
+        if !path.answered {
+            assert_container_path_integrity(path.entries, label)?;
         }
     }
     assert_container_path_integrity(scope.target_path, label)?;
-    let in_scope = |path: &&AuthorizingPath<'_>| {
+    let in_scope = |path: &AuthorizingPath<'_, '_>| {
         path.entries.last().is_some_and(|leaf| {
             scope.linked_container_ids.has(leaf.container_id)
                 && scope
@@ -100,7 +100,7 @@ pub fn assert_document_citation_scope(scope: &CitationScope<'_, '_>) -> KeyingRe
             .paths
             .iter()
             .filter(in_scope)
-            .flat_map(|path| &path.entries)
+            .flat_map(|path| path.entries)
             .chain(scope.target_path)
     };
     if allowed_heads().any(|head| !scope.organization_id.is(head.organization_id)) {
@@ -111,7 +111,7 @@ pub fn assert_document_citation_scope(scope: &CitationScope<'_, '_>) -> KeyingRe
         );
     }
     let allowed = ValueSet::of(allowed_heads().map(|head| head.manifest_hash.into()));
-    let outside = |path: &AuthorizingPath<'_>| {
+    let outside = |path: AuthorizingPath<'_, '_>| {
         path.entries.is_empty()
             || path
                 .entries
@@ -166,7 +166,7 @@ impl<'t> PathReader<'t> {
     /// evidence that is not a path's.
     pub fn allows(
         self,
-        path: &AuthorizingPath<'t>,
+        path: AuthorizingPath<'_, 't>,
         minimum: ContainerAccessLevel,
     ) -> KeyingResult<bool> {
         let label = if self.historical {
@@ -174,10 +174,10 @@ impl<'t> PathReader<'t> {
         } else {
             "container authorization"
         };
-        let level = match path.answered {
-            Some(level) => level.is_truthy().then_some(level),
-            None => container_path_access(&path.entries, self.user_id, Some(label), None)?.level,
-        };
+        // A path the core answered for before was held sound then, and its
+        // containers hold what their grants allow the user.
+        let label = (!path.answered).then_some(label);
+        let level = container_path_access(path.entries, self.user_id, label, None)?.level;
         Ok(level.is_some_and(|level| {
             container_access_level_value_rank(level) >= container_access_level_rank(minimum)
         }))
@@ -247,12 +247,12 @@ pub fn require_any_document_linked_container_write_access<'t>(
     label: &str,
     linked_container_ids: &ValueSet<'t>,
     organization_id: Held<'t>,
-    paths: &[AuthorizingPath<'t>],
+    paths: &AuthorizingPaths<'t>,
     dependency_manifest_hashes: JsValue<'t>,
     reader: PathReader<'t>,
 ) -> KeyingResult<()> {
     let cited = ValueSet::of_array(list(dependency_manifest_hashes)?);
-    for path in paths {
+    for path in paths.iter() {
         let Some(leaf) = path.entries.last() else {
             continue;
         };

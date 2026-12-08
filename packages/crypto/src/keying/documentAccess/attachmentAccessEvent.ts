@@ -31,6 +31,7 @@ import {
   attachmentBodyFromJson,
   BODY_BOUND,
   crossEvidence,
+  pathArtifacts,
 } from "./documentAccessWire";
 
 /*
@@ -69,16 +70,34 @@ async function verifyAttachmentEvent(
 ) {
   const body = encodeArtifactJson(input.body, BODY_BOUND);
   const event = encodeArtifactJson(input.event, EVENT_BOUND);
+  const [evidence, paths, pathHashes] = crossEvidence(
+    (write) => {
+      const {
+        containers,
+        chains,
+        authorizingContainerPaths,
+        pathHashes,
+        ...rest
+      } = attachmentEventEvidence(kind, input, write);
+      return [
+        rest,
+        ...pathArtifacts({
+          containers,
+          chains,
+          authorizingContainerPaths,
+          pathHashes,
+        }),
+      ];
+    },
+    [body, event],
+  );
   const response = documentKeyingClient.verifyAttachmentEvent({
     event,
     body,
     signerPublicKey: new Uint8Array(input.signerPublicKey),
-    evidence: required(
-      crossEvidence(
-        (paths) => [attachmentEventEvidence(kind, input, paths)],
-        [body, event],
-      )[0],
-    ),
+    evidence,
+    paths,
+    pathHashes,
   });
   const settled = required(
     await settleKeyingOutcome(

@@ -23,7 +23,10 @@ fn attachment(blob_id: &str, linked: &str) -> VerifyAttachmentEventRequest {
         "A".repeat(6168)
     );
     let evidence = format!(
-        r#"{{"kind":"attachment.bind","historical":false,"documentManifest":{{"manifestHash":"{linked}","state":{{"documentId":"document-1","organizationId":"organization-1","epoch":1,"linkedContainerIds":["container-1"]}}}},"containers":{},"authorizingContainerPaths":[[0]],"expected":{{}}}}"#,
+        r#"{{"kind":"attachment.bind","historical":false,"documentManifest":{{"manifestHash":"{linked}","state":{{"documentId":"document-1","organizationId":"organization-1","epoch":1,"linkedContainerIds":["container-1"]}}}},"expected":{{}}}}"#
+    );
+    let paths = format!(
+        r#"{{"containers":{},"chains":[[0]],"authorizingContainerPaths":[0,1]}}"#,
         path()
     );
     VerifyAttachmentEventRequest {
@@ -31,6 +34,8 @@ fn attachment(blob_id: &str, linked: &str) -> VerifyAttachmentEventRequest {
         body: Some(artifact(&body)),
         signer_public_key: key,
         evidence: Some(artifact(&evidence)),
+        paths: Some(artifact(&paths)),
+        path_hashes: None,
     }
 }
 
@@ -70,6 +75,8 @@ fn an_attachment_event_is_answered_beside_its_signature() {
         body: Some(long("body")),
         signer_public_key: Vec::new(),
         evidence: Some(long("evidence")),
+        paths: Some(long("paths")),
+        path_hashes: Some(long("hashes")),
     };
     let error = rpc_call::<_, VerifyAttachmentEventResponse>(
         &format!("{SERVICE}/VerifyAttachmentEvent"),

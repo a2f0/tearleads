@@ -2,7 +2,7 @@
 //! containers its content key is wrapped for:
 //! `documentContentWriteAuthority.ts` of `@tearleads/crypto`.
 
-use super::evidence::{AuthorizingPath, list, property, refuse_of};
+use super::evidence::{AuthorizingPaths, list, property, refuse_of};
 use super::scope::{CitationScope, PathReader, assert_document_citation_scope};
 use crate::keying::document::js::{Held, ValueSet, strictly_equal};
 use crate::keying::enums::ContainerAccessLevel;
@@ -54,7 +54,7 @@ struct Authority<'a, 't> {
     targets: &'a [CommittedTarget<'t>],
     linked_container_ids: &'a ValueSet<'t>,
     organization_id: Held<'t>,
-    paths: &'a [AuthorizingPath<'t>],
+    paths: &'a AuthorizingPaths<'t>,
     reader: PathReader<'t>,
 }
 
@@ -75,7 +75,7 @@ impl Authority<'_, '_> {
             paths: self.paths,
             target_path: &[],
         })?;
-        for path in self.paths {
+        for path in self.paths.iter() {
             let Some(leaf) = path.entries.last() else {
                 continue;
             };
@@ -115,7 +115,7 @@ pub fn require_write_access_through_committed_document_target<'t>(
     targets: &[CommittedTarget<'t>],
     linked_container_ids: &ValueSet<'t>,
     organization_id: Held<'t>,
-    paths: &[AuthorizingPath<'t>],
+    paths: &AuthorizingPaths<'t>,
     reader: PathReader<'t>,
 ) -> KeyingResult<()> {
     Authority {
@@ -143,7 +143,7 @@ pub fn require_write_access_through_committed_blob_target<'t>(
     label: &str,
     targets: &[CommittedTarget<'t>],
     organization_id: Held<'t>,
-    paths: &[AuthorizingPath<'t>],
+    paths: &AuthorizingPaths<'t>,
     reader: PathReader<'t>,
 ) -> KeyingResult<()> {
     let linked_container_ids =

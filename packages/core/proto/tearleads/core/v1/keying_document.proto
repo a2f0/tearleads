@@ -80,14 +80,18 @@ message ReadWriteHeaderResponse {
 
 // `header` is a signed write header and `writer_public_key` the key it names.
 // `evidence` holds what the caller expects of the header and, for a document
-// or a blob, the verified key targets and the paths that authorize the
-// writer: `{ expectedAccessManifestHash, expectedTargetHash, expectedObject,
-// historical, documentAuthorization, blobAuthorization }`, each authorization
-// holding its paths as `VerifyDocumentLinkSetManifestRequest.paths` does.
+// or a blob, the verified key targets: `{ expectedAccessManifestHash,
+// expectedTargetHash, expectedObject, historical, documentAuthorization,
+// blobAuthorization }`. `paths` holds the paths that authorize the writer,
+// `{ document, blob }`, each as `VerifyDocumentLinkSetManifestRequest.paths`
+// holds paths, and `path_hashes` the hashes of their manifests the same way,
+// where those cross apart.
 message VerifyWriteHeaderRequest {
   ArtifactJson header = 1;
   bytes writer_public_key = 2;
   ArtifactJson evidence = 3;
+  ArtifactJson paths = 4;
+  ArtifactJson path_hashes = 5;
 }
 
 // The one obligation is the header's signature over its signing bytes, under

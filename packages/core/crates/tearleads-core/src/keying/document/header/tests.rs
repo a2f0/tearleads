@@ -7,6 +7,11 @@ use crate::encode_lower_hex;
 use crate::keying::vectors::{Arguments, replay};
 use crate::keying::{Draft, JsType, KeyingResult, Obligations};
 
+/// An authorization of a vector's `crossing`, or `undefined` for none.
+fn authorization<'t>(args: Arguments<'t>, key: &str) -> crate::keying::JsValue<'t> {
+    args.record("crossing").get(key)
+}
+
 /// `verifyWriteHeader` for a vector, with every signature said to verify or
 /// said not to, as the vector says.
 fn verify(args: Arguments<'_>) -> KeyingResult<Draft<'_>> {
@@ -17,6 +22,11 @@ fn verify(args: Arguments<'_>) -> KeyingResult<Draft<'_>> {
             header: args.record("input").get("header"),
             writer_public_key: &key,
             evidence: args.value("crossing"),
+            // The paths cross inside each authorization here, and whole.
+            paths: [
+                (authorization(args, "documentAuthorization"), args.value("")),
+                (authorization(args, "blobAuthorization"), args.value("")),
+            ],
         },
         &mut obligations,
     );

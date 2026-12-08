@@ -6,7 +6,7 @@ use super::write_header::WriteHeader;
 use crate::encode_lower_hex;
 use crate::hash::sha256_bytes;
 use crate::keying::document::access::{
-    AuthorizingPath, CommittedTarget, LinkSetEvidence, PathReader, read_container_paths,
+    AuthorizingPaths, CommittedTarget, LinkSetEvidence, PathReader,
     require_write_access_through_committed_blob_target,
     require_write_access_through_committed_document_target,
 };
@@ -29,8 +29,12 @@ pub struct WriteHeaderInput<'a, 't> {
     /// caller expects of the header, whether the authorizing paths are read
     /// as of the states they cite, and for a document or a blob the verified
     /// key targets and the paths that authorize the writer, as
-    /// [`read_container_paths`] reads paths.
+    /// [`AuthorizingPaths::read`] reads paths.
     pub evidence: JsValue<'t>,
+    /// The paths that authorize the writer of a document and of a blob, as
+    /// [`AuthorizingPaths::read`] reads them, each beside the hashes of its
+    /// manifests where those cross apart (`undefined` otherwise).
+    pub paths: [(JsValue<'t>, JsValue<'t>); 2],
 }
 
 /// A write header that verified, once its signature holds.
@@ -94,7 +98,7 @@ fn assert_expected(header: &WriteHeader<'_>, evidence: JsValue<'_>) -> KeyingRes
 /// of its authorizing paths.
 fn assert_path_citations(
     header: &WriteHeader<'_>,
-    paths: &[AuthorizingPath<'_>],
+    paths: &AuthorizingPaths<'_>,
 ) -> KeyingResult<()> {
     let cited = ValueSet::of(
         header
@@ -102,7 +106,7 @@ fn assert_path_citations(
             .iter()
             .map(|hash| Held::from(*hash)),
     );
-    let heads = || paths.iter().flat_map(|path| &path.entries);
+    let heads = || paths.heads();
     let named = ValueSet::of(heads().map(|head| head.manifest_hash.into()));
     // The header's citations are distinct, so the two are the same set if
     // they are as many and the header cites each of the paths'.
@@ -122,6 +126,7 @@ fn assert_path_citations(
 fn assert_document_authorization<'t>(
     header: &WriteHeader<'t>,
     authorization: JsValue<'t>,
+    (paths, path_hashes): (JsValue<'t>, JsValue<'t>),
     reader: PathReader<'t>,
 ) -> KeyingResult<()> {
     if header.object_kind != ContentObjectKind::Document {
@@ -169,7 +174,7 @@ fn assert_document_authorization<'t>(
             "verified document KEK targets do not cover the committed linked containers",
         );
     }
-    let paths = read_container_paths(authorization)?;
+    let paths = AuthorizingPaths::read(paths, path_hashes)?;
     assert_path_citations(header, &paths)?;
     require_write_access_through_committed_document_target(
         "write header",
@@ -185,6 +190,7 @@ fn assert_document_authorization<'t>(
 fn assert_blob_authorization<'t>(
     header: &WriteHeader<'t>,
     authorization: JsValue<'t>,
+    (paths, path_hashes): (JsValue<'t>, JsValue<'t>),
     reader: PathReader<'t>,
 ) -> KeyingResult<()> {
     if header.object_kind != ContentObjectKind::Blob {
@@ -228,7 +234,7 @@ fn assert_blob_authorization<'t>(
             "verified blob KEK targets do not cover an active attachment binding",
         );
     }
-    let paths = read_container_paths(authorization)?;
+    let paths = AuthorizingPaths::read(paths, path_hashes)?;
     assert_path_citations(header, &paths)?;
     require_write_access_through_committed_blob_target(
         "write header",
@@ -269,13 +275,14 @@ pub fn verify_write_header<'t>(
         user_id: of(input.header, "writerUserId")?,
         historical: matches!(of(evidence, "historical")?.classify(), JsType::Bool(true)),
     };
+    let [document_paths, blob_paths] = input.paths;
     let document = of(evidence, "documentAuthorization")?;
     if document.is_truthy() {
-        assert_document_authorization(&header, document, reader)?;
+        assert_document_authorization(&header, document, document_paths, reader)?;
     }
     let blob = of(evidence, "blobAuthorization")?;
     if blob.is_truthy() {
-        assert_blob_authorization(&header, blob, reader)?;
+        assert_blob_authorization(&header, blob, blob_paths, reader)?;
     }
     // A signature is its bytes in canonical base64 and nothing more. The
     // decoder forgives whitespace, which would let a header that verifies

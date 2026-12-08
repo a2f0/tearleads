@@ -5,9 +5,10 @@ use tearleads_proto::v1::{
     VerifyWriteHeaderResponse, WriteHeaderRead,
 };
 
+use super::access::{absent, within_bound};
 use crate::CoreError;
 use crate::keying::document::header::{WriteHeader, WriteHeaderInput, verify_write_header};
-use crate::keying::{Obligations, canonical_text, read_artifact, read_artifacts};
+use crate::keying::{JsValue, Obligations, canonical_text, read_artifact, read_artifacts};
 
 pub(super) fn read(request: &ReadWriteHeaderRequest) -> Result<ReadWriteHeaderResponse, CoreError> {
     use tearleads_proto::v1::read_write_header_response::Outcome;
@@ -36,26 +37,44 @@ pub(super) fn read(request: &ReadWriteHeaderRequest) -> Result<ReadWriteHeaderRe
     })
 }
 
+/// `value[key]`, or `value` itself where it is no object: `undefined` for
+/// paths that did not cross.
+fn part<'t>(value: JsValue<'t>, key: &str) -> JsValue<'t> {
+    value.as_record().map_or(value, |value| value.get(key))
+}
+
 pub(super) fn verify(
     request: &VerifyWriteHeaderRequest,
 ) -> Result<VerifyWriteHeaderResponse, CoreError> {
     use tearleads_proto::v1::verify_write_header_response::Outcome;
-    // A request holds two artifacts, each within its own bound: together
-    // they are what one verification carries. The longest header a
-    // document's writer signs cites 6,400 manifests, and the paths that
-    // authorize it hold as many.
+    within_bound([
+        request.header.as_ref(),
+        request.evidence.as_ref(),
+        request.paths.as_ref(),
+        request.path_hashes.as_ref(),
+    ])?;
+    let absent = absent();
     let mut obligations = Obligations::new();
     let answer = read_artifacts(
         [
             (request.header.as_ref(), "header"),
             (request.evidence.as_ref(), "evidence"),
+            (Some(request.paths.as_ref().unwrap_or(&absent)), "paths"),
+            (
+                Some(request.path_hashes.as_ref().unwrap_or(&absent)),
+                "path_hashes",
+            ),
         ],
-        |[header, evidence]| {
+        |[header, evidence, paths, path_hashes]| {
+            // The paths of a document's writer and of a blob's, each beside
+            // its manifests' hashes: `undefined` for what did not cross.
+            let both = |key| (part(paths, key), part(path_hashes, key));
             let verified = verify_write_header(
                 &WriteHeaderInput {
                     header,
                     writer_public_key: &request.writer_public_key,
                     evidence,
+                    paths: [both("document"), both("blob")],
                 },
                 &mut obligations,
             )?;

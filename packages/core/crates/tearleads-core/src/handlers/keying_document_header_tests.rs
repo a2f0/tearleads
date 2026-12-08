@@ -75,6 +75,8 @@ fn verify(header: &str, evidence: &str) -> Result<VerifyWriteHeaderResponse, Err
             header: Some(artifact(header)),
             writer_public_key: key(),
             evidence: Some(artifact(evidence)),
+            paths: None,
+            path_hashes: None,
         },
     )
 }
@@ -180,14 +182,24 @@ fn blob_targets_that_do_not_count_their_bindings_authorize_nothing() {
 }
 
 #[test]
-fn a_header_verification_carries_two_artifacts_at_their_bound() {
+fn a_header_verification_is_bounded() {
     let padding = "x".repeat(MAX_KEYING_ARTIFACT_JSON_BYTES - 64);
-    let long = |key: &str| format!(r#"{{"{key}":"{padding}"}}"#);
-    // Both cross; the reader then refuses the header.
-    assert!(verify(&long("a"), &long("b")).is_ok());
-    let over = format!(r#"{{"evidence":"{padding}{}"}}"#, "x".repeat(64));
+    let long = |key: &str| artifact(&format!(r#"{{"{key}":"{padding}"}}"#));
+    let request = |path_hashes| VerifyWriteHeaderRequest {
+        header: Some(long("header")),
+        writer_public_key: key(),
+        evidence: Some(long("evidence")),
+        paths: Some(long("paths")),
+        path_hashes,
+    };
+    let call = |request: &VerifyWriteHeaderRequest| {
+        rpc_call::<_, VerifyWriteHeaderResponse>(&format!("{SERVICE}/VerifyWriteHeader"), request)
+    };
+    // Three artifacts at their bound cross; the reader then refuses the
+    // header. A fourth is more than a verification carries.
+    assert!(call(&request(None)).is_ok());
     assert_malformed(
-        &verify(&long("header"), &over).unwrap_err(),
-        "evidence is larger than a keying request may carry",
+        &call(&request(Some(long("hashes")))).unwrap_err(),
+        "document access verification is larger than a keying request carries",
     );
 }

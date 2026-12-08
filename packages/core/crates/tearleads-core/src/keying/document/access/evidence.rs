@@ -89,24 +89,48 @@ impl<'t> LinkSetEvidence<'t> {
     }
 }
 
-/// One of the container paths that authorize an event.
+/// A chain of containers, root first, that one or more of the paths that
+/// authorize an event run along.
 #[derive(Debug, Clone)]
-pub struct AuthorizingPath<'t> {
-    /// The path's manifests, root first. Of a path the core answered for
-    /// before, each holds its manifest's hash and the path's organization,
-    /// and the last the container the path leads to, and nothing more.
-    pub entries: Vec<ContainerPathEntry<'t>>,
-    /// For a path the core held sound and answered for in a call of its
-    /// own (`ResolveContainerPathAccess`): the most it allows the event's
-    /// signer, a level or `null`. `None` for a path that crossed whole.
-    pub answered: Option<JsValue<'t>>,
-    /// The refusal that call gave a path that is not sound, which the
-    /// verifier gives where it holds its paths sound.
-    pub refused: Option<KeyingRefusal>,
+struct Chain<'t> {
+    entries: Vec<ContainerPathEntry<'t>>,
+    /// Whether the core held the chain sound and answered for each of its
+    /// containers in a call of its own (`ResolveContainerPathAccess`). Its
+    /// entries then hold each manifest's hash, the chain's organization, the
+    /// container, and that answer, and nothing more.
+    answered: bool,
+    /// The refusal that call gave a chain that is not sound.
+    refused: Option<KeyingRefusal>,
 }
 
-/// The refusal a summary carries: `[code, message]` of the
-/// `KeyingVerificationError` the core gave its path.
+/// One of the container paths that authorize an event: a chain, or the
+/// first of its containers.
+#[derive(Debug, Clone, Copy)]
+pub struct AuthorizingPath<'a, 't> {
+    /// The path's manifests, root first.
+    pub entries: &'a [ContainerPathEntry<'t>],
+    /// Whether the core held the path sound, and answered for its
+    /// containers, before: see [`AuthorizingPaths::read`].
+    pub answered: bool,
+    /// The refusal the core gave the path then, which the verifier gives
+    /// where it holds its paths sound.
+    pub refused: Option<&'a KeyingRefusal>,
+}
+
+/// The container paths that authorize an event.
+///
+/// A historical reader hands over a path for every manifest an event cites:
+/// each path is the first containers of a longer one. So the paths cross as
+/// the chains they run along and, for each path, its chain and its length.
+#[derive(Debug, Clone, Default)]
+pub struct AuthorizingPaths<'t> {
+    chains: Vec<Chain<'t>>,
+    /// Each path: its chain and how many of the chain's containers it holds.
+    paths: Vec<(usize, usize)>,
+}
+
+/// The refusal a chain carries: `[code, message]` of the
+/// `KeyingVerificationError` the core gave it.
 fn carried_refusal(value: JsValue<'_>) -> KeyingResult<Option<KeyingRefusal>> {
     if value.is_undefined() {
         return Ok(None);
@@ -124,46 +148,6 @@ fn carried_refusal(value: JsValue<'_>) -> KeyingResult<Option<KeyingRefusal>> {
         )
 }
 
-/// A path the core answered for before, as its evidence holds it:
-/// `{ organizationId, containerId, level, heads, refused }`, the places of
-/// its manifests' hashes in `hashes`.
-fn answered_path<'t>(
-    summary: JsValue<'t>,
-    hashes: &[JsValue<'t>],
-) -> KeyingResult<AuthorizingPath<'t>> {
-    let of = |key| property(summary, key);
-    let (organization_id, container_id) = (of("organizationId")?, of("containerId")?);
-    // A property no summary has: `undefined`, for what such a path omits.
-    let omitted = of("")?;
-    let heads = list(of("heads")?)?;
-    let last = heads.len().saturating_sub(1);
-    let entries = heads
-        .iter()
-        .enumerate()
-        .map(|(index, place)| {
-            Ok(ContainerPathEntry {
-                manifest_hash: placed(place, hashes.len())
-                    .and_then(|place| hashes.get(place))
-                    .copied()
-                    .map_or_else(unplaced, Ok)?,
-                container_id: if index == last { container_id } else { omitted },
-                organization_id,
-                parent_container_id: omitted,
-                parent_manifest_hash: omitted,
-                system_slot: omitted,
-                direct_grants: omitted,
-                principals: omitted,
-                level: omitted,
-            })
-        })
-        .collect::<KeyingResult<_>>()?;
-    Ok(AuthorizingPath {
-        entries,
-        answered: Some(of("level")?),
-        refused: carried_refusal(of("refused")?)?,
-    })
-}
-
 /// The place `value` names among `count` values.
 fn placed(value: JsValue<'_>, count: usize) -> Option<usize> {
     let last = u32::try_from(count).ok()?.checked_sub(1)?;
@@ -175,57 +159,161 @@ fn unplaced<T>() -> KeyingResult<T> {
     refuse_error("document access evidence names a container it does not hold")
 }
 
-/// The container paths a verifier is handed: `{ containers,
-/// authorizingContainerPaths }` of `evidence`. `containers` holds each
-/// container of the paths once, as [`ContainerPath::read`] reads a path, and
-/// each path is the places of its containers there: the paths that authorize
-/// one event share their ancestors. Paths its caller does not have,
-/// `undefined` or `null`, are none.
-///
-/// Paths too long to cross even so cross as the core answered for each
-/// before ([`AuthorizingPath::answered`]): `containers` then holds the hashes
-/// of their manifests, and each path is `{ organizationId, containerId,
-/// level, heads }`, or holds as `refused` what the core refused it with.
-///
-/// # Errors
-///
-/// A plain error for evidence that is not such paths.
-pub fn read_container_paths(evidence: JsValue<'_>) -> KeyingResult<Vec<AuthorizingPath<'_>>> {
-    if evidence.is_undefined() {
-        return Ok(Vec::new());
+/// A chain the core answered for before, as its evidence holds it:
+/// `{ organizationId, ids, levels, refused }`, with the hashes of its
+/// manifests beside it.
+fn answered_chain<'t>(summary: JsValue<'t>, hashes: JsValue<'t>) -> KeyingResult<Chain<'t>> {
+    let of = |key| property(summary, key);
+    let organization_id = of("organizationId")?;
+    // A property no summary has: `undefined`, for what such a chain omits.
+    let omitted = of("")?;
+    let (ids, levels, hashes) = (list(of("ids")?)?, list(of("levels")?)?, list(hashes)?);
+    if ids.len() != hashes.len() || levels.len() != hashes.len() {
+        return unplaced();
     }
-    let paths = property(evidence, "authorizingContainerPaths")?;
-    if paths.is_null() || paths.is_undefined() {
-        return Ok(Vec::new());
-    }
-    let paths = list(paths)?;
-    let containers = property(evidence, "containers")?;
-    if paths.iter().any(|path| path.as_record().is_some()) {
-        let hashes: Vec<JsValue<'_>> = list(containers)?.iter().collect();
-        return paths
-            .iter()
-            .map(|path| answered_path(path, &hashes))
-            .collect();
-    }
-    let containers = ContainerPath::read(containers)?;
-    let containers = containers.entries();
-    paths
+    let entries = hashes
         .iter()
-        .map(|path| {
-            let entries = list(path)?
+        .zip(ids.iter().zip(levels.iter()))
+        .map(
+            |(manifest_hash, (container_id, level))| ContainerPathEntry {
+                manifest_hash,
+                container_id,
+                organization_id,
+                parent_container_id: omitted,
+                parent_manifest_hash: omitted,
+                system_slot: omitted,
+                direct_grants: omitted,
+                principals: omitted,
+                level,
+            },
+        )
+        .collect();
+    Ok(Chain {
+        entries,
+        answered: true,
+        refused: carried_refusal(of("refused")?)?,
+    })
+}
+
+impl<'t> AuthorizingPaths<'t> {
+    /// Reads the paths a verifier is handed: `{ containers, chains,
+    /// authorizingContainerPaths }` of `evidence`. `containers` holds each
+    /// container once, as [`ContainerPath::read`] reads a path; each chain
+    /// is the places of its containers there; and
+    /// `authorizingContainerPaths` holds, for each path, its chain and its
+    /// length, one after the other. Paths its caller does not have,
+    /// `undefined` or `null`, are none.
+    ///
+    /// Chains too long to cross so cross as the core answered for each
+    /// before, in `ResolveContainerPathAccess`: each is then
+    /// `{ organizationId, ids, levels }`, its containers and what the grants
+    /// of each allow the event's signer, or holds as `refused` what the core
+    /// refused it with, and `hashes` holds the hashes of each chain's
+    /// manifests.
+    ///
+    /// # Errors
+    ///
+    /// A plain error for evidence that is not such paths.
+    pub fn read(evidence: JsValue<'t>, hashes: JsValue<'t>) -> KeyingResult<Self> {
+        if evidence.is_undefined() {
+            return Ok(Self::default());
+        }
+        let paths = property(evidence, "authorizingContainerPaths")?;
+        if paths.is_null() || paths.is_undefined() {
+            return Ok(Self::default());
+        }
+        let chains = list(property(evidence, "chains")?)?;
+        let chains: Vec<Chain<'t>> = if hashes.is_undefined() {
+            let containers = ContainerPath::read(property(evidence, "containers")?)?;
+            let containers = containers.entries();
+            chains
                 .iter()
-                .map(|place| {
-                    placed(place, containers.len())
-                        .and_then(|place| containers.get(place))
-                        .copied()
-                        .map_or_else(unplaced, Ok)
+                .map(|chain| {
+                    let entries = list(chain)?
+                        .iter()
+                        .map(|place| {
+                            placed(place, containers.len())
+                                .and_then(|place| containers.get(place))
+                                .copied()
+                                .map_or_else(unplaced, Ok)
+                        })
+                        .collect::<KeyingResult<_>>()?;
+                    Ok(Chain {
+                        entries,
+                        answered: false,
+                        refused: None,
+                    })
                 })
-                .collect::<KeyingResult<_>>()?;
-            Ok(AuthorizingPath {
-                entries,
-                answered: None,
-                refused: None,
+                .collect::<KeyingResult<_>>()?
+        } else {
+            let hashes = list(hashes)?;
+            if hashes.len() != chains.len() {
+                return unplaced();
+            }
+            chains
+                .iter()
+                .zip(hashes.iter())
+                .map(|(chain, hashes)| answered_chain(chain, hashes))
+                .collect::<KeyingResult<_>>()?
+        };
+        let numbers: Vec<JsValue<'t>> = list(paths)?.iter().collect();
+        let paths = numbers
+            .chunks(2)
+            .map(|pair| {
+                let (Some(chain), Some(length)) = (pair.first(), pair.get(1)) else {
+                    return unplaced();
+                };
+                let length = length
+                    .as_number()
+                    .and_then(|length| integer_within(length, u32::MAX))
+                    .and_then(|length| usize::try_from(length).ok());
+                match (placed(*chain, chains.len()), length) {
+                    // The empty path is of no chain.
+                    (_, Some(0)) => Ok((0, 0)),
+                    (Some(chain), Some(length))
+                        if chains
+                            .get(chain)
+                            .is_some_and(|chain| length <= chain.entries.len()) =>
+                    {
+                        Ok((chain, length))
+                    }
+                    _ => unplaced(),
+                }
             })
+            .collect::<KeyingResult<_>>()?;
+        Ok(Self { chains, paths })
+    }
+
+    /// The paths, in the order their caller gave them.
+    pub fn iter(&self) -> impl Iterator<Item = AuthorizingPath<'_, 't>> + Clone {
+        self.paths.iter().map(|(chain, length)| {
+            let chain = self.chains.get(*chain);
+            let entries = chain
+                .and_then(|chain| chain.entries.get(..*length))
+                .unwrap_or(&[]);
+            AuthorizingPath {
+                entries,
+                answered: chain.is_some_and(|chain| chain.answered),
+                // A chain is refused for a container somewhere along it; a
+                // path of none of its containers is not.
+                refused: chain
+                    .and_then(|chain| chain.refused.as_ref())
+                    .filter(|_| *length > 0),
+            }
         })
-        .collect()
+    }
+
+    /// Every manifest some path holds, each once for each chain it is on.
+    pub fn heads(&self) -> impl Iterator<Item = &ContainerPathEntry<'t>> {
+        self.chains.iter().enumerate().flat_map(|(at, chain)| {
+            let longest = self
+                .paths
+                .iter()
+                .filter(|(of, _)| *of == at)
+                .map(|(_, length)| *length)
+                .max()
+                .unwrap_or(0);
+            chain.entries.iter().take(longest)
+        })
+    }
 }

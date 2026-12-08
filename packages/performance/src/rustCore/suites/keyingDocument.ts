@@ -239,8 +239,13 @@ function coreWriteHeaderVerifier(
           documentKeyTargetHash: documentKekTargets.documentKeyTargetHash,
           targets: documentKekTargets.targets,
         },
+      },
+    }),
+    paths: artifact({
+      document: {
         containers,
-        authorizingContainerPaths: [containers.map((_, place) => place)],
+        chains: [containers.map((_, place) => place)],
+        authorizingContainerPaths: [0, containers.length],
       },
     }),
   };
@@ -318,7 +323,8 @@ function coreLinkSetManifestVerifier(
     }),
     paths: artifact({
       containers: path,
-      authorizingContainerPaths: [path.map((_, place) => place)],
+      chains: [path.map((_, place) => place)],
+      authorizingContainerPaths: [0, path.length],
     }),
     expectedManifestHash: {
       value: { case: "text" as const, value: expectedManifestHash },

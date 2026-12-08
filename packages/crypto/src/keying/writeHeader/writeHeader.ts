@@ -13,7 +13,10 @@ import { documentKeyingClient } from "../core/documentKeyingClient";
 import { runVerifier } from "../core/shared";
 import type { KeyingVerificationResult } from "../core/verificationError";
 import { crossEvidence } from "../documentAccess/documentAccessWire";
-import { writeHeaderEvidence } from "./writeHeaderEvidence";
+import {
+  type WriteHeaderEvidence,
+  writeHeaderEvidence,
+} from "./writeHeaderEvidence";
 import {
   CONTENT_RECORD_ENCRYPTION_SUITE,
   type ContentRecordNonceDomain,
@@ -189,6 +192,53 @@ function assertSignatureChecked(
   }
 }
 
+/** An authorization's key targets, apart from its paths and their hashes. */
+function splitAuthorization(
+  authorization: WriteHeaderEvidence["documentAuthorization"],
+) {
+  if (!authorization) {
+    return { targets: authorization, paths: undefined, hashes: undefined };
+  }
+  const {
+    containers,
+    chains,
+    authorizingContainerPaths,
+    pathHashes,
+    ...targets
+  } = authorization;
+  return {
+    targets,
+    paths: { containers, chains, authorizingContainerPaths },
+    hashes: pathHashes,
+  };
+}
+
+/**
+ * A verification's evidence as the three values it crosses as: what the
+ * caller expects and the verified key targets, the paths that authorize the
+ * writer of a document and of a blob, and those paths' hashes where they
+ * cross apart.
+ */
+function evidenceArtifacts({
+  documentAuthorization,
+  blobAuthorization,
+  ...expected
+}: WriteHeaderEvidence): [unknown, unknown, unknown] {
+  const document = splitAuthorization(documentAuthorization);
+  const blob = splitAuthorization(blobAuthorization);
+  return [
+    {
+      ...expected,
+      documentAuthorization: document.targets,
+      blobAuthorization: blob.targets,
+    },
+    { document: document.paths, blob: blob.paths },
+    document.hashes || blob.hashes
+      ? { document: document.hashes, blob: blob.hashes }
+      : undefined,
+  ];
+}
+
 /**
  * Verifies a signed header, as `@tearleads/core` decides it in one call: its
  * fields, its nonce domain, its writer's fingerprint, what the caller
@@ -202,15 +252,16 @@ export async function verifyWriteHeader(
   return runVerifier(async () => {
     const writerPublicKey = new Uint8Array(input.writerPublicKey);
     const header = encodeArtifactJson(input.header, HEADER_BOUND);
+    const [evidence, paths, pathHashes] = crossEvidence(
+      (write) => evidenceArtifacts(writeHeaderEvidence(input, write)),
+      [header],
+    );
     const response = documentKeyingClient.verifyWriteHeader({
       header,
       writerPublicKey,
-      evidence: required(
-        crossEvidence(
-          (paths) => [writeHeaderEvidence(input, paths)],
-          [header],
-        )[0],
-      ),
+      evidence,
+      paths,
+      pathHashes,
     });
     const read = required(
       await settleKeyingOutcome(response.obligations, response.outcome),
