@@ -6,6 +6,8 @@ export interface RoutedPaneNavItem {
   appId: string;
   icon: WindowingIcon | undefined;
   label: string;
+  /** The app's title, which the launcher search also matches. */
+  title: string;
 }
 
 // The launcher entries, in the order given, labeled from the definition.
@@ -18,7 +20,14 @@ export function useRoutedPaneNavItems(
       appIds.flatMap((appId) => {
         const app = definition.apps[appId];
         return app
-          ? [{ appId, icon: app.icon, label: app.iconLabel ?? app.title }]
+          ? [
+              {
+                appId,
+                icon: app.icon,
+                label: app.iconLabel ?? app.title,
+                title: app.title,
+              },
+            ]
           : [];
       }),
     [appIds, definition],

@@ -192,6 +192,7 @@ export function RoutedPaneNav({
   allowLauncherPlacementToggle = true,
   appIds,
   drawerOpen,
+  keyboardVisible,
   launcherPlacement,
   navPanelId,
   onCloseDrawer,
@@ -206,6 +207,8 @@ export function RoutedPaneNav({
   allowLauncherPlacementToggle?: boolean | undefined;
   appIds: ReadonlyArray<string>;
   drawerOpen: boolean;
+  /** Whether a software keyboard covers the bottom of the viewport. */
+  keyboardVisible: boolean;
   launcherPlacement: LauncherPlacement;
   navPanelId?: string | undefined;
   onCloseDrawer: () => void;
@@ -240,6 +243,7 @@ export function RoutedPaneNav({
       allowLauncherPlacementToggle={allowLauncherPlacementToggle}
       appIds={appIds}
       drawerOpen={drawerOpen}
+      keyboardVisible={keyboardVisible}
       launcherPlacement={launcherPlacement}
       onCloseDrawer={onCloseDrawer}
       onToggleLauncherPlacement={onToggleLauncherPlacement}

@@ -4,7 +4,7 @@ import {
   switchToWindowedDesktop,
 } from "./windowedDesktop";
 
-test("bottom launcher closes with Escape and returns focus to Menu", async ({
+test("bottom launcher searches, closes with Escape and returns focus to Menu", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -13,11 +13,19 @@ test("bottom launcher closes with Escape and returns focus to Menu", async ({
   const menu = page.getByRole("button", { name: "Menu", exact: true });
   await menu.focus();
   await page.keyboard.press("Enter");
-  await expect(page.locator(".routed-pane-sheet")).toHaveAttribute(
-    "data-open",
-    "true",
+  const sheet = page.locator(".routed-pane-sheet");
+  await expect(sheet).toHaveAttribute("data-open", "true");
+  const search = sheet.getByRole("searchbox", { name: "Search apps" });
+  await expect(search).toBeFocused();
+
+  await page.keyboard.type("settin");
+  await expect(sheet.locator(".routed-pane-sheet-tile").first()).toHaveText(
+    "Settings",
   );
-  await expect(page.locator(".routed-pane-sheet-tile:focus")).toHaveCount(1);
+  // The first Escape clears the query; the second closes the launcher.
+  await page.keyboard.press("Escape");
+  await expect(search).toHaveValue("");
+  await expect(sheet).toHaveAttribute("data-open", "true");
   await page.keyboard.press("Escape");
   await expect(page.locator(".routed-pane-sheet")).toHaveAttribute(
     "data-open",
