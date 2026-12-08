@@ -70,6 +70,11 @@ export interface OpenSearchFocusRequest {
   readonly requested: boolean | undefined;
 }
 
+// Settling drops the opening element, so a closed launcher is not kept alive.
+type OpenSearchFocusRequestState =
+  | { readonly openingFocus: Element | null; readonly status: "pending" }
+  | { readonly status: "settled" };
+
 /**
  * A mini-app's one-shot request to focus its search box, made as it opens:
  * call it above any gate the app waits behind, so `openingFocus` is the
@@ -77,12 +82,15 @@ export interface OpenSearchFocusRequest {
  * workspace switch, does not ask again.
  */
 export function useOpenSearchFocusRequest(): OpenSearchFocusRequest {
-  const [openingFocus] = useState(() =>
-    typeof document === "undefined" ? null : document.activeElement,
-  );
-  const [requested, setRequested] = useState(true);
-  const onConsumed = useCallback(() => setRequested(false), []);
-  return { onConsumed, openingFocus, requested };
+  const [state, setState] = useState<OpenSearchFocusRequestState>(() => ({
+    openingFocus:
+      typeof document === "undefined" ? null : document.activeElement,
+    status: "pending",
+  }));
+  const onConsumed = useCallback(() => setState({ status: "settled" }), []);
+  return state.status === "pending"
+    ? { onConsumed, openingFocus: state.openingFocus, requested: true }
+    : { onConsumed, openingFocus: null, requested: false };
 }
 
 /**
