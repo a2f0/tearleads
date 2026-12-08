@@ -1,13 +1,13 @@
-import type { BlobInfo, BlobStore } from "@tearleads/client-sdk";
-import { useCallback } from "react";
-import { useLog } from "../../providers/logging/LogProvider";
 import {
   type DocumentAttachmentSlot,
   type DocumentAttachmentUpload,
   readBlobDocumentAttachmentUpload,
   readDocumentAttachmentUpload,
   resolveAttachmentUploadSlot,
-} from "./documentAttachmentUtils";
+} from "@tearleads/app-domain/document-types/shared/documentAttachmentUtils";
+import type { BlobInfo, BlobStore } from "@tearleads/client-sdk";
+import { useCallback } from "react";
+import { useLog } from "../../providers/logging/LogProvider";
 
 export function useDocumentAttachmentSelection(params: {
   errorMessage: string;

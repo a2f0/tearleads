@@ -5,13 +5,13 @@ import {
   continuityFolders,
   continuityGroups,
   ensureContactsContainer,
-} from "app/continuity";
-import { loadContinuityAssets } from "app/continuity/node";
+} from "@tearleads/app-domain/continuity";
+import { loadContinuityAssets } from "@tearleads/app-domain/continuity/node";
 import {
   createSeedRun,
   resolveSeedAccount,
   seedContinuityDocument,
-} from "app/seed";
+} from "@tearleads/app-domain/seed";
 import type { CommandInput } from "../cliContext";
 import { legalTermsAgreement } from "../legalTerms";
 import { plural } from "../plural";

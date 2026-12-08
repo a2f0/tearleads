@@ -1,8 +1,8 @@
+import { getRustSliceViewModelClient } from "@tearleads/app-domain/utils/rustViewModels";
 import {
   DocHistoryRestoreEventKind,
   DocHistoryRestoreStatus,
 } from "@tearleads/core";
-import { getRustSliceViewModelClient } from "../../utils/rustViewModels";
 
 /**
  * Restoring the version on screen, tagged with the request that started it.

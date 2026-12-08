@@ -1,8 +1,8 @@
+import { getRustRuntimeViewModelClient } from "@tearleads/app-domain/utils/rustViewModels";
 import {
   CoreSystemBootstrapStatus,
   SystemBootstrapEventKind,
 } from "@tearleads/core";
-import { getRustRuntimeViewModelClient } from "../../utils/rustViewModels";
 
 // The system bootstrap status as an explicit state machine backed by
 // `tearleads-viewmodels`. The React controller in SystemBootstrapProvider

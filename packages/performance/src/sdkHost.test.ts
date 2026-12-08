@@ -11,7 +11,7 @@ function requiredMatch(source: string, pattern: RegExp): string {
 
 test("the scenario's Trash specification matches the app's public host input", async () => {
   const source = await Bun.file(
-    new URL("../../app/src/stores/systemContainers.ts", import.meta.url),
+    new URL("../../app-domain/src/stores/systemContainers.ts", import.meta.url),
   ).text();
   expect(source).toContain("slotNamespace: ORGANIZATION_TRASH_SLOT_NAMESPACE");
   expect(provisioningSpec).toEqual([

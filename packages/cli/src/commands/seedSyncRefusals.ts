@@ -1,12 +1,12 @@
-import type { BackupSummary } from "@tearleads/client-sdk";
-import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "app/continuity";
+import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "@tearleads/app-domain/continuity";
 import {
   deriveSeedUuid,
   resolveSeedAccount,
   type SeedSyncRefusalsLocalInput,
   SYNC_REFUSALS_NAMESPACE,
   seedSyncRefusalsLocalState,
-} from "app/seed";
+} from "@tearleads/app-domain/seed";
+import type { BackupSummary } from "@tearleads/client-sdk";
 import {
   assertBackupPasswordStdinCompatible,
   resolveBackupPassword,

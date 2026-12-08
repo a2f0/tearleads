@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "@tearleads/app-domain/document-projectors/appDocumentProjectors";
 import {
   ENV_FILE_DOCUMENT_KIND,
   ENV_FILE_NAME_FIELD,
@@ -9,7 +10,6 @@ import {
   writeStoredDocumentFields,
 } from "@tearleads/client-sdk";
 import { createDocument, LoroMap } from "@tearleads/loro";
-import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "../document-projectors/appDocumentProjectors";
 
 let nextRowId = 1;
 

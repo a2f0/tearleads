@@ -1,3 +1,4 @@
+import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "@tearleads/app-domain/document-types/projectors";
 import type { DocumentInfo } from "@tearleads/client-sdk";
 import {
   getStoredDocumentTypeLabel,
@@ -13,7 +14,6 @@ import {
   MiniAppKeyValueList,
   MiniAppKeyValueRow,
 } from "../../../../components/mini-app/MiniAppTable";
-import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "../../../../document-types/projectors";
 import { formatMiniAppDateTime } from "../../../../utils/formatMiniAppDate";
 import {
   EXPLORER_LABELS,

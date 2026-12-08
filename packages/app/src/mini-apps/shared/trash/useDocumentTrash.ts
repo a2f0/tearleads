@@ -1,3 +1,7 @@
+import {
+  findTrashSystemContainerSlot,
+  isContainerUnderTrashByLookup,
+} from "@tearleads/app-domain/stores/explorer/ExplorerSystemContainers";
 import type { DocumentSummary } from "@tearleads/client-sdk";
 import { useCallback, useMemo } from "react";
 import { useDiagnosticBreadcrumb } from "../../../providers/logging/useDiagnosticBreadcrumb";
@@ -5,10 +9,6 @@ import { useTearleads } from "../../../providers/sdk/TearleadsProvider";
 import { useTearleadsExternalStoreSnapshot } from "../../../providers/sdk/useTearleadsSubscription";
 import { useUserSystemContainers } from "../../../providers/system-bootstrap/UserSystemContainersProvider";
 import { useDeviceFirstContainerContents } from "../../../stores/device-first/DeviceFirstProvider";
-import {
-  findTrashSystemContainerSlot,
-  isContainerUnderTrashByLookup,
-} from "../../../stores/explorer/ExplorerSystemContainers";
 import {
   ensureTrashSystemContainer,
   resolveDeleteToTrashTarget,

@@ -1,3 +1,4 @@
+import { isContainerUnderTrash } from "@tearleads/app-domain/stores/explorer/ExplorerSystemContainers";
 import type {
   BlobInfo,
   BlobStore,
@@ -18,7 +19,6 @@ import { ContainerPrimaryDocumentField } from "../../../document-types/container
 import type { DocumentAvatarSource } from "../../../document-types/shared/avatar/documentAvatarSource";
 import type { ExplorerBlobInfoLoader } from "../../../stores/explorer/blobInfo";
 import type { ExplorerDocumentAttributionRangesLoader } from "../../../stores/explorer/documentInfo";
-import { isContainerUnderTrash } from "../../../stores/explorer/ExplorerSystemContainers";
 import type { SetExplorerDocumentIcon } from "../../../stores/explorer/useSetExplorerDocumentIcon";
 import type { BlobPickTarget } from "../../shared/blob-pick/BlobPickProvider";
 import type { ExplorerContextMenuTarget } from "../context-menu/ExplorerContextMenu";

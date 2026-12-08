@@ -1,13 +1,16 @@
 import { expect, spyOn, test } from "bun:test";
 import { createHmac } from "node:crypto";
 import { initializeApiDatabase, routeApp } from "@tearleads/api/test-runtime";
+import {
+  continuityDocuments,
+  writeContinuityDocument,
+} from "@tearleads/app-domain/continuity";
+import { loadContinuityAssets } from "@tearleads/app-domain/continuity/node";
 import * as sdkModule from "@tearleads/client-sdk";
 import {
   deriveStableDocumentId,
   getOrCreateDomainSyncCoordinator,
 } from "@tearleads/client-sdk";
-import { continuityDocuments, writeContinuityDocument } from "app/continuity";
-import { loadContinuityAssets } from "app/continuity/node";
 import { runCli } from "./cli";
 import {
   saveTestIdentity,

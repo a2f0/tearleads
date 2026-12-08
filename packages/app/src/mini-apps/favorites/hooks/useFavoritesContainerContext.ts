@@ -1,3 +1,7 @@
+import {
+  getExplorerSystemContainerId,
+  getVisibleExplorerNodes,
+} from "@tearleads/app-domain/stores/explorer/ExplorerSystemContainers";
 import { useMemo } from "react";
 import { useAppFeatureFlags } from "../../../providers/feature-flags/AppFeatureFlagsProvider";
 import {
@@ -8,10 +12,6 @@ import { useTearleadsExternalStoreSnapshot } from "../../../providers/sdk/useTea
 import { findCurrentSelfContactLocalId } from "../../../stores/contacts/contactLabels";
 import { useContactsStoreForContainer } from "../../../stores/contacts/useContactsStoreForContainer";
 import { useCurrentSelfContactIdentity } from "../../../stores/contacts/useCurrentSelfContactIdentity";
-import {
-  getExplorerSystemContainerId,
-  getVisibleExplorerNodes,
-} from "../../../stores/explorer/ExplorerSystemContainers";
 import { useExplorerSystemProvisioning } from "../../../stores/explorer/useExplorerSystemProvisioning";
 
 export function useFavoritesContainerContext(appData: RuntimeSnapshot) {

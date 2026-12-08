@@ -1,12 +1,12 @@
 import { basename, extname } from "node:path";
+import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "@tearleads/app-domain/continuity";
+import { resolveSeedAccount } from "@tearleads/app-domain/seed";
 import {
   KEEPASS_MAX_FILE_BYTES,
   type KeepassDatabase,
   type KeepassGroup,
   readKeepassDatabase,
 } from "@tearleads/keepass";
-import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "app/continuity";
-import { resolveSeedAccount } from "app/seed";
 import type { CommandInput, KeepassRestoreOptions } from "../cliContext";
 import { uniqueFolderName } from "../folderTree";
 import { createRestoredPasscodes } from "../keepass/restorePasscodes";

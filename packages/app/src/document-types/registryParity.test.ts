@@ -1,13 +1,18 @@
 import { describe, expect, it } from "bun:test";
-import { FileIcon, UserIcon } from "../components/icons/themedIcons";
-import { getRustDocumentProjectorClient } from "../utils/rustViewModels";
 import {
   addDaysIso,
   expandCalendarOccurrences,
-} from "./calendar/calendarRecurrence";
-import { GENERIC_FILE_DOCUMENT_KIND } from "./generic-file/genericFileDocumentDefinition";
+} from "@tearleads/app-domain/document-types/calendar/calendarRecurrence";
+import { GENERIC_FILE_DOCUMENT_KIND } from "@tearleads/app-domain/document-types/generic-file/genericFileDocumentDefinition";
+import { APP_DOCUMENT_TYPE_PROJECTOR_DEFINITIONS } from "@tearleads/app-domain/document-types/projectors";
+import {
+  addTodoDays,
+  nextTodoOccurrence,
+  todoDueStatus,
+} from "@tearleads/app-domain/document-types/todo-list/todoRecurrence";
+import { getRustDocumentProjectorClient } from "@tearleads/app-domain/utils/rustViewModels";
+import { FileIcon, UserIcon } from "../components/icons/themedIcons";
 import { getDocumentFileImporter } from "./importers";
-import { APP_DOCUMENT_TYPE_PROJECTOR_DEFINITIONS } from "./projectors";
 import {
   CREATABLE_DOCUMENT_TYPE_DEFINITIONS,
   DOCUMENT_TYPE_DEFINITIONS,
@@ -17,11 +22,6 @@ import {
   getDocumentAvatarFallbackIcon,
   getDocumentTypeIconForKind,
 } from "./shared/documentTypeIcons";
-import {
-  addTodoDays,
-  nextTodoOccurrence,
-  todoDueStatus,
-} from "./todo-list/todoRecurrence";
 
 describe("document projector Rust parity and icon coverage", () => {
   it("registers an explicit icon for every projector kind and photo avatar", () => {

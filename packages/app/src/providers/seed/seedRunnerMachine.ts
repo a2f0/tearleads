@@ -1,9 +1,9 @@
+import { getRustRuntimeViewModelClient } from "@tearleads/app-domain/utils/rustViewModels";
 import {
   CoreSeedActionKind,
   SeedRunnerEventKind,
   SeedRunnerStatus,
 } from "@tearleads/core";
-import { getRustRuntimeViewModelClient } from "../../utils/rustViewModels";
 
 export type SeedActionKind = "continuity" | "sync-refusals";
 

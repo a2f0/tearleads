@@ -1,3 +1,4 @@
+import type { PasscodeDocumentFields } from "@tearleads/app-domain/document-types/passcode/passcodeDocumentDefinition";
 import { useId } from "react";
 import {
   type PasscodeAttributeOperations,
@@ -6,7 +7,6 @@ import {
 import { PasscodeProperties } from "./PasscodeReadView";
 import { PasscodeFormRow, PasscodeSecretInput } from "./PasscodeValues";
 import type { PasscodeAttribute } from "./passcodeAttributes";
-import type { PasscodeDocumentFields } from "./passcodeDocumentDefinition";
 
 type EditableTextField = "tags" | "title" | "url" | "username";
 

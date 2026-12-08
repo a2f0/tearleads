@@ -1,4 +1,4 @@
-import { waitForFoldersSynced } from "app/seed";
+import { waitForFoldersSynced } from "@tearleads/app-domain/seed";
 import type { CliSession } from "./session";
 
 /** A node of the restored tree, such as a KeePass group, and its folder. */

@@ -1,3 +1,4 @@
+import { CONTACTS_CONTAINER_NAME } from "@tearleads/app-domain/stores/systemContainers";
 import type {
   ContainerDocumentQueries,
   ContainerItemRow,
@@ -9,7 +10,6 @@ import { deriveOrganizationTrashSystemSlot } from "@tearleads/crypto";
 import { useEffect, useMemo, useState } from "react";
 import { explorerDocumentQueryContainerId } from "../../../../stores/explorer/orphanedDocuments";
 import { useStableOrganizationIds } from "../../../../stores/sync-queues/useRecoverySummary";
-import { CONTACTS_CONTAINER_NAME } from "../../../../stores/systemContainers";
 import { unknownErrorMessage } from "../../../../utils/unknownErrorMessage";
 
 export function getNextExplorerItemSort(

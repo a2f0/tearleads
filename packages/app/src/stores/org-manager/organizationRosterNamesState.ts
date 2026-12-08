@@ -1,6 +1,6 @@
+import { getRustSliceViewModelClient } from "@tearleads/app-domain/utils/rustViewModels";
 import type { OrganizationDirectoryAndGroups } from "@tearleads/client-sdk";
 import { OrgRosterNamesEventKind, OrgRosterNamesStatus } from "@tearleads/core";
-import { getRustSliceViewModelClient } from "../../utils/rustViewModels";
 
 export type OrganizationDirectory = OrganizationDirectoryAndGroups["directory"];
 

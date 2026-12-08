@@ -1,6 +1,6 @@
+import { getRustSliceViewModelClient } from "@tearleads/app-domain/utils/rustViewModels";
 import type { DocumentSummary } from "@tearleads/client-sdk";
 import { DocHistoryCopyEventKind, DocHistoryCopyStatus } from "@tearleads/core";
-import { getRustSliceViewModelClient } from "../../utils/rustViewModels";
 
 /**
  * Saving the version on screen as a new document, tagged with the request

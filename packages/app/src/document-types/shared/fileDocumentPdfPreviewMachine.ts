@@ -1,5 +1,5 @@
+import { getRustDocumentProjectorClient } from "@tearleads/app-domain/utils/rustViewModels";
 import { PdfPreviewEventKind, PdfPreviewStatus } from "@tearleads/core";
-import { getRustDocumentProjectorClient } from "../../utils/rustViewModels";
 
 /**
  * The automatic PDF preview's load, keyed by the attachment's storage key and

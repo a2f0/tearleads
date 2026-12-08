@@ -1,11 +1,11 @@
 import { afterEach, expect, test } from "bun:test";
+import { getVisibleExplorerNodes } from "@tearleads/app-domain/stores/explorer/ExplorerSystemContainers";
 import type { ContainerNode, DocumentSummary } from "@tearleads/client-sdk";
 import { syncedContainerDocumentObjectSyncState } from "@tearleads/client-sdk";
 import { WindowStateProvider } from "@tearleads/windowing";
 import { cleanup, renderHook, waitFor } from "@testing-library/react";
 import { type ReactNode, useCallback, useMemo } from "react";
 import { AppNavigationTestProvider } from "../../../../test/helpers/appNavigationTestProvider";
-import { getVisibleExplorerNodes } from "../../../stores/explorer/ExplorerSystemContainers";
 import {
   createExplorerOrphanedDocumentsNode,
   EXPLORER_ORPHANED_DOCUMENTS_ID,

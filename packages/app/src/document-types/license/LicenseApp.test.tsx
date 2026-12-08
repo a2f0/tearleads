@@ -1,4 +1,8 @@
 import { afterEach, expect, test } from "bun:test";
+import {
+  type LicenseDocumentFields,
+  readLicenseFieldValues,
+} from "@tearleads/app-domain/document-types/license/licenseDocumentDefinition";
 import { hasPendingLocalDocumentWrites } from "@tearleads/client-sdk";
 import {
   cleanup,
@@ -23,10 +27,6 @@ import {
 } from "../../../test/helpers/paneTestUtils";
 import { createPersistedPaneStorage } from "../../../test/helpers/persistedPaneStorage";
 import { LicenseFields } from "./LicenseApp";
-import {
-  type LicenseDocumentFields,
-  readLicenseFieldValues,
-} from "./licenseDocumentDefinition";
 
 afterEach(async () => {
   cleanup();

@@ -1,5 +1,5 @@
+import type { VersionedSliceSnapshot } from "@tearleads/app-domain/utils/rustViewModels";
 import { useSyncExternalStore } from "react";
-import type { VersionedSliceSnapshot } from "../../utils/rustViewModels";
 
 export function useTearleadsStoreSnapshot<TSnapshot>(store: {
   readonly snapshot: TSnapshot;

@@ -1,5 +1,5 @@
+import { isValidBloodPressureMeasurement } from "@tearleads/app-domain/document-types/blood-pressure/bloodPressureDocumentDefinition";
 import { TimeSeriesGraph } from "../shared/TimeSeriesGraph";
-import { isValidBloodPressureMeasurement } from "./bloodPressureDocumentDefinition";
 import type { BloodPressureReadingRow } from "./bloodPressureReadings";
 
 export function BloodPressureGraph({

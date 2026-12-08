@@ -5,11 +5,6 @@
   "license": "UNLICENSED",
   "type": "module",
   "exports": {
-    "./continuity": "./src/document-types/continuity/index.ts",
-    "./continuity/node": "./src/document-types/continuity/continuityAssetsNode.ts",
-    "./seed": "./src/providers/seed/index.ts",
-    "./passcode": "./src/document-types/passcode/index.ts",
-    "./host/provisionedSystemContainers": "./src/host/provisionedSystemContainers.ts",
     "./host/AppDiagnostics": "./src/host/AppDiagnostics.ts",
     "./App": "./src/App.tsx",
     "./client": "./src/client.tsx",
@@ -23,8 +18,8 @@
     "test": "bun test src --max-concurrency=1 --parallel=2 --no-isolate --timings=test-timings.json"
   },
   "dependencies": {
-    "@a2f0/continuity": "catalog:",
     "@phosphor-icons/react": "2.1.10",
+    "@tearleads/app-domain": "workspace:*",
     "@tearleads/client-sdk": "workspace:*",
     "@tearleads/core": "workspace:*",
     "@tearleads/crypto": "workspace:*",

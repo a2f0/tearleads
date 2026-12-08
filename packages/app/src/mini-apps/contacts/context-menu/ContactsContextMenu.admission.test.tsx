@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
+import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "@tearleads/app-domain/document-types/projectors";
 import {
   createDocumentsWorkflowRuntime,
   deriveStableDocumentId,
@@ -25,7 +26,6 @@ import {
 import { useSyncExternalStore } from "react";
 import { createSqlRuntimeBase } from "../../../../test/helpers/createSqlRuntime";
 import { waitForCondition } from "../../../../test/helpers/waitForCondition";
-import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "../../../document-types/projectors";
 import {
   type ContactsRuntime,
   createContactsStore,

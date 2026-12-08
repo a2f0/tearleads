@@ -1,9 +1,9 @@
+import type { RosterProfileNames } from "@tearleads/app-domain/stores/org-manager/profileDocuments";
 import type {
   OrganizationContainerGrant,
   OrganizationDirectory,
   OrganizationUserDetail,
 } from "@tearleads/client-sdk";
-import type { RosterProfileNames } from "../../../stores/org-manager/profileDocuments";
 import type { OrgManagerGrantRouteRef } from "../routes";
 import {
   type DirectoryContextMenuHandler,

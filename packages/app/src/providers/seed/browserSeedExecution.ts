@@ -1,31 +1,31 @@
-import {
-  getOrCreateDomainSyncCoordinator,
-  type Tearleads,
-} from "@tearleads/client-sdk";
-import { openReadyContainerTree } from "../../document-types/continuity/contactsContainer";
+import { openReadyContainerTree } from "@tearleads/app-domain/document-types/continuity/contactsContainer";
 import {
   type ContinuityAssetReader,
   loadContinuityAssetsFromReader,
-} from "../../document-types/continuity/continuityAssets";
-import { captureContinuityScope } from "../../document-types/continuity/continuityScope";
-import { getOrCreatePendingWriteQueueStore } from "../../stores/sync-queues/syncQueueStores";
-import { createContinuityAssetFetcher } from "./continuityAssetFetcher";
-import { createLiveSeedSession } from "./liveSeedSession";
-import { deriveSeedUuid } from "./seedAccount";
-import { seedContinuityOwner } from "./seedContinuityOwner";
-import type { SeedRunTraceEmitter } from "./seedRunTrace";
+} from "@tearleads/app-domain/document-types/continuity/continuityAssets";
+import { captureContinuityScope } from "@tearleads/app-domain/document-types/continuity/continuityScope";
+import { deriveSeedUuid } from "@tearleads/app-domain/providers/seed/seedAccount";
 import {
   type SeedProgressCallback,
   type SeedSession,
   throwIfSeedAborted,
   waitForIdleWithAbort,
-} from "./seedSession";
-import { seedSyncRefusalsLocalState } from "./seedSyncRefusalsLocal";
+} from "@tearleads/app-domain/providers/seed/seedSession";
+import { seedSyncRefusalsLocalState } from "@tearleads/app-domain/providers/seed/seedSyncRefusalsLocal";
 import {
   buildSyncRefusalsGuideText,
   SYNC_REFUSALS_NAMESPACE,
   seedSyncRefusalsOwnerRemote,
-} from "./seedSyncRefusalsRemote";
+} from "@tearleads/app-domain/providers/seed/seedSyncRefusalsRemote";
+import {
+  getOrCreateDomainSyncCoordinator,
+  type Tearleads,
+} from "@tearleads/client-sdk";
+import { getOrCreatePendingWriteQueueStore } from "../../stores/sync-queues/syncQueueStores";
+import { createContinuityAssetFetcher } from "./continuityAssetFetcher";
+import { createLiveSeedSession } from "./liveSeedSession";
+import { seedContinuityOwner } from "./seedContinuityOwner";
+import type { SeedRunTraceEmitter } from "./seedRunTrace";
 
 const SYNC_DRAIN_TIMEOUT_MS = 30_000;
 

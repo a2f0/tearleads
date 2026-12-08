@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { createSeedAbortError } from "@tearleads/app-domain/providers/seed/seedSession";
 import {
   classifySeedFailureReason,
   createSeedRunTraceEmitter,
@@ -6,7 +7,6 @@ import {
   SEED_RUN_PHASES,
   SEED_RUN_TRACE_PATTERN,
 } from "./seedRunTrace";
-import { createSeedAbortError } from "./seedSession";
 
 test("every emitted seed trace line matches the clipboard-safe pattern", () => {
   const lines: string[] = [];

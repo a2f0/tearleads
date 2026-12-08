@@ -1,23 +1,23 @@
 import { beforeAll, expect, test } from "bun:test";
 import { initializeApiDatabase, routeApp } from "@tearleads/api/test-runtime";
 import {
-  getOrCreateDomainSyncCoordinator,
-  LEGAL_TERMS_VERSION,
-  type Tearleads,
-} from "@tearleads/client-sdk";
-import {
   APP_DOCUMENT_PROJECTOR_DEFINITIONS,
   appendNoteAddition,
   continuityDocuments,
   continuityFolders,
   continuityGroups,
-} from "app/continuity";
-import { loadContinuityAssets } from "app/continuity/node";
+} from "@tearleads/app-domain/continuity";
+import { loadContinuityAssets } from "@tearleads/app-domain/continuity/node";
 import {
   createSeedRun,
   resolveSeedAccount,
   seedContinuityDocument,
-} from "app/seed";
+} from "@tearleads/app-domain/seed";
+import {
+  getOrCreateDomainSyncCoordinator,
+  LEGAL_TERMS_VERSION,
+  type Tearleads,
+} from "@tearleads/client-sdk";
 import { serveCliTestApi } from "./cli.testUtils";
 import { loadFolderTree } from "./folderTree";
 import { registerCliTestAccount } from "./registerCliAccount.testUtils";

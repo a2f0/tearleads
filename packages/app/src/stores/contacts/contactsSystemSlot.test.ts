@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { getExplorerSystemContainerId } from "../explorer/ExplorerSystemContainers";
+import { getExplorerSystemContainerId } from "@tearleads/app-domain/stores/explorer/ExplorerSystemContainers";
 import { resolveContactsProjectionRootContainerId } from "./contactsSystemSlot";
 
 const CONTACTS_SYSTEM_SLOT =

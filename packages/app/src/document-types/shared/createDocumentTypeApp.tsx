@@ -1,8 +1,8 @@
+import type { DocumentTypeAppProps } from "@tearleads/app-domain/document-types/types";
 import type { StoredDocumentKind } from "@tearleads/client-sdk";
 import type { ComponentType } from "react";
 import { DocumentsProvider } from "../../stores/documents/DocumentsProvider";
 import { useDocumentDraft } from "../../stores/documents/useDocumentDraft";
-import type { DocumentTypeAppProps } from "../types";
 import { FileDocument } from "./FileDocument";
 import type { FileDocumentExtraField } from "./fileDocumentReadFields";
 

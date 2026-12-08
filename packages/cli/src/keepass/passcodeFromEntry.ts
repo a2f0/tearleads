@@ -1,11 +1,11 @@
-import type { KeepassEntry } from "@tearleads/keepass";
 import {
   PASSCODE_ATTRIBUTE_NAME_FIELD,
   PASSCODE_ATTRIBUTE_PROTECTED,
   PASSCODE_ATTRIBUTE_PROTECTED_FIELD,
   PASSCODE_ATTRIBUTE_VALUE_FIELD,
   type PasscodeDocumentFields,
-} from "app/passcode";
+} from "@tearleads/app-domain/passcode";
+import type { KeepassEntry } from "@tearleads/keepass";
 
 /** KeePassXC keeps an entry's TOTP setup as this custom field. */
 const KEEPASS_OTP_FIELD = "otp";

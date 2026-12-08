@@ -1,9 +1,9 @@
 import { afterEach, expect, test } from "bun:test";
+import { documentsAuthorityGeneration } from "@tearleads/app-domain/stores/documents/documentsAuthority";
 import { Tearleads } from "@tearleads/client-sdk";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { useMemo } from "react";
 import { createSqlRuntimeBase } from "../../../test/helpers/createSqlRuntime";
-import { documentsAuthorityGeneration } from "../documents/documentsAuthority";
 import { createSelfContactIdentitySource } from "./createSelfContactIdentitySource";
 import { useSelfContactIdentitySource } from "./useSelfContactIdentitySource";
 

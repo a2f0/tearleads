@@ -1,3 +1,7 @@
+import {
+  EXPLORER_TRASH_CONTAINER_ICON,
+  isContactsSystemContainerNode,
+} from "@tearleads/app-domain/stores/systemContainers";
 import type {
   ContainerDocumentQueries,
   DocumentSummary,
@@ -14,10 +18,6 @@ import { useTearleadsExternalStoreSnapshot } from "../../../providers/sdk/useTea
 import { findCurrentSelfContactLocalId } from "../../../stores/contacts/contactLabels";
 import { useContactsStoreForContainer } from "../../../stores/contacts/useContactsStoreForContainer";
 import { useCurrentSelfContactIdentity } from "../../../stores/contacts/useCurrentSelfContactIdentity";
-import {
-  EXPLORER_TRASH_CONTAINER_ICON,
-  isContactsSystemContainerNode,
-} from "../../../stores/systemContainers";
 import { useCollectionStartupPending } from "../../shared/useCollectionStartupPending";
 import {
   canCreateChildContainerByRules,

@@ -10,7 +10,7 @@
   "files": {
     "ignoreUnknown": true,
     "includes": [
-      "packages/{api,app,client-sdk,crypto,diagnostics}/src/**",
+      "packages/{api,app,app-domain,client-sdk,crypto,diagnostics}/src/**",
       "!**/*.test.{ts,tsx}",
       "!**/*.{testUtils,testFixtures}.{ts,tsx}",
       "!**/{testUtils,testFixtures}.{ts,tsx}",

@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
+import type { DocumentAttachmentUpload } from "@tearleads/app-domain/document-types/shared/documentAttachmentUtils";
 import type { BlobBytes, BlobInfo, BlobStore } from "@tearleads/client-sdk";
 import { createBlobByteSource } from "@tearleads/client-sdk";
 import {
@@ -13,7 +14,6 @@ import {
   DocumentBlobPickProvider,
   type DocumentBlobPickRequest,
 } from "./DocumentBlobPickContext";
-import type { DocumentAttachmentUpload } from "./documentAttachmentUtils";
 import { useBlobPickAttachment } from "./useBlobPickAttachment";
 
 afterEach(cleanup);

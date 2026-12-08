@@ -1,3 +1,4 @@
+import { todoDueStatus } from "@tearleads/app-domain/document-types/todo-list/todoRecurrence";
 import {
   type KeyboardEvent,
   type ReactNode,
@@ -28,7 +29,6 @@ import {
   todoItemCompletion,
 } from "./todoItemPresentation";
 import type { TodoItem } from "./todoItems";
-import { todoDueStatus } from "./todoRecurrence";
 
 /** What every row needs from the list, shared rather than threaded per prop. */
 export interface TodoRowContext extends TodoItemLabels {

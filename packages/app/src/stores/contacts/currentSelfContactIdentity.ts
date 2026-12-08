@@ -1,6 +1,6 @@
+import { loadDocumentIdentityCandidates } from "@tearleads/app-domain/stores/documents/documentIdentityCandidates";
 import { deriveStableDocumentId } from "@tearleads/client-sdk";
 import type { ExecSql } from "@tearleads/client-sdk/sqlite";
-import { loadDocumentIdentityCandidates } from "../documents/documentIdentityCandidates";
 import { getSelfContactLocalId } from "./selfContact";
 
 export interface CurrentSelfContactIdentity {

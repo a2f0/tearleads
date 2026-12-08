@@ -45,9 +45,9 @@ Run the smallest command that matches the handoff risk:
   Use `@tearleads/api`, `app`, or `@tearleads/client-sdk`.
   Focused tests do not replace static or TypeScript gates.
 - `bun run lint:biome:promises`: builds the SDK's public declarations, then
-  checks production promises in API, SDK, app, crypto, and diagnostics. In
-  `lint:biome` and `check:fast`; its separate `biome.promises.jsonc` keeps type
-  scanning out of formatting hooks.
+  checks production promises in API, SDK, app, app-domain, crypto, and
+  diagnostics. In `lint:biome` and `check:fast`; its separate
+  `biome.promises.jsonc` keeps type scanning out of formatting hooks.
 - `bun run test:biome:promises`: builds SDK declarations and proves the promise
   gate resolves SDK calls through gitignored build output. Runs inside
   `lint:biome:promises`.
@@ -134,7 +134,11 @@ deleted as soon as the default branch contains the new contract.
 - `packages/client-sdk`: React-free client runtime, local persistence, sync,
   workflow facades, and public SDK exports.
 - `packages/app`: React application shell, providers, stores, mini-apps, tray
-  apps, document projections, and product UI.
+  apps, and product UI.
+- `packages/app-domain`: React-free headless domain layer (document definitions,
+  SQLite client projections, Continuity dataset/seeding helpers, passcode
+  contract, and system container definitions) shared by `packages/app` and
+  `packages/cli`.
 - `packages/app-web`, `packages/app-capacitor`, and `packages/app-electrobun`:
   deployment targets. Do not turn these into reusable libraries.
 - `packages/core`, `packages/crypto`, `packages/diagnostics`, `packages/encoding`,
@@ -186,6 +190,9 @@ deleted as soon as the default branch contains the new contract.
   `@tearleads/sqlite-instance` are leaf-level support packages.
 - `@tearleads/api-shared` stays below `packages/api` and `packages/api-cli`,
   which do not import each other.
+- `@tearleads/app-domain` stays React-free and below `packages/app` and
+  `packages/cli`; `packages/cli` consumes `@tearleads/app-domain` and never
+  imports `packages/app`.
 - `@tearleads/sqlite-worker` may depend on `@tearleads/sqlite-instance`, but not
   app, API, SDK, UI, or other support implementation code.
 - `@tearleads/api-client` may share crypto and validator contracts, but must not

@@ -1,10 +1,10 @@
 import "./ContactMedications.css";
+import { MEDICATION_DOCUMENT_KIND } from "@tearleads/app-domain/document-types/medication/medicationDocumentDefinition";
 import { useCallback, useState } from "react";
 import {
   MiniAppButton,
   MiniAppStatus,
 } from "../../../components/mini-app/MiniAppLayout";
-import { MEDICATION_DOCUMENT_KIND } from "../../medication/medicationDocumentDefinition";
 import type { ContainerViewProps } from "../shared/containerViewTypes";
 import { useContainerViewResource } from "../shared/useContainerViewResource";
 

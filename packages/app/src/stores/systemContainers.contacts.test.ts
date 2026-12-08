@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import {
   CONTACTS_CONTAINER_NAME,
   isContactsSystemContainerNode,
-} from "./systemContainers";
+} from "@tearleads/app-domain/stores/systemContainers";
 
 const OWN_CONTACTS_SLOT = "contacts-slot-self";
 const PEER_CONTACTS_SLOT = "contacts-slot-peer";

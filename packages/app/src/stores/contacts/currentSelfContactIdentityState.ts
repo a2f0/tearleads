@@ -1,5 +1,5 @@
+import { getRustSliceViewModelClient } from "@tearleads/app-domain/utils/rustViewModels";
 import { SelfContactEventKind, SelfContactStatus } from "@tearleads/core";
-import { getRustSliceViewModelClient } from "../../utils/rustViewModels";
 import type { CurrentSelfContactIdentity } from "./currentSelfContactIdentity";
 
 export interface SelfContactIdentitySource {

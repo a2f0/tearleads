@@ -1,10 +1,3 @@
-import type { DocumentRow } from "@tearleads/client-sdk";
-import {
-  MiniAppField,
-  MiniAppSelect,
-} from "../../components/mini-app/MiniAppLayout";
-import type { RowWriterResolver } from "../../stores/documents/useDocumentRowWriters";
-import type { RowDetailField } from "./DocumentRowDetail";
 import {
   emptyRowLogCells,
   getRowLogCellIssue,
@@ -14,7 +7,14 @@ import {
   type RowLogDefinition,
   type RowLogField,
   rowLogCell,
-} from "./rowLogModel";
+} from "@tearleads/app-domain/document-types/shared/rowLogModel";
+import type { DocumentRow } from "@tearleads/client-sdk";
+import {
+  MiniAppField,
+  MiniAppSelect,
+} from "../../components/mini-app/MiniAppLayout";
+import type { RowWriterResolver } from "../../stores/documents/useDocumentRowWriters";
+import type { RowDetailField } from "./DocumentRowDetail";
 import { TrackerInputField, TrackerRowActions } from "./TrackerFormControls";
 import { TrackerQuickAdd } from "./TrackerQuickAdd";
 import { TrackerReadCard } from "./TrackerReadCard";

@@ -1,8 +1,8 @@
+import { getRustRuntimeViewModelClient } from "@tearleads/app-domain/utils/rustViewModels";
 import {
   ServerEventsConnectionEventKind,
   ServerEventsConnectionStatus,
 } from "@tearleads/core";
-import { getRustRuntimeViewModelClient } from "../../utils/rustViewModels";
 
 // The server events connection as an explicit state machine: one closed union
 // of states and one pure transition backed by `tearleads-viewmodels`.

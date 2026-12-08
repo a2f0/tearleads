@@ -1,4 +1,6 @@
 import { expect, test } from "bun:test";
+import { CONTACT_PHOTOS } from "@tearleads/app-domain/document-types/contact/contactDocumentDefinition";
+import { selectDocumentAvatar } from "@tearleads/app-domain/document-types/shared/documentPhotos";
 import {
   createDocumentStore,
   defaultDocumentsPersistence,
@@ -9,9 +11,7 @@ import {
   seedDuplicateSelfContacts,
 } from "../../../test/helpers/contactStoreRecovery";
 import { waitForCondition } from "../../../test/helpers/waitForCondition";
-import { CONTACT_PHOTOS } from "../../document-types/contact/contactDocumentDefinition";
 import { getDocumentAvatarRef } from "../../document-types/shared/avatar/documentAvatarRef";
-import { selectDocumentAvatar } from "../../document-types/shared/documentPhotos";
 import { type ContactsRuntime, createContactsStore } from "./contactStore";
 
 for (const reconnect of ["before", "after", "database"] as const) {

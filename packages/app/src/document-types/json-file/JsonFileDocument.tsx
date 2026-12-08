@@ -1,4 +1,8 @@
 import {
+  JSON_FILE_DOCUMENT_KIND,
+  readJsonFileFields,
+} from "@tearleads/app-domain/document-types/json-file/jsonFileDocumentDefinition";
+import {
   type ChangeEvent,
   useCallback,
   useEffect,
@@ -16,10 +20,6 @@ import {
   useStructuredDocumentEditAction,
   useStructuredDocumentEditing,
 } from "../shared/StructuredDocument";
-import {
-  JSON_FILE_DOCUMENT_KIND,
-  readJsonFileFields,
-} from "./jsonFileDocumentDefinition";
 import "./JsonFileDocument.css";
 
 type JsonFilePatch = Record<string, string>;

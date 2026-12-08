@@ -1,5 +1,9 @@
 import { afterEach, expect, test } from "bun:test";
 import {
+  type PasscodeDocumentFields,
+  readPasscodeFieldValues,
+} from "@tearleads/app-domain/document-types/passcode/passcodeDocumentDefinition";
+import {
   cleanup,
   fireEvent,
   render,
@@ -20,10 +24,6 @@ import { PasscodeEditView } from "./PasscodeEditView";
 import { PasscodeReadView } from "./PasscodeReadView";
 import { PASSCODE_MASK } from "./PasscodeValues";
 import type { PasscodeAttribute } from "./passcodeAttributes";
-import {
-  type PasscodeDocumentFields,
-  readPasscodeFieldValues,
-} from "./passcodeDocumentDefinition";
 
 afterEach(async () => {
   cleanup();

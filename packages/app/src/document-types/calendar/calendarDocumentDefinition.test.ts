@@ -2,11 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
   CALENDAR_DOCUMENT_KIND,
   calendarDocumentProjectorDefinition,
-} from "./calendarDocumentDefinition";
-import {
-  initialCalendarDocumentViewState,
-  transitionCalendarDocumentView,
-} from "./calendarDocumentMachine";
+} from "@tearleads/app-domain/document-types/calendar/calendarDocumentDefinition";
 import {
   type CalendarEventRecord,
   calendarEventDraftToRowFields,
@@ -15,7 +11,11 @@ import {
   diffCalendarEventRowFields,
   readCalendarEventFromRow,
   validateCalendarEventDraft,
-} from "./calendarEventFields";
+} from "@tearleads/app-domain/document-types/calendar/calendarEventFields";
+import {
+  initialCalendarDocumentViewState,
+  transitionCalendarDocumentView,
+} from "./calendarDocumentMachine";
 import { formatCalendarEventSchedule } from "./calendarEventFormat";
 
 function makeRecord(

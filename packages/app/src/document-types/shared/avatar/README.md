@@ -11,9 +11,10 @@ own avatar code.
    ([`DocumentPhotoCapability`](../documentPhotos.ts)): the gallery's slot ID
    and the `avatarFallbackIcon` drawn in the circle before a photo is chosen.
    Pass the capability to
-   [`structuredFieldsProjector`](../documentFieldUtils.ts) so the projection
-   keeps the selection field. Equipment kinds get their capability from
-   [`createEquipmentDocumentType`](../equipmentDocumentDefinition.ts).
+   [`structuredFieldsProjector`](../../../../../app-domain/src/document-types/shared/documentFieldUtils.ts)
+   so the projection keeps the selection field. Equipment kinds get their
+   capability from
+   [`createEquipmentDocumentType`](../../../../../app-domain/src/document-types/shared/equipmentDocumentDefinition.ts).
 2. Render [`DocumentAvatar`](DocumentAvatar.tsx) in the document's `leading`
    slot. It offers the gallery's photos, the camera, an upload with a circular
    crop, and removal.

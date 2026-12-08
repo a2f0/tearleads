@@ -1,4 +1,8 @@
 import {
+  isPdfMimeType,
+  readAutomaticPreviewBlobBytes,
+} from "@tearleads/app-domain/document-types/shared/documentAttachmentUtils";
+import {
   type BlobStore,
   type DocumentAttachment,
   isDatabaseUnavailableError,
@@ -15,10 +19,6 @@ import {
 import { FilePdfIcon } from "../../components/icons/themedIcons";
 import { MiniAppStatus } from "../../components/mini-app/MiniAppLayout";
 import type { FileViewer } from "../../host/FileViewer";
-import {
-  isPdfMimeType,
-  readAutomaticPreviewBlobBytes,
-} from "./documentAttachmentUtils";
 import {
   IDLE_PDF_PREVIEW,
   transitionPdfPreview,

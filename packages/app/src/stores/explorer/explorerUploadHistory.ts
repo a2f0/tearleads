@@ -1,14 +1,14 @@
 import {
+  createRustSliceStore,
+  getSharedAppViewModelHub,
+} from "@tearleads/app-domain/utils/rustViewModels";
+import {
   type ContainerDocumentQueries,
   type DomainScope,
   getDomainSyncCoordinatorSnapshot,
   subscribeToDomainSyncCoordinator,
 } from "@tearleads/client-sdk";
 import { SliceId } from "@tearleads/core";
-import {
-  createRustSliceStore,
-  getSharedAppViewModelHub,
-} from "../../utils/rustViewModels";
 import {
   type ExplorerUploadItem,
   type ExplorerUploadItemEvent,

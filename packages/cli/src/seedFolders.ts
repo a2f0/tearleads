@@ -1,17 +1,17 @@
-import type { DocumentStore } from "@tearleads/client-sdk";
 import {
   appendNoteAddition,
   type ContinuityFolder,
   captureContinuityScope,
   openReadyContainerTree,
   pendingFileAddition,
-} from "app/continuity";
+} from "@tearleads/app-domain/continuity";
 import {
   resolveSeedFolder,
   type SeedRun,
   seedContinuityDocument,
   seedDocumentIds,
-} from "app/seed";
+} from "@tearleads/app-domain/seed";
+import type { DocumentStore } from "@tearleads/client-sdk";
 import { editAsMember, type FolderRoster } from "./seedMemberEdits";
 import type { CliSession } from "./session";
 

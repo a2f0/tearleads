@@ -1,10 +1,10 @@
+import { findUserSystemContainerNode } from "@tearleads/app-domain/stores/explorer/ExplorerSystemContainers";
+import type { UserSystemContainer } from "@tearleads/app-domain/stores/systemContainers";
 import type {
   ContainerContentsStore,
   ContainerNode,
 } from "@tearleads/client-sdk";
 import { useEffect, useRef } from "react";
-import { findUserSystemContainerNode } from "../../stores/explorer/ExplorerSystemContainers";
-import type { UserSystemContainer } from "../../stores/systemContainers";
 import {
   INITIAL_PROVISIONED_PULL_STATE,
   PROVISIONED_PULL_INTERVAL_MS,

@@ -1,11 +1,11 @@
 import { expect, test } from "bun:test";
+import type { UserSystemContainer } from "@tearleads/app-domain/stores/systemContainers";
 import type {
   ContainerContentsStore,
   ContainerNode,
   Tearleads,
 } from "@tearleads/client-sdk";
 import type { ContainerSystemSlot } from "@tearleads/validators/containerSystemSlot";
-import type { UserSystemContainer } from "../../stores/systemContainers";
 import type { RuntimeSnapshot } from "../sdk/TearleadsProvider";
 import {
   createSystemBootstrapTargetKey,

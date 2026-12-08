@@ -1,6 +1,6 @@
+import { documentsAuthorityGeneration } from "@tearleads/app-domain/stores/documents/documentsAuthority";
 import { useTearleads } from "../../providers/sdk/TearleadsProvider";
 import { useTearleadsExternalValue } from "../../providers/sdk/useTearleadsSubscription";
-import { documentsAuthorityGeneration } from "./documentsAuthority";
 
 /** A memo key that, unlike the runtime snapshot, survives notifications
  * which leave the documents authority unchanged. */

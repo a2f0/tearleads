@@ -1,8 +1,8 @@
-import { TimeSeriesTimeAxis, TimeSeriesValueAxis } from "./TimeSeriesAxes";
 import type {
   prepareTimeSeries,
   timeSeriesBounds,
-} from "./timeSeriesGraphData";
+} from "@tearleads/app-domain/document-types/shared/timeSeriesGraphData";
+import { TimeSeriesTimeAxis, TimeSeriesValueAxis } from "./TimeSeriesAxes";
 
 const HEIGHT = 248;
 const TOP = 16;

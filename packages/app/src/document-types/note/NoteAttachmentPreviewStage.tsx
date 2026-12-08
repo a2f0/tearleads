@@ -1,3 +1,4 @@
+import { isPdfMimeType } from "@tearleads/app-domain/document-types/shared/documentAttachmentUtils";
 import type { DocumentAttachment } from "@tearleads/client-sdk";
 import { MiniAppStatus } from "../../components/mini-app/MiniAppLayout";
 import { useFileViewer } from "../../providers/file-viewer/FileViewerProvider";
@@ -5,7 +6,6 @@ import { useLog } from "../../providers/logging/LogProvider";
 import { useTearleadsRuntime } from "../../providers/sdk/TearleadsProvider";
 import { formatByteLength } from "../../utils/formatByteLength";
 import type { getAttachmentFileType } from "../shared/attachmentFileType";
-import { isPdfMimeType } from "../shared/documentAttachmentUtils";
 import {
   FileDocumentPdfPreviewPanel,
   useFileDocumentPdfPreview,

@@ -1,6 +1,6 @@
 import { expect } from "bun:test";
+import type { continuityFolders } from "@tearleads/app-domain/continuity";
 import type { Tearleads } from "@tearleads/client-sdk";
-import type { continuityFolders } from "app/continuity";
 
 type FolderFile = ReturnType<typeof continuityFolders>[number]["files"][number];
 

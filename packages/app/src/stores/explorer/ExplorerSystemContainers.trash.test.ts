@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
+import { isContainerUnderTrash } from "@tearleads/app-domain/stores/explorer/ExplorerSystemContainers";
+import { EXPLORER_TRASH_CONTAINER_NAME } from "@tearleads/app-domain/stores/systemContainers";
 import { deriveOrganizationTrashSystemSlot } from "@tearleads/crypto";
-import { EXPLORER_TRASH_CONTAINER_NAME } from "../systemContainers";
-import { isContainerUnderTrash } from "./ExplorerSystemContainers";
 
 const OWN_ORG = "org-self";
 const PEER_ORG = "org-peer";

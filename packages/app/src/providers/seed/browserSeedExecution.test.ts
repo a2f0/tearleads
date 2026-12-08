@@ -1,4 +1,11 @@
 import { expect, test } from "bun:test";
+import { openReadyContainerTree } from "@tearleads/app-domain/document-types/continuity/contactsContainer";
+import { captureContinuityScope } from "@tearleads/app-domain/document-types/continuity/continuityScope";
+import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "@tearleads/app-domain/document-types/projectors";
+import {
+  isSeedAbortError,
+  waitForIdleWithAbort,
+} from "@tearleads/app-domain/providers/seed/seedSession";
 import {
   ApiRequestMetrics,
   createMemoryBlobStore,
@@ -11,16 +18,12 @@ import {
   createDocumentOperation,
   documentSyncOperation,
 } from "@tearleads/validators/operation";
-import { openReadyContainerTree } from "../../document-types/continuity/contactsContainer";
-import { captureContinuityScope } from "../../document-types/continuity/continuityScope";
-import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "../../document-types/projectors";
 import { runBrowserSyncRefusalsSeed } from "./browserSeedExecution";
 import { createLiveSeedSession } from "./liveSeedSession";
 import {
   createSeedRunTraceEmitter,
   SEED_RUN_TRACE_PATTERN,
 } from "./seedRunTrace";
-import { isSeedAbortError, waitForIdleWithAbort } from "./seedSession";
 
 async function createInMemorySdk(
   name: string,

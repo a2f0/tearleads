@@ -1,4 +1,10 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
+import { getExplorerVisibleSystemSlots } from "@tearleads/app-domain/stores/explorer/ExplorerSystemContainers";
+import {
+  deriveBuiltInSystemContainers,
+  deriveUserSystemContainers,
+  type UserSystemContainer,
+} from "@tearleads/app-domain/stores/systemContainers";
 import {
   type ContainerNode,
   syncedContainerDocumentObjectSyncState,
@@ -15,12 +21,6 @@ import {
   settlePendingItemWindow,
 } from "../../../../test/helpers/explorer/containerDetailFixtures";
 import { createRealSearchSdkFixture } from "../../../../test/helpers/realSearchSdkFixture";
-import { getExplorerVisibleSystemSlots } from "../../../stores/explorer/ExplorerSystemContainers";
-import {
-  deriveBuiltInSystemContainers,
-  deriveUserSystemContainers,
-  type UserSystemContainer,
-} from "../../../stores/systemContainers";
 import { SEARCH_RESULT_LABELS } from "../../shared/search/searchResultLabels";
 import type { ExplorerUploadManager } from "../hooks/useExplorerUploadManager";
 import { EXPLORER_LABELS } from "../labels";

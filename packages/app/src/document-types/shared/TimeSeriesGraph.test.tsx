@@ -1,10 +1,10 @@
 import { afterEach, expect, test } from "bun:test";
-import { cleanup, render } from "@testing-library/react";
-import { TimeSeriesGraph } from "./TimeSeriesGraph";
 import {
   type TimeSeriesPoint,
   trackerGraphTimestamp,
-} from "./timeSeriesGraphData";
+} from "@tearleads/app-domain/document-types/shared/timeSeriesGraphData";
+import { cleanup, render } from "@testing-library/react";
+import { TimeSeriesGraph } from "./TimeSeriesGraph";
 
 afterEach(cleanup);
 

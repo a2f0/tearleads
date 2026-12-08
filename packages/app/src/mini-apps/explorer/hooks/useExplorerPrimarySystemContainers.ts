@@ -1,8 +1,8 @@
+import { getExplorerSystemContainerId } from "@tearleads/app-domain/stores/explorer/ExplorerSystemContainers";
 import type { ContainerNode } from "@tearleads/client-sdk";
 import type { ContainerSystemSlot } from "@tearleads/validators/containerSystemSlot";
 import { useMemo } from "react";
 import type { RuntimeSnapshot } from "../../../providers/sdk/TearleadsProvider";
-import { getExplorerSystemContainerId } from "../../../stores/explorer/ExplorerSystemContainers";
 import { useExplorerPrimaryOrganizationId } from "./useExplorerPrimaryOrganizationId";
 
 interface PrimarySystemContainerResolutionInput {

@@ -1,8 +1,8 @@
+import { getRustDocumentProjectorClient } from "@tearleads/app-domain/utils/rustViewModels";
 import {
   CalendarDocumentViewEventKind,
   CalendarDocumentViewStatus,
 } from "@tearleads/core";
-import { getRustDocumentProjectorClient } from "../../utils/rustViewModels";
 
 /**
  * Explicit UI state machine for the standalone Calendar document view in

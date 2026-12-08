@@ -1,8 +1,8 @@
+import { getRustDocumentProjectorClient } from "@tearleads/app-domain/utils/rustViewModels";
 import {
   StructuredEditingEventKind,
   StructuredEditingStatus,
 } from "@tearleads/core";
-import { getRustDocumentProjectorClient } from "../../utils/rustViewModels";
 
 /**
  * A structured document's edit mode, together with the write access it

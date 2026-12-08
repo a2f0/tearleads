@@ -1,8 +1,8 @@
+import { APP_DOCUMENT_TYPE_PROJECTOR_DEFINITIONS } from "@tearleads/app-domain/document-types/projectors";
 import { type RefObject, useId, useMemo } from "react";
 import { MiniAppButton } from "../../../components/mini-app/controls/MiniAppButton";
 import { MiniAppCheckbox } from "../../../components/mini-app/controls/MiniAppCheckbox";
 import { MiniAppSelectMenu } from "../../../components/mini-app/controls/MiniAppSelectMenu";
-import { APP_DOCUMENT_TYPE_PROJECTOR_DEFINITIONS } from "../../../document-types/projectors";
 import { ContainerSelect } from "../../shared/containers/ContainerSelect";
 import type { ContainerSelectOption } from "../../shared/containers/containerTreeModel";
 import { DocumentIcon } from "../../shared/explorer-items/DocumentIcon";

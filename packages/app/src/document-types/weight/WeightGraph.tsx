@@ -1,9 +1,9 @@
-import { TimeSeriesGraph } from "../shared/TimeSeriesGraph";
 import {
   isValidWeightMeasurement,
   WEIGHT_UNITS,
   type WeightUnit,
-} from "./weightDocumentDefinition";
+} from "@tearleads/app-domain/document-types/weight/weightDocumentDefinition";
+import { TimeSeriesGraph } from "../shared/TimeSeriesGraph";
 import type { WeightEntryRow } from "./weightEntries";
 
 export function WeightGraph({

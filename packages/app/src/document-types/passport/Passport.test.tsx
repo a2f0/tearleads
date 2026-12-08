@@ -1,8 +1,8 @@
 import { afterEach, expect, test } from "bun:test";
+import type { PassportDocumentFields } from "@tearleads/app-domain/document-types/passport/passportDocument";
 import { cleanup, fireEvent, render } from "@testing-library/react";
 import { WithWindowToolbar } from "../../../test/helpers/windowToolbarProbe";
 import { PassportDocumentFieldsPane, PassportFields } from "./Passport";
-import type { PassportDocumentFields } from "./passportDocument";
 
 afterEach(cleanup);
 

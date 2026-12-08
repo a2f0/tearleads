@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "@tearleads/app-domain/document-types/projectors";
 import {
   defaultDocumentsPersistence,
   getRosterProfileDocumentLocalId,
@@ -6,7 +7,6 @@ import {
   Tearleads,
 } from "@tearleads/client-sdk";
 import { createTestExecSql } from "@tearleads/test-utils";
-import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "../../../document-types/projectors";
 import { getLocalRosterProfileDisplayNames } from "../../../stores/org-manager/rosterProfileDisplayNames";
 import { getRosterProfileHydrationLocalId } from "../../../stores/org-manager/rosterProfileHydration";
 import {

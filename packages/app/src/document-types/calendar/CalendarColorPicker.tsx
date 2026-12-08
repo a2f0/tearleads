@@ -1,9 +1,9 @@
-import { useId } from "react";
 import {
   CALENDAR_COLORS,
   type CalendarColorId,
   resolveCalendarColorId,
-} from "./calendarColors";
+} from "@tearleads/app-domain/document-types/calendar/calendarColors";
+import { useId } from "react";
 
 export function CalendarColorPicker(params: {
   disabled?: boolean | undefined;

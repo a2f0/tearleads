@@ -1,11 +1,11 @@
 import { expect, test } from "bun:test";
+import { contactClientProjection } from "@tearleads/app-domain/document-projectors/contactClientProjection";
 import {
   ensureLocalSchemaMigrated,
   ensureSqlTables,
 } from "@tearleads/client-sdk/sqlite";
 import { createTestExecSql } from "@tearleads/test-utils";
 import { loadProjectedContacts } from "../stores/contacts/contactProjection";
-import { contactClientProjection } from "./contactClientProjection";
 
 test("contactClientProjection saves birthday and loadProjectedContacts reads it", async () => {
   const { close, execSql } = await createTestExecSql(

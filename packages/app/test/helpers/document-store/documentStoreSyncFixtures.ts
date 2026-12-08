@@ -1,3 +1,4 @@
+import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "@tearleads/app-domain/document-types/projectors";
 import {
   createDocumentsWorkflowRuntime,
   createDomainScope,
@@ -34,7 +35,6 @@ import type {
   DocumentSyncResponse,
   ListContainersResponse,
 } from "@tearleads/validators/response";
-import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "../../../src/document-types/projectors";
 import { emptyDatabaseExecSql } from "../emptyDatabaseExecSql";
 import { assertAccessEvent, assertWriteHeader } from "../keyingAssertions";
 import { createTestRuntimeTrustedUserIdentityResolver } from "../trustedUserIdentity";

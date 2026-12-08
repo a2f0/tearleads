@@ -148,6 +148,7 @@
     "packages/api-cli",
     "packages/api-shared",
     "packages/app",
+    "packages/app-domain",
     "packages/app-web",
     "packages/app-capacitor",
     "packages/app-electrobun",

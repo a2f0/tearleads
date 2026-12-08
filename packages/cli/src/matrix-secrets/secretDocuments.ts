@@ -1,4 +1,12 @@
 import {
+  PASSCODE_ATTRIBUTE_NAME_FIELD,
+  PASSCODE_ATTRIBUTE_PROTECTED,
+  PASSCODE_ATTRIBUTE_PROTECTED_FIELD,
+  PASSCODE_ATTRIBUTE_VALUE_FIELD,
+  PASSCODE_DOCUMENT_KIND,
+  type PasscodeDocumentFields,
+} from "@tearleads/app-domain/passcode";
+import {
   ENV_FILE_DOCUMENT_KIND,
   ENV_FILE_NAME_FIELD,
   ENV_FILE_VARIABLE_KEY_FIELD,
@@ -9,14 +17,6 @@ import type {
   MatrixSecretsFile,
   MatrixSecretsTextFile,
 } from "@tearleads/matrix-secrets";
-import {
-  PASSCODE_ATTRIBUTE_NAME_FIELD,
-  PASSCODE_ATTRIBUTE_PROTECTED,
-  PASSCODE_ATTRIBUTE_PROTECTED_FIELD,
-  PASSCODE_ATTRIBUTE_VALUE_FIELD,
-  PASSCODE_DOCUMENT_KIND,
-  type PasscodeDocumentFields,
-} from "app/passcode";
 import type { RestoreDocument } from "../restoreDocuments";
 
 /** The passcode attribute holding a text file's contents. */

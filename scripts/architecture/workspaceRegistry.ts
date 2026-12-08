@@ -45,6 +45,12 @@ export const workspaceRegistry = [
     role: "application",
   },
   {
+    directory: "app-domain",
+    key: "appDomain",
+    packageName: "@tearleads/app-domain",
+    role: "shared-library",
+  },
+  {
     directory: "app-web",
     key: "appWeb",
     packageName: "app-web",

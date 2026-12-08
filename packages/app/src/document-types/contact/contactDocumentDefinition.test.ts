@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { contactDocumentProjectorDefinition } from "./contactDocumentDefinition";
+import { contactDocumentProjectorDefinition } from "@tearleads/app-domain/document-types/contact/contactDocumentDefinition";
 import {
   contactEntryToStructuredFieldPatch,
   contactFieldsToEntry,

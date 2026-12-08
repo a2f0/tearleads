@@ -1,12 +1,12 @@
+import { CONTACT_DOCUMENT_KIND } from "@tearleads/app-domain/document-types/contact/contactDocumentDefinition";
+import { AVATAR_PHOTO_FIELD } from "@tearleads/app-domain/document-types/shared/documentPhotos";
 import {
   DEFAULT_DOCUMENT_KIND,
   type DocumentHistoryView,
   type DocumentSummary,
   type StoredDocumentKind,
 } from "@tearleads/client-sdk";
-import { CONTACT_DOCUMENT_KIND } from "../../document-types/contact/contactDocumentDefinition";
 import { CONTACT_ACCOUNT_FIELDS } from "../../document-types/contact/contactDocumentModel";
-import { AVATAR_PHOTO_FIELD } from "../../document-types/shared/documentPhotos";
 
 /**
  * What a copy is born with: a version's kind, text, structured fields, and
