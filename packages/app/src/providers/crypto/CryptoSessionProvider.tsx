@@ -253,7 +253,7 @@ function useSdkBackedCryptoSessionState(
     isAuthenticated: snapshot.isAuthenticated,
     isRoot: snapshot.isRoot,
     organizationId: snapshot.organizationId,
-    pendingInitialSignIn: snapshot.pendingInitialSignIn ?? false,
+    pendingInitialSignIn: snapshot.pendingInitialSignIn,
     rootAcknowledgments: snapshot.rootAcknowledgments,
     resetSession,
     twoFactorDeviceToken: snapshot.twoFactorDeviceToken,

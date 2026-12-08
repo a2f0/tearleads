@@ -71,6 +71,14 @@ export function restoreReloadCryptoSessionContext(
   };
 }
 
+function normalizedPendingInitialSignIn(
+  isAuthenticated: boolean,
+  userId: string | null,
+  pendingInitialSignIn: unknown,
+): boolean {
+  return !isAuthenticated && userId !== null && pendingInitialSignIn === true;
+}
+
 /**
  * The context a persistence path may durably record for a signing identity.
  * A `userId` the SDK session holds without the server having acknowledged it
@@ -91,10 +99,11 @@ export function persistableCryptoSessionContext(
     isAuthenticated: snapshot.isAuthenticated,
     isRoot: snapshot.isRoot,
     organizationId: snapshot.organizationId,
-    pendingInitialSignIn:
-      !snapshot.isAuthenticated &&
-      userId !== null &&
+    pendingInitialSignIn: normalizedPendingInitialSignIn(
+      snapshot.isAuthenticated,
+      userId,
       snapshot.pendingInitialSignIn,
+    ),
     rootAcknowledgments: snapshot.rootAcknowledgments,
     twoFactorDeviceToken: snapshot.twoFactorDeviceToken,
     userId,
@@ -226,10 +235,11 @@ function parsePersistedCryptoSession(
   if (isAuthenticated && strings.defaultOrganizationId === null) {
     return null;
   }
-  const pendingInitialSignIn =
-    !isAuthenticated &&
-    strings.userId !== null &&
-    rawPendingInitialSignIn === true;
+  const pendingInitialSignIn = normalizedPendingInitialSignIn(
+    isAuthenticated,
+    strings.userId,
+    rawPendingInitialSignIn,
+  );
 
   return {
     ...strings,
@@ -345,10 +355,11 @@ export async function restorePersistedCryptoSession(input: {
       isAuthenticated,
       isRoot: persistedSession.isRoot,
       organizationId: persistedSession.organizationId,
-      pendingInitialSignIn:
-        !isAuthenticated &&
-        persistedSession.userId !== null &&
+      pendingInitialSignIn: normalizedPendingInitialSignIn(
+        isAuthenticated,
+        persistedSession.userId,
         persistedSession.pendingInitialSignIn,
+      ),
       twoFactorDeviceToken: persistedSession.twoFactorDeviceToken,
       userId: persistedSession.userId,
     };

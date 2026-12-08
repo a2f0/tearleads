@@ -28,6 +28,7 @@ test("crypto session context changes only with its exposed state", async () => {
     defaultOrganizationId: null,
     isAuthenticated: false,
     organizationId: null,
+    pendingInitialSignIn: false,
     userId: null as string | null,
   };
   const tearleads = {

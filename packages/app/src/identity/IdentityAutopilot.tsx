@@ -360,7 +360,11 @@ function useAutoRegisterIdentity(
       systemBootstrapStatus === "error" ||
       // An already-registered identity finishing an interrupted first sign-in
       // only logs in, so it does not wait on registration-only inputs.
-      (!canCompleteInitialSignIn && awaitingInput)
+      (!canCompleteInitialSignIn && awaitingInput) ||
+      // Once a run fails for this identity, stay idle until reload, an
+      // identity switch, or manual Login/Register rather than retrying on
+      // incidental status updates.
+      registration.status === "failed"
     ) {
       return;
     }
@@ -385,6 +389,7 @@ function useAutoRegisterIdentity(
     features.autoRegisterIdentity,
     logError,
     rearm,
+    registration.status,
     sessionRestoreSettled,
     settle,
     signingFingerprint,
