@@ -1,11 +1,8 @@
-import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "@tearleads/app-domain/continuity";
-import {
-  confirmDocumentSynced,
-  type SeedRun,
-} from "@tearleads/app-domain/seed";
 import type { DocumentStore } from "@tearleads/client-sdk";
 import { loadFolderTree } from "./folderTree";
-import { type CliSession, withSession } from "./session";
+import type { SeedAccountHost, SeedAccountSession } from "./seedAccountHost";
+import { confirmDocumentSynced, type SeedRun } from "./seedDocument";
+import { sleepWithAbort, throwIfSeedAborted } from "./seedSession";
 
 // A group grant reaches a member's device as the organization read model and
 // the folder's key wrap catch up, which takes a few round trips. Attempts
@@ -13,15 +10,17 @@ import { type CliSession, withSession } from "./session";
 const SETTLE_TIMEOUT_MS = 120_000;
 const SETTLE_DELAY_MS = 250;
 
-/** What folder grants and members' additions need from `--roster`. */
+/** What folder grants and members' additions need from the roster. */
 export interface FolderRoster {
-  readonly apiBaseUrl: string;
+  /** Signs in as each member. */
+  readonly accounts: SeedAccountHost;
   /** The recovery key of the member with this Continuity contact ID. */
   readonly memberRecoveryKey: (contactId: string) => string;
 }
 
 /** The one deadline every attempt of a wait shares. */
 interface SettleDeadline {
+  /** Aborts at the deadline or when the seed is cancelled. */
   readonly signal: AbortSignal;
   /** Milliseconds left before the deadline. */
   readonly remainingMs: () => number;
@@ -30,18 +29,30 @@ interface SettleDeadline {
 async function settle<T>(
   step: (deadline: SettleDeadline) => Promise<T | null>,
   failure: string,
+  cancel: AbortSignal,
 ): Promise<T> {
   const until = Date.now() + SETTLE_TIMEOUT_MS;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), SETTLE_TIMEOUT_MS);
+  const onCancel = () => controller.abort();
+  cancel.addEventListener("abort", onCancel, { once: true });
   const deadline = {
-    signal: AbortSignal.timeout(SETTLE_TIMEOUT_MS),
+    signal: controller.signal,
     remainingMs: () => Math.max(0, until - Date.now()),
   };
-  while (!deadline.signal.aborted) {
-    const result = await step(deadline);
-    if (result !== null) return result;
-    await Bun.sleep(SETTLE_DELAY_MS);
+  try {
+    while (!deadline.signal.aborted) {
+      const result = await step(deadline);
+      if (result !== null) return result;
+      throwIfSeedAborted(cancel);
+      await sleepWithAbort(SETTLE_DELAY_MS, cancel);
+    }
+    throwIfSeedAborted(cancel);
+    throw new Error(failure);
+  } finally {
+    clearTimeout(timer);
+    cancel.removeEventListener("abort", onCancel);
   }
-  throw new Error(failure);
 }
 
 /** A shared document to add to: its folder, document, and dataset key. */
@@ -53,7 +64,7 @@ export interface SharedTarget {
 
 /** The document as the member's device sees it, once their write grant has reached it. */
 async function openSharedDocument(
-  member: CliSession,
+  member: SeedAccountSession,
   organizationId: string,
   target: SharedTarget,
   deadline: SettleDeadline,
@@ -66,7 +77,8 @@ async function openSharedDocument(
     timeoutMs: deadline.remainingMs(),
   });
   // Discovery returns only what is new, so the document may have arrived in
-  // an earlier attempt: drain it, then find the document on the device by ID.
+  // an earlier attempt, or an earlier edit in the same session: drain it,
+  // then find the document on the device by ID.
   let batch = await sdk.containerContents.discoverContainerDocuments(folderId);
   while (batch?.length && !deadline.signal.aborted) {
     batch = await sdk.containerContents.discoverContainerDocuments(folderId);
@@ -95,7 +107,7 @@ async function openSharedDocument(
  * nothing is then waited for, and this resolves false too.
  */
 export function editAsMember(
-  run: SeedRun<CliSession>,
+  run: SeedRun,
   roster: FolderRoster,
   target: SharedTarget,
   author: string,
@@ -104,19 +116,14 @@ export function editAsMember(
   const { session } = run;
   const organizationId = session.sdk.session.organizationId;
   if (!organizationId) throw new Error("Missing the owner's organization.");
-  return withSession(
-    {
-      apiBaseUrl: roster.apiBaseUrl,
-      recoveryKey: roster.memberRecoveryKey(author),
-      tracer: session.tracer,
-      documentProjectors: APP_DOCUMENT_PROJECTOR_DEFINITIONS,
-      automaticSessionRenewal: false,
-    },
+  return roster.accounts.withSession(
+    roster.memberRecoveryKey(author),
     async (member) => {
       const store = await settle(
         (deadline) =>
           openSharedDocument(member, organizationId, target, deadline),
         `${author} could not open ${target.key}.`,
+        session.signal,
       );
       if (!(await edit(store))) return false;
       await confirmDocumentSynced(member, store, target.documentId, target.key);

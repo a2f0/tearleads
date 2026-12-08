@@ -3,14 +3,10 @@ import {
   continuityRosterActions,
   createGroupMembersSeed,
   seedRosterEntry,
-} from "@tearleads/app-domain/continuity";
-import {
-  deriveSeedRecoveryKey,
-  settleSeedStep,
-} from "@tearleads/app-domain/seed";
-import type { LegalTermsAgreement } from "./legalTerms";
-import { registerAccount } from "./registerAccount";
-import { type CliSession, withSession } from "./session";
+} from "../../document-types/continuity/continuityRoster";
+import { deriveSeedRecoveryKey, settleSeedStep } from "./seedAccount";
+import type { SeedAccountHost } from "./seedAccountHost";
+import type { SeedSession } from "./seedSession";
 
 // HKDF's own salt keeps member keys apart from the container system slots,
 // which the SDK derives (and publishes) as an HMAC keyed directly by the same
@@ -39,22 +35,13 @@ export function memberRecoveryKey(
  * person would send theirs.
  */
 async function memberIdentityLink(
-  session: CliSession,
-  input: {
-    readonly agreeToLegalTerms: LegalTermsAgreement;
-    readonly apiBaseUrl: string;
-  },
+  accounts: SeedAccountHost,
   recoveryKey: string,
 ): Promise<string> {
-  const { apiBaseUrl } = input;
-  const member = { apiBaseUrl, recoveryKey, tracer: session.tracer };
-  await registerAccount({
-    ...member,
-    agreeToLegalTerms: input.agreeToLegalTerms,
-  });
+  await accounts.registerAccount(recoveryKey);
   // The link only carries the member's keys; its URL is never opened.
-  return withSession(member, ({ sdk }) =>
-    sdk.userIdentities.createLink(apiBaseUrl),
+  return accounts.withSession(recoveryKey, ({ sdk }) =>
+    sdk.userIdentities.createLink(accounts.identityLinkUrl),
   );
 }
 
@@ -65,52 +52,53 @@ async function memberIdentityLink(
  * same accounts, entries, and groups and writes nothing new.
  */
 export async function seedRoster(
-  session: CliSession,
+  session: SeedSession,
   input: {
-    /** Agrees to the legal terms for each member account it creates. */
-    readonly agreeToLegalTerms: LegalTermsAgreement;
-    readonly apiBaseUrl: string;
+    /** Registers and signs in as each member. */
+    readonly accounts: SeedAccountHost;
     readonly groups: readonly ContinuityGroup[];
+    /** Called before each new member is provisioned. */
+    readonly onMember?: ((name: string) => void) | undefined;
     readonly signingPrivateKey: Uint8Array;
   },
 ): Promise<{ readonly groups: number; readonly members: number }> {
-  const { sdk, tracer } = session;
+  const { sdk, signal, tracer } = session;
   const actions = await continuityRosterActions(sdk);
   const userIds = new Map<string, string>();
+  const admit = async (member: ContinuityGroup["members"][number]) => {
+    const name = `${member.firstName} ${member.lastName}`;
+    input.onMember?.(name);
+    const link = await tracer.span(`provision ${member.contactId}`, () =>
+      memberIdentityLink(
+        input.accounts,
+        memberRecoveryKey(input.signingPrivateKey, member.contactId),
+      ),
+    );
+    const { userId } = await sdk.userIdentities.verifyLink(link);
+    await tracer.span(`roster ${member.contactId}`, () =>
+      settleSeedStep(
+        () =>
+          seedRosterEntry(actions, userId, {
+            firstName: member.firstName,
+            lastName: member.lastName,
+          }),
+        `Could not add ${name} to the roster.`,
+        signal,
+      ),
+    );
+    userIds.set(member.contactId, userId);
+    return userId;
+  };
   for (const group of input.groups) {
     const groupUserIds: string[] = [];
     for (const member of group.members) {
-      const name = `${member.firstName} ${member.lastName}`;
-      let userId = userIds.get(member.contactId);
-      if (!userId) {
-        const link = await tracer.span(`provision ${member.contactId}`, () =>
-          memberIdentityLink(
-            session,
-            input,
-            memberRecoveryKey(input.signingPrivateKey, member.contactId),
-          ),
-        );
-        const verified = await sdk.userIdentities.verifyLink(link);
-        const memberUserId = verified.userId;
-        await tracer.span(`roster ${member.contactId}`, () =>
-          settleSeedStep(
-            () =>
-              seedRosterEntry(actions, memberUserId, {
-                firstName: member.firstName,
-                lastName: member.lastName,
-              }),
-            `Could not add ${name} to the roster.`,
-          ),
-        );
-        userIds.set(member.contactId, memberUserId);
-        userId = memberUserId;
-      }
-      groupUserIds.push(userId);
+      groupUserIds.push(userIds.get(member.contactId) ?? (await admit(member)));
     }
     await tracer.span(`group ${group.name}`, () =>
       settleSeedStep(
         createGroupMembersSeed(actions, group.name, groupUserIds),
         `Could not add the members of ${group.name}.`,
+        signal,
       ),
     );
   }

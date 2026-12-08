@@ -1,51 +1,52 @@
+import { openReadyContainerTree } from "../../document-types/continuity/contactsContainer";
 import {
-  APP_DOCUMENT_PROJECTOR_DEFINITIONS,
-  captureContinuityScope,
   continuityRosterActions,
-  openReadyContainerTree,
   seedRosterEntry,
-} from "@tearleads/app-domain/continuity";
+} from "../../document-types/continuity/continuityRoster";
+import { captureContinuityScope } from "../../document-types/continuity/continuityScope";
 import {
   deriveSeedRecoveryKey,
   deriveSeedUuid,
+  resolveSeedAccount,
+  settleSeedStep,
+} from "./seedAccount";
+import type { SeedAccountHost, SeedAccountSession } from "./seedAccountHost";
+import type { SeedProgressCallback, SeedSession } from "./seedSession";
+import {
   ensureRemoteNote,
   ensureSeedFolder,
-  resolveSeedAccount,
+  type SeedSyncRefusalsOwnerRemoteResult,
   SYNC_REFUSALS_NAMESPACE,
   seedSyncRefusalsOwnerRemote,
-  settleSeedStep,
   waitForSyncIdle,
-} from "@tearleads/app-domain/seed";
-import type { LegalTermsAgreement } from "./legalTerms";
-import { registerAccount } from "./registerAccount";
-import { type CliSession, withSession } from "./session";
+} from "./seedSyncRefusalsRemote";
 
 const READ_ONLY_SHARED_FOLDER_NAME = "Read-Only Shared Refusals";
 const COLLABORATOR_KEY_SALT =
   "tearleads.sync-refusals/collaborator-recovery-key/v1";
+/** Remote steps the owner's fixtures report before the collaborator's share. */
+const OWNER_REMOTE_STEPS = 6;
 
 export interface SeedSyncRefusalsRemoteInput {
-  readonly agreeToLegalTerms: LegalTermsAgreement;
-  readonly apiBaseUrl: string;
-  readonly organizationId: string | undefined;
+  /** Registers and signs in as the derived read-only collaborator. */
+  readonly accounts: SeedAccountHost;
+  readonly guideText?: string | undefined;
+  readonly onProgress?: SeedProgressCallback | undefined;
+  readonly organizationId?: string | undefined;
+  /** Override total step count when remote seeding is part of a larger run. */
+  readonly progressTotal?: number | undefined;
 }
 
-export interface SeedSyncRefusalsRemoteResult {
+export interface SeedSyncRefusalsRemoteResult
+  extends SeedSyncRefusalsOwnerRemoteResult {
   readonly collaboratorOrganizationId: string;
   readonly collaboratorUserId: string;
-  readonly organizationId: string;
   readonly readOnlySharedDocumentId: string;
   readonly readOnlySharedFolderId: string;
-  readonly rootId: string;
-  readonly signingPrivateKey: Uint8Array;
-  readonly syncRefusalsFolderId: string;
-  readonly trashContainerId: string;
-  readonly trashedFolderId: string;
-  readonly trashedNoteDocumentId: string;
 }
 
 async function shareReadOnlyFolderFromCollaborator(
-  collabSession: CliSession,
+  collabSession: SeedAccountSession,
   ownerLink: string,
 ): Promise<{ readonly documentId: string; readonly folderId: string }> {
   const { sdk } = collabSession;
@@ -123,14 +124,19 @@ async function shareReadOnlyFolderFromCollaborator(
   return { documentId, folderId };
 }
 
+/**
+ * Registers the collaborator account the owner's signing key derives, has it
+ * admit the owner to its organization, and share its
+ * `"Read-Only Shared Refusals"` folder with the owner read-only.
+ */
 async function seedReadOnlyCollaboratorShare(
-  ownerSession: CliSession,
+  ownerSession: SeedSession,
   input: {
-    readonly agreeToLegalTerms: LegalTermsAgreement;
-    readonly apiBaseUrl: string;
+    readonly accounts: SeedAccountHost;
     readonly ownerSigningPrivateKey: Uint8Array;
   },
 ) {
+  const { accounts } = input;
   const collaboratorRecoveryKey = deriveSeedRecoveryKey(
     input.ownerSigningPrivateKey,
     COLLABORATOR_KEY_SALT,
@@ -138,25 +144,13 @@ async function seedReadOnlyCollaboratorShare(
   );
   const account = await ownerSession.tracer.span(
     "provision read-only collaborator",
-    () =>
-      registerAccount({
-        agreeToLegalTerms: input.agreeToLegalTerms,
-        apiBaseUrl: input.apiBaseUrl,
-        recoveryKey: collaboratorRecoveryKey,
-        tracer: ownerSession.tracer,
-      }),
+    () => accounts.registerAccount(collaboratorRecoveryKey),
   );
   const ownerLink = await ownerSession.sdk.userIdentities.createLink(
-    input.apiBaseUrl,
+    accounts.identityLinkUrl,
   );
-  const shared = await withSession(
-    {
-      apiBaseUrl: input.apiBaseUrl,
-      automaticSessionRenewal: false,
-      documentProjectors: APP_DOCUMENT_PROJECTOR_DEFINITIONS,
-      recoveryKey: collaboratorRecoveryKey,
-      tracer: ownerSession.tracer,
-    },
+  const shared = await accounts.withSession(
+    collaboratorRecoveryKey,
     (collabSession) =>
       shareReadOnlyFolderFromCollaborator(collabSession, ownerLink),
   );
@@ -175,15 +169,23 @@ async function seedReadOnlyCollaboratorShare(
  * - Derived collaborator account sharing `"Read-Only Shared Refusals"` read-only
  */
 export async function seedSyncRefusalsRemote(
-  session: CliSession,
+  session: SeedSession,
   input: SeedSyncRefusalsRemoteInput,
 ): Promise<SeedSyncRefusalsRemoteResult> {
+  const total = input.progressTotal ?? OWNER_REMOTE_STEPS + 1;
   const owner = await seedSyncRefusalsOwnerRemote(session, {
+    guideText: input.guideText,
+    onProgress: input.onProgress,
     organizationId: input.organizationId,
+    progressTotal: total,
+  });
+  input.onProgress?.({
+    completed: OWNER_REMOTE_STEPS,
+    step: "Sharing a read-only folder from a derived collaborator",
+    total,
   });
   const shared = await seedReadOnlyCollaboratorShare(session, {
-    agreeToLegalTerms: input.agreeToLegalTerms,
-    apiBaseUrl: input.apiBaseUrl,
+    accounts: input.accounts,
     ownerSigningPrivateKey: owner.signingPrivateKey,
   });
 

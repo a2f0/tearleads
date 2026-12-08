@@ -1,21 +1,44 @@
+import type { DocumentStore } from "@tearleads/client-sdk";
+import { openReadyContainerTree } from "../../document-types/continuity/contactsContainer";
 import {
   appendNoteAddition,
   type ContinuityFolder,
-  captureContinuityScope,
-  openReadyContainerTree,
   pendingFileAddition,
-} from "@tearleads/app-domain/continuity";
+} from "../../document-types/continuity/continuityFolders";
+import { captureContinuityScope } from "../../document-types/continuity/continuityScope";
 import {
-  resolveSeedFolder,
   type SeedRun,
   seedContinuityDocument,
   seedDocumentIds,
-} from "@tearleads/app-domain/seed";
-import type { DocumentStore } from "@tearleads/client-sdk";
+} from "./seedDocument";
+import { resolveSeedFolder } from "./seedFolderTarget";
 import { editAsMember, type FolderRoster } from "./seedMemberEdits";
-import type { CliSession } from "./session";
+import type { SeedSession } from "./seedSession";
 
-type CliSeedRun = SeedRun<CliSession>;
+/**
+ * Progress hooks for hosts that show it, called in order for each dataset
+ * folder. The CLI traces spans instead and passes none.
+ */
+export interface SeedFolderHooks {
+  /** Before the seed's folder for `folder` resolves. */
+  readonly folderStarted?: ((folder: ContinuityFolder) => void) | undefined;
+  /**
+   * Once the seed's folder resolved and before its documents are written;
+   * `folderId` is null when the user moved the folder out of the root.
+   */
+  readonly folderResolved?:
+    | ((folder: ContinuityFolder, folderId: string | null) => Promise<void>)
+    | undefined;
+  /** After everything for `folder`, including members' additions. */
+  readonly folderFinished?: ((folder: ContinuityFolder) => void) | undefined;
+  readonly documentStarted?: ((key: string) => void) | undefined;
+  readonly documentFinished?: (() => void) | undefined;
+  /** Before a member signs in to make one of their additions. */
+  readonly additionStarted?:
+    | ((author: string, key: string) => void)
+    | undefined;
+  readonly additionFinished?: (() => void) | undefined;
+}
 
 /** A written note, the folder it is in, and the lines it still lacks. */
 type SeededNote = ContinuityFolder["notes"][number] & {
@@ -53,9 +76,40 @@ export interface SeededFolders {
   readonly left: number;
 }
 
+/** Writes or resumes one folder document, between its progress hooks. */
+async function writeFolderDocument(
+  run: SeedRun,
+  hooks: SeedFolderHooks,
+  document: Parameters<typeof seedContinuityDocument>[1],
+  folderId: string,
+) {
+  hooks.documentStarted?.(document.key);
+  const seeded = await seedContinuityDocument(run, document, folderId);
+  hooks.documentFinished?.();
+  return seeded;
+}
+
+/** Has `author` make one addition to `target`, between its progress hooks. */
+async function makeMemberAddition(
+  run: SeedRun,
+  roster: FolderRoster,
+  hooks: SeedFolderHooks,
+  target: Parameters<typeof editAsMember>[2],
+  author: string,
+  edit: (store: DocumentStore) => Promise<boolean>,
+): Promise<boolean> {
+  hooks.additionStarted?.(author, target.key);
+  const made = await run.session.tracer.span(
+    `add ${target.key} by ${author}`,
+    () => editAsMember(run, roster, target, author, edit),
+  );
+  hooks.additionFinished?.();
+  return made;
+}
+
 /** Grants each group its access, unless the group already holds it. */
 async function grantFolder(
-  session: CliSession,
+  session: SeedSession,
   folderId: string,
   grants: ContinuityFolder["grants"],
 ): Promise<number> {
@@ -137,13 +191,19 @@ function applyFileAddition(
  * yet: lines members added in an earlier run need no member to sign in.
  */
 async function seedFolderNotes(
-  run: CliSeedRun,
+  run: SeedRun,
+  hooks: SeedFolderHooks,
   folderId: string,
   notes: ContinuityFolder["notes"],
 ): Promise<SeededNote[]> {
   const written = [];
   for (const note of notes) {
-    const seeded = await seedContinuityDocument(run, note.document, folderId);
+    const seeded = await writeFolderDocument(
+      run,
+      hooks,
+      note.document,
+      folderId,
+    );
     if (seeded === "purged") continue;
     const { text } = seeded.store.getSnapshot();
     written.push({
@@ -160,24 +220,22 @@ async function seedFolderNotes(
 
 /** Each note's missing lines, appended by their members in order. */
 async function addMemberLines(
-  run: CliSeedRun,
+  run: SeedRun,
   roster: FolderRoster,
+  hooks: SeedFolderHooks,
   notes: readonly SeededNote[],
 ): Promise<number> {
   let added = 0;
   for (const { document, containerId, additions } of notes) {
     const { documentId } = await seedDocumentIds(run, document.key);
     for (const addition of additions) {
-      const appended = await run.session.tracer.span(
-        `add ${document.key} by ${addition.author}`,
-        () =>
-          editAsMember(
-            run,
-            roster,
-            { folderId: containerId, documentId, key: document.key },
-            addition.author,
-            appendLine(addition.text),
-          ),
+      const appended = await makeMemberAddition(
+        run,
+        roster,
+        hooks,
+        { folderId: containerId, documentId, key: document.key },
+        addition.author,
+        appendLine(addition.text),
       );
       if (appended) added += 1;
     }
@@ -190,13 +248,19 @@ async function addMemberLines(
  * yet, as `seedFolderNotes` does for lines.
  */
 async function seedFolderFiles(
-  run: CliSeedRun,
+  run: SeedRun,
+  hooks: SeedFolderHooks,
   folderId: string,
   files: ContinuityFolder["files"],
 ): Promise<SeededFile[]> {
   const written = [];
   for (const file of files) {
-    const seeded = await seedContinuityDocument(run, file.document, folderId);
+    const seeded = await writeFolderDocument(
+      run,
+      hooks,
+      file.document,
+      folderId,
+    );
     if (seeded === "purged") continue;
     const content = fileContent(seeded.store);
     written.push({
@@ -219,8 +283,9 @@ async function seedFolderFiles(
 
 /** Each file's missing additions, made by their members in order. */
 async function addMemberEdits(
-  run: CliSeedRun,
+  run: SeedRun,
   roster: FolderRoster,
+  hooks: SeedFolderHooks,
   files: readonly SeededFile[],
 ): Promise<number> {
   let added = 0;
@@ -228,17 +293,13 @@ async function addMemberEdits(
     const { key } = file.document;
     const { documentId } = await seedDocumentIds(run, key);
     for (const pending of file.additions) {
-      const { author } = pending.addition;
-      const edited = await run.session.tracer.span(
-        `add ${key} by ${author}`,
-        () =>
-          editAsMember(
-            run,
-            roster,
-            { folderId: file.containerId, documentId, key },
-            author,
-            applyFileAddition(file, pending),
-          ),
+      const edited = await makeMemberAddition(
+        run,
+        roster,
+        hooks,
+        { folderId: file.containerId, documentId, key },
+        pending.addition.author,
+        applyFileAddition(file, pending),
       );
       if (edited) added += 1;
     }
@@ -251,13 +312,14 @@ async function addMemberEdits(
  * placement on reruns and counting all non-purged items just as `notes` does.
  */
 async function seedFolderDocuments(
-  run: CliSeedRun,
+  run: SeedRun,
+  hooks: SeedFolderHooks,
   folderId: string,
   documents: ContinuityFolder["calendars"],
 ): Promise<number> {
   let written = 0;
   for (const document of documents) {
-    const seeded = await seedContinuityDocument(run, document, folderId);
+    const seeded = await writeFolderDocument(run, hooks, document, folderId);
     if (seeded !== "purged") written += 1;
   }
   return written;
@@ -265,15 +327,18 @@ async function seedFolderDocuments(
 
 /** Seeds one dataset folder into the counts: its folder, notes, files, calendars, and members' additions. */
 async function seedFolder(
-  run: CliSeedRun,
+  run: SeedRun,
   folder: ContinuityFolder,
   roster: FolderRoster | null,
+  hooks: SeedFolderHooks,
   count: { -readonly [K in keyof SeededFolders]: number },
 ): Promise<void> {
   const { tracer } = run.session;
+  hooks.folderStarted?.(folder);
   const folderId = await tracer.span(`folder ${folder.name}`, () =>
     resolveSeedFolder(run, folder),
   );
+  await hooks.folderResolved?.(folder, folderId);
   // The user moved the seed's folder out of the root or to Trash: leave it,
   // its notes, its files, its calendars, and its grants as they are.
   if (!folderId) {
@@ -283,11 +348,16 @@ async function seedFolder(
   run.folders.add(folderId);
   count.folders += 1;
   // A document that exists stays where it is; a new one goes into the folder.
-  const notes = await seedFolderNotes(run, folderId, folder.notes);
+  const notes = await seedFolderNotes(run, hooks, folderId, folder.notes);
   count.notes += notes.length;
-  const files = await seedFolderFiles(run, folderId, folder.files);
+  const files = await seedFolderFiles(run, hooks, folderId, folder.files);
   count.files += files.length;
-  count.calendars += await seedFolderDocuments(run, folderId, folder.calendars);
+  count.calendars += await seedFolderDocuments(
+    run,
+    hooks,
+    folderId,
+    folder.calendars,
+  );
   if (!roster) return;
   count.grants += await tracer.span(`share ${folder.name}`, () =>
     grantFolder(run.session, folderId, folder.grants),
@@ -297,8 +367,18 @@ async function seedFolder(
   count.moved += [...notes, ...files].filter(
     (item) => !inFolder(item) && item.additions.length > 0,
   ).length;
-  count.additions += await addMemberLines(run, roster, notes.filter(inFolder));
-  count.edits += await addMemberEdits(run, roster, files.filter(inFolder));
+  count.additions += await addMemberLines(
+    run,
+    roster,
+    hooks,
+    notes.filter(inFolder),
+  );
+  count.edits += await addMemberEdits(
+    run,
+    roster,
+    hooks,
+    files.filter(inFolder),
+  );
 }
 
 /**
@@ -313,9 +393,10 @@ async function seedFolder(
  * and counted.
  */
 export async function seedFolders(
-  run: CliSeedRun,
+  run: SeedRun,
   folders: readonly ContinuityFolder[],
   roster: FolderRoster | null,
+  hooks: SeedFolderHooks = {},
 ): Promise<SeededFolders> {
   const count = {
     folders: 0,
@@ -329,7 +410,8 @@ export async function seedFolders(
     left: 0,
   };
   for (const folder of folders) {
-    await seedFolder(run, folder, roster, count);
+    await seedFolder(run, folder, roster, hooks, count);
+    hooks.folderFinished?.(folder);
   }
   return count;
 }

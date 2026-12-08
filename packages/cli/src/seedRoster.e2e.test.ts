@@ -5,10 +5,11 @@ import {
   continuityGroups,
 } from "@tearleads/app-domain/continuity";
 import { loadContinuityAssets } from "@tearleads/app-domain/continuity/node";
+import { memberRecoveryKey, seedRoster } from "@tearleads/app-domain/seed";
 import { LEGAL_TERMS_VERSION } from "@tearleads/client-sdk";
 import { serveCliTestApi } from "./cli.testUtils";
 import { registerCliTestAccount } from "./registerCliAccount.testUtils";
-import { memberRecoveryKey, seedRoster } from "./seedRoster";
+import { cliSeedAccounts } from "./seedAccounts";
 import { type CliSession, withSession } from "./session";
 
 let apiBaseUrl = "";
@@ -56,8 +57,11 @@ test("seedRoster admits each group member to the roster and the group, once", as
     const keys = session.sdk.identity.signingKeyPair;
     if (!keys) throw new Error("Missing the owner's signing keys.");
     return seedRoster(session, {
-      agreeToLegalTerms: async () => LEGAL_TERMS_VERSION,
-      apiBaseUrl,
+      accounts: cliSeedAccounts({
+        agreeToLegalTerms: async () => LEGAL_TERMS_VERSION,
+        apiBaseUrl,
+        tracer: session.tracer,
+      }),
       groups,
       signingPrivateKey: keys.signingPrivateKey,
     });

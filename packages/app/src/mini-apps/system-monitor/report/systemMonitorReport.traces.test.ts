@@ -45,7 +45,7 @@ test("report retains content-free seed and blob-bind trace lines and drops decor
       ),
       logEntry(
         7,
-        "Seed: seed run=1 kind=continuity summary synced=24 purged=0 folders=4 shared=2 left=0",
+        "Seed: seed run=1 kind=continuity summary synced=24 purged=0 folders=4 shared=2 left=0 members=4 additions=14",
       ),
       logEntry(
         8,
@@ -76,7 +76,7 @@ test("report retains content-free seed and blob-bind trace lines and drops decor
     "seed run=1 kind=continuity result=failed reason=attachment-upload durationMs=18423",
   );
   expect(report).toContain(
-    "seed run=1 kind=continuity summary synced=24 purged=0 folders=4 shared=2 left=0",
+    "seed run=1 kind=continuity summary synced=24 purged=0 folders=4 shared=2 left=0 members=4 additions=14",
   );
   expect(report).not.toContain("household-refrigerator");
   expect(report).toContain(

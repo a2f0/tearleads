@@ -214,9 +214,9 @@ With the roster in place, the command then shares each dataset folder with the
 groups the dataset names (the Family folder gets a write grant to the Family
 group), skipping a grant your organization already holds. A grant you removed
 from the seed's folder is given back on the next `--roster` run, along with
-anything you have put in that folder since. Each member then signs in again to
-add their own line to the folder's note, so the note has several authors for
-Get Info's attribution and for History, and adds the same way to its records:
+anything you have put in that folder since. Reusing the session that made
+their link, each member adds a line to the folder's note, giving it several
+authors for Get Info and History, and adds the same way to its records:
 an insurance policy's fields, a tracker's readings, and a to-do list's items. A
 rerun adds nothing a document already has and signs no member in for it. Only
 the seed's own folder is shared: a document you moved elsewhere keeps its

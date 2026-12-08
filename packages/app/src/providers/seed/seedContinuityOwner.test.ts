@@ -1,10 +1,8 @@
 import { afterEach, expect, test } from "bun:test";
 import { openReadyContainerTree } from "@tearleads/app-domain/document-types/continuity/contactsContainer";
-import type { ContinuityAssetReader } from "@tearleads/app-domain/document-types/continuity/continuityAssets";
 import { captureContinuityScope } from "@tearleads/app-domain/document-types/continuity/continuityScope";
 import type { SeedProgressUpdate } from "@tearleads/app-domain/providers/seed/seedSession";
 import { getOrCreateDomainSyncCoordinator } from "@tearleads/client-sdk";
-import { createIdentitySeedPhrase, sha256Hex } from "@tearleads/crypto";
 import { createTestExecSql } from "@tearleads/test-utils";
 import { createHeadlessApiClient } from "../../../test/helpers/headlessApiClient";
 import {
@@ -13,63 +11,9 @@ import {
   useTestApiAppHandlers,
 } from "../../../test/helpers/msw/server";
 import { runBrowserContinuitySeed } from "./browserSeedExecution";
+import { createSyntheticContinuityReader } from "./syntheticContinuity.testUtils";
 
 afterEach(resetMockServer, MOCK_SERVER_RESET_TIMEOUT_MS);
-
-function createSyntheticContinuityReader(): ContinuityAssetReader {
-  const encoder = new TextEncoder();
-  const seedSpec = {
-    contacts: [
-      {
-        fields: { firstName: "Elena", lastName: "Vance" },
-        id: "elena",
-      },
-    ],
-    folders: [
-      {
-        grants: [{ access: "write", group: "Family" }],
-        name: "Family",
-        notes: [{ text: "Family Plan\nGrocery list and weekend schedule." }],
-      },
-      {
-        grants: [{ access: "read", group: "Family" }],
-        name: "Family Archive",
-        notes: [{ text: "Archive Note\nSaved reference notes." }],
-      },
-    ],
-    groups: [{ members: ["elena"], name: "Family" }],
-    identitySeedPhrase: createIdentitySeedPhrase(),
-    notes: [{ text: "Welcome Note\nSeeded in the browser." }],
-    schemaVersion: 7,
-  };
-
-  const files: Record<string, Uint8Array<ArrayBuffer>> = {
-    "tearleads/expectations.json": new Uint8Array(
-      encoder.encode(JSON.stringify({})),
-    ),
-    "tearleads/seed.json": new Uint8Array(
-      encoder.encode(JSON.stringify(seedSpec)),
-    ),
-  };
-  const manifest = {
-    files: Object.entries(files).map(([path, bytes]) => ({
-      bytes: bytes.length,
-      path,
-      sha256: sha256Hex(bytes),
-    })),
-  };
-  files["manifest.json"] = new Uint8Array(
-    encoder.encode(JSON.stringify(manifest)),
-  );
-
-  return async (relativePath) => {
-    const bytes = files[relativePath];
-    if (!bytes) {
-      throw new Error(`Missing synthetic Continuity asset: ${relativePath}`);
-    }
-    return new Uint8Array(bytes);
-  };
-}
 
 test("runBrowserContinuitySeed seeds documents and folders, shares with peer idempotently, and respects moved folders", async () => {
   useTestApiAppHandlers();

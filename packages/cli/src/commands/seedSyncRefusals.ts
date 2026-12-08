@@ -5,6 +5,7 @@ import {
   type SeedSyncRefusalsLocalInput,
   SYNC_REFUSALS_NAMESPACE,
   seedSyncRefusalsLocalState,
+  seedSyncRefusalsRemote,
 } from "@tearleads/app-domain/seed";
 import type { BackupSummary } from "@tearleads/client-sdk";
 import {
@@ -19,10 +20,7 @@ import {
 import type { CommandInput, SeedSyncRefusalsOptions } from "../cliContext";
 import { legalTermsAgreement } from "../legalTerms";
 import { printable } from "../printable";
-import {
-  type SeedSyncRefusalsRemoteResult,
-  seedSyncRefusalsRemote,
-} from "../seedSyncRefusalsRemote";
+import { cliSeedAccounts } from "../seedAccounts";
 import type { CliSession } from "../session";
 import { syncAccountForBackup } from "../syncAccountForBackup";
 import { apiBaseUrl, requireCredential, withCredential } from "./account";
@@ -35,7 +33,7 @@ function defaultRefusalsBackupFileName(createdAt: string): string {
 async function resolveLocalSeedTarget(
   session: CliSession,
   input: CommandInput,
-  remote: SeedSyncRefusalsRemoteResult | null,
+  remote: Awaited<ReturnType<typeof seedSyncRefusalsRemote>> | null,
 ): Promise<SeedSyncRefusalsLocalInput & { readonly placedInRoot: boolean }> {
   if (remote) {
     return {
@@ -136,8 +134,11 @@ export async function seedSyncRefusals(input: CommandInput): Promise<void> {
         ? null
         : await session.tracer.span("seed remote sync refusals", () =>
             seedSyncRefusalsRemote(session, {
-              agreeToLegalTerms: legalTermsAgreement(input),
-              apiBaseUrl: apiBaseUrl(input),
+              accounts: cliSeedAccounts({
+                agreeToLegalTerms: legalTermsAgreement(input),
+                apiBaseUrl: apiBaseUrl(input),
+                tracer: session.tracer,
+              }),
               organizationId: input.organizationId,
             }),
           );

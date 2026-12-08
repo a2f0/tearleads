@@ -83,3 +83,33 @@ export async function expectFolderRecords(
     }
   }
 }
+
+/** The folder's one note: its summary, synced text, and distinct writers. */
+export async function readFolderNoteFromOpened(
+  sdk: Tearleads,
+  opened: Awaited<ReturnType<typeof readFolderDocuments>>,
+) {
+  const notes = opened.filter(
+    ({ snapshot }) => snapshot.documentKind === "note",
+  );
+  expect(notes).toHaveLength(1);
+  const [found] = notes;
+  if (!found?.row.documentId) throw new Error("Missing the folder note.");
+  const attribution = await sdk.containerContents.loadDocumentEditAttribution(
+    found.row.documentId,
+  );
+  return {
+    row: found.row,
+    text: found.snapshot.text,
+    writers: new Set(
+      attribution?.segments.map(({ writerUserId }) => writerUserId),
+    ),
+  };
+}
+
+export async function readFolderNote(sdk: Tearleads, folderId: string) {
+  return readFolderNoteFromOpened(
+    sdk,
+    await readFolderDocuments(sdk, folderId),
+  );
+}

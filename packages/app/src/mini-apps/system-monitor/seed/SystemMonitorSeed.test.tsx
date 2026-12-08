@@ -15,6 +15,9 @@ afterEach(async () => {
   window.history.replaceState(null, "", "/");
 }, MOCK_SERVER_RESET_TIMEOUT_MS);
 
+const FAMILY_ROSTER = /Also seed the Family roster/;
+const DERIVED_COLLABORATOR = /Also have a derived collaborator share/;
+
 async function clickWindowViewMenuItem(
   view: ReturnType<typeof renderPane>,
   name: string,
@@ -54,6 +57,10 @@ test(
       ).disabled,
     ).toBe(true);
     expect(view.getByText("Sync Refusals & Recovery Fixtures")).toBeTruthy();
+    // This host cannot sign in derived accounts, so it offers neither.
+    expect(view.queryByRole("checkbox", { name: DERIVED_COLLABORATOR })).toBe(
+      null,
+    );
 
     const confirmCheckbox = view.getByRole("checkbox", {
       name: /I understand these developer fixtures modify this account/i,
@@ -188,6 +195,39 @@ test(
     expect(
       view.queryByText(/Seeded sync-refusal fixtures \(16 local fixtures\)/),
     ).toBeNull();
+
+    view.unmount();
+  },
+  PANE_ASYNC_TEST_TIMEOUT_MS,
+);
+
+test(
+  "a host that signs in derived accounts offers them unchecked, saying how many accounts each creates",
+  async () => {
+    const hostConfig = createTestHostConfig({
+      autoProvisionIdentity: true,
+      profile: APP_HOST_PROFILES.demo,
+    }).withOverrides({
+      continuityAssetsUrl: "/continuity",
+      createSeedAccountSQLiteRuntime: () => {
+        throw new Error("Opening the Seed tab starts no seed account.");
+      },
+    });
+    const view = renderPane({ hostConfig, pinSystemMonitor: false });
+
+    openSystemMonitor(view);
+    fireEvent.click(await view.findByRole("tab", { name: "Seed" }));
+
+    const roster = view.getByRole("checkbox", {
+      name: FAMILY_ROSTER,
+    }) as HTMLInputElement;
+    const collaborator = view.getByRole("checkbox", {
+      name: DERIVED_COLLABORATOR,
+    }) as HTMLInputElement;
+    expect(roster.checked).toBe(false);
+    expect(collaborator.checked).toBe(false);
+    expect(view.getByText(/creates 4 derived member accounts/)).toBeTruthy();
+    expect(view.getByText(/creates 1 account on this server/)).toBeTruthy();
 
     view.unmount();
   },

@@ -18,11 +18,9 @@ import { useLog } from "../logging/LogProvider";
 import { useDiagnosticBreadcrumb } from "../logging/useDiagnosticBreadcrumb";
 import { useTearleads, useTearleadsRuntime } from "../sdk/TearleadsProvider";
 import { useSyncMode } from "../sync-mode/SyncModeProvider";
-import {
-  type BrowserSeedOutcome,
-  runBrowserContinuitySeed,
-  runBrowserSyncRefusalsSeed,
-} from "./browserSeedExecution";
+import { runBrowserContinuitySeed } from "./browserSeedExecution";
+import type { BrowserSeedOutcome } from "./browserSeedOutcome";
+import { runBrowserSyncRefusalsSeed } from "./browserSyncRefusalsSeed";
 import {
   INITIAL_SEED_RUNNER_STATE,
   isSeedRunnerBusy,
@@ -36,13 +34,18 @@ import {
   createSeedRunTraceEmitter,
   type SeedRunTraceEmitter,
 } from "./seedRunTrace";
+import { type SeedAccounts, useSeedAccounts } from "./useSeedAccounts";
 
 export interface StartContinuitySeedOptions {
+  /** Also seed the roster: derived member accounts and their additions. */
+  readonly includeRoster?: boolean | undefined;
   readonly peerLabel?: string | undefined;
   readonly shareFoldersWithUserId?: string | null | undefined;
 }
 
 export interface StartSyncRefusalsSeedOptions {
+  /** Also have a derived collaborator account share a folder read-only. */
+  readonly includeCollaborator?: boolean | undefined;
   readonly includeRemote?: boolean | undefined;
 }
 
@@ -53,6 +56,10 @@ export interface SeedRunnerContextValue {
   readonly cancel: () => void;
   readonly continuityAssetsAvailable: boolean;
   readonly continuityBlockedReason: string | null;
+  /** Why seed accounts cannot run now; null when they can. */
+  readonly derivedAccountsBlockedReason: string | null;
+  /** Whether this host can sign in the accounts a seed derives. */
+  readonly derivedAccountsSupported: boolean;
   readonly peerSharingSupported: boolean;
   readonly reset: () => void;
   readonly startContinuitySeed: (options?: StartContinuitySeedOptions) => void;
@@ -287,10 +294,27 @@ function useSeedRunLauncher(
   );
 }
 
+/** One run's derived accounts when the run asked for them and they can run. */
+function runAccounts(
+  accounts: SeedAccounts,
+  requested: boolean | undefined,
+  signal: AbortSignal,
+) {
+  if (!requested) return null;
+  const created = accounts.create(signal);
+  if (!created) {
+    throw new Error(
+      accounts.blockedReason ?? "Seed accounts are not available here.",
+    );
+  }
+  return created;
+}
+
 function useSeedActions(
   activeRunRef: RefObject<ActiveSeedRun | null>,
   dispatch: Dispatch<SeedRunnerEvent>,
   preconditions: ReturnType<typeof useSeedPreconditions>,
+  accounts: SeedAccounts,
 ) {
   const sdk = useTearleads();
   const { syncEnabled } = useSyncMode();
@@ -308,13 +332,18 @@ function useSeedActions(
       startRun(
         "continuity",
         "Downloading Continuity dataset",
-        (runId, signal, trace) =>
+        async (runId, signal, trace) =>
           runBrowserContinuitySeed({
             continuityAssetsUrl,
             log,
             onProgress: (update) =>
               dispatch({ ...update, runId, type: "progress" }),
             peerLabel: options.peerLabel,
+            rosterAccounts: runAccounts(
+              accounts,
+              options.includeRoster,
+              signal,
+            ),
             sdk,
             shareFoldersWithUserId: options.shareFoldersWithUserId,
             signal,
@@ -322,7 +351,7 @@ function useSeedActions(
           }),
       );
     },
-    [dispatch, log, preconditions, sdk, startRun],
+    [accounts, dispatch, log, preconditions, sdk, startRun],
   );
 
   const startSyncRefusalsSeed = useCallback(
@@ -337,8 +366,11 @@ function useSeedActions(
         includeRemote
           ? "Seeding remote sync-refusal fixtures"
           : "Seeding local sync-refusal fixtures",
-        (runId, signal, trace) =>
+        async (runId, signal, trace) =>
           runBrowserSyncRefusalsSeed({
+            collaboratorAccounts: includeRemote
+              ? runAccounts(accounts, options.includeCollaborator, signal)
+              : null,
             getConfiguredSyncEnabled: () => syncEnabledRef.current,
             includeRemote,
             log,
@@ -350,7 +382,7 @@ function useSeedActions(
           }),
       );
     },
-    [dispatch, log, preconditions, sdk, startRun],
+    [accounts, dispatch, log, preconditions, sdk, startRun],
   );
 
   const cancel = useCallback(() => {
@@ -390,8 +422,9 @@ export function SeedRunnerProvider({
     activeRunRef,
     dispatch,
   );
+  const accounts = useSeedAccounts();
   const { cancel, reset, startContinuitySeed, startSyncRefusalsSeed } =
-    useSeedActions(activeRunRef, dispatch, preconditions);
+    useSeedActions(activeRunRef, dispatch, preconditions, accounts);
 
   const value = useMemo<SeedRunnerContextValue>(
     () => ({
@@ -401,6 +434,8 @@ export function SeedRunnerProvider({
       cancel,
       continuityAssetsAvailable: preconditions.continuityAssetsAvailable,
       continuityBlockedReason: preconditions.continuityBlockedReason,
+      derivedAccountsBlockedReason: accounts.blockedReason,
+      derivedAccountsSupported: accounts.supported,
       peerSharingSupported: preconditions.peerSharingSupported,
       reset,
       startContinuitySeed,
@@ -413,6 +448,7 @@ export function SeedRunnerProvider({
       verifiedPeerUserId,
     }),
     [
+      accounts,
       cancel,
       preconditions,
       reset,

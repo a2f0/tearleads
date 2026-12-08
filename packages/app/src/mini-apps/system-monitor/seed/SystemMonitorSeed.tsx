@@ -122,9 +122,53 @@ function SeedRunStatusBanner({
   }
 }
 
+/** What a host can do with the accounts a seed derives from the owner's key. */
+interface DerivedAccountsAvailability {
+  readonly blockedReason: string | null;
+  readonly supported: boolean;
+}
+
+/**
+ * An opt-in that creates accounts on the server, so it starts unchecked and
+ * says how many. Hidden where the host cannot sign them in.
+ */
+function DerivedAccountsOption({
+  availability,
+  checked,
+  disabled,
+  label,
+  onChange,
+}: {
+  readonly availability: DerivedAccountsAvailability;
+  readonly checked: boolean;
+  readonly disabled: boolean;
+  readonly label: string;
+  readonly onChange: (checked: boolean) => void;
+}) {
+  const checkboxId = useId();
+  if (!availability.supported) return null;
+  return (
+    <>
+      <label className="system-monitor-seed-option" htmlFor={checkboxId}>
+        <MiniAppCheckbox
+          checked={checked && availability.blockedReason === null}
+          disabled={disabled || availability.blockedReason !== null}
+          id={checkboxId}
+          onChange={(event) => onChange(event.currentTarget.checked)}
+        />
+        <span>{label}</span>
+      </label>
+      {availability.blockedReason ? (
+        <p className="system-monitor-seed-note">{availability.blockedReason}</p>
+      ) : null}
+    </>
+  );
+}
+
 function SyncRefusalsSeedSection({
   canRunLocalOnly,
   canRunRemote,
+  derivedAccounts,
   isRunning,
   localBlockedReason,
   onStart,
@@ -133,13 +177,20 @@ function SyncRefusalsSeedSection({
 }: {
   readonly canRunLocalOnly: boolean;
   readonly canRunRemote: boolean;
+  readonly derivedAccounts: DerivedAccountsAvailability;
   readonly isRunning: boolean;
   readonly localBlockedReason: string | null;
-  readonly onStart: (includeRemote: boolean) => void;
+  readonly onStart: (
+    includeRemote: boolean,
+    includeCollaborator: boolean,
+  ) => void;
   readonly remoteBlockedReason: string | null;
   readonly requiresConfirmation: boolean;
 }) {
   const [confirmed, setConfirmed] = useState(false);
+  const [withCollaborator, setWithCollaborator] = useState(false);
+  const includeCollaborator =
+    withCollaborator && derivedAccounts.blockedReason === null;
   const confirmCheckboxId = useId();
   const allowed = !requiresConfirmation || confirmed;
 
@@ -154,6 +205,13 @@ function SyncRefusalsSeedSection({
         Explorer, Outgoing, Recovery, Document Info, and Sync Status can be
         inspected directly in this pane.
       </p>
+      <DerivedAccountsOption
+        availability={derivedAccounts}
+        checked={withCollaborator}
+        disabled={isRunning}
+        label="Also have a derived collaborator share a read-only folder with you (creates 1 account on this server; Seed Sync Refusals only)"
+        onChange={setWithCollaborator}
+      />
       {requiresConfirmation ? (
         <label
           className="system-monitor-seed-option"
@@ -180,13 +238,13 @@ function SyncRefusalsSeedSection({
       <MiniAppActions>
         <MiniAppButton
           disabled={!canRunRemote || !allowed}
-          onClick={() => onStart(true)}
+          onClick={() => onStart(true, includeCollaborator)}
         >
           Seed Sync Refusals
         </MiniAppButton>
         <MiniAppButton
           disabled={!canRunLocalOnly || !allowed}
-          onClick={() => onStart(false)}
+          onClick={() => onStart(false, false)}
         >
           Seed Local Fixtures Only
         </MiniAppButton>
@@ -199,6 +257,7 @@ function ContinuitySeedSection({
   blockedReason,
   canRun,
   continuityAssetsAvailable,
+  derivedAccounts,
   isRunning,
   onStart,
   peerLabel,
@@ -209,14 +268,19 @@ function ContinuitySeedSection({
   readonly blockedReason: string | null;
   readonly canRun: boolean;
   readonly continuityAssetsAvailable: boolean;
+  readonly derivedAccounts: DerivedAccountsAvailability;
   readonly isRunning: boolean;
-  readonly onStart: (shareFoldersWithUserId: string | null) => void;
+  readonly onStart: (
+    shareFoldersWithUserId: string | null,
+    includeRoster: boolean,
+  ) => void;
   readonly peerLabel: string;
   readonly peerSharingSupported: boolean;
   readonly peerUserId: string | null;
   readonly requiresConfirmation: boolean;
 }) {
   const [shareWithPeer, setShareWithPeer] = useState(true);
+  const [withRoster, setWithRoster] = useState(false);
   const [confirmed, setConfirmed] = useState(false);
   const shareCheckboxId = useId();
   const confirmCheckboxId = useId();
@@ -250,6 +314,15 @@ function ContinuitySeedSection({
           </span>
         </label>
       ) : null}
+      {continuityAssetsAvailable ? (
+        <DerivedAccountsOption
+          availability={derivedAccounts}
+          checked={withRoster}
+          disabled={isRunning}
+          label="Also seed the Family roster: creates 4 derived member accounts on this server, adds them to the Family group, and has them make their edits to the shared folders"
+          onChange={setWithRoster}
+        />
+      ) : null}
       {requiresConfirmation && continuityAssetsAvailable ? (
         <label
           className="system-monitor-seed-option"
@@ -273,7 +346,10 @@ function ContinuitySeedSection({
         <MiniAppButton
           disabled={!canRun || !allowed || waitingForPeerShare}
           onClick={() =>
-            onStart(peerSharingSupported && shareWithPeer ? peerUserId : null)
+            onStart(
+              peerSharingSupported && shareWithPeer ? peerUserId : null,
+              withRoster && derivedAccounts.blockedReason === null,
+            )
           }
         >
           Seed Continuity Dataset
@@ -295,6 +371,8 @@ export function SystemMonitorSeed() {
     cancel,
     continuityAssetsAvailable,
     continuityBlockedReason,
+    derivedAccountsBlockedReason,
+    derivedAccountsSupported,
     peerSharingSupported,
     reset,
     startContinuitySeed,
@@ -306,6 +384,10 @@ export function SystemMonitorSeed() {
   } = useSeedRunner();
 
   const isRunning = isSeedRunnerBusy(state);
+  const derivedAccounts = {
+    blockedReason: derivedAccountsBlockedReason,
+    supported: derivedAccountsSupported,
+  };
 
   return (
     <div className="system-monitor-seed">
@@ -315,9 +397,14 @@ export function SystemMonitorSeed() {
         blockedReason={continuityBlockedReason}
         canRun={canRunContinuity}
         continuityAssetsAvailable={continuityAssetsAvailable}
+        derivedAccounts={derivedAccounts}
         isRunning={isRunning}
-        onStart={(shareFoldersWithUserId) =>
-          startContinuitySeed({ peerLabel, shareFoldersWithUserId })
+        onStart={(shareFoldersWithUserId, includeRoster) =>
+          startContinuitySeed({
+            includeRoster,
+            peerLabel,
+            shareFoldersWithUserId,
+          })
         }
         peerLabel={peerLabel}
         peerSharingSupported={peerSharingSupported}
@@ -328,9 +415,12 @@ export function SystemMonitorSeed() {
       <SyncRefusalsSeedSection
         canRunLocalOnly={canRunSyncRefusalsLocalOnly}
         canRunRemote={canRunSyncRefusalsRemote}
+        derivedAccounts={derivedAccounts}
         isRunning={isRunning}
         localBlockedReason={syncRefusalsLocalBlockedReason}
-        onStart={(includeRemote) => startSyncRefusalsSeed({ includeRemote })}
+        onStart={(includeRemote, includeCollaborator) =>
+          startSyncRefusalsSeed({ includeCollaborator, includeRemote })
+        }
         remoteBlockedReason={syncRefusalsRemoteBlockedReason}
         requiresConfirmation={requiresConfirmation}
       />
