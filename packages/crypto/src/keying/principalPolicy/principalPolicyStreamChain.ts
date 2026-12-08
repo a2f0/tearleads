@@ -121,14 +121,19 @@ export async function verifyOversizedPolicyChainInCore(
   const { previousStates, currentState } = chain;
   const version = isObject(currentState) ? currentState.version : undefined;
 
+  // Non-array `previousStates`: refuse via core with `invalid_shape`.
   if (!Array.isArray(previousStates)) {
     return refuseChainShapeInCore(chain, previousStates, version, false);
   }
+  // Length != `currentState.version`: pass mismatched shape so core refuses
+  // with `missing_dependency` after checking signer keys.
   if (typeof version !== "number" || previousStates.length + 1 !== version) {
     const wrongPrevious = version === 1 ? [null] : [];
     return refuseChainShapeInCore(chain, wrongPrevious, version, false);
   }
 
+  // Missing entry at index 0: pass `[null]` at version 2 so core validates
+  // signer keys and external authority before refusing with `missing_dependency`.
   const missingIndex = previousStates.findIndex((entry) => !entry);
   if (missingIndex === 0) {
     return refuseChainShapeInCore(chain, [null], 2, true);
@@ -177,6 +182,8 @@ export async function verifyOversizedPolicyChainInCore(
     return throwCoreRefusal(walked.refusal);
   }
 
+  // Post-signature order matches `verify_principal_policy`: discharge
+  // signatures first, then expectedReference, localCheckpoint, currentArtifacts.
   const normalizedChain = await settleKeyingOutcome(
     walked.obligations,
     { case: "value", value: walked.page.entries },

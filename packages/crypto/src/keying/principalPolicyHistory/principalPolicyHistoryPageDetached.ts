@@ -210,6 +210,8 @@ export function prepareDetachedPageRun(input: {
   const useDetachedKeys =
     evidence.forceDetachedKeys ||
     evidence.inlineKeyBytes > DETACHED_KEY_THRESHOLD;
+  // Detached signer-key handles are single-use to prevent cross-request replay,
+  // so oversized key sets re-stream per detached entry run.
   const detachedSignerKeys = useDetachedKeys
     ? streamDetachedSignerKeys(evidence.rawSignerPublicKeys)
     : undefined;

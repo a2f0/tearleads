@@ -1,5 +1,6 @@
 import { afterEach, beforeAll, expect, mock, spyOn, test } from "bun:test";
 import { principalKeyingClient } from "../core/principalKeyingClient";
+import { verifyBundleHistoryInCore } from "../principalPolicyHistory/principalPolicyBundleHistoryCrossing";
 import { createPrincipalPolicyHistoryVerifier } from "../principalPolicyHistory/principalPolicyHistory";
 import { historyHead } from "../principalPolicyHistory/principalPolicyHistoryTestFixtures";
 import {
@@ -256,4 +257,96 @@ test("oversized multi-entry bundles enforce reference, checkpoint, missing-entry
     ),
   ).toEqual({ ok: true });
   expect(stepped.mock.calls.length).toBeGreaterThan(1);
+});
+
+test("sparse bundle-history holes, oversize signed states, and signature-before-reference parity", async () => {
+  const [entry] = await world.signed({});
+  if (!entry) throw new Error("missing entry");
+  const signer = {
+    userId: world.admin.userId,
+    signingKeyFingerprint: world.admin.signingKeyFingerprint,
+    signingPublicKey: publicKeyOf(world.admin),
+  };
+
+  // Sparse array hole in bundle history must be forwarded to core and refused,
+  // never silently skipped.
+  const sparse: (typeof entry)[] = new Array(2);
+  sparse[1] = entry;
+  expect(() =>
+    verifyBundleHistoryInCore(
+      {
+        principalType: entry.state.principalType,
+        principalId: entry.state.principalId,
+        indexRootHash: "00".repeat(32),
+      },
+      sparse,
+    ),
+  ).toThrow("principal policy chain entry must be an object");
+
+  // Signed state exceeding the request bound routes through `stateOversize`
+  // and refuses via core `invalid_shape`, while invalid signer keys still
+  // refuse ahead of it.
+  const oversizeState = {
+    ...entry.state,
+    signerDeviceId: "x".repeat(600_000),
+  };
+  const oversizeSnapshot = {
+    previousStates: [],
+    currentState: oversizeState,
+    currentProjection: entry.projection,
+    currentGrants: entry.grants,
+  };
+  expect(
+    await answerOf(
+      verifyPrincipalPolicySnapshot({
+        snapshot: oversizeSnapshot,
+        signerPublicKeys: [signer],
+      }),
+    ),
+  ).toEqual({
+    ok: false,
+    code: "invalid_shape",
+    message: "principal state is larger than a keying request carries",
+  });
+  expect(
+    await answerOf(
+      verifyPrincipalPolicySnapshot({
+        snapshot: oversizeSnapshot,
+        signerPublicKeys: [
+          { ...signer, signingKeyFingerprint: "00".repeat(32) },
+        ],
+      }),
+    ),
+  ).toEqual({
+    ok: false,
+    code: "signer_mismatch",
+    message:
+      "principal policy signer key fingerprint does not match public key",
+  });
+
+  // Oversized chain with both a bad signature and a mismatched expectedReference
+  // refuses with `signature_mismatch` (matching single-request `verify_principal_policy`).
+  const { signer: chainSigner, bundle } = await chainOf(59);
+  const badRef = {
+    principalType: bundle.currentState.principalType,
+    principalId: bundle.currentState.principalId,
+    version: 1,
+    keyEpoch: 1,
+    stateHash: "00".repeat(32),
+    keyFingerprint: "00".repeat(32),
+  };
+  const { value: badSigResult } = await withPolicySignaturesSaidTo(false, () =>
+    answerOf(
+      verifyPrincipalPolicyBundle({
+        bundle,
+        signerPublicKeys: [chainSigner],
+        expectedReference: badRef,
+      }),
+    ),
+  );
+  expect(badSigResult).toEqual({
+    ok: false,
+    code: "signature_mismatch",
+    message: "principal policy state signature verification failed",
+  });
 });

@@ -278,3 +278,23 @@ pub(super) fn take_detached_payload_hash(value: JsValue<'_>) -> KeyingResult<Str
         _ => refuse_error(MISSING),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn summary_eviction_preserves_active_carry() {
+        let mut store = StepStore::new();
+        let carry_id = store.insert(StoredEntry::Carry(CarryState::Payload(vec![1, 2, 3])));
+        for _ in 0..(MAX_STORED_ENTRIES + 5) {
+            let _ = store.insert(StoredEntry::Summary(DetachedSummary::PayloadHash(
+                String::new(),
+            )));
+        }
+        assert!(matches!(
+            store.take(carry_id),
+            Some(StoredEntry::Carry(CarryState::Payload(_)))
+        ));
+    }
+}
