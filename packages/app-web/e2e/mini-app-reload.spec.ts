@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { createFirstIdentity } from "./createFirstIdentity";
+import { apiResponse } from "./signedInGetInfo";
 import { SIGNED_IN_APP_URL } from "./signedInServer";
 
 test.use({ baseURL: SIGNED_IN_APP_URL, viewport: { width: 390, height: 844 } });
@@ -10,11 +11,17 @@ for (const app of ["explorer", "contacts", "notes"] as const) {
     page,
   }) => {
     test.setTimeout(90_000);
+    const signedIn = apiResponse(page, "POST", /^\/auth\/verify$/u);
     await page.goto("/app/explorer");
     await createFirstIdentity(page);
+    // Reload only once first launch has settled: signed in, with the folders
+    // and self contact it created on the server. A reload during registration
+    // or sign-in can leave the page signed out, and the self contact without
+    // the name the contacts check below looks for.
+    await signedIn;
     await expect(
-      page.getByRole("button", { name: "Actions for Contacts" }),
-    ).toBeVisible({ timeout: 30_000 });
+      page.getByRole("button", { name: "All changes synced", exact: true }),
+    ).toBeVisible({ timeout: 60_000 });
     await page.goto(`/app/${app}`);
     const content =
       app === "explorer"
