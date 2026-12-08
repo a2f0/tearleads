@@ -1,17 +1,12 @@
 import { execFileSync } from "node:child_process";
-import { readFile } from "node:fs/promises";
 import { cpus } from "node:os";
-import { resolve } from "node:path";
 import { loadLocalWasmTransport } from "@tearleads/core/bun";
 import { repositoryRoot } from "../reportFiles";
 import type { JsBaseline } from "./ledger";
-import type {
-  RustCoreOperationBenchmark,
-  RustCoreRunEntry,
-  RustCoreWasmSize,
-} from "./schema";
+import type { RustCoreOperationBenchmark, RustCoreRunEntry } from "./schema";
 import { measureMedianOpMs, speedupOver, summarizeRunTotals } from "./stats";
 import type { BenchmarkSuite, OperationSpec } from "./suite";
+import { readWasmMetrics } from "./wasmInit";
 
 export interface RunRustCoreBenchmarksOptions {
   readonly id: string;
@@ -33,34 +28,6 @@ function currentRevision(): string {
     cwd: repositoryRoot,
     encoding: "utf8",
   }).trim();
-}
-
-async function readWasmSize(): Promise<RustCoreWasmSize> {
-  const wasmPath = resolve(
-    repositoryRoot,
-    "packages/core/pkg/tearleads_wasm_bg.wasm",
-  );
-  let raw: Buffer;
-  try {
-    raw = await readFile(wasmPath);
-  } catch (error) {
-    if (
-      typeof error === "object" &&
-      error !== null &&
-      "code" in error &&
-      error.code === "ENOENT"
-    ) {
-      throw new Error(
-        `Missing built WASM artifact at ${wasmPath}. Run: bun run --filter @tearleads/core build`,
-      );
-    }
-    throw error;
-  }
-  const gzipped = Bun.gzipSync(new Uint8Array(raw));
-  return {
-    rawBytes: raw.byteLength,
-    gzipBytes: gzipped.byteLength,
-  };
 }
 
 function assertMigratedSpecIsRecordable(
@@ -153,8 +120,13 @@ async function measureSpec(
 export async function runRustCoreBenchmarks(
   options: RunRustCoreBenchmarksOptions,
 ): Promise<RustCoreRunEntry> {
+  const wasmMetrics = await readWasmMetrics(Math.min(options.samples, 5));
+  const wasm = {
+    rawBytes: wasmMetrics.rawBytes,
+    gzipBytes: wasmMetrics.gzipBytes,
+    ...(wasmMetrics.initMs === undefined ? {} : { initMs: wasmMetrics.initMs }),
+  };
   const transport = await loadLocalWasmTransport();
-  const wasm = await readWasmSize();
   const prepared: PreparedSuite[] = [];
   for (const suite of options.suites) {
     prepared.push({ suite, specs: await suite.prepare({ transport }) });

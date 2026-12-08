@@ -326,6 +326,33 @@ describe("rustCore metrics", () => {
         rustWasmMs: null,
         speedup: null,
       });
+
+      const withInitPath = join(dir, "with-init.json");
+      const baseWithInit = ledgerOf([operation({ id: "op" })]);
+      await writeFile(
+        withInitPath,
+        JSON.stringify({
+          ...baseWithInit,
+          runs: baseWithInit.runs.map((run) => ({
+            ...run,
+            wasm: { ...run.wasm, initMs: 11.5 },
+          })),
+        }),
+        "utf8",
+      );
+      const loadedWithInit = await loadRustCoreBenchmarks(withInitPath);
+      expect(loadedWithInit.runs[0]?.wasm.initMs).toBe(11.5);
+
+      await refusal(
+        {
+          ...baseWithInit,
+          runs: baseWithInit.runs.map((run) => ({
+            ...run,
+            wasm: { ...run.wasm, initMs: -0.5 },
+          })),
+        },
+        "Expected non-negative finite number at",
+      );
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

@@ -4,6 +4,8 @@ import { DEFAULT_LEDGER_PATH, parseCliArgs } from "./cli";
 test("an unrecorded run needs no arguments", () => {
   expect(parseCliArgs([])).toEqual({
     record: false,
+    native: false,
+    ffiProfile: false,
     id: "unrecorded",
     label: "Unrecorded run",
     samples: 7,
@@ -11,8 +13,25 @@ test("an unrecorded run needs no arguments", () => {
     suiteIds: [],
   });
   expect(
-    parseCliArgs(["--samples", "3", "--suite", "hash", "--suite", "pqc"]),
-  ).toMatchObject({ samples: 3, suiteIds: ["hash", "pqc"] });
+    parseCliArgs([
+      "--samples",
+      "3",
+      "--suite",
+      "hash",
+      "--suite",
+      "pqc",
+      "--native",
+    ]),
+  ).toMatchObject({
+    samples: 3,
+    suiteIds: ["hash", "pqc"],
+    native: true,
+    ffiProfile: false,
+  });
+  expect(parseCliArgs(["--ffi-profile", "--native"])).toMatchObject({
+    ffiProfile: true,
+    native: true,
+  });
 });
 
 test("a recorded run names itself and measures every suite", () => {
@@ -34,6 +53,15 @@ test("a recorded run names itself and measures every suite", () => {
   expect(() =>
     parseCliArgs(["--record", "--id", "x", "--label", "y", "--suite", "hash"]),
   ).toThrow("measures every suite");
+  expect(() =>
+    parseCliArgs(["--record", "--id", "x", "--label", "y", "--native"]),
+  ).toThrow("writes the WASM ledger only");
+  expect(() =>
+    parseCliArgs(["--record", "--id", "x", "--label", "y", "--ffi-profile"]),
+  ).toThrow("writes the WASM ledger only");
+  expect(() => parseCliArgs(["--ffi-profile", "--suite", "hash"])).toThrow(
+    "fixed boundary suite",
+  );
 });
 
 test("the backend is declared per operation, not on the command line", () => {

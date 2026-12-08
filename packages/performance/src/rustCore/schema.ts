@@ -54,6 +54,8 @@ export interface RustCoreOperationBenchmark {
 export interface RustCoreWasmSize {
   readonly rawBytes: number;
   readonly gzipBytes: number;
+  /** Median cold `new WebAssembly.Module` + `initSync` time in ms, when measured. */
+  readonly initMs?: number;
 }
 
 export interface RustCoreRuntimeInfo {

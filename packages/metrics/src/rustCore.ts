@@ -35,6 +35,7 @@ export interface RustCoreOperationBenchmark {
 export interface RustCoreWasmSize {
   readonly rawBytes: number;
   readonly gzipBytes: number;
+  readonly initMs?: number;
 }
 
 export interface RustCoreRuntimeInfo {
@@ -214,6 +215,18 @@ function parseRunEntry(value: unknown, path: string): RustCoreRunEntry {
     parseOperation(item, suiteIds, `${path}.operations[${idx}]`),
   );
 
+  const initMsRaw = field(wasmRec, "initMs");
+  if (
+    initMsRaw !== undefined &&
+    (typeof initMsRaw !== "number" ||
+      !Number.isFinite(initMsRaw) ||
+      initMsRaw < 0)
+  ) {
+    throw new Error(
+      `Expected non-negative finite number at ${path}.wasm.initMs`,
+    );
+  }
+
   return {
     id: requireString(rec, "id", path),
     label: requireString(rec, "label", path),
@@ -229,6 +242,7 @@ function parseRunEntry(value: unknown, path: string): RustCoreRunEntry {
     wasm: {
       rawBytes: requireNumber(wasmRec, "rawBytes", `${path}.wasm`),
       gzipBytes: requireNumber(wasmRec, "gzipBytes", `${path}.wasm`),
+      ...(initMsRaw === undefined ? {} : { initMs: initMsRaw }),
     },
     geoMeanSpeedup: requireNumber(rec, "geoMeanSpeedup", path),
     activeGeoMeanSpeedup: requireNumber(rec, "activeGeoMeanSpeedup", path),
