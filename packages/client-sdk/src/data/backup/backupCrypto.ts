@@ -28,6 +28,9 @@ export interface BackupChunkOpenInput {
 /**
  * Host-supplied synchronous `.tbu` v19 chunk AEAD cipher (e.g. hardware-
  * accelerated native Rust AES-256-GCM via `@tearleads/core/native`).
+ *
+ * `input.key` is a live 32-byte buffer that is zeroed on completion or failure;
+ * implementations must not retain or copy `input.key` past the synchronous call.
  */
 export interface BackupChunkCipher {
   open(input: BackupChunkOpenInput): BlobBytes;
@@ -138,6 +141,21 @@ function buildBackupChunkAad(
   return copyToArrayBufferBytes(response.aad);
 }
 
+function isNonAuthChunkCipherError(error: unknown): boolean {
+  if (typeof error !== "object" || error === null) {
+    return false;
+  }
+  const kind = Reflect.get(error, "kind");
+  // Host/runtime failures propagate intact; `"crypto"` and untyped auth errors
+  // map to the standard wrong-password/corrupt-file error like WebCrypto.
+  return (
+    kind === "unavailable" ||
+    kind === "busy" ||
+    kind === "panic" ||
+    kind === "io"
+  );
+}
+
 export async function encryptBackupChunk(input: {
   readonly baseIv: Uint8Array;
   readonly chunkHeaderBytes: Uint8Array;
@@ -150,16 +168,14 @@ export async function encryptBackupChunk(input: {
     if (input.key.isWiped()) {
       throw new Error("Backup encryption key has been wiped.");
     }
-    return copyToArrayBufferBytes(
-      input.key.chunkCipher.seal({
-        baseIv: input.baseIv,
-        chunkHeaderBytes: input.chunkHeaderBytes,
-        chunkIndex: input.chunkIndex,
-        fileHeaderBytes: input.fileHeaderBytes,
-        key: input.key.key,
-        plaintext: input.plaintext,
-      }),
-    );
+    return input.key.chunkCipher.seal({
+      baseIv: input.baseIv,
+      chunkHeaderBytes: input.chunkHeaderBytes,
+      chunkIndex: input.chunkIndex,
+      fileHeaderBytes: input.fileHeaderBytes,
+      key: input.key.key,
+      plaintext: input.plaintext,
+    });
   }
   const aad = buildBackupChunkAad(
     input.fileHeaderBytes,
@@ -191,17 +207,18 @@ export async function decryptBackupChunk(input: {
       throw new Error("Backup encryption key has been wiped.");
     }
     try {
-      return copyToArrayBufferBytes(
-        input.key.chunkCipher.open({
-          baseIv: input.baseIv,
-          chunkHeaderBytes: input.chunkHeaderBytes,
-          chunkIndex: input.chunkIndex,
-          ciphertext: input.ciphertext,
-          fileHeaderBytes: input.fileHeaderBytes,
-          key: input.key.key,
-        }),
-      );
+      return input.key.chunkCipher.open({
+        baseIv: input.baseIv,
+        chunkHeaderBytes: input.chunkHeaderBytes,
+        chunkIndex: input.chunkIndex,
+        ciphertext: input.ciphertext,
+        fileHeaderBytes: input.fileHeaderBytes,
+        key: input.key.key,
+      });
     } catch (error) {
+      if (isNonAuthChunkCipherError(error)) {
+        throw error;
+      }
       throw new Error("Backup password is incorrect or the file is corrupt.", {
         cause: error,
       });

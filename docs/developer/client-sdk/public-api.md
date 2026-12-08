@@ -752,7 +752,9 @@ chunk header as AES-256-GCM AAD with per-chunk derived IVs. Native hosts may
 pass an optional synchronous `chunkCipher`
 ([`BackupChunkCipher`](../../../packages/client-sdk/src/data/backup/backupCrypto.ts))
 to run per-chunk IV derivation, AAD framing, and AES-256-GCM directly in native
-Rust with automatic raw-key wiping on completion or failure. Restore
+Rust; on that path raw key bytes briefly live in JS memory instead of a
+non-extractable `CryptoKey`, are wiped on completion or failure, and must not be
+retained by the cipher. Restore
 authenticates the full stream through its `END` chunk, validates DDL and
 principal identity tables, and runs a dry-run security-anchor preflight before
 writing attachment bytes or replacing SQLite tables; a purge checkpoint conflict

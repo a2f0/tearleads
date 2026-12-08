@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  BACKUP_HEADER_SIZE,
   createMemoryBlobStore,
   exportLocalBackupBytes,
   inspectBackupManifest,
@@ -207,4 +208,35 @@ test("CLI native backup cipher interoperates bidirectionally with WebCrypto and 
       (await reverseTargetBlobs.readBytes("blob-native-1")) ?? new Uint8Array(),
     ),
   ).toEqual(Array.from(blobBytes));
+
+  // 5. Native cipher rejects tampered chunk header flags (AAD) and ciphertext.
+  const tamperedHeader = new Uint8Array(nativeBytes);
+  // Flip the compressed flag byte inside chunk 0's 12-byte header (offset +5).
+  tamperedHeader[BACKUP_HEADER_SIZE + 5] =
+    (tamperedHeader[BACKUP_HEADER_SIZE + 5] ?? 0) ^ 0x01;
+  await expect(
+    restoreLocalBackupBytes({
+      blobStore: createMemoryBlobStore(),
+      bytes: tamperedHeader,
+      chunkCipher: NATIVE_BACKUP_CHUNK_CIPHER,
+      execSql: (await createMigratedMemoryDb()).execSql,
+      password,
+      securityIncidents: noopSecurityIncidents,
+    }),
+  ).rejects.toThrow("Backup password is incorrect or the file is corrupt.");
+
+  const tamperedCiphertext = new Uint8Array(nativeBytes);
+  // Flip the first ciphertext byte of chunk 0 (right after the 12-byte chunk header).
+  tamperedCiphertext[BACKUP_HEADER_SIZE + 12] =
+    (tamperedCiphertext[BACKUP_HEADER_SIZE + 12] ?? 0) ^ 0xff;
+  await expect(
+    restoreLocalBackupBytes({
+      blobStore: createMemoryBlobStore(),
+      bytes: tamperedCiphertext,
+      chunkCipher: NATIVE_BACKUP_CHUNK_CIPHER,
+      execSql: (await createMigratedMemoryDb()).execSql,
+      password,
+      securityIncidents: noopSecurityIncidents,
+    }),
+  ).rejects.toThrow("Backup password is incorrect or the file is corrupt.");
 });

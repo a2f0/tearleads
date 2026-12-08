@@ -375,6 +375,11 @@ export async function encodeBackupToSink(
     version: BACKUP_FORMAT_VERSION,
   };
 
+  if (input.preparedEncryption && input.chunkCipher) {
+    throw new Error(
+      "Cannot specify both preparedEncryption and chunkCipher; pass chunkCipher to prepareBackupEncryption instead.",
+    );
+  }
   let encryption: PreparedBackupEncryption;
   let ownedKey: BackupEncryptionKey | null = null;
   if (input.preparedEncryption) {

@@ -342,5 +342,48 @@ describe("BackupChunkCipher", () => {
       }),
     ).rejects.toThrow("Backup encryption key has been wiped.");
     expect(preparedSpy.sealCalls).toEqual([]);
+
+    // Passing both preparedEncryption and chunkCipher is rejected explicitly.
+    await expect(
+      encodeBackupToSink({
+        blobs: [],
+        chunkCipher: preparedSpy.cipher,
+        createdAt: "2026-12-08T12:00:00.000Z",
+        database: sampleDatabase(),
+        missingBlobStorageKeys: [],
+        preparedEncryption: prepared,
+        sink: preparedMemory.sink,
+        source: {
+          databaseId: "db-wipe",
+          signingFingerprint: "b".repeat(64),
+          userAgent: "wipe-test",
+        },
+      }),
+    ).rejects.toThrow("Cannot specify both preparedEncryption and chunkCipher");
+
+    // Non-auth host/runtime errors propagate intact (not masked as wrong password)
+    // while still wiping the derived raw key.
+    let seenUnavailableKey: Uint8Array | null = null;
+    const unavailableError = Object.assign(
+      new Error("native library unavailable"),
+      { kind: "unavailable" },
+    );
+    await expect(
+      decodeBackupArchive({
+        chunkCipher: {
+          open(input) {
+            seenUnavailableKey = input.key;
+            throw unavailableError;
+          },
+          seal() {
+            throw unavailableError;
+          },
+        },
+        password: "right-password",
+        source: createBlobByteSource(archive),
+      }),
+    ).rejects.toThrow("native library unavailable");
+    expect(seenUnavailableKey).not.toBeNull();
+    expect(isZeroed(seenUnavailableKey ?? new Uint8Array())).toBe(true);
   });
 });
