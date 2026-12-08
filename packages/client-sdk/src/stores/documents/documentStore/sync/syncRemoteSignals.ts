@@ -90,9 +90,10 @@ export function clearConsumedRemoteUpdateSignal(
 export function handleDocumentRemoteEvents(
   state: DocumentStoreState,
   scheduleSync: () => void,
+  events: ReadonlyArray<unknown> = state.runtime.state.events,
 ): void {
-  const nextEvents = state.runtime.state.events.slice(state.lastEventCount);
-  state.lastEventCount = state.runtime.state.events.length;
+  const nextEvents = events.slice(state.lastEventCount);
+  state.lastEventCount = Math.max(state.lastEventCount, events.length);
 
   // A container the document's path cites may have moved its manifest; the
   // store cannot tell which containers this document links into, so the held

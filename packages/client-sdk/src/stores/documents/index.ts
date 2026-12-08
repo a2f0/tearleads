@@ -19,4 +19,10 @@ export {
   requestRemoteSyncsOfOwedRecords,
   requestRemoteSyncsOfRecordsSavedElsewhere,
 } from "./savedElsewhere";
+export {
+  dispatchScopeRemoteEventsToDocumentStores,
+  requestRemoteSyncsOfStoresAwaitingAttachments,
+  type ScopeDocumentConnectionState,
+  syncScopeConnectionToDocumentStores,
+} from "./scopeSignals";
 export * from "./types";

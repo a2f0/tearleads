@@ -202,6 +202,16 @@ export function findRegisteredDocumentStoreByLocalId(
   return storeKey ? (registry.storesByKey.get(storeKey) ?? null) : null;
 }
 
+export function findRegisteredDocumentStoreByDocumentId(
+  domainScope: DomainScope,
+  documentId: string,
+): DocumentStoreFacade | null {
+  const registry = documentStoreRegistriesByScope.get(domainScope);
+  if (!registry) return null;
+  const storeKey = registry.storeKeysByDocumentId.get(documentId);
+  return storeKey ? (registry.storesByKey.get(storeKey) ?? null) : null;
+}
+
 export function unregisterDocumentStoreByLocalId(
   domainScope: DomainScope,
   localId: string,

@@ -11,6 +11,7 @@ import {
   getOrCreateDocumentListingCoverage,
   requestRemoteSyncsOfOwedRecords,
   requestRemoteSyncsOfRecordsSavedElsewhere,
+  requestRemoteSyncsOfStoresAwaitingAttachments,
 } from "../../stores/documents";
 import type { LocalProjectionStore } from "../../stores/local-projection";
 import type { ReconciliationHost } from "../../sync/reconciliation";
@@ -68,6 +69,12 @@ export function createListingCoverageHost(
       // A debt another tab already settled leaves nothing to read above, and
       // this tab's open copy of that document is still the older one.
       await requestRemoteSyncsOfRecordsSavedElsewhere(domainScope, execSql);
+      // Attachment binds do not move a document's update count or access head,
+      // so a listing owes no read for bytes still missing after a gap.
+      requestRemoteSyncsOfStoresAwaitingAttachments(domainScope, {
+        onError: (message, error) =>
+          runtimeService.workflowInput().util.logError(message, error),
+      });
       // Housekeeping comes last, so its failure costs no read.
       await forgetUnheldDocumentListingReads(execSql);
       await forgetUnheldDocumentLaneListings(execSql);

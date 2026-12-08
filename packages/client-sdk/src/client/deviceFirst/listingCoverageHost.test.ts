@@ -18,6 +18,7 @@ import { getOrCreateTreeCatchUp } from "../../stores/container-contents";
 import { getOrCreateDocumentListingCoverage } from "../../stores/documents";
 import { registerDocumentStore } from "../../stores/documents/registry";
 import { registerDocumentStoreLoadedRecord } from "../../stores/documents/savedElsewhere";
+import { registerDocumentStoreScopeSignals } from "../../stores/documents/scopeSignals";
 import type { DocumentStoreFacade } from "../../stores/documents/types";
 import type { LocalProjectionStore } from "../../stores/local-projection";
 import {
@@ -154,6 +155,34 @@ test("a catch-up of another scope or an unready database asks nothing", async ()
   await hostFor({ dbStatus: "idle" }).requestOwedDocumentReads?.();
 
   expect(savedElsewhere.remoteSyncs()).toBe(0);
+});
+
+test("a catch-up asks open stores still awaiting attachment copies for a pull", async () => {
+  const untouchedStore = await openStore("untouched", LOADED);
+  const hydratedStore = await openStore("hydrated", LOADED);
+  let missingAttachmentSyncs = 0;
+  const missingStore = {
+    requestRemoteSync: () => {
+      missingAttachmentSyncs += 1;
+    },
+  } as unknown as DocumentStoreFacade;
+  registerDocumentStoreScopeSignals(missingStore, {
+    awaitsAttachmentCopy: () => true,
+    deliverRemoteEvents: () => undefined,
+    syncConnection: () => undefined,
+  });
+  registerDocumentStore(
+    domainScope,
+    "missing-attachment-store",
+    missingStore,
+    "document-missing-attachment-store",
+  );
+
+  await hostFor({}).requestOwedDocumentReads?.();
+
+  expect(missingAttachmentSyncs).toBe(1);
+  expect(untouchedStore.remoteSyncs()).toBe(0);
+  expect(hydratedStore.remoteSyncs()).toBe(0);
 });
 
 test("the catch-up asks the scope's tree crawl whether it vouches", async () => {
