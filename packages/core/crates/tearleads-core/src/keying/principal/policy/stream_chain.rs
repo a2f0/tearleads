@@ -23,8 +23,8 @@ struct TakenDiffCarry {
     prev_hash: Option<Vec<u8>>,
     curr_hash: Option<Vec<u8>>,
     after: Option<String>,
-    flag_a: bool,
-    flag_b: bool,
+    shrunk_or_dropped: bool,
+    identity_changed: bool,
 }
 
 fn take_diff_carry(is_grants: bool, value: JsValue<'_>) -> Result<TakenDiffCarry, CoreError> {
@@ -33,8 +33,8 @@ fn take_diff_carry(is_grants: bool, value: JsValue<'_>) -> Result<TakenDiffCarry
             prev_hash: None,
             curr_hash: None,
             after: None,
-            flag_a: false,
-            flag_b: false,
+            shrunk_or_dropped: false,
+            identity_changed: false,
         });
     }
     let id = parse_handle_id(value).ok_or_else(|| bad_step("invalid diff carry handle"))?;
@@ -44,26 +44,27 @@ fn take_diff_carry(is_grants: bool, value: JsValue<'_>) -> Result<TakenDiffCarry
             prev_hash,
             curr_hash,
             last_key,
-            flag_a,
-            flag_b,
+            shrunk_or_dropped,
+            identity_changed,
         }) if mode == is_grants => Ok(TakenDiffCarry {
             prev_hash,
             curr_hash,
             after: Some(last_key),
-            flag_a,
-            flag_b,
+            shrunk_or_dropped,
+            identity_changed,
         }),
         _ => Err(bad_step("unknown or mismatched diff carry handle")),
     }
 }
 
 /// Linear two-pointer merge scan over canonically sorted `prev` and `curr`
-/// chunks: sets `flag_a` on shrink/drop and `flag_b` on member identity change.
+/// chunks: sets `shrunk_or_dropped` on shrink/drop and `identity_changed` on
+/// member identity change.
 fn scan_sorted_diff(
     prev: &[Normalized<'_>],
     curr: &[Normalized<'_>],
-    flag_a: &mut bool,
-    flag_b: &mut bool,
+    shrunk_or_dropped: &mut bool,
+    identity_changed: &mut bool,
 ) {
     let mut j = 0;
     for before in prev {
@@ -76,14 +77,14 @@ fn scan_sorted_diff(
             .get(j)
             .filter(|now| compare_canonical_strings(now.key(), before.key()) == Ordering::Equal);
         match matched {
-            None => *flag_a = true,
+            None => *shrunk_or_dropped = true,
             Some(now) => {
                 if let (Normalized::Projection(b), Normalized::Projection(n)) = (before, now) {
                     if b.role == "admin" && n.role != "admin" {
-                        *flag_a = true;
+                        *shrunk_or_dropped = true;
                     }
                     if b.identity_bundle_fingerprint != n.identity_bundle_fingerprint {
-                        *flag_b = true;
+                        *identity_changed = true;
                     }
                 }
                 j += 1;
@@ -131,8 +132,8 @@ pub(super) fn step_diff(
     scan_sorted_diff(
         &prev_run.items,
         &curr_run.items,
-        &mut carry.flag_a,
-        &mut carry.flag_b,
+        &mut carry.shrunk_or_dropped,
+        &mut carry.identity_changed,
     );
     let (next_prev, final_prev) =
         step_stream_bytes(carry.prev_hash.as_deref(), &prev_run.items, more)?;
@@ -159,8 +160,8 @@ pub(super) fn step_diff(
             prev_hash: next_prev,
             curr_hash: next_curr,
             last_key: next_key.to_owned(),
-            flag_a: carry.flag_a,
-            flag_b: carry.flag_b,
+            shrunk_or_dropped: carry.shrunk_or_dropped,
+            identity_changed: carry.identity_changed,
         });
         return Ok(Ok(format_handle_json(None, "carry", id)?));
     }
@@ -168,8 +169,8 @@ pub(super) fn step_diff(
         is_grants,
         prev_root: final_prev.unwrap_or_default(),
         curr_root: final_curr.unwrap_or_default(),
-        flag_a: carry.flag_a,
-        flag_b: carry.flag_b,
+        shrunk_or_dropped: carry.shrunk_or_dropped,
+        identity_changed: carry.identity_changed,
     }));
     Ok(Ok(format_handle_json(
         None,
@@ -180,7 +181,7 @@ pub(super) fn step_diff(
 
 /// Streams a signer public-key list into a core-owned detached handle,
 /// preserving exact two-pass validation order (`validate_signer_record` then
-/// `verify_detached_signer_keys`).
+/// `verify_signer_keys`).
 pub(super) fn step_signer_keys(record: JsRecord<'_>) -> Result<KeyingResult<String>, CoreError> {
     let more = read_bool(record.get("more"))?;
     let carry_val = record.get("carry");

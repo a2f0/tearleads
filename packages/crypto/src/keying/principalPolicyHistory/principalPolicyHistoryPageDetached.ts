@@ -47,6 +47,11 @@ export type WalkPrevious =
       readonly raw: PrincipalPolicyStateChainEntry;
     };
 
+/** Cached compacted external authority across detached runs of one page. */
+export type CachedAuthority =
+  | { readonly status: "pending" }
+  | { readonly status: "ready"; readonly value: unknown };
+
 export interface DetachedPageEvidence {
   readonly principalType: unknown;
   readonly principalId: unknown;
@@ -95,19 +100,19 @@ export function collectPageSigners(
 
 function resolveAuthority(
   evidence: DetachedPageEvidence,
-  cache: { value: unknown; ready: boolean },
-): unknown {
-  if (!cache.ready) {
-    const picked = pickAuthority(evidence.rawExternalAuthority);
-    cache.value = artifactIfItFits(picked, INLINE_AUTHORITY_BUDGET)
-      ? picked
-      : compactExternalAuthorityInCore(
-          evidence.rawExternalAuthority,
-          evidence.allQuerySigners,
-        );
-    cache.ready = true;
+  cache: CachedAuthority,
+): { readonly authority: unknown; readonly nextCache: CachedAuthority } {
+  if (cache.status === "ready") {
+    return { authority: cache.value, nextCache: cache };
   }
-  return cache.value;
+  const picked = pickAuthority(evidence.rawExternalAuthority);
+  const value = artifactIfItFits(picked, INLINE_AUTHORITY_BUDGET)
+    ? picked
+    : compactExternalAuthorityInCore(
+        evidence.rawExternalAuthority,
+        evidence.allQuerySigners,
+      );
+  return { authority: value, nextCache: { status: "ready", value } };
 }
 
 function crossPreviousForDetached(
@@ -163,7 +168,6 @@ function streamEntryDiffs(
 
 function detachedRunEntry(
   rawEntry: PrincipalPolicyStateChainEntry | undefined,
-  nextRaw: PrincipalPolicyStateChainEntry | undefined,
   diffs: {
     readonly detachedProjectionDiff: string | undefined;
     readonly detachedGrantsDiff: string | undefined;
@@ -179,7 +183,7 @@ function detachedRunEntry(
     };
   }
   return streamDetachedEntry(rawEntry, {
-    queryUserIds: [signerOf(rawEntry), signerOf(nextRaw)],
+    queryUserIds: [signerOf(rawEntry)],
     ...diffs,
   });
 }
@@ -193,14 +197,14 @@ export function prepareDetachedPageRun(input: {
   readonly evidence: DetachedPageEvidence;
   readonly previous: WalkPrevious;
   readonly rawEntry: PrincipalPolicyStateChainEntry | undefined;
-  readonly nextRaw: PrincipalPolicyStateChainEntry | undefined;
   readonly latestAuthority: PrincipalStateExternalAuthority | null;
   readonly walkState: PageWalkState;
-  readonly cachedAuthority: { value: unknown; ready: boolean };
+  readonly cachedAuthority: CachedAuthority;
 }): {
   readonly artifact: ArtifactJson;
   readonly given: StreamedPolicyEntry;
   readonly protoKeys: Uint8Array[];
+  readonly nextCachedAuthority: CachedAuthority;
 } {
   const { evidence } = input;
   const useDetachedKeys =
@@ -210,13 +214,16 @@ export function prepareDetachedPageRun(input: {
     ? streamDetachedSignerKeys(evidence.rawSignerPublicKeys)
     : undefined;
   const protoKeys = useDetachedKeys ? [] : evidence.inlinePublicKeys;
-  const authority = resolveAuthority(evidence, input.cachedAuthority);
+  const { authority, nextCache } = resolveAuthority(
+    evidence,
+    input.cachedAuthority,
+  );
   const crossedPrevious = crossPreviousForDetached(
     input.previous,
     input.rawEntry,
   );
   const diffs = streamEntryDiffs(input.previous, input.rawEntry);
-  const given = detachedRunEntry(input.rawEntry, input.nextRaw, diffs);
+  const given = detachedRunEntry(input.rawEntry, diffs);
   const payload = {
     principalType: evidence.principalType,
     principalId: evidence.principalId,
@@ -236,6 +243,7 @@ export function prepareDetachedPageRun(input: {
     artifact: encodeArtifactJson(payload, STEP_BOUND),
     given,
     protoKeys,
+    nextCachedAuthority: nextCache,
   };
 }
 

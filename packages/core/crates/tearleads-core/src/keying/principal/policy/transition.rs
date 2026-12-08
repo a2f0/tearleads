@@ -230,7 +230,7 @@ fn check_policy_transition_inner(
             {
                 return refuse_error("detached projection diff roots do not match entries");
             }
-            (diff.flag_a, diff.flag_b)
+            (diff.shrunk_or_dropped, diff.identity_changed)
         }
     };
     if shrunk && (not_rotated || !key_changed) {
@@ -253,7 +253,7 @@ fn check_policy_transition_inner(
                 {
                     return refuse_error("detached grants diff roots do not match entries");
                 }
-                diff.flag_a
+                diff.shrunk_or_dropped
             }
         };
         if dropped {
@@ -267,7 +267,9 @@ fn check_policy_transition_inner(
 }
 
 /// `getPrincipalPolicyTransitionMismatch`: why inline `current` may not follow
-/// inline `previous`, or `None` if it may.
+/// inline `previous`, or `None` if it may. Restricted to tests so production
+/// code always goes through fail-closed [`check_policy_transition`].
+#[cfg(test)]
 #[must_use]
 pub fn principal_policy_transition_mismatch(
     previous: &PolicyChainEntry<'_>,

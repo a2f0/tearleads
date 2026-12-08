@@ -51,8 +51,8 @@ pub(super) struct DetachedDiff {
     pub(super) is_grants: bool,
     pub(super) prev_root: String,
     pub(super) curr_root: String,
-    pub(super) flag_a: bool,
-    pub(super) flag_b: bool,
+    pub(super) shrunk_or_dropped: bool,
+    pub(super) identity_changed: bool,
 }
 
 /// Detached signer key set stored as parallel `Vec<String>` (`[uid, fp, ...]`)
@@ -79,8 +79,8 @@ pub(super) enum CarryState {
         prev_hash: Option<Vec<u8>>,
         curr_hash: Option<Vec<u8>>,
         last_key: String,
-        flag_a: bool,
-        flag_b: bool,
+        shrunk_or_dropped: bool,
+        identity_changed: bool,
     },
     SignerKeys(DetachedSignerKeys),
     Payload(Vec<u8>),

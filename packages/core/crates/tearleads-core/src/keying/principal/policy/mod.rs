@@ -40,7 +40,9 @@ pub use self::reference::{
 };
 pub use self::signers::{PolicySignerKeys, require_policy_chain_signatures};
 pub use self::stream::step_principal_policy;
-pub use self::transition::{TransitionMismatchCode, principal_policy_transition_mismatch};
+pub use self::transition::TransitionMismatchCode;
+#[cfg(test)]
+pub use self::transition::principal_policy_transition_mismatch;
 pub use self::verify::{
     PolicyChainInput, PolicyCurrentArtifacts, VerifiedPolicyChain, verify_principal_policy,
 };

@@ -20,6 +20,7 @@ import {
 import type { PrincipalPolicyStateChainEntry } from "../principalPolicy/principalPolicyTypes";
 import type { PrincipalHistoryIndexNode } from "./principalPolicyHistoryIndex";
 import {
+  type CachedAuthority,
   collectPageSigners,
   type DetachedPageEvidence,
   prepareDetachedPageRun,
@@ -363,10 +364,7 @@ function stepPageEntries(
   available: number,
   publicKeys: Uint8Array[],
 ): void {
-  const cachedAuthority: { value: unknown; ready: boolean } = {
-    value: undefined,
-    ready: false,
-  };
+  let cachedAuthority: CachedAuthority = { status: "pending" };
   let cursor = 0;
   while (cursor < rawEntries.length) {
     const canTryInline =
@@ -402,11 +400,11 @@ function stepPageEntries(
       evidence: detachedEvidence,
       previous: walk.previous,
       rawEntry,
-      nextRaw: rawEntries[cursor + 1],
       latestAuthority: walk.latestAuthority,
       walkState: walk.state,
       cachedAuthority,
     });
+    cachedAuthority = detached.nextCachedAuthority;
     const response = principalKeyingClient.verifyPrincipalPolicyHistoryPage({
       page: detached.artifact,
       signerPublicKeys: detached.protoKeys,
