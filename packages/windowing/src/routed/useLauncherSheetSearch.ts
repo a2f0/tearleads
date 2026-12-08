@@ -1,4 +1,10 @@
-import { type RefObject, useEffect, useMemo, useReducer, useRef } from "react";
+import {
+  type RefObject,
+  useLayoutEffect,
+  useMemo,
+  useReducer,
+  useRef,
+} from "react";
 import { searchLauncherNavItems } from "./launcherSearch";
 import {
   IDLE_LAUNCHER_SHEET_SEARCH,
@@ -10,7 +16,8 @@ import { useRoutedPaneNavItems } from "./routedPaneNavItems";
 /**
  * The launcher sheet's search: the query, the entries it finds, and the
  * height the sheet holds while searching. Opening the sheet focuses the field,
- * which raises a phone's keyboard; closing it forgets the query.
+ * which raises a phone's keyboard; closing it forgets the query and lets the
+ * keyboard go.
  */
 export function useLauncherSheetSearch({
   appIds,
@@ -33,13 +40,23 @@ export function useLauncherSheetSearch({
     [navItems, query],
   );
 
-  useEffect(() => {
+  // A layout effect focuses within the tap that opened the sheet, which iOS
+  // needs before it raises the keyboard for a field focused from script.
+  useLayoutEffect(() => {
     if (drawerOpen) {
       searchRef.current?.focus();
-    } else {
-      dispatch({ type: "closed" });
+      return;
     }
-  }, [drawerOpen]);
+    dispatch({ type: "closed" });
+    // With the keyboard up the phone hides its taskbar, so closing cannot
+    // return focus to the Menu button. Let go of the field now, so the
+    // keyboard leaves with the sheet rather than whenever the browser drops
+    // focus from the hidden sheet.
+    const focused = sheetRef.current?.ownerDocument.activeElement;
+    if (focused instanceof HTMLElement && sheetRef.current?.contains(focused)) {
+      focused.blur();
+    }
+  }, [drawerOpen, sheetRef]);
 
   const changeQuery = (next: string) =>
     dispatch({

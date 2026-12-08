@@ -72,6 +72,11 @@ test("Enter in the launcher search opens the first match", () => {
   // A blank query has no match to open.
   fireEvent.keyDown(search, { key: "Enter" });
   expect(view.getByText("Explorer content")).toBeTruthy();
+  expect(
+    view.container
+      .querySelector(".routed-pane-sheet")
+      ?.getAttribute("data-open"),
+  ).toBe("true");
 
   fireEvent.change(search, { target: { value: "con" } });
   fireEvent.keyDown(search, { key: "Enter" });
@@ -183,4 +188,27 @@ test("the open launcher rises above a software keyboard into the room left", () 
   expect(sheet.style.getPropertyValue("--routed-sheet-keyboard-inset")).toBe(
     "",
   );
+});
+
+test("closing the launcher over a software keyboard lets the keyboard go", async () => {
+  const viewport = installVisualViewport();
+  const { search, sheet, view } = openMobileLauncher();
+  act(() => {
+    viewport.height = window.innerHeight - 300;
+    viewport.dispatchEvent(new Event("resize"));
+  });
+  const taskbar = view.container.querySelector(".routed-pane-taskbar");
+  expect(taskbar?.hasAttribute("hidden")).toBe(true);
+  // A browser does not focus a button inside the hidden taskbar; happy-dom
+  // does, so hold the Menu button to the browser's rule.
+  const menu = view.getByRole("button", { name: "Menu", hidden: true });
+  menu.focus = () => {};
+
+  fireEvent.click(view.getByRole("button", { name: "Close menu" }));
+  expect(sheet.getAttribute("data-open")).toBe("false");
+  // The Menu button was hidden with the taskbar, so focus leaves the sheet
+  // rather than staying in its field.
+  expect(document.activeElement).not.toBe(search);
+  await act(async () => {});
+  expect(taskbar?.hasAttribute("hidden")).toBe(false);
 });

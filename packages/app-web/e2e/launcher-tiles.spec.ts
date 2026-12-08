@@ -112,4 +112,16 @@ test("phone launcher rises above a software keyboard into the room left", async 
     pane.y + pane.height,
     0,
   );
+
+  // Closing over the keyboard, whose taskbar (and Menu button) is hidden,
+  // lets go of the field so the keyboard and taskbar can come back.
+  await setKeyboardHeight(300);
+  const taskbar = page.locator(".routed-pane-taskbar");
+  await expect(taskbar).toBeHidden();
+  await page.keyboard.press("Escape");
+  await expect(sheet).toHaveAttribute("data-open", "false");
+  await expect(
+    sheet.getByRole("searchbox", { name: "Search apps", includeHidden: true }),
+  ).not.toBeFocused();
+  await expect(taskbar).toBeVisible();
 });
