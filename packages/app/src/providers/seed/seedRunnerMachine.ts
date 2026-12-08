@@ -1,3 +1,10 @@
+import {
+  CoreSeedActionKind,
+  SeedRunnerEventKind,
+  SeedRunnerStatus,
+} from "@tearleads/core";
+import { getRustRuntimeViewModelClient } from "../../utils/rustViewModels";
+
 export type SeedActionKind = "continuity" | "sync-refusals";
 
 export type SeedRunnerState =
@@ -89,99 +96,175 @@ export function isSeedRunnerBusy(
   );
 }
 
-function isActiveRun(
-  state: SeedRunnerState,
-  runId: number,
-): state is Extract<SeedRunnerState, { status: "running" | "cancelling" }> {
-  return (
-    (state.status === "running" || state.status === "cancelling") &&
-    state.runId === runId
+function toProtoKind(kind: SeedActionKind): CoreSeedActionKind {
+  return kind === "continuity"
+    ? CoreSeedActionKind.CONTINUITY
+    : CoreSeedActionKind.SYNC_REFUSALS;
+}
+
+function fromProtoKind(kind: CoreSeedActionKind): SeedActionKind {
+  if (kind === CoreSeedActionKind.CONTINUITY) return "continuity";
+  if (kind === CoreSeedActionKind.SYNC_REFUSALS) return "sync-refusals";
+  throw new Error(
+    `@tearleads/core returned unexpected SeedActionKind: ${String(kind)}`,
   );
 }
 
-function isSettlingRun(state: SeedRunnerState, runId: number): boolean {
-  return state.status === "settling" && state.runId === runId;
+function toProtoStatus(state: SeedRunnerState): SeedRunnerStatus {
+  switch (state.status) {
+    case "idle":
+      return SeedRunnerStatus.IDLE;
+    case "running":
+      return SeedRunnerStatus.RUNNING;
+    case "cancelling":
+      return SeedRunnerStatus.CANCELLING;
+    case "settling":
+      return SeedRunnerStatus.SETTLING;
+    case "completed":
+      return SeedRunnerStatus.COMPLETED;
+    case "cancelled":
+      return SeedRunnerStatus.CANCELLED;
+    case "failed":
+      return SeedRunnerStatus.FAILED;
+  }
 }
 
-type SeedSettlementEvent = Extract<
-  SeedRunnerEvent,
-  { type: "complete" | "cancelled" | "fail" }
->;
-
-function transitionSettlement(
-  state: SeedRunnerState,
-  event: SeedSettlementEvent,
-): SeedRunnerState {
-  if (isSettlingRun(state, event.runId)) {
-    return INITIAL_SEED_RUNNER_STATE;
-  }
-  if (!isActiveRun(state, event.runId)) {
-    return state;
-  }
+function toProtoEvent(event: SeedRunnerEvent): SeedRunnerEventKind {
   switch (event.type) {
+    case "start":
+      return SeedRunnerEventKind.START;
+    case "progress":
+      return SeedRunnerEventKind.PROGRESS;
+    case "cancel":
+      return SeedRunnerEventKind.CANCEL;
+    case "identity-changed":
+      return SeedRunnerEventKind.IDENTITY_CHANGED;
     case "complete":
-      return {
-        details: event.details,
-        kind: state.kind,
-        status: "completed",
-        summary: event.summary,
-      };
+      return SeedRunnerEventKind.COMPLETE;
     case "cancelled":
-      return {
-        kind: state.kind,
-        status: "cancelled",
-        summary: event.summary,
-      };
+      return SeedRunnerEventKind.CANCELLED;
     case "fail":
+      return SeedRunnerEventKind.FAIL;
+    case "reset":
+      return SeedRunnerEventKind.RESET;
+  }
+}
+
+function encodeCurrentState(state: SeedRunnerState) {
+  const isActive = state.status === "running" || state.status === "cancelling";
+  return {
+    currentCompleted: isActive ? state.completed : undefined,
+    currentDetails: state.status === "completed" ? [...state.details] : [],
+    currentError: state.status === "failed" ? state.error : "",
+    currentKind:
+      "kind" in state
+        ? toProtoKind(state.kind)
+        : CoreSeedActionKind.UNSPECIFIED,
+    currentRunId: "runId" in state ? state.runId : 0,
+    currentStep: isActive ? state.step : "",
+    currentSummary:
+      state.status === "completed" || state.status === "cancelled"
+        ? state.summary
+        : "",
+    currentTotal: isActive ? state.total : undefined,
+    status: toProtoStatus(state),
+  };
+}
+
+function encodeEventPayload(event: SeedRunnerEvent) {
+  return {
+    eventActionKind:
+      event.type === "start"
+        ? toProtoKind(event.kind)
+        : CoreSeedActionKind.UNSPECIFIED,
+    eventCompleted: event.type === "progress" ? event.completed : undefined,
+    eventDetails: event.type === "complete" ? [...event.details] : [],
+    eventError: event.type === "fail" ? event.error : "",
+    eventKind: toProtoEvent(event),
+    eventRunId: "runId" in event ? event.runId : 0,
+    eventStep:
+      event.type === "start" || event.type === "progress" ? event.step : "",
+    eventSummary:
+      event.type === "complete" || event.type === "cancelled"
+        ? event.summary
+        : "",
+    eventTotal: event.type === "progress" ? event.total : undefined,
+  };
+}
+
+function decodeSeedRunnerState(response: {
+  readonly completed?: number | undefined;
+  readonly details: readonly string[];
+  readonly error: string;
+  readonly kind: CoreSeedActionKind;
+  readonly runId: number;
+  readonly status: SeedRunnerStatus;
+  readonly step: string;
+  readonly summary: string;
+  readonly total?: number | undefined;
+}): SeedRunnerState {
+  switch (response.status) {
+    case SeedRunnerStatus.IDLE:
+      return INITIAL_SEED_RUNNER_STATE;
+    case SeedRunnerStatus.RUNNING:
       return {
-        error: event.error,
-        kind: state.kind,
+        completed: response.completed,
+        kind: fromProtoKind(response.kind),
+        runId: response.runId,
+        status: "running",
+        step: response.step,
+        total: response.total,
+      };
+    case SeedRunnerStatus.CANCELLING:
+      return {
+        completed: response.completed,
+        kind: fromProtoKind(response.kind),
+        runId: response.runId,
+        status: "cancelling",
+        step: response.step,
+        total: response.total,
+      };
+    case SeedRunnerStatus.SETTLING:
+      return { runId: response.runId, status: "settling" };
+    case SeedRunnerStatus.COMPLETED:
+      return {
+        details: [...response.details],
+        kind: fromProtoKind(response.kind),
+        status: "completed",
+        summary: response.summary,
+      };
+    case SeedRunnerStatus.CANCELLED:
+      return {
+        kind: fromProtoKind(response.kind),
+        status: "cancelled",
+        summary: response.summary,
+      };
+    case SeedRunnerStatus.FAILED:
+      return {
+        error: response.error,
+        kind: fromProtoKind(response.kind),
         status: "failed",
       };
+    default:
+      throw new Error(
+        `@tearleads/core returned unexpected SeedRunnerStatus: ${String(response.status)}`,
+      );
   }
 }
 
 /**
- * Pure state machine driving manual browser seeding runs. Every async event
- * carries `runId` so stale callbacks from cancelled or superseded runs are
- * ignored.
+ * Pure state machine driving manual browser seeding runs, backed by
+ * `tearleads-viewmodels`. Every async event carries `runId` so stale callbacks
+ * from cancelled or superseded runs are ignored.
  */
 export function transitionSeedRunner(
   state: SeedRunnerState,
   event: SeedRunnerEvent,
 ): SeedRunnerState {
-  switch (event.type) {
-    case "start":
-      return isSeedRunnerBusy(state)
-        ? state
-        : {
-            kind: event.kind,
-            runId: event.runId,
-            status: "running",
-            step: event.step,
-          };
-    case "progress":
-      return isActiveRun(state, event.runId)
-        ? {
-            ...state,
-            completed: event.completed,
-            step: event.step,
-            total: event.total,
-          }
-        : state;
-    case "cancel":
-      return state.status === "running" && state.runId === event.runId
-        ? { ...state, status: "cancelling" }
-        : state;
-    case "identity-changed":
-      return isSeedRunnerBusy(state)
-        ? { runId: state.runId, status: "settling" }
-        : INITIAL_SEED_RUNNER_STATE;
-    case "complete":
-    case "cancelled":
-    case "fail":
-      return transitionSettlement(state, event);
-    case "reset":
-      return isSeedRunnerBusy(state) ? state : INITIAL_SEED_RUNNER_STATE;
-  }
+  const response = getRustRuntimeViewModelClient().transitionSeedRunner({
+    ...encodeCurrentState(state),
+    ...encodeEventPayload(event),
+  });
+  if (!response.changed) return state;
+  return decodeSeedRunnerState(response);
 }

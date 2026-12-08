@@ -1,0 +1,401 @@
+syntax = "proto3";
+
+package tearleads.viewmodels.v1;
+
+// Headless Rust ViewModel runtime lifecycle state machines and host profile
+// capability resolution (`SliceId::Runtime`).
+service RuntimeViewModelService {
+  // Resolves an app host variant ("", "app", "demo", "screenshot") into its
+  // feature flags and layout profile; rejects unknown variants with INVALID_ARGUMENT.
+  rpc ResolveAppHostProfile(ResolveAppHostProfileRequest) returns (ResolveAppHostProfileResponse);
+
+  // Transitions the page-level device reset gate (`deviceResetGateState.ts`).
+  rpc TransitionDeviceResetGate(TransitionDeviceResetGateRequest) returns (TransitionDeviceResetGateResponse);
+
+  // Transitions the crypto session root container bootstrap (`rootBootstrapMachine.ts`).
+  rpc TransitionRootBootstrap(TransitionRootBootstrapRequest) returns (TransitionRootBootstrapResponse);
+
+  // Transitions the server-events WebSocket connection (`serverEventsConnectionState.ts`).
+  rpc TransitionServerEventsConnection(TransitionServerEventsConnectionRequest) returns (TransitionServerEventsConnectionResponse);
+
+  // Transitions WebSocket container-interest binding (`containerInterestBindingMachine.ts`).
+  rpc TransitionContainerInterestBinding(TransitionContainerInterestBindingRequest) returns (TransitionContainerInterestBindingResponse);
+
+  // Transitions an organization read-model reconciliation pass (`organizationReadModelPassMachine.ts`).
+  rpc TransitionReconciliationPass(TransitionReconciliationPassRequest) returns (TransitionReconciliationPassResponse);
+
+  // Transitions manual dataset seeding runs (`seedRunnerMachine.ts`).
+  rpc TransitionSeedRunner(TransitionSeedRunnerRequest) returns (TransitionSeedRunnerResponse);
+
+  // Transitions bounded provisioned system-container polling (`provisionedPullMachine.ts`).
+  rpc TransitionProvisionedPull(TransitionProvisionedPullRequest) returns (TransitionProvisionedPullResponse);
+
+  // Transitions system container bootstrap lifecycle (`systemBootstrapMachine.ts`).
+  rpc TransitionSystemBootstrap(TransitionSystemBootstrapRequest) returns (TransitionSystemBootstrapResponse);
+}
+
+enum PaneRuntimePolicy {
+  PANE_RUNTIME_POLICY_UNSPECIFIED = 0;
+  PANE_RUNTIME_POLICY_SHARED = 1;
+  PANE_RUNTIME_POLICY_ISOLATED = 2;
+}
+
+enum PreferredNavigationMode {
+  PREFERRED_NAVIGATION_MODE_UNSPECIFIED = 0;
+  PREFERRED_NAVIGATION_MODE_ROUTED = 1;
+  PREFERRED_NAVIGATION_MODE_WINDOWED = 2;
+}
+
+message ResolveAppHostProfileRequest {
+  string variant = 1;
+}
+
+message ResolveAppHostProfileResponse {
+  string variant_id = 1;
+  bool default_split = 2;
+  PaneRuntimePolicy pane_runtime_policy = 3;
+  PreferredNavigationMode preferred_navigation_mode = 4;
+  bool windows_maximized = 5;
+  bool auto_generate_identity = 6;
+  bool auto_register_identity = 7;
+  bool explorer_peer_sharing = 8;
+  bool manual_seeding = 9;
+  bool pane_peer_user_ids = 10;
+  bool prompt_account_name = 11;
+  bool seed_peer_identities = 12;
+}
+
+enum DeviceResetGateStatus {
+  DEVICE_RESET_GATE_STATUS_UNSPECIFIED = 0;
+  DEVICE_RESET_GATE_STATUS_JOINING = 1;
+  DEVICE_RESET_GATE_STATUS_READY = 2;
+  DEVICE_RESET_GATE_STATUS_RESETTING = 3;
+  DEVICE_RESET_GATE_STATUS_FAILED = 4;
+  DEVICE_RESET_GATE_STATUS_RESET_ELSEWHERE = 5;
+}
+
+enum DeviceResetGateEventKind {
+  DEVICE_RESET_GATE_EVENT_KIND_UNSPECIFIED = 0;
+  DEVICE_RESET_GATE_EVENT_KIND_PAGE_LOCK_HELD = 1;
+  DEVICE_RESET_GATE_EVENT_KIND_RESET_COMPLETED = 2;
+  DEVICE_RESET_GATE_EVENT_KIND_RESET_FAILED = 3;
+}
+
+message TransitionDeviceResetGateRequest {
+  DeviceResetGateStatus status = 1;
+  string current_message = 2;
+  DeviceResetGateEventKind event_kind = 3;
+  bool reset_requested = 4;
+  string event_message = 5;
+}
+
+message TransitionDeviceResetGateResponse {
+  DeviceResetGateStatus status = 1;
+  string message = 2;
+  bool changed = 3;
+}
+
+enum RootBootstrapStatus {
+  ROOT_BOOTSTRAP_STATUS_UNSPECIFIED = 0;
+  ROOT_BOOTSTRAP_STATUS_IDLE = 1;
+  ROOT_BOOTSTRAP_STATUS_RUNNING = 2;
+  ROOT_BOOTSTRAP_STATUS_WAITING_BUSY = 3;
+  ROOT_BOOTSTRAP_STATUS_SETTLED = 4;
+}
+
+enum RootBootstrapEventKind {
+  ROOT_BOOTSTRAP_EVENT_KIND_UNSPECIFIED = 0;
+  ROOT_BOOTSTRAP_EVENT_KIND_START = 1;
+  ROOT_BOOTSTRAP_EVENT_KIND_WANTED = 2;
+  ROOT_BOOTSTRAP_EVENT_KIND_LAPSE = 3;
+  ROOT_BOOTSTRAP_EVENT_KIND_RESET = 4;
+  ROOT_BOOTSTRAP_EVENT_KIND_SETTLED = 5;
+  ROOT_BOOTSTRAP_EVENT_KIND_BUSY = 6;
+  ROOT_BOOTSTRAP_EVENT_KIND_FAILED = 7;
+  ROOT_BOOTSTRAP_EVENT_KIND_BUSY_PAUSE_ENDED = 8;
+}
+
+message TransitionRootBootstrapRequest {
+  RootBootstrapStatus status = 1;
+  bool wanted = 2;
+  RootBootstrapEventKind event_kind = 3;
+  bool same_attempt = 4;
+}
+
+message TransitionRootBootstrapResponse {
+  RootBootstrapStatus status = 1;
+  bool wanted = 2;
+  bool use_event_attempt = 3;
+  bool changed = 4;
+}
+
+enum ServerEventsConnectionStatus {
+  SERVER_EVENTS_CONNECTION_STATUS_UNSPECIFIED = 0;
+  SERVER_EVENTS_CONNECTION_STATUS_IDLE = 1;
+  SERVER_EVENTS_CONNECTION_STATUS_REQUESTING_TICKET = 2;
+  SERVER_EVENTS_CONNECTION_STATUS_OPENING = 3;
+  SERVER_EVENTS_CONNECTION_STATUS_OPEN = 4;
+  SERVER_EVENTS_CONNECTION_STATUS_BACKOFF = 5;
+  SERVER_EVENTS_CONNECTION_STATUS_STOPPED = 6;
+}
+
+enum ServerEventsConnectionEventKind {
+  SERVER_EVENTS_CONNECTION_EVENT_KIND_UNSPECIFIED = 0;
+  SERVER_EVENTS_CONNECTION_EVENT_KIND_START = 1;
+  SERVER_EVENTS_CONNECTION_EVENT_KIND_ATTEMPT_FAILED = 2;
+  SERVER_EVENTS_CONNECTION_EVENT_KIND_SOCKET_BOUND = 3;
+  SERVER_EVENTS_CONNECTION_EVENT_KIND_SOCKET_OPENED = 4;
+  SERVER_EVENTS_CONNECTION_EVENT_KIND_SOCKET_CLOSED = 5;
+  SERVER_EVENTS_CONNECTION_EVENT_KIND_RETRY = 6;
+  SERVER_EVENTS_CONNECTION_EVENT_KIND_STOP = 7;
+}
+
+message TransitionServerEventsConnectionRequest {
+  ServerEventsConnectionStatus status = 1;
+  double current_attempt = 2;
+  double current_opened_at_ms = 3;
+  ServerEventsConnectionEventKind event_kind = 4;
+  double event_attempt = 5;
+  double event_at_ms = 6;
+}
+
+message TransitionServerEventsConnectionResponse {
+  ServerEventsConnectionStatus status = 1;
+  double attempt = 2;
+  double opened_at_ms = 3;
+  bool use_event_socket = 4;
+  bool changed = 5;
+}
+
+enum ContainerInterestBindingStatus {
+  CONTAINER_INTEREST_BINDING_STATUS_UNSPECIFIED = 0;
+  CONTAINER_INTEREST_BINDING_STATUS_AWAITING_TREE = 1;
+  CONTAINER_INTEREST_BINDING_STATUS_DECLARED = 2;
+  CONTAINER_INTEREST_BINDING_STATUS_UNAVAILABLE = 3;
+  CONTAINER_INTEREST_BINDING_STATUS_STOPPED = 4;
+}
+
+enum ContainerInterestBindingEventKind {
+  CONTAINER_INTEREST_BINDING_EVENT_KIND_UNSPECIFIED = 0;
+  CONTAINER_INTEREST_BINDING_EVENT_KIND_DECLARATION_SENT = 1;
+  CONTAINER_INTEREST_BINDING_EVENT_KIND_BIND_FAILED = 2;
+  CONTAINER_INTEREST_BINDING_EVENT_KIND_SCOPE_RETIRED = 3;
+  CONTAINER_INTEREST_BINDING_EVENT_KIND_STOP = 4;
+}
+
+enum ContainerInterestBindingEffect {
+  CONTAINER_INTEREST_BINDING_EFFECT_UNSPECIFIED = 0;
+  CONTAINER_INTEREST_BINDING_EFFECT_NONE = 1;
+  CONTAINER_INTEREST_BINDING_EFFECT_REBIND = 2;
+  CONTAINER_INTEREST_BINDING_EFFECT_CLOSE_SOCKET = 3;
+  CONTAINER_INTEREST_BINDING_EFFECT_MARK_UNAVAILABLE = 4;
+}
+
+message TransitionContainerInterestBindingRequest {
+  ContainerInterestBindingStatus status = 1;
+  ContainerInterestBindingEventKind event_kind = 2;
+  bool same_scope = 3;
+  bool next_scope_differs = 4;
+  bool can_rebind = 5;
+  bool socket_open = 6;
+}
+
+message TransitionContainerInterestBindingResponse {
+  ContainerInterestBindingStatus status = 1;
+  ContainerInterestBindingEffect effect = 2;
+  bool use_next_scope = 3;
+  bool changed = 4;
+}
+
+enum ReconciliationPassStatus {
+  RECONCILIATION_PASS_STATUS_UNSPECIFIED = 0;
+  RECONCILIATION_PASS_STATUS_QUEUED = 1;
+  RECONCILIATION_PASS_STATUS_CHECKING = 2;
+  RECONCILIATION_PASS_STATUS_READING = 3;
+}
+
+enum ReconciliationPassEventKind {
+  RECONCILIATION_PASS_EVENT_KIND_UNSPECIFIED = 0;
+  RECONCILIATION_PASS_EVENT_KIND_REQUESTED = 1;
+  RECONCILIATION_PASS_EVENT_KIND_ITERATION_STARTED = 2;
+  RECONCILIATION_PASS_EVENT_KIND_READ_STARTED = 3;
+  RECONCILIATION_PASS_EVENT_KIND_SCOPE_OVERTAKEN = 4;
+}
+
+message TransitionReconciliationPassRequest {
+  ReconciliationPassStatus status = 1;
+  bool demanded = 2;
+  bool requires_sdk_barrier = 3;
+  double current_iteration = 4;
+  bool owes_read = 5;
+  bool use_sdk_barrier = 6;
+  ReconciliationPassEventKind event_kind = 7;
+  bool event_demanded = 8;
+  bool event_requires_sdk_barrier = 9;
+  bool same_scope = 10;
+  double event_iteration = 11;
+  bool current_scope_exists = 12;
+}
+
+message TransitionReconciliationPassResponse {
+  ReconciliationPassStatus status = 1;
+  bool demanded = 2;
+  bool requires_sdk_barrier = 3;
+  double iteration = 4;
+  bool owes_read = 5;
+  bool use_sdk_barrier = 6;
+  bool use_event_scope = 7;
+  bool changed = 8;
+}
+
+enum SeedActionKind {
+  SEED_ACTION_KIND_UNSPECIFIED = 0;
+  SEED_ACTION_KIND_CONTINUITY = 1;
+  SEED_ACTION_KIND_SYNC_REFUSALS = 2;
+}
+
+enum SeedRunnerStatus {
+  SEED_RUNNER_STATUS_UNSPECIFIED = 0;
+  SEED_RUNNER_STATUS_IDLE = 1;
+  SEED_RUNNER_STATUS_RUNNING = 2;
+  SEED_RUNNER_STATUS_CANCELLING = 3;
+  SEED_RUNNER_STATUS_SETTLING = 4;
+  SEED_RUNNER_STATUS_COMPLETED = 5;
+  SEED_RUNNER_STATUS_CANCELLED = 6;
+  SEED_RUNNER_STATUS_FAILED = 7;
+}
+
+enum SeedRunnerEventKind {
+  SEED_RUNNER_EVENT_KIND_UNSPECIFIED = 0;
+  SEED_RUNNER_EVENT_KIND_START = 1;
+  SEED_RUNNER_EVENT_KIND_PROGRESS = 2;
+  SEED_RUNNER_EVENT_KIND_CANCEL = 3;
+  SEED_RUNNER_EVENT_KIND_IDENTITY_CHANGED = 4;
+  SEED_RUNNER_EVENT_KIND_COMPLETE = 5;
+  SEED_RUNNER_EVENT_KIND_CANCELLED = 6;
+  SEED_RUNNER_EVENT_KIND_FAIL = 7;
+  SEED_RUNNER_EVENT_KIND_RESET = 8;
+}
+
+message TransitionSeedRunnerRequest {
+  SeedRunnerStatus status = 1;
+  SeedActionKind current_kind = 2;
+  double current_run_id = 3;
+  string current_step = 4;
+  optional double current_completed = 5;
+  optional double current_total = 6;
+  string current_summary = 7;
+  repeated string current_details = 8;
+  string current_error = 9;
+  SeedRunnerEventKind event_kind = 10;
+  SeedActionKind event_action_kind = 11;
+  double event_run_id = 12;
+  string event_step = 13;
+  optional double event_completed = 14;
+  optional double event_total = 15;
+  string event_summary = 16;
+  repeated string event_details = 17;
+  string event_error = 18;
+}
+
+message TransitionSeedRunnerResponse {
+  SeedRunnerStatus status = 1;
+  SeedActionKind kind = 2;
+  double run_id = 3;
+  string step = 4;
+  optional double completed = 5;
+  optional double total = 6;
+  string summary = 7;
+  repeated string details = 8;
+  string error = 9;
+  bool changed = 10;
+}
+
+enum ProvisionedPullStatus {
+  PROVISIONED_PULL_STATUS_UNSPECIFIED = 0;
+  PROVISIONED_PULL_STATUS_IDLE = 1;
+  PROVISIONED_PULL_STATUS_SURFACING = 2;
+  PROVISIONED_PULL_STATUS_POLLING = 3;
+  PROVISIONED_PULL_STATUS_SETTLED = 4;
+  PROVISIONED_PULL_STATUS_ABANDONED = 5;
+}
+
+enum ProvisionedPullEventKind {
+  PROVISIONED_PULL_EVENT_KIND_UNSPECIFIED = 0;
+  PROVISIONED_PULL_EVENT_KIND_START = 1;
+  PROVISIONED_PULL_EVENT_KIND_CANCEL = 2;
+  PROVISIONED_PULL_EVENT_KIND_SURFACED = 3;
+  PROVISIONED_PULL_EVENT_KIND_TICK = 4;
+  PROVISIONED_PULL_EVENT_KIND_PULL_SETTLED = 5;
+}
+
+message TransitionProvisionedPullRequest {
+  ProvisionedPullStatus status = 1;
+  uint32 listings = 2;
+  bool has_pull = 3;
+  uint32 ticks = 4;
+  ProvisionedPullEventKind event_kind = 5;
+  bool same_sequence = 6;
+  bool same_pull = 7;
+  bool has_missing_slots = 8;
+  bool listed = 9;
+}
+
+message TransitionProvisionedPullResponse {
+  ProvisionedPullStatus status = 1;
+  uint32 listings = 2;
+  bool has_pull = 3;
+  uint32 ticks = 4;
+  bool use_event_sequence = 5;
+  bool use_event_pull = 6;
+  bool use_event_missing_slots = 7;
+  bool changed = 8;
+}
+
+enum SystemBootstrapStatus {
+  SYSTEM_BOOTSTRAP_STATUS_UNSPECIFIED = 0;
+  SYSTEM_BOOTSTRAP_STATUS_IDLE = 1;
+  SYSTEM_BOOTSTRAP_STATUS_WAITING = 2;
+  SYSTEM_BOOTSTRAP_STATUS_RUNNING = 3;
+  SYSTEM_BOOTSTRAP_STATUS_READY = 4;
+  SYSTEM_BOOTSTRAP_STATUS_ERROR = 5;
+}
+
+enum SystemBootstrapEventKind {
+  SYSTEM_BOOTSTRAP_EVENT_KIND_UNSPECIFIED = 0;
+  SYSTEM_BOOTSTRAP_EVENT_KIND_DISABLE = 1;
+  SYSTEM_BOOTSTRAP_EVENT_KIND_INPUT_MISSING = 2;
+  SYSTEM_BOOTSTRAP_EVENT_KIND_TARGET_COMPLETE = 3;
+  SYSTEM_BOOTSTRAP_EVENT_KIND_RUN_STARTED = 4;
+  SYSTEM_BOOTSTRAP_EVENT_KIND_RUN_SUCCEEDED = 5;
+  SYSTEM_BOOTSTRAP_EVENT_KIND_RUN_INCOMPLETE = 6;
+  SYSTEM_BOOTSTRAP_EVENT_KIND_RUN_BUSY = 7;
+  SYSTEM_BOOTSTRAP_EVENT_KIND_BUSY_PAUSE_ENDED = 8;
+  SYSTEM_BOOTSTRAP_EVENT_KIND_CONTACTS_PERSISTED = 9;
+  SYSTEM_BOOTSTRAP_EVENT_KIND_WAKE_CONSUMED = 10;
+  SYSTEM_BOOTSTRAP_EVENT_KIND_RUN_FAILED = 11;
+  SYSTEM_BOOTSTRAP_EVENT_KIND_RUN_SUPERSEDED = 12;
+}
+
+message TransitionSystemBootstrapRequest {
+  SystemBootstrapStatus status = 1;
+  bool has_completed = 2;
+  bool has_attempt = 3;
+  bool busy_retry_pending = 4;
+  bool wake_pending = 5;
+  SystemBootstrapEventKind event_kind = 6;
+  bool same_run = 7;
+  bool input_missing = 8;
+}
+
+message TransitionSystemBootstrapResponse {
+  SystemBootstrapStatus status = 1;
+  bool has_completed = 2;
+  bool has_attempt = 3;
+  bool has_busy_retry_pending = 4;
+  bool busy_retry_pending = 5;
+  bool wake_pending = 6;
+  bool use_event_run = 7;
+  bool use_event_error = 8;
+  bool changed = 9;
+}

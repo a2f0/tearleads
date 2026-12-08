@@ -156,6 +156,32 @@ export {
 } from "./generated/tearleads/core/v1/transparency_client";
 export { TransparencyRefusalCode } from "./generated/tearleads/core/v1/transparency_pb";
 export {
+  createRuntimeViewModelServiceClient,
+  type RuntimeViewModelServiceClient,
+} from "./generated/tearleads/viewmodels/v1/runtime_client";
+export {
+  ContainerInterestBindingEffect as CoreContainerInterestBindingEffect,
+  ContainerInterestBindingEventKind,
+  ContainerInterestBindingStatus,
+  DeviceResetGateEventKind,
+  DeviceResetGateStatus,
+  PaneRuntimePolicy as CorePaneRuntimePolicy,
+  PreferredNavigationMode as CorePreferredNavigationMode,
+  ProvisionedPullEventKind,
+  ProvisionedPullStatus,
+  ReconciliationPassEventKind,
+  ReconciliationPassStatus,
+  RootBootstrapEventKind,
+  RootBootstrapStatus,
+  SeedActionKind as CoreSeedActionKind,
+  SeedRunnerEventKind,
+  SeedRunnerStatus,
+  ServerEventsConnectionEventKind,
+  ServerEventsConnectionStatus,
+  SystemBootstrapEventKind,
+  SystemBootstrapStatus as CoreSystemBootstrapStatus,
+} from "./generated/tearleads/viewmodels/v1/runtime_pb";
+export {
   createViewModelServiceClient,
   type ViewModelServiceClient,
 } from "./generated/tearleads/viewmodels/v1/viewmodel_client";

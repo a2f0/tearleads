@@ -1,6 +1,13 @@
+import {
+  ServerEventsConnectionEventKind,
+  ServerEventsConnectionStatus,
+} from "@tearleads/core";
+import { getRustRuntimeViewModelClient } from "../../utils/rustViewModels";
+
 // The server events connection as an explicit state machine: one closed union
-// of states and one pure transition. serverEventsConnectionLoop runs the
-// effects (ticket requests, sockets, timers) on entering and leaving states.
+// of states and one pure transition backed by `tearleads-viewmodels`.
+// serverEventsConnectionLoop runs the effects (ticket requests, sockets,
+// timers) on entering and leaving states.
 //
 // Every connect attempt has a number. Events from an attempt carry it, and only
 // the attempt the state is in may advance it, so a late ticket, socket event, or
@@ -57,22 +64,74 @@ export function connectionSocket(
     : null;
 }
 
-type AttemptStatus = Exclude<
-  ServerEventsConnectionState["status"],
-  "idle" | "stopped"
->;
-
-/** Whether the state is one of `statuses` for exactly this attempt. */
-function inAttempt<S extends AttemptStatus>(
+function toProtoStatus(
   state: ServerEventsConnectionState,
+): ServerEventsConnectionStatus {
+  switch (state.status) {
+    case "idle":
+      return ServerEventsConnectionStatus.IDLE;
+    case "requesting-ticket":
+      return ServerEventsConnectionStatus.REQUESTING_TICKET;
+    case "opening":
+      return ServerEventsConnectionStatus.OPENING;
+    case "open":
+      return ServerEventsConnectionStatus.OPEN;
+    case "backoff":
+      return ServerEventsConnectionStatus.BACKOFF;
+    case "stopped":
+      return ServerEventsConnectionStatus.STOPPED;
+  }
+}
+
+function toProtoEvent(
+  event: ServerEventsConnectionEvent,
+): ServerEventsConnectionEventKind {
+  switch (event.type) {
+    case "start":
+      return ServerEventsConnectionEventKind.START;
+    case "attempt-failed":
+      return ServerEventsConnectionEventKind.ATTEMPT_FAILED;
+    case "socket-bound":
+      return ServerEventsConnectionEventKind.SOCKET_BOUND;
+    case "socket-opened":
+      return ServerEventsConnectionEventKind.SOCKET_OPENED;
+    case "socket-closed":
+      return ServerEventsConnectionEventKind.SOCKET_CLOSED;
+    case "retry":
+      return ServerEventsConnectionEventKind.RETRY;
+    case "stop":
+      return ServerEventsConnectionEventKind.STOP;
+    default:
+      return assertNever(event);
+  }
+}
+
+function decodeConnectionState(
+  status: ServerEventsConnectionStatus,
   attempt: number,
-  ...statuses: ReadonlyArray<S>
-): state is Extract<ServerEventsConnectionState, { status: S }> {
-  return (
-    "attempt" in state &&
-    state.attempt === attempt &&
-    statuses.some((status) => status === state.status)
-  );
+  openedAtMs: number,
+  socket: WebSocket | null,
+): ServerEventsConnectionState {
+  switch (status) {
+    case ServerEventsConnectionStatus.IDLE:
+      return SERVER_EVENTS_IDLE;
+    case ServerEventsConnectionStatus.REQUESTING_TICKET:
+      return { attempt, status: "requesting-ticket" };
+    case ServerEventsConnectionStatus.OPENING:
+      if (!socket) throw new Error("Missing WebSocket for opening state");
+      return { attempt, socket, status: "opening" };
+    case ServerEventsConnectionStatus.OPEN:
+      if (!socket) throw new Error("Missing WebSocket for open state");
+      return { attempt, openedAtMs, socket, status: "open" };
+    case ServerEventsConnectionStatus.BACKOFF:
+      return { attempt, status: "backoff" };
+    case ServerEventsConnectionStatus.STOPPED:
+      return { status: "stopped" };
+    default:
+      throw new Error(
+        `@tearleads/core returned unexpected ServerEventsConnectionStatus: ${String(status)}`,
+      );
+  }
 }
 
 /** Pure transition; returns the same reference for an ignored event. */
@@ -80,41 +139,26 @@ export function transitionServerEventsConnection(
   state: ServerEventsConnectionState,
   event: ServerEventsConnectionEvent,
 ): ServerEventsConnectionState {
-  switch (event.type) {
-    case "start":
-      return state.status === "idle"
-        ? { attempt: 1, status: "requesting-ticket" }
-        : state;
-    case "attempt-failed":
-      return inAttempt(state, event.attempt, "requesting-ticket")
-        ? { attempt: event.attempt, status: "backoff" }
-        : state;
-    case "socket-bound":
-      return inAttempt(state, event.attempt, "requesting-ticket")
-        ? { attempt: event.attempt, socket: event.socket, status: "opening" }
-        : state;
-    case "socket-opened":
-      return inAttempt(state, event.attempt, "opening")
-        ? {
-            attempt: event.attempt,
-            openedAtMs: event.atMs,
-            socket: state.socket,
-            status: "open",
-          }
-        : state;
-    case "socket-closed":
-      return inAttempt(state, event.attempt, "opening", "open")
-        ? { attempt: event.attempt, status: "backoff" }
-        : state;
-    case "retry":
-      return inAttempt(state, event.attempt, "backoff")
-        ? { attempt: event.attempt + 1, status: "requesting-ticket" }
-        : state;
-    case "stop":
-      return state.status === "stopped" ? state : { status: "stopped" };
-    default:
-      return assertNever(event);
-  }
+  const response =
+    getRustRuntimeViewModelClient().transitionServerEventsConnection({
+      currentAttempt: "attempt" in state ? state.attempt : 0,
+      currentOpenedAtMs: state.status === "open" ? state.openedAtMs : 0,
+      eventAtMs: event.type === "socket-opened" ? event.atMs : 0,
+      eventAttempt: "attempt" in event ? event.attempt : 0,
+      eventKind: toProtoEvent(event),
+      status: toProtoStatus(state),
+    });
+  if (!response.changed) return state;
+  const socket =
+    response.useEventSocket && event.type === "socket-bound"
+      ? event.socket
+      : connectionSocket(state);
+  return decodeConnectionState(
+    response.status,
+    response.attempt,
+    response.openedAtMs,
+    socket,
+  );
 }
 
 function assertNever(value: never): never {

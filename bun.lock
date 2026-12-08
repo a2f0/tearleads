@@ -100,6 +100,7 @@
         "@a2f0/continuity": "catalog:",
         "@phosphor-icons/react": "2.1.10",
         "@tearleads/client-sdk": "workspace:*",
+        "@tearleads/core": "workspace:*",
         "@tearleads/crypto": "workspace:*",
         "@tearleads/diagnostics": "workspace:*",
         "@tearleads/encoding": "workspace:*",
@@ -2239,6 +2240,8 @@
     "@testing-library/dom/aria-query": ["aria-query@5.3.0", "", { "dependencies": { "dequal": "^2.0.3" } }, "sha512-b0P0sZPKtyu8HkeRAfCq0IfURZK+SuwMjY1UXGBU27wpAiTwQAIlq56IbIO+ytk/JjS1fMR14ee5WBBfKi5J6A=="],
 
     "anymatch/picomatch": ["picomatch@2.3.2", "", {}, "sha512-V7+vQEJ06Z+c5tSye8S+nHUfI51xoXIXjHQ99cQtKUkQqqO1kO/KCJUfZXuB47h/YBlDhah2H3hdUGXn8ie0oA=="],
+
+    "app-web/@a2f0/continuity": ["@a2f0/continuity@github:a2f0/continuity#0816c7f", {}, "a2f0-continuity-0816c7f", "sha512-8C8EX5J6R3cm/aHfyERku0VDFYNvnvSsugfcfBHX6OW5xhSgNDsvHBjLKl7VsC8rkLcnCvjO4hwAcWanqdZATw=="],
 
     "astro/cookie": ["cookie@2.0.1", "", {}, "sha512-yuToqVvRrj6pfDXREyQAAv8SkAEk/8GS3jQRTiUMm66TVtBYmqQeoEjL2Lmq8Rpo6271vH76InTChTitEAm65w=="],
 
