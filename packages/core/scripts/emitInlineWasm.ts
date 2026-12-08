@@ -131,6 +131,7 @@ import { createWasmTransport } from "./syncGlue.js";
 const WASM_BASE64 = "${base64}";
 let compiledModule;
 let transportOverride;
+let overrideToken;
 
 function getCompiledModule() {
   if (compiledModule === undefined) {
@@ -146,24 +147,39 @@ function getCompiledModule() {
 
 const wasmTransport = createWasmTransport(getCompiledModule);
 
-export function setDefaultCoreTransportOverride(transport) {
+export function setDefaultCoreTransportOverride(transport, token) {
   if (typeof Bun === "undefined") {
     throw new Error(
       "Default core transport override is only supported on Bun.",
     );
   }
+  if (transport === undefined) {
+    if (overrideToken !== undefined && token !== overrideToken) {
+      throw new Error(
+        "Cannot clear default core transport override without its owner token.",
+      );
+    }
+    transportOverride = undefined;
+    overrideToken = undefined;
+    return undefined;
+  }
+  if (transportOverride !== undefined) {
+    throw new Error("Default core transport override is already installed.");
+  }
   if (
-    transport !== undefined &&
-    (typeof transport !== "object" ||
-      transport === null ||
-      typeof transport.dispatch !== "function" ||
-      typeof transport.coreVersion !== "function")
+    typeof transport !== "object" ||
+    transport === null ||
+    typeof transport.dispatch !== "function" ||
+    typeof transport.coreVersion !== "function"
   ) {
     throw new TypeError(
       "Default core transport override must implement dispatch and coreVersion.",
     );
   }
+  const nextToken = Symbol("tearleads.core.transportOverrideToken");
   transportOverride = transport;
+  overrideToken = nextToken;
+  return nextToken;
 }
 
 function resolveTransport() {

@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import {
   type BlobByteSource,
   type BlobBytes,
@@ -255,27 +255,16 @@ test("encrypted blob store retries key derivation after a transient failure", as
     kdfIterations: 1,
     namespace: "identity-a",
   });
-  const passphraseMaterialDescriptor = Object.getOwnPropertyDescriptor(
-    readerStore,
-    "passphraseMaterialPromise",
+  const deriveSpy = spyOn(crypto.subtle, "deriveKey").mockRejectedValueOnce(
+    new Error("forced key derivation failure"),
   );
-  if (!passphraseMaterialDescriptor) {
-    throw new Error("Expected encrypted blob store passphrase material.");
+  try {
+    await expect(readerStore.readBytes("attachment-1")).rejects.toThrow(
+      "forced key derivation failure",
+    );
+  } finally {
+    deriveSpy.mockRestore();
   }
-
-  Object.defineProperty(readerStore, "passphraseMaterialPromise", {
-    ...passphraseMaterialDescriptor,
-    value: Promise.reject(new Error("forced key derivation failure")),
-  });
-
-  await expect(readerStore.readBytes("attachment-1")).rejects.toThrow(
-    "forced key derivation failure",
-  );
-  Object.defineProperty(
-    readerStore,
-    "passphraseMaterialPromise",
-    passphraseMaterialDescriptor,
-  );
   await expect(readerStore.readBytes("attachment-1")).resolves.toEqual(
     blobBytes("local attachment bytes"),
   );

@@ -84,7 +84,8 @@ describe("@tearleads/core/native RPC transport and bulk crypto", () => {
     ).toBe("installed");
 
     // Verify in a fresh Bun process that installing the native transport before
-    // any RPC never invokes `WebAssembly.Module`.
+    // any RPC never invokes WebAssembly compilation/instantiation/validation,
+    // and that once installed another caller cannot replace or clear it.
     const nativePath = fileURLToPath(new URL("./native.ts", import.meta.url));
     const indexPath = fileURLToPath(new URL("./index.ts", import.meta.url));
     const wasmPath = fileURLToPath(
@@ -95,20 +96,39 @@ describe("@tearleads/core/native RPC transport and bulk crypto", () => {
         process.execPath,
         "-e",
         `
-        let wasmCompiled = 0;
-        const OrigModule = WebAssembly.Module;
-        WebAssembly.Module = function(...args) {
-          wasmCompiled += 1;
-          return new OrigModule(...args);
+        let wasmCalls = 0;
+        const trap = (name) => () => {
+          wasmCalls += 1;
+          throw new Error("unexpected WebAssembly." + name);
         };
+        WebAssembly.Module = trap("Module");
+        WebAssembly.compile = trap("compile");
+        WebAssembly.instantiate = trap("instantiate");
+        WebAssembly.compileStreaming = trap("compileStreaming");
+        WebAssembly.instantiateStreaming = trap("instantiateStreaming");
+        WebAssembly.validate = trap("validate");
         const { installNativeCoreTransport } = await import(${JSON.stringify(nativePath)});
         const { createCoreServiceClient } = await import(${JSON.stringify(indexPath)});
-        const { defaultCoreTransport } = await import(${JSON.stringify(wasmPath)});
+        const { defaultCoreTransport, setDefaultCoreTransportOverride } = await import(${JSON.stringify(wasmPath)});
         installNativeCoreTransport();
         const res = createCoreServiceClient(defaultCoreTransport).ping({ message: "no-wasm" });
-        if (res.message !== "no-wasm" || wasmCompiled !== 0) {
-          console.error("unexpected:", res.message, wasmCompiled);
+        if (res.message !== "no-wasm" || wasmCalls !== 0) {
+          console.error("unexpected:", res.message, wasmCalls);
           process.exit(1);
+        }
+        let replaced = false;
+        try {
+          setDefaultCoreTransportOverride({ dispatch: () => new Uint8Array(), coreVersion: () => "" });
+          replaced = true;
+        } catch {}
+        let cleared = false;
+        try {
+          setDefaultCoreTransportOverride(undefined);
+          cleared = true;
+        } catch {}
+        if (replaced || cleared) {
+          console.error("override lock failed:", { replaced, cleared });
+          process.exit(2);
         }
         `,
       ],

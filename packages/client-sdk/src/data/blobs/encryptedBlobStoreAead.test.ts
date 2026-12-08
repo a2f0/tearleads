@@ -1,12 +1,17 @@
 import { expect, spyOn, test } from "bun:test";
 import {
+  type BlobByteSource,
   type BlobBytes,
   BlobIntegrityError,
   type BlobStore,
   createBlobByteSource,
   readBlobByteSource,
 } from "./blobContracts";
-import { wrapEncryptedBlobStore } from "./encryptedBlobStore";
+import { ENCRYPTED_BLOB_CHUNK_SIZE } from "./encryptedBlobEnvelope";
+import {
+  createLazyEncryptedBlobStore,
+  wrapEncryptedBlobStore,
+} from "./encryptedBlobStore";
 
 const TEXT_ENCODER = new TextEncoder();
 
@@ -217,4 +222,130 @@ test("encrypted blob store delegates to custom AEAD without WebCrypto encrypt/de
     encryptSpy.mockRestore();
     decryptSpy.mockRestore();
   }
+});
+
+test("closing during a multi-chunk write or open read aborts without sealing under a zeroed key", async () => {
+  const { store: innerStore } = createInspectableBlobStore();
+  const rawKey = new Uint8Array(32).fill(0x7c);
+  const observedSealKeys: number[] = [];
+  const TAG_BYTES = 16;
+
+  const customAead = {
+    open(input: {
+      readonly aad: Uint8Array;
+      readonly ciphertext: Uint8Array;
+      readonly iv: Uint8Array;
+      readonly key: Uint8Array;
+    }): Uint8Array {
+      const bodyLen = input.ciphertext.byteLength - TAG_BYTES;
+      const out = new Uint8Array(bodyLen);
+      for (let i = 0; i < bodyLen; i += 1) {
+        out[i] = (input.ciphertext[i] ?? 0) ^ (input.key[i % 32] ?? 0);
+      }
+      return out;
+    },
+    seal(input: {
+      readonly aad: Uint8Array;
+      readonly iv: Uint8Array;
+      readonly key: Uint8Array;
+      readonly plaintext: Uint8Array;
+    }): Uint8Array {
+      observedSealKeys.push(input.key[0] ?? 0);
+      const out = new Uint8Array(input.plaintext.byteLength + TAG_BYTES);
+      for (let i = 0; i < input.plaintext.byteLength; i += 1) {
+        out[i] = (input.plaintext[i] ?? 0) ^ (input.key[i % 32] ?? 0);
+      }
+      return out;
+    },
+  };
+
+  // Multi-chunk write closed between chunk 0 and chunk 1 must abort without calling seal with zero key.
+  const writerStore = wrapEncryptedBlobStore(innerStore, {
+    aead: customAead,
+    key: rawKey,
+    namespace: "identity-a",
+  });
+  let chunkReads = 0;
+  const multiChunkSource: BlobByteSource = {
+    byteLength: ENCRYPTED_BLOB_CHUNK_SIZE + 64,
+    async read(_offset, byteLength) {
+      chunkReads += 1;
+      if (chunkReads === 2) {
+        writerStore.close?.();
+      }
+      return new Uint8Array(byteLength).fill(0x41);
+    },
+  };
+  await expect(
+    writerStore.writeByteSource("multi-chunk", multiChunkSource),
+  ).rejects.toThrow("Encrypted blob store is closed.");
+  // Only chunk 0 was sealed (with non-zero key 0x7c); chunk 1 never sealed with 0x00.
+  expect(observedSealKeys).toEqual([0x7c]);
+
+  // Open decrypted byte source whose store closes before reading fails with "closed", not BlobIntegrityError.
+  const readerStore = wrapEncryptedBlobStore(innerStore, {
+    aead: customAead,
+    key: rawKey,
+    namespace: "identity-a",
+  });
+  await readerStore.writeBytes("ready-blob", TEXT_ENCODER.encode("hello"));
+  const openSource = await readerStore.openByteSource("ready-blob");
+  if (!openSource) {
+    throw new Error("Expected decrypted byte source.");
+  }
+  readerStore.close?.();
+  await expect(openSource.read(0, 5)).rejects.toThrow(
+    "Encrypted blob store is closed.",
+  );
+});
+
+test("non-integrity AEAD errors propagate unchanged instead of turning into BlobIntegrityError", async () => {
+  const { store: innerStore } = createInspectableBlobStore();
+  const rawKey = new Uint8Array(32).fill(0x22);
+  let openMode: "crypto" | "unavailable" = "unavailable";
+
+  class FakeNativeError extends Error {
+    constructor(
+      readonly kind: string,
+      message: string,
+    ) {
+      super(message);
+    }
+  }
+
+  const store = wrapEncryptedBlobStore(innerStore, {
+    aead: {
+      open() {
+        throw new FakeNativeError(openMode, `backend ${openMode}`);
+      },
+      seal(input) {
+        return new Uint8Array(input.plaintext.byteLength + 16);
+      },
+    },
+    key: rawKey,
+    namespace: "identity-a",
+  });
+
+  await store.writeBytes("blob-1", TEXT_ENCODER.encode("payload"));
+  await expect(store.readBytes("blob-1")).rejects.toThrow(
+    "backend unavailable",
+  );
+
+  openMode = "crypto";
+  await expect(store.readBytes("blob-1")).rejects.toBeInstanceOf(
+    BlobIntegrityError,
+  );
+});
+
+test("lazy encrypted blob store forwards close() and rejects subsequent operations", async () => {
+  let calls = 0;
+  const store = createLazyEncryptedBlobStore("identity-a", async () => {
+    calls += 1;
+    return "test-key";
+  });
+  store.close?.();
+  await expect(store.readBytes("item")).rejects.toThrow(
+    "Encrypted blob store is closed.",
+  );
+  expect(calls).toBe(0);
 });

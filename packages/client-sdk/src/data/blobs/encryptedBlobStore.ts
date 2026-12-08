@@ -30,6 +30,13 @@ import {
   readEncryptedBlobEnvelope,
   serializeEncryptedBlobEnvelope,
 } from "./encryptedBlobEnvelope";
+import {
+  type EncryptedBlobStoreKeyConfig,
+  type EncryptedBlobStoreState,
+  type LazyEncryptedBlobStoreState,
+  transitionEncryptedBlobStoreState,
+  transitionLazyEncryptedBlobStoreState,
+} from "./encryptedBlobStoreState";
 import { createOpfsBlobStore, isOpfsBlobStoreSupported } from "./opfsBlobStore";
 
 export type { BlobChunkAeadCipher, EncryptedBlobStoreCipher };
@@ -83,15 +90,74 @@ async function importRawAesKey(key: Uint8Array): Promise<CryptoKey> {
   ]);
 }
 
+function buildKeyConfig(
+  options: WrapEncryptedBlobStoreOptions,
+): EncryptedBlobStoreKeyConfig {
+  if (typeof options.key === "string") {
+    if (options.aead) {
+      throw new Error(
+        "Encrypted blob store custom AEAD backend requires a raw 32-byte Uint8Array key.",
+      );
+    }
+    if (options.key.length === 0) {
+      throw new Error("Encrypted blob store key must be non-empty.");
+    }
+    return {
+      kind: "passphrase",
+      materialPromise: crypto.subtle.importKey(
+        "raw",
+        TEXT_ENCODER.encode(options.key),
+        "PBKDF2",
+        false,
+        ["deriveKey"],
+      ),
+    };
+  }
+
+  if (isCryptoKey(options.key)) {
+    if (options.aead) {
+      throw new Error(
+        "Encrypted blob store custom AEAD backend requires a raw 32-byte Uint8Array key.",
+      );
+    }
+    assertCryptoKey(options.key);
+    return {
+      keyPromise: Promise.resolve(options.key),
+      kind: "cryptoKey",
+    };
+  }
+
+  if (!(options.key instanceof Uint8Array)) {
+    throw new Error(
+      "Encrypted blob store key must be a string, Uint8Array, or CryptoKey.",
+    );
+  }
+
+  if (options.aead) {
+    if (options.key.byteLength !== AES_256_KEY_BYTES) {
+      throw new Error("Encrypted blob store AES-256-GCM key must be 32 bytes.");
+    }
+    const keyCopy: BlobBytes = new Uint8Array(AES_256_KEY_BYTES);
+    keyCopy.set(options.key);
+    return {
+      aead: options.aead,
+      key: keyCopy,
+      kind: "aead",
+    };
+  }
+
+  return {
+    keyPromise: importRawAesKey(options.key),
+    kind: "cryptoKey",
+  };
+}
+
 class EncryptedBlobStore implements BlobStore {
-  private readonly aeadKeyCopy: BlobBytes | null;
   private readonly cipher: EncryptedBlobStoreCipher;
-  private closed = false;
   private readonly derivedKeyByEnvelope = new Map<string, Promise<CryptoKey>>();
   private readonly kdfIterations: number;
   private readonly namespace: string;
-  private readonly passphraseMaterialPromise: Promise<CryptoKey> | null;
-  private readonly rawKeyMaterialPromise: Promise<BlobChunkKeyMaterial> | null;
+  private state: EncryptedBlobStoreState;
 
   constructor(
     private readonly innerStore: BlobStore,
@@ -104,100 +170,43 @@ class EncryptedBlobStore implements BlobStore {
     this.namespace = options.namespace;
     this.cipher = normalizeCipher(options.cipher);
     this.kdfIterations = normalizeKdfIterations(options.kdfIterations);
-
-    if (typeof options.key === "string") {
-      if (options.aead) {
-        throw new Error(
-          "Encrypted blob store custom AEAD backend requires a raw 32-byte Uint8Array key.",
-        );
-      }
-      if (options.key.length === 0) {
-        throw new Error("Encrypted blob store key must be non-empty.");
-      }
-      this.aeadKeyCopy = null;
-      this.rawKeyMaterialPromise = null;
-      this.passphraseMaterialPromise = crypto.subtle.importKey(
-        "raw",
-        TEXT_ENCODER.encode(options.key),
-        "PBKDF2",
-        false,
-        ["deriveKey"],
-      );
-      return;
-    }
-
-    this.passphraseMaterialPromise = null;
-    if (isCryptoKey(options.key)) {
-      if (options.aead) {
-        throw new Error(
-          "Encrypted blob store custom AEAD backend requires a raw 32-byte Uint8Array key.",
-        );
-      }
-      assertCryptoKey(options.key);
-      this.aeadKeyCopy = null;
-      this.rawKeyMaterialPromise = Promise.resolve({
-        key: options.key,
-        kind: "cryptoKey",
-      });
-      return;
-    }
-
-    if (!(options.key instanceof Uint8Array)) {
-      throw new Error(
-        "Encrypted blob store key must be a string, Uint8Array, or CryptoKey.",
-      );
-    }
-
-    if (options.aead) {
-      if (options.key.byteLength !== AES_256_KEY_BYTES) {
-        throw new Error(
-          "Encrypted blob store AES-256-GCM key must be 32 bytes.",
-        );
-      }
-      const keyCopy: BlobBytes = new Uint8Array(AES_256_KEY_BYTES);
-      keyCopy.set(options.key);
-      this.aeadKeyCopy = keyCopy;
-      this.rawKeyMaterialPromise = Promise.resolve({
-        aead: options.aead,
-        key: keyCopy,
-        kind: "aead",
-      });
-      return;
-    }
-
-    this.aeadKeyCopy = null;
-    this.rawKeyMaterialPromise = importRawAesKey(options.key).then((key) => ({
-      key,
-      kind: "cryptoKey",
-    }));
+    this.state = {
+      keyConfig: buildKeyConfig(options),
+      status: "open",
+    };
   }
 
   close(): void {
-    if (this.closed) {
-      return;
+    const { keyToZeroize, nextState } = transitionEncryptedBlobStoreState(
+      this.state,
+      { type: "close" },
+    );
+    const wasOpen = this.state.status === "open";
+    this.state = nextState;
+    keyToZeroize?.fill(0);
+    if (wasOpen) {
+      this.innerStore.close?.();
     }
-    this.closed = true;
-    this.aeadKeyCopy?.fill(0);
-    this.innerStore.close?.();
   }
 
-  private assertOpen(): void {
-    if (this.closed) {
+  private readOpenKeyConfig(): EncryptedBlobStoreKeyConfig {
+    if (this.state.status !== "open") {
       throw new Error("Encrypted blob store is closed.");
     }
+    return this.state.keyConfig;
   }
 
   async deleteBytes(
     storageKey: string,
     assertCurrent?: () => void,
   ): Promise<void> {
-    this.assertOpen();
+    this.readOpenKeyConfig();
     assertCurrent?.();
     await this.innerStore.deleteBytes(storageKey, assertCurrent);
   }
 
   async openByteSource(storageKey: string): Promise<BlobByteSource | null> {
-    this.assertOpen();
+    this.readOpenKeyConfig();
     const encryptedSource = await this.innerStore.openByteSource(storageKey);
     if (!encryptedSource) {
       return null;
@@ -228,7 +237,7 @@ class EncryptedBlobStore implements BlobStore {
     source: BlobByteSource,
     assertCurrent?: () => void,
   ): Promise<void> {
-    this.assertOpen();
+    this.readOpenKeyConfig();
     const keyDerivation = this.createKeyDerivationEnvelope();
     const keyMaterial = await this.getKeyMaterial(keyDerivation);
     const iv = createAesGcmIv();
@@ -274,7 +283,8 @@ class EncryptedBlobStore implements BlobStore {
   }
 
   private createKeyDerivationEnvelope(): KeyDerivationEnvelope | null {
-    if (!this.passphraseMaterialPromise) {
+    const keyConfig = this.readOpenKeyConfig();
+    if (keyConfig.kind !== "passphrase") {
       return null;
     }
 
@@ -288,17 +298,30 @@ class EncryptedBlobStore implements BlobStore {
   private async getKeyMaterial(
     keyDerivation: KeyDerivationEnvelope | null,
   ): Promise<BlobChunkKeyMaterial> {
+    const keyConfig = this.readOpenKeyConfig();
     if (!keyDerivation) {
-      if (!this.rawKeyMaterialPromise) {
+      if (keyConfig.kind === "passphrase") {
         throw new Error(
           "Encrypted blob store payload was not written with passphrase key derivation.",
         );
       }
-
-      return this.rawKeyMaterialPromise;
+      if (keyConfig.kind === "aead") {
+        return {
+          aead: keyConfig.aead,
+          kind: "aead",
+          readKey: () => {
+            const active = this.readOpenKeyConfig();
+            if (active.kind !== "aead") {
+              throw new Error("Encrypted blob store is closed.");
+            }
+            return active.key;
+          },
+        };
+      }
+      return { key: await keyConfig.keyPromise, kind: "cryptoKey" };
     }
 
-    if (!this.passphraseMaterialPromise) {
+    if (keyConfig.kind !== "passphrase") {
       throw new Error(
         "Encrypted blob store payload requires a passphrase key.",
       );
@@ -307,7 +330,10 @@ class EncryptedBlobStore implements BlobStore {
     const cacheKey = JSON.stringify(keyDerivation);
     let derivedKeyPromise = this.derivedKeyByEnvelope.get(cacheKey);
     if (!derivedKeyPromise) {
-      derivedKeyPromise = this.derivePassphraseKey(keyDerivation);
+      derivedKeyPromise = this.derivePassphraseKey(
+        keyConfig.materialPromise,
+        keyDerivation,
+      );
       derivedKeyPromise.catch(() => {
         if (this.derivedKeyByEnvelope.get(cacheKey) === derivedKeyPromise) {
           this.derivedKeyByEnvelope.delete(cacheKey);
@@ -320,13 +346,10 @@ class EncryptedBlobStore implements BlobStore {
   }
 
   private async derivePassphraseKey(
+    materialPromise: Promise<CryptoKey>,
     keyDerivation: KeyDerivationEnvelope,
   ): Promise<CryptoKey> {
-    const passphraseMaterial = await this.passphraseMaterialPromise;
-    if (!passphraseMaterial) {
-      throw new Error("Encrypted blob store passphrase material is missing.");
-    }
-
+    const passphraseMaterial = await materialPromise;
     return crypto.subtle.deriveKey(
       {
         name: "PBKDF2",
@@ -374,24 +397,69 @@ export function createLazyEncryptedBlobStore(
   namespace: string,
   keyProvider: () => Promise<EncryptedBlobStoreKey>,
 ): BlobStore {
-  let innerStorePromise: Promise<BlobStore> | null = null;
+  let nextInitId = 0;
+  let state: LazyEncryptedBlobStoreState = { status: "idle" };
 
   function getStore(): Promise<BlobStore> {
-    if (!innerStorePromise) {
-      innerStorePromise = (async () => {
-        const key = await keyProvider();
-        return createEncryptedBlobStore(namespace, { key });
-      })().catch((error: unknown) => {
-        // Run cleanup after assignment, even if keyProvider throws synchronously.
-        innerStorePromise = null;
-        throw error;
-      });
+    if (state.status === "closed") {
+      return Promise.reject(new Error("Encrypted blob store is closed."));
+    }
+    if (state.status === "ready") {
+      return Promise.resolve(state.store);
+    }
+    if (state.status === "initializing") {
+      return state.promise;
     }
 
-    return innerStorePromise;
+    nextInitId += 1;
+    const initId = nextInitId;
+    const promise = (async () => {
+      const key = await keyProvider();
+      const store = createEncryptedBlobStore(namespace, { key });
+      const { nextState, storeToClose } = transitionLazyEncryptedBlobStoreState(
+        state,
+        { initId, store, type: "resolve" },
+      );
+      state = nextState;
+      if (storeToClose) {
+        storeToClose.close?.();
+        throw new Error("Encrypted blob store is closed.");
+      }
+      return store;
+    })().catch((error: unknown) => {
+      // Run cleanup after assignment, even if keyProvider throws synchronously.
+      state = transitionLazyEncryptedBlobStoreState(state, {
+        initId,
+        type: "reject",
+      }).nextState;
+      throw error;
+    });
+    state = transitionLazyEncryptedBlobStoreState(state, {
+      initId,
+      promise,
+      type: "start",
+    }).nextState;
+    return promise;
   }
 
   return {
+    close: () => {
+      const previous = state;
+      const { nextState, storeToClose } = transitionLazyEncryptedBlobStoreState(
+        previous,
+        { type: "close" },
+      );
+      state = nextState;
+      storeToClose?.close?.();
+      if (previous.status === "initializing") {
+        void previous.promise.then(
+          (store) => {
+            store.close?.();
+          },
+          () => undefined,
+        );
+      }
+    },
     deleteBytes: async (storageKey, assertCurrent) => {
       const store = await getStore();
       assertCurrent?.();

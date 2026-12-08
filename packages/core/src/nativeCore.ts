@@ -1,4 +1,4 @@
-import { ptr } from "bun:ffi";
+import { type Pointer, ptr } from "bun:ffi";
 import * as wasmEntry from "@tearleads/core/wasm";
 import {
   decodeNativeUtf8,
@@ -94,6 +94,53 @@ function throwNativeBulkCryptoError(
   );
 }
 
+type NativeErrorThrower = (
+  library: NativeLibrary,
+  errPtr: bigint,
+  errLen: bigint,
+  fallbackMessage: string,
+) => never;
+
+function callNativeOutput(
+  library: NativeLibrary,
+  outPtr: BigUint64Array,
+  outLen: BigUint64Array,
+  invoke: (outPtrArg: Pointer, outLenArg: Pointer) => number,
+  onError: NativeErrorThrower,
+  fallbackMessage: string,
+): Uint8Array<ArrayBuffer> {
+  outPtr[0] = 0n;
+  outLen[0] = 0n;
+  const rc = invoke(ptr(outPtr), ptr(outLen));
+  const addr = outPtr[0] ?? 0n;
+  const len = outLen[0] ?? 0n;
+  if (rc !== 0) {
+    onError(library, addr, len, fallbackMessage);
+  }
+  return takeNativeOutputBytes(library, addr, len);
+}
+
+function callNativeBulkCryptoOutput(
+  invoke: (
+    library: NativeLibrary,
+    outPtrArg: Pointer,
+    outLenArg: Pointer,
+  ) => number,
+  fallbackMessage: string,
+): Uint8Array<ArrayBuffer> {
+  const library = loadNativeLibrary();
+  const outPtr = new BigUint64Array(1);
+  const outLen = new BigUint64Array(1);
+  return callNativeOutput(
+    library,
+    outPtr,
+    outLen,
+    (outPtrArg, outLenArg) => invoke(library, outPtrArg, outLenArg),
+    throwNativeBulkCryptoError,
+    fallbackMessage,
+  );
+}
+
 /**
  * Creates a synchronous {@link CoreWasmTransport} backed directly by the
  * native `tearleads-native` shared library (`tearleads_ffi::dispatch_owned_bytes`),
@@ -106,53 +153,44 @@ export function createNativeCoreTransport(): CoreWasmTransport {
 
   return {
     dispatch(requestBytes) {
-      outPtr[0] = 0n;
-      outLen[0] = 0n;
-      const rc = library.symbols.tearleads_native_dispatch_rpc(
-        nativeSlicePtr(requestBytes),
-        BigInt(requestBytes.byteLength),
-        ptr(outPtr),
-        ptr(outLen),
+      return callNativeOutput(
+        library,
+        outPtr,
+        outLen,
+        (outPtrArg, outLenArg) =>
+          library.symbols.tearleads_native_dispatch_rpc(
+            nativeSlicePtr(requestBytes),
+            BigInt(requestBytes.byteLength),
+            outPtrArg,
+            outLenArg,
+          ),
+        throwNativeCoreError,
+        "Native Tearleads RPC dispatch failed.",
       );
-      const addr = outPtr[0] ?? 0n;
-      const len = outLen[0] ?? 0n;
-      if (rc !== 0) {
-        throwNativeCoreError(
-          library,
-          addr,
-          len,
-          "Native Tearleads RPC dispatch failed.",
-        );
-      }
-      return takeNativeOutputBytes(library, addr, len);
     },
     coreVersion() {
-      outPtr[0] = 0n;
-      outLen[0] = 0n;
-      const rc = library.symbols.tearleads_native_core_version(
-        ptr(outPtr),
-        ptr(outLen),
-      );
-      const addr = outPtr[0] ?? 0n;
-      const len = outLen[0] ?? 0n;
-      if (rc !== 0) {
-        throwNativeCoreError(
+      return decodeNativeUtf8(
+        callNativeOutput(
           library,
-          addr,
-          len,
+          outPtr,
+          outLen,
+          (outPtrArg, outLenArg) =>
+            library.symbols.tearleads_native_core_version(outPtrArg, outLenArg),
+          throwNativeCoreError,
           "Failed to read native Tearleads core version.",
-        );
-      }
-      return decodeNativeUtf8(takeNativeOutputBytes(library, addr, len));
+        ),
+      );
     },
   };
 }
 
 let installedTransport: CoreWasmTransport | undefined;
+let installedOverrideToken: unknown;
 
 function applyDefaultTransportOverride(
   transport: CoreWasmTransport | undefined,
-): void {
+  token?: unknown,
+): unknown {
   const setter: unknown = Reflect.get(
     wasmEntry,
     "setDefaultCoreTransportOverride",
@@ -163,7 +201,7 @@ function applyDefaultTransportOverride(
       "Loaded @tearleads/core/wasm module does not support native transport override.",
     );
   }
-  setter(transport);
+  return setter(transport, token);
 }
 
 /**
@@ -175,14 +213,15 @@ function applyDefaultTransportOverride(
 export function installNativeCoreTransport(): void {
   if (installedTransport !== undefined) return;
   const transport = createNativeCoreTransport();
-  applyDefaultTransportOverride(transport);
+  installedOverrideToken = applyDefaultTransportOverride(transport);
   installedTransport = transport;
 }
 
 /** Removes an installed native transport override (primarily for tests). */
 export function uninstallNativeCoreTransport(): void {
   if (installedTransport === undefined) return;
-  applyDefaultTransportOverride(undefined);
+  applyDefaultTransportOverride(undefined, installedOverrideToken);
+  installedOverrideToken = undefined;
   installedTransport = undefined;
 }
 
@@ -209,64 +248,44 @@ export interface NativeAeadOpenInput {
 export function nativeAes256GcmSeal(
   input: NativeAeadSealInput,
 ): Uint8Array<ArrayBuffer> {
-  const library = loadNativeLibrary();
-  const outPtr = new BigUint64Array(1);
-  const outLen = new BigUint64Array(1);
-  const rc = library.symbols.tearleads_native_aead_seal(
-    nativeSlicePtr(input.key),
-    BigInt(input.key.byteLength),
-    nativeSlicePtr(input.iv),
-    BigInt(input.iv.byteLength),
-    nativeSlicePtr(input.aad),
-    BigInt(input.aad.byteLength),
-    nativeSlicePtr(input.plaintext),
-    BigInt(input.plaintext.byteLength),
-    ptr(outPtr),
-    ptr(outLen),
+  return callNativeBulkCryptoOutput(
+    (library, outPtrArg, outLenArg) =>
+      library.symbols.tearleads_native_aead_seal(
+        nativeSlicePtr(input.key),
+        BigInt(input.key.byteLength),
+        nativeSlicePtr(input.iv),
+        BigInt(input.iv.byteLength),
+        nativeSlicePtr(input.aad),
+        BigInt(input.aad.byteLength),
+        nativeSlicePtr(input.plaintext),
+        BigInt(input.plaintext.byteLength),
+        outPtrArg,
+        outLenArg,
+      ),
+    "Native AES-256-GCM seal failed.",
   );
-  const addr = outPtr[0] ?? 0n;
-  const len = outLen[0] ?? 0n;
-  if (rc !== 0) {
-    throwNativeBulkCryptoError(
-      library,
-      addr,
-      len,
-      "Native AES-256-GCM seal failed.",
-    );
-  }
-  return takeNativeOutputBytes(library, addr, len);
 }
 
 /** Opens and authenticates `ciphertext` using native Rust AES-256-GCM. */
 export function nativeAes256GcmOpen(
   input: NativeAeadOpenInput,
 ): Uint8Array<ArrayBuffer> {
-  const library = loadNativeLibrary();
-  const outPtr = new BigUint64Array(1);
-  const outLen = new BigUint64Array(1);
-  const rc = library.symbols.tearleads_native_aead_open(
-    nativeSlicePtr(input.key),
-    BigInt(input.key.byteLength),
-    nativeSlicePtr(input.iv),
-    BigInt(input.iv.byteLength),
-    nativeSlicePtr(input.aad),
-    BigInt(input.aad.byteLength),
-    nativeSlicePtr(input.ciphertext),
-    BigInt(input.ciphertext.byteLength),
-    ptr(outPtr),
-    ptr(outLen),
+  return callNativeBulkCryptoOutput(
+    (library, outPtrArg, outLenArg) =>
+      library.symbols.tearleads_native_aead_open(
+        nativeSlicePtr(input.key),
+        BigInt(input.key.byteLength),
+        nativeSlicePtr(input.iv),
+        BigInt(input.iv.byteLength),
+        nativeSlicePtr(input.aad),
+        BigInt(input.aad.byteLength),
+        nativeSlicePtr(input.ciphertext),
+        BigInt(input.ciphertext.byteLength),
+        outPtrArg,
+        outLenArg,
+      ),
+    "Native AES-256-GCM open failed.",
   );
-  const addr = outPtr[0] ?? 0n;
-  const len = outLen[0] ?? 0n;
-  if (rc !== 0) {
-    throwNativeBulkCryptoError(
-      library,
-      addr,
-      len,
-      "Native AES-256-GCM open failed.",
-    );
-  }
-  return takeNativeOutputBytes(library, addr, len);
 }
 
 export interface NativeBackupChunkSealInput {
@@ -305,35 +324,25 @@ export function nativeSealBackupChunk(
   input: NativeBackupChunkSealInput,
 ): Uint8Array<ArrayBuffer> {
   assertValidChunkIndex(input.chunkIndex);
-  const library = loadNativeLibrary();
-  const outPtr = new BigUint64Array(1);
-  const outLen = new BigUint64Array(1);
-  const rc = library.symbols.tearleads_native_backup_chunk_seal(
-    nativeSlicePtr(input.key),
-    BigInt(input.key.byteLength),
-    nativeSlicePtr(input.baseIv),
-    BigInt(input.baseIv.byteLength),
-    input.chunkIndex,
-    nativeSlicePtr(input.fileHeaderBytes),
-    BigInt(input.fileHeaderBytes.byteLength),
-    nativeSlicePtr(input.chunkHeaderBytes),
-    BigInt(input.chunkHeaderBytes.byteLength),
-    nativeSlicePtr(input.plaintext),
-    BigInt(input.plaintext.byteLength),
-    ptr(outPtr),
-    ptr(outLen),
+  return callNativeBulkCryptoOutput(
+    (library, outPtrArg, outLenArg) =>
+      library.symbols.tearleads_native_backup_chunk_seal(
+        nativeSlicePtr(input.key),
+        BigInt(input.key.byteLength),
+        nativeSlicePtr(input.baseIv),
+        BigInt(input.baseIv.byteLength),
+        input.chunkIndex,
+        nativeSlicePtr(input.fileHeaderBytes),
+        BigInt(input.fileHeaderBytes.byteLength),
+        nativeSlicePtr(input.chunkHeaderBytes),
+        BigInt(input.chunkHeaderBytes.byteLength),
+        nativeSlicePtr(input.plaintext),
+        BigInt(input.plaintext.byteLength),
+        outPtrArg,
+        outLenArg,
+      ),
+    "Native backup chunk seal failed.",
   );
-  const addr = outPtr[0] ?? 0n;
-  const len = outLen[0] ?? 0n;
-  if (rc !== 0) {
-    throwNativeBulkCryptoError(
-      library,
-      addr,
-      len,
-      "Native backup chunk seal failed.",
-    );
-  }
-  return takeNativeOutputBytes(library, addr, len);
 }
 
 /** Opens and authenticates one `.tbu` v19 backup chunk directly in native Rust. */
@@ -341,33 +350,23 @@ export function nativeOpenBackupChunk(
   input: NativeBackupChunkOpenInput,
 ): Uint8Array<ArrayBuffer> {
   assertValidChunkIndex(input.chunkIndex);
-  const library = loadNativeLibrary();
-  const outPtr = new BigUint64Array(1);
-  const outLen = new BigUint64Array(1);
-  const rc = library.symbols.tearleads_native_backup_chunk_open(
-    nativeSlicePtr(input.key),
-    BigInt(input.key.byteLength),
-    nativeSlicePtr(input.baseIv),
-    BigInt(input.baseIv.byteLength),
-    input.chunkIndex,
-    nativeSlicePtr(input.fileHeaderBytes),
-    BigInt(input.fileHeaderBytes.byteLength),
-    nativeSlicePtr(input.chunkHeaderBytes),
-    BigInt(input.chunkHeaderBytes.byteLength),
-    nativeSlicePtr(input.ciphertext),
-    BigInt(input.ciphertext.byteLength),
-    ptr(outPtr),
-    ptr(outLen),
+  return callNativeBulkCryptoOutput(
+    (library, outPtrArg, outLenArg) =>
+      library.symbols.tearleads_native_backup_chunk_open(
+        nativeSlicePtr(input.key),
+        BigInt(input.key.byteLength),
+        nativeSlicePtr(input.baseIv),
+        BigInt(input.baseIv.byteLength),
+        input.chunkIndex,
+        nativeSlicePtr(input.fileHeaderBytes),
+        BigInt(input.fileHeaderBytes.byteLength),
+        nativeSlicePtr(input.chunkHeaderBytes),
+        BigInt(input.chunkHeaderBytes.byteLength),
+        nativeSlicePtr(input.ciphertext),
+        BigInt(input.ciphertext.byteLength),
+        outPtrArg,
+        outLenArg,
+      ),
+    "Native backup chunk open failed.",
   );
-  const addr = outPtr[0] ?? 0n;
-  const len = outLen[0] ?? 0n;
-  if (rc !== 0) {
-    throwNativeBulkCryptoError(
-      library,
-      addr,
-      len,
-      "Native backup chunk open failed.",
-    );
-  }
-  return takeNativeOutputBytes(library, addr, len);
 }

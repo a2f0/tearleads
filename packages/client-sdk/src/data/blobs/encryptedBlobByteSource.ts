@@ -35,8 +35,8 @@ export type BlobChunkKeyMaterial =
   | { readonly key: CryptoKey; readonly kind: "cryptoKey" }
   | {
       readonly aead: BlobChunkAeadCipher;
-      readonly key: BlobBytes;
       readonly kind: "aead";
+      readonly readKey: () => BlobBytes;
     };
 
 interface BlobEncryptionContext {
@@ -93,6 +93,14 @@ function chunkCipherParams(
   };
 }
 
+function isNonIntegrityAeadError(error: unknown): boolean {
+  if (typeof error !== "object" || error === null) {
+    return false;
+  }
+  const kind = Reflect.get(error, "kind");
+  return typeof kind === "string" && kind !== "crypto";
+}
+
 async function encryptChunk(
   input: CreateEncryptedBlobByteSourceInput,
   chunkIndex: number,
@@ -108,11 +116,12 @@ async function encryptChunk(
   );
   const { additionalData, iv } = chunkCipherParams(input, chunkIndex);
   if (input.keyMaterial.kind === "aead") {
+    const key = input.keyMaterial.readKey();
     const sealed = asBlobBytes(
       input.keyMaterial.aead.seal({
         aad: additionalData,
         iv,
-        key: input.keyMaterial.key,
+        key,
         plaintext,
       }),
     );
@@ -141,27 +150,41 @@ async function decryptChunk(
     chunkCiphertextByteLength(envelope.plaintextByteLength, chunkIndex),
   );
   const { additionalData, iv } = chunkCipherParams(input, chunkIndex);
+  const expectedByteLength = getChunkPlaintextByteLength(
+    envelope.plaintextByteLength,
+    chunkIndex,
+  );
+  if (input.keyMaterial.kind === "aead") {
+    const key = input.keyMaterial.readKey();
+    try {
+      const plaintext = asBlobBytes(
+        input.keyMaterial.aead.open({
+          aad: additionalData,
+          ciphertext,
+          iv,
+          key,
+        }),
+      );
+      if (plaintext.byteLength !== expectedByteLength) {
+        throw new Error("Unexpected plaintext length.");
+      }
+      return plaintext;
+    } catch (error) {
+      if (isNonIntegrityAeadError(error)) {
+        throw error;
+      }
+      throw new BlobIntegrityError(
+        "Encrypted blob store payload could not be decrypted.",
+      );
+    }
+  }
   try {
-    const plaintext =
-      input.keyMaterial.kind === "aead"
-        ? asBlobBytes(
-            input.keyMaterial.aead.open({
-              aad: additionalData,
-              ciphertext,
-              iv,
-              key: input.keyMaterial.key,
-            }),
-          )
-        : new Uint8Array(
-            await crypto.subtle.decrypt(
-              { additionalData, iv, name: "AES-GCM" },
-              input.keyMaterial.key,
-              ciphertext,
-            ),
-          );
-    const expectedByteLength = getChunkPlaintextByteLength(
-      envelope.plaintextByteLength,
-      chunkIndex,
+    const plaintext = new Uint8Array(
+      await crypto.subtle.decrypt(
+        { additionalData, iv, name: "AES-GCM" },
+        input.keyMaterial.key,
+        ciphertext,
+      ),
     );
     if (plaintext.byteLength !== expectedByteLength) {
       throw new Error("Unexpected plaintext length.");
