@@ -17,7 +17,6 @@ import {
   readStringDocumentField,
   type StoredDocumentKind,
 } from "@tearleads/client-sdk";
-import { CalendarIcon } from "../../components/icons/themedIcons";
 import {
   addDateOnlyFormatIssue,
   addDateOrderIssue,
@@ -303,7 +302,6 @@ function extractCalendarDocumentItems(
 }
 
 export const calendarDocumentProjectorDefinition = {
-  createIcon: CalendarIcon,
   createLabel: "Calendar",
   extractCalendarItems: extractCalendarDocumentItems,
   extractSearchText: extractCalendarSearchText,

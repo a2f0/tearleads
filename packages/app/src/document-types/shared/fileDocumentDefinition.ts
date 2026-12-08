@@ -4,7 +4,6 @@ import {
   type StoredDocumentKind,
   type ValidatedDocumentFields,
 } from "@tearleads/client-sdk";
-import type { ThemedIcon } from "../../components/icons/iconGlyph";
 import type { AppDocumentProjectorDefinition } from "../types";
 
 type FileDocumentFields = {
@@ -43,7 +42,6 @@ function deriveFileDocumentTitle(
 export function createFileDocumentType<
   TFields extends FileDocumentFields,
 >(config: {
-  createIcon: ThemedIcon;
   createLabel: string;
   kind: StoredDocumentKind;
   label: string;
@@ -53,7 +51,6 @@ export function createFileDocumentType<
   untitledTitle: string;
 }): AppDocumentProjectorDefinition {
   return {
-    createIcon: config.createIcon,
     createLabel: config.createLabel,
     kind: config.kind,
     label: config.label,

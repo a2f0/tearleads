@@ -1,3 +1,6 @@
+import { PdfPreviewEventKind, PdfPreviewStatus } from "@tearleads/core";
+import { getRustDocumentProjectorClient } from "../../utils/rustViewModels";
+
 /**
  * The automatic PDF preview's load, keyed by the attachment's storage key and
  * tagged with the effect run that started it.
@@ -58,10 +61,123 @@ type PdfPreviewEvent =
 
 export const IDLE_PDF_PREVIEW: PdfPreviewState = { status: "idle" };
 
+function encodePdfState(state: PdfPreviewState): {
+  currentMessage: string;
+  currentOpenError: string | undefined;
+  currentRun: number;
+  currentStorageKey: string;
+  status: PdfPreviewStatus;
+} {
+  switch (state.status) {
+    case "idle":
+      return {
+        currentMessage: "",
+        currentOpenError: undefined,
+        currentRun: 0,
+        currentStorageKey: "",
+        status: PdfPreviewStatus.IDLE,
+      };
+    case "loading":
+      return {
+        currentMessage: "",
+        currentOpenError: undefined,
+        currentRun: state.run,
+        currentStorageKey: state.storageKey,
+        status: PdfPreviewStatus.LOADING,
+      };
+    case "loaded":
+      return {
+        currentMessage: "",
+        currentOpenError: state.openError ?? undefined,
+        currentRun: state.run,
+        currentStorageKey: state.storageKey,
+        status: PdfPreviewStatus.LOADED,
+      };
+    case "failed":
+      return {
+        currentMessage: state.message,
+        currentOpenError: undefined,
+        currentRun: state.run,
+        currentStorageKey: state.storageKey,
+        status: PdfPreviewStatus.FAILED,
+      };
+    default:
+      return assertNever(state);
+  }
+}
+
+function encodePdfEvent(event: PdfPreviewEvent): {
+  eventKind: PdfPreviewEventKind;
+  eventMessage: string;
+  eventRun: number;
+  eventStorageKey: string;
+} {
+  switch (event.type) {
+    case "cleared":
+      return {
+        eventKind: PdfPreviewEventKind.CLEARED,
+        eventMessage: "",
+        eventRun: 0,
+        eventStorageKey: "",
+      };
+    case "load-started":
+      return {
+        eventKind: PdfPreviewEventKind.LOAD_STARTED,
+        eventMessage: "",
+        eventRun: event.run,
+        eventStorageKey: event.storageKey,
+      };
+    case "bytes-loaded":
+      return {
+        eventKind: PdfPreviewEventKind.BYTES_LOADED,
+        eventMessage: "",
+        eventRun: event.run,
+        eventStorageKey: "",
+      };
+    case "load-failed":
+      return {
+        eventKind: PdfPreviewEventKind.LOAD_FAILED,
+        eventMessage: event.message,
+        eventRun: event.run,
+        eventStorageKey: "",
+      };
+    case "open-started":
+      return {
+        eventKind: PdfPreviewEventKind.OPEN_STARTED,
+        eventMessage: "",
+        eventRun: event.run,
+        eventStorageKey: "",
+      };
+    case "open-failed":
+      return {
+        eventKind: PdfPreviewEventKind.OPEN_FAILED,
+        eventMessage: event.message,
+        eventRun: event.run,
+        eventStorageKey: "",
+      };
+    default:
+      return assertNever(event);
+  }
+}
+
+function resolveLoadedBytes(
+  state: PdfPreviewState,
+  event: PdfPreviewEvent,
+  useEventBytes: boolean,
+): Uint8Array<ArrayBuffer> {
+  if (useEventBytes && event.type === "bytes-loaded") {
+    return event.bytes;
+  }
+  if (state.status === "loaded") {
+    return state.bytes;
+  }
+  throw new Error("PDF preview transitioned to loaded without bytes");
+}
+
 /**
- * Pure transition; returns the same reference for ignored events so React
- * skips the re-render. Only the current run may finish a load or report an
- * external open.
+ * Pure transition backed by `tearleads-viewmodels`; returns the same reference
+ * for ignored events so React skips the re-render. Only the current run may
+ * finish a load or report an external open.
  *
  * | state \ event | cleared | load-started | bytes-loaded (run) | load-failed (run) | open-started (run) | open-failed (run) |
  * | ------------- | ------- | ------------ | ------------------ | ----------------- | ------------------ | ----------------- |
@@ -74,45 +190,40 @@ export function transitionPdfPreview(
   state: PdfPreviewState,
   event: PdfPreviewEvent,
 ): PdfPreviewState {
-  switch (event.type) {
-    case "cleared":
-      return state.status === "idle" ? state : IDLE_PDF_PREVIEW;
-    case "load-started":
-      return {
-        run: event.run,
-        status: "loading",
-        storageKey: event.storageKey,
-      };
-    case "bytes-loaded":
-      return state.status === "loading" && state.run === event.run
-        ? { ...state, bytes: event.bytes, openError: null, status: "loaded" }
-        : state;
-    case "load-failed":
-      return state.status === "loading" && state.run === event.run
-        ? { ...state, message: event.message, status: "failed" }
-        : state;
-    case "open-started":
-      return withOpenError(state, event.run, null);
-    case "open-failed":
-      return withOpenError(state, event.run, event.message);
-    default:
-      return assertNever(event);
-  }
-}
-
-function withOpenError(
-  state: PdfPreviewState,
-  run: number,
-  openError: string | null,
-): PdfPreviewState {
-  if (
-    state.status !== "loaded" ||
-    state.run !== run ||
-    state.openError === openError
-  ) {
+  const response = getRustDocumentProjectorClient().transitionPdfPreview({
+    ...encodePdfState(state),
+    ...encodePdfEvent(event),
+  });
+  if (!response.changed) {
     return state;
   }
-  return { ...state, openError };
+  switch (response.status) {
+    case PdfPreviewStatus.IDLE:
+      return IDLE_PDF_PREVIEW;
+    case PdfPreviewStatus.LOADING:
+      return {
+        run: response.run,
+        status: "loading",
+        storageKey: response.storageKey,
+      };
+    case PdfPreviewStatus.LOADED:
+      return {
+        bytes: resolveLoadedBytes(state, event, response.useEventBytes),
+        openError: response.openError ?? null,
+        run: response.run,
+        status: "loaded",
+        storageKey: response.storageKey,
+      };
+    case PdfPreviewStatus.FAILED:
+      return {
+        message: response.message,
+        run: response.run,
+        status: "failed",
+        storageKey: response.storageKey,
+      };
+    default:
+      throw new Error(`Unexpected PDF preview status: ${response.status}`);
+  }
 }
 
 interface PdfPreviewView {

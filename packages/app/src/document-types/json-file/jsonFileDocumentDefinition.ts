@@ -3,7 +3,6 @@ import {
   readStringDocumentField,
   type ValidatedDocumentFields,
 } from "@tearleads/client-sdk";
-import { BracketsCurlyIcon } from "../../components/icons/themedIcons";
 import { structuredFieldsProjector } from "../shared/documentFieldUtils";
 import type { AppDocumentProjectorDefinition } from "../types";
 
@@ -36,7 +35,6 @@ export function readJsonFileFields(
 
 export const jsonFileDocumentProjectorDefinition: AppDocumentProjectorDefinition =
   {
-    createIcon: BracketsCurlyIcon,
     createLabel: "JSON File",
     kind: JSON_FILE_DOCUMENT_KIND,
     label: "JSON file",

@@ -1,5 +1,4 @@
 import type { StoredDocumentKind } from "@tearleads/client-sdk";
-import { NoteIcon } from "../../components/icons/themedIcons";
 import type { AppDocumentProjectorDefinition } from "../types";
 
 export const APP_DEFAULT_DOCUMENT_KIND = "note" satisfies StoredDocumentKind;
@@ -25,7 +24,6 @@ function deriveNoteTitle(text: string): string {
 }
 
 export const noteDocumentProjectorDefinition: AppDocumentProjectorDefinition = {
-  createIcon: NoteIcon,
   createLabel: "Note",
   kind: APP_DEFAULT_DOCUMENT_KIND,
   label: "note",

@@ -6,7 +6,6 @@ import {
   type StoredDocumentKind,
   type ValidatedDocumentFields,
 } from "@tearleads/client-sdk";
-import { PillIcon } from "../../components/icons/themedIcons";
 import type { DocumentAttachmentSlot } from "../shared/documentAttachmentUtils";
 import {
   addDateOnlyFormatIssue,
@@ -114,7 +113,6 @@ function projectMedication(input: DocumentProjectorInput): DocumentProjection {
 }
 
 export const medicationDocumentProjectorDefinition = {
-  createIcon: PillIcon,
   createLabel: "Medication",
   kind: MEDICATION_DOCUMENT_KIND,
   label: "medication",

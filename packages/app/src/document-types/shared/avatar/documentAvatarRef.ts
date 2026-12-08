@@ -1,6 +1,6 @@
 import type { DocumentSnapshot } from "@tearleads/client-sdk";
 import {
-  type DocumentPhotoCapability,
+  type DocumentPhotoSlotCapability,
   findAvatarCrop,
   findDocumentAvatar,
 } from "../documentPhotos";
@@ -16,7 +16,7 @@ export interface DocumentAvatarRef {
 
 /** The chosen photo's square crop when it has one, else the photo itself. */
 export function getDocumentAvatarRef(
-  photos: DocumentPhotoCapability,
+  photos: DocumentPhotoSlotCapability,
   snapshot: Pick<
     DocumentSnapshot,
     "attachments" | "attachmentStorageKeyBySlotId" | "structuredFields"

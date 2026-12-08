@@ -12,7 +12,6 @@ import {
   joinDocumentSearchParts,
   readStringDocumentField,
 } from "@tearleads/client-sdk";
-import { FileCodeIcon } from "../../components/icons/themedIcons";
 import type { AppDocumentProjectorDefinition } from "../types";
 
 // Module-scope code must not read SDK values: in the Bun dev bundle the SDK
@@ -79,7 +78,6 @@ function extractEnvFileSearchText(
 
 export const envFileDocumentProjectorDefinition: AppDocumentProjectorDefinition =
   {
-    createIcon: FileCodeIcon,
     createLabel: ".env File",
     extractSearchText: extractEnvFileSearchText,
     kind: ENV_FILE_DOCUMENT_KIND,

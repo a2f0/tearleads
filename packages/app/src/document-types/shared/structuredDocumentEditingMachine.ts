@@ -1,3 +1,9 @@
+import {
+  StructuredEditingEventKind,
+  StructuredEditingStatus,
+} from "@tearleads/core";
+import { getRustDocumentProjectorClient } from "../../utils/rustViewModels";
+
 /**
  * A structured document's edit mode, together with the write access it
  * depends on.
@@ -42,9 +48,73 @@ export function initialStructuredDocumentEditingState(input: {
   return input.initialEditing ? WAITING : LOCKED;
 }
 
+function encodeEditingStatus(
+  state: StructuredDocumentEditingState,
+): StructuredEditingStatus {
+  switch (state.status) {
+    case "editing":
+      return StructuredEditingStatus.EDITING;
+    case "locked":
+      return StructuredEditingStatus.LOCKED;
+    case "viewing":
+      return StructuredEditingStatus.VIEWING;
+    case "waiting-for-write-access":
+      return StructuredEditingStatus.WAITING_FOR_WRITE_ACCESS;
+    default:
+      return assertNever(state);
+  }
+}
+
+function decodeEditingStatus(
+  status: StructuredEditingStatus,
+): StructuredDocumentEditingState {
+  switch (status) {
+    case StructuredEditingStatus.EDITING:
+      return EDITING;
+    case StructuredEditingStatus.LOCKED:
+      return LOCKED;
+    case StructuredEditingStatus.VIEWING:
+      return VIEWING;
+    case StructuredEditingStatus.WAITING_FOR_WRITE_ACCESS:
+      return WAITING;
+    default:
+      throw new Error(`Unexpected structured editing status: ${status}`);
+  }
+}
+
+function encodeEditingEvent(event: StructuredDocumentEditingEvent): {
+  canWrite: boolean;
+  eventKind: StructuredEditingEventKind;
+} {
+  switch (event.type) {
+    case "edit-entered":
+      return {
+        canWrite: false,
+        eventKind: StructuredEditingEventKind.EDIT_ENTERED,
+      };
+    case "initial-edit-requested":
+      return {
+        canWrite: false,
+        eventKind: StructuredEditingEventKind.INITIAL_EDIT_REQUESTED,
+      };
+    case "toggled":
+      return {
+        canWrite: false,
+        eventKind: StructuredEditingEventKind.TOGGLED,
+      };
+    case "write-access-changed":
+      return {
+        canWrite: event.canWrite,
+        eventKind: StructuredEditingEventKind.WRITE_ACCESS_CHANGED,
+      };
+    default:
+      return assertNever(event);
+  }
+}
+
 /**
- * Pure transition; returns the same reference for events that change nothing
- * so React skips the re-render.
+ * Pure transition backed by `tearleads-viewmodels`; returns the same reference
+ * for events that change nothing so React skips the re-render.
  *
  * | state \ event | initial-edit-requested | toggled | edit-entered | write access gained | write access lost |
  * | ------------- | ---------------------- | ------- | ------------ | ------------------- | ----------------- |
@@ -57,41 +127,17 @@ export function transitionStructuredDocumentEditing(
   state: StructuredDocumentEditingState,
   event: StructuredDocumentEditingEvent,
 ): StructuredDocumentEditingState {
-  switch (event.type) {
-    case "initial-edit-requested":
-      if (state.status === "locked") {
-        return WAITING;
-      }
-      return state.status === "viewing" ? EDITING : state;
-    case "toggled":
-      if (state.status === "viewing") {
-        return EDITING;
-      }
-      return state.status === "editing" ? VIEWING : state;
-    case "edit-entered":
-      return state.status === "viewing" ? EDITING : state;
-    case "write-access-changed":
-      return transitionWriteAccess(state, event.canWrite);
-    default:
-      return assertNever(event);
+  const { canWrite, eventKind } = encodeEditingEvent(event);
+  const response =
+    getRustDocumentProjectorClient().transitionStructuredDocumentEditing({
+      canWrite,
+      eventKind,
+      status: encodeEditingStatus(state),
+    });
+  if (!response.changed) {
+    return state;
   }
-}
-
-function transitionWriteAccess(
-  state: StructuredDocumentEditingState,
-  canWrite: boolean,
-): StructuredDocumentEditingState {
-  switch (state.status) {
-    case "locked":
-      return canWrite ? VIEWING : state;
-    case "waiting-for-write-access":
-      return canWrite ? EDITING : state;
-    case "viewing":
-    case "editing":
-      return canWrite ? state : LOCKED;
-    default:
-      return assertNever(state);
-  }
+  return decodeEditingStatus(response.status);
 }
 
 function assertNever(value: never): never {

@@ -8,7 +8,7 @@ import {
 
 import {
   AVATAR_PHOTO_FIELD,
-  type DocumentPhotoCapability,
+  type DocumentPhotoSlotCapability,
 } from "./documentPhotos";
 
 /**
@@ -22,7 +22,7 @@ export function structuredFieldsProjector<
     source: Readonly<Record<string, unknown>>,
   ) => ValidatedDocumentFields<Fields>,
   deriveTitle: (fields: Fields) => string,
-  photos?: DocumentPhotoCapability,
+  photos?: DocumentPhotoSlotCapability,
 ): (input: DocumentProjectorInput) => DocumentProjection {
   return ({ structuredFields }) => {
     const validated = readFields(structuredFields);

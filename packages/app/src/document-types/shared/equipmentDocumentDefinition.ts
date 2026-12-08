@@ -4,7 +4,6 @@ import {
   type StoredDocumentKind,
   type ValidatedDocumentFields,
 } from "@tearleads/client-sdk";
-import type { ThemedIcon } from "../../components/icons/iconGlyph";
 import type { AppDocumentProjectorDefinition } from "../types";
 import type { DocumentAttachmentSlot } from "./documentAttachmentUtils";
 import { createExpirationCalendarExtractor } from "./documentCalendarExtractors";
@@ -18,7 +17,7 @@ import {
   structuredFieldsProjector,
 } from "./documentFieldUtils";
 import {
-  type DocumentPhotoCapability,
+  type DocumentPhotoSlotCapability,
   photoCollectionSlot,
 } from "./documentPhotos";
 
@@ -39,7 +38,7 @@ export type EquipmentDocumentFields = {
 
 export interface EquipmentDocumentTypeDefinition
   extends AppDocumentProjectorDefinition {
-  readonly photos: DocumentPhotoCapability;
+  readonly photos: DocumentPhotoSlotCapability;
   readonly slots: readonly DocumentAttachmentSlot[];
   readonly label: string;
   readonly typeOptions: ReadonlyArray<DocumentFieldOption>;
@@ -88,7 +87,6 @@ export function readEquipmentFields(
 }
 
 interface EquipmentDocumentTypeConfig {
-  createIcon: ThemedIcon;
   createLabel: string;
   kind: StoredDocumentKind;
   label: string;
@@ -124,10 +122,9 @@ export function createEquipmentDocumentType(
   config: EquipmentDocumentTypeConfig,
 ): EquipmentDocumentTypeDefinition {
   // Every equipment kind keeps a photo gallery whose chosen photo is its
-  // avatar, shown over the kind's own glyph until one is picked.
-  const photos: DocumentPhotoCapability = {
+  // avatar; the fallback icon glyph is bound in `registry.ts`.
+  const photos: DocumentPhotoSlotCapability = {
     slotId: EQUIPMENT_PHOTO_SLOT_ID,
-    avatarFallbackIcon: config.createIcon,
   };
   return {
     ...config,

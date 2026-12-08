@@ -1,3 +1,9 @@
+import {
+  CalendarDocumentViewEventKind,
+  CalendarDocumentViewStatus,
+} from "@tearleads/core";
+import { getRustDocumentProjectorClient } from "../../utils/rustViewModels";
+
 /**
  * Explicit UI state machine for the standalone Calendar document view in
  * Explorer. Keeps creation, editing, and delete confirmation mutually
@@ -59,109 +65,137 @@ export function initialCalendarDocumentViewState(
   return canWrite ? BROWSING : LOCKED;
 }
 
-function isInteractive(state: CalendarDocumentViewState): boolean {
-  return (
-    state.status === "browsing" ||
-    state.status === "creating" ||
-    state.status === "editing"
-  );
-}
-
-function onWriteAccessChanged(
-  state: CalendarDocumentViewState,
-  canWrite: boolean,
-): CalendarDocumentViewState {
-  if (!canWrite) {
-    return state.status === "locked" ? state : LOCKED;
+function encodeCalendarState(state: CalendarDocumentViewState): {
+  currentEventId: string;
+  currentRequestId: number;
+  currentReturnRequestId: number | undefined;
+  status: CalendarDocumentViewStatus;
+} {
+  switch (state.status) {
+    case "browsing":
+      return {
+        currentEventId: "",
+        currentRequestId: 0,
+        currentReturnRequestId: undefined,
+        status: CalendarDocumentViewStatus.BROWSING,
+      };
+    case "confirming-delete":
+      return {
+        currentEventId: state.eventId,
+        currentRequestId: 0,
+        currentReturnRequestId: state.returnRequestId ?? undefined,
+        status: CalendarDocumentViewStatus.CONFIRMING_DELETE,
+      };
+    case "creating":
+      return {
+        currentEventId: "",
+        currentRequestId: state.requestId,
+        currentReturnRequestId: undefined,
+        status: CalendarDocumentViewStatus.CREATING,
+      };
+    case "editing":
+      return {
+        currentEventId: state.eventId,
+        currentRequestId: state.requestId,
+        currentReturnRequestId: undefined,
+        status: CalendarDocumentViewStatus.EDITING,
+      };
+    case "locked":
+      return {
+        currentEventId: "",
+        currentRequestId: 0,
+        currentReturnRequestId: undefined,
+        status: CalendarDocumentViewStatus.LOCKED,
+      };
+    default: {
+      const unreachable: never = state;
+      throw new Error(
+        `Unknown calendar document view state ${String(unreachable)}`,
+      );
+    }
   }
-  return state.status === "locked" ? BROWSING : state;
 }
 
-function onEventsChanged(
-  state: CalendarDocumentViewState,
-  eventIds: ReadonlySet<string>,
-): CalendarDocumentViewState {
-  if (state.status !== "editing" && state.status !== "confirming-delete") {
-    return state;
-  }
-  return eventIds.has(state.eventId) ? state : BROWSING;
-}
-
-function onEditOpened(
-  state: CalendarDocumentViewState,
-  eventId: string,
-  requestId: number,
-): CalendarDocumentViewState {
-  if (!isInteractive(state)) return state;
-  if (state.status === "editing" && state.eventId === eventId) {
-    return state;
-  }
-  return { eventId, requestId, status: "editing" };
-}
-
-function onDeleteRequested(
-  state: CalendarDocumentViewState,
-  eventId: string,
-): CalendarDocumentViewState {
-  if (!isInteractive(state)) return state;
-  const returnRequestId =
-    state.status === "editing" && state.eventId === eventId
-      ? state.requestId
-      : null;
-  return { eventId, returnRequestId, status: "confirming-delete" };
-}
-
-function onDeleteCancelled(
-  state: CalendarDocumentViewState,
-): CalendarDocumentViewState {
-  if (state.status !== "confirming-delete") return state;
-  return state.returnRequestId !== null
-    ? {
-        eventId: state.eventId,
-        requestId: state.returnRequestId,
-        status: "editing",
-      }
-    : BROWSING;
-}
-
-export function transitionCalendarDocumentView(
+function encodeCalendarEvent(
   state: CalendarDocumentViewState,
   event: CalendarDocumentViewEvent,
-): CalendarDocumentViewState {
+): {
+  canWrite: boolean;
+  currentEventPresent: boolean;
+  eventId: string;
+  eventKind: CalendarDocumentViewEventKind;
+  eventRequestId: number;
+} {
+  const base = {
+    canWrite: false,
+    currentEventPresent: false,
+    eventId: "",
+    eventRequestId: 0,
+  };
   switch (event.type) {
     case "write-access-changed":
-      return onWriteAccessChanged(state, event.canWrite);
+      return {
+        ...base,
+        canWrite: event.canWrite,
+        eventKind: CalendarDocumentViewEventKind.WRITE_ACCESS_CHANGED,
+      };
     case "create-opened":
-      return isInteractive(state)
-        ? { requestId: event.requestId, status: "creating" }
-        : state;
+      return {
+        ...base,
+        eventKind: CalendarDocumentViewEventKind.CREATE_OPENED,
+        eventRequestId: event.requestId,
+      };
     case "create-saved":
-      return state.status === "creating" && state.requestId === event.requestId
-        ? BROWSING
-        : state;
+      return {
+        ...base,
+        eventKind: CalendarDocumentViewEventKind.CREATE_SAVED,
+        eventRequestId: event.requestId,
+      };
     case "edit-opened":
-      return onEditOpened(state, event.eventId, event.requestId);
+      return {
+        ...base,
+        eventId: event.eventId,
+        eventKind: CalendarDocumentViewEventKind.EDIT_OPENED,
+        eventRequestId: event.requestId,
+      };
     case "edit-saved":
-      return state.status === "editing" &&
-        state.eventId === event.eventId &&
-        state.requestId === event.requestId
-        ? BROWSING
-        : state;
+      return {
+        ...base,
+        eventId: event.eventId,
+        eventKind: CalendarDocumentViewEventKind.EDIT_SAVED,
+        eventRequestId: event.requestId,
+      };
     case "editor-closed":
-      return state.status === "creating" || state.status === "editing"
-        ? BROWSING
-        : state;
+      return {
+        ...base,
+        eventKind: CalendarDocumentViewEventKind.EDITOR_CLOSED,
+      };
     case "delete-requested":
-      return onDeleteRequested(state, event.eventId);
+      return {
+        ...base,
+        eventId: event.eventId,
+        eventKind: CalendarDocumentViewEventKind.DELETE_REQUESTED,
+      };
     case "delete-cancelled":
-      return onDeleteCancelled(state);
+      return {
+        ...base,
+        eventKind: CalendarDocumentViewEventKind.DELETE_CANCELLED,
+      };
     case "delete-confirmed":
-      return state.status === "confirming-delete" &&
-        state.eventId === event.eventId
-        ? BROWSING
-        : state;
+      return {
+        ...base,
+        eventId: event.eventId,
+        eventKind: CalendarDocumentViewEventKind.DELETE_CONFIRMED,
+      };
     case "events-changed":
-      return onEventsChanged(state, event.eventIds);
+      return {
+        ...base,
+        currentEventPresent:
+          (state.status === "editing" ||
+            state.status === "confirming-delete") &&
+          event.eventIds.has(state.eventId),
+        eventKind: CalendarDocumentViewEventKind.EVENTS_CHANGED,
+      };
     default: {
       const unreachable: never = event;
       throw new Error(
@@ -169,4 +203,50 @@ export function transitionCalendarDocumentView(
       );
     }
   }
+}
+
+function decodeCalendarState(
+  status: CalendarDocumentViewStatus,
+  eventId: string,
+  requestId: number,
+  returnRequestId: number | undefined,
+): CalendarDocumentViewState {
+  switch (status) {
+    case CalendarDocumentViewStatus.BROWSING:
+      return BROWSING;
+    case CalendarDocumentViewStatus.CONFIRMING_DELETE:
+      return {
+        eventId,
+        returnRequestId: returnRequestId ?? null,
+        status: "confirming-delete",
+      };
+    case CalendarDocumentViewStatus.CREATING:
+      return { requestId, status: "creating" };
+    case CalendarDocumentViewStatus.EDITING:
+      return { eventId, requestId, status: "editing" };
+    case CalendarDocumentViewStatus.LOCKED:
+      return LOCKED;
+    default:
+      throw new Error(`Unexpected calendar document view status: ${status}`);
+  }
+}
+
+export function transitionCalendarDocumentView(
+  state: CalendarDocumentViewState,
+  event: CalendarDocumentViewEvent,
+): CalendarDocumentViewState {
+  const response =
+    getRustDocumentProjectorClient().transitionCalendarDocumentView({
+      ...encodeCalendarState(state),
+      ...encodeCalendarEvent(state, event),
+    });
+  if (!response.changed) {
+    return state;
+  }
+  return decodeCalendarState(
+    response.status,
+    response.eventId,
+    response.requestId,
+    response.returnRequestId,
+  );
 }

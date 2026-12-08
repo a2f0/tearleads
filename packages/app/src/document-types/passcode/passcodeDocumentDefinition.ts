@@ -12,7 +12,6 @@ import {
   type StoredDocumentKind,
   type ValidatedDocumentFields,
 } from "@tearleads/client-sdk";
-import { KeyIcon } from "../../components/icons/themedIcons";
 import { createExpirationCalendarExtractor } from "../shared/documentCalendarExtractors";
 import {
   addDateOnlyFormatIssue,
@@ -173,7 +172,6 @@ function extractPasscodeSearchText(
 }
 
 export const passcodeDocumentProjectorDefinition = {
-  createIcon: KeyIcon,
   createLabel: "Passcode",
   extractCalendarItems: createExpirationCalendarExtractor({
     fieldKey: "expirationDate",

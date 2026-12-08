@@ -4,7 +4,6 @@ import {
   type StoredDocumentKind,
   type ValidatedDocumentFields,
 } from "@tearleads/client-sdk";
-import { SealCheckIcon } from "../../components/icons/themedIcons";
 import type { DocumentAttachmentSlot } from "../shared/documentAttachmentUtils";
 import { createExpirationCalendarExtractor } from "../shared/documentCalendarExtractors";
 import {
@@ -185,7 +184,6 @@ export const LICENSE_SLOTS: ReadonlyArray<DocumentAttachmentSlot> = [
 ];
 
 export const licenseDocumentProjectorDefinition = {
-  createIcon: SealCheckIcon,
   createLabel: "License or Permit",
   extractCalendarItems: createExpirationCalendarExtractor({
     fieldKey: "expirationDate",

@@ -156,6 +156,24 @@ export {
 } from "./generated/tearleads/core/v1/transparency_client";
 export { TransparencyRefusalCode } from "./generated/tearleads/core/v1/transparency_pb";
 export {
+  createDocumentProjectorServiceClient,
+  type DocumentProjectorServiceClient,
+} from "./generated/tearleads/viewmodels/v1/documents_client";
+export {
+  CalendarDateMathOp,
+  CalendarDocumentViewEventKind,
+  CalendarDocumentViewStatus,
+  PdfPreviewEventKind,
+  PdfPreviewStatus,
+  PrimaryDocumentSaveEventKind,
+  PrimaryDocumentSaveStatus,
+  StructuredEditingEventKind,
+  StructuredEditingStatus,
+  TodoDueStatus as CoreTodoDueStatus,
+  TodoListViewEventKind,
+  TodoListViewStatus,
+} from "./generated/tearleads/viewmodels/v1/documents_pb";
+export {
   createRuntimeViewModelServiceClient,
   type RuntimeViewModelServiceClient,
 } from "./generated/tearleads/viewmodels/v1/runtime_client";
