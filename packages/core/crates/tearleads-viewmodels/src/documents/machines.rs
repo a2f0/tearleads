@@ -230,7 +230,7 @@ pub fn transition_todo_list_view(
             )
         }
         TodoListViewEvent::ClearRequested { count } => {
-            if !interactive || count <= 0.0 || count.is_nan() {
+            if !interactive || count <= 0.0 {
                 return (state, false);
             }
             let return_item_id = match state {

@@ -63,7 +63,14 @@ fn advance_weekdays_iso(date_iso: &str, step_weekdays: i64) -> String {
         date_iso.to_owned()
     };
     while remaining > 0 {
-        current = add_days_iso(&current, 1);
+        if !is_valid_iso_calendar_date(&current) {
+            return current;
+        }
+        let next = add_days_iso(&current, 1);
+        if !is_valid_iso_calendar_date(&next) {
+            return next;
+        }
+        current = next;
         if is_weekday_iso(&current) {
             remaining -= 1;
         }
@@ -92,7 +99,7 @@ fn next_candidate_start(
         ),
         CalendarRepeat::Weekdays => {
             let mut first = anchor_date.to_owned();
-            while !is_weekday_iso(&first) {
+            while is_valid_iso_calendar_date(&first) && !is_weekday_iso(&first) {
                 first = add_days_iso(&first, 1);
             }
             advance_weekdays_iso(&first, step_index.saturating_mul(interval))
@@ -282,6 +289,9 @@ fn find_next_on_or_after(
     let start_step = clamped_initial_step(item.start_date, &earliest_start, repeat, interval);
     for step in (start_step..).take(exdates.len() + 32) {
         let occ_start = next_candidate_start(item.start_date, repeat, interval, step);
+        if !is_valid_iso_calendar_date(&occ_start) {
+            return None;
+        }
         if repeat_until.is_some_and(|until| occ_start.as_str() > until) {
             return None;
         }
@@ -312,7 +322,8 @@ fn find_last_on_or_before(
     }
     let mut step = clamped_initial_step(start_date, upper_bound, repeat, interval);
     for _ in 0..32 {
-        if next_candidate_start(start_date, repeat, interval, step + 1).as_str() <= upper_bound {
+        let candidate = next_candidate_start(start_date, repeat, interval, step + 1);
+        if is_valid_iso_calendar_date(&candidate) && candidate.as_str() <= upper_bound {
             step += 1;
         } else {
             break;
@@ -320,7 +331,10 @@ fn find_last_on_or_before(
     }
     for cursor in (0..=step).rev() {
         let occ_start = next_candidate_start(start_date, repeat, interval, cursor);
-        if occ_start.as_str() <= upper_bound && !exdates.contains(occ_start.as_str()) {
+        if is_valid_iso_calendar_date(&occ_start)
+            && occ_start.as_str() <= upper_bound
+            && !exdates.contains(occ_start.as_str())
+        {
             return Some(occ_start);
         }
     }

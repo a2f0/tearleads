@@ -431,3 +431,46 @@ fn pdf_same_open_error_and_todo_items_changed_transitions() {
     );
     assert_eq!(drop_return.return_item_id, None);
 }
+
+#[test]
+fn year_9999_weekday_recurrences_terminate_and_env_names_match() {
+    let todo_end: ComputeTodoRecurrenceResponse = call_rpc(
+        "tearleads.viewmodels.v1.DocumentProjectorService/ComputeTodoRecurrence",
+        &ComputeTodoRecurrenceRequest {
+            due_date: "9999-12-31".to_owned(),
+            repeat: "weekdays".to_owned(),
+            today_iso: "9999-12-31".to_owned(),
+        },
+    );
+    assert_eq!(todo_end.next_due_date, "10000-01-01");
+
+    let cal_end: ExpandCalendarOccurrencesResponse = call_rpc(
+        "tearleads.viewmodels.v1.DocumentProjectorService/ExpandCalendarOccurrences",
+        &ExpandCalendarOccurrencesRequest {
+            start_date: "9999-12-30".to_owned(),
+            end_date: "9999-12-30".to_owned(),
+            repeat: "weekdays".to_owned(),
+            repeat_interval: 1.0,
+            repeat_until: None,
+            exdates: Vec::new(),
+            range_start: "9999-12-29".to_owned(),
+            range_end: "9999-12-31".to_owned(),
+            limit: None,
+        },
+    );
+    let end_starts: Vec<&str> = cal_end
+        .occurrences
+        .iter()
+        .map(|o| o.start_date.as_str())
+        .collect();
+    assert_eq!(end_starts, vec!["9999-12-30", "9999-12-31"]);
+
+    let nested_env: ClassifyDocumentFileImportResponse = call_rpc(
+        "tearleads.viewmodels.v1.DocumentProjectorService/ClassifyDocumentFileImport",
+        &ClassifyDocumentFileImportRequest {
+            file_name: "x.env.a.b".to_owned(),
+            declared_mime_type: "text/plain".to_owned(),
+        },
+    );
+    assert_eq!(nested_env.document_kind, "note");
+}

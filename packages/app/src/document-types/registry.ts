@@ -142,6 +142,9 @@ export const DOCUMENT_TYPE_DEFINITIONS: ReadonlyArray<DocumentTypeDefinition> =
     };
   });
 
+// Upload-only kinds cannot be created empty from the "New Document" picker;
+// kept static here so module evaluation never touches async WASM, and locked
+// in sync with Rust `classifyDocumentKind` by `registryParity.test.ts`.
 const UPLOAD_ONLY_DOCUMENT_KINDS = new Set<StoredDocumentKind>([
   IMAGE_DOCUMENT_KIND,
   AUDIO_DOCUMENT_KIND,

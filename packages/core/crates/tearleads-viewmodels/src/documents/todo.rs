@@ -222,7 +222,7 @@ fn advance_todo_date(date_only: &str, repeat: CalendarRepeat) -> String {
         CalendarRepeat::Daily => add_days_iso(date_only, 1),
         CalendarRepeat::Weekdays => {
             let mut next = add_days_iso(date_only, 1);
-            while matches!(weekday_utc(&next), 0 | 6) {
+            while is_valid_iso_calendar_date(&next) && matches!(weekday_utc(&next), 0 | 6) {
                 next = add_days_iso(&next, 1);
             }
             next
@@ -244,6 +244,9 @@ pub fn next_todo_occurrence(due_date: &str, repeat: CalendarRepeat, today: &str)
     };
     let mut next = advance_todo_date(start, repeat);
     for _ in 0..MAX_CATCH_UP_STEPS {
+        if !is_valid_iso_calendar_date(&next) {
+            return next;
+        }
         if next.as_str() > today {
             return next;
         }
