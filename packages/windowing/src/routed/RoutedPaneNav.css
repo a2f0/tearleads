@@ -138,8 +138,15 @@
   inset-inline: 0;
   inset-block-end: 0;
   z-index: 2;
-  /* Tall enough for three rows of tablet tiles; shorter screens scroll. */
-  max-height: min(70vh, 42rem);
+  /* Tall enough for the search field and three rows of tablet tiles; shorter
+     screens scroll. A search holds the sheet's height, within the same
+     limit. */
+  --routed-sheet-max-height: min(72vh, 45rem);
+  max-height: var(--routed-sheet-max-height);
+  min-height: min(
+    var(--routed-sheet-locked-height, 0px),
+    var(--routed-sheet-max-height)
+  );
   overflow-y: auto;
   scrollbar-gutter: var(--scrollbar-gutter);
   padding-bottom: max(var(--space-sm), var(--safe-area-bottom));
@@ -156,9 +163,9 @@
     visibility 0s linear 0.18s;
 }
 
-@supports (max-height: 70dvh) {
+@supports (max-height: 72dvh) {
   .routed-pane-sheet {
-    max-height: min(70dvh, 42rem);
+    --routed-sheet-max-height: min(72dvh, 45rem);
   }
 }
 
@@ -231,6 +238,51 @@
   transition: none;
 }
 
+/* Above a software keyboard the open sheet sits on the keyboard's top edge and
+   fills the room left above it (useSheetKeyboardArea measures both), short of
+   the top inset, so the search field stays in view as the matches narrow. The
+   keyboard covers the home indicator, so the bottom inset goes too. */
+.routed-pane-sheet[data-open="true"][data-keyboard="open"] {
+  inset-block-end: var(--routed-sheet-keyboard-inset, 0px);
+  height: calc(
+    var(--routed-sheet-available-height, 100%) -
+    var(--safe-area-top) -
+    var(--space-md)
+  );
+  max-height: none;
+  padding-bottom: var(--space-sm);
+}
+
+.routed-pane-sheet-search {
+  padding: 0 var(--space-sm) var(--space-xs);
+}
+
+.routed-pane-sheet-search-input {
+  border-radius: var(--app-radius-control);
+  display: block;
+  width: 100%;
+  min-height: var(--control-height);
+  padding: var(--space-xs) var(--space-sm);
+  border: var(--border);
+  border-color: var(--app-control-border);
+  background: var(--color-light);
+  color: inherit;
+  font: inherit;
+  /* iOS zooms the page into a focused field set below 16px. */
+  font-size: max(1em, 16px);
+}
+
+.routed-pane-sheet-search-input:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: -1px;
+}
+
+.routed-pane-sheet-empty {
+  margin: 0;
+  padding: var(--space-md) var(--space-sm);
+  text-align: center;
+}
+
 /*
  * Launcher tiles — square icon-and-label cells (mirrors Explorer's New Document
  * grid) so the sheet reads as an app launcher rather than a menu list.
@@ -286,6 +338,12 @@
 .routed-pane-sheet-tile--active {
   background: var(--emphasis-surface);
   color: var(--emphasis-text);
+}
+
+/* While searching, Enter opens the first match: ring it. */
+.routed-pane-sheet-tile[data-default-match="true"] {
+  border-color: currentColor;
+  box-shadow: inset 0 0 0 1px currentColor;
 }
 
 @media (hover: hover) {

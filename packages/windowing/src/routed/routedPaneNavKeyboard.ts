@@ -53,10 +53,16 @@ function getNextNavItemIndex(params: {
   }
 }
 
+/**
+ * Moves focus through a launcher's links with the arrow keys, Home, and End.
+ * `onExitTop`, when given, takes ArrowUp from a grid's first row (the launcher
+ * sheet returns it to its search field).
+ */
 export function handleNavListKeyDown(
   event: ReactKeyboardEvent<HTMLElement>,
   selector: string,
   allowHorizontal: boolean,
+  onExitTop?: () => void,
 ): void {
   if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) {
     return;
@@ -64,9 +70,6 @@ export function handleNavListKeyDown(
   const links = Array.from(
     event.currentTarget.querySelectorAll<HTMLElement>(selector),
   );
-  if (links.length <= 1) {
-    return;
-  }
   const current =
     event.target instanceof HTMLElement ? links.indexOf(event.target) : -1;
   if (current < 0) {
@@ -75,6 +78,15 @@ export function handleNavListKeyDown(
   const columns = allowHorizontal
     ? getMobileGridColumnCount(event.currentTarget, links)
     : 1;
+  if (onExitTop && event.key === "ArrowUp" && current < columns) {
+    event.preventDefault();
+    event.stopPropagation();
+    onExitTop();
+    return;
+  }
+  if (links.length <= 1) {
+    return;
+  }
   const nextIndex = getNextNavItemIndex({
     allowHorizontal,
     columns,

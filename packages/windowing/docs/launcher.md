@@ -253,6 +253,14 @@ it, a tablet layout whose launcher is a left rail or, at the user's choice, the
 same sheet. Mini-apps put their actions in the toolbar: the routed shell has no
 menu bar.
 
+The sheet opens with its search field focused, which raises a phone's software
+keyboard. Typing filters the tiles by each app's label or title, best match
+first: Enter opens the first match, ArrowDown moves into the tiles, ArrowUp
+from their first row returns to the field, and typing on a tile carries on the
+search. Escape clears a query, and a second Escape closes the sheet. While a
+software keyboard is open, the sheet sits on top of it and grows into the room
+above.
+
 ```tsx
 <WindowStateProvider>
   <LauncherNavigationProvider definition={LAUNCHER} mode="routed">

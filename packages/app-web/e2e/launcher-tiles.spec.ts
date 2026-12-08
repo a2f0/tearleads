@@ -57,3 +57,71 @@ test("tablet bottom launcher fits its tiles without scrolling", async ({
   }));
   expect(scrollHeight).toBeLessThanOrEqual(clientHeight + 1);
 });
+
+test("phone launcher rises above a software keyboard into the room left", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  // A phone browser keeps the layout viewport when its keyboard opens and
+  // shrinks only the visual viewport, which this stand-in reports.
+  await page.addInitScript(() => {
+    const viewport = Object.assign(new EventTarget(), {
+      height: window.innerHeight,
+      offsetLeft: 0,
+      offsetTop: 0,
+      pageLeft: 0,
+      pageTop: 0,
+      scale: 1,
+      width: window.innerWidth,
+    });
+    Object.defineProperty(window, "visualViewport", { value: viewport });
+    Reflect.set(window, "setTestKeyboardHeight", (height: number) => {
+      viewport.height = window.innerHeight - height;
+      viewport.dispatchEvent(new Event("resize"));
+    });
+  });
+  const setKeyboardHeight = (height: number) =>
+    page.evaluate((value) => {
+      const setHeight: unknown = Reflect.get(window, "setTestKeyboardHeight");
+      if (typeof setHeight === "function") setHeight(value);
+    }, height);
+  await page.goto("/app/explorer");
+  await page.getByRole("button", { name: "Menu", exact: true }).click();
+
+  const sheet = page.locator(".routed-pane-sheet");
+  await expect(sheet).toHaveAttribute("data-open", "true");
+  await expect(
+    sheet.getByRole("searchbox", { name: "Search apps" }),
+  ).toBeFocused();
+  const pane = await sheet.locator("xpath=..").boundingBox();
+  if (!pane) throw new Error("Expected the routed pane.");
+
+  await setKeyboardHeight(300);
+  await expect(sheet).toHaveAttribute("data-keyboard", "open");
+  await expect(sheet).toHaveCSS("transform", "matrix(1, 0, 0, 1, 0, 0)");
+  const raised = await sheet.boundingBox();
+  const keyboardTop = 844 - 300;
+  expect((raised?.y ?? 0) + (raised?.height ?? 0)).toBeCloseTo(keyboardTop, 0);
+  // It fills the room above the keyboard, short of a 16px top margin.
+  expect(raised?.y).toBeCloseTo(pane.y + 16, 0);
+
+  await setKeyboardHeight(0);
+  await expect(sheet).toHaveAttribute("data-keyboard", "closed");
+  const lowered = await sheet.boundingBox();
+  expect((lowered?.y ?? 0) + (lowered?.height ?? 0)).toBeCloseTo(
+    pane.y + pane.height,
+    0,
+  );
+
+  // Closing over the keyboard, whose taskbar (and Menu button) is hidden,
+  // lets go of the field so the keyboard and taskbar can come back.
+  await setKeyboardHeight(300);
+  const taskbar = page.locator(".routed-pane-taskbar");
+  await expect(taskbar).toBeHidden();
+  await page.keyboard.press("Escape");
+  await expect(sheet).toHaveAttribute("data-open", "false");
+  await expect(
+    sheet.getByRole("searchbox", { name: "Search apps", includeHidden: true }),
+  ).not.toBeFocused();
+  await expect(taskbar).toBeVisible();
+});
