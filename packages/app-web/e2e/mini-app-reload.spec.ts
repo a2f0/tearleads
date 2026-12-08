@@ -10,19 +10,19 @@ for (const app of ["explorer", "contacts", "notes"] as const) {
     page,
   }) => {
     test.setTimeout(90_000);
-    await page.goto("/app/explorer");
-    await createFirstIdentity(page);
-    await expect(
-      page.getByRole("button", { name: "Actions for Contacts" }),
-    ).toBeVisible({ timeout: 30_000 });
+    // Start on the app itself: a reload before first launch settles can cut
+    // into registration or sign-in and leave the page signed out, so the self
+    // contact never gets the name the contacts check looks for. Its name, or
+    // the other apps' local content, shows before the one reload below.
     await page.goto(`/app/${app}`);
+    await createFirstIdentity(page);
     const content =
       app === "explorer"
         ? page.getByRole("button", { name: "Actions for Contacts" })
         : app === "contacts"
           ? page.getByRole("button", { name: /Bob/ }).first()
           : page.getByRole("button", { name: /Create one/i });
-    await expect(content).toBeVisible({ timeout: 30_000 });
+    await expect(content).toBeVisible({ timeout: 60_000 });
     const requested = Promise.withResolvers<void>();
     const release = Promise.withResolvers<void>();
     await context.route("**/sqlite3.wasm", async (route) => {
