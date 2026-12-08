@@ -1,5 +1,6 @@
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { appDomainSubsystems } from "./appDomainSubsystems";
 import { clientSdkSubsystems } from "./clientSdkSubsystems";
 import {
   packageSourcePath,
@@ -260,6 +261,7 @@ export const subsystems: readonly Subsystem[] = [
     ],
   },
   ...clientSdkSubsystems,
+  ...appDomainSubsystems,
   {
     name: "Explorer",
     package: "app",
@@ -385,17 +387,9 @@ export const subsystems: readonly Subsystem[] = [
     name: "Document Types",
     package: "app",
     responsibility:
-      "Shared document-type building blocks (note, contact, image, pdf, audio, file, cards) plus the type registry, importers, and projector definitions consumed by mini-apps.",
-    seam: "document-types/registry; document-types/projectors",
+      "Shared UI document-type building blocks (note, contact, image, pdf, audio, file, cards) plus the type registry and importers consumed by mini-apps (headless definitions and projectors live in @tearleads/app-domain).",
+    seam: "document-types/registry",
     paths: [`${app}/document-types/`],
-  },
-  {
-    name: "Document Projectors",
-    package: "app",
-    responsibility:
-      "App-side client projections that derive structured document state (contact, credit-card, driver-license) for the projector registry.",
-    seam: "document-projectors/appDocumentProjectors",
-    paths: [`${app}/document-projectors/`],
   },
   {
     name: "App Shell",
@@ -461,7 +455,6 @@ export const subsystems: readonly Subsystem[] = [
       `${app}/stores/document-history/`,
       `${app}/stores/device-first/`,
       `${app}/stores/sync-queues/`,
-      `${app}/stores/systemContainers.ts`,
       `${app}/stores/systemContainerTrash.ts`,
     ],
   },
@@ -483,6 +476,7 @@ export const subsystems: readonly Subsystem[] = [
 export const registeredSubsystemSourcePaths: readonly string[] = [
   packageSourcePath.api,
   packageSourcePath.clientSdk,
+  packageSourcePath.appDomain,
   packageSourcePath.app,
 ];
 

@@ -48,9 +48,9 @@ Statically censuses the repository without booting a database:
   unreferenced tables and columns in API production source.
 - **Client SQLite schema:** parses `sqliteTable(` definitions across
   `packages/client-sdk/src/data/sqlite/schema` and
-  `packages/app/src/document-projectors`, running the same left-prefix
-  duplicate index and unreferenced table/column checks against SDK, app, and
-  CLI production source.
+  `packages/app-domain/src/document-projectors`, running the same left-prefix
+  duplicate index and unreferenced table/column checks against SDK, app-domain,
+  app, and CLI production source.
 - **OpenAPI surface (`docs/openapi.json`):** counts paths and operations by
   HTTP method, resolves 2xx JSON response schemas (`$ref`, `allOf`/`oneOf`/
   `anyOf`, array items), and flags response fields unreferenced in client, app,

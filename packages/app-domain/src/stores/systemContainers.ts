@@ -21,15 +21,13 @@ import {
   type ContainerSystemSlot,
   ORGANIZATION_TRASH_SLOT_NAMESPACE,
 } from "@tearleads/validators/containerSystemSlot";
-import type { ThemeIconId } from "../components/icons/storedIcon";
 
 export const CONTACTS_CONTAINER_NAME = "Contacts";
 // The Contacts system folder's stored icon: the theme's address-book glyph,
 // the one the Contacts mini app shows (see MINI_APP_ICONS), so the folder and
 // the app read as the same thing under any icon pack. Every bootstrap caller
 // uses the same initial icon, including racing creators.
-export const CONTACTS_CONTAINER_ICON =
-  "theme:address-book" satisfies ThemeIconId;
+export const CONTACTS_CONTAINER_ICON = "theme:address-book";
 // Version 1 (legacy & offline pre-enrollment) derives from the root signing
 // private key. Version 2 derives from the epoch-1 user encryption secret key
 // (`userEncryptionSecretKeys.at(-1)`): secret from the server and co-admins, yet
@@ -51,8 +49,7 @@ const CONTACTS_CONTAINER_SYSTEM_SLOT_V2_DEFINITION: ContainerSystemSlotDefinitio
   };
 
 export const EXPLORER_TRASH_CONTAINER_NAME = "Trash";
-export const EXPLORER_TRASH_CONTAINER_ICON =
-  "theme:trash" satisfies ThemeIconId;
+export const EXPLORER_TRASH_CONTAINER_ICON = "theme:trash";
 
 export type UserSystemContainerKind = "contacts" | "trash";
 

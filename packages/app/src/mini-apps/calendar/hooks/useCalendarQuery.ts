@@ -1,10 +1,10 @@
+import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "@tearleads/app-domain/document-types/projectors";
 import {
   type CalendarQueryScope,
   type DocumentCalendarCategory,
   isDatabaseUnavailableError,
 } from "@tearleads/client-sdk";
 import { type Dispatch, useEffect, useReducer, useRef } from "react";
-import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "../../../document-types/projectors";
 import {
   useTearleads,
   useTearleadsRuntime,

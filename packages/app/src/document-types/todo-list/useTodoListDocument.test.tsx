@@ -1,10 +1,10 @@
 import { afterEach, expect, mock, spyOn, test } from "bun:test";
+import { TODO_ITEM_FIELDS } from "@tearleads/app-domain/document-types/todo-list/todoItemFields";
+import { compareOrderKeys } from "@tearleads/app-domain/document-types/todo-list/todoOrder";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import * as LogProvider from "../../providers/logging/LogProvider";
 import * as DocumentsProvider from "../../stores/documents/DocumentsProvider";
 import * as RowWriters from "../../stores/documents/useDocumentRowWriters";
-import { TODO_ITEM_FIELDS } from "./todoItemFields";
-import { compareOrderKeys } from "./todoOrder";
 import { todoRow } from "./todoRows.testUtils";
 import { useTodoListDocument } from "./useTodoListDocument";
 

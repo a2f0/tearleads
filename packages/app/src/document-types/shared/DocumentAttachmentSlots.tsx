@@ -1,3 +1,13 @@
+import {
+  type DocumentAttachmentSlot,
+  expandAttachmentSlots,
+  getAttachmentSlotAccept,
+  getAttachmentSlotFileInputAccept,
+  getAttachmentSlotNoun,
+  getDocumentAttachmentStatusLabel,
+  getLatestDocumentAttachmentBySlotId,
+  isPdfDocumentAttachmentBlob,
+} from "@tearleads/app-domain/document-types/shared/documentAttachmentUtils";
 import type {
   DocumentAttachment,
   DocumentAttachmentStatus,
@@ -11,16 +21,6 @@ import {
   type AttachmentPreviewNoticeSource,
 } from "./AttachmentPreviewNotice";
 import { useDocumentBlobOpen } from "./DocumentBlobOpenContext";
-import {
-  type DocumentAttachmentSlot,
-  expandAttachmentSlots,
-  getAttachmentSlotAccept,
-  getAttachmentSlotFileInputAccept,
-  getAttachmentSlotNoun,
-  getDocumentAttachmentStatusLabel,
-  getLatestDocumentAttachmentBySlotId,
-  isPdfDocumentAttachmentBlob,
-} from "./documentAttachmentUtils";
 
 // "Choose Blob" hands selection off to the Explorer's blob-browser panel (in
 // pick mode) rather than showing an inline list. The host passes a callback

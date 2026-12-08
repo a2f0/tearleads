@@ -1,9 +1,9 @@
+import { isContainerUnderTrashByLookup } from "@tearleads/app-domain/stores/explorer/ExplorerSystemContainers";
 import type {
   ContainerNode,
   DocumentSummary,
   StoredDocumentKind,
 } from "@tearleads/client-sdk";
-import { isContainerUnderTrashByLookup } from "../../../stores/explorer/ExplorerSystemContainers";
 import {
   canAddDocumentToContainerByRules,
   canMutateDocumentByIdentity,

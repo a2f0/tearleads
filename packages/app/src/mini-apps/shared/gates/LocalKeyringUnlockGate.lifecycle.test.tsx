@@ -1,4 +1,5 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
+import * as SystemContainers from "@tearleads/app-domain/stores/systemContainers";
 import {
   fireEvent,
   type RenderResult,
@@ -26,7 +27,6 @@ import {
 import { AppRuntimeProvider } from "../../../providers/AppRuntimeProvider";
 import { useIdentity } from "../../../providers/identity/IdentityProvider";
 import { useSystemBootstrap } from "../../../providers/system-bootstrap/SystemBootstrapProvider";
-import * as SystemContainers from "../../../stores/systemContainers";
 import { LocalKeyringUnlockGate } from "./LocalKeyringUnlockGate";
 
 afterEach(cleanupPaneTestEnvironment, MOCK_SERVER_RESET_TIMEOUT_MS);

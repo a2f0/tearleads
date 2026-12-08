@@ -2,7 +2,6 @@
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
     "composite": true,
-    "jsx": "react-jsx",
     "lib": ["ESNext", "DOM"]
   },
   // End-to-end tests type-check API source through `@tearleads/api/test-runtime`,

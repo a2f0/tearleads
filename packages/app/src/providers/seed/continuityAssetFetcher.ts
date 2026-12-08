@@ -1,6 +1,6 @@
+import type { ContinuityAssetReader } from "@tearleads/app-domain/document-types/continuity/continuityAssets";
+import { throwIfSeedAborted } from "@tearleads/app-domain/providers/seed/seedSession";
 import type { BlobBytes } from "@tearleads/client-sdk";
-import type { ContinuityAssetReader } from "../../document-types/continuity/continuityAssets";
-import { throwIfSeedAborted } from "./seedSession";
 
 /**
  * Browser static-asset reader for Continuity seed files (for example

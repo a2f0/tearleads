@@ -1,3 +1,5 @@
+import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "@tearleads/app-domain/document-types/projectors";
+import { PROVISIONED_SYSTEM_CONTAINER_SPECS } from "@tearleads/app-domain/stores/systemContainers";
 import {
   type BlobStoreFactory,
   createBrowserNetworkStatusSource,
@@ -16,9 +18,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "../../document-types/projectors";
 import type { CreateNetworkStatusFn } from "../../host/AppHostConfig";
-import { PROVISIONED_SYSTEM_CONTAINER_SPECS } from "../../stores/systemContainers";
 import { getApiRequestMetrics } from "../api/apiRequestMetrics";
 import { useAppHostConfig } from "../host/AppHostConfigProvider";
 import { useLocalKeyringLock } from "../local-keyring/LocalKeyringLockProvider";

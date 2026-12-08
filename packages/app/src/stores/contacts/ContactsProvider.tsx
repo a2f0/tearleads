@@ -1,3 +1,12 @@
+import {
+  getExplorerSystemContainerId,
+  resolveActiveUserSystemContainerSlot,
+} from "@tearleads/app-domain/stores/explorer/ExplorerSystemContainers";
+import {
+  CONTACTS_CONTAINER_ICON,
+  CONTACTS_CONTAINER_NAME,
+  findUserSystemContainer,
+} from "@tearleads/app-domain/stores/systemContainers";
 import type {
   ContainerContentsStore,
   ContainerNode,
@@ -30,15 +39,6 @@ import { useRuntimeScopedMemo } from "../../providers/sdk/useRuntimeScopedMemo";
 import { useTearleadsExternalStoreSnapshot } from "../../providers/sdk/useTearleadsSubscription";
 import { useUserSystemContainers } from "../../providers/system-bootstrap/UserSystemContainersProvider";
 import { useDeviceFirstContainerContents } from "../device-first/DeviceFirstProvider";
-import {
-  getExplorerSystemContainerId,
-  resolveActiveUserSystemContainerSlot,
-} from "../explorer/ExplorerSystemContainers";
-import {
-  CONTACTS_CONTAINER_ICON,
-  CONTACTS_CONTAINER_NAME,
-  findUserSystemContainer,
-} from "../systemContainers";
 import {
   type DeleteToTrashTarget,
   ensureTrashSystemContainer,

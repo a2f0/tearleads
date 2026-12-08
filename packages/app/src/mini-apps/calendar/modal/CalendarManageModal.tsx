@@ -1,3 +1,8 @@
+import { resolveCalendarColorId } from "@tearleads/app-domain/document-types/calendar/calendarColors";
+import {
+  CALENDAR_DOCUMENT_KIND,
+  readCalendarFieldValues,
+} from "@tearleads/app-domain/document-types/calendar/calendarDocumentDefinition";
 import type { CalendarSourceRow } from "@tearleads/client-sdk";
 import {
   type Dispatch,
@@ -15,11 +20,6 @@ import {
   MiniAppSelect,
   useModalEscapeAndFocusRestore,
 } from "../../../components/mini-app/MiniAppLayout";
-import { resolveCalendarColorId } from "../../../document-types/calendar/calendarColors";
-import {
-  CALENDAR_DOCUMENT_KIND,
-  readCalendarFieldValues,
-} from "../../../document-types/calendar/calendarDocumentDefinition";
 import {
   DocumentsProvider,
   useDocument,

@@ -1,12 +1,12 @@
 import { expect, spyOn, test } from "bun:test";
 import { randomBytes } from "node:crypto";
 import { initializeApiDatabase, routeApp } from "@tearleads/api/test-runtime";
-import { RemoteDocumentService } from "@tearleads/client-sdk";
 import {
   APP_DOCUMENT_PROJECTOR_DEFINITIONS,
   ensureContactsContainer,
   writeContinuityDocument,
-} from "app/continuity";
+} from "@tearleads/app-domain/continuity";
+import { RemoteDocumentService } from "@tearleads/client-sdk";
 import { serveCliTestApi } from "./cli.testUtils";
 import { loadFolderTree } from "./folderTree";
 import { registerCliTestAccount } from "./registerCliAccount.testUtils";

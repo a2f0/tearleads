@@ -1,3 +1,14 @@
+import {
+  isTodoPriority,
+  TODO_ITEM_FIELDS,
+  TODO_PRIORITY_RANK,
+  type TodoPriority,
+} from "@tearleads/app-domain/document-types/todo-list/todoItemFields";
+import { compareOrderKeys } from "@tearleads/app-domain/document-types/todo-list/todoOrder";
+import {
+  isTodoRepeat,
+  type TodoRepeat,
+} from "@tearleads/app-domain/document-types/todo-list/todoRecurrence";
 import type { DocumentRow } from "@tearleads/client-sdk";
 import {
   type ReadTrackerRowCell,
@@ -5,14 +16,6 @@ import {
   type TrackerRow,
   trackerRowMetadata,
 } from "../shared/trackerRows";
-import {
-  isTodoPriority,
-  TODO_ITEM_FIELDS,
-  TODO_PRIORITY_RANK,
-  type TodoPriority,
-} from "./todoItemFields";
-import { compareOrderKeys } from "./todoOrder";
-import { isTodoRepeat, type TodoRepeat } from "./todoRecurrence";
 
 export interface TodoItem extends TrackerRow {
   assignee: string;

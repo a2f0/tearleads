@@ -1,11 +1,11 @@
 import { format } from "node:util";
+import type { SeedSession } from "@tearleads/app-domain/seed";
 import {
   createMemoryBlobStore,
   type DocumentProjectorDefinition,
   Tearleads,
   type TearleadsOptions,
 } from "@tearleads/client-sdk";
-import type { SeedSession } from "app/seed";
 import { openLocalDatabase } from "./localDatabase";
 import { TracingApiRequestMetrics, traceSyncLanes } from "./sdkTracing";
 import type { RegisterSeedShutdown } from "./seedCommandLifetime";

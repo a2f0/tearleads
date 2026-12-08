@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
+import { addDaysIso } from "@tearleads/app-domain/document-types/calendar/calendarRecurrence";
 import type { CalendarItemRow } from "@tearleads/client-sdk";
-import { addDaysIso } from "../../../document-types/calendar/calendarRecurrence";
 import {
   AGENDA_FUTURE_ACTIVE_DAYS,
   AGENDA_PAST_ACTIVE_DAYS,

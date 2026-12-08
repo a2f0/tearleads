@@ -1,9 +1,9 @@
+import { getRustSliceViewModelClient } from "@tearleads/app-domain/utils/rustViewModels";
 import {
   QueueReadLoopEventKind,
   QueueReadLoopRerun,
   QueueReadLoopStatus,
 } from "@tearleads/core";
-import { getRustSliceViewModelClient } from "../../utils/rustViewModels";
 
 /**
  * When a queue-read store reads its SDK queue: one read at a time, with

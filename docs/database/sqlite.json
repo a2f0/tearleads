@@ -118,7 +118,7 @@
     {
       "name": "contact_projection",
       "kind": "table",
-      "source": "packages/app/src/document-projectors/contactProjectionSchema.ts",
+      "source": "packages/app-domain/src/document-projectors/contactProjectionSchema.ts",
       "description": "App-owned SQLite projection of contact documents for fast Contacts listing.\n\n`contactClientProjection` upserts one row per contact document on save and\ndeletes it when the document is removed. `loadProjectedContacts` joins it\nwith `documents` to compute write access for each listed contact.\n\nIndexes:\n- `containerId` serves container-scoped contact listing in\n  `loadProjectedContacts`.",
       "columns": [
         {

@@ -1,5 +1,5 @@
+import { getRustRuntimeViewModelClient } from "@tearleads/app-domain/utils/rustViewModels";
 import { RootBootstrapEventKind, RootBootstrapStatus } from "@tearleads/core";
-import { getRustRuntimeViewModelClient } from "../../utils/rustViewModels";
 import type { useDatabase } from "../db/DatabaseProvider";
 import type { useTearleads } from "../sdk/TearleadsProvider";
 

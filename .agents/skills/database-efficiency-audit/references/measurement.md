@@ -61,9 +61,9 @@ revision and copy its saved JSON and Markdown reports into `measurements/`:
   unreferenced column leads.
 - **Client SQLite tables and indexes:** `sqliteTable(`, `index(`, and
   `uniqueIndex(` under `packages/client-sdk/src/data/sqlite/schema` and
-  `packages/app/src/document-projectors`, with left-prefix duplicate index and
-  unreferenced column leads. DDL is rendered by `defineSqlTableSchema` in
-  `packages/client-sdk/src/data/sqlite/sqlTableSchema.ts`, which also
+  `packages/app-domain/src/document-projectors`, with left-prefix duplicate
+  index and unreferenced column leads. DDL is rendered by `defineSqlTableSchema`
+  in `packages/client-sdk/src/data/sqlite/sqlTableSchema.ts`, which also
   enforces required columns.
 - **Existing budgets and plans:** non-snapshot tests that call
   [`withDatabaseStatementCounter`](../../../../packages/api-shared/src/adapters/databaseStatementCounter.ts)

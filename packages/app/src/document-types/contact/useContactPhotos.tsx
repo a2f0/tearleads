@@ -1,3 +1,11 @@
+import {
+  CONTACT_PHOTOS,
+  contactDocumentProjectorDefinition,
+} from "@tearleads/app-domain/document-types/contact/contactDocumentDefinition";
+import {
+  photoCollectionSlot,
+  removeDocumentPhoto,
+} from "@tearleads/app-domain/document-types/shared/documentPhotos";
 import { useContext } from "react";
 import { useTearleadsRuntime } from "../../providers/sdk/TearleadsProvider";
 import {
@@ -6,16 +14,8 @@ import {
 } from "../../stores/documents/DocumentsProvider";
 import { DocumentAvatar } from "../shared/avatar/DocumentAvatar";
 import { DocumentAttachmentSlots } from "../shared/DocumentAttachmentSlots";
-import {
-  photoCollectionSlot,
-  removeDocumentPhoto,
-} from "../shared/documentPhotos";
 import { useAttachmentImageUrls } from "../shared/useAttachmentImageUrls";
 import { useDocumentAttachmentSelection } from "../shared/useDocumentAttachmentSelection";
-import {
-  CONTACT_PHOTOS,
-  contactDocumentProjectorDefinition,
-} from "./contactDocumentDefinition";
 
 const slots = [photoCollectionSlot(CONTACT_PHOTOS.slotId)];
 

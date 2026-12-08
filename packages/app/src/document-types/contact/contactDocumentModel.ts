@@ -1,10 +1,10 @@
-import type { DocumentRow } from "@tearleads/client-sdk";
-import type { DocumentAvatarRef } from "../shared/avatar/documentAvatarRef";
-import { isTruthyStructuredField } from "../shared/documentFieldUtils";
 import {
   type ContactDocumentFields,
   readContactFieldsFromRecord,
-} from "./contactDocumentDefinition";
+} from "@tearleads/app-domain/document-types/contact/contactDocumentDefinition";
+import { isTruthyStructuredField } from "@tearleads/app-domain/document-types/shared/documentFieldUtils";
+import type { DocumentRow } from "@tearleads/client-sdk";
+import type { DocumentAvatarRef } from "../shared/avatar/documentAvatarRef";
 
 export interface ContactEntry {
   // Present only when the contact's document store reports a bound avatar

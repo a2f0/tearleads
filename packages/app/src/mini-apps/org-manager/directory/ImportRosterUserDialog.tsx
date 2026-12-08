@@ -1,3 +1,4 @@
+import type { RosterProfileNames } from "@tearleads/app-domain/stores/org-manager/profileDocuments";
 import { type FormEvent, useId, useState } from "react";
 import {
   MiniAppActions,
@@ -10,7 +11,6 @@ import {
   MiniAppModalPanel,
   MiniAppStatus,
 } from "../../../components/mini-app/MiniAppLayout";
-import type { RosterProfileNames } from "../../../stores/org-manager/profileDocuments";
 import { ORG_MANAGER_LABELS } from "../labels";
 
 interface ImportRosterUserDialogProps {

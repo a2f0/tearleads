@@ -1,11 +1,11 @@
+import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "@tearleads/app-domain/continuity";
+import { resolveSeedAccount } from "@tearleads/app-domain/seed";
 import {
   MATRIX_SECRETS_MAX_FILE_BYTES,
   type MatrixSecretsFolder,
   type MatrixSecretsTree,
   readMatrixSecrets,
 } from "@tearleads/matrix-secrets";
-import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "app/continuity";
-import { resolveSeedAccount } from "app/seed";
 import type { CommandInput, MatrixSecretsRestoreOptions } from "../cliContext";
 import { uniqueFolderName } from "../folderTree";
 import {

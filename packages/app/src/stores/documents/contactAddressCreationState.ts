@@ -1,5 +1,5 @@
+import { getRustSliceViewModelClient } from "@tearleads/app-domain/utils/rustViewModels";
 import { ContactAddressEventKind, ContactAddressStatus } from "@tearleads/core";
-import { getRustSliceViewModelClient } from "../../utils/rustViewModels";
 
 type Fields = Readonly<Record<string, string>>;
 

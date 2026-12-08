@@ -1,14 +1,20 @@
 import { expect, test } from "bun:test";
+import { loadContinuityAssets } from "@tearleads/app-domain/continuity/node";
+import {
+  appendNoteAddition,
+  continuityFolders,
+} from "@tearleads/app-domain/document-types/continuity/continuityFolders";
+import { continuityGroups } from "@tearleads/app-domain/document-types/continuity/continuityRoster";
+import {
+  continuityDocuments,
+  type SeedDocument,
+} from "@tearleads/app-domain/document-types/continuity/seedDocuments";
+import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "@tearleads/app-domain/document-types/projectors";
+import { trackerGraphTimestamp } from "@tearleads/app-domain/document-types/shared/timeSeriesGraphData";
 import {
   projectStoredDocumentState,
   type StoredDocumentKind,
 } from "@tearleads/client-sdk";
-import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "../projectors";
-import { trackerGraphTimestamp } from "../shared/timeSeriesGraphData";
-import { loadContinuityAssets } from "./continuityAssetsNode";
-import { appendNoteAddition, continuityFolders } from "./continuityFolders";
-import { continuityGroups } from "./continuityRoster";
-import { continuityDocuments, type SeedDocument } from "./seedDocuments";
 
 interface Detail {
   readonly title: string;

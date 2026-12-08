@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "@tearleads/app-domain/document-types/projectors";
 import {
   createDocumentsWorkflowRuntime,
   type DocumentSummary,
@@ -13,7 +14,6 @@ import {
 import { createMockApiClient } from "@tearleads/test-utils";
 import { createSqlRuntimeBase } from "../../../test/helpers/createSqlRuntime";
 import { waitForCondition } from "../../../test/helpers/waitForCondition";
-import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "../../document-types/projectors";
 import { type ContactsRuntime, createContactsStore } from "./contactStore";
 
 const CONTACTS_CONTAINER_ID = "persisted-contacts-container";

@@ -1,3 +1,14 @@
+import {
+  type DocumentFieldOption,
+  getDocumentFieldOptionLabel,
+} from "@tearleads/app-domain/document-types/shared/documentFieldOptions";
+import { removeDocumentPhoto } from "@tearleads/app-domain/document-types/shared/documentPhotos";
+import {
+  type EquipmentDocumentFields,
+  type EquipmentDocumentTypeDefinition,
+  readEquipmentFields,
+} from "@tearleads/app-domain/document-types/shared/equipmentDocumentDefinition";
+import type { DocumentTypeAppProps } from "@tearleads/app-domain/document-types/types";
 import type { ComponentType } from "react";
 import { useContext, useId } from "react";
 import { useTearleadsRuntime } from "../../providers/sdk/TearleadsProvider";
@@ -5,21 +16,10 @@ import {
   DocumentContext,
   type useDocument,
 } from "../../stores/documents/DocumentsProvider";
-import type { DocumentTypeAppProps } from "../types";
 import { DocumentAvatar } from "./avatar/DocumentAvatar";
 import { createDocumentTypeApp } from "./createDocumentTypeApp";
 import { DocumentAttachmentSlots } from "./DocumentAttachmentSlots";
 import { DocumentFieldOptionSelect } from "./DocumentFieldOptionSelect";
-import {
-  type DocumentFieldOption,
-  getDocumentFieldOptionLabel,
-} from "./documentFieldOptions";
-import { removeDocumentPhoto } from "./documentPhotos";
-import {
-  type EquipmentDocumentFields,
-  type EquipmentDocumentTypeDefinition,
-  readEquipmentFields,
-} from "./equipmentDocumentDefinition";
 import {
   StructuredDocument,
   StructuredDocumentField,

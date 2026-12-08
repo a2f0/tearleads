@@ -190,7 +190,7 @@ revision and copy its saved JSON and Markdown reports from
   symbols in `packages/api-shared/src/schema` and `packages/loro/src/server`).
 - Client SQLite tables, columns, and indexes: `sqliteTable(` definitions
   under `packages/client-sdk/src/data/sqlite/schema` and
-  `packages/app/src/document-projectors`.
+  `packages/app-domain/src/document-projectors`.
 - Canary budget ceilings and, with `--canaries`, measured-vs-ceiling drift.
 
 Supplement the automated census with a manual **Mechanisms** tally: position

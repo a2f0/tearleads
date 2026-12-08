@@ -1,8 +1,8 @@
+import { CONTACT_PHOTOS } from "@tearleads/app-domain/document-types/contact/contactDocumentDefinition";
 import type {
   DocumentStore,
   ResolvedUserIdentity,
 } from "@tearleads/client-sdk";
-import { CONTACT_PHOTOS } from "../../document-types/contact/contactDocumentDefinition";
 import {
   type ContactEntry,
   contactFieldsToEntry,

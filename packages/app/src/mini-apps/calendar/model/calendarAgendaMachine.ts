@@ -1,7 +1,7 @@
 import {
   addMonthsAnchoredIso,
   startOfMonthIso,
-} from "../../../document-types/calendar/calendarRecurrence";
+} from "@tearleads/app-domain/document-types/calendar/calendarRecurrence";
 import type { CalendarViewMode } from "./calendarPreferences";
 import { addDaysClampedIso, clampIsoDate } from "./calendarRange";
 

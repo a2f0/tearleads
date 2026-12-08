@@ -1,3 +1,12 @@
+import { resolveCalendarColorCssVar } from "@tearleads/app-domain/document-types/calendar/calendarColors";
+import { CALENDAR_DOCUMENT_KIND } from "@tearleads/app-domain/document-types/calendar/calendarDocumentDefinition";
+import {
+  type CalendarEventDraft,
+  type CalendarEventRecord,
+  calendarRepeatLabel,
+  createEmptyCalendarEventDraft,
+} from "@tearleads/app-domain/document-types/calendar/calendarEventFields";
+import { localTodayIso } from "@tearleads/app-domain/document-types/calendar/calendarRecurrence";
 import { useEffect, useMemo, useReducer, useRef } from "react";
 import { MiniAppButton } from "../../components/mini-app/MiniAppLayout";
 import { useAppNavigationActions } from "../../navigation/AppNavigationProvider";
@@ -13,22 +22,13 @@ import {
   CalendarHeaderFields,
 } from "./CalendarDocumentParts";
 import { CalendarEventForm } from "./CalendarEventForm";
-import { resolveCalendarColorCssVar } from "./calendarColors";
-import { CALENDAR_DOCUMENT_KIND } from "./calendarDocumentDefinition";
 import {
   type CalendarDocumentViewEvent,
   type CalendarDocumentViewState,
   initialCalendarDocumentViewState,
   transitionCalendarDocumentView,
 } from "./calendarDocumentMachine";
-import {
-  type CalendarEventDraft,
-  type CalendarEventRecord,
-  calendarRepeatLabel,
-  createEmptyCalendarEventDraft,
-} from "./calendarEventFields";
 import { formatCalendarEventSchedule } from "./calendarEventFormat";
-import { localTodayIso } from "./calendarRecurrence";
 import { useCalendarDocument } from "./useCalendarDocument";
 import "./CalendarDocument.css";
 

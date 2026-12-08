@@ -1,3 +1,4 @@
+import type { AvatarChoice } from "@tearleads/app-domain/document-types/shared/documentPhotos";
 import type { DocumentAttachment } from "@tearleads/client-sdk";
 import { useMemo, useRef } from "react";
 import type { IconGlyph } from "../../../components/icons/iconGlyph";
@@ -5,7 +6,6 @@ import { MiniAppSelectMenu } from "../../../components/mini-app/controls/MiniApp
 import { MiniAppStatus } from "../../../components/mini-app/MiniAppLayout";
 import { useAppHostConfig } from "../../../providers/host/AppHostConfigProvider";
 import { AttachmentActionButton } from "../AttachmentActionButton";
-import type { AvatarChoice } from "../documentPhotos";
 import { AvatarEditorDialog } from "./AvatarEditorDialog";
 import type { AvatarSource } from "./avatarPickerMachine";
 import { DocumentAvatarImage } from "./DocumentAvatarImage";

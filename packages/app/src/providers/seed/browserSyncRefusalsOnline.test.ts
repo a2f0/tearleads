@@ -1,4 +1,9 @@
 import { afterEach, expect, test } from "bun:test";
+import { openReadyContainerTree } from "@tearleads/app-domain/document-types/continuity/contactsContainer";
+import { captureContinuityScope } from "@tearleads/app-domain/document-types/continuity/continuityScope";
+import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "@tearleads/app-domain/document-types/projectors";
+import type { SeedProgressUpdate } from "@tearleads/app-domain/providers/seed/seedSession";
+import { PROVISIONED_SYSTEM_CONTAINER_SPECS } from "@tearleads/app-domain/provisionedSystemContainers";
 import {
   createMemoryBlobStore,
   getOrCreateDomainSyncCoordinator,
@@ -16,12 +21,7 @@ import {
   resetMockServer,
   useTestApiAppHandlers,
 } from "../../../test/helpers/msw/server";
-import { openReadyContainerTree } from "../../document-types/continuity/contactsContainer";
-import { captureContinuityScope } from "../../document-types/continuity/continuityScope";
-import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "../../document-types/projectors";
-import { PROVISIONED_SYSTEM_CONTAINER_SPECS } from "../../host/provisionedSystemContainers";
 import { runBrowserSyncRefusalsSeed } from "./browserSeedExecution";
-import type { SeedProgressUpdate } from "./seedSession";
 
 afterEach(resetMockServer, MOCK_SERVER_RESET_TIMEOUT_MS);
 

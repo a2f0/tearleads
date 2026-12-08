@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
+import { deriveBuiltInSystemContainers } from "@tearleads/app-domain/stores/systemContainers";
 import {
   defaultDocumentsPersistence,
   getRosterProfileDocumentLocalId,
@@ -46,7 +47,6 @@ import {
   getOrCreateContactsStoreForRuntime,
 } from "../../../stores/contacts/useContactsStoreForContainer";
 import { useDeviceFirstContainerContents } from "../../../stores/device-first/DeviceFirstProvider";
-import { deriveBuiltInSystemContainers } from "../../../stores/systemContainers";
 import { usePaneSide } from "../dual-pane";
 import { PaneProvider } from "../runtime/PaneProvider";
 

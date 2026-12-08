@@ -26,8 +26,8 @@ import {
 import { classNames } from "../../components/shared/classNames";
 import "@tearleads/windowing/window/WindowTitleBar.css";
 import "@tearleads/windowing/window/WindowToolBar.css";
+import { isPdfMimeType } from "@tearleads/app-domain/document-types/shared/documentAttachmentUtils";
 import { getAttachmentFileType } from "../shared/attachmentFileType";
-import { isPdfMimeType } from "../shared/documentAttachmentUtils";
 import { NoteAttachmentPreviewStage } from "./NoteAttachmentPreviewStage";
 import { NOTE_DOCUMENT_LABELS } from "./noteDocumentLabels";
 

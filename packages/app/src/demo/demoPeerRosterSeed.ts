@@ -1,12 +1,12 @@
 import {
+  type RosterSeedActions,
+  seedRosterEntry,
+} from "@tearleads/app-domain/stores/org-manager/rosterSeed";
+import {
   classifyDatabaseFailure,
   retryWhileDatabaseBusy,
 } from "@tearleads/client-sdk/sqlite";
 import { KeyingVerificationError } from "@tearleads/crypto";
-import {
-  type RosterSeedActions,
-  seedRosterEntry,
-} from "../stores/org-manager/rosterSeed";
 
 // Demo-only roster seeding. The demo panes each register their own personal
 // organization and add the opposite pane's peer to its roster through the

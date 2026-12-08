@@ -1,12 +1,15 @@
-import type { RowWriterResolver } from "../../stores/documents/useDocumentRowWriters";
-import { TODO_ITEM_FIELDS, todoPriorityLabel } from "./todoItemFields";
-import type { TodoItem } from "./todoItems";
+import {
+  TODO_ITEM_FIELDS,
+  todoPriorityLabel,
+} from "@tearleads/app-domain/document-types/todo-list/todoItemFields";
 import {
   addTodoDays,
   localDateOnly,
   todoDueStatus,
   todoRepeatLabel,
-} from "./todoRecurrence";
+} from "@tearleads/app-domain/document-types/todo-list/todoRecurrence";
+import type { RowWriterResolver } from "../../stores/documents/useDocumentRowWriters";
+import type { TodoItem } from "./todoItems";
 
 export type TodoChipKind =
   | "assignee"

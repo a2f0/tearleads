@@ -1,9 +1,9 @@
 import { afterEach, expect, test } from "bun:test";
+import type { CreditCardDocumentFields } from "@tearleads/app-domain/document-types/credit-card/creditCardDocument";
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { useState } from "react";
 import { WithWindowToolbar } from "../../../test/helpers/windowToolbarProbe";
 import { CreditCardDocumentFieldsPane, CreditCardFields } from "./CreditCard";
-import type { CreditCardDocumentFields } from "./creditCardDocument";
 
 const originalClipboardDescriptor = Object.getOwnPropertyDescriptor(
   Navigator.prototype,

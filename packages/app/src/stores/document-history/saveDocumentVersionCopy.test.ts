@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
+import { ENV_FILE_DOCUMENT_KIND } from "@tearleads/app-domain/document-types/env-file/envFileDocumentDefinition";
+import { AVATAR_PHOTO_FIELD } from "@tearleads/app-domain/document-types/shared/documentPhotos";
 import type { DocumentRow, DocumentSummary } from "@tearleads/client-sdk";
-import { ENV_FILE_DOCUMENT_KIND } from "../../document-types/env-file/envFileDocumentDefinition";
-import { AVATAR_PHOTO_FIELD } from "../../document-types/shared/documentPhotos";
 import {
   type DocumentVersionCopyContent,
   saveDocumentVersionCopy,

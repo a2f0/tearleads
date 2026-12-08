@@ -1,3 +1,5 @@
+import { resolveCalendarItemColorCssVar } from "@tearleads/app-domain/document-types/calendar/calendarColors";
+import { calendarRepeatLabel } from "@tearleads/app-domain/document-types/calendar/calendarEventFields";
 import type { CalendarItemRow, CalendarSourceRow } from "@tearleads/client-sdk";
 import { useId, useRef } from "react";
 import { ArrowSquareOutIcon } from "../../../components/icons/themedIcons";
@@ -8,8 +10,6 @@ import {
   MiniAppModalPanel,
   useModalEscapeAndFocusRestore,
 } from "../../../components/mini-app/MiniAppLayout";
-import { resolveCalendarItemColorCssVar } from "../../../document-types/calendar/calendarColors";
-import { calendarRepeatLabel } from "../../../document-types/calendar/calendarEventFields";
 import { CALENDAR_CATEGORY_BADGES, CALENDAR_LABELS } from "../labels";
 
 export function CalendarItemDetailModal(params: {

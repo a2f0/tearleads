@@ -1,11 +1,11 @@
 import { expect, test } from "bun:test";
+import { deriveBuiltInSystemContainers } from "@tearleads/app-domain/stores/systemContainers";
 import type { ContainerNode, DocumentSummary } from "@tearleads/client-sdk";
 import { syncedContainerDocumentObjectSyncState } from "@tearleads/client-sdk";
 import {
   createExplorerOrphanedDocumentsNode,
   EXPLORER_ORPHANED_DOCUMENTS_ID,
 } from "../../../stores/explorer/orphanedDocuments";
-import { deriveBuiltInSystemContainers } from "../../../stores/systemContainers";
 import { createCanonicalSelfContactIdentity } from "./canonicalSelfContact.testUtils";
 import {
   createExplorerContainerRulesContext,

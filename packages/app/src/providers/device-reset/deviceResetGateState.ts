@@ -1,8 +1,8 @@
+import { getRustRuntimeViewModelClient } from "@tearleads/app-domain/utils/rustViewModels";
 import {
   DeviceResetGateEventKind,
   DeviceResetGateStatus,
 } from "@tearleads/core";
-import { getRustRuntimeViewModelClient } from "../../utils/rustViewModels";
 
 /**
  * Whether the page may render the app. It waits for the app-pages lock before

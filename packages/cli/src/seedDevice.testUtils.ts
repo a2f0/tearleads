@@ -1,11 +1,11 @@
 import { expect } from "bun:test";
+import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "@tearleads/app-domain/continuity";
 import {
   type DocumentStore,
   type DocumentSummary,
   deriveContainerSystemSlot,
   type Tearleads,
 } from "@tearleads/client-sdk";
-import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "app/continuity";
 import { loadFolderTree } from "./folderTree";
 import { withSession } from "./session";
 

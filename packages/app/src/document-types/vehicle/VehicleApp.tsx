@@ -1,10 +1,19 @@
+import { removeDocumentPhoto } from "@tearleads/app-domain/document-types/shared/documentPhotos";
+import {
+  readVehicleFieldValues,
+  VEHICLE_DOCUMENT_KIND,
+  VEHICLE_FIELDS,
+  VEHICLE_SLOTS,
+  type VehicleDocumentFields,
+  vehicleDocumentProjectorDefinition,
+} from "@tearleads/app-domain/document-types/vehicle/vehicleDocumentDefinition";
+import { VEHICLE_SERVICE_LOG } from "@tearleads/app-domain/document-types/vehicle/vehicleServiceLog";
 import { useContext, useId, useMemo } from "react";
 import { useTearleadsRuntime } from "../../providers/sdk/TearleadsProvider";
 import { DocumentContext } from "../../stores/documents/DocumentsProvider";
 import { DocumentAvatar } from "../shared/avatar/DocumentAvatar";
 import { createDocumentTypeApp } from "../shared/createDocumentTypeApp";
 import { DocumentAttachmentSlots } from "../shared/DocumentAttachmentSlots";
-import { removeDocumentPhoto } from "../shared/documentPhotos";
 import { RowLogDocument } from "../shared/RowLogDocument";
 import {
   StructuredDocument,
@@ -14,15 +23,6 @@ import {
 } from "../shared/StructuredDocument";
 import { useStructuredDocumentAttachments } from "../shared/useAttachedStructuredDocument";
 import { useTrackerDocument } from "../shared/useTrackerDocument";
-import {
-  readVehicleFieldValues,
-  VEHICLE_DOCUMENT_KIND,
-  VEHICLE_FIELDS,
-  VEHICLE_SLOTS,
-  type VehicleDocumentFields,
-  vehicleDocumentProjectorDefinition,
-} from "./vehicleDocumentDefinition";
-import { VEHICLE_SERVICE_LOG } from "./vehicleServiceLog";
 
 /** The vehicle's own fields, read or edited. */
 export function VehicleFields(params: {

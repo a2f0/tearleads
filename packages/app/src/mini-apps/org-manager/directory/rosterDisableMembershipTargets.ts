@@ -1,6 +1,6 @@
+import { RESERVED_ORGANIZATION_GROUP_NAMES } from "@tearleads/app-domain/utils/organizationGroupNames";
 import type { OrganizationGroupSummary } from "@tearleads/client-sdk";
 import type { useOrgManagerActions } from "../../../stores/org-manager/OrgManagerProvider";
-import { RESERVED_ORGANIZATION_GROUP_NAMES } from "../../../utils/organizationGroupNames";
 import { groupSignedName, ORG_MANAGER_LABELS } from "../labels";
 
 export interface RosterDisableMembershipTarget {

@@ -4,7 +4,7 @@ import {
   continuityRosterActions,
   openReadyContainerTree,
   seedRosterEntry,
-} from "app/continuity";
+} from "@tearleads/app-domain/continuity";
 import {
   deriveSeedRecoveryKey,
   deriveSeedUuid,
@@ -15,7 +15,7 @@ import {
   seedSyncRefusalsOwnerRemote,
   settleSeedStep,
   waitForSyncIdle,
-} from "app/seed";
+} from "@tearleads/app-domain/seed";
 import type { LegalTermsAgreement } from "./legalTerms";
 import { registerAccount } from "./registerAccount";
 import { type CliSession, withSession } from "./session";

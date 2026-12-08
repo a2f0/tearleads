@@ -10,13 +10,13 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { initializeApiDatabase, routeApp } from "@tearleads/api/test-runtime";
+import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "@tearleads/app-domain/continuity";
 import {
   BACKUP_FORMAT_VERSION,
   backupFileRequiresPassword,
   exportLocalBackupBytes,
   inspectBackupManifest,
 } from "@tearleads/client-sdk";
-import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "app/continuity";
 import { openBackupFileSource } from "./backupFileIo";
 import { runCli } from "./cli";
 import { serveCliTestApi, testContext } from "./cli.testUtils";

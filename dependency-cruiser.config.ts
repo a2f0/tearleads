@@ -486,6 +486,43 @@ const windowingRules = [
   },
 ] satisfies ForbiddenRules;
 
+const appDomainRules = [
+  {
+    name: "app-domain-stays-headless",
+    severity: "error",
+    comment:
+      "The headless app-domain package is shared by the React app and the CLI, so it must stay below app, UI, windowing, server, and deployment packages.",
+    from: {
+      path: sourceRoot.appDomain,
+      pathNot: testFilesPattern,
+    },
+    to: {
+      path: [
+        sourceRoot.app,
+        sourceRoot.cli,
+        sourceRoot.ui,
+        sourceRoot.windowing,
+        sourceRoot.api,
+        sourceRoot.apiCli,
+        sourceRoot.apiShared,
+        ...deploymentTargetSourceRoots,
+      ],
+    },
+  },
+  {
+    name: "cli-does-not-depend-on-app",
+    severity: "error",
+    comment:
+      "The CLI shares headless domain logic through @tearleads/app-domain and must not depend on the React application package.",
+    from: {
+      path: sourceRoot.cli,
+    },
+    to: {
+      path: sourceRoot.app,
+    },
+  },
+] satisfies ForbiddenRules;
+
 const dependencyCruiserConfig = {
   forbidden: [
     ...standardRules,
@@ -493,6 +530,7 @@ const dependencyCruiserConfig = {
     ...apiPackageBoundaryRules,
     ...clientSdkDependencyRules,
     ...appDependencyRules,
+    ...appDomainRules,
     ...corePackageRules,
     ...hostDependencyRules,
     ...dependencyCruiserDeploymentRules,

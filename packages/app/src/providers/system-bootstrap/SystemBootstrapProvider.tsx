@@ -1,3 +1,11 @@
+import {
+  canProvisionExplorerSystemContainers,
+  findUserSystemContainerNode,
+} from "@tearleads/app-domain/stores/explorer/ExplorerSystemContainers";
+import {
+  findUserSystemContainer,
+  type UserSystemContainer,
+} from "@tearleads/app-domain/stores/systemContainers";
 import type {
   ContainerContentsStore,
   ContainerNode,
@@ -10,14 +18,6 @@ import {
   useMemo,
 } from "react";
 import { useDeviceFirstContainerContents } from "../../stores/device-first/DeviceFirstProvider";
-import {
-  canProvisionExplorerSystemContainers,
-  findUserSystemContainerNode,
-} from "../../stores/explorer/ExplorerSystemContainers";
-import {
-  findUserSystemContainer,
-  type UserSystemContainer,
-} from "../../stores/systemContainers";
 import { useTearleads, useTearleadsRuntime } from "../sdk/TearleadsProvider";
 import {
   resolveContactsBootstrapPolicy,

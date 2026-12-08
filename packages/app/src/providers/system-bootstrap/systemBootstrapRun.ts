@@ -1,3 +1,4 @@
+import type { UserSystemContainer } from "@tearleads/app-domain/stores/systemContainers";
 import type {
   ContainerContentsStore,
   ContainerNode,
@@ -12,7 +13,6 @@ import {
   createContactsRuntimeForContainer,
   getOrCreateContactsStoreForRuntime,
 } from "../../stores/contacts/useContactsStoreForContainer";
-import type { UserSystemContainer } from "../../stores/systemContainers";
 import type { RuntimeSnapshot } from "../sdk/TearleadsProvider";
 import { ensureSystemBootstrapContainer } from "./systemContainerBootstrap";
 

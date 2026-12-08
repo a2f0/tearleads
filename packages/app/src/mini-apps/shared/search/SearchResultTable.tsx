@@ -1,3 +1,4 @@
+import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "@tearleads/app-domain/document-types/projectors";
 import type {
   ContainerNode,
   DocumentSearchResultRow,
@@ -25,7 +26,6 @@ import {
   MiniAppVirtualTableSpacerRow,
 } from "../../../components/mini-app/virtual/MiniAppVirtual";
 import { classNames } from "../../../components/shared/classNames";
-import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "../../../document-types/projectors";
 import type { AvatarUrlById } from "../../../document-types/shared/avatar/useAvatarUrls";
 import { formatMiniAppDateTime } from "../../../utils/formatMiniAppDate";
 import { formatContainerPath } from "../containers/containerTreeModel";

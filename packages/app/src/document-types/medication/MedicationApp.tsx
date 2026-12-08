@@ -1,3 +1,11 @@
+import {
+  MEDICATION_DOCUMENT_KIND,
+  MEDICATION_FIELDS,
+  MEDICATION_SLOTS,
+  type MedicationDocumentFields,
+  readMedicationFieldValues,
+} from "@tearleads/app-domain/document-types/medication/medicationDocumentDefinition";
+import { MEDICATION_INTAKE_LOG } from "@tearleads/app-domain/document-types/medication/medicationIntakeLog";
 import { useId, useMemo } from "react";
 import { createDocumentTypeApp } from "../shared/createDocumentTypeApp";
 import { DocumentAttachmentSlots } from "../shared/DocumentAttachmentSlots";
@@ -10,14 +18,6 @@ import {
 } from "../shared/StructuredDocument";
 import { useStructuredDocumentAttachments } from "../shared/useAttachedStructuredDocument";
 import { useTrackerDocument } from "../shared/useTrackerDocument";
-import {
-  MEDICATION_DOCUMENT_KIND,
-  MEDICATION_FIELDS,
-  MEDICATION_SLOTS,
-  type MedicationDocumentFields,
-  readMedicationFieldValues,
-} from "./medicationDocumentDefinition";
-import { MEDICATION_INTAKE_LOG } from "./medicationIntakeLog";
 
 /** What was prescribed, read or edited. */
 function MedicationFields(params: {

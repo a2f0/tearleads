@@ -1,3 +1,10 @@
+import {
+  BLOOD_PRESSURE_DIASTOLIC_FIELD,
+  BLOOD_PRESSURE_MEASURED_AT_FIELD,
+  BLOOD_PRESSURE_NOTES_FIELD,
+  BLOOD_PRESSURE_PULSE_FIELD,
+  BLOOD_PRESSURE_SYSTOLIC_FIELD,
+} from "@tearleads/app-domain/document-types/blood-pressure/bloodPressureDocumentDefinition";
 import type { DocumentRow } from "@tearleads/client-sdk";
 import type { RowWriterResolver } from "../../stores/documents/useDocumentRowWriters";
 import type { RowDetailField } from "../shared/DocumentRowDetail";
@@ -12,13 +19,6 @@ import {
   formatTrackerMeasuredAt,
   TRACKER_EMPTY_VALUE,
 } from "../shared/trackerValues";
-import {
-  BLOOD_PRESSURE_DIASTOLIC_FIELD,
-  BLOOD_PRESSURE_MEASURED_AT_FIELD,
-  BLOOD_PRESSURE_NOTES_FIELD,
-  BLOOD_PRESSURE_PULSE_FIELD,
-  BLOOD_PRESSURE_SYSTOLIC_FIELD,
-} from "./bloodPressureDocumentDefinition";
 
 export interface BloodPressureReadingRow extends TrackerRow {
   systolic: string;

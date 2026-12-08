@@ -20,7 +20,6 @@ sync, or workflow internals directly.
 | `app/App` | The root `App` component |
 | `app/host/AppHostConfig` | [`createAppHostConfig`](src/host/AppHostConfig.ts), host profiles (`app`, `demo`, `screenshot`), and the adapter types a host supplies |
 | `app/host/AppDiagnostics` | The diagnostics contract a host implements |
-| `app/host/provisionedSystemContainers` | The system containers an organization is born with (Trash), so the [CLI's `register`](../cli/README.md) creates the account an app install does |
 
 ## Layout
 
@@ -28,8 +27,7 @@ sync, or workflow internals directly.
 | --- | --- |
 | [`src/shell`](src/shell/) | Windowed and routed layouts and pane chrome |
 | [`src/mini-apps`](src/mini-apps/README.md) | Mini-apps (notes, contacts, explorer, organization manager, system monitor, and more) and the bus between their windows |
-| [`src/document-types`](src/document-types/) | One folder per document type and the registry that maps stored kinds to editors |
-| [`src/document-projectors`](src/document-projectors/) | SQL projections of document content for listing and search |
+| [`src/document-types`](src/document-types/) | One folder per document type and the registry that maps stored kinds to editors (headless definitions and projectors live in [`@tearleads/app-domain`](../app-domain/README.md)) |
 | [`src/providers`](src/providers/README.md) | Pane-level runtime providers: host configuration, identity, database, SDK, API, billing |
 | [`src/stores`](src/stores/README.md) | Long-lived domain state between presentation and the SDK |
 | [`src/navigation`](src/navigation/), [`src/theme`](src/theme/) | Navigation actions over the windowing launcher; themes |
@@ -117,22 +115,10 @@ the API in-process for its request mocks.
 
 ## Headless Continuity and seed orchestration
 
-The `app/continuity` entry point exposes the browser-safe app document
-projectors, Contacts folder resolver, seed writer, and roster/group seeders
-(the Org Manager's own writes, built for a headless host). The Node/Bun
-filesystem loader for the pinned dataset lives separately at
-`app/continuity/node` so browser bundles never pull in Node builtins.
-
-The `app/seed` entry point exposes the shared browser-safe seeding primitives
-and Continuity / sync-refusal orchestration consumed by both the in-browser
-System Monitor Seed tab and the
-[CLI](../cli/README.md#seed-an-account-with-continuity), which also seeds the
-shared screenshots. In the dual-pane demo profile, enabling peer folder sharing
-in the Seed tab also admits the verified peer to the owner's personal
-organization Members group when not already present.
-
-The `app/passcode` entry point exposes the passcode document kind, its field
-types, and the attribute row names, so the
-[CLI's KeePass restore](../cli/README.md#restore-a-keepass-database) and
-[matrix-secrets restore](../cli/README.md#restore-a-matrix-secrets-folder)
-write passcodes the app reads without importing its views.
+The browser-safe document projectors, Continuity dataset loaders, shared
+seeding primitives, passcode contract, and provisioned system-container specs
+live in [`@tearleads/app-domain`](../app-domain/README.md) so the
+[CLI](../cli/README.md) and other headless hosts consume them directly without
+pulling in React or product UI. In the dual-pane demo profile, enabling peer
+folder sharing in the Seed tab also admits the verified peer to the owner's
+personal organization Members group when not already present.

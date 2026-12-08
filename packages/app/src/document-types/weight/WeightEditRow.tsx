@@ -1,13 +1,13 @@
 import {
-  TrackerInputField,
-  TrackerRowActions,
-} from "../shared/TrackerFormControls";
-import {
   isValidWeightMeasurement,
   WEIGHT_MEASURED_AT_FIELD,
   WEIGHT_MEASUREMENT_FIELD,
   WEIGHT_NOTES_FIELD,
-} from "./weightDocumentDefinition";
+} from "@tearleads/app-domain/document-types/weight/weightDocumentDefinition";
+import {
+  TrackerInputField,
+  TrackerRowActions,
+} from "../shared/TrackerFormControls";
 import type { WeightEntryRow } from "./weightEntries";
 
 export type WeightField =

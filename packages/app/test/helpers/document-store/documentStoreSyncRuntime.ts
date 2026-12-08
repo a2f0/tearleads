@@ -1,3 +1,4 @@
+import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "@tearleads/app-domain/document-types/projectors";
 import {
   createDomainScope,
   createMemoryBlobStore,
@@ -21,7 +22,6 @@ import type {
   ContainerWriterProjectionResponse,
   DocumentWriterProjectionResponse,
 } from "@tearleads/validators/response";
-import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "../../../src/document-types/projectors";
 import { createSqlRuntimeBase } from "../createSqlRuntime";
 import { emptyDatabaseExecSql } from "../emptyDatabaseExecSql";
 import { createTestRuntimeTrustedUserIdentityResolver } from "../trustedUserIdentity";

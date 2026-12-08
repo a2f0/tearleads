@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test";
+import type { RosterProfileNames } from "@tearleads/app-domain/stores/org-manager/profileDocuments";
 import type {
   OrganizationDirectoryUser,
   OrganizationUserDetail,
 } from "@tearleads/client-sdk";
-import type { RosterProfileNames } from "../../../stores/org-manager/profileDocuments";
 import { ORG_MANAGER_LABELS } from "../labels";
 import { seedImportedRosterProfile } from "./seedImportedRosterProfile";
 

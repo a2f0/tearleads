@@ -1,9 +1,9 @@
+import { getRustSliceViewModelClient } from "@tearleads/app-domain/utils/rustViewModels";
 import {
   AttributionPreviousSource,
   AttributionReadEventKind,
   AttributionReadStatus,
 } from "@tearleads/core";
-import { getRustSliceViewModelClient } from "../../utils/rustViewModels";
 
 /** One attribution read's request: a document, and the scope it is read in. */
 export interface AttributionReadRequest {

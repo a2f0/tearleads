@@ -1,10 +1,10 @@
+import { getRustRuntimeViewModelClient } from "@tearleads/app-domain/utils/rustViewModels";
 import type { DomainScope } from "@tearleads/client-sdk";
 import {
   ContainerInterestBindingEventKind,
   ContainerInterestBindingStatus,
   CoreContainerInterestBindingEffect,
 } from "@tearleads/core";
-import { getRustRuntimeViewModelClient } from "../../utils/rustViewModels";
 
 /**
  * Lifecycle of one WebSocket's container-interest binding to a Tearleads

@@ -1,3 +1,7 @@
+import {
+  ensureOrganizationSystemContainer,
+  findOrganizationSystemContainer,
+} from "@tearleads/app-domain/stores/org-manager/rosterProfile";
 import type {
   ContainerContentsStore,
   ContainerNode,
@@ -11,10 +15,6 @@ import {
 import type { ContainerSystemSlot } from "@tearleads/validators/containerSystemSlot";
 import { useCallback, useMemo } from "react";
 import type { OrgManagerOperationScope } from "./orgManagerOperationScope";
-import {
-  ensureOrganizationSystemContainer,
-  findOrganizationSystemContainer,
-} from "./rosterProfile";
 
 interface OrganizationProfileContainersInput {
   readonly captureOperationScope: () => OrgManagerOperationScope | null;

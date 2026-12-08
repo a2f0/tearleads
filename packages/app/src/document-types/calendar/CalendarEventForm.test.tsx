@@ -1,12 +1,12 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
-import { CalendarDeleteDialog } from "./CalendarDocumentParts";
-import { CalendarEventForm } from "./CalendarEventForm";
 import {
   type CalendarEventDraft,
   createEmptyCalendarEventDraft,
   diffCalendarEventRowFields,
-} from "./calendarEventFields";
+} from "@tearleads/app-domain/document-types/calendar/calendarEventFields";
+import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
+import { CalendarDeleteDialog } from "./CalendarDocumentParts";
+import { CalendarEventForm } from "./CalendarEventForm";
 
 afterEach(cleanup);
 

@@ -1,6 +1,6 @@
 import { expect } from "bun:test";
+import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "@tearleads/app-domain/continuity";
 import type { ContainerNode, DocumentSummary } from "@tearleads/client-sdk";
-import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "app/continuity";
 import { loadFolderTree } from "./folderTree";
 import { withSession } from "./session";
 

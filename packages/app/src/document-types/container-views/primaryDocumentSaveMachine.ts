@@ -1,8 +1,8 @@
+import { getRustDocumentProjectorClient } from "@tearleads/app-domain/utils/rustViewModels";
 import {
   PrimaryDocumentSaveEventKind,
   PrimaryDocumentSaveStatus,
 } from "@tearleads/core";
-import { getRustDocumentProjectorClient } from "../../utils/rustViewModels";
 
 export type PrimaryDocumentSaveState =
   | { status: "idle" }

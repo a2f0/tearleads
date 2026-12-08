@@ -1,14 +1,14 @@
 import { expect, test } from "bun:test";
+import {
+  CONTACTS_CONTAINER_NAME,
+  deriveBuiltInSystemContainers,
+} from "@tearleads/app-domain/stores/systemContainers";
 import type {
   ContainerNode,
   DocumentSummary,
   StoredDocumentKind,
 } from "@tearleads/client-sdk";
 import type { SelfContactIdentityView } from "../../../stores/contacts/currentSelfContactIdentityState";
-import {
-  CONTACTS_CONTAINER_NAME,
-  deriveBuiltInSystemContainers,
-} from "../../../stores/systemContainers";
 import {
   canCreateStructuredDocumentInContainerByRules,
   createExplorerContainerRulesContext,

@@ -1,10 +1,10 @@
 import { afterEach, describe, expect, it } from "bun:test";
-import { SliceId } from "@tearleads/core";
-import { act, cleanup, renderHook } from "@testing-library/react";
 import {
   createRustSliceStore,
   createRustViewModelSliceHub,
-} from "../../utils/rustViewModels";
+} from "@tearleads/app-domain/utils/rustViewModels";
+import { SliceId } from "@tearleads/core";
+import { act, cleanup, renderHook } from "@testing-library/react";
 import { useRustSliceSnapshot } from "./useTearleadsSubscription";
 
 afterEach(cleanup);

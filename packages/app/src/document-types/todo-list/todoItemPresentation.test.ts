@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { TODO_ITEM_FIELDS } from "./todoItemFields";
+import { TODO_ITEM_FIELDS } from "@tearleads/app-domain/document-types/todo-list/todoItemFields";
 import {
   countOverdueTodoItems,
   type TodoItemLabels,

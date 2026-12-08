@@ -1,3 +1,4 @@
+import type { RosterSeedActions } from "@tearleads/app-domain/stores/org-manager/rosterSeed";
 import type {
   OrganizationDirectory,
   OrganizationDirectoryAndGroups,
@@ -5,7 +6,6 @@ import type {
   OrganizationGroupMember,
   OrganizationGroupMembers,
 } from "@tearleads/client-sdk";
-import type { RosterSeedActions } from "./rosterSeed";
 
 export function directoryUser(
   overrides: Partial<OrganizationDirectoryUser>,

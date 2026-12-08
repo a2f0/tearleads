@@ -1,4 +1,5 @@
 import { expect, type Mock, spyOn } from "bun:test";
+import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "@tearleads/app-domain/document-types/projectors";
 import {
   type ContainerContentsStore,
   type ContainerNode,
@@ -20,7 +21,6 @@ import {
 } from "@tearleads/crypto";
 import { createTestExecSql } from "@tearleads/test-utils";
 import { useMemo, useSyncExternalStore } from "react";
-import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "../../../src/document-types/projectors";
 import * as SdkProvider from "../../../src/providers/sdk/TearleadsProvider";
 import * as DeviceFirstProvider from "../../../src/stores/device-first/DeviceFirstProvider";
 import {

@@ -1,13 +1,13 @@
 import { isDeepStrictEqual } from "node:util";
 import {
+  APP_DOCUMENT_PROJECTOR_DEFINITIONS,
+  type continuityDocuments,
+} from "@tearleads/app-domain/continuity";
+import {
   type DocumentAttachment,
   type DocumentSnapshot,
   projectStoredDocumentState,
 } from "@tearleads/client-sdk";
-import {
-  APP_DOCUMENT_PROJECTOR_DEFINITIONS,
-  type continuityDocuments,
-} from "app/continuity";
 
 type Fixture = ReturnType<typeof continuityDocuments>[number];
 

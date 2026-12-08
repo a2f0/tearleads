@@ -1,3 +1,7 @@
+import {
+  TODO_LIST_FIELDS,
+  type TodoListDocumentFields,
+} from "@tearleads/app-domain/document-types/todo-list/todoListDocumentDefinition";
 import { useId } from "react";
 import {
   BroomIcon,
@@ -33,10 +37,6 @@ import type {
   TodoNode,
   TodoSortMode,
 } from "./todoItems";
-import {
-  TODO_LIST_FIELDS,
-  type TodoListDocumentFields,
-} from "./todoListDocumentDefinition";
 import type { TodoListViewState } from "./todoListViewMachine";
 import type { TodoListController } from "./useTodoListController";
 

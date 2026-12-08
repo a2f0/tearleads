@@ -1,5 +1,5 @@
+import { getRustSliceViewModelClient } from "@tearleads/app-domain/utils/rustViewModels";
 import { DocSummaryDirEventKind, DocSummaryDirStatus } from "@tearleads/core";
-import { getRustSliceViewModelClient } from "../../utils/rustViewModels";
 
 /**
  * Phase of one document-summary directory subscription's load loop.

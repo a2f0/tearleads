@@ -1,4 +1,8 @@
 import { expect, test } from "bun:test";
+import {
+  APP_DOCUMENT_PROJECTOR_DEFINITIONS,
+  APP_DOCUMENT_TYPE_PROJECTOR_DEFINITIONS,
+} from "@tearleads/app-domain/document-types/projectors";
 import { ORGANIZATION_PROFILE_DOCUMENT_KIND } from "@tearleads/client-sdk";
 import {
   FileIcon,
@@ -7,10 +11,6 @@ import {
   WashingMachineIcon,
   WrenchIcon,
 } from "../components/icons/themedIcons";
-import {
-  APP_DOCUMENT_PROJECTOR_DEFINITIONS,
-  APP_DOCUMENT_TYPE_PROJECTOR_DEFINITIONS,
-} from "./projectors";
 import {
   CREATABLE_DOCUMENT_TYPE_DEFINITIONS,
   DOCUMENT_TYPE_DEFINITIONS,

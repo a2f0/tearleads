@@ -1,15 +1,15 @@
 import {
-  TrackerInputField,
-  TrackerRowActions,
-} from "../shared/TrackerFormControls";
-import {
   BLOOD_PRESSURE_DIASTOLIC_FIELD,
   BLOOD_PRESSURE_MEASURED_AT_FIELD,
   BLOOD_PRESSURE_NOTES_FIELD,
   BLOOD_PRESSURE_PULSE_FIELD,
   BLOOD_PRESSURE_SYSTOLIC_FIELD,
   isValidBloodPressureMeasurement,
-} from "./bloodPressureDocumentDefinition";
+} from "@tearleads/app-domain/document-types/blood-pressure/bloodPressureDocumentDefinition";
+import {
+  TrackerInputField,
+  TrackerRowActions,
+} from "../shared/TrackerFormControls";
 import type { BloodPressureReadingRow } from "./bloodPressureReadings";
 
 export type BloodPressureField =

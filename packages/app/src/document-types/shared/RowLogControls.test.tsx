@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
+import { VEHICLE_SERVICE_LOG } from "@tearleads/app-domain/document-types/vehicle/vehicleServiceLog";
 import { cleanup, render, within } from "@testing-library/react";
-import { VEHICLE_SERVICE_LOG } from "../vehicle/vehicleServiceLog";
 import { RowLogEditRow, type RowLogEntry } from "./RowLogControls";
 
 afterEach(cleanup);

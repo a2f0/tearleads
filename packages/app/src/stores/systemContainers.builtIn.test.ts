@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test";
+import { deriveBuiltInSystemContainers } from "@tearleads/app-domain/stores/systemContainers";
 import {
   ORGANIZATION_METADATA_CONTAINER_NAME,
   ORGANIZATION_ROSTER_PROFILE_CONTAINER_NAME,
 } from "@tearleads/client-sdk";
-import { deriveBuiltInSystemContainers } from "./systemContainers";
 
 const ORGANIZATION_ID = "org-1";
 

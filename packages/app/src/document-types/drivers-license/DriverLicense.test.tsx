@@ -1,11 +1,11 @@
 import { afterEach, expect, test } from "bun:test";
+import type { DriverLicenseDocumentFields } from "@tearleads/app-domain/document-types/drivers-license/driverLicenseDocumentDefinition";
 import { cleanup, fireEvent, render } from "@testing-library/react";
 import { WithWindowToolbar } from "../../../test/helpers/windowToolbarProbe";
 import {
   DriverLicenseDocumentFieldsPane,
   DriverLicenseFields,
 } from "./DriverLicense";
-import type { DriverLicenseDocumentFields } from "./driverLicenseDocumentDefinition";
 
 afterEach(cleanup);
 

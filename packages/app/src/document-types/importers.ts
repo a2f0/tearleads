@@ -1,3 +1,13 @@
+import { AUDIO_DOCUMENT_KIND } from "@tearleads/app-domain/document-types/audio/audioDocumentDefinition";
+import { ENV_FILE_DOCUMENT_KIND } from "@tearleads/app-domain/document-types/env-file/envFileDocumentDefinition";
+import { GENERIC_FILE_DOCUMENT_KIND } from "@tearleads/app-domain/document-types/generic-file/genericFileDocumentDefinition";
+import { IMAGE_DOCUMENT_KIND } from "@tearleads/app-domain/document-types/image/imageDocumentDefinition";
+import { JSON_FILE_DOCUMENT_KIND } from "@tearleads/app-domain/document-types/json-file/jsonFileDocumentDefinition";
+import { APP_DEFAULT_DOCUMENT_KIND } from "@tearleads/app-domain/document-types/note/noteDocumentDefinition";
+import { PDF_DOCUMENT_KIND } from "@tearleads/app-domain/document-types/pdf/pdfDocumentDefinition";
+import { inferFileMimeType } from "@tearleads/app-domain/document-types/shared/fileMimeType";
+import { VIDEO_DOCUMENT_KIND } from "@tearleads/app-domain/document-types/video/videoDocumentDefinition";
+import { getRustDocumentProjectorClient } from "@tearleads/app-domain/utils/rustViewModels";
 import type {
   DocumentAttachmentUpload,
   StoredDocumentKind,
@@ -7,16 +17,6 @@ import {
   ENV_FILE_VARIABLE_VALUE_FIELD,
   parseEnvFileText,
 } from "@tearleads/client-sdk";
-import { getRustDocumentProjectorClient } from "../utils/rustViewModels";
-import { AUDIO_DOCUMENT_KIND } from "./audio/audioDocumentDefinition";
-import { ENV_FILE_DOCUMENT_KIND } from "./env-file/envFileDocumentDefinition";
-import { GENERIC_FILE_DOCUMENT_KIND } from "./generic-file/genericFileDocumentDefinition";
-import { IMAGE_DOCUMENT_KIND } from "./image/imageDocumentDefinition";
-import { JSON_FILE_DOCUMENT_KIND } from "./json-file/jsonFileDocumentDefinition";
-import { APP_DEFAULT_DOCUMENT_KIND } from "./note/noteDocumentDefinition";
-import { PDF_DOCUMENT_KIND } from "./pdf/pdfDocumentDefinition";
-import { inferFileMimeType } from "./shared/fileMimeType";
-import { VIDEO_DOCUMENT_KIND } from "./video/videoDocumentDefinition";
 
 export const TEXT_FILE_IMPORT_MAX_BYTES = 5 * 1024 * 1024;
 export const BINARY_FILE_IMPORT_MAX_BYTES = 1024 * 1024 * 1024;

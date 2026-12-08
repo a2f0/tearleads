@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { readBlobDocumentAttachmentUpload } from "@tearleads/app-domain/document-types/shared/documentAttachmentUtils";
 import {
   type BlobInfo,
   type BlobStore,
@@ -14,7 +15,6 @@ import {
 import { createDocumentsPersistence } from "../../../../test/helpers/document-store/documentStoreSyncPersistence";
 import { createSyncRuntime } from "../../../../test/helpers/document-store/documentStoreSyncRuntime";
 import { waitForCondition } from "../../../../test/helpers/waitForCondition";
-import { readBlobDocumentAttachmentUpload } from "../../../document-types/shared/documentAttachmentUtils";
 
 interface OrganizationDocumentFixture {
   attachmentBinds: Array<{
