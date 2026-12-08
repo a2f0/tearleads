@@ -19,6 +19,12 @@ tearleads-ffi = { path = "../tearleads-ffi" }
 tearleads-sqlite = { path = "../tearleads-sqlite" }
 zeroize.workspace = true
 
+[target.'cfg(target_os = "macos")'.dependencies]
+security-framework.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+secret-service.workspace = true
+
 [dev-dependencies]
 tearleads-proto = { path = "../tearleads-proto" }
 

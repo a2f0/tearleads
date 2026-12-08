@@ -17,6 +17,15 @@ export {
   uninstallNativeCoreTransport,
 } from "./nativeCore";
 export {
+  createNativeKeychainBackend,
+  type NativeKeychainBackend,
+  NativeKeychainError,
+  type NativeKeychainErrorKind,
+  nativeKeychainDelete,
+  nativeKeychainGet,
+  nativeKeychainSet,
+} from "./nativeKeychain";
+export {
   type NativePersistentDatabaseOptions,
   type NativeSqlArrayRow,
   type NativeSqlBind,
