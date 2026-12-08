@@ -5,6 +5,7 @@ import {
   PingRequestSchema,
   PingResponseSchema,
 } from "./generated/tearleads/core/v1/core_pb";
+import { createPqcServiceClient } from "./generated/tearleads/core/v1/pqc_client";
 import { MlDsa87VerifyBatchResponseSchema } from "./generated/tearleads/core/v1/pqc_pb";
 import {
   RpcRequestSchema,
@@ -12,15 +13,14 @@ import {
 } from "./generated/tearleads/core/v1/rpc_pb";
 import {
   type CoreServiceClient,
-  callCoreRpc,
   createCoreServiceClient,
   createHashServiceClient,
   createPqcClient,
-  createPqcServiceClient,
   ErrorCode,
   type PqcServiceClient,
   TearleadsCoreError,
 } from "./index";
+import { callCoreRpc } from "./rpc";
 
 describe("Generated CoreServiceClient & PqcServiceClient over Rust WASM", () => {
   let core: CoreServiceClient;

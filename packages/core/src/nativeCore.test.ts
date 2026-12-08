@@ -1,6 +1,11 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { defaultCoreTransport } from "@tearleads/core/wasm";
+import {
+  EXPECTED_NATIVE_ABI_VERSION,
+  NATIVE_SYMBOLS,
+} from "./generatedNativeAbi";
 import {
   createClientEngineServiceClient,
   createCoreServiceClient,
@@ -24,6 +29,26 @@ afterEach(() => {
 });
 
 describe("@tearleads/core/native RPC transport and bulk crypto", () => {
+  test("generated native ABI bindings match native-abi.json", async () => {
+    const manifestPath = fileURLToPath(
+      new URL("../native-abi.json", import.meta.url),
+    );
+    const manifest = JSON.parse(await readFile(manifestPath, "utf8")) as {
+      abiVersion: number;
+      symbols: Array<{ name: string; params: unknown[] }>;
+    };
+    expect(EXPECTED_NATIVE_ABI_VERSION).toBe(manifest.abiVersion);
+    expect(Object.keys(NATIVE_SYMBOLS)).toEqual(
+      manifest.symbols.map((symbol) => symbol.name),
+    );
+    for (const symbol of manifest.symbols) {
+      const generated = Reflect.get(NATIVE_SYMBOLS, symbol.name) as {
+        args: readonly unknown[];
+      };
+      expect(generated.args.length).toBe(symbol.params.length);
+    }
+  });
+
   test("native RPC transport matches WASM across core, PQC, identity, and client-engine services", () => {
     const nativeTransport = createNativeCoreTransport();
     expect(nativeTransport.coreVersion()).toBe(

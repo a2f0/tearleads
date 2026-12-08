@@ -2,9 +2,12 @@ import { beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { create, fromBinary, toBinary } from "@bufbuild/protobuf";
 import { loadLocalWasmTransport } from "./bunLoader";
+import { createIdentityServiceClient } from "./generated/tearleads/core/v1/identity_client";
 import {
   CreateSeedPhraseRequestSchema,
   DeriveIdentityKeyPairsResponseSchema,
+  UserIdentityBundleFingerprintRequestSchema,
+  UserIdentityBundleFingerprintResponseSchema,
 } from "./generated/tearleads/core/v1/identity_pb";
 import {
   RpcRequestSchema,
@@ -13,12 +16,12 @@ import {
 import {
   type CoreWasmTransport,
   createIdentityClient,
-  createIdentityServiceClient,
   ErrorCode,
   type IdentityServiceClient,
   SeedPhraseStatus,
   TearleadsCoreError,
 } from "./index";
+import { callCoreRpc } from "./rpc";
 
 const ZERO_ENTROPY_PHRASE = `${"abandon ".repeat(23)}art`;
 const ALL_ONES_PHRASE = `${"zoo ".repeat(23)}vote`;
@@ -191,7 +194,7 @@ describe("Generated IdentityServiceClient over Rust WASM", () => {
     expect(entropy).toEqual(new Uint8Array(32).fill(0xff));
   });
 
-  test("createIdentityClient refuses lone surrogates in a bundle fingerprint", () => {
+  test("generated IdentityServiceClient and createIdentityClient refuse lone surrogates in a bundle fingerprint", () => {
     const safeIdentity = createIdentityClient(transport);
     const bundle = {
       identityTrustDomain: "https://api.example.test",
@@ -199,37 +202,38 @@ describe("Generated IdentityServiceClient over Rust WASM", () => {
       signingPublicKey: new Uint8Array(2592).fill(1),
       encapsulationPublicKey: new Uint8Array(1568).fill(2),
     };
-    // Without the check the encoder writes both as U+FFFD: one fingerprint.
-    expect(
-      identity.userIdentityBundleFingerprint({
-        ...bundle,
-        userId: "user-\ud800",
-      }).fingerprint,
-    ).toBe(
-      identity.userIdentityBundleFingerprint({
-        ...bundle,
-        userId: "user-�",
-      }).fingerprint,
-    );
+    // Without the generated `[(require_well_formed) = true]` guard, raw
+    // Protobuf UTF-8 encoding writes both as U+FFFD: one colliding fingerprint.
+    const rawFingerprint = (userId: string) =>
+      callCoreRpc(
+        transport,
+        "tearleads.core.v1.IdentityService/UserIdentityBundleFingerprint",
+        UserIdentityBundleFingerprintRequestSchema,
+        UserIdentityBundleFingerprintResponseSchema,
+        { ...bundle, userId },
+      ).fingerprint;
+    expect(rawFingerprint("user-\ud800")).toBe(rawFingerprint("user-\ufffd"));
 
-    for (const changed of [
-      { ...bundle, userId: "user-\ud800" },
-      { ...bundle, userId: "\udc00user" },
-      { ...bundle, identityTrustDomain: "https://api.example.test/\ud83d" },
-    ]) {
-      const error = coreError(() =>
-        safeIdentity.userIdentityBundleFingerprint(changed),
-      );
-      expect(error.code).toBe(ErrorCode.INVALID_ARGUMENT);
-      expect(error.message).toContain("well-formed Unicode");
+    for (const client of [identity, safeIdentity]) {
+      for (const changed of [
+        { ...bundle, userId: "user-\ud800" },
+        { ...bundle, userId: "\udc00user" },
+        { ...bundle, identityTrustDomain: "https://api.example.test/\ud83d" },
+      ]) {
+        const error = coreError(() =>
+          client.userIdentityBundleFingerprint(changed),
+        );
+        expect(error.code).toBe(ErrorCode.INVALID_ARGUMENT);
+        expect(error.message).toContain("well-formed Unicode");
+      }
+      // Paired surrogates and U+FFFD itself are well-formed.
+      expect(
+        client.userIdentityBundleFingerprint({
+          ...bundle,
+          userId: "user-😀\ufffd",
+        }).fingerprint,
+      ).toMatch(/^[0-9a-f]{64}$/);
     }
-    // Paired surrogates and U+FFFD itself are well-formed.
-    expect(
-      safeIdentity.userIdentityBundleFingerprint({
-        ...bundle,
-        userId: "user-😀�",
-      }).fingerprint,
-    ).toMatch(/^[0-9a-f]{64}$/);
   });
 
   test("createIdentityClient refuses an unset or unknown seed phrase status", () => {

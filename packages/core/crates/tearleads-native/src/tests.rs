@@ -454,3 +454,40 @@ fn c_abi_backup_chunk_round_trip() {
     assert_eq!(rc, 0);
     assert_eq!(read_and_free(out_ptr, out_len), plaintext);
 }
+
+#[test]
+fn native_abi_manifest_covers_every_exported_c_symbol() {
+    use std::collections::BTreeSet;
+    use std::fs;
+    use std::path::PathBuf;
+
+    let src_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut exported = BTreeSet::new();
+    for entry in fs::read_dir(&src_dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().and_then(|ext| ext.to_str()) != Some("rs") {
+            continue;
+        }
+        let source = fs::read_to_string(&path).unwrap();
+        for line in source.lines() {
+            let trimmed = line.trim();
+            let Some(rest) = trimmed
+                .strip_prefix("pub unsafe extern \"C\" fn ")
+                .or_else(|| trimmed.strip_prefix("pub extern \"C\" fn "))
+            else {
+                continue;
+            };
+            if let Some(name) = rest.split('(').next() {
+                exported.insert(name.trim().to_owned());
+            }
+        }
+    }
+    let manifested: BTreeSet<String> = crate::NATIVE_ABI_SYMBOL_NAMES
+        .iter()
+        .map(|name| (*name).to_owned())
+        .collect();
+    assert_eq!(
+        exported, manifested,
+        "Rust exported `extern \"C\" fn` symbols in tearleads-native must match packages/core/native-abi.json 1-for-1"
+    );
+}
