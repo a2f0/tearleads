@@ -339,52 +339,135 @@ test("non-integrity AEAD errors propagate unchanged instead of turning into Blob
 });
 
 test("lazy encrypted blob store forwards close() across idle, initializing, and ready transitions", async () => {
-  let idleCalls = 0;
-  const idleStore = createLazyEncryptedBlobStore("identity-a", async () => {
-    idleCalls += 1;
-    return "test-key";
+  const opfsFiles = new Map<string, BlobBytes>();
+  const makeFakeDirectory = () => ({
+    async getDirectoryHandle() {
+      return makeFakeDirectory();
+    },
+    async getFileHandle(name: string, options?: FileSystemGetFileOptions) {
+      if (!opfsFiles.has(name) && !options?.create) {
+        throw new DOMException("File not found", "NotFoundError");
+      }
+      return {
+        async createWritable() {
+          let pending = new Uint8Array();
+          return {
+            async abort() {
+              pending = new Uint8Array();
+            },
+            async close() {
+              opfsFiles.set(name, copyBytes(pending));
+            },
+            async write(chunk: Uint8Array) {
+              const next = new Uint8Array(
+                pending.byteLength + chunk.byteLength,
+              );
+              next.set(pending);
+              next.set(chunk, pending.byteLength);
+              pending = next;
+            },
+          };
+        },
+        async getFile() {
+          const bytes = opfsFiles.get(name);
+          if (!bytes) {
+            throw new DOMException("File not found", "NotFoundError");
+          }
+          return new Blob([bytes]);
+        },
+      };
+    },
+    async removeEntry(name: string) {
+      opfsFiles.delete(name);
+    },
   });
-  idleStore.close?.();
-  await expect(idleStore.readBytes("item")).rejects.toThrow(
-    "Encrypted blob store is closed.",
+  const previousNavigator = Object.getOwnPropertyDescriptor(
+    globalThis,
+    "navigator",
   );
-  expect(idleCalls).toBe(0);
+  Object.defineProperty(globalThis, "navigator", {
+    configurable: true,
+    value: {
+      storage: {
+        getDirectory: async () => makeFakeDirectory(),
+      },
+    },
+  });
 
-  // State machine transitions: closing while initializing rejects and hands back
-  // the late-resolved store for closing; closing while ready hands back the active store.
+  try {
+    // 1. Closing from `idle` never invokes keyProvider and rejects reads.
+    let idleCalls = 0;
+    const idleStore = createLazyEncryptedBlobStore("identity-a", async () => {
+      idleCalls += 1;
+      return "test-key";
+    });
+    idleStore.close?.();
+    await expect(idleStore.readBytes("item")).rejects.toThrow(
+      "Encrypted blob store is closed.",
+    );
+    expect(idleCalls).toBe(0);
+
+    // 2. Closing while `initializing` rejects the pending read once keyProvider
+    // resolves and leaves the lazy store closed.
+    let resolveDeferredKey: ((key: string) => void) | undefined;
+    let initCalls = 0;
+    const initStore = createLazyEncryptedBlobStore("identity-a", () => {
+      initCalls += 1;
+      return new Promise<string>((resolve) => {
+        resolveDeferredKey = resolve;
+      });
+    });
+    const pendingRead = initStore.readBytes("item");
+    initStore.close?.();
+    resolveDeferredKey?.("deferred-key");
+    await expect(pendingRead).rejects.toThrow(
+      "Encrypted blob store is closed.",
+    );
+    await expect(initStore.readBytes("item")).rejects.toThrow(
+      "Encrypted blob store is closed.",
+    );
+    expect(initCalls).toBe(1);
+
+    // 3. Closing from `ready` closes the inner encrypted store and stops open reads.
+    const readyStore = createLazyEncryptedBlobStore(
+      "identity-a",
+      async () => "ready-key",
+    );
+    await readyStore.writeBytes("ready-item", TEXT_ENCODER.encode("value"));
+    const openSource = await readyStore.openByteSource("ready-item");
+    if (!openSource) {
+      throw new Error("Expected open byte source from lazy store.");
+    }
+    readyStore.close?.();
+    await expect(openSource.read(0, 5)).rejects.toThrow(
+      "Encrypted blob store is closed.",
+    );
+    await expect(readyStore.readBytes("ready-item")).rejects.toThrow(
+      "Encrypted blob store is closed.",
+    );
+  } finally {
+    if (previousNavigator) {
+      Object.defineProperty(globalThis, "navigator", previousNavigator);
+    } else {
+      Reflect.deleteProperty(globalThis, "navigator");
+    }
+  }
+
+  // Also verify the pure state transition returns `storeToClose` on late resolve
+  // so the caller unconditionally closes any store created after `close()`.
   const createdStore = createInspectableBlobStore().store;
-  const initPromise = Promise.resolve(createdStore);
   const started = transitionLazyEncryptedBlobStoreState(
     { status: "idle" },
-    { initId: 1, promise: initPromise, type: "start" },
+    { initId: 1, promise: Promise.resolve(createdStore), type: "start" },
   );
-  expect(started.nextState.status).toBe("initializing");
-
   const closedMidInit = transitionLazyEncryptedBlobStoreState(
     started.nextState,
     { type: "close" },
   );
-  expect(closedMidInit.nextState.status).toBe("closed");
-  expect(closedMidInit.storeToClose).toBeNull();
-
   const lateResolve = transitionLazyEncryptedBlobStoreState(
     closedMidInit.nextState,
     { initId: 1, store: createdStore, type: "resolve" },
   );
   expect(lateResolve.nextState.status).toBe("closed");
   expect(lateResolve.storeToClose).toBe(createdStore);
-
-  const ready = transitionLazyEncryptedBlobStoreState(started.nextState, {
-    initId: 1,
-    store: createdStore,
-    type: "resolve",
-  });
-  expect(ready.nextState.status).toBe("ready");
-  expect(ready.storeToClose).toBeNull();
-
-  const closedReady = transitionLazyEncryptedBlobStoreState(ready.nextState, {
-    type: "close",
-  });
-  expect(closedReady.nextState.status).toBe("closed");
-  expect(closedReady.storeToClose).toBe(createdStore);
 });

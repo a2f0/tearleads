@@ -110,23 +110,28 @@ export async function openStore(
       } finally {
         sqliteKey.fill(0);
       }
-      const blobKey = key("blobs");
       let blobStore: BlobStore;
       try {
-        blobStore = wrapEncryptedBlobStore(
-          createFileBlobStore({
-            assertWritable: () => lock.assertHeld(),
-            directory: location.blobDirectory,
-            nameKey: key("blob-names"),
-          }),
-          {
-            aead: { open: nativeAes256GcmOpen, seal: nativeAes256GcmSeal },
-            key: blobKey,
-            namespace: signingFingerprint,
-          },
-        );
-      } finally {
-        blobKey.fill(0);
+        const blobKey = key("blobs");
+        try {
+          blobStore = wrapEncryptedBlobStore(
+            createFileBlobStore({
+              assertWritable: () => lock.assertHeld(),
+              directory: location.blobDirectory,
+              nameKey: key("blob-names"),
+            }),
+            {
+              aead: { open: nativeAes256GcmOpen, seal: nativeAes256GcmSeal },
+              key: blobKey,
+              namespace: signingFingerprint,
+            },
+          );
+        } finally {
+          blobKey.fill(0);
+        }
+      } catch (error) {
+        database.close();
+        throw error;
       }
       return {
         blobStore,

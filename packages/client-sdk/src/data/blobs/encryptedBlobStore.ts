@@ -318,7 +318,13 @@ class EncryptedBlobStore implements BlobStore {
           },
         };
       }
-      return { key: await keyConfig.keyPromise, kind: "cryptoKey" };
+      return {
+        assertOpen: () => {
+          this.readOpenKeyConfig();
+        },
+        key: await keyConfig.keyPromise,
+        kind: "cryptoKey",
+      };
     }
 
     if (keyConfig.kind !== "passphrase") {
@@ -342,7 +348,13 @@ class EncryptedBlobStore implements BlobStore {
       this.derivedKeyByEnvelope.set(cacheKey, derivedKeyPromise);
     }
 
-    return { key: await derivedKeyPromise, kind: "cryptoKey" };
+    return {
+      assertOpen: () => {
+        this.readOpenKeyConfig();
+      },
+      key: await derivedKeyPromise,
+      kind: "cryptoKey",
+    };
   }
 
   private async derivePassphraseKey(

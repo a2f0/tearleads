@@ -16,6 +16,15 @@ import {
   type ParsedEncryptedBlobEnvelope,
 } from "./encryptedBlobEnvelope";
 
+/**
+ * Synchronous AES-256-GCM backend for chunked encrypted blob storage.
+ *
+ * When `open()` throws an error whose string `kind` property is one of
+ * `"unavailable"`, `"busy"`, `"panic"`, or `"io"`, the blob store propagates
+ * that host/runtime failure unchanged. All other failures (including
+ * `"crypto"`, `"invalid"`, or untyped errors) are wrapped in
+ * {@link BlobIntegrityError} to match WebCrypto authentication behavior.
+ */
 export interface BlobChunkAeadCipher {
   open(input: {
     readonly aad: Uint8Array;
@@ -32,7 +41,11 @@ export interface BlobChunkAeadCipher {
 }
 
 export type BlobChunkKeyMaterial =
-  | { readonly key: CryptoKey; readonly kind: "cryptoKey" }
+  | {
+      readonly assertOpen: () => void;
+      readonly key: CryptoKey;
+      readonly kind: "cryptoKey";
+    }
   | {
       readonly aead: BlobChunkAeadCipher;
       readonly kind: "aead";
@@ -137,6 +150,7 @@ async function encryptChunk(
     }
     return sealed;
   }
+  input.keyMaterial.assertOpen();
   return new Uint8Array(
     await crypto.subtle.encrypt(
       { additionalData, iv, name: "AES-GCM" },
@@ -186,6 +200,7 @@ async function decryptChunk(
       );
     }
   }
+  input.keyMaterial.assertOpen();
   try {
     const plaintext = new Uint8Array(
       await crypto.subtle.decrypt(
