@@ -10,10 +10,8 @@
 /// adapter and `.tbu` v19 backup chunk AEAD helpers (non-`wasm32` targets).
 #[cfg(not(target_arch = "wasm32"))]
 pub mod native_crypto;
-/// Pure-Rust native port drivers for deterministic tests and CLI harnesses
-/// (non-`wasm32` targets).
-#[cfg(not(target_arch = "wasm32"))]
-pub mod native_drivers;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod native_drivers;
 /// Validated native host runtime composing all seven I/O ports and in-process
 /// `ViewModel` sessions (non-`wasm32` targets).
 #[cfg(not(target_arch = "wasm32"))]

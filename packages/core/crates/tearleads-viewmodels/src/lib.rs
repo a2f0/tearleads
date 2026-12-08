@@ -145,6 +145,10 @@ mod tests {
         assert_eq!(session.revision(SliceId::Runtime), SliceRevision(0));
         assert_eq!(session.revision(SliceId::Contacts), SliceRevision(0));
         assert_eq!(SliceId::Explorer.key(), "explorer");
+        for slice in SliceId::ALL {
+            assert_eq!(SliceId::parse_key(slice.key()), Some(slice));
+        }
+        assert_eq!(SliceId::parse_key("unknown-slice"), None);
     }
 
     #[test]

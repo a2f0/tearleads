@@ -2,7 +2,6 @@
 //! harnesses, and `NativeHostRuntime` reference wiring.
 
 use std::collections::VecDeque;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use tearleads_client::capabilities::HostCapabilities;
 use tearleads_client::ports::{
@@ -14,34 +13,21 @@ use tearleads_core::hash::sha256_bytes;
 
 use crate::native_host::native_host_capabilities;
 
-/// Wall-clock [`ClockPort`] backed by [`SystemTime::now`].
-#[derive(Debug, Clone, Copy, Default)]
-pub struct SystemClock;
-
-impl ClockPort for SystemClock {
-    fn now_ms(&self) -> u64 {
-        let millis = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |duration| duration.as_millis());
-        u64::try_from(millis).unwrap_or(u64::MAX)
-    }
-}
-
 /// Deterministic [`ClockPort`] for reproducible native tests and simulations.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ManualClock {
+pub(crate) struct ManualClock {
     now_ms: u64,
 }
 
 impl ManualClock {
     /// Creates a manual clock initialized to `now_ms`.
     #[must_use]
-    pub const fn new(now_ms: u64) -> Self {
+    pub(crate) const fn new(now_ms: u64) -> Self {
         Self { now_ms }
     }
 
     /// Advances the clock by `delta_ms` using saturating arithmetic.
-    pub const fn advance_ms(&mut self, delta_ms: u64) {
+    pub(crate) const fn advance_ms(&mut self, delta_ms: u64) {
         self.now_ms = self.now_ms.saturating_add(delta_ms);
     }
 }
@@ -58,7 +44,7 @@ impl ClockPort for ManualClock {
 /// Not a cryptographic OS entropy source: production native hosts should supply
 /// their platform `CSPRNG` (`SecRandomCopyBytes`, `getrandom`, `BCryptGenRandom`).
 #[derive(Debug, Clone)]
-pub struct DeterministicRng {
+pub(crate) struct DeterministicRng {
     seed: [u8; 32],
     counter: u64,
 }
@@ -66,7 +52,7 @@ pub struct DeterministicRng {
 impl DeterministicRng {
     /// Creates a deterministic test RNG seeded from `seed`.
     #[must_use]
-    pub fn from_seed(seed: &[u8]) -> Self {
+    pub(crate) fn from_seed(seed: &[u8]) -> Self {
         Self {
             seed: sha256_bytes(seed),
             counter: 0,
@@ -103,7 +89,7 @@ impl RngPort for DeterministicRng {
 /// In-memory recording [`StoragePort`] tracking executed statements and
 /// queued mock responses/errors.
 #[derive(Debug, Default)]
-pub struct RecordingStoragePort {
+pub(crate) struct RecordingStoragePort {
     executed: Vec<SqlQuery>,
     queued_results: VecDeque<Result<SqlQueryResult, PortError>>,
 }
@@ -111,18 +97,18 @@ pub struct RecordingStoragePort {
 impl RecordingStoragePort {
     /// Creates an empty recording storage port.
     #[must_use]
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self::default()
     }
 
     /// Enqueues the next result to return from [`StoragePort::exec`].
-    pub fn push_result(&mut self, result: Result<SqlQueryResult, PortError>) {
+    pub(crate) fn push_result(&mut self, result: Result<SqlQueryResult, PortError>) {
         self.queued_results.push_back(result);
     }
 
     /// Returns all SQL queries executed in order.
     #[must_use]
-    pub fn executed_queries(&self) -> &[SqlQuery] {
+    pub(crate) fn executed_queries(&self) -> &[SqlQuery] {
         &self.executed
     }
 }
@@ -140,7 +126,7 @@ impl StoragePort for RecordingStoragePort {
 /// In-memory recording [`HttpPort`] tracking outgoing requests and queued
 /// responses.
 #[derive(Debug, Default)]
-pub struct RecordingHttpPort {
+pub(crate) struct RecordingHttpPort {
     requests: Vec<HttpRequest>,
     queued_responses: VecDeque<Result<HttpResponse, PortError>>,
 }
@@ -148,18 +134,13 @@ pub struct RecordingHttpPort {
 impl RecordingHttpPort {
     /// Creates an empty recording HTTP port.
     #[must_use]
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self::default()
-    }
-
-    /// Enqueues the next response to return from [`HttpPort::send`].
-    pub fn push_response(&mut self, response: Result<HttpResponse, PortError>) {
-        self.queued_responses.push_back(response);
     }
 
     /// Returns all outgoing HTTP requests recorded in order.
     #[must_use]
-    pub fn recorded_requests(&self) -> &[HttpRequest] {
+    pub(crate) fn recorded_requests(&self) -> &[HttpRequest] {
         &self.requests
     }
 }
@@ -180,7 +161,7 @@ impl HttpPort for RecordingHttpPort {
 
 /// In-memory recording [`WebSocketPort`] enforcing open-socket send invariants.
 #[derive(Debug)]
-pub struct RecordingWebSocketPort {
+pub(crate) struct RecordingWebSocketPort {
     state: WebSocketState,
     connected_urls: Vec<String>,
     sent_frames: Vec<WebSocketFrame>,
@@ -196,7 +177,7 @@ impl Default for RecordingWebSocketPort {
 impl RecordingWebSocketPort {
     /// Creates a closed recording WebSocket port.
     #[must_use]
-    pub const fn new() -> Self {
+    pub(crate) const fn new() -> Self {
         Self {
             state: WebSocketState::Closed,
             connected_urls: Vec::new(),
@@ -205,22 +186,10 @@ impl RecordingWebSocketPort {
         }
     }
 
-    /// Returns URLs passed to [`WebSocketPort::connect`].
-    #[must_use]
-    pub fn connected_urls(&self) -> &[String] {
-        &self.connected_urls
-    }
-
     /// Returns frames sent while the socket was open.
     #[must_use]
-    pub fn sent_frames(&self) -> &[WebSocketFrame] {
+    pub(crate) fn sent_frames(&self) -> &[WebSocketFrame] {
         &self.sent_frames
-    }
-
-    /// Returns close `(code, reason)` tuples recorded in order.
-    #[must_use]
-    pub fn close_events(&self) -> &[(Option<u16>, Option<String>)] {
-        &self.close_events
     }
 }
 
@@ -254,7 +223,7 @@ impl WebSocketPort for RecordingWebSocketPort {
 
 /// In-memory recording [`HostCapabilityPort`] enforcing declared capability flags.
 #[derive(Debug)]
-pub struct RecordingHostCapabilityPort {
+pub(crate) struct RecordingHostCapabilityPort {
     capabilities: HostCapabilities,
     saved_files: Vec<SaveFileRequest>,
     opened_management_urls: Vec<String>,
@@ -270,7 +239,7 @@ impl Default for RecordingHostCapabilityPort {
 impl RecordingHostCapabilityPort {
     /// Creates a recording host capability port with explicit `capabilities`.
     #[must_use]
-    pub const fn new(capabilities: HostCapabilities) -> Self {
+    pub(crate) const fn new(capabilities: HostCapabilities) -> Self {
         Self {
             capabilities,
             saved_files: Vec::new(),
@@ -281,19 +250,13 @@ impl RecordingHostCapabilityPort {
 
     /// Returns saved file requests recorded in order.
     #[must_use]
-    pub fn saved_files(&self) -> &[SaveFileRequest] {
+    pub(crate) fn saved_files(&self) -> &[SaveFileRequest] {
         &self.saved_files
-    }
-
-    /// Returns subscription management URLs opened in order.
-    #[must_use]
-    pub fn opened_management_urls(&self) -> &[String] {
-        &self.opened_management_urls
     }
 
     /// Returns the number of native cache clears executed.
     #[must_use]
-    pub const fn cache_clears(&self) -> usize {
+    pub(crate) const fn cache_clears(&self) -> usize {
         self.cache_clears
     }
 }

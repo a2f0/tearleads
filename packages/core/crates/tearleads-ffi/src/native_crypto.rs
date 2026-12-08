@@ -47,7 +47,8 @@ impl NativeBulkCrypto {
     }
 
     /// Opens and authenticates one `.tbu` v19 backup chunk directly in native
-    /// Rust, returning a zeroizing plaintext buffer.
+    /// Rust, preserving [`Zeroizing`] end-to-end without an intermediate plain
+    /// `Vec<u8>` buffer.
     ///
     /// # Errors
     /// Returns [`PortError::InvalidInput`] for malformed headers/keys/IVs or
@@ -65,16 +66,29 @@ impl NativeBulkCrypto {
             .map_err(|err| PortError::InvalidInput(err.to_string()))?;
         let aad = build_backup_chunk_aad(file_header_bytes, chunk_header_bytes)
             .map_err(|err| PortError::InvalidInput(err.to_string()))?;
-        let plaintext = self.aes_256_gcm_open(key, &iv, &aad, ciphertext)?;
-        Ok(Zeroizing::new(plaintext))
+        open_zeroizing(key, &iv, &aad, ciphertext)
     }
 }
 
+/// Maps `tearleads-core` domain errors into target-neutral [`PortError`] values;
+/// exhaustive so any new [`CoreError`] variant forces an explicit decision here.
 fn map_core_crypto_error(err: CoreError) -> PortError {
     match err {
         CoreError::InvalidArgument(msg) | CoreError::Decode(msg) => PortError::InvalidInput(msg),
         CoreError::Unimplemented(msg) => PortError::Unavailable(msg),
     }
+}
+
+fn open_zeroizing(
+    key: &[u8],
+    iv: &[u8],
+    aad: &[u8],
+    ciphertext: &[u8],
+) -> Result<Zeroizing<Vec<u8>>, PortError> {
+    let opened = aes_256_gcm_open(key, iv, ciphertext, aad).map_err(map_core_crypto_error)?;
+    opened.ok_or_else(|| {
+        PortError::CryptoFailed("AES-256-GCM authentication tag verification failed".to_owned())
+    })
 }
 
 impl BulkCryptoPort for NativeBulkCrypto {
@@ -92,6 +106,10 @@ impl BulkCryptoPort for NativeBulkCrypto {
         aes_256_gcm_seal(key, iv, plaintext, aad).map_err(map_core_crypto_error)
     }
 
+    /// Decrypts AES-256-GCM ciphertext. Note: the target-neutral
+    /// [`BulkCryptoPort`] trait returns a plain `Vec<u8>`; callers that need
+    /// automatic drop-time wiping should wrap the returned buffer in
+    /// [`Zeroizing`] or use [`NativeBulkCrypto::open_backup_chunk`].
     fn aes_256_gcm_open(
         &self,
         key: &[u8],
@@ -99,12 +117,7 @@ impl BulkCryptoPort for NativeBulkCrypto {
         aad: &[u8],
         ciphertext: &[u8],
     ) -> Result<Vec<u8>, PortError> {
-        let opened = aes_256_gcm_open(key, iv, ciphertext, aad).map_err(map_core_crypto_error)?;
-        let Some(mut plaintext) = opened else {
-            return Err(PortError::CryptoFailed(
-                "AES-256-GCM authentication tag verification failed".to_owned(),
-            ));
-        };
+        let mut plaintext = open_zeroizing(key, iv, aad, ciphertext)?;
         Ok(core::mem::take(&mut *plaintext))
     }
 

@@ -25,10 +25,11 @@ use tearleads_viewmodels::slice::{SliceId, SliceRevision};
 use crate::native_crypto::NativeBulkCrypto;
 use crate::native_drivers::{
     DeterministicRng, ManualClock, RecordingHostCapabilityPort, RecordingHttpPort,
-    RecordingStoragePort, RecordingWebSocketPort, SystemClock,
+    RecordingStoragePort, RecordingWebSocketPort,
 };
 use crate::native_host::{
-    NativeEffectOutcome, NativeHostRuntime, cli_host_capabilities, native_host_capabilities,
+    NativeEffectFailure, NativeEffectOutcome, NativeHostRuntime, SystemClock,
+    cli_host_capabilities, native_host_capabilities,
 };
 
 fn build_test_runtime(
@@ -99,6 +100,14 @@ fn native_bulk_crypto_seals_opens_and_authenticates_backup_chunks() {
     assert!(matches!(
         crypto.open_backup_chunk(&key, &base_iv, 1, &file_header, &chunk_header, &sealed),
         Err(PortError::CryptoFailed(_))
+    ));
+    assert!(matches!(
+        crypto.aes_256_gcm_seal(&[0_u8; 16], &base_iv, &[], plaintext),
+        Err(PortError::InvalidInput(_))
+    ));
+    assert!(matches!(
+        crypto.aes_256_gcm_open(&key, &[0_u8; 8], &[], &sealed),
+        Err(PortError::InvalidInput(_))
     ));
     assert_eq!(crypto.sha256(b"").len(), 32);
 }
@@ -210,9 +219,9 @@ fn native_runtime_executes_all_host_effects_and_isolates_viewmodel_slices() {
         .id;
     let effects = sample_host_effects();
 
-    let outcomes = runtime
-        .execute_effects(Some(session_id), Some(scope_a), &effects)
-        .unwrap();
+    let batch = runtime.execute_effects(Some(session_id), Some(scope_a), &effects);
+    assert!(batch.is_ok());
+    let outcomes = batch.completed;
     assert_eq!(outcomes.len(), effects.len());
     assert_eq!(
         outcomes[4],
@@ -252,7 +261,7 @@ fn native_runtime_executes_all_host_effects_and_isolates_viewmodel_slices() {
     );
     assert!(matches!(foreign_err, Err(PortError::Unavailable(_))));
 
-    // Unknown slice key must be rejected cleanly.
+    // Unknown slice key and missing session/scope must be rejected cleanly.
     let bad_slice = runtime.execute_effect(
         Some(session_id),
         Some(scope_a),
@@ -261,6 +270,67 @@ fn native_runtime_executes_all_host_effects_and_isolates_viewmodel_slices() {
         },
     );
     assert!(matches!(bad_slice, Err(PortError::InvalidInput(_))));
+    let missing_scope = runtime.execute_effect(
+        Some(session_id),
+        None,
+        &HostEffect::InvalidateSlices {
+            slice_keys: vec!["explorer".to_owned()],
+        },
+    );
+    assert!(matches!(missing_scope, Err(PortError::InvalidInput(_))));
+    let missing_session = runtime.execute_effect(
+        None,
+        Some(scope_a),
+        &HostEffect::InvalidateSlices {
+            slice_keys: vec!["explorer".to_owned()],
+        },
+    );
+    assert!(matches!(missing_session, Err(PortError::InvalidInput(_))));
+}
+
+#[test]
+fn execute_effects_preserves_completed_outcomes_before_middle_failure_and_enforces_capabilities() {
+    let mut cli_runtime = build_test_runtime(cli_host_capabilities()).unwrap();
+    let batch = cli_runtime.execute_effects(
+        None,
+        None,
+        &[
+            HostEffect::ExecuteSql {
+                request_id: 10,
+                query: SqlQuery {
+                    sql: "INSERT INTO audit VALUES (1)".to_owned(),
+                    bindings: Vec::new(),
+                },
+            },
+            HostEffect::ClearNativeCache { request_id: 11 },
+            HostEffect::SaveFile {
+                request_id: 12,
+                request: SaveFileRequest {
+                    file_name: "never-written.tbu".to_owned(),
+                    mime_type: "application/octet-stream".to_owned(),
+                    bytes: vec![9],
+                },
+            },
+        ],
+    );
+    assert!(!batch.is_ok());
+    assert_eq!(batch.completed.len(), 1);
+    assert!(matches!(
+        batch.completed[0],
+        NativeEffectOutcome::Sql { request_id: 10, .. }
+    ));
+    assert_eq!(
+        batch.failure,
+        Some(NativeEffectFailure {
+            index: 1,
+            error: PortError::Unavailable(
+                "host capability profile does not enable native_cache_clear".to_owned(),
+            ),
+        })
+    );
+    // Subsequent effects did not run after the failure at index 1.
+    assert_eq!(cli_runtime.storage().executed_queries().len(), 1);
+    assert_eq!(cli_runtime.host_capabilities().saved_files().len(), 0);
 }
 
 #[test]

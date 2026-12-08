@@ -81,22 +81,11 @@ impl SliceId {
         }
     }
 
-    /// Parses a canonical slice key emitted by [`HostEffect::InvalidateSlices`].
+    /// Parses a canonical slice key emitted by
+    /// [`tearleads_client::execution::HostEffect::InvalidateSlices`].
     #[must_use]
     pub fn parse_key(key: &str) -> Option<Self> {
-        match key {
-            "runtime" => Some(Self::Runtime),
-            "explorer" => Some(Self::Explorer),
-            "document-session" => Some(Self::DocumentSession),
-            "document-history" => Some(Self::DocumentHistory),
-            "calendar" => Some(Self::Calendar),
-            "sync-queues" => Some(Self::SyncQueues),
-            "org-manager" => Some(Self::OrgManager),
-            "favorites" => Some(Self::Favorites),
-            "contacts" => Some(Self::Contacts),
-            "system-monitor" => Some(Self::SystemMonitor),
-            _ => None,
-        }
+        Self::ALL.iter().copied().find(|slice| slice.key() == key)
     }
 }
 
