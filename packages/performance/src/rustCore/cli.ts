@@ -9,6 +9,8 @@ export const DEFAULT_LEDGER_PATH = resolve(
 const UNRECORDED_RUN_ID = "unrecorded";
 export interface CliOptions {
   readonly record: boolean;
+  readonly native: boolean;
+  readonly ffiProfile: boolean;
   readonly id: string;
   readonly label: string;
   readonly samples: number;
@@ -40,6 +42,8 @@ function parsePositiveInt(value: string, flag: string): number {
 
 interface ParsedFlags {
   record: boolean;
+  native: boolean;
+  ffiProfile: boolean;
   id: string | undefined;
   label: string | undefined;
   samples: number;
@@ -91,9 +95,32 @@ const VALUE_FLAGS: ReadonlyMap<
   ],
 ]);
 
+const BOOL_FLAGS: ReadonlyMap<string, (flags: ParsedFlags) => void> = new Map([
+  [
+    "--record",
+    (flags) => {
+      flags.record = true;
+    },
+  ],
+  [
+    "--native",
+    (flags) => {
+      flags.native = true;
+    },
+  ],
+  [
+    "--ffi-profile",
+    (flags) => {
+      flags.ffiProfile = true;
+    },
+  ],
+]);
+
 function readFlags(argv: readonly string[]): ParsedFlags {
   const flags: ParsedFlags = {
     record: false,
+    native: false,
+    ffiProfile: false,
     id: undefined,
     label: undefined,
     samples: 7,
@@ -103,8 +130,9 @@ function readFlags(argv: readonly string[]): ParsedFlags {
   };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i] ?? "";
-    if (arg === "--record") {
-      flags.record = true;
+    const boolStore = BOOL_FLAGS.get(arg);
+    if (boolStore) {
+      boolStore(flags);
       continue;
     }
     const store = VALUE_FLAGS.get(arg);
@@ -130,9 +158,21 @@ export function parseCliArgs(argv: readonly string[]): CliOptions {
   if (flags.record && flags.suiteIds.length > 0) {
     throw new Error("--record measures every suite; drop --suite");
   }
+  if (flags.record && (flags.native || flags.ffiProfile)) {
+    throw new Error(
+      "--record writes the WASM ledger only; drop --native and --ffi-profile",
+    );
+  }
+  if (flags.ffiProfile && flags.suiteIds.length > 0) {
+    throw new Error(
+      "--ffi-profile measures its fixed boundary suite; drop --suite",
+    );
+  }
 
   return {
     record: flags.record,
+    native: flags.native,
+    ffiProfile: flags.ffiProfile,
     id: flags.id ?? UNRECORDED_RUN_ID,
     label: flags.label ?? "Unrecorded run",
     samples: flags.samples,

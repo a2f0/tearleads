@@ -21,9 +21,13 @@ export function formatReport(entry: RustCoreRunEntry): string {
   const migrated = entry.operations.filter(
     (op) => op.activeBackend === "rust-wasm",
   );
+  const initSuffix =
+    entry.wasm.initMs === undefined
+      ? ""
+      : `, cold init: ${entry.wasm.initMs.toFixed(2)} ms`;
   const lines = [
     `Rust/WASM Core Benchmark: ${entry.id} (${entry.label})`,
-    `WASM size: ${(entry.wasm.gzipBytes / 1024).toFixed(1)} KB gzip (${(entry.wasm.rawBytes / 1024).toFixed(1)} KB raw)`,
+    `WASM size: ${(entry.wasm.gzipBytes / 1024).toFixed(1)} KB gzip (${(entry.wasm.rawBytes / 1024).toFixed(1)} KB raw)${initSuffix}`,
     `Active on rust-wasm: ${migrated.length} / ${entry.operations.length} operations`,
     `Geo-mean speedup (Rust/WASM vs JS, ${compared.length} compared operations): ${geoMean(entry.geoMeanSpeedup, compared.length)}`,
     `Active geo-mean speedup (${migrated.length} migrated operations): ${geoMean(entry.activeGeoMeanSpeedup, migrated.length)}`,
