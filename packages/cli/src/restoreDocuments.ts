@@ -1,8 +1,8 @@
-import { createHmac } from "node:crypto";
 import {
   deriveStableDocumentId,
   type StoredDocumentKind,
 } from "@tearleads/client-sdk";
+import { bytesToHex, hmacSha256 } from "@tearleads/crypto";
 import type { CliSession } from "./session";
 
 /** One document a restore creates, in the folder made for its source. */
@@ -28,9 +28,12 @@ async function restoreDocumentId(
   ordinal: number,
   sourceId: string,
 ): Promise<string> {
-  const localId = createHmac("sha256", signingPrivateKey)
-    .update(`${scope}/${restoreFolderId}/${ordinal}/${sourceId}`)
-    .digest("hex");
+  const localId = bytesToHex(
+    hmacSha256(
+      signingPrivateKey,
+      `${scope}/${restoreFolderId}/${ordinal}/${sourceId}`,
+    ),
+  );
   return deriveStableDocumentId(localId);
 }
 

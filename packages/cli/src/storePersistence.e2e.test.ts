@@ -1,4 +1,4 @@
-import { afterEach, beforeAll, expect, test } from "bun:test";
+import { afterEach, beforeAll, expect, spyOn, test } from "bun:test";
 import {
   existsSync,
   mkdirSync,
@@ -16,6 +16,7 @@ import { serveCliTestApi, testContext } from "./cli.testUtils";
 import { whoami } from "./commands/account";
 import { registerCliTestAccount } from "./registerCliAccount.testUtils";
 import { withSession } from "./session";
+import * as signingFingerprintModule from "./signingFingerprint";
 import { acquireStoreLock } from "./storage/storageLock";
 import { disabledTracer } from "./trace";
 
@@ -271,4 +272,58 @@ test("logout removes the store with the key", async () => {
     `Removed the production local data of identity ${prefix}.`,
   ]);
   expect(stores()).toEqual([]);
+}, 60_000);
+
+test("a persistent-store session reuses one derived identity and wipes keys on exit", async () => {
+  const { account, dataDir } = await signedIn();
+  const originalDeriveIdentity = signingFingerprintModule.deriveIdentity;
+  let derived: signingFingerprintModule.DerivedIdentity | undefined;
+  const deriveSpy = spyOn(
+    signingFingerprintModule,
+    "deriveIdentity",
+  ).mockImplementation(async (recoveryKey) => {
+    derived = await originalDeriveIdentity(recoveryKey);
+    return derived;
+  });
+
+  try {
+    await withSession(
+      {
+        apiBaseUrl,
+        expectedSigningFingerprint: account.signingFingerprint,
+        recoveryKey: account.seedPhrase,
+        store: { dataDir, target: "production" },
+      },
+      async ({ sdk }) => {
+        expect(sdk.identity.signingFingerprint).toBe(
+          account.signingFingerprint,
+        );
+        expect(sdk.identity.rootIdentity?.signingFingerprint).toBe(
+          account.signingFingerprint,
+        );
+        // Same key-pair objects prove the SDK did not re-derive from the phrase.
+        expect(sdk.identity.signingKeyPair).toBe(
+          derived?.signingKeyPair ?? null,
+        );
+        expect(sdk.identity.encapsulationKeyPair).toBe(
+          derived?.encapsulationKeyPair ?? null,
+        );
+        expect(
+          derived?.signingKeyPair.signingPrivateKey.some((b) => b !== 0),
+        ).toBe(true);
+        expect(
+          derived?.encapsulationKeyPair.secretKey.some((b) => b !== 0),
+        ).toBe(true);
+      },
+    );
+    expect(deriveSpy).toHaveBeenCalledTimes(1);
+    expect(
+      derived?.signingKeyPair.signingPrivateKey.every((b) => b === 0),
+    ).toBe(true);
+    expect(derived?.encapsulationKeyPair.secretKey.every((b) => b === 0)).toBe(
+      true,
+    );
+  } finally {
+    deriveSpy.mockRestore();
+  }
 }, 60_000);

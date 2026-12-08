@@ -1,9 +1,6 @@
 import { type BlobStore, Tearleads } from "@tearleads/client-sdk";
 import type { ExecSql } from "@tearleads/client-sdk/sqlite";
-import {
-  generateIdentityKeyPairsFromSeedPhrase,
-  toFingerprint,
-} from "@tearleads/crypto";
+import { deriveIdentity } from "./signingFingerprint";
 import { openStore, type StoreRequest } from "./storage/openStore";
 import { disabledTracer, type Tracer } from "./trace";
 
@@ -33,17 +30,15 @@ export async function withOfflineStoreSession<T>(
   work: (session: OfflineStoreSession) => Promise<T>,
 ): Promise<T> {
   const tracer = options.tracer ?? disabledTracer;
-  const { encapsulationKeyPair, signingKeyPair } =
-    generateIdentityKeyPairsFromSeedPhrase(options.recoveryKey);
-  encapsulationKeyPair.secretKey.fill(0);
+  const derived = await tracer.span("derive keys from recovery key", () =>
+    deriveIdentity(options.recoveryKey),
+  );
 
-  let signingFingerprint: string;
   let opened: Awaited<ReturnType<typeof openStore>>;
   try {
-    signingFingerprint = await toFingerprint(signingKeyPair.signingPublicKey);
     if (
       options.expectedSigningFingerprint !== undefined &&
-      signingFingerprint !== options.expectedSigningFingerprint
+      derived.signingFingerprint !== options.expectedSigningFingerprint
     ) {
       throw new Error(
         "The recovery key read for this command belongs to a different identity than the one selected.",
@@ -51,12 +46,12 @@ export async function withOfflineStoreSession<T>(
     }
     opened = await tracer.span("open local store", () =>
       openStore(options.store, {
-        signingFingerprint,
-        signingPrivateKey: signingKeyPair.signingPrivateKey,
+        signingFingerprint: derived.signingFingerprint,
+        signingPrivateKey: derived.signingKeyPair.signingPrivateKey,
       }),
     );
   } catch (error) {
-    signingKeyPair.signingPrivateKey.fill(0);
+    derived.wipe();
     throw error;
   }
 
@@ -67,6 +62,12 @@ export async function withOfflineStoreSession<T>(
       apiBaseUrl: options.apiBaseUrl,
       blobStore: opened.blobStore,
       database: { client: opened.client, id: databaseId },
+      identity: {
+        encapsulationKeyPair: derived.encapsulationKeyPair,
+        seedPhrase: derived.seedPhrase,
+        signingFingerprint: derived.signingFingerprint,
+        signingKeyPair: derived.signingKeyPair,
+      },
       identityProvisioning: "manual",
       logger: {
         log: (message) => tracer.event(`sdk: ${message}`),
@@ -79,10 +80,7 @@ export async function withOfflineStoreSession<T>(
       principalHistoryKeyProvider: opened.principalHistoryKeyProvider,
     });
     const client = sdk;
-    await tracer.span("derive keys from recovery key", () =>
-      client.identity.importSeedPhrase(options.recoveryKey),
-    );
-    if (client.identity.signingFingerprint !== signingFingerprint) {
+    if (client.identity.signingFingerprint !== derived.signingFingerprint) {
       throw new Error(
         "The local data opened for this command belongs to a different identity than the derived key.",
       );
@@ -93,7 +91,7 @@ export async function withOfflineStoreSession<T>(
       databaseId: client.database.id,
       execSql,
       sdk: client,
-      signingFingerprint,
+      signingFingerprint: derived.signingFingerprint,
     });
   } finally {
     try {
@@ -102,7 +100,7 @@ export async function withOfflineStoreSession<T>(
       try {
         opened.close();
       } finally {
-        signingKeyPair.signingPrivateKey.fill(0);
+        derived.wipe();
       }
     }
   }
