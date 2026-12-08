@@ -186,6 +186,8 @@ test("a page with entries too long to cross is verified as it always was", async
   // Neither page fits a request: the core is never asked to walk one.
   expect(crossed.mock.calls.length).toBe(0);
   crossed.mockRestore();
+  const [appended] = results;
+  if (!appended?.ok) throw new Error("the first page was refused");
   for (const result of results) {
     if (!result.ok) throw result.error;
   }
@@ -195,6 +197,38 @@ test("a page with entries too long to cross is verified as it always was", async
   expect(
     finished.value.signers.map((signer) => signer.identityBundleFingerprint),
   ).toEqual(["11".repeat(32)]);
+  // An entry of it selected back is too long to cross too, and is accepted
+  // by the checks a selection always had.
+  const selections = spyOn(
+    principalKeyingClient,
+    "verifyPrincipalPolicyHistoryReferences",
+  );
+  const nodes = new Map(
+    results.flatMap((result) =>
+      result.ok ? result.value.indexNodes.map((node) => [node.hash, node]) : [],
+    ),
+  );
+  const selected = await verifyPrincipalPolicyHistoryReferences({
+    history: finished.value,
+    references: [
+      {
+        reference: historyHead(first.state),
+        entry: chainEntry(first),
+        proof: await createPrincipalHistoryIndexProof({
+          rootHash: finished.value.indexRootHash,
+          treeSize: 2,
+          version: 1,
+          readNode: async (hash) => nodes.get(hash) ?? null,
+        }),
+      },
+    ],
+  });
+  expect(selections.mock.calls.length).toBe(0);
+  selections.mockRestore();
+  if (!selected.ok) throw selected.error;
+  expect(
+    selected.value.retainedEntries.map((entry) => entry.state.version),
+  ).toEqual([1, 2]);
 });
 
 test("room is never more than a request has, and keys that leave none do not cross", async () => {
@@ -379,6 +413,12 @@ test("a selection longer than a keying request is checked by the core in order",
   const [first] = references;
   const late = references[40];
   if (!first || !late) throw new Error("missing reference");
+  // A leaf index of negative zero is the first leaf's, as it always was.
+  const zeroth = await verifyPrincipalPolicyHistoryReferences({
+    history,
+    references: [{ ...first, proof: { ...first.proof, leafIndex: -0 } }],
+  });
+  if (!zeroth.ok) throw zeroth.error;
   const faulty = references.map((item) =>
     item === late ? { ...item, proof: { ...item.proof, leafIndex: 0 } } : item,
   );

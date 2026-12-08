@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import * as validatorLimits from "@tearleads/validators/util";
+import { PRINCIPAL_HISTORY_PAGE_ENTRY_LIMIT } from "../principalPolicyHistory/principalPolicyHistoryTypes";
 import { CONTENT_RECORD_ENCRYPTION_SUITE } from "../writeHeader/writeHeaderTypes";
 import * as artifactLimits from "./artifactJson";
 
@@ -34,6 +35,7 @@ test("every limit the core mirrors has the value its owner gives it", () => {
   const owned = new Map<string, unknown>([
     ...Object.entries(validatorLimits),
     ...Object.entries(artifactLimits),
+    ["PRINCIPAL_HISTORY_PAGE_ENTRY_LIMIT", PRINCIPAL_HISTORY_PAGE_ENTRY_LIMIT],
   ]);
 
   // A constant written any other way than one literal is not read, and would

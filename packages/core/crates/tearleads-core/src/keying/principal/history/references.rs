@@ -5,7 +5,7 @@ use super::super::history_index_leaf;
 use super::super::policy::{
     PolicyChainEntryInput, as_verifier_refusal, normalize_policy_chain_entry, same_number,
 };
-use super::{MalformedHistory, Retained};
+use super::{MalformedHistory, RetainedHead};
 use crate::keying::reader::{
     assert_exact_keys, read_hash_array, read_non_negative_integer, read_positive_integer,
     read_version,
@@ -118,7 +118,7 @@ fn verify_item(
 ) -> Result<KeyingResult<Places>, MalformedHistory> {
     let malformed = MalformedHistory("an item must hold a reference, an entry, and a proof");
     let item = item.as_record().ok_or(malformed)?;
-    let reference = Retained::read(item.get("reference")).ok_or(malformed)?;
+    let reference = RetainedHead::read(item.get("reference")).ok_or(malformed)?;
     let given = item.get("entry");
     let check = || {
         let input = PolicyChainEntryInput::of(given)?;

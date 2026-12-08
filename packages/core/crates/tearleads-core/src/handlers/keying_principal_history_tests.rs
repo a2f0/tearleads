@@ -249,6 +249,18 @@ fn a_page_request_that_is_not_well_formed_is_an_rpc_error() {
         ),
         ("references", "{}", "references must be an array"),
         ("references", "[5]", "a reference must be a head"),
+        ("references", "[{}]", "a reference must be a head"),
+        (
+            "references",
+            r#"[{"principalType":"group","principalId":"group-1","version":"2","keyEpoch":1,"stateHash":"ab","keyFingerprint":"cd"}]"#,
+            "a reference must be a head",
+        ),
+        ("checkpoint", "{}", "checkpoint must be a checkpoint"),
+        (
+            "checkpoint",
+            r#"{"version":"2","stateHash":"ab"}"#,
+            "checkpoint must be a checkpoint",
+        ),
         ("previous", "{}", "previous must be an accepted entry"),
         ("latestAuthority", "{}", "latestAuthority must be a head"),
         ("checkpoint", "5", "checkpoint must be a checkpoint"),
@@ -368,11 +380,13 @@ fn a_selection_request_that_is_not_well_formed_is_an_rpc_error() {
         .unwrap_err(),
         "treeSize must be a history's version",
     );
-    assert_malformed(
-        &select(&request(&format!(
-            r#"{{"indexRootHash":"{root}","treeSize":5,"items":[5]}}"#
-        )))
-        .unwrap_err(),
-        "an item must hold a reference, an entry, and a proof",
-    );
+    for items in ["[5]", r#"[{"reference":{},"entry":null,"proof":null}]"#] {
+        assert_malformed(
+            &select(&request(&format!(
+                r#"{{"indexRootHash":"{root}","treeSize":5,"items":{items}}}"#
+            )))
+            .unwrap_err(),
+            "an item must hold a reference, an entry, and a proof",
+        );
+    }
 }

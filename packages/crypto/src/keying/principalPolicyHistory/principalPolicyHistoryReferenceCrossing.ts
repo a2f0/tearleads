@@ -11,6 +11,7 @@ import {
 } from "../principalPolicy/principalPolicyCrossing";
 import {
   type CrossSignature,
+  isObject,
   pick,
 } from "../principalPolicy/principalPolicyStateCrossing";
 import type { NormalizedPrincipalPolicyStateChainEntry } from "../principalPolicy/principalPolicyTypes";
@@ -65,6 +66,16 @@ function nextRequest(
   return null;
 }
 
+/**
+ * A proof as it crosses. A leaf index of negative zero is zero wherever a
+ * proof is read, and JSON has no form for it, so it crosses as zero.
+ */
+function crossProof(proof: unknown): unknown {
+  if (!isObject(proof)) return proof;
+  const { leafIndex } = proof;
+  return Object.is(leafIndex, -0) ? { ...proof, leafIndex: 0 } : proof;
+}
+
 /** The items of a selection as they cross, or null if one must not cross. */
 function crossItems(
   selected: readonly PrincipalPolicyHistoryReferenceProof[],
@@ -78,7 +89,7 @@ function crossItems(
       crossed: {
         reference: pick(item.reference, HEAD_FIELDS),
         entry: entry.crossed,
-        proof: item.proof,
+        proof: crossProof(item.proof),
       },
     });
   }

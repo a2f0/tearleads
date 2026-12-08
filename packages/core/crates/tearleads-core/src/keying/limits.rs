@@ -116,6 +116,11 @@ pub const MAX_KEYING_ARTIFACT_VALUES: usize = 32_768;
 /// The most notes one artifact may carry.
 pub const MAX_KEYING_ARTIFACT_NOTES: usize = 64;
 
+// --- `@tearleads/crypto` (`keying/principalPolicyHistory`) ---
+
+/// The most entries one page of a principal's policy history holds.
+pub const PRINCIPAL_HISTORY_PAGE_ENTRY_LIMIT: usize = 128;
+
 // --- derived here ---
 
 /// The longest one artifact may be in bytes, its JSON text and what its notes

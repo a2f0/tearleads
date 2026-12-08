@@ -8,7 +8,7 @@ use super::super::policy::{
 };
 use super::super::{PrincipalStateExternalAuthority, history_index_leaf};
 use super::index::HistoryIndex;
-use super::{MalformedHistory, Retained};
+use super::{MalformedHistory, RetainedCheckpoint, RetainedHead};
 use crate::keying::{
     JsValue, KeyingRefusal, KeyingResult, KeyingVerificationCode, Obligations, refuse,
 };
@@ -121,8 +121,8 @@ fn structure(refusal: KeyingRefusal) -> HistoryPageFailure {
 struct Held<'t> {
     previous: Option<PolicyChainEntry<'t>>,
     latest_authority: Option<PrincipalStateExternalAuthority<'t>>,
-    references: Vec<Retained<'t>>,
-    checkpoint: Option<Retained<'t>>,
+    references: Vec<RetainedHead<'t>>,
+    checkpoint: Option<RetainedCheckpoint<'t>>,
 }
 
 impl<'t> Held<'t> {
@@ -151,14 +151,15 @@ impl<'t> Held<'t> {
                 .ok_or(MalformedHistory("references must be an array"))?
                 .iter()
                 .map(|reference| {
-                    Retained::read(reference).ok_or(MalformedHistory("a reference must be a head"))
+                    RetainedHead::read(reference)
+                        .ok_or(MalformedHistory("a reference must be a head"))
                 })
                 .collect::<Result<_, _>>()?
         };
         let checkpoint = input
             .checkpoint
             .map(|checkpoint| {
-                Retained::read(checkpoint)
+                RetainedCheckpoint::read(checkpoint)
                     .ok_or(MalformedHistory("checkpoint must be a checkpoint"))
             })
             .transpose()?;
@@ -246,8 +247,7 @@ fn check_checkpoint(chain: &[PolicyChainEntry<'_>], held: &Held<'_>) -> KeyingRe
     let Some(checkpoint) = &held.checkpoint else {
         return Ok(());
     };
-    let at = chain.iter().find(|entry| checkpoint.is_at(entry));
-    if at.is_some_and(|entry| checkpoint.state_hash != Some(entry.state_hash)) {
+    if chain.iter().any(|entry| checkpoint.conflicts_with(entry)) {
         return refuse(
             KeyingVerificationCode::Equivocation,
             "principal history conflicts with the local checkpoint",

@@ -12,7 +12,7 @@ use tearleads_proto::v1::{
 
 use super::policy::order;
 use crate::CoreError;
-use crate::keying::limits::MAX_KEYING_ARTIFACT_JSON_LENGTH;
+use crate::keying::limits::{MAX_KEYING_ARTIFACT_JSON_LENGTH, PRINCIPAL_HISTORY_PAGE_ENTRY_LIMIT};
 use crate::keying::principal::history::{
     HistoryIndex, HistoryPageAccepted, HistoryPageFailure, HistoryPageInput, HistoryPageRefusal,
     HistoryPageStage, HistoryPageWalk, HistoryReferencesInput, MalformedHistory,
@@ -21,10 +21,6 @@ use crate::keying::principal::history::{
 use crate::keying::principal::policy::PolicyChainPrincipal;
 use crate::keying::{KeyingResult, Obligations, read_artifact};
 use crate::transparency::{Digest, digest_from_hex};
-
-/// The most entries a history page holds: `PRINCIPAL_HISTORY_PAGE_ENTRY_LIMIT`
-/// of `@tearleads/crypto`, which refuses a longer page before it crosses.
-const PAGE_ENTRY_LIMIT: usize = 128;
 
 fn malformed(MalformedHistory(what): MalformedHistory) -> CoreError {
     CoreError::InvalidArgument(what.to_owned())
@@ -146,7 +142,7 @@ pub(super) fn verify_page(
             .map(|entries| entries.iter().collect());
         if entries
             .as_ref()
-            .is_some_and(|run| run.len() > PAGE_ENTRY_LIMIT)
+            .is_some_and(|run| run.len() > PRINCIPAL_HISTORY_PAGE_ENTRY_LIMIT)
         {
             answer =
                 Answer::Malformed(MalformedHistory("a run holds more entries than a page may"));

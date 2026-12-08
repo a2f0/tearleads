@@ -1,4 +1,4 @@
-import type { KeyingRefusal, SignatureObligation } from "@tearleads/core";
+import type { SignatureObligation } from "@tearleads/core";
 import { bytesToHex } from "../../primitives/hex";
 import { ordered } from "../../principalState/principalCollectionKeying";
 import type { PrincipalStateExternalAuthority } from "../../principalState/principalState";
@@ -15,12 +15,18 @@ import {
   pickAuthority,
 } from "../principalPolicy/principalPolicyCrossing";
 import { pick } from "../principalPolicy/principalPolicyStateCrossing";
-import type { NormalizedPrincipalPolicyStateChainEntry } from "../principalPolicy/principalPolicyTypes";
 import type { PrincipalHistoryIndexNode } from "./principalPolicyHistoryIndex";
 import type {
+  AppendedPrincipalHistoryIndex,
   PrincipalHistoryPageInput,
   VerifiedPrincipalHistoryPage,
 } from "./principalPolicyHistoryPageTypes";
+import {
+  type PageRunEvent,
+  type PageWalkState,
+  pageWalkTransition,
+  startPageWalk,
+} from "./principalPolicyHistoryPageWalkMachine";
 
 /*
  * How a history page crosses into `@tearleads/core`: in runs of its entries,
@@ -53,36 +59,9 @@ export type WalkedHistoryPage =
       readonly status: "accepted";
       readonly page: VerifiedPrincipalHistoryPage;
       /** The signature of each state of the page, in order. */
-      readonly obligations: SignatureObligation[];
+      readonly obligations: readonly SignatureObligation[];
     }
-  | {
-      /** A state's signature cannot be checked: no signature is. */
-      readonly status: "unsigned";
-      readonly refusal: KeyingRefusal;
-    }
-  | {
-      /** Refused behind the signatures, which are checked first. */
-      readonly status: "afterSignatures";
-      readonly refusal: KeyingRefusal;
-      readonly obligations: SignatureObligation[];
-    };
-
-/** A refusal the walk holds back until every run has been walked. */
-type HeldBack =
-  | { readonly status: "unsigned"; readonly refusal: KeyingRefusal }
-  | { readonly status: "afterSignatures"; readonly refusal: KeyingRefusal };
-
-/**
- * What a walk holds back once a run is refused with `next`. The first
- * refusal of a kind stands, and a state that cannot be checked comes ahead
- * of anything reached behind the signatures.
- */
-function holdBack(held: HeldBack | undefined, next: HeldBack): HeldBack {
-  if (!held) return next;
-  return held.status === "afterSignatures" && next.status === "unsigned"
-    ? next
-    : held;
-}
+  | Exclude<PageWalkState, { status: "accepting" }>;
 
 function fault(what: string): never {
   throw new Error(`@tearleads/core ${what}`);
@@ -124,26 +103,19 @@ function areTheSameBytes(left: Uint8Array, right: Uint8Array): boolean {
 interface Walk {
   previous: CrossedPolicyEntry | null;
   latestAuthority: PrincipalStateExternalAuthority | null;
-  frontier: readonly (string | null)[] | undefined;
-  rootHash: string | null;
-  readonly entries: NormalizedPrincipalPolicyStateChainEntry[];
-  readonly signerBundles: (string | null)[];
-  readonly nodes: Map<string, PrincipalHistoryIndexNode>;
-  readonly obligations: SignatureObligation[];
-  /** Set once a run is refused: the page is, and it has no index. */
-  held: HeldBack | undefined;
+  state: PageWalkState;
 }
 
-/** Takes in the entries of a run the core walked. */
-function admitRun(
+/** The entries of a run the core walked, normalized as it answers. */
+function readRun(
   walk: Walk,
   given: readonly CrossedPolicyEntry[],
   run: Run | undefined,
-): void {
+) {
   if (!run || run.entries.length !== given.length) {
     fault("answered for a history page run it was not given");
   }
-  const normalized = given.map((entry, index) => {
+  const entries = given.map((entry, index) => {
     const order = run.entries[index];
     if (!order || !entry.state) {
       return fault("lost a history page entry");
@@ -155,7 +127,7 @@ function admitRun(
     };
   });
   if (run.latestAuthorityEntry !== undefined) {
-    const cited = normalized[run.latestAuthorityEntry]?.state.externalAuthority;
+    const cited = entries[run.latestAuthorityEntry]?.state.externalAuthority;
     if (!cited) {
       fault("named an external authority citation no entry holds");
     }
@@ -164,34 +136,33 @@ function admitRun(
   if (run.signerBundles.length !== given.length) {
     fault("answered without the signers of a history page run");
   }
-  walk.entries.push(...normalized);
-  walk.signerBundles.push(
-    ...run.signerBundles.map((bundle) => (bundle === "" ? null : bundle)),
-  );
   walk.previous = given.at(-1) ?? walk.previous;
+  return {
+    entries,
+    signerBundles: run.signerBundles.map((bundle) =>
+      bundle === "" ? null : bundle,
+    ),
+  };
 }
 
-/** Holds a run's refusal back. A refused page has no index to append to. */
-function hold(walk: Walk, next: HeldBack): void {
-  walk.held = holdBack(walk.held, next);
-  walk.frontier = undefined;
-}
-
-/** Takes in what an accepted run adds to the history index. */
-function admitIndex(walk: Walk, step: IndexStep | undefined): void {
-  if (walk.frontier === undefined) {
-    return;
+/** What an accepted run adds to the history index, if the walk keeps one. */
+function readIndex(
+  walk: Walk,
+  step: IndexStep | undefined,
+): AppendedPrincipalHistoryIndex | null {
+  if (walk.state.status !== "accepting" || !walk.state.index) {
+    return null;
   }
   if (!step) {
-    fault("answered without the history index of an accepted run");
+    return fault("answered without the history index of an accepted run");
   }
-  walk.frontier = step.frontier.map((level) =>
-    level.byteLength === 0 ? null : digestHex(level),
-  );
-  for (const node of indexNodes(step.nodes)) {
-    if (!walk.nodes.has(node.hash)) walk.nodes.set(node.hash, node);
-  }
-  walk.rootHash = step.root === undefined ? null : digestHex(step.root);
+  return {
+    frontier: step.frontier.map((level) =>
+      level.byteLength === 0 ? null : digestHex(level),
+    ),
+    rootHash: step.root === undefined ? null : digestHex(step.root),
+    nodes: indexNodes(step.nodes),
+  };
 }
 
 /**
@@ -216,50 +187,57 @@ function requireRunSignatures(
   }
 }
 
-/** Reads the answer for one run into the walk. Throws a refusal of structure. */
-function settleRun(
+/**
+ * What the answer for one run says of the walk. Throws a refusal of an entry
+ * or a link, which is the page's.
+ */
+function runEvent(
   walk: Walk,
   response: Response,
   given: readonly CrossedPolicyEntry[],
   keys: readonly Uint8Array[],
   more: boolean,
-): void {
+): PageRunEvent {
   const { outcome, obligations } = response;
   switch (outcome.case) {
     case "refusal":
       throw keyingRefusalToError(outcome.value);
-    case "unsigned":
-      if (obligations.length > 0 || !outcome.value.refusal) {
-        fault("held back an unsigned history page run it named signatures of");
+    case "unsigned": {
+      const { refusal, run } = outcome.value;
+      if (obligations.length > 0 || !refusal) {
+        return fault(
+          "held back an unsigned history page run it named signatures of",
+        );
       }
-      hold(walk, { status: "unsigned", refusal: outcome.value.refusal });
-      admitRun(walk, given, outcome.value.run);
-      return;
-    case "afterSignatures":
-      if (!outcome.value.refusal) {
-        fault("held back a history page run with no refusal");
+      readRun(walk, given, run);
+      return { type: "unsigned", refusal };
+    }
+    case "afterSignatures": {
+      const { refusal, run } = outcome.value;
+      if (!refusal) {
+        return fault("held back a history page run with no refusal");
       }
       requireRunSignatures(obligations, given.length, keys);
-      walk.obligations.push(...obligations);
-      hold(walk, {
-        status: "afterSignatures",
-        refusal: outcome.value.refusal,
-      });
-      admitRun(walk, given, outcome.value.run);
-      return;
+      readRun(walk, given, run);
+      return { type: "refusedAfterSignatures", refusal, obligations };
+    }
     case "pending":
-    case "value":
+    case "value": {
       // A page's last run is answered as the page, and no other is.
       if ((outcome.case === "pending") !== more) {
-        fault("answered a history page run as another run of its page");
+        return fault("answered a history page run as another run of its page");
       }
       requireRunSignatures(obligations, given.length, keys);
-      walk.obligations.push(...obligations);
-      admitRun(walk, given, outcome.value.run);
-      admitIndex(walk, outcome.value.index);
-      return;
+      const index = readIndex(walk, outcome.value.index);
+      return {
+        type: "accepted",
+        ...readRun(walk, given, outcome.value.run),
+        obligations,
+        index,
+      };
+    }
     default:
-      fault("left a history page run without an answer");
+      return fault("left a history page run without an answer");
   }
 }
 
@@ -285,7 +263,10 @@ function runArtifact(
       previous: walk.previous?.crossed ?? null,
       latestAuthority: pick(walk.latestAuthority, HEAD_FIELDS),
       entries,
-      ...(walk.frontier === undefined ? {} : { indexFrontier: walk.frontier }),
+      // A page already refused has no index to append to.
+      ...(walk.state.status === "accepting" && walk.state.index
+        ? { indexFrontier: walk.state.index.frontier }
+        : {}),
     },
     room,
   );
@@ -348,29 +329,22 @@ function refuseEntries(
 }
 
 /** What a walk that reached the page's end found. */
-function walkedPage(walk: Walk, indexed: boolean): WalkedHistoryPage {
-  if (walk.held?.status === "unsigned") return walk.held;
-  if (walk.held) return { ...walk.held, obligations: walk.obligations };
-  const last = walk.entries.at(-1);
+function walkedPage(walk: Walk): WalkedHistoryPage {
+  const { state } = walk;
+  if (state.status !== "accepting") return state;
+  const last = state.entries.at(-1);
   if (!last) {
     return fault("accepted a history page that holds no entry");
   }
   return {
     status: "accepted",
-    obligations: walk.obligations,
+    obligations: state.obligations,
     page: {
-      entries: walk.entries,
+      entries: [...state.entries],
       last,
       latestAuthority: walk.latestAuthority,
-      signerBundles: walk.signerBundles,
-      index:
-        indexed && walk.frontier !== undefined
-          ? {
-              frontier: walk.frontier,
-              rootHash: walk.rootHash,
-              nodes: [...walk.nodes.values()],
-            }
-          : null,
+      signerBundles: state.signerBundles,
+      index: state.index,
     },
   };
 }
@@ -410,13 +384,11 @@ export function walkHistoryPageInCore(
   const walk: Walk = {
     previous,
     latestAuthority: input.latestAuthority,
-    frontier: input.indexFrontier,
-    rootHash: null,
-    entries: [],
-    signerBundles: [],
-    nodes: new Map(),
-    obligations: [],
-    held: undefined,
+    state: startPageWalk(
+      input.indexFrontier === undefined
+        ? null
+        : { frontier: input.indexFrontier, rootHash: null, nodes: [] },
+    ),
   };
   if (!Array.isArray(page.entries)) {
     return refuseEntries(evidence, walk, page.entries, publicKeys, available);
@@ -432,7 +404,8 @@ export function walkHistoryPageInCore(
       signerPublicKeys: publicKeys,
       more,
     });
-    settleRun(walk, response, run.given, publicKeys, more);
+    const event = runEvent(walk, response, run.given, publicKeys, more);
+    walk.state = pageWalkTransition(walk.state, event);
   }
-  return walkedPage(walk, input.indexFrontier !== undefined);
+  return walkedPage(walk);
 }
