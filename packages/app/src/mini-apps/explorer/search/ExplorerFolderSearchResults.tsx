@@ -1,4 +1,5 @@
 import type {
+  DocumentSearchDocumentRow,
   DocumentSearchResultRow,
   DocumentSearchScope,
   DocumentSearchSort,
@@ -19,6 +20,8 @@ import { SearchErrorBanners } from "../../shared/search/SearchStatusBanners";
 import {
   DEFAULT_SEARCH_SORT,
   getNextSearchSort,
+  getSearchResultRowKey,
+  isDocumentSearchRow,
   readDisplayedSearchResults,
 } from "../../shared/search/searchQueryMachine";
 import { useDocumentSearchQuery } from "../../shared/search/useDocumentSearchQuery";
@@ -109,16 +112,20 @@ export function ExplorerFolderSearchResults(
 ) {
   const search = useExplorerFolderSearch(props);
   const results = readDisplayedSearchResults(search.queryState);
+  const documentRows = useMemo(
+    () => results.rows.filter(isDocumentSearchRow),
+    [results.rows],
+  );
   const avatarUrlByLocalId = useDocumentRowAvatarUrls(
     props.documentAvatarSource,
-    results.rows,
+    documentRows,
   );
   const { closeContextMenu, contextMenu, openContextMenu } =
     useContextMenuState<DocumentSearchResultRow>();
   const contextRow = contextMenu?.id ?? null;
   const { openDocument: openDocumentById } = props;
   const openDocument = useCallback(
-    (row: DocumentSearchResultRow) => {
+    (row: DocumentSearchDocumentRow) => {
       openDocumentById(row.localId, row.containerId);
     },
     [openDocumentById],
@@ -133,12 +140,13 @@ export function ExplorerFolderSearchResults(
       <SearchResultsBody
         avatarUrlByLocalId={avatarUrlByLocalId}
         backfillState={search.backfillState}
-        contextRowLocalId={contextRow?.localId ?? null}
+        contextRowKey={contextRow ? getSearchResultRowKey(contextRow) : null}
         hasQuery={props.query.trim().length > 0}
         isSearching={search.queryState.status === "searching"}
         noMatchesDescription={EXPLORER_LABELS.folderSearchNoMatchesDescription}
         nodesById={search.nodesById}
         onFocusSearch={props.onFocusSearch}
+        onOpenContainer={props.openContainer}
         onOpenDocument={openDocument}
         onRowContextMenu={openContextMenu}
         onSort={search.toggleSort}

@@ -12,8 +12,8 @@ export const SEARCH_LABELS = {
   emptyNoMatchesDescription:
     "Try fewer words, check another folder, or include Trash.",
   emptyPromptDescription:
-    "Search local document titles, text, structured fields, and attachment names. Sensitive fields stay excluded.",
-  emptyPromptTitle: "Search local documents",
+    "Search local folder names, document titles, text, structured fields, and attachment names. Sensitive fields stay excluded.",
+  emptyPromptTitle: "Search workspace",
   folderPickerLabel: "Folder to search",
   folderPickerPlaceholder: "Choose folder",
   globalScope: "All folders",

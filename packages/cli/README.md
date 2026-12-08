@@ -70,6 +70,9 @@ Commands:
   restore-matrix-secrets  Restore a matrix-secrets folder into a new folder
              under your root: one folder per directory, one .env file per .env
              file, and one passcode per other file.
+  export-matrix-secrets  Write a restored matrix-secrets folder back out to a
+             new or empty directory: one directory per folder, one .env file
+             per .env file, and one file per passcode with Contents.
   storage    Show where the target's local data is kept (path), what is there
              (status), or remove it and keep the recovery keys (clear).
 ```
@@ -211,9 +214,9 @@ With the roster in place, the command then shares each dataset folder with the
 groups the dataset names (the Family folder gets a write grant to the Family
 group), skipping a grant your organization already holds. A grant you removed
 from the seed's folder is given back on the next `--roster` run, along with
-anything you have put in that folder since. Each member then signs in again to
-add their own line to the folder's note, so the note has several authors for
-Get Info's attribution and for History, and adds the same way to its records:
+anything you have put in that folder since. Reusing the session that made
+their link, each member adds a line to the folder's note, giving it several
+authors for Get Info and History, and adds the same way to its records:
 an insurance policy's fields, a tracker's readings, and a to-do list's items. A
 rerun adds nothing a document already has and signs no member in for it. Only
 the seed's own folder is shared: a document you moved elsewhere keeps its
@@ -286,64 +289,23 @@ terminal. `--trace` names passcodes by position, never by title or URL, but
 SDK log lines in it can include folder names, which are the database's group
 names; see [Tracing](#tracing).
 
-## Restore a matrix-secrets folder
+## Restore and export a matrix-secrets folder
 
-`restore-matrix-secrets` copies a matrix-secrets folder, the local secret
-store that each matrix clone links its `.secrets` to, into the signed-in
-account, keeping its folder structure:
+`restore-matrix-secrets` copies a matrix-secrets folder, the local secret store
+that each matrix clone links its `.secrets` to, into a new folder of the
+signed-in account: one folder per directory, a `.env` document per `.env` file,
+and a passcode per other file. `export-matrix-secrets` writes such a folder
+back out, as it stands in the account, to a new or empty directory:
 
 ```sh
 bun run tearleads restore-matrix-secrets ~/github/matrix-secrets --env staging
-bun run tearleads restore-matrix-secrets ~/github/tearleads/.secrets --name "Tearleads secrets"
+bun run tearleads export-matrix-secrets ~/github/matrix-secrets --env staging
 ```
 
-`scripts/dev/restoreMatrixSecrets.sh <dev|staging|prod> <directory> [options]`
-runs the install, build, and restore in one step, always with `--trace`. By
-default it uses [`--key-stdin`](#one-time-keys), as
-`scripts/dev/restoreKeepass.sh` does for `restore-keepass`, so nothing is saved
-in the Keychain or keyring; pass `--identity <id>` to use a saved identity
-instead. It passes `--name` and `--identity` through and resolves a relative
-folder from the directory you run it in. Without `--identity`, run it from a
-terminal: it prompts for the recovery key.
-
-```sh
-scripts/dev/restoreMatrixSecrets.sh staging ~/github/matrix-secrets
-```
-
-`restore-matrix-secrets` reads the whole folder on this machine before it
-signs in, so a wrong path fails without opening a session. It then creates one
-new folder under your root, named after `--name`, else the directory (after
-links, so `.secrets` gives the project's name); when a folder beside it
-already has that name, the new one becomes `matrix-secrets (2)`, and so on.
-Each directory becomes a child folder, so `tearleads/prod/app.env` lands in
-`tearleads` › `prod`.
-
-- A `.env` file (`app.env`, `shared.env`, `ci/secrets.env`) becomes a
-  **.env file** document: one variable per `NAME=value` line, parsed as the app
-  parses a `.env` file dropped into a folder. The app masks each value until it
-  is revealed, and search indexes the names but never the values.
-- Any other file (an App Store Connect `.p8` key, a service account `.json`,
-  `main.tfvars`, a `.keystore`, a `README.md`) becomes a **passcode** titled
-  with the file name. Its contents are one protected attribute, `Contents`,
-  or `Contents (base64)` for a file that is not UTF-8 text, such as a keystore,
-  so it is masked like a password and never indexed. The passcode records
-  the file's path as its source and its modification time.
-
-Every run makes a new folder; it never merges into an earlier restore. If a
-run stops partway, delete its folder and run the command again. The report
-counts what was left out: comment lines and any other line of a `.env` file
-that is not `NAME=value`, which a `.env` document has no place for, hidden
-entries (any name with a leading dot, such as `.DS_Store`, `.git`, or
-`.env`), symbolic links inside the folder (not
-followed), and files over 1 MiB. Reading is done by
-[`@tearleads/matrix-secrets`](../matrix-secrets/README.md).
-
-Like `restore-keepass`, it writes only to your personal organization, has a
-65-minute limit, revokes its session when interrupted, and signs in with the
-key `login` saved or a [`--key-stdin`](#one-time-keys) key. `--trace` names
-documents by position ("file 3 of 70"), never by name or contents, but SDK log
-lines in it can include folder names, which are the directory names; see
-[Tracing](#tracing).
+`scripts/dev/restoreMatrixSecrets.sh` and `scripts/dev/exportMatrixSecrets.sh`
+run each in one step from a fresh shell. See
+[matrix-secrets restore and export](matrix-secrets.md) for what each keeps,
+what it leaves out, and how `.env` values are quoted.
 
 ## Local backup and restore
 
@@ -373,7 +335,8 @@ Some runs start from an empty database in memory and leave nothing behind:
 
 - `--ephemeral`, on any of the commands above.
 - `--key-stdin` and `--api-url`, whose key or origin is for that run only.
-- `verify-seed` and `seed-sync-refusals`, which always run in memory.
+- `verify-seed`, `seed-sync-refusals`, and `export-matrix-secrets`, which always
+  run in memory.
 - The member accounts `seed --roster` signs in as.
 - `login` and `register`, which only check that the key signs in.
 

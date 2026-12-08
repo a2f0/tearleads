@@ -24,6 +24,7 @@ const SAMPLE_ROW: DocumentSearchResultRow = {
   containerId: "folder-work",
   documentId: null,
   documentKind: "note",
+  itemKind: "document",
   linkedContainerCount: 1,
   localId: "doc-budget",
   matchSource: "word",

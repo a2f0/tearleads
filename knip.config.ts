@@ -232,10 +232,14 @@ const baseConfig = {
     },
     "packages/core": {
       // scripts/emitInlineWasm.ts is invoked by scripts/buildWasm.sh.
-      entry: ["src/**/*.test.ts", "scripts/emitInlineWasm.ts"],
+      entry: [
+        "src/**/*.test.ts",
+        "scripts/**/*.test.ts",
+        "scripts/emitInlineWasm.ts",
+      ],
       project: ["src/**/*.ts", "scripts/**/*.ts"],
       ignore: ["src/generated/**"],
-      ignoreBinaries: ["buf", "cargo-deny"],
+      ignoreBinaries: ["buf", "cargo-deny", "twiggy"],
     },
     "packages/test-utils": {
       // Public package exports plus the package's executable test entries.

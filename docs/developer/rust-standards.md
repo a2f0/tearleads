@@ -21,14 +21,14 @@ Protobuf core under [`packages/core`](../../packages/core/).
   [core](../../packages/core/), the
   [Lean vector fixture](../../formal/lean/README.md#vectors) its tests replay,
   or shared toolchain files change.
-- **Disk space cleanup**: Rust `target/` and `wasm-pack` `pkg/` directories can
+- **Disk space cleanup**: Rust `target/` and built `pkg/` directories can
   grow to several gigabytes across parallel checkouts. Use
   `bun run agent-tool space --builds --apply` to purge them per checkout, and
   `--machine` when `~/.cargo/registry/{cache,src}` needs trimming.
 
 ## 2. Toolchain pinning
 
-- Pin Rust, `wasm-pack`, `binaryen` (`wasm-opt`), `buf`, and `cargo-deny` in
+- Pin Rust, `binaryen` (`wasm-opt`), `buf`, and `cargo-deny` in
   root [`.mise.toml`](../../.mise.toml) and lock cross-platform checksums in
   [`mise.lock`](../../mise.lock) (format 4).
 - Commit [Cargo.lock](../../packages/core/Cargo.lock) alongside
@@ -41,11 +41,13 @@ Workspace-level lints live in
 and every member crate opts in via `[lints] workspace = true`:
 
 - **Memory and panic safety**:
-  - `unsafe_code = "forbid"` across the workspace (`tearleads-proto`,
-    `tearleads-core`, `tearleads-client`, `tearleads-viewmodels`,
-    `tearleads-wasm`, `tearleads-ffi`). Native C FFI is isolated strictly inside
-    `tearleads-sqlite` and `tearleads-native` (`unsafe_code = "deny"` with
-    narrow `#[allow(unsafe_code)]` blocks and `// SAFETY:` comments).
+  - `unsafe_code = "forbid"` across the pure workspace crates
+    (`tearleads-proto`, `tearleads-core`, `tearleads-client`,
+    `tearleads-viewmodels`, `tearleads-ffi`). Foreign C/WASM ABI boundaries and
+    the non-shipping `GlobalAlloc` benchmark shim are isolated strictly inside
+    `tearleads-sqlite`, `tearleads-native`, `tearleads-wasm`, and
+    `tearleads-bench` (`unsafe_code = "deny"` with narrow
+    `#[allow(unsafe_code)]` blocks and `// SAFETY:` comments).
   - `clippy::unwrap_used = "deny"`, `clippy::expect_used = "deny"`,
     `clippy::panic = "deny"`, `clippy::indexing_slicing = "deny"`,
     `clippy::todo = "deny"`, `clippy::unimplemented = "deny"`,
@@ -80,14 +82,23 @@ and every member crate opts in via `[lints] workspace = true`:
   speed, stay portable to native targets via
   [tearleads-ffi](../../packages/core/crates/tearleads-ffi/), and keep
   `tearleads-core` clean for formal verification (such as Lean 4 extraction).
-- **WASM size budget**:
+- **WASM size budget and binary hygiene**:
   [buildWasm.sh](../../packages/core/scripts/buildWasm.sh) enforces a gzip size
   ceiling (`TEARLEADS_WASM_MAX_GZIP_BYTES`, default `600000` bytes) after
-  `wasm-opt -Oz` so accidental heavy crate bloat fails the build immediately.
-- **Narrow Protobuf FFI**: `crates/tearleads-wasm` exposes a minimal
-  bytes-in / bytes-out `dispatch` entrypoint. Untrusted input returns
-  structured `ErrorResponse` payloads instead of panicking; out-of-memory traps
-  under `panic = "abort"` still require the host to re-instantiate the module.
+  `wasm-opt -Oz --one-caller-inline-max-function-size=20` (capping one-caller
+  inlining prevents a single mega-function from breaking gzip's 32 KB window
+  and slowing cold compilation, as measured in PR #3756) and remaps local
+  Cargo/workspace paths via `CARGO_ENCODED_RUSTFLAGS` so no developer home
+  paths ship in `.data`. Avoid pulling `core::num::imp::flt2dec` into `wasm32` (use
+  `tearleads_core::canonical::format_js_number` instead of `f64::Display` or
+  `f64::clamp` on error/clamp paths). Attribute regressions with
+  `bun run perf:wasm-size -- --symbols --top 40 --diff <base.json>`.
+- **Narrow Protobuf FFI**: `crates/tearleads-wasm` exposes a minimal 6-symbol
+  `extern "C"` bytes-in / bytes-out ABI (`alloc`, `free`, `dispatch`,
+  `result_len`, `core_version_ptr`, `core_version_len`) with zero `wasm-bindgen`
+  glue and zero WASM host imports. Untrusted input returns structured
+  `ErrorResponse` payloads instead of panicking; out-of-memory traps under
+  `panic = "abort"` still require the host to re-instantiate the module.
 - **Canonical signing rule**: Protobuf wire encoding is not canonical. Never
   hash or sign raw Protobuf bytes; always compute cryptographic digests and
   signatures over explicit domain-separated, length-prefixed canonical frames.
@@ -99,10 +110,13 @@ and every member crate opts in via `[lints] workspace = true`:
   its TypeScript did, held to it by recorded vectors, and never checks a
   signature. Follow
   [porting a keying verifier](../../packages/core/README.md#porting-a-keying-verifier).
-- **Multi-runtime WASM loading & trap recovery**: build with
-  `wasm-pack --target web` plus `wasm-opt -Oz`, then derive a URL-free
+- **Multi-runtime WASM loading & trap recovery**: compile `tearleads-wasm`
+  directly via `cargo build --release --target wasm32-unknown-unknown` plus
+  `wasm-opt -Oz`, then bundle the type-checked
+  [wasmRuntime.ts](../../packages/core/scripts/wasmRuntime.ts) into a URL-free
   `pkg/syncGlue.js` and base64-inlined `pkg/inline.js` via
-  [emitInlineWasm.ts](../../packages/core/scripts/emitInlineWasm.ts).
+  [emitInlineWasm.ts](../../packages/core/scripts/emitInlineWasm.ts) (with a
+  thin `pkg/tearleads_wasm.js` re-export shim for local loaders).
   `@tearleads/core/wasm` initializes synchronously across browsers, Capacitor,
   Electrobun, Node, Bun, and the published `@tearleads/client-sdk` package,
   while Cloudflare Workers alias `@tearleads/core/wasm` to
@@ -112,14 +126,17 @@ and every member crate opts in via `[lints] workspace = true`:
   `WebAssembly.RuntimeError` trap. Local API Worker deploys
   ([sentryBuild.sh](../../packages/api/scripts/sentryBuild.sh)) build
   `@tearleads/core` via Turbo before `wrangler deploy --dry-run`, requiring the
-  mise-pinned Rust, `wasm-pack`, and `binaryen` toolchain (or a prebuilt
+  mise-pinned Rust and `binaryen` toolchain (or a prebuilt
   `packages/core/pkg` with `TEARLEADS_CORE_USE_PREBUILT_WASM=1`).
 - **Secret isolation and zeroization across FFI**: secret-bearing Protobuf
-  messages zeroize their buffers on drop in Rust, `tearleads-wasm` and
-  `syncGlue.js` wipe WASM linear-memory request/response slices, and
-  [rpc.ts](../../packages/core/src/rpc.ts) copies every decoded `Uint8Array`
-  onto an isolated `ArrayBuffer` before zeroizing request and response wire
-  buffers so public and secret keys never share a backing buffer.
+  messages zeroize their buffers on drop in Rust, `tearleads-wasm` zeroizes
+  both owned request buffers and `tearleads_wasm_free` response buffers in WASM
+  linear memory, and [rpc.ts](../../packages/core/src/rpc.ts) decodes responses
+  with `readUnknownFields: false` and copies every decoded `Uint8Array` on
+  `bytes`-bearing schemas (`schemaMayContainBytes` in
+  [rpcWire.ts](../../packages/core/src/rpcWire.ts)) onto an isolated
+  `ArrayBuffer` before zeroizing request and response wire buffers so public
+  and secret keys never share a backing buffer.
 - **Generated service boundaries**: define unary Protobuf `service` RPCs in
   [proto](../../packages/core/proto/), one file per service beside the shared
   RPC envelope in
@@ -133,12 +150,58 @@ and every member crate opts in via `[lints] workspace = true`:
   [adding a service](../../packages/core/README.md#adding-a-service).
   [protocGenTearleads.ts](../../packages/core/scripts/protocGenTearleads.ts)
   generates synchronous TypeScript clients under
-  [generated](../../packages/core/src/generated/). Avoid hand-rolled per-method
-  boilerplate; layer thin helpers (such as
-  [pqcClient.ts](../../packages/core/src/pqcClient.ts)) only for host CSPRNG
-  defaults or transport-boundary response invariants.
+  [generated](../../packages/core/src/generated/), emitting `isWellFormed()`
+  Unicode checks automatically for fields annotated with
+  `[(require_well_formed) = true]`. Avoid hand-rolled per-method boilerplate;
+  layer thin wrappers (such as
+  [pqcClient.ts](../../packages/core/src/pqcClient.ts),
+  [envelopeClient.ts](../../packages/core/src/envelopeClient.ts), and
+  [identityClient.ts](../../packages/core/src/identityClient.ts)) only for host
+  CSPRNG defaults or transport-boundary response invariants, and export only
+  the hardened wrapper factory (not the raw generated factory) from
+  [index.ts](../../packages/core/src/index.ts).
+- **Native C ABI contract (`tearleads-native` vs. future mobile `UniFFI`)**:
+  `crates/tearleads-native` exposes the `bun:ffi` shared library for the Bun
+  CLI (`tearleads_native_dispatch_rpc` reuses all generated Protobuf clients,
+  while hot bulk AES-256-GCM / `.tbu` chunk AEAD, POSIX-guarded SQLite with
+  write-guard callbacks, and native OS keychain calls use direct C symbols).
+  All C ABI symbols and `NATIVE_ABI_VERSION` are declared once in
+  [native-abi.json](../../packages/core/native-abi.json), checked at Rust
+  compile time by
+  [tearleads-native/build.rs](../../packages/core/crates/tearleads-native/build.rs)
+  plus an exhaustiveness unit test, and generated to
+  [generatedNativeAbi.ts](../../packages/core/src/generatedNativeAbi.ts) by
+  [generateNativeAbi.ts](../../packages/core/scripts/generateNativeAbi.ts)
+  (enforced in CI via `lint:native-abi:fresh`). Future native mobile hosts
+  (Swift/Kotlin) will bind directly to `tearleads-ffi` via `UniFFI` rather than
+  this Bun-specific C ABI.
 - **Schema governance**: `buf lint` enforces Protobuf style;
   [checkProtoGenerated.sh](../../packages/core/scripts/checkProtoGenerated.sh)
-  verifies committed TypeScript bindings under
-  [generated](../../packages/core/src/generated/) match
-  [proto](../../packages/core/proto/).
+  and
+  [checkNativeAbiGenerated.sh](../../packages/core/scripts/checkNativeAbiGenerated.sh)
+  verify committed TypeScript bindings match
+  [proto](../../packages/core/proto/) and
+  [native-abi.json](../../packages/core/native-abi.json).
+
+## 5. Build profiles and profiling
+
+- **Cargo profiles** in [Cargo.toml](../../packages/core/Cargo.toml):
+  - `release` (`opt-level = "z"`, `lto = true`, `codegen-units = 1`,
+    `panic = "abort"`): ships `tearleads-wasm` under the gzip ceiling.
+  - `release-native` (`inherits = "release"`, `opt-level = 3`): builds
+    `tearleads-native` (`buildNative.sh`) and `tearleads-bench`
+    (`bun run perf:rust-native`) for throughput.
+  - `profiling` (`inherits = "release-native"`, `debug = true`,
+    `strip = false`): symbolicated native CPU sampling via
+    `bun run --cwd packages/core profile:rust -- --filter <op> --duration-ms 5000`
+    or `cargo test --profile profiling --no-run` under `sample`, `xctrace`,
+    `perf`, or `samply`.
+  - `wasm-profiling` (`inherits = "release"`, `debug = true`, `strip = false`):
+    preserves `custom:name` symbols for
+    `bun run perf:wasm-size -- --symbols`.
+- **Profiling workflows**: follow the `rust-core-optimization` skill and
+  [rust-core-benchmarks.md](../../packages/performance/rust-core-benchmarks.md)
+  to capture WASM size diffs (`perf:wasm-size`), native latency and heap churn
+  (`perf:rust-native`), WASM cold-init and FFI overhead breakdown
+  (`perf:rust-core -- --ffi-profile --native`), and native vs WASM comparisons
+  (`perf:rust-core -- --native`).

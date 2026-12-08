@@ -2,6 +2,15 @@ syntax = "proto3";
 
 package tearleads.core.v1;
 
+import "google/protobuf/descriptor.proto";
+
+extend google.protobuf.FieldOptions {
+  // Rejects strings containing lone UTF-16 surrogates in generated TypeScript
+  // clients before Protobuf UTF-8 encoding can silently replace them with
+  // U+FFFD and collapse distinct inputs into the same commitment.
+  bool require_well_formed = 50001;
+}
+
 // Generic RPC request envelope sent across the JS <-> WASM FFI boundary.
 // `method` is the fully qualified Protobuf RPC name, e.g.
 // "tearleads.core.v1.PqcService/MlDsa87Sign", and `payload` is the encoded

@@ -26,6 +26,7 @@ import {
   createNoteDoc,
   createPersistedDocument,
   ensureSearchTestSchemas,
+  searchRowId,
 } from "./searchDocuments.testFixtures";
 
 describe("hybrid FTS5 index lifecycle & incremental sync", () => {
@@ -118,7 +119,7 @@ describe("hybrid FTS5 index lifecycle & incremental sync", () => {
         query: "alice@example.com",
         scope: { kind: "global" },
       });
-      expect(byUser.rows.map((r) => r.localId)).toEqual(["doc-secret"]);
+      expect(byUser.rows.map(searchRowId)).toEqual(["doc-secret"]);
 
       const byPassword = await searchLocalDocuments({
         execSql,
@@ -197,7 +198,7 @@ describe("hybrid FTS5 index lifecycle & incremental sync", () => {
             query: "bob@example.com",
             scope: { kind: "global" },
           })
-        ).rows.map((r) => r.localId),
+        ).rows.map(searchRowId),
       ).toEqual(["doc-secret"]);
       expect(
         (
@@ -324,14 +325,14 @@ describe("hybrid FTS5 index lifecycle & incremental sync", () => {
         query: "Second",
         scope: { kind: "global" },
       });
-      expect(wordHit.rows.map((r) => r.localId)).toEqual(["doc-2"]);
+      expect(wordHit.rows.map(searchRowId)).toEqual(["doc-2"]);
 
       const trigramHit = await searchLocalDocuments({
         execSql,
         query: "994411",
         scope: { kind: "global" },
       });
-      expect(trigramHit.rows.map((r) => r.localId)).toEqual(["doc-2"]);
+      expect(trigramHit.rows.map(searchRowId)).toEqual(["doc-2"]);
     } finally {
       close();
     }

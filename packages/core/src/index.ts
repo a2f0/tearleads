@@ -103,10 +103,7 @@ export {
   type CoreServiceClient,
   createCoreServiceClient,
 } from "./generated/tearleads/core/v1/core_client";
-export {
-  createEnvelopeServiceClient,
-  type EnvelopeServiceClient,
-} from "./generated/tearleads/core/v1/envelope_client";
+export type { EnvelopeServiceClient } from "./generated/tearleads/core/v1/envelope_client";
 export {
   UnwrapDekRefusal,
   WrapDekRefusal,
@@ -115,10 +112,7 @@ export {
   createHashServiceClient,
   type HashServiceClient,
 } from "./generated/tearleads/core/v1/hash_client";
-export {
-  createIdentityServiceClient,
-  type IdentityServiceClient,
-} from "./generated/tearleads/core/v1/identity_client";
+export type { IdentityServiceClient } from "./generated/tearleads/core/v1/identity_client";
 export { SeedPhraseStatus } from "./generated/tearleads/core/v1/identity_pb";
 export {
   type ContainerKeyingServiceClient,
@@ -145,10 +139,7 @@ export {
   createUserDeviceStateServiceClient,
   type UserDeviceStateServiceClient,
 } from "./generated/tearleads/core/v1/keying_user_device_client";
-export {
-  createPqcServiceClient,
-  type PqcServiceClient,
-} from "./generated/tearleads/core/v1/pqc_client";
+export type { PqcServiceClient } from "./generated/tearleads/core/v1/pqc_client";
 export { ErrorCode } from "./generated/tearleads/core/v1/rpc_pb";
 export {
   createTransparencyServiceClient,
@@ -249,5 +240,5 @@ export {
 export { SliceId } from "./generated/tearleads/viewmodels/v1/viewmodel_pb";
 export { createIdentityClient } from "./identityClient";
 export { createPqcClient } from "./pqcClient";
-export { callCoreRpc, TearleadsCoreError } from "./rpc";
+export { TearleadsCoreError } from "./rpc";
 export type { CoreWasmTransport } from "./transport";

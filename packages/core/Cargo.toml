@@ -9,6 +9,7 @@ members = [
   "crates/tearleads-ffi",
   "crates/tearleads-sqlite",
   "crates/tearleads-native",
+  "crates/tearleads-bench",
 ]
 
 [workspace.package]
@@ -37,7 +38,6 @@ sha2 = { version = "0.11", default-features = false, features = ["zeroize"] }
 sqlite3mc-src = "207.1"
 thiserror = "2"
 unicode-normalization = { version = "0.1.26", default-features = false }
-wasm-bindgen = "0.2"
 zeroize = "1.9"
 
 [workspace.lints.rust]
@@ -69,3 +69,17 @@ opt-level = "z"
 lto = true
 codegen-units = 1
 panic = "abort"
+
+[profile.release-native]
+inherits = "release"
+opt-level = 3
+
+[profile.profiling]
+inherits = "release-native"
+debug = true
+strip = false
+
+[profile.wasm-profiling]
+inherits = "release"
+debug = true
+strip = false

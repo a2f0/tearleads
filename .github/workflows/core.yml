@@ -25,7 +25,7 @@ jobs:
         uses: jdx/mise-action@f5be966e4a917d54244728e6a5fdcd1d93a35e6c # v5.2.6
         with:
           version: 2026.11.8
-          install_args: bun rust aqua:WebAssembly/binaryen aqua:rustwasm/wasm-pack aqua:bufbuild/buf aqua:EmbarkStudios/cargo-deny
+          install_args: bun rust aqua:WebAssembly/binaryen aqua:bufbuild/buf aqua:EmbarkStudios/cargo-deny
           cache: true
 
       - name: Ensure Rust toolchain targets and components
@@ -42,6 +42,7 @@ jobs:
           bun run --cwd packages/core lint:rust:deny
           bun run --cwd packages/core lint:proto
           bun run --cwd packages/core lint:proto:fresh
+          bun run --cwd packages/core lint:native-abi:fresh
 
       - name: Test Rust, build WASM, and run TypeScript bindings tests
         run: bun run --cwd packages/core test:all

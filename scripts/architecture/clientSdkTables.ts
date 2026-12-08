@@ -30,6 +30,7 @@ export const documentStoreTables = [
 export const containerContentsTables = [
   "containerHydrationTombstones",
   "containerMetadataRevalidations",
+  "containerSearchContent",
   "containerSyncWatermarks",
   "containers",
   "documentContainerProjection",

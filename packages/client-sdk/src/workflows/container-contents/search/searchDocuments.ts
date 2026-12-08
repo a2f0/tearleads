@@ -1,4 +1,5 @@
 import { ensureContainerTables } from "../../../data/persistence/container-contents/containerPersistence";
+import { syncContainerSearchIndex } from "../../../data/persistence/container-contents/containerSearchIndexPersistence";
 import { sqlDocumentsPersistence } from "../../../data/persistence/documents/documentsPersistence";
 import {
   readRowNonEmptyString,
@@ -13,19 +14,17 @@ import {
   type SqlRow,
 } from "../../../data/sqlite/sqlSchema";
 import { ensureDocumentSearchSchema } from "../../documents";
-import { hydratedProjectionSql } from "../documentQueries/hydrationSql";
-import { mapContainerContentsDocumentSyncStateRow } from "../documentQueries/rows";
 import {
-  DOCUMENT_SYNC_STATE_COLUMNS_SQL,
-  getContainerContentsDocumentPendingStateCtes,
-  getDocumentPendingStateJoinsSql,
-} from "../documentQueries/sql";
+  mapContainerContentsContainerSyncStateRow,
+  mapContainerContentsDocumentSyncStateRow,
+} from "../documentQueries/rows";
 import {
-  buildHybridMatchesCte,
+  buildMatchedItemsDetailSelectSql,
   buildOrderBySql,
+  buildPendingStateCtesSql,
   buildScopeCandidatesSql,
+  buildSharedSearchCtes,
   countUnhydratedDocumentsInScope,
-  DOCUMENT_SEARCH_FTS_INDEX,
 } from "./searchDocumentsSql";
 import { parseHybridSearchQuery } from "./searchQueryParser";
 import {
@@ -84,17 +83,34 @@ function mapSearchResultRow(
   highlightTerms: ReadonlyArray<string>,
 ): DocumentSearchResultRow {
   const title = readRowString(row, "title");
+  const matchSource =
+    readRowNumber(row, "match_tier") === 0 ? "word" : "trigram";
+  if (readRowString(row, "item_kind") === "container") {
+    return {
+      icon: readRowNonEmptyString(row, "icon"),
+      id: readRowString(row, "item_id"),
+      itemKind: "container",
+      matchSource,
+      parentId: readRowNonEmptyString(row, "container_id"),
+      syncState: mapContainerContentsContainerSyncStateRow(row),
+      title,
+      titleSegments: highlightSearchText(title, highlightTerms),
+      updatedAt: readRowString(row, "updated_at"),
+    };
+  }
+
   return {
     containerId: readRowString(row, "container_id"),
     documentId: readRowNonEmptyString(row, "document_id"),
     documentKind: readRowString(row, "document_kind"),
     icon: readRowNonEmptyString(row, "icon"),
+    itemKind: "document",
     linkedContainerCount: Math.max(
       1,
       readRowNumber(row, "linked_container_count"),
     ),
-    localId: readRowString(row, "local_id"),
-    matchSource: readRowNumber(row, "match_tier") === 0 ? "word" : "trigram",
+    localId: readRowString(row, "item_id"),
+    matchSource,
     snippet: buildDocumentSearchSnippet({
       attachmentText: readRowString(row, "attachment_text"),
       bodyText: readRowString(row, "body_text"),
@@ -115,60 +131,112 @@ function matchesAllFoldedShortTerms(
   if (readRowNumber(row, "match_tier") === 0) {
     return true;
   }
-  const haystack = foldSearchText(
-    `${readRowString(row, "title")} ${readRowString(row, "structured_text")} ${readRowString(row, "attachment_text")} ${readRowString(row, "body_text")}`,
-  );
+  const raw =
+    readRowString(row, "item_kind") === "container"
+      ? readRowString(row, "title")
+      : `${readRowString(row, "title")} ${readRowString(row, "structured_text")} ${readRowString(row, "attachment_text")} ${readRowString(row, "body_text")}`;
+  const haystack = foldSearchText(raw);
   return foldedShortTerms.every((term) => haystack.includes(term));
 }
 
-function buildMatchedDocumentSelectSql(
-  sourceCte: "matched_documents" | "paged_matches",
-  includeTotalCount = false,
-): string {
-  const totalCountColumn = includeTotalCount
-    ? ",\n    (SELECT COUNT(*) FROM matched_documents) AS total_count"
-    : "";
-  return `
-  SELECT
-    m.local_id AS local_id,
-    m.document_id AS document_id,
-    m.container_id AS container_id,
-    m.linked_container_count AS linked_container_count,
-    m.document_kind AS document_kind,
-    m.icon AS icon,
-    m.title AS title,
-    m.updated_at AS updated_at,
-    sc.structured_text AS structured_text,
-    sc.attachment_text AS attachment_text,
-    sc.body_text AS body_text,
-    m.match_tier AS match_tier,
-    m.rank_score AS rank_score${totalCountColumn},
-    ${DOCUMENT_SYNC_STATE_COLUMNS_SQL}
-  FROM ${sourceCte} m
-  INNER JOIN "${DOCUMENT_SEARCH_CONTENT_TABLE}" sc
-    ON sc.search_rowid = m.search_rowid
-  ${getDocumentPendingStateJoinsSql("m.local_id")}
-`;
+async function queryFoldedShortTermPage(params: {
+  readonly execSql: ExecSql;
+  readonly foldedShortTerms: ReadonlyArray<string>;
+  readonly limit: number;
+  readonly offset: number;
+  readonly orderBySql: string;
+  readonly sharedBind: ReadonlyArray<string | number>;
+  readonly sharedCtes: string;
+}): Promise<{ readonly pageRows: SqlRow[]; readonly totalCount: number }> {
+  const {
+    execSql,
+    foldedShortTerms,
+    limit,
+    offset,
+    orderBySql,
+    sharedBind,
+    sharedCtes,
+  } = params;
+  const candidateRows = await execSql(
+    `${sharedCtes}
+     SELECT
+       m.item_kind AS item_kind,
+       m.item_id AS item_id,
+       m.match_tier AS match_tier,
+       m.title AS title,
+       COALESCE(sc.structured_text, '') AS structured_text,
+       COALESCE(sc.attachment_text, '') AS attachment_text,
+       COALESCE(sc.body_text, '') AS body_text
+     FROM matched_items m
+     LEFT JOIN "${DOCUMENT_SEARCH_CONTENT_TABLE}" sc
+       ON m.item_kind = 'document' AND sc.search_rowid = m.search_rowid
+     ORDER BY ${orderBySql}`,
+    [...sharedBind],
+  );
+  const matchingItems = candidateRows
+    .filter((row) => matchesAllFoldedShortTerms(row, foldedShortTerms))
+    .map((row) => ({
+      id: readRowString(row, "item_id"),
+      kind:
+        readRowString(row, "item_kind") === "container"
+          ? ("container" as const)
+          : ("document" as const),
+    }));
+  const totalCount = matchingItems.length;
+  if (limit === 0 || offset >= totalCount) {
+    return { pageRows: [], totalCount };
+  }
+  const pageSlice = matchingItems.slice(offset, offset + limit);
+  const pageDocumentIds = pageSlice
+    .filter((item) => item.kind === "document")
+    .map((item) => item.id);
+  const pageContainerIds = pageSlice
+    .filter((item) => item.kind === "container")
+    .map((item) => item.id);
+  const pageHasDocuments = pageDocumentIds.length > 0;
+  const pageHasContainers = pageContainerIds.length > 0;
+  const detailSelectSql = buildMatchedItemsDetailSelectSql({
+    containerIdFilter: pageContainerIds.map(() => "?").join(", "),
+    documentIdFilter: pageDocumentIds.map(() => "?").join(", "),
+    includeContainers: pageHasContainers,
+    includeDocuments: pageHasDocuments,
+    sourceCte: "matched_items",
+  });
+  const pendingStateCtes = buildPendingStateCtesSql({
+    includeContainers: pageHasContainers,
+    includeDocuments: pageHasDocuments,
+  });
+  const pageRows = await execSql(
+    `${sharedCtes},
+     ${pendingStateCtes}
+     ${detailSelectSql}
+     ORDER BY ${orderBySql}`,
+    [...sharedBind, ...pageDocumentIds, ...pageContainerIds],
+  );
+  return { pageRows, totalCount };
 }
-
-const MATCHED_DOCUMENT_SELECT_SQL =
-  buildMatchedDocumentSelectSql("matched_documents");
-const PAGED_MATCHED_DOCUMENT_SELECT_SQL = buildMatchedDocumentSelectSql(
-  "paged_matches",
-  true,
-);
 
 async function queryPagedMatchedRows(params: {
   readonly execSql: ExecSql;
   readonly foldedShortTerms: ReadonlyArray<string>;
+  readonly includeContainers: boolean;
+  readonly includeDocuments: boolean;
   readonly limit: number;
   readonly offset: number;
   readonly sharedBind: ReadonlyArray<string | number>;
   readonly sharedCtes: string;
   readonly sort: DocumentSearchSort;
 }): Promise<{ readonly pageRows: SqlRow[]; readonly totalCount: number }> {
-  const { execSql, foldedShortTerms, limit, offset, sharedBind, sharedCtes } =
-    params;
+  const {
+    execSql,
+    foldedShortTerms,
+    includeContainers,
+    includeDocuments,
+    limit,
+    offset,
+    sharedBind,
+    sharedCtes,
+  } = params;
   const orderBySql = buildOrderBySql(params.sort);
 
   // When a query combines 1-2 char short terms with >=3 char trigram terms,
@@ -176,45 +244,21 @@ async function queryPagedMatchedRows(params: {
   // SQLite LOWER() only folds ASCII A-Z), then fetch pending-state joins only
   // for the final paginated slice.
   if (foldedShortTerms.length > 0) {
-    const candidateRows = await execSql(
-      `${sharedCtes}
-       SELECT
-         m.local_id AS local_id,
-         m.match_tier AS match_tier,
-         m.title AS title,
-         sc.structured_text AS structured_text,
-         sc.attachment_text AS attachment_text,
-         sc.body_text AS body_text
-       FROM matched_documents m
-       INNER JOIN "${DOCUMENT_SEARCH_CONTENT_TABLE}" sc
-         ON sc.search_rowid = m.search_rowid
-       ORDER BY ${orderBySql}`,
-      [...sharedBind],
-    );
-    const matchingLocalIds = candidateRows
-      .filter((row) => matchesAllFoldedShortTerms(row, foldedShortTerms))
-      .map((row) => readRowString(row, "local_id"));
-    const totalCount = matchingLocalIds.length;
-    if (limit === 0 || offset >= totalCount) {
-      return { pageRows: [], totalCount };
-    }
-    const pageLocalIds = matchingLocalIds.slice(offset, offset + limit);
-    const idPlaceholders = pageLocalIds.map(() => "?").join(", ");
-    const pageRows = await execSql(
-      `${sharedCtes},
-       ${getContainerContentsDocumentPendingStateCtes()}
-       ${MATCHED_DOCUMENT_SELECT_SQL}
-       WHERE m.local_id IN (${idPlaceholders})
-       ORDER BY ${orderBySql}`,
-      [...sharedBind, ...pageLocalIds],
-    );
-    return { pageRows, totalCount };
+    return queryFoldedShortTermPage({
+      execSql,
+      foldedShortTerms,
+      limit,
+      offset,
+      orderBySql,
+      sharedBind,
+      sharedCtes,
+    });
   }
 
   if (limit === 0) {
     const countRows = await execSql(
       `${sharedCtes}
-       SELECT COUNT(*) AS total_count FROM matched_documents`,
+       SELECT COUNT(*) AS total_count FROM matched_items`,
       [...sharedBind],
     );
     return {
@@ -223,21 +267,34 @@ async function queryPagedMatchedRows(params: {
     };
   }
 
-  // Compute total_count via a scalar subquery in the same statement as the
+  // Compute total_count once in a materialized CTE in the same statement as the
   // top-N page slice so SQLite keeps bounded top-N sorting without buffering
-  // every matched body_text row, while concurrent indexing still cannot
-  // mismatch page rows and totalCount. Only an empty page with offset > 0
-  // falls back to a standalone COUNT(*).
+  // every matched body_text row or recounting matched_items per UNION branch,
+  // while concurrent indexing still cannot mismatch page rows and totalCount.
+  // Only an empty page with offset > 0 falls back to a standalone COUNT(*).
+  const pagedDetailSelectSql = buildMatchedItemsDetailSelectSql({
+    includeContainers,
+    includeDocuments,
+    includeTotalCount: true,
+    sourceCte: "paged_matches",
+  });
+  const pendingStateCtes = buildPendingStateCtesSql({
+    includeContainers,
+    includeDocuments,
+  });
   const pageRows = await execSql(
     `${sharedCtes},
-     paged_matches AS (
+     matched_total AS MATERIALIZED (
+       SELECT COUNT(*) AS total_count FROM matched_items
+     ),
+     paged_matches AS MATERIALIZED (
        SELECT m.*
-       FROM matched_documents m
+       FROM matched_items m
        ORDER BY ${orderBySql}
        LIMIT ? OFFSET ?
      ),
-     ${getContainerContentsDocumentPendingStateCtes()}
-     ${PAGED_MATCHED_DOCUMENT_SELECT_SQL}
+     ${pendingStateCtes}
+     ${pagedDetailSelectSql}
      ORDER BY ${orderBySql}`,
     [...sharedBind, limit, offset],
   );
@@ -253,7 +310,7 @@ async function queryPagedMatchedRows(params: {
 
   const countRows = await execSql(
     `${sharedCtes}
-     SELECT COUNT(*) AS total_count FROM matched_documents`,
+     SELECT COUNT(*) AS total_count FROM matched_items`,
     [...sharedBind],
   );
   return {
@@ -263,10 +320,11 @@ async function queryPagedMatchedRows(params: {
 }
 
 /**
- * Search hydrated local Loro documents using the encrypted hybrid SQLite FTS5
- * index (`unicode61` word/prefix matches ranked ahead of `trigram` mid-token
- * substring matches), scoped either globally across accessible folders or to a
- * single container (and optionally its subfolders).
+ * Search hydrated local Loro documents and visible containers (folders) using
+ * the encrypted hybrid SQLite FTS5 indexes (`unicode61` word/prefix matches
+ * ranked ahead of `trigram` mid-token substring matches), scoped either
+ * globally across accessible folders or to a single container (and optionally
+ * its subfolders, excluding the currently scoped container itself).
  */
 export async function searchLocalDocuments(
   input: DocumentSearchInput & {
@@ -278,12 +336,29 @@ export async function searchLocalDocuments(
     return { rows: [], totalCount: 0, unhydratedDocumentCount: 0 };
   }
 
+  const documentKinds = Array.from(new Set(input.documentKinds ?? []));
+  const requestedItemKinds = input.itemKinds ? new Set(input.itemKinds) : null;
+  const includeDocuments = requestedItemKinds
+    ? requestedItemKinds.has("document")
+    : true;
+  const includeContainers = requestedItemKinds
+    ? requestedItemKinds.has("container")
+    : documentKinds.length === 0;
+
+  if (!includeDocuments && !includeContainers) {
+    return { rows: [], totalCount: 0, unhydratedDocumentCount: 0 };
+  }
+
   await ensureContainerTables(execSql);
   await sqlDocumentsPersistence.ensureSchema(execSql);
   await ensureSqlTables(execSql, localIntentTables);
-  await ensureDocumentSearchSchema(execSql);
+  if (includeDocuments) {
+    await ensureDocumentSearchSchema(execSql);
+  }
+  if (includeContainers) {
+    await syncContainerSearchIndex(execSql, { fresh: true });
+  }
 
-  const documentKinds = Array.from(new Set(input.documentKinds ?? []));
   const visibility = {
     currentOrganizationId: input.currentOrganizationId,
     visibleForeignSystemContainerNames:
@@ -291,12 +366,14 @@ export async function searchLocalDocuments(
     visibleSystemSlots: input.visibleSystemSlots,
   };
   const parsed = parseHybridSearchQuery(input.query);
-  const unhydratedDocumentCount = await countUnhydratedDocumentsInScope(
-    execSql,
-    input.scope,
-    documentKinds,
-    visibility,
-  );
+  const unhydratedDocumentCount = includeDocuments
+    ? await countUnhydratedDocumentsInScope(
+        execSql,
+        input.scope,
+        documentKinds,
+        visibility,
+      )
+    : 0;
   if (parsed.isEmpty) {
     return { rows: [], totalCount: 0, unhydratedDocumentCount };
   }
@@ -305,32 +382,14 @@ export async function searchLocalDocuments(
     input.scope,
     documentKinds,
     visibility,
+    { includeContainers, includeDocuments },
   );
-  const matches = buildHybridMatchesCte(parsed, DOCUMENT_SEARCH_FTS_INDEX);
-  const sharedCtes = `
-    WITH RECURSIVE
-      ${candidates.ctesSql},
-      ${matches.cteSql},
-      matched_documents AS NOT MATERIALIZED (
-        SELECT
-          d.local_id AS local_id,
-          d.document_id AS document_id,
-          sd.container_id AS container_id,
-          sd.linked_container_count AS linked_container_count,
-          d.document_kind AS document_kind,
-          d.icon AS icon,
-          d.title AS title,
-          d.updated_at AS updated_at,
-          sc.search_rowid AS search_rowid,
-          hm.match_tier AS match_tier,
-          hm.rank_score AS rank_score
-        FROM hybrid_matches hm
-        INNER JOIN "${DOCUMENT_SEARCH_CONTENT_TABLE}" sc ON sc.search_rowid = hm.search_rowid
-        INNER JOIN scoped_documents sd ON sd.local_id = sc.local_id
-        INNER JOIN document_projection d ON d.local_id = sd.local_id
-        WHERE ${hydratedProjectionSql("d.local_id", "documents")}
-      )
-  `;
+  const shared = buildSharedSearchCtes({
+    candidates,
+    includeContainers,
+    includeDocuments,
+    parsed,
+  });
   const foldedShortTerms =
     parsed.trigramMatchExpr !== null
       ? parsed.shortTerms.map((term) => foldSearchText(term))
@@ -339,10 +398,12 @@ export async function searchLocalDocuments(
   const { pageRows, totalCount } = await queryPagedMatchedRows({
     execSql,
     foldedShortTerms,
+    includeContainers,
+    includeDocuments,
     limit: normalizeLimit(input.limit),
     offset: normalizeOffset(input.offset),
-    sharedBind: [...candidates.bind, ...matches.bind],
-    sharedCtes,
+    sharedBind: shared.bind,
+    sharedCtes: shared.ctesSql,
     sort: normalizeSort(input.sort),
   });
 

@@ -1,6 +1,8 @@
 import type { StoredDocumentKind } from "../../../data/documents/documentKinds";
 import type { ContainerDocumentObjectSyncState } from "../syncState";
 
+export type DocumentSearchItemKind = "container" | "document";
+
 export type DocumentSearchScope =
   | {
       readonly kind: "global";
@@ -29,6 +31,12 @@ export interface DocumentSearchSort {
 export interface DocumentSearchInput {
   readonly currentOrganizationId?: string | null | undefined;
   readonly documentKinds?: ReadonlyArray<StoredDocumentKind> | undefined;
+  /**
+   * Which item kinds to return. When omitted, returns both folders and
+   * documents unless `documentKinds` narrows the query to specific document
+   * types (in which case only documents are returned).
+   */
+  readonly itemKinds?: ReadonlyArray<DocumentSearchItemKind> | undefined;
   readonly limit?: number | undefined;
   readonly offset?: number | undefined;
   readonly query: string;
@@ -56,11 +64,12 @@ export interface DocumentSearchSnippet {
   readonly segments: ReadonlyArray<DocumentSearchSnippetSegment>;
 }
 
-export interface DocumentSearchResultRow {
+export interface DocumentSearchDocumentRow {
   readonly containerId: string;
   readonly documentId: string | null;
   readonly documentKind: StoredDocumentKind;
   readonly icon?: string | null | undefined;
+  readonly itemKind: "document";
   readonly linkedContainerCount: number;
   readonly localId: string;
   readonly matchSource: "word" | "trigram";
@@ -70,6 +79,22 @@ export interface DocumentSearchResultRow {
   readonly titleSegments: ReadonlyArray<DocumentSearchSnippetSegment>;
   readonly updatedAt: string;
 }
+
+export interface DocumentSearchContainerRow {
+  readonly icon?: string | null | undefined;
+  readonly id: string;
+  readonly itemKind: "container";
+  readonly matchSource: "word" | "trigram";
+  readonly parentId: string | null;
+  readonly syncState: ContainerDocumentObjectSyncState;
+  readonly title: string;
+  readonly titleSegments: ReadonlyArray<DocumentSearchSnippetSegment>;
+  readonly updatedAt: string;
+}
+
+export type DocumentSearchResultRow =
+  | DocumentSearchDocumentRow
+  | DocumentSearchContainerRow;
 
 export interface DocumentSearchResult {
   readonly rows: ReadonlyArray<DocumentSearchResultRow>;

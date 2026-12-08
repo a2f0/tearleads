@@ -321,11 +321,6 @@ fn a_current_request_that_is_not_well_formed_is_an_rpc_error() {
         ("mutation", "5", "current must be an object"),
         (
             "mutation",
-            r#"{"signerUserId":5}"#,
-            "signerUserId must be text",
-        ),
-        (
-            "mutation",
             r#"{"signerUserId":"user-x","latestAuthority":{}}"#,
             "latestAuthority must be a head",
         ),
@@ -333,6 +328,32 @@ fn a_current_request_that_is_not_well_formed_is_an_rpc_error() {
     ] {
         let request = current_request(&[(field, value)]);
         assert_malformed(&verify_current(&request).unwrap_err(), message);
+    }
+    // Non-text and ill-formed mutation signers match no admin and refuse as unauthorized.
+    for request in [current_request(&[("mutation", r#"{"signerUserId":5}"#)]), {
+        let mut req = current_request(&[("mutation", r#"{"signerUserId":"\ufffd"}"#)]);
+        req.current
+            .as_mut()
+            .unwrap()
+            .notes
+            .push(tearleads_proto::v1::JsValueNote {
+                path: vec!["mutation".to_owned(), "signerUserId".to_owned()],
+                kind: tearleads_proto::v1::JsValueKind::IllFormedString as i32,
+                utf16: 0xd800_u16.to_be_bytes().to_vec(),
+            });
+        req
+    }] {
+        let outcome = verify_current(&request).unwrap().outcome;
+        match outcome {
+            Some(verify_principal_policy_current_response::Outcome::Refusal(refusal)) => {
+                assert_verification_refusal(
+                    &refusal,
+                    KeyingVerificationCode::Unauthorized,
+                    "group mutation signer is not an authority admin",
+                );
+            }
+            other => panic!("expected unauthorized refusal, got {other:?}"),
+        }
     }
     let heavy = VerifyPrincipalPolicyCurrentRequest {
         payload_ciphertext: Some(vec![0; MAX_KEYING_ARTIFACT_JSON_LENGTH + 1]),

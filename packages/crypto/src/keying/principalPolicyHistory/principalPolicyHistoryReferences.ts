@@ -1,21 +1,8 @@
 import { runVerifier, throwVerification } from "../core/shared";
 import type { KeyingVerificationResult } from "../core/verificationError";
-import { normalizePrincipalPolicyStateChainEntry } from "../principalPolicy/principalPolicyChainEntry";
-import { principalPolicyStateMatchesReference } from "../principalPolicy/principalPolicyReference";
-import type {
-  NormalizedPrincipalPolicyStateChainEntry,
-  PrincipalPolicyStateChainEntry,
-} from "../principalPolicy/principalPolicyTypes";
-import {
-  assertTransparencyInclusion,
-  normalizeTransparencyInclusionProof,
-} from "../transparency/transparencyProofs";
+import type { PrincipalPolicyStateChainEntry } from "../principalPolicy/principalPolicyTypes";
 import { normalizePrincipalHistoryInput } from "./principalPolicyHistoryChecks";
-import { principalHistoryIndexLeaf } from "./principalPolicyHistoryIndex";
-import {
-  type HistorySelection,
-  selectHistoryEntriesInCore,
-} from "./principalPolicyHistoryReferenceCrossing";
+import { selectHistoryEntriesInCore } from "./principalPolicyHistoryReferenceCrossing";
 import {
   makeVerifiedPrincipalPolicyHistory,
   ownVerifiedPrincipalPolicyHistory,
@@ -43,43 +30,6 @@ function assertProofBudget(
         "principal history proof exceeds its budget",
       );
   }
-}
-
-/**
- * A selection the core cannot be handed, verified by the TypeScript the core
- * replaced for every other: an entry too long for one keying request, or one
- * whose signature is not text a signature could be. Each entry is still
- * normalized, hashed, and proven by the core, a call each.
- */
-async function selectOversizedHistoryEntries(
-  { indexRootHash, treeSize }: HistorySelection,
-  selected: readonly PrincipalPolicyHistoryReferenceProof[],
-): Promise<NormalizedPrincipalPolicyStateChainEntry[]> {
-  const entries: NormalizedPrincipalPolicyStateChainEntry[] = [];
-  for (const item of selected) {
-    const entry = await normalizePrincipalPolicyStateChainEntry(item.entry);
-    const proof = normalizeTransparencyInclusionProof(item.proof);
-    if (
-      !principalPolicyStateMatchesReference(entry.state, item.reference) ||
-      entry.state.version > treeSize ||
-      proof.leafIndex !== entry.state.version - 1
-    )
-      throwVerification(
-        "object_mismatch",
-        "principal history proof reference mismatch",
-      );
-    await assertTransparencyInclusion({
-      leafHash: await principalHistoryIndexLeaf(entry.state),
-      checkpoint: {
-        logId: "principal-history",
-        rootHash: indexRootHash,
-        treeSize,
-      },
-      proof,
-    });
-    entries.push(entry);
-  }
-  return entries;
 }
 
 /**
@@ -126,9 +76,7 @@ export function verifyPrincipalPolicyHistoryReferences(input: {
     const entries = new Map<number, PrincipalPolicyStateChainEntry>();
     const treeSize = history.currentEntry.state.version;
     const selection = { indexRootHash: history.indexRootHash, treeSize };
-    const accepted =
-      selectHistoryEntriesInCore(selection, selected) ??
-      (await selectOversizedHistoryEntries(selection, selected));
+    const accepted = selectHistoryEntriesInCore(selection, selected);
     for (const entry of accepted) entries.set(entry.state.version, entry);
     entries.set(treeSize, history.currentEntry);
     return makeVerifiedPrincipalPolicyHistory(

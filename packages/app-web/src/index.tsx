@@ -1,4 +1,5 @@
 import "./processEnvShim";
+import { createSQLiteRuntime } from "@tearleads/client-sdk/sqlite";
 import { renderApp } from "app/client";
 import {
   browserPasswordKeychainFactory,
@@ -66,6 +67,10 @@ const hostConfig = createAppHostConfig({
   }),
   continuityAssetsUrl,
   createDirectCheckout: createWebDirectCheckout,
+  // A browser runs a dedicated worker beside the page's own for each account
+  // a manual seed signs in as, holding its database in memory.
+  createSeedAccountSQLiteRuntime: () =>
+    createSQLiteRuntime({ sharedWorkerConstructor: null }),
   // Chromium browsers can save a recovery key to their password manager when
   // the user asks, and fill it back in on restore; others have no
   // PasswordCredential, so they offer neither.

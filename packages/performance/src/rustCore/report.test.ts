@@ -28,4 +28,16 @@ test("a run with no Rust arm reports no speedup", () => {
   );
   expect(report).toContain("0 compared operations): n/a");
   expect(report).toContain("0 migrated operations): n/a");
+  expect(report).not.toContain("cold init:");
+});
+
+test("reports WASM cold init timing when present", () => {
+  const base = runEntry("003-init", [
+    comparedOp("pqc.sign", 18, 1, 1, "rust-wasm"),
+  ]);
+  const report = formatReport({
+    ...base,
+    wasm: { ...base.wasm, initMs: 12.34 },
+  });
+  expect(report).toContain("cold init: 12.34 ms");
 });

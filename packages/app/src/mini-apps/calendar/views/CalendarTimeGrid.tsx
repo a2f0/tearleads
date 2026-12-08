@@ -93,7 +93,7 @@ function CalendarAllDayStrip(params: {
                   className="calendar-event-chip"
                   data-calendar-entry="true"
                   onClick={() => onOpenEntry(entry)}
-                  style={{ borderInlineStartColor: entry.colorCssVar }}
+                  style={{ backgroundColor: entry.colorCssVar }}
                   title={entry.occurrence.item.title}
                   type="button"
                 >
@@ -161,7 +161,7 @@ function CalendarDayTimeColumn(params: {
             data-calendar-entry="true"
             onClick={() => onOpenEntry(block.entry)}
             style={{
-              borderInlineStartColor: block.entry.colorCssVar,
+              backgroundColor: block.entry.colorCssVar,
               height: `${block.heightPercent}%`,
               insetInlineStart: `calc(${startPercent}% + var(--space-2xs))`,
               top: `${block.topPercent}%`,

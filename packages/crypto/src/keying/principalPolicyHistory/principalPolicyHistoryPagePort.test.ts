@@ -1,4 +1,4 @@
-import { beforeAll, expect, spyOn, test } from "bun:test";
+import { afterEach, beforeAll, expect, mock, spyOn, test } from "bun:test";
 import { principalKeyingClient } from "../core/principalKeyingClient";
 import { expectVerificationError } from "../principalPolicy/principalPolicyTestFixtures";
 import {
@@ -55,6 +55,10 @@ beforeAll(async () => {
   entries = await world.signed(...steps(STATES));
 });
 
+afterEach(() => {
+  mock.restore();
+});
+
 function pageOf(given: readonly VectorEntry[]): PrincipalPolicyHistoryPage {
   return {
     entries: given.map(chainEntry),
@@ -80,7 +84,6 @@ test("a page longer than a keying request is verified by the core in runs", asyn
     () => verifier.append(pageOf(entries)),
   );
   const runs = crossed.mock.calls.map(([request]) => request?.more);
-  crossed.mockRestore();
   if (!appended.ok) throw appended.error;
   // Every run but the page's last says another follows.
   expect(runs.length).toBeGreaterThan(1);
@@ -136,7 +139,6 @@ test("a long page is refused in the order of a short one, and publishes nothing"
   const crossed = watchPages();
   const refused = await append([unsigned, ...rest]);
   expect(crossed.mock.calls.length).toBeGreaterThan(1);
-  crossed.mockRestore();
   expectVerificationError(refused, "signature_mismatch");
   // Of two states that cannot be checked, in two runs, the first refuses.
   const bySecond = await world.signed(
@@ -167,7 +169,7 @@ test("a long page is refused in the order of a short one, and publishes nothing"
   expectVerificationError(await append(entries, false), "signature_mismatch");
 });
 
-test("a page with entries too long to cross is verified as it always was", async () => {
+test("a page with entries too long to cross inline is verified in core via streaming", async () => {
   const members = Array.from({ length: 4_800 }, (_, index) =>
     member(`user-${String(index).padStart(5, "0")}`),
   );
@@ -175,6 +177,7 @@ test("a page with entries too long to cross is verified as it always was", async
   const [first, second] = await world.signed({ projection }, { projection });
   if (!first || !second) throw new Error("missing entry");
   const crossed = watchPages();
+  const stepped = spyOn(principalKeyingClient, "stepPrincipalPolicy");
   const verifier = createPrincipalPolicyHistoryVerifier(GROUP);
   const { value: results } = await withPolicySignaturesSaidTo(
     true,
@@ -183,9 +186,10 @@ test("a page with entries too long to cross is verified as it always was", async
       await verifier.append(pageOf([second])),
     ],
   );
-  // Neither page fits a request: the core is never asked to walk one.
-  expect(crossed.mock.calls.length).toBe(0);
-  crossed.mockRestore();
+  // Both pages stream through StepPrincipalPolicy and verify in core.
+  expect(crossed.mock.calls.length).toBe(2);
+  expect(stepped.mock.calls.length).toBeGreaterThan(1);
+  stepped.mockClear();
   const [appended] = results;
   if (!appended?.ok) throw new Error("the first page was refused");
   for (const result of results) {
@@ -197,8 +201,7 @@ test("a page with entries too long to cross is verified as it always was", async
   expect(
     finished.value.signers.map((signer) => signer.identityBundleFingerprint),
   ).toEqual(["11".repeat(32)]);
-  // An entry of it selected back is too long to cross too, and is accepted
-  // by the checks a selection always had.
+  // An entry of it selected back streams through StepPrincipalPolicy in core.
   const selections = spyOn(
     principalKeyingClient,
     "verifyPrincipalPolicyHistoryReferences",
@@ -223,37 +226,36 @@ test("a page with entries too long to cross is verified as it always was", async
       },
     ],
   });
-  expect(selections.mock.calls.length).toBe(0);
-  selections.mockRestore();
+  expect(selections.mock.calls.length).toBe(1);
+  expect(stepped.mock.calls.length).toBeGreaterThan(1);
   if (!selected.ok) throw selected.error;
   expect(
     selected.value.retainedEntries.map((entry) => entry.state.version),
   ).toEqual([1, 2]);
 });
 
-test("room is never more than a request has, and keys that leave none do not cross", async () => {
+test("room is never more than a request has, and keys that leave none stream through core", async () => {
   const append = async (room: number, page: readonly VectorEntry[]) => {
     const crossed = watchPages();
+    const stepped = spyOn(principalKeyingClient, "stepPrincipalPolicy");
     const verifier = createPrincipalPolicyHistoryVerifierWithin(GROUP, room);
     const { value } = await withPolicySignaturesSaidTo(true, () =>
       verifier.append(pageOf(page)),
     );
     const runs = crossed.mock.calls.length;
+    const stepsCount = stepped.mock.calls.length;
     crossed.mockRestore();
+    stepped.mockRestore();
     if (!value.ok) throw value.error;
-    return { runs, throughVersion: value.value.throughVersion };
+    return { runs, stepsCount, throughVersion: value.value.throughVersion };
   };
-  // More room than a request has is a request's room: the page is in runs.
   const wide = await append(16 * 1024 * 1024, entries);
   expect(wide.throughVersion).toBe(STATES);
   expect(wide.runs).toBeGreaterThan(1);
-  // The signer's key alone is more than this room, and exactly this room:
-  // the page is verified as one too long to cross is.
   for (const room of [2_000, 2_592]) {
-    expect(await append(room, entries.slice(0, 3))).toEqual({
-      runs: 0,
-      throughVersion: 3,
-    });
+    const narrow = await append(room, entries.slice(0, 3));
+    expect(narrow).toMatchObject({ runs: 3, throughVersion: 3 });
+    expect(narrow.stepsCount).toBeGreaterThan(0);
   }
 });
 
@@ -453,7 +455,7 @@ test("a selection longer than a keying request is checked by the core in order",
     "@tearleads/core answered for history references it was not given",
   );
 
-  // An entry whose signature is longer than one is not handed to the core.
+  // An entry whose signature is longer than one crosses detached into core.
   crossed.mockClear();
   const long = {
     ...first,
@@ -468,8 +470,7 @@ test("a selection longer than a keying request is checked by the core in order",
     }),
     "hash_mismatch",
   );
-  expect(crossed.mock.calls.length).toBe(0);
-  crossed.mockRestore();
+  expect(crossed.mock.calls.length).toBe(1);
 });
 
 test("an index of more states than a page is appended in several requests", async () => {
@@ -481,7 +482,6 @@ test("an index of more states than a page is appended in several requests", asyn
     false,
     true,
   ]);
-  crossed.mockRestore();
   // The same index a page at a time: its frontier, root, and nodes.
   const first = await appendPrincipalHistoryIndex([], states.slice(0, 100));
   const rest = await appendPrincipalHistoryIndex(

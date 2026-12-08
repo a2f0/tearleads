@@ -161,6 +161,8 @@ pub(super) fn verify_page(
             }
         };
         let held = |field| Some(page.get(field)).filter(|value| !value.is_null());
+        let detached_signer_keys =
+            Some(page.get("detachedSignerKeys")).filter(|v| !v.is_null() && !v.is_undefined());
         let input = HistoryPageInput {
             principal: PolicyChainPrincipal {
                 principal_type: page.get("principalType").well_formed_str(),
@@ -171,6 +173,7 @@ pub(super) fn verify_page(
             entries: entries.as_deref(),
             signers: page.get("signers"),
             signer_public_keys: &request.signer_public_keys,
+            detached_signer_keys,
             external_authority: page.get("externalAuthority"),
             references: page.get("references"),
             checkpoint: held("checkpoint"),

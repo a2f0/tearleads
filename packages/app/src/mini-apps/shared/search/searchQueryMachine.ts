@@ -1,8 +1,53 @@
 import type {
+  DocumentSearchDocumentRow,
   DocumentSearchResultRow,
   DocumentSearchSort,
   DocumentSearchSortKey,
 } from "@tearleads/client-sdk";
+import type { SharedVisualItem } from "../explorer-items/itemVisual";
+
+export function getSearchResultRowKey(row: DocumentSearchResultRow): string {
+  return row.itemKind === "container"
+    ? `container:${row.id}`
+    : `document:${row.localId}`;
+}
+
+export function isDocumentSearchRow(
+  row: DocumentSearchResultRow,
+): row is DocumentSearchDocumentRow {
+  return row.itemKind === "document";
+}
+
+export function toSearchResultVisualItem(
+  row: DocumentSearchResultRow,
+): SharedVisualItem {
+  if (row.itemKind === "container") {
+    return {
+      icon: row.icon,
+      itemKind: "container",
+      name: row.title,
+    };
+  }
+  return {
+    documentKind: row.documentKind,
+    icon: row.icon,
+    itemKind: "document",
+    localId: row.localId,
+    name: row.title,
+  };
+}
+
+export function activateSearchResultRow(
+  row: DocumentSearchResultRow,
+  onOpenContainer: (containerId: string) => void,
+  onOpenDocument: (row: DocumentSearchDocumentRow) => void,
+): void {
+  if (row.itemKind === "container") {
+    onOpenContainer(row.id);
+    return;
+  }
+  onOpenDocument(row);
+}
 
 // The query state every document search host runs: which window of matches is
 // on screen. Indexing state comes from the SDK's document indexes, and scope

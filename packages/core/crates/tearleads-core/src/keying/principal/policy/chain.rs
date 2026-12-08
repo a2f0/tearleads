@@ -5,18 +5,11 @@ use super::super::PrincipalStateExternalAuthority;
 use super::authority::{ExternalAuthority, ExternalAuthorityProgress};
 use super::entry::PolicyChainEntry;
 use super::same_number;
-use super::transition::principal_policy_transition_mismatch;
+use super::transition::check_policy_transition;
 use crate::keying::{KeyingResult, KeyingVerificationCode, refuse};
 
 const CITES_AUTHORITY: &str =
     "directly authorized principal policy state cannot cite external authority";
-
-fn is_admin(entry: &PolicyChainEntry<'_>, user_id: &str) -> bool {
-    entry
-        .projection
-        .iter()
-        .any(|member| member.user_id == user_id && member.role == "admin")
-}
 
 /// The principal a chain is of, as its current state names it before that
 /// state is read: a field that holds no well-formed text names nothing, and
@@ -87,7 +80,7 @@ impl<'t, 'a> PolicyChainWalk<'t, 'a> {
         entry: &PolicyChainEntry<'t>,
         previous: Option<&PolicyChainEntry<'t>>,
     ) -> KeyingResult<()> {
-        // `verifyPrincipalPolicyChainEntryIdentity`.
+        // Verify chain entry identity matches the principal scope.
         if Some(entry.state.principal_type) != self.principal.principal_type
             || Some(entry.state.principal_id) != self.principal.principal_id
         {
@@ -112,9 +105,9 @@ impl<'t, 'a> PolicyChainWalk<'t, 'a> {
     }
 }
 
-/// `verifyInitialPrincipalPolicyChainEntry`: a principal's first state is at
-/// key epoch one, follows nothing, and is signed by an admin it names, or by
-/// an admin of its external authority if it names no member.
+/// Initial chain entry rule: a principal's first state is at key epoch one,
+/// follows nothing, and is signed by an admin it names, or by an admin of its
+/// external authority if it names no member.
 ///
 /// # Errors
 ///
@@ -138,13 +131,13 @@ pub fn check_initial_entry(
             "initial principal policy chain entry has a previous state hash",
         );
     }
-    if is_admin(entry, state.signer_user_id) {
+    if entry.is_admin(state.signer_user_id)? {
         if state.external_authority.is_some() {
             return refuse(KeyingVerificationCode::InvalidShape, CITES_AUTHORITY);
         }
         return Ok(());
     }
-    if entry.projection.is_empty()
+    if entry.is_projection_empty()
         && authority.includes_admin_signer(state.external_authority.as_ref(), state.signer_user_id)
     {
         return Ok(());
@@ -155,9 +148,9 @@ pub fn check_initial_entry(
     )
 }
 
-/// `verifySuccessorPrincipalPolicyChainEntry`: a state follows the one
-/// before it, is signed by an admin that one names or by an admin of its
-/// external authority, and changes only what a successor may.
+/// Successor chain entry rule: a state follows the one before it, is signed
+/// by an admin that one names or by an admin of its external authority, and
+/// changes only what a successor may.
 ///
 /// # Errors
 ///
@@ -176,7 +169,7 @@ pub fn check_successor_entry(
             "principal policy chain entry previous hash mismatch",
         );
     }
-    let direct = is_admin(previous, state.signer_user_id);
+    let direct = previous.is_admin(state.signer_user_id)?;
     let external =
         authority.includes_admin_signer(state.external_authority.as_ref(), state.signer_user_id);
     if !direct && !external {
@@ -188,8 +181,5 @@ pub fn check_successor_entry(
     if direct && state.external_authority.is_some() {
         return refuse(KeyingVerificationCode::InvalidShape, CITES_AUTHORITY);
     }
-    match principal_policy_transition_mismatch(previous, entry) {
-        Some(mismatch) => Err(mismatch.refusal()),
-        None => Ok(()),
-    }
+    check_policy_transition(previous, entry)
 }

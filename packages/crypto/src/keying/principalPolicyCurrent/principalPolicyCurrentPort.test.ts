@@ -1,4 +1,4 @@
-import { beforeAll, expect, spyOn, test } from "bun:test";
+import { afterEach, beforeAll, expect, mock, spyOn, test } from "bun:test";
 import { principalKeyingClient } from "../core/principalKeyingClient";
 import { expectVerificationError } from "../principalPolicy/principalPolicyTestFixtures";
 import {
@@ -40,6 +40,10 @@ beforeAll(async () => {
   world = await policyWorld();
 });
 
+afterEach(() => {
+  mock.restore();
+});
+
 /** A step signed at a minute of its own: a chain may be longer than an hour. */
 function steps(count: number, step: ChainStep = {}): ChainStep[] {
   return Array.from({ length: count }, (_, index) => ({
@@ -78,7 +82,7 @@ function currentOf(entry: VectorEntry) {
   return current;
 }
 
-test("artifacts with more envelopes than a request carries are verified as they always were", async () => {
+test("artifacts with more envelopes than a request carries are verified in core via streaming", async () => {
   const members = Array.from({ length: 100 }, (_, index) =>
     member(`user-${String(index).padStart(3, "0")}`),
   );
@@ -91,12 +95,15 @@ test("artifacts with more envelopes than a request carries are verified as they 
   if (!earlier || !entry) throw new Error("missing entry");
   const { history } = await historyOf([earlier, entry]);
   const crossed = spyOn(principalKeyingClient, "verifyPrincipalPolicyCurrent");
+  const stepped = spyOn(principalKeyingClient, "stepPrincipalPolicy");
   const current = await verifyPrincipalPolicyCurrent({
     current: currentOf(entry),
     history,
   });
   if (!current.ok) throw current.error;
   expect(current.value.projection.length).toBe(101);
+  expect(crossed.mock.calls.length).toBe(1);
+  expect(stepped.mock.calls.length).toBeGreaterThan(1);
   // A member's envelope gone: the same refusal the core gives a short one.
   const fewer = currentOf(entry);
   expectVerificationError(
@@ -143,6 +150,18 @@ test("artifacts with more envelopes than a request carries are verified as they 
     });
   const authorized = await byAuthority(authority);
   if (!authorized.ok) throw authorized.error;
+  // Oversized external authority (>512 KiB projection) compacts through core.
+  const largeAuthorityProjection = [
+    member("user-x", "admin"),
+    ...Array.from({ length: 4_500 }, (_, index) =>
+      member(`auth-${String(index).padStart(5, "0")}`),
+    ),
+  ];
+  const oversizedAuthority = await byAuthority({
+    currentHead: head,
+    states: [{ head, projection: largeAuthorityProjection }],
+  });
+  if (!oversizedAuthority.ok) throw oversizedAuthority.error;
   for (const change of [{ principalType: "organization" }, { version: 0 }]) {
     const other = { ...head, ...change };
     const refused = await byAuthority({
@@ -154,10 +173,10 @@ test("artifacts with more envelopes than a request carries are verified as they 
       "principal policy external authority is invalid",
     );
   }
-  expect(crossed.mock.calls.length).toBe(0);
+  expect(crossed.mock.calls.length).toBe(8);
 
-  // A signer that is no text, and a payload longer than a request, do not
-  // cross either, and are refused as they always were.
+  // A signer that is no text, and a payload longer than a request, both cross
+  // into core (with payload streamed through StepPrincipalPolicy) and are refused.
   const [small] = await world.signed({ envelopes: [envelopeOf("user-admin")] });
   if (!small) throw new Error("missing entry");
   const short = await historyOf([small]);
@@ -204,10 +223,10 @@ test("artifacts with more envelopes than a request carries are verified as they 
     }),
     "hash_mismatch",
   );
-  expect(crossed.mock.calls.length).toBe(0);
+  expect(crossed.mock.calls.length).toBe(3);
 
   // A successor with more envelopes than a request carries is linked and
-  // signature-checked as a history page, and its artifacts checked here.
+  // signature-checked as a history page, and its artifacts checked in core.
   const first = await historyOf([earlier]);
   const prior = await verifyPrincipalPolicyCurrent({
     current: currentOf(earlier),
@@ -229,6 +248,7 @@ test("artifacts with more envelopes than a request carries are verified as they 
         signerPublicKeys,
       }),
     );
+  crossed.mockClear();
   const { value: successor } = await succeed(currentOf(entry));
   if (!successor.ok) throw successor.error;
   expect(successor.value.version).toBe(2);
@@ -237,7 +257,7 @@ test("artifacts with more envelopes than a request carries are verified as they 
     currentPayload: { ciphertext: "other" },
   });
   expectVerificationError(substituted, "hash_mismatch");
-  expect(crossed.mock.calls.length).toBe(0);
+  expect(crossed.mock.calls.length).toBe(2);
   crossed.mockRestore();
 });
 
@@ -285,8 +305,8 @@ test("a bundle longer than a keying request is held to its history in runs", asy
     "hash_mismatch",
   );
 
-  // A previous state whose signature is longer than one does not cross: the
-  // bundle is held to the history as it always was, and refused.
+  // A previous state whose signature is longer than one crosses detached into
+  // core: the bundle is held to the history in core, and refused.
   crossed.mockClear();
   const [first] = entries;
   if (!first) throw new Error("missing entry");
@@ -304,7 +324,7 @@ test("a bundle longer than a keying request is held to its history in runs", asy
     }),
     "hash_mismatch",
   );
-  expect(crossed.mock.calls.length).toBe(0);
+  expect(crossed.mock.calls.length).toBeGreaterThan(0);
 
   // An answer for the last run as for one another follows is no acceptance.
   crossed.mockRestore();

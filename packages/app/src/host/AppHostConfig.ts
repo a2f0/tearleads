@@ -157,6 +157,15 @@ export interface AppHostConfigOptions {
     | SubscribeKeyboardVisibilityFn
     | undefined;
   readonly createSQLiteRuntime?: CreateSQLiteRuntimeFn | undefined;
+  /**
+   * A dedicated SQLite worker for each account a manual seed derives from the
+   * owner's key (Continuity's roster members, the Sync Refusals read-only
+   * collaborator), which signs in beside the page's own and keeps its
+   * database in memory. Only shells that can run a second worker beside the
+   * page's own supply it (the web shell); without it the Seed tab does not
+   * offer those accounts. WebViews cannot (see `reuseDatabaseWorker`).
+   */
+  readonly createSeedAccountSQLiteRuntime?: CreateSQLiteRuntimeFn | undefined;
   readonly disableLocalIdentityPersistence?: boolean | undefined;
   /**
    * Hides print actions, for shells whose WebView may ignore `window.print()`

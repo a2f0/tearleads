@@ -79,6 +79,24 @@ describe("rustCore benchmark ledger", () => {
       "benchmarks.json",
     );
     expect(reparsed).toEqual(appended);
+
+    const withInit = upsertBenchmarkRun(null, {
+      ...first,
+      wasm: { ...first.wasm, initMs: 9.25 },
+    });
+    expect(
+      parseExistingLedger(JSON.stringify(withInit), "benchmarks.json").runs[0]
+        ?.wasm.initMs,
+    ).toBe(9.25);
+    expect(() =>
+      parseExistingLedger(
+        JSON.stringify({
+          ...withInit,
+          runs: [{ ...first, wasm: { ...first.wasm, initMs: -1 } }],
+        }),
+        "benchmarks.json",
+      ),
+    ).toThrow("Malformed wasm.initMs");
   });
 
   test("a JS baseline comes from the earliest run that measured JavaScript", () => {

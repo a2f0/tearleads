@@ -378,6 +378,32 @@ impl PrincipalKeyingServiceHandler for PrincipalKeyingHandler {
             },
         })
     }
+
+    fn step_principal_policy(
+        &self,
+        request: proto::StepPrincipalPolicyRequest,
+    ) -> Result<proto::StepPrincipalPolicyResponse, Self::Error> {
+        use proto::step_principal_policy_response::Outcome;
+        // A malformed step request is an RPC error, kept apart from refusals
+        // that `read_artifact` returns as verifier answers.
+        let mut malformed = None;
+        let answer = read_artifact(request.input.as_ref(), "input", |input| {
+            principal::policy::step_principal_policy(input).unwrap_or_else(|error| {
+                malformed = Some(error);
+                Ok(String::new())
+            })
+        })?;
+        if let Some(error) = malformed {
+            return Err(error);
+        }
+        let outcome = match answer {
+            Ok(json) => Outcome::Json(json),
+            Err(refusal) => Outcome::Refusal(refusal.into()),
+        };
+        Ok(proto::StepPrincipalPolicyResponse {
+            outcome: Some(outcome),
+        })
+    }
 }
 
 // Directory names take no underscore here, so the tests sit beside this file.

@@ -13,7 +13,6 @@ import {
   issueVerifiedPrincipalPolicyCurrent,
   ownVerifiedPrincipalPolicyCurrent,
 } from "./principalPolicyCurrentEvidence";
-import { verifyOversizedCurrent } from "./principalPolicyCurrentOversized";
 
 /** Verify one successor of locally verified current evidence, retaining only that pair. */
 export function verifyPrincipalPolicyCurrentSuccessor(input: {
@@ -52,8 +51,7 @@ export function verifyPrincipalPolicyCurrentSuccessor(input: {
       },
     });
     // The successor's artifacts are checked behind its signature.
-    if (!verifyCurrentInCore({ current }))
-      await verifyOversizedCurrent({ current });
+    verifyCurrentInCore({ current });
     const { state, projection, grants } = checked.last;
     return issueVerifiedPrincipalPolicyCurrent(
       {

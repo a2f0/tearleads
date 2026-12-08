@@ -2,31 +2,31 @@ import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import type { CoreWasmTransport } from "./transport";
 
-interface WasmPackWebModule {
+interface CoreWasmModule {
+  readonly createWasmTransport: (
+    getModule: () => WebAssembly.Module | BufferSource,
+  ) => CoreWasmTransport;
   readonly initSync: (options: {
     module: WebAssembly.Module | BufferSource;
   }) => unknown;
-  readonly dispatch: (requestBytes: Uint8Array) => Uint8Array;
-  readonly core_version: () => string;
 }
 
-function isWasmPackWebModule(value: unknown): value is WasmPackWebModule {
+function isCoreWasmModule(value: unknown): value is CoreWasmModule {
   if (typeof value !== "object" || value === null) {
     return false;
   }
   return (
+    "createWasmTransport" in value &&
+    typeof value.createWasmTransport === "function" &&
     "initSync" in value &&
-    typeof value.initSync === "function" &&
-    "dispatch" in value &&
-    typeof value.dispatch === "function" &&
-    "core_version" in value &&
-    typeof value.core_version === "function"
+    typeof value.initSync === "function"
   );
 }
 
 /**
  * Loads the locally built `packages/core/pkg/tearleads_wasm` bundle
- * synchronously via `initSync` for Bun hosts and tests.
+ * synchronously via `initSync` for Bun hosts and tests, returning a
+ * trap-recoverable transport backed by `syncGlue.js`.
  */
 export async function loadLocalWasmTransport(
   pkgDir?: string,
@@ -40,17 +40,13 @@ export async function loadLocalWasmTransport(
     import(jsEntry),
   ]);
 
-  if (!isWasmPackWebModule(glue)) {
+  if (!isCoreWasmModule(glue)) {
     throw new Error(
-      `Invalid wasm-pack module at ${jsEntry}: expected initSync, dispatch, and core_version exports`,
+      `Invalid @tearleads/core WASM module at ${jsEntry}: expected createWasmTransport and initSync exports`,
     );
   }
 
   const module = new WebAssembly.Module(wasmBytes);
   glue.initSync({ module });
-
-  return {
-    dispatch: (requestBytes) => glue.dispatch(requestBytes),
-    coreVersion: () => glue.core_version(),
-  };
+  return glue.createWasmTransport(() => module);
 }

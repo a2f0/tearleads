@@ -1,4 +1,5 @@
 import { useId, useState } from "react";
+import { LegalTermsAgreementPanel } from "../../../components/identity/legal-terms/LegalTermsAgreementPanel";
 import {
   MiniAppActions,
   MiniAppButton,
@@ -8,12 +9,18 @@ import {
   MiniAppSection,
   MiniAppSectionHeading,
 } from "../../../components/mini-app/MiniAppLayout";
+import { useLegalTermsAgreement } from "../../../identity/legalTermsAgreement";
 import { useAppHostConfig } from "../../../providers/host/AppHostConfigProvider";
+import { useIdentity } from "../../../providers/identity/IdentityProvider";
 import { useSeedRunner } from "../../../providers/seed/SeedRunnerProvider";
 import {
   isSeedRunnerBusy,
   type SeedRunnerState,
 } from "../../../providers/seed/seedRunnerMachine";
+import {
+  SEED_ACCOUNTS_BLOCKED_REASONS,
+  type SeedAccountsStatus,
+} from "../../../providers/seed/useSeedAccounts";
 import {
   peerPaneLabel,
   usePaneSideOptional,
@@ -122,9 +129,69 @@ function SeedRunStatusBanner({
   }
 }
 
+/** The accounts a seed derives from the owner's key, as this tab offers them. */
+interface DerivedAccountsAvailability {
+  readonly status: SeedAccountsStatus;
+  /** Shows the legal terms the accounts register under, to agree to. */
+  readonly onReviewLegalTerms: () => void;
+}
+
+/**
+ * An opt-in that creates accounts on the server, so it starts unchecked and
+ * says how many. Hidden where the host cannot sign them in.
+ */
+function DerivedAccountsOption({
+  availability,
+  checked,
+  disabled,
+  label,
+  onChange,
+}: {
+  readonly availability: DerivedAccountsAvailability;
+  readonly checked: boolean;
+  readonly disabled: boolean;
+  readonly label: string;
+  readonly onChange: (checked: boolean) => void;
+}) {
+  const checkboxId = useId();
+  const { status } = availability;
+  if (status === "unsupported") return null;
+  const ready = status === "ready";
+  return (
+    <>
+      <label className="system-monitor-seed-option" htmlFor={checkboxId}>
+        <MiniAppCheckbox
+          checked={checked && ready}
+          disabled={disabled || !ready}
+          id={checkboxId}
+          onChange={(event) => onChange(event.currentTarget.checked)}
+        />
+        <span>{label}</span>
+      </label>
+      {status === "needs-legal-terms" ? (
+        <>
+          <p className="system-monitor-seed-note">
+            {SEED_ACCOUNTS_BLOCKED_REASONS[status]}
+          </p>
+          <MiniAppActions>
+            <MiniAppButton
+              disabled={disabled}
+              onClick={availability.onReviewLegalTerms}
+              variant="ghost"
+            >
+              Review the Terms
+            </MiniAppButton>
+          </MiniAppActions>
+        </>
+      ) : null}
+    </>
+  );
+}
+
 function SyncRefusalsSeedSection({
   canRunLocalOnly,
   canRunRemote,
+  derivedAccounts,
   isRunning,
   localBlockedReason,
   onStart,
@@ -133,13 +200,20 @@ function SyncRefusalsSeedSection({
 }: {
   readonly canRunLocalOnly: boolean;
   readonly canRunRemote: boolean;
+  readonly derivedAccounts: DerivedAccountsAvailability;
   readonly isRunning: boolean;
   readonly localBlockedReason: string | null;
-  readonly onStart: (includeRemote: boolean) => void;
+  readonly onStart: (
+    includeRemote: boolean,
+    includeCollaborator: boolean,
+  ) => void;
   readonly remoteBlockedReason: string | null;
   readonly requiresConfirmation: boolean;
 }) {
   const [confirmed, setConfirmed] = useState(false);
+  const [withCollaborator, setWithCollaborator] = useState(false);
+  const includeCollaborator =
+    withCollaborator && derivedAccounts.status === "ready";
   const confirmCheckboxId = useId();
   const allowed = !requiresConfirmation || confirmed;
 
@@ -154,6 +228,13 @@ function SyncRefusalsSeedSection({
         Explorer, Outgoing, Recovery, Document Info, and Sync Status can be
         inspected directly in this pane.
       </p>
+      <DerivedAccountsOption
+        availability={derivedAccounts}
+        checked={withCollaborator}
+        disabled={isRunning}
+        label="Also have a derived collaborator share a read-only folder with you (creates 1 account on this server; Seed Sync Refusals only)"
+        onChange={setWithCollaborator}
+      />
       {requiresConfirmation ? (
         <label
           className="system-monitor-seed-option"
@@ -180,13 +261,13 @@ function SyncRefusalsSeedSection({
       <MiniAppActions>
         <MiniAppButton
           disabled={!canRunRemote || !allowed}
-          onClick={() => onStart(true)}
+          onClick={() => onStart(true, includeCollaborator)}
         >
           Seed Sync Refusals
         </MiniAppButton>
         <MiniAppButton
           disabled={!canRunLocalOnly || !allowed}
-          onClick={() => onStart(false)}
+          onClick={() => onStart(false, false)}
         >
           Seed Local Fixtures Only
         </MiniAppButton>
@@ -199,6 +280,7 @@ function ContinuitySeedSection({
   blockedReason,
   canRun,
   continuityAssetsAvailable,
+  derivedAccounts,
   isRunning,
   onStart,
   peerLabel,
@@ -209,14 +291,19 @@ function ContinuitySeedSection({
   readonly blockedReason: string | null;
   readonly canRun: boolean;
   readonly continuityAssetsAvailable: boolean;
+  readonly derivedAccounts: DerivedAccountsAvailability;
   readonly isRunning: boolean;
-  readonly onStart: (shareFoldersWithUserId: string | null) => void;
+  readonly onStart: (
+    shareFoldersWithUserId: string | null,
+    includeRoster: boolean,
+  ) => void;
   readonly peerLabel: string;
   readonly peerSharingSupported: boolean;
   readonly peerUserId: string | null;
   readonly requiresConfirmation: boolean;
 }) {
   const [shareWithPeer, setShareWithPeer] = useState(true);
+  const [withRoster, setWithRoster] = useState(false);
   const [confirmed, setConfirmed] = useState(false);
   const shareCheckboxId = useId();
   const confirmCheckboxId = useId();
@@ -250,6 +337,15 @@ function ContinuitySeedSection({
           </span>
         </label>
       ) : null}
+      {continuityAssetsAvailable ? (
+        <DerivedAccountsOption
+          availability={derivedAccounts}
+          checked={withRoster}
+          disabled={isRunning}
+          label="Also seed the Family roster: creates 4 derived member accounts on this server, adds them to the Family group, and has them make their edits to the shared folders"
+          onChange={setWithRoster}
+        />
+      ) : null}
       {requiresConfirmation && continuityAssetsAvailable ? (
         <label
           className="system-monitor-seed-option"
@@ -273,7 +369,10 @@ function ContinuitySeedSection({
         <MiniAppButton
           disabled={!canRun || !allowed || waitingForPeerShare}
           onClick={() =>
-            onStart(peerSharingSupported && shareWithPeer ? peerUserId : null)
+            onStart(
+              peerSharingSupported && shareWithPeer ? peerUserId : null,
+              withRoster && derivedAccounts.status === "ready",
+            )
           }
         >
           Seed Continuity Dataset
@@ -283,7 +382,16 @@ function ContinuitySeedSection({
   );
 }
 
+/**
+ * The Seed tab. Its opt-ins and confirmations are choices made for the
+ * signed-in identity, so another identity starts from none.
+ */
 export function SystemMonitorSeed() {
+  const { signingFingerprint } = useIdentity();
+  return <SeedTabForIdentity key={signingFingerprint ?? "no-identity"} />;
+}
+
+function SeedTabForIdentity() {
   const hostConfig = useAppHostConfig();
   const side = usePaneSideOptional();
   const peerLabel = side ? peerPaneLabel(side) : "Peer";
@@ -295,6 +403,7 @@ export function SystemMonitorSeed() {
     cancel,
     continuityAssetsAvailable,
     continuityBlockedReason,
+    derivedAccounts: derivedAccountsStatus,
     peerSharingSupported,
     reset,
     startContinuitySeed,
@@ -305,7 +414,28 @@ export function SystemMonitorSeed() {
     verifiedPeerUserId: peerUserId,
   } = useSeedRunner();
 
+  const { agree } = useLegalTermsAgreement();
+  // Derived accounts register under the page's agreement; a page that has
+  // none, such as one that recovered an existing account, agrees here.
+  const [reviewingLegalTerms, setReviewingLegalTerms] = useState(false);
+
   const isRunning = isSeedRunnerBusy(state);
+  const derivedAccounts: DerivedAccountsAvailability = {
+    onReviewLegalTerms: () => setReviewingLegalTerms(true),
+    status: derivedAccountsStatus,
+  };
+
+  if (reviewingLegalTerms && derivedAccountsStatus === "needs-legal-terms") {
+    return (
+      <LegalTermsAgreementPanel
+        onAgree={() => {
+          agree();
+          setReviewingLegalTerms(false);
+        }}
+        onBack={() => setReviewingLegalTerms(false)}
+      />
+    );
+  }
 
   return (
     <div className="system-monitor-seed">
@@ -315,9 +445,14 @@ export function SystemMonitorSeed() {
         blockedReason={continuityBlockedReason}
         canRun={canRunContinuity}
         continuityAssetsAvailable={continuityAssetsAvailable}
+        derivedAccounts={derivedAccounts}
         isRunning={isRunning}
-        onStart={(shareFoldersWithUserId) =>
-          startContinuitySeed({ peerLabel, shareFoldersWithUserId })
+        onStart={(shareFoldersWithUserId, includeRoster) =>
+          startContinuitySeed({
+            includeRoster,
+            peerLabel,
+            shareFoldersWithUserId,
+          })
         }
         peerLabel={peerLabel}
         peerSharingSupported={peerSharingSupported}
@@ -328,9 +463,12 @@ export function SystemMonitorSeed() {
       <SyncRefusalsSeedSection
         canRunLocalOnly={canRunSyncRefusalsLocalOnly}
         canRunRemote={canRunSyncRefusalsRemote}
+        derivedAccounts={derivedAccounts}
         isRunning={isRunning}
         localBlockedReason={syncRefusalsLocalBlockedReason}
-        onStart={(includeRemote) => startSyncRefusalsSeed({ includeRemote })}
+        onStart={(includeRemote, includeCollaborator) =>
+          startSyncRefusalsSeed({ includeCollaborator, includeRemote })
+        }
         remoteBlockedReason={syncRefusalsRemoteBlockedReason}
         requiresConfirmation={requiresConfirmation}
       />

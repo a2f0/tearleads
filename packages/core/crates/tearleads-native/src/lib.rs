@@ -3,6 +3,8 @@
 //! `NativeBulkCrypto`, and native OS keychain storage) to non-`wasm32` hosts
 //! such as the Bun CLI.
 
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod abi_contract_tests;
 #[cfg(not(target_arch = "wasm32"))]
 mod buffer;
 #[cfg(not(target_arch = "wasm32"))]
@@ -30,8 +32,7 @@ pub use sqlite_abi::{
     tearleads_native_sqlite_open_memory, tearleads_native_sqlite_open_persistent,
 };
 
-/// Current C ABI contract version for `tearleads-native`.
-pub const NATIVE_ABI_VERSION: u32 = 3;
+include!(concat!(env!("OUT_DIR"), "/native_abi_contract.rs"));
 
 /// Returns the C ABI version implemented by this shared library.
 #[cfg(not(target_arch = "wasm32"))]

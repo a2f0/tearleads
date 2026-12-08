@@ -156,7 +156,7 @@ fn verify_item(
             },
         )
         .map_err(transparency_refusal)?;
-        Ok((entry.projection_order, entry.grant_order))
+        Ok(entry.into_orders())
     };
     Ok(check().map_err(as_verifier_refusal))
 }

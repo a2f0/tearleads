@@ -40,6 +40,7 @@ struct Artifact<'a> {
 }
 
 impl<'a> Artifact<'a> {
+    #[inline(never)]
     fn read(message: Option<&'a proto::ArtifactJson>, field: &str) -> Result<Self, CoreError> {
         let invalid = |problem: &str| CoreError::InvalidArgument(format!("{field} {problem}"));
         let message = message.ok_or_else(|| invalid("is required"))?;
@@ -75,17 +76,34 @@ impl Artifact<'_> {
     }
 }
 
+#[inline(never)]
+fn read_all_artifacts<'a>(
+    artifacts: &[(Option<&'a proto::ArtifactJson>, &str)],
+) -> Result<Vec<Artifact<'a>>, CoreError> {
+    let mut read = Vec::with_capacity(artifacts.len());
+    for &(message, field) in artifacts {
+        read.push(Artifact::read(message, field)?);
+    }
+    Ok(read)
+}
+
+#[inline(never)]
+fn approximated_refusal(artifacts: &[Artifact<'_>]) -> Option<KeyingRefusal> {
+    artifacts
+        .iter()
+        .any(|artifact| artifact.hazards.handed_out_an_approximation())
+        .then(|| {
+            KeyingRefusal::verification(KeyingVerificationCode::InvalidShape, APPROXIMATED_VALUE)
+        })
+}
+
 /// The answer of a verifier that read `artifacts`: its own, unless it
 /// accepted after a reader handed it an approximated value.
 fn settle<T>(artifacts: &[Artifact<'_>], answer: KeyingResult<T>) -> KeyingResult<T> {
-    let approximated = artifacts
-        .iter()
-        .any(|artifact| artifact.hazards.handed_out_an_approximation());
-    if approximated && answer.is_ok() {
-        return Err(KeyingRefusal::verification(
-            KeyingVerificationCode::InvalidShape,
-            APPROXIMATED_VALUE,
-        ));
+    if answer.is_ok()
+        && let Some(refusal) = approximated_refusal(artifacts)
+    {
+        return Err(refusal);
     }
     answer
 }
@@ -132,11 +150,11 @@ pub fn read_artifacts<const N: usize, T>(
     artifacts: [(Option<&proto::ArtifactJson>, &str); N],
     verify: impl for<'t> FnOnce([JsValue<'t>; N]) -> KeyingResult<T>,
 ) -> Result<KeyingResult<T>, CoreError> {
-    let read = artifacts
-        .into_iter()
-        .map(|(message, field)| Artifact::read(message, field))
-        .collect::<Result<Vec<_>, _>>()?;
-    let roots: Vec<JsValue<'_>> = read.iter().map(Artifact::root).collect();
+    let read = read_all_artifacts(&artifacts)?;
+    let mut roots = Vec::with_capacity(N);
+    for item in &read {
+        roots.push(item.root());
+    }
     let Ok(roots) = <[JsValue<'_>; N]>::try_from(roots) else {
         return Err(CoreError::InvalidArgument(
             "keying request lost an artifact".to_owned(),

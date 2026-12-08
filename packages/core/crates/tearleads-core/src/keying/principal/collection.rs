@@ -106,7 +106,7 @@ fn canonical_order(mut keyed: Vec<(&str, &str, usize)>) -> Vec<usize> {
 
 /// Appends the JSON text of `items`, each behind a comma unless it is
 /// `first` of its collection.
-fn write_items(out: &mut String, items: &[Normalized<'_>], mut first: bool) {
+pub(super) fn write_items(out: &mut String, items: &[Normalized<'_>], mut first: bool) {
     for item in items {
         if !first {
             out.push(',');

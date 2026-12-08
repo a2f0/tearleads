@@ -1,6 +1,6 @@
 import {
   createDocumentKeyingServiceClient,
-  createPqcServiceClient,
+  createPqcClient,
 } from "@tearleads/core";
 import {
   computeDocumentContentKeyKeyringHash,
@@ -155,7 +155,7 @@ function coreContentKeyBundleVerifier(
   input: ContentKeyBundleInput,
 ): () => Uint8Array | null {
   const keying = createDocumentKeyingServiceClient(context.transport);
-  const pqc = createPqcServiceClient(context.transport);
+  const pqc = createPqcClient(context.transport);
   const { bundle, signerPublicKey, predecessorBridge, sealedKeyring } = input;
   const { expectedContentKeyEpoch, requireSealedKeyring, ...expected } = input;
   const request = {
@@ -202,7 +202,7 @@ function coreWriteHeaderVerifier(
   input: WriteHeaderInput,
 ): () => Uint8Array | null {
   const keying = createDocumentKeyingServiceClient(context.transport);
-  const pqc = createPqcServiceClient(context.transport);
+  const pqc = createPqcClient(context.transport);
   const { documentKekTargets, documentManifest, authorizingContainerPaths } =
     input.documentAuthorization;
   // The paths as the core reads them: no container here cites a principal.

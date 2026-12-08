@@ -28,8 +28,8 @@ unlink rotations (`perf:baselines`), and a new device's first folder pull
 SQLite statements for any package (`bun run perf:statements`).
 
 The [Rust core benchmarks](rust-core-benchmarks.md) (`bun run perf:rust-core`)
-time the `@tearleads/crypto` operations migrating onto `@tearleads/core`, one
-suite per migration slice.
+measure JS, WASM, native `bun:ffi` (`--native`), cold init, and FFI overhead
+(`--ffi-profile`), alongside [`perf:wasm-size` / `perf:rust-native`](../core/README.md#commands).
 
 The [PostgreSQL plan analyzer and static inventory](plans-and-inventory.md)
 screen captured `SELECT`s with `EXPLAIN (GENERIC_PLAN)` (`bun run perf:plans`)
@@ -45,9 +45,10 @@ as this README describes, and record a run that supports a shipped change in
 
 | Skill | Tasks |
 | --- | --- |
-| `full-optimization` | Auto-discovers open optimization/bug issues, runs combined `database-efficiency-audit` + `protocol-efficiency-audit`, records architectural choices in [`decisions/`](decisions/README.md), and tracks multi-epoch `perf:sweep` and `perf:epoch record` / `analyze` checkpoints across `perf:canaries`, `perf:scenarios`, `perf:inventory`, `perf:plans`, `perf:reload`, `perf:realtime`, `perf:rotations`, `perf:baselines`, and `perf:hydration` |
+| `full-optimization` | Auto-discovers open optimization/bug issues, runs combined `database-efficiency-audit` + `protocol-efficiency-audit`, consults `rust-core-optimization` when `@tearleads/core` is in scope, records architectural choices in [`decisions/`](decisions/README.md), and tracks multi-epoch `perf:sweep` and `perf:epoch record` / `analyze` checkpoints across `perf:canaries`, `perf:scenarios`, `perf:inventory`, `perf:plans`, `perf:reload`, `perf:realtime`, `perf:rotations`, `perf:baselines`, and `perf:hydration` |
+| `rust-core-optimization` | `perf:wasm-size` (`--symbols --diff`) for WASM section/crate/function size attribution under the 600 KB gzip ceiling; `perf:rust-native` (`bench:rust`, `profile:rust -- --duration-ms`) for native Rust latency, heap/peak-memory churn, and symbolicated CPU profiling; `perf:rust-core` (`--ffi-profile`, `--native`, `--record`) for WASM cold-init timing, JS vs Rust FFI breakdown, native AES-256-GCM/SQLite comparisons, and ledger checkpoints |
 | `protocol-efficiency-audit` | `perf:canaries --payload-audit [--stacks]` for app canary requests, wire bytes, WS hints, ceiling drift, and pane/field/echo attribution; `perf:scenarios --payload-audit` for multi-party `bob-and-alice` HTTP/409/payload traces; `perf:reload` (`--ack-delay-ms`, `--peer-edits`), `perf:hydration` (`--latency-ms`), `perf:rotations`, and `perf:baselines` (`--race`) for scaled reload, new-device folder pull, rotation/revocation, and unlink-rotation costs; `perf:inventory` for static route/table/field census; `perf:realtime` and `perf:realtime-contention` for the hub; `perf:provision`, `perf:seed --cloudflare`, and `perf:database` results for deployed costs |
-| `database-efficiency-audit` | `perf:canaries --statements --param-hash --client-statements`, `perf:scenarios --statements --param-hash --client-statements`, and `perf:statements` for API route/tx/lock-hold/pure-repeat and client SQLite baselines; `perf:plans` for Postgres generic-plan screening; `perf:inventory` for schema/index/unread-column census; `perf:realtime` and `perf:realtime-contention` for hub statements and stalls; `perf:reload`, `perf:hydration`, `perf:rotations`, and `perf:baselines` for scaled API and client SQLite statements/plans; `perf:database`, `perf:provision --cloudflare`, and `perf:seed --cloudflare` results for deployed costs |
+| `database-efficiency-audit` | `perf:canaries --statements --param-hash --client-statements`, `perf:scenarios --statements --param-hash --client-statements`, and `perf:statements` for API route/tx/lock-hold/pure-repeat and client SQLite baselines; `perf:plans` for Postgres generic-plan screening; `perf:inventory` for schema/index/unread-column census; `perf:realtime` and `perf:realtime-contention` for hub statements and stalls; `perf:reload`, `perf:hydration`, `perf:rotations`, and `perf:baselines` for scaled API and client SQLite statements/plans; `perf:rust-native -- --filter sqlite` and `perf:rust-core -- --native` for native `tearleads-sqlite` costs; `perf:database`, `perf:provision --cloudflare`, and `perf:seed --cloudflare` results for deployed costs |
 
 The audits run local tasks themselves. A task that touches a deployed tier
 (`perf:provision`, `perf:seed`, `perf:database`) creates accounts or a

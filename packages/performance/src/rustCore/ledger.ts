@@ -141,6 +141,7 @@ function validateRunEntry(entry: unknown, path: string): RustCoreRunEntry {
   const cpuRaw = Reflect.get(runtime, "cpu");
   const rawBytes = Reflect.get(wasm, "rawBytes");
   const gzipBytes = Reflect.get(wasm, "gzipBytes");
+  const initMsRaw = Reflect.get(wasm, "initMs");
   if (
     typeof bun !== "string" ||
     typeof platform !== "string" ||
@@ -149,6 +150,14 @@ function validateRunEntry(entry: unknown, path: string): RustCoreRunEntry {
     typeof gzipBytes !== "number"
   ) {
     throw new Error(`Malformed runtime/wasm metadata at ${path}`);
+  }
+  if (
+    initMsRaw !== undefined &&
+    (typeof initMsRaw !== "number" ||
+      !Number.isFinite(initMsRaw) ||
+      initMsRaw < 0)
+  ) {
+    throw new Error(`Malformed wasm.initMs at ${path}`);
   }
   return {
     id,
@@ -162,7 +171,11 @@ function validateRunEntry(entry: unknown, path: string): RustCoreRunEntry {
       arch,
       cpu: typeof cpuRaw === "string" && cpuRaw.length > 0 ? cpuRaw : null,
     },
-    wasm: { rawBytes, gzipBytes },
+    wasm: {
+      rawBytes,
+      gzipBytes,
+      ...(initMsRaw === undefined ? {} : { initMs: initMsRaw }),
+    },
     ...summarizeRunTotals(operations),
     suites,
     operations,

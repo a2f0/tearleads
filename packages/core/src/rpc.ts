@@ -8,9 +8,13 @@ import {
 } from "@bufbuild/protobuf";
 import {
   ErrorCode,
-  RpcRequestSchema,
   RpcResponseSchema,
 } from "./generated/tearleads/core/v1/rpc_pb";
+import {
+  encodeRpcRequestWire,
+  schemaMayContainBytes,
+  tryUnwrapRpcPayload,
+} from "./rpcWire";
 import type { CoreWasmTransport } from "./transport";
 
 export class TearleadsCoreError extends Error {
@@ -20,6 +24,22 @@ export class TearleadsCoreError extends Error {
     super(message);
     this.name = "TearleadsCoreError";
     this.code = code;
+  }
+}
+
+/**
+ * Rejects strings containing lone UTF-16 surrogates before Protobuf UTF-8
+ * encoding can silently replace them with U+FFFD and collapse distinct inputs.
+ */
+export function assertWellFormedString(
+  label: string,
+  value: string | undefined,
+): void {
+  if (value !== undefined && !value.isWellFormed()) {
+    throw new TearleadsCoreError(
+      ErrorCode.INVALID_ARGUMENT,
+      `${label} must be well-formed Unicode`,
+    );
   }
 }
 
@@ -57,6 +77,32 @@ function detachBytesFields(value: unknown): void {
   }
 }
 
+function unwrapRpcResponsePayload(
+  method: string,
+  responseBytes: Uint8Array,
+): Uint8Array {
+  const fastPayload = tryUnwrapRpcPayload(responseBytes);
+  if (fastPayload !== undefined) {
+    return fastPayload;
+  }
+  const response = fromBinary(RpcResponseSchema, responseBytes);
+  if (response.result.case === "error") {
+    throw new TearleadsCoreError(
+      response.result.value.code,
+      response.result.value.message,
+    );
+  }
+  if (response.result.case !== "payload") {
+    throw new TearleadsCoreError(
+      ErrorCode.INTERNAL,
+      `empty RPC response for ${method}`,
+    );
+  }
+  return response.result.value;
+}
+
+const READ_OPTIONS = { readUnknownFields: false } as const;
+
 /**
  * Executes a single unary Protobuf RPC synchronously across the WASM FFI
  * boundary, returning the decoded response message or throwing a structured
@@ -70,31 +116,17 @@ export function callCoreRpc<Req extends DescMessage, Resp extends DescMessage>(
   request?: MessageInitShape<Req>,
 ): MessageShape<Resp> {
   const payload = toBinary(requestSchema, create(requestSchema, request));
-  const envelope = toBinary(
-    RpcRequestSchema,
-    create(RpcRequestSchema, { method, payload }),
-  );
+  const envelope = encodeRpcRequestWire(method, payload);
   let responseBytes: Uint8Array | undefined;
   try {
     responseBytes = transport.dispatch(envelope);
-    const response = fromBinary(RpcResponseSchema, responseBytes);
-
-    if (response.result.case === "error") {
-      throw new TearleadsCoreError(
-        response.result.value.code,
-        response.result.value.message,
-      );
+    const responsePayload = unwrapRpcResponsePayload(method, responseBytes);
+    // Drop unknown fields so neither top-level nor nested messages can retain
+    // `$unknown[].data` subarray views into `responseBytes` after zeroization.
+    const decoded = fromBinary(responseSchema, responsePayload, READ_OPTIONS);
+    if (schemaMayContainBytes(responseSchema)) {
+      detachBytesFields(decoded);
     }
-
-    if (response.result.case !== "payload") {
-      throw new TearleadsCoreError(
-        ErrorCode.INTERNAL,
-        `empty RPC response for ${method}`,
-      );
-    }
-
-    const decoded = fromBinary(responseSchema, response.result.value);
-    detachBytesFields(decoded);
     return decoded;
   } finally {
     payload.fill(0);

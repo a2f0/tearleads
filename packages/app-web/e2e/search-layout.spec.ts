@@ -73,7 +73,7 @@ async function openSearch(page: Page, host: Host): Promise<Locator> {
     scope.getByRole("button", { name: /^Current folder \(/ }),
   ).toBeEnabled({ timeout: 30_000 });
   await expect(
-    scope.getByRole("heading", { name: "Search local documents" }),
+    scope.getByRole("heading", { name: "Search workspace" }),
   ).toBeVisible({ timeout: 30_000 });
   await settleAnimations(page);
   return scope;
@@ -177,7 +177,7 @@ for (const host of ["window", "tablet", "phone"] as const) {
     });
     await searchBox.fill("nonexistent-document-query-xyz");
     await expect(
-      scope.getByRole("heading", { name: "No matching documents" }),
+      scope.getByRole("heading", { name: "No matches" }),
     ).toBeVisible({ timeout: 30_000 });
     await settleAnimations(page);
 

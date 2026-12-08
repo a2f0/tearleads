@@ -122,3 +122,16 @@ live in [`@tearleads/app-domain`](../app-domain/README.md) so the
 pulling in React or product UI. In the dual-pane demo profile, enabling peer
 folder sharing in the Seed tab also admits the verified peer to the owner's
 personal organization Members group when not already present.
+
+On the web app the Seed tab also offers the accounts the CLI derives from the
+owner's key: the Family roster that `seed --roster` adds (four member accounts,
+their group's folder grant, and their additions to the shared notes and
+files), and the collaborator that `seed-sync-refusals` uses to share the
+Read-Only Shared Refusals folder read-only. Each is an opt-in that starts
+unchecked and says how many accounts it creates on the server. Every account
+registers under the legal terms this page agreed to, so the opt-ins wait for
+that agreement. A derived account signs in beside the page's own session, over
+an in-memory database in a SQLite worker of its own; the native shells reuse
+one database worker and cannot start another, so they offer neither. A member
+signs in once for their identity link and every addition, and each session is
+revoked when the seed is done with it.

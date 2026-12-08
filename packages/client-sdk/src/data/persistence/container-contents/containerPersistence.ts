@@ -53,6 +53,10 @@ const containerDisplayName = sql<string>`COALESCE(
     CASE WHEN ${containers.parentId} IS NULL THEN '/' ELSE 'Untitled' END
   )`;
 
+export function getContainerDisplayNameSql(containerAlias: string): string {
+  return `COALESCE(${containerAlias}.display_name, CASE WHEN ${containerAlias}.parent_id IS NULL THEN '/' ELSE 'Untitled' END)`;
+}
+
 interface SelectedContainerRecord {
   effectiveAccessLevel: string | null;
   id: string | null;

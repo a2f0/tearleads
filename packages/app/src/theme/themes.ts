@@ -8,7 +8,9 @@ import type { ThemeDefinition } from "@tearleads/windowing";
 //   1. Add a `:root[data-theme="<id>"]` token block to @tearleads/ui — in
 //      packages/ui/src/styles.css, or a companion `styles.<id>.css` imported by
 //      TearleadsFrame when styles.css is at its size budget (as Dusk is).
-//   2. Add its id/label/scheme to APP_THEMES below (and to the ThemeId union).
+//   2. Add its calendar palette block to packages/ui/src/styles.calendar.css
+//      (without one, the theme inherits Light's fills and text).
+//   3. Add its id/label/scheme to APP_THEMES below (and to the ThemeId union).
 // A host profile offers these themes (see AppHostProfile.themes); the windowing
 // package's provider and switch read the list, and the few surfaces that depend
 // on light-vs-dark (shadow depth, status-glyph hues, the native status bar) key

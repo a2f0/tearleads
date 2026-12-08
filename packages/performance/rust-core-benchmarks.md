@@ -6,23 +6,36 @@ migration slice. It records the committed
 [benchmark ledger](results/rust-core/benchmarks.json) that the
 [metrics site](../metrics/README.md) renders as its Rust / WASM Core tab.
 
-Build the WASM core first: the run reads its size and calls it.
+Build the WASM core (and native library for `--native`) first: the run reads
+the WASM artifact's size, times cold instantiation (`WebAssembly.Module` +
+`initSync`), and calls it.
 
 ```sh
 bun run --cwd packages/core build
-bun run perf:rust-core --samples 3
-bun run perf:rust-core --suite hash --suite envelope
-bun run perf:rust-core --record --id <NNN-name> --label '<what changed>' \
+bun run perf:rust-core -- --samples 3
+bun run perf:rust-core -- --suite hash --suite envelope
+bun run perf:rust-core -- --native --suite hash --suite client-engine
+bun run perf:rust-core -- --ffi-profile --native --samples 5
+bun run perf:rust-core -- --record --id <NNN-name> --label '<what changed>' \
   --pr <merged-pr-number>
 ```
 
 | Flag | Meaning |
 | --- | --- |
 | `--samples <n>` | Timed batches per operation; the median is recorded. Default 7. |
-| `--suite <id>` | Run only this suite; repeat for several. Not with `--record`. |
+| `--suite <id>` | Run only this suite; repeat for several. Not with `--record` or `--ffi-profile`. |
+| `--native` | Also benchmark `@tearleads/core/native` (`bun:ffi` RPC transport, direct AES-256-GCM vs WebCrypto/WASM, and native `tearleads-sqlite`). Requires `bun run --cwd packages/core build:native`. Not with `--record`. |
+| `--ffi-profile` | Measure WASM cold-init breakdown (`compileMs` + `instantiateMs`) and decompose `callCoreRpc` latency into `Dispatch+Rust` vs `JS Wrapper` across 7 representative operations (combine with `--native` to compare both transports). Not with `--record` or `--suite`. |
 | `--record` | Append the run to the ledger. Needs `--id` and `--label`, and measures every suite. |
 | `--id`, `--label`, `--pr` | The recorded checkpoint's id, description, and merged pull request. |
 | `--output <path>` | Read and write another ledger file. |
+
+Companion Rust/WASM profiling commands live in [`@tearleads/core`](../core/README.md#commands):
+`bun run perf:wasm-size` (`--symbols --top 40 --out <path> --diff <base.json>`)
+attributes WASM binary sections and crate/function code size against the
+`600,000 B` gzip budget, and `bun run perf:rust-native` (`bench:rust` /
+`profile:rust`) measures pure native Rust latency and per-operation heap churn
+(`Allocs/op`, `Alloc B/op`, `Peak Live B`).
 
 There is no backend flag. Each operation declares its backend in its suite
 file, which is the source of truth.
@@ -47,6 +60,7 @@ cross-checks them (a published test vector, a round trip, or agreement with
 | `keying-container` | 3B `ContainerKeyingService` | [`keyingContainer.ts`](src/rustCore/suites/keyingContainer.ts) |
 | `keying-principal` | 3C `PrincipalKeyingService` | [`keyingPrincipal.ts`](src/rustCore/suites/keyingPrincipal.ts) |
 | `keying-user-device` | 3D `UserDeviceStateService` | [`keyingUserDevice.ts`](src/rustCore/suites/keyingUserDevice.ts) |
+| `client-engine` | 2.0 `ClientEngineService` and `ViewModelService` | [`clientEngine.ts`](src/rustCore/suites/clientEngine.ts) |
 
 The keying suites build their signed artifacts from the test fixtures
 `@tearleads/crypto` exports. Verifiers that remember accepted signatures are
@@ -56,7 +70,10 @@ timed at first sight: the suite clears those
 ## What a run records
 
 Every operation records `activeCryptoMs`, the latency of the `@tearleads/crypto`
-export the product calls. The other figures depend on how far it has migrated:
+export the product calls. Each run also records `wasm.rawBytes`,
+`wasm.gzipBytes`, and optional machine-local `wasm.initMs` (median cold
+`new WebAssembly.Module` + `initSync` duration). The other figures depend on
+how far it has migrated:
 
 | Operation state | In the suite spec | Recorded |
 | --- | --- | --- |

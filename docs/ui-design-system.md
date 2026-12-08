@@ -126,7 +126,10 @@ overlays, and motion. Rules:
   [`packages/app/src/theme/themes.ts`](../packages/app/src/theme/themes.ts)
   (Dark, Light, and Dusk, in switcher cycle order; Dusk's block lives in the
   companion [`styles.dusk.css`](../packages/ui/src/styles.dusk.css)), which each
-  host profile offers; the windowing package's
+  host profile offers. Each theme also declares a calendar palette in
+  [`styles.calendar.css`](../packages/ui/src/styles.calendar.css): eight event
+  fills plus the text color set on them, at 4.5:1 or better. The windowing
+  package's
   [`ThemeProvider`](../packages/windowing/src/theme/ThemeProvider.tsx) stamps
   `<html data-theme>` and `<html data-theme-scheme>` (`light` | `dark`). A rule
   that only cares whether surfaces are dark keys off the scheme, never a theme

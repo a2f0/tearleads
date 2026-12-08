@@ -21,7 +21,9 @@ export const SEED_RUN_PHASES = [
   "account-ready",
   "root-documents-done",
   "peer-admitted",
+  "roster-done",
   "folders-done",
+  "collaborator-done",
   "remote-fixtures-done",
   "local-fixtures-done",
   "refreshing",
@@ -57,9 +59,12 @@ export const SEED_FAILURE_REASONS = [
   "attachment-verify",
   "folder-create",
   "identity-changed",
+  "member-edit",
   "other",
   "peer-share",
+  "roster",
   "scope-changed",
+  "seed-account",
   "sync-timeout",
   "wrong-org",
 ] as const;
@@ -91,6 +96,19 @@ const FAILURE_PREFIXES: ReadonlyArray<readonly [string, SeedFailureReason]> = [
   ["Failed to create the Contacts system container.", "folder-create"],
   ["Could not share seeded folder with peer.", "peer-share"],
   [
+    "Could not share the read-only refusal folder with the signed-in account.",
+    "peer-share",
+  ],
+  ["The API did not register a seed account.", "seed-account"],
+  ["The API refused to sign in a seed account.", "seed-account"],
+  ["Could not revoke a seed account's session", "seed-account"],
+  ["The API did not return a seed account's organization.", "seed-account"],
+  ["Could not add ", "roster"],
+  ["Could not share the folder with ", "roster"],
+  ["Could not read the organization's groups.", "roster"],
+  ["The group ", "roster"],
+  ["Roster seeding requires a signed-in organization.", "roster"],
+  [
     "Could not load the personal organization directory to share folders with peer.",
     "peer-share",
   ],
@@ -116,8 +134,8 @@ const FAILURE_REASON_FRAGMENT = SEED_FAILURE_REASONS.join("|");
 export const SEED_RUN_TRACE_FRAGMENT = [
   `seed run=\\d+ kind=(?:${KIND_FRAGMENT}) phase=(?:${PHASE_FRAGMENT})`,
   `seed run=\\d+ kind=(?:${KIND_FRAGMENT}) expected-failure reason=(?:${EXPECTED_FAILURE_FRAGMENT})`,
-  `seed run=\\d+ kind=continuity summary synced=\\d+ purged=\\d+ folders=\\d+ shared=\\d+ left=\\d+`,
-  `seed run=\\d+ kind=sync-refusals summary remote=(?:true|false) fixtures=\\d+`,
+  `seed run=\\d+ kind=continuity summary synced=\\d+ purged=\\d+ folders=\\d+ shared=\\d+ left=\\d+ members=\\d+ additions=\\d+`,
+  `seed run=\\d+ kind=sync-refusals summary remote=(?:true|false) collaborator=(?:true|false) fixtures=\\d+`,
   `seed run=\\d+ kind=(?:${KIND_FRAGMENT}) result=(?:completed|cancelled) durationMs=\\d+`,
   `seed run=\\d+ kind=(?:${KIND_FRAGMENT}) result=failed reason=(?:${FAILURE_REASON_FRAGMENT}) durationMs=\\d+`,
 ]
@@ -132,14 +150,19 @@ export const SEED_RUN_TRACE_PATTERN = new RegExp(
 
 export type SeedRunSummary =
   | {
+      /** Lines and file additions roster members made in this run. */
+      readonly additions: number;
       readonly folders: number;
       readonly kind: "continuity";
       readonly left: number;
+      /** Roster members; 0 when the run seeded no roster. */
+      readonly members: number;
       readonly purged: number;
       readonly shared: number;
       readonly synced: number;
     }
   | {
+      readonly collaborator: boolean;
       readonly fixtures: number;
       readonly kind: "sync-refusals";
       readonly remote: boolean;
@@ -175,6 +198,13 @@ export function classifySeedFailureReason(error: unknown): SeedFailureReason {
   ) {
     return "wrong-org";
   }
+  // A member's failed addition names the member first.
+  if (
+    message.includes(" could not open ") ||
+    message.includes(" could not add to ")
+  ) {
+    return "member-edit";
+  }
   return "other";
 }
 
@@ -206,12 +236,12 @@ export function createSeedRunTraceEmitter(input: {
     summary(summary) {
       if (summary.kind === "continuity") {
         input.emit(
-          `seed run=${safeNonNegativeInt(input.runId)} kind=continuity summary synced=${safeNonNegativeInt(summary.synced)} purged=${safeNonNegativeInt(summary.purged)} folders=${safeNonNegativeInt(summary.folders)} shared=${safeNonNegativeInt(summary.shared)} left=${safeNonNegativeInt(summary.left)}`,
+          `seed run=${safeNonNegativeInt(input.runId)} kind=continuity summary synced=${safeNonNegativeInt(summary.synced)} purged=${safeNonNegativeInt(summary.purged)} folders=${safeNonNegativeInt(summary.folders)} shared=${safeNonNegativeInt(summary.shared)} left=${safeNonNegativeInt(summary.left)} members=${safeNonNegativeInt(summary.members)} additions=${safeNonNegativeInt(summary.additions)}`,
         );
         return;
       }
       input.emit(
-        `seed run=${safeNonNegativeInt(input.runId)} kind=sync-refusals summary remote=${summary.remote} fixtures=${safeNonNegativeInt(summary.fixtures)}`,
+        `seed run=${safeNonNegativeInt(input.runId)} kind=sync-refusals summary remote=${summary.remote} collaborator=${summary.collaborator} fixtures=${safeNonNegativeInt(summary.fixtures)}`,
       );
     },
   };

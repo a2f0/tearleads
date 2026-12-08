@@ -1,5 +1,6 @@
 import type {
   ContainerNode,
+  DocumentSearchItemKind,
   DocumentSearchScope,
   DocumentSearchSortKey,
   StoredDocumentKind,
@@ -16,7 +17,10 @@ import type {
   SearchScopeEvent,
   SearchScopeState,
 } from "../model/searchStateMachine";
-import { ALL_DOCUMENT_TYPES_FILTER } from "../results/SearchToolbar";
+import {
+  ALL_DOCUMENT_TYPES_FILTER,
+  FOLDER_ITEM_TYPE_FILTER,
+} from "../results/SearchToolbar";
 import {
   formatSearchRouteSegments,
   parseSearchRouteSegments,
@@ -174,17 +178,38 @@ function useDerivedSearchScope(params: {
     };
   }, [params.scopeState, params.trashContainerIds]);
 
-  const documentKindsFilterList = useMemo<
-    ReadonlyArray<StoredDocumentKind> | undefined
-  >(
-    () =>
-      params.documentKindFilter === ALL_DOCUMENT_TYPES_FILTER
-        ? undefined
-        : [params.documentKindFilter],
-    [params.documentKindFilter],
-  );
+  const { documentKindsFilterList, itemKindsFilterList } = useMemo<{
+    readonly documentKindsFilterList:
+      | ReadonlyArray<StoredDocumentKind>
+      | undefined;
+    readonly itemKindsFilterList:
+      | ReadonlyArray<DocumentSearchItemKind>
+      | undefined;
+  }>(() => {
+    if (params.documentKindFilter === ALL_DOCUMENT_TYPES_FILTER) {
+      return {
+        documentKindsFilterList: undefined,
+        itemKindsFilterList: undefined,
+      };
+    }
+    if (params.documentKindFilter === FOLDER_ITEM_TYPE_FILTER) {
+      return {
+        documentKindsFilterList: undefined,
+        itemKindsFilterList: ["container"],
+      };
+    }
+    return {
+      documentKindsFilterList: [params.documentKindFilter],
+      itemKindsFilterList: ["document"],
+    };
+  }, [params.documentKindFilter]);
 
-  return { ...presentation, documentKindsFilterList, searchScope };
+  return {
+    ...presentation,
+    documentKindsFilterList,
+    itemKindsFilterList,
+    searchScope,
+  };
 }
 
 function useSearchScopeActions(params: {
@@ -342,6 +367,7 @@ export function useSearchScopeState() {
     historyEntryKey,
     includeSubfolders: state.scopeState.includeSubfolders,
     includeTrash: state.scopeState.includeTrash,
+    itemKindsFilterList: derived.itemKindsFilterList,
     nodesById: folders.nodesById,
     query: state.query,
     restoredSnapshot: state.restoredSnapshot,

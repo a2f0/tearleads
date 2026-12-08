@@ -131,14 +131,10 @@ function CalendarSearchResultRowButton(params: {
         data-keyboard-item-key={occurrence.occurrenceKey}
         onClick={() => onSelectMatch(match)}
         onKeyDown={onKeyDown}
+        style={{ backgroundColor: match.colorCssVar }}
         tabIndex={0}
         type="button"
       >
-        <span
-          aria-hidden="true"
-          className="calendar-agenda-accent"
-          style={{ backgroundColor: match.colorCssVar }}
-        />
         <span className="calendar-agenda-time calendar-search-when">
           {dateText ? (
             <span className="calendar-search-when-date">{dateText}</span>

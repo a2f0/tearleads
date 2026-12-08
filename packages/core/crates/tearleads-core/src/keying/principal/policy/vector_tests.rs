@@ -28,11 +28,17 @@ fn grant<'t>(grant: &PrincipalContainerGrant<'t>) -> Draft<'t> {
 }
 
 fn projection<'t>(entry: &PolicyChainEntry<'t>) -> Draft<'t> {
-    Draft::Array(entry.projection.iter().map(member).collect())
+    let EntryProjection::Inline { members, .. } = &entry.projection else {
+        panic!("expected inline projection");
+    };
+    Draft::Array(members.iter().map(member).collect())
 }
 
 fn grants<'t>(entry: &PolicyChainEntry<'t>) -> Draft<'t> {
-    Draft::Array(entry.grants.iter().map(grant).collect())
+    let EntryGrants::Inline { grants, .. } = &entry.grants else {
+        panic!("expected inline grants");
+    };
+    Draft::Array(grants.iter().map(grant).collect())
 }
 
 /// Stands in for the signature mathematics, as the vector test's stand-in
@@ -103,18 +109,20 @@ pub(super) fn chain_input<'t: 'k, 'k>(
     });
     PolicyChainInput {
         previous_states: policy.get("previousStates"),
-        current: PolicyChainEntryInput {
-            state: policy.get("currentState"),
-            projection: policy.get("currentProjection"),
-            grants: policy.get("currentGrants"),
-        },
+        current: PolicyChainEntryInput::inline(
+            policy.get("currentState"),
+            policy.get("currentProjection"),
+            policy.get("currentGrants"),
+        ),
         signers: get("signerPublicKeys"),
         signer_public_keys: keys,
+        detached_signer_keys: None,
         external_authority: get("externalAuthority"),
         expected_reference: get("expectedReference"),
         local_checkpoint: get("localCheckpoint"),
         current_artifacts: payload.map(|payload| PolicyCurrentArtifacts {
             payload_ciphertext: Some(payload),
+            detached_payload_hash: None,
             member_envelopes: policy.get("currentMemberEnvelopes"),
         }),
     }

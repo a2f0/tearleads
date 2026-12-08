@@ -99,7 +99,10 @@ export type {
   DocumentList,
   DocumentSearchBackfillProgress,
   DocumentSearchBackfillStatus,
+  DocumentSearchContainerRow,
+  DocumentSearchDocumentRow,
   DocumentSearchInput,
+  DocumentSearchItemKind,
   DocumentSearchMatchField,
   DocumentSearchResult,
   DocumentSearchResultRow,
@@ -557,6 +560,7 @@ export {
   DocumentContainerProjectionRepository,
   defaultContainerContentsPersistence,
   deriveContainerSystemSlot,
+  ensureContainerSearchSchema,
   listBlobInfo,
   listLocalCalendarSources,
   loadContainerInfo,
@@ -565,6 +569,7 @@ export {
   queryLocalCalendarItems,
   searchLocalCalendarItems,
   searchLocalDocuments,
+  syncContainerSearchIndex,
   syncedContainerDocumentObjectSyncState,
 } from "./workflows/container-contents";
 export type {

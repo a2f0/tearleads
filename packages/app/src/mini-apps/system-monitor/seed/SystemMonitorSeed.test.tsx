@@ -8,12 +8,17 @@ import {
   PANE_ASYNC_TEST_TIMEOUT_MS,
   renderPane,
 } from "../../../../test/helpers/paneTestUtils";
+import { LEGAL_TERMS_AGREEMENT_LABEL } from "../../../components/identity/legal-terms/LegalTermsAgreementPanel";
 import { APP_HOST_PROFILES } from "../../../host/AppHostConfig";
+import { createLegalTermsAgreementStore } from "../../../identity/legalTermsAgreement";
 
 afterEach(async () => {
   await cleanupPaneTestEnvironment();
   window.history.replaceState(null, "", "/");
 }, MOCK_SERVER_RESET_TIMEOUT_MS);
+
+const FAMILY_ROSTER = /Also seed the Family roster/;
+const DERIVED_COLLABORATOR = /Also have a derived collaborator share/;
 
 async function clickWindowViewMenuItem(
   view: ReturnType<typeof renderPane>,
@@ -54,6 +59,10 @@ test(
       ).disabled,
     ).toBe(true);
     expect(view.getByText("Sync Refusals & Recovery Fixtures")).toBeTruthy();
+    // This host cannot sign in derived accounts, so it offers neither.
+    expect(view.queryByRole("checkbox", { name: DERIVED_COLLABORATOR })).toBe(
+      null,
+    );
 
     const confirmCheckbox = view.getByRole("checkbox", {
       name: /I understand these developer fixtures modify this account/i,
@@ -187,6 +196,103 @@ test(
     );
     expect(
       view.queryByText(/Seeded sync-refusal fixtures \(16 local fixtures\)/),
+    ).toBeNull();
+
+    view.unmount();
+  },
+  PANE_ASYNC_TEST_TIMEOUT_MS,
+);
+
+test(
+  "a host that signs in derived accounts offers them unchecked, saying how many accounts each creates",
+  async () => {
+    const hostConfig = createTestHostConfig({
+      autoProvisionIdentity: true,
+      profile: APP_HOST_PROFILES.demo,
+    }).withOverrides({
+      continuityAssetsUrl: "/continuity",
+      createSeedAccountSQLiteRuntime: () => {
+        throw new Error("Opening the Seed tab starts no seed account.");
+      },
+    });
+    const view = renderPane({ hostConfig, pinSystemMonitor: false });
+
+    openSystemMonitor(view);
+    fireEvent.click(await view.findByRole("tab", { name: "Seed" }));
+
+    const roster = view.getByRole("checkbox", {
+      name: FAMILY_ROSTER,
+    }) as HTMLInputElement;
+    const collaborator = view.getByRole("checkbox", {
+      name: DERIVED_COLLABORATOR,
+    }) as HTMLInputElement;
+    expect(roster.checked).toBe(false);
+    expect(collaborator.checked).toBe(false);
+    expect(view.getByText(/creates 4 derived member accounts/)).toBeTruthy();
+    expect(view.getByText(/creates 1 account on this server/)).toBeTruthy();
+
+    view.unmount();
+  },
+  PANE_ASYNC_TEST_TIMEOUT_MS,
+);
+
+test(
+  "derived accounts wait for the page's legal terms agreement",
+  async () => {
+    // A fresh page that has not agreed, and keeps no agreement on the device.
+    const legalTermsAgreement = createLegalTermsAgreementStore(null);
+    const hostConfig = createTestHostConfig({
+      autoProvisionIdentity: true,
+    }).withOverrides({
+      createSeedAccountSQLiteRuntime: () => {
+        throw new Error("Opening the Seed tab starts no seed account.");
+      },
+    });
+    const view = renderPane({
+      hostConfig,
+      legalTermsAgreement,
+      pinSystemMonitor: false,
+    });
+
+    openSystemMonitor(view);
+    await view.findByRole("tab", { name: "Logs" });
+    await clickWindowViewMenuItem(view, "Enable Developer Mode");
+    fireEvent.click(await view.findByRole("tab", { name: "Seed" }));
+
+    const collaborator = view.getByRole("checkbox", {
+      name: DERIVED_COLLABORATOR,
+    }) as HTMLInputElement;
+    expect(collaborator.disabled).toBe(true);
+    expect(
+      view.getByText(
+        "Agree to the Privacy Policy and Terms of Service before seeding accounts.",
+      ),
+    ).toBeTruthy();
+
+    // The page agrees from the Seed tab, through the terms themselves.
+    fireEvent.click(view.getByRole("button", { name: "Review the Terms" }));
+    fireEvent.click(
+      await view.findByRole("checkbox", { name: LEGAL_TERMS_AGREEMENT_LABEL }),
+    );
+    fireEvent.click(view.getByRole("button", { name: "Continue" }));
+    expect(legalTermsAgreement.agreedVersion).not.toBeNull();
+    await waitFor(
+      () => {
+        expect(
+          (
+            view.getByRole("checkbox", {
+              name: DERIVED_COLLABORATOR,
+            }) as HTMLInputElement
+          ).disabled,
+        ).toBe(false);
+      },
+      { timeout: PANE_ASYNC_TEST_TIMEOUT_MS },
+    );
+    expect(view.queryByRole("button", { name: "Review the Terms" })).toBeNull();
+    expect(
+      view.queryByText(
+        "Agree to the Privacy Policy and Terms of Service before seeding accounts.",
+      ),
     ).toBeNull();
 
     view.unmount();
