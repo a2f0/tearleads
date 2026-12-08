@@ -1,10 +1,11 @@
 //! Protobuf RPC handler for `tearleads.viewmodels.v1.ViewModelService`.
 
 use tearleads_proto::viewmodels::v1::{
-    CreateViewModelSessionRequest, CreateViewModelSessionResponse, DisposeViewModelSessionRequest,
-    DisposeViewModelSessionResponse, ListSliceRevisionsRequest, ListSliceRevisionsResponse,
-    SliceId as ProtoSliceId, SliceRevision as ProtoSliceRevision, TouchSlicesRequest,
-    TouchSlicesResponse, ViewModelServiceHandler,
+    CreateViewModelSessionRequest, CreateViewModelSessionResponse, DisposeScopeSessionsRequest,
+    DisposeScopeSessionsResponse, DisposeViewModelSessionRequest, DisposeViewModelSessionResponse,
+    ListSliceRevisionsRequest, ListSliceRevisionsResponse, SliceId as ProtoSliceId,
+    SliceRevision as ProtoSliceRevision, TouchSlicesRequest, TouchSlicesResponse,
+    ViewModelServiceHandler,
 };
 
 use crate::ViewModelError;
@@ -13,6 +14,15 @@ use crate::store::with_global_registry;
 
 pub(super) struct ViewModelHandler;
 
+fn require_scope_key(scope_key: &str) -> Result<(), ViewModelError> {
+    if scope_key.trim().is_empty() {
+        return Err(ViewModelError::InvalidArgument(
+            "scope_key must not be empty".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
 impl ViewModelServiceHandler for ViewModelHandler {
     type Error = ViewModelError;
 
@@ -20,11 +30,7 @@ impl ViewModelServiceHandler for ViewModelHandler {
         &self,
         request: CreateViewModelSessionRequest,
     ) -> Result<CreateViewModelSessionResponse, Self::Error> {
-        if request.scope_key.trim().is_empty() {
-            return Err(ViewModelError::InvalidArgument(
-                "scope_key must not be empty".to_owned(),
-            ));
-        }
+        require_scope_key(&request.scope_key)?;
         let session = with_global_registry(|registry| registry.create(request.scope_key))?;
         Ok(CreateViewModelSessionResponse {
             session_id: session.id,
@@ -36,17 +42,32 @@ impl ViewModelServiceHandler for ViewModelHandler {
         &self,
         request: DisposeViewModelSessionRequest,
     ) -> Result<DisposeViewModelSessionResponse, Self::Error> {
-        let disposed = with_global_registry(|registry| Ok(registry.dispose(request.session_id)))?;
+        require_scope_key(&request.scope_key)?;
+        let disposed = with_global_registry(|registry| {
+            Ok(registry.dispose(request.session_id, &request.scope_key))
+        })?;
         Ok(DisposeViewModelSessionResponse { disposed })
+    }
+
+    fn dispose_scope_sessions(
+        &self,
+        request: DisposeScopeSessionsRequest,
+    ) -> Result<DisposeScopeSessionsResponse, Self::Error> {
+        require_scope_key(&request.scope_key)?;
+        let disposed_count =
+            with_global_registry(|registry| Ok(registry.dispose_scope(&request.scope_key)))?;
+        let disposed_count = u32::try_from(disposed_count).unwrap_or(u32::MAX);
+        Ok(DisposeScopeSessionsResponse { disposed_count })
     }
 
     fn list_slice_revisions(
         &self,
         request: ListSliceRevisionsRequest,
     ) -> Result<ListSliceRevisionsResponse, Self::Error> {
+        require_scope_key(&request.scope_key)?;
         let revisions = with_global_registry(|registry| {
             let session = registry
-                .get(request.session_id)
+                .get(request.session_id, &request.scope_key)
                 .ok_or(ViewModelError::SessionNotFound(request.session_id))?;
             Ok(session.all_revisions())
         })?;
@@ -60,13 +81,14 @@ impl ViewModelServiceHandler for ViewModelHandler {
         &self,
         request: TouchSlicesRequest,
     ) -> Result<TouchSlicesResponse, Self::Error> {
+        require_scope_key(&request.scope_key)?;
         let mut slices = Vec::with_capacity(request.slices.len());
         for raw_slice in request.slices {
             slices.push(parse_slice_id(raw_slice)?);
         }
         let dirty = with_global_registry(|registry| {
             let session = registry
-                .get_mut(request.session_id)
+                .get_mut(request.session_id, &request.scope_key)
                 .ok_or(ViewModelError::SessionNotFound(request.session_id))?;
             Ok(session.mark_dirty(&slices))
         })?;

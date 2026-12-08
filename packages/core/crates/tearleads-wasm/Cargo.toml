@@ -12,12 +12,12 @@ repository.workspace = true
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-tearleads-client = { path = "../tearleads-client" }
 tearleads-core = { path = "../tearleads-core" }
-tearleads-proto = { path = "../tearleads-proto" }
-tearleads-viewmodels = { path = "../tearleads-viewmodels" }
+tearleads-ffi = { path = "../tearleads-ffi" }
 wasm-bindgen.workspace = true
-zeroize.workspace = true
+
+[dev-dependencies]
+tearleads-proto = { path = "../tearleads-proto" }
 
 [lints]
 workspace = true

@@ -3,8 +3,8 @@
 /* eslint-disable */
 
 import type { MessageInitShape } from "@bufbuild/protobuf";
-import type { CreateViewModelSessionResponse, DisposeViewModelSessionResponse, ListSliceRevisionsResponse, TouchSlicesResponse } from "./viewmodel_pb";
-import { CreateViewModelSessionRequestSchema, CreateViewModelSessionResponseSchema, DisposeViewModelSessionRequestSchema, DisposeViewModelSessionResponseSchema, ListSliceRevisionsRequestSchema, ListSliceRevisionsResponseSchema, TouchSlicesRequestSchema, TouchSlicesResponseSchema } from "./viewmodel_pb";
+import type { CreateViewModelSessionResponse, DisposeScopeSessionsResponse, DisposeViewModelSessionResponse, ListSliceRevisionsResponse, TouchSlicesResponse } from "./viewmodel_pb";
+import { CreateViewModelSessionRequestSchema, CreateViewModelSessionResponseSchema, DisposeScopeSessionsRequestSchema, DisposeScopeSessionsResponseSchema, DisposeViewModelSessionRequestSchema, DisposeViewModelSessionResponseSchema, ListSliceRevisionsRequestSchema, ListSliceRevisionsResponseSchema, TouchSlicesRequestSchema, TouchSlicesResponseSchema } from "./viewmodel_pb";
 import type { CoreWasmTransport } from "../../../../transport";
 import { callCoreRpc } from "../../../../rpc";
 
@@ -16,6 +16,7 @@ import { callCoreRpc } from "../../../../rpc";
 export interface ViewModelServiceClient {
   readonly createViewModelSession: (request?: MessageInitShape<typeof CreateViewModelSessionRequestSchema>) => CreateViewModelSessionResponse;
   readonly disposeViewModelSession: (request?: MessageInitShape<typeof DisposeViewModelSessionRequestSchema>) => DisposeViewModelSessionResponse;
+  readonly disposeScopeSessions: (request?: MessageInitShape<typeof DisposeScopeSessionsRequestSchema>) => DisposeScopeSessionsResponse;
   readonly listSliceRevisions: (request?: MessageInitShape<typeof ListSliceRevisionsRequestSchema>) => ListSliceRevisionsResponse;
   readonly touchSlices: (request?: MessageInitShape<typeof TouchSlicesRequestSchema>) => TouchSlicesResponse;
 }
@@ -27,6 +28,9 @@ export function createViewModelServiceClient(transport: CoreWasmTransport): View
     },
     disposeViewModelSession(request) {
       return callCoreRpc(transport, "tearleads.viewmodels.v1.ViewModelService/DisposeViewModelSession", DisposeViewModelSessionRequestSchema, DisposeViewModelSessionResponseSchema, request);
+    },
+    disposeScopeSessions(request) {
+      return callCoreRpc(transport, "tearleads.viewmodels.v1.ViewModelService/DisposeScopeSessions", DisposeScopeSessionsRequestSchema, DisposeScopeSessionsResponseSchema, request);
     },
     listSliceRevisions(request) {
       return callCoreRpc(transport, "tearleads.viewmodels.v1.ViewModelService/ListSliceRevisions", ListSliceRevisionsRequestSchema, ListSliceRevisionsResponseSchema, request);

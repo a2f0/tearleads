@@ -119,21 +119,43 @@ impl SessionRegistry {
         Ok(session)
     }
 
-    /// Disposes the session with `session_id`, returning `true` if it existed.
-    pub fn dispose(&mut self, session_id: u64) -> bool {
-        self.sessions.remove(&session_id).is_some()
+    /// Disposes the session with `session_id` only if it belongs to `scope_key`,
+    /// returning `true` if a matching session was removed.
+    pub fn dispose(&mut self, session_id: u64, scope_key: &str) -> bool {
+        if self
+            .sessions
+            .get(&session_id)
+            .is_some_and(|session| session.scope_key == scope_key)
+        {
+            self.sessions.remove(&session_id);
+            return true;
+        }
+        false
     }
 
-    /// Looks up a session by id.
-    #[must_use]
-    pub fn get(&self, session_id: u64) -> Option<&ViewModelSession> {
-        self.sessions.get(&session_id)
+    /// Disposes every active session owned by `scope_key` and returns the count
+    /// removed.
+    pub fn dispose_scope(&mut self, scope_key: &str) -> usize {
+        let before = self.sessions.len();
+        self.sessions
+            .retain(|_, session| session.scope_key != scope_key);
+        before.saturating_sub(self.sessions.len())
     }
 
-    /// Looks up a mutable session by id.
+    /// Looks up a session by id and owning `scope_key`.
     #[must_use]
-    pub fn get_mut(&mut self, session_id: u64) -> Option<&mut ViewModelSession> {
-        self.sessions.get_mut(&session_id)
+    pub fn get(&self, session_id: u64, scope_key: &str) -> Option<&ViewModelSession> {
+        self.sessions
+            .get(&session_id)
+            .filter(|session| session.scope_key == scope_key)
+    }
+
+    /// Looks up a mutable session by id and owning `scope_key`.
+    #[must_use]
+    pub fn get_mut(&mut self, session_id: u64, scope_key: &str) -> Option<&mut ViewModelSession> {
+        self.sessions
+            .get_mut(&session_id)
+            .filter(|session| session.scope_key == scope_key)
     }
 
     /// Number of currently active sessions.

@@ -90,14 +90,39 @@ pub trait StoragePort {
     /// on other execution failures.
     fn exec(&mut self, query: &SqlQuery) -> Result<SqlQueryResult, PortError>;
 
-    /// Executes a sequence of statements atomically inside a transaction.
+    /// Executes a sequence of statements atomically inside a `BEGIN` / `COMMIT`
+    /// transaction, issuing `ROLLBACK` if any statement fails.
     ///
     /// # Errors
     /// Returns the first statement error after attempting rollback.
     fn exec_batch(&mut self, queries: &[SqlQuery]) -> Result<Vec<SqlQueryResult>, PortError> {
+        let begin = SqlQuery {
+            sql: "BEGIN".to_owned(),
+            bindings: Vec::new(),
+        };
+        let commit = SqlQuery {
+            sql: "COMMIT".to_owned(),
+            bindings: Vec::new(),
+        };
+        let rollback = SqlQuery {
+            sql: "ROLLBACK".to_owned(),
+            bindings: Vec::new(),
+        };
+
+        self.exec(&begin)?;
         let mut results = Vec::with_capacity(queries.len());
         for query in queries {
-            results.push(self.exec(query)?);
+            match self.exec(query) {
+                Ok(result) => results.push(result),
+                Err(err) => {
+                    let _ = self.exec(&rollback);
+                    return Err(err);
+                }
+            }
+        }
+        if let Err(err) = self.exec(&commit) {
+            let _ = self.exec(&rollback);
+            return Err(err);
         }
         Ok(results)
     }

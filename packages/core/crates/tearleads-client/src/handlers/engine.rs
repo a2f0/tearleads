@@ -80,12 +80,14 @@ impl ClientEngineServiceHandler for ClientEngineHandler {
 
         let key_material_storage =
             match ProtoKeyMaterialStorage::try_from(matrix.key_material_storage) {
-                Ok(
-                    ProtoKeyMaterialStorage::Unspecified
-                    | ProtoKeyMaterialStorage::NonExtractableCryptoKey,
-                ) => KeyMaterialStorage::NonExtractableCryptoKey,
-                Ok(ProtoKeyMaterialStorage::RawBytes) => KeyMaterialStorage::RawBytes,
-                Ok(ProtoKeyMaterialStorage::NativeKeychain) => KeyMaterialStorage::NativeKeychain,
+                Ok(ProtoKeyMaterialStorage::Unspecified) => None,
+                Ok(ProtoKeyMaterialStorage::NonExtractableCryptoKey) => {
+                    Some(KeyMaterialStorage::NonExtractableCryptoKey)
+                }
+                Ok(ProtoKeyMaterialStorage::RawBytes) => Some(KeyMaterialStorage::RawBytes),
+                Ok(ProtoKeyMaterialStorage::NativeKeychain) => {
+                    Some(KeyMaterialStorage::NativeKeychain)
+                }
                 Err(_) => {
                     return Err(ClientError::InvalidArgument(
                         "unknown key_material_storage value".to_owned(),

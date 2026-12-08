@@ -882,12 +882,10 @@ dependencies = [
 name = "tearleads-wasm"
 version = "0.1.0"
 dependencies = [
- "tearleads-client",
  "tearleads-core",
+ "tearleads-ffi",
  "tearleads-proto",
- "tearleads-viewmodels",
  "wasm-bindgen",
- "zeroize",
 ]
 
 [[package]]

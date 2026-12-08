@@ -6,6 +6,7 @@ package tearleads.viewmodels.v1;
 service ViewModelService {
   rpc CreateViewModelSession(CreateViewModelSessionRequest) returns (CreateViewModelSessionResponse);
   rpc DisposeViewModelSession(DisposeViewModelSessionRequest) returns (DisposeViewModelSessionResponse);
+  rpc DisposeScopeSessions(DisposeScopeSessionsRequest) returns (DisposeScopeSessionsResponse);
   rpc ListSliceRevisions(ListSliceRevisionsRequest) returns (ListSliceRevisionsResponse);
   rpc TouchSlices(TouchSlicesRequest) returns (TouchSlicesResponse);
 }
@@ -40,14 +41,24 @@ message CreateViewModelSessionResponse {
 
 message DisposeViewModelSessionRequest {
   uint64 session_id = 1;
+  string scope_key = 2;
 }
 
 message DisposeViewModelSessionResponse {
   bool disposed = 1;
 }
 
+message DisposeScopeSessionsRequest {
+  string scope_key = 1;
+}
+
+message DisposeScopeSessionsResponse {
+  uint32 disposed_count = 1;
+}
+
 message ListSliceRevisionsRequest {
   uint64 session_id = 1;
+  string scope_key = 2;
 }
 
 message ListSliceRevisionsResponse {
@@ -57,7 +68,8 @@ message ListSliceRevisionsResponse {
 
 message TouchSlicesRequest {
   uint64 session_id = 1;
-  repeated SliceId slices = 2;
+  string scope_key = 2;
+  repeated SliceId slices = 3;
 }
 
 message TouchSlicesResponse {

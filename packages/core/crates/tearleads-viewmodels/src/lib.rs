@@ -47,8 +47,10 @@ impl ViewModelError {
     const fn code(&self) -> ErrorCode {
         match self {
             Self::Decode(_) => ErrorCode::DecodeError,
-            Self::InvalidArgument(_) | Self::SessionNotFound(_) => ErrorCode::InvalidArgument,
-            Self::CapacityExceeded(_) | Self::Internal(_) => ErrorCode::Internal,
+            Self::InvalidArgument(_) => ErrorCode::InvalidArgument,
+            Self::SessionNotFound(_) => ErrorCode::NotFound,
+            Self::CapacityExceeded(_) => ErrorCode::ResourceExhausted,
+            Self::Internal(_) => ErrorCode::Internal,
             Self::Unimplemented(_) => ErrorCode::Unimplemented,
         }
     }
@@ -88,10 +90,10 @@ fn error_response(err: &ViewModelError) -> RpcResponse {
 mod tests {
     use tearleads_proto::v1::{ErrorCode, RpcRequest, RpcResponse, rpc_response};
     use tearleads_proto::viewmodels::v1::{
-        CreateViewModelSessionRequest, CreateViewModelSessionResponse,
-        DisposeViewModelSessionRequest, DisposeViewModelSessionResponse, ListSliceRevisionsRequest,
-        ListSliceRevisionsResponse, SliceId as ProtoSliceId, TouchSlicesRequest,
-        TouchSlicesResponse,
+        CreateViewModelSessionRequest, CreateViewModelSessionResponse, DisposeScopeSessionsRequest,
+        DisposeScopeSessionsResponse, DisposeViewModelSessionRequest,
+        DisposeViewModelSessionResponse, ListSliceRevisionsRequest, ListSliceRevisionsResponse,
+        SliceId as ProtoSliceId, TouchSlicesRequest, TouchSlicesResponse,
     };
 
     use super::*;
@@ -158,27 +160,83 @@ mod tests {
             registry.create("overflow".to_owned()),
             Err(ViewModelError::CapacityExceeded(MAX_VIEWMODEL_SESSIONS))
         );
-        assert!(registry.dispose(ids[0]));
-        assert!(!registry.dispose(ids[0]));
+        assert!(!registry.dispose(ids[0], "wrong-scope"));
+        assert!(registry.dispose(ids[0], "scope-0"));
+        assert!(!registry.dispose(ids[0], "scope-0"));
         assert!(registry.create("reclaimed".to_owned()).is_ok());
+
+        let disposed_scope = registry.dispose_scope("scope-1");
+        assert_eq!(disposed_scope, 1);
+        assert!(registry.get(ids[1], "scope-1").is_none());
     }
 
     #[test]
-    fn rpc_lifecycle_tracks_revisions_per_slice_and_cleans_up() {
+    fn rpc_lifecycle_enforces_scope_isolation_and_cleans_up() {
+        let scope = "test-scope-isolation";
+        let other_scope = "other-scope-isolation";
         let created: CreateViewModelSessionResponse = call_rpc(
             "tearleads.viewmodels.v1.ViewModelService/CreateViewModelSession",
             &CreateViewModelSessionRequest {
-                scope_key: "test-scope".to_owned(),
+                scope_key: scope.to_owned(),
             },
         );
         assert!(created.session_id > 0);
         assert_eq!(created.revisions.len(), SliceId::ALL.len());
         assert!(created.revisions.iter().all(|r| r.revision == 0));
 
+        // Cross-scope access must fail with NOT_FOUND and never mutate state.
+        let foreign_touch = RpcRequest {
+            method: "tearleads.viewmodels.v1.ViewModelService/TouchSlices".to_owned(),
+            payload: TouchSlicesRequest {
+                session_id: created.session_id,
+                scope_key: other_scope.to_owned(),
+                slices: vec![ProtoSliceId::Favorites.into()],
+            }
+            .encode_to_vec(),
+        };
+        let foreign_resp =
+            RpcResponse::decode(dispatch_bytes(&foreign_touch.encode_to_vec()).as_slice()).unwrap();
+        match &foreign_resp.result {
+            Some(rpc_response::Result::Error(err)) => {
+                assert_eq!(err.code, i32::from(ErrorCode::NotFound));
+            }
+            other => panic!("expected NOT_FOUND for cross-scope touch, got {other:?}"),
+        }
+
+        // Cross-scope dispose must return false and leave the session alive.
+        let foreign_dispose: DisposeViewModelSessionResponse = call_rpc(
+            "tearleads.viewmodels.v1.ViewModelService/DisposeViewModelSession",
+            &DisposeViewModelSessionRequest {
+                session_id: created.session_id,
+                scope_key: other_scope.to_owned(),
+            },
+        );
+        assert!(!foreign_dispose.disposed);
+        let cleanup: DisposeViewModelSessionResponse = call_rpc(
+            "tearleads.viewmodels.v1.ViewModelService/DisposeViewModelSession",
+            &DisposeViewModelSessionRequest {
+                session_id: created.session_id,
+                scope_key: scope.to_owned(),
+            },
+        );
+        assert!(cleanup.disposed);
+    }
+
+    #[test]
+    fn rpc_lifecycle_tracks_slice_revisions_and_disposes_scope() {
+        let scope = "test-scope-revisions";
+        let created: CreateViewModelSessionResponse = call_rpc(
+            "tearleads.viewmodels.v1.ViewModelService/CreateViewModelSession",
+            &CreateViewModelSessionRequest {
+                scope_key: scope.to_owned(),
+            },
+        );
+
         let touched: TouchSlicesResponse = call_rpc(
             "tearleads.viewmodels.v1.ViewModelService/TouchSlices",
             &TouchSlicesRequest {
                 session_id: created.session_id,
+                scope_key: scope.to_owned(),
                 slices: vec![
                     ProtoSliceId::Favorites.into(),
                     ProtoSliceId::Favorites.into(),
@@ -196,6 +254,7 @@ mod tests {
             "tearleads.viewmodels.v1.ViewModelService/ListSliceRevisions",
             &ListSliceRevisionsRequest {
                 session_id: created.session_id,
+                scope_key: scope.to_owned(),
             },
         );
         let favorites_rev = listed
@@ -213,18 +272,27 @@ mod tests {
         assert_eq!(favorites_rev, 1);
         assert_eq!(calendar_rev, 0);
 
-        let disposed: DisposeViewModelSessionResponse = call_rpc(
-            "tearleads.viewmodels.v1.ViewModelService/DisposeViewModelSession",
-            &DisposeViewModelSessionRequest {
-                session_id: created.session_id,
+        let extra: CreateViewModelSessionResponse = call_rpc(
+            "tearleads.viewmodels.v1.ViewModelService/CreateViewModelSession",
+            &CreateViewModelSessionRequest {
+                scope_key: scope.to_owned(),
             },
         );
-        assert!(disposed.disposed);
+        assert!(extra.session_id > created.session_id);
+
+        let bulk_disposed: DisposeScopeSessionsResponse = call_rpc(
+            "tearleads.viewmodels.v1.ViewModelService/DisposeScopeSessions",
+            &DisposeScopeSessionsRequest {
+                scope_key: scope.to_owned(),
+            },
+        );
+        assert_eq!(bulk_disposed.disposed_count, 2);
 
         let envelope = RpcRequest {
             method: "tearleads.viewmodels.v1.ViewModelService/ListSliceRevisions".to_owned(),
             payload: ListSliceRevisionsRequest {
                 session_id: created.session_id,
+                scope_key: scope.to_owned(),
             }
             .encode_to_vec(),
         };
@@ -232,7 +300,7 @@ mod tests {
         let response = RpcResponse::decode(bytes.as_slice()).unwrap();
         match &response.result {
             Some(rpc_response::Result::Error(err)) => {
-                assert_eq!(err.code, i32::from(ErrorCode::InvalidArgument));
+                assert_eq!(err.code, i32::from(ErrorCode::NotFound));
                 assert!(err.message.contains("session not found"));
             }
             other => panic!("expected session not found error, got {other:?}"),

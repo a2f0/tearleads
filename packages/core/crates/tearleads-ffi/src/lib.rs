@@ -110,6 +110,7 @@ mod tests {
             "tearleads.viewmodels.v1.ViewModelService/DisposeViewModelSession",
             &DisposeViewModelSessionRequest {
                 session_id: session.session_id,
+                scope_key: "native-test".to_owned(),
             },
         );
         assert!(disposed.disposed);

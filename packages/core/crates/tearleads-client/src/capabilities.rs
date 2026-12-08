@@ -57,8 +57,8 @@ pub struct HostCapabilities {
     pub storage_backend: Option<StorageBackend>,
     /// Requested bulk crypto backend (`None` selects platform default).
     pub bulk_crypto_backend: Option<BulkCryptoBackend>,
-    /// Wrapping-key storage mode.
-    pub key_material_storage: KeyMaterialStorage,
+    /// Wrapping-key storage mode (`None` selects platform default).
+    pub key_material_storage: Option<KeyMaterialStorage>,
     /// Whether the host reuses a single dedicated SQLite worker across switches.
     pub reuse_database_worker: bool,
     /// Whether persistent storage policy is enforced.
@@ -116,7 +116,16 @@ pub fn evaluate_capabilities(capabilities: &HostCapabilities) -> CapabilityEvalu
         }
         TargetPlatform::Cli | TargetPlatform::Native => BulkCryptoBackend::NativeRust,
     };
-    let resolved_bulk_crypto_backend = capabilities.bulk_crypto_backend.unwrap_or(default_crypto);
+    let requested_crypto = capabilities.bulk_crypto_backend.unwrap_or(default_crypto);
+
+    let default_key_material = match capabilities.target_platform {
+        TargetPlatform::Web => KeyMaterialStorage::NonExtractableCryptoKey,
+        TargetPlatform::Capacitor | TargetPlatform::Electrobun => KeyMaterialStorage::RawBytes,
+        TargetPlatform::Cli | TargetPlatform::Native => KeyMaterialStorage::NativeKeychain,
+    };
+    let resolved_key_material = capabilities
+        .key_material_storage
+        .unwrap_or(default_key_material);
 
     let mut warnings = Vec::new();
     let mut valid = true;
@@ -126,11 +135,16 @@ pub fn evaluate_capabilities(capabilities: &HostCapabilities) -> CapabilityEvalu
         TargetPlatform::Web | TargetPlatform::Capacitor | TargetPlatform::Electrobun
     );
 
-    if is_webview_or_browser && resolved_bulk_crypto_backend == BulkCryptoBackend::NativeRust {
+    let resolved_bulk_crypto_backend = if is_webview_or_browser
+        && requested_crypto == BulkCryptoBackend::NativeRust
+    {
         warnings.push(
-            "browser/webview target requested native Rust bulk crypto; WebCrypto is required to avoid WASM AES-GCM slowdown".to_owned(),
-        );
-    }
+                "browser/webview target requested native Rust bulk crypto; overridden to WebCrypto to avoid WASM AES-GCM slowdown".to_owned(),
+            );
+        BulkCryptoBackend::WebCrypto
+    } else {
+        requested_crypto
+    };
 
     if capabilities.target_platform == TargetPlatform::Web
         && resolved_storage_backend == StorageBackend::NativeSqlite
@@ -140,10 +154,20 @@ pub fn evaluate_capabilities(capabilities: &HostCapabilities) -> CapabilityEvalu
     }
 
     if capabilities.target_platform == TargetPlatform::Web
-        && capabilities.key_material_storage == KeyMaterialStorage::NativeKeychain
+        && resolved_key_material == KeyMaterialStorage::NativeKeychain
     {
         valid = false;
         warnings.push("web target cannot use native keychain wrapping storage".to_owned());
+    }
+
+    if matches!(
+        capabilities.target_platform,
+        TargetPlatform::Capacitor | TargetPlatform::Electrobun
+    ) && resolved_key_material == KeyMaterialStorage::NonExtractableCryptoKey
+    {
+        warnings.push(
+            "webview target requested non-extractable CryptoKey wrapping storage; raw-bytes is required for WKWebView structured-clone compatibility".to_owned(),
+        );
     }
 
     if matches!(
@@ -163,7 +187,7 @@ pub fn evaluate_capabilities(capabilities: &HostCapabilities) -> CapabilityEvalu
     ) && resolved_storage_backend == StorageBackend::NativeSqlite;
 
     let requires_web_crypto_bulk_aead =
-        is_webview_or_browser || resolved_bulk_crypto_backend == BulkCryptoBackend::WebCrypto;
+        resolved_bulk_crypto_backend == BulkCryptoBackend::WebCrypto;
 
     CapabilityEvaluation {
         valid,

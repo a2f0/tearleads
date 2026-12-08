@@ -4,10 +4,12 @@ import {
   BulkCryptoBackend,
   createClientEngineServiceClient,
   createViewModelServiceClient,
+  ErrorCode,
   KeyMaterialStorage,
   SliceId,
   StorageBackend,
   TargetPlatform,
+  TearleadsCoreError,
 } from "./index";
 
 describe("@tearleads/core client engine and ViewModel workspace services", () => {
@@ -43,6 +45,16 @@ describe("@tearleads/core client engine and ViewModel workspace services", () =>
     expect(web.supportsNativeDirectIo).toBe(false);
     expect(web.warnings).toEqual([]);
 
+    const capacitorWarn = client.evaluateCapabilities({
+      capabilities: {
+        targetPlatform: TargetPlatform.CAPACITOR,
+        keyMaterialStorage: KeyMaterialStorage.NON_EXTRACTABLE_CRYPTO_KEY,
+        reuseDatabaseWorker: true,
+      },
+    });
+    expect(capacitorWarn.valid).toBe(true);
+    expect(capacitorWarn.warnings).toHaveLength(1);
+
     const native = client.evaluateCapabilities({
       capabilities: {
         targetPlatform: TargetPlatform.NATIVE,
@@ -64,13 +76,13 @@ describe("@tearleads/core client engine and ViewModel workspace services", () =>
     expect(native.warnings).toEqual([]);
   });
 
-  test("ViewModelService partitions slice revisions per session and disposes cleanly", async () => {
+  test("ViewModelService partitions slice revisions per scope and rejects cross-scope access", async () => {
     const transport = await loadLocalWasmTransport();
     const viewmodels = createViewModelServiceClient(transport);
+    const scopeKey = "db-1:fp-1:epoch-1";
+    const foreignScopeKey = "db-2:fp-2:epoch-1";
 
-    const session = viewmodels.createViewModelSession({
-      scopeKey: "db-1:fp-1:epoch-1",
-    });
+    const session = viewmodels.createViewModelSession({ scopeKey });
     try {
       expect(session.sessionId).toBeGreaterThan(0n);
       expect(session.revisions).toHaveLength(10);
@@ -78,8 +90,31 @@ describe("@tearleads/core client engine and ViewModel workspace services", () =>
         true,
       );
 
+      let foreignError: unknown;
+      try {
+        viewmodels.touchSlices({
+          sessionId: session.sessionId,
+          scopeKey: foreignScopeKey,
+          slices: [SliceId.EXPLORER],
+        });
+      } catch (error) {
+        foreignError = error;
+      }
+      expect(foreignError).toBeInstanceOf(TearleadsCoreError);
+      expect((foreignError as TearleadsCoreError).code).toBe(
+        ErrorCode.NOT_FOUND,
+      );
+
+      expect(
+        viewmodels.disposeViewModelSession({
+          sessionId: session.sessionId,
+          scopeKey: foreignScopeKey,
+        }).disposed,
+      ).toBe(false);
+
       const touched = viewmodels.touchSlices({
         sessionId: session.sessionId,
+        scopeKey,
         slices: [SliceId.SYNC_QUEUES, SliceId.SYNC_QUEUES, SliceId.EXPLORER],
       });
       expect(touched.dirtyRevisions).toEqual([
@@ -97,6 +132,7 @@ describe("@tearleads/core client engine and ViewModel workspace services", () =>
 
       const listed = viewmodels.listSliceRevisions({
         sessionId: session.sessionId,
+        scopeKey,
       });
       const bySlice = new Map(
         listed.revisions.map((entry) => [entry.slice, entry.revision]),
@@ -106,10 +142,8 @@ describe("@tearleads/core client engine and ViewModel workspace services", () =>
       expect(bySlice.get(SliceId.RUNTIME)).toBe(0n);
       expect(bySlice.get(SliceId.CONTACTS)).toBe(0n);
     } finally {
-      const disposed = viewmodels.disposeViewModelSession({
-        sessionId: session.sessionId,
-      });
-      expect(disposed.disposed).toBe(true);
+      const disposed = viewmodels.disposeScopeSessions({ scopeKey });
+      expect(disposed.disposedCount).toBe(1);
     }
   });
 });

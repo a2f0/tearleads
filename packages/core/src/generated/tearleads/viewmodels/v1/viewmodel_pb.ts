@@ -10,7 +10,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file tearleads/viewmodels/v1/viewmodel.proto.
  */
 export const file_tearleads_viewmodels_v1_viewmodel: GenFile = /*@__PURE__*/
-  fileDesc("Cid0ZWFybGVhZHMvdmlld21vZGVscy92MS92aWV3bW9kZWwucHJvdG8SF3RlYXJsZWFkcy52aWV3bW9kZWxzLnYxIlIKDVNsaWNlUmV2aXNpb24SLwoFc2xpY2UYASABKA4yIC50ZWFybGVhZHMudmlld21vZGVscy52MS5TbGljZUlkEhAKCHJldmlzaW9uGAIgASgEIjIKHUNyZWF0ZVZpZXdNb2RlbFNlc3Npb25SZXF1ZXN0EhEKCXNjb3BlX2tleRgBIAEoCSJvCh5DcmVhdGVWaWV3TW9kZWxTZXNzaW9uUmVzcG9uc2USEgoKc2Vzc2lvbl9pZBgBIAEoBBI5CglyZXZpc2lvbnMYAiADKAsyJi50ZWFybGVhZHMudmlld21vZGVscy52MS5TbGljZVJldmlzaW9uIjQKHkRpc3Bvc2VWaWV3TW9kZWxTZXNzaW9uUmVxdWVzdBISCgpzZXNzaW9uX2lkGAEgASgEIjMKH0Rpc3Bvc2VWaWV3TW9kZWxTZXNzaW9uUmVzcG9uc2USEAoIZGlzcG9zZWQYASABKAgiLwoZTGlzdFNsaWNlUmV2aXNpb25zUmVxdWVzdBISCgpzZXNzaW9uX2lkGAEgASgEImsKGkxpc3RTbGljZVJldmlzaW9uc1Jlc3BvbnNlEhIKCnNlc3Npb25faWQYASABKAQSOQoJcmV2aXNpb25zGAIgAygLMiYudGVhcmxlYWRzLnZpZXdtb2RlbHMudjEuU2xpY2VSZXZpc2lvbiJaChJUb3VjaFNsaWNlc1JlcXVlc3QSEgoKc2Vzc2lvbl9pZBgBIAEoBBIwCgZzbGljZXMYAiADKA4yIC50ZWFybGVhZHMudmlld21vZGVscy52MS5TbGljZUlkImoKE1RvdWNoU2xpY2VzUmVzcG9uc2USEgoKc2Vzc2lvbl9pZBgBIAEoBBI/Cg9kaXJ0eV9yZXZpc2lvbnMYAiADKAsyJi50ZWFybGVhZHMudmlld21vZGVscy52MS5TbGljZVJldmlzaW9uKqUCCgdTbGljZUlkEhgKFFNMSUNFX0lEX1VOU1BFQ0lGSUVEEAASFAoQU0xJQ0VfSURfUlVOVElNRRABEhUKEVNMSUNFX0lEX0VYUExPUkVSEAISHQoZU0xJQ0VfSURfRE9DVU1FTlRfU0VTU0lPThADEh0KGVNMSUNFX0lEX0RPQ1VNRU5UX0hJU1RPUlkQBBIVChFTTElDRV9JRF9DQUxFTkRBUhAFEhgKFFNMSUNFX0lEX1NZTkNfUVVFVUVTEAYSGAoUU0xJQ0VfSURfT1JHX01BTkFHRVIQBxIWChJTTElDRV9JRF9GQVZPUklURVMQCBIVChFTTElDRV9JRF9DT05UQUNUUxAJEhsKF1NMSUNFX0lEX1NZU1RFTV9NT05JVE9SEAoylgQKEFZpZXdNb2RlbFNlcnZpY2USiQEKFkNyZWF0ZVZpZXdNb2RlbFNlc3Npb24SNi50ZWFybGVhZHMudmlld21vZGVscy52MS5DcmVhdGVWaWV3TW9kZWxTZXNzaW9uUmVxdWVzdBo3LnRlYXJsZWFkcy52aWV3bW9kZWxzLnYxLkNyZWF0ZVZpZXdNb2RlbFNlc3Npb25SZXNwb25zZRKMAQoXRGlzcG9zZVZpZXdNb2RlbFNlc3Npb24SNy50ZWFybGVhZHMudmlld21vZGVscy52MS5EaXNwb3NlVmlld01vZGVsU2Vzc2lvblJlcXVlc3QaOC50ZWFybGVhZHMudmlld21vZGVscy52MS5EaXNwb3NlVmlld01vZGVsU2Vzc2lvblJlc3BvbnNlEn0KEkxpc3RTbGljZVJldmlzaW9ucxIyLnRlYXJsZWFkcy52aWV3bW9kZWxzLnYxLkxpc3RTbGljZVJldmlzaW9uc1JlcXVlc3QaMy50ZWFybGVhZHMudmlld21vZGVscy52MS5MaXN0U2xpY2VSZXZpc2lvbnNSZXNwb25zZRJoCgtUb3VjaFNsaWNlcxIrLnRlYXJsZWFkcy52aWV3bW9kZWxzLnYxLlRvdWNoU2xpY2VzUmVxdWVzdBosLnRlYXJsZWFkcy52aWV3bW9kZWxzLnYxLlRvdWNoU2xpY2VzUmVzcG9uc2ViBnByb3RvMw");
+  fileDesc("Cid0ZWFybGVhZHMvdmlld21vZGVscy92MS92aWV3bW9kZWwucHJvdG8SF3RlYXJsZWFkcy52aWV3bW9kZWxzLnYxIlIKDVNsaWNlUmV2aXNpb24SLwoFc2xpY2UYASABKA4yIC50ZWFybGVhZHMudmlld21vZGVscy52MS5TbGljZUlkEhAKCHJldmlzaW9uGAIgASgEIjIKHUNyZWF0ZVZpZXdNb2RlbFNlc3Npb25SZXF1ZXN0EhEKCXNjb3BlX2tleRgBIAEoCSJvCh5DcmVhdGVWaWV3TW9kZWxTZXNzaW9uUmVzcG9uc2USEgoKc2Vzc2lvbl9pZBgBIAEoBBI5CglyZXZpc2lvbnMYAiADKAsyJi50ZWFybGVhZHMudmlld21vZGVscy52MS5TbGljZVJldmlzaW9uIkcKHkRpc3Bvc2VWaWV3TW9kZWxTZXNzaW9uUmVxdWVzdBISCgpzZXNzaW9uX2lkGAEgASgEEhEKCXNjb3BlX2tleRgCIAEoCSIzCh9EaXNwb3NlVmlld01vZGVsU2Vzc2lvblJlc3BvbnNlEhAKCGRpc3Bvc2VkGAEgASgIIjAKG0Rpc3Bvc2VTY29wZVNlc3Npb25zUmVxdWVzdBIRCglzY29wZV9rZXkYASABKAkiNgocRGlzcG9zZVNjb3BlU2Vzc2lvbnNSZXNwb25zZRIWCg5kaXNwb3NlZF9jb3VudBgBIAEoDSJCChlMaXN0U2xpY2VSZXZpc2lvbnNSZXF1ZXN0EhIKCnNlc3Npb25faWQYASABKAQSEQoJc2NvcGVfa2V5GAIgASgJImsKGkxpc3RTbGljZVJldmlzaW9uc1Jlc3BvbnNlEhIKCnNlc3Npb25faWQYASABKAQSOQoJcmV2aXNpb25zGAIgAygLMiYudGVhcmxlYWRzLnZpZXdtb2RlbHMudjEuU2xpY2VSZXZpc2lvbiJtChJUb3VjaFNsaWNlc1JlcXVlc3QSEgoKc2Vzc2lvbl9pZBgBIAEoBBIRCglzY29wZV9rZXkYAiABKAkSMAoGc2xpY2VzGAMgAygOMiAudGVhcmxlYWRzLnZpZXdtb2RlbHMudjEuU2xpY2VJZCJqChNUb3VjaFNsaWNlc1Jlc3BvbnNlEhIKCnNlc3Npb25faWQYASABKAQSPwoPZGlydHlfcmV2aXNpb25zGAIgAygLMiYudGVhcmxlYWRzLnZpZXdtb2RlbHMudjEuU2xpY2VSZXZpc2lvbiqlAgoHU2xpY2VJZBIYChRTTElDRV9JRF9VTlNQRUNJRklFRBAAEhQKEFNMSUNFX0lEX1JVTlRJTUUQARIVChFTTElDRV9JRF9FWFBMT1JFUhACEh0KGVNMSUNFX0lEX0RPQ1VNRU5UX1NFU1NJT04QAxIdChlTTElDRV9JRF9ET0NVTUVOVF9ISVNUT1JZEAQSFQoRU0xJQ0VfSURfQ0FMRU5EQVIQBRIYChRTTElDRV9JRF9TWU5DX1FVRVVFUxAGEhgKFFNMSUNFX0lEX09SR19NQU5BR0VSEAcSFgoSU0xJQ0VfSURfRkFWT1JJVEVTEAgSFQoRU0xJQ0VfSURfQ09OVEFDVFMQCRIbChdTTElDRV9JRF9TWVNURU1fTU9OSVRPUhAKMpwFChBWaWV3TW9kZWxTZXJ2aWNlEokBChZDcmVhdGVWaWV3TW9kZWxTZXNzaW9uEjYudGVhcmxlYWRzLnZpZXdtb2RlbHMudjEuQ3JlYXRlVmlld01vZGVsU2Vzc2lvblJlcXVlc3QaNy50ZWFybGVhZHMudmlld21vZGVscy52MS5DcmVhdGVWaWV3TW9kZWxTZXNzaW9uUmVzcG9uc2USjAEKF0Rpc3Bvc2VWaWV3TW9kZWxTZXNzaW9uEjcudGVhcmxlYWRzLnZpZXdtb2RlbHMudjEuRGlzcG9zZVZpZXdNb2RlbFNlc3Npb25SZXF1ZXN0GjgudGVhcmxlYWRzLnZpZXdtb2RlbHMudjEuRGlzcG9zZVZpZXdNb2RlbFNlc3Npb25SZXNwb25zZRKDAQoURGlzcG9zZVNjb3BlU2Vzc2lvbnMSNC50ZWFybGVhZHMudmlld21vZGVscy52MS5EaXNwb3NlU2NvcGVTZXNzaW9uc1JlcXVlc3QaNS50ZWFybGVhZHMudmlld21vZGVscy52MS5EaXNwb3NlU2NvcGVTZXNzaW9uc1Jlc3BvbnNlEn0KEkxpc3RTbGljZVJldmlzaW9ucxIyLnRlYXJsZWFkcy52aWV3bW9kZWxzLnYxLkxpc3RTbGljZVJldmlzaW9uc1JlcXVlc3QaMy50ZWFybGVhZHMudmlld21vZGVscy52MS5MaXN0U2xpY2VSZXZpc2lvbnNSZXNwb25zZRJoCgtUb3VjaFNsaWNlcxIrLnRlYXJsZWFkcy52aWV3bW9kZWxzLnYxLlRvdWNoU2xpY2VzUmVxdWVzdBosLnRlYXJsZWFkcy52aWV3bW9kZWxzLnYxLlRvdWNoU2xpY2VzUmVzcG9uc2ViBnByb3RvMw");
 
 /**
  * @generated from message tearleads.viewmodels.v1.SliceRevision
@@ -81,6 +81,11 @@ export type DisposeViewModelSessionRequest = Message<"tearleads.viewmodels.v1.Di
    * @generated from field: uint64 session_id = 1;
    */
   sessionId: bigint;
+
+  /**
+   * @generated from field: string scope_key = 2;
+   */
+  scopeKey: string;
 };
 
 /**
@@ -108,6 +113,40 @@ export const DisposeViewModelSessionResponseSchema: GenMessage<DisposeViewModelS
   messageDesc(file_tearleads_viewmodels_v1_viewmodel, 4);
 
 /**
+ * @generated from message tearleads.viewmodels.v1.DisposeScopeSessionsRequest
+ */
+export type DisposeScopeSessionsRequest = Message<"tearleads.viewmodels.v1.DisposeScopeSessionsRequest"> & {
+  /**
+   * @generated from field: string scope_key = 1;
+   */
+  scopeKey: string;
+};
+
+/**
+ * Describes the message tearleads.viewmodels.v1.DisposeScopeSessionsRequest.
+ * Use `create(DisposeScopeSessionsRequestSchema)` to create a new message.
+ */
+export const DisposeScopeSessionsRequestSchema: GenMessage<DisposeScopeSessionsRequest> = /*@__PURE__*/
+  messageDesc(file_tearleads_viewmodels_v1_viewmodel, 5);
+
+/**
+ * @generated from message tearleads.viewmodels.v1.DisposeScopeSessionsResponse
+ */
+export type DisposeScopeSessionsResponse = Message<"tearleads.viewmodels.v1.DisposeScopeSessionsResponse"> & {
+  /**
+   * @generated from field: uint32 disposed_count = 1;
+   */
+  disposedCount: number;
+};
+
+/**
+ * Describes the message tearleads.viewmodels.v1.DisposeScopeSessionsResponse.
+ * Use `create(DisposeScopeSessionsResponseSchema)` to create a new message.
+ */
+export const DisposeScopeSessionsResponseSchema: GenMessage<DisposeScopeSessionsResponse> = /*@__PURE__*/
+  messageDesc(file_tearleads_viewmodels_v1_viewmodel, 6);
+
+/**
  * @generated from message tearleads.viewmodels.v1.ListSliceRevisionsRequest
  */
 export type ListSliceRevisionsRequest = Message<"tearleads.viewmodels.v1.ListSliceRevisionsRequest"> & {
@@ -115,6 +154,11 @@ export type ListSliceRevisionsRequest = Message<"tearleads.viewmodels.v1.ListSli
    * @generated from field: uint64 session_id = 1;
    */
   sessionId: bigint;
+
+  /**
+   * @generated from field: string scope_key = 2;
+   */
+  scopeKey: string;
 };
 
 /**
@@ -122,7 +166,7 @@ export type ListSliceRevisionsRequest = Message<"tearleads.viewmodels.v1.ListSli
  * Use `create(ListSliceRevisionsRequestSchema)` to create a new message.
  */
 export const ListSliceRevisionsRequestSchema: GenMessage<ListSliceRevisionsRequest> = /*@__PURE__*/
-  messageDesc(file_tearleads_viewmodels_v1_viewmodel, 5);
+  messageDesc(file_tearleads_viewmodels_v1_viewmodel, 7);
 
 /**
  * @generated from message tearleads.viewmodels.v1.ListSliceRevisionsResponse
@@ -144,7 +188,7 @@ export type ListSliceRevisionsResponse = Message<"tearleads.viewmodels.v1.ListSl
  * Use `create(ListSliceRevisionsResponseSchema)` to create a new message.
  */
 export const ListSliceRevisionsResponseSchema: GenMessage<ListSliceRevisionsResponse> = /*@__PURE__*/
-  messageDesc(file_tearleads_viewmodels_v1_viewmodel, 6);
+  messageDesc(file_tearleads_viewmodels_v1_viewmodel, 8);
 
 /**
  * @generated from message tearleads.viewmodels.v1.TouchSlicesRequest
@@ -156,7 +200,12 @@ export type TouchSlicesRequest = Message<"tearleads.viewmodels.v1.TouchSlicesReq
   sessionId: bigint;
 
   /**
-   * @generated from field: repeated tearleads.viewmodels.v1.SliceId slices = 2;
+   * @generated from field: string scope_key = 2;
+   */
+  scopeKey: string;
+
+  /**
+   * @generated from field: repeated tearleads.viewmodels.v1.SliceId slices = 3;
    */
   slices: SliceId[];
 };
@@ -166,7 +215,7 @@ export type TouchSlicesRequest = Message<"tearleads.viewmodels.v1.TouchSlicesReq
  * Use `create(TouchSlicesRequestSchema)` to create a new message.
  */
 export const TouchSlicesRequestSchema: GenMessage<TouchSlicesRequest> = /*@__PURE__*/
-  messageDesc(file_tearleads_viewmodels_v1_viewmodel, 7);
+  messageDesc(file_tearleads_viewmodels_v1_viewmodel, 9);
 
 /**
  * @generated from message tearleads.viewmodels.v1.TouchSlicesResponse
@@ -188,7 +237,7 @@ export type TouchSlicesResponse = Message<"tearleads.viewmodels.v1.TouchSlicesRe
  * Use `create(TouchSlicesResponseSchema)` to create a new message.
  */
 export const TouchSlicesResponseSchema: GenMessage<TouchSlicesResponse> = /*@__PURE__*/
-  messageDesc(file_tearleads_viewmodels_v1_viewmodel, 8);
+  messageDesc(file_tearleads_viewmodels_v1_viewmodel, 10);
 
 /**
  * @generated from enum tearleads.viewmodels.v1.SliceId
@@ -277,6 +326,14 @@ export const ViewModelService: GenService<{
     methodKind: "unary";
     input: typeof DisposeViewModelSessionRequestSchema;
     output: typeof DisposeViewModelSessionResponseSchema;
+  },
+  /**
+   * @generated from rpc tearleads.viewmodels.v1.ViewModelService.DisposeScopeSessions
+   */
+  disposeScopeSessions: {
+    methodKind: "unary";
+    input: typeof DisposeScopeSessionsRequestSchema;
+    output: typeof DisposeScopeSessionsResponseSchema;
   },
   /**
    * @generated from rpc tearleads.viewmodels.v1.ViewModelService.ListSliceRevisions

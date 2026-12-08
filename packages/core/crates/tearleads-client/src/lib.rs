@@ -114,11 +114,17 @@ mod tests {
         }
     }
 
-    struct MemoryStorage(Vec<SqlQuery>);
+    struct MemoryStorage {
+        executed: Vec<SqlQuery>,
+        fail_on_sql: Option<&'static str>,
+    }
 
     impl StoragePort for MemoryStorage {
         fn exec(&mut self, query: &SqlQuery) -> Result<SqlQueryResult, PortError> {
-            self.0.push(query.clone());
+            self.executed.push(query.clone());
+            if self.fail_on_sql == Some(query.sql.as_str()) {
+                return Err(PortError::Busy("SQLITE_BUSY".to_owned()));
+            }
             Ok(SqlQueryResult::default())
         }
     }
@@ -264,19 +270,83 @@ mod tests {
             },
         );
         assert!(!invalid_web.valid);
+        assert_eq!(
+            invalid_web.resolved_bulk_crypto_backend,
+            i32::from(ProtoBulkCryptoBackend::WebCrypto)
+        );
+        assert!(invalid_web.requires_web_crypto_bulk_aead);
+        // Capacitor with unspecified key material defaults to RawBytes (no warning
+        // when reuse_database_worker=true); explicitly requesting NonExtractableCryptoKey
+        // warns about WKWebView structured-clone compatibility.
         assert_eq!(invalid_web.warnings.len(), 3);
     }
 
     #[test]
+    fn evaluate_capabilities_checks_webview_key_material_storage() {
+        let capacitor_default: EvaluateCapabilitiesResponse = call_rpc(
+            "tearleads.client.v1.ClientEngineService/EvaluateCapabilities",
+            &EvaluateCapabilitiesRequest {
+                capabilities: Some(HostCapabilityMatrix {
+                    target_platform: ProtoTargetPlatform::Capacitor.into(),
+                    reuse_database_worker: true,
+                    ..HostCapabilityMatrix::default()
+                }),
+            },
+        );
+        assert!(capacitor_default.valid);
+        assert_eq!(capacitor_default.warnings.len(), 0);
+
+        let capacitor_crypto_key: EvaluateCapabilitiesResponse = call_rpc(
+            "tearleads.client.v1.ClientEngineService/EvaluateCapabilities",
+            &EvaluateCapabilitiesRequest {
+                capabilities: Some(HostCapabilityMatrix {
+                    target_platform: ProtoTargetPlatform::Capacitor.into(),
+                    key_material_storage: ProtoKeyMaterialStorage::NonExtractableCryptoKey.into(),
+                    reuse_database_worker: true,
+                    ..HostCapabilityMatrix::default()
+                }),
+            },
+        );
+        assert!(capacitor_crypto_key.valid);
+        assert_eq!(capacitor_crypto_key.warnings.len(), 1);
+        assert!(capacitor_crypto_key.warnings[0].contains("WKWebView"));
+    }
+
+    #[test]
     fn ports_and_sans_io_effects_compose_deterministically() {
-        let mut storage = MemoryStorage(Vec::new());
+        let mut storage = MemoryStorage {
+            executed: Vec::new(),
+            fail_on_sql: None,
+        };
         let query = SqlQuery {
             sql: "SELECT ?".to_owned(),
             bindings: vec![SqlValue::Integer(42)],
         };
         let batch = storage.exec_batch(std::slice::from_ref(&query)).unwrap();
         assert_eq!(batch.len(), 1);
-        assert_eq!(storage.0.len(), 1);
+        let sqls: Vec<&str> = storage.executed.iter().map(|q| q.sql.as_str()).collect();
+        assert_eq!(sqls, vec!["BEGIN", "SELECT ?", "COMMIT"]);
+
+        let mut failing_storage = MemoryStorage {
+            executed: Vec::new(),
+            fail_on_sql: Some("FAIL"),
+        };
+        let err = failing_storage
+            .exec_batch(&[
+                query.clone(),
+                SqlQuery {
+                    sql: "FAIL".to_owned(),
+                    bindings: Vec::new(),
+                },
+            ])
+            .unwrap_err();
+        assert_eq!(err, PortError::Busy("SQLITE_BUSY".to_owned()));
+        let failed_sqls: Vec<&str> = failing_storage
+            .executed
+            .iter()
+            .map(|q| q.sql.as_str())
+            .collect();
+        assert_eq!(failed_sqls, vec!["BEGIN", "SELECT ?", "FAIL", "ROLLBACK"]);
 
         let clock = FixedClock(1_700_000_000_000);
         assert_eq!(clock.now_ms(), 1_700_000_000_000);
