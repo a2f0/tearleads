@@ -26,6 +26,7 @@
     "@a2f0/continuity": "catalog:",
     "@phosphor-icons/react": "2.1.10",
     "@tearleads/client-sdk": "workspace:*",
+    "@tearleads/core": "workspace:*",
     "@tearleads/crypto": "workspace:*",
     "@tearleads/diagnostics": "workspace:*",
     "@tearleads/encoding": "workspace:*",

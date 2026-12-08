@@ -1,9 +1,17 @@
+import {
+  CorePaneRuntimePolicy,
+  CorePreferredNavigationMode,
+} from "@tearleads/core";
 import type {
   NavigationMode,
   ThemeDefinition,
   WindowingAppWindows,
 } from "@tearleads/windowing";
 import { APP_THEMES, type ThemeId } from "../theme/themes";
+import {
+  getRustRuntimeViewModelClient,
+  unwrapRustViewModelInvalidArgument,
+} from "../utils/rustViewModels";
 
 export type PaneRuntimePolicy = "shared" | "isolated";
 
@@ -75,87 +83,94 @@ export interface AppHostProfile {
   readonly windows?: WindowingAppWindows | undefined;
 }
 
-// Registry of named host profiles. The registry key IS the variant id, so
-// adding a product variant is a single entry here — no new package, no union to
-// widen, no env branch to extend. Selection happens via resolveAppHostProfile.
-export const APP_HOST_PROFILES = {
-  app: {
-    defaultSplit: false,
-    features: {
-      autoGenerateIdentity: true,
-      autoRegisterIdentity: true,
-      explorerPeerSharing: false,
-      manualSeeding: false,
-      panePeerUserIds: false,
-      promptAccountName: true,
-      seedPeerIdentities: false,
-    },
-    paneRuntimePolicy: "shared",
-    preferredNavigationMode: "routed",
-    themes: APP_THEMES,
-  },
-  demo: {
-    defaultSplit: true,
-    features: {
-      autoGenerateIdentity: true,
-      autoRegisterIdentity: true,
-      explorerPeerSharing: true,
-      manualSeeding: true,
-      panePeerUserIds: true,
-      promptAccountName: false,
-      seedPeerIdentities: true,
-    },
-    paneRuntimePolicy: "isolated",
-    preferredNavigationMode: "windowed",
-    themes: APP_THEMES,
-    // Each peer's pane is half the screen, so an app opens filling its pane;
-    // restoring a window lays it out at its usual size.
-    windows: { maximized: true },
-  },
-  // The screenshot run imports a fixed identity that the CLI already registered
-  // and seeded. Suppress only the automatic registration step, so the throwaway
-  // first-boot identity never registers its own account; the Playwright
-  // harness logs in once the fixed identity is imported.
-  screenshot: {
-    defaultSplit: false,
-    features: {
-      autoGenerateIdentity: true,
-      autoRegisterIdentity: false,
-      explorerPeerSharing: false,
-      manualSeeding: false,
-      panePeerUserIds: false,
-      promptAccountName: false,
-      seedPeerIdentities: false,
-    },
-    paneRuntimePolicy: "shared",
-    preferredNavigationMode: "routed",
-    themes: APP_THEMES,
-  },
-} satisfies Record<string, AppHostProfile>;
+function decodePaneRuntimePolicy(
+  policy: CorePaneRuntimePolicy,
+): PaneRuntimePolicy {
+  switch (policy) {
+    case CorePaneRuntimePolicy.SHARED:
+      return "shared";
+    case CorePaneRuntimePolicy.ISOLATED:
+      return "isolated";
+    default:
+      throw new Error(
+        `@tearleads/core returned unexpected PaneRuntimePolicy: ${String(policy)}`,
+      );
+  }
+}
 
-type AppHostVariant = keyof typeof APP_HOST_PROFILES;
+function decodeNavigationMode(
+  mode: CorePreferredNavigationMode,
+): NavigationMode {
+  switch (mode) {
+    case CorePreferredNavigationMode.ROUTED:
+      return "routed";
+    case CorePreferredNavigationMode.WINDOWED:
+      return "windowed";
+    default:
+      throw new Error(
+        `@tearleads/core returned unexpected PreferredNavigationMode: ${String(mode)}`,
+      );
+  }
+}
+
+function loadProfileFromRust(variant: string): AppHostProfile {
+  const response = unwrapRustViewModelInvalidArgument(() =>
+    getRustRuntimeViewModelClient().resolveAppHostProfile({ variant }),
+  );
+  const profile: AppHostProfile = {
+    defaultSplit: response.defaultSplit,
+    features: {
+      autoGenerateIdentity: response.autoGenerateIdentity,
+      autoRegisterIdentity: response.autoRegisterIdentity,
+      explorerPeerSharing: response.explorerPeerSharing,
+      manualSeeding: response.manualSeeding,
+      panePeerUserIds: response.panePeerUserIds,
+      promptAccountName: response.promptAccountName,
+      seedPeerIdentities: response.seedPeerIdentities,
+    },
+    paneRuntimePolicy: decodePaneRuntimePolicy(response.paneRuntimePolicy),
+    preferredNavigationMode: decodeNavigationMode(
+      response.preferredNavigationMode,
+    ),
+    themes: APP_THEMES,
+    ...(response.windowsMaximized ? { windows: { maximized: true } } : {}),
+  };
+  return profile;
+}
+
+// Registry of named host profiles backed by `tearleads-viewmodels` in
+// `@tearleads/core` so variant policy and feature flags have one Rust source.
+export const APP_HOST_PROFILES = {
+  app: loadProfileFromRust("app"),
+  demo: loadProfileFromRust("demo"),
+  screenshot: loadProfileFromRust("screenshot"),
+} satisfies Record<string, AppHostProfile>;
 
 export const DEFAULT_APP_HOST_PROFILE: AppHostProfile = APP_HOST_PROFILES.app;
 
-function isKnownAppHostVariant(variant: string): variant is AppHostVariant {
-  return Object.hasOwn(APP_HOST_PROFILES, variant);
-}
-
 /**
- * Resolves a host profile from a variant id (e.g. `BUN_PUBLIC_APP_VARIANT`). An
- * unset variant — `undefined`, or the empty string some bundlers emit for an
- * unset env var — falls back to the default `app` profile; an unknown non-empty
- * variant throws rather than silently degrading, so a misconfigured deploy fails
- * loudly instead of shipping the wrong variant to a domain.
+ * Resolves a host profile from a variant id (e.g. `BUN_PUBLIC_APP_VARIANT`)
+ * through `tearleads-viewmodels`. An unset or empty variant falls back to
+ * `app`; an unknown non-empty variant throws.
  */
 export function resolveAppHostProfile(
   variant: string | undefined,
 ): AppHostProfile {
-  if (variant === undefined || variant === "") {
-    return DEFAULT_APP_HOST_PROFILE;
+  const response = unwrapRustViewModelInvalidArgument(() =>
+    getRustRuntimeViewModelClient().resolveAppHostProfile({
+      variant: variant ?? "",
+    }),
+  );
+  switch (response.variantId) {
+    case "app":
+      return APP_HOST_PROFILES.app;
+    case "demo":
+      return APP_HOST_PROFILES.demo;
+    case "screenshot":
+      return APP_HOST_PROFILES.screenshot;
+    default:
+      throw new Error(
+        `@tearleads/core returned unexpected app host variant: ${response.variantId}`,
+      );
   }
-  if (!isKnownAppHostVariant(variant)) {
-    throw new Error(`Unknown app host variant: ${variant}`);
-  }
-  return APP_HOST_PROFILES[variant];
 }

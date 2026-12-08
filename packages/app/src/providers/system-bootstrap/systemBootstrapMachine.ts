@@ -1,6 +1,12 @@
-// The system bootstrap status as an explicit state machine: one closed union of
-// states and one pure transition. The React controller in
-// SystemBootstrapProvider dispatches events; nothing here touches React.
+import {
+  CoreSystemBootstrapStatus,
+  SystemBootstrapEventKind,
+} from "@tearleads/core";
+import { getRustRuntimeViewModelClient } from "../../utils/rustViewModels";
+
+// The system bootstrap status as an explicit state machine backed by
+// `tearleads-viewmodels`. The React controller in SystemBootstrapProvider
+// dispatches events; nothing here touches React.
 //
 // Each invocation gets a fresh tag (`run`), even when it reuses its input.
 // Results carry that tag and only the currently running attempt may finish, so a
@@ -107,112 +113,144 @@ export function hasSystemBootstrapCompleted(
   }
 }
 
-function waiting(state: SystemBootstrapState): SystemBootstrapState {
-  const hasCompleted = hasSystemBootstrapCompleted(state);
-  return state.status === "waiting" && state.attempt === null
-    ? state
-    : { attempt: null, hasCompleted, status: "waiting" };
+function toProtoStatus(state: SystemBootstrapState): CoreSystemBootstrapStatus {
+  switch (state.status) {
+    case "idle":
+      return CoreSystemBootstrapStatus.IDLE;
+    case "waiting":
+      return CoreSystemBootstrapStatus.WAITING;
+    case "running":
+      return CoreSystemBootstrapStatus.RUNNING;
+    case "ready":
+      return CoreSystemBootstrapStatus.READY;
+    case "error":
+      return CoreSystemBootstrapStatus.ERROR;
+  }
 }
 
-function isCurrentRun(
-  state: SystemBootstrapState,
-  run: SystemBootstrapRunTag,
-): state is Extract<SystemBootstrapState, { status: "running" }> {
-  return state.status === "running" && state.run === run;
+function toProtoEvent(event: SystemBootstrapEvent): SystemBootstrapEventKind {
+  switch (event.type) {
+    case "disable":
+      return SystemBootstrapEventKind.DISABLE;
+    case "input-missing":
+      return SystemBootstrapEventKind.INPUT_MISSING;
+    case "target-complete":
+      return SystemBootstrapEventKind.TARGET_COMPLETE;
+    case "run-started":
+      return SystemBootstrapEventKind.RUN_STARTED;
+    case "run-succeeded":
+      return SystemBootstrapEventKind.RUN_SUCCEEDED;
+    case "run-incomplete":
+      return SystemBootstrapEventKind.RUN_INCOMPLETE;
+    case "run-busy":
+      return SystemBootstrapEventKind.RUN_BUSY;
+    case "busy-pause-ended":
+      return SystemBootstrapEventKind.BUSY_PAUSE_ENDED;
+    case "contacts-persisted":
+      return SystemBootstrapEventKind.CONTACTS_PERSISTED;
+    case "wake-consumed":
+      return SystemBootstrapEventKind.WAKE_CONSUMED;
+    case "run-failed":
+      return SystemBootstrapEventKind.RUN_FAILED;
+    case "run-superseded":
+      return SystemBootstrapEventKind.RUN_SUPERSEDED;
+    default:
+      return assertNever(event);
+  }
 }
 
-function startRun(
+function currentRunTag(
   state: SystemBootstrapState,
-  run: SystemBootstrapRunTag,
+): SystemBootstrapRunTag | null {
+  if (state.status === "running") return state.run;
+  if (state.status === "waiting") return state.attempt?.run ?? null;
+  return null;
+}
+
+function buildWaitingAttempt(
+  response: {
+    readonly busyRetryPending: boolean;
+    readonly hasAttempt: boolean;
+    readonly hasBusyRetryPending: boolean;
+    readonly wakePending: boolean;
+  },
+  run: SystemBootstrapRunTag | null,
+  previous: SystemBootstrapState,
+): SystemBootstrapAttempt | null {
+  if (!response.hasAttempt) return null;
+  if (!run) throw new Error("Missing SystemBootstrapRunTag for waiting state");
+  if (response.hasBusyRetryPending) {
+    return {
+      busyRetryPending: response.busyRetryPending,
+      run,
+      wakePending: response.wakePending,
+    };
+  }
+  if (
+    previous.status === "waiting" &&
+    previous.attempt !== null &&
+    previous.attempt.busyRetryPending !== undefined &&
+    response.wakePending
+  ) {
+    return {
+      ...previous.attempt,
+      wakePending: true,
+    };
+  }
+  return { run, wakePending: response.wakePending };
+}
+
+function decodeSystemBootstrapState(
+  response: {
+    readonly busyRetryPending: boolean;
+    readonly hasAttempt: boolean;
+    readonly hasBusyRetryPending: boolean;
+    readonly hasCompleted: boolean;
+    readonly status: CoreSystemBootstrapStatus;
+    readonly useEventError: boolean;
+    readonly useEventRun: boolean;
+    readonly wakePending: boolean;
+  },
+  state: SystemBootstrapState,
+  event: SystemBootstrapEvent,
 ): SystemBootstrapState {
-  return isCurrentRun(state, run)
-    ? state
-    : {
-        hasCompleted: hasSystemBootstrapCompleted(state),
+  const run =
+    response.useEventRun && "run" in event ? event.run : currentRunTag(state);
+  switch (response.status) {
+    case CoreSystemBootstrapStatus.IDLE:
+      return SYSTEM_BOOTSTRAP_IDLE;
+    case CoreSystemBootstrapStatus.READY:
+      return { status: "ready" };
+    case CoreSystemBootstrapStatus.WAITING:
+      return {
+        attempt: buildWaitingAttempt(response, run, state),
+        hasCompleted: response.hasCompleted,
+        status: "waiting",
+      };
+    case CoreSystemBootstrapStatus.RUNNING:
+      if (!run) throw new Error("Missing SystemBootstrapRunTag for running");
+      return {
+        hasCompleted: response.hasCompleted,
         run,
         status: "running",
-        wakePending: false,
+        wakePending: response.wakePending,
       };
-}
-
-function failRun(
-  state: SystemBootstrapState,
-  run: SystemBootstrapRunTag,
-  error: Extract<SystemBootstrapEvent, { type: "run-failed" }>["error"],
-): SystemBootstrapState {
-  return isCurrentRun(state, run)
-    ? { error, hasCompleted: state.hasCompleted, status: "error" }
-    : state;
-}
-
-function persistContacts(
-  state: SystemBootstrapState,
-  run: SystemBootstrapRunTag,
-): SystemBootstrapState {
-  if (state.status !== "running" && state.status !== "waiting") return state;
-  const attempt = state.status === "running" ? state : state.attempt;
-  if (!attempt || attempt.run !== run || attempt.wakePending) return state;
-  return state.status === "running"
-    ? { ...state, wakePending: true }
-    : { ...state, attempt: { ...attempt, wakePending: true } };
-}
-
-function consumeWake(
-  state: SystemBootstrapState,
-  run: SystemBootstrapRunTag,
-): SystemBootstrapState {
-  return state.status === "waiting" &&
-    state.attempt?.run === run &&
-    state.attempt.wakePending
-    ? {
-        ...state,
-        attempt: { run, wakePending: false },
-      }
-    : state;
-}
-
-function busyRun(
-  state: SystemBootstrapState,
-  run: SystemBootstrapRunTag,
-): SystemBootstrapState {
-  return isCurrentRun(state, run)
-    ? {
-        attempt: {
-          busyRetryPending: true,
-          run,
-          wakePending: state.wakePending,
-        },
-        hasCompleted: state.hasCompleted,
-        status: "waiting",
-      }
-    : state;
-}
-
-function endBusyPause(
-  state: SystemBootstrapState,
-  run: SystemBootstrapRunTag,
-): SystemBootstrapState {
-  return state.status === "waiting" &&
-    state.attempt?.run === run &&
-    state.attempt.busyRetryPending
-    ? {
-        ...state,
-        attempt: { ...state.attempt, busyRetryPending: false },
-      }
-    : state;
-}
-
-function incompleteRun(
-  state: SystemBootstrapState,
-  run: SystemBootstrapRunTag,
-): SystemBootstrapState {
-  return isCurrentRun(state, run)
-    ? {
-        attempt: { run, wakePending: state.wakePending },
-        hasCompleted: state.hasCompleted,
-        status: "waiting",
-      }
-    : state;
+    case CoreSystemBootstrapStatus.ERROR:
+      return {
+        error:
+          response.useEventError && event.type === "run-failed"
+            ? event.error
+            : state.status === "error"
+              ? state.error
+              : undefined,
+        hasCompleted: response.hasCompleted,
+        status: "error",
+      };
+    default:
+      throw new Error(
+        `@tearleads/core returned unexpected SystemBootstrapStatus: ${String(response.status)}`,
+      );
+  }
 }
 
 /**
@@ -225,37 +263,25 @@ export function transitionSystemBootstrap(
   state: SystemBootstrapState,
   event: SystemBootstrapEvent,
 ): SystemBootstrapState {
-  switch (event.type) {
-    case "disable":
-      return state.status === "idle" ? state : SYSTEM_BOOTSTRAP_IDLE;
-    case "input-missing":
-      // A run in flight settles the state itself (run-superseded).
-      return state.status === "running" ? state : waiting(state);
-    case "target-complete":
-      return state.status === "ready" ? state : { status: "ready" };
-    case "run-started":
-      return startRun(state, event.run);
-    case "run-succeeded":
-      return isCurrentRun(state, event.run) ? { status: "ready" } : state;
-    case "run-incomplete":
-      return incompleteRun(state, event.run);
-    case "run-busy":
-      return busyRun(state, event.run);
-    case "busy-pause-ended":
-      return endBusyPause(state, event.run);
-    case "contacts-persisted":
-      return persistContacts(state, event.run);
-    case "wake-consumed":
-      return consumeWake(state, event.run);
-    case "run-failed":
-      return failRun(state, event.run, event.error);
-    case "run-superseded":
-      return isCurrentRun(state, event.run) && event.inputMissing
-        ? waiting(state)
-        : state;
-    default:
-      return assertNever(event);
-  }
+  const prevRun = currentRunTag(state);
+  const response = getRustRuntimeViewModelClient().transitionSystemBootstrap({
+    busyRetryPending:
+      state.status === "waiting" && Boolean(state.attempt?.busyRetryPending),
+    eventKind: toProtoEvent(event),
+    hasAttempt: state.status === "waiting" && state.attempt !== null,
+    hasCompleted: hasSystemBootstrapCompleted(state),
+    inputMissing: event.type === "run-superseded" ? event.inputMissing : false,
+    sameRun: "run" in event && prevRun !== null && prevRun === event.run,
+    status: toProtoStatus(state),
+    wakePending:
+      state.status === "running"
+        ? state.wakePending
+        : state.status === "waiting"
+          ? Boolean(state.attempt?.wakePending)
+          : false,
+  });
+  if (!response.changed) return state;
+  return decodeSystemBootstrapState(response, state, event);
 }
 
 function assertNever(value: never): never {

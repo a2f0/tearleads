@@ -1,5 +1,7 @@
 //! RPC handlers and dispatcher for `tearleads.viewmodels.v1.*`.
 
+mod runtime;
+mod runtime_connection;
 mod viewmodel;
 
 use tearleads_proto::DecodeError;
@@ -27,6 +29,7 @@ pub(crate) fn route_rpc(method: &str, payload: &[u8]) -> Result<Vec<u8>, ViewMod
     }
 
     route_viewmodel_services!(method, payload;
+        dispatch_runtime_view_model_service => runtime::RuntimeViewModelHandler,
         dispatch_view_model_service => viewmodel::ViewModelHandler,
     );
 

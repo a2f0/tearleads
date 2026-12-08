@@ -1,8 +1,14 @@
 import type { DomainScope } from "@tearleads/client-sdk";
+import {
+  ContainerInterestBindingEventKind,
+  ContainerInterestBindingStatus,
+  CoreContainerInterestBindingEffect,
+} from "@tearleads/core";
+import { getRustRuntimeViewModelClient } from "../../utils/rustViewModels";
 
 /**
  * Lifecycle of one WebSocket's container-interest binding to a Tearleads
- * `DomainScope`.
+ * `DomainScope`, backed by `tearleads-viewmodels`.
  *
  * - `awaiting-tree`: bound to `scope`, but the local tree has not yet emitted a
  *   ready snapshot, so no `known_containers` frame has been sent on the socket.
@@ -44,40 +50,75 @@ export interface ContainerInterestBindingTransition {
   readonly effect: ContainerInterestBindingEffect;
 }
 
-function transitionRetiredBeforeDeclaration(
-  state: Extract<
-    ContainerInterestBindingState,
-    { status: "awaiting-tree" | "unavailable" }
-  >,
-  event: Extract<ContainerInterestBindingEvent, { type: "scope-retired" }>,
-): ContainerInterestBindingTransition {
-  if (event.nextScope !== state.scope && event.canRebind && event.socketOpen) {
-    return {
-      state: { status: "awaiting-tree", scope: event.nextScope },
-      effect: "rebind",
-    };
+function toProtoStatus(
+  state: ContainerInterestBindingState,
+): ContainerInterestBindingStatus {
+  switch (state.status) {
+    case "awaiting-tree":
+      return ContainerInterestBindingStatus.AWAITING_TREE;
+    case "declared":
+      return ContainerInterestBindingStatus.DECLARED;
+    case "unavailable":
+      return ContainerInterestBindingStatus.UNAVAILABLE;
+    case "stopped":
+      return ContainerInterestBindingStatus.STOPPED;
   }
-  return { state: { status: "stopped" }, effect: "close-socket" };
 }
 
-function transitionAwaitingTree(
-  state: Extract<ContainerInterestBindingState, { status: "awaiting-tree" }>,
-  event: Exclude<ContainerInterestBindingEvent, { type: "stop" }>,
-): ContainerInterestBindingTransition {
-  if (event.scope !== state.scope) return { state, effect: "none" };
+function toProtoEvent(
+  event: ContainerInterestBindingEvent,
+): ContainerInterestBindingEventKind {
   switch (event.type) {
     case "declaration-sent":
-      return {
-        state: { status: "declared", scope: state.scope },
-        effect: "none",
-      };
+      return ContainerInterestBindingEventKind.DECLARATION_SENT;
     case "bind-failed":
-      return {
-        state: { status: "unavailable", scope: state.scope },
-        effect: "mark-unavailable",
-      };
+      return ContainerInterestBindingEventKind.BIND_FAILED;
     case "scope-retired":
-      return transitionRetiredBeforeDeclaration(state, event);
+      return ContainerInterestBindingEventKind.SCOPE_RETIRED;
+    case "stop":
+      return ContainerInterestBindingEventKind.STOP;
+  }
+}
+
+function decodeEffect(
+  effect: CoreContainerInterestBindingEffect,
+): ContainerInterestBindingEffect {
+  switch (effect) {
+    case CoreContainerInterestBindingEffect.NONE:
+      return "none";
+    case CoreContainerInterestBindingEffect.REBIND:
+      return "rebind";
+    case CoreContainerInterestBindingEffect.CLOSE_SOCKET:
+      return "close-socket";
+    case CoreContainerInterestBindingEffect.MARK_UNAVAILABLE:
+      return "mark-unavailable";
+    default:
+      throw new Error(
+        `@tearleads/core returned unexpected ContainerInterestBindingEffect: ${String(effect)}`,
+      );
+  }
+}
+
+function decodeState(
+  status: ContainerInterestBindingStatus,
+  scope: DomainScope | null,
+): ContainerInterestBindingState {
+  switch (status) {
+    case ContainerInterestBindingStatus.STOPPED:
+      return { status: "stopped" };
+    case ContainerInterestBindingStatus.AWAITING_TREE:
+      if (!scope) throw new Error("Missing DomainScope for awaiting-tree");
+      return { scope, status: "awaiting-tree" };
+    case ContainerInterestBindingStatus.DECLARED:
+      if (!scope) throw new Error("Missing DomainScope for declared");
+      return { scope, status: "declared" };
+    case ContainerInterestBindingStatus.UNAVAILABLE:
+      if (!scope) throw new Error("Missing DomainScope for unavailable");
+      return { scope, status: "unavailable" };
+    default:
+      throw new Error(
+        `@tearleads/core returned unexpected ContainerInterestBindingStatus: ${String(status)}`,
+      );
   }
 }
 
@@ -85,23 +126,30 @@ export function transitionContainerInterestBinding(
   state: ContainerInterestBindingState,
   event: ContainerInterestBindingEvent,
 ): ContainerInterestBindingTransition {
-  if (event.type === "stop") {
-    return { state: { status: "stopped" }, effect: "none" };
-  }
-  switch (state.status) {
-    case "stopped":
-      return { state, effect: "none" };
-    case "unavailable":
-      if (event.type === "scope-retired" && event.scope === state.scope) {
-        return transitionRetiredBeforeDeclaration(state, event);
-      }
-      return { state, effect: "none" };
-    case "awaiting-tree":
-      return transitionAwaitingTree(state, event);
-    case "declared":
-      if (event.type === "scope-retired" && event.scope === state.scope) {
-        return { state: { status: "stopped" }, effect: "close-socket" };
-      }
-      return { state, effect: "none" };
-  }
+  const currentScope = state.status === "stopped" ? null : state.scope;
+  const response =
+    getRustRuntimeViewModelClient().transitionContainerInterestBinding({
+      canRebind: event.type === "scope-retired" ? event.canRebind : false,
+      eventKind: toProtoEvent(event),
+      nextScopeDiffers:
+        event.type === "scope-retired" &&
+        currentScope !== null &&
+        event.nextScope !== currentScope,
+      sameScope:
+        event.type !== "stop" &&
+        currentScope !== null &&
+        event.scope === currentScope,
+      socketOpen: event.type === "scope-retired" ? event.socketOpen : false,
+      status: toProtoStatus(state),
+    });
+  const effect = decodeEffect(response.effect);
+  if (!response.changed) return { effect, state };
+  const nextScope =
+    response.useNextScope && event.type === "scope-retired"
+      ? event.nextScope
+      : currentScope;
+  return {
+    effect,
+    state: decodeState(response.status, nextScope),
+  };
 }

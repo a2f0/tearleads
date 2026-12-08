@@ -1,0 +1,264 @@
+use tearleads_proto::Message as _;
+use tearleads_proto::v1::{ErrorCode, RpcRequest, RpcResponse, rpc_response};
+use tearleads_proto::viewmodels::v1::{
+    ContainerInterestBindingEffect, ContainerInterestBindingEventKind,
+    ContainerInterestBindingStatus, DeviceResetGateEventKind, DeviceResetGateStatus,
+    PaneRuntimePolicy, PreferredNavigationMode, ProvisionedPullEventKind, ProvisionedPullStatus,
+    ReconciliationPassEventKind, ReconciliationPassStatus, ResolveAppHostProfileRequest,
+    ResolveAppHostProfileResponse, RootBootstrapEventKind, RootBootstrapStatus, SeedActionKind,
+    SeedRunnerEventKind, SeedRunnerStatus, ServerEventsConnectionEventKind,
+    ServerEventsConnectionStatus, SystemBootstrapEventKind, SystemBootstrapStatus,
+    TransitionContainerInterestBindingRequest, TransitionContainerInterestBindingResponse,
+    TransitionDeviceResetGateRequest, TransitionDeviceResetGateResponse,
+    TransitionProvisionedPullRequest, TransitionProvisionedPullResponse,
+    TransitionReconciliationPassRequest, TransitionReconciliationPassResponse,
+    TransitionRootBootstrapRequest, TransitionRootBootstrapResponse, TransitionSeedRunnerRequest,
+    TransitionSeedRunnerResponse, TransitionServerEventsConnectionRequest,
+    TransitionServerEventsConnectionResponse, TransitionSystemBootstrapRequest,
+    TransitionSystemBootstrapResponse,
+};
+
+use crate::dispatch_bytes;
+
+fn call_rpc<Req: tearleads_proto::Message, Resp: tearleads_proto::Message + Default>(
+    method: &str,
+    request: &Req,
+) -> Resp {
+    let envelope = RpcRequest {
+        method: method.to_owned(),
+        payload: request.encode_to_vec(),
+    };
+    let raw = dispatch_bytes(&envelope.encode_to_vec());
+    let response = RpcResponse::decode(raw.as_slice()).unwrap();
+    match &response.result {
+        Some(rpc_response::Result::Payload(bytes)) => Resp::decode(bytes.as_slice()).unwrap(),
+        other => panic!("expected payload response for {method}, got {other:?}"),
+    }
+}
+
+fn call_rpc_err<Req: tearleads_proto::Message>(method: &str, request: &Req) -> i32 {
+    let envelope = RpcRequest {
+        method: method.to_owned(),
+        payload: request.encode_to_vec(),
+    };
+    let raw = dispatch_bytes(&envelope.encode_to_vec());
+    let response = RpcResponse::decode(raw.as_slice()).unwrap();
+    match &response.result {
+        Some(rpc_response::Result::Error(err)) => err.code,
+        other => panic!("expected error response for {method}, got {other:?}"),
+    }
+}
+
+#[test]
+fn resolves_known_host_profiles_and_rejects_unknown_variant() {
+    let default_profile: ResolveAppHostProfileResponse = call_rpc(
+        "tearleads.viewmodels.v1.RuntimeViewModelService/ResolveAppHostProfile",
+        &ResolveAppHostProfileRequest {
+            variant: String::new(),
+        },
+    );
+    assert_eq!(default_profile.variant_id, "app");
+    assert!(!default_profile.default_split);
+    assert_eq!(
+        default_profile.pane_runtime_policy,
+        i32::from(PaneRuntimePolicy::Shared)
+    );
+    assert_eq!(
+        default_profile.preferred_navigation_mode,
+        i32::from(PreferredNavigationMode::Routed)
+    );
+    assert!(default_profile.prompt_account_name);
+    assert!(default_profile.auto_register_identity);
+
+    let demo: ResolveAppHostProfileResponse = call_rpc(
+        "tearleads.viewmodels.v1.RuntimeViewModelService/ResolveAppHostProfile",
+        &ResolveAppHostProfileRequest {
+            variant: "demo".to_owned(),
+        },
+    );
+    assert!(demo.default_split);
+    assert!(demo.windows_maximized);
+    assert!(demo.seed_peer_identities);
+    assert_eq!(
+        demo.pane_runtime_policy,
+        i32::from(PaneRuntimePolicy::Isolated)
+    );
+
+    let screenshot: ResolveAppHostProfileResponse = call_rpc(
+        "tearleads.viewmodels.v1.RuntimeViewModelService/ResolveAppHostProfile",
+        &ResolveAppHostProfileRequest {
+            variant: "screenshot".to_owned(),
+        },
+    );
+    assert!(screenshot.auto_generate_identity);
+    assert!(!screenshot.auto_register_identity);
+
+    let err = call_rpc_err(
+        "tearleads.viewmodels.v1.RuntimeViewModelService/ResolveAppHostProfile",
+        &ResolveAppHostProfileRequest {
+            variant: "staging-typo".to_owned(),
+        },
+    );
+    assert_eq!(err, i32::from(ErrorCode::InvalidArgument));
+}
+
+#[test]
+fn bootstrap_and_reset_gate_machines_enforce_guards() {
+    let reset: TransitionDeviceResetGateResponse = call_rpc(
+        "tearleads.viewmodels.v1.RuntimeViewModelService/TransitionDeviceResetGate",
+        &TransitionDeviceResetGateRequest {
+            status: DeviceResetGateStatus::Joining.into(),
+            current_message: String::new(),
+            event_kind: DeviceResetGateEventKind::PageLockHeld.into(),
+            reset_requested: true,
+            event_message: String::new(),
+        },
+    );
+    assert_eq!(
+        reset.status,
+        i32::from(DeviceResetGateStatus::ResetElsewhere)
+    );
+    assert!(reset.changed);
+
+    let root: TransitionRootBootstrapResponse = call_rpc(
+        "tearleads.viewmodels.v1.RuntimeViewModelService/TransitionRootBootstrap",
+        &TransitionRootBootstrapRequest {
+            status: RootBootstrapStatus::Running.into(),
+            wanted: true,
+            event_kind: RootBootstrapEventKind::Busy.into(),
+            same_attempt: true,
+        },
+    );
+    assert_eq!(root.status, i32::from(RootBootstrapStatus::WaitingBusy));
+
+    let pull: TransitionProvisionedPullResponse = call_rpc(
+        "tearleads.viewmodels.v1.RuntimeViewModelService/TransitionProvisionedPull",
+        &TransitionProvisionedPullRequest {
+            status: ProvisionedPullStatus::Polling.into(),
+            listings: 2,
+            has_pull: false,
+            ticks: 10,
+            event_kind: ProvisionedPullEventKind::Tick.into(),
+            same_sequence: true,
+            same_pull: false,
+            has_missing_slots: true,
+            listed: false,
+        },
+    );
+    assert_eq!(pull.status, i32::from(ProvisionedPullStatus::Abandoned));
+    assert!(pull.use_event_missing_slots);
+
+    let sys: TransitionSystemBootstrapResponse = call_rpc(
+        "tearleads.viewmodels.v1.RuntimeViewModelService/TransitionSystemBootstrap",
+        &TransitionSystemBootstrapRequest {
+            status: SystemBootstrapStatus::Running.into(),
+            has_completed: false,
+            has_attempt: false,
+            busy_retry_pending: false,
+            wake_pending: true,
+            event_kind: SystemBootstrapEventKind::RunBusy.into(),
+            same_run: true,
+            input_missing: false,
+        },
+    );
+    assert_eq!(sys.status, i32::from(SystemBootstrapStatus::Waiting));
+    assert!(sys.has_attempt);
+    assert!(sys.busy_retry_pending);
+    assert!(sys.wake_pending);
+}
+
+#[test]
+fn connection_binding_pass_and_seed_runner_round_trip_and_reject_unspecified() {
+    let conn: TransitionServerEventsConnectionResponse = call_rpc(
+        "tearleads.viewmodels.v1.RuntimeViewModelService/TransitionServerEventsConnection",
+        &TransitionServerEventsConnectionRequest {
+            status: ServerEventsConnectionStatus::Backoff.into(),
+            current_attempt: 2.0,
+            current_opened_at_ms: 0.0,
+            event_kind: ServerEventsConnectionEventKind::Retry.into(),
+            event_attempt: 2.0,
+            event_at_ms: 0.0,
+        },
+    );
+    assert_eq!(
+        conn.status,
+        i32::from(ServerEventsConnectionStatus::RequestingTicket)
+    );
+    assert!((conn.attempt - 3.0).abs() < f64::EPSILON);
+
+    let binding: TransitionContainerInterestBindingResponse = call_rpc(
+        "tearleads.viewmodels.v1.RuntimeViewModelService/TransitionContainerInterestBinding",
+        &TransitionContainerInterestBindingRequest {
+            status: ContainerInterestBindingStatus::AwaitingTree.into(),
+            event_kind: ContainerInterestBindingEventKind::ScopeRetired.into(),
+            same_scope: true,
+            next_scope_differs: true,
+            can_rebind: true,
+            socket_open: true,
+        },
+    );
+    assert_eq!(
+        binding.effect,
+        i32::from(ContainerInterestBindingEffect::Rebind)
+    );
+    assert!(binding.use_next_scope);
+
+    let pass: TransitionReconciliationPassResponse = call_rpc(
+        "tearleads.viewmodels.v1.RuntimeViewModelService/TransitionReconciliationPass",
+        &TransitionReconciliationPassRequest {
+            status: ReconciliationPassStatus::Queued.into(),
+            demanded: true,
+            requires_sdk_barrier: true,
+            current_iteration: 0.0,
+            owes_read: false,
+            use_sdk_barrier: false,
+            event_kind: ReconciliationPassEventKind::IterationStarted.into(),
+            event_demanded: false,
+            event_requires_sdk_barrier: false,
+            same_scope: true,
+            event_iteration: 0.0,
+            current_scope_exists: true,
+        },
+    );
+    assert_eq!(pass.status, i32::from(ReconciliationPassStatus::Checking));
+    assert!(pass.owes_read);
+    assert!((pass.iteration - 1.0).abs() < f64::EPSILON);
+
+    let seed: TransitionSeedRunnerResponse = call_rpc(
+        "tearleads.viewmodels.v1.RuntimeViewModelService/TransitionSeedRunner",
+        &TransitionSeedRunnerRequest {
+            status: SeedRunnerStatus::Running.into(),
+            current_kind: SeedActionKind::Continuity.into(),
+            current_run_id: 4.0,
+            current_step: "seeding".to_owned(),
+            current_completed: None,
+            current_total: None,
+            current_summary: String::new(),
+            current_details: Vec::new(),
+            current_error: String::new(),
+            event_kind: SeedRunnerEventKind::IdentityChanged.into(),
+            event_action_kind: SeedActionKind::Unspecified.into(),
+            event_run_id: 0.0,
+            event_step: String::new(),
+            event_completed: None,
+            event_total: None,
+            event_summary: String::new(),
+            event_details: Vec::new(),
+            event_error: String::new(),
+        },
+    );
+    assert_eq!(seed.status, i32::from(SeedRunnerStatus::Settling));
+    assert!((seed.run_id - 4.0).abs() < f64::EPSILON);
+
+    let err = call_rpc_err(
+        "tearleads.viewmodels.v1.RuntimeViewModelService/TransitionDeviceResetGate",
+        &TransitionDeviceResetGateRequest {
+            status: DeviceResetGateStatus::Unspecified.into(),
+            current_message: String::new(),
+            event_kind: DeviceResetGateEventKind::ResetCompleted.into(),
+            reset_requested: false,
+            event_message: String::new(),
+        },
+    );
+    assert_eq!(err, i32::from(ErrorCode::InvalidArgument));
+}

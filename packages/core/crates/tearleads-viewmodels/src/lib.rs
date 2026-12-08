@@ -5,6 +5,8 @@
 //! `SwiftUI`/Compose frontends can all bind directly to the same `ViewModel`s.
 
 mod handlers;
+/// Headless runtime lifecycle state machines and host profile policy (`SliceId::Runtime`).
+pub mod runtime;
 /// Subscribable slice identifiers, revision counters, snapshots, and observers.
 pub mod slice;
 /// Scoped ViewModel sessions and bounded session registry.

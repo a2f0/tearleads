@@ -1,10 +1,15 @@
 import {
+  ReconciliationPassEventKind,
+  ReconciliationPassStatus,
+} from "@tearleads/core";
+import { getRustRuntimeViewModelClient } from "../../utils/rustViewModels";
+import {
   isSameOrganizationReadModelScope,
   type OrganizationReadModelScope,
 } from "./organizationReadModelScope";
 
 /**
- * One organization's reconciliation pass owner.
+ * One organization's reconciliation pass owner, backed by `tearleads-viewmodels`.
  *
  * | state    | requested                 | iterationStarted | readStarted (same iteration) | scopeOvertaken (same iteration) |
  * | -------- | ------------------------- | ---------------- | ---------------------------- | ------------------------------- |
@@ -69,56 +74,102 @@ export function initialReconciliationPass(request: {
   return { status: "queued", ...request };
 }
 
-export function transitionReconciliationPass(
+function toProtoStatus(
   state: ReconciliationPassState,
+): ReconciliationPassStatus {
+  switch (state.status) {
+    case "queued":
+      return ReconciliationPassStatus.QUEUED;
+    case "checking":
+      return ReconciliationPassStatus.CHECKING;
+    case "reading":
+      return ReconciliationPassStatus.READING;
+  }
+}
+
+function toProtoEvent(
   event: ReconciliationPassEvent,
-): ReconciliationPassState {
+): ReconciliationPassEventKind {
   switch (event.type) {
     case "requested":
-      return {
-        ...state,
-        demanded: state.demanded || event.demanded,
-        requiresSdkBarrier:
-          state.requiresSdkBarrier || event.requiresSdkBarrier,
-        // Only a pass that has not begun adopts the newly requested scope;
-        // a running pass's scope is checked again after its I/O.
-        ...(state.status === "queued" &&
-        !isSameOrganizationReadModelScope(state.scope, event.scope)
-          ? { scope: event.scope }
-          : {}),
-      };
+      return ReconciliationPassEventKind.REQUESTED;
     case "iterationStarted":
-      return {
-        status: "checking",
-        demanded: false,
-        iteration: state.status === "queued" ? 1 : state.iteration + 1,
-        owesRead: state.demanded,
-        requiresSdkBarrier: state.requiresSdkBarrier,
-        scope: event.scope,
-      };
+      return ReconciliationPassEventKind.ITERATION_STARTED;
     case "readStarted":
-      if (state.status !== "checking" || state.iteration !== event.iteration) {
-        return state;
-      }
-      return {
-        status: "reading",
-        demanded: state.demanded,
-        iteration: state.iteration,
-        requiresSdkBarrier: false,
-        scope: state.scope,
-        useSdkBarrier: state.requiresSdkBarrier,
-      };
+      return ReconciliationPassEventKind.READ_STARTED;
     case "scopeOvertaken":
-      if (state.status === "queued" || state.iteration !== event.iteration) {
-        return state;
-      }
-      return {
-        ...state,
-        demanded: state.demanded || event.currentScopeExists,
-      };
+      return ReconciliationPassEventKind.SCOPE_OVERTAKEN;
     default: {
       const unhandled: never = event;
       return unhandled;
     }
+  }
+}
+
+export function transitionReconciliationPass(
+  state: ReconciliationPassState,
+  event: ReconciliationPassEvent,
+): ReconciliationPassState {
+  const sameScope =
+    event.type === "requested"
+      ? isSameOrganizationReadModelScope(state.scope, event.scope)
+      : false;
+  const response = getRustRuntimeViewModelClient().transitionReconciliationPass(
+    {
+      currentIteration: state.status === "queued" ? 0 : state.iteration,
+      currentScopeExists:
+        event.type === "scopeOvertaken" ? event.currentScopeExists : false,
+      demanded: state.demanded,
+      eventDemanded: event.type === "requested" ? event.demanded : false,
+      eventIteration:
+        event.type === "readStarted" || event.type === "scopeOvertaken"
+          ? event.iteration
+          : 0,
+      eventKind: toProtoEvent(event),
+      eventRequiresSdkBarrier:
+        event.type === "requested" ? event.requiresSdkBarrier : false,
+      owesRead: state.status === "checking" ? state.owesRead : false,
+      requiresSdkBarrier: state.requiresSdkBarrier,
+      sameScope,
+      status: toProtoStatus(state),
+      useSdkBarrier: state.status === "reading" ? state.useSdkBarrier : false,
+    },
+  );
+  if (!response.changed) return state;
+  const scope =
+    response.useEventScope &&
+    (event.type === "requested" || event.type === "iterationStarted")
+      ? event.scope
+      : state.scope;
+  switch (response.status) {
+    case ReconciliationPassStatus.QUEUED:
+      return {
+        demanded: response.demanded,
+        requiresSdkBarrier: response.requiresSdkBarrier,
+        scope,
+        status: "queued",
+      };
+    case ReconciliationPassStatus.CHECKING:
+      return {
+        demanded: response.demanded,
+        iteration: response.iteration,
+        owesRead: response.owesRead,
+        requiresSdkBarrier: response.requiresSdkBarrier,
+        scope,
+        status: "checking",
+      };
+    case ReconciliationPassStatus.READING:
+      return {
+        demanded: response.demanded,
+        iteration: response.iteration,
+        requiresSdkBarrier: response.requiresSdkBarrier,
+        scope,
+        status: "reading",
+        useSdkBarrier: response.useSdkBarrier,
+      };
+    default:
+      throw new Error(
+        `@tearleads/core returned unexpected ReconciliationPassStatus: ${String(response.status)}`,
+      );
   }
 }

@@ -1,3 +1,5 @@
+import { RootBootstrapEventKind, RootBootstrapStatus } from "@tearleads/core";
+import { getRustRuntimeViewModelClient } from "../../utils/rustViewModels";
 import type { useDatabase } from "../db/DatabaseProvider";
 import type { useTearleads } from "../sdk/TearleadsProvider";
 
@@ -10,7 +12,7 @@ export interface RootBootstrapAttempt {
 }
 
 /**
- * The crypto session's root container bootstrap.
+ * The crypto session's root container bootstrap, backed by `tearleads-viewmodels`.
  *
  * `running` is wanted while the provider still needs a root container for its
  * attempt; it stops being wanted once a root container exists, the database
@@ -53,52 +55,90 @@ export function rootBootstrapAttempt(
   return state.status === "idle" ? null : state.attempt;
 }
 
-function onLapse(state: RootBootstrap): RootBootstrap {
-  if (state.status === "running") return { ...state, wanted: false };
-  return state.status === "waitingBusy" ? IDLE : state;
+function toProtoStatus(state: RootBootstrap): RootBootstrapStatus {
+  switch (state.status) {
+    case "idle":
+      return RootBootstrapStatus.IDLE;
+    case "running":
+      return RootBootstrapStatus.RUNNING;
+    case "waitingBusy":
+      return RootBootstrapStatus.WAITING_BUSY;
+    case "settled":
+      return RootBootstrapStatus.SETTLED;
+  }
 }
 
-function onRunEnded(
-  state: RootBootstrap,
-  event: Extract<RootBootstrapEvent, { type: "settled" | "busy" | "failed" }>,
+function toProtoEvent(event: RootBootstrapEvent): RootBootstrapEventKind {
+  switch (event.type) {
+    case "start":
+      return RootBootstrapEventKind.START;
+    case "wanted":
+      return RootBootstrapEventKind.WANTED;
+    case "lapse":
+      return RootBootstrapEventKind.LAPSE;
+    case "reset":
+      return RootBootstrapEventKind.RESET;
+    case "settled":
+      return RootBootstrapEventKind.SETTLED;
+    case "busy":
+      return RootBootstrapEventKind.BUSY;
+    case "failed":
+      return RootBootstrapEventKind.FAILED;
+    case "busyPauseEnded":
+      return RootBootstrapEventKind.BUSY_PAUSE_ENDED;
+  }
+}
+
+function eventAttempt(event: RootBootstrapEvent): RootBootstrapAttempt | null {
+  return event.type === "lapse" || event.type === "reset"
+    ? null
+    : event.attempt;
+}
+
+function decodeRootBootstrap(
+  status: RootBootstrapStatus,
+  wanted: boolean,
+  attempt: RootBootstrapAttempt | null,
 ): RootBootstrap {
-  // Only the attempt that is running can finish; a replaced one is ignored.
-  if (state.status !== "running" || state.attempt !== event.attempt) {
-    return state;
+  switch (status) {
+    case RootBootstrapStatus.IDLE:
+      return IDLE;
+    case RootBootstrapStatus.RUNNING:
+      if (!attempt) throw new Error("Missing RootBootstrapAttempt for running");
+      return { attempt, status: "running", wanted };
+    case RootBootstrapStatus.WAITING_BUSY:
+      if (!attempt) {
+        throw new Error("Missing RootBootstrapAttempt for waitingBusy");
+      }
+      return { attempt, status: "waitingBusy" };
+    case RootBootstrapStatus.SETTLED:
+      if (!attempt) throw new Error("Missing RootBootstrapAttempt for settled");
+      return { attempt, status: "settled" };
+    default:
+      throw new Error(
+        `@tearleads/core returned unexpected RootBootstrapStatus: ${String(status)}`,
+      );
   }
-  if (event.type === "settled") {
-    return { status: "settled", attempt: state.attempt };
-  }
-  if (event.type === "busy" && state.wanted) {
-    return { status: "waitingBusy", attempt: state.attempt };
-  }
-  return IDLE;
 }
 
 export function transitionRootBootstrap(
   state: RootBootstrap,
   event: RootBootstrapEvent,
 ): RootBootstrap {
-  switch (event.type) {
-    case "start":
-      return { status: "running", attempt: event.attempt, wanted: true };
-    case "wanted":
-      return state.status === "running" &&
-        state.attempt === event.attempt &&
-        !state.wanted
-        ? { ...state, wanted: true }
-        : state;
-    case "lapse":
-      return onLapse(state);
-    case "reset":
-      return IDLE;
-    case "settled":
-    case "busy":
-    case "failed":
-      return onRunEnded(state, event);
-    case "busyPauseEnded":
-      return state.status === "waitingBusy" && state.attempt === event.attempt
-        ? { status: "running", attempt: state.attempt, wanted: true }
-        : state;
-  }
+  const currentAttempt = rootBootstrapAttempt(state);
+  const incomingAttempt = eventAttempt(event);
+  const response = getRustRuntimeViewModelClient().transitionRootBootstrap({
+    eventKind: toProtoEvent(event),
+    sameAttempt:
+      currentAttempt !== null &&
+      incomingAttempt !== null &&
+      currentAttempt === incomingAttempt,
+    status: toProtoStatus(state),
+    wanted: state.status === "running" ? state.wanted : false,
+  });
+  if (!response.changed) return state;
+  const nextAttempt = response.useEventAttempt
+    ? incomingAttempt
+    : currentAttempt;
+  return decodeRootBootstrap(response.status, response.wanted, nextAttempt);
 }

@@ -1,5 +1,11 @@
+import {
+  ProvisionedPullEventKind,
+  ProvisionedPullStatus,
+} from "@tearleads/core";
+import { getRustRuntimeViewModelClient } from "../../utils/rustViewModels";
+
 // The poll for system containers born with the organization (Trash), as an
-// explicit state machine: one closed union of states and one pure transition.
+// explicit state machine backed by `tearleads-viewmodels`.
 // useProvisionedSystemContainerPull runs the effects; nothing here touches
 // React or the store.
 //
@@ -18,14 +24,7 @@
 /** Identity of one effect run, or of one root-lane pull. */
 export type ProvisionedPullTag = object;
 
-// Listings that reached the store's listing path. Two: a listing made before
-// the registration commit was visible gets one more chance, and every later
-// listing would return the same answer. A listing costs one
-// `POST /containers/parent-lanes/query`.
 export const PROVISIONED_PULL_LISTING_LIMIT = 2;
-// Interval ticks, at PROVISIONED_PULL_INTERVAL_MS each. A tick while the store
-// cannot list yet (not initialized) sends nothing but still counts, so the
-// timer stops within ten seconds of polling whatever the store does.
 export const PROVISIONED_PULL_TICK_LIMIT = 40;
 export const PROVISIONED_PULL_INTERVAL_MS = 250;
 
@@ -97,95 +96,105 @@ export const INITIAL_PROVISIONED_PULL_STATE: ProvisionedPullState = {
   ticks: 0,
 };
 
-function budgetSpent(budget: ProvisionedPullBudget): boolean {
-  return (
-    budget.listings >= PROVISIONED_PULL_LISTING_LIMIT ||
-    budget.ticks >= PROVISIONED_PULL_TICK_LIMIT
-  );
+function toProtoStatus(state: ProvisionedPullState): ProvisionedPullStatus {
+  switch (state.status) {
+    case "idle":
+      return ProvisionedPullStatus.IDLE;
+    case "surfacing":
+      return ProvisionedPullStatus.SURFACING;
+    case "polling":
+      return ProvisionedPullStatus.POLLING;
+    case "settled":
+      return ProvisionedPullStatus.SETTLED;
+    case "abandoned":
+      return ProvisionedPullStatus.ABANDONED;
+  }
 }
 
-function budgetOf(state: ProvisionedPullBudget): ProvisionedPullBudget {
-  return { listings: state.listings, pull: state.pull, ticks: state.ticks };
+function toProtoEvent(event: ProvisionedPullEvent): ProvisionedPullEventKind {
+  switch (event.type) {
+    case "start":
+      return ProvisionedPullEventKind.START;
+    case "cancel":
+      return ProvisionedPullEventKind.CANCEL;
+    case "surfaced":
+      return ProvisionedPullEventKind.SURFACED;
+    case "tick":
+      return ProvisionedPullEventKind.TICK;
+    case "pull-settled":
+      return ProvisionedPullEventKind.PULL_SETTLED;
+    default:
+      return assertNever(event);
+  }
 }
 
-function abandon(
+function currentSequence(
+  state: ProvisionedPullState,
+): ProvisionedPullTag | null {
+  return state.status === "surfacing" || state.status === "polling"
+    ? state.sequence
+    : null;
+}
+
+function currentPull(state: ProvisionedPullState): ProvisionedPullTag | null {
+  return state.status === "idle" ||
+    state.status === "surfacing" ||
+    state.status === "polling"
+    ? state.pull
+    : null;
+}
+
+function resolveNextPull(
+  hasPull: boolean,
+  useEventPull: boolean,
+  prevPull: ProvisionedPullTag | null,
+  event: ProvisionedPullEvent,
+): ProvisionedPullTag | null {
+  if (!hasPull) return null;
+  if (useEventPull && event.type === "tick") return event.pull;
+  return prevPull;
+}
+
+function decodeProvisionedPullState(
+  status: ProvisionedPullStatus,
   listings: number,
+  ticks: number,
+  pull: ProvisionedPullTag | null,
+  sequence: ProvisionedPullTag | null,
   missingSlots: ReadonlyArray<string>,
 ): ProvisionedPullState {
-  return { listings, missingSlots, status: "abandoned" };
-}
-
-function start(
-  state: ProvisionedPullState,
-  sequence: ProvisionedPullTag,
-): ProvisionedPullState {
-  switch (state.status) {
-    case "abandoned":
-      return state;
-    // A slot that was present went missing again: a new situation, a new budget.
-    case "settled":
-      return {
-        listings: 0,
-        pull: null,
-        sequence,
-        status: "surfacing",
-        ticks: 0,
-      };
-    case "idle":
-    case "surfacing":
-    case "polling":
-      return { ...budgetOf(state), sequence, status: "surfacing" };
+  switch (status) {
+    case ProvisionedPullStatus.IDLE:
+      return { listings, pull, status: "idle", ticks };
+    case ProvisionedPullStatus.SURFACING:
+      if (!sequence) throw new Error("Missing sequence for surfacing state");
+      return { listings, pull, sequence, status: "surfacing", ticks };
+    case ProvisionedPullStatus.POLLING:
+      if (!sequence) throw new Error("Missing sequence for polling state");
+      return { listings, pull, sequence, status: "polling", ticks };
+    case ProvisionedPullStatus.SETTLED:
+      return { status: "settled" };
+    case ProvisionedPullStatus.ABANDONED:
+      return { listings, missingSlots, status: "abandoned" };
     default:
-      return assertNever(state);
+      throw new Error(
+        `@tearleads/core returned unexpected ProvisionedPullStatus: ${String(status)}`,
+      );
   }
 }
 
-function surface(
+function resolveMissingSlots(
+  useEventMissingSlots: boolean,
   state: ProvisionedPullState,
-  event: Extract<ProvisionedPullEvent, { type: "surfaced" }>,
-): ProvisionedPullState {
-  if (state.status !== "surfacing" || state.sequence !== event.sequence) {
-    return state;
-  }
-  if (event.missingSlots.length === 0) return { status: "settled" };
-  if (budgetSpent(state)) return abandon(state.listings, event.missingSlots);
-  return { ...budgetOf(state), sequence: state.sequence, status: "polling" };
-}
-
-function tick(
-  state: ProvisionedPullState,
-  event: Extract<ProvisionedPullEvent, { type: "tick" }>,
-): ProvisionedPullState {
-  if (state.status !== "polling" || state.sequence !== event.sequence) {
-    return state;
-  }
-  if (event.missingSlots.length === 0) return { status: "settled" };
-  if (budgetSpent(state)) return abandon(state.listings, event.missingSlots);
-  // Pulls stay sequential: a tick while one is in flight only counts.
-  return {
-    ...state,
-    pull: state.pull ?? event.pull,
-    ticks: state.ticks + 1,
-  };
-}
-
-function settlePull(
-  state: ProvisionedPullState,
-  event: Extract<ProvisionedPullEvent, { type: "pull-settled" }>,
-): ProvisionedPullState {
+  event: ProvisionedPullEvent,
+): ReadonlyArray<string> {
   if (
-    state.status === "settled" ||
-    state.status === "abandoned" ||
-    state.pull !== event.pull
+    useEventMissingSlots &&
+    (event.type === "surfaced" || event.type === "tick")
   ) {
-    // Not the pull in flight: one from before the budget restarted.
-    return state;
+    return event.missingSlots;
   }
-  return {
-    ...state,
-    listings: state.listings + (event.listed ? 1 : 0),
-    pull: null,
-  };
+  return state.status === "abandoned" ? state.missingSlots : [];
 }
 
 /**
@@ -196,23 +205,51 @@ export function transitionProvisionedPull(
   state: ProvisionedPullState,
   event: ProvisionedPullEvent,
 ): ProvisionedPullState {
-  switch (event.type) {
-    case "start":
-      return start(state, event.sequence);
-    case "cancel":
-      return (state.status === "surfacing" || state.status === "polling") &&
-        state.sequence === event.sequence
-        ? { ...budgetOf(state), status: "idle" }
-        : state;
-    case "surfaced":
-      return surface(state, event);
-    case "tick":
-      return tick(state, event);
-    case "pull-settled":
-      return settlePull(state, event);
-    default:
-      return assertNever(event);
-  }
+  const prevSequence = currentSequence(state);
+  const prevPull = currentPull(state);
+  const hasBudget =
+    state.status === "idle" ||
+    state.status === "surfacing" ||
+    state.status === "polling";
+  const response = getRustRuntimeViewModelClient().transitionProvisionedPull({
+    eventKind: toProtoEvent(event),
+    hasMissingSlots:
+      event.type === "surfaced" || event.type === "tick"
+        ? event.missingSlots.length > 0
+        : false,
+    hasPull: prevPull !== null,
+    listed: event.type === "pull-settled" ? event.listed : false,
+    listings: hasBudget || state.status === "abandoned" ? state.listings : 0,
+    samePull:
+      event.type === "pull-settled" &&
+      prevPull !== null &&
+      prevPull === event.pull,
+    sameSequence:
+      event.type !== "pull-settled" &&
+      prevSequence !== null &&
+      prevSequence === event.sequence,
+    status: toProtoStatus(state),
+    ticks: hasBudget ? state.ticks : 0,
+  });
+  if (!response.changed) return state;
+  const nextSequence =
+    response.useEventSequence && event.type !== "pull-settled"
+      ? event.sequence
+      : prevSequence;
+  const nextPull = resolveNextPull(
+    response.hasPull,
+    response.useEventPull,
+    prevPull,
+    event,
+  );
+  return decodeProvisionedPullState(
+    response.status,
+    response.listings,
+    response.ticks,
+    nextPull,
+    nextSequence,
+    resolveMissingSlots(response.useEventMissingSlots, state, event),
+  );
 }
 
 function assertNever(value: never): never {
