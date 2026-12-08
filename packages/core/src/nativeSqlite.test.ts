@@ -82,6 +82,17 @@ describe("@tearleads/core/native SQLite", () => {
       expect(() =>
         db.exec({ sql: "SELECT 9007199254740992", rowMode: "array" }),
       ).toThrow(/MAX_SAFE_INTEGER/u);
+
+      expect(() =>
+        db.exec({ sql: "SELECT ? AS n", bind: [Number.NaN] }),
+      ).toThrow(/finite numbers/u);
+
+      expect(() =>
+        db.exec({
+          sql: "SELECT :n AS n",
+          bind: { n: Number.POSITIVE_INFINITY },
+        }),
+      ).toThrow(/finite numbers/u);
     } finally {
       db.close();
       db.close();

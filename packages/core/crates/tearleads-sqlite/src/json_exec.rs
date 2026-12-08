@@ -286,6 +286,10 @@ fn collect_json_rows(
     }
 }
 
+/// Largest integer exactly representable as an IEEE-754 double (`2^53 - 1`).
+/// All Tearleads client SQLite integer columns (epoch-ms timestamps, counts,
+/// sequence numbers, flags) fit comfortably inside this range; rejecting values
+/// outside it prevents silent precision loss when returning rows to JavaScript.
 const MAX_JS_SAFE_INTEGER: i64 = (1_i64 << 53) - 1;
 
 #[allow(unsafe_code)]

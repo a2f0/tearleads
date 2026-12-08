@@ -52,7 +52,8 @@ function translateOpenError(databaseFile: string, error: unknown): unknown {
 /**
  * Opens the encrypted database at `databaseFile`, creating it if there is
  * none, and brings its schema to this build's version. A crash mid-write is
- * undone from the rollback journal here, on the next open.
+ * undone from the rollback journal here, on the next open; journal creation
+ * and commit directory syncs are handled by SQLite's native Unix VFS.
  *
  * Fails, leaving the file as it was, when the key does not read it
  * (`StoreUnreadableError`) or a newer build wrote its schema.

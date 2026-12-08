@@ -221,6 +221,19 @@ function toNativeError(
   return nativeError;
 }
 
+function assertFiniteBindValues(bind: NativeSqlBind | undefined): void {
+  if (bind === undefined) return;
+  const values = Array.isArray(bind) ? bind : Object.values(bind);
+  for (const value of values) {
+    if (typeof value === "number" && !Number.isFinite(value)) {
+      throw new NativeSqliteError(
+        "invalid",
+        "SQL numeric bind values must be finite numbers.",
+      );
+    }
+  }
+}
+
 function wrapHandle(
   library: NativeLibrary,
   handle: bigint,
@@ -236,6 +249,7 @@ function wrapHandle(
         throw new NativeSqliteError("invalid", "SQLite connection is closed.");
       }
       guard?.clearError();
+      assertFiniteBindValues(options.bind);
       const rowMode: NativeSqlRowMode = options.rowMode ?? "object";
       const payload = UTF8_ENCODER.encode(
         JSON.stringify({

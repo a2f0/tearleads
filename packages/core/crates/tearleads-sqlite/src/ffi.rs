@@ -65,6 +65,12 @@ unsafe extern "C" {
         flags: c_int,
         z_vfs: *const c_char,
     ) -> c_int;
+    pub(crate) fn sqlite3_key_v2(
+        db: *mut sqlite3,
+        z_db_name: *const c_char,
+        p_key: *const c_void,
+        n_key: c_int,
+    ) -> c_int;
     pub(crate) fn sqlite3_close_v2(db: *mut sqlite3) -> c_int;
 
     pub(crate) fn sqlite3_prepare_v2(

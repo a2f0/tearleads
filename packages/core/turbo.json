@@ -14,6 +14,7 @@
         "CARGO_TARGET_DIR",
         "RUSTUP_HOME",
         "RUSTUP_TOOLCHAIN",
+        "TEARLEADS_CORE_REQUIRE_NATIVE",
         "TEARLEADS_CORE_USE_PREBUILT_WASM"
       ]
     }

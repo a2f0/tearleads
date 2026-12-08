@@ -57,9 +57,6 @@ function nativeLibraryFileName(): string {
 }
 
 function resolveNativeLibraryPath(): string {
-  const { TEARLEADS_NATIVE_LIB_PATH } = process.env;
-  const override = TEARLEADS_NATIVE_LIB_PATH?.trim();
-  if (override) return override;
   return fileURLToPath(
     new URL(`../pkg/native/${nativeLibraryFileName()}`, import.meta.url),
   );

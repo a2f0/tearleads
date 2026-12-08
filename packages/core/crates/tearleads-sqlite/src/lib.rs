@@ -13,6 +13,8 @@ mod json_exec;
 mod storage_port;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod wasm_compat_tests;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub use error::NativeSqliteError;
@@ -200,8 +202,7 @@ mod connection {
             let c_path = CString::new(path).map_err(|_| {
                 NativeSqliteError::InvalidInput("Database path contains NUL byte.".to_owned())
             })?;
-            let guard_registration =
-                guard.map(|write_guard| GuardRegistration::register(path, write_guard));
+            let guard_registration = Some(GuardRegistration::register(path, guard)?);
             let mut db: *mut ffi::sqlite3 = ptr::null_mut();
             let flags = ffi::SQLITE_OPEN_READWRITE | ffi::SQLITE_OPEN_CREATE;
             // SAFETY: Clears thread-local open reason and retrieves static VFS name.
@@ -219,10 +220,21 @@ mod connection {
                 return Err(classify_sqlite_error(conn.db, rc));
             }
 
-            let hex_key = encode_lower_hex(key);
-            let key_pragma = Zeroizing::new(format!("PRAGMA key='{}'", hex_key.as_str()));
             conn.exec_simple("PRAGMA cipher='chacha20'")?;
-            conn.exec_simple(key_pragma.as_str())?;
+            // Pass the hex passphrase directly via `sqlite3_key_v2` so key bytes
+            // never enter SQL text or SQLite's prepared statement cache.
+            let hex_key = encode_lower_hex(key);
+            let key_len = std::ffi::c_int::try_from(hex_key.len()).map_err(|_| {
+                NativeSqliteError::InvalidInput("Encoded store key length overflow.".to_owned())
+            })?;
+            // SAFETY: `conn.db` is valid, `"main"` is NUL-terminated, and
+            // `hex_key` points to `key_len` readable bytes.
+            let key_rc = unsafe {
+                ffi::sqlite3_key_v2(conn.db, c"main".as_ptr(), hex_key.as_ptr().cast(), key_len)
+            };
+            if key_rc != ffi::SQLITE_OK {
+                return Err(classify_sqlite_error(conn.db, key_rc));
+            }
             conn.exec_simple("PRAGMA temp_store=MEMORY")?;
             conn.exec_simple("PRAGMA journal_mode=DELETE")?;
             // First read verifies the key and file header immediately.
