@@ -1,22 +1,18 @@
 import type { CoreWasmTransport } from "../src/transport";
-
-interface TearleadsWasmExports {
-  readonly memory: WebAssembly.Memory;
-  readonly tearleads_wasm_alloc: (len: number) => number;
-  readonly tearleads_wasm_free: (ptr: number, len: number) => void;
-  readonly tearleads_wasm_dispatch: (reqPtr: number, reqLen: number) => number;
-  readonly tearleads_wasm_result_len: () => number;
-  readonly tearleads_wasm_core_version_ptr: () => number;
-  readonly tearleads_wasm_core_version_len: () => number;
-}
+import {
+  getWasmRuntimeMemory,
+  INITIAL_WASM_RUNTIME_STATE,
+  type TearleadsWasmExports,
+  transitionWasmRuntimeState,
+  type WasmRuntimeState,
+} from "./wasmRuntimeState";
 
 const UTF8_DECODER = new TextDecoder("utf-8", {
   fatal: true,
   ignoreBOM: true,
 });
 
-let activeMemory: WebAssembly.Memory | undefined;
-let activeExports: TearleadsWasmExports | undefined;
+let runtimeState: WasmRuntimeState = INITIAL_WASM_RUNTIME_STATE;
 
 function readExportFunction(
   exports: WebAssembly.Exports,
@@ -33,12 +29,8 @@ function readExportFunction(
 
 function validateWasmExports(
   exports: WebAssembly.Exports,
+  memory: WebAssembly.Memory,
 ): TearleadsWasmExports {
-  const memory: unknown = Reflect.get(exports, "memory");
-  if (!(memory instanceof WebAssembly.Memory)) {
-    throw new Error('Invalid tearleads-wasm module: missing "memory" export');
-  }
-  activeMemory = memory;
   return {
     memory,
     tearleads_wasm_alloc: readExportFunction(exports, "tearleads_wasm_alloc"),
@@ -63,39 +55,51 @@ function validateWasmExports(
 }
 
 function requireExports(): TearleadsWasmExports {
-  if (activeExports === undefined) {
+  if (runtimeState.status !== "ready") {
     throw new Error(
       "tearleads-wasm module is not initialized; call initSync first",
     );
   }
-  return activeExports;
+  return runtimeState.exports;
 }
 
 export function initSync(options: {
   readonly module: WebAssembly.Module | BufferSource;
 }): TearleadsWasmExports {
-  if (activeExports !== undefined) {
-    return activeExports;
+  if (runtimeState.status === "ready") {
+    return runtimeState.exports;
   }
   const compiled =
     options.module instanceof WebAssembly.Module
       ? options.module
       : new WebAssembly.Module(options.module);
   const instance = new WebAssembly.Instance(compiled, {});
-  activeExports = validateWasmExports(instance.exports);
-  return activeExports;
+  const memory: unknown = Reflect.get(instance.exports, "memory");
+  if (!(memory instanceof WebAssembly.Memory)) {
+    throw new Error('Invalid tearleads-wasm module: missing "memory" export');
+  }
+  runtimeState = transitionWasmRuntimeState(runtimeState, {
+    memory,
+    type: "memoryCaptured",
+  });
+  const exports = validateWasmExports(instance.exports, memory);
+  runtimeState = transitionWasmRuntimeState(runtimeState, {
+    exports,
+    type: "ready",
+  });
+  return exports;
 }
 
 export function resetSync(): void {
+  const memory = getWasmRuntimeMemory(runtimeState);
   try {
-    if (activeMemory !== undefined) {
-      new Uint8Array(activeMemory.buffer).fill(0);
+    if (memory !== undefined) {
+      new Uint8Array(memory.buffer).fill(0);
     }
   } catch {
     // Best-effort wipe if linear memory is already detached after a trap.
   }
-  activeMemory = undefined;
-  activeExports = undefined;
+  runtimeState = transitionWasmRuntimeState(runtimeState, { type: "reset" });
 }
 
 export function dispatch(requestBytes: Uint8Array): Uint8Array {
@@ -151,7 +155,7 @@ export function createWasmTransport(
   getModule: () => WebAssembly.Module | BufferSource,
 ): CoreWasmTransport {
   const ensureInitialized = () => {
-    if (activeExports === undefined) {
+    if (runtimeState.status !== "ready") {
       initSync({ module: getModule() });
     }
   };

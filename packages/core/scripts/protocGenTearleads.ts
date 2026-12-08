@@ -1,92 +1,16 @@
-import {
-  type DescExtension,
-  type DescField,
-  type DescFile,
-  type DescMessage,
-  type DescService,
-  getOption,
-  ScalarType,
-} from "@bufbuild/protobuf";
+import type { DescService } from "@bufbuild/protobuf";
 import {
   createEcmaScriptPlugin,
   type GeneratedFile,
   type ImportSymbol,
   runNodeJs,
 } from "@bufbuild/protoplugin";
-
-const REQUIRE_WELL_FORMED_OPTION = "tearleads.core.v1.require_well_formed";
-
-interface WellFormedGuard {
-  readonly fieldLocalName: string;
-  readonly label: string;
-  readonly repeated: boolean;
-}
-
-function findWellFormedExtension(
-  files: readonly DescFile[],
-): DescExtension | undefined {
-  for (const file of files) {
-    const extension = file.extensions.find(
-      (candidate) => candidate.typeName === REQUIRE_WELL_FORMED_OPTION,
-    );
-    if (extension !== undefined) {
-      return extension;
-    }
-  }
-  return undefined;
-}
-
-function toWellFormedGuard(
-  message: DescMessage,
-  field: DescField,
-): WellFormedGuard {
-  const label = field.name.replaceAll("_", " ");
-  if (field.fieldKind === "scalar" && field.scalar === ScalarType.STRING) {
-    return { fieldLocalName: field.localName, label, repeated: false };
-  }
-  if (
-    field.fieldKind === "list" &&
-    field.listKind === "scalar" &&
-    field.scalar === ScalarType.STRING
-  ) {
-    return { fieldLocalName: field.localName, label, repeated: true };
-  }
-  throw new Error(
-    `Option ${REQUIRE_WELL_FORMED_OPTION} is only supported on string or repeated string fields (${message.typeName}.${field.name})`,
-  );
-}
-
-function collectWellFormedGuards(
-  message: DescMessage,
-  option: DescExtension | undefined,
-): readonly WellFormedGuard[] {
-  if (option === undefined) {
-    return [];
-  }
-  const guards: WellFormedGuard[] = [];
-  for (const field of message.fields) {
-    if (getOption(field, option) === true) {
-      guards.push(toWellFormedGuard(message, field));
-    }
-  }
-  return guards;
-}
-
-function collectFileGuards(
-  file: DescFile,
-  option: DescExtension | undefined,
-): ReadonlyMap<string, readonly WellFormedGuard[]> {
-  const guardsByMethod = new Map<string, readonly WellFormedGuard[]>();
-  for (const service of file.services) {
-    for (const method of service.methods) {
-      const guards = collectWellFormedGuards(method.input, option);
-      if (guards.length > 0) {
-        guardsByMethod.set(`${service.typeName}/${method.name}`, guards);
-      }
-    }
-  }
-  return guardsByMethod;
-}
+import {
+  collectFileGuards,
+  findWellFormedExtension,
+  validateWellFormedAnnotations,
+  type WellFormedGuard,
+} from "./protocGenTearleadsGuards";
 
 function printServiceInterface(
   f: GeneratedFile,
@@ -209,6 +133,8 @@ const plugin = createEcmaScriptPlugin({
   version: "0.1.0",
   generateTs(schema) {
     const requireWellFormedExt = findWellFormedExtension(schema.allFiles);
+    validateWellFormedAnnotations(schema.files, requireWellFormedExt);
+
     for (const file of schema.files) {
       if (file.services.length === 0) continue;
 

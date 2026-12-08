@@ -1,3 +1,4 @@
+import { FFIType } from "bun:ffi";
 import { afterEach, describe, expect, test } from "bun:test";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
@@ -30,12 +31,32 @@ afterEach(() => {
 
 describe("@tearleads/core/native RPC transport and bulk crypto", () => {
   test("generated native ABI bindings match native-abi.json", async () => {
+    const abiToFfiType: Readonly<Record<string, FFIType>> = {
+      const_u8_ptr: FFIType.ptr,
+      i32: FFIType.i32,
+      mut_u64_ptr: FFIType.ptr,
+      mut_u8_ptr: FFIType.ptr,
+      u32: FFIType.u32,
+      u64: FFIType.u64,
+      void: FFIType.void,
+    };
+    const mapAbiType = (abiType: string): FFIType => {
+      const mapped = abiToFfiType[abiType];
+      if (mapped === undefined) {
+        throw new Error(`Unknown native ABI type in manifest: ${abiType}`);
+      }
+      return mapped;
+    };
     const manifestPath = fileURLToPath(
       new URL("../native-abi.json", import.meta.url),
     );
     const manifest = JSON.parse(await readFile(manifestPath, "utf8")) as {
       abiVersion: number;
-      symbols: Array<{ name: string; params: unknown[] }>;
+      symbols: Array<{
+        name: string;
+        params: Array<{ name: string; type: string }>;
+        returns: string;
+      }>;
     };
     expect(EXPECTED_NATIVE_ABI_VERSION).toBe(manifest.abiVersion);
     expect(Object.keys(NATIVE_SYMBOLS)).toEqual(
@@ -43,9 +64,13 @@ describe("@tearleads/core/native RPC transport and bulk crypto", () => {
     );
     for (const symbol of manifest.symbols) {
       const generated = Reflect.get(NATIVE_SYMBOLS, symbol.name) as {
-        args: readonly unknown[];
+        args: readonly FFIType[];
+        returns: FFIType;
       };
-      expect(generated.args.length).toBe(symbol.params.length);
+      expect(generated.args).toEqual(
+        symbol.params.map((param) => mapAbiType(param.type)),
+      );
+      expect(generated.returns).toBe(mapAbiType(symbol.returns));
     }
   });
 

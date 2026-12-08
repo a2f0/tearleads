@@ -262,4 +262,55 @@ mod tests {
             other => panic!("expected InvalidArgument response, got {other:?}"),
         }
     }
+
+    #[test]
+    fn ffi_crate_lint_tables_match_workspace_except_unsafe_code() {
+        use std::collections::BTreeMap;
+        use std::fs;
+        use std::path::PathBuf;
+
+        fn parse_lint_section(toml: &str, header: &str) -> BTreeMap<String, String> {
+            let mut in_section = false;
+            let mut entries = BTreeMap::new();
+            for line in toml.lines() {
+                let trimmed = line.trim();
+                if trimmed.is_empty() || trimmed.starts_with('#') {
+                    continue;
+                }
+                if trimmed.starts_with('[') {
+                    in_section = trimmed == header;
+                    continue;
+                }
+                if in_section && let Some((key, value)) = trimmed.split_once('=') {
+                    entries.insert(key.trim().to_owned(), value.trim().to_owned());
+                }
+            }
+            entries
+        }
+
+        let workspace_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let root_toml = fs::read_to_string(workspace_root.join("Cargo.toml")).unwrap();
+        let mut expected_rust = parse_lint_section(&root_toml, "[workspace.lints.rust]");
+        assert_eq!(
+            expected_rust.insert("unsafe_code".to_owned(), "\"deny\"".to_owned()),
+            Some("\"forbid\"".to_owned())
+        );
+        let expected_clippy = parse_lint_section(&root_toml, "[workspace.lints.clippy]");
+        assert!(!expected_clippy.is_empty());
+
+        for crate_dir in ["crates/tearleads-wasm", "crates/tearleads-native"] {
+            let crate_toml =
+                fs::read_to_string(workspace_root.join(crate_dir).join("Cargo.toml")).unwrap();
+            assert_eq!(
+                parse_lint_section(&crate_toml, "[lints.rust]"),
+                expected_rust,
+                "{crate_dir}/Cargo.toml [lints.rust] drifted from workspace Cargo.toml"
+            );
+            assert_eq!(
+                parse_lint_section(&crate_toml, "[lints.clippy]"),
+                expected_clippy,
+                "{crate_dir}/Cargo.toml [lints.clippy] drifted from workspace Cargo.toml"
+            );
+        }
+    }
 }

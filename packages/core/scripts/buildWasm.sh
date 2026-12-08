@@ -16,11 +16,11 @@ if [ -n "${TEARLEADS_CORE_USE_PREBUILT_WASM:-}" ] &&
   exit 0
 fi
 
-rm -f \
-  "$OUT_DIR/inline.js" \
-  "$OUT_DIR/syncGlue.js" \
-  "$OUT_DIR/tearleads_wasm.js" \
-  "$OUT_DIR/tearleads_wasm_bg.wasm"
+# Remove all top-level WASM/JS files (including any stale legacy wasm-pack
+# outputs like `.d.ts` or `package.json`) while preserving `$OUT_DIR/native`.
+if [ -d "$OUT_DIR" ]; then
+  find "$OUT_DIR" -maxdepth 1 -type f -delete
+fi
 
 # Compile the minimal 6-symbol `extern "C"` WASM boundary directly without
 # `wasm-bindgen` or `wasm-pack`, then optimize with `wasm-opt -Oz` and emit
@@ -50,11 +50,7 @@ raw_bytes=$(wc -c < "$WASM_FILE" | tr -d ' ')
 gzip_bytes=$(gzip -c "$WASM_FILE" | wc -c | tr -d ' ')
 max_gzip_bytes="${TEARLEADS_WASM_MAX_GZIP_BYTES:-600000}"
 if [ "$gzip_bytes" -gt "$max_gzip_bytes" ]; then
-  rm -f \
-    "$OUT_DIR/inline.js" \
-    "$OUT_DIR/syncGlue.js" \
-    "$OUT_DIR/tearleads_wasm.js" \
-    "$OUT_DIR/tearleads_wasm_bg.wasm"
+  find "$OUT_DIR" -maxdepth 1 -type f -delete
   echo "error: tearleads_wasm_bg.wasm gzip size (${gzip_bytes}B) exceeds budget (${max_gzip_bytes}B)" >&2
   exit 1
 fi

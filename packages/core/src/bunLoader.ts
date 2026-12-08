@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import type { CoreWasmTransport } from "./transport";
 
-interface WasmPackWebModule {
+interface CoreWasmModule {
   readonly initSync: (options: {
     module: WebAssembly.Module | BufferSource;
   }) => unknown;
@@ -10,7 +10,7 @@ interface WasmPackWebModule {
   readonly core_version: () => string;
 }
 
-function isWasmPackWebModule(value: unknown): value is WasmPackWebModule {
+function isCoreWasmModule(value: unknown): value is CoreWasmModule {
   if (typeof value !== "object" || value === null) {
     return false;
   }
@@ -40,9 +40,9 @@ export async function loadLocalWasmTransport(
     import(jsEntry),
   ]);
 
-  if (!isWasmPackWebModule(glue)) {
+  if (!isCoreWasmModule(glue)) {
     throw new Error(
-      `Invalid wasm-pack module at ${jsEntry}: expected initSync, dispatch, and core_version exports`,
+      `Invalid @tearleads/core WASM module at ${jsEntry}: expected initSync, dispatch, and core_version exports`,
     );
   }
 

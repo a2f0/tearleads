@@ -2,8 +2,12 @@ import { describe, expect, test } from "bun:test";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import * as wasmRuntime from "../scripts/wasmRuntime";
+import {
+  getWasmRuntimeMemory,
+  INITIAL_WASM_RUNTIME_STATE,
+  transitionWasmRuntimeState,
+} from "../scripts/wasmRuntimeState";
 import { loadLocalWasmTransport } from "./bunLoader";
-import { createCoreServiceClient } from "./index";
 import { createPqcClient } from "./pqcClient";
 import type { CoreWasmTransport } from "./transport";
 import type * as SyncGlueContract from "./wasmBindgen";
@@ -130,13 +134,24 @@ function buildFaultModule(
 }
 
 describe("@tearleads/core RPC secret isolation and sync glue", () => {
-  test("wasmRuntime matches the published src/wasmBindgen.d.ts contract", () => {
+  test("wasmRuntime matches the published src/wasmBindgen.d.ts contract and transitions explicitly", () => {
     const contract: typeof SyncGlueContract = wasmRuntime;
     expect(typeof contract.createWasmTransport).toBe("function");
     expect(typeof contract.initSync).toBe("function");
     expect(typeof contract.resetSync).toBe("function");
     expect(typeof contract.dispatch).toBe("function");
     expect(typeof contract.core_version).toBe("function");
+
+    const memory = new WebAssembly.Memory({ initial: 1 });
+    expect(getWasmRuntimeMemory(INITIAL_WASM_RUNTIME_STATE)).toBeUndefined();
+    const invalid = transitionWasmRuntimeState(INITIAL_WASM_RUNTIME_STATE, {
+      memory,
+      type: "memoryCaptured",
+    });
+    expect(invalid.status).toBe("invalid");
+    expect(getWasmRuntimeMemory(invalid)).toBe(memory);
+    const reset = transitionWasmRuntimeState(invalid, { type: "reset" });
+    expect(reset).toEqual(INITIAL_WASM_RUNTIME_STATE);
   });
 
   test("isolates keypair and encapsulation output ArrayBuffers and wipes wire buffers", async () => {
@@ -222,7 +237,7 @@ describe("@tearleads/core RPC secret isolation and sync glue", () => {
     expect(capturedEnvelope?.every((byte) => byte === 0)).toBe(true);
   });
 
-  test("compiled WASM has zero host imports and wipes request and response bytes from linear memory", async () => {
+  test("compiled WASM has zero host imports and wipes secret keygen request/response bytes from linear memory", async () => {
     const pkgDir = resolve(import.meta.dir, "../pkg");
     const wasmBytes = await readFile(resolve(pkgDir, "tearleads_wasm_bg.wasm"));
     const realModule = new WebAssembly.Module(wasmBytes);
@@ -249,19 +264,7 @@ describe("@tearleads/core RPC secret isolation and sync glue", () => {
         return instance;
       },
     });
-    try {
-      const transport = createWasmTransport(() => realModule);
-      const sentinel =
-        "tearleads-linear-memory-zeroize-sentinel-9f8e7d6c5b4a3210";
-      const response = createCoreServiceClient(transport).ping({
-        message: sentinel,
-      });
-      expect(response.message).toBe(sentinel);
-      expect(liveMemory).toBeDefined();
-
-      const needle = new TextEncoder().encode(sentinel);
-      const haystack = new Uint8Array(liveMemory?.buffer ?? new ArrayBuffer(0));
-      let found = false;
+    const containsBytes = (haystack: Uint8Array, needle: Uint8Array) => {
       for (let i = 0; i + needle.length <= haystack.length; i += 1) {
         let match = true;
         for (let j = 0; j < needle.length; j += 1) {
@@ -271,11 +274,32 @@ describe("@tearleads/core RPC secret isolation and sync glue", () => {
           }
         }
         if (match) {
-          found = true;
-          break;
+          return true;
         }
       }
-      expect(found).toBe(false);
+      return false;
+    };
+    try {
+      const transport = createWasmTransport(() => realModule);
+      const seed = new Uint8Array(32).map(
+        (_, index) => (index * 37 + 11) & 0xff,
+      );
+      const { secretKey } = createPqcClient(transport).mlDsa87Keygen({ seed });
+      expect(secretKey.byteLength).toBe(4896);
+      expect(liveMemory).toBeDefined();
+
+      // Search for interior slices well past dlmalloc's 8-byte free-list header
+      // so free-list pointer overwrites cannot mask an unwiped response buffer.
+      const haystack = new Uint8Array(liveMemory?.buffer ?? new ArrayBuffer(0));
+      const secretSlices = [
+        seed.subarray(8, 32),
+        secretKey.subarray(256, 288),
+        secretKey.subarray(2048, 2080),
+        secretKey.subarray(4096, 4128),
+      ];
+      for (const slice of secretSlices) {
+        expect(containsBytes(haystack, slice)).toBe(false);
+      }
     } finally {
       WebAssembly.Instance = OriginalInstance;
       resetSync();
