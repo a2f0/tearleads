@@ -287,8 +287,15 @@ bun run --cwd packages/core lint:proto:fresh
 bun run --cwd packages/core lint:rust
 bun run --cwd packages/core lint:rust:deny
 bun run --cwd packages/core build
+bun run --cwd packages/core profile:wasm-size -- --symbols
 bun run --cwd packages/core test:all
 ```
+
+Cargo profiles in [`Cargo.toml`](Cargo.toml): `release` (`opt-level = "z"`) keeps
+`tearleads-wasm` under the gzip size ceiling, `release-native` (`opt-level = 3`)
+optimizes `tearleads-native` for speed, `profiling` adds debug symbols on top of
+`release-native` for CPU sampling, and `wasm-profiling` preserves symbols for
+`profile:wasm-size -- --symbols` (`bun run perf:wasm-size`).
 
 See [Rust repository standards](../../docs/developer/rust-standards.md) for the
 lint policy, WASM binary hygiene rules, and Protobuf canonicalization rule.

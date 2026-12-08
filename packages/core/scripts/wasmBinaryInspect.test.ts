@@ -125,6 +125,12 @@ describe("wasmBinaryInspect", () => {
         "_RINvNtCslKI5LAUIUUk_15tearleads_proto2v133dispatch_container_keying_serviceNtNtNtCsiXrX9U30295_14tearleads_core8handlers16keying_container22ContainerKeyingHandlerNtB1h_9CoreErrorNCNvB1f_9route_rpcs_0EB1h_",
       ),
     ).toBe("tearleads_proto::v1::dispatch_container_keying_service");
+    expect(
+      demangleSymbolName("_RNvINtNtCs1234_7fips2043ntt6reduceKj4_E4step"),
+    ).toBe("fips204::ntt::reduce::step");
+    expect(
+      demangleSymbolName("_RNvMNtCs1234_7fips2036matrixAhj20_6encode"),
+    ).toBe("<[u8; _]>::encode");
     expect(demangleSymbolName("dispatch")).toBe("dispatch");
   });
 

@@ -186,16 +186,9 @@ class V0Parser {
       return;
     }
     if (tag === "p") return;
-    if (tag === "K") {
-      this.readType();
-      while (this.pos < this.input.length && this.peek() !== "E") {
-        this.next();
-      }
-      if (this.peek() === "E") this.pos += 1;
-      return;
-    }
     this.pos -= 1;
     this.readType();
+    if (this.peek() === "n") this.pos += 1;
     while (this.pos < this.input.length && this.peek() !== "_") {
       this.next();
     }
@@ -208,6 +201,7 @@ class V0Parser {
       if (ch === "L") {
         this.skipLifetime();
       } else if (ch === "K") {
+        this.pos += 1;
         this.skipConst();
       } else {
         this.readType();

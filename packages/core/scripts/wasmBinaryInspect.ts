@@ -3,6 +3,15 @@
  * section parser for `@tearleads/core` WASM size attribution and diffs.
  */
 import { classifyCrateGroup, demangleSymbolName } from "./rustSymbolDemangle";
+import {
+  BinaryReader,
+  parseCodeBodySizes,
+  parseExportFunctionNames,
+  parseFunctionNameSubsection,
+  parseImportFunctionCount,
+  SECTION_NAMES,
+  WASM_MAGIC,
+} from "./wasmSectionReader";
 
 export { classifyCrateGroup, demangleSymbolName } from "./rustSymbolDemangle";
 
@@ -58,192 +67,8 @@ export interface WasmSizeDiff {
   readonly topFunctionDeltas: readonly WasmSizeDeltaEntry[];
 }
 
-const WASM_MAGIC = [0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00] as const;
-
-const SECTION_NAMES: ReadonlyMap<number, string> = new Map([
-  [0, "custom"],
-  [1, "type"],
-  [2, "import"],
-  [3, "function"],
-  [4, "table"],
-  [5, "memory"],
-  [6, "global"],
-  [7, "export"],
-  [8, "start"],
-  [9, "element"],
-  [10, "code"],
-  [11, "data"],
-  [12, "data-count"],
-]);
-
-class BinaryReader {
-  private offset: number;
-  private readonly end: number;
-
-  constructor(
-    private readonly bytes: Uint8Array,
-    start = 0,
-    end = bytes.byteLength,
-  ) {
-    this.offset = start;
-    this.end = end;
-  }
-
-  get position(): number {
-    return this.offset;
-  }
-
-  get remaining(): number {
-    return this.end - this.offset;
-  }
-
-  readByte(): number {
-    if (this.offset >= this.end) {
-      throw new Error("Unexpected end of WASM binary");
-    }
-    const byte = this.bytes[this.offset];
-    if (byte === undefined) {
-      throw new Error("Unexpected out-of-bounds WASM read");
-    }
-    this.offset += 1;
-    return byte;
-  }
-
-  skip(count: number): void {
-    if (count < 0 || this.offset + count > this.end) {
-      throw new Error("Unexpected end of WASM binary while skipping");
-    }
-    this.offset += count;
-  }
-
-  readVarUint32(): number {
-    let result = 0;
-    let shift = 0;
-    while (shift < 35) {
-      const byte = this.readByte();
-      result |= (byte & 0x7f) << shift;
-      if ((byte & 0x80) === 0) {
-        return result >>> 0;
-      }
-      shift += 7;
-    }
-    throw new Error("Malformed LEB128 varuint32 in WASM binary");
-  }
-
-  readString(): string {
-    const length = this.readVarUint32();
-    if (this.offset + length > this.end) {
-      throw new Error("Malformed UTF-8 string length in WASM binary");
-    }
-    const slice = this.bytes.subarray(this.offset, this.offset + length);
-    this.offset += length;
-    return new TextDecoder("utf-8", { fatal: false }).decode(slice);
-  }
-}
-
-function skipLimits(reader: BinaryReader): void {
-  const flags = reader.readByte();
-  reader.readVarUint32();
-  if ((flags & 0x01) !== 0) {
-    reader.readVarUint32();
-  }
-}
-
-function parseImportFunctionCount(
-  bytes: Uint8Array,
-  start: number,
-  end: number,
-): number {
-  const reader = new BinaryReader(bytes, start, end);
-  const count = reader.readVarUint32();
-  let importedFunctions = 0;
-  for (let i = 0; i < count; i += 1) {
-    reader.readString(); // module
-    reader.readString(); // field
-    const kind = reader.readByte();
-    if (kind === 0x00) {
-      importedFunctions += 1;
-      reader.readVarUint32(); // type index
-    } else if (kind === 0x01) {
-      reader.readByte(); // elemtype
-      skipLimits(reader);
-    } else if (kind === 0x02) {
-      skipLimits(reader);
-    } else if (kind === 0x03) {
-      reader.readByte(); // valtype
-      reader.readByte(); // mutability
-    } else {
-      throw new Error(`Unsupported WASM import kind 0x${kind.toString(16)}`);
-    }
-  }
-  return importedFunctions;
-}
-
-function parseExportFunctionNames(
-  bytes: Uint8Array,
-  start: number,
-  end: number,
-): Map<number, string> {
-  const reader = new BinaryReader(bytes, start, end);
-  const count = reader.readVarUint32();
-  const names = new Map<number, string>();
-  for (let i = 0; i < count; i += 1) {
-    const name = reader.readString();
-    const kind = reader.readByte();
-    const index = reader.readVarUint32();
-    if (kind === 0x00 && !names.has(index)) {
-      names.set(index, name);
-    }
-  }
-  return names;
-}
-
-function parseCodeBodySizes(
-  bytes: Uint8Array,
-  start: number,
-  end: number,
-): number[] {
-  const reader = new BinaryReader(bytes, start, end);
-  const count = reader.readVarUint32();
-  const sizes: number[] = [];
-  for (let i = 0; i < count; i += 1) {
-    const bodyStart = reader.position;
-    const bodySize = reader.readVarUint32();
-    reader.skip(bodySize);
-    sizes.push(reader.position - bodyStart);
-  }
-  return sizes;
-}
-
-function parseFunctionNameSubsection(
-  bytes: Uint8Array,
-  start: number,
-  end: number,
-): Map<number, string> {
-  const reader = new BinaryReader(bytes, start, end);
-  const names = new Map<number, string>();
-  while (reader.remaining > 0) {
-    const subId = reader.readByte();
-    const subSize = reader.readVarUint32();
-    const subStart = reader.position;
-    const subEnd = subStart + subSize;
-    if (subEnd > end) {
-      throw new Error("Malformed WASM name subsection length");
-    }
-    if (subId === 1) {
-      const subReader = new BinaryReader(bytes, subStart, subEnd);
-      const count = subReader.readVarUint32();
-      for (let i = 0; i < count; i += 1) {
-        const index = subReader.readVarUint32();
-        const name = subReader.readString();
-        names.set(index, name);
-      }
-      return names;
-    }
-    reader.skip(subSize);
-  }
-  return names;
-}
+/** Default gzip ceiling matching `TEARLEADS_WASM_MAX_GZIP_BYTES` in `scripts/buildWasm.sh`. */
+export const DEFAULT_WASM_GZIP_BUDGET_BYTES = 600_000;
 
 function roundPct(part: number, total: number): number {
   if (total <= 0) return 0;
@@ -317,7 +142,8 @@ function parseWasmSections(bytes: Uint8Array): ParsedWasmSections {
       throw new Error(`WASM section ${sectionId} exceeds binary length`);
     }
 
-    let sectionName = SECTION_NAMES.get(sectionId) ?? `section-${sectionId}`;
+    let sectionName: string =
+      SECTION_NAMES[sectionId] ?? `section-${sectionId}`;
     switch (sectionId) {
       case 0: {
         const custom = parseCustomSection(bytes, payloadStart, payloadEnd);
@@ -388,7 +214,8 @@ export function inspectWasmBinary(
   options: InspectWasmOptions = {},
 ): WasmSizeReport {
   const topLimit = options.topFunctions ?? 25;
-  const budgetGzipBytes = options.budgetGzipBytes ?? 600_000;
+  const budgetGzipBytes =
+    options.budgetGzipBytes ?? DEFAULT_WASM_GZIP_BUDGET_BYTES;
   validateWasmHeader(bytes);
   const parsed = parseWasmSections(bytes);
 
@@ -464,7 +291,20 @@ function diffMaps(
   return limit === undefined ? entries : entries.slice(0, limit);
 }
 
-/** Computes section, crate-group, and top-function size deltas between two reports. */
+function toByteMap<T extends { readonly bytes: number }>(
+  items: readonly T[],
+  keyOf: (item: T) => string,
+): Map<string, number> {
+  return new Map(items.map((item) => [keyOf(item), item.bytes]));
+}
+
+/**
+ * Computes section, crate-group, and top-function size deltas between two reports.
+ *
+ * `topFunctionDeltas` diffs each report's captured `topFunctions` list, so a
+ * function that drops below the captured top-N threshold appears with `0` bytes;
+ * raise `--top` when tracking tail functions across diffs.
+ */
 export function diffWasmSizeReports(
   base: WasmSizeReport,
   current: WasmSizeReport,
@@ -475,19 +315,17 @@ export function diffWasmSizeReports(
     gzipDeltaBytes: current.gzipBytes - base.gzipBytes,
     codeDeltaBytes: current.codeBytes - base.codeBytes,
     sections: diffMaps(
-      new Map(base.sections.map((section) => [section.name, section.bytes])),
-      new Map(current.sections.map((section) => [section.name, section.bytes])),
+      toByteMap(base.sections, (s) => s.name),
+      toByteMap(current.sections, (s) => s.name),
     ),
     crateGroups: diffMaps(
-      new Map(base.crateGroups.map((group) => [group.crateGroup, group.bytes])),
-      new Map(
-        current.crateGroups.map((group) => [group.crateGroup, group.bytes]),
-      ),
+      toByteMap(base.crateGroups, (g) => g.crateGroup),
+      toByteMap(current.crateGroups, (g) => g.crateGroup),
       limit,
     ),
     topFunctionDeltas: diffMaps(
-      new Map(base.topFunctions.map((fn) => [fn.name, fn.bytes])),
-      new Map(current.topFunctions.map((fn) => [fn.name, fn.bytes])),
+      toByteMap(base.topFunctions, (f) => f.name),
+      toByteMap(current.topFunctions, (f) => f.name),
       limit,
     ),
   };

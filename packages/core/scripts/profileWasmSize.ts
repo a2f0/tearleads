@@ -3,6 +3,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import {
+  DEFAULT_WASM_GZIP_BUDGET_BYTES,
   diffWasmSizeReports,
   inspectWasmBinary,
   type WasmSizeDiff,
@@ -22,7 +23,6 @@ interface CliOptions {
 
 const PKG_ROOT = resolve(import.meta.dir, "..");
 const DEFAULT_WASM_PATH = resolve(PKG_ROOT, "pkg/tearleads_wasm_bg.wasm");
-const DEFAULT_BUDGET_GZIP_BYTES = 600_000;
 
 function parsePositiveInt(value: string, flag: string): number {
   const parsed = Number(value);
@@ -115,7 +115,7 @@ function parseArgs(argv: readonly string[]): CliOptions {
     twiggy: false,
     budgetGzipBytes: envBudget
       ? parsePositiveInt(envBudget, "TEARLEADS_WASM_MAX_GZIP_BYTES")
-      : DEFAULT_BUDGET_GZIP_BYTES,
+      : DEFAULT_WASM_GZIP_BUDGET_BYTES,
   };
 
   for (let i = 0; i < argv.length; i += 1) {
@@ -133,6 +133,12 @@ function parseArgs(argv: readonly string[]): CliOptions {
     if (!value) throw new Error(`${arg} requires a value`);
     i += 1;
     valueHandler(opts, value);
+  }
+  if (opts.symbols && opts.wasmPath) {
+    throw new Error("--symbols and --wasm cannot be combined");
+  }
+  if (opts.json && opts.twiggy) {
+    throw new Error("--json and --twiggy cannot be combined");
   }
   return opts;
 }
@@ -246,7 +252,7 @@ function formatTextReport(
     `Gzip:     ${formatBytes(report.gzipBytes)} / budget ${report.budgetGzipBytes.toLocaleString("en-US")} B (headroom ${formatSignedBytes(report.headroomGzipBytes)})`,
     ...(stripped
       ? [
-          `Stripped: ${formatBytes(stripped.rawBytes)} raw, ${formatBytes(stripped.gzipBytes)} gzip (headroom ${formatSignedBytes(stripped.headroomGzipBytes)})`,
+          `Stripped (pre-bindgen): ${formatBytes(stripped.rawBytes)} raw, ${formatBytes(stripped.gzipBytes)} gzip (headroom ${formatSignedBytes(stripped.headroomGzipBytes)})`,
         ]
       : []),
     `Code:     ${formatBytes(report.codeBytes)} across ${report.definedFunctions} defined functions (${report.importedFunctions} imported)`,
@@ -350,6 +356,39 @@ function emitReportOutput(
   }
 }
 
+function parseBaselineReport(rawJson: string, path: string): WasmSizeReport {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawJson);
+  } catch (error) {
+    throw new Error(
+      `Invalid JSON in baseline report ${path}: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+  const candidate =
+    typeof parsed === "object" && parsed !== null && "report" in parsed
+      ? (parsed as { readonly report: unknown }).report
+      : parsed;
+  if (
+    typeof candidate !== "object" ||
+    candidate === null ||
+    !("rawBytes" in candidate) ||
+    !("gzipBytes" in candidate) ||
+    !("codeBytes" in candidate) ||
+    !("sections" in candidate) ||
+    !Array.isArray(candidate.sections) ||
+    !("crateGroups" in candidate) ||
+    !Array.isArray(candidate.crateGroups) ||
+    !("topFunctions" in candidate) ||
+    !Array.isArray(candidate.topFunctions)
+  ) {
+    throw new Error(
+      `Baseline file ${path} is not a valid WasmSizeReport JSON (expected output from --out or --json)`,
+    );
+  }
+  return candidate as WasmSizeReport;
+}
+
 async function main(): Promise<void> {
   const options = parseArgs(process.argv.slice(2));
   const tempDir = options.symbols
@@ -371,9 +410,10 @@ async function main(): Promise<void> {
       : undefined;
     const diff = options.diffPath
       ? diffWasmSizeReports(
-          JSON.parse(
+          parseBaselineReport(
             await readFile(options.diffPath, "utf8"),
-          ) as WasmSizeReport,
+            options.diffPath,
+          ),
           report,
           options.top,
         )
