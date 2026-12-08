@@ -3,8 +3,9 @@ import { getRustSyncClient } from "../shared/rustClient";
 /**
  * Closed user-facing attention categories and typed refusal codes shared across
  * local persistence, sync write-paths, pending-write queues, document sync
- * states, and UI surfaces. Classification delegates to `tearleads-client`
- * (`ClientSyncService`).
+ * states, and UI surfaces. Rust (`tearleads-client::sync::attention`) is the
+ * single source of truth; the fixed 24-code taxonomy is cached after its first
+ * lookup per code so UI render rollups stay O(1) with zero FFI overhead.
  */
 export const SYNC_ATTENTION_CATEGORIES = [
   "waiting",
@@ -52,13 +53,57 @@ export type SyncRefusalCode = (typeof SYNC_REFUSAL_CODES)[number];
 
 const SYNC_REFUSAL_CODE_SET: ReadonlySet<string> = new Set(SYNC_REFUSAL_CODES);
 
-const ATTENTION_CATEGORY_PRIORITY: Record<SyncAttentionCategory, number> = {
-  "access-lost": 1,
-  lifecycle: 4,
-  "limit-exceeded": 2,
-  "sync-problem": 0,
-  waiting: 3,
+interface CachedRefusalClassification {
+  readonly category: SyncAttentionCategory;
+  readonly priority: number;
+}
+
+const refusalClassificationCache = new Map<
+  SyncRefusalCode,
+  CachedRefusalClassification
+>();
+const categoryPriorityCache = new Map<SyncAttentionCategory, number>([
+  ["lifecycle", 4],
+]);
+
+function readRefusalClassification(
+  code: SyncRefusalCode,
+): CachedRefusalClassification {
+  const cached = refusalClassificationCache.get(code);
+  if (cached) return cached;
+  const response = getRustSyncClient().classifySyncRefusal({
+    refusalCode: code,
+  });
+  if (!response.valid) {
+    throw new Error(`@tearleads/core refused sync refusal code: ${code}`);
+  }
+  const entry: CachedRefusalClassification = {
+    category: response.attentionCategory as SyncAttentionCategory,
+    priority: response.priority,
+  };
+  refusalClassificationCache.set(code, entry);
+  categoryPriorityCache.set(entry.category, entry.priority);
+  return entry;
+}
+
+const CATEGORY_REPRESENTATIVE_CODE: Partial<
+  Record<SyncAttentionCategory, SyncRefusalCode>
+> = {
+  "access-lost": "write_access_denied",
+  "limit-exceeded": "request_too_large",
+  "sync-problem": "server_rejected",
+  waiting: "billing_paused",
 };
+
+function readCategoryPriority(category: SyncAttentionCategory): number {
+  const cached = categoryPriorityCache.get(category);
+  if (cached !== undefined) return cached;
+  const representative = CATEGORY_REPRESENTATIVE_CODE[category];
+  if (representative) {
+    return readRefusalClassification(representative).priority;
+  }
+  return 4;
+}
 
 export type LocalSyncNoticeKind = "container_move_reverted";
 
@@ -89,36 +134,30 @@ export function parseSyncRefusalCode(value: unknown): SyncRefusalCode | null {
 export function classifySyncRefusalCode(
   code: SyncRefusalCode,
 ): SyncAttentionCategory {
-  const response = getRustSyncClient().classifySyncRefusal({
-    refusalCode: code,
-  });
-  if (!response.valid) {
-    throw new Error(`@tearleads/core refused sync refusal code: ${code}`);
-  }
-  return response.attentionCategory as SyncAttentionCategory;
+  return readRefusalClassification(code).category;
 }
 
 export function compareSyncAttentionCategories(
   left: SyncAttentionCategory,
   right: SyncAttentionCategory,
 ): number {
-  return ATTENTION_CATEGORY_PRIORITY[left] - ATTENTION_CATEGORY_PRIORITY[right];
+  return readCategoryPriority(left) - readCategoryPriority(right);
 }
 
 export function pickPrimarySyncRefusalCode(
   codes: ReadonlyArray<SyncRefusalCode | null | undefined>,
 ): SyncRefusalCode | null {
-  const filtered: string[] = [];
+  let chosen: SyncRefusalCode | null = null;
+  let chosenPriority = Number.POSITIVE_INFINITY;
   for (const code of codes) {
-    if (code) filtered.push(code);
+    if (!code) continue;
+    const { priority } = readRefusalClassification(code);
+    if (priority < chosenPriority) {
+      chosen = code;
+      chosenPriority = priority;
+    }
   }
-  if (filtered.length === 0) return null;
-  const response = getRustSyncClient().pickPrimarySyncRefusal({
-    refusalCodes: filtered,
-  });
-  return response.hasPrimary
-    ? (response.primaryRefusalCode as SyncRefusalCode)
-    : null;
+  return chosen;
 }
 
 export interface SyncFailureClassificationInput {

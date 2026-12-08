@@ -248,6 +248,7 @@ fn can_start_requested_lane(lane: &CoordinatorLaneInput, now_ms: f64) -> bool {
 
 fn finite_priority(priority: f64) -> f64 {
     if priority.is_finite() {
+        // Normalize -0.0 to +0.0 so total_cmp treats both zeros as equal, matching JS.
         if priority == 0.0 { 0.0 } else { priority }
     } else {
         0.0
