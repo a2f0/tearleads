@@ -3,7 +3,10 @@ resolver = "3"
 members = [
   "crates/tearleads-proto",
   "crates/tearleads-core",
+  "crates/tearleads-client",
+  "crates/tearleads-viewmodels",
   "crates/tearleads-wasm",
+  "crates/tearleads-ffi",
 ]
 
 [workspace.package]

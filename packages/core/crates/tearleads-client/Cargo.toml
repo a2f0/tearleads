@@ -1,0 +1,17 @@
+[package]
+name = "tearleads-client"
+description = "Sans-I/O Rust client engine, I/O port traits, and domain state machines for Tearleads"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[dependencies]
+tearleads-core = { path = "../tearleads-core" }
+tearleads-proto = { path = "../tearleads-proto" }
+thiserror.workspace = true
+
+[lints]
+workspace = true

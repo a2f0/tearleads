@@ -1,0 +1,77 @@
+syntax = "proto3";
+
+package tearleads.client.v1;
+
+// Client engine diagnostics, I/O port surface, and host capability negotiation.
+service ClientEngineService {
+  rpc GetEngineInfo(GetEngineInfoRequest) returns (GetEngineInfoResponse);
+  rpc EvaluateCapabilities(EvaluateCapabilitiesRequest) returns (EvaluateCapabilitiesResponse);
+}
+
+enum TargetPlatform {
+  TARGET_PLATFORM_UNSPECIFIED = 0;
+  TARGET_PLATFORM_WEB = 1;
+  TARGET_PLATFORM_CAPACITOR = 2;
+  TARGET_PLATFORM_ELECTROBUN = 3;
+  TARGET_PLATFORM_CLI = 4;
+  TARGET_PLATFORM_NATIVE = 5;
+}
+
+enum StorageBackend {
+  STORAGE_BACKEND_UNSPECIFIED = 0;
+  STORAGE_BACKEND_OPFS_WORKER = 1;
+  STORAGE_BACKEND_NATIVE_SQLITE = 2;
+  STORAGE_BACKEND_IN_MEMORY = 3;
+}
+
+enum BulkCryptoBackend {
+  BULK_CRYPTO_BACKEND_UNSPECIFIED = 0;
+  BULK_CRYPTO_BACKEND_WEB_CRYPTO = 1;
+  BULK_CRYPTO_BACKEND_NATIVE_RUST = 2;
+}
+
+enum KeyMaterialStorage {
+  KEY_MATERIAL_STORAGE_UNSPECIFIED = 0;
+  KEY_MATERIAL_STORAGE_NON_EXTRACTABLE_CRYPTO_KEY = 1;
+  KEY_MATERIAL_STORAGE_RAW_BYTES = 2;
+  KEY_MATERIAL_STORAGE_NATIVE_KEYCHAIN = 3;
+}
+
+message GetEngineInfoRequest {}
+
+message GetEngineInfoResponse {
+  string client_version = 1;
+  string core_version = 2;
+  uint32 engine_abi_version = 3;
+  repeated string supported_ports = 4;
+}
+
+message HostCapabilityMatrix {
+  TargetPlatform target_platform = 1;
+  StorageBackend storage_backend = 2;
+  BulkCryptoBackend bulk_crypto_backend = 3;
+  KeyMaterialStorage key_material_storage = 4;
+  bool reuse_database_worker = 5;
+  bool persistent_storage = 6;
+  bool file_saver = 7;
+  bool file_viewer = 8;
+  bool password_keychain = 9;
+  bool scanner = 10;
+  bool purchases = 11;
+  bool direct_checkout = 12;
+  bool printing_enabled = 13;
+  bool native_cache_clear = 14;
+}
+
+message EvaluateCapabilitiesRequest {
+  HostCapabilityMatrix capabilities = 1;
+}
+
+message EvaluateCapabilitiesResponse {
+  bool valid = 1;
+  StorageBackend resolved_storage_backend = 2;
+  BulkCryptoBackend resolved_bulk_crypto_backend = 3;
+  bool requires_web_crypto_bulk_aead = 4;
+  bool supports_native_direct_io = 5;
+  repeated string warnings = 6;
+}

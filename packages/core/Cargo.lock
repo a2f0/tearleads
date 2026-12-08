@@ -822,6 +822,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "tearleads-client"
+version = "0.1.0"
+dependencies = [
+ "tearleads-core",
+ "tearleads-proto",
+ "thiserror",
+]
+
+[[package]]
 name = "tearleads-core"
 version = "0.1.0"
 dependencies = [
@@ -840,6 +849,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "tearleads-ffi"
+version = "0.1.0"
+dependencies = [
+ "tearleads-client",
+ "tearleads-core",
+ "tearleads-proto",
+ "tearleads-viewmodels",
+ "zeroize",
+]
+
+[[package]]
 name = "tearleads-proto"
 version = "0.1.0"
 dependencies = [
@@ -850,10 +870,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "tearleads-viewmodels"
+version = "0.1.0"
+dependencies = [
+ "tearleads-client",
+ "tearleads-proto",
+ "thiserror",
+]
+
+[[package]]
 name = "tearleads-wasm"
 version = "0.1.0"
 dependencies = [
+ "tearleads-client",
  "tearleads-core",
+ "tearleads-proto",
+ "tearleads-viewmodels",
  "wasm-bindgen",
  "zeroize",
 ]

@@ -67,11 +67,19 @@ and every member crate opts in via `[lints] workspace = true`:
 
 ## 4. WASM and Protobuf conventions
 
-- **Sans-I/O core**: keep domain logic in the
-  [tearleads-core crate](../../packages/core/crates/tearleads-core/)
-  with zero WASM/JS/OS I/O dependencies so it tests natively at full speed,
-  stays portable to native targets, and remains clean for formal verification
-  (such as Lean 4 extraction).
+- **Sans-I/O core, client engine, and ViewModels**: keep domain and presentation
+  logic in the
+  [tearleads-core](../../packages/core/crates/tearleads-core/),
+  [tearleads-client](../../packages/core/crates/tearleads-client/), and
+  [tearleads-viewmodels](../../packages/core/crates/tearleads-viewmodels/)
+  crates with zero WASM/JS/DOM/UI dependencies so they test natively at full
+  speed, stay portable to native targets via
+  [tearleads-ffi](../../packages/core/crates/tearleads-ffi/), and keep
+  `tearleads-core` clean for formal verification (such as Lean 4 extraction).
+- **WASM size budget**:
+  [buildWasm.sh](../../packages/core/scripts/buildWasm.sh) enforces a gzip size
+  ceiling (`TEARLEADS_WASM_MAX_GZIP_BYTES`, default `600000` bytes) after
+  `wasm-opt -Oz` so accidental heavy crate bloat fails the build immediately.
 - **Narrow Protobuf FFI**: `crates/tearleads-wasm` exposes a minimal
   bytes-in / bytes-out `dispatch` entrypoint. Untrusted input returns
   structured `ErrorResponse` payloads instead of panicking; out-of-memory traps

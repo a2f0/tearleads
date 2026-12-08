@@ -40,4 +40,9 @@ bun "$PKG_ROOT/scripts/emitInlineWasm.ts"
 
 raw_bytes=$(wc -c < "$WASM_FILE" | tr -d ' ')
 gzip_bytes=$(gzip -c "$WASM_FILE" | wc -c | tr -d ' ')
-echo "Built tearleads_wasm_bg.wasm: raw=${raw_bytes}B gzip=${gzip_bytes}B"
+max_gzip_bytes="${TEARLEADS_WASM_MAX_GZIP_BYTES:-600000}"
+echo "Built tearleads_wasm_bg.wasm: raw=${raw_bytes}B gzip=${gzip_bytes}B (budget=${max_gzip_bytes}B)"
+if [ "$gzip_bytes" -gt "$max_gzip_bytes" ]; then
+  echo "error: tearleads_wasm_bg.wasm gzip size (${gzip_bytes}B) exceeds budget (${max_gzip_bytes}B)" >&2
+  exit 1
+fi

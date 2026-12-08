@@ -1,0 +1,19 @@
+[package]
+name = "tearleads-ffi"
+description = "Native host FFI adapter boundary over tearleads-core, tearleads-client, and tearleads-viewmodels"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[dependencies]
+tearleads-client = { path = "../tearleads-client" }
+tearleads-core = { path = "../tearleads-core" }
+tearleads-proto = { path = "../tearleads-proto" }
+tearleads-viewmodels = { path = "../tearleads-viewmodels" }
+zeroize.workspace = true
+
+[lints]
+workspace = true
