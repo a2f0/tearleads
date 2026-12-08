@@ -11,12 +11,12 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { initializeApiDatabase, routeApp } from "@tearleads/api/test-runtime";
-import * as tearleadsCrypto from "@tearleads/crypto";
 import { runCli } from "./cli";
 import { serveCliTestApi, testContext } from "./cli.testUtils";
 import { whoami } from "./commands/account";
 import { registerCliTestAccount } from "./registerCliAccount.testUtils";
 import { withSession } from "./session";
+import * as signingFingerprintModule from "./signingFingerprint";
 import { acquireStoreLock } from "./storage/storageLock";
 import { disabledTracer } from "./trace";
 
@@ -274,14 +274,17 @@ test("logout removes the store with the key", async () => {
   expect(stores()).toEqual([]);
 }, 60_000);
 
-test("a persistent-store session derives identity keys once and wipes them on exit", async () => {
+test("a persistent-store session reuses one derived identity and wipes keys on exit", async () => {
   const { account, dataDir } = await signedIn();
+  const originalDeriveIdentity = signingFingerprintModule.deriveIdentity;
+  let derived: signingFingerprintModule.DerivedIdentity | undefined;
   const deriveSpy = spyOn(
-    tearleadsCrypto,
-    "generateIdentityKeyPairsFromSeedPhrase",
-  );
-  let capturedSigningPrivateKey: Uint8Array | undefined;
-  let capturedEncapsulationSecretKey: Uint8Array | undefined;
+    signingFingerprintModule,
+    "deriveIdentity",
+  ).mockImplementation(async (recoveryKey) => {
+    derived = await originalDeriveIdentity(recoveryKey);
+    return derived;
+  });
 
   try {
     await withSession(
@@ -298,17 +301,28 @@ test("a persistent-store session derives identity keys once and wipes them on ex
         expect(sdk.identity.rootIdentity?.signingFingerprint).toBe(
           account.signingFingerprint,
         );
-        capturedSigningPrivateKey =
-          sdk.identity.signingKeyPair?.signingPrivateKey;
-        capturedEncapsulationSecretKey =
-          sdk.identity.encapsulationKeyPair?.secretKey;
-        expect(capturedSigningPrivateKey?.some((b) => b !== 0)).toBe(true);
-        expect(capturedEncapsulationSecretKey?.some((b) => b !== 0)).toBe(true);
+        // Same key-pair objects prove the SDK did not re-derive from the phrase.
+        expect(sdk.identity.signingKeyPair).toBe(
+          derived?.signingKeyPair ?? null,
+        );
+        expect(sdk.identity.encapsulationKeyPair).toBe(
+          derived?.encapsulationKeyPair ?? null,
+        );
+        expect(
+          derived?.signingKeyPair.signingPrivateKey.some((b) => b !== 0),
+        ).toBe(true);
+        expect(
+          derived?.encapsulationKeyPair.secretKey.some((b) => b !== 0),
+        ).toBe(true);
       },
     );
     expect(deriveSpy).toHaveBeenCalledTimes(1);
-    expect(capturedSigningPrivateKey?.every((b) => b === 0)).toBe(true);
-    expect(capturedEncapsulationSecretKey?.every((b) => b === 0)).toBe(true);
+    expect(
+      derived?.signingKeyPair.signingPrivateKey.every((b) => b === 0),
+    ).toBe(true);
+    expect(derived?.encapsulationKeyPair.secretKey.every((b) => b === 0)).toBe(
+      true,
+    );
   } finally {
     deriveSpy.mockRestore();
   }

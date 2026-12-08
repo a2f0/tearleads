@@ -16,7 +16,7 @@ const KEY_BYTES = 32;
 
 /**
  * A 32-byte key for one use of an identity's local store on one target,
- * derived from its signing private key with HKDF-SHA-256 via `@tearleads/core`.
+ * derived from its signing private key with HKDF-SHA-256 via `@tearleads/crypto`.
  * The store has no key of its own to lose: whoever holds the recovery key can
  * read it, and nobody else.
  *

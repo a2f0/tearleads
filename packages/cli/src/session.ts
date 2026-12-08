@@ -147,8 +147,6 @@ interface LocalData {
   /** Derived once when opening a persistent store; null for a database in memory. */
   readonly derivedIdentity: DerivedIdentity | null;
   readonly options: LocalDataOptions;
-  /** The identity the store was opened for; null for a database in memory. */
-  readonly signingFingerprint: string | null;
 }
 
 /**
@@ -173,7 +171,6 @@ async function openLocalData(
         blobStoreFactory: () => createMemoryBlobStore(),
         database: { client: database.client, id: crypto.randomUUID() },
       },
-      signingFingerprint: null,
     };
   }
   const derived = await tracer.span("derive keys from recovery key", () =>
@@ -214,7 +211,6 @@ async function openLocalData(
       database: { client: opened.client, id: crypto.randomUUID() },
       principalHistoryKeyProvider: opened.principalHistoryKeyProvider,
     },
-    signingFingerprint: derived.signingFingerprint,
   };
 }
 
@@ -235,9 +231,10 @@ function assertStoreIdentity(
       "The recovery key read for this command belongs to a different identity than the one selected.",
     );
   }
+  const storeFingerprint = localData.derivedIdentity?.signingFingerprint;
   if (
-    localData.signingFingerprint !== null &&
-    sdk.identity.signingFingerprint !== localData.signingFingerprint
+    storeFingerprint !== undefined &&
+    sdk.identity.signingFingerprint !== storeFingerprint
   ) {
     throw new Error(
       "The local data opened for this command belongs to a different identity than the one it signed in as.",
