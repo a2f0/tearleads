@@ -444,21 +444,14 @@ export function createLazyEncryptedBlobStore(
 
   return {
     close: () => {
-      const previous = state;
       const { nextState, storeToClose } = transitionLazyEncryptedBlobStoreState(
-        previous,
+        state,
         { type: "close" },
       );
       state = nextState;
+      // Ready stores close immediately; an in-flight `initializing` promise
+      // observes the closed state on resolve and closes its created store there.
       storeToClose?.close?.();
-      if (previous.status === "initializing") {
-        void previous.promise.then(
-          (store) => {
-            store.close?.();
-          },
-          () => undefined,
-        );
-      }
     },
     deleteBytes: async (storageKey, assertCurrent) => {
       const store = await getStore();

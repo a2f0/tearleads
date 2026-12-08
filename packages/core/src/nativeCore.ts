@@ -148,6 +148,7 @@ function callNativeBulkCryptoOutput(
  */
 export function createNativeCoreTransport(): CoreWasmTransport {
   const library = loadNativeLibrary();
+  // Reused across synchronous FFI calls only; do not share if dispatch becomes async.
   const outPtr = new BigUint64Array(1);
   const outLen = new BigUint64Array(1);
 

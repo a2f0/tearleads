@@ -12,6 +12,7 @@ import {
   createLazyEncryptedBlobStore,
   wrapEncryptedBlobStore,
 } from "./encryptedBlobStore";
+import { transitionLazyEncryptedBlobStoreState } from "./encryptedBlobStoreState";
 
 const TEXT_ENCODER = new TextEncoder();
 
@@ -337,15 +338,53 @@ test("non-integrity AEAD errors propagate unchanged instead of turning into Blob
   );
 });
 
-test("lazy encrypted blob store forwards close() and rejects subsequent operations", async () => {
-  let calls = 0;
-  const store = createLazyEncryptedBlobStore("identity-a", async () => {
-    calls += 1;
+test("lazy encrypted blob store forwards close() across idle, initializing, and ready transitions", async () => {
+  let idleCalls = 0;
+  const idleStore = createLazyEncryptedBlobStore("identity-a", async () => {
+    idleCalls += 1;
     return "test-key";
   });
-  store.close?.();
-  await expect(store.readBytes("item")).rejects.toThrow(
+  idleStore.close?.();
+  await expect(idleStore.readBytes("item")).rejects.toThrow(
     "Encrypted blob store is closed.",
   );
-  expect(calls).toBe(0);
+  expect(idleCalls).toBe(0);
+
+  // State machine transitions: closing while initializing rejects and hands back
+  // the late-resolved store for closing; closing while ready hands back the active store.
+  const createdStore = createInspectableBlobStore().store;
+  const initPromise = Promise.resolve(createdStore);
+  const started = transitionLazyEncryptedBlobStoreState(
+    { status: "idle" },
+    { initId: 1, promise: initPromise, type: "start" },
+  );
+  expect(started.nextState.status).toBe("initializing");
+
+  const closedMidInit = transitionLazyEncryptedBlobStoreState(
+    started.nextState,
+    { type: "close" },
+  );
+  expect(closedMidInit.nextState.status).toBe("closed");
+  expect(closedMidInit.storeToClose).toBeNull();
+
+  const lateResolve = transitionLazyEncryptedBlobStoreState(
+    closedMidInit.nextState,
+    { initId: 1, store: createdStore, type: "resolve" },
+  );
+  expect(lateResolve.nextState.status).toBe("closed");
+  expect(lateResolve.storeToClose).toBe(createdStore);
+
+  const ready = transitionLazyEncryptedBlobStoreState(started.nextState, {
+    initId: 1,
+    store: createdStore,
+    type: "resolve",
+  });
+  expect(ready.nextState.status).toBe("ready");
+  expect(ready.storeToClose).toBeNull();
+
+  const closedReady = transitionLazyEncryptedBlobStoreState(ready.nextState, {
+    type: "close",
+  });
+  expect(closedReady.nextState.status).toBe("closed");
+  expect(closedReady.storeToClose).toBe(createdStore);
 });

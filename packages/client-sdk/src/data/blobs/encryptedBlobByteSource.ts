@@ -98,7 +98,14 @@ function isNonIntegrityAeadError(error: unknown): boolean {
     return false;
   }
   const kind = Reflect.get(error, "kind");
-  return typeof kind === "string" && kind !== "crypto";
+  // Host/runtime failures propagate intact; `"crypto"` and `"invalid"` (e.g.
+  // truncated ciphertext or bad tag) map to BlobIntegrityError like WebCrypto.
+  return (
+    kind === "unavailable" ||
+    kind === "busy" ||
+    kind === "panic" ||
+    kind === "io"
+  );
 }
 
 async function encryptChunk(
@@ -166,6 +173,7 @@ async function decryptChunk(
         }),
       );
       if (plaintext.byteLength !== expectedByteLength) {
+        plaintext.fill(0);
         throw new Error("Unexpected plaintext length.");
       }
       return plaintext;
