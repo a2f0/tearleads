@@ -19,6 +19,9 @@ pub mod persistence;
 /// Core I/O port traits (`StoragePort`, `HttpPort`, `WebSocketPort`,
 /// `ClockPort`, `RngPort`, `BulkCryptoPort`, `HostCapabilityPort`).
 pub mod ports;
+/// Stateful client subsystem machines (Loro, attachments, container hydration,
+/// principals, orgs, sessions, and keyring scopes).
+pub mod subsystems;
 /// Sans-I/O sync coordination, pause/resume, attention, reconciliation, and
 /// purge-replacement ID derivation.
 pub mod sync;

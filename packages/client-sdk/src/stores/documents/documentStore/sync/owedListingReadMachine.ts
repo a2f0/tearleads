@@ -1,116 +1,114 @@
+import {
+  CoreOwedListingReadStatus,
+  OwedListingReadEventKind,
+} from "@tearleads/core";
+import { getRustSubsystemsClient } from "../../../../data/shared/rustClient";
 import type { DocumentListingRevalidation } from "../../../../workflows/documents";
 
 /**
  * What a store knows of the read its document is owed beyond its own probes;
- * `null` when it knows of none. See `listingCoverage.ts` for who reads and
- * settles a listing's debt.
- *
- * | state     | event          | condition                  | next      |
- * | --------- | -------------- | -------------------------- | --------- |
- * | any       | observed       | a debt of another revision | owed      |
- * | owed, retried | observed   | the same debt              | unchanged |
- * | owed, retried | observed   | no debt                    | none      |
- * | withheld  | observed       | no debt                    | withheld  |
- * | owed, retried | paid       | the same debt              | none      |
- * | none, owed, withheld | unpaid | the same debt, or none known | retried |
- * | none      | cursorRead     | withheld                   | withheld  |
- * | withheld  | cursorRead     | sendable                   | none      |
- *
- * Every other pair leaves the state unchanged.
+ * `null` when it knows of none. Backed by `tearleads-client`.
  */
 export type OwedListingReadState =
-  /** The debt as the store last read it. */
   | { readonly read: DocumentListingRevalidation; readonly status: "owed" }
-  /** A pull left `read` unpaid, and its one later pull was requested. */
   | { readonly read: DocumentListingRevalidation; readonly status: "retried" }
-  /**
-   * No listing owes a read, but the record's processed cursor is one its
-   * next pull withholds, so that pull judges its updates again. No listing
-   * will ask for it: the document's row is behind its lane's watermark.
-   */
   | { readonly status: "withheld" };
 
 export type OwedListingReadEvent =
-  /** The store read the durable debt: at load, or before a pull. */
   | {
       readonly read: DocumentListingRevalidation | null;
       readonly type: "observed";
     }
-  /** A completed pull paid `read`. */
   | { readonly read: DocumentListingRevalidation; readonly type: "paid" }
-  /** A completed pull did not cover `read`. */
   | { readonly read: DocumentListingRevalidation; readonly type: "unpaid" }
-  /**
-   * The store read its record's processed cursor from disk: when its record
-   * loaded with no debt, or after a pull that reached its bound. `withheld`
-   * says whether the next pull would withhold it.
-   */
   | { readonly type: "cursorRead"; readonly withheld: boolean };
 
-/**
- * A debt renewed by a later listing carries a new revision, which is owed
- * and retried afresh; an event about an older revision leaves it alone. A
- * debt takes the place of a withheld cursor: the pull that pays it is the
- * pull that judges again.
- */
+function toProtoStatus(
+  state: OwedListingReadState | null,
+): CoreOwedListingReadStatus {
+  if (!state) return CoreOwedListingReadStatus.NONE;
+  switch (state.status) {
+    case "owed":
+      return CoreOwedListingReadStatus.OWED;
+    case "retried":
+      return CoreOwedListingReadStatus.RETRIED;
+    case "withheld":
+      return CoreOwedListingReadStatus.WITHHELD;
+  }
+}
+
+function toProtoEvent(event: OwedListingReadEvent): OwedListingReadEventKind {
+  switch (event.type) {
+    case "observed":
+      return OwedListingReadEventKind.OBSERVED;
+    case "paid":
+      return OwedListingReadEventKind.PAID;
+    case "unpaid":
+      return OwedListingReadEventKind.UNPAID;
+    case "cursorRead":
+      return OwedListingReadEventKind.CURSOR_READ;
+  }
+}
+
+function resolveOwedRead(
+  useEventRead: boolean,
+  state: OwedListingReadState | null,
+  event: OwedListingReadEvent,
+): DocumentListingRevalidation | null {
+  if (useEventRead && event.type !== "cursorRead" && event.read !== null) {
+    return event.read;
+  }
+  return state !== null && state.status !== "withheld" ? state.read : null;
+}
+
+function decodeOwedListingRead(
+  status: CoreOwedListingReadStatus,
+  read: DocumentListingRevalidation | null,
+): OwedListingReadState | null {
+  switch (status) {
+    case CoreOwedListingReadStatus.NONE:
+      return null;
+    case CoreOwedListingReadStatus.WITHHELD:
+      return { status: "withheld" };
+    case CoreOwedListingReadStatus.OWED:
+      if (!read) {
+        throw new Error("Missing DocumentListingRevalidation for owed");
+      }
+      return { read, status: "owed" };
+    case CoreOwedListingReadStatus.RETRIED:
+      if (!read) {
+        throw new Error("Missing DocumentListingRevalidation for retried");
+      }
+      return { read, status: "retried" };
+    default:
+      throw new Error(
+        `@tearleads/core returned unexpected OwedListingReadStatus: ${String(status)}`,
+      );
+  }
+}
+
 export function transitionOwedListingRead(
   state: OwedListingReadState | null,
   event: OwedListingReadEvent,
 ): OwedListingReadState | null {
-  switch (event.type) {
-    case "cursorRead":
-      if (event.withheld) return state ?? { status: "withheld" };
-      return state?.status === "withheld" ? null : state;
-    default:
-      return transitionForDebt(state, event);
-  }
-}
-
-type DebtEvent = Exclude<OwedListingReadEvent, { readonly type: "cursorRead" }>;
-
-type KnownDebt = Exclude<OwedListingReadState, { readonly status: "withheld" }>;
-
-function knownDebt(state: OwedListingReadState | null): KnownDebt | null {
-  return state === null || state.status === "withheld" ? null : state;
-}
-
-/** The store read the durable debt, or read that there is none. */
-function afterObserved(
-  state: OwedListingReadState | null,
-  read: DocumentListingRevalidation | null,
-): OwedListingReadState | null {
-  const known = knownDebt(state);
-  // Reading no debt clears a known one, and leaves a withheld cursor.
-  if (read === null) return known === null ? state : null;
-  return known?.read.revision === read.revision
-    ? state
-    : { read, status: "owed" };
-}
-
-/** A completed pull did not cover `read`: one later pull per revision. */
-function afterUnpaid(
-  state: OwedListingReadState | null,
-  read: DocumentListingRevalidation,
-): OwedListingReadState | null {
-  const known = knownDebt(state);
-  const anotherDebt = known !== null && known.read.revision !== read.revision;
-  if (anotherDebt || known?.status === "retried") return state;
-  return { read, status: "retried" };
-}
-
-/** The events that carry what a store read of, or did about, a debt. */
-function transitionForDebt(
-  state: OwedListingReadState | null,
-  event: DebtEvent,
-): OwedListingReadState | null {
-  switch (event.type) {
-    case "observed":
-      return afterObserved(state, event.read);
-    case "paid":
-      return knownDebt(state)?.read.revision === event.read.revision
-        ? null
-        : state;
-    case "unpaid":
-      return afterUnpaid(state, event.read);
-  }
+  const currentRevision =
+    state !== null && state.status !== "withheld"
+      ? state.read.revision
+      : undefined;
+  const eventRevision =
+    event.type !== "cursorRead" && event.read !== null
+      ? event.read.revision
+      : undefined;
+  const response = getRustSubsystemsClient().transitionOwedListingRead({
+    currentRevision,
+    cursorWithheld: event.type === "cursorRead" ? event.withheld : false,
+    eventKind: toProtoEvent(event),
+    eventRevision,
+    status: toProtoStatus(state),
+  });
+  if (!response.changed) return state;
+  return decodeOwedListingRead(
+    response.status,
+    resolveOwedRead(response.useEventRead, state, event),
+  );
 }

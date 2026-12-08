@@ -1,3 +1,9 @@
+import {
+  UserEncryptionKeysEventKind,
+  UserEncryptionKeysStatus,
+} from "@tearleads/core";
+import { getRustSubsystemsClient } from "../../data/shared/rustClient";
+
 /** The local storage + user scope that owns unwrapped user-key-epoch secrets. */
 export interface DeviceEncryptionKeyScope {
   readonly databaseId: string | null;
@@ -62,28 +68,6 @@ export function initialUserEncryptionKeysState(): UserEncryptionKeysState {
   return { status: "unhydrated", scope: EMPTY_ENCRYPTION_SCOPE };
 }
 
-function applySetScope(
-  state: Exclude<UserEncryptionKeysState, { readonly status: "disposed" }>,
-  scope: DeviceEncryptionKeyScope,
-): UserEncryptionKeysState {
-  if (!isCompleteEncryptionScope(scope)) {
-    return state.status === "unhydrated" &&
-      !isCompleteEncryptionScope(state.scope)
-      ? state
-      : { status: "unhydrated", scope: EMPTY_ENCRYPTION_SCOPE };
-  }
-  return sameEncryptionScope(state.scope, scope)
-    ? state
-    : { status: "unhydrated", scope };
-}
-
-/**
- * Pure transition for the active install's unwrapped user-key-epoch secrets.
- *
- * Events carrying a stale scope (from a previous session, user, or database)
- * are ignored so late async completions cannot wipe or replace the current
- * session's keys.
- */
 function equalSecretKeyLists(
   left: readonly Uint8Array[],
   right: readonly Uint8Array[],
@@ -100,72 +84,129 @@ function equalSecretKeyLists(
   return true;
 }
 
-function isStaleEncryptionScope(
-  currentScope: DeviceEncryptionKeyScope,
-  eventScope: DeviceEncryptionKeyScope,
-): boolean {
-  return (
-    isCompleteEncryptionScope(currentScope) &&
-    !sameEncryptionScope(currentScope, eventScope)
-  );
+function encodeScope(scope: DeviceEncryptionKeyScope) {
+  return {
+    databaseId: scope.databaseId ?? undefined,
+    rootFingerprint: scope.rootFingerprint ?? undefined,
+    userId: scope.userId ?? undefined,
+  };
 }
 
-function applyAdoptEnrolled(
-  state: Exclude<UserEncryptionKeysState, { readonly status: "disposed" }>,
-  scope: DeviceEncryptionKeyScope,
-  keys: readonly Uint8Array[],
-): UserEncryptionKeysState {
-  if (isStaleEncryptionScope(state.scope, scope)) return state;
-  const nextKeys = keys.length > 0 ? [...keys] : EMPTY_SECRET_KEYS;
-  if (sameEncryptionScope(state.scope, scope)) {
-    if (state.status === "removed") return state;
-    if (
-      state.status === "enrolled" &&
-      (nextKeys.length < state.keys.length ||
-        equalSecretKeyLists(state.keys, nextKeys))
-    ) {
-      return state;
-    }
+function toProtoStatus(
+  state: UserEncryptionKeysState,
+): UserEncryptionKeysStatus {
+  switch (state.status) {
+    case "unhydrated":
+      return UserEncryptionKeysStatus.UNHYDRATED;
+    case "unenrolled":
+      return UserEncryptionKeysStatus.UNENROLLED;
+    case "enrolled":
+      return UserEncryptionKeysStatus.ENROLLED;
+    case "removed":
+      return UserEncryptionKeysStatus.REMOVED;
+    case "disposed":
+      return UserEncryptionKeysStatus.DISPOSED;
   }
-  return { status: "enrolled", scope, keys: nextKeys };
 }
 
-function applyMarkUnenrolled(
-  state: Exclude<UserEncryptionKeysState, { readonly status: "disposed" }>,
-  scope: DeviceEncryptionKeyScope,
-): UserEncryptionKeysState {
-  if (isStaleEncryptionScope(state.scope, scope)) return state;
-  if (
-    sameEncryptionScope(state.scope, scope) &&
-    state.status !== "unhydrated"
-  ) {
-    return state;
+function toProtoEvent(
+  event: UserEncryptionKeysEvent,
+): UserEncryptionKeysEventKind {
+  switch (event.type) {
+    case "set_scope":
+      return UserEncryptionKeysEventKind.SET_SCOPE;
+    case "adopt_enrolled":
+      return UserEncryptionKeysEventKind.ADOPT_ENROLLED;
+    case "mark_unenrolled":
+      return UserEncryptionKeysEventKind.MARK_UNENROLLED;
+    case "mark_removed":
+      return UserEncryptionKeysEventKind.MARK_REMOVED;
+    case "dispose":
+      return UserEncryptionKeysEventKind.DISPOSE;
   }
-  return { status: "unenrolled", scope };
 }
 
+function resolveEnrolledKeys(
+  useEventKeys: boolean,
+  state: UserEncryptionKeysState,
+  event: UserEncryptionKeysEvent,
+): readonly Uint8Array[] {
+  if (useEventKeys && event.type === "adopt_enrolled") {
+    return event.keys.length > 0 ? [...event.keys] : EMPTY_SECRET_KEYS;
+  }
+  return state.status === "enrolled" ? state.keys : EMPTY_SECRET_KEYS;
+}
+
+function decodeUserEncryptionKeysState(
+  status: UserEncryptionKeysStatus,
+  nextScope: DeviceEncryptionKeyScope,
+  useEventKeys: boolean,
+  state: UserEncryptionKeysState,
+  event: UserEncryptionKeysEvent,
+): UserEncryptionKeysState {
+  switch (status) {
+    case UserEncryptionKeysStatus.DISPOSED:
+      return { status: "disposed" };
+    case UserEncryptionKeysStatus.UNHYDRATED:
+      return {
+        scope: isCompleteEncryptionScope(nextScope)
+          ? nextScope
+          : EMPTY_ENCRYPTION_SCOPE,
+        status: "unhydrated",
+      };
+    case UserEncryptionKeysStatus.UNENROLLED:
+      return { scope: nextScope, status: "unenrolled" };
+    case UserEncryptionKeysStatus.REMOVED:
+      return { scope: nextScope, status: "removed" };
+    case UserEncryptionKeysStatus.ENROLLED:
+      return {
+        keys: resolveEnrolledKeys(useEventKeys, state, event),
+        scope: nextScope,
+        status: "enrolled",
+      };
+    default:
+      throw new Error(
+        `@tearleads/core returned unexpected UserEncryptionKeysStatus: ${String(status)}`,
+      );
+  }
+}
+
+/**
+ * Pure transition for the active install's unwrapped user-key-epoch secrets,
+ * backed by `tearleads-client` (metadata-only; raw secret bytes stay in JS).
+ */
 export function transitionUserEncryptionKeys(
   state: UserEncryptionKeysState,
   event: UserEncryptionKeysEvent,
 ): UserEncryptionKeysState {
-  if (event.type === "dispose") {
-    return state.status === "disposed" ? state : { status: "disposed" };
-  }
-  if (state.status === "disposed") {
-    return event.type === "set_scope" && isCompleteEncryptionScope(event.scope)
-      ? { status: "unhydrated", scope: event.scope }
-      : state;
-  }
-  if (event.type === "set_scope") return applySetScope(state, event.scope);
-  if (!isCompleteEncryptionScope(event.scope)) return state;
-  if (event.type === "mark_removed") {
-    return sameEncryptionScope(state.scope, event.scope) &&
-      state.status !== "removed"
-      ? { status: "removed", scope: event.scope }
-      : state;
-  }
-  if (event.type === "mark_unenrolled") {
-    return applyMarkUnenrolled(state, event.scope);
-  }
-  return applyAdoptEnrolled(state, event.scope, event.keys);
+  const currentScope =
+    state.status === "disposed" ? EMPTY_ENCRYPTION_SCOPE : state.scope;
+  const eventScope =
+    event.type === "dispose" ? EMPTY_ENCRYPTION_SCOPE : event.scope;
+  const keysEqual =
+    state.status === "enrolled" &&
+    event.type === "adopt_enrolled" &&
+    equalSecretKeyLists(state.keys, event.keys);
+  const response = getRustSubsystemsClient().transitionUserEncryptionKeys({
+    currentKeyCount: state.status === "enrolled" ? state.keys.length : 0,
+    currentScope: encodeScope(currentScope),
+    eventKeyCount: event.type === "adopt_enrolled" ? event.keys.length : 0,
+    eventKind: toProtoEvent(event),
+    eventScope: encodeScope(eventScope),
+    keysEqual,
+    status: toProtoStatus(state),
+  });
+  if (!response.changed) return state;
+  const nextScope: DeviceEncryptionKeyScope = {
+    databaseId: response.scope?.databaseId ?? null,
+    rootFingerprint: response.scope?.rootFingerprint ?? null,
+    userId: response.scope?.userId ?? null,
+  };
+  return decodeUserEncryptionKeysState(
+    response.status,
+    nextScope,
+    response.useEventKeys,
+    state,
+    event,
+  );
 }

@@ -1,3 +1,9 @@
+import {
+  DeferredEnrollmentRetryEventKind,
+  DeferredEnrollmentRetryStatus,
+} from "@tearleads/core";
+import { getRustSubsystemsClient } from "../../data/shared/rustClient";
+
 export type DeferredEnrollmentRetryState =
   | { readonly status: "idle" }
   | {
@@ -36,57 +42,90 @@ export function initialDeferredEnrollmentRetryState(): DeferredEnrollmentRetrySt
   return { status: "idle" };
 }
 
-/**
- * Pure transition for bounded deferred-enrollment retries.
- *
- * Every timer and in-flight retry carries a monotonic `requestId`, so a late
- * completion from a superseded scope can neither cancel the active scope's
- * timer nor consume its retry budget, and calling `schedule()` while a retry
- * for the same scope is already waiting or running is a no-op.
- */
-function applySchedule(
-  state: Exclude<DeferredEnrollmentRetryState, { status: "disposed" }>,
-  event: Extract<DeferredEnrollmentRetryEvent, { type: "schedule" }>,
-): DeferredEnrollmentRetryState {
-  if (event.maxAttempts <= 0) return state;
-  if (
-    (state.status === "waiting" || state.status === "retrying") &&
-    state.scopeKey === event.scopeKey
-  ) {
-    return state;
+function toProtoStatus(
+  state: DeferredEnrollmentRetryState,
+): DeferredEnrollmentRetryStatus {
+  switch (state.status) {
+    case "idle":
+      return DeferredEnrollmentRetryStatus.IDLE;
+    case "waiting":
+      return DeferredEnrollmentRetryStatus.WAITING;
+    case "retrying":
+      return DeferredEnrollmentRetryStatus.RETRYING;
+    case "disposed":
+      return DeferredEnrollmentRetryStatus.DISPOSED;
   }
-  return {
-    attempt: 1,
-    requestId: event.nextRequestId,
-    scopeKey: event.scopeKey,
-    status: "waiting",
-  };
 }
 
+function toProtoEvent(
+  event: DeferredEnrollmentRetryEvent,
+): DeferredEnrollmentRetryEventKind {
+  switch (event.type) {
+    case "schedule":
+      return DeferredEnrollmentRetryEventKind.SCHEDULE;
+    case "timer_fired":
+      return DeferredEnrollmentRetryEventKind.TIMER_FIRED;
+    case "retry_settled":
+      return DeferredEnrollmentRetryEventKind.RETRY_SETTLED;
+    case "reset":
+      return DeferredEnrollmentRetryEventKind.RESET;
+    case "dispose":
+      return DeferredEnrollmentRetryEventKind.DISPOSE;
+  }
+}
+
+/**
+ * Pure transition for bounded deferred-enrollment retries (`tearleads-client`).
+ */
 export function transitionDeferredEnrollmentRetry(
   state: DeferredEnrollmentRetryState,
   event: DeferredEnrollmentRetryEvent,
 ): DeferredEnrollmentRetryState {
-  if (state.status === "disposed") return state;
-  if (event.type === "dispose") return { status: "disposed" };
-  if (event.type === "reset") {
-    return state.status === "idle" ? state : { status: "idle" };
-  }
-  if (event.type === "schedule") return applySchedule(state, event);
-  if (event.type === "timer_fired") {
-    return state.status === "waiting" && state.requestId === event.requestId
-      ? { ...state, status: "retrying" }
-      : state;
-  }
-  if (state.status !== "retrying" || state.requestId !== event.requestId) {
-    return state;
-  }
-  return event.retryAgain && state.attempt < event.maxAttempts
-    ? {
-        attempt: state.attempt + 1,
-        requestId: event.nextRequestId,
-        scopeKey: state.scopeKey,
+  const active = state.status === "waiting" || state.status === "retrying";
+  const response = getRustSubsystemsClient().transitionDeferredEnrollmentRetry({
+    currentAttempt: active ? state.attempt : 0,
+    currentRequestId: active ? state.requestId : 0,
+    currentScopeKey: active ? state.scopeKey : "",
+    eventKind: toProtoEvent(event),
+    eventRequestId:
+      event.type === "timer_fired" || event.type === "retry_settled"
+        ? event.requestId
+        : 0,
+    eventScopeKey: event.type === "schedule" ? event.scopeKey : "",
+    maxAttempts:
+      event.type === "schedule" || event.type === "retry_settled"
+        ? Math.trunc(event.maxAttempts)
+        : 0,
+    nextRequestId:
+      event.type === "schedule" || event.type === "retry_settled"
+        ? event.nextRequestId
+        : 0,
+    retryAgain: event.type === "retry_settled" ? event.retryAgain : false,
+    status: toProtoStatus(state),
+  });
+  if (!response.changed) return state;
+  switch (response.status) {
+    case DeferredEnrollmentRetryStatus.IDLE:
+      return { status: "idle" };
+    case DeferredEnrollmentRetryStatus.DISPOSED:
+      return { status: "disposed" };
+    case DeferredEnrollmentRetryStatus.WAITING:
+      return {
+        attempt: response.attempt,
+        requestId: response.requestId,
+        scopeKey: response.scopeKey,
         status: "waiting",
-      }
-    : { status: "idle" };
+      };
+    case DeferredEnrollmentRetryStatus.RETRYING:
+      return {
+        attempt: response.attempt,
+        requestId: response.requestId,
+        scopeKey: response.scopeKey,
+        status: "retrying",
+      };
+    default:
+      throw new Error(
+        `@tearleads/core returned unexpected DeferredEnrollmentRetryStatus: ${String(response.status)}`,
+      );
+  }
 }
