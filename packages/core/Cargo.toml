@@ -9,6 +9,7 @@ members = [
   "crates/tearleads-ffi",
   "crates/tearleads-sqlite",
   "crates/tearleads-native",
+  "crates/tearleads-bench",
 ]
 
 [workspace.package]

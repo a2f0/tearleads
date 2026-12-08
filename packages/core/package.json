@@ -19,6 +19,7 @@
     "./pkg/tearleads_wasm_bg.wasm": "./pkg/tearleads_wasm_bg.wasm"
   },
   "scripts": {
+    "bench:rust": "cargo run --locked --profile release-native -p tearleads-bench --",
     "build": "bash ./scripts/buildWasm.sh && bash ./scripts/buildNative.sh",
     "build:native": "bash ./scripts/buildNative.sh",
     "build:wasm": "bash ./scripts/buildWasm.sh",
@@ -31,6 +32,7 @@
     "lint:rust:clippy": "cargo clippy --workspace --all-targets -- -D warnings",
     "lint:rust:clippy:wasm": "cargo clippy -p tearleads-client -p tearleads-viewmodels -p tearleads-wasm --target wasm32-unknown-unknown -- -D warnings",
     "lint:rust:deny": "GIT_CONFIG_GLOBAL=/dev/null cargo-deny check",
+    "profile:rust": "cargo run --locked --profile profiling -p tearleads-bench --",
     "profile:wasm-size": "bun ./scripts/profileWasmSize.ts",
     "test:rust": "cargo test --workspace",
     "test:ts": "bun test src scripts",
