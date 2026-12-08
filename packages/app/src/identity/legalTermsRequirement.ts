@@ -74,6 +74,8 @@ export function transitionIdentityAccountBinding(
 export interface LegalTermsRequirementInput {
   readonly agreed: boolean;
   readonly binding: IdentityAccountBinding;
+  /** The current session already names an account, so it will only sign in. */
+  readonly hasAccount?: boolean | undefined;
   /** The current key came from this device's storage, not this page. */
   readonly identityRestored: boolean;
   readonly recovered: boolean;
@@ -83,7 +85,9 @@ export interface LegalTermsRequirementInput {
 export function legalTermsRequirement(
   input: LegalTermsRequirementInput,
 ): LegalTermsRequirement {
-  if (input.agreed || input.recovered) return "not-required";
+  if (input.agreed || input.recovered || input.hasAccount) {
+    return "not-required";
+  }
   // A key made on this page has never been bound to an account.
   if (!input.identityRestored) return "required";
   const { binding } = input;

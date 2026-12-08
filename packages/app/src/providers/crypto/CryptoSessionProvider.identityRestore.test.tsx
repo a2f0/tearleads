@@ -34,6 +34,7 @@ test("a persisted session cannot bind to an identity switched before React clean
     defaultOrganizationId: null,
     isAuthenticated: false,
     organizationId: null,
+    pendingInitialSignIn: false,
     twoFactorDeviceToken: null,
     userId: null as string | null,
   };
@@ -111,6 +112,7 @@ test("a persisted session cannot bind to an identity switched before React clean
         authToken: null,
         isAuthenticated: false,
         isRoot: false,
+        pendingInitialSignIn: false,
         rootAcknowledgments: [],
         twoFactorDeviceToken: null,
         userId: "old-user",

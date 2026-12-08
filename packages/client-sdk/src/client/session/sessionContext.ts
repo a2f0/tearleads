@@ -20,12 +20,31 @@ export function hostSessionUpdate(
     ("authToken" in context && typeof context.authToken !== "string")
   )
     return [
-      { ...context, authToken: null, isAuthenticated: false, isRoot: false },
+      {
+        ...context,
+        authToken: null,
+        isAuthenticated: false,
+        isRoot: false,
+        pendingInitialSignIn: context.pendingInitialSignIn ?? false,
+      },
       "boundary",
     ];
   if (context.isAuthenticated === true && typeof context.authToken === "string")
     return [context, "boundary"];
   return [context];
+}
+
+function mergedPendingInitialSignIn(
+  previous: SessionSnapshot,
+  context: SessionContext,
+  isAuthenticated: boolean,
+  userId: string | null,
+): boolean {
+  if (isAuthenticated || userId === null) return false;
+  if ("pendingInitialSignIn" in context) {
+    return context.pendingInitialSignIn === true;
+  }
+  return previous.pendingInitialSignIn;
 }
 
 function mergedSignInRefusal(
@@ -43,11 +62,12 @@ export function mergeSessionContext(
   context: SessionContext,
   signingFingerprint: string | null,
 ): SessionSnapshot {
+  const userId = mergedUserId(previous, context);
   const rootAcknowledgments = restoreSessionRoots(
     previous.rootAcknowledgments,
     context.rootAcknowledgments,
     signingFingerprint,
-    mergedUserId(previous, context),
+    userId,
   );
   const isAuthenticated =
     "isAuthenticated" in context
@@ -71,12 +91,18 @@ export function mergeSessionContext(
       "organizationId" in context
         ? (context.organizationId ?? null)
         : previous.organizationId,
+    pendingInitialSignIn: mergedPendingInitialSignIn(
+      previous,
+      context,
+      isAuthenticated,
+      userId,
+    ),
     signInRefusal: mergedSignInRefusal(previous, context, isAuthenticated),
     twoFactorDeviceToken:
       "twoFactorDeviceToken" in context
         ? (context.twoFactorDeviceToken ?? null)
         : previous.twoFactorDeviceToken,
-    userId: mergedUserId(previous, context),
+    userId,
   };
 }
 
@@ -92,6 +118,7 @@ export function sessionSnapshotsEqual(
     previous.isAuthenticated === next.isAuthenticated &&
     previous.isRoot === next.isRoot &&
     previous.organizationId === next.organizationId &&
+    previous.pendingInitialSignIn === next.pendingInitialSignIn &&
     previous.signInRefusal === next.signInRefusal &&
     previous.twoFactorDeviceToken === next.twoFactorDeviceToken &&
     previous.userId === next.userId
@@ -107,6 +134,7 @@ export function emptySessionSnapshot(): SessionSnapshot {
     isAuthenticated: false,
     isRoot: false,
     organizationId: null,
+    pendingInitialSignIn: false,
     signInRefusal: null,
     twoFactorDeviceToken: null,
     userId: null,

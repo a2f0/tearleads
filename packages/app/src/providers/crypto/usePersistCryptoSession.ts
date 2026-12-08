@@ -41,7 +41,7 @@ export function usePersistCryptoSession(input: {
     },
     signingFingerprint,
   } = input;
-  const { userId } = persistableCryptoSessionContext(
+  const { pendingInitialSignIn, userId } = persistableCryptoSessionContext(
     input.sessionState,
     userIdAcknowledged,
   );
@@ -75,6 +75,7 @@ export function usePersistCryptoSession(input: {
         isAuthenticated,
         isRoot,
         organizationId,
+        pendingInitialSignIn,
         rootAcknowledgments,
         twoFactorDeviceToken,
         userId,
@@ -94,6 +95,7 @@ export function usePersistCryptoSession(input: {
     localPersistence,
     logError,
     organizationId,
+    pendingInitialSignIn,
     rootAcknowledgments,
     signingFingerprint,
     twoFactorDeviceToken,

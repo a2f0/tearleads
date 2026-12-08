@@ -49,6 +49,12 @@ export interface CryptoSessionContextValue {
    */
   isRoot: boolean;
   /**
+   * True after registration committed this account before its first sign-in
+   * completed, so the autopilot finishes sign-in after a reload without
+   * undoing explicit logouts.
+   */
+  pendingInitialSignIn: boolean;
+  /**
    * Whether the attempt to restore a persisted crypto session for the current
    * identity has settled — `false` while a restore is in flight, `true` once it
    * finishes (or there is no persisted session). The identity autopilot waits
@@ -234,6 +240,7 @@ function useSdkBackedCryptoSessionState(
       isAuthenticated: false,
       isRoot: false,
       organizationId: null,
+      pendingInitialSignIn: false,
       twoFactorDeviceToken: null,
       userId: null,
     });
@@ -246,6 +253,7 @@ function useSdkBackedCryptoSessionState(
     isAuthenticated: snapshot.isAuthenticated,
     isRoot: snapshot.isRoot,
     organizationId: snapshot.organizationId,
+    pendingInitialSignIn: snapshot.pendingInitialSignIn ?? false,
     rootAcknowledgments: snapshot.rootAcknowledgments,
     resetSession,
     twoFactorDeviceToken: snapshot.twoFactorDeviceToken,
@@ -273,6 +281,7 @@ function useCryptoSessionContextValue(
       logout,
       prepareForRestoreReload,
       organizationId: sessionState.organizationId,
+      pendingInitialSignIn: sessionState.pendingInitialSignIn,
       sessionRestoreSettled,
       userId: sessionState.userId,
     }),
@@ -288,6 +297,7 @@ function useCryptoSessionContextValue(
       sessionState.isAuthenticated,
       sessionState.isRoot,
       sessionState.organizationId,
+      sessionState.pendingInitialSignIn,
       sessionState.userId,
     ],
   );

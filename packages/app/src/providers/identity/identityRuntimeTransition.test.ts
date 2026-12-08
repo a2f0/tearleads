@@ -29,6 +29,7 @@ test("identity transition clears the full session and prior server events", () =
     isRoot: false,
     rootAcknowledgments: [],
     organizationId: null,
+    pendingInitialSignIn: false,
     signInRefusal: null,
     twoFactorDeviceToken: null,
     userId: null,

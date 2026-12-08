@@ -108,7 +108,11 @@ restoring an encrypted session must persist and restore these acknowledgements;
 passing a view container to `setContext` never establishes root authority.
 
 Session state is explicit. `session.registerIdentity(options)` persists the
-current identity and canonical IDs. With keys, a container, and the database
+current identity and canonical IDs and marks `pendingInitialSignIn` until the
+first sign-in completes, an explicit logout or refusal clears it, or the
+identity resets; hosts persisting an encrypted session carry
+`pendingInitialSignIn` so an interrupted first sign-in resumes on reload
+without undoing explicit logouts. With keys, a container, and the database
 ready, registration can recover an unconfirmed response through login:
 
 ```ts

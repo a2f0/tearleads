@@ -183,7 +183,10 @@ async function runAuthentication(
   if (!identityCurrent()) return false;
 
   if (!authentication) {
-    session.clearAuthentication(renewal, removed ? "device_removed" : null);
+    session.clearAuthentication(renewal, {
+      preservePendingInitialSignIn: !renewal && !removed,
+      signInRefusal: removed ? "device_removed" : null,
+    });
     dependencies.log("Authentication failed");
     return false;
   }

@@ -7,6 +7,7 @@ import {
   useState,
 } from "react";
 import { useCryptoSession } from "../providers/crypto/CryptoSessionProvider";
+import { useDatabase } from "../providers/db/DatabaseProvider";
 import { useAppHostConfig } from "../providers/host/AppHostConfigProvider";
 import { useIdentity } from "../providers/identity/IdentityProvider";
 import { useLocalKeyringLock } from "../providers/local-keyring/LocalKeyringLockProvider";
@@ -238,40 +239,113 @@ function useRegistrationRuns(signingFingerprint: string | null) {
   };
 }
 
+interface AutoAuthenticationState {
+  readonly accountName: string | undefined;
+  readonly canAutoAuthenticate: boolean;
+  readonly login: () => Promise<boolean>;
+  readonly registerCurrentIdentity: (options?: {
+    readonly accountName?: string | undefined;
+  }) => Promise<boolean>;
+  readonly signInOnly: boolean;
+}
+
+function runAutoAuthentication(input: {
+  readonly currentRef: { readonly current: AutoAuthenticationState };
+  readonly ensureBootstrapped: () => Promise<{ readonly completed: boolean }>;
+  readonly logError: (message: string, error: unknown) => void;
+}): Promise<AutoProvisioningStep> {
+  const { currentRef, ensureBootstrapped, logError } = input;
+  const startedSignInOnly = currentRef.current.signInOnly;
+  return ensureBootstrapped()
+    .then((result) => {
+      // System bootstrap is a hard precondition: only register once the
+      // system containers and self contact are in place. ensureBootstrapped
+      // never rejects, so a failed/incomplete run resolves with
+      // completed: false — skip registration and let a later status/input
+      // change re-arm this effect to retry bootstrap (and then register).
+      if (!result.completed || !currentRef.current.canAutoAuthenticate) {
+        return null;
+      }
+
+      return currentRef.current.signInOnly
+        ? currentRef.current.login()
+        : currentRef.current.registerCurrentIdentity({
+            accountName: currentRef.current.accountName,
+          });
+    })
+    .then(
+      // null: bootstrap did not complete and a later change re-arms this
+      // effect, so the run is not a failure. false: the login refused or the
+      // identity changed underneath; signed-out surfaces offer manual login.
+      (registered): AutoProvisioningStep =>
+        registered === false
+          ? { message: AUTO_SIGN_IN_INCOMPLETE_MESSAGE, status: "failed" }
+          : AUTO_PROVISIONING_IDLE,
+      (error: unknown): AutoProvisioningStep => {
+        // Logged and kept, so signed-out surfaces show the reason beside
+        // the manual Login fallback.
+        const message =
+          startedSignInOnly || currentRef.current.signInOnly
+            ? AUTO_SIGN_IN_INCOMPLETE_MESSAGE
+            : autoRegisterFailureMessage(error);
+        logError(message, error);
+        return { message, status: "failed" };
+      },
+    );
+}
+
 function useAutoRegisterIdentity(
   enabled: boolean,
   pending: PendingRegistration,
 ): AutoProvisioningStep {
   const { features } = useAppHostConfig().profile;
-  const { login, sessionRestoreSettled } = useCryptoSession();
+  const { client: dbClient } = useDatabase();
+  const {
+    containerId,
+    isAuthenticated,
+    login,
+    pendingInitialSignIn,
+    sessionRestoreSettled,
+    userId,
+  } = useCryptoSession();
   const { canRegisterCurrentIdentity, registerCurrentIdentity } =
     useRegisterCurrentIdentity();
   const { ensureBootstrapped, status: systemBootstrapStatus } =
     useSystemBootstrap();
   const { logError } = useLog();
-  const { signingFingerprint } = useIdentity();
+  const { signingFingerprint, signingKeyPair } = useIdentity();
   const { rearm, registration, settle, start } =
     useRegistrationRuns(signingFingerprint);
   const { accountName, awaitingInput } = pendingRegistration(pending);
-  const authenticateIdentity = pending.recovered
-    ? login
-    : registerCurrentIdentity;
-  const currentRegistrationRef = useRef({
+  const canCompleteInitialSignIn =
+    pendingInitialSignIn &&
+    !isAuthenticated &&
+    userId !== null &&
+    signingKeyPair !== null &&
+    containerId !== null &&
+    dbClient !== null;
+  const canAutoAuthenticate =
+    canRegisterCurrentIdentity || canCompleteInitialSignIn;
+  const currentRef = useRef<AutoAuthenticationState>({
     accountName,
-    canRegisterCurrentIdentity,
-    authenticateIdentity,
+    canAutoAuthenticate,
+    login,
+    registerCurrentIdentity,
+    signInOnly: pending.recovered || canCompleteInitialSignIn,
   });
-  currentRegistrationRef.current = {
+  currentRef.current = {
     accountName,
-    canRegisterCurrentIdentity,
-    authenticateIdentity,
+    canAutoAuthenticate,
+    login,
+    registerCurrentIdentity,
+    signInOnly: pending.recovered || canCompleteInitialSignIn,
   };
 
   useEffect(() => {
     if (
       !enabled ||
       !features.autoRegisterIdentity ||
-      !canRegisterCurrentIdentity ||
+      !canAutoAuthenticate ||
       // Wait for the persisted-session restore so a returning user's session is
       // adopted instead of being re-registered as a duplicate on every reload.
       !sessionRestoreSettled ||
@@ -284,63 +358,32 @@ function useAutoRegisterIdentity(
       // than spinning here. The manual Register action remains as a fallback.
       systemBootstrapStatus === "waiting" ||
       systemBootstrapStatus === "error" ||
-      awaitingInput
+      // An already-registered identity finishing an interrupted first sign-in
+      // only logs in, so it does not wait on registration-only inputs.
+      (!canCompleteInitialSignIn && awaitingInput)
     ) {
       return;
     }
-    // registerCurrentIdentity registers, then logs in with the returned
-    // challenge. Holding one run at a time keeps the StrictMode double-invoke
-    // (and any re-render while the request is outstanding) from firing a
-    // second registration; on success canRegisterCurrentIdentity flips false.
+    // Holding one run at a time keeps StrictMode's double-invoke (and any
+    // re-render while the request is outstanding) from firing a second run; on
+    // success canAutoAuthenticate flips false.
     const run = start(signingFingerprint);
     if (!run) {
       return;
     }
-    void ensureBootstrapped()
-      .then((result) => {
-        // System bootstrap is a hard precondition: only register once the
-        // system containers and self contact are in place. ensureBootstrapped
-        // never rejects, so a failed/incomplete run resolves with
-        // completed: false — skip registration and let a later status/input
-        // change re-arm this effect to retry bootstrap (and then register).
-        if (
-          !result.completed ||
-          !currentRegistrationRef.current.canRegisterCurrentIdentity
-        ) {
-          return null;
-        }
-
-        return currentRegistrationRef.current.authenticateIdentity({
-          accountName: currentRegistrationRef.current.accountName,
-        });
-      })
-      .then(
-        // null: bootstrap did not complete and a later change re-arms this
-        // effect, so the run is not a failure. false: the login refused or the
-        // identity changed underneath; signed-out surfaces offer manual login.
-        (registered): AutoProvisioningStep =>
-          registered === false
-            ? { message: AUTO_SIGN_IN_INCOMPLETE_MESSAGE, status: "failed" }
-            : AUTO_PROVISIONING_IDLE,
-        (error: unknown): AutoProvisioningStep => {
-          // Logged and kept, so signed-out surfaces show the reason beside
-          // the manual Login fallback.
-          const message = pending.recovered
-            ? AUTO_SIGN_IN_INCOMPLETE_MESSAGE
-            : autoRegisterFailureMessage(error);
-          logError(message, error);
-          return { message, status: "failed" };
-        },
-      )
-      .then((step) => settle(run, step));
+    void runAutoAuthentication({
+      currentRef,
+      ensureBootstrapped,
+      logError,
+    }).then((step) => settle(run, step));
   }, [
     awaitingInput,
-    canRegisterCurrentIdentity,
+    canAutoAuthenticate,
+    canCompleteInitialSignIn,
     enabled,
     ensureBootstrapped,
     features.autoRegisterIdentity,
     logError,
-    pending.recovered,
     rearm,
     sessionRestoreSettled,
     settle,

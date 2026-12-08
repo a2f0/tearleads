@@ -29,6 +29,15 @@ export interface SignInAttempt {
   readonly twoFactor?: SessionTwoFactorCode | undefined;
 }
 
+export interface ClearAuthenticationOptions {
+  /**
+   * Preserves `pendingInitialSignIn` after a transient or aborted non-renewal
+   * initial sign-in failure so the next launch can still complete sign-in.
+   */
+  readonly preservePendingInitialSignIn?: boolean | undefined;
+  readonly signInRefusal?: SessionSignInRefusal | undefined;
+}
+
 export type SessionAuthController = Session & {
   commitContext(
     context: SessionContext,
@@ -37,7 +46,7 @@ export type SessionAuthController = Session & {
   ): void;
   clearAuthentication(
     renewal: boolean,
-    signInRefusal?: SessionSignInRefusal,
+    options?: ClearAuthenticationOptions,
   ): void;
 };
 

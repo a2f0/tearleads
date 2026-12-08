@@ -20,11 +20,14 @@ function known(fingerprint: string, bound: boolean): IdentityAccountBinding {
 }
 
 describe("legalTermsRequirement", () => {
-  test("an agreement, or an identity recovered from its passphrase, needs nothing more", () => {
+  test("an agreement, a recovered passphrase, or an existing account needs nothing more", () => {
     expect(legalTermsRequirement({ ...RESTORED, agreed: true })).toBe(
       "not-required",
     );
     expect(legalTermsRequirement({ ...RESTORED, recovered: true })).toBe(
+      "not-required",
+    );
+    expect(legalTermsRequirement({ ...RESTORED, hasAccount: true })).toBe(
       "not-required",
     );
   });
