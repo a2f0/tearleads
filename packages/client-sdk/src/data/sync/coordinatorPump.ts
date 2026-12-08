@@ -41,7 +41,7 @@ function delay(ms: number): Promise<void> {
 function readLanePriority(lane: SyncLaneState): number {
   try {
     const priority = lane.config.priority?.() ?? 0;
-    return Number.isFinite(priority) ? Math.trunc(priority) : 0;
+    return Number.isFinite(priority) ? priority : 0;
   } catch {
     return 0;
   }
@@ -71,12 +71,12 @@ function toProtoRun(run: SyncLaneRun) {
 function toProtoRequest(request: SyncLaneRequest) {
   switch (request.status) {
     case "none":
-      return { notBeforeAtMs: 0n, status: SyncLaneRequestStatus.NONE };
+      return { notBeforeAtMs: 0, status: SyncLaneRequestStatus.NONE };
     case "queued":
-      return { notBeforeAtMs: 0n, status: SyncLaneRequestStatus.QUEUED };
+      return { notBeforeAtMs: 0, status: SyncLaneRequestStatus.QUEUED };
     case "delayed":
       return {
-        notBeforeAtMs: BigInt(Math.max(0, Math.trunc(request.notBeforeAtMs))),
+        notBeforeAtMs: request.notBeforeAtMs,
         status: SyncLaneRequestStatus.DELAYED,
       };
   }
@@ -106,7 +106,7 @@ function queryRustCoordinator(
   const response = getRustSyncClient().selectCoordinatorLane({
     disposed,
     lanes: candidates,
-    nowMs: BigInt(Date.now()),
+    nowMs: Date.now(),
   });
   return { byKey, response };
 }

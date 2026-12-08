@@ -61,33 +61,33 @@ pub enum SyncLaneRunEvent {
 }
 
 /// Pending work state for a pump-driven sync lane.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum SyncLaneRequest {
     /// No follow-up pass is owed.
     None,
     /// Immediate pass is queued.
     Queued,
-    /// Pass is scheduled no earlier than `not_before_at_ms`.
+    /// Pass is scheduled no earlier than `not_before_at_ms` (IEEE-754 ms timestamp).
     Delayed {
         /// Earliest Unix timestamp in milliseconds when the request becomes due.
-        not_before_at_ms: u64,
+        not_before_at_ms: f64,
     },
 }
 
 /// Event driving [`transition_sync_lane_request`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum SyncLaneRequestEvent {
     /// Request an immediate pass (overrides any delayed request).
     Request,
     /// Request a pass no earlier than `not_before_at_ms` (never delays a queued request).
     RequestAfter {
         /// Earliest Unix timestamp in milliseconds.
-        not_before_at_ms: u64,
+        not_before_at_ms: f64,
     },
     /// Delayed timer elapsed for `not_before_at_ms`.
     DelayElapse {
         /// Timestamp tag of the timer that fired.
-        not_before_at_ms: u64,
+        not_before_at_ms: f64,
     },
     /// Clear the pending request (taken by a starting run or on dispose).
     Clear,
@@ -105,7 +105,7 @@ pub enum SyncLanePhase {
 }
 
 /// Snapshot of one registered lane considered by the coordinator pump.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct CoordinatorLaneInput {
     /// Stable lane key.
     pub key: String,
@@ -117,8 +117,8 @@ pub struct CoordinatorLaneInput {
     pub run: SyncLaneRun,
     /// Current request state.
     pub request: SyncLaneRequest,
-    /// Priority hint (lower runs first).
-    pub priority: i32,
+    /// Priority hint (any finite IEEE-754 value; lower runs first).
+    pub priority: f64,
     /// Monotonic run-order counter of this lane's last start (fairness tie-breaker).
     pub last_run_order: u64,
     /// Stable registration index.
@@ -182,7 +182,11 @@ pub const fn transition_sync_lane_run(run: SyncLaneRun, event: SyncLaneRunEvent)
 
 /// Pure transition for [`SyncLaneRequest`].
 #[must_use]
-pub const fn transition_sync_lane_request(
+#[allow(
+    clippy::float_cmp,
+    reason = "matches exact IEEE-754 timestamp tag equality in JS syncLaneMachine"
+)]
+pub fn transition_sync_lane_request(
     request: SyncLaneRequest,
     event: SyncLaneRequestEvent,
 ) -> SyncLaneRequest {
@@ -224,7 +228,7 @@ pub const fn has_pending_request(request: SyncLaneRequest) -> bool {
 
 /// Returns `true` when `request` is immediately runnable at `now_ms`.
 #[must_use]
-pub const fn is_request_due(request: SyncLaneRequest, now_ms: u64) -> bool {
+pub fn is_request_due(request: SyncLaneRequest, now_ms: f64) -> bool {
     match request {
         SyncLaneRequest::None => false,
         SyncLaneRequest::Queued => true,
@@ -236,16 +240,24 @@ const fn is_requested_lane_available(lane: &CoordinatorLaneInput) -> bool {
     lane.pump_driven && has_pending_request(lane.request) && !owns_live_run(lane.run)
 }
 
-const fn can_start_requested_lane(lane: &CoordinatorLaneInput, now_ms: u64) -> bool {
+fn can_start_requested_lane(lane: &CoordinatorLaneInput, now_ms: f64) -> bool {
     lane.pump_driven
         && matches!(lane.run, SyncLaneRun::Idle)
         && is_request_due(lane.request, now_ms)
 }
 
+fn finite_priority(priority: f64) -> f64 {
+    if priority.is_finite() {
+        if priority == 0.0 { 0.0 } else { priority }
+    } else {
+        0.0
+    }
+}
+
 fn compare_requested_lanes(left: &CoordinatorLaneInput, right: &CoordinatorLaneInput) -> Ordering {
     left.phase
         .cmp(&right.phase)
-        .then_with(|| left.priority.cmp(&right.priority))
+        .then_with(|| finite_priority(left.priority).total_cmp(&finite_priority(right.priority)))
         .then_with(|| left.last_run_order.cmp(&right.last_run_order))
         .then_with(|| left.registration_index.cmp(&right.registration_index))
 }
@@ -256,7 +268,7 @@ fn compare_requested_lanes(left: &CoordinatorLaneInput, right: &CoordinatorLaneI
 #[must_use]
 pub fn select_coordinator_lane(
     lanes: &[CoordinatorLaneInput],
-    now_ms: u64,
+    now_ms: f64,
     disposed: bool,
 ) -> CoordinatorSelection {
     let structural_available = lanes
@@ -335,7 +347,7 @@ mod tests {
             pump_driven: true,
             run: SyncLaneRun::Idle,
             request: SyncLaneRequest::Queued,
-            priority: 0,
+            priority: 0.0,
             last_run_order: 0,
             registration_index,
             is_active_worker: false,
@@ -367,14 +379,23 @@ mod tests {
         let delayed = transition_sync_lane_request(
             SyncLaneRequest::None,
             SyncLaneRequestEvent::RequestAfter {
-                not_before_at_ms: 500,
+                not_before_at_ms: 500.0,
             },
         );
         assert_eq!(
             transition_sync_lane_request(
                 delayed,
                 SyncLaneRequestEvent::RequestAfter {
-                    not_before_at_ms: 700
+                    not_before_at_ms: 700.0
+                }
+            ),
+            delayed
+        );
+        assert_eq!(
+            transition_sync_lane_request(
+                delayed,
+                SyncLaneRequestEvent::RequestAfter {
+                    not_before_at_ms: f64::INFINITY
                 }
             ),
             delayed
@@ -382,22 +403,22 @@ mod tests {
         let earlier = transition_sync_lane_request(
             delayed,
             SyncLaneRequestEvent::RequestAfter {
-                not_before_at_ms: 300,
+                not_before_at_ms: 300.0,
             },
         );
         assert_eq!(
             earlier,
             SyncLaneRequest::Delayed {
-                not_before_at_ms: 300
+                not_before_at_ms: 300.0
             }
         );
-        assert!(!is_request_due(earlier, 299));
-        assert!(is_request_due(earlier, 300));
+        assert!(!is_request_due(earlier, 299.0));
+        assert!(is_request_due(earlier, 300.0));
         assert_eq!(
             transition_sync_lane_request(
                 earlier,
                 SyncLaneRequestEvent::DelayElapse {
-                    not_before_at_ms: 300
+                    not_before_at_ms: 300.0
                 }
             ),
             SyncLaneRequest::Queued
@@ -405,7 +426,7 @@ mod tests {
     }
 
     #[test]
-    fn coordinator_enforces_structural_barrier_and_concurrency_cap() {
+    fn coordinator_enforces_structural_barrier_concurrency_and_float_priorities() {
         let mut structural = lane("struct", SyncLanePhase::Structural, 1);
         let mut doc_a = lane("doc-a", SyncLanePhase::Document, 0);
         doc_a.is_active_worker = true;
@@ -413,25 +434,32 @@ mod tests {
         doc_a.request = SyncLaneRequest::None;
         let doc_b = lane("doc-b", SyncLanePhase::Document, 2);
 
-        // Structural waits while doc-a is active; doc-b is blocked by structural barrier.
         let sel = select_coordinator_lane(
             &[structural.clone(), doc_a.clone(), doc_b.clone()],
-            100,
+            100.0,
             false,
         );
         assert!(sel.structural_pending);
         assert_eq!(sel.admitted_lane_key, None);
 
-        // Once doc-a finishes, structural runs first.
         doc_a.is_active_worker = false;
         doc_a.run = SyncLaneRun::Idle;
-        let sel2 = select_coordinator_lane(&[structural.clone(), doc_a, doc_b.clone()], 100, false);
+        let sel2 =
+            select_coordinator_lane(&[structural.clone(), doc_a, doc_b.clone()], 100.0, false);
         assert_eq!(sel2.admitted_lane_key.as_deref(), Some("struct"));
 
-        // Watchdog-abandoned structural lane does NOT block document lanes.
         structural.run = SyncLaneRun::Abandoned { token: 7 };
-        let sel3 = select_coordinator_lane(&[structural, doc_b], 100, false);
+        let sel3 = select_coordinator_lane(&[structural, doc_b], 100.0, false);
         assert!(!sel3.structural_pending);
         assert_eq!(sel3.admitted_lane_key.as_deref(), Some("doc-b"));
+
+        let mut p_half = lane("p-half", SyncLanePhase::Document, 0);
+        p_half.priority = 0.5;
+        let mut p_zero = lane("p-zero", SyncLanePhase::Document, 1);
+        p_zero.priority = 0.0;
+        let mut p_huge = lane("p-huge", SyncLanePhase::Document, 2);
+        p_huge.priority = 1e10;
+        let sel4 = select_coordinator_lane(&[p_half, p_zero, p_huge], 100.0, false);
+        assert_eq!(sel4.admitted_lane_key.as_deref(), Some("p-zero"));
     }
 }

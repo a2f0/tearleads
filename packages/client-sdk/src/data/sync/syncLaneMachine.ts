@@ -129,23 +129,23 @@ function toProtoRequestStatus(req: SyncLaneRequest): SyncLaneRequestStatus {
 
 function toProtoRequestEvent(event: SyncLaneRequestEvent): {
   readonly kind: SyncLaneRequestEventKind;
-  readonly notBeforeAtMs: bigint;
+  readonly notBeforeAtMs: number;
 } {
   switch (event.type) {
     case "request":
-      return { kind: SyncLaneRequestEventKind.REQUEST, notBeforeAtMs: 0n };
+      return { kind: SyncLaneRequestEventKind.REQUEST, notBeforeAtMs: 0 };
     case "request-after":
       return {
         kind: SyncLaneRequestEventKind.REQUEST_AFTER,
-        notBeforeAtMs: BigInt(Math.max(0, Math.trunc(event.notBeforeAtMs))),
+        notBeforeAtMs: event.notBeforeAtMs,
       };
     case "delay-elapse":
       return {
         kind: SyncLaneRequestEventKind.DELAY_ELAPSE,
-        notBeforeAtMs: BigInt(Math.max(0, Math.trunc(event.notBeforeAtMs))),
+        notBeforeAtMs: event.notBeforeAtMs,
       };
     case "clear":
-      return { kind: SyncLaneRequestEventKind.CLEAR, notBeforeAtMs: 0n };
+      return { kind: SyncLaneRequestEventKind.CLEAR, notBeforeAtMs: 0 };
   }
 }
 
@@ -158,10 +158,7 @@ export function transitionSyncLaneRequest(
     eventKind: protoEvent.kind,
     notBeforeAtMs: protoEvent.notBeforeAtMs,
     state: {
-      notBeforeAtMs:
-        request.status === "delayed"
-          ? BigInt(Math.max(0, Math.trunc(request.notBeforeAtMs)))
-          : 0n,
+      notBeforeAtMs: request.status === "delayed" ? request.notBeforeAtMs : 0,
       status: toProtoRequestStatus(request),
     },
   });
@@ -172,7 +169,7 @@ export function transitionSyncLaneRequest(
   if (next.status === SyncLaneRequestStatus.QUEUED) {
     return request.status === "queued" ? request : QUEUED_SYNC_LANE_REQUEST;
   }
-  const notBeforeAtMs = Number(next.notBeforeAtMs);
+  const { notBeforeAtMs } = next;
   if (request.status === "delayed" && request.notBeforeAtMs === notBeforeAtMs) {
     return request;
   }

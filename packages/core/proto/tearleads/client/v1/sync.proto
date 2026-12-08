@@ -71,13 +71,13 @@ enum SyncLaneRequestEventKind {
 
 message SyncLaneRequestState {
   SyncLaneRequestStatus status = 1;
-  uint64 not_before_at_ms = 2;
+  double not_before_at_ms = 2;
 }
 
 message TransitionSyncLaneRequestRequest {
   SyncLaneRequestState state = 1;
   SyncLaneRequestEventKind event_kind = 2;
-  uint64 not_before_at_ms = 3;
+  double not_before_at_ms = 3;
 }
 
 message TransitionSyncLaneRequestResponse {
@@ -97,7 +97,7 @@ message CoordinatorLaneCandidate {
   bool pump_driven = 3;
   SyncLaneRunState run = 4;
   SyncLaneRequestState request = 5;
-  int32 priority = 6;
+  double priority = 6;
   uint64 last_run_order = 7;
   uint64 registration_index = 8;
   bool is_active_worker = 9;
@@ -105,7 +105,7 @@ message CoordinatorLaneCandidate {
 
 message SelectCoordinatorLaneRequest {
   repeated CoordinatorLaneCandidate lanes = 1;
-  uint64 now_ms = 2;
+  double now_ms = 2;
   bool disposed = 3;
 }
 

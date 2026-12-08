@@ -90,11 +90,11 @@ pub(super) const fn encode_lane_request(req: SyncLaneRequest) -> SyncLaneRequest
     match req {
         SyncLaneRequest::None => SyncLaneRequestState {
             status: SyncLaneRequestStatus::None as i32,
-            not_before_at_ms: 0,
+            not_before_at_ms: 0.0,
         },
         SyncLaneRequest::Queued => SyncLaneRequestState {
             status: SyncLaneRequestStatus::Queued as i32,
-            not_before_at_ms: 0,
+            not_before_at_ms: 0.0,
         },
         SyncLaneRequest::Delayed { not_before_at_ms } => SyncLaneRequestState {
             status: SyncLaneRequestStatus::Delayed as i32,

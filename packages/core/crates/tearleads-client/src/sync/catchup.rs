@@ -1,6 +1,15 @@
 //! Sans-I/O catch-up state machine aligned with
 //! `formal/document-sync/CatchUpCoordination.tla`.
 //!
+//! Deferral & vouching invariants:
+//! - Only lanes known at the acknowledgement wait during `awaitingCrawl` /
+//!   `awaitingTurn`; lanes discovered after the acknowledgement or opened by
+//!   the user (`listed_now`) are never deferred.
+//! - `listed_since` records lanes cleanly listed after the latest
+//!   acknowledgement with no pending discovery retry so an incomplete crawl
+//!   fallback skips them; `pending_generations` prevents an older concurrent
+//!   listing from re-adding a lane after `PendingDiscovery`.
+//!
 //! Transition table:
 //! | state          | event                                              | next                                           |
 //! | -------------- | -------------------------------------------------- | ---------------------------------------------- |
