@@ -178,26 +178,30 @@ function useDerivedSearchScope(params: {
     };
   }, [params.scopeState, params.trashContainerIds]);
 
-  const documentKindsFilterList = useMemo<
-    ReadonlyArray<StoredDocumentKind> | undefined
-  >(
-    () =>
-      params.documentKindFilter === ALL_DOCUMENT_TYPES_FILTER ||
-      params.documentKindFilter === FOLDER_ITEM_TYPE_FILTER
-        ? undefined
-        : [params.documentKindFilter],
-    [params.documentKindFilter],
-  );
-  const itemKindsFilterList = useMemo<
-    ReadonlyArray<DocumentSearchItemKind> | undefined
-  >(() => {
+  const { documentKindsFilterList, itemKindsFilterList } = useMemo<{
+    readonly documentKindsFilterList:
+      | ReadonlyArray<StoredDocumentKind>
+      | undefined;
+    readonly itemKindsFilterList:
+      | ReadonlyArray<DocumentSearchItemKind>
+      | undefined;
+  }>(() => {
     if (params.documentKindFilter === ALL_DOCUMENT_TYPES_FILTER) {
-      return undefined;
+      return {
+        documentKindsFilterList: undefined,
+        itemKindsFilterList: undefined,
+      };
     }
     if (params.documentKindFilter === FOLDER_ITEM_TYPE_FILTER) {
-      return ["container"];
+      return {
+        documentKindsFilterList: undefined,
+        itemKindsFilterList: ["container"],
+      };
     }
-    return ["document"];
+    return {
+      documentKindsFilterList: [params.documentKindFilter],
+      itemKindsFilterList: ["document"],
+    };
   }, [params.documentKindFilter]);
 
   return {

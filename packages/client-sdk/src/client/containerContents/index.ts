@@ -421,7 +421,10 @@ class ContainerContentsService implements ContainerContents {
       };
     }
     if (!options?.signal?.aborted) {
-      await syncContainerSearchIndex(execSql);
+      await syncContainerSearchIndex(execSql, {
+        fresh: options?.fresh,
+        signal: options?.signal,
+      });
     }
     return backfillDocumentSearchIndex(execSql, {
       ...options,

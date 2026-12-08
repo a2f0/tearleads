@@ -2,6 +2,7 @@ import {
   DOCUMENT_SEARCH_MAX_TITLE_CHARS,
   normalizeDocumentSearchText,
 } from "../../documents";
+import { waitForRead } from "../../shared/waitForRead";
 import { readRowString } from "../../sqlite/rows/sqlRowReaders";
 import {
   CONTAINER_SEARCH_CONTENT_TABLE,
@@ -16,11 +17,15 @@ import { getClientSQLitePersistenceRuntime } from "../../sqlite/sqlitePersistenc
 import {
   type ExecSql,
   ensureSqlTables,
+  resolveCanonicalExecSql,
   runOncePerConnection,
   runSerializedSqlMutation,
   type SqlRow,
 } from "../../sqlite/sqlSchema";
-import { ensureContainerTables } from "./containerPersistence";
+import {
+  ensureContainerTables,
+  getContainerDisplayNameSql,
+} from "./containerPersistence";
 
 interface StoredContainerSearchRow {
   readonly name: string;
@@ -49,8 +54,7 @@ const CONTAINER_SEARCH_FTS_SPECS: ReadonlyArray<{
   },
 ];
 
-const RESOLVED_CONTAINER_NAME_SQL =
-  "COALESCE(c.display_name, CASE WHEN c.parent_id IS NULL THEN '/' ELSE 'Untitled' END)";
+const RESOLVED_CONTAINER_NAME_SQL = getContainerDisplayNameSql("c");
 
 const CONTAINER_SEARCH_DIFF_SQL = `
   SELECT
@@ -290,14 +294,44 @@ export async function ensureContainerSearchSchema(
   );
 }
 
-/**
- * Incrementally reconcile `container_search_content` and both container FTS5
- * virtual tables against `containers`. Returns immediately with zero writes
- * when no container has been added, renamed, or removed.
- */
-export async function syncContainerSearchIndex(
+interface ContainerSearchSyncOptions {
+  /**
+   * Do not join a sync pass that began before this call: wait for it, then
+   * start or join a later one so every container written before the call is
+   * reflected in the FTS5 index.
+   */
+  readonly fresh?: boolean | undefined;
+  readonly signal?: AbortSignal | undefined;
+}
+
+interface ActiveContainerSearchSyncRun {
+  readonly promise: Promise<void>;
+  readonly sequence: number;
+}
+
+interface ScopedContainerSearchSync {
+  activeRun: ActiveContainerSearchSyncRun | null;
+  startedRuns: number;
+}
+
+const containerSearchSyncByDatabase = new WeakMap<
+  ExecSql,
+  ScopedContainerSearchSync
+>();
+
+function getOrCreateContainerSearchSync(
   execSql: ExecSql,
-): Promise<void> {
+): ScopedContainerSearchSync {
+  const database = resolveCanonicalExecSql(execSql);
+  let coordinator = containerSearchSyncByDatabase.get(database);
+  if (!coordinator) {
+    coordinator = { activeRun: null, startedRuns: 0 };
+    containerSearchSyncByDatabase.set(database, coordinator);
+  }
+  return coordinator;
+}
+
+async function runContainerSearchSyncOnce(execSql: ExecSql): Promise<void> {
   await ensureContainerTables(execSql);
   await ensureContainerSearchSchema(execSql);
   const initialDiff = await readContainerSearchDiff(execSql);
@@ -333,4 +367,58 @@ export async function syncContainerSearchIndex(
       { behavior: "immediate" },
     ),
   );
+}
+
+/**
+ * Incrementally reconcile `container_search_content` and both container FTS5
+ * virtual tables against `containers`. Single-flights per database so
+ * concurrent callers share one diff scan; returns with zero writes when no
+ * container has been added, renamed, or removed.
+ */
+export async function syncContainerSearchIndex(
+  execSql: ExecSql,
+  options: ContainerSearchSyncOptions = {},
+): Promise<void> {
+  const coordinator = getOrCreateContainerSearchSync(execSql);
+  const firstJoinableRun = options.fresh ? coordinator.startedRuns + 1 : 0;
+
+  for (;;) {
+    if (options.signal?.aborted) {
+      return;
+    }
+    const existing = coordinator.activeRun;
+    if (existing && existing.sequence < firstJoinableRun) {
+      await waitForRead(existing.promise, options.signal).catch(
+        () => undefined,
+      );
+      continue;
+    }
+    let runHandle = existing;
+    if (!runHandle) {
+      coordinator.startedRuns += 1;
+      const created: ActiveContainerSearchSyncRun = {
+        promise: Promise.resolve().then(async () => {
+          try {
+            await runContainerSearchSyncOnce(execSql);
+          } finally {
+            if (coordinator.activeRun === created) {
+              coordinator.activeRun = null;
+            }
+          }
+        }),
+        sequence: coordinator.startedRuns,
+      };
+      coordinator.activeRun = created;
+      runHandle = created;
+    }
+    try {
+      await waitForRead(runHandle.promise, options.signal);
+    } catch (error) {
+      if (options.signal?.aborted) {
+        return;
+      }
+      throw error;
+    }
+    return;
+  }
 }

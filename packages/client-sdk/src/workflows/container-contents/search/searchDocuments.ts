@@ -267,11 +267,11 @@ async function queryPagedMatchedRows(params: {
     };
   }
 
-  // Compute total_count via a scalar subquery in the same statement as the
+  // Compute total_count once in a materialized CTE in the same statement as the
   // top-N page slice so SQLite keeps bounded top-N sorting without buffering
-  // every matched body_text row, while concurrent indexing still cannot
-  // mismatch page rows and totalCount. Only an empty page with offset > 0
-  // falls back to a standalone COUNT(*).
+  // every matched body_text row or recounting matched_items per UNION branch,
+  // while concurrent indexing still cannot mismatch page rows and totalCount.
+  // Only an empty page with offset > 0 falls back to a standalone COUNT(*).
   const pagedDetailSelectSql = buildMatchedItemsDetailSelectSql({
     includeContainers,
     includeDocuments,
@@ -284,6 +284,9 @@ async function queryPagedMatchedRows(params: {
   });
   const pageRows = await execSql(
     `${sharedCtes},
+     matched_total AS MATERIALIZED (
+       SELECT COUNT(*) AS total_count FROM matched_items
+     ),
      paged_matches AS MATERIALIZED (
        SELECT m.*
        FROM matched_items m

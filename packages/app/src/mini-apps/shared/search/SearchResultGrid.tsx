@@ -15,12 +15,13 @@ import { MiniAppTableFrame } from "../../../components/mini-app/MiniAppTable";
 import { getMiniAppVirtualFrameStyle } from "../../../components/mini-app/virtual/MiniAppVirtual";
 import { classNames } from "../../../components/shared/classNames";
 import type { AvatarUrlById } from "../../../document-types/shared/avatar/useAvatarUrls";
-import {
-  renderSharedItemVisual,
-  type SharedVisualItem,
-} from "../explorer-items/itemVisual";
+import { renderSharedItemVisual } from "../explorer-items/itemVisual";
 import { SearchCompactSortHeader } from "./SearchCompactSortHeader";
-import { getSearchResultRowKey } from "./searchQueryMachine";
+import {
+  activateSearchResultRow,
+  getSearchResultRowKey,
+  toSearchResultVisualItem,
+} from "./searchQueryMachine";
 import { SEARCH_RESULT_LABELS } from "./searchResultLabels";
 
 export interface SearchResultGridProps {
@@ -46,23 +47,6 @@ export interface SearchResultGridProps {
   readonly totalCount: number;
 }
 
-function toGridVisualItem(row: DocumentSearchResultRow): SharedVisualItem {
-  if (row.itemKind === "container") {
-    return {
-      icon: row.icon,
-      itemKind: "container",
-      name: row.title,
-    };
-  }
-  return {
-    documentKind: row.documentKind,
-    icon: row.icon,
-    itemKind: "document",
-    localId: row.localId,
-    name: row.title,
-  };
-}
-
 export function SearchResultGrid(props: SearchResultGridProps) {
   const { onOpenContainer, onOpenDocument } = props;
   const keyboard = useKeyboardGridNavigation({
@@ -77,13 +61,6 @@ export function SearchResultGrid(props: SearchResultGridProps) {
     rowHeight: props.rowHeight,
     totalCount: props.totalCount,
   });
-  const activateRow = (row: DocumentSearchResultRow) => {
-    if (row.itemKind === "container") {
-      onOpenContainer(row.id);
-      return;
-    }
-    onOpenDocument(row);
-  };
 
   return (
     <MiniAppTableFrame
@@ -110,7 +87,8 @@ export function SearchResultGrid(props: SearchResultGridProps) {
           items={props.rows}
           renderItem={(row, localIndex) => {
             const rowKey = getSearchResultRowKey(row);
-            const onActivate = () => activateRow(row);
+            const onActivate = () =>
+              activateSearchResultRow(row, onOpenContainer, onOpenDocument);
             return (
               <MiniAppItemTile
                 {...keyboard.getItemProps({
@@ -131,7 +109,7 @@ export function SearchResultGrid(props: SearchResultGridProps) {
                 visual={renderSharedItemVisual(
                   {
                     avatarUrlByLocalId: props.avatarUrlByLocalId,
-                    row: toGridVisualItem(row),
+                    row: toSearchResultVisualItem(row),
                   },
                   "fill",
                 )}

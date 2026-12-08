@@ -256,19 +256,15 @@ describe("Search folder (container) results", () => {
         name: SEARCH_LABELS.documentTypeFilterLabel,
       });
       fireEvent.click(typeSelect);
-      const folderOption = document.body.querySelector<HTMLButtonElement>(
-        '.mini-app-select-menu-popover--portal button[role="option"]',
-      );
       const allOptions = Array.from(
         document.body.querySelectorAll<HTMLButtonElement>(
           '.mini-app-select-menu-popover--portal [role="option"], .mini-app-select-menu-popover--portal button',
         ),
       );
-      const folderChoice =
-        allOptions.find(
-          (button) =>
-            button.textContent?.trim() === SEARCH_LABELS.folderTypeLabel,
-        ) ?? folderOption;
+      const folderChoice = allOptions.find(
+        (button) =>
+          button.textContent?.trim() === SEARCH_LABELS.folderTypeLabel,
+      );
       if (!folderChoice) {
         throw new Error("Expected Folder option in search type filter menu.");
       }

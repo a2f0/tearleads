@@ -144,7 +144,10 @@ export function buildOrderBySql(sort: DocumentSearchSort): string {
     case "type":
       return `type_sort COLLATE NOCASE ${direction}, title COLLATE NOCASE ASC, item_kind ASC, item_id ASC`;
     case "relevance":
-      return "match_tier ASC, rank_score ASC, updated_at DESC, title COLLATE NOCASE ASC, item_kind ASC, item_id ASC";
+      // Folders ('container') sort ahead of documents ('document') within each
+      // match tier so BM25 scores from the two separate FTS5 tables are never
+      // compared against each other.
+      return "match_tier ASC, item_kind ASC, rank_score ASC, updated_at DESC, title COLLATE NOCASE ASC, item_id ASC";
   }
 }
 
@@ -269,7 +272,7 @@ export function buildMatchedItemsDetailSelectSql(params: {
   readonly sourceCte: "matched_items" | "paged_matches";
 }): string {
   const totalCountColumn = params.includeTotalCount
-    ? ",\n    (SELECT COUNT(*) FROM matched_items) AS total_count"
+    ? ",\n    (SELECT total_count FROM matched_total) AS total_count"
     : "";
   const branches: string[] = [];
 

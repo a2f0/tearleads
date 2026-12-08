@@ -1,3 +1,4 @@
+import { getContainerDisplayNameSql } from "../../../data/persistence/container-contents/containerPersistence";
 import {
   CONTAINER_SYNC_STATE_COLUMNS_SQL,
   DOCUMENT_PENDING_STATE_JOINS_SQL,
@@ -17,6 +18,7 @@ export {
   DOCUMENT_SYNC_STATE_COLUMNS_SQL,
   getContainerContentsContainerPendingStateCtes,
   getContainerContentsDocumentPendingStateCtes,
+  getContainerDisplayNameSql,
   getContainerPendingStateJoinsSql,
   getDocumentPendingStateJoinsSql,
 };
@@ -89,10 +91,6 @@ export function getContainerContentsContainerItemOrderBy(
 interface ContainerSystemFilterCounts {
   visibleForeignSystemContainerNameCount: number;
   visibleSystemSlotCount: number;
-}
-
-export function getContainerDisplayNameSql(containerAlias: string): string {
-  return `COALESCE(${containerAlias}.display_name, CASE WHEN ${containerAlias}.parent_id IS NULL THEN '/' ELSE 'Untitled' END)`;
 }
 
 /**

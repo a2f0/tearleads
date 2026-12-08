@@ -1,5 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import { createTestExecSql } from "@tearleads/test-utils";
+import { syncContainerSearchIndex } from "../../../data/persistence/container-contents/containerSearchIndexPersistence";
+import type {
+  ExecSql,
+  SqlBind,
+  SqlRowMode,
+} from "../../../data/sqlite/sqlSchema";
 import { defaultContainerContentsPersistence } from "../containerPersistence";
 import { saveTestContainer } from "../documentQueries/documentQueries.testFixtures";
 import { searchLocalDocuments } from "./searchDocuments";
@@ -359,13 +365,14 @@ describe("searchLocalDocuments container (folder) FTS5 search", () => {
         ).rows,
       ).toEqual([]);
 
-      // Searching "Home" globally returns both the container and the note.
+      // Searching "Home" globally returns both the container and the note,
+      // grouping folders ahead of documents within the same match tier.
       const mixed = await searchLocalDocuments({
         execSql,
         query: "Home",
         scope: { kind: "global" },
       });
-      expect(mixed.rows.map(searchRowId).sort()).toEqual(["doc-home", "root"]);
+      expect(mixed.rows.map(searchRowId)).toEqual(["root", "doc-home"]);
 
       // Explicit empty itemKinds returns nothing.
       const none = await searchLocalDocuments({
@@ -380,6 +387,80 @@ describe("searchLocalDocuments container (folder) FTS5 search", () => {
         unhydratedDocumentCount: 0,
       });
 
+      await assertFtsIntegrity(execSql);
+    } finally {
+      close();
+    }
+  });
+
+  test("syncContainerSearchIndex single-flights concurrent callers and honors fresh: true", async () => {
+    const { close, execSql } = await createTestExecSql(
+      "search-containers-single-flight",
+    );
+    try {
+      await ensureSearchTestSchemas(execSql);
+      await saveTestContainer({
+        execSql,
+        id: "root",
+        name: "Alpha",
+        organizationId: "org-1",
+        parentId: null,
+        timestamp: "2026-01-01T00:00:00.000Z",
+      });
+      await syncContainerSearchIndex(execSql);
+
+      let release = (): void => undefined;
+      const opened = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      let reached = (): void => undefined;
+      const diffRead = new Promise<void>((resolve) => {
+        reached = resolve;
+      });
+      let diffCalls = 0;
+      let held = false;
+      const gated = (async (
+        sql: string,
+        bind?: SqlBind,
+        options?: { rowMode?: SqlRowMode },
+      ) => {
+        const rows = await execSql(sql, bind, options);
+        if (sql.includes("'delete' AS op")) {
+          diffCalls += 1;
+          if (!held) {
+            held = true;
+            reached();
+            await opened;
+          }
+        }
+        return rows;
+      }) as ExecSql;
+
+      const earlier = syncContainerSearchIndex(gated);
+      await diffRead;
+      await saveTestContainer({
+        execSql,
+        id: "folder-beta",
+        name: "BetaFolder",
+        organizationId: "org-1",
+        parentId: "root",
+        timestamp: "2026-01-02T00:00:00.000Z",
+      });
+      const joined = syncContainerSearchIndex(gated);
+      const fresh = syncContainerSearchIndex(gated, { fresh: true });
+      release();
+
+      await Promise.all([earlier, joined, fresh]);
+      // Run 1 (shared by earlier + joined) ran 1 diff read (no changes at t=0);
+      // Run 2 (fresh) ran initial diff + live diff inside transaction (2 reads).
+      expect(diffCalls).toBe(3);
+
+      const results = await searchLocalDocuments({
+        execSql,
+        query: "BetaFolder",
+        scope: { kind: "global" },
+      });
+      expect(results.rows.map(searchRowId)).toEqual(["folder-beta"]);
       await assertFtsIntegrity(execSql);
     } finally {
       close();

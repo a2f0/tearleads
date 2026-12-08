@@ -30,13 +30,14 @@ import { classNames } from "../../../components/shared/classNames";
 import type { AvatarUrlById } from "../../../document-types/shared/avatar/useAvatarUrls";
 import { formatMiniAppDateTime } from "../../../utils/formatMiniAppDate";
 import { formatContainerPath } from "../containers/containerTreeModel";
-import {
-  renderSharedItemRowVisual,
-  type SharedVisualItem,
-} from "../explorer-items/itemVisual";
+import { renderSharedItemRowVisual } from "../explorer-items/itemVisual";
 import { ObjectSyncStateBadge } from "../explorer-items/ObjectSyncStateBadge";
 import { SearchHighlightedText } from "./SearchSnippet";
-import { getSearchResultRowKey } from "./searchQueryMachine";
+import {
+  activateSearchResultRow,
+  getSearchResultRowKey,
+  toSearchResultVisualItem,
+} from "./searchQueryMachine";
 import {
   type SearchDetailColumnId,
   useSearchTableColumns,
@@ -61,23 +62,6 @@ function formatDocumentTypeLabel(documentKind: string): string {
   return raw.charAt(0).toUpperCase() + raw.slice(1);
 }
 
-function toSharedVisualItem(row: DocumentSearchResultRow): SharedVisualItem {
-  if (row.itemKind === "container") {
-    return {
-      icon: row.icon,
-      itemKind: "container",
-      name: row.title,
-    };
-  }
-  return {
-    documentKind: row.documentKind,
-    icon: row.icon,
-    itemKind: "document",
-    localId: row.localId,
-    name: row.title,
-  };
-}
-
 function SearchResultNameContent(props: {
   readonly avatarUrlByLocalId: AvatarUrlById;
   readonly folderPath?: string | null | undefined;
@@ -89,7 +73,7 @@ function SearchResultNameContent(props: {
   readonly visualSize: "inline" | "summary";
 }) {
   const { keyboardProps, row } = props;
-  const visualItem = toSharedVisualItem(row);
+  const visualItem = toSearchResultVisualItem(row);
   const snippet = row.itemKind === "document" ? row.snippet : null;
 
   return (
@@ -360,18 +344,6 @@ export interface SearchResultTableProps {
   readonly view: Exclude<MiniAppItemView, "grid">;
 }
 
-function activateSearchRow(
-  row: DocumentSearchResultRow,
-  onOpenContainer: (containerId: string) => void,
-  onOpenDocument: (row: DocumentSearchDocumentRow) => void,
-): void {
-  if (row.itemKind === "container") {
-    onOpenContainer(row.id);
-    return;
-  }
-  onOpenDocument(row);
-}
-
 export function SearchResultTable(props: SearchResultTableProps) {
   const { compact, onOpenContainer, onOpenDocument, onSort, sort, view } =
     props;
@@ -430,7 +402,7 @@ export function SearchResultTable(props: SearchResultTableProps) {
         {props.rows.map((row, localIndex) => {
           const rowKey = getSearchResultRowKey(row);
           const onActivate = () =>
-            activateSearchRow(row, onOpenContainer, onOpenDocument);
+            activateSearchResultRow(row, onOpenContainer, onOpenDocument);
           return (
             <SearchResultTableRow
               avatarUrlByLocalId={props.avatarUrlByLocalId}
