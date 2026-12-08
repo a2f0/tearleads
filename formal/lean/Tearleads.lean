@@ -6,3 +6,6 @@ import Tearleads.Transparency.Vectors
 import Tearleads.Transparency.Proof.Inclusion
 import Tearleads.Transparency.Proof.Consistency
 import Tearleads.Transparency.Proof.ConsistencySound
+import Tearleads.Access.PathAccess
+import Tearleads.Access.CheckpointLineage
+import Tearleads.Access.Vectors

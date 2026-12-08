@@ -1,7 +1,10 @@
 import { expect, test } from "bun:test";
 import fc from "fast-check";
+import { computeKeyingDomainHash } from "../core/canonical";
 import { expectVerificationError } from "../core/verificationError.testFixtures";
 import {
+  computeTransparencyLeafHash,
+  computeTransparencyMerkleRoot,
   type VerifyTransparencyConsistencyProofInput,
   verifyTransparencyConsistencyProof,
   verifyTransparencyInclusionProof,
@@ -22,6 +25,7 @@ import {
   withAuditPath,
   withNodes,
 } from "./transparencyProofs.testFixtures";
+import { computeTransparencyNodeHash } from "./transparencyTree";
 
 /**
  * Exhaustive prefix matrices for the transparency proofs (#2192 Gate F2,
@@ -261,5 +265,62 @@ test("property: a random inclusion proof verifies and a tampered path is refused
       },
     ),
     { numRuns: PROPERTY_RUNS },
+  );
+});
+
+test("leaf domain is disjoint from empty-tree and interior-node domains (#2682)", async () => {
+  const leaves = await leafHashes();
+  const [firstLeaf = "", secondLeaf = ""] = leaves;
+  const sampleLeaf = {
+    version: 1 as const,
+    leafKind: "identity_state_head" as const,
+    identityId: "user-domain-separation",
+    stateVersion: 1,
+    stateHash: firstLeaf,
+  };
+
+  const leafDigest = await computeTransparencyLeafHash(sampleLeaf);
+  const directDomainDigest = await computeKeyingDomainHash(
+    "tearleads.keying.transparency-leaf",
+    sampleLeaf,
+  );
+  const emptyRoot = await computeTransparencyMerkleRoot([]);
+  const nodeDigest = await computeTransparencyNodeHash(firstLeaf, secondLeaf);
+
+  expect(leafDigest).toBe(directDomainDigest);
+  expect(leafDigest).not.toBe(emptyRoot);
+  expect(leafDigest).not.toBe(nodeDigest);
+
+  // An interior node digest of a 2-leaf tree cannot be substituted as a leaf
+  // of that tree under a valid audit path.
+  const twoLeafRoot = await computeTransparencyMerkleRoot([
+    leafDigest,
+    secondLeaf,
+  ]);
+  expectVerificationError(
+    await verifyTransparencyInclusionProof({
+      leafHash: twoLeafRoot,
+      checkpoint: checkpoint(2, twoLeafRoot),
+      proof: {
+        version: 1,
+        treeSize: 2,
+        leafIndex: 0,
+        auditPath: [],
+      },
+    }),
+    "missing_dependency",
+  );
+  expectVerificationError(
+    await verifyTransparencyInclusionProof({
+      leafHash: twoLeafRoot,
+      checkpoint: checkpoint(2, twoLeafRoot),
+      proof: {
+        version: 1,
+        treeSize: 2,
+        leafIndex: 0,
+        auditPath: [secondLeaf],
+      },
+    }),
+    "hash_mismatch",
   );
 });

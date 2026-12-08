@@ -28,6 +28,7 @@ exec bun test \
   ../packages/crypto/src/keying/transparency/transparencyProofs.test.ts \
   ../packages/crypto/src/keying/transparency/transparencyProofMutations.test.ts \
   ../packages/crypto/src/keying/transparency/transparencyLeanVectors.test.ts \
+  ../packages/crypto/src/keying/containerAccess/accessLeanVectors.test.ts \
   ../packages/crypto/src/keying/properties/keyingProperties.test.ts \
   ../packages/crypto/src/keying/properties/keyingPathProperties.test.ts \
   ../packages/api-client/src/operationTransportSurface.test.ts \

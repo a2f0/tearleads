@@ -148,3 +148,16 @@ export function runLake(
     path: tools.binDir,
   });
 }
+
+/**
+ * Re-checks compiled `.olean` artifacts with the standalone paranoid kernel
+ * checker bundled in the pinned Lean toolchain (`leanchecker-paranoid`),
+ * verifying every exported declaration independently of the elaborator.
+ */
+export function runLeanChecker(
+  root: string,
+  tools: LeanTools,
+  moduleName: string,
+): LakeRunResult {
+  return runLake(root, tools, ["env", "leanchecker-paranoid", moduleName]);
+}
