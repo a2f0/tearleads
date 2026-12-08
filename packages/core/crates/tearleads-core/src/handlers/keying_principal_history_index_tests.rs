@@ -59,21 +59,20 @@ fn leaves_are_appended_to_a_frontier_and_its_root_answered_when_asked() {
     };
     assert_eq!(append(&root_only).unwrap().index.unwrap().root, five.root);
 
-    for (frontier, leaves) in [
-        (vec![vec![1; 31]], Vec::new()),
-        (vec![Vec::new(); 54], Vec::new()),
-        (Vec::new(), vec![0; 33]),
-        (Vec::new(), vec![0; 32 * 129]),
+    let frontier_message = "frontier must hold a hash or nothing at each level";
+    let leaves_message = "leaves must hold at most a page of 32-byte leaf hashes";
+    for (frontier, leaves, message) in [
+        (vec![vec![1; 31]], Vec::new(), frontier_message),
+        (vec![Vec::new(); 54], Vec::new(), frontier_message),
+        (Vec::new(), vec![0; 33], leaves_message),
+        (Vec::new(), vec![0; 32 * 129], leaves_message),
     ] {
         let request = AppendPrincipalHistoryIndexRequest {
             frontier,
             leaves,
             root: true,
         };
-        assert_malformed(
-            &append(&request).unwrap_err(),
-            "frontier must hold a hash or nothing at each level",
-        );
+        assert_malformed(&append(&request).unwrap_err(), message);
     }
 }
 
@@ -138,6 +137,10 @@ fn a_proof_walk_answers_its_path_and_then_its_proof() {
     // Fewer nodes than the walk reads, none of them refused, is no walk.
     assert_malformed(
         &resolve(&walk(2, &format!(r#","nodes":[{top}]"#))).unwrap_err(),
+        "nodes holds what the store answered at each level",
+    );
+    assert_malformed(
+        &resolve(&walk(2, &format!(r#","nodes":[{top},{under},{under}]"#))).unwrap_err(),
         "nodes holds what the store answered at each level",
     );
     assert_malformed(

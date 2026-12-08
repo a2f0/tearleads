@@ -146,18 +146,26 @@ fn is_expected(entry: &PolicyChainEntry<'_>, expected: &ExpectedCurrent<'_>) -> 
     let head = expected.head.as_record()?;
     let text = |field| head.get(field).well_formed_str();
     let number = |field| head.get(field).as_number();
+    // Every field is read before any is compared: evidence that is not a
+    // head and a signature is malformed whichever field differs first.
+    let principal_id = text("principalId")?;
+    let principal_type = text("principalType")?;
+    let version = number("version")?;
+    let state_hash = text("stateHash")?;
+    let key_epoch = number("keyEpoch")?;
+    let key_fingerprint = text("keyFingerprint")?;
+    let signature = expected.signature.well_formed_str()?;
     let state = &entry.state;
     // `principalPolicyStateMatchesReference`, and the signature beside it:
     // the state hash commits the signed header, not its signature bytes.
     Some(
-        text("principalId")? == state.principal_id
-            && text("principalType")? == state.principal_type
-            && same_number(number("version")?, state.version)
-            && text("stateHash")? == entry.state_hash
-            && same_number(number("keyEpoch")?, state.key_epoch)
-            && text("keyFingerprint")? == state.key_fingerprint
-            && expected.signature.well_formed_str().is_some()
-            && expected.signature.well_formed_str() == entry.signature,
+        principal_id == state.principal_id
+            && principal_type == state.principal_type
+            && same_number(version, state.version)
+            && state_hash == entry.state_hash
+            && same_number(key_epoch, state.key_epoch)
+            && key_fingerprint == state.key_fingerprint
+            && Some(signature) == entry.signature,
     )
 }
 

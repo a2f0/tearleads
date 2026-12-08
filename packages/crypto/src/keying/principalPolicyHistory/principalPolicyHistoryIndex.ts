@@ -93,6 +93,8 @@ export function principalHistoryIndexLeaf(
 }
 
 const DIGEST_BYTES = 32;
+/** The most leaves one request appends: `PRINCIPAL_HISTORY_PAGE_ENTRY_LIMIT`. */
+const MAX_LEAVES_PER_REQUEST = 128;
 
 /** What the core answers an index is once leaves are appended to it. */
 type IndexStep = NonNullable<
@@ -133,16 +135,39 @@ function appendLeaves(
   frontier: PrincipalHistoryIndexFrontier,
   leafHashes: readonly string[],
 ) {
-  const { index } = principalKeyingClient.appendPrincipalHistoryIndex({
-    frontier: frontier.map((level) =>
+  const pack = (levels: PrincipalHistoryIndexFrontier) =>
+    levels.map((level) =>
       level === null
         ? new Uint8Array()
         : packDigest(level, "principal history frontier"),
-    ),
-    leaves: packDigests(leafHashes, "principal history leaf"),
-    root: true,
-  });
-  return readIndexStep(index);
+    );
+  const nodes = new Map<string, PrincipalHistoryIndexNode>();
+  let levels = frontier;
+  let at = 0;
+  // One request appends at most a page of leaves; the last asks the root.
+  for (;;) {
+    const leaves = leafHashes.slice(at, at + MAX_LEAVES_PER_REQUEST);
+    at += leaves.length;
+    const last = at >= leafHashes.length;
+    const step = readIndexStep(
+      principalKeyingClient.appendPrincipalHistoryIndex({
+        frontier: pack(levels),
+        leaves: packDigests(leaves, "principal history leaf"),
+        root: last,
+      }).index,
+    );
+    for (const node of step.nodes) {
+      if (!nodes.has(node.hash)) nodes.set(node.hash, node);
+    }
+    levels = step.frontier;
+    if (last) {
+      return {
+        frontier: step.frontier,
+        rootHash: step.rootHash,
+        nodes: [...nodes.values()],
+      };
+    }
+  }
 }
 
 export async function principalHistoryIndexRoot(
@@ -176,46 +201,57 @@ export async function appendPrincipalHistoryIndex(
 
 type ReadNode = (hash: string) => Promise<PrincipalHistoryIndexNode | null>;
 
+const HASH = /^[0-9a-f]{64}$/;
+
+/** Text longer than a hash, as it crosses: text that is no hash either. */
+const LONGER_THAN_A_HASH = "longer than a hash";
+
 /**
- * A value of a walk as it crosses: text no longer than a hash and one
- * character, which is as far from a hash as any longer text, and any object
- * as an empty one, which is as far from text. Nothing the core refuses a
- * value for is lost.
+ * A value of a walk as it crosses. Text longer than a hash crosses as short
+ * text that is no hash, and any object as an empty one: each is refused in
+ * the words the value itself is, and none of its content crosses.
  */
 function crossWalkValue(value: unknown): unknown {
-  if (typeof value === "string") return value.slice(0, 65);
+  if (typeof value === "string") {
+    return value.length > 64 ? LONGER_THAN_A_HASH : value;
+  }
   return typeof value === "object" && value !== null ? {} : value;
-}
-
-function crossNode(node: unknown): unknown {
-  if (!isObject(node)) return crossWalkValue(node);
-  const { hash, leftHash, rightHash } = node;
-  return {
-    hash: crossWalkValue(hash),
-    leftHash: crossWalkValue(leftHash),
-    rightHash: crossWalkValue(rightHash),
-  };
 }
 
 /**
  * What the store answers at each level of the way down from `rootHash`,
- * each node read by the hash the node above it names. The walk stops where
- * the store holds no node or a node names no child: the core refuses there.
+ * each node read by the hash the node above it names. Every property of a
+ * node is read once. The walk stops at the first node the core refuses for
+ * what it holds: one the store does not hold under the hash asked, or one
+ * with a child that is no hash. No hash the store is asked for is other
+ * than 64 hex digits a node named.
  */
 async function readWalk(
-  rootHash: string,
+  rootHash: unknown,
   path: readonly boolean[],
   readNode: ReadNode,
 ): Promise<unknown[]> {
   const nodes: unknown[] = [];
-  let hash: unknown = rootHash;
+  let asked = rootHash;
   for (const right of path) {
-    if (typeof hash !== "string") break;
-    const node: unknown = await readNode(hash);
-    nodes.push(crossNode(node));
-    if (!isObject(node)) break;
-    const { leftHash, rightHash } = node;
-    hash = right ? rightHash : leftHash;
+    if (typeof asked !== "string" || !HASH.test(asked)) break;
+    const node: unknown = await readNode(asked);
+    if (!isObject(node)) {
+      nodes.push(crossWalkValue(node));
+      break;
+    }
+    const { hash, leftHash, rightHash } = node;
+    nodes.push({
+      hash: crossWalkValue(hash),
+      leftHash: crossWalkValue(leftHash),
+      rightHash: crossWalkValue(rightHash),
+    });
+    const children = [leftHash, rightHash];
+    const refused =
+      hash !== asked ||
+      children.some((child) => typeof child !== "string" || !HASH.test(child));
+    if (refused) break;
+    asked = right ? rightHash : leftHash;
   }
   return nodes;
 }
@@ -230,9 +266,10 @@ export async function resolvePrincipalHistoryIndexProof(input: {
   readonly leafHash: string;
   readonly proof: TransparencyInclusionProof;
 }> {
-  const { treeSize, version } = input;
+  // Each field is read once: what is judged is what is walked.
+  const { rootHash, treeSize, version, readNode } = input;
   const walk = {
-    rootHash: crossWalkValue(input.rootHash),
+    rootHash: crossWalkValue(rootHash),
     treeSize: crossWalkValue(treeSize),
     version: crossWalkValue(version),
   };
@@ -244,9 +281,7 @@ export async function resolvePrincipalHistoryIndexProof(input: {
   // core then checks every node read, in order.
   let outcome = ask();
   if (outcome.case === "path") {
-    outcome = ask(
-      await readWalk(input.rootHash, outcome.value.right, input.readNode),
-    );
+    outcome = ask(await readWalk(rootHash, outcome.value.right, readNode));
   }
   if (outcome.case !== "proof") {
     return outcome.case === "refusal"

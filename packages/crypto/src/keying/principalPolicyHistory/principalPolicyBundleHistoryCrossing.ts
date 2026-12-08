@@ -1,4 +1,3 @@
-import { bytesToHex } from "../../primitives/hex";
 import { ordered } from "../../principalState/principalCollectionKeying";
 import { throwCoreRefusal } from "../core/coreRefusal";
 import { principalKeyingClient } from "../core/principalKeyingClient";
@@ -11,6 +10,7 @@ import type {
   NormalizedPrincipalPolicyStateChainEntry,
   PrincipalPolicyStateChainEntry,
 } from "../principalPolicy/principalPolicyTypes";
+import { unpackDigest } from "../transparency/transparencyWire";
 import { asHashedSignature } from "./principalPolicyHistoryReferenceCrossing";
 
 /*
@@ -90,7 +90,7 @@ function verifyRun(run: Run) {
     };
   });
   const frontier = index.frontier.map((level) =>
-    level.byteLength === 0 ? null : bytesToHex(level),
+    level.byteLength === 0 ? null : unpackDigest(level),
   );
   return { entries, frontier };
 }

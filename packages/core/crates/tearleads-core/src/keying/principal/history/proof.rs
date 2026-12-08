@@ -112,6 +112,11 @@ pub fn resolve_history_index_proof(
         }
         return Ok(Ok(IndexProofStep::Path(path)));
     };
+    if nodes.len() > path.len() {
+        return Err(MalformedHistory(
+            "nodes holds what the store answered at each level",
+        ));
+    }
     let mut hash = digest(root)?;
     let mut siblings = Vec::with_capacity(path.len());
     for (level, goes_right) in path.into_iter().enumerate() {

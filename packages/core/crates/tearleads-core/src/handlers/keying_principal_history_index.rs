@@ -43,8 +43,13 @@ pub(super) fn append_index(
         })
         .collect::<Result<Vec<_>, _>>()?;
     let (leaves, rest) = request.leaves.as_chunks::<32>();
-    if frontier.len() > 53 || !rest.is_empty() || leaves.len() > MAX_LEAVES {
+    if frontier.len() > 53 {
         return Err(malformed(NOT_A_FRONTIER));
+    }
+    if !rest.is_empty() || leaves.len() > MAX_LEAVES {
+        return Err(malformed(MalformedHistory(
+            "leaves must hold at most a page of 32-byte leaf hashes",
+        )));
     }
     let mut index = HistoryIndex::of(frontier);
     for leaf in leaves {

@@ -21,6 +21,7 @@ import { resolvePrincipalHistoryIndexProof } from "../principalPolicyHistory/pri
 import { historyHead } from "../principalPolicyHistory/principalPolicyHistoryTestFixtures";
 import { verifyPrincipalPolicyCurrent } from "./principalPolicyCurrent";
 import { verifyPrincipalPolicyCurrentMutation } from "./principalPolicyCurrentMutation";
+import { verifyPrincipalPolicyCurrentSuccessor } from "./principalPolicyCurrentSuccessor";
 
 /*
  * What the current-policy, bundle-history, and index-proof ports do where
@@ -127,6 +128,72 @@ test("artifacts with more envelopes than a request carries are verified as they 
     }),
     "unauthorized",
   );
+  expect(crossed.mock.calls.length).toBe(0);
+
+  // A signer that is no text, and a payload longer than a request, do not
+  // cross either, and are refused as they always were.
+  const [small] = await world.signed({ envelopes: [envelopeOf("user-admin")] });
+  if (!small) throw new Error("missing entry");
+  const short = await historyOf([small]);
+  const issued = await verifyPrincipalPolicyCurrent({
+    current: currentOf(small),
+    history: short.history,
+  });
+  if (!issued.ok) throw issued.error;
+  crossed.mockClear();
+  for (const signerUserId of [5, "user-\ud800"]) {
+    expectVerificationError(
+      await verifyPrincipalPolicyCurrentMutation({
+        current: currentOf(small),
+        policy: issued.value,
+        signerUserId: signerUserId as string,
+      }),
+      "unauthorized",
+    );
+  }
+  expectVerificationError(
+    await verifyPrincipalPolicyCurrent({
+      current: {
+        ...currentOf(small),
+        currentPayload: { ciphertext: "p".repeat(600_000) },
+      },
+      history: short.history,
+    }),
+    "hash_mismatch",
+  );
+  expect(crossed.mock.calls.length).toBe(0);
+
+  // A successor with more envelopes than a request carries is linked and
+  // signature-checked as a history page, and its artifacts checked here.
+  const first = await historyOf([earlier]);
+  const prior = await verifyPrincipalPolicyCurrent({
+    current: currentOf(earlier),
+    history: first.history,
+  });
+  if (!prior.ok) throw prior.error;
+  const signerPublicKeys = [
+    {
+      userId: world.admin.userId,
+      signingKeyFingerprint: world.admin.signingKeyFingerprint,
+      signingPublicKey: publicKeyOf(world.admin),
+    },
+  ];
+  const succeed = (current: ReturnType<typeof currentOf>) =>
+    withPolicySignaturesSaidTo(true, () =>
+      verifyPrincipalPolicyCurrentSuccessor({
+        previous: prior.value,
+        current,
+        signerPublicKeys,
+      }),
+    );
+  const { value: successor } = await succeed(currentOf(entry));
+  if (!successor.ok) throw successor.error;
+  expect(successor.value.version).toBe(2);
+  const { value: substituted } = await succeed({
+    ...currentOf(entry),
+    currentPayload: { ciphertext: "other" },
+  });
+  expectVerificationError(substituted, "hash_mismatch");
   expect(crossed.mock.calls.length).toBe(0);
   crossed.mockRestore();
 });
@@ -263,6 +330,21 @@ test("a proof is walked a node a level, and the store's answers are judged by th
     code: "hash_mismatch",
     message:
       "principal history index node.leftHash must be a 64-character lowercase hex hash",
+  });
+  // A node under another hash than was asked ends the walk: the store is
+  // never asked for what such a node names.
+  store.set(history.indexRootHash, { ...top, hash: "ab".repeat(32) });
+  const misnamed = await resolve(6);
+  expect(misnamed.asked).toEqual([history.indexRootHash]);
+  expect(misnamed.proof).toMatchObject({ code: "missing_dependency" });
+  // So does one whose other child is no hash, and it is refused for it.
+  store.set(history.indexRootHash, { ...top, rightHash: "x".repeat(70) });
+  const other = await resolve(6);
+  expect(other.asked.length).toBe(1);
+  expect(other.proof).toMatchObject({
+    code: "hash_mismatch",
+    message:
+      "principal history index node.rightHash must be a 64-character lowercase hex hash",
   });
   // A store that answers with no object holds no node.
   store.set(history.indexRootHash, "node");
