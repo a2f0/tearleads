@@ -32,16 +32,9 @@ function parsePositiveInt(value: string, flag: string): number {
   return parsed;
 }
 
-interface MutableCliOptions {
-  wasmPath: string | undefined;
-  symbols: boolean;
-  top: number;
-  json: boolean;
-  outPath: string | undefined;
-  diffPath: string | undefined;
-  twiggy: boolean;
-  budgetGzipBytes: number;
-}
+type MutableCliOptions = {
+  -readonly [K in keyof CliOptions]: CliOptions[K];
+};
 
 const VALUE_FLAG_HANDLERS: ReadonlyMap<
   string,

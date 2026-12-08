@@ -141,6 +141,18 @@ describe("wasmBinaryInspect", () => {
         "tearleads_core::keying::verify_chain::h0123456789abcdef",
       ),
     ).toBe("tearleads_core::keying::verify_chain");
+    expect(
+      demangleSymbolName(
+        "_ZN67_$LT$alloc..vec..Vec$LT$u8$GT$$u20$as$u20$core..ops..drop..Drop$GT$4drop17h0123456789abcdefE.llvm.99",
+      ),
+    ).toBe("<alloc::vec::Vec<u8> as core::ops::drop::Drop>::drop");
+    expect(
+      classifyCrateGroup(
+        demangleSymbolName(
+          "_ZN67_$LT$alloc..vec..Vec$LT$u8$GT$$u20$as$u20$core..ops..drop..Drop$GT$4drop17h0123456789abcdefE.llvm.99",
+        ),
+      ),
+    ).toBe("alloc");
     expect(demangleSymbolName("dispatch")).toBe("dispatch");
   });
 

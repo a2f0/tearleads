@@ -24,7 +24,7 @@ const LEGACY_ESCAPES: readonly (readonly [string, string])[] = [
 ];
 
 function decodeLegacyRustPart(segment: string): string {
-  let out = segment;
+  let out = segment.startsWith("_$") ? segment.slice(1) : segment;
   for (const [needle, replacement] of LEGACY_ESCAPES) {
     if (out.includes(needle)) {
       out = out.split(needle).join(replacement);
@@ -33,9 +33,10 @@ function decodeLegacyRustPart(segment: string): string {
   return out;
 }
 
+const LLVM_SUFFIX = /\.(llvm|cold|lto_priv)(?:\.[\w]+)*$/;
+
 function demangleLegacyRust(trimmed: string): string | null {
-  const dotIndex = trimmed.indexOf(".");
-  const coreSymbol = dotIndex === -1 ? trimmed : trimmed.slice(0, dotIndex);
+  const coreSymbol = trimmed.replace(LLVM_SUFFIX, "");
   if (!coreSymbol.startsWith("_ZN") || !coreSymbol.endsWith("E")) {
     return null;
   }
