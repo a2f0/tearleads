@@ -318,18 +318,26 @@ After the last optimization PR merges:
 5. Refresh the metrics site inputs, verify its build, and deploy when
    authorized:
    - While `HEAD` points to a merged `main` commit (never an unmerged branch
-     SHA), run `bun run agent:run --label metrics-lines -- bun run metrics:lines`
-     to update `packages/metrics/data/codebaseLines.json` and the API surface
-     history in `packages/metrics/data/apiSurface.json` (pass `--pr <number>`
-     with `--agent '<agent>' --effort '<effort>'` only for cleanup passes this
-     pass completed), then run
-     `bun run agent:run --label metrics-build -- bun run build:metrics` and
-     `bun run agent-tool bun test --log -- --cwd packages/metrics src scripts`.
+     SHA):
+     - If the pass changed `@tearleads/core` or `@tearleads/crypto`, rebuild
+       `@tearleads/core` and record a new Rust/WASM checkpoint in
+       `packages/performance/results/rust-core/benchmarks.json` with
+       `bun run perf:rust-core -- --record` (passing `--id`, `--label`, and
+       `--pr`).
+     - Run `bun run agent:run --label metrics-lines -- bun run metrics:lines`
+       to update `packages/metrics/data/codebaseLines.json` and the API surface
+       history in `packages/metrics/data/apiSurface.json` (pass `--pr <number>`
+       with `--agent '<agent>' --effort '<effort>'` only for cleanup passes this
+       pass completed).
+     - Run `bun run agent:run --label metrics-build -- bun run build:metrics`
+       and
+       `bun run agent-tool bun test --log -- --cwd packages/metrics src scripts`.
    - After the closeout PR merges onto `main` and the checkout is reset to
      clean `main`, publish the updated metrics dashboard when deployment is
-     authorized with `scripts/deploy/deployStagingMetrics.sh` and/or
-     `scripts/deploy/deployProductionMetrics.sh` (`metrics.tearleads.com`), and
-     verify the live site serves the new epoch snapshot.
+     authorized with `scripts/deploy/deployStagingMetrics.sh --skip-terraform`
+     and/or `scripts/deploy/deployProductionMetrics.sh --skip-terraform`
+     (`metrics.tearleads.com`), and verify the live site serves the new epoch
+     and Rust/WASM checkpoints.
    - Confirm the live schema reference matches `main`: when any pass PR
      changed `docs/database/*.json` after the last website deploy, deploy it
      as in Phase 3 step 5 and spot-check the changed tables' pages.

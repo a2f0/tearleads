@@ -157,9 +157,47 @@ Inspect baseline evidence before editing code:
 4. Ship the optimization PR via `ship-pr` with the measured before/after table
    in the PR body. Never edit
    `packages/performance/results/rust-core/benchmarks.json` inside a feature
-   PR; record a new ledger checkpoint from merged `main` using:
+   PR.
+
+## 5. Record and Ship Updated Metrics
+
+After the optimization PR merges and the checkout is reset to clean `main`
+(so `HEAD` is a merged `main` commit, never an unmerged branch SHA):
+
+1. Rebuild `@tearleads/core`, record the new Rust/WASM checkpoint, and refresh
+   codebase line counts and API surface:
 
    ```sh
+   bun run agent:run --label core-build -- bun run --cwd packages/core build
    bun run perf:rust-core -- --record --id <NNN-name> \
      --label '<what changed>' --pr <merged-pr-number>
+   bun run agent:run --label metrics-lines -- bun run metrics:lines
    ```
+
+2. Build and test the metrics site to confirm the new checkpoint (including
+   WASM gzip size, machine-local `wasm.initMs`, and operation timings) renders
+   cleanly:
+
+   ```sh
+   bun run agent:run --label metrics-build -- bun run build:metrics
+   bun run agent-tool bun test --log -- --cwd packages/metrics src scripts
+   bun run agent-tool bun test --log -- packages/performance/src/rustCore
+   ```
+
+3. Ship `packages/performance/results/rust-core/benchmarks.json`,
+   `packages/metrics/data/codebaseLines.json`, and
+   `packages/metrics/data/apiSurface.json` via `ship-pr` as
+   `chore(metrics): record <NNN> <slug>`.
+4. Once the metrics PR merges and the checkout is reset to clean `main`,
+   publish the updated metrics site when deployment is authorized:
+
+   ```sh
+   bun run agent:run --label deploy-metrics-staging -- \
+     scripts/deploy/deployStagingMetrics.sh --skip-terraform
+   bun run agent:run --label deploy-metrics-prod -- \
+     scripts/deploy/deployProductionMetrics.sh --skip-terraform
+   ```
+
+   Confirm `https://metrics-staging.tearleads.com` and
+   `https://metrics.tearleads.com` serve the new checkpoint id and latest
+   commit day.
