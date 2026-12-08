@@ -4,7 +4,6 @@ import { throwCoreRefusal } from "../core/coreRefusal";
 import { throwVerification } from "../core/shared";
 import { dischargePrincipalPolicySignatures } from "../principalPolicy/principalPolicySignatures";
 import { walkHistoryPageInCore } from "./principalPolicyHistoryPageCrossing";
-import { verifyOversizedPrincipalHistoryPage } from "./principalPolicyHistoryPageOversized";
 import type {
   PrincipalHistoryPageInput,
   VerifiedPrincipalHistoryPage,
@@ -57,7 +56,8 @@ function ownPage(page: PrincipalPolicyHistoryPage): PrincipalPolicyHistoryPage {
 /**
  * The page, once every check accepts it and the signature of each of its
  * states holds. `room` is the most one request to the core may carry: a page
- * longer than that crosses in runs of its entries.
+ * longer than that crosses in runs of its entries, streaming oversized
+ * artifacts through `StepPrincipalPolicy`.
  */
 export async function verifyPrincipalHistoryPage(
   input: PrincipalHistoryPageInput,
@@ -65,9 +65,6 @@ export async function verifyPrincipalHistoryPage(
 ): Promise<VerifiedPrincipalHistoryPage> {
   const page = ownPage(input.page);
   const walked = walkHistoryPageInCore({ ...input, page }, room);
-  if (!walked) {
-    return verifyOversizedPrincipalHistoryPage({ ...input, page });
-  }
   // A state whose signature cannot be checked refuses the page before any
   // signature's mathematics runs.
   if (walked.status === "unsigned") {

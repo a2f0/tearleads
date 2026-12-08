@@ -248,15 +248,13 @@ async function largeGroup(count: number) {
   return { signer, first, projection };
 }
 
-test("a chain too long for one keying request is still verified, without crossing whole", async () => {
+test("a chain too long for one keying request is verified in core via streaming", async () => {
   const { signer, first, projection } = await largeGroup(4000);
   const snapshot = snapshotOf(createBundle({ current: first }));
   expect(JSON.stringify(snapshot).length).toBeGreaterThan(512 * 1024);
   const whole = spyOn(principalKeyingClient, "verifyPrincipalPolicyChain");
-  const entry = spyOn(
-    principalKeyingClient,
-    "normalizePrincipalPolicyChainEntry",
-  );
+  const page = spyOn(principalKeyingClient, "verifyPrincipalPolicyHistoryPage");
+  const stepped = spyOn(principalKeyingClient, "stepPrincipalPolicy");
   clearPrincipalPolicySignatureCaches();
   const result = await verifyPrincipalPolicySnapshot({
     snapshot,
@@ -264,7 +262,8 @@ test("a chain too long for one keying request is still verified, without crossin
   });
   if (!result.ok) throw result.error;
   expect(whole).not.toHaveBeenCalled();
-  expect(entry).toHaveBeenCalledTimes(1);
+  expect(page).toHaveBeenCalledTimes(1);
+  expect(stepped.mock.calls.length).toBeGreaterThan(1);
   expect(result.value.projection).toHaveLength(projection.length);
   expect(result.value.state).toBe(snapshot.currentState);
 
@@ -290,10 +289,12 @@ test("a chain too long for one keying request is still verified, without crossin
   });
 });
 
-test("a bundle whose payload is too long for one keying request is still verified", async () => {
+test("a bundle whose payload is too long for one keying request is verified in core", async () => {
   const signer = await createPolicySigner();
   const { bundle } = await chainOf(1, [signer]);
   const whole = spyOn(principalKeyingClient, "verifyPrincipalPolicyChain");
+  const current = spyOn(principalKeyingClient, "verifyPrincipalPolicyCurrent");
+  const stepped = spyOn(principalKeyingClient, "stepPrincipalPolicy");
   const long = { ciphertext: "p".repeat(600 * 1024) };
   expect(
     await answerOf(
@@ -308,6 +309,8 @@ test("a bundle whose payload is too long for one keying request is still verifie
     message: "principal policy payload hash does not match current state",
   });
   expect(whole).not.toHaveBeenCalled();
+  expect(current).toHaveBeenCalledTimes(1);
+  expect(stepped.mock.calls.length).toBeGreaterThan(1);
   expect(
     await answerOf(
       verifyPrincipalPolicyBundle({ bundle, signerPublicKeys: [signer] }),

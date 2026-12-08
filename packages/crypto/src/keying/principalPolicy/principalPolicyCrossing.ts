@@ -30,9 +30,9 @@ import type {
  * with only the fields the core reads.
  *
  * A principal has no limit on its members or on its history, and a keying
- * request has one. Entries, current artifacts, references, and bundle history
- * stream oversized payloads via `principalPolicyStreamCrossing.ts`; whole-chain
- * verification still falls back to `principalPolicyOversized.ts` until Slice 5.
+ * request has one. Oversized entries, chains, history pages, references,
+ * current artifacts, and bundle histories stream into `@tearleads/core` via
+ * `principalPolicyStreamCrossing.ts` and `principalPolicyArtifactStreamCrossing.ts`.
  */
 
 class TooLongToCross extends Error {}
@@ -249,7 +249,7 @@ const TEXT_ENCODER = new TextEncoder();
  * A signer's key as it crosses. A key that is no bytes crosses as no key,
  * which the core refuses. Bytes of another realm are bytes.
  */
-function bytesOf(key: unknown): Uint8Array {
+export function bytesOf(key: unknown): Uint8Array {
   if (key instanceof Uint8Array) return key;
   return ArrayBuffer.isView(key) &&
     Object.prototype.toString.call(key) === "[object Uint8Array]"
