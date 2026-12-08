@@ -3,7 +3,23 @@
 //!
 //! Exposes the same unified Protobuf RPC routing as `tearleads-wasm` for native
 //! mobile (`UniFFI` Swift/Kotlin), desktop, and CLI hosts with zero `wasm-bindgen`
-//! or `WebView` dependencies.
+//! or `WebView` dependencies, plus non-`wasm32` native bulk-crypto and host
+//! runtime composition (`native_crypto`, `native_host`, `native_drivers`).
+
+/// Native hardware-accelerated [`tearleads_client::ports::BulkCryptoPort`]
+/// adapter and `.tbu` v19 backup chunk AEAD helpers (non-`wasm32` targets).
+#[cfg(not(target_arch = "wasm32"))]
+pub mod native_crypto;
+/// Pure-Rust native port drivers for deterministic tests and CLI harnesses
+/// (non-`wasm32` targets).
+#[cfg(not(target_arch = "wasm32"))]
+pub mod native_drivers;
+/// Validated native host runtime composing all seven I/O ports and in-process
+/// `ViewModel` sessions (non-`wasm32` targets).
+#[cfg(not(target_arch = "wasm32"))]
+pub mod native_host;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod native_tests;
 
 use tearleads_proto::Message as _;
 use tearleads_proto::v1::{ErrorCode, ErrorResponse, RpcRequest, RpcResponse, rpc_response};
