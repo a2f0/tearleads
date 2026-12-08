@@ -307,7 +307,10 @@ fn a_current_state_is_held_to_what_is_expected_and_to_its_artifacts() {
             .outcome,
         Some(Outcome::Order(_))
     ));
+}
 
+#[test]
+fn a_current_request_that_is_not_well_formed_is_an_rpc_error() {
     for (field, value, message) in [
         ("expected", "5", "current must be an object"),
         (
