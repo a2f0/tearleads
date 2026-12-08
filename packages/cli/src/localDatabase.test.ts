@@ -1,26 +1,6 @@
 import { expect, test } from "bun:test";
 import { fileURLToPath } from "node:url";
-import { isOpfsInstallWarning, openLocalDatabase } from "./localDatabase";
-
-test("only SQLite's OPFS install warnings are filtered", () => {
-  expect(
-    isOpfsInstallWarning([
-      "Ignoring inability to install 'opfs' sqlite3_vfs: TypeError: x",
-    ]),
-  ).toBe(true);
-  expect(
-    isOpfsInstallWarning([
-      "Ignoring inability to install the",
-      "opfs-wl",
-      "sqlite3_vfs:",
-      new Error("x"),
-    ]),
-  ).toBe(true);
-  expect(isOpfsInstallWarning(["Ignoring inability to install kvvfs"])).toBe(
-    false,
-  );
-  expect(isOpfsInstallWarning([new Error("opfs")])).toBe(false);
-});
+import { openLocalDatabase } from "./localDatabase";
 
 test("the in-memory database runs statements", async () => {
   const database = await openLocalDatabase();
@@ -35,8 +15,7 @@ test("the in-memory database runs statements", async () => {
   }
 });
 
-test("the OPFS warning filter is in place as soon as the module loads", async () => {
-  // A fresh process, so no earlier test has opened a database.
+test("opening the native in-memory database emits no OPFS warnings", async () => {
   const modulePath = fileURLToPath(
     new URL("./localDatabase.ts", import.meta.url),
   );
@@ -44,9 +23,10 @@ test("the OPFS warning filter is in place as soon as the module loads", async ()
     [
       process.execPath,
       "-e",
-      `await import(${JSON.stringify(modulePath)});
-       console.warn("Ignoring inability to install 'opfs' sqlite3_vfs:", "x");
-       console.warn("kept");`,
+      `const { openLocalDatabase } = await import(${JSON.stringify(modulePath)});
+       const db = await openLocalDatabase();
+       await db.client.exec({ sql: "select 1 as one", rowMode: "object" });
+       db.close();`,
     ],
     { stderr: "pipe", stdout: "pipe" },
   );
@@ -56,5 +36,5 @@ test("the OPFS warning filter is in place as soon as the module loads", async ()
   ]);
 
   expect(exitCode).toBe(0);
-  expect(stderr).toBe("kept\n");
+  expect(stderr).toBe("");
 });

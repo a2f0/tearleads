@@ -16,6 +16,9 @@ allow = [
   "MIT",
   "MPL-2.0",
   "Unicode-3.0",
+  # SQLite3MultipleCiphers (`sqlite3mc-src`) carries SQLite's public-domain
+  # dedication under `Unlicense` alongside `MIT` / `CC0-1.0`.
+  "Unlicense",
   "Zlib",
 ]
 confidence-threshold = 0.8

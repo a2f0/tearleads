@@ -1,0 +1,207 @@
+//! Native `SQLite3MultipleCiphers` connection and [`tearleads_client::ports::StoragePort`]
+//! adapter for non-`wasm32` Tearleads hosts (CLI, desktop, mobile).
+
+#[cfg(not(target_arch = "wasm32"))]
+mod error;
+#[cfg(not(target_arch = "wasm32"))]
+mod ffi;
+#[cfg(not(target_arch = "wasm32"))]
+mod json_exec;
+#[cfg(not(target_arch = "wasm32"))]
+mod storage_port;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests;
+
+#[cfg(not(target_arch = "wasm32"))]
+pub use error::NativeSqliteError;
+#[cfg(not(target_arch = "wasm32"))]
+pub use json_exec::RowMode;
+
+#[cfg(not(target_arch = "wasm32"))]
+mod connection {
+    use std::ffi::CString;
+    use std::fmt;
+    use std::ptr;
+    use std::sync::OnceLock;
+
+    use zeroize::Zeroizing;
+
+    use crate::error::{NativeSqliteError, classify_sqlite_error, sqlite_code_name};
+    use crate::{RowMode, ffi};
+
+    static INIT_RESULT: OnceLock<Result<(), i32>> = OnceLock::new();
+
+    pub(crate) struct RawStmt(pub(crate) *mut ffi::sqlite3_stmt);
+
+    impl Drop for RawStmt {
+        #[allow(unsafe_code)]
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                // SAFETY: `self.0` is an owned statement handle from `sqlite3_prepare_v2`.
+                unsafe {
+                    let _ = ffi::sqlite3_finalize(self.0);
+                }
+            }
+        }
+    }
+
+    /// Owned native `SQLite3MultipleCiphers` connection.
+    pub struct NativeSqliteConnection {
+        db: *mut ffi::sqlite3,
+    }
+
+    // SAFETY: `tearleads-sqlite` compiles SQLite with `SQLITE_THREADSAFE=1`
+    // (serialized threading mode) and connections are accessed exclusively via
+    // `&mut self` or external mutex locking.
+    #[allow(unsafe_code)]
+    unsafe impl Send for NativeSqliteConnection {}
+
+    impl fmt::Debug for NativeSqliteConnection {
+        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.debug_struct("NativeSqliteConnection")
+                .field("open", &(!self.db.is_null()))
+                .finish()
+        }
+    }
+
+    impl Drop for NativeSqliteConnection {
+        #[allow(unsafe_code)]
+        fn drop(&mut self) {
+            if !self.db.is_null() {
+                // SAFETY: `self.db` is an owned connection handle from `sqlite3_open_v2`.
+                unsafe {
+                    let _ = ffi::sqlite3_close_v2(self.db);
+                }
+                self.db = ptr::null_mut();
+            }
+        }
+    }
+
+    fn ensure_initialized() -> Result<(), NativeSqliteError> {
+        #[allow(unsafe_code)]
+        let result = INIT_RESULT.get_or_init(|| {
+            // SAFETY: `tearleads_sqlite_init` is guarded by `OnceLock` so it runs once.
+            let rc = unsafe { ffi::tearleads_sqlite_init() };
+            if rc == ffi::SQLITE_OK {
+                Ok(())
+            } else {
+                Err(rc)
+            }
+        });
+        match result {
+            Ok(()) => Ok(()),
+            Err(code) => Err(NativeSqliteError::Sqlite {
+                code: *code,
+                sqlite_message: format!(
+                    "{}: failed to initialize SQLite3MultipleCiphers",
+                    sqlite_code_name(*code)
+                ),
+            }),
+        }
+    }
+
+    fn encode_lower_hex(bytes: &[u8]) -> Zeroizing<String> {
+        const HEX: &[u8; 16] = b"0123456789abcdef";
+        let mut out = Zeroizing::new(String::with_capacity(bytes.len() * 2));
+        for &byte in bytes {
+            let hi = usize::from(byte >> 4);
+            let lo = usize::from(byte & 0x0f);
+            if let (Some(&h), Some(&l)) = (HEX.get(hi), HEX.get(lo)) {
+                out.push(char::from(h));
+                out.push(char::from(l));
+            }
+        }
+        out
+    }
+
+    impl NativeSqliteConnection {
+        pub(crate) fn raw_db(&self) -> Result<*mut ffi::sqlite3, NativeSqliteError> {
+            if self.db.is_null() {
+                return Err(NativeSqliteError::InvalidInput(
+                    "SQLite connection is closed.".to_owned(),
+                ));
+            }
+            Ok(self.db)
+        }
+
+        /// Opens a fresh ephemeral in-memory database backed by native SQLite.
+        ///
+        /// # Errors
+        /// Returns [`NativeSqliteError`] if SQLite fails to initialize or open `:memory:`.
+        #[allow(unsafe_code)]
+        pub fn open_memory() -> Result<Self, NativeSqliteError> {
+            ensure_initialized()?;
+            let mut db: *mut ffi::sqlite3 = ptr::null_mut();
+            let filename = c":memory:";
+            let flags =
+                ffi::SQLITE_OPEN_READWRITE | ffi::SQLITE_OPEN_CREATE | ffi::SQLITE_OPEN_MEMORY;
+            // SAFETY: Clears thread-local open reason before opening.
+            unsafe {
+                ffi::tearleads_sqlite_clear_last_open_reason();
+            }
+            // SAFETY: `filename` is a static NUL-terminated string and `db` is an out-pointer.
+            let rc =
+                unsafe { ffi::sqlite3_open_v2(filename.as_ptr(), &raw mut db, flags, ptr::null()) };
+            let mut conn = Self { db };
+            if rc != ffi::SQLITE_OK {
+                return Err(classify_sqlite_error(conn.db, rc));
+            }
+            conn.exec_simple("PRAGMA temp_store=MEMORY")?;
+            Ok(conn)
+        }
+
+        /// Opens a persistent ChaCha20-encrypted database at `path` using the
+        /// Tearleads POSIX VFS wrapper (`0600` file mode, symlink refusal,
+        /// temporary-file refusal).
+        ///
+        /// # Errors
+        /// Returns [`NativeSqliteError::NotADatabase`] for wrong key/corrupt file,
+        /// [`NativeSqliteError::SymlinkRefused`] for symbolic links, or another
+        /// [`NativeSqliteError`] on SQLite/input failure.
+        #[allow(unsafe_code)]
+        pub fn open_persistent(path: &str, key: &[u8; 32]) -> Result<Self, NativeSqliteError> {
+            ensure_initialized()?;
+            if path.is_empty() {
+                return Err(NativeSqliteError::InvalidInput(
+                    "Database path must not be empty.".to_owned(),
+                ));
+            }
+            let c_path = CString::new(path).map_err(|_| {
+                NativeSqliteError::InvalidInput("Database path contains NUL byte.".to_owned())
+            })?;
+            let mut db: *mut ffi::sqlite3 = ptr::null_mut();
+            let flags = ffi::SQLITE_OPEN_READWRITE | ffi::SQLITE_OPEN_CREATE;
+            // SAFETY: Clears thread-local open reason and retrieves static VFS name.
+            let vfs_name = unsafe {
+                ffi::tearleads_sqlite_clear_last_open_reason();
+                ffi::tearleads_sqlite_cipher_vfs_name()
+            };
+            // SAFETY: `c_path` and `vfs_name` are NUL-terminated; `db` is an out-pointer.
+            let rc = unsafe { ffi::sqlite3_open_v2(c_path.as_ptr(), &raw mut db, flags, vfs_name) };
+            let mut conn = Self { db };
+            if rc != ffi::SQLITE_OK {
+                return Err(classify_sqlite_error(conn.db, rc));
+            }
+
+            let hex_key = encode_lower_hex(key);
+            let key_pragma = Zeroizing::new(format!("PRAGMA key='{}'", hex_key.as_str()));
+            conn.exec_simple("PRAGMA cipher='chacha20'")?;
+            conn.exec_simple(key_pragma.as_str())?;
+            conn.exec_simple("PRAGMA temp_store=MEMORY")?;
+            conn.exec_simple("PRAGMA journal_mode=DELETE")?;
+            // First read verifies the key and file header immediately.
+            conn.exec_simple("SELECT count(*) FROM sqlite_master")?;
+            Ok(conn)
+        }
+
+        fn exec_simple(&mut self, sql: &str) -> Result<(), NativeSqliteError> {
+            let _ = self.exec_json(sql, None, RowMode::Array)?;
+            Ok(())
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub use connection::NativeSqliteConnection;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use connection::RawStmt;

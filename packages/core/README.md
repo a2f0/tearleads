@@ -16,8 +16,10 @@ Protobuf-generated TypeScript bindings.
 | `crates/tearleads-viewmodels/` | UI-framework-agnostic, slice-scoped ViewModel layer (`SliceId`, `SliceRevision`, `ViewModelSession`, zero WASM/DOM/UI) |
 | `crates/tearleads-wasm/` | Thin `wasm32-unknown-unknown` `wasm-bindgen` FFI boundary routing core, client, and ViewModel namespaces |
 | `crates/tearleads-ffi/` | Native-target host FFI boundary and non-`wasm32` `NativeHostRuntime` / `NativeBulkCrypto` composition (zero `wasm-bindgen`, zero `unsafe`) for native mobile, desktop, and CLI hosts |
-| `src/` | Generated Protobuf TypeScript codecs + synchronous service clients and minimal RPC transport |
-| `scripts/` | WASM build with gzip size budget (`TEARLEADS_WASM_MAX_GZIP_BYTES`), `@bufbuild/protoplugin` client generator, and Protobuf codegen freshness scripts |
+| `crates/tearleads-sqlite/` | Native `SQLite3MultipleCiphers` driver (`StoragePort` + JSON query executor + POSIX VFS enforcing `0600` mode, symlink refusal, and temp-file refusal) for non-`wasm32` hosts |
+| `crates/tearleads-native/` | Native C ABI shared library (`cdylib` / `rlib`) loaded by Bun CLI (`@tearleads/core/native`) and native desktop/mobile hosts |
+| `src/` | Generated Protobuf TypeScript codecs + synchronous service clients, minimal RPC transport, and `bun:ffi` native bridge (`@tearleads/core/native`) |
+| `scripts/` | WASM build with gzip size budget (`TEARLEADS_WASM_MAX_GZIP_BYTES`), native `cdylib` build (`buildNative.sh`), `@bufbuild/protoplugin` client generator, and Protobuf codegen freshness scripts |
 
 ## Adding a service
 

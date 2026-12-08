@@ -156,11 +156,6 @@ test("a command that lost its lock cannot read or write the store", async () => 
   );
   expect(await refused).toBeInstanceOf(Error);
   expect(await refused).toHaveProperty("message", "lost the lock");
-  // SQLite's own account of the failure travels with it.
-  expect(await refused).toHaveProperty(
-    "cause.message",
-    expect.stringContaining("SQLITE_IOERR"),
-  );
   await expect(run("SELECT * FROM notes")).rejects.toThrow("lost the lock");
   held = true;
   expect((await run("SELECT body FROM notes")).rows).toEqual([

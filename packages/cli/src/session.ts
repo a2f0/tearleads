@@ -6,7 +6,7 @@ import {
   type TearleadsOptions,
 } from "@tearleads/client-sdk";
 import type { SeedSession } from "app/seed";
-import { isOpfsInstallWarning, openLocalDatabase } from "./localDatabase";
+import { openLocalDatabase } from "./localDatabase";
 import { TracingApiRequestMetrics, traceSyncLanes } from "./sdkTracing";
 import type { RegisterSeedShutdown } from "./seedCommandLifetime";
 import { commandLoginLifetime } from "./sessionLoginState";
@@ -54,7 +54,6 @@ function labelConsoleOutput(tracer: Tracer): () => void {
   );
   for (const method of CONSOLE_METHODS) {
     console[method] = (...args: unknown[]) => {
-      if (method === "warn" && isOpfsInstallWarning(args)) return;
       tracer.event(`console.${method}: ${format(...args)}`);
     };
   }
