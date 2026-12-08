@@ -134,10 +134,24 @@ pub fn format_device_pairing_token(
     commitment_hex: &str,
 ) -> KeyingResult<Zeroizing<String>> {
     match DevicePairingToken::of(pairing_id, pairing_nonce_hex, commitment_hex) {
-        Some(token) => Ok(Zeroizing::new(format!(
-            "{TOKEN_PREFIX}{}:{}:{}",
-            *token.pairing_id, *token.pairing_nonce_hex, *token.commitment_hex
-        ))),
+        Some(token) => {
+            // Preallocate exact length inside `Zeroizing<String>` so writing the
+            // nonce never triggers a heap reallocation that leaves an unwiped copy.
+            let capacity = TOKEN_PREFIX.len()
+                + token.pairing_id.len()
+                + 1
+                + token.pairing_nonce_hex.len()
+                + 1
+                + token.commitment_hex.len();
+            let mut formatted = Zeroizing::new(String::with_capacity(capacity));
+            formatted.push_str(TOKEN_PREFIX);
+            formatted.push_str(&token.pairing_id);
+            formatted.push(':');
+            formatted.push_str(&token.pairing_nonce_hex);
+            formatted.push(':');
+            formatted.push_str(&token.commitment_hex);
+            Ok(formatted)
+        }
         None => refuse_error("Invalid device pairing token fields."),
     }
 }
@@ -299,4 +313,25 @@ pub fn verify_device_pairing_approval_tag(
         .map_err(|_| KeyingRefusal::error("HMAC-SHA256 key was refused"))?;
     mac.update(signed.as_bytes());
     Ok(mac.verify_slice(&hex_bytes(&provided)).is_ok())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn format_device_pairing_token_preallocates_exact_length_and_round_trips() {
+        let pairing_id = "0123456789ABCDEF0123456789abcdef";
+        let nonce = "FEDCBA9876543210fedcba9876543210";
+        let commitment = "a".repeat(64);
+        let formatted =
+            format_device_pairing_token(pairing_id, nonce, &commitment).expect("valid token");
+        assert_eq!(formatted.len(), TOKEN_PREFIX.len() + 32 + 1 + 32 + 1 + 64);
+        assert_eq!(formatted.capacity(), formatted.len());
+
+        let parsed = parse_device_pairing_token(&formatted).expect("round-trip parse");
+        assert_eq!(*parsed.pairing_id, pairing_id.to_ascii_lowercase());
+        assert_eq!(*parsed.pairing_nonce_hex, nonce.to_ascii_lowercase());
+        assert_eq!(*parsed.commitment_hex, commitment);
+    }
 }
