@@ -23,6 +23,7 @@ pub(crate) unsafe fn write_output_buffer(mut bytes: Vec<u8>, out_ptr: *mut u64, 
         return;
     }
     if bytes.is_empty() {
+        bytes.zeroize();
         // SAFETY: Caller passed valid non-null writable pointers.
         unsafe {
             *out_ptr = 0;
@@ -30,7 +31,16 @@ pub(crate) unsafe fn write_output_buffer(mut bytes: Vec<u8>, out_ptr: *mut u64, 
         }
         return;
     }
-    let boxed = bytes.into_boxed_slice();
+    let boxed: Box<[u8]> = if bytes.capacity() == bytes.len() {
+        bytes.into_boxed_slice()
+    } else {
+        // Copy into an exact-size allocation first, then zeroize the oversized
+        // `Vec` before dropping it so plaintext/key bytes never linger in freed
+        // allocator memory when `into_boxed_slice()` would shrink-reallocate.
+        let exact = Box::<[u8]>::from(bytes.as_slice());
+        bytes.zeroize();
+        exact
+    };
     let len = boxed.len();
     let raw = Box::into_raw(boxed).cast::<u8>();
     let addr = raw.expose_provenance();

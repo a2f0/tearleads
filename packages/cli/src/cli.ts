@@ -1,8 +1,5 @@
 import { installNativeCoreTransport } from "@tearleads/core/native";
 import type { CliContext, CommandInput } from "./cliContext";
-
-installNativeCoreTransport();
-
 import {
   type CommandOperands,
   commandOperands,
@@ -116,6 +113,7 @@ export async function runCli(
     write: (line) => context.stderr(line),
   });
   try {
+    installNativeCoreTransport();
     await commands[command.name]({
       context,
       ...options,

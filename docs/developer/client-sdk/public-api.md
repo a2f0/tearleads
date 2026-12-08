@@ -827,6 +827,20 @@ queries (`RecoverySummary`, `RecoveryOrganizationQueryInput`).
 `ContainerContentsStore` adds `cancelContainerMove` and
 `discardBlockedContainerCreate`.
 
+## Encrypted Blob Storage
+
+The root entry point exports
+[`wrapEncryptedBlobStore`](../../../packages/client-sdk/src/data/blobs/encryptedBlobStore.ts),
+[`createEncryptedBlobStore`](../../../packages/client-sdk/src/data/blobs/encryptedBlobStore.ts),
+and
+[`createLazyEncryptedBlobStore`](../../../packages/client-sdk/src/data/blobs/encryptedBlobStore.ts),
+together with `EncryptedBlobStoreOptions`, `WrapEncryptedBlobStoreOptions`, and
+[`BlobChunkAeadCipher`](../../../packages/client-sdk/src/data/blobs/encryptedBlobByteSource.ts).
+Native hosts with a raw 32-byte key may pass `EncryptedBlobStoreOptions.aead`
+to delegate per-chunk AES-256-GCM sealing and opening outside WebCrypto while
+preserving the exact encrypted blob envelope format; call `blobStore.close?.()`
+when shutting down to zeroize the copied raw key bytes.
+
 ## Package Contract
 
 The package is `private: true` and consumed across the monorepo by build output.

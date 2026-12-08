@@ -265,6 +265,14 @@ fn c_abi_dispatch_rpc_and_core_version_round_trip() {
     };
     let ping = PingResponse::decode(payload.as_slice()).unwrap();
     assert_eq!(ping.message, "native-rpc");
+
+    // Null input pointer with non-zero length returns structured invalid error.
+    let rc = unsafe {
+        tearleads_native_dispatch_rpc(ptr::null(), 4, &raw mut out_ptr, &raw mut out_len)
+    };
+    assert_eq!(rc, 1);
+    let err: Value = serde_json::from_slice(&read_and_free(out_ptr, out_len)).unwrap();
+    assert_eq!(err["kind"], "invalid");
 }
 
 #[test]
@@ -311,7 +319,7 @@ fn c_abi_aead_and_backup_chunk_round_trip_and_tamper_detection() {
     assert_eq!(rc, 0);
     assert_eq!(read_and_free(out_ptr, out_len), plaintext);
 
-    // Tamper tag byte and confirm authentication fails with kind="crypto".
+    // Tamper ciphertext body byte and confirm authentication fails with kind="crypto".
     ciphertext[0] ^= 0xff;
     let rc = unsafe {
         tearleads_native_aead_open(
@@ -330,6 +338,36 @@ fn c_abi_aead_and_backup_chunk_round_trip_and_tamper_detection() {
     assert_eq!(rc, 1);
     let err: Value = serde_json::from_slice(&read_and_free(out_ptr, out_len)).unwrap();
     assert_eq!(err["kind"], "crypto");
+
+    // Restore body byte, tamper auth tag byte, and confirm authentication fails.
+    ciphertext[0] ^= 0xff;
+    let last_idx = ciphertext.len() - 1;
+    ciphertext[last_idx] ^= 0xff;
+    let rc = unsafe {
+        tearleads_native_aead_open(
+            key.as_ptr(),
+            32,
+            iv.as_ptr(),
+            12,
+            aad.as_ptr(),
+            u64::try_from(aad.len()).unwrap(),
+            ciphertext.as_ptr(),
+            u64::try_from(ciphertext.len()).unwrap(),
+            &raw mut out_ptr,
+            &raw mut out_len,
+        )
+    };
+    assert_eq!(rc, 1);
+    let err: Value = serde_json::from_slice(&read_and_free(out_ptr, out_len)).unwrap();
+    assert_eq!(err["kind"], "crypto");
+}
+
+#[test]
+fn c_abi_aead_empty_payload_round_trip() {
+    let key = [0x42_u8; 32];
+    let iv = [0x11_u8; 12];
+    let mut out_ptr = 0_u64;
+    let mut out_len = 0_u64;
 
     // Empty plaintext & AAD with null pointers.
     let rc = unsafe {

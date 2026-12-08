@@ -1,4 +1,5 @@
 import { ptr } from "bun:ffi";
+import * as wasmEntry from "@tearleads/core/wasm";
 import {
   decodeNativeUtf8,
   loadNativeLibrary,
@@ -9,9 +10,43 @@ import {
 } from "./nativeLibrary";
 import type { CoreWasmTransport } from "./transport";
 
-const NATIVE_TRANSPORT_KEY = Symbol.for(
-  "tearleads.core.defaultTransportOverride",
-);
+export type NativeCoreErrorKind = "rpc" | "invalid" | "unavailable" | "panic";
+
+function normalizeCoreErrorKind(kind: string): NativeCoreErrorKind {
+  switch (kind) {
+    case "rpc":
+    case "invalid":
+    case "unavailable":
+    case "panic":
+      return kind;
+    default:
+      return "rpc";
+  }
+}
+
+export class NativeCoreError extends Error {
+  readonly kind: NativeCoreErrorKind;
+
+  constructor(kind: NativeCoreErrorKind, message: string) {
+    super(message);
+    this.name = "NativeCoreError";
+    this.kind = kind;
+  }
+}
+
+function throwNativeCoreError(
+  library: NativeLibrary,
+  errPtr: bigint,
+  errLen: bigint,
+  fallbackMessage: string,
+): never {
+  const bytes = takeNativeOutputBytes(library, errPtr, errLen);
+  const envelope = parseNativeErrorEnvelope(bytes, fallbackMessage, "rpc");
+  throw new NativeCoreError(
+    normalizeCoreErrorKind(envelope.kind),
+    envelope.message,
+  );
+}
 
 export type NativeBulkCryptoErrorKind =
   | "invalid"
@@ -52,7 +87,7 @@ function throwNativeBulkCryptoError(
   fallbackMessage: string,
 ): never {
   const bytes = takeNativeOutputBytes(library, errPtr, errLen);
-  const envelope = parseNativeErrorEnvelope(bytes, fallbackMessage);
+  const envelope = parseNativeErrorEnvelope(bytes, fallbackMessage, "crypto");
   throw new NativeBulkCryptoError(
     normalizeBulkCryptoErrorKind(envelope.kind),
     envelope.message,
@@ -82,7 +117,7 @@ export function createNativeCoreTransport(): CoreWasmTransport {
       const addr = outPtr[0] ?? 0n;
       const len = outLen[0] ?? 0n;
       if (rc !== 0) {
-        throwNativeBulkCryptoError(
+        throwNativeCoreError(
           library,
           addr,
           len,
@@ -101,7 +136,7 @@ export function createNativeCoreTransport(): CoreWasmTransport {
       const addr = outPtr[0] ?? 0n;
       const len = outLen[0] ?? 0n;
       if (rc !== 0) {
-        throwNativeBulkCryptoError(
+        throwNativeCoreError(
           library,
           addr,
           len,
@@ -115,6 +150,22 @@ export function createNativeCoreTransport(): CoreWasmTransport {
 
 let installedTransport: CoreWasmTransport | undefined;
 
+function applyDefaultTransportOverride(
+  transport: CoreWasmTransport | undefined,
+): void {
+  const setter: unknown = Reflect.get(
+    wasmEntry,
+    "setDefaultCoreTransportOverride",
+  );
+  if (typeof setter !== "function") {
+    throw new NativeCoreError(
+      "unavailable",
+      "Loaded @tearleads/core/wasm module does not support native transport override.",
+    );
+  }
+  setter(transport);
+}
+
 /**
  * Installs the native Rust RPC transport as the process-wide backing transport
  * for `@tearleads/core/wasm`'s `defaultCoreTransport`. Idempotent; safe to call
@@ -124,25 +175,20 @@ let installedTransport: CoreWasmTransport | undefined;
 export function installNativeCoreTransport(): void {
   if (installedTransport !== undefined) return;
   const transport = createNativeCoreTransport();
-  Reflect.set(globalThis, NATIVE_TRANSPORT_KEY, transport);
+  applyDefaultTransportOverride(transport);
   installedTransport = transport;
 }
 
 /** Removes an installed native transport override (primarily for tests). */
 export function uninstallNativeCoreTransport(): void {
   if (installedTransport === undefined) return;
-  if (Reflect.get(globalThis, NATIVE_TRANSPORT_KEY) === installedTransport) {
-    Reflect.deleteProperty(globalThis, NATIVE_TRANSPORT_KEY);
-  }
+  applyDefaultTransportOverride(undefined);
   installedTransport = undefined;
 }
 
 /** Whether the native Rust RPC transport override is currently active. */
 export function isNativeCoreTransportInstalled(): boolean {
-  return (
-    installedTransport !== undefined &&
-    Reflect.get(globalThis, NATIVE_TRANSPORT_KEY) === installedTransport
-  );
+  return installedTransport !== undefined;
 }
 
 export interface NativeAeadSealInput {

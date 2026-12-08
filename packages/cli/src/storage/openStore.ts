@@ -133,9 +133,13 @@ export async function openStore(
         client: database.client,
         close() {
           try {
-            database.close();
+            blobStore.close?.();
           } finally {
-            lock.release();
+            try {
+              database.close();
+            } finally {
+              lock.release();
+            }
           }
         },
         // A fresh copy each time: the SDK wipes the key after each use.

@@ -24,6 +24,8 @@ export type BlobByteSourceInput =
   | Pick<Blob, "size" | "slice">;
 
 export interface BlobStore {
+  /** Optional cleanup hook that releases resources or wipes cached key bytes. */
+  close?: () => void;
   /** Mutations check assertCurrent immediately before committing to storage. */
   deleteBytes: (
     storageKey: string,

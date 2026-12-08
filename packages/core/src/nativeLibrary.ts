@@ -189,10 +189,11 @@ export interface NativeErrorEnvelope {
 export function parseNativeErrorEnvelope(
   bytes: Uint8Array,
   fallbackMessage: string,
+  fallbackKind = "sqlite",
 ): NativeErrorEnvelope {
   if (bytes.byteLength === 0) {
     return {
-      kind: "sqlite",
+      kind: fallbackKind,
       message: fallbackMessage,
       sqliteMessage: undefined,
     };
@@ -204,7 +205,7 @@ export function parseNativeErrorEnvelope(
       const message = Reflect.get(parsed, "message");
       const sqliteMessage = Reflect.get(parsed, "sqliteMessage");
       return {
-        kind: typeof kind === "string" ? kind : "sqlite",
+        kind: typeof kind === "string" ? kind : fallbackKind,
         message: typeof message === "string" ? message : fallbackMessage,
         sqliteMessage:
           typeof sqliteMessage === "string" ? sqliteMessage : undefined,
@@ -214,7 +215,7 @@ export function parseNativeErrorEnvelope(
     // Fall through to raw UTF-8 fallback.
   }
   return {
-    kind: "sqlite",
+    kind: fallbackKind,
     message: decodeNativeUtf8(bytes) || fallbackMessage,
     sqliteMessage: undefined,
   };

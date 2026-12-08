@@ -8,6 +8,8 @@ export {
   type NativeBackupChunkSealInput,
   NativeBulkCryptoError,
   type NativeBulkCryptoErrorKind,
+  NativeCoreError,
+  type NativeCoreErrorKind,
   nativeAes256GcmOpen,
   nativeAes256GcmSeal,
   nativeOpenBackupChunk,

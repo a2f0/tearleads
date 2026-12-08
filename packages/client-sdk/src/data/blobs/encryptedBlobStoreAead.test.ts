@@ -98,6 +98,7 @@ test("encrypted blob store delegates to custom AEAD without WebCrypto encrypt/de
     ivLength: number;
     keyFirstByte: number;
   }> = [];
+  let capturedKeyRef: Uint8Array | undefined;
   const TAG_BYTES = 16;
 
   // Toy authenticated reversible transform for unit testing delegation without WebCrypto.
@@ -108,6 +109,7 @@ test("encrypted blob store delegates to custom AEAD without WebCrypto encrypt/de
       readonly iv: Uint8Array;
       readonly key: Uint8Array;
     }): Uint8Array {
+      capturedKeyRef = input.key;
       openCalls.push({
         aadLength: input.aad.byteLength,
         ciphertextLength: input.ciphertext.byteLength,
@@ -199,6 +201,17 @@ test("encrypted blob store delegates to custom AEAD without WebCrypto encrypt/de
     rawBytesByKey.set("attachment-aead", tampered);
     await expect(store.readBytes("attachment-aead")).rejects.toBeInstanceOf(
       BlobIntegrityError,
+    );
+
+    // Closing the store zeroes the copied raw key bytes and rejects further I/O.
+    store.close?.();
+    expect(capturedKeyRef).toBeDefined();
+    expect(capturedKeyRef?.every((byte) => byte === 0)).toBe(true);
+    await expect(store.readBytes("attachment-aead")).rejects.toThrow(
+      "Encrypted blob store is closed.",
+    );
+    await expect(store.writeBytes("attachment-2", payload)).rejects.toThrow(
+      "Encrypted blob store is closed.",
     );
   } finally {
     encryptSpy.mockRestore();

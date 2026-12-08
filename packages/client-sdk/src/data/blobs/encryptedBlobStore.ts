@@ -32,7 +32,7 @@ import {
 } from "./encryptedBlobEnvelope";
 import { createOpfsBlobStore, isOpfsBlobStoreSupported } from "./opfsBlobStore";
 
-export type { EncryptedBlobStoreCipher };
+export type { BlobChunkAeadCipher, EncryptedBlobStoreCipher };
 export type EncryptedBlobStoreKey = string | Uint8Array | CryptoKey;
 
 export interface EncryptedBlobStoreOptions {
@@ -84,7 +84,9 @@ async function importRawAesKey(key: Uint8Array): Promise<CryptoKey> {
 }
 
 class EncryptedBlobStore implements BlobStore {
+  private readonly aeadKeyCopy: BlobBytes | null;
   private readonly cipher: EncryptedBlobStoreCipher;
+  private closed = false;
   private readonly derivedKeyByEnvelope = new Map<string, Promise<CryptoKey>>();
   private readonly kdfIterations: number;
   private readonly namespace: string;
@@ -112,6 +114,7 @@ class EncryptedBlobStore implements BlobStore {
       if (options.key.length === 0) {
         throw new Error("Encrypted blob store key must be non-empty.");
       }
+      this.aeadKeyCopy = null;
       this.rawKeyMaterialPromise = null;
       this.passphraseMaterialPromise = crypto.subtle.importKey(
         "raw",
@@ -131,6 +134,7 @@ class EncryptedBlobStore implements BlobStore {
         );
       }
       assertCryptoKey(options.key);
+      this.aeadKeyCopy = null;
       this.rawKeyMaterialPromise = Promise.resolve({
         key: options.key,
         kind: "cryptoKey",
@@ -152,6 +156,7 @@ class EncryptedBlobStore implements BlobStore {
       }
       const keyCopy: BlobBytes = new Uint8Array(AES_256_KEY_BYTES);
       keyCopy.set(options.key);
+      this.aeadKeyCopy = keyCopy;
       this.rawKeyMaterialPromise = Promise.resolve({
         aead: options.aead,
         key: keyCopy,
@@ -160,21 +165,39 @@ class EncryptedBlobStore implements BlobStore {
       return;
     }
 
+    this.aeadKeyCopy = null;
     this.rawKeyMaterialPromise = importRawAesKey(options.key).then((key) => ({
       key,
       kind: "cryptoKey",
     }));
   }
 
+  close(): void {
+    if (this.closed) {
+      return;
+    }
+    this.closed = true;
+    this.aeadKeyCopy?.fill(0);
+    this.innerStore.close?.();
+  }
+
+  private assertOpen(): void {
+    if (this.closed) {
+      throw new Error("Encrypted blob store is closed.");
+    }
+  }
+
   async deleteBytes(
     storageKey: string,
     assertCurrent?: () => void,
   ): Promise<void> {
+    this.assertOpen();
     assertCurrent?.();
     await this.innerStore.deleteBytes(storageKey, assertCurrent);
   }
 
   async openByteSource(storageKey: string): Promise<BlobByteSource | null> {
+    this.assertOpen();
     const encryptedSource = await this.innerStore.openByteSource(storageKey);
     if (!encryptedSource) {
       return null;
@@ -205,6 +228,7 @@ class EncryptedBlobStore implements BlobStore {
     source: BlobByteSource,
     assertCurrent?: () => void,
   ): Promise<void> {
+    this.assertOpen();
     const keyDerivation = this.createKeyDerivationEnvelope();
     const keyMaterial = await this.getKeyMaterial(keyDerivation);
     const iv = createAesGcmIv();

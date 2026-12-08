@@ -229,4 +229,144 @@ describe("@tearleads/core/native RPC transport and bulk crypto", () => {
       }),
     ).toThrow(NativeBulkCryptoError);
   });
+
+  test("native RPC errors surface as NativeCoreError with kind='rpc' and install fails closed when library load fails", async () => {
+    const nativePath = fileURLToPath(new URL("./native.ts", import.meta.url));
+    const nativeLibraryPath = fileURLToPath(
+      new URL("./nativeLibrary.ts", import.meta.url),
+    );
+    const child = Bun.spawn(
+      [
+        process.execPath,
+        "-e",
+        `
+        const target = ${JSON.stringify(nativeLibraryPath)};
+        Bun.plugin({
+          name: "mock-native-library-errors",
+          setup(build) {
+            build.onLoad({ filter: /nativeLibrary\\.ts$/ }, async (args) => {
+              if (args.path !== target) return undefined;
+              return {
+                contents: \`
+                  const enc = new TextEncoder();
+                  let mode = "empty";
+                  export function __setDispatchMode(next) { mode = next; }
+                  export function nativeSlicePtr() { return null; }
+                  export function decodeNativeUtf8(b) { return new TextDecoder().decode(b); }
+                  export function takeNativeOutputBytes() {
+                    if (mode === "invalid") {
+                      return enc.encode(JSON.stringify({ kind: "invalid", message: "bad req" }));
+                    }
+                    return new Uint8Array(0);
+                  }
+                  export function parseNativeErrorEnvelope(bytes, fallbackMessage, fallbackKind = "sqlite") {
+                    if (bytes.byteLength === 0) {
+                      return { kind: fallbackKind, message: fallbackMessage, sqliteMessage: undefined };
+                    }
+                    const parsed = JSON.parse(decodeNativeUtf8(bytes));
+                    return { kind: parsed.kind ?? fallbackKind, message: parsed.message ?? fallbackMessage, sqliteMessage: undefined };
+                  }
+                  export function loadNativeLibrary() {
+                    if (mode === "abi-mismatch") {
+                      throw new Error("Unsupported tearleads-native ABI version 999 (expected 2).");
+                    }
+                    return {
+                      symbols: {
+                        tearleads_native_core_version: () => 1,
+                        tearleads_native_dispatch_rpc: () => 1,
+                        tearleads_native_free: () => {},
+                      },
+                    };
+                  }
+                \`,
+                loader: "ts",
+              };
+            });
+          },
+        });
+        const libMod = await import(target);
+        const {
+          createNativeCoreTransport,
+          installNativeCoreTransport,
+          isNativeCoreTransportInstalled,
+          NativeCoreError,
+        } = await import(${JSON.stringify(nativePath)});
+
+        // Empty error envelope from dispatch -> NativeCoreError with kind="rpc" (never "crypto" or "sqlite").
+        const transport = createNativeCoreTransport();
+        let dispatchErr;
+        try {
+          transport.dispatch(new Uint8Array([1, 2, 3]));
+        } catch (error) {
+          dispatchErr = error;
+        }
+        if (
+          !(dispatchErr instanceof NativeCoreError) ||
+          dispatchErr.kind !== "rpc" ||
+          !dispatchErr.message.includes("RPC dispatch failed")
+        ) {
+          console.error("bad dispatch error:", dispatchErr);
+          process.exit(1);
+        }
+
+        // Empty error envelope from coreVersion -> NativeCoreError with kind="rpc".
+        let versionErr;
+        try {
+          transport.coreVersion();
+        } catch (error) {
+          versionErr = error;
+        }
+        if (
+          !(versionErr instanceof NativeCoreError) ||
+          versionErr.kind !== "rpc" ||
+          !versionErr.message.includes("core version")
+        ) {
+          console.error("bad version error:", versionErr);
+          process.exit(2);
+        }
+
+        // Structured error envelope -> NativeCoreError preserves kind="invalid".
+        libMod.__setDispatchMode("invalid");
+        let invalidErr;
+        try {
+          transport.dispatch(new Uint8Array([1, 2, 3]));
+        } catch (error) {
+          invalidErr = error;
+        }
+        if (
+          !(invalidErr instanceof NativeCoreError) ||
+          invalidErr.kind !== "invalid" ||
+          invalidErr.message !== "bad req"
+        ) {
+          console.error("bad invalid error:", invalidErr);
+          process.exit(4);
+        }
+
+        // Library ABI mismatch fails closed and leaves transport uninstalled.
+        libMod.__setDispatchMode("abi-mismatch");
+        let abiErr;
+        try {
+          installNativeCoreTransport();
+        } catch (error) {
+          abiErr = error;
+        }
+        if (
+          !(abiErr instanceof Error) ||
+          !abiErr.message.includes("ABI version 999") ||
+          isNativeCoreTransportInstalled()
+        ) {
+          console.error("bad abi mismatch behavior:", abiErr, isNativeCoreTransportInstalled());
+          process.exit(3);
+        }
+        `,
+      ],
+      { stderr: "pipe", stdout: "pipe" },
+    );
+    const [stderr, exitCode] = await Promise.all([
+      new Response(child.stderr).text(),
+      child.exited,
+    ]);
+    expect(stderr).toBe("");
+    expect(exitCode).toBe(0);
+  });
 });
