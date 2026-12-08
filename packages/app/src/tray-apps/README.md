@@ -29,10 +29,12 @@ switch. This folder supplies the apps:
   [`navigation-mode/`](navigation-mode/),
   [`keyboard-shortcuts/`](keyboard-shortcuts/), [`pair-device/`](pair-device/),
   [`sync-status/`](sync-status/), and [`network-control/`](network-control/).
-  **Pair Device** opens the public-key device pairing dialog to scan or paste
-  a new device's pairing code, confirm its verification code, and approve it
-  without moving the recovery phrase. It hides when no unlocked, signed-in
-  identity is ready. Enable
+  **Pair Device** opens the two-way public-key device pairing dialog without
+  moving the recovery phrase: approve another device by scanning or pasting its
+  pairing code (when an unlocked, signed-in identity is active), or pair this
+  device by displaying a QR and pairing code for a signed-in device to approve.
+  It hides while the local keyring is locked, the screensaver is active, or
+  onboarding backup confirmation is pending. Enable
   **Network Control** in Settings to force the current pane online or offline,
   or restore automatic detection.
 

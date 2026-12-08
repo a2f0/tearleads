@@ -1,0 +1,130 @@
+import type {
+  ApproveDevicePairingOutcome,
+  DevicePairingCandidate,
+  InspectDevicePairingOutcome,
+} from "@tearleads/client-sdk";
+import { parseDevicePairingToken } from "@tearleads/crypto";
+import { type Dispatch, useCallback } from "react";
+import { useTearleads } from "../../../providers/sdk/TearleadsProvider";
+import {
+  type DeviceDescriptorDraft,
+  descriptorFromDraft,
+} from "../device-descriptor/deviceDescriptorText";
+import type { ApproveDevicePairingEvent } from "./approveDevicePairingState";
+
+export function parsePairingQrString(raw: string): string | null {
+  return parseDevicePairingToken(raw) ? raw.trim() : null;
+}
+
+export function formatShortDeviceId(deviceId: string): string {
+  return deviceId.slice(0, 8);
+}
+
+function inspectOutcomeError(
+  outcome: Exclude<InspectDevicePairingOutcome, { readonly status: "ready" }>,
+): string {
+  if (outcome.status === "invalid_token") {
+    return "That pairing code is invalid. Scan the QR code or copy the full code from the new device.";
+  }
+  if (outcome.status === "not_found") {
+    return "This pairing code was not found or has expired. Generate a new code on the other device.";
+  }
+  return `Could not verify pairing code: ${outcome.reason}`;
+}
+
+function approveOutcomeError(
+  outcome: Exclude<
+    ApproveDevicePairingOutcome,
+    { readonly status: "approved" }
+  >,
+): string {
+  if (outcome.status === "committed_not_delivered") {
+    return `Device ${formatShortDeviceId(outcome.deviceId)} was added to your account, but the pairing code expired before confirmation reached it. Remove that device in Devices and start again.`;
+  }
+  if (outcome.status === "not_found") {
+    return "The pairing request expired before it could be approved. Start again on the new device.";
+  }
+  return `Could not approve device: ${outcome.reason}`;
+}
+
+export function useApproveDevicePairingActions(
+  dispatch: Dispatch<ApproveDevicePairingEvent>,
+  label: string,
+  onApproved: ((deviceId: string) => void) | undefined,
+) {
+  const tearleads = useTearleads();
+
+  const runInspect = useCallback(
+    async (token: string) => {
+      const request = Symbol("inspect-pairing");
+      dispatch({ request, type: "inspect" });
+      try {
+        const outcome = await tearleads.devices.inspectPairing(token);
+        if (outcome.status === "ready") {
+          dispatch({
+            candidate: outcome.candidate,
+            request,
+            type: "inspected",
+          });
+          return;
+        }
+        dispatch({
+          message: inspectOutcomeError(outcome),
+          request,
+          type: "inspect-failed",
+        });
+      } catch (error: unknown) {
+        dispatch({
+          message:
+            error instanceof Error
+              ? error.message
+              : "Could not verify the pairing code.",
+          request,
+          type: "inspect-failed",
+        });
+      }
+    },
+    [dispatch, tearleads],
+  );
+
+  const runApprove = useCallback(
+    async (
+      candidate: DevicePairingCandidate,
+      descriptor: DeviceDescriptorDraft,
+    ) => {
+      const request = Symbol("approve-pairing");
+      dispatch({ request, type: "approve" });
+      try {
+        const outcome = await tearleads.devices.approvePairing(candidate, {
+          descriptor: descriptorFromDraft(descriptor),
+          label: label.trim() || null,
+        });
+        if (outcome.status === "approved") {
+          dispatch({ deviceId: outcome.deviceId, request, type: "approved" });
+          onApproved?.(outcome.deviceId);
+          return;
+        }
+        if (outcome.status === "committed_not_delivered") {
+          onApproved?.(outcome.deviceId);
+        }
+        dispatch({
+          message: approveOutcomeError(outcome),
+          request,
+          type: "approve-failed",
+        });
+      } catch (error: unknown) {
+        dispatch({
+          message:
+            error instanceof Error
+              ? error.message
+              : "Could not approve device.",
+          request,
+          type: "approve-failed",
+        });
+      }
+    },
+    [dispatch, label, onApproved, tearleads],
+  );
+
+  return { runApprove, runInspect };
+}

@@ -45,6 +45,22 @@ test("transitions starting -> awaiting-approval -> completing and ignores stale 
     status: "awaiting-approval",
   });
 
+  const copyReset = transitionPairThisDevice(copied, {
+    pairingId: "pairing-1",
+    type: "copy-reset",
+  });
+  expect(copyReset).toEqual({
+    copied: false,
+    pairing: PAIRING,
+    status: "awaiting-approval",
+  });
+  expect(
+    transitionPairThisDevice(copyReset, {
+      pairingId: "pairing-1",
+      type: "copy-reset",
+    }),
+  ).toBe(copyReset);
+
   expect(
     transitionPairThisDevice(copied, {
       message: "expired",

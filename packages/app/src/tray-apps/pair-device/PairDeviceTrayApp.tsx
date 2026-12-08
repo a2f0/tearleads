@@ -1,61 +1,118 @@
 import { useOptionalScreensaver } from "@tearleads/windowing";
-import { useCallback, useReducer } from "react";
+import { type Dispatch, useCallback, useMemo, useReducer } from "react";
 import { createPortal } from "react-dom";
 import { QrCodeIcon } from "../../components/icons/themedIcons";
-import { ApproveDevicePairingDialog } from "../../components/identity/device-pairing/ApproveDevicePairingDialog";
+import type { PairedDeviceResult } from "../../components/identity/device-pairing/PairThisDevicePanel";
 import { useAutoProvisioningStatus } from "../../identity/autoProvisioningStatus";
 import { useCryptoSession } from "../../providers/crypto/CryptoSessionProvider";
-import { useIdentity } from "../../providers/identity/IdentityProvider";
+import {
+  type CompleteDevicePairingOptions,
+  useIdentity,
+} from "../../providers/identity/IdentityProvider";
 import { useLocalKeyringLock } from "../../providers/local-keyring/LocalKeyringLockProvider";
 import { useLog } from "../../providers/logging/LogProvider";
+import { PairDeviceDialog } from "./PairDeviceDialog";
 import {
+  canApproveOtherDevice,
+  canPairThisDevice,
   INITIAL_PAIR_DEVICE_STATE,
+  type PairDeviceAvailability,
+  type PairDeviceDirection,
+  type PairDeviceEvent,
   reconcilePairDeviceState,
   transitionPairDeviceState,
 } from "./pairDeviceState";
 
+function useThisDeviceCompletionRunner(
+  completeDevicePairing: ReturnType<
+    typeof useIdentity
+  >["completeDevicePairing"],
+  dispatch: Dispatch<PairDeviceEvent>,
+) {
+  return useCallback(
+    async (
+      pairingId: string,
+      targetFingerprint: string,
+      options?: CompleteDevicePairingOptions,
+    ) => {
+      dispatch({ type: "begin-this-device-completion" });
+      try {
+        const outcome = await completeDevicePairing(
+          pairingId,
+          targetFingerprint,
+          options,
+        );
+        if (outcome.status === "paired") {
+          dispatch({
+            deviceId: outcome.deviceId,
+            pairedIdentity: outcome.signingFingerprint,
+            type: "paired-this-device",
+            userId: outcome.userId,
+          });
+        } else {
+          dispatch({ type: "end-this-device-completion" });
+        }
+        return outcome;
+      } catch (error: unknown) {
+        dispatch({ type: "end-this-device-completion" });
+        throw error;
+      }
+    },
+    [completeDevicePairing, dispatch],
+  );
+}
+
 function PairDeviceTrayControl({
-  available,
-  onApproved,
-  signingFingerprint,
+  availability,
+  completeDevicePairing,
+  localIdentitySwitchingAvailable,
+  onApprovedOtherDevice,
+  onPairedThisDevice,
 }: {
-  readonly available: boolean;
-  readonly onApproved: (deviceId: string) => void;
-  readonly signingFingerprint: string | null;
+  readonly availability: PairDeviceAvailability;
+  readonly completeDevicePairing: ReturnType<
+    typeof useIdentity
+  >["completeDevicePairing"];
+  readonly localIdentitySwitchingAvailable: boolean;
+  readonly onApprovedOtherDevice: (deviceId: string) => void;
+  readonly onPairedThisDevice: (result: PairedDeviceResult) => void;
 }) {
   const [state, dispatch] = useReducer(
     transitionPairDeviceState,
     INITIAL_PAIR_DEVICE_STATE,
   );
-  const canPair = available && signingFingerprint !== null;
 
   // Close in the same commit when availability drops or the identity changes,
   // and persist the closure so an A -> B -> A round trip never silently reopens.
-  const effectiveState = reconcilePairDeviceState(state, {
-    available: canPair,
-    signingFingerprint,
-  });
+  const effectiveState = reconcilePairDeviceState(state, availability);
   if (effectiveState !== state) {
-    dispatch({
-      available: canPair,
-      signingFingerprint,
-      type: "reconcile",
-    });
+    dispatch({ ...availability, type: "reconcile" });
   }
 
-  const open = useCallback(() => {
-    dispatch({
-      available: canPair,
-      signingFingerprint,
-      type: "open",
-    });
-  }, [canPair, signingFingerprint]);
+  const approveAvailable = canApproveOtherDevice(availability);
+  const visible =
+    approveAvailable ||
+    canPairThisDevice(availability) ||
+    effectiveState.status !== "closed";
 
+  const open = useCallback(() => {
+    dispatch({ ...availability, type: "open" });
+  }, [availability]);
   const close = useCallback(() => {
     dispatch({ type: "close" });
   }, []);
+  const switchDirection = useCallback(
+    (direction: PairDeviceDirection) => {
+      dispatch({ ...availability, direction, type: "switch-direction" });
+    },
+    [availability],
+  );
+  const runCompleteThisDevicePairing = useThisDeviceCompletionRunner(
+    completeDevicePairing,
+    dispatch,
+  );
 
-  if (!canPair) {
+  if (!visible) {
     return null;
   }
 
@@ -72,14 +129,18 @@ function PairDeviceTrayControl({
       >
         <QrCodeIcon aria-hidden="true" size={18} />
       </button>
-      {effectiveState.status === "open" &&
+      {effectiveState.status !== "closed" &&
         createPortal(
-          <ApproveDevicePairingDialog
-            isOpen
-            key={effectiveState.authorizedIdentity}
-            layer="viewport"
-            onApproved={onApproved}
+          <PairDeviceDialog
+            canApprove={approveAvailable}
+            isAuthenticated={availability.isAuthenticated}
+            localIdentitySwitchingAvailable={localIdentitySwitchingAvailable}
+            onApprovedOtherDevice={onApprovedOtherDevice}
             onClose={close}
+            onCompleteThisDevicePairing={runCompleteThisDevicePairing}
+            onPairedThisDevice={onPairedThisDevice}
+            onSwitchDirection={switchDirection}
+            state={effectiveState}
           />,
           document.body,
         )}
@@ -88,39 +149,67 @@ function PairDeviceTrayControl({
 }
 
 /**
- * The Pair Device tray app. Opens the public-key device pairing approval dialog
- * (scan or paste a new device's pairing code, verify the SAS code, and approve)
- * whenever an unlocked, authenticated identity is active — including seedless
- * paired installs that do not hold the recovery phrase.
+ * The Pair Device tray app. Supports public-key device pairing in both
+ * directions without ever moving the recovery phrase:
+ *
+ * - **Pair another device**: scan or paste a new device's pairing code, verify
+ *   its SAS code, and approve it whenever an unlocked, authenticated identity
+ *   is active (including seedless paired installs).
+ * - **Pair this device**: display a QR code and pairing code so another
+ *   signed-in device can approve and sign this device in, whether keyless,
+ *   signed out, removed, or switching from another identity.
  */
 export function PairDeviceTrayApp() {
-  const { identityTransitionInFlight, signingFingerprint } = useIdentity();
+  const {
+    completeDevicePairing,
+    identityTransitionInFlight,
+    localIdentityRestoreSettled,
+    localIdentitySwitchingAvailable,
+    signingFingerprint,
+  } = useIdentity();
   const { isAuthenticated } = useCryptoSession();
   const { isLocked } = useLocalKeyringLock();
   const { onboarding } = useAutoProvisioningStatus();
   const screensaverActive = useOptionalScreensaver()?.isActive ?? false;
   const { log } = useLog();
 
-  const available =
-    isAuthenticated &&
-    signingFingerprint !== null &&
-    !isLocked &&
-    !identityTransitionInFlight &&
-    !screensaverActive &&
-    onboarding?.state.status !== "confirming-backup";
+  const blocked =
+    isLocked ||
+    screensaverActive ||
+    !localIdentityRestoreSettled ||
+    onboarding?.state.status === "confirming-backup";
 
-  const onApproved = useCallback(
+  const onApprovedOtherDevice = useCallback(
     (deviceId: string) => {
       log(`Paired device ${deviceId.slice(0, 8)}`);
     },
     [log],
   );
 
+  const onPairedThisDevice = useCallback(
+    (result: PairedDeviceResult) => {
+      log(`Paired this device (${result.deviceId.slice(0, 8)})`);
+    },
+    [log],
+  );
+
+  const availability = useMemo<PairDeviceAvailability>(
+    () => ({
+      blocked,
+      identityTransitionInFlight,
+      isAuthenticated,
+      signingFingerprint,
+    }),
+    [blocked, identityTransitionInFlight, isAuthenticated, signingFingerprint],
+  );
+
   return (
     <PairDeviceTrayControl
-      available={available}
-      onApproved={onApproved}
-      signingFingerprint={signingFingerprint}
+      availability={availability}
+      completeDevicePairing={completeDevicePairing}
+      localIdentitySwitchingAvailable={localIdentitySwitchingAvailable}
+      onApprovedOtherDevice={onApprovedOtherDevice}
+      onPairedThisDevice={onPairedThisDevice}
     />
   );
 }

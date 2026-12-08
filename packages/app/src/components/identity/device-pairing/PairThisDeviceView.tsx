@@ -3,30 +3,47 @@ import type {
   StartedDevicePairing,
 } from "@tearleads/client-sdk";
 import encodeQR from "qr";
-import { useMemo } from "react";
+import { useId, useMemo } from "react";
+import {
+  ArrowsClockwiseIcon,
+  CheckIcon,
+  ClipboardIcon,
+} from "../../icons/themedIcons";
 import {
   MiniAppButton,
+  MiniAppInput,
   MiniAppModalHighlight,
   MiniAppStatePanel,
   MiniAppStatus,
   MiniAppToolbar,
 } from "../../mini-app/MiniAppLayout";
 import { TwoFactorSignInForm } from "../TwoFactorSignInForm";
+import { usePairingCountdown } from "./pairingCountdown";
 import type { PairThisDeviceState } from "./pairThisDeviceState";
 
 function AwaitingApprovalBody({
+  accountSwitchNotice,
+  cancelLabel,
   copied,
+  copyError,
   onBack,
   onCopy,
   onRetry,
   pairing,
 }: {
+  readonly accountSwitchNotice?: string | null | undefined;
+  readonly cancelLabel: string;
   readonly copied: boolean;
+  readonly copyError: string | null;
   readonly onBack: () => void;
   readonly onCopy: () => void;
   readonly onRetry: () => void;
   readonly pairing: StartedDevicePairing;
 }) {
+  const codeFieldId = useId();
+  const { countdownExpired, remainingLabel } = usePairingCountdown(
+    pairing.expiresAt,
+  );
   const qrDataUrl = useMemo(() => {
     const svg = encodeQR(pairing.token, "svg", { border: 4, ecc: "medium" });
     return `data:image/svg+xml,${encodeURIComponent(svg)}`;
@@ -39,20 +56,53 @@ function AwaitingApprovalBody({
         className="device-pairing-qr"
         src={qrDataUrl}
       />
+      <div className="device-pairing-sas-card">
+        <span className="device-pairing-sas-label">Verification code</span>
+        <div className="device-pairing-sas">{pairing.sasCode}</div>
+      </div>
       <MiniAppStatus>
-        Verify this security code matches on your other device:
+        Verify this security code matches on your other device.
       </MiniAppStatus>
-      <MiniAppModalHighlight className="device-pairing-sas">
-        {pairing.sasCode}
-      </MiniAppModalHighlight>
-      <MiniAppToolbar wrap>
-        <MiniAppButton onClick={onBack} type="button" variant="ghost">
-          Back
-        </MiniAppButton>
-        <MiniAppButton onClick={onCopy} type="button">
+      <div className="device-pairing-live-status" aria-live="polite">
+        {!countdownExpired && (
+          <span className="device-pairing-live-spinner" aria-hidden="true" />
+        )}
+        <span>
+          {countdownExpired
+            ? "Pairing code expired — generate a new code."
+            : remainingLabel
+              ? `Waiting for approval · Expires in ${remainingLabel}`
+              : "Waiting for approval…"}
+        </span>
+      </div>
+      <div className="device-pairing-code-row">
+        <MiniAppInput
+          aria-label="This device's pairing code"
+          className="device-pairing-code-input"
+          id={codeFieldId}
+          onFocus={(event) => event.currentTarget.select()}
+          readOnly
+          value={pairing.token}
+        />
+        <MiniAppButton onClick={onCopy} type="button" withIcon>
+          {copied ? (
+            <CheckIcon aria-hidden="true" size={16} />
+          ) : (
+            <ClipboardIcon aria-hidden="true" size={16} />
+          )}
           {copied ? "Copied!" : "Copy pairing code"}
         </MiniAppButton>
-        <MiniAppButton onClick={onRetry} type="button" variant="ghost">
+      </div>
+      {copyError && <MiniAppStatus role="alert">{copyError}</MiniAppStatus>}
+      {accountSwitchNotice && (
+        <MiniAppStatus>{accountSwitchNotice}</MiniAppStatus>
+      )}
+      <MiniAppToolbar wrap>
+        <MiniAppButton onClick={onBack} type="button" variant="ghost">
+          {cancelLabel}
+        </MiniAppButton>
+        <MiniAppButton onClick={onRetry} type="button" variant="ghost" withIcon>
+          <ArrowsClockwiseIcon aria-hidden="true" size={16} />
           New code
         </MiniAppButton>
       </MiniAppToolbar>
@@ -61,14 +111,22 @@ function AwaitingApprovalBody({
 }
 
 function ConfirmingApprovalView({
+  alreadySignedInSameAccount,
+  cancelLabel,
   onBack,
   onConfirmApproval,
+  sasCode,
   signingFingerprint,
+  switchNotice,
   userId,
 }: {
+  readonly alreadySignedInSameAccount: boolean;
+  readonly cancelLabel: string;
   readonly onBack: () => void;
   readonly onConfirmApproval: () => void;
+  readonly sasCode: string;
   readonly signingFingerprint: string;
+  readonly switchNotice?: string | null | undefined;
   readonly userId: string;
 }) {
   const shortFingerprint = `${signingFingerprint.slice(0, 16)}…${signingFingerprint.slice(-8)}`;
@@ -77,13 +135,20 @@ function ConfirmingApprovalView({
       description="Confirm that this pairing request was approved by your own Tearleads account before signing this device in."
       title="Confirm account to join"
     >
-      <MiniAppModalHighlight className="device-pairing-sas">
+      <MiniAppModalHighlight className="device-pairing-fingerprint">
         {shortFingerprint}
       </MiniAppModalHighlight>
       <MiniAppStatus>Account ID: {userId}</MiniAppStatus>
+      <MiniAppStatus>Verification code: {sasCode}</MiniAppStatus>
+      {alreadySignedInSameAccount && (
+        <MiniAppStatus role="alert" tone="error">
+          This device is already signed into this account.
+        </MiniAppStatus>
+      )}
+      {switchNotice && <MiniAppStatus>{switchNotice}</MiniAppStatus>}
       <MiniAppToolbar wrap>
         <MiniAppButton onClick={onBack} type="button" variant="ghost">
-          Cancel
+          {cancelLabel === "Back" ? "Cancel" : cancelLabel}
         </MiniAppButton>
         <MiniAppButton onClick={onConfirmApproval} type="button">
           Pair with this account
@@ -93,7 +158,67 @@ function ConfirmingApprovalView({
   );
 }
 
+function AwaitingApprovalSection({
+  accountSwitchNotice,
+  cancelLabel,
+  copied,
+  copyError,
+  embedded,
+  onBack,
+  onCopy,
+  onRetry,
+  pairing,
+}: {
+  readonly accountSwitchNotice?: string | null | undefined;
+  readonly cancelLabel: string;
+  readonly copied: boolean;
+  readonly copyError: string | null;
+  readonly embedded: boolean;
+  readonly onBack: () => void;
+  readonly onCopy: () => void;
+  readonly onRetry: () => void;
+  readonly pairing: StartedDevicePairing;
+}) {
+  const body = (
+    <AwaitingApprovalBody
+      accountSwitchNotice={accountSwitchNotice}
+      cancelLabel={cancelLabel}
+      copied={copied}
+      copyError={copyError}
+      onBack={onBack}
+      onCopy={onCopy}
+      onRetry={onRetry}
+      pairing={pairing}
+    />
+  );
+  if (embedded) {
+    return (
+      <div className="device-pairing-initiator">
+        <p className="device-pairing-description">
+          Scan this QR code from a signed-in Tearleads device, or copy the
+          pairing code into its Pair Device dialog.
+        </p>
+        {body}
+      </div>
+    );
+  }
+  return (
+    <MiniAppStatePanel
+      description="Scan this QR code from a signed-in Tearleads device, or paste the pairing code there."
+      title="Pair this device"
+    >
+      {body}
+    </MiniAppStatePanel>
+  );
+}
+
 export function PairThisDeviceView({
+  accountSwitchNotice,
+  alreadySignedInSameAccount = false,
+  cancelLabel = "Back",
+  confirmSwitchNotice,
+  copyError = null,
+  embedded = false,
   onBack,
   onConfirmApproval,
   onCopy,
@@ -101,6 +226,12 @@ export function PairThisDeviceView({
   onSubmitTwoFactor,
   state,
 }: {
+  readonly accountSwitchNotice?: string | null | undefined;
+  readonly alreadySignedInSameAccount?: boolean | undefined;
+  readonly cancelLabel?: string | undefined;
+  readonly confirmSwitchNotice?: string | null | undefined;
+  readonly copyError?: string | null | undefined;
+  readonly embedded?: boolean | undefined;
   readonly onBack: () => void;
   readonly onConfirmApproval: () => void;
   readonly onCopy: () => void;
@@ -120,7 +251,7 @@ export function PairThisDeviceView({
         >
           <MiniAppToolbar wrap>
             <MiniAppButton onClick={onBack} type="button" variant="ghost">
-              Back
+              {cancelLabel}
             </MiniAppButton>
           </MiniAppToolbar>
         </MiniAppStatePanel>
@@ -136,9 +267,13 @@ export function PairThisDeviceView({
     case "confirming-approval":
       return (
         <ConfirmingApprovalView
+          alreadySignedInSameAccount={alreadySignedInSameAccount}
+          cancelLabel={cancelLabel}
           onBack={onBack}
           onConfirmApproval={onConfirmApproval}
+          sasCode={state.pairing.sasCode}
           signingFingerprint={state.signingFingerprint}
+          switchNotice={confirmSwitchNotice}
           userId={state.userId}
         />
       );
@@ -157,7 +292,7 @@ export function PairThisDeviceView({
           />
           <MiniAppToolbar wrap>
             <MiniAppButton onClick={onBack} type="button" variant="ghost">
-              Back
+              {cancelLabel}
             </MiniAppButton>
           </MiniAppToolbar>
         </MiniAppStatePanel>
@@ -175,7 +310,7 @@ export function PairThisDeviceView({
         >
           <MiniAppToolbar wrap>
             <MiniAppButton onClick={onBack} type="button" variant="ghost">
-              Back
+              {cancelLabel}
             </MiniAppButton>
             <MiniAppButton onClick={onRetry} type="button">
               Generate new code
@@ -185,18 +320,17 @@ export function PairThisDeviceView({
       );
     case "awaiting-approval":
       return (
-        <MiniAppStatePanel
-          description="Scan this QR code from a signed-in Tearleads device, or paste the pairing code there."
-          title="Pair this device"
-        >
-          <AwaitingApprovalBody
-            copied={state.copied}
-            onBack={onBack}
-            onCopy={onCopy}
-            onRetry={onRetry}
-            pairing={state.pairing}
-          />
-        </MiniAppStatePanel>
+        <AwaitingApprovalSection
+          accountSwitchNotice={accountSwitchNotice}
+          cancelLabel={cancelLabel}
+          copied={state.copied}
+          copyError={copyError}
+          embedded={embedded}
+          onBack={onBack}
+          onCopy={onCopy}
+          onRetry={onRetry}
+          pairing={state.pairing}
+        />
       );
   }
 }

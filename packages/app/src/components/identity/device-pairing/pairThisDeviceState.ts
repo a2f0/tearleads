@@ -51,6 +51,7 @@ export type PairThisDeviceEvent =
       readonly type: "start-failed";
     }
   | { readonly pairingId: string; readonly type: "copied" }
+  | { readonly pairingId: string; readonly type: "copy-reset" }
   | {
       readonly pairingId: string;
       readonly signingFingerprint: string;
@@ -167,6 +168,44 @@ function transitionCompletionEvent(
   }
 }
 
+function transitionAwaitingEvent(
+  state: PairThisDeviceState,
+  event: Extract<
+    PairThisDeviceEvent,
+    {
+      readonly type:
+        | "copied"
+        | "copy-reset"
+        | "approved"
+        | "poll-failed"
+        | "expired";
+    }
+  >,
+): PairThisDeviceState {
+  if (!isMatchingAwaiting(state, event.pairingId)) return state;
+  switch (event.type) {
+    case "copied":
+      return { ...state, copied: true };
+    case "copy-reset":
+      return state.copied ? { ...state, copied: false } : state;
+    case "approved":
+      return {
+        pairing: state.pairing,
+        signingFingerprint: event.signingFingerprint,
+        status: "confirming-approval",
+        userId: event.userId,
+      };
+    case "poll-failed":
+      return {
+        message: event.message,
+        pairingId: event.pairingId,
+        status: "error",
+      };
+    case "expired":
+      return { message: event.message, status: "expired" };
+  }
+}
+
 export function transitionPairThisDevice(
   state: PairThisDeviceState,
   event: PairThisDeviceEvent,
@@ -183,30 +222,11 @@ export function transitionPairThisDevice(
         ? { message: event.message, status: "error" }
         : state;
     case "copied":
-      return isMatchingAwaiting(state, event.pairingId)
-        ? { ...state, copied: true }
-        : state;
+    case "copy-reset":
     case "approved":
-      return isMatchingAwaiting(state, event.pairingId)
-        ? {
-            pairing: state.pairing,
-            signingFingerprint: event.signingFingerprint,
-            status: "confirming-approval",
-            userId: event.userId,
-          }
-        : state;
     case "poll-failed":
-      return isMatchingAwaiting(state, event.pairingId)
-        ? {
-            message: event.message,
-            pairingId: event.pairingId,
-            status: "error",
-          }
-        : state;
     case "expired":
-      return isMatchingAwaiting(state, event.pairingId)
-        ? { message: event.message, status: "expired" }
-        : state;
+      return transitionAwaitingEvent(state, event);
     case "confirm-approval":
     case "two-factor-required":
     case "submit-two-factor":
