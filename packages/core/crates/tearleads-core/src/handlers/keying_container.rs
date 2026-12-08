@@ -8,26 +8,28 @@
 use tearleads_proto::v1::{
     AccessEventHashRequest, AccessEventHashResponse, AccessEventSigningInput,
     AccessEventSigningInputRequest, AccessEventSigningInputResponse, AccessEventVerified,
-    AccessManifestCheckpointAccepted, AccessManifestCheckpointPath,
-    CheckAccessManifestLocalCheckpointRequest, CheckAccessManifestLocalCheckpointResponse,
-    ContainerAccessPartHashRequest, ContainerAccessPartHashResponse,
-    ContainerAccessStructuralHashRequest, ContainerAccessStructuralHashResponse,
-    ContainerKekPartHashRequest, ContainerKekPartHashResponse, ContainerKeyingServiceHandler,
+    AccessManifestCheckpointAccepted, CheckAccessManifestLocalCheckpointRequest,
+    CheckAccessManifestLocalCheckpointResponse, CheckContainerKekSealedArtifactRequest,
+    CheckContainerKekSealedArtifactResponse, ContainerAccessPartHashRequest,
+    ContainerAccessPartHashResponse, ContainerAccessStructuralHashRequest,
+    ContainerAccessStructuralHashResponse, ContainerKekPartHashRequest,
+    ContainerKekPartHashResponse, ContainerKeyingServiceHandler,
     DeriveContainerAccessManifestRequest, DeriveContainerAccessManifestResponse,
     DeriveContainerKekRecipientTargetsRequest, DeriveContainerKekRecipientTargetsResponse,
-    IdentityStateHeadValue, NormalizeContainerAccessEventBodyRequest,
-    NormalizeContainerAccessEventBodyResponse, NormalizeIdentityStateHeadRequest,
-    NormalizeIdentityStateHeadResponse, NormalizeReferencedPrincipalHeadRequest,
-    NormalizeReferencedPrincipalHeadResponse, NormalizeReferencedPrincipalHeadsRequest,
-    NormalizeReferencedPrincipalHeadsResponse, ReadAccessManifestRequest,
-    ReadAccessManifestResponse, ReferencedPrincipalHeadList, ResolveContainerPathAccessRequest,
-    ResolveContainerPathAccessResponse, VerifyAccessEventRequest, VerifyAccessEventResponse,
-    VerifyAccessManifestRequest, VerifyAccessManifestResponse,
-    VerifyContainerAccessManifestRequest, VerifyContainerAccessManifestResponse,
-    VerifyContainerKekStateRequest, VerifyContainerKekStateResponse,
-    VerifyContainerParentEdgeRequest, VerifyContainerParentEdgeResponse,
-    VerifyIdentityStateCheckpointRequest, VerifyIdentityStateCheckpointResponse,
-    container_access_structural_hash_response,
+    DeriveContentKeyKekTargetsRequest, DeriveContentKeyKekTargetsResponse, IdentityStateHeadValue,
+    MeasureSealedContainerKekKeyringPartRequest, MeasureSealedContainerKekKeyringPartResponse,
+    NormalizeContainerAccessEventBodyRequest, NormalizeContainerAccessEventBodyResponse,
+    NormalizeIdentityStateHeadRequest, NormalizeIdentityStateHeadResponse,
+    NormalizeReferencedPrincipalHeadRequest, NormalizeReferencedPrincipalHeadResponse,
+    NormalizeReferencedPrincipalHeadsRequest, NormalizeReferencedPrincipalHeadsResponse,
+    ReadAccessManifestRequest, ReadAccessManifestResponse, ReferencedPrincipalHeadList,
+    ResolveContainerPathAccessRequest, ResolveContainerPathAccessResponse,
+    VerifyAccessEventRequest, VerifyAccessEventResponse, VerifyAccessManifestRequest,
+    VerifyAccessManifestResponse, VerifyContainerAccessManifestRequest,
+    VerifyContainerAccessManifestResponse, VerifyContainerKekStateRequest,
+    VerifyContainerKekStateResponse, VerifyContainerParentEdgeRequest,
+    VerifyContainerParentEdgeResponse, VerifyIdentityStateCheckpointRequest,
+    VerifyIdentityStateCheckpointResponse, container_access_structural_hash_response,
 };
 
 use crate::CoreError;
@@ -49,37 +51,6 @@ const ANSWER: &str = "payload";
 
 fn invalid(problem: &str) -> CoreError {
     CoreError::InvalidArgument(problem.to_owned())
-}
-
-/// The most verified manifests of a checkpoint path one request carries, as
-/// `MAX_CHECKPOINT_PATH_PART` of `@tearleads/crypto` splits a longer one.
-const MAX_CHECKPOINT_PATH_PART: usize = 2048;
-
-fn path_within_one_part(path: &AccessManifestCheckpointPath) -> Result<(), CoreError> {
-    if path.predecessors.len() > MAX_CHECKPOINT_PATH_PART {
-        return Err(invalid(
-            "checkpoint path part is longer than a request carries",
-        ));
-    }
-    Ok(())
-}
-
-/// Holds a manifest's checkpoint to a whole path, which names its checkpoint.
-///
-/// A manifest is verified against a whole path or none: a part of one would
-/// leave the manifest unheld and still be answered as accepted. And a path
-/// names its checkpoint, whatever value that is: a path with none would read
-/// as a manifest held to nothing.
-fn whole_checkpoint_path(
-    checkpoint: Option<&AccessManifestCheckpointPath>,
-) -> Result<(), CoreError> {
-    if checkpoint.is_some_and(|path| path.more || path.resume.is_some()) {
-        return Err(invalid("checkpoint must be a whole path"));
-    }
-    if checkpoint.is_some_and(|path| path.local_checkpoint.is_none()) {
-        return Err(invalid("local_checkpoint is required"));
-    }
-    checkpoint.map_or(Ok(()), path_within_one_part)
 }
 
 /// A head as its answer carries it, refused if canonical JSON cannot say it.
@@ -448,19 +419,51 @@ impl ContainerKeyingServiceHandler for ContainerKeyingHandler {
     ) -> Result<ContainerKekPartHashResponse, Self::Error> {
         kek::part_hash(&request)
     }
+
+    fn derive_content_key_kek_targets(
+        &self,
+        request: DeriveContentKeyKekTargetsRequest,
+    ) -> Result<DeriveContentKeyKekTargetsResponse, Self::Error> {
+        kek_sealed::derive_content_key_targets(&request)
+    }
+
+    fn measure_sealed_container_kek_keyring_part(
+        &self,
+        request: MeasureSealedContainerKekKeyringPartRequest,
+    ) -> Result<MeasureSealedContainerKekKeyringPartResponse, Self::Error> {
+        kek_sealed::measure_sealed_keyring_part(&request)
+    }
+
+    fn check_container_kek_sealed_artifact(
+        &self,
+        request: CheckContainerKekSealedArtifactRequest,
+    ) -> Result<CheckContainerKekSealedArtifactResponse, Self::Error> {
+        kek_sealed::check_sealed_artifact(&request)
+    }
 }
 
 // Directory names take no underscore here, so the rest of this service and
 // the tests sit beside this file.
+#[path = "keying_container_checkpoint.rs"]
+mod checkpoint;
+use checkpoint::{path_within_one_part, whole_checkpoint_path};
+
 #[path = "keying_container_grants.rs"]
 mod grants;
 
 #[path = "keying_container_kek.rs"]
 mod kek;
 
+#[path = "keying_container_kek_sealed.rs"]
+mod kek_sealed;
+
 #[cfg(test)]
 #[path = "keying_container_grants_tests.rs"]
 mod grants_tests;
+
+#[cfg(test)]
+#[path = "keying_container_kek_sealed_tests.rs"]
+mod kek_sealed_tests;
 
 #[cfg(test)]
 #[path = "keying_container_kek_tests.rs"]

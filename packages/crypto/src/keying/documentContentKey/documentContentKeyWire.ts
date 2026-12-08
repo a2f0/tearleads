@@ -112,7 +112,7 @@ const INLINE_KEYRING_BOUND: KeyingArtifactBound = boundOf(
  * each part is whole base64 groups, and within
  * `MAX_SEALED_KEYRING_PART_BYTES` of the core whatever its characters are.
  */
-const SEALED_PART_LENGTH = MAX_INLINE_JSON_LENGTH;
+export const SEALED_PART_LENGTH = MAX_INLINE_JSON_LENGTH;
 
 /** What stands in a keyring for a sealed text that crosses in parts. */
 const SEALED_STAND_IN = "sealed-in-parts";
@@ -273,6 +273,22 @@ function withSealed(
   });
 }
 
+/** What bounds a sealed keyring as it crosses. */
+export interface SealedKeyringCrossing {
+  /** The bound of a keyring whose `sealed` text crosses in it. */
+  readonly inline: KeyingArtifactBound;
+  /** The bound of a keyring whose `sealed` text crosses in parts. */
+  readonly record: KeyingArtifactBound;
+  /** The longest `sealed` text a keyring sealed at the last epoch has. */
+  readonly maxSealedLength: number;
+}
+
+const DOCUMENT_KEYRING_CROSSING: SealedKeyringCrossing = {
+  inline: INLINE_KEYRING_BOUND,
+  record: KEYRING_RECORD_BOUND,
+  maxSealedLength: MAX_SEALED_DOCUMENT_CONTENT_KEY_KEYRING_BASE64_LENGTH,
+};
+
 /**
  * `keyring` as it crosses into the core. A keyring whose `sealed` property
  * holds a long string crosses with a stand-in there; its text is measured in
@@ -280,14 +296,17 @@ function withSealed(
  * whole, and is refused as oversized if it is too long to. The `sealed`
  * property is read once, whether it is a value or an accessor.
  */
-export function crossKeyring(keyring: unknown): CrossedKeyring {
+export function crossSealedKeyring(
+  keyring: unknown,
+  crossing: SealedKeyringCrossing,
+): CrossedKeyring {
   const sealed = isPlainObject(keyring)
     ? Object.getOwnPropertyDescriptor(keyring, "sealed")
     : undefined;
   if (!isPlainObject(keyring) || sealed === undefined) {
     return {
       kind: "whole",
-      keyring: encodeArtifactJson(keyring, INLINE_KEYRING_BOUND),
+      keyring: encodeArtifactJson(keyring, crossing.inline),
     };
   }
   const text: unknown = Reflect.get(keyring, "sealed");
@@ -296,23 +315,28 @@ export function crossKeyring(keyring: unknown): CrossedKeyring {
       kind: "whole",
       keyring: encodeArtifactJson(
         withSealed(keyring, sealed, text),
-        INLINE_KEYRING_BOUND,
+        crossing.inline,
       ),
     };
   }
   // No keyring is sealed at an epoch past the last, so no sealed text is
   // longer than that epoch's: a longer one is refused before it is measured.
-  if (text.length > MAX_SEALED_DOCUMENT_CONTENT_KEY_KEYRING_BASE64_LENGTH) {
-    KEYRING_RECORD_BOUND.refuseOversize();
+  if (text.length > crossing.maxSealedLength) {
+    crossing.record.refuseOversize();
   }
   return {
     kind: "in-parts",
     keyring: encodeArtifactJson(
       withSealed(keyring, sealed, SEALED_STAND_IN),
-      KEYRING_RECORD_BOUND,
+      crossing.record,
     ),
     sealed: text,
   };
+}
+
+/** A document content-key keyring as it crosses into the core. */
+export function crossKeyring(keyring: unknown): CrossedKeyring {
+  return crossSealedKeyring(keyring, DOCUMENT_KEYRING_CROSSING);
 }
 
 /** The text of a keyring whose sealed text crossed in parts. */

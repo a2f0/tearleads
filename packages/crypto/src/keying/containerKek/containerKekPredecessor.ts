@@ -1,24 +1,22 @@
 import { base64ToBytes, bytesToBase64 } from "@tearleads/encoding";
-import {
-  assertAesGcmIv,
-  decryptWithDek,
-  encryptWithDek,
-} from "../../primitives/symmetric";
-import {
-  computeKeyingDomainHash,
-  serializeKeyingCanonicalJson,
-} from "../core/canonical";
-import {
-  assertExactKeys,
-  readPositiveInteger,
-  readString,
-  throwVerification,
-} from "../core/shared";
+import { decryptWithDek, encryptWithDek } from "../../primitives/symmetric";
+import { serializeKeyingCanonicalJson } from "../core/canonical";
+import { containerKeyingClient } from "../core/containerKeyingClient";
+import { digestHex } from "../core/coreKeying";
+import { throwVerification } from "../core/shared";
 import { isContainerKekMaterialId } from "./containerKekMaterial";
+import { bridgeArtifact, checkSealedArtifact } from "./containerKekSealedWire";
 import {
   CONTAINER_KEK_PREDECESSOR_WRAP_SUITE,
   type ContainerKekPredecessorBridge,
 } from "./containerKekTypes";
+import { acceptedText, answerRecord, readOnce } from "./containerKekWire";
+
+/*
+ * A predecessor bridge is normalized and hashed by `@tearleads/core`
+ * (`keying/container/kek/bridge.rs`). Creating and unwrapping one take the
+ * container's keys, which stay here.
+ */
 
 const TEXT_ENCODER = new TextEncoder();
 
@@ -48,19 +46,11 @@ function bridgeAdditionalData(input: {
   );
 }
 
-function canonicalBase64(value: string, label: string): Uint8Array {
-  let bytes: Uint8Array;
-  try {
-    bytes = base64ToBytes(value);
-  } catch {
-    throwVerification("invalid_shape", `${label} must be base64`);
-  }
-  if (bytesToBase64(bytes) !== value) {
-    throwVerification("invalid_shape", `${label} must use canonical base64`);
-  }
-  return bytes;
-}
-
+/**
+ * What a bridge about to be created binds, checked before any key is used:
+ * the creator has no bridge yet for the core to read, and refuses an empty
+ * container id in words of its own.
+ */
 function assertBridgeMetadata(input: {
   containerId: string;
   predecessorContainerKeyEpochId: string;
@@ -91,101 +81,45 @@ function assertBridgeMetadata(input: {
   }
 }
 
+/**
+ * The bridge the core accepted, as it normalizes one: the fields of the
+ * bridge as it was read to cross, which are the values the core read.
+ */
 export function normalizeContainerKekPredecessorBridge(
   value: unknown,
 ): ContainerKekPredecessorBridge {
-  const record = assertExactKeys(
-    value,
-    [
-      "containerId",
-      "iv",
-      "predecessorContainerKeyEpochId",
-      "successorContainerKeyEpochId",
-      "version",
-      "wrappedKey",
-      "wrappingSuite",
-    ],
-    "container KEK predecessor bridge",
-  );
-  const version = readPositiveInteger(
-    record,
-    "version",
-    "container KEK predecessor bridge",
-  );
-  if (version !== 1) {
-    throwVerification(
-      "invalid_shape",
-      "container KEK predecessor bridge version is unsupported",
-    );
-  }
-  const wrappingSuite = readString(
-    record,
-    "wrappingSuite",
-    "container KEK predecessor bridge",
-  );
-  if (wrappingSuite !== CONTAINER_KEK_PREDECESSOR_WRAP_SUITE) {
-    throwVerification(
-      "invalid_shape",
-      "container KEK predecessor bridge wrapping suite is unsupported",
-    );
-  }
-  const bridge: ContainerKekPredecessorBridge = {
+  const { value: read } = readOnce(value);
+  checkSealedArtifact({
+    case: "predecessorBridge",
+    value: bridgeArtifact(read),
+  });
+  const {
+    containerId,
+    iv,
+    predecessorContainerKeyEpochId,
+    successorContainerKeyEpochId,
+    wrappedKey,
+  } = answerRecord(read);
+  return {
     version: 1,
     wrappingSuite: CONTAINER_KEK_PREDECESSOR_WRAP_SUITE,
-    containerId: readString(
-      record,
-      "containerId",
-      "container KEK predecessor bridge",
+    containerId: acceptedText(containerId),
+    predecessorContainerKeyEpochId: acceptedText(
+      predecessorContainerKeyEpochId,
     ),
-    predecessorContainerKeyEpochId: readString(
-      record,
-      "predecessorContainerKeyEpochId",
-      "container KEK predecessor bridge",
-    ),
-    successorContainerKeyEpochId: readString(
-      record,
-      "successorContainerKeyEpochId",
-      "container KEK predecessor bridge",
-    ),
-    iv: readString(record, "iv", "container KEK predecessor bridge"),
-    wrappedKey: readString(
-      record,
-      "wrappedKey",
-      "container KEK predecessor bridge",
-    ),
+    successorContainerKeyEpochId: acceptedText(successorContainerKeyEpochId),
+    iv: acceptedText(iv),
+    wrappedKey: acceptedText(wrappedKey),
   };
-  assertBridgeMetadata(bridge);
-  const iv = canonicalBase64(bridge.iv, "container KEK predecessor bridge.iv");
-  assertAesGcmIv(iv, "Container KEK predecessor bridge IV must be 12 bytes");
-  const wrappedKey = canonicalBase64(
-    bridge.wrappedKey,
-    "container KEK predecessor bridge.wrappedKey",
-  );
-  if (wrappedKey.byteLength !== 48) {
-    throwVerification(
-      "invalid_shape",
-      "container KEK predecessor bridge ciphertext must be 48 bytes",
-    );
-  }
-  return bridge;
 }
 
 export async function computeContainerKekPredecessorBridgeHash(
   value: unknown,
 ): Promise<string> {
-  const bridge = normalizeContainerKekPredecessorBridge(value);
-  return computeKeyingDomainHash(
-    "tearleads.keying.container-kek-predecessor-bridge",
-    {
-      version: bridge.version,
-      wrappingSuite: bridge.wrappingSuite,
-      containerId: bridge.containerId,
-      predecessorContainerKeyEpochId: bridge.predecessorContainerKeyEpochId,
-      successorContainerKeyEpochId: bridge.successorContainerKeyEpochId,
-      iv: bridge.iv,
-      wrappedKey: bridge.wrappedKey,
-    },
-  );
+  const { outcome } = containerKeyingClient.containerKekPartHash({
+    part: { case: "predecessorBridge", value: bridgeArtifact(value) },
+  });
+  return digestHex(outcome);
 }
 
 export async function createContainerKekPredecessorBridge(input: {

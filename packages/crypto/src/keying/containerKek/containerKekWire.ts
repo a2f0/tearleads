@@ -83,7 +83,7 @@ interface ReadOnce {
  * The core judges the text written from this copy, so what it accepts is
  * the copy: a value built from the copy holds exactly what the core read.
  */
-function readOnce(value: unknown): ReadOnce {
+export function readOnce(value: unknown): ReadOnce {
   return isPlainObject(value) &&
     Reflect.ownKeys(value).length === Object.keys(value).length
     ? { value: { ...value }, copied: true }
@@ -170,7 +170,7 @@ export function answerText(value: unknown): string {
 }
 
 /** A field of an artifact the core accepted with text there. */
-function acceptedText(value: unknown): string {
+export function acceptedText(value: unknown): string {
   return typeof value === "string"
     ? value
     : fault("for an artifact it was not handed");

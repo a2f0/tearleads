@@ -19,25 +19,51 @@
 //! with that evidence: whether a verified principal policy holds the state a
 //! container cites for a group.
 
+mod blob;
+mod blob_manifest;
+mod bridge;
 mod epoch;
 mod evidence;
+mod keyring;
 mod lineage;
 mod recipients;
+mod sealed;
+mod targets;
 mod user_key;
 mod verify;
 mod wraps;
 
 #[cfg(test)]
+mod content_key_tests;
+#[cfg(test)]
 mod tests;
 
+pub use self::blob::{
+    BlobContentKeyTarget, BlobKekTargets, blob_content_key_target_hash, derive_blob_kek_targets,
+};
+pub use self::blob_manifest::{BlobAccessManifest, blob_access_manifest_hash};
+pub use self::bridge::{
+    CONTAINER_KEK_PREDECESSOR_WRAP_SUITE, ContainerKekPredecessorBridge,
+    WRAPPED_CONTAINER_KEK_BYTES, container_kek_predecessor_bridge_hash,
+};
 pub use self::epoch::{
     CONTAINER_KEK_MATERIAL_ID_PREFIX, ContainerKeyEpoch, PublicKeySource,
     container_kek_public_commitment, container_key_epoch_hash, is_container_kek_material_id,
+};
+pub use self::keyring::{
+    CONTAINER_KEK_KEYRING_SEAL_SUITE, ContainerKekKeyring,
+    assert_sealed_container_kek_keyring_length, container_kek_keyring_hash,
+    expected_sealed_container_kek_keyring_bytes,
 };
 pub use self::recipients::{
     ContainerKekRecipientTarget, RecipientKeyEpochId, container_kek_recipient_target_hash,
     derive_container_kek_recipient_targets, derive_principal_recipient_key_epoch_id,
     targets_answer, targets_draft,
+};
+pub use self::sealed::{SealedMeasure, SealedText};
+pub use self::targets::{
+    ContainerKekTarget, DocumentKekTargets, derive_document_kek_targets,
+    document_content_key_target_hash,
 };
 pub use self::user_key::ContainerUserRecipientKey;
 pub use self::verify::{

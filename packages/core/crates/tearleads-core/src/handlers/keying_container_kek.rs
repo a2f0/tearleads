@@ -1,6 +1,7 @@
 //! The container KEK methods of `ContainerKeyingService`: a container's key
 //! epoch, who its key is wrapped to, and the verification of the two against
-//! the container's manifests.
+//! the container's manifests. The methods about content-key targets and
+//! sealed artifacts are beside this file.
 
 use tearleads_proto::v1::{
     ArtifactJson, ContainerKekPartHashRequest, ContainerKekPartHashResponse,
@@ -182,6 +183,27 @@ pub(super) fn part_hash(
             commitment,
             "public_commitment",
             kek::container_kek_public_commitment,
+        ),
+        Some(Part::DocumentContentKeyTargets(targets)) => (
+            targets,
+            "document_content_key_targets",
+            kek::document_content_key_target_hash,
+        ),
+        Some(Part::BlobContentKeyTargets(targets)) => (
+            targets,
+            "blob_content_key_targets",
+            kek::blob_content_key_target_hash,
+        ),
+        Some(Part::BlobAccessManifest(manifest)) => (
+            manifest,
+            "blob_access_manifest",
+            kek::blob_access_manifest_hash,
+        ),
+        Some(Part::Keyring(keyring)) => (keyring, "keyring", kek::container_kek_keyring_hash),
+        Some(Part::PredecessorBridge(bridge)) => (
+            bridge,
+            "predecessor_bridge",
+            kek::container_kek_predecessor_bridge_hash,
         ),
         None => return Err(invalid("part is required")),
     };

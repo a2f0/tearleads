@@ -34,6 +34,9 @@ service ContainerKeyingService {
   rpc VerifyContainerKekState(VerifyContainerKekStateRequest) returns (VerifyContainerKekStateResponse);
   rpc DeriveContainerKekRecipientTargets(DeriveContainerKekRecipientTargetsRequest) returns (DeriveContainerKekRecipientTargetsResponse);
   rpc ContainerKekPartHash(ContainerKekPartHashRequest) returns (ContainerKekPartHashResponse);
+  rpc DeriveContentKeyKekTargets(DeriveContentKeyKekTargetsRequest) returns (DeriveContentKeyKekTargetsResponse);
+  rpc MeasureSealedContainerKekKeyringPart(MeasureSealedContainerKekKeyringPartRequest) returns (MeasureSealedContainerKekKeyringPartResponse);
+  rpc CheckContainerKekSealedArtifact(CheckContainerKekSealedArtifactRequest) returns (CheckContainerKekSealedArtifactResponse);
 }
 
 // `structural` is where a container sits and what it is for: its parent and

@@ -1,40 +1,49 @@
 import { base64ToBytes, bytesToBase64 } from "@tearleads/encoding";
 import {
-  MAX_CONTAINER_KEY_EPOCH,
   SEALED_CONTAINER_KEK_KEYRING_AEAD_OVERHEAD_BYTES,
   SEALED_CONTAINER_KEK_KEYRING_ENTRY_BYTES,
   SEALED_CONTAINER_KEK_KEYRING_HEADER_BYTES,
-  sealedContainerKekKeyringBytes,
 } from "@tearleads/validators/util";
 import { bytesToHex, hexToBytes } from "../../primitives/hex";
 import {
   AES_GCM_TAG_BYTES,
-  assertAesGcmIv,
   decryptWithDek,
   encryptWithDek,
 } from "../../primitives/symmetric";
+import { encodeArtifactJson } from "../core/artifactJson";
 import {
   computeKeyingDomainHash,
   serializeKeyingCanonicalJson,
 } from "../core/canonical";
-import {
-  assertExactKeys,
-  readPositiveInteger,
-  readString,
-  throwVerification,
-} from "../core/shared";
+import { containerKeyingClient } from "../core/containerKeyingClient";
+import { digestHex, recordArtifactBound } from "../core/coreKeying";
+import { throwVerification } from "../core/shared";
+import { asDouble } from "../documentContentKey/documentContentKeyWire";
 import {
   computeContainerKekMaterialId,
   isContainerKekMaterialId,
 } from "./containerKekMaterial";
+import {
+  type CrossedSealed,
+  checkSealedArtifact,
+  crossSealed,
+  type SealedTextMeasure,
+} from "./containerKekSealedWire";
 import {
   CONTAINER_KEK_KEYRING_SEAL_SUITE,
   CONTAINER_KEK_MATERIAL_ID_PREFIX,
   type ContainerKekKeyring,
   type ContainerKekKeyringEntry,
 } from "./containerKekTypes";
+import { acceptedText, answerRecord, readOnce } from "./containerKekWire";
 
 const TEXT_ENCODER = new TextEncoder();
+
+/*
+ * A sealed keyring is normalized, hashed, and held to its length by
+ * `@tearleads/core` (`keying/container/kek/keyring.rs`). Sealing and opening
+ * one take the container's key, which stays here.
+ */
 
 /**
  * Sealed-keyring plaintext layout, fixed width by construction:
@@ -57,24 +66,17 @@ if (SEALED_CONTAINER_KEK_KEYRING_AEAD_OVERHEAD_BYTES !== AES_GCM_TAG_BYTES) {
   );
 }
 
+/**
+ * The length of a keyring sealed at `keyEpoch`, which holds one entry for
+ * each key epoch before it. Refuses an epoch no keyring is sealed at.
+ */
 export function expectedSealedContainerKekKeyringBytes(
   keyEpoch: number,
 ): number {
-  assertKeyringKeyEpoch(keyEpoch);
-  return sealedContainerKekKeyringBytes(keyEpoch);
-}
-
-function assertKeyringKeyEpoch(keyEpoch: number): void {
-  if (
-    !Number.isInteger(keyEpoch) ||
-    keyEpoch < 2 ||
-    keyEpoch > MAX_CONTAINER_KEY_EPOCH
-  ) {
-    throwVerification(
-      "invalid_shape",
-      "container KEK keyring key epoch must be an integer in [2, MAX_CONTAINER_KEY_EPOCH]",
-    );
-  }
+  return checkSealedArtifact({
+    case: "keyringKeyEpoch",
+    value: asDouble(keyEpoch),
+  });
 }
 
 function keyringAdditionalData(input: {
@@ -94,19 +96,6 @@ function keyringAdditionalData(input: {
   );
 }
 
-function canonicalBase64(value: string, label: string): Uint8Array {
-  let bytes: Uint8Array;
-  try {
-    bytes = base64ToBytes(value);
-  } catch {
-    throwVerification("invalid_shape", `${label} must be base64`);
-  }
-  if (bytesToBase64(bytes) !== value) {
-    throwVerification("invalid_shape", `${label} must use canonical base64`);
-  }
-  return bytes;
-}
-
 function materialIdHashBytes(
   containerKeyEpochId: string,
   label: string,
@@ -123,86 +112,70 @@ function materialIdFromHashBytes(hashBytes: Uint8Array): string {
   return `${CONTAINER_KEK_MATERIAL_ID_PREFIX}${bytesToHex(hashBytes)}`;
 }
 
+/** A keyring as it was read to cross, and as it crossed. */
+interface CrossedKeyring {
+  readonly read: unknown;
+  readonly crossed: CrossedSealed;
+}
+
+/** `value` as it crosses, read once. */
+function crossKeyring(value: unknown): CrossedKeyring {
+  const { value: read } = readOnce(value);
+  return { read, crossed: crossSealed(read) };
+}
+
+/**
+ * The keyring the core accepted, as it normalizes one: the fields of the
+ * keyring as it was read to cross, which are the values the core read.
+ */
+function normalizeCrossedKeyring({
+  crossed,
+  read,
+}: CrossedKeyring): ContainerKekKeyring {
+  checkSealedArtifact(
+    { case: "keyring", value: crossed.artifact },
+    crossed.sealedInParts,
+  );
+  const { containerId, containerKeyEpochId, iv, sealed } = answerRecord(read);
+  return {
+    version: 1,
+    sealingSuite: CONTAINER_KEK_KEYRING_SEAL_SUITE,
+    containerId: acceptedText(containerId),
+    containerKeyEpochId: acceptedText(containerKeyEpochId),
+    iv: acceptedText(iv),
+    sealed: crossed.sealed ?? acceptedText(sealed),
+  };
+}
+
 export function normalizeContainerKekKeyring(
   value: unknown,
 ): ContainerKekKeyring {
-  const record = assertExactKeys(
-    value,
-    [
-      "containerId",
-      "containerKeyEpochId",
-      "iv",
-      "sealed",
-      "sealingSuite",
-      "version",
-    ],
-    "container KEK keyring",
+  return normalizeCrossedKeyring(crossKeyring(value));
+}
+
+const SEALED_LENGTH_BOUND = recordArtifactBound("container KEK keyring");
+
+/** What stands in an artifact for a sealed text that was measured in parts. */
+const MEASURED = "sealed-in-parts";
+
+/**
+ * Holds a sealed text the core already measured to the length of
+ * `keyEpoch`, without sending its parts again.
+ */
+function assertMeasuredLength(
+  sealedInParts: SealedTextMeasure,
+  keyEpoch: unknown,
+): void {
+  checkSealedArtifact(
+    {
+      case: "sealedLength",
+      value: encodeArtifactJson(
+        { sealed: MEASURED, keyEpoch },
+        SEALED_LENGTH_BOUND,
+      ),
+    },
+    sealedInParts,
   );
-  const version = readPositiveInteger(
-    record,
-    "version",
-    "container KEK keyring",
-  );
-  if (version !== 1) {
-    throwVerification(
-      "invalid_shape",
-      "container KEK keyring version is unsupported",
-    );
-  }
-  const sealingSuite = readString(
-    record,
-    "sealingSuite",
-    "container KEK keyring",
-  );
-  if (sealingSuite !== CONTAINER_KEK_KEYRING_SEAL_SUITE) {
-    throwVerification(
-      "invalid_shape",
-      "container KEK keyring sealing suite is unsupported",
-    );
-  }
-  const keyring: ContainerKekKeyring = {
-    version: 1,
-    sealingSuite: CONTAINER_KEK_KEYRING_SEAL_SUITE,
-    containerId: readString(record, "containerId", "container KEK keyring"),
-    containerKeyEpochId: readString(
-      record,
-      "containerKeyEpochId",
-      "container KEK keyring",
-    ),
-    iv: readString(record, "iv", "container KEK keyring"),
-    sealed: readString(record, "sealed", "container KEK keyring"),
-  };
-  if (keyring.containerId.length === 0) {
-    throwVerification(
-      "invalid_shape",
-      "container KEK keyring container id must not be empty",
-    );
-  }
-  if (!isContainerKekMaterialId(keyring.containerKeyEpochId)) {
-    throwVerification(
-      "invalid_shape",
-      "container KEK keyring sealing epoch id must commit to key material",
-    );
-  }
-  const iv = canonicalBase64(keyring.iv, "container KEK keyring.iv");
-  assertAesGcmIv(iv, "Container KEK keyring IV must be 12 bytes");
-  const sealed = canonicalBase64(
-    keyring.sealed,
-    "container KEK keyring.sealed",
-  );
-  const bodyBytes =
-    sealed.byteLength - CONTAINER_KEK_KEYRING_HEADER_BYTES - AES_GCM_TAG_BYTES;
-  if (
-    bodyBytes < CONTAINER_KEK_KEYRING_ENTRY_BYTES ||
-    bodyBytes % CONTAINER_KEK_KEYRING_ENTRY_BYTES !== 0 ||
-    bodyBytes / CONTAINER_KEK_KEYRING_ENTRY_BYTES > MAX_CONTAINER_KEY_EPOCH - 1
-  ) {
-    throwVerification(
-      "invalid_shape",
-      "container KEK keyring sealed length is not a whole entry count",
-    );
-  }
-  return keyring;
 }
 
 /** Enforces the exact-length equality for a keyring sealed at `keyEpoch`. */
@@ -210,26 +183,30 @@ export function assertSealedContainerKekKeyringLength(
   keyring: ContainerKekKeyring,
   keyEpoch: number,
 ): void {
-  const sealed = base64ToBytes(keyring.sealed);
-  if (sealed.byteLength !== expectedSealedContainerKekKeyringBytes(keyEpoch)) {
-    throwVerification(
-      "invalid_shape",
-      "container KEK keyring sealed length does not match its key epoch",
-    );
-  }
+  const crossed = crossSealed({ sealed: keyring.sealed, keyEpoch });
+  checkSealedArtifact(
+    { case: "sealedLength", value: crossed.artifact },
+    crossed.sealedInParts,
+  );
 }
 
+/**
+ * The hash a manifest's event commits to as the keyring's. A keyring that
+ * crosses whole is normalized and hashed in one call; one whose sealed text
+ * is too long to is normalized there and hashed here, in pieces.
+ */
 export async function computeContainerKekKeyringHash(
   value: unknown,
 ): Promise<string> {
-  const keyring = normalizeContainerKekKeyring(value);
+  const keyring = crossKeyring(value);
+  if (keyring.crossed.sealed === undefined) {
+    const { outcome } = containerKeyingClient.containerKekPartHash({
+      part: { case: "keyring", value: keyring.crossed.artifact },
+    });
+    return digestHex(outcome);
+  }
   return computeKeyingDomainHash("tearleads.keying.container-kek-keyring", {
-    version: keyring.version,
-    sealingSuite: keyring.sealingSuite,
-    containerId: keyring.containerId,
-    containerKeyEpochId: keyring.containerKeyEpochId,
-    iv: keyring.iv,
-    sealed: keyring.sealed,
+    ...normalizeCrossedKeyring(keyring),
   });
 }
 
@@ -265,7 +242,8 @@ function assertSealableEntries(input: {
   successorContainerKey: Uint8Array;
   successorContainerKeyEpochId: string;
 }): void {
-  assertKeyringKeyEpoch(input.keyEpoch);
+  // Refuses an epoch no keyring is sealed at; the length is checked later.
+  expectedSealedContainerKekKeyringBytes(input.keyEpoch);
   if (input.entries.length !== input.keyEpoch - 1) {
     throwVerification(
       "invalid_shape",
@@ -353,8 +331,15 @@ export async function openContainerKekKeyring(input: {
   keyring: ContainerKekKeyring;
   successorContainerKey: Uint8Array;
 }): Promise<ContainerKekKeyringEntry[]> {
-  const keyring = normalizeContainerKekKeyring(input.keyring);
-  assertSealedContainerKekKeyringLength(keyring, input.keyEpoch);
+  // The sealed text crosses once: a long one is measured once, and held
+  // to its key epoch by that measure.
+  const crossed = crossKeyring(input.keyring);
+  const keyring = normalizeCrossedKeyring(crossed);
+  if (crossed.crossed.sealedInParts === undefined) {
+    assertSealedContainerKekKeyringLength(keyring, input.keyEpoch);
+  } else {
+    assertMeasuredLength(crossed.crossed.sealedInParts, input.keyEpoch);
+  }
   const plaintext = await decryptWithDek(
     {
       iv: base64ToBytes(keyring.iv),
