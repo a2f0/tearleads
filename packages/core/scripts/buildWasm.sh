@@ -27,7 +27,11 @@ fi
 # `syncGlue.js`, `tearleads_wasm.js`, and the self-contained `inline.js`
 # loader (browsers, Capacitor, Electrobun, Node, Bun; Cloudflare Workers
 # import `syncGlue.js` + `tearleads_wasm_bg.wasm` statically).
-cargo build --locked --release --target wasm32-unknown-unknown -p tearleads-wasm
+# Remap local Cargo/workspace paths so the shipped WASM `.data` section stays
+# reproducible and avoids leaking developer home directory prefixes.
+CARGO_HOME_DIR="${CARGO_HOME:-$HOME/.cargo}"
+WASM_RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=${CARGO_HOME_DIR}=/cargo --remap-path-prefix=${PKG_ROOT}=."
+RUSTFLAGS="$WASM_RUSTFLAGS" cargo build --locked --release --target wasm32-unknown-unknown -p tearleads-wasm
 
 TARGET_DIR="${CARGO_TARGET_DIR:-$PKG_ROOT/target}"
 BUILT_WASM="$TARGET_DIR/wasm32-unknown-unknown/release/tearleads_wasm.wasm"
@@ -44,7 +48,14 @@ if ! command -v wasm-opt >/dev/null 2>&1; then
   echo "error: wasm-opt (binaryen) is required to build tearleads-core WASM" >&2
   exit 1
 fi
-wasm-opt -Oz --enable-bulk-memory --enable-bulk-memory-opt --enable-nontrapping-float-to-int "$WASM_FILE" -o "$WASM_FILE"
+# Cap Binaryen one-caller inlining so `tearleads_wasm_dispatch` is not collapsed
+# into a single 500+ KB mega-function that defeats gzip's 32 KB sliding window.
+wasm-opt -Oz \
+  --one-caller-inline-max-function-size=20 \
+  --enable-bulk-memory \
+  --enable-bulk-memory-opt \
+  --enable-nontrapping-float-to-int \
+  "$WASM_FILE" -o "$WASM_FILE"
 
 raw_bytes=$(wc -c < "$WASM_FILE" | tr -d ' ')
 gzip_bytes=$(gzip -c "$WASM_FILE" | wc -c | tr -d ' ')

@@ -190,6 +190,7 @@ async function buildSymbolizedWasm(workDir: string): Promise<{
     "wasm-opt",
     [
       "-Oz",
+      "--one-caller-inline-max-function-size=20",
       "--debuginfo",
       "--strip-dwarf",
       "--enable-bulk-memory",
@@ -252,7 +253,7 @@ function formatTextReport(
     gzipLine,
     ...(stripped
       ? [
-          `Stripped (pre-bindgen): ${formatBytes(stripped.rawBytes)} raw, ${formatBytes(stripped.gzipBytes)} gzip / budget ${report.budgetGzipBytes.toLocaleString("en-US")} B (headroom ${formatSignedBytes(stripped.headroomGzipBytes)})`,
+          `Stripped: ${formatBytes(stripped.rawBytes)} raw, ${formatBytes(stripped.gzipBytes)} gzip / budget ${report.budgetGzipBytes.toLocaleString("en-US")} B (headroom ${formatSignedBytes(stripped.headroomGzipBytes)})`,
         ]
       : []),
     `Code:     ${formatBytes(report.codeBytes)} across ${report.definedFunctions} defined functions (${report.importedFunctions} imported)`,

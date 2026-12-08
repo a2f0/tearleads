@@ -53,6 +53,16 @@ fn migration_validation_and_classification_cover_all_states() {
     validate_local_schema_migrations(&migrations).unwrap();
     assert!(validate_local_schema_migrations(&[(3.0, "skip")]).is_err());
     assert!(validate_local_schema_migrations(&[(2.0, "Bad-Name")]).is_err());
+    let frac_err = validate_local_schema_migrations(&[(1.5, "frac")]).unwrap_err();
+    assert!(frac_err.to_string().contains("has version 1.5; expected 2"));
+    let nan_err = validate_local_schema_migrations(&[(f64::NAN, "nan")]).unwrap_err();
+    assert!(nan_err.to_string().contains("has version NaN; expected 2"));
+    let inf_err = validate_local_schema_migrations(&[(f64::INFINITY, "inf")]).unwrap_err();
+    assert!(
+        inf_err
+            .to_string()
+            .contains("has version Infinity; expected 2")
+    );
 
     assert!(matches!(
         classify_local_schema(Some(&[]), false, &migrations),

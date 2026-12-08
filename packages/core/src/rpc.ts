@@ -8,9 +8,13 @@ import {
 } from "@bufbuild/protobuf";
 import {
   ErrorCode,
-  RpcRequestSchema,
   RpcResponseSchema,
 } from "./generated/tearleads/core/v1/rpc_pb";
+import {
+  encodeRpcRequestWire,
+  schemaMayContainBytes,
+  tryUnwrapRpcPayload,
+} from "./rpcWire";
 import type { CoreWasmTransport } from "./transport";
 
 export class TearleadsCoreError extends Error {
@@ -73,6 +77,30 @@ function detachBytesFields(value: unknown): void {
   }
 }
 
+function unwrapRpcResponsePayload(
+  method: string,
+  responseBytes: Uint8Array,
+): Uint8Array {
+  const fastPayload = tryUnwrapRpcPayload(responseBytes);
+  if (fastPayload !== undefined) {
+    return fastPayload;
+  }
+  const response = fromBinary(RpcResponseSchema, responseBytes);
+  if (response.result.case === "error") {
+    throw new TearleadsCoreError(
+      response.result.value.code,
+      response.result.value.message,
+    );
+  }
+  if (response.result.case !== "payload") {
+    throw new TearleadsCoreError(
+      ErrorCode.INTERNAL,
+      `empty RPC response for ${method}`,
+    );
+  }
+  return response.result.value;
+}
+
 /**
  * Executes a single unary Protobuf RPC synchronously across the WASM FFI
  * boundary, returning the decoded response message or throwing a structured
@@ -86,31 +114,18 @@ export function callCoreRpc<Req extends DescMessage, Resp extends DescMessage>(
   request?: MessageInitShape<Req>,
 ): MessageShape<Resp> {
   const payload = toBinary(requestSchema, create(requestSchema, request));
-  const envelope = toBinary(
-    RpcRequestSchema,
-    create(RpcRequestSchema, { method, payload }),
-  );
+  const envelope = encodeRpcRequestWire(method, payload);
   let responseBytes: Uint8Array | undefined;
   try {
     responseBytes = transport.dispatch(envelope);
-    const response = fromBinary(RpcResponseSchema, responseBytes);
-
-    if (response.result.case === "error") {
-      throw new TearleadsCoreError(
-        response.result.value.code,
-        response.result.value.message,
-      );
+    const responsePayload = unwrapRpcResponsePayload(method, responseBytes);
+    const decoded = fromBinary(responseSchema, responsePayload);
+    if (
+      schemaMayContainBytes(responseSchema) ||
+      Reflect.get(decoded, "$unknown") !== undefined
+    ) {
+      detachBytesFields(decoded);
     }
-
-    if (response.result.case !== "payload") {
-      throw new TearleadsCoreError(
-        ErrorCode.INTERNAL,
-        `empty RPC response for ${method}`,
-      );
-    }
-
-    const decoded = fromBinary(responseSchema, response.result.value);
-    detachBytesFields(decoded);
     return decoded;
   } finally {
     payload.fill(0);

@@ -190,7 +190,16 @@ fn clamp_history_index(last: f64, current_selected: f64, index: f64) -> f64 {
     if !index.is_finite() {
         return current_selected;
     }
-    index.round().clamp(0.0, last)
+    // Avoid `f64::clamp`, whose panic formatter pulls `core::num::imp::flt2dec`
+    // (~15 KB of float formatting code/tables) into the `wasm32` binary.
+    let rounded = index.round();
+    if rounded <= 0.0 {
+        0.0
+    } else if rounded >= last {
+        last
+    } else {
+        rounded
+    }
 }
 
 #[allow(clippy::too_many_lines)]
@@ -440,5 +449,38 @@ pub fn transition_document_history(
             )
         }
         _ => history_unchanged(DocHistoryState::Loading { run }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::clamp_history_index;
+
+    #[test]
+    fn clamp_history_index_handles_bounds_negative_zero_and_non_finite() {
+        assert_eq!(
+            clamp_history_index(5.0, 2.0, f64::NAN).to_bits(),
+            2.0_f64.to_bits()
+        );
+        assert_eq!(
+            clamp_history_index(5.0, 2.0, f64::INFINITY).to_bits(),
+            2.0_f64.to_bits()
+        );
+        assert_eq!(
+            clamp_history_index(5.0, 2.0, -0.4).to_bits(),
+            0.0_f64.to_bits()
+        );
+        assert_eq!(
+            clamp_history_index(5.0, 2.0, -3.0).to_bits(),
+            0.0_f64.to_bits()
+        );
+        assert_eq!(
+            clamp_history_index(5.0, 2.0, 9.0).to_bits(),
+            5.0_f64.to_bits()
+        );
+        assert_eq!(
+            clamp_history_index(5.0, 2.0, 2.6).to_bits(),
+            3.0_f64.to_bits()
+        );
     }
 }
