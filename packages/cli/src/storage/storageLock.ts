@@ -11,19 +11,18 @@ import { hostname } from "node:os";
 import { errorCode } from "./errorCode";
 
 /**
- * One store has one writer at a time: SQLite reaches the file through a VFS
- * that takes no operating-system locks, so two commands sharing a store would
- * corrupt it. Each command holds this lock file from before it opens the
- * store until after it closes it.
+ * One store has one writer at a time: each command coordinates exclusive access
+ * across SQLite, the encrypted blob directory, store removal, and the saved-
+ * identities index by holding this lock file from before opening until close.
  *
  * The file names its holder and its modification time is the holder's
  * heartbeat. A waiter takes over a lock whose holder exited on this host, or
  * whose heartbeat stopped for `staleAfterMs` (a holder on another host, or a
  * reused process id). A holder that stalls that long, as when suspended,
  * finds out through `assertHeld`, which reads the file again on every call:
- * the VFS calls it before each lock and write, so a holder that lost the lock
- * stops instead of writing beside the new one. `assertHeld` also renews an
- * overdue heartbeat, since a busy holder may not run its timer.
+ * persistent SQLite and the blob store call it before each write, so a holder
+ * that lost the lock stops instead of writing beside the new one. `assertHeld`
+ * also renews an overdue heartbeat, since a busy holder may not run its timer.
  */
 export interface StoreLock {
   /** Throws once another process has taken the lock over. */

@@ -1,3 +1,4 @@
+import type { BackupChunkCipher } from "../../data/backup/backupCrypto";
 import { validateBackupSchema } from "../../data/backup/backupSchemaValidation";
 import {
   createBackupFileName,
@@ -27,6 +28,7 @@ const ATTACHMENT_BLOB_TABLES = [
 
 export interface ExportLocalBackupInput {
   readonly blobStore: BlobStore;
+  readonly chunkCipher?: BackupChunkCipher | undefined;
   readonly createdAt?: string | undefined;
   readonly databaseId: string | null;
   readonly execSql: ExecSql;
@@ -159,62 +161,67 @@ export async function exportLocalBackupToSink(
   // Derive the PBKDF2 key and validate encryption inputs before acquiring the
   // serialized SQL mutation lock so key stretching does not block SQLite work.
   const preparedEncryption = await prepareBackupEncryption({
+    chunkCipher: input.chunkCipher,
     kdfIterations: input.kdfIterations,
     onProgress: input.onProgress,
     password: input.password,
   });
 
-  return runSerializedSqlMutation(input.execSql, async (execSql) => {
-    await execSql("BEGIN IMMEDIATE");
-    let snapshot: BackupDatabaseSnapshot;
-    try {
-      // Tables and attachment references come from one snapshot.
-      snapshot = await readBackupSnapshot({
-        execSql,
-        onProgress: input.onProgress,
+  try {
+    return await runSerializedSqlMutation(input.execSql, async (execSql) => {
+      await execSql("BEGIN IMMEDIATE");
+      let snapshot: BackupDatabaseSnapshot;
+      try {
+        // Tables and attachment references come from one snapshot.
+        snapshot = await readBackupSnapshot({
+          execSql,
+          onProgress: input.onProgress,
+        });
+        await execSql("COMMIT");
+      } catch (error) {
+        await execSql("ROLLBACK").catch(() => undefined);
+        throw error;
+      }
+
+      // The bytes are read after the commit: a transaction left open across
+      // blob reads would hold every other tab's statements behind it, and the
+      // database worker rolls back a transaction that sends nothing while
+      // another tab waits. This tab's sync and purge mutations still wait on the
+      // connection lock, so none of them deletes a referenced blob first; a
+      // blob gone when it is read is recorded as missing.
+      const { blobs, missingBlobStorageKeys } = await openBackupBlobs({
+        blobStore: input.blobStore,
+        includeBlobs: input.includeBlobs ?? true,
+        storageKeys: snapshot.storageKeys,
       });
-      await execSql("COMMIT");
-    } catch (error) {
-      await execSql("ROLLBACK").catch(() => undefined);
-      throw error;
-    }
 
-    // The bytes are read after the commit: a transaction left open across
-    // blob reads would hold every other tab's statements behind it, and the
-    // database worker rolls back a transaction that sends nothing while
-    // another tab waits. This tab's sync and purge mutations still wait on the
-    // connection lock, so none of them deletes a referenced blob first; a
-    // blob gone when it is read is recorded as missing.
-    const { blobs, missingBlobStorageKeys } = await openBackupBlobs({
-      blobStore: input.blobStore,
-      includeBlobs: input.includeBlobs ?? true,
-      storageKeys: snapshot.storageKeys,
+      const { manifest, summary } = await encodeBackupToSink({
+        blobs,
+        createdAt: input.createdAt,
+        database: snapshot.database,
+        missingBlobStorageKeys,
+        onProgress: input.onProgress,
+        preparedEncryption,
+        sink: input.sink,
+        source: {
+          databaseId: input.databaseId,
+          signingFingerprint: input.signingFingerprint,
+          userAgent:
+            input.userAgent !== undefined
+              ? input.userAgent
+              : readDefaultUserAgent(),
+        },
+      });
+
+      return {
+        fileName: createBackupFileName(manifest),
+        manifest,
+        summary,
+      };
     });
-
-    const { manifest, summary } = await encodeBackupToSink({
-      blobs,
-      createdAt: input.createdAt,
-      database: snapshot.database,
-      missingBlobStorageKeys,
-      onProgress: input.onProgress,
-      preparedEncryption,
-      sink: input.sink,
-      source: {
-        databaseId: input.databaseId,
-        signingFingerprint: input.signingFingerprint,
-        userAgent:
-          input.userAgent !== undefined
-            ? input.userAgent
-            : readDefaultUserAgent(),
-      },
-    });
-
-    return {
-      fileName: createBackupFileName(manifest),
-      manifest,
-      summary,
-    };
-  });
+  } finally {
+    preparedEncryption.key?.wipe();
+  }
 }
 
 export async function exportLocalBackupBytes(

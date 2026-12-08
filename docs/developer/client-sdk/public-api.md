@@ -736,7 +736,11 @@ implement the streamed `.tbu` local backup format (currently version `19`).
 Pre-v19 backups are strictly refused without legacy conversion.
 Password-protected exports derive a 256-bit AES-GCM key with PBKDF2-HMAC-SHA-256
 (`600,000` rounds) and authenticate the 56-byte file header and each 12-byte
-chunk header as AES-256-GCM AAD with per-chunk derived IVs. Restore
+chunk header as AES-256-GCM AAD with per-chunk derived IVs. Native hosts may
+pass an optional synchronous `chunkCipher`
+([`BackupChunkCipher`](../../../packages/client-sdk/src/data/backup/backupCrypto.ts))
+to run per-chunk IV derivation, AAD framing, and AES-256-GCM directly in native
+Rust with automatic raw-key wiping on completion or failure. Restore
 authenticates the full stream through its `END` chunk, validates DDL and
 principal identity tables, and runs a dry-run security-anchor preflight before
 writing attachment bytes or replacing SQLite tables; a purge checkpoint conflict
