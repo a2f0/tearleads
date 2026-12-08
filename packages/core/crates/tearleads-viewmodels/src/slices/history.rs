@@ -191,7 +191,9 @@ fn clamp_history_index(last: f64, current_selected: f64, index: f64) -> f64 {
         return current_selected;
     }
     // Avoid `f64::clamp`, whose panic formatter pulls `core::num::imp::flt2dec`
-    // (~15 KB of float formatting code/tables) into the `wasm32` binary.
+    // (~15 KB of float formatting code/tables) into the `wasm32` binary. Using
+    // `<= 0.0` also normalizes `-0.0` (e.g. `(-0.4).round()`) to `+0.0`,
+    // matching JavaScript's `Math.max(0, Math.round(index))`.
     let rounded = index.round();
     if rounded <= 0.0 {
         0.0

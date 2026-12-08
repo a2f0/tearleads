@@ -140,7 +140,7 @@ describe("@tearleads/core RPC wire fast paths", () => {
     expect(schemaMayContainBytes(MlDsa87VerifyResponseSchema)).toBe(false);
   });
 
-  test("callCoreRpc detaches unknown wire fields even on byte-free schemas and preserves errors", () => {
+  test("callCoreRpc drops top-level and nested unknown wire fields and preserves errors", () => {
     // Unknown field #99 (length-delimited bytes [0xca, 0xfe]) appended to a PingResponse.
     const pingPayload = new Uint8Array([
       0x0a,
@@ -176,10 +176,38 @@ describe("@tearleads/core RPC wire fast paths", () => {
     );
     expect(decoded.message).toBe("ok");
     expect(capturedResp?.every((b) => b === 0)).toBe(true);
-    expect(decoded.$unknown?.[0]?.data).toEqual(
-      new Uint8Array([0x02, 0xca, 0xfe]),
+    expect(decoded.$unknown).toBeUndefined();
+
+    // Nested message carrying unknown field #99 inside TouchSlicesResponse.dirtyRevisions[0] (field 2, tag 0x12).
+    const nestedPayload = new Uint8Array([
+      0x12, 0x09, 0x08, 0x01, 0x10, 0x07, 0x9a, 0x06, 0x02, 0xde, 0xad,
+    ]);
+    const nestedWire = toBinary(
+      RpcResponseSchema,
+      create(RpcResponseSchema, {
+        result: { case: "payload", value: nestedPayload },
+      }),
     );
-    expect(decoded.$unknown?.[0]?.data.buffer).not.toBe(capturedResp?.buffer);
+    let capturedNested: Uint8Array | undefined;
+    const nestedTransport: CoreWasmTransport = {
+      coreVersion: () => "0.0.0-test",
+      dispatch: () => {
+        capturedNested = nestedWire.slice();
+        return capturedNested;
+      },
+    };
+    const nestedDecoded = callCoreRpc(
+      nestedTransport,
+      "tearleads.viewmodels.v1.ViewModelService/TouchSlices",
+      PingResponseSchema,
+      TouchSlicesResponseSchema,
+      { message: "hi" },
+    );
+    expect(nestedDecoded.dirtyRevisions).toHaveLength(1);
+    expect(nestedDecoded.dirtyRevisions[0]?.revision).toBe(7n);
+    expect(nestedDecoded.$unknown).toBeUndefined();
+    expect(nestedDecoded.dirtyRevisions[0]?.$unknown).toBeUndefined();
+    expect(capturedNested?.every((b) => b === 0)).toBe(true);
 
     // Multi-field envelope (payload + error) falls back to fromBinary and throws the error.
     const errWire = toBinary(

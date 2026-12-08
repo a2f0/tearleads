@@ -27,11 +27,24 @@ fi
 # `syncGlue.js`, `tearleads_wasm.js`, and the self-contained `inline.js`
 # loader (browsers, Capacitor, Electrobun, Node, Bun; Cloudflare Workers
 # import `syncGlue.js` + `tearleads_wasm_bg.wasm` statically).
-# Remap local Cargo/workspace paths so the shipped WASM `.data` section stays
-# reproducible and avoids leaking developer home directory prefixes.
+# Remap local Cargo/workspace paths via CARGO_ENCODED_RUSTFLAGS (`\x1f`-delimited)
+# so paths containing spaces remain intact and the shipped `.data` section never
+# leaks developer home directory prefixes.
 CARGO_HOME_DIR="${CARGO_HOME:-$HOME/.cargo}"
-WASM_RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=${CARGO_HOME_DIR}=/cargo --remap-path-prefix=${PKG_ROOT}=."
-RUSTFLAGS="$WASM_RUSTFLAGS" cargo build --locked --release --target wasm32-unknown-unknown -p tearleads-wasm
+US=$'\x1f'
+if [ -n "${CARGO_ENCODED_RUSTFLAGS:-}" ]; then
+  ENCODED_FLAGS="${CARGO_ENCODED_RUSTFLAGS}${US}"
+elif [ -n "${RUSTFLAGS:-}" ]; then
+  ENCODED_FLAGS=""
+  read -r -a EXISTING_RUSTFLAGS <<< "$RUSTFLAGS"
+  for flag in "${EXISTING_RUSTFLAGS[@]}"; do
+    ENCODED_FLAGS="${ENCODED_FLAGS}${flag}${US}"
+  done
+else
+  ENCODED_FLAGS=""
+fi
+ENCODED_FLAGS="${ENCODED_FLAGS}--remap-path-prefix=${CARGO_HOME_DIR}=/cargo${US}--remap-path-prefix=${PKG_ROOT}=."
+CARGO_ENCODED_RUSTFLAGS="$ENCODED_FLAGS" cargo build --locked --release --target wasm32-unknown-unknown -p tearleads-wasm
 
 TARGET_DIR="${CARGO_TARGET_DIR:-$PKG_ROOT/target}"
 BUILT_WASM="$TARGET_DIR/wasm32-unknown-unknown/release/tearleads_wasm.wasm"

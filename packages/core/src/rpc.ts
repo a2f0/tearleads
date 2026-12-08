@@ -101,6 +101,8 @@ function unwrapRpcResponsePayload(
   return response.result.value;
 }
 
+const READ_OPTIONS = { readUnknownFields: false } as const;
+
 /**
  * Executes a single unary Protobuf RPC synchronously across the WASM FFI
  * boundary, returning the decoded response message or throwing a structured
@@ -119,11 +121,10 @@ export function callCoreRpc<Req extends DescMessage, Resp extends DescMessage>(
   try {
     responseBytes = transport.dispatch(envelope);
     const responsePayload = unwrapRpcResponsePayload(method, responseBytes);
-    const decoded = fromBinary(responseSchema, responsePayload);
-    if (
-      schemaMayContainBytes(responseSchema) ||
-      Reflect.get(decoded, "$unknown") !== undefined
-    ) {
+    // Drop unknown fields so neither top-level nor nested messages can retain
+    // `$unknown[].data` subarray views into `responseBytes` after zeroization.
+    const decoded = fromBinary(responseSchema, responsePayload, READ_OPTIONS);
+    if (schemaMayContainBytes(responseSchema)) {
       detachBytesFields(decoded);
     }
     return decoded;
