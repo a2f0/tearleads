@@ -1,0 +1,201 @@
+{
+  "schemaVersion": 1,
+  "abiVersion": 3,
+  "symbols": [
+    {
+      "name": "tearleads_native_abi_version",
+      "unsafe": false,
+      "params": [],
+      "returns": "u32"
+    },
+    {
+      "name": "tearleads_native_free",
+      "unsafe": true,
+      "params": [
+        { "name": "ptr_addr", "type": "u64" },
+        { "name": "len", "type": "u64" }
+      ],
+      "returns": "void"
+    },
+    {
+      "name": "tearleads_native_core_version",
+      "unsafe": true,
+      "params": [
+        { "name": "out_ptr", "type": "mut_u64_ptr" },
+        { "name": "out_len", "type": "mut_u64_ptr" }
+      ],
+      "returns": "i32"
+    },
+    {
+      "name": "tearleads_native_dispatch_rpc",
+      "unsafe": true,
+      "params": [
+        { "name": "req_ptr", "type": "const_u8_ptr" },
+        { "name": "req_len", "type": "u64" },
+        { "name": "out_ptr", "type": "mut_u64_ptr" },
+        { "name": "out_len", "type": "mut_u64_ptr" }
+      ],
+      "returns": "i32"
+    },
+    {
+      "name": "tearleads_native_aead_seal",
+      "unsafe": true,
+      "params": [
+        { "name": "key_ptr", "type": "const_u8_ptr" },
+        { "name": "key_len", "type": "u64" },
+        { "name": "iv_ptr", "type": "const_u8_ptr" },
+        { "name": "iv_len", "type": "u64" },
+        { "name": "aad_ptr", "type": "const_u8_ptr" },
+        { "name": "aad_len", "type": "u64" },
+        { "name": "plaintext_ptr", "type": "const_u8_ptr" },
+        { "name": "plaintext_len", "type": "u64" },
+        { "name": "out_ptr", "type": "mut_u64_ptr" },
+        { "name": "out_len", "type": "mut_u64_ptr" }
+      ],
+      "returns": "i32"
+    },
+    {
+      "name": "tearleads_native_aead_open",
+      "unsafe": true,
+      "params": [
+        { "name": "key_ptr", "type": "const_u8_ptr" },
+        { "name": "key_len", "type": "u64" },
+        { "name": "iv_ptr", "type": "const_u8_ptr" },
+        { "name": "iv_len", "type": "u64" },
+        { "name": "aad_ptr", "type": "const_u8_ptr" },
+        { "name": "aad_len", "type": "u64" },
+        { "name": "ciphertext_ptr", "type": "const_u8_ptr" },
+        { "name": "ciphertext_len", "type": "u64" },
+        { "name": "out_ptr", "type": "mut_u64_ptr" },
+        { "name": "out_len", "type": "mut_u64_ptr" }
+      ],
+      "returns": "i32"
+    },
+    {
+      "name": "tearleads_native_backup_chunk_seal",
+      "unsafe": true,
+      "params": [
+        { "name": "key_ptr", "type": "const_u8_ptr" },
+        { "name": "key_len", "type": "u64" },
+        { "name": "base_iv_ptr", "type": "const_u8_ptr" },
+        { "name": "base_iv_len", "type": "u64" },
+        { "name": "chunk_index", "type": "u32" },
+        { "name": "file_header_ptr", "type": "const_u8_ptr" },
+        { "name": "file_header_len", "type": "u64" },
+        { "name": "chunk_header_ptr", "type": "const_u8_ptr" },
+        { "name": "chunk_header_len", "type": "u64" },
+        { "name": "plaintext_ptr", "type": "const_u8_ptr" },
+        { "name": "plaintext_len", "type": "u64" },
+        { "name": "out_ptr", "type": "mut_u64_ptr" },
+        { "name": "out_len", "type": "mut_u64_ptr" }
+      ],
+      "returns": "i32"
+    },
+    {
+      "name": "tearleads_native_backup_chunk_open",
+      "unsafe": true,
+      "params": [
+        { "name": "key_ptr", "type": "const_u8_ptr" },
+        { "name": "key_len", "type": "u64" },
+        { "name": "base_iv_ptr", "type": "const_u8_ptr" },
+        { "name": "base_iv_len", "type": "u64" },
+        { "name": "chunk_index", "type": "u32" },
+        { "name": "file_header_ptr", "type": "const_u8_ptr" },
+        { "name": "file_header_len", "type": "u64" },
+        { "name": "chunk_header_ptr", "type": "const_u8_ptr" },
+        { "name": "chunk_header_len", "type": "u64" },
+        { "name": "ciphertext_ptr", "type": "const_u8_ptr" },
+        { "name": "ciphertext_len", "type": "u64" },
+        { "name": "out_ptr", "type": "mut_u64_ptr" },
+        { "name": "out_len", "type": "mut_u64_ptr" }
+      ],
+      "returns": "i32"
+    },
+    {
+      "name": "tearleads_native_keychain_get",
+      "unsafe": true,
+      "params": [
+        { "name": "service_ptr", "type": "const_u8_ptr" },
+        { "name": "service_len", "type": "u64" },
+        { "name": "account_ptr", "type": "const_u8_ptr" },
+        { "name": "account_len", "type": "u64" },
+        { "name": "out_found", "type": "mut_u8_ptr" },
+        { "name": "out_ptr", "type": "mut_u64_ptr" },
+        { "name": "out_len", "type": "mut_u64_ptr" }
+      ],
+      "returns": "i32"
+    },
+    {
+      "name": "tearleads_native_keychain_set",
+      "unsafe": true,
+      "params": [
+        { "name": "service_ptr", "type": "const_u8_ptr" },
+        { "name": "service_len", "type": "u64" },
+        { "name": "account_ptr", "type": "const_u8_ptr" },
+        { "name": "account_len", "type": "u64" },
+        { "name": "secret_ptr", "type": "const_u8_ptr" },
+        { "name": "secret_len", "type": "u64" },
+        { "name": "out_ptr", "type": "mut_u64_ptr" },
+        { "name": "out_len", "type": "mut_u64_ptr" }
+      ],
+      "returns": "i32"
+    },
+    {
+      "name": "tearleads_native_keychain_delete",
+      "unsafe": true,
+      "params": [
+        { "name": "service_ptr", "type": "const_u8_ptr" },
+        { "name": "service_len", "type": "u64" },
+        { "name": "account_ptr", "type": "const_u8_ptr" },
+        { "name": "account_len", "type": "u64" },
+        { "name": "out_deleted", "type": "mut_u8_ptr" },
+        { "name": "out_ptr", "type": "mut_u64_ptr" },
+        { "name": "out_len", "type": "mut_u64_ptr" }
+      ],
+      "returns": "i32"
+    },
+    {
+      "name": "tearleads_native_sqlite_open_memory",
+      "unsafe": true,
+      "params": [
+        { "name": "out_handle", "type": "mut_u64_ptr" },
+        { "name": "out_err_ptr", "type": "mut_u64_ptr" },
+        { "name": "out_err_len", "type": "mut_u64_ptr" }
+      ],
+      "returns": "i32"
+    },
+    {
+      "name": "tearleads_native_sqlite_open_persistent",
+      "unsafe": true,
+      "params": [
+        { "name": "path_ptr", "type": "const_u8_ptr" },
+        { "name": "path_len", "type": "u64" },
+        { "name": "key_ptr", "type": "const_u8_ptr" },
+        { "name": "key_len", "type": "u64" },
+        { "name": "guard_fn_addr", "type": "u64" },
+        { "name": "out_handle", "type": "mut_u64_ptr" },
+        { "name": "out_err_ptr", "type": "mut_u64_ptr" },
+        { "name": "out_err_len", "type": "mut_u64_ptr" }
+      ],
+      "returns": "i32"
+    },
+    {
+      "name": "tearleads_native_sqlite_exec",
+      "unsafe": true,
+      "params": [
+        { "name": "handle", "type": "u64" },
+        { "name": "req_ptr", "type": "const_u8_ptr" },
+        { "name": "req_len", "type": "u64" },
+        { "name": "out_ptr", "type": "mut_u64_ptr" },
+        { "name": "out_len", "type": "mut_u64_ptr" }
+      ],
+      "returns": "i32"
+    },
+    {
+      "name": "tearleads_native_sqlite_close",
+      "unsafe": true,
+      "params": [{ "name": "handle", "type": "u64" }],
+      "returns": "i32"
+    }
+  ]
+}

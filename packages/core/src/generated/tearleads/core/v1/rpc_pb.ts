@@ -2,15 +2,17 @@
 // @generated from file tearleads/core/v1/rpc.proto (package tearleads.core.v1, syntax proto3)
 /* eslint-disable */
 
-import type { GenEnum, GenFile, GenMessage } from "@bufbuild/protobuf/codegenv2";
-import { enumDesc, fileDesc, messageDesc } from "@bufbuild/protobuf/codegenv2";
+import type { GenEnum, GenExtension, GenFile, GenMessage } from "@bufbuild/protobuf/codegenv2";
+import { enumDesc, extDesc, fileDesc, messageDesc } from "@bufbuild/protobuf/codegenv2";
+import type { FieldOptions } from "@bufbuild/protobuf/wkt";
+import { file_google_protobuf_descriptor } from "@bufbuild/protobuf/wkt";
 import type { Message } from "@bufbuild/protobuf";
 
 /**
  * Describes the file tearleads/core/v1/rpc.proto.
  */
 export const file_tearleads_core_v1_rpc: GenFile = /*@__PURE__*/
-  fileDesc("Cht0ZWFybGVhZHMvY29yZS92MS9ycGMucHJvdG8SEXRlYXJsZWFkcy5jb3JlLnYxIi0KClJwY1JlcXVlc3QSDgoGbWV0aG9kGAEgASgJEg8KB3BheWxvYWQYAiABKAwiXQoLUnBjUmVzcG9uc2USEQoHcGF5bG9hZBgBIAEoDEgAEjEKBWVycm9yGAIgASgLMiAudGVhcmxlYWRzLmNvcmUudjEuRXJyb3JSZXNwb25zZUgAQggKBnJlc3VsdCJMCg1FcnJvclJlc3BvbnNlEioKBGNvZGUYASABKA4yHC50ZWFybGVhZHMuY29yZS52MS5FcnJvckNvZGUSDwoHbWVzc2FnZRgCIAEoCSrZAQoJRXJyb3JDb2RlEhoKFkVSUk9SX0NPREVfVU5TUEVDSUZJRUQQABIbChdFUlJPUl9DT0RFX0RFQ09ERV9FUlJPUhABEh8KG0VSUk9SX0NPREVfSU5WQUxJRF9BUkdVTUVOVBACEhcKE0VSUk9SX0NPREVfSU5URVJOQUwQAxIcChhFUlJPUl9DT0RFX1VOSU1QTEVNRU5URUQQBBIYChRFUlJPUl9DT0RFX05PVF9GT1VORBAFEiEKHUVSUk9SX0NPREVfUkVTT1VSQ0VfRVhIQVVTVEVEEAZiBnByb3RvMw");
+  fileDesc("Cht0ZWFybGVhZHMvY29yZS92MS9ycGMucHJvdG8SEXRlYXJsZWFkcy5jb3JlLnYxIi0KClJwY1JlcXVlc3QSDgoGbWV0aG9kGAEgASgJEg8KB3BheWxvYWQYAiABKAwiXQoLUnBjUmVzcG9uc2USEQoHcGF5bG9hZBgBIAEoDEgAEjEKBWVycm9yGAIgASgLMiAudGVhcmxlYWRzLmNvcmUudjEuRXJyb3JSZXNwb25zZUgAQggKBnJlc3VsdCJMCg1FcnJvclJlc3BvbnNlEioKBGNvZGUYASABKA4yHC50ZWFybGVhZHMuY29yZS52MS5FcnJvckNvZGUSDwoHbWVzc2FnZRgCIAEoCSrZAQoJRXJyb3JDb2RlEhoKFkVSUk9SX0NPREVfVU5TUEVDSUZJRUQQABIbChdFUlJPUl9DT0RFX0RFQ09ERV9FUlJPUhABEh8KG0VSUk9SX0NPREVfSU5WQUxJRF9BUkdVTUVOVBACEhcKE0VSUk9SX0NPREVfSU5URVJOQUwQAxIcChhFUlJPUl9DT0RFX1VOSU1QTEVNRU5URUQQBBIYChRFUlJPUl9DT0RFX05PVF9GT1VORBAFEiEKHUVSUk9SX0NPREVfUkVTT1VSQ0VfRVhIQVVTVEVEEAY6TwoTcmVxdWlyZV93ZWxsX2Zvcm1lZBIdLmdvb2dsZS5wcm90b2J1Zi5GaWVsZE9wdGlvbnMY0YYDIAEoCFIRcmVxdWlyZVdlbGxGb3JtZWRiBnByb3RvMw", [file_google_protobuf_descriptor]);
 
 /**
  * Generic RPC request envelope sent across the JS <-> WASM FFI boundary.
@@ -138,4 +140,14 @@ export enum ErrorCode {
  */
 export const ErrorCodeSchema: GenEnum<ErrorCode> = /*@__PURE__*/
   enumDesc(file_tearleads_core_v1_rpc, 0);
+
+/**
+ * Rejects strings containing lone UTF-16 surrogates in generated TypeScript
+ * clients before Protobuf UTF-8 encoding can silently replace them with
+ * U+FFFD and collapse distinct inputs into the same commitment.
+ *
+ * @generated from extension: bool require_well_formed = 50001;
+ */
+export const require_well_formed: GenExtension<FieldOptions, boolean> = /*@__PURE__*/
+  extDesc(file_tearleads_core_v1_rpc, 0);
 

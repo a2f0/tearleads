@@ -1,7 +1,7 @@
 import {
   type ContainerKeyingServiceClient,
   createContainerKeyingServiceClient,
-  createPqcServiceClient,
+  createPqcClient,
   type PqcServiceClient,
 } from "@tearleads/core";
 import {
@@ -234,7 +234,7 @@ async function prepare({
   transport,
 }: SuiteContext): Promise<readonly OperationSpec[]> {
   const keying = createContainerKeyingServiceClient(transport);
-  const pqc = createPqcServiceClient(transport);
+  const pqc = createPqcClient(transport);
   const scenario = await createKeyingScenario("benchmark-container");
   const signed = await createSignedContainerEvent({});
   const accessEvent = {

@@ -25,6 +25,9 @@ security-framework.workspace = true
 [target.'cfg(target_os = "linux")'.dependencies]
 secret-service.workspace = true
 
+[build-dependencies]
+serde_json.workspace = true
+
 [dev-dependencies]
 tearleads-proto = { path = "../tearleads-proto" }
 

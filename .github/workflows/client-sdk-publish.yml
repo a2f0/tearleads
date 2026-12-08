@@ -100,7 +100,7 @@ jobs:
         uses: jdx/mise-action@f5be966e4a917d54244728e6a5fdcd1d93a35e6c # v5.2.6
         with:
           version: 2026.11.8
-          install_args: rust aqua:WebAssembly/binaryen aqua:rustwasm/wasm-pack
+          install_args: rust aqua:WebAssembly/binaryen
           cache: false
 
       - name: Build @tearleads/core WASM

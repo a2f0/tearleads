@@ -2,6 +2,8 @@ syntax = "proto3";
 
 package tearleads.core.v1;
 
+import "tearleads/core/v1/rpc.proto";
+
 // Identity seed phrases (24-word English BIP-39 over 256 bits of entropy), the
 // identity keys they derive, and the identity bundle commitment.
 //
@@ -83,8 +85,8 @@ message DeriveIdentityKeyPairsResponse {
 // UTF-8 JSON array
 // `["tearleads.identity-link.v1",<identity_trust_domain>,<user_id>,"ML-DSA-87",<base64 signing key>,"ML-KEM-1024",<base64 encapsulation key>]`.
 message UserIdentityBundleFingerprintRequest {
-  string identity_trust_domain = 1;
-  string user_id = 2;
+  string identity_trust_domain = 1 [(require_well_formed) = true];
+  string user_id = 2 [(require_well_formed) = true];
   bytes signing_public_key = 3;
   bytes encapsulation_public_key = 4;
 }

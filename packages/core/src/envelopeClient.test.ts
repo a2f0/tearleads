@@ -1,13 +1,13 @@
 import { beforeAll, describe, expect, test } from "bun:test";
 import { create, toBinary } from "@bufbuild/protobuf";
 import { loadLocalWasmTransport } from "./bunLoader";
+import { createEnvelopeServiceClient } from "./generated/tearleads/core/v1/envelope_client";
 import { WrapDekResponseSchema } from "./generated/tearleads/core/v1/envelope_pb";
+import { createPqcServiceClient } from "./generated/tearleads/core/v1/pqc_client";
 import { RpcResponseSchema } from "./generated/tearleads/core/v1/rpc_pb";
 import {
   type CoreWasmTransport,
   createEnvelopeClient,
-  createEnvelopeServiceClient,
-  createPqcServiceClient,
   type EnvelopeServiceClient,
   ErrorCode,
   TearleadsCoreError,

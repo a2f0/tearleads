@@ -1,5 +1,5 @@
 import {
-  createIdentityServiceClient,
+  createIdentityClient,
   type IdentityServiceClient,
   SeedPhraseStatus,
 } from "@tearleads/core";
@@ -208,7 +208,7 @@ function identityKeySpecs(
 async function prepare(
   context: SuiteContext,
 ): Promise<readonly OperationSpec[]> {
-  const core = createIdentityServiceClient(context.transport);
+  const core = createIdentityClient(context.transport);
   const fx = prepareFixtures();
   checkSeedPhrases(core, fx);
   checkKeyPairs(core, fx);
