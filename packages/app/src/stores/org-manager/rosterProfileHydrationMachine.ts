@@ -1,3 +1,9 @@
+import {
+  RosterBindingsSource,
+  RosterHydrationEventKind,
+  RosterHydrationStatus,
+} from "@tearleads/core";
+import { getRustSliceViewModelClient } from "../../utils/rustViewModels";
 import type { RosterProfileBinding } from "./rosterProfileDisplayNames";
 
 type Bindings = ReadonlyArray<RosterProfileBinding>;
@@ -46,73 +52,169 @@ export type RosterProfileHydrationEvent =
   /** The pause after a busy refusal ended. */
   | { readonly type: "busyPauseEnded" };
 
-function running(attempt: number, bindings: Bindings): RosterProfileHydration {
-  return { status: "running", attempt, bindings, containersChanged: false };
-}
-
 export function initialRosterProfileHydration(
   isOrgAdmin: boolean,
 ): RosterProfileHydration {
   return isOrgAdmin ? { status: "idle" } : { status: "disabled" };
 }
 
-function onProfilesMissing(
-  state: RosterProfileHydration,
-  bindings: Bindings,
-): RosterProfileHydration {
-  if (bindings.length === 0) return state;
-  if (state.status === "idle") return running(0, bindings);
-  // Keep the latest list: profiles may have arrived while waiting. A busy
-  // pause keeps what its pass did not reach, so one load stays in its budget.
-  return state.status === "awaitingContainer"
-    ? { status: "awaitingContainer", bindings }
-    : state;
-}
-
-function onContainersChanged(
-  state: RosterProfileHydration,
-): RosterProfileHydration {
-  if (state.status === "awaitingContainer") {
-    return running(0, state.bindings);
+function encodeHydrationState(state: RosterProfileHydration): {
+  currentAttempt: number;
+  currentContainersChanged: boolean;
+  status: RosterHydrationStatus;
+} {
+  switch (state.status) {
+    case "disabled":
+      return {
+        currentAttempt: 0,
+        currentContainersChanged: false,
+        status: RosterHydrationStatus.DISABLED,
+      };
+    case "idle":
+      return {
+        currentAttempt: 0,
+        currentContainersChanged: false,
+        status: RosterHydrationStatus.IDLE,
+      };
+    case "awaitingContainer":
+      return {
+        currentAttempt: 0,
+        currentContainersChanged: false,
+        status: RosterHydrationStatus.AWAITING_CONTAINER,
+      };
+    case "running":
+      return {
+        currentAttempt: state.attempt,
+        currentContainersChanged: state.containersChanged,
+        status: RosterHydrationStatus.RUNNING,
+      };
+    case "waitingBusy":
+      return {
+        currentAttempt: state.attempt,
+        currentContainersChanged: false,
+        status: RosterHydrationStatus.WAITING_BUSY,
+      };
+    case "done":
+      return {
+        currentAttempt: 0,
+        currentContainersChanged: false,
+        status: RosterHydrationStatus.DONE,
+      };
   }
-  return state.status === "running"
-    ? { ...state, containersChanged: true }
-    : state;
 }
 
-function onContainerMissing(
+function encodeHydrationEvent(event: RosterProfileHydrationEvent): {
+  eventHasBindings: boolean;
+  eventKind: RosterHydrationEventKind;
+} {
+  switch (event.type) {
+    case "profilesMissing":
+      return {
+        eventHasBindings: event.bindings.length > 0,
+        eventKind: RosterHydrationEventKind.PROFILES_MISSING,
+      };
+    case "containersChanged":
+      return {
+        eventHasBindings: false,
+        eventKind: RosterHydrationEventKind.CONTAINERS_CHANGED,
+      };
+    case "containerMissing":
+      return {
+        eventHasBindings: false,
+        eventKind: RosterHydrationEventKind.CONTAINER_MISSING,
+      };
+    case "finished":
+      return {
+        eventHasBindings: false,
+        eventKind: RosterHydrationEventKind.FINISHED,
+      };
+    case "busy":
+      return {
+        eventHasBindings: event.bindings.length > 0,
+        eventKind: RosterHydrationEventKind.BUSY,
+      };
+    case "busyPauseEnded":
+      return {
+        eventHasBindings: false,
+        eventKind: RosterHydrationEventKind.BUSY_PAUSE_ENDED,
+      };
+  }
+}
+
+function resolveHydrationBindings(
   state: RosterProfileHydration,
-): RosterProfileHydration {
-  if (state.status !== "running") return state;
-  return state.containersChanged
-    ? running(state.attempt + 1, state.bindings)
-    : { status: "awaitingContainer", bindings: state.bindings };
+  event: RosterProfileHydrationEvent,
+  source: RosterBindingsSource,
+): Bindings {
+  if (
+    source === RosterBindingsSource.USE_EVENT &&
+    (event.type === "profilesMissing" || event.type === "busy")
+  ) {
+    return event.bindings;
+  }
+  if (
+    source === RosterBindingsSource.KEEP_STATE &&
+    (state.status === "awaitingContainer" ||
+      state.status === "running" ||
+      state.status === "waitingBusy")
+  ) {
+    return state.bindings;
+  }
+  throw new Error("Roster profile hydration transition missing bindings");
 }
 
 export function transitionRosterProfileHydration(
   state: RosterProfileHydration,
   event: RosterProfileHydrationEvent,
 ): RosterProfileHydration {
-  switch (event.type) {
-    case "profilesMissing":
-      return onProfilesMissing(state, event.bindings);
-    case "containersChanged":
-      return onContainersChanged(state);
-    case "containerMissing":
-      return onContainerMissing(state);
-    case "finished":
-      return state.status === "running" ? { status: "done" } : state;
-    case "busy":
-      return state.status === "running"
-        ? {
-            status: "waitingBusy",
-            attempt: state.attempt,
-            bindings: event.bindings,
-          }
-        : state;
-    case "busyPauseEnded":
-      return state.status === "waitingBusy"
-        ? running(state.attempt + 1, state.bindings)
-        : state;
+  const response =
+    getRustSliceViewModelClient().transitionRosterProfileHydration({
+      ...encodeHydrationState(state),
+      ...encodeHydrationEvent(event),
+    });
+  if (!response.changed) {
+    return state;
+  }
+  switch (response.status) {
+    case RosterHydrationStatus.DISABLED:
+      return { status: "disabled" };
+    case RosterHydrationStatus.IDLE:
+      return { status: "idle" };
+    case RosterHydrationStatus.DONE:
+      return { status: "done" };
+    case RosterHydrationStatus.AWAITING_CONTAINER:
+      return {
+        bindings: resolveHydrationBindings(
+          state,
+          event,
+          response.bindingsSource,
+        ),
+        status: "awaitingContainer",
+      };
+    case RosterHydrationStatus.RUNNING:
+      return {
+        attempt: response.attempt,
+        bindings: resolveHydrationBindings(
+          state,
+          event,
+          response.bindingsSource,
+        ),
+        containersChanged: response.containersChanged,
+        status: "running",
+      };
+    case RosterHydrationStatus.WAITING_BUSY:
+      return {
+        attempt: response.attempt,
+        bindings: resolveHydrationBindings(
+          state,
+          event,
+          response.bindingsSource,
+        ),
+        status: "waitingBusy",
+      };
+    default:
+      throw new Error(
+        `Unexpected roster profile hydration status: ${response.status}`,
+      );
   }
 }

@@ -1,4 +1,6 @@
 import type { OrganizationDirectoryAndGroups } from "@tearleads/client-sdk";
+import { OrgRosterNamesEventKind, OrgRosterNamesStatus } from "@tearleads/core";
+import { getRustSliceViewModelClient } from "../../utils/rustViewModels";
 
 export type OrganizationDirectory = OrganizationDirectoryAndGroups["directory"];
 
@@ -40,48 +42,79 @@ export type OrganizationRosterNamesEvent =
 export const INACTIVE_ORGANIZATION_ROSTER_NAMES: OrganizationRosterNamesState =
   { status: "inactive" };
 
-function holdsScope(
+function encodeRosterNamesStatus(
   state: OrganizationRosterNamesState,
-  scopeKey: string,
-): boolean {
-  return state.status !== "inactive" && state.scopeKey === scopeKey;
+): OrgRosterNamesStatus {
+  switch (state.status) {
+    case "inactive":
+      return OrgRosterNamesStatus.INACTIVE;
+    case "loading":
+      return OrgRosterNamesStatus.LOADING;
+    case "failed":
+      return OrgRosterNamesStatus.FAILED;
+    case "ready":
+      return OrgRosterNamesStatus.READY;
+  }
+}
+
+function encodeRosterNamesEventKind(
+  event: OrganizationRosterNamesEvent,
+): OrgRosterNamesEventKind {
+  switch (event.type) {
+    case "scopeChanged":
+      return OrgRosterNamesEventKind.SCOPE_CHANGED;
+    case "loaded":
+      return OrgRosterNamesEventKind.LOADED;
+    case "failed":
+      return OrgRosterNamesEventKind.FAILED;
+  }
 }
 
 /**
- * The one place the roster's load state changes. A reload within the scope
- * (a read-model revision or a changed profile document) keeps the roster on
- * screen until it lands, and a failed reload keeps it rather than dropping
- * every name.
+ * The one place the roster's load state changes, backed by
+ * `tearleads-viewmodels`. A reload within the scope (a read-model revision or
+ * a changed profile document) keeps the roster on screen until it lands, and a
+ * failed reload keeps it rather than dropping every name.
  */
 export function transitionOrganizationRosterNames(
   state: OrganizationRosterNamesState,
   event: OrganizationRosterNamesEvent,
 ): OrganizationRosterNamesState {
-  switch (event.type) {
-    case "scopeChanged":
-      if (event.scopeKey === null) {
-        return INACTIVE_ORGANIZATION_ROSTER_NAMES;
+  const response =
+    getRustSliceViewModelClient().transitionOrganizationRosterNames({
+      currentScopeKey: state.status === "inactive" ? "" : state.scopeKey,
+      eventHasDirectory: event.type === "loaded" && event.directory !== null,
+      eventKind: encodeRosterNamesEventKind(event),
+      eventScopeKey: event.scopeKey ?? undefined,
+      status: encodeRosterNamesStatus(state),
+    });
+  if (!response.changed) {
+    return state;
+  }
+  switch (response.status) {
+    case OrgRosterNamesStatus.INACTIVE:
+      return INACTIVE_ORGANIZATION_ROSTER_NAMES;
+    case OrgRosterNamesStatus.LOADING:
+      return { scopeKey: response.scopeKey, status: "loading" };
+    case OrgRosterNamesStatus.FAILED:
+      return { scopeKey: response.scopeKey, status: "failed" };
+    case OrgRosterNamesStatus.READY:
+      if (
+        !response.useEventPayload ||
+        event.type !== "loaded" ||
+        event.directory === null
+      ) {
+        throw new Error("Organization roster names ready missing directory");
       }
-      return holdsScope(state, event.scopeKey)
-        ? state
-        : { scopeKey: event.scopeKey, status: "loading" };
-    case "loaded":
-      if (!holdsScope(state, event.scopeKey)) {
-        return state;
-      }
-      // No directory yet is still waiting for the read model, so a failure
-      // that follows is reported rather than dropped as a reload's.
-      return event.directory === null
-        ? { scopeKey: event.scopeKey, status: "loading" }
-        : {
-            directory: event.directory,
-            names: event.names,
-            scopeKey: event.scopeKey,
-            status: "ready",
-          };
-    case "failed":
-      return state.status === "loading" && state.scopeKey === event.scopeKey
-        ? { scopeKey: event.scopeKey, status: "failed" }
-        : state;
+      return {
+        directory: event.directory,
+        names: event.names,
+        scopeKey: response.scopeKey,
+        status: "ready",
+      };
+    default:
+      throw new Error(
+        `Unexpected organization roster names status: ${response.status}`,
+      );
   }
 }

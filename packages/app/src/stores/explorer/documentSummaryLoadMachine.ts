@@ -1,4 +1,6 @@
 import type { DocumentSummary } from "@tearleads/client-sdk";
+import { DocSummaryLoadEventKind, DocSummaryLoadStatus } from "@tearleads/core";
+import { getRustSliceViewModelClient } from "../../utils/rustViewModels";
 
 /**
  * The summary of a document a route names by local id, tagged with the load
@@ -43,11 +45,102 @@ export function initialDocumentSummaryLoad(
     : { documentSummary: known, status: "loaded" };
 }
 
+function encodeSummaryLoadState(state: DocumentSummaryLoadState): {
+  currentMessage: string;
+  currentRequest: number;
+  status: DocSummaryLoadStatus;
+} {
+  switch (state.status) {
+    case "loading":
+      return {
+        currentMessage: "",
+        currentRequest: state.request,
+        status: DocSummaryLoadStatus.LOADING,
+      };
+    case "loaded":
+      return {
+        currentMessage: "",
+        currentRequest: 0,
+        status: DocSummaryLoadStatus.LOADED,
+      };
+    case "missing":
+      return {
+        currentMessage: "",
+        currentRequest: state.request,
+        status: DocSummaryLoadStatus.MISSING,
+      };
+    case "failed":
+      return {
+        currentMessage: state.message,
+        currentRequest: state.request,
+        status: DocSummaryLoadStatus.FAILED,
+      };
+  }
+}
+
+function encodeSummaryLoadEvent(
+  state: DocumentSummaryLoadState,
+  event: DocumentSummaryLoadEvent,
+): {
+  eventHasSummary: boolean;
+  eventKind: DocSummaryLoadEventKind;
+  eventMessage: string;
+  eventRequest: number;
+  eventSameSummary: boolean;
+} {
+  switch (event.type) {
+    case "known":
+      return {
+        eventHasSummary: true,
+        eventKind: DocSummaryLoadEventKind.KNOWN,
+        eventMessage: "",
+        eventRequest: 0,
+        eventSameSummary:
+          state.status === "loaded" &&
+          state.documentSummary === event.documentSummary,
+      };
+    case "load-started":
+      return {
+        eventHasSummary: false,
+        eventKind: DocSummaryLoadEventKind.LOAD_STARTED,
+        eventMessage: "",
+        eventRequest: event.request,
+        eventSameSummary: false,
+      };
+    case "load-finished":
+      return {
+        eventHasSummary: event.documentSummary !== null,
+        eventKind: DocSummaryLoadEventKind.LOAD_FINISHED,
+        eventMessage: "",
+        eventRequest: event.request,
+        eventSameSummary: false,
+      };
+    case "load-failed":
+      return {
+        eventHasSummary: false,
+        eventKind: DocSummaryLoadEventKind.LOAD_FAILED,
+        eventMessage: event.message,
+        eventRequest: event.request,
+        eventSameSummary: false,
+      };
+  }
+}
+
+function resolveEventSummary(event: DocumentSummaryLoadEvent): DocumentSummary {
+  if (event.type === "known") {
+    return event.documentSummary;
+  }
+  if (event.type === "load-finished" && event.documentSummary !== null) {
+    return event.documentSummary;
+  }
+  throw new Error("Document summary load transitioned to loaded without data");
+}
+
 /**
- * Pure transition; returns the same reference for ignored events. Only the
- * newest load may finish or fail. A load that starts while the summary is
- * `missing` stays `missing` until it answers, so retrying does not flash a
- * loading state.
+ * Pure transition backed by `tearleads-viewmodels`; returns the same reference
+ * for ignored events. Only the newest load may finish or fail. A load that
+ * starts while the summary is `missing` stays `missing` until it answers, so
+ * retrying does not flash a loading state.
  *
  * | state \ event | known  | load-started        | load-finished (request) | load-failed (request) |
  * | ------------- | ------ | ------------------- | ----------------------- | --------------------- |
@@ -60,36 +153,32 @@ export function transitionDocumentSummaryLoad(
   state: DocumentSummaryLoadState,
   event: DocumentSummaryLoadEvent,
 ): DocumentSummaryLoadState {
-  switch (event.type) {
-    case "known":
-      return state.status === "loaded" &&
-        state.documentSummary === event.documentSummary
-        ? state
-        : { documentSummary: event.documentSummary, status: "loaded" };
-    case "load-started":
-      return state.status === "missing"
-        ? { request: event.request, status: "missing" }
-        : { request: event.request, status: "loading" };
-    case "load-finished":
-      if (!awaits(state, event.request)) return state;
-      return event.documentSummary === null
-        ? { request: event.request, status: "missing" }
-        : { documentSummary: event.documentSummary, status: "loaded" };
-    case "load-failed":
-      return awaits(state, event.request)
-        ? { message: event.message, request: event.request, status: "failed" }
-        : state;
-    default: {
-      const exhaustive: never = event;
-      return exhaustive;
-    }
+  const response = getRustSliceViewModelClient().transitionDocumentSummaryLoad({
+    ...encodeSummaryLoadState(state),
+    ...encodeSummaryLoadEvent(state, event),
+  });
+  if (!response.changed) {
+    return state;
   }
-}
-
-/** Whether the state is waiting on this exact load. */
-function awaits(state: DocumentSummaryLoadState, request: number): boolean {
-  return (
-    (state.status === "loading" || state.status === "missing") &&
-    state.request === request
-  );
+  switch (response.status) {
+    case DocSummaryLoadStatus.LOADING:
+      return { request: response.request, status: "loading" };
+    case DocSummaryLoadStatus.LOADED:
+      return {
+        documentSummary: resolveEventSummary(event),
+        status: "loaded",
+      };
+    case DocSummaryLoadStatus.MISSING:
+      return { request: response.request, status: "missing" };
+    case DocSummaryLoadStatus.FAILED:
+      return {
+        message: response.message,
+        request: response.request,
+        status: "failed",
+      };
+    default:
+      throw new Error(
+        `Unexpected document summary load status: ${response.status}`,
+      );
+  }
 }

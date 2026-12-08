@@ -1,3 +1,10 @@
+import {
+  QueueReadLoopEventKind,
+  QueueReadLoopRerun,
+  QueueReadLoopStatus,
+} from "@tearleads/core";
+import { getRustSliceViewModelClient } from "../../utils/rustViewModels";
+
 /**
  * When a queue-read store reads its SDK queue: one read at a time, with
  * requests that arrive mid-read coalesced into one follow-up.
@@ -35,12 +42,93 @@ export const IDLE_QUEUE_READ_LOOP: QueueReadLoopState = {
   status: "idle",
 };
 
-function startRead(state: QueueReadLoopState): QueueReadLoopState {
-  return { reads: state.reads + 1, rerun: "none", status: "reading" };
+function encodeLoopRerun(rerun: "none" | "soon" | "now"): QueueReadLoopRerun {
+  switch (rerun) {
+    case "none":
+      return QueueReadLoopRerun.NONE;
+    case "soon":
+      return QueueReadLoopRerun.SOON;
+    case "now":
+      return QueueReadLoopRerun.NOW;
+  }
+}
+
+function decodeLoopRerun(rerun: QueueReadLoopRerun): "none" | "soon" | "now" {
+  switch (rerun) {
+    case QueueReadLoopRerun.NONE:
+      return "none";
+    case QueueReadLoopRerun.SOON:
+      return "soon";
+    case QueueReadLoopRerun.NOW:
+      return "now";
+    default:
+      throw new Error(`Unexpected queue read loop rerun: ${rerun}`);
+  }
+}
+
+function encodeLoopState(state: QueueReadLoopState): {
+  currentReads: number;
+  currentRerun: QueueReadLoopRerun;
+  status: QueueReadLoopStatus;
+} {
+  switch (state.status) {
+    case "idle":
+      return {
+        currentReads: state.reads,
+        currentRerun: QueueReadLoopRerun.NONE,
+        status: QueueReadLoopStatus.IDLE,
+      };
+    case "waiting":
+      return {
+        currentReads: state.reads,
+        currentRerun: QueueReadLoopRerun.NONE,
+        status: QueueReadLoopStatus.WAITING,
+      };
+    case "reading":
+      return {
+        currentReads: state.reads,
+        currentRerun: encodeLoopRerun(state.rerun),
+        status: QueueReadLoopStatus.READING,
+      };
+  }
+}
+
+function encodeLoopEvent(event: QueueReadLoopEvent): {
+  eventImmediate: boolean;
+  eventKind: QueueReadLoopEventKind;
+  eventWatched: boolean;
+} {
+  switch (event.type) {
+    case "requested":
+      return {
+        eventImmediate: event.immediate,
+        eventKind: QueueReadLoopEventKind.REQUESTED,
+        eventWatched: false,
+      };
+    case "delay-elapsed":
+      return {
+        eventImmediate: false,
+        eventKind: QueueReadLoopEventKind.DELAY_ELAPSED,
+        eventWatched: false,
+      };
+    case "read-settled":
+      return {
+        eventImmediate: false,
+        eventKind: QueueReadLoopEventKind.READ_SETTLED,
+        eventWatched: event.watched,
+      };
+    case "unwatched":
+      return {
+        eventImmediate: false,
+        eventKind: QueueReadLoopEventKind.UNWATCHED,
+        eventWatched: false,
+      };
+  }
 }
 
 /**
- * Pure transition; returns the same reference for ignored events.
+ * Pure transition backed by `tearleads-viewmodels`; returns the same reference
+ * for ignored events.
  *
  * | state \ event | requested (immediate) | requested (later) | delay-elapsed | read-settled (watched)       | unwatched  |
  * | ------------- | --------------------- | ----------------- | ------------- | ---------------------------- | ---------- |
@@ -52,51 +140,25 @@ export function transitionQueueReadLoop(
   state: QueueReadLoopState,
   event: QueueReadLoopEvent,
 ): QueueReadLoopState {
-  switch (event.type) {
-    case "requested":
-      return onRequested(state, event.immediate);
-    case "delay-elapsed":
-      return state.status === "waiting" ? startRead(state) : state;
-    case "read-settled":
-      return onReadSettled(state, event.watched);
-    case "unwatched":
-      return onUnwatched(state);
-    default: {
-      const exhaustive: never = event;
-      return exhaustive;
-    }
+  const response = getRustSliceViewModelClient().transitionQueueReadLoop({
+    ...encodeLoopState(state),
+    ...encodeLoopEvent(event),
+  });
+  if (!response.changed) {
+    return state;
   }
-}
-
-function onRequested(
-  state: QueueReadLoopState,
-  immediate: boolean,
-): QueueReadLoopState {
-  if (state.status === "reading") {
-    const rerun = immediate || state.rerun === "now" ? "now" : "soon";
-    return rerun === state.rerun ? state : { ...state, rerun };
+  switch (response.status) {
+    case QueueReadLoopStatus.IDLE:
+      return { reads: response.reads, status: "idle" };
+    case QueueReadLoopStatus.WAITING:
+      return { reads: response.reads, status: "waiting" };
+    case QueueReadLoopStatus.READING:
+      return {
+        reads: response.reads,
+        rerun: decodeLoopRerun(response.rerun),
+        status: "reading",
+      };
+    default:
+      throw new Error(`Unexpected queue read loop status: ${response.status}`);
   }
-  if (immediate) return startRead(state);
-  return state.status === "waiting"
-    ? state
-    : { reads: state.reads, status: "waiting" };
-}
-
-function onReadSettled(
-  state: QueueReadLoopState,
-  watched: boolean,
-): QueueReadLoopState {
-  if (state.status !== "reading") return state;
-  if (!watched || state.rerun === "none")
-    return { reads: state.reads, status: "idle" };
-  return state.rerun === "now"
-    ? startRead(state)
-    : { reads: state.reads, status: "waiting" };
-}
-
-function onUnwatched(state: QueueReadLoopState): QueueReadLoopState {
-  if (state.status === "waiting") return { reads: state.reads, status: "idle" };
-  return state.status === "reading" && state.rerun !== "none"
-    ? { ...state, rerun: "none" }
-    : state;
 }

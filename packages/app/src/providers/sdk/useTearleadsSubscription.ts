@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import type { VersionedSliceSnapshot } from "../../utils/rustViewModels";
 
 export function useTearleadsStoreSnapshot<TSnapshot>(store: {
   readonly snapshot: TSnapshot;
@@ -23,4 +24,15 @@ export function useTearleadsExternalStoreSnapshot<TSnapshot>(store: {
   subscribe(listener: () => void): () => void;
 }): TSnapshot {
   return useTearleadsExternalValue(store.subscribe, store.getSnapshot);
+}
+
+/**
+ * React `useSyncExternalStore` adapter over a slice-scoped Rust ViewModel
+ * store returning `{ revision, state }`.
+ */
+export function useRustSliceSnapshot<TState>(store: {
+  getVersionedSnapshot(): VersionedSliceSnapshot<TState>;
+  subscribe(listener: () => void): () => void;
+}): VersionedSliceSnapshot<TState> {
+  return useTearleadsExternalValue(store.subscribe, store.getVersionedSnapshot);
 }

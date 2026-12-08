@@ -1,3 +1,10 @@
+import {
+  AttributionPreviousSource,
+  AttributionReadEventKind,
+  AttributionReadStatus,
+} from "@tearleads/core";
+import { getRustSliceViewModelClient } from "../../utils/rustViewModels";
+
 /** One attribution read's request: a document, and the scope it is read in. */
 export interface AttributionReadRequest {
   readonly documentId: string;
@@ -86,14 +93,50 @@ function latestResultInScope<Result>(
   }
 }
 
-/** What a new read in `scope` follows, given what `state` holds. */
-function priorInScope<Result>(
+function encodeAttributionStatus<Result>(
   state: AttributionReadState<Result>,
-  scope: object,
-): AttributionReadPrior<Result> {
-  return hasSettledInScope(state, scope)
-    ? { kind: "settled", previous: latestResultInScope(state, scope) }
-    : FIRST_READ;
+): AttributionReadStatus {
+  switch (state.status) {
+    case "idle":
+      return AttributionReadStatus.IDLE;
+    case "loading":
+      return AttributionReadStatus.LOADING;
+    case "unavailable":
+      return AttributionReadStatus.UNAVAILABLE;
+    case "ready":
+      return AttributionReadStatus.READY;
+  }
+}
+
+function encodeAttributionEventKind<Result>(
+  event: AttributionReadEvent<Result>,
+): AttributionReadEventKind {
+  switch (event.type) {
+    case "request":
+      return AttributionReadEventKind.REQUEST;
+    case "failed":
+      return AttributionReadEventKind.FAILED;
+    case "loaded":
+      return AttributionReadEventKind.LOADED;
+  }
+}
+
+function resolvePreviousResult<Result>(
+  state: AttributionReadState<Result>,
+  source: AttributionPreviousSource,
+): Result | null {
+  if (source === AttributionPreviousSource.STATE_RESULT) {
+    return state.status === "ready" ? state.result : null;
+  }
+  if (source === AttributionPreviousSource.STATE_PREVIOUS) {
+    if (state.status === "loading" && state.prior.kind === "settled") {
+      return state.prior.previous;
+    }
+    if (state.status === "unavailable") {
+      return state.previous;
+    }
+  }
+  return null;
 }
 
 // Request identity, not just document id, rejects old completions after a
@@ -104,31 +147,54 @@ export function transitionAttributionRead<Result>(
   state: AttributionReadState<Result>,
   event: AttributionReadEvent<Result>,
 ): AttributionReadState<Result> {
-  switch (event.type) {
-    case "request":
-      return event.request
-        ? {
-            status: "loading",
-            request: event.request,
-            prior: priorInScope(state, event.request.scope),
-          }
-        : { status: "idle" };
-    case "failed":
-    case "loaded":
-      if (state.status !== "loading" || state.request !== event.request) {
-        return state;
+  const eventRequest = event.request;
+  const response = getRustSliceViewModelClient().transitionAttributionRead({
+    currentPriorSettled:
+      state.status === "loading" && state.prior.kind === "settled",
+    eventHasRequest: eventRequest !== null,
+    eventKind: encodeAttributionEventKind(event),
+    eventSameRequest:
+      state.status !== "idle" &&
+      eventRequest !== null &&
+      state.request === eventRequest,
+    eventSameScope:
+      state.status !== "idle" &&
+      eventRequest !== null &&
+      state.request.scope === eventRequest.scope,
+    status: encodeAttributionStatus(state),
+  });
+  if (!response.changed) {
+    return state;
+  }
+  if (response.status === AttributionReadStatus.IDLE) {
+    return { status: "idle" };
+  }
+  if (!response.useEventRequest || eventRequest === null) {
+    throw new Error("Attribution read transition missing request");
+  }
+  const previous = resolvePreviousResult(state, response.previousSource);
+  switch (response.status) {
+    case AttributionReadStatus.LOADING:
+      return {
+        prior: response.nextPriorSettled
+          ? { kind: "settled", previous }
+          : FIRST_READ,
+        request: eventRequest,
+        status: "loading",
+      };
+    case AttributionReadStatus.UNAVAILABLE:
+      return { previous, request: eventRequest, status: "unavailable" };
+    case AttributionReadStatus.READY:
+      if (!response.useEventResult || event.type !== "loaded") {
+        throw new Error("Attribution read ready transition missing result");
       }
-      return event.type === "failed"
-        ? {
-            status: "unavailable",
-            request: event.request,
-            previous: latestResultInScope(state, event.request.scope),
-          }
-        : { status: "ready", request: event.request, result: event.result };
-    default: {
-      const exhaustive: never = event;
-      return exhaustive;
-    }
+      return {
+        request: eventRequest,
+        result: event.result,
+        status: "ready",
+      };
+    default:
+      throw new Error(`Unexpected attribution read status: ${response.status}`);
   }
 }
 

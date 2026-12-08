@@ -4,6 +4,9 @@ mod documents;
 mod documents_machines;
 mod runtime;
 mod runtime_connection;
+mod slices;
+mod slices_history;
+mod slices_queues;
 mod viewmodel;
 
 use tearleads_proto::DecodeError;
@@ -33,6 +36,7 @@ pub(crate) fn route_rpc(method: &str, payload: &[u8]) -> Result<Vec<u8>, ViewMod
     route_viewmodel_services!(method, payload;
         dispatch_document_projector_service => documents::DocumentProjectorHandler,
         dispatch_runtime_view_model_service => runtime::RuntimeViewModelHandler,
+        dispatch_slice_view_model_service => slices::SliceViewModelHandler,
         dispatch_view_model_service => viewmodel::ViewModelHandler,
     );
 

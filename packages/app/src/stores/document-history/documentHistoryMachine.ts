@@ -3,6 +3,12 @@ import type {
   DocumentHistoryChange,
   DocumentHistoryView,
 } from "@tearleads/client-sdk";
+import {
+  DocHistoryEventKind,
+  DocHistorySource,
+  DocHistoryStatus,
+} from "@tearleads/core";
+import { getRustSliceViewModelClient } from "../../utils/rustViewModels";
 
 /** One replayed stop: the document as it was, and what that stop changed. */
 export interface ShownDocumentHistoryStop {
@@ -122,156 +128,249 @@ export function localDocumentHistory(
   return state.source === "signed" ? state.local : state.history;
 }
 
-/** A history as it first appears: on its newest stop, not yet replayed. */
-function onNewestStop(history: DocumentHistory) {
-  return {
-    history,
-    playing: false,
-    selectedIndex: history.stops.length - 1,
-    shown: null,
+function encodeHistoryState(state: DocumentHistoryState): {
+  currentLocalStopsLen: number;
+  currentMessage: string;
+  currentNewerAvailable: boolean;
+  currentPlaying: boolean;
+  currentRun: number;
+  currentSelectedIndex: number;
+  currentShownIndex: number | undefined;
+  currentSource: DocHistorySource;
+  currentStopsLen: number;
+  status: DocHistoryStatus;
+} {
+  const base = {
+    currentLocalStopsLen: 0,
+    currentMessage: "",
+    currentNewerAvailable: false,
+    currentPlaying: false,
+    currentRun: state.run,
+    currentSelectedIndex: 0,
+    currentShownIndex: undefined,
+    currentSource: DocHistorySource.UNSPECIFIED,
+    currentStopsLen: 0,
   };
-}
-
-function clampIndex(state: ReadyState, index: number): number {
-  if (!Number.isFinite(index)) return state.selectedIndex;
-  return Math.min(lastIndex(state), Math.max(0, Math.round(index)));
-}
-
-/** Move to a stop the user chose. Choosing a stop always stops playback. */
-function select(state: ReadyState, index: number): ReadyState {
-  const selectedIndex = clampIndex(state, index);
-  return selectedIndex === state.selectedIndex && !state.playing
-    ? state
-    : { ...state, playing: false, selectedIndex };
-}
-
-function togglePlay(state: ReadyState): ReadyState {
-  if (state.playing) return { ...state, playing: false };
-  const last = lastIndex(state);
-  if (last === 0) return state;
-  // Playing from the newest stop starts over from the oldest.
-  return {
-    ...state,
-    playing: true,
-    selectedIndex: state.selectedIndex === last ? 0 : state.selectedIndex,
-  };
-}
-
-function tick(state: ReadyState): ReadyState {
-  // Wait for the stop on screen to catch up before advancing again.
-  if (!state.playing || state.shown?.index !== state.selectedIndex) {
-    return state;
+  switch (state.status) {
+    case "loading":
+      return { ...base, status: DocHistoryStatus.LOADING };
+    case "unavailable":
+      return { ...base, status: DocHistoryStatus.UNAVAILABLE };
+    case "failed":
+      return {
+        ...base,
+        currentMessage: state.message,
+        status: DocHistoryStatus.FAILED,
+      };
+    case "ready":
+      return {
+        ...base,
+        currentLocalStopsLen:
+          state.source === "signed" ? state.local.stops.length : 0,
+        currentNewerAvailable: state.newerAvailable,
+        currentPlaying: state.playing,
+        currentSelectedIndex: state.selectedIndex,
+        currentShownIndex: state.shown?.index,
+        currentSource:
+          state.source === "signed"
+            ? DocHistorySource.SIGNED
+            : DocHistorySource.LOCAL,
+        currentStopsLen: state.history.stops.length,
+        status: DocHistoryStatus.READY,
+      };
   }
-  const selectedIndex = state.selectedIndex + 1;
-  const last = lastIndex(state);
-  return selectedIndex >= last
-    ? { ...state, playing: false, selectedIndex: last }
-    : { ...state, selectedIndex };
 }
 
-function transitionReady(
-  state: ReadyState,
+function encodeHistoryEvent(
+  state: DocumentHistoryState,
   event: DocumentHistoryEvent,
-): DocumentHistoryState {
+) {
+  const base = {
+    eventDelta: 0,
+    eventHasHistory: false,
+    eventIndex: 0,
+    eventMessage: "",
+    eventRun: 0,
+    eventSameHistory: false,
+    eventShownIndex: 0,
+    eventStopsLen: 0,
+  };
   switch (event.type) {
+    case "open-started":
+      return {
+        ...base,
+        eventKind: DocHistoryEventKind.OPEN_STARTED,
+        eventRun: event.run,
+      };
+    case "opened":
+      return {
+        ...base,
+        eventHasHistory: event.history !== null,
+        eventKind: DocHistoryEventKind.OPENED,
+        eventRun: event.run,
+        eventStopsLen: event.history?.stops.length ?? 0,
+      };
+    case "open-failed":
+      return {
+        ...base,
+        eventKind: DocHistoryEventKind.OPEN_FAILED,
+        eventMessage: event.message,
+        eventRun: event.run,
+      };
     case "seeked":
-      return select(state, event.index);
+      return {
+        ...base,
+        eventIndex: event.index,
+        eventKind: DocHistoryEventKind.SEEKED,
+      };
     case "stepped":
-      return select(state, state.selectedIndex + event.delta);
+      return {
+        ...base,
+        eventDelta: event.delta,
+        eventKind: DocHistoryEventKind.STEPPED,
+      };
     case "play-toggled":
-      return togglePlay(state);
+      return { ...base, eventKind: DocHistoryEventKind.PLAY_TOGGLED };
     case "tick":
-      return tick(state);
+      return { ...base, eventKind: DocHistoryEventKind.TICK };
     case "shown":
-      return event.history === state.history &&
-        event.stop.index === state.selectedIndex
-        ? { ...state, shown: event.stop }
-        : state;
+      return {
+        ...base,
+        eventKind: DocHistoryEventKind.SHOWN,
+        eventSameHistory:
+          state.status === "ready" && event.history === state.history,
+        eventShownIndex: event.stop.index,
+      };
     case "replay-failed":
-      return event.history === state.history
-        ? { message: event.message, run: state.run, status: "failed" }
-        : state;
+      return {
+        ...base,
+        eventKind: DocHistoryEventKind.REPLAY_FAILED,
+        eventMessage: event.message,
+        eventSameHistory:
+          state.status === "ready" && event.history === state.history,
+      };
     case "newer-found":
-      return event.run === state.run && !state.newerAvailable
-        ? { ...state, newerAvailable: true }
-        : state;
+      return {
+        ...base,
+        eventKind: DocHistoryEventKind.NEWER_FOUND,
+        eventRun: event.run,
+      };
     case "signed-shown":
-      // A signed replay with no stops has nothing to put on screen.
-      return state.source === "local" && event.signed.stops.length > 0
-        ? {
-            ...onNewestStop(event.signed),
-            local: state.history,
-            newerAvailable: state.newerAvailable,
-            run: state.run,
-            source: "signed",
-            status: "ready",
-          }
-        : state;
+      return {
+        ...base,
+        eventKind: DocHistoryEventKind.SIGNED_SHOWN,
+        eventStopsLen: event.signed.stops.length,
+      };
     case "local-shown":
-      return state.source === "signed"
-        ? {
-            ...onNewestStop(state.local),
-            newerAvailable: state.newerAvailable,
-            run: state.run,
-            source: "local",
-            status: "ready",
-          }
-        : state;
-    default:
-      return state;
+      return { ...base, eventKind: DocHistoryEventKind.LOCAL_SHOWN };
   }
+}
+
+function resolveShownStop(
+  state: DocumentHistoryState,
+  event: DocumentHistoryEvent,
+  clearShown: boolean,
+  useEventShown: boolean,
+): ShownDocumentHistoryStop | null {
+  if (clearShown) return null;
+  if (useEventShown && event.type === "shown") return event.stop;
+  return state.status === "ready" ? state.shown : null;
+}
+
+function resolveReadyHistory(
+  state: DocumentHistoryState,
+  event: DocumentHistoryEvent,
+  useEventHistory: boolean,
+  restoreLocalToHistory: boolean,
+): DocumentHistory {
+  if (useEventHistory) {
+    if (event.type === "opened" && event.history !== null) return event.history;
+    if (event.type === "signed-shown") return event.signed;
+  }
+  if (
+    restoreLocalToHistory &&
+    state.status === "ready" &&
+    state.source === "signed"
+  ) {
+    return state.local;
+  }
+  if (state.status === "ready") {
+    return state.history;
+  }
+  throw new Error("Document history ready transition missing history handle");
+}
+
+function resolveLocalHandle(
+  state: DocumentHistoryState,
+  moveHistoryToLocal: boolean,
+): DocumentHistory {
+  if (moveHistoryToLocal && state.status === "ready") {
+    return state.history;
+  }
+  if (state.status === "ready" && state.source === "signed") {
+    return state.local;
+  }
+  throw new Error("Signed document history transition missing local capture");
 }
 
 /**
- * Pure transition; returns the same reference for ignored events so React
- * skips the re-render. Only the current run may finish an open or report
- * newer edits, and a stop is shown, or fails the replay, only when it was
- * replayed from the history on screen. The caller closes this device's
- * capture when the state it gets back no longer holds it. A signed replay is
- * never this machine's to close: whoever asked for it to be shown owns it,
- * and must take it off screen (`local-shown`, or a reopen) before closing it.
- *
- * | state \ event  | open-started | opened (run)         | open-failed (run) | seeked / stepped | play-toggled | tick      | shown (history) | replay-failed (history) | newer-found (run) | signed-shown   | local-shown    |
- * | -------------- | ------------ | -------------------- | ----------------- | ---------------- | ------------ | --------- | --------------- | ----------------------- | ----------------- | -------------- | -------------- |
- * | loading        | loading      | ready or unavailable | failed            | (same)           | (same)       | (same)    | (same)          | (same)                  | (same)            | (same)         | (same)         |
- * | unavailable    | loading      | (same)               | (same)            | (same)           | (same)       | (same)    | (same)          | (same)                  | (same)            | (same)         | (same)         |
- * | failed         | loading      | (same)               | (same)            | (same)           | (same)       | (same)    | (same)          | (same)                  | (same)            | (same)         | (same)         |
- * | ready (local)  | loading      | (same)               | (same)            | stop selected    | play / pause | next stop | stop on screen  | failed                  | newerAvailable    | ready (signed) | (same)         |
- * | ready (signed) | loading      | (same)               | (same)            | stop selected    | play / pause | next stop | stop on screen  | failed                  | newerAvailable    | (same)         | ready (local)  |
- *
- * Either way a source change opens the history on its newest stop, paused.
+ * Pure transition backed by `tearleads-viewmodels`; returns the same reference
+ * for ignored events so React skips the re-render. Only the current run may
+ * finish an open or report newer edits, and a stop is shown, or fails the
+ * replay, only when it was replayed from the history on screen.
  */
 export function transitionDocumentHistory(
   state: DocumentHistoryState,
   event: DocumentHistoryEvent,
 ): DocumentHistoryState {
-  if (event.type === "open-started") {
-    return { run: event.run, status: "loading" };
-  }
-  if (state.status === "ready") {
-    return transitionReady(state, event);
-  }
-  if (state.status !== "loading" || !("run" in event)) {
+  const response = getRustSliceViewModelClient().transitionDocumentHistory({
+    ...encodeHistoryState(state),
+    ...encodeHistoryEvent(state, event),
+  });
+  if (!response.changed) {
     return state;
   }
-  if (event.run !== state.run) {
-    return state;
+  switch (response.status) {
+    case DocHistoryStatus.LOADING:
+      return { run: response.run, status: "loading" };
+    case DocHistoryStatus.UNAVAILABLE:
+      return { run: response.run, status: "unavailable" };
+    case DocHistoryStatus.FAILED:
+      return {
+        message: response.message,
+        run: response.run,
+        status: "failed",
+      };
+    case DocHistoryStatus.READY: {
+      const common = {
+        history: resolveReadyHistory(
+          state,
+          event,
+          response.useEventHistory,
+          response.restoreLocalToHistory,
+        ),
+        newerAvailable: response.newerAvailable,
+        playing: response.playing,
+        run: response.run,
+        selectedIndex: response.selectedIndex,
+        shown: resolveShownStop(
+          state,
+          event,
+          response.clearShown,
+          response.useEventShown,
+        ),
+        status: "ready" as const,
+      };
+      if (response.source === DocHistorySource.SIGNED) {
+        return {
+          ...common,
+          local: resolveLocalHandle(state, response.moveHistoryToLocal),
+          source: "signed",
+        };
+      }
+      return { ...common, source: "local" };
+    }
+    default:
+      throw new Error(`Unexpected document history status: ${response.status}`);
   }
-  if (event.type === "open-failed") {
-    return { message: event.message, run: state.run, status: "failed" };
-  }
-  if (event.type !== "opened") {
-    return state;
-  }
-  if (event.history === null || event.history.stops.length === 0) {
-    return { run: state.run, status: "unavailable" };
-  }
-  return {
-    // Open on the newest stop: the document as it is now.
-    ...onNewestStop(event.history),
-    newerAvailable: false,
-    run: state.run,
-    source: "local",
-    status: "ready",
-  };
 }
