@@ -5,8 +5,11 @@ package tearleads.core.v1;
 import "tearleads/core/v1/keying.proto";
 
 // The messages of `ContainerKeyingService` that are about a container's
-// key-encryption key: which key epoch a container is at, and who that
-// epoch's key is wrapped to. The service is in `keying_container.proto`.
+// key-encryption key: which key epoch a container is at, who that epoch's
+// key is wrapped to, which container keys a document's or a blob's content
+// key is wrapped to, and the sealed keyring and predecessor bridges that
+// carry a container's earlier keys. The service is in
+// `keying_container.proto`.
 //
 // No key is unwrapped in the core and no secret crosses: a wrap is read and
 // never opened.
@@ -68,24 +71,122 @@ message DeriveContainerKekRecipientTargetsResponse {
   }
 }
 
-// One part of a container KEK state: a key epoch, a list of recipient
-// targets, or what a key epoch id commits to: an object of a `containerId`,
-// a `keyEpoch`, and a `containerKeyPublicKey`.
+// One part of what a container's key or a content key is bound by: a key
+// epoch; a list of recipient targets; what a key epoch id commits to, an
+// object of a `containerId`, a `keyEpoch`, and a `containerKeyPublicKey`; a
+// list of a document's content-key targets or of a blob's; a blob's access
+// manifest; a sealed keyring whose `sealed` text crosses in it; or a
+// predecessor bridge.
 message ContainerKekPartHashRequest {
   oneof part {
     ArtifactJson key_epoch = 1;
     ArtifactJson recipient_targets = 2;
     ArtifactJson public_commitment = 3;
+    ArtifactJson document_content_key_targets = 4;
+    ArtifactJson blob_content_key_targets = 5;
+    ArtifactJson blob_access_manifest = 6;
+    ArtifactJson keyring = 7;
+    ArtifactJson predecessor_bridge = 8;
   }
 }
 
 // `digest` is the SHA-256 of the normalized part, framed under
 // `tearleads.keying.container-key-epoch`,
-// `tearleads.keying.container-kek-recipient-targets`, or
-// `tearleads.keying.container-kek-public-commitment`.
+// `tearleads.keying.container-kek-recipient-targets`,
+// `tearleads.keying.container-kek-public-commitment`,
+// `tearleads.keying.document-content-key-targets`,
+// `tearleads.keying.blob-content-key-targets`,
+// `tearleads.keying.blob-access-manifest`,
+// `tearleads.keying.container-kek-keyring`, or
+// `tearleads.keying.container-kek-predecessor-bridge`.
 message ContainerKekPartHashResponse {
   oneof outcome {
     bytes digest = 1;
+    KeyingRefusal refusal = 2;
+  }
+}
+
+// What a document's or a blob's content key is wrapped to is derived from
+// `evidence`: for a `document`, its verified link set and the verified
+// manifests and key states of the containers it may be linked to; for a
+// `blob`, those containers, its active attachment bindings, and the
+// verified link sets of the documents they bind it to.
+message DeriveContentKeyKekTargetsRequest {
+  oneof evidence {
+    ArtifactJson document = 1;
+    ArtifactJson blob = 2;
+  }
+}
+
+// `value` holds `targets`, each a list of its container, that container's
+// manifest hash, its key epoch's id, and that epoch's number, and for a blob
+// then its binding and its document. For a document it also holds their
+// `documentKeyTargetHash`; for a blob their `blobKeyTargetHash`, the blob's
+// `blobAccessManifestHash`, and the `organizationId` and the four lists that
+// manifest is made of.
+message DeriveContentKeyKekTargetsResponse {
+  oneof outcome {
+    string value = 1;
+    KeyingRefusal refusal = 2;
+  }
+}
+
+// What the parts of a keyring's `sealed` text read so far come to: whether
+// a character was read that base64 has no place for, whether a part was
+// read that is not canonical base64, how many characters that are not
+// whitespace were read, and how many of those are padding. Unset, it is the
+// measure of no text.
+message SealedContainerKekKeyringText {
+  bool invalid = 1;
+  bool loose = 2;
+  uint32 characters = 3;
+  uint32 padding = 4;
+}
+
+// `text` is the part of a `sealed` text that follows the parts `before`
+// measures, cut at a multiple of four characters.
+message MeasureSealedContainerKekKeyringPartRequest {
+  string text = 1;
+  SealedContainerKekKeyringText before = 2;
+}
+
+// `measure` is the measure after the part. `decoded_bytes` is how many
+// bytes the text decodes to if it ends there, and is unset for text that is
+// no base64; text is canonical base64 when it is set and `measure` is not
+// `loose`.
+message MeasureSealedContainerKekKeyringPartResponse {
+  SealedContainerKekKeyringText measure = 1;
+  optional uint32 decoded_bytes = 2;
+}
+
+// A sealed keyring or a predecessor bridge to hold to what one is, a sealed
+// text to hold to the length of its key epoch (`sealed_length`, an object of
+// a keyring's `sealed` and the `keyEpoch` it is sealed at), or a key epoch
+// to ask the length of a keyring sealed at it.
+//
+// A keyring's `sealed` text may be megabytes: where it is longer than
+// crosses whole, `sealed_in_parts` is what its parts came to
+// (`MeasureSealedContainerKekKeyringPart`) and the `sealed` property holds
+// any text that is not empty in its place. Only a `keyring` and a
+// `sealed_length` take it.
+message CheckContainerKekSealedArtifactRequest {
+  oneof artifact {
+    ArtifactJson keyring = 1;
+    ArtifactJson predecessor_bridge = 2;
+    ArtifactJson sealed_length = 3;
+    double keyring_key_epoch = 4;
+  }
+  optional SealedContainerKekKeyringText sealed_in_parts = 5;
+}
+
+// `byte_length` says the artifact is accepted as the request holds it: a
+// normalized one has the values the request's has. It is how many bytes a
+// keyring's sealed text or a bridge's wrapped key spells, and for a
+// `sealed_length` or a `keyring_key_epoch`, how long a keyring sealed at the
+// key epoch is.
+message CheckContainerKekSealedArtifactResponse {
+  oneof outcome {
+    uint32 byte_length = 1;
     KeyingRefusal refusal = 2;
   }
 }

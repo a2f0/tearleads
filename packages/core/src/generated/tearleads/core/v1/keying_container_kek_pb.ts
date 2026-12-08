@@ -12,7 +12,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file tearleads/core/v1/keying_container_kek.proto.
  */
 export const file_tearleads_core_v1_keying_container_kek: GenFile = /*@__PURE__*/
-  fileDesc("Cix0ZWFybGVhZHMvY29yZS92MS9rZXlpbmdfY29udGFpbmVyX2tlay5wcm90bxIRdGVhcmxlYWRzLmNvcmUudjEiuQIKHlZlcmlmeUNvbnRhaW5lcktla1N0YXRlUmVxdWVzdBIyCglrZXlfZXBvY2gYASABKAsyHy50ZWFybGVhZHMuY29yZS52MS5BcnRpZmFjdEpzb24SLgoFd3JhcHMYAiABKAsyHy50ZWFybGVhZHMuY29yZS52MS5BcnRpZmFjdEpzb24SPAoTdXNlcl9yZWNpcGllbnRfa2V5cxgDIAEoCzIfLnRlYXJsZWFkcy5jb3JlLnYxLkFydGlmYWN0SnNvbhIxCghldmlkZW5jZRgEIAEoCzIfLnRlYXJsZWFkcy5jb3JlLnYxLkFydGlmYWN0SnNvbhIlChhjb250YWluZXJfa2V5X3B1YmxpY19rZXkYBSABKAlIAIgBAUIbChlfY29udGFpbmVyX2tleV9wdWJsaWNfa2V5InIKH1ZlcmlmeUNvbnRhaW5lcktla1N0YXRlUmVzcG9uc2USDwoFdmFsdWUYASABKAlIABIzCgdyZWZ1c2FsGAIgASgLMiAudGVhcmxlYWRzLmNvcmUudjEuS2V5aW5nUmVmdXNhbEgAQgkKB291dGNvbWUinAEKKURlcml2ZUNvbnRhaW5lcktla1JlY2lwaWVudFRhcmdldHNSZXF1ZXN0EjwKE3VzZXJfcmVjaXBpZW50X2tleXMYASABKAsyHy50ZWFybGVhZHMuY29yZS52MS5BcnRpZmFjdEpzb24SMQoIZXZpZGVuY2UYAiABKAsyHy50ZWFybGVhZHMuY29yZS52MS5BcnRpZmFjdEpzb24ifQoqRGVyaXZlQ29udGFpbmVyS2VrUmVjaXBpZW50VGFyZ2V0c1Jlc3BvbnNlEg8KBXZhbHVlGAEgASgJSAASMwoHcmVmdXNhbBgCIAEoCzIgLnRlYXJsZWFkcy5jb3JlLnYxLktleWluZ1JlZnVzYWxIAEIJCgdvdXRjb21lItcBChtDb250YWluZXJLZWtQYXJ0SGFzaFJlcXVlc3QSNAoJa2V5X2Vwb2NoGAEgASgLMh8udGVhcmxlYWRzLmNvcmUudjEuQXJ0aWZhY3RKc29uSAASPAoRcmVjaXBpZW50X3RhcmdldHMYAiABKAsyHy50ZWFybGVhZHMuY29yZS52MS5BcnRpZmFjdEpzb25IABI8ChFwdWJsaWNfY29tbWl0bWVudBgDIAEoCzIfLnRlYXJsZWFkcy5jb3JlLnYxLkFydGlmYWN0SnNvbkgAQgYKBHBhcnQicAocQ29udGFpbmVyS2VrUGFydEhhc2hSZXNwb25zZRIQCgZkaWdlc3QYASABKAxIABIzCgdyZWZ1c2FsGAIgASgLMiAudGVhcmxlYWRzLmNvcmUudjEuS2V5aW5nUmVmdXNhbEgAQgkKB291dGNvbWViBnByb3RvMw", [file_tearleads_core_v1_keying]);
+  fileDesc("Cix0ZWFybGVhZHMvY29yZS92MS9rZXlpbmdfY29udGFpbmVyX2tlay5wcm90bxIRdGVhcmxlYWRzLmNvcmUudjEiuQIKHlZlcmlmeUNvbnRhaW5lcktla1N0YXRlUmVxdWVzdBIyCglrZXlfZXBvY2gYASABKAsyHy50ZWFybGVhZHMuY29yZS52MS5BcnRpZmFjdEpzb24SLgoFd3JhcHMYAiABKAsyHy50ZWFybGVhZHMuY29yZS52MS5BcnRpZmFjdEpzb24SPAoTdXNlcl9yZWNpcGllbnRfa2V5cxgDIAEoCzIfLnRlYXJsZWFkcy5jb3JlLnYxLkFydGlmYWN0SnNvbhIxCghldmlkZW5jZRgEIAEoCzIfLnRlYXJsZWFkcy5jb3JlLnYxLkFydGlmYWN0SnNvbhIlChhjb250YWluZXJfa2V5X3B1YmxpY19rZXkYBSABKAlIAIgBAUIbChlfY29udGFpbmVyX2tleV9wdWJsaWNfa2V5InIKH1ZlcmlmeUNvbnRhaW5lcktla1N0YXRlUmVzcG9uc2USDwoFdmFsdWUYASABKAlIABIzCgdyZWZ1c2FsGAIgASgLMiAudGVhcmxlYWRzLmNvcmUudjEuS2V5aW5nUmVmdXNhbEgAQgkKB291dGNvbWUinAEKKURlcml2ZUNvbnRhaW5lcktla1JlY2lwaWVudFRhcmdldHNSZXF1ZXN0EjwKE3VzZXJfcmVjaXBpZW50X2tleXMYASABKAsyHy50ZWFybGVhZHMuY29yZS52MS5BcnRpZmFjdEpzb24SMQoIZXZpZGVuY2UYAiABKAsyHy50ZWFybGVhZHMuY29yZS52MS5BcnRpZmFjdEpzb24ifQoqRGVyaXZlQ29udGFpbmVyS2VrUmVjaXBpZW50VGFyZ2V0c1Jlc3BvbnNlEg8KBXZhbHVlGAEgASgJSAASMwoHcmVmdXNhbBgCIAEoCzIgLnRlYXJsZWFkcy5jb3JlLnYxLktleWluZ1JlZnVzYWxIAEIJCgdvdXRjb21lIpkEChtDb250YWluZXJLZWtQYXJ0SGFzaFJlcXVlc3QSNAoJa2V5X2Vwb2NoGAEgASgLMh8udGVhcmxlYWRzLmNvcmUudjEuQXJ0aWZhY3RKc29uSAASPAoRcmVjaXBpZW50X3RhcmdldHMYAiABKAsyHy50ZWFybGVhZHMuY29yZS52MS5BcnRpZmFjdEpzb25IABI8ChFwdWJsaWNfY29tbWl0bWVudBgDIAEoCzIfLnRlYXJsZWFkcy5jb3JlLnYxLkFydGlmYWN0SnNvbkgAEkcKHGRvY3VtZW50X2NvbnRlbnRfa2V5X3RhcmdldHMYBCABKAsyHy50ZWFybGVhZHMuY29yZS52MS5BcnRpZmFjdEpzb25IABJDChhibG9iX2NvbnRlbnRfa2V5X3RhcmdldHMYBSABKAsyHy50ZWFybGVhZHMuY29yZS52MS5BcnRpZmFjdEpzb25IABI/ChRibG9iX2FjY2Vzc19tYW5pZmVzdBgGIAEoCzIfLnRlYXJsZWFkcy5jb3JlLnYxLkFydGlmYWN0SnNvbkgAEjIKB2tleXJpbmcYByABKAsyHy50ZWFybGVhZHMuY29yZS52MS5BcnRpZmFjdEpzb25IABI9ChJwcmVkZWNlc3Nvcl9icmlkZ2UYCCABKAsyHy50ZWFybGVhZHMuY29yZS52MS5BcnRpZmFjdEpzb25IAEIGCgRwYXJ0InAKHENvbnRhaW5lcktla1BhcnRIYXNoUmVzcG9uc2USEAoGZGlnZXN0GAEgASgMSAASMwoHcmVmdXNhbBgCIAEoCzIgLnRlYXJsZWFkcy5jb3JlLnYxLktleWluZ1JlZnVzYWxIAEIJCgdvdXRjb21lIpUBCiFEZXJpdmVDb250ZW50S2V5S2VrVGFyZ2V0c1JlcXVlc3QSMwoIZG9jdW1lbnQYASABKAsyHy50ZWFybGVhZHMuY29yZS52MS5BcnRpZmFjdEpzb25IABIvCgRibG9iGAIgASgLMh8udGVhcmxlYWRzLmNvcmUudjEuQXJ0aWZhY3RKc29uSABCCgoIZXZpZGVuY2UidQoiRGVyaXZlQ29udGVudEtleUtla1RhcmdldHNSZXNwb25zZRIPCgV2YWx1ZRgBIAEoCUgAEjMKB3JlZnVzYWwYAiABKAsyIC50ZWFybGVhZHMuY29yZS52MS5LZXlpbmdSZWZ1c2FsSABCCQoHb3V0Y29tZSJkCh1TZWFsZWRDb250YWluZXJLZWtLZXlyaW5nVGV4dBIPCgdpbnZhbGlkGAEgASgIEg0KBWxvb3NlGAIgASgIEhIKCmNoYXJhY3RlcnMYAyABKA0SDwoHcGFkZGluZxgEIAEoDSJ9CitNZWFzdXJlU2VhbGVkQ29udGFpbmVyS2VrS2V5cmluZ1BhcnRSZXF1ZXN0EgwKBHRleHQYASABKAkSQAoGYmVmb3JlGAIgASgLMjAudGVhcmxlYWRzLmNvcmUudjEuU2VhbGVkQ29udGFpbmVyS2VrS2V5cmluZ1RleHQinwEKLE1lYXN1cmVTZWFsZWRDb250YWluZXJLZWtLZXlyaW5nUGFydFJlc3BvbnNlEkEKB21lYXN1cmUYASABKAsyMC50ZWFybGVhZHMuY29yZS52MS5TZWFsZWRDb250YWluZXJLZWtLZXlyaW5nVGV4dBIaCg1kZWNvZGVkX2J5dGVzGAIgASgNSACIAQFCEAoOX2RlY29kZWRfYnl0ZXMi4gIKJkNoZWNrQ29udGFpbmVyS2VrU2VhbGVkQXJ0aWZhY3RSZXF1ZXN0EjIKB2tleXJpbmcYASABKAsyHy50ZWFybGVhZHMuY29yZS52MS5BcnRpZmFjdEpzb25IABI9ChJwcmVkZWNlc3Nvcl9icmlkZ2UYAiABKAsyHy50ZWFybGVhZHMuY29yZS52MS5BcnRpZmFjdEpzb25IABI4Cg1zZWFsZWRfbGVuZ3RoGAMgASgLMh8udGVhcmxlYWRzLmNvcmUudjEuQXJ0aWZhY3RKc29uSAASGwoRa2V5cmluZ19rZXlfZXBvY2gYBCABKAFIABJOCg9zZWFsZWRfaW5fcGFydHMYBSABKAsyMC50ZWFybGVhZHMuY29yZS52MS5TZWFsZWRDb250YWluZXJLZWtLZXlyaW5nVGV4dEgBiAEBQgoKCGFydGlmYWN0QhIKEF9zZWFsZWRfaW5fcGFydHMigAEKJ0NoZWNrQ29udGFpbmVyS2VrU2VhbGVkQXJ0aWZhY3RSZXNwb25zZRIVCgtieXRlX2xlbmd0aBgBIAEoDUgAEjMKB3JlZnVzYWwYAiABKAsyIC50ZWFybGVhZHMuY29yZS52MS5LZXlpbmdSZWZ1c2FsSABCCQoHb3V0Y29tZWIGcHJvdG8z", [file_tearleads_core_v1_keying]);
 
 /**
  * `key_epoch` is a container's key epoch and `wraps` the list of that
@@ -158,9 +158,12 @@ export const DeriveContainerKekRecipientTargetsResponseSchema: GenMessage<Derive
   messageDesc(file_tearleads_core_v1_keying_container_kek, 3);
 
 /**
- * One part of a container KEK state: a key epoch, a list of recipient
- * targets, or what a key epoch id commits to: an object of a `containerId`,
- * a `keyEpoch`, and a `containerKeyPublicKey`.
+ * One part of what a container's key or a content key is bound by: a key
+ * epoch; a list of recipient targets; what a key epoch id commits to, an
+ * object of a `containerId`, a `keyEpoch`, and a `containerKeyPublicKey`; a
+ * list of a document's content-key targets or of a blob's; a blob's access
+ * manifest; a sealed keyring whose `sealed` text crosses in it; or a
+ * predecessor bridge.
  *
  * @generated from message tearleads.core.v1.ContainerKekPartHashRequest
  */
@@ -186,6 +189,36 @@ export type ContainerKekPartHashRequest = Message<"tearleads.core.v1.ContainerKe
      */
     value: ArtifactJson;
     case: "publicCommitment";
+  } | {
+    /**
+     * @generated from field: tearleads.core.v1.ArtifactJson document_content_key_targets = 4;
+     */
+    value: ArtifactJson;
+    case: "documentContentKeyTargets";
+  } | {
+    /**
+     * @generated from field: tearleads.core.v1.ArtifactJson blob_content_key_targets = 5;
+     */
+    value: ArtifactJson;
+    case: "blobContentKeyTargets";
+  } | {
+    /**
+     * @generated from field: tearleads.core.v1.ArtifactJson blob_access_manifest = 6;
+     */
+    value: ArtifactJson;
+    case: "blobAccessManifest";
+  } | {
+    /**
+     * @generated from field: tearleads.core.v1.ArtifactJson keyring = 7;
+     */
+    value: ArtifactJson;
+    case: "keyring";
+  } | {
+    /**
+     * @generated from field: tearleads.core.v1.ArtifactJson predecessor_bridge = 8;
+     */
+    value: ArtifactJson;
+    case: "predecessorBridge";
   } | { case: undefined; value?: undefined };
 };
 
@@ -199,8 +232,13 @@ export const ContainerKekPartHashRequestSchema: GenMessage<ContainerKekPartHashR
 /**
  * `digest` is the SHA-256 of the normalized part, framed under
  * `tearleads.keying.container-key-epoch`,
- * `tearleads.keying.container-kek-recipient-targets`, or
- * `tearleads.keying.container-kek-public-commitment`.
+ * `tearleads.keying.container-kek-recipient-targets`,
+ * `tearleads.keying.container-kek-public-commitment`,
+ * `tearleads.keying.document-content-key-targets`,
+ * `tearleads.keying.blob-content-key-targets`,
+ * `tearleads.keying.blob-access-manifest`,
+ * `tearleads.keying.container-kek-keyring`, or
+ * `tearleads.keying.container-kek-predecessor-bridge`.
  *
  * @generated from message tearleads.core.v1.ContainerKekPartHashResponse
  */
@@ -229,4 +267,257 @@ export type ContainerKekPartHashResponse = Message<"tearleads.core.v1.ContainerK
  */
 export const ContainerKekPartHashResponseSchema: GenMessage<ContainerKekPartHashResponse> = /*@__PURE__*/
   messageDesc(file_tearleads_core_v1_keying_container_kek, 5);
+
+/**
+ * What a document's or a blob's content key is wrapped to is derived from
+ * `evidence`: for a `document`, its verified link set and the verified
+ * manifests and key states of the containers it may be linked to; for a
+ * `blob`, those containers, its active attachment bindings, and the
+ * verified link sets of the documents they bind it to.
+ *
+ * @generated from message tearleads.core.v1.DeriveContentKeyKekTargetsRequest
+ */
+export type DeriveContentKeyKekTargetsRequest = Message<"tearleads.core.v1.DeriveContentKeyKekTargetsRequest"> & {
+  /**
+   * @generated from oneof tearleads.core.v1.DeriveContentKeyKekTargetsRequest.evidence
+   */
+  evidence: {
+    /**
+     * @generated from field: tearleads.core.v1.ArtifactJson document = 1;
+     */
+    value: ArtifactJson;
+    case: "document";
+  } | {
+    /**
+     * @generated from field: tearleads.core.v1.ArtifactJson blob = 2;
+     */
+    value: ArtifactJson;
+    case: "blob";
+  } | { case: undefined; value?: undefined };
+};
+
+/**
+ * Describes the message tearleads.core.v1.DeriveContentKeyKekTargetsRequest.
+ * Use `create(DeriveContentKeyKekTargetsRequestSchema)` to create a new message.
+ */
+export const DeriveContentKeyKekTargetsRequestSchema: GenMessage<DeriveContentKeyKekTargetsRequest> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_container_kek, 6);
+
+/**
+ * `value` holds `targets`, each a list of its container, that container's
+ * manifest hash, its key epoch's id, and that epoch's number, and for a blob
+ * then its binding and its document. For a document it also holds their
+ * `documentKeyTargetHash`; for a blob their `blobKeyTargetHash`, the blob's
+ * `blobAccessManifestHash`, and the `organizationId` and the four lists that
+ * manifest is made of.
+ *
+ * @generated from message tearleads.core.v1.DeriveContentKeyKekTargetsResponse
+ */
+export type DeriveContentKeyKekTargetsResponse = Message<"tearleads.core.v1.DeriveContentKeyKekTargetsResponse"> & {
+  /**
+   * @generated from oneof tearleads.core.v1.DeriveContentKeyKekTargetsResponse.outcome
+   */
+  outcome: {
+    /**
+     * @generated from field: string value = 1;
+     */
+    value: string;
+    case: "value";
+  } | {
+    /**
+     * @generated from field: tearleads.core.v1.KeyingRefusal refusal = 2;
+     */
+    value: KeyingRefusal;
+    case: "refusal";
+  } | { case: undefined; value?: undefined };
+};
+
+/**
+ * Describes the message tearleads.core.v1.DeriveContentKeyKekTargetsResponse.
+ * Use `create(DeriveContentKeyKekTargetsResponseSchema)` to create a new message.
+ */
+export const DeriveContentKeyKekTargetsResponseSchema: GenMessage<DeriveContentKeyKekTargetsResponse> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_container_kek, 7);
+
+/**
+ * What the parts of a keyring's `sealed` text read so far come to: whether
+ * a character was read that base64 has no place for, whether a part was
+ * read that is not canonical base64, how many characters that are not
+ * whitespace were read, and how many of those are padding. Unset, it is the
+ * measure of no text.
+ *
+ * @generated from message tearleads.core.v1.SealedContainerKekKeyringText
+ */
+export type SealedContainerKekKeyringText = Message<"tearleads.core.v1.SealedContainerKekKeyringText"> & {
+  /**
+   * @generated from field: bool invalid = 1;
+   */
+  invalid: boolean;
+
+  /**
+   * @generated from field: bool loose = 2;
+   */
+  loose: boolean;
+
+  /**
+   * @generated from field: uint32 characters = 3;
+   */
+  characters: number;
+
+  /**
+   * @generated from field: uint32 padding = 4;
+   */
+  padding: number;
+};
+
+/**
+ * Describes the message tearleads.core.v1.SealedContainerKekKeyringText.
+ * Use `create(SealedContainerKekKeyringTextSchema)` to create a new message.
+ */
+export const SealedContainerKekKeyringTextSchema: GenMessage<SealedContainerKekKeyringText> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_container_kek, 8);
+
+/**
+ * `text` is the part of a `sealed` text that follows the parts `before`
+ * measures, cut at a multiple of four characters.
+ *
+ * @generated from message tearleads.core.v1.MeasureSealedContainerKekKeyringPartRequest
+ */
+export type MeasureSealedContainerKekKeyringPartRequest = Message<"tearleads.core.v1.MeasureSealedContainerKekKeyringPartRequest"> & {
+  /**
+   * @generated from field: string text = 1;
+   */
+  text: string;
+
+  /**
+   * @generated from field: tearleads.core.v1.SealedContainerKekKeyringText before = 2;
+   */
+  before?: SealedContainerKekKeyringText | undefined;
+};
+
+/**
+ * Describes the message tearleads.core.v1.MeasureSealedContainerKekKeyringPartRequest.
+ * Use `create(MeasureSealedContainerKekKeyringPartRequestSchema)` to create a new message.
+ */
+export const MeasureSealedContainerKekKeyringPartRequestSchema: GenMessage<MeasureSealedContainerKekKeyringPartRequest> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_container_kek, 9);
+
+/**
+ * `measure` is the measure after the part. `decoded_bytes` is how many
+ * bytes the text decodes to if it ends there, and is unset for text that is
+ * no base64; text is canonical base64 when it is set and `measure` is not
+ * `loose`.
+ *
+ * @generated from message tearleads.core.v1.MeasureSealedContainerKekKeyringPartResponse
+ */
+export type MeasureSealedContainerKekKeyringPartResponse = Message<"tearleads.core.v1.MeasureSealedContainerKekKeyringPartResponse"> & {
+  /**
+   * @generated from field: tearleads.core.v1.SealedContainerKekKeyringText measure = 1;
+   */
+  measure?: SealedContainerKekKeyringText | undefined;
+
+  /**
+   * @generated from field: optional uint32 decoded_bytes = 2;
+   */
+  decodedBytes?: number | undefined;
+};
+
+/**
+ * Describes the message tearleads.core.v1.MeasureSealedContainerKekKeyringPartResponse.
+ * Use `create(MeasureSealedContainerKekKeyringPartResponseSchema)` to create a new message.
+ */
+export const MeasureSealedContainerKekKeyringPartResponseSchema: GenMessage<MeasureSealedContainerKekKeyringPartResponse> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_container_kek, 10);
+
+/**
+ * A sealed keyring or a predecessor bridge to hold to what one is, a sealed
+ * text to hold to the length of its key epoch (`sealed_length`, an object of
+ * a keyring's `sealed` and the `keyEpoch` it is sealed at), or a key epoch
+ * to ask the length of a keyring sealed at it.
+ *
+ * A keyring's `sealed` text may be megabytes: where it is longer than
+ * crosses whole, `sealed_in_parts` is what its parts came to
+ * (`MeasureSealedContainerKekKeyringPart`) and the `sealed` property holds
+ * any text that is not empty in its place. Only a `keyring` and a
+ * `sealed_length` take it.
+ *
+ * @generated from message tearleads.core.v1.CheckContainerKekSealedArtifactRequest
+ */
+export type CheckContainerKekSealedArtifactRequest = Message<"tearleads.core.v1.CheckContainerKekSealedArtifactRequest"> & {
+  /**
+   * @generated from oneof tearleads.core.v1.CheckContainerKekSealedArtifactRequest.artifact
+   */
+  artifact: {
+    /**
+     * @generated from field: tearleads.core.v1.ArtifactJson keyring = 1;
+     */
+    value: ArtifactJson;
+    case: "keyring";
+  } | {
+    /**
+     * @generated from field: tearleads.core.v1.ArtifactJson predecessor_bridge = 2;
+     */
+    value: ArtifactJson;
+    case: "predecessorBridge";
+  } | {
+    /**
+     * @generated from field: tearleads.core.v1.ArtifactJson sealed_length = 3;
+     */
+    value: ArtifactJson;
+    case: "sealedLength";
+  } | {
+    /**
+     * @generated from field: double keyring_key_epoch = 4;
+     */
+    value: number;
+    case: "keyringKeyEpoch";
+  } | { case: undefined; value?: undefined };
+
+  /**
+   * @generated from field: optional tearleads.core.v1.SealedContainerKekKeyringText sealed_in_parts = 5;
+   */
+  sealedInParts?: SealedContainerKekKeyringText | undefined;
+};
+
+/**
+ * Describes the message tearleads.core.v1.CheckContainerKekSealedArtifactRequest.
+ * Use `create(CheckContainerKekSealedArtifactRequestSchema)` to create a new message.
+ */
+export const CheckContainerKekSealedArtifactRequestSchema: GenMessage<CheckContainerKekSealedArtifactRequest> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_container_kek, 11);
+
+/**
+ * `byte_length` says the artifact is accepted as the request holds it: a
+ * normalized one has the values the request's has. It is how many bytes a
+ * keyring's sealed text or a bridge's wrapped key spells, and for a
+ * `sealed_length` or a `keyring_key_epoch`, how long a keyring sealed at the
+ * key epoch is.
+ *
+ * @generated from message tearleads.core.v1.CheckContainerKekSealedArtifactResponse
+ */
+export type CheckContainerKekSealedArtifactResponse = Message<"tearleads.core.v1.CheckContainerKekSealedArtifactResponse"> & {
+  /**
+   * @generated from oneof tearleads.core.v1.CheckContainerKekSealedArtifactResponse.outcome
+   */
+  outcome: {
+    /**
+     * @generated from field: uint32 byte_length = 1;
+     */
+    value: number;
+    case: "byteLength";
+  } | {
+    /**
+     * @generated from field: tearleads.core.v1.KeyingRefusal refusal = 2;
+     */
+    value: KeyingRefusal;
+    case: "refusal";
+  } | { case: undefined; value?: undefined };
+};
+
+/**
+ * Describes the message tearleads.core.v1.CheckContainerKekSealedArtifactResponse.
+ * Use `create(CheckContainerKekSealedArtifactResponseSchema)` to create a new message.
+ */
+export const CheckContainerKekSealedArtifactResponseSchema: GenMessage<CheckContainerKekSealedArtifactResponse> = /*@__PURE__*/
+  messageDesc(file_tearleads_core_v1_keying_container_kek, 12);
 
