@@ -1,5 +1,6 @@
 //! RPC handlers and dispatcher for `tearleads.client.v1.*`.
 
+mod backup;
 mod engine;
 mod sync;
 mod sync_codec;
@@ -29,6 +30,7 @@ pub(crate) fn route_rpc(method: &str, payload: &[u8]) -> Result<Vec<u8>, ClientE
     }
 
     route_client_services!(method, payload;
+        dispatch_client_backup_service => backup::ClientBackupHandler,
         dispatch_client_engine_service => engine::ClientEngineHandler,
         dispatch_client_sync_service => sync::ClientSyncHandler,
     );

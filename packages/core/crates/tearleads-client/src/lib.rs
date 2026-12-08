@@ -5,6 +5,9 @@
 //! client-engine Protobuf RPC dispatchers. Deliberately keeps zero WebAssembly,
 //! DOM, or UI dependencies.
 
+/// Local `.tbu` v19 backup framing, SQLite DDL validation, and monotonic
+/// security-anchor restore merge logic.
+pub mod backup;
 /// Host capability matrix validation and execution profile resolution.
 pub mod capabilities;
 /// Target-neutral Sans-I/O step and host-effect model.

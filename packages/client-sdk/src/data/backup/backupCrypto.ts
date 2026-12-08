@@ -1,10 +1,7 @@
 import type { BlobBytes } from "../blobs/blobContracts";
-import {
-  BACKUP_CHUNK_HEADER_SIZE,
-  BACKUP_HEADER_SIZE,
-  BACKUP_IV_BYTES,
-  BACKUP_KEY_BITS,
-} from "./backupConstants";
+import { getRustBackupClient } from "../shared/rustClient";
+import { BACKUP_KEY_BITS } from "./backupConstants";
+import { runRustBackup } from "./backupTableValidation";
 
 const TEXT_ENCODER = new TextEncoder();
 
@@ -51,38 +48,23 @@ function deriveBackupChunkIv(
   baseIv: Uint8Array,
   chunkIndex: number,
 ): BlobBytes {
-  if (baseIv.byteLength !== BACKUP_IV_BYTES) {
-    throw new Error("Backup base IV must be 12 bytes.");
-  }
-  if (
-    !Number.isSafeInteger(chunkIndex) ||
-    chunkIndex < 0 ||
-    chunkIndex > 0xffff_ffff
-  ) {
-    throw new Error("Backup chunk index exceeds the AES-GCM nonce space.");
-  }
-  const iv = copyToArrayBufferBytes(baseIv);
-  const view = new DataView(iv.buffer, iv.byteOffset, iv.byteLength);
-  view.setUint32(8, (view.getUint32(8, false) ^ chunkIndex) >>> 0, false);
-  return iv;
+  const response = runRustBackup(() =>
+    getRustBackupClient().deriveBackupChunkIv({ baseIv, chunkIndex }),
+  );
+  return copyToArrayBufferBytes(response.iv);
 }
 
 export function buildBackupChunkAad(
   fileHeaderBytes: Uint8Array,
   chunkHeaderBytes: Uint8Array,
 ): BlobBytes {
-  if (fileHeaderBytes.byteLength !== BACKUP_HEADER_SIZE) {
-    throw new Error("Backup file header length is invalid.");
-  }
-  if (chunkHeaderBytes.byteLength !== BACKUP_CHUNK_HEADER_SIZE) {
-    throw new Error("Backup chunk header length is invalid.");
-  }
-  const aad: BlobBytes = new Uint8Array(
-    BACKUP_HEADER_SIZE + BACKUP_CHUNK_HEADER_SIZE,
+  const response = runRustBackup(() =>
+    getRustBackupClient().buildBackupChunkAad({
+      chunkHeaderBytes,
+      fileHeaderBytes,
+    }),
   );
-  aad.set(fileHeaderBytes, 0);
-  aad.set(chunkHeaderBytes, BACKUP_HEADER_SIZE);
-  return aad;
+  return copyToArrayBufferBytes(response.aad);
 }
 
 export async function encryptBackupChunk(input: {

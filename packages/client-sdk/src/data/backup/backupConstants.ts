@@ -12,31 +12,18 @@
  */
 export const BACKUP_FORMAT_VERSION = 19;
 
-/** ASCII magic prefix identifying a `.tbu` backup file: "TEARLEADSBAK". */
-export const BACKUP_MAGIC_BYTES: Uint8Array<ArrayBuffer> = new Uint8Array([
-  0x54, 0x45, 0x41, 0x52, 0x4c, 0x45, 0x41, 0x44, 0x53, 0x42, 0x41, 0x4b,
-]);
-
 export const BACKUP_MANIFEST_FORMAT = "tearleads.local-backup.manifest";
 export const BACKUP_FILE_EXTENSION = ".tbu";
 export const BACKUP_MIME_TYPE = "application/octet-stream";
 
-/** Fixed 56-byte binary header layout. */
-export const BACKUP_MAGIC_SIZE = 12;
+/** Fixed 56-byte binary header layout (encoded/validated in `tearleads-client`). */
 export const BACKUP_SALT_BYTES = 16;
 export const BACKUP_IV_BYTES = 12;
-export const BACKUP_HEADER_RESERVED_BYTES = 8;
 export const BACKUP_HEADER_SIZE = 56;
 
 /** Fixed 12-byte per-chunk header layout. */
 export const BACKUP_CHUNK_HEADER_SIZE = 12;
 export const BACKUP_GCM_TAG_BYTES = 16;
-
-/** Header flag bitmask: bit 0 selects AES-256-GCM + PBKDF2-SHA-256 encryption. */
-export const BACKUP_FLAG_ENCRYPTED = 0x0001;
-
-/** Chunk flag bitmask: bit 0 indicates gzip-compressed chunk plaintext. */
-export const BACKUP_CHUNK_FLAG_COMPRESSED = 0x01;
 
 export const BackupChunkType = {
   MANIFEST: 0,
@@ -60,6 +47,3 @@ export const BACKUP_BLOB_CHUNK_SIZE_BYTES = 5 * 1024 * 1024;
 export const BACKUP_TARGET_TABLE_ROWS_CHUNK_BYTES = 4 * 1024 * 1024;
 /** Hard ceiling on any single decompressed chunk to block decompression bombs. */
 export const MAX_BACKUP_DECOMPRESSED_CHUNK_BYTES = 32 * 1024 * 1024;
-/** Hard ceiling on any single on-disk chunk payload before reading. */
-export const MAX_BACKUP_CHUNK_PAYLOAD_BYTES =
-  MAX_BACKUP_DECOMPRESSED_CHUNK_BYTES + 1024 * 1024;

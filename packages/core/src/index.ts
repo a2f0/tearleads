@@ -1,5 +1,17 @@
 export { createEnvelopeClient } from "./envelopeClient";
 export {
+  type ClientBackupServiceClient,
+  createClientBackupServiceClient,
+} from "./generated/tearleads/client/v1/backup_client";
+export {
+  BackupCreateKind,
+  type BackupIndexMessage,
+  type BackupSqlRowMessage,
+  type BackupTableMessage,
+  type DocumentPurgeConflictInfo,
+  SecurityAnchorKind,
+} from "./generated/tearleads/client/v1/backup_pb";
+export {
   type ClientEngineServiceClient,
   createClientEngineServiceClient,
 } from "./generated/tearleads/client/v1/engine_client";
