@@ -3,6 +3,8 @@
 //! `NativeBulkCrypto`, and native OS keychain storage) to non-`wasm32` hosts
 //! such as the Bun CLI.
 
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod abi_contract_tests;
 #[cfg(not(target_arch = "wasm32"))]
 mod buffer;
 #[cfg(not(target_arch = "wasm32"))]
