@@ -8,8 +8,9 @@ description: Run a self-contained, end-to-end greenfield Tearleads optimization 
 Coordinate a complete, repeatable, multi-PR greenfield optimization and
 bug-scrubbing cycle across Tearleads (`packages/api`, `packages/api-shared`,
 `packages/api-client`, `packages/validators`, `packages/client-sdk`,
-`packages/sqlite-worker`, `packages/app`, `packages/bob-and-alice`,
-`packages/performance`, `packages/metrics`, and `formal/`).
+`packages/core`, `packages/sqlite-worker`, `packages/app`,
+`packages/bob-and-alice`, `packages/performance`, `packages/metrics`, and
+`formal/`).
 
 This is the top-level rollup skill. Unlike the read-only
 `database-efficiency-audit` and `protocol-efficiency-audit` skills (which
@@ -120,6 +121,11 @@ On clean `main` (check `bun run agent-tool repo base-health` first):
    - If open issues or proposed changes alter trust boundaries, verification,
      or signing invariants, also consult `protocol-security-audit` before
      implementing those slices.
+   - When `@tearleads/core`, `@tearleads/crypto`, or native CLI persistence is
+     in scope (or WASM gzip headroom is tight), also consult
+     `rust-core-optimization` and capture Rust/WASM/FFI baselines
+     (`bun run perf:wasm-size`, `bun run perf:rust-native`, and
+     `bun run perf:rust-core -- --ffi-profile --native`).
 
 ## Phase 1: Establish the Epoch Baseline
 
@@ -184,7 +190,11 @@ queue (honoring the combined audit's `overlap`, `shrinks`, `order`, and
      level/content-key/directory citations, local history reuse, org-policy
      epoch memoization).
    - Client SQLite chatter and mutation-lock reduction (immutable trust-pin
-     memos, batched checkpoint reads, worker batching, trimmed tx wrappers).
+     memos, batched checkpoint reads, worker batching, trimmed tx wrappers,
+     and native `tearleads-sqlite` row-mode / FFI efficiency).
+   - Rust/WASM/native core efficiency (`rust-core-optimization`: WASM gzip
+     headroom and cold-init latency, `tearleads-bench` heap/peak-memory churn,
+     and JS/Protobuf FFI wrapper overhead).
 5. **Cleanup & ceiling ratcheting last** (retire confirmed unread OpenAPI 2xx
    fields, tighten canary ceilings, refresh `docs/sync/request-budgets.md`).
 

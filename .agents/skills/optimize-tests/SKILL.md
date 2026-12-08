@@ -65,8 +65,15 @@ requests. Shipping is separate: use `ship-pr` only when requested. Read
    waiting out a timeout, often after a race; repeat such runs before comparing.
    Search CI logs for timeout diagnostics such as `App runtime settle timed out`,
    and look for wait helpers whose timeout result is discarded. `bun test`
-   ignores `--cpu-prof` in Bun 1.4.3; time phases with `performance.now()` marks
-   in an untracked probe copy of the test, and delete the probe afterward.
+   ignores `--cpu-prof` in Bun 1.4.3; time JS phases with `performance.now()`
+   marks in an untracked probe copy of the test, and delete the probe
+   afterward. When CPU time is spent inside `@tearleads/core` (PQC, keying
+   verification, canonicalization, or native SQLite), bypass Bun's
+   `--cpu-prof` gap by profiling the native Rust binary built with
+   `--profile profiling` (`bun run --cwd packages/core profile:rust` with
+   `--filter <op> --duration-ms 5000`, or `cargo test --profile profiling`
+   with `--no-run` under macOS `sample`/`xctrace`, Linux `perf`, or `samply`)
+   and inspecting heap churn with `bun run perf:rust-native`.
 
 Use the longest tests first, then repeated setup that makes a whole file or
 suite expensive. Pick a coherent, reviewable group of changes; complete its

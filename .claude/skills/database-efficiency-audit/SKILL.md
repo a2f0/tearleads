@@ -13,8 +13,10 @@ Audit how Tearleads talks to its databases:
   Postgres. The Drizzle schema in `packages/api-shared/src/schema` is
   Postgres-only.
 - **Client persistence** in `packages/client-sdk/src/data`, executed by
-  SQLite wasm in `packages/sqlite-worker`, plus the app's client projection
-  tables under `packages/app-domain/src/document-projectors`.
+  SQLite wasm in `packages/sqlite-worker` (browser/app/SDK tests) and native
+  `SQLite3MultipleCiphers` in `packages/core/crates/tearleads-sqlite` via
+  `packages/core/src/nativeSqlite.ts` (CLI and native hosts), plus the app's
+  client projection tables under `packages/app-domain/src/document-projectors`.
 
 The audit asks whether each operation issues more statements, round trips,
 rows read, or index maintenance than its result requires. Its companions ask
@@ -35,7 +37,12 @@ Four rules frame every proposal:
 - **Engine parity.** An API index or query change must work on Postgres and
   on PGlite, which runs the API test suite. Client changes must respect the
   SQLite bind budget in
-  `packages/client-sdk/src/data/sqlite/sqliteBindBudget.ts`.
+  `packages/client-sdk/src/data/sqlite/sqliteBindBudget.ts` and preserve
+  parity between SQLite wasm (`packages/sqlite-worker`) and native SQLite
+  (`packages/core/crates/tearleads-sqlite`, including `temp_store = MEMORY` /
+  no temp files under the native VFS; benchmark native SQLite query and
+  row-mode costs with `bun run perf:rust-native -- --filter sqlite` and
+  `bun run perf:rust-core -- --native`).
 - **Greenfield.** Change the Drizzle definitions and regenerate the API
   baseline (`db:generate` in `packages/api-shared`);
   client schema changes fail the local shape check and ship with the

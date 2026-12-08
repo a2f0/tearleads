@@ -1,0 +1,165 @@
+---
+name: rust-core-optimization
+description: Profile and optimize Tearleads' Rust/WASM/native core under packages/core — covering WASM gzip binary size attribution, cold-init compile latency, JS/Protobuf FFI overhead, native bun:ffi vs WASM throughput, and Rust CPU and heap-allocation profiling. Use for Rust/WASM/FFI/native-SQLite performance or binary-size passes; not for API Postgres or sync-protocol audits (database-efficiency-audit, protocol-efficiency-audit) or general web page loads (performance-pass).
+---
+
+# Rust Core Optimization
+
+Profile and optimize `@tearleads/core` (`packages/core`), its Protobuf FFI
+boundary (`packages/core/src/rpc.ts`, `rpcWire.ts`, `nativeCore.ts`), and its
+native `SQLite3MultipleCiphers` driver (`crates/tearleads-sqlite`) using
+measured before-and-after baselines.
+
+Keep byte-identical copies of this skill under
+`.agents/skills/rust-core-optimization/SKILL.md` and
+`.claude/skills/rust-core-optimization/SKILL.md`.
+
+## Invariants (Never Trade Away)
+
+1. **Memory and panic safety**: `unsafe_code = "forbid"` stays intact across
+   all pure crates (`tearleads-proto`, `tearleads-core`, `tearleads-client`,
+   `tearleads-viewmodels`, `tearleads-ffi`). Only narrow, documented `unsafe`
+   blocks inside `tearleads-sqlite`, `tearleads-native`, `tearleads-wasm`, and
+   the non-shipping `tearleads-bench` allocator shim are allowed.
+2. **Secret isolation and zeroization**: Rust `Drop` zeroizers in
+   `tearleads-proto`, linear-memory wipes in `tearleads-wasm` /
+   `wasmRuntime.ts`, `readUnknownFields: false`, `detachBytesFields` for every
+   `bytes`-bearing response schema, and unconditional `.fill(0)` on wire
+   buffers in `rpc.ts` must stay intact (`rpcSecurity.test.ts`,
+   `rpcWire.test.ts`).
+3. **Vector, wire, and proof parity**: Every crypto, canonicalization,
+   transparency, and keying verifier must preserve exact test-vector parity
+   with `@tearleads/crypto` and alignment with `formal/lean/` theorems.
+4. **WASM gzip budget**: `packages/core/scripts/buildWasm.sh` enforces
+   `TEARLEADS_WASM_MAX_GZIP_BYTES` (default `600000` B via `gzip -c`). Never
+   raise the ceiling to hide avoidable bloat.
+5. **Supply-chain hygiene**: `bun run --cwd packages/core lint:rust:deny` must
+   stay green with zero unnecessary third-party crates and zero committed
+   binaries.
+
+## 1. Capture Clean Baselines
+
+On clean `main` (or before editing code), rebuild both WASM and native
+artifacts and save baselines outside the repository (for example under your
+scratch directory):
+
+```sh
+bun run agent:run --label core-build -- bun run --cwd packages/core build
+bun run perf:wasm-size
+bun run perf:wasm-size -- --symbols --top 40 --out /tmp/wasm-base.json
+bun run perf:rust-native -- --samples 9
+bun run perf:rust-core -- --ffi-profile --native --samples 7
+bun run perf:rust-core -- --native --samples 5
+```
+
+What each command measures:
+
+- `bun run perf:wasm-size`: inspects shipped
+  `packages/core/pkg/tearleads_wasm_bg.wasm` (raw size, gzip size, headroom,
+  section sizes, largest single functions).
+- `bun run perf:wasm-size -- --symbols --top 40`: builds with
+  `--profile wasm-profiling`, preserves `custom:name` through `wasm-opt`, and
+  attributes code bytes by Rust crate/module and demangled function (supports
+  `--json`, `--out <path>`, `--diff <base.json>`, and optional `--twiggy`).
+- `bun run perf:rust-native` (`packages/core` `bench:rust`): runs
+  `tearleads-bench` under `--profile release-native` (`opt-level = 3`),
+  reporting median/p95 latency (`ns`/`us`/`ms`) plus per-operation heap churn
+  (`Allocs/op`, `Alloc B/op`, `Peak Live B`) across `pqc`, `hash`, `envelope`,
+  `canonical`, `transparency`, `rpc`, `client`, `viewmodels`, and `sqlite`.
+  Supports `--list`, `--filter <substr>`, `--samples <n>`, `--json`, and
+  `--duration-ms <ms>`.
+- `bun run perf:rust-core -- --ffi-profile --native`: reports WASM cold-init
+  (`compileMs` + `instantiateMs`) and decomposes `callCoreRpc` latency into
+  `Dispatch+Rust` vs `JS Wrapper` across 7 representative tiny/medium/large
+  operations on both WASM and native `bun:ffi` transports.
+- `bun run perf:rust-core -- --native`: compares native `bun:ffi` RPCs against
+  WASM across all selected suites, plus direct native AES-256-GCM vs WebCrypto
+  and direct native `tearleads-sqlite` queries.
+
+## 2. Native Rust CPU Profiling
+
+`bun test` ignores `--cpu-prof` in Bun 1.4.3. To collect symbolicated CPU flame
+graphs for Rust core operations, run `tearleads-bench` under
+`--profile profiling` (`opt-level = 3`, `debug = true`, `strip = false`)
+filtered to a **single operation** so unrelated operations are not mixed:
+
+```sh
+# Build the symbolicated profiling binary first:
+bun run --cwd packages/core profile:rust -- --list
+
+# macOS `sample` (or Instruments `xctrace record --template 'Time Profiler'`):
+packages/core/target/profiling/tearleads-bench \
+  --filter pqc.ml-dsa-87.sign --duration-ms 5000 &
+sample "$!" 5 -f /tmp/pqc-sign.sample.txt
+
+# Cross-platform `samply` or Linux `perf`:
+samply record packages/core/target/profiling/tearleads-bench \
+  --filter canonical.serialize --duration-ms 5000
+```
+
+You can also profile Rust unit tests directly with
+`cargo test --profile profiling --no-run` in `packages/core` and launch the
+resulting test binary under `sample`, `xctrace`, `samply`, or `perf`.
+
+## 3. High-Leverage Optimization Checklist
+
+Inspect baseline evidence before editing code:
+
+- **WASM gzip & cold-init regressions**:
+  - Check the top single function in `bun run perf:wasm-size`. Unbounded
+    Binaryen one-caller inlining can collapse thousands of functions into one
+    giant `tearleads_wasm_dispatch` function, breaking gzip's 32 KB window and
+    slowing WASM compilation; keep `--one-caller-inline-max-function-size=20`
+    in sync across `buildWasm.sh` and `profileWasmSize.ts`.
+  - Check `core` and `alloc` in `perf:wasm-size -- --symbols` for unexpected
+    heavy formatters (for example `f64::Display` or `f64::clamp` pulling
+    `core::num::imp::flt2dec`, or Unicode `.to_lowercase()`/`.to_uppercase()`
+    on ASCII-only enums). Use `tearleads_core::canonical::format_js_number` for
+    error formatting on `f64` values.
+  - Inspect `.data` for duplicated RPC/error strings or unremapped paths;
+    `buildWasm.sh` and `profileWasmSize.ts` share `CARGO_ENCODED_RUSTFLAGS`
+    `--remap-path-prefix` so zero local home paths ship in `.wasm`.
+- **WASM linear-memory peak & heap churn**:
+  - WASM linear memory never shrinks back to the host. Sort `perf:rust-native`
+    results by `Peak Live B` and `Allocs/op` to eliminate intermediate `Vec` or
+    `String` clones, unnecessary `realloc` growth, and per-iteration temporary
+    buffers on hot paths.
+- **JS/Protobuf FFI overhead**:
+  - Use `perf:rust-core -- --ffi-profile` to check `JS %` on tiny RPCs. Avoid
+    extra schema reflection, per-call typed-array allocations, or `Uint8Array`
+    traversals on byte-free response schemas (`schemaMayContainBytes` in
+    `packages/core/src/rpcWire.ts`), and batch fine-grained calls when FFI
+    boundary overhead dominates compute.
+- **Native `bun:ffi` & `tearleads-sqlite`**:
+  - Ensure native binaries build with `--profile release-native`
+    (`opt-level = 3`), reuse synchronous `BigUint64Array(1)` output slots in
+    `nativeCore.ts`, and prefer `rowMode: "array"` over `"object"` in
+    `tearleads-sqlite` when column names are fixed (`json_exec.rs` allocates
+    roughly half as many heap objects in array mode).
+
+## 4. Verify, Prove Security, and Record
+
+1. Re-run the exact baseline commands and compare before/after:
+   - `bun run --cwd packages/core build`
+   - `bun run perf:wasm-size -- --symbols --top 40 --diff /tmp/wasm-base.json`
+   - `bun run perf:rust-native -- --samples 9`
+   - `bun run perf:rust-core -- --ffi-profile --native --samples 7`
+2. Run validation gates:
+   - `bun run --cwd packages/core lint:rust`
+   - `bun run --cwd packages/core lint:rust:deny`
+   - `bun run --cwd packages/core test:all`
+   - `bun run --cwd packages/crypto test`
+   - `bun test packages/performance/src/rustCore`
+   - `bun run lint:scripts && bun tsc --build --pretty false && bun run check:fast`
+3. Whenever you touch `rpc.ts`, `rpcWire.ts`, `wasmRuntime.ts`, or a verifier,
+   prove the corresponding security test fails with the guard reverted before
+   trusting it.
+4. Ship the optimization PR via `ship-pr` with the measured before/after table
+   in the PR body. Never edit
+   `packages/performance/results/rust-core/benchmarks.json` inside a feature
+   PR; record a new ledger checkpoint from merged `main` using:
+
+   ```sh
+   bun run perf:rust-core -- --record --id <NNN-name> \
+     --label '<what changed>' --pr <merged-pr-number>
+   ```

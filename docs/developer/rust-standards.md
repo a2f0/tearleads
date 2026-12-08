@@ -82,10 +82,17 @@ and every member crate opts in via `[lints] workspace = true`:
   speed, stay portable to native targets via
   [tearleads-ffi](../../packages/core/crates/tearleads-ffi/), and keep
   `tearleads-core` clean for formal verification (such as Lean 4 extraction).
-- **WASM size budget**:
+- **WASM size budget and binary hygiene**:
   [buildWasm.sh](../../packages/core/scripts/buildWasm.sh) enforces a gzip size
   ceiling (`TEARLEADS_WASM_MAX_GZIP_BYTES`, default `600000` bytes) after
-  `wasm-opt -Oz` so accidental heavy crate bloat fails the build immediately.
+  `wasm-opt -Oz --one-caller-inline-max-function-size=20` (capping one-caller
+  inlining prevents a single mega-function from breaking gzip's 32 KB window
+  and doubling cold compile time) and remaps local Cargo/workspace paths via
+  `CARGO_ENCODED_RUSTFLAGS` so no developer home paths ship in `.data`. Avoid
+  pulling `core::num::imp::flt2dec` into `wasm32` (use
+  `tearleads_core::canonical::format_js_number` instead of `f64::Display` or
+  `f64::clamp` on error/clamp paths). Attribute regressions with
+  `bun run perf:wasm-size -- --symbols --top 40 --diff <base.json>`.
 - **Narrow Protobuf FFI**: `crates/tearleads-wasm` exposes a minimal 6-symbol
   `extern "C"` bytes-in / bytes-out ABI (`alloc`, `free`, `dispatch`,
   `result_len`, `core_version_ptr`, `core_version_len`) with zero `wasm-bindgen`
@@ -124,10 +131,12 @@ and every member crate opts in via `[lints] workspace = true`:
 - **Secret isolation and zeroization across FFI**: secret-bearing Protobuf
   messages zeroize their buffers on drop in Rust, `tearleads-wasm` zeroizes
   both owned request buffers and `tearleads_wasm_free` response buffers in WASM
-  linear memory, and [rpc.ts](../../packages/core/src/rpc.ts) copies every
-  decoded `Uint8Array` onto an isolated `ArrayBuffer` before zeroizing request
-  and response wire buffers so public and secret keys never share a backing
-  buffer.
+  linear memory, and [rpc.ts](../../packages/core/src/rpc.ts) decodes responses
+  with `readUnknownFields: false` and copies every decoded `Uint8Array` on
+  `bytes`-bearing schemas (`schemaMayContainBytes` in
+  [rpcWire.ts](../../packages/core/src/rpcWire.ts)) onto an isolated
+  `ArrayBuffer` before zeroizing request and response wire buffers so public
+  and secret keys never share a backing buffer.
 - **Generated service boundaries**: define unary Protobuf `service` RPCs in
   [proto](../../packages/core/proto/), one file per service beside the shared
   RPC envelope in
@@ -173,3 +182,26 @@ and every member crate opts in via `[lints] workspace = true`:
   verify committed TypeScript bindings match
   [proto](../../packages/core/proto/) and
   [native-abi.json](../../packages/core/native-abi.json).
+
+## 5. Build profiles and profiling
+
+- **Cargo profiles** in [Cargo.toml](../../packages/core/Cargo.toml):
+  - `release` (`opt-level = "z"`, `lto = true`, `codegen-units = 1`,
+    `panic = "abort"`): ships `tearleads-wasm` under the gzip ceiling.
+  - `release-native` (`inherits = "release"`, `opt-level = 3`): builds
+    `tearleads-native` (`buildNative.sh`) and `tearleads-bench`
+    (`bun run perf:rust-native`) for throughput.
+  - `profiling` (`inherits = "release-native"`, `debug = true`,
+    `strip = false`): symbolicated native CPU sampling via
+    `bun run --cwd packages/core profile:rust -- --filter <op> --duration-ms 5000`
+    or `cargo test --profile profiling --no-run` under `sample`, `xctrace`,
+    `perf`, or `samply`.
+  - `wasm-profiling` (`inherits = "release"`, `debug = true`, `strip = false`):
+    preserves `custom:name` symbols for
+    `bun run perf:wasm-size -- --symbols`.
+- **Profiling workflows**: follow the `rust-core-optimization` skill and
+  [rust-core-benchmarks.md](../../packages/performance/rust-core-benchmarks.md)
+  to capture WASM size diffs (`perf:wasm-size`), native latency and heap churn
+  (`perf:rust-native`), WASM cold-init and FFI overhead breakdown
+  (`perf:rust-core -- --ffi-profile --native`), and native vs WASM comparisons
+  (`perf:rust-core -- --native`).
