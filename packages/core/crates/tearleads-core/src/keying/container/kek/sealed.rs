@@ -19,8 +19,8 @@ pub struct SealedMeasure {
     /// Whether a character was read that base64 has no place for: one
     /// outside its alphabet, or one after padding.
     pub invalid: bool,
-    /// Whether a part was read that is not canonical base64, or that follows
-    /// a padded part: the text is then not canonical base64.
+    /// Whether a part was read that is not canonical base64: the text is
+    /// then not canonical base64.
     pub loose: bool,
     /// How many characters were read that are not whitespace.
     pub characters: u32,
@@ -34,7 +34,9 @@ impl SealedMeasure {
     /// stays canonical; cut anywhere else it reads as not canonical.
     #[must_use]
     pub fn then(mut self, part: &str) -> Self {
-        if !part.is_empty() && (self.padding > 0 || decode_canonical_base64(part).is_none()) {
+        // A part after a padded one is no base64 at all, unless it is only
+        // whitespace, which no canonical part is.
+        if !part.is_empty() && decode_canonical_base64(part).is_none() {
             self.loose = true;
         }
         for byte in part.bytes() {

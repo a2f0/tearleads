@@ -218,10 +218,19 @@ fn a_keyring_in_parts_is_held_to_its_measure() {
         assert_eq!(measured(measure), Ok(88));
         // Sixty-five thousand five hundred thirty-five entries are the most.
         let longest = SealedMeasure::default().then(&"A".repeat(8));
-        let of_bytes = |bytes: u32| SealedMeasure {
-            characters: bytes / 3 * 4,
-            ..longest
+        // The measure of canonical text that spells `bytes` bytes.
+        let of_bytes = |bytes: u32| {
+            let padding = (3 - bytes % 3) % 3;
+            SealedMeasure {
+                characters: bytes.div_ceil(3) * 4,
+                padding,
+                ..longest
+            }
         };
+        assert_eq!(
+            of_bytes(24 + 64 * 65_536).canonical_bytes(),
+            Some(4_194_328)
+        );
         assert_eq!(measured(of_bytes(24 + 64 * 65_535)), Ok(4_194_264));
         for (measure, message) in [
             (

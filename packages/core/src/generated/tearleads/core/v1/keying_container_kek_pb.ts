@@ -342,9 +342,9 @@ export const DeriveContentKeyKekTargetsResponseSchema: GenMessage<DeriveContentK
 /**
  * What the parts of a keyring's `sealed` text read so far come to: whether
  * a character was read that base64 has no place for, whether a part was
- * read that is not canonical base64 or follows a padded part, and how many
- * characters that are not whitespace were read, and how many of those are
- * padding. Unset, it is the measure of no text.
+ * read that is not canonical base64, how many characters that are not
+ * whitespace were read, and how many of those are padding. Unset, it is the
+ * measure of no text.
  *
  * @generated from message tearleads.core.v1.SealedContainerKekKeyringText
  */
