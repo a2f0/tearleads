@@ -1,4 +1,3 @@
-import { ordered } from "../../principalState/principalCollectionKeying";
 import type { PrincipalStateExternalAuthority } from "../../principalState/principalState";
 import {
   encodeArtifactJson,
@@ -22,6 +21,7 @@ import {
 import type { PrincipalPolicyExternalAuthority } from "../principalPolicy/principalPolicyExternalAuthorityTypes";
 import { pick } from "../principalPolicy/principalPolicyStateCrossing";
 import {
+  orderedEntry,
   STEP_BOUND,
   type StreamedPolicyEntry,
   streamDetachedEntry,
@@ -37,7 +37,7 @@ import type {
  * `@tearleads/core` (`verify_policy_current` there): inline in one request
  * when everything fits within 512 KiB, or with oversized projections, grants,
  * member envelopes, payloads, and external authorities streamed through
- * `StepPrincipalPolicy` and `HashService` into compact detached summaries.
+ * `StepPrincipalPolicy` into compact detached summaries.
  */
 
 /** The next signer of a group's policy. */
@@ -89,18 +89,11 @@ function finishCurrent(
   if (outcome.case !== "order") {
     return throwCoreRefusal(outcome.value);
   }
-  if (!entry.state) {
-    throw new Error("@tearleads/core accepted a current state that is none");
-  }
-  return {
-    state: entry.state,
-    projection: entry.detached
-      ? [...entry.projection]
-      : ordered(entry.projection, outcome.value.projection),
-    grants: entry.detached
-      ? [...entry.grants]
-      : ordered(entry.grants, outcome.value.grants),
-  };
+  return orderedEntry(
+    entry,
+    outcome.value,
+    "@tearleads/core accepted a current state that is none",
+  );
 }
 
 function tryInlineCurrent(
@@ -169,12 +162,12 @@ function verifyStreamedCurrent(
   text: string | undefined,
 ): NormalizedPrincipalPolicyStateChainEntry {
   const { current } = input;
-  const queryAdminUserIds = input.mutation ? [input.mutation.signerUserId] : [];
+  const queryUserIds = input.mutation ? [input.mutation.signerUserId] : [];
   const inlineEntry = crossEntry(rawEntry);
   let entry: StreamedPolicyEntry =
     inlineEntry && artifactIfItFits(inlineEntry.crossed, INLINE_ENTRY_BUDGET)
       ? { ...inlineEntry, detached: false }
-      : streamDetachedEntry(rawEntry, { queryAdminUserIds });
+      : streamDetachedEntry(rawEntry, { queryUserIds });
 
   const detachedPayloadHash =
     text === undefined ? undefined : streamPayloadCiphertextHash(text);
@@ -199,12 +192,12 @@ function verifyStreamedCurrent(
     },
     () => {
       if (!entry.detached) {
-        entry = streamDetachedEntry(rawEntry, { queryAdminUserIds });
+        entry = streamDetachedEntry(rawEntry, { queryUserIds });
       }
     },
     () => {
       if (input.mutation) {
-        mutation = compactMutation(input.mutation, queryAdminUserIds);
+        mutation = compactMutation(input.mutation, queryUserIds);
       }
     },
   ];
@@ -219,7 +212,7 @@ function verifyStreamedCurrent(
 /**
  * The current entry, normalized, once the core accepts the state and its
  * artifacts. Always verifies in `@tearleads/core`, streaming oversized
- * sub-artifacts through `StepPrincipalPolicy` / `HashService` when needed.
+ * sub-artifacts through `StepPrincipalPolicy` when needed.
  */
 export function verifyCurrentInCore(
   input: CurrentToCross,

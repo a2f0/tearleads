@@ -200,6 +200,7 @@ impl<'t> Page<'t, '_> {
             entries: Some(entries),
             signers: self.given.get("signerPublicKeys"),
             signer_public_keys: self.keys,
+            detached_signer_keys: None,
             external_authority: self.given.get("externalAuthority"),
             references: self.input.get("retainedReferences"),
             checkpoint: checkpoint.is_truthy().then_some(checkpoint),

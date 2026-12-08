@@ -59,7 +59,7 @@ pub fn verify_bundle_history(
             );
         }
         index.append(history_index_leaf(given.state).map_err(as_verifier_refusal)?);
-        places.push((entry.projection_order, entry.grant_order));
+        places.push(entry.into_orders());
         version += 1.0;
     }
     if let Some(expected) = input.expected_root

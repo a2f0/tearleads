@@ -23,7 +23,7 @@ use crate::keying::{JsRecord, JsValue, KeyingResult, Obligations, read_artifact}
 type Places = (Vec<usize>, Vec<usize>);
 
 fn places(entry: PolicyChainEntry<'_>) -> Places {
-    (entry.projection_order, entry.grant_order)
+    entry.into_orders()
 }
 
 pub(super) fn order(
@@ -89,15 +89,14 @@ pub(super) fn verify_chain(
         };
         let input = PolicyChainInput {
             previous_states: policy.get("previousStates"),
-            current: PolicyChainEntryInput {
-                state: policy.get("currentState"),
-                projection: policy.get("currentProjection"),
-                grants: policy.get("currentGrants"),
-                detached_projection: None,
-                detached_grants: None,
-            },
+            current: PolicyChainEntryInput::inline(
+                policy.get("currentState"),
+                policy.get("currentProjection"),
+                policy.get("currentGrants"),
+            ),
             signers: policy.get("signers"),
             signer_public_keys: &request.signer_public_keys,
+            detached_signer_keys: Some(policy.get("detachedSignerKeys")).filter(|v| is_held(*v)),
             external_authority: policy.get("externalAuthority"),
             expected_reference: policy.get("expectedReference"),
             local_checkpoint: policy.get("localCheckpoint"),

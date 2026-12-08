@@ -1,4 +1,3 @@
-import { ordered } from "../../principalState/principalCollectionKeying";
 import { SIGNATURE_TEXT_LENGTH } from "../../principalState/principalStateVerification";
 import { type ArtifactJson, encodeArtifactJson } from "../core/artifactJson";
 import { throwCoreRefusal } from "../core/coreRefusal";
@@ -14,6 +13,7 @@ import {
   pick,
 } from "../principalPolicy/principalPolicyStateCrossing";
 import {
+  orderedEntry,
   STEP_BOUND,
   type StreamedPolicyEntry,
   streamDetachedEntry,
@@ -111,21 +111,13 @@ function acceptedItems(
       "@tearleads/core answered for history references it was not given",
     );
   }
-  return given.map(({ entry }, index) => {
-    const order = outcome.value.entries[index];
-    if (!order || !entry.state) {
-      throw new Error("@tearleads/core lost a selected history entry");
-    }
-    return {
-      state: entry.state,
-      projection: entry.detached
-        ? [...entry.projection]
-        : ordered(entry.projection, order.projection),
-      grants: entry.detached
-        ? [...entry.grants]
-        : ordered(entry.grants, order.grants),
-    };
-  });
+  return given.map(({ entry }, index) =>
+    orderedEntry(
+      entry,
+      outcome.value.entries[index],
+      "@tearleads/core lost a selected history entry",
+    ),
+  );
 }
 
 function flushInline(

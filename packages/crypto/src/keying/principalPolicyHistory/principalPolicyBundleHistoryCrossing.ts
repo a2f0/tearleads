@@ -1,4 +1,3 @@
-import { ordered } from "../../principalState/principalCollectionKeying";
 import {
   type ArtifactJson,
   encodeArtifactJson,
@@ -11,6 +10,7 @@ import {
   crossEntry,
 } from "../principalPolicy/principalPolicyCrossing";
 import {
+  orderedEntry,
   STEP_BOUND,
   type StreamedPolicyEntry,
   streamDetachedEntry,
@@ -106,21 +106,13 @@ function verifyRun(run: Run) {
   if (walked.entries.length !== run.given.length) {
     return fault("answered for a bundle history run it was not given");
   }
-  const entries = run.given.map((entry, place) => {
-    const order = walked.entries[place];
-    if (!order || !entry.state) {
-      return fault("lost a bundle history entry");
-    }
-    return {
-      state: entry.state,
-      projection: entry.detached
-        ? [...entry.projection]
-        : ordered(entry.projection, order.projection),
-      grants: entry.detached
-        ? [...entry.grants]
-        : ordered(entry.grants, order.grants),
-    };
-  });
+  const entries = run.given.map((entry, place) =>
+    orderedEntry(
+      entry,
+      walked.entries[place],
+      "@tearleads/core lost a bundle history entry",
+    ),
+  );
   const frontier = walked.frontier.map((level) =>
     level.byteLength === 0 ? null : unpackDigest(level),
   );
@@ -164,7 +156,17 @@ export function verifyBundleHistoryInCore(
 
   for (let index = 0; index < entries.length; index += 1) {
     const raw = entries[index];
-    if (raw === undefined) continue;
+    if (raw === undefined) {
+      // Forward sparse array holes to core so it refuses them rather than skipping.
+      pending.push({
+        crossed: null,
+        state: undefined,
+        projection: [],
+        grants: [],
+        detached: false,
+      });
+      continue;
+    }
     const inline = crossEntry(raw, asHashedSignature);
     if (inline) {
       const candidate: StreamedPolicyEntry = { ...inline, detached: false };

@@ -37,13 +37,11 @@ fn recorded_entry<'t>(
 
 /// The entry a bundle's or a current policy's artifacts hold.
 fn current_entry(current: JsRecord<'_>) -> PolicyChainEntryInput<'_> {
-    PolicyChainEntryInput {
-        state: current.get("currentState"),
-        projection: current.get("currentProjection"),
-        grants: current.get("currentGrants"),
-        detached_projection: None,
-        detached_grants: None,
-    }
+    PolicyChainEntryInput::inline(
+        current.get("currentState"),
+        current.get("currentProjection"),
+        current.get("currentGrants"),
+    )
 }
 
 fn artifacts(current: JsRecord<'_>) -> PolicyCurrentArtifacts<'_, '_> {
@@ -115,7 +113,7 @@ impl<'t> History<'t> {
             artifacts: artifacts(current),
         };
         let entry = verify_policy_current(&input).unwrap()?;
-        Ok((entry.projection_order, entry.grant_order))
+        Ok(entry.into_orders())
     }
 }
 
@@ -151,6 +149,7 @@ fn verify_successor(args: Arguments<'_>, signatures_verify: bool) -> KeyingResul
         entries: Some(&page),
         signers: args.value("signerPublicKeys"),
         signer_public_keys: &keys,
+        detached_signer_keys: None,
         external_authority: args.value("externalAuthority"),
         references: args.value("noReferences"),
         checkpoint: None,

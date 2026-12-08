@@ -1,21 +1,32 @@
 import type { SignatureObligation } from "@tearleads/core";
 import { bytesToHex } from "../../primitives/hex";
-import { ordered } from "../../principalState/principalCollectionKeying";
 import type { PrincipalStateExternalAuthority } from "../../principalState/principalState";
 import { MAX_KEYING_ARTIFACT_JSON_LENGTH } from "../core/artifactJson";
-import { keyingRefusalToError, throwCoreRefusal } from "../core/coreRefusal";
+import { keyingRefusalToError } from "../core/coreRefusal";
 import { principalKeyingClient } from "../core/principalKeyingClient";
 import {
   artifactIfItFits,
   CHECKPOINT_FIELDS,
-  type CrossedPolicyEntry,
   crossEntry,
   crossSigners,
   HEAD_FIELDS,
   pickAuthority,
 } from "../principalPolicy/principalPolicyCrossing";
 import { pick } from "../principalPolicy/principalPolicyStateCrossing";
+import {
+  orderedEntry,
+  type StreamedPolicyEntry,
+} from "../principalPolicy/principalPolicyStreamCrossing";
+import type { PrincipalPolicyStateChainEntry } from "../principalPolicy/principalPolicyTypes";
 import type { PrincipalHistoryIndexNode } from "./principalPolicyHistoryIndex";
+import {
+  type CachedAuthority,
+  collectPageSigners,
+  type DetachedPageEvidence,
+  prepareDetachedPageRun,
+  refuseNonArrayPageEntries,
+  type WalkPrevious,
+} from "./principalPolicyHistoryPageDetached";
 import type {
   AppendedPrincipalHistoryIndex,
   PrincipalHistoryPageInput,
@@ -27,18 +38,18 @@ import {
   pageWalkTransition,
   startPageWalk,
 } from "./principalPolicyHistoryPageWalkMachine";
+import { PRINCIPAL_HISTORY_PAGE_ENTRY_LIMIT } from "./principalPolicyHistoryTypes";
 
 /*
  * How a history page crosses into `@tearleads/core`: in runs of its entries,
  * each with what the verifier holds behind it. A page that fits one request
- * is one run. The core keeps nothing between runs: what a run was answered
- * with is what the next one is given.
+ * is one run. Oversized entries, transition diffs, external authorities, and
+ * signer keys stream through `StepPrincipalPolicy` into detached handles so
+ * every page always verifies inside `@tearleads/core`.
  *
- * The TypeScript verified a page in a fixed order: every entry and link,
+ * Refusal ordering matches single-request verification: every entry and link,
  * then that each state's signature can be checked, then the signatures, then
- * the local checkpoint. A page in several runs is refused in that order too:
- * a run's refusal that comes behind another run's entries is held until
- * every run has been walked.
+ * the local checkpoint.
  */
 
 type Response = ReturnType<
@@ -99,9 +110,19 @@ function areTheSameBytes(left: Uint8Array, right: Uint8Array): boolean {
   );
 }
 
+function toWalkPrevious(
+  raw: PrincipalPolicyStateChainEntry | undefined,
+): WalkPrevious {
+  if (raw === undefined) return { status: "none" };
+  const crossed = crossEntry(raw);
+  return crossed
+    ? { status: "inline", raw, crossed }
+    : { status: "detached_only", raw };
+}
+
 /** What the walk of a page has reached: the verifier's state behind it. */
 interface Walk {
-  previous: CrossedPolicyEntry | null;
+  previous: WalkPrevious;
   latestAuthority: PrincipalStateExternalAuthority | null;
   state: PageWalkState;
 }
@@ -109,23 +130,19 @@ interface Walk {
 /** The entries of a run the core walked, normalized as it answers. */
 function readRun(
   walk: Walk,
-  given: readonly CrossedPolicyEntry[],
+  given: readonly StreamedPolicyEntry[],
   run: Run | undefined,
 ) {
   if (!run || run.entries.length !== given.length) {
     fault("answered for a history page run it was not given");
   }
-  const entries = given.map((entry, index) => {
-    const order = run.entries[index];
-    if (!order || !entry.state) {
-      return fault("lost a history page entry");
-    }
-    return {
-      state: entry.state,
-      projection: ordered(entry.projection, order.projection),
-      grants: ordered(entry.grants, order.grants),
-    };
-  });
+  const entries = given.map((entry, index) =>
+    orderedEntry(
+      entry,
+      run.entries[index],
+      "@tearleads/core lost a history page entry",
+    ),
+  );
   if (run.latestAuthorityEntry !== undefined) {
     const cited = entries[run.latestAuthorityEntry]?.state.externalAuthority;
     if (!cited) {
@@ -136,7 +153,6 @@ function readRun(
   if (run.signerBundles.length !== given.length) {
     fault("answered without the signers of a history page run");
   }
-  walk.previous = given.at(-1) ?? walk.previous;
   return {
     entries,
     signerBundles: run.signerBundles.map((bundle) =>
@@ -194,7 +210,7 @@ function requireRunSignatures(
 function runEvent(
   walk: Walk,
   response: Response,
-  given: readonly CrossedPolicyEntry[],
+  given: readonly StreamedPolicyEntry[],
   keys: readonly Uint8Array[],
   more: boolean,
 ): PageRunEvent {
@@ -241,7 +257,7 @@ function runEvent(
   }
 }
 
-/** What every run of a page crosses with. */
+/** What every inline run of a page crosses with. */
 interface PageEvidence {
   readonly principalType: unknown;
   readonly principalId: unknown;
@@ -260,7 +276,10 @@ function runArtifact(
   return artifactIfItFits(
     {
       ...evidence,
-      previous: walk.previous?.crossed ?? null,
+      previous:
+        walk.previous.status === "inline"
+          ? walk.previous.crossed.crossed
+          : null,
       latestAuthority: pick(walk.latestAuthority, HEAD_FIELDS),
       entries,
       // A page already refused has no index to append to.
@@ -272,60 +291,39 @@ function runArtifact(
   );
 }
 
-/** The most leading entries of `rest` that fit one request, as they cross. */
-function nextRun(
+/** Leading consecutive entries starting at `cursor` that fit one inline run. */
+function nextInlineRun(
   evidence: PageEvidence,
   walk: Walk,
-  rest: readonly CrossedPolicyEntry[],
+  rawEntries: readonly PrincipalPolicyStateChainEntry[],
+  cursor: number,
   room: number,
 ) {
-  for (let count = rest.length; count >= 1; count = Math.ceil(count / 2)) {
-    const given = rest.slice(0, count);
+  const maxEntries = Math.min(
+    rawEntries.length - cursor,
+    PRINCIPAL_HISTORY_PAGE_ENTRY_LIMIT,
+  );
+  const crossed: StreamedPolicyEntry[] = [];
+  for (let offset = 0; offset < maxEntries; offset += 1) {
+    const raw = rawEntries[cursor + offset];
+    if (raw === undefined) break;
+    const one = crossEntry(raw);
+    if (!one) break;
+    crossed.push({ ...one, detached: false });
+  }
+  if (crossed.length === 0) return null;
+  for (let count = crossed.length; count >= 1; count = Math.ceil(count / 2)) {
+    const given = crossed.slice(0, count);
     const artifact = runArtifact(
       evidence,
       walk,
-      given.map(({ crossed }) => crossed),
+      given.map(({ crossed: entry }) => entry),
       room,
     );
     if (artifact) return { artifact, given };
     if (count === 1) break;
   }
   return null;
-}
-
-/** The entries of a page as they cross, or null if one must not cross. */
-function crossEntries(entries: unknown): CrossedPolicyEntry[] | null {
-  if (!Array.isArray(entries)) return [];
-  const crossed: CrossedPolicyEntry[] = [];
-  for (const entry of entries) {
-    const one = crossEntry(entry);
-    if (!one) return null;
-    crossed.push(one);
-  }
-  return crossed;
-}
-
-/**
- * Entries that are no array cross as they are, for the core to refuse where
- * it reads them; null if they do not fit a request.
- */
-function refuseEntries(
-  evidence: PageEvidence,
-  walk: Walk,
-  entries: unknown,
-  publicKeys: Uint8Array[],
-  available: number,
-): null {
-  const artifact = runArtifact(evidence, walk, entries, available);
-  if (!artifact) return null;
-  const { outcome } = principalKeyingClient.verifyPrincipalPolicyHistoryPage({
-    page: artifact,
-    signerPublicKeys: publicKeys,
-    more: false,
-  });
-  return outcome.case === "refusal"
-    ? throwCoreRefusal(outcome.value)
-    : fault("walked a history page whose entries are no array");
 }
 
 /** What a walk that reached the page's end found. */
@@ -349,40 +347,120 @@ function walkedPage(walk: Walk): WalkedHistoryPage {
   };
 }
 
+/** What `walkHistoryPageInCore` reads: allows raw principal scope from untrusted chains. */
+type WalkHistoryPageInput = Omit<
+  PrincipalHistoryPageInput,
+  "principalType" | "principalId"
+> & {
+  readonly principalType: unknown;
+  readonly principalId: unknown;
+};
+
+function stepPageEntries(
+  evidence: PageEvidence,
+  detachedEvidence: DetachedPageEvidence,
+  walk: Walk,
+  rawEntries: readonly PrincipalPolicyStateChainEntry[],
+  available: number,
+  publicKeys: Uint8Array[],
+): void {
+  let cachedAuthority: CachedAuthority = { status: "pending" };
+  let cursor = 0;
+  while (cursor < rawEntries.length) {
+    const canTryInline =
+      available > 0 && walk.previous.status !== "detached_only";
+    const inline = canTryInline
+      ? nextInlineRun(evidence, walk, rawEntries, cursor, available)
+      : null;
+    if (inline) {
+      const nextCursor = cursor + inline.given.length;
+      const more = nextCursor < rawEntries.length;
+      const response = principalKeyingClient.verifyPrincipalPolicyHistoryPage({
+        page: inline.artifact,
+        signerPublicKeys: publicKeys,
+        more,
+      });
+      const event = runEvent(walk, response, inline.given, publicKeys, more);
+      walk.state = pageWalkTransition(walk.state, event);
+      const lastRaw = rawEntries[nextCursor - 1];
+      const lastCrossed = inline.given.at(-1);
+      if (lastRaw !== undefined && lastCrossed !== undefined) {
+        walk.previous = {
+          status: "inline",
+          raw: lastRaw,
+          crossed: lastCrossed,
+        };
+      }
+      cursor = nextCursor;
+      continue;
+    }
+    const rawEntry = rawEntries[cursor];
+    const more = cursor + 1 < rawEntries.length;
+    const detached = prepareDetachedPageRun({
+      evidence: detachedEvidence,
+      previous: walk.previous,
+      rawEntry,
+      latestAuthority: walk.latestAuthority,
+      walkState: walk.state,
+      cachedAuthority,
+    });
+    cachedAuthority = detached.nextCachedAuthority;
+    const response = principalKeyingClient.verifyPrincipalPolicyHistoryPage({
+      page: detached.artifact,
+      signerPublicKeys: detached.protoKeys,
+      more,
+    });
+    const event = runEvent(walk, response, [detached.given], publicKeys, more);
+    walk.state = pageWalkTransition(walk.state, event);
+    walk.previous = toWalkPrevious(rawEntry);
+    cursor += 1;
+  }
+}
+
 /**
- * The page, walked by the core in as few runs as carry it, or null if it
- * cannot cross: one of its states is longer than a state may be, or an
- * entry does not fit a request with the entry before it. Its caller then
- * verifies it as principalPolicyHistoryPageOversized.ts says.
+ * Walks a history page inside `@tearleads/core` in as few runs as carry it,
+ * streaming oversized entries, diffs, authorities, and signer keys through
+ * `StepPrincipalPolicy` when needed.
  *
  * Throws the refusal of an entry, a link, the signer keys, or the external
  * authority. Any other refusal is returned beside the page, for its caller
  * to give in its place.
  */
 export function walkHistoryPageInCore(
-  input: PrincipalHistoryPageInput,
+  input: WalkHistoryPageInput,
   room: number,
-): WalkedHistoryPage | null {
+): WalkedHistoryPage {
   const { page } = input;
-  const entries = crossEntries(page.entries);
-  const previous = input.previous ? crossEntry(input.previous) : null;
-  if (!entries || (input.previous && !previous)) return null;
   const { signers, publicKeys } = crossSigners(page.signerPublicKeys);
   const keyBytes = publicKeys.reduce((bytes, key) => bytes + key.byteLength, 0);
-  // What a run's artifact may be: no request carries more than one may, and
-  // the keys beside it count. Keys that leave no room do not cross.
   const available = Math.min(room, MAX_KEYING_ARTIFACT_JSON_LENGTH) - keyBytes;
-  if (!(available > 0)) return null;
+  const references = input.references.map((head) => pick(head, HEAD_FIELDS));
+  const checkpoint = pick(input.checkpoint, CHECKPOINT_FIELDS);
   const evidence: PageEvidence = {
     principalType: input.principalType,
     principalId: input.principalId,
     signers,
     externalAuthority: pickAuthority(page.externalAuthority),
-    references: input.references.map((head) => pick(head, HEAD_FIELDS)),
-    checkpoint: pick(input.checkpoint, CHECKPOINT_FIELDS),
+    references,
+    checkpoint,
+  };
+  const detachedEvidence: DetachedPageEvidence = {
+    principalType: input.principalType,
+    principalId: input.principalId,
+    signers,
+    references,
+    checkpoint,
+    rawSignerPublicKeys: page.signerPublicKeys,
+    rawExternalAuthority: page.externalAuthority,
+    allQuerySigners: Array.isArray(page.entries)
+      ? collectPageSigners(page.entries)
+      : [],
+    inlinePublicKeys: publicKeys,
+    inlineKeyBytes: keyBytes,
+    forceDetachedKeys: !(available > 0),
   };
   const walk: Walk = {
-    previous,
+    previous: toWalkPrevious(input.previous),
     latestAuthority: input.latestAuthority,
     state: startPageWalk(
       input.indexFrontier === undefined
@@ -391,21 +469,23 @@ export function walkHistoryPageInCore(
     ),
   };
   if (!Array.isArray(page.entries)) {
-    return refuseEntries(evidence, walk, page.entries, publicKeys, available);
-  }
-  let rest: readonly CrossedPolicyEntry[] = entries;
-  while (rest.length > 0) {
-    const run = nextRun(evidence, walk, rest, available);
-    if (!run) return null;
-    rest = rest.slice(run.given.length);
-    const more = rest.length > 0;
-    const response = principalKeyingClient.verifyPrincipalPolicyHistoryPage({
-      page: run.artifact,
-      signerPublicKeys: publicKeys,
-      more,
+    return refuseNonArrayPageEntries({
+      evidence: detachedEvidence,
+      inlineArtifact:
+        available > 0
+          ? runArtifact(evidence, walk, page.entries, available)
+          : null,
+      latestAuthority: walk.latestAuthority,
+      entries: page.entries,
     });
-    const event = runEvent(walk, response, run.given, publicKeys, more);
-    walk.state = pageWalkTransition(walk.state, event);
   }
+  stepPageEntries(
+    evidence,
+    detachedEvidence,
+    walk,
+    page.entries,
+    available,
+    publicKeys,
+  );
   return walkedPage(walk);
 }
