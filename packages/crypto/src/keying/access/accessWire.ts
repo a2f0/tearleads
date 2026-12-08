@@ -1,8 +1,4 @@
-import {
-  type ContainerKeyingServiceClient,
-  KeyingVerificationCode as CoreCode,
-  KeyingErrorKind,
-} from "@tearleads/core";
+import type { ContainerKeyingServiceClient } from "@tearleads/core";
 import { bytesToHex } from "../../primitives/hex";
 import {
   type ArtifactJson,
@@ -16,11 +12,8 @@ import {
   normalizeManagedPrincipalKind,
   throwVerification,
 } from "../core/shared";
-import {
-  type KeyingVerificationCode,
-  KeyingVerificationError,
-} from "../core/verificationError";
 import type { ReferencedPrincipalHead } from "../principalPolicy/principalPolicyTypes";
+import type { ReferencedUserDeviceHead } from "../userDeviceState/userDeviceStateTypes";
 import type { UnsignedAccessEvent } from "./accessEventTypes";
 
 /*
@@ -48,11 +41,6 @@ type CheckpointPathInit = NonNullable<VerifyManifestRequest["checkpoint"]>;
 export type AccessManifestLinkInit = NonNullable<
   CheckpointPathInit["predecessors"]
 >[number];
-/** A refusal as it crosses: `KeyingRefusal`. */
-type KeyingRefusalInit = Extract<
-  AccessManifestSourceInit["userDeviceHeadsSource"],
-  { case: "userDeviceHeadsRefusal" }
->["value"];
 
 type EventValue = NonNullable<
   Extract<
@@ -64,6 +52,12 @@ type PrincipalHeadValue = Extract<
   ReturnType<Client["normalizeReferencedPrincipalHead"]>["outcome"],
   { case: "value" }
 >["value"];
+type UserDeviceHeadValue = NonNullable<
+  Extract<
+    ReturnType<Client["readAccessManifest"]>["outcome"],
+    { case: "value" }
+  >["value"]["manifest"]
+>["referencedUserDeviceHeads"][number];
 
 const SHA256_DIGEST_BYTES = 32;
 
@@ -159,37 +153,6 @@ export function listArtifactBound(label: string): KeyingArtifactBound {
   };
 }
 
-const CORE_CODES: Record<KeyingVerificationCode, CoreCode> = {
-  duplicate_entry: CoreCode.DUPLICATE_ENTRY,
-  equivocation: CoreCode.EQUIVOCATION,
-  hash_mismatch: CoreCode.HASH_MISMATCH,
-  invalid_domain: CoreCode.INVALID_DOMAIN,
-  invalid_shape: CoreCode.INVALID_SHAPE,
-  key_epoch_reuse: CoreCode.KEY_EPOCH_REUSE,
-  missing_dependency: CoreCode.MISSING_DEPENDENCY,
-  object_mismatch: CoreCode.OBJECT_MISMATCH,
-  rollback: CoreCode.ROLLBACK,
-  signature_mismatch: CoreCode.SIGNATURE_MISMATCH,
-  signer_mismatch: CoreCode.SIGNER_MISMATCH,
-  stale_predecessor: CoreCode.STALE_PREDECESSOR,
-  unauthorized: CoreCode.UNAUTHORIZED,
-};
-
-/**
- * A refusal a TypeScript verifier threw, for the core to answer with where
- * its own verifier reaches that step. Anything else it threw is rethrown.
- */
-export function refusalOf(error: unknown): KeyingRefusalInit {
-  if (!(error instanceof KeyingVerificationError)) {
-    throw error;
-  }
-  return {
-    kind: KeyingErrorKind.VERIFICATION,
-    code: CORE_CODES[error.code],
-    message: error.message.toWellFormed(),
-  };
-}
-
 /** A referenced principal head the core normalized. */
 export function principalHeadFromValue(
   value: PrincipalHeadValue,
@@ -203,6 +166,18 @@ export function principalHeadFromValue(
     version: value.version,
     keyEpoch: value.keyEpoch,
     stateHash: value.stateHash,
+    keyFingerprint: value.keyFingerprint,
+  };
+}
+
+/** A referenced user device head the core normalized. */
+export function userDeviceHeadFromValue(
+  value: UserDeviceHeadValue,
+): ReferencedUserDeviceHead {
+  return {
+    userId: value.userId,
+    userDeviceStateHash: value.userDeviceStateHash,
+    userKeyEpoch: value.userKeyEpoch,
     keyFingerprint: value.keyFingerprint,
   };
 }

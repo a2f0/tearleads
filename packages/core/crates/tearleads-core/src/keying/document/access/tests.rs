@@ -9,7 +9,6 @@ use crate::keying::container::access::{
     AccessManifest, AccessManifestCheckpointPath, Cited, HashedAccessManifest,
     check_access_manifest_local_checkpoint, hash_access_manifest, verify_access_manifest_snapshot,
 };
-use crate::keying::container::grants::received_manifest;
 use crate::keying::vectors::{Arguments, replay};
 use crate::keying::{Draft, JsValue, KeyingResult, Obligations};
 
@@ -100,7 +99,7 @@ fn verify_snapshot(args: Arguments<'_>) -> KeyingResult<Draft<'_>> {
     let input = args.record("input");
     let expected = cited(input.get("expectedManifestHash"));
     let derived = derive_document_link_set_snapshot(input.get("state"), expected)?;
-    let received = hash_access_manifest(received_manifest(input.get("manifest"))?, None)?;
+    let received = hash_access_manifest(AccessManifest::normalize(input.get("manifest"))?, None)?;
     verify_access_manifest_snapshot(&received, expected)?;
     let manifest_hash = encode_lower_hex(&received.manifest_hash);
     check_access_manifest_local_checkpoint(

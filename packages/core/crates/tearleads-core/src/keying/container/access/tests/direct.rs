@@ -10,8 +10,8 @@ use crate::encode_lower_hex;
 use crate::hash::sha256_bytes;
 use crate::keying::vectors::replay;
 use crate::keying::{
-    Draft, JsValue, KeyingRefusalKind, KeyingResult, KeyingVerificationCode, Obligations,
-    read_artifact, read_artifacts,
+    JsValue, KeyingRefusalKind, KeyingResult, KeyingVerificationCode, Obligations, read_artifact,
+    read_artifacts,
 };
 use crate::pqc::{ml_dsa87_keygen, ml_dsa87_sign, ml_dsa87_verify};
 
@@ -317,8 +317,7 @@ fn a_detached_hash_is_the_hash_of_a_manifest_that_crossed_without_its_heads() {
     };
     let read = |json: &str, detached: Option<[u8; 32]>| {
         read_artifact(Some(&artifact(json)), "manifest", |manifest| {
-            let heads = UserDeviceHeads::Normalized(Draft::Array(Vec::new()));
-            let manifest = AccessManifest::normalize(manifest, heads)?;
+            let manifest = AccessManifest::normalize(manifest)?;
             Ok(hash_access_manifest(manifest, detached)?.manifest_hash)
         })
         .unwrap()

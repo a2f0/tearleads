@@ -9,15 +9,12 @@ use super::event::UnsignedAccessEvent;
 use super::identity::IdentityStateHead;
 use super::manifest::{
     AccessEventEvidence, AccessManifest, AccessManifestExpectations, ExpectedAccessObject,
-    HashedAccessManifest, UserDeviceHeads, hash_access_manifest,
+    HashedAccessManifest, hash_access_manifest,
 };
 use super::principal::{ReferencedPrincipalHead, ReferencedPrincipalKey};
 use crate::CoreError;
 use crate::keying::enums::ManagedPrincipalKind;
-use crate::keying::{
-    Draft, JsValue, KeyingRefusal, KeyingRefusalKind, KeyingResult, KeyingVerificationCode,
-    PrincipalPolicyValidationCode, read_artifacts,
-};
+use crate::keying::{JsValue, KeyingResult, read_artifacts};
 
 fn invalid(problem: &str) -> CoreError {
     CoreError::InvalidArgument(problem.to_owned())
@@ -203,34 +200,16 @@ impl From<&HashedAccessManifest<'_>> for proto::AccessManifestRead {
                     .iter()
                     .map(Into::into)
                     .collect(),
+                referenced_user_device_heads: manifest
+                    .referenced_user_device_heads
+                    .iter()
+                    .map(Into::into)
+                    .collect(),
                 key_target_hash: manifest.key_target_hash.to_owned(),
             }),
             manifest_hash: hashed.manifest_hash.to_vec(),
         }
     }
-}
-
-/// The refusal `@tearleads/crypto` hands back for the core to answer with in
-/// the verifier's order.
-fn refusal(message: &proto::KeyingRefusal) -> Result<KeyingRefusal, CoreError> {
-    let kind = match proto::KeyingErrorKind::try_from(message.kind) {
-        Ok(proto::KeyingErrorKind::Verification) => KeyingVerificationCode::ALL
-            .into_iter()
-            .find(|code| i32::from(proto::KeyingVerificationCode::from(*code)) == message.code)
-            .map(KeyingRefusalKind::Verification),
-        Ok(proto::KeyingErrorKind::Error) => Some(KeyingRefusalKind::Error),
-        Ok(proto::KeyingErrorKind::PrincipalPolicyValidation) => PrincipalPolicyValidationCode::ALL
-            .into_iter()
-            .find(|code| {
-                i32::from(proto::PrincipalPolicyValidationCode::from(*code)) == message.policy_code
-            })
-            .map(KeyingRefusalKind::PrincipalPolicyValidation),
-        Ok(proto::KeyingErrorKind::Unspecified) | Err(_) => None,
-    };
-    Ok(KeyingRefusal {
-        kind: kind.ok_or_else(|| invalid("user_device_heads_refusal names no error"))?,
-        message: message.message.clone(),
-    })
 }
 
 /// Reads the manifest of a request and runs `verify` on it, normalized and
@@ -240,15 +219,13 @@ fn refusal(message: &proto::KeyingRefusal) -> Result<KeyingRefusal, CoreError> {
 /// # Errors
 ///
 /// Returns [`CoreError::InvalidArgument`] for a request that is not
-/// well-formed: one without a manifest or what became of its user device
-/// heads, with a detached hash that is no SHA-256 digest, or with an
-/// artifact [`read_artifacts`] does not read.
+/// well-formed: one without a manifest, with a detached hash that is no
+/// SHA-256 digest, or with an artifact [`read_artifacts`] does not read.
 pub(crate) fn read_manifest<T>(
     source: Option<&proto::AccessManifestSource>,
     local_checkpoint: Option<&proto::ArtifactJson>,
     verify: impl for<'t> FnOnce(HashedAccessManifest<'t>, JsValue<'t>) -> KeyingResult<T>,
 ) -> Result<KeyingResult<T>, CoreError> {
-    use proto::access_manifest_source::UserDeviceHeadsSource;
     let source = source.ok_or_else(|| invalid("source is required"))?;
     let detached = source
         .detached_manifest_hash
@@ -256,19 +233,6 @@ pub(crate) fn read_manifest<T>(
         .map(<[u8; 32]>::try_from)
         .transpose()
         .map_err(|_| invalid("detached_manifest_hash must be a SHA-256 digest"))?;
-    let (heads, refused) = match source.user_device_heads_source.as_ref() {
-        // Normalized heads are a list; the text of anything else is not one.
-        Some(UserDeviceHeadsSource::UserDeviceHeads(heads)) if heads.json.starts_with('[') => {
-            (Some(heads), None)
-        }
-        Some(UserDeviceHeadsSource::UserDeviceHeads(_)) => {
-            return Err(invalid("user_device_heads must be an array"));
-        }
-        Some(UserDeviceHeadsSource::UserDeviceHeadsRefusal(message)) => {
-            (None, Some(refusal(message)?))
-        }
-        None => return Err(invalid("user_device_heads is required")),
-    };
     // An artifact the request does not carry is read as a value that says so.
     let absent = proto::ArtifactJson {
         json: "null".to_owned(),
@@ -281,18 +245,13 @@ pub(crate) fn read_manifest<T>(
     read_artifacts(
         [
             (source.manifest.as_ref(), "manifest"),
-            (Some(heads.unwrap_or(&absent)), "user_device_heads"),
             (
                 Some(local_checkpoint.unwrap_or(&absent)),
                 "local_checkpoint",
             ),
         ],
-        |[manifest, heads, local_checkpoint]| {
-            let heads = refused.map_or_else(
-                || UserDeviceHeads::Normalized(Draft::from(heads)),
-                UserDeviceHeads::Refused,
-            );
-            let manifest = AccessManifest::normalize(manifest, heads)?;
+        |[manifest, local_checkpoint]| {
+            let manifest = AccessManifest::normalize(manifest)?;
             verify(hash_access_manifest(manifest, detached)?, local_checkpoint)
         },
     )

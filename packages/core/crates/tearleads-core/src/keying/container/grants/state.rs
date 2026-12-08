@@ -387,7 +387,7 @@ impl DerivedContainerAccessManifest<'_> {
             structural_hash: &self.structural_hash,
             grant_root: &self.grant_root,
             referenced_principal_heads: state.referenced_principal_heads.clone(),
-            referenced_user_device_heads: state.user_heads_draft(),
+            referenced_user_device_heads: state.referenced_user_device_heads.clone(),
             key_target_hash: &self.key_target_hash,
         }
     }

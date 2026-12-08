@@ -117,6 +117,49 @@ async function vectorLine(
   ].join(",");
 }
 
+export interface ExpectKeyingVectorFileOptions {
+  /**
+   * Specific fields removed from `args.crossing` since a vector file was
+   * originally recorded. Every other field of `args.crossing`, its notes,
+   * `args.input`, and the recorded `ok`/`refused` answer stay strictly checked.
+   */
+  readonly ignoredCrossingFields?: readonly string[];
+}
+
+function stripIgnoredCrossingFields(
+  line: string,
+  ignoredFields: ReadonlySet<string>,
+): string {
+  if (line === "" || line.startsWith("#")) {
+    return line;
+  }
+  const entry = JSON.parse(line) as {
+    args?: { crossing?: Record<string, unknown>; [key: string]: unknown };
+    notes?: readonly { readonly path?: readonly unknown[] }[];
+    [key: string]: unknown;
+  };
+  const { notes: rawNotes, args: rawArgs, ...restEntry } = entry;
+  const rawCrossing = rawArgs?.crossing;
+  const crossing = rawCrossing
+    ? Object.fromEntries(
+        Object.entries(rawCrossing).filter(([key]) => !ignoredFields.has(key)),
+      )
+    : rawCrossing;
+  const notes = rawNotes?.filter(
+    (note) =>
+      !(
+        note.path?.[0] === "crossing" &&
+        typeof note.path[1] === "string" &&
+        ignoredFields.has(note.path[1])
+      ),
+  );
+  return JSON.stringify({
+    ...restEntry,
+    args: rawArgs ? { ...rawArgs, crossing } : rawArgs,
+    ...(notes && notes.length > 0 ? { notes } : {}),
+  });
+}
+
 /**
  * Holds the vector file at `file` (a path under the core's
  * `keying/vectors/`) to what `operations` answer for `cases` now. `header` is
@@ -130,6 +173,7 @@ export async function expectKeyingVectorFile(
   header: readonly string[],
   cases: readonly KeyingVectorCase[],
   operations: KeyingVectorOperations,
+  options?: ExpectKeyingVectorFileOptions,
 ): Promise<void> {
   const names = new Set(cases.map((vector) => vector.name));
   expect(names.size).toBe(cases.length);
@@ -154,9 +198,19 @@ export async function expectKeyingVectorFile(
   }
   const recorded = readFileSync(path, "utf8").split("\n");
   const current = text.split("\n");
+  const ignoredFields = options?.ignoredCrossingFields?.length
+    ? new Set(options.ignoredCrossingFields)
+    : null;
   // Line by line, so that a failure shows the vector and not the file.
   for (const [index, line] of current.entries()) {
-    expect(line).toBe(recorded[index] ?? "");
+    const expectedLine = recorded[index] ?? "";
+    if (!ignoredFields) {
+      expect(line).toBe(expectedLine);
+    } else {
+      expect(stripIgnoredCrossingFields(line, ignoredFields)).toBe(
+        stripIgnoredCrossingFields(expectedLine, ignoredFields),
+      );
+    }
   }
   expect(current.length).toBe(recorded.length);
 }

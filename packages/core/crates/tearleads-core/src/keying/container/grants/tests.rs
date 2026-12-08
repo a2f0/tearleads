@@ -125,7 +125,6 @@ fn verify(args: Arguments<'_>) -> KeyingResult<Draft<'_>> {
         parent_container_path: crossing.get("parentContainerPath"),
         destination_parent_container_path: crossing.get("destinationParentContainerPath"),
         body_members: &body_members,
-        organization_metadata_slot: crossing.get("organizationMetadataSlot").well_formed_str(),
         expected_manifest_hash: expected.well_formed_str().map_or(Cited::Other, Cited::Text),
         manifest: crossing.get("manifest"),
         checkpoint: Some(&checkpoint),
@@ -230,4 +229,97 @@ fn paths_answer_as_the_typescript_did() {
         path_answer,
     );
     assert!(ran > 600, "{ran} vectors ran");
+}
+
+#[test]
+fn system_slot_topology_enforces_derived_organization_metadata_slot_and_fails_closed() {
+    use crate::keying::{KeyingRefusal, KeyingVerificationCode, read_artifacts};
+    use tearleads_proto::v1::ArtifactJson;
+
+    const HASH: &str = "e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9e9";
+    const BODY: &str = r#"{"eventType":"container.create","parentContainerId":null,"parentManifestHash":null,"metadataDocumentId":"document-1","systemSlot":null,"containerKeyEpochId":null,"containerKeyPublicKey":null,"directGrants":[{"accessLevel":"admin","subjectId":"alice","subjectType":"user"}],"referencedPrincipalHeads":[],"referencedUserDeviceHeads":[{"userId":"alice","userDeviceStateHash":"efefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefef","userKeyEpoch":1,"keyFingerprint":"1212121212121212121212121212121212121212121212121212121212121212"}]}"#;
+    let event = format!(
+        r#"{{"eventHash":"{HASH}","event":{{"objectKind":"container","eventType":"container.create","objectId":"container-1","organizationId":"organization-1","previousManifestHash":null,"signerUserId":"alice","dependencyManifestHashes":[]}}}}"#
+    );
+    let art = |json: &str| ArtifactJson {
+        json: json.to_owned(),
+        notes: Vec::new(),
+    };
+    let run = |body_json: &str, event_json: &str| -> KeyingRefusal {
+        let body = art(body_json);
+        let ev = art(event_json);
+        let null = art("null");
+        read_artifacts(
+            [
+                (Some(&body), "body"),
+                (Some(&ev), "event"),
+                (Some(&null), "previousManifest"),
+            ],
+            |[body, event, null_val]| {
+                verify_container_access_manifest(&ContainerAccessManifestInput {
+                    body,
+                    event,
+                    previous_manifest: null_val,
+                    previous_container_path: null_val,
+                    parent_container_path: null_val,
+                    destination_parent_container_path: null_val,
+                    body_members: &[],
+                    expected_manifest_hash: Cited::Text(HASH),
+                    manifest: null_val,
+                    checkpoint: None,
+                })
+                .map(|_| ())
+            },
+        )
+        .unwrap()
+        .unwrap_err()
+    };
+
+    let org_slot = "sys_v1__uguj80DUwV1FCfIoLQFvqi57g6UYDRKAehbUaKU7mY";
+    let other_slot = "sys_v1_n3LIgDam1oXvSscgjdG95AavaMBDJn3Ajp0dCi1DkIo";
+
+    let root_wrong_slot = BODY.replace(
+        r#""systemSlot":null"#,
+        &format!(r#""systemSlot":"{other_slot}""#),
+    );
+    assert_eq!(
+        run(&root_wrong_slot, &event),
+        KeyingRefusal::verification(
+            KeyingVerificationCode::InvalidShape,
+            "root containers cannot have a system slot",
+        )
+    );
+
+    let child_metadata_slot = BODY
+        .replace(
+            r#""parentContainerId":null,"parentManifestHash":null"#,
+            &format!(r#""parentContainerId":"parent-1","parentManifestHash":"{HASH}""#),
+        )
+        .replace(
+            r#""systemSlot":null"#,
+            &format!(r#""systemSlot":"{org_slot}""#),
+        );
+    assert_eq!(
+        run(&child_metadata_slot, &event),
+        KeyingRefusal::verification(
+            KeyingVerificationCode::InvalidShape,
+            "organization metadata must be an independent root",
+        )
+    );
+
+    for bad_event in [
+        event.replace(
+            r#""organizationId":"organization-1""#,
+            r#""organizationId":42"#,
+        ),
+        event.replace(r#""organizationId":"organization-1","#, ""),
+    ] {
+        assert_eq!(
+            run(&root_wrong_slot, &bad_event),
+            KeyingRefusal::verification(
+                KeyingVerificationCode::InvalidShape,
+                "container system slot requires a valid event organizationId",
+            )
+        );
+    }
 }

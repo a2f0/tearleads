@@ -10,7 +10,7 @@ use tearleads_proto::v1::{
     VerifyAttachmentEventResponse, VerifyDocumentLinkSetManifestRequest,
     VerifyDocumentLinkSetManifestResponse, VerifyDocumentLinkSetSnapshotRequest,
     VerifyDocumentLinkSetSnapshotResponse, VerifyDocumentPurgeEventRequest,
-    VerifyDocumentPurgeEventResponse, access_manifest_source::UserDeviceHeadsSource, cited_text,
+    VerifyDocumentPurgeEventResponse, cited_text,
     derive_document_link_set_manifest_request::Source, derive_document_link_set_manifest_response,
     normalize_document_access_body_request::Body, normalize_document_access_body_response,
     verify_attachment_event_response, verify_document_link_set_manifest_response::Outcome,
@@ -283,7 +283,6 @@ fn snapshot(
 fn source(manifest: &str) -> AccessManifestSource {
     AccessManifestSource {
         manifest: Some(artifact(manifest)),
-        user_device_heads_source: Some(UserDeviceHeadsSource::UserDeviceHeads(artifact("[]"))),
         detached_manifest_hash: None,
     }
 }

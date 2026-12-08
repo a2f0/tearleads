@@ -4,12 +4,11 @@
 use tearleads_proto::v1::{
     AccessManifestCheckpointPath, AccessManifestLink, AccessManifestSource,
     CheckAccessManifestLocalCheckpointRequest, CheckAccessManifestLocalCheckpointResponse,
-    CitedText, ErrorResponse, JsValueKind, KeyingErrorKind, KeyingRefusal, KeyingVerificationCode,
+    CitedText, ErrorResponse, JsValueKind, KeyingErrorKind, KeyingVerificationCode,
     NormalizeReferencedPrincipalHeadRequest, NormalizeReferencedPrincipalHeadResponse,
     NormalizeReferencedPrincipalHeadsRequest, NormalizeReferencedPrincipalHeadsResponse,
     ReadAccessManifestRequest, ReadAccessManifestResponse, ReferencedPrincipalKey,
-    VerifyAccessEventRequest, VerifyAccessEventResponse,
-    access_manifest_source::UserDeviceHeadsSource, cited_text,
+    VerifyAccessEventRequest, VerifyAccessEventResponse, cited_text,
     verify_access_event_request::BodySource,
 };
 
@@ -126,7 +125,13 @@ fn an_event_request_that_is_not_well_formed_is_an_rpc_error() {
 
 fn manifest_json(key_target_hash: &str) -> String {
     format!(
-        r#"{{"version":1,"objectKind":"container","objectId":"container-1","organizationId":"organization-1","epoch":1,"previousManifestHash":null,"eventHash":"{HASH}","structuralHash":"{HASH}","grantRoot":"{HASH}","referencedPrincipalHeads":[],"referencedUserDeviceHeads":[{{}}],"keyTargetHash":"{key_target_hash}"}}"#
+        r#"{{"version":1,"objectKind":"container","objectId":"container-1","organizationId":"organization-1","epoch":1,"previousManifestHash":null,"eventHash":"{HASH}","structuralHash":"{HASH}","grantRoot":"{HASH}","referencedPrincipalHeads":[],"referencedUserDeviceHeads":[],"keyTargetHash":"{key_target_hash}"}}"#
+    )
+}
+
+fn manifest_json_with_user_heads(user_heads: &str, key_target_hash: &str) -> String {
+    format!(
+        r#"{{"version":1,"objectKind":"container","objectId":"container-1","organizationId":"organization-1","epoch":1,"previousManifestHash":null,"eventHash":"{HASH}","structuralHash":"{HASH}","grantRoot":"{HASH}","referencedPrincipalHeads":[],"referencedUserDeviceHeads":{user_heads},"keyTargetHash":"{key_target_hash}"}}"#
     )
 }
 
@@ -145,10 +150,9 @@ fn read_manifest(
     )
 }
 
-fn source(manifest: &str, heads: Option<UserDeviceHeadsSource>) -> AccessManifestSource {
+fn source(manifest: &str) -> AccessManifestSource {
     AccessManifestSource {
         manifest: Some(artifact(manifest)),
-        user_device_heads_source: heads,
         detached_manifest_hash: None,
     }
 }
@@ -156,18 +160,11 @@ fn source(manifest: &str, heads: Option<UserDeviceHeadsSource>) -> AccessManifes
 #[test]
 fn a_refusal_of_the_user_device_heads_is_answered_where_they_are_read() {
     use tearleads_proto::v1::read_access_manifest_response::Outcome;
-    let refused = || {
-        Some(UserDeviceHeadsSource::UserDeviceHeadsRefusal(
-            KeyingRefusal {
-                code: KeyingVerificationCode::InvalidShape.into(),
-                message: "referenced user device head has unexpected keys: ".to_owned(),
-                kind: KeyingErrorKind::Verification.into(),
-                policy_code: 0,
-            },
-        ))
-    };
     // After everything before the heads, and before the key target hash.
-    let response = read_manifest(Some(source(&manifest_json("nope"), refused())), None);
+    let response = read_manifest(
+        Some(source(&manifest_json_with_user_heads("[{}]", "nope"))),
+        None,
+    );
     let Some(Outcome::Refusal(refusal)) = response.unwrap().outcome else {
         panic!("expected a refusal");
     };
@@ -176,8 +173,9 @@ fn a_refusal_of_the_user_device_heads_is_answered_where_they_are_read() {
         KeyingVerificationCode::InvalidShape,
         "referenced user device head has unexpected keys: ",
     );
-    let earlier = manifest_json(HASH).replace(r#""epoch":1"#, r#""epoch":0"#);
-    let response = read_manifest(Some(source(&earlier, refused())), None);
+    let earlier =
+        manifest_json_with_user_heads("[{}]", HASH).replace(r#""epoch":1"#, r#""epoch":0"#);
+    let response = read_manifest(Some(source(&earlier)), None);
     let Some(Outcome::Refusal(refusal)) = response.unwrap().outcome else {
         panic!("expected a refusal");
     };
@@ -191,9 +189,8 @@ fn a_refusal_of_the_user_device_heads_is_answered_where_they_are_read() {
 #[test]
 fn a_manifest_is_read_and_held_to_the_hash_its_caller_expects() {
     use tearleads_proto::v1::read_access_manifest_response::Outcome;
-    let heads = || Some(UserDeviceHeadsSource::UserDeviceHeads(artifact("[]")));
     let manifest = manifest_json(HASH);
-    let Some(Outcome::Value(read)) = read_manifest(Some(source(&manifest, heads())), None)
+    let Some(Outcome::Value(read)) = read_manifest(Some(source(&manifest)), None)
         .unwrap()
         .outcome
     else {
@@ -201,12 +198,11 @@ fn a_manifest_is_read_and_held_to_the_hash_its_caller_expects() {
     };
     let hash = encode_lower_hex(&read.manifest_hash);
     assert_eq!(read.manifest.unwrap().epoch, 1.0);
-    let held = read_manifest(Some(source(&manifest, heads())), Some(&hash)).unwrap();
+    let held = read_manifest(Some(source(&manifest)), Some(&hash)).unwrap();
     assert!(matches!(held.outcome, Some(Outcome::Value(_))));
-    let Some(Outcome::Refusal(refusal)) =
-        read_manifest(Some(source(&manifest, heads())), Some(HASH))
-            .unwrap()
-            .outcome
+    let Some(Outcome::Refusal(refusal)) = read_manifest(Some(source(&manifest)), Some(HASH))
+        .unwrap()
+        .outcome
     else {
         panic!("expected a refusal");
     };
@@ -217,7 +213,7 @@ fn a_manifest_is_read_and_held_to_the_hash_its_caller_expects() {
     );
 
     // A detached hash is the manifest's, whatever its own would be.
-    let mut detached = source(&manifest, heads());
+    let mut detached = source(&manifest);
     detached.detached_manifest_hash = Some(vec![7; 32]);
     let Some(Outcome::Value(read)) = read_manifest(Some(detached), None).unwrap().outcome else {
         panic!("expected a value");
@@ -232,30 +228,11 @@ fn a_manifest_request_that_is_not_well_formed_is_an_rpc_error() {
         "source is required",
     );
     let manifest = manifest_json(HASH);
-    assert_malformed(
-        &read_manifest(Some(source(&manifest, None)), None).unwrap_err(),
-        "user_device_heads is required",
-    );
-    let mut short = source(
-        &manifest,
-        Some(UserDeviceHeadsSource::UserDeviceHeads(artifact("[]"))),
-    );
+    let mut short = source(&manifest);
     short.detached_manifest_hash = Some(vec![7; 31]);
     assert_malformed(
         &read_manifest(Some(short), None).unwrap_err(),
         "detached_manifest_hash must be a SHA-256 digest",
-    );
-    let unnamed = Some(UserDeviceHeadsSource::UserDeviceHeadsRefusal(
-        KeyingRefusal::default(),
-    ));
-    assert_malformed(
-        &read_manifest(Some(source(&manifest, unnamed)), None).unwrap_err(),
-        "user_device_heads_refusal names no error",
-    );
-    let object = Some(UserDeviceHeadsSource::UserDeviceHeads(artifact("{}")));
-    assert_malformed(
-        &read_manifest(Some(source(&manifest, object)), None).unwrap_err(),
-        "user_device_heads must be an array",
     );
 }
 
@@ -377,10 +354,7 @@ fn a_manifest_is_verified_against_a_whole_checkpoint_path_or_none() {
         call::<_, VerifyAccessManifestResponse>(
             "VerifyAccessManifest",
             &VerifyAccessManifestRequest {
-                source: Some(source(
-                    &manifest_json(HASH),
-                    Some(UserDeviceHeadsSource::UserDeviceHeads(artifact("[]"))),
-                )),
+                source: Some(source(&manifest_json(HASH))),
                 checkpoint: Some(checkpoint),
                 ..VerifyAccessManifestRequest::default()
             },

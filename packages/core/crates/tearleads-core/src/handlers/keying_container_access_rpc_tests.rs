@@ -5,8 +5,7 @@ use tearleads_proto::v1::{
     AccessEventHashRequest, AccessEventHashResponse, AccessEventSigningInputRequest,
     AccessEventSigningInputResponse, CitedText, JsValueKind, KeyingVerificationCode,
     NormalizeIdentityStateHeadRequest, NormalizeIdentityStateHeadResponse,
-    VerifyIdentityStateCheckpointRequest, VerifyIdentityStateCheckpointResponse,
-    access_manifest_source::UserDeviceHeadsSource, cited_text,
+    VerifyIdentityStateCheckpointRequest, VerifyIdentityStateCheckpointResponse, cited_text,
 };
 
 use super::{HASH, call, event_json, manifest_json, read_manifest, source};
@@ -176,9 +175,8 @@ fn a_manifest_that_is_what_its_caller_expects_is_verified() {
     use tearleads_proto::v1::{
         AccessEventEvidence, VerifyAccessManifestRequest, VerifyAccessManifestResponse,
     };
-    let heads = || Some(UserDeviceHeadsSource::UserDeviceHeads(artifact("[]")));
     let manifest = manifest_json(HASH);
-    let Some(ReadOutcome::Value(read)) = read_manifest(Some(source(&manifest, heads())), None)
+    let Some(ReadOutcome::Value(read)) = read_manifest(Some(source(&manifest)), None)
         .unwrap()
         .outcome
     else {
@@ -190,7 +188,7 @@ fn a_manifest_that_is_what_its_caller_expects_is_verified() {
         })
     };
     let request = |event_hash: &str| VerifyAccessManifestRequest {
-        source: Some(source(&manifest, heads())),
+        source: Some(source(&manifest)),
         expected_manifest_hash: text(&encode_lower_hex(&read.manifest_hash)),
         event: Some(AccessEventEvidence {
             event_hash: text(event_hash),

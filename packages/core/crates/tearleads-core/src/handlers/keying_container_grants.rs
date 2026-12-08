@@ -239,7 +239,6 @@ pub(super) fn verify_manifest(
                     parent_container_path,
                     destination_parent_container_path,
                     body_members: &body_members,
-                    organization_metadata_slot: request.organization_metadata_slot.as_deref(),
                     expected_manifest_hash: access_wire::cited(
                         request.expected_manifest_hash.as_ref(),
                     ),

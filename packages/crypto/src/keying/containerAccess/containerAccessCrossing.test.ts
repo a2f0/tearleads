@@ -117,7 +117,7 @@ test("a container access manifest is verified in one call into the core", async 
   );
 });
 
-test("a system container's organization slot is the one answer derived apart", async () => {
+test("a system container's organization slot is derived inside the core", async () => {
   const systemSlot = await deriveOrganizationMetadataContainerSystemSlot({
     organizationId: ORGANIZATION,
   });
@@ -125,8 +125,44 @@ test("a system container's organization slot is the one answer derived apart", a
   const scene = await expecting(created(body), stateOf(body));
   const dispatch = spyOn(defaultCoreTransport, "dispatch");
   expect((await verify(scene)).ok).toBe(true);
-  // The slot's digest, then the verification.
-  expect(dispatch).toHaveBeenCalledTimes(2);
+  // Organization metadata slot derivation happens in Rust within the single call.
+  expect(dispatch).toHaveBeenCalledTimes(1);
+
+  const otherOrgSlot = await deriveOrganizationMetadataContainerSystemSlot({
+    organizationId: `${ORGANIZATION}-other`,
+  });
+  const wrongSlotBody = { ...rootBody, systemSlot: otherOrgSlot };
+  const wrongSlotScene = await expecting(
+    created(wrongSlotBody),
+    stateOf(wrongSlotBody),
+  );
+  dispatch.mockClear();
+  const rejected = await verify(wrongSlotScene);
+  expect(rejected.ok).toBe(false);
+  expect(dispatch).toHaveBeenCalledTimes(1);
+
+  // Parity with TS slot derivation across non-ASCII organization IDs.
+  const unicodeOrg = "org-日本語-🔐";
+  const unicodeSlot = await deriveOrganizationMetadataContainerSystemSlot({
+    organizationId: unicodeOrg,
+  });
+  expect(unicodeSlot).toBe(
+    "sys_v1_NyMvLRmflZ5fIgC0ftGalwUrmizMbo5kxEexScrRQQA",
+  );
+  const unicodeBody = { ...rootBody, systemSlot: unicodeSlot };
+  const unicodeScene = await expecting(
+    {
+      event: eventOf(unicodeBody, {
+        objectId: "container-new",
+        previousManifestHash: null,
+        organizationId: unicodeOrg,
+      }),
+    },
+    { ...stateOf(unicodeBody), organizationId: unicodeOrg },
+  );
+  dispatch.mockClear();
+  expect((await verify(unicodeScene)).ok).toBe(true);
+  expect(dispatch).toHaveBeenCalledTimes(1);
 });
 
 test("a checkpoint path too long for the call is checked after it, in parts", async () => {
@@ -334,7 +370,7 @@ async function sceneNearTheBound(short: number): Promise<Scene> {
     };
   };
   const lengthOf = async (candidate: Scene) => {
-    const evidence = await containerAccessManifestEvidence(
+    const evidence = containerAccessManifestEvidence(
       candidate as unknown as VerifyContainerAccessManifestInput,
     );
     const bound = listArtifactBound("evidence");

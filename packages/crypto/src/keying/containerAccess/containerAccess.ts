@@ -279,14 +279,13 @@ export async function verifyContainerAccessManifest(
   input: Input,
 ): Promise<KeyingVerificationResult<VerifiedContainerAccessManifest>> {
   return runVerifier(async () => {
-    const evidence = await containerAccessManifestEvidence(input);
+    const evidence = containerAccessManifestEvidence(input);
     const crossing = planCrossing(input, evidence);
     const { outcome } = containerKeyingClient.verifyContainerAccessManifest({
       ...crossing.artifacts,
       bodyMemberPrincipals: evidence.bodyMembers.filter(({ principalId }) =>
         principalId.isWellFormed(),
       ),
-      organizationMetadataSlot: evidence.organizationMetadataSlot,
       expectedManifestHash: citedText(input.expectedManifestHash),
       manifest: crossing.received,
       checkpoint: crossing.checkpoint,
