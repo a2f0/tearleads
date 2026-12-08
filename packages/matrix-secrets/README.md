@@ -65,9 +65,10 @@ await writeMatrixSecrets(directory, {
   or `..`, with no `/` or NUL and at most 255 bytes, and no two in a folder
   that a disk ignoring case and Unicode normalization, such as macOS's, would
   take as one (`App.env` and `app.env`).
-- Folders are made `0700` and files `0600`, each created new: an entry that
-  appears meanwhile, a link included, fails the write rather than being
-  overwritten or followed.
+- Folders it makes are `0700` and files `0600`, each created new: an entry
+  that appears meanwhile, a link included, fails the write rather than being
+  overwritten or followed. An empty directory that already exists keeps its
+  own mode.
 - Failures are [`MatrixSecretsWriteError`](src/writeMatrixSecrets.ts)s with a
   `code` (`not-empty`, `not-a-directory`, `invalid-name`, `name-collision`,
   and `incomplete` for a write that failed partway, whose message says the

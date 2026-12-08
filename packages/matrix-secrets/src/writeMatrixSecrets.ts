@@ -160,9 +160,9 @@ async function writeFolder(parent: string, folder: MatrixSecretsOutputFolder) {
  * Writes a tree of folders and files into `directory`, which must be
  * missing (it is made, with any missing parents) or an empty directory. It
  * checks every name first, and writes nothing if one is invalid or two would
- * be one entry on a disk that ignores case. Folders are made `0700` and
+ * be one entry on a disk that ignores case. Folders it makes are `0700` and
  * files `0600`, each created new: nothing is overwritten and no link inside
- * is followed.
+ * is followed. An empty `directory` that exists keeps its own mode.
  */
 export async function writeMatrixSecrets(
   directory: string,

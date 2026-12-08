@@ -96,7 +96,11 @@ test("export-matrix-secrets writes a restored folder back out as files", async (
     const apiBaseUrl = server.url.origin;
     const { seedPhrase } = await registerCliTestAccount(apiBaseUrl);
     const secrets = await writeSecretsFolder(join(base, "in"));
-    const { context, keyStore, output } = testContext({ apiBaseUrl });
+    // A saved store, so a later export starts from what an earlier one pulled.
+    const { context, keyStore, output } = testContext({
+      apiBaseUrl,
+      dataDir: join(base, "data"),
+    });
     await saveTestIdentity(keyStore, "staging", seedPhrase);
     const run = (...argv: string[]) => {
       output.stdout.length = 0;
@@ -144,6 +148,19 @@ test("export-matrix-secrets writes a restored folder back out as files", async (
       },
       folders: ["root", "tearleads", "tearleads/prod", "tearleads/staging"],
     });
+
+    // A second export from the saved store writes every file again, not only
+    // the documents that changed since the first.
+    const again = join(base, "again");
+    expect(
+      await run("export-matrix-secrets", again, "--name", "matrix-secrets"),
+    ).toBe(0);
+    expect(output.stdout[0]).toStartWith(
+      "Exported 2 .env files and 3 other files in 5 folders",
+    );
+    expect(flatten((await readMatrixSecrets(again)).root)).toEqual(
+      flatten(exported.root),
+    );
 
     // A folder that holds anything is refused before any request.
     requests = 0;

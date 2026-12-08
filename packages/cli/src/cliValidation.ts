@@ -87,6 +87,7 @@ const NO_LOCAL_DATA_COMMANDS: ReadonlySet<string> = new Set([
   "logout",
   "register",
   "restore",
+  "export-matrix-secrets",
   "seed-sync-refusals",
   "storage",
   "switch",
@@ -249,7 +250,7 @@ function misappliedFlag(
     return "--key-stdin applies to commands that sign in, not login, logout, identities, switch, restore, or storage.";
   }
   if (values.ephemeral && NO_LOCAL_DATA_COMMANDS.has(commandName)) {
-    return "--ephemeral applies to commands that keep local data: whoami, orgs, ls, seed, backup, the import restore commands, and export-matrix-secrets.";
+    return "--ephemeral applies to commands that keep local data: whoami, orgs, ls, seed, backup, and the import restore commands.";
   }
   if (values["key-file"] !== undefined && commandName !== "restore-keepass") {
     return "--key-file applies to restore-keepass.";

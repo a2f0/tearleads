@@ -44,12 +44,13 @@ test("--ephemeral applies only to commands that keep local data", async () => {
     ["switch", "aaaa"],
     ["verify-seed"],
     ["seed-sync-refusals"],
+    ["export-matrix-secrets", "out"],
     ["storage", "status"],
   ]) {
     const { context, output } = testContext();
     expect(await runCli([...argv, "--ephemeral"], context)).toBe(2);
     expect(output.stderr).toEqual([
-      "--ephemeral applies to commands that keep local data: whoami, orgs, ls, seed, backup, the import restore commands, and export-matrix-secrets.",
+      "--ephemeral applies to commands that keep local data: whoami, orgs, ls, seed, backup, and the import restore commands.",
     ]);
   }
 });

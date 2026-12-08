@@ -58,13 +58,13 @@ sign in as the active one unless --identity <id> (fingerprint prefix or label)
 overrides it for that command. Every command that reads or writes an account
 signs in and revokes its session before exiting.
 
-whoami, orgs, ls, seed, backup, the import restore commands, and
-export-matrix-secrets keep each identity's data in an encrypted local store
-between runs, so a later run pulls only what changed; restore replaces that
-local store from a .tbu backup archive.
+whoami, orgs, ls, seed, backup, and the import restore commands keep each
+identity's data in an encrypted local store between runs, so a later run pulls
+only what changed; restore replaces that local store from a .tbu backup archive.
 --ephemeral makes one of them start from an empty database in memory instead
-and leave nothing behind, as verify-seed, seed-sync-refusals, and any command
-with --key-stdin or --api-url always do. storage shows and clears the store.
+and leave nothing behind, as verify-seed, seed-sync-refusals,
+export-matrix-secrets, and any command with --key-stdin or --api-url always
+do. storage shows and clears the store.
 
 --key-stdin reads a one-time recovery key for commands that sign in (not
 login, logout, identities, switch, restore, or storage), from the terminal
@@ -100,8 +100,8 @@ new folder.
 export-matrix-secrets picks the folder to export with --name, by its name
 under your root or its ID (default: the directory's name, as restore names
 it), and writes nothing unless every .env value can be written as a line a
-shell and the app both read back unchanged. Folders are made 0700 and files
-0600; it never overwrites, and documents that hold no file are left out.
+shell and the app both read back unchanged. Folders it makes are 0700 and
+files 0600; it never overwrites, and documents that hold no file are left out.
 
 --trace (or TEARLEADS_TRACE=1) prints timestamped progress to stderr: each
 step, API request, and sync lane run with its duration, then a summary of

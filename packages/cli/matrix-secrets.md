@@ -109,9 +109,10 @@ spans lines or holds a `'` together with `"`, `$`, `` ` ``, or `\`, which no
 `.env` line quotes the same way for both readers; a `Contents (base64)` that is
 not base64; or a document with no name. Each is listed, by path and variable
 name but never by value, to fix in the app. Two names that one disk would take
-as one file, such as `App.env` and `app.env`, are refused too. Directories are
-made `0700` and files `0600`, the private folders the release scripts link a
-clone's `.secrets` to. Writing is done by
+as one file, such as `App.env` and `app.env`, are refused too. Directories it
+makes are `0700` and files `0600`, the private folders the release scripts link
+a clone's `.secrets` to; an empty directory that already exists keeps its own
+mode. Writing is done by
 [`@tearleads/matrix-secrets`](../matrix-secrets/README.md).
 
 What the restore left out does not come back: comments and other lines that
@@ -122,7 +123,8 @@ does not change. A `.env` file comes back in the same order with the same
 values, but not byte for byte: `DB_URL='postgres://u:p@h/db'` comes back as
 `DB_URL=postgres://u:p@h/db`.
 
-It signs in as the restore does, reads only (a document is opened to pull and
-never to push), and keeps the account's data in
-[the local store](README.md#local-data) unless `--ephemeral` or a one-time key
-says otherwise.
+It signs in as the restore does and reads only: a document is opened to pull
+and never to push. It always starts from an empty database in memory and
+leaves nothing behind, like `verify-seed` (see
+[local data](README.md#local-data)): a saved store lists only what changed
+since its last run, and an export needs every document.
