@@ -22,7 +22,7 @@ signed bundle and continuing-member immutability checked by
 | `Input` / `Rooted` | `loadAdmissionPin` supplies the pinned bundle and `verified` flag; only self/link provenance is an independent root |
 | `Scan` / `IntervalStart` / `CheckInterval` | [`createRosterAdmissionHistory`](../../packages/client-sdk/src/workflows/organizations/memberships/rosterAdmissionHistory.ts) and [`membershipStart`](../../packages/client-sdk/src/workflows/organizations/memberships/rosterAdmissionHistory.ts) locate the current recipient interval, or the latest historical signer interval at or before the event cutoff |
 | `Follow` / `CheckHistoricalTime` | `isRosterVouchedRecipient` recurses with the admitting state's version minus one; `membershipStart` skips newer entries without using them as authority |
-| `Follow` / `CheckAuthority` | [`verifySuccessorPrincipalPolicyChainEntry`](../../packages/crypto/src/keying/principalPolicy/principalPolicyChainEntry.ts) and [`externalAuthorityIncludesAdminSigner`](../../packages/crypto/src/keying/principalPolicy/principalPolicyExternalAuthority.ts) check signer authority at the signed event, before recovered history reaches admission |
+| `Follow` / `CheckAuthority` | [`verifyPrincipalHistoryPage`](../../packages/crypto/src/keying/principalPolicyHistory/principalPolicyHistoryPage.ts) and [`verifyPrincipalPolicyBundle`](../../packages/crypto/src/keying/principalPolicy/principalPolicy.ts) check signer and external authority in the Rust core at the signed event, before recovered history reaches admission |
 | `CheckVisited` / `NoRepeatedSigner` / `CheckSelfAdmission` / `NoSelfVouch` | `isRosterVouchedRecipient` rejects a visited user and a membership-start event whose signer is the admitted user |
 | `CheckDepth` / `CheckScan` / `WorkBounded` | [`MAX_ADMISSION_DEPTH`](../../packages/client-sdk/src/workflows/organizations/memberships/rosterVouchedAdmission.ts), [`MAX_HISTORY_PAGES`](../../packages/client-sdk/src/workflows/organizations/memberships/rosterAdmissionScanMachine.ts), and [`MAX_PAGE_ENTRIES`](../../packages/client-sdk/src/workflows/organizations/memberships/rosterAdmissionScanMachine.ts) bound one admission operation; the shared history reader caches entries across recursive links |
 | `RequireSignerCurrent` / `HonestEvidenceAdmitted` | `membershipStart` allows a historical signer to have departed; `isRosterVouchedRecipient` also accepts an independently verified external Admin without Members membership |
@@ -33,8 +33,8 @@ Sources:
 [admission](../../packages/client-sdk/src/workflows/organizations/memberships/rosterVouchedAdmission.ts),
 [shared history reader](../../packages/client-sdk/src/workflows/organizations/memberships/rosterAdmissionHistory.ts),
 [pin service](../../packages/client-sdk/src/data/trustedUserIdentity/service.ts),
-[principal chain entry verification](../../packages/crypto/src/keying/principalPolicy/principalPolicyChainEntry.ts),
-and [external authority](../../packages/crypto/src/keying/principalPolicy/principalPolicyExternalAuthority.ts).
+[principal policy verification](../../packages/crypto/src/keying/principalPolicy/principalPolicy.ts),
+and [principal history page verification](../../packages/crypto/src/keying/principalPolicyHistory/principalPolicyHistoryPage.ts).
 The authority guard belongs to verified-history recovery, not a second ad hoc
 check inside admission. The abstraction map's name check is not a refinement
 proof of those call sites.

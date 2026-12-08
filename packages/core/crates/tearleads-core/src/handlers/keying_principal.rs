@@ -384,17 +384,16 @@ impl PrincipalKeyingServiceHandler for PrincipalKeyingHandler {
         request: proto::StepPrincipalPolicyRequest,
     ) -> Result<proto::StepPrincipalPolicyResponse, Self::Error> {
         use proto::step_principal_policy_response::Outcome;
-        let mut step_error: Option<CoreError> = None;
+        // A malformed step request is an RPC error, kept apart from refusals
+        // that `read_artifact` returns as verifier answers.
+        let mut malformed = None;
         let answer = read_artifact(request.input.as_ref(), "input", |input| {
-            match principal::policy::step_principal_policy(input) {
-                Ok(result) => result,
-                Err(error) => {
-                    step_error = Some(error);
-                    Ok(String::new())
-                }
-            }
+            principal::policy::step_principal_policy(input).unwrap_or_else(|error| {
+                malformed = Some(error);
+                Ok(String::new())
+            })
         })?;
-        if let Some(error) = step_error {
+        if let Some(error) = malformed {
             return Err(error);
         }
         let outcome = match answer {

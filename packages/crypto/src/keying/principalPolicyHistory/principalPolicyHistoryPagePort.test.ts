@@ -169,7 +169,7 @@ test("a long page is refused in the order of a short one, and publishes nothing"
   expectVerificationError(await append(entries, false), "signature_mismatch");
 });
 
-test("a page with entries too long to cross is verified as it always was", async () => {
+test("a page with entries too long to cross inline is verified in core via streaming", async () => {
   const members = Array.from({ length: 4_800 }, (_, index) =>
     member(`user-${String(index).padStart(5, "0")}`),
   );
@@ -177,6 +177,7 @@ test("a page with entries too long to cross is verified as it always was", async
   const [first, second] = await world.signed({ projection }, { projection });
   if (!first || !second) throw new Error("missing entry");
   const crossed = watchPages();
+  const stepped = spyOn(principalKeyingClient, "stepPrincipalPolicy");
   const verifier = createPrincipalPolicyHistoryVerifier(GROUP);
   const { value: results } = await withPolicySignaturesSaidTo(
     true,
@@ -185,8 +186,10 @@ test("a page with entries too long to cross is verified as it always was", async
       await verifier.append(pageOf([second])),
     ],
   );
-  // Neither page fits a request: the core is never asked to walk one.
-  expect(crossed.mock.calls.length).toBe(0);
+  // Both pages stream through StepPrincipalPolicy and verify in core.
+  expect(crossed.mock.calls.length).toBe(2);
+  expect(stepped.mock.calls.length).toBeGreaterThan(1);
+  stepped.mockClear();
   const [appended] = results;
   if (!appended?.ok) throw new Error("the first page was refused");
   for (const result of results) {
@@ -198,13 +201,11 @@ test("a page with entries too long to cross is verified as it always was", async
   expect(
     finished.value.signers.map((signer) => signer.identityBundleFingerprint),
   ).toEqual(["11".repeat(32)]);
-  // An entry of it selected back is too long for one request, so it streams
-  // through StepPrincipalPolicy and verifies in core.
+  // An entry of it selected back streams through StepPrincipalPolicy in core.
   const selections = spyOn(
     principalKeyingClient,
     "verifyPrincipalPolicyHistoryReferences",
   );
-  const stepped = spyOn(principalKeyingClient, "stepPrincipalPolicy");
   const nodes = new Map(
     results.flatMap((result) =>
       result.ok ? result.value.indexNodes.map((node) => [node.hash, node]) : [],
@@ -233,29 +234,28 @@ test("a page with entries too long to cross is verified as it always was", async
   ).toEqual([1, 2]);
 });
 
-test("room is never more than a request has, and keys that leave none do not cross", async () => {
+test("room is never more than a request has, and keys that leave none stream through core", async () => {
   const append = async (room: number, page: readonly VectorEntry[]) => {
     const crossed = watchPages();
+    const stepped = spyOn(principalKeyingClient, "stepPrincipalPolicy");
     const verifier = createPrincipalPolicyHistoryVerifierWithin(GROUP, room);
     const { value } = await withPolicySignaturesSaidTo(true, () =>
       verifier.append(pageOf(page)),
     );
     const runs = crossed.mock.calls.length;
+    const stepsCount = stepped.mock.calls.length;
     crossed.mockRestore();
+    stepped.mockRestore();
     if (!value.ok) throw value.error;
-    return { runs, throughVersion: value.value.throughVersion };
+    return { runs, stepsCount, throughVersion: value.value.throughVersion };
   };
-  // More room than a request has is a request's room: the page is in runs.
   const wide = await append(16 * 1024 * 1024, entries);
   expect(wide.throughVersion).toBe(STATES);
   expect(wide.runs).toBeGreaterThan(1);
-  // The signer's key alone is more than this room, and exactly this room:
-  // the page is verified as one too long to cross is.
   for (const room of [2_000, 2_592]) {
-    expect(await append(room, entries.slice(0, 3))).toEqual({
-      runs: 0,
-      throughVersion: 3,
-    });
+    const narrow = await append(room, entries.slice(0, 3));
+    expect(narrow).toMatchObject({ runs: 3, throughVersion: 3 });
+    expect(narrow.stepsCount).toBeGreaterThan(0);
   }
 });
 
