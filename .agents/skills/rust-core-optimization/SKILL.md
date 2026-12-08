@@ -88,13 +88,12 @@ filtered to a **single operation** so unrelated operations are not mixed:
 bun run --cwd packages/core profile:rust -- --list
 
 # macOS `sample` (or Instruments `xctrace record --template 'Time Profiler'`):
-packages/core/target/profiling/tearleads-bench \
-  --filter pqc.ml-dsa-87.sign --duration-ms 5000 &
+BENCH_BIN="${CARGO_TARGET_DIR:-packages/core/target}/profiling/tearleads-bench"
+"$BENCH_BIN" --filter pqc.ml-dsa-87.sign --duration-ms 5000 &
 sample "$!" 5 -f /tmp/pqc-sign.sample.txt
 
 # Cross-platform `samply` or Linux `perf`:
-samply record packages/core/target/profiling/tearleads-bench \
-  --filter canonical.serialize --duration-ms 5000
+samply record "$BENCH_BIN" --filter canonical.serialize --duration-ms 5000
 ```
 
 You can also profile Rust unit tests directly with
@@ -140,17 +139,18 @@ Inspect baseline evidence before editing code:
 ## 4. Verify, Prove Security, and Record
 
 1. Re-run the exact baseline commands and compare before/after:
-   - `bun run --cwd packages/core build`
+   - `bun run agent:run --label core-build -- bun run --cwd packages/core build`
    - `bun run perf:wasm-size -- --symbols --top 40 --diff /tmp/wasm-base.json`
    - `bun run perf:rust-native -- --samples 9`
    - `bun run perf:rust-core -- --ffi-profile --native --samples 7`
-2. Run validation gates:
-   - `bun run --cwd packages/core lint:rust`
-   - `bun run --cwd packages/core lint:rust:deny`
-   - `bun run --cwd packages/core test:all`
-   - `bun run --cwd packages/crypto test`
-   - `bun test packages/performance/src/rustCore`
-   - `bun run lint:scripts && bun tsc --build --pretty false && bun run check:fast`
+2. Run validation gates through the output-capture harness:
+   - `bun run agent:run --label core-lint -- bun run --cwd packages/core lint:rust`
+   - `bun run agent:run --label core-deny -- bun run --cwd packages/core lint:rust:deny`
+   - `bun run agent:run --label core-test -- bun run --cwd packages/core test:all`
+   - `bun run agent:run --label crypto-test -- bun run --cwd packages/crypto test`
+   - `bun run agent-tool bun test --log -- packages/performance/src/rustCore`
+   - `bun run agent:run --label tsc -- bun tsc --build --pretty false`
+   - `bun run agent:run --label check-fast -- bun run check:fast`
 3. Whenever you touch `rpc.ts`, `rpcWire.ts`, `wasmRuntime.ts`, or a verifier,
    prove the corresponding security test fails with the guard reverted before
    trusting it.
