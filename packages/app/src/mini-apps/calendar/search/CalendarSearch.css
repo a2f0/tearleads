@@ -37,7 +37,7 @@
 }
 
 .calendar-search-row--relevance {
-  grid-template-columns: var(--space-xs) 9.5rem minmax(0, 1fr) auto;
+  grid-template-columns: 9.5rem minmax(0, 1fr) auto;
 }
 
 .calendar-search-when {
@@ -52,7 +52,6 @@
 
 .calendar-search-snippet {
   font-size: var(--font-size-xs);
-  opacity: var(--opacity-muted);
   overflow: hidden;
   text-overflow: ellipsis;
   display: -webkit-box;

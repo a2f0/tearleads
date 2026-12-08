@@ -113,19 +113,15 @@
   gap: var(--space-2xs);
   overflow: hidden;
   padding: var(--space-2xs) var(--space-xs);
-  border: 1px solid var(--color-hairline);
-  border-inline-start-width: 3px;
+  /* An edge in the window's surface color keeps back-to-back and
+     overlapping fills apart. */
+  border: var(--border-width) solid var(--window-background, var(--color-light));
   border-radius: var(--app-radius-control);
-  background: var(--color-light);
-  color: inherit;
+  color: var(--calendar-event-text);
   font: inherit;
   font-size: var(--font-size-2xs);
   text-align: start;
   cursor: pointer;
-}
-
-.calendar-timegrid-event-time {
-  opacity: var(--opacity-muted);
 }
 
 .calendar-timegrid-event-title {
@@ -194,30 +190,25 @@
   list-style: none;
 }
 
+/* Filled with the event's calendar color, like the month chips (see
+   Calendar.css). */
 .calendar-agenda-row {
   display: grid;
-  grid-template-columns: var(--space-xs) 7rem minmax(0, 1fr) auto;
+  grid-template-columns: 7rem minmax(0, 1fr) auto;
   align-items: center;
   gap: var(--space-sm);
   width: 100%;
   padding: var(--space-xs) var(--space-sm);
-  border: var(--border);
+  border: 0;
   border-radius: var(--app-radius-control);
-  background: var(--color-light);
-  color: inherit;
+  color: var(--calendar-event-text);
   font: inherit;
   text-align: start;
   cursor: pointer;
 }
 
-.calendar-agenda-accent {
-  align-self: stretch;
-  border-radius: var(--app-radius-control);
-}
-
 .calendar-agenda-time {
   font-size: var(--font-size-xs);
-  opacity: var(--opacity-muted);
 }
 
 .calendar-agenda-main {
@@ -228,15 +219,13 @@
 
 .calendar-agenda-sub {
   font-size: var(--font-size-xs);
-  opacity: var(--opacity-muted);
 }
 
 .calendar-agenda-badge {
   padding: var(--space-2xs) var(--space-xs);
-  border: var(--border);
+  border: var(--border-width) solid currentColor;
   border-radius: var(--app-radius-control);
   font-size: var(--font-size-2xs);
-  opacity: var(--opacity-muted);
 }
 
 .calendar-modal-body {

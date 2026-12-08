@@ -33,7 +33,7 @@ import { useCalendarDocument } from "./useCalendarDocument";
 import "./CalendarDocument.css";
 
 function CalendarEventRow(params: {
-  accentCssVar: string;
+  colorCssVar: string;
   canWrite: boolean;
   editing: boolean;
   event: CalendarEventRecord;
@@ -48,7 +48,7 @@ function CalendarEventRow(params: {
   today: string;
 }) {
   const {
-    accentCssVar,
+    colorCssVar,
     canWrite,
     editing,
     event,
@@ -77,12 +77,7 @@ function CalendarEventRow(params: {
   }
 
   return (
-    <li className="calendar-doc-event">
-      <span
-        aria-hidden="true"
-        className="calendar-doc-event-accent"
-        style={{ backgroundColor: accentCssVar }}
-      />
+    <li className="calendar-doc-event" style={{ backgroundColor: colorCssVar }}>
       <div className="calendar-doc-event-body">
         <strong className="calendar-doc-event-title">
           {event.title || "Untitled event"}
@@ -126,7 +121,7 @@ function isRowEditing(
 }
 
 function CalendarDocumentEventsSection(params: {
-  accentCssVar: string;
+  colorCssVar: string;
   canWrite: boolean;
   dispatch: (event: CalendarDocumentViewEvent) => void;
   events: ReadonlyArray<CalendarEventRecord>;
@@ -141,7 +136,7 @@ function CalendarDocumentEventsSection(params: {
   view: CalendarDocumentViewState;
 }) {
   const {
-    accentCssVar,
+    colorCssVar,
     canWrite,
     dispatch,
     events,
@@ -159,7 +154,7 @@ function CalendarDocumentEventsSection(params: {
       {events.map((event) => (
         <CalendarEventRow
           key={event.id}
-          accentCssVar={accentCssVar}
+          colorCssVar={colorCssVar}
           canWrite={canWrite}
           editing={isRowEditing(view, event.id)}
           event={event}
@@ -251,7 +246,7 @@ function useCalendarDocumentBodyState(initialEditing: boolean | undefined) {
     events,
   );
   return {
-    accentCssVar: resolveCalendarColorCssVar(fields.color),
+    colorCssVar: resolveCalendarColorCssVar(fields.color),
     calendar,
     deleteTarget:
       view.status === "confirming-delete"
@@ -271,7 +266,7 @@ function CalendarDocumentBody(params: {
 }) {
   const { openMiniApp } = useAppNavigationActions();
   const {
-    accentCssVar,
+    colorCssVar,
     calendar,
     deleteTarget,
     dispatch,
@@ -319,7 +314,7 @@ function CalendarDocumentBody(params: {
         />
       ) : null}
       <CalendarDocumentEventsSection
-        accentCssVar={accentCssVar}
+        colorCssVar={colorCssVar}
         canWrite={canWrite}
         dispatch={dispatch}
         events={events}
