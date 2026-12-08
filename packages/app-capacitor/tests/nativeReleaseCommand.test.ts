@@ -98,6 +98,9 @@ native_release_guard_environment() {
 native_release_link_secrets() {
   printf 'secrets:%s\\n' "$NATIVE_RELEASE_TIER" >> "$NATIVE_RELEASE_TEST_LOG"
 }
+native_release_prepare_workspace() {
+  printf 'workspace\\n' >> "$NATIVE_RELEASE_TEST_LOG"
+}
 native_release_ensure_android_wrapper() {
   printf 'wrapper\\n' >> "$NATIVE_RELEASE_TEST_LOG"
 }
@@ -123,6 +126,7 @@ native_release_main android build staging build_number:42`,
       [
         "secrets:staging",
         "guard:android:staging",
+        "workspace",
         "wrapper",
         "bun:staging:run android:build-release:staging build_number:42",
         "",
@@ -188,5 +192,55 @@ test("the shared runner links a fresh clone's secrets at its root unless overrid
     }
   } finally {
     await rm(workspace, { recursive: true, force: true });
+  }
+});
+
+test("the shared runner prepares its own clone's workspace and stops on failure", async () => {
+  const clone = await realpath(
+    await mkdtemp(resolve(tmpdir(), "tearleads-native-workspace-")),
+  );
+  const releaseScripts = resolve(clone, "scripts/release");
+  const logPath = resolve(clone, "prepare.log");
+  await mkdir(releaseScripts, { recursive: true });
+  await mkdir(resolve(clone, "scripts/lib"), { recursive: true });
+  await Bun.write(
+    resolve(clone, "scripts/lib/prepareWorkspace.sh"),
+    [
+      'printf "%s\\n" "$0" >> "$NATIVE_RELEASE_TEST_LOG"',
+      'exit "$NATIVE_RELEASE_TEST_EXIT"',
+    ].join("\n"),
+  );
+  // As native_release_main sets it: the wrapper's own scripts/release folder.
+  const prepare = (exit: number) =>
+    Bun.spawnSync(
+      [
+        "sh",
+        "-c",
+        'set -eu\n. "$1"\nnative_script_dir="$2"\nnative_release_prepare_workspace\necho continued',
+        "sh",
+        nativeReleaseScript,
+        releaseScripts,
+      ],
+      {
+        env: {
+          PATH: environmentValue("PATH") ?? "",
+          NATIVE_RELEASE_TEST_LOG: logPath,
+          NATIVE_RELEASE_TEST_EXIT: String(exit),
+        },
+      },
+    );
+
+  try {
+    const prepared = prepare(0);
+    expect(prepared.exitCode, prepared.stderr.toString()).toBe(0);
+    expect(prepared.stdout.toString()).toBe("continued\n");
+    const failed = prepare(4);
+    expect(failed.exitCode).toBe(4);
+    expect(failed.stdout.toString()).toBe("");
+    await expect(Bun.file(logPath).text()).resolves.toBe(
+      `${releaseScripts}/../lib/prepareWorkspace.sh\n`.repeat(2),
+    );
+  } finally {
+    await rm(clone, { recursive: true, force: true });
   }
 });

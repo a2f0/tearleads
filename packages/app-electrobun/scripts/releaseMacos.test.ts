@@ -16,15 +16,16 @@ for (const [tier, channel, bucket, api] of [
   test(`${tier} publishes verified payloads before its channel metadata`, async () => {
     const result = await runMacosRelease(["upload", tier]);
     expect(result.exitCode, result.stderr).toBe(0);
-    expect(result.calls.slice(0, 6)).toEqual([
+    expect(result.calls.slice(0, 7)).toEqual([
       `secrets ${tier === "production" ? "prod" : tier}`,
       "credentials",
+      "workspace",
       "dependencies",
       "icons",
       `build --env=${channel} ${tier} https://${api} wss://${api}/events`,
       "stapler",
     ]);
-    const uploads = result.calls.slice(6);
+    const uploads = result.calls.slice(7);
     expect(uploads).toHaveLength(5);
     for (const upload of uploads) {
       expect(upload).toContain(`s3://${bucket}/`);
@@ -123,13 +124,25 @@ for (const field of ["platform", "arch", "channel"]) {
   });
 }
 
-for (const failure of ["signing", "build", "missing", "notarization"]) {
+for (const failure of [
+  "signing",
+  "workspace",
+  "build",
+  "missing",
+  "notarization",
+]) {
   test(`${failure} failure prevents publishing any artifacts`, async () => {
     const result = await runMacosRelease(["upload", "production"], failure);
     expect(result.exitCode).not.toBe(0);
     expect(result.calls.some((call) => call.startsWith("upload "))).toBe(false);
     expect(result.stdout).not.toContain("Download:");
     if (failure === "signing") expect(result.calls).toEqual(["secrets prod"]);
+    if (failure === "workspace")
+      expect(result.calls).toEqual([
+        "secrets prod",
+        "credentials",
+        "workspace",
+      ]);
     if (failure === "missing")
       expect(result.stderr).toContain("Missing release artifact");
   });

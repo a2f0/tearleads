@@ -178,6 +178,19 @@ export async function runLinuxRelease(
       "packages/core/package.json",
       '{"name":"@tearleads/core","private":true}',
     );
+    // Stands in for the shared helper: records the call and builds the core
+    // bundle the context carries, or fails like a frozen-lockfile mismatch.
+    await write(
+      "scripts/lib/prepareWorkspace.sh",
+      [
+        "#!/bin/sh",
+        'echo workspace >> "$RELEASE_TEST_LOG"',
+        leakProbe,
+        '[ "$RELEASE_TEST_FAILURE" != workspace ] || exit 5',
+        'mkdir -p "$RELEASE_TEST_ROOT/packages/core/pkg"',
+        'for f in inline.js syncGlue.js tearleads_wasm.js tearleads_wasm_bg.wasm; do echo "$f" > "$RELEASE_TEST_ROOT/packages/core/pkg/$f"; done',
+      ].join("\n"),
+    );
     await write(
       ".gitignore",
       ".secrets/\nnode_modules/\nlocal.env\npackages/app-electrobun/build/\npackages/core/pkg/\nbin/\npublished/\ncalls.log\ncontext.txt",
@@ -204,12 +217,6 @@ export async function runLinuxRelease(
         "#!/bin/sh",
         'printf "bun %s\\n" "$*" >> "$RELEASE_TEST_LOG"',
         leakProbe,
-        'case "$*" in',
-        '  "run --cwd "*"/packages/core build")',
-        '    mkdir -p "$RELEASE_TEST_ROOT/packages/core/pkg"',
-        '    for f in inline.js syncGlue.js tearleads_wasm.js tearleads_wasm_bg.wasm; do echo "$f" > "$RELEASE_TEST_ROOT/packages/core/pkg/$f"; done',
-        "    exit 0 ;;",
-        "esac",
         `exec '${process.execPath}' "$@"`,
       ].join("\n"),
     );
