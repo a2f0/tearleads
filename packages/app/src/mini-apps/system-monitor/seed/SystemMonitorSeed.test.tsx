@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { fireEvent, waitFor } from "@testing-library/react";
+import { act, fireEvent, waitFor } from "@testing-library/react";
 import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../../../test/helpers/msw/server";
 import { openSystemMonitor } from "../../../../test/helpers/openSystemMonitor";
 import {
@@ -9,6 +9,7 @@ import {
   renderPane,
 } from "../../../../test/helpers/paneTestUtils";
 import { APP_HOST_PROFILES } from "../../../host/AppHostConfig";
+import { createLegalTermsAgreementStore } from "../../../identity/legalTermsAgreement";
 
 afterEach(async () => {
   await cleanupPaneTestEnvironment();
@@ -228,6 +229,57 @@ test(
     expect(collaborator.checked).toBe(false);
     expect(view.getByText(/creates 4 derived member accounts/)).toBeTruthy();
     expect(view.getByText(/creates 1 account on this server/)).toBeTruthy();
+
+    view.unmount();
+  },
+  PANE_ASYNC_TEST_TIMEOUT_MS,
+);
+
+test(
+  "derived accounts wait for the page's legal terms agreement",
+  async () => {
+    // A fresh page that has not agreed, and keeps no agreement on the device.
+    const legalTermsAgreement = createLegalTermsAgreementStore(null);
+    const hostConfig = createTestHostConfig({
+      autoProvisionIdentity: true,
+    }).withOverrides({
+      createSeedAccountSQLiteRuntime: () => {
+        throw new Error("Opening the Seed tab starts no seed account.");
+      },
+    });
+    const view = renderPane({
+      hostConfig,
+      legalTermsAgreement,
+      pinSystemMonitor: false,
+    });
+
+    openSystemMonitor(view);
+    await view.findByRole("tab", { name: "Logs" });
+    await clickWindowViewMenuItem(view, "Enable Developer Mode");
+    fireEvent.click(await view.findByRole("tab", { name: "Seed" }));
+
+    const collaborator = view.getByRole("checkbox", {
+      name: DERIVED_COLLABORATOR,
+    }) as HTMLInputElement;
+    expect(collaborator.disabled).toBe(true);
+    expect(
+      view.getByText(
+        "Agree to the Privacy Policy and Terms of Service before seeding accounts.",
+      ),
+    ).toBeTruthy();
+
+    act(() => legalTermsAgreement.agree());
+    await waitFor(
+      () => {
+        expect(collaborator.disabled).toBe(false);
+      },
+      { timeout: PANE_ASYNC_TEST_TIMEOUT_MS },
+    );
+    expect(
+      view.queryByText(
+        "Agree to the Privacy Policy and Terms of Service before seeding accounts.",
+      ),
+    ).toBeNull();
 
     view.unmount();
   },

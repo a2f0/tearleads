@@ -154,6 +154,9 @@ async function withSeedAccountSession<T>(
     await sdk.identity.importSeedPhrase(recoveryKey);
     throwIfSeedAborted(options.signal);
     const signedIn = await sdk.session.login();
+    // A run cancelled while signing in ends here, as cancelled rather than
+    // refused; `finally` revokes a session the login issued.
+    throwIfSeedAborted(options.signal);
     const userId = sdk.session.userId;
     if (!signedIn || !userId) throw new SeedAccountLoginRefusedError();
     const session = createLiveSeedSession({

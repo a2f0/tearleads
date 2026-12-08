@@ -1,4 +1,8 @@
 import { afterEach, expect, test } from "bun:test";
+import {
+  createSeedAbortError,
+  throwIfSeedAborted,
+} from "@tearleads/app-domain/providers/seed/seedSession";
 import { createIdentitySeedPhrase } from "@tearleads/crypto";
 import {
   listProxiedApiRequests,
@@ -51,6 +55,23 @@ test("a browser seed account registers once, then each session signs in and is r
   expect(logoutsSince(failing)).toBe(1);
   // Every session, and the registration, opened a database of its own.
   expect(new Set(opened).size).toBe(opened.length);
+}, 60_000);
+
+test("cancelling during a seed account session still revokes it", async () => {
+  useTestApiAppHandlers();
+  const controller = new AbortController();
+  const { accounts } = createTestSeedAccounts(controller.signal);
+  const key = createIdentitySeedPhrase();
+  await accounts.registerAccount(key);
+
+  const before = listProxiedApiRequests().length;
+  await expect(
+    accounts.withSession(key, async () => {
+      controller.abort(createSeedAbortError());
+      throwIfSeedAborted(controller.signal);
+    }),
+  ).rejects.toThrow(createSeedAbortError().message);
+  expect(logoutsSince(before)).toBe(1);
 }, 60_000);
 
 test("a cancelled run opens no seed account session", async () => {

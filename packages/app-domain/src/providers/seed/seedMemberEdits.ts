@@ -31,6 +31,8 @@ async function settle<T>(
   failure: string,
   cancel: AbortSignal,
 ): Promise<T> {
+  // A cancellation before the first attempt would never reach the listener.
+  throwIfSeedAborted(cancel);
   const until = Date.now() + SETTLE_TIMEOUT_MS;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), SETTLE_TIMEOUT_MS);

@@ -11,10 +11,13 @@ interface FakeHost {
 function fakeHost(
   options: {
     readonly refuseSignIn?: string;
+    /** Refuses only the first sign-in for this key. */
+    readonly refuseFirstSignIn?: string;
     readonly failRevoke?: string;
   } = {},
 ): FakeHost {
   const events: string[] = [];
+  let refuseOnce = options.refuseFirstSignIn;
   const host: SeedAccountHost = {
     identityLinkUrl: "https://app.example",
     registerAccount: async (key) => ({
@@ -23,7 +26,8 @@ function fakeHost(
       userId: `user-${key}`,
     }),
     async withSession(key, work) {
-      if (key === options.refuseSignIn) {
+      if (key === options.refuseSignIn || key === refuseOnce) {
+        refuseOnce = undefined;
         events.push(`refuse ${key}`);
         throw new Error(`refused ${key}`);
       }
@@ -79,6 +83,18 @@ test("a failed sign-in reaches the work and every opened session still closes", 
   });
   await expect(run).rejects.toThrow("refused theo");
   expect(events).toEqual(["sign in rosa", "refuse theo", "revoke rosa"]);
+});
+
+test("a caught sign-in failure is not held: a retry signs in again and the run succeeds", async () => {
+  const { events, host } = fakeHost({ refuseFirstSignIn: "rosa" });
+  const user = await withPooledSeedSessions(host, async (pooled) => {
+    await expect(
+      pooled.withSession("rosa", async (s) => s.userId),
+    ).rejects.toThrow("refused rosa");
+    return pooled.withSession("rosa", async (s) => s.userId);
+  });
+  expect(user).toBe("user-rosa");
+  expect(events).toEqual(["refuse rosa", "sign in rosa", "revoke rosa"]);
 });
 
 test("a failed revoke fails the run only when the work succeeded", async () => {

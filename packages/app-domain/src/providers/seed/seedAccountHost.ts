@@ -103,7 +103,15 @@ export async function withPooledSeedSessions<T>(
         entry = holdSession(host, recoveryKey);
         held.set(recoveryKey, entry);
       }
-      return use(await entry.opened);
+      let session: SeedAccountSession;
+      try {
+        session = await entry.opened;
+      } catch (error) {
+        // A failed sign-in left nothing to close; the next call signs in anew.
+        if (held.get(recoveryKey) === entry) held.delete(recoveryKey);
+        throw error;
+      }
+      return use(session);
     },
   };
   let result: T;
