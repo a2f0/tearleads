@@ -28,9 +28,11 @@ test("every emitted seed trace line matches the clipboard-safe pattern", () => {
   continuity.expectedFailure("recovered stale target");
   continuity.expectedFailure("refused stale bind");
   continuity.summary({
+    additions: 14,
     folders: 4,
     kind: "continuity",
     left: 1,
+    members: 4,
     purged: 2,
     shared: 3,
     synced: 24,
@@ -40,7 +42,18 @@ test("every emitted seed trace line matches the clipboard-safe pattern", () => {
   for (const reason of SEED_FAILURE_REASONS) {
     continuity.result({ durationMs: 99, reason, status: "failed" });
   }
-  refusals.summary({ fixtures: 16, kind: "sync-refusals", remote: false });
+  refusals.summary({
+    collaborator: false,
+    fixtures: 16,
+    kind: "sync-refusals",
+    remote: false,
+  });
+  refusals.summary({
+    collaborator: true,
+    fixtures: 16,
+    kind: "sync-refusals",
+    remote: true,
+  });
   refusals.result({ durationMs: 120, status: "completed" });
 
   for (const line of lines) {
@@ -78,6 +91,21 @@ test("classifySeedFailureReason maps known messages without leaking filenames or
   ).toBe("wrong-org");
   expect(
     classifySeedFailureReason(
+      new Error("Could not add Rosa Reyes to the roster."),
+    ),
+  ).toBe("roster");
+  expect(
+    classifySeedFailureReason(
+      new Error("rosa-reyes could not open family-plan."),
+    ),
+  ).toBe("member-edit");
+  expect(
+    classifySeedFailureReason(
+      new Error("The API did not register a seed account."),
+    ),
+  ).toBe("seed-account");
+  expect(
+    classifySeedFailureReason(
       new Error("PRIVATE customer note exploded unexpectedly"),
     ),
   ).toBe("other");
@@ -93,6 +121,8 @@ test("seed trace pattern is anchored and rejects untrusted tokens", () => {
     "seed run=1 kind=continuity expected-failure reason=other",
     "seed run=1 kind=other phase=started",
     "seed run=1 kind=sync-refusals summary synced=1 purged=0 folders=0 shared=0 left=0",
+    "seed run=1 kind=continuity summary synced=1 purged=0 folders=0 shared=0 left=0 members=rosa additions=0",
+    "seed run=1 kind=sync-refusals summary remote=true fixtures=16",
   ];
 
   for (const line of rejected) {

@@ -10,8 +10,12 @@ import {
 import { loadContinuityAssets } from "@tearleads/app-domain/continuity/node";
 import {
   createSeedRun,
+  memberRecoveryKey,
   resolveSeedAccount,
   seedContinuityDocument,
+  seedFolders,
+  seedRoster,
+  withPooledSeedSessions,
 } from "@tearleads/app-domain/seed";
 import {
   getOrCreateDomainSyncCoordinator,
@@ -21,19 +25,20 @@ import {
 import { serveCliTestApi } from "./cli.testUtils";
 import { loadFolderTree } from "./folderTree";
 import { registerCliTestAccount } from "./registerCliAccount.testUtils";
-import { seedFolders } from "./seedFolders";
+import { cliSeedAccounts } from "./seedAccounts";
 import {
   expectFolderRecords,
   readFolderDocuments,
+  readFolderNote,
+  readFolderNoteFromOpened,
 } from "./seedFolders.testUtils";
-import { memberRecoveryKey, seedRoster } from "./seedRoster";
 import { type CliSession, withSession } from "./session";
 
 type FolderNodes = Awaited<ReturnType<typeof loadFolderTree>>["nodes"];
 
 let apiBaseUrl = "";
-// Sign-ins during the folder step: each is a member signing in to add a line
-// to a note or their fields and rows to a file.
+// Sign-ins during the folder step: each is a member signing in, once for all
+// the lines they add to notes and the fields and rows they add to files.
 let countSignIns = false;
 let signIns = 0;
 
@@ -75,9 +80,13 @@ function seedFamily(
       await loadContinuityAssets();
     const account = await resolveSeedAccount(session, undefined);
     const { signingPrivateKey } = account;
-    await seedRoster(session, {
+    const accounts = cliSeedAccounts({
       agreeToLegalTerms: async () => LEGAL_TERMS_VERSION,
       apiBaseUrl,
+      tracer: session.tracer,
+    });
+    await seedRoster(session, {
+      accounts,
       groups: continuityGroups(spec),
       signingPrivateKey,
     });
@@ -91,16 +100,19 @@ function seedFamily(
     signIns = 0;
     countSignIns = true;
     try {
-      const roster = {
-        apiBaseUrl,
-        memberRecoveryKey: (contactId: string) =>
-          memberRecoveryKey(signingPrivateKey, contactId),
-      };
-      const seeded = await seedFolders(
-        run,
-        continuityFolders(spec, referenceDate ? { referenceDate } : undefined),
-        withRoster ? roster : null,
+      const folders = continuityFolders(
+        spec,
+        referenceDate ? { referenceDate } : undefined,
       );
+      const seeded = withRoster
+        ? await withPooledSeedSessions(accounts, (members) =>
+            seedFolders(run, folders, {
+              accounts: members,
+              memberRecoveryKey: (contactId: string) =>
+                memberRecoveryKey(signingPrivateKey, contactId),
+            }),
+          )
+        : await seedFolders(run, folders, null);
       return { ...seeded, signIns };
     } finally {
       countSignIns = false;
@@ -123,11 +135,23 @@ async function familyFixture() {
     (text, { text: line }) => appendNoteAddition(text, line) ?? text,
     note.document.text ?? "",
   );
-  // Each file addition is one member edit, made in its own sign-in.
+  // Each file addition is one member edit; a member signs in once for all
+  // of theirs.
   const records = family.files.filter(({ additions }) => additions.length > 0);
   const edits = records.reduce((sum, file) => sum + file.additions.length, 0);
   if (edits === 0) {
     throw new Error("The pinned dataset needs a Family file members add to.");
+  }
+  const fileAuthors = new Set(
+    records.flatMap(({ additions }) => additions.map(({ author }) => author)),
+  );
+  const authors = new Set([
+    ...note.additions.map(({ author }) => author),
+    ...fileAuthors,
+  ]);
+  // Pooling only pays off when some member makes more than one addition.
+  if (authors.size >= note.additions.length + edits) {
+    throw new Error("The pinned dataset needs a member who adds twice.");
   }
   const totals = {
     folders: folders.length,
@@ -138,10 +162,12 @@ async function familyFixture() {
   };
   return {
     album,
+    authors,
     calendar,
     edits,
     expectedText,
     family,
+    fileAuthors,
     note,
     records,
     totals,
@@ -196,39 +222,10 @@ async function groupAccess(sdk: Tearleads, name: string, folderId: string) {
     .map(({ accessLevel }) => accessLevel);
 }
 
-/** The folder's one note: its summary, synced text, and distinct writers. */
-async function readFolderNoteFromOpened(
-  sdk: Tearleads,
-  opened: Awaited<ReturnType<typeof readFolderDocuments>>,
-) {
-  const notes = opened.filter(
-    ({ snapshot }) => snapshot.documentKind === "note",
-  );
-  expect(notes).toHaveLength(1);
-  const [found] = notes;
-  if (!found?.row.documentId) throw new Error("Missing the folder note.");
-  const attribution = await sdk.containerContents.loadDocumentEditAttribution(
-    found.row.documentId,
-  );
-  return {
-    row: found.row,
-    text: found.snapshot.text,
-    writers: new Set(
-      attribution?.segments.map(({ writerUserId }) => writerUserId),
-    ),
-  };
-}
-
-async function readFolderNote(sdk: Tearleads, folderId: string) {
-  return readFolderNoteFromOpened(
-    sdk,
-    await readFolderDocuments(sdk, folderId),
-  );
-}
-
 test("seedFolders shares each folder with its groups, seeds notes, calendars, and album photos", async () => {
   const {
     album,
+    authors,
     calendar,
     edits,
     expectedText,
@@ -245,7 +242,7 @@ test("seedFolders shares each folder with its groups, seeds notes, calendars, an
     edits,
     moved: 0,
     left: 0,
-    signIns: note.additions.length + edits,
+    signIns: authors.size,
   });
   // A rerun on a later day reuses the folders and calendar despite newer
   // relative dates, keeps the grants, and sees every line already in the note
@@ -299,7 +296,7 @@ test("seedFolders shares each folder with its groups, seeds notes, calendars, an
 }, 300_000);
 
 test("a note the owner moved out of its folder stays unshared, without lines", async () => {
-  const { edits, family, note, totals } = await familyFixture();
+  const { edits, family, fileAuthors, note, totals } = await familyFixture();
   const { seedPhrase } = await registerCliTestAccount(apiBaseUrl);
   // A plain seed writes the note in the folder, with no grant and no lines.
   expect(await seedFamily(seedPhrase, false)).toMatchObject({
@@ -335,7 +332,7 @@ test("a note the owner moved out of its folder stays unshared, without lines", a
     edits,
     moved: 1,
     left: 0,
-    signIns: edits,
+    signIns: fileAuthors.size,
   });
   await asOwner(seedPhrase, async (session) => {
     const { sdk } = session;
@@ -348,7 +345,8 @@ test("a note the owner moved out of its folder stays unshared, without lines", a
 }, 300_000);
 
 test("a folder of the user's own by the dataset's name is left alone", async () => {
-  const { edits, expectedText, family, note, totals } = await familyFixture();
+  const { authors, edits, expectedText, family, note, totals } =
+    await familyFixture();
   const { spec, datasetSha256, readAttachment } = await loadContinuityAssets();
   const other = continuityDocuments(spec).find(
     (document) => document.kind === "note",
@@ -385,7 +383,7 @@ test("a folder of the user's own by the dataset's name is left alone", async () 
     edits,
     moved: 0,
     left: 0,
-    signIns: note.additions.length + edits,
+    signIns: authors.size,
   });
   expect(await seedFamily(seedPhrase)).toEqual({
     ...totals,

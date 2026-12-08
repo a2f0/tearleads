@@ -9,32 +9,75 @@ import {
 import { loadContinuityAssets } from "@tearleads/app-domain/continuity/node";
 import {
   createSeedRun,
+  memberRecoveryKey,
   resolveSeedAccount,
+  type SeedAccountHost,
+  type SeededFolders,
+  type SeedRun,
   seedContinuityDocument,
+  seedFolders,
+  seedRoster,
+  withPooledSeedSessions,
 } from "@tearleads/app-domain/seed";
 import type { CommandInput } from "../cliContext";
 import { legalTermsAgreement } from "../legalTerms";
 import { plural } from "../plural";
-import { type SeededFolders, seedFolders } from "../seedFolders";
-import { memberRecoveryKey, seedRoster } from "../seedRoster";
+import { cliSeedAccounts } from "../seedAccounts";
 import type { CliSession } from "../session";
 import { apiBaseUrl, apiLabel, withSavedSession } from "./account";
 
-/** Runs `--roster` after the documents synced; null when not requested. */
-function seedRequestedRoster(
-  input: CommandInput,
-  session: CliSession,
-  spec: Awaited<ReturnType<typeof loadContinuityAssets>>["spec"],
-  signingPrivateKey: Uint8Array,
+type ContinuitySpec = Awaited<ReturnType<typeof loadContinuityAssets>>["spec"];
+
+/**
+ * Seeds the roster when `members` is given, then the dataset's folders, with
+ * the members' grants and additions when there is a roster.
+ */
+async function seedMembersAndFolders(
+  run: SeedRun<CliSession>,
+  spec: ContinuitySpec,
+  members: SeedAccountHost | null,
 ) {
-  if (!input.roster) return null;
-  return session.tracer.span("seed roster", () =>
-    seedRoster(session, {
-      agreeToLegalTerms: legalTermsAgreement(input),
-      apiBaseUrl: apiBaseUrl(input),
-      groups: continuityGroups(spec),
-      signingPrivateKey,
-    }),
+  const { session, signingPrivateKey } = run;
+  const roster = members
+    ? await session.tracer.span("seed roster", () =>
+        seedRoster(session, {
+          accounts: members,
+          groups: continuityGroups(spec),
+          signingPrivateKey,
+        }),
+      )
+    : null;
+  const folders = await session.tracer.span("seed folders", () =>
+    seedFolders(
+      run,
+      continuityFolders(spec),
+      members && {
+        accounts: members,
+        memberRecoveryKey: (contactId) =>
+          memberRecoveryKey(signingPrivateKey, contactId),
+      },
+    ),
+  );
+  return { folders, roster };
+}
+
+/**
+ * Runs `--roster` after the documents synced, each member signed in once for
+ * both their identity link and their additions; without it, only the folders.
+ */
+function seedRequestedRosterAndFolders(
+  input: CommandInput,
+  run: SeedRun<CliSession>,
+  spec: ContinuitySpec,
+) {
+  if (!input.roster) return seedMembersAndFolders(run, spec, null);
+  const accounts = cliSeedAccounts({
+    agreeToLegalTerms: legalTermsAgreement(input),
+    apiBaseUrl: apiBaseUrl(input),
+    tracer: run.session.tracer,
+  });
+  return withPooledSeedSessions(accounts, (members) =>
+    seedMembersAndFolders(run, spec, members),
   );
 }
 
@@ -130,23 +173,8 @@ export async function seed(input: CommandInput): Promise<void> {
       }
       assertCurrent();
       session.assertNoFailures();
-      const roster = await seedRequestedRoster(
-        input,
-        session,
-        spec,
-        signingPrivateKey,
-      );
-      const seededFolders = await session.tracer.span("seed folders", () =>
-        seedFolders(
-          run,
-          continuityFolders(spec),
-          roster && {
-            apiBaseUrl: apiBaseUrl(input),
-            memberRecoveryKey: (contactId) =>
-              memberRecoveryKey(signingPrivateKey, contactId),
-          },
-        ),
-      );
+      const { folders: seededFolders, roster } =
+        await seedRequestedRosterAndFolders(input, run, spec);
       assertCurrent();
       session.assertNoFailures();
       return {

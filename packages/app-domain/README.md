@@ -13,7 +13,9 @@ not depend on React, DOM components, icon packs, or deployment shells:
   and `APP_DOCUMENT_PROJECTOR_DEFINITIONS`.
 - **Continuity dataset and seed primitives**: `./continuity`,
   `./continuity/node`, and `./seed` helpers used by both the in-app seed runner
-  and the CLI.
+  and the CLI. Seeding that signs in derived accounts (the roster, members'
+  additions, and the read-only collaborator) reaches them through a host's
+  `SeedAccountHost`, so the CLI and the browser seed the same way.
 - **Passcode domain contract**: `./passcode` constants and field definitions
   shared by KeePass and Matrix Secrets importers.
 - **System containers and org roster helpers**: `./provisionedSystemContainers`,

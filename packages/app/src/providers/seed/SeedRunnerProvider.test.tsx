@@ -131,7 +131,7 @@ test(
       "seed run=2 kind=sync-refusals phase=started",
     );
     expect(structuredSeedLines).toContain(
-      "seed run=2 kind=sync-refusals summary remote=false fixtures=16",
+      "seed run=2 kind=sync-refusals summary remote=false collaborator=false fixtures=16",
     );
     expect(
       structuredSeedLines.some((line) =>

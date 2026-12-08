@@ -18,7 +18,7 @@ import {
   createDocumentOperation,
   documentSyncOperation,
 } from "@tearleads/validators/operation";
-import { runBrowserSyncRefusalsSeed } from "./browserSeedExecution";
+import { runBrowserSyncRefusalsSeed } from "./browserSyncRefusalsSeed";
 import { createLiveSeedSession } from "./liveSeedSession";
 import {
   createSeedRunTraceEmitter,
@@ -126,7 +126,7 @@ test("runBrowserSyncRefusalsSeed writes 16 local fixtures idempotently, refreshe
       "seed run=1 kind=sync-refusals phase=account-ready",
       "seed run=1 kind=sync-refusals phase=local-fixtures-done",
       "seed run=1 kind=sync-refusals phase=refreshing",
-      "seed run=1 kind=sync-refusals summary remote=false fixtures=16",
+      "seed run=1 kind=sync-refusals summary remote=false collaborator=false fixtures=16",
     ]);
     for (const line of traceLines) {
       expect(line).toMatch(SEED_RUN_TRACE_PATTERN);
