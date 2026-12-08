@@ -70,6 +70,9 @@ Commands:
   restore-matrix-secrets  Restore a matrix-secrets folder into a new folder
              under your root: one folder per directory, one .env file per .env
              file, and one passcode per other file.
+  export-matrix-secrets  Write a restored matrix-secrets folder back out to a
+             new or empty directory: one directory per folder, one .env file
+             per .env file, and one file per passcode with Contents.
   storage    Show where the target's local data is kept (path), what is there
              (status), or remove it and keep the recovery keys (clear).
 ```
@@ -286,64 +289,23 @@ terminal. `--trace` names passcodes by position, never by title or URL, but
 SDK log lines in it can include folder names, which are the database's group
 names; see [Tracing](#tracing).
 
-## Restore a matrix-secrets folder
+## Restore and export a matrix-secrets folder
 
-`restore-matrix-secrets` copies a matrix-secrets folder, the local secret
-store that each matrix clone links its `.secrets` to, into the signed-in
-account, keeping its folder structure:
+`restore-matrix-secrets` copies a matrix-secrets folder, the local secret store
+that each matrix clone links its `.secrets` to, into a new folder of the
+signed-in account: one folder per directory, a `.env` document per `.env` file,
+and a passcode per other file. `export-matrix-secrets` writes such a folder
+back out, as it stands in the account, to a new or empty directory:
 
 ```sh
 bun run tearleads restore-matrix-secrets ~/github/matrix-secrets --env staging
-bun run tearleads restore-matrix-secrets ~/github/tearleads/.secrets --name "Tearleads secrets"
+bun run tearleads export-matrix-secrets ~/github/matrix-secrets --env staging
 ```
 
-`scripts/dev/restoreMatrixSecrets.sh <dev|staging|prod> <directory> [options]`
-runs the install, build, and restore in one step, always with `--trace`. By
-default it uses [`--key-stdin`](#one-time-keys), as
-`scripts/dev/restoreKeepass.sh` does for `restore-keepass`, so nothing is saved
-in the Keychain or keyring; pass `--identity <id>` to use a saved identity
-instead. It passes `--name` and `--identity` through and resolves a relative
-folder from the directory you run it in. Without `--identity`, run it from a
-terminal: it prompts for the recovery key.
-
-```sh
-scripts/dev/restoreMatrixSecrets.sh staging ~/github/matrix-secrets
-```
-
-`restore-matrix-secrets` reads the whole folder on this machine before it
-signs in, so a wrong path fails without opening a session. It then creates one
-new folder under your root, named after `--name`, else the directory (after
-links, so `.secrets` gives the project's name); when a folder beside it
-already has that name, the new one becomes `matrix-secrets (2)`, and so on.
-Each directory becomes a child folder, so `tearleads/prod/app.env` lands in
-`tearleads` › `prod`.
-
-- A `.env` file (`app.env`, `shared.env`, `ci/secrets.env`) becomes a
-  **.env file** document: one variable per `NAME=value` line, parsed as the app
-  parses a `.env` file dropped into a folder. The app masks each value until it
-  is revealed, and search indexes the names but never the values.
-- Any other file (an App Store Connect `.p8` key, a service account `.json`,
-  `main.tfvars`, a `.keystore`, a `README.md`) becomes a **passcode** titled
-  with the file name. Its contents are one protected attribute, `Contents`,
-  or `Contents (base64)` for a file that is not UTF-8 text, such as a keystore,
-  so it is masked like a password and never indexed. The passcode records
-  the file's path as its source and its modification time.
-
-Every run makes a new folder; it never merges into an earlier restore. If a
-run stops partway, delete its folder and run the command again. The report
-counts what was left out: comment lines and any other line of a `.env` file
-that is not `NAME=value`, which a `.env` document has no place for, hidden
-entries (any name with a leading dot, such as `.DS_Store`, `.git`, or
-`.env`), symbolic links inside the folder (not
-followed), and files over 1 MiB. Reading is done by
-[`@tearleads/matrix-secrets`](../matrix-secrets/README.md).
-
-Like `restore-keepass`, it writes only to your personal organization, has a
-65-minute limit, revokes its session when interrupted, and signs in with the
-key `login` saved or a [`--key-stdin`](#one-time-keys) key. `--trace` names
-documents by position ("file 3 of 70"), never by name or contents, but SDK log
-lines in it can include folder names, which are the directory names; see
-[Tracing](#tracing).
+`scripts/dev/restoreMatrixSecrets.sh` and `scripts/dev/exportMatrixSecrets.sh`
+run each in one step from a fresh shell. See
+[matrix-secrets restore and export](matrix-secrets.md) for what each keeps,
+what it leaves out, and how `.env` values are quoted.
 
 ## Local backup and restore
 
@@ -357,12 +319,13 @@ Wrappers: `scripts/dev/backup.sh` and `scripts/dev/restore.sh`. See
 
 ## Local data
 
-`whoami`, `orgs`, `ls`, `seed`, `backup`, `restore-keepass`, and
-`restore-matrix-secrets` keep the account's data in an encrypted store on this
-machine (which `restore` replaces from a `.tbu` archive): the SQLite database
-the client syncs into, and attachment bytes. A later run starts from it and
-pulls only what changed since: in the CLI's own tests, a second `ls` and a
-second `seed` each make fewer than half the API requests the first one did.
+`whoami`, `orgs`, `ls`, `seed`, `backup`, `restore-keepass`,
+`restore-matrix-secrets`, and `export-matrix-secrets` keep the account's data
+in an encrypted store on this machine (which `restore` replaces from a `.tbu`
+archive): the SQLite database the client syncs into, and attachment bytes. A
+later run starts from it and pulls only what changed since: in the CLI's own
+tests, a second `ls` and a second `seed` each make fewer than half the API
+requests the first one did.
 
 The store also carries what makes a device continuous from one run to the
 next: the checkpoints that stop the API from rolling an organization's access

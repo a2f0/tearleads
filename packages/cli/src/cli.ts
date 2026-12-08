@@ -19,6 +19,8 @@ export { usage } from "./usage";
 
 const commands = {
   backup: async (input) => (await import("./commands/backup")).backup(input),
+  "export-matrix-secrets": async (input) =>
+    (await import("./commands/exportMatrixSecrets")).exportMatrixSecrets(input),
   identities: listIdentities,
   login,
   logout,

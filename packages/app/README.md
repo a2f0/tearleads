@@ -134,5 +134,5 @@ organization Members group when not already present.
 The `app/passcode` entry point exposes the passcode document kind, its field
 types, and the attribute row names, so the
 [CLI's KeePass restore](../cli/README.md#restore-a-keepass-database) and
-[matrix-secrets restore](../cli/README.md#restore-a-matrix-secrets-folder)
+[matrix-secrets restore](../cli/matrix-secrets.md#restore-a-matrix-secrets-folder)
 write passcodes the app reads without importing its views.

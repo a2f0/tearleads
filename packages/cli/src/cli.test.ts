@@ -49,7 +49,7 @@ test("--ephemeral applies only to commands that keep local data", async () => {
     const { context, output } = testContext();
     expect(await runCli([...argv, "--ephemeral"], context)).toBe(2);
     expect(output.stderr).toEqual([
-      "--ephemeral applies to commands that keep local data: whoami, orgs, ls, seed, backup, and the import restore commands.",
+      "--ephemeral applies to commands that keep local data: whoami, orgs, ls, seed, backup, the import restore commands, and export-matrix-secrets.",
     ]);
   }
 });
@@ -219,7 +219,7 @@ test("restore commands take one path, and only they take --name and --key-file",
     ],
     [
       ["ls", "--name", "Vault"],
-      "--name applies to restore-keepass and restore-matrix-secrets.",
+      "--name applies to restore-keepass, restore-matrix-secrets, and export-matrix-secrets.",
     ],
     [
       ["whoami", "--key-file", "vault.keyx"],

@@ -43,12 +43,15 @@ export type CommandOperands = Pick<
   | "keepass"
   | "localRestore"
   | "matrixSecrets"
+  | "matrixSecretsExport"
   | "seedSyncRefusals"
   | "storageAction"
 >;
 
-// The commands that make a restore folder, which --name names.
-const RESTORE_COMMANDS: ReadonlySet<string> = new Set([
+// The commands --name applies to: it names the folder a restore makes, or
+// picks the folder an export reads.
+const NAME_COMMANDS: ReadonlySet<string> = new Set([
+  "export-matrix-secrets",
   "restore-keepass",
   "restore-matrix-secrets",
 ]);
@@ -246,13 +249,13 @@ function misappliedFlag(
     return "--key-stdin applies to commands that sign in, not login, logout, identities, switch, restore, or storage.";
   }
   if (values.ephemeral && NO_LOCAL_DATA_COMMANDS.has(commandName)) {
-    return "--ephemeral applies to commands that keep local data: whoami, orgs, ls, seed, backup, and the import restore commands.";
+    return "--ephemeral applies to commands that keep local data: whoami, orgs, ls, seed, backup, the import restore commands, and export-matrix-secrets.";
   }
   if (values["key-file"] !== undefined && commandName !== "restore-keepass") {
     return "--key-file applies to restore-keepass.";
   }
-  if (values.name !== undefined && !RESTORE_COMMANDS.has(commandName)) {
-    return "--name applies to restore-keepass and restore-matrix-secrets.";
+  if (values.name !== undefined && !NAME_COMMANDS.has(commandName)) {
+    return "--name applies to restore-keepass, restore-matrix-secrets, and export-matrix-secrets.";
   }
   return misappliedIdentityFlag(commandName, values, operands);
 }
@@ -295,6 +298,25 @@ function restoreOperands(
   return commandName === "restore-keepass"
     ? { keepass: { file: path, folderName, keyFile: values["key-file"] } }
     : { matrixSecrets: { directory: path, folderName } };
+}
+
+function exportOperands(
+  operands: readonly string[],
+  values: ParsedValues,
+): CommandOperands | string {
+  const [directory, ...rest] = operands;
+  if (directory === undefined) {
+    return "export-matrix-secrets needs the folder to export into.";
+  }
+  // An empty argument, such as an unset variable, would name the current
+  // directory.
+  if (directory.length === 0) {
+    return "export-matrix-secrets needs the folder to export into; got an empty path.";
+  }
+  if (rest.length > 0) {
+    return "export-matrix-secrets takes one folder; quote a path that has spaces.";
+  }
+  return { matrixSecretsExport: { directory, folderName: values.name } };
 }
 
 function backupOperands(
@@ -368,6 +390,9 @@ export function commandOperands(
   }
   if (commandName === "restore") {
     return localRestoreOperands(operands, values);
+  }
+  if (commandName === "export-matrix-secrets") {
+    return exportOperands(operands, values);
   }
   if (commandName === "storage") {
     const [action, ...extra] = operands;

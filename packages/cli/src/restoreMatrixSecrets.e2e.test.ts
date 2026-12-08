@@ -1,13 +1,5 @@
 import { expect, test } from "bun:test";
-import {
-  mkdir,
-  mkdtemp,
-  realpath,
-  rm,
-  symlink,
-  utimes,
-  writeFile,
-} from "node:fs/promises";
+import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { initializeApiDatabase, routeApp } from "@tearleads/api/test-runtime";
@@ -18,38 +10,15 @@ import {
   serveCliTestApi,
   testContext,
 } from "./cli.testUtils";
+import {
+  KEYSTORE,
+  MODIFIED,
+  PRIVATE_KEY,
+  writeSecretsFolder,
+} from "./matrixSecretsFolder.testUtils";
 import { registerCliTestAccount } from "./registerCliAccount.testUtils";
 import { readRestoredDocuments } from "./restoredDocuments.testUtils";
 import { removeAllSavedIdentities } from "./savedIdentities";
-
-const PRIVATE_KEY =
-  "-----BEGIN PRIVATE KEY-----\nMIGTAgEAMBMG\n-----END PRIVATE KEY-----\n";
-const KEYSTORE = new Uint8Array([0xfe, 0xed, 0xfe, 0xed, 0x00, 0x02, 0xff]);
-const MODIFIED = new Date("2026-10-22T15:07:10.000Z");
-
-/** A small matrix-secrets folder: two tiers, a root, and what is left out. */
-async function writeSecretsFolder(base: string): Promise<string> {
-  const secrets = join(base, "matrix-secrets");
-  const prod = join(secrets, "tearleads", "prod");
-  await mkdir(prod, { recursive: true });
-  await mkdir(join(secrets, "tearleads", "staging"));
-  await mkdir(join(secrets, "root"));
-  await writeFile(join(secrets, "README.md"), "# Secrets\n");
-  await writeFile(join(secrets, ".DS_Store"), new Uint8Array([0, 1]));
-  await writeFile(
-    join(secrets, "root", "root.env"),
-    '# shared\nexport SHARED_TOKEN="s3cret Ω"\nEMPTY=\n',
-  );
-  await writeFile(
-    join(prod, "app.env"),
-    "API_KEY=abc123\n# rotated 2026-10-22\nDB_URL='postgres://u:p@h/db'\n",
-  );
-  await writeFile(join(prod, "AuthKey.p8"), PRIVATE_KEY);
-  await writeFile(join(prod, "upload.keystore"), KEYSTORE);
-  await utimes(join(prod, "AuthKey.p8"), MODIFIED, MODIFIED);
-  await symlink(join(secrets, "tearleads"), join(secrets, "linked"));
-  return secrets;
-}
 
 test("restore-matrix-secrets restores directories as folders, .env files and other files as documents", async () => {
   await initializeApiDatabase();

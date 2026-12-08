@@ -1,5 +1,6 @@
 import type { OrganizationMembership } from "@tearleads/client-sdk";
 import { loadFolderTree } from "./folderTree";
+import { pullDocument } from "./pullDocument";
 import type { CliSession } from "./session";
 import {
   beforeSeedDeadline,
@@ -41,61 +42,6 @@ export function selectTargetOrganizations(
     (membership) =>
       !membership.syncPaused || membership.isPersonalOrganizationOwner,
   );
-}
-
-async function syncDocumentForBackup(input: {
-  readonly containerId: string;
-  readonly deadline: AbortSignal;
-  readonly documentId: string;
-  readonly includeBlobs: boolean;
-  readonly localId: string;
-  readonly session: CliSession;
-}): Promise<void> {
-  const { containerId, deadline, documentId, includeBlobs, localId, session } =
-    input;
-  const runtime = session.sdk.documents.workflowRuntime(containerId);
-  if (!includeBlobs) {
-    // workflowRuntime() allocates a fresh BlobAttachmentService per call, so
-    // replacing hydration here only affects this document's --no-blobs pull.
-    runtime.blobAttachments.hydrateDocumentAttachmentBlobs = async () => [];
-  }
-  const store = session.sdk.documents.open(
-    {
-      containerId,
-      documentId,
-      localId,
-    },
-    {
-      remoteSyncMode: "on-demand",
-      workflowRuntime: {
-        ...runtime,
-        util: {
-          ...runtime.util,
-          deferAttachmentDetaches: true,
-          isRemoteSyncBlocked: (organizationId, direction) =>
-            direction !== "pull" ||
-            (runtime.util.isRemoteSyncBlocked?.(organizationId, direction) ??
-              false),
-        },
-      },
-    },
-  );
-  const initialized = await beforeSeedDeadline(
-    store.ensureInitialized(),
-    deadline,
-    `Timed out initializing document ${documentId}.`,
-  );
-  if (!initialized) {
-    throw new Error(`Could not initialize document ${documentId} for backup.`);
-  }
-  const synced = await beforeSeedDeadline(
-    store.requestRemoteSyncAndWait(deadline),
-    deadline,
-    `Timed out syncing document ${documentId}.`,
-  );
-  if (!synced) {
-    throw new Error(`Could not sync document ${documentId} for backup.`);
-  }
 }
 
 /**
@@ -175,7 +121,7 @@ export async function syncAccountForBackup(input: {
       syncedDocumentIds.add(row.documentId);
       const docId = row.documentId;
       await tracer.span(`sync document ${syncedDocumentIds.size}`, () =>
-        syncDocumentForBackup({
+        pullDocument({
           containerId,
           deadline,
           documentId: docId,
