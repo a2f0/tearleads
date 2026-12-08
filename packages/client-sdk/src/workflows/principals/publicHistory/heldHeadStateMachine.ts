@@ -1,8 +1,9 @@
+import { CoreHeldHeadStatus, HeldHeadEventKind } from "@tearleads/core";
+import { getRustSubsystemsClient } from "../../../data/shared/rustClient";
+
 /**
  * Whether one public history attempt may name a held head state, and whether
- * it did. `disabled`: replays and fallback reads distrust local copies.
- * `eligible`: a held copy may be looked up. `heldSent`: the request named one,
- * so a verification failure is retried once with the served state.
+ * it did. Backed by `tearleads-client`.
  */
 export type HeldHeadState =
   | { readonly status: "disabled" }
@@ -17,29 +18,40 @@ export function initialHeldHeadState(allowed: boolean): HeldHeadState {
   return allowed ? { status: "eligible" } : { status: "disabled" };
 }
 
+function toProtoStatus(state: HeldHeadState): CoreHeldHeadStatus {
+  switch (state.status) {
+    case "disabled":
+      return CoreHeldHeadStatus.DISABLED;
+    case "eligible":
+      return CoreHeldHeadStatus.ELIGIBLE;
+    case "heldSent":
+      return CoreHeldHeadStatus.HELD_SENT;
+  }
+}
+
 /** Only an eligible attempt moves; every other state ignores both events. */
 export function transitionHeldHeadState(
   state: HeldHeadState,
   event: HeldHeadEvent,
 ): HeldHeadState {
-  switch (state.status) {
-    case "eligible":
-      switch (event.type) {
-        case "heldLoaded":
-          return { status: "heldSent" };
-        case "heldMissing":
-          return state;
-        default:
-          return assertNever(event);
-      }
-    case "disabled":
-    case "heldSent":
-      return state;
+  const response = getRustSubsystemsClient().transitionHeldHead({
+    eventKind:
+      event.type === "heldLoaded"
+        ? HeldHeadEventKind.HELD_LOADED
+        : HeldHeadEventKind.HELD_MISSING,
+    status: toProtoStatus(state),
+  });
+  if (!response.changed) return state;
+  switch (response.status) {
+    case CoreHeldHeadStatus.DISABLED:
+      return { status: "disabled" };
+    case CoreHeldHeadStatus.ELIGIBLE:
+      return { status: "eligible" };
+    case CoreHeldHeadStatus.HELD_SENT:
+      return { status: "heldSent" };
     default:
-      return assertNever(state);
+      throw new Error(
+        `@tearleads/core returned unexpected HeldHeadStatus: ${String(response.status)}`,
+      );
   }
-}
-
-function assertNever(value: never): never {
-  throw new Error(`Unexpected held head state input: ${JSON.stringify(value)}`);
 }

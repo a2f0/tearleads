@@ -1,19 +1,16 @@
+import {
+  LoroWindowDrainEventKind,
+  LoroWindowDrainStatus,
+} from "@tearleads/core";
+import { getRustSubsystemsClient } from "../../../shared/rustClient";
+
 /**
  * Whether a lifetime admits Loro read windows while its realm prepares to
- * restart (#3194). A drain admits none until the open ones close or its
- * wait ends; the realm then restarts at once, so admitting none for a
- * while longer (the hold) leaves no window open at the restart. A realm its
- * host kept running admits windows again once the hold ends.
+ * restart (#3194), backed by `tearleads-client`.
  */
 export type LoroWindowDrain =
-  /** Windows enter through the gate as they ask. */
   | { readonly status: "open" }
-  /** Admits none until the open windows close, or wait `drain` ends. */
   | { readonly status: "draining"; readonly drain: number }
-  /**
-   * Drained, `drained` false when the wait ended with a window open: admits
-   * none until hold `drain` ends.
-   */
   | {
       readonly status: "holding";
       readonly drain: number;
@@ -21,44 +18,71 @@ export type LoroWindowDrain =
     };
 
 export type LoroWindowDrainEvent =
-  /** The realm asked to restart, as drain `drain`. */
   | {
       readonly type: "drainRequested";
       readonly drain: number;
       readonly openWindows: number;
     }
-  /** The last open window closed. */
   | { readonly type: "windowsClosed" }
-  /** Drain `drain`'s wait ended. */
   | { readonly type: "waitEnded"; readonly drain: number }
-  /** Drain `drain`'s hold ended. */
   | { readonly type: "holdEnded"; readonly drain: number };
 
 export const LORO_WINDOW_DRAIN_OPEN: LoroWindowDrain = { status: "open" };
+
+function toProtoStatus(state: LoroWindowDrain): LoroWindowDrainStatus {
+  switch (state.status) {
+    case "open":
+      return LoroWindowDrainStatus.OPEN;
+    case "draining":
+      return LoroWindowDrainStatus.DRAINING;
+    case "holding":
+      return LoroWindowDrainStatus.HOLDING;
+  }
+}
+
+function toProtoEvent(event: LoroWindowDrainEvent): LoroWindowDrainEventKind {
+  switch (event.type) {
+    case "drainRequested":
+      return LoroWindowDrainEventKind.DRAIN_REQUESTED;
+    case "windowsClosed":
+      return LoroWindowDrainEventKind.WINDOWS_CLOSED;
+    case "waitEnded":
+      return LoroWindowDrainEventKind.WAIT_ENDED;
+    case "holdEnded":
+      return LoroWindowDrainEventKind.HOLD_ENDED;
+  }
+}
 
 export function transitionLoroWindowDrain(
   current: LoroWindowDrain,
   event: LoroWindowDrainEvent,
 ): LoroWindowDrain {
-  switch (event.type) {
-    case "drainRequested":
-      // One drain at a time; a request while holding holds afresh, or
-      // drains again a window that entered outside the gate meanwhile.
-      if (current.status === "draining") return current;
-      return event.openWindows === 0
-        ? { drain: event.drain, drained: true, status: "holding" }
-        : { drain: event.drain, status: "draining" };
-    case "windowsClosed":
-      return current.status === "draining"
-        ? { drain: current.drain, drained: true, status: "holding" }
-        : current;
-    case "waitEnded":
-      return current.status === "draining" && current.drain === event.drain
-        ? { drain: current.drain, drained: false, status: "holding" }
-        : current;
-    case "holdEnded":
-      return current.status === "holding" && current.drain === event.drain
-        ? LORO_WINDOW_DRAIN_OPEN
-        : current;
+  const response = getRustSubsystemsClient().transitionLoroWindowDrain({
+    currentDrain: current.status === "open" ? 0 : current.drain,
+    currentDrained: current.status === "holding" ? current.drained : false,
+    eventDrain: event.type === "windowsClosed" ? 0 : event.drain,
+    eventKind: toProtoEvent(event),
+    openWindows:
+      event.type === "drainRequested"
+        ? Math.max(0, Math.trunc(event.openWindows))
+        : 0,
+    status: toProtoStatus(current),
+  });
+  if (!response.changed) return current;
+  switch (response.status) {
+    case LoroWindowDrainStatus.OPEN:
+      return LORO_WINDOW_DRAIN_OPEN;
+    case LoroWindowDrainStatus.DRAINING:
+      return { drain: response.drain, status: "draining" };
+    case LoroWindowDrainStatus.HOLDING:
+      return {
+        drain: response.drain,
+        drained: response.drained,
+        status: "holding",
+      };
+    default:
+      throw new Error(
+        `@tearleads/core returned unexpected LoroWindowDrainStatus: ${String(response.status)}`,
+      );
   }
 }

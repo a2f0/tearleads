@@ -1,0 +1,399 @@
+syntax = "proto3";
+
+package tearleads.client.v1;
+
+import "tearleads/client/v1/subsystems_identity.proto";
+
+// Sans-I/O client subsystem state machines covering Loro runtime health and
+// orphan-window isolation, attachment detach & held-copy checks, container
+// hydration & connect-attempt waiting, and principal/org/session/keyring
+// lifecycles.
+service ClientSubsystemsService {
+  // Transitions the realm Loro runtime health machine (`#3194`).
+  rpc TransitionLoroRuntimeHealth(TransitionLoroRuntimeHealthRequest) returns (TransitionLoroRuntimeHealthResponse);
+
+  // Transitions the lifetime Loro read-window drain gate (`#3194`).
+  rpc TransitionLoroWindowDrain(TransitionLoroWindowDrainRequest) returns (TransitionLoroWindowDrainResponse);
+
+  // Evaluates an orphaned Loro window left by an ended lifetime.
+  rpc JudgeLoroOrphanWindow(JudgeLoroOrphanWindowRequest) returns (JudgeLoroOrphanWindowResponse);
+
+  // Transitions per-scope Loro single-update isolation state.
+  rpc TransitionLoroIsolation(TransitionLoroIsolationRequest) returns (TransitionLoroIsolationResponse);
+
+  // Transitions one attachment slot's held-copy verification machine.
+  rpc TransitionHeldCopyCheck(TransitionHeldCopyCheckRequest) returns (TransitionHeldCopyCheckResponse);
+
+  // Transitions a document store's owed listing-read debt machine.
+  rpc TransitionOwedListingRead(TransitionOwedListingReadRequest) returns (TransitionOwedListingReadResponse);
+
+  // Transitions a removed attachment slot's detach machine and computes the
+  // durable sighting write effect.
+  rpc TransitionRemovedSlotDetach(TransitionRemovedSlotDetachRequest) returns (TransitionRemovedSlotDetachResponse);
+
+  // Transitions the shared connect-attempt wait gate used by container sync,
+  // local projection backfill, and document startup probes.
+  rpc TransitionConnectAttemptWait(TransitionConnectAttemptWaitRequest) returns (TransitionConnectAttemptWaitResponse);
+
+  // Transitions the reconnect container tree refresh backoff machine.
+  rpc TransitionReconnectRefresh(TransitionReconnectRefreshRequest) returns (TransitionReconnectRefreshResponse);
+
+  // Transitions the tree catch-up vouching machine.
+  rpc TransitionTreeCatchUp(TransitionTreeCatchUpRequest) returns (TransitionTreeCatchUpResponse);
+
+  // Transitions the public-history held-head eligibility machine.
+  rpc TransitionHeldHead(TransitionHeldHeadRequest) returns (TransitionHeldHeadResponse);
+
+  // Transitions an organization-creation attempt across HTTP/transport outcomes.
+  rpc TransitionOrganizationCreation(TransitionOrganizationCreationRequest) returns (TransitionOrganizationCreationResponse);
+
+  // Transitions the bounded deferred-enrollment retry scheduler.
+  rpc TransitionDeferredEnrollmentRetry(TransitionDeferredEnrollmentRetryRequest) returns (TransitionDeferredEnrollmentRetryResponse);
+
+  // Transitions one active device-pairing initiator session.
+  rpc TransitionPairingSession(TransitionPairingSessionRequest) returns (TransitionPairingSessionResponse);
+
+  // Transitions the active install's user-encryption-keys scope machine
+  // (metadata-only; raw secret bytes never cross the RPC boundary).
+  rpc TransitionUserEncryptionKeys(TransitionUserEncryptionKeysRequest) returns (TransitionUserEncryptionKeysResponse);
+}
+
+enum LoroRuntimeHealthStatus {
+  LORO_RUNTIME_HEALTH_STATUS_UNSPECIFIED = 0;
+  LORO_RUNTIME_HEALTH_STATUS_HEALTHY = 1;
+  LORO_RUNTIME_HEALTH_STATUS_RESTART_REQUIRED = 2;
+  LORO_RUNTIME_HEALTH_STATUS_DRAINING = 3;
+  LORO_RUNTIME_HEALTH_STATUS_READY = 4;
+}
+
+enum LoroRuntimeHealthEventKind {
+  LORO_RUNTIME_HEALTH_EVENT_KIND_UNSPECIFIED = 0;
+  LORO_RUNTIME_HEALTH_EVENT_KIND_RUNTIME_FAILED = 1;
+  LORO_RUNTIME_HEALTH_EVENT_KIND_RESTART_REQUESTED = 2;
+  LORO_RUNTIME_HEALTH_EVENT_KIND_WINDOWS_DRAINED = 3;
+  LORO_RUNTIME_HEALTH_EVENT_KIND_WINDOWS_REOPENED = 4;
+}
+
+message TransitionLoroRuntimeHealthRequest {
+  LoroRuntimeHealthStatus status = 1;
+  double current_drain = 2;
+  LoroRuntimeHealthEventKind event_kind = 3;
+  double event_drain = 4;
+}
+
+message TransitionLoroRuntimeHealthResponse {
+  LoroRuntimeHealthStatus status = 1;
+  double drain = 2;
+  bool changed = 3;
+}
+
+enum LoroWindowDrainStatus {
+  LORO_WINDOW_DRAIN_STATUS_UNSPECIFIED = 0;
+  LORO_WINDOW_DRAIN_STATUS_OPEN = 1;
+  LORO_WINDOW_DRAIN_STATUS_DRAINING = 2;
+  LORO_WINDOW_DRAIN_STATUS_HOLDING = 3;
+}
+
+enum LoroWindowDrainEventKind {
+  LORO_WINDOW_DRAIN_EVENT_KIND_UNSPECIFIED = 0;
+  LORO_WINDOW_DRAIN_EVENT_KIND_DRAIN_REQUESTED = 1;
+  LORO_WINDOW_DRAIN_EVENT_KIND_WINDOWS_CLOSED = 2;
+  LORO_WINDOW_DRAIN_EVENT_KIND_WAIT_ENDED = 3;
+  LORO_WINDOW_DRAIN_EVENT_KIND_HOLD_ENDED = 4;
+}
+
+message TransitionLoroWindowDrainRequest {
+  LoroWindowDrainStatus status = 1;
+  double current_drain = 2;
+  bool current_drained = 3;
+  LoroWindowDrainEventKind event_kind = 4;
+  double event_drain = 5;
+  uint32 open_windows = 6;
+}
+
+message TransitionLoroWindowDrainResponse {
+  LoroWindowDrainStatus status = 1;
+  double drain = 2;
+  bool drained = 3;
+  bool changed = 4;
+}
+
+enum LoroWindowKind {
+  LORO_WINDOW_KIND_UNSPECIFIED = 0;
+  LORO_WINDOW_KIND_READ = 1;
+  LORO_WINDOW_KIND_HISTORY = 2;
+}
+
+enum LoroOrphanVerdictKind {
+  LORO_ORPHAN_VERDICT_KIND_UNSPECIFIED = 0;
+  LORO_ORPHAN_VERDICT_KIND_COUNT = 1;
+  LORO_ORPHAN_VERDICT_KIND_ISOLATE = 2;
+  LORO_ORPHAN_VERDICT_KIND_DISCARD = 3;
+}
+
+message JudgeLoroOrphanWindowRequest {
+  bool window_counts = 1;
+  string window_document_id = 2;
+  string window_judge = 3;
+  LoroWindowKind window_kind = 4;
+  repeated string window_update_ids = 5;
+  string context_document_id = 6;
+  bool context_ended_failed = 7;
+  bool context_ended_hidden = 8;
+  string context_judge = 9;
+}
+
+message JudgeLoroOrphanWindowResponse {
+  LoroOrphanVerdictKind verdict_kind = 1;
+  string update_id = 2;
+  repeated string suspects = 3;
+}
+
+enum LoroIsolationStatus {
+  LORO_ISOLATION_STATUS_UNSPECIFIED = 0;
+  LORO_ISOLATION_STATUS_FREE = 1;
+  LORO_ISOLATION_STATUS_ISOLATING = 2;
+}
+
+enum LoroIsolationEventKind {
+  LORO_ISOLATION_EVENT_KIND_UNSPECIFIED = 0;
+  LORO_ISOLATION_EVENT_KIND_ORPHAN_ISOLATED = 1;
+  LORO_ISOLATION_EVENT_KIND_PAGE_COMMITTED = 2;
+}
+
+message TransitionLoroIsolationRequest {
+  LoroIsolationStatus status = 1;
+  string current_document_id = 2;
+  repeated string current_suspects = 3;
+  LoroIsolationEventKind event_kind = 4;
+  string event_document_id = 5;
+  repeated string event_update_ids = 6;
+  bool pull_completed = 7;
+}
+
+message TransitionLoroIsolationResponse {
+  LoroIsolationStatus status = 1;
+  string document_id = 2;
+  repeated string suspects = 3;
+}
+
+enum HeldCopyCheckStatus {
+  HELD_COPY_CHECK_STATUS_UNSPECIFIED = 0;
+  HELD_COPY_CHECK_STATUS_UNCHECKED = 1;
+  HELD_COPY_CHECK_STATUS_CHECKING = 2;
+  HELD_COPY_CHECK_STATUS_VERIFIED = 3;
+  HELD_COPY_CHECK_STATUS_UNAVAILABLE = 4;
+}
+
+enum HeldCopyCheckEventKind {
+  HELD_COPY_CHECK_EVENT_KIND_UNSPECIFIED = 0;
+  HELD_COPY_CHECK_EVENT_KIND_CHECK_STARTED = 1;
+  HELD_COPY_CHECK_EVENT_KIND_CHECK_FINISHED = 2;
+  HELD_COPY_CHECK_EVENT_KIND_CHECK_ABANDONED = 3;
+  HELD_COPY_CHECK_EVENT_KIND_COPY_WRITTEN = 4;
+}
+
+enum HeldCopyFinishResult {
+  HELD_COPY_FINISH_RESULT_UNSPECIFIED = 0;
+  HELD_COPY_FINISH_RESULT_PRESENT = 1;
+  HELD_COPY_FINISH_RESULT_MISSING = 2;
+  HELD_COPY_FINISH_RESULT_DAMAGED = 3;
+}
+
+message TransitionHeldCopyCheckRequest {
+  HeldCopyCheckStatus status = 1;
+  double current_attempt = 2;
+  HeldCopyFinishResult current_reason = 3;
+  HeldCopyCheckEventKind event_kind = 4;
+  double event_attempt = 5;
+  bool same_copy = 6;
+  HeldCopyFinishResult finish_result = 7;
+}
+
+message TransitionHeldCopyCheckResponse {
+  HeldCopyCheckStatus status = 1;
+  double attempt = 2;
+  HeldCopyFinishResult reason = 3;
+  bool use_event_copy = 4;
+  bool changed = 5;
+}
+
+enum OwedListingReadStatus {
+  OWED_LISTING_READ_STATUS_UNSPECIFIED = 0;
+  OWED_LISTING_READ_STATUS_NONE = 1;
+  OWED_LISTING_READ_STATUS_OWED = 2;
+  OWED_LISTING_READ_STATUS_RETRIED = 3;
+  OWED_LISTING_READ_STATUS_WITHHELD = 4;
+}
+
+enum OwedListingReadEventKind {
+  OWED_LISTING_READ_EVENT_KIND_UNSPECIFIED = 0;
+  OWED_LISTING_READ_EVENT_KIND_OBSERVED = 1;
+  OWED_LISTING_READ_EVENT_KIND_PAID = 2;
+  OWED_LISTING_READ_EVENT_KIND_UNPAID = 3;
+  OWED_LISTING_READ_EVENT_KIND_CURSOR_READ = 4;
+}
+
+message TransitionOwedListingReadRequest {
+  OwedListingReadStatus status = 1;
+  optional string current_revision = 2;
+  OwedListingReadEventKind event_kind = 3;
+  optional string event_revision = 4;
+  bool cursor_withheld = 5;
+}
+
+message TransitionOwedListingReadResponse {
+  OwedListingReadStatus status = 1;
+  bool use_event_read = 2;
+  bool changed = 3;
+}
+
+enum RemovedSlotDetachStatus {
+  REMOVED_SLOT_DETACH_STATUS_UNSPECIFIED = 0;
+  REMOVED_SLOT_DETACH_STATUS_NONE = 1;
+  REMOVED_SLOT_DETACH_STATUS_SEEN = 2;
+  REMOVED_SLOT_DETACH_STATUS_REFUSED = 3;
+}
+
+enum RemovedSlotDetachEventKind {
+  REMOVED_SLOT_DETACH_EVENT_KIND_UNSPECIFIED = 0;
+  REMOVED_SLOT_DETACH_EVENT_KIND_RECORDED = 1;
+  REMOVED_SLOT_DETACH_EVENT_KIND_RESTORED = 2;
+  REMOVED_SLOT_DETACH_EVENT_KIND_DETACH_REFUSED = 3;
+  REMOVED_SLOT_DETACH_EVENT_KIND_SETTLED = 4;
+}
+
+enum RemovedSlotSightingWrite {
+  REMOVED_SLOT_SIGHTING_WRITE_UNSPECIFIED = 0;
+  REMOVED_SLOT_SIGHTING_WRITE_KEEP = 1;
+  REMOVED_SLOT_SIGHTING_WRITE_RECORD = 2;
+  REMOVED_SLOT_SIGHTING_WRITE_FORGET = 3;
+}
+
+message TransitionRemovedSlotDetachRequest {
+  RemovedSlotDetachStatus status = 1;
+  string current_binding_id = 2;
+  string current_version_vector = 3;
+  RemovedSlotDetachEventKind event_kind = 4;
+  string event_binding_id = 5;
+  string event_version_vector = 6;
+}
+
+message TransitionRemovedSlotDetachResponse {
+  RemovedSlotDetachStatus status = 1;
+  string binding_id = 2;
+  string version_vector = 3;
+  RemovedSlotSightingWrite sighting_write = 4;
+  bool changed = 5;
+}
+
+enum ConnectAttemptWaitStatus {
+  CONNECT_ATTEMPT_WAIT_STATUS_UNSPECIFIED = 0;
+  CONNECT_ATTEMPT_WAIT_STATUS_NONE = 1;
+  CONNECT_ATTEMPT_WAIT_STATUS_WAITING = 2;
+  CONNECT_ATTEMPT_WAIT_STATUS_YIELDED = 3;
+}
+
+enum ConnectAttemptWaitEventKind {
+  CONNECT_ATTEMPT_WAIT_EVENT_KIND_UNSPECIFIED = 0;
+  CONNECT_ATTEMPT_WAIT_EVENT_KIND_HOLD = 1;
+  CONNECT_ATTEMPT_WAIT_EVENT_KIND_YIELD = 2;
+  CONNECT_ATTEMPT_WAIT_EVENT_KIND_OBSERVE = 3;
+  CONNECT_ATTEMPT_WAIT_EVENT_KIND_COVERED = 4;
+  CONNECT_ATTEMPT_WAIT_EVENT_KIND_ACKNOWLEDGEMENT_LOST = 5;
+  CONNECT_ATTEMPT_WAIT_EVENT_KIND_RESET = 6;
+}
+
+enum ConnectAttemptReleaseSource {
+  CONNECT_ATTEMPT_RELEASE_SOURCE_UNSPECIFIED = 0;
+  CONNECT_ATTEMPT_RELEASE_SOURCE_NONE = 1;
+  CONNECT_ATTEMPT_RELEASE_SOURCE_EVENT_REQUEST = 2;
+  CONNECT_ATTEMPT_RELEASE_SOURCE_STATE_REQUEST = 3;
+}
+
+message TransitionConnectAttemptWaitRequest {
+  ConnectAttemptWaitStatus status = 1;
+  double current_attempt = 2;
+  ConnectAttemptWaitEventKind event_kind = 3;
+  optional double pending_connect_attempt = 4;
+  bool acknowledged = 5;
+}
+
+message TransitionConnectAttemptWaitResponse {
+  ConnectAttemptWaitStatus status = 1;
+  double attempt = 2;
+  bool use_event_request = 3;
+  ConnectAttemptReleaseSource release_source = 4;
+  bool changed = 5;
+}
+
+enum ReconnectRefreshStatus {
+  RECONNECT_REFRESH_STATUS_UNSPECIFIED = 0;
+  RECONNECT_REFRESH_STATUS_IDLE = 1;
+  RECONNECT_REFRESH_STATUS_DEFERRED = 2;
+  RECONNECT_REFRESH_STATUS_DISPOSED = 3;
+  RECONNECT_REFRESH_STATUS_PENDING = 4;
+  RECONNECT_REFRESH_STATUS_CRAWLING = 5;
+  RECONNECT_REFRESH_STATUS_BACKOFF = 6;
+}
+
+enum ReconnectRefreshEventKind {
+  RECONNECT_REFRESH_EVENT_KIND_UNSPECIFIED = 0;
+  RECONNECT_REFRESH_EVENT_KIND_ACKNOWLEDGED = 1;
+  RECONNECT_REFRESH_EVENT_KIND_RUNTIME_CHANGED = 2;
+  RECONNECT_REFRESH_EVENT_KIND_DISPOSED = 3;
+  RECONNECT_REFRESH_EVENT_KIND_START = 4;
+  RECONNECT_REFRESH_EVENT_KIND_FINISH = 5;
+  RECONNECT_REFRESH_EVENT_KIND_RETRY = 6;
+}
+
+enum ReconnectRefreshOutcome {
+  RECONNECT_REFRESH_OUTCOME_UNSPECIFIED = 0;
+  RECONNECT_REFRESH_OUTCOME_COMPLETE = 1;
+  RECONNECT_REFRESH_OUTCOME_RETRY = 2;
+  RECONNECT_REFRESH_OUTCOME_REFUSED = 3;
+  RECONNECT_REFRESH_OUTCOME_BUSY = 4;
+  RECONNECT_REFRESH_OUTCOME_UNEXPECTED_FAILURE = 5;
+}
+
+message TransitionReconnectRefreshRequest {
+  ReconnectRefreshStatus status = 1;
+  double delay_ms = 2;
+  uint32 refusals = 3;
+  ReconnectRefreshEventKind event_kind = 4;
+  bool same_crawl = 5;
+  ReconnectRefreshOutcome outcome = 6;
+}
+
+message TransitionReconnectRefreshResponse {
+  ReconnectRefreshStatus status = 1;
+  double delay_ms = 2;
+  uint32 refusals = 3;
+  bool use_event_crawl = 4;
+  bool changed = 5;
+}
+
+enum TreeCatchUpStatus {
+  TREE_CATCH_UP_STATUS_UNSPECIFIED = 0;
+  TREE_CATCH_UP_STATUS_NONE = 1;
+  TREE_CATCH_UP_STATUS_OWED = 2;
+  TREE_CATCH_UP_STATUS_COMPLETE = 3;
+  TREE_CATCH_UP_STATUS_INCOMPLETE = 4;
+}
+
+enum TreeCatchUpEventKind {
+  TREE_CATCH_UP_EVENT_KIND_UNSPECIFIED = 0;
+  TREE_CATCH_UP_EVENT_KIND_OWED = 1;
+  TREE_CATCH_UP_EVENT_KIND_SETTLED = 2;
+}
+
+message TransitionTreeCatchUpRequest {
+  TreeCatchUpStatus status = 1;
+  TreeCatchUpEventKind event_kind = 2;
+  bool complete = 3;
+}
+
+message TransitionTreeCatchUpResponse {
+  TreeCatchUpStatus status = 1;
+  bool changed = 2;
+}

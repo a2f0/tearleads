@@ -3,6 +3,9 @@
 mod backup;
 mod engine;
 mod persistence;
+mod subsystems;
+mod subsystems_containers;
+mod subsystems_identity;
 mod sync;
 mod sync_codec;
 
@@ -34,6 +37,7 @@ pub(crate) fn route_rpc(method: &str, payload: &[u8]) -> Result<Vec<u8>, ClientE
         dispatch_client_backup_service => backup::ClientBackupHandler,
         dispatch_client_engine_service => engine::ClientEngineHandler,
         dispatch_client_persistence_service => persistence::ClientPersistenceHandler,
+        dispatch_client_subsystems_service => subsystems::ClientSubsystemsHandler,
         dispatch_client_sync_service => sync::ClientSyncHandler,
     );
 

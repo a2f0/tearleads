@@ -1,0 +1,161 @@
+syntax = "proto3";
+
+package tearleads.client.v1;
+
+// Identity, organization-creation, session-pairing, and local-keyring state
+// machine contracts for `ClientSubsystemsService`.
+
+enum HeldHeadStatus {
+  HELD_HEAD_STATUS_UNSPECIFIED = 0;
+  HELD_HEAD_STATUS_DISABLED = 1;
+  HELD_HEAD_STATUS_ELIGIBLE = 2;
+  HELD_HEAD_STATUS_HELD_SENT = 3;
+}
+
+enum HeldHeadEventKind {
+  HELD_HEAD_EVENT_KIND_UNSPECIFIED = 0;
+  HELD_HEAD_EVENT_KIND_HELD_LOADED = 1;
+  HELD_HEAD_EVENT_KIND_HELD_MISSING = 2;
+}
+
+message TransitionHeldHeadRequest {
+  HeldHeadStatus status = 1;
+  HeldHeadEventKind event_kind = 2;
+}
+
+message TransitionHeldHeadResponse {
+  HeldHeadStatus status = 1;
+  bool changed = 2;
+}
+
+enum OrganizationCreationStatus {
+  ORGANIZATION_CREATION_STATUS_UNSPECIFIED = 0;
+  ORGANIZATION_CREATION_STATUS_PENDING = 1;
+  ORGANIZATION_CREATION_STATUS_REFUSED = 2;
+  ORGANIZATION_CREATION_STATUS_STALE_USER_KEY_EPOCH = 3;
+  ORGANIZATION_CREATION_STATUS_RECEIVED = 4;
+}
+
+message TransitionOrganizationCreationRequest {
+  OrganizationCreationStatus status = 1;
+  bool same_request = 2;
+  bool has_result = 3;
+  bool result_ok = 4;
+  bool result_is_http = 5;
+  int32 http_status = 6;
+  string error_code = 7;
+  bool replaces_organization = 8;
+  bool native_subscription_restore = 9;
+}
+
+message TransitionOrganizationCreationResponse {
+  OrganizationCreationStatus status = 1;
+  bool changed = 2;
+}
+
+enum DeferredEnrollmentRetryStatus {
+  DEFERRED_ENROLLMENT_RETRY_STATUS_UNSPECIFIED = 0;
+  DEFERRED_ENROLLMENT_RETRY_STATUS_IDLE = 1;
+  DEFERRED_ENROLLMENT_RETRY_STATUS_WAITING = 2;
+  DEFERRED_ENROLLMENT_RETRY_STATUS_RETRYING = 3;
+  DEFERRED_ENROLLMENT_RETRY_STATUS_DISPOSED = 4;
+}
+
+enum DeferredEnrollmentRetryEventKind {
+  DEFERRED_ENROLLMENT_RETRY_EVENT_KIND_UNSPECIFIED = 0;
+  DEFERRED_ENROLLMENT_RETRY_EVENT_KIND_SCHEDULE = 1;
+  DEFERRED_ENROLLMENT_RETRY_EVENT_KIND_TIMER_FIRED = 2;
+  DEFERRED_ENROLLMENT_RETRY_EVENT_KIND_RETRY_SETTLED = 3;
+  DEFERRED_ENROLLMENT_RETRY_EVENT_KIND_RESET = 4;
+  DEFERRED_ENROLLMENT_RETRY_EVENT_KIND_DISPOSE = 5;
+}
+
+message TransitionDeferredEnrollmentRetryRequest {
+  DeferredEnrollmentRetryStatus status = 1;
+  uint32 current_attempt = 2;
+  double current_request_id = 3;
+  string current_scope_key = 4;
+  DeferredEnrollmentRetryEventKind event_kind = 5;
+  int32 max_attempts = 6;
+  double next_request_id = 7;
+  double event_request_id = 8;
+  string event_scope_key = 9;
+  bool retry_again = 10;
+}
+
+message TransitionDeferredEnrollmentRetryResponse {
+  DeferredEnrollmentRetryStatus status = 1;
+  uint32 attempt = 2;
+  double request_id = 3;
+  string scope_key = 4;
+  bool changed = 5;
+}
+
+enum PairingSessionStatus {
+  PAIRING_SESSION_STATUS_UNSPECIFIED = 0;
+  PAIRING_SESSION_STATUS_PENDING = 1;
+  PAIRING_SESSION_STATUS_APPROVED = 2;
+  PAIRING_SESSION_STATUS_FINISHING = 3;
+}
+
+enum PairingSessionEventKind {
+  PAIRING_SESSION_EVENT_KIND_UNSPECIFIED = 0;
+  PAIRING_SESSION_EVENT_KIND_APPROVE = 1;
+  PAIRING_SESSION_EVENT_KIND_BEGIN_FINISH = 2;
+  PAIRING_SESSION_EVENT_KIND_FINISH_FAILED = 3;
+  PAIRING_SESSION_EVENT_KIND_REQUEST_CANCEL = 4;
+}
+
+message TransitionPairingSessionRequest {
+  PairingSessionStatus status = 1;
+  bool cancel_requested = 2;
+  PairingSessionEventKind event_kind = 3;
+}
+
+message TransitionPairingSessionResponse {
+  PairingSessionStatus status = 1;
+  bool cancel_requested = 2;
+  bool use_event_approved = 3;
+  bool changed = 4;
+}
+
+enum UserEncryptionKeysStatus {
+  USER_ENCRYPTION_KEYS_STATUS_UNSPECIFIED = 0;
+  USER_ENCRYPTION_KEYS_STATUS_UNHYDRATED = 1;
+  USER_ENCRYPTION_KEYS_STATUS_UNENROLLED = 2;
+  USER_ENCRYPTION_KEYS_STATUS_ENROLLED = 3;
+  USER_ENCRYPTION_KEYS_STATUS_REMOVED = 4;
+  USER_ENCRYPTION_KEYS_STATUS_DISPOSED = 5;
+}
+
+enum UserEncryptionKeysEventKind {
+  USER_ENCRYPTION_KEYS_EVENT_KIND_UNSPECIFIED = 0;
+  USER_ENCRYPTION_KEYS_EVENT_KIND_SET_SCOPE = 1;
+  USER_ENCRYPTION_KEYS_EVENT_KIND_ADOPT_ENROLLED = 2;
+  USER_ENCRYPTION_KEYS_EVENT_KIND_MARK_UNENROLLED = 3;
+  USER_ENCRYPTION_KEYS_EVENT_KIND_MARK_REMOVED = 4;
+  USER_ENCRYPTION_KEYS_EVENT_KIND_DISPOSE = 5;
+}
+
+message EncryptionKeyScopeMessage {
+  optional string database_id = 1;
+  optional string root_fingerprint = 2;
+  optional string user_id = 3;
+}
+
+message TransitionUserEncryptionKeysRequest {
+  UserEncryptionKeysStatus status = 1;
+  EncryptionKeyScopeMessage current_scope = 2;
+  uint32 current_key_count = 3;
+  UserEncryptionKeysEventKind event_kind = 4;
+  EncryptionKeyScopeMessage event_scope = 5;
+  uint32 event_key_count = 6;
+  bool keys_equal = 7;
+}
+
+message TransitionUserEncryptionKeysResponse {
+  UserEncryptionKeysStatus status = 1;
+  EncryptionKeyScopeMessage scope = 2;
+  bool use_event_keys = 3;
+  bool changed = 4;
+}

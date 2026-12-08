@@ -1,16 +1,15 @@
+import {
+  ReconnectRefreshEventKind,
+  ReconnectRefreshOutcome,
+  ReconnectRefreshStatus,
+} from "@tearleads/core";
+import { getRustSubsystemsClient } from "../../../data/shared/rustClient";
 import type { HydrationOutcome } from "../../../workflows/container-contents/remoteHydration";
 
 interface RetryProgress {
   delayMs: number;
   refusals: number;
 }
-const FIRST_ATTEMPT = {
-  status: "pending",
-  delayMs: 1_000,
-  refusals: 0,
-} as const;
-const MAX_RETRY_MS = 60_000;
-const PROOF_REFUSAL_LIMIT = 3;
 
 type ActiveCrawl = RetryProgress & {
   status: "crawling" | "backoff";
@@ -29,52 +28,122 @@ type ReconnectRefreshEvent =
   | { type: "finish"; crawl: object; outcome: ReconnectOutcome }
   | { type: "retry"; crawl: object };
 
-function afterCrawl(
-  state: ActiveCrawl,
-  outcome: ReconnectOutcome,
-): ReconnectRefreshState {
-  if (outcome === "complete") return { status: "idle" };
-  if (outcome === "unexpectedFailure") return { status: "deferred" };
-  if (outcome === "busy") {
-    // A busy SQLite refusal never counts toward the proof-refusal limit and
-    // never forgives prior proof refusals; schedule a bounded retry instead.
-    return { ...state, status: "backoff" };
+function toProtoStatus(state: ReconnectRefreshState): ReconnectRefreshStatus {
+  switch (state.status) {
+    case "idle":
+      return ReconnectRefreshStatus.IDLE;
+    case "deferred":
+      return ReconnectRefreshStatus.DEFERRED;
+    case "disposed":
+      return ReconnectRefreshStatus.DISPOSED;
+    case "pending":
+      return ReconnectRefreshStatus.PENDING;
+    case "crawling":
+      return ReconnectRefreshStatus.CRAWLING;
+    case "backoff":
+      return ReconnectRefreshStatus.BACKOFF;
   }
-  const refusals = outcome === "refused" ? state.refusals + 1 : 0;
-  if (refusals >= PROOF_REFUSAL_LIMIT) return { status: "deferred" };
-  return { ...state, status: "backoff", refusals };
 }
 
-/** Only the current crawl or its own timer can consume outstanding work. */
+function toProtoEvent(event: ReconnectRefreshEvent): ReconnectRefreshEventKind {
+  switch (event.type) {
+    case "acknowledged":
+      return ReconnectRefreshEventKind.ACKNOWLEDGED;
+    case "runtimeChanged":
+      return ReconnectRefreshEventKind.RUNTIME_CHANGED;
+    case "disposed":
+      return ReconnectRefreshEventKind.DISPOSED;
+    case "start":
+      return ReconnectRefreshEventKind.START;
+    case "finish":
+      return ReconnectRefreshEventKind.FINISH;
+    case "retry":
+      return ReconnectRefreshEventKind.RETRY;
+  }
+}
+
+function toProtoOutcome(outcome: ReconnectOutcome): ReconnectRefreshOutcome {
+  switch (outcome) {
+    case "complete":
+      return ReconnectRefreshOutcome.COMPLETE;
+    case "retry":
+      return ReconnectRefreshOutcome.RETRY;
+    case "refused":
+      return ReconnectRefreshOutcome.REFUSED;
+    case "busy":
+      return ReconnectRefreshOutcome.BUSY;
+    case "unexpectedFailure":
+      return ReconnectRefreshOutcome.UNEXPECTED_FAILURE;
+  }
+}
+
+function resolveCrawl(
+  useEventCrawl: boolean,
+  state: ReconnectRefreshState,
+  event: ReconnectRefreshEvent,
+): object {
+  if (useEventCrawl && event.type === "start") return event.crawl;
+  if (state.status === "crawling" || state.status === "backoff") {
+    return state.crawl;
+  }
+  throw new Error("@tearleads/core transitioned to active crawl without token");
+}
+
+/** Only the current crawl or its own timer can consume outstanding work (`tearleads-client`). */
 export function transitionReconnectRefresh(
   state: ReconnectRefreshState,
   event: ReconnectRefreshEvent,
 ): ReconnectRefreshState {
-  if (state.status === "disposed") return state;
-  switch (event.type) {
-    case "disposed":
+  const hasProgress =
+    state.status === "pending" ||
+    state.status === "crawling" ||
+    state.status === "backoff";
+  const sameCrawl =
+    (state.status === "crawling" || state.status === "backoff") &&
+    (event.type === "finish" || event.type === "retry") &&
+    state.crawl === event.crawl;
+  const response = getRustSubsystemsClient().transitionReconnectRefresh({
+    delayMs: hasProgress ? state.delayMs : 0,
+    eventKind: toProtoEvent(event),
+    outcome:
+      event.type === "finish"
+        ? toProtoOutcome(event.outcome)
+        : ReconnectRefreshOutcome.UNSPECIFIED,
+    refusals: hasProgress ? state.refusals : 0,
+    sameCrawl,
+    status: toProtoStatus(state),
+  });
+  if (!response.changed) return state;
+  switch (response.status) {
+    case ReconnectRefreshStatus.IDLE:
+      return { status: "idle" };
+    case ReconnectRefreshStatus.DEFERRED:
+      return { status: "deferred" };
+    case ReconnectRefreshStatus.DISPOSED:
       return { status: "disposed" };
-    case "runtimeChanged":
-      return state.status === "idle" ? state : FIRST_ATTEMPT;
-    case "acknowledged":
-      return FIRST_ATTEMPT;
-    case "start":
-      return state.status === "pending"
-        ? { ...state, status: "crawling", crawl: event.crawl }
-        : state;
-    case "finish":
-      return state.status === "crawling" && state.crawl === event.crawl
-        ? afterCrawl(state, event.outcome)
-        : state;
-    case "retry":
-      return state.status === "backoff" && state.crawl === event.crawl
-        ? {
-            status: "pending",
-            delayMs: Math.min(state.delayMs * 2, MAX_RETRY_MS),
-            refusals: state.refusals,
-          }
-        : state;
+    case ReconnectRefreshStatus.PENDING:
+      return {
+        delayMs: response.delayMs,
+        refusals: response.refusals,
+        status: "pending",
+      };
+    case ReconnectRefreshStatus.CRAWLING:
+      return {
+        crawl: resolveCrawl(response.useEventCrawl, state, event),
+        delayMs: response.delayMs,
+        refusals: response.refusals,
+        status: "crawling",
+      };
+    case ReconnectRefreshStatus.BACKOFF:
+      return {
+        crawl: resolveCrawl(response.useEventCrawl, state, event),
+        delayMs: response.delayMs,
+        refusals: response.refusals,
+        status: "backoff",
+      };
     default:
-      return event satisfies never;
+      throw new Error(
+        `@tearleads/core returned unexpected ReconnectRefreshStatus: ${String(response.status)}`,
+      );
   }
 }

@@ -31,6 +31,46 @@ export {
   SearchMatchField as CoreSearchMatchField,
 } from "./generated/tearleads/client/v1/persistence_pb";
 export {
+  type ClientSubsystemsServiceClient,
+  createClientSubsystemsServiceClient,
+} from "./generated/tearleads/client/v1/subsystems_client";
+export {
+  DeferredEnrollmentRetryEventKind,
+  DeferredEnrollmentRetryStatus,
+  HeldHeadEventKind,
+  HeldHeadStatus as CoreHeldHeadStatus,
+  OrganizationCreationStatus as CoreOrganizationCreationStatus,
+  PairingSessionEventKind,
+  PairingSessionStatus,
+  UserEncryptionKeysEventKind,
+  UserEncryptionKeysStatus,
+} from "./generated/tearleads/client/v1/subsystems_identity_pb";
+export {
+  ConnectAttemptReleaseSource,
+  ConnectAttemptWaitEventKind,
+  ConnectAttemptWaitStatus,
+  HeldCopyCheckEventKind,
+  HeldCopyCheckStatus,
+  HeldCopyFinishResult,
+  LoroIsolationEventKind,
+  LoroIsolationStatus,
+  LoroOrphanVerdictKind,
+  LoroRuntimeHealthEventKind,
+  LoroRuntimeHealthStatus,
+  LoroWindowDrainEventKind,
+  LoroWindowDrainStatus,
+  LoroWindowKind as CoreLoroWindowKind,
+  OwedListingReadEventKind,
+  OwedListingReadStatus as CoreOwedListingReadStatus,
+  ReconnectRefreshEventKind,
+  ReconnectRefreshOutcome,
+  ReconnectRefreshStatus,
+  RemovedSlotDetachEventKind,
+  RemovedSlotDetachStatus,
+  TreeCatchUpEventKind,
+  TreeCatchUpStatus,
+} from "./generated/tearleads/client/v1/subsystems_pb";
+export {
   type ClientSyncServiceClient,
   createClientSyncServiceClient,
 } from "./generated/tearleads/client/v1/sync_client";

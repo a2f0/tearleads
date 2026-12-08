@@ -1,23 +1,16 @@
+import {
+  RemovedSlotDetachEventKind,
+  RemovedSlotDetachStatus,
+} from "@tearleads/core";
 import { satisfiesVersionVector } from "@tearleads/loro";
+import { getRustSubsystemsClient } from "../../../../data/shared/rustClient";
 
 /**
- * One attachment slot a store saw its document record. Nothing is owed while
- * the slot stays recorded. Once a synced view lacks it, a binding the server
- * still lists for it is detached at that view's version, whether or not this
- * device ever held its bytes.
- *
- * Only `seen` is durable: a restart keeps that the slot was seen recorded.
- * A refusal lives in memory, so after a restart the slot is plainly seen and
- * its detach is sent once more, at the version the view then has.
+ * One attachment slot a store saw its document record, backed by
+ * `tearleads-client`.
  */
 export type RemovedSlotDetachState =
   | { readonly status: "seen" }
-  /**
-   * The API refused a detach of `bindingId` at `versionVector` because the
-   * document holds a committed op that version lacks, or the version the
-   * binding was bound at holds an op not yet committed. It is not sent again
-   * until the view moves past it.
-   */
   | {
       readonly bindingId: string;
       readonly status: "refused";
@@ -25,45 +18,75 @@ export type RemovedSlotDetachState =
     };
 
 export type RemovedSlotDetachEvent =
-  /** A published snapshot records the slot. */
   | { readonly type: "recorded" }
-  /** An earlier store over this record saw it recorded and persisted that. */
   | { readonly type: "restored" }
   | {
       readonly bindingId: string;
       readonly type: "detachRefused";
       readonly versionVector: string;
     }
-  /** A listing showed no binding for the slot, or its detach landed. */
   | { readonly type: "settled" };
 
 const SEEN: RemovedSlotDetachState = { status: "seen" };
+
+function toProtoStatus(
+  state: RemovedSlotDetachState | undefined,
+): RemovedSlotDetachStatus {
+  if (!state) return RemovedSlotDetachStatus.NONE;
+  return state.status === "seen"
+    ? RemovedSlotDetachStatus.SEEN
+    : RemovedSlotDetachStatus.REFUSED;
+}
+
+function toProtoEvent(
+  event: RemovedSlotDetachEvent,
+): RemovedSlotDetachEventKind {
+  switch (event.type) {
+    case "recorded":
+      return RemovedSlotDetachEventKind.RECORDED;
+    case "restored":
+      return RemovedSlotDetachEventKind.RESTORED;
+    case "detachRefused":
+      return RemovedSlotDetachEventKind.DETACH_REFUSED;
+    case "settled":
+      return RemovedSlotDetachEventKind.SETTLED;
+  }
+}
 
 /** Undefined: the store keeps nothing for the slot. */
 export function transitionRemovedSlotDetach(
   state: RemovedSlotDetachState | undefined,
   event: RemovedSlotDetachEvent,
 ): RemovedSlotDetachState | undefined {
-  switch (event.type) {
-    case "recorded":
-      return state?.status === "seen" ? state : SEEN;
-    case "restored":
-      return state ?? SEEN;
-    case "detachRefused":
-      return {
-        bindingId: event.bindingId,
-        status: "refused",
-        versionVector: event.versionVector,
-      };
-    case "settled":
+  const response = getRustSubsystemsClient().transitionRemovedSlotDetach({
+    currentBindingId: state?.status === "refused" ? state.bindingId : "",
+    currentVersionVector:
+      state?.status === "refused" ? state.versionVector : "",
+    eventBindingId: event.type === "detachRefused" ? event.bindingId : "",
+    eventKind: toProtoEvent(event),
+    eventVersionVector:
+      event.type === "detachRefused" ? event.versionVector : "",
+    status: toProtoStatus(state),
+  });
+  if (!response.changed) return state;
+  switch (response.status) {
+    case RemovedSlotDetachStatus.NONE:
       return undefined;
+    case RemovedSlotDetachStatus.SEEN:
+      return SEEN;
+    case RemovedSlotDetachStatus.REFUSED:
+      return {
+        bindingId: response.bindingId,
+        status: "refused",
+        versionVector: response.versionVector,
+      };
+    default:
+      throw new Error(
+        `@tearleads/core returned unexpected RemovedSlotDetachStatus: ${String(response.status)}`,
+      );
   }
 }
 
-/**
- * The durable sighting a transition writes: entering the machine records the
- * slot, leaving it forgets the slot, and a restored slot is already durable.
- */
 export type RemovedSlotSightingWrite = "forget" | "keep" | "record";
 
 export function removedSlotSightingWrite(
@@ -96,9 +119,7 @@ export function isRemovedSlotDetachWaiting(
 
 /**
  * What a pass owes a slot it may detach, given the binding the server lists
- * for it and the version of the pass's synced view. A refused detach waits
- * for a newer view, so a binding the API keeps refusing costs one request
- * per document version rather than one per pass.
+ * for it and the version of the pass's synced view.
  */
 export function planRemovedSlotDetach(
   state: RemovedSlotDetachState | undefined,

@@ -1,4 +1,6 @@
+import { PairingSessionEventKind, PairingSessionStatus } from "@tearleads/core";
 import type { UserDeviceKeys } from "@tearleads/crypto";
+import { getRustSubsystemsClient } from "../../data/shared/rustClient";
 import type { PollDevicePairingOutcome } from "./devicePairingTypes";
 
 export interface ApprovedPairingPayload {
@@ -36,37 +38,80 @@ export type PairingSessionEvent =
   | { readonly type: "finish_failed" }
   | { readonly type: "request_cancel" };
 
+function toProtoStatus(state: PairingSessionState): PairingSessionStatus {
+  switch (state.status) {
+    case "pending":
+      return PairingSessionStatus.PENDING;
+    case "approved":
+      return PairingSessionStatus.APPROVED;
+    case "finishing":
+      return PairingSessionStatus.FINISHING;
+  }
+}
+
+function toProtoEvent(event: PairingSessionEvent): PairingSessionEventKind {
+  switch (event.type) {
+    case "approve":
+      return PairingSessionEventKind.APPROVE;
+    case "begin_finish":
+      return PairingSessionEventKind.BEGIN_FINISH;
+    case "finish_failed":
+      return PairingSessionEventKind.FINISH_FAILED;
+    case "request_cancel":
+      return PairingSessionEventKind.REQUEST_CANCEL;
+  }
+}
+
+function resolveApprovedPayload(
+  useEventApproved: boolean,
+  state: PairingSessionState,
+  event: PairingSessionEvent,
+): ApprovedPairingPayload {
+  if (useEventApproved && event.type === "approve") return event.approved;
+  if (state.status !== "pending") return state.approved;
+  throw new Error("@tearleads/core transitioned to approved without payload");
+}
+
 /**
- * Pure state transition for one active device-pairing session.
- *
- * Only `pending` may move to `approved`, so a late poll completing after
- * `begin_finish` can never overwrite `finishing` or drop `cancelRequested`.
+ * Pure state transition for one active device-pairing session (`tearleads-client`).
  */
 export function transitionPairingSessionState(
   state: PairingSessionState,
   event: PairingSessionEvent,
 ): PairingSessionState {
-  switch (event.type) {
-    case "approve":
-      return state.status === "pending"
-        ? { approved: event.approved, status: "approved" }
-        : state;
-    case "begin_finish":
-      return state.status === "approved"
-        ? {
-            approved: state.approved,
-            cancelRequested: false,
-            status: "finishing",
-          }
-        : state;
-    case "finish_failed":
-      return state.status === "finishing"
-        ? { approved: state.approved, status: "approved" }
-        : state;
-    case "request_cancel":
-      return state.status === "finishing"
-        ? { ...state, cancelRequested: true }
-        : state;
+  const response = getRustSubsystemsClient().transitionPairingSession({
+    cancelRequested:
+      state.status === "finishing" ? state.cancelRequested : false,
+    eventKind: toProtoEvent(event),
+    status: toProtoStatus(state),
+  });
+  if (!response.changed) return state;
+  switch (response.status) {
+    case PairingSessionStatus.PENDING:
+      return { status: "pending" };
+    case PairingSessionStatus.APPROVED:
+      return {
+        approved: resolveApprovedPayload(
+          response.useEventApproved,
+          state,
+          event,
+        ),
+        status: "approved",
+      };
+    case PairingSessionStatus.FINISHING:
+      return {
+        approved: resolveApprovedPayload(
+          response.useEventApproved,
+          state,
+          event,
+        ),
+        cancelRequested: response.cancelRequested,
+        status: "finishing",
+      };
+    default:
+      throw new Error(
+        `@tearleads/core returned unexpected PairingSessionStatus: ${String(response.status)}`,
+      );
   }
 }
 
