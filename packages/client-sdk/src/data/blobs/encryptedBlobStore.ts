@@ -7,6 +7,8 @@ import {
   readBlobByteSource,
 } from "./blobContracts";
 import {
+  type BlobChunkAeadCipher,
+  type BlobChunkKeyMaterial,
   createDecryptedBlobByteSource,
   createEncryptedBlobByteSource,
 } from "./encryptedBlobByteSource";
@@ -34,6 +36,12 @@ export type { EncryptedBlobStoreCipher };
 export type EncryptedBlobStoreKey = string | Uint8Array | CryptoKey;
 
 export interface EncryptedBlobStoreOptions {
+  /**
+   * Optional synchronous AES-256-GCM backend (for example native Rust
+   * `NativeBulkCrypto` on Bun CLI hosts). Requires a raw 32-byte `Uint8Array`
+   * key; browsers and Workers omit this to use WebCrypto.
+   */
+  aead?: BlobChunkAeadCipher | undefined;
   cipher?: EncryptedBlobStoreCipher | undefined;
   kdfIterations?: number | undefined;
   key: EncryptedBlobStoreKey;
@@ -81,7 +89,7 @@ class EncryptedBlobStore implements BlobStore {
   private readonly kdfIterations: number;
   private readonly namespace: string;
   private readonly passphraseMaterialPromise: Promise<CryptoKey> | null;
-  private readonly rawKeyPromise: Promise<CryptoKey> | null;
+  private readonly rawKeyMaterialPromise: Promise<BlobChunkKeyMaterial> | null;
 
   constructor(
     private readonly innerStore: BlobStore,
@@ -96,10 +104,15 @@ class EncryptedBlobStore implements BlobStore {
     this.kdfIterations = normalizeKdfIterations(options.kdfIterations);
 
     if (typeof options.key === "string") {
+      if (options.aead) {
+        throw new Error(
+          "Encrypted blob store custom AEAD backend requires a raw 32-byte Uint8Array key.",
+        );
+      }
       if (options.key.length === 0) {
         throw new Error("Encrypted blob store key must be non-empty.");
       }
-      this.rawKeyPromise = null;
+      this.rawKeyMaterialPromise = null;
       this.passphraseMaterialPromise = crypto.subtle.importKey(
         "raw",
         TEXT_ENCODER.encode(options.key),
@@ -112,8 +125,16 @@ class EncryptedBlobStore implements BlobStore {
 
     this.passphraseMaterialPromise = null;
     if (isCryptoKey(options.key)) {
+      if (options.aead) {
+        throw new Error(
+          "Encrypted blob store custom AEAD backend requires a raw 32-byte Uint8Array key.",
+        );
+      }
       assertCryptoKey(options.key);
-      this.rawKeyPromise = Promise.resolve(options.key);
+      this.rawKeyMaterialPromise = Promise.resolve({
+        key: options.key,
+        kind: "cryptoKey",
+      });
       return;
     }
 
@@ -123,7 +144,26 @@ class EncryptedBlobStore implements BlobStore {
       );
     }
 
-    this.rawKeyPromise = importRawAesKey(options.key);
+    if (options.aead) {
+      if (options.key.byteLength !== AES_256_KEY_BYTES) {
+        throw new Error(
+          "Encrypted blob store AES-256-GCM key must be 32 bytes.",
+        );
+      }
+      const keyCopy: BlobBytes = new Uint8Array(AES_256_KEY_BYTES);
+      keyCopy.set(options.key);
+      this.rawKeyMaterialPromise = Promise.resolve({
+        aead: options.aead,
+        key: keyCopy,
+        kind: "aead",
+      });
+      return;
+    }
+
+    this.rawKeyMaterialPromise = importRawAesKey(options.key).then((key) => ({
+      key,
+      kind: "cryptoKey",
+    }));
   }
 
   async deleteBytes(
@@ -141,12 +181,14 @@ class EncryptedBlobStore implements BlobStore {
     }
 
     const parsed = await readEncryptedBlobEnvelope(encryptedSource);
-    const key = await this.getCipherKey(parsed.envelope.keyDerivation);
+    const keyMaterial = await this.getKeyMaterial(
+      parsed.envelope.keyDerivation,
+    );
     return createDecryptedBlobByteSource({
       encryptedSource,
       headerBytes: parsed.headerBytes,
       iv: parsed.iv,
-      key,
+      keyMaterial,
       namespace: this.namespace,
       parsed,
       storageKey,
@@ -164,7 +206,7 @@ class EncryptedBlobStore implements BlobStore {
     assertCurrent?: () => void,
   ): Promise<void> {
     const keyDerivation = this.createKeyDerivationEnvelope();
-    const key = await this.getCipherKey(keyDerivation);
+    const keyMaterial = await this.getKeyMaterial(keyDerivation);
     const iv = createAesGcmIv();
     const envelope: EncryptedBlobEnvelope = {
       chunkCount: getChunkCount(source.byteLength),
@@ -185,7 +227,7 @@ class EncryptedBlobStore implements BlobStore {
         envelope,
         headerBytes,
         iv,
-        key,
+        keyMaterial,
         namespace: this.namespace,
         plaintextSource: source,
         prefixBytes,
@@ -219,17 +261,17 @@ class EncryptedBlobStore implements BlobStore {
     });
   }
 
-  private async getCipherKey(
+  private async getKeyMaterial(
     keyDerivation: KeyDerivationEnvelope | null,
-  ): Promise<CryptoKey> {
+  ): Promise<BlobChunkKeyMaterial> {
     if (!keyDerivation) {
-      if (!this.rawKeyPromise) {
+      if (!this.rawKeyMaterialPromise) {
         throw new Error(
           "Encrypted blob store payload was not written with passphrase key derivation.",
         );
       }
 
-      return this.rawKeyPromise;
+      return this.rawKeyMaterialPromise;
     }
 
     if (!this.passphraseMaterialPromise) {
@@ -250,7 +292,7 @@ class EncryptedBlobStore implements BlobStore {
       this.derivedKeyByEnvelope.set(cacheKey, derivedKeyPromise);
     }
 
-    return derivedKeyPromise;
+    return { key: await derivedKeyPromise, kind: "cryptoKey" };
   }
 
   private async derivePassphraseKey(

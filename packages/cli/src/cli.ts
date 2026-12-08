@@ -1,4 +1,8 @@
+import { installNativeCoreTransport } from "@tearleads/core/native";
 import type { CliContext, CommandInput } from "./cliContext";
+
+installNativeCoreTransport();
+
 import {
   type CommandOperands,
   commandOperands,

@@ -1,8 +1,8 @@
-import { dlopen, FFIType, toArrayBuffer } from "bun:ffi";
+import { dlopen, FFIType, type Pointer, ptr, toArrayBuffer } from "bun:ffi";
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
-const EXPECTED_NATIVE_ABI_VERSION = 1;
+const EXPECTED_NATIVE_ABI_VERSION = 2;
 const UTF8_DECODER = new TextDecoder();
 
 const NATIVE_SYMBOLS = {
@@ -13,6 +13,80 @@ const NATIVE_SYMBOLS = {
   tearleads_native_free: {
     args: [FFIType.u64, FFIType.u64],
     returns: FFIType.void,
+  },
+  tearleads_native_core_version: {
+    args: [FFIType.ptr, FFIType.ptr],
+    returns: FFIType.i32,
+  },
+  tearleads_native_dispatch_rpc: {
+    args: [FFIType.ptr, FFIType.u64, FFIType.ptr, FFIType.ptr],
+    returns: FFIType.i32,
+  },
+  tearleads_native_aead_seal: {
+    args: [
+      FFIType.ptr,
+      FFIType.u64,
+      FFIType.ptr,
+      FFIType.u64,
+      FFIType.ptr,
+      FFIType.u64,
+      FFIType.ptr,
+      FFIType.u64,
+      FFIType.ptr,
+      FFIType.ptr,
+    ],
+    returns: FFIType.i32,
+  },
+  tearleads_native_aead_open: {
+    args: [
+      FFIType.ptr,
+      FFIType.u64,
+      FFIType.ptr,
+      FFIType.u64,
+      FFIType.ptr,
+      FFIType.u64,
+      FFIType.ptr,
+      FFIType.u64,
+      FFIType.ptr,
+      FFIType.ptr,
+    ],
+    returns: FFIType.i32,
+  },
+  tearleads_native_backup_chunk_seal: {
+    args: [
+      FFIType.ptr,
+      FFIType.u64,
+      FFIType.ptr,
+      FFIType.u64,
+      FFIType.u32,
+      FFIType.ptr,
+      FFIType.u64,
+      FFIType.ptr,
+      FFIType.u64,
+      FFIType.ptr,
+      FFIType.u64,
+      FFIType.ptr,
+      FFIType.ptr,
+    ],
+    returns: FFIType.i32,
+  },
+  tearleads_native_backup_chunk_open: {
+    args: [
+      FFIType.ptr,
+      FFIType.u64,
+      FFIType.ptr,
+      FFIType.u64,
+      FFIType.u32,
+      FFIType.ptr,
+      FFIType.u64,
+      FFIType.ptr,
+      FFIType.u64,
+      FFIType.ptr,
+      FFIType.u64,
+      FFIType.ptr,
+      FFIType.ptr,
+    ],
+    returns: FFIType.i32,
   },
   tearleads_native_sqlite_open_memory: {
     args: [FFIType.ptr, FFIType.ptr, FFIType.ptr],
@@ -82,11 +156,15 @@ export function loadNativeLibrary(): NativeLibrary {
   return library;
 }
 
+export function nativeSlicePtr(bytes: Uint8Array): Pointer | null {
+  return bytes.byteLength === 0 ? null : ptr(bytes);
+}
+
 export function takeNativeOutputBytes(
   library: NativeLibrary,
   ptrAddr: bigint,
   byteLength: bigint,
-): Uint8Array {
+): Uint8Array<ArrayBuffer> {
   if (ptrAddr === 0n || byteLength === 0n) {
     return new Uint8Array(0);
   }

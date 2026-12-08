@@ -13,12 +13,14 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 serde_json.workspace = true
+tearleads-client = { path = "../tearleads-client" }
+tearleads-core = { path = "../tearleads-core" }
+tearleads-ffi = { path = "../tearleads-ffi" }
 tearleads-sqlite = { path = "../tearleads-sqlite" }
 zeroize.workspace = true
 
 [dev-dependencies]
-tearleads-client = { path = "../tearleads-client" }
-tearleads-ffi = { path = "../tearleads-ffi" }
+tearleads-proto = { path = "../tearleads-proto" }
 
 # Mirrors `[workspace.lints]` except `unsafe_code = "deny"` (instead of
 # `"forbid"`) so C ABI exports stay isolated to documented `#[allow(unsafe_code)]`

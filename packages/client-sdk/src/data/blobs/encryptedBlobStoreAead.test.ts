@@ -1,0 +1,207 @@
+import { expect, spyOn, test } from "bun:test";
+import {
+  type BlobBytes,
+  BlobIntegrityError,
+  type BlobStore,
+  createBlobByteSource,
+  readBlobByteSource,
+} from "./blobContracts";
+import { wrapEncryptedBlobStore } from "./encryptedBlobStore";
+
+const TEXT_ENCODER = new TextEncoder();
+
+function copyBytes(bytes: Uint8Array): BlobBytes {
+  const copy = new Uint8Array(bytes.byteLength);
+  copy.set(bytes);
+  return copy;
+}
+
+function createInspectableBlobStore(): {
+  rawBytesByKey: Map<string, BlobBytes>;
+  store: BlobStore;
+} {
+  const rawBytesByKey = new Map<string, BlobBytes>();
+
+  return {
+    rawBytesByKey,
+    store: {
+      async deleteBytes(storageKey) {
+        rawBytesByKey.delete(storageKey);
+      },
+      async openByteSource(storageKey) {
+        const bytes = rawBytesByKey.get(storageKey);
+        return bytes ? createBlobByteSource(copyBytes(bytes)) : null;
+      },
+      async readBytes(storageKey) {
+        const source = await this.openByteSource(storageKey);
+        return source ? readBlobByteSource(source) : null;
+      },
+      async writeByteSource(storageKey, source) {
+        rawBytesByKey.set(storageKey, await readBlobByteSource(source));
+      },
+      async writeBytes(storageKey, bytes) {
+        await this.writeByteSource(storageKey, createBlobByteSource(bytes));
+      },
+    },
+  };
+}
+
+test("encrypted blob store validates custom AEAD key requirements", async () => {
+  const { store: innerStore } = createInspectableBlobStore();
+  const noopAead = {
+    open: () => new Uint8Array(),
+    seal: () => new Uint8Array(16),
+  };
+
+  expect(() =>
+    wrapEncryptedBlobStore(innerStore, {
+      aead: noopAead,
+      key: "passphrase",
+      namespace: "identity-a",
+    }),
+  ).toThrow("custom AEAD backend requires a raw 32-byte Uint8Array key");
+
+  const cryptoKey = await crypto.subtle.generateKey(
+    { length: 256, name: "AES-GCM" },
+    false,
+    ["encrypt", "decrypt"],
+  );
+  expect(() =>
+    wrapEncryptedBlobStore(innerStore, {
+      aead: noopAead,
+      key: cryptoKey,
+      namespace: "identity-a",
+    }),
+  ).toThrow("custom AEAD backend requires a raw 32-byte Uint8Array key");
+
+  expect(() =>
+    wrapEncryptedBlobStore(innerStore, {
+      aead: noopAead,
+      key: new Uint8Array(16),
+      namespace: "identity-a",
+    }),
+  ).toThrow("AES-256-GCM key must be 32 bytes");
+});
+
+test("encrypted blob store delegates to custom AEAD without WebCrypto encrypt/decrypt", async () => {
+  const { rawBytesByKey, store: innerStore } = createInspectableBlobStore();
+  const rawKey = new Uint8Array(32).fill(0x5a);
+  const sealCalls: Array<{
+    aadLength: number;
+    ivLength: number;
+    keyFirstByte: number;
+    plaintextLength: number;
+  }> = [];
+  const openCalls: Array<{
+    aadLength: number;
+    ciphertextLength: number;
+    ivLength: number;
+    keyFirstByte: number;
+  }> = [];
+  const TAG_BYTES = 16;
+
+  // Toy authenticated reversible transform for unit testing delegation without WebCrypto.
+  const customAead = {
+    open(input: {
+      readonly aad: Uint8Array;
+      readonly ciphertext: Uint8Array;
+      readonly iv: Uint8Array;
+      readonly key: Uint8Array;
+    }): Uint8Array {
+      openCalls.push({
+        aadLength: input.aad.byteLength,
+        ciphertextLength: input.ciphertext.byteLength,
+        ivLength: input.iv.byteLength,
+        keyFirstByte: input.key[0] ?? 0,
+      });
+      const bodyLen = input.ciphertext.byteLength - TAG_BYTES;
+      if (bodyLen < 0) {
+        throw new Error("truncated");
+      }
+      const out = new Uint8Array(bodyLen);
+      let tagByte = input.key[0] ?? 0;
+      for (let i = 0; i < bodyLen; i += 1) {
+        const plain = (input.ciphertext[i] ?? 0) ^ (input.key[i % 32] ?? 0);
+        out[i] = plain;
+        tagByte = (tagByte + plain) & 0xff;
+      }
+      for (let i = 0; i < TAG_BYTES; i += 1) {
+        if (input.ciphertext[bodyLen + i] !== tagByte) {
+          throw new Error("bad tag");
+        }
+      }
+      return out;
+    },
+    seal(input: {
+      readonly aad: Uint8Array;
+      readonly iv: Uint8Array;
+      readonly key: Uint8Array;
+      readonly plaintext: Uint8Array;
+    }): Uint8Array {
+      sealCalls.push({
+        aadLength: input.aad.byteLength,
+        ivLength: input.iv.byteLength,
+        keyFirstByte: input.key[0] ?? 0,
+        plaintextLength: input.plaintext.byteLength,
+      });
+      const out = new Uint8Array(input.plaintext.byteLength + TAG_BYTES);
+      let tagByte = input.key[0] ?? 0;
+      for (let i = 0; i < input.plaintext.byteLength; i += 1) {
+        const plain = input.plaintext[i] ?? 0;
+        out[i] = plain ^ (input.key[i % 32] ?? 0);
+        tagByte = (tagByte + plain) & 0xff;
+      }
+      out.fill(tagByte, input.plaintext.byteLength);
+      return out;
+    },
+  };
+
+  const store = wrapEncryptedBlobStore(innerStore, {
+    aead: customAead,
+    key: rawKey,
+    namespace: "identity-a",
+  });
+  // Caller wiping its copy of the raw key must not affect the wrapped store.
+  rawKey.fill(0);
+
+  const encryptSpy = spyOn(crypto.subtle, "encrypt");
+  const decryptSpy = spyOn(crypto.subtle, "decrypt");
+  try {
+    const payload = TEXT_ENCODER.encode("custom aead payload");
+    await store.writeBytes("attachment-aead", payload);
+    await expect(store.readBytes("attachment-aead")).resolves.toEqual(payload);
+    expect(encryptSpy).not.toHaveBeenCalled();
+    expect(decryptSpy).not.toHaveBeenCalled();
+    expect(sealCalls).toEqual([
+      {
+        aadLength: expect.any(Number),
+        ivLength: 12,
+        keyFirstByte: 0x5a,
+        plaintextLength: payload.byteLength,
+      },
+    ]);
+    expect(openCalls).toEqual([
+      {
+        aadLength: expect.any(Number),
+        ciphertextLength: payload.byteLength + TAG_BYTES,
+        ivLength: 12,
+        keyFirstByte: 0x5a,
+      },
+    ]);
+
+    const stored = rawBytesByKey.get("attachment-aead");
+    if (!stored) {
+      throw new Error("Expected encrypted bytes.");
+    }
+    const tampered = copyBytes(stored);
+    tampered[tampered.byteLength - 1] =
+      (tampered[tampered.byteLength - 1] ?? 0) ^ 0xff;
+    rawBytesByKey.set("attachment-aead", tampered);
+    await expect(store.readBytes("attachment-aead")).rejects.toBeInstanceOf(
+      BlobIntegrityError,
+    );
+  } finally {
+    encryptSpy.mockRestore();
+    decryptSpy.mockRestore();
+  }
+});

@@ -1,5 +1,9 @@
 import { homedir } from "node:os";
+import { installNativeCoreTransport } from "@tearleads/core/native";
 import { commandNameFromArgv, runCli } from "./cli";
+
+installNativeCoreTransport();
+
 import type { CliContext } from "./cliContext";
 import { readLine, readPassword, readSecret } from "./prompt";
 import { createKeychainRecoveryKeyStore } from "./recoveryKeyStore";

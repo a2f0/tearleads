@@ -7,6 +7,7 @@ import {
 } from "./blobContracts";
 import {
   AES_GCM_TAG_BYTES,
+  asBlobBytes,
   chunkAdditionalData,
   deriveChunkIv,
   ENCRYPTED_BLOB_CHUNK_SIZE,
@@ -15,10 +16,33 @@ import {
   type ParsedEncryptedBlobEnvelope,
 } from "./encryptedBlobEnvelope";
 
+export interface BlobChunkAeadCipher {
+  open(input: {
+    readonly aad: Uint8Array;
+    readonly ciphertext: Uint8Array;
+    readonly iv: Uint8Array;
+    readonly key: Uint8Array;
+  }): Uint8Array;
+  seal(input: {
+    readonly aad: Uint8Array;
+    readonly iv: Uint8Array;
+    readonly key: Uint8Array;
+    readonly plaintext: Uint8Array;
+  }): Uint8Array;
+}
+
+export type BlobChunkKeyMaterial =
+  | { readonly key: CryptoKey; readonly kind: "cryptoKey" }
+  | {
+      readonly aead: BlobChunkAeadCipher;
+      readonly key: BlobBytes;
+      readonly kind: "aead";
+    };
+
 interface BlobEncryptionContext {
   readonly headerBytes: BlobBytes;
   readonly iv: BlobBytes;
-  readonly key: CryptoKey;
+  readonly keyMaterial: BlobChunkKeyMaterial;
   readonly namespace: string;
   readonly storageKey: string;
 }
@@ -54,12 +78,11 @@ function chunkCiphertextByteLength(
   );
 }
 
-function encryptionAlgorithm(
+function chunkCipherParams(
   context: BlobEncryptionContext,
   chunkIndex: number,
-): AesGcmParams {
+): { readonly additionalData: BlobBytes; readonly iv: BlobBytes } {
   return {
-    name: "AES-GCM",
     iv: deriveChunkIv(context.iv, chunkIndex),
     additionalData: chunkAdditionalData({
       chunkIndex,
@@ -83,10 +106,25 @@ async function encryptChunk(
     chunkIndex * ENCRYPTED_BLOB_CHUNK_SIZE,
     plaintextByteLength,
   );
+  const { additionalData, iv } = chunkCipherParams(input, chunkIndex);
+  if (input.keyMaterial.kind === "aead") {
+    const sealed = asBlobBytes(
+      input.keyMaterial.aead.seal({
+        aad: additionalData,
+        iv,
+        key: input.keyMaterial.key,
+        plaintext,
+      }),
+    );
+    if (sealed.byteLength !== plaintext.byteLength + AES_GCM_TAG_BYTES) {
+      throw new Error("Unexpected ciphertext length.");
+    }
+    return sealed;
+  }
   return new Uint8Array(
     await crypto.subtle.encrypt(
-      encryptionAlgorithm(input, chunkIndex),
-      input.key,
+      { additionalData, iv, name: "AES-GCM" },
+      input.keyMaterial.key,
       plaintext,
     ),
   );
@@ -102,14 +140,25 @@ async function decryptChunk(
     ciphertextOffset(prefixByteLength, chunkIndex),
     chunkCiphertextByteLength(envelope.plaintextByteLength, chunkIndex),
   );
+  const { additionalData, iv } = chunkCipherParams(input, chunkIndex);
   try {
-    const plaintext = new Uint8Array(
-      await crypto.subtle.decrypt(
-        encryptionAlgorithm(input, chunkIndex),
-        input.key,
-        ciphertext,
-      ),
-    );
+    const plaintext =
+      input.keyMaterial.kind === "aead"
+        ? asBlobBytes(
+            input.keyMaterial.aead.open({
+              aad: additionalData,
+              ciphertext,
+              iv,
+              key: input.keyMaterial.key,
+            }),
+          )
+        : new Uint8Array(
+            await crypto.subtle.decrypt(
+              { additionalData, iv, name: "AES-GCM" },
+              input.keyMaterial.key,
+              ciphertext,
+            ),
+          );
     const expectedByteLength = getChunkPlaintextByteLength(
       envelope.plaintextByteLength,
       chunkIndex,

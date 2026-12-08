@@ -894,7 +894,9 @@ version = "0.1.0"
 dependencies = [
  "serde_json",
  "tearleads-client",
+ "tearleads-core",
  "tearleads-ffi",
+ "tearleads-proto",
  "tearleads-sqlite",
  "zeroize",
 ]

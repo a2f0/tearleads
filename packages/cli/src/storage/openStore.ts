@@ -4,6 +4,10 @@ import {
   wrapEncryptedBlobStore,
 } from "@tearleads/client-sdk";
 import type { ExecSqlClientLike } from "@tearleads/client-sdk/sqlite";
+import {
+  nativeAes256GcmOpen,
+  nativeAes256GcmSeal,
+} from "@tearleads/core/native";
 import type { TargetName } from "../targets";
 import { createFileBlobStore } from "./fileBlobStore";
 import {
@@ -106,14 +110,24 @@ export async function openStore(
       } finally {
         sqliteKey.fill(0);
       }
-      const blobStore = wrapEncryptedBlobStore(
-        createFileBlobStore({
-          assertWritable: () => lock.assertHeld(),
-          directory: location.blobDirectory,
-          nameKey: key("blob-names"),
-        }),
-        { key: key("blobs"), namespace: signingFingerprint },
-      );
+      const blobKey = key("blobs");
+      let blobStore: BlobStore;
+      try {
+        blobStore = wrapEncryptedBlobStore(
+          createFileBlobStore({
+            assertWritable: () => lock.assertHeld(),
+            directory: location.blobDirectory,
+            nameKey: key("blob-names"),
+          }),
+          {
+            aead: { open: nativeAes256GcmOpen, seal: nativeAes256GcmSeal },
+            key: blobKey,
+            namespace: signingFingerprint,
+          },
+        );
+      } finally {
+        blobKey.fill(0);
+      }
       return {
         blobStore,
         client: database.client,
