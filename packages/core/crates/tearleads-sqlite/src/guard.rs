@@ -75,6 +75,11 @@ impl GuardRegistration {
         let mut reg = registry().lock().map_err(|_| {
             NativeSqliteError::InvalidInput("SQLite write-guard registry lock poisoned.".to_owned())
         })?;
+        if keys.iter().any(|key| reg.guards.contains_key(key)) {
+            return Err(NativeSqliteError::InvalidInput(format!(
+                "{path} is already open in this process."
+            )));
+        }
         let token = reg.next_token;
         reg.next_token = reg.next_token.saturating_add(1);
         for key in &keys {

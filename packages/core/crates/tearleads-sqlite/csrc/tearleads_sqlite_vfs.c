@@ -21,6 +21,7 @@
 #define TEARLEADS_ALIGN8(n) (((n) + 7) & ~7)
 
 typedef int (*TearleadsPathGuardFn)(const char *path);
+typedef void (*TearleadsSyncObserverFn)(const char *path);
 
 #if !defined(_WIN32)
 typedef int (*TearleadsOsOpenFn)(const char *zFile, int flags, int mode);
@@ -45,7 +46,12 @@ typedef struct TearleadsFile {
 static sqlite3_vfs g_tearleads_vfs;
 static sqlite3_vfs *g_base_vfs = NULL;
 static TearleadsPathGuardFn g_path_guard = NULL;
+static TearleadsSyncObserverFn g_sync_observer = NULL;
 static int g_vfs_initialized = 0;
+
+void tearleads_sqlite_set_sync_observer(TearleadsSyncObserverFn observer) {
+  g_sync_observer = observer;
+}
 
 int tearleads_sqlite_take_last_open_reason(void) {
   int reason = g_last_open_reason;
@@ -144,6 +150,9 @@ static int tearleads_io_truncate(sqlite3_file *pFile, sqlite3_int64 size) {
 
 static int tearleads_io_sync(sqlite3_file *pFile, int flags) {
   TearleadsFile *tf = (TearleadsFile *)pFile;
+  if (g_sync_observer != NULL && tf->path != NULL) {
+    g_sync_observer(tf->path);
+  }
   return tf->inner_methods->xSync(tf->inner_file, flags);
 }
 

@@ -77,6 +77,103 @@ fn memory_connection_supports_fts5_binds_and_storage_port() {
         .exec_json("SELECT 9007199254740992", None, RowMode::Array)
         .unwrap_err();
     assert!(matches!(unsafe_int, NativeSqliteError::InvalidInput(_)));
+
+    // Even in-memory databases use our refusing VFS so `PRAGMA temp_store=FILE`
+    // cannot spill plaintext sort buffers onto disk.
+    conn.exec_json(
+        "CREATE TABLE big (body TEXT NOT NULL)",
+        None,
+        RowMode::Array,
+    )
+    .unwrap();
+    conn.exec_json(
+        "WITH RECURSIVE c(v) AS (SELECT 1 UNION ALL SELECT v + 1 FROM c WHERE v < 20000) \
+         INSERT INTO big (body) SELECT 'row-' || v || hex(zeroblob(50)) FROM c",
+        None,
+        RowMode::Array,
+    )
+    .unwrap();
+    conn.exec_json("PRAGMA cache_size=10", None, RowMode::Array)
+        .unwrap();
+    conn.exec_json("PRAGMA temp_store=FILE", None, RowMode::Array)
+        .unwrap();
+    let temp_err = conn
+        .exec_json(
+            "SELECT count(*) FROM (SELECT body FROM big ORDER BY body || 'x' DESC)",
+            None,
+            RowMode::Array,
+        )
+        .unwrap_err();
+    assert!(matches!(
+        temp_err,
+        NativeSqliteError::TempFileRefused { .. }
+    ));
+}
+
+#[test]
+fn persistent_connection_rejects_duplicate_open_and_preserves_journal_sync_order() {
+    use std::ffi::{CStr, c_char};
+    use std::sync::{Mutex, OnceLock};
+
+    static SYNCED: OnceLock<Mutex<Vec<String>>> = OnceLock::new();
+    #[allow(unsafe_code)]
+    extern "C" fn record_sync(path_ptr: *const c_char) {
+        if path_ptr.is_null() {
+            return;
+        }
+        let path = unsafe { CStr::from_ptr(path_ptr) }
+            .to_string_lossy()
+            .into_owned();
+        if let Ok(mut list) = SYNCED.get_or_init(|| Mutex::new(Vec::new())).lock() {
+            list.push(path);
+        }
+    }
+
+    let dir = temp_dir("dup-and-sync");
+    let db_path = dir.join("state.db");
+    let path_str = db_path.to_str().unwrap();
+    let key = [13_u8; 32];
+
+    let mut first = NativeSqliteConnection::open_persistent(path_str, &key).unwrap();
+    let dup_err = NativeSqliteConnection::open_persistent(path_str, &key).unwrap_err();
+    assert!(
+        matches!(dup_err, NativeSqliteError::InvalidInput(ref msg) if msg.contains("already open in this process"))
+    );
+
+    first
+        .exec_json("CREATE TABLE notes (body TEXT)", None, RowMode::Array)
+        .unwrap();
+    first
+        .exec_json("INSERT INTO notes VALUES ('first')", None, RowMode::Array)
+        .unwrap();
+
+    if let Ok(mut list) = SYNCED.get_or_init(|| Mutex::new(Vec::new())).lock() {
+        list.clear();
+    }
+    #[allow(unsafe_code)]
+    unsafe {
+        crate::ffi::tearleads_sqlite_set_sync_observer(Some(record_sync));
+    }
+    first
+        .exec_json("UPDATE notes SET body = 'second'", None, RowMode::Array)
+        .unwrap();
+    #[allow(unsafe_code)]
+    unsafe {
+        crate::ffi::tearleads_sqlite_set_sync_observer(None);
+    }
+
+    let recorded = SYNCED.get().unwrap().lock().unwrap().clone();
+    let journal_pos = recorded
+        .iter()
+        .position(|p| p.ends_with("state.db-journal"));
+    let db_pos = recorded.iter().rposition(|p| p.ends_with("state.db"));
+    assert!(
+        matches!((journal_pos, db_pos), (Some(j), Some(d)) if j < d),
+        "expected rollback journal sync before database sync, got: {recorded:?}"
+    );
+
+    drop(first);
+    let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]

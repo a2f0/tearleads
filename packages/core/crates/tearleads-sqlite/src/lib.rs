@@ -74,18 +74,8 @@ mod connection {
     }
 
     impl Drop for NativeSqliteConnection {
-        #[allow(unsafe_code)]
         fn drop(&mut self) {
-            if !self.db.is_null() {
-                // SAFETY: `self.db` is an owned connection handle from `sqlite3_open_v2`.
-                // Close while `guard_registration` is still active so any rollback or
-                // journal deletion obeys the store write guard.
-                unsafe {
-                    let _ = ffi::sqlite3_close_v2(self.db);
-                }
-                self.db = ptr::null_mut();
-            }
-            self.guard_registration = None;
+            self.close_now();
         }
     }
 
@@ -127,6 +117,23 @@ mod connection {
     }
 
     impl NativeSqliteConnection {
+        /// Synchronously closes the underlying SQLite connection (while its
+        /// write guard is still active) and releases its path registration.
+        /// Calling more than once is a no-op.
+        #[allow(unsafe_code)]
+        pub fn close_now(&mut self) {
+            if !self.db.is_null() {
+                // SAFETY: `self.db` is an owned connection handle from `sqlite3_open_v2`.
+                // Close while `guard_registration` is still active so any rollback or
+                // journal deletion obeys the store write guard.
+                unsafe {
+                    let _ = ffi::sqlite3_close_v2(self.db);
+                }
+                self.db = ptr::null_mut();
+            }
+            self.guard_registration = None;
+        }
+
         pub(crate) fn raw_db(&self) -> Result<*mut ffi::sqlite3, NativeSqliteError> {
             if self.db.is_null() {
                 return Err(NativeSqliteError::InvalidInput(
@@ -138,6 +145,9 @@ mod connection {
 
         /// Opens a fresh ephemeral in-memory database backed by native SQLite.
         ///
+        /// Uses the Tearleads VFS so even if a statement later switches
+        /// `PRAGMA temp_store=FILE`, temporary files on disk are still refused.
+        ///
         /// # Errors
         /// Returns [`NativeSqliteError`] if SQLite fails to initialize or open `:memory:`.
         #[allow(unsafe_code)]
@@ -147,13 +157,14 @@ mod connection {
             let filename = c":memory:";
             let flags =
                 ffi::SQLITE_OPEN_READWRITE | ffi::SQLITE_OPEN_CREATE | ffi::SQLITE_OPEN_MEMORY;
-            // SAFETY: Clears thread-local open reason before opening.
-            unsafe {
+            // SAFETY: Clears thread-local open reason and retrieves static VFS name.
+            let vfs_name = unsafe {
                 ffi::tearleads_sqlite_clear_last_open_reason();
-            }
-            // SAFETY: `filename` is a static NUL-terminated string and `db` is an out-pointer.
+                ffi::tearleads_sqlite_cipher_vfs_name()
+            };
+            // SAFETY: `filename` and `vfs_name` are static NUL-terminated strings and `db` is an out-pointer.
             let rc =
-                unsafe { ffi::sqlite3_open_v2(filename.as_ptr(), &raw mut db, flags, ptr::null()) };
+                unsafe { ffi::sqlite3_open_v2(filename.as_ptr(), &raw mut db, flags, vfs_name) };
             let mut conn = Self {
                 db,
                 guard_registration: None,

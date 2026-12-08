@@ -44,6 +44,8 @@ pub(crate) const TEARLEADS_OPEN_REASON_SYMLINK_ELOOP: c_int = 2;
 pub(crate) const TEARLEADS_OPEN_REASON_LOCK_LOST: c_int = 3;
 
 pub(crate) type TearleadsPathGuardFn = extern "C" fn(*const c_char) -> c_int;
+#[cfg(test)]
+pub(crate) type TearleadsSyncObserverFn = extern "C" fn(*const c_char);
 
 /// Returns `SQLITE_TRANSIENT` (`((sqlite3_destructor_type)-1)`), telling SQLite
 /// to copy bound text/blob bytes immediately.
@@ -55,6 +57,8 @@ pub(crate) fn sqlite_transient() -> Option<unsafe extern "C" fn(*mut c_void)> {
 
 unsafe extern "C" {
     pub(crate) fn tearleads_sqlite_init(path_guard: TearleadsPathGuardFn) -> c_int;
+    #[cfg(test)]
+    pub(crate) fn tearleads_sqlite_set_sync_observer(observer: Option<TearleadsSyncObserverFn>);
     pub(crate) fn tearleads_sqlite_cipher_vfs_name() -> *const c_char;
     pub(crate) fn tearleads_sqlite_take_last_open_reason() -> c_int;
     pub(crate) fn tearleads_sqlite_clear_last_open_reason();

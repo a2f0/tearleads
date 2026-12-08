@@ -330,6 +330,10 @@ pub unsafe extern "C" fn tearleads_native_sqlite_exec(
 
 /// Closes a previously opened SQLite connection handle. Calling twice is a no-op.
 ///
+/// Acquires the connection lock and calls [`NativeSqliteConnection::close_now`]
+/// synchronously before returning so any write-guard callback registered during
+/// open is guaranteed to be deregistered before the host frees its trampoline.
+///
 /// # Safety
 /// Safe to call with any handle value.
 #[allow(unsafe_code)]
@@ -338,8 +342,14 @@ pub unsafe extern "C" fn tearleads_native_sqlite_close(handle: u64) -> i32 {
     // SAFETY: Guarded FFI entry point with no pointer dereferences.
     unsafe {
         ffi_guard(std::ptr::null_mut(), std::ptr::null_mut(), || {
-            if let Ok(mut guard) = table().lock() {
-                drop(guard.remove(handle));
+            let removed = table()
+                .lock()
+                .ok()
+                .and_then(|mut guard| guard.remove(handle));
+            if let Some(conn_arc) = removed
+                && let Ok(mut conn) = conn_arc.lock()
+            {
+                conn.close_now();
             }
             STATUS_OK
         })
