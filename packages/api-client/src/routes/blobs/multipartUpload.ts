@@ -1,4 +1,3 @@
-import { md5 } from "@noble/hashes/legacy.js";
 import { bytesToHex } from "@tearleads/crypto";
 import {
   authorizeMultipartBlobPartUploadOperation,
@@ -12,6 +11,7 @@ import {
 } from "@tearleads/validators/util";
 import type { OperationTransport } from "../../operationTransportFactory";
 import type { RequestResultOptions } from "../../types";
+import { contentMd5Base64 } from "./contentMd5";
 import type { UploadMultipartBlobPartBytesRequest } from "./get";
 import { storageFetchOptions } from "./storageFetchOptions";
 
@@ -37,10 +37,6 @@ async function retryStorageStatus(status: number, attempt: number) {
     await new Promise<void>((resolve) => setTimeout(resolve, 250));
   }
   return transient;
-}
-
-function contentMd5Base64(bytes: Uint8Array): string {
-  return btoa(String.fromCharCode(...md5(bytes)));
 }
 
 /**
