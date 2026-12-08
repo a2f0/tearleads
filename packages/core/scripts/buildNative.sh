@@ -45,10 +45,10 @@ if [ -n "${TEARLEADS_CORE_USE_PREBUILT_WASM:-}" ]; then
   exit 1
 fi
 
-cargo build --locked --release -p tearleads-native
+cargo build --locked --profile release-native -p tearleads-native
 
 TARGET_DIR="${CARGO_TARGET_DIR:-$PKG_ROOT/target}"
-BUILT_LIB="$TARGET_DIR/release/$LIB_NAME"
+BUILT_LIB="$TARGET_DIR/release-native/$LIB_NAME"
 if [ ! -f "$BUILT_LIB" ]; then
   echo "error: expected built native library at $BUILT_LIB" >&2
   exit 1

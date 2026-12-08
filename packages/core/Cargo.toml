@@ -69,3 +69,17 @@ opt-level = "z"
 lto = true
 codegen-units = 1
 panic = "abort"
+
+[profile.release-native]
+inherits = "release"
+opt-level = 3
+
+[profile.profiling]
+inherits = "release-native"
+debug = true
+strip = false
+
+[profile.wasm-profiling]
+inherits = "release"
+debug = true
+strip = false

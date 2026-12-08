@@ -139,6 +139,7 @@
     "perf:inventory": "bun run --cwd packages/performance inventory",
     "perf:epoch": "bun run --cwd packages/performance epoch",
     "perf:rust-core": "bun run --cwd packages/performance rust-core",
+    "perf:wasm-size": "bun run --cwd packages/core profile:wasm-size",
     "perf:sweep": "bun run --cwd packages/performance sweep",
     "tearleads": "bun run --cwd packages/cli start"
   },
