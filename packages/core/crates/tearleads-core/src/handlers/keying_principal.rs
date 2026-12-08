@@ -378,6 +378,33 @@ impl PrincipalKeyingServiceHandler for PrincipalKeyingHandler {
             },
         })
     }
+
+    fn step_principal_policy(
+        &self,
+        request: proto::StepPrincipalPolicyRequest,
+    ) -> Result<proto::StepPrincipalPolicyResponse, Self::Error> {
+        use proto::step_principal_policy_response::Outcome;
+        let mut step_error: Option<CoreError> = None;
+        let answer = read_artifact(request.input.as_ref(), "input", |input| {
+            match principal::policy::step_principal_policy(input) {
+                Ok(result) => result,
+                Err(error) => {
+                    step_error = Some(error);
+                    Ok(String::new())
+                }
+            }
+        })?;
+        if let Some(error) = step_error {
+            return Err(error);
+        }
+        let outcome = match answer {
+            Ok(json) => Outcome::Json(json),
+            Err(refusal) => Outcome::Refusal(refusal.into()),
+        };
+        Ok(proto::StepPrincipalPolicyResponse {
+            outcome: Some(outcome),
+        })
+    }
 }
 
 // Directory names take no underscore here, so the tests sit beside this file.

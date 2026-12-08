@@ -10,7 +10,6 @@ import {
   issueVerifiedPrincipalPolicyCurrent,
   ownVerifiedPrincipalPolicyCurrent,
 } from "./principalPolicyCurrentEvidence";
-import { verifyOversizedCurrent } from "./principalPolicyCurrentOversized";
 
 /** Bind a group's current artifacts and next signer to privately issued evidence. */
 export function verifyPrincipalPolicyCurrentMutation(input: {
@@ -33,7 +32,7 @@ export function verifyPrincipalPolicyCurrentMutation(input: {
         latestAuthority: prior.latestAuthority,
       },
     };
-    if (!verifyCurrentInCore(toVerify)) await verifyOversizedCurrent(toVerify);
+    verifyCurrentInCore(toVerify);
     return issueVerifiedPrincipalPolicyCurrent(
       prior.policy,
       prior.latestAuthority,

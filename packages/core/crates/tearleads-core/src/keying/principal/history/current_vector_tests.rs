@@ -41,6 +41,8 @@ fn current_entry(current: JsRecord<'_>) -> PolicyChainEntryInput<'_> {
         state: current.get("currentState"),
         projection: current.get("currentProjection"),
         grants: current.get("currentGrants"),
+        detached_projection: None,
+        detached_grants: None,
     }
 }
 
@@ -50,6 +52,7 @@ fn artifacts(current: JsRecord<'_>) -> PolicyCurrentArtifacts<'_, '_> {
         payload_ciphertext: payload
             .and_then(|payload| payload.get("ciphertext").well_formed_str())
             .map(str::as_bytes),
+        detached_payload_hash: None,
         member_envelopes: current.get("currentMemberEnvelopes"),
     }
 }

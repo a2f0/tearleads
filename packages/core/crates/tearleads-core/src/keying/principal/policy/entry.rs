@@ -8,6 +8,9 @@ use super::super::{
     PrincipalStateMember,
 };
 use super::same_number;
+use super::stream_store::{
+    DetachedProjectionSummary, take_detached_grants, take_detached_projection,
+};
 use crate::encode_lower_hex;
 use crate::hash::sha256_bytes;
 use crate::keying::{
@@ -24,6 +27,12 @@ pub struct PolicyChainEntryInput<'t> {
     pub projection: JsValue<'t>,
     /// The container grants the state commits to.
     pub grants: JsValue<'t>,
+    /// Detached projection summary computed via `StepPrincipalPolicy` when
+    /// `projection` is too large to cross inline.
+    pub detached_projection: Option<JsValue<'t>>,
+    /// Detached grants summary computed via `StepPrincipalPolicy` when
+    /// `grants` is too large to cross inline.
+    pub detached_grants: Option<JsValue<'t>>,
 }
 
 impl<'t> PolicyChainEntryInput<'t> {
@@ -37,10 +46,16 @@ impl<'t> PolicyChainEntryInput<'t> {
         let Some(record) = entry.as_record() else {
             return refuse_error("principal policy chain entry must be an object");
         };
+        let detached_projection = Some(record.get("detachedProjection"))
+            .filter(|value| !value.is_undefined() && !value.is_null());
+        let detached_grants = Some(record.get("detachedGrants"))
+            .filter(|value| !value.is_undefined() && !value.is_null());
         Ok(Self {
             state: record.get("state"),
             projection: record.get("projection"),
             grants: record.get("grants"),
+            detached_projection,
+            detached_grants,
         })
     }
 }
@@ -58,15 +73,47 @@ pub struct PolicyChainEntry<'t> {
     pub state_hash: &'t str,
     /// The state's `signature` text, if it holds well-formed text.
     pub signature: Option<&'t str>,
-    /// The projection in canonical order.
+    /// The projection in canonical order (empty when projection crossed detached).
     pub projection: Vec<PrincipalProjectionMember<'t>>,
     /// Where each member of [`projection`](Self::projection) stood in the
     /// projection as it was given.
     pub projection_order: Vec<usize>,
-    /// The grants in canonical order.
+    /// The grants in canonical order (empty when grants crossed detached).
     pub grants: Vec<PrincipalContainerGrant<'t>>,
     /// Where each grant of [`grants`](Self::grants) stood as it was given.
     pub grant_order: Vec<usize>,
+    /// Total member count (`projection.len()` inline, or from detached summary).
+    pub member_count: usize,
+    /// Matched admin user IDs when projection crossed detached (`None` inline).
+    pub detached_admins: Option<Vec<String>>,
+    /// Whether grants crossed as a detached summary.
+    pub grants_detached: bool,
+}
+
+impl PolicyChainEntry<'_> {
+    /// Whether `user_id` is an admin in this entry's projection.
+    #[must_use]
+    pub fn is_admin(&self, user_id: &str) -> bool {
+        match &self.detached_admins {
+            Some(admins) => admins.iter().any(|admin| admin == user_id),
+            None => self
+                .projection
+                .iter()
+                .any(|member| member.user_id == user_id && member.role == "admin"),
+        }
+    }
+
+    /// Whether this entry's projection crossed as a detached summary.
+    #[must_use]
+    pub const fn is_projection_detached(&self) -> bool {
+        self.detached_admins.is_some()
+    }
+
+    /// Whether either projection or grants crossed as a detached summary.
+    #[must_use]
+    pub const fn is_detached(&self) -> bool {
+        self.detached_admins.is_some() || self.grants_detached
+    }
 }
 
 /// `value` as a count compares with a collection's length.
@@ -134,24 +181,70 @@ fn normalized(
     }
 }
 
+fn check_detached_projection(
+    kind: PrincipalCollectionKind,
+    state: &PrincipalState<'_>,
+    detached: &DetachedProjectionSummary,
+) -> KeyingResult<()> {
+    if detached.duplicate_seen {
+        return Err(kind.duplicate());
+    }
+    if detached.projection_root != state.projection_root {
+        return mismatch("principal policy projection root does not match projection");
+    }
+    if detached.membership_root != state.membership_root {
+        return mismatch("principal policy membership root does not match projection");
+    }
+    if !is_count(state.member_count, detached.member_count) {
+        return refuse(
+            KeyingVerificationCode::InvalidShape,
+            "principal policy projection count does not match state member count",
+        );
+    }
+    Ok(())
+}
+
+fn check_detached_grants(state: &PrincipalState<'_>, value: JsValue<'_>) -> KeyingResult<()> {
+    let (grant_root, grant_count) = match take_detached_grants(value)? {
+        Ok(summary) => summary,
+        Err(refusal) => {
+            return refuse(KeyingVerificationCode::InvalidShape, refusal.message);
+        }
+    };
+    if grant_root != state.grant_root {
+        return mismatch("principal policy grant root does not match grant projection");
+    }
+    if !is_count(state.grant_count, grant_count) {
+        return refuse(
+            KeyingVerificationCode::InvalidShape,
+            "principal policy grant count does not match grant projection",
+        );
+    }
+    Ok(())
+}
+
 /// `normalizePrincipalPolicyStateChainEntry`: the entry, once its state
 /// hashes to the hash it is given with and commits to its projection and its
-/// grants.
+/// grants (inline or core-authenticated detached handle).
 ///
 /// # Errors
 ///
-/// In the order the TypeScript checks: the refusal of the projection's
-/// normalizer; the refusal of the state's; `hash_mismatch` for a state that
-/// does not hash to its `stateHash`; a plain `Error` for a member given
-/// twice; `hash_mismatch` or `invalid_shape` for a projection the state does
-/// not commit to; `invalid_shape`, with the message of the normalizer's
-/// refusal, for grants that are not grants; and `hash_mismatch` or
-/// `invalid_shape` for grants the state does not commit to.
+/// In the order the TypeScript checks: projection normalization; state
+/// normalization and `stateHash`; duplicate member and projection commitments;
+/// then grant normalization and grant commitments.
 pub fn normalize_policy_chain_entry(
     input: PolicyChainEntryInput<'_>,
 ) -> KeyingResult<PolicyChainEntry<'_>> {
     let projection_kind = PrincipalCollectionKind::Projection;
-    let (projection, projection_order) = normalized(projection_kind, input.projection, false)?;
+    let (inline_projection, detached_projection) = if let Some(detached) = input.detached_projection
+    {
+        (None, Some(take_detached_projection(detached)?))
+    } else {
+        (
+            Some(normalized(projection_kind, input.projection, false)?),
+            None,
+        )
+    };
     let state = PrincipalState::normalize(input.state)?;
     let frame = state.frame();
     let record = input.state.as_record();
@@ -161,45 +254,72 @@ pub fn normalize_policy_chain_entry(
     let Some(state_hash) = state_hash else {
         return mismatch("principal policy state hash does not match signed state");
     };
-    check_projection(projection_kind, &state, &projection)?;
 
-    let grant_kind = PrincipalCollectionKind::Grants;
-    let (grants, grant_order) = normalized(grant_kind, input.grants, true).or_else(|refusal| {
-        refuse::<(Vec<Normalized<'_>>, Vec<usize>)>(
-            KeyingVerificationCode::InvalidShape,
-            refusal.message,
-        )
-    })?;
-    if !is_root(state.grant_root, &grants) {
-        return mismatch("principal policy grant root does not match grant projection");
-    }
-    if !is_count(state.grant_count, grants.len()) {
-        return refuse(
-            KeyingVerificationCode::InvalidShape,
-            "principal policy grant count does not match grant projection",
-        );
-    }
-    Ok(PolicyChainEntry {
-        state,
-        frame,
-        state_hash,
-        signature: record.and_then(|record| record.get("signature").well_formed_str()),
-        projection: projection
-            .into_iter()
-            .filter_map(|item| match item {
-                Normalized::Projection(member) => Some(member),
-                _ => None,
-            })
-            .collect(),
-        projection_order,
-        grants: grants
+    let (projection, projection_order, member_count, detached_admins) =
+        if let Some(detached) = detached_projection {
+            check_detached_projection(projection_kind, &state, &detached)?;
+            (
+                Vec::new(),
+                Vec::new(),
+                detached.member_count,
+                Some(detached.matched_admins),
+            )
+        } else {
+            let (items, order) = inline_projection.unwrap_or_default();
+            check_projection(projection_kind, &state, &items)?;
+            let count = items.len();
+            let projection = items
+                .into_iter()
+                .filter_map(|item| match item {
+                    Normalized::Projection(member) => Some(member),
+                    _ => None,
+                })
+                .collect();
+            (projection, order, count, None)
+        };
+
+    let (grants, grant_order, grants_detached) = if let Some(detached) = input.detached_grants {
+        check_detached_grants(&state, detached)?;
+        (Vec::new(), Vec::new(), true)
+    } else {
+        let grant_kind = PrincipalCollectionKind::Grants;
+        let (items, order) = normalized(grant_kind, input.grants, true).or_else(|refusal| {
+            refuse::<(Vec<Normalized<'_>>, Vec<usize>)>(
+                KeyingVerificationCode::InvalidShape,
+                refusal.message,
+            )
+        })?;
+        if !is_root(state.grant_root, &items) {
+            return mismatch("principal policy grant root does not match grant projection");
+        }
+        if !is_count(state.grant_count, items.len()) {
+            return refuse(
+                KeyingVerificationCode::InvalidShape,
+                "principal policy grant count does not match grant projection",
+            );
+        }
+        let grants = items
             .into_iter()
             .filter_map(|item| match item {
                 Normalized::Grant(grant) => Some(grant),
                 _ => None,
             })
-            .collect(),
+            .collect();
+        (grants, order, false)
+    };
+
+    Ok(PolicyChainEntry {
+        state,
+        frame,
+        state_hash,
+        signature: record.and_then(|record| record.get("signature").well_formed_str()),
+        projection,
+        projection_order,
+        grants,
         grant_order,
+        member_count,
+        detached_admins,
+        grants_detached,
     })
 }
 

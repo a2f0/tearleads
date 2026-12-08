@@ -1,8 +1,17 @@
 import { ordered } from "../../principalState/principalCollectionKeying";
 import type { PrincipalStateExternalAuthority } from "../../principalState/principalState";
-import { MAX_KEYING_ARTIFACT_JSON_LENGTH } from "../core/artifactJson";
+import {
+  encodeArtifactJson,
+  MAX_KEYING_ARTIFACT_JSON_LENGTH,
+} from "../core/artifactJson";
+import { MAX_INLINE_JSON_LENGTH } from "../core/canonicalPieces";
 import { throwCoreRefusal } from "../core/coreRefusal";
 import { principalKeyingClient } from "../core/principalKeyingClient";
+import {
+  compactExternalAuthorityInCore,
+  streamDetachedMemberEnvelopes,
+  streamPayloadCiphertextHash,
+} from "../principalPolicy/principalPolicyArtifactStreamCrossing";
 import {
   artifactIfItFits,
   crossEntry,
@@ -12,6 +21,11 @@ import {
 } from "../principalPolicy/principalPolicyCrossing";
 import type { PrincipalPolicyExternalAuthority } from "../principalPolicy/principalPolicyExternalAuthorityTypes";
 import { pick } from "../principalPolicy/principalPolicyStateCrossing";
+import {
+  STEP_BOUND,
+  type StreamedPolicyEntry,
+  streamDetachedEntry,
+} from "../principalPolicy/principalPolicyStreamCrossing";
 import type {
   NormalizedPrincipalPolicyStateChainEntry,
   PrincipalPolicyCurrent,
@@ -20,10 +34,10 @@ import type {
 
 /*
  * How a policy's current state and the artifacts beside it cross into
- * `@tearleads/core` (`verify_policy_current` there): in one request, with
- * what a local verifier holds the state to. Member envelopes have no limit,
- * so artifacts that do not fit a request do not cross, and their caller
- * verifies them as principalPolicyCurrentOversized.ts says.
+ * `@tearleads/core` (`verify_policy_current` there): inline in one request
+ * when everything fits within 512 KiB, or with oversized projections, grants,
+ * member envelopes, payloads, and external authorities streamed through
+ * `StepPrincipalPolicy` and `HashService` into compact detached summaries.
  */
 
 /** The next signer of a group's policy. */
@@ -41,62 +55,33 @@ export interface CurrentToCross {
 }
 
 const TEXT_ENCODER = new TextEncoder();
+const INLINE_ENTRY_BUDGET = 256 * 1024;
 
-/** A mutation as it crosses, or null if its signer is no text to cross. */
+function crossSignerUserId(signerUserId: unknown): string | null {
+  return typeof signerUserId === "string" &&
+    signerUserId.isWellFormed() &&
+    signerUserId.length <= MAX_INLINE_JSON_LENGTH
+    ? signerUserId
+    : null;
+}
+
 function crossMutation(mutation: CurrentMutationToCross | undefined) {
-  if (!mutation) return { crossed: undefined };
-  const { signerUserId } = mutation;
-  if (typeof signerUserId !== "string" || !signerUserId.isWellFormed()) {
-    return null;
-  }
+  if (!mutation) return undefined;
   return {
-    crossed: {
-      signerUserId,
-      externalAuthority: pickAuthority(mutation.externalAuthority),
-      latestAuthority: pick(mutation.latestAuthority, HEAD_FIELDS),
-    },
+    signerUserId: crossSignerUserId(mutation.signerUserId),
+    externalAuthority: pickAuthority(mutation.externalAuthority),
+    latestAuthority: pick(mutation.latestAuthority, HEAD_FIELDS),
   };
 }
 
-/**
- * The current entry, normalized, once the core accepts the state and its
- * artifacts; or null if they cannot cross. Throws the core's refusal.
- */
-export function verifyCurrentInCore(
-  input: CurrentToCross,
-): NormalizedPrincipalPolicyStateChainEntry | null {
-  const { current, expected } = input;
-  const entry = crossEntry({
-    state: current.currentState,
-    projection: current.currentProjection,
-    grants: current.currentGrants,
-  });
-  const mutation = crossMutation(input.mutation);
-  if (!entry || !mutation) return null;
-  // A payload that holds no text crosses as none, which the core refuses.
-  const ciphertext: unknown = current.currentPayload?.ciphertext;
-  const text = typeof ciphertext === "string" ? ciphertext : undefined;
-  if (text !== undefined && text.length > MAX_KEYING_ARTIFACT_JSON_LENGTH) {
-    return null;
-  }
-  const payloadCiphertext =
-    text === undefined ? undefined : TEXT_ENCODER.encode(text);
-  const room =
-    MAX_KEYING_ARTIFACT_JSON_LENGTH - (payloadCiphertext?.byteLength ?? 0);
-  if (!(room > 0)) return null;
-  const artifact = artifactIfItFits(
-    {
-      entry: entry.crossed,
-      expected: expected && {
-        head: pick(expected, HEAD_FIELDS),
-        signature: expected.signature,
-      },
-      mutation: mutation.crossed,
-      memberEnvelopes: pickMemberEnvelopes(current.currentMemberEnvelopes),
-    },
-    room,
-  );
-  if (!artifact) return null;
+function finishCurrent(
+  entry: Pick<
+    StreamedPolicyEntry,
+    "state" | "projection" | "grants" | "detached"
+  >,
+  artifact: ReturnType<typeof encodeArtifactJson>,
+  payloadCiphertext?: Uint8Array,
+): NormalizedPrincipalPolicyStateChainEntry {
   const { outcome } = principalKeyingClient.verifyPrincipalPolicyCurrent({
     current: artifact,
     payloadCiphertext,
@@ -109,7 +94,164 @@ export function verifyCurrentInCore(
   }
   return {
     state: entry.state,
-    projection: ordered(entry.projection, outcome.value.projection),
-    grants: ordered(entry.grants, outcome.value.grants),
+    projection: entry.detached
+      ? [...entry.projection]
+      : ordered(entry.projection, outcome.value.projection),
+    grants: entry.detached
+      ? [...entry.grants]
+      : ordered(entry.grants, outcome.value.grants),
   };
+}
+
+function tryInlineCurrent(
+  rawEntry: {
+    readonly state: PrincipalPolicySignedState;
+    readonly projection: PrincipalPolicyCurrent["currentProjection"];
+    readonly grants: PrincipalPolicyCurrent["currentGrants"];
+  },
+  current: PrincipalPolicyCurrent,
+  crossedExpected: unknown,
+  inlineMutation: ReturnType<typeof crossMutation>,
+  text: string | undefined,
+): NormalizedPrincipalPolicyStateChainEntry | null {
+  const inlineEntry = crossEntry(rawEntry);
+  if (
+    !inlineEntry ||
+    (text !== undefined && text.length > MAX_KEYING_ARTIFACT_JSON_LENGTH)
+  ) {
+    return null;
+  }
+  const payloadCiphertext =
+    text === undefined ? undefined : TEXT_ENCODER.encode(text);
+  const room =
+    MAX_KEYING_ARTIFACT_JSON_LENGTH - (payloadCiphertext?.byteLength ?? 0);
+  if (!(room > 0)) return null;
+  const artifact = artifactIfItFits(
+    {
+      entry: inlineEntry.crossed,
+      expected: crossedExpected,
+      mutation: inlineMutation,
+      memberEnvelopes: pickMemberEnvelopes(current.currentMemberEnvelopes),
+    },
+    room,
+  );
+  if (!artifact) return null;
+  return finishCurrent(
+    { ...inlineEntry, detached: false },
+    artifact,
+    payloadCiphertext,
+  );
+}
+
+function compactMutation(
+  mutation: CurrentMutationToCross,
+  queryAdminUserIds: readonly unknown[],
+) {
+  return {
+    signerUserId: crossSignerUserId(mutation.signerUserId),
+    externalAuthority: compactExternalAuthorityInCore(
+      mutation.externalAuthority,
+      queryAdminUserIds,
+    ),
+    latestAuthority: pick(mutation.latestAuthority, HEAD_FIELDS),
+  };
+}
+
+function verifyStreamedCurrent(
+  rawEntry: {
+    readonly state: PrincipalPolicySignedState;
+    readonly projection: PrincipalPolicyCurrent["currentProjection"];
+    readonly grants: PrincipalPolicyCurrent["currentGrants"];
+  },
+  input: CurrentToCross,
+  crossedExpected: unknown,
+  inlineMutation: ReturnType<typeof crossMutation>,
+  text: string | undefined,
+): NormalizedPrincipalPolicyStateChainEntry {
+  const { current } = input;
+  const queryAdminUserIds = input.mutation ? [input.mutation.signerUserId] : [];
+  const inlineEntry = crossEntry(rawEntry);
+  let entry: StreamedPolicyEntry =
+    inlineEntry && artifactIfItFits(inlineEntry.crossed, INLINE_ENTRY_BUDGET)
+      ? { ...inlineEntry, detached: false }
+      : streamDetachedEntry(rawEntry, { queryAdminUserIds });
+
+  const detachedPayloadHash =
+    text === undefined ? undefined : streamPayloadCiphertextHash(text);
+  let memberEnvelopes: unknown = pickMemberEnvelopes(
+    current.currentMemberEnvelopes,
+  );
+  let mutation = inlineMutation;
+
+  const buildPayload = () => ({
+    entry: entry.crossed,
+    expected: crossedExpected,
+    mutation,
+    memberEnvelopes,
+    ...(detachedPayloadHash === undefined ? {} : { detachedPayloadHash }),
+  });
+
+  const escalations: readonly (() => void)[] = [
+    () => {
+      memberEnvelopes = streamDetachedMemberEnvelopes(
+        current.currentMemberEnvelopes,
+      );
+    },
+    () => {
+      if (!entry.detached) {
+        entry = streamDetachedEntry(rawEntry, { queryAdminUserIds });
+      }
+    },
+    () => {
+      if (input.mutation) {
+        mutation = compactMutation(input.mutation, queryAdminUserIds);
+      }
+    },
+  ];
+  for (const escalate of escalations) {
+    if (artifactIfItFits(buildPayload())) break;
+    escalate();
+  }
+
+  return finishCurrent(entry, encodeArtifactJson(buildPayload(), STEP_BOUND));
+}
+
+/**
+ * The current entry, normalized, once the core accepts the state and its
+ * artifacts. Always verifies in `@tearleads/core`, streaming oversized
+ * sub-artifacts through `StepPrincipalPolicy` / `HashService` when needed.
+ */
+export function verifyCurrentInCore(
+  input: CurrentToCross,
+): NormalizedPrincipalPolicyStateChainEntry {
+  const { current, expected } = input;
+  const rawEntry = {
+    state: current.currentState,
+    projection: current.currentProjection,
+    grants: current.currentGrants,
+  };
+  const crossedExpected = expected && {
+    head: pick(expected, HEAD_FIELDS),
+    signature: expected.signature,
+  };
+  const inlineMutation = crossMutation(input.mutation);
+  // A payload that holds no text crosses as none, which the core refuses.
+  const ciphertext: unknown = current.currentPayload?.ciphertext;
+  const text = typeof ciphertext === "string" ? ciphertext : undefined;
+  return (
+    tryInlineCurrent(
+      rawEntry,
+      current,
+      crossedExpected,
+      inlineMutation,
+      text,
+    ) ??
+    verifyStreamedCurrent(
+      rawEntry,
+      input,
+      crossedExpected,
+      inlineMutation,
+      text,
+    )
+  );
 }

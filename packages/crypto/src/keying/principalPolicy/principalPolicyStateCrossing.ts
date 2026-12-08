@@ -35,7 +35,7 @@ export function pick(value: unknown, fields: readonly string[]): unknown {
 }
 
 /** The fields of an unsigned state: what `toUnsignedPrincipalState` keeps. */
-const UNSIGNED_STATE_FIELDS = [
+export const UNSIGNED_STATE_FIELDS = [
   "principalType",
   "principalId",
   "version",
@@ -94,7 +94,7 @@ function scalarFieldsText(record: Fields): number | null {
  * A plain object's own properties, each read once and as visible as it was:
  * a property JSON leaves out still counts toward what an artifact carries.
  */
-function readOnce(record: Fields): Fields {
+export function readOnce(record: Fields): Fields {
   const copy: Fields = {};
   for (const key of Reflect.ownKeys(record)) {
     Object.defineProperty(copy, key, {
@@ -170,7 +170,7 @@ export type CrossSignature = (
  * For a verifier that checks the signature: text that is no signature
  * crosses as none, and both are refused alike.
  */
-const asCheckedSignature: CrossSignature = (signature) => ({
+export const asCheckedSignature: CrossSignature = (signature) => ({
   crossed: crossedSignature(signature),
 });
 

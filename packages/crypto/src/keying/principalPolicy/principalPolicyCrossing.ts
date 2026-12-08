@@ -30,8 +30,9 @@ import type {
  * with only the fields the core reads.
  *
  * A principal has no limit on its members or on its history, and a keying
- * request has one. A chain that does not fit one request is not sent: its
- * caller verifies it as principalPolicyOversized.ts says.
+ * request has one. Entries, current artifacts, references, and bundle history
+ * stream oversized payloads via `principalPolicyStreamCrossing.ts`; whole-chain
+ * verification still falls back to `principalPolicyOversized.ts` until Slice 5.
  */
 
 class TooLongToCross extends Error {}
@@ -72,7 +73,7 @@ function pickEach<T>(
   return isList(value) ? value.map((item) => pickItem(item)) : value;
 }
 
-function pickMember(member: PrincipalProjectionMember) {
+export function pickMember(member: PrincipalProjectionMember) {
   return isObject(member)
     ? {
         userId: member.userId,
@@ -82,7 +83,7 @@ function pickMember(member: PrincipalProjectionMember) {
     : member;
 }
 
-function pickGrant(grant: PrincipalContainerGrant) {
+export function pickGrant(grant: PrincipalContainerGrant) {
   return isObject(grant)
     ? { accessLevel: grant.accessLevel, containerId: grant.containerId }
     : grant;
@@ -102,7 +103,7 @@ export const CHECKPOINT_FIELDS = [
   "version",
   "stateHash",
 ];
-const ENVELOPE_FIELDS = [
+export const ENVELOPE_FIELDS = [
   "userId",
   "userDeviceStateHash",
   "userKeyEpoch",

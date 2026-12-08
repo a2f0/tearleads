@@ -11,7 +11,6 @@ import {
 } from "../principalPolicyHistory/principalPolicyHistoryTypes";
 import { verifyCurrentInCore } from "./principalPolicyCurrentCrossing";
 import { issueVerifiedPrincipalPolicyCurrent } from "./principalPolicyCurrentEvidence";
-import { verifyOversizedCurrent } from "./principalPolicyCurrentOversized";
 
 export type {
   PrincipalPolicyCurrent,
@@ -41,8 +40,7 @@ export function verifyPrincipalPolicyCurrent(input: {
     const expected = history.currentEntry;
     const retained = history.retainedEntries.map(mutableEntry);
     const toVerify = { current, expected: expected.state };
-    const entry =
-      verifyCurrentInCore(toVerify) ?? (await verifyOversizedCurrent(toVerify));
+    const entry = verifyCurrentInCore(toVerify);
     return issueVerifiedPrincipalPolicyCurrent(
       {
         principalType: entry.state.principalType,

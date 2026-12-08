@@ -3,12 +3,15 @@
 
 use super::super::PrincipalCollectionKind;
 use super::super::PrincipalStateExternalAuthority;
+use super::super::PrincipalStateMember;
 use super::super::collection::{RunError, normalize_run, run_text};
+use super::super::items::Normalized;
 use super::authority::{ExternalAuthority, ExternalAuthorityProgress};
 use super::entry::{
     PolicyChainEntry, PolicyChainEntryInput, as_verifier_refusal, normalize_policy_chain_entry,
 };
 use super::same_number;
+use super::stream_store::{take_detached_envelopes, take_detached_payload_hash};
 use super::verify::PolicyCurrentArtifacts;
 use crate::encode_lower_hex;
 use crate::hash::sha256_bytes;
@@ -38,6 +41,28 @@ pub fn verify_principal_policy_payload(
         return mismatch("principal policy payload hash does not match current state");
     }
     Ok(())
+}
+
+/// Payload commitment verification accepting either inline UTF-8 bytes or a
+/// core-authenticated detached payload-hash handle from `StepPrincipalPolicy`.
+/// Both may not be supplied simultaneously.
+pub(super) fn verify_principal_policy_payload_artifact(
+    artifacts: &PolicyCurrentArtifacts<'_, '_>,
+    current: &PolicyChainEntry<'_>,
+) -> KeyingResult<()> {
+    if artifacts.payload_ciphertext.is_some() && artifacts.detached_payload_hash.is_some() {
+        return refuse_error(
+            "principal policy payload ciphertext and detached payload hash are mutually exclusive",
+        );
+    }
+    if let Some(handle) = artifacts.detached_payload_hash {
+        let hash = take_detached_payload_hash(handle)?;
+        if hash != current.state.payload_ciphertext_hash {
+            return mismatch("principal policy payload hash does not match current state");
+        }
+        return Ok(());
+    }
+    verify_principal_policy_payload(artifacts.payload_ciphertext, current)
 }
 
 /// `verifyPrincipalPolicyMemberEnvelopes`: the envelopes are of the current
@@ -76,6 +101,17 @@ pub fn verify_principal_policy_member_envelopes(
     if text("stateHash") != Some(current.state_hash) || !same_epoch {
         return mismatch("principal policy member envelopes do not match current state");
     }
+    let detached = given.get("detachedEnvelopes");
+    if !detached.is_undefined() && !detached.is_null() {
+        let (envelopes_root, members_root) = take_detached_envelopes(detached)??;
+        if envelopes_root != state.member_envelopes_root {
+            return mismatch("principal policy member envelope root does not match current state");
+        }
+        if members_root != state.membership_root {
+            return mismatch("principal policy member envelopes do not match current projection");
+        }
+        return Ok(());
+    }
     let kind = PrincipalCollectionKind::MemberEnvelopes;
     let envelopes = match normalize_run(kind, given.get("envelopes"), None, true) {
         Ok(run) => run.items,
@@ -89,12 +125,25 @@ pub fn verify_principal_policy_member_envelopes(
         return mismatch("principal policy member envelope root does not match current state");
     }
     // Both are in canonical order of their users, and neither names one
-    // twice, so they are for the same members when they pair.
-    let same_members = envelopes.len() == current.projection.len()
-        && envelopes
+    // twice, so they are for the same members when they pair (or match the
+    // state's committed membership root when projection crossed detached).
+    let same_members = if current.is_projection_detached() {
+        let members: Vec<Normalized<'_>> = envelopes
             .iter()
-            .zip(&current.projection)
-            .all(|(envelope, member)| envelope.key() == member.user_id);
+            .map(|envelope| {
+                Normalized::Member(PrincipalStateMember {
+                    user_id: envelope.key(),
+                })
+            })
+            .collect();
+        encode_lower_hex(&sha256_bytes(run_text(&members).as_bytes())) == state.membership_root
+    } else {
+        envelopes.len() == current.projection.len()
+            && envelopes
+                .iter()
+                .zip(&current.projection)
+                .all(|(envelope, member)| envelope.key() == member.user_id)
+    };
     if !same_members {
         return mismatch("principal policy member envelopes do not match current projection");
     }
@@ -170,20 +219,14 @@ fn is_expected(entry: &PolicyChainEntry<'_>, expected: &ExpectedCurrent<'_>) -> 
 }
 
 /// The mutation's signer is an admin the current state names, or an admin
-/// of an external authority whose head does not go back.
+/// of an external authority whose head does not go back. A non-text or
+/// ill-formed signer matches no admin and is refused as `unauthorized`.
 fn check_mutation_signer(
     entry: &PolicyChainEntry<'_>,
     mutation: &CurrentMutation<'_>,
 ) -> Result<KeyingResult<()>, MalformedCurrent> {
-    let signer = mutation
-        .signer_user_id
-        .well_formed_str()
-        .ok_or(MalformedCurrent("signerUserId must be text"))?;
-    let direct = entry
-        .projection
-        .iter()
-        .any(|member| member.user_id == signer && member.role == "admin");
-    if direct {
+    let signer = mutation.signer_user_id.well_formed_str();
+    if signer.is_some_and(|signer| entry.is_admin(signer)) {
         return Ok(Ok(()));
     }
     let latest = mutation
@@ -219,7 +262,7 @@ fn check_mutation_signer(
     if let Err(refusal) = progress.admit(cited) {
         return Ok(Err(refusal));
     }
-    if !authority.includes_admin_signer(cited.as_ref(), signer) {
+    if !signer.is_some_and(|signer| authority.includes_admin_signer(cited.as_ref(), signer)) {
         return Ok(refuse(
             KeyingVerificationCode::Unauthorized,
             "group mutation signer is not an authority admin",
@@ -271,8 +314,8 @@ pub fn verify_policy_current<'t>(
             "group mutation requires a group policy",
         ));
     }
-    let artifacts = verify_principal_policy_payload(input.artifacts.payload_ciphertext, &entry)
-        .and_then(|()| {
+    let artifacts =
+        verify_principal_policy_payload_artifact(&input.artifacts, &entry).and_then(|()| {
             verify_principal_policy_member_envelopes(input.artifacts.member_envelopes, &entry)
         });
     if let Err(refusal) = artifacts {

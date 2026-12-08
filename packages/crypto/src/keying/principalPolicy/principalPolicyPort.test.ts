@@ -264,7 +264,7 @@ test("a chain too long for one keying request is still verified, without crossin
   });
   if (!result.ok) throw result.error;
   expect(whole).not.toHaveBeenCalled();
-  expect(entry).not.toHaveBeenCalled();
+  expect(entry).toHaveBeenCalledTimes(1);
   expect(result.value.projection).toHaveLength(projection.length);
   expect(result.value.state).toBe(snapshot.currentState);
 
@@ -346,7 +346,7 @@ test("a state too long to cross alone is refused inside a chain as it is alone",
   expect(whole).toHaveBeenCalledTimes(1);
 });
 
-test("a chain entry is normalized in one crossing, and a long one in runs", async () => {
+test("a chain entry is normalized in one crossing, and a long one in streamed steps", async () => {
   const { states } = await chainOf(1);
   const short = states[0]?.entry;
   if (!short) throw new Error("missing policy state");
@@ -354,10 +354,10 @@ test("a chain entry is normalized in one crossing, and a long one in runs", asyn
     principalKeyingClient,
     "normalizePrincipalPolicyChainEntry",
   );
-  const runs = spyOn(principalKeyingClient, "principalCollectionRoot");
+  const steps = spyOn(principalKeyingClient, "stepPrincipalPolicy");
   const normalized = await normalizePrincipalPolicyStateChainEntry(short);
   expect(whole).toHaveBeenCalledTimes(1);
-  expect(runs).not.toHaveBeenCalled();
+  expect(steps).not.toHaveBeenCalled();
   expect(normalized.state).toBe(short.state);
   expect(normalized.projection).toEqual([...short.projection]);
   expect(normalized.projection).not.toBe(short.projection);
@@ -365,8 +365,8 @@ test("a chain entry is normalized in one crossing, and a long one in runs", asyn
   const { first, projection } = await largeGroup(4000);
   const reversed = { ...first.entry, projection: [...projection].reverse() };
   const long = await normalizePrincipalPolicyStateChainEntry(reversed);
-  expect(whole).toHaveBeenCalledTimes(1);
-  expect(runs.mock.calls.length).toBeGreaterThan(1);
+  expect(whole).toHaveBeenCalledTimes(2);
+  expect(steps.mock.calls.length).toBeGreaterThan(1);
   expect(long.projection.map(({ userId }) => userId)).toEqual(
     projection.map(({ userId }) => userId).sort(),
   );

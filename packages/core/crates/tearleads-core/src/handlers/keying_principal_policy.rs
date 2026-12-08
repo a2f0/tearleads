@@ -93,6 +93,8 @@ pub(super) fn verify_chain(
                 state: policy.get("currentState"),
                 projection: policy.get("currentProjection"),
                 grants: policy.get("currentGrants"),
+                detached_projection: None,
+                detached_grants: None,
             },
             signers: policy.get("signers"),
             signer_public_keys: &request.signer_public_keys,
@@ -101,6 +103,7 @@ pub(super) fn verify_chain(
             local_checkpoint: policy.get("localCheckpoint"),
             current_artifacts: request.current_artifacts.then(|| PolicyCurrentArtifacts {
                 payload_ciphertext: request.payload_ciphertext.as_deref(),
+                detached_payload_hash: None,
                 member_envelopes: policy.get("currentMemberEnvelopes"),
             }),
         };
@@ -192,6 +195,8 @@ pub(super) fn verify_current(
             }),
             artifacts: PolicyCurrentArtifacts {
                 payload_ciphertext: request.payload_ciphertext.as_deref(),
+                detached_payload_hash: Some(current.get("detachedPayloadHash"))
+                    .filter(|value| is_held(*value)),
                 member_envelopes: current.get("memberEnvelopes"),
             },
         };

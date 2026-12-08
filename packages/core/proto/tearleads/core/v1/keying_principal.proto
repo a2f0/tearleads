@@ -33,6 +33,7 @@ service PrincipalKeyingService {
   rpc VerifyPrincipalPolicyBundleHistory(VerifyPrincipalPolicyBundleHistoryRequest) returns (VerifyPrincipalPolicyBundleHistoryResponse);
   rpc ResolvePrincipalPolicyReferences(ResolvePrincipalPolicyReferencesRequest) returns (ResolvePrincipalPolicyReferencesResponse);
   rpc CheckPrincipalPolicyMember(CheckPrincipalPolicyMemberRequest) returns (CheckPrincipalPolicyMemberResponse);
+  rpc StepPrincipalPolicy(StepPrincipalPolicyRequest) returns (StepPrincipalPolicyResponse);
 }
 
 // `state` is a signed principal state. The leaf covers its principal, version,
@@ -429,4 +430,19 @@ message CheckPrincipalPolicyMemberRequest {
 message CheckPrincipalPolicyMemberResponse {
   bool is_member = 1;
   KeyingRefusal refusal = 2;
+}
+
+// Runs one bounded streaming step for oversized principal policy artifacts
+// (projections, grants, member envelopes, payloads, or external authorities),
+// dispatched by `input.kind`. Carries and detached summaries are returned as
+// opaque handles authenticated inside the core process.
+message StepPrincipalPolicyRequest {
+  ArtifactJson input = 1;
+}
+
+message StepPrincipalPolicyResponse {
+  oneof outcome {
+    string json = 1;
+    KeyingRefusal refusal = 2;
+  }
 }
