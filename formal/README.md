@@ -81,12 +81,16 @@ of the real container-path and principal-policy verifiers through
 
 [`lean/`](./lean/README.md) is a Lean 4 package for the
 [transparency log's](../docs/keying-design/verification.md#transparency-and-checkpointing)
-Merkle verifier (#2192 Gate F3). It models the Rust core's generator and
-verifiers, proves inclusion and consistency completeness and soundness for every
-tree size, and exports a vector fixture that `cargo test` replays through the
-Rust and `test:protocol-conformance` through its TypeScript callers. The
-toolchain is large, so `bun run check:protocol-proofs` runs in its own CI job,
-not in `check:fast`.
+Merkle verifier (#2192 Gate F3) and the container path-access, checkpoint, and
+KEK lineage algebra (#2682 Gate F4). It models the Rust core's generators and
+verifiers, proves Merkle inclusion and consistency completeness and soundness
+for every tree size plus path-access additivity/monotonicity/ancestor-revoke,
+checkpoint descendancy/no-rollback/no-same-epoch-fork, and KEK no-reuse
+theorems, re-checks compiled artifacts with `leanchecker-paranoid`, and exports
+vector fixtures (`vectors/transparency.json` and `vectors/access.json`) that
+`cargo test` replays through Rust and `test:protocol-conformance` through its
+TypeScript callers. The toolchain is large, so `bun run check:protocol-proofs`
+runs in its own CI job, not in `check:fast`.
 
 ## Negative controls
 

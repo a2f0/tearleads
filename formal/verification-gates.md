@@ -54,7 +54,7 @@ suite below.
 | Stale manifest and inherited path authority | [keyingPathProperties.test.ts](../packages/crypto/src/keying/properties/keyingPathProperties.test.ts): old signed manifest under a requested newer hash, removal of the authorizing root or cited parent, and splicing an unrelated authorizing root |
 | Exhaustive Merkle prefix and inclusion matrix | [transparencyProofs.test.ts](../packages/crypto/src/keying/transparency/transparencyProofs.test.ts): all 2,145 pairs `0 <= m <= n <= 64`, all 2,080 leaf positions through size 64, independent iterative root oracle, and explicit 5-to-6 proof shape |
 | Merkle mutation negatives | [transparencyProofMutations.test.ts](../packages/crypto/src/keying/transparency/transparencyProofMutations.test.ts): every node position of every nontrivial prefix and every inclusion proof through size 32; deletion, replacement, adjacent swaps, extra nodes, wrong leaves/positions, and decoy checkpoints |
-| Lean model parity | [lean_vectors.rs](../packages/core/crates/tearleads-core/src/transparency/lean_vectors.rs) against the Rust engine and [transparencyLeanVectors.test.ts](../packages/crypto/src/keying/transparency/transparencyLeanVectors.test.ts) against its TypeScript callers: the [Lean model's](./lean/README.md) honest proofs through size 32 and its mutations through size 16, each reproduced by the production generator and reaching the model's outcome and refusal code |
+| Lean model parity | Transparency: [lean_vectors.rs](../packages/core/crates/tearleads-core/src/transparency/lean_vectors.rs) against the Rust engine and [transparencyLeanVectors.test.ts](../packages/crypto/src/keying/transparency/transparencyLeanVectors.test.ts) against its TypeScript callers (honest proofs through size 32 and mutations through size 16). Access, checkpoint, and KEK lineage algebra: [lean_vectors.rs](../packages/core/crates/tearleads-core/src/keying/container/lean_vectors.rs) against Rust and [accessLeanVectors.test.ts](../packages/crypto/src/keying/containerAccess/accessLeanVectors.test.ts) against TypeScript (path-access, local-checkpoint, and KEK lineage fixtures from [`vectors/access.json`](./lean/vectors/access.json)), each reaching the [Lean model's](./lean/README.md) outcome and refusal code |
 
 Each forged case has an accepted honest twin, and the mutation matrix checks
 its own honest proofs before mutating them, even when run alone. The path
@@ -77,12 +77,16 @@ forty each with trees up to 192 leaves. These randomized runs shrink failures
 and report replay seeds. They are bounded tests, not exhaustive coverage of all
 keying histories. The independent root oracle hashes nodes through the
 TypeScript canonical JSON engine, apart from the Rust engine under test, and
-the production generators produce the proofs. The
-[Lean](./lean/README.md) theorems prove Merkle inclusion and consistency
-completeness and soundness for every tree size. They are about the model, which
-the vector replay binds to production on sampled sizes. The grant algebra,
-revocation and re-grant, and checkpoint monotonicity are covered by these tests
-and the bounded models, not by theorems.
+the production generators produce the proofs. The [Lean](./lean/README.md)
+theorems prove Merkle inclusion and consistency completeness and soundness for
+every tree size (Gate F3), as well as container path-access additivity, grant
+monotonicity, ancestor-revoke semantics, checkpoint descendancy, anti-rollback,
+no same-epoch fork, and KEK lineage no-reuse over arbitrary lengths and
+histories (Gate F4), re-checked by `leanchecker-paranoid`. They are about the
+symbolic models, which the committed vector replays bind to both Rust and
+TypeScript production code on bounded inputs. Broader multi-party keying
+histories, signature verification, and storage atomicity remain covered by the
+property tests and bounded TLA+ models.
 
 ## Member identity commitments and chains
 
