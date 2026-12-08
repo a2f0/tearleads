@@ -1,12 +1,10 @@
 import type { RoutedPaneNavItem } from "./routedPaneNavItems";
 
-// Case- and accent-insensitive, so "nö" finds "Notes" and "NOTES" alike.
+// Case- and accent-insensitive, so "nö" finds "Notes" and "NOTES" alike. The
+// lowercasing ignores the host locale, which under Turkish would fold "I" to a
+// dotless "ı" that an "i" never finds.
 function foldSearchText(text: string): string {
-  return text
-    .normalize("NFD")
-    .replace(/\p{M}/gu, "")
-    .toLocaleLowerCase()
-    .trim();
+  return text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().trim();
 }
 
 const WORD_CHARACTER = /[\p{L}\p{N}]/u;

@@ -36,6 +36,20 @@ test("names starting with the query rank before later words and inner text", () 
   expect(spanning.map(({ appId }) => appId)).toEqual(["audio", "xnotes"]);
 });
 
+test("matching ignores the host locale's case rules", () => {
+  const original = String.prototype.toLocaleLowerCase;
+  // Turkish folds "I" to a dotless "ı".
+  String.prototype.toLocaleLowerCase = function turkishLowerCase() {
+    return original.call(this, "tr");
+  };
+  try {
+    const found = searchLauncherNavItems([item("inbox", "Inbox")], "i");
+    expect(found.map(({ appId }) => appId)).toEqual(["inbox"]);
+  } finally {
+    String.prototype.toLocaleLowerCase = original;
+  }
+});
+
 test("matching ignores case and accents and also finds the app title", () => {
   expect(ids("NÖTES")).toEqual(["notes", "audio"]);
   expect(ids("contacts")).toEqual(["contacts"]);

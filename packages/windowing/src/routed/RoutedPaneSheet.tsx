@@ -16,7 +16,6 @@ import { RoutedPaneSheetSearch } from "./RoutedPaneSheetSearch";
 import {
   isBrowserHandledNavClick,
   keepFocusInLauncher,
-  type RoutedPaneNavItem,
 } from "./routedPaneNavItems";
 import { handleNavListKeyDown } from "./routedPaneNavKeyboard";
 import { useLauncherSheetSearch } from "./useLauncherSheetSearch";
@@ -74,57 +73,67 @@ function RoutedPaneMobileNavTile({
   );
 }
 
+type LauncherSheetSearch = ReturnType<typeof useLauncherSheetSearch>;
+
 /**
  * The bottom-sheet navigation: the routed mini-apps the search finds, as a
  * grid of square icon-and-label tiles (styled after Explorer's New Document
  * screen). Like the tablet rail it carries no per-app contextual actions.
- * Selecting a tile navigates and dismisses.
+ * Selecting a tile navigates and dismisses. Typing on a tile carries on the
+ * search, and Escape clears it, as in the field.
  */
 function RoutedPaneMobileNav({
   activeAppId,
   id,
-  items,
-  onExitTop,
   onOpen,
-  onTypeAhead,
-  searching,
+  search: { changeQuery, matches, query, searchRef, searching },
 }: {
   activeAppId: string;
   id: string;
-  items: ReadonlyArray<RoutedPaneNavItem>;
-  onExitTop: () => void;
   onOpen: (appId: string) => void;
-  onTypeAhead: (key: string) => void;
-  searching: boolean;
+  search: LauncherSheetSearch;
 }) {
   const { getMiniAppHref } = useLauncherNavigationActions();
+  const focusSearch = () => searchRef.current?.focus();
 
   return (
-    <nav
-      aria-label="Apps"
-      className="routed-pane-sheet-grid"
-      id={id}
-      onKeyDown={(event) => {
-        if (isTypeAheadKey(event)) {
-          event.preventDefault();
-          onTypeAhead(event.key);
-          return;
-        }
-        handleNavListKeyDown(event, TILE_SELECTOR, true, onExitTop);
-      }}
-    >
-      {items.map(({ appId, icon, label }, index) => (
-        <RoutedPaneMobileNavTile
-          key={appId}
-          active={activeAppId === appId}
-          defaultMatch={searching && index === 0}
-          href={getMiniAppHref(appId)}
-          icon={icon}
-          label={label}
-          onSelect={() => onOpen(appId)}
-        />
-      ))}
-    </nav>
+    <>
+      <nav
+        aria-label="Apps"
+        className="routed-pane-sheet-grid"
+        id={id}
+        onKeyDown={(event) => {
+          if (isTypeAheadKey(event)) {
+            event.preventDefault();
+            changeQuery(query + event.key);
+            focusSearch();
+          } else if (event.key === "Escape" && searching) {
+            event.preventDefault();
+            changeQuery("");
+            focusSearch();
+          } else {
+            handleNavListKeyDown(event, TILE_SELECTOR, true, focusSearch);
+          }
+        }}
+      >
+        {matches.map(({ appId, icon, label }, index) => (
+          <RoutedPaneMobileNavTile
+            key={appId}
+            active={activeAppId === appId}
+            defaultMatch={searching && index === 0}
+            href={getMiniAppHref(appId)}
+            icon={icon}
+            label={label}
+            onSelect={() => onOpen(appId)}
+          />
+        ))}
+      </nav>
+      {searching && matches.length === 0 && (
+        <p className="routed-pane-sheet-empty" role="status">
+          No apps match “{query.trim()}”
+        </p>
+      )}
+    </>
   );
 }
 
@@ -162,6 +171,7 @@ interface SheetStyle extends CSSProperties {
 // limit), so the field stays put while the matches narrow.
 function getSheetStyle(
   dragOffset: number,
+  raised: boolean,
   keyboardArea: SheetKeyboardArea | null,
   lockedHeight: number | null,
 ): SheetStyle | undefined {
@@ -169,9 +179,13 @@ function getSheetStyle(
   if (dragOffset > 0) {
     style.transform = `translateY(${dragOffset}px)`;
   }
-  if (keyboardArea) {
-    style["--routed-sheet-available-height"] = `${keyboardArea.available}px`;
-    style["--routed-sheet-keyboard-inset"] = `${keyboardArea.inset}px`;
+  if (raised) {
+    // Unmeasured (no visual viewport), the stylesheet's fallbacks fill the
+    // pane, as in a WebView that resizes for the keyboard.
+    if (keyboardArea) {
+      style["--routed-sheet-available-height"] = `${keyboardArea.available}px`;
+      style["--routed-sheet-keyboard-inset"] = `${keyboardArea.inset}px`;
+    }
   } else if (lockedHeight !== null) {
     style["--routed-sheet-locked-height"] = `${lockedHeight}px`;
   }
@@ -203,8 +217,7 @@ export function RoutedPaneSheet({
 }) {
   const gridId = useId();
   const sheetRef = useRef<HTMLElement>(null);
-  const { changeQuery, lockedHeight, matches, query, searchRef, searching } =
-    useLauncherSheetSearch({ appIds, drawerOpen, sheetRef });
+  const search = useLauncherSheetSearch({ appIds, drawerOpen, sheetRef });
   const { openMiniApp } = useLauncherNavigationActions();
   const open = (appId: string) => {
     openMiniApp({ appId });
@@ -215,10 +228,8 @@ export function RoutedPaneSheet({
     drawerOpen,
     onClose: onCloseDrawer,
   });
-  const keyboardArea = useSheetKeyboardArea(
-    sheetRef,
-    drawerOpen && keyboardVisible,
-  );
+  const raised = drawerOpen && keyboardVisible;
+  const keyboardArea = useSheetKeyboardArea(sheetRef, raised);
 
   return (
     <>
@@ -235,15 +246,16 @@ export function RoutedPaneSheet({
         className="routed-pane-sheet"
         ref={sheetRef}
         data-dragging={mobileSheetDrag.dragging ? "true" : "false"}
-        data-keyboard={keyboardArea ? "open" : "closed"}
+        data-keyboard={raised ? "open" : "closed"}
         data-open={drawerOpen ? "true" : "false"}
         id={sheetId}
         style={
           drawerOpen
             ? getSheetStyle(
                 mobileSheetDrag.dragOffset,
+                raised,
                 keyboardArea,
-                lockedHeight,
+                search.lockedHeight,
               )
             : undefined
         }
@@ -262,16 +274,16 @@ export function RoutedPaneSheet({
           )}
           <RoutedPaneSheetSearch
             gridId={gridId}
-            inputRef={searchRef}
-            query={query}
-            onChange={changeQuery}
+            inputRef={search.searchRef}
+            query={search.query}
+            onChange={search.changeQuery}
             onEnterTiles={() =>
               sheetRef.current
                 ?.querySelector<HTMLElement>(TILE_SELECTOR)
                 ?.focus()
             }
             onOpenFirstMatch={() => {
-              const first = matches[0];
+              const first = search.matches[0];
               if (first) open(first.appId);
             }}
           />
@@ -279,20 +291,9 @@ export function RoutedPaneSheet({
         <RoutedPaneMobileNav
           activeAppId={activeAppId}
           id={gridId}
-          items={matches}
-          searching={searching}
-          onExitTop={() => searchRef.current?.focus()}
+          search={search}
           onOpen={open}
-          onTypeAhead={(key) => {
-            changeQuery(query + key);
-            searchRef.current?.focus();
-          }}
         />
-        {searching && matches.length === 0 && (
-          <p className="routed-pane-sheet-empty" role="status">
-            No apps match “{query.trim()}”
-          </p>
-        )}
       </aside>
     </>
   );

@@ -100,6 +100,15 @@ test("arrow keys move between the search and the tiles, and typing on a tile sea
   expect(document.activeElement).toBe(search);
   expect(search.value).toBe("n");
   expect(tileLabels(sheet)).toEqual(["Notes", "Contacts"]);
+
+  // Escape on a matching tile clears the search before it closes the sheet.
+  fireEvent.keyDown(search, { key: "ArrowDown" });
+  const notes = document.activeElement;
+  if (!(notes instanceof HTMLElement)) throw new Error("Expected a tile.");
+  act(() => fireEvent.keyDown(notes, { key: "Escape" }));
+  expect(search.value).toBe("");
+  expect(document.activeElement).toBe(search);
+  expect(sheet.getAttribute("data-open")).toBe("true");
 });
 
 class TestVisualViewport extends EventTarget {
