@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
+import type { RosterProfileNames } from "@tearleads/app-domain/stores/org-manager/profileDocuments";
 import {
   type OrganizationDirectory,
   type OrganizationDirectoryUser,
@@ -19,7 +20,6 @@ import {
 import type { ContextType, PropsWithChildren } from "react";
 import { installProfileEditorRuntime } from "../../../../test/helpers/org-manager/profileEditorHarness";
 import { OrgManagerContext } from "../../../stores/org-manager/OrgManagerProvider";
-import type { RosterProfileNames } from "../../../stores/org-manager/profileDocuments";
 import { ORG_MANAGER_LABELS } from "../labels";
 import { DirectoryView } from "./DirectoryView";
 

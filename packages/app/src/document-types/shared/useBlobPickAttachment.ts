@@ -1,8 +1,8 @@
+import type { DocumentAttachmentSlot } from "@tearleads/app-domain/document-types/shared/documentAttachmentUtils";
 import type { BlobInfo, BlobStore } from "@tearleads/client-sdk";
 import { useCallback, useEffect, useState } from "react";
 import type { DocumentAttachmentBlobPickerConfig } from "./DocumentAttachmentSlots";
 import { useDocumentBlobPick } from "./DocumentBlobPickContext";
-import type { DocumentAttachmentSlot } from "./documentAttachmentUtils";
 import { useDocumentBlobAttachmentSelection } from "./useDocumentAttachmentSelection";
 
 // Bridges a structured document's attachment slots to the host's blob picker

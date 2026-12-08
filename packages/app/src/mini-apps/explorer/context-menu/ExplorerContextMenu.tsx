@@ -1,3 +1,7 @@
+import {
+  isContainerUnderTrash,
+  resolveExplorerDeleteTrashTarget,
+} from "@tearleads/app-domain/stores/explorer/ExplorerSystemContainers";
 import type { ContainerItemRow, ContainerNode } from "@tearleads/client-sdk";
 import type { ContainerSystemSlot } from "@tearleads/validators/containerSystemSlot";
 import {
@@ -5,10 +9,6 @@ import {
   useContextMenuState,
 } from "@tearleads/windowing";
 import { type MouseEvent, useCallback, useMemo } from "react";
-import {
-  isContainerUnderTrash,
-  resolveExplorerDeleteTrashTarget,
-} from "../../../stores/explorer/ExplorerSystemContainers";
 import { explorerDocumentRouteContainerId } from "../../../stores/explorer/orphanedDocuments";
 import {
   canAdminContainerNode,

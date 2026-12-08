@@ -66,6 +66,10 @@ const baseConfig = {
       project: ["scripts/**/*.ts", "src/**/*.{ts,tsx}", "test/**/*.{ts,tsx}"],
       includeEntryExports: true,
     },
+    "packages/app-domain": {
+      entry: ["src/**/*.test.ts"],
+      project: ["src/**/*.ts"],
+    },
     "packages/app-web": {
       // The environment wrapper hides these build/server entrypoints from
       // package.json script discovery.
@@ -292,6 +296,7 @@ const productionConfig = {
       project: productionProject,
     },
     "packages/app": { project: productionProject },
+    "packages/app-domain": { project: productionProject },
     "packages/app-web": {
       entry: [
         "scripts/buildApp.ts!",

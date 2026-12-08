@@ -1,7 +1,7 @@
+import { isTruthyStructuredField } from "@tearleads/app-domain/document-types/shared/documentFieldUtils";
 import type { ContainerNode, DocumentSummary } from "@tearleads/client-sdk";
 import { useCallback, useLayoutEffect, useMemo, useRef } from "react";
 import { isFileBackedDocumentKind } from "../../../../document-types/registry";
-import { isTruthyStructuredField } from "../../../../document-types/shared/documentFieldUtils";
 import {
   type SelfContactIdentityView,
   selfContactIdentityAdmission,

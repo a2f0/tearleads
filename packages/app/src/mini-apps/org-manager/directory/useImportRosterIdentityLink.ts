@@ -1,7 +1,7 @@
+import type { RosterProfileNames } from "@tearleads/app-domain/stores/org-manager/profileDocuments";
 import type { UserIdentities } from "@tearleads/client-sdk";
 import { useCallback } from "react";
 import { useIdentityLinks } from "../../../providers/identity-links/useIdentityLinks";
-import type { RosterProfileNames } from "../../../stores/org-manager/profileDocuments";
 import { deriveOrgManagerCryptoCapabilities } from "../deriveOrgManagerState";
 import { prepareRosterImport } from "../groups/orgManagerMutationOperations";
 import type { OrgManagerMutationsParams } from "../hooks/orgManagerMutationsTypes";

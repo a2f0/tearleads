@@ -1,3 +1,8 @@
+import {
+  CREDIT_CARD_ATTACHMENT_SLOTS,
+  type CreditCardDocumentFields,
+  readCreditCardFields,
+} from "@tearleads/app-domain/document-types/credit-card/creditCardDocument";
 import { useEffect, useId, useState } from "react";
 import type { useDocument } from "../../stores/documents/DocumentsProvider";
 import { DocumentAttachmentSlots } from "../shared/DocumentAttachmentSlots";
@@ -20,11 +25,6 @@ import {
   hasCreditCardValue,
   useCreditCardReveal,
 } from "./CreditCardFieldRows";
-import {
-  CREDIT_CARD_ATTACHMENT_SLOTS,
-  type CreditCardDocumentFields,
-  readCreditCardFields,
-} from "./creditCardDocument";
 
 type CreditCardStructuredFieldSetter = ReturnType<
   typeof useDocument

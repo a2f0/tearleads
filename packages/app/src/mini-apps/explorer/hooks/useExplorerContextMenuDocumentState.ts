@@ -1,3 +1,4 @@
+import { isContainerUnderTrash } from "@tearleads/app-domain/stores/explorer/ExplorerSystemContainers";
 import type {
   ContainerDocumentQueries,
   ContainerNode,
@@ -8,7 +9,6 @@ import { useCallback, useMemo } from "react";
 import { useContainerViewResource } from "../../../document-types/container-views/shared/useContainerViewResource";
 import { isFileBackedDocumentKind } from "../../../document-types/registry";
 import { loadExplorerPlacementSummary } from "../../../stores/explorer/documentPlacementSummary";
-import { isContainerUnderTrash } from "../../../stores/explorer/ExplorerSystemContainers";
 import { isExplorerOrphanedDocumentsId } from "../../../stores/explorer/orphanedDocuments";
 import { useStableOrganizationIds } from "../../../stores/sync-queues/useRecoverySummary";
 import type { ExplorerContextMenuState } from "../context-menu/ExplorerContextMenu";

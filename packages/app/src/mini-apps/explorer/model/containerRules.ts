@@ -1,4 +1,12 @@
 import {
+  type BuiltInSystemContainer,
+  CONTACTS_CONTAINER_NAME,
+  getUserSystemContainerRulesByKind,
+  isTrashSystemContainerNode,
+  isUnderForeignSharedRoot,
+  type UserSystemContainerRules,
+} from "@tearleads/app-domain/stores/systemContainers";
+import {
   type ContainerNode,
   DEFAULT_DOCUMENT_KIND,
   type DocumentSummary,
@@ -10,14 +18,6 @@ import {
   type SelfContactIdentityView,
   selfContactIdentityAdmission,
 } from "../../../stores/contacts/currentSelfContactIdentityState";
-import {
-  type BuiltInSystemContainer,
-  CONTACTS_CONTAINER_NAME,
-  getUserSystemContainerRulesByKind,
-  isTrashSystemContainerNode,
-  isUnderForeignSharedRoot,
-  type UserSystemContainerRules,
-} from "../../../stores/systemContainers";
 
 // Explorer applies rules by signed slot. Shared Contacts uses its display name.
 export interface ExplorerContainerRulesContext {

@@ -1,34 +1,34 @@
-import { getOrCreateDomainSyncCoordinator } from "@tearleads/client-sdk";
 import {
   ensureContactsContainer,
   openReadyContainerTree,
-} from "../../document-types/continuity/contactsContainer";
-import type { ContinuityAssets } from "../../document-types/continuity/continuityAssets";
+} from "@tearleads/app-domain/document-types/continuity/contactsContainer";
+import type { ContinuityAssets } from "@tearleads/app-domain/document-types/continuity/continuityAssets";
 import {
   type ContinuityFolder,
   continuityFolders,
-} from "../../document-types/continuity/continuityFolders";
-import { captureContinuityScope } from "../../document-types/continuity/continuityScope";
+} from "@tearleads/app-domain/document-types/continuity/continuityFolders";
+import { captureContinuityScope } from "@tearleads/app-domain/document-types/continuity/continuityScope";
 import {
   continuityDocuments,
   type SeedDocument,
-} from "../../document-types/continuity/seedDocuments";
-import { planRosterAdmission } from "../../stores/org-manager/rosterSeed";
-import { RESERVED_ORGANIZATION_GROUP_NAMES } from "../../utils/organizationGroupNames";
-import { resolveSeedAccount } from "./seedAccount";
+} from "@tearleads/app-domain/document-types/continuity/seedDocuments";
+import { resolveSeedAccount } from "@tearleads/app-domain/providers/seed/seedAccount";
 import {
   createSeedRun,
   type SeedRun,
   seedContinuityDocument,
-} from "./seedDocument";
-import { resolveSeedFolder } from "./seedFolderTarget";
-import type { SeedRunPhase } from "./seedRunTrace";
+} from "@tearleads/app-domain/providers/seed/seedDocument";
+import { resolveSeedFolder } from "@tearleads/app-domain/providers/seed/seedFolderTarget";
 import {
   type SeedProgressCallback,
   type SeedSession,
   throwIfSeedAborted,
   waitForIdleWithAbort,
-} from "./seedSession";
+} from "@tearleads/app-domain/providers/seed/seedSession";
+import { planRosterAdmission } from "@tearleads/app-domain/stores/org-manager/rosterSeed";
+import { RESERVED_ORGANIZATION_GROUP_NAMES } from "@tearleads/app-domain/utils/organizationGroupNames";
+import { getOrCreateDomainSyncCoordinator } from "@tearleads/client-sdk";
+import type { SeedRunPhase } from "./seedRunTrace";
 
 const SHARE_SYNC_IDLE_TIMEOUT_MS = 60_000;
 

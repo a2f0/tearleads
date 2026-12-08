@@ -1,10 +1,10 @@
 import { afterEach, expect, mock, test } from "bun:test";
+import type { UserSystemContainer } from "@tearleads/app-domain/stores/systemContainers";
 import type {
   ContainerContentsStore,
   ContainerNode,
 } from "@tearleads/client-sdk";
 import { cleanup, renderHook, waitFor } from "@testing-library/react";
-import type { UserSystemContainer } from "../../stores/systemContainers";
 import { useProvisionedSystemContainerPull } from "./systemContainerSyncEffects";
 
 afterEach(cleanup);

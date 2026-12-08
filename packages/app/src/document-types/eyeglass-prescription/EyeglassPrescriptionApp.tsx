@@ -1,3 +1,8 @@
+import {
+  EYEGLASS_PRESCRIPTION_DOCUMENT_KIND,
+  PRESCRIPTION_FIELDS,
+  readPrescriptionFields,
+} from "@tearleads/app-domain/document-types/eyeglass-prescription/eyeglassPrescriptionDocumentDefinition";
 import { useId, useMemo } from "react";
 import { useDocument } from "../../stores/documents/DocumentsProvider";
 import { createDocumentTypeApp } from "../shared/createDocumentTypeApp";
@@ -9,11 +14,6 @@ import {
   useStructuredDocumentEditAction,
   useStructuredDocumentEditing,
 } from "../shared/StructuredDocument";
-import {
-  EYEGLASS_PRESCRIPTION_DOCUMENT_KIND,
-  PRESCRIPTION_FIELDS,
-  readPrescriptionFields,
-} from "./eyeglassPrescriptionDocumentDefinition";
 
 function EyeglassPrescription({
   initialEditing,

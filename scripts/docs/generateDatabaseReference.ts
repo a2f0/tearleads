@@ -101,7 +101,9 @@ export const databaseSources: readonly DatabaseSource[] = [
       "packages/client-sdk/src/data/sqlite/schema/*.ts",
       "packages/client-sdk/src/data/sqlite/migrations/migrateLocalSchema.ts",
     ],
-    extraSchemaSources: ["packages/app/src/document-projectors/*Schema.ts"],
+    extraSchemaSources: [
+      "packages/app-domain/src/document-projectors/*Schema.ts",
+    ],
     output: "docs/database/sqlite.json",
   },
 ];

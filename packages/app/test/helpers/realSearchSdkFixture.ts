@@ -1,4 +1,6 @@
 import { spyOn } from "bun:test";
+import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "@tearleads/app-domain/document-types/projectors";
+import type { UserSystemContainer } from "@tearleads/app-domain/stores/systemContainers";
 import {
   createMemoryBlobStore,
   defaultContainerContentsPersistence,
@@ -14,12 +16,10 @@ import {
   exportFullHistorySnapshot,
 } from "@tearleads/loro";
 import { createTestExecSql } from "@tearleads/test-utils";
-import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "../../src/document-types/projectors";
 import * as DatabaseProvider from "../../src/providers/db/DatabaseProvider";
 import * as TearleadsProvider from "../../src/providers/sdk/TearleadsProvider";
 import * as SystemBootstrapProvider from "../../src/providers/system-bootstrap/SystemBootstrapProvider";
 import * as UserSystemContainersProvider from "../../src/providers/system-bootstrap/UserSystemContainersProvider";
-import type { UserSystemContainer } from "../../src/stores/systemContainers";
 
 async function seedRoadmapNote(execSql: ExecSql) {
   const doc = await createDocument("search-real-sdk-peer");

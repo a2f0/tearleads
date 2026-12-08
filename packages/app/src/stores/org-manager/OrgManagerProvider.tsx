@@ -1,3 +1,9 @@
+import { captureDocumentsAuthority } from "@tearleads/app-domain/stores/documents/documentsAuthority";
+import {
+  createOrganizationProfileDocument,
+  type RosterProfileNames,
+} from "@tearleads/app-domain/stores/org-manager/profileDocuments";
+import { ensureRosterProfileForUser } from "@tearleads/app-domain/stores/org-manager/rosterProfile";
 import type {
   ContainerNode,
   OrganizationDirectoryUser,
@@ -21,18 +27,12 @@ import {
   useTearleadsRuntime,
 } from "../../providers/sdk/TearleadsProvider";
 import { useDeviceFirstContainerContents } from "../device-first/DeviceFirstProvider";
-import { captureDocumentsAuthority } from "../documents/documentsAuthority";
 import { useOrganizationProfileContainers } from "./organizationProfileContainers";
 import {
   captureOrgManagerOperationScope,
   isOrgManagerOperationScopeActive,
   type OrgManagerOperationScope,
 } from "./orgManagerOperationScope";
-import {
-  createOrganizationProfileDocument,
-  type RosterProfileNames,
-} from "./profileDocuments";
-import { ensureRosterProfileForUser } from "./rosterProfile";
 
 interface OrgManagerBehavior {
   captureOperationScope: () => OrgManagerOperationScope | null;

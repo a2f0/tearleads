@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test";
+import { getExplorerVisibleSystemSlots } from "@tearleads/app-domain/stores/explorer/ExplorerSystemContainers";
 import type { ContainerNode } from "@tearleads/client-sdk";
 import { syncedContainerDocumentObjectSyncState } from "@tearleads/client-sdk";
 import type { ContainerSystemSlot } from "@tearleads/validators/containerSystemSlot";
 import { getVisibleExplorerNodes } from "./ExplorerProvider";
-import { getExplorerVisibleSystemSlots } from "./ExplorerSystemContainers";
 
 function containerNode(input: {
   id: string;

@@ -1,7 +1,7 @@
+import { isContainerUnderTrash } from "@tearleads/app-domain/stores/explorer/ExplorerSystemContainers";
 import type { ContainerNode, DocumentSummary } from "@tearleads/client-sdk";
 import type { ContainerSystemSlot } from "@tearleads/validators/containerSystemSlot";
 import type { RuntimeSnapshot } from "../../../providers/sdk/TearleadsProvider";
-import { isContainerUnderTrash } from "../../../stores/explorer/ExplorerSystemContainers";
 import { canWriteDeleteToTrashTarget } from "../../../stores/systemContainerTrash";
 import {
   canMutateDocumentByIdentity,

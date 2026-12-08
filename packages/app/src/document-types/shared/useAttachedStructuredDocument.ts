@@ -1,13 +1,13 @@
+import {
+  type DocumentAttachmentSlot,
+  expandAttachmentSlots,
+  resolveAttachmentUploadSlot,
+} from "@tearleads/app-domain/document-types/shared/documentAttachmentUtils";
 import type { DocumentContextValue } from "@tearleads/client-sdk";
 import { useCallback, useMemo } from "react";
 import { useTearleadsRuntime } from "../../providers/sdk/TearleadsProvider";
 import { useDocument } from "../../stores/documents/DocumentsProvider";
 import type { DocumentAttachmentSlots } from "./DocumentAttachmentSlots";
-import {
-  type DocumentAttachmentSlot,
-  expandAttachmentSlots,
-  resolveAttachmentUploadSlot,
-} from "./documentAttachmentUtils";
 import { useStructuredDocumentEditing } from "./StructuredDocument";
 import { useAttachmentImageUrls } from "./useAttachmentImageUrls";
 import { useBlobPickAttachment } from "./useBlobPickAttachment";

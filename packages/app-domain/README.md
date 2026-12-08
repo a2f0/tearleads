@@ -1,0 +1,34 @@
+# `@tearleads/app-domain`
+
+Headless, React-free domain layer shared by `packages/app` and
+`@tearleads/cli`.
+
+## Ownership
+
+`@tearleads/app-domain` holds product domain definitions and workflows that do
+not depend on React, DOM components, icon packs, or deployment shells:
+
+- **Document definitions and projectors**: React-free structured document
+  schemas, field helpers, SQLite client projections (`document-projectors/`),
+  and `APP_DOCUMENT_PROJECTOR_DEFINITIONS`.
+- **Continuity dataset and seed primitives**: `./continuity`,
+  `./continuity/node`, and `./seed` helpers used by both the in-app seed runner
+  and the CLI.
+- **Passcode domain contract**: `./passcode` constants and field definitions
+  shared by KeePass and Matrix Secrets importers.
+- **System containers and org roster helpers**: `./provisionedSystemContainers`,
+  `stores/systemContainers`, `stores/org-manager/`, and Rust view-model
+  helpers.
+
+## Boundary Rules
+
+- Never imports `packages/app`, `packages/ui`, `packages/windowing`,
+  `packages/api`, deployment targets, React, or icon libraries.
+- Enforced by `bun run lint:architecture` (`app-domain-stays-headless` and
+  `cli-does-not-depend-on-app`).
+
+## Tests
+
+```sh
+bun run --cwd packages/app-domain test
+```

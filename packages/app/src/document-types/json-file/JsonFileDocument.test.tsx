@@ -1,8 +1,8 @@
 import { afterEach, expect, test } from "bun:test";
+import type { JsonFileDocumentFields } from "@tearleads/app-domain/document-types/json-file/jsonFileDocumentDefinition";
 import { cleanup, fireEvent, render } from "@testing-library/react";
 import { WithWindowToolbar } from "../../../test/helpers/windowToolbarProbe";
 import { JsonFileFields } from "./JsonFileDocument";
-import type { JsonFileDocumentFields } from "./jsonFileDocumentDefinition";
 
 afterEach(cleanup);
 

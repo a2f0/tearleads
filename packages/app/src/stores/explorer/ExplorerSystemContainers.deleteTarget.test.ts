@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
+import { resolveExplorerDeleteTrashTarget } from "@tearleads/app-domain/stores/explorer/ExplorerSystemContainers";
 import { syncedContainerDocumentObjectSyncState } from "@tearleads/client-sdk";
 import { deriveOrganizationTrashSystemSlot } from "@tearleads/crypto";
-import { resolveExplorerDeleteTrashTarget } from "./ExplorerSystemContainers";
 
 // Org-aware delete-to-trash resolution: a document under a foreign shared root
 // must target THAT org's Trash, not the viewer's own Trash.

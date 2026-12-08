@@ -1,3 +1,12 @@
+import {
+  getInsurancePolicyFieldLabel,
+  INSURANCE_POLICY_DOCUMENT_KIND,
+  INSURANCE_POLICY_FIELDS,
+  INSURANCE_POLICY_SLOTS,
+  INSURANCE_POLICY_TYPE_OPTIONS,
+  type InsurancePolicyDocumentFields,
+  readInsurancePolicyFieldValues,
+} from "@tearleads/app-domain/document-types/insurance-policy/insurancePolicyDocumentDefinition";
 import { createDocumentTypeApp } from "../shared/createDocumentTypeApp";
 import { DocumentAttachmentSlots } from "../shared/DocumentAttachmentSlots";
 import {
@@ -9,15 +18,6 @@ import {
   VariantDocumentFields,
   type VariantDocumentTypeField,
 } from "../shared/VariantDocumentFields";
-import {
-  getInsurancePolicyFieldLabel,
-  INSURANCE_POLICY_DOCUMENT_KIND,
-  INSURANCE_POLICY_FIELDS,
-  INSURANCE_POLICY_SLOTS,
-  INSURANCE_POLICY_TYPE_OPTIONS,
-  type InsurancePolicyDocumentFields,
-  readInsurancePolicyFieldValues,
-} from "./insurancePolicyDocumentDefinition";
 
 const POLICY_TYPE_FIELD: VariantDocumentTypeField<"policyType"> = {
   ariaLabel: "Policy type",

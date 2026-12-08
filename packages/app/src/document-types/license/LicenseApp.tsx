@@ -1,3 +1,12 @@
+import {
+  getLicenseFieldLabel,
+  LICENSE_DOCUMENT_KIND,
+  LICENSE_FIELDS,
+  LICENSE_SLOTS,
+  LICENSE_TYPE_OPTIONS,
+  type LicenseDocumentFields,
+  readLicenseFieldValues,
+} from "@tearleads/app-domain/document-types/license/licenseDocumentDefinition";
 import { createDocumentTypeApp } from "../shared/createDocumentTypeApp";
 import { DocumentAttachmentSlots } from "../shared/DocumentAttachmentSlots";
 import {
@@ -9,15 +18,6 @@ import {
   VariantDocumentFields,
   type VariantDocumentTypeField,
 } from "../shared/VariantDocumentFields";
-import {
-  getLicenseFieldLabel,
-  LICENSE_DOCUMENT_KIND,
-  LICENSE_FIELDS,
-  LICENSE_SLOTS,
-  LICENSE_TYPE_OPTIONS,
-  type LicenseDocumentFields,
-  readLicenseFieldValues,
-} from "./licenseDocumentDefinition";
 
 const LICENSE_TYPE_FIELD: VariantDocumentTypeField<"licenseType"> = {
   ariaLabel: "License type",

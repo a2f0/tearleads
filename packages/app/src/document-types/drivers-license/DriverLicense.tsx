@@ -1,3 +1,8 @@
+import {
+  DRIVER_LICENSE_ATTACHMENT_SLOTS,
+  readDriverLicenseFields,
+} from "@tearleads/app-domain/document-types/drivers-license/driverLicenseDocument";
+import type { DriverLicenseDocumentFields } from "@tearleads/app-domain/document-types/drivers-license/driverLicenseDocumentDefinition";
 import { useId } from "react";
 import type { useDocument } from "../../stores/documents/DocumentsProvider";
 import { DocumentAttachmentSlots } from "../shared/DocumentAttachmentSlots";
@@ -9,11 +14,6 @@ import {
   useStructuredDocumentEditAction,
 } from "../shared/StructuredDocument";
 import { useAttachedStructuredDocument } from "../shared/useAttachedStructuredDocument";
-import {
-  DRIVER_LICENSE_ATTACHMENT_SLOTS,
-  readDriverLicenseFields,
-} from "./driverLicenseDocument";
-import type { DriverLicenseDocumentFields } from "./driverLicenseDocumentDefinition";
 
 type DriverLicenseStructuredFieldSetter = ReturnType<
   typeof useDocument

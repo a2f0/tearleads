@@ -1,7 +1,7 @@
+import { RESERVED_ORGANIZATION_GROUP_NAMES } from "@tearleads/app-domain/utils/organizationGroupNames";
 import type { OrganizationGroupMutationResult } from "@tearleads/client-sdk";
 import type { Dispatch, SetStateAction } from "react";
 import type { useOrgManagerActions } from "../../../stores/org-manager/OrgManagerProvider";
-import { RESERVED_ORGANIZATION_GROUP_NAMES } from "../../../utils/organizationGroupNames";
 import { ORG_MANAGER_LABELS } from "../labels";
 import type { useOrgManagerRefreshers } from "../refreshers/useOrgManagerRefreshers";
 

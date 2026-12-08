@@ -9,12 +9,12 @@
     "test": "bun test src --timings=test-timings.json"
   },
   "dependencies": {
+    "@tearleads/app-domain": "workspace:*",
     "@tearleads/client-sdk": "workspace:*",
     "@tearleads/core": "workspace:*",
     "@tearleads/crypto": "workspace:*",
     "@tearleads/keepass": "workspace:*",
-    "@tearleads/matrix-secrets": "workspace:*",
-    "app": "workspace:*"
+    "@tearleads/matrix-secrets": "workspace:*"
   },
   "devDependencies": {
     "@tearleads/api": "workspace:*",

@@ -1,4 +1,5 @@
 import { spyOn } from "bun:test";
+import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "@tearleads/app-domain/document-types/projectors";
 import {
   createMemoryBlobStore,
   defaultContainerContentsPersistence,
@@ -25,7 +26,6 @@ import {
   type RenderResult,
   render,
 } from "@testing-library/react";
-import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "../../src/document-types/projectors";
 import { Search } from "../../src/mini-apps/search/Search";
 import {
   MiniAppBusProvider,

@@ -1,11 +1,11 @@
 import { afterEach, expect, test } from "bun:test";
+import type { BirthCertificateDocumentFields } from "@tearleads/app-domain/document-types/birth-certificate/birthCertificateDocumentDefinition";
 import { cleanup, fireEvent, render } from "@testing-library/react";
 import { WithWindowToolbar } from "../../../test/helpers/windowToolbarProbe";
 import {
   BirthCertificateFields,
   BirthCertificateFieldsPane,
 } from "./BirthCertificate";
-import type { BirthCertificateDocumentFields } from "./birthCertificateDocumentDefinition";
 
 afterEach(cleanup);
 const fields: BirthCertificateDocumentFields = {

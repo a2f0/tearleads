@@ -9,8 +9,11 @@
  * `SEED_RUN_TRACE_FRAGMENT` before copying a report.
  */
 
+import {
+  type ExpectedSeedFailure,
+  isSeedAbortError,
+} from "@tearleads/app-domain/providers/seed/seedSession";
 import type { SeedActionKind } from "./seedRunnerMachine";
-import { type ExpectedSeedFailure, isSeedAbortError } from "./seedSession";
 
 export const SEED_RUN_PHASES = [
   "started",

@@ -1,8 +1,8 @@
+import { getRustRuntimeViewModelClient } from "@tearleads/app-domain/utils/rustViewModels";
 import {
   ProvisionedPullEventKind,
   ProvisionedPullStatus,
 } from "@tearleads/core";
-import { getRustRuntimeViewModelClient } from "../../utils/rustViewModels";
 
 // The poll for system containers born with the organization (Trash), as an
 // explicit state machine backed by `tearleads-viewmodels`.

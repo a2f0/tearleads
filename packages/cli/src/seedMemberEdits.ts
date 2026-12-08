@@ -1,6 +1,9 @@
+import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "@tearleads/app-domain/continuity";
+import {
+  confirmDocumentSynced,
+  type SeedRun,
+} from "@tearleads/app-domain/seed";
 import type { DocumentStore } from "@tearleads/client-sdk";
-import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "app/continuity";
-import { confirmDocumentSynced, type SeedRun } from "app/seed";
 import { loadFolderTree } from "./folderTree";
 import { type CliSession, withSession } from "./session";
 

@@ -270,7 +270,7 @@ export async function auditSqliteSchema(
   );
   const appProjectorsDir = join(
     repoRoot,
-    "packages/app/src/document-projectors",
+    "packages/app-domain/src/document-projectors",
   );
   const [sdkLoaded, appLoaded] = await Promise.all([
     loadSqliteTables(repoRoot, sdkSchemaDir, "sdk"),
@@ -285,6 +285,7 @@ export async function auditSqliteSchema(
     repoRoot,
     [
       join(repoRoot, "packages/client-sdk/src"),
+      join(repoRoot, "packages/app-domain/src"),
       join(repoRoot, "packages/app/src"),
       join(repoRoot, "packages/cli/src"),
     ],

@@ -1,4 +1,8 @@
 import {
+  getRosterProfileDisplayName,
+  getRosterProfileDocumentRelinkInput,
+} from "@tearleads/app-domain/stores/org-manager/profileDocuments";
+import {
   getRosterProfileDocumentLocalId,
   type OrganizationDirectoryUser,
 } from "@tearleads/client-sdk";
@@ -15,10 +19,6 @@ import {
   useDocument,
 } from "../../../stores/documents/DocumentsProvider";
 import { useOrgManagerActions } from "../../../stores/org-manager/OrgManagerProvider";
-import {
-  getRosterProfileDisplayName,
-  getRosterProfileDocumentRelinkInput,
-} from "../../../stores/org-manager/profileDocuments";
 import { ORG_MANAGER_LABELS } from "../labels";
 import { useProfileDocumentBinding } from "../profile/profileDocumentBinding";
 import {

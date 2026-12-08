@@ -3,7 +3,7 @@ import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { initializeApiDatabase, routeApp } from "@tearleads/api/test-runtime";
-import { PASSCODE_ATTRIBUTE_VALUE_FIELD } from "app/passcode";
+import { PASSCODE_ATTRIBUTE_VALUE_FIELD } from "@tearleads/app-domain/passcode";
 import { runCli } from "./cli";
 import {
   saveTestIdentity,

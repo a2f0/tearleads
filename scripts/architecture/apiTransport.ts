@@ -15,6 +15,7 @@ export const rawNetworkPrimitivePattern =
 export const apiTransportEntryPoints = [
   packageSourcePath.app,
   packageSourcePath.appCapacitor,
+  packageSourcePath.appDomain,
   packageSourcePath.appElectrobun,
   packageSourcePath.appWeb,
   packageSourcePath.clientSdk,

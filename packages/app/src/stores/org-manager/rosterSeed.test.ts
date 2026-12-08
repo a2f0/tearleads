@@ -1,12 +1,12 @@
 import { expect, test } from "bun:test";
-import type { OrganizationGroupSummary } from "@tearleads/client-sdk";
 import {
   createGroupMembersSeed,
   isUserInGroup,
   isUserOnRoster,
   planRosterAdmission,
   seedRosterEntry,
-} from "./rosterSeed";
+} from "@tearleads/app-domain/stores/org-manager/rosterSeed";
+import type { OrganizationGroupSummary } from "@tearleads/client-sdk";
 import {
   directory,
   directoryAndGroups,

@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "@tearleads/app-domain/document-types/projectors";
 import {
   createDocumentsWorkflowRuntime,
   defaultDocumentsPersistence,
@@ -9,7 +10,6 @@ import {
 } from "@tearleads/client-sdk";
 import { createMockApiClient } from "@tearleads/test-utils";
 import { createSqlRuntimeBase } from "../../../test/helpers/createSqlRuntime";
-import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "../../document-types/projectors";
 import {
   getLocalRosterProfileDisplayNames,
   getRosterProfileBindingsByLocalId,

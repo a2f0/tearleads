@@ -1,16 +1,16 @@
 import {
+  PASSCODE_ATTRIBUTE_NAME_FIELD,
+  PASSCODE_ATTRIBUTE_VALUE_FIELD,
+  PASSCODE_DOCUMENT_KIND,
+  type PasscodeDocumentFields,
+} from "@tearleads/app-domain/passcode";
+import {
   ENV_FILE_DOCUMENT_KIND,
   ENV_FILE_NAME_FIELD,
   ENV_FILE_VARIABLE_KEY_FIELD,
   ENV_FILE_VARIABLE_VALUE_FIELD,
 } from "@tearleads/client-sdk";
 import type { MatrixSecretsOutputFile } from "@tearleads/matrix-secrets";
-import {
-  PASSCODE_ATTRIBUTE_NAME_FIELD,
-  PASSCODE_ATTRIBUTE_VALUE_FIELD,
-  PASSCODE_DOCUMENT_KIND,
-  type PasscodeDocumentFields,
-} from "app/passcode";
 import { envFileLine } from "./envFileText";
 import {
   BASE64_CONTENTS_ATTRIBUTE,

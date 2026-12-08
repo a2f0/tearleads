@@ -1,14 +1,14 @@
+import type { PasscodeDocumentFields } from "@tearleads/app-domain/document-types/passcode/passcodeDocumentDefinition";
+import { currentDateOnly } from "@tearleads/app-domain/document-types/shared/rowLogModel";
 import { MiniAppInfoSection } from "../../components/mini-app/layout/MiniAppSection";
 import { MiniAppKeyValueList } from "../../components/mini-app/tables/MiniAppKeyValueList";
 import { formatMiniAppDateTime } from "../../utils/formatMiniAppDate";
-import { currentDateOnly } from "../shared/rowLogModel";
 import { PasscodeReadRow, PasscodeSecretReadRow } from "./PasscodeValues";
 import {
   formatPasscodeExpiry,
   type PasscodeAttribute,
   passcodeAttributeLabel,
 } from "./passcodeAttributes";
-import type { PasscodeDocumentFields } from "./passcodeDocumentDefinition";
 
 /**
  * Where an imported passcode came from (KeePassX's Properties tab). Shown only

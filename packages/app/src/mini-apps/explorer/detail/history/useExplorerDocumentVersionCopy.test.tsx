@@ -1,12 +1,12 @@
 import { afterEach, expect, test } from "bun:test";
+import { AUDIO_DOCUMENT_KIND } from "@tearleads/app-domain/document-types/audio/audioDocumentDefinition";
+import { GENERIC_FILE_DOCUMENT_KIND } from "@tearleads/app-domain/document-types/generic-file/genericFileDocumentDefinition";
+import { IMAGE_DOCUMENT_KIND } from "@tearleads/app-domain/document-types/image/imageDocumentDefinition";
+import { JSON_FILE_DOCUMENT_KIND } from "@tearleads/app-domain/document-types/json-file/jsonFileDocumentDefinition";
+import { PDF_DOCUMENT_KIND } from "@tearleads/app-domain/document-types/pdf/pdfDocumentDefinition";
+import { VIDEO_DOCUMENT_KIND } from "@tearleads/app-domain/document-types/video/videoDocumentDefinition";
 import type { DocumentSummary } from "@tearleads/client-sdk";
 import { cleanup, renderHook } from "@testing-library/react";
-import { AUDIO_DOCUMENT_KIND } from "../../../../document-types/audio/audioDocumentDefinition";
-import { GENERIC_FILE_DOCUMENT_KIND } from "../../../../document-types/generic-file/genericFileDocumentDefinition";
-import { IMAGE_DOCUMENT_KIND } from "../../../../document-types/image/imageDocumentDefinition";
-import { JSON_FILE_DOCUMENT_KIND } from "../../../../document-types/json-file/jsonFileDocumentDefinition";
-import { PDF_DOCUMENT_KIND } from "../../../../document-types/pdf/pdfDocumentDefinition";
-import { VIDEO_DOCUMENT_KIND } from "../../../../document-types/video/videoDocumentDefinition";
 import type { SelfContactIdentityView } from "../../../../stores/contacts/currentSelfContactIdentityState";
 import type { DocumentVersionCopyContent } from "../../../../stores/document-history/saveDocumentVersionCopy";
 import {

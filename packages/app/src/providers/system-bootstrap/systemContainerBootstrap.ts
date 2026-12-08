@@ -1,9 +1,9 @@
+import { findUserSystemContainerNode } from "@tearleads/app-domain/stores/explorer/ExplorerSystemContainers";
+import type { UserSystemContainer } from "@tearleads/app-domain/stores/systemContainers";
 import type {
   ContainerContentsStore,
   ContainerNode,
 } from "@tearleads/client-sdk";
-import { findUserSystemContainerNode } from "../../stores/explorer/ExplorerSystemContainers";
-import type { UserSystemContainer } from "../../stores/systemContainers";
 
 function findExistingSystemContainer(
   currentOrganizationId: string | null | undefined,

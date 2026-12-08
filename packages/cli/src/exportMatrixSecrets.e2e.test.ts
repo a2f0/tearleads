@@ -4,11 +4,11 @@ import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { initializeApiDatabase, routeApp } from "@tearleads/api/test-runtime";
+import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "@tearleads/app-domain/continuity";
 import {
   type MatrixSecretsFolder,
   readMatrixSecrets,
 } from "@tearleads/matrix-secrets";
-import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "app/continuity";
 import { runCli } from "./cli";
 import {
   saveTestIdentity,

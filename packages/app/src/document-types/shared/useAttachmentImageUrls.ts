@@ -1,3 +1,4 @@
+import { isAutomaticBlobPreviewAllowed } from "@tearleads/app-domain/document-types/shared/documentAttachmentUtils";
 import type { BlobStore, DocumentAttachment } from "@tearleads/client-sdk";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTearleadsExternalValue } from "../../providers/sdk/useTearleadsSubscription";
@@ -6,7 +7,6 @@ import {
   requestPreviewRead,
   subscribePreviewReadHealth,
 } from "./attachmentPreviewReads";
-import { isAutomaticBlobPreviewAllowed } from "./documentAttachmentUtils";
 
 type AttachmentStorageKeyBySlotId = Readonly<Record<string, string>>;
 type AttachmentImageUrlBySlotId = Readonly<Record<string, string>>;

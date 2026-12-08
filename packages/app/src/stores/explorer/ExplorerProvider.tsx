@@ -1,3 +1,10 @@
+import {
+  canResolveExplorerTrashContainer,
+  findExplorerSystemNode,
+  getExplorerSystemContainerId,
+  getVisibleExplorerNodes,
+} from "@tearleads/app-domain/stores/explorer/ExplorerSystemContainers";
+import type { BuiltInSystemContainer } from "@tearleads/app-domain/stores/systemContainers";
 import type {
   ContainerContentsContextValue,
   ContainerContentsStore,
@@ -20,21 +27,14 @@ import {
 import { useTearleads } from "../../providers/sdk/TearleadsProvider";
 import { useTearleadsExternalStoreSnapshot } from "../../providers/sdk/useTearleadsSubscription";
 import { useDeviceFirstContainerContents } from "../device-first/DeviceFirstProvider";
-import type { BuiltInSystemContainer } from "../systemContainers";
 import { ensureTrashSystemContainer } from "../systemContainerTrash";
-import {
-  canResolveExplorerTrashContainer,
-  findExplorerSystemNode,
-  getExplorerSystemContainerId,
-  getVisibleExplorerNodes,
-} from "./ExplorerSystemContainers";
 import { useExplorerSystemProvisioning } from "./useExplorerSystemProvisioning";
 
 export {
   canProvisionExplorerSystemContainers,
   getExplorerSystemContainerId,
   getVisibleExplorerNodes,
-} from "./ExplorerSystemContainers";
+} from "@tearleads/app-domain/stores/explorer/ExplorerSystemContainers";
 
 interface ExplorerContextModel {
   builtInSystemContainers: ReadonlyArray<BuiltInSystemContainer>;

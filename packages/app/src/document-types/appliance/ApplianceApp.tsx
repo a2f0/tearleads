@@ -1,5 +1,5 @@
+import { applianceDocumentProjectorDefinition } from "@tearleads/app-domain/document-types/appliance/applianceDocumentDefinition";
 import { createEquipmentDocumentTypeApp } from "../shared/EquipmentDocument";
-import { applianceDocumentProjectorDefinition } from "./applianceDocumentDefinition";
 
 export const ApplianceDocumentApp = createEquipmentDocumentTypeApp(
   applianceDocumentProjectorDefinition,

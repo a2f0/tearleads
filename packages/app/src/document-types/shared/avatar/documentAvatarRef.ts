@@ -1,9 +1,9 @@
-import type { DocumentSnapshot } from "@tearleads/client-sdk";
 import {
   type DocumentPhotoSlotCapability,
   findAvatarCrop,
   findDocumentAvatar,
-} from "../documentPhotos";
+} from "@tearleads/app-domain/document-types/shared/documentPhotos";
+import type { DocumentSnapshot } from "@tearleads/client-sdk";
 
 /** The blob a list row loads to show a document's avatar. */
 export interface DocumentAvatarRef {

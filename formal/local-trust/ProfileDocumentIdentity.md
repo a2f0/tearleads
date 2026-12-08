@@ -39,24 +39,24 @@ capture and caller-generation wiring still need implementation regressions.
 ## Production mapping
 
 The app seam is
-[`profileDocumentIdentity.ts`](../../packages/app/src/stores/org-manager/profileDocumentIdentity.ts),
+[`profileDocumentIdentity.ts`](../../packages/app-domain/src/stores/org-manager/profileDocumentIdentity.ts),
 used by the factories in
-[`profileDocuments.ts`](../../packages/app/src/stores/org-manager/profileDocuments.ts).
+[`profileDocuments.ts`](../../packages/app-domain/src/stores/org-manager/profileDocuments.ts).
 The editors resolve and admit existing targets through
 [`profileDocumentBinding.ts`](../../packages/app/src/mini-apps/org-manager/profile/profileDocumentBinding.ts),
 with request-tagged completion in
 [`profileDocumentRequestMachine.ts`](../../packages/app/src/mini-apps/org-manager/profile/profileDocumentRequestMachine.ts).
 Recovery candidates come from the narrow metadata query in
-[`documentIdentityCandidates.ts`](../../packages/app/src/stores/documents/documentIdentityCandidates.ts),
+[`documentIdentityCandidates.ts`](../../packages/app-domain/src/stores/documents/documentIdentityCandidates.ts),
 not a full-record read for every document in the profile container.
 The birth transaction is
 [`createDocumentWithHistoryCheckpoint.ts`](../../packages/client-sdk/src/data/persistence/documents/internal/createDocumentWithHistoryCheckpoint.ts).
 
 | Model action or predicate | Production seam |
 | --- | --- |
-| `FinishPreferredRead`, `ResolvedIdentity` | [`resolveProfileDocumentIdentity`](../../packages/app/src/stores/org-manager/profileDocumentIdentity.ts) choosing a known pointer or persisted identity before [`deriveStableDocumentId`](../../packages/client-sdk/src/data/documents/shared/stableDocumentId.ts) |
-| `BeginLookup`, `FinishLookup` | `defaultDocumentsPersistence.findLocalIdByDocumentId`, then container-scoped recovery candidates from [`loadDocumentIdentityCandidates`](../../packages/app/src/stores/documents/documentIdentityCandidates.ts), with [`recordIdentity`](../../packages/app/src/stores/org-manager/profileDocumentIdentity.ts) validation; `resolveProfileDocumentIdentity` uses the captured runtime and checks currency after awaits |
-| `OpenExisting`, `FinishOpen` | [`createRosterProfileDocument`](../../packages/app/src/stores/org-manager/profileDocuments.ts) and [`createOrganizationProfileDocument`](../../packages/app/src/stores/org-manager/profileDocuments.ts) reopening through `Documents.open` and `ensureInitialized`, without applying creation seeds to an existing row |
+| `FinishPreferredRead`, `ResolvedIdentity` | [`resolveProfileDocumentIdentity`](../../packages/app-domain/src/stores/org-manager/profileDocumentIdentity.ts) choosing a known pointer or persisted identity before [`deriveStableDocumentId`](../../packages/client-sdk/src/data/documents/shared/stableDocumentId.ts) |
+| `BeginLookup`, `FinishLookup` | `defaultDocumentsPersistence.findLocalIdByDocumentId`, then container-scoped recovery candidates from [`loadDocumentIdentityCandidates`](../../packages/app-domain/src/stores/documents/documentIdentityCandidates.ts), with [`recordIdentity`](../../packages/app-domain/src/stores/org-manager/profileDocumentIdentity.ts) validation; `resolveProfileDocumentIdentity` uses the captured runtime and checks currency after awaits |
+| `OpenExisting`, `FinishOpen` | [`createRosterProfileDocument`](../../packages/app-domain/src/stores/org-manager/profileDocuments.ts) and [`createOrganizationProfileDocument`](../../packages/app-domain/src/stores/org-manager/profileDocuments.ts) reopening through `Documents.open` and `ensureInitialized`, without applying creation seeds to an existing row |
 | `ExplicitPointerNeverCreates` | [`RosterProfileEditor`](../../packages/app/src/mini-apps/org-manager/directory/RosterProfileEditor.tsx) and [`OrganizationProfileEditor`](../../packages/app/src/mini-apps/org-manager/organization/OrganizationProfileEditor.tsx) use [`useProfileDocumentBinding`](../../packages/app/src/mini-apps/org-manager/profile/profileDocumentBinding.ts); [`resolveBinding`](../../packages/app/src/mini-apps/org-manager/profile/profileDocumentBinding.ts) accepts only an existing identity before mounting [`DocumentsProvider`](../../packages/app/src/stores/documents/DocumentsProvider.tsx) |
 | `AttemptBirth` | [`createStoredDocumentWithHistoryCheckpoint`](../../packages/client-sdk/src/data/persistence/documents/internal/createDocumentWithHistoryCheckpoint.ts) and [`classifyExistingBirth`](../../packages/client-sdk/src/data/persistence/documents/internal/createDocumentWithHistoryCheckpoint.ts) refusing a remote-alias birth under [`runSerializedSqlMutation`](../../packages/client-sdk/src/data/sqlite/sqlExec.ts); concurrent same-local winner restoration is outside this bound |
 | `Discover` | [`upsertDiscoveredDocumentWithExec`](../../packages/client-sdk/src/data/persistence/documents/internal/discoveredDocumentUpsert.ts), [`nextDiscoveredDocument`](../../packages/client-sdk/src/data/persistence/documents/internal/discoveredDocumentUpsert.ts), and [`loadPendingCreateSummary`](../../packages/client-sdk/src/data/persistence/documents/internal/pendingCreateAdoption.ts) retaining the existing local row or deferring a pending birth |

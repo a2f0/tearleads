@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "@tearleads/app-domain/document-types/projectors";
 import {
   type BackupSecurityIncidentRecorder,
   backfillDocumentCalendarIndex,
@@ -20,7 +21,6 @@ import {
   exportFullHistorySnapshot,
 } from "@tearleads/loro";
 import { createTestExecSql } from "@tearleads/test-utils";
-import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "../../document-types/projectors";
 import { dumpDatabaseCharacteristics } from "./dumpDatabaseCharacteristics";
 
 const unexpectedSecurityIncidents: BackupSecurityIncidentRecorder = {

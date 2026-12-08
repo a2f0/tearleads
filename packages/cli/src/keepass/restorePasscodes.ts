@@ -1,5 +1,5 @@
+import { PASSCODE_DOCUMENT_KIND } from "@tearleads/app-domain/passcode";
 import type { KeepassGroup } from "@tearleads/keepass";
-import { PASSCODE_DOCUMENT_KIND } from "app/passcode";
 import { createRestoredDocuments } from "../restoreDocuments";
 import type { RestoredFolder } from "../restoreFolders";
 import type { CliSession } from "../session";

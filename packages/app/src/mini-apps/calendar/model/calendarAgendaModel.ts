@@ -1,16 +1,16 @@
-import {
-  type CalendarItemRow,
-  type DocumentCalendarRecurrence,
-  isValidIsoCalendarDate,
-} from "@tearleads/client-sdk";
-import { resolveCalendarItemColorCssVar } from "../../../document-types/calendar/calendarColors";
+import { resolveCalendarItemColorCssVar } from "@tearleads/app-domain/document-types/calendar/calendarColors";
 import {
   addDaysIso,
   addMonthsAnchoredIso,
   type CalendarOccurrence,
   diffDaysIso,
   expandCalendarOccurrences,
-} from "../../../document-types/calendar/calendarRecurrence";
+} from "@tearleads/app-domain/document-types/calendar/calendarRecurrence";
+import {
+  type CalendarItemRow,
+  type DocumentCalendarRecurrence,
+  isValidIsoCalendarDate,
+} from "@tearleads/client-sdk";
 import {
   addDaysClampedIso,
   clampIsoDate,

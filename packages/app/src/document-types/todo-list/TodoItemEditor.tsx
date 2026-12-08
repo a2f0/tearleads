@@ -1,3 +1,11 @@
+import {
+  TODO_ITEM_FIELDS,
+  TODO_PRIORITY_OPTIONS,
+} from "@tearleads/app-domain/document-types/todo-list/todoItemFields";
+import {
+  addTodoDays,
+  TODO_REPEAT_OPTIONS,
+} from "@tearleads/app-domain/document-types/todo-list/todoRecurrence";
 import { type KeyboardEvent, type ReactNode, useId } from "react";
 import { TrashIcon } from "../../components/icons/themedIcons";
 import { MiniAppSelectMenu } from "../../components/mini-app/controls/MiniAppSelectMenu";
@@ -11,9 +19,7 @@ import {
 import { TodoQuickAdd } from "./TodoQuickAdd";
 import type { TodoAssigneeRoster } from "./todoAssignees";
 import { todoRepeatPatch } from "./todoItemActions";
-import { TODO_ITEM_FIELDS, TODO_PRIORITY_OPTIONS } from "./todoItemFields";
 import type { TodoItem } from "./todoItems";
-import { addTodoDays, TODO_REPEAT_OPTIONS } from "./todoRecurrence";
 
 export interface TodoItemEditorProps {
   readonly assignees: TodoAssigneeRoster;

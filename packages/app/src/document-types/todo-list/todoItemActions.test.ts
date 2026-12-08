@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { TODO_ITEM_FIELDS } from "@tearleads/app-domain/document-types/todo-list/todoItemFields";
 import {
   planAddItem,
   planClearCompleted,
@@ -10,7 +11,6 @@ import {
   todoParentCandidates,
   todoRepeatPatch,
 } from "./todoItemActions";
-import { TODO_ITEM_FIELDS } from "./todoItemFields";
 import { todoModel, todoRow } from "./todoRows.testUtils";
 
 // Saturday 2026-11-28, mid-morning local time.

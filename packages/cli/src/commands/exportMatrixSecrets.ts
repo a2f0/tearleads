@@ -1,4 +1,6 @@
 import { resolve } from "node:path";
+import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "@tearleads/app-domain/continuity";
+import { resolveSeedAccount } from "@tearleads/app-domain/seed";
 import type { ContainerNode } from "@tearleads/client-sdk";
 import {
   checkMatrixSecretsTarget,
@@ -6,8 +8,6 @@ import {
   type MatrixSecretsOutputFolder,
   writeMatrixSecrets,
 } from "@tearleads/matrix-secrets";
-import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "app/continuity";
-import { resolveSeedAccount } from "app/seed";
 import type { CommandInput, MatrixSecretsExportOptions } from "../cliContext";
 import {
   type SecretDocument,

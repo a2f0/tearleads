@@ -1,9 +1,9 @@
+import { CONTACTS_CONTAINER_NAME } from "@tearleads/app-domain/stores/systemContainers";
 import type {
   ContainerNode,
   ContainerShareAccessLevel,
 } from "@tearleads/client-sdk";
 import { deriveOrganizationTrashSystemSlot } from "@tearleads/crypto";
-import { CONTACTS_CONTAINER_NAME } from "../../../stores/systemContainers";
 
 /** A container this user can reach whose parent they cannot. */
 export interface SharedFolder {

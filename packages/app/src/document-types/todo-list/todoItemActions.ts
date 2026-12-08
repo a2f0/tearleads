@@ -1,15 +1,18 @@
-import { TODO_ITEM_FIELDS } from "./todoItemFields";
+import { TODO_ITEM_FIELDS } from "@tearleads/app-domain/document-types/todo-list/todoItemFields";
+import {
+  compareOrderKeys,
+  orderKeyBetween,
+  planOrderPlacement,
+} from "@tearleads/app-domain/document-types/todo-list/todoOrder";
+import {
+  localDateOnly,
+  nextTodoOccurrence,
+} from "@tearleads/app-domain/document-types/todo-list/todoRecurrence";
 import {
   compareManualOrder,
   type TodoItem,
   type TodoListModel,
 } from "./todoItems";
-import {
-  compareOrderKeys,
-  orderKeyBetween,
-  planOrderPlacement,
-} from "./todoOrder";
-import { localDateOnly, nextTodoOccurrence } from "./todoRecurrence";
 
 // Each user action is planned as plain row writes against the current model,
 // so the rules (what completing a parent does, where a moved item lands) are

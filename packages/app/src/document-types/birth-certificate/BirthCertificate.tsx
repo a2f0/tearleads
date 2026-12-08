@@ -1,3 +1,11 @@
+import {
+  BIRTH_CERTIFICATE_ATTACHMENT_SLOTS,
+  readBirthCertificateFields,
+} from "@tearleads/app-domain/document-types/birth-certificate/birthCertificateDocument";
+import {
+  BIRTH_CERTIFICATE_DOCUMENT_KIND,
+  type BirthCertificateDocumentFields,
+} from "@tearleads/app-domain/document-types/birth-certificate/birthCertificateDocumentDefinition";
 import type { DocumentContextValue } from "@tearleads/client-sdk";
 import { useId } from "react";
 import { DocumentAttachmentSlots } from "../shared/DocumentAttachmentSlots";
@@ -9,14 +17,6 @@ import {
   useStructuredDocumentEditAction,
 } from "../shared/StructuredDocument";
 import { useAttachedStructuredDocument } from "../shared/useAttachedStructuredDocument";
-import {
-  BIRTH_CERTIFICATE_ATTACHMENT_SLOTS,
-  readBirthCertificateFields,
-} from "./birthCertificateDocument";
-import {
-  BIRTH_CERTIFICATE_DOCUMENT_KIND,
-  type BirthCertificateDocumentFields,
-} from "./birthCertificateDocumentDefinition";
 
 const FIELDS: ReadonlyArray<{
   key: keyof BirthCertificateDocumentFields;

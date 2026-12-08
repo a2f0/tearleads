@@ -1,4 +1,6 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
+import { findExplorerSystemNode } from "@tearleads/app-domain/stores/explorer/ExplorerSystemContainers";
+import { allUserSystemContainerSlots } from "@tearleads/app-domain/stores/systemContainers";
 import { defaultDocumentsPersistence } from "@tearleads/client-sdk";
 import { versionVectorsEqual } from "@tearleads/loro";
 import { act, waitFor } from "@testing-library/react";
@@ -37,8 +39,6 @@ import {
   getOrCreateContactsStoreForRuntime,
 } from "../../../stores/contacts/useContactsStoreForContainer";
 import { useDeviceFirstContainerContents } from "../../../stores/device-first/DeviceFirstProvider";
-import { findExplorerSystemNode } from "../../../stores/explorer/ExplorerSystemContainers";
-import { allUserSystemContainerSlots } from "../../../stores/systemContainers";
 import { type PaneSide, usePaneSide } from "../dual-pane";
 import { PaneProvider } from "../runtime/PaneProvider";
 

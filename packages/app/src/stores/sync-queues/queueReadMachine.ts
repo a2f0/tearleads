@@ -1,9 +1,9 @@
+import { getRustSliceViewModelClient } from "@tearleads/app-domain/utils/rustViewModels";
 import {
   QueueItemsSource,
   QueueReadEventKind,
   QueueReadStatus,
 } from "@tearleads/core";
-import { getRustSliceViewModelClient } from "../../utils/rustViewModels";
 
 /**
  * One of the SDK's durable queues (writes or downloads) as a queue-read store

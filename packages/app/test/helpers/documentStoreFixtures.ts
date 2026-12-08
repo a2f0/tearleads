@@ -1,3 +1,4 @@
+import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "@tearleads/app-domain/document-types/projectors";
 import type { DocumentsRuntime } from "@tearleads/client-sdk";
 import {
   createDocumentsWorkflowRuntime,
@@ -6,7 +7,6 @@ import {
   type PendingUpdateInsert,
 } from "@tearleads/client-sdk";
 import { createMockApiClient } from "@tearleads/test-utils";
-import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "../../src/document-types/projectors";
 import { createMemoryPullContinuationPersistence } from "./document-store/documentPullContinuationPersistence";
 import {
   enqueueMemoryPendingUpdate,

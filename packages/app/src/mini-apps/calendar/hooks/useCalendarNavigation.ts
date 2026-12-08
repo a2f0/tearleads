@@ -1,3 +1,4 @@
+import { localTodayIso } from "@tearleads/app-domain/document-types/calendar/calendarRecurrence";
 import {
   type Dispatch,
   useCallback,
@@ -5,7 +6,6 @@ import {
   useReducer,
   useState,
 } from "react";
-import { localTodayIso } from "../../../document-types/calendar/calendarRecurrence";
 import {
   type CalendarAgendaEvent,
   createInitialCalendarAgendaState,

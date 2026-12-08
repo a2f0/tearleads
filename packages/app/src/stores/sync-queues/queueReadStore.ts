@@ -1,9 +1,9 @@
-import { SliceId } from "@tearleads/core";
 import {
   createRustSliceStore,
   getSharedAppViewModelHub,
   type VersionedSliceSnapshot,
-} from "../../utils/rustViewModels";
+} from "@tearleads/app-domain/utils/rustViewModels";
+import { SliceId } from "@tearleads/core";
 import { unknownErrorMessage } from "../../utils/unknownErrorMessage";
 import {
   IDLE_QUEUE_READ_LOOP,

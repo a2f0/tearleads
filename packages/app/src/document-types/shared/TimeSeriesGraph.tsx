@@ -1,10 +1,10 @@
-import { useEffect, useId, useRef, useState } from "react";
-import { TimeSeriesPlot } from "./TimeSeriesPlot";
 import {
   prepareTimeSeries,
   type TimeSeries,
   timeSeriesBounds,
-} from "./timeSeriesGraphData";
+} from "@tearleads/app-domain/document-types/shared/timeSeriesGraphData";
+import { useEffect, useId, useRef, useState } from "react";
+import { TimeSeriesPlot } from "./TimeSeriesPlot";
 import "./TimeSeriesGraph.css";
 
 interface TimeSeriesGraphProps {

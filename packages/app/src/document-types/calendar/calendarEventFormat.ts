@@ -1,5 +1,8 @@
-import type { CalendarEventRecord } from "./calendarEventFields";
-import { addDaysIso, expandCalendarOccurrences } from "./calendarRecurrence";
+import type { CalendarEventRecord } from "@tearleads/app-domain/document-types/calendar/calendarEventFields";
+import {
+  addDaysIso,
+  expandCalendarOccurrences,
+} from "@tearleads/app-domain/document-types/calendar/calendarRecurrence";
 
 function formatEventTimePart(event: CalendarEventRecord): string {
   if (event.allDay) return "All day";

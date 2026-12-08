@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
+import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "@tearleads/app-domain/continuity";
 import { projectStoredDocumentState } from "@tearleads/client-sdk";
 import { createDocument } from "@tearleads/loro";
-import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "app/continuity";
 import {
   checkDocument,
   checkSeedRoots,
