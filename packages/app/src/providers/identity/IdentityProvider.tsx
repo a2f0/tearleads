@@ -1,5 +1,4 @@
 import type {
-  FinishDevicePairingOptions,
   FinishDevicePairingOutcome,
   IdentitySnapshot,
   RecoverWithSeedPhraseOptions,
@@ -47,13 +46,18 @@ import {
   useSwitchLocalIdentity,
 } from "./localIdentitySwitching";
 import { useDestroyKey } from "./useDestroyKey";
-import { useDevicePairingAndRecoveryActions } from "./useDevicePairingAndRecoveryActions";
+import {
+  type CompleteDevicePairingOptions,
+  useDevicePairingAndRecoveryActions,
+} from "./useDevicePairingAndRecoveryActions";
+
+export type { CompleteDevicePairingOptions };
 
 export interface IdentityContextValue {
   completeDevicePairing: (
     pairingId: string,
     signingFingerprint: string,
-    options?: FinishDevicePairingOptions,
+    options?: CompleteDevicePairingOptions,
   ) => Promise<FinishDevicePairingOutcome>;
   createIdentity: () => Promise<boolean>;
   encapsulationKeyPair: EncapsulationKeyPair | null;
@@ -203,10 +207,15 @@ function useIdentityProviderActions(input: IdentityProviderActionsInput) {
   const restoreSeedPhrase = useRestoreSeedPhrase({ restoreKeyPackage });
   const { completeDevicePairing, recoverWithSeedPhrase } =
     useDevicePairingAndRecoveryActions({
+      clearDatabase: input.clearDatabaseForIdentitySwitch,
       ensureIdentityDatabaseReady,
       generationIdRef,
       generationInFlight,
+      localPersistence,
+      onIdentitiesChanged,
       persistLocalIdentity,
+      persistSessionBeforeIdentityTransition:
+        input.persistSessionBeforeIdentityTransition,
       setTransitionInFlight: input.setTransitionInFlight,
       tearleads,
       transitionInFlightRef: input.transitionInFlightRef,
