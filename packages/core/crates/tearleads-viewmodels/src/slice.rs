@@ -80,6 +80,13 @@ impl SliceId {
             Self::SystemMonitor => "system-monitor",
         }
     }
+
+    /// Parses a canonical slice key emitted by
+    /// [`tearleads_client::execution::HostEffect::InvalidateSlices`].
+    #[must_use]
+    pub fn parse_key(key: &str) -> Option<Self> {
+        Self::ALL.iter().copied().find(|slice| slice.key() == key)
+    }
 }
 
 /// Monotonic per-slice revision counter used by `useSyncExternalStore`,
