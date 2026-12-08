@@ -51,7 +51,25 @@ export const SYNC_REFUSAL_CODES = [
 
 export type SyncRefusalCode = (typeof SYNC_REFUSAL_CODES)[number];
 
+function parseSyncAttentionCategory(value: string): SyncAttentionCategory {
+  for (const category of SYNC_ATTENTION_CATEGORIES) {
+    if (category === value) return category;
+  }
+  throw new Error(
+    `@tearleads/core returned unknown sync attention category: ${value}`,
+  );
+}
+
 const SYNC_REFUSAL_CODE_SET: ReadonlySet<string> = new Set(SYNC_REFUSAL_CODES);
+
+function requireSyncRefusalCode(value: string): SyncRefusalCode {
+  for (const code of SYNC_REFUSAL_CODES) {
+    if (code === value) return code;
+  }
+  throw new Error(
+    `@tearleads/core returned unknown sync refusal code: ${value}`,
+  );
+}
 
 interface CachedRefusalClassification {
   readonly category: SyncAttentionCategory;
@@ -78,7 +96,7 @@ function readRefusalClassification(
     throw new Error(`@tearleads/core refused sync refusal code: ${code}`);
   }
   const entry: CachedRefusalClassification = {
-    category: response.attentionCategory as SyncAttentionCategory,
+    category: parseSyncAttentionCategory(response.attentionCategory),
     priority: response.priority,
   };
   refusalClassificationCache.set(code, entry);
@@ -200,5 +218,5 @@ export function classifySyncSubmitRefusal(
     message: failure.message,
     status: failure.status ?? 0,
   });
-  return response.refusalCode as SyncRefusalCode;
+  return requireSyncRefusalCode(response.refusalCode);
 }

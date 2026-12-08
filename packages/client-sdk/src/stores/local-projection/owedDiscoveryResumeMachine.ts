@@ -71,14 +71,22 @@ export function transitionOwedDiscoveryResume(
   switch (response.status) {
     case OwedDiscoveryResumeStatus.AWAITING_HYDRATION:
       return { resume: response.resume, state: INITIAL_OWED_DISCOVERY_RESUME };
-    case OwedDiscoveryResumeStatus.AWAITING_ACKNOWLEDGEMENT:
+    case OwedDiscoveryResumeStatus.AWAITING_ACKNOWLEDGEMENT: {
+      const attempt = Number(response.attempt);
+      if (
+        state.status === "awaiting-acknowledgement" &&
+        state.attempt === attempt
+      ) {
+        return { resume: response.resume, state };
+      }
       return {
         resume: response.resume,
         state: {
-          attempt: Number(response.attempt),
+          attempt,
           status: "awaiting-acknowledgement",
         },
       };
+    }
     default:
       return { resume: response.resume, state: DONE };
   }
