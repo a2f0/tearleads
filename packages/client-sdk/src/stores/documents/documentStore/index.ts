@@ -23,6 +23,10 @@ import {
   forwardDocumentStoreLoadedRecord,
   registerDocumentStoreLoadedRecord,
 } from "../savedElsewhere";
+import {
+  forwardDocumentStoreScopeSignals,
+  registerDocumentStoreScopeSignals,
+} from "../scopeSignals";
 import type {
   DocumentAttachmentUpload,
   DocumentStore,
@@ -34,6 +38,7 @@ import {
   attachFilesToDocumentStore,
   replaceAttachmentInDocumentStore,
 } from "./attachments";
+import { awaitsAttachmentCopy } from "./attachments/attachmentHydration";
 import { removeAttachmentFromDocumentStore } from "./attachments/attachmentRemoval";
 import { checkHeldAttachmentCopies } from "./attachments/heldCopyCheckRun";
 import {
@@ -65,6 +70,7 @@ import { describeLoadedDocumentRecord } from "./sync/loadedRecord";
 import {
   refreshDocumentStoreSyncLane,
   requestRemoteDocumentStoreSync,
+  syncDocumentStoreScopeConnection,
   updateDocumentStoreRuntime,
 } from "./sync/storeRuntime";
 import {
@@ -77,6 +83,7 @@ import {
   isDocumentStoreRemoteSyncRequestGenerationCurrent,
   registerDocumentStoreRemoteSyncWaiter,
 } from "./sync/syncGeneration";
+import { handleDocumentRemoteEvents } from "./sync/syncRemoteSignals";
 
 export {
   discardRegisteredDocumentLocalState,
@@ -198,6 +205,32 @@ function registerBackingStoreHooks(input: {
   registerDocumentStoreLoadedRecord(input.store, () =>
     describeLoadedDocumentRecord(input.state),
   );
+  const scheduleLiveSync = () => input.withLiveSyncLane(input.scheduleSync);
+  registerDocumentStoreScopeSignals(input.store, {
+    awaitsAttachmentCopy: () =>
+      input.state.runtime.infra.dbStatus === "ready" &&
+      input.state.startupProbe.status !== "onDemand" &&
+      !input.state.relinkedElsewhere &&
+      input.state.record?.documentId !== null &&
+      input.state.record?.documentId !== undefined &&
+      awaitsAttachmentCopy(input.state),
+    deliverRemoteEvents: (events) => {
+      if (
+        input.state.runtime.infra.dbStatus !== "ready" ||
+        input.state.startupProbe.status === "onDemand"
+      ) {
+        return;
+      }
+      handleDocumentRemoteEvents(input.state, scheduleLiveSync, events);
+    },
+    syncConnection: (connection) => {
+      syncDocumentStoreScopeConnection(
+        input.state,
+        scheduleLiveSync,
+        connection,
+      );
+    },
+  });
   registerDocumentStoreLocalCopyHooks(input.store, {
     discardLocalCopy: (target) =>
       teardownDocumentStoreLocalCopy(input.state, target),
@@ -354,6 +387,7 @@ export function createDocumentStore(
   const facade = createDocumentStoreFacade(backingStore);
   forwardDocumentStoreOpenJoin(facade, backingStore);
   forwardDocumentStoreLoadedRecord(facade, backingStore);
+  forwardDocumentStoreScopeSignals(facade, backingStore);
   forwardDocumentStoreLocalCopyHooks(facade, backingStore);
   return facade;
 }

@@ -31,6 +31,21 @@ import { handleDocumentRemoteEvents } from "./syncRemoteSignals";
  * remote probe a new connection owes it.
  */
 
+/**
+ * Highest server-events connection generation observed by each store in its
+ * current domain scope. Monotonic within a scope so a stale runtime push from
+ * an older render never rewinds the generation and replays a reconnect probe.
+ */
+const lastConnectionGenerations = new WeakMap<DocumentStoreState, number>();
+
+function readLastConnectionGeneration(state: DocumentStoreState): number {
+  return (
+    lastConnectionGenerations.get(state) ??
+    state.runtime.state.serverEventsConnectionGeneration ??
+    0
+  );
+}
+
 export function refreshDocumentStoreSyncLane(
   state: DocumentStoreState,
   force = false,
@@ -55,11 +70,21 @@ export function updateDocumentStoreRuntime(
   scheduleSync: () => void,
 ) {
   const previousRuntime = state.runtime;
-  const serverEventsReconnected =
-    (nextRuntime.state.serverEventsConnectionGeneration ?? 0) >
-    (previousRuntime.state.serverEventsConnectionGeneration ?? 0);
   const domainScopeChanged =
     previousRuntime.state.domainScope !== nextRuntime.state.domainScope;
+  const nextConnectionGeneration =
+    nextRuntime.state.serverEventsConnectionGeneration ?? 0;
+  const previousConnectionGeneration = domainScopeChanged
+    ? (previousRuntime.state.serverEventsConnectionGeneration ?? 0)
+    : readLastConnectionGeneration(state);
+  const serverEventsReconnected =
+    nextConnectionGeneration > previousConnectionGeneration;
+  lastConnectionGenerations.set(
+    state,
+    domainScopeChanged
+      ? nextConnectionGeneration
+      : Math.max(previousConnectionGeneration, nextConnectionGeneration),
+  );
   const projectionKeyRuntimeChanged = didDocumentProjectionKeyRuntimeChange(
     previousRuntime,
     nextRuntime,
@@ -75,6 +100,7 @@ export function updateDocumentStoreRuntime(
   observeDocumentListingHints(state);
   refreshDocumentStoreSyncLane(state, domainScopeChanged);
   if (domainScopeChanged) {
+    state.lastEventCount = 0;
     state.locallyAcceptedUpdateIds = new Set();
     state.remoteUpdatePending = false;
     state.writerProjection = null;
@@ -84,7 +110,10 @@ export function updateDocumentStoreRuntime(
     if (state.snapshot.ready || state.initialized || state.initializePromise) {
       resetDocumentStore(state);
     }
-    state.lastEventCount = nextRuntime.state.events.length;
+    state.lastEventCount = Math.max(
+      state.lastEventCount,
+      nextRuntime.state.events.length,
+    );
     return;
   }
 
@@ -144,4 +173,56 @@ export function requestRemoteDocumentStoreSync(
   const signalSequence = markDocumentStoreRemoteSyncPending(state, owner);
   scheduleSync();
   return signalSequence;
+}
+
+/**
+ * Keeps a background-primed store's connection-attempt state current without
+ * requiring a mounted view to push full runtimes:
+ * - While still initializing, refreshes the pending attempt and generation so
+ *   `loadDocumentStoreStartupProbe` never defers onto a finished attempt.
+ * - Once loaded with a deferred startup probe, settles that probe when the
+ *   attempt ends or acknowledges.
+ * Ready stores without a deferred probe are left untouched so mounted views
+ * keep their own reconnect handling and catch-up handles background stores.
+ */
+export function syncDocumentStoreScopeConnection(
+  state: DocumentStoreState,
+  scheduleSync: () => void,
+  connection: {
+    readonly connectionGeneration: number;
+    readonly pendingConnectAttempt: number | undefined;
+  },
+): void {
+  if (
+    state.runtime.infra.dbStatus !== "ready" ||
+    state.startupProbe.status === "onDemand"
+  ) {
+    return;
+  }
+  if (state.snapshot.ready && state.startupProbe.status !== "deferred") {
+    return;
+  }
+
+  const previousConnectionGeneration = readLastConnectionGeneration(state);
+  const nextConnectionGeneration = Math.max(
+    previousConnectionGeneration,
+    connection.connectionGeneration,
+  );
+  const serverEventsReconnected =
+    connection.connectionGeneration > previousConnectionGeneration;
+  lastConnectionGenerations.set(state, nextConnectionGeneration);
+  state.runtime = {
+    ...state.runtime,
+    state: {
+      ...state.runtime.state,
+      serverEventsConnectionGeneration: nextConnectionGeneration,
+      serverEventsPendingConnectAttempt: connection.pendingConnectAttempt,
+    },
+  };
+  if (state.snapshot.ready) {
+    settleReadyStoreConnection(state, scheduleSync, {
+      regainedSyncPrerequisites: false,
+      serverEventsReconnected,
+    });
+  }
 }

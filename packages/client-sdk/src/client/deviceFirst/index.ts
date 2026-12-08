@@ -43,10 +43,8 @@ import {
 import { discoverContainerDocumentLanesForRuntime } from "../containerContents/documentDiscovery";
 import type { InternalRuntime } from "../runtime/workflowRuntime";
 import { createConnectionStatusNotifier } from "./connectionStatusNotifier";
-import {
-  type DiscoveredDocumentPrimerHost,
-  startDiscoveredDocumentPrimer,
-} from "./discoveredDocumentPrimer";
+import { startDiscoveredDocumentPrimer } from "./discoveredDocumentPrimer";
+import { createDiscoveredDocumentPrimerHost } from "./discoveredDocumentPrimerHost";
 import { createDocumentIndexes, type DocumentIndexes } from "./documentIndexes";
 import { createDocumentIndexesHost } from "./documentIndexesHost";
 import {
@@ -56,6 +54,7 @@ import {
   listReconcilableContainerIds,
 } from "./listingCoverageHost";
 import { createReconciledDocumentContentPuller } from "./reconciledDocumentContentPull";
+import { startScopeDocumentSignals } from "./scopeDocumentSignals";
 
 export type { LocalProjectionView } from "../../stores/local-projection";
 export type {
@@ -111,6 +110,7 @@ interface DeviceFirstScopeEntry {
   disposeDocumentIndexes: () => void;
   removeListingAuthority: () => void;
   stopDocumentPrimer: () => void;
+  stopScopeDocumentSignals: () => void;
   unsubscribeCoordinatorDisposal: () => void;
   unsubscribePersistedDocumentDeletions: () => void;
   unsubscribePersistedDocuments: () => void;
@@ -126,6 +126,7 @@ function stopScopeEntry(entry: DeviceFirstScopeEntry): void {
   entry.disconnectReconciliationTriggers();
   entry.removeListingAuthority();
   entry.stopDocumentPrimer();
+  entry.stopScopeDocumentSignals();
   entry.unsubscribePersistedDocumentDeletions();
   entry.unsubscribePersistedDocuments();
 }
@@ -179,51 +180,6 @@ function createInitialDocumentProbeHost(
         .util.log(
           `Initial document hydration probe requested ${requestedCount} syncs`,
         );
-    },
-  };
-}
-
-/**
- * Binds the discovered-document primer to one scope: it primes only while
- * this scope's runtime can sync, and honors the scope's organization pauses.
- */
-function createDiscoveredDocumentPrimerHost(input: {
-  readonly containerContents: ContainerContents;
-  readonly domainScope: DomainScope;
-  readonly runtimeService: InternalRuntime;
-  readonly store: LocalProjectionStore;
-}): DiscoveredDocumentPrimerHost {
-  const { containerContents, domainScope, runtimeService, store } = input;
-  const syncPauses = getOrCreateOrganizationSyncPauses(domainScope);
-  return {
-    projection: store,
-    canPrime: () => {
-      const runtime = runtimeService.workflowInput();
-      return (
-        runtime.state.domainScope === domainScope &&
-        runtime.infra.dbStatus === "ready" &&
-        runtime.auth.isAuthenticated &&
-        runtime.state.online
-      );
-    },
-    loadSyncPauses: () =>
-      syncPauses.load(runtimeService.workflowInput().infra.execSql),
-    isContainerPaused: (container) => syncPauses.isContainerPaused(container),
-    subscribeToSyncPauses: (listener) => syncPauses.subscribe(listener),
-    openDocuments: (targets) => {
-      const documentLinks = containerContents.documentLinks();
-      for (const target of targets) {
-        try {
-          documentLinks.openDocument(target);
-        } catch (error) {
-          // One store that cannot open must not keep the rest from syncing.
-          logReconciliationFailure(
-            createDeviceFirstWorkflowRuntime(runtimeService),
-            "Failed to open a discovered document for background sync",
-            error,
-          );
-        }
-      }
     },
   };
 }
@@ -377,6 +333,11 @@ class DeviceFirstService implements DeviceFirst {
           store,
         }),
       ),
+      stopScopeDocumentSignals: startScopeDocumentSignals({
+        domainScope,
+        runtimeService: this.runtimeService,
+        subscribeToRuntime: connectionStatus.subscribe,
+      }),
       unsubscribeCoordinatorDisposal: () => undefined,
       unsubscribePersistedDocumentDeletions:
         subscribeToPersistedDocumentDeletions(domainScope, (localId) => {
