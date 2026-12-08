@@ -1,4 +1,4 @@
-import { type RefObject, useEffect, useState } from "react";
+import { type RefObject, useLayoutEffect, useState } from "react";
 
 /**
  * The part of the launcher sheet's container left visible above a software
@@ -51,7 +51,9 @@ export function useSheetKeyboardArea(
 ): SheetKeyboardArea | null {
   const [area, setArea] = useState<SheetKeyboardArea | null>(null);
 
-  useEffect(() => {
+  // Measured before paint, so a sheet raised for the keyboard never draws a
+  // frame at the stylesheet's unmeasured fallbacks.
+  useLayoutEffect(() => {
     const sheet = sheetRef.current;
     if (!enabled || !sheet) {
       setArea(null);

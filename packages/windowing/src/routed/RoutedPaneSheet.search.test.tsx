@@ -43,11 +43,20 @@ test("the launcher opens focused on a search that filters its tiles", () => {
   expect(document.activeElement).toBe(search);
   expect(tileLabels(sheet)).toEqual(["Explorer", "Contacts", "Notes"]);
 
+  // The search holds the height the sheet had when it began, not the
+  // shorter one its narrowed matches leave.
+  const setSheetHeight = (height: number) =>
+    Object.defineProperty(sheet, "offsetHeight", {
+      configurable: true,
+      value: height,
+    });
+  setSheetHeight(420);
   fireEvent.change(search, { target: { value: "n" } });
   expect(tileLabels(sheet)).toEqual(["Notes", "Contacts"]);
-  // The search holds the height the sheet had when it began.
+  setSheetHeight(160);
+  fireEvent.change(search, { target: { value: "no" } });
   expect(sheet.style.getPropertyValue("--routed-sheet-locked-height")).toBe(
-    `${sheet.offsetHeight}px`,
+    "420px",
   );
   const first = sheet.querySelector(".routed-pane-sheet-tile");
   expect(first?.getAttribute("data-default-match")).toBe("true");
