@@ -25,7 +25,7 @@ export function syntheticContinuitySpec() {
     groups: [{ members: ["elena"], name: "Family" }],
     identitySeedPhrase: createIdentitySeedPhrase(),
     notes: [{ text: "Welcome Note\nSeeded in the browser." }],
-    schemaVersion: 7,
+    schemaVersion: 8,
   };
 }
 

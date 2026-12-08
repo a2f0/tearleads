@@ -16,7 +16,7 @@ async function fixture() {
   await mkdir(join(root, "tearleads"));
   const contents = {
     "seed.json": JSON.stringify({
-      schemaVersion: 7,
+      schemaVersion: 8,
       identitySeedPhrase: "fixture",
       contacts: [
         {
@@ -108,7 +108,7 @@ test("loadContinuityAssetsFromReader verifies bytes without filesystem access", 
   const raw: Record<string, Uint8Array<ArrayBuffer>> = {
     "tearleads/seed.json": encoder.encode(
       JSON.stringify({
-        schemaVersion: 7,
+        schemaVersion: 8,
         identitySeedPhrase: "fixture",
         contacts: [
           {

@@ -496,7 +496,7 @@
     },
   },
   "catalog": {
-    "@a2f0/continuity": "github:a2f0/continuity#0816c7f0e4cfa93075b15ba21777e9da5b52e45f",
+    "@a2f0/continuity": "github:a2f0/continuity#c614c5aa8d24f0f5d428850546b6ea6fd26f150e",
     "@types/bun": "1.4.3",
     "@types/invariant": "2.2.37",
     "ajv": "8.20.0",
@@ -522,7 +522,7 @@
   "packages": {
     "@a2f0/agent-tool": ["@a2f0/agent-tool@0.1.90", "", { "dependencies": { "@resvg/resvg-wasm": "2.6.2" }, "bin": { "agent-tool": "src/index.ts" } }, "sha512-/robitAEdDcxFm8TBcZHcHs5H71XgUKmbkr80BLZ0STTidIY89J0yyBLWjkVIdWFV8lnDDApmDGnHhNUM1qubA=="],
 
-    "@a2f0/continuity": ["@a2f0/continuity@github:a2f0/continuity#0816c7f", {}, "a2f0-continuity-0816c7f", "sha512-8C8EX5J6R3cm/aHfyERku0VDFYNvnvSsugfcfBHX6OW5xhSgNDsvHBjLKl7VsC8rkLcnCvjO4hwAcWanqdZATw=="],
+    "@a2f0/continuity": ["@a2f0/continuity@github:a2f0/continuity#c614c5a", {}, "a2f0-continuity-c614c5a", "sha512-C1JmiKMyRioNuTG54d7N12N3ub2YZ+Q3TRG+qe0tsMQ7MDFZ9mDAEjDDkHnDrL6adFSMhOJBXloR0I7C9fLNvw=="],
 
     "@a2f0/ct-client": ["@a2f0/ct-client@0.1.6", "", {}, "sha512-DlDg2DKCilbrX5jIh3D+jctG66+xwpjnead8L4YY3jnIVFZ4fOBHbpJk7yY9KFBcuhNAy9UhvbgmHJgI97dI4w=="],
 
@@ -2257,8 +2257,6 @@
     "@testing-library/dom/aria-query": ["aria-query@5.3.0", "", { "dependencies": { "dequal": "^2.0.3" } }, "sha512-b0P0sZPKtyu8HkeRAfCq0IfURZK+SuwMjY1UXGBU27wpAiTwQAIlq56IbIO+ytk/JjS1fMR14ee5WBBfKi5J6A=="],
 
     "anymatch/picomatch": ["picomatch@2.3.2", "", {}, "sha512-V7+vQEJ06Z+c5tSye8S+nHUfI51xoXIXjHQ99cQtKUkQqqO1kO/KCJUfZXuB47h/YBlDhah2H3hdUGXn8ie0oA=="],
-
-    "app-web/@a2f0/continuity": ["@a2f0/continuity@github:a2f0/continuity#0816c7f", {}, "a2f0-continuity-0816c7f", "sha512-8C8EX5J6R3cm/aHfyERku0VDFYNvnvSsugfcfBHX6OW5xhSgNDsvHBjLKl7VsC8rkLcnCvjO4hwAcWanqdZATw=="],
 
     "astro/cookie": ["cookie@2.0.1", "", {}, "sha512-yuToqVvRrj6pfDXREyQAAv8SkAEk/8GS3jQRTiUMm66TVtBYmqQeoEjL2Lmq8Rpo6271vH76InTChTitEAm65w=="],
 

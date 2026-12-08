@@ -2,6 +2,7 @@ import { expect, type Locator, type Page } from "@playwright/test";
 import { seedExpectations } from "./continuity";
 
 import { openDocumentDetail, openDocumentImage } from "./documentImages";
+import { DOCUMENT_TYPE_SCREENS } from "./documentTypeScreens";
 import { FAMILY_SCREENS } from "./familyScreens";
 import { GET_INFO_SCREENS } from "./getInfoScreens";
 import { HOUSEHOLD_SCREENS } from "./householdScreens";
@@ -54,6 +55,7 @@ interface DetailScreen {
 
 export const DETAIL_SCREENS: readonly DetailScreen[] = [
   ...HOUSEHOLD_SCREENS,
+  ...DOCUMENT_TYPE_SCREENS,
   ...GET_INFO_SCREENS,
   ...FAMILY_SCREENS,
   ...SHARED_RECORD_SCREENS,

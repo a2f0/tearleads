@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { loadContinuityAssets } from "@tearleads/app-domain/continuity/node";
 import {
   appendNoteAddition,
+  type ContinuityFolder,
   continuityFolders,
 } from "@tearleads/app-domain/document-types/continuity/continuityFolders";
 import { continuityGroups } from "@tearleads/app-domain/document-types/continuity/continuityRoster";
@@ -9,7 +10,10 @@ import {
   continuityDocuments,
   type SeedDocument,
 } from "@tearleads/app-domain/document-types/continuity/seedDocuments";
-import { APP_DOCUMENT_PROJECTOR_DEFINITIONS } from "@tearleads/app-domain/document-types/projectors";
+import {
+  APP_DOCUMENT_PROJECTOR_DEFINITIONS,
+  APP_DOCUMENT_TYPE_PROJECTOR_DEFINITIONS,
+} from "@tearleads/app-domain/document-types/projectors";
 import { trackerGraphTimestamp } from "@tearleads/app-domain/document-types/shared/timeSeriesGraphData";
 import {
   projectStoredDocumentState,
@@ -19,8 +23,11 @@ import {
 interface Detail {
   readonly title: string;
   readonly imageCount?: number;
+  readonly hasRegistrationPdf?: boolean;
   readonly pageCount?: number;
   readonly attributeCount?: number;
+  readonly rowCount?: number;
+  readonly serviceCount?: number;
   readonly avatar?: string;
 }
 
@@ -39,26 +46,53 @@ function project(document: SeedDocument) {
   );
 }
 
+function flattenFolders(
+  folders: readonly ContinuityFolder[],
+): readonly ContinuityFolder[] {
+  return folders.flatMap((folder) => [
+    folder,
+    ...flattenFolders(folder.folders),
+  ]);
+}
+
+function expectedAttachmentCount(
+  kind: StoredDocumentKind,
+  detail: Detail,
+): number {
+  if (kind === "vehicle") {
+    return (detail.imageCount ?? 0) + (detail.hasRegistrationPdf ? 1 : 0);
+  }
+  return detail.imageCount ?? 0;
+}
+
 // The CLI's seed tests write these documents to an API and read every one back
 // from a fresh device. This pins the other half of the Continuity contract:
-// each document the screenshot run asserts on exists exactly once, under the
-// title and image count `expectations.json` promises, with valid fields.
-test("pinned Continuity yields every promised document, title, image, and tracker row", async () => {
+// all 25 document kinds exist with zero validation issues, under the titles and
+// attachments `expectations.json` promises, including nested folders.
+test("pinned Continuity yields all 25 document kinds with valid fields, rows, and attachments", async () => {
   const { spec, readAttachment } = await loadContinuityAssets();
   const expected = JSON.parse(
     new TextDecoder().decode(await readAttachment("expectations.json")),
   );
   const documents = continuityDocuments(spec);
   const folders = continuityFolders(spec, { referenceDate: "2026-12-01" });
-  const folderFiles = folders.flatMap((folder) => folder.files);
+  const flatFolders = flattenFolders(folders);
+  const folderFiles = flatFolders.flatMap((folder) => folder.files);
   const allDocuments = [
     ...documents,
-    ...folders.flatMap((folder) => [
+    ...flatFolders.flatMap((folder) => [
       ...folder.notes.map(({ document }) => document),
       ...folder.calendars,
     ]),
     ...folderFiles.map(({ document }) => document),
   ];
+
+  // Every one of Tearleads' 25 document kinds is represented in Continuity.
+  const seededKinds = new Set(allDocuments.map(({ kind }) => kind));
+  for (const definition of APP_DOCUMENT_TYPE_PROJECTOR_DEFINITIONS) {
+    expect(seededKinds.has(definition.kind)).toBe(true);
+  }
+
   for (const document of allDocuments) {
     expect(project(document).fieldValidationIssues).toEqual([]);
   }
@@ -78,19 +112,16 @@ test("pinned Continuity yields every promised document, title, image, and tracke
       }).fieldValidationIssues,
     ).toEqual([]);
   }
-  // The root's documents and the album's photos; the records members add to
-  // are pinned with the folders below.
-  const promisedDocuments = [
-    ...documents,
-    ...folderFiles
-      .filter(({ additions }) => additions.length === 0)
-      .map(({ document }) => document),
-  ];
 
   const contacts = documents.filter(({ kind }) => kind === "contact");
   expect(contacts.map((contact) => project(contact).title)).toContain(
     expected.contact.displayName,
   );
+  for (const contact of contacts) {
+    expect(contact.rows?.length).toBeGreaterThanOrEqual(1);
+    const { recordType } = contact.rows?.[0] ?? {};
+    expect(recordType).toBe("postalAddress");
+  }
   const notes = documents.filter(({ kind }) => kind === "note");
   expect(notes.map((note) => project(note).title)).toContain(
     expected.note.title,
@@ -108,6 +139,24 @@ test("pinned Continuity yields every promised document, title, image, and tracke
     );
   }
 
+  const rootBloodPressure = documents.find(
+    ({ kind }) => kind === "blood_pressure",
+  );
+  expect(rootBloodPressure).toBeDefined();
+  expect(rootBloodPressure ? project(rootBloodPressure).title : "").toBe(
+    expected.bloodPressure.title,
+  );
+  expect(rootBloodPressure?.rows ?? []).toHaveLength(
+    expected.bloodPressure.rowCount,
+  );
+  for (const { measuredAt = "" } of rootBloodPressure?.rows ?? []) {
+    expect(Number.isFinite(trackerGraphTimestamp(measuredAt))).toBe(true);
+  }
+
+  const promisedDocuments = [
+    ...documents,
+    ...folderFiles.map(({ document }) => document),
+  ];
   const promised: [StoredDocumentKind, readonly Detail[]][] = [
     ["drivers_license", [expected.driversLicense]],
     ["passport", [expected.passport]],
@@ -117,9 +166,19 @@ test("pinned Continuity yields every promised document, title, image, and tracke
     ["pdf", expected.pdfs],
     ["tool", expected.tools],
     ["appliance", expected.appliances],
+    ["vehicle", expected.vehicles],
     ["weight", [expected.weight]],
-    ["blood_pressure", [expected.bloodPressure]],
     ["passcode", expected.passcodes],
+    ["insurance_policy", expected.insurancePolicies],
+    ["license", expected.licenses],
+    ["eyeglass_prescription", expected.eyeglassPrescriptions],
+    ["medication", expected.medications],
+    ["todo_list", expected.todoLists],
+    ["env_file", expected.envFiles],
+    ["json_file", expected.jsonFiles],
+    ["audio", expected.audio],
+    ["video", expected.videos],
+    ["generic_file", expected.genericFiles],
   ];
   expect(expected.pdfs.length).toBeGreaterThanOrEqual(3);
   for (const [kind, details] of promised) {
@@ -134,7 +193,9 @@ test("pinned Continuity yields every promised document, title, image, and tracke
       expect(matches).toHaveLength(1);
       const [document] = matches;
       if (!document) throw new Error(`Missing fixture for ${detail.title}`);
-      expect(document.attachments).toHaveLength(detail.imageCount ?? 0);
+      expect(document.attachments).toHaveLength(
+        expectedAttachmentCount(kind, detail),
+      );
       const { byteLength, mimeType, pageCount } = document.fields ?? {};
       if (kind === "pdf") {
         expect(mimeType).toBe("application/pdf");
@@ -142,10 +203,14 @@ test("pinned Continuity yields every promised document, title, image, and tracke
       }
       if (kind === "passcode") {
         expect(document.rows ?? []).toHaveLength(detail.attributeCount ?? 0);
-      } else {
+      } else if (kind === "weight") {
         for (const { measuredAt = "" } of document.rows ?? []) {
           expect(Number.isFinite(trackerGraphTimestamp(measuredAt))).toBe(true);
         }
+      } else if (kind === "vehicle") {
+        expect(document.rows ?? []).toHaveLength(detail.serviceCount ?? 0);
+      } else if (kind === "json_file") {
+        expect(() => JSON.parse(document.text ?? "")).not.toThrow();
       }
       expect(document.attachments.find(({ avatar }) => avatar)?.file).toBe(
         detail.avatar,
@@ -160,11 +225,29 @@ test("pinned Continuity yields every promised document, title, image, and tracke
           expect(text.startsWith("%PDF-1.4\n")).toBe(true);
           expect(text.endsWith("%%EOF\n")).toBe(true);
         }
+        if (kind === "audio") {
+          expect(new TextDecoder("ascii").decode(bytes.slice(0, 4))).toBe(
+            "RIFF",
+          );
+          expect(bytes.length).toBe(Number(byteLength));
+        }
+        if (kind === "video") {
+          expect(new TextDecoder("ascii").decode(bytes.slice(4, 8))).toBe(
+            "ftyp",
+          );
+          expect(bytes.length).toBe(Number(byteLength));
+        }
+        if (kind === "generic_file") {
+          expect(bytes.length).toBe(Number(byteLength));
+        }
         if (
-          (kind === "tool" || kind === "appliance") &&
-          attachment.slot !== "receipt-image"
-        )
+          (kind === "tool" || kind === "appliance" || kind === "vehicle") &&
+          attachment.slot !== "receipt-image" &&
+          attachment.slot !== "registration" &&
+          attachment.slot !== "title"
+        ) {
           expect(attachment.multiple).toBe(true);
+        }
       }
     }
   }
@@ -214,7 +297,7 @@ test("pinned Continuity groups resolve to the roster names the screenshot run as
   ).toEqual(expected.groups);
 });
 
-test("pinned Continuity folders hold notes, files, and calendars matching expectations", async () => {
+test("pinned Continuity folders hold notes, files, calendars, and nested subfolders matching expectations", async () => {
   const { spec, readAttachment } = await loadContinuityAssets();
   const expected = JSON.parse(
     new TextDecoder().decode(await readAttachment("expectations.json")),
@@ -225,58 +308,68 @@ test("pinned Continuity folders hold notes, files, and calendars matching expect
       `${fields.firstName} ${fields.lastName}`,
     ]),
   );
-  const folder = (name: string) =>
-    spec.folders?.find((candidate) => candidate.name === name);
+  type SourceFolder = NonNullable<typeof spec.folders>[number];
+  const mapFolder = (
+    folder: ContinuityFolder,
+    source: SourceFolder | undefined,
+  ): Record<string, unknown> => ({
+    name: folder.name,
+    grants: folder.grants,
+    notes: folder.notes.map(({ document, additions }) => ({
+      title: project(document).title,
+      text: additions.reduce(
+        (text, { text: line }) => appendNoteAddition(text, line) ?? text,
+        document.text ?? "",
+      ),
+      authors: additions.map(({ author }) => authors.get(author)),
+    })),
+    ...(folder.files.length
+      ? {
+          files: folder.files.map(({ document }, index) => {
+            const sourceFile = source?.files?.[index];
+            return {
+              kind: document.kind,
+              title: project(document).title,
+              imageCount: document.attachments.length,
+              // A file members add to also promises what each one adds.
+              ...(sourceFile?.additions
+                ? {
+                    fields: sourceFile.fields,
+                    ...(sourceFile.rows ? { rows: sourceFile.rows } : {}),
+                    additions: sourceFile.additions.map((addition) => ({
+                      ...addition,
+                      author: authors.get(addition.author),
+                    })),
+                  }
+                : {}),
+            };
+          }),
+        }
+      : {}),
+    ...(folder.calendars.length
+      ? {
+          calendars: folder.calendars.map((calendar) => {
+            const { color, timeZone } = calendar.fields ?? {};
+            return {
+              name: project(calendar).title,
+              color,
+              timeZone,
+              eventTitles: (calendar.rows ?? []).map(({ title }) => title),
+            };
+          }),
+        }
+      : {}),
+    ...(folder.folders.length
+      ? {
+          folders: folder.folders.map((child, index) =>
+            mapFolder(child, source?.folders?.[index]),
+          ),
+        }
+      : {}),
+  });
   expect(
     continuityFolders(spec, { referenceDate: "2026-12-01" }).map(
-      ({ name, grants, notes, files, calendars }) => ({
-        name,
-        grants,
-        notes: notes.map(({ document, additions }) => ({
-          title: project(document).title,
-          text: additions.reduce(
-            (text, { text: line }) => appendNoteAddition(text, line) ?? text,
-            document.text ?? "",
-          ),
-          authors: additions.map(({ author }) => authors.get(author)),
-        })),
-        ...(files.length
-          ? {
-              files: files.map(({ document }, index) => {
-                const source = folder(name)?.files?.[index];
-                return {
-                  kind: document.kind,
-                  title: project(document).title,
-                  imageCount: document.attachments.length,
-                  // A file members add to also promises what each one adds.
-                  ...(source?.additions
-                    ? {
-                        fields: source.fields,
-                        ...(source.rows ? { rows: source.rows } : {}),
-                        additions: source.additions.map((addition) => ({
-                          ...addition,
-                          author: authors.get(addition.author),
-                        })),
-                      }
-                    : {}),
-                };
-              }),
-            }
-          : {}),
-        ...(calendars.length
-          ? {
-              calendars: calendars.map((calendar) => {
-                const { color, timeZone } = calendar.fields ?? {};
-                return {
-                  name: project(calendar).title,
-                  color,
-                  timeZone,
-                  eventTitles: (calendar.rows ?? []).map(({ title }) => title),
-                };
-              }),
-            }
-          : {}),
-      }),
+      (folder, index) => mapFolder(folder, spec.folders?.[index]),
     ),
   ).toEqual(expected.folders);
 });

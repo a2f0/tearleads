@@ -19,6 +19,8 @@ export interface SeedContact {
     readonly nickname?: string;
     readonly userId?: string;
   };
+  /** Contact rows, such as `recordType: "postalAddress"` entries. */
+  readonly rows?: readonly Readonly<Record<string, string>>[];
 }
 
 export interface SeedNote {
@@ -50,10 +52,12 @@ export interface SeedFile {
   readonly fields?: Readonly<Record<string, string>>;
   readonly attachments: readonly SeedAttachment[];
   /**
-   * First-class document rows: tracker readings, to-do items, or a passcode's
-   * extra attributes (`name`, `value`, and `protected: "true"` when masked).
+   * First-class document rows: tracker readings, service/intake logs, to-do
+   * items, .env variables, or a passcode's extra attributes.
    */
   readonly rows?: readonly Readonly<Record<string, string>>[];
+  /** Plain-text body for text-backed kinds such as `json_file`. */
+  readonly text?: string;
 }
 
 /** An organization group: its name and the `id`s of its member contacts. */
@@ -159,10 +163,12 @@ export interface SeedFolder {
   readonly notes?: readonly SeedFolderNote[];
   readonly files?: readonly SeedFolderFile[];
   readonly calendars?: readonly SeedCalendar[];
+  /** Nested child folders inheriting this folder's grants. */
+  readonly folders?: readonly SeedFolder[];
 }
 
 export interface SeedSpec {
-  readonly schemaVersion: 7;
+  readonly schemaVersion: 8;
   /**
    * Fixed BIP39 seed phrase of the account the screenshot run seeds and signs
    * in as. Its deterministic signing key makes the Contacts system slot,

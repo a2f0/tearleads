@@ -130,10 +130,48 @@ function validFiles(
   });
 }
 
+function validFolderLevel(
+  folders: unknown,
+  groups: readonly unknown[],
+  groupNames: ReadonlySet<unknown>,
+  inheritedAuthors: ReadonlySet<unknown>,
+  rules: SeedFileRules,
+): boolean {
+  return (
+    optionalArray(folders, (folder) => {
+      if (!record(folder)) return false;
+      const {
+        calendars,
+        files,
+        folders: children,
+        name,
+        grants,
+        notes,
+      } = folder;
+      const authors = new Set([
+        ...inheritedAuthors,
+        ...writers(Array.isArray(grants) ? grants : [], groups),
+      ]);
+      return (
+        nonEmptyString(name) &&
+        name.trim() === name &&
+        !name.includes("/") &&
+        validGrants(grants, groupNames) &&
+        validNotes(notes, authors) &&
+        validFiles(files, authors, rules) &&
+        validSeedCalendars(calendars) &&
+        validFolderLevel(children, groups, groupNames, authors, rules)
+      );
+    }) &&
+    (!Array.isArray(folders) ||
+      distinct(folders.map(({ name }: { name?: unknown }) => name)))
+  );
+}
+
 /**
- * Folders have distinct plain names; each grant names a seeded group once,
- * with read or write access; and each note or file addition's author is a
- * member of a group the folder grants write.
+ * Folders have distinct plain names per parent; each grant names a seeded group
+ * once, with read or write access; and each note or file addition's author is a
+ * member of a group the folder (or an ancestor) grants write.
  */
 export function validSeedFolders(
   folders: unknown,
@@ -147,22 +185,5 @@ export function validSeedFolders(
       return [name];
     }),
   );
-  return (
-    optionalArray(folders, (folder) => {
-      if (!record(folder)) return false;
-      const { calendars, files, name, grants, notes } = folder;
-      const authors = writers(Array.isArray(grants) ? grants : [], groups);
-      return (
-        nonEmptyString(name) &&
-        name.trim() === name &&
-        !name.includes("/") &&
-        validGrants(grants, groupNames) &&
-        validNotes(notes, authors) &&
-        validFiles(files, authors, rules) &&
-        validSeedCalendars(calendars)
-      );
-    }) &&
-    (!Array.isArray(folders) ||
-      distinct(folders.map(({ name }: { name?: unknown }) => name)))
-  );
+  return validFolderLevel(folders, groups, groupNames, new Set(), rules);
 }

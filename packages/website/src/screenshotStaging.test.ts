@@ -106,6 +106,19 @@ test("every captured product screen is listed, in the gallery's order", async ()
     "appliance-receipt",
     "weight-detail",
     "blood-pressure-detail",
+    "vehicle-detail",
+    "insurance-policy-detail",
+    "license-detail",
+    "eyeglass-prescription-detail",
+    "medication-detail",
+    "personal-todo-list-detail",
+    "env-file-detail",
+    "json-file-detail",
+    "audio-detail",
+    "video-detail",
+    "pdf-detail",
+    "generic-file-detail",
+    "nested-folder-detail",
   ];
   const { code, log, output } = await stage(
     Object.fromEntries(

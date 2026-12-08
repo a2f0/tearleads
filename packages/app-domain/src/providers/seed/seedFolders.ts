@@ -325,22 +325,23 @@ async function seedFolderDocuments(
   return written;
 }
 
-/** Seeds one dataset folder into the counts: its folder, notes, files, calendars, and members' additions. */
+/** Seeds one dataset folder and its nested children into the counts. */
 async function seedFolder(
   run: SeedRun,
   folder: ContinuityFolder,
   roster: FolderRoster | null,
   hooks: SeedFolderHooks,
   count: { -readonly [K in keyof SeededFolders]: number },
+  parentId = run.rootId,
 ): Promise<void> {
   const { tracer } = run.session;
   hooks.folderStarted?.(folder);
   const folderId = await tracer.span(`folder ${folder.name}`, () =>
-    resolveSeedFolder(run, folder),
+    resolveSeedFolder(run, folder, parentId),
   );
   await hooks.folderResolved?.(folder, folderId);
-  // The user moved the seed's folder out of the root or to Trash: leave it,
-  // its notes, its files, its calendars, and its grants as they are.
+  // The user moved the seed's folder out of its parent or to Trash: leave it,
+  // its notes, its files, its calendars, its children, and its grants as they are.
   if (!folderId) {
     count.left += 1;
     return;
@@ -358,27 +359,34 @@ async function seedFolder(
     folderId,
     folder.calendars,
   );
-  if (!roster) return;
-  count.grants += await tracer.span(`share ${folder.name}`, () =>
-    grantFolder(run.session, folderId, folder.grants),
-  );
-  const inFolder = ({ containerId }: { readonly containerId: string }) =>
-    containerId === folderId;
-  count.moved += [...notes, ...files].filter(
-    (item) => !inFolder(item) && item.additions.length > 0,
-  ).length;
-  count.additions += await addMemberLines(
-    run,
-    roster,
-    hooks,
-    notes.filter(inFolder),
-  );
-  count.edits += await addMemberEdits(
-    run,
-    roster,
-    hooks,
-    files.filter(inFolder),
-  );
+  if (roster) {
+    if (folder.grants.length > 0) {
+      count.grants += await tracer.span(`share ${folder.name}`, () =>
+        grantFolder(run.session, folderId, folder.grants),
+      );
+    }
+    const inFolder = ({ containerId }: { readonly containerId: string }) =>
+      containerId === folderId;
+    count.moved += [...notes, ...files].filter(
+      (item) => !inFolder(item) && item.additions.length > 0,
+    ).length;
+    count.additions += await addMemberLines(
+      run,
+      roster,
+      hooks,
+      notes.filter(inFolder),
+    );
+    count.edits += await addMemberEdits(
+      run,
+      roster,
+      hooks,
+      files.filter(inFolder),
+    );
+  }
+  for (const child of folder.folders) {
+    await seedFolder(run, child, roster, hooks, count, folderId);
+    hooks.folderFinished?.(child);
+  }
 }
 
 /**

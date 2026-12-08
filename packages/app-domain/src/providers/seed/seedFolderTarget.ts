@@ -15,13 +15,13 @@ import { throwIfSeedAborted } from "./seedSession";
  */
 export function seedFolderId(
   signingPrivateKey: Uint8Array,
-  rootId: string,
+  parentId: string,
   name: string,
 ): string {
   return deriveSeedUuid(
     signingPrivateKey,
     "tearleads.continuity",
-    `${rootId}/folder/${name}`,
+    `${parentId}/folder/${name}`,
   );
 }
 
@@ -39,31 +39,35 @@ function createFolderAttemptFailures(sdk: SeedRun["session"]["sdk"]): number {
 
 /**
  * The seed's folder for a dataset folder: the folder with the seed's id,
- * made under the root when the account has none, and named past any folder
- * of the user's own by that name. Null when the user moved it out of the
- * root or deleted it to Trash: the seed leaves it where it is. A folder
- * emptied from Trash keeps its id on the server, so it cannot be made again.
+ * made under `parentId` (the root for top-level folders) when the account has
+ * none, and named past any sibling folder of the user's own by that name. Null
+ * when the user moved it out of `parentId` or deleted it to Trash: the seed
+ * leaves it where it is. A folder emptied from Trash keeps its id on the
+ * server, so it cannot be made again.
  */
 export async function resolveSeedFolder(
   run: SeedRun,
   folder: ContinuityFolder,
+  parentId = run.rootId,
 ): Promise<string | null> {
-  const { session, rootId } = run;
+  const { session } = run;
   const { sdk } = session;
   throwIfSeedAborted(session.signal);
-  const id = seedFolderId(run.signingPrivateKey, rootId, folder.name);
+  const id = seedFolderId(run.signingPrivateKey, parentId, folder.name);
   const { nodes } = await loadFolderTree(session);
   const existing = nodes.find((node) => node.id === id);
-  if (existing) return existing.parentId === rootId ? id : null;
+  if (existing) return existing.parentId === parentId ? id : null;
   const name = uniqueFolderName(
     folder.name,
     new Set(
-      nodes.filter((node) => node.parentId === rootId).map((node) => node.name),
+      nodes
+        .filter((node) => node.parentId === parentId)
+        .map((node) => node.name),
     ),
   );
   const tree = await openReadyContainerTree(sdk, captureContinuityScope(sdk));
   const beforeCreateFailures = createFolderAttemptFailures(sdk);
-  const node = await tree.createChild(rootId, name, { id });
+  const node = await tree.createChild(parentId, name, { id });
   if (!node) throw new Error(`Could not create the ${name} folder.`);
   try {
     await waitForFoldersSynced(session, () => tree.getSnapshot().nodes, [id]);

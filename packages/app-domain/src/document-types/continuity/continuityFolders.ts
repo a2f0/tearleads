@@ -9,6 +9,7 @@ import {
 } from "./seedDocuments";
 import type {
   SeedFileAddition,
+  SeedFolder,
   SeedFolderAccess,
   SeedNoteAddition,
   SeedSpec,
@@ -37,44 +38,58 @@ export interface ContinuityFolder {
   readonly notes: readonly ContinuityFolderNote[];
   readonly files: readonly ContinuityFolderFile[];
   readonly calendars: readonly SeedDocument[];
+  readonly folders: readonly ContinuityFolder[];
 }
 
-/** The dataset's folders, each note, file, and calendar keyed by position. */
+function mapContinuityFolders(
+  folders: readonly SeedFolder[],
+  prefix: string,
+  calendarOptions?: SeedCalendarDateOptions,
+): ContinuityFolder[] {
+  return folders.map((folder, folderIndex) => {
+    const folderPrefix = `${prefix}folder/${folderIndex}`;
+    return {
+      name: folder.name,
+      grants: folder.grants ?? [],
+      notes: (folder.notes ?? []).map((note, noteIndex) => ({
+        document: {
+          key: `${folderPrefix}/note/${noteIndex}`,
+          kind: "note",
+          text: note.text,
+          attachments: [],
+        },
+        additions: note.additions ?? [],
+      })),
+      files: (folder.files ?? []).map(({ additions, ...file }, fileIndex) => ({
+        document: seedFileDocument(file, `${folderPrefix}/file/${fileIndex}`),
+        additions: (additions ?? []).map(({ author, fields, rows }) => ({
+          author,
+          ...(fields ? { fields } : {}),
+          ...(rows ? { rows: seedFileRows(file.kind, rows) ?? [] } : {}),
+        })),
+      })),
+      calendars: (folder.calendars ?? []).map((calendar, calendarIndex) =>
+        resolveSeedCalendarDocument(
+          calendar,
+          `${folderPrefix}/calendar/${calendarIndex}`,
+          calendarOptions,
+        ),
+      ),
+      folders: mapContinuityFolders(
+        folder.folders ?? [],
+        `${folderPrefix}/`,
+        calendarOptions,
+      ),
+    };
+  });
+}
+
+/** The dataset's folders, each note, file, calendar, and child keyed by position. */
 export function continuityFolders(
   spec: SeedSpec,
   calendarOptions?: SeedCalendarDateOptions,
 ): ContinuityFolder[] {
-  return (spec.folders ?? []).map((folder, folderIndex) => ({
-    name: folder.name,
-    grants: folder.grants ?? [],
-    notes: (folder.notes ?? []).map((note, noteIndex) => ({
-      document: {
-        key: `folder/${folderIndex}/note/${noteIndex}`,
-        kind: "note",
-        text: note.text,
-        attachments: [],
-      },
-      additions: note.additions ?? [],
-    })),
-    files: (folder.files ?? []).map(({ additions, ...file }, fileIndex) => ({
-      document: seedFileDocument(
-        file,
-        `folder/${folderIndex}/file/${fileIndex}`,
-      ),
-      additions: (additions ?? []).map(({ author, fields, rows }) => ({
-        author,
-        ...(fields ? { fields } : {}),
-        ...(rows ? { rows: seedFileRows(file.kind, rows) ?? [] } : {}),
-      })),
-    })),
-    calendars: (folder.calendars ?? []).map((calendar, calendarIndex) =>
-      resolveSeedCalendarDocument(
-        calendar,
-        `folder/${folderIndex}/calendar/${calendarIndex}`,
-        calendarOptions,
-      ),
-    ),
-  }));
+  return mapContinuityFolders(spec.folders ?? [], "", calendarOptions);
 }
 
 function containsLines(text: string, lines: readonly string[]): boolean {

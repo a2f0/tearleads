@@ -12,14 +12,17 @@ import {
 import type { SeedSpec } from "./seedTypes";
 import { validSeedFolders } from "./validateSeedFolders";
 
-// Rows are tracker readings, calendar events, to-do items, or a passcode's
-// extra attributes.
+// Rows are tracker readings, service/intake logs, calendar events, to-do
+// items, .env variables, or a passcode's extra attributes.
 const ROW_KINDS = new Set([
   "weight",
   "blood_pressure",
   "passcode",
   "calendar",
   "todo_list",
+  "env_file",
+  "medication",
+  "vehicle",
 ]);
 
 function attachment(value: unknown): boolean {
@@ -58,7 +61,7 @@ function validAvatar(kind: unknown, attachments: readonly unknown[]): boolean {
 
 function validSeedFile(value: unknown): boolean {
   if (!record(value)) return false;
-  const { kind, fields, attachments, rows } = value;
+  const { kind, fields, attachments, rows, text } = value;
   return (
     APP_DOCUMENT_PROJECTOR_DEFINITIONS.some(
       (definition) => definition.kind === kind,
@@ -69,7 +72,8 @@ function validSeedFile(value: unknown): boolean {
     attachments.every(attachment) &&
     validAvatar(kind, attachments) &&
     optionalArray(rows, strings) &&
-    (rows === undefined || ROW_KINDS.has(String(kind)))
+    (rows === undefined || ROW_KINDS.has(String(kind))) &&
+    (text === undefined || typeof text === "string")
   );
 }
 
@@ -109,18 +113,19 @@ export function validateSeedSpec(value: unknown): asserts value is SeedSpec {
     groups,
     folders,
   } = value;
-  if (schemaVersion !== 7 || !nonEmptyString(identitySeedPhrase))
+  if (schemaVersion !== 8 || !nonEmptyString(identitySeedPhrase))
     throw new Error(
-      "Unsupported or invalid Continuity seed: expected schemaVersion 7 and an identity seed phrase",
+      "Unsupported or invalid Continuity seed: expected schemaVersion 8 and an identity seed phrase",
     );
   if (
     !optionalArray(contacts, (item) => {
       if (!record(item)) return false;
-      const { id, fields, avatar } = item;
+      const { id, fields, avatar, rows } = item;
       return (
         nonEmptyString(id) &&
         strings(fields) &&
-        (avatar === undefined || attachment(avatar))
+        (avatar === undefined || attachment(avatar)) &&
+        optionalArray(rows, strings)
       );
     }) ||
     !optionalArray(notes, (item) => {

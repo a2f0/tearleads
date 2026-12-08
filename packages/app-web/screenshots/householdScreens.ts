@@ -19,22 +19,32 @@ export async function openExplorerDocument(
 
 // Each detail screen starts from a fresh root Explorer view (routed runs
 // reload `/app/explorer`; windowed runs open a new Explorer window).
+export async function openExplorerFolderPath(
+  scope: Page | Locator,
+  folderPath: readonly string[],
+  expectedChildTitle: string,
+): Promise<void> {
+  const page = "page" in scope ? scope.page() : scope;
+  for (const folderName of folderPath) {
+    const row = scope.locator(".explorer-item-row-button").filter({
+      has: page.locator(".explorer-item-name").getByText(folderName, {
+        exact: true,
+      }),
+    });
+    await expect(row).toHaveCount(1, { timeout: 20_000 });
+    await row.click();
+  }
+  await expect(
+    scope.locator(".explorer-item-row-button", { hasText: expectedChildTitle }),
+  ).toHaveCount(1, { timeout: 30_000 });
+}
+
 export async function openExplorerFolder(
   scope: Page | Locator,
   folderName: string,
   expectedChildTitle: string,
 ): Promise<void> {
-  const page = "page" in scope ? scope.page() : scope;
-  const row = scope.locator(".explorer-item-row-button").filter({
-    has: page.locator(".explorer-item-name").getByText(folderName, {
-      exact: true,
-    }),
-  });
-  await expect(row).toHaveCount(1, { timeout: 20_000 });
-  await row.click();
-  await expect(
-    scope.locator(".explorer-item-row-button", { hasText: expectedChildTitle }),
-  ).toHaveCount(1, { timeout: 30_000 });
+  await openExplorerFolderPath(scope, [folderName], expectedChildTitle);
 }
 
 function photoAlbumScreen() {

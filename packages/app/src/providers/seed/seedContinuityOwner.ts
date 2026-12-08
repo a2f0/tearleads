@@ -178,7 +178,7 @@ function folderAdditions(folder: ContinuityFolder): number {
   );
 }
 
-/** Progress units one dataset folder reports: itself, its documents, and members' additions. */
+/** Progress units one dataset folder reports: itself, its documents, children, and members' additions. */
 function folderProgressUnits(
   folder: ContinuityFolder,
   withRoster: boolean,
@@ -188,7 +188,16 @@ function folderProgressUnits(
     folder.notes.length +
     folder.files.length +
     folder.calendars.length +
-    (withRoster ? folderAdditions(folder) : 0)
+    (withRoster ? folderAdditions(folder) : 0) +
+    foldersProgressUnits(folder.folders, withRoster)
+  );
+}
+
+function hasGrantedFolder(folders: readonly ContinuityFolder[]): boolean {
+  return folders.some(
+    (folder) =>
+      desiredPeerAccessLevel(folder) !== null ||
+      hasGrantedFolder(folder.folders),
   );
 }
 
@@ -228,12 +237,13 @@ function ownerFolderHooks(
   },
 ): { readonly hooks: SeedFolderHooks; readonly sharedFolders: () => number } {
   let sharedFolders = 0;
-  let folderEnd = progress.completed;
+  const folderEnds: number[] = [];
   const hooks: SeedFolderHooks = {
     folderStarted(folder) {
       throwIfSeedAborted(session.signal);
-      folderEnd =
-        progress.completed + folderProgressUnits(folder, input.withRoster);
+      folderEnds.push(
+        progress.completed + folderProgressUnits(folder, input.withRoster),
+      );
       reportStep(progress, `Creating folder ${folder.name}`);
     },
     async folderResolved(folder, folderId) {
@@ -254,7 +264,8 @@ function ownerFolderHooks(
     },
     // Documents and additions the seed skipped still count as done.
     folderFinished() {
-      progress.completed = folderEnd;
+      const folderEnd = folderEnds.pop();
+      if (folderEnd !== undefined) progress.completed = folderEnd;
     },
     documentStarted(key) {
       throwIfSeedAborted(session.signal);
@@ -336,10 +347,7 @@ async function admitPeerForSharing(
   input: Pick<SeedContinuityOwnerInput, "onPhase" | "shareFoldersWithUserId">,
 ): Promise<boolean> {
   const peerUserId = input.shareFoldersWithUserId;
-  if (
-    !peerUserId ||
-    !datasetFolders.some((folder) => desiredPeerAccessLevel(folder) !== null)
-  ) {
+  if (!peerUserId || !hasGrantedFolder(datasetFolders)) {
     return false;
   }
   reportStep(progress, "Ensuring peer membership in organization");
