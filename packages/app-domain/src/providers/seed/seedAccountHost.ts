@@ -94,10 +94,14 @@ export async function withPooledSeedSessions<T>(
   work: (pooled: SeedAccountHost) => Promise<T>,
 ): Promise<T> {
   const held = new Map<string, HeldSession>();
+  // Once `work` settles the pool's sessions are revoked; a call after that
+  // would get a revoked session or one nothing closes.
+  let open = true;
   const pooled: SeedAccountHost = {
     identityLinkUrl: host.identityLinkUrl,
     registerAccount: (recoveryKey) => host.registerAccount(recoveryKey),
     async withSession(recoveryKey, use) {
+      if (!open) throw new Error("The seed's account sessions are closed.");
       let entry = held.get(recoveryKey);
       if (!entry) {
         entry = holdSession(host, recoveryKey);
@@ -118,9 +122,11 @@ export async function withPooledSeedSessions<T>(
   try {
     result = await work(pooled);
   } catch (error) {
+    open = false;
     await closeHeldSessions(held).catch(() => undefined);
     throw error;
   }
+  open = false;
   await closeHeldSessions(held);
   return result;
 }

@@ -1,5 +1,5 @@
 import type { SeedAccountHost } from "@tearleads/app-domain/providers/seed/seedAccountHost";
-import { useCallback, useMemo } from "react";
+import { useMemo } from "react";
 import {
   useLegalTermsAgreement,
   useLegalTermsAgreementStore,
@@ -14,16 +14,29 @@ import {
   openSeedAccountDatabases,
 } from "./browserSeedAccounts";
 
-export interface SeedAccounts {
-  /** Why seed accounts cannot run now; null when they can. */
-  readonly blockedReason: string | null;
-  /** Builds one run's accounts, or null when they cannot run. */
-  readonly create: (signal: AbortSignal) => SeedAccountHost | null;
-  /** Whether only the page's legal terms agreement stands in the way. */
-  readonly needsLegalTerms: boolean;
-  /** Whether this host can run seed accounts at all. */
-  readonly supported: boolean;
-}
+/**
+ * Whether the accounts a seed derives can run here: never on a host that
+ * cannot sign them in, and not until the page agrees to the legal terms they
+ * register under.
+ */
+export type SeedAccountsStatus = "unsupported" | "needs-legal-terms" | "ready";
+
+export type SeedAccounts =
+  | { readonly status: Exclude<SeedAccountsStatus, "ready"> }
+  | {
+      readonly status: "ready";
+      /** One run's accounts, cancelled with the run. */
+      readonly create: (signal: AbortSignal) => SeedAccountHost;
+    };
+
+/** Why derived accounts cannot run, by status. */
+export const SEED_ACCOUNTS_BLOCKED_REASONS: Readonly<
+  Record<Exclude<SeedAccountsStatus, "ready">, string>
+> = {
+  "needs-legal-terms":
+    "Agree to the Privacy Policy and Terms of Service before seeding accounts.",
+  unsupported: "This app cannot sign in seed accounts beside your own.",
+};
 
 /**
  * The accounts a manual seed derives from the signed-in owner's key, signed
@@ -31,59 +44,50 @@ export interface SeedAccounts {
  * this page agreed to, so they wait for that agreement.
  */
 export function useSeedAccounts(): SeedAccounts {
-  const hostConfig = useAppHostConfig();
   const { apiBaseUrl, createSeedAccountSQLiteRuntime, identityLinkWebUrl } =
-    hostConfig;
+    useAppHostConfig();
   const { signingFingerprint } = useIdentity();
   const pageAgreement = useLegalTermsAgreement().agreedVersion;
   const agreements = useLegalTermsAgreementStore();
-  // The page's agreement, or the one kept for this key from an earlier visit;
-  // read again when either changes.
-  const agreedVersion = useMemo(
-    () => pageAgreement ?? agreements.agreedVersionFor(signingFingerprint),
-    [agreements, pageAgreement, signingFingerprint],
-  );
   const detectDeviceDescriptor = useDetectDeviceDescriptor();
   const { log } = useLog();
-  const supported = createSeedAccountSQLiteRuntime !== undefined;
-  const needsLegalTerms = supported && agreedVersion === null;
-  const blockedReason = !supported
-    ? "This app cannot sign in seed accounts beside your own."
-    : needsLegalTerms
-      ? "Agree to the Privacy Policy and Terms of Service before seeding accounts."
-      : null;
 
-  const create = useCallback(
-    (signal: AbortSignal): SeedAccountHost | null => {
-      if (!createSeedAccountSQLiteRuntime || agreedVersion === null) {
-        return null;
-      }
-      return createBrowserSeedAccounts({
-        acceptedLegalTermsVersion: agreedVersion,
-        apiBaseUrl,
-        detectDeviceDescriptor,
-        identityLinkUrl: identityLinkAppUrl({
+  return useMemo((): SeedAccounts => {
+    if (!createSeedAccountSQLiteRuntime) return { status: "unsupported" };
+    // The page's agreement, or the one kept for this key from an earlier
+    // visit; read again when either changes.
+    const acceptedLegalTermsVersion =
+      pageAgreement ?? agreements.agreedVersionFor(signingFingerprint);
+    if (acceptedLegalTermsVersion === null) {
+      return { status: "needs-legal-terms" };
+    }
+    return {
+      create: (signal) =>
+        createBrowserSeedAccounts({
+          acceptedLegalTermsVersion,
           apiBaseUrl,
-          configuredUrl: identityLinkWebUrl,
-          currentHref: window.location.href,
+          detectDeviceDescriptor,
+          identityLinkUrl: identityLinkAppUrl({
+            apiBaseUrl,
+            configuredUrl: identityLinkWebUrl,
+            currentHref: window.location.href,
+          }),
+          log,
+          openDatabase: openSeedAccountDatabases(
+            createSeedAccountSQLiteRuntime,
+          ),
+          signal,
         }),
-        log,
-        openDatabase: openSeedAccountDatabases(createSeedAccountSQLiteRuntime),
-        signal,
-      });
-    },
-    [
-      agreedVersion,
-      apiBaseUrl,
-      createSeedAccountSQLiteRuntime,
-      detectDeviceDescriptor,
-      identityLinkWebUrl,
-      log,
-    ],
-  );
-
-  return useMemo(
-    () => ({ blockedReason, create, needsLegalTerms, supported }),
-    [blockedReason, create, needsLegalTerms, supported],
-  );
+      status: "ready",
+    };
+  }, [
+    agreements,
+    apiBaseUrl,
+    createSeedAccountSQLiteRuntime,
+    detectDeviceDescriptor,
+    identityLinkWebUrl,
+    log,
+    pageAgreement,
+    signingFingerprint,
+  ]);
 }

@@ -11,11 +11,16 @@ import {
 } from "../../../components/mini-app/MiniAppLayout";
 import { useLegalTermsAgreement } from "../../../identity/legalTermsAgreement";
 import { useAppHostConfig } from "../../../providers/host/AppHostConfigProvider";
+import { useIdentity } from "../../../providers/identity/IdentityProvider";
 import { useSeedRunner } from "../../../providers/seed/SeedRunnerProvider";
 import {
   isSeedRunnerBusy,
   type SeedRunnerState,
 } from "../../../providers/seed/seedRunnerMachine";
+import {
+  SEED_ACCOUNTS_BLOCKED_REASONS,
+  type SeedAccountsStatus,
+} from "../../../providers/seed/useSeedAccounts";
 import {
   peerPaneLabel,
   usePaneSideOptional,
@@ -124,12 +129,11 @@ function SeedRunStatusBanner({
   }
 }
 
-/** What a host can do with the accounts a seed derives from the owner's key. */
+/** The accounts a seed derives from the owner's key, as this tab offers them. */
 interface DerivedAccountsAvailability {
-  readonly blockedReason: string | null;
-  /** Shows the legal terms to agree to, when only that blocks the accounts. */
-  readonly onReviewLegalTerms: (() => void) | null;
-  readonly supported: boolean;
+  readonly status: SeedAccountsStatus;
+  /** Shows the legal terms the accounts register under, to agree to. */
+  readonly onReviewLegalTerms: () => void;
 }
 
 /**
@@ -150,31 +154,35 @@ function DerivedAccountsOption({
   readonly onChange: (checked: boolean) => void;
 }) {
   const checkboxId = useId();
-  if (!availability.supported) return null;
+  const { status } = availability;
+  if (status === "unsupported") return null;
+  const ready = status === "ready";
   return (
     <>
       <label className="system-monitor-seed-option" htmlFor={checkboxId}>
         <MiniAppCheckbox
-          checked={checked && availability.blockedReason === null}
-          disabled={disabled || availability.blockedReason !== null}
+          checked={checked && ready}
+          disabled={disabled || !ready}
           id={checkboxId}
           onChange={(event) => onChange(event.currentTarget.checked)}
         />
         <span>{label}</span>
       </label>
-      {availability.blockedReason ? (
-        <p className="system-monitor-seed-note">{availability.blockedReason}</p>
-      ) : null}
-      {availability.onReviewLegalTerms ? (
-        <MiniAppActions>
-          <MiniAppButton
-            disabled={disabled}
-            onClick={availability.onReviewLegalTerms}
-            variant="ghost"
-          >
-            Review the Terms
-          </MiniAppButton>
-        </MiniAppActions>
+      {status === "needs-legal-terms" ? (
+        <>
+          <p className="system-monitor-seed-note">
+            {SEED_ACCOUNTS_BLOCKED_REASONS[status]}
+          </p>
+          <MiniAppActions>
+            <MiniAppButton
+              disabled={disabled}
+              onClick={availability.onReviewLegalTerms}
+              variant="ghost"
+            >
+              Review the Terms
+            </MiniAppButton>
+          </MiniAppActions>
+        </>
       ) : null}
     </>
   );
@@ -205,7 +213,7 @@ function SyncRefusalsSeedSection({
   const [confirmed, setConfirmed] = useState(false);
   const [withCollaborator, setWithCollaborator] = useState(false);
   const includeCollaborator =
-    withCollaborator && derivedAccounts.blockedReason === null;
+    withCollaborator && derivedAccounts.status === "ready";
   const confirmCheckboxId = useId();
   const allowed = !requiresConfirmation || confirmed;
 
@@ -363,7 +371,7 @@ function ContinuitySeedSection({
           onClick={() =>
             onStart(
               peerSharingSupported && shareWithPeer ? peerUserId : null,
-              withRoster && derivedAccounts.blockedReason === null,
+              withRoster && derivedAccounts.status === "ready",
             )
           }
         >
@@ -374,7 +382,16 @@ function ContinuitySeedSection({
   );
 }
 
+/**
+ * The Seed tab. Its opt-ins and confirmations are choices made for the
+ * signed-in identity, so another identity starts from none.
+ */
 export function SystemMonitorSeed() {
+  const { signingFingerprint } = useIdentity();
+  return <SeedTabForIdentity key={signingFingerprint ?? "no-identity"} />;
+}
+
+function SeedTabForIdentity() {
   const hostConfig = useAppHostConfig();
   const side = usePaneSideOptional();
   const peerLabel = side ? peerPaneLabel(side) : "Peer";
@@ -386,9 +403,7 @@ export function SystemMonitorSeed() {
     cancel,
     continuityAssetsAvailable,
     continuityBlockedReason,
-    derivedAccountsBlockedReason,
-    derivedAccountsNeedLegalTerms,
-    derivedAccountsSupported,
+    derivedAccounts: derivedAccountsStatus,
     peerSharingSupported,
     reset,
     startContinuitySeed,
@@ -405,15 +420,12 @@ export function SystemMonitorSeed() {
   const [reviewingLegalTerms, setReviewingLegalTerms] = useState(false);
 
   const isRunning = isSeedRunnerBusy(state);
-  const derivedAccounts = {
-    blockedReason: derivedAccountsBlockedReason,
-    onReviewLegalTerms: derivedAccountsNeedLegalTerms
-      ? () => setReviewingLegalTerms(true)
-      : null,
-    supported: derivedAccountsSupported,
+  const derivedAccounts: DerivedAccountsAvailability = {
+    onReviewLegalTerms: () => setReviewingLegalTerms(true),
+    status: derivedAccountsStatus,
   };
 
-  if (reviewingLegalTerms && derivedAccountsNeedLegalTerms) {
+  if (reviewingLegalTerms && derivedAccountsStatus === "needs-legal-terms") {
     return (
       <LegalTermsAgreementPanel
         onAgree={() => {

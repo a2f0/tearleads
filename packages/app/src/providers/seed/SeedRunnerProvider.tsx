@@ -34,7 +34,12 @@ import {
   createSeedRunTraceEmitter,
   type SeedRunTraceEmitter,
 } from "./seedRunTrace";
-import { type SeedAccounts, useSeedAccounts } from "./useSeedAccounts";
+import {
+  SEED_ACCOUNTS_BLOCKED_REASONS,
+  type SeedAccounts,
+  type SeedAccountsStatus,
+  useSeedAccounts,
+} from "./useSeedAccounts";
 
 export interface StartContinuitySeedOptions {
   /** Also seed the roster: derived member accounts and their additions. */
@@ -56,12 +61,8 @@ export interface SeedRunnerContextValue {
   readonly cancel: () => void;
   readonly continuityAssetsAvailable: boolean;
   readonly continuityBlockedReason: string | null;
-  /** Why seed accounts cannot run now; null when they can. */
-  readonly derivedAccountsBlockedReason: string | null;
-  /** Whether only the page's legal terms agreement blocks them. */
-  readonly derivedAccountsNeedLegalTerms: boolean;
-  /** Whether this host can sign in the accounts a seed derives. */
-  readonly derivedAccountsSupported: boolean;
+  /** Whether the accounts a seed derives can run here. */
+  readonly derivedAccounts: SeedAccountsStatus;
   readonly peerSharingSupported: boolean;
   readonly reset: () => void;
   readonly startContinuitySeed: (options?: StartContinuitySeedOptions) => void;
@@ -303,13 +304,10 @@ function runAccounts(
   signal: AbortSignal,
 ) {
   if (!requested) return null;
-  const created = accounts.create(signal);
-  if (!created) {
-    throw new Error(
-      accounts.blockedReason ?? "Seed accounts are not available here.",
-    );
+  if (accounts.status !== "ready") {
+    throw new Error(SEED_ACCOUNTS_BLOCKED_REASONS[accounts.status]);
   }
-  return created;
+  return accounts.create(signal);
 }
 
 function useSeedActions(
@@ -436,9 +434,7 @@ export function SeedRunnerProvider({
       cancel,
       continuityAssetsAvailable: preconditions.continuityAssetsAvailable,
       continuityBlockedReason: preconditions.continuityBlockedReason,
-      derivedAccountsBlockedReason: accounts.blockedReason,
-      derivedAccountsNeedLegalTerms: accounts.needsLegalTerms,
-      derivedAccountsSupported: accounts.supported,
+      derivedAccounts: accounts.status,
       peerSharingSupported: preconditions.peerSharingSupported,
       reset,
       startContinuitySeed,
@@ -451,7 +447,7 @@ export function SeedRunnerProvider({
       verifiedPeerUserId,
     }),
     [
-      accounts,
+      accounts.status,
       cancel,
       preconditions,
       reset,

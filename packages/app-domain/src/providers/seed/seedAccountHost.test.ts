@@ -117,6 +117,19 @@ test("a failed revoke fails the run only when the work succeeded", async () => {
   ).rejects.toThrow("work failed");
 });
 
+test("the pool refuses sessions once its work has settled", async () => {
+  const { events, host } = fakeHost();
+  let late: SeedAccountHost | null = null;
+  await withPooledSeedSessions(host, async (pooled) => {
+    late = pooled;
+  });
+  const pool = late as SeedAccountHost | null;
+  await expect(
+    pool?.withSession("rosa", async (s) => s.userId),
+  ).rejects.toThrow("The seed's account sessions are closed.");
+  expect(events).toEqual([]);
+});
+
 test("registration and the link URL pass through to the host", async () => {
   const { events, host } = fakeHost();
   await withPooledSeedSessions(host, async (pooled) => {

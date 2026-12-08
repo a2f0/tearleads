@@ -123,8 +123,9 @@ async function createAccount(
 ): Promise<void> {
   throwIfSeedAborted(options.signal);
   const database = await options.openDatabase();
-  const sdk = createSeedAccountSdk(options, database, true);
+  let sdk: Tearleads | undefined;
   try {
+    sdk = createSeedAccountSdk(options, database, true);
     await sdk.identity.importSeedPhrase(recoveryKey);
     await sdk.session.bootstrapLocalRootContainer();
     throwIfSeedAborted(options.signal);
@@ -138,7 +139,7 @@ async function createAccount(
       throw new Error("The API did not register a seed account.");
     }
   } finally {
-    sdk.dispose();
+    sdk?.dispose();
     database.close();
   }
 }
@@ -150,9 +151,10 @@ async function withSeedAccountSession<T>(
 ): Promise<T> {
   throwIfSeedAborted(options.signal);
   const database = await options.openDatabase();
-  const sdk = createSeedAccountSdk(options, database, false);
+  let sdk: Tearleads | undefined;
   let revoked = false;
   try {
+    sdk = createSeedAccountSdk(options, database, false);
     await sdk.identity.importSeedPhrase(recoveryKey);
     throwIfSeedAborted(options.signal);
     const signedIn = await sdk.session.login();
@@ -175,10 +177,10 @@ async function withSeedAccountSession<T>(
     }
     return result;
   } finally {
-    if (!revoked && sdk.session.isAuthenticated) {
+    if (sdk && !revoked && sdk.session.isAuthenticated) {
       await sdk.session.logoutRemote().catch(() => false);
     }
-    sdk.dispose();
+    sdk?.dispose();
     database.close();
   }
 }
