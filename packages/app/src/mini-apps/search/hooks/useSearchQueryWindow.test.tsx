@@ -114,6 +114,7 @@ describe("useSearchModel window coverage", () => {
         containerId: "root",
         documentId: null,
         documentKind: "note",
+        itemKind: "document" as const,
         linkedContainerCount: 1,
         localId: `doc-${index}`,
         matchSource: "word" as const,

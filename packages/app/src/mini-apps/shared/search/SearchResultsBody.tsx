@@ -1,6 +1,7 @@
 import type {
   ContainerNode,
   DocumentIndexState,
+  DocumentSearchDocumentRow,
   DocumentSearchResultRow,
   DocumentSearchSort,
   DocumentSearchSortKey,
@@ -26,13 +27,14 @@ export const SEARCH_EMPTY_ICON = (
 export function SearchResultsBody(props: {
   readonly avatarUrlByLocalId: AvatarUrlById;
   readonly backfillState: DocumentIndexState;
-  readonly contextRowLocalId: string | null;
+  readonly contextRowKey: string | null;
   readonly hasQuery: boolean;
   readonly isSearching: boolean;
   readonly noMatchesDescription: string;
   readonly nodesById: ReadonlyMap<string, ContainerNode>;
   readonly onFocusSearch?: (() => boolean) | undefined;
-  readonly onOpenDocument: (row: DocumentSearchResultRow) => void;
+  readonly onOpenContainer: (containerId: string) => void;
+  readonly onOpenDocument: (row: DocumentSearchDocumentRow) => void;
   readonly onRowContextMenu: (
     event: MouseEvent<HTMLElement>,
     row: DocumentSearchResultRow,
@@ -67,11 +69,12 @@ export function SearchResultsBody(props: {
   }
   const shared = {
     avatarUrlByLocalId: props.avatarUrlByLocalId,
-    contextRowLocalId: props.contextRowLocalId,
+    contextRowKey: props.contextRowKey,
     frame: viewport.frame,
     frameRef: viewport.frameRef,
     isSearching: props.isSearching,
     onFocusSearch: props.onFocusSearch,
+    onOpenContainer: props.onOpenContainer,
     onOpenDocument: props.onOpenDocument,
     onRowContextMenu: props.onRowContextMenu,
     onSort: props.onSort,

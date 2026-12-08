@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import {
   type ContainerNode,
+  type DocumentSearchDocumentRow,
   type DocumentSearchResultRow,
   syncedContainerDocumentObjectSyncState,
 } from "@tearleads/client-sdk";
@@ -46,10 +47,11 @@ const WORK_NODE: ContainerNode = {
   parentId: "root-folder",
 };
 
-const SAMPLE_RESULT: DocumentSearchResultRow = {
+const SAMPLE_RESULT: DocumentSearchDocumentRow = {
   containerId: "work-folder",
   documentId: "remote-1",
   documentKind: "note",
+  itemKind: "document",
   linkedContainerCount: 2,
   localId: "doc-budget",
   matchSource: "word",
@@ -193,7 +195,7 @@ describe("Search UI components", () => {
   test("SearchResultTable renders highlighted title, snippet, folder path, and opens documents", () => {
     // Folder is hidden by default; opt in to check the path and linked badge.
     globalThis.localStorage.setItem(SEARCH_HIDDEN_COLUMNS_STORAGE_KEY, "[]");
-    const opened: DocumentSearchResultRow[] = [];
+    const opened: DocumentSearchDocumentRow[] = [];
     const contextRows: DocumentSearchResultRow[] = [];
     const nodesById = new Map<string, ContainerNode>([
       [ROOT_NODE.id, ROOT_NODE],
@@ -204,10 +206,11 @@ describe("Search UI components", () => {
       <SearchResultTable
         avatarUrlByLocalId={{}}
         compact={false}
-        contextRowLocalId={null}
+        contextRowKey={null}
         frameRef={createRef<HTMLDivElement>()}
         isSearching={false}
         nodesById={nodesById}
+        onOpenContainer={() => undefined}
         onOpenDocument={(row) => opened.push(row)}
         onRowContextMenu={(_event, row) => contextRows.push(row)}
         onSort={() => undefined}
@@ -242,7 +245,11 @@ describe("Search UI components", () => {
         name: `${SEARCH_LABELS.actionsButtonPrefix} Q4 Budget Plan`,
       }),
     );
-    expect(contextRows.map((row) => row.localId)).toEqual(["doc-budget"]);
+    expect(
+      contextRows.map((row) =>
+        row.itemKind === "container" ? row.id : row.localId,
+      ),
+    ).toEqual(["doc-budget"]);
   });
 
   test("SearchResultGrid and SearchContextMenu dispatch open and folder actions", () => {
@@ -256,9 +263,10 @@ describe("Search UI components", () => {
         <SearchResultGrid
           avatarUrlByLocalId={{}}
           columns={2}
-          contextRowLocalId={null}
+          contextRowKey={null}
           frameRef={createRef<HTMLDivElement>()}
           isSearching={false}
+          onOpenContainer={(id) => openedFolders.push(id)}
           onOpenDocument={(row) => openedDocs.push(row.localId)}
           onRowContextMenu={() => undefined}
           onSort={() => undefined}
@@ -313,10 +321,11 @@ describe("Search UI components", () => {
         <SearchResultTable
           avatarUrlByLocalId={{}}
           compact={false}
-          contextRowLocalId={null}
+          contextRowKey={null}
           frameRef={createRef<HTMLDivElement>()}
           isSearching
           nodesById={new Map()}
+          onOpenContainer={() => undefined}
           onOpenDocument={() => undefined}
           onRowContextMenu={() => undefined}
           onSort={() => undefined}
@@ -331,9 +340,10 @@ describe("Search UI components", () => {
         <SearchResultGrid
           avatarUrlByLocalId={{}}
           columns={2}
-          contextRowLocalId={null}
+          contextRowKey={null}
           frameRef={createRef<HTMLDivElement>()}
           isSearching
+          onOpenContainer={() => undefined}
           onOpenDocument={() => undefined}
           onRowContextMenu={() => undefined}
           onSort={() => undefined}
@@ -370,27 +380,31 @@ describe("Search UI components", () => {
     const queryChanges: string[] = [];
     let focusedResults = 0;
 
+    const baseToolbarProps = {
+      currentFolderName: "Work",
+      documentKindFilter: ALL_DOCUMENT_TYPES_FILTER,
+      folderOptions: [],
+      hasQuery: true,
+      includeSubfolders: true,
+      includeTrash: false,
+      onChangeDocumentKindFilter: () => undefined,
+      onChangeIncludeSubfolders: () => undefined,
+      onChangeIncludeTrash: () => undefined,
+      onChangeQuery: (value: string) => queryChanges.push(value),
+      onChangeScopeKind: () => undefined,
+      onChangeSelectedFolderId: () => undefined,
+      query: "budget",
+      scopeKind: "global" as const,
+      selectedFolderId: null,
+    };
+
     const view = render(
       <SearchToolbar
-        currentFolderName="Work"
-        documentKindFilter={ALL_DOCUMENT_TYPES_FILTER}
-        folderOptions={[]}
-        hasQuery
-        includeSubfolders
-        includeTrash={false}
-        onChangeDocumentKindFilter={() => undefined}
-        onChangeIncludeSubfolders={() => undefined}
-        onChangeIncludeTrash={() => undefined}
-        onChangeQuery={(value) => queryChanges.push(value)}
-        onChangeScopeKind={() => undefined}
-        onChangeSelectedFolderId={() => undefined}
+        {...baseToolbarProps}
         onFocusResults={() => {
           focusedResults += 1;
           return true;
         }}
-        query="budget"
-        scopeKind="global"
-        selectedFolderId={null}
         totalCount={1}
       />,
     );
@@ -408,22 +422,8 @@ describe("Search UI components", () => {
     // must not call preventDefault so native text-input movement stays intact.
     view.rerender(
       <SearchToolbar
-        currentFolderName="Work"
-        documentKindFilter={ALL_DOCUMENT_TYPES_FILTER}
-        folderOptions={[]}
-        hasQuery
-        includeSubfolders
-        includeTrash={false}
-        onChangeDocumentKindFilter={() => undefined}
-        onChangeIncludeSubfolders={() => undefined}
-        onChangeIncludeTrash={() => undefined}
-        onChangeQuery={(value) => queryChanges.push(value)}
-        onChangeScopeKind={() => undefined}
-        onChangeSelectedFolderId={() => undefined}
+        {...baseToolbarProps}
         onFocusResults={() => false}
-        query="budget"
-        scopeKind="global"
-        selectedFolderId={null}
         totalCount={0}
       />,
     );
@@ -431,7 +431,7 @@ describe("Search UI components", () => {
   });
 
   test("SearchResultTable supports roving arrow navigation, Enter open, and Shift+F10 context menu", () => {
-    const secondResult: DocumentSearchResultRow = {
+    const secondResult: DocumentSearchDocumentRow = {
       ...SAMPLE_RESULT,
       documentId: "remote-2",
       localId: "doc-roadmap",
@@ -445,7 +445,7 @@ describe("Search UI components", () => {
       <SearchResultTable
         avatarUrlByLocalId={{}}
         compact={false}
-        contextRowLocalId={null}
+        contextRowKey={null}
         frameRef={createRef<HTMLDivElement>()}
         isSearching={false}
         nodesById={
@@ -454,10 +454,11 @@ describe("Search UI components", () => {
             [WORK_NODE.id, WORK_NODE],
           ])
         }
+        onOpenContainer={() => undefined}
         onOpenDocument={(row) => openedDocs.push(row.localId)}
         onRowContextMenu={(event, row) => {
           event.preventDefault();
-          contextDocs.push(row.localId);
+          contextDocs.push(row.itemKind === "container" ? row.id : row.localId);
         }}
         onSort={() => undefined}
         online

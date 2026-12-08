@@ -7,6 +7,11 @@ import {
 import { addDocumentAttachments } from "../../../data/documents/documentContent";
 import { initializeStoredDocumentKind } from "../../../data/documents/documentKinds";
 import { sqlDocumentsPersistence } from "../../../data/persistence/documents/documentsPersistence";
+import { readRowString } from "../../../data/sqlite/rows/sqlRowReaders";
+import {
+  CONTAINER_SEARCH_FTS_TRIGRAM_TABLE,
+  CONTAINER_SEARCH_FTS_WORD_TABLE,
+} from "../../../data/sqlite/schema/containerSearchSchema";
 import {
   DOCUMENT_SEARCH_FTS_TRIGRAM_TABLE,
   DOCUMENT_SEARCH_FTS_WORD_TABLE,
@@ -18,6 +23,37 @@ import type {
 } from "../../../data/sqlite/sqlSchema";
 import { backfillDocumentSearchIndex } from "../../documents/search/documentSearchBackfill";
 import { defaultContainerContentsPersistence } from "../containerPersistence";
+import type {
+  DocumentSearchContainerRow,
+  DocumentSearchDocumentRow,
+  DocumentSearchResultRow,
+} from "./searchTypes";
+
+export function searchRowId(row: DocumentSearchResultRow): string {
+  return row.itemKind === "container" ? row.id : row.localId;
+}
+
+export function expectDocumentRow(
+  row: DocumentSearchResultRow | undefined,
+): DocumentSearchDocumentRow {
+  if (row?.itemKind !== "document") {
+    throw new Error(
+      `Expected document search row, got ${row?.itemKind ?? "undefined"}`,
+    );
+  }
+  return row;
+}
+
+export function expectContainerRow(
+  row: DocumentSearchResultRow | undefined,
+): DocumentSearchContainerRow {
+  if (row?.itemKind !== "container") {
+    throw new Error(
+      `Expected container search row, got ${row?.itemKind ?? "undefined"}`,
+    );
+  }
+  return row;
+}
 
 export type TestLoroDoc = Awaited<ReturnType<typeof createDocument>>;
 
@@ -94,12 +130,37 @@ export async function createPersistedDocument(input: {
 }
 
 export async function assertFtsIntegrity(execSql: ExecSql): Promise<void> {
-  await execSql(
-    `INSERT INTO "${DOCUMENT_SEARCH_FTS_WORD_TABLE}"("${DOCUMENT_SEARCH_FTS_WORD_TABLE}") VALUES('integrity-check')`,
+  const existing = new Set(
+    (
+      await execSql(
+        `SELECT name FROM sqlite_master WHERE type = 'table' AND name IN (?, ?, ?, ?)`,
+        [
+          DOCUMENT_SEARCH_FTS_WORD_TABLE,
+          DOCUMENT_SEARCH_FTS_TRIGRAM_TABLE,
+          CONTAINER_SEARCH_FTS_WORD_TABLE,
+          CONTAINER_SEARCH_FTS_TRIGRAM_TABLE,
+        ],
+      )
+    ).map((row) => readRowString(row, "name")),
   );
-  await execSql(
-    `INSERT INTO "${DOCUMENT_SEARCH_FTS_TRIGRAM_TABLE}"("${DOCUMENT_SEARCH_FTS_TRIGRAM_TABLE}") VALUES('integrity-check')`,
-  );
+  for (const table of [
+    DOCUMENT_SEARCH_FTS_WORD_TABLE,
+    DOCUMENT_SEARCH_FTS_TRIGRAM_TABLE,
+  ]) {
+    await execSql(
+      `INSERT INTO "${table}"("${table}") VALUES('integrity-check')`,
+    );
+  }
+  for (const table of [
+    CONTAINER_SEARCH_FTS_WORD_TABLE,
+    CONTAINER_SEARCH_FTS_TRIGRAM_TABLE,
+  ]) {
+    if (existing.has(table)) {
+      await execSql(
+        `INSERT INTO "${table}"("${table}") VALUES('integrity-check')`,
+      );
+    }
+  }
 }
 
 /**

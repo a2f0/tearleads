@@ -1,5 +1,6 @@
 import type {
   ContainerNode,
+  DocumentSearchItemKind,
   DocumentSearchScope,
   DocumentSearchSortKey,
   StoredDocumentKind,
@@ -16,7 +17,10 @@ import type {
   SearchScopeEvent,
   SearchScopeState,
 } from "../model/searchStateMachine";
-import { ALL_DOCUMENT_TYPES_FILTER } from "../results/SearchToolbar";
+import {
+  ALL_DOCUMENT_TYPES_FILTER,
+  FOLDER_ITEM_TYPE_FILTER,
+} from "../results/SearchToolbar";
 import {
   formatSearchRouteSegments,
   parseSearchRouteSegments,
@@ -178,13 +182,30 @@ function useDerivedSearchScope(params: {
     ReadonlyArray<StoredDocumentKind> | undefined
   >(
     () =>
-      params.documentKindFilter === ALL_DOCUMENT_TYPES_FILTER
+      params.documentKindFilter === ALL_DOCUMENT_TYPES_FILTER ||
+      params.documentKindFilter === FOLDER_ITEM_TYPE_FILTER
         ? undefined
         : [params.documentKindFilter],
     [params.documentKindFilter],
   );
+  const itemKindsFilterList = useMemo<
+    ReadonlyArray<DocumentSearchItemKind> | undefined
+  >(() => {
+    if (params.documentKindFilter === ALL_DOCUMENT_TYPES_FILTER) {
+      return undefined;
+    }
+    if (params.documentKindFilter === FOLDER_ITEM_TYPE_FILTER) {
+      return ["container"];
+    }
+    return ["document"];
+  }, [params.documentKindFilter]);
 
-  return { ...presentation, documentKindsFilterList, searchScope };
+  return {
+    ...presentation,
+    documentKindsFilterList,
+    itemKindsFilterList,
+    searchScope,
+  };
 }
 
 function useSearchScopeActions(params: {
@@ -342,6 +363,7 @@ export function useSearchScopeState() {
     historyEntryKey,
     includeSubfolders: state.scopeState.includeSubfolders,
     includeTrash: state.scopeState.includeTrash,
+    itemKindsFilterList: derived.itemKindsFilterList,
     nodesById: folders.nodesById,
     query: state.query,
     restoredSnapshot: state.restoredSnapshot,

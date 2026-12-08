@@ -1,5 +1,6 @@
 import { APP_DOCUMENT_TYPE_PROJECTOR_DEFINITIONS } from "@tearleads/app-domain/document-types/projectors";
 import { type RefObject, useId, useMemo } from "react";
+import { FolderIcon } from "../../../components/icons/themedIcons";
 import { MiniAppButton } from "../../../components/mini-app/controls/MiniAppButton";
 import { MiniAppCheckbox } from "../../../components/mini-app/controls/MiniAppCheckbox";
 import { MiniAppSelectMenu } from "../../../components/mini-app/controls/MiniAppSelectMenu";
@@ -11,6 +12,7 @@ import { getSearchResultCountLabel } from "../../shared/search/searchResultLabel
 import { SEARCH_LABELS } from "../labels";
 
 export const ALL_DOCUMENT_TYPES_FILTER = "all";
+export const FOLDER_ITEM_TYPE_FILTER = "folder";
 
 interface SearchToolbarProps {
   readonly currentFolderName: string | null;
@@ -87,8 +89,13 @@ function SearchScopeOptionControls(props: {
 
 export function SearchToolbar(props: SearchToolbarProps) {
   const documentTypeOptions = useMemo(() => {
-    const typeItems = APP_DOCUMENT_TYPE_PROJECTOR_DEFINITIONS.map(
-      (definition) => ({
+    const typeItems = [
+      {
+        icon: <FolderIcon className="mini-app-select-menu-icon" />,
+        id: FOLDER_ITEM_TYPE_FILTER,
+        label: SEARCH_LABELS.folderTypeLabel,
+      },
+      ...APP_DOCUMENT_TYPE_PROJECTOR_DEFINITIONS.map((definition) => ({
         icon: (
           <DocumentIcon
             className="mini-app-select-menu-icon"
@@ -97,8 +104,8 @@ export function SearchToolbar(props: SearchToolbarProps) {
         ),
         id: definition.kind,
         label: definition.createLabel,
-      }),
-    );
+      })),
+    ];
     typeItems.sort((left, right) =>
       left.label.localeCompare(right.label, undefined, { sensitivity: "base" }),
     );

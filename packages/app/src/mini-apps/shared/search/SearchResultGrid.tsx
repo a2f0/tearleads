@@ -1,4 +1,5 @@
 import type {
+  DocumentSearchDocumentRow,
   DocumentSearchResultRow,
   DocumentSearchSort,
   DocumentSearchSortKey,
@@ -14,19 +15,24 @@ import { MiniAppTableFrame } from "../../../components/mini-app/MiniAppTable";
 import { getMiniAppVirtualFrameStyle } from "../../../components/mini-app/virtual/MiniAppVirtual";
 import { classNames } from "../../../components/shared/classNames";
 import type { AvatarUrlById } from "../../../document-types/shared/avatar/useAvatarUrls";
-import { renderSharedItemVisual } from "../explorer-items/itemVisual";
+import {
+  renderSharedItemVisual,
+  type SharedVisualItem,
+} from "../explorer-items/itemVisual";
 import { SearchCompactSortHeader } from "./SearchCompactSortHeader";
+import { getSearchResultRowKey } from "./searchQueryMachine";
 import { SEARCH_RESULT_LABELS } from "./searchResultLabels";
 
 export interface SearchResultGridProps {
   readonly avatarUrlByLocalId: AvatarUrlById;
   readonly columns: number;
-  readonly contextRowLocalId: string | null;
+  readonly contextRowKey: string | null;
   readonly frame?: HTMLDivElement | null | undefined;
   readonly frameRef: Ref<HTMLDivElement>;
   readonly isSearching: boolean;
   readonly onFocusSearch?: (() => boolean) | undefined;
-  readonly onOpenDocument: (row: DocumentSearchResultRow) => void;
+  readonly onOpenContainer: (containerId: string) => void;
+  readonly onOpenDocument: (row: DocumentSearchDocumentRow) => void;
   readonly onRowContextMenu: (
     event: MouseEvent<HTMLElement>,
     row: DocumentSearchResultRow,
@@ -40,11 +46,29 @@ export interface SearchResultGridProps {
   readonly totalCount: number;
 }
 
+function toGridVisualItem(row: DocumentSearchResultRow): SharedVisualItem {
+  if (row.itemKind === "container") {
+    return {
+      icon: row.icon,
+      itemKind: "container",
+      name: row.title,
+    };
+  }
+  return {
+    documentKind: row.documentKind,
+    icon: row.icon,
+    itemKind: "document",
+    localId: row.localId,
+    name: row.title,
+  };
+}
+
 export function SearchResultGrid(props: SearchResultGridProps) {
+  const { onOpenContainer, onOpenDocument } = props;
   const keyboard = useKeyboardGridNavigation({
     columns: props.columns,
     frame: props.frame,
-    getItemKey: (row) => row.localId,
+    getItemKey: getSearchResultRowKey,
     items: props.rows,
     offset: props.rowOffset,
     onExitTop: props.onFocusSearch,
@@ -53,6 +77,13 @@ export function SearchResultGrid(props: SearchResultGridProps) {
     rowHeight: props.rowHeight,
     totalCount: props.totalCount,
   });
+  const activateRow = (row: DocumentSearchResultRow) => {
+    if (row.itemKind === "container") {
+      onOpenContainer(row.id);
+      return;
+    }
+    onOpenDocument(row);
+  };
 
   return (
     <MiniAppTableFrame
@@ -74,36 +105,39 @@ export function SearchResultGrid(props: SearchResultGridProps) {
         <MiniAppItemGrid
           aria-label={SEARCH_RESULT_LABELS.resultsTableLabel}
           columns={props.columns}
-          getItemKey={(row) => row.localId}
+          getItemKey={getSearchResultRowKey}
           itemOffset={props.rowOffset}
           items={props.rows}
-          renderItem={(row, localIndex) => (
-            <MiniAppItemTile
-              {...keyboard.getItemProps({
-                index: props.rowOffset + localIndex,
-                key: row.localId,
-                onActivate: () => props.onOpenDocument(row),
-              })}
-              data-document-local-id={row.localId}
-              label={row.title}
-              onClick={() => props.onOpenDocument(row)}
-              onContextMenu={(event) => props.onRowContextMenu(event, row)}
-              selected={props.contextRowLocalId === row.localId}
-              visual={renderSharedItemVisual(
-                {
-                  avatarUrlByLocalId: props.avatarUrlByLocalId,
-                  row: {
-                    documentKind: row.documentKind,
-                    icon: row.icon,
-                    itemKind: "document",
-                    localId: row.localId,
-                    name: row.title,
+          renderItem={(row, localIndex) => {
+            const rowKey = getSearchResultRowKey(row);
+            const onActivate = () => activateRow(row);
+            return (
+              <MiniAppItemTile
+                {...keyboard.getItemProps({
+                  index: props.rowOffset + localIndex,
+                  key: rowKey,
+                  onActivate,
+                })}
+                data-container-id={
+                  row.itemKind === "container" ? row.id : undefined
+                }
+                data-document-local-id={
+                  row.itemKind === "document" ? row.localId : undefined
+                }
+                label={row.title}
+                onClick={onActivate}
+                onContextMenu={(event) => props.onRowContextMenu(event, row)}
+                selected={props.contextRowKey === rowKey}
+                visual={renderSharedItemVisual(
+                  {
+                    avatarUrlByLocalId: props.avatarUrlByLocalId,
+                    row: toGridVisualItem(row),
                   },
-                },
-                "fill",
-              )}
-            />
-          )}
+                  "fill",
+                )}
+              />
+            );
+          }}
           status={null}
           totalCount={props.totalCount}
         />

@@ -37,6 +37,7 @@ const NOTE_ROW: DocumentSearchResultRow = {
   documentId: "remote-1",
   documentKind: "note",
   icon: null,
+  itemKind: "document",
   linkedContainerCount: 1,
   localId: "doc-note",
   matchSource: "word",
@@ -79,10 +80,11 @@ function renderSearchTable(params: {
     <SearchResultTable
       avatarUrlByLocalId={{}}
       compact={params.compact}
-      contextRowLocalId={null}
+      contextRowKey={null}
       frameRef={createRef<HTMLDivElement>()}
       isSearching={false}
       nodesById={NODES_BY_ID}
+      onOpenContainer={() => undefined}
       onOpenDocument={() => undefined}
       onRowContextMenu={() => undefined}
       onSort={() => undefined}
@@ -235,9 +237,10 @@ describe("SearchResult item views", () => {
       <SearchResultGrid
         avatarUrlByLocalId={{}}
         columns={3}
-        contextRowLocalId={null}
+        contextRowKey={null}
         frameRef={createRef<HTMLDivElement>()}
         isSearching={false}
+        onOpenContainer={() => undefined}
         onOpenDocument={() => undefined}
         onRowContextMenu={() => undefined}
         onSort={() => undefined}
@@ -271,13 +274,14 @@ describe("SearchResult item views", () => {
       <SearchResultGrid
         avatarUrlByLocalId={{}}
         columns={3}
-        contextRowLocalId={null}
+        contextRowKey={null}
         frameRef={createRef<HTMLDivElement>()}
         isSearching={false}
         onFocusSearch={() => {
           focusedSearch += 1;
           return true;
         }}
+        onOpenContainer={() => undefined}
         onOpenDocument={() => undefined}
         onRowContextMenu={() => undefined}
         onSort={() => undefined}

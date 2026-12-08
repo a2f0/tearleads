@@ -11,10 +11,13 @@ import {
   createNoteDoc,
   createPersistedDocument,
   ensureSearchTestSchemas,
+  expectContainerRow,
+  expectDocumentRow,
+  searchRowId,
 } from "./searchDocuments.testFixtures";
 
 describe("searchLocalDocuments & hybrid FTS5 index", () => {
-  test("ranks word matches ahead of trigram matches, supports mid-token substrings and short terms, and never returns folder names", async () => {
+  test("ranks word matches ahead of trigram matches, supports mid-token substrings and short terms, and includes matching folder names", async () => {
     const { close, execSql } = await createTestExecSql("search-hybrid-ranking");
     try {
       await ensureSearchTestSchemas(execSql);
@@ -69,14 +72,16 @@ describe("searchLocalDocuments & hybrid FTS5 index", () => {
         docEnv.free();
       }
 
-      // Folder names are never returned as search results.
+      // Matching folder names are returned as container results in global search.
       const folderNameResult = await searchLocalDocuments({
         execSql,
         query: "AlphaFolderUniqueName",
         scope: { kind: "global" },
       });
-      expect(folderNameResult.rows).toEqual([]);
-      expect(folderNameResult.totalCount).toBe(0);
+      expect(folderNameResult.totalCount).toBe(1);
+      expect(expectContainerRow(folderNameResult.rows[0]).id).toBe(
+        "folder-alpha",
+      );
 
       // Word/prefix match (tier 0) ranks ahead of mid-token trigram match (tier 1).
       const budgetResult = await searchLocalDocuments({
@@ -84,7 +89,7 @@ describe("searchLocalDocuments & hybrid FTS5 index", () => {
         query: "budget",
         scope: { kind: "global" },
       });
-      expect(budgetResult.rows.map((row) => row.localId)).toEqual([
+      expect(budgetResult.rows.map(searchRowId)).toEqual([
         "doc-exact",
         "doc-substr",
       ]);
@@ -96,10 +101,11 @@ describe("searchLocalDocuments & hybrid FTS5 index", () => {
         query: "98421",
         scope: { kind: "global" },
       });
-      expect(vinResult.rows.map((row) => row.localId)).toEqual(["doc-substr"]);
-      expect(vinResult.rows[0]?.matchSource).toBe("trigram");
+      expect(vinResult.rows.map(searchRowId)).toEqual(["doc-substr"]);
+      const vinRow = expectDocumentRow(vinResult.rows[0]);
+      expect(vinRow.matchSource).toBe("trigram");
       expect(
-        vinResult.rows[0]?.snippet?.segments.some(
+        vinRow.snippet?.segments.some(
           (segment) => segment.highlighted && segment.text === "98421",
         ),
       ).toBe(true);
@@ -110,7 +116,7 @@ describe("searchLocalDocuments & hybrid FTS5 index", () => {
         query: "WEBHOOK",
         scope: { kind: "global" },
       });
-      expect(webhookResult.rows.map((row) => row.localId)).toEqual(["doc-env"]);
+      expect(webhookResult.rows.map(searchRowId)).toEqual(["doc-env"]);
 
       // Short 2-character query works via unicode61 word index.
       const shortResult = await searchLocalDocuments({
@@ -118,7 +124,7 @@ describe("searchLocalDocuments & hybrid FTS5 index", () => {
         query: "Q4",
         scope: { kind: "global" },
       });
-      expect(shortResult.rows.map((row) => row.localId)).toEqual(["doc-exact"]);
+      expect(shortResult.rows.map(searchRowId)).toEqual(["doc-exact"]);
 
       // Mixed short term + trigram substring query filters cleanly without bm25 error.
       const mixedShortTrigram = await searchLocalDocuments({
@@ -126,9 +132,7 @@ describe("searchLocalDocuments & hybrid FTS5 index", () => {
         query: "in 98421",
         scope: { kind: "global" },
       });
-      expect(mixedShortTrigram.rows.map((row) => row.localId)).toEqual([
-        "doc-substr",
-      ]);
+      expect(mixedShortTrigram.rows.map(searchRowId)).toEqual(["doc-substr"]);
 
       // FTS5 operators in user input never throw syntax errors.
       const operatorResult = await searchLocalDocuments({
@@ -224,7 +228,7 @@ describe("searchLocalDocuments & hybrid FTS5 index", () => {
         query: "Roadmap",
         scope: { kind: "global", trashContainerIds: ["trash"] },
       });
-      expect(globalNoTrash.rows.map((r) => r.localId).sort()).toEqual([
+      expect(globalNoTrash.rows.map(searchRowId).sort()).toEqual([
         "doc-home",
         "doc-sub",
         "doc-work",
@@ -239,7 +243,7 @@ describe("searchLocalDocuments & hybrid FTS5 index", () => {
           trashContainerIds: ["trash"],
         },
       });
-      expect(globalWithTrash.rows.map((r) => r.localId).sort()).toEqual([
+      expect(globalWithTrash.rows.map(searchRowId).sort()).toEqual([
         "doc-home",
         "doc-sub",
         "doc-trash",
@@ -251,7 +255,7 @@ describe("searchLocalDocuments & hybrid FTS5 index", () => {
         query: "Roadmap",
         scope: { containerId: "work", includeSubfolders: true, kind: "folder" },
       });
-      expect(folderRecursive.rows.map((r) => r.localId).sort()).toEqual([
+      expect(folderRecursive.rows.map(searchRowId).sort()).toEqual([
         "doc-sub",
         "doc-work",
       ]);
@@ -265,7 +269,7 @@ describe("searchLocalDocuments & hybrid FTS5 index", () => {
           kind: "folder",
         },
       });
-      expect(folderDirect.rows.map((r) => r.localId)).toEqual(["doc-work"]);
+      expect(folderDirect.rows.map(searchRowId)).toEqual(["doc-work"]);
     } finally {
       close();
     }
@@ -339,9 +343,10 @@ describe("searchLocalDocuments & hybrid FTS5 index", () => {
       });
       expect(globalResult.totalCount).toBe(1);
       expect(globalResult.unhydratedDocumentCount).toBe(1);
-      expect(globalResult.rows[0]?.localId).toBe("doc-linked");
-      expect(globalResult.rows[0]?.containerId).toBe("folder-a");
-      expect(globalResult.rows[0]?.linkedContainerCount).toBe(2);
+      const linkedRow = expectDocumentRow(globalResult.rows[0]);
+      expect(linkedRow.localId).toBe("doc-linked");
+      expect(linkedRow.containerId).toBe("folder-a");
+      expect(linkedRow.linkedContainerCount).toBe(2);
 
       // Secondary folder search finds the linked doc with folder-b as containerId.
       const folderBResult = await searchLocalDocuments({
@@ -349,8 +354,10 @@ describe("searchLocalDocuments & hybrid FTS5 index", () => {
         query: "Shared",
         scope: { containerId: "folder-b", kind: "folder" },
       });
-      expect(folderBResult.rows.map((r) => r.localId)).toEqual(["doc-linked"]);
-      expect(folderBResult.rows[0]?.containerId).toBe("folder-b");
+      expect(folderBResult.rows.map(searchRowId)).toEqual(["doc-linked"]);
+      expect(expectDocumentRow(folderBResult.rows[0]).containerId).toBe(
+        "folder-b",
+      );
 
       // Tombstone hold hides placement in folder-b.
       await execSql(
@@ -454,11 +461,11 @@ describe("searchLocalDocuments & hybrid FTS5 index", () => {
       expect(finalResult.rows.length).toBe(docCount);
 
       // Deterministic single-statement check: paginated search computes totalCount
-      // and page rows in one matched_documents SELECT, so concurrent indexing
+      // and page rows in one matched_items SELECT, so concurrent indexing
       // cannot split COUNT and LIMIT/OFFSET across two snapshots.
       let matchedQueries = 0;
       const countingExecSql = ((sql, bind, options) => {
-        if (sql.includes("matched_documents")) {
+        if (sql.includes("matched_items")) {
           matchedQueries += 1;
         }
         return execSql(sql, bind, options);

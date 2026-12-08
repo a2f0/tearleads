@@ -1,22 +1,23 @@
-import { LOCAL_INTENT_LANES } from "../../../data/sqlite/schema";
 import {
+  CONTAINER_SYNC_STATE_COLUMNS_SQL,
   DOCUMENT_PENDING_STATE_JOINS_SQL,
   DOCUMENT_SYNC_STATE_COLUMNS_SQL,
+  getContainerContentsContainerPendingStateCtes,
   getContainerContentsDocumentPendingStateCtes,
+  getContainerPendingStateJoinsSql,
   getDocumentPendingStateJoinsSql,
-  intentHasLastErrorRankCaseSql,
-  intentSyncStatusFallbackCaseSql,
-  intentSyncStatusRankCaseSql,
-  KNOWN_CREATE_HOLD_KINDS_SQL,
 } from "./documentSyncStateSql";
 import { hydratedProjectionSql } from "./hydrationSql";
 import { getOrphanedDocumentWhereSql } from "./orphanedDocumentSql";
 import type { ContainerItemSort } from "./types";
 
 export {
+  CONTAINER_SYNC_STATE_COLUMNS_SQL,
   DOCUMENT_PENDING_STATE_JOINS_SQL,
   DOCUMENT_SYNC_STATE_COLUMNS_SQL,
+  getContainerContentsContainerPendingStateCtes,
   getContainerContentsDocumentPendingStateCtes,
+  getContainerPendingStateJoinsSql,
   getDocumentPendingStateJoinsSql,
 };
 
@@ -232,62 +233,7 @@ export function getContainerContentsContainerItemsBaseSql(
 ): string {
   return `
     WITH ${getContainerContentsDocumentPendingStateCtes()},
-    container_metadata_pending_update_counts AS (
-      SELECT
-        local_id,
-        COUNT(*) AS pending_update_count
-      FROM document_history_updates
-      WHERE app_kind = 'container-metadata' AND update_id IS NOT NULL
-      GROUP BY local_id
-    ),
-    pending_container_create_intents_ranked AS (
-      SELECT
-        subject_id AS container_id,
-        last_error,
-        failure_code,
-        hold_kind,
-        ROW_NUMBER() OVER (
-          PARTITION BY subject_id
-          ORDER BY
-            CASE WHEN hold_kind IN (${KNOWN_CREATE_HOLD_KINDS_SQL}) OR failure_code = 'foreign_container_create' THEN 0 ELSE 1 END ASC,
-            CASE WHEN last_error IS NOT NULL AND last_error != '' THEN 0 ELSE 1 END ASC,
-            updated_at DESC,
-            id DESC
-        ) AS rn
-      FROM local_intents
-      WHERE lane = '${LOCAL_INTENT_LANES.containerCreate}'
-        AND intent_type = 'container.create'
-        AND sync_status = 'pending'
-    ),
-    pending_container_create_intents AS (
-      SELECT container_id, last_error, failure_code, hold_kind
-      FROM pending_container_create_intents_ranked
-      WHERE rn = 1
-    ),
-    pending_container_move_intents_ranked AS (
-      SELECT
-        subject_id AS container_id,
-        last_error,
-        failure_code,
-        sync_status,
-        CASE WHEN sync_status = 'blocked' THEN 1 ELSE 0 END AS is_blocked,
-        ROW_NUMBER() OVER (
-          PARTITION BY subject_id
-          ORDER BY
-            ${intentSyncStatusRankCaseSql("sync_status")} ASC,
-            ${intentHasLastErrorRankCaseSql("last_error")} ASC,
-            updated_at DESC,
-            id DESC
-        ) AS rn
-      FROM local_intents
-      WHERE lane = '${LOCAL_INTENT_LANES.containerMove}'
-        AND intent_type = 'container.move'
-    ),
-    pending_container_move_intents AS (
-      SELECT container_id, last_error, failure_code, sync_status, is_blocked
-      FROM pending_container_move_intents_ranked
-      WHERE rn = 1
-    ),
+    ${getContainerContentsContainerPendingStateCtes()},
     container_items AS (
       SELECT
         'container' AS item_kind,
@@ -301,67 +247,13 @@ export function getContainerContentsContainerItemsBaseSql(
         c.server_created_at AS server_created_at,
         c.server_updated_at AS server_updated_at,
         c.icon AS icon,
-        COALESCE(container_updates.pending_update_count, 0) AS pending_update_count,
-        0 AS pending_attachment_count,
-        0 AS pending_attachment_bytes,
-        CASE
-          WHEN create_intent.hold_kind IN (${KNOWN_CREATE_HOLD_KINDS_SQL})
-            OR NULLIF(create_intent.failure_code, '') IS NOT NULL
-            OR NULLIF(create_intent.last_error, '') IS NOT NULL
-          THEN NULLIF(create_intent.last_error, '')
-          WHEN NULLIF(move_intent.failure_code, '') IS NOT NULL
-            OR ${intentSyncStatusFallbackCaseSql("move_intent.sync_status")} IS NOT NULL
-            OR NULLIF(move_intent.last_error, '') IS NOT NULL
-          THEN NULLIF(move_intent.last_error, '')
-          ELSE container_metadata.sync_failure_message
-        END AS sync_last_error,
-        CASE
-          WHEN create_intent.hold_kind IN (${KNOWN_CREATE_HOLD_KINDS_SQL})
-            OR NULLIF(create_intent.failure_code, '') IS NOT NULL
-            OR NULLIF(create_intent.last_error, '') IS NOT NULL
-          THEN COALESCE(
-            CASE
-              WHEN create_intent.hold_kind IN (${KNOWN_CREATE_HOLD_KINDS_SQL})
-              THEN create_intent.hold_kind
-              ELSE NULL
-            END,
-            NULLIF(create_intent.failure_code, '')
-          )
-          WHEN NULLIF(move_intent.failure_code, '') IS NOT NULL
-            OR ${intentSyncStatusFallbackCaseSql("move_intent.sync_status")} IS NOT NULL
-            OR NULLIF(move_intent.last_error, '') IS NOT NULL
-          THEN COALESCE(
-            NULLIF(move_intent.failure_code, ''),
-            ${intentSyncStatusFallbackCaseSql("move_intent.sync_status")}
-          )
-          ELSE container_metadata.sync_failure_code
-        END AS sync_refusal_code,
-        CASE
-          WHEN create_intent.hold_kind IN (${KNOWN_CREATE_HOLD_KINDS_SQL})
-            OR create_intent.failure_code = 'foreign_container_create'
-            OR COALESCE(move_intent.is_blocked, 0) = 1
-          THEN 1
-          ELSE 0
-        END AS sync_blocked,
-        CASE
-          WHEN create_intent.container_id IS NOT NULL OR move_intent.container_id IS NOT NULL
-          THEN 1
-          ELSE 0
-        END AS has_pending_intent,
+        ${CONTAINER_SYNC_STATE_COLUMNS_SQL},
         ${getContainerDisplayNameSql("c")} AS name,
         'folder' AS type_sort,
         COALESCE(c.server_created_at, c.local_created_at) AS created_at,
         COALESCE(c.server_updated_at, c.local_updated_at) AS updated_at
       FROM containers c
-      LEFT JOIN container_metadata_pending_update_counts container_updates
-        ON container_updates.local_id = c.id
-      LEFT JOIN documents container_metadata
-        ON container_metadata.app_kind = 'container-metadata'
-        AND container_metadata.local_id = c.id
-      LEFT JOIN pending_container_create_intents create_intent
-        ON create_intent.container_id = c.id
-      LEFT JOIN pending_container_move_intents move_intent
-        ON move_intent.container_id = c.id
+      ${getContainerPendingStateJoinsSql("c.id")}
       WHERE c.parent_id = ?
         AND ${hydratedProjectionSql("c.id", "container-metadata")}
         AND ${getContainerContentsContainerSystemSlotFilter({

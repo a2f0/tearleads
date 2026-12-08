@@ -1,8 +1,21 @@
 import type {
+  DocumentSearchDocumentRow,
   DocumentSearchResultRow,
   DocumentSearchSort,
   DocumentSearchSortKey,
 } from "@tearleads/client-sdk";
+
+export function getSearchResultRowKey(row: DocumentSearchResultRow): string {
+  return row.itemKind === "container"
+    ? `container:${row.id}`
+    : `document:${row.localId}`;
+}
+
+export function isDocumentSearchRow(
+  row: DocumentSearchResultRow,
+): row is DocumentSearchDocumentRow {
+  return row.itemKind === "document";
+}
 
 // The query state every document search host runs: which window of matches is
 // on screen. Indexing state comes from the SDK's document indexes, and scope

@@ -5,6 +5,10 @@ import {
   containerTableSchemas,
 } from "./containerSchema";
 import {
+  containerSearchContent,
+  containerSearchTables,
+} from "./containerSearchSchema";
+import {
   containerSyncWatermarks,
   containerSyncWatermarkTables,
 } from "./containerSyncWatermarkSchema";
@@ -153,6 +157,7 @@ export const clientSqlTables: ReadonlyArray<SqlTableSchema> = [
   ...documentProjectionTables,
   ...documentCalendarTables,
   ...documentSearchTables,
+  ...containerSearchTables,
   ...containerSyncWatermarkTables,
   ...organizationReadModelTables,
   ...organizationDataUsage.organizationDataUsageTables,
@@ -189,6 +194,7 @@ export const clientSQLiteSchema = {
   documentCalendarIndex,
   documentCalendarItems,
   documentSearchContent,
+  containerSearchContent,
   documentPendingAttachments,
   documentAttachmentBlobProjection,
   documentOrphanBlobReclaims: documentOrphanBlobReclaims,
