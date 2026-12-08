@@ -1,7 +1,7 @@
 import type { NegativeControl } from "./protocolNegativeControlTypes";
 
-const MODULE = "formal/document-sync/ContentKeyCommitment.tla";
-const CONFIG = "formal/document-sync/ContentKeyCommitment.cfg";
+const MODULE = "formal/tla/document-sync/ContentKeyCommitment.tla";
+const CONFIG = "formal/tla/document-sync/ContentKeyCommitment.cfg";
 
 export const CONTENT_KEY_COMMITMENT_NEGATIVE_CONTROLS: readonly NegativeControl[] =
   [

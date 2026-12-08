@@ -69,7 +69,7 @@ citations must use the manifest head committed by the matching content-key
 target. Attachment bind events likewise use referenced membership when read and
 current membership when submitted. Runtime tests cover scope and target
 matching. The bounded
-[ContentWriteAuthority model](../../formal/document-sync/ContentWriteAuthority.md)
+[ContentWriteAuthority model](../../formal/tla/document-sync/ContentWriteAuthority.md)
 assumes verified citations and checks historical membership and submission
 freshness, with negative controls for both.
 
@@ -220,7 +220,7 @@ AEAD decryption, keeping forged wraps an availability fault. Rotated epochs
 `sealedKeyring` for O(1) cold-device history without rotation baselines; on a
 poisoned keyring or bridge, retained wraps and
 `GET /documents/{documentId}/dek-log` (`WrapBackstop`,
-[`DocumentKeyringReachability.tla`](../../formal/document-sync/DocumentKeyringReachability.tla))
+[`DocumentKeyringReachability.tla`](../../formal/tla/document-sync/DocumentKeyringReachability.tla))
 preserve recovery for retained members and repair the keyring on the next honest
 rotation. For cross-boundary multi-linked documents, `linkedContainerPublicPaths`
 (served only to authorized writers) and its supporting history disclose co-linked
@@ -257,7 +257,7 @@ who joined after it, because cross-epoch recipient wraps are retained forever (a
 stated protocol invariant) and any member present at an earlier epoch can
 recover that epoch's KEK from server state alone and re-anchor a repair rekey.
 The composition of these recovery paths is model checked in
-[`formal/container-keying/KeyringReachability.tla`](../../formal/container-keying/KeyringReachability.tla).
+[`formal/tla/container-keying/KeyringReachability.tla`](../../formal/tla/container-keying/KeyringReachability.tla).
 Supported clients generate fresh successor keys and round-trip both artifacts
 before sending a mutation.
 

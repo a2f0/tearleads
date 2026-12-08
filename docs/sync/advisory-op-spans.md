@@ -29,7 +29,7 @@ the request. Update ids the document already holds are retries and are not
 judged again. A purge deletes the owner rows with the spans. Peers committed
 before the rule were backfilled to the user of their first update, or to the
 nil id, which no user has, when that author names no user. The rule is modeled
-in [`PeerOwnership.tla`](../../formal/document-sync/PeerOwnership.md).
+in [`PeerOwnership.tla`](../../formal/tla/document-sync/PeerOwnership.md).
 
 Each update also signs, as `dependencyVersionVector`, the operations its
 payload depends on: its Loro start frontiers, each written as one past the
@@ -224,7 +224,7 @@ checked the commitment carries an older judge, so it is withheld. Neither a
 void row nor a cursor records a key, and a later pass holding another key for
 an epoch leaves both as they are: it cannot judge the updates behind the
 cursor differently, only fail on that epoch's later ones.
-[`ContentKeyCommitment`](../../formal/document-sync/ContentKeyCommitment.md)
+[`ContentKeyCommitment`](../../formal/tla/document-sync/ContentKeyCommitment.md)
 checks this, since its key changes leave every reader's cursor where it is.
 
 A pull of several pages advances the cursor only if every page after the first
@@ -248,7 +248,7 @@ pass records its verdicts and cursor in the transaction that saves the
 folder's metadata, and a save a concurrent one superseded records neither, so
 the next pull judges that page again. A folder listing whose advertised
 version an overclaim left uncovered still keeps that folder marked as behind.
-[`VoidUpdateProgress`](../../formal/document-sync/VoidUpdateProgress.md) checks
+[`VoidUpdateProgress`](../../formal/tla/document-sync/VoidUpdateProgress.md) checks
 that no void update is applied, that readers agree, that a reader stays
 current, and that a runtime failure voids an update the decoder can read only
 after the bounded attempts.
@@ -276,16 +276,16 @@ it, so a bind or detach on that document is refused until the update imports
 or is voided: at most
 [`MAX_LORO_RUNTIME_ATTEMPTS`](../../packages/client-sdk/src/data/documents/shared/sync/loroRuntimeFailureLedger.ts)
 process lifetimes, never a wait on another device.
-[`AttachmentBindDocumentVersion`](../../formal/blob-attachments/AttachmentBindDocumentVersion.md)
+[`AttachmentBindDocumentVersion`](../../formal/tla/blob-attachments/AttachmentBindDocumentVersion.md)
 and
-[`AttachmentRemovedSlotDetach`](../../formal/blob-attachments/AttachmentRemovedSlotDetach.md)
+[`AttachmentRemovedSlotDetach`](../../formal/tla/blob-attachments/AttachmentRemovedSlotDetach.md)
 model an overclaim and the cursor.
 
 ## Rotations and Unlinks
 
 Content-key rotations and unlinks seal historical DEKs in a writer-signed
 predecessor bridge and `sealedKeyring`
-([DocumentKeyringReachability](../../formal/document-sync/DocumentKeyringReachability.md))
+([DocumentKeyringReachability](../../formal/tla/document-sync/DocumentKeyringReachability.md))
 rather than replacing history with a rotation baseline. An overclaimed or voided
 update therefore never blocks a rotation, stale-bundle heal, or unlink. Because
 unlinks no longer replace history with a baseline, fresh installs replay the

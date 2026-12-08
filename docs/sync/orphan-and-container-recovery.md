@@ -90,7 +90,7 @@ delete wins.
 
 On the client, every container removed by a discovery cascade is recorded in
 `container_hydration_tombstones` as a durable
-[observation-generation fence](../../formal/container-keying/ContainerTombstoneRecovery.md)
+[observation-generation fence](../../formal/tla/container-keying/ContainerTombstoneRecovery.md)
 (`generation = generation + 1, cleared = false`). Recovery fetches and verifies
 a [writer projection](../glossary/sync.md#writer-projection) after observing
 that fence; the unsigned tombstone reason and clock can never permanently bar a

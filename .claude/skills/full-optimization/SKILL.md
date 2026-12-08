@@ -208,7 +208,7 @@ For each planned PR:
    - Keep source files under 500 lines / 20 KB (`lint:source-shape`), explicit
      state machines tagged with `status`, and new API/SDK/app files registered
      in `scripts/architecture/subsystems.ts`.
-   - Update TLA+ specifications (`formal/`), abstraction maps
+   - Update TLA+ specifications (`formal/tla/`), abstraction maps
      (`bun run lint:formal-maps`), and negative controls whenever protocol,
      realtime, or convergence assumptions change; verify with
      `bun run check:protocol-models` and `bun run check:protocol-negative-controls`.

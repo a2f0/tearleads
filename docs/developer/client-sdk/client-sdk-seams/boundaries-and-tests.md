@@ -159,8 +159,8 @@ Probe each new rule with a temporary violating import before relying on it.
   `tsc --build` can report success while a dependent still uses the old shape.
 - A renamed option on an exported function is a public API change even when no
   export name changes. Call it out in the pull request.
-- [Formal abstraction maps](../../../../formal/README.md#abstraction-maps) under
-  [`formal/`](../../../../formal/) name production seams, and
+- [Formal abstraction maps](../../../../formal/tla/README.md#abstraction-maps)
+  under [`formal/tla/`](../../../../formal/tla/) name production seams, and
   `bun run lint:formal-maps` fails when a named function disappears. Update the
   map in the same change.
 - Moving files means searching scripts, docs, and [`formal/`](../../../../formal/)

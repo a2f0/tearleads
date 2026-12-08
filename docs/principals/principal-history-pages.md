@@ -183,7 +183,7 @@ Persisted records and cryptographic progress must not be promoted independently.
 The crypto regressions exercise page failure, input ownership, signatures,
 predecessors, authorization, key rotation, grant commitments, external
 authority, and checkpoints. The [page
-model](../../formal/container-keying/PrincipalHistoryPages.md) checks atomic
+model](../../formal/tla/container-keying/PrincipalHistoryPages.md) checks atomic
 progress publication and authority retention with negative controls. The default
 availability test crosses two full pages, exports and restores between pages,
 and retains only the current entry. Run
@@ -192,7 +192,7 @@ check through version 16,385. This crypto-only check does not replace the API's
 full revocation and recovery scenario in the [HTTP acceptance
 evidence](principal-history-acceptance.md).
 
-The [resumption model](../../formal/container-keying/PrincipalHistoryResume.md)
+The [resumption model](../../formal/tla/container-keying/PrincipalHistoryResume.md)
 checks that an authenticated restore preserves the checked prefix, its binding,
 and the authority citation. It assumes the local key remains private and does
 not model database transactions or HTTP request deadlines.

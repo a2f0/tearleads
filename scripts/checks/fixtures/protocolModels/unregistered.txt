@@ -1,2 +1,2 @@
-formal/alpha/Alpha.tla|formal/alpha/AlphaBroad.cfg
-formal/alpha/Alpha.tla|formal/alpha/Alpha.cfg
+formal/tla/alpha/Alpha.tla|formal/tla/alpha/AlphaBroad.cfg
+formal/tla/alpha/Alpha.tla|formal/tla/alpha/Alpha.cfg

@@ -48,7 +48,7 @@ batch's hint and pin rules. Evidence handed out from the batch keeps its
 producer's lifetime alongside the consumer's until it is used: projection
 admission rechecks that composite and cancels a use whose producer has expired.
 Local attempts use a separate offline key in that batch. The
-[recovery reuse model](../../../formal/container-keying/PrincipalRecoveryReuse.md)
+[recovery reuse model](../../../formal/tla/container-keying/PrincipalRecoveryReuse.md)
 checks these reuse bindings.
 
 Discovery names the head of the device's completed verified directory prefix. An

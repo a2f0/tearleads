@@ -40,7 +40,7 @@ const measured = logs.map((log) =>
   durationsFromCheckOutput(readFileSync(log, "utf8")),
 );
 const registeredModels = new Set(
-  readFileSync(join(root, "formal/protocol-models.txt"), "utf8")
+  readFileSync(join(root, "formal/tla/protocol-models.txt"), "utf8")
     .split("\n")
     .map((line) => line.trim())
     .filter((line) => line !== "" && !line.startsWith("#")),

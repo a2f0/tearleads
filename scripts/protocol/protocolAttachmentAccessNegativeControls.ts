@@ -1,7 +1,7 @@
 import type { NegativeControl } from "./protocolNegativeControlTypes";
 
-const MODULE = "formal/blob-attachments/AttachmentBindAccessState.tla";
-const CONFIG = "formal/blob-attachments/AttachmentBindAccessState.cfg";
+const MODULE = "formal/tla/blob-attachments/AttachmentBindAccessState.tla";
+const CONFIG = "formal/tla/blob-attachments/AttachmentBindAccessState.cfg";
 
 export const ATTACHMENT_ACCESS_NEGATIVE_CONTROLS: readonly NegativeControl[] = [
   {

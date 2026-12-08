@@ -9,7 +9,7 @@ spliced state while accepting its honest twin. Every check below runs in
 
 ## No-bricked-device model
 
-The [NoBrickedDevice model and mapping](./container-keying/NoBrickedDevice.md)
+The [NoBrickedDevice model and mapping](./tla/container-keying/NoBrickedDevice.md)
 carries this requirement. One dependent/authority relation represents either a
 descendant [container](../docs/glossary/access.md#container) citing an ancestor
 or a [group policy](../docs/glossary/principals.md#principal-policy-state) citing
@@ -19,17 +19,17 @@ membership.
 
 | Requirement | Executable evidence |
 | --- | --- |
-| Heads, independent checkpoints, lag, and revocation | [`NoBrickedDevice.tla`](container-keying/NoBrickedDevice.tla): `AdvanceAuthority`, `RevokeLateSigner`, `CommitDependent`, and per-device `checkpoint` / `authorityCheckpoint` |
+| Heads, independent checkpoints, lag, and revocation | [`NoBrickedDevice.tla`](tla/container-keying/NoBrickedDevice.tla): `AdvanceAuthority`, `RevokeLateSigner`, `CommitDependent`, and per-device `checkpoint` / `authorityCheckpoint` |
 | Refuse forks, rollback, regressing citations, and authority below a citation | `HeldChainNeverContradictsCheckpoint`, `CheckpointsAreMonotone`, `HeldCitationsNeverRegress`, `HeldAuthorityCoversHeldCitation`; adversary configuration and matching negative controls |
 | Progress without another device's cache or write | `DeviceEventuallyCurrent` (reads) and `DeviceEventuallyWrites` (the device's own `DeviceWrite`, accepted only at the current heads) with weak fairness only on each device's `HonestSync` and `DeviceWrite`; no fairness on server-side writes |
 | Stale-head and stale-chain currency rules break liveness | `no-brick-stale-head-citation` and `no-brick-stale-chain-citation` in the [negative-control registry](../scripts/protocol/protocolNoBrickNegativeControls.ts) require the temporal violation of `DeviceEventuallyCurrent`; `no-brick-writer-waits-for-fresh-dependent` requires that of `DeviceEventuallyWrites` |
 | Implementation-to-model projection | [Projection runner](../scripts/protocol/checkNoBrickProjection.ts): four scenario tests record six traces, covering container ancestor citations, group membership, historical policy, and principal-policy citations; six deliberately corrupted projections must fail |
-| Registration and checked mapping | Both configurations in [protocol-models.txt](./protocol-models.txt); mapping registered in [formalAbstractionMapRegistry.ts](../scripts/protocol/formalAbstractionMapRegistry.ts) |
+| Registration and checked mapping | Both configurations in [protocol-models.txt](./tla/protocol-models.txt); mapping registered in [formalAbstractionMapRegistry.ts](../scripts/protocol/formalAbstractionMapRegistry.ts) |
 
-The [model's configurations](./container-keying/NoBrickedDevice.md#registered-configurations)
+The [model's configurations](./tla/container-keying/NoBrickedDevice.md#registered-configurations)
 state its bounds and explored state counts. The authority's genuine history is
 abstracted as version numbers; cryptographic verification and durable storage
-are outside the model. Its [boundary](./container-keying/NoBrickedDevice.md#boundary)
+are outside the model. Its [boundary](./tla/container-keying/NoBrickedDevice.md#boundary)
 also explains the accepted, unobserved split-view residual.
 
 ## Verifier properties
@@ -93,22 +93,22 @@ remain covered by the property tests and bounded TLA+ models.
 
 ## Member identity commitments and chains
 
-The [commitment model](./local-trust/MemberIdentityCommitment.md) checks complete
+The [commitment model](./tla/local-trust/MemberIdentityCommitment.md) checks complete
 identity-link bundle binding in signed group/organization projections and
 continuing-member immutability. The
-[admission model](./local-trust/MemberIdentityChain.md) checks the separate
+[admission model](./tla/local-trust/MemberIdentityChain.md) checks the separate
 operation-local proof from a current Members recipient through earlier signed
 admissions to a self/link root. Departed but historically authorized signers
 remain usable; conflicts, missing evidence, cycles, and forward trust refuse.
 
 Both models and the admission model's deeper configuration are registered in
-[protocol-models.txt](./protocol-models.txt). Thirteen
+[protocol-models.txt](./tla/protocol-models.txt). Thirteen
 [negative controls](../scripts/protocol/protocolMemberIdentityNegativeControls.ts)
 exercise commitment, transition, pin, authorization, interval, cycle, and work
 bounds, plus over-strict current-signer and always-refusing faults. Admission
 progress checks the finite positive family under fair local work, not network
 availability or unlimited histories. The existing
-[durable-pin model](./local-trust/DurableIdentityBinding.md) still covers direct
+[durable-pin model](./tla/local-trust/DurableIdentityBinding.md) still covers direct
 self/link admission and new roster enrollment. There is no implementation trace
 bridge for the new models, so their TLC results are not runtime test coverage.
 

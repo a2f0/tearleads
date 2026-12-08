@@ -1,7 +1,7 @@
 import type { NegativeControl } from "./protocolNegativeControlTypes";
 
-const MODULE = "formal/container-keying/ContainerGrantScope.tla";
-const CONFIG = "formal/container-keying/ContainerGrantScope.cfg";
+const MODULE = "formal/tla/container-keying/ContainerGrantScope.tla";
+const CONFIG = "formal/tla/container-keying/ContainerGrantScope.cfg";
 
 export const CONTAINER_GRANT_SCOPE_NEGATIVE_CONTROLS: readonly NegativeControl[] =
   [

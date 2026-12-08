@@ -203,7 +203,7 @@ and write header against the kept `stageId`, and retries up to
 initial access state and is dropped on replan so its queued update syncs on its
 own. Detach performs the same bounded projection refresh and re-sign on
 `409 attachment_access_state_stale`.
-[`AttachmentBindAccessState.tla`](../../formal/blob-attachments/AttachmentBindAccessState.tla)
+[`AttachmentBindAccessState.tla`](../../formal/tla/blob-attachments/AttachmentBindAccessState.tla)
 models this race and its safety and liveness properties.
 
 ### Document Version Precondition
@@ -255,7 +255,7 @@ upload until a later sync signal. The API never refuses a document update
 because of a binding: an edit that commits after the bind can still remove the
 slot, and detaching that binding is reconciliation by a device that observes
 both, under the same check (see detach below).
-[`AttachmentBindDocumentVersion.tla`](../../formal/blob-attachments/AttachmentBindDocumentVersion.tla)
+[`AttachmentBindDocumentVersion.tla`](../../formal/tla/blob-attachments/AttachmentBindDocumentVersion.tla)
 models both interleavings.
 
 `BlobAttachmentBindRequest` also refuses with a terminal `400` when its
@@ -302,7 +302,7 @@ removed does not lose the detach; deleting or rebinding the record drops them.
 After a refusal the client asks for one pull and retries only at a newer
 version that still lacks the slot. That wait is held in memory, so a restart
 sends the refused detach once more.
-[`AttachmentRemovedSlotDetach.tla`](../../formal/blob-attachments/AttachmentRemovedSlotDetach.tla)
+[`AttachmentRemovedSlotDetach.tla`](../../formal/tla/blob-attachments/AttachmentRemovedSlotDetach.tla)
 models it.
 
 Each encrypted Loro attachment entry carries its slot ID and required lowercase

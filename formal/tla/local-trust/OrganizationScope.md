@@ -1,0 +1,41 @@
+# Organization Scope
+
+[OrganizationScope.tla](./OrganizationScope.tla) models the organization scope
+of cached group policies. A group signature proves a principal history, while
+the separately signed organization directory binds its
+[head](../../../docs/glossary/sync.md#head) to the expected organization. A
+cache warm attempt needs both. A historical reference can use the verified
+history below that directory head; requiring the reference itself to equal the
+newest head
+would prevent an honest delayed container from recovering its group key.
+
+| Model action or predicate | Production seam |
+| --- | --- |
+| `WarmPolicy` | [`scopeReferencedPolicyForCache`](../../../packages/client-sdk/src/workflows/principals/policyCache/principalPolicyCacheScope.ts), [`cachePrincipalPolicyBundle`](../../../packages/client-sdk/src/workflows/principals/policyCache/index.ts) |
+| `DirectoryBindsChain` | [`directoryBindsGroupReference`](../../../packages/client-sdk/src/workflows/principals/policyCache/principalPolicyOrganizationScope.ts), [`principalHeadMatchesReference`](../../../packages/client-sdk/src/data/principalContracts/organizationAuthorityDescriptor.ts) |
+| `HasScopeProof` | [`createPolicyDirectoryLoader`](../../../packages/client-sdk/src/workflows/principals/policyCache/principalPolicyOrganizationScope.ts), [`verifyOrganizationAdminPolicy`](../../../packages/client-sdk/src/data/principalContracts/principalPolicyAdminSigners.ts) |
+| `ChooseParent` | [`verifyContainerAccessManifest`](../../../packages/crypto/src/keying/containerAccess/containerAccess.ts), answered by the Rust core's [current parent check](../../../packages/core/crates/tearleads-core/src/keying/container/grants/path.rs) |
+| `AdvanceDirectory` | [`runCommitOrganizationGroupPolicyWorkflow`](../../../packages/api/src/workflows/principals/commitOrganizationGroupPolicy.ts) commits a group successor and the directory that binds it in one transaction |
+| `ParentEdgesStayInOrganization` | [`verifyContainerAccessManifest`](../../../packages/crypto/src/keying/containerAccess/containerAccess.ts) |
+
+The bounds include two organizations, a verified two-state chain that may
+advance to a third version before the cache attempt, a historical or current
+reference, and either organization as a parent. After the advance, a reference
+to the old head is history the new directory still covers, so it must stay
+cacheable.
+The expected organization, served directory organization, and signed group
+chain branch vary independently, including a valid foreign directory, a
+foreign group under the right directory, and a directory naming the wrong
+head. This is a bounded decision-kernel model: signature and directory
+authenticity are boundary inputs, not proved by these predicates. TLC explores
+cache warming and parent selection in either order. Four negative
+controls remove directory identity, directory-head, or parent-scope checks, or
+add an invalid current-reference requirement. The expected invariants fail.
+
+Signatures, exact hash comparisons, payload commitments,
+[checkpoint](../../../docs/glossary/sync.md#checkpoint) lineage, and transactional
+cache persistence are abstracted as verified inputs and checked by runtime
+regressions. Missing or concurrently changing directory material is a cache
+miss; the model does not promise network availability or semantic currency
+against a dishonest server. Cache scope validation does not replace read-time
+authorization at the historical membership a manifest cited.

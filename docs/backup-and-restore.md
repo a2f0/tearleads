@@ -137,7 +137,7 @@ SQLite rolls it back and the SDK attempts to undo each attachment write. Only
 the bytes included in the file can be recovered from it.
 [Database restore](../packages/client-sdk/src/workflows/backup/backupDatabase.ts),
 [restore workflow](../packages/client-sdk/src/workflows/backup/restoreBackup.ts),
-and [purge checkpoint rules](../formal/backup-restore/TerminalAnchors.md).
+and [purge checkpoint rules](../formal/tla/backup-restore/TerminalAnchors.md).
 
 ## Command-line backup and restore
 
