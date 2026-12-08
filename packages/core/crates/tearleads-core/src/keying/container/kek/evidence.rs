@@ -24,6 +24,7 @@ use core::cmp::Ordering;
 
 use super::epoch::PublicKeySource;
 use crate::keying::container::grants::js::Operand;
+use crate::keying::principal::policy::PrincipalPolicyDirectory;
 use crate::keying::reader::SortKey;
 use crate::keying::{JsArray, JsRecord, JsValue, KeyingRefusal, KeyingResult};
 
@@ -192,6 +193,8 @@ pub(super) struct Evidence<'t, 'k> {
     pub(super) allow_historical_parent_epoch: bool,
     /// The parent's signed lineage, where `@tearleads/crypto` gathered it.
     pub(super) parent_lineage: JsValue<'t>,
+    /// Verified principal policy heads for reference matching, when crossing inline.
+    pub(super) principal_policies: Option<PrincipalPolicyDirectory<'t>>,
 }
 
 impl<'t, 'k> Evidence<'t, 'k> {
@@ -204,6 +207,7 @@ impl<'t, 'k> Evidence<'t, 'k> {
         let Some(current) = record.get("containerManifest").as_record() else {
             return Err(fault("holds a manifest that is none"));
         };
+        let principal_policies = PrincipalPolicyDirectory::read(record.get("principalPolicies"))?;
         Ok(Self {
             public_key: public_key.map_or_else(
                 || PublicKeySource::Value(current.get("containerKeyPublicKey")),
@@ -215,6 +219,7 @@ impl<'t, 'k> Evidence<'t, 'k> {
             has_parent_history: record.get("hasParentHistory").is_truthy(),
             allow_historical_parent_epoch: record.get("allowHistoricalParentEpoch").is_truthy(),
             parent_lineage: record.get("parentLineage"),
+            principal_policies,
         })
     }
 

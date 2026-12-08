@@ -22,6 +22,7 @@ use crate::keying::container::grants::{
 use crate::keying::enums::ContainerAccessLevel;
 use crate::keying::enums::ManagedPrincipalKind;
 use crate::keying::limits::MAX_KEYING_ARTIFACT_JSON_BYTES;
+use crate::keying::principal::policy::PrincipalPolicyDirectory;
 use crate::keying::{Draft, JsValue, KeyingResult, canonical_text, read_artifact, read_artifacts};
 
 /// The most JSON text the artifacts of one `VerifyContainerAccessManifest`
@@ -157,6 +158,7 @@ fn within_bound(request: &VerifyContainerAccessManifestRequest) -> Result<(), Co
         request.destination_parent_container_path.as_ref(),
         request.manifest.as_ref(),
         checkpoint.and_then(|path| path.local_checkpoint.as_ref()),
+        request.principal_policies.as_ref(),
     ];
     let json_bytes = carried
         .into_iter()
@@ -215,6 +217,10 @@ pub(super) fn verify_manifest(
             ),
             "local_checkpoint",
         ),
+        (
+            Some(request.principal_policies.as_ref().unwrap_or(&absent)),
+            "principal_policies",
+        ),
     ];
     let answer = read_artifacts(
         artifacts,
@@ -227,6 +233,7 @@ pub(super) fn verify_manifest(
             destination_parent_container_path,
             manifest,
             local_checkpoint,
+            principal_policies,
         ]| {
             let path = checkpoint
                 .map(|path| access_wire::checkpoint_path(path, local_checkpoint, &predecessors));
@@ -244,6 +251,7 @@ pub(super) fn verify_manifest(
                     ),
                     manifest,
                     checkpoint: path.as_ref(),
+                    principal_policies,
                 })?;
             Ok(wire::derived(
                 &verified.derived,
@@ -281,14 +289,43 @@ pub(super) fn resolve_path_access(
     if minimum.is_some() && label.is_none() {
         return Err(invalid("minimum_access_level needs a label"));
     }
+    let absent = absent();
+    if let Some(policies) = request.principal_policies.as_ref() {
+        let carried = [
+            request.path.as_ref(),
+            request.user_id.as_ref(),
+            Some(policies),
+        ]
+        .into_iter()
+        .flatten()
+        .fold(0_usize, |bytes, artifact| {
+            bytes.saturating_add(carried_bytes(artifact))
+        });
+        if carried > MAX_VERIFICATION_JSON_BYTES {
+            return Err(invalid(
+                "container path access request is larger than a keying request carries",
+            ));
+        }
+    }
     let answer = read_artifacts(
         [
             (request.path.as_ref(), "path"),
             (request.user_id.as_ref(), "user_id"),
+            (
+                Some(request.principal_policies.as_ref().unwrap_or(&absent)),
+                "principal_policies",
+            ),
         ],
-        |[path, user_id]| {
+        |[path, user_id, principal_policies]| {
             let path = grants::ContainerPath::read(path)?;
-            let access = grants::container_path_access(path.entries(), user_id, label, minimum)?;
+            let policies = PrincipalPolicyDirectory::read(principal_policies)?;
+            let access = grants::container_path_access(
+                path.entries(),
+                user_id,
+                label,
+                minimum,
+                policies.as_ref(),
+            )?;
             Ok(ContainerPathAccess {
                 level: level_json(access.level)?,
                 container_levels: access

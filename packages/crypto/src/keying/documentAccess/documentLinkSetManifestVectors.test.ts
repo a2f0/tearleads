@@ -52,5 +52,6 @@ test("document link-set manifests answer as their recorded vectors say", async (
         return { manifest, manifestHash, state, checkpoint };
       },
     },
+    { ignoreCrossing: true },
   );
 });

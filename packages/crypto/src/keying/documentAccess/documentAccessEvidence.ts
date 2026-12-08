@@ -6,6 +6,7 @@ import {
   containerPathEvidence,
 } from "../containerAccess/containerAccessEvidence";
 import type { VerifiedContainerAccessManifest } from "../containerAccess/containerAccessTypes";
+import { principalPolicyDirectoryEvidence } from "../principalPolicy/principalPolicyCrossingLookup";
 import type { PrincipalPolicyAuthorization } from "../principalPolicy/principalPolicyTypes";
 import type {
   VerifyAttachmentBindingEventInput,
@@ -72,12 +73,17 @@ export interface AuthorizingPathsEvidence {
   readonly authorizingContainerPaths: number[] | undefined;
   /** For each chain, the hashes of its manifests, where they cross apart. */
   readonly pathHashes?: unknown[][] | undefined;
+  /** Stripped inline principal policy directory for whole-path evaluation. */
+  readonly principalPolicies?: Readonly<Record<string, unknown>> | undefined;
 }
 
 /** How the evidence of container paths is written. */
 export interface PathWriter {
-  /** One path: `containerPathEvidence`. */
-  readonly path: typeof containerPathEvidence;
+  /** One path, whole or answered by the core. */
+  readonly path: (
+    path: Path | undefined,
+    question: ContainerMembershipQuestion,
+  ) => ContainerPathEvidenceEntry[] | undefined;
   /** The paths that authorize the event `label` names. */
   readonly paths: (
     paths: Paths | undefined,
@@ -152,9 +158,9 @@ export function chainsOf(paths: Paths | undefined): {
   };
 }
 
-/** Paths that cross whole: every container with its grants. */
+/** Paths that cross whole: every container with its grants and raw policy heads. */
 export const WHOLE_PATHS: PathWriter = {
-  path: containerPathEvidence,
+  path: (path) => containerPathEvidence(path),
   paths: (paths, question) => {
     const { chains, views } = chainsOf(paths);
     const places = new Map<Manifest, number>();
@@ -167,10 +173,15 @@ export const WHOLE_PATHS: PathWriter = {
         return manifests.push(manifest) - 1;
       }),
     );
+    const principalPolicies = principalPolicyDirectoryEvidence(
+      question.principalPolicies,
+      question.membershipAt,
+    );
     return {
-      containers: containerPathEvidence(manifests, question) ?? [],
+      containers: containerPathEvidence(manifests) ?? [],
       chains: placed,
       authorizingContainerPaths: views,
+      ...(principalPolicies === undefined ? {} : { principalPolicies }),
     };
   },
 };
@@ -310,6 +321,10 @@ export function documentPurgeEvidence(
 ): { body: unknown; evidence: unknown } {
   const policies: readonly PrincipalPolicyAuthorization[] =
     principalPolicies ?? [];
+  const inlinePolicies =
+    write === WHOLE_PATHS
+      ? principalPolicyDirectoryEvidence(policies, "referenced")
+      : undefined;
   return {
     body: event?.body,
     evidence: {
@@ -321,6 +336,9 @@ export function documentPurgeEvidence(
         userId: event?.event?.signerUserId,
       }),
       expectedDocumentId,
+      ...(inlinePolicies === undefined
+        ? {}
+        : { principalPolicies: inlinePolicies }),
     },
   };
 }

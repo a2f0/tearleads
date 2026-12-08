@@ -9,6 +9,7 @@ use crate::keying::container::grants::{
 };
 use crate::keying::document::js::{is_str, is_string, strictly_equal};
 use crate::keying::enums::{AccessEventType, AccessObjectKind, ContainerAccessLevel};
+use crate::keying::principal::policy::PrincipalPolicyDirectory;
 use crate::keying::reader::{assert_exact_keys, read_hash_array, read_hash_string, read_string};
 use crate::keying::{Draft, JsString, JsValue, KeyingResult, KeyingVerificationCode, refuse};
 
@@ -178,6 +179,7 @@ fn require_authorization<'t>(
     event: &EventEvidence<'t>,
     document: &LinkSetEvidence<'_>,
     path: &ContainerPath<'t>,
+    principal_policies: Option<&PrincipalPolicyDirectory<'t>>,
 ) -> KeyingResult<()> {
     let path = path.entries();
     let container = require_container_path_last(path, "document.purge authorization")?;
@@ -225,6 +227,7 @@ fn require_authorization<'t>(
         event.signer_user_id,
         Some("historical container authorization"),
         None,
+        principal_policies,
     )?;
     let admin = container_access_level_rank(ContainerAccessLevel::Admin);
     if access
@@ -264,5 +267,6 @@ pub fn verify_document_purge_event<'t>(
     assert_identity(&body, &event, &document, of("expectedDocumentId")?)?;
     assert_dependencies(&body, &event, &document)?;
     let path = ContainerPath::read(of("authorizingContainerPath")?)?;
-    require_authorization(&body, &event, &document, &path)
+    let principal_policies = PrincipalPolicyDirectory::read(of("principalPolicies")?)?;
+    require_authorization(&body, &event, &document, &path, principal_policies.as_ref())
 }

@@ -153,7 +153,7 @@ fn lean_path_access_vectors_match_rust_resolver() {
             |[path_value, user_value]| {
                 let path = ContainerPath::read(path_value)?;
                 let resolved =
-                    resolve_container_path_user_access_level(path.entries(), user_value)?;
+                    resolve_container_path_user_access_level(path.entries(), user_value, None)?;
                 Ok(resolved.map(|level| {
                     level
                         .well_formed_str()

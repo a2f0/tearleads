@@ -29,8 +29,10 @@ pub use self::entry::{
     PolicyChainEntry, PolicyChainEntryInput, as_verifier_refusal, normalize_policy_chain_entry,
 };
 pub use self::reference::{
-    PolicyCheckpoint, PolicyHead, ReferencedPolicyEntry, principal_policy_entry_for_reference,
-    verify_principal_policy_checkpoint,
+    MembershipAt, PolicyCheckpoint, PolicyHead, PolicyHeadValue, PrincipalPolicyDirectory,
+    ReferencedPolicyEntry, ResolvedPolicyReference, check_principal_policy_member,
+    policy_head_matches_value, principal_policy_entry_for_reference,
+    resolve_principal_policy_references, verify_principal_policy_checkpoint,
 };
 pub use self::signers::{PolicySignerKeys, require_policy_chain_signatures};
 pub(super) use self::transition::member_of;

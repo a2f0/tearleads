@@ -1,6 +1,8 @@
 import { expect, test } from "bun:test";
 import fc from "fast-check";
+import { encodeArtifactJson } from "../core/artifactJson";
 import { KeyingVerificationError } from "../core/verificationError";
+import { principalPolicyDirectoryEvidence } from "../principalPolicy/principalPolicyCrossingLookup";
 import type { PrincipalPolicyAuthorization } from "../principalPolicy/principalPolicyTypes";
 import { containerPathEvidence } from "./containerAccessEvidence";
 import type {
@@ -17,6 +19,7 @@ import {
 } from "./containerPathAccess";
 import {
   answerContainerPathGrants,
+  PATH_BOUND,
   resolveContainerPathAccessInCore,
 } from "./containerPathCrossing";
 
@@ -149,12 +152,13 @@ test("property: the TypeScript path helpers answer as the core's path rules do",
         const path = plan.path as unknown as VerifiedContainerAccessManifest[];
         const principalPolicies =
           plan.policies as unknown as PrincipalPolicyAuthorization[];
-        const evidence = (at: "current" | "referenced") =>
-          containerPathEvidence(path, {
-            membershipAt: at,
-            principalPolicies,
-            userId,
-          }) ?? [];
+        const pathEvidence = containerPathEvidence(path) ?? [];
+        const policiesArtifact = (at: "current" | "referenced") => {
+          const dir = principalPolicyDirectoryEvidence(principalPolicies, at);
+          return dir === undefined
+            ? undefined
+            : encodeArtifactJson(dir, PATH_BOUND);
+        };
         const inCore = (
           at: "current" | "referenced",
           label?: string,
@@ -163,10 +167,11 @@ test("property: the TypeScript path helpers answer as the core's path rules do",
           outcomeOf(
             () =>
               resolveContainerPathAccessInCore({
-                path: evidence(at),
+                path: pathEvidence,
                 userId,
                 label,
                 minimumAccessLevel: minimum,
+                principalPolicies: policiesArtifact(at),
               }).level,
           );
         const held = (outcome: unknown) =>
@@ -218,10 +223,11 @@ test("property: the TypeScript path helpers answer as the core's path rules do",
         ).toEqual(held(inCore(membershipAt, "a move", minimumAccessLevel)));
 
         // A path whose grants the core answered first is read the same.
-        const answered = answerContainerPathGrants(
-          evidence(membershipAt),
+        const answered = answerContainerPathGrants(pathEvidence, {
+          membershipAt,
+          principalPolicies,
           userId,
-        );
+        });
         expect(
           outcomeOf(
             () =>

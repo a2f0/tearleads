@@ -22,6 +22,7 @@ use crate::keying::container::access::{
 use crate::keying::container::grants::{ContainerPath, EventEvidence};
 use crate::keying::document::js::{Held, ValueSet, is_str, is_string, strictly_equal};
 use crate::keying::enums::{AccessEventType, AccessObjectKind};
+use crate::keying::principal::policy::PrincipalPolicyDirectory;
 use crate::keying::{JsType, JsValue, KeyingResult, KeyingVerificationCode, refuse};
 
 /// The manifest a link-set event's verifier was handed beside the event.
@@ -80,6 +81,7 @@ struct Transition<'a, 't> {
     event: &'a EventEvidence<'t>,
     target_path: &'a ContainerPath<'t>,
     paths: &'a AuthorizingPaths<'t>,
+    target_policies: Option<&'a PrincipalPolicyDirectory<'t>>,
     reader: PathReader<'t>,
 }
 
@@ -115,6 +117,8 @@ impl<'t> Transition<'_, 't> {
             },
             self.event.dependency_manifest_hashes,
             self.reader.user_id,
+            self.target_policies
+                .or_else(|| self.paths.principal_policies()),
         )
     }
 
@@ -300,12 +304,14 @@ fn derive_state<'t>(
         );
     }
     let target_path = ContainerPath::read(property(evidence, "targetContainerPath")?)?;
+    let target_policies = PrincipalPolicyDirectory::read(property(evidence, "principalPolicies")?)?;
     let paths = AuthorizingPaths::read(paths, path_hashes)?;
     let transition = Transition {
         body,
         event,
         target_path: &target_path,
         paths: &paths,
+        target_policies: target_policies.as_ref(),
         reader: PathReader {
             user_id: event.signer_user_id,
             historical: matches!(

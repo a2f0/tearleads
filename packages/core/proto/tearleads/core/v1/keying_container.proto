@@ -480,16 +480,11 @@ message ContainerAccessPartHashResponse {
 // A container access event and what its verifier is handed with it.
 //
 // `body` is the verified event's body. `event`, `previous_manifest`, and the
-// three paths are evidence: what `@tearleads/crypto` read of values other
-// verifiers accepted, in the shapes `keying::container::grants` documents. A
-// path the caller does not have is unset. Whether the event's signer is a
-// member of each principal a path cites (in the path) or a `container.create`
-// body cites (`body_member_principals`) crosses with the evidence; the
-// organization metadata system slot is derived directly inside the core.
-//
-// `manifest` is the manifest as it was received, if the caller has one, and
-// `checkpoint` the local checkpoint it is held to and the whole path to it;
-// unset, the caller checks the checkpoint in a call of its own.
+// three paths are evidence in the shapes `keying::container::grants` documents.
+// When `principal_policies` is set, the core evaluates reference matching and
+// membership directly for both path entries and `container.create` bodies;
+// otherwise pre-resolved path memberships and `body_member_principals` are used.
+// `manifest` is the manifest as received, and `checkpoint` the local checkpoint.
 message VerifyContainerAccessManifestRequest {
   reserved 8;
   reserved "organization_metadata_slot";
@@ -503,6 +498,7 @@ message VerifyContainerAccessManifestRequest {
   CitedText expected_manifest_hash = 9;
   ArtifactJson manifest = 10;
   AccessManifestCheckpointPath checkpoint = 11;
+  ArtifactJson principal_policies = 12;
 }
 
 message VerifyContainerAccessManifestResponse {
@@ -523,6 +519,7 @@ message ResolveContainerPathAccessRequest {
   ArtifactJson user_id = 2;
   optional string label = 3;
   optional string minimum_access_level = 4;
+  ArtifactJson principal_policies = 5;
 }
 
 // What a path allows a user, each level as the JSON of the value the grant

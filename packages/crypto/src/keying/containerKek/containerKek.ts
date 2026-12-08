@@ -1,8 +1,12 @@
+import { encodeIfItFits } from "../access/accessWire";
 import { containerKeyingClient } from "../core/containerKeyingClient";
 import { digestHex } from "../core/coreKeying";
 import { runVerifier } from "../core/shared";
 import type { KeyingVerificationResult } from "../core/verificationError";
-import { containerKekStateEvidence } from "./containerKekEvidence";
+import {
+  containerKekStateEvidence,
+  resolveContainerKekPolicyMatches,
+} from "./containerKekEvidence";
 import type {
   ContainerKeyEpoch,
   VerifiedContainerKekState,
@@ -21,6 +25,7 @@ import {
   keyEpochArtifact,
   keyEpochAsAccepted,
   MAX_PUBLIC_KEY_TEXT_LENGTH,
+  requestFits,
   targetFromAnswer,
   wrapsAsAccepted,
 } from "./containerKekWire";
@@ -71,16 +76,43 @@ export async function verifyContainerKekState(
       publicKey.isWellFormed()
         ? publicKey
         : undefined;
-    const artifacts = {
+    const fixed = {
       keyEpoch: epoch.keyEpoch,
       wraps: kekArtifact(wraps.wraps),
       userRecipientKeys: kekArtifact(userRecipientKeys),
-      evidence: kekArtifact(
-        containerKekStateEvidence(input, epoch.read, wraps.wraps, {
-          publicKeyCrossesApart: containerKeyPublicKey !== undefined,
-        }),
-      ),
     };
+    const publicKeyCrossesApart = containerKeyPublicKey !== undefined;
+    const inlineEvidence = encodeIfItFits(
+      containerKekStateEvidence(input, epoch.read, wraps.wraps, {
+        publicKeyCrossesApart,
+      }),
+    );
+    const evidence =
+      inlineEvidence &&
+      requestFits(
+        [...Object.values(fixed), inlineEvidence],
+        containerKeyPublicKey?.length,
+      )
+        ? inlineEvidence
+        : (input.principalPolicies?.length ?? 0) > 0
+          ? kekArtifact(
+              containerKekStateEvidence(input, epoch.read, wraps.wraps, {
+                publicKeyCrossesApart,
+                resolvedMatches: resolveContainerKekPolicyMatches(
+                  [
+                    containerManifest,
+                    ...(input.containerManifestHistory ?? []),
+                  ],
+                  input.principalPolicies ?? [],
+                ),
+              }),
+            )
+          : kekArtifact(
+              containerKekStateEvidence(input, epoch.read, wraps.wraps, {
+                publicKeyCrossesApart,
+              }),
+            );
+    const artifacts = { ...fixed, evidence };
     assertRequestCrosses(
       Object.values(artifacts),
       containerKeyPublicKey?.length,

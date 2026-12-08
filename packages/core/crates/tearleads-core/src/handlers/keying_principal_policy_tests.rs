@@ -258,3 +258,131 @@ fn a_refused_chain_entry_is_answered_with_its_refusal() {
     }
     assert_malformed(&normalize(None).unwrap_err(), "entry is required");
 }
+
+#[test]
+fn resolve_principal_policy_references_and_membership_rpcs_enforce_precedence_and_bounds() {
+    use tearleads_proto::v1::{
+        CheckPrincipalPolicyMemberRequest, CheckPrincipalPolicyMemberResponse,
+        ResolvePrincipalPolicyReferencesRequest, ResolvePrincipalPolicyReferencesResponse,
+    };
+
+    let head = |version: u32, hash: &str, fp: &str| {
+        format!(
+            r#"{{"principalType":"group","principalId":"g-1","version":{version},"keyEpoch":1,"stateHash":"{hash}","keyFingerprint":"{fp}"}}"#
+        )
+    };
+    let h1 = head(1, "aa", "11");
+    let h2 = head(2, "bb", "22");
+    let h_miss = head(2, "bb", "99");
+
+    let entries = format!("[[0,true,0,{h2}],[0,false,0,{h1}],[1,true,0,{h2}]]");
+    let references = format!("[{h2},{h1},{h_miss}]");
+    let resolved: ResolvePrincipalPolicyReferencesResponse = rpc_call(
+        &method("ResolvePrincipalPolicyReferences"),
+        &ResolvePrincipalPolicyReferencesRequest {
+            references: Some(artifact(&references)),
+            entries: Some(artifact(&entries)),
+        },
+    )
+    .unwrap();
+    assert!(resolved.refusal.is_none());
+    assert_eq!(resolved.matches.len(), 3);
+    // First policy wins for h2, history index 0 for h1, unmatched for wrong keyFingerprint.
+    assert!(resolved.matches[0].matched);
+    assert_eq!(resolved.matches[0].policy_index, 0);
+    assert!(resolved.matches[0].is_current);
+    assert!(resolved.matches[1].matched);
+    assert_eq!(resolved.matches[1].policy_index, 0);
+    assert!(!resolved.matches[1].is_current);
+    assert_eq!(resolved.matches[1].history_index, 0);
+    assert!(!resolved.matches[2].matched);
+
+    // CheckPrincipalPolicyMember enforces JS === equality.
+    let found: CheckPrincipalPolicyMemberResponse = rpc_call(
+        &method("CheckPrincipalPolicyMember"),
+        &CheckPrincipalPolicyMemberRequest {
+            member_user_ids: Some(artifact(r#"["bob","alice"]"#)),
+            user_id: Some(artifact(r#""alice""#)),
+        },
+    )
+    .unwrap();
+    assert!(found.refusal.is_none());
+    assert!(found.is_member);
+
+    let absent: CheckPrincipalPolicyMemberResponse = rpc_call(
+        &method("CheckPrincipalPolicyMember"),
+        &CheckPrincipalPolicyMemberRequest {
+            member_user_ids: Some(artifact(r#"["bob","42"]"#)),
+            user_id: Some(artifact("42")),
+        },
+    )
+    .unwrap();
+    assert!(absent.refusal.is_none());
+    assert!(!absent.is_member);
+
+    // Malformed non-array input returns an in-band error refusal.
+    let bad: CheckPrincipalPolicyMemberResponse = rpc_call(
+        &method("CheckPrincipalPolicyMember"),
+        &CheckPrincipalPolicyMemberRequest {
+            member_user_ids: Some(artifact("{}")),
+            user_id: Some(artifact(r#""alice""#)),
+        },
+    )
+    .unwrap();
+    assert!(bad.refusal.is_some());
+}
+
+#[test]
+fn principal_policy_directory_evaluates_current_referenced_and_first_match() {
+    use crate::keying::principal::policy::{PolicyHeadValue, PrincipalPolicyDirectory};
+    use crate::keying::read_artifacts;
+
+    let dir_json = |mode: &str| {
+        format!(
+            r#"{{"membershipAt":"{mode}","policies":[{{"current":{{"principalType":"group","principalId":"g-1","version":2,"keyEpoch":1,"stateHash":"bb","keyFingerprint":"22"}},"currentMembers":["bob"],"history":[{{"head":{{"principalType":"group","principalId":"g-1","version":1,"keyEpoch":1,"stateHash":"aa","keyFingerprint":"11"}},"members":["alice"]}}]}},{{"current":{{"principalType":"group","principalId":"g-1","version":2,"keyEpoch":1,"stateHash":"bb","keyFingerprint":"22"}},"currentMembers":["alice"],"history":[]}}]}}"#
+        )
+    };
+    let h_old = PolicyHeadValue {
+        principal_type: "group",
+        principal_id: "g-1".into(),
+        version: 1.0,
+        key_epoch: 1.0,
+        state_hash: "aa",
+        key_fingerprint: "11",
+    };
+    let h_cur = PolicyHeadValue {
+        principal_type: "group",
+        principal_id: "g-1".into(),
+        version: 2.0,
+        key_epoch: 1.0,
+        state_hash: "bb",
+        key_fingerprint: "22",
+    };
+    let cur_art = artifact(&dir_json("current"));
+    let ref_art = artifact(&dir_json("referenced"));
+    let alice = artifact(r#""alice""#);
+    let bob = artifact(r#""bob""#);
+    read_artifacts(
+        [
+            (Some(&cur_art), "cur"),
+            (Some(&ref_art), "ref"),
+            (Some(&alice), "alice"),
+            (Some(&bob), "bob"),
+        ],
+        |[cur_v, ref_v, alice_v, bob_v]| {
+            let cur_dir = PrincipalPolicyDirectory::read(cur_v)?.unwrap();
+            let ref_dir = PrincipalPolicyDirectory::read(ref_v)?.unwrap();
+            // First policy decides for h_cur: bob is a member, alice is not (despite 2nd policy).
+            assert!(cur_dir.is_referenced_head_member(&h_cur, bob_v));
+            assert!(!cur_dir.is_referenced_head_member(&h_cur, alice_v));
+            // For h_old: current mode uses currentMembers (bob); referenced mode uses history (alice).
+            assert!(cur_dir.is_referenced_head_member(&h_old, bob_v));
+            assert!(!cur_dir.is_referenced_head_member(&h_old, alice_v));
+            assert!(!ref_dir.is_referenced_head_member(&h_old, bob_v));
+            assert!(ref_dir.is_referenced_head_member(&h_old, alice_v));
+            Ok(())
+        },
+    )
+    .unwrap()
+    .unwrap();
+}

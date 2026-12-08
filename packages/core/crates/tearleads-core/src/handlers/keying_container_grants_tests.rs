@@ -284,6 +284,7 @@ fn a_path_is_answered_for_as_a_whole_and_for_each_container() {
                 user_id: Some(artifact(user)),
                 label: label.map(str::to_owned),
                 minimum_access_level: minimum.map(str::to_owned),
+                principal_policies: None,
             },
         )
     };
@@ -405,6 +406,7 @@ fn a_path_request_without_its_path_or_user_is_an_rpc_error() {
         user_id: Some(artifact(r#""alice""#)),
         label: Some("a move".to_owned()),
         minimum_access_level: Some("read".to_owned()),
+        principal_policies: None,
     };
     match resolve(&whole).unwrap().outcome {
         Some(Access::Refusal(refusal)) => assert_verification_refusal(

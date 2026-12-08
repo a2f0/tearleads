@@ -4,6 +4,7 @@
 
 use crate::keying::container::grants::{ContainerPath, ContainerPathEntry};
 use crate::keying::document::js::integer_within;
+use crate::keying::principal::policy::PrincipalPolicyDirectory;
 use crate::keying::{
     JsArray, JsValue, KeyingRefusal, KeyingResult, KeyingVerificationCode, refuse, refuse_error,
 };
@@ -115,6 +116,8 @@ pub struct AuthorizingPath<'a, 't> {
     /// The refusal the core gave the path then, which the verifier gives
     /// where it holds its paths sound.
     pub refused: Option<&'a KeyingRefusal>,
+    /// Inline principal policy directory for this path's containers, if any.
+    pub principal_policies: Option<&'a PrincipalPolicyDirectory<'t>>,
 }
 
 /// The container paths that authorize an event.
@@ -127,6 +130,7 @@ pub struct AuthorizingPaths<'t> {
     chains: Vec<Chain<'t>>,
     /// Each path: its chain and how many of the chain's containers it holds.
     paths: Vec<(usize, usize)>,
+    principal_policies: Option<PrincipalPolicyDirectory<'t>>,
 }
 
 /// The refusal a chain carries: `[code, message]` of the
@@ -218,9 +222,15 @@ impl<'t> AuthorizingPaths<'t> {
         if evidence.is_undefined() {
             return Ok(Self::default());
         }
+        let principal_policies =
+            PrincipalPolicyDirectory::read(property(evidence, "principalPolicies")?)?;
         let paths = property(evidence, "authorizingContainerPaths")?;
         if paths.is_null() || paths.is_undefined() {
-            return Ok(Self::default());
+            return Ok(Self {
+                chains: Vec::new(),
+                paths: Vec::new(),
+                principal_policies,
+            });
         }
         let chains = list(property(evidence, "chains")?)?;
         let chains: Vec<Chain<'t>> = if hashes.is_undefined() {
@@ -281,7 +291,17 @@ impl<'t> AuthorizingPaths<'t> {
                 }
             })
             .collect::<KeyingResult<_>>()?;
-        Ok(Self { chains, paths })
+        Ok(Self {
+            chains,
+            paths,
+            principal_policies,
+        })
+    }
+
+    /// The inline principal policy directory carried on these paths, if any.
+    #[must_use]
+    pub fn principal_policies(&self) -> Option<&PrincipalPolicyDirectory<'t>> {
+        self.principal_policies.as_ref()
     }
 
     /// The paths, in the order their caller gave them.
@@ -299,6 +319,7 @@ impl<'t> AuthorizingPaths<'t> {
                 refused: chain
                     .and_then(|chain| chain.refused.as_ref())
                     .filter(|_| *length > 0),
+                principal_policies: self.principal_policies.as_ref(),
             }
         })
     }

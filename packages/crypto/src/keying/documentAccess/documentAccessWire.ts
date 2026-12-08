@@ -96,8 +96,8 @@ function answeredPathEvidence(
   path: Path | undefined,
   question: ContainerMembershipQuestion,
 ): ContainerPathEvidenceEntry[] | undefined {
-  const evidence = containerPathEvidence(path, question);
-  return evidence && answerContainerPathGrants(evidence, question.userId);
+  const evidence = containerPathEvidence(path);
+  return evidence && answerContainerPathGrants(evidence, question);
 }
 
 /**
@@ -198,8 +198,17 @@ export function pathArtifacts({
   chains,
   authorizingContainerPaths,
   pathHashes,
+  principalPolicies,
 }: AuthorizingPathsEvidence): [unknown, unknown] {
-  return [{ containers, chains, authorizingContainerPaths }, pathHashes];
+  return [
+    {
+      containers,
+      chains,
+      authorizingContainerPaths,
+      ...(principalPolicies === undefined ? {} : { principalPolicies }),
+    },
+    pathHashes,
+  ];
 }
 
 function fault(): never {

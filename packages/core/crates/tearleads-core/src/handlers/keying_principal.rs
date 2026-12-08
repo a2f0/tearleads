@@ -31,7 +31,7 @@ use crate::CoreError;
 use crate::keying::principal::{
     self, CollectionCarry, PrincipalCollectionKind, PrincipalState, RootStep,
 };
-use crate::keying::{Obligations, read_artifact};
+use crate::keying::{Obligations, read_artifact, read_artifacts};
 
 #[path = "keying_principal_history.rs"]
 mod history;
@@ -319,6 +319,64 @@ impl PrincipalKeyingServiceHandler for PrincipalKeyingHandler {
         request: VerifyPrincipalPolicyHistoryReferencesRequest,
     ) -> Result<VerifyPrincipalPolicyHistoryReferencesResponse, Self::Error> {
         history::verify_references(&request)
+    }
+
+    fn resolve_principal_policy_references(
+        &self,
+        request: proto::ResolvePrincipalPolicyReferencesRequest,
+    ) -> Result<proto::ResolvePrincipalPolicyReferencesResponse, Self::Error> {
+        let answer = read_artifacts(
+            [
+                (request.references.as_ref(), "references"),
+                (request.entries.as_ref(), "entries"),
+            ],
+            |[references, entries]| {
+                principal::policy::resolve_principal_policy_references(references, entries)
+            },
+        )?;
+        Ok(match answer {
+            Ok(matches) => proto::ResolvePrincipalPolicyReferencesResponse {
+                matches: matches
+                    .into_iter()
+                    .map(|m| proto::ResolvedPrincipalPolicyReference {
+                        matched: m.matched,
+                        policy_index: m.policy_index,
+                        is_current: m.is_current,
+                        history_index: m.history_index,
+                    })
+                    .collect(),
+                refusal: None,
+            },
+            Err(refusal) => proto::ResolvePrincipalPolicyReferencesResponse {
+                matches: Vec::new(),
+                refusal: Some(refusal.into()),
+            },
+        })
+    }
+
+    fn check_principal_policy_member(
+        &self,
+        request: proto::CheckPrincipalPolicyMemberRequest,
+    ) -> Result<proto::CheckPrincipalPolicyMemberResponse, Self::Error> {
+        let answer = read_artifacts(
+            [
+                (request.member_user_ids.as_ref(), "member_user_ids"),
+                (request.user_id.as_ref(), "user_id"),
+            ],
+            |[member_user_ids, user_id]| {
+                principal::policy::check_principal_policy_member(member_user_ids, user_id)
+            },
+        )?;
+        Ok(match answer {
+            Ok(is_member) => proto::CheckPrincipalPolicyMemberResponse {
+                is_member,
+                refusal: None,
+            },
+            Err(refusal) => proto::CheckPrincipalPolicyMemberResponse {
+                is_member: false,
+                refusal: Some(refusal.into()),
+            },
+        })
     }
 }
 

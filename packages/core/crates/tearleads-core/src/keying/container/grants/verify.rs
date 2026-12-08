@@ -15,6 +15,7 @@ use crate::keying::container::access::{
 use crate::keying::container::derive_organization_metadata_container_system_slot;
 use crate::keying::device::head::ReferencedUserDeviceHead;
 use crate::keying::enums::AccessObjectKind;
+use crate::keying::principal::policy::PrincipalPolicyDirectory;
 use crate::keying::{JsValue, KeyingResult, KeyingVerificationCode, refuse, refuse_error};
 
 /// An event's body, the verified values its verifier is handed, and what its
@@ -45,6 +46,9 @@ pub struct ContainerAccessManifestInput<'a, 't> {
     /// The local checkpoint the manifest is held to, if the caller holds it
     /// to one here.
     pub checkpoint: Option<&'a AccessManifestCheckpointPath<'t, 'a>>,
+    /// Inline principal policy directory (`{ membershipAt, policies }`), or
+    /// `undefined`/`null` when pre-resolved memberships cross instead.
+    pub principal_policies: JsValue<'t>,
 }
 
 /// What a verified container access event left behind.
@@ -230,6 +234,7 @@ pub fn verify_container_access_manifest<'t>(
     let body = ContainerAccessEventBody::normalize(input.body)?;
     assert_system_topology(&body, input.event)?;
     let event = EventEvidence::read(input.event)?;
+    let principal_policies = PrincipalPolicyDirectory::read(input.principal_policies)?;
     let state = derive_state(&Transition {
         body: &body,
         event: &event,
@@ -240,6 +245,7 @@ pub fn verify_container_access_manifest<'t>(
             input.destination_parent_container_path,
         )?,
         body_members: input.body_members,
+        principal_policies: principal_policies.as_ref(),
     })?;
     assert_principal_references_progress(
         &previous_heads(

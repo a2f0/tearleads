@@ -204,11 +204,17 @@ function splitAuthorization(
     chains,
     authorizingContainerPaths,
     pathHashes,
+    principalPolicies,
     ...targets
   } = authorization;
   return {
     targets,
-    paths: { containers, chains, authorizingContainerPaths },
+    paths: {
+      containers,
+      chains,
+      authorizingContainerPaths,
+      ...(principalPolicies === undefined ? {} : { principalPolicies }),
+    },
     hashes: pathHashes,
   };
 }

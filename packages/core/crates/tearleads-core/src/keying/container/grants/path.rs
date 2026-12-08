@@ -16,6 +16,7 @@ use std::collections::BTreeSet;
 use super::grant::container_access_level_rank;
 use super::js::{Operand, is_text, property};
 use crate::keying::enums::ContainerAccessLevel;
+use crate::keying::principal::policy::PrincipalPolicyDirectory;
 use crate::keying::reader::SortKey;
 use crate::keying::{JsType, JsValue, KeyingResult, KeyingVerificationCode, refuse, refuse_error};
 
@@ -231,17 +232,30 @@ fn higher<'t>(current: Option<JsValue<'t>>, incoming: JsValue<'t>) -> JsValue<'t
     }
 }
 
-/// Whether the user is a member of the principal a group grant names: what
-/// the evidence says of the first head the container cites for it.
+/// Whether the user is a member of the principal a group grant names: either
+/// evaluated directly against `principal_policies` when the path carries raw
+/// `ReferencedPrincipalHead` records, or read from pre-resolved
+/// `[principalType, principalId, member]` tuples.
 fn is_member<'t>(
     principals: JsValue<'t>,
     subject_type: JsValue<'t>,
     subject_id: JsValue<'t>,
+    user_id: JsValue<'t>,
+    principal_policies: Option<&PrincipalPolicyDirectory<'t>>,
 ) -> KeyingResult<bool> {
     let Some(principals) = principals.as_array() else {
         return refuse_error("container path principals is not a list");
     };
     for principal in principals.iter() {
+        if let Some(record) = principal.as_record() {
+            if Operand::from(record.get("principalType")).is(subject_type)
+                && Operand::from(record.get("principalId")).is(subject_id)
+            {
+                return Ok(principal_policies
+                    .is_some_and(|dir| dir.is_referenced_member(principal, user_id)));
+            }
+            continue;
+        }
         let mut fields = principal
             .as_array()
             .into_iter()
@@ -266,6 +280,7 @@ fn is_member<'t>(
 fn entry_access_level<'t>(
     manifest: &ContainerPathEntry<'t>,
     user_id: JsValue<'t>,
+    principal_policies: Option<&PrincipalPolicyDirectory<'t>>,
 ) -> KeyingResult<Option<JsValue<'t>>> {
     if !manifest.level.is_undefined() {
         // Answered for this container before: a level, or `null` for none.
@@ -285,7 +300,13 @@ fn entry_access_level<'t>(
         let reaches = if is_text(subject_type, "user") {
             Operand::from(subject_id).is(user_id)
         } else {
-            is_member(manifest.principals, subject_type, subject_id)?
+            is_member(
+                manifest.principals,
+                subject_type,
+                subject_id,
+                user_id,
+                principal_policies,
+            )?
         };
         if reaches && level.is_truthy() {
             highest = Some(higher(highest, level));
@@ -305,9 +326,10 @@ fn entry_access_level<'t>(
 pub fn container_path_entry_access_levels<'t>(
     path: &[ContainerPathEntry<'t>],
     user_id: JsValue<'t>,
+    principal_policies: Option<&PrincipalPolicyDirectory<'t>>,
 ) -> KeyingResult<Vec<Option<JsValue<'t>>>> {
     path.iter()
-        .map(|manifest| entry_access_level(manifest, user_id))
+        .map(|manifest| entry_access_level(manifest, user_id, principal_policies))
         .collect()
 }
 
@@ -326,8 +348,9 @@ pub fn container_path_entry_access_levels<'t>(
 pub fn resolve_container_path_user_access_level<'t>(
     path: &[ContainerPathEntry<'t>],
     user_id: JsValue<'t>,
+    principal_policies: Option<&PrincipalPolicyDirectory<'t>>,
 ) -> KeyingResult<Option<JsValue<'t>>> {
-    container_path_access(path, user_id, None, None).map(|access| access.level)
+    container_path_access(path, user_id, None, None, principal_policies).map(|access| access.level)
 }
 
 /// What a path allows a user.
@@ -355,6 +378,7 @@ pub fn container_path_access<'t>(
     user_id: JsValue<'t>,
     label: Option<&str>,
     minimum: Option<ContainerAccessLevel>,
+    principal_policies: Option<&PrincipalPolicyDirectory<'t>>,
 ) -> KeyingResult<ContainerPathAccess<'t>> {
     let named = label.unwrap_or("container");
     if minimum.is_some() && path.is_empty() {
@@ -363,7 +387,7 @@ pub fn container_path_access<'t>(
     if let Some(label) = label {
         assert_container_path_integrity(path, label)?;
     }
-    let container_levels = container_path_entry_access_levels(path, user_id)?;
+    let container_levels = container_path_entry_access_levels(path, user_id, principal_policies)?;
     let level = container_levels
         .iter()
         .flatten()
@@ -398,6 +422,14 @@ pub fn require_container_path_user_access<'t>(
     label: &str,
     minimum: ContainerAccessLevel,
     user_id: JsValue<'t>,
+    principal_policies: Option<&PrincipalPolicyDirectory<'t>>,
 ) -> KeyingResult<()> {
-    container_path_access(path, user_id, Some(label), Some(minimum)).map(|_| ())
+    container_path_access(
+        path,
+        user_id,
+        Some(label),
+        Some(minimum),
+        principal_policies,
+    )
+    .map(|_| ())
 }

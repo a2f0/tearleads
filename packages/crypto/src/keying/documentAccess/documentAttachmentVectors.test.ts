@@ -155,5 +155,6 @@ test("attachment events answer as their recorded vectors say", async () => {
           return { ...result.value };
         }),
     },
+    { ignoreCrossing: true },
   );
 });

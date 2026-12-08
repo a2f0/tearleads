@@ -128,6 +128,7 @@ fn verify(args: Arguments<'_>) -> KeyingResult<Draft<'_>> {
         expected_manifest_hash: expected.well_formed_str().map_or(Cited::Other, Cited::Text),
         manifest: crossing.get("manifest"),
         checkpoint: Some(&checkpoint),
+        principal_policies: crossing.get("principalPolicies"),
     })?;
     let state = &verified.derived.state;
     Ok(Draft::object([
@@ -196,6 +197,7 @@ fn path_answer<'t>(operation: &str, args: Arguments<'t>) -> KeyingResult<Draft<'
                 input.get("label").well_formed_str().unwrap(),
                 crate::keying::enums::ContainerAccessLevel::parse(minimum).unwrap(),
                 user_id,
+                None,
             )?;
             return Ok(Draft::null());
         }
@@ -208,9 +210,9 @@ fn path_answer<'t>(operation: &str, args: Arguments<'t>) -> KeyingResult<Draft<'
         "resolveContainerStatePathUserAccessLevel" => {}
         other => panic!("unknown operation {other}"),
     }
-    let resolved = resolve_container_path_user_access_level(path, user_id)?;
+    let resolved = resolve_container_path_user_access_level(path, user_id, None)?;
     // What each container allows by its own grants adds up to the same.
-    let by_container = container_path_entry_access_levels(path, user_id)?
+    let by_container = container_path_entry_access_levels(path, user_id, None)?
         .into_iter()
         .flatten()
         .map(container_access_level_value_rank)
@@ -267,6 +269,7 @@ fn system_slot_topology_enforces_derived_organization_metadata_slot_and_fails_cl
                     expected_manifest_hash: Cited::Text(HASH),
                     manifest: null_val,
                     checkpoint: None,
+                    principal_policies: null_val,
                 })
                 .map(|_| ())
             },
