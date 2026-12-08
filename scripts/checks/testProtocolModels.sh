@@ -94,7 +94,7 @@ run_check_with_mise() (
 )
 
 install_registry() {
-  cp "$FIXTURE_ROOT/$1" "$TEST_ROOT/formal/protocol-models.txt"
+  cp "$FIXTURE_ROOT/$1" "$TEST_ROOT/formal/tla/protocol-models.txt"
   rm -f "$JAVA_LOG"
 }
 
@@ -138,19 +138,20 @@ case "$valid_output" in
   *"fake-tlc trace line"*) fail "a passing model replayed its whole log." ;;
 esac
 
+ALPHA_PAIR='formal/tla/alpha/Alpha.tla|formal/tla/alpha/Alpha.cfg'
+BROAD_PAIR='formal/tla/alpha/Alpha.tla|formal/tla/alpha/AlphaBroad.cfg'
+ZETA_PAIR='formal/tla/zeta/Zeta.tla|formal/tla/zeta/Zeta.cfg'
+MISSING_PAIR='formal/tla/zeta/Missing.tla|formal/tla/zeta/Missing.cfg'
+
 # Overlapping runs start in no fixed order, so the launch log is unordered; the
 # reported order must still follow the registry.
 actual_runs=$(cut -d '|' -f 1,2 "$JAVA_LOG" | LC_ALL=C sort)
-expected_runs='formal/alpha/Alpha.tla|formal/alpha/Alpha.cfg
-formal/alpha/Alpha.tla|formal/alpha/AlphaBroad.cfg
-formal/zeta/Zeta.tla|formal/zeta/Zeta.cfg'
+expected_runs=$(printf '%s\n' "$ALPHA_PAIR" "$BROAD_PAIR" "$ZETA_PAIR")
 [ "$actual_runs" = "$expected_runs" ] ||
   fail "registered models did not all run."
 
 reported_runs=$(printf '%s\n' "$valid_output" | sed -n 's/^Checking \(.*\)\.\.\.$/\1/p')
-expected_reported_runs='formal/alpha/Alpha.tla with formal/alpha/Alpha.cfg
-formal/alpha/Alpha.tla with formal/alpha/AlphaBroad.cfg
-formal/zeta/Zeta.tla with formal/zeta/Zeta.cfg'
+expected_reported_runs=$(printf '%s\n' "$expected_runs" | sed 's/|/ with /')
 [ "$reported_runs" = "$expected_reported_runs" ] ||
   fail "registered models were not reported in deterministic order."
 
@@ -176,15 +177,13 @@ done
 # recorded duration before every recorded one, and ties in registry order. One
 # run at a time makes the launch log follow that order exactly, and the report
 # follows it at any parallelism.
-DURATIONS_FILE=$TEST_ROOT/formal/protocol-model-durations.txt
-expected_schedule='formal/alpha/Alpha.tla|formal/alpha/AlphaBroad.cfg
-formal/zeta/Zeta.tla|formal/zeta/Zeta.cfg
-formal/alpha/Alpha.tla|formal/alpha/Alpha.cfg'
+DURATIONS_FILE=$TEST_ROOT/formal/tla/protocol-model-durations.txt
+expected_schedule=$(printf '%s\n' "$BROAD_PAIR" "$ZETA_PAIR" "$ALPHA_PAIR")
 for parallelism in 1 2; do
   install_registry valid.txt
   printf '%s\n' '# seconds model|config' \
-    '10 formal/alpha/Alpha.tla|formal/alpha/Alpha.cfg' \
-    '30 formal/zeta/Zeta.tla|formal/zeta/Zeta.cfg' >"$DURATIONS_FILE"
+    "10 $ALPHA_PAIR" \
+    "30 $ZETA_PAIR" >"$DURATIONS_FILE"
   scheduled_output=$(PROTOCOL_TLC_PARALLELISM=$parallelism run_check)
   if [ "$parallelism" -eq 1 ]; then
     [ "$(cut -d '|' -f 1,2 "$JAVA_LOG")" = "$expected_schedule" ] ||
@@ -198,18 +197,18 @@ done
 
 # A malformed or repeated entry fails before any run starts.
 for durations_lines in \
-  'thirty formal/zeta/Zeta.tla|formal/zeta/Zeta.cfg' \
-  '30formal/zeta/Zeta.tla|formal/zeta/Zeta.cfg' \
-  '30 formal/zeta/Zeta.tla|formal/zeta/Zeta.cfg trailing' \
-  '30  formal/zeta/Zeta.tla|formal/zeta/Zeta.cfg' \
-  '30 formal/zeta/Missing.tla|formal/zeta/Missing.cfg
-20 formal/zeta/Missing.tla|formal/zeta/Missing.cfg'; do
+  "thirty $ZETA_PAIR" \
+  "30$ZETA_PAIR" \
+  "30 $ZETA_PAIR trailing" \
+  "30  $ZETA_PAIR" \
+  "30 $MISSING_PAIR
+20 $MISSING_PAIR"; do
   install_registry valid.txt
   printf '%s\n' "$durations_lines" >"$DURATIONS_FILE"
   if durations_output=$(run_check 2>&1); then
     fail "the duration entries '$durations_lines' were accepted."
   fi
-  assert_contains "$durations_output" "formal/protocol-model-durations.txt:"
+  assert_contains "$durations_output" "formal/tla/protocol-model-durations.txt:"
   [ ! -e "$JAVA_LOG" ] ||
     fail "the duration entries '$durations_lines' launched Java anyway."
 done
@@ -218,12 +217,10 @@ done
 # lists, left by a renamed or removed model, is ignored with a note naming it,
 # and the check still runs every registered model exactly once.
 install_registry valid.txt
-printf '%s\n' \
-  '90 formal/zeta/Missing.tla|formal/zeta/Missing.cfg' \
-  '30 formal/zeta/Zeta.tla|formal/zeta/Zeta.cfg' >"$DURATIONS_FILE"
+printf '%s\n' "90 $MISSING_PAIR" "30 $ZETA_PAIR" >"$DURATIONS_FILE"
 stale_output=$(run_check 2>&1) ||
   fail "a stale duration entry failed the check."
-assert_contains "$stale_output" "ignored: formal/zeta/Missing.tla|formal/zeta/Missing.cfg."
+assert_contains "$stale_output" "ignored: $MISSING_PAIR."
 assert_contains "$stale_output" "Checked 3 protocol model configuration(s)."
 [ "$(cut -d '|' -f 1,2 "$JAVA_LOG" | LC_ALL=C sort)" = "$expected_runs" ] ||
   fail "a stale duration entry changed which models ran."
@@ -237,21 +234,16 @@ rm -f "$DURATIONS_FILE"
 # included, lands in exactly one shard, and --list names that shard's runs in
 # launch order without starting Java.
 SHARD_RUNS=$TEST_ROOT/shard-runs.txt
-expected_two_shards='1 formal/alpha/Alpha.tla|formal/alpha/AlphaBroad.cfg
-1 formal/alpha/Alpha.tla|formal/alpha/Alpha.cfg
-2 formal/zeta/Zeta.tla|formal/zeta/Zeta.cfg'
+expected_two_shards=$(printf '%s\n' "1 $BROAD_PAIR" "1 $ALPHA_PAIR" "2 $ZETA_PAIR")
 for shard_count in 1 2 3 4; do
   : >"$SHARD_RUNS"
   shard_index=1
   while [ "$shard_index" -le "$shard_count" ]; do
     shard=$shard_index/$shard_count
     install_registry valid.txt
-    printf '%s\n' \
-      '900 formal/zeta/Missing.tla|formal/zeta/Missing.cfg' \
-      '10 formal/alpha/Alpha.tla|formal/alpha/Alpha.cfg' \
-      '30 formal/zeta/Zeta.tla|formal/zeta/Zeta.cfg' >"$DURATIONS_FILE"
+    printf '%s\n' "900 $MISSING_PAIR" "10 $ALPHA_PAIR" "30 $ZETA_PAIR" >"$DURATIONS_FILE"
     shard_list=$(PROTOCOL_MODEL_SHARD=$shard run_check --list 2>"$TEST_ROOT/list.err")
-    assert_contains "$(cat "$TEST_ROOT/list.err")" "ignored: formal/zeta/Missing.tla|formal/zeta/Missing.cfg."
+    assert_contains "$(cat "$TEST_ROOT/list.err")" "ignored: $MISSING_PAIR."
     [ ! -e "$JAVA_LOG" ] || fail "--list started Java for shard $shard."
     shard_output=$(PROTOCOL_MODEL_SHARD=$shard PROTOCOL_TLC_PARALLELISM=1 run_check)
     shard_launches=
@@ -305,7 +297,7 @@ run_check >&- 2>/dev/null ||
 install_registry valid.txt
 # A subshell keeps the assignments from outliving the function call, which
 # POSIX shells (macOS /bin/sh among them) otherwise allow.
-if (FAKE_FAIL_CONFIG=formal/alpha/AlphaBroad.cfg FAKE_FAIL_STATUS=17 \
+if (FAKE_FAIL_CONFIG=formal/tla/alpha/AlphaBroad.cfg FAKE_FAIL_STATUS=17 \
   run_check >&- 2>/dev/null); then
   fail "a TLC failure was accepted with an unwritable stdout."
 else
@@ -323,7 +315,7 @@ for parallelism in 1 2; do
   failure_log_dir=
   [ "$parallelism" -eq 1 ] || failure_log_dir=$TEST_ROOT/failure-logs/nested
   if failure_output=$(
-    FAKE_FAIL_CONFIG=formal/alpha/AlphaBroad.cfg \
+    FAKE_FAIL_CONFIG=formal/tla/alpha/AlphaBroad.cfg \
       FAKE_FAIL_STATUS=17 \
       PROTOCOL_TLC_FAILURE_LOG_DIR=$failure_log_dir \
       PROTOCOL_TLC_PARALLELISM=$parallelism \
@@ -336,13 +328,13 @@ for parallelism in 1 2; do
 
   [ "$failure_status" -eq 17 ] ||
     fail "TLC exit 17 was reported as $failure_status at parallelism $parallelism."
-  assert_contains "$failure_output" "TLC failed for formal/alpha/Alpha.tla with formal/alpha/AlphaBroad.cfg."
+  assert_contains "$failure_output" "TLC failed for formal/tla/alpha/Alpha.tla with formal/tla/alpha/AlphaBroad.cfg."
   # A failure replays its whole log: the counterexample is the evidence.
-  assert_contains "$failure_output" "fake-tlc trace line for formal/alpha/AlphaBroad.cfg"
+  assert_contains "$failure_output" "fake-tlc trace line for formal/tla/alpha/AlphaBroad.cfg"
   # The log also outlives the check, since its temp root is removed on exit.
   kept_log=$(printf '%s\n' "$failure_output" | sed -n 's/^Full TLC log kept at \(.*\)\.$/\1/p')
   if [ -z "$kept_log" ] ||
-    ! grep -q "fake-tlc trace line for formal/alpha/AlphaBroad.cfg" "$kept_log"; then
+    ! grep -q "fake-tlc trace line for formal/tla/alpha/AlphaBroad.cfg" "$kept_log"; then
     fail "a failing TLC log was not kept at parallelism $parallelism."
   fi
   case "$kept_log" in
@@ -434,8 +426,8 @@ assert_contains "$pin_output" "does not match the pinned deadbeef"
 
 # A model file with no registered configuration must fail loudly instead of
 # silently dropping out of checking.
-mkdir -p "$TEST_ROOT/formal/helper"
-printf -- '---- MODULE Helper ----\n====\n' >"$TEST_ROOT/formal/helper/Helper.tla"
+mkdir -p "$TEST_ROOT/formal/tla/helper"
+printf -- '---- MODULE Helper ----\n====\n' >"$TEST_ROOT/formal/tla/helper/Helper.tla"
 install_registry valid.txt
 if orphan_output=$(run_check 2>&1); then
   fail "an unregistered .tla model was accepted."
@@ -444,15 +436,24 @@ else
 fi
 [ "$orphan_status" -eq 1 ] ||
   fail "an unregistered model exited $orphan_status instead of 1."
-assert_contains "$orphan_output" "formal/helper/Helper.tla is not registered"
+assert_contains "$orphan_output" "formal/tla/helper/Helper.tla is not registered"
 [ ! -e "$JAVA_LOG" ] ||
   fail "an unregistered model launched Java before validation finished."
-rm -rf "$TEST_ROOT/formal/helper"
+rm -rf "$TEST_ROOT/formal/tla/helper"
+
+# Sibling suites outside formal/tla/ (such as formal/lean/) must not affect
+# TLA+ model or configuration discovery.
+mkdir -p "$TEST_ROOT/formal/lean/.lake"
+printf -- 'SPECIFICATION Spec\n' >"$TEST_ROOT/formal/lean/.lake/Ignored.cfg"
+install_registry valid.txt
+lean_sibling_output=$(run_check)
+assert_contains "$lean_sibling_output" "Checked 3 protocol model configuration(s)."
+rm -rf "$TEST_ROOT/formal/lean"
 
 assert_validation_failure empty.txt "does not register any models"
 assert_validation_failure malformed.txt "contains whitespace"
 assert_validation_failure duplicate.txt "more than once"
-assert_validation_failure duplicateConfig.txt "assigns formal/alpha/Alpha.cfg to more than one model"
+assert_validation_failure duplicateConfig.txt "assigns formal/tla/alpha/Alpha.cfg to more than one model"
 assert_validation_failure extraDelimiter.txt "must contain exactly one '|'"
 assert_validation_failure missingConfig.txt "does not exist"
 assert_validation_failure missingModel.txt "does not exist"

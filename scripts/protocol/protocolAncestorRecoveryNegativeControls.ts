@@ -1,7 +1,9 @@
 import type { NegativeControl } from "./protocolNegativeControlTypes";
 
-const ANCESTOR_RECOVERY_MODULE = "formal/container-keying/AncestorRecovery.tla";
-const ANCESTOR_RECOVERY_CONFIG = "formal/container-keying/AncestorRecovery.cfg";
+const ANCESTOR_RECOVERY_MODULE =
+  "formal/tla/container-keying/AncestorRecovery.tla";
+const ANCESTOR_RECOVERY_CONFIG =
+  "formal/tla/container-keying/AncestorRecovery.cfg";
 
 export const ANCESTOR_RECOVERY_NEGATIVE_CONTROLS: readonly NegativeControl[] = [
   {

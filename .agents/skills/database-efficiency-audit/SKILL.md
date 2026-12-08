@@ -315,7 +315,7 @@ For each verified proposal:
    stays fixed.
 3. List the docs it changes (`docs/limits-hard.md`,
    `docs/developer/api/api-persistence.md`, subsystem docs) and the formal
-   models in `formal/models.md` whose assumptions name the statements or
+   models in `formal/tla/models.md` whose assumptions name the statements or
    locks it changes. Do not modify models; name the follow-up.
 4. Name the implementation path: Drizzle's query builder, the builder
    with a short `sql` fragment (`excluded.<column>` in a multi-row upsert,

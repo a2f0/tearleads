@@ -4,6 +4,7 @@ import {
   readBackupFileHeader,
   restoreLocalBackupFromSource,
 } from "@tearleads/client-sdk";
+import { NATIVE_BACKUP_CHUNK_CIPHER } from "../backupArchiveExport";
 import {
   formatBackupByteCount,
   formatBackupSummaryLine,
@@ -111,7 +112,12 @@ async function inspectBackupArchive(input: {
   const password = await readRestorePassword(command, header.encrypted);
   const { manifest } = await command.tracer.span(
     "inspect backup manifest",
-    () => inspectBackupManifest({ password, source: opened.source }),
+    () =>
+      inspectBackupManifest({
+        chunkCipher: NATIVE_BACKUP_CHUNK_CIPHER,
+        password,
+        source: opened.source,
+      }),
   );
   command.context.stdout(printable(`file          ${opened.path}`));
   command.context.stdout(`format        .tbu v${header.version}`);
@@ -151,7 +157,11 @@ async function applyBackupArchive(input: {
   const { signingFingerprint } = credential.identity;
   const password = await readRestorePassword(command, encrypted);
   const { manifest } = await command.tracer.span("check backup manifest", () =>
-    inspectBackupManifest({ password, source: opened.source }),
+    inspectBackupManifest({
+      chunkCipher: NATIVE_BACKUP_CHUNK_CIPHER,
+      password,
+      source: opened.source,
+    }),
   );
   await confirmRestoreOverwrite({
     backupSigningFingerprint: manifest.source.signingFingerprint,
@@ -174,6 +184,7 @@ async function applyBackupArchive(input: {
         return await command.tracer.span("restore .tbu archive", () =>
           restoreLocalBackupFromSource({
             blobStore: offline.blobStore,
+            chunkCipher: NATIVE_BACKUP_CHUNK_CIPHER,
             execSql: offline.execSql,
             password,
             securityIncidents: offline.sdk.securityIncidents,

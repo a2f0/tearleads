@@ -1,8 +1,8 @@
 import type { NegativeControl } from "./protocolNegativeControlTypes";
 
 const model = {
-  module: "formal/local-trust/UserDeviceChain.tla",
-  config: "formal/local-trust/UserDeviceChain.cfg",
+  module: "formal/tla/local-trust/UserDeviceChain.tla",
+  config: "formal/tla/local-trust/UserDeviceChain.cfg",
 } as const;
 
 export const USER_DEVICE_CHAIN_NEGATIVE_CONTROLS: readonly NegativeControl[] = [

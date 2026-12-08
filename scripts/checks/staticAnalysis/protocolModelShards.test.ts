@@ -51,7 +51,7 @@ test("CI's model shards check every registered model exactly once", async () => 
   const listed = shards.map(listShard);
   for (const runs of listed) expect(runs.length).toBeGreaterThan(0);
   const registered = (
-    await Bun.file(`${root}/formal/protocol-models.txt`).text()
+    await Bun.file(`${root}/formal/tla/protocol-models.txt`).text()
   )
     .split("\n")
     .filter((line) => line !== "" && !line.startsWith("#"));

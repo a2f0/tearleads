@@ -55,9 +55,9 @@ test("tablet launcher can move between side rail and bottom sheet", () => {
     expect(sheet?.id).toBeTruthy();
     expect(menuButton.getAttribute("aria-controls")).toBe(sheet?.id ?? null);
     expect(menuButton.getAttribute("aria-expanded")).toBe("true");
-    expect(
-      document.activeElement?.classList.contains("routed-pane-sheet-tile"),
-    ).toBe(true);
+    expect(document.activeElement).toBe(
+      view.getByRole("searchbox", { name: "Search apps" }),
+    );
     expect(sheet?.getAttribute("data-open")).toBe("true");
     expect(
       view.container.querySelector(
@@ -143,11 +143,19 @@ for (const tier of ["tablet", "mobile"] as const) {
       act(() => menu.focus());
       fireEvent.click(menu);
       expect(menu.getAttribute("aria-expanded")).toBe("true");
-      expect(
-        document.activeElement?.classList.contains("routed-pane-sheet-tile"),
-      ).toBe(true);
+      const search = view.getByRole("searchbox", { name: "Search apps" });
+      if (!(search instanceof HTMLInputElement)) {
+        throw new Error("Expected the launcher search field.");
+      }
+      expect(document.activeElement).toBe(search);
 
-      act(() => fireEvent.keyDown(document, { key: "Escape" }));
+      // The first Escape clears a query and keeps the sheet open.
+      fireEvent.change(search, { target: { value: "con" } });
+      act(() => fireEvent.keyDown(search, { key: "Escape" }));
+      expect(search.value).toBe("");
+      expect(menu.getAttribute("aria-expanded")).toBe("true");
+
+      act(() => fireEvent.keyDown(search, { key: "Escape" }));
       expect(menu.getAttribute("aria-expanded")).toBe("false");
       expect(document.activeElement).toBe(menu);
 

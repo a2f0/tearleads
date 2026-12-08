@@ -42,7 +42,7 @@ function fail(message: string): never {
 /** Every control derives from a pair the pull-request registry checks. */
 function assertBaseIsRegistered(root: string, control: NegativeControl): void {
   const registry = readFileSync(
-    join(root, "formal/protocol-models.txt"),
+    join(root, "formal/tla/protocol-models.txt"),
     "utf8",
   )
     .split("\n")
@@ -50,7 +50,7 @@ function assertBaseIsRegistered(root: string, control: NegativeControl): void {
     .filter((line) => line !== "" && !line.startsWith("#"));
   if (!registry.includes(`${control.module}|${control.config}`)) {
     fail(
-      `${control.id} derives from ${control.module}|${control.config}, which formal/protocol-models.txt does not register.`,
+      `${control.id} derives from ${control.module}|${control.config}, which formal/tla/protocol-models.txt does not register.`,
     );
   }
 }

@@ -1,7 +1,9 @@
 import type { NegativeControl } from "./protocolNegativeControlTypes";
 
-const GROUP_GRANT_MODULE = "formal/container-keying/GroupGrantRevocation.tla";
-const GROUP_GRANT_CONFIG = "formal/container-keying/GroupGrantRevocation.cfg";
+const GROUP_GRANT_MODULE =
+  "formal/tla/container-keying/GroupGrantRevocation.tla";
+const GROUP_GRANT_CONFIG =
+  "formal/tla/container-keying/GroupGrantRevocation.cfg";
 
 export const GROUP_GRANT_REVOCATION_NEGATIVE_CONTROLS: readonly NegativeControl[] =
   [

@@ -32,7 +32,7 @@ case "$shard_index$shard_count" in *[!0-9]*) fail "$shard_usage" ;; esac
 for name in $(git rev-parse --local-env-vars); do unset "$name"; done
 REPO_ROOT=$(CDPATH='' cd -P -- "$SCRIPT_DIR/../.." && pwd -P) ||
   fail "Protocol model checks must run inside a Git repository."
-REGISTRY_PATH=formal/protocol-models.txt
+REGISTRY_PATH=formal/tla/protocol-models.txt
 
 # Keep explicit tool paths relative to the caller when changing directories.
 case "${JAVA_BIN:-}" in ""|/*|[A-Za-z]:/*) ;; *) JAVA_BIN="$PWD/$JAVA_BIN" ;; esac
@@ -97,12 +97,12 @@ while IFS= read -r registry_line || [ -n "$registry_line" ]; do
   esac
 
   case "$model_path" in
-    formal/*.tla) ;;
-    *) fail "$REGISTRY_PATH:$line_number model must be a .tla path under formal/." ;;
+    formal/tla/*.tla) ;;
+    *) fail "$REGISTRY_PATH:$line_number model must be a .tla path under formal/tla/." ;;
   esac
   case "$config_path" in
-    formal/*.cfg) ;;
-    *) fail "$REGISTRY_PATH:$line_number config must be a .cfg path under formal/." ;;
+    formal/tla/*.cfg) ;;
+    *) fail "$REGISTRY_PATH:$line_number config must be a .cfg path under formal/tla/." ;;
   esac
 
   case "/$model_path/$config_path/" in
@@ -140,8 +140,8 @@ duplicate_config=$(sed -n '1p' "$DUPLICATE_CONFIGS")
 [ -z "$duplicate_config" ] ||
   fail "$REGISTRY_PATH assigns $duplicate_config to more than one model."
 
-find formal -type f -name '*.cfg' -print >"$DISCOVERED_CONFIGS_UNSORTED" ||
-  fail "could not discover protocol model configurations under formal/."
+find formal/tla -type f -name '*.cfg' -print >"$DISCOVERED_CONFIGS_UNSORTED" ||
+  fail "could not discover protocol model configurations under formal/tla/."
 LC_ALL=C sort "$DISCOVERED_CONFIGS_UNSORTED" >"$DISCOVERED_CONFIGS" ||
   fail "could not sort discovered protocol model configurations."
 LC_ALL=C comm -23 "$DISCOVERED_CONFIGS" "$REGISTERED_CONFIGS" >"$UNREGISTERED_CONFIGS" ||
@@ -157,8 +157,8 @@ cut -d '|' -f 1 "$REGISTERED_MODELS" >"$RAW_REGISTERED_MODEL_PATHS" ||
   fail "could not read model paths from $REGISTRY_PATH."
 LC_ALL=C sort -u "$RAW_REGISTERED_MODEL_PATHS" >"$REGISTERED_MODEL_PATHS" ||
   fail "could not sort registered model paths."
-find formal -type f -name '*.tla' -print >"$DISCOVERED_MODELS_UNSORTED" ||
-  fail "could not discover protocol models under formal/."
+find formal/tla -type f -name '*.tla' -print >"$DISCOVERED_MODELS_UNSORTED" ||
+  fail "could not discover protocol models under formal/tla/."
 LC_ALL=C sort "$DISCOVERED_MODELS_UNSORTED" >"$DISCOVERED_MODELS" ||
   fail "could not sort discovered protocol models."
 LC_ALL=C comm -23 "$DISCOVERED_MODELS" "$REGISTERED_MODEL_PATHS" >"$UNREGISTERED_MODELS" ||
@@ -178,7 +178,7 @@ mv "$SORTED_MODELS" "$REGISTERED_MODELS" ||
 # checked. They are only a hint: an entry for a pair the registry no longer
 # lists, left by a renamed or removed model, is ignored with a note naming it,
 # and weighs nothing in the shards. A malformed or repeated entry still fails.
-DURATIONS_PATH=formal/protocol-model-durations.txt
+DURATIONS_PATH=formal/tla/protocol-model-durations.txt
 RECORDED_DURATIONS=$CHECK_ROOT/recorded-durations.txt
 DURATION_PAIRS=$CHECK_ROOT/duration-pairs.txt
 STALE_DURATIONS=$CHECK_ROOT/stale-durations.txt

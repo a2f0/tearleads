@@ -88,7 +88,7 @@ counts toward nothing and isolates nothing, and it clears no attempt.
 Related docs:
 
 - [advisory-op-spans.md](../sync/advisory-op-spans.md#loro-runtime-failures)
-- [VoidUpdateProgress.md](../../formal/document-sync/VoidUpdateProgress.md)
+- [VoidUpdateProgress.md](../../formal/tla/document-sync/VoidUpdateProgress.md)
 
 ## Peer Owner
 

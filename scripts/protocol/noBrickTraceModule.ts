@@ -10,8 +10,8 @@
 import { ProjectionError, projectionFail } from "./traceProjectionRunner";
 
 export const NO_BRICK_MODEL_PATH =
-  "formal/container-keying/NoBrickedDevice.tla";
-export const NO_BRICK_MODEL_DIRECTORY = "formal/container-keying";
+  "formal/tla/container-keying/NoBrickedDevice.tla";
+export const NO_BRICK_MODEL_DIRECTORY = "formal/tla/container-keying";
 
 /** Model declarations the projection names; the check pins them to the module. */
 export const MODEL_VOCABULARY = [

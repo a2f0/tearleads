@@ -60,44 +60,44 @@
       "bytes": 17379
     },
     "docs/developer/client-sdk/public-api.md": {
-      "lines": 886,
-      "bytes": 64888
+      "lines": 892,
+      "bytes": 65291
     },
     "docs/limits-hard.md": {
       "lines": 302,
-      "bytes": 52282
+      "bytes": 52306
     },
     "docs/subsystems.md": {
       "lines": 153,
       "bytes": 42371
     },
-    "formal/blob-attachments/StagePromotion.tla": {
+    "formal/tla/blob-attachments/StagePromotion.tla": {
       "lines": 503,
       "bytes": 22931
     },
-    "formal/document-sync/DeferredTailSettlement.tla": {
+    "formal/tla/document-sync/DeferredTailSettlement.tla": {
       "lines": 596,
       "bytes": 24668
     },
-    "formal/document-sync/PeerOwnership.tla": {
+    "formal/tla/document-sync/PeerOwnership.tla": {
       "lines": 550,
       "bytes": 25411
     },
-    "formal/document-sync/RestartProbeConvergence.tla": {
+    "formal/tla/document-sync/RestartProbeConvergence.tla": {
       "lines": 522,
       "bytes": 21345
     },
-    "formal/document-sync/VoidUpdateProgress.tla": {
+    "formal/tla/document-sync/VoidUpdateProgress.tla": {
       "lines": 621,
       "bytes": 31883
     },
     "packages/client-sdk/src/index.ts": {
-      "lines": 868,
-      "bytes": 25334
+      "lines": 871,
+      "bytes": 25403
     },
     "packages/client-sdk/src/workflows/README.md": {
       "lines": 629,
-      "bytes": 47812
+      "bytes": 47933
     },
     "packages/core/proto/tearleads/core/v1/keying_container.proto": {
       "lines": 565,

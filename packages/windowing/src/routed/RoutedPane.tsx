@@ -223,12 +223,14 @@ function RoutedPaneFooter({
 
 function RoutedPaneChrome({
   hasSidebar,
+  keyboardVisible,
   overlays,
   props,
   sidebar,
   sidebarVisible,
 }: {
   hasSidebar: boolean;
+  keyboardVisible: boolean;
   overlays: ReturnType<typeof useRoutedPaneOverlays>;
   props: RoutedPaneSurfaceProps;
   sidebar: ReactNode;
@@ -252,6 +254,7 @@ function RoutedPaneChrome({
         allowLauncherPlacementToggle={props.allowLauncherPlacementToggle}
         appIds={props.appIds}
         drawerOpen={overlays.drawerOpen}
+        keyboardVisible={keyboardVisible}
         launcherPlacement={launcherPlacement}
         navPanelId={props.navPanelId}
         onCloseDrawer={overlays.dismissDrawer}
@@ -284,10 +287,6 @@ function RoutedPaneSurface(props: RoutedPaneSurfaceProps) {
   const surfaceRef = useRef<HTMLElement>(null);
   const { sidebar } = useWindowSidebar();
   const hasSidebar = hasWindowSidebar(sidebar);
-  const mobileKeyboardVisible = useMobileKeyboardVisible(
-    tier === "mobile" && !props.hidden,
-    props.subscribeKeyboardVisibility,
-  );
   const overlays = useRoutedPaneOverlays({
     hasSidebar,
     initialSidebarExpanded: () =>
@@ -298,6 +297,14 @@ function RoutedPaneSurface(props: RoutedPaneSurfaceProps) {
     surfaceRef,
     tier,
   });
+  // The launcher sheet rises above the keyboard on either tier, so track the
+  // keyboard wherever the sheet can open (a native subscription reports only
+  // changes, not a keyboard already up); only the phone hides its taskbar.
+  const keyboardVisible = useMobileKeyboardVisible(
+    !props.hidden && (tier === "mobile" || launcherPlacement === "bottom"),
+    props.subscribeKeyboardVisibility,
+  );
+  const mobileKeyboardVisible = tier === "mobile" && keyboardVisible;
   const sidebarVisible = hasSidebar && overlays.sidebarExpanded;
   const handleKeyDown = useRoutedPaneKeyDown(surfaceRef);
 
@@ -319,6 +326,7 @@ function RoutedPaneSurface(props: RoutedPaneSurfaceProps) {
     >
       <RoutedPaneChrome
         hasSidebar={hasSidebar}
+        keyboardVisible={keyboardVisible}
         overlays={overlays}
         props={props}
         sidebar={sidebar}

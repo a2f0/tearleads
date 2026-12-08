@@ -1,20 +1,22 @@
 import type { NegativeControl } from "./protocolNegativeControlTypes";
 
 const DOCUMENT_LISTING_MODULE =
-  "formal/document-sync/DocumentListingConvergence.tla";
+  "formal/tla/document-sync/DocumentListingConvergence.tla";
 const DOCUMENT_LISTING_CONFIG =
-  "formal/document-sync/DocumentListingConvergence.cfg";
+  "formal/tla/document-sync/DocumentListingConvergence.cfg";
 const DOCUMENT_LISTING_PROBE_CONFIG =
-  "formal/document-sync/DocumentListingConvergenceProbe.cfg";
+  "formal/tla/document-sync/DocumentListingConvergenceProbe.cfg";
 
-const SHARED_DATABASE_MODULE = "formal/document-sync/SharedDatabaseListing.tla";
-const SHARED_DATABASE_CONFIG = "formal/document-sync/SharedDatabaseListing.cfg";
+const SHARED_DATABASE_MODULE =
+  "formal/tla/document-sync/SharedDatabaseListing.tla";
+const SHARED_DATABASE_CONFIG =
+  "formal/tla/document-sync/SharedDatabaseListing.cfg";
 
-const LANE_POLLING_MODULE = "formal/document-sync/DocumentLanePolling.tla";
-const LANE_POLLING_CONFIG = "formal/document-sync/DocumentLanePolling.cfg";
+const LANE_POLLING_MODULE = "formal/tla/document-sync/DocumentLanePolling.tla";
+const LANE_POLLING_CONFIG = "formal/tla/document-sync/DocumentLanePolling.cfg";
 
-const CATCH_UP_MODULE = "formal/document-sync/CatchUpCoordination.tla";
-const CATCH_UP_CONFIG = "formal/document-sync/CatchUpCoordination.cfg";
+const CATCH_UP_MODULE = "formal/tla/document-sync/CatchUpCoordination.tla";
+const CATCH_UP_CONFIG = "formal/tla/document-sync/CatchUpCoordination.cfg";
 
 export const DOCUMENT_LISTING_NEGATIVE_CONTROLS: readonly NegativeControl[] = [
   {

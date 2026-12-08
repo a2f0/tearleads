@@ -1,7 +1,7 @@
 import type { NegativeControl } from "./protocolNegativeControlTypes";
 
-const MODULE = "formal/local-trust/TransactionLease.tla";
-const CONFIG = "formal/local-trust/TransactionLease.cfg";
+const MODULE = "formal/tla/local-trust/TransactionLease.tla";
+const CONFIG = "formal/tla/local-trust/TransactionLease.cfg";
 
 export const TRANSACTION_LEASE_NEGATIVE_CONTROLS: readonly NegativeControl[] = [
   {

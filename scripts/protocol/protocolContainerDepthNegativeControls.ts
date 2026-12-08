@@ -1,7 +1,7 @@
 import type { NegativeControl } from "./protocolNegativeControlTypes";
 
-const MODULE = "formal/container-keying/ContainerDepth.tla";
-const CONFIG = "formal/container-keying/ContainerDepth.cfg";
+const MODULE = "formal/tla/container-keying/ContainerDepth.tla";
+const CONFIG = "formal/tla/container-keying/ContainerDepth.cfg";
 
 export const CONTAINER_DEPTH_NEGATIVE_CONTROLS: readonly NegativeControl[] = [
   {

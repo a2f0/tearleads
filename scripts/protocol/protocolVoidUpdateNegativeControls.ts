@@ -1,9 +1,9 @@
 import type { NegativeControl } from "./protocolNegativeControlTypes";
 
-const MODULE = "formal/document-sync/VoidUpdateProgress.tla";
-const CONFIG = "formal/document-sync/VoidUpdateProgress.cfg";
-const KILLS_CONFIG = "formal/document-sync/VoidUpdateProgressKills.cfg";
-const TRAPS_CONFIG = "formal/document-sync/VoidUpdateProgressTraps.cfg";
+const MODULE = "formal/tla/document-sync/VoidUpdateProgress.tla";
+const CONFIG = "formal/tla/document-sync/VoidUpdateProgress.cfg";
+const KILLS_CONFIG = "formal/tla/document-sync/VoidUpdateProgressKills.cfg";
+const TRAPS_CONFIG = "formal/tla/document-sync/VoidUpdateProgressTraps.cfg";
 
 export const VOID_UPDATE_NEGATIVE_CONTROLS: readonly NegativeControl[] = [
   {

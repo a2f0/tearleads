@@ -165,9 +165,14 @@ test.each([
     ["app#test", "app-web#test"],
   ],
   [
-    "formal/model/Model.tla",
+    "formal/tla/model/Model.tla",
     [models, negative],
     [postgres, windows, "website#test"],
+  ],
+  [
+    "formal/lean/Tearleads/Access/PathAccess.lean",
+    [],
+    [models, negative, postgres, windows, "website#test"],
   ],
   ["scripts/protocol/tlcTools.ts", [models, negative], [postgres, windows]],
   [

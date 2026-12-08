@@ -96,7 +96,7 @@ function negativeControls(
 runTraceProjection({
   modelName: "RestartProbeConvergence",
   modelPath: RESTART_PROBE_MODEL_PATH,
-  modelDirectory: "formal/document-sync",
+  modelDirectory: "formal/tla/document-sync",
   vocabulary: [...Object.keys(ACTION_TEMPLATES), ...OBSERVABLE_VARIABLES],
   scenarios: {
     cwd: "scripts",

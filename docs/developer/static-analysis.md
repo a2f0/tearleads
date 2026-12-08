@@ -243,9 +243,9 @@ visible and needs a reviewed bump:
   every source file.
 - [`dependency-cruiser.config.ts`](../../dependency-cruiser.config.ts) is a
   holistic rule configuration that reads as one policy.
-- [`formal/document-sync/DeferredTailSettlement.tla`](../../formal/document-sync/DeferredTailSettlement.tla)
-  has no clean split. Every `.tla` file under [`formal/`](../../formal/) must
-  be a registered model with its own configuration
+- [`formal/tla/document-sync/DeferredTailSettlement.tla`](../../formal/tla/document-sync/DeferredTailSettlement.tla)
+  has no clean split. Every `.tla` file under [`formal/tla/`](../../formal/tla/)
+  must be a registered model with its own configuration
   ([`scripts/checks/checkProtocolModels.sh`](../../scripts/checks/checkProtocolModels.sh)),
   and each abstraction-map table binds its tokens to one module, so a helper
   module would need a contrived configuration and would split the map.

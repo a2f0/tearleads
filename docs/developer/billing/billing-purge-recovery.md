@@ -76,7 +76,7 @@ Discovery and listing-tombstone verification check each live signed or cached
 head against the listed container's current organization, so an old
 organization's proof cannot populate replacement rows after recovery. Missing
 organization scope leaves discovery pending.
-See [the bounded recovery model](../../../formal/local-trust/PurgeRecovery.md).
+See [the bounded recovery model](../../../formal/tla/local-trust/PurgeRecovery.md).
 
 ## Re-invited members receive fresh shares
 
@@ -235,6 +235,6 @@ The client's adoption checks
 ([`assertExpectedAdoptionScope`](../../../packages/client-sdk/src/workflows/documents/create/createAdoption.ts),
 [`assertContainerCreateAdoptable`](../../../packages/client-sdk/src/workflows/container-contents/container-state/create/createAdoption.ts))
 still refuse such a copy, and the folder lane parks it ([container create
-adoption](../../../formal/local-trust/ContainerCreateAdoption.md)).
-[`PurgeRecovery`](../../../formal/local-trust/PurgeRecovery.md) checks that no
-other user's create can stop the owner's recreation of a reserved id.
+adoption](../../../formal/tla/local-trust/ContainerCreateAdoption.md)).
+[`PurgeRecovery`](../../../formal/tla/local-trust/PurgeRecovery.md) checks that
+no other user's create can stop the owner's recreation of a reserved id.

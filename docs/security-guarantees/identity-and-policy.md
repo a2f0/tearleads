@@ -168,7 +168,7 @@ the admin envelopes of that same key. A directory write (group create, group
 policy commit, group delete) therefore keeps the key, epoch and envelopes
 while the Admins projection is unchanged, wraps it only for added admins, and
 rotates on any removal, which verifiers enforce
-([model](../../formal/container-keying/OrganizationDirectoryKey.md)). Reusing
+([model](../../formal/tla/container-keying/OrganizationDirectoryKey.md)). Reusing
 the key, or an admin rotating back to an old one, has no confidentiality
 consequence. A feature that encrypts to it must first restore rotation on
 every write or a no-reuse rule.

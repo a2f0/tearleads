@@ -1,7 +1,7 @@
 //! Sync lane run/request state machines and coordinator admission rules.
 //!
-//! Aligned with `formal/document-sync/SyncLaneConcurrency.tla` and
-//! `formal/document-sync/DocumentLanePolling.tla`.
+//! Aligned with `formal/tla/document-sync/SyncLaneConcurrency.tla` and
+//! `formal/tla/document-sync/DocumentLanePolling.tla`.
 
 use std::cmp::Ordering;
 

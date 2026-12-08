@@ -1,7 +1,20 @@
-import { type BlobStore, exportLocalBackupToSink } from "@tearleads/client-sdk";
+import {
+  type BackupChunkCipher,
+  type BlobStore,
+  exportLocalBackupToSink,
+} from "@tearleads/client-sdk";
 import type { ExecSql } from "@tearleads/client-sdk/sqlite";
+import {
+  nativeOpenBackupChunk,
+  nativeSealBackupChunk,
+} from "@tearleads/core/native";
 import { writeBackupToFile } from "./backupFileIo";
 import type { CommandInput } from "./cliContext";
+
+export const NATIVE_BACKUP_CHUNK_CIPHER: BackupChunkCipher = {
+  open: nativeOpenBackupChunk,
+  seal: nativeSealBackupChunk,
+};
 
 export interface BackupExportRuntime {
   readonly blobStore: BlobStore;
@@ -67,6 +80,7 @@ export async function runBackupExport(input: RunBackupExportInput) {
     writeBackupToFile(input.outputPath, { force: input.force }, (sink) =>
       exportLocalBackupToSink({
         blobStore: input.runtime.blobStore,
+        chunkCipher: NATIVE_BACKUP_CHUNK_CIPHER,
         createdAt: input.createdAt,
         databaseId: input.runtime.databaseId,
         execSql: input.runtime.execSql,

@@ -18,7 +18,11 @@ import {
   BACKUP_HEADER_SIZE,
   BackupChunkType,
 } from "./backupConstants";
-import { deriveBackupKey } from "./backupCrypto";
+import {
+  type BackupChunkCipher,
+  type BackupEncryptionKey,
+  deriveBackupKey,
+} from "./backupCrypto";
 import { readBackupFileHeader } from "./backupFileHeader";
 import type {
   BackupByteSource,
@@ -40,12 +44,15 @@ export interface IndexedBackupBlob {
 
 export interface DecodedBackupArchive {
   readonly blobs: ReadonlyArray<IndexedBackupBlob>;
+  /** Wipes derived raw chunk-cipher key material once lazy blob reads finish. */
+  close(): void;
   readonly database: BackupDatabaseData;
   readonly header: BackupHeader;
   readonly manifest: BackupManifest;
 }
 
 export interface InspectBackupManifestInput {
+  readonly chunkCipher?: BackupChunkCipher | undefined;
   readonly onDecrypt?: (() => void) | undefined;
   readonly password?: string | undefined;
   readonly source: BackupByteSource;
@@ -70,7 +77,7 @@ interface ArchiveDecoderState {
   decodedBlobBytes: number;
   decodedRowCount: number;
   readonly header: BackupHeader;
-  readonly key: CryptoKey | null;
+  readonly key: BackupEncryptionKey | null;
   readonly manifest: BackupManifest;
   phase: "blobs" | "rows";
   readonly rowsByTable: ReadonlyMap<string, BackupSqlRow[]>;
@@ -80,10 +87,11 @@ interface ArchiveDecoderState {
 }
 
 async function resolveDecodeKey(input: {
+  readonly chunkCipher?: BackupChunkCipher | undefined;
   readonly header: BackupHeader;
   readonly onDecrypt?: (() => void) | undefined;
   readonly password?: string | undefined;
-}): Promise<CryptoKey | null> {
+}): Promise<BackupEncryptionKey | null> {
   if (!input.header.encrypted) {
     return null;
   }
@@ -92,6 +100,7 @@ async function resolveDecodeKey(input: {
   }
   input.onDecrypt?.();
   return deriveBackupKey({
+    chunkCipher: input.chunkCipher,
     iterations: input.header.kdfIterations,
     password: input.password,
     salt: input.header.salt,
@@ -102,7 +111,7 @@ async function readExpectedChunk(input: {
   readonly expectedIndex: number;
   readonly expectedType: number;
   readonly header: BackupHeader;
-  readonly key: CryptoKey | null;
+  readonly key: BackupEncryptionKey | null;
   readonly missingMessage: string;
   readonly offset: number;
   readonly source: BackupByteSource;
@@ -271,7 +280,7 @@ function verifyEndChunk(input: {
 
 function buildDecoderState(input: {
   readonly header: BackupHeader;
-  readonly key: CryptoKey | null;
+  readonly key: BackupEncryptionKey | null;
   readonly manifest: BackupManifest;
   readonly schema: BackupSchemaChunk;
   readonly source: BackupByteSource;
@@ -312,23 +321,28 @@ export async function inspectBackupManifest(
 }> {
   const header = await readBackupFileHeader(input.source);
   const key = await resolveDecodeKey({
+    chunkCipher: input.chunkCipher,
     header,
     onDecrypt: input.onDecrypt,
     password: input.password,
   });
-  const chunk = await readExpectedChunk({
-    expectedIndex: 0,
-    expectedType: BackupChunkType.MANIFEST,
-    header,
-    key,
-    missingMessage: "Backup file must begin with a manifest chunk.",
-    offset: BACKUP_HEADER_SIZE,
-    source: input.source,
-  });
-  const manifest = validateBackupManifest(
-    decodeJsonChunk(chunk.plaintext, "Backup manifest"),
-  );
-  return { header, manifest };
+  try {
+    const chunk = await readExpectedChunk({
+      expectedIndex: 0,
+      expectedType: BackupChunkType.MANIFEST,
+      header,
+      key,
+      missingMessage: "Backup file must begin with a manifest chunk.",
+      offset: BACKUP_HEADER_SIZE,
+      source: input.source,
+    });
+    const manifest = validateBackupManifest(
+      decodeJsonChunk(chunk.plaintext, "Backup manifest"),
+    );
+    return { header, manifest };
+  } finally {
+    key?.wipe();
+  }
 }
 
 async function decodeArchiveChunks(input: {
@@ -390,61 +404,70 @@ export async function decodeBackupArchive(
 ): Promise<DecodedBackupArchive> {
   const header = await readBackupFileHeader(input.source);
   const key = await resolveDecodeKey({
+    chunkCipher: input.chunkCipher,
     header,
     onDecrypt: input.onDecrypt,
     password: input.password,
   });
 
-  const manifestChunk = await readExpectedChunk({
-    expectedIndex: 0,
-    expectedType: BackupChunkType.MANIFEST,
-    header,
-    key,
-    missingMessage: "Backup file must begin with a manifest chunk.",
-    offset: BACKUP_HEADER_SIZE,
-    source: input.source,
-  });
-  const manifest = validateBackupManifest(
-    decodeJsonChunk(manifestChunk.plaintext, "Backup manifest"),
-  );
+  try {
+    const manifestChunk = await readExpectedChunk({
+      expectedIndex: 0,
+      expectedType: BackupChunkType.MANIFEST,
+      header,
+      key,
+      missingMessage: "Backup file must begin with a manifest chunk.",
+      offset: BACKUP_HEADER_SIZE,
+      source: input.source,
+    });
+    const manifest = validateBackupManifest(
+      decodeJsonChunk(manifestChunk.plaintext, "Backup manifest"),
+    );
 
-  const schemaChunk = await readExpectedChunk({
-    expectedIndex: 1,
-    expectedType: BackupChunkType.SCHEMA,
-    header,
-    key,
-    missingMessage: "Backup file is missing its database schema chunk.",
-    offset: manifestChunk.nextOffset,
-    source: input.source,
-  });
-  const schema = validateBackupSchemaChunk(
-    decodeJsonChunk(schemaChunk.plaintext, "Backup schema chunk"),
-  );
+    const schemaChunk = await readExpectedChunk({
+      expectedIndex: 1,
+      expectedType: BackupChunkType.SCHEMA,
+      header,
+      key,
+      missingMessage: "Backup file is missing its database schema chunk.",
+      offset: manifestChunk.nextOffset,
+      source: input.source,
+    });
+    const schema = validateBackupSchemaChunk(
+      decodeJsonChunk(schemaChunk.plaintext, "Backup schema chunk"),
+    );
 
-  const state = buildDecoderState({
-    header,
-    key,
-    manifest,
-    schema,
-    source: input.source,
-  });
-  await decodeArchiveChunks({
-    onProgress: input.onProgress,
-    startOffset: schemaChunk.nextOffset,
-    state,
-  });
+    const state = buildDecoderState({
+      header,
+      key,
+      manifest,
+      schema,
+      source: input.source,
+    });
+    await decodeArchiveChunks({
+      onProgress: input.onProgress,
+      startOffset: schemaChunk.nextOffset,
+      state,
+    });
 
-  const tables: BackupTable[] = schema.tables.map((table) => ({
-    columns: table.columns,
-    name: table.name,
-    rows: state.rowsByTable.get(table.name) ?? [],
-    sql: table.sql,
-  }));
+    const tables: BackupTable[] = schema.tables.map((table) => ({
+      columns: table.columns,
+      name: table.name,
+      rows: state.rowsByTable.get(table.name) ?? [],
+      sql: table.sql,
+    }));
 
-  return {
-    blobs: state.blobs,
-    database: { indexes: schema.indexes, tables },
-    header,
-    manifest,
-  };
+    return {
+      blobs: state.blobs,
+      close() {
+        key?.wipe();
+      },
+      database: { indexes: schema.indexes, tables },
+      header,
+      manifest,
+    };
+  } catch (error) {
+    key?.wipe();
+    throw error;
+  }
 }

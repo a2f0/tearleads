@@ -74,9 +74,9 @@ export const technicalDocs: readonly TechnicalDoc[] = [
   {
     slug: "protocol-models",
     source: "formal/README.md",
-    title: "Protocol models (TLA+)",
+    title: "Formal verification (TLA+ & Lean)",
     summary:
-      "Bounded models of protocol safety rules that complement, not replace, tests.",
+      "Bounded TLA+ protocol models and unbounded Lean 4 proofs that complement, not replace, tests.",
   },
   {
     slug: "limits-hard",

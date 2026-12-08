@@ -118,7 +118,7 @@ instead of loading successful logs.
    resolves the SDK from `dist`, so API probes otherwise test stale code. The
    brief tells auditors not to rebuild it themselves.
 4. On the first batch, read `docs/security-guarantees/`, `formal/README.md`,
-   and the model index `formal/models.md` in full. Save a compact baseline
+   and the model index `formal/tla/models.md` in full. Save a compact baseline
    with source references for later batches.
 5. Build a compact known-issues index, starting with project memory and the
    latest audit. Fetch details only for the selected slice or a candidate:

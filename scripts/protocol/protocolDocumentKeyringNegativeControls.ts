@@ -1,9 +1,9 @@
 import type { NegativeControl } from "./protocolNegativeControlTypes";
 
-const MODULE = "formal/document-sync/DocumentKeyringReachability.tla";
-const CONFIG = "formal/document-sync/DocumentKeyringReachability.cfg";
+const MODULE = "formal/tla/document-sync/DocumentKeyringReachability.tla";
+const CONFIG = "formal/tla/document-sync/DocumentKeyringReachability.cfg";
 const STALE_PATH_GUARD_CONFIG =
-  "formal/document-sync/DocumentKeyringReachabilityStalePathGuard.cfg";
+  "formal/tla/document-sync/DocumentKeyringReachabilityStalePathGuard.cfg";
 
 export const DOCUMENT_KEYRING_NEGATIVE_CONTROLS: readonly NegativeControl[] = [
   {

@@ -159,7 +159,7 @@ test("selects native, proof, and infrastructure checks without skipping their de
   for (const path of [
     "formal/lean/Tearleads/Transparency/Verify.lean",
     "formal/lean/vectors/transparency.json",
-    "scripts/protocol/generateTransparencyVectors.ts",
+    "scripts/protocol/generateProtocolProofVectors.ts",
     "scripts/protocol/leanTools.ts",
   ]) {
     expect(ciScopes([path]).proofs).toBe(true);
@@ -170,7 +170,7 @@ test("selects native, proof, and infrastructure checks without skipping their de
   for (const path of [
     "packages/core/crates/tearleads-core/src/transparency/verify.rs",
     "packages/crypto/src/keying/transparency/transparencyProofs.ts",
-    "formal/document-sync/DocumentKeyringReachability.tla",
+    "formal/tla/document-sync/DocumentKeyringReachability.tla",
   ]) {
     expect(ciScopes([path]).proofs).toBe(false);
   }

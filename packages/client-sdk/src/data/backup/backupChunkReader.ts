@@ -10,7 +10,7 @@ import {
   BACKUP_GCM_TAG_BYTES,
 } from "./backupConstants";
 import {
-  buildBackupChunkAad,
+  type BackupEncryptionKey,
   copyToArrayBufferBytes,
   decryptBackupChunk,
 } from "./backupCrypto";
@@ -51,7 +51,7 @@ export async function readChunkHeaderAt(
 export async function decodeChunkPlaintext(input: {
   readonly chunkHeader: BackupChunkHeader;
   readonly header: BackupHeader;
-  readonly key: CryptoKey | null;
+  readonly key: BackupEncryptionKey | null;
   readonly payloadFileOffset: number;
   readonly source: BackupByteSource;
 }): Promise<BlobBytes> {
@@ -75,13 +75,11 @@ export async function decodeChunkPlaintext(input: {
   const decrypted =
     key !== null
       ? await decryptBackupChunk({
-          aad: buildBackupChunkAad(
-            header.rawHeaderBytes,
-            chunkHeader.rawChunkHeaderBytes,
-          ),
           baseIv: header.baseIv,
+          chunkHeaderBytes: chunkHeader.rawChunkHeaderBytes,
           chunkIndex: chunkHeader.chunkIndex,
           ciphertext: rawPayload,
+          fileHeaderBytes: header.rawHeaderBytes,
           key,
         })
       : rawPayload;
@@ -147,7 +145,7 @@ function assertReadRange(
 export function createIndexedBlobByteSource(input: {
   readonly byteLength: number;
   readonly header: BackupHeader;
-  readonly key: CryptoKey | null;
+  readonly key: BackupEncryptionKey | null;
   readonly parts: ReadonlyArray<IndexedBlobPart>;
   readonly source: BackupByteSource;
 }): BlobByteSource {

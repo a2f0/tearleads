@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import { constants, rmSync } from "node:fs";
 import {
   type FileHandle,
@@ -269,7 +268,7 @@ export async function writeBackupToFile<T>(
   options: { readonly force: boolean },
   work: (sink: BackupByteSink) => Promise<T>,
 ): Promise<T> {
-  const temporaryPath = `${outputPath}.tmp.${randomUUID()}`;
+  const temporaryPath = `${outputPath}.tmp.${crypto.randomUUID()}`;
   const file = await open(temporaryPath, "wx", 0o600);
   const cleanupOnExit = () => {
     try {

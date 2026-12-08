@@ -1,7 +1,9 @@
 import type { NegativeControl } from "./protocolNegativeControlTypes";
 
-const CONTENT_WRITE_MODULE = "formal/document-sync/ContentWriteAuthority.tla";
-const CONTENT_WRITE_CONFIG = "formal/document-sync/ContentWriteAuthority.cfg";
+const CONTENT_WRITE_MODULE =
+  "formal/tla/document-sync/ContentWriteAuthority.tla";
+const CONTENT_WRITE_CONFIG =
+  "formal/tla/document-sync/ContentWriteAuthority.cfg";
 
 export const CONTENT_WRITE_NEGATIVE_CONTROLS: readonly NegativeControl[] = [
   {

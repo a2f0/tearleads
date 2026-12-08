@@ -1,7 +1,7 @@
 import type { NegativeControl } from "./protocolNegativeControlTypes";
 
-const MODULE = "formal/backup-restore/TerminalAnchors.tla";
-const CONFIG = "formal/backup-restore/TerminalAnchors.cfg";
+const MODULE = "formal/tla/backup-restore/TerminalAnchors.tla";
+const CONFIG = "formal/tla/backup-restore/TerminalAnchors.cfg";
 
 export const TERMINAL_ANCHOR_NEGATIVE_CONTROLS: readonly NegativeControl[] = [
   {

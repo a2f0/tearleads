@@ -6,6 +6,7 @@
 //! WASM linear-memory growth).
 
 use std::alloc::{GlobalAlloc, Layout, System};
+use std::cell::Cell;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 
@@ -17,6 +18,19 @@ static ALLOC_BYTES: AtomicU64 = AtomicU64::new(0);
 static NET_LIVE_BYTES: AtomicI64 = AtomicI64::new(0);
 static PEAK_LIVE_BYTES: AtomicU64 = AtomicU64::new(0);
 static TRACKER_LOCK: Mutex<()> = Mutex::new(());
+
+thread_local! {
+    // Const-initialized Copy TLS slot: uses static TLS with no heap allocation
+    // or destructor registration, so reading it inside GlobalAlloc cannot
+    // recurse or panic.
+    static TRACK_THIS_THREAD: Cell<bool> = const { Cell::new(false) };
+}
+
+#[inline]
+fn is_tracking_current_thread() -> bool {
+    TRACKING_ACTIVE.load(Ordering::Relaxed)
+        && TRACK_THIS_THREAD.try_with(Cell::get).unwrap_or(false)
+}
 
 /// Forwarding global allocator that records counts and peak net heap delta when enabled.
 #[derive(Debug, Clone, Copy, Default)]
@@ -94,7 +108,7 @@ unsafe impl GlobalAlloc for CountingAllocator {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         // SAFETY: Forwarded unchanged to the OS system allocator.
         let ptr = unsafe { System.alloc(layout) };
-        if !ptr.is_null() && TRACKING_ACTIVE.load(Ordering::Relaxed) {
+        if !ptr.is_null() && is_tracking_current_thread() {
             let size = layout.size() as u64;
             ALLOC_COUNT.fetch_add(1, Ordering::Relaxed);
             ALLOC_BYTES.fetch_add(size, Ordering::Relaxed);
@@ -104,7 +118,7 @@ unsafe impl GlobalAlloc for CountingAllocator {
     }
 
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        if TRACKING_ACTIVE.load(Ordering::Relaxed) {
+        if is_tracking_current_thread() {
             let size = layout.size() as u64;
             DEALLOC_COUNT.fetch_add(1, Ordering::Relaxed);
             sub_net_live(size);
@@ -116,7 +130,7 @@ unsafe impl GlobalAlloc for CountingAllocator {
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
         // SAFETY: Forwarded unchanged to the OS system allocator.
         let new_ptr = unsafe { System.realloc(ptr, layout, new_size) };
-        if !new_ptr.is_null() && TRACKING_ACTIVE.load(Ordering::Relaxed) {
+        if !new_ptr.is_null() && is_tracking_current_thread() {
             let old_bytes = layout.size() as u64;
             let new_bytes = new_size as u64;
             REALLOC_COUNT.fetch_add(1, Ordering::Relaxed);
@@ -137,10 +151,12 @@ struct ActiveGuard;
 impl Drop for ActiveGuard {
     fn drop(&mut self) {
         TRACKING_ACTIVE.store(false, Ordering::SeqCst);
+        let _ = TRACK_THIS_THREAD.try_with(|active| active.set(false));
     }
 }
 
-/// Runs `work` once with allocation tracking enabled and returns counters plus `work`'s output.
+/// Runs `work` once with allocation tracking enabled on the calling thread and
+/// returns counters plus `work`'s output.
 pub(crate) fn measure_allocations<T, F: FnMut() -> T>(mut work: F) -> (AllocationStats, T) {
     let _lock = TRACKER_LOCK
         .lock()
@@ -152,8 +168,9 @@ pub(crate) fn measure_allocations<T, F: FnMut() -> T>(mut work: F) -> (Allocatio
     NET_LIVE_BYTES.store(0, Ordering::SeqCst);
     PEAK_LIVE_BYTES.store(0, Ordering::SeqCst);
 
-    TRACKING_ACTIVE.store(true, Ordering::SeqCst);
+    TRACK_THIS_THREAD.with(|active| active.set(true));
     let guard = ActiveGuard;
+    TRACKING_ACTIVE.store(true, Ordering::SeqCst);
     let output = work();
     drop(guard);
 
@@ -202,5 +219,45 @@ mod tests {
         add_net_live(3072);
         assert_eq!(NET_LIVE_BYTES.load(Ordering::SeqCst), 1024);
         assert_eq!(PEAK_LIVE_BYTES.load(Ordering::SeqCst), 1024);
+    }
+
+    #[test]
+    fn ignores_allocations_and_deallocations_from_other_threads() {
+        use std::sync::Arc;
+
+        let stop = Arc::new(AtomicBool::new(false));
+        let ready = Arc::new(AtomicBool::new(false));
+        let bg_stop = Arc::clone(&stop);
+        let bg_ready = Arc::clone(&ready);
+        let worker = std::thread::spawn(move || {
+            let mut buffers: Vec<Vec<u8>> = (0..16).map(|_| vec![1_u8; 65_536]).collect();
+            bg_ready.store(true, Ordering::Release);
+            while !bg_stop.load(Ordering::Acquire) {
+                buffers.pop();
+                buffers.push(black_box(vec![2_u8; 65_536]));
+                std::thread::yield_now();
+            }
+        });
+        while !ready.load(Ordering::Acquire) {
+            std::thread::yield_now();
+        }
+        let mut isolated = true;
+        for _ in 0..32 {
+            let (stats, ()) = measure_allocations(|| {
+                std::thread::yield_now();
+                let buf: Vec<u8> = black_box(vec![7_u8; 4096]);
+                assert_eq!(buf.len(), 4096);
+            });
+            if stats.peak_live_bytes < 4096 || stats.alloc_bytes >= 65_536 {
+                isolated = false;
+                break;
+            }
+        }
+        stop.store(true, Ordering::Release);
+        worker.join().expect("background allocator thread panicked");
+        assert!(
+            isolated,
+            "other thread's heap churn leaked into tracked stats"
+        );
     }
 }

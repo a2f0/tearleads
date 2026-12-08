@@ -46,7 +46,7 @@ citation. Locally composed [document
 links](../sync/document-link-and-sync-protocol.md) and container moves merge the
 supplied evidence; ordinary remote projections provide it directly.
 
-See the [NoBrickedDevice model](../../formal/container-keying/NoBrickedDevice.md)
+See the [NoBrickedDevice model](../../formal/tla/container-keying/NoBrickedDevice.md)
 for history-only and deleted-authority delivery, bounded negative controls, and
 the SDK implementation trace. API regressions exercise encrypted cold recovery
 after group deletion and an active organization member reading a linked
@@ -200,9 +200,9 @@ remote reset only remove citations. The API cannot skip loading a cited
 manifest: its own KEK verification consumes the same states, and the policy
 evidence it serves must cover every bundle the device re-verifies. Citation
 saves response bytes, not server work. The [manifest history
-model](../../formal/container-keying/ManifestHistory.md) checks that citing only
-held bytes and omitting only cited hashes keep every honest read available under
-any eviction.
+model](../../formal/tla/container-keying/ManifestHistory.md) checks that citing
+only held bytes and omitting only cited hashes keep every honest read available
+under any eviction.
 
 ### Directory payload citations
 
@@ -330,7 +330,7 @@ continuation preserves signature, signer-authorization, continuity,
 key-rotation, rollback, and equivocation checks. The
 [isolated HTTP acceptance scenario](principal-history-acceptance.md) enforces a
 15-second deadline per response on SQLite and networked PostgreSQL. The
-[principal-history model](../../formal/container-keying/PrincipalHistory.md)
+[principal-history model](../../formal/tla/container-keying/PrincipalHistory.md)
 checks revocation and cold recovery availability with negative controls for
 both kinds of cutoff. Neither the model nor the numeric domain promises bounded
 cold memory, transfer size, or verification time.
