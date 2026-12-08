@@ -13,6 +13,7 @@ mod entry;
 mod reference;
 mod signers;
 mod stream;
+mod stream_chain;
 mod stream_store;
 mod transition;
 mod verify;
@@ -28,7 +29,8 @@ pub use self::current::{
     verify_principal_policy_member_envelopes, verify_principal_policy_payload,
 };
 pub use self::entry::{
-    PolicyChainEntry, PolicyChainEntryInput, as_verifier_refusal, normalize_policy_chain_entry,
+    EntryGrants, EntryProjection, PolicyChainEntry, PolicyChainEntryInput, as_verifier_refusal,
+    normalize_policy_chain_entry,
 };
 pub use self::reference::{
     MembershipAt, PolicyCheckpoint, PolicyHead, PolicyHeadValue, PrincipalPolicyDirectory,
@@ -38,8 +40,9 @@ pub use self::reference::{
 };
 pub use self::signers::{PolicySignerKeys, require_policy_chain_signatures};
 pub use self::stream::step_principal_policy;
-pub(super) use self::transition::member_of;
-pub use self::transition::{TransitionMismatchCode, principal_policy_transition_mismatch};
+pub use self::transition::TransitionMismatchCode;
+#[cfg(test)]
+pub use self::transition::principal_policy_transition_mismatch;
 pub use self::verify::{
     PolicyChainInput, PolicyCurrentArtifacts, VerifiedPolicyChain, verify_principal_policy,
 };
@@ -50,6 +53,8 @@ pub(super) fn same_number(left: f64, right: f64) -> bool {
     left.partial_cmp(&right) == Some(Ordering::Equal)
 }
 
+#[cfg(test)]
+mod stream_chain_tests;
 #[cfg(test)]
 mod stream_tests;
 #[cfg(test)]

@@ -8,7 +8,8 @@ use super::super::collection::{RunError, normalize_run, run_text};
 use super::super::items::Normalized;
 use super::authority::{ExternalAuthority, ExternalAuthorityProgress};
 use super::entry::{
-    PolicyChainEntry, PolicyChainEntryInput, as_verifier_refusal, normalize_policy_chain_entry,
+    EntryProjection, PolicyChainEntry, PolicyChainEntryInput, as_verifier_refusal,
+    normalize_policy_chain_entry,
 };
 use super::same_number;
 use super::stream_store::{take_detached_envelopes, take_detached_payload_hash};
@@ -127,22 +128,25 @@ pub fn verify_principal_policy_member_envelopes(
     // Both are in canonical order of their users, and neither names one
     // twice, so they are for the same members when they pair (or match the
     // state's committed membership root when projection crossed detached).
-    let same_members = if current.is_projection_detached() {
-        let members: Vec<Normalized<'_>> = envelopes
-            .iter()
-            .map(|envelope| {
-                Normalized::Member(PrincipalStateMember {
-                    user_id: envelope.key(),
-                })
-            })
-            .collect();
-        encode_lower_hex(&sha256_bytes(run_text(&members).as_bytes())) == state.membership_root
-    } else {
-        envelopes.len() == current.projection.len()
-            && envelopes
+    let same_members = match &current.projection {
+        EntryProjection::Detached { .. } => {
+            let members: Vec<Normalized<'_>> = envelopes
                 .iter()
-                .zip(&current.projection)
-                .all(|(envelope, member)| envelope.key() == member.user_id)
+                .map(|envelope| {
+                    Normalized::Member(PrincipalStateMember {
+                        user_id: envelope.key(),
+                    })
+                })
+                .collect();
+            encode_lower_hex(&sha256_bytes(run_text(&members).as_bytes())) == state.membership_root
+        }
+        EntryProjection::Inline { members, .. } => {
+            envelopes.len() == members.len()
+                && envelopes
+                    .iter()
+                    .zip(members)
+                    .all(|(envelope, member)| envelope.key() == member.user_id)
+        }
     };
     if !same_members {
         return mismatch("principal policy member envelopes do not match current projection");
@@ -226,8 +230,12 @@ fn check_mutation_signer(
     mutation: &CurrentMutation<'_>,
 ) -> Result<KeyingResult<()>, MalformedCurrent> {
     let signer = mutation.signer_user_id.well_formed_str();
-    if signer.is_some_and(|signer| entry.is_admin(signer)) {
-        return Ok(Ok(()));
+    if let Some(signer) = signer {
+        match entry.is_admin(signer) {
+            Ok(true) => return Ok(Ok(())),
+            Ok(false) => {}
+            Err(refusal) => return Ok(Err(refusal)),
+        }
     }
     let latest = mutation
         .latest_authority

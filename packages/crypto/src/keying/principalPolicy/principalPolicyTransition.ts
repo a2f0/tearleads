@@ -4,7 +4,6 @@ import type {
   SignedPrincipalState,
 } from "../../principalState/principalState";
 import { normalizePrincipalProjectionMembers } from "../../principalState/principalState";
-import { throwVerification } from "../core/shared";
 import type { PrincipalPolicySignedState } from "./principalPolicyTypes";
 
 function principalProjectionMemberKey(
@@ -235,26 +234,4 @@ export function getPrincipalPolicyTransitionMismatchReason(
   input: Parameters<typeof getPrincipalPolicyTransitionMismatch>[0],
 ): string | null {
   return getPrincipalPolicyTransitionMismatch(input)?.message ?? null;
-}
-
-/** key_epoch_reuse classifies all epoch/key-material continuity violations. */
-export function throwPrincipalPolicyTransitionError(
-  mismatch: PrincipalPolicyTransitionMismatch,
-): never {
-  switch (mismatch.code) {
-    case "epoch_advance_without_key_material":
-    case "grant_removal_without_key_rotation":
-    case "key_change_without_epoch":
-    case "key_epoch_decrease":
-    case "key_epoch_jump":
-    case "shrink_without_key_rotation":
-      return throwVerification("key_epoch_reuse", mismatch.message);
-    case "member_identity_changed":
-      return throwVerification("hash_mismatch", mismatch.message);
-    case "previous_hash_mismatch":
-      return throwVerification("stale_predecessor", mismatch.message);
-    case "principal_mismatch":
-    case "version_not_contiguous":
-      return throwVerification("invalid_shape", mismatch.message);
-  }
 }

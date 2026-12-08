@@ -30,6 +30,7 @@ import {
   UNSIGNED_STATE_FIELDS,
 } from "./principalPolicyStateCrossing";
 import type {
+  NormalizedPrincipalPolicyStateChainEntry,
   PrincipalPolicySignedState,
   PrincipalPolicyStateChainEntry,
 } from "./principalPolicyTypes";
@@ -123,7 +124,11 @@ export function sortByKey<T, P>(
   items: readonly T[],
   pickItem: (item: T) => P,
   keyOf: (item: P) => unknown,
-): readonly { readonly item: P; readonly weight: number }[] {
+): readonly {
+  readonly item: P;
+  readonly weight: number;
+  readonly key: string;
+}[] {
   const keyed = items.map((given) => {
     const item = pickItem(given);
     const rawKey = keyOf(item);
@@ -202,6 +207,34 @@ export function requireSummary(result: StepResult, label: string): string {
   return result.summary;
 }
 
+/** Builds a normalized entry from an inline or detached streamed entry. */
+export function orderedEntry(
+  entry: Pick<
+    StreamedPolicyEntry,
+    "state" | "projection" | "grants" | "detached"
+  >,
+  order:
+    | {
+        readonly projection: readonly number[];
+        readonly grants: readonly number[];
+      }
+    | undefined,
+  lostMessage: string,
+): NormalizedPrincipalPolicyStateChainEntry {
+  if (!order || !entry.state) {
+    throw new Error(lostMessage);
+  }
+  return {
+    state: entry.state,
+    projection: entry.detached
+      ? [...entry.projection]
+      : ordered(entry.projection, order.projection),
+    grants: entry.detached
+      ? [...entry.grants]
+      : ordered(entry.grants, order.grants),
+  };
+}
+
 function appendOrdered<T>(
   target: T[],
   items: readonly T[],
@@ -216,10 +249,10 @@ function streamOrderedCollection<T>(
   items: readonly T[],
   pickItem: (item: T) => T,
   keyOf: (item: T) => unknown,
-  queryAdminUserIds?: readonly string[],
+  queryUserIds?: readonly string[],
 ): { readonly summary: string; readonly normalized: T[] } {
   const extra =
-    kind === "projection" ? { queryAdminUserIds: queryAdminUserIds ?? [] } : {};
+    kind === "projection" ? { queryUserIds: queryUserIds ?? [] } : {};
   if (!Array.isArray(items) || items.length === 0) {
     const res = runPolicyStep({ kind, items, ...extra, more: false });
     return { summary: requireSummary(res, kind), normalized: [] };
@@ -231,7 +264,7 @@ function streamOrderedCollection<T>(
     const chunk = nextChunk(rest, SMALL_RUN_COUNT, (chunkItems, more) => ({
       kind,
       items: chunkItems,
-      ...extra,
+      ...(carry === undefined ? extra : {}),
       carry,
       more,
     }));
@@ -251,14 +284,14 @@ function streamOrderedCollection<T>(
 
 function streamDetachedProjection(
   projection: readonly PrincipalProjectionMember[],
-  queryAdminUserIds: readonly unknown[] = [],
+  queryUserIds: readonly unknown[] = [],
 ) {
   return streamOrderedCollection(
     "projection",
     projection,
     pickMember,
     (m) => (isObject(m) ? m.userId : ""),
-    wellFormedUnique(queryAdminUserIds),
+    wellFormedUnique(queryUserIds),
   );
 }
 
@@ -268,21 +301,39 @@ function streamDetachedGrants(grants: readonly PrincipalContainerGrant[]) {
   );
 }
 
+function smallHeader(state: PrincipalPolicySignedState): unknown {
+  return {
+    ...(typeof state.principalType === "string" &&
+    state.principalType.length <= MAX_INLINE_JSON_LENGTH
+      ? { principalType: state.principalType }
+      : {}),
+    ...(typeof state.principalId === "string" &&
+    state.principalId.length <= MAX_INLINE_JSON_LENGTH
+      ? { principalId: state.principalId }
+      : {}),
+    ...(typeof state.version === "number" ? { version: state.version } : {}),
+  };
+}
+
 function crossStateForStream(
   state: PrincipalPolicySignedState,
   crossSignature: CrossSignature,
   enforceLeafBound: boolean,
-): unknown {
-  if (!isObject(state)) return state;
+): { readonly state: unknown; readonly stateOversize: boolean } {
+  if (!isObject(state)) return { state, stateOversize: false };
   const stateHash =
     typeof state.stateHash === "string" && state.stateHash.length <= 128
       ? state.stateHash
       : "";
   const fast = crossState(state, crossSignature);
   if (fast && isObject(fast.crossed)) {
-    return stateHash === state.stateHash
-      ? fast.crossed
-      : { ...fast.crossed, stateHash };
+    return {
+      state:
+        stateHash === state.stateHash
+          ? fast.crossed
+          : { ...fast.crossed, stateHash },
+      stateOversize: false,
+    };
   }
   const fields = pickFields(state, UNSIGNED_STATE_FIELDS);
   const { externalAuthority } = fields;
@@ -292,11 +343,17 @@ function crossStateForStream(
       ? readOnce(externalAuthority)
       : externalAuthority,
   };
-  // Enforce the exact per-state 64 KiB bound after projection has been checked.
-  encodeArtifactJson(unsigned, PRINCIPAL_STATE_BOUND);
+  // Defer the 64 KiB principal-state bound into Rust so signer-key, authority,
+  // and projection checks always precede state-size refusals.
+  if (!artifactIfItFits(unsigned, PRINCIPAL_STATE_BOUND.maxLength)) {
+    return { state: smallHeader(state), stateOversize: true };
+  }
   const sig = crossSignature(state.signature);
   if (sig) {
-    return { ...unsigned, stateHash, signature: sig.crossed };
+    return {
+      state: { ...unsigned, stateHash, signature: sig.crossed },
+      stateOversize: false,
+    };
   }
   if (enforceLeafBound) {
     const { principalType, principalId, version, keyEpoch, keyFingerprint } =
@@ -314,7 +371,10 @@ function crossStateForStream(
       LEAF_BOUND,
     );
   }
-  return { ...unsigned, stateHash, signature: state.signature };
+  return {
+    state: { ...unsigned, stateHash, signature: state.signature },
+    stateOversize: false,
+  };
 }
 
 /** A chain entry prepared for Rust, either inline or with detached handles. */
@@ -334,8 +394,10 @@ export function streamDetachedEntry(
   entry: PrincipalPolicyStateChainEntry,
   options?: {
     readonly crossSignature?: CrossSignature;
-    readonly queryAdminUserIds?: readonly unknown[];
+    readonly queryUserIds?: readonly unknown[];
     readonly enforceLeafBound?: boolean;
+    readonly detachedProjectionDiff?: string | undefined;
+    readonly detachedGrantsDiff?: string | undefined;
   },
 ): StreamedPolicyEntry {
   if (!isObject(entry)) {
@@ -347,12 +409,11 @@ export function streamDetachedEntry(
       detached: false,
     };
   }
-  // Projection streams first so its item-shape errors always precede state errors.
   const proj = streamDetachedProjection(
     entry.projection,
-    options?.queryAdminUserIds,
+    options?.queryUserIds,
   );
-  const state = crossStateForStream(
+  const { state, stateOversize } = crossStateForStream(
     entry.state,
     options?.crossSignature ?? asCheckedSignature,
     options?.enforceLeafBound ?? false,
@@ -361,8 +422,15 @@ export function streamDetachedEntry(
   return {
     crossed: {
       state,
+      ...(stateOversize ? { stateOversize: true } : {}),
       detachedProjection: proj.summary,
       detachedGrants: grants.summary,
+      ...(options?.detachedProjectionDiff === undefined
+        ? {}
+        : { detachedProjectionDiff: options.detachedProjectionDiff }),
+      ...(options?.detachedGrantsDiff === undefined
+        ? {}
+        : { detachedGrantsDiff: options.detachedGrantsDiff }),
     },
     state: entry.state,
     projection: proj.normalized,

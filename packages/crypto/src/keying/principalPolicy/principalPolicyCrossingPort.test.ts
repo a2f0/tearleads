@@ -6,10 +6,6 @@ import {
   verifyPrincipalPolicySnapshot,
 } from "./principalPolicy";
 import { normalizePrincipalPolicyStateChainEntry } from "./principalPolicyChainEntry";
-import {
-  createPrincipalPolicyExternalAuthorityVerifier,
-  externalAuthorityIncludesAdminSigner,
-} from "./principalPolicyExternalAuthority";
 import { answerOf, chainOf } from "./principalPolicyPort.testFixtures";
 import {
   createPolicySigner,
@@ -160,7 +156,8 @@ test("a signer is found by its user and its fingerprint, not by their text", asy
   ).toEqual(refused);
 });
 
-test("an external authority head is its fields, not their text", () => {
+test("an external authority head is its fields, not their text", async () => {
+  const signer = await createPolicySigner("user");
   const hash = "ab".repeat(32);
   // `group:org:2:1:1:<hash>:f` is what both of these heads spell when their
   // fields are joined with colons.
@@ -178,26 +175,44 @@ test("an external authority head is its fields, not their text", () => {
     version: 2,
     stateHash: `1:${hash}`,
   };
-  const verifier = createPrincipalPolicyExternalAuthorityVerifier({
-    authority: {
-      currentHead: held,
-      states: [
-        {
-          head: held,
-          projection: [
-            { userId: "user", role: "admin", identityBundleFingerprint: hash },
-          ],
-        },
-      ],
-    },
-  });
-  const signs = (externalAuthority: typeof held) =>
-    externalAuthorityIncludesAdminSigner({
-      entry: { state: { externalAuthority, signerUserId: "user" } },
-      verifier,
+  const authority = {
+    currentHead: held,
+    states: [
+      {
+        head: held,
+        projection: [policyMember(signer, "admin")],
+      },
+    ],
+  };
+  const verifyWithCitation = async (externalAuthority: typeof held) => {
+    const { entry } = await signPolicyState({
+      principalId: "group-ext-head",
+      signer,
+      version: 1,
+      prevStateHash: null,
+      members: [],
+      projection: [],
+      externalAuthority,
     });
-  expect(signs(held)).toBe(true);
-  expect(signs(shifted)).toBe(false);
+    return answerOf(
+      verifyPrincipalPolicySnapshot({
+        snapshot: {
+          currentState: entry.state,
+          currentProjection: entry.projection,
+          currentGrants: entry.grants,
+          previousStates: [],
+        },
+        externalAuthority: authority,
+        signerPublicKeys: [signer],
+      }),
+    );
+  };
+  expect(await verifyWithCitation(held)).toEqual({ ok: true });
+  expect(await verifyWithCitation(shifted)).toEqual({
+    ok: false,
+    code: "unauthorized",
+    message: "initial principal policy state signer is not an admin",
+  });
 });
 
 test("a payload that is no text is refused on the long path as on the short", async () => {
