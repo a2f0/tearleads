@@ -305,8 +305,9 @@ stack uses the AWS provider.
 
 [`scripts/deploy/deployStaging.sh`](../../scripts/deploy/deployStaging.sh) and
 [`scripts/deploy/deployProduction.sh`](../../scripts/deploy/deployProduction.sh)
-run the whole sequence: storage, database, API migrations and Worker, app
-bundles, edge hostnames (which need the Workers to exist), API verification,
+run the whole sequence: workspace preparation (the locked install and the
+`@tearleads/core` WASM bundle), storage, database, API migrations and Worker,
+app bundles, edge hostnames (which need the Workers to exist), API verification,
 website, then metrics. Staging applies its storage and Postgres stacks on every
 full deploy; production only checks that they are already provisioned.
 `--skip-terraform` skips every Terraform apply.

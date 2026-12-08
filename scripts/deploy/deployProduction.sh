@@ -2,14 +2,15 @@
 # Full prod deployment for Tearleads
 #
 # Runs in order:
-#   1. Prepare the environment's independent R2 storage
-#   2. Terraform apply (independent PlanetScale Postgres stack)
-#   3. API deploy (migrations, Worker secrets, Worker publish)
-#   4. App-web deploy (build, upload Sentry maps, Workers Static Assets)
-#   5. Terraform apply (edge stack: API, app, and demo hostnames)
-#   6. API verification over the public hostname
-#   7. Website deploy (build, Wrangler, independent domain Terraform)
-#   8. Metrics deploy (build, Wrangler, independent domain Terraform)
+#   1. Prepare the workspace (locked install, @tearleads/core WASM bundle)
+#   2. Prepare the environment's independent R2 storage
+#   3. Terraform apply (independent PlanetScale Postgres stack)
+#   4. API deploy (migrations, Worker secrets, Worker publish)
+#   5. App-web deploy (build, upload Sentry maps, Workers Static Assets)
+#   6. Terraform apply (edge stack: API, app, and demo hostnames)
+#   7. API verification over the public hostname
+#   8. Website deploy (build, Wrangler, independent domain Terraform)
+#   9. Metrics deploy (build, Wrangler, independent domain Terraform)
 #
 # The edge stack attaches hostnames to Workers that must already exist, so the
 # API and app Workers publish before it runs.
@@ -69,6 +70,11 @@ step_timings_reset
 
 echo "=== Tearleads Production Deployment ==="
 echo ""
+
+# The API and app-web builds load the gitignored @tearleads/core WASM bundle and
+# every workspace dependency. Prepare both before any Terraform apply, so a
+# checkout pulled since its last install fails here instead of mid-deploy.
+step_timings_run "workspace" sh "${REPO_ROOT}/scripts/lib/prepareWorkspace.sh"
 
 if [[ "$SKIP_TERRAFORM" == true ]]; then
   step_timings_skip "storage" --skip-terraform
