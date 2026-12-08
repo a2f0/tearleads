@@ -1,4 +1,3 @@
-import { createHmac, randomUUID } from "node:crypto";
 import { constants, readdirSync, rmSync } from "node:fs";
 import { type FileHandle, open, rename, rm } from "node:fs/promises";
 import { join } from "node:path";
@@ -9,6 +8,7 @@ import {
   createBlobByteSource,
   readBlobByteSource,
 } from "@tearleads/client-sdk";
+import { bytesToHex, hmacSha256 } from "@tearleads/crypto";
 import { errorCode } from "./errorCode";
 
 interface FileBlobStoreOptions {
@@ -32,8 +32,7 @@ const READ_ONLY = constants.O_RDONLY | constants.O_NOFOLLOW;
  * can tell from the names which blobs are stored.
  */
 function blobFileName(nameKey: Uint8Array, storageKey: string): string {
-  const digest = createHmac("sha256", nameKey).update(storageKey).digest("hex");
-  return `${digest}${BLOB_SUFFIX}`;
+  return `${bytesToHex(hmacSha256(nameKey, storageKey))}${BLOB_SUFFIX}`;
 }
 
 /**
@@ -206,7 +205,7 @@ export function createFileBlobStore({
     assertCurrent?: () => void,
   ) => {
     const path = pathFor(storageKey);
-    const temporary = `${path}${TEMPORARY_MARK}${randomUUID()}`;
+    const temporary = `${path}${TEMPORARY_MARK}${crypto.randomUUID()}`;
     // A command that lost the store stops before a write of any size.
     assertWritable();
     try {

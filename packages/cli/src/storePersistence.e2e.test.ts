@@ -1,4 +1,4 @@
-import { afterEach, beforeAll, expect, test } from "bun:test";
+import { afterEach, beforeAll, expect, spyOn, test } from "bun:test";
 import {
   existsSync,
   mkdirSync,
@@ -11,6 +11,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { initializeApiDatabase, routeApp } from "@tearleads/api/test-runtime";
+import * as tearleadsCrypto from "@tearleads/crypto";
 import { runCli } from "./cli";
 import { serveCliTestApi, testContext } from "./cli.testUtils";
 import { whoami } from "./commands/account";
@@ -271,4 +272,44 @@ test("logout removes the store with the key", async () => {
     `Removed the production local data of identity ${prefix}.`,
   ]);
   expect(stores()).toEqual([]);
+}, 60_000);
+
+test("a persistent-store session derives identity keys once and wipes them on exit", async () => {
+  const { account, dataDir } = await signedIn();
+  const deriveSpy = spyOn(
+    tearleadsCrypto,
+    "generateIdentityKeyPairsFromSeedPhrase",
+  );
+  let capturedSigningPrivateKey: Uint8Array | undefined;
+  let capturedEncapsulationSecretKey: Uint8Array | undefined;
+
+  try {
+    await withSession(
+      {
+        apiBaseUrl,
+        expectedSigningFingerprint: account.signingFingerprint,
+        recoveryKey: account.seedPhrase,
+        store: { dataDir, target: "production" },
+      },
+      async ({ sdk }) => {
+        expect(sdk.identity.signingFingerprint).toBe(
+          account.signingFingerprint,
+        );
+        expect(sdk.identity.rootIdentity?.signingFingerprint).toBe(
+          account.signingFingerprint,
+        );
+        capturedSigningPrivateKey =
+          sdk.identity.signingKeyPair?.signingPrivateKey;
+        capturedEncapsulationSecretKey =
+          sdk.identity.encapsulationKeyPair?.secretKey;
+        expect(capturedSigningPrivateKey?.some((b) => b !== 0)).toBe(true);
+        expect(capturedEncapsulationSecretKey?.some((b) => b !== 0)).toBe(true);
+      },
+    );
+    expect(deriveSpy).toHaveBeenCalledTimes(1);
+    expect(capturedSigningPrivateKey?.every((b) => b === 0)).toBe(true);
+    expect(capturedEncapsulationSecretKey?.every((b) => b === 0)).toBe(true);
+  } finally {
+    deriveSpy.mockRestore();
+  }
 }, 60_000);

@@ -95,18 +95,24 @@ export async function openStore(
       ...(request.waitMs === undefined ? {} : { waitMs: request.waitMs }),
     });
     try {
-      const database = await openPersistentDatabase({
-        databaseFile: location.databaseFile,
-        key: await key("sqlite"),
-        lock,
-      });
+      const sqliteKey = key("sqlite");
+      let database: Awaited<ReturnType<typeof openPersistentDatabase>>;
+      try {
+        database = await openPersistentDatabase({
+          databaseFile: location.databaseFile,
+          key: sqliteKey,
+          lock,
+        });
+      } finally {
+        sqliteKey.fill(0);
+      }
       const blobStore = wrapEncryptedBlobStore(
         createFileBlobStore({
           assertWritable: () => lock.assertHeld(),
           directory: location.blobDirectory,
-          nameKey: await key("blob-names"),
+          nameKey: key("blob-names"),
         }),
-        { key: await key("blobs"), namespace: signingFingerprint },
+        { key: key("blobs"), namespace: signingFingerprint },
       );
       return {
         blobStore,

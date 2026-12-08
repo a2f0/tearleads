@@ -5,15 +5,12 @@ import {
   Tearleads,
   type TearleadsOptions,
 } from "@tearleads/client-sdk";
-import {
-  generateIdentityKeyPairsFromSeedPhrase,
-  toFingerprint,
-} from "@tearleads/crypto";
 import type { SeedSession } from "app/seed";
 import { isOpfsInstallWarning, openLocalDatabase } from "./localDatabase";
 import { TracingApiRequestMetrics, traceSyncLanes } from "./sdkTracing";
 import type { RegisterSeedShutdown } from "./seedCommandLifetime";
 import { commandLoginLifetime } from "./sessionLoginState";
+import { type DerivedIdentity, deriveIdentity } from "./signingFingerprint";
 import { openStore, type StoreRequest } from "./storage/openStore";
 import { disabledTracer, type Tracer } from "./trace";
 
@@ -147,6 +144,8 @@ type LocalDataOptions = Pick<
 
 interface LocalData {
   close(): void;
+  /** Derived once when opening a persistent store; null for a database in memory. */
+  readonly derivedIdentity: DerivedIdentity | null;
   readonly options: LocalDataOptions;
   /** The identity the store was opened for; null for a database in memory. */
   readonly signingFingerprint: string | null;
@@ -169,6 +168,7 @@ async function openLocalData(
     );
     return {
       close: database.close,
+      derivedIdentity: null,
       options: {
         blobStoreFactory: () => createMemoryBlobStore(),
         database: { client: database.client, id: crypto.randomUUID() },
@@ -176,16 +176,14 @@ async function openLocalData(
       signingFingerprint: null,
     };
   }
-  const { encapsulationKeyPair, signingKeyPair } =
-    generateIdentityKeyPairsFromSeedPhrase(recoveryKey);
-  encapsulationKeyPair.secretKey.fill(0);
-  let signingFingerprint: string;
+  const derived = await tracer.span("derive keys from recovery key", () =>
+    deriveIdentity(recoveryKey),
+  );
   let opened: Awaited<ReturnType<typeof openStore>>;
   try {
-    signingFingerprint = await toFingerprint(signingKeyPair.signingPublicKey);
     if (
       expectedSigningFingerprint !== undefined &&
-      signingFingerprint !== expectedSigningFingerprint
+      derived.signingFingerprint !== expectedSigningFingerprint
     ) {
       throw new Error(
         "The recovery key read for this command belongs to a different identity than the one selected.",
@@ -193,12 +191,12 @@ async function openLocalData(
     }
     opened = await tracer.span("open local store", () =>
       openStore(store, {
-        signingFingerprint,
-        signingPrivateKey: signingKeyPair.signingPrivateKey,
+        signingFingerprint: derived.signingFingerprint,
+        signingPrivateKey: derived.signingKeyPair.signingPrivateKey,
       }),
     );
   } catch (error) {
-    signingKeyPair.signingPrivateKey.fill(0);
+    derived.wipe();
     throw error;
   }
   return {
@@ -206,16 +204,17 @@ async function openLocalData(
       try {
         opened.close();
       } finally {
-        // The store's keys were derived from this copy; nothing needs it now.
-        signingKeyPair.signingPrivateKey.fill(0);
+        // The store and session shared this derived key pair; nothing needs it now.
+        derived.wipe();
       }
     },
+    derivedIdentity: derived,
     options: {
       blobStore: opened.blobStore,
       database: { client: opened.client, id: crypto.randomUUID() },
       principalHistoryKeyProvider: opened.principalHistoryKeyProvider,
     },
-    signingFingerprint,
+    signingFingerprint: derived.signingFingerprint,
   };
 }
 
@@ -244,6 +243,32 @@ function assertStoreIdentity(
       "The local data opened for this command belongs to a different identity than the one it signed in as.",
     );
   }
+}
+
+async function loadSessionIdentity(
+  sdk: Tearleads,
+  localData: LocalData,
+  recoveryKey: string,
+  tracer: Tracer,
+): Promise<void> {
+  if (!localData.derivedIdentity) {
+    await tracer.span("derive keys from recovery key", () =>
+      sdk.identity.importSeedPhrase(recoveryKey),
+    );
+    return;
+  }
+  const {
+    encapsulationKeyPair,
+    seedPhrase,
+    signingFingerprint,
+    signingKeyPair,
+  } = localData.derivedIdentity;
+  await sdk.identity.setKeyPairs({
+    encapsulationKeyPair,
+    seedPhrase,
+    signingFingerprint,
+    signingKeyPair,
+  });
 }
 
 async function runSession<T>(
@@ -321,9 +346,7 @@ async function runWithLocalData<T>(
   registerShutdown?.(lifetime.stop, lifetime.logoutStarted);
   let signedIn = false;
   try {
-    await tracer.span("derive keys from recovery key", () =>
-      sdk.identity.importSeedPhrase(recoveryKey),
-    );
+    await loadSessionIdentity(sdk, localData, recoveryKey, tracer);
     assertStoreIdentity(sdk, localData, expectedSigningFingerprint);
     if (lifetime.stopping()) throw new Error("Command interrupted.");
     signedIn = await signIn(sdk, tracer, lifetime);
