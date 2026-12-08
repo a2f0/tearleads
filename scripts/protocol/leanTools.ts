@@ -5,7 +5,7 @@
  * and refuses proof escapes that `lake build --wfail` does not report.
  */
 import { spawnSync } from "node:child_process";
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 export const LEAN_PROJECT = "formal/lean";
@@ -13,6 +13,7 @@ export const LEAN_PROJECT = "formal/lean";
 export interface LeanTools {
   readonly binDir: string;
   readonly lake: string;
+  readonly leancheckerParanoid: string;
 }
 
 export interface LakeRunResult {
@@ -134,8 +135,14 @@ export function resolveLeanTools(root: string): LeanTools {
   }
   const binDir = resolve(toolchainRoot, "bin");
   const lake = join(binDir, "lake");
+  const leancheckerParanoid = join(binDir, "leanchecker-paranoid");
   checkLeanVersion(root, lake);
-  return { binDir, lake };
+  if (!existsSync(leancheckerParanoid)) {
+    fail(
+      `${leancheckerParanoid} is missing from the pinned Lean toolchain; verify the github:leanprover/lean4 installation.`,
+    );
+  }
+  return { binDir, lake, leancheckerParanoid };
 }
 
 export function runLake(
@@ -159,5 +166,5 @@ export function runLeanChecker(
   tools: LeanTools,
   moduleName: string,
 ): LakeRunResult {
-  return runLake(root, tools, ["env", "leanchecker-paranoid", moduleName]);
+  return runLake(root, tools, ["env", tools.leancheckerParanoid, moduleName]);
 }

@@ -158,8 +158,9 @@ verification (`ok`, `object_mismatch`, `rollback`, `equivocation`,
 - [`accessLeanVectors.test.ts`](../../packages/crypto/src/keying/containerAccess/accessLeanVectors.test.ts)
   replays all three sections through `@tearleads/crypto`
   (`resolveContainerStatePathUserAccessLevel`,
-  `verifyAccessManifestLocalCheckpoint`, and `parentLineageEvidence`). It runs
-  in `test:protocol-conformance` and the crypto package tests.
+  `verifyAccessManifestLocalCheckpoint`, and `verifyContainerKekState` with
+  `allowHistoricalParentEpoch: true`). It runs in `test:protocol-conformance`
+  and the crypto package tests.
 
 ## Running
 
@@ -194,8 +195,9 @@ whenever the core or a vector fixture changes.
 
 ## Charon and Aeneas Rust-to-Lean extraction evaluation
 
-Wave 4 of #3682 evaluated replacing the hand-written Lean models + vector
-replays with direct Rust → Lean extraction via Charon and Aeneas over
+Wave 4 of #3682 (advancing #2682) evaluated replacing the hand-written Lean
+models + vector replays with direct Rust → Lean extraction via Charon and
+Aeneas over
 [`packages/core/crates/tearleads-core/src/transparency/`](../../packages/core/crates/tearleads-core/src/transparency/)
 and
 [`packages/core/crates/tearleads-core/src/keying/`](../../packages/core/crates/tearleads-core/src/keying/):
@@ -233,8 +235,13 @@ and
   Callers invoking the lower-level `verifyTransparencyInclusionProof` directly
   must likewise supply digests produced by `computeTransparencyLeafHash`.
 - Input normalization, log-id equality, and the proof-size versus
-  checkpoint-size checks are outside the model. A proof's sizes are the
-  checkpoint sizes.
-- The theorems hold for the model at every size, not directly for compiled Rust
-  bytecode. The committed vector fixtures bind the Lean models to Rust and
-  TypeScript on bounded sizes and mutation matrices.
+  checkpoint-size checks are outside the transparency model. A proof's sizes
+  are the checkpoint sizes. In `CheckpointLineage.lean`, absent/falsy
+  `local_checkpoint` (which Rust accepts as `Ok(None)`) and non-numeric
+  `current.epoch == None` are likewise outside the symbolic model.
+- The theorems hold for the models at every size, not directly for compiled
+  Rust native/WASM code. The committed vector fixtures bind the Lean models to
+  Rust and TypeScript on bounded inputs: sizes through 32 leaves plus
+  mutations through 16 leaves for transparency, and 11 path-access, 11
+  checkpoint, and 7 KEK lineage cases for Gate F4 access algebra. A production
+  divergence that shows only outside those bounds is not caught by the replay.

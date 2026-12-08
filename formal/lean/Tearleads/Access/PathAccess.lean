@@ -182,6 +182,10 @@ theorem ancestor_revoke_no_access_iff
     resolvePathAccess (anc ++ desc) = none ↔ resolvePathAccess desc = none := by
   rw [ancestor_revoke_removes_access anc desc hRevoked]
 
+/-- info: 'Tearleads.Access.containerAccess_monotone_append' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms containerAccess_monotone_append
+
 /-- info: 'Tearleads.Access.resolvePathAccess_append' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms resolvePathAccess_append
@@ -193,5 +197,9 @@ theorem ancestor_revoke_no_access_iff
 /-- info: 'Tearleads.Access.ancestor_revoke_removes_access' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in
 #print axioms ancestor_revoke_removes_access
+
+/-- info: 'Tearleads.Access.ancestor_revoke_no_access_iff' depends on axioms: [propext, Quot.sound] -/
+#guard_msgs in
+#print axioms ancestor_revoke_no_access_iff
 
 end Tearleads.Access

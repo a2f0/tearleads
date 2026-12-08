@@ -213,6 +213,29 @@ theorem walkCheckpointChain_epoch_at
           have hSub := ih (expectedEpoch + 1) head.manifestHash hOk k (Nat.lt_of_succ_lt_succ hLt)
           simpa [Nat.add_assoc, Nat.add_comm, Nat.add_left_comm] using hSub
 
+/-- Single-step helper: an accepted link from `mid` advances `DescendsFrom`. -/
+private theorem walkCheckpointChain_step_descends
+    (base mid : Checkpoint)
+    (link : ManifestLink)
+    (hBaseMid : DescendsFrom base mid)
+    (hId : ¬(link.objectId ≠ base.objectId ∨ link.orgId ≠ base.orgId))
+    (hLink : ¬(link.epoch ≠ mid.epoch + 1 ∨ link.previousManifestHash ≠ mid.manifestHash)) :
+    DescendsFrom base link.asCheckpoint ∧ link.epoch = mid.epoch + 1 := by
+  have hEqIds := descends_object_eq hBaseMid
+  have hObj : link.objectId = mid.objectId := by
+    if h : link.objectId = base.objectId then exact h.trans hEqIds.1
+    else exact False.elim (hId (Or.inl h))
+  have hOrg : link.orgId = mid.orgId := by
+    if h : link.orgId = base.orgId then exact h.trans hEqIds.2
+    else exact False.elim (hId (Or.inr h))
+  have hEpoch : link.epoch = mid.epoch + 1 := by
+    if h : link.epoch = mid.epoch + 1 then exact h
+    else exact False.elim (hLink (Or.inl h))
+  have hPrev : link.previousManifestHash = mid.manifestHash := by
+    if h : link.previousManifestHash = mid.manifestHash then exact h
+    else exact False.elim (hLink (Or.inr h))
+  exact ⟨DescendsFrom.step link hBaseMid hObj hOrg hEpoch hPrev, hEpoch⟩
+
 /-- Inductive soundness: walking an accepted chain from `mid` preserves `DescendsFrom`
 to the chain's final link. -/
 theorem walkCheckpointChain_descends
@@ -230,28 +253,7 @@ theorem walkCheckpointChain_descends
     · split at hOk
       · cases hOk
       · rename_i hId hLink
-        have hEqIds := descends_object_eq hBaseMid
-        have hObj : last.objectId = mid.objectId := by
-          if h : last.objectId = base.objectId then
-            exact h.trans hEqIds.1
-          else
-            exact False.elim (hId (Or.inl h))
-        have hOrg : last.orgId = mid.orgId := by
-          if h : last.orgId = base.orgId then
-            exact h.trans hEqIds.2
-          else
-            exact False.elim (hId (Or.inr h))
-        have hEpoch : last.epoch = mid.epoch + 1 := by
-          if h : last.epoch = mid.epoch + 1 then
-            exact h
-          else
-            exact False.elim (hLink (Or.inl h))
-        have hPrev : last.previousManifestHash = mid.manifestHash := by
-          if h : last.previousManifestHash = mid.manifestHash then
-            exact h
-          else
-            exact False.elim (hLink (Or.inr h))
-        exact DescendsFrom.step last hBaseMid hObj hOrg hEpoch hPrev
+        exact (walkCheckpointChain_step_descends base mid last hBaseMid hId hLink).1
   | cons head tail ih =>
     simp only [List.cons_append, walkCheckpointChain] at hOk
     split at hOk
@@ -259,29 +261,8 @@ theorem walkCheckpointChain_descends
     · split at hOk
       · cases hOk
       · rename_i hId hLink
-        have hEqIds := descends_object_eq hBaseMid
-        have hObj : head.objectId = mid.objectId := by
-          if h : head.objectId = base.objectId then
-            exact h.trans hEqIds.1
-          else
-            exact False.elim (hId (Or.inl h))
-        have hOrg : head.orgId = mid.orgId := by
-          if h : head.orgId = base.orgId then
-            exact h.trans hEqIds.2
-          else
-            exact False.elim (hId (Or.inr h))
-        have hEpoch : head.epoch = mid.epoch + 1 := by
-          if h : head.epoch = mid.epoch + 1 then
-            exact h
-          else
-            exact False.elim (hLink (Or.inl h))
-        have hPrev : head.previousManifestHash = mid.manifestHash := by
-          if h : head.previousManifestHash = mid.manifestHash then
-            exact h
-          else
-            exact False.elim (hLink (Or.inr h))
-        have hStep : DescendsFrom base head.asCheckpoint :=
-          DescendsFrom.step head hBaseMid hObj hOrg hEpoch hPrev
+        have ⟨hStep, hEpoch⟩ :=
+          walkCheckpointChain_step_descends base mid head hBaseMid hId hLink
         have hOk' :
             walkCheckpointChain base (head.asCheckpoint.epoch + 1)
               head.asCheckpoint.manifestHash (tail ++ [last]) = .accepted := by
@@ -371,6 +352,10 @@ theorem lineage_non_latest_reuse_refused
   rw [checkLineageEpochsAux, hSeen]
   simp [hNotLatest]
 
+/-- info: 'Tearleads.Access.descends_refl' does not depend on any axioms -/
+#guard_msgs in
+#print axioms descends_refl
+
 /-- info: 'Tearleads.Access.descends_trans' does not depend on any axioms -/
 #guard_msgs in
 #print axioms descends_trans
@@ -390,6 +375,10 @@ theorem lineage_non_latest_reuse_refused
 /-- info: 'Tearleads.Access.same_epoch_equivocation_refused' depends on axioms: [propext] -/
 #guard_msgs in
 #print axioms same_epoch_equivocation_refused
+
+/-- info: 'Tearleads.Access.walkCheckpointChain_epoch_at' does not depend on any axioms -/
+#guard_msgs in
+#print axioms walkCheckpointChain_epoch_at
 
 /-- info: 'Tearleads.Access.no_same_epoch_fork' depends on axioms: [propext, Quot.sound] -/
 #guard_msgs in

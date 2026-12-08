@@ -125,6 +125,8 @@ fn lean_path_access_vectors_match_rust_resolver() {
                 })
                 .collect();
 
+            // `ContainerPathEntry::level` is omitted (`undefined`) so `ContainerPath::read`
+            // evaluates `directGrants`.
             entries.push(json!({
                 "manifestHash": manifest_hash,
                 "state": {
@@ -136,13 +138,7 @@ fn lean_path_access_vectors_match_rust_resolver() {
                     "directGrants": direct_grants,
                 },
                 "principals": [],
-                "level": null,
             }));
-            // `ContainerPathEntry::level` is `undefined` when direct grants are passed;
-            // drop `"level"` so `ContainerPath::read` sees `undefined` and evaluates `directGrants`.
-            if let Some(object) = entries.last_mut().and_then(Value::as_object_mut) {
-                object.remove("level");
-            }
 
             parent_id = Some(container_id);
             parent_hash = Some(manifest_hash);
@@ -274,86 +270,90 @@ fn lean_lineage_vectors_match_rust_kek_lineage_verifier() {
 
         let raw_epochs = case["epochs"].as_array().expect("epochs array");
 
-        // Encode `epochs: [Option<Nat>]` into the compact `EpochShape` protocol
-        // wire format produced by `containerKekLineageEvidence.ts` and verified
-        // by `kek/lineage.rs::historical_binding`.
-        let mut positions = std::collections::HashMap::<u64, usize>::new();
-        let mut latest: Option<usize> = None;
-        let mut encoded_epochs: Vec<Value> = Vec::new();
-        let mut head_epoch_id: Option<String> = None;
-        let mut first_epoch_id: Option<String> = None;
+        // Replay each case in two wire encodings against `kek/lineage.rs::historical_binding`:
+        // 1. Compact `EpochShape` (matching `containerKekLineageEvidence.ts`, which elides
+        //    same-as-latest transitions and coalesces fresh runs).
+        // 2. Explicit return entries (`[pos]` even when `pos == latest`), directly exercising
+        //    the `latest == Some(position)` acceptance branch in `historical_binding`.
+        for collapse_same_latest in [true, false] {
+            let mut positions = std::collections::HashMap::<u64, usize>::new();
+            let mut latest: Option<usize> = None;
+            let mut encoded_epochs: Vec<Value> = Vec::new();
+            let mut head_epoch_id: Option<String> = None;
+            let mut first_epoch_id: Option<String> = None;
 
-        for entry in raw_epochs {
-            let Some(epoch_num) = entry.as_u64() else {
-                if encoded_epochs.last() != Some(&Value::Null) {
-                    encoded_epochs.push(Value::Null);
+            for entry in raw_epochs {
+                let Some(epoch_num) = entry.as_u64() else {
+                    if encoded_epochs.last() != Some(&Value::Null) {
+                        encoded_epochs.push(Value::Null);
+                    }
+                    continue;
+                };
+                let epoch_id = format!("ckek_v1_{}", lean_hash(epoch_num));
+                if first_epoch_id.is_none() {
+                    first_epoch_id = Some(epoch_id.clone());
                 }
-                continue;
-            };
-            let epoch_id = format!("ckek_v1_{}", lean_hash(epoch_num));
-            if first_epoch_id.is_none() {
-                first_epoch_id = Some(epoch_id.clone());
-            }
-            head_epoch_id = Some(epoch_id);
+                head_epoch_id = Some(epoch_id);
 
-            let known = positions.len();
-            let pos = *positions.entry(epoch_num).or_insert(known);
-            if latest == Some(pos) {
-                continue;
+                let known = positions.len();
+                let pos = *positions.entry(epoch_num).or_insert(known);
+                if collapse_same_latest && latest == Some(pos) {
+                    continue;
+                }
+                latest = Some(pos);
+                if pos < known {
+                    encoded_epochs.push(json!([pos]));
+                } else if let Some(last_count) = encoded_epochs.last().and_then(Value::as_u64) {
+                    *encoded_epochs.last_mut().unwrap() = json!(last_count + 1);
+                } else {
+                    encoded_epochs.push(json!(1));
+                }
             }
-            latest = Some(pos);
-            if pos < known {
-                encoded_epochs.push(json!([pos]));
-            } else if let Some(last_count) = encoded_epochs.last().and_then(Value::as_u64) {
-                *encoded_epochs.last_mut().unwrap() = json!(last_count + 1);
-            } else {
-                encoded_epochs.push(json!(1));
-            }
+
+            let pinned_id = first_epoch_id.expect("lineage case has at least one epoch");
+            let head_id = head_epoch_id.expect("lineage case has head epoch");
+            let manifest_hash = lean_hash(100);
+            let event_hash = lean_hash(200);
+
+            let parent_artifact = artifact(&json!({
+                "anchored": true,
+                "containerId": "parent-1",
+                "containerKeyEpochId": head_id,
+            }));
+            let pinned_artifact = artifact(&json!(pinned_id));
+            let lineage_artifact = artifact(&json!({
+                "complete": true,
+                "containerIds": ["parent-1"],
+                "epochs": encoded_epochs,
+                "headEpochId": head_id,
+                "pinned": {
+                    "position": 0,
+                    "containerKeyEpochId": pinned_id,
+                    "manifestHash": manifest_hash,
+                    "eventHash": event_hash,
+                    "parentContainerId": null,
+                },
+            }));
+
+            let actual = read_artifacts(
+                [
+                    (Some(&parent_artifact), "parent"),
+                    (Some(&pinned_artifact), "pinned"),
+                    (Some(&lineage_artifact), "lineage"),
+                ],
+                |[parent_value, pinned_value, lineage_value]| {
+                    let parent_record = parent_value.as_record().expect("parent object");
+                    check_historical_lineage(parent_record, pinned_value, lineage_value)
+                },
+            )
+            .expect("lineage artifact decode");
+
+            assert_eq!(
+                outcome_code(&actual),
+                expected,
+                "lineage vector `{label}` (collapse_same_latest={collapse_same_latest}) diverged from Lean model",
+            );
         }
-
-        let pinned_id = first_epoch_id.expect("lineage case has at least one epoch");
-        let head_id = head_epoch_id.expect("lineage case has head epoch");
-        let manifest_hash = lean_hash(100);
-        let event_hash = lean_hash(200);
-
-        let parent_artifact = artifact(&json!({
-            "anchored": true,
-            "containerId": "parent-1",
-            "containerKeyEpochId": head_id,
-        }));
-        let pinned_artifact = artifact(&json!(pinned_id));
-        let lineage_artifact = artifact(&json!({
-            "complete": true,
-            "containerIds": ["parent-1"],
-            "epochs": encoded_epochs,
-            "headEpochId": head_id,
-            "pinned": {
-                "position": 0,
-                "containerKeyEpochId": pinned_id,
-                "manifestHash": manifest_hash,
-                "eventHash": event_hash,
-                "parentContainerId": null,
-            },
-        }));
-
-        let actual = read_artifacts(
-            [
-                (Some(&parent_artifact), "parent"),
-                (Some(&pinned_artifact), "pinned"),
-                (Some(&lineage_artifact), "lineage"),
-            ],
-            |[parent_value, pinned_value, lineage_value]| {
-                let parent_record = parent_value.as_record().expect("parent object");
-                check_historical_lineage(parent_record, pinned_value, lineage_value)
-            },
-        )
-        .expect("lineage artifact decode");
-
-        assert_eq!(
-            outcome_code(&actual),
-            expected,
-            "lineage vector `{label}` diverged from Lean model",
-        );
     }
 
     assert_eq!(
