@@ -197,7 +197,7 @@ export function pickAuthority(
   };
 }
 
-function pickMemberEnvelopes(
+export function pickMemberEnvelopes(
   memberEnvelopes: PrincipalPolicyMemberEnvelopes | undefined,
 ): unknown {
   if (!isObject(memberEnvelopes)) return memberEnvelopes;

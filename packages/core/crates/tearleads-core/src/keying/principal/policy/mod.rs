@@ -22,6 +22,7 @@ pub use self::chain::{
     PolicyChainPrincipal, PolicyChainWalk, check_initial_entry, check_successor_entry,
 };
 pub use self::current::{
+    CurrentMutation, ExpectedCurrent, MalformedCurrent, PolicyCurrentInput, verify_policy_current,
     verify_principal_policy_member_envelopes, verify_principal_policy_payload,
 };
 pub use self::entry::{

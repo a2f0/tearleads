@@ -2,18 +2,18 @@ import { runVerifier } from "../core/shared";
 import type { KeyingVerificationResult } from "../core/verificationError";
 import { normalizePrincipalPolicyStateChainEntry } from "../principalPolicy/principalPolicyChainEntry";
 import type { PrincipalPolicyExternalAuthority } from "../principalPolicy/principalPolicyExternalAuthorityTypes";
-import { verifyPrincipalPolicyMemberEnvelopes } from "../principalPolicy/principalPolicyMemberEnvelopes";
-import { verifyPrincipalPolicyPayload } from "../principalPolicy/principalPolicyPayload";
 import type {
   PrincipalPolicyCurrent,
   PrincipalPolicySignerPublicKey,
   VerifiedPrincipalPolicyCurrent,
 } from "../principalPolicy/principalPolicyTypes";
 import { verifyPrincipalHistoryPage } from "../principalPolicyHistory/principalPolicyHistoryPage";
+import { verifyCurrentInCore } from "./principalPolicyCurrentCrossing";
 import {
   issueVerifiedPrincipalPolicyCurrent,
   ownVerifiedPrincipalPolicyCurrent,
 } from "./principalPolicyCurrentEvidence";
+import { verifyOversizedCurrent } from "./principalPolicyCurrentOversized";
 
 /** Verify one successor of locally verified current evidence, retaining only that pair. */
 export function verifyPrincipalPolicyCurrentSuccessor(input: {
@@ -51,8 +51,9 @@ export function verifyPrincipalPolicyCurrentSuccessor(input: {
         ...(externalAuthority ? { externalAuthority } : {}),
       },
     });
-    await verifyPrincipalPolicyPayload({ bundle: current });
-    await verifyPrincipalPolicyMemberEnvelopes({ bundle: current });
+    // The successor's artifacts are checked behind its signature.
+    if (!verifyCurrentInCore({ current }))
+      await verifyOversizedCurrent({ current });
     const { state, projection, grants } = checked.last;
     return issueVerifiedPrincipalPolicyCurrent(
       {

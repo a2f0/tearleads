@@ -36,7 +36,7 @@ export interface HistorySelection {
  * is no longer than a signature's text, and its state does not cross
  * otherwise: the leaf of a longer one is hashed as the TypeScript hashes it.
  */
-const asHashedSignature: CrossSignature = (signature) => {
+export const asHashedSignature: CrossSignature = (signature) => {
   const short =
     typeof signature === "string"
       ? signature.length <= SIGNATURE_TEXT_LENGTH

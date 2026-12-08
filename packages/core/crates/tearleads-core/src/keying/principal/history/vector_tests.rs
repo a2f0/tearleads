@@ -17,12 +17,12 @@ use crate::keying::{
 };
 use crate::transparency::Digest;
 
-fn hex<'t>(digest: &Digest) -> Draft<'t> {
+pub(super) fn hex<'t>(digest: &Digest) -> Draft<'t> {
     encode_lower_hex(digest).into()
 }
 
 /// The keys a vector spells as a length and the byte it is filled with.
-fn public_keys(signers: JsValue<'_>) -> Vec<Vec<u8>> {
+pub(super) fn public_keys(signers: JsValue<'_>) -> Vec<Vec<u8>> {
     signers
         .as_array()
         .unwrap()
@@ -41,7 +41,7 @@ fn public_keys(signers: JsValue<'_>) -> Vec<Vec<u8>> {
 /// Stands in for the signature mathematics, as the vector test's stand-in
 /// does: a signature or key of the wrong length is refused unasked, and
 /// every other signature verifies or does not as `signatures_verify` says.
-fn discharge<'t>(
+pub(super) fn discharge<'t>(
     obligations: &[SignatureObligation],
     signatures_verify: bool,
     asked: &mut Vec<Draft<'t>>,
@@ -89,15 +89,15 @@ fn signer_key(signer: &Signer<'_>) -> String {
 
 /// What a history verifier holds between pages.
 #[derive(Clone, Default)]
-struct Verifier<'t> {
-    previous: Option<JsValue<'t>>,
-    previous_projection: Vec<usize>,
-    latest_authority: Option<JsValue<'t>>,
-    index: HistoryIndex,
+pub(super) struct Verifier<'t> {
+    pub(super) previous: Option<JsValue<'t>>,
+    pub(super) previous_projection: Vec<usize>,
+    pub(super) latest_authority: Option<JsValue<'t>>,
+    pub(super) index: HistoryIndex,
     signers: Vec<Signer<'t>>,
 }
 
-fn state_of(entry: JsValue<'_>) -> JsRecord<'_> {
+pub(super) fn state_of(entry: JsValue<'_>) -> JsRecord<'_> {
     entry.as_record().unwrap().get("state").as_record().unwrap()
 }
 
@@ -301,7 +301,7 @@ fn append<'t>(
 
 /// A verifier that has accepted every page of a vector, and what each
 /// `append` returned.
-fn append_pages<'t>(
+pub(super) fn append_pages<'t>(
     args: Arguments<'t>,
     run_length: usize,
     signatures_verify: bool,

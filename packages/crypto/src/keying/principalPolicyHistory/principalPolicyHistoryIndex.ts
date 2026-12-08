@@ -1,13 +1,17 @@
 import { encodeArtifactJson } from "../core/artifactJson";
 import { digestHex, recordArtifactBound } from "../core/coreKeying";
+import { throwCoreRefusal } from "../core/coreRefusal";
 import { principalKeyingClient } from "../core/principalKeyingClient";
 import { readHashString, throwVerification } from "../core/shared";
+import { isObject } from "../principalPolicy/principalPolicyStateCrossing";
 import type { PrincipalPolicySignedState } from "../principalPolicy/principalPolicyTypes";
-import {
-  computeTransparencyNodeHash,
-  largestPowerOfTwoLessThan,
-} from "../transparency/transparencyTree";
 import type { TransparencyInclusionProof } from "../transparency/transparencyTypes";
+import {
+  packDigest,
+  packDigests,
+  unpackDigest,
+  unpackDigests,
+} from "../transparency/transparencyWire";
 
 /** Content-addressed, untrusted proof material; the verified root is authority. */
 export interface PrincipalHistoryIndexNode {
@@ -19,6 +23,7 @@ export interface PrincipalHistoryIndexNode {
 export type PrincipalHistoryIndexFrontier = readonly (string | null)[];
 
 const LEAF_BOUND = recordArtifactBound("principal history leaf");
+const WALK_BOUND = recordArtifactBound("principal history proof");
 
 export function normalizePrincipalHistoryIndexFrontier(
   value: unknown,
@@ -87,26 +92,68 @@ export function principalHistoryIndexLeaf(
   });
 }
 
-async function join(
-  leftHash: string,
-  rightHash: string,
-  nodes?: Map<string, PrincipalHistoryIndexNode>,
-): Promise<string> {
-  const hash = await computeTransparencyNodeHash(leftHash, rightHash);
-  nodes?.set(hash, { hash, leftHash, rightHash });
-  return hash;
+const DIGEST_BYTES = 32;
+
+/** What the core answers an index is once leaves are appended to it. */
+type IndexStep = NonNullable<
+  ReturnType<typeof principalKeyingClient.appendPrincipalHistoryIndex>["index"]
+>;
+
+function nodeHash(packed: Uint8Array, offset: number): string {
+  return unpackDigest(packed.subarray(offset, offset + DIGEST_BYTES));
+}
+
+/** An index step as this package holds one: hashes in lowercase hex. */
+function readIndexStep(step: IndexStep | undefined) {
+  if (!step || step.nodes.byteLength % (3 * DIGEST_BYTES) !== 0) {
+    throw new Error("@tearleads/core answered with a malformed history index");
+  }
+  const nodes: PrincipalHistoryIndexNode[] = [];
+  for (let at = 0; at < step.nodes.byteLength; at += 3 * DIGEST_BYTES) {
+    nodes.push({
+      hash: nodeHash(step.nodes, at),
+      leftHash: nodeHash(step.nodes, at + DIGEST_BYTES),
+      rightHash: nodeHash(step.nodes, at + 2 * DIGEST_BYTES),
+    });
+  }
+  return {
+    frontier: step.frontier.map((level) =>
+      level.byteLength === 0 ? null : unpackDigest(level),
+    ),
+    rootHash: step.root === undefined ? null : unpackDigest(step.root),
+    nodes,
+  };
+}
+
+/**
+ * The index with `leafHashes` appended, and its root: one crossing into the
+ * core, which joins every node the leaves complete.
+ */
+function appendLeaves(
+  frontier: PrincipalHistoryIndexFrontier,
+  leafHashes: readonly string[],
+) {
+  const { index } = principalKeyingClient.appendPrincipalHistoryIndex({
+    frontier: frontier.map((level) =>
+      level === null
+        ? new Uint8Array()
+        : packDigest(level, "principal history frontier"),
+    ),
+    leaves: packDigests(leafHashes, "principal history leaf"),
+    root: true,
+  });
+  return readIndexStep(index);
 }
 
 export async function principalHistoryIndexRoot(
   frontier: PrincipalHistoryIndexFrontier,
   nodes?: Map<string, PrincipalHistoryIndexNode>,
 ): Promise<string | null> {
-  let root: string | null = null;
-  for (const hash of frontier) {
-    if (hash !== null)
-      root = root === null ? hash : await join(hash, root, nodes);
+  const index = appendLeaves(frontier, []);
+  for (const node of index.nodes) {
+    if (!nodes?.has(node.hash)) nodes?.set(node.hash, node);
   }
-  return root;
+  return index.rootHash;
 }
 
 /** Build privately; the caller publishes this only with an accepted page. */
@@ -120,20 +167,57 @@ export async function appendPrincipalHistoryIndex(
   previous: PrincipalHistoryIndexFrontier,
   states: readonly PrincipalPolicySignedState[],
 ): Promise<AppendedPrincipalHistoryIndex> {
-  const frontier = [...previous];
-  const nodes = new Map<string, PrincipalHistoryIndexNode>();
+  const leaves: string[] = [];
   for (const state of states) {
-    let carry = await principalHistoryIndexLeaf(state);
-    let height = 0;
-    for (let left = frontier[height]; left; left = frontier[height]) {
-      carry = await join(left, carry, nodes);
-      frontier[height] = null;
-      height += 1;
-    }
-    frontier[height] = carry;
+    leaves.push(await principalHistoryIndexLeaf(state));
   }
-  const rootHash = await principalHistoryIndexRoot(frontier, nodes);
-  return { frontier, rootHash, nodes: [...nodes.values()] };
+  return appendLeaves(previous, leaves);
+}
+
+type ReadNode = (hash: string) => Promise<PrincipalHistoryIndexNode | null>;
+
+/**
+ * A value of a walk as it crosses: text no longer than a hash and one
+ * character, which is as far from a hash as any longer text, and any object
+ * as an empty one, which is as far from text. Nothing the core refuses a
+ * value for is lost.
+ */
+function crossWalkValue(value: unknown): unknown {
+  if (typeof value === "string") return value.slice(0, 65);
+  return typeof value === "object" && value !== null ? {} : value;
+}
+
+function crossNode(node: unknown): unknown {
+  if (!isObject(node)) return crossWalkValue(node);
+  const { hash, leftHash, rightHash } = node;
+  return {
+    hash: crossWalkValue(hash),
+    leftHash: crossWalkValue(leftHash),
+    rightHash: crossWalkValue(rightHash),
+  };
+}
+
+/**
+ * What the store answers at each level of the way down from `rootHash`,
+ * each node read by the hash the node above it names. The walk stops where
+ * the store holds no node or a node names no child: the core refuses there.
+ */
+async function readWalk(
+  rootHash: string,
+  path: readonly boolean[],
+  readNode: ReadNode,
+): Promise<unknown[]> {
+  const nodes: unknown[] = [];
+  let hash: unknown = rootHash;
+  for (const right of path) {
+    if (typeof hash !== "string") break;
+    const node: unknown = await readNode(hash);
+    nodes.push(crossNode(node));
+    if (!isObject(node)) break;
+    const { leftHash, rightHash } = node;
+    hash = right ? rightHash : leftHash;
+  }
+  return nodes;
 }
 
 /** Fetch at most one content-addressed node per level, never a history array. */
@@ -141,70 +225,41 @@ export async function resolvePrincipalHistoryIndexProof(input: {
   readonly rootHash: string;
   readonly treeSize: number;
   readonly version: number;
-  readonly readNode: (
-    hash: string,
-  ) => Promise<PrincipalHistoryIndexNode | null>;
+  readonly readNode: ReadNode;
 }): Promise<{
   readonly leafHash: string;
   readonly proof: TransparencyInclusionProof;
 }> {
   const { treeSize, version } = input;
-  if (
-    !Number.isSafeInteger(treeSize) ||
-    treeSize < 1 ||
-    !Number.isSafeInteger(version) ||
-    version < 1 ||
-    version > treeSize
-  )
-    throwVerification(
-      "invalid_shape",
-      "principal history proof version is out of range",
+  const walk = {
+    rootHash: crossWalkValue(input.rootHash),
+    treeSize: crossWalkValue(treeSize),
+    version: crossWalkValue(version),
+  };
+  const ask = (nodes?: unknown[]) =>
+    principalKeyingClient.resolvePrincipalHistoryIndexProof({
+      walk: encodeArtifactJson({ ...walk, nodes }, WALK_BOUND),
+    }).outcome;
+  // The core says which way the walk goes, the store is read here, and the
+  // core then checks every node read, in order.
+  let outcome = ask();
+  if (outcome.case === "path") {
+    outcome = ask(
+      await readWalk(input.rootHash, outcome.value.right, input.readNode),
     );
-  let hash = readHashString(input, "rootHash", "principal history proof");
-  let size = treeSize;
-  let position = version - 1;
-  const siblings: string[] = [];
-  while (size > 1) {
-    const node = await input.readNode(hash);
-    if (!node || node.hash !== hash)
-      throwVerification(
-        "missing_dependency",
-        "principal history index node is missing",
-      );
-    const left = readHashString(
-      { leftHash: node.leftHash },
-      "leftHash",
-      "principal history index node",
-    );
-    const right = readHashString(
-      { rightHash: node.rightHash },
-      "rightHash",
-      "principal history index node",
-    );
-    if ((await join(left, right)) !== hash)
-      throwVerification(
-        "hash_mismatch",
-        "principal history index node hash mismatch",
-      );
-    const split = largestPowerOfTwoLessThan(size);
-    if (position < split) {
-      siblings.push(right);
-      hash = left;
-      size = split;
-    } else {
-      siblings.push(left);
-      hash = right;
-      position -= split;
-      size -= split;
-    }
+  }
+  if (outcome.case !== "proof") {
+    return outcome.case === "refusal"
+      ? throwCoreRefusal(outcome.value)
+      : throwCoreRefusal(undefined);
   }
   return {
-    leafHash: hash,
+    leafHash: unpackDigest(outcome.value.leafHash),
     proof: {
       version: 1,
       treeSize,
       leafIndex: version - 1,
-      auditPath: siblings.reverse(),
+      auditPath: unpackDigests(outcome.value.auditPath),
     },
   };
 }

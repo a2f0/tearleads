@@ -8,15 +8,19 @@
 //! ([`HistoryPageAccepted`]). The verifier publishes it once every signature
 //! of the page holds.
 
+mod bundle;
 mod index;
 mod page;
+mod proof;
 mod references;
 
+pub use self::bundle::{BundleHistoryInput, verify_bundle_history};
 pub use self::index::{HistoryIndex, HistoryIndexNode};
 pub use self::page::{
     HistoryPageAccepted, HistoryPageFailure, HistoryPageInput, HistoryPageRefusal,
     HistoryPageStage, HistoryPageWalk, verify_history_page,
 };
+pub use self::proof::{IndexProofInput, IndexProofStep, resolve_history_index_proof};
 pub use self::references::{HistoryReferencesInput, verify_history_references};
 use super::policy::{PolicyChainEntry, same_number};
 use crate::keying::JsValue;
