@@ -34,25 +34,27 @@ function decodeLegacyRustPart(segment: string): string {
 }
 
 function demangleLegacyRust(trimmed: string): string | null {
-  if (!trimmed.startsWith("_ZN") || !trimmed.endsWith("E")) {
+  const dotIndex = trimmed.indexOf(".");
+  const coreSymbol = dotIndex === -1 ? trimmed : trimmed.slice(0, dotIndex);
+  if (!coreSymbol.startsWith("_ZN") || !coreSymbol.endsWith("E")) {
     return null;
   }
   let pos = 3;
-  const limit = trimmed.length - 1;
+  const limit = coreSymbol.length - 1;
   const parts: string[] = [];
   while (pos < limit) {
     let lenEnd = pos;
     while (
       lenEnd < limit &&
-      trimmed.charCodeAt(lenEnd) >= 48 &&
-      trimmed.charCodeAt(lenEnd) <= 57
+      coreSymbol.charCodeAt(lenEnd) >= 48 &&
+      coreSymbol.charCodeAt(lenEnd) <= 57
     ) {
       lenEnd += 1;
     }
     if (lenEnd === pos) return null;
-    const len = Number(trimmed.slice(pos, lenEnd));
+    const len = Number(coreSymbol.slice(pos, lenEnd));
     if (!Number.isInteger(len) || lenEnd + len > limit) return null;
-    parts.push(decodeLegacyRustPart(trimmed.slice(lenEnd, lenEnd + len)));
+    parts.push(decodeLegacyRustPart(coreSymbol.slice(lenEnd, lenEnd + len)));
     pos = lenEnd + len;
   }
   const last = parts[parts.length - 1];
@@ -372,7 +374,9 @@ function demangleV0Rust(trimmed: string): string | null {
 export function demangleSymbolName(raw: string): string {
   const trimmed =
     raw.startsWith("__ZN") || raw.startsWith("__R") ? raw.slice(1) : raw;
-  return demangleLegacyRust(trimmed) ?? demangleV0Rust(trimmed) ?? raw;
+  const demangled =
+    demangleLegacyRust(trimmed) ?? demangleV0Rust(trimmed) ?? raw;
+  return demangled.replace(/::h[0-9a-f]{16}$/, "");
 }
 
 const WORKSPACE_CRATES = new Set([

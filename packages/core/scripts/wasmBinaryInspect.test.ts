@@ -131,6 +131,16 @@ describe("wasmBinaryInspect", () => {
     expect(
       demangleSymbolName("_RNvMNtCs1234_7fips2036matrixAhj20_6encode"),
     ).toBe("<[u8; _]>::encode");
+    expect(
+      demangleSymbolName(
+        "_ZN14tearleads_core6keying12verify_chain17h0123456789abcdefE.llvm.42",
+      ),
+    ).toBe("tearleads_core::keying::verify_chain");
+    expect(
+      demangleSymbolName(
+        "tearleads_core::keying::verify_chain::h0123456789abcdef",
+      ),
+    ).toBe("tearleads_core::keying::verify_chain");
     expect(demangleSymbolName("dispatch")).toBe("dispatch");
   });
 

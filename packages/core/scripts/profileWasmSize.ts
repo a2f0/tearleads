@@ -153,9 +153,13 @@ function runOrThrow(
     encoding: "utf8",
     stdio: "pipe",
   });
+  if (result.error) {
+    throw new Error(`Failed to spawn ${command}: ${result.error.message}`);
+  }
   if (result.status !== 0) {
+    const detail = result.stderr?.trim() || result.stdout?.trim() || "";
     throw new Error(
-      `${command} ${args.join(" ")} failed (exit ${result.status ?? "null"}):\n${result.stderr ?? result.stdout ?? ""}`,
+      `${command} ${args.join(" ")} failed (exit ${result.status ?? "null"})${detail ? `:\n${detail}` : ""}`,
     );
   }
 }
@@ -246,13 +250,16 @@ function formatTextReport(
   stripped?: StrippedSizeSummary,
   diff?: WasmSizeDiff,
 ): string {
+  const gzipLine = stripped
+    ? `Gzip (with names): ${formatBytes(report.gzipBytes)}`
+    : `Gzip:     ${formatBytes(report.gzipBytes)} / budget ${report.budgetGzipBytes.toLocaleString("en-US")} B (headroom ${formatSignedBytes(report.headroomGzipBytes)})`;
   const lines: string[] = [
     `WASM Size Profile: ${sourcePath}`,
     `Raw:      ${formatBytes(report.rawBytes)}`,
-    `Gzip:     ${formatBytes(report.gzipBytes)} / budget ${report.budgetGzipBytes.toLocaleString("en-US")} B (headroom ${formatSignedBytes(report.headroomGzipBytes)})`,
+    gzipLine,
     ...(stripped
       ? [
-          `Stripped (pre-bindgen): ${formatBytes(stripped.rawBytes)} raw, ${formatBytes(stripped.gzipBytes)} gzip (headroom ${formatSignedBytes(stripped.headroomGzipBytes)})`,
+          `Stripped (pre-bindgen): ${formatBytes(stripped.rawBytes)} raw, ${formatBytes(stripped.gzipBytes)} gzip / budget ${report.budgetGzipBytes.toLocaleString("en-US")} B (headroom ${formatSignedBytes(stripped.headroomGzipBytes)})`,
         ]
       : []),
     `Code:     ${formatBytes(report.codeBytes)} across ${report.definedFunctions} defined functions (${report.importedFunctions} imported)`,
@@ -295,6 +302,18 @@ function formatTextReport(
         (entry) =>
           `| ${entry.key} | ${entry.baseBytes.toLocaleString("en-US")} | ${entry.currentBytes.toLocaleString("en-US")} | ${formatSignedBytes(entry.deltaBytes)} |`,
       ),
+      ...(diff.topFunctionDeltas.length > 0
+        ? [
+            "",
+            "Top function deltas (captured top-N):",
+            "| Function | Base (B) | Current (B) | Delta (B) |",
+            "| --- | ---: | ---: | ---: |",
+            ...diff.topFunctionDeltas.map(
+              (entry) =>
+                `| ${entry.key} | ${entry.baseBytes.toLocaleString("en-US")} | ${entry.currentBytes.toLocaleString("en-US")} | ${formatSignedBytes(entry.deltaBytes)} |`,
+            ),
+          ]
+        : []),
     );
   }
   return lines.join("\n");
