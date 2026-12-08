@@ -175,7 +175,8 @@ After the optimization PR merges and the checkout is reset to clean `main`
    ```
 
 2. Build and test the metrics site to confirm the new checkpoint (including
-   WASM gzip size, `wasm.initMs`, and operation timings) renders cleanly:
+   WASM gzip size, machine-local `wasm.initMs`, and operation timings) renders
+   cleanly:
 
    ```sh
    bun run agent:run --label metrics-build -- bun run build:metrics

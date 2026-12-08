@@ -13,19 +13,20 @@ The static engineering, performance, and API surface metrics site at
   snapshot files.
 - **Rust / WASM core benchmarks**: read directly at build time from
   `packages/performance/results/rust-core/benchmarks.json`. From merged `main`,
-  build the WASM core first (`bun run --filter @tearleads/core build`), then
-  run `bun run perf:rust-core -- --record` (with `--id`, `--label`, and `--pr`)
-  plus `bun run metrics:lines` to refresh codebase/API history. That benchmarks
-  Tearleads' active `@tearleads/crypto` exports, one suite per migration slice,
-  and record WASM binary size, cold instantiation (`wasm.initMs`), and speedups
-  across checkpoints. Ship the updated JSON files via `ship-pr`, then publish
-  from clean `main` with `scripts/deploy/deployStagingMetrics.sh --skip-terraform`
-  and `scripts/deploy/deployProductionMetrics.sh --skip-terraform`. The tab
-  groups operations by slice: an operation with a Rust service is compared
-  against `@tearleads/core` (Rust WASM + Protobuf FFI), and one still on
-  JavaScript is listed as not yet migrated and left out of the speedups. See
-  the [Rust core benchmarks](../performance/rust-core-benchmarks.md) for the
-  suites, the carried JavaScript baselines, and each flag.
+  build the WASM core (`bun run --cwd packages/core build`), record a
+  checkpoint with `bun run perf:rust-core -- --record` (passing `--id`,
+  `--label`, and `--pr`), and refresh codebase/API history with
+  `bun run metrics:lines`. Each checkpoint benchmarks Tearleads' active
+  `@tearleads/crypto` exports (one suite per migration slice) and records WASM
+  binary size, machine-local cold instantiation (`wasm.initMs`), and speedups.
+  Ship the updated JSON files via `ship-pr`, then publish from clean `main`
+  with `scripts/deploy/deployStagingMetrics.sh --skip-terraform` and
+  `scripts/deploy/deployProductionMetrics.sh --skip-terraform`. The tab groups
+  operations by slice: an operation with a Rust service is compared against
+  `@tearleads/core` (Rust WASM + Protobuf FFI), and one still on JavaScript is
+  listed as not yet migrated and left out of the speedups. See the
+  [Rust core benchmarks](../performance/rust-core-benchmarks.md) for the suites,
+  the carried JavaScript baselines, and each flag.
 - **Codebase line counts**: read from `packages/metrics/data/codebaseLines.json`,
   which `bun run metrics:lines` updates incrementally from first-parent git
   history using `tokei`. It mirrors

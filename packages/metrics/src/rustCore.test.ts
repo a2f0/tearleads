@@ -159,7 +159,9 @@ describe("rustCore metrics", () => {
     const html = renderRustCoreView(ledger);
     expect(html).toContain("cold init 3.450 ms");
     const history = html.slice(html.indexOf('id="core-history"'));
-    expect(history).toContain('<th class="num">Cold init</th>');
+    expect(history).toContain(
+      '<th class="num" title="Machine-local median WASM compile and init time">Cold init</th>',
+    );
     expect(history).toContain('<td class="num">3.450 ms</td>');
   });
 
