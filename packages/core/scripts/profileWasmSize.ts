@@ -1,0 +1,392 @@
+import { spawnSync } from "node:child_process";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import {
+  diffWasmSizeReports,
+  inspectWasmBinary,
+  type WasmSizeDiff,
+  type WasmSizeReport,
+} from "./wasmBinaryInspect";
+
+interface CliOptions {
+  readonly wasmPath: string | undefined;
+  readonly symbols: boolean;
+  readonly top: number;
+  readonly json: boolean;
+  readonly outPath: string | undefined;
+  readonly diffPath: string | undefined;
+  readonly twiggy: boolean;
+  readonly budgetGzipBytes: number;
+}
+
+const PKG_ROOT = resolve(import.meta.dir, "..");
+const DEFAULT_WASM_PATH = resolve(PKG_ROOT, "pkg/tearleads_wasm_bg.wasm");
+const DEFAULT_BUDGET_GZIP_BYTES = 600_000;
+
+function parsePositiveInt(value: string, flag: string): number {
+  const parsed = Number(value);
+  if (!Number.isInteger(parsed) || parsed < 1) {
+    throw new Error(`${flag} must be a positive integer`);
+  }
+  return parsed;
+}
+
+interface MutableCliOptions {
+  wasmPath: string | undefined;
+  symbols: boolean;
+  top: number;
+  json: boolean;
+  outPath: string | undefined;
+  diffPath: string | undefined;
+  twiggy: boolean;
+  budgetGzipBytes: number;
+}
+
+const VALUE_FLAG_HANDLERS: ReadonlyMap<
+  string,
+  (opts: MutableCliOptions, value: string) => void
+> = new Map([
+  [
+    "--wasm",
+    (opts, value) => {
+      opts.wasmPath = resolve(value);
+    },
+  ],
+  [
+    "--top",
+    (opts, value) => {
+      opts.top = parsePositiveInt(value, "--top");
+    },
+  ],
+  [
+    "--out",
+    (opts, value) => {
+      opts.outPath = resolve(value);
+    },
+  ],
+  [
+    "--diff",
+    (opts, value) => {
+      opts.diffPath = resolve(value);
+    },
+  ],
+  [
+    "--budget-gzip",
+    (opts, value) => {
+      opts.budgetGzipBytes = parsePositiveInt(value, "--budget-gzip");
+    },
+  ],
+]);
+
+const BOOL_FLAG_HANDLERS: ReadonlyMap<
+  string,
+  (opts: MutableCliOptions) => void
+> = new Map([
+  [
+    "--symbols",
+    (opts) => {
+      opts.symbols = true;
+    },
+  ],
+  [
+    "--json",
+    (opts) => {
+      opts.json = true;
+    },
+  ],
+  [
+    "--twiggy",
+    (opts) => {
+      opts.twiggy = true;
+    },
+  ],
+]);
+
+function parseArgs(argv: readonly string[]): CliOptions {
+  const { TEARLEADS_WASM_MAX_GZIP_BYTES: envBudget } = process.env;
+  const opts: MutableCliOptions = {
+    wasmPath: undefined,
+    symbols: false,
+    top: 25,
+    json: false,
+    outPath: undefined,
+    diffPath: undefined,
+    twiggy: false,
+    budgetGzipBytes: envBudget
+      ? parsePositiveInt(envBudget, "TEARLEADS_WASM_MAX_GZIP_BYTES")
+      : DEFAULT_BUDGET_GZIP_BYTES,
+  };
+
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i] ?? "";
+    const boolHandler = BOOL_FLAG_HANDLERS.get(arg);
+    if (boolHandler) {
+      boolHandler(opts);
+      continue;
+    }
+    const valueHandler = VALUE_FLAG_HANDLERS.get(arg);
+    if (!valueHandler) {
+      throw new Error(`Unknown argument: ${arg}`);
+    }
+    const value = argv[i + 1];
+    if (!value) throw new Error(`${arg} requires a value`);
+    i += 1;
+    valueHandler(opts, value);
+  }
+  return opts;
+}
+
+function runOrThrow(
+  command: string,
+  args: readonly string[],
+  cwd: string,
+): void {
+  const result = spawnSync(command, [...args], {
+    cwd,
+    encoding: "utf8",
+    stdio: "pipe",
+  });
+  if (result.status !== 0) {
+    throw new Error(
+      `${command} ${args.join(" ")} failed (exit ${result.status ?? "null"}):\n${result.stderr ?? result.stdout ?? ""}`,
+    );
+  }
+}
+
+async function buildSymbolizedWasm(workDir: string): Promise<{
+  readonly symbolizedPath: string;
+  readonly strippedPath: string;
+}> {
+  runOrThrow(
+    "cargo",
+    [
+      "build",
+      "--locked",
+      "--profile",
+      "wasm-profiling",
+      "--target",
+      "wasm32-unknown-unknown",
+      "-p",
+      "tearleads-wasm",
+    ],
+    PKG_ROOT,
+  );
+  const { CARGO_TARGET_DIR: cargoTargetDir } = process.env;
+  const targetDir = cargoTargetDir
+    ? resolve(cargoTargetDir)
+    : resolve(PKG_ROOT, "target");
+  const rawWasm = join(
+    targetDir,
+    "wasm32-unknown-unknown",
+    "wasm-profiling",
+    "tearleads_wasm.wasm",
+  );
+  const symbolizedPath = join(workDir, "tearleads_wasm.named.wasm");
+  runOrThrow(
+    "wasm-opt",
+    [
+      "-Oz",
+      "--debuginfo",
+      "--strip-dwarf",
+      "--enable-bulk-memory",
+      "--enable-bulk-memory-opt",
+      "--enable-nontrapping-float-to-int",
+      rawWasm,
+      "-o",
+      symbolizedPath,
+    ],
+    PKG_ROOT,
+  );
+  const strippedPath = join(workDir, "tearleads_wasm.stripped.wasm");
+  runOrThrow(
+    "wasm-opt",
+    [
+      "--strip-debug",
+      "--enable-bulk-memory",
+      "--enable-bulk-memory-opt",
+      "--enable-nontrapping-float-to-int",
+      symbolizedPath,
+      "-o",
+      strippedPath,
+    ],
+    PKG_ROOT,
+  );
+  return { symbolizedPath, strippedPath };
+}
+
+function formatBytes(bytes: number): string {
+  const sign = bytes < 0 ? "-" : "";
+  const abs = Math.abs(bytes);
+  if (abs >= 1024 * 1024) {
+    return `${sign}${(abs / (1024 * 1024)).toFixed(2)} MiB (${bytes.toLocaleString("en-US")} B)`;
+  }
+  return `${sign}${(abs / 1024).toFixed(1)} KiB (${bytes.toLocaleString("en-US")} B)`;
+}
+
+function formatSignedBytes(delta: number): string {
+  return `${delta >= 0 ? "+" : ""}${delta.toLocaleString("en-US")} B`;
+}
+
+interface StrippedSizeSummary {
+  readonly rawBytes: number;
+  readonly gzipBytes: number;
+  readonly headroomGzipBytes: number;
+}
+
+function formatTextReport(
+  report: WasmSizeReport,
+  sourcePath: string,
+  stripped?: StrippedSizeSummary,
+  diff?: WasmSizeDiff,
+): string {
+  const lines: string[] = [
+    `WASM Size Profile: ${sourcePath}`,
+    `Raw:      ${formatBytes(report.rawBytes)}`,
+    `Gzip:     ${formatBytes(report.gzipBytes)} / budget ${report.budgetGzipBytes.toLocaleString("en-US")} B (headroom ${formatSignedBytes(report.headroomGzipBytes)})`,
+    ...(stripped
+      ? [
+          `Stripped: ${formatBytes(stripped.rawBytes)} raw, ${formatBytes(stripped.gzipBytes)} gzip (headroom ${formatSignedBytes(stripped.headroomGzipBytes)})`,
+        ]
+      : []),
+    `Code:     ${formatBytes(report.codeBytes)} across ${report.definedFunctions} defined functions (${report.importedFunctions} imported)`,
+    `Symbols:  ${report.hasNameSection ? "present (custom name section)" : "stripped (re-run with --symbols for crate/function attribution)"}`,
+    "",
+    "Sections:",
+    "| Section | Bytes | % Raw |",
+    "| --- | ---: | ---: |",
+    ...report.sections.map(
+      (section) =>
+        `| ${section.name} | ${section.bytes.toLocaleString("en-US")} | ${section.pctOfRaw.toFixed(2)}% |`,
+    ),
+    "",
+    "Top crate/module groups (code section):",
+    "| Crate / Module | Functions | Bytes | % Code |",
+    "| --- | ---: | ---: | ---: |",
+    ...report.crateGroups
+      .slice(0, 20)
+      .map(
+        (group) =>
+          `| ${group.crateGroup} | ${group.functionCount} | ${group.bytes.toLocaleString("en-US")} | ${group.pctOfCode.toFixed(2)}% |`,
+      ),
+    "",
+    `Top ${report.topFunctions.length} functions (code section):`,
+    "| Bytes | % Code | Crate / Module | Function |",
+    "| ---: | ---: | --- | --- |",
+    ...report.topFunctions.map(
+      (fn) =>
+        `| ${fn.bytes.toLocaleString("en-US")} | ${fn.pctOfCode.toFixed(2)}% | ${fn.crateGroup} | ${fn.name} |`,
+    ),
+  ];
+
+  if (diff) {
+    lines.push(
+      "",
+      `Diff vs baseline: raw ${formatSignedBytes(diff.rawDeltaBytes)}, gzip ${formatSignedBytes(diff.gzipDeltaBytes)}, code ${formatSignedBytes(diff.codeDeltaBytes)}`,
+      "| Crate / Module | Base (B) | Current (B) | Delta (B) |",
+      "| --- | ---: | ---: | ---: |",
+      ...diff.crateGroups.map(
+        (entry) =>
+          `| ${entry.key} | ${entry.baseBytes.toLocaleString("en-US")} | ${entry.currentBytes.toLocaleString("en-US")} | ${formatSignedBytes(entry.deltaBytes)} |`,
+      ),
+    );
+  }
+  return lines.join("\n");
+}
+
+function runOptionalTwiggy(wasmPath: string, top: number): string | null {
+  const probe = spawnSync("twiggy", ["top", "-n", String(top), wasmPath], {
+    encoding: "utf8",
+  });
+  if (probe.error) {
+    return "Note: `twiggy` is not installed in PATH; install with `cargo install twiggy` for dominator-tree analysis.";
+  }
+  if (probe.status !== 0) {
+    return `twiggy exited with status ${probe.status}: ${probe.stderr}`;
+  }
+  return probe.stdout.trim();
+}
+
+async function measureStripped(
+  strippedPath: string,
+  budgetGzipBytes: number,
+): Promise<StrippedSizeSummary> {
+  const strippedBytes = new Uint8Array(await readFile(strippedPath));
+  const strippedGzipBytes = Bun.gzipSync(strippedBytes).byteLength;
+  return {
+    rawBytes: strippedBytes.byteLength,
+    gzipBytes: strippedGzipBytes,
+    headroomGzipBytes: budgetGzipBytes - strippedGzipBytes,
+  };
+}
+
+function emitReportOutput(
+  options: CliOptions,
+  targetPath: string,
+  report: WasmSizeReport,
+  stripped: StrippedSizeSummary | undefined,
+  diff: WasmSizeDiff | undefined,
+): void {
+  if (options.json) {
+    console.log(
+      JSON.stringify(
+        {
+          report,
+          ...(stripped ? { stripped } : {}),
+          ...(diff ? { diff } : {}),
+        },
+        null,
+        2,
+      ),
+    );
+    return;
+  }
+  console.log(formatTextReport(report, targetPath, stripped, diff));
+  if (options.twiggy) {
+    const twiggyOutput = runOptionalTwiggy(targetPath, options.top);
+    if (twiggyOutput) {
+      console.log(`\nTwiggy top ${options.top}:\n${twiggyOutput}`);
+    }
+  }
+}
+
+async function main(): Promise<void> {
+  const options = parseArgs(process.argv.slice(2));
+  const tempDir = options.symbols
+    ? await mkdtemp(join(tmpdir(), "tearleads-wasm-profile-"))
+    : undefined;
+  try {
+    const built = options.symbols
+      ? await buildSymbolizedWasm(tempDir ?? tmpdir())
+      : undefined;
+    const targetPath =
+      built?.symbolizedPath ?? options.wasmPath ?? DEFAULT_WASM_PATH;
+    const bytes = new Uint8Array(await readFile(targetPath));
+    const report = inspectWasmBinary(bytes, {
+      topFunctions: options.top,
+      budgetGzipBytes: options.budgetGzipBytes,
+    });
+    const stripped = built
+      ? await measureStripped(built.strippedPath, report.budgetGzipBytes)
+      : undefined;
+    const diff = options.diffPath
+      ? diffWasmSizeReports(
+          JSON.parse(
+            await readFile(options.diffPath, "utf8"),
+          ) as WasmSizeReport,
+          report,
+          options.top,
+        )
+      : undefined;
+    if (options.outPath) {
+      await writeFile(options.outPath, `${JSON.stringify(report, null, 2)}\n`);
+    }
+    emitReportOutput(options, targetPath, report, stripped, diff);
+  } finally {
+    if (tempDir) {
+      await rm(tempDir, { recursive: true, force: true });
+    }
+  }
+}
+
+await main();
