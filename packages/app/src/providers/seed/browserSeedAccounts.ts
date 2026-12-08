@@ -132,6 +132,8 @@ async function createAccount(
       acceptedLegalTermsVersion: options.acceptedLegalTermsVersion,
       deviceDescriptor: await options.detectDeviceDescriptor(),
     });
+    // A run cancelled while registering ends as cancelled, not as refused.
+    throwIfSeedAborted(options.signal);
     if (!registered || "status" in registered) {
       throw new Error("The API did not register a seed account.");
     }

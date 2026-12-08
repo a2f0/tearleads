@@ -1,4 +1,5 @@
 import { useId, useState } from "react";
+import { LegalTermsAgreementPanel } from "../../../components/identity/legal-terms/LegalTermsAgreementPanel";
 import {
   MiniAppActions,
   MiniAppButton,
@@ -8,6 +9,7 @@ import {
   MiniAppSection,
   MiniAppSectionHeading,
 } from "../../../components/mini-app/MiniAppLayout";
+import { useLegalTermsAgreement } from "../../../identity/legalTermsAgreement";
 import { useAppHostConfig } from "../../../providers/host/AppHostConfigProvider";
 import { useSeedRunner } from "../../../providers/seed/SeedRunnerProvider";
 import {
@@ -125,6 +127,8 @@ function SeedRunStatusBanner({
 /** What a host can do with the accounts a seed derives from the owner's key. */
 interface DerivedAccountsAvailability {
   readonly blockedReason: string | null;
+  /** Shows the legal terms to agree to, when only that blocks the accounts. */
+  readonly onReviewLegalTerms: (() => void) | null;
   readonly supported: boolean;
 }
 
@@ -160,6 +164,17 @@ function DerivedAccountsOption({
       </label>
       {availability.blockedReason ? (
         <p className="system-monitor-seed-note">{availability.blockedReason}</p>
+      ) : null}
+      {availability.onReviewLegalTerms ? (
+        <MiniAppActions>
+          <MiniAppButton
+            disabled={disabled}
+            onClick={availability.onReviewLegalTerms}
+            variant="ghost"
+          >
+            Review the Terms
+          </MiniAppButton>
+        </MiniAppActions>
       ) : null}
     </>
   );
@@ -372,6 +387,7 @@ export function SystemMonitorSeed() {
     continuityAssetsAvailable,
     continuityBlockedReason,
     derivedAccountsBlockedReason,
+    derivedAccountsNeedLegalTerms,
     derivedAccountsSupported,
     peerSharingSupported,
     reset,
@@ -383,11 +399,31 @@ export function SystemMonitorSeed() {
     verifiedPeerUserId: peerUserId,
   } = useSeedRunner();
 
+  const { agree } = useLegalTermsAgreement();
+  // Derived accounts register under the page's agreement; a page that has
+  // none, such as one that recovered an existing account, agrees here.
+  const [reviewingLegalTerms, setReviewingLegalTerms] = useState(false);
+
   const isRunning = isSeedRunnerBusy(state);
   const derivedAccounts = {
     blockedReason: derivedAccountsBlockedReason,
+    onReviewLegalTerms: derivedAccountsNeedLegalTerms
+      ? () => setReviewingLegalTerms(true)
+      : null,
     supported: derivedAccountsSupported,
   };
+
+  if (reviewingLegalTerms && derivedAccountsNeedLegalTerms) {
+    return (
+      <LegalTermsAgreementPanel
+        onAgree={() => {
+          agree();
+          setReviewingLegalTerms(false);
+        }}
+        onBack={() => setReviewingLegalTerms(false)}
+      />
+    );
+  }
 
   return (
     <div className="system-monitor-seed">

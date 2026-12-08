@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { act, fireEvent, waitFor } from "@testing-library/react";
+import { fireEvent, waitFor } from "@testing-library/react";
 import { MOCK_SERVER_RESET_TIMEOUT_MS } from "../../../../test/helpers/msw/server";
 import { openSystemMonitor } from "../../../../test/helpers/openSystemMonitor";
 import {
@@ -8,6 +8,7 @@ import {
   PANE_ASYNC_TEST_TIMEOUT_MS,
   renderPane,
 } from "../../../../test/helpers/paneTestUtils";
+import { LEGAL_TERMS_AGREEMENT_LABEL } from "../../../components/identity/legal-terms/LegalTermsAgreementPanel";
 import { APP_HOST_PROFILES } from "../../../host/AppHostConfig";
 import { createLegalTermsAgreementStore } from "../../../identity/legalTermsAgreement";
 
@@ -268,13 +269,26 @@ test(
       ),
     ).toBeTruthy();
 
-    act(() => legalTermsAgreement.agree());
+    // The page agrees from the Seed tab, through the terms themselves.
+    fireEvent.click(view.getByRole("button", { name: "Review the Terms" }));
+    fireEvent.click(
+      await view.findByRole("checkbox", { name: LEGAL_TERMS_AGREEMENT_LABEL }),
+    );
+    fireEvent.click(view.getByRole("button", { name: "Continue" }));
+    expect(legalTermsAgreement.agreedVersion).not.toBeNull();
     await waitFor(
       () => {
-        expect(collaborator.disabled).toBe(false);
+        expect(
+          (
+            view.getByRole("checkbox", {
+              name: DERIVED_COLLABORATOR,
+            }) as HTMLInputElement
+          ).disabled,
+        ).toBe(false);
       },
       { timeout: PANE_ASYNC_TEST_TIMEOUT_MS },
     );
+    expect(view.queryByRole("button", { name: "Review the Terms" })).toBeNull();
     expect(
       view.queryByText(
         "Agree to the Privacy Policy and Terms of Service before seeding accounts.",

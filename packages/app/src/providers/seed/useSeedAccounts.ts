@@ -19,6 +19,8 @@ export interface SeedAccounts {
   readonly blockedReason: string | null;
   /** Builds one run's accounts, or null when they cannot run. */
   readonly create: (signal: AbortSignal) => SeedAccountHost | null;
+  /** Whether only the page's legal terms agreement stands in the way. */
+  readonly needsLegalTerms: boolean;
   /** Whether this host can run seed accounts at all. */
   readonly supported: boolean;
 }
@@ -44,9 +46,10 @@ export function useSeedAccounts(): SeedAccounts {
   const detectDeviceDescriptor = useDetectDeviceDescriptor();
   const { log } = useLog();
   const supported = createSeedAccountSQLiteRuntime !== undefined;
+  const needsLegalTerms = supported && agreedVersion === null;
   const blockedReason = !supported
     ? "This app cannot sign in seed accounts beside your own."
-    : agreedVersion === null
+    : needsLegalTerms
       ? "Agree to the Privacy Policy and Terms of Service before seeding accounts."
       : null;
 
@@ -80,7 +83,7 @@ export function useSeedAccounts(): SeedAccounts {
   );
 
   return useMemo(
-    () => ({ blockedReason, create, supported }),
-    [blockedReason, create, supported],
+    () => ({ blockedReason, create, needsLegalTerms, supported }),
+    [blockedReason, create, needsLegalTerms, supported],
   );
 }

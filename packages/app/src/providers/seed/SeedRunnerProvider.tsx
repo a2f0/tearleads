@@ -58,6 +58,8 @@ export interface SeedRunnerContextValue {
   readonly continuityBlockedReason: string | null;
   /** Why seed accounts cannot run now; null when they can. */
   readonly derivedAccountsBlockedReason: string | null;
+  /** Whether only the page's legal terms agreement blocks them. */
+  readonly derivedAccountsNeedLegalTerms: boolean;
   /** Whether this host can sign in the accounts a seed derives. */
   readonly derivedAccountsSupported: boolean;
   readonly peerSharingSupported: boolean;
@@ -435,6 +437,7 @@ export function SeedRunnerProvider({
       continuityAssetsAvailable: preconditions.continuityAssetsAvailable,
       continuityBlockedReason: preconditions.continuityBlockedReason,
       derivedAccountsBlockedReason: accounts.blockedReason,
+      derivedAccountsNeedLegalTerms: accounts.needsLegalTerms,
       derivedAccountsSupported: accounts.supported,
       peerSharingSupported: preconditions.peerSharingSupported,
       reset,
