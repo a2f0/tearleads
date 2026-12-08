@@ -94,7 +94,7 @@ impl<'t> ContainerDirectGrant<'t> {
 /// # Errors
 ///
 /// `duplicate_entry`, with `duplicate` as its message, if two share a key.
-pub(super) fn sort_unique<T>(
+pub(in crate::keying::container) fn sort_unique<T>(
     values: Vec<T>,
     keys: Vec<SortKey>,
     duplicate: &str,

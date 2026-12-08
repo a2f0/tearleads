@@ -27,6 +27,8 @@ import { clearVerifiedSignatureCaches } from "./signatureCaches";
 
 type Scenario = Awaited<ReturnType<typeof createKeyingScenario>>;
 
+const json = (value: unknown) => ({ json: JSON.stringify(value), notes: [] });
+
 async function kekStateInput({ container }: Scenario) {
   const keyEpoch = await createContainerKeyEpochFixture({
     manifest: container,
@@ -50,6 +52,81 @@ async function kekStateInput({ container }: Scenario) {
         }),
       ),
     ),
+  };
+}
+
+type KekStateInput = Awaited<ReturnType<typeof kekStateInput>>;
+
+/**
+ * A root's key state through `@tearleads/core` directly: one call reads the
+ * key epoch and its wraps and holds them to the container's manifest, which
+ * crosses as the fields of it the verifier reads. Returns the hash of the
+ * recipient targets, or null for a state that is refused.
+ */
+function verifyKekStateInCore(
+  keying: ContainerKeyingServiceClient,
+  { containerManifest, keyEpoch, userRecipientKeys, wraps }: KekStateInput,
+): string | null {
+  const { event, manifestHash, state } = containerManifest;
+  const { outcome } = keying.verifyContainerKekState({
+    keyEpoch: json(keyEpoch),
+    wraps: json(wraps),
+    userRecipientKeys: json(userRecipientKeys),
+    evidence: json({
+      containerManifest: {
+        manifestHash,
+        containerId: state.containerId,
+        containerKeyEpochId: state.containerKeyEpochId,
+        epoch: state.epoch,
+        parentContainerId: state.parentContainerId,
+        creation: {
+          eventType: event.event.eventType,
+          eventHash: event.eventHash,
+          organizationId: state.organizationId,
+          parentContainerId: state.parentContainerId,
+          parentManifestHash: state.parentManifestHash,
+          dependencyManifestHashes: event.event.dependencyManifestHashes,
+        },
+        recipients: {
+          directGrants: state.directGrants.map((grant) => [
+            grant.subjectType,
+            grant.subjectId,
+          ]),
+          principals: [],
+          userDeviceHeads: state.referencedUserDeviceHeads,
+        },
+      },
+      parentKekState: null,
+      hasParentHistory: false,
+      allowHistoricalParentEpoch: false,
+    }),
+    containerKeyPublicKey: state.containerKeyPublicKey ?? undefined,
+  });
+  if (outcome.case !== "value") return null;
+  const answer: { keyTargetHash?: unknown } = JSON.parse(outcome.value);
+  return typeof answer.keyTargetHash === "string" ? answer.keyTargetHash : null;
+}
+
+function kekStateOperation(
+  keying: ContainerKeyingServiceClient,
+  kekState: KekStateInput,
+): OperationSpec {
+  return {
+    id: "keying-container.verify-kek-state",
+    group: "Container KEK",
+    label: "Verify a container KEK state (2 user wraps)",
+    iterationsPerSample: 600,
+    activeBackend: "rust-wasm",
+    runActive: async () => {
+      if (!(await verifyContainerKekState(kekState)).ok) {
+        throw new Error("container KEK state refused");
+      }
+    },
+    runRust: () => {
+      if (verifyKekStateInCore(keying, kekState) === null) {
+        throw new Error("container KEK state refused");
+      }
+    },
   };
 }
 
@@ -91,8 +168,6 @@ function verifyAccessEventInCore(
 }
 
 type AccessManifestInput = Parameters<typeof verifyContainerAccessManifest>[0];
-
-const json = (value: unknown) => ({ json: JSON.stringify(value), notes: [] });
 
 /**
  * The manifest of a root's `container.create` through `@tearleads/core`
@@ -195,6 +270,12 @@ async function prepare({
     verifiedManifest.value.manifestHash,
   );
   crossCheck(
+    verifyKekStateInCore(keying, kekState) ===
+      verifiedKekState.value.keyTargetHash &&
+      verifyKekStateInCore(keying, { ...kekState, wraps: [] }) === null,
+    "the core does not verify a container KEK state as @tearleads/crypto does",
+  );
+  crossCheck(
     !(
       await verifySignedAccessEvent({
         ...accessEvent,
@@ -231,18 +312,7 @@ async function prepare({
       },
     },
     accessManifestOperation(keying, accessManifest),
-    {
-      id: "keying-container.verify-kek-state",
-      group: "Container KEK",
-      label: "Verify a container KEK state (2 user wraps)",
-      iterationsPerSample: 600,
-      activeBackend: "js",
-      runActive: async () => {
-        if (!(await verifyContainerKekState(kekState)).ok) {
-          throw new Error("container KEK state refused");
-        }
-      },
-    },
+    kekStateOperation(keying, kekState),
   ];
 }
 

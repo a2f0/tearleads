@@ -4,6 +4,7 @@
 
 pub mod access;
 pub mod grants;
+pub mod kek;
 
 use super::reader::{
     assert_exact_keys, read_nullable_hash_string, read_nullable_string, read_string,

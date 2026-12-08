@@ -2,13 +2,10 @@ import { base64ToBytes, bytesToBase64 } from "@tearleads/encoding";
 import {
   type EncapsulationKeyPair,
   generateKemKeyPair,
-  isMlKem1024PublicKey,
-  ML_KEM1024_PUBLIC_KEY_BYTES,
   ML_KEM1024_SEED_BYTES,
 } from "../../encapsulation/generateKeyPair";
 import { unwrapDek } from "../../encapsulation/unwrapDek";
 import { toFingerprint } from "../../primitives/fingerprint";
-import { throwVerification } from "../core/shared";
 import { containerKekCacheToken } from "./containerKekCacheToken";
 
 // Bounded public-only cache. A digest distinguishes mutable buffers without
@@ -103,43 +100,6 @@ export async function deriveContainerKekWrappingPublicKey(input: {
   } finally {
     keyMaterial.fill(0);
   }
-}
-
-export function normalizeContainerKekWrappingPublicKey(
-  value: unknown,
-): string | null {
-  if (value === null) return null;
-  if (typeof value !== "string") {
-    throwVerification(
-      "invalid_shape",
-      "Container KEK public key must be base64",
-    );
-  }
-  let bytes: Uint8Array;
-  try {
-    bytes = base64ToBytes(value);
-  } catch {
-    throwVerification(
-      "invalid_shape",
-      "Container KEK public key must be base64",
-    );
-  }
-  if (
-    bytes.length !== ML_KEM1024_PUBLIC_KEY_BYTES ||
-    bytesToBase64(bytes) !== value
-  ) {
-    throwVerification(
-      "invalid_shape",
-      "Container KEK public key must be canonical ML-KEM-1024",
-    );
-  }
-  if (!isMlKem1024PublicKey(bytes)) {
-    throwVerification(
-      "invalid_shape",
-      "Container KEK public key has invalid ML-KEM coefficients",
-    );
-  }
-  return value;
 }
 
 /** Opens only the public-key parent wrapping protocol, including retained epochs. */

@@ -5,13 +5,13 @@ import { generateSigningSeedAndKeyPair } from "../../signing/generateKeyPair";
 import { computeAccessManifestHash } from "../access/accessEvent";
 import { createVerifiedContainerAccessEvent } from "../access/accessEvent.testFixtures";
 import {
+  computeContainerAccessKeyTargetHash,
   deriveContainerAccessManifest,
   verifyContainerAccessManifest,
 } from "../containerAccess/containerAccess";
 import { createContainerManifestFixture } from "../containerAccess/containerAccess.testFixtures";
 import {
   deriveContainerKekWrappingPublicKey,
-  normalizeContainerKekWrappingPublicKey,
   unwrapContainerKekParentWrap,
 } from "./containerKekWrapping";
 import { createReferencedUserDeviceHead } from "./containerUserRecipientKey.testFixtures";
@@ -20,6 +20,16 @@ const parent = {
   containerId: "parent",
   keyMaterial: new Uint8Array(32).fill(1),
 };
+
+/**
+ * The key target hash of a key state that publishes `publicKey`: the core
+ * normalizes the key as an ML-KEM-1024 wrapping key before it hashes.
+ */
+const keyTargetHashOf = (publicKey: string | undefined) =>
+  computeContainerAccessKeyTargetHash({
+    containerKeyEpochId: "key-epoch",
+    containerKeyPublicKey: publicKey as string,
+  });
 
 test("public parent wrapping is deterministic and separated by container and key", async () => {
   const publicKey = await deriveContainerKekWrappingPublicKey(parent);
@@ -36,7 +46,7 @@ test("public parent wrapping is deterministic and separated by container and key
       keyMaterial: new Uint8Array(32).fill(2),
     }),
   ).not.toBe(publicKey);
-  expect(normalizeContainerKekWrappingPublicKey(publicKey)).toBe(publicKey);
+  expect(await keyTargetHashOf(publicKey)).toMatch(/^[0-9a-f]{64}$/);
 });
 
 test("a public-only writer can wrap a child, but only the right parent can open it", async () => {
@@ -94,9 +104,16 @@ test("signed public keys require canonical encodings and FIPS 203 modulus checks
     `${publicKey}\n`,
     bytesToBase64(bytes),
   ]) {
-    expect(() => normalizeContainerKekWrappingPublicKey(invalid)).toThrow();
+    await expect(keyTargetHashOf(invalid)).rejects.toThrow(
+      "Container KEK public key",
+    );
   }
-  expect(normalizeContainerKekWrappingPublicKey(null)).toBeNull();
+  expect(
+    await computeContainerAccessKeyTargetHash({
+      containerKeyEpochId: null,
+      containerKeyPublicKey: null,
+    }),
+  ).toMatch(/^[0-9a-f]{64}$/);
 });
 
 test("the signed state requires a public key exactly when it names a KEK", async () => {
