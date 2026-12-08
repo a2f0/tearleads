@@ -1,0 +1,277 @@
+syntax = "proto3";
+
+package tearleads.client.v1;
+
+// Sans-I/O local SQLite migration ledger classification, database availability
+// classification, FTS5 hybrid search parsing & snippet highlighting, and
+// document search/calendar projection normalization.
+service ClientPersistenceService {
+  // Validates that declared local SQLite migrations are numbered consecutively
+  // from version 2 with lowercase snake_case names.
+  rpc ValidateLocalSchemaMigrations(ValidateLocalSchemaMigrationsRequest) returns (ValidateLocalSchemaMigrationsResponse);
+
+  // Classifies a local SQLite database's migration ledger against this build's
+  // declared migrations (`fresh`, `legacy`, `behind`, `current`, `ahead`, or
+  // `diverged`).
+  rpc ClassifyLocalSchema(ClassifyLocalSchemaRequest) returns (ClassifyLocalSchemaResponse);
+
+  // Classifies an error-message cause chain into `busy`, `unavailable`, or
+  // `failed`.
+  rpc ClassifyDatabaseErrorChain(ClassifyDatabaseErrorChainRequest) returns (ClassifyDatabaseErrorChainResponse);
+
+  // Parses a user search query into safe FTS5 `unicode61` word and `trigram`
+  // MATCH expressions plus short-term filters and deduplicated highlight terms.
+  rpc ParseHybridSearchQuery(ParseHybridSearchQueryRequest) returns (ParseHybridSearchQueryResponse);
+
+  // Folds text to NFD diacritic-stripped lowercase for accent-insensitive search.
+  rpc FoldSearchText(FoldSearchTextRequest) returns (FoldSearchTextResponse);
+
+  // Highlights case- and diacritic-folded matches inside a text string.
+  rpc HighlightSearchText(HighlightSearchTextRequest) returns (HighlightSearchTextResponse);
+
+  // Builds windowed highlight segments around the first match in a text field.
+  rpc BuildWindowedSearchSegments(BuildWindowedSearchSegmentsRequest) returns (BuildWindowedSearchSegmentsResponse);
+
+  // Picks the highest-priority secondary search snippet (`structured`,
+  // `attachment`, or `body`) with windowed highlight spans.
+  rpc BuildDocumentSearchSnippet(BuildDocumentSearchSnippetRequest) returns (BuildDocumentSearchSnippetResponse);
+
+  // Collapses control characters and whitespace and caps to `max_chars` UTF-16
+  // code units without splitting surrogate pairs.
+  rpc NormalizeDocumentSearchText(NormalizeDocumentSearchTextRequest) returns (NormalizeDocumentSearchTextResponse);
+
+  // Extracts and caps the default secret-filtered search projection for a
+  // structured document.
+  rpc ExtractDefaultDocumentSearchProjection(ExtractDefaultDocumentSearchProjectionRequest) returns (ExtractDefaultDocumentSearchProjectionResponse);
+
+  // Validates and normalizes a document's calendar projection items and source
+  // metadata.
+  rpc NormalizeDocumentCalendarProjection(NormalizeDocumentCalendarProjectionRequest) returns (NormalizeDocumentCalendarProjectionResponse);
+
+  // Normalizes and canonically sorts ISO calendar exclusion dates (`exdates`).
+  rpc NormalizeCalendarExdates(NormalizeCalendarExdatesRequest) returns (NormalizeCalendarExdatesResponse);
+}
+
+message LocalSchemaStepMessage {
+  double version = 1;
+  string name = 2;
+}
+
+message ValidateLocalSchemaMigrationsRequest {
+  repeated LocalSchemaStepMessage migrations = 1;
+}
+
+message ValidateLocalSchemaMigrationsResponse {
+  bool valid = 1;
+}
+
+enum LocalSchemaStatus {
+  LOCAL_SCHEMA_STATUS_UNSPECIFIED = 0;
+  LOCAL_SCHEMA_STATUS_FRESH = 1;
+  LOCAL_SCHEMA_STATUS_LEGACY = 2;
+  LOCAL_SCHEMA_STATUS_BEHIND = 3;
+  LOCAL_SCHEMA_STATUS_CURRENT = 4;
+  LOCAL_SCHEMA_STATUS_AHEAD = 5;
+  LOCAL_SCHEMA_STATUS_DIVERGED = 6;
+}
+
+message ClassifyLocalSchemaRequest {
+  bool ledger_malformed = 1;
+  repeated LocalSchemaStepMessage ledger = 2;
+  bool has_user_tables = 3;
+  repeated LocalSchemaStepMessage migrations = 4;
+}
+
+message ClassifyLocalSchemaResponse {
+  LocalSchemaStatus status = 1;
+  uint32 version = 2;
+  uint32 supported = 3;
+  string diverged_reason = 4;
+  repeated LocalSchemaStepMessage record_steps = 5;
+  repeated uint32 pending_versions = 6;
+}
+
+enum DatabaseFailureKind {
+  DATABASE_FAILURE_KIND_UNSPECIFIED = 0;
+  DATABASE_FAILURE_KIND_BUSY = 1;
+  DATABASE_FAILURE_KIND_UNAVAILABLE = 2;
+  DATABASE_FAILURE_KIND_FAILED = 3;
+}
+
+message ClassifyDatabaseErrorChainRequest {
+  repeated string messages = 1;
+  bool has_unavailable_error_instance = 2;
+  string busy_message = 3;
+}
+
+message ClassifyDatabaseErrorChainResponse {
+  DatabaseFailureKind kind = 1;
+}
+
+message ParsedSearchTermMessage {
+  bool phrase = 1;
+  string text = 2;
+}
+
+message ParseHybridSearchQueryRequest {
+  string raw_query = 1;
+}
+
+message ParseHybridSearchQueryResponse {
+  repeated ParsedSearchTermMessage terms = 1;
+  optional string word_match_expr = 2;
+  optional string trigram_match_expr = 3;
+  repeated string short_terms = 4;
+  repeated string highlight_terms = 5;
+  bool is_empty = 6;
+}
+
+message FoldSearchTextRequest {
+  string text = 1;
+}
+
+message FoldSearchTextResponse {
+  string folded = 1;
+}
+
+message SearchSnippetSegmentMessage {
+  string text = 1;
+  bool highlighted = 2;
+}
+
+message HighlightSearchTextRequest {
+  string text = 1;
+  repeated string terms = 2;
+}
+
+message HighlightSearchTextResponse {
+  repeated SearchSnippetSegmentMessage segments = 1;
+}
+
+message BuildWindowedSearchSegmentsRequest {
+  string text = 1;
+  repeated string terms = 2;
+  bool require_match = 3;
+}
+
+message BuildWindowedSearchSegmentsResponse {
+  bool matched = 1;
+  repeated SearchSnippetSegmentMessage segments = 2;
+}
+
+enum SearchMatchField {
+  SEARCH_MATCH_FIELD_UNSPECIFIED = 0;
+  SEARCH_MATCH_FIELD_TITLE = 1;
+  SEARCH_MATCH_FIELD_STRUCTURED = 2;
+  SEARCH_MATCH_FIELD_ATTACHMENT = 3;
+  SEARCH_MATCH_FIELD_BODY = 4;
+}
+
+message BuildDocumentSearchSnippetRequest {
+  string structured_text = 1;
+  string attachment_text = 2;
+  string body_text = 3;
+  repeated string terms = 4;
+}
+
+message BuildDocumentSearchSnippetResponse {
+  bool has_snippet = 1;
+  SearchMatchField field = 2;
+  repeated SearchSnippetSegmentMessage segments = 3;
+}
+
+message NormalizeDocumentSearchTextRequest {
+  string value = 1;
+  int32 max_chars = 2;
+}
+
+message NormalizeDocumentSearchTextResponse {
+  string text = 1;
+}
+
+message DocumentSearchStringField {
+  string key = 1;
+  string value = 2;
+}
+
+message DocumentSearchRowInput {
+  repeated DocumentSearchStringField fields = 1;
+}
+
+message ExtractDefaultDocumentSearchProjectionRequest {
+  string document_kind = 1;
+  string title = 2;
+  string text = 3;
+  repeated string attachment_names = 4;
+  repeated DocumentSearchStringField structured_fields = 5;
+  repeated DocumentSearchRowInput rows = 6;
+}
+
+message ExtractDefaultDocumentSearchProjectionResponse {
+  string title = 1;
+  string body_text = 2;
+  string structured_text = 3;
+  string attachment_text = 4;
+}
+
+message CalendarSourceMetadataMessage {
+  optional string color = 1;
+  optional string description = 2;
+  optional string time_zone = 3;
+}
+
+message CalendarItemInputMessage {
+  optional bool all_day = 1;
+  string category = 2;
+  optional string end_date = 3;
+  optional string end_time = 4;
+  repeated string exdates = 5;
+  string item_key = 6;
+  optional string location = 7;
+  optional string notes = 8;
+  optional string repeat = 9;
+  optional double repeat_interval = 10;
+  optional string repeat_until = 11;
+  optional string row_id = 12;
+  string start_date = 13;
+  optional string start_time = 14;
+  optional string time_zone = 15;
+  string title = 16;
+}
+
+message NormalizedCalendarItemMessage {
+  bool all_day = 1;
+  string category = 2;
+  string end_date = 3;
+  optional string end_time = 4;
+  repeated string exdates = 5;
+  string item_key = 6;
+  string location = 7;
+  string notes = 8;
+  string repeat = 9;
+  uint32 repeat_interval = 10;
+  optional string repeat_until = 11;
+  optional string row_id = 12;
+  string start_date = 13;
+  optional string start_time = 14;
+  optional string time_zone = 15;
+  string title = 16;
+}
+
+message NormalizeDocumentCalendarProjectionRequest {
+  repeated CalendarItemInputMessage items = 1;
+  optional CalendarSourceMetadataMessage source = 2;
+}
+
+message NormalizeDocumentCalendarProjectionResponse {
+  repeated NormalizedCalendarItemMessage items = 1;
+  optional CalendarSourceMetadataMessage source = 2;
+}
+
+message NormalizeCalendarExdatesRequest {
+  repeated string exdates = 1;
+}
+
+message NormalizeCalendarExdatesResponse {
+  repeated string exdates = 1;
+}

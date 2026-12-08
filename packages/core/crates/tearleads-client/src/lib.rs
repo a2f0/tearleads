@@ -13,6 +13,9 @@ pub mod capabilities;
 /// Target-neutral Sans-I/O step and host-effect model.
 pub mod execution;
 mod handlers;
+/// Local SQLite migration classification, database availability classification,
+/// FTS5 hybrid search parsing & snippets, and projection normalization.
+pub mod persistence;
 /// Core I/O port traits (`StoragePort`, `HttpPort`, `WebSocketPort`,
 /// `ClockPort`, `RngPort`, `BulkCryptoPort`, `HostCapabilityPort`).
 pub mod ports;

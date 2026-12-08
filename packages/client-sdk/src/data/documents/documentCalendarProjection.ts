@@ -1,4 +1,4 @@
-import { compareCanonicalStrings } from "@tearleads/crypto";
+import { getRustPersistenceClient } from "../shared/rustClient";
 import type { DocumentRowSummary } from "./documentRowList";
 
 export const DOCUMENT_CALENDAR_INDEX_VERSION = 1;
@@ -24,16 +24,6 @@ export const DOCUMENT_CALENDAR_RECURRENCES = [
 
 export type DocumentCalendarRecurrence =
   (typeof DOCUMENT_CALENDAR_RECURRENCES)[number];
-
-const DOCUMENT_CALENDAR_MAX_ITEM_KEY_CHARS = 256;
-const DOCUMENT_CALENDAR_MAX_TITLE_CHARS = 512;
-const DOCUMENT_CALENDAR_MAX_LOCATION_CHARS = 512;
-const DOCUMENT_CALENDAR_MAX_NOTES_CHARS = 4_096;
-const DOCUMENT_CALENDAR_MAX_COLOR_CHARS = 64;
-const DOCUMENT_CALENDAR_MAX_DESCRIPTION_CHARS = 1_024;
-const DOCUMENT_CALENDAR_MAX_TIME_ZONE_CHARS = 128;
-const DOCUMENT_CALENDAR_MAX_REPEAT_INTERVAL = 999;
-const DOCUMENT_CALENDAR_MAX_ITEMS_PER_DOCUMENT = 5_000;
 
 export interface DocumentCalendarSourceMetadata {
   readonly color?: string | null | undefined;
@@ -104,63 +94,27 @@ export interface NormalizedDocumentCalendarProjection {
 
 const ISO_DATE_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
 const CLOCK_TIME_PATTERN = /^(\d{2}):(\d{2})$/;
-const INLINE_WHITESPACE_PATTERN = /[\p{Cc}\s]+/gu;
-const CONTROL_CHAR_PATTERN = /\p{Cc}/gu;
-
 const CATEGORY_SET: ReadonlySet<string> = new Set(DOCUMENT_CALENDAR_CATEGORIES);
 const RECURRENCE_SET: ReadonlySet<string> = new Set(
   DOCUMENT_CALENDAR_RECURRENCES,
 );
 
-function isHighSurrogateCodeUnit(codeUnit: number): boolean {
-  return codeUnit >= 0xd800 && codeUnit <= 0xdbff;
+function parseCategory(value: string): DocumentCalendarCategory {
+  for (const category of DOCUMENT_CALENDAR_CATEGORIES) {
+    if (category === value) return category;
+  }
+  throw new Error(
+    `@tearleads/core returned unknown calendar category: ${value}`,
+  );
 }
 
-function capString(value: string, maxChars: number): string {
-  if (maxChars <= 0 || value.length === 0) {
-    return "";
+function parseRecurrence(value: string): DocumentCalendarRecurrence {
+  for (const recurrence of DOCUMENT_CALENDAR_RECURRENCES) {
+    if (recurrence === value) return recurrence;
   }
-  if (value.length <= maxChars) {
-    return value;
-  }
-  const end = isHighSurrogateCodeUnit(value.charCodeAt(maxChars - 1))
-    ? maxChars - 1
-    : maxChars;
-  return value.slice(0, end).trimEnd();
-}
-
-function normalizeInlineText(
-  value: string | null | undefined,
-  maxChars: number,
-): string {
-  if (typeof value !== "string" || value.length === 0) {
-    return "";
-  }
-  const collapsed = value.replaceAll(INLINE_WHITESPACE_PATTERN, " ").trim();
-  return capString(collapsed, maxChars);
-}
-
-function normalizeNullableInlineText(
-  value: string | null | undefined,
-  maxChars: number,
-): string | null {
-  const normalized = normalizeInlineText(value, maxChars);
-  return normalized.length > 0 ? normalized : null;
-}
-
-function normalizeMultilineText(
-  value: string | null | undefined,
-  maxChars: number,
-): string {
-  if (typeof value !== "string" || value.length === 0) {
-    return "";
-  }
-  const cleaned = value
-    .replaceAll("\r\n", "\n")
-    .replaceAll("\r", "\n")
-    .replaceAll(CONTROL_CHAR_PATTERN, (char) => (char === "\n" ? "\n" : ""))
-    .trim();
-  return capString(cleaned, maxChars);
+  throw new Error(
+    `@tearleads/core returned unknown calendar recurrence: ${value}`,
+  );
 }
 
 export function isValidIsoCalendarDate(value: string): boolean {
@@ -205,196 +159,96 @@ export function isDocumentCalendarRecurrence(
   return RECURRENCE_SET.has(value);
 }
 
-function normalizeIsoDate(value: string | null | undefined): string | null {
-  if (typeof value !== "string") {
-    return null;
-  }
-  const trimmed = value.trim();
-  return isValidIsoCalendarDate(trimmed) ? trimmed : null;
-}
-
-function normalizeClockTime(value: string | null | undefined): string | null {
-  if (typeof value !== "string") {
-    return null;
-  }
-  const trimmed = value.trim();
-  return isValidCalendarClockTime(trimmed) ? trimmed : null;
-}
-
-function normalizeRepeatInterval(value: number | undefined): number {
-  if (typeof value !== "number" || !Number.isFinite(value)) {
-    return 1;
-  }
-  const integer = Math.floor(value);
-  if (integer < 1) {
-    return 1;
-  }
-  return Math.min(DOCUMENT_CALENDAR_MAX_REPEAT_INTERVAL, integer);
-}
-
-function normalizeExdates(
-  exdates: ReadonlyArray<string> | undefined,
-): string[] {
-  if (!exdates || exdates.length === 0) {
-    return [];
-  }
-  const unique = new Set<string>();
-  for (const raw of exdates) {
-    const valid = normalizeIsoDate(raw);
-    if (valid) {
-      unique.add(valid);
-    }
-  }
-  return Array.from(unique).sort(compareCanonicalStrings);
-}
-
 export function serializeCalendarExdates(
   exdates: ReadonlyArray<string>,
 ): string {
-  return normalizeExdates(exdates).join(",");
+  return getRustPersistenceClient()
+    .normalizeCalendarExdates({ exdates: [...exdates] })
+    .exdates.join(",");
 }
 
 export function parseCalendarExdates(serialized: string): string[] {
   if (serialized.trim().length === 0) {
     return [];
   }
-  return normalizeExdates(serialized.split(","));
+  return [
+    ...getRustPersistenceClient().normalizeCalendarExdates({
+      exdates: serialized.split(","),
+    }).exdates,
+  ];
 }
 
-function normalizeCalendarSource(
-  source: DocumentCalendarSourceMetadata | null | undefined,
-): NormalizedDocumentCalendarSourceMetadata | null {
-  if (!source) {
-    return null;
-  }
-  return {
-    color: normalizeNullableInlineText(
-      source.color,
-      DOCUMENT_CALENDAR_MAX_COLOR_CHARS,
-    ),
-    description: normalizeNullableInlineText(
-      source.description,
-      DOCUMENT_CALENDAR_MAX_DESCRIPTION_CHARS,
-    ),
-    timeZone: normalizeNullableInlineText(
-      source.timeZone,
-      DOCUMENT_CALENDAR_MAX_TIME_ZONE_CHARS,
-    ),
-  };
+function optString(value: string | null | undefined): string | undefined {
+  return typeof value === "string" ? value : undefined;
 }
 
-function normalizeRecurrenceFields(
-  item: DocumentCalendarItemInput,
-  startDate: string,
-): Pick<
-  NormalizedDocumentCalendarItem,
-  "exdates" | "repeat" | "repeatInterval" | "repeatUntil"
-> {
-  const rawRepeat = item.repeat ?? "";
-  const repeat: DocumentCalendarRecurrence = isDocumentCalendarRecurrence(
-    rawRepeat,
-  )
-    ? rawRepeat
-    : "";
-  if (repeat === "") {
-    return { exdates: [], repeat: "", repeatInterval: 1, repeatUntil: null };
-  }
-  const parsedRepeatUntil = normalizeIsoDate(item.repeatUntil);
+function encodeCalendarItem(item: DocumentCalendarItemInput) {
   return {
-    exdates: normalizeExdates(item.exdates),
-    repeat,
-    repeatInterval: normalizeRepeatInterval(item.repeatInterval),
-    repeatUntil:
-      parsedRepeatUntil === null
-        ? null
-        : parsedRepeatUntil < startDate
-          ? startDate
-          : parsedRepeatUntil,
-  };
-}
-
-function normalizeCalendarItem(
-  item: DocumentCalendarItemInput,
-): NormalizedDocumentCalendarItem | null {
-  const itemKey =
-    typeof item.itemKey === "string"
-      ? item.itemKey.replaceAll(INLINE_WHITESPACE_PATTERN, " ").trim()
-      : "";
-  const startDate = normalizeIsoDate(item.startDate);
-  if (
-    itemKey.length === 0 ||
-    itemKey.length > DOCUMENT_CALENDAR_MAX_ITEM_KEY_CHARS ||
-    !startDate ||
-    !isDocumentCalendarCategory(item.category)
-  ) {
-    return null;
-  }
-
-  const parsedEndDate = normalizeIsoDate(item.endDate);
-  const endDate =
-    parsedEndDate && parsedEndDate >= startDate ? parsedEndDate : startDate;
-
-  const parsedStartTime = normalizeClockTime(item.startTime);
-  const parsedEndTime = normalizeClockTime(item.endTime);
-  const allDay = item.allDay !== false || parsedStartTime === null;
-  const startTime = allDay ? null : parsedStartTime;
-  const endTime =
-    allDay ||
-    parsedEndTime === null ||
-    (endDate === startDate && startTime !== null && parsedEndTime < startTime)
-      ? null
-      : parsedEndTime;
-
-  const recurrence = normalizeRecurrenceFields(item, startDate);
-
-  return {
-    allDay,
+    allDay: item.allDay,
     category: item.category,
-    endDate,
-    endTime,
-    ...recurrence,
-    itemKey,
-    location: normalizeInlineText(
-      item.location,
-      DOCUMENT_CALENDAR_MAX_LOCATION_CHARS,
-    ),
-    notes: normalizeMultilineText(
-      item.notes,
-      DOCUMENT_CALENDAR_MAX_NOTES_CHARS,
-    ),
-    rowId: normalizeNullableInlineText(
-      item.rowId,
-      DOCUMENT_CALENDAR_MAX_ITEM_KEY_CHARS,
-    ),
-    startDate,
-    startTime,
-    timeZone: normalizeNullableInlineText(
-      item.timeZone,
-      DOCUMENT_CALENDAR_MAX_TIME_ZONE_CHARS,
-    ),
-    title: normalizeInlineText(item.title, DOCUMENT_CALENDAR_MAX_TITLE_CHARS),
+    endDate: optString(item.endDate),
+    endTime: optString(item.endTime),
+    exdates: [...(item.exdates ?? [])],
+    itemKey: item.itemKey,
+    location: optString(item.location),
+    notes: optString(item.notes),
+    repeat: optString(item.repeat),
+    repeatInterval:
+      typeof item.repeatInterval === "number" ? item.repeatInterval : undefined,
+    repeatUntil: optString(item.repeatUntil),
+    rowId: optString(item.rowId),
+    startDate: item.startDate,
+    startTime: optString(item.startTime),
+    timeZone: optString(item.timeZone),
+    title: item.title,
+  };
+}
+
+function encodeCalendarSource(
+  source: DocumentCalendarSourceMetadata | null | undefined,
+) {
+  if (!source) return undefined;
+  return {
+    color: optString(source.color),
+    description: optString(source.description),
+    timeZone: optString(source.timeZone),
   };
 }
 
 export function normalizeDocumentCalendarProjection(
   projection: DocumentCalendarProjection,
 ): NormalizedDocumentCalendarProjection {
-  const deduped = new Map<string, NormalizedDocumentCalendarItem>();
-  for (const raw of projection.items) {
-    const normalized = normalizeCalendarItem(raw);
-    if (!normalized) {
-      continue;
-    }
-    if (
-      deduped.size >= DOCUMENT_CALENDAR_MAX_ITEMS_PER_DOCUMENT &&
-      !deduped.has(normalized.itemKey)
-    ) {
-      continue;
-    }
-    deduped.set(normalized.itemKey, normalized);
-  }
+  const response =
+    getRustPersistenceClient().normalizeDocumentCalendarProjection({
+      items: projection.items.map(encodeCalendarItem),
+      source: encodeCalendarSource(projection.source),
+    });
+
   return {
-    items: Array.from(deduped.values()),
-    source: normalizeCalendarSource(projection.source),
+    items: response.items.map((item) => ({
+      allDay: item.allDay,
+      category: parseCategory(item.category),
+      endDate: item.endDate,
+      endTime: item.endTime ?? null,
+      exdates: [...item.exdates],
+      itemKey: item.itemKey,
+      location: item.location,
+      notes: item.notes,
+      repeat: parseRecurrence(item.repeat),
+      repeatInterval: item.repeatInterval,
+      repeatUntil: item.repeatUntil ?? null,
+      rowId: item.rowId ?? null,
+      startDate: item.startDate,
+      startTime: item.startTime ?? null,
+      timeZone: item.timeZone ?? null,
+      title: item.title,
+    })),
+    source: response.source
+      ? {
+          color: response.source.color ?? null,
+          description: response.source.description ?? null,
+          timeZone: response.source.timeZone ?? null,
+        }
+      : null,
   };
 }
