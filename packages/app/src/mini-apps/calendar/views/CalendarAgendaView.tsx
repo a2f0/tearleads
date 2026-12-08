@@ -72,13 +72,9 @@ const CalendarAgendaDaySection = memo(
                   <button
                     className="calendar-agenda-row"
                     onClick={() => onOpenEntry(entry)}
+                    style={{ backgroundColor: entry.colorCssVar }}
                     type="button"
                   >
-                    <span
-                      aria-hidden="true"
-                      className="calendar-agenda-accent"
-                      style={{ backgroundColor: entry.colorCssVar }}
-                    />
                     <span className="calendar-agenda-time">
                       {formatOccurrenceTime(entry)}
                     </span>

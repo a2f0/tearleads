@@ -294,6 +294,13 @@
   min-width: 0;
 }
 
+/*
+ * Event entries (these chips, time-grid blocks, agenda and search rows, and
+ * calendar document rows) fill with their calendar's color, set inline as
+ * background-color, and set text in the theme's --calendar-event-text (see
+ * @tearleads/ui styles.calendar.css). Secondary text inside a fill stays at
+ * full strength: dimming it would drop it below 4.5:1 against the fill.
+ */
 .calendar-event-chip {
   display: flex;
   align-items: center;
@@ -301,11 +308,9 @@
   width: 100%;
   min-width: 0;
   padding: var(--space-2xs) var(--space-xs);
-  border: 1px solid var(--color-hairline);
-  border-inline-start-width: 3px;
+  border: 0;
   border-radius: var(--app-radius-control);
-  background: var(--color-light);
-  color: inherit;
+  color: var(--calendar-event-text);
   font: inherit;
   font-size: var(--font-size-2xs);
   text-align: start;
@@ -314,7 +319,6 @@
 
 .calendar-event-chip-time {
   flex: 0 0 auto;
-  opacity: var(--opacity-muted);
 }
 
 .calendar-event-chip-title {

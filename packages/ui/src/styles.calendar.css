@@ -1,0 +1,59 @@
+/*
+ * Calendar palette: part of the THEME TOKENS set in styles.css, kept beside it
+ * only to hold that file under its size budget. Every theme declares the same
+ * set here: the base `:root` is Light, and each `:root[data-theme="<id>"]`
+ * block re-declares it, so a new theme adds its own block below.
+ *
+ * Calendar documents store only a semantic key ("blue", "green", ...), which
+ * the calendar code maps to its `--calendar-color-*` token.
+ * Events fill with that color and set their text in `--calendar-event-text`,
+ * so within a theme every fill keeps at least 4.5:1 contrast with that text
+ * and 3:1 against the theme's surfaces, where the same color marks calendars
+ * in the sidebar and the color picker. Light pairs saturated fills with white
+ * text; the dark themes pair mid-tone fills with near-black text, all at one
+ * lightness so no calendar shouts louder than another. The app's
+ * calendarPalette test checks both ratios for every theme.
+ */
+:root {
+  --calendar-color-blue: #2563eb;
+  --calendar-color-green: #1f7a4c;
+  --calendar-color-amber: #b45309;
+  --calendar-color-red: #c22b3d;
+  --calendar-color-purple: #7c3aed;
+  --calendar-color-teal: #0f766e;
+  --calendar-color-pink: #be185d;
+  --calendar-color-slate: #475569;
+  --calendar-event-text: #fff;
+
+  /* Vault date overlays reuse palette entries, so they follow every theme
+     without a block of their own. */
+  --calendar-overlay-expiration: var(--calendar-color-amber);
+  --calendar-overlay-birthday: var(--calendar-color-pink);
+  --calendar-overlay-todo-due: var(--calendar-color-teal);
+}
+
+:root[data-theme="dark"] {
+  --calendar-color-blue: #73a0e2;
+  --calendar-color-green: #6fb07d;
+  --calendar-color-amber: #c69449;
+  --calendar-color-red: #df7f7c;
+  --calendar-color-purple: #a390dc;
+  --calendar-color-teal: #54b1a6;
+  --calendar-color-pink: #d281a8;
+  --calendar-color-slate: #92a0b1;
+  --calendar-event-text: #1b1b1b;
+}
+
+/* Dusk mutes the dark fills a little toward its slate surfaces and sets text
+   in its chrome-band navy. */
+:root[data-theme="dusk"] {
+  --calendar-color-blue: #78a0dc;
+  --calendar-color-green: #75ae81;
+  --calendar-color-amber: #c29554;
+  --calendar-color-red: #d98280;
+  --calendar-color-purple: #a392d6;
+  --calendar-color-teal: #5eafa5;
+  --calendar-color-pink: #cd85a7;
+  --calendar-color-slate: #93a0af;
+  --calendar-event-text: #171d28;
+}

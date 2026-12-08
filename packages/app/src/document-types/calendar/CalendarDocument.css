@@ -1,5 +1,3 @@
-@import "./calendarColors.css";
-
 .calendar-doc {
   display: grid;
   gap: var(--space-md);
@@ -43,7 +41,7 @@
 
 .calendar-doc-event {
   display: grid;
-  grid-template-columns: var(--space-xs) minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: start;
   gap: var(--space-sm);
   padding: var(--space-sm);
@@ -51,13 +49,21 @@
   border-radius: var(--app-radius-control);
 }
 
-.calendar-doc-event--editing {
-  grid-template-columns: minmax(0, 1fr);
+/* A read-only row fills with its calendar's color (inline background-color)
+   and sets text in the theme's --calendar-event-text; secondary text stays at
+   full strength, since dimming it over a fill drops it below 4.5:1. The ghost
+   Edit button sits on the fill, so its hover tint follows that text instead of
+   the window surface, which would hide the label. The editing row keeps the
+   plain surface its form fields need. */
+.calendar-doc-event:not(.calendar-doc-event--editing) {
+  --app-hover-surface: color-mix(in srgb, currentColor 18%, transparent);
+
+  border-color: transparent;
+  color: var(--calendar-event-text);
 }
 
-.calendar-doc-event-accent {
-  align-self: stretch;
-  border-radius: var(--app-radius-control);
+.calendar-doc-event--editing {
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .calendar-doc-event-body {
@@ -72,13 +78,11 @@
 
 .calendar-doc-event-meta {
   font-size: var(--font-size-xs);
-  opacity: var(--opacity-muted);
 }
 
 .calendar-doc-event-notes {
   margin: 0;
   font-size: var(--font-size-xs);
-  opacity: var(--opacity-muted);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }

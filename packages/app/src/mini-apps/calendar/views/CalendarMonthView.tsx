@@ -82,7 +82,7 @@ function CalendarMonthDayCell(params: {
             className="calendar-event-chip"
             data-calendar-entry="true"
             onClick={() => onOpenEntry(entry)}
-            style={{ borderInlineStartColor: entry.colorCssVar }}
+            style={{ backgroundColor: entry.colorCssVar }}
             title={entry.occurrence.item.title}
             type="button"
           >

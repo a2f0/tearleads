@@ -204,6 +204,11 @@ test(
     await waitFor(() =>
       expect(cal.getByRole("button", { name: "Soccer Finals" })).toBeTruthy(),
     );
+    // Entries fill with their calendar's theme color rather than a side
+    // stripe.
+    expect(
+      cal.getByRole("button", { name: "Soccer Finals" }).style.backgroundColor,
+    ).toBe("var(--calendar-color-green)");
 
     // Switch through Week, Day, and Agenda views cleanly.
     fireEvent.click(cal.getByRole("button", { name: "Week" }));
@@ -213,6 +218,10 @@ test(
     fireEvent.click(cal.getByRole("button", { name: "Agenda" }));
     const agenda = cal.getByRole("region", { name: "Agenda" });
     expect(agenda.textContent).toContain("Soccer Finals");
+    expect(
+      within(agenda).getByRole("button", { name: /Soccer Finals/iu }).style
+        .backgroundColor,
+    ).toBe("var(--calendar-color-green)");
 
     // Hide Family calendar in the sidebar and confirm the event hides.
     fireEvent.click(cal.getByLabelText("Family"));
