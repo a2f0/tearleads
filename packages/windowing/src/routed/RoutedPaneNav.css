@@ -139,8 +139,14 @@
   inset-block-end: 0;
   z-index: 2;
   /* Tall enough for the search field and three rows of tablet tiles; shorter
-     screens scroll. */
-  max-height: min(72vh, 45rem);
+     screens scroll. A search holds the sheet's height, within the same
+     limit. */
+  --routed-sheet-max-height: min(72vh, 45rem);
+  max-height: var(--routed-sheet-max-height);
+  min-height: min(
+    var(--routed-sheet-locked-height, 0px),
+    var(--routed-sheet-max-height)
+  );
   overflow-y: auto;
   scrollbar-gutter: var(--scrollbar-gutter);
   padding-bottom: max(var(--space-sm), var(--safe-area-bottom));
@@ -159,7 +165,7 @@
 
 @supports (max-height: 72dvh) {
   .routed-pane-sheet {
-    max-height: min(72dvh, 45rem);
+    --routed-sheet-max-height: min(72dvh, 45rem);
   }
 }
 

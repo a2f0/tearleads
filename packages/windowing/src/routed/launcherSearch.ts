@@ -9,17 +9,20 @@ function foldSearchText(text: string): string {
     .trim();
 }
 
-// 0: the name starts with the query; 1: a later word does; 2: it appears
-// inside a word; null: no match.
+const WORD_CHARACTER = /[\p{L}\p{N}]/u;
+
+// 0: the name starts with the query; 1: it appears at the start of a later
+// word ("notes p" in "Audio Notes Pro"); 2: only inside a word; null: no match.
 function matchRank(text: string, query: string): number | null {
   const folded = foldSearchText(text);
-  const index = folded.indexOf(query);
+  let index = folded.indexOf(query);
   if (index < 0) return null;
   if (index === 0) return 0;
-  const wordStart = folded
-    .split(/[^\p{L}\p{N}]+/u)
-    .some((word) => word.startsWith(query));
-  return wordStart ? 1 : 2;
+  while (index > 0) {
+    if (!WORD_CHARACTER.test(folded.charAt(index - 1))) return 1;
+    index = folded.indexOf(query, index + 1);
+  }
+  return 2;
 }
 
 /**

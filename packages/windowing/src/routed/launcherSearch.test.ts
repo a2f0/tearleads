@@ -28,6 +28,12 @@ test("names starting with the query rank before later words and inner text", () 
   // "Contacts" and "Settings" only contain it, so they keep launcher order.
   expect(ids("n")).toEqual(["notes", "audio", "contacts", "settings"]);
   expect(ids("no")).toEqual(["notes", "audio"]);
+  // A query spanning words still ranks as a word start.
+  const spanning = searchLauncherNavItems(
+    [item("xnotes", "Xnotes Pro"), item("audio", "Audio Notes Pro")],
+    "notes p",
+  );
+  expect(spanning.map(({ appId }) => appId)).toEqual(["audio", "xnotes"]);
 });
 
 test("matching ignores case and accents and also finds the app title", () => {

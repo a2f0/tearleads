@@ -297,10 +297,11 @@ function RoutedPaneSurface(props: RoutedPaneSurfaceProps) {
     surfaceRef,
     tier,
   });
-  // The launcher sheet rises above the keyboard on either tier; only the
-  // phone hides its taskbar for it.
+  // The launcher sheet rises above the keyboard on either tier, so track the
+  // keyboard wherever the sheet can open (a native subscription reports only
+  // changes, not a keyboard already up); only the phone hides its taskbar.
   const keyboardVisible = useMobileKeyboardVisible(
-    !props.hidden && (tier === "mobile" || overlays.drawerOpen),
+    !props.hidden && (tier === "mobile" || launcherPlacement === "bottom"),
     props.subscribeKeyboardVisibility,
   );
   const mobileKeyboardVisible = tier === "mobile" && keyboardVisible;

@@ -154,15 +154,16 @@ function RoutedPaneMobileSheetHandle({
 interface SheetStyle extends CSSProperties {
   "--routed-sheet-available-height"?: string | undefined;
   "--routed-sheet-keyboard-inset"?: string | undefined;
+  "--routed-sheet-locked-height"?: string | undefined;
 }
 
 // Above a software keyboard the sheet rises and fills the room left; otherwise
-// it keeps the height it had when a search began, so the field stays put while
-// the matches narrow.
+// it keeps the height it had when a search began (no taller than its usual
+// limit), so the field stays put while the matches narrow.
 function getSheetStyle(
   dragOffset: number,
   keyboardArea: SheetKeyboardArea | null,
-  searchHeight: number | null,
+  lockedHeight: number | null,
 ): SheetStyle | undefined {
   const style: SheetStyle = {};
   if (dragOffset > 0) {
@@ -171,8 +172,8 @@ function getSheetStyle(
   if (keyboardArea) {
     style["--routed-sheet-available-height"] = `${keyboardArea.available}px`;
     style["--routed-sheet-keyboard-inset"] = `${keyboardArea.inset}px`;
-  } else if (searchHeight !== null) {
-    style.minHeight = `${searchHeight}px`;
+  } else if (lockedHeight !== null) {
+    style["--routed-sheet-locked-height"] = `${lockedHeight}px`;
   }
   return Object.keys(style).length > 0 ? style : undefined;
 }
@@ -202,7 +203,7 @@ export function RoutedPaneSheet({
 }) {
   const gridId = useId();
   const sheetRef = useRef<HTMLElement>(null);
-  const { changeQuery, matches, query, searchHeight, searchRef, searching } =
+  const { changeQuery, lockedHeight, matches, query, searchRef, searching } =
     useLauncherSheetSearch({ appIds, drawerOpen, sheetRef });
   const { openMiniApp } = useLauncherNavigationActions();
   const open = (appId: string) => {
@@ -242,7 +243,7 @@ export function RoutedPaneSheet({
             ? getSheetStyle(
                 mobileSheetDrag.dragOffset,
                 keyboardArea,
-                searchHeight,
+                lockedHeight,
               )
             : undefined
         }

@@ -2,6 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { act, fireEvent, type RenderResult } from "@testing-library/react";
 import {
   forceMobileRoutedTier,
+  forceTabletRoutedTier,
   renderRoutedPane,
 } from "./routedPane.testUtils";
 
@@ -44,6 +45,10 @@ test("the launcher opens focused on a search that filters its tiles", () => {
 
   fireEvent.change(search, { target: { value: "n" } });
   expect(tileLabels(sheet)).toEqual(["Notes", "Contacts"]);
+  // The search holds the height the sheet had when it began.
+  expect(sheet.style.getPropertyValue("--routed-sheet-locked-height")).toBe(
+    `${sheet.offsetHeight}px`,
+  );
   const first = sheet.querySelector(".routed-pane-sheet-tile");
   expect(first?.getAttribute("data-default-match")).toBe("true");
 
@@ -58,6 +63,7 @@ test("the launcher opens focused on a search that filters its tiles", () => {
   fireEvent.click(view.getByRole("button", { name: "Menu" }));
   expect(search.value).toBe("");
   expect(tileLabels(sheet)).toEqual(["Explorer", "Contacts", "Notes"]);
+  expect(sheet.style.getPropertyValue("--routed-sheet-locked-height")).toBe("");
 });
 
 test("Enter in the launcher search opens the first match", () => {
@@ -102,11 +108,47 @@ class TestVisualViewport extends EventTarget {
   scale = 1;
 }
 
-test("the open launcher rises above a software keyboard into the room left", () => {
+function installVisualViewport(): TestVisualViewport {
   const original = window.visualViewport;
   const viewport = new TestVisualViewport();
   Reflect.set(window, "visualViewport", viewport);
   cleanup.push(() => Reflect.set(window, "visualViewport", original));
+  return viewport;
+}
+
+test("a tablet bottom launcher opened over a native keyboard rises above it", () => {
+  installVisualViewport();
+  cleanup.push(forceTabletRoutedTier());
+  // Like Capacitor's plugin, the host reports only changes: a keyboard that
+  // was already up when the shell subscribed is never replayed.
+  let notify: ((visible: boolean) => void) | null = null;
+  const view = renderRoutedPane({
+    subscribeKeyboardVisibility: (listener) => {
+      notify = listener;
+      return () => {
+        notify = null;
+      };
+    },
+  });
+  cleanup.push(() => view.unmount());
+  cleanup.push(() =>
+    globalThis.localStorage.removeItem("windowing.launcherPlacement"),
+  );
+  fireEvent.click(
+    view.getByRole("button", { name: "Move launcher to bottom" }),
+  );
+  const sheet = view.container.querySelector<HTMLElement>(".routed-pane-sheet");
+  if (!sheet) throw new Error("Expected the launcher sheet.");
+  expect(sheet.getAttribute("data-open")).toBe("false");
+
+  act(() => notify?.(true));
+  fireEvent.click(view.getByRole("button", { name: "Menu" }));
+  expect(sheet.getAttribute("data-open")).toBe("true");
+  expect(sheet.getAttribute("data-keyboard")).toBe("open");
+});
+
+test("the open launcher rises above a software keyboard into the room left", () => {
+  const viewport = installVisualViewport();
   const { sheet } = openMobileLauncher();
   const pane = sheet.parentElement;
   if (!pane) throw new Error("Expected the routed pane.");
