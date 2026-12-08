@@ -6,6 +6,7 @@ use std::collections::{HashMap, HashSet};
 use tearleads_core::canonical::compare_canonical_strings;
 
 use super::projections::{cap_utf16, normalize_document_search_text};
+use super::search::trim_js_whitespace;
 
 const CALENDAR_MAX_ITEM_KEY_CHARS: usize = 256;
 const CALENDAR_MAX_TITLE_CHARS: usize = 512;
@@ -180,12 +181,12 @@ pub fn is_valid_calendar_clock_time(value: &str) -> bool {
 }
 
 fn normalize_iso_date(value: Option<&str>) -> Option<String> {
-    let trimmed = value?.trim();
+    let trimmed = trim_js_whitespace(value?);
     is_valid_iso_calendar_date(trimmed).then(|| trimmed.to_owned())
 }
 
 fn normalize_clock_time(value: Option<&str>) -> Option<String> {
-    let trimmed = value?.trim();
+    let trimmed = trim_js_whitespace(value?);
     is_valid_calendar_clock_time(trimmed).then(|| trimmed.to_owned())
 }
 
@@ -213,7 +214,7 @@ fn normalize_multiline(value: Option<&str>, max_chars: usize) -> String {
             cleaned.push(ch);
         }
     }
-    cap_utf16(cleaned.trim(), max_chars)
+    cap_utf16(trim_js_whitespace(&cleaned), max_chars)
 }
 
 /// Deduplicates, filters, and canonically sorts ISO calendar exclusion dates.

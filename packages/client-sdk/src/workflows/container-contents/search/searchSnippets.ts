@@ -14,8 +14,12 @@ function decodeMatchField(
       return "structured";
     case CoreSearchMatchField.ATTACHMENT:
       return "attachment";
-    default:
+    case CoreSearchMatchField.BODY:
       return "body";
+    default:
+      throw new Error(
+        `@tearleads/core returned unexpected search match field: ${String(field)}`,
+      );
   }
 }
 

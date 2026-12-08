@@ -54,8 +54,12 @@ describe("Rust persistence & search SDK wrapper parity", () => {
     });
   });
 
-  test("snippet highlighting and windowing preserve combining marks and ellipses", () => {
+  test("snippet highlighting and windowing preserve combining marks, Thai Mn, Mc, and ellipses", () => {
     expect(foldSearchText("Café\u0301")).toBe("cafe");
+    // Thai U+0E31 / U+0E34 are General_Category=Mn with canonical combining class 0.
+    expect(foldSearchText("ก\u0E31ก\u0E34")).toBe("กก");
+    // U+1D165 is General_Category=Mc (spacing combining mark) and must NOT be stripped.
+    expect(foldSearchText("a\u{1D165}b")).toBe("a\u{1D165}b");
     expect(highlightSearchText("cafe\u0301 bar", ["e"])).toEqual([
       { highlighted: false, text: "caf" },
       { highlighted: true, text: "e\u0301" },
@@ -138,10 +142,10 @@ describe("Rust persistence & search SDK wrapper parity", () => {
     expect(passcodeProj.structuredText).not.toContain("123456");
     expect(passcodeProj.structuredText).not.toContain("top-secret-token");
 
-    // Verify Infinity / huge maxChars clamping and UTF-16 caps match TS constants.
-    expect(normalizeDocumentSearchText("  hello   world  ", Infinity)).toBe(
-      "hello world",
-    );
+    // Verify Infinity / huge maxChars clamping, U+FEFF stripping, and UTF-16 caps.
+    expect(
+      normalizeDocumentSearchText("\uFEFF  hello\uFEFFworld  ", Infinity),
+    ).toBe("hello world");
     expect(normalizeDocumentSearchText("a🎉b", 3)).toBe("a🎉");
     expect(normalizeDocumentSearchText("a🎉b", 2)).toBe("a");
     const capped = capDocumentSearchProjection({

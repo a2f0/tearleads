@@ -1,5 +1,7 @@
 //! Document search projection text normalization and secret-field filtering.
 
+use super::search::{is_js_whitespace, trim_js_whitespace};
+
 /// Maximum UTF-16 code units kept for indexed body text.
 pub const DOCUMENT_SEARCH_MAX_BODY_CHARS: usize = 65_536;
 /// Maximum UTF-16 code units kept for indexed structured text.
@@ -44,7 +46,10 @@ pub(crate) fn cap_utf16(text: &str, max_utf16: usize) -> String {
     if !truncated {
         return text.to_owned();
     }
-    text.get(..cut).unwrap_or("").trim_end().to_owned()
+    text.get(..cut)
+        .unwrap_or("")
+        .trim_end_matches(is_js_whitespace)
+        .to_owned()
 }
 
 /// Collapses runs of Unicode control characters and whitespace into single
@@ -60,7 +65,7 @@ pub fn normalize_document_search_text(value: &str, max_chars: usize) -> String {
     let mut pending_space = false;
 
     for ch in value.chars() {
-        if ch.is_control() || ch.is_whitespace() {
+        if ch.is_control() || is_js_whitespace(ch) {
             if !out.is_empty() {
                 pending_space = true;
             }
@@ -80,7 +85,7 @@ pub fn normalize_document_search_text(value: &str, max_chars: usize) -> String {
         out_utf16 += units;
     }
 
-    out.trim_end().to_owned()
+    out.trim_end_matches(is_js_whitespace).to_owned()
 }
 
 fn is_excluded_structured_field(document_kind: &str, key: &str) -> bool {
@@ -126,7 +131,7 @@ pub fn extract_default_document_search_projection(
         if is_excluded_structured_field(document_kind, key) {
             continue;
         }
-        let trimmed = value.trim();
+        let trimmed = trim_js_whitespace(value);
         if !trimmed.is_empty() {
             structured_parts.push(trimmed);
         }
@@ -136,7 +141,7 @@ pub fn extract_default_document_search_projection(
             if should_skip_default_row_field(document_kind, row, key) {
                 continue;
             }
-            let trimmed = value.trim();
+            let trimmed = trim_js_whitespace(value);
             if !trimmed.is_empty() {
                 structured_parts.push(trimmed);
             }
@@ -145,7 +150,7 @@ pub fn extract_default_document_search_projection(
 
     let attachment_joined = attachment_names
         .iter()
-        .map(|name| name.trim())
+        .map(|name| trim_js_whitespace(name))
         .filter(|name| !name.is_empty())
         .collect::<Vec<_>>()
         .join(" ");

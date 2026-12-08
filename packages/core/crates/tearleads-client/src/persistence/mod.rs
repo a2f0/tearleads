@@ -14,6 +14,7 @@ pub mod projections;
 pub mod search;
 /// Diacritic-folded search match highlighting and windowed snippets.
 pub mod snippets;
+mod unicode_mn;
 
 #[cfg(test)]
 mod tests;

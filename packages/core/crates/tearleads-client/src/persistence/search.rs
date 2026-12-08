@@ -4,7 +4,8 @@
 use std::collections::HashSet;
 
 use unicode_normalization::UnicodeNormalization as _;
-use unicode_normalization::char::canonical_combining_class;
+
+use super::unicode_mn::is_unicode_mn;
 
 const MAX_SEARCH_TERMS: usize = 16;
 const MIN_TRIGRAM_TERM_LENGTH: usize = 3;
@@ -36,15 +37,7 @@ pub struct ParsedHybridSearchQuery {
 }
 
 pub(crate) fn is_nonspacing_combining_mark(ch: char) -> bool {
-    canonical_combining_class(ch) != 0
-        || matches!(
-            ch,
-            '\u{0300}'..='\u{036F}'
-                | '\u{1AB0}'..='\u{1AFF}'
-                | '\u{1DC0}'..='\u{1DFF}'
-                | '\u{20D0}'..='\u{20FF}'
-                | '\u{FE20}'..='\u{FE2F}'
-        )
+    is_unicode_mn(ch)
 }
 
 /// Folds `text` by applying Unicode NFD decomposition, removing non-spacing
@@ -76,11 +69,11 @@ fn escape_fts_double_quoted(value: &str) -> String {
     out
 }
 
-fn is_js_whitespace(ch: char) -> bool {
+pub(crate) fn is_js_whitespace(ch: char) -> bool {
     ch.is_whitespace() || ch == '\u{feff}'
 }
 
-fn trim_js_whitespace(value: &str) -> &str {
+pub(crate) fn trim_js_whitespace(value: &str) -> &str {
     value.trim_matches(is_js_whitespace)
 }
 

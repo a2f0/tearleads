@@ -3,6 +3,14 @@ import { DATABASE_TRANSACTION_BUSY_MESSAGE } from "@tearleads/sqlite-worker/type
 import { getRustPersistenceClient } from "../../shared/rustClient";
 import type { ExecSql } from "../sqlExec";
 
+// "The database was not there", as distinct from "the work was wrong".
+//
+// The runtime is released and rebooted underneath in-flight callers on every
+// identity switch, logout, and Explorer retry, so any long, network-bound
+// operation can lose its database at an await. Callers that treat a vanishing
+// database as a benign outcome — sync lanes, hydration, device-first projection
+// — discriminate on this module rather than on message text or a domain code.
+
 /** Raised when database-backed work is asked for while the database is not ready. */
 export class DatabaseUnavailableError extends Error {
   constructor(message: string) {
@@ -10,6 +18,15 @@ export class DatabaseUnavailableError extends Error {
     this.name = "DatabaseUnavailableError";
   }
 }
+
+const DESTROYED_DATABASE_CLIENT_MESSAGES = [
+  "Database client is unavailable.",
+  "Database worker client has been destroyed.",
+  "Database worker failed.",
+  "DB has been closed.",
+] as const;
+
+const BUSY_CAUSE_DEPTH_LIMIT = 8;
 
 function collectErrorCauseChain(error: unknown): {
   readonly hasUnavailableInstance: boolean;
@@ -32,7 +49,9 @@ function collectErrorCauseChain(error: unknown): {
 
 /**
  * True when an error means the database went away underneath in-flight work,
- * classified via `tearleads-client`.
+ * not that the caller was wrong. Classified via `tearleads-client`, with a
+ * deterministic string-match fallback if the WASM module is unavailable during
+ * teardown or boot.
  */
 export function isDatabaseUnavailableError(error: unknown): boolean {
   const { hasUnavailableInstance, messages } = collectErrorCauseChain(error);
@@ -46,13 +65,17 @@ export function isDatabaseUnavailableError(error: unknown): boolean {
     });
     return response.kind === CoreDatabaseFailureKind.UNAVAILABLE;
   } catch {
-    return false;
+    return messages.some((msg) =>
+      DESTROYED_DATABASE_CLIENT_MESSAGES.some((needle) => msg.includes(needle)),
+    );
   }
 }
 
 /**
  * True when the SQLite worker refused a statement because another connection
- * held a transaction past the lease wait bound, classified via `tearleads-client`.
+ * held a transaction past the lease wait bound. Classified via
+ * `tearleads-client`, with a bounded-depth fallback if WASM is unavailable
+ * during teardown or boot.
  */
 export function isDatabaseTransactionBusyError(error: unknown): boolean {
   const { messages } = collectErrorCauseChain(error);
@@ -65,7 +88,9 @@ export function isDatabaseTransactionBusyError(error: unknown): boolean {
     });
     return response.kind === CoreDatabaseFailureKind.BUSY;
   } catch {
-    return false;
+    return messages
+      .slice(0, BUSY_CAUSE_DEPTH_LIMIT)
+      .some((msg) => msg.includes(DATABASE_TRANSACTION_BUSY_MESSAGE));
   }
 }
 
