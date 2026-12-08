@@ -40,7 +40,7 @@ revision drops the markers. That pass records markers for later requests.
 Create and move preserve the reader's structural bound. Policy
 [rotations](./glossary/keys.md#rotate) and revocations do not change structure and
 do not run these depth guards. The
-bounded [container depth model](../formal/container-keying/ContainerDepth.md)
+bounded [container depth model](../formal/tla/container-keying/ContainerDepth.md)
 checks the create and move guards. Readers also refuse
 malformed paths; the ancestor CTE accepts at most 100
 [containers](./glossary/access.md#container) and rejects an unclosed parent at the
@@ -97,7 +97,7 @@ the history a reader receives; see
 For N ancestor
 manifests, the request-local lineage index uses O(N log N) work and space, with
 O(log N) per lineage query; see
-[the availability model](../formal/container-keying/ManifestHistory.md).
+[the availability model](../formal/tla/container-keying/ManifestHistory.md).
 
 The sealed [keyring](./glossary/keys.md#container-kek-keyring) is 64 bytes per
 retained epoch and is never truncated, so at the epoch cap it is about 4 MB;
@@ -273,7 +273,7 @@ protocol:
 
 - **Carried descendant rekeys.** Every reachable organization tree fits the
   carried-rekey bound structurally. For single-path carried descendant rekeys,
-  [InaccessibleIntermediateRepair.md](../formal/container-keying/InaccessibleIntermediateRepair.md)
+  [InaccessibleIntermediateRepair.md](../formal/tla/container-keying/InaccessibleIntermediateRepair.md)
   proves the writer is eventually unblocked with fairness only on its own step.
   Its `rotation-without-descendant-repairs-bricks-leaf-writer` negative control
   models a buggy or dishonest server committing a rotation without its carried
@@ -285,18 +285,18 @@ protocol:
   secret KEKs or cleartext metadata; tested in `crossBoundaryMultiLink.test.ts`
   and `linkedContainerPublicPaths.test.ts`).
 - **Document peer ownership.** Modeled in
-  [PeerOwnership.md](../formal/document-sync/PeerOwnership.md), where write
+  [PeerOwnership.md](../formal/tla/document-sync/PeerOwnership.md), where write
   liveness holds unconditionally: after a personal-organization billing purge,
   re-invited non-owner members receive recreated folders as fresh shares under
   newly derived ids instead of rebinding pre-purge local copies.
 - **Baseline-free DEK-keyring content-key rotation.** Content-key rotations
   seal historical DEKs in a fixed-width `sealedKeyring` with write-once
   `predecessorBridge`s and cross-epoch wrap backstops
-  ([DocumentKeyringReachability.md](../formal/document-sync/DocumentKeyringReachability.md)).
+  ([DocumentKeyringReachability.md](../formal/tla/document-sync/DocumentKeyringReachability.md)).
   No rotation baseline, staging upload, or history-size bound ever blocks an
   unlink, rotation, or stale-bundle heal.
 
-See [NoBrickedDevice.md](../formal/container-keying/NoBrickedDevice.md) for the
-invariant and
+See [NoBrickedDevice.md](../formal/tla/container-keying/NoBrickedDevice.md) for
+the invariant and
 [client-sdk.md](./developer/client-sdk/public-api.md#public-api-entry-points)
 for how the SDK surfaces sync state.

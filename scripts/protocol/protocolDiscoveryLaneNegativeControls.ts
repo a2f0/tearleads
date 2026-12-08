@@ -1,9 +1,9 @@
 import type { NegativeControl } from "./protocolNegativeControlTypes";
 
 const DISCOVERY_LANE_MODULE =
-  "formal/document-sync/DiscoveryLaneResumption.tla";
+  "formal/tla/document-sync/DiscoveryLaneResumption.tla";
 const DISCOVERY_LANE_CONFIG =
-  "formal/document-sync/DiscoveryLaneResumption.cfg";
+  "formal/tla/document-sync/DiscoveryLaneResumption.cfg";
 
 export const DISCOVERY_LANE_NEGATIVE_CONTROLS: readonly NegativeControl[] = [
   {

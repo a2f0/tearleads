@@ -1,7 +1,7 @@
 import type { NegativeControl } from "./protocolNegativeControlTypes";
 
-const MODULE = "formal/local-trust/SystemSlotFold.tla";
-const CONFIG = "formal/local-trust/SystemSlotFold.cfg";
+const MODULE = "formal/tla/local-trust/SystemSlotFold.tla";
+const CONFIG = "formal/tla/local-trust/SystemSlotFold.cfg";
 
 export const SYSTEM_SLOT_FOLD_NEGATIVE_CONTROLS: readonly NegativeControl[] = [
   {

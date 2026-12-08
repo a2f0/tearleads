@@ -113,13 +113,13 @@ invocation resolves the now-persisted row.
 
 ## Bounded model coverage
 
-The [profile identity model](../../../../../formal/local-trust/ProfileDocumentIdentity.md)
+The [profile identity model](../../../../../formal/tla/local-trust/ProfileDocumentIdentity.md)
 checks discovery/birth ordering, identity precedence, retained opaque content,
 stale results, and positive completion for existing materialized profiles under
 stable scope and fair successful local work. The
-[canonical Me model](../../../../../formal/local-trust/CanonicalMeSelection.md)
+[canonical Me model](../../../../../formal/tla/local-trust/CanonicalMeSelection.md)
 checks selection and bootstrap admission, including same-stream recovery. The
-[address recovery model](../../../../../formal/local-trust/ContactAddressRecovery.md)
+[address recovery model](../../../../../formal/tla/local-trust/ContactAddressRecovery.md)
 checks queued admission, clean-state add reconciliation, durable
 acknowledgement, and retaining earlier uncertainty after a later refusal.
 

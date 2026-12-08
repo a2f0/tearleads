@@ -23,7 +23,7 @@ profile goes under a fresh peer id that is never reused.
 This page covers the dependency rule, what a device does when the server
 refuses it under either rule, and what remains open. The rules and the
 recovery are modeled in
-[`PeerOwnership.tla`](../../formal/document-sync/PeerOwnership.md).
+[`PeerOwnership.tla`](../../formal/tla/document-sync/PeerOwnership.md).
 
 ## Dependencies
 
@@ -167,7 +167,7 @@ the new ids instead of rebinding archived pre-purge local copies.
 Because non-owner members never rebind pre-purge streams across a purge, they
 never encounter a stale recreation on a peer another user owns, and write
 liveness holds unconditionally without parking
-([`PeerOwnership.tla`](../../formal/document-sync/PeerOwnership.md)).
+([`PeerOwnership.tla`](../../formal/tla/document-sync/PeerOwnership.md)).
 
 If a sync refusal ever names a frontier below what the device
 [knows is committed](#what-a-device-knows-is-committed) on that peer, the

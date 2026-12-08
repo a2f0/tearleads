@@ -48,7 +48,7 @@ and prefixes own their proof roots), `principal_mutation_journal`,
   (`docs/principals/principal-history-acceptance.md`, "Ordinary workflow cost")?
 - The memo's reuse binding (operation, exact key, the hint epoch observed
   before the reads, producer lifetime, durable pins) is modelled by
-  `formal/container-keying/PrincipalRecoveryReuse.tla`. Could any part of it
+  `formal/tla/container-keying/PrincipalRecoveryReuse.tla`. Could any part of it
   span operations without weakening the lifetime and dependency checks the
   acceptance document protects?
 - Writer projections cite manifest bundles by hash (#2535), but policy

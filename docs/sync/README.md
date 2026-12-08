@@ -49,7 +49,7 @@ start with the [protocol specification](../protocol-specification.md),
 
 ## Related references
 
-- [Formal document-sync models](../../formal/document-sync/README.md)
+- [Formal document-sync models](../../formal/tla/document-sync/README.md)
 - [Client SDK runtime behavior](../developer/client-sdk/runtime-behavior.md)
 - [API request cost](../developer/api/api-request-cost.md) and
   [realtime hint privacy](../developer/api/realtime-hints.md)

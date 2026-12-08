@@ -1,1 +1,1 @@
-formal/alpha/Alpha.tla|formal/missing/Missing.cfg
+formal/tla/alpha/Alpha.tla|formal/tla/missing/Missing.cfg

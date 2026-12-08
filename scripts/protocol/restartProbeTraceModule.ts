@@ -10,7 +10,7 @@
 import { ProjectionError, projectionFail } from "./traceProjectionRunner";
 
 export const RESTART_PROBE_MODEL_PATH =
-  "formal/document-sync/RestartProbeConvergence.tla";
+  "formal/tla/document-sync/RestartProbeConvergence.tla";
 export const OBSERVABLE_VARIABLES = ["probeRequested"];
 
 export interface RestartProbeTraceStep {

@@ -1,7 +1,7 @@
 import type { NegativeControl } from "./protocolNegativeControlTypes";
 
-const MODULE = "formal/local-trust/ContainerCreateAdoption.tla";
-const CONFIG = "formal/local-trust/ContainerCreateAdoption.cfg";
+const MODULE = "formal/tla/local-trust/ContainerCreateAdoption.tla";
+const CONFIG = "formal/tla/local-trust/ContainerCreateAdoption.cfg";
 
 export const CONTAINER_ADOPTION_NEGATIVE_CONTROLS: readonly NegativeControl[] =
   [

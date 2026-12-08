@@ -65,7 +65,7 @@ revision; scrutinize them first (read their diffs with `git show <sha>`):
 
 Read the coordinator's compact baseline at <BASELINE_FILE>, then the exact
 sections of docs/security-guarantees/, formal/README.md, the model index
-formal/models.md, and model docs relevant to your work item. The baseline
+formal/tla/models.md, and model docs relevant to your work item. The baseline
 provides source references, not proof that the code meets a guarantee. Do not
 reload the whole issue history or all slice/model documents. Claims the code
 does not implement are findings.

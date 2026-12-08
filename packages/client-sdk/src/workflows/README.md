@@ -128,7 +128,7 @@ seconds. Its replay verifies the folder's writer projection first; when the
 verified head already sits under the destination, it settles the intent from
 that head and posts nothing, so a lost response costs no second key rotation
 and does not wait for a reload.
-[`formal/local-trust/ContainerMoveReplay.tla`][file-1] models the replay.
+[`formal/tla/local-trust/ContainerMoveReplay.tla`][file-1] models the replay.
 
 Custom hosts that construct a container-contents store directly must pair
 `createContainerContentsStoreWorkflowRuntime(...)` with a
@@ -626,4 +626,4 @@ moves. Refusal state surfaces through `PendingWriteQueueItem` (`category`,
 `cancelContainerMove`, `discardBlockedContainerCreate`, and
 `copyDocumentToContainer`).
 
-[file-1]: ../../../../formal/local-trust/ContainerMoveReplay.tla
+[file-1]: ../../../../formal/tla/local-trust/ContainerMoveReplay.tla

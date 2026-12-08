@@ -35,7 +35,7 @@ database and protocol audit proposals across `#3507`, `#3515`, `#3518`, `#3519`,
   - Keep `bumpMetadataSyncSeq` for uncounted hints and startup restores only;
     re-read `owedRead` after `syncContainerMetadataState` saves its cursor,
     settle when `settledFrontierCount >= advertisedUpdateCount`
-    (`formal/document-sync/MetadataListingConvergence.tla`), and guard signal
+    (`formal/tla/document-sync/MetadataListingConvergence.tla`), and guard signal
     settlement with `metadataListingDebtSeqById` across async SQLite persistence.
   - Thread `policyOperation` into `verifiedDestination` warmers.
   - Declined piggybacking explicit `store.refresh()` onto an already-started
@@ -291,7 +291,7 @@ database and protocol audit proposals across `#3507`, `#3515`, `#3518`, `#3519`,
   `POST /containers/documents/query` settle `document_lane_revalidations` rows
   written concurrently by the initial `parent-lanes/query` crawl.
 - **Why declined**: Violates `SettleOnlyIfUnchanged` (`LaneEvidenceRetained`) in
-  `formal/document-sync/DocumentLanePolling.tla`: a document listing whose
+  `formal/tla/document-sync/DocumentLanePolling.tla`: a document listing whose
   snapshot predates a peer write served in `parent-lanes/query` would clear the
   crawl's durable debt after the parent watermark already passed the row.
 

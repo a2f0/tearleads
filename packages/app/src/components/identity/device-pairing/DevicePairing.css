@@ -1,24 +1,148 @@
+.device-pairing-sas-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2xs);
+  align-self: stretch;
+  padding: var(--space-sm) var(--space-md);
+  border: var(--border-width) solid var(--color-dark);
+  border-radius: var(--app-radius-control);
+  background: var(--emphasis-surface);
+  color: var(--emphasis-text);
+  text-align: center;
+}
+
+.device-pairing-sas-label {
+  font-size: var(--font-size-xs);
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  opacity: 0.8;
+}
+
 .device-pairing-sas {
   font-family: var(--font-mono, ui-monospace, monospace);
   font-size: 1.5rem;
   font-weight: 700;
   letter-spacing: 0.14em;
   text-align: center;
-  padding: 0.5rem 0.75rem;
+  line-height: 1.25;
+}
+
+.device-pairing-fingerprint {
+  display: block;
+  align-self: stretch;
+  padding: var(--space-xs) var(--space-sm);
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: var(--font-size-sm);
+  letter-spacing: 0.04em;
+  text-align: center;
 }
 
 .device-pairing-initiator {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 0.75rem;
+  gap: var(--space-sm);
+  width: 100%;
 }
 
+/* White quiet zone required for QR scanners on Dark and Dusk surfaces. */
 .device-pairing-qr {
-  width: 220px;
-  height: 220px;
-  max-width: 100%;
-  border-radius: 0.5rem;
+  display: block;
+  width: min(13.75rem, 100%);
+  height: auto;
+  aspect-ratio: 1;
+  box-sizing: border-box;
+  border: var(--border);
+  border-radius: var(--app-radius-control);
   background: #fff;
-  padding: 0.5rem;
+  padding: var(--space-xs);
+}
+
+.device-pairing-live-status {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-xs);
+  font-size: var(--font-size-sm);
+  color: var(--color-dark);
+  opacity: var(--opacity-muted);
+}
+
+.device-pairing-live-spinner {
+  width: 0.875rem;
+  height: 0.875rem;
+  box-sizing: border-box;
+  border: 2px solid color-mix(in srgb, currentColor 25%, transparent);
+  border-top-color: currentColor;
+  border-radius: 50%;
+  flex: 0 0 auto;
+  animation: device-pairing-spin 0.9s linear infinite;
+}
+
+.device-pairing-code-row {
+  display: flex;
+  align-items: stretch;
+  gap: var(--space-xs);
+  width: 100%;
+}
+
+.device-pairing-code-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: var(--font-size-xs);
+}
+
+.device-pairing-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-xs) var(--space-sm);
+}
+
+.device-pairing-success {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-sm);
+  padding-block: var(--space-sm);
+  text-align: center;
+}
+
+.device-pairing-success-icon {
+  display: inline-flex;
+  color: var(--color-dark);
+}
+
+.device-pairing-success h2,
+.device-pairing-success h3 {
+  margin: 0;
+  font-size: var(--font-size-md);
+}
+
+.device-pairing-step-heading {
+  margin: 0;
+  font-size: var(--font-size-md);
+}
+
+.device-pairing-description {
+  margin: 0;
+  font-size: var(--font-size-sm);
+  line-height: 1.45;
+  opacity: var(--opacity-muted);
+}
+
+@keyframes device-pairing-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .device-pairing-live-spinner {
+    animation-duration: 2.4s;
+  }
 }

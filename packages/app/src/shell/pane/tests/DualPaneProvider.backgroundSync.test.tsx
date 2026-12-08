@@ -89,6 +89,16 @@ function describeDocuments(documents: readonly PeerFolderDocument[]): string {
   return JSON.stringify(documents.map((document) => document.title));
 }
 
+async function remoteContactDocumentIds(
+  sdk: Tearleads | undefined,
+): Promise<string[]> {
+  if (!sdk) return [];
+  const contacts = await sdk.documents.list({ documentKind: "contact" });
+  return (contacts?.rows ?? [])
+    .map((row) => row.documentId)
+    .filter((documentId): documentId is string => documentId !== null);
+}
+
 async function settleSync(): Promise<boolean> {
   return settleAppTestRuntimeInAct({
     apiQuietMs: POST_SHARE_NETWORK_IDLE_QUIET_MS,
@@ -194,6 +204,10 @@ test(
     const founderUserId = getPaneUserId(seedSessionPane);
     const memberUserId = getPaneUserId(browserPane);
     const memberLink = await createPeerIdentityLink(memberUserId);
+    const founderContactDocumentIds = await remoteContactDocumentIds(
+      sdks.get("left"),
+    );
+    expect(founderContactDocumentIds.length).toBeGreaterThanOrEqual(2);
 
     // Switch the right pane to the same founder identity (matching a browser
     // session running alongside a CLI `tearleads seed --roster` session).
@@ -217,6 +231,23 @@ test(
           ?.querySelector("td")
           ?.textContent?.trim() === "connected",
       "Browser pane websocket did not reconnect after identity restore.",
+      SYNC_TIMEOUT_MS,
+    );
+    // Finish the restored session's initial background catch-up (including the
+    // founder's own roster profile and self-contact) before mutating the org
+    // policy from the first session.
+    let restoredContactDocumentIds: string[] = [];
+    await waitForCondition(
+      async () => {
+        restoredContactDocumentIds = await remoteContactDocumentIds(
+          sdks.get("right"),
+        );
+        return founderContactDocumentIds.every((documentId) =>
+          restoredContactDocumentIds.includes(documentId),
+        );
+      },
+      () =>
+        `Browser pane did not pull founder contacts after restore. expected=${JSON.stringify(founderContactDocumentIds)} actual=${JSON.stringify(restoredContactDocumentIds)}`,
       SYNC_TIMEOUT_MS,
     );
     expect(await settleSync()).toBe(true);

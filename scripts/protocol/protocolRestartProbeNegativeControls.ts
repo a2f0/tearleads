@@ -1,7 +1,9 @@
 import type { NegativeControl } from "./protocolNegativeControlTypes";
 
-const RESTART_PROBE_MODULE = "formal/document-sync/RestartProbeConvergence.tla";
-const RESTART_PROBE_CONFIG = "formal/document-sync/RestartProbeConvergence.cfg";
+const RESTART_PROBE_MODULE =
+  "formal/tla/document-sync/RestartProbeConvergence.tla";
+const RESTART_PROBE_CONFIG =
+  "formal/tla/document-sync/RestartProbeConvergence.cfg";
 
 export const RESTART_PROBE_NEGATIVE_CONTROLS: readonly NegativeControl[] = [
   {

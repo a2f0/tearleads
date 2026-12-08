@@ -120,7 +120,7 @@ advancing `contentKeyEpoch` by one and submitting a writer-signed
 `contentKeyBundle` with a write-once `predecessorBridge`, a fixed-width
 `sealedKeyring` covering prior epochs (`1 .. e - 1`), and ML-KEM-1024 wraps for
 every remaining linked container's verified current KEK public key
-([DocumentKeyringReachability](../../formal/document-sync/DocumentKeyringReachability.md)).
+([DocumentKeyringReachability](../../formal/tla/document-sync/DocumentKeyringReachability.md)).
 No rotation baseline or empty-frontier proof is required. A link adds a
 container at the current `contentKeyEpoch` (wrapping the active DEK to the new
 target's KEK public key) without advancing the epoch whenever the stored

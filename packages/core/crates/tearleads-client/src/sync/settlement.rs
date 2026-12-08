@@ -1,7 +1,7 @@
 //! Outgoing update settlement and bounded re-arm guard.
 //!
-//! Aligned with `formal/document-sync/OutgoingQueueMerge.tla` and
-//! `formal/document-sync/DeferredTailSettlement.tla`.
+//! Aligned with `formal/tla/document-sync/OutgoingQueueMerge.tla` and
+//! `formal/tla/document-sync/DeferredTailSettlement.tla`.
 //!
 //! Termination argument:
 //! - Settling at least one update strictly shrinks the finite pending pool, so

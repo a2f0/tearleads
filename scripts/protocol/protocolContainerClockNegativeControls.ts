@@ -1,7 +1,7 @@
 import type { NegativeControl } from "./protocolNegativeControlTypes";
 
-const MODULE = "formal/local-trust/ContainerClockDiscipline.tla";
-const CONFIG = "formal/local-trust/ContainerClockDiscipline.cfg";
+const MODULE = "formal/tla/local-trust/ContainerClockDiscipline.tla";
+const CONFIG = "formal/tla/local-trust/ContainerClockDiscipline.cfg";
 
 export const CONTAINER_CLOCK_NEGATIVE_CONTROLS: readonly NegativeControl[] = [
   {

@@ -1,1 +1,1 @@
-formal/alpha/Alpha.tla|formal/alpha/Alpha.cfg|formal/zeta/Zeta.cfg
+formal/tla/alpha/Alpha.tla|formal/tla/alpha/Alpha.cfg|formal/tla/zeta/Zeta.cfg

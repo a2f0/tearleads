@@ -128,8 +128,8 @@ dependency must be published too.
   `DATABASE_URL`).
 - Run `bun run lint:architecture`, `bun run lint:source-shape -- --staged`,
   and `bun run check:fast`. Run `bun run lint:formal-maps` when a renamed or
-  removed function appears in a `formal/` abstraction map, and update the map
-  in the same change.
+  removed function appears in a `formal/tla/` abstraction map, and update the
+  map in the same change.
 - Report what moved, what deliberately stayed and why, any public option
   renames, any keying or ordering change with the test that pins it, and the
   next seam with its evidence.

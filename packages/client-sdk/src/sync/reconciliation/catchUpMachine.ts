@@ -4,7 +4,7 @@ import { getRustSyncClient } from "../../data/shared/rustClient";
 /**
  * Where the catch-up after an acknowledged connection stands, backed by
  * `tearleads-client` (`ClientSyncService.TransitionCatchUp`) and aligned with
- * `formal/document-sync/CatchUpCoordination.tla`.
+ * `formal/tla/document-sync/CatchUpCoordination.tla`.
  */
 export interface CatchUpWait {
   /** Ends the wait at once, as when the service stops. */

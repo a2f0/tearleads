@@ -1,5 +1,5 @@
 //! Sans-I/O catch-up state machine aligned with
-//! `formal/document-sync/CatchUpCoordination.tla`.
+//! `formal/tla/document-sync/CatchUpCoordination.tla`.
 //!
 //! Deferral & vouching invariants:
 //! - Only lanes known at the acknowledgement wait during `awaitingCrawl` /

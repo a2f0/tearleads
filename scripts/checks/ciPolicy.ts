@@ -89,7 +89,7 @@ export function ciScopes(
       common ||
       paths.includes("scripts/lib/checkRoot.ts") ||
       paths.some((path) =>
-        /^(formal\/lean\/|scripts\/protocol\/(generateTransparencyVectors|leanTools)\.ts$)/.test(
+        /^(formal\/lean\/|scripts\/protocol\/(generateProtocolProofVectors|leanTools)\.ts$)/.test(
           path,
         ),
       ),

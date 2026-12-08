@@ -10,9 +10,9 @@
  * output of the checks, such as a CI job log.
  */
 
-export const MODEL_DURATIONS_PATH = "formal/protocol-model-durations.txt";
+export const MODEL_DURATIONS_PATH = "formal/tla/protocol-model-durations.txt";
 export const CONTROL_DURATIONS_PATH =
-  "formal/protocol-negative-control-durations.txt";
+  "formal/tla/protocol-negative-control-durations.txt";
 
 /** Seconds by key; throws on a malformed line or a repeated key. */
 export function parseTlcDurations(

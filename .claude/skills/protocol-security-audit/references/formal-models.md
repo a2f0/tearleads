@@ -12,11 +12,11 @@ bounds, and their assumptions and mappings to production must also be audited.
 ## Audit existing coverage
 
 Use the saved baseline from `formal/README.md` and the model index
-`formal/models.md`, and read the documentation of modules assigned to this
+`formal/tla/models.md`, and read the documentation of modules assigned to this
 batch. Inventory all models within the requested audit scope in the coverage
 ledger, including those unrelated to a candidate; assign each to one work item
 and queue any that do not fit the current batch. Review the actual `.tla` and
-`.cfg` files, registered configurations in `formal/protocol-models.txt`,
+`.cfg` files, registered configurations in `formal/tla/protocol-models.txt`,
 negative controls in `scripts/protocol/protocolNegativeControls.ts`, and trace
 projections.
 
@@ -34,7 +34,7 @@ projections.
 
 Defects that earlier audits found, worth checking on every model:
 
-- A negative control named in `formal/models.md` or a model `.md` but missing
+- A negative control named in `formal/tla/models.md` or a model `.md` but missing
   from every `scripts/protocol/*NegativeControls.ts` registry.
 - A module with no registered negative control at all.
 - Invariants that restate an action's own guard, or hold by `TypeOK`, so they
@@ -117,10 +117,10 @@ or propose a new module if none fits:
 
 | Finding shape | Module |
 | --- | --- |
-| Client refusal rule that honest data can trigger | `formal/container-keying/NoBrickedDevice.tla` |
-| Grant subject or roster scope | `formal/container-keying/ContainerGrantScope.tla` |
-| KEK, keyring, or wrap recovery | `formal/container-keying/KeyringReachability.tla` |
-| Document sync, baseline, unlink, or tail settlement | the matching module in `formal/document-sync/` |
+| Client refusal rule that honest data can trigger | `formal/tla/container-keying/NoBrickedDevice.tla` |
+| Grant subject or roster scope | `formal/tla/container-keying/ContainerGrantScope.tla` |
+| KEK, keyring, or wrap recovery | `formal/tla/container-keying/KeyringReachability.tla` |
+| Document sync, baseline, unlink, or tail settlement | the matching module in `formal/tla/document-sync/` |
 | Nothing fits | propose a new module beside the closest existing one |
 
 Describe the recommendation in the report, without implementing it:

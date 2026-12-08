@@ -85,7 +85,7 @@ Every wait has a bound:
 
 If a forced rollback cannot leave the transaction, the worker closes the
 database and every connection opens it again.
-[`TransactionLease.tla`](../../formal/local-trust/TransactionLease.tla)
+[`TransactionLease.tla`](../../formal/tla/local-trust/TransactionLease.tla)
 models the lease.
 
 Persistence is opt-in: `persistence` defaults to `"memory"`, and

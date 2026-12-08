@@ -11,8 +11,7 @@
   "tasks": {
     "//#check:protocol-models": {
       "inputs": [
-        "formal/**",
-        "!formal/lean/**",
+        "formal/tla/**",
         "scripts/checks/checkProtocolModels.sh",
         "scripts/checks/tlaToolsPin.sh",
         "scripts/checks/runCachedProtocolCheck.ts",
@@ -35,8 +34,7 @@
     },
     "//#check:protocol-negative-controls": {
       "inputs": [
-        "formal/**",
-        "!formal/lean/**",
+        "formal/tla/**",
         "scripts/protocol/**",
         "scripts/checks/tlaToolsPin.sh",
         "scripts/checks/runCachedProtocolCheck.ts",
@@ -52,7 +50,7 @@
       "inputs": [
         "formal/lean/**",
         "!formal/lean/.lake/**",
-        "scripts/protocol/generateTransparencyVectors.ts",
+        "scripts/protocol/generateProtocolProofVectors.ts",
         "scripts/protocol/leanTools.ts",
         "scripts/lib/checkRoot.ts",
         ".mise.toml",
