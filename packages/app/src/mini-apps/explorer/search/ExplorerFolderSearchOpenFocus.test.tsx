@@ -6,6 +6,7 @@ import {
   createDeferredDocumentQueries,
   renderContainerDetail,
 } from "../../../../test/helpers/explorer/containerDetailFixtures";
+import { OPEN_SEARCH_FOCUS_WAIT_MS } from "../../shared/search/useOpenSearchFocus";
 import {
   type ExplorerAutoFocusEvent,
   OPENING_EXPLORER_AUTO_FOCUS_STATE,
@@ -14,7 +15,6 @@ import {
 import { useExplorerDetailAutoFocus } from "../detail/useExplorerDetailAutoFocus";
 import { EXPLORER_LABELS } from "../labels";
 import type { ExplorerFolderState } from "../shared/ExplorerFolderStatus";
-import { OPEN_SEARCH_FOCUS_WAIT_MS } from "./useExplorerOpenSearchFocus";
 
 afterEach(() => {
   cleanup();

@@ -10,6 +10,11 @@ import {
 } from "../../components/mini-app/MiniAppLayout";
 import { useTearleadsRuntime } from "../../providers/sdk/TearleadsProvider";
 import { SystemBootstrapGate } from "../shared/gates/SystemBootstrapGate";
+import {
+  type OpenSearchFocusRequest,
+  useOpenSearchFocus,
+  useOpenSearchFocusRequest,
+} from "../shared/search/useOpenSearchFocus";
 import { CalendarOverlays } from "./CalendarOverlays";
 import {
   type CalendarDateContextMenuHandler,
@@ -309,7 +314,11 @@ function CalendarMainPanel(params: {
   );
 }
 
-function CalendarContent() {
+function CalendarContent({
+  openSearchFocus,
+}: {
+  readonly openSearchFocus: OpenSearchFocusRequest;
+}) {
   const controller = useCalendarController();
   const {
     anchorDate,
@@ -322,6 +331,7 @@ function CalendarContent() {
   } = controller;
   const hasWritableCalendar = controller.writableCalendars.length > 0;
   const canCreateCalendar = controller.writableFolderOptions.length > 0;
+  useOpenSearchFocus(search.searchInputRef, openSearchFocus);
   const { closeContextMenu, contextMenu, handleDateContextMenu } =
     useCalendarContextMenu();
   const modalActions = useCalendarModalActions({
@@ -388,17 +398,26 @@ function CalendarContent() {
   );
 }
 
-function CalendarScopeBoundary() {
+function CalendarScopeBoundary({
+  openSearchFocus,
+}: {
+  readonly openSearchFocus: OpenSearchFocusRequest;
+}) {
   const {
     state: { domainScope },
   } = useTearleadsRuntime();
-  return <CalendarContent key={domainScope.id} />;
+  return (
+    <CalendarContent key={domainScope.id} openSearchFocus={openSearchFocus} />
+  );
 }
 
 export function Calendar() {
+  // Asked here, above the setup gate: the search box takes focus once, as
+  // Calendar opens, like Explorer's folder search.
+  const openSearchFocus = useOpenSearchFocusRequest();
   return (
     <SystemBootstrapGate message="Setting up your calendar">
-      <CalendarScopeBoundary />
+      <CalendarScopeBoundary openSearchFocus={openSearchFocus} />
     </SystemBootstrapGate>
   );
 }
