@@ -22,6 +22,15 @@ export {
   TargetPlatform,
 } from "./generated/tearleads/client/v1/engine_pb";
 export {
+  type ClientPersistenceServiceClient,
+  createClientPersistenceServiceClient,
+} from "./generated/tearleads/client/v1/persistence_client";
+export {
+  DatabaseFailureKind as CoreDatabaseFailureKind,
+  LocalSchemaStatus,
+  SearchMatchField as CoreSearchMatchField,
+} from "./generated/tearleads/client/v1/persistence_pb";
+export {
   type ClientSyncServiceClient,
   createClientSyncServiceClient,
 } from "./generated/tearleads/client/v1/sync_client";

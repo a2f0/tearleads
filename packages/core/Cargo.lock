@@ -828,6 +828,7 @@ dependencies = [
  "tearleads-core",
  "tearleads-proto",
  "thiserror",
+ "unicode-normalization",
 ]
 
 [[package]]
