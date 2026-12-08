@@ -38,7 +38,7 @@ import type {
  * Bounded streaming helpers for principal-policy entries whose projections or
  * grants exceed a single 512 KiB keying request. All validation, canonical
  * ordering, and hashing execute inside `@tearleads/core` via
- * `StepPrincipalPolicy`.
+ * `StepPrincipalPolicy`, returning core-owned opaque carry and summary handles.
  */
 
 const RUN_TEXT_BUDGET = 384 * 1024;
@@ -54,14 +54,10 @@ export const STEP_BOUND = {
     ),
 };
 
-interface StepSummary {
-  readonly refused?: unknown;
-}
-
 interface StepResult {
   readonly order?: readonly number[];
-  readonly carry?: Record<string, unknown>;
-  readonly summary?: StepSummary;
+  readonly carry?: string;
+  readonly summary?: string;
   readonly matchedAdmins?: readonly string[];
 }
 
@@ -95,19 +91,15 @@ export function parseStepResult(raw: string): StepResult {
   const parsedAdmins = parseStringList(matchedAdmins);
   return {
     ...(parsedOrder !== undefined ? { order: parsedOrder } : {}),
-    ...(isObject(carry) ? { carry } : {}),
-    ...(isObject(summary) ? { summary } : {}),
+    ...(typeof carry === "string" ? { carry } : {}),
+    ...(typeof summary === "string" ? { summary } : {}),
     ...(parsedAdmins !== undefined ? { matchedAdmins: parsedAdmins } : {}),
   };
 }
 
-export function runPolicyStep(
-  payload: unknown,
-  publicKeys: Uint8Array[] = [],
-): StepResult {
+export function runPolicyStep(payload: unknown): StepResult {
   const { outcome } = principalKeyingClient.stepPrincipalPolicy({
     input: encodeArtifactJson(payload, STEP_BOUND),
-    publicKeys,
   });
   if (outcome.case !== "json") {
     return throwCoreRefusal(
@@ -145,11 +137,15 @@ export function sortByKey<T, P>(
   return keyed;
 }
 
-export function nextChunk<T>(
+export function nextChunkOrNull<T>(
   rest: readonly { readonly item: T; readonly weight: number }[],
   maxCount: number,
   buildPayload: (items: readonly T[], more: boolean) => unknown,
-): { readonly items: T[]; readonly more: boolean; readonly payload: unknown } {
+): {
+  readonly items: T[];
+  readonly more: boolean;
+  readonly payload: unknown;
+} | null {
   let limit = 0;
   let weight = 0;
   while (limit < rest.length && limit < maxCount) {
@@ -172,7 +168,17 @@ export function nextChunk<T>(
     }
     if (count === 1) break;
   }
-  return STEP_BOUND.refuseOversize();
+  return null;
+}
+
+export function nextChunk<T>(
+  rest: readonly { readonly item: T; readonly weight: number }[],
+  maxCount: number,
+  buildPayload: (items: readonly T[], more: boolean) => unknown,
+): { readonly items: T[]; readonly more: boolean; readonly payload: unknown } {
+  return (
+    nextChunkOrNull(rest, maxCount, buildPayload) ?? STEP_BOUND.refuseOversize()
+  );
 }
 
 export function wellFormedUnique(values: readonly unknown[]): string[] {
@@ -189,11 +195,20 @@ export function wellFormedUnique(values: readonly unknown[]): string[] {
   return [...seen];
 }
 
-export function requireSummary(result: StepResult, label: string): StepSummary {
+export function requireSummary(result: StepResult, label: string): string {
   if (!result.summary) {
-    throw new Error(`@tearleads/core omitted ${label} summary`);
+    throw new Error(`@tearleads/core omitted ${label} summary handle`);
   }
   return result.summary;
+}
+
+function appendOrdered<T>(
+  target: T[],
+  items: readonly T[],
+  order: readonly number[] | undefined,
+): void {
+  if (!order) return;
+  for (const item of ordered(items, order)) target.push(item);
 }
 
 function streamOrderedCollection<T>(
@@ -202,7 +217,7 @@ function streamOrderedCollection<T>(
   pickItem: (item: T) => T,
   keyOf: (item: T) => unknown,
   queryAdminUserIds?: readonly string[],
-): { readonly summary: StepSummary; readonly normalized: T[] } {
+): { readonly summary: string; readonly normalized: T[] } {
   const extra =
     kind === "projection" ? { queryAdminUserIds: queryAdminUserIds ?? [] } : {};
   if (!Array.isArray(items) || items.length === 0) {
@@ -210,7 +225,7 @@ function streamOrderedCollection<T>(
     return { summary: requireSummary(res, kind), normalized: [] };
   }
   let rest = sortByKey(items, pickItem, keyOf);
-  let carry: Record<string, unknown> | undefined;
+  let carry: string | undefined;
   const normalized: T[] = [];
   while (rest.length > 0) {
     const chunk = nextChunk(rest, SMALL_RUN_COUNT, (chunkItems, more) => ({
@@ -221,17 +236,14 @@ function streamOrderedCollection<T>(
       more,
     }));
     const res = runPolicyStep(chunk.payload);
-    if (res.summary && res.summary.refused !== undefined) {
-      return { summary: res.summary, normalized: [] };
+    appendOrdered(normalized, chunk.items, res.order);
+    if (res.summary !== undefined) {
+      return { summary: res.summary, normalized };
     }
-    if (!res.order) {
-      throw new Error(`@tearleads/core omitted ${kind} chunk order`);
+    if (!res.order || !res.carry) {
+      throw new Error(`@tearleads/core omitted ${kind} chunk order or carry`);
     }
-    for (const item of ordered(chunk.items, res.order)) normalized.push(item);
     rest = rest.slice(chunk.items.length);
-    if (!chunk.more) {
-      return { summary: requireSummary(res, kind), normalized };
-    }
     carry = res.carry;
   }
   throw new Error(`@tearleads/core did not finalize ${kind} stream`);
@@ -305,7 +317,7 @@ function crossStateForStream(
   return { ...unsigned, stateHash, signature: state.signature };
 }
 
-/** A chain entry prepared for Rust, either inline or with detached summaries. */
+/** A chain entry prepared for Rust, either inline or with detached handles. */
 export interface StreamedPolicyEntry {
   readonly crossed: unknown;
   readonly state: PrincipalPolicySignedState | undefined;

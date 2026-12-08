@@ -8,6 +8,9 @@ use super::super::{
     PrincipalStateMember,
 };
 use super::same_number;
+use super::stream_store::{
+    DetachedProjectionSummary, take_detached_grants, take_detached_projection,
+};
 use crate::encode_lower_hex;
 use crate::hash::sha256_bytes;
 use crate::keying::{
@@ -82,7 +85,7 @@ pub struct PolicyChainEntry<'t> {
     /// Total member count (`projection.len()` inline, or from detached summary).
     pub member_count: usize,
     /// Matched admin user IDs when projection crossed detached (`None` inline).
-    pub detached_admins: Option<Vec<&'t str>>,
+    pub detached_admins: Option<Vec<String>>,
     /// Whether grants crossed as a detached summary.
     pub grants_detached: bool,
 }
@@ -92,7 +95,7 @@ impl PolicyChainEntry<'_> {
     #[must_use]
     pub fn is_admin(&self, user_id: &str) -> bool {
         match &self.detached_admins {
-            Some(admins) => admins.contains(&user_id),
+            Some(admins) => admins.iter().any(|admin| admin == user_id),
             None => self
                 .projection
                 .iter()
@@ -178,73 +181,10 @@ fn normalized(
     }
 }
 
-/// `normalizePrincipalPolicyStateChainEntry`: the entry, once its state
-/// hashes to the hash it is given with and commits to its projection and its
-/// grants.
-///
-/// # Errors
-///
-/// In the order the TypeScript checks: the refusal of the projection's
-/// normalizer; the refusal of the state's; `hash_mismatch` for a state that
-/// does not hash to its `stateHash`; a plain `Error` for a member given
-/// twice; `hash_mismatch` or `invalid_shape` for a projection the state does
-/// not commit to; `invalid_shape`, with the message of the normalizer's
-/// refusal, for grants that are not grants; and `hash_mismatch` or
-/// `invalid_shape` for grants the state does not commit to.
-struct DetachedProjection<'t> {
-    projection_root: &'t str,
-    membership_root: &'t str,
-    member_count: usize,
-    duplicate_seen: bool,
-    matched_admins: Vec<&'t str>,
-}
-
-fn read_detached_count(value: JsValue<'_>, label: &str) -> KeyingResult<usize> {
-    let count = super::stream::read_u32(value, label).map_err(|_| KeyingRefusal::error(label))?;
-    usize::try_from(count).map_err(|_| KeyingRefusal::error(label))
-}
-
-fn read_detached_projection(value: JsValue<'_>) -> KeyingResult<DetachedProjection<'_>> {
-    let Some(record) = value.as_record() else {
-        return refuse_error("detached projection summary must be an object");
-    };
-    let (Some(projection_root), Some(membership_root)) = (
-        record.get("projectionRoot").well_formed_str(),
-        record.get("membershipRoot").well_formed_str(),
-    ) else {
-        return refuse_error("detached projection summary roots are required");
-    };
-    let member_count = read_detached_count(
-        record.get("memberCount"),
-        "detached projection memberCount is invalid",
-    )?;
-    let duplicate_seen = record.get("duplicateSeen").is_truthy();
-    let matched_admins = record
-        .get("matchedAdmins")
-        .as_array()
-        .map(|list| {
-            list.iter()
-                .map(|item| {
-                    item.well_formed_str()
-                        .ok_or_else(|| KeyingRefusal::error("detached admin id must be text"))
-                })
-                .collect::<KeyingResult<Vec<_>>>()
-        })
-        .transpose()?
-        .unwrap_or_default();
-    Ok(DetachedProjection {
-        projection_root,
-        membership_root,
-        member_count,
-        duplicate_seen,
-        matched_admins,
-    })
-}
-
 fn check_detached_projection(
     kind: PrincipalCollectionKind,
     state: &PrincipalState<'_>,
-    detached: &DetachedProjection<'_>,
+    detached: &DetachedProjectionSummary,
 ) -> KeyingResult<()> {
     if detached.duplicate_seen {
         return Err(kind.duplicate());
@@ -265,19 +205,12 @@ fn check_detached_projection(
 }
 
 fn check_detached_grants(state: &PrincipalState<'_>, value: JsValue<'_>) -> KeyingResult<()> {
-    let Some(record) = value.as_record() else {
-        return refuse_error("detached grants summary must be an object");
+    let (grant_root, grant_count) = match take_detached_grants(value)? {
+        Ok(summary) => summary,
+        Err(refusal) => {
+            return refuse(KeyingVerificationCode::InvalidShape, refusal.message);
+        }
     };
-    if let Some(message) = record.get("refused").well_formed_str() {
-        return refuse(KeyingVerificationCode::InvalidShape, message);
-    }
-    let Some(grant_root) = record.get("grantRoot").well_formed_str() else {
-        return refuse_error("detached grants summary root is required");
-    };
-    let grant_count = read_detached_count(
-        record.get("grantCount"),
-        "detached grants grantCount is invalid",
-    )?;
     if grant_root != state.grant_root {
         return mismatch("principal policy grant root does not match grant projection");
     }
@@ -292,7 +225,7 @@ fn check_detached_grants(state: &PrincipalState<'_>, value: JsValue<'_>) -> Keyi
 
 /// `normalizePrincipalPolicyStateChainEntry`: the entry, once its state
 /// hashes to the hash it is given with and commits to its projection and its
-/// grants (inline or detached).
+/// grants (inline or core-authenticated detached handle).
 ///
 /// # Errors
 ///
@@ -305,7 +238,7 @@ pub fn normalize_policy_chain_entry(
     let projection_kind = PrincipalCollectionKind::Projection;
     let (inline_projection, detached_projection) = if let Some(detached) = input.detached_projection
     {
-        (None, Some(read_detached_projection(detached)?))
+        (None, Some(take_detached_projection(detached)?))
     } else {
         (
             Some(normalized(projection_kind, input.projection, false)?),

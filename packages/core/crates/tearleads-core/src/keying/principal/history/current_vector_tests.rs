@@ -52,7 +52,7 @@ fn artifacts(current: JsRecord<'_>) -> PolicyCurrentArtifacts<'_, '_> {
         payload_ciphertext: payload
             .and_then(|payload| payload.get("ciphertext").well_formed_str())
             .map(str::as_bytes),
-        payload_ciphertext_hash: None,
+        detached_payload_hash: None,
         member_envelopes: current.get("currentMemberEnvelopes"),
     }
 }

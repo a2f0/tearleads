@@ -1,23 +1,22 @@
 //! Bounded streaming primitives for oversized principal-policy artifacts:
-//! projections, grants, member envelopes, and external authorities.
+//! projections, grants, member envelopes, payloads, and external authorities.
 //!
-//! Dispatched through the single `StepPrincipalPolicy` RPC by `input.kind` so
-//! oversized collections verify in Rust without duplicating verification logic
-//! in TypeScript or adding per-step protobuf message overhead.
+//! Dispatched through the single `StepPrincipalPolicy` RPC by `input.kind`.
+//! Carries and finalized detached summaries live in [`super::stream_store`].
 
 use std::borrow::Cow;
 
 use super::super::PrincipalStateMember;
 use super::super::collection::{RunError, normalize_run, out_of_order, write_items};
-use super::super::items::{Normalized, PrincipalCollectionKind};
-use super::same_number;
-use crate::canonical::CanonicalJson;
-use crate::hash::{
-    SHA256_STREAM_STATE_LEN, sha256_bytes, sha256_stream_finalize, sha256_stream_update,
+use super::super::items::Normalized;
+use super::stream_store::{
+    CarryState, CollectionStep, DetachedProjectionSummary, DetachedSummary, insert_carry,
+    insert_summary, parse_handle_id, take_carry,
 };
+use crate::canonical::CanonicalJson;
+use crate::hash::{sha256_bytes, sha256_stream_finalize, sha256_stream_update};
 use crate::keying::{
-    JsRecord, JsType, JsValue, KeyingRefusal, KeyingResult, KeyingVerificationCode, Obligations,
-    refuse,
+    JsRecord, JsType, JsValue, KeyingRefusal, KeyingResult, KeyingVerificationCode, refuse,
 };
 use crate::{CoreError, encode_lower_hex};
 
@@ -29,8 +28,8 @@ fn write_str(out: &mut String, text: &str) {
     CanonicalJson::String(Cow::Borrowed(text)).write_canonical(out);
 }
 
-fn push_u32(out: &mut String, mut value: u32) {
-    let mut digits = [b'0'; 10];
+fn push_u64(out: &mut String, mut value: u64) {
+    let mut digits = [b'0'; 20];
     let mut len = 0;
     loop {
         if let Some(slot) = digits.get_mut(len) {
@@ -61,61 +60,29 @@ fn write_strs(out: &mut String, list: &[&str]) {
 fn write_order(out: &mut String, order: &[usize]) -> Result<(), CoreError> {
     out.push('[');
     for (i, &pos) in order.iter().enumerate() {
-        let pos = u32::try_from(pos).map_err(|_| bad_step("order exceeds u32"))?;
+        let pos = u64::try_from(pos).map_err(|_| bad_step("order exceeds u64"))?;
         if i > 0 {
             out.push(',');
         }
-        push_u32(out, pos);
+        push_u64(out, pos);
     }
     out.push(']');
     Ok(())
 }
 
-fn decode_nibble(byte: u8) -> Option<u8> {
-    match byte {
-        b'0'..=b'9' => Some(byte - b'0'),
-        b'a'..=b'f' => Some(byte - b'a' + 10),
-        _ => None,
+fn format_handle_json(order: Option<&[usize]>, field: &str, id: u64) -> Result<String, CoreError> {
+    let mut out = String::from("{");
+    if let Some(order) = order {
+        out.push_str(r#""order":"#);
+        write_order(&mut out, order)?;
+        out.push(',');
     }
-}
-
-fn read_carry_state(carry: JsRecord<'_>, field: &str) -> Result<Vec<u8>, CoreError> {
-    let hex = carry
-        .get(field)
-        .well_formed_str()
-        .ok_or_else(|| bad_step("carry state required"))?;
-    let (pairs, rem) = hex.as_bytes().as_chunks::<2>();
-    if hex.len() != SHA256_STREAM_STATE_LEN * 2 || !rem.is_empty() {
-        return Err(bad_step("carry state hex"));
-    }
-    pairs
-        .iter()
-        .map(|&[hi, lo]| {
-            decode_nibble(hi)
-                .zip(decode_nibble(lo))
-                .map(|(h, l)| (h << 4) | l)
-                .ok_or_else(|| bad_step("carry state hex"))
-        })
-        .collect()
-}
-
-pub(super) fn read_u32(value: JsValue<'_>, label: &str) -> Result<u32, CoreError> {
-    let Some(number) = value.as_number() else {
-        return Err(bad_step(label));
-    };
-    if !number.is_finite()
-        || number < 0.0
-        || number > f64::from(u32::MAX)
-        || !same_number(number.trunc(), number)
-    {
-        return Err(bad_step(label));
-    }
-    #[expect(
-        clippy::cast_possible_truncation,
-        clippy::cast_sign_loss,
-        reason = "verified above"
-    )]
-    Ok(number as u32)
+    out.push('"');
+    out.push_str(field);
+    out.push_str(r#"":""#);
+    push_u64(&mut out, id);
+    out.push_str(r#""}"#);
+    Ok(out)
 }
 
 fn read_bool(value: JsValue<'_>) -> Result<bool, CoreError> {
@@ -141,215 +108,83 @@ fn read_string_list(value: JsValue<'_>) -> Result<Vec<&str>, CoreError> {
         .collect()
 }
 
-fn step_stream(
+fn step_stream_bytes(
     prev: Option<&[u8]>,
     items: &[Normalized<'_>],
     more: bool,
-) -> Result<String, CoreError> {
+) -> Result<(Option<Vec<u8>>, Option<String>), CoreError> {
     let mut text = String::from(if prev.is_none() { "[" } else { "" });
     write_items(&mut text, items, prev.is_none());
     if !more {
         text.push(']');
     }
     if more {
-        Ok(encode_lower_hex(&sha256_stream_update(
-            prev.unwrap_or(&[]),
-            text.as_bytes(),
-        )?))
+        let next = sha256_stream_update(prev.unwrap_or(&[]), text.as_bytes())?.to_vec();
+        Ok((Some(next), None))
     } else {
         let digest = match prev {
             None => sha256_bytes(text.as_bytes()),
             Some(state) => sha256_stream_finalize(state, text.as_bytes())?,
         };
-        Ok(encode_lower_hex(&digest))
+        Ok((None, Some(encode_lower_hex(&digest))))
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum CollectionStep {
-    Projection,
-    Grants,
-    MemberEnvelopes,
-}
-
-impl CollectionStep {
-    const fn kind(self) -> PrincipalCollectionKind {
-        match self {
-            Self::Projection => PrincipalCollectionKind::Projection,
-            Self::Grants => PrincipalCollectionKind::Grants,
-            Self::MemberEnvelopes => PrincipalCollectionKind::MemberEnvelopes,
-        }
-    }
-
-    const fn primary_carry_field(self) -> &'static str {
-        match self {
-            Self::Projection => "projectionState",
-            Self::Grants => "grantState",
-            Self::MemberEnvelopes => "envelopesState",
-        }
-    }
-
-    const fn secondary_carry_field(self) -> Option<&'static str> {
-        match self {
-            Self::Projection => Some("membershipState"),
-            Self::Grants => None,
-            Self::MemberEnvelopes => Some("membersState"),
-        }
-    }
-}
-
-#[derive(Default)]
-struct StepCarry<'t> {
+struct TakenCollectionCarry {
     primary: Option<Vec<u8>>,
     secondary: Option<Vec<u8>>,
-    after: Option<&'t str>,
-    count: u32,
+    after: Option<String>,
+    count: usize,
     dup: bool,
-    admins: Vec<&'t str>,
+    admins: Vec<String>,
 }
 
-fn read_step_carry(mode: CollectionStep, record: JsRecord<'_>) -> Result<StepCarry<'_>, CoreError> {
-    let carry_val = record.get("carry");
-    if carry_val.is_undefined() || carry_val.is_null() {
-        return Ok(StepCarry::default());
+fn take_collection_carry(
+    step: CollectionStep,
+    value: JsValue<'_>,
+) -> Result<TakenCollectionCarry, CoreError> {
+    if value.is_undefined() || value.is_null() {
+        return Ok(TakenCollectionCarry {
+            primary: None,
+            secondary: None,
+            after: None,
+            count: 0,
+            dup: false,
+            admins: Vec::new(),
+        });
     }
-    let carry = carry_val
-        .as_record()
-        .ok_or_else(|| bad_step("carry must be an object"))?;
-    let primary = read_carry_state(carry, mode.primary_carry_field())?;
-    let secondary = mode
-        .secondary_carry_field()
-        .map(|field| read_carry_state(carry, field))
-        .transpose()?;
-    let last_key = carry
-        .get("lastKey")
-        .well_formed_str()
-        .ok_or_else(|| bad_step("carry lastKey required"))?;
-    let count = if mode == CollectionStep::MemberEnvelopes {
-        0
-    } else {
-        read_u32(carry.get("count"), "carry count invalid")?
+    let id = parse_handle_id(value).ok_or_else(|| bad_step("invalid step carry handle"))?;
+    match take_carry(id) {
+        Some(CarryState::Collection {
+            mode,
+            primary,
+            secondary,
+            last_key,
+            count,
+            dup,
+            admins,
+        }) if mode == step => Ok(TakenCollectionCarry {
+            primary: Some(primary),
+            secondary,
+            after: Some(last_key),
+            count,
+            dup,
+            admins,
+        }),
+        _ => Err(bad_step("unknown or mismatched step carry handle")),
+    }
+}
+
+fn store_deferred_refusal(
+    step: CollectionStep,
+    refusal: KeyingRefusal,
+) -> Result<String, CoreError> {
+    let summary = match step {
+        CollectionStep::Grants => DetachedSummary::Grants(Err(refusal)),
+        CollectionStep::MemberEnvelopes => DetachedSummary::MemberEnvelopes(Err(refusal)),
+        CollectionStep::Projection => return Err(bad_step("projection refusal is not deferred")),
     };
-    let dup = mode == CollectionStep::Projection && read_bool(carry.get("duplicateSeen"))?;
-    let admins = if mode == CollectionStep::Projection {
-        read_string_list(carry.get("matchedAdmins"))?
-    } else {
-        Vec::new()
-    };
-    Ok(StepCarry {
-        primary: Some(primary),
-        secondary,
-        after: Some(last_key),
-        count,
-        dup,
-        admins,
-    })
-}
-
-fn format_deferred_refusal(mode: CollectionStep, refusal: &KeyingRefusal) -> String {
-    let mut out = String::from(r#"{"summary":{"refused":"#);
-    if mode == CollectionStep::Grants {
-        write_str(&mut out, &refusal.message);
-        out.push_str("}}");
-        return out;
-    }
-    out.push_str(r#"{"code":"#);
-    match refusal.verification_code() {
-        Some(code) => write_str(&mut out, code.as_str()),
-        None => out.push_str("null"),
-    }
-    out.push_str(r#","message":"#);
-    write_str(&mut out, &refusal.message);
-    out.push_str("}}}");
-    out
-}
-
-struct StepOutput<'a> {
-    mode: CollectionStep,
-    more: bool,
-    order: &'a [usize],
-    primary: &'a str,
-    secondary: Option<&'a str>,
-    last_key: Option<&'a str>,
-    count: u32,
-    dup: bool,
-    admins: &'a [&'a str],
-}
-
-fn push_kv_str(out: &mut String, key: &str, value: &str, comma: bool) {
-    if comma {
-        out.push(',');
-    }
-    out.push('"');
-    out.push_str(key);
-    out.push_str(r#"":""#);
-    out.push_str(value);
-    out.push('"');
-}
-
-fn push_kv_u32(out: &mut String, key: &str, value: u32) {
-    out.push_str(",\"");
-    out.push_str(key);
-    out.push_str("\":");
-    push_u32(out, value);
-}
-
-fn push_dup_admins(out: &mut String, dup: bool, admins: &[&str]) {
-    out.push_str(if dup {
-        r#","duplicateSeen":true,"matchedAdmins":"#
-    } else {
-        r#","duplicateSeen":false,"matchedAdmins":"#
-    });
-    write_strs(out, admins);
-}
-
-fn format_step_output(o: &StepOutput<'_>) -> Result<String, CoreError> {
-    let mut out = String::from("{");
-    if o.mode != CollectionStep::MemberEnvelopes {
-        out.push_str(r#""order":"#);
-        write_order(&mut out, o.order)?;
-        out.push(',');
-    }
-    if o.more {
-        let Some(last_key) = o.last_key else {
-            return Err(bad_step("non-final run must not be empty"));
-        };
-        out.push_str(r#""carry":{"#);
-        push_kv_str(&mut out, o.mode.primary_carry_field(), o.primary, false);
-        if let (Some(field), Some(val)) = (o.mode.secondary_carry_field(), o.secondary) {
-            push_kv_str(&mut out, field, val, true);
-        }
-        out.push_str(r#","lastKey":"#);
-        write_str(&mut out, last_key);
-        if o.mode != CollectionStep::MemberEnvelopes {
-            push_kv_u32(&mut out, "count", o.count);
-        }
-        if o.mode == CollectionStep::Projection {
-            push_dup_admins(&mut out, o.dup, o.admins);
-        }
-        out.push_str("}}");
-    } else {
-        let sec = o.secondary.unwrap_or_default();
-        out.push_str(r#""summary":{"#);
-        match o.mode {
-            CollectionStep::Projection => {
-                push_kv_str(&mut out, "projectionRoot", o.primary, false);
-                push_kv_str(&mut out, "membershipRoot", sec, true);
-                push_kv_u32(&mut out, "memberCount", o.count);
-                push_dup_admins(&mut out, o.dup, o.admins);
-            }
-            CollectionStep::Grants => {
-                push_kv_str(&mut out, "grantRoot", o.primary, false);
-                push_kv_u32(&mut out, "grantCount", o.count);
-            }
-            CollectionStep::MemberEnvelopes => {
-                push_kv_str(&mut out, "envelopesRoot", o.primary, false);
-                push_kv_str(&mut out, "membersRoot", sec, true);
-            }
-        }
-        out.push_str("}}");
-    }
-    Ok(out)
+    format_handle_json(None, "summary", insert_summary(summary))
 }
 
 fn step_collection(
@@ -357,11 +192,11 @@ fn step_collection(
     record: JsRecord<'_>,
 ) -> Result<KeyingResult<String>, CoreError> {
     let more = read_bool(record.get("more"))?;
-    let mut carry = read_step_carry(step, record)?;
+    let mut carry = take_collection_carry(step, record.get("carry"))?;
     let run = match normalize_run(
         step.kind(),
         record.get("items"),
-        carry.after,
+        carry.after.as_deref(),
         step != CollectionStep::Projection,
     ) {
         Ok(run) => run,
@@ -370,13 +205,14 @@ fn step_collection(
             return if step == CollectionStep::Projection {
                 Ok(Err(refusal))
             } else {
-                Ok(Ok(format_deferred_refusal(step, &refusal)))
+                Ok(Ok(store_deferred_refusal(step, refusal)?))
             };
         }
     };
     if step == CollectionStep::Projection {
         if carry
             .after
+            .as_deref()
             .is_some_and(|key| run.items.first().is_some_and(|first| first.key() == key))
             || run
                 .items
@@ -390,23 +226,19 @@ fn step_collection(
             if let Normalized::Projection(member) = item
                 && member.role == "admin"
                 && query.contains(&member.user_id)
-                && !carry.admins.contains(&member.user_id)
+                && !carry.admins.iter().any(|uid| uid == member.user_id)
             {
-                carry.admins.push(member.user_id);
+                carry.admins.push(member.user_id.to_owned());
             }
         }
     }
-    let count = if step == CollectionStep::MemberEnvelopes {
-        0
-    } else {
-        let add = u32::try_from(run.items.len()).map_err(|_| bad_step("chunk exceeds u32"))?;
-        carry
-            .count
-            .checked_add(add)
-            .ok_or_else(|| bad_step("count overflows u32"))?
-    };
-    let primary = step_stream(carry.primary.as_deref(), &run.items, more)?;
-    let secondary = if step.secondary_carry_field().is_some() {
+    let count = carry
+        .count
+        .checked_add(run.items.len())
+        .ok_or_else(|| bad_step("count overflow"))?;
+    let (next_primary, final_primary) =
+        step_stream_bytes(carry.primary.as_deref(), &run.items, more)?;
+    let (next_secondary, final_secondary) = if step.has_secondary() {
         let members: Vec<Normalized<'_>> = run
             .items
             .iter()
@@ -416,22 +248,78 @@ fn step_collection(
                 })
             })
             .collect();
-        Some(step_stream(carry.secondary.as_deref(), &members, more)?)
+        step_stream_bytes(carry.secondary.as_deref(), &members, more)?
     } else {
-        None
+        (None, None)
     };
-    let out = format_step_output(&StepOutput {
-        mode: step,
-        more,
-        order: &run.order,
-        primary: &primary,
-        secondary: secondary.as_deref(),
-        last_key: run.items.last().map(Normalized::key),
-        count,
-        dup: carry.dup,
-        admins: &carry.admins,
-    })?;
-    Ok(Ok(out))
+    let order = (step != CollectionStep::MemberEnvelopes).then_some(run.order.as_slice());
+    if more {
+        let Some(last_key) = run.items.last().map(|item| item.key().to_owned()) else {
+            return Err(bad_step("non-final run must not be empty"));
+        };
+        let id = insert_carry(CarryState::Collection {
+            mode: step,
+            primary: next_primary.unwrap_or_default(),
+            secondary: next_secondary,
+            last_key,
+            count,
+            dup: carry.dup,
+            admins: carry.admins,
+        });
+        return Ok(Ok(format_handle_json(order, "carry", id)?));
+    }
+    let primary_root = final_primary.unwrap_or_default();
+    let summary = match step {
+        CollectionStep::Projection => DetachedSummary::Projection(DetachedProjectionSummary {
+            projection_root: primary_root,
+            membership_root: final_secondary.unwrap_or_default(),
+            member_count: count,
+            duplicate_seen: carry.dup,
+            matched_admins: carry.admins,
+        }),
+        CollectionStep::Grants => DetachedSummary::Grants(Ok((primary_root, count))),
+        CollectionStep::MemberEnvelopes => DetachedSummary::MemberEnvelopes(Ok((
+            primary_root,
+            final_secondary.unwrap_or_default(),
+        ))),
+    };
+    Ok(Ok(format_handle_json(
+        order,
+        "summary",
+        insert_summary(summary),
+    )?))
+}
+
+fn step_payload(record: JsRecord<'_>) -> Result<KeyingResult<String>, CoreError> {
+    let text = record
+        .get("text")
+        .well_formed_str()
+        .ok_or_else(|| bad_step("payload text required"))?;
+    let more = read_bool(record.get("more"))?;
+    let carry_val = record.get("carry");
+    let prev = if carry_val.is_undefined() || carry_val.is_null() {
+        None
+    } else {
+        let id = parse_handle_id(carry_val).ok_or_else(|| bad_step("invalid payload carry"))?;
+        match take_carry(id) {
+            Some(CarryState::Payload { hash_state }) => Some(hash_state),
+            _ => return Err(bad_step("unknown or mismatched payload carry handle")),
+        }
+    };
+    if more {
+        let next = sha256_stream_update(prev.as_deref().unwrap_or(&[]), text.as_bytes())?.to_vec();
+        return Ok(Ok(format_handle_json(
+            None,
+            "carry",
+            insert_carry(CarryState::Payload { hash_state: next }),
+        )?));
+    }
+    let digest = match prev {
+        None => sha256_bytes(text.as_bytes()),
+        Some(state) => sha256_stream_finalize(&state, text.as_bytes())?,
+    };
+    let id = insert_summary(DetachedSummary::PayloadHash(encode_lower_hex(&digest)));
+    Ok(Ok(format_handle_json(None, "summary", id)?))
 }
 
 fn step_external_authority(record: JsRecord<'_>) -> Result<KeyingResult<String>, CoreError> {
@@ -470,13 +358,9 @@ fn step_external_authority(record: JsRecord<'_>) -> Result<KeyingResult<String>,
 ///
 /// # Errors
 ///
-/// [`CoreError::InvalidArgument`] for malformed step requests or out-of-order
-/// collection runs.
-pub fn step_principal_policy(
-    input: JsValue<'_>,
-    _public_keys: &[Vec<u8>],
-    _obligations: &mut Obligations,
-) -> Result<KeyingResult<String>, CoreError> {
+/// [`CoreError::InvalidArgument`] for malformed step requests, invalid or
+/// replayed handles, or out-of-order collection runs.
+pub fn step_principal_policy(input: JsValue<'_>) -> Result<KeyingResult<String>, CoreError> {
     let Some(record) = input.as_record() else {
         return Err(bad_step("step input must be an object"));
     };
@@ -487,6 +371,7 @@ pub fn step_principal_policy(
         "projection" => step_collection(CollectionStep::Projection, record),
         "grants" => step_collection(CollectionStep::Grants, record),
         "member_envelopes" => step_collection(CollectionStep::MemberEnvelopes, record),
+        "payload" => step_payload(record),
         "external_authority" => step_external_authority(record),
         _ => Err(bad_step("unknown principal policy step kind")),
     }

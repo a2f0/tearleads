@@ -56,7 +56,6 @@ export interface CurrentToCross {
 
 const TEXT_ENCODER = new TextEncoder();
 const INLINE_ENTRY_BUDGET = 256 * 1024;
-const INLINE_SUBPART_BUDGET = 128 * 1024;
 
 function crossSignerUserId(signerUserId: unknown): string | null {
   return typeof signerUserId === "string" &&
@@ -177,49 +176,41 @@ function verifyStreamedCurrent(
       ? { ...inlineEntry, detached: false }
       : streamDetachedEntry(rawEntry, { queryAdminUserIds });
 
-  const payloadCiphertextHash =
+  const detachedPayloadHash =
     text === undefined ? undefined : streamPayloadCiphertextHash(text);
-
-  const pickedEnvelopes = pickMemberEnvelopes(current.currentMemberEnvelopes);
-  let envelopesDetached = !artifactIfItFits(
-    pickedEnvelopes,
-    INLINE_SUBPART_BUDGET,
+  let memberEnvelopes: unknown = pickMemberEnvelopes(
+    current.currentMemberEnvelopes,
   );
-  let memberEnvelopes = envelopesDetached
-    ? streamDetachedMemberEnvelopes(current.currentMemberEnvelopes)
-    : pickedEnvelopes;
-
-  const needsCompactAuthority =
-    input.mutation !== undefined &&
-    !artifactIfItFits(inlineMutation?.externalAuthority, INLINE_SUBPART_BUDGET);
-  let mutation =
-    needsCompactAuthority && input.mutation
-      ? compactMutation(input.mutation, queryAdminUserIds)
-      : inlineMutation;
+  let mutation = inlineMutation;
 
   const buildPayload = () => ({
     entry: entry.crossed,
     expected: crossedExpected,
     mutation,
     memberEnvelopes,
-    ...(payloadCiphertextHash === undefined ? {} : { payloadCiphertextHash }),
+    ...(detachedPayloadHash === undefined ? {} : { detachedPayloadHash }),
   });
 
-  if (!artifactIfItFits(buildPayload()) && !entry.detached) {
-    entry = streamDetachedEntry(rawEntry, { queryAdminUserIds });
-  }
-  if (!artifactIfItFits(buildPayload()) && !envelopesDetached) {
-    envelopesDetached = true;
-    memberEnvelopes = streamDetachedMemberEnvelopes(
-      current.currentMemberEnvelopes,
-    );
-  }
-  if (
-    !artifactIfItFits(buildPayload()) &&
-    input.mutation &&
-    !needsCompactAuthority
-  ) {
-    mutation = compactMutation(input.mutation, queryAdminUserIds);
+  const escalations: readonly (() => void)[] = [
+    () => {
+      memberEnvelopes = streamDetachedMemberEnvelopes(
+        current.currentMemberEnvelopes,
+      );
+    },
+    () => {
+      if (!entry.detached) {
+        entry = streamDetachedEntry(rawEntry, { queryAdminUserIds });
+      }
+    },
+    () => {
+      if (input.mutation) {
+        mutation = compactMutation(input.mutation, queryAdminUserIds);
+      }
+    },
+  ];
+  for (const escalate of escalations) {
+    if (artifactIfItFits(buildPayload())) break;
+    escalate();
   }
 
   return finishCurrent(entry, encodeArtifactJson(buildPayload(), STEP_BOUND));

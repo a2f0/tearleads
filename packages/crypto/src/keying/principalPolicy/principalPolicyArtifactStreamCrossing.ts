@@ -1,9 +1,3 @@
-import {
-  absorbSha256,
-  finishSha256,
-  SHA256_STREAM_START,
-} from "../../primitives/hashClient";
-import { bytesToHex } from "../../primitives/hex";
 import type { PrincipalStateMemberEnvelope } from "../../principalState/principalStateTypes";
 import { encodeArtifactJson } from "../core/artifactJson";
 import { principalKeyingClient } from "../core/principalKeyingClient";
@@ -16,6 +10,7 @@ import type { PrincipalPolicyExternalAuthority } from "./principalPolicyExternal
 import { isObject, pick, pickFields } from "./principalPolicyStateCrossing";
 import {
   nextChunk,
+  nextChunkOrNull,
   parseStepResult,
   requireSummary,
   runPolicyStep,
@@ -32,15 +27,15 @@ import type { PrincipalPolicyMemberEnvelopes } from "./principalPolicyTypes";
  * envelopes, payload ciphertexts, and external authorities.
  */
 
-const TEXT_ENCODER = new TextEncoder();
 const ENVELOPE_RUN_COUNT = 48;
-const PAYLOAD_UTF16_SLICE = 65_536;
+// Worst-case JSON escaping expands one UTF-16 code unit to 6 bytes (48k * 6 < 512 KiB).
+const PAYLOAD_UTF16_SLICE = 48_000;
 
 function pickEnvelope(envelope: PrincipalStateMemberEnvelope): unknown {
   return pick(envelope, ENVELOPE_FIELDS);
 }
 
-/** Stream member envelopes in bounded chunks through Rust into a detached summary. */
+/** Stream member envelopes in bounded chunks through Rust into a detached handle. */
 export function streamDetachedMemberEnvelopes(
   memberEnvelopes: PrincipalPolicyMemberEnvelopes | undefined,
 ): unknown {
@@ -65,7 +60,7 @@ export function streamDetachedMemberEnvelopes(
     const { userId } = e;
     return userId;
   });
-  let carry: Record<string, unknown> | undefined;
+  let carry: string | undefined;
   while (rest.length > 0) {
     const chunk = nextChunk(rest, ENVELOPE_RUN_COUNT, (items, more) => ({
       kind: "member_envelopes",
@@ -74,47 +69,55 @@ export function streamDetachedMemberEnvelopes(
       more,
     }));
     const res = runPolicyStep(chunk.payload);
-    if (res.summary && res.summary.refused !== undefined) {
+    if (res.summary !== undefined) {
       return { ...header, detachedEnvelopes: res.summary };
     }
-    rest = rest.slice(chunk.items.length);
-    if (!chunk.more) {
-      return { ...header, detachedEnvelopes: requireSummary(res, "envelopes") };
+    if (!res.carry) {
+      throw new Error("@tearleads/core omitted member envelopes carry handle");
     }
+    rest = rest.slice(chunk.items.length);
     carry = res.carry;
   }
   throw new Error("@tearleads/core did not finalize member envelopes stream");
 }
 
 /**
- * Stream UTF-8 SHA-256 of a payload ciphertext through `@tearleads/core`
- * `HashService` without growing WASM linear memory.
+ * Stream UTF-8 SHA-256 of a payload ciphertext through `StepPrincipalPolicy`
+ * (`kind: "payload"`), returning a core-authenticated detached handle.
  */
 export function streamPayloadCiphertextHash(ciphertext: string): string {
-  let state = SHA256_STREAM_START;
-  let offset = 0;
-  try {
-    while (offset < ciphertext.length) {
-      let end = Math.min(ciphertext.length, offset + PAYLOAD_UTF16_SLICE);
-      if (end < ciphertext.length) {
-        const last = ciphertext.charCodeAt(end - 1);
-        if (last >= 0xd800 && last <= 0xdbff) {
-          end -= 1;
-        }
-      }
-      const bytes = TEXT_ENCODER.encode(ciphertext.slice(offset, end));
-      offset = end;
-      if (offset >= ciphertext.length) {
-        return bytesToHex(finishSha256(state, bytes));
-      }
-      const previous = state;
-      state = absorbSha256(previous, bytes);
-      if (previous !== SHA256_STREAM_START) previous.fill(0);
-    }
-    return bytesToHex(finishSha256(state, new Uint8Array(0)));
-  } finally {
-    if (state !== SHA256_STREAM_START) state.fill(0);
+  if (ciphertext.length === 0) {
+    const res = runPolicyStep({ kind: "payload", text: "", more: false });
+    return requireSummary(res, "payload");
   }
+  let offset = 0;
+  let carry: string | undefined;
+  while (offset < ciphertext.length) {
+    let end = Math.min(ciphertext.length, offset + PAYLOAD_UTF16_SLICE);
+    if (end < ciphertext.length) {
+      const last = ciphertext.charCodeAt(end - 1);
+      if (last >= 0xd800 && last <= 0xdbff) {
+        end -= 1;
+      }
+    }
+    const slice = ciphertext.slice(offset, end);
+    offset = end;
+    const more = offset < ciphertext.length;
+    const res = runPolicyStep({
+      kind: "payload",
+      text: slice.isWellFormed() ? slice : slice.toWellFormed(),
+      carry,
+      more,
+    });
+    if (!more) {
+      return requireSummary(res, "payload");
+    }
+    if (!res.carry) {
+      throw new Error("@tearleads/core omitted payload carry handle");
+    }
+    carry = res.carry;
+  }
+  throw new Error("@tearleads/core did not finalize payload stream");
 }
 
 function compactAuthorityState(
@@ -133,19 +136,16 @@ function compactAuthorityState(
     return { item: picked, weight: weightOf(picked) };
   });
   while (rest.length > 0) {
-    let chunk: ReturnType<typeof nextChunk>;
-    try {
-      chunk = nextChunk(rest, SMALL_RUN_COUNT, (projection) => ({
-        kind: "external_authority",
-        projection,
-        querySigners: query,
-      }));
-    } catch {
+    const chunk = nextChunkOrNull(rest, SMALL_RUN_COUNT, (projection) => ({
+      kind: "external_authority",
+      projection,
+      querySigners: query,
+    }));
+    if (!chunk) {
       return { head, projection: null };
     }
     const { outcome } = principalKeyingClient.stepPrincipalPolicy({
       input: encodeArtifactJson(chunk.payload, STEP_BOUND),
-      publicKeys: [],
     });
     if (outcome.case !== "json") {
       return { head, projection: null };
@@ -165,8 +165,9 @@ function compactAuthorityState(
 /**
  * Validate every projection member of an external authority in bounded Rust
  * chunks and retain only the queried admins per state so the authority fits
- * inside any single policy RPC. Any malformed chunk leaves `projection: null`
- * on that state so Rust refuses it only when `ExternalAuthority::read` runs.
+ * inside any single policy RPC. Any malformed or oversized chunk leaves
+ * `projection: null` on that state so Rust refuses it only when
+ * `ExternalAuthority::read` runs.
  */
 export function compactExternalAuthorityInCore(
   authority: PrincipalPolicyExternalAuthority | undefined,

@@ -384,23 +384,9 @@ impl PrincipalKeyingServiceHandler for PrincipalKeyingHandler {
         request: proto::StepPrincipalPolicyRequest,
     ) -> Result<proto::StepPrincipalPolicyResponse, Self::Error> {
         use proto::step_principal_policy_response::Outcome;
-        let key_bytes: usize = request
-            .public_keys
-            .iter()
-            .fold(0_usize, |sum, key| sum.saturating_add(key.len()));
-        if key_bytes > crate::keying::limits::MAX_KEYING_ARTIFACT_JSON_LENGTH {
-            return Err(CoreError::InvalidArgument(
-                "step carries more public keys than a keying request may".to_owned(),
-            ));
-        }
-        let mut obligations = Obligations::new();
         let mut step_error: Option<CoreError> = None;
         let answer = read_artifact(request.input.as_ref(), "input", |input| {
-            match principal::policy::step_principal_policy(
-                input,
-                &request.public_keys,
-                &mut obligations,
-            ) {
+            match principal::policy::step_principal_policy(input) {
                 Ok(result) => result,
                 Err(error) => {
                     step_error = Some(error);
@@ -416,7 +402,6 @@ impl PrincipalKeyingServiceHandler for PrincipalKeyingHandler {
             Err(refusal) => Outcome::Refusal(refusal.into()),
         };
         Ok(proto::StepPrincipalPolicyResponse {
-            obligations: obligations.into_wire(),
             outcome: Some(outcome),
         })
     }

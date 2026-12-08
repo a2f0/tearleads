@@ -11,12 +11,11 @@ use super::entry::{
     PolicyChainEntry, PolicyChainEntryInput, as_verifier_refusal, normalize_policy_chain_entry,
 };
 use super::same_number;
+use super::stream_store::{take_detached_envelopes, take_detached_payload_hash};
 use super::verify::PolicyCurrentArtifacts;
 use crate::encode_lower_hex;
 use crate::hash::sha256_bytes;
-use crate::keying::{
-    JsValue, KeyingRefusal, KeyingResult, KeyingVerificationCode, refuse, refuse_error,
-};
+use crate::keying::{JsValue, KeyingResult, KeyingVerificationCode, refuse, refuse_error};
 
 fn mismatch<T>(message: &str) -> KeyingResult<T> {
     refuse(KeyingVerificationCode::HashMismatch, message)
@@ -45,39 +44,25 @@ pub fn verify_principal_policy_payload(
 }
 
 /// Payload commitment verification accepting either inline UTF-8 bytes or a
-/// pre-streamed SHA-256 hex digest computed via `HashService.Sha256Stream*`.
+/// core-authenticated detached payload-hash handle from `StepPrincipalPolicy`.
+/// Both may not be supplied simultaneously.
 pub(super) fn verify_principal_policy_payload_artifact(
     artifacts: &PolicyCurrentArtifacts<'_, '_>,
     current: &PolicyChainEntry<'_>,
 ) -> KeyingResult<()> {
-    if let Some(hash) = artifacts.payload_ciphertext_hash {
+    if artifacts.payload_ciphertext.is_some() && artifacts.detached_payload_hash.is_some() {
+        return refuse_error(
+            "principal policy payload ciphertext and detached payload hash are mutually exclusive",
+        );
+    }
+    if let Some(handle) = artifacts.detached_payload_hash {
+        let hash = take_detached_payload_hash(handle)?;
         if hash != current.state.payload_ciphertext_hash {
             return mismatch("principal policy payload hash does not match current state");
         }
         return Ok(());
     }
     verify_principal_policy_payload(artifacts.payload_ciphertext, current)
-}
-
-fn deferred_refusal(value: JsValue<'_>) -> KeyingResult<Option<KeyingRefusal>> {
-    if value.is_undefined() || value.is_null() {
-        return Ok(None);
-    }
-    let Some(record) = value.as_record() else {
-        return refuse_error("detached refusal must be an object");
-    };
-    let Some(message) = record.get("message").well_formed_str() else {
-        return refuse_error("detached refusal message is required");
-    };
-    let code = record.get("code").well_formed_str().and_then(|text| {
-        KeyingVerificationCode::ALL
-            .into_iter()
-            .find(|known| known.as_str() == text)
-    });
-    Ok(Some(match code {
-        Some(code) => KeyingRefusal::verification(code, message),
-        None => KeyingRefusal::error(message),
-    }))
 }
 
 /// `verifyPrincipalPolicyMemberEnvelopes`: the envelopes are of the current
@@ -118,18 +103,7 @@ pub fn verify_principal_policy_member_envelopes(
     }
     let detached = given.get("detachedEnvelopes");
     if !detached.is_undefined() && !detached.is_null() {
-        let Some(summary) = detached.as_record() else {
-            return refuse_error("detached member envelopes summary must be an object");
-        };
-        if let Some(refusal) = deferred_refusal(summary.get("refused"))? {
-            return Err(refusal);
-        }
-        let (Some(envelopes_root), Some(members_root)) = (
-            summary.get("envelopesRoot").well_formed_str(),
-            summary.get("membersRoot").well_formed_str(),
-        ) else {
-            return refuse_error("detached member envelopes roots are required");
-        };
+        let (envelopes_root, members_root) = take_detached_envelopes(detached)??;
         if envelopes_root != state.member_envelopes_root {
             return mismatch("principal policy member envelope root does not match current state");
         }

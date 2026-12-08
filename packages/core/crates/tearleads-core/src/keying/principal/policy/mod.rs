@@ -13,6 +13,7 @@ mod entry;
 mod reference;
 mod signers;
 mod stream;
+mod stream_store;
 mod transition;
 mod verify;
 

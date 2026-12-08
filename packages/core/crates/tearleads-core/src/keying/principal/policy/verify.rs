@@ -20,8 +20,8 @@ pub struct PolicyCurrentArtifacts<'t, 'k> {
     /// The UTF-8 of the payload's ciphertext, or `None` if the payload held
     /// no text.
     pub payload_ciphertext: Option<&'k [u8]>,
-    /// Pre-streamed SHA-256 hex hash of an oversized payload ciphertext.
-    pub payload_ciphertext_hash: Option<&'t str>,
+    /// Core-authenticated detached payload-hash handle from `StepPrincipalPolicy`.
+    pub detached_payload_hash: Option<JsValue<'t>>,
     /// `currentMemberEnvelopes`.
     pub member_envelopes: JsValue<'t>,
 }

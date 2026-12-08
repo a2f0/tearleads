@@ -433,17 +433,16 @@ message CheckPrincipalPolicyMemberResponse {
 }
 
 // Runs one bounded streaming step for oversized principal policy artifacts
-// (projections, grants, member envelopes, external authorities, signer keys,
-// or chain runs), dispatched by `input.kind`.
+// (projections, grants, member envelopes, payloads, or external authorities),
+// dispatched by `input.kind`. Carries and detached summaries are returned as
+// opaque handles authenticated inside the core process.
 message StepPrincipalPolicyRequest {
   ArtifactJson input = 1;
-  repeated bytes public_keys = 2;
 }
 
 message StepPrincipalPolicyResponse {
-  repeated SignatureObligation obligations = 1;
   oneof outcome {
-    string json = 2;
-    KeyingRefusal refusal = 3;
+    string json = 1;
+    KeyingRefusal refusal = 2;
   }
 }
