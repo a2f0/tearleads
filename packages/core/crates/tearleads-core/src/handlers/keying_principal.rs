@@ -17,7 +17,9 @@ use tearleads_proto::v1::{
     PrincipalHistoryIndexLeafResponse, PrincipalKeyingServiceHandler, PrincipalStateHashRequest,
     PrincipalStateHashResponse, VerifyOrganizationReplacementRequest,
     VerifyOrganizationReplacementResponse, VerifyPrincipalPolicyChainRequest,
-    VerifyPrincipalPolicyChainResponse, VerifySignedPrincipalStateRequest,
+    VerifyPrincipalPolicyChainResponse, VerifyPrincipalPolicyHistoryPageRequest,
+    VerifyPrincipalPolicyHistoryPageResponse, VerifyPrincipalPolicyHistoryReferencesRequest,
+    VerifyPrincipalPolicyHistoryReferencesResponse, VerifySignedPrincipalStateRequest,
     VerifySignedPrincipalStateResponse, normalize_principal_collection_response,
     normalize_principal_state_response, organization_leave_request_frame_response,
     organization_replacement_frame_response, principal_collection_root_response,
@@ -31,6 +33,8 @@ use crate::keying::principal::{
 };
 use crate::keying::{Obligations, read_artifact};
 
+#[path = "keying_principal_history.rs"]
+mod history;
 #[path = "keying_principal_policy.rs"]
 mod policy;
 
@@ -272,6 +276,20 @@ impl PrincipalKeyingServiceHandler for PrincipalKeyingHandler {
     ) -> Result<VerifyPrincipalPolicyChainResponse, Self::Error> {
         policy::verify_chain(&request)
     }
+
+    fn verify_principal_policy_history_page(
+        &self,
+        request: VerifyPrincipalPolicyHistoryPageRequest,
+    ) -> Result<VerifyPrincipalPolicyHistoryPageResponse, Self::Error> {
+        history::verify_page(&request)
+    }
+
+    fn verify_principal_policy_history_references(
+        &self,
+        request: VerifyPrincipalPolicyHistoryReferencesRequest,
+    ) -> Result<VerifyPrincipalPolicyHistoryReferencesResponse, Self::Error> {
+        history::verify_references(&request)
+    }
 }
 
 // Directory names take no underscore here, so the tests sit beside this file.
@@ -290,3 +308,7 @@ mod collection_tests;
 #[cfg(test)]
 #[path = "keying_principal_policy_tests.rs"]
 mod policy_tests;
+
+#[cfg(test)]
+#[path = "keying_principal_history_tests.rs"]
+mod history_tests;

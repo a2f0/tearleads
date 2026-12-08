@@ -22,6 +22,20 @@ with `invalid_shape`; that code can also describe malformed page data. Pages
 must be contiguous; duplicate, skipped, wrong-principal, and forked successors
 are rejected.
 
+A page's rules run in `@tearleads/core`
+([`verify_history_page`](../../packages/core/crates/tearleads-core/src/keying/principal/history/page.rs)):
+the signer keys, the external authority, each entry and its link, the retained
+references, the local checkpoint, and what an accepted page adds to the index
+and to the recorded signers. The verifier object, its state between pages, and
+the signature checks stay in `@tearleads/crypto`, which hands the core what the
+page is accepted behind and publishes nothing the core answers before the
+page's last signature passes. A page longer than one keying request (512 KiB)
+crosses in runs of its entries and is refused in the order a single request
+refuses it. A page that cannot cross that way, because one entry does not fit a
+request beside the entry before it (two entries of about 1,500 members each),
+is verified by the TypeScript checks in
+[`principalPolicyHistoryPageOversized.ts`](../../packages/crypto/src/keying/principalPolicyHistory/principalPolicyHistoryPageOversized.ts).
+
 Between pages it retains an index frontier (at most 53 hashes), the latest
 checked entry, the most recent external admin citation, the observed
 [local-checkpoint](../glossary/sync.md#checkpoint) hash and entry, and explicitly
@@ -68,7 +82,9 @@ capability. It checks their head fields, signed-state hash, projection and
 [grant](../glossary/access.md#grant) commitments, and proof position/size; it
 does not repeat signature verification. An independently signed fork is
 insufficient: the exact entry must belong to this accepted prefix. Proof paths
-have at most 53 hashes.
+have at most 53 hashes. These checks run in `@tearleads/core` too
+([`verify_history_references`](../../packages/core/crates/tearleads-core/src/keying/principal/history/references.rs)),
+as many entries to a request as fit one.
 
 Successful selection returns a new capability containing only those references
 and the current entry, replacing any retained checkpoint. The optional

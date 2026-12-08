@@ -32,6 +32,7 @@ pub use self::reference::{
     verify_principal_policy_checkpoint,
 };
 pub use self::signers::{PolicySignerKeys, require_policy_chain_signatures};
+pub(super) use self::transition::member_of;
 pub use self::transition::{TransitionMismatchCode, principal_policy_transition_mismatch};
 pub use self::verify::{
     PolicyChainInput, PolicyCurrentArtifacts, VerifiedPolicyChain, verify_principal_policy,
@@ -39,7 +40,7 @@ pub use self::verify::{
 
 /// `left === right` for two numbers: a number that is not one equals
 /// nothing, and the two zeros are one.
-fn same_number(left: f64, right: f64) -> bool {
+pub(super) fn same_number(left: f64, right: f64) -> bool {
     left.partial_cmp(&right) == Some(Ordering::Equal)
 }
 

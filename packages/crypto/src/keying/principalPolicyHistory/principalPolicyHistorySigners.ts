@@ -28,26 +28,20 @@ function signerKey(signer: PrincipalHistorySigner): string {
   return `${signer.userId}\u0000${signer.signerDeviceId}\u0000${signer.signingKeyFingerprint}\u0000${signer.identityBundleFingerprint ?? ""}`;
 }
 
-function committedBundle(
-  entry: NormalizedPrincipalPolicyStateChainEntry | undefined,
-  userId: string,
-): string | undefined {
-  return entry?.projection.find((member) => member.userId === userId)
-    ?.identityBundleFingerprint;
-}
-
 /**
- * The signer record after accepting `entries`, which the chain verifier has
- * already linked to `previous`: a new map, so a refused page changes nothing.
+ * The signer record after accepting `entries`: a new map, so a refused page
+ * changes nothing. `bundles` holds, for each entry, the identity bundle its
+ * verification found its signer committed to.
  */
 export function recordAcceptedSigners(
   recorded: ReadonlyMap<string, PrincipalHistorySigner>,
-  previous: NormalizedPrincipalPolicyStateChainEntry | undefined,
   entries: readonly NormalizedPrincipalPolicyStateChainEntry[],
+  bundles: readonly (string | null)[],
 ): Map<string, PrincipalHistorySigner> {
+  if (bundles.length !== entries.length)
+    throw new Error("an accepted history page names a bundle for each signer");
   const signers = new Map(recorded);
-  let predecessor = previous;
-  for (const entry of entries) {
+  for (const [index, entry] of entries.entries()) {
     const {
       signerDeviceId,
       signerUserId: userId,
@@ -57,13 +51,9 @@ export function recordAcceptedSigners(
       userId,
       signerDeviceId,
       signingKeyFingerprint: signerUserKeyFingerprint,
-      identityBundleFingerprint:
-        committedBundle(predecessor, userId) ??
-        committedBundle(entry, userId) ??
-        null,
+      identityBundleFingerprint: bundles[index] ?? null,
     };
     signers.set(signerKey(signer), signer);
-    predecessor = entry;
   }
   if (signers.size > PRINCIPAL_HISTORY_SIGNER_LIMIT)
     throwVerification(

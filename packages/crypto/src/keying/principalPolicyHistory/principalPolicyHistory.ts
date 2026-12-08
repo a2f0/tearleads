@@ -19,7 +19,6 @@ import {
   normalizePrincipalHistoryInput,
   verifyPrincipalHistoryCheckpoint,
 } from "./principalPolicyHistoryChecks";
-import { appendPrincipalHistoryIndex } from "./principalPolicyHistoryIndex";
 import { verifyPrincipalHistoryPage } from "./principalPolicyHistoryPage";
 import {
   normalizeAuthenticatedPrincipalHistoryProgress,
@@ -63,12 +62,16 @@ class PrincipalPolicyHistoryVerifierImpl
   >();
   #signers: ReadonlyMap<string, PrincipalHistorySigner> = new Map();
   #appending = false;
+  /** The most one request to the core may carry of a page. */
+  readonly #room: number | undefined;
 
   constructor(
     input: PrincipalPolicyHistoryInput,
     progress?: PrincipalHistoryProgress,
+    room?: number,
   ) {
     this.#input = normalizePrincipalHistoryInput(input);
+    this.#room = room;
     if (progress) {
       this.#previous = progress.previous ?? undefined;
       this.#latestAuthority = progress.latestAuthority;
@@ -101,29 +104,30 @@ class PrincipalPolicyHistoryVerifierImpl
       this.#assertIdle();
       this.#appending = true;
       try {
-        const verified = await verifyPrincipalHistoryPage({
-          page,
-          principalId: this.#input.principalId,
-          principalType: this.#input.principalType,
-          previous: this.#previous,
-          latestAuthority: this.#latestAuthority,
-          references: this.#input.references,
-          checkpoint: this.#input.checkpoint,
-        });
-        const index = await appendPrincipalHistoryIndex(
-          this.#indexFrontier,
-          verified.entries.map((entry) => entry.state),
+        const verified = await verifyPrincipalHistoryPage(
+          {
+            page,
+            principalId: this.#input.principalId,
+            principalType: this.#input.principalType,
+            previous: this.#previous,
+            latestAuthority: this.#latestAuthority,
+            references: this.#input.references,
+            checkpoint: this.#input.checkpoint,
+            indexFrontier: this.#indexFrontier,
+          },
+          this.#room,
         );
+        const { index } = verified;
         // Verified pages are nonempty; narrow the general index result here.
-        if (!index.rootHash)
+        if (!index?.rootHash)
           throwVerification(
             "invalid_shape",
             "accepted principal history has no index root",
           );
         const signers = recordAcceptedSigners(
           this.#signers,
-          this.#previous,
           verified.entries,
+          verified.signerBundles,
         );
         // Publish only after every check, including the final signature, passes.
         for (const entry of verified.entries) {
@@ -268,6 +272,20 @@ function publicVerifier(
     exportProgress: (options: PrincipalPolicyHistoryProgressOptions) =>
       verifier.exportProgress(options),
   };
+}
+
+/**
+ * A verifier whose pages cross into `@tearleads/core` in runs of at most
+ * `room` code units each, so that a short page is verified in several: what
+ * a page longer than a keying request always is.
+ */
+export function createPrincipalPolicyHistoryVerifierWithin(
+  input: PrincipalPolicyHistoryInput,
+  room: number,
+): PrincipalPolicyHistoryVerifier {
+  return publicVerifier(
+    new PrincipalPolicyHistoryVerifierImpl(input, undefined, room),
+  );
 }
 
 /** Restore only progress authenticated by this verifier's own local key. */

@@ -21,7 +21,8 @@ import type {
 } from "./principalStateTypes";
 
 /** The length of an ML-DSA-87 signature in canonical base64. */
-const SIGNATURE_TEXT_LENGTH = Math.ceil(ML_DSA87_SIGNATURE_BYTES / 3) * 4;
+export const SIGNATURE_TEXT_LENGTH =
+  Math.ceil(ML_DSA87_SIGNATURE_BYTES / 3) * 4;
 const BASE64_TEXT = /^[A-Za-z0-9+/=]+$/;
 
 /**

@@ -9,6 +9,7 @@ import {
 } from "../core/artifactJson";
 import type { PrincipalPolicyExternalAuthority } from "./principalPolicyExternalAuthorityTypes";
 import {
+  type CrossSignature,
   crossState,
   isObject,
   pick,
@@ -43,7 +44,7 @@ const WHOLE_REQUEST = {
 };
 
 /** `value` as the artifact it crosses as, or null if it is too long to. */
-function artifactIfItFits(
+export function artifactIfItFits(
   value: unknown,
   maxLength = MAX_KEYING_ARTIFACT_JSON_LENGTH,
 ): ArtifactJson | null {
@@ -87,7 +88,7 @@ function pickGrant(grant: PrincipalContainerGrant) {
     : grant;
 }
 
-const HEAD_FIELDS = [
+export const HEAD_FIELDS = [
   "principalType",
   "principalId",
   "version",
@@ -95,7 +96,7 @@ const HEAD_FIELDS = [
   "stateHash",
   "keyFingerprint",
 ];
-const CHECKPOINT_FIELDS = [
+export const CHECKPOINT_FIELDS = [
   "principalType",
   "principalId",
   "version",
@@ -130,8 +131,9 @@ function crossParts(
   state: PrincipalPolicySignedState,
   givenProjection: readonly PrincipalProjectionMember[],
   givenGrants: readonly PrincipalContainerGrant[],
+  crossSignature?: CrossSignature,
 ) {
-  const crossedState = crossState(state);
+  const crossedState = crossState(state, crossSignature);
   if (!crossedState) return null;
   const projection = pickEach(givenProjection, pickMember);
   const grants = pickEach(givenGrants, pickGrant);
@@ -144,14 +146,22 @@ function crossParts(
   return { state: crossedState.crossed, projection, grants, entry };
 }
 
-/** A chain entry as it crosses, or null if it must not cross. */
-function crossEntry(
+/**
+ * A chain entry as it crosses, or null if it must not cross. Its state's
+ * signature crosses as a verifier that checks it reads it, unless
+ * `crossSignature` says otherwise.
+ */
+export function crossEntry(
   entry: PrincipalPolicyStateChainEntry,
+  crossSignature?: CrossSignature,
 ): CrossedPolicyEntry | null {
   if (!isObject(entry)) {
     return { crossed: entry, state: undefined, projection: [], grants: [] };
   }
-  return crossParts(entry.state, entry.projection, entry.grants)?.entry ?? null;
+  return (
+    crossParts(entry.state, entry.projection, entry.grants, crossSignature)
+      ?.entry ?? null
+  );
 }
 
 /** A chain entry and its artifact, or null if it does not fit a request. */
@@ -163,7 +173,7 @@ export function crossPolicyChainEntry(
   return crossed && artifact ? { ...crossed, artifact } : null;
 }
 
-function pickAuthority(
+export function pickAuthority(
   authority: PrincipalPolicyExternalAuthority | undefined,
 ): unknown {
   if (!isObject(authority)) return authority;
@@ -246,7 +256,7 @@ function bytesOf(key: unknown): Uint8Array {
     : new Uint8Array();
 }
 
-function crossSigners(
+export function crossSigners(
   signerPublicKeys: readonly PrincipalPolicySignerPublicKey[],
 ): {
   readonly signers: unknown;
