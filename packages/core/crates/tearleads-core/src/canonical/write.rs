@@ -81,6 +81,28 @@ fn write_number(out: &mut String, value: f64) {
     out.push_str(ryu_js::Buffer::new().format_finite(value));
 }
 
+/// Formats any IEEE-754 `f64` using ECMAScript `Number::toString` spelling
+/// without pulling in Rust's `core::num::imp::flt2dec` tables on `wasm32`.
+#[must_use]
+pub fn format_js_number(value: f64) -> String {
+    if value.is_nan() {
+        return "NaN".to_owned();
+    }
+    if value.is_infinite() {
+        return if value.is_sign_negative() {
+            "-Infinity".to_owned()
+        } else {
+            "Infinity".to_owned()
+        };
+    }
+    if value == 0.0 {
+        return "0".to_owned();
+    }
+    let mut out = String::new();
+    write_number(&mut out, value);
+    out
+}
+
 impl CanonicalJson<'_> {
     /// Appends this value's canonical JSON to `out`.
     ///
@@ -146,5 +168,23 @@ impl CanonicalJson<'_> {
                     .saturating_add(4)
             }),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::format_js_number;
+
+    #[test]
+    fn format_js_number_matches_ecmascript_spelling() {
+        assert_eq!(format_js_number(f64::NAN), "NaN");
+        assert_eq!(format_js_number(f64::INFINITY), "Infinity");
+        assert_eq!(format_js_number(f64::NEG_INFINITY), "-Infinity");
+        assert_eq!(format_js_number(0.0), "0");
+        assert_eq!(format_js_number(-0.0), "0");
+        assert_eq!(format_js_number(42.0), "42");
+        assert_eq!(format_js_number(-7.0), "-7");
+        assert_eq!(format_js_number(1.5), "1.5");
+        assert_eq!(format_js_number(-0.25), "-0.25");
     }
 }

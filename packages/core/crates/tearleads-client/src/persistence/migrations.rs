@@ -1,5 +1,7 @@
 //! Local SQLite schema migration ledger validation and state classification.
 
+use tearleads_core::canonical::format_js_number;
+
 use crate::ClientError;
 
 /// Baseline migration step version (`1`).
@@ -89,8 +91,9 @@ pub fn validate_local_schema_migrations(migrations: &[(f64, &str)]) -> Result<()
                 ClientError::InvalidArgument("Local schema migration version overflow".to_owned())
             })?;
         let Some(version) = checked_version(raw_version) else {
+            let formatted_version = format_js_number(raw_version);
             return Err(ClientError::InvalidArgument(format!(
-                "Local schema migration {name} has version {raw_version}; expected {expected}"
+                "Local schema migration {name} has version {formatted_version}; expected {expected}"
             )));
         };
         if version != expected {

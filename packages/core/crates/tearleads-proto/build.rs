@@ -55,18 +55,19 @@ impl prost_build::ServiceGenerator for TearleadsServiceGenerator {
         let _ = writeln!(buf, ") -> Option<Result<Vec<u8>, E>>");
         let _ = writeln!(buf, "where");
         let _ = writeln!(buf, "    H: {trait_name}<Error = E>,");
+        let service_prefix = if service.package.is_empty() {
+            format!("{}/", service.proto_name)
+        } else {
+            format!("{}.{}/", service.package, service.proto_name)
+        };
         let _ = writeln!(buf, "{{");
-        let _ = writeln!(buf, "    match method {{");
+        let _ = writeln!(
+            buf,
+            "    let short_method = method.strip_prefix(\"{service_prefix}\")?;"
+        );
+        let _ = writeln!(buf, "    match short_method {{");
         for method in &service.methods {
-            let full_method = if service.package.is_empty() {
-                format!("{}/{}", service.proto_name, method.proto_name)
-            } else {
-                format!(
-                    "{}.{}/{}",
-                    service.package, service.proto_name, method.proto_name
-                )
-            };
-            let _ = writeln!(buf, "        \"{full_method}\" => Some(");
+            let _ = writeln!(buf, "        \"{}\" => Some(", method.proto_name);
             let _ = writeln!(
                 buf,
                 "            <{input} as prost::Message>::decode(payload)",
