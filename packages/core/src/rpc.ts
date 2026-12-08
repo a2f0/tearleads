@@ -24,6 +24,22 @@ export class TearleadsCoreError extends Error {
 }
 
 /**
+ * Rejects strings containing lone UTF-16 surrogates before Protobuf UTF-8
+ * encoding can silently replace them with U+FFFD and collapse distinct inputs.
+ */
+export function assertWellFormedString(
+  label: string,
+  value: string | undefined,
+): void {
+  if (value !== undefined && !value.isWellFormed()) {
+    throw new TearleadsCoreError(
+      ErrorCode.INVALID_ARGUMENT,
+      `${label} must be well-formed Unicode`,
+    );
+  }
+}
+
+/**
  * Copies every decoded `Uint8Array` field onto its own isolated `ArrayBuffer`.
  *
  * `fromBinary` returns `subarray` views into the single response buffer, which

@@ -14,13 +14,14 @@ Protobuf-generated TypeScript bindings.
 | `crates/tearleads-core/` | Pure, Sans-I/O Rust crypto and protocol trust kernel (no WASM/JS/I/O) |
 | `crates/tearleads-client/` | Pure, Sans-I/O Rust client engine, core I/O port traits (`StoragePort`, `HttpPort`, `WebSocketPort`, `ClockPort`, `RngPort`, `BulkCryptoPort`, `HostCapabilityPort`), and domain state machines (no WASM/UI) |
 | `crates/tearleads-viewmodels/` | UI-framework-agnostic, slice-scoped ViewModel layer (`SliceId`, `SliceRevision`, `ViewModelSession`, zero WASM/DOM/UI) |
-| `crates/tearleads-wasm/` | Thin `wasm32-unknown-unknown` `wasm-bindgen` FFI boundary routing core, client, and ViewModel namespaces |
-| `crates/tearleads-ffi/` | Native-target host FFI boundary and non-`wasm32` `NativeHostRuntime` / `NativeBulkCrypto` composition (zero `wasm-bindgen`, zero `unsafe`) for native mobile, desktop, and CLI hosts |
+| `crates/tearleads-wasm/` | Thin `wasm32-unknown-unknown` 6-symbol `extern "C"` FFI boundary routing core, client, and ViewModel namespaces (zero `wasm-bindgen`, zero host imports) |
+| `crates/tearleads-ffi/` | Native-target host FFI boundary and non-`wasm32` `NativeHostRuntime` / `NativeBulkCrypto` composition (zero `wasm-bindgen`, zero `unsafe`) for native mobile (`UniFFI` Swift/Kotlin), desktop, and CLI hosts |
 | `crates/tearleads-sqlite/` | Native `SQLite3MultipleCiphers` driver (`StoragePort` + JSON query executor + POSIX VFS enforcing `0600` mode, symlink refusal, and temp-file refusal) for non-`wasm32` hosts |
-| `crates/tearleads-native/` | Native C ABI shared library (`cdylib` / `rlib`) exposing `tearleads-sqlite`, `tearleads-ffi` RPC dispatch, `NativeBulkCrypto` AEAD, and native OS keychain storage (macOS Security.framework + Linux pure-Rust D-Bus Secret Service) to Bun CLI (`@tearleads/core/native`) and native desktop/mobile hosts |
+| `crates/tearleads-native/` | Native C ABI shared library (`cdylib` / `rlib`) exposing `tearleads-sqlite`, `tearleads-ffi` RPC dispatch, `NativeBulkCrypto` AEAD, and native OS keychain storage (macOS Security.framework + Linux pure-Rust D-Bus Secret Service) to Bun CLI (`@tearleads/core/native`); exports are compile-time checked against [`native-abi.json`](native-abi.json) |
 | `crates/tearleads-bench/` | Native Rust microbenchmark and counting-allocator heap/peak-memory profiler (`bench:rust`, `profile:rust`, root `perf:rust-native`) covering `tearleads-core`, `tearleads-ffi`, `tearleads-client`, `tearleads-viewmodels`, and `tearleads-sqlite` |
+| `native-abi.json` | Single-source-of-truth C ABI manifest checked by `tearleads-native/build.rs` and rendered to [`src/generatedNativeAbi.ts`](src/generatedNativeAbi.ts) |
 | `src/` | Generated Protobuf TypeScript codecs + synchronous service clients, minimal RPC transport, and `bun:ffi` native bridge (`@tearleads/core/native`) |
-| `scripts/` | WASM build with gzip size budget (`TEARLEADS_WASM_MAX_GZIP_BYTES`), native `cdylib` build (`buildNative.sh`), `@bufbuild/protoplugin` client generator, and Protobuf codegen freshness scripts |
+| `scripts/` | Direct `cargo` WASM build with gzip size budget (`TEARLEADS_WASM_MAX_GZIP_BYTES`), native `cdylib` build (`buildNative.sh`), type-checked WASM runtime (`wasmRuntime.ts`), `@bufbuild/protoplugin` client generator, and Protobuf + native-ABI freshness scripts |
 
 ## Adding a service
 
@@ -50,7 +51,11 @@ already: see [porting a keying verifier](#porting-a-keying-verifier).
    that carries a secret.
 6. **TypeScript**: run `generate:proto`, commit `src/generated`, and export
    `create<Name>ServiceClient` and its client type from
-   [`src/index.ts`](src/index.ts).
+   [`src/index.ts`](src/index.ts) (when a service needs a hardened host wrapper
+   for CSPRNG defaults or response invariants, export only the wrapper factory
+   and the client type from `src/index.ts`). Annotate security-sensitive string
+   fields with `[(require_well_formed) = true]` in Protobuf so generated clients
+   reject lone UTF-16 surrogates automatically.
 7. **Benchmark**: give the slice's
    [benchmark suite](../performance/rust-core-benchmarks.md#migrating-a-suite)
    its Rust arm.
@@ -283,8 +288,10 @@ and none an honest client writes is over its bound.
 
 ```sh
 bun run --cwd packages/core generate:proto
+bun run --cwd packages/core generate:native-abi
 bun run --cwd packages/core lint:proto
 bun run --cwd packages/core lint:proto:fresh
+bun run --cwd packages/core lint:native-abi:fresh
 bun run --cwd packages/core lint:rust
 bun run --cwd packages/core lint:rust:deny
 bun run --cwd packages/core build
@@ -302,7 +309,7 @@ sampling (`profile:rust -- --filter <op> --duration-ms 5000` under `sample`,
 `xctrace`, `perf`, or `samply`), and `wasm-profiling` preserves symbols for
 `profile:wasm-size -- --symbols` (`bun run perf:wasm-size`; default mode
 measures the shipped `pkg/tearleads_wasm_bg.wasm` gate, while `--symbols`
-reports pre-bindgen crate/function attribution).
+reports crate/function attribution).
 
 See [Rust repository standards](../../docs/developer/rust-standards.md) for the
 lint policy, WASM binary hygiene rules, and Protobuf canonicalization rule.

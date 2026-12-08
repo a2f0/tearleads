@@ -7,7 +7,6 @@ import {
   type CreateSeedPhraseRequestSchema,
   type DeriveIdentityKeyPairsRequestSchema,
   SeedPhraseStatus,
-  type UserIdentityBundleFingerprintRequestSchema,
   type ValidateSeedPhraseRequestSchema,
 } from "./generated/tearleads/core/v1/identity_pb";
 import { ErrorCode } from "./generated/tearleads/core/v1/rpc_pb";
@@ -15,20 +14,6 @@ import { TearleadsCoreError } from "./rpc";
 import type { CoreWasmTransport } from "./transport";
 
 const SEED_PHRASE_ENTROPY_BYTES = 32;
-
-/**
- * A lone surrogate cannot be written as UTF-8: the Protobuf encoder would
- * replace it with U+FFFD, and two different strings would reach the core as
- * one.
- */
-function requireWellFormed(label: string, value: string | undefined): void {
-  if (value !== undefined && !value.isWellFormed()) {
-    throw new TearleadsCoreError(
-      ErrorCode.INVALID_ARGUMENT,
-      `${label} must be well-formed Unicode`,
-    );
-  }
-}
 
 const SEED_PHRASE_OUTCOMES: ReadonlySet<SeedPhraseStatus> = new Set([
   SeedPhraseStatus.VALID,
@@ -52,7 +37,7 @@ function requireSeedPhraseOutcome(status: SeedPhraseStatus): void {
 
 /**
  * Wraps the generated Sans-I/O `IdentityServiceClient` with the host CSPRNG
- * default and transport-boundary checks:
+ * default and transport-boundary response checks:
  * - `createSeedPhrase`: draws 32 bytes of entropy from
  *   `crypto.getRandomValues` unless explicit `entropy` is passed, and wipes
  *   what it drew.
@@ -60,8 +45,10 @@ function requireSeedPhraseOutcome(status: SeedPhraseStatus): void {
  *   whose status is unset or unknown.
  * - `deriveIdentityKeyPairs`: verifies that a response carries a normalized
  *   phrase and key pairs exactly when its status is `VALID`.
- * - `userIdentityBundleFingerprint`: refuses text holding a lone surrogate,
- *   so the commitment stays one-to-one with what the caller passed.
+ *
+ * Lone-surrogate refusal on `userIdentityBundleFingerprint` is generated
+ * directly on `IdentityServiceClient` from `[(require_well_formed) = true]` in
+ * `identity.proto`.
  */
 export function createIdentityClient(
   transport: CoreWasmTransport,
@@ -115,15 +102,6 @@ export function createIdentityClient(
         throw error;
       }
       return response;
-    },
-    userIdentityBundleFingerprint(
-      request?: MessageInitShape<
-        typeof UserIdentityBundleFingerprintRequestSchema
-      >,
-    ) {
-      requireWellFormed("identity trust domain", request?.identityTrustDomain);
-      requireWellFormed("user id", request?.userId);
-      return raw.userIdentityBundleFingerprint(request);
     },
   };
 }

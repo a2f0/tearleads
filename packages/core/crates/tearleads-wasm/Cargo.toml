@@ -14,13 +14,37 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 tearleads-core = { path = "../tearleads-core" }
 tearleads-ffi = { path = "../tearleads-ffi" }
-wasm-bindgen.workspace = true
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+zeroize.workspace = true
 
 [dev-dependencies]
 tearleads-proto = { path = "../tearleads-proto" }
+zeroize.workspace = true
 
-[lints]
-workspace = true
+# Mirrors `[workspace.lints]` except `unsafe_code = "deny"` (instead of
+# `"forbid"`) so the minimal 6-symbol `wasm32` C ABI boundary stays isolated to
+# documented `#[allow(unsafe_code)]` blocks (matching `tearleads-native`).
+[lints.rust]
+unsafe_code = "deny"
+missing_debug_implementations = "warn"
+missing_docs = "warn"
+unreachable_pub = "warn"
+unused_crate_dependencies = "warn"
 
-[package.metadata.wasm-pack.profile.release]
-wasm-opt = false
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+dbg_macro = "deny"
+print_stdout = "deny"
+print_stderr = "deny"
+indexing_slicing = "deny"
+fallible_impl_from = "deny"
+exit = "deny"
+mem_forget = "deny"
+module_name_repetitions = "allow"

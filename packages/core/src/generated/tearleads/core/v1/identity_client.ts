@@ -6,7 +6,7 @@ import type { MessageInitShape } from "@bufbuild/protobuf";
 import type { CreateSeedPhraseResponse, DeriveIdentityKeyPairsResponse, NormalizeSeedPhraseResponse, UserIdentityBundleFingerprintResponse, ValidateSeedPhraseResponse } from "./identity_pb";
 import { CreateSeedPhraseRequestSchema, CreateSeedPhraseResponseSchema, DeriveIdentityKeyPairsRequestSchema, DeriveIdentityKeyPairsResponseSchema, NormalizeSeedPhraseRequestSchema, NormalizeSeedPhraseResponseSchema, UserIdentityBundleFingerprintRequestSchema, UserIdentityBundleFingerprintResponseSchema, ValidateSeedPhraseRequestSchema, ValidateSeedPhraseResponseSchema } from "./identity_pb";
 import type { CoreWasmTransport } from "../../../../transport";
-import { callCoreRpc } from "../../../../rpc";
+import { assertWellFormedString, callCoreRpc } from "../../../../rpc";
 
 /**
  * Identity seed phrases (24-word English BIP-39 over 256 bits of entropy), the
@@ -41,6 +41,8 @@ export function createIdentityServiceClient(transport: CoreWasmTransport): Ident
       return callCoreRpc(transport, "tearleads.core.v1.IdentityService/DeriveIdentityKeyPairs", DeriveIdentityKeyPairsRequestSchema, DeriveIdentityKeyPairsResponseSchema, request);
     },
     userIdentityBundleFingerprint(request) {
+      assertWellFormedString("identity trust domain", request?.identityTrustDomain);
+      assertWellFormedString("user id", request?.userId);
       return callCoreRpc(transport, "tearleads.core.v1.IdentityService/UserIdentityBundleFingerprint", UserIdentityBundleFingerprintRequestSchema, UserIdentityBundleFingerprintResponseSchema, request);
     },
   };

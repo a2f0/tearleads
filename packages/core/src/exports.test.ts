@@ -1,0 +1,63 @@
+import { describe, expect, test } from "bun:test";
+import { readdirSync, readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import * as coreRootExports from "./index";
+
+describe("@tearleads/core root export surface", () => {
+  test("exposes hardened wrappers instead of raw CSPRNG/invariant service factories", () => {
+    const exportedNames = new Set(Object.keys(coreRootExports));
+
+    // Services with host CSPRNG defaults or response invariants must only be
+    // constructed through their hardened wrappers at the package root.
+    for (const hardened of [
+      "createEnvelopeClient",
+      "createIdentityClient",
+      "createPqcClient",
+    ]) {
+      expect(exportedNames.has(hardened)).toBe(true);
+    }
+    for (const blockedRaw of [
+      "createEnvelopeServiceClient",
+      "createIdentityServiceClient",
+      "createPqcServiceClient",
+      "callCoreRpc",
+    ]) {
+      expect(exportedNames.has(blockedRaw)).toBe(false);
+    }
+
+    // Every other generated service factory under src/generated/ must be
+    // exported from the root entrypoint.
+    const wrappedRawFactories = new Set([
+      "createEnvelopeServiceClient",
+      "createIdentityServiceClient",
+      "createPqcServiceClient",
+    ]);
+    const generatedFactories: string[] = [];
+    const walk = (dir: string) => {
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        const full = join(dir, entry.name);
+        if (entry.isDirectory()) {
+          walk(full);
+        } else if (entry.name.endsWith("_client.ts")) {
+          const text = readFileSync(full, "utf8");
+          for (const match of text.matchAll(
+            /export function (create\w+ServiceClient)\(/g,
+          )) {
+            if (match[1]) {
+              generatedFactories.push(match[1]);
+            }
+          }
+        }
+      }
+    };
+    walk(resolve(import.meta.dir, "generated"));
+    expect(generatedFactories.length).toBeGreaterThanOrEqual(20);
+    for (const factory of generatedFactories) {
+      if (wrappedRawFactories.has(factory)) {
+        expect(exportedNames.has(factory)).toBe(false);
+      } else {
+        expect(exportedNames.has(factory)).toBe(true);
+      }
+    }
+  });
+});

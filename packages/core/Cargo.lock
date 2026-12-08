@@ -1262,7 +1262,7 @@ dependencies = [
  "tearleads-core",
  "tearleads-ffi",
  "tearleads-proto",
- "wasm-bindgen",
+ "zeroize",
 ]
 
 [[package]]

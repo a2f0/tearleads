@@ -1,5 +1,5 @@
 import {
-  createPqcServiceClient,
+  createPqcClient,
   createUserDeviceStateServiceClient,
 } from "@tearleads/core";
 import {
@@ -29,7 +29,7 @@ async function chainOperation(
   chain: RotatedChain["chain"],
 ): Promise<OperationSpec> {
   const core = createUserDeviceStateServiceClient(context.transport);
-  const pqc = createPqcServiceClient(context.transport);
+  const pqc = createPqcClient(context.transport);
   const chainInput = { identity: chain.identity, links: chain.links };
   const chainRequest = {
     userId: chain.identity.userId,
@@ -164,7 +164,7 @@ async function stateOperations(
   { chain, previous, rotated }: RotatedChain,
 ): Promise<readonly OperationSpec[]> {
   const core = createUserDeviceStateServiceClient(context.transport);
-  const pqc = createPqcServiceClient(context.transport);
+  const pqc = createPqcClient(context.transport);
   const bundleInput = {
     identity: chain.identity,
     progress: previous,
