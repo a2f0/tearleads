@@ -240,8 +240,8 @@ crawl that the same acknowledgement starts already says which folders moved.
   anything, so neither a listing from a watermark nor this mechanism sees it;
   an access change to the container itself resets its lane.
 
-[DocumentLanePolling](../../formal/document-sync/DocumentLanePolling.md) and
-[CatchUpCoordination](../../formal/document-sync/CatchUpCoordination.md) model
+[DocumentLanePolling](../../formal/tla/document-sync/DocumentLanePolling.md) and
+[CatchUpCoordination](../../formal/tla/document-sync/CatchUpCoordination.md) model
 this, and `PaneRestartRequestVolume.test.tsx` holds a restart with nothing
 changed to no catch-up listing at all.
 
@@ -271,7 +271,7 @@ edit another tab has saved and not yet submitted cannot be pulled; it arrives
 with the hint for its accepted write.
 The catch-up also forgets debts of records the device no longer holds, or that
 now name another document, and lane requests of containers it does not store.
-[SharedDatabaseListing](../../formal/document-sync/SharedDatabaseListing.md)
+[SharedDatabaseListing](../../formal/tla/document-sync/SharedDatabaseListing.md)
 models the two tabs.
 
 [metadata-debt]: ./client-sync-ordering/structural-phase.md#container-metadata-under-lost-hints

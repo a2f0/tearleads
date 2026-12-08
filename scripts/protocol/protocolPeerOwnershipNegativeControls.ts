@@ -1,7 +1,7 @@
 import type { NegativeControl } from "./protocolNegativeControlTypes";
 
-const MODULE = "formal/document-sync/PeerOwnership.tla";
-const CONFIG = "formal/document-sync/PeerOwnership.cfg";
+const MODULE = "formal/tla/document-sync/PeerOwnership.tla";
+const CONFIG = "formal/tla/document-sync/PeerOwnership.cfg";
 
 export const PEER_OWNERSHIP_NEGATIVE_CONTROLS: readonly NegativeControl[] = [
   {

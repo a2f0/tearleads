@@ -1,7 +1,7 @@
 import type { NegativeControl } from "./protocolNegativeControlTypes";
 
-const STAGE_PROMOTION_MODULE = "formal/blob-attachments/StagePromotion.tla";
-const STAGE_PROMOTION_CONFIG = "formal/blob-attachments/StagePromotion.cfg";
+const STAGE_PROMOTION_MODULE = "formal/tla/blob-attachments/StagePromotion.tla";
+const STAGE_PROMOTION_CONFIG = "formal/tla/blob-attachments/StagePromotion.cfg";
 
 export const STAGE_PROMOTION_NEGATIVE_CONTROLS: readonly NegativeControl[] = [
   {

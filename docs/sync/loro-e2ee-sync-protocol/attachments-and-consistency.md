@@ -163,7 +163,7 @@ write header, and retries against the kept stage without re-uploading bytes
 projection refresh on `409 attachment_access_state_stale`. See
 [Access-State Currency And Stage-Reusing Replan](../../protocol-specification/blobs.md#access-state-currency-and-stage-reusing-replan)
 and
-[`AttachmentBindAccessState.tla`](../../../formal/blob-attachments/AttachmentBindAccessState.tla).
+[`AttachmentBindAccessState.tla`](../../../formal/tla/blob-attachments/AttachmentBindAccessState.tla).
 
 ## Read-After-Write Consistency
 

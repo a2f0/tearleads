@@ -195,7 +195,7 @@ to a new target can still wrap another key to some target. A reader of that
 target fails the epoch's commitment and cannot read the epoch until a member
 holding the committed key opens a new one; see [Availability Is Out Of
 Scope](../security-guarantees/boundaries.md#availability-is-out-of-scope).
-[`ContentKeyCommitment.tla`](../../formal/document-sync/ContentKeyCommitment.tla)
+[`ContentKeyCommitment.tla`](../../formal/tla/document-sync/ContentKeyCommitment.tla)
 model checks these rules. Blob content keys and records carry no key commitment;
 because ML-KEM-1024 public-key wrapping does not authenticate the wrapper, a
 dishonest server holding a container's signed `containerKeyPublicKey` can
@@ -337,7 +337,7 @@ rekey or revoke among a policy's containers carries what it owes in its batch,
 parent-first under the rotation it rides; a level its rotations strand between
 two of its containers is carried unnamed; and each entry cites the heads
 earlier entries leave, grants included.
-The [inaccessible-intermediate repair model](../../formal/container-keying/InaccessibleIntermediateRepair.md)
+The [inaccessible-intermediate repair model](../../formal/tla/container-keying/InaccessibleIntermediateRepair.md)
 covers the rule and the alternatives it rejects.
 
 ## Blob Content Keys

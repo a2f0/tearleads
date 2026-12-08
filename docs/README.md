@@ -136,5 +136,7 @@ terms.
   SDK clients against the real API, checked against a reference access model.
 - [Fault and restore scenarios](../packages/chaos-monkey/README.md): the same
   clients after the API's database is restored or tampered with.
-- [Formal models](../formal/README.md) and the
+- [Formal verification](../formal/README.md)
+  ([TLA+ models](../formal/tla/README.md) and
+  [Lean 4 proofs](../formal/lean/README.md)) and the
   [script index](../scripts/README.md).

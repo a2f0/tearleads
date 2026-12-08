@@ -1,6 +1,6 @@
 /**
  * Executable check for the formal abstraction maps: every backticked model
- * operator named in a `Model action … | Production …` table under formal/
+ * operator named in a `Model action … | Production …` table under formal/tla/
  * must occur in the TLA+ module that table documents (the nearest `.tla`
  * link above it), and every backticked production seam must occur in
  * production package source — with all segments of a dotted seam like
@@ -393,10 +393,10 @@ if (import.meta.main) {
     path: relative(root, resolve(root, file.path)),
   });
   const docs = readSourceFiles(
-    walkFiles(join(root, "formal"), (path) => path.endsWith(".md")),
+    walkFiles(join(root, "formal/tla"), (path) => path.endsWith(".md")),
   ).map(toRelative);
   const modules = readSourceFiles(
-    walkFiles(join(root, "formal"), (path) => path.endsWith(".tla")),
+    walkFiles(join(root, "formal/tla"), (path) => path.endsWith(".tla")),
   ).map(toRelative);
   const productionFiles = readSourceFiles(
     walkFiles(join(root, "packages"), isProductionSourcePath),

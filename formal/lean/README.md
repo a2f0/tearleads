@@ -6,7 +6,10 @@ never runs in production. The package states and proves properties of models of
 the Rust core engines, re-checks compiled artifacts with `leanchecker-paranoid`,
 and binds those models to production code through committed vector fixtures
 that `cargo test` replays through Rust and `@tearleads/crypto` replays through
-TypeScript.
+TypeScript. See the [formal verification overview](../README.md),
+[TLA+ protocol models](../tla/README.md), and
+[verification gates](../verification-gates.md) for how Lean, TLA+, and property
+tests fit together.
 
 ## Layout
 

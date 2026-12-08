@@ -136,7 +136,7 @@ holding the committed key reaches alike. A reader holding any other key, or
 whose own runtime fails, records no verdict and keeps the update for a later
 pass. A server that edits an envelope's commitment fails the signed ciphertext
 hash, so it can withhold an update from a reader but never make one void.
-[`ContentKeyCommitment.tla`](../../formal/document-sync/ContentKeyCommitment.tla)
+[`ContentKeyCommitment.tla`](../../formal/tla/document-sync/ContentKeyCommitment.tla)
 model checks that recorded verdicts depend only on the update.
 
 ## Protocol Handshake

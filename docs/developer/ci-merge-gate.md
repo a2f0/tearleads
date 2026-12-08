@@ -64,7 +64,7 @@ registry, checker scripts, tool pins, and Java runtime identity. The wrapper
 validates the installed Java version and jar digest before every lookup,
 including cache hits. The models split across three jobs
 (`PROTOCOL_MODEL_SHARD=1/3` to `3/3`) by their
-[recorded durations](../../formal/README.md), each overlapping two TLC runs;
+[recorded durations](../../formal/tla/README.md), each overlapping two TLC runs;
 the negative controls run in one job overlapping four
 (`PROTOCOL_TLC_PARALLELISM=4`; local runs default to two and check every
 model). Each JVM's heap is capped so the overlapping runs fit in the runner's

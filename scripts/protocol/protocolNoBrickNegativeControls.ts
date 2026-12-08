@@ -1,9 +1,9 @@
 import type { NegativeControl } from "./protocolNegativeControlTypes";
 
-const NO_BRICK_MODULE = "formal/container-keying/NoBrickedDevice.tla";
-const NO_BRICK_HONEST = "formal/container-keying/NoBrickedDevice.cfg";
+const NO_BRICK_MODULE = "formal/tla/container-keying/NoBrickedDevice.tla";
+const NO_BRICK_HONEST = "formal/tla/container-keying/NoBrickedDevice.cfg";
 const NO_BRICK_ADVERSARY =
-  "formal/container-keying/NoBrickedDeviceAdversary.cfg";
+  "formal/tla/container-keying/NoBrickedDeviceAdversary.cfg";
 
 export const NO_BRICK_NEGATIVE_CONTROLS: readonly NegativeControl[] = [
   {
