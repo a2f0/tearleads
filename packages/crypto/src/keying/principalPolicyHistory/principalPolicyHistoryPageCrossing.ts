@@ -7,7 +7,6 @@ import { principalKeyingClient } from "../core/principalKeyingClient";
 import {
   artifactIfItFits,
   CHECKPOINT_FIELDS,
-  type CrossedPolicyEntry,
   crossEntry,
   crossSigners,
   HEAD_FIELDS,
@@ -25,6 +24,7 @@ import {
   type DetachedPageEvidence,
   prepareDetachedPageRun,
   refuseNonArrayPageEntries,
+  type WalkPrevious,
 } from "./principalPolicyHistoryPageDetached";
 import type {
   AppendedPrincipalHistoryIndex,
@@ -109,10 +109,19 @@ function areTheSameBytes(left: Uint8Array, right: Uint8Array): boolean {
   );
 }
 
+function toWalkPrevious(
+  raw: PrincipalPolicyStateChainEntry | undefined,
+): WalkPrevious {
+  if (raw === undefined) return { status: "none" };
+  const crossed = crossEntry(raw);
+  return crossed
+    ? { status: "inline", raw, crossed }
+    : { status: "detached_only", raw };
+}
+
 /** What the walk of a page has reached: the verifier's state behind it. */
 interface Walk {
-  previousRaw: PrincipalPolicyStateChainEntry | null;
-  previousInline: CrossedPolicyEntry | null;
+  previous: WalkPrevious;
   latestAuthority: PrincipalStateExternalAuthority | null;
   state: PageWalkState;
 }
@@ -266,7 +275,10 @@ function runArtifact(
   return artifactIfItFits(
     {
       ...evidence,
-      previous: walk.previousInline?.crossed ?? null,
+      previous:
+        walk.previous.status === "inline"
+          ? walk.previous.crossed.crossed
+          : null,
       latestAuthority: pick(walk.latestAuthority, HEAD_FIELDS),
       entries,
       // A page already refused has no index to append to.
@@ -358,8 +370,7 @@ function stepPageEntries(
   let cursor = 0;
   while (cursor < rawEntries.length) {
     const canTryInline =
-      available > 0 &&
-      (walk.previousRaw === null || walk.previousInline !== null);
+      available > 0 && walk.previous.status !== "detached_only";
     const inline = canTryInline
       ? nextInlineRun(evidence, walk, rawEntries, cursor, available)
       : null;
@@ -373,8 +384,15 @@ function stepPageEntries(
       });
       const event = runEvent(walk, response, inline.given, publicKeys, more);
       walk.state = pageWalkTransition(walk.state, event);
-      walk.previousRaw = rawEntries[nextCursor - 1] ?? walk.previousRaw;
-      walk.previousInline = inline.given.at(-1) ?? walk.previousInline;
+      const lastRaw = rawEntries[nextCursor - 1];
+      const lastCrossed = inline.given.at(-1);
+      if (lastRaw !== undefined && lastCrossed !== undefined) {
+        walk.previous = {
+          status: "inline",
+          raw: lastRaw,
+          crossed: lastCrossed,
+        };
+      }
       cursor = nextCursor;
       continue;
     }
@@ -382,8 +400,7 @@ function stepPageEntries(
     const more = cursor + 1 < rawEntries.length;
     const detached = prepareDetachedPageRun({
       evidence: detachedEvidence,
-      previousRaw: walk.previousRaw,
-      previousInline: walk.previousInline,
+      previous: walk.previous,
       rawEntry,
       nextRaw: rawEntries[cursor + 1],
       latestAuthority: walk.latestAuthority,
@@ -397,8 +414,7 @@ function stepPageEntries(
     });
     const event = runEvent(walk, response, [detached.given], publicKeys, more);
     walk.state = pageWalkTransition(walk.state, event);
-    walk.previousRaw = rawEntry ?? null;
-    walk.previousInline = rawEntry ? crossEntry(rawEntry) : null;
+    walk.previous = toWalkPrevious(rawEntry);
     cursor += 1;
   }
 }
@@ -446,8 +462,7 @@ export function walkHistoryPageInCore(
     forceDetachedKeys: !(available > 0),
   };
   const walk: Walk = {
-    previousRaw: input.previous ?? null,
-    previousInline: input.previous ? crossEntry(input.previous) : null,
+    previous: toWalkPrevious(input.previous),
     latestAuthority: input.latestAuthority,
     state: startPageWalk(
       input.indexFrontier === undefined

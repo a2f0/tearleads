@@ -115,7 +115,12 @@ impl StepStore {
 
     fn insert(&mut self, entry: StoredEntry) -> u64 {
         if self.entries.len() >= MAX_STORED_ENTRIES {
-            self.entries.remove(0);
+            let evict = self
+                .entries
+                .iter()
+                .position(|(_, item)| matches!(item, StoredEntry::Summary(_)))
+                .unwrap_or(0);
+            self.entries.remove(evict);
         }
         let id = self.next_id;
         self.next_id = self.next_id.wrapping_add(1).max(1);
@@ -163,6 +168,12 @@ pub(super) fn take_carry(id: u64) -> Option<CarryState> {
 
 pub(super) fn insert_summary(summary: DetachedSummary) -> u64 {
     store_insert(StoredEntry::Summary(summary))
+}
+
+pub(super) fn drop_detached_handle(id: Option<u64>) {
+    if let Some(id) = id {
+        let _ = store_take(id);
+    }
 }
 
 #[inline(never)]

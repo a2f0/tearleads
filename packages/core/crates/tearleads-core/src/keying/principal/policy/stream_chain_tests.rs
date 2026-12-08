@@ -479,6 +479,10 @@ fn detached_signer_keys_validate_and_enforce_mutual_exclusivity() {
         )),
         "carry",
     );
+    // Summaries must never evict an in-progress streaming carry.
+    for _ in 0..325 {
+        let _ = step_ok(r#"{"kind":"grants","items":[],"more":false}"#);
+    }
     let dup = step(&format!(
         r#"{{"kind":"signer_keys","items":[{k1}],"carry":"{c1}","more":false}}"#
     ))

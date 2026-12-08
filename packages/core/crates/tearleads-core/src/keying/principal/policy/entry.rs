@@ -377,6 +377,8 @@ pub fn normalize_policy_chain_entry(
             None,
         )
     };
+    // Caller-supplied `stateOversize` can only fail closed: omitting it still
+    // validates the full signed state inside the 512 KiB RPC artifact cap.
     if input.state_oversize {
         return refuse_principal_policy(
             PrincipalPolicyValidationCode::InvalidShape,

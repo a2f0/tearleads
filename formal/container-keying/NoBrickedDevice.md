@@ -67,7 +67,8 @@ committing new work.
 `StaleHeadOk` and `StaleChainOk` have no production seam by design. The first
 requires a head newer than the device's checkpoint to cite the served current
 authority head. The second requires every chain entry newer than the
-checkpoint to cite it, a rule external-authority progress verification
+checkpoint to cite it, a rule
+[`ExternalAuthorityProgress`](../../packages/core/crates/tearleads-core/src/keying/principal/policy/authority.rs)
 does not apply. Both stay in the model as parameters, `FALSE` in every
 registered configuration, so the negative controls below can show what each
 would cost.

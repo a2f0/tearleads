@@ -5,7 +5,7 @@ use core::cmp::Ordering;
 use super::super::{PreviousStateHash, PrincipalContainerGrant, PrincipalProjectionMember};
 use super::entry::{EntryGrants, EntryProjection, PolicyChainEntry};
 use super::same_number;
-use super::stream_store::take_detached_diff;
+use super::stream_store::{drop_detached_handle, take_detached_diff};
 use crate::canonical::compare_canonical_strings;
 use crate::keying::{KeyingRefusal, KeyingResult, KeyingVerificationCode, refuse_error};
 
@@ -77,9 +77,9 @@ impl TransitionMismatchCode {
         }
     }
 
-    /// `throwPrincipalPolicyTransitionError`: the refusal a chain verifier
-    /// gives for the mismatch. `key_epoch_reuse` classifies every violation
-    /// of epoch and key material continuity.
+    /// The verification refusal a chain verifier gives for the mismatch.
+    /// `key_epoch_reuse` classifies every violation of epoch and key material
+    /// continuity.
     #[must_use]
     pub fn refusal(self) -> KeyingRefusal {
         let code = match self {
@@ -194,8 +194,19 @@ fn header_transition_mismatch(
 
 /// Transition verification supporting both inline and core-authenticated
 /// detached entries. Fails closed if a required detached diff handle is
-/// missing, invalid, consumed, or bound to different collection roots.
+/// missing, invalid, consumed, or bound to different collection roots, and
+/// drains any unused diff handles on exit to avoid handle-store pressure.
 pub(super) fn check_policy_transition(
+    previous: &PolicyChainEntry<'_>,
+    current: &PolicyChainEntry<'_>,
+) -> KeyingResult<()> {
+    let result = check_policy_transition_inner(previous, current);
+    drop_detached_handle(current.detached_projection_diff.flatten());
+    drop_detached_handle(current.detached_grants_diff.flatten());
+    result
+}
+
+fn check_policy_transition_inner(
     previous: &PolicyChainEntry<'_>,
     current: &PolicyChainEntry<'_>,
 ) -> KeyingResult<()> {

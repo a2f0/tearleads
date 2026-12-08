@@ -214,7 +214,10 @@ pub(super) fn step_signer_keys(record: JsRecord<'_>) -> Result<KeyingResult<Stri
             Err(refusal) => return Ok(Err(refusal)),
         };
         if set.keys.len() >= MAX_DETACHED_SIGNER_KEYS {
-            return Err(bad_step("signer key list exceeds detached limit"));
+            return Ok(refuse(
+                KeyingVerificationCode::InvalidShape,
+                "signer key list exceeds detached limit",
+            ));
         }
         set.meta.push(user_id.to_owned());
         set.meta.push(fingerprint.to_owned());

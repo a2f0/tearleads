@@ -173,7 +173,7 @@ test("artifacts with more envelopes than a request carries are verified in core 
       "principal policy external authority is invalid",
     );
   }
-  expect(crossed.mock.calls.length).toBeGreaterThanOrEqual(7);
+  expect(crossed.mock.calls.length).toBe(8);
 
   // A signer that is no text, and a payload longer than a request, both cross
   // into core (with payload streamed through StepPrincipalPolicy) and are refused.

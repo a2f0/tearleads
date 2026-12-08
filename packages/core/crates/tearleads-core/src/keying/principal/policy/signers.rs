@@ -166,15 +166,11 @@ fn signature_mismatch() -> KeyingRefusal {
     )
 }
 
-/// `verifyPrincipalPolicyChainSignatures`: records the signature of each
-/// state of `chain`, in order, as an obligation.
+/// Records the signature of each state of `chain`, in order, as an obligation.
 ///
-/// The TypeScript reads a chain's signatures twice, and its first reading
-/// refuses a state whose signer has no key, or whose signature is not
-/// canonical base64 of a signature, before any signature's mathematics
-/// runs. So every state's key and signature are read here before any
-/// obligation is recorded: such a state refuses the chain with no signature
-/// left to check.
+/// Reads every state's signer key and signature before recording any
+/// obligation, so a state whose signer has no key or whose signature is not
+/// canonical base64 refuses the chain before any signature verification runs.
 ///
 /// # Errors
 ///

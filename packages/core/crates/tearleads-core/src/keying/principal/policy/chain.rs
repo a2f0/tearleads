@@ -80,7 +80,7 @@ impl<'t, 'a> PolicyChainWalk<'t, 'a> {
         entry: &PolicyChainEntry<'t>,
         previous: Option<&PolicyChainEntry<'t>>,
     ) -> KeyingResult<()> {
-        // `verifyPrincipalPolicyChainEntryIdentity`.
+        // Verify chain entry identity matches the principal scope.
         if Some(entry.state.principal_type) != self.principal.principal_type
             || Some(entry.state.principal_id) != self.principal.principal_id
         {
@@ -105,9 +105,9 @@ impl<'t, 'a> PolicyChainWalk<'t, 'a> {
     }
 }
 
-/// `verifyInitialPrincipalPolicyChainEntry`: a principal's first state is at
-/// key epoch one, follows nothing, and is signed by an admin it names, or by
-/// an admin of its external authority if it names no member.
+/// Initial chain entry rule: a principal's first state is at key epoch one,
+/// follows nothing, and is signed by an admin it names, or by an admin of its
+/// external authority if it names no member.
 ///
 /// # Errors
 ///
@@ -148,9 +148,9 @@ pub fn check_initial_entry(
     )
 }
 
-/// `verifySuccessorPrincipalPolicyChainEntry`: a state follows the one
-/// before it, is signed by an admin that one names or by an admin of its
-/// external authority, and changes only what a successor may.
+/// Successor chain entry rule: a state follows the one before it, is signed
+/// by an admin that one names or by an admin of its external authority, and
+/// changes only what a successor may.
 ///
 /// # Errors
 ///

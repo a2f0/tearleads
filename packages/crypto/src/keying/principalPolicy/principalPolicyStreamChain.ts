@@ -27,11 +27,12 @@ import type {
 
 /*
  * Oversized whole-chain verification (`verifyPrincipalPolicyBundle` and
- * `verifyPrincipalPolicySnapshot`) executed completely inside `@tearleads/core`:
- * chain shape and signer keys, bounded `VerifyPrincipalPolicyHistoryPage` runs
- * (with `StepPrincipalPolicy` detached handles when entries/diffs/authorities/
- * keys exceed 512 KiB), signature discharge, reference & checkpoint checks,
- * and `VerifyPrincipalPolicyCurrent` for bundle payload & member envelopes.
+ * `verifyPrincipalPolicySnapshot`): chain shape, signer keys, entries,
+ * transitions, external authority (via bounded `VerifyPrincipalPolicyHistoryPage`
+ * runs and `StepPrincipalPolicy` detached handles when artifacts exceed 512 KiB),
+ * and bundle payload/member envelopes (`VerifyPrincipalPolicyCurrent`) verify in
+ * `@tearleads/core`; signature discharge and whole-chain `expectedReference` /
+ * `localCheckpoint` checks run in TypeScript after signatures pass.
  */
 
 function refuseChainShapeInCore(
@@ -171,9 +172,6 @@ export async function verifyOversizedPolicyChainInCore(
       "missing_dependency",
       "principal policy chain entry is missing",
     );
-  }
-  if (walked.status === "unsigned") {
-    return throwCoreRefusal(walked.refusal);
   }
   if (walked.status !== "accepted") {
     return throwCoreRefusal(walked.refusal);

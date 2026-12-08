@@ -34,6 +34,19 @@ const INLINE_PREVIOUS_BUDGET = 64 * 1024;
 const INLINE_AUTHORITY_BUDGET = 64 * 1024;
 const DETACHED_KEY_THRESHOLD = 256 * 1024;
 
+/** Previous entry carried between runs: absent, inline-capable, or detached-only. */
+export type WalkPrevious =
+  | { readonly status: "none" }
+  | {
+      readonly status: "inline";
+      readonly raw: PrincipalPolicyStateChainEntry;
+      readonly crossed: CrossedPolicyEntry;
+    }
+  | {
+      readonly status: "detached_only";
+      readonly raw: PrincipalPolicyStateChainEntry;
+    };
+
 export interface DetachedPageEvidence {
   readonly principalType: unknown;
   readonly principalId: unknown;
@@ -98,45 +111,53 @@ function resolveAuthority(
 }
 
 function crossPreviousForDetached(
-  previousRaw: PrincipalPolicyStateChainEntry | null,
-  previousInline: CrossedPolicyEntry | null,
+  previous: WalkPrevious,
   rawEntry: PrincipalPolicyStateChainEntry | undefined,
 ): unknown {
-  if (previousRaw === null) return null;
+  if (previous.status === "none") return null;
   if (
-    previousInline &&
-    artifactIfItFits(previousInline.crossed, INLINE_PREVIOUS_BUDGET)
+    previous.status === "inline" &&
+    artifactIfItFits(previous.crossed.crossed, INLINE_PREVIOUS_BUDGET)
   ) {
-    return previousInline.crossed;
+    return previous.crossed.crossed;
   }
-  return streamDetachedEntry(previousRaw, {
+  return streamDetachedEntry(previous.raw, {
     queryUserIds: [signerOf(rawEntry)],
   }).crossed;
 }
 
 function streamEntryDiffs(
-  previousRaw: PrincipalPolicyStateChainEntry | null,
+  previous: WalkPrevious,
   rawEntry: PrincipalPolicyStateChainEntry | undefined,
 ): {
   readonly detachedProjectionDiff: string | undefined;
   readonly detachedGrantsDiff: string | undefined;
 } {
-  if (previousRaw === null || !isObject(previousRaw) || !isObject(rawEntry)) {
+  if (
+    previous.status === "none" ||
+    !isObject(previous.raw) ||
+    !isObject(rawEntry)
+  ) {
     return { detachedProjectionDiff: undefined, detachedGrantsDiff: undefined };
   }
-  const prevState = isObject(previousRaw.state) ? previousRaw.state : undefined;
+  const prevState = isObject(previous.raw.state)
+    ? previous.raw.state
+    : undefined;
   const currState = isObject(rawEntry.state) ? rawEntry.state : undefined;
   const detachedProjectionDiff = sameRoot(
     prevState?.projectionRoot,
     currState?.projectionRoot,
   )
     ? undefined
-    : streamDetachedProjectionDiff(previousRaw.projection, rawEntry.projection);
+    : streamDetachedProjectionDiff(
+        previous.raw.projection,
+        rawEntry.projection,
+      );
   const detachedGrantsDiff =
     sameRoot(prevState?.grantRoot, currState?.grantRoot) ||
     isKeyEpochAdvance(prevState?.keyEpoch, currState?.keyEpoch)
       ? undefined
-      : streamDetachedGrantsDiff(previousRaw.grants, rawEntry.grants);
+      : streamDetachedGrantsDiff(previous.raw.grants, rawEntry.grants);
   return { detachedProjectionDiff, detachedGrantsDiff };
 }
 
@@ -170,8 +191,7 @@ function detachedRunEntry(
  */
 export function prepareDetachedPageRun(input: {
   readonly evidence: DetachedPageEvidence;
-  readonly previousRaw: PrincipalPolicyStateChainEntry | null;
-  readonly previousInline: CrossedPolicyEntry | null;
+  readonly previous: WalkPrevious;
   readonly rawEntry: PrincipalPolicyStateChainEntry | undefined;
   readonly nextRaw: PrincipalPolicyStateChainEntry | undefined;
   readonly latestAuthority: PrincipalStateExternalAuthority | null;
@@ -192,11 +212,10 @@ export function prepareDetachedPageRun(input: {
   const protoKeys = useDetachedKeys ? [] : evidence.inlinePublicKeys;
   const authority = resolveAuthority(evidence, input.cachedAuthority);
   const crossedPrevious = crossPreviousForDetached(
-    input.previousRaw,
-    input.previousInline,
+    input.previous,
     input.rawEntry,
   );
-  const diffs = streamEntryDiffs(input.previousRaw, input.rawEntry);
+  const diffs = streamEntryDiffs(input.previous, input.rawEntry);
   const given = detachedRunEntry(input.rawEntry, input.nextRaw, diffs);
   const payload = {
     principalType: evidence.principalType,
