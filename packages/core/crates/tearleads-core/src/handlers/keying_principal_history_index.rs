@@ -30,6 +30,9 @@ const MAX_LEAVES: usize = crate::keying::limits::PRINCIPAL_HISTORY_PAGE_ENTRY_LI
 pub(super) fn append_index(
     request: &AppendPrincipalHistoryIndexRequest,
 ) -> Result<AppendPrincipalHistoryIndexResponse, CoreError> {
+    if request.frontier.len() > 53 {
+        return Err(malformed(NOT_A_FRONTIER));
+    }
     let frontier = request
         .frontier
         .iter()
@@ -43,9 +46,6 @@ pub(super) fn append_index(
         })
         .collect::<Result<Vec<_>, _>>()?;
     let (leaves, rest) = request.leaves.as_chunks::<32>();
-    if frontier.len() > 53 {
-        return Err(malformed(NOT_A_FRONTIER));
-    }
     if !rest.is_empty() || leaves.len() > MAX_LEAVES {
         return Err(malformed(MalformedHistory(
             "leaves must hold at most a page of 32-byte leaf hashes",
@@ -129,8 +129,11 @@ pub(super) fn verify_bundle(
         let expected = run.get("expectedRootHash");
         let expected_root = expected.well_formed_str().and_then(digest_from_hex);
         let index = HistoryIndex::resume(run.get("indexFrontier"));
-        let (Some(entries), Ok(index), Some(first_version)) =
-            (entries, index, run.get("firstVersion").as_number())
+        let first_version = run.get("firstVersion").as_number().filter(|version| {
+            version.fract() == 0.0 && (1.0..=9_007_199_254_740_991.0).contains(version)
+        });
+        let entries = entries.filter(|entries| !entries.is_empty());
+        let (Some(entries), Ok(index), Some(first_version)) = (entries, index, first_version)
         else {
             return Ok(());
         };

@@ -373,6 +373,23 @@ fn a_bundle_run_is_pending_until_the_last_names_the_historys_root() {
     assert_eq!(pending.run.unwrap().entries.len(), 3);
     let frontier = pending.index.unwrap().frontier;
     assert_eq!(frontier.iter().map(Vec::len).collect::<Vec<_>>(), [32, 32]);
+    // The root over those states, named by the last run, accepts the bundle.
+    let leaves = AppendPrincipalHistoryIndexRequest {
+        frontier,
+        leaves: Vec::new(),
+        root: true,
+    };
+    let root = append(&leaves).unwrap().index.unwrap().root.unwrap();
+    let root: [u8; 32] = root.try_into().unwrap();
+    let named = format!(r#""{}""#, hex(&root));
+    let Some(Outcome::Value(accepted)) =
+        verify_bundle(&bundle_request(&[("expectedRootHash", &named)], false))
+            .unwrap()
+            .outcome
+    else {
+        panic!("expected an accepted bundle");
+    };
+    assert_eq!(accepted.run.unwrap().entries.len(), 3);
     // Another root than the states' is refused; a run that is the last
     // must name one, and no other may.
     let other = format!(r#""{}""#, "ab".repeat(32));
@@ -406,6 +423,9 @@ fn a_bundle_run_is_pending_until_the_last_names_the_historys_root() {
         (vec![("entries", "5")], true),
         (vec![("indexFrontier", "5")], true),
         (vec![("firstVersion", r#""1""#)], true),
+        (vec![("firstVersion", "0")], true),
+        (vec![("firstVersion", "1.5")], true),
+        (vec![("entries", "[]")], true),
     ] {
         assert_malformed(
             &verify_bundle(&bundle_request(&fields, more)).unwrap_err(),

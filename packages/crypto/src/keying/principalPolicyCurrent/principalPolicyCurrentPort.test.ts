@@ -2,6 +2,8 @@ import { beforeAll, expect, spyOn, test } from "bun:test";
 import { principalKeyingClient } from "../core/principalKeyingClient";
 import { expectVerificationError } from "../principalPolicy/principalPolicyTestFixtures";
 import {
+  authorityHead,
+  authorityOf,
   type ChainStep,
   policyWorld,
   withState,
@@ -128,6 +130,30 @@ test("artifacts with more envelopes than a request carries are verified as they 
     }),
     "unauthorized",
   );
+  // An authority's admin may mutate; under an authority whose current head
+  // is no group's head, no one may, as the core refuses it.
+  const head = authorityHead(3);
+  const authority = authorityOf([head], ["user-x"]);
+  const byAuthority = (externalAuthority: unknown) =>
+    verifyPrincipalPolicyCurrentMutation({
+      current: currentOf(entry),
+      policy: current.value,
+      signerUserId: "user-x",
+      externalAuthority: externalAuthority as never,
+    });
+  const authorized = await byAuthority(authority);
+  if (!authorized.ok) throw authorized.error;
+  for (const change of [{ principalType: "organization" }, { version: 0 }]) {
+    const other = { ...head, ...change };
+    const refused = await byAuthority({
+      currentHead: other,
+      states: [{ ...authority.states[0], head: other }],
+    });
+    expectVerificationError(refused, "invalid_shape");
+    expect(!refused.ok && refused.error.message).toBe(
+      "principal policy external authority is invalid",
+    );
+  }
   expect(crossed.mock.calls.length).toBe(0);
 
   // A signer that is no text, and a payload longer than a request, do not

@@ -225,6 +225,12 @@ function crossWalkValue(value: unknown): unknown {
  * what it holds: one the store does not hold under the hash asked, or one
  * with a child that is no hash. No hash the store is asked for is other
  * than 64 hex digits a node named.
+ *
+ * Whether a node's children hash to it is the core's to say, behind the
+ * walk: a store that holds a node whose children do not is read for the
+ * levels below it, at most one read a level, before the walk is refused.
+ * The store is untrusted either way, and a proof stands on no node the core
+ * did not check.
  */
 async function readWalk(
   rootHash: unknown,

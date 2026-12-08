@@ -8,11 +8,35 @@ import {
 import { verifyPrincipalPolicyMemberEnvelopes } from "../principalPolicy/principalPolicyMemberEnvelopes";
 import { verifyPrincipalPolicyPayload } from "../principalPolicy/principalPolicyPayload";
 import { principalPolicyStateMatchesReference } from "../principalPolicy/principalPolicyReference";
+import { isObject } from "../principalPolicy/principalPolicyStateCrossing";
 import type { NormalizedPrincipalPolicyStateChainEntry } from "../principalPolicy/principalPolicyTypes";
 import type {
   CurrentMutationToCross,
   CurrentToCross,
 } from "./principalPolicyCurrentCrossing";
+
+function isText(value: unknown): boolean {
+  return typeof value === "string" && value.length > 0 && value.isWellFormed();
+}
+
+function isPositiveSafeInteger(value: unknown): boolean {
+  return Number.isSafeInteger(value) && Number(value) >= 1;
+}
+
+/** Whether `head` is what a principal state cites as its authority. */
+function isAuthorityHead(head: unknown): boolean {
+  if (!isObject(head)) return false;
+  const { principalType, principalId, version, keyEpoch } = head;
+  const { stateHash, keyFingerprint } = head;
+  return (
+    principalType === "group" &&
+    isText(principalId) &&
+    isPositiveSafeInteger(version) &&
+    isPositiveSafeInteger(keyEpoch) &&
+    isText(stateHash) &&
+    isText(keyFingerprint)
+  );
+}
 
 /** The mutation's signer is an admin of the state or of its authority. */
 function verifyMutationSigner(
@@ -29,6 +53,13 @@ function verifyMutationSigner(
   const authority = createPrincipalPolicyExternalAuthorityVerifier({
     authority: externalAuthority,
   });
+  // The head the signer would cite is a group's state head, as the core
+  // holds it to be: a head of any other shape authorizes no one.
+  if (externalAuthority && !isAuthorityHead(externalAuthority.currentHead))
+    throwVerification(
+      "invalid_shape",
+      "principal policy external authority is invalid",
+    );
   authority.latestReference = mutation.latestAuthority;
   const next = {
     state: {
