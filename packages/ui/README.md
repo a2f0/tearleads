@@ -39,6 +39,8 @@ Importing a component loads its stylesheets:
   routed-layout overrides, and must
   load after [`styles.css`](src/styles.css).
 - [`src/styles.links.css`](src/styles.links.css) resets anchors for every shell.
+- [`src/styles.calendar.css`](src/styles.calendar.css) holds each theme's
+  calendar palette: the event fills and the text set on them.
 
 The app's theme list
 ([`packages/app/src/theme/themes.ts`](../app/src/theme/themes.ts)) and the

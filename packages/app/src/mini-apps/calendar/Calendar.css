@@ -255,7 +255,11 @@
   border-inline-end: 0;
 }
 
-.calendar-month-cell--outside {
+/* Days outside the shown month dim their date and overflow link only: dimming
+   the whole cell would wash event fills toward their text (see
+   .calendar-event-chip below). */
+.calendar-month-cell--outside .calendar-month-cell-header,
+.calendar-month-cell--outside .calendar-month-more-btn {
   opacity: var(--opacity-faint);
 }
 

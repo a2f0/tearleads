@@ -55,7 +55,9 @@ function contrast(first: string, second: string): number {
 
 function hexValue(declarations: Declarations, token: string): string {
   const value = declarations.get(token);
-  expect(value, `${token} is declared`).toMatch(/^#[0-9a-f]{3,6}$/u);
+  expect(value, `${token} is declared`).toMatch(
+    /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/u,
+  );
   return value ?? "";
 }
 
@@ -67,7 +69,9 @@ const fillTokens = CALENDAR_COLORS.map((option) =>
 
 describe("calendar palette", () => {
   test("every theme declares its own fills and event text", () => {
-    expect(fillTokens).toHaveLength(CALENDAR_COLORS.length);
+    for (const token of fillTokens) {
+      expect(token).toMatch(/^--calendar-color-[a-z]+$/u);
+    }
     for (const theme of APP_THEMES) {
       const declarations = palette.get(theme.id);
       expect(declarations, `${theme.id} has a palette block`).toBeDefined();
