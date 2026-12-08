@@ -39,11 +39,19 @@ export function localDateOnly(now: Date): string {
   return `${pad(now.getFullYear(), 4)}-${pad(now.getMonth() + 1, 2)}-${pad(now.getDate(), 2)}`;
 }
 
+const MIN_INT32 = -2_147_483_648;
+const MAX_INT32 = 2_147_483_647;
+
+function clampInt32(value: number): number {
+  if (!Number.isFinite(value)) return 0;
+  return Math.max(MIN_INT32, Math.min(MAX_INT32, Math.trunc(value)));
+}
+
 /** Advance or rewind an ISO calendar date (`YYYY-MM-DD`) by whole UTC days. */
 export function addTodoDays(dateOnly: string, days: number): string {
   return getRustDocumentProjectorClient().calendarDateMath({
     dateIso: dateOnly,
-    delta: Math.trunc(days),
+    delta: clampInt32(days),
     endDateIso: "",
     op: CalendarDateMathOp.ADD_DAYS,
     weekStartsOn: 0,

@@ -26,10 +26,18 @@ pub(crate) const fn days_in_month(year: i32, month: u32) -> u32 {
 }
 
 /// Parses a strict `YYYY-MM-DD` Gregorian date in `0001..=9999`.
+/// Requires every non-dash byte to be an ASCII digit (rejects signs like `+`).
 #[must_use]
 pub fn parse_iso_ymd(iso: &str) -> Option<(i32, u32, u32)> {
     let bytes = iso.as_bytes();
     if bytes.len() != 10 || bytes.get(4) != Some(&b'-') || bytes.get(7) != Some(&b'-') {
+        return None;
+    }
+    if !bytes
+        .iter()
+        .enumerate()
+        .all(|(idx, byte)| idx == 4 || idx == 7 || byte.is_ascii_digit())
+    {
         return None;
     }
     let year: i32 = iso.get(0..4)?.parse().ok()?;
@@ -92,6 +100,7 @@ pub fn format_ymd_iso(year: i32, month: u32, day: u32) -> String {
 }
 
 /// Adds `days` to `date_iso` using exact UTC civil-day arithmetic.
+/// Returns `date_iso` unchanged if it is not a strict Gregorian `YYYY-MM-DD` date.
 #[must_use]
 pub fn add_days_iso(date_iso: &str, days: i64) -> String {
     let Some((y, m, d)) = parse_iso_ymd(date_iso) else {
@@ -124,6 +133,7 @@ pub fn weekday_utc(date_iso: &str) -> u32 {
 
 /// Adds `months` to `anchor_iso` preserving the anchor day clamped to the target
 /// month's length (e.g. Jan 31 + 1m -> Feb 28/29, Jan 31 + 2m -> Mar 31).
+/// Returns `anchor_iso` unchanged if it is not a strict Gregorian `YYYY-MM-DD` date.
 #[must_use]
 pub fn add_months_anchored_iso(anchor_iso: &str, months: i64) -> String {
     let Some((anchor_year, anchor_month, anchor_day)) = parse_iso_ymd(anchor_iso) else {

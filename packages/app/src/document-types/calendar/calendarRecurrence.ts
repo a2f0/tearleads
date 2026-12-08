@@ -4,6 +4,14 @@ import { getRustDocumentProjectorClient } from "../../utils/rustViewModels";
 
 export const MIN_CALENDAR_ISO_DATE = "0001-01-01";
 export const MAX_CALENDAR_ISO_DATE = "9999-12-31";
+const MAX_OCCURRENCES_PER_ITEM = 500;
+const MIN_INT32 = -2_147_483_648;
+const MAX_INT32 = 2_147_483_647;
+
+function clampInt32(value: number): number {
+  if (!Number.isFinite(value)) return 0;
+  return Math.max(MIN_INT32, Math.min(MAX_INT32, Math.trunc(value)));
+}
 
 export interface CalendarExpandableItem {
   readonly allDay: boolean;
@@ -44,7 +52,7 @@ export function localTodayIso(now: Date = new Date()): string {
 export function addDaysIso(dateIso: string, days: number): string {
   return getRustDocumentProjectorClient().calendarDateMath({
     dateIso,
-    delta: Math.trunc(days),
+    delta: clampInt32(days),
     endDateIso: "",
     op: CalendarDateMathOp.ADD_DAYS,
     weekStartsOn: 0,
@@ -72,7 +80,7 @@ export function addMonthsAnchoredIso(
 ): string {
   return getRustDocumentProjectorClient().calendarDateMath({
     dateIso: anchorIso,
-    delta: Math.trunc(months),
+    delta: clampInt32(months),
     endDateIso: "",
     op: CalendarDateMathOp.ADD_MONTHS_ANCHORED,
     weekStartsOn: 0,
@@ -138,7 +146,7 @@ export function expandCalendarOccurrences<TItem extends CalendarExpandableItem>(
 ): CalendarOccurrence<TItem>[] {
   const sanitizedLimit =
     limit !== undefined && Number.isFinite(limit)
-      ? Math.max(1, Math.trunc(limit))
+      ? Math.min(MAX_OCCURRENCES_PER_ITEM, Math.max(1, Math.trunc(limit)))
       : undefined;
   const response = getRustDocumentProjectorClient().expandCalendarOccurrences({
     endDate: item.endDate,

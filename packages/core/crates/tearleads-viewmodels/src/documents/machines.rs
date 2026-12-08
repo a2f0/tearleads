@@ -1,7 +1,5 @@
 //! Pure document-type view and editing state machines
-//! (`structuredDocumentEditingMachine.ts`, `todoListViewMachine.ts`,
-//! `calendarDocumentMachine.ts`, `fileDocumentPdfPreviewMachine.ts`,
-//! `primaryDocumentSaveMachine.ts`).
+//! (`structuredDocumentEditingMachine.ts`, `todoListViewMachine.ts`).
 
 use crate::runtime::same_js_number;
 

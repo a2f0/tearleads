@@ -61,9 +61,6 @@ export function transitionPrimaryDocumentSave(
       if (response.useEventRequest && event.type === "save") {
         return { request: event.request, status: "saving" };
       }
-      if (state.status === "saving") {
-        return { request: state.request, status: "saving" };
-      }
       throw new Error(
         "Primary document save transitioned to saving without request",
       );

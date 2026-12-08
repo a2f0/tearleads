@@ -142,20 +142,37 @@ export const DOCUMENT_TYPE_DEFINITIONS: ReadonlyArray<DocumentTypeDefinition> =
     };
   });
 
+const UPLOAD_ONLY_DOCUMENT_KINDS = new Set<StoredDocumentKind>([
+  IMAGE_DOCUMENT_KIND,
+  AUDIO_DOCUMENT_KIND,
+  VIDEO_DOCUMENT_KIND,
+  PDF_DOCUMENT_KIND,
+  GENERIC_FILE_DOCUMENT_KIND,
+  JSON_FILE_DOCUMENT_KIND,
+]);
+
+// Cache per-kind classification results from Rust so row rendering avoids
+// repeated protobuf round-trips and module evaluation never touches WASM.
+const fileBackedKindCache = new Map<StoredDocumentKind, boolean>();
+
 export function isFileBackedDocumentKind(
   kind: StoredDocumentKind | null,
 ): boolean {
   if (kind === null) return false;
-  return getRustDocumentProjectorClient().classifyDocumentKind({ kind })
-    .isFileBacked;
+  const cached = fileBackedKindCache.get(kind);
+  if (cached !== undefined) {
+    return cached;
+  }
+  const isFileBacked = getRustDocumentProjectorClient().classifyDocumentKind({
+    kind,
+  }).isFileBacked;
+  fileBackedKindCache.set(kind, isFileBacked);
+  return isFileBacked;
 }
 
 export const CREATABLE_DOCUMENT_TYPE_DEFINITIONS: ReadonlyArray<DocumentTypeDefinition> =
   DOCUMENT_TYPE_DEFINITIONS.filter(
-    (definition) =>
-      getRustDocumentProjectorClient().classifyDocumentKind({
-        kind: definition.kind,
-      }).isCreatable,
+    (definition) => !UPLOAD_ONLY_DOCUMENT_KINDS.has(definition.kind),
   );
 
 const documentTypeDefinitionByKind = new Map(
