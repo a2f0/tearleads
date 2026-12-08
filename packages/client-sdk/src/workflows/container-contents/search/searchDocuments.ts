@@ -356,7 +356,7 @@ export async function searchLocalDocuments(
     await ensureDocumentSearchSchema(execSql);
   }
   if (includeContainers) {
-    await syncContainerSearchIndex(execSql);
+    await syncContainerSearchIndex(execSql, { fresh: true });
   }
 
   const visibility = {

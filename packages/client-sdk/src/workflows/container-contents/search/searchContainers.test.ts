@@ -226,6 +226,16 @@ describe("searchLocalDocuments container (folder) FTS5 search", () => {
       expect(matchedTax.icon).toBe("phosphor:briefcase");
       expect(matchedTax.syncState.status).toBe("synced");
       expect(initialB.rows.map(searchRowId)).toEqual(["folder-tax"]);
+      const shortTermContainerOnly = await searchLocalDocuments({
+        execSql,
+        itemKinds: ["container"],
+        query: "e 2026",
+        scope: { kind: "global" },
+        sort: { direction: "asc", key: "name" },
+      });
+      expect(shortTermContainerOnly.rows.map(searchRowId)).toEqual([
+        "folder-tax",
+      ]);
 
       // Renaming removes the old name and indexes the new name.
       await defaultContainerContentsPersistence.saveContainer(
