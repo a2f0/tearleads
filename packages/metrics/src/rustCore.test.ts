@@ -144,6 +144,25 @@ describe("rustCore metrics", () => {
     expect(html).toContain("2.00× slower");
     expect(html).toContain('style="width:50.0%"');
     expect(html).toContain('style="width:100.0%"');
+    expect(html).not.toContain("cold init");
+  });
+
+  test("renders WASM cold-init timing in KPI card and checkpoint history when present", () => {
+    const base = ledgerOf([operation({ id: "op.fast", speedup: 4 })]);
+    const ledger: RustCoreBenchmarkLedger = {
+      ...base,
+      runs: base.runs.map((run) => ({
+        ...run,
+        wasm: { ...run.wasm, initMs: 3.45 },
+      })),
+    };
+    const html = renderRustCoreView(ledger);
+    expect(html).toContain("cold init 3.450 ms");
+    const history = html.slice(html.indexOf('id="core-history"'));
+    expect(history).toContain(
+      '<th class="num" title="Machine-local median WASM compile and init time">Cold init</th>',
+    );
+    expect(history).toContain('<td class="num">3.450 ms</td>');
   });
 
   test("groups operations by slice and marks JS-only ones as not yet migrated", () => {

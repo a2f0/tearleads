@@ -32,6 +32,7 @@ pub use self::parse::{
 };
 pub use self::signed_name::check_signed_name;
 pub use self::value::{CanonicalJson, CanonicalNumber, CanonicalObject};
+pub use self::write::format_js_number;
 use crate::CoreError;
 
 /// Computes a domain-separated, length-prefixed canonical SHA-256 envelope hash.

@@ -120,6 +120,10 @@ function callNativeOutput(
   return takeNativeOutputBytes(library, addr, len);
 }
 
+// Reused across synchronous bulk-crypto FFI calls only; do not share if async.
+const BULK_OUT_PTR = new BigUint64Array(1);
+const BULK_OUT_LEN = new BigUint64Array(1);
+
 function callNativeBulkCryptoOutput(
   invoke: (
     library: NativeLibrary,
@@ -129,12 +133,10 @@ function callNativeBulkCryptoOutput(
   fallbackMessage: string,
 ): Uint8Array<ArrayBuffer> {
   const library = loadNativeLibrary();
-  const outPtr = new BigUint64Array(1);
-  const outLen = new BigUint64Array(1);
   return callNativeOutput(
     library,
-    outPtr,
-    outLen,
+    BULK_OUT_PTR,
+    BULK_OUT_LEN,
     (outPtrArg, outLenArg) => invoke(library, outPtrArg, outLenArg),
     throwNativeBulkCryptoError,
     fallbackMessage,

@@ -186,6 +186,10 @@ function renderKpis(latest: RustCoreRunEntry): string {
     wiredCount === 0
       ? "benchmarked via @tearleads/core · awaiting codegen wiring"
       : `${formatSpeedup(latest.activeGeoMeanSpeedup)} active geo-mean speedup over migrated operations`;
+  const initSuffix =
+    latest.wasm.initMs === undefined
+      ? ""
+      : ` · cold init ${formatMs(latest.wasm.initMs)}`;
   return [
     `<div class="kpi-grid">`,
     kpiCard({
@@ -207,7 +211,7 @@ function renderKpis(latest: RustCoreRunEntry): string {
       dim: "WASM binary",
       label: "tearleads_wasm_bg.wasm",
       value: formatKb(latest.wasm.gzipBytes),
-      sub: `gzip · ${formatKb(latest.wasm.rawBytes)} raw · opt-level=z + wasm-opt -Oz`,
+      sub: `gzip · ${formatKb(latest.wasm.rawBytes)} raw${initSuffix} · opt-level=z + wasm-opt -Oz`,
     }),
     kpiCard({
       dim: "Active wiring",
@@ -355,7 +359,11 @@ function renderRunHistory(runs: readonly RustCoreRunEntry[]): string {
       const prLink = run.pr
         ? `<a href="${GITHUB_REPO_URL}/pull/${run.pr}">#${run.pr}</a>`
         : "—";
-      return `<tr><td><code>${escapeHtml(run.id)}</code></td><td>${escapeHtml(formatIsoDate(run.recordedAt.slice(0, 10)))}</td><td>${revLink}</td><td>${prLink}</td><td class="num">${escapeHtml(formatKb(run.wasm.gzipBytes))}</td><td class="num">${escapeHtml(comparedSpeedup(run) ?? "—")}</td><td class="num">${migratedCount(run.operations)}/${run.operations.length}</td><td>${escapeHtml(run.label)}</td></tr>`;
+      const initCell =
+        run.wasm.initMs === undefined
+          ? "—"
+          : escapeHtml(formatMs(run.wasm.initMs));
+      return `<tr><td><code>${escapeHtml(run.id)}</code></td><td>${escapeHtml(formatIsoDate(run.recordedAt.slice(0, 10)))}</td><td>${revLink}</td><td>${prLink}</td><td class="num">${escapeHtml(formatKb(run.wasm.gzipBytes))}</td><td class="num">${initCell}</td><td class="num">${escapeHtml(comparedSpeedup(run) ?? "—")}</td><td class="num">${migratedCount(run.operations)}/${run.operations.length}</td><td>${escapeHtml(run.label)}</td></tr>`;
     })
     .join("\n");
 
@@ -363,7 +371,7 @@ function renderRunHistory(runs: readonly RustCoreRunEntry[]): string {
     `<section class="panel" id="core-history">`,
     `<div class="panel-head"><div><h3>Migration checkpoints (${runs.length})</h3><p class="muted">Recorded with <code>bun run perf:rust-core --record</code> into <code>packages/performance/results/rust-core/benchmarks.json</code>.</p></div></div>`,
     `<div class="scroll-box"><table class="data-table">`,
-    `<thead><tr><th>Checkpoint</th><th>Date</th><th>Revision</th><th>PR</th><th class="num">WASM gzip</th><th class="num">Geo-mean</th><th class="num">Wired</th><th>Notes</th></tr></thead>`,
+    `<thead><tr><th>Checkpoint</th><th>Date</th><th>Revision</th><th>PR</th><th class="num">WASM gzip</th><th class="num" title="Machine-local median WASM compile and init time">Cold init</th><th class="num">Geo-mean</th><th class="num">Wired</th><th>Notes</th></tr></thead>`,
     `<tbody>${rows}</tbody>`,
     `</table></div>`,
     `</section>`,

@@ -8,8 +8,9 @@ description: Run a self-contained, end-to-end greenfield Tearleads optimization 
 Coordinate a complete, repeatable, multi-PR greenfield optimization and
 bug-scrubbing cycle across Tearleads (`packages/api`, `packages/api-shared`,
 `packages/api-client`, `packages/validators`, `packages/client-sdk`,
-`packages/sqlite-worker`, `packages/app`, `packages/bob-and-alice`,
-`packages/performance`, `packages/metrics`, and `formal/`).
+`packages/core`, `packages/sqlite-worker`, `packages/app`,
+`packages/bob-and-alice`, `packages/performance`, `packages/metrics`, and
+`formal/`).
 
 This is the top-level rollup skill. Unlike the read-only
 `database-efficiency-audit` and `protocol-efficiency-audit` skills (which
@@ -120,6 +121,11 @@ On clean `main` (check `bun run agent-tool repo base-health` first):
    - If open issues or proposed changes alter trust boundaries, verification,
      or signing invariants, also consult `protocol-security-audit` before
      implementing those slices.
+   - When `@tearleads/core`, `@tearleads/crypto`, or native CLI persistence is
+     in scope (or WASM gzip headroom is tight), also consult
+     `rust-core-optimization` and capture Rust/WASM/FFI baselines
+     (`bun run perf:wasm-size`, `bun run perf:rust-native`, and
+     `bun run perf:rust-core -- --ffi-profile --native`).
 
 ## Phase 1: Establish the Epoch Baseline
 
@@ -184,7 +190,11 @@ queue (honoring the combined audit's `overlap`, `shrinks`, `order`, and
      level/content-key/directory citations, local history reuse, org-policy
      epoch memoization).
    - Client SQLite chatter and mutation-lock reduction (immutable trust-pin
-     memos, batched checkpoint reads, worker batching, trimmed tx wrappers).
+     memos, batched checkpoint reads, worker batching, trimmed tx wrappers,
+     and native `tearleads-sqlite` row-mode / FFI efficiency).
+   - Rust/WASM/native core efficiency (`rust-core-optimization`: WASM gzip
+     headroom and cold-init latency, `tearleads-bench` heap/peak-memory churn,
+     and JS/Protobuf FFI wrapper overhead).
 5. **Cleanup & ceiling ratcheting last** (retire confirmed unread OpenAPI 2xx
    fields, tighten canary ceilings, refresh `docs/sync/request-budgets.md`).
 
@@ -308,18 +318,26 @@ After the last optimization PR merges:
 5. Refresh the metrics site inputs, verify its build, and deploy when
    authorized:
    - While `HEAD` points to a merged `main` commit (never an unmerged branch
-     SHA), run `bun run agent:run --label metrics-lines -- bun run metrics:lines`
-     to update `packages/metrics/data/codebaseLines.json` and the API surface
-     history in `packages/metrics/data/apiSurface.json` (pass `--pr <number>`
-     with `--agent '<agent>' --effort '<effort>'` only for cleanup passes this
-     pass completed), then run
-     `bun run agent:run --label metrics-build -- bun run build:metrics` and
-     `bun run agent-tool bun test --log -- --cwd packages/metrics src scripts`.
+     SHA):
+     - If the pass changed `@tearleads/core` or `@tearleads/crypto`, rebuild
+       `@tearleads/core` and record a new Rust/WASM checkpoint in
+       `packages/performance/results/rust-core/benchmarks.json` with
+       `bun run perf:rust-core -- --record` (passing `--id`, `--label`, and
+       `--pr`).
+     - Run `bun run agent:run --label metrics-lines -- bun run metrics:lines`
+       to update `packages/metrics/data/codebaseLines.json` and the API surface
+       history in `packages/metrics/data/apiSurface.json` (pass `--pr <number>`
+       with `--agent '<agent>' --effort '<effort>'` only for cleanup passes this
+       pass completed).
+     - Run `bun run agent:run --label metrics-build -- bun run build:metrics`
+       and
+       `bun run agent-tool bun test --log -- --cwd packages/metrics src scripts`.
    - After the closeout PR merges onto `main` and the checkout is reset to
      clean `main`, publish the updated metrics dashboard when deployment is
-     authorized with `scripts/deploy/deployStagingMetrics.sh` and/or
-     `scripts/deploy/deployProductionMetrics.sh` (`metrics.tearleads.com`), and
-     verify the live site serves the new epoch snapshot.
+     authorized with `scripts/deploy/deployStagingMetrics.sh --skip-terraform`
+     and/or `scripts/deploy/deployProductionMetrics.sh --skip-terraform`
+     (`metrics.tearleads.com`), and verify the live site serves the new epoch
+     and Rust/WASM checkpoints.
    - Confirm the live schema reference matches `main`: when any pass PR
      changed `docs/database/*.json` after the last website deploy, deploy it
      as in Phase 3 step 5 and spot-check the changed tables' pages.

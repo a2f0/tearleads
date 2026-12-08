@@ -140,11 +140,13 @@ function runOrThrow(
   command: string,
   args: readonly string[],
   cwd: string,
+  env?: NodeJS.ProcessEnv,
 ): void {
   const result = spawnSync(command, [...args], {
     cwd,
     encoding: "utf8",
     stdio: "pipe",
+    ...(env === undefined ? {} : { env }),
   });
   if (result.error) {
     throw new Error(`Failed to spawn ${command}: ${result.error.message}`);
@@ -155,6 +157,29 @@ function runOrThrow(
       `${command} ${args.join(" ")} failed (exit ${result.status ?? "null"})${detail ? `:\n${detail}` : ""}`,
     );
   }
+}
+
+function buildWasmCargoEnv(): NodeJS.ProcessEnv {
+  const us = "\x1f";
+  const {
+    CARGO_HOME: envCargoHome,
+    HOME: envHome,
+    CARGO_ENCODED_RUSTFLAGS: envEncoded,
+    RUSTFLAGS: envRustflags,
+  } = process.env;
+  const cargoHome = envCargoHome || join(envHome || "", ".cargo");
+  const existing = envEncoded
+    ? envEncoded.split(us).filter(Boolean)
+    : (envRustflags?.trim().split(/\s+/).filter(Boolean) ?? []);
+  const encoded = [
+    ...existing,
+    `--remap-path-prefix=${cargoHome}=/cargo`,
+    `--remap-path-prefix=${PKG_ROOT}=.`,
+  ].join(us);
+  return {
+    ...process.env,
+    CARGO_ENCODED_RUSTFLAGS: encoded,
+  };
 }
 
 async function buildSymbolizedWasm(workDir: string): Promise<{
@@ -174,6 +199,7 @@ async function buildSymbolizedWasm(workDir: string): Promise<{
       "tearleads-wasm",
     ],
     PKG_ROOT,
+    buildWasmCargoEnv(),
   );
   const { CARGO_TARGET_DIR: cargoTargetDir } = process.env;
   const targetDir = cargoTargetDir
@@ -190,6 +216,7 @@ async function buildSymbolizedWasm(workDir: string): Promise<{
     "wasm-opt",
     [
       "-Oz",
+      "--one-caller-inline-max-function-size=20",
       "--debuginfo",
       "--strip-dwarf",
       "--enable-bulk-memory",
@@ -252,7 +279,7 @@ function formatTextReport(
     gzipLine,
     ...(stripped
       ? [
-          `Stripped (pre-bindgen): ${formatBytes(stripped.rawBytes)} raw, ${formatBytes(stripped.gzipBytes)} gzip / budget ${report.budgetGzipBytes.toLocaleString("en-US")} B (headroom ${formatSignedBytes(stripped.headroomGzipBytes)})`,
+          `Stripped: ${formatBytes(stripped.rawBytes)} raw, ${formatBytes(stripped.gzipBytes)} gzip / budget ${report.budgetGzipBytes.toLocaleString("en-US")} B (headroom ${formatSignedBytes(stripped.headroomGzipBytes)})`,
         ]
       : []),
     `Code:     ${formatBytes(report.codeBytes)} across ${report.definedFunctions} defined functions (${report.importedFunctions} imported)`,
