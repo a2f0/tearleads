@@ -1,3 +1,7 @@
+import {
+  getRustBackupClient,
+  unwrapRustInvalidArgument,
+} from "../shared/rustClient";
 import { uniqueBackupTableByName } from "./backupTableValidation";
 import type { BackupIndex, BackupTable } from "./backupTypes";
 import {
@@ -37,7 +41,7 @@ import {
 /**
  * Anchor columns each merge requires on both sides. These must stay equal to
  * the SDK's SQLite schema for the table (asserted by the neighbouring test);
- * columns added later on either side pass through per `projectBackupRow`.
+ * columns added later on either side pass through per `project_backup_row`.
  */
 export const securityAnchorBackupColumns: ReadonlyMap<
   string,
@@ -57,26 +61,34 @@ export function isSecurityAnchorTableName(name: string): boolean {
 }
 
 /**
- * An anchor table keeps the live schema whenever the live table exists (each
- * merge's `template`), so the live indexes are the ones that fit it: a backup
- * index on that table may name a backup-only column the survivor dropped. A
- * still-lazy anchor table is adopted whole, indexes included.
+ * An anchor table keeps the live schema whenever the live table exists, so the
+ * live indexes are the ones that fit it. Backed by `tearleads-client`.
  */
 export function mergeSecurityAnchorBackupIndexes(input: {
   readonly current: ReadonlyArray<BackupIndex>;
   readonly currentTableNames: ReadonlySet<string>;
   readonly restored: ReadonlyArray<BackupIndex>;
 }): BackupIndex[] {
-  const currentLowerNames = new Set(
-    [...input.currentTableNames].map((name) => name.toLowerCase()),
+  const response = unwrapRustInvalidArgument(() =>
+    getRustBackupClient().mergeSecurityAnchorIndexes({
+      current: input.current.map((idx) => ({
+        name: idx.name,
+        sql: idx.sql,
+        tableName: idx.tableName,
+      })),
+      currentTableNames: [...input.currentTableNames],
+      restored: input.restored.map((idx) => ({
+        name: idx.name,
+        sql: idx.sql,
+        tableName: idx.tableName,
+      })),
+    }),
   );
-  const liveAnchorTable = (index: BackupIndex) =>
-    isSecurityAnchorTableName(index.tableName) &&
-    currentLowerNames.has(index.tableName.toLowerCase());
-  return [
-    ...input.restored.filter((index) => !liveAnchorTable(index)),
-    ...input.current.filter(liveAnchorTable),
-  ];
+  return response.indexes.map((idx) => ({
+    name: idx.name,
+    sql: idx.sql,
+    tableName: idx.tableName,
+  }));
 }
 
 /**
@@ -103,7 +115,6 @@ export async function mergeSecurityAnchorBackupTables(input: {
   const mergedFounders = mergeOrganizationFounderBackupTables(
     tableInput(ORGANIZATION_FOUNDER_TABLE_NAME),
   );
-
   const mergedPurgeCheckpoints = mergeDocumentPurgeCheckpointBackupTables(
     tableInput(DOCUMENT_PURGE_CHECKPOINT_TABLE_NAME),
   );

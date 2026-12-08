@@ -1,0 +1,219 @@
+syntax = "proto3";
+
+package tearleads.client.v1;
+
+// Sans-I/O local `.tbu` v19 backup container framing, SQLite DDL schema
+// validation, and monotonic security-anchor restore merge service.
+//
+// Bulk PBKDF2/AES-256-GCM and gzip stream transforms remain on the host's
+// `BulkCryptoPort` fast path (WebCrypto / CompressionStream on web; native Rust
+// on native hosts).
+service ClientBackupService {
+  // Encodes a 56-byte `.tbu` v19 binary file header.
+  rpc EncodeBackupFileHeader(EncodeBackupFileHeaderRequest) returns (EncodeBackupFileHeaderResponse);
+
+  // Validates and parses a 56-byte `.tbu` v19 binary file header.
+  rpc ParseBackupFileHeader(ParseBackupFileHeaderRequest) returns (ParseBackupFileHeaderResponse);
+
+  // Encodes a 12-byte `.tbu` per-chunk binary header.
+  rpc EncodeBackupChunkHeader(EncodeBackupChunkHeaderRequest) returns (EncodeBackupChunkHeaderResponse);
+
+  // Validates and parses a 12-byte `.tbu` per-chunk binary header against an
+  // expected sequential chunk index.
+  rpc ParseBackupChunkHeader(ParseBackupChunkHeaderRequest) returns (ParseBackupChunkHeaderResponse);
+
+  // Derives the per-chunk 12-byte AES-GCM IV by XORing the big-endian trailing
+  // 32-bit word of `base_iv` with `chunk_index`.
+  rpc DeriveBackupChunkIv(DeriveBackupChunkIvRequest) returns (DeriveBackupChunkIvResponse);
+
+  // Builds the 68-byte AES-GCM AAD (`file_header_bytes || chunk_header_bytes`).
+  rpc BuildBackupChunkAad(BuildBackupChunkAadRequest) returns (BuildBackupChunkAadResponse);
+
+  // Validates a single SQLite `CREATE TABLE` or `CREATE [UNIQUE] INDEX`
+  // statement against its declared name and (for indexes) target table,
+  // returning declared column names for table statements.
+  rpc ValidateBackupCreateStatement(ValidateBackupCreateStatementRequest) returns (ValidateBackupCreateStatementResponse);
+
+  // Merges live and restored SQLite index definitions so live security-anchor
+  // tables keep their live indexes while non-anchor and lazy tables adopt the
+  // restored indexes.
+  rpc MergeSecurityAnchorIndexes(MergeSecurityAnchorIndexesRequest) returns (MergeSecurityAnchorIndexesResponse);
+
+  // Monotonically merges one of the 7 security-anchor backup tables.
+  rpc MergeSecurityAnchorTable(MergeSecurityAnchorTableRequest) returns (MergeSecurityAnchorTableResponse);
+
+  // Verifies canonical `evidence_hashes` JSON and `incident_v1_<sha256>`
+  // identity derivation for a single `security_incidents` backup row.
+  rpc ValidateSecurityIncidentIdentity(ValidateSecurityIncidentIdentityRequest) returns (ValidateSecurityIncidentIdentityResponse);
+}
+
+enum BackupCreateKind {
+  BACKUP_CREATE_KIND_UNSPECIFIED = 0;
+  BACKUP_CREATE_KIND_TABLE = 1;
+  BACKUP_CREATE_KIND_INDEX = 2;
+}
+
+enum SecurityAnchorKind {
+  SECURITY_ANCHOR_KIND_UNSPECIFIED = 0;
+  SECURITY_ANCHOR_KIND_ACCESS_MANIFEST_CHECKPOINTS = 1;
+  SECURITY_ANCHOR_KIND_PRINCIPAL_POLICY_CHECKPOINTS = 2;
+  SECURITY_ANCHOR_KIND_TRUSTED_USER_IDENTITY_PINS = 3;
+  SECURITY_ANCHOR_KIND_ORGANIZATION_FOUNDERS = 4;
+  SECURITY_ANCHOR_KIND_PRINCIPAL_GRANT_RETIREMENTS = 5;
+  SECURITY_ANCHOR_KIND_DOCUMENT_PURGE_CHECKPOINTS = 6;
+  SECURITY_ANCHOR_KIND_SECURITY_INCIDENTS = 7;
+}
+
+message EncodeBackupFileHeaderRequest {
+  bool encrypted = 1;
+  bool has_kdf_iterations = 2;
+  double kdf_iterations = 3;
+  bytes salt = 4;
+  bytes base_iv = 5;
+}
+
+message EncodeBackupFileHeaderResponse {
+  bytes header_bytes = 1;
+}
+
+message ParseBackupFileHeaderRequest {
+  bytes bytes = 1;
+}
+
+message ParseBackupFileHeaderResponse {
+  uint32 version = 1;
+  uint32 flags = 2;
+  bool encrypted = 3;
+  uint32 kdf_iterations = 4;
+  bytes salt = 5;
+  bytes base_iv = 6;
+  bytes raw_header_bytes = 7;
+}
+
+message EncodeBackupChunkHeaderRequest {
+  double chunk_index = 1;
+  uint32 chunk_type = 2;
+  bool compressed = 3;
+  double payload_length = 4;
+}
+
+message EncodeBackupChunkHeaderResponse {
+  bytes header_bytes = 1;
+}
+
+message ParseBackupChunkHeaderRequest {
+  bytes bytes = 1;
+  double expected_chunk_index = 2;
+}
+
+message ParseBackupChunkHeaderResponse {
+  uint32 payload_length = 1;
+  uint32 chunk_type = 2;
+  uint32 chunk_flags = 3;
+  bool compressed = 4;
+  uint32 chunk_index = 5;
+  bytes raw_chunk_header_bytes = 6;
+}
+
+message DeriveBackupChunkIvRequest {
+  bytes base_iv = 1;
+  double chunk_index = 2;
+}
+
+message DeriveBackupChunkIvResponse {
+  bytes iv = 1;
+}
+
+message BuildBackupChunkAadRequest {
+  bytes file_header_bytes = 1;
+  bytes chunk_header_bytes = 2;
+}
+
+message BuildBackupChunkAadResponse {
+  bytes aad = 1;
+}
+
+message ValidateBackupCreateStatementRequest {
+  BackupCreateKind kind = 1;
+  string name = 2;
+  string sql = 3;
+  bool has_table_name = 4;
+  string table_name = 5;
+}
+
+message ValidateBackupCreateStatementResponse {
+  repeated string declared_columns = 1;
+}
+
+message BackupSqlValueMessage {
+  oneof kind {
+    bool is_null = 1;
+    string string_value = 2;
+    double number_value = 3;
+  }
+}
+
+message BackupSqlFieldMessage {
+  string column = 1;
+  BackupSqlValueMessage value = 2;
+}
+
+message BackupSqlRowMessage {
+  repeated BackupSqlFieldMessage fields = 1;
+}
+
+message BackupTableMessage {
+  string name = 1;
+  string sql = 2;
+  repeated string columns = 3;
+  repeated BackupSqlRowMessage rows = 4;
+}
+
+message BackupIndexMessage {
+  string name = 1;
+  string sql = 2;
+  string table_name = 3;
+}
+
+message MergeSecurityAnchorIndexesRequest {
+  repeated BackupIndexMessage current = 1;
+  repeated string current_table_names = 2;
+  repeated BackupIndexMessage restored = 3;
+}
+
+message MergeSecurityAnchorIndexesResponse {
+  repeated BackupIndexMessage indexes = 1;
+}
+
+message DocumentPurgeConflictInfo {
+  string document_id = 1;
+  string organization_id = 2;
+  string current_document_manifest_hash = 3;
+  string current_purge_event_hash = 4;
+  string restored_document_manifest_hash = 5;
+  string restored_purge_event_hash = 6;
+}
+
+message MergeSecurityAnchorTableRequest {
+  SecurityAnchorKind kind = 1;
+  bool has_current = 2;
+  BackupTableMessage current = 3;
+  bool has_restored = 4;
+  BackupTableMessage restored = 5;
+  double now_ms = 6;
+}
+
+message MergeSecurityAnchorTableResponse {
+  bool has_table = 1;
+  BackupTableMessage table = 2;
+  bool has_purge_conflict = 3;
+  DocumentPurgeConflictInfo purge_conflict = 4;
+}
+
+message ValidateSecurityIncidentIdentityRequest {
+  BackupSqlRowMessage row = 1;
+}
+
+message ValidateSecurityIncidentIdentityResponse {
+  bool valid = 1;
+}

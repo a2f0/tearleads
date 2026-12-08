@@ -1,138 +1,110 @@
+import type {
+  BackupSqlRowMessage,
+  BackupTableMessage,
+  DocumentPurgeConflictInfo,
+  SecurityAnchorKind,
+} from "@tearleads/core";
+import {
+  getRustBackupClient,
+  unwrapRustInvalidArgument,
+} from "../shared/rustClient";
 import type { BackupSqlRow, BackupSqlValue, BackupTable } from "./backupTypes";
 
-export function requireBackupString(
-  row: BackupSqlRow,
-  column: string,
-  label: string,
-): string {
-  const value = row[column];
-  if (typeof value !== "string" || value.trim().length === 0) {
-    throw new Error(`${label} backup has an invalid ${column} value`);
+type ProtoSqlValueInit =
+  | { kind: { case: "isNull"; value: true } }
+  | { kind: { case: "stringValue"; value: string } }
+  | { kind: { case: "numberValue"; value: number } };
+
+function encodeSqlValue(value: BackupSqlValue): ProtoSqlValueInit {
+  if (typeof value === "string") {
+    return { kind: { case: "stringValue", value } };
   }
-  return value;
+  if (typeof value === "number") {
+    return { kind: { case: "numberValue", value } };
+  }
+  return { kind: { case: "isNull", value: true } };
 }
 
-export function requireBackupPositiveInteger(
-  row: BackupSqlRow,
-  column: string,
-  label: string,
-): number {
-  const value = row[column];
-  if (!Number.isSafeInteger(value) || Number(value) < 1) {
-    throw new Error(`${label} backup has an invalid ${column} value`);
+export function encodeBackupRowProto(row: BackupSqlRow): {
+  fields: Array<{
+    column: string;
+    value: ProtoSqlValueInit;
+  }>;
+} {
+  const fields: Array<{ column: string; value: ProtoSqlValueInit }> = [];
+  for (const [column, value] of Object.entries(row)) {
+    if (value === undefined) continue;
+    fields.push({ column, value: encodeSqlValue(value) });
   }
-  return Number(value);
+  return { fields };
 }
 
-export function requireBackupHash(
-  row: BackupSqlRow,
-  column: string,
-  label: string,
-): string {
-  const value = requireBackupString(row, column, label);
-  if (!/^[0-9a-f]{64}$/.test(value)) {
-    throw new Error(`${label} backup has an invalid ${column} value`);
+function decodeBackupRowProto(row: BackupSqlRowMessage): BackupSqlRow {
+  const entries: Array<[string, BackupSqlValue]> = [];
+  for (const field of row.fields) {
+    const kind = field.value?.kind;
+    let decoded: BackupSqlValue = null;
+    if (kind?.case === "stringValue") {
+      decoded = kind.value;
+    } else if (kind?.case === "numberValue") {
+      decoded = kind.value;
+    }
+    entries.push([field.column, decoded]);
   }
-  return value;
+  return Object.fromEntries(entries);
 }
 
-export function requireBackupTimestamp(
-  row: BackupSqlRow,
-  column: string,
-  label: string,
-): void {
-  const value = requireBackupString(row, column, label);
-  if (!Number.isFinite(Date.parse(value))) {
-    throw new Error(`${label} backup has an invalid ${column} value`);
-  }
+function encodeBackupTableProto(table: BackupTable) {
+  return {
+    columns: [...table.columns],
+    name: table.name,
+    rows: table.rows.map(encodeBackupRowProto),
+    sql: table.sql,
+  };
 }
 
-/**
- * The anchor column list is the required subset. Either side may carry further
- * columns from schema evolution; `projectBackupRow` decides which survive.
- */
-export function validateBackupTableColumns(input: {
-  readonly label: string;
-  readonly requiredColumns: ReadonlyArray<string>;
-  readonly table: BackupTable;
-  readonly tableName: string;
-}): void {
-  if (input.table.name !== input.tableName) {
-    throw new Error(`${input.label} backup table name is invalid`);
-  }
-  const columns = new Set(input.table.columns);
-  const foldedColumns = new Set(
-    input.table.columns.map((column) => column.toLowerCase()),
+function decodeBackupTableProto(table: BackupTableMessage): BackupTable {
+  return {
+    columns: [...table.columns],
+    name: table.name,
+    rows: table.rows.map(decodeBackupRowProto),
+    sql: table.sql,
+  };
+}
+
+export function mergeRustAnchorTable(input: {
+  readonly current: BackupTable | null;
+  readonly kind: SecurityAnchorKind;
+  readonly nowMs?: number | undefined;
+  readonly onPurgeConflict?: (conflict: DocumentPurgeConflictInfo) => never;
+  readonly restored: BackupTable | null;
+}): BackupTable | null {
+  const response = unwrapRustInvalidArgument(() =>
+    getRustBackupClient().mergeSecurityAnchorTable({
+      ...(input.current
+        ? { current: encodeBackupTableProto(input.current) }
+        : {}),
+      hasCurrent: input.current !== null,
+      hasRestored: input.restored !== null,
+      kind: input.kind,
+      nowMs: input.nowMs ?? 0,
+      ...(input.restored
+        ? { restored: encodeBackupTableProto(input.restored) }
+        : {}),
+    }),
   );
-  if (
-    columns.size !== input.table.columns.length ||
-    foldedColumns.size !== input.table.columns.length
-  ) {
-    throw new Error(`${input.label} backup columns are invalid`);
-  }
-  for (const column of input.requiredColumns) {
-    if (!columns.has(column)) {
-      throw new Error(`${input.label} backup is missing the ${column} column`);
+  if (response.hasPurgeConflict && response.purgeConflict) {
+    if (input.onPurgeConflict) {
+      input.onPurgeConflict(response.purgeConflict);
     }
+    throw new Error(
+      "Backup disagrees with the local document purge checkpoint",
+    );
   }
-}
-
-/**
- * Shape a merged anchor row for the surviving table schema (the live table's
- * when it exists). The winning row supplies every surviving column it has; a
- * surviving column it lacks keeps the other side's value when that side has
- * it (a live-only column when the backup row won); a column neither side has
- * is left out so the INSERT applies the column default. Columns outside the
- * surviving schema are dropped.
- */
-export function projectBackupRow(input: {
-  readonly columns: ReadonlyArray<string>;
-  readonly fallback?: BackupSqlRow | undefined;
-  readonly row: BackupSqlRow;
-}): BackupSqlRow {
-  const projected: Record<string, BackupSqlValue> = {};
-  for (const column of input.columns) {
-    if (Object.hasOwn(input.row, column)) {
-      projected[column] = input.row[column] ?? null;
-    } else if (input.fallback && Object.hasOwn(input.fallback, column)) {
-      projected[column] = input.fallback[column] ?? null;
-    }
+  if (!response.hasTable || !response.table) {
+    return null;
   }
-  return projected;
-}
-
-function backupScopeKey(input: {
-  readonly columns: ReadonlyArray<string>;
-  readonly label: string;
-  readonly row: BackupSqlRow;
-}): string {
-  return JSON.stringify(
-    input.columns.map((column) =>
-      requireBackupString(input.row, column, input.label),
-    ),
-  );
-}
-
-export function mapBackupRowsByScope(input: {
-  readonly label: string;
-  readonly scopeColumns: ReadonlyArray<string>;
-  readonly table: BackupTable;
-  readonly validateRow: (row: BackupSqlRow) => void;
-}): Map<string, BackupSqlRow> {
-  const rows = new Map<string, BackupSqlRow>();
-  for (const row of input.table.rows) {
-    input.validateRow(row);
-    const key = backupScopeKey({
-      columns: input.scopeColumns,
-      label: input.label,
-      row,
-    });
-    if (rows.has(key)) {
-      throw new Error(`${input.label} backup contains a duplicate scope`);
-    }
-    rows.set(key, row);
-  }
-  return rows;
+  return decodeBackupTableProto(response.table);
 }
 
 export function uniqueBackupTableByName(
