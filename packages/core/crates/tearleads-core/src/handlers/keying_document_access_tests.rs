@@ -252,7 +252,7 @@ fn a_link_set_verification_is_bounded_and_takes_a_whole_checkpoint() {
         "local_checkpoint is required",
     );
 
-    // Three artifacts, each within its own bound, are together too long.
+    // Five artifacts, each within its own bound, are together too long.
     let long = |key: &str| -> ArtifactJson {
         let padding = "x".repeat(MAX_KEYING_ARTIFACT_JSON_BYTES * 3 / 4);
         artifact(&format!(r#"{{"{key}":"{padding}"}}"#))
@@ -261,13 +261,16 @@ fn a_link_set_verification_is_bounded_and_takes_a_whole_checkpoint() {
     over.body = Some(long("body"));
     over.evidence = Some(long("evidence"));
     over.manifest = Some(long("manifest"));
+    over.paths = Some(long("paths"));
+    over.path_hashes = Some(long("hashes"));
     assert_malformed(
         &verify(&over).unwrap_err(),
         "document access verification is larger than a keying request carries",
     );
-    over.manifest = None;
+    over.path_hashes = None;
+    over.paths = None;
     let Some(Outcome::Refusal(_)) = verify(&over).unwrap().outcome else {
-        panic!("two long artifacts did not cross");
+        panic!("three long artifacts did not cross");
     };
 }
 

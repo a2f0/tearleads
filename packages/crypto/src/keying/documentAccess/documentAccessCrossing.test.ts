@@ -266,6 +266,12 @@ test("the paths of a document in as many deep containers as it may be cross as h
   expect(methods.filter((method) => method.startsWith("Verify"))).toEqual([
     "VerifyDocumentLinkSetManifest",
   ]);
+  // A historical reader hands over a path for every cited manifest: 6,400
+  // paths, each the first containers of one of the 64.
+  const everyPrefix = paths.flatMap((path) =>
+    path.map((_, depth) => path.slice(0, depth + 1)),
+  );
+  expect(await refusalOf(await scene(everyPrefix))).toBe("");
 
   // The same rules decide paths that cross this way.
   const unauthorized =

@@ -20,9 +20,7 @@ import { assertContainerPathIntegrity } from "./containerParentAuthority";
  * holds this file to them for any path, policies, and user.
  */
 
-export function containerAccessLevelRank(
-  accessLevel: ContainerAccessLevel,
-): number {
+function containerAccessLevelRank(accessLevel: ContainerAccessLevel): number {
   if (accessLevel === "admin") {
     return 3;
   }

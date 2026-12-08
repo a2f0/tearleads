@@ -26,6 +26,7 @@ import {
   fitInOneVerification,
   linkSetStateFromJson,
   manifestFromDerived,
+  pathArtifacts,
 } from "./documentAccessWire";
 
 type Input = VerifyDocumentLinkSetManifestInput;
@@ -58,20 +59,33 @@ function planCrossing(input: Input) {
   const body = encodeArtifactJson(input.event.body, BODY_BOUND);
   // The verified values, and apart from them the paths to the containers
   // the document is in: a document in many deep containers has thousands.
-  const [verified, authorizing] = crossEvidence(
+  const [verified, paths, pathHashes] = crossEvidence(
     (write) => {
-      const { containers, authorizingContainerPaths, ...rest } =
-        documentLinkSetManifestEvidence(input, write).evidence;
-      return [rest, { containers, authorizingContainerPaths }];
+      const {
+        containers,
+        chains,
+        authorizingContainerPaths,
+        pathHashes,
+        ...rest
+      } = documentLinkSetManifestEvidence(input, write).evidence;
+      return [
+        rest,
+        ...pathArtifacts({
+          containers,
+          chains,
+          authorizingContainerPaths,
+          pathHashes,
+        }),
+      ];
     },
     [body],
   );
   const evidence = required(verified);
-  const paths = required(authorizing);
+  const carried = [body, evidence, paths, pathHashes];
   const encoded = manifest == null ? undefined : encodeIfItFits(manifest);
   // The manifest as received, if it crosses with the rest.
   const received =
-    encoded && fitInOneVerification([body, evidence, paths, encoded])
+    encoded && fitInOneVerification([...carried, encoded])
       ? encoded
       : undefined;
   // Whether a manifest was received that is read after the call.
@@ -83,13 +97,14 @@ function planCrossing(input: Input) {
     !receivedApart &&
     local !== null &&
     predecessors.length <= MAX_CHECKPOINT_PATH_PART &&
-    fitInOneVerification([body, evidence, paths, received, local])
+    fitInOneVerification([...carried, received, local])
       ? { localCheckpoint: local, predecessors }
       : undefined;
   return {
     body,
     evidence,
     paths,
+    pathHashes,
     manifest: received,
     receivedApart,
     checkpoint,

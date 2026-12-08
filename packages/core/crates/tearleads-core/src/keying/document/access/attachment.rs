@@ -3,7 +3,7 @@
 //! event on the attachment's blob, which a writer of one of the document's
 //! containers may sign.
 
-use super::evidence::{LinkSetEvidence, property, read_container_paths};
+use super::evidence::{AuthorizingPaths, LinkSetEvidence, property};
 use super::scope::{
     CitationScope, PathReader, assert_document_citation_scope,
     require_any_document_linked_container_write_access, require_event_dependency,
@@ -136,11 +136,17 @@ pub struct AttachmentEventInput<'a, 't> {
     pub body: JsValue<'t>,
     /// The key the event names as its signer's.
     pub signer_public_key: &'a [u8],
-    /// `{ kind, documentManifest, containers, authorizingContainerPaths,
-    /// historical, expected }`: the event the verifier is for, the verified link set of
-    /// the document, the paths to its containers, whether those are read as
-    /// of the states they cite, and what the caller expects the body to say.
+    /// `{ kind, documentManifest, historical, expected }`: the event the
+    /// verifier is for, the verified link set of the document, whether the
+    /// paths to its containers are read as of the states they cite, and what
+    /// the caller expects the body to say.
     pub evidence: JsValue<'t>,
+    /// The paths to the document's containers, as
+    /// [`AuthorizingPaths::read`] reads them.
+    pub paths: JsValue<'t>,
+    /// The hashes of those paths' manifests, where they cross apart;
+    /// `undefined` otherwise.
+    pub path_hashes: JsValue<'t>,
 }
 
 /// An attachment event that verified, once its signature holds.
@@ -266,7 +272,7 @@ pub fn verify_attachment_event<'t>(
     let label = body.event_type.as_str();
     let linked = ValueSet::of_array(document.linked()?);
     let organization_id = Held::from(document.organization_id);
-    let paths = read_container_paths(input.evidence)?;
+    let paths = AuthorizingPaths::read(input.paths, input.path_hashes)?;
     assert_document_citation_scope(&CitationScope {
         label,
         dependency_manifest_hashes: Some(dependency_manifest_hashes),

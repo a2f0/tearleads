@@ -22,7 +22,7 @@ import {
   readAccessEventName,
   readBundleSignerDeviceId,
   readWriterDeviceId,
-} from "./signedName";
+} from "./signedName.testFixtures";
 import { KeyingVerificationError } from "./verificationError";
 
 /*

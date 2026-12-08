@@ -44,7 +44,7 @@ function eventEvidence(event: VerifyDocumentLinkSetManifestInput["event"]) {
 }
 
 /** A verified link set as the core reads it: its hash and where it links. */
-function linkSetEvidence(
+export function linkSetEvidence(
   manifest:
     | {
         readonly manifestHash?: unknown;
@@ -64,10 +64,14 @@ function linkSetEvidence(
 
 /** The paths that authorize an event, as the core reads several of them. */
 export interface AuthorizingPathsEvidence {
-  /** What the paths hold, each once. */
-  readonly containers: unknown[];
-  /** Each path, by the places of what it holds in `containers`. */
-  readonly authorizingContainerPaths: unknown[] | undefined;
+  /** The containers of the chains, each once, where the chains name them. */
+  readonly containers?: unknown[] | undefined;
+  /** The chains of containers the paths run along. */
+  readonly chains: unknown[];
+  /** For each path, its chain and its length, one after the other. */
+  readonly authorizingContainerPaths: number[] | undefined;
+  /** For each chain, the hashes of its manifests, where they cross apart. */
+  readonly pathHashes?: unknown[][] | undefined;
 }
 
 /** How the evidence of container paths is written. */
@@ -82,44 +86,93 @@ export interface PathWriter {
   ) => AuthorizingPathsEvidence;
 }
 
+type Manifest = VerifiedContainerAccessManifest;
+
+/** A container on the way down some path, and the paths that go on from it. */
+interface Step {
+  readonly manifest: Manifest;
+  readonly parent: Step | undefined;
+  readonly depth: number;
+  readonly next: Map<Manifest, Step>;
+  chain?: number;
+}
+
 /**
- * Paths as the core reads several of them: each container once, in
- * `containers`, and each path as the places of its containers there. The
- * paths that authorize one event share their ancestors, so a path for every
- * cited ancestor of a deep container names each of them many times.
- * `contained` says what `containers` holds of the manifests.
+ * The chains paths run along. A historical reader hands over a path for
+ * every manifest an event cites, each the first containers of a longer one:
+ * the paths of a document in a container a hundred deep hold five thousand
+ * manifests between them, and a hundred different ones. So paths cross as
+ * the longest of them, the chains, and for each path its chain and its
+ * length, one after the other in `views`. Nothing here reads a manifest:
+ * two paths share a chain where they hold the same manifests, by identity.
  */
-export function placedPaths<Contained>(
-  paths: Paths | undefined,
-  contained: (manifests: VerifiedContainerAccessManifest[]) => Contained[],
-): {
-  containers: Contained[];
-  authorizingContainerPaths: number[][] | undefined;
+export function chainsOf(paths: Paths | undefined): {
+  chains: Manifest[][];
+  views: number[] | undefined;
 } {
-  const places = new Map<VerifiedContainerAccessManifest, number>();
-  const manifests: VerifiedContainerAccessManifest[] = [];
-  const placed = paths?.map((path) =>
-    path.map((manifest) => {
-      const known = places.get(manifest);
-      if (known !== undefined) return known;
-      places.set(manifest, manifests.length);
-      return manifests.push(manifest) - 1;
-    }),
-  );
+  const chains: Manifest[][] = [];
+  if (!paths) return { chains, views: undefined };
+  const roots = new Map<Manifest, Step>();
+  const ends = paths.map((path) => {
+    let step: Step | undefined;
+    for (const manifest of path) {
+      const next: Map<Manifest, Step> = step ? step.next : roots;
+      const known = next.get(manifest);
+      const parent: Step | undefined = step;
+      step = known ?? {
+        manifest,
+        parent,
+        depth: (parent?.depth ?? 0) + 1,
+        next: new Map(),
+      };
+      next.set(manifest, step);
+    }
+    return step;
+  });
+  /** The chain through `step`: the one of a longest path that holds it. */
+  const chainThrough = (step: Step): number => {
+    if (step.chain !== undefined) return step.chain;
+    let last = step;
+    for (let [more] = last.next.values(); more; [more] = last.next.values()) {
+      last = more;
+    }
+    const chain: Manifest[] = [];
+    for (let at: Step | undefined = last; at; at = at.parent) {
+      chain.push(at.manifest);
+      at.chain ??= chains.length;
+    }
+    chains.push(chain.reverse());
+    return step.chain ?? chains.length - 1;
+  };
   return {
-    containers: contained(manifests),
-    authorizingContainerPaths: placed,
+    chains,
+    views: ends.flatMap((end) =>
+      end ? [chainThrough(end), end.depth] : [0, 0],
+    ),
   };
 }
 
 /** Paths that cross whole: every container with its grants. */
 export const WHOLE_PATHS: PathWriter = {
   path: containerPathEvidence,
-  paths: (paths, question) =>
-    placedPaths(
-      paths,
-      (manifests) => containerPathEvidence(manifests, question) ?? [],
-    ),
+  paths: (paths, question) => {
+    const { chains, views } = chainsOf(paths);
+    const places = new Map<Manifest, number>();
+    const manifests: Manifest[] = [];
+    const placed = chains.map((chain) =>
+      chain.map((manifest) => {
+        const known = places.get(manifest);
+        if (known !== undefined) return known;
+        places.set(manifest, manifests.length);
+        return manifests.push(manifest) - 1;
+      }),
+    );
+    return {
+      containers: containerPathEvidence(manifests, question) ?? [],
+      chains: placed,
+      authorizingContainerPaths: views,
+    };
+  },
 };
 
 /** The event a link-set body says it is of, to name its paths by. */
@@ -144,11 +197,7 @@ export interface DocumentLinkSetManifestEvidence {
     readonly previousManifest: unknown;
     readonly historical: boolean;
     readonly targetContainerPath: ContainerPathEvidenceEntry[] | undefined;
-    /** The containers of the authorizing paths, each once. */
-    readonly containers: unknown[];
-    /** Each authorizing path, by the places of its containers. */
-    readonly authorizingContainerPaths: unknown[] | undefined;
-  };
+  } & AuthorizingPathsEvidence;
 }
 
 /**
@@ -219,7 +268,7 @@ export function attachmentEventEvidence(
     principalPolicies = [],
   }: AttachmentInput,
   write: PathWriter = WHOLE_PATHS,
-): unknown {
+): AuthorizingPathsEvidence & Record<string, unknown> {
   const linked = linkedMembership(authorizationMembership);
   return {
     kind,

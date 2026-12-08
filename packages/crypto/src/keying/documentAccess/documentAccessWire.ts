@@ -31,8 +31,9 @@ import type {
   AttachmentDetachAccessEventBody,
 } from "./attachmentAccessTypes";
 import {
+  type AuthorizingPathsEvidence,
+  chainsOf,
   type PathWriter,
-  placedPaths,
   WHOLE_PATHS,
 } from "./documentAccessEvidence";
 import type {
@@ -66,10 +67,12 @@ export const STATE_BOUND = listArtifactBound(
 );
 
 /**
- * The most JSON text one verification hands the core: two artifacts at their
- * bound, as a container access verification carries.
+ * The most JSON text one verification hands the core: three artifacts at
+ * their bound. An event may cite 6,400 manifests, which is most of one
+ * artifact, and the paths that authorize it then cross as two more: their
+ * containers, and their manifests' hashes.
  */
-const MAX_VERIFICATION_JSON_LENGTH = 2 * MAX_KEYING_ARTIFACT_JSON_LENGTH;
+const MAX_VERIFICATION_JSON_LENGTH = 3 * MAX_KEYING_ARTIFACT_JSON_LENGTH;
 
 /** Whether artifacts are together no longer than one verification carries. */
 export function fitInOneVerification(
@@ -82,116 +85,121 @@ export function fitInOneVerification(
   return length <= MAX_VERIFICATION_JSON_LENGTH;
 }
 
+type Path = NonNullable<Parameters<PathWriter["path"]>[0]>;
+
 /**
  * A path as its containers and what the core answers each one's grants allow
  * the user, in place of the grants: how a path too long to cross with a
  * verification crosses.
  */
 function answeredPathEvidence(
-  path: Parameters<PathWriter["path"]>[0],
+  path: Path | undefined,
   question: ContainerMembershipQuestion,
 ): ContainerPathEvidenceEntry[] | undefined {
   const evidence = containerPathEvidence(path, question);
   return evidence && answerContainerPathGrants(evidence, question.userId);
 }
 
-/** Paths whose containers cross with one answered level each. */
-const ANSWERED_PATHS: PathWriter = {
-  path: answeredPathEvidence,
-  paths: (paths, question) =>
-    placedPaths(
-      paths,
-      (manifests) => answeredPathEvidence(manifests, question) ?? [],
-    ),
-};
-
 /**
- * What the core answers for one path: the most it allows the user, or the
- * refusal of a path that is not sound. The refusal crosses with the path,
- * for the verifier to give where it holds its paths sound: after everything
- * it checks before them, and after its event's signature.
+ * A chain as the core answers for it: its organization, its containers, and
+ * what the grants of each allow the user, or the refusal of a chain that
+ * does not start at a root, stay in one organization, and run from parent to
+ * child. The refusal crosses with the chain, for the verifier to give where
+ * it holds its paths sound: after everything it checks before them, and
+ * after its event's signature.
  */
-function answerForPath(
-  path: NonNullable<Parameters<PathWriter["path"]>[0]>,
+function answeredChain(
+  chain: Path,
   question: ContainerMembershipQuestion,
   label: string,
-): { level: unknown } | { refused: [string, string] } {
-  const answered = answeredPathEvidence(path, question) ?? [];
+): unknown {
+  const answered = answeredPathEvidence(chain, question) ?? [];
+  const summary = {
+    organizationId: chain[0]?.state.organizationId,
+    ids: chain.map(({ state }) => state.containerId),
+    levels: answered.map(({ level }) => level ?? null),
+  };
   try {
-    const { level } = resolveContainerPathAccessInCore({
+    resolveContainerPathAccessInCore({
       path: answered,
       userId: question.userId,
       label,
     });
-    return { level };
+    return summary;
   } catch (error) {
     if (!(error instanceof KeyingVerificationError)) throw error;
-    return { refused: [error.code, error.message.toWellFormed()] };
+    return {
+      ...summary,
+      refused: [error.code, error.message.toWellFormed()],
+    };
   }
 }
 
 /**
- * Paths the core answers for one at a time, before the verification: it
- * holds each to start at a root, stay in one organization, and be
- * contiguous, and says what it allows the user. They then cross as the
- * hashes of their manifests, and of each path its organization, the
- * container it leads to, and that answer. This is how the paths of a
- * document in many deep containers cross: thousands of manifests, each a
- * hash.
+ * Paths the core answers for chain by chain, before the verification. They
+ * then cross as each chain's organization, containers, and answers, with
+ * the hashes of its manifests apart from them. This is how the paths of a
+ * document in many deep containers cross: thousands of manifests, each an
+ * id, a level, and a hash.
  */
-const ANSWERED_WHOLE_PATHS: PathWriter = {
+const ANSWERED_PATHS: PathWriter = {
   path: answeredPathEvidence,
   paths: (paths, question, label) => {
-    const { containers, authorizingContainerPaths } = placedPaths(
-      paths,
-      (manifests) => manifests.map(({ manifestHash }) => manifestHash),
-    );
+    const { chains, views } = chainsOf(paths);
     return {
-      containers,
-      authorizingContainerPaths: authorizingContainerPaths?.map((heads, at) => {
-        const path = paths?.[at] ?? [];
-        return {
-          organizationId: path[0]?.state.organizationId,
-          containerId: path.at(-1)?.state.containerId,
-          ...answerForPath(path, question, label),
-          heads,
-        };
-      }),
+      chains: chains.map((chain) => answeredChain(chain, question, label)),
+      authorizingContainerPaths: views,
+      pathHashes: chains.map((chain) =>
+        chain.map(({ manifestHash }) => manifestHash),
+      ),
     };
   },
 };
 
 /**
  * The evidence of a verification as it crosses beside `beside`, each value
- * `write` returns as an artifact of its own: whole if they fit together,
- * and otherwise with paths as their containers and what the core answers
- * each one's grants allow the signer, so that an ancestor's grants are no
- * part of the request, and then with the paths that authorize the event as
- * the core answered for each. Evidence that still does not fit is refused:
- * no verification within the limits of a document is that long.
+ * `write` returns as an artifact of its own, and none for a value that is
+ * `undefined`: whole if they fit together, and otherwise with paths as the
+ * core answered for them, so that no container's grants are part of the
+ * request. Evidence that still does not fit is refused: no verification
+ * within the limits of a document is that long.
  */
 export function crossEvidence(
   write: (paths: PathWriter) => readonly unknown[],
   beside: readonly ArtifactJson[],
-): ArtifactJson[] {
-  for (const paths of [WHOLE_PATHS, ANSWERED_PATHS, ANSWERED_WHOLE_PATHS]) {
-    const artifacts = write(paths).map(encodeIfItFits);
-    const crossing: ArtifactJson[] = [];
-    for (const artifact of artifacts) {
-      if (artifact) crossing.push(artifact);
-    }
+): (ArtifactJson | undefined)[] {
+  for (const paths of [WHOLE_PATHS, ANSWERED_PATHS]) {
+    const artifacts = write(paths).map((value) =>
+      value === undefined ? undefined : encodeIfItFits(value),
+    );
     if (
-      crossing.length === artifacts.length &&
-      fitInOneVerification([...beside, ...crossing])
+      !artifacts.includes(null) &&
+      fitInOneVerification([
+        ...beside,
+        ...artifacts.map((artifact) => artifact ?? undefined),
+      ])
     ) {
-      // One artifact for each value, in order.
-      return crossing;
+      return artifacts.map((artifact) => artifact ?? undefined);
     }
   }
   return throwVerification(
     "invalid_shape",
     "document access verification is larger than a keying request carries",
   );
+}
+
+/**
+ * The paths that authorize an event as the two values they cross as: the
+ * chains and each path's place on them, and the hashes of the chains'
+ * manifests where those cross apart.
+ */
+export function pathArtifacts({
+  containers,
+  chains,
+  authorizingContainerPaths,
+  pathHashes,
+}: AuthorizingPathsEvidence): [unknown, unknown] {
+  return [{ containers, chains, authorizingContainerPaths }, pathHashes];
 }
 
 function fault(): never {

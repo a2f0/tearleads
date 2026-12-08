@@ -31,9 +31,10 @@ use crate::{CoreError, encode_lower_hex};
 const ANSWER: &str = "payload";
 
 /// The most JSON text the artifacts of one verification request hold
-/// together: two artifacts at their bound, as a container
-/// access verification carries.
-const MAX_VERIFICATION_JSON_BYTES: usize = 2 * MAX_KEYING_ARTIFACT_JSON_BYTES;
+/// together: three artifacts at their bound. An event may cite 6,400
+/// manifests, which is most of one artifact, and the paths that authorize it
+/// then cross as two more: their containers, and their manifests' hashes.
+const MAX_VERIFICATION_JSON_BYTES: usize = 3 * MAX_KEYING_ARTIFACT_JSON_BYTES;
 
 /// The most verified manifests of a checkpoint path one request carries, as
 /// `MAX_CHECKPOINT_PATH_PART` of `@tearleads/crypto` splits a longer one.
@@ -44,7 +45,7 @@ fn invalid(problem: &str) -> CoreError {
 }
 
 /// An artifact a request does not carry, read as `undefined`.
-fn absent() -> ArtifactJson {
+pub(super) fn absent() -> ArtifactJson {
     ArtifactJson {
         json: "null".to_owned(),
         notes: vec![JsValueNote {
@@ -95,7 +96,9 @@ fn whole_checkpoint_path(
 }
 
 /// Holds the artifacts of one verification to the text it may carry.
-fn within_bound<const N: usize>(carried: [Option<&ArtifactJson>; N]) -> Result<(), CoreError> {
+pub(super) fn within_bound<const N: usize>(
+    carried: [Option<&ArtifactJson>; N],
+) -> Result<(), CoreError> {
     let json_bytes = carried
         .into_iter()
         .flatten()
@@ -207,6 +210,7 @@ pub(super) fn verify_manifest(
         request.body.as_ref(),
         request.evidence.as_ref(),
         request.paths.as_ref(),
+        request.path_hashes.as_ref(),
         request.manifest.as_ref(),
         local_checkpoint,
     ])?;
@@ -218,6 +222,10 @@ pub(super) fn verify_manifest(
             (request.evidence.as_ref(), "evidence"),
             (Some(request.paths.as_ref().unwrap_or(&absent)), "paths"),
             (
+                Some(request.path_hashes.as_ref().unwrap_or(&absent)),
+                "path_hashes",
+            ),
+            (
                 Some(request.manifest.as_ref().unwrap_or(&absent)),
                 "manifest",
             ),
@@ -226,7 +234,14 @@ pub(super) fn verify_manifest(
                 "local_checkpoint",
             ),
         ],
-        |[body, evidence, paths, manifest, local_checkpoint]| {
+        |[
+            body,
+            evidence,
+            paths,
+            path_hashes,
+            manifest,
+            local_checkpoint,
+        ]| {
             let path = checkpoint
                 .map(|path| access_wire::checkpoint_path(path, local_checkpoint, &predecessors));
             let verified =
@@ -234,6 +249,7 @@ pub(super) fn verify_manifest(
                     body,
                     evidence,
                     paths,
+                    path_hashes,
                     expected_manifest_hash: access_wire::cited(
                         request.expected_manifest_hash.as_ref(),
                     ),
@@ -319,23 +335,31 @@ pub(super) fn verify_attachment_event(
         request.event.as_ref(),
         request.body.as_ref(),
         request.evidence.as_ref(),
-        None,
-        None,
+        request.paths.as_ref(),
+        request.path_hashes.as_ref(),
     ])?;
+    let absent = absent();
     let mut obligations = Obligations::new();
     let answer = read_artifacts(
         [
             (request.event.as_ref(), "event"),
             (request.body.as_ref(), "body"),
             (request.evidence.as_ref(), "evidence"),
+            (Some(request.paths.as_ref().unwrap_or(&absent)), "paths"),
+            (
+                Some(request.path_hashes.as_ref().unwrap_or(&absent)),
+                "path_hashes",
+            ),
         ],
-        |[event, body, evidence]| {
+        |[event, body, evidence, paths, path_hashes]| {
             let verified = access::verify_attachment_event(
                 &AttachmentEventInput {
                     event,
                     body,
                     signer_public_key: &request.signer_public_key,
                     evidence,
+                    paths,
+                    path_hashes,
                 },
                 &mut obligations,
             )?;

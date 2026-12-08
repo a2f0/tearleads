@@ -104,7 +104,8 @@ the core named ([`coreRefusal.ts`](src/keying/core/coreRefusal.ts)).
 TypeScript, because it runs inside `Array.prototype.sort` over values this
 package holds; the core has the same order as `compare_canonical_strings` for
 what it sorts. The signed-name rule
-([`signedName.ts`](src/keying/core/signedName.ts)) and the signer-name parser
+([`signed_name.rs`](../core/crates/tearleads-core/src/keying/signed_name.rs))
+and the signer-name parser
 ([`artifactSigner.ts`](src/keying/core/artifactSigner.ts)) are the core's too.
 The document plaintext HMAC stays on WebCrypto: its key is not extractable.
 

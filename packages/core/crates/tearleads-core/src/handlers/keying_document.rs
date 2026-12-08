@@ -193,6 +193,20 @@ impl DocumentKeyingServiceHandler for DocumentKeyingHandler {
     ) -> Result<VerifyDocumentPurgeEventResponse, Self::Error> {
         access::verify_purge_event(&request)
     }
+
+    fn read_write_header(
+        &self,
+        request: tearleads_proto::v1::ReadWriteHeaderRequest,
+    ) -> Result<tearleads_proto::v1::ReadWriteHeaderResponse, Self::Error> {
+        header::read(&request)
+    }
+
+    fn verify_write_header(
+        &self,
+        request: tearleads_proto::v1::VerifyWriteHeaderRequest,
+    ) -> Result<tearleads_proto::v1::VerifyWriteHeaderResponse, Self::Error> {
+        header::verify(&request)
+    }
 }
 
 // Directory names take no underscore here, so this handler's other files sit
@@ -210,6 +224,11 @@ mod content_key_fixtures;
 #[cfg(test)]
 #[path = "keying_document_content_key_tests.rs"]
 mod content_key_tests;
+#[path = "keying_document_header.rs"]
+mod header;
+#[cfg(test)]
+#[path = "keying_document_header_tests.rs"]
+mod header_tests;
 #[cfg(test)]
 #[path = "keying_document_tests.rs"]
 mod tests;

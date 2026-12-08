@@ -1,186 +1,130 @@
 import { bytesToBase64 } from "@tearleads/encoding";
-import { toFingerprint } from "../../primitives/fingerprint";
+import { isPlainObject } from "@tearleads/validators/isPlainObject";
 import { sign } from "../../signing/sign";
-import { decodeCanonicalSignature, verify } from "../../signing/verify";
+import { hashHex, listArtifactBound, required } from "../access/accessWire";
 import { encodeArtifactJson } from "../core/artifactJson";
 import {
-  computeKeyingDomainHash,
-  encodeDomainPayload,
-} from "../core/canonical";
-import type { KeyingCanonicalPayload } from "../core/canonicalJsonTypes";
-import { digestHex, recordArtifactBound } from "../core/coreKeying";
+  digestHex,
+  recordArtifactBound,
+  settleKeyingOutcome,
+} from "../core/coreKeying";
+import { throwCoreRefusal } from "../core/coreRefusal";
 import { documentKeyingClient } from "../core/documentKeyingClient";
-import {
-  assertExactKeys,
-  normalizeContentObjectKind,
-  normalizeContentRecordEncryptionSuite,
-  readContentRecordId,
-  readHashString,
-  readPositiveInteger,
-  readSignedAt,
-  readString,
-  readVersion,
-  runVerifier,
-  throwVerification,
-} from "../core/shared";
-import { readWriterDeviceId } from "../core/signedName";
+import { runVerifier } from "../core/shared";
 import type { KeyingVerificationResult } from "../core/verificationError";
-import { assertWriteHeaderAuthorizations } from "./writeHeaderAuthorization";
-import { readWriteHeaderCitations } from "./writeHeaderCitations";
-import type {
-  ContentRecordNonceDomain,
-  UnsignedWriteHeader,
-  VerifiedWriteHeader,
-  VerifyWriteHeaderInput,
-  WriteHeader,
+import { crossEvidence } from "../documentAccess/documentAccessWire";
+import {
+  type WriteHeaderEvidence,
+  writeHeaderEvidence,
+} from "./writeHeaderEvidence";
+import {
+  CONTENT_RECORD_ENCRYPTION_SUITE,
+  type ContentRecordNonceDomain,
+  makeVerifiedWriteHeader,
+  type UnsignedWriteHeader,
+  type VerifiedWriteHeader,
+  type VerifyWriteHeaderInput,
+  type WriteHeader,
 } from "./writeHeaderTypes";
-import { makeVerifiedWriteHeader } from "./writeHeaderTypes";
+
+/*
+ * Write headers are normalized, hashed, and verified by `@tearleads/core`.
+ * What stays here is what the core does not do: signing with a private key,
+ * and checking the signature the core names as an obligation.
+ */
 
 const NONCE_DOMAIN_BOUND = recordArtifactBound("content record nonce domain");
 
-function normalizeUnsignedWriteHeader(value: unknown): UnsignedWriteHeader {
-  const record = assertExactKeys(
-    value,
-    [
-      "accessManifestHash",
-      "dependencyManifestHashes",
-      "ciphertextHash",
-      "contentRecordId",
-      "contentKeyEpoch",
-      "encryptionSuite",
-      "metadataHash",
-      "nonceDomainHash",
-      "objectId",
-      "objectKind",
-      "organizationId",
-      "signedAt",
-      "targetHash",
-      "version",
-      "writerDeviceId",
-      "writerKeyFingerprint",
-      "writerUserId",
-    ],
-    "write header",
-  );
+/**
+ * A header is a record of ids and hashes and one list, of the manifests it
+ * cites. A document's sync contract caps that list, at a header of about
+ * 430 KiB; a blob header's is capped by its own request. Its bound is the
+ * longest any keying request carries.
+ */
+const HEADER_BOUND = listArtifactBound("write header");
 
-  const objectKind = normalizeContentObjectKind(
-    record.objectKind,
-    "write header",
-  );
-  return {
-    version: readVersion(record, "write header"),
-    dependencyManifestHashes: readWriteHeaderCitations(
-      record.dependencyManifestHashes,
-      objectKind,
-    ),
-    organizationId: readString(record, "organizationId", "write header"),
+function fault(): never {
+  throw new Error("@tearleads/core answered with a header that is none");
+}
+
+function text(value: unknown): string {
+  return typeof value === "string" ? value : fault();
+}
+
+/** A header the core normalized, read from its canonical JSON of it. */
+function headerFromJson(json: string): UnsignedWriteHeader & {
+  signature: string | undefined;
+} {
+  const parsed: unknown = JSON.parse(json);
+  if (!isPlainObject(parsed)) return fault();
+  const {
+    version,
+    dependencyManifestHashes,
     objectKind,
-    objectId: readString(record, "objectId", "write header"),
-    accessManifestHash: readHashString(
-      record,
-      "accessManifestHash",
-      "write header",
-    ),
-    contentKeyEpoch: readPositiveInteger(
-      record,
-      "contentKeyEpoch",
-      "write header",
-    ),
-    targetHash: readHashString(record, "targetHash", "write header"),
-    encryptionSuite: normalizeContentRecordEncryptionSuite(
-      record.encryptionSuite,
-      "write header",
-    ),
-    contentRecordId: readContentRecordId(
-      record,
-      "contentRecordId",
-      "write header",
-    ),
-    nonceDomainHash: readHashString(record, "nonceDomainHash", "write header"),
-    metadataHash: readHashString(record, "metadataHash", "write header"),
-    ciphertextHash: readHashString(record, "ciphertextHash", "write header"),
-    writerUserId: readString(record, "writerUserId", "write header"),
-    writerDeviceId: readWriterDeviceId(record),
-    writerKeyFingerprint: readHashString(
-      record,
-      "writerKeyFingerprint",
-      "write header",
-    ),
-    signedAt: readSignedAt(record, "signedAt", "write header"),
-  };
-}
-
-function normalizeWriteHeader(value: unknown): WriteHeader {
-  const record = assertExactKeys(
-    value,
-    [
-      "accessManifestHash",
-      "dependencyManifestHashes",
-      "ciphertextHash",
-      "contentRecordId",
-      "contentKeyEpoch",
-      "encryptionSuite",
-      "metadataHash",
-      "nonceDomainHash",
-      "objectId",
-      "objectKind",
-      "organizationId",
-      "signature",
-      "signedAt",
-      "targetHash",
-      "version",
-      "writerDeviceId",
-      "writerKeyFingerprint",
-      "writerUserId",
-    ],
-    "write header",
-  );
-  const unsignedHeader = normalizeUnsignedWriteHeader({
-    version: record.version,
-    organizationId: record.organizationId,
-    objectKind: record.objectKind,
-    objectId: record.objectId,
-    accessManifestHash: record.accessManifestHash,
-    dependencyManifestHashes: record.dependencyManifestHashes,
-    contentKeyEpoch: record.contentKeyEpoch,
-    targetHash: record.targetHash,
-    encryptionSuite: record.encryptionSuite,
-    contentRecordId: record.contentRecordId,
-    nonceDomainHash: record.nonceDomainHash,
-    metadataHash: record.metadataHash,
-    ciphertextHash: record.ciphertextHash,
-    writerUserId: record.writerUserId,
-    writerDeviceId: record.writerDeviceId,
-    writerKeyFingerprint: record.writerKeyFingerprint,
-    signedAt: record.signedAt,
-  });
-
-  return {
-    ...unsignedHeader,
-    signature: readString(record, "signature", "write header"),
-  };
-}
-
-function unsignedWriteHeaderPayload(
-  header: UnsignedWriteHeader,
-): KeyingCanonicalPayload<UnsignedWriteHeader> {
-  return normalizeUnsignedWriteHeader(header);
-}
-
-function contentRecordNonceDomainFromHeader(
-  header: UnsignedWriteHeader,
-): ContentRecordNonceDomain {
-  const normalizedHeader = normalizeUnsignedWriteHeader(header);
-
+    contentKeyEpoch,
+    encryptionSuite,
+    signature,
+  } = parsed;
+  if (
+    version !== 1 ||
+    !Array.isArray(dependencyManifestHashes) ||
+    (objectKind !== "blob" && objectKind !== "document") ||
+    typeof contentKeyEpoch !== "number" ||
+    encryptionSuite !== CONTENT_RECORD_ENCRYPTION_SUITE
+  ) {
+    return fault();
+  }
+  const {
+    organizationId,
+    objectId,
+    accessManifestHash,
+    targetHash,
+    contentRecordId,
+    nonceDomainHash,
+    metadataHash,
+    ciphertextHash,
+    writerUserId,
+    writerDeviceId,
+    writerKeyFingerprint,
+    signedAt,
+  } = parsed;
   return {
     version: 1,
-    organizationId: normalizedHeader.organizationId,
-    objectKind: normalizedHeader.objectKind,
-    objectId: normalizedHeader.objectId,
-    contentKeyEpoch: normalizedHeader.contentKeyEpoch,
-    encryptionSuite: normalizedHeader.encryptionSuite,
-    contentRecordId: normalizedHeader.contentRecordId,
+    dependencyManifestHashes: dependencyManifestHashes.map(text),
+    organizationId: text(organizationId),
+    objectKind,
+    objectId: text(objectId),
+    accessManifestHash: text(accessManifestHash),
+    contentKeyEpoch,
+    targetHash: text(targetHash),
+    encryptionSuite: CONTENT_RECORD_ENCRYPTION_SUITE,
+    contentRecordId: text(contentRecordId),
+    nonceDomainHash: text(nonceDomainHash),
+    metadataHash: text(metadataHash),
+    ciphertextHash: text(ciphertextHash),
+    writerUserId: text(writerUserId),
+    writerDeviceId: text(writerDeviceId),
+    writerKeyFingerprint: text(writerKeyFingerprint),
+    signedAt: text(signedAt),
+    signature: signature === undefined ? undefined : text(signature),
   };
+}
+
+/** A signed header the core normalized. */
+function signedHeaderFromJson(json: string): WriteHeader {
+  const { signature, ...header } = headerFromJson(json);
+  return { ...header, signature: required(signature) };
+}
+
+/** What the core read of a header, or its refusal thrown. */
+function readWriteHeader(header: unknown, signed: boolean) {
+  const { outcome } = documentKeyingClient.readWriteHeader({
+    header: encodeArtifactJson(header, HEADER_BOUND),
+    signed,
+  });
+  return outcome.case === "value"
+    ? outcome.value
+    : throwCoreRefusal(outcome.value);
 }
 
 /**
@@ -196,62 +140,18 @@ export async function computeContentRecordNonceDomainHash(
   return digestHex(outcome);
 }
 
-async function assertWriteHeaderNonceDomainHash(
-  header: UnsignedWriteHeader,
-): Promise<ContentRecordNonceDomain> {
-  const nonceDomain = contentRecordNonceDomainFromHeader(header);
-  const nonceDomainHash =
-    await computeContentRecordNonceDomainHash(nonceDomain);
-
-  if (nonceDomainHash !== header.nonceDomainHash) {
-    throwVerification(
-      "hash_mismatch",
-      "write header nonce domain hash does not match derived content record domain",
-    );
-  }
-
-  return nonceDomain;
-}
-
-function writeHeaderSigningBytes(header: UnsignedWriteHeader): Uint8Array {
-  return encodeDomainPayload(
-    "tearleads.keying.write-header-signing",
-    unsignedWriteHeaderPayload(header),
-  );
-}
-
-function toUnsignedWriteHeader(header: WriteHeader): UnsignedWriteHeader {
-  return {
-    version: header.version,
-    organizationId: header.organizationId,
-    objectKind: header.objectKind,
-    objectId: header.objectId,
-    accessManifestHash: header.accessManifestHash,
-    dependencyManifestHashes: header.dependencyManifestHashes,
-    contentKeyEpoch: header.contentKeyEpoch,
-    targetHash: header.targetHash,
-    encryptionSuite: header.encryptionSuite,
-    contentRecordId: header.contentRecordId,
-    nonceDomainHash: header.nonceDomainHash,
-    metadataHash: header.metadataHash,
-    ciphertextHash: header.ciphertextHash,
-    writerUserId: header.writerUserId,
-    writerDeviceId: header.writerDeviceId,
-    writerKeyFingerprint: header.writerKeyFingerprint,
-    signedAt: header.signedAt,
-  };
-}
-
+/**
+ * Signs a header: `@tearleads/core` normalizes it, holds it to the nonce
+ * domain its own fields name, and answers with the bytes its signature
+ * covers, in one call, and the private key signs them here.
+ */
 export async function signWriteHeader(
   header: UnsignedWriteHeader,
   signingPrivateKey: Uint8Array,
 ): Promise<WriteHeader> {
-  const normalizedHeader = normalizeUnsignedWriteHeader(header);
-  await assertWriteHeaderNonceDomainHash(normalizedHeader);
-  const signature = sign(
-    writeHeaderSigningBytes(normalizedHeader),
-    signingPrivateKey,
-  );
+  const read = readWriteHeader(header, false);
+  const { signature: _, ...normalizedHeader } = headerFromJson(read.header);
+  const signature = sign(read.signingBytes, signingPrivateKey);
 
   return {
     ...normalizedHeader,
@@ -259,114 +159,129 @@ export async function signWriteHeader(
   };
 }
 
+/**
+ * The hash of a signed header: the header is normalized and hashed by
+ * `@tearleads/core`, in one call.
+ */
 export async function computeWriteHeaderHash(
   header: WriteHeader,
 ): Promise<string> {
-  const payload: KeyingCanonicalPayload<WriteHeader> =
-    normalizeWriteHeader(header);
-
-  return computeKeyingDomainHash("tearleads.keying.write-header", payload);
+  return hashHex(readWriteHeader(header, true).headerHash);
 }
 
-function assertExpectedWriteHeaderObject(
-  expectedObject: VerifyWriteHeaderInput["expectedObject"],
-  header: WriteHeader,
+/**
+ * A header is accepted only on a signature under its writer's key. The core
+ * names that signature as its one obligation; an acceptance that named none,
+ * or one under another key, is a fault in the core and never an acceptance.
+ */
+function assertSignatureChecked(
+  obligations: readonly { readonly publicKey: Uint8Array }[],
+  writerPublicKey: Uint8Array,
 ): void {
-  if (
-    expectedObject &&
-    (expectedObject.objectKind !== header.objectKind ||
-      expectedObject.objectId !== header.objectId ||
-      (expectedObject.organizationId !== undefined &&
-        expectedObject.organizationId !== header.organizationId))
-  ) {
-    throwVerification(
-      "object_mismatch",
-      "write header object does not match expected object",
+  const [obligation] = obligations;
+  let sameKey =
+    obligations.length === 1 &&
+    obligation?.publicKey.length === writerPublicKey.length;
+  for (let index = 0; sameKey && index < writerPublicKey.length; index += 1) {
+    sameKey = obligation?.publicKey[index] === writerPublicKey[index];
+  }
+  if (!sameKey) {
+    throw new Error(
+      "@tearleads/core accepted a write header without its writer's signature",
     );
   }
 }
 
-export async function verifyWriteHeader({
-  authorizationMembership = "current",
-  blobAuthorization,
+/** An authorization's key targets, apart from its paths and their hashes. */
+function splitAuthorization(
+  authorization: WriteHeaderEvidence["documentAuthorization"],
+) {
+  if (!authorization) {
+    return { targets: authorization, paths: undefined, hashes: undefined };
+  }
+  const {
+    containers,
+    chains,
+    authorizingContainerPaths,
+    pathHashes,
+    ...targets
+  } = authorization;
+  return {
+    targets,
+    paths: { containers, chains, authorizingContainerPaths },
+    hashes: pathHashes,
+  };
+}
+
+/**
+ * A verification's evidence as the three values it crosses as: what the
+ * caller expects and the verified key targets, the paths that authorize the
+ * writer of a document and of a blob, and those paths' hashes where they
+ * cross apart.
+ */
+function evidenceArtifacts({
   documentAuthorization,
-  expectedAccessManifestHash,
-  expectedObject,
-  expectedTargetHash,
-  header,
-  writerPublicKey,
-}: VerifyWriteHeaderInput): Promise<
-  KeyingVerificationResult<VerifiedWriteHeader>
-> {
+  blobAuthorization,
+  ...expected
+}: WriteHeaderEvidence): [unknown, unknown, unknown] {
+  const document = splitAuthorization(documentAuthorization);
+  const blob = splitAuthorization(blobAuthorization);
+  return [
+    {
+      ...expected,
+      documentAuthorization: document.targets,
+      blobAuthorization: blob.targets,
+    },
+    { document: document.paths, blob: blob.paths },
+    document.hashes || blob.hashes
+      ? { document: document.hashes, blob: blob.hashes }
+      : undefined,
+  ];
+}
+
+/**
+ * Verifies a signed header, as `@tearleads/core` decides it in one call: its
+ * fields, its nonce domain, its writer's fingerprint, what the caller
+ * expects, and its writer's authorization through the committed key targets
+ * and container paths. The core names the signature as its one obligation,
+ * which is checked here, last, before the header is accepted.
+ */
+export async function verifyWriteHeader(
+  input: VerifyWriteHeaderInput,
+): Promise<KeyingVerificationResult<VerifiedWriteHeader>> {
   return runVerifier(async () => {
-    const normalizedHeader = normalizeWriteHeader(header);
-    const nonceDomain = await assertWriteHeaderNonceDomainHash(
-      toUnsignedWriteHeader(normalizedHeader),
+    const writerPublicKey = new Uint8Array(input.writerPublicKey);
+    const header = encodeArtifactJson(input.header, HEADER_BOUND);
+    const [evidence, paths, pathHashes] = crossEvidence(
+      (write) => evidenceArtifacts(writeHeaderEvidence(input, write)),
+      [header],
     );
-    const writerKeyFingerprint = await toFingerprint(writerPublicKey);
-
-    if (writerKeyFingerprint !== normalizedHeader.writerKeyFingerprint) {
-      throwVerification(
-        "signer_mismatch",
-        "write header writer fingerprint does not match writer public key",
-      );
-    }
-
-    if (
-      expectedAccessManifestHash !== undefined &&
-      expectedAccessManifestHash !== normalizedHeader.accessManifestHash
-    ) {
-      throwVerification(
-        "hash_mismatch",
-        "write header access manifest hash does not match expected hash",
-      );
-    }
-
-    if (
-      expectedTargetHash !== undefined &&
-      expectedTargetHash !== normalizedHeader.targetHash
-    ) {
-      throwVerification(
-        "hash_mismatch",
-        "write header target hash does not match expected hash",
-      );
-    }
-
-    assertExpectedWriteHeaderObject(expectedObject, normalizedHeader);
-
-    assertWriteHeaderAuthorizations({
-      authorizationMembership,
-      blobAuthorization,
-      documentAuthorization,
-      header: normalizedHeader,
+    const response = documentKeyingClient.verifyWriteHeader({
+      header,
+      writerPublicKey,
+      evidence,
+      paths,
+      pathHashes,
     });
-
-    // A signature is its bytes in canonical base64 and nothing more. The
-    // decoder forgives whitespace, which would let a header that verifies
-    // carry any amount of it.
-    const signature = decodeCanonicalSignature(normalizedHeader.signature);
-    if (!signature) {
-      throwVerification("signature_mismatch", "write header signature invalid");
-    }
-
-    if (
-      !verify(
-        signature,
-        writeHeaderSigningBytes(toUnsignedWriteHeader(normalizedHeader)),
-        writerPublicKey,
-      )
-    ) {
-      throwVerification(
-        "signature_mismatch",
-        "write header signature verification failed",
-      );
-    }
-
+    const read = required(
+      await settleKeyingOutcome(response.obligations, response.outcome),
+    );
+    assertSignatureChecked(response.obligations, writerPublicKey);
+    const verified = signedHeaderFromJson(read.header);
+    const nonceDomain: ContentRecordNonceDomain = {
+      version: 1,
+      organizationId: verified.organizationId,
+      objectKind: verified.objectKind,
+      objectId: verified.objectId,
+      contentKeyEpoch: verified.contentKeyEpoch,
+      encryptionSuite: verified.encryptionSuite,
+      contentRecordId: verified.contentRecordId,
+    };
     return makeVerifiedWriteHeader({
-      header: normalizedHeader,
-      headerHash: await computeWriteHeaderHash(normalizedHeader),
+      header: verified,
+      headerHash: hashHex(read.headerHash),
       nonceDomain,
-      nonceDomainHash: normalizedHeader.nonceDomainHash,
+      nonceDomainHash: verified.nonceDomainHash,
     });
   });
 }

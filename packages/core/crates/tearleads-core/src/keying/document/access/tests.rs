@@ -157,6 +157,7 @@ fn link_set_manifests_answer_as_the_typescript_did() {
                 body: crossing.get("body"),
                 evidence: crossing.get("evidence"),
                 paths: crossing.get("evidence"),
+                path_hashes: crossing.get(""),
                 expected_manifest_hash: cited(crossing.get("expectedManifestHash")),
                 manifest: ReceivedManifest::Whole(crossing.get("manifest")),
                 checkpoint: Some(&checkpoint),
@@ -198,6 +199,8 @@ fn verify_attachment(args: Arguments<'_>) -> KeyingResult<Draft<'_>> {
             body: input.get("body"),
             signer_public_key: &key,
             evidence: args.value("crossing"),
+            paths: args.value("crossing"),
+            path_hashes: args.value(""),
         },
         &mut obligations,
     );

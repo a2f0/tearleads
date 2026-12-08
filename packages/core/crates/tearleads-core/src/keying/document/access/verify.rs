@@ -4,7 +4,7 @@
 //! caller expects, in one pass.
 
 use super::body::DocumentAccessEventBody;
-use super::evidence::{AuthorizingPath, LinkSetEvidence, property, read_container_paths};
+use super::evidence::{AuthorizingPaths, LinkSetEvidence, property};
 use super::link_set::{
     DerivedDocumentLinkSetManifest, DocumentLinkSetManifestState, Epoch, Linked, StateSource,
 };
@@ -50,8 +50,11 @@ pub struct DocumentLinkSetManifestInput<'a, 't> {
     /// states they cite.
     pub evidence: JsValue<'t>,
     /// The paths to the containers the document is in, as
-    /// [`read_container_paths`] reads them; `undefined` for none.
+    /// [`AuthorizingPaths::read`] reads them; `undefined` for none.
     pub paths: JsValue<'t>,
+    /// The hashes of those paths' manifests, where they cross apart;
+    /// `undefined` otherwise.
+    pub path_hashes: JsValue<'t>,
     /// The hash the derived manifest must have.
     pub expected_manifest_hash: Cited<'a>,
     /// The manifest as it was received.
@@ -76,7 +79,7 @@ struct Transition<'a, 't> {
     body: &'a DocumentAccessEventBody<'t>,
     event: &'a EventEvidence<'t>,
     target_path: &'a ContainerPath<'t>,
-    paths: &'a [AuthorizingPath<'t>],
+    paths: &'a AuthorizingPaths<'t>,
     reader: PathReader<'t>,
 }
 
@@ -282,6 +285,7 @@ fn derive_state<'t>(
     event: &EventEvidence<'t>,
     evidence: JsValue<'t>,
     paths: JsValue<'t>,
+    path_hashes: JsValue<'t>,
 ) -> KeyingResult<DocumentLinkSetManifestState<'t>> {
     if !is_str(event.object_kind, AccessObjectKind::Document.as_str()) {
         return refuse(
@@ -296,7 +300,7 @@ fn derive_state<'t>(
         );
     }
     let target_path = ContainerPath::read(property(evidence, "targetContainerPath")?)?;
-    let paths = read_container_paths(paths)?;
+    let paths = AuthorizingPaths::read(paths, path_hashes)?;
     let transition = Transition {
         body,
         event,
@@ -348,7 +352,14 @@ pub fn verify_document_link_set_manifest<'t>(
 ) -> KeyingResult<VerifiedDocumentLinkSetManifest<'t>> {
     let body = DocumentAccessEventBody::normalize(input.body)?;
     let event = EventEvidence::read(property(input.evidence, "event")?)?;
-    let derived = derive_state(&body, &event, input.evidence, input.paths)?.derive()?;
+    let derived = derive_state(
+        &body,
+        &event,
+        input.evidence,
+        input.paths,
+        input.path_hashes,
+    )?
+    .derive()?;
     let hashed = hash_access_manifest(derived.manifest(), None)?;
     let manifest_hash = hashed.manifest_hash;
     if !input

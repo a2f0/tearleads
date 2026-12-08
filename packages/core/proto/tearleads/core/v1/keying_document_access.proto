@@ -13,10 +13,24 @@ import "tearleads/core/v1/keying_container.proto";
 // accepted crosses as `evidence`: one artifact `@tearleads/crypto` writes
 // from verified values, holding the fields the verifier reads of them, each
 // as the JavaScript value it is. A container path in it is as
-// `ResolveContainerPathAccessRequest.path` takes one. Several paths cross as
-// `containers`, each of their containers once, and `authorizingContainerPaths`,
-// each path as the places of its containers there: the paths that authorize
-// one event share their ancestors.
+// `ResolveContainerPathAccessRequest.path` takes one.
+//
+// The paths that authorize an event cross as `paths`:
+// `{ containers, chains, authorizingContainerPaths }`. A reader hands over a
+// path for every manifest an event cites, each the first containers of a
+// longer one, so `containers` holds each container once, each of `chains`
+// the places of a longest path's containers there, and
+// `authorizingContainerPaths`, for each path, its chain and its length, one
+// after the other.
+//
+// Chains too long to cross so cross as the core answered for each before, in
+// `ResolveContainerPathAccess`: each chain is then `{ organizationId, ids,
+// levels }`, its containers and what the grants of each allow the signer, or
+// holds as `refused` the `[code, message]` the core refused it with, and
+// `path_hashes` holds, for each chain, the hashes of its manifests. A
+// document's events cite at most 6,400 manifests, which cross this way in
+// two artifacts beside the event that cites them: a verification carries at
+// most three artifacts' worth of text.
 
 // An event's body, by the events it is of: `document.link` and
 // `document.unlink`, `attachment.bind` and `attachment.detach`, or
@@ -71,14 +85,8 @@ message DeriveDocumentLinkSetManifestResponse {
 // the verified link set before it (or `null`), the path to the container the
 // body names, and whether the linked containers' paths are read as of the
 // states they cite: `{ event, previousManifest, targetContainerPath,
-// historical }`. `paths` holds the paths to the containers the document is
-// already in: `{ containers, authorizingContainerPaths }`.
-//
-// Paths too long to cross even with each container once cross as the core
-// answered for each before, in `ResolveContainerPathAccess`: `containers`
-// then holds the hashes of their manifests, and each path is
-// `{ organizationId, containerId, level, heads }`, the places of its
-// manifests there.
+// historical }`. `paths` and `path_hashes` hold the paths to the containers
+// the document is already in.
 //
 // `manifest` is the manifest as it was received, if the caller has one that
 // crosses with the rest; `received_apart` says it has one that does not, and
@@ -93,6 +101,7 @@ message VerifyDocumentLinkSetManifestRequest {
   bool received_apart = 5;
   AccessManifestCheckpointPath checkpoint = 6;
   ArtifactJson paths = 7;
+  ArtifactJson path_hashes = 8;
 }
 
 // `derived_apart` answers a request that had `received_apart`: the event
@@ -133,16 +142,17 @@ message VerifyDocumentLinkSetSnapshotResponse {
 
 // `event` is a signed attachment event, `body` its body, and
 // `signer_public_key` the key the event names. `evidence` holds which event
-// the verifier is for, the verified link set of the document, the paths to
-// the containers that document is in, whether those are read as of the
-// states they cite, and what the caller expects the body to say:
-// `{ kind, documentManifest, containers, authorizingContainerPaths,
-// historical, expected }`.
+// the verifier is for, the verified link set of the document, whether the
+// paths to its containers are read as of the states they cite, and what the
+// caller expects the body to say: `{ kind, documentManifest, historical,
+// expected }`. `paths` and `path_hashes` hold those paths.
 message VerifyAttachmentEventRequest {
   ArtifactJson event = 1;
   ArtifactJson body = 2;
   bytes signer_public_key = 3;
   ArtifactJson evidence = 4;
+  ArtifactJson paths = 5;
+  ArtifactJson path_hashes = 6;
 }
 
 // `body` is the canonical JSON of the normalized body.

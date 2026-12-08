@@ -26,6 +26,7 @@
 //! are not in the core yet.
 
 mod attachment;
+mod authority;
 mod body;
 mod evidence;
 mod link_set;
@@ -41,8 +42,12 @@ pub use self::attachment::{
     AttachmentAccessEventBody, AttachmentEventInput, VerifiedAttachmentEvent,
     verify_attachment_event,
 };
+pub use self::authority::{
+    CommittedTarget, require_write_access_through_committed_blob_target,
+    require_write_access_through_committed_document_target,
+};
 pub use self::body::DocumentAccessEventBody;
-pub use self::evidence::{AuthorizingPath, LinkSetEvidence, read_container_paths};
+pub use self::evidence::{AuthorizingPath, AuthorizingPaths, LinkSetEvidence};
 pub use self::link_set::{
     DerivedDocumentLinkSetManifest, DocumentLinkSetManifestState, document_link_set_grant_root,
     document_link_set_key_target_hash, document_link_set_structural_hash,
