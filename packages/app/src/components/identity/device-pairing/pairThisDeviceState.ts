@@ -4,10 +4,17 @@ import type {
   TwoFactorLoginErrorCode,
 } from "@tearleads/client-sdk";
 
+export type PairThisDeviceCopyStatus =
+  | { readonly status: "idle" }
+  | { readonly request: symbol; readonly status: "copied" }
+  | { readonly message: string; readonly status: "failed" };
+
+const COPY_IDLE: PairThisDeviceCopyStatus = { status: "idle" };
+
 export type PairThisDeviceState =
   | { readonly request: symbol; readonly status: "starting" }
   | {
-      readonly copied: boolean;
+      readonly copyStatus: PairThisDeviceCopyStatus;
       readonly pairing: StartedDevicePairing;
       readonly status: "awaiting-approval";
     }
@@ -31,6 +38,7 @@ export type PairThisDeviceState =
       readonly status: "completing";
       readonly twoFactor?: SessionTwoFactorCode | undefined;
     }
+  | { readonly status: "paired" }
   | { readonly message: string; readonly status: "expired" }
   | {
       readonly message: string;
@@ -50,8 +58,21 @@ export type PairThisDeviceEvent =
       readonly request: symbol;
       readonly type: "start-failed";
     }
-  | { readonly pairingId: string; readonly type: "copied" }
-  | { readonly pairingId: string; readonly type: "copy-reset" }
+  | {
+      readonly pairingId: string;
+      readonly request: symbol;
+      readonly type: "copied";
+    }
+  | {
+      readonly message: string;
+      readonly pairingId: string;
+      readonly type: "copy-failed";
+    }
+  | {
+      readonly pairingId: string;
+      readonly request: symbol;
+      readonly type: "copy-reset";
+    }
   | {
       readonly pairingId: string;
       readonly signingFingerprint: string;
@@ -80,6 +101,7 @@ export type PairThisDeviceEvent =
       readonly twoFactor: SessionTwoFactorCode;
       readonly type: "submit-two-factor";
     }
+  | { readonly request: symbol; readonly type: "paired" }
   | {
       readonly message: string;
       readonly request: symbol;
@@ -122,6 +144,7 @@ function transitionCompletionEvent(
         | "confirm-approval"
         | "two-factor-required"
         | "submit-two-factor"
+        | "paired"
         | "complete-failed";
     }
   >,
@@ -156,6 +179,10 @@ function transitionCompletionEvent(
             twoFactor: event.twoFactor,
           }
         : state;
+    case "paired":
+      return isMatchingRequest(state, "completing", event.request)
+        ? { status: "paired" }
+        : state;
     case "complete-failed":
       return isMatchingRequest(state, "completing", event.request)
         ? {
@@ -175,6 +202,7 @@ function transitionAwaitingEvent(
     {
       readonly type:
         | "copied"
+        | "copy-failed"
         | "copy-reset"
         | "approved"
         | "poll-failed"
@@ -185,9 +213,20 @@ function transitionAwaitingEvent(
   if (!isMatchingAwaiting(state, event.pairingId)) return state;
   switch (event.type) {
     case "copied":
-      return { ...state, copied: true };
+      return {
+        ...state,
+        copyStatus: { request: event.request, status: "copied" },
+      };
+    case "copy-failed":
+      return {
+        ...state,
+        copyStatus: { message: event.message, status: "failed" },
+      };
     case "copy-reset":
-      return state.copied ? { ...state, copied: false } : state;
+      return state.copyStatus.status === "copied" &&
+        state.copyStatus.request === event.request
+        ? { ...state, copyStatus: COPY_IDLE }
+        : state;
     case "approved":
       return {
         pairing: state.pairing,
@@ -215,13 +254,18 @@ export function transitionPairThisDevice(
       return { request: event.request, status: "starting" };
     case "started":
       return isMatchingRequest(state, "starting", event.request)
-        ? { copied: false, pairing: event.pairing, status: "awaiting-approval" }
+        ? {
+            copyStatus: COPY_IDLE,
+            pairing: event.pairing,
+            status: "awaiting-approval",
+          }
         : state;
     case "start-failed":
       return isMatchingRequest(state, "starting", event.request)
         ? { message: event.message, status: "error" }
         : state;
     case "copied":
+    case "copy-failed":
     case "copy-reset":
     case "approved":
     case "poll-failed":
@@ -230,6 +274,7 @@ export function transitionPairThisDevice(
     case "confirm-approval":
     case "two-factor-required":
     case "submit-two-factor":
+    case "paired":
     case "complete-failed":
       return transitionCompletionEvent(state, event);
   }

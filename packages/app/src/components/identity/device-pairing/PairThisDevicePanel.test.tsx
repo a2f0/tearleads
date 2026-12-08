@@ -288,7 +288,7 @@ test("cancels active pairing on Back and unmount, and retries after a start fail
   expect(cancelPairing).toHaveBeenCalledWith("pairing-1");
 });
 
-test("forwards allowIdentitySwitch, shows readable pairing code, and translates enrollment conflict errors", async () => {
+test("forwards allowIdentitySwitch, shows readable pairing code, and disables confirming the already-signed-in account", async () => {
   let scheduledPoll: (() => void) | null = null;
   const setIntervalSpy = spyOn(globalThis, "setInterval").mockImplementation(((
     callback: () => void,
@@ -301,13 +301,12 @@ test("forwards allowIdentitySwitch, shows readable pairing code, and translates 
     "clearInterval",
   ).mockImplementation(() => undefined);
 
-  const conflict = new Error(
-    "The stored device enrollment changed underneath this sign-in",
-  );
-  conflict.name = "UserDeviceEnrollmentConflictError";
-  const completeDevicePairing = mock(async () => {
-    throw conflict;
-  });
+  const completeDevicePairing = mock(async () => ({
+    deviceId: "dev-switched",
+    signingFingerprint: "a".repeat(64),
+    status: "paired" as const,
+    userId: "user-2",
+  }));
   const identity = spyOn(Identity, "useIdentity").mockReturnValue({
     completeDevicePairing,
     localIdentitySwitchingAvailable: true,
@@ -334,13 +333,15 @@ test("forwards allowIdentitySwitch, shows readable pairing code, and translates 
     () => sdk.mockRestore(),
   );
 
+  const onPaired = mock(() => undefined);
   const view = render(
     <PairThisDevicePanel
       allowIdentitySwitch
       cancelLabel="Close"
+      currentSessionAuthenticated
       embedded
       onBack={() => undefined}
-      onPaired={() => undefined}
+      onPaired={onPaired}
       registerBackAction={false}
     />,
   );
@@ -367,14 +368,53 @@ test("forwards allowIdentitySwitch, shows readable pairing code, and translates 
       view.getByRole("button", { name: "Pair with this account" }),
     );
     await Promise.resolve();
-    await Promise.resolve();
   });
   expect(completeDevicePairing).toHaveBeenCalledWith(
     "pairing-1",
     "a".repeat(64),
     { switchActiveIdentity: true },
   );
+  expect(onPaired).toHaveBeenCalledWith({
+    deviceId: "dev-switched",
+    signingFingerprint: "a".repeat(64),
+    userId: "user-2",
+  });
+  view.unmount();
+
+  // When already signed into the approving account, confirming is disabled.
+  identity.mockReturnValue({
+    completeDevicePairing,
+    localIdentitySwitchingAvailable: true,
+    signingFingerprint: "a".repeat(64),
+  } as unknown as ReturnType<typeof Identity.useIdentity>);
+  const sameAccountView = render(
+    <PairThisDevicePanel
+      allowIdentitySwitch
+      cancelLabel="Close"
+      currentSessionAuthenticated
+      embedded
+      onBack={() => undefined}
+      onPaired={() => undefined}
+      registerBackAction={false}
+    />,
+  );
+  await act(async () => {
+    await Promise.resolve();
+  });
+  await act(async () => {
+    scheduledPoll?.();
+    await Promise.resolve();
+  });
   expect(
-    view.getByText(/This device is already enrolled on that account/),
+    sameAccountView.getByText(
+      "This device is already signed into this account.",
+    ),
   ).toBeTruthy();
+  expect(
+    (
+      sameAccountView.getByRole("button", {
+        name: "Pair with this account",
+      }) as HTMLButtonElement
+    ).disabled,
+  ).toBe(true);
 });

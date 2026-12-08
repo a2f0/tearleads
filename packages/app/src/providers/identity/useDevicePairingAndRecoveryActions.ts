@@ -56,8 +56,18 @@ interface PreviousPairingIdentity {
   readonly signingFingerprint: string;
 }
 
-async function captureAndClearPreviousIdentity(input: {
-  readonly clearDatabase: (() => void) | undefined;
+function assertGenerationCurrent(
+  generationIdRef: MutableRefObject<number>,
+  generationId: number,
+): void {
+  if (generationIdRef.current !== generationId) {
+    throw new Error("Identity transition was superseded.");
+  }
+}
+
+async function capturePreviousIdentity(input: {
+  readonly generationId: number;
+  readonly generationIdRef: MutableRefObject<number>;
   readonly localPersistence: LocalIdentityRepository | null | undefined;
   readonly onIdentitiesChanged:
     | ((identities: readonly LocalIdentitySummary[]) => void)
@@ -69,28 +79,37 @@ async function captureAndClearPreviousIdentity(input: {
   readonly tearleads: ReturnType<typeof useTearleads>;
 }): Promise<PreviousPairingIdentity> {
   const keyPackage = await input.tearleads.identity.exportKeyPackage();
+  assertGenerationCurrent(input.generationIdRef, input.generationId);
   if (keyPackage.signingFingerprint !== input.previousSigningFingerprint) {
     throw new Error(
       "Current identity fingerprint does not match its key package.",
     );
   }
   await input.persistSessionBeforeIdentityTransition?.();
+  assertGenerationCurrent(input.generationIdRef, input.generationId);
   const session = { ...input.tearleads.session.snapshot };
   if (input.localPersistence) {
     const identities = await input.localPersistence.upsert(keyPackage);
+    assertGenerationCurrent(input.generationIdRef, input.generationId);
     input.onIdentitiesChanged?.(identities);
   }
+  return {
+    keyPackage,
+    session,
+    signingFingerprint: input.previousSigningFingerprint,
+  };
+}
+
+async function clearPreviousIdentity(input: {
+  readonly clearDatabase: (() => void) | undefined;
+  readonly tearleads: ReturnType<typeof useTearleads>;
+}): Promise<void> {
   prepareForIdentityTransition(input.tearleads);
   input.clearDatabase?.();
   await input.tearleads.identity.setKeyPairs({
     encapsulationKeyPair: null,
     signingKeyPair: null,
   });
-  return {
-    keyPackage,
-    session,
-    signingFingerprint: input.previousSigningFingerprint,
-  };
 }
 
 async function rollbackPreviousIdentity(input: {
@@ -117,15 +136,24 @@ async function rollbackPreviousIdentity(input: {
       encapsulationKeyPair: null,
       signingKeyPair: null,
     });
-    await input.tearleads.identity.importKeyPackage(input.previous.keyPackage);
-    await input.ensureIdentityDatabaseReady(input.previous.signingFingerprint);
-    if (input.generationIdRef.current !== input.generationId) {
-      return;
+    assertGenerationCurrent(input.generationIdRef, input.generationId);
+    const restored = await input.tearleads.identity.importKeyPackage(
+      input.previous.keyPackage,
+    );
+    assertGenerationCurrent(input.generationIdRef, input.generationId);
+    if (
+      restored &&
+      restored.signingFingerprint !== input.previous.signingFingerprint
+    ) {
+      throw new Error("Identity fingerprint does not match its key package.");
     }
+    await input.ensureIdentityDatabaseReady(input.previous.signingFingerprint);
+    assertGenerationCurrent(input.generationIdRef, input.generationId);
     if (input.localPersistence) {
       const identities = await input.localPersistence.setActive(
         input.previous.signingFingerprint,
       );
+      assertGenerationCurrent(input.generationIdRef, input.generationId);
       input.onIdentitiesChanged?.(identities);
     }
     input.tearleads.session.setContext(input.previous.session);
@@ -150,8 +178,9 @@ async function runCompleteDevicePairing(input: {
   deps.transitionInFlightRef.current = true;
   deps.setTransitionInFlight(true);
   let previous: PreviousPairingIdentity | null = null;
+  let tornDown = false;
   const restore = () =>
-    previous
+    previous && tornDown
       ? rollbackPreviousIdentity({
           clearDatabase: deps.clearDatabase,
           ensureIdentityDatabaseReady: deps.ensureIdentityDatabaseReady,
@@ -165,13 +194,19 @@ async function runCompleteDevicePairing(input: {
       : Promise.resolve();
   try {
     if (previousSigningFingerprint !== null) {
-      previous = await captureAndClearPreviousIdentity({
-        clearDatabase: deps.clearDatabase,
+      previous = await capturePreviousIdentity({
+        generationId,
+        generationIdRef: deps.generationIdRef,
         localPersistence: deps.localPersistence,
         onIdentitiesChanged: deps.onIdentitiesChanged,
         persistSessionBeforeIdentityTransition:
           deps.persistSessionBeforeIdentityTransition,
         previousSigningFingerprint,
+        tearleads: deps.tearleads,
+      });
+      tornDown = true;
+      await clearPreviousIdentity({
+        clearDatabase: deps.clearDatabase,
         tearleads: deps.tearleads,
       });
     }

@@ -30,36 +30,54 @@ test("transitions starting -> awaiting-approval -> completing and ignores stale 
     type: "started",
   });
   expect(awaiting).toEqual({
-    copied: false,
+    copyStatus: { status: "idle" },
     pairing: PAIRING,
     status: "awaiting-approval",
   });
 
+  const copyReq1 = Symbol("copy-1");
+  const copyReq2 = Symbol("copy-2");
   const copied = transitionPairThisDevice(awaiting, {
     pairingId: "pairing-1",
+    request: copyReq1,
     type: "copied",
   });
   expect(copied).toEqual({
-    copied: true,
+    copyStatus: { request: copyReq1, status: "copied" },
     pairing: PAIRING,
     status: "awaiting-approval",
   });
 
+  // Stale copy-reset tag does not reset a newer copy.
+  expect(
+    transitionPairThisDevice(copied, {
+      pairingId: "pairing-1",
+      request: copyReq2,
+      type: "copy-reset",
+    }),
+  ).toBe(copied);
+
   const copyReset = transitionPairThisDevice(copied, {
     pairingId: "pairing-1",
+    request: copyReq1,
     type: "copy-reset",
   });
   expect(copyReset).toEqual({
-    copied: false,
+    copyStatus: { status: "idle" },
     pairing: PAIRING,
     status: "awaiting-approval",
   });
-  expect(
-    transitionPairThisDevice(copyReset, {
-      pairingId: "pairing-1",
-      type: "copy-reset",
-    }),
-  ).toBe(copyReset);
+
+  const copyFailed = transitionPairThisDevice(copyReset, {
+    message: "Clipboard unavailable",
+    pairingId: "pairing-1",
+    type: "copy-failed",
+  });
+  expect(copyFailed).toEqual({
+    copyStatus: { message: "Clipboard unavailable", status: "failed" },
+    pairing: PAIRING,
+    status: "awaiting-approval",
+  });
 
   expect(
     transitionPairThisDevice(copied, {
@@ -93,6 +111,19 @@ test("transitions starting -> awaiting-approval -> completing and ignores stale 
     signingFingerprint: "a".repeat(64),
     status: "completing",
   });
+
+  expect(
+    transitionPairThisDevice(completing, {
+      request: Symbol("other"),
+      type: "paired",
+    }),
+  ).toBe(completing);
+  expect(
+    transitionPairThisDevice(completing, {
+      request: finishReq,
+      type: "paired",
+    }),
+  ).toEqual({ status: "paired" });
 
   expect(
     transitionPairThisDevice(completing, {

@@ -85,14 +85,10 @@ function usePairThisDeviceLifecycle(input: {
   }, [completing, onBusyChange]);
   useEffect(() => () => onBusyChange?.(false), [onBusyChange]);
 
-  const pairedSuccessRef = useRef(false);
   const cancellablePairingIdRef = useRef<string | null>(null);
-  cancellablePairingIdRef.current = pairedSuccessRef.current
-    ? null
-    : getCancellablePairingId(state);
+  cancellablePairingIdRef.current = getCancellablePairingId(state);
 
   const clearCancellablePairingId = useCallback(() => {
-    pairedSuccessRef.current = true;
     cancellablePairingIdRef.current = null;
   }, []);
 
@@ -147,16 +143,11 @@ export function PairThisDevicePanel({
       : { label: cancelLabel, onBack: handleBack, priority: 200 },
   );
 
-  const { clearCopyError, copyError, handleCopy } = useCopyPairingToken(
-    state,
-    dispatch,
-    mountedRef,
-  );
+  const handleCopy = useCopyPairingToken(state, dispatch, mountedRef);
   const handleRetry = useCallback(() => {
     cancelActive();
-    clearCopyError();
     dispatch({ request: Symbol("retry-pairing"), type: "start" });
-  }, [cancelActive, clearCopyError, dispatch]);
+  }, [cancelActive, dispatch]);
   const handleConfirmApproval = useCallback(() => {
     dispatch({ request: Symbol("finish-pairing"), type: "confirm-approval" });
   }, [dispatch]);
@@ -187,7 +178,6 @@ export function PairThisDevicePanel({
       alreadySignedInSameAccount={guidance.alreadySignedInSameAccount}
       cancelLabel={cancelLabel}
       confirmSwitchNotice={guidance.confirmSwitchNotice}
-      copyError={copyError}
       embedded={embedded}
       onBack={handleBack}
       onConfirmApproval={handleConfirmApproval}

@@ -42,14 +42,7 @@ function useThisDeviceCompletionRunner(
           targetFingerprint,
           options,
         );
-        if (outcome.status === "paired") {
-          dispatch({
-            deviceId: outcome.deviceId,
-            pairedIdentity: outcome.signingFingerprint,
-            type: "paired-this-device",
-            userId: outcome.userId,
-          });
-        } else {
+        if (outcome.status !== "paired") {
           dispatch({ type: "end-this-device-completion" });
         }
         return outcome;
@@ -111,6 +104,18 @@ function PairDeviceTrayControl({
     completeDevicePairing,
     dispatch,
   );
+  const handlePairedThisDevice = useCallback(
+    (result: PairedDeviceResult) => {
+      dispatch({
+        deviceId: result.deviceId,
+        pairedIdentity: result.signingFingerprint,
+        type: "paired-this-device",
+        userId: result.userId,
+      });
+      onPairedThisDevice(result);
+    },
+    [onPairedThisDevice],
+  );
 
   if (!visible) {
     return null;
@@ -138,7 +143,7 @@ function PairDeviceTrayControl({
             onApprovedOtherDevice={onApprovedOtherDevice}
             onClose={close}
             onCompleteThisDevicePairing={runCompleteThisDevicePairing}
-            onPairedThisDevice={onPairedThisDevice}
+            onPairedThisDevice={handlePairedThisDevice}
             onSwitchDirection={switchDirection}
             state={effectiveState}
           />,

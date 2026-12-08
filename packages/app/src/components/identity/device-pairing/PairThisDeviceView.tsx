@@ -19,13 +19,15 @@ import {
 } from "../../mini-app/MiniAppLayout";
 import { TwoFactorSignInForm } from "../TwoFactorSignInForm";
 import { usePairingCountdown } from "./pairingCountdown";
-import type { PairThisDeviceState } from "./pairThisDeviceState";
+import type {
+  PairThisDeviceCopyStatus,
+  PairThisDeviceState,
+} from "./pairThisDeviceState";
 
 function AwaitingApprovalBody({
   accountSwitchNotice,
   cancelLabel,
-  copied,
-  copyError,
+  copyStatus,
   onBack,
   onCopy,
   onRetry,
@@ -33,14 +35,15 @@ function AwaitingApprovalBody({
 }: {
   readonly accountSwitchNotice?: string | null | undefined;
   readonly cancelLabel: string;
-  readonly copied: boolean;
-  readonly copyError: string | null;
+  readonly copyStatus: PairThisDeviceCopyStatus;
   readonly onBack: () => void;
   readonly onCopy: () => void;
   readonly onRetry: () => void;
   readonly pairing: StartedDevicePairing;
 }) {
   const codeFieldId = useId();
+  const copied = copyStatus.status === "copied";
+  const copyError = copyStatus.status === "failed" ? copyStatus.message : null;
   const { countdownExpired, remainingLabel } = usePairingCountdown(
     pairing.expiresAt,
   );
@@ -150,7 +153,11 @@ function ConfirmingApprovalView({
         <MiniAppButton onClick={onBack} type="button" variant="ghost">
           {cancelLabel === "Back" ? "Cancel" : cancelLabel}
         </MiniAppButton>
-        <MiniAppButton onClick={onConfirmApproval} type="button">
+        <MiniAppButton
+          disabled={alreadySignedInSameAccount}
+          onClick={onConfirmApproval}
+          type="button"
+        >
           Pair with this account
         </MiniAppButton>
       </MiniAppToolbar>
@@ -161,8 +168,7 @@ function ConfirmingApprovalView({
 function AwaitingApprovalSection({
   accountSwitchNotice,
   cancelLabel,
-  copied,
-  copyError,
+  copyStatus,
   embedded,
   onBack,
   onCopy,
@@ -171,8 +177,7 @@ function AwaitingApprovalSection({
 }: {
   readonly accountSwitchNotice?: string | null | undefined;
   readonly cancelLabel: string;
-  readonly copied: boolean;
-  readonly copyError: string | null;
+  readonly copyStatus: PairThisDeviceCopyStatus;
   readonly embedded: boolean;
   readonly onBack: () => void;
   readonly onCopy: () => void;
@@ -183,8 +188,7 @@ function AwaitingApprovalSection({
     <AwaitingApprovalBody
       accountSwitchNotice={accountSwitchNotice}
       cancelLabel={cancelLabel}
-      copied={copied}
-      copyError={copyError}
+      copyStatus={copyStatus}
       onBack={onBack}
       onCopy={onCopy}
       onRetry={onRetry}
@@ -217,7 +221,6 @@ export function PairThisDeviceView({
   alreadySignedInSameAccount = false,
   cancelLabel = "Back",
   confirmSwitchNotice,
-  copyError = null,
   embedded = false,
   onBack,
   onConfirmApproval,
@@ -230,7 +233,6 @@ export function PairThisDeviceView({
   readonly alreadySignedInSameAccount?: boolean | undefined;
   readonly cancelLabel?: string | undefined;
   readonly confirmSwitchNotice?: string | null | undefined;
-  readonly copyError?: string | null | undefined;
   readonly embedded?: boolean | undefined;
   readonly onBack: () => void;
   readonly onConfirmApproval: () => void;
@@ -318,13 +320,14 @@ export function PairThisDeviceView({
           </MiniAppToolbar>
         </MiniAppStatePanel>
       );
+    case "paired":
+      return null;
     case "awaiting-approval":
       return (
         <AwaitingApprovalSection
           accountSwitchNotice={accountSwitchNotice}
           cancelLabel={cancelLabel}
-          copied={state.copied}
-          copyError={copyError}
+          copyStatus={state.copyStatus}
           embedded={embedded}
           onBack={onBack}
           onCopy={onCopy}

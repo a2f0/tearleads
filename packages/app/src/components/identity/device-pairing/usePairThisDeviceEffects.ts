@@ -2,7 +2,7 @@ import type {
   FinishDevicePairingOutcome,
   SessionTwoFactorCode,
 } from "@tearleads/client-sdk";
-import { type Dispatch, useCallback, useEffect, useRef, useState } from "react";
+import { type Dispatch, useCallback, useEffect, useRef } from "react";
 import {
   TWO_FACTOR_MESSAGES,
   twoFactorRefusal,
@@ -170,12 +170,6 @@ export function usePollPairingEffect(
 }
 
 function finishErrorMessage(error: unknown): string {
-  if (
-    error instanceof Error &&
-    error.name === "UserDeviceEnrollmentConflictError"
-  ) {
-    return "This device is already enrolled on that account. Switch to it in Identity Manager, or remove the existing device entry before pairing again.";
-  }
   return error instanceof Error
     ? error.message
     : "Could not finish device pairing.";
@@ -263,6 +257,7 @@ export function useCompletePairingEffect(input: {
         if (!mountedRef.current) return;
         if (finished.status === "paired") {
           clearCancellablePairingId();
+          dispatch({ request: completingRequest, type: "paired" });
           onPaired({
             deviceId: finished.deviceId,
             signingFingerprint: finished.signingFingerprint,
@@ -299,7 +294,6 @@ export function useCopyPairingToken(
   dispatch: Dispatch<PairThisDeviceEvent>,
   mountedRef: { current: boolean },
 ) {
-  const [copyError, setCopyError] = useState<string | null>(null);
   const copyResetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(
     () => () => {
@@ -307,37 +301,44 @@ export function useCopyPairingToken(
     },
     [],
   );
-  const handleCopy = useCallback(() => {
+  return useCallback(() => {
     if (state.status !== "awaiting-approval") return;
     const { pairingId, token } = state.pairing;
-    setCopyError(null);
     const clipboard = navigator.clipboard;
     if (!clipboard) {
-      setCopyError(
-        "Clipboard is unavailable here. Select and copy the pairing code above.",
-      );
+      dispatch({
+        message:
+          "Clipboard is unavailable here. Select and copy the pairing code above.",
+        pairingId,
+        type: "copy-failed",
+      });
       return;
     }
+    const request = Symbol("copy-pairing-code");
     void clipboard
       .writeText(token)
       .then(() => {
         if (!mountedRef.current) return;
-        dispatch({ pairingId, type: "copied" });
+        dispatch({ pairingId, request, type: "copied" });
         if (copyResetTimerRef.current) clearTimeout(copyResetTimerRef.current);
         copyResetTimerRef.current = setTimeout(() => {
-          if (mountedRef.current) dispatch({ pairingId, type: "copy-reset" });
+          if (mountedRef.current) {
+            dispatch({ pairingId, request, type: "copy-reset" });
+          }
           copyResetTimerRef.current = null;
         }, COPY_RESET_MS);
       })
       .catch(() => {
         if (mountedRef.current) {
-          setCopyError(
-            "Could not copy automatically. Select and copy the pairing code above.",
-          );
+          dispatch({
+            message:
+              "Could not copy automatically. Select and copy the pairing code above.",
+            pairingId,
+            type: "copy-failed",
+          });
         }
       });
   }, [dispatch, mountedRef, state]);
-  return { clearCopyError: () => setCopyError(null), copyError, handleCopy };
 }
 
 function accountSwitchGuidance(

@@ -22,6 +22,16 @@ function parseExpiryMs(expiresAt: string | null): number | null {
   return Number.isFinite(parsed) ? parsed : null;
 }
 
+function initialTrackingFor(expiresAt: string | null): {
+  readonly expiresAt: string;
+  readonly remainingMs: number;
+} | null {
+  const targetMs = parseExpiryMs(expiresAt);
+  if (!expiresAt || targetMs === null) return null;
+  const initial = targetMs - Date.now();
+  return initial > 0 ? { expiresAt, remainingMs: initial } : null;
+}
+
 /**
  * Counts down a pairing rendezvous expiry without falsely flagging codes as
  * expired when device clocks are skewed ahead of the server (or in fixed-date
@@ -31,27 +41,17 @@ function parseExpiryMs(expiresAt: string | null): number | null {
 export function usePairingCountdown(
   expiresAt: string | null,
 ): PairingCountdown {
-  const targetMs = parseExpiryMs(expiresAt);
-  const [tracking, setTracking] = useState<{
-    readonly expiresAt: string;
-    readonly remainingMs: number;
-  } | null>(() => {
-    if (!expiresAt || targetMs === null) return null;
-    const initial = targetMs - Date.now();
-    return initial > 0 ? { expiresAt, remainingMs: initial } : null;
-  });
+  const [tracking, setTracking] = useState(() => initialTrackingFor(expiresAt));
 
   useEffect(() => {
-    if (!expiresAt || targetMs === null) {
-      setTracking(null);
-      return;
-    }
-    const initial = targetMs - Date.now();
-    if (initial <= 0) {
-      setTracking(null);
-      return;
-    }
-    setTracking({ expiresAt, remainingMs: initial });
+    const next = initialTrackingFor(expiresAt);
+    setTracking((current) => {
+      if (next === null) return current === null ? current : null;
+      return current?.expiresAt === next.expiresAt ? current : next;
+    });
+    if (!next || !expiresAt) return;
+    const targetMs = parseExpiryMs(expiresAt);
+    if (targetMs === null) return;
     const interval = setInterval(() => {
       const remaining = targetMs - Date.now();
       if (remaining <= 0) {
@@ -64,7 +64,7 @@ export function usePairingCountdown(
     return () => {
       clearInterval(interval);
     };
-  }, [expiresAt, targetMs]);
+  }, [expiresAt]);
 
   if (!tracking || tracking.expiresAt !== expiresAt) {
     return { countdownExpired: false, remainingLabel: null };
