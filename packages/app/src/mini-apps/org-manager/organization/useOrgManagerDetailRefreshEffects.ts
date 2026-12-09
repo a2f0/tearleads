@@ -102,7 +102,7 @@ export function useOrgManagerDetailRefreshEffects(
         return;
       }
       void input.refreshSelectedUserDetail(input.selectedUserId, {
-        clearError: false,
+        clearError: true,
         manageLoading: false,
       });
       return;

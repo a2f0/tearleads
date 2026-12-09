@@ -39,7 +39,7 @@ export function useOrgManagerGrantsRefreshEffect(
     if (enteredOrSwitchedScope) {
       void input.refreshGrants();
     } else if (previousReadModelCursor !== input.readModelCursor) {
-      void input.refreshGrants({ clearError: false, manageLoading: false });
+      void input.refreshGrants({ clearError: true, manageLoading: false });
     }
   }, [
     grantsVisible,

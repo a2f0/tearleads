@@ -192,6 +192,68 @@ function reportRefreshError<Result>(
   }
 }
 
+// Track which request kinds currently hold managed loading per setter so a
+// quiet (`manageLoading: false`) refresh that supersedes an in-flight managed
+// refresh of the same kind still releases loading when it settles, without
+// touching loading for unrelated resources.
+const managedLoadingKindsBySetter = new WeakMap<
+  (loading: boolean) => void,
+  Set<OrgManagerRequestKind>
+>();
+
+function recordManagedLoadingKind(
+  setLoading: (loading: boolean) => void,
+  kind: OrgManagerRequestKind,
+): void {
+  let kinds = managedLoadingKindsBySetter.get(setLoading);
+  if (!kinds) {
+    kinds = new Set();
+    managedLoadingKindsBySetter.set(setLoading, kinds);
+  }
+  kinds.add(kind);
+}
+
+function consumeManagedLoadingKind(
+  setLoading: (loading: boolean) => void,
+  kind: OrgManagerRequestKind,
+): boolean {
+  const kinds = managedLoadingKindsBySetter.get(setLoading);
+  if (!kinds) {
+    return false;
+  }
+  const removed = kinds.delete(kind);
+  if (kinds.size === 0) {
+    managedLoadingKindsBySetter.delete(setLoading);
+  }
+  return removed;
+}
+
+function beginManagedLoading(
+  setLoading: ((loading: boolean) => void) | undefined,
+  kind: OrgManagerRequestKind,
+  shouldManageLoading: boolean,
+): void {
+  if (!setLoading || !shouldManageLoading) {
+    return;
+  }
+  recordManagedLoadingKind(setLoading, kind);
+  setLoading(true);
+}
+
+function releaseManagedLoading(
+  setLoading: ((loading: boolean) => void) | undefined,
+  kind: OrgManagerRequestKind,
+  shouldManageLoading: boolean,
+): void {
+  if (!setLoading) {
+    return;
+  }
+  const inheritedManagedLoading = consumeManagedLoadingKind(setLoading, kind);
+  if (shouldManageLoading || inheritedManagedLoading) {
+    setLoading(false);
+  }
+}
+
 export async function runScopedRefresher<Result>(
   input: ScopedRefresherInput<Result>,
 ): Promise<void> {
@@ -202,6 +264,7 @@ export async function runScopedRefresher<Result>(
     return;
   }
   if (input.load === null) {
+    releaseManagedLoading(input.setLoading, input.requestKind, false);
     input.onUnavailable?.();
     return;
   }
@@ -209,9 +272,7 @@ export async function runScopedRefresher<Result>(
   const { shouldClearError, shouldManageLoading } = getRefreshBehavior(
     input.options ?? {},
   );
-  if (input.setLoading) {
-    setLoadingIfManaged(shouldManageLoading, input.setLoading, true);
-  }
+  beginManagedLoading(input.setLoading, input.requestKind, shouldManageLoading);
   clearErrorIfRequested(shouldClearError, input.setError);
 
   try {
@@ -225,9 +286,11 @@ export async function runScopedRefresher<Result>(
     }
   } finally {
     if (isCurrentRequest()) {
-      if (input.setLoading) {
-        setLoadingIfManaged(shouldManageLoading, input.setLoading, false);
-      }
+      releaseManagedLoading(
+        input.setLoading,
+        input.requestKind,
+        shouldManageLoading,
+      );
       input.onSettled?.();
     }
   }

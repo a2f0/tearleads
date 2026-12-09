@@ -57,7 +57,7 @@ test("grants entry and re-entry repaint only from the local projection", async (
     expect(replacementLocalRefresh).toHaveBeenCalledTimes(1);
   });
   expect(replacementLocalRefresh).toHaveBeenLastCalledWith({
-    clearError: false,
+    clearError: true,
     manageLoading: false,
   });
   expect(refreshGrants).toHaveBeenCalledTimes(1);

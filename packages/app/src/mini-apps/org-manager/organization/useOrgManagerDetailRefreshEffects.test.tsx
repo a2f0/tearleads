@@ -351,7 +351,7 @@ test("cursor updates on directory refresh selected user quietly and skip when no
   expect(userCalls).toEqual([
     { options: undefined, userId: "user-a" },
     {
-      options: { clearError: false, manageLoading: false },
+      options: { clearError: true, manageLoading: false },
       userId: "user-a",
     },
   ]);

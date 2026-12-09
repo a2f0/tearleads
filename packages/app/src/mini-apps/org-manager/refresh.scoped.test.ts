@@ -117,3 +117,95 @@ test("a mutation's own post-commit read model replaces the second read", async (
   await loadAfterOptionalMutation(actions, { mutationResult: result(null) });
   expect(loads).toEqual(["after-mutation", "after-mutation", "reconcile"]);
 });
+
+test("a quiet refresh superseding an in-flight managed refresh clears loading when it settles", async () => {
+  let latestId = 0;
+  const beginRequest = () => {
+    const id = ++latestId;
+    return () => id === latestId;
+  };
+  const loadingEvents: boolean[] = [];
+  let loading = false;
+  const setLoading = (next: boolean) => {
+    loading = next;
+    loadingEvents.push(next);
+  };
+  const applied: string[] = [];
+
+  const firstLoad = Promise.withResolvers<string>();
+  const secondLoad = Promise.withResolvers<string>();
+
+  const firstPromise = runScopedRefresher({
+    apply: (value) => applied.push(value),
+    beginRequest,
+    load: () => firstLoad.promise,
+    requestKind: "userDetail",
+    setError: () => undefined,
+    setLoading,
+  });
+  expect(loading).toBe(true);
+
+  // Quiet background refresh supersedes the initial managed refresh before it resolves.
+  const secondPromise = runScopedRefresher({
+    apply: (value) => applied.push(value),
+    beginRequest,
+    load: () => secondLoad.promise,
+    options: { clearError: true, manageLoading: false },
+    requestKind: "userDetail",
+    setError: () => undefined,
+    setLoading,
+  });
+  expect(loading).toBe(true);
+
+  firstLoad.resolve("stale");
+  await firstPromise;
+  expect(loading).toBe(true);
+  expect(applied).toEqual([]);
+
+  secondLoad.resolve("fresh");
+  await secondPromise;
+  expect(loading).toBe(false);
+  expect(applied).toEqual(["fresh"]);
+  expect(loadingEvents).toEqual([true, false]);
+
+  // A standalone quiet refresh when no managed refresh is pending never touches loading.
+  loadingEvents.length = 0;
+  await runScopedRefresher({
+    apply: (value) => applied.push(value),
+    beginRequest,
+    load: async () => "quiet-only",
+    options: { clearError: true, manageLoading: false },
+    requestKind: "userDetail",
+    setError: () => undefined,
+    setLoading,
+  });
+  expect(loadingEvents).toEqual([]);
+  expect(applied).toEqual(["fresh", "quiet-only"]);
+
+  // An unavailable transition (`load: null`) superseding an in-flight managed
+  // refresh also releases loading instead of leaving it stuck true.
+  loadingEvents.length = 0;
+  const thirdLoad = Promise.withResolvers<string>();
+  const thirdPromise = runScopedRefresher({
+    apply: (value) => applied.push(value),
+    beginRequest,
+    load: () => thirdLoad.promise,
+    requestKind: "grants",
+    setError: () => undefined,
+    setLoading,
+  });
+  expect(loading).toBe(true);
+  await runScopedRefresher<string>({
+    apply: (value) => applied.push(value),
+    beginRequest,
+    load: null,
+    requestKind: "grants",
+    setError: () => undefined,
+    setLoading,
+  });
+  expect(loading).toBe(false);
+  expect(loadingEvents).toEqual([true, false]);
+  thirdLoad.resolve("stale-after-unavailable");
+  await thirdPromise;
+  expect(applied).toEqual(["fresh", "quiet-only"]);
+});

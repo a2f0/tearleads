@@ -38,13 +38,12 @@ import { compactFingerprint, getRosterUserLabel } from "../display";
 import { GrantSections } from "../grants/GrantSections";
 import { groupDisplayName, ORG_MANAGER_LABELS } from "../labels";
 import type { OrgManagerGrantRouteRef } from "../routes";
-
-const USER_DETAIL_DONE_ICON = <CheckIcon aria-hidden size={18} />;
-const USER_DETAIL_EDIT_ICON = <PencilSimpleIcon aria-hidden size={18} />;
-
 import { UserRosterMetadata } from "./RosterMetadata";
 import { RosterProfileEditor } from "./RosterProfileEditor";
 import type { RosterTwoFactorRequirement } from "./RosterTwoFactorRow";
+
+const USER_DETAIL_DONE_ICON = <CheckIcon aria-hidden size={18} />;
+const USER_DETAIL_EDIT_ICON = <PencilSimpleIcon aria-hidden size={18} />;
 
 type UserDetailTabId = "profile" | "groups" | "links";
 
