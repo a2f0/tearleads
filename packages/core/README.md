@@ -8,7 +8,7 @@ Protobuf-generated TypeScript bindings.
 | Path | Responsibility |
 | --- | --- |
 | `proto/tearleads/core/v1/` | Core trust-kernel Protobuf v3 schemas (`rpc.proto` + one file per service) |
-| `proto/tearleads/client/v1/` | Client-engine Protobuf v3 schemas (`engine.proto`, `sync.proto`, `backup.proto`, `persistence.proto`, `subsystems.proto`, `subsystems_identity.proto`) |
+| `proto/tearleads/client/v1/` | Client-engine Protobuf v3 schemas (`engine.proto`, `sync.proto`, `backup.proto`, `persistence.proto`, `storage_session.proto`, `subsystems.proto`, `subsystems_identity.proto`) |
 | `proto/tearleads/viewmodels/v1/` | Headless slice-scoped ViewModel Protobuf v3 schemas (`viewmodel.proto` session and slice revision registry) |
 | `crates/tearleads-proto/` | Generated Rust message types, service handler traits, and RPC dispatchers (`protox` + `prost-build`), plus `Drop` zeroization for secret-bearing messages |
 | `crates/tearleads-core/` | Pure, Sans-I/O Rust crypto and protocol trust kernel (no WASM/JS/I/O) |

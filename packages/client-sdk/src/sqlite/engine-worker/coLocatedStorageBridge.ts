@@ -312,6 +312,47 @@ function countBatchStatements(batch: SqlBatchRequestMessage): number {
   return count;
 }
 
+function abortPendingBatchBestEffort(params: {
+  readonly batchId: bigint | null;
+  readonly client: ClientStorageSessionServiceClient;
+  readonly error: unknown;
+  readonly scopeKey: string;
+  readonly sessionId: bigint;
+}): void {
+  if (params.batchId === null) {
+    return;
+  }
+  try {
+    params.client.resumeStorageCommand({
+      outcome: {
+        batchId: params.batchId,
+        errorMessage: describeError(params.error),
+        ok: false,
+        results: [],
+      },
+      scopeKey: params.scopeKey,
+      sessionId: params.sessionId,
+    });
+  } catch {
+    // Best-effort reset so the Rust session returns to Idle.
+  }
+}
+
+function decodeCompletedStep(
+  step: StorageCommandStepMessage,
+  sqlBatchCount: number,
+  sqlStatementCount: number,
+): CoLocatedCommandResult {
+  const revision = Number(step.revision);
+  return {
+    dirtySlices: [...step.dirtySlices],
+    revision,
+    snapshot: decodeSnapshot(step.checkpointsSnapshot, revision),
+    sqlBatchCount,
+    sqlStatementCount,
+  };
+}
+
 /**
  * Synchronously drives one coarse domain command through the Rust
  * `ClientStorageSessionService` state machine and the co-located SQLite
@@ -340,45 +381,54 @@ export function driveStorageCommandSync(params: {
 
   let sqlBatchCount = 0;
   let sqlStatementCount = 0;
+  let pendingBatchId: bigint | null = null;
 
-  for (let iteration = 0; iteration < MAX_TRAMPOLINE_STEPS; iteration += 1) {
-    if (step.status === StorageStepStatus.COMPLETED) {
-      const revision = Number(step.revision);
-      return {
-        dirtySlices: [...step.dirtySlices],
-        revision,
-        snapshot: decodeSnapshot(step.checkpointsSnapshot, revision),
-        sqlBatchCount,
-        sqlStatementCount,
-      };
-    }
+  try {
+    for (let iteration = 0; iteration < MAX_TRAMPOLINE_STEPS; iteration += 1) {
+      if (step.status === StorageStepStatus.COMPLETED) {
+        return decodeCompletedStep(step, sqlBatchCount, sqlStatementCount);
+      }
+      if (step.status === StorageStepStatus.FAILED) {
+        throw new Error(
+          step.errorMessage || "Co-located storage command failed.",
+        );
+      }
+      if (step.status !== StorageStepStatus.NEED_SQL || !step.sqlBatch) {
+        throw new Error(
+          `Unexpected storage command step status: ${String(step.status)}`,
+        );
+      }
 
-    if (step.status === StorageStepStatus.FAILED) {
-      throw new Error(
-        step.errorMessage || "Co-located storage command failed.",
+      pendingBatchId = step.sqlBatch.batchId;
+      sqlBatchCount += 1;
+      sqlStatementCount += countBatchStatements(step.sqlBatch);
+      const outcome = runBatch(params.db, step.sqlBatch);
+
+      step = requireStep(
+        params.client.resumeStorageCommand({
+          outcome,
+          scopeKey: params.scopeKey,
+          sessionId: params.sessionId,
+        }).step,
       );
+      pendingBatchId = null;
     }
 
-    if (step.status !== StorageStepStatus.NEED_SQL || !step.sqlBatch) {
-      throw new Error(
-        `Unexpected storage command step status: ${String(step.status)}`,
-      );
-    }
-
-    sqlBatchCount += 1;
-    sqlStatementCount += countBatchStatements(step.sqlBatch);
-    const outcome = runBatch(params.db, step.sqlBatch);
-
-    step = requireStep(
-      params.client.resumeStorageCommand({
-        outcome,
-        scopeKey: params.scopeKey,
-        sessionId: params.sessionId,
-      }).step,
+    pendingBatchId =
+      step.status === StorageStepStatus.NEED_SQL && step.sqlBatch
+        ? step.sqlBatch.batchId
+        : null;
+    throw new Error(
+      `Co-located storage command exceeded ${MAX_TRAMPOLINE_STEPS} trampoline steps.`,
     );
+  } catch (error: unknown) {
+    abortPendingBatchBestEffort({
+      batchId: pendingBatchId,
+      client: params.client,
+      error,
+      scopeKey: params.scopeKey,
+      sessionId: params.sessionId,
+    });
+    throw error;
   }
-
-  throw new Error(
-    `Co-located storage command exceeded ${MAX_TRAMPOLINE_STEPS} trampoline steps.`,
-  );
 }

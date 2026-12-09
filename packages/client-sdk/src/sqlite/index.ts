@@ -96,6 +96,7 @@ export {
   type CoLocatedDedicatedWorker,
   type CoLocatedEngineCoordinator,
   type CoLocatedLockManager,
+  type CoLocatedWorkerClientState,
   type CreateCoLocatedEngineCoordinatorOptions,
   createCoLocatedEngineCoordinator,
 } from "./engine-worker/coLocatedEngineCoordinator";

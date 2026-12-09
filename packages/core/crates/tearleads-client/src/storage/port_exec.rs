@@ -9,6 +9,55 @@ use super::{
     SqlBatchOutcome, SqlBatchQueryResult, SqlBatchRequest,
 };
 
+pub(super) const CREATE_ENGINE_META_TABLE_SQL: &str = "\
+CREATE TABLE IF NOT EXISTS engine_meta (\
+  meta_key TEXT PRIMARY KEY NOT NULL,\
+  int_value INTEGER NOT NULL\
+)";
+
+pub(super) const SEED_ENGINE_REVISION_SQL: &str = "\
+INSERT OR IGNORE INTO engine_meta (meta_key, int_value) VALUES ('revision', 0)";
+
+pub(super) const BUMP_ENGINE_REVISION_SQL: &str = "\
+UPDATE engine_meta SET int_value = int_value + 1 WHERE meta_key = 'revision'";
+
+pub(super) const SELECT_ENGINE_REVISION_SQL: &str = "\
+SELECT int_value FROM engine_meta WHERE meta_key = 'revision'";
+
+pub(super) const CREATE_ENGINE_CHECKPOINTS_TABLE_SQL: &str = "\
+CREATE TABLE IF NOT EXISTS engine_checkpoints (\
+  checkpoint_key TEXT PRIMARY KEY NOT NULL,\
+  value_text TEXT NOT NULL,\
+  version INTEGER NOT NULL,\
+  updated_at_ms INTEGER NOT NULL\
+)";
+
+pub(super) const CREATE_ENGINE_CHECKPOINTS_INDEX_SQL: &str = "\
+CREATE INDEX IF NOT EXISTS idx_engine_checkpoints_updated_at \
+ON engine_checkpoints (updated_at_ms)";
+
+pub(super) const UPSERT_ENGINE_CHECKPOINT_SQL: &str = "\
+INSERT INTO engine_checkpoints (checkpoint_key, value_text, version, updated_at_ms) \
+VALUES (?1, ?2, ?3, ?4) \
+ON CONFLICT(checkpoint_key) DO UPDATE SET \
+  value_text = excluded.value_text, \
+  version = excluded.version, \
+  updated_at_ms = excluded.updated_at_ms";
+
+pub(super) const DELETE_ENGINE_CHECKPOINT_SQL: &str =
+    "DELETE FROM engine_checkpoints WHERE checkpoint_key = ?1";
+
+pub(super) const SELECT_ALL_CHECKPOINTS_SQL: &str = "\
+SELECT checkpoint_key, value_text, version, updated_at_ms \
+FROM engine_checkpoints \
+ORDER BY checkpoint_key ASC";
+
+pub(super) const SELECT_PREFIX_CHECKPOINTS_SQL: &str = "\
+SELECT checkpoint_key, value_text, version, updated_at_ms \
+FROM engine_checkpoints \
+WHERE substr(checkpoint_key, 1, length(?1)) = ?1 \
+ORDER BY checkpoint_key ASC";
+
 pub(super) fn execute_batch_on_storage_port<S: StoragePort>(
     storage: &mut S,
     batch: &SqlBatchRequest,
@@ -125,6 +174,25 @@ pub(super) fn validate_checkpoint_batch(entries: &[CheckpointEntry]) -> Result<(
         }
     }
     Ok(())
+}
+
+pub(super) fn parse_durable_revision(result: &SqlBatchQueryResult) -> Result<u64, String> {
+    let Some(first_row) = result.rows.first() else {
+        return Err("engine_meta revision row missing".to_owned());
+    };
+    let value_idx = result
+        .column_names
+        .iter()
+        .position(|col| col == "int_value")
+        .ok_or_else(|| "missing expected SQL column int_value".to_owned())?;
+    match first_row.get(value_idx) {
+        Some(SqlValue::Integer(val)) if *val >= 0 => {
+            u64::try_from(*val).map_err(|_| "engine_meta revision overflow".to_owned())
+        }
+        other => Err(format!(
+            "engine_meta int_value expected non-negative INTEGER, got {other:?}"
+        )),
+    }
 }
 
 pub(super) fn parse_checkpoint_rows(

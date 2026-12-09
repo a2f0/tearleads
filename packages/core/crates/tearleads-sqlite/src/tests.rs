@@ -424,7 +424,7 @@ fn storage_session_runs_atomically_over_persistent_encrypted_native_sqlite() {
         let init_out = session
             .execute_on_storage_port(&mut conn, StorageCommand::EnsureEngineSchema)
             .unwrap();
-        assert_eq!(init_out.revision, 1);
+        assert_eq!(init_out.revision, 0);
         assert_eq!(init_out.snapshot.total_count, 0);
 
         let batch_out = session
@@ -435,7 +435,7 @@ fn storage_session_runs_atomically_over_persistent_encrypted_native_sqlite() {
                 },
             )
             .unwrap();
-        assert_eq!(batch_out.revision, 2);
+        assert_eq!(batch_out.revision, 1);
         assert_eq!(batch_out.snapshot.total_count, 100);
         assert_eq!(batch_out.snapshot.entries, entries);
 
@@ -462,24 +462,19 @@ fn storage_session_runs_atomically_over_persistent_encrypted_native_sqlite() {
                 },
             )
             .unwrap();
-        assert_eq!(filtered.revision, 3);
+        assert_eq!(filtered.revision, 2);
         assert_eq!(filtered.snapshot.entries, vec![wildcard_entry]);
     }
 
-    // Reopen from encrypted disk and verify all 101 rows survived intact.
+    // Reopen from encrypted disk and verify durable revision (2) + all 101 rows survived!
     {
         let mut conn = NativeSqliteConnection::open_persistent(path_str, &key).unwrap();
         let mut session = StorageSession::new(2, "native-scope".to_owned());
-        let after_reopen = session
-            .execute_on_storage_port(
-                &mut conn,
-                StorageCommand::QueryCheckpointsSnapshot {
-                    key_prefix: String::new(),
-                },
-            )
+        let after_ensure = session
+            .execute_on_storage_port(&mut conn, StorageCommand::EnsureEngineSchema)
             .unwrap();
-        assert_eq!(after_reopen.revision, 0);
-        assert_eq!(after_reopen.snapshot.total_count, 101);
+        assert_eq!(after_ensure.revision, 2);
+        assert_eq!(after_ensure.snapshot.total_count, 101);
 
         let after_delete = session
             .execute_on_storage_port(
@@ -489,7 +484,7 @@ fn storage_session_runs_atomically_over_persistent_encrypted_native_sqlite() {
                 },
             )
             .unwrap();
-        assert_eq!(after_delete.revision, 1);
+        assert_eq!(after_delete.revision, 3);
         assert_eq!(after_delete.snapshot.total_count, 100);
     }
 

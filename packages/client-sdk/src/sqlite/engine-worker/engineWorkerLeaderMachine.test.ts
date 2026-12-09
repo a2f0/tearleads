@@ -45,22 +45,33 @@ describe("transitionEngineWorkerLeader", () => {
     expect(stale.effects).toEqual([]);
   });
 
-  test("transitions electing tab to follower and promotes cleanly on leader failover", () => {
+  test("transitions electing tab to follower, ignores stale leader epochs, and fails forwarded calls on promotion", () => {
     const started = transitionEngineWorkerLeader(
       INITIAL_ENGINE_WORKER_LEADER_STATE,
       { type: "START" },
     );
     const following = transitionEngineWorkerLeader(started.state, {
       latestRevision: 3,
+      leaderEpoch: 2,
       leaderId: "tab-1",
       type: "LEADER_ANNOUNCED",
     });
     expect(following.state).toEqual({
       epoch: 1,
       latestRevision: 3,
+      leaderEpoch: 2,
       leaderId: "tab-1",
       status: "follower",
     });
+
+    // Stale older leader epoch is ignored.
+    const staleAnnounce = transitionEngineWorkerLeader(following.state, {
+      latestRevision: 99,
+      leaderEpoch: 1,
+      leaderId: "stale-tab",
+      type: "LEADER_ANNOUNCED",
+    });
+    expect(staleAnnounce.state).toBe(following.state);
 
     const lost = transitionEngineWorkerLeader(following.state, {
       type: "LEADER_LOST",
@@ -68,13 +79,14 @@ describe("transitionEngineWorkerLeader", () => {
     expect(lost.state).toEqual({
       epoch: 1,
       latestRevision: 3,
+      leaderEpoch: 2,
       leaderId: null,
       status: "follower",
     });
     expect(lost.effects).toEqual([
       {
         reason: "Co-located engine leader closed; awaiting failover.",
-        type: "FAIL_PENDING_COMMANDS",
+        type: "FAIL_FORWARDED_COMMANDS",
       },
     ]);
 
@@ -82,14 +94,21 @@ describe("transitionEngineWorkerLeader", () => {
       type: "LOCK_ACQUIRED",
     });
     expect(promoted.state).toEqual({
-      epoch: 2,
+      epoch: 3,
       latestRevision: 3,
       status: "leader",
     });
-    expect(promoted.effects).toEqual([{ epoch: 2, type: "START_WORKER" }]);
+    expect(promoted.effects).toEqual([
+      {
+        reason:
+          "Promoted to co-located engine leader; previous leader disconnected.",
+        type: "FAIL_FORWARDED_COMMANDS",
+      },
+      { epoch: 3, type: "START_WORKER" },
+    ]);
   });
 
-  test("releases leader lock and fails pending commands on worker crash or close", () => {
+  test("recovers from WORKER_FAILED via RETRY and treats CLOSE as absorbing", () => {
     const started = transitionEngineWorkerLeader(
       INITIAL_ENGINE_WORKER_LEADER_STATE,
       { type: "START" },
@@ -99,19 +118,28 @@ describe("transitionEngineWorkerLeader", () => {
     }).state;
 
     const failed = transitionEngineWorkerLeader(leader, {
-      reason: "WASM trap",
+      reason: "NoModificationAllowedError",
       type: "WORKER_FAILED",
     });
     expect(failed.state).toEqual({
       epoch: 1,
-      reason: "WASM trap",
+      reason: "NoModificationAllowedError",
       status: "failed",
     });
     expect(failed.effects).toEqual([
       { epoch: 1, type: "ANNOUNCE_CLOSING" },
       { type: "STOP_WORKER" },
       { type: "RELEASE_LEADER_LOCK" },
-      { reason: "WASM trap", type: "FAIL_PENDING_COMMANDS" },
+      { reason: "NoModificationAllowedError", type: "FAIL_PENDING_COMMANDS" },
+    ]);
+
+    const retrying = transitionEngineWorkerLeader(failed.state, {
+      type: "RETRY",
+    });
+    expect(retrying.state).toEqual({ epoch: 2, status: "electing" });
+    expect(retrying.effects).toEqual([
+      { epoch: 2, type: "REQUEST_LEADER_LOCK" },
+      { type: "PING_LEADER" },
     ]);
 
     const closed = transitionEngineWorkerLeader(leader, { type: "CLOSE" });
@@ -126,9 +154,8 @@ describe("transitionEngineWorkerLeader", () => {
       },
     ]);
 
-    // Closed is absorbing.
     expect(
-      transitionEngineWorkerLeader(closed.state, { type: "LOCK_ACQUIRED" }),
+      transitionEngineWorkerLeader(closed.state, { type: "RETRY" }),
     ).toEqual({ effects: [], state: closed.state });
   });
 });

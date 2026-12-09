@@ -13,6 +13,7 @@ fn fuzz_storage_session_monotonic_revisions_and_recovery() {
         .for_each(|ops| {
             let mut session = StorageSession::new(1, "fuzz-storage".to_owned());
             let mut prev_rev = session.revision();
+            let mut db_rev = 0_i64;
 
             for (op, fail_sql, key, val, ver) in ops.iter().take(24) {
                 let cmd = match op % 4 {
@@ -50,7 +51,16 @@ fn fuzz_storage_session_monotonic_revisions_and_recovery() {
                             .queries
                             .iter()
                             .map(|q| {
-                                if q.sql.starts_with("SELECT ") {
+                                if q.sql.starts_with("UPDATE engine_meta ") {
+                                    db_rev += 1;
+                                    SqlBatchQueryResult::default()
+                                } else if q.sql.starts_with("SELECT int_value FROM engine_meta") {
+                                    SqlBatchQueryResult {
+                                        column_names: vec!["int_value".to_owned()],
+                                        rows: vec![vec![SqlValue::Integer(db_rev)]],
+                                        rows_affected: 0,
+                                    }
+                                } else if q.sql.starts_with("SELECT ") {
                                     SqlBatchQueryResult {
                                         column_names: vec![
                                             "checkpoint_key".to_owned(),

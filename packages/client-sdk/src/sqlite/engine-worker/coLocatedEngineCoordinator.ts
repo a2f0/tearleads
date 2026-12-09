@@ -1,7 +1,5 @@
-import {
-  type CoLocatedDedicatedWorker,
-  CoLocatedWorkerClient,
-} from "./coLocatedWorkerClient";
+import { CoLocatedCrossTabChannel } from "./coLocatedCrossTabChannel";
+import { CoLocatedWorkerClient } from "./coLocatedWorkerClient";
 import {
   type EngineWorkerLeaderEffect,
   type EngineWorkerLeaderEvent,
@@ -10,60 +8,26 @@ import {
   transitionEngineWorkerLeader,
 } from "./engineWorkerLeaderMachine";
 import {
-  type CoLocatedBroadcastChannel,
   type CoLocatedCheckpointEntry,
   type CoLocatedCommandResult,
-  type CoLocatedCrossTabMessage,
   type CoLocatedDomainCommand,
-  type CoLocatedEngineOpenOptions,
+  type CoLocatedEngineCoordinator,
   type CoLocatedLockManager,
-  isCrossTabMessage,
+  type CreateCoLocatedEngineCoordinatorOptions,
   resolveDefaultChannel,
   resolveDefaultLocks,
 } from "./protocol";
 
-export type { CoLocatedDedicatedWorker } from "./coLocatedWorkerClient";
+export type { CoLocatedWorkerClientState } from "./coLocatedWorkerClient";
 export type {
   CoLocatedBroadcastChannel,
+  CoLocatedDedicatedWorker,
+  CoLocatedEngineCoordinator,
   CoLocatedLockManager,
+  CreateCoLocatedEngineCoordinatorOptions,
 } from "./protocol";
 
 const DEFAULT_COMMAND_TIMEOUT_MS = 15_000;
-
-export interface CreateCoLocatedEngineCoordinatorOptions {
-  readonly openOptions: CoLocatedEngineOpenOptions;
-  readonly createWorker: () => CoLocatedDedicatedWorker;
-  readonly channelName?: string;
-  readonly lockName?: string;
-  readonly tabId?: string;
-  readonly commandTimeoutMs?: number;
-  readonly locks?: CoLocatedLockManager;
-  readonly createBroadcastChannel?: (name: string) => CoLocatedBroadcastChannel;
-  readonly onSnapshot?: (result: CoLocatedCommandResult) => void;
-  readonly onStateChange?: (state: EngineWorkerLeaderState) => void;
-}
-
-export interface CoLocatedEngineCoordinator {
-  readonly tabId: string;
-  start(): void;
-  getState(): EngineWorkerLeaderState;
-  getLatestSnapshot(): CoLocatedCommandResult | null;
-  ensureSchema(): Promise<CoLocatedCommandResult>;
-  upsertCheckpoints(
-    entries: ReadonlyArray<CoLocatedCheckpointEntry>,
-  ): Promise<CoLocatedCommandResult>;
-  querySnapshot(keyPrefix?: string): Promise<CoLocatedCommandResult>;
-  deleteCheckpoint(key: string): Promise<CoLocatedCommandResult>;
-  execute(command: CoLocatedDomainCommand): Promise<CoLocatedCommandResult>;
-  deleteDatabase(): Promise<void>;
-  close(): Promise<void>;
-}
-
-interface PendingFollowerCommand {
-  readonly resolve: (result: CoLocatedCommandResult) => void;
-  readonly reject: (error: Error) => void;
-  readonly timeoutId: ReturnType<typeof setTimeout>;
-}
 
 interface QueuedCommand {
   readonly command: CoLocatedDomainCommand;
@@ -80,61 +44,73 @@ function describeError(error: unknown): string {
 
 class CoLocatedEngineCoordinatorImpl implements CoLocatedEngineCoordinator {
   readonly tabId: string;
-  private readonly channelName: string;
   private readonly lockName: string;
-  private readonly commandTimeoutMs: number;
   private readonly locks: CoLocatedLockManager;
-  private readonly createBroadcastChannel: (
-    name: string,
-  ) => CoLocatedBroadcastChannel;
   private readonly workerClient: CoLocatedWorkerClient;
-  private readonly pendingFollower = new Map<string, PendingFollowerCommand>();
+  private readonly crossTab: CoLocatedCrossTabChannel;
   private readonly queued: QueuedCommand[] = [];
-  private readonly boundChannelListener: (event: Event) => void;
 
   private state: EngineWorkerLeaderState = INITIAL_ENGINE_WORKER_LEADER_STATE;
   private latestSnapshot: CoLocatedCommandResult | null = null;
-  private channel: CoLocatedBroadcastChannel | null = null;
   private releaseLock: (() => void) | null = null;
-  private nextCommandSeq = 1;
 
   constructor(
     private readonly options: CreateCoLocatedEngineCoordinatorOptions,
   ) {
     this.tabId = options.tabId ?? crypto.randomUUID();
-    this.channelName =
+    const channelName =
       options.channelName ??
       `tearleads-co-located-engine:${options.openOptions.dbName}`;
     this.lockName =
       options.lockName ??
       `tearleads-co-located-engine-lock:${options.openOptions.dbName}`;
-    this.commandTimeoutMs =
+    const commandTimeoutMs =
       options.commandTimeoutMs ?? DEFAULT_COMMAND_TIMEOUT_MS;
     this.locks = options.locks ?? resolveDefaultLocks();
-    this.createBroadcastChannel =
-      options.createBroadcastChannel ?? resolveDefaultChannel;
     this.workerClient = new CoLocatedWorkerClient(
       options.openOptions,
       options.createWorker,
-      this.commandTimeoutMs,
+      commandTimeoutMs,
       (reason) => {
         if (this.state.status === "leader") {
           this.dispatchEvent({ reason, type: "WORKER_FAILED" });
         }
       },
     );
-    this.boundChannelListener = (event) => {
-      this.handleChannelEvent(event);
-    };
+    this.crossTab = new CoLocatedCrossTabChannel(
+      this.tabId,
+      channelName,
+      commandTimeoutMs,
+      options.createBroadcastChannel ?? resolveDefaultChannel,
+      {
+        onForwardedCommand: (requestId, senderId, command) =>
+          this.onForwardedCommand(requestId, senderId, command),
+        onLeaderClosing: (leaderId, epoch) =>
+          this.onLeaderClosing(leaderId, epoch),
+        onLeaderPing: () => this.onLeaderPing(),
+        onLeaderReady: (leaderId, epoch, latestRevision) =>
+          this.onLeaderReady(leaderId, epoch, latestRevision),
+        onReplySnapshot: (result) => this.recordSnapshot(result),
+        onSnapshot: (_leaderId, epoch, result) =>
+          this.onRemoteSnapshot(epoch, result),
+      },
+    );
   }
 
   start(): void {
     if (this.state.status !== "idle") {
       return;
     }
-    this.channel = this.createBroadcastChannel(this.channelName);
-    this.channel.addEventListener("message", this.boundChannelListener);
+    this.crossTab.ensureOpen();
     this.dispatchEvent({ type: "START" });
+  }
+
+  retry(): void {
+    if (this.state.status !== "failed") {
+      return;
+    }
+    this.crossTab.ensureOpen();
+    this.dispatchEvent({ type: "RETRY" });
   }
 
   getState(): EngineWorkerLeaderState {
@@ -184,7 +160,7 @@ class CoLocatedEngineCoordinatorImpl implements CoLocatedEngineCoordinator {
       return this.executeOnLeader(command);
     }
     if (this.state.status === "follower" && this.state.leaderId !== null) {
-      return this.forwardToLeader(command);
+      return this.crossTab.forward(command);
     }
     return new Promise((resolve, reject) => {
       this.queued.push({ command, reject, resolve });
@@ -192,9 +168,12 @@ class CoLocatedEngineCoordinatorImpl implements CoLocatedEngineCoordinator {
   }
 
   async deleteDatabase(): Promise<void> {
-    if (this.state.status === "leader" && this.workerClient.hasWorker()) {
-      await this.workerClient.deleteDatabase();
+    if (this.state.status !== "leader" || !this.workerClient.hasWorker()) {
+      throw new Error(
+        "deleteDatabase() can only be called on the active leader tab.",
+      );
     }
+    await this.workerClient.deleteDatabase();
     await this.close();
   }
 
@@ -206,13 +185,16 @@ class CoLocatedEngineCoordinatorImpl implements CoLocatedEngineCoordinator {
       await this.workerClient.stop(false);
     }
     this.dispatchEvent({ type: "CLOSE" });
-    this.channel?.removeEventListener?.("message", this.boundChannelListener);
-    this.channel?.close();
-    this.channel = null;
+    this.crossTab.close();
   }
 
   private recordSnapshot(result: CoLocatedCommandResult): void {
-    this.latestSnapshot = result;
+    if (
+      this.latestSnapshot === null ||
+      result.revision >= this.latestSnapshot.revision
+    ) {
+      this.latestSnapshot = result;
+    }
     this.dispatchEvent({
       revision: result.revision,
       type: "SNAPSHOT_OBSERVED",
@@ -226,7 +208,7 @@ class CoLocatedEngineCoordinatorImpl implements CoLocatedEngineCoordinator {
     const result = await this.workerClient.runCommand(command);
     this.recordSnapshot(result);
     if (result.dirtySlices.length > 0 && this.state.status === "leader") {
-      this.channel?.postMessage({
+      this.crossTab.post({
         epoch: this.state.epoch,
         leaderId: this.tabId,
         result,
@@ -234,35 +216,6 @@ class CoLocatedEngineCoordinatorImpl implements CoLocatedEngineCoordinator {
       });
     }
     return result;
-  }
-
-  private forwardToLeader(
-    command: CoLocatedDomainCommand,
-  ): Promise<CoLocatedCommandResult> {
-    const ch = this.channel;
-    if (!ch) {
-      return Promise.reject(
-        new Error("Cross-tab broadcast channel is closed."),
-      );
-    }
-    const requestId = `${this.tabId}:${this.nextCommandSeq++}`;
-    return new Promise((resolve, reject) => {
-      const timeoutId = setTimeout(() => {
-        this.pendingFollower.delete(requestId);
-        reject(
-          new Error(
-            `Forwarded command ${command.method} timed out awaiting leader reply.`,
-          ),
-        );
-      }, this.commandTimeoutMs);
-      this.pendingFollower.set(requestId, { reject, resolve, timeoutId });
-      ch.postMessage({
-        command,
-        requestId,
-        senderId: this.tabId,
-        type: "command",
-      });
-    });
   }
 
   private flushQueued(): void {
@@ -277,51 +230,14 @@ class CoLocatedEngineCoordinatorImpl implements CoLocatedEngineCoordinator {
     }
     if (this.state.status === "follower" && this.state.leaderId !== null) {
       for (const item of this.queued.splice(0)) {
-        this.forwardToLeader(item.command).then(item.resolve, item.reject);
+        this.crossTab.forward(item.command).then(item.resolve, item.reject);
       }
-    }
-  }
-
-  private handleChannelEvent(event: Event): void {
-    if (!(event instanceof MessageEvent) || !isCrossTabMessage(event.data)) {
-      return;
-    }
-    const message = event.data;
-    switch (message.type) {
-      case "leader-ping":
-        this.onLeaderPing();
-        return;
-      case "leader-ready":
-        this.onLeaderReady(message.leaderId, message.latestRevision);
-        return;
-      case "leader-closing":
-        if (
-          this.state.status === "follower" &&
-          this.state.leaderId === message.leaderId
-        ) {
-          this.dispatchEvent({ type: "LEADER_LOST" });
-        }
-        return;
-      case "command":
-        this.onForwardedCommand(
-          message.requestId,
-          message.senderId,
-          message.command,
-        );
-        return;
-      case "reply":
-        this.onCommandReply(message);
-        return;
-      case "snapshot":
-        if (message.leaderId !== this.tabId) {
-          this.recordSnapshot(message.result);
-        }
     }
   }
 
   private onLeaderPing(): void {
     if (this.state.status === "leader" && this.workerClient.isReady()) {
-      this.channel?.postMessage({
+      this.crossTab.post({
         epoch: this.state.epoch,
         latestRevision: this.state.latestRevision,
         leaderId: this.tabId,
@@ -330,16 +246,38 @@ class CoLocatedEngineCoordinatorImpl implements CoLocatedEngineCoordinator {
     }
   }
 
-  private onLeaderReady(leaderId: string, latestRevision: number): void {
-    if (leaderId === this.tabId) {
-      return;
-    }
+  private onLeaderReady(
+    leaderId: string,
+    leaderEpoch: number,
+    latestRevision: number,
+  ): void {
     this.dispatchEvent({
       latestRevision,
+      leaderEpoch,
       leaderId,
       type: "LEADER_ANNOUNCED",
     });
     this.flushQueued();
+  }
+
+  private onLeaderClosing(leaderId: string, epoch: number): void {
+    if (
+      this.state.status === "follower" &&
+      this.state.leaderId === leaderId &&
+      epoch >= this.state.leaderEpoch
+    ) {
+      this.dispatchEvent({ type: "LEADER_LOST" });
+    }
+  }
+
+  private onRemoteSnapshot(
+    epoch: number,
+    result: CoLocatedCommandResult,
+  ): void {
+    if (this.state.status === "follower" && epoch < this.state.leaderEpoch) {
+      return;
+    }
+    this.recordSnapshot(result);
   }
 
   private onForwardedCommand(
@@ -352,7 +290,7 @@ class CoLocatedEngineCoordinatorImpl implements CoLocatedEngineCoordinator {
     }
     void this.executeOnLeader(command).then(
       (result) => {
-        this.channel?.postMessage({
+        this.crossTab.post({
           ok: true,
           requestId,
           result,
@@ -361,7 +299,7 @@ class CoLocatedEngineCoordinatorImpl implements CoLocatedEngineCoordinator {
         });
       },
       (error: unknown) => {
-        this.channel?.postMessage({
+        this.crossTab.post({
           error: describeError(error),
           ok: false,
           requestId,
@@ -372,36 +310,13 @@ class CoLocatedEngineCoordinatorImpl implements CoLocatedEngineCoordinator {
     );
   }
 
-  private onCommandReply(
-    message: Extract<CoLocatedCrossTabMessage, { type: "reply" }>,
-  ): void {
-    if (message.targetId !== this.tabId) {
-      return;
-    }
-    const pending = this.pendingFollower.get(message.requestId);
-    if (!pending) {
-      return;
-    }
-    this.pendingFollower.delete(message.requestId);
-    clearTimeout(pending.timeoutId);
-    if (message.ok) {
-      this.recordSnapshot(message.result);
-      pending.resolve(message.result);
-    } else {
-      pending.reject(new Error(message.error));
-    }
-  }
-
   private runEffect(effect: EngineWorkerLeaderEffect): void {
     switch (effect.type) {
       case "REQUEST_LEADER_LOCK":
         this.requestLeaderLock();
         return;
       case "PING_LEADER":
-        this.channel?.postMessage({
-          senderId: this.tabId,
-          type: "leader-ping",
-        });
+        this.crossTab.post({ senderId: this.tabId, type: "leader-ping" });
         return;
       case "START_WORKER":
         this.startWorkerForEpoch(effect.epoch);
@@ -410,7 +325,7 @@ class CoLocatedEngineCoordinatorImpl implements CoLocatedEngineCoordinator {
         void this.workerClient.stop(true);
         return;
       case "ANNOUNCE_CLOSING":
-        this.channel?.postMessage({
+        this.crossTab.post({
           epoch: effect.epoch,
           leaderId: this.tabId,
           type: "leader-closing",
@@ -422,8 +337,12 @@ class CoLocatedEngineCoordinatorImpl implements CoLocatedEngineCoordinator {
         release?.();
         return;
       }
+      case "FAIL_FORWARDED_COMMANDS":
+        this.crossTab.failAll(effect.reason);
+        return;
       case "FAIL_PENDING_COMMANDS":
-        this.failPending(effect.reason);
+        this.crossTab.failAll(effect.reason);
+        this.failQueued(effect.reason);
     }
   }
 
@@ -445,7 +364,7 @@ class CoLocatedEngineCoordinatorImpl implements CoLocatedEngineCoordinator {
         return;
       }
       this.recordSnapshot(schemaResult);
-      this.channel?.postMessage({
+      this.crossTab.post({
         epoch,
         latestRevision: schemaResult.revision,
         leaderId: this.tabId,
@@ -455,12 +374,7 @@ class CoLocatedEngineCoordinatorImpl implements CoLocatedEngineCoordinator {
     });
   }
 
-  private failPending(reason: string): void {
-    for (const [id, pending] of this.pendingFollower) {
-      clearTimeout(pending.timeoutId);
-      pending.reject(new Error(reason));
-      this.pendingFollower.delete(id);
-    }
+  private failQueued(reason: string): void {
     for (const item of this.queued.splice(0)) {
       item.reject(new Error(reason));
     }

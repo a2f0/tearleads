@@ -19,6 +19,7 @@ export type EngineWorkerLeaderState =
   | {
       readonly status: "follower";
       readonly epoch: number;
+      readonly leaderEpoch: number;
       readonly latestRevision: number;
       readonly leaderId: string | null;
     }
@@ -31,10 +32,12 @@ export type EngineWorkerLeaderState =
 
 export type EngineWorkerLeaderEvent =
   | { readonly type: "START" }
+  | { readonly type: "RETRY" }
   | { readonly type: "LOCK_ACQUIRED" }
   | {
       readonly type: "LEADER_ANNOUNCED";
       readonly leaderId: string;
+      readonly leaderEpoch: number;
       readonly latestRevision: number;
     }
   | { readonly type: "SNAPSHOT_OBSERVED"; readonly revision: number }
@@ -47,11 +50,9 @@ export type EngineWorkerLeaderEffect =
   | { readonly type: "PING_LEADER" }
   | { readonly type: "START_WORKER"; readonly epoch: number }
   | { readonly type: "STOP_WORKER" }
-  | {
-      readonly type: "ANNOUNCE_CLOSING";
-      readonly epoch: number;
-    }
+  | { readonly type: "ANNOUNCE_CLOSING"; readonly epoch: number }
   | { readonly type: "RELEASE_LEADER_LOCK" }
+  | { readonly type: "FAIL_FORWARDED_COMMANDS"; readonly reason: string }
   | { readonly type: "FAIL_PENDING_COMMANDS"; readonly reason: string };
 
 export interface EngineWorkerLeaderTransition {
@@ -77,9 +78,16 @@ function onLockAcquired(
     };
   }
   if (state.status === "follower") {
-    const epoch = state.epoch + 1;
+    const epoch = Math.max(state.epoch, state.leaderEpoch) + 1;
     return {
-      effects: [{ epoch, type: "START_WORKER" }],
+      effects: [
+        {
+          reason:
+            "Promoted to co-located engine leader; previous leader disconnected.",
+          type: "FAIL_FORWARDED_COMMANDS",
+        },
+        { epoch, type: "START_WORKER" },
+      ],
       state: {
         epoch,
         latestRevision: state.latestRevision,
@@ -92,27 +100,31 @@ function onLockAcquired(
 
 function onLeaderAnnounced(
   state: EngineWorkerLeaderState,
-  leaderId: string,
-  latestRevision: number,
+  event: Extract<EngineWorkerLeaderEvent, { type: "LEADER_ANNOUNCED" }>,
 ): EngineWorkerLeaderTransition {
   if (state.status === "electing") {
     return {
       effects: [],
       state: {
         epoch: state.epoch,
-        latestRevision,
-        leaderId,
+        latestRevision: event.latestRevision,
+        leaderEpoch: event.leaderEpoch,
+        leaderId: event.leaderId,
         status: "follower",
       },
     };
   }
   if (state.status === "follower") {
+    if (event.leaderEpoch < state.leaderEpoch) {
+      return noop(state);
+    }
     return {
       effects: [],
       state: {
         epoch: state.epoch,
-        latestRevision: Math.max(state.latestRevision, latestRevision),
-        leaderId,
+        latestRevision: Math.max(state.latestRevision, event.latestRevision),
+        leaderEpoch: event.leaderEpoch,
+        leaderId: event.leaderId,
         status: "follower",
       },
     };
@@ -175,10 +187,21 @@ export function transitionEngineWorkerLeader(
             state: { epoch: 1, status: "electing" },
           }
         : noop(state);
+    case "RETRY":
+      if (state.status !== "failed") {
+        return noop(state);
+      }
+      return {
+        effects: [
+          { epoch: state.epoch + 1, type: "REQUEST_LEADER_LOCK" },
+          { type: "PING_LEADER" },
+        ],
+        state: { epoch: state.epoch + 1, status: "electing" },
+      };
     case "LOCK_ACQUIRED":
       return onLockAcquired(state);
     case "LEADER_ANNOUNCED":
-      return onLeaderAnnounced(state, event.leaderId, event.latestRevision);
+      return onLeaderAnnounced(state, event);
     case "SNAPSHOT_OBSERVED":
       return onSnapshotObserved(state, event.revision);
     case "LEADER_LOST":
@@ -187,7 +210,7 @@ export function transitionEngineWorkerLeader(
             effects: [
               {
                 reason: "Co-located engine leader closed; awaiting failover.",
-                type: "FAIL_PENDING_COMMANDS",
+                type: "FAIL_FORWARDED_COMMANDS",
               },
             ],
             state: { ...state, leaderId: null },

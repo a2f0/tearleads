@@ -6,10 +6,10 @@
 //! synchronously with zero per-statement `postMessage`, zero `await`, zero
 //! `TransactionLease`, and zero WASM host imports.
 //!
-//! Batched writes emit a single SQL template with `batch_bindings` so the
-//! co-located worker prepares the SQLite statement once and loops in-worker,
-//! and query results use columnar headers (`column_names` once + positional
-//! row arrays) to avoid per-row map allocations across the WASM boundary.
+//! Session `revision` is stored durably inside SQLite (`engine_meta`) and
+//! incremented inside the same `BEGIN ... COMMIT` transaction as each write, so
+//! reopen and multi-tab leader failover preserve strict monotonic revisions
+//! with zero drift between durable state and reported revisions.
 //!
 //! Native hosts run the exact same [`StorageSession`] state machine directly
 //! in-process against any [`StoragePort`] (such as `tearleads-sqlite`'s
@@ -31,6 +31,13 @@ pub use types::{
 use crate::ClientError;
 use crate::ports::{SqlValue, StoragePort};
 
+use port_exec::{
+    BUMP_ENGINE_REVISION_SQL, CREATE_ENGINE_CHECKPOINTS_INDEX_SQL,
+    CREATE_ENGINE_CHECKPOINTS_TABLE_SQL, CREATE_ENGINE_META_TABLE_SQL,
+    DELETE_ENGINE_CHECKPOINT_SQL, SEED_ENGINE_REVISION_SQL, SELECT_ALL_CHECKPOINTS_SQL,
+    SELECT_ENGINE_REVISION_SQL, SELECT_PREFIX_CHECKPOINTS_SQL, UPSERT_ENGINE_CHECKPOINT_SQL,
+};
+
 /// Maximum entries permitted in one [`StorageCommand::UpsertCheckpointsBatch`].
 pub const MAX_CHECKPOINT_BATCH_LEN: usize = 10_000;
 
@@ -49,47 +56,13 @@ pub const SCHEMA_SLICE: &str = "schema";
 /// Slice identifier invalidated when engine checkpoints change.
 pub const CHECKPOINTS_SLICE: &str = "checkpoints";
 
-const CREATE_ENGINE_CHECKPOINTS_TABLE_SQL: &str = "\
-CREATE TABLE IF NOT EXISTS engine_checkpoints (\
-  checkpoint_key TEXT PRIMARY KEY NOT NULL,\
-  value_text TEXT NOT NULL,\
-  version INTEGER NOT NULL,\
-  updated_at_ms INTEGER NOT NULL\
-)";
-
-const CREATE_ENGINE_CHECKPOINTS_INDEX_SQL: &str = "\
-CREATE INDEX IF NOT EXISTS idx_engine_checkpoints_updated_at \
-ON engine_checkpoints (updated_at_ms)";
-
-const UPSERT_ENGINE_CHECKPOINT_SQL: &str = "\
-INSERT INTO engine_checkpoints (checkpoint_key, value_text, version, updated_at_ms) \
-VALUES (?1, ?2, ?3, ?4) \
-ON CONFLICT(checkpoint_key) DO UPDATE SET \
-  value_text = excluded.value_text, \
-  version = excluded.version, \
-  updated_at_ms = excluded.updated_at_ms";
-
-const DELETE_ENGINE_CHECKPOINT_SQL: &str =
-    "DELETE FROM engine_checkpoints WHERE checkpoint_key = ?1";
-
-const SELECT_ALL_CHECKPOINTS_SQL: &str = "\
-SELECT checkpoint_key, value_text, version, updated_at_ms \
-FROM engine_checkpoints \
-ORDER BY checkpoint_key ASC";
-
-const SELECT_PREFIX_CHECKPOINTS_SQL: &str = "\
-SELECT checkpoint_key, value_text, version, updated_at_ms \
-FROM engine_checkpoints \
-WHERE substr(checkpoint_key, 1, length(?1)) = ?1 \
-ORDER BY checkpoint_key ASC";
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum CommandContinuation {
     EnsureSchemaReadback,
     FinishSnapshot {
-        bump_revision: bool,
         dirty_slices: Vec<String>,
-        result_index: usize,
+        revision_result_index: usize,
+        snapshot_result_index: usize,
         expected_results: usize,
     },
 }
@@ -114,7 +87,8 @@ pub struct StorageSession {
 }
 
 impl StorageSession {
-    /// Creates a fresh idle session at revision `0`.
+    /// Creates a fresh idle session with cached revision `0` (synced from
+    /// SQLite `engine_meta` on the first command).
     #[must_use]
     pub const fn new(id: u64, scope_key: String) -> Self {
         Self {
@@ -138,7 +112,7 @@ impl StorageSession {
         &self.scope_key
     }
 
-    /// Current monotonic committed revision.
+    /// Last durable revision observed from SQLite `engine_meta`.
     #[must_use]
     pub const fn revision(&self) -> u64 {
         self.revision
@@ -177,6 +151,8 @@ impl StorageSession {
 
     fn begin_ensure_schema(&mut self) -> StorageCommandStep {
         let queries = vec![
+            SqlBatchQuery::single(CREATE_ENGINE_META_TABLE_SQL, Vec::new()),
+            SqlBatchQuery::single(SEED_ENGINE_REVISION_SQL, Vec::new()),
             SqlBatchQuery::single(CREATE_ENGINE_CHECKPOINTS_TABLE_SQL, Vec::new()),
             SqlBatchQuery::single(CREATE_ENGINE_CHECKPOINTS_INDEX_SQL, Vec::new()),
         ];
@@ -188,38 +164,48 @@ impl StorageSession {
         entries: Vec<CheckpointEntry>,
     ) -> Result<StorageCommandStep, ClientError> {
         port_exec::validate_checkpoint_batch(&entries)?;
-        let mut queries = Vec::with_capacity(2);
-        if !entries.is_empty() {
-            let batch_bindings: Vec<Vec<SqlValue>> = entries
-                .into_iter()
-                .map(|entry| {
-                    vec![
-                        SqlValue::Text(entry.key),
-                        SqlValue::Text(entry.value_text),
-                        SqlValue::Integer(entry.version),
-                        SqlValue::Integer(entry.updated_at_ms),
-                    ]
-                })
-                .collect();
-            queries.push(SqlBatchQuery::many(
-                UPSERT_ENGINE_CHECKPOINT_SQL,
-                batch_bindings,
+        if entries.is_empty() {
+            let queries = vec![
+                SqlBatchQuery::single(SELECT_ENGINE_REVISION_SQL, Vec::new()),
+                SqlBatchQuery::single(SELECT_ALL_CHECKPOINTS_SQL, Vec::new()),
+            ];
+            return Ok(self.emit_sql_batch(
+                false,
+                queries,
+                CommandContinuation::FinishSnapshot {
+                    dirty_slices: Vec::new(),
+                    revision_result_index: 0,
+                    snapshot_result_index: 1,
+                    expected_results: 2,
+                },
             ));
         }
-        let result_index = queries.len();
-        queries.push(SqlBatchQuery::single(
-            SELECT_ALL_CHECKPOINTS_SQL,
-            Vec::new(),
-        ));
-        let expected_results = queries.len();
+
+        let batch_bindings: Vec<Vec<SqlValue>> = entries
+            .into_iter()
+            .map(|entry| {
+                vec![
+                    SqlValue::Text(entry.key),
+                    SqlValue::Text(entry.value_text),
+                    SqlValue::Integer(entry.version),
+                    SqlValue::Integer(entry.updated_at_ms),
+                ]
+            })
+            .collect();
+        let queries = vec![
+            SqlBatchQuery::many(UPSERT_ENGINE_CHECKPOINT_SQL, batch_bindings),
+            SqlBatchQuery::single(BUMP_ENGINE_REVISION_SQL, Vec::new()),
+            SqlBatchQuery::single(SELECT_ENGINE_REVISION_SQL, Vec::new()),
+            SqlBatchQuery::single(SELECT_ALL_CHECKPOINTS_SQL, Vec::new()),
+        ];
         Ok(self.emit_sql_batch(
             true,
             queries,
             CommandContinuation::FinishSnapshot {
-                bump_revision: true,
                 dirty_slices: vec![CHECKPOINTS_SLICE.to_owned()],
-                result_index,
-                expected_results,
+                revision_result_index: 2,
+                snapshot_result_index: 3,
+                expected_results: 4,
             },
         ))
     }
@@ -233,7 +219,7 @@ impl StorageSession {
                 "key_prefix exceeds maximum length of {MAX_CHECKPOINT_KEY_LEN} bytes"
             )));
         }
-        let query = if key_prefix.is_empty() {
+        let select_query = if key_prefix.is_empty() {
             SqlBatchQuery::single(SELECT_ALL_CHECKPOINTS_SQL, Vec::new())
         } else {
             SqlBatchQuery::single(
@@ -243,12 +229,15 @@ impl StorageSession {
         };
         Ok(self.emit_sql_batch(
             false,
-            vec![query],
+            vec![
+                SqlBatchQuery::single(SELECT_ENGINE_REVISION_SQL, Vec::new()),
+                select_query,
+            ],
             CommandContinuation::FinishSnapshot {
-                bump_revision: false,
                 dirty_slices: Vec::new(),
-                result_index: 0,
-                expected_results: 1,
+                revision_result_index: 0,
+                snapshot_result_index: 1,
+                expected_results: 2,
             },
         ))
     }
@@ -257,16 +246,18 @@ impl StorageSession {
         port_exec::validate_checkpoint_key(&key)?;
         let queries = vec![
             SqlBatchQuery::single(DELETE_ENGINE_CHECKPOINT_SQL, vec![SqlValue::Text(key)]),
+            SqlBatchQuery::single(BUMP_ENGINE_REVISION_SQL, Vec::new()),
+            SqlBatchQuery::single(SELECT_ENGINE_REVISION_SQL, Vec::new()),
             SqlBatchQuery::single(SELECT_ALL_CHECKPOINTS_SQL, Vec::new()),
         ];
         Ok(self.emit_sql_batch(
             true,
             queries,
             CommandContinuation::FinishSnapshot {
-                bump_revision: true,
                 dirty_slices: vec![CHECKPOINTS_SLICE.to_owned()],
-                result_index: 1,
-                expected_results: 2,
+                revision_result_index: 2,
+                snapshot_result_index: 3,
+                expected_results: 4,
             },
         ))
     }
@@ -318,15 +309,15 @@ impl StorageSession {
                 Ok(self.resume_ensure_schema_readback(&outcome.results))
             }
             CommandContinuation::FinishSnapshot {
-                bump_revision,
                 dirty_slices,
-                result_index,
+                revision_result_index,
+                snapshot_result_index,
                 expected_results,
             } => Ok(self.finish_snapshot(
                 &outcome.results,
-                bump_revision,
                 dirty_slices,
-                result_index,
+                revision_result_index,
+                snapshot_result_index,
                 expected_results,
             )),
         }
@@ -336,27 +327,27 @@ impl StorageSession {
         &mut self,
         results: &[SqlBatchQueryResult],
     ) -> StorageCommandStep {
-        if results.len() != 2 {
+        if results.len() != 4 {
             self.phase = SessionPhase::Idle;
             return StorageCommandStep::Failed {
                 revision: self.revision,
                 error_message: format!(
-                    "schema DDL batch returned {} results; expected 2",
+                    "schema DDL batch returned {} results; expected 4",
                     results.len()
                 ),
             };
         }
         self.emit_sql_batch(
             false,
-            vec![SqlBatchQuery::single(
-                SELECT_ALL_CHECKPOINTS_SQL,
-                Vec::new(),
-            )],
+            vec![
+                SqlBatchQuery::single(SELECT_ENGINE_REVISION_SQL, Vec::new()),
+                SqlBatchQuery::single(SELECT_ALL_CHECKPOINTS_SQL, Vec::new()),
+            ],
             CommandContinuation::FinishSnapshot {
-                bump_revision: true,
-                dirty_slices: vec![SCHEMA_SLICE.to_owned(), CHECKPOINTS_SLICE.to_owned()],
-                result_index: 0,
-                expected_results: 1,
+                dirty_slices: vec![SCHEMA_SLICE.to_owned()],
+                revision_result_index: 0,
+                snapshot_result_index: 1,
+                expected_results: 2,
             },
         )
     }
@@ -364,9 +355,9 @@ impl StorageSession {
     fn finish_snapshot(
         &mut self,
         results: &[SqlBatchQueryResult],
-        bump_revision: bool,
         dirty_slices: Vec<String>,
-        result_index: usize,
+        revision_result_index: usize,
+        snapshot_result_index: usize,
         expected_results: usize,
     ) -> StorageCommandStep {
         self.phase = SessionPhase::Idle;
@@ -379,10 +370,27 @@ impl StorageSession {
                 ),
             };
         }
-        let Some(select_result) = results.get(result_index) else {
+        let Some(rev_result) = results.get(revision_result_index) else {
             return StorageCommandStep::Failed {
                 revision: self.revision,
-                error_message: format!("missing SQL result at index {result_index}"),
+                error_message: format!(
+                    "missing SQL revision result at index {revision_result_index}"
+                ),
+            };
+        };
+        let durable_revision = match port_exec::parse_durable_revision(rev_result) {
+            Ok(rev) => rev,
+            Err(message) => {
+                return StorageCommandStep::Failed {
+                    revision: self.revision,
+                    error_message: message,
+                };
+            }
+        };
+        let Some(select_result) = results.get(snapshot_result_index) else {
+            return StorageCommandStep::Failed {
+                revision: self.revision,
+                error_message: format!("missing SQL result at index {snapshot_result_index}"),
             };
         };
         let entries = match port_exec::parse_checkpoint_rows(select_result) {
@@ -394,9 +402,7 @@ impl StorageSession {
                 };
             }
         };
-        if bump_revision {
-            self.revision = self.revision.saturating_add(1);
-        }
+        self.revision = self.revision.max(durable_revision);
         let total_count = u64::try_from(entries.len()).unwrap_or(u64::MAX);
         StorageCommandStep::Completed(StorageCommandOutput {
             revision: self.revision,

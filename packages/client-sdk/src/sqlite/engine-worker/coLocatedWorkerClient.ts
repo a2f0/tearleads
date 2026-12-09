@@ -1,25 +1,31 @@
-import type {
-  CoLocatedCommandResult,
-  CoLocatedDomainCommand,
-  CoLocatedEngineOpenOptions,
-  CoLocatedWorkerRequest,
-  CoLocatedWorkerResponse,
-  CoLocatedWorkerResultPayload,
+import {
+  type CoLocatedCommandResult,
+  type CoLocatedDedicatedWorker,
+  type CoLocatedDomainCommand,
+  type CoLocatedEngineOpenOptions,
+  type CoLocatedWorkerRequest,
+  type CoLocatedWorkerResponse,
+  type CoLocatedWorkerResultPayload,
+  isCommandResult,
 } from "./protocol";
 
-/** Minimal Dedicated Worker interface owned by the single leader tab. */
-export interface CoLocatedDedicatedWorker {
-  addEventListener(
-    type: "message" | "error",
-    listener: (event: Event) => void,
-  ): void;
-  removeEventListener?(
-    type: "message" | "error",
-    listener: (event: Event) => void,
-  ): void;
-  postMessage(message: CoLocatedWorkerRequest): void;
-  terminate(): void;
-}
+export type { CoLocatedDedicatedWorker } from "./protocol";
+
+/** Explicit lifecycle state of the leader's Dedicated Worker connection. */
+export type CoLocatedWorkerClientState =
+  | { readonly status: "idle" }
+  | {
+      readonly status: "booting";
+      readonly token: number;
+      readonly worker: CoLocatedDedicatedWorker;
+      readonly readyPromise: Promise<void>;
+    }
+  | {
+      readonly status: "ready";
+      readonly token: number;
+      readonly worker: CoLocatedDedicatedWorker;
+    }
+  | { readonly status: "stopping" };
 
 interface PendingWorkerRpc {
   readonly resolve: (payload: CoLocatedWorkerResultPayload) => void;
@@ -27,14 +33,38 @@ interface PendingWorkerRpc {
   readonly timeoutId: ReturnType<typeof setTimeout>;
 }
 
+function isResultPayload(
+  value: unknown,
+): value is CoLocatedWorkerResultPayload {
+  if (typeof value !== "object" || value === null) {
+    return false;
+  }
+  const kind = Reflect.get(value, "kind");
+  switch (kind) {
+    case "opened":
+      return typeof Reflect.get(value, "revision") === "number";
+    case "command":
+      return isCommandResult(Reflect.get(value, "result"));
+    case "closed":
+    case "deleted":
+      return true;
+    default:
+      return false;
+  }
+}
+
 function isWorkerResponse(value: unknown): value is CoLocatedWorkerResponse {
   if (typeof value !== "object" || value === null) {
     return false;
   }
-  return (
-    typeof Reflect.get(value, "id") === "number" &&
-    typeof Reflect.get(value, "ok") === "boolean"
-  );
+  const id = Reflect.get(value, "id");
+  const ok = Reflect.get(value, "ok");
+  if (typeof id !== "number" || typeof ok !== "boolean") {
+    return false;
+  }
+  return ok
+    ? isResultPayload(Reflect.get(value, "payload"))
+    : typeof Reflect.get(value, "error") === "string";
 }
 
 function toWorkerRequest(
@@ -59,17 +89,23 @@ function toWorkerRequest(
   }
 }
 
+function describeError(error: unknown): string {
+  if (error instanceof Error && error.message.length > 0) {
+    return error.message;
+  }
+  return String(error);
+}
+
 /**
  * RPC client wrapping the leader tab's single Dedicated Worker lifecycle
- * (`open` -> `ensureSchema` boot, coarse domain commands, `delete`, and
- * graceful `close` before `terminate`).
+ * (`idle -> booting -> ready -> stopping -> idle`) with a monotonic boot token
+ * so an in-flight boot can never publish readiness after `stop()`.
  */
 export class CoLocatedWorkerClient {
   private readonly pending = new Map<number, PendingWorkerRpc>();
+  private state: CoLocatedWorkerClientState = { status: "idle" };
   private nextRequestId = 1;
-  private worker: CoLocatedDedicatedWorker | null = null;
-  private readyPromise: Promise<void> | null = null;
-  private ready = false;
+  private nextBootToken = 1;
 
   constructor(
     private readonly openOptions: CoLocatedEngineOpenOptions,
@@ -78,23 +114,29 @@ export class CoLocatedWorkerClient {
     private readonly onCrash: (reason: string) => void,
   ) {}
 
+  getState(): CoLocatedWorkerClientState {
+    return this.state;
+  }
+
   isReady(): boolean {
-    return this.ready;
+    return this.state.status === "ready";
   }
 
   hasWorker(): boolean {
-    return this.worker !== null;
+    return this.state.status === "booting" || this.state.status === "ready";
   }
 
   start(onBooted: (result: CoLocatedCommandResult) => void): void {
+    const token = this.nextBootToken++;
     const instance = this.createWorker();
-    this.worker = instance;
-    this.ready = false;
 
     instance.addEventListener("message", (event) => {
       this.handleWorkerMessage(event);
     });
     instance.addEventListener("error", (event) => {
+      if (!this.isCurrentToken(token)) {
+        return;
+      }
       const message =
         event instanceof ErrorEvent && event.message
           ? event.message
@@ -102,29 +144,34 @@ export class CoLocatedWorkerClient {
       this.onCrash(message);
     });
 
-    const boot = this.boot(onBooted).catch((error: unknown) => {
-      const reason =
-        error instanceof Error && error.message.length > 0
-          ? error.message
-          : String(error);
-      this.onCrash(reason);
-      throw error;
-    });
+    const boot = this.boot(token, instance, onBooted).catch(
+      (error: unknown) => {
+        if (this.isCurrentToken(token)) {
+          this.onCrash(describeError(error));
+        }
+        throw error;
+      },
+    );
     boot.catch(() => {});
-    this.readyPromise = boot;
+    this.state = {
+      readyPromise: boot,
+      status: "booting",
+      token,
+      worker: instance,
+    };
   }
 
   async runCommand(
     command: CoLocatedDomainCommand,
   ): Promise<CoLocatedCommandResult> {
-    if (!this.readyPromise) {
-      throw new Error("Leader engine worker is not initialized.");
+    if (this.state.status === "booting") {
+      await this.state.readyPromise;
     }
-    await this.readyPromise;
-    if (!this.worker) {
-      throw new Error("Leader engine worker is no longer running.");
+    if (this.state.status !== "ready") {
+      throw new Error("Leader engine worker is not ready.");
     }
     const payload = await this.send(
+      this.state.worker,
       toWorkerRequest(this.nextRequestId++, command),
     );
     if (payload.kind !== "command") {
@@ -136,64 +183,76 @@ export class CoLocatedWorkerClient {
   }
 
   async deleteDatabase(): Promise<void> {
-    if (!this.worker) {
+    if (this.state.status === "booting") {
+      await this.state.readyPromise.catch(() => {});
+    }
+    if (this.state.status !== "ready") {
       return;
     }
-    if (this.readyPromise) {
-      await this.readyPromise.catch(() => {});
-    }
-    if (this.worker) {
-      await this.send({ id: this.nextRequestId++, method: "delete" });
-    }
+    await this.send(this.state.worker, {
+      id: this.nextRequestId++,
+      method: "delete",
+    });
   }
 
   stop(terminateOnly: boolean): Promise<void> {
-    const activeWorker = this.worker;
-    this.worker = null;
-    this.ready = false;
-    this.readyPromise = null;
-    if (!activeWorker) {
+    const current = this.state;
+    if (current.status !== "booting" && current.status !== "ready") {
+      this.state = { status: "idle" };
       return Promise.resolve();
     }
+    const activeWorker = current.worker;
+    this.state = { status: "stopping" };
     if (terminateOnly) {
       this.clearPending("Leader engine worker stopped.");
       activeWorker.terminate();
+      this.state = { status: "idle" };
       return Promise.resolve();
     }
     return this.gracefulClose(activeWorker);
   }
 
+  private isCurrentToken(token: number): boolean {
+    return (
+      (this.state.status === "booting" || this.state.status === "ready") &&
+      this.state.token === token
+    );
+  }
+
   private async boot(
+    token: number,
+    instance: CoLocatedDedicatedWorker,
     onBooted: (result: CoLocatedCommandResult) => void,
   ): Promise<void> {
-    const openPayload = await this.send({
+    const openPayload = await this.send(instance, {
       id: this.nextRequestId++,
       method: "open",
       options: this.openOptions,
     });
+    if (this.state.status !== "booting" || this.state.token !== token) {
+      return;
+    }
     if (openPayload.kind !== "opened") {
       throw new Error("Engine worker failed to confirm open.");
     }
-    const schemaPayload = await this.send({
+    const schemaPayload = await this.send(instance, {
       id: this.nextRequestId++,
       method: "ensureSchema",
     });
+    if (this.state.status !== "booting" || this.state.token !== token) {
+      return;
+    }
     if (schemaPayload.kind !== "command") {
       throw new Error("Engine worker failed to ensure schema.");
     }
-    this.ready = true;
+    this.state = { status: "ready", token, worker: instance };
     onBooted(schemaPayload.result);
   }
 
   private send(
+    target: CoLocatedDedicatedWorker,
     request: CoLocatedWorkerRequest,
   ): Promise<CoLocatedWorkerResultPayload> {
-    const target = this.worker;
-    if (!target) {
-      return Promise.reject(
-        new Error("Leader engine worker is not currently running."),
-      );
-    }
     return new Promise((resolve, reject) => {
       const timeoutId = setTimeout(() => {
         this.pending.delete(request.id);
@@ -213,14 +272,14 @@ export class CoLocatedWorkerClient {
     return new Promise<void>((resolve) => {
       const finish = () => {
         clearTimeout(timeoutId);
+        this.clearPending("Leader engine worker closed.");
         activeWorker.terminate();
+        this.state = { status: "idle" };
         resolve();
       };
       const timeoutId = setTimeout(() => {
         this.pending.delete(closeId);
-        this.clearPending("Leader engine worker closed.");
-        activeWorker.terminate();
-        resolve();
+        finish();
       }, 2_000);
       this.pending.set(closeId, {
         reject: finish,

@@ -20,6 +20,8 @@ COOP/COEP / `SharedArrayBuffer`, and zero WASM host imports.
   `status`-tagged multi-tab leader/follower state machine.
 - [`coLocatedWorkerClient.ts`](coLocatedWorkerClient.ts): leader RPC client for
   Dedicated Worker boot, command execution, and graceful teardown.
+- [`coLocatedCrossTabChannel.ts`](coLocatedCrossTabChannel.ts): cross-tab
+  `BroadcastChannel` listener and forwarded-command request/reply correlation.
 - [`coLocatedEngineCoordinator.ts`](coLocatedEngineCoordinator.ts): Web Locks +
   `BroadcastChannel` coordinator guaranteeing one active OPFS worker per origin
   with automatic follower failover on leader close or crash.

@@ -2,6 +2,7 @@ import type {
   CipherName,
   DatabasePersistenceMode,
 } from "@tearleads/sqlite-worker/types";
+import type { EngineWorkerLeaderState } from "./engineWorkerLeaderMachine";
 
 /** One checkpoint record crossing the coarse engine-worker boundary. */
 export interface CoLocatedCheckpointEntry {
@@ -169,21 +170,141 @@ export interface CoLocatedBroadcastChannel {
   close(): void;
 }
 
+/** Minimal Dedicated Worker interface owned by the single leader tab. */
+export interface CoLocatedDedicatedWorker {
+  addEventListener(
+    type: "message" | "error",
+    listener: (event: Event) => void,
+  ): void;
+  removeEventListener?(
+    type: "message" | "error",
+    listener: (event: Event) => void,
+  ): void;
+  postMessage(message: CoLocatedWorkerRequest): void;
+  terminate(): void;
+}
+
+export interface CreateCoLocatedEngineCoordinatorOptions {
+  readonly openOptions: CoLocatedEngineOpenOptions;
+  readonly createWorker: () => CoLocatedDedicatedWorker;
+  readonly channelName?: string;
+  readonly lockName?: string;
+  readonly tabId?: string;
+  readonly commandTimeoutMs?: number;
+  readonly locks?: CoLocatedLockManager;
+  readonly createBroadcastChannel?: (name: string) => CoLocatedBroadcastChannel;
+  readonly onSnapshot?: (result: CoLocatedCommandResult) => void;
+  readonly onStateChange?: (state: EngineWorkerLeaderState) => void;
+}
+
+export interface CoLocatedEngineCoordinator {
+  readonly tabId: string;
+  start(): void;
+  retry(): void;
+  getState(): EngineWorkerLeaderState;
+  getLatestSnapshot(): CoLocatedCommandResult | null;
+  ensureSchema(): Promise<CoLocatedCommandResult>;
+  upsertCheckpoints(
+    entries: ReadonlyArray<CoLocatedCheckpointEntry>,
+  ): Promise<CoLocatedCommandResult>;
+  querySnapshot(keyPrefix?: string): Promise<CoLocatedCommandResult>;
+  deleteCheckpoint(key: string): Promise<CoLocatedCommandResult>;
+  execute(command: CoLocatedDomainCommand): Promise<CoLocatedCommandResult>;
+  deleteDatabase(): Promise<void>;
+  close(): Promise<void>;
+}
+
+function isObject(value: unknown): value is object {
+  return typeof value === "object" && value !== null;
+}
+
+export function isCommandResult(
+  value: unknown,
+): value is CoLocatedCommandResult {
+  if (!isObject(value)) {
+    return false;
+  }
+  const snapshot = Reflect.get(value, "snapshot");
+  return (
+    typeof Reflect.get(value, "revision") === "number" &&
+    Array.isArray(Reflect.get(value, "dirtySlices")) &&
+    typeof Reflect.get(value, "sqlBatchCount") === "number" &&
+    typeof Reflect.get(value, "sqlStatementCount") === "number" &&
+    isObject(snapshot) &&
+    typeof Reflect.get(snapshot, "revision") === "number" &&
+    Array.isArray(Reflect.get(snapshot, "entries")) &&
+    typeof Reflect.get(snapshot, "totalCount") === "number"
+  );
+}
+
+function isDomainCommand(value: unknown): value is CoLocatedDomainCommand {
+  if (!isObject(value)) {
+    return false;
+  }
+  switch (Reflect.get(value, "method")) {
+    case "ensureSchema":
+      return true;
+    case "upsertCheckpoints":
+      return Array.isArray(Reflect.get(value, "entries"));
+    case "querySnapshot": {
+      const keyPrefix = Reflect.get(value, "keyPrefix");
+      return keyPrefix === undefined || typeof keyPrefix === "string";
+    }
+    case "deleteCheckpoint":
+      return typeof Reflect.get(value, "key") === "string";
+    default:
+      return false;
+  }
+}
+
 export function isCrossTabMessage(
   value: unknown,
 ): value is CoLocatedCrossTabMessage {
-  if (typeof value !== "object" || value === null) {
+  if (!isObject(value)) {
     return false;
   }
-  const type = Reflect.get(value, "type");
-  return (
-    type === "leader-ping" ||
-    type === "leader-ready" ||
-    type === "leader-closing" ||
-    type === "command" ||
-    type === "reply" ||
-    type === "snapshot"
-  );
+  switch (Reflect.get(value, "type")) {
+    case "leader-ping":
+      return typeof Reflect.get(value, "senderId") === "string";
+    case "leader-ready":
+      return (
+        typeof Reflect.get(value, "leaderId") === "string" &&
+        typeof Reflect.get(value, "epoch") === "number" &&
+        typeof Reflect.get(value, "latestRevision") === "number"
+      );
+    case "leader-closing":
+      return (
+        typeof Reflect.get(value, "leaderId") === "string" &&
+        typeof Reflect.get(value, "epoch") === "number"
+      );
+    case "command":
+      return (
+        typeof Reflect.get(value, "requestId") === "string" &&
+        typeof Reflect.get(value, "senderId") === "string" &&
+        isDomainCommand(Reflect.get(value, "command"))
+      );
+    case "reply": {
+      const ok = Reflect.get(value, "ok");
+      if (
+        typeof Reflect.get(value, "requestId") !== "string" ||
+        typeof Reflect.get(value, "targetId") !== "string" ||
+        typeof ok !== "boolean"
+      ) {
+        return false;
+      }
+      return ok
+        ? isCommandResult(Reflect.get(value, "result"))
+        : typeof Reflect.get(value, "error") === "string";
+    }
+    case "snapshot":
+      return (
+        typeof Reflect.get(value, "leaderId") === "string" &&
+        typeof Reflect.get(value, "epoch") === "number" &&
+        isCommandResult(Reflect.get(value, "result"))
+      );
+    default:
+      return false;
+  }
 }
 
 export function resolveDefaultLocks(): CoLocatedLockManager {

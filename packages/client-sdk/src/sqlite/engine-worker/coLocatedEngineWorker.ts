@@ -4,7 +4,6 @@ import {
   createClientStorageSessionServiceClient,
   type SqlBatchRequestMessage,
 } from "@tearleads/core";
-import { defaultCoreTransport } from "@tearleads/core/wasm";
 import {
   type CoLocatedSqliteDatabase,
   driveStorageCommandSync,
@@ -42,15 +41,19 @@ export interface CoLocatedWorkerScope {
   postMessage(message: CoLocatedWorkerResponse): void;
 }
 
-export interface CreateCoLocatedEngineWorkerHostOptions {
+export type CreateCoLocatedEngineWorkerHostOptions = {
   readonly backend: CoLocatedDatabaseBackend;
-  readonly transport?: CoreWasmTransport;
-  readonly client?: ClientStorageSessionServiceClient;
   readonly executeBatch?: (
     db: CoLocatedSqliteDatabase,
     batch: SqlBatchRequestMessage,
   ) => ReturnType<typeof executeSqlBatchSync>;
-}
+} & (
+  | { readonly transport: CoreWasmTransport; readonly client?: undefined }
+  | {
+      readonly client: ClientStorageSessionServiceClient;
+      readonly transport?: undefined;
+    }
+);
 
 export interface CoLocatedEngineWorkerHost {
   dispatch(request: CoLocatedWorkerRequest): Promise<CoLocatedWorkerResponse>;
@@ -100,9 +103,7 @@ class CoLocatedEngineWorkerHostImpl implements CoLocatedEngineWorkerHost {
   ) {
     this.client =
       options.client ??
-      createClientStorageSessionServiceClient(
-        options.transport ?? defaultCoreTransport,
-      );
+      createClientStorageSessionServiceClient(options.transport);
   }
 
   dispatch(request: CoLocatedWorkerRequest): Promise<CoLocatedWorkerResponse> {
