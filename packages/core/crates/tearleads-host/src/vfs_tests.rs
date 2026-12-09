@@ -12,8 +12,8 @@ use tearleads_client::repos::history::{
 };
 use tearleads_engine::blobs::BlobStorePort;
 use tearleads_engine::crdt::document_shape::{
-    DocumentAttachment, add_document_attachments, initialize_document_kind, set_document_text,
-    write_structured_fields,
+    DocumentAttachment, DocumentRowAttribution, add_document_attachments, initialize_document_kind,
+    set_document_text, upsert_document_row, write_structured_fields,
 };
 use tearleads_engine::crdt::{
     create_document_with_peer_id, encode_base64, encode_version_vector, export_all_updates,
@@ -300,5 +300,113 @@ fn vfs_reads_nested_containers_documents_attachments_and_exports_safely()
         );
     }
     assert!(vfs_export_tree(db, blobs, "/Work", export_dir.path()).is_err());
+    Ok(())
+}
+
+#[test]
+fn vfs_renders_env_file_rows_safely_and_filters_invalid_keys()
+-> Result<(), Box<dyn std::error::Error>> {
+    let mut acct =
+        NativeAccountStore::open_ephemeral(TargetName::Development, FP, 1_700_000_000_000)?;
+    seed_container(&mut acct, "ctr-ops", None, "Ops", "write")?;
+
+    let doc = create_document_with_peer_id(77)?;
+    initialize_document_kind(&doc, "env_file")?;
+    let mut fields = BTreeMap::new();
+    fields.insert("fileName".to_owned(), Some("prod.env".to_owned()));
+    write_structured_fields(&doc, &fields)?;
+    let attr = DocumentRowAttribution {
+        user_id: "user-1".to_owned(),
+        at: NOW.to_owned(),
+    };
+    for (row_id, key, val) in [
+        ("r1", "API_TOKEN", "plain-val"),
+        ("r2", "SECRET_LINE", "a\"b\n$HOME"),
+        ("r3", "BAD\nKEY", "injected"),
+        ("r4", "1BAD", "starts-with-digit"),
+    ] {
+        let mut cells = BTreeMap::new();
+        cells.insert("key".to_owned(), key.to_owned());
+        cells.insert("value".to_owned(), val.to_owned());
+        upsert_document_row(&doc, row_id, &cells, &attr)?;
+    }
+    let updates = export_all_updates(&doc)?;
+    let _ = upsert_document(
+        acct.db_mut(),
+        &DocumentRecord {
+            app_kind: "documents".to_owned(),
+            local_id: "doc-env-file".to_owned(),
+            document_id: Some("srv-doc-env-file".to_owned()),
+            access_epoch: 1,
+            access_state_hash: None,
+            effective_access_level: "write".to_owned(),
+            last_commit_lsn: None,
+            pending_base_version: None,
+            pull_continuation: None,
+            peer_salt: None,
+            committed_version: None,
+            recovery_generation: 0,
+            recovery_document_id: None,
+            snapshot_end_version: encode_version_vector(&doc),
+            restored_from_backup: false,
+            sync_failure: DocumentSyncFailure::None,
+            updated_at: NOW.to_owned(),
+        },
+    )?;
+    append_history_updates(
+        acct.db_mut(),
+        &[DocumentHistoryUpdate {
+            id: "seed:doc-env-file".to_owned(),
+            app_kind: "documents".to_owned(),
+            local_id: "doc-env-file".to_owned(),
+            update_data: encode_base64(&updates),
+            created_at: NOW.to_owned(),
+            state: HistoryUpdateState::SettledTail {
+                origin: tearleads_client::repos::history::SettledTailOrigin::Remote,
+                rekey_count: 0,
+            },
+        }],
+    )?;
+    let _ = materialize_document_projections(
+        acct.db_mut(),
+        &doc,
+        &DocumentMaterializationInput {
+            local_id: "doc-env-file",
+            document_id: Some("srv-doc-env-file"),
+            container_id: Some("ctr-ops"),
+            organization_id: Some("org-1"),
+            icon: None,
+            updated_at: NOW,
+        },
+    )?;
+
+    let (db, blobs) = acct.split_mut();
+    let rendered = String::from_utf8(vfs_read_file(db, blobs, "/Ops/prod.env")?)?;
+    assert_eq!(
+        rendered,
+        "API_TOKEN=plain-val\nSECRET_LINE=\"a\\\"b\\n\\$HOME\"\n"
+    );
+    assert!(!rendered.contains("fileName"));
+    assert!(!rendered.contains("injected"));
+    assert!(!rendered.contains("starts-with-digit"));
+
+    // An `env_file` with no rows and only `fileName` falls back to its raw text body.
+    let mut text_only_fields = BTreeMap::new();
+    text_only_fields.insert("fileName".to_owned(), Some("fallback.env".to_owned()));
+    seed_structured_doc(
+        &mut acct,
+        "doc-env-text",
+        "ctr-ops",
+        "env_file",
+        "RAW_LINE=1\n",
+        &text_only_fields,
+        &[],
+    )?;
+    let (db2, blobs2) = acct.split_mut();
+    assert_eq!(
+        String::from_utf8(vfs_read_file(db2, blobs2, "/Ops/fallback.env")?)?,
+        "RAW_LINE=1\n"
+    );
+    acct.close_now();
     Ok(())
 }

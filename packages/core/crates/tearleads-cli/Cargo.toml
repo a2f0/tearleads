@@ -1,0 +1,29 @@
+[package]
+name = "tearleads-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+description = "Standalone zero-Bun native Rust Tearleads CLI binary over tearleads-host, tearleads-engine, and tearleads-core."
+
+[[bin]]
+name = "tearleads"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+serde_json.workspace = true
+tearleads-client = { path = "../tearleads-client" }
+tearleads-core = { path = "../tearleads-core" }
+tearleads-engine = { path = "../tearleads-engine" }
+tearleads-host = { path = "../tearleads-host" }
+thiserror.workspace = true
+zeroize.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+rustix = { workspace = true, features = ["termios"] }

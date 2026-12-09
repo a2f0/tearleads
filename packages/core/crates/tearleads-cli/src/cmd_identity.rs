@@ -1,0 +1,188 @@
+//! Identity & Keychain management commands (`login`, `identities`, `switch`, `logout`).
+
+use tearleads_host::disk_paths::{clear_store, clear_target_stores, store_location};
+use tearleads_host::identity_index::{SavedIdentity, normalize_identity_label};
+use tearleads_host::keychain::KeychainBackend;
+
+use crate::args::GlobalOptions;
+use crate::error::CliError;
+use crate::io_ctx::{
+    CliEnv, CliIo, HttpPortFactory, derive_identity_from_phrase, printable, resolve_api_origin,
+    short_fingerprint, with_authenticated_session,
+};
+
+/// `tearleads login [--label <label>] [--env <target>]`.
+///
+/// Validates the 24-word BIP-39 recovery key, verifies it against the target
+/// API (revoking the probe session immediately), and saves it in the OS Keychain.
+///
+/// # Errors
+/// Returns [`CliError`] on invalid recovery key, label conflict, API auth
+/// failure, or Keychain write error.
+pub(crate) fn run_login<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
+    env: &mut CliEnv<K, F>,
+    global: &GlobalOptions,
+    label: Option<&str>,
+    io: &mut I,
+) -> Result<(), CliError> {
+    let normalized_label = label.map(normalize_identity_label).transpose()?;
+    let secret = io.read_secret("Recovery key: ")?;
+    let derived = derive_identity_from_phrase(&secret)?;
+
+    // Check label conflict before hitting the API (matching packages/cli).
+    if let Some(ref lbl) = normalized_label {
+        let existing = env.key_store.read_index(global.target)?;
+        if existing.identities.iter().any(|entry| {
+            entry.signing_fingerprint != derived.signing_fingerprint
+                && entry.label.as_deref() == Some(lbl.as_str())
+        }) {
+            return Err(CliError::Runtime(format!(
+                "label '{lbl}' is already used by another identity on {}",
+                global.target
+            )));
+        }
+    }
+
+    let api_origin = resolve_api_origin(global).to_owned();
+    let user_id =
+        with_authenticated_session(env, &api_origin, &derived, None, io, |_client, auth| {
+            Ok(auth.session.user_id.clone())
+        })?;
+
+    let saved = SavedIdentity {
+        signing_fingerprint: derived.signing_fingerprint.clone(),
+        user_id: user_id.clone(),
+        label: normalized_label.clone(),
+    };
+    let _ = env
+        .key_store
+        .save_identity(global.target, saved, &derived.normalized_phrase)?;
+
+    let label_note = normalized_label
+        .as_deref()
+        .map_or_else(String::new, |l| format!(" ({l})"));
+    io.write_stdout_line(&printable(&format!(
+        "Saved {} identity {}{} for user {} in {}.",
+        global.target,
+        short_fingerprint(&derived.signing_fingerprint),
+        label_note,
+        user_id,
+        env.key_store.label()
+    )))?;
+    Ok(())
+}
+
+/// `tearleads identities [--env <target>]`.
+///
+/// # Errors
+/// Returns [`CliError`] on Keychain read or output failure.
+pub(crate) fn run_identities<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
+    env: &CliEnv<K, F>,
+    global: &GlobalOptions,
+    io: &mut I,
+) -> Result<(), CliError> {
+    let idx = env.key_store.read_index(global.target)?;
+    if idx.identities.is_empty() {
+        io.write_stdout_line(&format!(
+            "No {} identities are saved in {}.",
+            global.target,
+            env.key_store.label()
+        ))?;
+        return Ok(());
+    }
+    for entry in &idx.identities {
+        let marker = if idx.active.as_deref() == Some(entry.signing_fingerprint.as_str()) {
+            "*"
+        } else {
+            " "
+        };
+        let label_part = entry
+            .label
+            .as_deref()
+            .map_or_else(String::new, |l| format!("  {l}"));
+        io.write_stdout_line(&printable(&format!(
+            "{marker} {}  {}{}",
+            short_fingerprint(&entry.signing_fingerprint),
+            entry.user_id,
+            label_part
+        )))?;
+    }
+    Ok(())
+}
+
+/// `tearleads switch <identity> [--env <target>]`.
+///
+/// # Errors
+/// Returns [`CliError`] if the selector is unknown/ambiguous or Keychain write fails.
+pub(crate) fn run_switch<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
+    env: &CliEnv<K, F>,
+    global: &GlobalOptions,
+    selector: &str,
+    io: &mut I,
+) -> Result<(), CliError> {
+    let chosen = env.key_store.switch_active(global.target, selector)?;
+    let label_note = chosen
+        .label
+        .as_deref()
+        .map_or_else(String::new, |l| format!(" ({l})"));
+    io.write_stdout_line(&printable(&format!(
+        "Switched active {} identity to {}{} ({}).",
+        global.target,
+        short_fingerprint(&chosen.signing_fingerprint),
+        label_note,
+        chosen.user_id
+    )))?;
+    Ok(())
+}
+
+/// `tearleads logout [<identity> | --all] [--env <target>]`.
+///
+/// Removes the recovery key(s) from OS Keychain AND clears their lock-guarded
+/// local encrypted stores.
+///
+/// # Errors
+/// Returns [`CliError`] on unresolved selector, Keychain failure, or store busy.
+pub(crate) fn run_logout<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
+    env: &CliEnv<K, F>,
+    global: &GlobalOptions,
+    selector: Option<&str>,
+    all: bool,
+    io: &mut I,
+) -> Result<(), CliError> {
+    if all {
+        // Clear lock-guarded local stores FIRST so a busy store aborts before
+        // deleting Keychain recovery keys.
+        let removed_stores = match env.data_dir {
+            Some(ref dir) => clear_target_stores(dir, global.target)?,
+            None => 0,
+        };
+        let removed_keys = env.key_store.remove_all(global.target)?;
+        io.write_stdout_line(&format!(
+            "Removed {removed_keys} saved {} identit{} and {removed_stores} local store(s).",
+            global.target,
+            if removed_keys == 1 { "y" } else { "ies" }
+        ))?;
+        return Ok(());
+    }
+
+    let effective_selector = selector.or(global.identity.as_deref());
+    let chosen = env
+        .key_store
+        .resolve_identity(global.target, effective_selector)?;
+
+    if let Some(ref data_dir) = env.data_dir {
+        let loc = store_location(data_dir, global.target, &chosen.signing_fingerprint)?;
+        let _ = clear_store(&loc)?;
+    }
+    let _ = env
+        .key_store
+        .remove_identity(global.target, &chosen.signing_fingerprint)?;
+
+    io.write_stdout_line(&printable(&format!(
+        "Logged out {} identity {} from {}.",
+        global.target,
+        short_fingerprint(&chosen.signing_fingerprint),
+        env.key_store.label()
+    )))?;
+    Ok(())
+}

@@ -1,0 +1,149 @@
+//! Typed argument data structures for the native `tearleads` CLI.
+
+use std::path::PathBuf;
+
+use tearleads_host::targets::TargetName;
+
+/// Global flags accepted across Tearleads CLI subcommands.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct GlobalOptions {
+    /// Deployment target (`production`, `staging`, `development`).
+    pub(crate) target: TargetName,
+    /// Optional saved identity selector (label or unique `>= 4`-char hex prefix).
+    pub(crate) identity: Option<String>,
+    /// Optional explicit API origin override (requires `--key-stdin`).
+    pub(crate) api_url: Option<String>,
+    /// Read a one-time recovery key from stdin instead of OS Keychain.
+    pub(crate) key_stdin: bool,
+    /// Optional organization filter (`--org <id>`).
+    pub(crate) org: Option<String>,
+}
+
+impl Default for GlobalOptions {
+    fn default() -> Self {
+        Self {
+            target: TargetName::Production,
+            identity: None,
+            api_url: None,
+            key_stdin: false,
+            org: None,
+        }
+    }
+}
+
+/// Sub-action for `tearleads storage <action>`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum StorageAction {
+    /// Print target data directory path.
+    Path,
+    /// Print SQLite and blob inventory for each saved store.
+    Status,
+    /// Remove local encrypted data stores for `--env` under `StoreLock`.
+    Clear,
+}
+
+/// Sub-action for `tearleads fs <action>`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum FsCommand {
+    /// List entries inside a VFS directory (defaults to `/`).
+    Ls {
+        /// Absolute VFS path.
+        path: String,
+    },
+    /// Inspect POSIX attributes of a VFS node.
+    Stat {
+        /// Absolute VFS path.
+        path: String,
+    },
+    /// Stream file or decrypted attachment bytes to stdout.
+    Cat {
+        /// Absolute VFS file path.
+        path: String,
+    },
+    /// Print recursive indented directory tree (defaults to `/`).
+    Tree {
+        /// Absolute VFS root path.
+        path: String,
+    },
+    /// Export a VFS subtree safely onto the host filesystem (`0700`/`0600`).
+    Export {
+        /// Source VFS directory path.
+        vfs_path: String,
+        /// Destination host directory path.
+        dest_dir: PathBuf,
+    },
+    /// Update an existing server-bound Markdown note in place from stdin.
+    UpdateNote {
+        /// Target VFS folder path.
+        folder_path: String,
+        /// Target note filename (e.g. `Daily Log.md`).
+        file_name: String,
+    },
+}
+
+/// Parsed CLI subcommand and its specific flags/operands.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Command {
+    /// Print usage text.
+    Help,
+    /// Print binary version.
+    Version,
+    /// Authenticate a recovery key and save it to OS Keychain.
+    Login {
+        /// Optional human-friendly local label (`--label`).
+        label: Option<String>,
+    },
+    /// List saved identities for `--env`.
+    Identities,
+    /// Switch active saved identity for `--env`.
+    Switch {
+        /// Exact label or unique `>= 4`-char hex fingerprint prefix.
+        selector: String,
+    },
+    /// Remove one saved identity (or `--all`) and its local store.
+    Logout {
+        /// Optional explicit selector (defaults to active identity).
+        selector: Option<String>,
+        /// Remove every saved identity for `--env`.
+        all: bool,
+    },
+    /// Authenticate and print signed-in user ID, fingerprint, and organization.
+    Whoami,
+    /// Authenticate and list organization memberships.
+    Orgs,
+    /// List cached container folder tree from the local encrypted store.
+    Ls,
+    /// Export local encrypted store as a `.tbu` v19 backup archive.
+    Backup {
+        /// Optional explicit output file path (defaults to manifest filename).
+        output: Option<PathBuf>,
+        /// Exclude attachment blobs from archive.
+        no_blobs: bool,
+        /// Write unencrypted `.tbu` archive instead of prompting for a password.
+        no_password: bool,
+        /// Overwrite existing output file if present.
+        force: bool,
+    },
+    /// Inspect or restore a `.tbu` v19 backup archive.
+    Restore {
+        /// Path to the `.tbu` archive file.
+        archive: PathBuf,
+        /// Inspect header and manifest summary without modifying local storage.
+        inspect: bool,
+        /// Allow replacing existing local store data without interactive prompt.
+        force: bool,
+    },
+    /// Inspect or clear local encrypted storage directories.
+    Storage(StorageAction),
+    /// Interact with the mountable Virtual Filesystem projection.
+    Fs(FsCommand),
+}
+
+/// Fully parsed command invocation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ParsedCli {
+    /// Global options.
+    pub(crate) global: GlobalOptions,
+    /// Command to execute.
+    pub(crate) command: Command,
+}
