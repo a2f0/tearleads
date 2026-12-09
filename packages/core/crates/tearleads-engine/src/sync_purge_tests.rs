@@ -18,11 +18,14 @@ use crate::sync::SyncError;
 use crate::sync::document_pull::{ApplyPulledPageInput, judge_and_apply_pulled_document_page};
 use crate::sync::document_sync_wire::{DocumentSyncPullPageWire, DocumentSyncResponseWire};
 use crate::sync::projections_logs::RecoveredDocumentDeks;
-use crate::sync::purge::verify_and_commit_document_purge_proof;
+use crate::sync::purge::{
+    fetch_document_purge_proof, submit_document_purge, verify_and_commit_document_purge_proof,
+};
 use crate::sync_projections_verify_tests::{
     build_signed_doc_link_bundle, build_signed_root_container_bundle, sign_access_event_fixture,
 };
-use crate::test_support::{TempTestDir, open_chacha_db};
+use crate::sync_transport_tests::{ScriptedHttp, authed_client, json_resp};
+use crate::test_support::{FixedClock, TempTestDir, open_chacha_db};
 
 struct PurgeFixture {
     admin_pub: Vec<u8>,
@@ -303,4 +306,58 @@ fn assert_purged_doc_refuses_pull(db: &mut tearleads_sqlite::NativeSqliteConnect
     )
     .unwrap_err();
     assert!(matches!(pull_err, SyncError::Protocol(_)));
+}
+
+#[test]
+fn fetch_and_submit_document_purge_http_helpers_validate_paths_and_round_trip() {
+    let dir = TempTestDir::new("sync-purge-http");
+    let mut db = open_chacha_db(&dir, "purge-http.db", 0x6b);
+    let clock = FixedClock(1_765_000_000_000);
+    let fix = build_purge_fixture(&mut db);
+    let cp_hash = "a".repeat(64);
+    let mut http = ScriptedHttp::new(vec![
+        json_resp(200, &fix.admin_proof),
+        json_resp(200, &fix.admin_proof),
+    ]);
+    let mut client = authed_client(&mut http, &clock);
+
+    // Invalid path segment / non-hex checkpoint hash MUST fail before HTTP.
+    assert!(matches!(
+        fetch_document_purge_proof(&mut client, "../evil", None),
+        Err(SyncError::Protocol(_))
+    ));
+    assert!(matches!(
+        fetch_document_purge_proof(&mut client, "doc-p", Some("not-hex")),
+        Err(SyncError::Protocol(_))
+    ));
+    assert!(matches!(
+        submit_document_purge(&mut client, "doc/p", &json!({})),
+        Err(SyncError::Protocol(_))
+    ));
+
+    let fetched = fetch_document_purge_proof(&mut client, "doc-p", Some(&cp_hash)).unwrap();
+    assert_eq!(fetched["documentId"], "doc-p");
+    let submitted = submit_document_purge(&mut client, "doc-p", &json!({ "purge": true })).unwrap();
+    let committed = verify_and_commit_document_purge_proof(
+        &mut db,
+        &submitted,
+        "doc-p",
+        "org-p",
+        &fix.admin_pub,
+        &fix.auth_path,
+        None,
+        None,
+        "2026-04-01T00:00:05Z",
+        "notes",
+    )
+    .unwrap();
+    assert_eq!(
+        committed.purge_checkpoint.purge_event_hash,
+        fix.admin_ev_hash
+    );
+    assert_eq!(http.seen.len(), 2);
+    assert!(http.seen[0].url.ends_with(&format!(
+        "/documents/doc-p/purge?documentCheckpointManifestHash={cp_hash}"
+    )));
+    assert!(http.seen[1].url.ends_with("/documents/doc-p/purge"));
 }

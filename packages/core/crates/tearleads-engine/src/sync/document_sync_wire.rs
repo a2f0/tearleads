@@ -62,6 +62,9 @@ fn parse_commit_lsn(resp: &Value) -> Result<(Option<String>, bool), SyncError> {
         }
     };
     let mode = req_str(resp, "commitLsnMode", "document sync response")?;
+    // Per `packages/validators/src/response/authResponse.test.ts`, tracked mode
+    // permits `commitLsn: null` (no write LSN) while any non-null value must be
+    // a valid non-zero PostgreSQL WAL LSN.
     let tracked = match mode {
         "tracked" => {
             if let Some(ref lsn) = commit_lsn {

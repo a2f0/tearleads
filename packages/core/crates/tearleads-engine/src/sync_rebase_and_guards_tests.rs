@@ -428,3 +428,27 @@ fn document_lane_links_and_unlinks_use_server_document_id_when_local_id_differs(
         vec!["ctr-extra".to_owned()]
     );
 }
+
+#[test]
+fn document_verdict_judge_matches_locked_loro_version() {
+    let lock = include_str!("../../../Cargo.lock");
+    let mut lines = lock.lines();
+    let mut loro_version = None;
+    while let Some(line) = lines.next() {
+        if line.trim() == r#"name = "loro""# {
+            if let Some(ver_line) = lines.next() {
+                loro_version = ver_line
+                    .trim()
+                    .strip_prefix("version = \"")
+                    .and_then(|s| s.strip_suffix('"'));
+            }
+            break;
+        }
+    }
+    let version = loro_version.expect("Cargo.lock must contain a resolved loro package version");
+    assert_eq!(
+        crate::sync::document_pull::DOCUMENT_VERDICT_JUDGE,
+        format!("void-rules-8:loro-rs-{version}"),
+        "DOCUMENT_VERDICT_JUDGE must be bumped whenever loro is upgraded in Cargo.lock"
+    );
+}

@@ -182,13 +182,19 @@ enum ContainerFenceDecision {
     },
 }
 
+fn parse_generation_pair(raw: &str) -> Option<(i64, i64)> {
+    let (child_str, parent_str) = raw.split_once(':')?;
+    Some((child_str.parse().ok()?, parent_str.parse().ok()?))
+}
+
 /// Pure transition function governing container fence clearing and receipt
 /// persistence (`ContainerTombstoneRecovery.tla`, matching `restorationReceipt.ts`).
 ///
 /// When `FencedRevoked` observes a persistent already-consumed `restorationId`
 /// (the API keeps returning an older `access_revoked` restoration ID while its
 /// loss row exists), it falls through to the generation-bound `inherited_from`
-/// parent quarantine check instead of staying permanently fenced.
+/// parent quarantine check (`marker_child_gen == generation` and
+/// `parent_gen >= marker_parent_gen`) instead of staying permanently fenced.
 fn evaluate_container_fence(
     state: &ContainerFenceState,
     item_restoration_id: Option<&str>,
@@ -212,7 +218,10 @@ fn evaluate_container_fence(
             if let (Some((marker_pid, marker_pair)), Some((pid, parent_gen))) =
                 (inherited_from.as_ref(), cleared_parent)
                 && marker_pid == pid
-                && *marker_pair == format!("{generation}:{parent_gen}")
+                && let Some((marker_child_gen, marker_parent_gen)) =
+                    parse_generation_pair(marker_pair)
+                && marker_child_gen == *generation
+                && parent_gen >= marker_parent_gen
             {
                 return ContainerFenceDecision::ClearViaParentRestoration {
                     generation: *generation,
@@ -397,10 +406,13 @@ pub(super) fn apply_document_lane_page<S: StoragePort + ?Sized>(
                     .map(String::as_str)
                     .collect();
                 replace_document_container_links(tx, &item.id, &link_refs, now_iso)?;
+                page_discovered.push(item.id.clone());
             }
-            page_discovered.push(item.id.clone());
         }
 
+        // Document-lane unlink tombstones carry `{ containerId, documentId, updatedAt }`
+        // with no `accessEpoch` and are commit-ordered on the requested container lane,
+        // so they unlink that container unconditionally when the document is known locally.
         for tomb in tombstones {
             if find_document_by_server_id(tx, app_kind, &tomb.document_id)?.is_some() {
                 unlink_document_container(tx, &tomb.document_id, &tomb.container_id)?;

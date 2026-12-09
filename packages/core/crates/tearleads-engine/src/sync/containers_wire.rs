@@ -394,13 +394,13 @@ fn parse_document_page(
             .collect::<Result<Vec<_>, _>>()?;
         items.push(ContainerDocumentSummaryWire {
             id: req_str(item, "id", "doc summary")?.to_owned(),
-            current_access_epoch: req_i64(item, "currentAccessEpoch", "doc summary")?,
+            current_access_epoch: req_positive_i64(item, "currentAccessEpoch", "doc summary")?,
             current_access_state_hash: req_str(item, "currentAccessStateHash", "doc summary")?
                 .to_owned(),
             effective_access_level: req_str(item, "effectiveAccessLevel", "doc summary")?
                 .to_owned(),
             linked_container_ids: linked,
-            update_count: req_i64(item, "updateCount", "doc summary")?,
+            update_count: req_non_negative_i64(item, "updateCount", "doc summary")?,
             created_at: req_str(item, "createdAt", "doc summary")?.to_owned(),
             updated_at: req_str(item, "updatedAt", "doc summary")?.to_owned(),
         });
@@ -414,10 +414,10 @@ fn parse_document_page(
             for h in arr {
                 out.push(ContainerDocumentHeadWire {
                     id: req_str(h, "id", "doc head")?.to_owned(),
-                    current_access_epoch: req_i64(h, "currentAccessEpoch", "doc head")?,
+                    current_access_epoch: req_positive_i64(h, "currentAccessEpoch", "doc head")?,
                     current_access_state_hash: req_str(h, "currentAccessStateHash", "doc head")?
                         .to_owned(),
-                    update_count: req_i64(h, "updateCount", "doc head")?,
+                    update_count: req_non_negative_i64(h, "updateCount", "doc head")?,
                 });
             }
             Some(out)
@@ -469,8 +469,16 @@ fn req_bool(val: &Value, field: &str, label: &str) -> Result<bool, SyncError> {
         .ok_or_else(|| SyncError::Protocol(format!("{label} missing {field}")))
 }
 
-fn req_i64(val: &Value, field: &str, label: &str) -> Result<i64, SyncError> {
+fn req_positive_i64(val: &Value, field: &str, label: &str) -> Result<i64, SyncError> {
     val.get(field)
         .and_then(Value::as_i64)
-        .ok_or_else(|| SyncError::Protocol(format!("{label} missing integer {field}")))
+        .filter(|&n| n >= 1)
+        .ok_or_else(|| SyncError::Protocol(format!("{label} missing positive integer {field}")))
+}
+
+fn req_non_negative_i64(val: &Value, field: &str, label: &str) -> Result<i64, SyncError> {
+    val.get(field)
+        .and_then(Value::as_i64)
+        .filter(|&n| n >= 0)
+        .ok_or_else(|| SyncError::Protocol(format!("{label} missing non-negative integer {field}")))
 }

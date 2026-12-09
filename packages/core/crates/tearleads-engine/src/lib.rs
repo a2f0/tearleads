@@ -37,6 +37,8 @@ mod redaction_tests;
 #[cfg(test)]
 mod sync_containers_tests;
 #[cfg(test)]
+mod sync_coverage_tests;
+#[cfg(test)]
 mod sync_crypto_bridges_tests;
 #[cfg(test)]
 mod sync_crypto_tests;

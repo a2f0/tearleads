@@ -9,10 +9,11 @@ use tearleads_client::repos::history::{
     compact_document_history_cas, get_history_checkpoint, list_history_tail_updates,
 };
 use tearleads_client::repos::{RepoError, run_in_savepoint};
+use zeroize::Zeroizing;
 
 use crate::crdt::{
     create_document_with_peer_id, decode_base64, encode_base64, encode_version_vector,
-    export_full_history_snapshot, import_snapshot, import_updates, merge_version_vectors,
+    export_full_history_snapshot, import_snapshot, import_update_slice, merge_version_vectors,
 };
 
 use super::SyncError;
@@ -55,15 +56,12 @@ pub fn reconstruct_document_from_storage<S: StoragePort + ?Sized>(
     let tail_rows = list_history_tail_updates(storage, app_kind, local_id)?;
     let doc = create_document_with_peer_id(peer_id)?;
     if let Some(ref cp) = checkpoint {
-        let bytes = decode_base64(&cp.snapshot)?;
+        let bytes = Zeroizing::new(decode_base64(&cp.snapshot)?);
         import_snapshot(&doc, &bytes)?;
     }
-    if !tail_rows.is_empty() {
-        let mut blobs = Vec::with_capacity(tail_rows.len());
-        for row in &tail_rows {
-            blobs.push(decode_base64(&row.update_data)?);
-        }
-        import_updates(&doc, &blobs)?;
+    for row in &tail_rows {
+        let blob = Zeroizing::new(decode_base64(&row.update_data)?);
+        import_update_slice(&doc, &blob)?;
     }
     Ok(ReconstructedDocumentHistory {
         doc,
@@ -115,16 +113,15 @@ pub fn compact_deferred_tail_cas<S: StoragePort + ?Sized>(
 
     let doc = create_document_with_peer_id(peer_id)?;
     if let Some(ref cp) = checkpoint {
-        let bytes = decode_base64(&cp.snapshot)?;
+        let bytes = Zeroizing::new(decode_base64(&cp.snapshot)?);
         import_snapshot(&doc, &bytes)?;
     }
-    let mut blobs = Vec::with_capacity(settled_rows.len());
     for row in &settled_rows {
-        blobs.push(decode_base64(&row.update_data)?);
+        let blob = Zeroizing::new(decode_base64(&row.update_data)?);
+        import_update_slice(&doc, &blob)?;
     }
-    import_updates(&doc, &blobs)?;
 
-    let snapshot_bytes = export_full_history_snapshot(&doc)?;
+    let snapshot_bytes = Zeroizing::new(export_full_history_snapshot(&doc)?);
     let end_vv = encode_version_vector(&doc);
     let new_cp = DocumentHistoryCheckpoint {
         app_kind: app_kind.to_owned(),

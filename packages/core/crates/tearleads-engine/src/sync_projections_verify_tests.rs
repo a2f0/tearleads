@@ -1,8 +1,10 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use serde_json::{Value, json};
+use tearleads_client::repos::RepoError;
 use tearleads_client::repos::checkpoints::{
-    DocumentPurgeCheckpoint, record_document_purge_checkpoint,
+    AccessManifestCheckpoint, DocumentPurgeCheckpoint, advance_access_manifest_checkpoint,
+    record_document_purge_checkpoint,
 };
 use tearleads_core::canonical::parse_canonical_json;
 use tearleads_core::hash::sha256_bytes;
@@ -360,6 +362,45 @@ fn real_ml_dsa_87_container_and_document_manifest_verification_enforces_purge_fe
     )
     .unwrap_err();
     assert!(matches!(hist_cp_err, SyncError::Protocol(_)));
+    assert_container_checkpoint_rollback_refuses(&mut db, &ctr_bundle, &admin_pub);
+}
+
+fn assert_container_checkpoint_rollback_refuses(
+    db: &mut tearleads_sqlite::NativeSqliteConnection,
+    ctr_bundle: &Value,
+    admin_pub: &[u8],
+) {
+    let _ = advance_access_manifest_checkpoint(
+        db,
+        &AccessManifestCheckpoint {
+            object_kind: "container".to_owned(),
+            organization_id: "org-v1".to_owned(),
+            object_id: "ctr-v1".to_owned(),
+            epoch: 2,
+            manifest_hash: "9".repeat(64),
+            updated_at: "2026-04-01T00:00:04Z".to_owned(),
+        },
+    )
+    .unwrap();
+    let rollback_err = verify_container_manifest_bundle(
+        db,
+        &ContainerBundleVerificationContext {
+            bundle: ctr_bundle,
+            signer_public_key: admin_pub,
+            previous_manifest: None,
+            previous_container_path: None,
+            parent_container_path: None,
+            destination_parent_container_path: None,
+            principal_policies: None,
+            now_iso: "2026-04-01T00:00:05Z",
+            persist_checkpoint: true,
+        },
+    )
+    .unwrap_err();
+    assert!(matches!(
+        rollback_err,
+        SyncError::Repo(RepoError::RollbackDetected { .. })
+    ));
 }
 
 #[test]

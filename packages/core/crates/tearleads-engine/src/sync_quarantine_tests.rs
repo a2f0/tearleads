@@ -427,48 +427,44 @@ fn explicit_delete_cascade_removes_quarantine_parent_markers() {
 }
 
 #[test]
-fn repeated_parent_tombstone_repoints_descendant_markers_for_later_restore() {
+fn repeated_tombstone_and_restore_rerevoke_restore_between_child_crawls_unblock_descendant() {
     let dir = TempTestDir::new("repeat-parent-tomb");
     let mut db = open_chacha_db(&dir, "rep-p.db", 0x69);
     let clock = FixedClock(1_765_000_000_000);
     seed_ctr(&mut db, "ctr-root", None);
     seed_ctr(&mut db, "ctr-child", Some("ctr-root"));
 
-    let r1 = "c".repeat(64);
+    let (r1, r2) = ("c".repeat(64), "d".repeat(64));
     let t = "2026-04-01T00:00:01Z";
     let mut http = ScriptedHttp::new(vec![
+        // 1. Quarantine root (gen 1) -> fences child (1:1).
         tombs_page("root", &[tomb("ctr-root", None, "access_revoked", t)]),
-        tombs_page(
-            "root",
-            &[tomb("ctr-root", None, "deleted", "2026-04-01T00:00:02Z")],
-        ),
-        items_page(
-            "root",
-            &[ctr("ctr-root", None, Some(&r1), "2026-04-01T00:00:03Z")],
-        ),
+        // 2. Repeated tombstone while uncleared -> bumps root to gen 2.
+        tombs_page("root", &[tomb("ctr-root", None, "deleted", t)]),
+        // 3. Restore root at gen 2 via r1 BEFORE child lane is crawled.
+        items_page("root", &[ctr("ctr-root", None, Some(&r1), t)]),
+        // 4. Re-revoke root (gen 3) before child lane is crawled, then restore via r2.
+        tombs_page("root", &[tomb("ctr-root", None, "access_revoked", t)]),
+        items_page("root", &[ctr("ctr-root", None, Some(&r2), t)]),
+        // 5. Child lane finally crawls -> child (1:1) unblocks under root gen 3 >= 1!
         items_page(
             "parent:ctr-root",
-            &[ctr(
-                "ctr-child",
-                Some("ctr-root"),
-                None,
-                "2026-04-01T00:00:04Z",
-            )],
+            &[ctr("ctr-child", Some("ctr-root"), None, t)],
         ),
     ]);
     let mut client = authed_client(&mut http, &clock);
-    let _ = crawl_container_parent_lane(&mut db, &mut client, None, "rev-1", t).unwrap();
-    let _ = crawl_container_parent_lane(&mut db, &mut client, None, "rev-2", t).unwrap();
+    for rev in ["rev-1", "rev-2", "rev-3", "rev-4", "rev-5"] {
+        let _ = crawl_container_parent_lane(&mut db, &mut client, None, rev, t).unwrap();
+    }
     assert_eq!(
         get_container_tombstone(&mut db, "ctr-root")
             .unwrap()
             .unwrap()
             .generation,
-        2
+        3
     );
-    let _ = crawl_container_parent_lane(&mut db, &mut client, None, "rev-3", t).unwrap();
     let out =
-        crawl_container_parent_lane(&mut db, &mut client, Some("ctr-root"), "rev-4", t).unwrap();
+        crawl_container_parent_lane(&mut db, &mut client, Some("ctr-root"), "rev-6", t).unwrap();
     assert_eq!(out.hydrated_container_ids, vec!["ctr-child"]);
     assert!(get_container(&mut db, "ctr-child").unwrap().is_some());
 }
