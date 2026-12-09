@@ -10,10 +10,12 @@ use tearleads_client::repos::attachments::{
 };
 use tearleads_client::repos::containers::ContainerRecord;
 use tearleads_client::repos::documents::{DocumentProjectionRecord, get_document};
+use tearleads_core::hash::sha256_bytes;
 use tearleads_engine::crdt::document_shape::{
     RawFieldValue, list_document_attachments, list_document_rows, read_document_kind,
     read_document_text, read_raw_structured_fields,
 };
+use tearleads_engine::sync::hex_lower;
 use tearleads_engine::sync::tail_settlement::reconstruct_document_from_storage;
 
 use crate::error::HostError;
@@ -27,8 +29,23 @@ const DIR_MODE_RO: u32 = 0o040_500;
 const FILE_MODE_RW: u32 = 0o100_600;
 const FILE_MODE_RO: u32 = 0o100_400;
 
-pub(crate) fn short_id(id: &str) -> &str {
-    id.get(..8).unwrap_or(id)
+/// Produces a strictly safe `[A-Za-z0-9_-]` suffix from an untrusted entity ID
+/// (falling back to a SHA-256 hex prefix whenever the ID contains unsafe chars
+/// such as `/`, `\`, `.`, or control characters).
+pub(crate) fn safe_id_suffix(id: &str, max_len: usize) -> String {
+    let is_safe = !id.is_empty()
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
+    if is_safe {
+        return id.get(..max_len).unwrap_or(id).to_owned();
+    }
+    let digest = hex_lower(&sha256_bytes(id.as_bytes()));
+    digest.get(..max_len).unwrap_or(&digest).to_owned()
+}
+
+pub(crate) fn short_id(id: &str) -> String {
+    safe_id_suffix(id, 8)
 }
 
 pub(crate) fn container_display_base(container: &ContainerRecord) -> String {
@@ -75,7 +92,7 @@ where
         let key = base.to_ascii_lowercase();
         let id = entity_id(&item).to_owned();
         let candidate = if counts.get(&key).copied().unwrap_or(0) > 1 {
-            disambiguate_name(&base, short_id(&id))
+            disambiguate_name(&base, &short_id(&id))
         } else {
             base
         };
@@ -83,7 +100,7 @@ where
         let final_name = if used.insert(cand_key) {
             candidate
         } else {
-            let full = disambiguate_name(&candidate, &id);
+            let full = disambiguate_name(&candidate, &safe_id_suffix(&id, 16));
             used.insert(full.to_ascii_lowercase());
             full
         };
@@ -128,7 +145,8 @@ pub(crate) fn list_attachment_entries<S: StoragePort + ?Sized>(
             let raw = names_by_slot
                 .get(&proj.slot_id)
                 .map_or(proj.slot_id.as_str(), String::as_str);
-            sanitize_vfs_name(raw, &proj.slot_id)
+            let safe_fb = format!("att-{}", short_id(&proj.slot_id));
+            sanitize_vfs_name(raw, &safe_fb)
         },
         |proj| proj.slot_id.as_str(),
     ))
@@ -151,7 +169,9 @@ pub(crate) fn render_document_bytes<S: StoragePort + ?Sized>(
             } else {
                 let mut out = String::new();
                 for (k, v) in fields {
-                    if let RawFieldValue::String(s) = v {
+                    if let RawFieldValue::String(s) = v
+                        && is_safe_env_key(&k)
+                    {
                         out.push_str(&k);
                         out.push('=');
                         out.push_str(&format_env_value(&s));
@@ -193,8 +213,17 @@ pub(crate) fn render_document_bytes<S: StoragePort + ?Sized>(
     }
 }
 
+fn is_safe_env_key(key: &str) -> bool {
+    let mut bytes = key.bytes();
+    let Some(first) = bytes.next() else {
+        return false;
+    };
+    (first.is_ascii_alphabetic() || first == b'_')
+        && bytes.all(|b| b.is_ascii_alphanumeric() || b == b'_')
+}
+
 fn format_env_value(value: &str) -> String {
-    let needs_quoting = value.contains(['\n', '\r', '"', '\\', '#'])
+    let needs_quoting = value.contains(['\n', '\r', '"', '\'', '$', '`', '\\', '#'])
         || value.starts_with(char::is_whitespace)
         || value.ends_with(char::is_whitespace);
     if !needs_quoting {
@@ -206,6 +235,8 @@ fn format_env_value(value: &str) -> String {
         match ch {
             '\\' => escaped.push_str("\\\\"),
             '"' => escaped.push_str("\\\""),
+            '$' => escaped.push_str("\\$"),
+            '`' => escaped.push_str("\\`"),
             '\n' => escaped.push_str("\\n"),
             '\r' => escaped.push_str("\\r"),
             other => escaped.push(other),

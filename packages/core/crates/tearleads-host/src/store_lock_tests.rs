@@ -66,7 +66,11 @@ fn persistent_account_store_enforces_exclusive_lock_and_lock_loss_guards()
     )?;
     first.assert_lock_held()?;
 
-    // A second concurrent open on the same account fails closed with StoreBusy.
+    // A second concurrent open AND clear_store fail closed with StoreBusy while live.
+    let loc = first.location().cloned().ok_or("missing store location")?;
+    let clear_blocked = crate::disk_paths::clear_store_with_lock_options(&loc, &short_lock_opts());
+    assert!(matches!(clear_blocked, Err(HostError::StoreBusy(_))));
+
     let second = NativeAccountStore::open_persistent_with_lock_options(
         tmp.path(),
         TargetName::Development,
@@ -118,8 +122,12 @@ fn persistent_account_store_enforces_exclusive_lock_and_lock_loss_guards()
     );
     assert!(sql_res.is_err());
 
-    // Closing `first` must NOT delete the other process's lock file!
+    // Closing `first` transitions to Closed (`assert_lock_held` errors, `location` is None)
+    // and must NOT delete the other process's lock file!
     first.close_now();
+    assert!(first.is_closed());
+    assert!(first.location().is_none());
+    assert!(first.assert_lock_held().is_err());
     let remaining = fs::read_to_string(&lock_path)?;
     assert!(remaining.contains("stolen-token"));
     Ok(())
@@ -271,26 +279,6 @@ fn ts_cli_storage_keys_index_and_encrypted_blob_parity() -> Result<(), Box<dyn s
         decoded
     );
 
-    // Corrupted index containing duplicate fingerprints or duplicate labels fails closed.
-    let dup_fp = crate::identity_index::encode_identity_index(
-        &crate::identity_index::TargetIdentityIndex {
-            active: Some(fp.to_owned()),
-            identities: vec![
-                crate::identity_index::SavedIdentity {
-                    signing_fingerprint: fp.to_owned(),
-                    user_id: "usr-1".to_owned(),
-                    label: Some("a".to_owned()),
-                },
-                crate::identity_index::SavedIdentity {
-                    signing_fingerprint: fp.to_owned(),
-                    user_id: "usr-2".to_owned(),
-                    label: Some("b".to_owned()),
-                },
-            ],
-        },
-    )?;
-    assert!(crate::identity_index::decode_identity_index(&dup_fp).is_err());
-
     // Plant a real TS-encrypted v2 blob file into a persistent NativeAccountStore
     // directory and verify Rust decrypts it byte-for-byte (proving namespace parity).
     let ts_ciphertext_b64 = "dGVhcmxlYWRzLmxvY2FsLWJsb2Itc3RvcmUuZW5jcnlwdGVkLnYyAAAAvXsiY2h1bmtDb3VudCI6MSwiY2h1bmtTaXplIjo1MjQyODgwLCJjaXBoZXIiOiJhZXMtMjU2LWdjbSIsImZvcm1hdCI6InRlYXJsZWFkcy5sb2NhbC1ibG9iLXN0b3JlLmVuY3J5cHRlZCIsIml2IjoiOVZ5L0FTU1JXNGFhWVRtRyIsImtleURlcml2YXRpb24iOm51bGwsInBsYWludGV4dEJ5dGVMZW5ndGgiOjE3LCJ2ZXJzaW9uIjoyfc5jc38MYr+KL+HM+C7gbRsPa+hatEPdxBmXZyXjceDnwA==";
@@ -312,5 +300,45 @@ fn ts_cli_storage_keys_index_and_encrypted_blob_parity() -> Result<(), Box<dyn s
     let plain = acct.blobs_mut().read_blob("att/slot-1")?;
     assert_eq!(plain.as_deref(), Some(b"hello from ts cli".as_slice()));
     acct.close_now();
+    Ok(())
+}
+
+#[test]
+fn identity_index_rejects_duplicates_and_empty_user_id() -> Result<(), Box<dyn std::error::Error>> {
+    let fp = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    let dup_fp = crate::identity_index::encode_identity_index(
+        &crate::identity_index::TargetIdentityIndex {
+            active: Some(fp.to_owned()),
+            identities: vec![
+                crate::identity_index::SavedIdentity {
+                    signing_fingerprint: fp.to_owned(),
+                    user_id: "usr-1".to_owned(),
+                    label: Some("a".to_owned()),
+                },
+                crate::identity_index::SavedIdentity {
+                    signing_fingerprint: fp.to_owned(),
+                    user_id: "usr-2".to_owned(),
+                    label: Some("b".to_owned()),
+                },
+            ],
+        },
+    )?;
+    assert!(crate::identity_index::decode_identity_index(&dup_fp).is_err());
+
+    let kc = crate::keychain::MemoryKeychain::new();
+    let store = crate::identity_store::RecoveryKeyStore::new(kc);
+    assert!(
+        store
+            .save_identity(
+                TargetName::Production,
+                crate::identity_index::SavedIdentity {
+                    signing_fingerprint: fp.to_owned(),
+                    user_id: "   ".to_owned(),
+                    label: None,
+                },
+                "secret",
+            )
+            .is_err()
+    );
     Ok(())
 }

@@ -234,7 +234,8 @@ fn vfs_reads_nested_containers_documents_attachments_and_exports_safely()
     let mut env_fields = BTreeMap::new();
     env_fields.insert("API_KEY".to_owned(), Some("sk_live_123".to_owned()));
     env_fields.insert("DB_HOST".to_owned(), Some("db.internal".to_owned()));
-    env_fields.insert("MULTILINE".to_owned(), Some("line1\nline2".to_owned()));
+    env_fields.insert("MULTILINE".to_owned(), Some("line1\n$SECRET".to_owned()));
+    env_fields.insert("BAD\nINJECT".to_owned(), Some("pwn".to_owned()));
     seed_structured_doc(
         &mut acct,
         "doc-env-1",
@@ -263,7 +264,7 @@ fn vfs_reads_nested_containers_documents_attachments_and_exports_safely()
     );
     assert_eq!(
         String::from_utf8(vfs_read_file(db, blobs, &env_file)?)?,
-        "API_KEY=sk_live_123\nDB_HOST=db.internal\nMULTILINE=\"line1\\nline2\"\n"
+        "API_KEY=sk_live_123\nDB_HOST=db.internal\nMULTILINE=\"line1\\n\\$SECRET\"\n"
     );
 
     let contact_bytes = vfs_read_file(db, blobs, "/Work/Alice Lovelace.json")?;

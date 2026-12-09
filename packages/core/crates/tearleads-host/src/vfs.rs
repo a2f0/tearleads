@@ -103,10 +103,7 @@ pub fn parse_vfs_path(path: &str) -> Result<Vec<&str>, HostError> {
 /// (`.md`, `.attachments`) and disambiguation suffixes stay under `NAME_MAX` (255).
 const MAX_SANITIZED_NAME_BYTES: usize = 200;
 
-/// Sanitizes an arbitrary container name, document title, or attachment name into
-/// a safe single path component bounded below POSIX `NAME_MAX`.
-#[must_use]
-pub fn sanitize_vfs_name(raw: &str, fallback: &str) -> String {
+fn sanitize_component_raw(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len().min(MAX_SANITIZED_NAME_BYTES));
     for ch in raw.trim().chars() {
         let mapped = if ch == '/' || ch == '\\' || ch == '\0' || ch.is_control() {
@@ -121,10 +118,29 @@ pub fn sanitize_vfs_name(raw: &str, fallback: &str) -> String {
     }
     let cleaned = out.trim();
     if cleaned.is_empty() || cleaned == "." || cleaned == ".." {
-        fallback.to_owned()
+        String::new()
     } else {
         cleaned.to_owned()
     }
+}
+
+/// Sanitizes an arbitrary container name, document title, or attachment name into
+/// a safe single path component bounded below POSIX `NAME_MAX`.
+///
+/// Guarantees the returned string is NEVER empty, `.`, or `..`, and NEVER
+/// contains `/`, `\`, NUL, or control characters — even if `fallback` itself
+/// is untrusted.
+#[must_use]
+pub fn sanitize_vfs_name(raw: &str, fallback: &str) -> String {
+    let primary = sanitize_component_raw(raw);
+    if !primary.is_empty() {
+        return primary;
+    }
+    let fb = sanitize_component_raw(fallback);
+    if !fb.is_empty() {
+        return fb;
+    }
+    "item".to_owned()
 }
 
 /// Derives a deterministic non-zero inode (`>= 2`) for `(tag, entity_id)`.

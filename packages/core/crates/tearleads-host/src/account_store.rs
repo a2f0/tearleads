@@ -55,6 +55,18 @@ impl BlobStorePort for AccountBlobStore {
     }
 }
 
+/// Closed lifecycle mode for [`NativeAccountStore`] (`Persistent`, `Ephemeral`,
+/// or `Closed`), preventing impossible states such as `location: Some` after close.
+#[derive(Debug)]
+enum AccountStoreMode {
+    Persistent {
+        lock: StoreLock,
+        location: StoreLocation,
+    },
+    Ephemeral,
+    Closed,
+}
+
 /// Complete native encrypted SQLite + encrypted blob store for one Tearleads account.
 ///
 /// For persistent stores, holds the exclusive [`StoreLock`] from before opening
@@ -62,18 +74,22 @@ impl BlobStorePort for AccountBlobStore {
 pub struct NativeAccountStore {
     db: NativeSqliteConnection,
     blobs: AccountBlobStore,
-    lock: Option<StoreLock>,
-    location: Option<StoreLocation>,
+    mode: AccountStoreMode,
     target: TargetName,
     signing_fingerprint: String,
 }
 
 impl fmt::Debug for NativeAccountStore {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let state_tag = match &self.mode {
+            AccountStoreMode::Persistent { .. } => "Persistent",
+            AccountStoreMode::Ephemeral => "Ephemeral",
+            AccountStoreMode::Closed => "Closed",
+        };
         f.debug_struct("NativeAccountStore")
             .field("target", &self.target)
             .field("signing_fingerprint", &self.signing_fingerprint)
-            .field("persistent", &self.location.is_some())
+            .field("state", &state_tag)
             .field("db", &self.db)
             .field("blobs", &self.blobs)
             .finish_non_exhaustive()
@@ -82,12 +98,7 @@ impl fmt::Debug for NativeAccountStore {
 
 impl Drop for NativeAccountStore {
     fn drop(&mut self) {
-        // Close SQLite (including rollback/journal cleanup) BEFORE releasing
-        // the exclusive store lock so the VFS guard remains active until close.
-        self.db.close_now();
-        if let Some(lock) = self.lock.take() {
-            lock.release();
-        }
+        self.close_now();
     }
 }
 
@@ -166,8 +177,7 @@ impl NativeAccountStore {
         Ok(Self {
             db,
             blobs: AccountBlobStore::Disk(blobs),
-            lock: Some(lock),
-            location: Some(location),
+            mode: AccountStoreMode::Persistent { lock, location },
             target,
             signing_fingerprint: signing_fingerprint.to_owned(),
         })
@@ -203,8 +213,7 @@ impl NativeAccountStore {
         Ok(Self {
             db,
             blobs: AccountBlobStore::Memory(blobs),
-            lock: None,
-            location: None,
+            mode: AccountStoreMode::Ephemeral,
             target,
             signing_fingerprint,
         })
@@ -234,10 +243,19 @@ impl NativeAccountStore {
         (&mut self.db, &mut self.blobs)
     }
 
-    /// On-disk [`StoreLocation`], or `None` when opened ephemerally.
+    /// On-disk [`StoreLocation`], or `None` when ephemeral or closed.
     #[must_use]
     pub const fn location(&self) -> Option<&StoreLocation> {
-        self.location.as_ref()
+        match &self.mode {
+            AccountStoreMode::Persistent { location, .. } => Some(location),
+            AccountStoreMode::Ephemeral | AccountStoreMode::Closed => None,
+        }
+    }
+
+    /// Returns `true` after [`Self::close_now`] has closed the store.
+    #[must_use]
+    pub const fn is_closed(&self) -> bool {
+        matches!(self.mode, AccountStoreMode::Closed)
     }
 
     /// Target associated with this account store.
@@ -252,21 +270,33 @@ impl NativeAccountStore {
         &self.signing_fingerprint
     }
 
-    /// Verifies that the exclusive store lock is still held (no-op for ephemeral stores).
+    /// Verifies that the exclusive store lock is still held (`Ok(())` for active
+    /// ephemeral stores; errors when closed or lock was lost).
     ///
     /// # Errors
-    /// Returns [`HostError::StoreBusy`] if another process took over the lock.
+    /// Returns [`HostError::StoreBusy`] if another process took over the lock
+    /// or [`HostError::InvalidInput`] if this store has already been closed.
     pub fn assert_lock_held(&self) -> Result<(), HostError> {
-        if let Some(ref lock) = self.lock {
-            lock.assert_held().map_err(HostError::StoreBusy)?;
+        match &self.mode {
+            AccountStoreMode::Persistent { lock, .. } => {
+                lock.assert_held().map_err(HostError::StoreBusy)
+            }
+            AccountStoreMode::Ephemeral => Ok(()),
+            AccountStoreMode::Closed => Err(HostError::InvalidInput(
+                "account store is closed".to_owned(),
+            )),
         }
-        Ok(())
     }
 
-    /// Explicitly closes SQLite first and then releases the exclusive store lock.
+    /// Explicitly closes SQLite first and then releases the exclusive store lock,
+    /// transitioning the store into the terminal `Closed` state.
     pub fn close_now(&mut self) {
+        // Close SQLite (including rollback/journal cleanup) BEFORE releasing
+        // the exclusive store lock so the VFS guard remains active until close.
         self.db.close_now();
-        if let Some(lock) = self.lock.take() {
+        if let AccountStoreMode::Persistent { lock, .. } =
+            std::mem::replace(&mut self.mode, AccountStoreMode::Closed)
+        {
             lock.release();
         }
     }

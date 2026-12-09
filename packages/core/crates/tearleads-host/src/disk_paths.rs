@@ -7,6 +7,7 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use crate::error::HostError;
+use crate::store_lock::{StoreLock, StoreLockOptions};
 use crate::targets::{TargetName, is_signing_fingerprint};
 
 /// Environment inputs for deterministic data-directory resolution.
@@ -364,12 +365,26 @@ pub fn inspect_store(location: &StoreLocation) -> Result<StoreInventory, HostErr
     })
 }
 
-/// Removes one identity's local store directory if it is a real directory
-/// (never traversing a symlink). Returns `true` if a store was removed.
+/// Removes one identity's local store directory under its exclusive
+/// [`StoreLock`] (matching `packages/cli/src/storage/storageInventory.ts`) so
+/// a live writer finishes before cleanup begins. Returns `true` if removed.
 ///
 /// # Errors
-/// Returns [`HostError`] if the store path is a symlink or deletion fails.
+/// Returns [`HostError::StoreBusy`] if another process holds the store,
+/// [`HostError::InvalidInput`] if the path is a symlink, or [`HostError::Io`].
 pub fn clear_store(location: &StoreLocation) -> Result<bool, HostError> {
+    clear_store_with_lock_options(location, &StoreLockOptions::default())
+}
+
+/// Removes one identity's local store directory under [`StoreLock`] using
+/// explicit [`StoreLockOptions`].
+///
+/// # Errors
+/// Returns [`HostError::StoreBusy`], [`HostError::InvalidInput`], or [`HostError::Io`].
+pub fn clear_store_with_lock_options(
+    location: &StoreLocation,
+    lock_options: &StoreLockOptions,
+) -> Result<bool, HostError> {
     let meta = match fs::symlink_metadata(&location.directory) {
         Ok(m) => m,
         Err(err) if err.kind() == ErrorKind::NotFound => return Ok(false),
@@ -381,20 +396,60 @@ pub fn clear_store(location: &StoreLocation) -> Result<bool, HostError> {
             location.directory.display()
         )));
     }
-    fs::remove_dir_all(&location.directory)?;
+    let lock = match StoreLock::acquire(location.lock_file.clone(), lock_options) {
+        Ok(l) => l,
+        Err(HostError::Io(err)) if err.kind() == ErrorKind::NotFound => return Ok(false),
+        Err(err) => return Err(err),
+    };
+    let lock_name = location.lock_file.file_name();
+    let clear_result = (|| -> Result<(), HostError> {
+        for entry in fs::read_dir(&location.directory)? {
+            let entry = entry?;
+            if lock_name.is_some_and(|n| entry.file_name() == n) {
+                continue;
+            }
+            lock.assert_held().map_err(HostError::StoreBusy)?;
+            let path = entry.path();
+            let entry_meta = fs::symlink_metadata(&path)?;
+            if entry_meta.file_type().is_symlink() || !entry_meta.is_dir() {
+                fs::remove_file(&path)?;
+            } else {
+                fs::remove_dir_all(&path)?;
+            }
+        }
+        Ok(())
+    })();
+    lock.release();
+    clear_result?;
+    // Remove directory only if empty; if another command opened it right after
+    // lock release, its directory stays intact.
+    let _ = fs::remove_dir(&location.directory);
     Ok(true)
 }
 
-/// Removes every valid fingerprint-named store under `(data_dir, target)`,
-/// returning the number of stores deleted.
+/// Removes every valid fingerprint-named store under `(data_dir, target)`
+/// under each store's [`StoreLock`], returning the number of stores deleted.
 ///
 /// # Errors
-/// Returns [`HostError`] on symlink refusal or removal failure.
+/// Returns [`HostError`] on lock contention, symlink refusal, or removal failure.
 pub fn clear_target_stores(data_dir: &Path, target: TargetName) -> Result<usize, HostError> {
+    clear_target_stores_with_lock_options(data_dir, target, &StoreLockOptions::default())
+}
+
+/// Removes every valid fingerprint-named store under `(data_dir, target)` using
+/// explicit [`StoreLockOptions`].
+///
+/// # Errors
+/// Returns [`HostError`] on lock contention, symlink refusal, or removal failure.
+pub fn clear_target_stores_with_lock_options(
+    data_dir: &Path,
+    target: TargetName,
+    lock_options: &StoreLockOptions,
+) -> Result<usize, HostError> {
     let stores = list_stores(data_dir, target)?;
     let mut removed = 0_usize;
     for loc in &stores {
-        if clear_store(loc)? {
+        if clear_store_with_lock_options(loc, lock_options)? {
             removed = removed.saturating_add(1);
         }
     }

@@ -144,8 +144,13 @@ impl NativeWebSocketPort {
                     }
                 }
                 Ok(Message::Pong(_) | Message::Frame(_)) => {}
-                Ok(Message::Close(_))
-                | Err(tungstenite::Error::ConnectionClosed | tungstenite::Error::AlreadyClosed) => {
+                Ok(Message::Close(_)) => {
+                    // Best-effort flush of tungstenite's queued Close reply before drop.
+                    let _ = conn.socket.flush();
+                    self.connection = None;
+                    return Ok(WebSocketPoll::Closed);
+                }
+                Err(tungstenite::Error::ConnectionClosed | tungstenite::Error::AlreadyClosed) => {
                     self.connection = None;
                     return Ok(WebSocketPoll::Closed);
                 }

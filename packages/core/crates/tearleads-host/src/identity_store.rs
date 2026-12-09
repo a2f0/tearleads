@@ -63,6 +63,11 @@ impl<K: KeychainBackend> RecoveryKeyStore<K> {
                 "signingFingerprint must be 64 lowercase hex characters".to_owned(),
             ));
         }
+        if identity.user_id.trim().is_empty() {
+            return Err(HostError::InvalidInput(
+                "userId must be non-empty".to_owned(),
+            ));
+        }
         let mut idx = self.read_index(target)?;
         let normalized_label = match &identity.label {
             Some(lbl) => {
@@ -180,11 +185,10 @@ impl<K: KeychainBackend> RecoveryKeyStore<K> {
                 "signingFingerprint must be 64 lowercase hex characters".to_owned(),
             ));
         }
-        // Validate the saved identity index BEFORE deleting the secret so a
-        // corrupted index fails closed without stranding or losing key material.
+        // Validate and update the saved identity index BEFORE deleting the
+        // secret so a failed index update never leaves a dangling index entry
+        // pointing at an already-deleted recovery key.
         let mut idx = self.read_index(target)?;
-        let account = format!("{}:{signing_fingerprint}", target.as_str());
-        let removed_secret = self.backend.delete(RECOVERY_KEY_SERVICE, &account)?;
         let before = idx.identities.len();
         idx.identities
             .retain(|i| i.signing_fingerprint != signing_fingerprint);
@@ -201,6 +205,8 @@ impl<K: KeychainBackend> RecoveryKeyStore<K> {
             self.backend
                 .set(IDENTITIES_SERVICE, target.as_str(), encoded.as_bytes())?;
         }
+        let account = format!("{}:{signing_fingerprint}", target.as_str());
+        let removed_secret = self.backend.delete(RECOVERY_KEY_SERVICE, &account)?;
         Ok(removed_secret || idx.identities.len() < before)
     }
 

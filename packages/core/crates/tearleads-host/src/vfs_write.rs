@@ -6,17 +6,17 @@
 //! server-side access manifests (`container.create` / `POST /documents`). This
 //! module therefore only permits in-place edits of existing, server-bound
 //! (`document_id: Some(...)`) writable Markdown notes, queuing real Loro
-//! updates with [`PartialVersionRange`] ready for `SyncEngine` push.
+//! updates with [`PartialVersionRange`] without advancing
+//! `documents.snapshot_end_version` or altering multi-container links (matching
+//! `SyncEngine::on_local_edit`).
 
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::Path;
 
-use tearleads_client::ports::StoragePort;
+use tearleads_client::ports::{RngPort, StoragePort};
 use tearleads_client::repos::containers::ContainerRecord;
-use tearleads_client::repos::documents::{
-    DocumentRecord, get_document, replace_document_container_links, upsert_document,
-};
+use tearleads_client::repos::documents::{DocumentRecord, get_document};
 use tearleads_client::repos::history::{
     DocumentHistoryUpdate, HistoryUpdateState, PartialVersionRange, append_history_updates,
 };
@@ -29,8 +29,10 @@ use tearleads_engine::crdt::{
 use tearleads_engine::materializer::{
     DocumentMaterializationInput, materialize_document_projections,
 };
+use tearleads_engine::sync::hex_lower;
 use tearleads_engine::sync::tail_settlement::reconstruct_document_from_storage;
 
+use crate::clock_rng::NativeRng;
 use crate::disk_paths::ensure_export_directory;
 use crate::error::HostError;
 use crate::vfs::{
@@ -49,7 +51,7 @@ pub struct VfsWriteOutcome {
     pub file_name: String,
     /// Projected document title materialized into `document_projection`.
     pub title: String,
-    /// Queued outbox update ID persisted in `document_history_updates`.
+    /// Random queued outbox update ID persisted in `document_history_updates`.
     pub queued_update_id: String,
     /// Plaintext byte length written.
     pub byte_length: usize,
@@ -70,9 +72,32 @@ fn validate_single_name(raw: &str, label: &str) -> Result<String, HostError> {
     Ok(trimmed.to_owned())
 }
 
+fn generate_update_uuid() -> Result<String, HostError> {
+    let mut bytes = [0_u8; 16];
+    let mut rng = NativeRng;
+    rng.fill_bytes(&mut bytes)?;
+    if let Some(b6) = bytes.get_mut(6) {
+        *b6 = (*b6 & 0x0f) | 0x40;
+    }
+    if let Some(b8) = bytes.get_mut(8) {
+        *b8 = (*b8 & 0x3f) | 0x80;
+    }
+    let hex = hex_lower(&bytes);
+    Ok(format!(
+        "{}-{}-{}-{}-{}",
+        hex.get(0..8).unwrap_or_default(),
+        hex.get(8..12).unwrap_or_default(),
+        hex.get(12..16).unwrap_or_default(),
+        hex.get(16..20).unwrap_or_default(),
+        hex.get(20..32).unwrap_or_default(),
+    ))
+}
+
 /// Updates an existing, server-bound writable Markdown note inside container
 /// `folder_path`, recording a real incremental Loro CRDT update with
-/// [`PartialVersionRange`] in `document_history_updates` and materializing
+/// [`PartialVersionRange`] in `document_history_updates` (with a CSPRNG UUID v4
+/// `update_id`, leaving `documents.snapshot_end_version` and multi-container
+/// links untouched to match `SyncEngine::on_local_edit`) and materializing
 /// SQLite + FTS5 projections atomically inside one SQLite savepoint.
 ///
 /// Target resolution uses the exact same [`list_container_children`] naming
@@ -88,28 +113,23 @@ fn validate_single_name(raw: &str, label: &str) -> Result<String, HostError> {
 ///   server creation through `SyncEngine`.
 /// - `peer_id` must be non-zero and globally unique to this device writer
 ///   (e.g. derived via `tearleads_engine::crdt::derive_peer_id`).
-/// - `update_id` must be non-empty and unique per queued update.
 ///
 /// # Errors
 /// Returns [`HostError::Vfs`] if the note does not exist, lacks a server
 /// `document_id`, is not a `note`, is read-only (at either container or
-/// document level), or if `peer_id == 0` / `update_id` is empty.
+/// document level), or if `peer_id == 0`.
 pub fn vfs_update_note<S: StoragePort + ?Sized>(
     storage: &mut S,
     folder_path: &str,
     file_name: &str,
     content_utf8: &str,
     peer_id: u64,
-    update_id: &str,
     now_iso: &str,
 ) -> Result<VfsWriteOutcome, HostError> {
     if peer_id == 0 {
         return Err(HostError::Vfs(
             "peer_id must be non-zero and unique to this device writer".to_owned(),
         ));
-    }
-    if update_id.trim().is_empty() {
-        return Err(HostError::Vfs("update_id must be non-empty".to_owned()));
     }
     let clean_name = validate_single_name(file_name, "note file")?;
     let normalized_file = if clean_name.to_ascii_lowercase().ends_with(".md") {
@@ -125,7 +145,7 @@ pub fn vfs_update_note<S: StoragePort + ?Sized>(
         )));
     }
 
-    let (local_id, server_doc_id, mut existing_doc) =
+    let (local_id, server_doc_id, _existing_doc) =
         resolve_existing_server_note(storage, &container, &clean_name, &normalized_file)?;
 
     let doc = reconstruct_document_from_storage(storage, "documents", &local_id, peer_id)?.doc;
@@ -133,10 +153,7 @@ pub fn vfs_update_note<S: StoragePort + ?Sized>(
     set_document_text(&doc, content_utf8)?;
     let delta_bytes = export_updates_since(&doc, Some(&before_vv))?;
     let meta = get_import_blob_metadata(&delta_bytes)?;
-    let snapshot_end_version = encode_version_vector(&doc);
-
-    snapshot_end_version.clone_into(&mut existing_doc.snapshot_end_version);
-    now_iso.clone_into(&mut existing_doc.updated_at);
+    let update_id = generate_update_uuid()?;
 
     let history_row = DocumentHistoryUpdate {
         id: format!("local:{update_id}"),
@@ -145,7 +162,7 @@ pub fn vfs_update_note<S: StoragePort + ?Sized>(
         update_data: encode_base64(&delta_bytes),
         created_at: now_iso.to_owned(),
         state: HistoryUpdateState::QueuedLocal {
-            update_id: update_id.to_owned(),
+            update_id: update_id.clone(),
             partial: Some(PartialVersionRange {
                 start_version_vector: meta.partial_start_version_vector,
                 end_version_vector: meta.partial_end_version_vector,
@@ -155,9 +172,7 @@ pub fn vfs_update_note<S: StoragePort + ?Sized>(
     };
 
     let summary = run_in_savepoint(storage, "vfs_update_note", |tx| {
-        let _ = upsert_document(tx, &existing_doc)?;
         append_history_updates(tx, &[history_row])?;
-        replace_document_container_links(tx, &server_doc_id, &[container.id.as_str()], now_iso)?;
         materialize_document_projections(
             tx,
             &doc,
@@ -185,7 +200,7 @@ pub fn vfs_update_note<S: StoragePort + ?Sized>(
         document_id: server_doc_id,
         file_name: materialized_file,
         title: summary.title,
-        queued_update_id: update_id.to_owned(),
+        queued_update_id: update_id,
         byte_length: content_utf8.len(),
     })
 }
@@ -247,12 +262,13 @@ pub struct VfsExportSummary {
 
 /// Recursively exports a VFS directory subtree at `vfs_path` into `dest_dir`,
 /// creating new directories with `0700` and files with `0600` (without changing
-/// permissions on a pre-existing `dest_dir`), refusing symlinks and never
-/// overwriting pre-existing files.
+/// permissions on a pre-existing `dest_dir`), refusing symlinks, validating
+/// every entry name as a single path component, and never overwriting
+/// pre-existing files.
 ///
 /// # Errors
-/// Returns [`HostError`] on VFS lookup failure, symlink refusal, file collision,
-/// or host I/O error.
+/// Returns [`HostError`] on VFS lookup failure, symlink refusal, unsafe entry
+/// name, file collision, or host I/O error.
 pub fn vfs_export_tree<S: StoragePort + ?Sized, B: BlobStorePort + ?Sized>(
     storage: &mut S,
     blobs: &mut B,
@@ -280,12 +296,13 @@ fn export_dir_recursive<S: StoragePort + ?Sized, B: BlobStorePort + ?Sized>(
     summary.directories_created = summary.directories_created.saturating_add(1);
     let entries = vfs_readdir(storage, vfs_path)?;
     for entry in entries {
+        let safe_name = validate_single_name(&entry.name, "export entry")?;
         let child_vfs = if vfs_path == "/" {
-            format!("/{}", entry.name)
+            format!("/{safe_name}")
         } else {
-            format!("{}/{}", vfs_path.trim_end_matches('/'), entry.name)
+            format!("{}/{safe_name}", vfs_path.trim_end_matches('/'))
         };
-        let child_dest = dest_dir.join(&entry.name);
+        let child_dest = dest_dir.join(&safe_name);
         match entry.attr.kind {
             VfsEntryKind::Directory => {
                 export_dir_recursive(storage, blobs, &child_vfs, &child_dest, summary)?;

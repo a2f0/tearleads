@@ -1,10 +1,13 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::path::PathBuf;
 
 use tearleads_client::repos::attachments::{
     AttachmentBlobProjectionRecord, upsert_attachment_blob_projection,
 };
 use tearleads_client::repos::documents::{
-    DocumentRecord, DocumentSyncFailure, list_document_container_links, upsert_document,
+    DocumentRecord, DocumentSyncFailure, get_document, list_document_container_links,
+    replace_document_container_links, upsert_document,
 };
 use tearleads_client::repos::history::{HistoryUpdateState, list_queued_history_updates};
 use tearleads_engine::blobs::BlobStorePort;
@@ -14,14 +17,15 @@ use crate::account_store::NativeAccountStore;
 use crate::targets::TargetName;
 use crate::vfs::{vfs_read_file, vfs_readdir, vfs_stat};
 use crate::vfs_tests::{FP, NOW, seed_container, seed_structured_doc};
-use crate::vfs_write::vfs_update_note;
+use crate::vfs_write::{vfs_export_tree, vfs_update_note};
 
 #[test]
-fn vfs_update_note_queues_sync_ready_updates_and_enforces_allowlist()
+fn vfs_update_note_queues_sync_ready_updates_preserves_links_and_snapshot_vv()
 -> Result<(), Box<dyn std::error::Error>> {
     let mut acct =
         NativeAccountStore::open_ephemeral(TargetName::Development, FP, 1_700_000_000_000)?;
     seed_container(&mut acct, "ctr-work", None, "Work", "write")?;
+    seed_container(&mut acct, "ctr-other", None, "Other", "write")?;
     seed_container(&mut acct, "ctr-ro", None, "ReadOnly", "read")?;
     let empty_fields = BTreeMap::new();
     seed_structured_doc(
@@ -42,22 +46,39 @@ fn vfs_update_note_queues_sync_ready_updates_and_enforces_allowlist()
         &empty_fields,
         &[],
     )?;
+    replace_document_container_links(
+        acct.db_mut(),
+        "srv-doc-log-1",
+        &["ctr-other", "ctr-work"],
+        NOW,
+    )?;
+    let settled_vv_before = get_document(acct.db_mut(), "documents", "doc-log-1")?
+        .map(|d| d.snapshot_end_version)
+        .ok_or("missing doc row")?;
 
-    // In-place update on an existing server-bound note queues a Loro delta with
-    // PartialVersionRange and updates document_container_projection + projections.
     let updated = vfs_update_note(
         acct.db_mut(),
         "/Work",
         "Daily Log.md",
         "Daily Log\n\nSecond entry.",
         77,
-        "upd-1",
         "2026-04-01T12:05:00.000Z",
     )?;
     assert_eq!(updated.local_id, "doc-log-1");
     assert_eq!(updated.document_id, "srv-doc-log-1");
     assert_eq!(updated.file_name, "Daily Log.md");
     assert_eq!(updated.title, "Daily Log");
+    assert_eq!(updated.queued_update_id.len(), 36);
+
+    // Multi-container links and settled `snapshot_end_version` MUST remain intact.
+    assert_eq!(
+        list_document_container_links(acct.db_mut(), "srv-doc-log-1")?,
+        vec!["ctr-other".to_owned(), "ctr-work".to_owned()]
+    );
+    assert_eq!(
+        get_document(acct.db_mut(), "documents", "doc-log-1")?.map(|d| d.snapshot_end_version),
+        Some(settled_vv_before)
+    );
 
     let queued = list_queued_history_updates(acct.db_mut(), "documents", "doc-log-1")?;
     assert_eq!(queued.len(), 1);
@@ -67,23 +88,17 @@ fn vfs_update_note_queues_sync_ready_updates_and_enforces_allowlist()
             update_id,
             partial: Some(_),
             ..
-        }) if update_id == "upd-1"
+        }) if update_id == &updated.queued_update_id
     ));
-    assert_eq!(
-        list_document_container_links(acct.db_mut(), "srv-doc-log-1")?,
-        vec!["ctr-work".to_owned()]
-    );
 
     let (db, blobs) = acct.split_mut();
     assert_eq!(
         String::from_utf8(vfs_read_file(db, blobs, "/Work/Daily Log.md")?)?,
         "Daily Log\n\nSecond entry."
     );
-
-    // Non-existent notes, zero peer_id, and read-only containers fail closed.
-    assert!(vfs_update_note(db, "/Work", "Missing.md", "nope", 77, "u-miss", NOW).is_err());
-    assert!(vfs_update_note(db, "/ReadOnly", "ReadOnly Note.md", "nope", 77, "u-ro", NOW).is_err());
-    assert!(vfs_update_note(db, "/Work", "Daily Log.md", "nope", 0, "u-zero", NOW).is_err());
+    assert!(vfs_update_note(db, "/Work", "Missing.md", "nope", 77, NOW).is_err());
+    assert!(vfs_update_note(db, "/ReadOnly", "ReadOnly Note.md", "nope", 77, NOW).is_err());
+    assert!(vfs_update_note(db, "/Work", "Daily Log.md", "nope", 0, NOW).is_err());
 
     // Fail-closed allowlist: unknown/empty/"none" access levels must NOT be writable.
     for (id, name, level) in [
@@ -104,9 +119,7 @@ fn vfs_update_note_queues_sync_ready_updates_and_enforces_allowlist()
         let dir_path = format!("/{name}");
         assert!(!vfs_stat(acct.db_mut(), &dir_path)?.writable);
         assert!(!vfs_stat(acct.db_mut(), &format!("{dir_path}/Note.md"))?.writable);
-        assert!(
-            vfs_update_note(acct.db_mut(), &dir_path, "Note.md", "x", 77, "u-bad", NOW).is_err()
-        );
+        assert!(vfs_update_note(acct.db_mut(), &dir_path, "Note.md", "x", 77, NOW).is_err());
     }
     Ok(())
 }
@@ -151,7 +164,6 @@ fn vfs_disambiguates_duplicate_siblings_and_updates_exact_target()
         "Same Title (local-aa).md",
         "Same Title\nUpdated Body A",
         88,
-        "upd-dup-a",
         "2026-04-01T12:10:00.000Z",
     )?;
     assert_eq!(upd.local_id, "local-aaa");
@@ -199,7 +211,7 @@ fn overwrite_doc_meta(
 }
 
 #[test]
-fn vfs_update_note_refuses_unbound_readonly_doc_and_disambiguates_attachments_collision()
+fn vfs_update_note_refuses_unbound_readonly_and_neutralizes_hostile_ids()
 -> Result<(), Box<dyn std::error::Error>> {
     let mut acct =
         NativeAccountStore::open_ephemeral(TargetName::Development, FP, 1_700_000_000_000)?;
@@ -212,9 +224,10 @@ fn vfs_update_note_refuses_unbound_readonly_doc_and_disambiguates_attachments_co
         "admin",
     )?;
     let sha = tearleads_engine::sync::hex_lower(&tearleads_core::hash::sha256_bytes(b"IMG"));
-    let att = DocumentAttachment {
-        slot_id: "slot-1".to_owned(),
-        name: "pic.bin".to_owned(),
+    // Hostile collaborator attachment with path-traversal slot_id and ".." name.
+    let hostile_att = DocumentAttachment {
+        slot_id: "../../escape".to_owned(),
+        name: "..".to_owned(),
         mime_type: None,
         byte_length: 3,
         content_sha256: sha.clone(),
@@ -227,14 +240,23 @@ fn vfs_update_note_refuses_unbound_readonly_doc_and_disambiguates_attachments_co
         "note",
         "Locked Note\nBody",
         &empty_fields,
-        &[att],
+        &[hostile_att],
     )?;
     seed_structured_doc(
         &mut acct,
-        "local-unbound",
+        "../hostile-a",
         "ctr-dup",
         "note",
-        "Unbound Note\nBody",
+        "Clash\nA",
+        &empty_fields,
+        &[],
+    )?;
+    seed_structured_doc(
+        &mut acct,
+        "../hostile-b",
+        "ctr-dup",
+        "note",
+        "Clash\nB",
         &empty_fields,
         &[],
     )?;
@@ -243,7 +265,7 @@ fn vfs_update_note_refuses_unbound_readonly_doc_and_disambiguates_attachments_co
         acct.db_mut(),
         &AttachmentBlobProjectionRecord {
             local_id: "local-ro".to_owned(),
-            slot_id: "slot-1".to_owned(),
+            slot_id: "../../escape".to_owned(),
             blob_id: Some("b-1".to_owned()),
             storage_key: "blob-pic".to_owned(),
             mime_type: None,
@@ -254,19 +276,36 @@ fn vfs_update_note_refuses_unbound_readonly_doc_and_disambiguates_attachments_co
         },
     )?;
 
-    let (db, _) = acct.split_mut();
+    let (db, blobs) = acct.split_mut();
     let entries = vfs_readdir(db, "/Dup")?;
     let unique_names: BTreeSet<&str> = entries.iter().map(|e| e.name.as_str()).collect();
     assert_eq!(unique_names.len(), entries.len());
+    for entry in &entries {
+        assert!(!entry.name.contains('/') && !entry.name.contains(".."));
+    }
 
-    // Document lacking a server `document_id` must NOT be writable via VFS.
-    overwrite_doc_meta(db, "local-unbound", None, "admin")?;
-    assert!(!vfs_stat(db, "/Dup/Unbound Note.md")?.writable);
-    assert!(vfs_update_note(db, "/Dup", "Unbound Note.md", "Blocked", 88, "u-unb", NOW).is_err());
+    // Export the entire container including the hostile slot_id and IDs: must stay inside dest_dir.
+    let mut r = [0_u8; 8];
+    let _ = getrandom::fill(&mut r);
+    let export_root: PathBuf = std::env::temp_dir().join(format!(
+        "tearleads-vfs-hostile-{}",
+        tearleads_engine::sync::hex_lower(&r)
+    ));
+    let summary = vfs_export_tree(db, blobs, "/Dup", &export_root)?;
+    assert_eq!(summary.files_written, 4);
+    let _ = fs::remove_dir_all(&export_root);
 
-    // Read-only document inside a writable container cannot be overwritten.
+    // Unbound and read-only documents cannot be updated via VFS.
+    overwrite_doc_meta(db, "../hostile-a", None, "admin")?;
     overwrite_doc_meta(db, "local-ro", Some("srv-local-ro"), "read")?;
     assert!(!vfs_stat(db, "/Dup/Locked Note.md")?.writable);
-    assert!(vfs_update_note(db, "/Dup", "Locked Note.md", "Blocked", 88, "u3", NOW).is_err());
+    assert!(vfs_update_note(db, "/Dup", "Locked Note.md", "Blocked", 88, NOW).is_err());
+    let unbound_name = vfs_readdir(db, "/Dup")?
+        .into_iter()
+        .find(|e| e.attr.entity_id == "../hostile-a")
+        .map(|e| e.name)
+        .ok_or("missing hostile-a entry")?;
+    assert!(!vfs_stat(db, &format!("/Dup/{unbound_name}"))?.writable);
+    assert!(vfs_update_note(db, "/Dup", &unbound_name, "Blocked", 88, NOW).is_err());
     Ok(())
 }
