@@ -277,6 +277,7 @@ class CoLocatedRustEngineWorkerHostImpl
   ): Promise<CoLocatedRustEngineResultPayload> {
     validateWorkerOpenPolicy({
       blobs: this.options.blobs,
+      deleteBlobs: this.options.deleteBlobs,
       openOptions,
       runtimePeerSeed: this.options.runtimePeerSeed,
       workerState: this.workerState,
@@ -410,9 +411,12 @@ class CoLocatedRustEngineWorkerHostImpl
     await (sameOpenDb && previous.status === "open"
       ? this.options.backend.delete(previous.db)
       : this.deleteReopenedDatabase(targetOptions));
+    const pinnedStaticScopeKey =
+      previous.status !== "disposed" ? previous.pinnedStaticScopeKey : null;
     const purgedExternal = await purgeExternalBlobStore({
       blobs: this.options.blobs,
       deleteBlobs: this.options.deleteBlobs,
+      pinnedStaticScopeKey,
       scopeKey: targetOptions.scopeKey,
     });
     const isStaticStore =
@@ -420,9 +424,7 @@ class CoLocatedRustEngineWorkerHostImpl
       typeof this.options.blobs !== "function";
     const unpinStaticScope =
       !isStaticStore ||
-      (purgedExternal &&
-        previous.status !== "disposed" &&
-        previous.pinnedStaticScopeKey === targetOptions.scopeKey);
+      (purgedExternal && pinnedStaticScopeKey === targetOptions.scopeKey);
     this.workerState = transitionCoLocatedRustEngineWorkerState(
       this.workerState,
       { type: "DELETED", unpinStaticScope },

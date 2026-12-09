@@ -124,6 +124,11 @@ describe("coLocatedRustEngineProtocol request validation", () => {
       {
         id: 9,
         method: "saveDocument",
+        params: { localId: "d1", runtimePeerSeed: "smuggled-seed" },
+      },
+      {
+        id: 9,
+        method: "saveDocument",
         params: {
           attachments: [
             { byteLength: -1, contentSha256: "a", name: "n", slotId: "s" },

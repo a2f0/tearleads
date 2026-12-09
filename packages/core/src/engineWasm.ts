@@ -381,38 +381,64 @@ class EngineWasmHostImpl implements EngineWasmHost {
     throw trapError;
   }
 
+  private freeWasmOrPoison(
+    exp: TearleadsEngineWasmExports,
+    ptr: number,
+    len: number,
+  ): void {
+    if (ptr === 0 || len === 0) {
+      return;
+    }
+    try {
+      exp.tearleads_engine_free(ptr, len);
+    } catch (freeTrap: unknown) {
+      this.dispose();
+      throw freeTrap;
+    }
+  }
+
   private invokeWasmRaw(
     exp: TearleadsEngineWasmExports,
     reqBytes: Uint8Array,
   ): Uint8Array {
     const reqLen = reqBytes.byteLength;
     let reqPtr = 0;
-    let called = false;
+    try {
+      reqPtr = exp.tearleads_engine_alloc(reqLen) >>> 0;
+    } catch (trapError: unknown) {
+      this.handleWasmTrap(exp, 0, reqLen, false, trapError);
+    }
+    if (reqPtr === 0) {
+      throw new Error(
+        `tearleads-engine-wasm failed to allocate ${reqLen} request bytes`,
+      );
+    }
+    try {
+      new Uint8Array(exp.memory.buffer, reqPtr, reqLen).set(reqBytes);
+    } catch (copyError: unknown) {
+      this.freeWasmOrPoison(exp, reqPtr, reqLen);
+      throw copyError;
+    }
     let respPtr: number;
     let respLen: number;
     try {
-      reqPtr = exp.tearleads_engine_alloc(reqLen) >>> 0;
-      if (reqPtr === 0) {
-        throw new Error(
-          `tearleads-engine-wasm failed to allocate ${reqLen} request bytes`,
-        );
-      }
-      new Uint8Array(exp.memory.buffer, reqPtr, reqLen).set(reqBytes);
-      called = true;
       respPtr = exp.tearleads_engine_call(reqPtr, reqLen) >>> 0;
       respLen = exp.tearleads_engine_result_len() >>> 0;
     } catch (trapError: unknown) {
-      this.handleWasmTrap(exp, reqPtr, reqLen, called, trapError);
+      this.handleWasmTrap(exp, reqPtr, reqLen, true, trapError);
     }
+    let respBytes: Uint8Array;
     try {
-      return respPtr === 0 || respLen === 0
-        ? new Uint8Array(0)
-        : new Uint8Array(exp.memory.buffer, respPtr, respLen).slice();
-    } finally {
-      if (respPtr !== 0 && respLen > 0) {
-        exp.tearleads_engine_free(respPtr, respLen);
-      }
+      respBytes =
+        respPtr === 0 || respLen === 0
+          ? new Uint8Array(0)
+          : new Uint8Array(exp.memory.buffer, respPtr, respLen).slice();
+    } catch (readError: unknown) {
+      this.freeWasmOrPoison(exp, respPtr, respLen);
+      throw readError;
     }
+    this.freeWasmOrPoison(exp, respPtr, respLen);
+    return respBytes;
   }
 
   private callJson(

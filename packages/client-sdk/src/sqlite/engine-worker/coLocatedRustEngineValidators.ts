@@ -157,7 +157,7 @@ function isValidSaveDocParams(value: unknown): boolean {
   ) {
     return false;
   }
-  if (!isOptionalNonEmptyString(prop(value, "runtimePeerSeed"))) {
+  if (prop(value, "runtimePeerSeed") !== undefined) {
     return false;
   }
   const fields = prop(value, "fields");

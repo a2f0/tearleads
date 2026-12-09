@@ -66,9 +66,22 @@ export function postWorkerResponseSafely(
   }
 }
 
+function isClearableStaticStore(
+  blobs: unknown,
+): blobs is EngineWasmBlobStore & { clear(): void } {
+  return (
+    blobs !== undefined &&
+    typeof blobs === "object" &&
+    blobs !== null &&
+    "clear" in blobs &&
+    typeof Reflect.get(blobs, "clear") === "function"
+  );
+}
+
 export function validateWorkerOpenPolicy(params: {
   readonly openOptions: CoLocatedEngineOpenOptions;
   readonly blobs: unknown;
+  readonly deleteBlobs: unknown;
   readonly runtimePeerSeed: string | undefined;
   readonly workerState: CoLocatedRustEngineWorkerState;
 }): void {
@@ -76,6 +89,14 @@ export function validateWorkerOpenPolicy(params: {
     if (params.blobs === undefined) {
       throw new Error(
         'Persistent opens require an explicit persistent blobs store or factory (omit blobs only with persistence: "memory").',
+      );
+    }
+    if (
+      params.deleteBlobs === undefined &&
+      !isClearableStaticStore(params.blobs)
+    ) {
+      throw new Error(
+        "Persistent opens with external blobs require a deleteBlobs hook (or a clearable static store) so delete can purge blobs.",
       );
     }
     if (!params.runtimePeerSeed) {
@@ -126,6 +147,7 @@ export async function purgeExternalBlobStore(params: {
   readonly deleteBlobs:
     | ((scopeKey: string) => Promise<void> | void)
     | undefined;
+  readonly pinnedStaticScopeKey: string | null;
   readonly scopeKey: string;
 }): Promise<boolean> {
   if (params.deleteBlobs) {
@@ -133,10 +155,8 @@ export async function purgeExternalBlobStore(params: {
     return true;
   }
   if (
-    params.blobs !== undefined &&
-    typeof params.blobs !== "function" &&
-    "clear" in params.blobs &&
-    typeof params.blobs.clear === "function"
+    params.pinnedStaticScopeKey === params.scopeKey &&
+    isClearableStaticStore(params.blobs)
   ) {
     params.blobs.clear();
     return true;

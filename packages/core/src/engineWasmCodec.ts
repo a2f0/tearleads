@@ -1,4 +1,9 @@
-/** Minimal synchronous SQLite database handle compatible with `sqlite3.wasm` `oo1.DB`. */
+/**
+ * Minimal synchronous SQLite database handle compatible with `sqlite3.wasm`
+ * `oo1.DB`. Adapters serving 64-bit SQLite integers beyond
+ * `Number.MAX_SAFE_INTEGER` must return them as `bigint` (e.g. `sqlite3.wasm`
+ * BigInt support or `bun:sqlite` `{ safeIntegers: true }`).
+ */
 export type EngineWasmBindScalar = string | number | bigint | Uint8Array | null;
 
 export interface EngineWasmSqliteDatabase {
@@ -119,7 +124,12 @@ function encodeWireCell(raw: unknown): WireSqlValue {
     // 74-table schema (which has zero REAL/FLOAT/NUMERIC columns) and `.tbu`
     // JSON semantics. Ad-hoc floating-point expressions (e.g. AVG/julianday)
     // returning whole numbers also normalize to `"i"` and are unsupported here.
-    if (Number.isInteger(raw) && Number.isSafeInteger(raw)) {
+    if (Number.isInteger(raw)) {
+      if (!Number.isSafeInteger(raw)) {
+        throw new Error(
+          `Unsafe integer number in engine-wasm bridge (${String(raw)}); enable BigInt mode on the SQLite adapter`,
+        );
+      }
       return { t: "i", v: String(raw) };
     }
     return { t: "r", v: raw };

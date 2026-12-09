@@ -50,7 +50,7 @@ export type CoLocatedRustEngineRequest =
   | {
       readonly id: number;
       readonly method: "saveDocument";
-      readonly params: EngineWasmSaveDocumentInput;
+      readonly params: Omit<EngineWasmSaveDocumentInput, "runtimePeerSeed">;
     }
   | {
       readonly id: number;
