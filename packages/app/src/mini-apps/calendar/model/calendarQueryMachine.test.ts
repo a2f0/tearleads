@@ -119,4 +119,51 @@ describe("calendarQueryMachine", () => {
       unhydratedDocumentCount: 0,
     });
   });
+
+  test("reuses unchanged sources, items, and range references across background refreshes", () => {
+    const start1 = transitionCalendarQueryState(INITIAL_CALENDAR_QUERY_STATE, {
+      requestId: 1,
+      type: "start",
+    });
+    const ready1 = transitionCalendarQueryState(start1, {
+      items: [SAMPLE_ITEM],
+      range: { rangeEnd: "2026-06-30", rangeStart: "2026-06-01" },
+      requestId: 1,
+      sources: [SAMPLE_SOURCE],
+      type: "succeed",
+      unhydratedDocumentCount: 0,
+    });
+
+    const start2 = transitionCalendarQueryState(ready1, {
+      requestId: 2,
+      type: "start",
+    });
+    const ready2 = transitionCalendarQueryState(start2, {
+      items: [{ ...SAMPLE_ITEM, exdates: [...SAMPLE_ITEM.exdates] }],
+      range: { rangeEnd: "2026-06-30", rangeStart: "2026-06-01" },
+      requestId: 2,
+      sources: [{ ...SAMPLE_SOURCE }],
+      type: "succeed",
+      unhydratedDocumentCount: 0,
+    });
+    expect(ready2.sources).toBe(ready1.sources);
+    expect(ready2.items).toBe(ready1.items);
+    expect(ready2.loadedRange).toBe(ready1.loadedRange);
+
+    const start3 = transitionCalendarQueryState(ready2, {
+      requestId: 3,
+      type: "start",
+    });
+    const ready3 = transitionCalendarQueryState(start3, {
+      items: [{ ...SAMPLE_ITEM, title: "Updated Standup" }],
+      range: { rangeEnd: "2026-06-30", rangeStart: "2026-06-01" },
+      requestId: 3,
+      sources: [{ ...SAMPLE_SOURCE }],
+      type: "succeed",
+      unhydratedDocumentCount: 0,
+    });
+    expect(ready3.sources).toBe(ready2.sources);
+    expect(ready3.items).not.toBe(ready2.items);
+    expect(ready3.items[0]?.title).toBe("Updated Standup");
+  });
 });

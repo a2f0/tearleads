@@ -46,11 +46,13 @@ test("a bound removal stays admitted across non-authority runtime notifications"
     const [operation] = operations;
     if (!operation) throw new Error("Expected a bound removal operation");
     expect(operation.isCurrent()).toBe(true);
+    const initialStore = hook.result.current;
     const version = sdk.runtime.version;
     act(() => {
       sdk.session.setSyncEnabled(false);
     });
     expect(sdk.runtime.version).toBeGreaterThan(version);
+    expect(hook.result.current).toBe(initialStore);
     expect(operation.isCurrent()).toBe(true);
 
     act(() => {

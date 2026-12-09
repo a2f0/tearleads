@@ -313,7 +313,7 @@ export function CalendarSearchResultsView(params: {
   } = params;
   const isPendingDebounce = query.trim() !== effectiveQuery.trim();
   const isInitialLoad =
-    resolvedMatches.length === 0 &&
+    displayed.displayedTotalCount === null &&
     (searchState.status === "searching" || isPendingDebounce);
   const isErrorWithoutResults =
     resolvedMatches.length === 0 && searchState.status === "error";

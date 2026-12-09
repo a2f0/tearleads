@@ -2,7 +2,7 @@ import { isDocumentsAuthorityCurrent } from "@tearleads/app-domain/stores/docume
 import type { ResolvedUserIdentity, Tearleads } from "@tearleads/client-sdk";
 import { toFingerprint } from "@tearleads/crypto";
 import { bytesToBase64 } from "@tearleads/encoding";
-import { useEffect, useMemo } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { useTearleads } from "../../providers/sdk/TearleadsProvider";
 import { useRuntimeScopedMemo } from "../../providers/sdk/useRuntimeScopedMemo";
 import { useDocumentsAuthorityGeneration } from "../documents/useDocumentsAuthorityGeneration";
@@ -68,18 +68,25 @@ export function useContactsStoreForContainer(
     resolveTrashContainerForDocument,
   );
   const store = useContactsStore(runtime);
+  const runtimeRef = useRef(runtime);
+
+  useLayoutEffect(() => {
+    runtimeRef.current = runtime;
+  }, [runtime]);
 
   useEffect(() => {
     store.updateRuntime(runtime);
   }, [store, runtime]);
 
   // Bootstrap and Explorer also refresh this shared store, without removal
-  // ports. Bind this consumer's ports and lifetime to its own action instead.
+  // ports. Bind this consumer's ports and lifetime to its own action instead,
+  // reading the latest runtime through a ref so non-authority runtime
+  // snapshots do not rotate the returned store wrapper on every WS event.
   const authority = useDocumentsAuthorityGeneration();
   const removeContact = useMemo<ContactsStore["removeContact"]>(
     () => (contactId, operation) =>
       store.removeContact(contactId, {
-        runtime,
+        runtime: runtimeRef.current,
         // Trash provisioning can notify the runtime mid-removal; only an
         // authority change (including A -> B -> A) refuses this removal.
         isCurrent: () =>
@@ -87,7 +94,7 @@ export function useContactsStoreForContainer(
           (operation?.isCurrent() ?? true),
         runWhenCurrent: operation?.runWhenCurrent,
       }),
-    [authority, runtime, store, tearleads],
+    [authority, store, tearleads],
   );
   return useMemo(() => ({ ...store, removeContact }), [removeContact, store]);
 }
@@ -141,9 +148,14 @@ function useContactsRuntime(
 
 function useContactsStore(runtime: ContactsRuntime): ContactsStore {
   const tearleads = useTearleads();
+  const domainScope = runtime.documents.state.domainScope;
+  const runtimeRef = useRef(runtime);
+  runtimeRef.current = runtime;
   return useMemo(
-    () => createContactsStore(runtime, tearleads),
-    [runtime, tearleads],
+    () => createContactsStore(runtimeRef.current, tearleads),
+    // getOrCreateContactsStore keys its scoped singleton on domainScope;
+    // subsequent runtime updates flow through store.updateRuntime in useEffect.
+    [domainScope, tearleads],
   );
 }
 
