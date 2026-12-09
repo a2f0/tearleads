@@ -8,6 +8,7 @@ import {
   enforcePrincipalPolicySnapshotCheckpoints,
   verifyPrincipalPolicySnapshots,
 } from "../../../../test/helpers/data/principalPolicySnapshotVerification";
+import { createTestTrustedUserIdentity } from "../../../../test/helpers/data/trustedUserIdentity";
 import { KeyingCheckpointRepository } from "../../persistence/keyingCheckpoints/keyingCheckpointRepository";
 import {
   openPrincipalPolicyBundleReader,
@@ -28,7 +29,16 @@ test("snapshot signer fingerprint mismatch is typed integrity evidence", async (
       snapshots: [fixture.admin],
       resolveUserKey: async (userId) => {
         const identity = await fixture.resolveUserKey(userId);
-        return identity ? { ...identity, signingPublicKey: wrongKey } : null;
+        return identity
+          ? createTestTrustedUserIdentity({
+              encapsulationKeyFingerprint: identity.encapsulationKeyFingerprint,
+              encapsulationPublicKey: identity.encapsulationPublicKey,
+              identityTrustDomain: identity.identityTrustDomain,
+              signingKeyFingerprint: identity.signingKeyFingerprint,
+              signingPublicKey: wrongKey,
+              userId: identity.userId,
+            })
+          : null;
       },
     }),
   ).rejects.toMatchObject({ code: "signer_mismatch" });
@@ -53,7 +63,17 @@ test("cached bundle signer mismatch remains typed through projection verificatio
         references: [principalPolicyHead(fixture.adminBundle)],
         resolveUserKey: async (userId) => {
           const identity = await fixture.resolveUserKey(userId);
-          return identity ? { ...identity, signingPublicKey: wrongKey } : null;
+          return identity
+            ? createTestTrustedUserIdentity({
+                encapsulationKeyFingerprint:
+                  identity.encapsulationKeyFingerprint,
+                encapsulationPublicKey: identity.encapsulationPublicKey,
+                identityTrustDomain: identity.identityTrustDomain,
+                signingKeyFingerprint: identity.signingKeyFingerprint,
+                signingPublicKey: wrongKey,
+                userId: identity.userId,
+              })
+            : null;
         },
       }),
     ).rejects.toMatchObject({ code: "signer_mismatch" });
