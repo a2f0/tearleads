@@ -16,6 +16,7 @@ import { listProxiedApiRequests } from "../msw/server";
 import { waitForCondition } from "../waitForCondition";
 import {
   getPaneRoot,
+  getPaneUserId,
   interact,
   PRINCIPAL_RECOVERY_SETTLE_TIMEOUT_MS,
   renderDualPane,
@@ -51,18 +52,42 @@ export async function renderSeededDemo(): Promise<{
   const leftPane = getPaneRoot(view, "left");
   const rightPane = getPaneRoot(view, "right");
   await waitForDualPaneProvisioning(leftPane, rightPane);
-  // Both panes recover paged policies before writing their peer memberships.
-  // Wait for both membership commits before draining their follow-up sync.
+  const leftUserId = getPaneUserId(leftPane);
+  const rightUserId = getPaneUserId(rightPane);
+  // Both panes recover paged policies before writing their peer memberships
+  // (PUT .../policy-commit) and binding each peer's roster profile document
+  // (PUT /organizations/:personalOrgId/roster/:peerUserId). Wait for both
+  // phases on both panes before draining follow-up sync so DemoPeerRosterSeeder
+  // has settled and cannot fire mid-test on a retry timer.
   await waitForCondition(
-    () =>
-      listProxiedApiRequests()
-        .slice(startIndex)
-        .filter(
-          (request) =>
-            request.method === "PUT" &&
-            request.status === 200 &&
-            new URL(request.url).pathname.endsWith("/policy-commit"),
-        ).length >= 2,
+    () => {
+      const leftOrgId = runtimes.left?.session.defaultOrganizationId;
+      const rightOrgId = runtimes.right?.session.defaultOrganizationId;
+      if (!leftOrgId || !rightOrgId) {
+        return false;
+      }
+      const requests = listProxiedApiRequests().slice(startIndex);
+      const commits = requests.filter(
+        (request) =>
+          request.method === "PUT" &&
+          request.status === 200 &&
+          new URL(request.url).pathname.endsWith("/policy-commit"),
+      ).length;
+      const peerRosterPaths = new Set(
+        requests
+          .filter(
+            (request) => request.method === "PUT" && request.status === 200,
+          )
+          .map((request) => new URL(request.url).pathname),
+      );
+      return (
+        commits >= 2 &&
+        peerRosterPaths.has(
+          `/organizations/${leftOrgId}/roster/${rightUserId}`,
+        ) &&
+        peerRosterPaths.has(`/organizations/${rightOrgId}/roster/${leftUserId}`)
+      );
+    },
     "Demo peer roster seeding did not finish.",
     30_000,
   );
