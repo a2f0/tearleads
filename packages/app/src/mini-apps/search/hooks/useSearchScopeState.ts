@@ -356,6 +356,9 @@ export function useSearchScopeState() {
 
   return {
     ...actions,
+    allowEmptyQuery: state.allowEmptyQuery,
+    canClear: state.canClear,
+    clearQuery: state.clearQuery,
     containersReady: folders.containersReady,
     currentFolderName: derived.currentFolderName,
     currentOrganizationId: folders.currentOrganizationId,
@@ -364,6 +367,7 @@ export function useSearchScopeState() {
     domainScope: folders.domainScope,
     effectiveQuery: state.effectiveQuery,
     folderOptions: folders.folderOptions,
+    hasActiveSearch: state.hasActiveSearch,
     historyEntryKey,
     includeSubfolders: state.scopeState.includeSubfolders,
     includeTrash: state.scopeState.includeTrash,
@@ -378,6 +382,7 @@ export function useSearchScopeState() {
     setDocumentKindFilter: state.setDocumentKindFilter,
     setQuery: state.setQuery,
     sort: state.sort,
+    submitQuery: state.submitQuery,
     toggleSort,
     visibleForeignSystemContainerNames:
       folders.visibleForeignSystemContainerNames,

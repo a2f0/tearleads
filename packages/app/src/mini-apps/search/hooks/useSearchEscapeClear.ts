@@ -25,25 +25,22 @@ function isClearQueryEscape(event: KeyboardEvent<HTMLElement>): boolean {
 }
 
 /**
- * Escape clears the query from anywhere in the Search panel, such as a focused
- * result, not only from the search box, unless a menu or header control
+ * Escape clears the active search from anywhere in the Search panel, such as a
+ * focused result, not only from the search box, unless a menu or header control
  * already used it. Clearing unmounts the results, so focus returns to the
  * search box. Spread `panelProps` on the panel and pass `queryInputRef` to the
  * search box.
  */
-export function useSearchEscapeClear(
-  query: string,
-  setQuery: (value: string) => void,
-) {
+export function useSearchEscapeClear(canClear: boolean, onClear: () => void) {
   const queryInputRef = useRef<HTMLInputElement | null>(null);
   const panelProps: Pick<HTMLAttributes<HTMLElement>, "onKeyDown"> = {
     onKeyDown: (event) => {
-      if (query.length === 0 || !isClearQueryEscape(event)) {
+      if (!canClear || !isClearQueryEscape(event)) {
         return;
       }
       event.preventDefault();
       event.stopPropagation();
-      setQuery("");
+      onClear();
       queryInputRef.current?.focus();
     },
   };

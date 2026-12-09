@@ -29,6 +29,13 @@ export interface DocumentSearchSort {
 }
 
 export interface DocumentSearchInput {
+  /**
+   * When true and `query` is blank (empty or whitespace-only), return all
+   * visible hydrated items matching `scope`, `itemKinds`, and `documentKinds`
+   * instead of returning an empty result. Non-blank queries that yield no
+   * searchable tokens (such as punctuation-only input) still return no matches.
+   */
+  readonly allowEmptyQuery?: boolean | undefined;
   readonly currentOrganizationId?: string | null | undefined;
   readonly documentKinds?: ReadonlyArray<StoredDocumentKind> | undefined;
   /**

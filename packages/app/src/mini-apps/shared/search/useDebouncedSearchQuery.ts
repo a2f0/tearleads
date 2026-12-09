@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
-const SEARCH_DEBOUNCE_MS = 130;
+export const SEARCH_DEBOUNCE_MS = 130;
 
 /**
  * The query a search box shows (`query`) and the one a search runs

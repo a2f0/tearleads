@@ -23,11 +23,14 @@ import type { SearchScopeModel } from "./useSearchScopeState";
 
 export interface SearchModel {
   readonly backfillState: DocumentIndexState;
+  readonly canClear: boolean;
+  readonly clearQuery: () => void;
   readonly currentFolderName: string | null;
   readonly documentAvatarSource: DocumentAvatarSource;
   readonly documentKindFilter: string;
   readonly effectiveQuery: string;
   readonly folderOptions: ReadonlyArray<ContainerSelectOption>;
+  readonly hasActiveSearch: boolean;
   readonly includeSubfolders: boolean;
   readonly includeTrash: boolean;
   readonly nodesById: ReadonlyMap<string, ContainerNode>;
@@ -46,50 +49,12 @@ export interface SearchModel {
   readonly setScopeKind: (kind: "folder" | "global") => void;
   readonly setSelectedFolderId: (containerId: string) => void;
   readonly sort: DocumentSearchSort;
+  readonly submitQuery: () => void;
   readonly toggleSort: (key: DocumentSearchSortKey) => void;
 }
 
-export function useSearchModel(params: {
-  readonly getScrollTop?: (() => number) | undefined;
-  readonly limit: number;
-  readonly offset: number;
-  readonly scope: SearchScopeModel;
-  readonly scrollTop?: number | undefined;
-}): SearchModel {
-  const { scope } = params;
-  const appData = useTearleadsRuntime();
+function useSearchExplorerNavigation(persistNow: () => void) {
   const { openMiniApp } = useMiniAppBusActions();
-  const documentQueries = useDomainDocumentQueries(appData);
-  const documentAvatarSource = useDocumentAvatarSource(
-    appData,
-    documentQueries,
-  );
-  const { backfillState, progressRefreshRevision, refreshRevision } =
-    useSearchIndexBackfill();
-  const queryState = useDocumentSearchQuery({
-    containersReady: scope.containersReady,
-    currentOrganizationId: scope.currentOrganizationId,
-    documentKindsFilterList: scope.documentKindsFilterList,
-    effectiveQuery: scope.effectiveQuery,
-    itemKindsFilterList: scope.itemKindsFilterList,
-    createInitialState: () =>
-      createRestoredSearchQueryState(scope.restoredSnapshot),
-    limit: params.limit,
-    offset: params.offset,
-    progressRefreshRevision,
-    refreshRevision,
-    searchScope: scope.searchScope,
-    sort: scope.sort,
-    visibleForeignSystemContainerNames:
-      scope.visibleForeignSystemContainerNames,
-    visibleSystemSlots: scope.visibleSystemSlots,
-  });
-  const { persistNow } = useSearchHistoryPersistence({
-    getScrollTop: params.getScrollTop,
-    queryState,
-    scope,
-    scrollTop: params.scrollTop,
-  });
 
   const openDocument = useCallback(
     (row: DocumentSearchDocumentRow) => {
@@ -113,13 +78,63 @@ export function useSearchModel(params: {
     [openMiniApp, persistNow],
   );
 
+  return { openContainingFolder, openDocument };
+}
+
+export function useSearchModel(params: {
+  readonly getScrollTop?: (() => number) | undefined;
+  readonly limit: number;
+  readonly offset: number;
+  readonly scope: SearchScopeModel;
+  readonly scrollTop?: number | undefined;
+}): SearchModel {
+  const { scope } = params;
+  const appData = useTearleadsRuntime();
+  const documentQueries = useDomainDocumentQueries(appData);
+  const documentAvatarSource = useDocumentAvatarSource(
+    appData,
+    documentQueries,
+  );
+  const { backfillState, progressRefreshRevision, refreshRevision } =
+    useSearchIndexBackfill();
+  const queryState = useDocumentSearchQuery({
+    allowEmptyQuery: scope.allowEmptyQuery,
+    containersReady: scope.containersReady,
+    currentOrganizationId: scope.currentOrganizationId,
+    documentKindsFilterList: scope.documentKindsFilterList,
+    effectiveQuery: scope.effectiveQuery,
+    itemKindsFilterList: scope.itemKindsFilterList,
+    createInitialState: () =>
+      createRestoredSearchQueryState(scope.restoredSnapshot),
+    limit: params.limit,
+    offset: params.offset,
+    progressRefreshRevision,
+    refreshRevision,
+    searchScope: scope.searchScope,
+    sort: scope.sort,
+    visibleForeignSystemContainerNames:
+      scope.visibleForeignSystemContainerNames,
+    visibleSystemSlots: scope.visibleSystemSlots,
+  });
+  const { persistNow } = useSearchHistoryPersistence({
+    getScrollTop: params.getScrollTop,
+    queryState,
+    scope,
+    scrollTop: params.scrollTop,
+  });
+  const { openContainingFolder, openDocument } =
+    useSearchExplorerNavigation(persistNow);
+
   return {
     backfillState,
+    canClear: scope.canClear,
+    clearQuery: scope.clearQuery,
     currentFolderName: scope.currentFolderName,
     documentAvatarSource,
     documentKindFilter: scope.documentKindFilter,
     effectiveQuery: scope.effectiveQuery,
     folderOptions: scope.folderOptions,
+    hasActiveSearch: scope.hasActiveSearch,
     includeSubfolders: scope.includeSubfolders,
     includeTrash: scope.includeTrash,
     nodesById: scope.nodesById,
@@ -138,6 +153,7 @@ export function useSearchModel(params: {
     setScopeKind: scope.setScopeKind,
     setSelectedFolderId: scope.setSelectedFolderId,
     sort: scope.sort,
+    submitQuery: scope.submitQuery,
     toggleSort: scope.toggleSort,
   };
 }
