@@ -23,9 +23,11 @@ const trustedUserIdentities = new WeakSet<object>();
 export interface TrustedUserIdentity {
   readonly [trustedUserIdentityBrand]: true;
   readonly encapsulationKeyFingerprint: string;
+  /** Returns a defensive copy of the validated public key bytes on each read. */
   readonly encapsulationPublicKey: Uint8Array;
   readonly identityTrustDomain: string;
   readonly signingKeyFingerprint: string;
+  /** Returns a defensive copy of the validated public key bytes on each read. */
   readonly signingPublicKey: Uint8Array;
   readonly userId: string;
 }
@@ -233,7 +235,8 @@ export function brandTrustedUserIdentity(
     input.encapsulationPublicKey,
   );
   const signingPublicKey = copyPublicKeyBytes(input.signingPublicKey);
-  const trusted = {
+  const trusted: TrustedUserIdentity = {
+    [trustedUserIdentityBrand]: trustedUserIdentityBrandValue,
     encapsulationKeyFingerprint: input.encapsulationKeyFingerprint,
     identityTrustDomain: input.identityTrustDomain,
     signingKeyFingerprint: input.signingKeyFingerprint,
@@ -253,7 +256,7 @@ export function brandTrustedUserIdentity(
   });
   Object.freeze(trusted);
   trustedUserIdentities.add(trusted);
-  return trusted as TrustedUserIdentity;
+  return trusted;
 }
 
 export function isTrustedUserIdentity(
