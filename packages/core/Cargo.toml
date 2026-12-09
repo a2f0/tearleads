@@ -40,6 +40,7 @@ loro = { version = "1.20.0", default-features = false }
 prost = "0.14"
 prost-build = "0.14"
 protox = "0.9"
+rustix = { version = "1.1", default-features = false, features = ["process", "system"] }
 ryu-js = { version = "1.0.4", default-features = false, features = ["small"] }
 secret-service = { version = "6.0.0", features = ["crypto-rust"] }
 security-framework = "3.7.0"

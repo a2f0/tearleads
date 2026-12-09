@@ -180,9 +180,11 @@ impl<K: KeychainBackend> RecoveryKeyStore<K> {
                 "signingFingerprint must be 64 lowercase hex characters".to_owned(),
             ));
         }
+        // Validate the saved identity index BEFORE deleting the secret so a
+        // corrupted index fails closed without stranding or losing key material.
+        let mut idx = self.read_index(target)?;
         let account = format!("{}:{signing_fingerprint}", target.as_str());
         let removed_secret = self.backend.delete(RECOVERY_KEY_SERVICE, &account)?;
-        let mut idx = self.read_index(target)?;
         let before = idx.identities.len();
         idx.identities
             .retain(|i| i.signing_fingerprint != signing_fingerprint);

@@ -129,6 +129,17 @@ impl DiskBlobStore {
 impl BlobStorePort for DiskBlobStore {
     fn read_blob(&mut self, storage_key: &str) -> Result<Option<Vec<u8>>, BlobError> {
         let path = self.path_for(storage_key)?;
+        let pre_meta = match fs::symlink_metadata(&path) {
+            Ok(m) => m,
+            Err(err) if err.kind() == ErrorKind::NotFound => return Ok(None),
+            Err(err) => return Err(BlobError::Io(err.to_string())),
+        };
+        if pre_meta.file_type().is_symlink() || !pre_meta.is_file() {
+            return Err(BlobError::Io(format!(
+                "refusing to read non-regular blob path {}",
+                path.display()
+            )));
+        }
         let mut file = match open_regular_readonly_nofollow(&path) {
             Ok(f) => f,
             Err(err) if err.kind() == ErrorKind::NotFound => return Ok(None),
@@ -285,7 +296,7 @@ fn open_regular_readonly_nofollow(path: &Path) -> Result<File, std::io::Error> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        opts.custom_flags(libc::O_NOFOLLOW);
+        opts.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
     }
     #[cfg(not(unix))]
     {

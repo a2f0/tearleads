@@ -6,7 +6,7 @@ use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::Path;
 
-use tearleads_client::ports::StoragePort;
+use tearleads_client::ports::{RngPort, StoragePort};
 use tearleads_client::repos::containers::{
     ContainerRecord, list_child_containers, upsert_container,
 };
@@ -27,8 +27,10 @@ use tearleads_engine::crdt::{
 use tearleads_engine::materializer::{
     DocumentMaterializationInput, materialize_document_projections,
 };
+use tearleads_engine::sync::hex_lower;
 use tearleads_engine::sync::tail_settlement::reconstruct_document_from_storage;
 
+use crate::clock_rng::NativeRng;
 use crate::disk_paths::ensure_export_directory;
 use crate::error::HostError;
 use crate::vfs::{
@@ -76,7 +78,11 @@ fn validate_single_name(raw: &str, label: &str) -> Result<String, HostError> {
 /// Target resolution uses the exact same [`list_container_children`] naming
 /// rules as [`crate::vfs::vfs_readdir`], so both plain filenames and
 /// disambiguated sibling filenames (e.g. `Notes (local-aa).md`) update the
-/// exact targeted document without ambiguity.
+/// exact targeted document without ambiguity. Because a note's virtual
+/// filename is derived from its materialized first-line title, writing a new
+/// note whose first line differs from `file_name` materializes under the
+/// title-derived name returned in [`VfsWriteOutcome::file_name`]; callers that
+/// subsequently edit the note should address it by `outcome.file_name`.
 ///
 /// **Peer ID requirement:** `peer_id` must be non-zero and globally unique to
 /// this device/writer (for example derived via
@@ -119,13 +125,8 @@ pub fn vfs_write_note<S: StoragePort + ?Sized>(
         )));
     }
 
-    let (local_id, existing_doc, created) = resolve_note_write_target(
-        storage,
-        &container,
-        &clean_name,
-        &normalized_file,
-        update_id,
-    )?;
+    let (local_id, existing_doc, created) =
+        resolve_note_write_target(storage, &container, &clean_name, &normalized_file)?;
 
     let doc = if created {
         create_document_with_peer_id(peer_id)?
@@ -206,7 +207,6 @@ fn resolve_note_write_target<S: StoragePort + ?Sized>(
     container: &ContainerRecord,
     clean_name: &str,
     normalized_file: &str,
-    update_id: &str,
 ) -> Result<(String, Option<DocumentRecord>, bool), HostError> {
     let children = list_container_children(storage, container)?;
     let matched = children
@@ -231,7 +231,12 @@ fn resolve_note_write_target<S: StoragePort + ?Sized>(
             }
             Ok((doc.local_id, doc_row, false))
         }
-        None => Ok((format!("vfs_note_{update_id}"), None, true)),
+        None => {
+            let mut rand_bytes = [0_u8; 16];
+            let mut rng = NativeRng;
+            rng.fill_bytes(&mut rand_bytes)?;
+            Ok((format!("vfs_note_{}", hex_lower(&rand_bytes)), None, true))
+        }
     }
 }
 

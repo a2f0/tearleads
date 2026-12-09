@@ -173,3 +173,39 @@ fn store_lock_takes_over_stale_lock_and_guards_blob_temp_cleanup()
     lock.release();
     Ok(())
 }
+
+#[test]
+fn store_lock_background_heartbeat_keeps_idle_lock_alive_past_stale_after()
+-> Result<(), Box<dyn std::error::Error>> {
+    let tmp = LockTempDir::new("heartbeat")?;
+    let lock_path = tmp.path().join("lock");
+
+    // Verify OS hostname is real (non-empty and not hardcoded "localhost").
+    let host = crate::store_lock::local_hostname();
+    assert_ne!(host, "");
+
+    let holder_opts = StoreLockOptions {
+        wait: Duration::from_millis(100),
+        stale_after: Duration::from_millis(50),
+        heartbeat: Duration::from_millis(15),
+        hostname: Some("remote-host-a".to_owned()),
+    };
+    let holder = StoreLock::acquire(lock_path.clone(), &holder_opts)?;
+
+    // Sit completely idle (zero assert_held calls) past 2x stale_after.
+    std::thread::sleep(Duration::from_millis(120));
+
+    // A waiter on another host must STILL see the lock as live because the
+    // background heartbeat thread renewed `mtime` continuously.
+    let waiter_opts = StoreLockOptions {
+        wait: Duration::from_millis(40),
+        stale_after: Duration::from_millis(50),
+        heartbeat: Duration::from_millis(15),
+        hostname: Some("remote-host-b".to_owned()),
+    };
+    let contended = StoreLock::acquire(lock_path, &waiter_opts);
+    assert!(matches!(contended, Err(HostError::StoreBusy(_))));
+    holder.assert_held().map_err(HostError::StoreBusy)?;
+    holder.release();
+    Ok(())
+}

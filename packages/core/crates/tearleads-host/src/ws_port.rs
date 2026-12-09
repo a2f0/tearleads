@@ -19,10 +19,14 @@ use crate::targets::{extract_url_origin, is_loopback_host};
 /// Default TCP connect and WebSocket/TLS handshake timeout (`30s`).
 pub const DEFAULT_WS_CONNECT_TIMEOUT_SECS: u64 = 30;
 
+struct ActiveWebSocket {
+    socket: WebSocket<MaybeTlsStream<TcpStream>>,
+    origin: String,
+}
+
 /// Native [`WebSocketPort`] backed by `tungstenite` + OS-native TLS.
 pub struct NativeWebSocketPort {
-    socket: Option<WebSocket<MaybeTlsStream<TcpStream>>>,
-    connected_origin: Option<String>,
+    connection: Option<ActiveWebSocket>,
     connect_timeout: Duration,
 }
 
@@ -37,7 +41,10 @@ impl fmt::Debug for NativeWebSocketPort {
         // Deliberately omit query strings / tickets from Debug output.
         f.debug_struct("NativeWebSocketPort")
             .field("state", &self.state())
-            .field("connected_origin", &self.connected_origin)
+            .field(
+                "connected_origin",
+                &self.connection.as_ref().map(|c| c.origin.as_str()),
+            )
             .field("connect_timeout", &self.connect_timeout)
             .finish_non_exhaustive()
     }
@@ -56,8 +63,7 @@ impl NativeWebSocketPort {
     #[must_use]
     pub const fn with_timeout(connect_timeout: Duration) -> Self {
         Self {
-            socket: None,
-            connected_origin: None,
+            connection: None,
             connect_timeout,
         }
     }
@@ -69,18 +75,18 @@ impl NativeWebSocketPort {
     /// Returns [`PortError::Unavailable`] if disconnected or [`PortError::Io`]
     /// on fatal write failure.
     pub fn flush(&mut self) -> Result<(), PortError> {
-        let Some(socket) = self.socket.as_mut() else {
+        let Some(conn) = self.connection.as_mut() else {
             return Err(PortError::Unavailable("WebSocket is not open".to_owned()));
         };
-        match socket.flush() {
+        match conn.socket.flush() {
             Ok(()) => Ok(()),
             Err(tungstenite::Error::Io(err)) if err.kind() == ErrorKind::WouldBlock => Ok(()),
             Err(tungstenite::Error::ConnectionClosed | tungstenite::Error::AlreadyClosed) => {
-                self.drop_socket();
+                self.connection = None;
                 Err(PortError::Io("WebSocket closed during flush".to_owned()))
             }
             Err(err) => {
-                self.drop_socket();
+                self.connection = None;
                 Err(PortError::Io(format!("WebSocket flush failed: {err}")))
             }
         }
@@ -88,10 +94,10 @@ impl NativeWebSocketPort {
 
     /// Non-blocking poll for the next incoming data frame (`Text` or `Binary`).
     ///
-    /// Drains any pending buffered writes, automatically responds to `Ping`
-    /// frames with `Pong` (preserving the socket across `WouldBlock`),
-    /// transitions to [`WebSocketState::Closed`] on `Close`, and returns
-    /// `Ok(None)` when no frame is currently buffered on the socket.
+    /// Drains any pending buffered writes (including `tungstenite`'s automatic
+    /// `Pong` replies to incoming `Ping` frames), transitions to
+    /// [`WebSocketState::Closed`] on `Close`, and returns `Ok(None)` when no
+    /// frame is currently buffered on the socket.
     ///
     /// # Errors
     /// Returns [`PortError::Unavailable`] if disconnected or [`PortError::Io`]
@@ -99,44 +105,46 @@ impl NativeWebSocketPort {
     pub fn try_recv_frame(&mut self) -> Result<Option<WebSocketFrame>, PortError> {
         self.flush()?;
         loop {
-            let Some(socket) = self.socket.as_mut() else {
+            let Some(conn) = self.connection.as_mut() else {
                 return Err(PortError::Unavailable("WebSocket is not open".to_owned()));
             };
-            match socket.read() {
+            match conn.socket.read() {
                 Ok(Message::Text(text)) => {
                     return Ok(Some(WebSocketFrame::Text(text.to_string())));
                 }
                 Ok(Message::Binary(bytes)) => {
                     return Ok(Some(WebSocketFrame::Binary(bytes.to_vec())));
                 }
-                Ok(Message::Ping(payload)) => match socket.send(Message::Pong(payload)) {
-                    Ok(()) => {}
-                    Err(tungstenite::Error::Io(err)) if err.kind() == ErrorKind::WouldBlock => {}
-                    Err(err) => {
-                        self.drop_socket();
-                        return Err(PortError::Io(format!("WebSocket pong failed: {err}")));
+                Ok(Message::Ping(_)) => {
+                    // tungstenite already enqueues the matching Pong reply;
+                    // trigger a best-effort flush while tolerating WouldBlock.
+                    match conn.socket.flush() {
+                        Ok(()) => {}
+                        Err(tungstenite::Error::Io(err)) if err.kind() == ErrorKind::WouldBlock => {
+                        }
+                        Err(err) => {
+                            self.connection = None;
+                            return Err(PortError::Io(format!(
+                                "WebSocket pong flush failed: {err}"
+                            )));
+                        }
                     }
-                },
+                }
                 Ok(Message::Pong(_) | Message::Frame(_)) => {}
                 Ok(Message::Close(_))
                 | Err(tungstenite::Error::ConnectionClosed | tungstenite::Error::AlreadyClosed) => {
-                    self.drop_socket();
+                    self.connection = None;
                     return Ok(None);
                 }
                 Err(tungstenite::Error::Io(err)) if err.kind() == ErrorKind::WouldBlock => {
                     return Ok(None);
                 }
                 Err(err) => {
-                    self.drop_socket();
+                    self.connection = None;
                     return Err(PortError::Io(format!("WebSocket read failed: {err}")));
                 }
             }
         }
-    }
-
-    fn drop_socket(&mut self) {
-        self.socket = None;
-        self.connected_origin = None;
     }
 }
 
@@ -244,7 +252,7 @@ fn configure_stream_nonblocking(stream: &mut MaybeTlsStream<TcpStream>) -> Resul
 
 impl WebSocketPort for NativeWebSocketPort {
     fn state(&self) -> WebSocketState {
-        if self.socket.is_some() {
+        if self.connection.is_some() {
             WebSocketState::Open
         } else {
             WebSocketState::Closed
@@ -258,39 +266,40 @@ impl WebSocketPort for NativeWebSocketPort {
         let (mut socket, _response) = tungstenite::client_tls(url, tcp)
             .map_err(|err| PortError::Io(format!("WebSocket handshake failed: {err}")))?;
         configure_stream_nonblocking(socket.get_mut())?;
-        self.socket = Some(socket);
-        self.connected_origin = Some(parsed.origin);
+        self.connection = Some(ActiveWebSocket {
+            socket,
+            origin: parsed.origin,
+        });
         Ok(())
     }
 
     fn send(&mut self, frame: WebSocketFrame) -> Result<(), PortError> {
-        let Some(socket) = self.socket.as_mut() else {
+        let Some(conn) = self.connection.as_mut() else {
             return Err(PortError::Unavailable("WebSocket is not open".to_owned()));
         };
         let msg = match frame {
             WebSocketFrame::Text(text) => Message::Text(text.into()),
             WebSocketFrame::Binary(bytes) => Message::Binary(bytes.into()),
         };
-        match socket.send(msg) {
+        match conn.socket.send(msg) {
             Ok(()) => Ok(()),
             // On non-blocking sockets, tungstenite queues the frame before
             // flushing; keep the connection open and drain on subsequent polls.
             Err(tungstenite::Error::Io(err)) if err.kind() == ErrorKind::WouldBlock => Ok(()),
             Err(err) => {
-                self.drop_socket();
+                self.connection = None;
                 Err(PortError::Io(format!("WebSocket send failed: {err}")))
             }
         }
     }
 
     fn close(&mut self, code: Option<u16>, reason: Option<&str>) {
-        if let Some(mut socket) = self.socket.take() {
+        if let Some(mut conn) = self.connection.take() {
             let frame = code.map(|c| CloseFrame {
                 code: CloseCode::from(c),
                 reason: reason.unwrap_or_default().into(),
             });
-            let _ = socket.close(frame);
+            let _ = conn.socket.close(frame);
         }
-        self.connected_origin = None;
     }
 }

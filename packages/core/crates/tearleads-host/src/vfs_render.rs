@@ -61,26 +61,30 @@ where
     F: Fn(&T) -> String,
     G: Fn(&T) -> &str,
 {
+    // Count collisions case-insensitively so sibling names never collide on
+    // case-insensitive host filesystems (macOS APFS / Windows NTFS) during export.
     let mut counts: BTreeMap<String, usize> = BTreeMap::new();
     for item in &items {
-        let base = base_name(item);
-        *counts.entry(base).or_insert(0) += 1;
+        let key = base_name(item).to_ascii_lowercase();
+        *counts.entry(key).or_insert(0) += 1;
     }
     let mut used: BTreeSet<String> = BTreeSet::new();
     let mut result = Vec::with_capacity(items.len());
     for item in items {
         let base = base_name(&item);
+        let key = base.to_ascii_lowercase();
         let id = entity_id(&item).to_owned();
-        let candidate = if counts.get(&base).copied().unwrap_or(0) > 1 {
+        let candidate = if counts.get(&key).copied().unwrap_or(0) > 1 {
             disambiguate_name(&base, short_id(&id))
         } else {
             base
         };
-        let final_name = if used.insert(candidate.clone()) {
+        let cand_key = candidate.to_ascii_lowercase();
+        let final_name = if used.insert(cand_key) {
             candidate
         } else {
             let full = disambiguate_name(&candidate, &id);
-            used.insert(full.clone());
+            used.insert(full.to_ascii_lowercase());
             full
         };
         result.push((final_name, item));
@@ -114,12 +118,9 @@ pub(crate) fn list_attachment_entries<S: StoragePort + ?Sized>(
 ) -> Result<Vec<(String, AttachmentBlobProjectionRecord)>, HostError> {
     let live = list_live_attachment_projections(storage, &doc.local_id)?;
     let mut names_by_slot: BTreeMap<String, String> = BTreeMap::new();
-    if let Ok(reconstructed) =
-        reconstruct_document_from_storage(storage, "documents", &doc.local_id, 1)
-    {
-        for att in list_document_attachments(&reconstructed.doc) {
-            names_by_slot.insert(att.slot_id, att.name);
-        }
+    let reconstructed = reconstruct_document_from_storage(storage, "documents", &doc.local_id, 1)?;
+    for att in list_document_attachments(&reconstructed.doc) {
+        names_by_slot.insert(att.slot_id, att.name);
     }
     Ok(assign_unique_names(
         live,
@@ -153,7 +154,7 @@ pub(crate) fn render_document_bytes<S: StoragePort + ?Sized>(
                     if let RawFieldValue::String(s) = v {
                         out.push_str(&k);
                         out.push('=');
-                        out.push_str(&s);
+                        out.push_str(&format_env_value(&s));
                         out.push('\n');
                     }
                 }
@@ -190,6 +191,28 @@ pub(crate) fn render_document_bytes<S: StoragePort + ?Sized>(
                 .map_err(|err| HostError::Vfs(format!("JSON render failed: {err}")))
         }
     }
+}
+
+fn format_env_value(value: &str) -> String {
+    let needs_quoting = value.contains(['\n', '\r', '"', '\\', '#'])
+        || value.starts_with(char::is_whitespace)
+        || value.ends_with(char::is_whitespace);
+    if !needs_quoting {
+        return value.to_owned();
+    }
+    let mut escaped = String::with_capacity(value.len() + 2);
+    escaped.push('"');
+    for ch in value.chars() {
+        match ch {
+            '\\' => escaped.push_str("\\\\"),
+            '"' => escaped.push_str("\\\""),
+            '\n' => escaped.push_str("\\n"),
+            '\r' => escaped.push_str("\\r"),
+            other => escaped.push(other),
+        }
+    }
+    escaped.push('"');
+    escaped
 }
 
 fn raw_fields_to_json(raw: BTreeMap<String, RawFieldValue>) -> Value {

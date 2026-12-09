@@ -237,11 +237,6 @@ fn recovery_key_store_multi_identity_lifecycle_and_redaction() -> Result<(), Hos
     assert!(encoded.starts_with("v1."));
     assert_eq!(decode_identity_index(&encoded)?.identities.len(), 2);
 
-    // Corrupt index makes remove_all fail closed without deleting the index or stranding keys.
-    kc.set(IDENTITIES_SERVICE, "staging", b"corrupt-index")?;
-    assert!(store.remove_all(TargetName::Staging).is_err());
-    assert!(kc.get(IDENTITIES_SERVICE, "staging")?.is_some());
-
     // Removing active identity falls back to remaining identity.
     assert!(store.remove_identity(TargetName::Production, FP_A)?);
     assert_eq!(
@@ -257,6 +252,29 @@ fn recovery_key_store_multi_identity_lifecycle_and_redaction() -> Result<(), Hos
     // Keychain invalid empty labels rejected.
     assert!(kc.get("", "acct").is_err());
     assert!(kc.set("svc", "bad\0acct", b"x").is_err());
+    Ok(())
+}
+
+#[test]
+fn recovery_key_store_fails_closed_on_corrupt_index() -> Result<(), HostError> {
+    let kc = MemoryKeychain::new();
+    let store = RecoveryKeyStore::new(kc.clone());
+    kc.set(
+        "com.tearleads.cli.recovery-key",
+        &format!("staging:{FP_A}"),
+        b"keep-me",
+    )?;
+    kc.set(IDENTITIES_SERVICE, "staging", b"corrupt-index")?;
+    assert!(store.remove_all(TargetName::Staging).is_err());
+    assert!(store.remove_identity(TargetName::Staging, FP_A).is_err());
+    assert!(kc.get(IDENTITIES_SERVICE, "staging")?.is_some());
+    assert_eq!(
+        store
+            .read_recovery_key(TargetName::Staging, FP_A)?
+            .as_deref()
+            .map(String::as_str),
+        Some("keep-me")
+    );
     Ok(())
 }
 

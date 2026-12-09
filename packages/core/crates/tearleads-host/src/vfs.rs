@@ -99,17 +99,25 @@ pub fn parse_vfs_path(path: &str) -> Result<Vec<&str>, HostError> {
     Ok(segments)
 }
 
+/// Maximum UTF-8 byte length for a sanitized stem so appended extensions
+/// (`.md`, `.attachments`) and disambiguation suffixes stay under `NAME_MAX` (255).
+const MAX_SANITIZED_NAME_BYTES: usize = 200;
+
 /// Sanitizes an arbitrary container name, document title, or attachment name into
-/// a safe single path component.
+/// a safe single path component bounded below POSIX `NAME_MAX`.
 #[must_use]
 pub fn sanitize_vfs_name(raw: &str, fallback: &str) -> String {
-    let mut out = String::with_capacity(raw.len());
+    let mut out = String::with_capacity(raw.len().min(MAX_SANITIZED_NAME_BYTES));
     for ch in raw.trim().chars() {
-        if ch == '/' || ch == '\\' || ch == '\0' || ch.is_control() {
-            out.push('_');
+        let mapped = if ch == '/' || ch == '\\' || ch == '\0' || ch.is_control() {
+            '_'
         } else {
-            out.push(ch);
+            ch
+        };
+        if out.len() + mapped.len_utf8() > MAX_SANITIZED_NAME_BYTES {
+            break;
         }
+        out.push(mapped);
     }
     let cleaned = out.trim();
     if cleaned.is_empty() || cleaned == "." || cleaned == ".." {

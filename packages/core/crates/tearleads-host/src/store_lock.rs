@@ -1,14 +1,16 @@
 //! Cross-process exclusive store lock compatible with
-//! `packages/cli/src/storage/storageLock.ts` (`{ "hostname", "pid", "token" }\n`
-//! + `.takeover` marker + `mtime` heartbeat + `tearleads_sqlite::WriteGuard`).
+//! `packages/cli/src/storage/storageLock.ts` (`{ "hostname", "pid", "token" }\n`,
+//! `.takeover` marker, OS hostname + safe POSIX `kill(pid, 0)` liveness via
+//! `rustix`, background heartbeat thread + `assert_held` `mtime` renewal, and
+//! `tearleads_sqlite::WriteGuard`).
 
 use std::fmt;
 use std::fs::{self, OpenOptions};
 use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU8, Ordering};
-use std::sync::{Arc, Mutex};
-use std::thread;
+use std::sync::{Arc, Condvar, Mutex, Weak};
+use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime};
 
 use serde_json::{Value, json};
@@ -40,9 +42,9 @@ pub struct StoreLockOptions {
     pub wait: Duration,
     /// Heartbeat age past which another holder's lock is considered stale.
     pub stale_after: Duration,
-    /// Minimum interval between `mtime` heartbeat renewals inside `assert_held`.
+    /// Interval between background and inline `mtime` heartbeat renewals.
     pub heartbeat: Duration,
-    /// Optional explicit hostname override (defaults to local machine name).
+    /// Optional explicit hostname override (defaults to OS `uname` nodename).
     pub hostname: Option<String>,
 }
 
@@ -76,6 +78,8 @@ struct LockInner {
     heartbeat: Duration,
     state: AtomicU8,
     last_renewed: Mutex<Instant>,
+    stop_signal: Arc<(Mutex<bool>, Condvar)>,
+    heartbeat_thread: Mutex<Option<JoinHandle<()>>>,
 }
 
 impl LockInner {
@@ -92,8 +96,36 @@ impl LockInner {
                     Ordering::SeqCst,
                     Ordering::SeqCst,
                 );
+                self.signal_stop();
                 false
             }
+        }
+    }
+
+    fn signal_stop(&self) {
+        let (lock, cvar) = &*self.stop_signal;
+        if let Ok(mut stopped) = lock.lock() {
+            *stopped = true;
+            cvar.notify_all();
+        }
+    }
+
+    fn join_heartbeat(&self) {
+        self.signal_stop();
+        if let Ok(mut slot) = self.heartbeat_thread.lock()
+            && let Some(handle) = slot.take()
+            && handle.thread().id() != thread::current().id()
+        {
+            let _ = handle.join();
+        }
+    }
+
+    fn renew_if_due(&self) {
+        if let Ok(mut last) = self.last_renewed.lock()
+            && last.elapsed() >= self.heartbeat
+        {
+            renew_mtime(&self.lock_file);
+            *last = Instant::now();
         }
     }
 
@@ -103,16 +135,12 @@ impl LockInner {
                 "lost exclusive store lock to another process; refusing to write".to_owned(),
             );
         }
-        if let Ok(mut last) = self.last_renewed.lock()
-            && last.elapsed() >= self.heartbeat
-        {
-            renew_mtime(&self.lock_file);
-            *last = Instant::now();
-        }
+        self.renew_if_due();
         Ok(())
     }
 
     fn release(&self) {
+        self.join_heartbeat();
         if self.still_ours() {
             let _ = fs::remove_file(&self.lock_file);
         }
@@ -143,7 +171,9 @@ impl Drop for StoreLock {
 
 impl StoreLock {
     /// Acquires the exclusive lock at `lock_file`, taking over stale locks
-    /// atomically via `${lock_file}.takeover` or waiting up to `options.wait`.
+    /// atomically via `${lock_file}.takeover` or waiting up to `options.wait`,
+    /// and starts a background heartbeat thread renewing `mtime` every
+    /// `options.heartbeat` so idle holders stay live past `stale_after`.
     ///
     /// # Errors
     /// Returns [`HostError::StoreBusy`] on contention timeout,
@@ -197,15 +227,18 @@ impl StoreLock {
             thread::sleep(POLL_INTERVAL);
         }
 
-        Ok(Self {
-            inner: Arc::new(LockInner {
-                lock_file,
-                token,
-                heartbeat: options.heartbeat,
-                state: AtomicU8::new(STATE_HELD),
-                last_renewed: Mutex::new(Instant::now()),
-            }),
-        })
+        let stop_signal = Arc::new((Mutex::new(false), Condvar::new()));
+        let inner = Arc::new(LockInner {
+            lock_file,
+            token,
+            heartbeat: options.heartbeat,
+            state: AtomicU8::new(STATE_HELD),
+            last_renewed: Mutex::new(Instant::now()),
+            stop_signal: Arc::clone(&stop_signal),
+            heartbeat_thread: Mutex::new(None),
+        });
+        spawn_heartbeat_thread(&inner, stop_signal);
+        Ok(Self { inner })
     }
 
     /// Re-verifies this process still owns the lock file and renews its
@@ -224,9 +257,46 @@ impl StoreLock {
         Arc::new(move || inner.assert_held())
     }
 
-    /// Releases the lock file if this instance still owns it (safe to repeat).
+    /// Stops the background heartbeat thread and releases the lock file if this
+    /// instance still owns it (safe to repeat).
     pub fn release(&self) {
         self.inner.release();
+    }
+}
+
+fn spawn_heartbeat_thread(inner: &Arc<LockInner>, stop_signal: Arc<(Mutex<bool>, Condvar)>) {
+    let weak: Weak<LockInner> = Arc::downgrade(inner);
+    let interval = inner.heartbeat.max(Duration::from_millis(1));
+    if let Ok(handle) = thread::Builder::new()
+        .name("tearleads-store-lock-hb".to_owned())
+        .spawn(move || {
+            let (lock, cvar) = &*stop_signal;
+            let Ok(mut stopped) = lock.lock() else {
+                return;
+            };
+            while !*stopped {
+                let Ok((guard, _)) = cvar.wait_timeout(stopped, interval) else {
+                    return;
+                };
+                stopped = guard;
+                if *stopped {
+                    break;
+                }
+                let Some(strong) = weak.upgrade() else {
+                    break;
+                };
+                if !strong.still_ours() {
+                    break;
+                }
+                renew_mtime(&strong.lock_file);
+                if let Ok(mut last) = strong.last_renewed.lock() {
+                    *last = Instant::now();
+                }
+            }
+        })
+        && let Ok(mut slot) = inner.heartbeat_thread.lock()
+    {
+        *slot = Some(handle);
     }
 }
 
@@ -278,7 +348,7 @@ fn observe_lock(path: &Path) -> Result<Option<ObservedLock>, HostError> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        opts.custom_flags(libc::O_NOFOLLOW);
+        opts.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
     }
     let mut file = match opts.open(path) {
         Ok(f) => f,
@@ -367,45 +437,45 @@ fn renew_mtime(lock_file: &Path) {
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        opts.custom_flags(libc::O_NOFOLLOW);
+        opts.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
     }
     if let Ok(file) = opts.open(lock_file) {
         let _ = file.set_modified(SystemTime::now());
     }
 }
 
-fn local_hostname() -> String {
-    if let Ok(h) = std::env::var("HOSTNAME")
+#[cfg(unix)]
+pub(crate) fn local_hostname() -> String {
+    let uname = rustix::system::uname();
+    let name = uname.nodename().to_string_lossy().trim().to_owned();
+    if !name.is_empty() {
+        return name;
+    }
+    format!("host-pid-{}", std::process::id())
+}
+
+#[cfg(not(unix))]
+pub(crate) fn local_hostname() -> String {
+    if let Ok(h) = std::env::var("COMPUTERNAME").or_else(|_| std::env::var("HOSTNAME"))
         && !h.trim().is_empty()
     {
         return h.trim().to_owned();
     }
-    if let Ok(text) = fs::read_to_string("/etc/hostname")
-        && !text.trim().is_empty()
-    {
-        return text.trim().to_owned();
-    }
-    "localhost".to_owned()
+    format!("host-pid-{}", std::process::id())
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 fn is_process_alive(pid: u32) -> bool {
-    Path::new(&format!("/proc/{pid}")).exists()
-}
-
-#[cfg(all(unix, not(target_os = "linux")))]
-fn is_process_alive(pid: u32) -> bool {
-    // Only invoked when contending on an existing same-host lock file.
-    match std::process::Command::new("/bin/kill")
-        .args(["-0", &pid.to_string()])
-        .output()
-    {
-        Ok(out) if out.status.success() => true,
-        Ok(out) => String::from_utf8_lossy(&out.stderr)
-            .to_ascii_lowercase()
-            .contains("operation not permitted"),
-        Err(_) => true,
-    }
+    let Ok(raw_pid) = i32::try_from(pid) else {
+        return true;
+    };
+    let Some(target) = rustix::process::Pid::from_raw(raw_pid) else {
+        return false;
+    };
+    !matches!(
+        rustix::process::test_kill_process(target),
+        Err(rustix::io::Errno::SRCH)
+    )
 }
 
 #[cfg(not(unix))]
