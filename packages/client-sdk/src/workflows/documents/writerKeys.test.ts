@@ -35,7 +35,7 @@ test("createDocumentWriterPublicKeyResolver uses a trusted signing identity", as
     writerUserId: "user-1",
   });
 
-  expect(resolved).toBe(signingPublicKey);
+  expect(resolved).toEqual(signingPublicKey);
 });
 
 test("createDocumentWriterPublicKeyResolver caches trusted writer keys", async () => {
