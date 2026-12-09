@@ -27,7 +27,9 @@ interface SearchToolbarProps {
   readonly onChangeQuery: (value: string) => void;
   readonly onChangeScopeKind: (kind: "folder" | "global") => void;
   readonly onChangeSelectedFolderId: (containerId: string) => void;
+  readonly onClearQuery?: (() => void) | undefined;
   readonly onFocusResults?: (() => boolean) | undefined;
+  readonly onSubmitQuery?: (() => void) | undefined;
   readonly query: string;
   readonly queryInputRef?: RefObject<HTMLInputElement | null> | undefined;
   readonly scopeKind: "folder" | "global";
@@ -128,9 +130,12 @@ export function SearchToolbar(props: SearchToolbarProps) {
         <SearchQueryInput
           ariaLabel={SEARCH_LABELS.queryInputLabel}
           autoFocus
+          canClear={props.hasQuery}
           inputRef={props.queryInputRef}
           onChangeQuery={props.onChangeQuery}
+          onClear={props.onClearQuery}
           onFocusResults={props.onFocusResults}
+          onSubmit={props.onSubmitQuery}
           placeholder={SEARCH_LABELS.queryInputPlaceholder}
           query={props.query}
         />

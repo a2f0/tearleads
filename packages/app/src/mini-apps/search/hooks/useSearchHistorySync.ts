@@ -12,7 +12,7 @@ import {
   DEFAULT_SEARCH_SORT,
   type SearchQueryState,
 } from "../../shared/search/searchQueryMachine";
-import { useDebouncedSearchQuery } from "../../shared/search/useDebouncedSearchQuery";
+import { SEARCH_DEBOUNCE_MS } from "../../shared/search/useDebouncedSearchQuery";
 import {
   extractSearchHistoryResults,
   readSearchHistorySnapshot,
@@ -24,10 +24,19 @@ import {
   type SearchScopeState,
   transitionSearchScopeState,
 } from "../model/searchStateMachine";
+import {
+  createInitialSearchSubmissionState,
+  hasActiveSearchSubmission,
+  isSearchSubmissionAllResults,
+  needsSearchSubmissionDebounce,
+  readEffectiveSearchQuery,
+  transitionSearchSubmissionState,
+} from "../model/searchSubmissionMachine";
 import { ALL_DOCUMENT_TYPES_FILTER } from "../results/SearchToolbar";
 import type { SearchRoute } from "../routes";
 
 interface SearchHistoryPersistableScope {
+  readonly allowEmptyQuery: boolean;
   readonly documentKindFilter: string;
   readonly domainScope: DomainScope;
   readonly effectiveQuery: string;
@@ -84,17 +93,54 @@ export function useHistoryBackedSearchState(params: {
   const [sort, setSort] = useState<DocumentSearchSort>(
     () => restoredSnapshot?.sort ?? DEFAULT_SEARCH_SORT,
   );
-  const queryState = useDebouncedSearchQuery(restoredSnapshot?.query ?? "");
+  const [submission, dispatchSubmission] = useReducer(
+    transitionSearchSubmissionState,
+    {
+      allowEmptyQuery: restoredSnapshot?.allowEmptyQuery,
+      query: restoredSnapshot?.query ?? "",
+    },
+    createInitialSearchSubmissionState,
+  );
+  const needsDebounce = needsSearchSubmissionDebounce(submission);
+  useEffect(() => {
+    if (!needsDebounce) {
+      return;
+    }
+    const timer = setTimeout(() => {
+      dispatchSubmission({ type: "debounce-settle" });
+    }, SEARCH_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [needsDebounce, submission.query]);
+
+  const setQuery = useCallback((value: string) => {
+    dispatchSubmission({ type: "change", value });
+  }, []);
+  const setImmediateQuery = useCallback((value: string) => {
+    dispatchSubmission({ type: "set-immediate", value });
+  }, []);
+  const submitQuery = useCallback(() => {
+    dispatchSubmission({ type: "submit" });
+  }, []);
+  const clearQuery = useCallback(() => {
+    dispatchSubmission({ type: "clear" });
+  }, []);
 
   return {
-    ...queryState,
+    allowEmptyQuery: isSearchSubmissionAllResults(submission),
+    clearQuery,
     dispatchScope,
     documentKindFilter,
+    effectiveQuery: readEffectiveSearchQuery(submission),
+    hasActiveSearch: hasActiveSearchSubmission(submission),
+    query: submission.query,
     restoredSnapshot,
     scopeState,
     setDocumentKindFilter,
+    setImmediateQuery,
+    setQuery,
     setSort,
     sort,
+    submitQuery,
   };
 }
 
@@ -128,16 +174,21 @@ export function useSearchHistoryPersistence(params: {
     }
 
     const trimmedQuery = current.scope.query.trim();
-    const hasMatchingResults =
+    const isCommittedAll =
+      trimmedQuery.length === 0 && current.scope.allowEmptyQuery;
+    const isCommittedText =
       trimmedQuery.length > 0 &&
       trimmedQuery === current.scope.effectiveQuery.trim();
+    const hasActiveSearch = trimmedQuery.length > 0 || isCommittedAll;
+    const hasMatchingResults = isCommittedAll || isCommittedText;
     const rawScrollTop =
       overrideScrollTop ?? current.getScrollTop?.() ?? current.scrollTop;
     const normalizedScrollTop =
-      trimmedQuery.length > 0 && Number.isFinite(rawScrollTop)
+      hasActiveSearch && Number.isFinite(rawScrollTop)
         ? Math.max(0, rawScrollTop)
         : 0;
     writeSearchHistorySnapshot(domainScope, historyEntryKey, {
+      allowEmptyQuery: isCommittedAll,
       documentKindFilter: current.scope.documentKindFilter,
       query: current.scope.query,
       results: hasMatchingResults
@@ -156,6 +207,7 @@ export function useSearchHistoryPersistence(params: {
   }, [
     persistSnapshot,
     queryState,
+    scope.allowEmptyQuery,
     scope.documentKindFilter,
     scope.domainScope,
     scope.effectiveQuery,

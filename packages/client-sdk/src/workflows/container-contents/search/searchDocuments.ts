@@ -222,6 +222,7 @@ async function queryPagedMatchedRows(params: {
   readonly includeContainers: boolean;
   readonly includeDocuments: boolean;
   readonly limit: number;
+  readonly matchAll: boolean;
   readonly offset: number;
   readonly sharedBind: ReadonlyArray<string | number>;
   readonly sharedCtes: string;
@@ -233,6 +234,7 @@ async function queryPagedMatchedRows(params: {
     includeContainers,
     includeDocuments,
     limit,
+    matchAll,
     offset,
     sharedBind,
     sharedCtes,
@@ -276,6 +278,7 @@ async function queryPagedMatchedRows(params: {
     includeContainers,
     includeDocuments,
     includeTotalCount: true,
+    matchAll,
     sourceCte: "paged_matches",
   });
   const pendingStateCtes = buildPendingStateCtesSql({
@@ -319,6 +322,25 @@ async function queryPagedMatchedRows(params: {
   };
 }
 
+async function prepareSearchSchemas(
+  execSql: ExecSql,
+  options: {
+    readonly includeContainers: boolean;
+    readonly includeDocuments: boolean;
+    readonly matchAll: boolean;
+  },
+): Promise<void> {
+  await ensureContainerTables(execSql);
+  await sqlDocumentsPersistence.ensureSchema(execSql);
+  await ensureSqlTables(execSql, localIntentTables);
+  if (options.includeDocuments) {
+    await ensureDocumentSearchSchema(execSql);
+  }
+  if (options.includeContainers && !options.matchAll) {
+    await syncContainerSearchIndex(execSql, { fresh: true });
+  }
+}
+
 /**
  * Search hydrated local Loro documents and visible containers (folders) using
  * the encrypted hybrid SQLite FTS5 indexes (`unicode61` word/prefix matches
@@ -349,15 +371,14 @@ export async function searchLocalDocuments(
     return { rows: [], totalCount: 0, unhydratedDocumentCount: 0 };
   }
 
-  await ensureContainerTables(execSql);
-  await sqlDocumentsPersistence.ensureSchema(execSql);
-  await ensureSqlTables(execSql, localIntentTables);
-  if (includeDocuments) {
-    await ensureDocumentSearchSchema(execSql);
-  }
-  if (includeContainers) {
-    await syncContainerSearchIndex(execSql, { fresh: true });
-  }
+  const isBlankQuery = input.query.trim().length === 0;
+  const matchAll = isBlankQuery && input.allowEmptyQuery === true;
+
+  await prepareSearchSchemas(execSql, {
+    includeContainers,
+    includeDocuments,
+    matchAll,
+  });
 
   const visibility = {
     currentOrganizationId: input.currentOrganizationId,
@@ -365,7 +386,7 @@ export async function searchLocalDocuments(
       input.visibleForeignSystemContainerNames,
     visibleSystemSlots: input.visibleSystemSlots,
   };
-  const parsed = parseHybridSearchQuery(input.query);
+  const parsed = matchAll ? null : parseHybridSearchQuery(input.query);
   const unhydratedDocumentCount = includeDocuments
     ? await countUnhydratedDocumentsInScope(
         execSql,
@@ -374,7 +395,7 @@ export async function searchLocalDocuments(
         visibility,
       )
     : 0;
-  if (parsed.isEmpty) {
+  if (parsed?.isEmpty) {
     return { rows: [], totalCount: 0, unhydratedDocumentCount };
   }
 
@@ -391,7 +412,7 @@ export async function searchLocalDocuments(
     parsed,
   });
   const foldedShortTerms =
-    parsed.trigramMatchExpr !== null
+    parsed?.trigramMatchExpr != null
       ? parsed.shortTerms.map((term) => foldSearchText(term))
       : [];
 
@@ -401,14 +422,16 @@ export async function searchLocalDocuments(
     includeContainers,
     includeDocuments,
     limit: normalizeLimit(input.limit),
+    matchAll,
     offset: normalizeOffset(input.offset),
     sharedBind: shared.bind,
     sharedCtes: shared.ctesSql,
     sort: normalizeSort(input.sort),
   });
 
+  const highlightTerms = parsed?.highlightTerms ?? [];
   return {
-    rows: pageRows.map((row) => mapSearchResultRow(row, parsed.highlightTerms)),
+    rows: pageRows.map((row) => mapSearchResultRow(row, highlightTerms)),
     totalCount,
     unhydratedDocumentCount,
   };

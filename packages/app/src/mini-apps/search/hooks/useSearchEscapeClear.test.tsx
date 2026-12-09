@@ -6,14 +6,22 @@ import { useSearchEscapeClear } from "./useSearchEscapeClear";
 afterEach(cleanup);
 
 function SearchPanelHarness(props: {
+  readonly activeEmptySearch?: boolean;
   readonly initialQuery: string;
-  readonly onSetQuery: (value: string) => void;
+  readonly onClear: () => void;
 }) {
   const [query, setQuery] = useState(props.initialQuery);
-  const { panelProps, queryInputRef } = useSearchEscapeClear(query, (value) => {
-    props.onSetQuery(value);
-    setQuery(value);
-  });
+  const [activeEmpty, setActiveEmpty] = useState(
+    props.activeEmptySearch === true,
+  );
+  const { panelProps, queryInputRef } = useSearchEscapeClear(
+    query.length > 0 || activeEmpty,
+    () => {
+      props.onClear();
+      setQuery("");
+      setActiveEmpty(false);
+    },
+  );
   return (
     <div {...panelProps}>
       <input aria-label="Query" readOnly ref={queryInputRef} value={query} />
@@ -37,43 +45,61 @@ function SearchPanelHarness(props: {
   );
 }
 
-function renderHarness(initialQuery: string) {
-  const queryChanges: string[] = [];
+function renderHarness(initialQuery: string, activeEmptySearch = false) {
+  let clearCount = 0;
   const view = render(
     <SearchPanelHarness
+      activeEmptySearch={activeEmptySearch}
       initialQuery={initialQuery}
-      onSetQuery={(value) => queryChanges.push(value)}
+      onClear={() => {
+        clearCount += 1;
+      }}
     />,
   );
-  return { queryChanges, view };
+  return { getClearCount: () => clearCount, view };
 }
 
 describe("useSearchEscapeClear", () => {
   test("Escape from a result clears the query and focuses the search box", () => {
-    const { queryChanges, view } = renderHarness("budget");
+    const { getClearCount, view } = renderHarness("budget");
     const result = view.getByRole("button", { name: "Result" });
     result.focus();
 
     expect(fireEvent.keyDown(result, { key: "Escape" })).toBe(false);
 
-    expect(queryChanges).toEqual([""]);
+    expect(getClearCount()).toBe(1);
     const input = view.getByRole("textbox", { name: "Query" });
     expect(document.activeElement).toBe(input);
   });
 
+  test("Escape clears an active empty-query browse-all search and focuses the search box", () => {
+    const { getClearCount, view } = renderHarness("", true);
+    const result = view.getByRole("button", { name: "Result" });
+    result.focus();
+
+    expect(fireEvent.keyDown(result, { key: "Escape" })).toBe(false);
+    expect(getClearCount()).toBe(1);
+    const input = view.getByRole("textbox", { name: "Query" });
+    expect(document.activeElement).toBe(input);
+
+    // Once cleared back to idle, Escape is allowed through.
+    expect(fireEvent.keyDown(result, { key: "Escape" })).toBe(true);
+    expect(getClearCount()).toBe(1);
+  });
+
   test("leaves Escape to table and grid header chrome", () => {
-    const { queryChanges, view } = renderHarness("budget");
+    const { getClearCount, view } = renderHarness("budget");
 
     for (const name of ["Table sort", "Grid sort"]) {
       const header = view.getByRole("button", { name });
       expect(fireEvent.keyDown(header, { key: "Escape" })).toBe(true);
     }
 
-    expect(queryChanges).toEqual([]);
+    expect(getClearCount()).toBe(0);
   });
 
   test("ignores an Escape a control already used, or one with a modifier", () => {
-    const { queryChanges, view } = renderHarness("budget");
+    const { getClearCount, view } = renderHarness("budget");
     const result = view.getByRole("button", { name: "Result" });
 
     fireEvent.keyDown(view.getByRole("button", { name: "Open menu" }), {
@@ -85,14 +111,14 @@ describe("useSearchEscapeClear", () => {
       ).toBe(true);
     }
 
-    expect(queryChanges).toEqual([]);
+    expect(getClearCount()).toBe(0);
   });
 
-  test("lets Escape through when the query is already empty", () => {
-    const { queryChanges, view } = renderHarness("");
+  test("lets Escape through when nothing is active to clear", () => {
+    const { getClearCount, view } = renderHarness("");
     const result = view.getByRole("button", { name: "Result" });
 
     expect(fireEvent.keyDown(result, { key: "Escape" })).toBe(true);
-    expect(queryChanges).toEqual([]);
+    expect(getClearCount()).toBe(0);
   });
 });

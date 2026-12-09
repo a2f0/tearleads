@@ -168,10 +168,32 @@ export function buildPendingStateCtesSql(params: {
 function buildMatchedItemsCteSql(params: {
   readonly includeContainers: boolean;
   readonly includeDocuments: boolean;
+  readonly matchAll: boolean;
 }): string {
   const branches: string[] = [];
   if (params.includeDocuments) {
-    branches.push(`
+    branches.push(
+      params.matchAll
+        ? `
+      SELECT
+        'document' AS item_kind,
+        d.local_id AS item_id,
+        sd.container_id AS container_id,
+        d.document_id AS document_id,
+        sd.linked_container_count AS linked_container_count,
+        d.document_kind AS document_kind,
+        d.document_kind AS type_sort,
+        d.icon AS icon,
+        d.title AS title,
+        d.updated_at AS updated_at,
+        NULL AS search_rowid,
+        0 AS match_tier,
+        0.0 AS rank_score
+      FROM scoped_documents sd
+      INNER JOIN document_projection d ON d.local_id = sd.local_id
+      WHERE ${hydratedProjectionSql("d.local_id", "documents")}
+    `
+        : `
       SELECT
         'document' AS item_kind,
         d.local_id AS item_id,
@@ -191,10 +213,31 @@ function buildMatchedItemsCteSql(params: {
       INNER JOIN scoped_documents sd ON sd.local_id = sc.local_id
       INNER JOIN document_projection d ON d.local_id = sd.local_id
       WHERE ${hydratedProjectionSql("d.local_id", "documents")}
-    `);
+    `,
+    );
   }
   if (params.includeContainers) {
-    branches.push(`
+    branches.push(
+      params.matchAll
+        ? `
+      SELECT
+        'container' AS item_kind,
+        c.id AS item_id,
+        c.parent_id AS container_id,
+        NULL AS document_id,
+        1 AS linked_container_count,
+        NULL AS document_kind,
+        'folder' AS type_sort,
+        c.icon AS icon,
+        ${getContainerDisplayNameSql("c")} AS title,
+        COALESCE(c.server_updated_at, c.local_updated_at) AS updated_at,
+        NULL AS search_rowid,
+        0 AS match_tier,
+        0.0 AS rank_score
+      FROM searchable_containers sc
+      INNER JOIN containers c ON c.id = sc.id
+    `
+        : `
       SELECT
         'container' AS item_kind,
         c.id AS item_id,
@@ -213,7 +256,8 @@ function buildMatchedItemsCteSql(params: {
       INNER JOIN "${CONTAINER_SEARCH_CONTENT_TABLE}" cs ON cs.search_rowid = chm.search_rowid
       INNER JOIN searchable_containers sc ON sc.id = cs.container_id
       INNER JOIN containers c ON c.id = sc.id
-    `);
+    `,
+    );
   }
   return `
     matched_items AS NOT MATERIALIZED (
@@ -229,31 +273,35 @@ export function buildSharedSearchCtes(params: {
   };
   readonly includeContainers: boolean;
   readonly includeDocuments: boolean;
-  readonly parsed: ParsedHybridSearchQuery;
+  readonly parsed: ParsedHybridSearchQuery | null;
 }): { readonly bind: (string | number)[]; readonly ctesSql: string } {
   const cteParts = [params.candidates.ctesSql];
   const bind: (string | number)[] = [...params.candidates.bind];
+  const matchAll = params.parsed === null;
 
-  if (params.includeDocuments) {
-    const documentMatches = buildHybridMatchesCte(
-      params.parsed,
-      DOCUMENT_SEARCH_FTS_INDEX,
-    );
-    cteParts.push(documentMatches.cteSql);
-    bind.push(...documentMatches.bind);
-  }
-  if (params.includeContainers) {
-    const containerMatches = buildHybridMatchesCte(
-      params.parsed,
-      CONTAINER_SEARCH_FTS_INDEX,
-    );
-    cteParts.push(containerMatches.cteSql);
-    bind.push(...containerMatches.bind);
+  if (params.parsed !== null) {
+    if (params.includeDocuments) {
+      const documentMatches = buildHybridMatchesCte(
+        params.parsed,
+        DOCUMENT_SEARCH_FTS_INDEX,
+      );
+      cteParts.push(documentMatches.cteSql);
+      bind.push(...documentMatches.bind);
+    }
+    if (params.includeContainers) {
+      const containerMatches = buildHybridMatchesCte(
+        params.parsed,
+        CONTAINER_SEARCH_FTS_INDEX,
+      );
+      cteParts.push(containerMatches.cteSql);
+      bind.push(...containerMatches.bind);
+    }
   }
   cteParts.push(
     buildMatchedItemsCteSql({
       includeContainers: params.includeContainers,
       includeDocuments: params.includeDocuments,
+      matchAll,
     }),
   );
 
@@ -269,6 +317,7 @@ export function buildMatchedItemsDetailSelectSql(params: {
   readonly includeContainers: boolean;
   readonly includeDocuments: boolean;
   readonly includeTotalCount?: boolean | undefined;
+  readonly matchAll?: boolean | undefined;
   readonly sourceCte: "matched_items" | "paged_matches";
 }): string {
   const totalCountColumn = params.includeTotalCount
@@ -280,6 +329,20 @@ export function buildMatchedItemsDetailSelectSql(params: {
     const filterSql = params.documentIdFilter
       ? ` AND m.item_id IN (${params.documentIdFilter})`
       : "";
+    const contentJoinSql = params.matchAll
+      ? `LEFT JOIN "${DOCUMENT_SEARCH_CONTENT_TABLE}" sc
+        ON sc.local_id = m.item_id`
+      : `INNER JOIN "${DOCUMENT_SEARCH_CONTENT_TABLE}" sc
+        ON sc.search_rowid = m.search_rowid`;
+    const structuredTextSql = params.matchAll
+      ? "COALESCE(sc.structured_text, '')"
+      : "sc.structured_text";
+    const attachmentTextSql = params.matchAll
+      ? "COALESCE(sc.attachment_text, '')"
+      : "sc.attachment_text";
+    const bodyTextSql = params.matchAll
+      ? "COALESCE(sc.body_text, '')"
+      : "sc.body_text";
     branches.push(`
       SELECT
         m.item_kind AS item_kind,
@@ -292,9 +355,9 @@ export function buildMatchedItemsDetailSelectSql(params: {
         m.icon AS icon,
         m.title AS title,
         m.updated_at AS updated_at,
-        sc.structured_text AS structured_text,
-        sc.attachment_text AS attachment_text,
-        sc.body_text AS body_text,
+        ${structuredTextSql} AS structured_text,
+        ${attachmentTextSql} AS attachment_text,
+        ${bodyTextSql} AS body_text,
         NULL AS metadata_document_id,
         NULL AS local_updated_at,
         NULL AS server_created_at,
@@ -303,8 +366,7 @@ export function buildMatchedItemsDetailSelectSql(params: {
         m.rank_score AS rank_score${totalCountColumn},
         ${DOCUMENT_SYNC_STATE_COLUMNS_SQL}
       FROM ${params.sourceCte} m
-      INNER JOIN "${DOCUMENT_SEARCH_CONTENT_TABLE}" sc
-        ON sc.search_rowid = m.search_rowid
+      ${contentJoinSql}
       ${getDocumentPendingStateJoinsSql("m.item_id")}
       WHERE m.item_kind = 'document'${filterSql}
     `);

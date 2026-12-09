@@ -54,6 +54,7 @@ const SEARCH_EMPTY_PROMPT = (
 
 function buildSearchResetKey(scope: SearchScopeModel): string {
   return [
+    scope.allowEmptyQuery ? "all" : "query",
     scope.effectiveQuery.trim(),
     scope.scopeKind,
     scope.selectedFolderId ?? "",
@@ -108,7 +109,9 @@ function SearchToolbarFromModel(props: {
       onChangeQuery={model.setQuery}
       onChangeScopeKind={model.setScopeKind}
       onChangeSelectedFolderId={model.setSelectedFolderId}
+      onClearQuery={model.clearQuery}
       onFocusResults={props.onFocusResults}
+      onSubmitQuery={model.submitQuery}
       query={model.query}
       queryInputRef={props.queryInputRef}
       scopeKind={model.scopeKind}
@@ -126,6 +129,30 @@ function useSearchContentAvatarUrls(
   return useDocumentRowAvatarUrls(model.documentAvatarSource, documentRows);
 }
 
+function SearchContextMenuFromModel(props: {
+  readonly contextMenu: {
+    readonly id: DocumentSearchResultRow;
+    readonly position: { readonly x: number; readonly y: number };
+  } | null;
+  readonly model: SearchModel;
+  readonly onClose: () => void;
+}) {
+  if (!props.contextMenu) {
+    return null;
+  }
+  return (
+    <SearchContextMenu
+      onClose={props.onClose}
+      onOpenContainingFolder={props.model.openContainingFolder}
+      onOpenDocument={props.model.openDocument}
+      onSearchInFolder={props.model.searchInFolder}
+      openDocumentLabel={SEARCH_LABELS.openInExplorerAction}
+      position={props.contextMenu.position}
+      row={props.contextMenu.id}
+    />
+  );
+}
+
 function SearchContent() {
   const panelRef = useRef<HTMLDivElement | null>(null);
   const scope = useSearchScopeState();
@@ -137,7 +164,6 @@ function SearchContent() {
     scope,
     scrollTop: viewport.scrollTop,
   });
-
   const results = readDisplayedSearchResults(model.queryState);
   const { displayedTotalCount, rows, totalCount } = results;
   useApplySearchScrollRestore({
@@ -145,14 +171,17 @@ function SearchContent() {
     pendingRestoreScrollTopRef: viewport.pendingRestoreScrollTopRef,
     totalCount,
   });
-  const hasQuery = model.effectiveQuery.trim().length > 0;
+  const hasQuery = model.hasActiveSearch;
   useSearchRoutedChromeActions({
     cycleView: viewport.itemView.cycleView,
     nextView: viewport.itemView.nextView,
     showItemViewSwitch: hasQuery && totalCount > 0,
   });
   useSearchStatusBar(model.backfillState, model.queryState);
-  const escapeClear = useSearchEscapeClear(model.query, model.setQuery);
+  const escapeClear = useSearchEscapeClear(
+    model.query.length > 0 || hasQuery,
+    model.clearQuery,
+  );
   const focusSearch = useCallback(
     () => focusSearchQueryInput(escapeClear.queryInputRef.current),
     [escapeClear.queryInputRef],
@@ -200,17 +229,11 @@ function SearchContent() {
           viewport={viewport}
         />
       </div>
-      {contextMenu && contextRow ? (
-        <SearchContextMenu
-          onClose={closeContextMenu}
-          onOpenContainingFolder={model.openContainingFolder}
-          onOpenDocument={model.openDocument}
-          onSearchInFolder={model.searchInFolder}
-          openDocumentLabel={SEARCH_LABELS.openInExplorerAction}
-          position={contextMenu.position}
-          row={contextRow}
-        />
-      ) : null}
+      <SearchContextMenuFromModel
+        contextMenu={contextMenu}
+        model={model}
+        onClose={closeContextMenu}
+      />
     </MiniAppRoot>
   );
 }
