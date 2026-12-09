@@ -1,19 +1,17 @@
 import type { DocumentStore } from "@tearleads/client-sdk";
-import { openReadyContainerTree } from "../../document-types/continuity/contactsContainer";
 import {
   appendNoteAddition,
   type ContinuityFolder,
   pendingFileAddition,
 } from "../../document-types/continuity/continuityFolders";
-import { captureContinuityScope } from "../../document-types/continuity/continuityScope";
 import {
   type SeedRun,
   seedContinuityDocument,
   seedDocumentIds,
 } from "./seedDocument";
+import { grantFolder } from "./seedFolderGrants";
 import { resolveSeedFolder } from "./seedFolderTarget";
 import { editAsMember, type FolderRoster } from "./seedMemberEdits";
-import type { SeedSession } from "./seedSession";
 
 /**
  * Progress hooks for hosts that show it, called in order for each dataset
@@ -107,42 +105,9 @@ async function makeMemberAddition(
   return made;
 }
 
-/** Grants each group its access, unless the group already holds it. */
-async function grantFolder(
-  session: SeedSession,
-  folderId: string,
-  grants: ContinuityFolder["grants"],
-): Promise<number> {
-  const { sdk } = session;
-  const state = await sdk.organizations.loadDirectoryAndGroups();
-  if (!state) throw new Error("Could not read the organization's groups.");
-  const tree = await openReadyContainerTree(sdk, captureContinuityScope(sdk));
-  let granted = 0;
-  for (const { group: name, access } of grants) {
-    // The group the roster seed made or reused: never a built-in group or one
-    // whose name does not open.
-    const groupId = state.groups.find(
-      (group) =>
-        !group.isBuiltin && !group.nameUnreadable && group.name === name,
-    )?.groupId;
-    if (!groupId) throw new Error(`The group ${name} does not exist.`);
-    const held = async () =>
-      (await sdk.organizations.loadGroupContainers(groupId))?.containers.some(
-        (container) =>
-          container.containerId === folderId &&
-          // A write grant already covers read.
-          (container.accessLevel === access ||
-            (access === "read" && container.accessLevel === "write")),
-      ) ?? false;
-    if (await held()) continue;
-    const shared = await tree.shareWithGroup(folderId, groupId, access, {
-      expectedGroupName: name,
-    });
-    if (!shared) throw new Error(`Could not share the folder with ${name}.`);
-    granted += 1;
-  }
-  session.assertNoFailures();
-  return granted;
+export interface SeedFolderOptions {
+  /** Folders whose group grants were already ensured earlier in this run. */
+  readonly grantedFolderIds?: ReadonlySet<string> | undefined;
 }
 
 /** Appends the member's line to the note. False when the note has it. */
@@ -331,6 +296,7 @@ async function seedFolder(
   folder: ContinuityFolder,
   roster: FolderRoster | null,
   hooks: SeedFolderHooks,
+  options: SeedFolderOptions,
   count: { -readonly [K in keyof SeededFolders]: number },
   parentId = run.rootId,
 ): Promise<void> {
@@ -349,6 +315,17 @@ async function seedFolder(
     }
     run.folders.add(folderId);
     count.folders += 1;
+    if (
+      roster &&
+      folder.grants.length > 0 &&
+      !options.grantedFolderIds?.has(folderId)
+    ) {
+      // Nested child folders inherit ancestor group grants server-side, so only
+      // folders declaring explicit grants call `grantFolder`.
+      count.grants += await tracer.span(`share ${folder.name}`, () =>
+        grantFolder(run.session, folderId, folder.grants),
+      );
+    }
     // A document that exists stays where it is; a new one goes into the folder.
     const notes = await seedFolderNotes(run, hooks, folderId, folder.notes);
     count.notes += notes.length;
@@ -361,13 +338,6 @@ async function seedFolder(
       folder.calendars,
     );
     if (roster) {
-      // Nested child folders inherit ancestor group grants server-side, so only
-      // folders declaring explicit grants call `grantFolder`.
-      if (folder.grants.length > 0) {
-        count.grants += await tracer.span(`share ${folder.name}`, () =>
-          grantFolder(run.session, folderId, folder.grants),
-        );
-      }
       const inFolder = ({ containerId }: { readonly containerId: string }) =>
         containerId === folderId;
       count.moved += [...notes, ...files].filter(
@@ -387,7 +357,7 @@ async function seedFolder(
       );
     }
     for (const child of folder.folders) {
-      await seedFolder(run, child, roster, hooks, count, folderId);
+      await seedFolder(run, child, roster, hooks, options, count, folderId);
     }
   } finally {
     hooks.folderFinished?.(folder);
@@ -410,6 +380,7 @@ export async function seedFolders(
   folders: readonly ContinuityFolder[],
   roster: FolderRoster | null,
   hooks: SeedFolderHooks = {},
+  options: SeedFolderOptions = {},
 ): Promise<SeededFolders> {
   const count = {
     folders: 0,
@@ -423,7 +394,7 @@ export async function seedFolders(
     left: 0,
   };
   for (const folder of folders) {
-    await seedFolder(run, folder, roster, hooks, count);
+    await seedFolder(run, folder, roster, hooks, options, count);
   }
   return count;
 }

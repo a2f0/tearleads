@@ -22,6 +22,7 @@ export {
   seedContinuityDocument,
   seedDocumentIds,
 } from "./seedDocument";
+export { seedFolderGrants } from "./seedFolderGrants";
 export { type SeededFolders, seedFolders } from "./seedFolders";
 export { resolveSeedFolder } from "./seedFolderTarget";
 export { memberRecoveryKey, seedRoster } from "./seedRoster";
