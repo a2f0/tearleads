@@ -17,9 +17,12 @@ function sameArea(a: SheetKeyboardArea | null, b: SheetKeyboardArea | null) {
 // The sheet is positioned against its parent, the routed pane. A browser that
 // keeps the layout viewport when the keyboard opens (iOS Safari, Chrome for
 // Android) only shrinks the visual viewport, so the keyboard covers the bottom
-// of the pane; a WebView that resizes for the keyboard leaves no inset. Client
-// rects and the visual viewport's offset are both measured from the layout
-// viewport.
+// of the pane. Client rects are measured from the layout viewport (shifted by
+// `-window.scrollY`). In spec-compliant browsers `pageTop - window.scrollY`
+// equals `offsetTop`, so this only changes behavior on iOS Safari — where
+// `offsetTop` tracks `scrollY` alongside `rect` (which would double-count the
+// scroll offset) and `Math.max(0, ...)` absorbs iOS's sub-pixel rounding
+// mismatch (e.g. `pageTop: 63.5` vs `scrollY: 64`) and transient scroll lag.
 function measureSheetKeyboardArea(
   sheet: HTMLElement,
 ): SheetKeyboardArea | null {
@@ -29,11 +32,12 @@ function measureSheetKeyboardArea(
     return null;
   }
   const rect = container.getBoundingClientRect();
-  const visibleTop = Math.max(rect.top, viewport.offsetTop);
-  const visibleBottom = Math.min(
-    rect.bottom,
-    viewport.offsetTop + viewport.height,
-  );
+  const scrollY = window.scrollY || 0;
+  const viewportTop = Number.isFinite(viewport.pageTop)
+    ? Math.max(0, viewport.pageTop - scrollY)
+    : viewport.offsetTop;
+  const visibleTop = Math.max(rect.top, viewportTop);
+  const visibleBottom = Math.min(rect.bottom, viewportTop + viewport.height);
   return {
     available: Math.max(0, Math.round(visibleBottom - visibleTop)),
     inset: Math.max(0, Math.round(rect.bottom - visibleBottom)),
@@ -55,7 +59,8 @@ export function useSheetKeyboardArea(
   // frame at the stylesheet's unmeasured fallbacks.
   useLayoutEffect(() => {
     const sheet = sheetRef.current;
-    if (!enabled || !sheet) {
+    const container = sheet?.parentElement ?? null;
+    if (!enabled || !sheet || !container) {
       setArea(null);
       return;
     }
@@ -64,14 +69,22 @@ export function useSheetKeyboardArea(
       setArea((current) => (sameArea(current, next) ? current : next));
     };
     const viewport = window.visualViewport;
+    // Observe the container itself so delayed `100dvh` reflows that settle
+    // after `window`/`visualViewport` `resize` still update the inset.
+    const observer =
+      typeof ResizeObserver === "function" ? new ResizeObserver(update) : null;
+    observer?.observe(container);
     update();
     viewport?.addEventListener("resize", update);
     viewport?.addEventListener("scroll", update);
     window.addEventListener("resize", update);
+    window.addEventListener("scroll", update, { passive: true });
     return () => {
+      observer?.disconnect();
       viewport?.removeEventListener("resize", update);
       viewport?.removeEventListener("scroll", update);
       window.removeEventListener("resize", update);
+      window.removeEventListener("scroll", update);
     };
   }, [enabled, sheetRef]);
 

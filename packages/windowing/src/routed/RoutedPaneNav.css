@@ -239,13 +239,20 @@
 }
 
 /* Above a software keyboard the open sheet sits on the keyboard's top edge and
-   fills the room left above it (useSheetKeyboardArea measures both), short of
-   the top inset, so the search field stays in view as the matches narrow. The
-   keyboard covers the home indicator, so the bottom inset goes too. */
+   fills the room left above it (useSheetKeyboardArea measures both, or CSS
+   fallbacks fill a resizing WebView), short of the top inset, so the search
+   field stays in view as the matches narrow. Clamping against `100% - inset`
+   acts as a safety net so a transient stale inset or height during reflow can
+   never push the sheet above the pane. The keyboard covers the home indicator,
+   so the bottom inset goes too. */
 .routed-pane-sheet[data-open="true"][data-keyboard="open"] {
   inset-block-end: var(--routed-sheet-keyboard-inset, 0px);
   height: calc(
-    var(--routed-sheet-available-height, 100%) -
+    min(
+      var(--routed-sheet-available-height, 100%),
+      100% -
+      var(--routed-sheet-keyboard-inset, 0px)
+    ) -
     var(--safe-area-top) -
     var(--space-md)
   );

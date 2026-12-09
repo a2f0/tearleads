@@ -125,3 +125,80 @@ test("phone launcher rises above a software keyboard into the room left", async 
   ).not.toBeFocused();
   await expect(taskbar).toBeVisible();
 });
+
+test("iPhone SE launcher does not double keyboard spacing when layout resizes or pans", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 375, height: 667 });
+  await page.addInitScript(() => {
+    const viewport = Object.assign(new EventTarget(), {
+      height: window.innerHeight,
+      offsetLeft: 0,
+      offsetTop: 0,
+      pageLeft: 0,
+      pageTop: 0,
+      scale: 1,
+      width: window.innerWidth,
+    });
+    Object.defineProperty(window, "visualViewport", { value: viewport });
+    Reflect.set(
+      window,
+      "setTestViewport",
+      (height: number, offsetTop: number) => {
+        viewport.height = height;
+        viewport.offsetTop = offsetTop;
+        viewport.pageTop = offsetTop;
+        viewport.dispatchEvent(new Event("resize"));
+        viewport.dispatchEvent(new Event("scroll"));
+      },
+    );
+  });
+  const setViewport = (height: number, offsetTop: number) =>
+    page.evaluate(
+      ([nextHeight, nextOffsetTop]) => {
+        const update: unknown = Reflect.get(window, "setTestViewport");
+        if (typeof update === "function") update(nextHeight, nextOffsetTop);
+      },
+      [height, offsetTop] as const,
+    );
+
+  await page.goto("/app/explorer");
+  await page.getByRole("button", { name: "Menu", exact: true }).click();
+  const sheet = page.locator(".routed-pane-sheet");
+  const search = sheet.getByRole("searchbox", { name: "Search apps" });
+  await expect(sheet).toHaveAttribute("data-open", "true");
+  await expect(search).toBeFocused();
+
+  // Visual viewport shrinks for a 260px keyboard and pans down 80px.
+  await setViewport(407, 80);
+  await expect(sheet).toHaveAttribute("data-keyboard", "open");
+  await expect(sheet).toHaveCSS("transform", "matrix(1, 0, 0, 1, 0, 0)");
+  const panned = await sheet.boundingBox();
+  expect(panned?.y).toBeCloseTo(80 + 16, 0);
+  expect((panned?.y ?? 0) + (panned?.height ?? 0)).toBeCloseTo(80 + 407, 0);
+
+  // If the layout viewport shrinks while the keyboard stays open, the inset
+  // must shrink with the pane rather than double-counting the keyboard height.
+  await setViewport(300, 0);
+  await page.setViewportSize({ width: 375, height: 500 });
+  await expect(sheet).toHaveAttribute("data-keyboard", "open");
+  await expect(sheet).toHaveCSS("bottom", "200px");
+  const shrunkWhileOpen = await sheet.boundingBox();
+  const shrunkSearch = await search.boundingBox();
+  expect(
+    (shrunkWhileOpen?.y ?? 0) + (shrunkWhileOpen?.height ?? 0),
+  ).toBeCloseTo(300, 0);
+  expect(shrunkWhileOpen?.y).toBeCloseTo(16, 0);
+  expect(shrunkSearch?.y ?? -1).toBeGreaterThan(0);
+
+  // If the layout viewport settles to the full visual viewport height (as in a
+  // resizing WebView), the stale inset clears and the search field stays seen.
+  await setViewport(407, 0);
+  await page.setViewportSize({ width: 375, height: 407 });
+  await expect(sheet).toHaveAttribute("data-keyboard", "closed");
+  const resized = await sheet.boundingBox();
+  const searchBox = await search.boundingBox();
+  expect((resized?.y ?? 0) + (resized?.height ?? 0)).toBeCloseTo(407, 0);
+  expect(resized?.y ?? -1).toBeGreaterThanOrEqual(0);
+  expect(searchBox?.y ?? -1).toBeGreaterThan(0);
+});
