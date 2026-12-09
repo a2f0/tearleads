@@ -72,6 +72,11 @@ function useSearchExplorerNavigation(persistNow: () => void) {
       persistNow();
       openMiniApp({
         appId: "explorer",
+        message: {
+          appId: "explorer",
+          containerId,
+          type: "focus-container-contents",
+        },
         pathSegments: ["items", containerId],
       });
     },

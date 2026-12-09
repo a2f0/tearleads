@@ -168,6 +168,7 @@ interface ExplorerContainerDetailProps {
   organizationNamesById?: ReadonlyMap<string, string> | undefined;
   uploadManager: ExplorerUploadManager;
   online: boolean;
+  listAutoFocusOriginFocus?: Element | null | undefined;
   onAutoFocusListConsumed?: (() => void) | undefined;
   onAutoFocusSearchConsumed?: (() => void) | undefined;
   onContainerContextMenu: (
@@ -178,7 +179,7 @@ interface ExplorerContainerDetailProps {
     event: MouseEvent<HTMLElement>,
     row: ContainerItemRow,
   ) => void;
-  onKeyboardOpenContainer?: ((containerId: string) => void) | undefined;
+  onOpenContainer?: ((containerId: string) => void) | undefined;
   // The element that held focus when Explorer opened.
   openingFocus?: Element | null | undefined;
   refreshError: string | null;
@@ -349,9 +350,10 @@ function ExplorerContainerItemList(props: {
     handleDrop: fileDropTarget.handleDrop,
     isImporting: fileDropTarget.isImporting,
     isLoading: items.itemWindow.isLoading,
+    listAutoFocusOriginFocus: params.listAutoFocusOriginFocus,
     onAutoFocusListConsumed: params.onAutoFocusListConsumed,
     onFocusSearch: props.onFocusSearch,
-    onKeyboardOpenContainer: params.onKeyboardOpenContainer,
+    onOpenContainer: params.onOpenContainer,
     online: params.online,
     onBlankContextMenu: recoveryCollection
       ? undefined
@@ -412,9 +414,10 @@ export function ExplorerContainerDetail(params: ExplorerContainerDetailProps) {
     requested: params.shouldAutoFocusSearch,
   });
   const searching = !recoveryCollection && search.effectiveQuery.length > 0;
-  const { setSelectedId } = params;
+  const { onOpenContainer, setSelectedId } = params;
   const openMatchFolder = (containerId: string) => {
     search.clear();
+    onOpenContainer?.(containerId);
     setSelectedId(containerId);
   };
 

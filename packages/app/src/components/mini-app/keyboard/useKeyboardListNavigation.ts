@@ -300,6 +300,7 @@ export function useKeyboardListNavigation<TItem>(
     containerProps,
     focusIndex: focus.focusIndex,
     focusKey: focus.focusKey,
+    getContainerNode: focus.getContainerNode,
     getItemProps,
     setContainerNode: focus.setContainerNode,
   };

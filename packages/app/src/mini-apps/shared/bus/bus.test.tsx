@@ -14,8 +14,10 @@ import {
 import { useAppNavigationState } from "../../../navigation/AppNavigationProvider";
 import {
   MiniAppBusProvider,
+  useHasPendingMiniAppMessage,
   useMiniAppBusActions,
   useMiniAppMessage,
+  useOptionalMiniAppMessage,
 } from "./bus";
 
 afterEach(() => {
@@ -322,4 +324,100 @@ test("mini-app bus action consumers do not re-render on window state changes", (
 
   expect(view.getByTestId("window-count").textContent).toBe("1");
   expect(view.getByTestId("action-renders").textContent).toBe("1");
+});
+
+test("useOptionalMiniAppMessage and useHasPendingMiniAppMessage work safely outside a provider and report queued messages", async () => {
+  const standaloneReceived: string[] = [];
+  let standalonePending = true;
+
+  function StandaloneProbe() {
+    standalonePending = useHasPendingMiniAppMessage("explorer");
+    useOptionalMiniAppMessage("explorer", (message) => {
+      standaloneReceived.push(message.containerId);
+    });
+    return <div>Standalone</div>;
+  }
+
+  const standalone = render(<StandaloneProbe />);
+  expect(standalonePending).toBe(false);
+  expect(standaloneReceived).toEqual([]);
+  standalone.unmount();
+
+  const observedPendingOnRender: boolean[] = [];
+  const delivered: string[] = [];
+
+  function ExplorerProbe() {
+    const hasPending = useHasPendingMiniAppMessage(
+      "explorer",
+      (message) => message.type === "focus-container-contents",
+    );
+    observedPendingOnRender.push(hasPending);
+    useOptionalMiniAppMessage("explorer", (message) => {
+      if (message.type === "focus-container-contents") {
+        delivered.push(message.containerId);
+      }
+    });
+    return <div>Explorer Probe</div>;
+  }
+
+  function Trigger() {
+    const { openMiniApp } = useMiniAppBusActions();
+    return (
+      <button
+        onClick={() =>
+          openMiniApp({
+            appId: "explorer",
+            message: {
+              appId: "explorer",
+              containerId: "folder-work",
+              type: "focus-container-contents",
+            },
+            pathSegments: ["items", "folder-work"],
+          })
+        }
+        type="button"
+      >
+        Open folder
+      </button>
+    );
+  }
+
+  function WindowLayer() {
+    const { windows } = useWindowStateData();
+    return windows.map((windowEntry) => (
+      <MiniAppWindow key={windowEntry.id} windowId={windowEntry.id} />
+    ));
+  }
+
+  const view = render(
+    <WindowStateProvider>
+      <AppNavigationTestProvider
+        mode="windowed"
+        launcher={{
+          apps: {
+            ...createMiniApps(EmptyMiniApp),
+            explorer: {
+              createComponent: () => ExplorerProbe,
+              title: "Explorer",
+            },
+          },
+        }}
+      >
+        <MiniAppBusProvider>
+          <Trigger />
+          <WindowLayer />
+        </MiniAppBusProvider>
+      </AppNavigationTestProvider>
+    </WindowStateProvider>,
+  );
+
+  fireEvent.click(view.getByRole("button", { name: "Open folder" }));
+
+  await waitFor(() => {
+    expect(delivered).toEqual(["folder-work"]);
+  });
+  // On its first render the mounted Explorer saw the queued message before
+  // claiming it, then observed false once claimed.
+  expect(observedPendingOnRender[0]).toBe(true);
+  expect(observedPendingOnRender.at(-1)).toBe(false);
 });

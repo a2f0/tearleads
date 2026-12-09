@@ -91,8 +91,10 @@ export function ExplorerContainerItemGrid(
   useExplorerItemAutoFocus({
     focusIndex: keyboard.focusIndex,
     frame: params.frame,
+    getContainerNode: keyboard.getContainerNode,
     isLoading: params.isLoading,
     onAutoFocusListConsumed: params.onAutoFocusListConsumed,
+    originFocus: params.listAutoFocusOriginFocus,
     rowCount: params.rows.length,
     rowOffset: params.rowOffset,
     shouldAutoFocusList: params.shouldAutoFocusList,
@@ -130,16 +132,13 @@ export function ExplorerContainerItemGrid(
               keyboardProps={keyboard.getItemProps({
                 index: params.rowOffset + localIndex,
                 key: getExplorerContainerItemRowKey(row),
-                onActivate: () => {
-                  if (row.itemKind === "container") {
-                    params.onKeyboardOpenContainer?.(row.id);
-                  }
+                onActivate: () =>
                   openExplorerItem({
+                    onOpenContainer: params.onOpenContainer,
                     row,
                     selectDocumentProjection: params.selectDocumentProjection,
                     setSelectedId: params.setSelectedId,
-                  });
-                },
+                  }),
               })}
               row={row}
             />

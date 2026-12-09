@@ -379,6 +379,7 @@ export function useKeyboardCompositeController<TItem>(params: {
     chosenKey: effectiveState.chosenKey,
     focusIndex,
     focusKey,
+    getContainerNode: resolveHostContainer,
     handleItemFocus,
     setContainerNode,
   };

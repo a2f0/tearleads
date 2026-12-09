@@ -36,30 +36,6 @@ function consumeKeyEvent(event: ReactKeyboardEvent<HTMLElement>): true {
   return true;
 }
 
-function focusSidebarFallback(
-  event: ReactKeyboardEvent<HTMLElement>,
-  sidebar: HTMLElement | null,
-): boolean {
-  return sidebar && focusPaneTarget(sidebar) ? consumeKeyEvent(event) : false;
-}
-
-function handleSidebarForwardTab(
-  event: ReactKeyboardEvent<HTMLElement>,
-  sidebar: HTMLElement,
-  content: HTMLElement,
-  target: HTMLElement,
-): boolean {
-  const insideComposite =
-    target.closest(`[${KEYBOARD_COMPOSITE_ATTR}="true"]`) !== null;
-  const sidebarTabbables = findTabbableElements(sidebar);
-  const isLastInSidebar =
-    sidebarTabbables.length === 0 ||
-    sidebarTabbables[sidebarTabbables.length - 1] === target;
-  return (insideComposite || isLastInSidebar) && focusPaneTarget(content)
-    ? consumeKeyEvent(event)
-    : false;
-}
-
 function focusNeighborSkippingHeaderChrome(
   event: ReactKeyboardEvent<HTMLElement>,
   allTabbables: HTMLElement[],
@@ -74,14 +50,53 @@ function focusNeighborSkippingHeaderChrome(
   return consumeKeyEvent(event);
 }
 
-function handleProgrammaticContentTab(params: {
+type ScopedTabOutcome = "boundary" | "handled" | "native";
+
+function isEditableFormField(element: HTMLElement): boolean {
+  if (isCompositeHeaderChrome(element)) {
+    return false;
+  }
+  if (
+    element instanceof HTMLInputElement &&
+    element.type.toLowerCase() === "search"
+  ) {
+    return false;
+  }
+  return isEditableKeyboardTarget(element);
+}
+
+function advanceWithinScopedTabOrder(
+  event: ReactKeyboardEvent<HTMLElement>,
+  scope: HTMLElement,
+  target: HTMLElement,
+  filter?: (element: HTMLElement) => boolean,
+): ScopedTabOutcome {
+  const allTabbables = findTabbableElements(scope);
+  const scopedTabbables = filter ? allTabbables.filter(filter) : allTabbables;
+  const currentIndex = scopedTabbables.indexOf(target);
+  if (currentIndex < 0) {
+    return "boundary";
+  }
+  const direction: -1 | 1 = event.shiftKey ? -1 : 1;
+  const neighbor = scopedTabbables[currentIndex + direction];
+  if (!neighbor) {
+    return "boundary";
+  }
+  const allIndex = allTabbables.indexOf(target);
+  if (allTabbables[allIndex + direction] === neighbor) {
+    return "native";
+  }
+  neighbor.focus();
+  return consumeKeyEvent(event) ? "handled" : "boundary";
+}
+
+function handleProgrammaticSinglePaneTab(params: {
   content: HTMLElement;
   event: ReactKeyboardEvent<HTMLElement>;
   flowTabbables: HTMLElement[];
-  sidebar: HTMLElement | null;
   target: HTMLElement;
 }): boolean {
-  const { content, event, flowTabbables, sidebar, target } = params;
+  const { content, event, flowTabbables, target } = params;
   if (event.shiftKey) {
     let previous: HTMLElement | null = null;
     for (const candidate of flowTabbables) {
@@ -98,7 +113,7 @@ function handleProgrammaticContentTab(params: {
       previous.focus();
       return consumeKeyEvent(event);
     }
-    return focusSidebarFallback(event, sidebar);
+    return false;
   }
   const following = flowTabbables.find(
     (candidate) =>
@@ -156,11 +171,10 @@ function focusPrecedingHostChrome(
   return consumeKeyEvent(event);
 }
 
-function handleContentTab(
+function handleSinglePaneContentTab(
   event: ReactKeyboardEvent<HTMLElement>,
   root: HTMLElement,
   content: HTMLElement,
-  sidebar: HTMLElement | null,
   target: HTMLElement,
 ): boolean {
   const allTabbables = findTabbableElements(content);
@@ -169,11 +183,10 @@ function handleContentTab(
   );
   const effectiveTarget = resolveEffectiveContentTarget(content, target);
   if (!effectiveTarget) {
-    return handleProgrammaticContentTab({
+    return handleProgrammaticSinglePaneTab({
       content,
       event,
       flowTabbables,
-      sidebar,
       target,
     });
   }
@@ -195,13 +208,8 @@ function handleContentTab(
       direction,
     );
   }
-  // Never wrap forward Tab from the end of content back into sidebar: allow
-  // Tab to advance naturally to footers, taskbars, and sibling windows.
   if (!event.shiftKey) {
     return false;
-  }
-  if (sidebar) {
-    return focusSidebarFallback(event, sidebar);
   }
   return allIndex > 0 ? focusPrecedingHostChrome(event, root, content) : false;
 }
@@ -211,6 +219,52 @@ function focusPaneOnEvent(
   pane: HTMLElement | null,
 ): boolean {
   return pane && focusPaneTarget(pane) ? consumeKeyEvent(event) : false;
+}
+
+function handleTwoPaneContentTab(
+  event: ReactKeyboardEvent<HTMLElement>,
+  content: HTMLElement,
+  sidebar: HTMLElement,
+  target: HTMLElement,
+): boolean {
+  const form = target.closest<HTMLFormElement>("form");
+  if (form && content.contains(form)) {
+    const outcome = advanceWithinScopedTabOrder(event, form, target);
+    if (outcome !== "boundary") {
+      return outcome === "handled";
+    }
+  } else if (isEditableFormField(target)) {
+    const outcome = advanceWithinScopedTabOrder(
+      event,
+      content,
+      target,
+      isEditableFormField,
+    );
+    if (outcome !== "boundary") {
+      return outcome === "handled";
+    }
+  }
+  return focusPaneOnEvent(event, sidebar);
+}
+
+function handleTwoPaneTab(
+  event: ReactKeyboardEvent<HTMLElement>,
+  sidebar: HTMLElement,
+  content: HTMLElement,
+  target: HTMLElement,
+): boolean {
+  if (target.matches(`[${KEYBOARD_PANE_RESIZER_ATTR}="true"]`)) {
+    return focusPaneOnEvent(event, event.shiftKey ? sidebar : content);
+  }
+  if (sidebar.contains(target)) {
+    return focusPaneOnEvent(event, content);
+  }
+  if (content.contains(target)) {
+    return handleTwoPaneContentTab(event, content, sidebar, target);
+  }
+  // Focus sits on the host root or surrounding chrome (title bar, menu bar,
+  // toolbar, rail, taskbar): enter the two-pane toggle loop directly.
+  return focusPaneOnEvent(event, event.shiftKey ? content : sidebar);
 }
 
 function handleTabPaneSwitch(
@@ -224,17 +278,17 @@ function handleTabPaneSwitch(
   const sidebar = findVisiblePane(root, "sidebar");
   const content = findVisiblePane(root, "content");
 
+  if (sidebar && content) {
+    return handleTwoPaneTab(event, sidebar, content, target);
+  }
   if (target.matches(`[${KEYBOARD_PANE_RESIZER_ATTR}="true"]`)) {
     return focusPaneOnEvent(event, event.shiftKey ? sidebar : content);
   }
   if (target === root && !event.shiftKey) {
     return focusPaneOnEvent(event, sidebar ?? content);
   }
-  if (sidebar?.contains(target) && !event.shiftKey && content) {
-    return handleSidebarForwardTab(event, sidebar, content, target);
-  }
   return content?.contains(target)
-    ? handleContentTab(event, root, content, sidebar, target)
+    ? handleSinglePaneContentTab(event, root, content, target)
     : false;
 }
 
@@ -381,10 +435,13 @@ function handleF6PaneCycle(
 
 /**
  * Window- and routed-shell-level keyboard navigation:
- * - `Tab` / `Shift+Tab` glides cleanly between sidebar and content panes
- *   without snagging on resize separators or table/grid header chrome, while
- *   keeping toolbar controls, sibling tables, trailing row actions, and
- *   footers/taskbars reachable without forward-Tab loops.
+ * - When both sidebar and content panes are visible, `Tab` / `Shift+Tab`
+ *   toggles directly between the left (sidebar) and right (content) panes
+ *   instead of stepping through surrounding chrome and secondary controls
+ *   (while preserving field-to-field Tab inside multi-field forms and
+ *   editable groups, toggling back to sidebar at form boundaries).
+ * - In single-pane hosts, `Tab` / `Shift+Tab` walks content controls while
+ *   skipping table/grid header chrome.
  * - `Alt+ArrowUp` enters table/grid header controls (sort, resize, columns) and
  *   `Escape` / `Alt+ArrowDown` returns to the active item.
  * - `Alt+Shift+ArrowLeft` / `Alt+Shift+ArrowRight` focuses the sidebar resize

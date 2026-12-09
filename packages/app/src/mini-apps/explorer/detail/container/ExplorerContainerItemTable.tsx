@@ -241,21 +241,6 @@ function getExplorerItemTableFrameClassName(params: {
   );
 }
 
-function activateExplorerTableRow(
-  params: Pick<
-    ItemTableProps,
-    "onKeyboardOpenContainer" | "selectDocumentProjection" | "setSelectedId"
-  >,
-  row: ContainerItemRow,
-) {
-  if (row.itemKind === "container") params.onKeyboardOpenContainer?.(row.id);
-  openExplorerItem({
-    row,
-    selectDocumentProjection: params.selectDocumentProjection,
-    setSelectedId: params.setSelectedId,
-  });
-}
-
 export function ExplorerContainerItemTable(params: ItemTableProps) {
   const { compact, frame, rowHeight, selectedNode } = params;
   const { columnIds, columns } = useExplorerContainerItemTableColumns(params);
@@ -277,8 +262,10 @@ export function ExplorerContainerItemTable(params: ItemTableProps) {
   useExplorerItemAutoFocus({
     focusIndex: keyboard.focusIndex,
     frame,
+    getContainerNode: keyboard.getContainerNode,
     isLoading: params.isLoading,
     onAutoFocusListConsumed: params.onAutoFocusListConsumed,
+    originFocus: params.listAutoFocusOriginFocus,
     rowCount: params.rows.length,
     rowOffset: params.rowOffset,
     shouldAutoFocusList: params.shouldAutoFocusList,
@@ -288,7 +275,13 @@ export function ExplorerContainerItemTable(params: ItemTableProps) {
     keyboard.getItemProps({
       index: globalIndex,
       key: getExplorerContainerItemRowKey(row),
-      onActivate: () => activateExplorerTableRow(params, row),
+      onActivate: () =>
+        openExplorerItem({
+          onOpenContainer: params.onOpenContainer,
+          row,
+          selectDocumentProjection: params.selectDocumentProjection,
+          setSelectedId: params.setSelectedId,
+        }),
     });
 
   return (
@@ -326,6 +319,7 @@ export function ExplorerContainerItemTable(params: ItemTableProps) {
           largeRows={params.view === "large-rows"}
           online={params.online}
           onItemContextMenu={params.onItemContextMenu}
+          onOpenContainer={params.onOpenContainer}
           rows={params.rows}
           rowHeight={rowHeight}
           rowOffset={params.rowOffset}

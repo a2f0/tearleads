@@ -191,6 +191,7 @@ test("the search box and the list each spend only their own focus request", () =
   );
   expect(drillIn).toEqual({
     originId: "home",
+    source: "drill-in",
     status: "awaiting-target",
     targetId: "archive",
   });
@@ -200,6 +201,82 @@ test("the search box and the list each spend only their own focus request", () =
   ).toBe(drillIn);
   expect(
     transitionExplorerAutoFocus(drillIn, { target: "list", type: "consume" }),
+  ).toEqual({ status: "idle" });
+});
+
+test("an external bus handoff waits across loading, transient root, and document views until targetId arrives", () => {
+  const external = transitionExplorerAutoFocus(
+    OPENING_EXPLORER_AUTO_FOCUS_STATE,
+    { targetId: "archive", type: "request-external" },
+  );
+  expect(external).toEqual({
+    source: "external",
+    status: "awaiting-target",
+    targetId: "archive",
+  });
+
+  // Still awaiting while Explorer leaves a document view or transiently shows
+  // the default root while the route targets archive.
+  expect(
+    transitionExplorerAutoFocus(external, {
+      inContainerView: false,
+      noFolderToShow: false,
+      routeTargetId: "archive",
+      selectedId: "doc-1",
+      type: "sync-route",
+    }),
+  ).toBe(external);
+  expect(
+    transitionExplorerAutoFocus(external, {
+      inContainerView: true,
+      noFolderToShow: false,
+      routeTargetId: "archive",
+      selectedId: "root",
+      type: "sync-route",
+    }),
+  ).toBe(external);
+
+  // Arriving on archive promotes to ready; leaving archive drops to idle.
+  const ready = transitionExplorerAutoFocus(external, {
+    inContainerView: true,
+    noFolderToShow: false,
+    routeTargetId: "archive",
+    selectedId: "archive",
+    type: "sync-route",
+  });
+  expect(ready).toEqual({
+    source: "external",
+    status: "ready",
+    targetId: "archive",
+  });
+  expect(
+    transitionExplorerAutoFocus(ready, {
+      inContainerView: true,
+      noFolderToShow: false,
+      routeTargetId: "root",
+      selectedId: "root",
+      type: "sync-route",
+    }),
+  ).toEqual({ status: "idle" });
+
+  // If the route moves to another folder before archive arrives, settle to idle.
+  expect(
+    transitionExplorerAutoFocus(external, {
+      inContainerView: true,
+      noFolderToShow: false,
+      routeTargetId: "other",
+      selectedId: "other",
+      type: "sync-route",
+    }),
+  ).toEqual({ status: "idle" });
+  expect(
+    transitionExplorerAutoFocus(external, {
+      inContainerView: true,
+      noFolderToShow: true,
+      routeTargetId: "archive",
+      selectedId: null,
+      type: "sync-route",
+    }),
   ).toEqual({ status: "idle" });
 });
 

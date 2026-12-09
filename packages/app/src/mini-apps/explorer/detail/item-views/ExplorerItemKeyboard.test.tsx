@@ -77,7 +77,7 @@ test("container item table navigates items with arrows, opens with Enter, trigge
       event.preventDefault();
       contextItems.push(row.itemKind === "container" ? row.id : row.localId);
     },
-    onKeyboardOpenContainer: keyboardOpenedContainers,
+    onOpenContainer: keyboardOpenedContainers,
     rows: [archiveRow, noteRow, docsRow],
     selectDocumentProjection: (docId, containerId) =>
       openedDocuments.push([docId, containerId]),
@@ -207,7 +207,7 @@ test("Explorer window lets the user Tab from left sidebar into right item table,
             onAutoFocusListConsumed={() => setAutoFocusContainerId(null)}
             onBlankContextMenu={() => {}}
             onItemContextMenu={() => {}}
-            onKeyboardOpenContainer={(containerId) =>
+            onOpenContainer={(containerId) =>
               setAutoFocusContainerId(containerId)
             }
             onSort={() => {}}

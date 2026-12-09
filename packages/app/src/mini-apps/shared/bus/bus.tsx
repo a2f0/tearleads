@@ -70,15 +70,18 @@ export function useMiniAppBusActions() {
   return context;
 }
 
-export function useMiniAppMessage<AppId extends MiniAppId>(
+function useClaimMiniAppMessages<AppId extends MiniAppId>(
   appId: AppId,
+  claimMiniAppMessage: ((sequence: number) => boolean) | null,
+  pendingMessages: ReadonlyArray<MiniAppMessageEnvelope> | null,
   onMessage: (message: Extract<MiniAppMessage, { appId: AppId }>) => void,
 ) {
-  const { claimMiniAppMessage } = useMiniAppBusActions();
-  const { pendingMessages } = useMiniAppBusMessages();
   const hostWindowId = useMiniAppWindowRouteSegments(appId)?.windowId ?? null;
 
   useEffect(() => {
+    if (!claimMiniAppMessage || !pendingMessages) {
+      return;
+    }
     for (const { message, sequence, windowId } of pendingMessages) {
       if (
         isMiniAppMessageFor(message, appId) &&
@@ -89,6 +92,59 @@ export function useMiniAppMessage<AppId extends MiniAppId>(
       }
     }
   }, [appId, claimMiniAppMessage, hostWindowId, onMessage, pendingMessages]);
+}
+
+export function useMiniAppMessage<AppId extends MiniAppId>(
+  appId: AppId,
+  onMessage: (message: Extract<MiniAppMessage, { appId: AppId }>) => void,
+) {
+  const { claimMiniAppMessage } = useMiniAppBusActions();
+  const { pendingMessages } = useMiniAppBusMessages();
+  useClaimMiniAppMessages(
+    appId,
+    claimMiniAppMessage,
+    pendingMessages,
+    onMessage,
+  );
+}
+
+/**
+ * Like `useMiniAppMessage`, but silently no-ops when rendered outside a
+ * `MiniAppBusProvider` (for example in isolated unit tests).
+ */
+export function useOptionalMiniAppMessage<AppId extends MiniAppId>(
+  appId: AppId,
+  onMessage: (message: Extract<MiniAppMessage, { appId: AppId }>) => void,
+) {
+  const actions = useContext(MiniAppBusActionsContext);
+  const messages = useContext(MiniAppBusMessagesContext);
+  useClaimMiniAppMessages(
+    appId,
+    actions?.claimMiniAppMessage ?? null,
+    messages?.pendingMessages ?? null,
+    onMessage,
+  );
+}
+
+/**
+ * True when an undelivered bus message matching `appId` (and optional
+ * `predicate`) is queued for this host window or any subscriber of `appId`.
+ */
+export function useHasPendingMiniAppMessage<AppId extends MiniAppId>(
+  appId: AppId,
+  predicate?: (message: Extract<MiniAppMessage, { appId: AppId }>) => boolean,
+): boolean {
+  const messages = useContext(MiniAppBusMessagesContext);
+  const hostWindowId = useMiniAppWindowRouteSegments(appId)?.windowId ?? null;
+  if (!messages) {
+    return false;
+  }
+  return messages.pendingMessages.some(
+    ({ message, windowId }) =>
+      isMiniAppMessageFor(message, appId) &&
+      (windowId === null || windowId === hostWindowId) &&
+      (predicate ? predicate(message) : true),
+  );
 }
 
 export function MiniAppBusProvider({ children }: PropsWithChildren) {

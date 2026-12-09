@@ -448,12 +448,13 @@ function renderExplorerRouteDetail(
           organizationNamesById={params.organizationNamesById}
           uploadManager={params.uploadManager}
           online={params.online}
+          listAutoFocusOriginFocus={params.listAutoFocusOriginFocus}
           onAutoFocusListConsumed={params.onAutoFocusListConsumed}
           onAutoFocusSearchConsumed={params.onAutoFocusSearchConsumed}
           openingFocus={params.openingFocus}
           onContainerContextMenu={params.onContainerContextMenu}
           onItemContextMenu={params.onItemContextMenu}
-          onKeyboardOpenContainer={params.onKeyboardOpenContainer}
+          onOpenContainer={params.onOpenContainer}
           refreshError={params.refreshError}
           selectedNode={selectedNode}
           selectDocumentProjection={params.selectDocumentProjection}

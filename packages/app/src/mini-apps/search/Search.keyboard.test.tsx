@@ -1,10 +1,18 @@
 import { afterEach, expect, test } from "bun:test";
-import { cleanup, fireEvent, waitFor } from "@testing-library/react";
+import { RoutedPane, WindowStateProvider } from "@tearleads/windowing";
+import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
+import { AppNavigationTestProvider } from "../../../test/helpers/appNavigationTestProvider";
+import {
+  createMiniApps,
+  EmptyMiniApp,
+} from "../../../test/helpers/miniAppBusFixtures";
 import {
   createSearchShellFixture,
   installBrowserHistoryHarness,
   renderRoutedSearchShell,
 } from "../../../test/helpers/searchHistoryRestoreTestUtils";
+import { MiniAppBusProvider, useMiniAppMessage } from "../shared/bus/bus";
+import { Search } from "./Search";
 
 const SEARCH_ITEM_VIEW_STORAGE_KEY = "tearleads.search:item-view";
 const activeSpies: Array<{ mockRestore: () => void }> = [];
@@ -131,6 +139,78 @@ test("ArrowDown and ArrowUp move between the Search box and result grid tiles", 
 
     expect(fireEvent.keyDown(secondTile, { key: "ArrowUp" })).toBe(false);
     expect(document.activeElement).toBe(input);
+  } finally {
+    view?.unmount();
+    sdk.dispose();
+    database.close();
+    history.restore();
+  }
+});
+
+test("pressing Enter on a folder search result sends Explorer a focus-container-contents bus message", async () => {
+  const history = installBrowserHistoryHarness("/app/search");
+  const { database, sdk } = await createSearchShellFixture(
+    "search-keyboard-folder-bus",
+    activeSpies,
+  );
+  const receivedFocusMessages: string[] = [];
+
+  function ExplorerBusReceiver() {
+    useMiniAppMessage("explorer", (message) => {
+      if (message.type === "focus-container-contents") {
+        receivedFocusMessages.push(message.containerId);
+      }
+    });
+    return <div>Explorer Receiver</div>;
+  }
+
+  let view: ReturnType<typeof render> | null = null;
+  try {
+    const apps = {
+      ...createMiniApps(EmptyMiniApp),
+      explorer: {
+        createComponent: () => ExplorerBusReceiver,
+        title: "Explorer",
+      },
+      search: {
+        createComponent: () => Search,
+        title: "Search",
+      },
+    };
+    view = render(
+      <WindowStateProvider>
+        <AppNavigationTestProvider
+          launcher={{ apps, homeAppId: "search" }}
+          mode="routed"
+        >
+          <MiniAppBusProvider>
+            <RoutedPane menuIcon={<span>M</span>} />
+          </MiniAppBusProvider>
+        </AppNavigationTestProvider>
+      </WindowStateProvider>,
+    );
+
+    const input = view.getByRole("searchbox") as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "Work" } });
+
+    const workFolderButton = await waitFor(() => {
+      const button = view?.container.querySelector<HTMLButtonElement>(
+        '[data-container-id="folder-work"]',
+      );
+      if (!button) {
+        throw new Error("Expected Work folder search result.");
+      }
+      return button;
+    });
+
+    workFolderButton.focus();
+    fireEvent.keyDown(workFolderButton, { key: "Enter" });
+
+    await waitFor(() => {
+      expect(view?.getByText("Explorer Receiver")).toBeTruthy();
+      expect(receivedFocusMessages).toEqual(["folder-work"]);
+    });
+    expect(window.location.pathname).toBe("/app/explorer/items/folder-work");
   } finally {
     view?.unmount();
     sdk.dispose();

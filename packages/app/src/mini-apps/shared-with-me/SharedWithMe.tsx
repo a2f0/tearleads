@@ -27,7 +27,15 @@ export function SharedWithMe() {
   const { openMiniApp } = useMiniAppBusActions();
   const openFolder = useCallback(
     (folderId: string) =>
-      openMiniApp({ appId: "explorer", pathSegments: ["items", folderId] }),
+      openMiniApp({
+        appId: "explorer",
+        message: {
+          appId: "explorer",
+          containerId: folderId,
+          type: "focus-container-contents",
+        },
+        pathSegments: ["items", folderId],
+      }),
     [openMiniApp],
   );
   // The menu reads its row from the live list by key, so it reflects choices

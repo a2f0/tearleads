@@ -28,6 +28,7 @@ export interface ExplorerItemCellContext {
     event: MouseEvent<HTMLElement>,
     row: ContainerItemRow,
   ) => void;
+  onOpenContainer?: ((containerId: string) => void) | undefined;
   setSelectedId: (id: string | null) => void;
 }
 
@@ -45,6 +46,7 @@ export function renderExplorerItemCell(
     onItemContextMenu: ctx.onItemContextMenu,
     onOpenItem: (row) =>
       openExplorerItem({
+        onOpenContainer: ctx.onOpenContainer,
         row,
         selectDocumentProjection: ctx.selectDocumentProjection,
         setSelectedId: ctx.setSelectedId,
