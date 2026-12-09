@@ -88,6 +88,28 @@ pub fn unlink_document_container<S: StoragePort + ?Sized>(
     Ok(())
 }
 
+/// Lists container IDs linked to `document_id` in `document_container_projection`
+/// in deterministic ascending order.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
+pub fn list_document_container_links<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    document_id: &str,
+) -> Result<Vec<String>, RepoError> {
+    let res = exec_sql(
+        storage,
+        r#"SELECT container_id FROM "document_container_projection"
+           WHERE document_id = ?1
+           ORDER BY container_id ASC"#,
+        vec![SqlValue::Text(document_id.to_owned())],
+    )?;
+    res.rows
+        .iter()
+        .map(|row| req_text(row, "document_container_projection", "container_id"))
+        .collect()
+}
+
 /// Upserts `document_projection` and `document_projection_text` atomically.
 ///
 /// # Errors

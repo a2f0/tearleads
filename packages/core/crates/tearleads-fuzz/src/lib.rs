@@ -9,6 +9,8 @@
 //! libfuzzer` without adding any dependencies or bytes to `tearleads-wasm`.
 
 #[cfg(test)]
+mod attachments;
+#[cfg(test)]
 mod backup;
 #[cfg(test)]
 mod canonical;

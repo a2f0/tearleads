@@ -344,3 +344,145 @@ pub(super) fn build_hydrated_container_record(
         server_updated_at: Some(item.updated_at.clone()),
     }
 }
+
+/// Parses an RFC 3339 / ISO-8601 timestamp (`YYYY-MM-DDTHH:MM:SS[.frac](Z|±HH:MM)`)
+/// into `(unix_seconds, nanoseconds)` for precision-normalized ordering.
+pub(crate) fn parse_iso8601_utc_nanos(raw: &str) -> Option<(i64, u32)> {
+    let b = raw.as_bytes();
+    if b.len() < 20 || b.get(4) != Some(&b'-') || b.get(7) != Some(&b'-') {
+        return None;
+    }
+    let sep = *b.get(10)?;
+    if sep != b'T' && sep != b't' && sep != b' ' {
+        return None;
+    }
+    if b.get(13) != Some(&b':') || b.get(16) != Some(&b':') {
+        return None;
+    }
+    let year = parse_ascii_digits_i64(raw.get(0..4)?)?;
+    let month = parse_ascii_digits_u32(raw.get(5..7)?)?;
+    let day = parse_ascii_digits_u32(raw.get(8..10)?)?;
+    let hour = parse_ascii_digits_i64(raw.get(11..13)?)?;
+    let min = parse_ascii_digits_i64(raw.get(14..16)?)?;
+    let sec = parse_ascii_digits_i64(raw.get(17..19)?)?;
+    if !(1..=12).contains(&month)
+        || day == 0
+        || day > days_in_gregorian_month(year, month)
+        || hour > 23
+        || min > 59
+        || sec > 60
+    {
+        return None;
+    }
+    let rest = raw.get(19..)?;
+    let (frac_part, tz_part) = if let Some(after_dot) = rest.strip_prefix('.') {
+        let digits_len = after_dot.bytes().take_while(u8::is_ascii_digit).count();
+        if digits_len == 0 {
+            return None;
+        }
+        (after_dot.get(..digits_len)?, after_dot.get(digits_len..)?)
+    } else {
+        ("", rest)
+    };
+    let mut nanos = 0_u32;
+    let mut place = 100_000_000_u32;
+    for digit in frac_part.bytes().take(9) {
+        nanos += u32::from(digit - b'0') * place;
+        place /= 10;
+    }
+    let tz_offset_secs: i64 = if tz_part == "Z" || tz_part == "z" {
+        0
+    } else if tz_part.len() == 6 && tz_part.as_bytes().get(3) == Some(&b':') {
+        let sign: i64 = match tz_part.as_bytes().first()? {
+            b'+' => 1,
+            b'-' => -1,
+            _ => return None,
+        };
+        let tz_h = parse_ascii_digits_i64(tz_part.get(1..3)?)?;
+        let tz_m = parse_ascii_digits_i64(tz_part.get(4..6)?)?;
+        if tz_h > 23 || tz_m > 59 {
+            return None;
+        }
+        sign * (tz_h * 3600 + tz_m * 60)
+    } else {
+        return None;
+    };
+    let y = year - i64::from(month <= 2);
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = y - era * 400;
+    let m = i64::from(month);
+    let doy = (153 * (m + if m > 2 { -3 } else { 9 }) + 2) / 5 + i64::from(day) - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days_since_epoch = era * 146_097 + doe - 719_468;
+    let secs = days_since_epoch * 86_400 + hour * 3600 + min * 60 + sec - tz_offset_secs;
+    Some((secs, nanos))
+}
+
+/// Returns `true` iff `candidate` is strictly newer than `baseline` (normalizing
+/// RFC 3339 / ISO-8601 timestamps across fractional precision and offsets, with
+/// lexicographical fallback only if either string is non-ISO).
+pub(super) fn iso_timestamp_is_strictly_newer(candidate: &str, baseline: &str) -> bool {
+    match (
+        parse_iso8601_utc_nanos(candidate),
+        parse_iso8601_utc_nanos(baseline),
+    ) {
+        (Some(a), Some(b)) => a > b,
+        _ => candidate > baseline,
+    }
+}
+
+const fn days_in_gregorian_month(year: i64, month: u32) -> u32 {
+    match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 => {
+            if (year % 4 == 0 && year % 100 != 0) || year % 400 == 0 {
+                29
+            } else {
+                28
+            }
+        }
+        _ => 0,
+    }
+}
+
+fn parse_ascii_digits_i64(slice: &str) -> Option<i64> {
+    if slice.is_empty() || !slice.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    slice.parse().ok()
+}
+
+fn parse_ascii_digits_u32(slice: &str) -> Option<u32> {
+    if slice.is_empty() || !slice.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    slice.parse().ok()
+}
+
+#[cfg(test)]
+mod iso_tests {
+    use super::{iso_timestamp_is_strictly_newer, parse_iso8601_utc_nanos};
+
+    #[test]
+    fn parse_iso8601_validates_calendar_leap_days_signs_and_fractions() {
+        assert!(parse_iso8601_utc_nanos("2024-02-29T23:59:59.123456789123Z").is_some());
+        assert_eq!(parse_iso8601_utc_nanos("2026-02-29T00:00:00Z"), None);
+        assert_eq!(parse_iso8601_utc_nanos("2026-02-31T00:00:00Z"), None);
+        assert_eq!(parse_iso8601_utc_nanos("2026-04-31T00:00:00Z"), None);
+        assert_eq!(parse_iso8601_utc_nanos("2026-04-01T+1:00:00Z"), None);
+        assert_eq!(
+            parse_iso8601_utc_nanos("2026-04-01T02:00:01+02:00"),
+            parse_iso8601_utc_nanos("2026-04-01T00:00:01.000Z")
+        );
+        assert!(!iso_timestamp_is_strictly_newer(
+            "2026-04-01T00:00:01.000Z",
+            "2026-04-01T02:00:01+02:00"
+        ));
+        assert!(iso_timestamp_is_strictly_newer(
+            "2026-04-01T00:00:01.001Z",
+            "2026-04-01T00:00:01Z"
+        ));
+        assert!(iso_timestamp_is_strictly_newer("not-iso-b", "not-iso-a"));
+    }
+}

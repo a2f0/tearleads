@@ -175,6 +175,12 @@ where
 /// advancing the lane watermark, and settling `revalidation_revision` via CAS
 /// upon completion (`DiscoveryLaneResumption.tla`: `SettledLaneIsApplied`).
 ///
+/// Caller contract: `app_kind` is the single local document-store scope key
+/// (matching `documents.app_kind`, e.g. `"workspace"` or `"note"`) under which
+/// all documents discovered on `container_id`'s lane are indexed; callers using
+/// distinct app scopes per container must pass that container's consistent
+/// `app_kind`.
+///
 /// Refuses without issuing HTTP requests if `container_id` currently has an
 /// uncleared hydration tombstone fence.
 ///
