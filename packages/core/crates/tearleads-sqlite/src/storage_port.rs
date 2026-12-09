@@ -196,4 +196,94 @@ impl StoragePort for NativeSqliteConnection {
             rows_affected: u64::try_from(changes).unwrap_or(0),
         })
     }
+
+    #[allow(unsafe_code)]
+    fn exec_many(&mut self, sql: &str, batch_bindings: &[Vec<SqlValue>]) -> Result<u64, PortError> {
+        if batch_bindings.is_empty() {
+            return Ok(0);
+        }
+        let db = self
+            .raw_db()
+            .map_err(|err| PortError::Unavailable(err.to_string()))?;
+        let c_sql = CString::new(sql).map_err(|_| {
+            PortError::InvalidInput("SQL text contains an embedded NUL byte.".to_owned())
+        })?;
+        let sql_len = c_int::try_from(sql.len())
+            .map_err(|_| PortError::InvalidInput("SQL statement exceeds size limit.".to_owned()))?;
+        // SAFETY: Clears thread-local open reason before preparing statement.
+        unsafe {
+            ffi::tearleads_sqlite_clear_last_open_reason();
+        }
+        let mut stmt_ptr: *mut ffi::sqlite3_stmt = ptr::null_mut();
+        let mut tail_ptr: *const c_char = ptr::null();
+        // SAFETY: `db` and `c_sql` are valid.
+        let rc = unsafe {
+            ffi::sqlite3_prepare_v2(
+                db,
+                c_sql.as_ptr(),
+                sql_len,
+                &raw mut stmt_ptr,
+                &raw mut tail_ptr,
+            )
+        };
+        if rc != ffi::SQLITE_OK {
+            return Err(classify_sqlite_error(db, rc).into());
+        }
+        if stmt_ptr.is_null() {
+            return Ok(0);
+        }
+        let stmt = RawStmt(stmt_ptr);
+
+        // Reject multi-statement SQL strings using SQLite's own lexer so trailing
+        // comments/semicolons are allowed while extra statements are refused.
+        if !tail_ptr.is_null() {
+            let mut extra_ptr: *mut ffi::sqlite3_stmt = ptr::null_mut();
+            // SAFETY: `db` is valid and `tail_ptr` points within NUL-terminated `c_sql`.
+            let tail_rc = unsafe {
+                ffi::sqlite3_prepare_v2(db, tail_ptr, -1, &raw mut extra_ptr, ptr::null_mut())
+            };
+            if tail_rc != ffi::SQLITE_OK {
+                return Err(classify_sqlite_error(db, tail_rc).into());
+            }
+            if !extra_ptr.is_null() {
+                drop(RawStmt(extra_ptr));
+                return Err(PortError::InvalidInput(
+                    "exec_many requires a single SQL statement.".to_owned(),
+                ));
+            }
+        }
+
+        // SAFETY: `stmt.0` is a valid prepared statement.
+        let is_readonly = unsafe { ffi::sqlite3_stmt_readonly(stmt.0) != 0 };
+        let mut total_affected = 0_u64;
+        for bindings in batch_bindings {
+            bind_sql_values(db, stmt.0, bindings)?;
+            loop {
+                // SAFETY: `stmt.0` is a valid prepared statement.
+                let step_rc = unsafe { ffi::sqlite3_step(stmt.0) };
+                match step_rc {
+                    ffi::SQLITE_ROW => {}
+                    ffi::SQLITE_DONE => break,
+                    _ => return Err(classify_sqlite_error(db, step_rc).into()),
+                }
+            }
+            if !is_readonly {
+                // SAFETY: `db` is valid.
+                let changes = unsafe { ffi::sqlite3_changes64(db) };
+                total_affected = total_affected.saturating_add(u64::try_from(changes).unwrap_or(0));
+            }
+
+            // SAFETY: `stmt.0` is a valid prepared statement.
+            let reset_rc = unsafe { ffi::sqlite3_reset(stmt.0) };
+            if reset_rc != ffi::SQLITE_OK {
+                return Err(classify_sqlite_error(db, reset_rc).into());
+            }
+            // SAFETY: `stmt.0` is a valid prepared statement.
+            let clear_rc = unsafe { ffi::sqlite3_clear_bindings(stmt.0) };
+            if clear_rc != ffi::SQLITE_OK {
+                return Err(classify_sqlite_error(db, clear_rc).into());
+            }
+        }
+        Ok(total_affected)
+    }
 }

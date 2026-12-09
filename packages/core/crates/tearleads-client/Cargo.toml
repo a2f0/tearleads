@@ -14,5 +14,8 @@ tearleads-proto = { path = "../tearleads-proto" }
 thiserror.workspace = true
 unicode-normalization.workspace = true
 
+[dev-dependencies]
+serde_json.workspace = true
+
 [lints]
 workspace = true

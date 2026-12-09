@@ -19,6 +19,9 @@ pub mod persistence;
 /// Core I/O port traits (`StoragePort`, `HttpPort`, `WebSocketPort`,
 /// `ClockPort`, `RngPort`, `BulkCryptoPort`, `HostCapabilityPort`).
 pub mod ports;
+/// Canonical local SQLite schema catalog, append-only v1–v25 migrations, and
+/// transactional table ensure helpers over [`ports::StoragePort`].
+pub mod schema;
 /// Sans-I/O co-located storage session step driver shared by browser
 /// Dedicated Workers and native `StoragePort` hosts.
 pub mod storage;
