@@ -3,11 +3,12 @@
 //!
 //! Every verification predicate (`prove_*`) is compiled under `#[cfg(test)]`
 //! and invoked by:
-//! - `#[cfg(kani)] #[kani::proof]` harnesses for exhaustive symbolic SMT/CBMC
-//!   verification across all bit patterns (`cargo kani -p tearleads-fuzz --tests`),
+//! - `#[cfg(kani)] #[kani::proof]` harnesses for optional local symbolic
+//!   verification via `cargo kani -p tearleads-fuzz --tests` (not yet run in
+//!   CI),
 //! - `#[test]` harnesses driven by `bolero::check!` + explicit boundary vectors
 //!   so every proof predicate is continuously compiled, Clippy-checked, and
-//!   executed in `cargo test --workspace`.
+//!   sampled in `cargo test --workspace`.
 
 use std::collections::BTreeMap;
 
@@ -146,15 +147,13 @@ fn prove_unix_days_total_and_gregorian_bijection(
     assert!((1..=12).contains(&month_out));
     assert!((1..=31).contains(&day_out));
 
-    // Exact bijection across the entire 0001-01-01..=9999-12-31 Gregorian span.
+    // Pure integer bijection across the 0001-01-01..=9999-12-31 Gregorian span
+    // (free of `format!`/heap allocation so CBMC stays tractable under Kani).
     let year = i32::from((raw_year % 9999) + 1);
     let month = u32::from((raw_month % 12) + 1);
     let day = u32::from((raw_day % 28) + 1);
     let unix = ymd_to_unix_days(year, month, day);
     assert_eq!(unix_days_to_ymd(unix), (year, month, day));
-
-    let iso = format_ymd_iso(year, month, day);
-    assert_eq!(parse_iso_ymd(&iso), Some((year, month, day)));
 }
 
 fn prove_catchup_generation_and_wait_guards(
@@ -207,16 +206,19 @@ mod kani_harnesses {
     use super::*;
 
     #[kani::proof]
+    #[kani::unwind(66)]
     fn kani_largest_power_of_two_less_than() {
         prove_largest_power_of_two_less_than(kani::any());
     }
 
     #[kani::proof]
+    #[kani::unwind(6)]
     fn kani_utf16_canonical_char_order() {
         prove_utf16_canonical_char_order(kani::any(), kani::any());
     }
 
     #[kani::proof]
+    #[kani::unwind(64)]
     fn kani_backup_file_header_total_and_roundtrip() {
         prove_backup_file_header_total_and_roundtrip(
             kani::any(),
@@ -228,6 +230,7 @@ mod kani_harnesses {
     }
 
     #[kani::proof]
+    #[kani::unwind(64)]
     fn kani_backup_chunk_header_and_iv_injectivity() {
         prove_backup_chunk_header_and_iv_injectivity(
             kani::any(),
@@ -241,6 +244,7 @@ mod kani_harnesses {
     }
 
     #[kani::proof]
+    #[kani::unwind(4)]
     fn kani_unix_days_total_and_gregorian_bijection() {
         prove_unix_days_total_and_gregorian_bijection(
             kani::any(),
@@ -251,6 +255,7 @@ mod kani_harnesses {
     }
 
     #[kani::proof]
+    #[kani::unwind(16)]
     fn kani_catchup_generation_and_wait_guards() {
         prove_catchup_generation_and_wait_guards(
             kani::any(),
@@ -361,6 +366,11 @@ fn kani_predicate_unix_days_total_and_gregorian_bijection() {
         .with_type::<(i64, u16, u8, u8)>()
         .for_each(|(days, y, m, d)| {
             prove_unix_days_total_and_gregorian_bijection(*days, *y, *m, *d);
+            let year = i32::from((*y % 9999) + 1);
+            let month = u32::from((*m % 12) + 1);
+            let day = u32::from((*d % 28) + 1);
+            let iso = format_ymd_iso(year, month, day);
+            assert_eq!(parse_iso_ymd(&iso), Some((year, month, day)));
         });
 }
 

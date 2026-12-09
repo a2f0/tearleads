@@ -105,9 +105,15 @@ fn lean_backup_access_checkpoint_vectors_match_rust() {
                     "manifest_hash mismatch for case {label}"
                 );
             }
-            "error" => {
-                assert!(merged.is_err(), "case {label} expected refusal, got ok");
-            }
+            "error" => match merged {
+                Err(BackupError::Invalid(msg)) => {
+                    assert_eq!(
+                        msg, "Backup conflicts with an access manifest checkpoint",
+                        "case {label} must fail with exact equivocation message"
+                    );
+                }
+                other => panic!("case {label} expected conflict refusal, got {other:?}"),
+            },
             other => panic!("unexpected status {other} in case {label}"),
         }
     }
@@ -199,12 +205,15 @@ fn lean_backup_identity_pin_vectors_match_rust() {
                     "provenance mismatch for case {label}"
                 );
             }
-            "error" => {
-                assert!(
-                    merged.is_err(),
-                    "case {label} expected pin conflict, got ok"
-                );
-            }
+            "error" => match merged {
+                Err(BackupError::Invalid(msg)) => {
+                    assert!(
+                        msg.starts_with("Backup conflicts with a trusted identity pin ("),
+                        "case {label} must fail with exact pin conflict message, got: {msg}"
+                    );
+                }
+                other => panic!("case {label} expected pin conflict, got {other:?}"),
+            },
             other => panic!("unexpected status {other} in case {label}"),
         }
     }
@@ -306,7 +315,15 @@ fn lean_backup_purge_founder_and_ordering_vectors_match_rust() {
         );
         match case["expect"].as_str().unwrap() {
             "ok" => assert!(res.is_ok(), "founder case {label} expected ok"),
-            "founder_conflict" => assert!(res.is_err(), "founder case {label} expected error"),
+            "founder_conflict" => match res {
+                Err(BackupError::Invalid(msg)) => {
+                    assert_eq!(
+                        msg, "Backup conflicts with an organization's pinned founder",
+                        "founder case {label} must fail with exact founder conflict message"
+                    );
+                }
+                other => panic!("founder case {label} expected conflict error, got {other:?}"),
+            },
             other => panic!("unexpected expect {other}"),
         }
     }

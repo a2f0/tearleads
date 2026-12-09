@@ -95,11 +95,15 @@ that `utf16_rank` in `tearleads-core` is strictly injective and order-isomorphic
 to lexicographic UTF-16 code-unit order across all valid Unicode scalar values
 (`utf16Rank_lt_iff_utf16CodeUnits_lexLt`, `utf16Rank_injective`).
 [`Tearleads/Backup/Anchors.lean`](Tearleads/Backup/Anchors.lean) proves
-anti-rollback, equivocation refusal, provenance non-demotion, immutable key /
-purge / founder binding, commutativity, and idempotence for the `.tbu` v19
-security-anchor restore merges in `tearleads-client`. Every theorem pins its
-dependencies with `#guard_msgs` on `#print axioms`, passes
-`leanchecker-paranoid`, and exports
+per-scope-key anti-rollback, equivocation refusal, provenance non-demotion,
+immutable key / purge / founder binding, commutativity, and idempotence over the
+modeled immutable/monotonic columns of the `.tbu` v19 security-anchor restore
+merges in `tearleads-client` (timestamp columns such as `updated_at` and
+`first_seen_at` retain the live local row on equal-epoch/pin ties and are
+outside the symbolic model). Every theorem pins its axiom footprint with
+`#guard_msgs` on `#print axioms` (using Lean's standard `[propext, Quot.sound]`
+plus `Classical.choice` via `omega` on the arithmetic/order theorems; zero
+`sorryAx`), passes `leanchecker-paranoid`, and exports
 [`vectors/backup_anchors.json`](vectors/backup_anchors.json), which
 [`lean_backup_vectors.rs`](../../packages/core/crates/tearleads-fuzz/src/lean_backup_vectors.rs)
 replays directly through the production Rust crates under `cargo test`.
@@ -239,13 +243,15 @@ and
   over protobuf/JS evidence.
 - **Decision**: Retain the zero-dependency Lean 4 model + `leanchecker-paranoid`
   kernel re-check + Rust/TypeScript vector replay architecture for unbounded
-  algebraic theorems, and complement it with direct Rust bounded model-checking
-  harnesses (`#[cfg(kani)] #[kani::proof]`) in
+  algebraic theorems, and complement it with optional local Kani proof harnesses
+  (`#[cfg(kani)] #[kani::proof]`) in
   [`kani_proofs.rs`](../../packages/core/crates/tearleads-fuzz/src/kani_proofs.rs)
   over production Rust functions (`largest_power_of_two_less_than`,
   `compare_canonical_strings`, `.tbu` header/IV codecs, `unix_days_to_ymd`, and
-  `transition_catch_up`). Revisit Charon/Aeneas only if upstream supports stable
-  `rustc` and an offline Aeneas standard library.
+  `transition_catch_up`). CI does not currently run `cargo kani`; instead,
+  `cargo test` continuously compiles and samples the shared proof predicates via
+  Bolero. Revisit Charon/Aeneas only if upstream supports stable `rustc` and an
+  offline Aeneas standard library.
 
 ## Limits
 
