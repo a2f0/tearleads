@@ -233,12 +233,20 @@ pub fn sign_auth_challenge<R: RngPort + ?Sized>(
 }
 
 /// ML-KEM-1024 encapsulation key pair with zeroized secret key.
-#[derive(Debug)]
 pub struct KemKeyPair {
     /// 1,568-byte ML-KEM-1024 public encapsulation key.
     pub public_key: Vec<u8>,
     /// 3,168-byte ML-KEM-1024 secret decapsulation key (zeroized on drop).
     pub secret_key: Zeroizing<Vec<u8>>,
+}
+
+impl std::fmt::Debug for KemKeyPair {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("KemKeyPair")
+            .field("public_key_len", &self.public_key.len())
+            .field("secret_key", &"[REDACTED]")
+            .finish()
+    }
 }
 
 /// Derives a user key epoch's deterministic ML-KEM-1024 key pair from its 32-byte secret.
@@ -318,7 +326,6 @@ pub struct SealedUserKeyringWire {
 }
 
 /// Recovered predecessor epoch entry opened from a [`SealedUserKeyringWire`].
-#[derive(Debug)]
 pub struct OpenedUserKeyringEntry {
     /// 1-based predecessor key epoch (`1..current_epoch`).
     pub key_epoch: u32,
@@ -326,6 +333,16 @@ pub struct OpenedUserKeyringEntry {
     pub user_encryption_key_fingerprint: String,
     /// Verified 32-byte epoch secret (zeroized on drop).
     pub secret: Zeroizing<[u8; 32]>,
+}
+
+impl std::fmt::Debug for OpenedUserKeyringEntry {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("OpenedUserKeyringEntry")
+            .field("key_epoch", &self.key_epoch)
+            .field("fingerprint", &self.user_encryption_key_fingerprint)
+            .field("secret", &"[REDACTED]")
+            .finish()
+    }
 }
 
 fn user_keyring_aad(

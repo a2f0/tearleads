@@ -22,7 +22,7 @@ pub const DEFAULT_MAX_PREPARATION_ATTEMPTS: u32 = 8;
 
 /// Single-use WebSocket ticket returned by `POST /auth/verify`, paired with
 /// its issuance timestamp so a ticket can never exist without an age check.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct LoginWsTicket {
     /// Opaque single-use ticket string.
     pub ticket: String,
@@ -30,8 +30,17 @@ pub struct LoginWsTicket {
     pub issued_at_ms: u64,
 }
 
+impl std::fmt::Debug for LoginWsTicket {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LoginWsTicket")
+            .field("ticket", &"[REDACTED]")
+            .field("issued_at_ms", &self.issued_at_ms)
+            .finish()
+    }
+}
+
 /// Actor-bound authenticated session state (`SessionRetryIdentity.tla`).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct SessionContext {
     /// Authenticated user ID bound to this session.
     pub user_id: String,
@@ -41,6 +50,17 @@ pub struct SessionContext {
     pub issued_at_ms: u64,
     /// Optional single-use WebSocket ticket returned by `POST /auth/verify`.
     pub login_ws_ticket: Option<LoginWsTicket>,
+}
+
+impl std::fmt::Debug for SessionContext {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SessionContext")
+            .field("user_id", &self.user_id)
+            .field("token", &"[REDACTED]")
+            .field("issued_at_ms", &self.issued_at_ms)
+            .field("login_ws_ticket", &self.login_ws_ticket)
+            .finish()
+    }
 }
 
 impl SessionContext {
@@ -382,7 +402,7 @@ impl<'a, H: HttpPort + ?Sized, K: ClockPort + ?Sized> SyncHttpClient<'a, H, K> {
                         return Err(SyncError::PreparationExhausted {
                             attempts: attempt,
                             progress_token: last_progress_token,
-                            retry_after_ms,
+                            retry_after_ms: Some(delay_ms),
                         });
                     }
                     wait_hook(delay_ms);

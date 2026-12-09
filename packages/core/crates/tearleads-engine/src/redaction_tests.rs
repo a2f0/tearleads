@@ -160,3 +160,88 @@ fn env_file_and_passcode_protected_row_secrets_are_redacted_in_search_and_fts5()
     assert_env_file_redaction(&mut conn, &attr);
     assert_passcode_redaction(&mut conn, &attr);
 }
+
+#[test]
+fn sync_secret_and_credential_types_redact_debug_output() {
+    use zeroize::Zeroizing;
+
+    use crate::sync::auth::{AuthenticateOptions, AuthenticatedSession, TwoFactorCredential};
+    use crate::sync::crypto::{KemKeyPair, OpenedUserKeyringEntry};
+    use crate::sync::crypto_dek::OpenedDocumentDekEntry;
+    use crate::sync::crypto_kek::OpenedContainerKekEntry;
+    use crate::sync::device_chain::RecoveredUserKeyEpochs;
+    use crate::sync::http::{LoginWsTicket, SessionContext};
+
+    let kem = KemKeyPair {
+        public_key: vec![1, 2, 3],
+        secret_key: Zeroizing::new(vec![0xab, 0xcd, 0xef]),
+    };
+    let user_kr = OpenedUserKeyringEntry {
+        key_epoch: 1,
+        user_encryption_key_fingerprint: "a".repeat(64),
+        secret: Zeroizing::new([0xde_u8; 32]),
+    };
+    let kek = OpenedContainerKekEntry {
+        key_epoch: 1,
+        container_key_epoch_id: "id-1".to_owned(),
+        key_material: Zeroizing::new([0xad_u8; 32]),
+    };
+    let dek = OpenedDocumentDekEntry {
+        content_key_epoch: 1,
+        content_key_commitment: "b".repeat(64),
+        key_material: Zeroizing::new([0xbe_u8; 32]),
+    };
+    let mut epochs = BTreeMap::new();
+    epochs.insert(1, Zeroizing::new([0xef_u8; 32]));
+    let recovered = RecoveredUserKeyEpochs {
+        head_key_epoch: 1,
+        secrets_by_epoch: epochs,
+    };
+    let ws_ticket = LoginWsTicket {
+        ticket: "SECRET_WS_TICKET_XYZ".to_owned(),
+        issued_at_ms: 123,
+    };
+    let session = SessionContext {
+        user_id: "user-1".to_owned(),
+        token: "SECRET_BEARER_TOKEN_999".to_owned(),
+        issued_at_ms: 123,
+        login_ws_ticket: Some(ws_ticket.clone()),
+    };
+    let totp = TwoFactorCredential::TotpCode("SECRET_TOTP_654321");
+    let rec = TwoFactorCredential::RecoveryCode("SECRET_RECOVERY_ABCD");
+    let opts = AuthenticateOptions {
+        user_id: Some("user-1"),
+        two_factor: Some(totp.clone()),
+        two_factor_device_token: Some("SECRET_DEV_TOK_777"),
+    };
+    let authed = AuthenticatedSession {
+        session: session.clone(),
+        organization_id: Some("org-1".to_owned()),
+        root_container_id: None,
+        is_root: false,
+        two_factor_device_token: Some("SECRET_NEW_DEV_TOK_888".to_owned()),
+    };
+
+    let all_debug = format!(
+        "{kem:?}\n{kem:#?}\n{user_kr:?}\n{kek:?}\n{dek:?}\n{recovered:?}\n{ws_ticket:?}\n{session:?}\n{totp:?}\n{rec:?}\n{opts:?}\n{authed:?}"
+    );
+    for forbidden in [
+        "171, 205, 239", // [0xab, 0xcd, 0xef]
+        "222, 222",      // [0xde; 32]
+        "173, 173",      // [0xad; 32]
+        "190, 190",      // [0xbe; 32]
+        "239, 239",      // [0xef; 32]
+        "SECRET_WS_TICKET_XYZ",
+        "SECRET_BEARER_TOKEN_999",
+        "SECRET_TOTP_654321",
+        "SECRET_RECOVERY_ABCD",
+        "SECRET_DEV_TOK_777",
+        "SECRET_NEW_DEV_TOK_888",
+    ] {
+        assert!(
+            !all_debug.contains(forbidden),
+            "secret `{forbidden}` leaked into Debug output: {all_debug}"
+        );
+    }
+    assert!(all_debug.contains("[REDACTED]"));
+}

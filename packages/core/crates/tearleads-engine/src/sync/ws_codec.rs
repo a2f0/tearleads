@@ -52,18 +52,16 @@ pub fn resolve_ws_ticket<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
 }
 
 /// Builds the `/events?ticket=...` WebSocket upgrade URL (`wss://` for `https://`,
-/// `ws://` for `http://`).
+/// `ws://` for `http://`), percent-encoding the ticket query value so base64
+/// characters such as `+`, `/`, and `=` survive `URLSearchParams` decoding.
 ///
 /// # Errors
-/// Returns [`SyncError::Protocol`] if `api_origin` is invalid or `ticket` is empty.
+/// Returns [`SyncError::Protocol`] if `api_origin` is invalid or `ticket` is
+/// empty or contains non-graphic ASCII control/whitespace bytes.
 pub fn build_events_ws_url(api_origin: &str, ticket: &str) -> Result<String, SyncError> {
-    if ticket.is_empty()
-        || ticket
-            .bytes()
-            .any(|b| !b.is_ascii_graphic() || matches!(b, b'&' | b'#' | b'?' | b'%'))
-    {
+    if ticket.is_empty() || !ticket.bytes().all(|b| b.is_ascii_graphic()) {
         return Err(SyncError::Protocol(
-            "WebSocket ticket is empty or contains unsafe URL characters".to_owned(),
+            "WebSocket ticket is empty or contains non-graphic characters".to_owned(),
         ));
     }
     let canonical = canonical_auth_origin(api_origin)?;
@@ -76,7 +74,27 @@ pub fn build_events_ws_url(api_origin: &str, ticket: &str) -> Result<String, Syn
             "invalid canonical origin scheme".to_owned(),
         ));
     };
-    Ok(format!("{ws_origin}/events?ticket={ticket}"))
+    let encoded_ticket = percent_encode_query_value(ticket);
+    Ok(format!("{ws_origin}/events?ticket={encoded_ticket}"))
+}
+
+fn percent_encode_query_value(input: &str) -> String {
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    let mut out = String::with_capacity(input.len());
+    for byte in input.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
+            out.push(char::from(byte));
+        } else {
+            out.push('%');
+            let hi = usize::from(byte >> 4);
+            let lo = usize::from(byte & 0x0f);
+            if let (Some(&h), Some(&l)) = (HEX.get(hi), HEX.get(lo)) {
+                out.push(char::from(h));
+                out.push(char::from(l));
+            }
+        }
+    }
+    out
 }
 
 /// Client-to-server WebSocket subscription declaration (`WsClientDeclaration`).

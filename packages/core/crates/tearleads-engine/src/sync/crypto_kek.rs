@@ -167,7 +167,6 @@ pub struct ContainerKekKeyringWire {
 }
 
 /// One predecessor container KEK entry opened from a [`ContainerKekKeyringWire`].
-#[derive(Debug)]
 pub struct OpenedContainerKekEntry {
     /// 1-based predecessor epoch number.
     pub key_epoch: u32,
@@ -175,6 +174,16 @@ pub struct OpenedContainerKekEntry {
     pub container_key_epoch_id: String,
     /// 32-byte KEK material (zeroized on drop).
     pub key_material: Zeroizing<[u8; 32]>,
+}
+
+impl std::fmt::Debug for OpenedContainerKekEntry {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("OpenedContainerKekEntry")
+            .field("key_epoch", &self.key_epoch)
+            .field("container_key_epoch_id", &self.container_key_epoch_id)
+            .field("key_material", &"[REDACTED]")
+            .finish()
+    }
 }
 
 fn container_kek_keyring_aad(

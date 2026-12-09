@@ -43,6 +43,8 @@ pub enum SyncError {
         code: String,
         /// Human-readable message.
         message: String,
+        /// Optional `Retry-After` lockout duration in milliseconds (for `429 two_factor_locked`).
+        retry_after_ms: Option<u64>,
     },
     /// HTTP `403` `account_suspended` (terminal for this account/session).
     #[error("account suspended: {0}")]
@@ -204,6 +206,7 @@ pub(super) fn classify_http_error(resp: &HttpResponse) -> SyncError {
         return SyncError::TwoFactorRequired {
             code: code.unwrap_or_default(),
             message,
+            retry_after_ms,
         };
     }
 

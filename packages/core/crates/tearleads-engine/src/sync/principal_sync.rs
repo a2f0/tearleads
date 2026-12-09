@@ -14,7 +14,8 @@ use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::principal::policy::{
     PolicyChainEntryInput, PolicyChainInput, PolicyCurrentArtifacts, verify_principal_policy,
 };
-use tearleads_core::keying::{Obligations, read_artifacts};
+use tearleads_core::keying::principal::principal_member_envelopes_root;
+use tearleads_core::keying::{Obligations, read_artifact, read_artifacts};
 
 use super::http::SyncHttpClient;
 use super::{
@@ -234,16 +235,20 @@ where
     })
 }
 
-/// Fetches member envelopes for a specific verified policy head via
-/// `GET /principals/{type}/{id}/policy/member-envelopes?stateHash=...`.
+/// Fetches member envelopes for a verified policy head via
+/// `GET /principals/{type}/{id}/policy/member-envelopes?stateHash=...` and
+/// proves their canonical root matches `expected_member_envelopes_root` from
+/// the signed policy state before returning them.
 ///
 /// # Errors
-/// Returns [`SyncError`] on invalid parameters, HTTP failure, or malformed response envelope.
+/// Returns [`SyncError`] on invalid parameters, HTTP failure, malformed
+/// response, or `memberEnvelopesRoot` mismatch.
 pub fn fetch_principal_member_envelopes<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
     client: &mut SyncHttpClient<'_, H, K>,
     principal_type: &str,
     principal_id: &str,
     state_hash: &str,
+    expected_member_envelopes_root: &str,
 ) -> Result<Value, SyncError> {
     if principal_type != "organization" && principal_type != "group" {
         return Err(SyncError::Protocol(format!(
@@ -251,9 +256,9 @@ pub fn fetch_principal_member_envelopes<H: HttpPort + ?Sized, K: ClockPort + ?Si
         )));
     }
     validate_path_segment(principal_id, "principalId")?;
-    if !is_sha256_hex(state_hash) {
+    if !is_sha256_hex(state_hash) || !is_sha256_hex(expected_member_envelopes_root) {
         return Err(SyncError::Protocol(
-            "member-envelopes stateHash must be 64-char lowercase hex".to_owned(),
+            "member-envelopes stateHash and expected root must be 64-char lowercase hex".to_owned(),
         ));
     }
     let path = format!(
@@ -265,9 +270,19 @@ pub fn fetch_principal_member_envelopes<H: HttpPort + ?Sized, K: ClockPort + ?Si
             "member-envelopes response stateHash disagreed with requested stateHash".to_owned(),
         ));
     }
-    if !resp.get("envelopes").is_some_and(Value::is_array) {
-        return Err(SyncError::Protocol(
-            "member-envelopes response missing envelopes array".to_owned(),
+    let envelopes = resp
+        .get("envelopes")
+        .filter(|v| v.is_array())
+        .ok_or_else(|| {
+            SyncError::Protocol("member-envelopes response missing envelopes array".to_owned())
+        })?;
+    let envs_art = artifact_from_json(envelopes)?;
+    let computed_root = read_artifact(Some(&envs_art), "envelopes", |val| {
+        principal_member_envelopes_root(val).map(|digest| hex_lower(&digest))
+    })??;
+    if computed_root != expected_member_envelopes_root {
+        return Err(SyncError::Crypto(
+            "member-envelopes response root disagreed with verified policy state".to_owned(),
         ));
     }
     Ok(resp)

@@ -1,5 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
+use std::cell::Cell;
 use std::collections::VecDeque;
 
 use serde_json::{Value, json};
@@ -59,10 +60,18 @@ pub(crate) fn json_resp(status: u16, body: &Value) -> HttpResponse {
     }
 }
 
-struct MutableClock(u64);
+struct MutableClock(Cell<u64>);
+impl MutableClock {
+    fn new(ms: u64) -> Self {
+        Self(Cell::new(ms))
+    }
+    fn advance(&self, delta_ms: u64) {
+        self.0.set(self.0.get() + delta_ms);
+    }
+}
 impl ClockPort for MutableClock {
     fn now_ms(&self) -> u64 {
-        self.0
+        self.0.get()
     }
 }
 
@@ -140,11 +149,20 @@ fn http_client_handles_202_prep_retry_503_rollback_and_typed_errors() {
             403,
             &json!({ "code": "account_suspended", "error": "suspended" }),
         ),
-        // 401 two factor required
+        // 401 two factor required & 429 two_factor_locked with Retry-After
         json_resp(
             401,
             &json!({ "code": "two_factor_required", "error": "enter TOTP" }),
         ),
+        HttpResponse {
+            status: 429,
+            headers: vec![HttpHeader {
+                name: "Retry-After".to_owned(),
+                value: "60".to_owned(),
+            }],
+            body: serde_json::to_vec(&json!({ "code": "two_factor_locked", "error": "locked" }))
+                .unwrap(),
+        },
         // Bare 404 vs typed 404 document_not_found
         json_resp(404, &json!({ "error": "not found" })),
         json_resp(
@@ -175,7 +193,13 @@ fn http_client_handles_202_prep_retry_503_rollback_and_typed_errors() {
     ));
     assert!(matches!(
         client.get_json("/test/401", false),
-        Err(SyncError::TwoFactorRequired { ref code, .. }) if code == "two_factor_required"
+        Err(SyncError::TwoFactorRequired { ref code, retry_after_ms: None, .. })
+            if code == "two_factor_required"
+    ));
+    assert!(matches!(
+        client.get_json("/test/429", false),
+        Err(SyncError::TwoFactorRequired { ref code, retry_after_ms: Some(60_000), .. })
+            if code == "two_factor_locked"
     ));
 
     let bare_404 = client.get_json("/test/bare404", false).unwrap_err();
@@ -204,11 +228,13 @@ fn authenticate_verifies_ml_dsa_87_enforces_actor_binding_and_handles_ws_tickets
             }),
         ),
         // Second WS ticket call after reuse window -> POST /auth/ws-ticket
-        json_resp(200, &json!({ "ticket": "ws-minted-2" })),
+        json_resp(200, &json!({ "ticket": "ws+minted/2=" })),
+        // Third WS ticket call after clock advances past 30s reuse window -> POST /auth/ws-ticket
+        json_resp(200, &json!({ "ticket": "ws-minted-3" })),
         // Logout
         json_resp(200, &json!({ "loggedOut": true })),
     ]);
-    let clock = MutableClock(100_000);
+    let clock = MutableClock::new(100_000);
     let mut rng = TestRng(4);
     let mut client =
         SyncHttpClient::new("https://api.tearleads.test:8443", &mut http, &clock).unwrap();
@@ -236,7 +262,8 @@ fn authenticate_verifies_ml_dsa_87_enforces_actor_binding_and_handles_ws_tickets
         Err(SyncError::SessionActorChanged { .. })
     ));
 
-    // First WS ticket reuses the login ticket within 30s; second calls POST /auth/ws-ticket.
+    // First WS ticket reuses the login ticket within 30s; second calls POST /auth/ws-ticket
+    // and percent-encodes +, /, = in the ticket query param.
     let t1 = resolve_ws_ticket(&mut client).unwrap();
     assert_eq!(t1, "ws-login-1");
     assert_eq!(
@@ -244,7 +271,20 @@ fn authenticate_verifies_ml_dsa_87_enforces_actor_binding_and_handles_ws_tickets
         "wss://api.tearleads.test:8443/events?ticket=ws-login-1"
     );
     let t2 = resolve_ws_ticket(&mut client).unwrap();
-    assert_eq!(t2, "ws-minted-2");
+    assert_eq!(t2, "ws+minted/2=");
+    assert_eq!(
+        build_events_ws_url(client.api_origin(), &t2).unwrap(),
+        "wss://api.tearleads.test:8443/events?ticket=ws%2Bminted%2F2%3D"
+    );
+
+    // Advancing clock >= 30_000ms past login ticket issuance skips reuse and calls POST /auth/ws-ticket.
+    client.session_mut().unwrap().login_ws_ticket = Some(crate::sync::http::LoginWsTicket {
+        ticket: "expired-login-ticket".to_owned(),
+        issued_at_ms: 100_000,
+    });
+    clock.advance(30_000);
+    let t3 = resolve_ws_ticket(&mut client).unwrap();
+    assert_eq!(t3, "ws-minted-3");
 
     logout_session(&mut client).unwrap();
     assert!(client.session().is_none());
@@ -280,6 +320,32 @@ fn ws_codec_round_trips_declarations_and_server_frames() {
         declaration_id: None,
     };
     assert!(too_many.to_json_text().is_err());
+
+    // KnownOrganizations declaration encoding & limit checks.
+    let org_decl = WsClientDeclaration::KnownOrganizations {
+        declaration_id: "org-decl-1".to_owned(),
+        organization_ids: vec!["org-1".to_owned()],
+    };
+    let org_v: Value = serde_json::from_str(&org_decl.to_json_text().unwrap()).unwrap();
+    assert_eq!(org_v["type"], "known_organizations");
+    assert_eq!(org_v["declarationId"], "org-decl-1");
+    assert_eq!(org_v["organizationIds"], json!(["org-1"]));
+    assert!(
+        WsClientDeclaration::KnownOrganizations {
+            declaration_id: "d".to_owned(),
+            organization_ids: vec!["o1".to_owned(), "o2".to_owned()],
+        }
+        .to_json_text()
+        .is_err()
+    );
+    assert!(
+        WsClientDeclaration::KnownOrganizations {
+            declaration_id: String::new(),
+            organization_ids: vec!["o1".to_owned()],
+        }
+        .to_json_text()
+        .is_err()
+    );
 
     // Parse control + invalidation hints.
     assert_eq!(

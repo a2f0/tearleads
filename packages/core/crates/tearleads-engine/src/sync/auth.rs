@@ -22,7 +22,7 @@ const ML_DSA_87_SUITE: &str = "ML-DSA-87";
 const ML_KEM_1024_SUITE: &str = "ML-KEM-1024";
 
 /// Optional two-factor proof supplied on `POST /auth/verify`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum TwoFactorCredential<'a> {
     /// 6-digit TOTP authenticator code.
     TotpCode(&'a str),
@@ -30,8 +30,17 @@ pub enum TwoFactorCredential<'a> {
     RecoveryCode(&'a str),
 }
 
+impl std::fmt::Debug for TwoFactorCredential<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::TotpCode(_) => f.write_str("TwoFactorCredential::TotpCode([REDACTED])"),
+            Self::RecoveryCode(_) => f.write_str("TwoFactorCredential::RecoveryCode([REDACTED])"),
+        }
+    }
+}
+
 /// Optional parameters for [`authenticate_with_signing_key`].
-#[derive(Debug, Default, Clone)]
+#[derive(Default, Clone)]
 pub struct AuthenticateOptions<'a> {
     /// Target user ID being authenticated. When an active session is already
     /// installed on `client` for a different user, authentication is refused
@@ -45,9 +54,22 @@ pub struct AuthenticateOptions<'a> {
     pub two_factor_device_token: Option<&'a str>,
 }
 
+impl std::fmt::Debug for AuthenticateOptions<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AuthenticateOptions")
+            .field("user_id", &self.user_id)
+            .field("two_factor", &self.two_factor)
+            .field(
+                "two_factor_device_token",
+                &self.two_factor_device_token.map(|_| "[REDACTED]"),
+            )
+            .finish()
+    }
+}
+
 /// Result returned by [`authenticate_with_signing_key`] after binding the new
 /// [`SessionContext`] on the client.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct AuthenticatedSession {
     /// Actor-bound session context installed on [`SyncHttpClient`].
     pub session: SessionContext,
@@ -59,6 +81,21 @@ pub struct AuthenticatedSession {
     pub is_root: bool,
     /// Newly issued trusted-device 2FA token, if any.
     pub two_factor_device_token: Option<String>,
+}
+
+impl std::fmt::Debug for AuthenticatedSession {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AuthenticatedSession")
+            .field("session", &self.session)
+            .field("organization_id", &self.organization_id)
+            .field("root_container_id", &self.root_container_id)
+            .field("is_root", &self.is_root)
+            .field(
+                "two_factor_device_token",
+                &self.two_factor_device_token.as_ref().map(|_| "[REDACTED]"),
+            )
+            .finish()
+    }
 }
 
 /// Executes the two-step ML-DSA-87 challenge-response login (`POST /auth/challenge`
@@ -152,6 +189,7 @@ where
         });
     }
     let ws_ticket = opt_non_empty_str(&resp, "wsTicket");
+    let previous_token = client.session().map(|s| s.token.clone());
     let now = client.now_ms();
     let session = SessionContext {
         user_id,
@@ -166,6 +204,11 @@ where
         client.revoke_token_best_effort(&token);
         return Err(err);
     }
+    if let Some(old_token) = previous_token
+        && old_token != token
+    {
+        client.revoke_token_best_effort(&old_token);
+    }
 
     Ok(AuthenticatedSession {
         session,
@@ -176,9 +219,8 @@ where
     })
 }
 
-/// Logs out the current session via `POST /auth/logout` and clears the local
-/// [`SessionContext`] regardless of server errors if desired; returns server
-/// status errors after clearing local credentials.
+/// Logs out the current session via `POST /auth/logout`, always clearing local
+/// credentials before returning any server error.
 ///
 /// # Errors
 /// Returns [`SyncError`] if the HTTP logout call fails.

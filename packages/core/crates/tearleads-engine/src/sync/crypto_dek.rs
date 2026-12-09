@@ -81,7 +81,6 @@ pub fn derive_document_dek_artifact_seal_key(
 }
 
 /// Recovered predecessor document DEK entry from a sealed DEK keyring.
-#[derive(Debug)]
 pub struct OpenedDocumentDekEntry {
     /// 1-based predecessor epoch.
     pub content_key_epoch: u32,
@@ -89,6 +88,16 @@ pub struct OpenedDocumentDekEntry {
     pub content_key_commitment: String,
     /// 32-byte document DEK (zeroized on drop).
     pub key_material: Zeroizing<[u8; 32]>,
+}
+
+impl std::fmt::Debug for OpenedDocumentDekEntry {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("OpenedDocumentDekEntry")
+            .field("content_key_epoch", &self.content_key_epoch)
+            .field("content_key_commitment", &self.content_key_commitment)
+            .field("key_material", &"[REDACTED]")
+            .finish()
+    }
 }
 
 /// Opens a sealed document DEK keyring under `successor_dek` and proves every

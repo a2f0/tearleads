@@ -85,6 +85,61 @@ fn get_raw_bytes_refuses_bearer_token_on_cross_origin_urls_and_allows_same_origi
 }
 
 #[test]
+fn put_raw_absolute_never_attaches_bearer_token_and_surfaces_http_errors() {
+    let mut http = ScriptedHttp::new(vec![
+        HttpResponse {
+            status: 200,
+            headers: vec![HttpHeader {
+                name: "ETag".to_owned(),
+                value: "\"etag-1\"".to_owned(),
+            }],
+            body: Vec::new(),
+        },
+        HttpResponse {
+            status: 403,
+            headers: Vec::new(),
+            body: b"SignatureDoesNotMatch".to_vec(),
+        },
+    ]);
+    let clock = FixedClock(50_000);
+    let mut client = SyncHttpClient::new("https://api.tearleads.test", &mut http, &clock).unwrap();
+    client
+        .set_session(make_session("user-1", "secret-tok"))
+        .unwrap();
+
+    let extra = [HttpHeader {
+        name: "Content-MD5".to_owned(),
+        value: "kAFQmDzST7DWlj99KOF/cg==".to_owned(),
+    }];
+    let ok = client
+        .put_raw_absolute(
+            "https://r2.storage.example/part/1?sig=abc",
+            &extra,
+            b"abc".to_vec(),
+        )
+        .unwrap();
+    assert_eq!(ok.status, 200);
+    assert_eq!(client.http().seen[0].method, HttpMethod::Put);
+    assert!(
+        !client.http().seen[0]
+            .headers
+            .iter()
+            .any(|h| h.name.eq_ignore_ascii_case("authorization"))
+    );
+    assert!(
+        client.http().seen[0]
+            .headers
+            .iter()
+            .any(|h| h.name == "Content-MD5")
+    );
+
+    let err = client
+        .put_raw_absolute("https://r2.storage.example/part/2?sig=bad", &[], Vec::new())
+        .unwrap_err();
+    assert!(matches!(err, SyncError::HttpStatus { status: 403, .. }));
+}
+
+#[test]
 fn preparation_202_honors_retry_after_backoff_hook_and_single_attempt_handoff() {
     let mut prep_with_retry_after = json_resp(
         202,
@@ -168,7 +223,7 @@ fn authenticate_serializes_2fa_payloads_and_prevents_actor_mismatch_session_leak
                 "twoFactorDeviceToken": "dev-tok-new"
             }),
         ),
-        // 2) Recovery-code renewal for same actor
+        // 2) Recovery-code renewal for same actor (+ best-effort logout of old tok-alice-1)
         json_resp(200, &json!({ "challenge": challenge })),
         json_resp(
             200,
@@ -178,6 +233,7 @@ fn authenticate_serializes_2fa_payloads_and_prevents_actor_mismatch_session_leak
                 "userId": "user-alice"
             }),
         ),
+        json_resp(200, &json!({ "loggedOut": true })),
         // 3) Unhinted renewal where server returns DIFFERENT actor -> must auto-logout rejected token!
         json_resp(200, &json!({ "challenge": challenge })),
         json_resp(
@@ -244,6 +300,7 @@ fn authenticate_serializes_2fa_payloads_and_prevents_actor_mismatch_session_leak
     .unwrap();
     let verify2: Value = serde_json::from_slice(&client.http().seen[3].body).unwrap();
     assert_eq!(verify2["twoFactor"], json!({ "recoveryCode": "ABCD-1234" }));
+    assert_logout_sent(&client.http().seen[4], "tok-alice-1");
 
     // Unhinted renewal that returns user-bob fails AND best-effort revokes tok-leaked-bob.
     let mismatch_err = auth(&mut client, AuthenticateOptions::default()).unwrap_err();
@@ -251,14 +308,17 @@ fn authenticate_serializes_2fa_payloads_and_prevents_actor_mismatch_session_leak
         mismatch_err,
         SyncError::SessionActorChanged { .. }
     ));
-    let revoke_req = client.http().seen.last().unwrap();
-    assert_eq!(revoke_req.method, HttpMethod::Post);
-    assert!(revoke_req.url.ends_with("/auth/logout"));
+    assert_logout_sent(client.http().seen.last().unwrap(), "tok-leaked-bob");
+}
+
+fn assert_logout_sent(req: &tearleads_client::ports::HttpRequest, expected_token: &str) {
+    assert_eq!(req.method, HttpMethod::Post);
+    assert!(req.url.ends_with("/auth/logout"));
+    let expected = format!("Bearer {expected_token}");
     assert!(
-        revoke_req
-            .headers
+        req.headers
             .iter()
-            .any(|h| h.name == "Authorization" && h.value == "Bearer tok-leaked-bob")
+            .any(|h| h.name == "Authorization" && h.value == expected)
     );
 }
 

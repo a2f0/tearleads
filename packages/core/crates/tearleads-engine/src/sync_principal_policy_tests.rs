@@ -409,8 +409,61 @@ fn principal_policy_expected_reference_enforces_head_and_refuses_unconditional_u
     )
     .unwrap_err();
     assert!(matches!(bad_path, SyncError::Protocol(_)));
+}
+
+#[test]
+fn fetch_principal_member_envelopes_verifies_signed_root_and_refuses_tampering() {
+    let fx = build_policy_sync_fixture();
+    let valid_root = fx.bundle2["currentState"]["memberEnvelopesRoot"]
+        .as_str()
+        .unwrap();
+    let mut http = ScriptedHttp::new(vec![
+        json_resp(200, &fx.bundle2["currentMemberEnvelopes"]),
+        json_resp(
+            200,
+            &json!({
+                "principalType": "organization",
+                "principalId": fx.org_id,
+                "epoch": 2,
+                "stateHash": fx.hash2,
+                "envelopes": []
+            }),
+        ),
+    ]);
+    let clock = FixedClock(100_000);
+    let mut client = SyncHttpClient::new("https://api.tearleads.test", &mut http, &clock).unwrap();
+    client
+        .set_session(make_policy_session(fx.admin_id))
+        .unwrap();
+
     assert!(matches!(
-        fetch_principal_member_envelopes(&mut client, "organization", fx.org_id, "not-hex"),
+        fetch_principal_member_envelopes(
+            &mut client,
+            "organization",
+            fx.org_id,
+            "not-hex",
+            valid_root,
+        ),
         Err(SyncError::Protocol(_))
     ));
+
+    let envs = fetch_principal_member_envelopes(
+        &mut client,
+        "organization",
+        fx.org_id,
+        &fx.hash2,
+        valid_root,
+    )
+    .unwrap();
+    assert_eq!(envs["envelopes"].as_array().unwrap().len(), 1);
+
+    let tampered_err = fetch_principal_member_envelopes(
+        &mut client,
+        "organization",
+        fx.org_id,
+        &fx.hash2,
+        valid_root,
+    )
+    .unwrap_err();
+    assert!(matches!(tampered_err, SyncError::Crypto(_)));
 }

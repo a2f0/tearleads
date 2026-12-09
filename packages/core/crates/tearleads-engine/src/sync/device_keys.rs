@@ -25,12 +25,22 @@ use super::http::SyncHttpClient;
 use super::{SyncError, artifact_from_json, f64_to_u64};
 
 /// Recovered user encryption epoch secrets (`epoch -> 32B secret`, zeroized on drop).
-#[derive(Debug)]
 pub struct RecoveredUserKeyEpochs {
     /// Head key epoch number (`>= 1`).
     pub head_key_epoch: u32,
     /// Map from `1..=head_key_epoch` to verified 32-byte epoch secret.
     pub secrets_by_epoch: BTreeMap<u32, Zeroizing<[u8; 32]>>,
+}
+
+impl std::fmt::Debug for RecoveredUserKeyEpochs {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let epochs: Vec<u32> = self.secrets_by_epoch.keys().copied().collect();
+        f.debug_struct("RecoveredUserKeyEpochs")
+            .field("head_key_epoch", &self.head_key_epoch)
+            .field("recovered_epochs", &epochs)
+            .field("secrets", &"[REDACTED]")
+            .finish()
+    }
 }
 
 /// Fetches `GET /auth/device-state/keys`, verifies that `keyEnvelopes` and

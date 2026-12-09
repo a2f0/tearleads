@@ -60,13 +60,16 @@ pub fn verify_obligations(obligations: &Obligations) -> Result<(), SyncError> {
     Ok(())
 }
 
-/// Converts a `serde_json::Value` into a canonical [`ArtifactJson`] ready for
-/// [`tearleads_core::keying::read_artifact`] / `read_artifacts`.
+/// Converts a parsed `serde_json::Value` into a canonical [`ArtifactJson`] ready
+/// for [`tearleads_core::keying::read_artifact`] / `read_artifacts`.
+///
+/// Note: because `value` is already parsed into `serde_json::Value`, duplicate
+/// object keys in raw JSON wire text were collapsed during JSON decoding; this
+/// helper enforces canonical serialization (key ordering, numbers, depth).
 ///
 /// # Errors
 /// Returns [`SyncError::Protocol`] if serialization fails or [`SyncError::Keying`]
-/// if the JSON violates canonical JSON rules (for example duplicate keys or
-/// excessive depth).
+/// if the canonical JSON serializer rejects the value.
 pub fn artifact_from_json(value: &Value) -> Result<ArtifactJson, SyncError> {
     let raw = serde_json::to_string(value)
         .map_err(|err| SyncError::Protocol(format!("failed to serialize JSON artifact: {err}")))?;

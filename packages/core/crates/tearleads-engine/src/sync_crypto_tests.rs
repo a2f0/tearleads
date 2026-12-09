@@ -182,6 +182,19 @@ fn container_kek_wrapping_and_keyring_match_typescript_kat() {
     assert_eq!(opened[0].container_key_epoch_id, TS_KEK_EPOCH_ID_1);
     assert_eq!(*opened[0].key_material, kek1);
 
+    // Tamper / wrong-key checks on container KEK keyring.
+    assert!(open_container_kek_keyring(&crypto, &ts_kek_kr, 2, &[0x99_u8; 32]).is_err());
+    let wrong_epoch_id = ContainerKekKeyringWire {
+        container_key_epoch_id: TS_KEK_EPOCH_ID_1.to_owned(),
+        ..ts_kek_kr.clone()
+    };
+    assert!(open_container_kek_keyring(&crypto, &wrong_epoch_id, 2, &kek2).is_err());
+    let bad_sealed = ContainerKekKeyringWire {
+        iv: encode_canonical_base64(&[0xaa_u8; 12]),
+        ..ts_kek_kr
+    };
+    assert!(open_container_kek_keyring(&crypto, &bad_sealed, 2, &kek2).is_err());
+
     // Parent KEK wrap/unwrap round-trip.
     let child_kek = [0x66_u8; 32];
     let mut rng = TestRng(5);

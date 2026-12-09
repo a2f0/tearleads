@@ -35,12 +35,11 @@ pub fn derive_blob_base_iv(
             "Blob base IV requires positive chunkSize and 64-hex plaintextSha256".to_owned(),
         ));
     }
+    let chunk_size_u64 = u64::try_from(chunk_size)
+        .map_err(|_| SyncError::Crypto("chunkSize exceeds u64".to_owned()))?;
     let seed_b64 = encode_canonical_base64(nonce_seed);
     let payload = canonical_obj(vec![
-        (
-            "chunkSize",
-            canonical_u64(u64::try_from(chunk_size).unwrap_or(0))?,
-        ),
+        ("chunkSize", canonical_u64(chunk_size_u64)?),
         ("nonceSeed", CanonicalJson::from(seed_b64.as_str())),
         ("plaintextSha256", CanonicalJson::from(plaintext_sha256)),
     ])?;
@@ -94,14 +93,13 @@ pub struct BlobEnvelopeV2Header {
 /// # Errors
 /// Returns [`SyncError::Crypto`] on canonical encoding failure.
 pub fn encode_blob_envelope_v2_header(header: &BlobEnvelopeV2Header) -> Result<Vec<u8>, SyncError> {
+    let chunk_size_u64 = u64::try_from(header.chunk_size)
+        .map_err(|_| SyncError::Crypto("chunkSize exceeds u64".to_owned()))?;
     let obj = canonical_obj(vec![
         ("blobId", CanonicalJson::from(header.blob_id.as_str())),
         ("byteLength", canonical_u64(header.byte_length)?),
         ("chunkCount", canonical_u64(u64::from(header.chunk_count))?),
-        (
-            "chunkSize",
-            canonical_u64(u64::try_from(header.chunk_size).unwrap_or(0))?,
-        ),
+        ("chunkSize", canonical_u64(chunk_size_u64)?),
         (
             "contentKeyEpoch",
             canonical_u64(u64::from(header.content_key_epoch))?,
@@ -201,6 +199,8 @@ pub struct BlobChunkAadInput<'a> {
 /// # Errors
 /// Returns [`SyncError::Crypto`] on canonical encoding failure.
 pub fn blob_content_record_chunk_aad(input: &BlobChunkAadInput<'_>) -> Result<Vec<u8>, SyncError> {
+    let chunk_size_u64 = u64::try_from(input.chunk_size)
+        .map_err(|_| SyncError::Crypto("chunkSize exceeds u64".to_owned()))?;
     let payload = canonical_obj(vec![
         ("version", canonical_u64(2)?),
         ("organizationId", CanonicalJson::from(input.organization_id)),
@@ -229,10 +229,7 @@ pub fn blob_content_record_chunk_aad(input: &BlobChunkAadInput<'_>) -> Result<Ve
             "chunkPlaintextByteLength",
             canonical_u64(input.chunk_plaintext_byte_length)?,
         ),
-        (
-            "chunkSize",
-            canonical_u64(u64::try_from(input.chunk_size).unwrap_or(0))?,
-        ),
+        ("chunkSize", canonical_u64(chunk_size_u64)?),
         ("metadataHash", CanonicalJson::from(input.metadata_hash)),
         (
             "nonceDomainHash",

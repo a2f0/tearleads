@@ -138,6 +138,93 @@ fn device_chain_handles_incremental_sync_head_mismatch_and_forked_checkpoint_equ
 }
 
 #[test]
+fn device_chain_refuses_mismatched_or_ahead_starting_chain_against_stored_checkpoint() {
+    let fx = build_device_chain_fixture();
+    let dir = TempTestDir::new("sync-dc-start-cp");
+    let mut conn = open_chacha_db(&dir, "dc-scp.db", 0x1f);
+    let mut http = ScriptedHttp::new(vec![
+        // 1) Sync to v1 so durable checkpoint is at v1.
+        json_resp(
+            200,
+            &json!({
+                "head": { "userId": fx.user_id, "version": 1, "stateHash": fx.hash1 },
+                "links": [fx.link1]
+            }),
+        ),
+        // 2) Starting chain at v1 with tampered head_state_hash (empty delta) -> EquivocationDetected!
+        json_resp(
+            200,
+            &json!({
+                "head": { "userId": fx.user_id, "version": 1, "stateHash": "f".repeat(64) },
+                "links": []
+            }),
+        ),
+        // 3) Starting chain at v2 (ahead of stored v1 checkpoint) -> Protocol error!
+        json_resp(
+            200,
+            &json!({
+                "head": { "userId": fx.user_id, "version": 2, "stateHash": fx.hash2 },
+                "links": []
+            }),
+        ),
+    ]);
+    let clock = FixedClock(100_000);
+    let mut client = SyncHttpClient::new("https://api.tearleads.test", &mut http, &clock).unwrap();
+    client.set_session(make_session(fx.user_id)).unwrap();
+
+    let s1 = sync_user_device_chain(
+        &mut conn,
+        &mut client,
+        SyncUserDeviceChainParams {
+            user_id: fx.user_id,
+            root_signing_public_key: &fx.root_sign_pk,
+            root_recovery_public_key: &fx.root_rec_pk,
+            starting_chain: None,
+            now_iso: "2026-06-01T00:00:00.000Z",
+        },
+    )
+    .unwrap();
+
+    // Case B: starting_chain at cp.version (1) with mismatched head_state_hash.
+    let mut mismatched_start = s1.chain.clone();
+    mismatched_start.head_state_hash = Some("f".repeat(64));
+    let mismatch_err = sync_user_device_chain(
+        &mut conn,
+        &mut client,
+        SyncUserDeviceChainParams {
+            user_id: fx.user_id,
+            root_signing_public_key: &fx.root_sign_pk,
+            root_recovery_public_key: &fx.root_rec_pk,
+            starting_chain: Some(mismatched_start),
+            now_iso: "2026-06-02T00:00:00.000Z",
+        },
+    )
+    .unwrap_err();
+    assert!(matches!(
+        mismatch_err,
+        SyncError::Repo(RepoError::EquivocationDetected { .. })
+    ));
+
+    // Case C: starting_chain ahead of stored checkpoint (v2 vs stored v1).
+    let mut ahead_start = s1.chain;
+    ahead_start.head_version = 2.0;
+    ahead_start.head_state_hash = Some(fx.hash2.clone());
+    let ahead_err = sync_user_device_chain(
+        &mut conn,
+        &mut client,
+        SyncUserDeviceChainParams {
+            user_id: fx.user_id,
+            root_signing_public_key: &fx.root_sign_pk,
+            root_recovery_public_key: &fx.root_rec_pk,
+            starting_chain: Some(ahead_start),
+            now_iso: "2026-06-02T00:00:00.000Z",
+        },
+    )
+    .unwrap_err();
+    assert!(matches!(ahead_err, SyncError::Protocol(_)));
+}
+
+#[test]
 fn device_chain_paginates_across_real_64_link_page_boundary_with_valid_signatures() {
     let fx = build_device_chain_fixture();
     let mut all_links = vec![fx.link1.clone(), fx.link2.clone()];
