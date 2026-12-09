@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 
 use loro::{LoroDoc, PeerID};
 use serde_json::Value;
-use tearleads_client::ports::{BulkCryptoPort, PortError};
+use tearleads_client::ports::BulkCryptoPort;
 use tearleads_client::repos::verdicts::{
     DocumentPeerPreemption, DocumentVoidStage, DocumentVoidVerdict,
 };
@@ -311,8 +311,7 @@ fn decrypt_committed_update<C: BulkCryptoPort + ?Sized>(
             DocumentVoidStage::PlaintextIntegrity,
             "decrypted Loro update fails keyed plaintextHash verification".to_owned(),
         )),
-        Ok(DocumentRecordDecryptOutcome::MalformedEnvelope(msg))
-        | Err(SyncError::Port(PortError::CryptoFailed(msg))) => {
+        Ok(DocumentRecordDecryptOutcome::AeadRefused(msg)) => {
             Ok(DecryptVerdict::Void(DocumentVoidStage::Decrypt, msg))
         }
         Err(err) => Err(err),

@@ -1,6 +1,8 @@
 //! Savepoint-atomic page application helpers for container parent-lane and
 //! document-lane discovery crawlers.
 
+use std::collections::BTreeMap;
+
 use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::checkpoints::get_document_purge_checkpoint;
 use tearleads_client::repos::containers::{
@@ -368,6 +370,10 @@ pub(super) fn apply_document_lane_page<S: StoragePort + ?Sized>(
     let mut page_discovered = Vec::new();
     let mut page_unlinked = Vec::new();
     let mut settled = false;
+    let item_updated_at_by_id: BTreeMap<&str, &str> = items
+        .iter()
+        .map(|item| (item.id.as_str(), item.updated_at.as_str()))
+        .collect();
 
     let applied = run_in_savepoint(storage, "apply_doc_lane", |tx| {
         if get_container_tombstone(tx, container_id)?.is_some_and(|t| !t.cleared) {
@@ -411,9 +417,16 @@ pub(super) fn apply_document_lane_page<S: StoragePort + ?Sized>(
         }
 
         // Document-lane unlink tombstones carry `{ containerId, documentId, updatedAt }`
-        // with no `accessEpoch` and are commit-ordered on the requested container lane,
-        // so they unlink that container unconditionally when the document is known locally.
+        // with no `accessEpoch` and are commit-ordered on the requested container lane.
+        // Skip any tombstone strictly older than a live relink item for the same
+        // document on this page so a relink is never undone by an earlier unlink.
         for tomb in tombstones {
+            if item_updated_at_by_id
+                .get(tomb.document_id.as_str())
+                .is_some_and(|&item_ts| tomb.updated_at.as_str() < item_ts)
+            {
+                continue;
+            }
             if find_document_by_server_id(tx, app_kind, &tomb.document_id)?.is_some() {
                 unlink_document_container(tx, &tomb.document_id, &tomb.container_id)?;
                 page_unlinked.push(tomb.document_id.clone());

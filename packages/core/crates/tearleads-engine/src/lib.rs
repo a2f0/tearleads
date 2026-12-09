@@ -35,6 +35,8 @@ mod projector_parity_tests;
 #[cfg(test)]
 mod redaction_tests;
 #[cfg(test)]
+mod sync_canary_and_parity_tests;
+#[cfg(test)]
 mod sync_containers_tests;
 #[cfg(test)]
 mod sync_coverage_tests;

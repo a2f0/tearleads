@@ -36,6 +36,10 @@ pub const MAX_CONTAINER_KEK_WRAPS_PER_EPOCH: usize = 16;
 /// unique container IDs, decoding wire bundles with `held` citations and
 /// retrying once without citations if a held citation fails decoding.
 ///
+/// `held` is read for `knownCitations` and mutated only to evict cited entries
+/// on decode-retry; callers populate `held` ONLY after cryptographic signature
+/// verification (`verify_container_manifest_bundle`) succeeds.
+///
 /// # Errors
 /// Returns [`SyncError`] on invalid input, HTTP error, or malformed response.
 pub fn query_container_writer_projections<H, K>(
@@ -96,6 +100,10 @@ where
 /// Queries `POST /documents/writer-projections/query` in batches of up to 32
 /// unique document IDs, decoding wire bundles with `held` citations and
 /// retrying once without citations if a held citation fails decoding.
+///
+/// `held` is read for `knownCitations` and mutated only to evict cited entries
+/// on decode-retry; callers populate `held` ONLY after cryptographic signature
+/// verification (`verify_document_link_set_bundle`) succeeds.
 ///
 /// # Errors
 /// Returns [`SyncError`] on invalid input, HTTP error, or malformed response.
@@ -243,6 +251,7 @@ fn fetch_key_log_pages<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
     let mut cursor = after_key_epoch;
     let mut all_epochs = Vec::new();
     let mut last_epoch = after_key_epoch.unwrap_or(0);
+    let mut keyrings_seen = 0_usize;
 
     for _ in 0..MAX_KEY_LOG_PAGES {
         let mut params = Vec::new();
@@ -274,7 +283,6 @@ fn fetch_key_log_pages<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
                 spec.label
             )));
         }
-        let mut keyrings_seen = 0_usize;
         for entry in epochs {
             let raw_ep = entry
                 .get(spec.epoch_field)
@@ -307,7 +315,7 @@ fn fetch_key_log_pages<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
         }
         if keyrings_seen > 1 {
             return Err(SyncError::Protocol(format!(
-                "{} page contains more than one keyring",
+                "{} contains more than one keyring across pages",
                 spec.label
             )));
         }
