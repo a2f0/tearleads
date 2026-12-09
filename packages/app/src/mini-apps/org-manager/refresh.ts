@@ -54,6 +54,7 @@ export type DirectoryRefreshResult =
 export type GroupDetailsRefreshOptions = {
   clearError?: boolean;
   beforeVersion?: number;
+  manageLoading?: boolean;
 };
 
 export type DataUsageRefreshOptions = {

@@ -11,6 +11,7 @@ import {
   type SetStateAction,
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -20,11 +21,13 @@ import type {
 } from "../../../providers/sdk/TearleadsProvider";
 import {
   getLocalRosterProfileDisplayNames,
+  getRosterProfileBindingKey,
   getRosterProfileBindingsByLocalId,
+  getRosterProfileBindingsByUserId,
   getRosterProfileBindingsWithoutLocalRow,
-  getRosterProfileDocumentBindingKey,
   getRosterProfileDocumentIds,
   type RosterProfileBinding,
+  retainMatchingRosterProfileDisplayNames,
 } from "../../../stores/org-manager/rosterProfileDisplayNames";
 import { hydrateRosterProfileDocument } from "../../../stores/org-manager/rosterProfileHydration";
 import {
@@ -51,6 +54,7 @@ interface OrgManagerProfileDisplayNamesParams {
 
 interface ProfileDisplayNameScope {
   readonly bindingKey: string;
+  readonly bindingsByUserId: ReadonlyMap<string, string>;
   readonly domainScope: ReturnType<
     typeof useTearleadsRuntime
   >["state"]["domainScope"];
@@ -62,31 +66,36 @@ interface ProfileDisplayNameState extends ProfileDisplayNameScope {
   readonly names: ReadonlyMap<string, string>;
 }
 
-function getProfileBindingKey(
-  directory: OrganizationDirectory | null,
-  organizationId: string | null,
-): string {
-  if (!directory || directory.organizationId !== organizationId) {
-    return "purged";
-  }
-  return JSON.stringify(
-    directory.users
-      .map(getRosterProfileDocumentBindingKey)
-      .filter((key): key is string => key !== null)
-      .sort(),
-  );
-}
-
-function matchesScope(
+function matchesSessionScope(
   state: ProfileDisplayNameState | null,
-  input: ProfileDisplayNameScope,
+  input: Pick<
+    ProfileDisplayNameScope,
+    "domainScope" | "organizationId" | "userId"
+  >,
 ): state is ProfileDisplayNameState {
   return (
-    state?.bindingKey === input.bindingKey &&
+    state !== null &&
     state.domainScope === input.domainScope &&
     state.organizationId === input.organizationId &&
     state.userId === input.userId
   );
+}
+
+function retainMatchingDisplayNames(
+  state: ProfileDisplayNameState | null,
+  scope: ProfileDisplayNameScope,
+): ReadonlyMap<string, string> {
+  if (!matchesSessionScope(state, scope)) {
+    return EMPTY_PROFILE_DISPLAY_NAMES;
+  }
+  return retainMatchingRosterProfileDisplayNames({
+    currentBindingKey: scope.bindingKey,
+    currentBindingsByUserId: scope.bindingsByUserId,
+    empty: EMPTY_PROFILE_DISPLAY_NAMES,
+    previousBindingKey: state.bindingKey,
+    previousBindingsByUserId: state.bindingsByUserId,
+    previousNames: state.names,
+  });
 }
 
 /** One load's hydration budget, matching Explorer's attribution probe. */
@@ -317,11 +326,7 @@ function updateSelectedProfileDisplayName(input: {
   readonly scope: ProfileDisplayNameScope;
   readonly selectedUserId: string;
 }): ProfileDisplayNameState {
-  const names = new Map(
-    matchesScope(input.current, input.scope)
-      ? input.current.names
-      : EMPTY_PROFILE_DISPLAY_NAMES,
-  );
+  const names = new Map(retainMatchingDisplayNames(input.current, input.scope));
   const displayName = input.displayName?.trim() ?? "";
   if (displayName.length > 0) {
     names.set(input.selectedUserId, displayName);
@@ -332,49 +337,67 @@ function updateSelectedProfileDisplayName(input: {
 }
 
 function useSelectedProfileDisplayNameSetter(input: {
-  readonly bindingKey: string;
-  readonly canReadLocalProfiles: boolean;
-  readonly domainScope: ProfileDisplayNameScope["domainScope"];
-  readonly organizationId: string | null;
+  readonly scope: ProfileDisplayNameScope | null;
   readonly selectedUserIdRef: { current: string | null };
   readonly setState: Dispatch<SetStateAction<ProfileDisplayNameState | null>>;
-  readonly userId: string | null;
 }) {
   return useCallback(
     (displayName: string | null) => {
-      const organizationId = input.organizationId;
       const selectedUserId = input.selectedUserIdRef.current;
-      const userId = input.userId;
-      if (
-        !input.canReadLocalProfiles ||
-        !organizationId ||
-        !selectedUserId ||
-        !userId
-      ) {
+      if (!input.scope || !selectedUserId) {
         return;
       }
+      const scope = input.scope;
       input.setState((current) =>
         updateSelectedProfileDisplayName({
           current,
           displayName,
-          scope: {
-            bindingKey: input.bindingKey,
-            domainScope: input.domainScope,
-            organizationId,
-            userId,
-          },
+          scope,
           selectedUserId,
         }),
       );
     },
+    [input.scope, input.selectedUserIdRef, input.setState],
+  );
+}
+
+function useProfileDisplayNameScope(input: {
+  readonly appData: ReturnType<typeof useTearleadsRuntime>;
+  readonly canLoadAuthenticatedOrgData: boolean;
+  readonly directory: OrganizationDirectory | null;
+}): ProfileDisplayNameScope | null {
+  const organizationId = input.appData.auth.organizationId;
+  const userId = input.appData.auth.userId;
+  const domainScope = input.appData.state.domainScope;
+  const bindingsByUserId = useMemo(
+    () => getRosterProfileBindingsByUserId(input.directory, organizationId),
+    [input.directory, organizationId],
+  );
+  const bindingKey = getRosterProfileBindingKey(
+    input.directory,
+    organizationId,
+    bindingsByUserId,
+  );
+  const canRead = Boolean(
+    input.canLoadAuthenticatedOrgData &&
+      input.appData.auth.isAuthenticated &&
+      input.appData.infra.dbStatus === "ready" &&
+      organizationId &&
+      userId &&
+      bindingKey !== "purged",
+  );
+  return useMemo(
+    () =>
+      canRead && organizationId && userId
+        ? { bindingKey, bindingsByUserId, domainScope, organizationId, userId }
+        : null,
     [
-      input.bindingKey,
-      input.canReadLocalProfiles,
-      input.domainScope,
-      input.organizationId,
-      input.selectedUserIdRef,
-      input.setState,
-      input.userId,
+      bindingKey,
+      bindingsByUserId,
+      canRead,
+      domainScope,
+      organizationId,
+      userId,
     ],
   );
 }
@@ -394,28 +417,27 @@ export function useOrgManagerProfileDisplayNames(
   const [state, setState] = useState<ProfileDisplayNameState | null>(null);
   const directoryRef = useRef(directory);
   directoryRef.current = directory;
-  const organizationId = appData.auth.organizationId;
-  const userId = appData.auth.userId;
-  const domainScope = appData.state.domainScope;
-  const bindingKey = getProfileBindingKey(directory, organizationId);
+  const scope = useProfileDisplayNameScope({
+    appData,
+    canLoadAuthenticatedOrgData,
+    directory,
+  });
+  const scopeRef = useRef(scope);
+  scopeRef.current = scope;
+  const bindingKey = scope?.bindingKey ?? "purged";
+  const domainScope = scope?.domainScope;
+  const organizationId = scope?.organizationId;
+  const userId = scope?.userId;
   // A promotion or demotion changes who may pull, without changing the roster.
   const isOrgAdmin = directory?.currentUser.isOrgAdmin === true;
-  const canReadLocalProfiles = Boolean(
-    canLoadAuthenticatedOrgData &&
-      appData.auth.isAuthenticated &&
-      appData.infra.dbStatus === "ready" &&
-      organizationId &&
-      userId &&
-      bindingKey !== "purged",
-  );
+
   useEffect(() => {
     const activeDirectory = directoryRef.current;
+    const activeScope = scopeRef.current;
     if (
-      !canReadLocalProfiles ||
-      !organizationId ||
-      !userId ||
+      !activeScope ||
       !activeDirectory ||
-      activeDirectory.organizationId !== organizationId
+      activeDirectory.organizationId !== activeScope.organizationId
     ) {
       return;
     }
@@ -423,14 +445,13 @@ export function useOrgManagerProfileDisplayNames(
       directory: activeDirectory,
       findRosterProfileContainer,
       isOrgAdmin,
-      scope: { bindingKey, domainScope, organizationId, userId },
+      scope: activeScope,
       setState,
       subscribeToContainers,
       tearleads,
     });
   }, [
     bindingKey,
-    canReadLocalProfiles,
     domainScope,
     findRosterProfileContainer,
     isOrgAdmin,
@@ -441,22 +462,18 @@ export function useOrgManagerProfileDisplayNames(
   ]);
 
   const setSelectedProfileDisplayName = useSelectedProfileDisplayNameSetter({
-    bindingKey,
-    canReadLocalProfiles,
-    domainScope,
-    organizationId,
+    scope,
     selectedUserIdRef,
     setState,
-    userId,
   });
 
-  const profileDisplayNamesByUserId =
-    canReadLocalProfiles &&
-    organizationId &&
-    userId &&
-    matchesScope(state, { bindingKey, domainScope, organizationId, userId })
-      ? state.names
-      : EMPTY_PROFILE_DISPLAY_NAMES;
+  const profileDisplayNamesByUserId = useMemo(
+    () =>
+      scope
+        ? retainMatchingDisplayNames(state, scope)
+        : EMPTY_PROFILE_DISPLAY_NAMES,
+    [scope, state],
+  );
 
   return { profileDisplayNamesByUserId, setSelectedProfileDisplayName };
 }

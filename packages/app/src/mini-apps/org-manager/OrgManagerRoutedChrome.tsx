@@ -11,6 +11,9 @@ import { useMiniAppDetailBackAction } from "../../components/mini-app/useMiniApp
 import { ORG_MANAGER_LABELS } from "./labels";
 import type { OrgManagerView } from "./routes";
 
+const NEW_GROUP_TOOLBAR_ICON = <UsersThreeIcon aria-hidden size={18} />;
+const IMPORT_USER_TOOLBAR_ICON = <UserPlusIcon aria-hidden size={18} />;
+
 /**
  * Registers org-manager's window toolbar chrome. The title-bar actions are
  * contextual — "New Group" appears only on the groups route and "Import User"
@@ -68,41 +71,37 @@ export function useOrgManagerRoutedChromeActions({
   useWindowToolbarReservation(canLoadAuthenticatedOrgData);
 
   const showNewGroup = canLoadAuthenticatedOrgData && view === "groups";
+  const newGroupDisabled = !canCreateGroup || loading || mutating;
   const newGroupAction = useMemo(
     () =>
       showNewGroup
         ? {
-            disabled: !canCreateGroup || loading || mutating,
-            icon: <UsersThreeIcon aria-hidden size={18} />,
+            disabled: newGroupDisabled,
+            icon: NEW_GROUP_TOOLBAR_ICON,
             id: "org-manager-new-group-toolbar",
             label: ORG_MANAGER_LABELS.newGroupAction,
             onClick: openCreateGroupDialog,
             priority: 100,
           }
         : null,
-    [canCreateGroup, loading, mutating, openCreateGroupDialog, showNewGroup],
+    [newGroupDisabled, openCreateGroupDialog, showNewGroup],
   );
 
   const showImportUser = canLoadAuthenticatedOrgData && view === "directory";
+  const importUserDisabled = !canImportRosterUser || loading || mutating;
   const importUserAction = useMemo(
     () =>
       showImportUser
         ? {
-            disabled: !canImportRosterUser || loading || mutating,
-            icon: <UserPlusIcon aria-hidden size={18} />,
+            disabled: importUserDisabled,
+            icon: IMPORT_USER_TOOLBAR_ICON,
             id: "org-manager-import-user-toolbar",
             label: ORG_MANAGER_LABELS.importUserAction,
             onClick: openImportUserDialog,
             priority: 100,
           }
         : null,
-    [
-      canImportRosterUser,
-      loading,
-      mutating,
-      openImportUserDialog,
-      showImportUser,
-    ],
+    [importUserDisabled, openImportUserDialog, showImportUser],
   );
   const rosterDetailBackAction = useMemo(
     () =>

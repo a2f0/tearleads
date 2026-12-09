@@ -1,6 +1,7 @@
 import {
   type DocumentList,
   getRosterProfileDocumentLocalId,
+  type OrganizationDirectory,
   type OrganizationDirectoryUser,
 } from "@tearleads/client-sdk";
 
@@ -189,4 +190,59 @@ export function getLocalRosterProfileDisplayNames(input: {
     names.set(userId, document.title.trim());
   }
   return names;
+}
+
+export function getRosterProfileBindingsByUserId(
+  directory: OrganizationDirectory | null,
+  organizationId: string | null,
+): ReadonlyMap<string, string> {
+  const bindings = new Map<string, string>();
+  if (!directory || directory.organizationId !== organizationId) {
+    return bindings;
+  }
+  for (const user of directory.users) {
+    const key = getRosterProfileDocumentBindingKey(user);
+    if (key !== null) {
+      bindings.set(user.userId, key);
+    }
+  }
+  return bindings;
+}
+
+export function getRosterProfileBindingKey(
+  directory: OrganizationDirectory | null,
+  organizationId: string | null,
+  bindingsByUserId: ReadonlyMap<string, string>,
+): string {
+  if (!directory || directory.organizationId !== organizationId) {
+    return "purged";
+  }
+  return JSON.stringify(Array.from(bindingsByUserId.values()).sort());
+}
+
+// Keep names for members whose profile binding did not change while a reload
+// for another member's new/updated binding is in flight; immediately drop any
+// member whose binding changed or disappeared (fail-closed per user).
+export function retainMatchingRosterProfileDisplayNames(input: {
+  readonly currentBindingKey: string;
+  readonly currentBindingsByUserId: ReadonlyMap<string, string>;
+  readonly empty: ReadonlyMap<string, string>;
+  readonly previousBindingKey: string;
+  readonly previousBindingsByUserId: ReadonlyMap<string, string>;
+  readonly previousNames: ReadonlyMap<string, string>;
+}): ReadonlyMap<string, string> {
+  if (input.previousBindingKey === input.currentBindingKey) {
+    return input.previousNames;
+  }
+  const retained = new Map<string, string>();
+  for (const [uid, name] of input.previousNames.entries()) {
+    const binding = input.currentBindingsByUserId.get(uid);
+    if (
+      binding !== undefined &&
+      input.previousBindingsByUserId.get(uid) === binding
+    ) {
+      retained.set(uid, name);
+    }
+  }
+  return retained.size > 0 ? retained : input.empty;
 }

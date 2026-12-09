@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { useOrgManagerDataUsageRefreshEffect } from "../billing/useOrgManagerDataUsageRefreshEffect";
 import { useOrgManagerGrantsRefreshEffect } from "../grants/useOrgManagerGrantsRefreshEffect";
+import type { RefreshBehaviorOptions } from "../refresh";
 import type { OrgManagerView } from "../routes";
 
 interface OrgManagerViewRefreshEffectsInput {
@@ -8,7 +9,7 @@ interface OrgManagerViewRefreshEffectsInput {
   readonly readModelCursor: string | null;
   readonly scopeKey: string;
   readonly refreshDataUsage: () => Promise<void>;
-  readonly refreshGrants: () => Promise<void>;
+  readonly refreshGrants: (options?: RefreshBehaviorOptions) => Promise<void>;
   readonly refreshOrganizationPolicyHistory: () => Promise<void>;
   readonly view: OrgManagerView;
 }

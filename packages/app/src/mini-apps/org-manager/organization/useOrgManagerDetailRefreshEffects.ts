@@ -1,5 +1,8 @@
-import { useEffect } from "react";
-import type { GroupDetailsEffectKey } from "../refresh";
+import { useEffect, useRef } from "react";
+import type {
+  GroupDetailsEffectKey,
+  GroupDetailsRefreshOptions,
+} from "../refresh";
 import type { OrgManagerView } from "../routes";
 
 interface OrgManagerDetailRefreshEffectsInput {
@@ -10,7 +13,10 @@ interface OrgManagerDetailRefreshEffectsInput {
   readonly refreshSelectedGroupDetails: (
     groupId: string | null,
   ) => Promise<void>;
-  readonly refreshSelectedUserDetail: (userId: string | null) => Promise<void>;
+  readonly refreshSelectedUserDetail: (
+    userId: string | null,
+    options?: GroupDetailsRefreshOptions,
+  ) => Promise<void>;
   readonly selectedGroupAvailable: boolean;
   readonly selectedGroupId: string | null;
   readonly selectedGroupStateHash: string | null;
@@ -68,10 +74,41 @@ export function useOrgManagerDetailRefreshEffects(
     input.view,
   ]);
 
+  const previousUserDetailTriggerRef = useRef<{
+    readModelCursor: string | null;
+    selectedUserId: string | null;
+    view: OrgManagerView;
+  } | null>(null);
+
   useEffect(() => {
-    if (input.view === "directory") {
-      void input.refreshSelectedUserDetail(input.selectedUserId);
+    const previous = previousUserDetailTriggerRef.current;
+    previousUserDetailTriggerRef.current = {
+      readModelCursor: input.readModelCursor,
+      selectedUserId: input.selectedUserId,
+      view: input.view,
+    };
+
+    if (input.view !== "directory") {
+      return;
     }
+
+    const isCursorOnlyRefresh =
+      previous !== null &&
+      previous.view === "directory" &&
+      previous.selectedUserId === input.selectedUserId &&
+      previous.readModelCursor !== input.readModelCursor;
+    if (isCursorOnlyRefresh) {
+      if (input.selectedUserId === null) {
+        return;
+      }
+      void input.refreshSelectedUserDetail(input.selectedUserId, {
+        clearError: false,
+        manageLoading: false,
+      });
+      return;
+    }
+
+    void input.refreshSelectedUserDetail(input.selectedUserId);
   }, [
     input.readModelCursor,
     input.refreshSelectedUserDetail,

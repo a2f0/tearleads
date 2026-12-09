@@ -38,6 +38,10 @@ import { compactFingerprint, getRosterUserLabel } from "../display";
 import { GrantSections } from "../grants/GrantSections";
 import { groupDisplayName, ORG_MANAGER_LABELS } from "../labels";
 import type { OrgManagerGrantRouteRef } from "../routes";
+
+const USER_DETAIL_DONE_ICON = <CheckIcon aria-hidden size={18} />;
+const USER_DETAIL_EDIT_ICON = <PencilSimpleIcon aria-hidden size={18} />;
+
 import { UserRosterMetadata } from "./RosterMetadata";
 import { RosterProfileEditor } from "./RosterProfileEditor";
 import type { RosterTwoFactorRequirement } from "./RosterTwoFactorRow";
@@ -266,17 +270,16 @@ export function UserDetailView({
     }
   }, [canEditRosterProfile]);
 
+  const hasDetail = detail !== null;
   const editAction = useMemo(() => {
-    if (!detail || !canEditRosterProfile || activeTab !== "profile") {
+    if (!hasDetail || !canEditRosterProfile || activeTab !== "profile") {
       return null;
     }
 
     return {
-      icon: isRosterProfileEditing ? (
-        <CheckIcon aria-hidden size={18} />
-      ) : (
-        <PencilSimpleIcon aria-hidden size={18} />
-      ),
+      icon: isRosterProfileEditing
+        ? USER_DETAIL_DONE_ICON
+        : USER_DETAIL_EDIT_ICON,
       id: "org-manager-roster-toggle-edit",
       label: isRosterProfileEditing
         ? ORG_MANAGER_LABELS.done
@@ -286,7 +289,7 @@ export function UserDetailView({
       },
       priority: 110,
     };
-  }, [activeTab, canEditRosterProfile, detail, isRosterProfileEditing]);
+  }, [activeTab, canEditRosterProfile, hasDetail, isRosterProfileEditing]);
 
   useWindowTitleBarAction(editAction);
 
