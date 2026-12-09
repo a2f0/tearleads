@@ -345,3 +345,52 @@ fn restore_rolls_back_overwritten_and_new_blobs_when_sqlite_restore_fails() {
     );
     assert_eq!(blobs.read_blob("att/brand-new").unwrap(), None);
 }
+
+#[test]
+fn security_incident_occurrence_count_clamps_at_max_safe_integer() {
+    use std::collections::BTreeMap;
+    use tearleads_client::repos::incidents::{SecurityIncidentWrite, append_security_incident};
+
+    let dir = TempTestDir::new("incident-clamp");
+    let mut conn = open_chacha_db(&dir, "db.db", 0x71);
+    let mut evidence = BTreeMap::new();
+    evidence.insert("hash".to_owned(), "a".repeat(64));
+    let near_max = 9_007_199_254_740_990_i64;
+    let first = append_security_incident(
+        &mut conn,
+        &SecurityIncidentWrite {
+            trust_domain: Some("https://api.test".to_owned()),
+            code: "object_mismatch".to_owned(),
+            operation: "backup.restore".to_owned(),
+            object_kind: "document".to_owned(),
+            object_id: Some("doc-clamp".to_owned()),
+            organization_id: Some("org-1".to_owned()),
+            evidence_hashes: evidence.clone(),
+            detected_at: "2026-06-01T00:00:00.000Z".to_owned(),
+            last_detected_at: "2026-06-01T00:00:00.000Z".to_owned(),
+            occurrence_count: near_max,
+        },
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(first.occurrence_count, near_max);
+
+    let clamped = append_security_incident(
+        &mut conn,
+        &SecurityIncidentWrite {
+            trust_domain: Some("https://api.test".to_owned()),
+            code: "object_mismatch".to_owned(),
+            operation: "backup.restore".to_owned(),
+            object_kind: "document".to_owned(),
+            object_id: Some("doc-clamp".to_owned()),
+            organization_id: Some("org-1".to_owned()),
+            evidence_hashes: evidence,
+            detected_at: "2026-06-02T00:00:00.000Z".to_owned(),
+            last_detected_at: "2026-06-02T00:00:00.000Z".to_owned(),
+            occurrence_count: 50,
+        },
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(clamped.occurrence_count, 9_007_199_254_740_991_i64);
+}

@@ -1,6 +1,7 @@
 //! Encrypted Blob Store v2 runtime, pure-Rust PBKDF2-HMAC-SHA256 key
-//! derivation, standalone `Aes256GcmCrypto` (`BulkCryptoPort`), and streaming
-//! byte-source/store traits.
+//! derivation, standalone `PureRustBulkCrypto` (`BulkCryptoPort`), and chunked
+//! byte-source/store traits (in-memory buffer API; incremental streaming host
+//! I/O follows in Stage 4B).
 
 /// Encrypted v2 wire envelope framing and header codec.
 pub mod envelope;
@@ -167,15 +168,15 @@ pub fn derive_pbkdf2_sha256_key(
             "PBKDF2 iteration count must be >= 1.".to_owned(),
         ));
     }
-    let mut prf = HmacSha256::new_from_slice(password)
+    let base_mac = HmacSha256::new_from_slice(password)
         .map_err(|_| BlobError::Crypto("HMAC-SHA256 key setup failed.".to_owned()))?;
+    let mut prf = base_mac.clone();
     prf.update(salt);
     prf.update(&1_u32.to_be_bytes());
     let mut u: Zeroizing<[u8; 32]> = Zeroizing::new(prf.finalize().into_bytes().into());
     let mut out: Zeroizing<[u8; 32]> = Zeroizing::new(*u);
     for _ in 1..iterations {
-        let mut round = HmacSha256::new_from_slice(password)
-            .map_err(|_| BlobError::Crypto("HMAC-SHA256 key setup failed.".to_owned()))?;
+        let mut round = base_mac.clone();
         round.update(&*u);
         *u = round.finalize().into_bytes().into();
         for (dst, src) in out.iter_mut().zip(u.iter()) {

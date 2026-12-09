@@ -85,10 +85,10 @@ pub fn merge_all_security_anchors(
         merged_access,
         merged_policy,
         merged_identity,
+        merged_founder,
         merged_purge,
         merged_retire,
         merged_incident,
-        merged_founder,
     ]
     .into_iter()
     .flatten()

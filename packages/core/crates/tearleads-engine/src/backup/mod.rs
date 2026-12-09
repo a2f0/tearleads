@@ -4,12 +4,14 @@
 //! [`ClockPort`].
 
 mod anchors_reconcile;
-/// Streaming `.tbu` v19 binary archive encoder.
+/// Chunked `.tbu` v19 binary archive encoder (in-memory buffer API;
+/// incremental streaming host I/O follows in Stage 4B).
 pub mod codec;
 /// SQLite snapshot reader, all-7 security-anchor merge, schema migration,
 /// restored document reconciliation, and FTS5 rebuild helpers.
 pub mod database;
-/// Streaming `.tbu` v19 binary archive authenticating decoder.
+/// Chunked `.tbu` v19 binary archive authenticating decoder (in-memory buffer
+/// API; incremental streaming host I/O follows in Stage 4B).
 pub mod decoder;
 mod decoder_chunks;
 /// End-to-end `export_local_backup` and `restore_local_backup` orchestrators.

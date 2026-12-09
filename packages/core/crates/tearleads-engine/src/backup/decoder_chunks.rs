@@ -225,14 +225,24 @@ pub(super) fn apply_table_rows_chunk(
     let raw_rows = map.get("rows").and_then(Value::as_array).ok_or_else(|| {
         EngineBackupError::InvalidArchive("Backup rows chunk missing rows.".to_owned())
     })?;
+    let allowed_cols: BTreeSet<&str> = table.columns.iter().map(String::as_str).collect();
     for raw_row in raw_rows {
         let row_obj = raw_row.as_object().ok_or_else(|| {
             EngineBackupError::InvalidArchive("Backup table row must be a JSON object.".to_owned())
         })?;
-        let mut fields = Vec::with_capacity(table.columns.len());
+        for key in row_obj.keys() {
+            if !allowed_cols.contains(key.as_str()) {
+                return Err(EngineBackupError::InvalidArchive(format!(
+                    "Backup table \"{table_name}\" row contains undeclared column \"{key}\"."
+                )));
+            }
+        }
+        let mut fields = Vec::with_capacity(row_obj.len());
         for col in &table.columns {
-            let val = json_to_backup_value(row_obj.get(col), col)?;
-            fields.push((col.clone(), val));
+            if let Some(raw_val) = row_obj.get(col) {
+                let val = json_to_backup_value(Some(raw_val), col)?;
+                fields.push((col.clone(), val));
+            }
         }
         table.rows.push(BackupRow { fields });
     }

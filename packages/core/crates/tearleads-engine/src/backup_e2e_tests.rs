@@ -296,4 +296,143 @@ fn end_to_end_chacha20_sqlite_export_restore_preserves_anchors_device_tables_and
         Some(b"grace-portrait-bytes".as_slice())
     );
     assert_target_post_restore_invariants(&mut dst_conn);
+
+    // `include_blobs: false` omits binary blobs and records them in `missing_blob_storage_keys`.
+    let no_blobs = export_local_backup(
+        &mut src_conn,
+        &mut src_blobs,
+        &PureRustBulkCrypto,
+        &mut TestRng(9),
+        &ExportLocalBackupOptions {
+            password: None,
+            kdf_iterations: None,
+            include_blobs: false,
+            created_at: "2026-06-15T10:20:30.000Z",
+            source: BackupSourceMetadata {
+                database_id: None,
+                signing_fingerprint: None,
+                user_agent: None,
+            },
+        },
+    )
+    .unwrap();
+    assert_eq!(no_blobs.manifest.summary.blob_count, 0);
+    assert_eq!(no_blobs.manifest.summary.missing_blob_count, 1);
+    assert_eq!(
+        no_blobs.manifest.missing_blob_storage_keys,
+        vec!["att/photo-grace"]
+    );
+}
+
+#[test]
+fn restore_upgrades_behind_v24_ledger() {
+    let dir = TempTestDir::new("backup-behind-v24");
+    let mut src = open_chacha_db(&dir, "src.db", 0x61);
+    src.exec(&SqlQuery {
+        sql: r#"DELETE FROM "local_schema_migrations" WHERE version = 25"#.to_owned(),
+        bindings: Vec::new(),
+    })
+    .unwrap();
+    let mut src_blobs = MemoryBlobStore::new();
+    let exported = export_local_backup(
+        &mut src,
+        &mut src_blobs,
+        &PureRustBulkCrypto,
+        &mut TestRng(11),
+        &ExportLocalBackupOptions {
+            password: None,
+            kdf_iterations: None,
+            include_blobs: false,
+            created_at: "2026-06-15T10:00:00.000Z",
+            source: BackupSourceMetadata {
+                database_id: None,
+                signing_fingerprint: None,
+                user_agent: None,
+            },
+        },
+    )
+    .unwrap();
+
+    let mut dst = open_chacha_db(&dir, "dst.db", 0x62);
+    let _ = restore_local_backup(
+        &mut dst,
+        &mut src_blobs,
+        &PureRustBulkCrypto,
+        &FixedClock(1_781_518_830_000),
+        &exported.bytes,
+        &RestoreLocalBackupOptions {
+            password: None,
+            trust_domain: None,
+            now_iso: "2026-06-15T10:00:00.000Z",
+        },
+    )
+    .unwrap();
+    let max_ver = dst
+        .exec(&SqlQuery {
+            sql: r#"SELECT max(version) AS v FROM "local_schema_migrations""#.to_owned(),
+            bindings: Vec::new(),
+        })
+        .unwrap();
+    assert_eq!(
+        max_ver.rows[0].columns.get("v"),
+        Some(&SqlValue::Integer(25))
+    );
+}
+
+#[test]
+fn restore_applies_not_null_column_default_for_omitted_fields() {
+    let dir = TempTestDir::new("backup-not-null-default");
+    let mut dst = open_chacha_db(&dir, "dst.db", 0x63);
+    let mut blobs = MemoryBlobStore::new();
+    let tbl = tearleads_client::backup::table::BackupTable {
+        name: "default_col_test".to_owned(),
+        sql: r#"CREATE TABLE "default_col_test" ("id" TEXT PRIMARY KEY NOT NULL, "label" TEXT NOT NULL DEFAULT 'fallback')"#.to_owned(),
+        columns: vec!["id".to_owned(), "label".to_owned()],
+        rows: vec![tearleads_client::backup::table::BackupRow {
+            fields: vec![(
+                "id".to_owned(),
+                tearleads_client::backup::table::BackupSqlValue::String("r1".to_owned()),
+            )],
+        }],
+    };
+    let (_, archive_with_default) = crate::backup::codec::encode_backup_archive(
+        &PureRustBulkCrypto,
+        &mut TestRng(12),
+        &[tbl],
+        &[],
+        &[],
+        &[],
+        BackupSourceMetadata {
+            database_id: None,
+            signing_fingerprint: None,
+            user_agent: None,
+        },
+        "2026-06-15T10:00:00.000Z",
+        None,
+        None,
+    )
+    .unwrap();
+    let _ = restore_local_backup(
+        &mut dst,
+        &mut blobs,
+        &PureRustBulkCrypto,
+        &FixedClock(1_781_518_830_000),
+        &archive_with_default,
+        &RestoreLocalBackupOptions {
+            password: None,
+            trust_domain: None,
+            now_iso: "2026-06-15T10:00:00.000Z",
+        },
+    )
+    .unwrap();
+    let rows = dst
+        .exec(&SqlQuery {
+            sql: r#"SELECT label FROM "default_col_test" WHERE id = 'r1'"#.to_owned(),
+            bindings: Vec::new(),
+        })
+        .unwrap();
+    assert_eq!(
+        rows.rows[0].columns.get("label"),
+        Some(&SqlValue::Text("fallback".to_owned()))
+    );
 }

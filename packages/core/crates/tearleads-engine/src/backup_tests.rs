@@ -177,3 +177,53 @@ fn rejects_obsolete_or_malformed_principal_identity_backup_tables() {
     };
     validate_backup_schema(&[ok], &[]).unwrap();
 }
+
+#[test]
+fn rejects_undeclared_extra_column_in_table_rows_chunk() {
+    use crate::backup::{BACKUP_CHUNK_END, BACKUP_CHUNK_SCHEMA, BACKUP_CHUNK_TABLE_ROWS};
+
+    let push_chunk = |out: &mut Vec<u8>, idx: u32, kind: u8, json: &str| {
+        let mut gz = GzEncoder::new(Vec::new(), Compression::default());
+        gz.write_all(json.as_bytes()).unwrap();
+        let body = gz.finish().unwrap();
+        #[allow(clippy::cast_precision_loss)]
+        let ch =
+            encode_backup_chunk_header(f64::from(idx), u32::from(kind), true, body.len() as f64)
+                .unwrap();
+        out.extend_from_slice(&ch);
+        out.extend_from_slice(&body);
+    };
+    let mut archive = encode_backup_file_header(false, None, &[], &[])
+        .unwrap()
+        .to_vec();
+    push_chunk(
+        &mut archive,
+        0,
+        BACKUP_CHUNK_MANIFEST,
+        r#"{"createdAt":"2026-06-15T10:00:00.000Z","format":"tearleads.local-backup.manifest","missingBlobStorageKeys":[],"source":{"databaseId":null,"signingFingerprint":null,"userAgent":null},"summary":{"blobBytes":0,"blobCount":0,"missingBlobCount":0,"rowCount":1,"tableCount":1},"version":19}"#,
+    );
+    push_chunk(
+        &mut archive,
+        1,
+        BACKUP_CHUNK_SCHEMA,
+        r#"{"indexes":[],"tables":[{"columns":["id"],"name":"t1","sql":"CREATE TABLE \"t1\" (\"id\" TEXT PRIMARY KEY)"}]}"#,
+    );
+    push_chunk(
+        &mut archive,
+        2,
+        BACKUP_CHUNK_TABLE_ROWS,
+        r#"{"rows":[{"id":"r1","sneaky_extra":"boom"}],"tableName":"t1"}"#,
+    );
+    push_chunk(
+        &mut archive,
+        3,
+        BACKUP_CHUNK_END,
+        r#"{"summary":{"blobBytes":0,"blobCount":0,"missingBlobCount":0,"rowCount":1,"tableCount":1}}"#,
+    );
+
+    let err = decode_backup_archive(&PureRustBulkCrypto, &archive, None).unwrap_err();
+    assert!(
+        err.to_string().contains("undeclared column"),
+        "unexpected error: {err}"
+    );
+}

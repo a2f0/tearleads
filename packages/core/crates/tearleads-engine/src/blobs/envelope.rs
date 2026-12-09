@@ -26,6 +26,9 @@ pub const AES_GCM_IV_BYTES: usize = 12;
 pub const DEFAULT_BLOB_KDF_ITERATIONS: u32 = 310_000;
 /// Maximum allowed JSON header byte length (`64 KiB`).
 pub const MAX_BLOB_HEADER_BYTES: usize = 64 * 1024;
+/// Upper bound on PBKDF2 iterations accepted from a blob envelope (matching
+/// `.tbu` v19 `MAX_BACKUP_KDF_ITERATIONS`) to prevent tampered-blob CPU stalls.
+pub const MAX_BLOB_KDF_ITERATIONS: u32 = 10_000_000;
 /// ASCII magic prefix (`39` bytes).
 pub const ENCRYPTED_BLOB_MAGIC: &[u8] = b"tearleads.local-blob-store.encrypted.v2";
 
@@ -277,7 +280,7 @@ fn parse_kdf_envelope(value: Option<&Value>) -> Result<Option<KeyDerivationEnvel
             let iterations_u64 = read_json_u64(map, "iterations")?;
             let iterations = u32::try_from(iterations_u64)
                 .ok()
-                .filter(|&n| n > 0)
+                .filter(|&n| (1..=MAX_BLOB_KDF_ITERATIONS).contains(&n))
                 .ok_or_else(|| {
                     BlobError::Integrity(
                         "Encrypted blob store keyDerivation.iterations is invalid.".to_owned(),

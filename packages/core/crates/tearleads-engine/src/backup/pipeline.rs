@@ -43,7 +43,7 @@ where
     R: RngPort + ?Sized,
 {
     let _ = storage.exec(&SqlQuery {
-        sql: "BEGIN IMMEDIATE".to_owned(),
+        sql: "BEGIN".to_owned(),
         bindings: Vec::new(),
     })?;
     let snapshot = match read_backup_database(storage) {
