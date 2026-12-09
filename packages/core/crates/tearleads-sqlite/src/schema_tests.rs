@@ -359,6 +359,25 @@ fn native_exec_many_prepares_once_and_rolls_back_atomically_inside_savepoint() {
         .unwrap();
     assert_eq!(single_ddl.rows_affected, 0);
 
+    // Conflicting INSERT OR IGNORE and upsert whose DO UPDATE WHERE evaluates false
+    // must report 0 rows_affected (the stale-writer fence in repos::documents relies on this).
+    let ignored = conn
+        .exec(&SqlQuery {
+            sql: "INSERT OR IGNORE INTO kv (k, v) VALUES ('k-0000', 999)".to_owned(),
+            bindings: Vec::new(),
+        })
+        .unwrap();
+    assert_eq!(ignored.rows_affected, 0);
+    let fenced_upsert = conn
+        .exec(&SqlQuery {
+            sql: "INSERT INTO kv (k, v) VALUES ('k-0000', 999) \
+                  ON CONFLICT (k) DO UPDATE SET v = excluded.v WHERE kv.v > 999"
+                .to_owned(),
+            bindings: Vec::new(),
+        })
+        .unwrap();
+    assert_eq!(fenced_upsert.rows_affected, 0);
+
     let conflicting = vec![
         vec![SqlValue::Text("new-key".to_owned()), SqlValue::Integer(1)],
         vec![SqlValue::Text("k-0000".to_owned()), SqlValue::Integer(2)],

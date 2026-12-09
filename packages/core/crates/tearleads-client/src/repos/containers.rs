@@ -61,50 +61,68 @@ const SELECT_CONTAINER_COLS: &str = "id, organization_id, parent_id, metadata_do
     local_created_at, local_updated_at, server_created_at, server_updated_at";
 
 /// Inserts or updates a `containers` row, preserving the original
-/// `local_created_at` on conflict.
+/// `local_created_at` on conflict and rejecting cross-organization reassignment
+/// with [`RepoError::OwnershipMismatch`].
 ///
 /// # Errors
-/// Returns [`RepoError::Storage`].
+/// Returns [`RepoError::OwnershipMismatch`], [`RepoError::Storage`],
+/// [`RepoError::Schema`], or [`RepoError::CorruptRow`].
 pub fn upsert_container<S: StoragePort + ?Sized>(
     storage: &mut S,
     record: &ContainerRecord,
 ) -> Result<(), RepoError> {
-    let _ = exec_sql(
-        storage,
-        r#"INSERT INTO "containers" (
-             id, organization_id, parent_id, metadata_document_id, system_slot,
-             display_name, icon, effective_access_level, root_lane_member,
-             local_created_at, local_updated_at, server_created_at, server_updated_at
-           ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
-           ON CONFLICT (id) DO UPDATE SET
-             organization_id = excluded.organization_id,
-             parent_id = excluded.parent_id,
-             metadata_document_id = excluded.metadata_document_id,
-             system_slot = excluded.system_slot,
-             display_name = excluded.display_name,
-             icon = excluded.icon,
-             effective_access_level = excluded.effective_access_level,
-             root_lane_member = excluded.root_lane_member,
-             local_updated_at = excluded.local_updated_at,
-             server_created_at = excluded.server_created_at,
-             server_updated_at = excluded.server_updated_at"#,
-        vec![
-            SqlValue::Text(record.id.clone()),
-            SqlValue::Text(record.organization_id.clone()),
-            opt_text_bind(record.parent_id.as_deref()),
-            opt_text_bind(record.metadata_document_id.as_deref()),
-            opt_text_bind(record.system_slot.as_deref()),
-            opt_text_bind(record.display_name.as_deref()),
-            opt_text_bind(record.icon.as_deref()),
-            SqlValue::Text(record.effective_access_level.clone()),
-            SqlValue::Integer(i64::from(record.root_lane_member)),
-            SqlValue::Text(record.local_created_at.clone()),
-            SqlValue::Text(record.local_updated_at.clone()),
-            opt_text_bind(record.server_created_at.as_deref()),
-            opt_text_bind(record.server_updated_at.as_deref()),
-        ],
-    )?;
-    Ok(())
+    run_in_savepoint(storage, "upsert_container", |tx| {
+        let existing = exec_sql(
+            tx,
+            r#"SELECT organization_id FROM "containers" WHERE id = ?1"#,
+            vec![SqlValue::Text(record.id.clone())],
+        )?;
+        if let Some(row) = existing.rows.first() {
+            let stored_org = req_text(row, "containers", "organization_id")?;
+            if stored_org != record.organization_id {
+                return Err(RepoError::OwnershipMismatch {
+                    scope: format!("container:{}", record.id),
+                    expected_org: stored_org,
+                    actual_org: record.organization_id.clone(),
+                });
+            }
+        }
+        let _ = exec_sql(
+            tx,
+            r#"INSERT INTO "containers" (
+                 id, organization_id, parent_id, metadata_document_id, system_slot,
+                 display_name, icon, effective_access_level, root_lane_member,
+                 local_created_at, local_updated_at, server_created_at, server_updated_at
+               ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
+               ON CONFLICT (id) DO UPDATE SET
+                 parent_id = excluded.parent_id,
+                 metadata_document_id = excluded.metadata_document_id,
+                 system_slot = excluded.system_slot,
+                 display_name = excluded.display_name,
+                 icon = excluded.icon,
+                 effective_access_level = excluded.effective_access_level,
+                 root_lane_member = excluded.root_lane_member,
+                 local_updated_at = excluded.local_updated_at,
+                 server_created_at = excluded.server_created_at,
+                 server_updated_at = excluded.server_updated_at"#,
+            vec![
+                SqlValue::Text(record.id.clone()),
+                SqlValue::Text(record.organization_id.clone()),
+                opt_text_bind(record.parent_id.as_deref()),
+                opt_text_bind(record.metadata_document_id.as_deref()),
+                opt_text_bind(record.system_slot.as_deref()),
+                opt_text_bind(record.display_name.as_deref()),
+                opt_text_bind(record.icon.as_deref()),
+                SqlValue::Text(record.effective_access_level.clone()),
+                SqlValue::Integer(i64::from(record.root_lane_member)),
+                SqlValue::Text(record.local_created_at.clone()),
+                SqlValue::Text(record.local_updated_at.clone()),
+                opt_text_bind(record.server_created_at.as_deref()),
+                opt_text_bind(record.server_updated_at.as_deref()),
+            ],
+        )?;
+        Ok(())
+    })
 }
 
 /// Fetches one `containers` row by primary key.
@@ -400,14 +418,15 @@ pub fn is_container_binding_superseded<S: StoragePort + ?Sized>(
     Ok(!res.rows.is_empty())
 }
 
-/// Atomically deletes containers alongside their sync watermarks, owed lane
-/// revalidations, and document-container projection links.
+/// Atomically deletes containers alongside their container-lane `local_intents`
+/// (`container.create` and `container.move`), sync watermarks, owed lane
+/// revalidations, and document-container projection links inside one savepoint.
 ///
-/// Derived container search index rows (`container_search_content` and its FTS5
-/// virtual tables) are intentionally managed separately by
-/// [`super::search::delete_container_search_entry`] and search reconciliation.
-/// Security anchors (`container_hydration_tombstones` and
-/// `verified_session_roots`) are also intentionally kept in place so deleted
+/// Higher-level container removal workflows compose
+/// [`record_container_tombstone`], document-placement intent repair, and
+/// [`super::search::delete_container_search_entry`] in the same outer
+/// transaction when needed. Security anchors (`container_hydration_tombstones`
+/// and `verified_session_roots`) are intentionally kept in place so deleted
 /// containers cannot be re-hydrated from stale listings and pinned roots remain
 /// verifiable.
 ///
@@ -429,6 +448,11 @@ pub fn delete_containers_cascade<S: StoragePort + ?Sized>(
             .iter()
             .map(|id| vec![SqlValue::Text(format!("parent:{id}"))])
             .collect();
+        let _ = tx.exec_many(
+            r#"DELETE FROM "local_intents"
+               WHERE lane IN ('container.create', 'container.move') AND subject_id = ?1"#,
+            &id_rows,
+        )?;
         let _ = tx.exec_many(r#"DELETE FROM "containers" WHERE id = ?1"#, &id_rows)?;
         let _ = tx.exec_many(
             r#"DELETE FROM "container_sync_watermarks"

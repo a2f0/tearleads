@@ -287,6 +287,51 @@ pub fn get_principal_policy_checkpoint<S: StoragePort + ?Sized>(
     }))
 }
 
+/// Pins the immutable owning `organization_id` for a principal before any
+/// policy version has been observed (creating an [`PrincipalPolicyPin::OwnerOnly`]
+/// row when absent, or verifying ownership when already present).
+///
+/// # Errors
+/// Returns [`RepoError::OwnershipMismatch`], [`RepoError::Storage`],
+/// [`RepoError::Schema`], or [`RepoError::CorruptRow`].
+pub fn pin_principal_policy_owner<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    principal_type: &str,
+    principal_id: &str,
+    organization_id: &str,
+) -> Result<PrincipalPolicyCheckpoint, RepoError> {
+    let scope = format!("principal_policy:{principal_type}/{principal_id}");
+    run_in_savepoint(storage, "pin_policy_owner", |tx| {
+        if let Some(existing) = get_principal_policy_checkpoint(tx, principal_type, principal_id)? {
+            if existing.organization_id != organization_id {
+                return Err(RepoError::OwnershipMismatch {
+                    scope,
+                    expected_org: existing.organization_id,
+                    actual_org: organization_id.to_owned(),
+                });
+            }
+            return Ok(existing);
+        }
+        let _ = exec_sql(
+            tx,
+            r#"INSERT INTO "principal_policy_checkpoints"
+                 (principal_type, principal_id, organization_id, version, state_hash, updated_at)
+               VALUES (?1, ?2, ?3, NULL, NULL, NULL)"#,
+            vec![
+                SqlValue::Text(principal_type.to_owned()),
+                SqlValue::Text(principal_id.to_owned()),
+                SqlValue::Text(organization_id.to_owned()),
+            ],
+        )?;
+        Ok(PrincipalPolicyCheckpoint {
+            principal_type: principal_type.to_owned(),
+            principal_id: principal_id.to_owned(),
+            organization_id: organization_id.to_owned(),
+            pin: PrincipalPolicyPin::OwnerOnly,
+        })
+    })
+}
+
 /// Advances a `principal_policy_checkpoints` pin monotonically while enforcing
 /// immutable organization ownership.
 ///

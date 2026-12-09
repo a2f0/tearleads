@@ -333,8 +333,9 @@ pub struct LocalSyncNoticeRecord {
     pub created_at: String,
 }
 
-/// Inserts a `local_sync_notices` row and prunes overflow beyond
-/// [`MAX_LOCAL_SYNC_NOTICES`] (`200`) atomically inside a savepoint.
+/// Inserts a `local_sync_notices` row and prunes all overflow beyond
+/// [`MAX_LOCAL_SYNC_NOTICES`] (`200`) in one `LIMIT -1 OFFSET` pass atomically
+/// inside a savepoint.
 ///
 /// # Errors
 /// Returns [`RepoError::Storage`] or [`RepoError::Schema`].

@@ -174,13 +174,22 @@ fn insert_calendar_items_and_fts<S: StoragePort + ?Sized>(
 /// Atomically replaces a document's calendar index ledger, items, and paired
 /// external-content FTS5 virtual table entries inside one savepoint.
 ///
+/// Every item's `local_id` must match `index.local_id`.
+///
 /// # Errors
-/// Returns [`RepoError::Storage`], [`RepoError::Schema`], or [`RepoError::CorruptRow`].
+/// Returns [`RepoError::InvalidInput`], [`RepoError::Storage`],
+/// [`RepoError::Schema`], or [`RepoError::CorruptRow`].
 pub fn replace_document_calendar<S: StoragePort + ?Sized>(
     storage: &mut S,
     index: &DocumentCalendarIndexEntry,
     items: &[DocumentCalendarItem],
 ) -> Result<(), RepoError> {
+    if let Some(mismatched) = items.iter().find(|item| item.local_id != index.local_id) {
+        return Err(RepoError::InvalidInput(format!(
+            "calendar item {} has local_id {:?}, expected {:?}",
+            mismatched.item_key, mismatched.local_id, index.local_id
+        )));
+    }
     run_in_savepoint(storage, "replace_doc_calendar", |tx| {
         let old_items = exec_sql(
             tx,
@@ -228,7 +237,8 @@ pub fn replace_document_calendar<S: StoragePort + ?Sized>(
 }
 
 /// Queries non-repeating calendar items overlapping `[start_date, end_date]`
-/// plus all repeating items whose `start_date <= end_date`.
+/// plus repeating items whose `start_date <= end_date` and whose
+/// `repeat_until` is `NULL` or `>= start_date`.
 ///
 /// # Errors
 /// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].

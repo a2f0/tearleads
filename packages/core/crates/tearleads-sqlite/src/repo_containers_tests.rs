@@ -1,6 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use tearleads_client::ports::{SqlQuery, StoragePort};
+use tearleads_client::repos::RepoError;
 use tearleads_client::repos::containers::{
     ContainerRecord, TombstoneReason, VerifiedSessionRoot, clear_container_tombstone_if_generation,
     delete_containers_cascade, get_container, is_container_binding_superseded,
@@ -60,6 +61,26 @@ fn seed_root_and_child_containers(conn: &mut NativeSqliteConnection) {
 fn containers_tombstones_roots_and_superseded_bindings_enforce_guards() {
     let mut conn = open_migrated_db();
     seed_root_and_child_containers(&mut conn);
+    // Cross-organization container reassignment must be refused.
+    let wrong_org = ContainerRecord {
+        id: "child-1".to_owned(),
+        organization_id: "org-evil".to_owned(),
+        parent_id: Some("root-1".to_owned()),
+        metadata_document_id: None,
+        system_slot: None,
+        display_name: Some("Hijacked".to_owned()),
+        icon: None,
+        effective_access_level: "admin".to_owned(),
+        root_lane_member: false,
+        local_created_at: "2026-01-01".to_owned(),
+        local_updated_at: "2026-01-02".to_owned(),
+        server_created_at: None,
+        server_updated_at: None,
+    };
+    assert!(matches!(
+        upsert_container(&mut conn, &wrong_org),
+        Err(RepoError::OwnershipMismatch { .. })
+    ));
     assert_eq!(list_child_containers(&mut conn, "root-1").unwrap().len(), 1);
     assert_eq!(
         list_root_lane_containers(&mut conn, "org-1").unwrap().len(),
@@ -188,35 +209,50 @@ fn watermarks_and_lane_revalidations_work() {
     assert!(settle_document_lane_revalidation(&mut conn, "child-1", "r1").unwrap());
 }
 
+fn sample_pending_intent(id: &str, lane: LocalIntentLane, subject: &str) -> LocalIntentRecord {
+    LocalIntentRecord {
+        id: id.to_owned(),
+        lane,
+        intent_type: lane.as_str().to_owned(),
+        subject_id: subject.to_owned(),
+        local_id: None,
+        target_container_id: "root-1".to_owned(),
+        source_container_id: None,
+        replace_linked_containers: false,
+        remote_container_id: None,
+        remote_metadata_document_id: None,
+        remote_metadata_access_state_hash: None,
+        sync_status: LocalIntentSyncStatus::Pending,
+        hold: LocalIntentHold::None,
+        failure_code: None,
+        last_error: None,
+        last_attempted_at: None,
+        created_at: "2026-01-06".to_owned(),
+        updated_at: "2026-01-06".to_owned(),
+    }
+}
+
 #[test]
-fn delete_containers_cascade_clears_all_four_tables() {
+fn delete_containers_cascade_clears_container_tables_and_intents() {
     let mut conn = open_migrated_db();
     seed_root_and_child_containers(&mut conn);
 
     let docs_lane = ContainerSyncLane::Documents("child-1".to_owned());
     let parent_lane = ContainerSyncLane::Parent(Some("child-1".to_owned()));
+    let wm = |id: &str, ts: &str| ContainerSyncWatermark {
+        watermark_updated_at: ts.to_owned(),
+        watermark_id: id.to_owned(),
+        updated_at: ts.to_owned(),
+    };
     save_container_sync_watermark(
         &mut conn,
         &docs_lane,
-        &ContainerSyncWatermark {
-            watermark_updated_at: "2026-01-05".to_owned(),
-            watermark_id: "doc-9".to_owned(),
-            updated_at: "2026-01-05".to_owned(),
-        },
+        &wm("doc-9", "2026-01-05"),
         Some("2026-01-05"),
     )
     .unwrap();
-    save_container_sync_watermark(
-        &mut conn,
-        &parent_lane,
-        &ContainerSyncWatermark {
-            watermark_updated_at: "2026-01-06".to_owned(),
-            watermark_id: "sub-1".to_owned(),
-            updated_at: "2026-01-06".to_owned(),
-        },
-        None,
-    )
-    .unwrap();
+    save_container_sync_watermark(&mut conn, &parent_lane, &wm("sub-1", "2026-01-06"), None)
+        .unwrap();
     request_document_lane_revalidations(
         &mut conn,
         &[DocumentLaneRevalidation {
@@ -233,20 +269,30 @@ fn delete_containers_cascade_clears_all_four_tables() {
         "2026-01-06",
     )
     .unwrap();
+    upsert_local_intent(
+        &mut conn,
+        &sample_pending_intent("i-mv", LocalIntentLane::ContainerMove, "child-1"),
+    )
+    .unwrap();
+    upsert_local_intent(
+        &mut conn,
+        &sample_pending_intent("i-cr", LocalIntentLane::ContainerCreate, "child-1"),
+    )
+    .unwrap();
+    upsert_local_intent(
+        &mut conn,
+        &sample_pending_intent("i-keep", LocalIntentLane::ContainerMove, "root-1"),
+    )
+    .unwrap();
 
     delete_containers_cascade(&mut conn, &["child-1"]).unwrap();
     assert!(get_container(&mut conn, "child-1").unwrap().is_none());
-    // A late document-lane save racing deletion must not resurrect a cursor.
     assert!(
         !save_container_sync_watermark(
             &mut conn,
             &docs_lane,
-            &ContainerSyncWatermark {
-                watermark_updated_at: "2026-01-07".to_owned(),
-                watermark_id: "late-doc".to_owned(),
-                updated_at: "2026-01-07".to_owned(),
-            },
-            Some("2026-01-07"),
+            &wm("late-doc", "2026-01-07"),
+            Some("2026-01-07")
         )
         .unwrap()
     );
@@ -264,6 +310,24 @@ fn delete_containers_cascade_clears_all_four_tables() {
         list_owed_document_lane_containers(&mut conn).unwrap().len(),
         0
     );
+    assert_eq!(
+        list_local_intents_by_lane_status(
+            &mut conn,
+            LocalIntentLane::ContainerCreate,
+            LocalIntentSyncStatus::Pending,
+        )
+        .unwrap()
+        .len(),
+        0
+    );
+    let kept_moves = list_local_intents_by_lane_status(
+        &mut conn,
+        LocalIntentLane::ContainerMove,
+        LocalIntentSyncStatus::Pending,
+    )
+    .unwrap();
+    assert_eq!(kept_moves.len(), 1);
+    assert_eq!(kept_moves[0].subject_id, "root-1");
     let remaining_links = conn
         .exec(&SqlQuery {
             sql: r#"SELECT 1 FROM "document_container_projection" WHERE container_id = 'child-1'"#

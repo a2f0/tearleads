@@ -152,6 +152,16 @@ fn exercise_calendar_and_vacuum_integrity(conn: &mut NativeSqliteConnection) {
         notes: "Updated release plan".to_owned(),
         ..event1
     };
+    // Mismatched item.local_id must be rejected with InvalidInput rather than silently reassigned.
+    let wrong_local = DocumentCalendarItem {
+        local_id: "other-doc".to_owned(),
+        ..updated_event.clone()
+    };
+    assert!(matches!(
+        replace_document_calendar(conn, &cal_index, &[wrong_local]),
+        Err(tearleads_client::repos::RepoError::InvalidInput(_))
+    ));
+
     replace_document_calendar(conn, &cal_index, &[updated_event]).unwrap();
     let hits_after = query_calendar_items_overlapping(conn, "2026-06-01", "2026-06-30").unwrap();
     assert_eq!(hits_after.len(), 1);

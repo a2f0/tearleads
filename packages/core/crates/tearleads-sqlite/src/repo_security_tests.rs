@@ -9,7 +9,7 @@ use tearleads_client::repos::RepoError;
 use tearleads_client::repos::checkpoints::{
     AccessManifestCheckpoint, DocumentPurgeCheckpoint, PrincipalPolicyPin,
     advance_access_manifest_checkpoint, advance_principal_policy_checkpoint,
-    get_principal_policy_checkpoint, record_document_purge_checkpoint,
+    get_principal_policy_checkpoint, pin_principal_policy_owner, record_document_purge_checkpoint,
 };
 use tearleads_client::repos::identity_pins::{
     IdentityPinProvenance, TrustedUserIdentityPin, UserDeviceChainCheckpoint,
@@ -174,6 +174,44 @@ fn principal_policy_checkpoints_enforce_org_ownership_and_monotonic_version() {
         ),
         Err(RepoError::EquivocationDetected { .. })
     ));
+}
+
+#[test]
+fn principal_policy_owner_only_promotion_and_corrupt_row_guard() {
+    let mut conn = open_migrated_db();
+    let owner_only = pin_principal_policy_owner(&mut conn, "group", "g-own", "org-1").unwrap();
+    assert_eq!(owner_only.pin, PrincipalPolicyPin::OwnerOnly);
+    assert!(matches!(
+        advance_principal_policy_checkpoint(
+            &mut conn,
+            "group",
+            "g-own",
+            "org-2",
+            1,
+            "sh1",
+            "2026-01-01"
+        ),
+        Err(RepoError::OwnershipMismatch { .. })
+    ));
+    let promoted = advance_principal_policy_checkpoint(
+        &mut conn,
+        "group",
+        "g-own",
+        "org-1",
+        1,
+        "sh1",
+        "2026-01-01",
+    )
+    .unwrap();
+    assert_eq!(promoted.organization_id, "org-1");
+    assert_eq!(
+        promoted.pin,
+        PrincipalPolicyPin::Pinned {
+            version: 1,
+            state_hash: "sh1".to_owned(),
+            updated_at: "2026-01-01".to_owned(),
+        }
+    );
 
     // A partially populated pin row (version set, state_hash/updated_at NULL)
     // must surface `CorruptRow` instead of silently downgrading to OwnerOnly.
@@ -417,43 +455,30 @@ fn security_incident_retention_cap_prunes_overflow_and_returns_none_when_new_row
     )
     .unwrap();
 
-    // Appending a 1,001st newer incident must succeed and keep count at 1,000.
-    let newest = append_security_incident(
-        &mut conn,
-        &SecurityIncidentWrite {
-            trust_domain: Some(domain.to_owned()),
-            code: "manifest_rollback".to_owned(),
-            operation: "verify".to_owned(),
-            object_kind: "document".to_owned(),
-            object_id: Some("newest-doc".to_owned()),
-            organization_id: None,
-            evidence_hashes: BTreeMap::new(),
-            detected_at: "2026-03-01T00:00:00Z".to_owned(),
-            last_detected_at: "2026-03-01T00:00:00Z".to_owned(),
-            occurrence_count: 1,
-        },
-    )
-    .unwrap();
-    assert!(newest.is_some());
-
-    // Appending an older incident below the 1,000-row retention cutoff returns Ok(None) cleanly.
-    let too_old = append_security_incident(
-        &mut conn,
-        &SecurityIncidentWrite {
-            trust_domain: Some(domain.to_owned()),
-            code: "manifest_rollback".to_owned(),
-            operation: "verify".to_owned(),
-            object_kind: "document".to_owned(),
-            object_id: Some("ancient-doc".to_owned()),
-            organization_id: None,
-            evidence_hashes: BTreeMap::new(),
-            detected_at: "2025-01-01T00:00:00Z".to_owned(),
-            last_detected_at: "2025-01-01T00:00:00Z".to_owned(),
-            occurrence_count: 1,
-        },
-    )
-    .unwrap();
-    assert!(too_old.is_none());
+    // Appending a 1,001st newer incident must succeed and keep count at 1,000,
+    // while an older incident below the cutoff returns Ok(None) cleanly.
+    let cap_write = |object_id: &str, ts: &str| SecurityIncidentWrite {
+        trust_domain: Some(domain.to_owned()),
+        code: "manifest_rollback".to_owned(),
+        operation: "verify".to_owned(),
+        object_kind: "document".to_owned(),
+        object_id: Some(object_id.to_owned()),
+        organization_id: None,
+        evidence_hashes: BTreeMap::new(),
+        detected_at: ts.to_owned(),
+        last_detected_at: ts.to_owned(),
+        occurrence_count: 1,
+    };
+    assert!(
+        append_security_incident(&mut conn, &cap_write("newest-doc", "2026-03-01T00:00:00Z"))
+            .unwrap()
+            .is_some()
+    );
+    assert!(
+        append_security_incident(&mut conn, &cap_write("ancient-doc", "2025-01-01T00:00:00Z"))
+            .unwrap()
+            .is_none()
+    );
 
     let count = conn
         .exec(&SqlQuery {
