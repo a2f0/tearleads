@@ -280,14 +280,33 @@ impl SyncEngine {
             return Ok(false);
         }
         let rev = Self::next_revalidation_revision(deps.rng)?;
-        self.realtime_mut().record_reconnect_crawl_started();
+        let root_crawl_id = parent_id
+            .is_none()
+            .then(|| self.realtime_mut().record_reconnect_crawl_started());
         let mut client = self.http_client(deps.http, deps.clock)?;
-        let outcome =
-            crawl_container_parent_lane(deps.storage, &mut client, parent_id, &rev, now_iso)?;
+        let outcome = match crawl_container_parent_lane(
+            deps.storage,
+            &mut client,
+            parent_id,
+            &rev,
+            now_iso,
+        ) {
+            Ok(out) => out,
+            Err(err) => {
+                if let Some(crawl_id) = root_crawl_id {
+                    self.realtime_mut().record_reconnect_crawl_finished(
+                        crawl_id,
+                        ReconnectRefreshOutcome::Retry,
+                        false,
+                    );
+                }
+                return Err(err);
+            }
+        };
         for cid in &outcome.hydrated_container_ids {
             self.request_document_lane_crawl(cid.clone());
         }
-        if parent_id.is_none() {
+        if let Some(crawl_id) = root_crawl_id {
             let complete = outcome.lane_failure.is_none();
             let refresh_out = if complete {
                 ReconnectRefreshOutcome::Complete
@@ -295,7 +314,7 @@ impl SyncEngine {
                 ReconnectRefreshOutcome::Retry
             };
             self.realtime_mut()
-                .record_reconnect_crawl_finished(refresh_out, complete);
+                .record_reconnect_crawl_finished(crawl_id, refresh_out, complete);
         }
         let nodes = load_interest_nodes(deps.storage)?;
         let ready = self.is_tree_ready();

@@ -16,6 +16,7 @@ use super::super::{
 use super::keys::{
     BlobContentKeyTargetRef, compute_blob_access_manifest_hash, compute_blob_target_hash,
 };
+use super::verify_anchor::assert_write_targets_anchored_to_document;
 
 /// Verified blob KEK target projection (`VerifiedBlobKekTargets` parity).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -347,6 +348,7 @@ fn verify_signed_blob_write_header(
     let doc_auth_json = input.document_authorization.to_authorization_json();
     assert_write_targets_anchored_to_document(
         &doc_auth_json,
+        input.write_header,
         write_targets,
         input.document_id,
         input.document_manifest_hash,
@@ -394,44 +396,6 @@ fn verify_signed_blob_write_header(
     )?;
     verify_obligations(&obligations)?;
     res?;
-    Ok(())
-}
-
-fn assert_write_targets_anchored_to_document(
-    doc_auth_json: &Value,
-    write_targets: &VerifiedBlobKekProjection,
-    document_id: &str,
-    document_manifest_hash: &str,
-) -> Result<(), SyncError> {
-    let anchored_doc_hash = doc_auth_json
-        .get("documentManifest")
-        .and_then(|m| m.get("manifestHash"))
-        .and_then(Value::as_str);
-    let anchored_containers: BTreeSet<&str> = doc_auth_json
-        .get("documentManifest")
-        .and_then(|m| m.get("state"))
-        .and_then(|s| s.get("linkedContainerIds"))
-        .and_then(Value::as_array)
-        .map(|arr| arr.iter().filter_map(Value::as_str).collect())
-        .unwrap_or_default();
-    let has_anchored_manifest = anchored_doc_hash.is_some_and(|h| {
-        write_targets
-            .document_manifest_hashes
-            .iter()
-            .any(|dh| dh == h)
-    }) || write_targets
-        .document_manifest_hashes
-        .iter()
-        .any(|dh| dh == document_manifest_hash);
-    let has_anchored_target = write_targets.targets.iter().any(|t| {
-        t.document_id == document_id && anchored_containers.contains(t.container_id.as_str())
-    });
-    if !has_anchored_manifest || !has_anchored_target {
-        return Err(SyncError::Crypto(
-            "attachment blob writeAuthorization is not anchored to a verified document manifest and linked container"
-                .to_owned(),
-        ));
-    }
     Ok(())
 }
 

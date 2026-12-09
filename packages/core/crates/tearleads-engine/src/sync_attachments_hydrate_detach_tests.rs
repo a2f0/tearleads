@@ -238,18 +238,17 @@ fn hydrate_verifies_decrypts_flags_empty_mismatch_and_protects_held_copy() {
         "Bearer token leaked on signed-url download!"
     );
 
+    let api_desc = json!({
+        "blobId": blob_id,
+        "byteLength": plan.encrypted_byte_length,
+        "sha256": plan.encrypted_sha256,
+        "source": { "kind": "api" },
+    });
+
     // 2. Empty slot with mismatched intent writes bytes and sets intent_mismatch == true.
     let mut http_empty_mis = ScriptedHttp::new(vec![
         json_resp(200, &summary_json),
-        json_resp(
-            200,
-            &json!({
-                "blobId": blob_id,
-                "byteLength": plan.encrypted_byte_length,
-                "sha256": plan.encrypted_sha256,
-                "source": { "kind": "api" },
-            }),
-        ),
+        json_resp(200, &api_desc),
         raw_resp(200, encrypted.clone()),
     ]);
     let mut client_em = authed_client(&mut http_empty_mis, &clock);
@@ -291,15 +290,7 @@ fn hydrate_verifies_decrypts_flags_empty_mismatch_and_protects_held_copy() {
     );
     let mut http2 = ScriptedHttp::new(vec![
         json_resp(200, &summary_json),
-        json_resp(
-            200,
-            &json!({
-                "blobId": blob_id,
-                "byteLength": plan.encrypted_byte_length,
-                "sha256": plan.encrypted_sha256,
-                "source": { "kind": "api" },
-            }),
-        ),
+        json_resp(200, &api_desc),
         raw_resp(200, encrypted),
     ]);
     let mut client2 = authed_client(&mut http2, &clock);
@@ -337,15 +328,7 @@ fn hydrate_verifies_decrypts_flags_empty_mismatch_and_protects_held_copy() {
     // 4. Replacing a held slot with a matching new blob deletes the orphaned old blob.
     let mut http3 = ScriptedHttp::new(vec![
         json_resp(200, &summary_json),
-        json_resp(
-            200,
-            &json!({
-                "blobId": blob_id,
-                "byteLength": plan.encrypted_byte_length,
-                "sha256": plan.encrypted_sha256,
-                "source": { "kind": "api" },
-            }),
-        ),
+        json_resp(200, &api_desc),
         raw_resp(
             200,
             plan.encrypt_transport_part(&crypto, &source, 0).unwrap(),
@@ -468,4 +451,35 @@ fn removed_slot_detach_handles_settled_stale_retry_and_document_changed_refusal(
         Some(RemovedSlotDetachState::Refused { binding_id, version_vector })
             if binding_id == "bind-det-2" && version_vector == "vv-10"
     ));
+}
+
+#[test]
+fn multi_chunk_over_5mib_encrypt_parts_and_decrypt_round_trip() {
+    use crate::sync::attachments::decrypt_blob_v2_bytes;
+    use crate::sync::crypto_blobs::BLOB_CHUNK_SIZE_BYTES;
+
+    let crypto = PureRustBulkCrypto;
+    let blob_id = "77777777-7777-4777-8777-777777777777";
+    let key = [0x3b_u8; 32];
+    let nonce = [0x1c_u8; 12];
+    let total_plain = BLOB_CHUNK_SIZE_BYTES + 123;
+    let mut plaintext = vec![0xab_u8; total_plain];
+    plaintext[0] = 0x11;
+    plaintext[BLOB_CHUNK_SIZE_BYTES] = 0x99;
+    plaintext[total_plain - 1] = 0xee;
+
+    let src = SliceBlobSource(&plaintext);
+    let plan = prepare_blob_encryption(&crypto, "org-1", blob_id, 1, &key, &nonce, &src).unwrap();
+    assert_eq!(plan.chunk_count, 2);
+    assert_eq!(plan.layout.part_count, 2);
+    let p0 = plan.encrypt_transport_part(&crypto, &src, 0).unwrap();
+    let p1 = plan.encrypt_transport_part(&crypto, &src, 1).unwrap();
+    assert_eq!(p0.len(), plan.layout.transport_part_size);
+    let mut assembled = Vec::with_capacity(p0.len() + p1.len());
+    assembled.extend_from_slice(&p0);
+    assembled.extend_from_slice(&p1);
+    assert_eq!(assembled.len() as u64, plan.encrypted_byte_length);
+    assert_eq!(hex_lower(&sha256_bytes(&assembled)), plan.encrypted_sha256);
+    let decrypted = decrypt_blob_v2_bytes(&crypto, &key, "org-1", blob_id, 1, &assembled).unwrap();
+    assert_eq!(decrypted.as_slice(), plaintext.as_slice());
 }

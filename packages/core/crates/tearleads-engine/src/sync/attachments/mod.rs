@@ -11,6 +11,7 @@ mod upload;
 mod upload_bind;
 mod upload_stage;
 mod verify;
+mod verify_anchor;
 mod wire_http;
 mod wire_parse;
 mod wire_types;

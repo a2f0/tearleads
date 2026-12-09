@@ -13,16 +13,17 @@ use tearleads_client::sync::catchup::{CatchUpEvent, CatchUpState, transition_cat
 
 use super::SyncError;
 use super::http::SyncHttpClient;
+use super::realtime_interest::{
+    ContainerDeclKind, PendingDeclarations, apply_server_hint_message, encode_container_decl,
+    encode_org_decl, reconnect_backoff_delay_ms,
+};
 pub use super::realtime_interest::{
     InterestContainerNode, RealtimeConnectionState, RealtimeEffects, RealtimeOutcomeKind,
     select_declared_root_ids,
 };
-use super::realtime_interest::{
-    PendingDeclarations, apply_server_hint_message, reconnect_backoff_delay_ms,
-};
 use super::ws_codec::{
-    MAX_WS_KNOWN_CONTAINERS, WsClientDeclaration, WsServerMessage, build_events_ws_url,
-    parse_ws_server_message, resolve_ws_ticket,
+    MAX_WS_KNOWN_CONTAINERS, WsServerMessage, build_events_ws_url, parse_ws_server_message,
+    resolve_ws_ticket,
 };
 
 /// Stateful realtime WebSocket controller driving ticket auth, prioritized
@@ -40,6 +41,8 @@ pub struct RealtimeController {
     next_attempt_id: u64,
     next_declaration_seq: u64,
     next_wait_id: u64,
+    next_reconnect_crawl_id: u64,
+    active_reconnect_crawl_id: Option<u64>,
     tree_generation: u64,
     sync_requested_while_pending: bool,
 }
@@ -68,6 +71,8 @@ impl RealtimeController {
             next_attempt_id: 1,
             next_declaration_seq: 1,
             next_wait_id: 1,
+            next_reconnect_crawl_id: 1,
+            active_reconnect_crawl_id: None,
             tree_generation: 0,
             sync_requested_while_pending: false,
         }
@@ -222,7 +227,7 @@ impl RealtimeController {
         match self.state {
             RealtimeConnectionState::AwaitingTree { attempt, attempts } => {
                 let ids: Vec<String> = current.iter().cloned().collect();
-                let decl_id = self.send_container_decl(ws, "known_containers", &ids)?;
+                let decl_id = self.send_container_decl(ws, ContainerDeclKind::Initial, &ids)?;
                 self.declared_containers = current;
                 self.state = RealtimeConnectionState::DeclaringInitial {
                     attempt,
@@ -241,10 +246,10 @@ impl RealtimeController {
                     .cloned()
                     .collect();
                 if !removed.is_empty() {
-                    let _ = self.send_container_decl(ws, "known_containers.remove", &removed)?;
+                    let _ = self.send_container_decl(ws, ContainerDeclKind::Remove, &removed)?;
                 }
                 if !added.is_empty() {
-                    let _ = self.send_container_decl(ws, "known_containers.add", &added)?;
+                    let _ = self.send_container_decl(ws, ContainerDeclKind::Add, &added)?;
                 }
                 self.declared_containers = current;
             }
@@ -266,12 +271,7 @@ impl RealtimeController {
             return Ok(None);
         }
         let decl_id = self.alloc_declaration_id("org-interest");
-        let org_ids = organization_id.map_or_else(Vec::new, |id| vec![id.to_owned()]);
-        let frame = WsClientDeclaration::KnownOrganizations {
-            declaration_id: decl_id.clone(),
-            organization_ids: org_ids,
-        }
-        .to_json_text()?;
+        let frame = encode_org_decl(&decl_id, organization_id)?;
         ws.send(WebSocketFrame::Text(frame))?;
         self.declared_organization_id = organization_id.map(str::to_owned);
         Ok(Some(decl_id))
@@ -326,40 +326,54 @@ impl RealtimeController {
         effects
     }
 
-    /// Records the completion of a reconnect tree crawl, advancing both
-    /// `TreeCatchUpStatus`, `ReconnectRefreshState`, and `CatchUpState`.
+    /// Records completion of a tagged root reconnect crawl (`crawl_id`), advancing
+    /// `TreeCatchUpStatus`, `ReconnectRefreshState`, and `CatchUpState` only when
+    /// `crawl_id` matches the active crawl.
     pub fn record_reconnect_crawl_finished(
         &mut self,
+        crawl_id: u64,
         outcome: ReconnectRefreshOutcome,
         complete: bool,
     ) {
-        let (next_tree, _) = transition_tree_catch_up(self.tree_catch_up, false, complete);
-        self.tree_catch_up = next_tree;
+        let same_crawl = self.active_reconnect_crawl_id == Some(crawl_id);
         let t = transition_reconnect_refresh(
             self.reconnect_refresh,
             ReconnectRefreshEvent::Finish {
-                same_crawl: true,
+                same_crawl,
                 outcome,
             },
         );
         self.reconnect_refresh = t.next;
-        if complete && let RealtimeConnectionState::Acknowledged { wait_id, .. } = self.state {
-            let (next_cu, _) =
-                transition_catch_up(&self.catch_up, &CatchUpEvent::CrawlSettled { wait_id });
-            self.catch_up = next_cu;
+        if same_crawl {
+            self.active_reconnect_crawl_id = None;
+            let (next_tree, _) = transition_tree_catch_up(self.tree_catch_up, false, complete);
+            self.tree_catch_up = next_tree;
+            if complete && let RealtimeConnectionState::Acknowledged { wait_id, .. } = self.state {
+                let (next_cu, _) =
+                    transition_catch_up(&self.catch_up, &CatchUpEvent::CrawlSettled { wait_id });
+                self.catch_up = next_cu;
+            }
         }
     }
 
-    /// Marks the active reconnect crawl as started.
-    pub fn record_reconnect_crawl_started(&mut self) {
+    /// Starts a root reconnect crawl and returns its monotonic tag for
+    /// [`Self::record_reconnect_crawl_finished`].
+    pub fn record_reconnect_crawl_started(&mut self) -> u64 {
+        let crawl_id = self.next_reconnect_crawl_id;
+        self.next_reconnect_crawl_id = self.next_reconnect_crawl_id.saturating_add(1);
         let t = transition_reconnect_refresh(self.reconnect_refresh, ReconnectRefreshEvent::Start);
         self.reconnect_refresh = t.next;
+        if t.use_event_crawl {
+            self.active_reconnect_crawl_id = Some(crawl_id);
+        }
+        crawl_id
     }
 
     /// Closes the socket and transitions permanently to `Closed`.
     pub fn stop<W: WebSocketPort + ?Sized>(&mut self, ws: &mut W) {
         ws.close(Some(1000), Some("client stopped"));
         self.state = RealtimeConnectionState::Closed;
+        self.active_reconnect_crawl_id = None;
         self.declared_containers.clear();
         self.pending_acks.clear();
         let (next_cu, _) = transition_catch_up(&self.catch_up, &CatchUpEvent::Stopped);
@@ -451,7 +465,7 @@ impl RealtimeController {
     fn send_container_decl<W: WebSocketPort + ?Sized>(
         &mut self,
         ws: &mut W,
-        kind: &str,
+        kind: ContainerDeclKind,
         container_ids: &[String],
     ) -> Result<String, SyncError> {
         let bounded: Vec<String> = container_ids
@@ -460,21 +474,7 @@ impl RealtimeController {
             .cloned()
             .collect();
         let decl_id = self.alloc_declaration_id("container-interest");
-        let decl = match kind {
-            "known_containers.add" => WsClientDeclaration::KnownContainersAdd {
-                container_ids: bounded.clone(),
-                declaration_id: Some(decl_id.clone()),
-            },
-            "known_containers.remove" => WsClientDeclaration::KnownContainersRemove {
-                container_ids: bounded.clone(),
-                declaration_id: Some(decl_id.clone()),
-            },
-            _ => WsClientDeclaration::KnownContainers {
-                container_ids: bounded.clone(),
-                declaration_id: Some(decl_id.clone()),
-            },
-        };
-        let encoded = decl.to_json_text()?;
+        let encoded = encode_container_decl(kind, &decl_id, &bounded)?;
         ws.send(WebSocketFrame::Text(encoded))?;
         self.pending_acks
             .register(&decl_id, &bounded, self.tree_generation);

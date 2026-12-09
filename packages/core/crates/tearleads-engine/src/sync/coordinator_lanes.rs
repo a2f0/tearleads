@@ -137,25 +137,10 @@ impl SyncLaneScheduler {
         self.disposed = true;
     }
 
-    /// Registers `kind` if absent and queues an immediate pass (surviving any active run).
+    /// Registers `kind` if absent (updating `kind` if refreshed) and queues an immediate pass.
     pub fn request_immediate(&mut self, kind: SyncLaneKind, priority_override: Option<f64>) {
-        let key = kind.key();
         let default_prio = priority_override.unwrap_or_else(|| kind.default_priority());
-        let entry = self.lanes.entry(key).or_insert_with(|| {
-            let reg = self.next_registration_index;
-            self.next_registration_index = self.next_registration_index.saturating_add(1);
-            ScheduledLane {
-                kind,
-                run: SyncLaneRun::Idle,
-                request: SyncLaneRequest::None,
-                priority: default_prio,
-                last_run_order: 0,
-                registration_index: reg,
-                is_active_worker: false,
-                consecutive_failures: 0,
-                backoff_until_ms: None,
-            }
-        });
+        let entry = self.get_or_insert_lane(kind, default_prio);
         if let Some(p) = priority_override {
             entry.priority = p;
         }
@@ -164,13 +149,25 @@ impl SyncLaneScheduler {
 
     /// Schedules a delayed pass for `kind` no earlier than `not_before_at_ms`.
     pub fn request_after(&mut self, kind: SyncLaneKind, not_before_at_ms: u64) {
-        let key = kind.key();
         let default_prio = kind.default_priority();
+        let entry = self.get_or_insert_lane(kind, default_prio);
+        #[allow(clippy::cast_precision_loss)]
+        let ts = not_before_at_ms as f64;
+        entry.request = transition_sync_lane_request(
+            entry.request,
+            SyncLaneRequestEvent::RequestAfter {
+                not_before_at_ms: ts,
+            },
+        );
+    }
+
+    fn get_or_insert_lane(&mut self, kind: SyncLaneKind, default_prio: f64) -> &mut ScheduledLane {
+        let key = kind.key();
         let entry = self.lanes.entry(key).or_insert_with(|| {
             let reg = self.next_registration_index;
             self.next_registration_index = self.next_registration_index.saturating_add(1);
             ScheduledLane {
-                kind,
+                kind: kind.clone(),
                 run: SyncLaneRun::Idle,
                 request: SyncLaneRequest::None,
                 priority: default_prio,
@@ -181,14 +178,8 @@ impl SyncLaneScheduler {
                 backoff_until_ms: None,
             }
         });
-        #[allow(clippy::cast_precision_loss)]
-        let ts = not_before_at_ms as f64;
-        entry.request = transition_sync_lane_request(
-            entry.request,
-            SyncLaneRequestEvent::RequestAfter {
-                not_before_at_ms: ts,
-            },
-        );
+        entry.kind = kind;
+        entry
     }
 
     /// Advances backoff timers and delayed requests that are due at `now_ms`.

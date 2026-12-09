@@ -152,3 +152,39 @@ pub(crate) fn raw_resp(status: u16, body: Vec<u8>) -> HttpResponse {
         body,
     }
 }
+
+pub(crate) fn make_bind_ack_from_request(
+    req_body: &serde_json::Value,
+    blob_id: &str,
+) -> serde_json::Value {
+    use tearleads_core::canonical::{KeyingHashDomain, keying_domain_hash, parse_canonical_json};
+    let (ev, body, ckb, wh) = (
+        &req_body["event"],
+        &req_body["body"],
+        &req_body["contentKeyBundle"],
+        &req_body["stagedBlob"]["writeHeader"],
+    );
+    let ev_str = serde_json::to_string(ev).unwrap();
+    let event_hash = hex_lower(&keying_domain_hash(
+        KeyingHashDomain::AccessEvent,
+        &parse_canonical_json(&ev_str).unwrap(),
+    ));
+    let wh_str = serde_json::to_string(wh).unwrap();
+    let write_header_hash = hex_lower(&keying_domain_hash(
+        KeyingHashDomain::WriteHeader,
+        &parse_canonical_json(&wh_str).unwrap(),
+    ));
+    json!({
+        "bindingId": body["bindingId"],
+        "blobId": blob_id,
+        "documentId": body["documentId"],
+        "slotId": body["slotId"],
+        "previousBindingId": body["previousBindingId"],
+        "documentManifestHash": body["documentManifestHash"],
+        "blobAccessManifestHash": wh["accessManifestHash"],
+        "blobKeyTargetHash": ckb["targetHash"],
+        "contentKeyEpoch": ckb["contentKeyEpoch"],
+        "eventHash": event_hash,
+        "writeHeaderHash": write_header_hash,
+    })
+}

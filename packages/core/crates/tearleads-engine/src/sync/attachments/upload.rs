@@ -191,6 +191,7 @@ where
         rng,
         &mut input.pending,
         input.document_id,
+        input.signer.signer_public_key,
         &plan,
         &source,
     )? {

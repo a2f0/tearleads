@@ -8,15 +8,19 @@ use tearleads_client::repos::attachments::{
     PendingAttachmentRecord, StagedAttachmentUpload, StagedMultipartUpload,
     upsert_pending_attachment,
 };
+use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
+use tearleads_core::keying::document::header::WriteHeader;
+use tearleads_core::keying::read_artifact;
+use tearleads_core::pqc::ml_dsa87_verify;
 use zeroize::Zeroizing;
 
 use crate::blobs::BlobByteSource;
 
-use super::super::SyncError;
 use super::super::crypto_blobs::md5_base64;
 use super::super::document_write::random_uuid_v4;
 use super::super::http::SyncHttpClient;
+use super::super::{SyncError, artifact_from_json, hex_lower};
 use super::envelope::BlobEncryptionPlan;
 use super::wire_http::{
     get_multipart_blob_stage, initiate_multipart_blob_stage, list_document_attachments,
@@ -46,6 +50,7 @@ pub(super) fn stage_multipart_plan<S, H, K, C, R, Src>(
     rng: &mut R,
     pending: &mut PendingAttachmentRecord,
     document_id: &str,
+    signer_public_key: &[u8],
     plan: &BlobEncryptionPlan,
     source: &Src,
 ) -> Result<StageAttempt, SyncError>
@@ -79,6 +84,7 @@ where
                     .iter()
                     .find(|b| b.slot_id == pending.slot_id && b.blob_id == plan.blob_id)
                 {
+                    verify_self_authored_adopted_binding(active, plan, signer_public_key)?;
                     return Ok(StageAttempt::AlreadyBound {
                         binding_id: active.binding_id.clone(),
                     });
@@ -111,7 +117,12 @@ where
             &first_reqs,
         )?
     };
-    persist_stage_id(storage, pending, plan.chunk_size, &stage.stage_id)?;
+    persist_stage_id(
+        storage,
+        pending,
+        plan.layout.transport_part_size,
+        &stage.stage_id,
+    )?;
     if stage.completed {
         return Ok(StageAttempt::Staged {
             stage_id: stage.stage_id,
@@ -132,14 +143,59 @@ where
     })
 }
 
+fn verify_self_authored_adopted_binding(
+    active: &super::wire_types::BlobAttachmentSummaryWire,
+    plan: &BlobEncryptionPlan,
+    signer_public_key: &[u8],
+) -> Result<(), SyncError> {
+    let hdr_art = artifact_from_json(&active.write_header)?;
+    let expected_fp = hex_lower(&sha256_bytes(signer_public_key));
+    let (signing_bytes, sig_b64) = read_artifact(Some(&hdr_art), "writeHeader", |val| {
+        let hdr = WriteHeader::normalize(val)?;
+        hdr.assert_nonce_domain_hash()?;
+        let matches = hdr.object_id.well_formed() == Some(plan.blob_id.as_str())
+            && hdr.organization_id.well_formed() == Some(plan.organization_id.as_str())
+            && hdr.ciphertext_hash == plan.encrypted_sha256.as_str()
+            && hdr.metadata_hash == plan.metadata_hash.as_str()
+            && hdr.nonce_domain_hash == plan.nonce_domain_hash.as_str()
+            && hdr.writer_key_fingerprint == expected_fp.as_str();
+        if !matches {
+            return Err(tearleads_core::keying::KeyingRefusal::verification(
+                tearleads_core::keying::KeyingVerificationCode::ObjectMismatch,
+                "adopted attachment binding writeHeader did not match staged blob plan",
+            ));
+        }
+        let sig = hdr
+            .signature
+            .and_then(tearleads_core::keying::JsString::well_formed)
+            .map(str::to_owned)
+            .ok_or_else(|| {
+                tearleads_core::keying::KeyingRefusal::verification(
+                    tearleads_core::keying::KeyingVerificationCode::SignatureMismatch,
+                    "adopted attachment binding writeHeader missing signature",
+                )
+            })?;
+        Ok::<_, tearleads_core::keying::KeyingRefusal>((hdr.signing_bytes()?, sig))
+    })??;
+    let sig_bytes = decode_canonical_base64(&sig_b64).ok_or_else(|| {
+        SyncError::Crypto("adopted attachment writeHeader signature invalid base64".to_owned())
+    })?;
+    if !ml_dsa87_verify(&sig_bytes, &signing_bytes, signer_public_key, &[]) {
+        return Err(SyncError::Crypto(
+            "adopted attachment writeHeader ML-DSA-87 signature invalid".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
 fn persist_stage_id<S: StoragePort + ?Sized>(
     storage: &mut S,
     pending: &mut PendingAttachmentRecord,
-    chunk_size: usize,
+    transport_part_size: usize,
     stage_id: &str,
 ) -> Result<(), SyncError> {
     if let Some(ref mut upload) = pending.upload {
-        let part_size_i64 = i64::try_from(chunk_size).unwrap_or(i64::MAX);
+        let part_size_i64 = i64::try_from(transport_part_size).unwrap_or(i64::MAX);
         if upload.multipart.as_ref().map(|m| m.stage_id.as_str()) != Some(stage_id) {
             upload.multipart = Some(StagedMultipartUpload {
                 part_size: part_size_i64,

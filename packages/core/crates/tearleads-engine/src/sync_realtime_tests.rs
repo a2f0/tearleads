@@ -272,3 +272,71 @@ fn realtime_controller_enforces_restart_probe_ack_barrier_and_remove_before_add(
         }
     ));
 }
+
+#[test]
+fn reconnect_crawl_tags_ignore_stale_finishes_and_advance_backoff_on_retry() {
+    use tearleads_client::subsystems::containers::{
+        ReconnectRefreshOutcome, ReconnectRefreshState,
+    };
+
+    let clock = FixedClock(10_000);
+    let mut http = ScriptedHttp::new(vec![]);
+    let mut client = authed_client(&mut http, &clock);
+    client
+        .set_session(SessionContext {
+            user_id: "user-test".to_owned(),
+            token: "tok-test".to_owned(),
+            issued_at_ms: clock.0,
+            login_ws_ticket: Some(LoginWsTicket {
+                ticket: "ws-tkt-tag".to_owned(),
+                issued_at_ms: clock.0,
+            }),
+        })
+        .unwrap();
+    let mut ws = MockWs::new();
+    let mut rt = RealtimeController::new();
+    let _ = rt.connect_if_due(&mut client, &mut ws, 10_000).unwrap();
+    ws.mark_open();
+    let nodes = vec![InterestContainerNode {
+        id: "ctr-1".to_owned(),
+        parent_id: None,
+        root_lane_member: true,
+    }];
+    rt.on_socket_open(&mut ws, &nodes, true).unwrap();
+    let decl: Value = serde_json::from_str(&ws.sent_frames[0]).unwrap();
+    let decl_id = decl["declarationId"].as_str().unwrap();
+    let _ = rt
+        .on_ws_frame(
+            &mut ws,
+            &WebSocketFrame::Text(
+                json!({
+                    "type": "known_containers_ack",
+                    "declarationId": decl_id,
+                    "containerIds": ["ctr-1"],
+                })
+                .to_string(),
+            ),
+            &nodes,
+            true,
+        )
+        .unwrap();
+
+    let crawl1 = rt.record_reconnect_crawl_started();
+    let stale_crawl2 = rt.record_reconnect_crawl_started();
+    assert_ne!(crawl1, stale_crawl2);
+    // Stale/duplicate crawl finishing MUST NOT settle Crawl1 or TreeCatchUpStatus!
+    rt.record_reconnect_crawl_finished(stale_crawl2, ReconnectRefreshOutcome::Complete, true);
+    assert!(matches!(
+        rt.reconnect_refresh_state(),
+        ReconnectRefreshState::Crawling { .. }
+    ));
+    assert_eq!(rt.tree_catch_up_status(), TreeCatchUpStatus::Owed);
+
+    // Real crawl1 failing with Retry advances to Backoff!
+    rt.record_reconnect_crawl_finished(crawl1, ReconnectRefreshOutcome::Retry, false);
+    assert!(matches!(
+        rt.reconnect_refresh_state(),
+        ReconnectRefreshState::Backoff { .. }
+    ));
+    assert_eq!(rt.tree_catch_up_status(), TreeCatchUpStatus::Incomplete);
+}

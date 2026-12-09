@@ -203,8 +203,11 @@ pub fn unwrap_blob_content_key_from_targets(
         let Some(kek) = container_keks_by_epoch_id.get(epoch_id) else {
             continue;
         };
-        let candidate =
-            unwrap_single_blob_target(blob_id, content_key_epoch, cid, epoch_id, kek, entry)?;
+        let Ok(candidate) =
+            unwrap_single_blob_target(blob_id, content_key_epoch, cid, epoch_id, kek, entry)
+        else {
+            continue;
+        };
         if let Some(ref existing) = unwrapped_key {
             if **existing != *candidate {
                 return Err(SyncError::Crypto(

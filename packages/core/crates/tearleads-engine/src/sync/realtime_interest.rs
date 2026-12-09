@@ -7,7 +7,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use tearleads_client::subsystems::containers::{RECONNECT_FIRST_DELAY_MS, RECONNECT_MAX_RETRY_MS};
 
-use super::ws_codec::{DocumentMutationHintKind, MAX_WS_KNOWN_CONTAINERS, WsServerMessage};
+use super::SyncError;
+use super::ws_codec::{
+    DocumentMutationHintKind, MAX_WS_KNOWN_CONTAINERS, WsClientDeclaration, WsServerMessage,
+};
 
 /// Minimal container tree node view needed for prioritized WS root declaration.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -103,6 +106,46 @@ pub struct RealtimeEffects {
     pub organization_read_model_cursors: BTreeMap<String, String>,
     /// Organizations whose read-model access was revoked.
     pub organization_read_model_revoked: BTreeSet<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ContainerDeclKind {
+    Initial,
+    Add,
+    Remove,
+}
+
+pub(super) fn encode_container_decl(
+    kind: ContainerDeclKind,
+    decl_id: &str,
+    bounded: &[String],
+) -> Result<String, SyncError> {
+    let decl = match kind {
+        ContainerDeclKind::Add => WsClientDeclaration::KnownContainersAdd {
+            container_ids: bounded.to_vec(),
+            declaration_id: Some(decl_id.to_owned()),
+        },
+        ContainerDeclKind::Remove => WsClientDeclaration::KnownContainersRemove {
+            container_ids: bounded.to_vec(),
+            declaration_id: Some(decl_id.to_owned()),
+        },
+        ContainerDeclKind::Initial => WsClientDeclaration::KnownContainers {
+            container_ids: bounded.to_vec(),
+            declaration_id: Some(decl_id.to_owned()),
+        },
+    };
+    decl.to_json_text()
+}
+
+pub(super) fn encode_org_decl(
+    decl_id: &str,
+    organization_id: Option<&str>,
+) -> Result<String, SyncError> {
+    WsClientDeclaration::KnownOrganizations {
+        declaration_id: decl_id.to_owned(),
+        organization_ids: organization_id.map_or_else(Vec::new, |id| vec![id.to_owned()]),
+    }
+    .to_json_text()
 }
 
 #[derive(Debug, Default, Clone)]

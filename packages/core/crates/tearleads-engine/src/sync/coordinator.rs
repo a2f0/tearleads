@@ -156,6 +156,11 @@ impl SyncEngine {
         &self.purge_hint_document_ids
     }
 
+    /// Drains and returns queued realtime `document.purge` document IDs.
+    pub fn take_purge_hint_document_ids(&mut self) -> BTreeSet<String> {
+        std::mem::take(&mut self.purge_hint_document_ids)
+    }
+
     pub(super) fn record_purge_hints(&mut self, ids: &BTreeSet<String>) {
         self.purge_hint_document_ids.extend(ids.iter().cloned());
     }
@@ -368,7 +373,12 @@ impl SyncEngine {
         K: ClockPort + ?Sized,
         R: RngPort + ?Sized,
     {
-        let nodes = load_interest_nodes(deps.storage)?;
+        let nodes = match frame {
+            WebSocketFrame::Text(t) if t.contains("known_containers_ack") => {
+                load_interest_nodes(deps.storage)?
+            }
+            _ => Vec::new(),
+        };
         let effects = self
             .realtime
             .on_ws_frame(deps.ws, frame, &nodes, self.tree_ready)?;
@@ -434,6 +444,7 @@ impl SyncEngine {
                 Ok(false) => {
                     self.parked_paused_lanes
                         .insert(admitted.key.clone(), admitted.kind.clone());
+                    let _ = self.lane_refusals.remove(&admitted.key);
                     self.scheduler.settle_success(&admitted.key, admitted.token);
                     report.lane_succeeded = None;
                 }
