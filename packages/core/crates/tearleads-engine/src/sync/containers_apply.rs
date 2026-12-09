@@ -24,7 +24,7 @@ use tearleads_client::repos::{RepoError, run_in_savepoint};
 use super::SyncError;
 use super::containers_types::{
     DocumentLaneCrawlOutcome, ParentLaneCrawlOutcome, build_discovered_document_record,
-    build_hydrated_container_record,
+    build_hydrated_container_record, iso_timestamp_is_strictly_newer,
 };
 use super::containers_wire::{
     ContainerDocumentSummaryWire, ContainerDocumentTombstoneWire, ContainerSummaryWire,
@@ -418,12 +418,13 @@ pub(super) fn apply_document_lane_page<S: StoragePort + ?Sized>(
 
         // Document-lane unlink tombstones carry `{ containerId, documentId, updatedAt }`
         // with no `accessEpoch` and are commit-ordered on the requested container lane.
-        // Skip any tombstone strictly older than a live relink item for the same
-        // document on this page so a relink is never undone by an earlier unlink.
+        // Skip any tombstone not strictly newer than a live relink item for the same
+        // document on this page so a relink is never undone by an earlier or same-instant
+        // unlink (normalizing ISO-8601 UTC timestamps across `.000Z` vs `Z` precision).
         for tomb in tombstones {
             if item_updated_at_by_id
                 .get(tomb.document_id.as_str())
-                .is_some_and(|&item_ts| tomb.updated_at.as_str() < item_ts)
+                .is_some_and(|&item_ts| !iso_timestamp_is_strictly_newer(&tomb.updated_at, item_ts))
             {
                 continue;
             }

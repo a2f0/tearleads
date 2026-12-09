@@ -181,6 +181,21 @@ pub fn list_root_lane_containers<S: StoragePort + ?Sized>(
     res.rows.iter().map(decode_container).collect()
 }
 
+/// Lists every cached container row across all organizations ordered by `id ASC`.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
+pub fn list_all_containers<S: StoragePort + ?Sized>(
+    storage: &mut S,
+) -> Result<Vec<ContainerRecord>, RepoError> {
+    let res = exec_sql(
+        storage,
+        &format!(r#"SELECT {SELECT_CONTAINER_COLS} FROM "containers" ORDER BY id ASC"#),
+        Vec::new(),
+    )?;
+    res.rows.iter().map(decode_container).collect()
+}
+
 /// Reason recorded on a `container_hydration_tombstones` row.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TombstoneReason {

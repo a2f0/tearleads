@@ -1,0 +1,223 @@
+//! Removed attachment slot detach reconciliation driven by
+//! `tearleads_client::subsystems::documents::transition_removed_slot_detach`
+//! (`AttachmentRemovedSlotDetach.tla`).
+
+use std::collections::BTreeMap;
+
+use serde_json::{Map, Value};
+use tearleads_client::ports::{ClockPort, HttpPort, RngPort};
+use tearleads_client::subsystems::documents::{
+    RemovedSlotDetachEvent, RemovedSlotDetachState, RemovedSlotSightingWrite,
+    transition_removed_slot_detach,
+};
+
+use super::super::SyncError;
+use super::super::document_write::random_uuid_v4;
+use super::super::http::SyncHttpClient;
+use super::sign::{
+    AttachmentEventSignInput, AttachmentEventSigner, sign_blob_attachment_detach_event,
+};
+use super::upload::{AttachmentAccessMaterial, MAX_ACCESS_STATE_REFRESHES};
+use super::wire_http::{list_document_attachments, post_blob_attachment_detach};
+use super::wire_types::{
+    BlobAttachmentSummaryWire, is_attachment_access_state_stale, is_attachment_document_changed,
+};
+
+/// Outcome of reconciling removed attachment slots against server bindings.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct DetachReconcileReport {
+    /// Slot IDs whose server bindings were detached or already absent (settled).
+    pub settled_slot_ids: Vec<String>,
+    /// Slot IDs whose detach was refused with `409 attachment_document_changed` (need pull).
+    pub document_changed_slot_ids: Vec<String>,
+    /// Durable sighting writes requested by `transition_removed_slot_detach`.
+    pub sighting_writes: Vec<(String, RemovedSlotSightingWrite)>,
+}
+
+/// Reconciles removed attachment slots driven by
+/// [`transition_removed_slot_detach`] (`AttachmentRemovedSlotDetach.tla`).
+///
+/// # Errors
+/// Returns [`SyncError`] on HTTP failure (other than `409 attachment_document_changed`
+/// or retryable `409 attachment_access_state_stale`) or signing error.
+#[allow(clippy::too_many_arguments)]
+pub fn reconcile_removed_attachment_slots<H, K, R, FAccess>(
+    client: &mut SyncHttpClient<'_, H, K>,
+    rng: &mut R,
+    document_id: &str,
+    document_version_vector: &str,
+    processed_through_update_id: Option<&str>,
+    slot_states: &mut BTreeMap<String, RemovedSlotDetachState>,
+    signer: &AttachmentEventSigner<'_>,
+    mut access: AttachmentAccessMaterial,
+    now_iso: &str,
+    mut refresh_access: FAccess,
+) -> Result<DetachReconcileReport, SyncError>
+where
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+    R: RngPort + ?Sized,
+    FAccess: FnMut(&mut SyncHttpClient<'_, H, K>) -> Result<AttachmentAccessMaterial, SyncError>,
+{
+    let active_bindings = list_document_attachments(client, document_id)?;
+    let active_by_slot: BTreeMap<&str, &BlobAttachmentSummaryWire> = active_bindings
+        .iter()
+        .map(|b| (b.slot_id.as_str(), b))
+        .collect();
+    let mut report = DetachReconcileReport::default();
+    let slot_ids: Vec<String> = slot_states.keys().cloned().collect();
+    let initial_org = access.organization_id.clone();
+
+    for slot_id in slot_ids {
+        let Some(cur_state) = slot_states.get(&slot_id).cloned() else {
+            continue;
+        };
+        if cur_state == RemovedSlotDetachState::None {
+            continue;
+        }
+        let Some(&binding) = active_by_slot.get(slot_id.as_str()) else {
+            let (next, write, _) =
+                transition_removed_slot_detach(cur_state, RemovedSlotDetachEvent::Settled);
+            slot_states.insert(slot_id.clone(), next);
+            report.sighting_writes.push((slot_id.clone(), write));
+            report.settled_slot_ids.push(slot_id);
+            continue;
+        };
+        if let RemovedSlotDetachState::Refused {
+            ref binding_id,
+            ref version_vector,
+        } = cur_state
+            && binding_id == &binding.binding_id
+            && version_vector == document_version_vector
+        {
+            continue;
+        }
+        match try_detach_one_binding(
+            client,
+            rng,
+            document_id,
+            &slot_id,
+            binding,
+            document_version_vector,
+            processed_through_update_id,
+            signer,
+            &initial_org,
+            &mut access,
+            now_iso,
+            &mut refresh_access,
+        )? {
+            SingleDetachResult::Detached => {
+                let (next, write, _) =
+                    transition_removed_slot_detach(cur_state, RemovedSlotDetachEvent::Settled);
+                slot_states.insert(slot_id.clone(), next);
+                report.sighting_writes.push((slot_id.clone(), write));
+                report.settled_slot_ids.push(slot_id);
+            }
+            SingleDetachResult::DocumentChanged => {
+                let (next, write, _) = transition_removed_slot_detach(
+                    cur_state,
+                    RemovedSlotDetachEvent::DetachRefused {
+                        binding_id: binding.binding_id.clone(),
+                        version_vector: document_version_vector.to_owned(),
+                    },
+                );
+                slot_states.insert(slot_id.clone(), next);
+                report.sighting_writes.push((slot_id.clone(), write));
+                report.document_changed_slot_ids.push(slot_id);
+            }
+        }
+    }
+    Ok(report)
+}
+
+enum SingleDetachResult {
+    Detached,
+    DocumentChanged,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn try_detach_one_binding<H, K, R, FAccess>(
+    client: &mut SyncHttpClient<'_, H, K>,
+    rng: &mut R,
+    document_id: &str,
+    slot_id: &str,
+    binding: &BlobAttachmentSummaryWire,
+    document_version_vector: &str,
+    processed_through_update_id: Option<&str>,
+    signer: &AttachmentEventSigner<'_>,
+    initial_org: &str,
+    access: &mut AttachmentAccessMaterial,
+    now_iso: &str,
+    refresh_access: &mut FAccess,
+) -> Result<SingleDetachResult, SyncError>
+where
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+    R: RngPort + ?Sized,
+    FAccess: FnMut(&mut SyncHttpClient<'_, H, K>) -> Result<AttachmentAccessMaterial, SyncError>,
+{
+    let event_id = random_uuid_v4(rng)?;
+    for access_refreshes in 0..=MAX_ACCESS_STATE_REFRESHES {
+        if access.organization_id != initial_org {
+            return Err(SyncError::Crypto(
+                "detach document organization changed across projection refresh".to_owned(),
+            ));
+        }
+        let signed_ev = sign_blob_attachment_detach_event(
+            rng,
+            signer,
+            &AttachmentEventSignInput {
+                event_id: &event_id,
+                organization_id: &access.organization_id,
+                binding_id: &binding.binding_id,
+                blob_id: &binding.blob_id,
+                document_id,
+                slot_id,
+                document_manifest_hash: &access.document_manifest_hash,
+                authorizing_container_manifest_hashes: &access
+                    .authorizing_container_manifest_hashes,
+                signed_at: now_iso,
+            },
+        )?;
+        let mut req_map = Map::new();
+        req_map.insert("event".to_owned(), signed_ev.event_json);
+        req_map.insert("body".to_owned(), signed_ev.body_json);
+        req_map.insert(
+            "authorizingContainerPathRefs".to_owned(),
+            access.authorizing_container_path_refs.clone(),
+        );
+        req_map.insert(
+            "documentVersionVector".to_owned(),
+            Value::String(document_version_vector.to_owned()),
+        );
+        if let Some(cursor) = processed_through_update_id {
+            req_map.insert(
+                "processedThroughUpdateId".to_owned(),
+                Value::String(cursor.to_owned()),
+            );
+        }
+        match post_blob_attachment_detach(
+            client,
+            &binding.blob_id,
+            &binding.binding_id,
+            document_id,
+            slot_id,
+            &Value::Object(req_map),
+        ) {
+            Ok(_) => return Ok(SingleDetachResult::Detached),
+            Err(ref err) if is_attachment_document_changed(err) => {
+                return Ok(SingleDetachResult::DocumentChanged);
+            }
+            Err(ref err)
+                if is_attachment_access_state_stale(err)
+                    && access_refreshes < MAX_ACCESS_STATE_REFRESHES =>
+            {
+                *access = refresh_access(client)?;
+            }
+            Err(err) => return Err(err),
+        }
+    }
+    Err(SyncError::Protocol(
+        "unreachable detach retry loop end".to_owned(),
+    ))
+}

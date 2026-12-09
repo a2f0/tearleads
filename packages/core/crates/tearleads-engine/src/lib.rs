@@ -35,9 +35,17 @@ mod projector_parity_tests;
 #[cfg(test)]
 mod redaction_tests;
 #[cfg(test)]
+mod sync_attachments_hydrate_detach_tests;
+#[cfg(test)]
+mod sync_attachments_kat_tests;
+#[cfg(test)]
+mod sync_attachments_upload_tests;
+#[cfg(test)]
 mod sync_canary_and_parity_tests;
 #[cfg(test)]
 mod sync_containers_tests;
+#[cfg(test)]
+mod sync_coordinator_tests;
 #[cfg(test)]
 mod sync_coverage_tests;
 #[cfg(test)]
@@ -68,6 +76,8 @@ mod sync_projections_verify_tests;
 mod sync_purge_tests;
 #[cfg(test)]
 mod sync_quarantine_tests;
+#[cfg(test)]
+mod sync_realtime_tests;
 #[cfg(test)]
 mod sync_rebase_and_guards_tests;
 #[cfg(test)]

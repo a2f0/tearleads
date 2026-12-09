@@ -1,0 +1,181 @@
+//! Configuration, dependency bundle, lane-executor trait, and report types for
+//! [`super::coordinator::SyncEngine`].
+
+use serde_json::Value;
+use tearleads_client::ports::{
+    BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort, WebSocketPort,
+};
+use tearleads_client::repos::containers::list_all_containers;
+use tearleads_client::sync::attention::{SyncRefusalCode, classify_sync_submit_refusal};
+
+use crate::blobs::BlobStorePort;
+
+use super::SyncError;
+use super::http::SyncHttpClient;
+use super::projections_wire::HeldProjectionCitations;
+use super::realtime_interest::InterestContainerNode;
+
+/// Immutable configuration for one [`super::coordinator::SyncEngine`] instance.
+#[derive(Debug, Clone)]
+pub struct SyncEngineConfig {
+    /// Canonical API origin (`https://api.tearleads.com` or `http://127.0.0.1:...`).
+    pub api_origin: String,
+    /// Local document `app_kind` scope key (e.g. `"workspace"` or `"note"`).
+    pub app_kind: String,
+    /// Authenticated actor user ID.
+    pub user_id: String,
+    /// Local device ID.
+    pub device_id: String,
+}
+
+/// Borrowed host I/O ports passed into each imperative [`super::coordinator::SyncEngine`] call.
+pub struct SyncEngineDeps<'a, S, H, W, B, C, K, R>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    W: WebSocketPort + ?Sized,
+    B: BlobStorePort + ?Sized,
+    C: BulkCryptoPort + ?Sized,
+    K: ClockPort + ?Sized,
+    R: RngPort + ?Sized,
+{
+    /// Local SQLite persistence port.
+    pub storage: &'a mut S,
+    /// HTTP transport port.
+    pub http: &'a mut H,
+    /// Realtime WebSocket port.
+    pub ws: &'a mut W,
+    /// Local encrypted blob store port.
+    pub blob_store: &'a mut B,
+    /// Bulk AES-256-GCM / SHA-256 crypto port.
+    pub crypto: &'a C,
+    /// Deterministic wall-clock port.
+    pub clock: &'a K,
+    /// Cryptographic RNG port.
+    pub rng: &'a mut R,
+}
+
+impl<S, H, W, B, C, K, R> std::fmt::Debug for SyncEngineDeps<'_, S, H, W, B, C, K, R>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    W: WebSocketPort + ?Sized,
+    B: BlobStorePort + ?Sized,
+    C: BulkCryptoPort + ?Sized,
+    K: ClockPort + ?Sized,
+    R: RngPort + ?Sized,
+{
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SyncEngineDeps").finish_non_exhaustive()
+    }
+}
+
+/// Callback interface executed when [`super::coordinator::SyncEngine::step`]
+/// admits a `DocumentSync` or `AttachmentSync` lane.
+pub trait SyncLaneExecutor<S, H, B, C, K, R>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    B: BlobStorePort + ?Sized,
+    C: BulkCryptoPort + ?Sized,
+    K: ClockPort + ?Sized,
+    R: RngPort + ?Sized,
+{
+    /// Executes one pull/push/tail-settlement pass for `(local_id, document_id)`.
+    ///
+    /// # Errors
+    /// Returns [`SyncError`] on sync failure (triggers lane-local backoff & attention code).
+    #[allow(clippy::too_many_arguments)]
+    fn sync_document(
+        &mut self,
+        storage: &mut S,
+        client: &mut SyncHttpClient<'_, H, K>,
+        crypto: &C,
+        rng: &mut R,
+        held_citations: &mut HeldProjectionCitations,
+        app_kind: &str,
+        local_id: &str,
+        document_id: &str,
+        now_iso: &str,
+    ) -> Result<(), SyncError>;
+
+    /// Executes one attachment upload/hydration/detach pass for `(local_id, document_id)`.
+    ///
+    /// # Errors
+    /// Returns [`SyncError`] on attachment sync failure.
+    #[allow(clippy::too_many_arguments)]
+    fn sync_attachments(
+        &mut self,
+        storage: &mut S,
+        client: &mut SyncHttpClient<'_, H, K>,
+        blob_store: &mut B,
+        crypto: &C,
+        rng: &mut R,
+        held_citations: &mut HeldProjectionCitations,
+        local_id: &str,
+        document_id: &str,
+        now_iso: &str,
+    ) -> Result<(), SyncError>;
+}
+
+/// Summary of one deterministic [`super::coordinator::SyncEngine::step`] tick.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct SyncStepReport {
+    /// Whether `ws.connect` was initiated on this tick.
+    pub realtime_connect_started: bool,
+    /// Lane key executed on this tick, if any.
+    pub executed_lane_key: Option<String>,
+    /// Whether the executed lane succeeded (`None` if no lane ran or lane skipped due to pause).
+    pub lane_succeeded: Option<bool>,
+    /// Primary user-facing attention refusal code across active lane failures, if any.
+    pub primary_attention: Option<SyncRefusalCode>,
+    /// Whether more immediately runnable work remains queued.
+    pub has_more_work: bool,
+}
+
+/// Evidence for verifying a fetched container restoration destination manifest.
+#[derive(Debug, Clone, Copy)]
+pub struct ContainerRestorationVerification<'a> {
+    /// Raw ML-DSA-87 public key (`2,592` bytes) for the leaf event signer.
+    pub signer_public_key: &'a [u8],
+    /// Optional `{ manifestHash, state }` of the verified predecessor manifest.
+    pub previous_manifest: Option<&'a Value>,
+    /// Optional verified container path before the event.
+    pub previous_container_path: Option<&'a Value>,
+    /// Optional verified parent container path.
+    pub parent_container_path: Option<&'a Value>,
+    /// Optional verified destination parent container path.
+    pub destination_parent_container_path: Option<&'a Value>,
+    /// Optional inline principal policy directory JSON.
+    pub principal_policies: Option<&'a Value>,
+    /// Whether to persist and enforce monotonic `access_manifest_checkpoints`.
+    pub persist_checkpoint: bool,
+    /// ISO-8601 timestamp for checkpoint persistence.
+    pub now_iso: &'a str,
+}
+
+pub(super) fn load_interest_nodes<S: StoragePort + ?Sized>(
+    storage: &mut S,
+) -> Result<Vec<InterestContainerNode>, SyncError> {
+    let containers = list_all_containers(storage)?;
+    Ok(containers
+        .into_iter()
+        .map(|rec| InterestContainerNode {
+            id: rec.id,
+            parent_id: rec.parent_id,
+            root_lane_member: rec.root_lane_member,
+        })
+        .collect())
+}
+
+pub(super) fn classify_sync_error(err: &SyncError) -> SyncRefusalCode {
+    match err {
+        SyncError::HttpStatus {
+            status,
+            code,
+            message,
+            ..
+        } => classify_sync_submit_refusal(Some(i32::from(*status)), code.as_deref(), message),
+        other => classify_sync_submit_refusal(None, None, &other.to_string()),
+    }
+}

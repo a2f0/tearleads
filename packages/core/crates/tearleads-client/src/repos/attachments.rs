@@ -305,8 +305,53 @@ pub fn list_attachment_projections_by_storage_key<S: StoragePort + ?Sized>(
            WHERE storage_key = ?1 ORDER BY local_id ASC, slot_id ASC"#,
         vec![SqlValue::Text(storage_key.to_owned())],
     )?;
-    res.rows
-        .iter()
+    decode_attachment_projection_rows(&res.rows)
+}
+
+/// Deletes a `document_pending_attachments` row keyed by `(local_id, slot_id)`.
+/// Returns `true` if a row existed and was removed.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`].
+pub fn delete_pending_attachment<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    local_id: &str,
+    slot_id: &str,
+) -> Result<bool, RepoError> {
+    let res = exec_sql(
+        storage,
+        r#"DELETE FROM "document_pending_attachments" WHERE local_id = ?1 AND slot_id = ?2"#,
+        vec![
+            SqlValue::Text(local_id.to_owned()),
+            SqlValue::Text(slot_id.to_owned()),
+        ],
+    )?;
+    Ok(res.rows_affected > 0)
+}
+
+/// Lists all attachment blob projections belonging to `local_id` ordered by `slot_id ASC`.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
+pub fn list_attachment_blob_projections<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    local_id: &str,
+) -> Result<Vec<AttachmentBlobProjectionRecord>, RepoError> {
+    let res = exec_sql(
+        storage,
+        r#"SELECT local_id, slot_id, blob_id, storage_key, mime_type, byte_length,
+                  content_sha256, updated_at, detached_at
+           FROM "document_attachment_blob_projection"
+           WHERE local_id = ?1 ORDER BY slot_id ASC"#,
+        vec![SqlValue::Text(local_id.to_owned())],
+    )?;
+    decode_attachment_projection_rows(&res.rows)
+}
+
+fn decode_attachment_projection_rows(
+    rows: &[crate::ports::SqlRow],
+) -> Result<Vec<AttachmentBlobProjectionRecord>, RepoError> {
+    rows.iter()
         .map(|row| {
             Ok(AttachmentBlobProjectionRecord {
                 local_id: req_text(row, "document_attachment_blob_projection", "local_id")?,

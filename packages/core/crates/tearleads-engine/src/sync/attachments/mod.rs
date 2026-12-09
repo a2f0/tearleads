@@ -1,0 +1,60 @@
+//! Attachment blob v2 encryption, R2 multipart staging, ML-DSA-87 binding &
+//! detach events, verified hydration, and removed-slot detach reconciliation.
+
+mod detach;
+mod envelope;
+mod hydrate;
+mod keys;
+mod parts;
+mod sign;
+mod upload;
+mod upload_bind;
+mod upload_stage;
+mod verify;
+mod wire_http;
+mod wire_parse;
+mod wire_types;
+
+pub use self::detach::{DetachReconcileReport, reconcile_removed_attachment_slots};
+pub use self::envelope::{
+    BlobEncryptionPlan, ParsedBlobV2Envelope, decrypt_blob_v2_bytes, parse_blob_v2_envelope,
+    prepare_blob_encryption,
+};
+pub use self::hydrate::{
+    DocumentAttachmentSlotIntent, HydrateAttachmentsInput, HydratedAttachmentResult,
+    hydrate_document_attachments,
+};
+pub use self::keys::{
+    BLOB_CONTENT_KEY_KEM_WRAP_SUITE, BlobContentKeyTargetRef, compute_blob_access_manifest_hash,
+    compute_blob_target_hash, unwrap_blob_content_key_from_targets, wrap_blob_content_key_targets,
+};
+pub use self::parts::{
+    EncryptedUploadPartsLayout, MAX_MULTIPART_BLOB_PART_BYTES, compute_blob_chunk_count,
+    compute_blob_content_metadata_hash, compute_blob_encrypted_byte_length,
+};
+pub use self::sign::{
+    AttachmentEventSignInput, AttachmentEventSigner, BlobWriteHeaderSignInput,
+    SignedAttachmentAccessEvent, sign_blob_attachment_bind_event,
+    sign_blob_attachment_detach_event, sign_blob_attachment_write_header,
+};
+pub use self::upload::{
+    AttachmentAccessMaterial, AttachmentUploadInput, AttachmentUploadOutcome,
+    MAX_ACCESS_STATE_REFRESHES, MAX_DOCUMENT_VERSION_REFRESHES, VerifiedDocumentBindVersion,
+    upload_and_bind_document_attachment,
+};
+pub use self::verify::{
+    AttachmentBindingVerifyInput, VerifiedBlobKekProjection,
+    verify_attachment_binding_and_write_header, verify_blob_kek_targets_projection,
+};
+pub use self::wire_http::{
+    download_encrypted_blob_bytes, get_multipart_blob_stage, initiate_multipart_blob_stage,
+    list_document_attachments, post_blob_attachment_bind, post_blob_attachment_detach,
+    request_multipart_part_upload_grant, upload_multipart_part_to_signed_url,
+};
+pub use self::wire_types::{
+    BlobAttachmentBindAck, BlobAttachmentDetachAck, BlobAttachmentSummaryWire,
+    BlobDownloadDescriptorWire, BlobDownloadSourceWire, MAX_MULTIPART_FIRST_PARTS,
+    MultipartFirstPartRequest, MultipartPartUploadGrantWire, MultipartStageStatusWire,
+    MultipartUploadedPartWire, is_attachment_access_state_stale, is_attachment_document_changed,
+    is_multipart_stage_replaceable, is_refused_carried_bind,
+};

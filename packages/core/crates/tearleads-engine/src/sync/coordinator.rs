@@ -1,0 +1,455 @@
+//! Top-level imperative `SyncEngine` coordinator composing auth, principal
+//! policy sync, container discovery, document/attachment lanes, held projection
+//! citations, fail-closed organization sync pauses, and realtime WebSocket hints.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use tearleads_client::ports::{
+    BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort, WebSocketFrame, WebSocketPort,
+};
+use tearleads_client::repos::history::{
+    DocumentHistoryUpdate, HistoryUpdateState, append_history_updates,
+};
+use tearleads_client::repos::watermarks::list_owed_document_lane_containers;
+use tearleads_client::sync::attention::{SyncRefusalCode, pick_primary_sync_refusal_code};
+use tearleads_client::sync::pauses::{
+    OrganizationSyncPauseEntry, OrganizationSyncPauseEvent, OrganizationSyncPauseMap,
+    OrganizationSyncPauseRead, OrganizationSyncPauseReadEvent, organization_sync_pauses_unreadable,
+    transition_org_sync_pause_map, transition_org_sync_pause_read,
+};
+use tearleads_client::sync::reconciliation::{
+    OwedDiscoveryResumeEvent, OwedDiscoveryResumeState, transition_owed_discovery_resume,
+};
+
+use crate::blobs::BlobStorePort;
+use crate::crdt::encode_base64;
+
+use super::SyncError;
+pub use super::coordinator_lanes::{AdmittedLane, SyncLaneKind, SyncLaneScheduler};
+pub use super::coordinator_types::{
+    ContainerRestorationVerification, SyncEngineConfig, SyncEngineDeps, SyncLaneExecutor,
+    SyncStepReport,
+};
+use super::coordinator_types::{classify_sync_error, load_interest_nodes};
+use super::document_write::random_uuid_v4;
+use super::http::{SessionContext, SyncHttpClient};
+use super::projections_wire::HeldProjectionCitations;
+use super::realtime::{RealtimeController, RealtimeEffects};
+
+/// Top-level imperative Tearleads sync engine coordinator.
+pub struct SyncEngine {
+    config: SyncEngineConfig,
+    session: Option<SessionContext>,
+    held_citations: HeldProjectionCitations,
+    realtime: RealtimeController,
+    scheduler: SyncLaneScheduler,
+    pause_read: OrganizationSyncPauseRead,
+    pauses: OrganizationSyncPauseMap,
+    owed_resume: OwedDiscoveryResumeState,
+    lane_refusals: BTreeMap<String, SyncRefusalCode>,
+    purge_hint_document_ids: BTreeSet<String>,
+    revalidation_seq: u64,
+    tree_ready: bool,
+}
+
+impl std::fmt::Debug for SyncEngine {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SyncEngine")
+            .field("config", &self.config)
+            .field("session", &self.session)
+            .field("realtime_state", self.realtime.connection_state())
+            .field("pause_read", &self.pause_read)
+            .field("tree_ready", &self.tree_ready)
+            .finish_non_exhaustive()
+    }
+}
+
+impl SyncEngine {
+    /// Creates a new unauthenticated sync engine for `config`.
+    #[must_use]
+    pub fn new(config: SyncEngineConfig) -> Self {
+        Self {
+            config,
+            session: None,
+            held_citations: HeldProjectionCitations::default(),
+            realtime: RealtimeController::new(),
+            scheduler: SyncLaneScheduler::new(),
+            pause_read: OrganizationSyncPauseRead::Unread,
+            pauses: OrganizationSyncPauseMap::new(),
+            owed_resume: OwedDiscoveryResumeState::AwaitingHydration,
+            lane_refusals: BTreeMap::new(),
+            purge_hint_document_ids: BTreeSet::new(),
+            revalidation_seq: 1,
+            tree_ready: false,
+        }
+    }
+
+    /// Engine configuration.
+    #[must_use]
+    pub const fn config(&self) -> &SyncEngineConfig {
+        &self.config
+    }
+
+    /// Active authenticated session context, if any.
+    #[must_use]
+    pub const fn session(&self) -> Option<&SessionContext> {
+        self.session.as_ref()
+    }
+
+    /// Installs or renews the active session context (enforcing `SessionRetryIdentity.tla`).
+    ///
+    /// # Errors
+    /// Returns [`SyncError::SessionActorChanged`] on actor mismatch.
+    pub fn set_session(&mut self, next: SessionContext) -> Result<(), SyncError> {
+        if let Some(cur) = self.session.as_mut() {
+            cur.apply_renewal(next)
+        } else {
+            self.session = Some(next);
+            Ok(())
+        }
+    }
+
+    /// Borrowed realtime WebSocket controller.
+    #[must_use]
+    pub const fn realtime(&self) -> &RealtimeController {
+        &self.realtime
+    }
+
+    pub(super) fn realtime_mut(&mut self) -> &mut RealtimeController {
+        &mut self.realtime
+    }
+
+    pub(super) fn replace_session(&mut self, next: Option<SessionContext>) {
+        self.session = next;
+    }
+
+    /// Borrowed lane scheduler.
+    #[must_use]
+    pub const fn scheduler(&self) -> &SyncLaneScheduler {
+        &self.scheduler
+    }
+
+    pub(super) fn scheduler_mut(&mut self) -> &mut SyncLaneScheduler {
+        &mut self.scheduler
+    }
+
+    /// Borrowed held projection citation cache (`knownCitations`).
+    #[must_use]
+    pub const fn held_citations(&self) -> &HeldProjectionCitations {
+        &self.held_citations
+    }
+
+    /// Mutable access to held projection citation cache.
+    pub fn held_citations_mut(&mut self) -> &mut HeldProjectionCitations {
+        &mut self.held_citations
+    }
+
+    /// Document IDs hinted as purged via realtime `document.purge` frames.
+    #[must_use]
+    pub const fn purge_hint_document_ids(&self) -> &BTreeSet<String> {
+        &self.purge_hint_document_ids
+    }
+
+    pub(super) fn record_purge_hints(&mut self, ids: &BTreeSet<String>) {
+        self.purge_hint_document_ids.extend(ids.iter().cloned());
+    }
+
+    pub(super) const fn is_tree_ready(&self) -> bool {
+        self.tree_ready
+    }
+
+    pub(super) const fn pause_read_state(&self) -> OrganizationSyncPauseRead {
+        self.pause_read
+    }
+
+    /// Highest-precedence active refusal code across all sync lanes.
+    #[must_use]
+    pub fn primary_attention_code(&self) -> Option<SyncRefusalCode> {
+        pick_primary_sync_refusal_code(self.lane_refusals.values().map(|c| c.as_str()))
+    }
+
+    /// Loads authoritative organization sync pause rows into the disjoint pause map.
+    pub fn load_organization_pauses(
+        &mut self,
+        paused: BTreeSet<String>,
+        resume_resets: BTreeMap<String, String>,
+    ) {
+        self.pause_read =
+            transition_org_sync_pause_read(self.pause_read, OrganizationSyncPauseReadEvent::Start);
+        self.pauses = transition_org_sync_pause_map(
+            &self.pauses,
+            &OrganizationSyncPauseEvent::Loaded {
+                paused,
+                resume_resets,
+            },
+        );
+        self.pause_read = transition_org_sync_pause_read(
+            self.pause_read,
+            OrganizationSyncPauseReadEvent::Succeed,
+        );
+    }
+
+    /// Marks the organization pause storage read as failed (fail-closed: blocks all orgs).
+    pub fn mark_organization_pauses_read_failed(&mut self) {
+        self.pause_read =
+            transition_org_sync_pause_read(self.pause_read, OrganizationSyncPauseReadEvent::Start);
+        self.pause_read =
+            transition_org_sync_pause_read(self.pause_read, OrganizationSyncPauseReadEvent::Fail);
+    }
+
+    /// Returns `true` when remote sync for `organization_id` must be held.
+    #[must_use]
+    pub fn is_organization_sync_blocked(&self, organization_id: &str) -> bool {
+        if organization_sync_pauses_unreadable(self.pause_read) {
+            return true;
+        }
+        matches!(
+            self.pauses.get(organization_id),
+            Some(OrganizationSyncPauseEntry::Paused)
+        )
+    }
+
+    /// Signals local container hydration; resumes owed document lanes when
+    /// unacknowledged and synchronizes realtime interest.
+    ///
+    /// # Errors
+    /// Returns [`SyncError`] on SQLite or WebSocket send failure.
+    pub fn on_local_tree_hydrated<S, H, W, B, C, K, R>(
+        &mut self,
+        deps: &mut SyncEngineDeps<'_, S, H, W, B, C, K, R>,
+    ) -> Result<(), SyncError>
+    where
+        S: StoragePort + ?Sized,
+        H: HttpPort + ?Sized,
+        W: WebSocketPort + ?Sized,
+        B: BlobStorePort + ?Sized,
+        C: BulkCryptoPort + ?Sized,
+        K: ClockPort + ?Sized,
+        R: RngPort + ?Sized,
+    {
+        self.tree_ready = true;
+        let (next_owed, should_resume) = transition_owed_discovery_resume(
+            self.owed_resume,
+            OwedDiscoveryResumeEvent::Hydrated {
+                acknowledged: self.realtime.is_acknowledged(),
+                pending_connect_attempt: self.realtime.pending_connect_attempt(),
+            },
+        );
+        self.owed_resume = next_owed;
+        if should_resume {
+            for container_id in list_owed_document_lane_containers(deps.storage)? {
+                self.request_document_lane_crawl(container_id);
+            }
+        }
+        let nodes = load_interest_nodes(deps.storage)?;
+        self.realtime.sync_interest(deps.ws, &nodes, true)
+    }
+
+    /// Queues a locally authored Loro update for `(local_id, document_id)` and
+    /// requests immediate scheduling of its `DocumentSync` lane.
+    ///
+    /// # Errors
+    /// Returns [`SyncError`] on RNG or SQLite persistence failure.
+    pub fn on_local_edit<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
+        &mut self,
+        storage: &mut S,
+        rng: &mut R,
+        local_id: &str,
+        document_id: &str,
+        loro_update_bytes: &[u8],
+        now_iso: &str,
+    ) -> Result<String, SyncError> {
+        let update_id = random_uuid_v4(rng)?;
+        append_history_updates(
+            storage,
+            &[DocumentHistoryUpdate {
+                id: format!("local:{update_id}"),
+                app_kind: self.config.app_kind.clone(),
+                local_id: local_id.to_owned(),
+                update_data: encode_base64(loro_update_bytes),
+                created_at: now_iso.to_owned(),
+                state: HistoryUpdateState::QueuedLocal {
+                    update_id: update_id.clone(),
+                    rekey_count: 0,
+                    partial: None,
+                },
+            }],
+        )?;
+        self.request_document_sync(local_id.to_owned(), document_id.to_owned());
+        Ok(update_id)
+    }
+
+    /// Requests a structural parent-lane crawl (`None` = root lane).
+    pub fn request_container_crawl(&mut self, parent_id: Option<String>) {
+        self.scheduler
+            .request_immediate(SyncLaneKind::ContainerParent { parent_id }, None);
+    }
+
+    /// Requests a structural container document-lane crawl.
+    pub fn request_document_lane_crawl(&mut self, container_id: String) {
+        self.scheduler
+            .request_immediate(SyncLaneKind::ContainerDocuments { container_id }, None);
+    }
+
+    /// Requests immediate sync for one document lane.
+    pub fn request_document_sync(&mut self, local_id: String, document_id: String) {
+        self.scheduler.request_immediate(
+            SyncLaneKind::DocumentSync {
+                local_id,
+                document_id,
+            },
+            None,
+        );
+    }
+
+    /// Requests immediate sync for one attachment lane.
+    pub fn request_attachment_sync(&mut self, local_id: String, document_id: String) {
+        self.scheduler.request_immediate(
+            SyncLaneKind::AttachmentSync {
+                local_id,
+                document_id,
+            },
+            None,
+        );
+    }
+
+    /// Handles the realtime WebSocket opening.
+    ///
+    /// # Errors
+    /// Returns [`SyncError`] on SQLite or WebSocket send failure.
+    pub fn on_ws_open<S, H, W, B, C, K, R>(
+        &mut self,
+        deps: &mut SyncEngineDeps<'_, S, H, W, B, C, K, R>,
+    ) -> Result<(), SyncError>
+    where
+        S: StoragePort + ?Sized,
+        H: HttpPort + ?Sized,
+        W: WebSocketPort + ?Sized,
+        B: BlobStorePort + ?Sized,
+        C: BulkCryptoPort + ?Sized,
+        K: ClockPort + ?Sized,
+        R: RngPort + ?Sized,
+    {
+        let nodes = load_interest_nodes(deps.storage)?;
+        self.realtime
+            .on_socket_open(deps.ws, &nodes, self.tree_ready)
+    }
+
+    /// Handles one incoming realtime WebSocket frame and routes invalidation hints.
+    ///
+    /// # Errors
+    /// Returns [`SyncError`] on SQLite or WebSocket send failure.
+    pub fn on_ws_frame<S, H, W, B, C, K, R>(
+        &mut self,
+        deps: &mut SyncEngineDeps<'_, S, H, W, B, C, K, R>,
+        frame: &WebSocketFrame,
+    ) -> Result<RealtimeEffects, SyncError>
+    where
+        S: StoragePort + ?Sized,
+        H: HttpPort + ?Sized,
+        W: WebSocketPort + ?Sized,
+        B: BlobStorePort + ?Sized,
+        C: BulkCryptoPort + ?Sized,
+        K: ClockPort + ?Sized,
+        R: RngPort + ?Sized,
+    {
+        let nodes = load_interest_nodes(deps.storage)?;
+        let effects = self
+            .realtime
+            .on_ws_frame(deps.ws, frame, &nodes, self.tree_ready)?;
+        self.apply_realtime_effects(deps.storage, &effects)?;
+        Ok(effects)
+    }
+
+    /// Handles realtime WebSocket closure and reconnect backoff scheduling.
+    pub fn on_ws_close(&mut self, code: Option<u16>, now_ms: u64) -> RealtimeEffects {
+        let effects = self.realtime.on_socket_close(code, now_ms);
+        let (next_owed, _) = transition_owed_discovery_resume(
+            self.owed_resume,
+            OwedDiscoveryResumeEvent::Runtime {
+                acknowledged: false,
+                pending_connect_attempt: self.realtime.pending_connect_attempt(),
+            },
+        );
+        self.owed_resume = next_owed;
+        effects
+    }
+
+    /// Executes one deterministic coordinator tick respecting `StructuralBarrier`,
+    /// `DOCUMENT_LANE_CONCURRENCY = 4`, fail-closed org pauses, and local backoff.
+    ///
+    /// # Errors
+    /// Returns [`SyncError`] only on fatal local client construction errors; lane
+    /// HTTP/crypto failures record local backoff and attention codes cleanly.
+    pub fn step<S, H, W, B, C, K, R, E>(
+        &mut self,
+        deps: &mut SyncEngineDeps<'_, S, H, W, B, C, K, R>,
+        executor: &mut E,
+        now_iso: &str,
+    ) -> Result<SyncStepReport, SyncError>
+    where
+        S: StoragePort + ?Sized,
+        H: HttpPort + ?Sized,
+        W: WebSocketPort + ?Sized,
+        B: BlobStorePort + ?Sized,
+        C: BulkCryptoPort + ?Sized,
+        K: ClockPort + ?Sized,
+        R: RngPort + ?Sized,
+        E: SyncLaneExecutor<S, H, B, C, K, R> + ?Sized,
+    {
+        let now_ms = deps.clock.now_ms();
+        let mut report = SyncStepReport::default();
+
+        if self.session.is_some() {
+            let mut client = self.http_client(deps.http, deps.clock)?;
+            if let Ok(started) = self.realtime.connect_if_due(&mut client, deps.ws, now_ms) {
+                report.realtime_connect_started = started;
+            }
+            self.session = client.session().cloned();
+        }
+
+        if let Some(admitted) = self.scheduler.admit_next(now_ms) {
+            report.executed_lane_key = Some(admitted.key.clone());
+            match self.execute_admitted_lane(deps, executor, &admitted, now_iso) {
+                Ok(true) => {
+                    self.scheduler.settle_success(&admitted.key, admitted.token);
+                    let _ = self.lane_refusals.remove(&admitted.key);
+                    report.lane_succeeded = Some(true);
+                }
+                Ok(false) => {
+                    self.scheduler.settle_success(&admitted.key, admitted.token);
+                    report.lane_succeeded = None;
+                }
+                Err(err) => {
+                    let code = classify_sync_error(&err);
+                    self.lane_refusals.insert(admitted.key.clone(), code);
+                    self.scheduler
+                        .settle_failure(&admitted.key, admitted.token, now_ms, true);
+                    report.lane_succeeded = Some(false);
+                }
+            }
+        }
+
+        report.primary_attention = self.primary_attention_code();
+        report.has_more_work = self.scheduler.has_runnable_work(now_ms);
+        Ok(report)
+    }
+
+    pub(super) fn http_client<'a, H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
+        &self,
+        http: &'a mut H,
+        clock: &'a K,
+    ) -> Result<SyncHttpClient<'a, H, K>, SyncError> {
+        let mut client = SyncHttpClient::new(&self.config.api_origin, http, clock)?;
+        if let Some(sess) = self.session.clone() {
+            client.set_session(sess)?;
+        }
+        Ok(client)
+    }
+
+    pub(super) fn next_revalidation_revision(&mut self) -> String {
+        let seq = self.revalidation_seq;
+        self.revalidation_seq = self.revalidation_seq.saturating_add(1);
+        format!("rev-{seq}")
+    }
+}

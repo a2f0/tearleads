@@ -1,0 +1,322 @@
+//! Deterministic sync lane scheduler composing
+//! `tearleads_client::sync::lane::{select_coordinator_lane, transition_sync_lane_run, transition_sync_lane_request}`
+//! (`SyncLaneConcurrency.tla`: `BoundedWorkers`, `ExclusiveLane`,
+//! `StructuralBarrier`, `BackoffIsLocal`, `TrailingRequestSurvives`).
+
+use std::collections::BTreeMap;
+
+use tearleads_client::sync::lane::{
+    CoordinatorLaneInput, SyncLanePhase, SyncLaneRequest, SyncLaneRequestEvent, SyncLaneRun,
+    SyncLaneRunEvent, select_coordinator_lane, transition_sync_lane_request,
+    transition_sync_lane_run,
+};
+
+/// Default local backoff delay applied to a failed lane (`2_000 ms`).
+pub const DEFAULT_LANE_BACKOFF_MS: u64 = 2_000;
+/// Maximum local backoff delay (`60_000 ms`).
+pub const MAX_LANE_BACKOFF_MS: u64 = 60_000;
+
+/// Typed work kind owned by one coordinator lane.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SyncLaneKind {
+    /// Structural container parent-lane crawl (`None` = root lane).
+    ContainerParent {
+        /// Parent container ID, or `None` for the root lane.
+        parent_id: Option<String>,
+    },
+    /// Structural container document-listing crawl.
+    ContainerDocuments {
+        /// Container ID whose documents are listed.
+        container_id: String,
+    },
+    /// Document pull/push/tail-settlement lane.
+    DocumentSync {
+        /// Local document ID.
+        local_id: String,
+        /// Server document ID.
+        document_id: String,
+    },
+    /// Attachment upload/hydration/detach lane.
+    AttachmentSync {
+        /// Local document ID.
+        local_id: String,
+        /// Server document ID.
+        document_id: String,
+    },
+}
+
+impl SyncLaneKind {
+    /// Canonical stable lane key.
+    #[must_use]
+    pub fn key(&self) -> String {
+        match self {
+            Self::ContainerParent { parent_id: None } => "struct:parent:root".to_owned(),
+            Self::ContainerParent {
+                parent_id: Some(pid),
+            } => format!("struct:parent:{pid}"),
+            Self::ContainerDocuments { container_id } => format!("struct:docs:{container_id}"),
+            Self::DocumentSync { document_id, .. } => format!("doc:{document_id}"),
+            Self::AttachmentSync { document_id, .. } => format!("blob:{document_id}"),
+        }
+    }
+
+    /// Scheduling phase rank (`Structural < Document < Blob`).
+    #[must_use]
+    pub const fn phase(&self) -> SyncLanePhase {
+        match self {
+            Self::ContainerParent { .. } | Self::ContainerDocuments { .. } => {
+                SyncLanePhase::Structural
+            }
+            Self::DocumentSync { .. } => SyncLanePhase::Document,
+            Self::AttachmentSync { .. } => SyncLanePhase::Blob,
+        }
+    }
+
+    /// Default priority within phase (lower runs first).
+    #[must_use]
+    pub const fn default_priority(&self) -> f64 {
+        match self {
+            Self::ContainerParent { parent_id: Some(_) } => 1.0,
+            Self::ContainerDocuments { .. } => 2.0,
+            Self::ContainerParent { parent_id: None }
+            | Self::DocumentSync { .. }
+            | Self::AttachmentSync { .. } => 0.0,
+        }
+    }
+}
+
+/// Token proving ownership of an admitted running lane.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AdmittedLane {
+    /// Stable lane key.
+    pub key: String,
+    /// Work kind to execute.
+    pub kind: SyncLaneKind,
+    /// Unique run token for settlement.
+    pub token: u64,
+}
+
+#[derive(Debug, Clone)]
+struct ScheduledLane {
+    kind: SyncLaneKind,
+    run: SyncLaneRun,
+    request: SyncLaneRequest,
+    priority: f64,
+    last_run_order: u64,
+    registration_index: u64,
+    is_active_worker: bool,
+    consecutive_failures: u32,
+    backoff_until_ms: Option<u64>,
+}
+
+/// Deterministic coordinator lane scheduler wrapping `select_coordinator_lane`.
+#[derive(Debug, Default, Clone)]
+pub struct SyncLaneScheduler {
+    lanes: BTreeMap<String, ScheduledLane>,
+    next_registration_index: u64,
+    next_run_order: u64,
+    next_token: u64,
+    disposed: bool,
+}
+
+impl SyncLaneScheduler {
+    /// Creates an empty lane scheduler.
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            lanes: BTreeMap::new(),
+            next_registration_index: 1,
+            next_run_order: 1,
+            next_token: 1,
+            disposed: false,
+        }
+    }
+
+    /// Marks the scheduler disposed (refuses new admissions).
+    pub fn dispose(&mut self) {
+        self.disposed = true;
+    }
+
+    /// Registers `kind` if absent and queues an immediate pass (surviving any active run).
+    pub fn request_immediate(&mut self, kind: SyncLaneKind, priority_override: Option<f64>) {
+        let key = kind.key();
+        let default_prio = priority_override.unwrap_or_else(|| kind.default_priority());
+        let entry = self.lanes.entry(key).or_insert_with(|| {
+            let reg = self.next_registration_index;
+            self.next_registration_index = self.next_registration_index.saturating_add(1);
+            ScheduledLane {
+                kind,
+                run: SyncLaneRun::Idle,
+                request: SyncLaneRequest::None,
+                priority: default_prio,
+                last_run_order: 0,
+                registration_index: reg,
+                is_active_worker: false,
+                consecutive_failures: 0,
+                backoff_until_ms: None,
+            }
+        });
+        if let Some(p) = priority_override {
+            entry.priority = p;
+        }
+        entry.request = transition_sync_lane_request(entry.request, SyncLaneRequestEvent::Request);
+    }
+
+    /// Schedules a delayed pass for `kind` no earlier than `not_before_at_ms`.
+    pub fn request_after(&mut self, kind: SyncLaneKind, not_before_at_ms: u64) {
+        let key = kind.key();
+        let default_prio = kind.default_priority();
+        let entry = self.lanes.entry(key).or_insert_with(|| {
+            let reg = self.next_registration_index;
+            self.next_registration_index = self.next_registration_index.saturating_add(1);
+            ScheduledLane {
+                kind,
+                run: SyncLaneRun::Idle,
+                request: SyncLaneRequest::None,
+                priority: default_prio,
+                last_run_order: 0,
+                registration_index: reg,
+                is_active_worker: false,
+                consecutive_failures: 0,
+                backoff_until_ms: None,
+            }
+        });
+        #[allow(clippy::cast_precision_loss)]
+        let ts = not_before_at_ms as f64;
+        entry.request = transition_sync_lane_request(
+            entry.request,
+            SyncLaneRequestEvent::RequestAfter {
+                not_before_at_ms: ts,
+            },
+        );
+    }
+
+    /// Advances backoff timers and delayed requests that are due at `now_ms`.
+    pub fn expire_timers(&mut self, now_ms: u64) {
+        #[allow(clippy::cast_precision_loss)]
+        let now_f64 = now_ms as f64;
+        for lane in self.lanes.values_mut() {
+            if let (SyncLaneRun::BackingOff { token }, Some(until)) =
+                (lane.run, lane.backoff_until_ms)
+                && now_ms >= until
+            {
+                lane.run =
+                    transition_sync_lane_run(lane.run, SyncLaneRunEvent::BackoffExpire { token });
+                lane.backoff_until_ms = None;
+            }
+            if let SyncLaneRequest::Delayed { not_before_at_ms } = lane.request
+                && not_before_at_ms <= now_f64
+            {
+                lane.request = transition_sync_lane_request(
+                    lane.request,
+                    SyncLaneRequestEvent::DelayElapse { not_before_at_ms },
+                );
+            }
+        }
+    }
+
+    /// Evaluates `select_coordinator_lane` and admits at most one runnable lane
+    /// respecting `StructuralBarrier`, `BoundedWorkers` (`<= 4`), `ExclusiveLane`,
+    /// and fairness ordering.
+    pub fn admit_next(&mut self, now_ms: u64) -> Option<AdmittedLane> {
+        self.expire_timers(now_ms);
+        let inputs: Vec<CoordinatorLaneInput> = self
+            .lanes
+            .iter()
+            .map(|(key, lane)| CoordinatorLaneInput {
+                key: key.clone(),
+                phase: lane.kind.phase(),
+                pump_driven: true,
+                run: lane.run,
+                request: lane.request,
+                priority: lane.priority,
+                last_run_order: lane.last_run_order,
+                registration_index: lane.registration_index,
+                is_active_worker: lane.is_active_worker,
+            })
+            .collect();
+        #[allow(clippy::cast_precision_loss)]
+        let sel = select_coordinator_lane(&inputs, now_ms as f64, self.disposed);
+        let admitted_key = sel.admitted_lane_key?;
+        let lane = self.lanes.get_mut(&admitted_key)?;
+        let token = self.next_token;
+        self.next_token = self.next_token.saturating_add(1);
+        lane.run = transition_sync_lane_run(lane.run, SyncLaneRunEvent::Start { token });
+        lane.request = transition_sync_lane_request(lane.request, SyncLaneRequestEvent::Clear);
+        lane.is_active_worker = true;
+        lane.last_run_order = self.next_run_order;
+        self.next_run_order = self.next_run_order.saturating_add(1);
+        Some(AdmittedLane {
+            key: admitted_key,
+            kind: lane.kind.clone(),
+            token,
+        })
+    }
+
+    /// Settles a running lane as succeeded, clearing failure backoff count.
+    pub fn settle_success(&mut self, key: &str, token: u64) {
+        let Some(lane) = self.lanes.get_mut(key) else {
+            return;
+        };
+        lane.run = transition_sync_lane_run(lane.run, SyncLaneRunEvent::Settle { token });
+        lane.is_active_worker = false;
+        lane.consecutive_failures = 0;
+        lane.backoff_until_ms = None;
+    }
+
+    /// Settles a running lane as failed, entering lane-local exponential backoff
+    /// (`BackoffIsLocal`) and optionally re-queuing a follow-up attempt.
+    pub fn settle_failure(&mut self, key: &str, token: u64, now_ms: u64, requeue: bool) {
+        let Some(lane) = self.lanes.get_mut(key) else {
+            return;
+        };
+        lane.run = transition_sync_lane_run(lane.run, SyncLaneRunEvent::Settle { token });
+        lane.is_active_worker = false;
+        let shift = lane.consecutive_failures.min(6);
+        lane.consecutive_failures = lane.consecutive_failures.saturating_add(1);
+        let delay = DEFAULT_LANE_BACKOFF_MS
+            .saturating_mul(1_u64 << shift)
+            .min(MAX_LANE_BACKOFF_MS);
+        let backoff_token = self.next_token;
+        self.next_token = self.next_token.saturating_add(1);
+        lane.run = transition_sync_lane_run(
+            lane.run,
+            SyncLaneRunEvent::BackOff {
+                token: backoff_token,
+            },
+        );
+        lane.backoff_until_ms = Some(now_ms.saturating_add(delay));
+        if requeue {
+            lane.request =
+                transition_sync_lane_request(lane.request, SyncLaneRequestEvent::Request);
+        }
+    }
+
+    /// Returns `true` when at least one lane is runnable at `now_ms`.
+    #[must_use]
+    pub fn has_runnable_work(&self, now_ms: u64) -> bool {
+        let inputs: Vec<CoordinatorLaneInput> = self
+            .lanes
+            .iter()
+            .map(|(key, lane)| CoordinatorLaneInput {
+                key: key.clone(),
+                phase: lane.kind.phase(),
+                pump_driven: true,
+                run: lane.run,
+                request: lane.request,
+                priority: lane.priority,
+                last_run_order: lane.last_run_order,
+                registration_index: lane.registration_index,
+                is_active_worker: lane.is_active_worker,
+            })
+            .collect();
+        #[allow(clippy::cast_precision_loss)]
+        select_coordinator_lane(&inputs, now_ms as f64, self.disposed).has_runnable_work
+    }
+
+    /// Returns the number of lanes currently occupying an active worker slot.
+    #[must_use]
+    pub fn active_worker_count(&self) -> usize {
+        self.lanes.values().filter(|l| l.is_active_worker).count()
+    }
+}

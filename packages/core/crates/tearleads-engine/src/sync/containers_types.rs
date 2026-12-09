@@ -344,3 +344,83 @@ pub(super) fn build_hydrated_container_record(
         server_updated_at: Some(item.updated_at.clone()),
     }
 }
+
+/// Parses an RFC 3339 / ISO-8601 timestamp (`YYYY-MM-DDTHH:MM:SS[.frac](Z|±HH:MM)`)
+/// into `(unix_seconds, nanoseconds)` for precision-normalized ordering.
+pub(super) fn parse_iso8601_utc_nanos(raw: &str) -> Option<(i64, u32)> {
+    let b = raw.as_bytes();
+    if b.len() < 20 || b.get(4) != Some(&b'-') || b.get(7) != Some(&b'-') {
+        return None;
+    }
+    let sep = *b.get(10)?;
+    if sep != b'T' && sep != b't' && sep != b' ' {
+        return None;
+    }
+    if b.get(13) != Some(&b':') || b.get(16) != Some(&b':') {
+        return None;
+    }
+    let year: i64 = raw.get(0..4)?.parse().ok()?;
+    let month: u32 = raw.get(5..7)?.parse().ok()?;
+    let day: u32 = raw.get(8..10)?.parse().ok()?;
+    let hour: i64 = raw.get(11..13)?.parse().ok()?;
+    let min: i64 = raw.get(14..16)?.parse().ok()?;
+    let sec: i64 = raw.get(17..19)?.parse().ok()?;
+    if !(1..=12).contains(&month) || !(1..=31).contains(&day) || hour > 23 || min > 59 || sec > 60 {
+        return None;
+    }
+    let rest = raw.get(19..)?;
+    let (frac_part, tz_part) = if let Some(after_dot) = rest.strip_prefix('.') {
+        let digits_len = after_dot.bytes().take_while(u8::is_ascii_digit).count();
+        if digits_len == 0 {
+            return None;
+        }
+        (after_dot.get(..digits_len)?, after_dot.get(digits_len..)?)
+    } else {
+        ("", rest)
+    };
+    let mut nanos = 0_u32;
+    let mut place = 100_000_000_u32;
+    for digit in frac_part.bytes().take(9) {
+        nanos += u32::from(digit - b'0') * place;
+        place /= 10;
+    }
+    let tz_offset_secs: i64 = if tz_part == "Z" || tz_part == "z" {
+        0
+    } else if tz_part.len() == 6 && tz_part.as_bytes().get(3) == Some(&b':') {
+        let sign: i64 = match tz_part.as_bytes().first()? {
+            b'+' => 1,
+            b'-' => -1,
+            _ => return None,
+        };
+        let tz_h: i64 = tz_part.get(1..3)?.parse().ok()?;
+        let tz_m: i64 = tz_part.get(4..6)?.parse().ok()?;
+        if tz_h > 23 || tz_m > 59 {
+            return None;
+        }
+        sign * (tz_h * 3600 + tz_m * 60)
+    } else {
+        return None;
+    };
+    let y = year - i64::from(month <= 2);
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = y - era * 400;
+    let m = i64::from(month);
+    let doy = (153 * (m + if m > 2 { -3 } else { 9 }) + 2) / 5 + i64::from(day) - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days_since_epoch = era * 146_097 + doe - 719_468;
+    let secs = days_since_epoch * 86_400 + hour * 3600 + min * 60 + sec - tz_offset_secs;
+    Some((secs, nanos))
+}
+
+/// Returns `true` iff `candidate` is strictly newer than `baseline` (normalizing
+/// RFC 3339 / ISO-8601 timestamps across fractional precision and offsets, with
+/// lexicographical fallback only if either string is non-ISO).
+pub(super) fn iso_timestamp_is_strictly_newer(candidate: &str, baseline: &str) -> bool {
+    match (
+        parse_iso8601_utc_nanos(candidate),
+        parse_iso8601_utc_nanos(baseline),
+    ) {
+        (Some(a), Some(b)) => a > b,
+        _ => candidate > baseline,
+    }
+}

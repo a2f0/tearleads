@@ -298,3 +298,120 @@ fn sync_recovery_and_push_types_redact_debug_output() {
     }
     assert!(debug_out.contains("[REDACTED]"));
 }
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn sync_attachment_and_coordinator_types_redact_debug_output() {
+    use std::collections::BTreeSet;
+    use zeroize::Zeroizing;
+
+    use crate::blobs::{PureRustBulkCrypto, SliceBlobSource};
+    use crate::sync::attachments::{
+        AttachmentAccessMaterial, AttachmentEventSigner, AttachmentUploadInput,
+        HydrateAttachmentsInput, prepare_blob_encryption,
+    };
+    use crate::sync::coordinator::{SyncEngine, SyncEngineConfig};
+    use crate::sync::document_sync_wire::DocumentWriteAuthorizationEvidence;
+    use crate::sync::http::SessionContext;
+    use tearleads_client::repos::attachments::PendingAttachmentRecord;
+
+    let plan = prepare_blob_encryption(
+        &PureRustBulkCrypto,
+        "org-red",
+        "11111111-1111-4111-8111-111111111111",
+        1,
+        &[0x4b_u8; 32],
+        &[0x19_u8; 12],
+        &SliceBlobSource(b"secret attachment plaintext"),
+    )
+    .unwrap();
+    let signer = AttachmentEventSigner {
+        signer_user_id: "u-red",
+        signer_device_id: "d-red",
+        signer_public_key: &[0x11_u8; 32],
+        signer_secret_key: &[0x9e_u8; 32],
+    };
+    let upload_in = AttachmentUploadInput {
+        pending: PendingAttachmentRecord {
+            local_id: "loc-1".to_owned(),
+            slot_id: "slot-1".to_owned(),
+            name: "secret.txt".to_owned(),
+            mime_type: Some("text/plain".to_owned()),
+            storage_key: "k-1".to_owned(),
+            byte_length: 10,
+            content_sha256: "a".repeat(64),
+            created_at: "2026-04-01T00:00:00Z".to_owned(),
+            requeued: false,
+            upload: None,
+        },
+        document_id: "doc-1",
+        expected_binding_id: None,
+        initial_access: AttachmentAccessMaterial {
+            organization_id: "org-red".to_owned(),
+            document_manifest_hash: "b".repeat(64),
+            authorizing_container_path_refs: serde_json::json!([]),
+            authorizing_container_manifest_hashes: Vec::new(),
+            wrap_targets: Vec::new(),
+            container_public_keys_by_epoch_id: BTreeMap::new(),
+        },
+        signer,
+        carried_document_sync: None,
+        now_iso: "2026-04-01T00:00:00Z",
+    };
+    let doc_auth = DocumentWriteAuthorizationEvidence::single_direct_container(
+        "doc-1",
+        "org-red",
+        &"b".repeat(64),
+        &"c".repeat(64),
+        "ctr-1",
+        &"d".repeat(64),
+        &[],
+        false,
+    );
+    let mut keks = BTreeMap::new();
+    keks.insert("cke-1".to_owned(), Zeroizing::new([0x7f_u8; 32]));
+    let (mut rejected, pks, held) = (BTreeSet::new(), BTreeMap::new(), BTreeMap::new());
+    let hydrate_in = HydrateAttachmentsInput {
+        local_id: "loc-1",
+        document_id: "doc-1",
+        organization_id: "org-red",
+        slots: &[],
+        held_slots: &held,
+        document_authorization: &doc_auth,
+        signer_public_keys: &pks,
+        container_keks_by_epoch_id: &keks,
+        rejected_served_bindings: &mut rejected,
+        now_iso: "2026-04-01T00:00:00Z",
+    };
+    let mut engine = SyncEngine::new(SyncEngineConfig {
+        api_origin: "https://api.tearleads.test".to_owned(),
+        app_kind: "notes".to_owned(),
+        user_id: "u-red".to_owned(),
+        device_id: "d-red".to_owned(),
+    });
+    engine
+        .set_session(SessionContext {
+            user_id: "u-red".to_owned(),
+            token: "SECRET_COORDINATOR_TOKEN_4242".to_owned(),
+            issued_at_ms: 1,
+            login_ws_ticket: None,
+        })
+        .unwrap();
+
+    let out = format!(
+        "{plan:?}\n{:?}\n{upload_in:?}\n{hydrate_in:?}\n{engine:?}",
+        upload_in.signer
+    );
+    for forbidden in [
+        "75, 75",
+        "158, 158",
+        "127, 127",
+        "SECRET_COORDINATOR_TOKEN_4242",
+    ] {
+        assert!(
+            !out.contains(forbidden),
+            "secret `{forbidden}` leaked: {out}"
+        );
+    }
+    assert!(out.contains("[REDACTED]"));
+}

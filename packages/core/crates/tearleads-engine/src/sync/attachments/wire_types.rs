@@ -1,0 +1,217 @@
+//! Wire DTOs and structured refusal classifiers for multipart blob staging,
+//! attachment binding/detach, listing, and download endpoints.
+
+use std::collections::BTreeMap;
+
+use serde_json::Value;
+
+use super::super::SyncError;
+
+/// Maximum `firstParts` descriptors carried on `POST /blobs/stages/multipart`.
+pub const MAX_MULTIPART_FIRST_PARTS: usize = 4;
+
+/// One already-uploaded part reported by the server for a multipart stage.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MultipartUploadedPartWire {
+    /// 1-based part number.
+    pub part_number: u32,
+    /// Exact part byte length.
+    pub byte_length: usize,
+    /// Object-store `ETag` string.
+    pub etag: String,
+}
+
+/// Signed direct-upload URL issued for a single multipart part.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MultipartPartUploadGrantWire {
+    /// 1-based part number.
+    pub part_number: u32,
+    /// Exact part byte length.
+    pub byte_length: usize,
+    /// Base64 RFC 1321 MD5 (`Content-MD5`).
+    pub content_md5: String,
+    /// Signed object-store PUT URL (must NOT receive Bearer token!).
+    pub signed_url: String,
+    /// ISO-8601 expiration timestamp.
+    pub expires_at: String,
+}
+
+/// Server state of a multipart upload stage (`POST /blobs/stages/multipart` or `GET .../stages/multipart/{stageId}`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MultipartStageStatusWire {
+    /// Server stage identifier.
+    pub stage_id: String,
+    /// Server/object-store upload identifier.
+    pub upload_id: String,
+    /// Owning organization ID.
+    pub organization_id: String,
+    /// Total encrypted envelope byte length.
+    pub byte_length: u64,
+    /// Expected hex SHA-256 of the full encrypted envelope.
+    pub sha256: String,
+    /// Whether all parts are already staged/completed.
+    pub completed: bool,
+    /// ISO-8601 expiration timestamp.
+    pub expires_at: String,
+    /// Already uploaded parts.
+    pub uploaded_parts: Vec<MultipartUploadedPartWire>,
+    /// Pre-issued upload grants returned on initial stage creation.
+    pub initial_part_grants: BTreeMap<u32, MultipartPartUploadGrantWire>,
+}
+
+/// Descriptor for one part in `firstParts` of `POST /blobs/stages/multipart`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MultipartFirstPartRequest {
+    /// 1-based part number.
+    pub part_number: u32,
+    /// Part byte length (`1..=32 MiB`).
+    pub byte_length: usize,
+    /// Canonical base64 MD5 (`Content-MD5`).
+    pub content_md5: String,
+}
+
+/// Validated hash-only acknowledgement returned by `POST /blobs/{blobId}/attachment-bindings`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BlobAttachmentBindAck {
+    /// Committed binding ID.
+    pub binding_id: String,
+    /// Committed blob ID.
+    pub blob_id: String,
+    /// Target document ID.
+    pub document_id: String,
+    /// Target slot ID.
+    pub slot_id: String,
+    /// Previous binding ID replaced, or `None`.
+    pub previous_binding_id: Option<String>,
+    /// Committed document manifest hash.
+    pub document_manifest_hash: String,
+    /// Committed blob access manifest hash.
+    pub blob_access_manifest_hash: String,
+    /// Committed blob key target hash.
+    pub blob_key_target_hash: String,
+    /// Committed content-key epoch.
+    pub content_key_epoch: u32,
+    /// Signed binding event hash.
+    pub event_hash: String,
+    /// Signed write header hash.
+    pub write_header_hash: String,
+    /// Optional carried `documentSync` response payload.
+    pub document_sync: Option<Value>,
+}
+
+/// Validated acknowledgement returned by `POST /blobs/{blobId}/attachment-bindings/{bindingId}/detach`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BlobAttachmentDetachAck {
+    /// Detached binding ID.
+    pub binding_id: String,
+    /// Detached blob ID.
+    pub blob_id: String,
+    /// Target document ID.
+    pub document_id: String,
+    /// Target slot ID.
+    pub slot_id: String,
+}
+
+/// One active attachment binding summary returned by `GET /documents/{documentId}/attachments`.
+#[derive(Debug, Clone)]
+pub struct BlobAttachmentSummaryWire {
+    /// Binding ID.
+    pub binding_id: String,
+    /// Blob ID.
+    pub blob_id: String,
+    /// Document slot ID.
+    pub slot_id: String,
+    /// Previous binding ID, if any.
+    pub previous_binding_id: Option<String>,
+    /// Document link-set manifest hash cited by the binding.
+    pub document_manifest_hash: String,
+    /// Signed binding event bundle (`{ event, body, eventHash }`).
+    pub binding_event: Value,
+    /// Signed blob `WriteHeader`.
+    pub write_header: Value,
+    /// Current `blobKekTargets` projection.
+    pub blob_kek_targets: Value,
+    /// Write-time `writeAuthorization` projection (refilled when `targets` was omitted).
+    pub write_authorization: Value,
+    /// `contentKeyBundle` (`{ blobId, contentKeyEpoch, targetHash, targets }`).
+    pub content_key_bundle: Value,
+    /// Positive content-key epoch from `contentKeyBundle`.
+    pub content_key_epoch: u32,
+}
+
+/// Download source returned by `GET /blobs/{blobId}/download`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BlobDownloadSourceWire {
+    /// Direct signed object-store URL (must be fetched WITHOUT Bearer token).
+    SignedUrl {
+        /// Presigned HTTPS URL.
+        url: String,
+        /// Expiration timestamp.
+        expires_at: String,
+    },
+    /// Stream directly from authenticated `GET /blobs/{blobId}/bytes`.
+    Api,
+}
+
+/// Download descriptor returned by `GET /blobs/{blobId}/download`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BlobDownloadDescriptorWire {
+    /// Blob ID.
+    pub blob_id: String,
+    /// Expected encrypted byte length.
+    pub byte_length: u64,
+    /// Expected hex SHA-256 of encrypted bytes.
+    pub sha256: String,
+    /// Selected transfer source.
+    pub source: BlobDownloadSourceWire,
+}
+
+/// Returns `true` ONLY for `404 multipart_blob_stage_not_found` or
+/// `409 multipart_blob_stage_expired` (`multipartStageFailures.ts`).
+#[must_use]
+pub fn is_multipart_stage_replaceable(err: &SyncError) -> bool {
+    matches!(
+        err,
+        SyncError::HttpStatus { status: 404, code: Some(code), .. }
+            if code == "multipart_blob_stage_not_found"
+    ) || matches!(
+        err,
+        SyncError::HttpStatus { status: 409, code: Some(code), .. }
+            if code == "multipart_blob_stage_expired"
+    )
+}
+
+/// Returns `true` for `409 attachment_access_state_stale`.
+#[must_use]
+pub fn is_attachment_access_state_stale(err: &SyncError) -> bool {
+    matches!(
+        err,
+        SyncError::HttpStatus { status: 409, code: Some(code), .. }
+            if code == "attachment_access_state_stale"
+    )
+}
+
+/// Returns `true` for `409 attachment_document_changed`.
+#[must_use]
+pub fn is_attachment_document_changed(err: &SyncError) -> bool {
+    matches!(
+        err,
+        SyncError::HttpStatus { status: 409, code: Some(code), .. }
+            if code == "attachment_document_changed"
+    )
+}
+
+/// Returns `true` when a carried bind refusal is a client-side `400`/`403`/`404`/`409`
+/// other than `access_state_stale` or `document_changed` (retry once without `documentSync`).
+#[must_use]
+pub fn is_refused_carried_bind(err: &SyncError) -> bool {
+    !is_attachment_access_state_stale(err)
+        && !is_attachment_document_changed(err)
+        && matches!(
+            err,
+            SyncError::HttpStatus {
+                status: 400 | 403 | 404 | 409,
+                ..
+            }
+        )
+}

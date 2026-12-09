@@ -1,0 +1,390 @@
+//! Lane execution, realtime-effect dispatch, and signed container restoration
+//! destination verification for [`super::coordinator::SyncEngine`].
+
+use serde_json::Value;
+use tearleads_client::ports::{
+    BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort, WebSocketPort,
+};
+use tearleads_client::repos::containers::get_container;
+use tearleads_client::repos::documents::{
+    find_document_by_server_id, list_document_container_links,
+};
+use tearleads_client::repos::watermarks::get_document_lane_revalidation;
+use tearleads_client::subsystems::containers::ReconnectRefreshOutcome;
+use tearleads_client::sync::pauses::organization_sync_pauses_unreadable;
+
+use crate::blobs::BlobStorePort;
+
+use super::SyncError;
+use super::auth::{
+    AuthenticateOptions, AuthenticatedSession, authenticate_with_signing_key, logout_session,
+};
+use super::containers::{crawl_container_document_lane, crawl_container_parent_lane};
+use super::coordinator::SyncEngine;
+use super::coordinator_lanes::{AdmittedLane, SyncLaneKind};
+use super::coordinator_types::{
+    ContainerRestorationVerification, SyncEngineDeps, SyncLaneExecutor, load_interest_nodes,
+};
+use super::principal_sync::{
+    PrincipalPolicySyncOutcome, PrincipalPolicySyncRequest, sync_principal_policy,
+};
+use super::projections::{
+    ContainerBundleVerificationContext, VerifiedContainerManifestSummary,
+    query_container_writer_projections, verify_container_manifest_bundle,
+};
+use super::projections_wire::DecodedContainerProjectionItem;
+use super::realtime::RealtimeEffects;
+
+impl SyncEngine {
+    /// Authenticates via ML-DSA-87 challenge-response and binds the session.
+    ///
+    /// # Errors
+    /// Returns [`SyncError`] on auth failure or actor mismatch.
+    pub fn authenticate<S, H, W, B, C, K, R>(
+        &mut self,
+        deps: &mut SyncEngineDeps<'_, S, H, W, B, C, K, R>,
+        signing_public_key: &[u8],
+        signing_secret_key: &[u8],
+        options: &AuthenticateOptions<'_>,
+    ) -> Result<AuthenticatedSession, SyncError>
+    where
+        S: StoragePort + ?Sized,
+        H: HttpPort + ?Sized,
+        W: WebSocketPort + ?Sized,
+        B: BlobStorePort + ?Sized,
+        C: BulkCryptoPort + ?Sized,
+        K: ClockPort + ?Sized,
+        R: RngPort + ?Sized,
+    {
+        let mut client = self.http_client(deps.http, deps.clock)?;
+        let authed = authenticate_with_signing_key(
+            &mut client,
+            deps.rng,
+            signing_public_key,
+            signing_secret_key,
+            options,
+        )?;
+        self.replace_session(client.session().cloned());
+        Ok(authed)
+    }
+
+    /// Logs out and stops the realtime connection.
+    ///
+    /// # Errors
+    /// Returns [`SyncError`] if server logout fails (local session is still cleared).
+    pub fn logout<S, H, W, B, C, K, R>(
+        &mut self,
+        deps: &mut SyncEngineDeps<'_, S, H, W, B, C, K, R>,
+    ) -> Result<(), SyncError>
+    where
+        S: StoragePort + ?Sized,
+        H: HttpPort + ?Sized,
+        W: WebSocketPort + ?Sized,
+        B: BlobStorePort + ?Sized,
+        C: BulkCryptoPort + ?Sized,
+        K: ClockPort + ?Sized,
+        R: RngPort + ?Sized,
+    {
+        self.realtime_mut().stop(deps.ws);
+        self.scheduler_mut().dispose();
+        let mut client = self.http_client(deps.http, deps.clock)?;
+        let res = logout_session(&mut client);
+        self.replace_session(None);
+        res
+    }
+
+    /// Synchronizes and monotonically checkpoints a principal policy bundle.
+    ///
+    /// # Errors
+    /// Returns [`SyncError`] on HTTP, verification, or rollback failure.
+    pub fn sync_principal<S, H, W, B, C, K, R>(
+        &mut self,
+        deps: &mut SyncEngineDeps<'_, S, H, W, B, C, K, R>,
+        req: &PrincipalPolicySyncRequest<'_>,
+    ) -> Result<PrincipalPolicySyncOutcome, SyncError>
+    where
+        S: StoragePort + ?Sized,
+        H: HttpPort + ?Sized,
+        W: WebSocketPort + ?Sized,
+        B: BlobStorePort + ?Sized,
+        C: BulkCryptoPort + ?Sized,
+        K: ClockPort + ?Sized,
+        R: RngPort + ?Sized,
+    {
+        let mut client = self.http_client(deps.http, deps.clock)?;
+        sync_principal_policy(deps.storage, &mut client, req)
+    }
+
+    /// Verifies a container's signed writer projection before clearing a
+    /// multi-generation restoration fence (`ContainerTombstoneRecovery.tla`).
+    ///
+    /// # Errors
+    /// Returns [`SyncError`] if the projection is missing, refused, or fails ML-DSA-87 checks.
+    pub fn verify_container_restoration_destination<S, H, W, B, C, K, R>(
+        &mut self,
+        deps: &mut SyncEngineDeps<'_, S, H, W, B, C, K, R>,
+        container_id: &str,
+        verification: &ContainerRestorationVerification<'_>,
+    ) -> Result<VerifiedContainerManifestSummary, SyncError>
+    where
+        S: StoragePort + ?Sized,
+        H: HttpPort + ?Sized,
+        W: WebSocketPort + ?Sized,
+        B: BlobStorePort + ?Sized,
+        C: BulkCryptoPort + ?Sized,
+        K: ClockPort + ?Sized,
+        R: RngPort + ?Sized,
+    {
+        let mut client = self.http_client(deps.http, deps.clock)?;
+        let batch = query_container_writer_projections(
+            &mut client,
+            &[container_id.to_owned()],
+            false,
+            self.held_citations_mut(),
+        )?;
+        let Some(DecodedContainerProjectionItem::Projection { projection, .. }) =
+            batch.results.into_iter().next()
+        else {
+            return Err(SyncError::Crypto(format!(
+                "container {container_id} restoration destination projection unavailable"
+            )));
+        };
+        let leaf_bundle = projection
+            .get("path")
+            .and_then(Value::as_array)
+            .and_then(|arr| arr.last())
+            .or_else(|| {
+                projection
+                    .get("containerKeks")
+                    .and_then(Value::as_array)
+                    .and_then(|arr| arr.last())
+                    .and_then(|lvl| lvl.get("containerManifestHistory"))
+                    .and_then(Value::as_array)
+                    .and_then(|hist| hist.last())
+            });
+        let Some(bundle) = leaf_bundle else {
+            return Err(SyncError::Crypto(format!(
+                "container {container_id} writer projection missing leaf manifest bundle"
+            )));
+        };
+        let ctx = ContainerBundleVerificationContext {
+            bundle,
+            signer_public_key: verification.signer_public_key,
+            previous_manifest: verification.previous_manifest,
+            previous_container_path: verification.previous_container_path,
+            parent_container_path: verification.parent_container_path,
+            destination_parent_container_path: verification.destination_parent_container_path,
+            principal_policies: verification.principal_policies,
+            persist_checkpoint: verification.persist_checkpoint,
+            now_iso: verification.now_iso,
+        };
+        let summary = verify_container_manifest_bundle(deps.storage, &ctx)?;
+        if summary.container_id != container_id {
+            return Err(SyncError::Crypto(
+                "verified restoration manifest containerId mismatch".to_owned(),
+            ));
+        }
+        Ok(summary)
+    }
+
+    pub(super) fn execute_admitted_lane<S, H, W, B, C, K, R, E>(
+        &mut self,
+        deps: &mut SyncEngineDeps<'_, S, H, W, B, C, K, R>,
+        executor: &mut E,
+        admitted: &AdmittedLane,
+        now_iso: &str,
+    ) -> Result<bool, SyncError>
+    where
+        S: StoragePort + ?Sized,
+        H: HttpPort + ?Sized,
+        W: WebSocketPort + ?Sized,
+        B: BlobStorePort + ?Sized,
+        C: BulkCryptoPort + ?Sized,
+        K: ClockPort + ?Sized,
+        R: RngPort + ?Sized,
+        E: SyncLaneExecutor<S, H, B, C, K, R> + ?Sized,
+    {
+        match &admitted.kind {
+            SyncLaneKind::ContainerParent { parent_id } => {
+                self.execute_parent_lane(deps, parent_id.as_deref(), now_iso)
+            }
+            SyncLaneKind::ContainerDocuments { container_id } => {
+                self.execute_document_lane(deps, container_id, now_iso)
+            }
+            SyncLaneKind::DocumentSync {
+                local_id,
+                document_id,
+            } => {
+                if self.is_document_org_blocked(deps.storage, document_id)? {
+                    return Ok(false);
+                }
+                let app_kind = self.config().app_kind.clone();
+                let mut client = self.http_client(deps.http, deps.clock)?;
+                executor.sync_document(
+                    deps.storage,
+                    &mut client,
+                    deps.crypto,
+                    deps.rng,
+                    self.held_citations_mut(),
+                    &app_kind,
+                    local_id,
+                    document_id,
+                    now_iso,
+                )?;
+                Ok(true)
+            }
+            SyncLaneKind::AttachmentSync {
+                local_id,
+                document_id,
+            } => {
+                if self.is_document_org_blocked(deps.storage, document_id)? {
+                    return Ok(false);
+                }
+                let mut client = self.http_client(deps.http, deps.clock)?;
+                executor.sync_attachments(
+                    deps.storage,
+                    &mut client,
+                    deps.blob_store,
+                    deps.crypto,
+                    deps.rng,
+                    self.held_citations_mut(),
+                    local_id,
+                    document_id,
+                    now_iso,
+                )?;
+                Ok(true)
+            }
+        }
+    }
+
+    fn execute_parent_lane<S, H, W, B, C, K, R>(
+        &mut self,
+        deps: &mut SyncEngineDeps<'_, S, H, W, B, C, K, R>,
+        parent_id: Option<&str>,
+        now_iso: &str,
+    ) -> Result<bool, SyncError>
+    where
+        S: StoragePort + ?Sized,
+        H: HttpPort + ?Sized,
+        W: WebSocketPort + ?Sized,
+        B: BlobStorePort + ?Sized,
+        C: BulkCryptoPort + ?Sized,
+        K: ClockPort + ?Sized,
+        R: RngPort + ?Sized,
+    {
+        if let Some(pid) = parent_id
+            && let Some(c) = get_container(deps.storage, pid)?
+            && self.is_organization_sync_blocked(&c.organization_id)
+        {
+            return Ok(false);
+        }
+        let rev = self.next_revalidation_revision();
+        self.realtime_mut().record_reconnect_crawl_started();
+        let mut client = self.http_client(deps.http, deps.clock)?;
+        let outcome =
+            crawl_container_parent_lane(deps.storage, &mut client, parent_id, &rev, now_iso)?;
+        for cid in &outcome.hydrated_container_ids {
+            self.request_document_lane_crawl(cid.clone());
+        }
+        if parent_id.is_none() {
+            let complete = outcome.lane_failure.is_none();
+            let refresh_out = if complete {
+                ReconnectRefreshOutcome::Complete
+            } else {
+                ReconnectRefreshOutcome::Retry
+            };
+            self.realtime_mut()
+                .record_reconnect_crawl_finished(refresh_out, complete);
+        }
+        let nodes = load_interest_nodes(deps.storage)?;
+        let ready = self.is_tree_ready();
+        let _ = self.realtime_mut().sync_interest(deps.ws, &nodes, ready);
+        Ok(true)
+    }
+
+    fn execute_document_lane<S, H, W, B, C, K, R>(
+        &mut self,
+        deps: &mut SyncEngineDeps<'_, S, H, W, B, C, K, R>,
+        container_id: &str,
+        now_iso: &str,
+    ) -> Result<bool, SyncError>
+    where
+        S: StoragePort + ?Sized,
+        H: HttpPort + ?Sized,
+        W: WebSocketPort + ?Sized,
+        B: BlobStorePort + ?Sized,
+        C: BulkCryptoPort + ?Sized,
+        K: ClockPort + ?Sized,
+        R: RngPort + ?Sized,
+    {
+        if let Some(c) = get_container(deps.storage, container_id)?
+            && self.is_organization_sync_blocked(&c.organization_id)
+        {
+            return Ok(false);
+        }
+        let rev =
+            get_document_lane_revalidation(deps.storage, container_id)?.map(|row| row.revision);
+        let app_kind = self.config().app_kind.clone();
+        let mut client = self.http_client(deps.http, deps.clock)?;
+        let outcome = crawl_container_document_lane(
+            deps.storage,
+            &mut client,
+            container_id,
+            &app_kind,
+            rev.as_deref(),
+            now_iso,
+        )?;
+        for doc_id in outcome.discovered_document_ids {
+            if let Some(doc) = find_document_by_server_id(deps.storage, &app_kind, &doc_id)? {
+                self.request_document_sync(doc.local_id, doc_id);
+            }
+        }
+        Ok(true)
+    }
+
+    pub(super) fn apply_realtime_effects<S: StoragePort + ?Sized>(
+        &mut self,
+        storage: &mut S,
+        effects: &RealtimeEffects,
+    ) -> Result<(), SyncError> {
+        if effects.crawl_root_lane {
+            self.request_container_crawl(None);
+        }
+        if !effects.evict_writer_projection_container_ids.is_empty() {
+            let citations = self.held_citations_mut();
+            citations.bundles.clear();
+            citations.kek_levels.clear();
+        }
+        for cid in &effects.reconcile_container_ids {
+            self.request_container_crawl(Some(cid.clone()));
+            self.request_document_lane_crawl(cid.clone());
+        }
+        let app_kind = self.config().app_kind.clone();
+        for doc_id in &effects.sync_document_ids {
+            if let Some(doc) = find_document_by_server_id(storage, &app_kind, doc_id)? {
+                self.request_document_sync(doc.local_id, doc_id.clone());
+            }
+        }
+        self.record_purge_hints(&effects.purge_hint_document_ids);
+        Ok(())
+    }
+
+    fn is_document_org_blocked<S: StoragePort + ?Sized>(
+        &self,
+        storage: &mut S,
+        document_id: &str,
+    ) -> Result<bool, SyncError> {
+        if organization_sync_pauses_unreadable(self.pause_read_state()) {
+            return Ok(true);
+        }
+        let links = list_document_container_links(storage, document_id)?;
+        for cid in links {
+            if let Some(c) = get_container(storage, &cid)?
+                && self.is_organization_sync_blocked(&c.organization_id)
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+}
