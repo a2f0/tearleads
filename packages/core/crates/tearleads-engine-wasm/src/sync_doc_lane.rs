@@ -19,6 +19,7 @@ use crate::host_bridge::{EngineHostCallbacks, FixedClock, HostStoragePort, forma
 use crate::sync_effects::{DocumentLanePageState, PendingHttpOp, StepHttpPort};
 use crate::sync_lanes::LaneStartOutcome;
 use crate::sync_runtime::WasmSyncRuntime;
+use crate::sync_state::DriverEvent;
 
 impl WasmSyncRuntime {
     pub(crate) fn start_document_lane<H: EngineHostCallbacks>(
@@ -70,19 +71,22 @@ impl WasmSyncRuntime {
             watermark.as_ref(),
             revalidation_revision.as_deref(),
         )?;
-        let request_id = self.alloc_request_id();
-        self.pending_http = Some(PendingHttpOp::DocumentLanePage(Box::new(
-            DocumentLanePageState {
-                request_id,
-                admitted_key: admitted.key.clone(),
-                admitted_token: admitted.token,
-                container_id: container_id.to_owned(),
-                lane_id,
-                watermark,
-                revalidation_revision,
-                outcome: DocumentLaneCrawlOutcome::default(),
-            },
-        )));
+        let request_id = self.driver.alloc_request_id();
+        self.driver.transition(
+            DriverEvent::StartHttp(PendingHttpOp::DocumentLanePage(Box::new(
+                DocumentLanePageState {
+                    request_id,
+                    admitted_key: admitted.key.clone(),
+                    admitted_token: admitted.token,
+                    container_id: container_id.to_owned(),
+                    lane_id,
+                    watermark,
+                    revalidation_revision,
+                    outcome: DocumentLaneCrawlOutcome::default(),
+                },
+            ))),
+            effects,
+        );
         effects.push(HostEffect::SendHttp {
             request_id,
             request,
@@ -134,17 +138,20 @@ impl WasmSyncRuntime {
         mut page: DocumentLanePageState,
         response: Result<HttpResponse, PortError>,
         effects: &mut Vec<HostEffect>,
-    ) -> Result<(), (&'static str, String)> {
+    ) {
         let now_ms = host.now_ms();
         let now_iso = format_epoch_ms_iso(now_ms);
         let app_kind = self.engine.config().app_kind.clone();
         let mut storage = HostStoragePort::new(host);
         let clock = FixedClock(now_ms);
         let mut http = StepHttpPort::replay(response);
-        let mut client = self
-            .engine
-            .http_client(&mut http, &clock)
-            .map_err(|e| ("sync_error", e.to_string()))?;
+        let mut client = match self.engine.http_client(&mut http, &clock) {
+            Ok(c) => c,
+            Err(err) => {
+                self.fail_document_lane(&page, now_ms, &err);
+                return;
+            }
+        };
         let step_res = step_container_document_lane_page(
             &mut storage,
             &mut client,
@@ -163,18 +170,28 @@ impl WasmSyncRuntime {
                 effects.push(HostEffect::InvalidateSlices {
                     slice_keys: vec!["documents".to_owned()],
                 });
-                let request = self.capture_document_lane_request(
+                let request = match self.capture_document_lane_request(
                     host,
                     now_ms,
                     &page.container_id,
                     &page.lane_id,
                     step.next_watermark.as_ref(),
                     page.revalidation_revision.as_deref(),
-                )?;
-                page.request_id = self.alloc_request_id();
+                ) {
+                    Ok(req) => req,
+                    Err((code, msg)) => {
+                        let err = SyncError::Protocol(format!("{code}: {msg}"));
+                        self.fail_document_lane(&page, now_ms, &err);
+                        return;
+                    }
+                };
+                page.request_id = self.driver.alloc_request_id();
                 page.watermark = step.next_watermark;
                 let request_id = page.request_id;
-                self.pending_http = Some(PendingHttpOp::DocumentLanePage(Box::new(page)));
+                self.driver.transition(
+                    DriverEvent::StartHttp(PendingHttpOp::DocumentLanePage(Box::new(page))),
+                    effects,
+                );
                 effects.push(HostEffect::SendHttp {
                     request_id,
                     request,
@@ -184,14 +201,7 @@ impl WasmSyncRuntime {
                 let err = SyncError::Protocol(format!(
                     "document lane crawl exceeded {MAX_LANE_CRAWL_PAGES} pages"
                 ));
-                self.engine
-                    .record_lane_refusal(&page.admitted_key, Some(classify_sync_error(&err)));
-                self.engine.scheduler_mut().settle_failure(
-                    &page.admitted_key,
-                    page.admitted_token,
-                    now_ms,
-                    true,
-                );
+                self.fail_document_lane(&page, now_ms, &err);
             }
             Ok(_) => {
                 for doc_id in &page.outcome.discovered_document_ids {
@@ -210,20 +220,18 @@ impl WasmSyncRuntime {
                     .settle_success(&page.admitted_key, page.admitted_token);
                 self.engine.record_lane_refusal(&page.admitted_key, None);
             }
-            Err(err) => {
-                self.engine
-                    .record_lane_refusal(&page.admitted_key, Some(classify_sync_error(&err)));
-                self.engine.scheduler_mut().settle_failure(
-                    &page.admitted_key,
-                    page.admitted_token,
-                    now_ms,
-                    true,
-                );
-                if let Some(next_at) = self.engine.scheduler().next_wakeup_ms() {
-                    self.schedule_timer(next_at.saturating_sub(now_ms), effects);
-                }
-            }
+            Err(err) => self.fail_document_lane(&page, now_ms, &err),
         }
-        Ok(())
+    }
+
+    fn fail_document_lane(&mut self, page: &DocumentLanePageState, now_ms: u64, err: &SyncError) {
+        self.engine
+            .record_lane_refusal(&page.admitted_key, Some(classify_sync_error(err)));
+        self.engine.scheduler_mut().settle_failure(
+            &page.admitted_key,
+            page.admitted_token,
+            now_ms,
+            true,
+        );
     }
 }

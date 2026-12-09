@@ -1,6 +1,5 @@
-//! Target-neutral realtime WebSocket controller over [`WebSocketPort`]
-//! enforcing `ContainerInterest.tla`, `RestartProbeConvergence.tla`, and
-//! `CatchUpCoordination.tla`.
+//! Target-neutral realtime WebSocket controller enforcing
+//! `ContainerInterest.tla`, `RestartProbeConvergence.tla`, and `CatchUpCoordination.tla`.
 
 use std::collections::BTreeSet;
 
@@ -25,9 +24,8 @@ use super::ws_codec::{
     MAX_WS_KNOWN_CONTAINERS, WsServerMessage, build_events_ws_url, resolve_ws_ticket,
 };
 
-/// Stateful realtime WebSocket controller driving ticket auth, prioritized
-/// container-interest declaration, acknowledgement barriers, catch-up vouching,
-/// reconnect refresh backoff, and hint routing.
+/// Stateful realtime WebSocket controller driving ticket auth, interest barriers,
+/// catch-up vouching, reconnect refresh backoff, and hint routing.
 #[derive(Debug, Clone)]
 pub struct RealtimeController {
     state: RealtimeConnectionState,
@@ -75,10 +73,7 @@ impl RealtimeController {
         &self.state
     }
 
-    /// Current `CatchUpCoordination` state (`Acknowledged`, `CrawlSettled`, and
-    /// `Stopped` are driven automatically; hosts drive `AlreadyOwed`, `Opened`,
-    /// `Listed`, `PendingDiscovery`, `TurnOverdue`, and `TurnTaken` via
-    /// [`Self::record_catch_up_event`]).
+    /// Current `CatchUpCoordination` state (drive turns via [`Self::record_catch_up_event`]).
     #[must_use]
     pub const fn catch_up_state(&self) -> &CatchUpState {
         &self.catch_up
@@ -99,6 +94,12 @@ impl RealtimeController {
     #[must_use]
     pub const fn reconnect_refresh_state(&self) -> ReconnectRefreshState {
         self.reconnect.refresh
+    }
+
+    /// Earliest reconnect-refresh backoff deadline, if any.
+    #[must_use]
+    pub const fn next_reconnect_refresh_at_ms(&self) -> Option<u64> {
+        self.reconnect.next_retry_at_ms()
     }
 
     /// Current `TreeCatchUpStatus`.
@@ -196,9 +197,7 @@ impl RealtimeController {
         }
     }
 
-    /// Handles socket opening. Waits for `tree_ready == true` before sending the
-    /// initial `known_containers` barrier (`RestartProbeConvergence.tla`).
-    ///
+    /// Handles socket opening; waits for `tree_ready` before `known_containers`.
     /// # Errors
     /// Returns [`SyncError`] if sending the initial declaration frame fails.
     pub fn on_socket_open<W: WebSocketPort + ?Sized>(

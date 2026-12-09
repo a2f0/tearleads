@@ -474,6 +474,8 @@ class CoLocatedRustEngineWorkerHostImpl
             ownedBlobs,
             scopeKey,
           );
+        } else {
+          this.syncRunner.reportError(error);
         }
       }
     });

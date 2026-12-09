@@ -117,7 +117,7 @@ pub(crate) fn cmd_sync_step<H: EngineHostCallbacks>(
     host: &H,
     state: &mut WasmEngineState,
 ) -> Result<Value, (&'static str, String)> {
-    require_sync(state)?.step(host)
+    Ok(require_sync(state)?.step(host))
 }
 
 pub(crate) fn cmd_sync_http_response<H: EngineHostCallbacks>(
@@ -127,7 +127,7 @@ pub(crate) fn cmd_sync_http_response<H: EngineHostCallbacks>(
 ) -> Result<Value, (&'static str, String)> {
     let request_id = req_u64(params, "requestId")?;
     let response = decode_http_response(params)?;
-    require_sync(state)?.deliver_http(host, request_id, Ok(response))
+    Ok(require_sync(state)?.deliver_http(host, request_id, Ok(response)))
 }
 
 pub(crate) fn cmd_sync_http_error<H: EngineHostCallbacks>(
@@ -137,7 +137,7 @@ pub(crate) fn cmd_sync_http_error<H: EngineHostCallbacks>(
 ) -> Result<Value, (&'static str, String)> {
     let request_id = req_u64(params, "requestId")?;
     let message = req_str(params, "message")?.to_owned();
-    require_sync(state)?.deliver_http(host, request_id, Err(PortError::Io(message)))
+    Ok(require_sync(state)?.deliver_http(host, request_id, Err(PortError::Io(message))))
 }
 
 pub(crate) fn cmd_sync_ws_open<H: EngineHostCallbacks>(
@@ -186,7 +186,7 @@ pub(crate) fn cmd_sync_timer<H: EngineHostCallbacks>(
     params: &Value,
 ) -> Result<Value, (&'static str, String)> {
     let timer_id = req_u64(params, "timerId")?;
-    require_sync(state)?.on_timer(host, timer_id)
+    Ok(require_sync(state)?.on_timer(host, timer_id))
 }
 
 pub(crate) fn cmd_sync_logout<H: EngineHostCallbacks>(

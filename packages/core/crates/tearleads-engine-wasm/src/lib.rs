@@ -23,6 +23,7 @@ mod sync_doc_lane;
 mod sync_effects;
 mod sync_lanes;
 mod sync_runtime;
+mod sync_state;
 #[cfg(target_arch = "wasm32")]
 mod wasm_abi;
 

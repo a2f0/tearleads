@@ -27,6 +27,10 @@ impl NativeCallbackHost {
             rng_counter: Cell::new(1),
         })
     }
+
+    pub(crate) fn advance_ms(&self, delta_ms: u64) {
+        self.now_ms.set(self.now_ms.get().saturating_add(delta_ms));
+    }
 }
 
 impl EngineHostCallbacks for NativeCallbackHost {

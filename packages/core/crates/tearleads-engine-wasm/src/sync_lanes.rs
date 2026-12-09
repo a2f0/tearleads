@@ -23,6 +23,7 @@ use crate::host_bridge::{
 };
 use crate::sync_effects::{EffectWebSocketPort, ParentLanePageState, PendingHttpOp, StepHttpPort};
 use crate::sync_runtime::WasmSyncRuntime;
+use crate::sync_state::DriverEvent;
 
 pub(crate) enum LaneStartOutcome {
     PendingHttp,
@@ -35,16 +36,31 @@ impl WasmSyncRuntime {
         host: &H,
         now_ms: u64,
         effects: &mut Vec<HostEffect>,
-    ) -> Result<(), (&'static str, String)> {
+    ) {
         loop {
             let Some(admitted) = self.engine.scheduler_mut().admit_next(now_ms) else {
-                return Ok(());
+                return;
             };
-            match self.start_admitted_lane(host, now_ms, &admitted, effects)? {
-                LaneStartOutcome::PendingHttp => return Ok(()),
-                LaneStartOutcome::Settled => {}
+            let outcome = match self.start_admitted_lane(host, now_ms, &admitted, effects) {
+                Ok(outcome) => outcome,
+                Err((code, msg)) => {
+                    let err = SyncError::Protocol(format!("{code}: {msg}"));
+                    self.fail_admitted_lane(&admitted, now_ms, &err);
+                    LaneStartOutcome::Settled
+                }
+            };
+            if matches!(outcome, LaneStartOutcome::PendingHttp) {
+                return;
             }
         }
+    }
+
+    fn fail_admitted_lane(&mut self, admitted: &AdmittedLane, now_ms: u64, err: &SyncError) {
+        self.engine
+            .record_lane_refusal(&admitted.key, Some(classify_sync_error(err)));
+        self.engine
+            .scheduler_mut()
+            .settle_failure(&admitted.key, admitted.token, now_ms, true);
     }
 
     fn start_admitted_lane<H: EngineHostCallbacks>(
@@ -140,9 +156,6 @@ impl WasmSyncRuntime {
         let mut rng = HostRng::new(host);
         let revalidation_revision = SyncEngine::next_revalidation_revision(&mut rng)
             .map_err(|e| ("rng_error", e.to_string()))?;
-        let root_crawl_id = parent_id
-            .is_none()
-            .then(|| self.engine.realtime_mut().record_reconnect_crawl_started());
 
         let request = self.capture_parent_lane_request(
             host,
@@ -152,20 +165,26 @@ impl WasmSyncRuntime {
             watermark.as_ref(),
             &revalidation_revision,
         )?;
-        let request_id = self.alloc_request_id();
-        self.pending_http = Some(PendingHttpOp::ParentLanePage(Box::new(
-            ParentLanePageState {
-                request_id,
-                admitted_key: admitted.key.clone(),
-                admitted_token: admitted.token,
-                parent_id: parent_id.map(str::to_owned),
-                lane_id,
-                watermark,
-                revalidation_revision,
-                root_crawl_id,
-                outcome: ParentLaneCrawlOutcome::default(),
-            },
-        )));
+        let root_crawl_id = parent_id
+            .is_none()
+            .then(|| self.engine.realtime_mut().record_reconnect_crawl_started());
+        let request_id = self.driver.alloc_request_id();
+        self.driver.transition(
+            DriverEvent::StartHttp(PendingHttpOp::ParentLanePage(Box::new(
+                ParentLanePageState {
+                    request_id,
+                    admitted_key: admitted.key.clone(),
+                    admitted_token: admitted.token,
+                    parent_id: parent_id.map(str::to_owned),
+                    lane_id,
+                    watermark,
+                    revalidation_revision,
+                    root_crawl_id,
+                    outcome: ParentLaneCrawlOutcome::default(),
+                },
+            ))),
+            effects,
+        );
         effects.push(HostEffect::SendHttp {
             request_id,
             request,
@@ -216,16 +235,19 @@ impl WasmSyncRuntime {
         mut page: ParentLanePageState,
         response: Result<HttpResponse, PortError>,
         effects: &mut Vec<HostEffect>,
-    ) -> Result<(), (&'static str, String)> {
+    ) {
         let now_ms = host.now_ms();
         let now_iso = format_epoch_ms_iso(now_ms);
         let mut storage = HostStoragePort::new(host);
         let clock = FixedClock(now_ms);
         let mut http = StepHttpPort::replay(response);
-        let mut client = self
-            .engine
-            .http_client(&mut http, &clock)
-            .map_err(|e| ("sync_error", e.to_string()))?;
+        let mut client = match self.engine.http_client(&mut http, &clock) {
+            Ok(c) => c,
+            Err(err) => {
+                self.fail_parent_lane(&page, now_ms, &err);
+                return;
+            }
+        };
         let step_res = step_container_parent_lane_page(
             &mut storage,
             &mut client,
@@ -243,18 +265,28 @@ impl WasmSyncRuntime {
                 effects.push(HostEffect::InvalidateSlices {
                     slice_keys: vec!["containers".to_owned()],
                 });
-                let request = self.capture_parent_lane_request(
+                let request = match self.capture_parent_lane_request(
                     host,
                     now_ms,
                     page.parent_id.as_deref(),
                     &page.lane_id,
                     step.next_watermark.as_ref(),
                     &page.revalidation_revision,
-                )?;
-                page.request_id = self.alloc_request_id();
+                ) {
+                    Ok(req) => req,
+                    Err((code, msg)) => {
+                        let err = SyncError::Protocol(format!("{code}: {msg}"));
+                        self.fail_parent_lane(&page, now_ms, &err);
+                        return;
+                    }
+                };
+                page.request_id = self.driver.alloc_request_id();
                 page.watermark = step.next_watermark;
                 let request_id = page.request_id;
-                self.pending_http = Some(PendingHttpOp::ParentLanePage(Box::new(page)));
+                self.driver.transition(
+                    DriverEvent::StartHttp(PendingHttpOp::ParentLanePage(Box::new(page))),
+                    effects,
+                );
                 effects.push(HostEffect::SendHttp {
                     request_id,
                     request,
@@ -264,12 +296,11 @@ impl WasmSyncRuntime {
                 let err = SyncError::Protocol(format!(
                     "parent lane crawl exceeded {MAX_LANE_CRAWL_PAGES} pages"
                 ));
-                self.fail_parent_lane(&page, now_ms, &err, effects);
+                self.fail_parent_lane(&page, now_ms, &err);
             }
             Ok(_) => self.complete_parent_lane(host, &page, now_ms, effects),
-            Err(err) => self.fail_parent_lane(&page, now_ms, &err, effects),
+            Err(err) => self.fail_parent_lane(&page, now_ms, &err),
         }
-        Ok(())
     }
 
     fn complete_parent_lane<H: EngineHostCallbacks>(
@@ -300,7 +331,7 @@ impl WasmSyncRuntime {
             );
         }
         let mut storage = HostStoragePort::new(host);
-        let mut ws = EffectWebSocketPort::new(self.ws_state);
+        let mut ws = EffectWebSocketPort::new(self.driver.ws_state());
         if page.root_crawl_id.is_some()
             && page.outcome.lane_failure.is_none()
             && !self.engine.is_tree_ready()
@@ -327,7 +358,8 @@ impl WasmSyncRuntime {
                 .sync_interest(&mut ws, &nodes, ready);
         }
         let (ws_state, ws_effects) = ws.into_parts();
-        self.ws_state = ws_state;
+        self.driver
+            .transition(DriverEvent::WsStateChanged(ws_state), effects);
         effects.extend(ws_effects);
         effects.push(HostEffect::InvalidateSlices {
             slice_keys: vec!["containers".to_owned()],
@@ -338,13 +370,7 @@ impl WasmSyncRuntime {
         self.engine.record_lane_refusal(&page.admitted_key, None);
     }
 
-    fn fail_parent_lane(
-        &mut self,
-        page: &ParentLanePageState,
-        now_ms: u64,
-        err: &SyncError,
-        effects: &mut Vec<HostEffect>,
-    ) {
+    fn fail_parent_lane(&mut self, page: &ParentLanePageState, now_ms: u64, err: &SyncError) {
         if let Some(crawl_id) = page.root_crawl_id {
             self.engine.realtime_mut().record_reconnect_crawl_finished(
                 crawl_id,
@@ -361,8 +387,5 @@ impl WasmSyncRuntime {
             now_ms,
             true,
         );
-        if let Some(next_at) = self.engine.scheduler().next_wakeup_ms() {
-            self.schedule_timer(next_at.saturating_sub(now_ms), effects);
-        }
     }
 }

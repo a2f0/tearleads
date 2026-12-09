@@ -37,6 +37,7 @@ export interface CoLocatedSyncNetworkOptions {
   readonly clearTimeoutImpl?: (id: ReturnType<typeof setTimeout>) => void;
   readonly onInvalidateSlices?: (sliceKeys: ReadonlyArray<string>) => void;
   readonly onSyncStatus?: (status: EngineWasmSyncStatus) => void;
+  readonly onSyncError?: (error: Error) => void;
 }
 
 export interface CoLocatedRustSyncRunnerHost {
@@ -159,6 +160,7 @@ export class CoLocatedRustSyncEffectRunner {
   private readonly onSyncStatus:
     | ((status: EngineWasmSyncStatus) => void)
     | undefined;
+  private readonly onSyncError: ((error: Error) => void) | undefined;
 
   private generation = 0;
   private wsGeneration = 0;
@@ -178,6 +180,21 @@ export class CoLocatedRustSyncEffectRunner {
       options.clearTimeoutImpl ?? ((id) => clearTimeout(id));
     this.onInvalidateSlices = options.onInvalidateSlices;
     this.onSyncStatus = options.onSyncStatus;
+    this.onSyncError = options.onSyncError;
+  }
+
+  reportError(error: unknown): void {
+    if (!this.onSyncError) {
+      return;
+    }
+    this.onSyncError(error instanceof Error ? error : new Error(String(error)));
+  }
+
+  abortInFlightFetches(): void {
+    for (const controller of this.inFlightControllers.values()) {
+      controller.abort();
+    }
+    this.inFlightControllers.clear();
   }
 
   applyStatus(status: EngineWasmSyncStatus): void {
@@ -198,10 +215,7 @@ export class CoLocatedRustSyncEffectRunner {
   stop(): void {
     this.generation += 1;
     this.wsGeneration += 1;
-    for (const controller of this.inFlightControllers.values()) {
-      controller.abort();
-    }
-    this.inFlightControllers.clear();
+    this.abortInFlightFetches();
     for (const handle of this.timers.values()) {
       this.clearTimeoutImpl(handle);
     }
@@ -320,6 +334,11 @@ export class CoLocatedRustSyncEffectRunner {
         return;
       }
       if (typeof event.data !== "string") {
+        // Tearleads server-events WebSocket protocol is UTF-8 JSON text-only.
+        this.reportError(
+          new Error("Unexpected binary frame on server-events WebSocket"),
+        );
+        this.closeActiveSocket(1003, "unsupported_binary_frame");
         return;
       }
       const frameText = event.data;
@@ -443,6 +462,7 @@ export function dispatchRustSyncCommand(
     case "syncStatus":
       return { kind: "syncStatus", status: engine.syncStatus() };
     case "syncLogout": {
+      syncRunner?.abortInFlightFetches();
       const status = engine.syncLogout();
       syncRunner?.applyStatus(status);
       return { kind: "syncStatus", status };

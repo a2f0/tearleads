@@ -84,7 +84,7 @@ class MockSyncWebSocket implements CoLocatedSyncWebSocketLike {
     }
   }
 
-  emitMessage(data: string): void {
+  emitMessage(data: unknown): void {
     for (const fn of this.messageListeners) {
       fn({ data });
     }
@@ -365,6 +365,97 @@ describe("coLocatedRustSyncRunner (async fetch/WebSocket over real tearleads_eng
           s.effects.some((e) => e.type === "scheduleTimer"),
         ),
       ).toBe(true);
+    } finally {
+      host.dispose();
+    }
+  });
+
+  test("syncLogout aborts in-flight crawl fetch and unexpected binary WS frame closes with 1003", async () => {
+    const wasmBytes = new Uint8Array(await readFile(ENGINE_WASM_PATH));
+    const sockets: MockSyncWebSocket[] = [];
+    const syncErrors: Error[] = [];
+    const abortedUrls: string[] = [];
+    const fetchedUrls: string[] = [];
+    const host = createCoLocatedRustEngineWorkerHost({
+      backend: realSqliteWasmBackend,
+      nowMs: () => 1_750_000_000_000,
+      syncNetwork: {
+        createWebSocket(url) {
+          const ws = new MockSyncWebSocket(url);
+          sockets.push(ws);
+          return ws;
+        },
+        fetchImpl(url, init) {
+          fetchedUrls.push(url);
+          return new Promise<Response>((resolve, reject) => {
+            if (url.endsWith("/auth/logout")) {
+              resolve(new Response("{}", { status: 200 }));
+              return;
+            }
+            init?.signal?.addEventListener("abort", () => {
+              abortedUrls.push(url);
+              reject(new Error("aborted"));
+            });
+          });
+        },
+        onSyncError(err) {
+          syncErrors.push(err);
+        },
+      },
+      wasmModule: wasmBytes,
+    });
+    try {
+      expect(
+        (
+          await host.dispatch({
+            id: 1,
+            method: "open",
+            options: TEST_OPEN_OPTIONS,
+          })
+        ).ok,
+      ).toBe(true);
+      expect((await host.dispatch({ id: 2, method: "migrateSchema" })).ok).toBe(
+        true,
+      );
+      expect(
+        (
+          await host.dispatch({
+            config: {
+              apiOrigin: "https://api.example.test",
+              deviceId: "dev-bin",
+              userId: "user-bin",
+            },
+            id: 3,
+            method: "syncStart",
+            session: {
+              issuedAtMs: 1_750_000_000_000,
+              loginWsTicket: {
+                issuedAtMs: 1_750_000_000_000,
+                ticket: "t-bin",
+              },
+              token: "tok-bin",
+              userId: "user-bin",
+            },
+          })
+        ).ok,
+      ).toBe(true);
+      await flushAsyncTicks();
+
+      // Deliver unexpected binary WebSocket frame -> closes with 1003 and reports error.
+      sockets[0]?.emitOpen();
+      await flushAsyncTicks();
+      sockets[0]?.emitMessage(new Uint8Array([1, 2, 3]));
+      expect(sockets[0]?.closedWith?.code).toBe(1003);
+      expect(syncErrors.length).toBe(1);
+
+      // syncLogout aborts the stalled crawl fetch immediately and dispatches POST /auth/logout.
+      const loggedOut = await host.dispatch({ id: 4, method: "syncLogout" });
+      expect(loggedOut.ok).toBe(true);
+      await flushAsyncTicks();
+      expect(
+        abortedUrls.some((u) => u.includes("/containers/parent-lanes/query")),
+      ).toBe(true);
+      expect(fetchedUrls.some((u) => u.endsWith("/auth/logout"))).toBe(true);
     } finally {
       host.dispose();
     }

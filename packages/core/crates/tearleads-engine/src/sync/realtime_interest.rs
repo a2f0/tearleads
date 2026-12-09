@@ -384,6 +384,13 @@ impl ReconnectCrawlTracker {
         complete
     }
 
+    pub(super) const fn next_retry_at_ms(&self) -> Option<u64> {
+        match self.slot {
+            ReconnectCrawlSlot::Backoff { retry_at_ms } => Some(retry_at_ms),
+            ReconnectCrawlSlot::None | ReconnectCrawlSlot::Crawling { .. } => None,
+        }
+    }
+
     pub(super) fn poll_retry(&mut self, now_ms: u64) -> bool {
         if !matches!(self.slot, ReconnectCrawlSlot::Backoff { retry_at_ms } if now_ms >= retry_at_ms)
         {

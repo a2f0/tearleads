@@ -26,16 +26,21 @@ use crate::sync_effects::{
     EffectWebSocketPort, PendingHttpOp, StepHttpPort, encode_host_effects,
     load_org_pauses_from_storage,
 };
+use crate::sync_state::{DriverEvent, WasmSyncDriverState};
+
+const fn min_opt_u64(a: Option<u64>, b: Option<u64>) -> Option<u64> {
+    match (a, b) {
+        (Some(x), Some(y)) => Some(if x < y { x } else { y }),
+        (Some(x), None) | (None, Some(x)) => Some(x),
+        (None, None) => None,
+    }
+}
 
 /// Persistent per-instance step-driven sync runtime stored in `WasmEngineState`.
 #[derive(Debug)]
 pub(crate) struct WasmSyncRuntime {
     pub(crate) engine: SyncEngine,
-    pub(crate) ws_state: WebSocketState,
-    pub(crate) pending_http: Option<PendingHttpOp>,
-    next_request_id: u64,
-    next_timer_id: u64,
-    active_timer_id: Option<u64>,
+    pub(crate) driver: WasmSyncDriverState,
     pub(crate) pending_document_syncs: BTreeSet<(String, String)>,
     pub(crate) pending_attachment_syncs: BTreeSet<(String, String)>,
 }
@@ -44,11 +49,7 @@ impl WasmSyncRuntime {
     pub(crate) fn new(config: SyncEngineConfig) -> Self {
         Self {
             engine: SyncEngine::new(config),
-            ws_state: WebSocketState::Closed,
-            pending_http: None,
-            next_request_id: 1,
-            next_timer_id: 1,
-            active_timer_id: None,
+            driver: WasmSyncDriverState::new(),
             pending_document_syncs: BTreeSet::new(),
             pending_attachment_syncs: BTreeSet::new(),
         }
@@ -60,7 +61,11 @@ impl WasmSyncRuntime {
     ) -> Result<(), (&'static str, String)> {
         self.engine
             .set_session(session)
-            .map_err(|e| ("sync_error", e.to_string()))
+            .map_err(|e| ("sync_error", e.to_string()))?;
+        let mut ignored = Vec::new();
+        self.driver
+            .transition(DriverEvent::SessionUpdated, &mut ignored);
+        Ok(())
     }
 
     pub(crate) fn request_container_crawl(&mut self, parent_id: Option<String>) {
@@ -71,35 +76,10 @@ impl WasmSyncRuntime {
         self.engine.request_document_lane_crawl(container_id);
     }
 
-    pub(crate) fn alloc_request_id(&mut self) -> u64 {
-        let id = self.next_request_id;
-        self.next_request_id = self.next_request_id.saturating_add(1);
-        id
-    }
-
-    pub(crate) fn schedule_timer(&mut self, delay_ms: u64, effects: &mut Vec<HostEffect>) {
-        if let Some(prev) = self.active_timer_id.take() {
-            effects.push(HostEffect::CancelTimer { timer_id: prev });
-        }
-        let timer_id = self.next_timer_id;
-        self.next_timer_id = self.next_timer_id.saturating_add(1);
-        self.active_timer_id = Some(timer_id);
-        effects.push(HostEffect::ScheduleTimer { timer_id, delay_ms });
-    }
-
-    fn cancel_active_timer(&mut self, effects: &mut Vec<HostEffect>) {
-        if let Some(prev) = self.active_timer_id.take() {
-            effects.push(HostEffect::CancelTimer { timer_id: prev });
-        }
-    }
-
-    pub(crate) fn step<H: EngineHostCallbacks>(
-        &mut self,
-        host: &H,
-    ) -> Result<Value, (&'static str, String)> {
+    pub(crate) fn step<H: EngineHostCallbacks>(&mut self, host: &H) -> Value {
         let mut effects = Vec::new();
-        self.pump_effects(host, &mut effects)?;
-        Ok(self.status_json(&effects))
+        self.pump_effects(host, &mut effects);
+        self.status_json(&effects)
     }
 
     pub(crate) fn on_ws_open<H: EngineHostCallbacks>(
@@ -109,13 +89,18 @@ impl WasmSyncRuntime {
         self.engine
             .ensure_active()
             .map_err(|e| ("sync_error", e.to_string()))?;
-        self.ws_state = WebSocketState::Open;
+        let now_ms = host.now_ms();
+        let mut effects = Vec::new();
+        self.driver.transition(
+            DriverEvent::WsStateChanged(WebSocketState::Open),
+            &mut effects,
+        );
         let mut storage = HostStoragePort::new(host);
         let mut http = StepHttpPort::capture();
         let mut ws = EffectWebSocketPort::new(WebSocketState::Open);
         let mut blobs = HostBlobStore::new(host);
         let mut rng = HostRng::new(host);
-        let clock = FixedClock(host.now_ms());
+        let clock = FixedClock(now_ms);
         let mut deps = SyncEngineDeps {
             storage: &mut storage,
             http: &mut http,
@@ -125,12 +110,22 @@ impl WasmSyncRuntime {
             clock: &clock,
             rng: &mut rng,
         };
-        self.engine
-            .on_ws_open(&mut deps)
-            .map_err(|e| ("sync_error", e.to_string()))?;
-        let (ws_state, mut effects) = ws.into_parts();
-        self.ws_state = ws_state;
-        self.pump_effects(host, &mut effects)?;
+        let open_res = self.engine.on_ws_open(&mut deps);
+        let (ws_state, ws_effects) = ws.into_parts();
+        self.driver
+            .transition(DriverEvent::WsStateChanged(ws_state), &mut effects);
+        effects.extend(ws_effects);
+        match open_res {
+            Ok(()) => {
+                self.engine.record_lane_refusal("realtime:open", None);
+                self.pump_effects(host, &mut effects);
+            }
+            Err(err) => {
+                self.engine
+                    .record_lane_refusal("realtime:open", Some(classify_sync_error(&err)));
+                self.reconcile_wakeup_timer(now_ms, &mut effects);
+            }
+        }
         Ok(self.status_json(&effects))
     }
 
@@ -142,12 +137,13 @@ impl WasmSyncRuntime {
         self.engine
             .ensure_active()
             .map_err(|e| ("sync_error", e.to_string()))?;
+        let now_ms = host.now_ms();
         let mut storage = HostStoragePort::new(host);
         let mut http = StepHttpPort::capture();
-        let mut ws = EffectWebSocketPort::new(self.ws_state);
+        let mut ws = EffectWebSocketPort::new(self.driver.ws_state());
         let mut blobs = HostBlobStore::new(host);
         let mut rng = HostRng::new(host);
-        let clock = FixedClock(host.now_ms());
+        let clock = FixedClock(now_ms);
         let mut deps = SyncEngineDeps {
             storage: &mut storage,
             http: &mut http,
@@ -157,25 +153,35 @@ impl WasmSyncRuntime {
             clock: &clock,
             rng: &mut rng,
         };
-        let rt_effects = self
+        let frame_res = self
             .engine
-            .on_ws_frame(&mut deps, &WebSocketFrame::Text(text.to_owned()))
-            .map_err(|e| ("sync_error", e.to_string()))?;
+            .on_ws_frame(&mut deps, &WebSocketFrame::Text(text.to_owned()));
         let (ws_state, mut effects) = ws.into_parts();
-        self.ws_state = ws_state;
-        let mut slices = Vec::new();
-        if rt_effects.crawl_root_lane || !rt_effects.reconcile_container_ids.is_empty() {
-            slices.push("containers".to_owned());
+        self.driver
+            .transition(DriverEvent::WsStateChanged(ws_state), &mut effects);
+        match frame_res {
+            Ok(rt_effects) => {
+                self.engine.record_lane_refusal("realtime:frame", None);
+                let mut slices = Vec::new();
+                if rt_effects.crawl_root_lane || !rt_effects.reconcile_container_ids.is_empty() {
+                    slices.push("containers".to_owned());
+                }
+                if !rt_effects.sync_document_ids.is_empty()
+                    || !rt_effects.purge_hint_document_ids.is_empty()
+                {
+                    slices.push("documents".to_owned());
+                }
+                if !slices.is_empty() {
+                    effects.push(HostEffect::InvalidateSlices { slice_keys: slices });
+                }
+                self.pump_effects(host, &mut effects);
+            }
+            Err(err) => {
+                self.engine
+                    .record_lane_refusal("realtime:frame", Some(classify_sync_error(&err)));
+                self.reconcile_wakeup_timer(now_ms, &mut effects);
+            }
         }
-        if !rt_effects.sync_document_ids.is_empty()
-            || !rt_effects.purge_hint_document_ids.is_empty()
-        {
-            slices.push("documents".to_owned());
-        }
-        if !slices.is_empty() {
-            effects.push(HostEffect::InvalidateSlices { slice_keys: slices });
-        }
-        self.pump_effects(host, &mut effects)?;
         Ok(self.status_json(&effects))
     }
 
@@ -184,34 +190,28 @@ impl WasmSyncRuntime {
         host: &H,
         code: Option<u16>,
     ) -> Value {
-        self.ws_state = WebSocketState::Closed;
         let now_ms = host.now_ms();
-        let rt_effects = self.engine.on_ws_close(code, now_ms);
         let mut effects = Vec::new();
-        if rt_effects.outcome != RealtimeOutcomeKind::NeedsSessionReauth
-            && let RealtimeConnectionState::Disconnected {
-                next_reconnect_at_ms,
-                ..
-            } = *self.engine.realtime().connection_state()
-        {
-            let delay = next_reconnect_at_ms.saturating_sub(now_ms);
-            self.schedule_timer(delay, &mut effects);
+        self.driver.transition(
+            DriverEvent::WsStateChanged(WebSocketState::Closed),
+            &mut effects,
+        );
+        let rt_effects = self.engine.on_ws_close(code, now_ms);
+        if rt_effects.outcome == RealtimeOutcomeKind::NeedsSessionReauth {
+            self.driver
+                .transition(DriverEvent::WsReauthRequired, &mut effects);
         }
+        self.reconcile_wakeup_timer(now_ms, &mut effects);
         self.status_json(&effects)
     }
 
-    pub(crate) fn on_timer<H: EngineHostCallbacks>(
-        &mut self,
-        host: &H,
-        timer_id: u64,
-    ) -> Result<Value, (&'static str, String)> {
-        if self.active_timer_id != Some(timer_id) {
-            return Ok(self.status_json(&[]));
+    pub(crate) fn on_timer<H: EngineHostCallbacks>(&mut self, host: &H, timer_id: u64) -> Value {
+        if !self.driver.consume_fired_timer(timer_id) {
+            return self.status_json(&[]);
         }
-        self.active_timer_id = None;
         let mut effects = Vec::new();
-        self.pump_effects(host, &mut effects)?;
-        Ok(self.status_json(&effects))
+        self.pump_effects(host, &mut effects);
+        self.status_json(&effects)
     }
 
     pub(crate) fn logout<H: EngineHostCallbacks>(&mut self, host: &H) -> Value {
@@ -219,12 +219,13 @@ impl WasmSyncRuntime {
             return self.status_json(&[]);
         }
         let mut effects = Vec::new();
-        self.cancel_active_timer(&mut effects);
-        self.pending_http = None;
-        let mut ws = EffectWebSocketPort::new(self.ws_state);
+        self.driver
+            .transition(DriverEvent::ResetForLogout, &mut effects);
+        let mut ws = EffectWebSocketPort::new(self.driver.ws_state());
         self.engine.realtime_mut().stop(&mut ws);
         let (ws_state, ws_effects) = ws.into_parts();
-        self.ws_state = ws_state;
+        self.driver
+            .transition(DriverEvent::WsStateChanged(ws_state), &mut effects);
         effects.extend(ws_effects);
         self.engine.scheduler_mut().dispose();
 
@@ -235,8 +236,11 @@ impl WasmSyncRuntime {
                 let _ = logout_session(&mut client);
             }
             if let Some(request) = http.take_captured() {
-                let request_id = self.alloc_request_id();
-                self.pending_http = Some(PendingHttpOp::Logout { request_id });
+                let request_id = self.driver.alloc_request_id();
+                self.driver.transition(
+                    DriverEvent::StartHttp(PendingHttpOp::Logout { request_id }),
+                    &mut effects,
+                );
                 effects.push(HostEffect::SendHttp {
                     request_id,
                     request,
@@ -252,46 +256,78 @@ impl WasmSyncRuntime {
         host: &H,
         request_id: u64,
         response: Result<HttpResponse, PortError>,
-    ) -> Result<Value, (&'static str, String)> {
-        if self
-            .pending_http
-            .as_ref()
-            .is_none_or(|op| op.request_id() != request_id)
-        {
-            return Ok(self.status_json(&[]));
-        }
-        let Some(op) = self.pending_http.take() else {
-            return Ok(self.status_json(&[]));
+    ) -> Value {
+        let Some(op) = self.driver.take_matching_http(request_id) else {
+            return self.status_json(&[]);
         };
         let mut effects = Vec::new();
         match op {
             PendingHttpOp::MintWsTicket { .. } => {
-                self.finish_mint_ws_ticket(host, response, &mut effects)?;
+                self.finish_mint_ws_ticket(host, response, &mut effects);
             }
             PendingHttpOp::ParentLanePage(page) => {
-                self.finish_parent_lane_page(host, *page, response, &mut effects)?;
+                self.finish_parent_lane_page(host, *page, response, &mut effects);
             }
             PendingHttpOp::DocumentLanePage(page) => {
-                self.finish_document_lane_page(host, *page, response, &mut effects)?;
+                self.finish_document_lane_page(host, *page, response, &mut effects);
             }
             PendingHttpOp::Logout { .. } => {}
         }
         if self.engine.lifecycle() == SyncEngineLifecycle::Active {
-            self.pump_effects(host, &mut effects)?;
+            self.pump_effects(host, &mut effects);
         }
-        Ok(self.status_json(&effects))
+        self.status_json(&effects)
     }
 
-    fn pump_effects<H: EngineHostCallbacks>(
-        &mut self,
-        host: &H,
-        effects: &mut Vec<HostEffect>,
-    ) -> Result<(), (&'static str, String)> {
+    fn compute_next_wakeup_ms(&self, now_ms: u64) -> Option<u64> {
         if self.engine.lifecycle() != SyncEngineLifecycle::Active || self.engine.session().is_none()
         {
-            return Ok(());
+            return None;
         }
+        let in_flight = self.driver.is_http_in_flight();
+        let keep = |deadline: u64| !in_flight || deadline > now_ms;
+        let ws_reconnect = if self.driver.ws_reauth_required() {
+            None
+        } else if let RealtimeConnectionState::Disconnected {
+            next_reconnect_at_ms,
+            ..
+        } = *self.engine.realtime().connection_state()
+        {
+            keep(next_reconnect_at_ms).then_some(next_reconnect_at_ms)
+        } else {
+            None
+        };
+        let refresh = self
+            .engine
+            .realtime()
+            .next_reconnect_refresh_at_ms()
+            .filter(|&t| keep(t));
+        let lanes = self
+            .engine
+            .scheduler()
+            .next_wakeup_ms()
+            .filter(|&t| keep(t));
+        min_opt_u64(min_opt_u64(ws_reconnect, refresh), lanes)
+    }
+
+    fn reconcile_wakeup_timer(&mut self, now_ms: u64, effects: &mut Vec<HostEffect>) {
+        let desired_at_ms = self.compute_next_wakeup_ms(now_ms);
+        self.driver.transition(
+            DriverEvent::ReconcileTimer {
+                now_ms,
+                desired_at_ms,
+            },
+            effects,
+        );
+    }
+
+    fn pump_effects<H: EngineHostCallbacks>(&mut self, host: &H, effects: &mut Vec<HostEffect>) {
         let now_ms = host.now_ms();
+        if self.engine.lifecycle() != SyncEngineLifecycle::Active || self.engine.session().is_none()
+        {
+            self.reconcile_wakeup_timer(now_ms, effects);
+            return;
+        }
         if matches!(
             self.engine.pause_read_state(),
             OrganizationSyncPauseRead::Unread
@@ -299,63 +335,58 @@ impl WasmSyncRuntime {
             let mut storage = HostStoragePort::new(host);
             load_org_pauses_from_storage(&mut storage, &mut self.engine);
         }
-        if self.pending_http.is_some() {
-            return Ok(());
+        if !self.driver.is_http_in_flight() {
+            if !self.driver.ws_reauth_required() {
+                self.try_start_realtime_connect(now_ms, effects);
+            }
+            if !self.driver.is_http_in_flight() {
+                if self
+                    .engine
+                    .realtime_mut()
+                    .poll_reconnect_refresh_retry(now_ms)
+                {
+                    self.engine.request_container_crawl(None);
+                }
+                self.try_admit_next_lane(host, now_ms, effects);
+            }
         }
-        self.try_start_realtime_connect(now_ms, effects)?;
-        if self.pending_http.is_some() {
-            return Ok(());
-        }
-        if self
-            .engine
-            .realtime_mut()
-            .poll_reconnect_refresh_retry(now_ms)
-        {
-            self.engine.request_container_crawl(None);
-        }
-        self.try_admit_next_lane(host, now_ms, effects)
+        self.reconcile_wakeup_timer(now_ms, effects);
     }
 
-    fn try_start_realtime_connect(
-        &mut self,
-        now_ms: u64,
-        effects: &mut Vec<HostEffect>,
-    ) -> Result<(), (&'static str, String)> {
+    fn try_start_realtime_connect(&mut self, now_ms: u64, effects: &mut Vec<HostEffect>) {
         let RealtimeConnectionState::Disconnected {
             next_reconnect_at_ms,
             ..
         } = *self.engine.realtime().connection_state()
         else {
-            return Ok(());
+            return;
         };
         if now_ms < next_reconnect_at_ms {
-            if self.active_timer_id.is_none() {
-                self.schedule_timer(next_reconnect_at_ms - now_ms, effects);
-            }
-            return Ok(());
+            return;
         }
         let clock = FixedClock(now_ms);
         let mut http = StepHttpPort::capture();
-        let mut client = self
-            .engine
-            .http_client(&mut http, &clock)
-            .map_err(|e| ("sync_error", e.to_string()))?;
+        let Ok(mut client) = self.engine.http_client(&mut http, &clock) else {
+            return;
+        };
         let ticket_res = resolve_ws_ticket(&mut client);
         let api_origin = client.api_origin().to_owned();
         let updated_session = client.session().cloned();
         drop(client);
         if let Some(request) = http.take_captured() {
-            let request_id = self.alloc_request_id();
-            self.pending_http = Some(PendingHttpOp::MintWsTicket { request_id });
+            let request_id = self.driver.alloc_request_id();
+            self.driver.transition(
+                DriverEvent::StartHttp(PendingHttpOp::MintWsTicket { request_id }),
+                effects,
+            );
             effects.push(HostEffect::SendHttp {
                 request_id,
                 request,
             });
-            return Ok(());
+            return;
         }
         self.engine.replace_session_snapshot(updated_session);
         self.apply_resolved_ws_ticket(&api_origin, ticket_res, now_ms, effects);
-        Ok(())
     }
 
     fn finish_mint_ws_ticket<H: EngineHostCallbacks>(
@@ -363,21 +394,25 @@ impl WasmSyncRuntime {
         host: &H,
         response: Result<HttpResponse, PortError>,
         effects: &mut Vec<HostEffect>,
-    ) -> Result<(), (&'static str, String)> {
+    ) {
         let now_ms = host.now_ms();
         let clock = FixedClock(now_ms);
         let mut http = StepHttpPort::replay(response);
-        let mut client = self
-            .engine
-            .http_client(&mut http, &clock)
-            .map_err(|e| ("sync_error", e.to_string()))?;
+        let mut client = match self.engine.http_client(&mut http, &clock) {
+            Ok(c) => c,
+            Err(err) => {
+                self.engine.realtime_mut().record_connect_failure(now_ms);
+                self.engine
+                    .record_lane_refusal("realtime:connect", Some(classify_sync_error(&err)));
+                return;
+            }
+        };
         let ticket_res = resolve_ws_ticket(&mut client);
         let api_origin = client.api_origin().to_owned();
         let updated_session = client.session().cloned();
         drop(client);
         self.engine.replace_session_snapshot(updated_session);
         self.apply_resolved_ws_ticket(&api_origin, ticket_res, now_ms, effects);
-        Ok(())
     }
 
     fn apply_resolved_ws_ticket(
@@ -389,13 +424,14 @@ impl WasmSyncRuntime {
     ) {
         let outcome = match ticket_res {
             Ok(ticket) => {
-                let mut ws = EffectWebSocketPort::new(self.ws_state);
+                let mut ws = EffectWebSocketPort::new(self.driver.ws_state());
                 let res = self
                     .engine
                     .realtime_mut()
                     .connect_with_ticket(api_origin, &ticket, &mut ws, now_ms);
                 let (ws_state, ws_effects) = ws.into_parts();
-                self.ws_state = ws_state;
+                self.driver
+                    .transition(DriverEvent::WsStateChanged(ws_state), effects);
                 effects.extend(ws_effects);
                 res
             }
@@ -409,13 +445,6 @@ impl WasmSyncRuntime {
             Err(err) => {
                 self.engine
                     .record_lane_refusal("realtime:connect", Some(classify_sync_error(&err)));
-                if let RealtimeConnectionState::Disconnected {
-                    next_reconnect_at_ms: retry_at,
-                    ..
-                } = *self.engine.realtime().connection_state()
-                {
-                    self.schedule_timer(retry_at.saturating_sub(now_ms), effects);
-                }
             }
         }
     }
@@ -452,7 +481,7 @@ impl WasmSyncRuntime {
             "authenticated": self.engine.session().is_some(),
             "realtimeState": realtime_state,
             "treeReady": self.engine.is_tree_ready(),
-            "pendingHttpRequestId": self.pending_http.as_ref().map(PendingHttpOp::request_id),
+            "pendingHttpRequestId": self.driver.pending_http_request_id(),
             "primaryAttention": self.engine.primary_attention_code().map(SyncRefusalCode::as_str),
             "pendingDocumentSyncs": pending_docs,
             "pendingAttachmentSyncs": pending_atts,

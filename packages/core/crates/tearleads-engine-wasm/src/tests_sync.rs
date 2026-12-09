@@ -1,4 +1,7 @@
+use std::cell::Cell;
+
 use serde_json::{Value, json};
+use tearleads_client::ports::PortError;
 use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
 
 use crate::commands::dispatch_engine_command_with_state;
@@ -7,8 +10,8 @@ use crate::session_state::WasmEngineState;
 use crate::test_host::NativeCallbackHost;
 use crate::tests::test_blob_key_b64;
 
-fn call_stateful(
-    host: &NativeCallbackHost,
+fn call_stateful<H: EngineHostCallbacks>(
+    host: &H,
     state: &mut WasmEngineState,
     method: &str,
     params: &Value,
@@ -275,5 +278,196 @@ fn step_driven_sync_drives_ws_ticket_paginated_crawl_ack_reconnect_and_logout()
     assert!(out_effects.iter().any(|e| {
         e["type"] == "sendHttp" && e["url"] == "https://api.tearleads.com/auth/logout"
     }));
+    Ok(())
+}
+
+struct FaultySqlHost {
+    inner: NativeCallbackHost,
+    fail_matching: Cell<Option<&'static str>>,
+}
+
+impl EngineHostCallbacks for FaultySqlHost {
+    fn sql_exec(&self, request_json: &[u8]) -> Vec<u8> {
+        if let Some(needle) = self.fail_matching.get()
+            && std::str::from_utf8(request_json).is_ok_and(|s| s.contains(needle))
+        {
+            return json!({"ok": false, "kind": "storage", "message": "injected sql fault"})
+                .to_string()
+                .into_bytes();
+        }
+        self.inner.sql_exec(request_json)
+    }
+
+    fn blob_op(&self, request_json: &[u8]) -> Vec<u8> {
+        self.inner.blob_op(request_json)
+    }
+
+    fn now_ms(&self) -> u64 {
+        self.inner.now_ms()
+    }
+
+    fn fill_random(&self, dst: &mut [u8]) -> Result<(), PortError> {
+        self.inner.fill_random(dst)
+    }
+}
+
+fn setup_faulty_sync_host() -> Result<(FaultySqlHost, WasmEngineState), Box<dyn std::error::Error>>
+{
+    let host = FaultySqlHost {
+        inner: NativeCallbackHost::open_memory()?,
+        fail_matching: Cell::new(None),
+    };
+    let mut state = WasmEngineState::new();
+    let _ = call_stateful(&host, &mut state, "migrateSchema", &json!({}))?;
+    let _ = call_stateful(
+        &host,
+        &mut state,
+        "syncInit",
+        &json!({
+            "apiOrigin": "https://api.tearleads.com",
+            "userId": "user-fault",
+            "deviceId": "dev-fault",
+        }),
+    )?;
+    let _ = call_stateful(
+        &host,
+        &mut state,
+        "syncSetSession",
+        &json!({
+            "userId": "user-fault",
+            "token": "tok-fault",
+            "issuedAtMs": host.now_ms(),
+            "loginWsTicket": { "ticket": "t-fault", "issuedAtMs": host.now_ms() },
+        }),
+    )?;
+    Ok((host, state))
+}
+
+fn find_scheduled_timer(status: &Value) -> Option<(u64, u64)> {
+    status["effects"]
+        .as_array()?
+        .iter()
+        .find(|e| e["type"] == "scheduleTimer")
+        .and_then(|e| Some((e["timerId"].as_u64()?, e["delayMs"].as_u64()?)))
+}
+
+#[test]
+fn admitted_lane_settles_and_retries_after_storage_error() -> Result<(), Box<dyn std::error::Error>>
+{
+    let (host, mut state) = setup_faulty_sync_host()?;
+    host.fail_matching.set(Some("container_sync_watermarks"));
+    let _ = call_stateful(&host, &mut state, "syncRequestCrawl", &json!({}))?;
+    let faulted = call_stateful(&host, &mut state, "syncStep", &json!({}))?;
+    assert!(faulted["pendingHttpRequestId"].is_null());
+    assert!(faulted["primaryAttention"].is_string());
+    let (fault_timer_id, _) =
+        find_scheduled_timer(&faulted).ok_or("expected backoff timer after storage fault")?;
+
+    let _ = call_stateful(&host, &mut state, "syncOnWsOpen", &json!({}))?;
+    host.fail_matching.set(None);
+    host.inner.advance_ms(60_000);
+    let retried = call_stateful(
+        &host,
+        &mut state,
+        "syncOnTimer",
+        &json!({ "timerId": fault_timer_id }),
+    )?;
+    let crawl_id = retried["pendingHttpRequestId"]
+        .as_u64()
+        .ok_or("expected retried root crawl HTTP request")?;
+    let mut ok_crawl = json_http_ok(&json!({
+        "results": [{
+            "laneId": "root",
+            "page": { "items": [], "tombstones": [], "hasMore": false, "nextWatermark": null }
+        }]
+    }));
+    ok_crawl["requestId"] = json!(crawl_id);
+    let finished = call_stateful(&host, &mut state, "syncDeliverHttpResponse", &ok_crawl)?;
+    assert_eq!(finished["treeReady"], true);
+    Ok(())
+}
+
+#[test]
+fn ws_close_during_lane_backoff_preserves_both_wakeups() -> Result<(), Box<dyn std::error::Error>> {
+    let (host, mut state) = setup_faulty_sync_host()?;
+    let _ = call_stateful(&host, &mut state, "syncRequestCrawl", &json!({}))?;
+    let started = call_stateful(&host, &mut state, "syncStep", &json!({}))?;
+    let _ = call_stateful(&host, &mut state, "syncOnWsOpen", &json!({}))?;
+    let crawl_req_id = started["pendingHttpRequestId"]
+        .as_u64()
+        .ok_or("expected initial root crawl HTTP")?;
+
+    // Fail root crawl HTTP 500 -> arms lane backoff; close WS at same tick -> reconnect backoff.
+    let failed_http = call_stateful(
+        &host,
+        &mut state,
+        "syncDeliverHttpResponse",
+        &json!({ "requestId": crawl_req_id, "status": 500, "headers": [], "bodyBase64": "" }),
+    )?;
+    let (lane_timer_id, lane_delay) =
+        find_scheduled_timer(&failed_http).ok_or("expected lane backoff timer")?;
+    assert!(lane_delay > 0);
+
+    let ws_closed = call_stateful(&host, &mut state, "syncOnWsClose", &json!({ "code": 1006 }))?;
+    let first_timer_id = find_scheduled_timer(&ws_closed).map_or(lane_timer_id, |(id, _)| id);
+
+    // Fire earlier timer -> starts whichever work is due and re-arms the other deadline!
+    host.inner.advance_ms(lane_delay.min(1_000));
+    let first_fired = call_stateful(
+        &host,
+        &mut state,
+        "syncOnTimer",
+        &json!({ "timerId": first_timer_id }),
+    )?;
+    let first_req = first_fired["pendingHttpRequestId"]
+        .as_u64()
+        .ok_or("expected HTTP on earlier timer")?;
+    let second_timer_id = find_scheduled_timer(&first_fired)
+        .map(|(id, _)| id)
+        .ok_or("expected later deadline to remain armed")?;
+    let mut first_resp = if first_fired["effects"]
+        .to_string()
+        .contains("/auth/ws-ticket")
+    {
+        json_http_ok(&json!({ "ticket": "t-recovered" }))
+    } else {
+        json_http_ok(&json!({
+            "results": [{
+                "laneId": "root",
+                "page": { "items": [], "tombstones": [], "hasMore": false, "nextWatermark": null }
+            }]
+        }))
+    };
+    first_resp["requestId"] = json!(first_req);
+    let after_first = call_stateful(&host, &mut state, "syncDeliverHttpResponse", &first_resp)?;
+
+    // Advance past second deadline -> remaining wakeup fires cleanly!
+    host.inner.advance_ms(60_000);
+    let second_fired = call_stateful(
+        &host,
+        &mut state,
+        "syncOnTimer",
+        &json!({ "timerId": second_timer_id }),
+    )?;
+    assert!(second_fired["pendingHttpRequestId"].is_u64() || after_first["treeReady"] == true);
+    if let Some(second_req) = second_fired["pendingHttpRequestId"].as_u64() {
+        let mut second_resp = if second_fired["effects"]
+            .to_string()
+            .contains("/auth/ws-ticket")
+        {
+            json_http_ok(&json!({ "ticket": "t-recovered-2" }))
+        } else {
+            json_http_ok(&json!({
+                "results": [{
+                    "laneId": "root",
+                    "page": { "items": [], "tombstones": [], "hasMore": false, "nextWatermark": null }
+                }]
+            }))
+        };
+        second_resp["requestId"] = json!(second_req);
+        let done = call_stateful(&host, &mut state, "syncDeliverHttpResponse", &second_resp)?;
+        assert_eq!(done["treeReady"], true);
+        assert_eq!(done["realtimeState"], "connecting");
+    }
     Ok(())
 }
