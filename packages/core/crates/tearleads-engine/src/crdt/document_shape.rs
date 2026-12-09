@@ -95,9 +95,14 @@ pub fn initialize_document_kind(doc: &LoroDoc, kind: &str) -> Result<(), EngineC
     if read_map_string(&metadata, DOCUMENT_KIND_KEY).as_deref() != Some(kind) {
         metadata.insert(DOCUMENT_KIND_KEY, kind)?;
     }
+    #[allow(clippy::cast_precision_loss)]
+    let expected_schema_f64 = STRUCTURED_DOCUMENT_SCHEMA_VERSION as f64;
     let needs_schema_ver = !matches!(
         metadata.get(DOCUMENT_SCHEMA_VERSION_KEY),
         Some(ValueOrContainer::Value(LoroValue::I64(v))) if v == STRUCTURED_DOCUMENT_SCHEMA_VERSION
+    ) && !matches!(
+        metadata.get(DOCUMENT_SCHEMA_VERSION_KEY),
+        Some(ValueOrContainer::Value(LoroValue::Double(v))) if (v - expected_schema_f64).abs() == 0.0
     );
     if needs_schema_ver {
         metadata.insert(

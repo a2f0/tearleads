@@ -5,6 +5,42 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use tearleads_client::ports::{ClockPort, PortError, RngPort};
+use tearleads_client::schema::ensure_full_database_schema;
+use tearleads_sqlite::NativeSqliteConnection;
+
+pub(crate) struct FixedClock(pub(crate) u64);
+
+impl ClockPort for FixedClock {
+    fn now_ms(&self) -> u64 {
+        self.0
+    }
+}
+
+pub(crate) struct TestRng(pub(crate) u8);
+
+impl RngPort for TestRng {
+    fn fill_bytes(&mut self, dest: &mut [u8]) -> Result<(), PortError> {
+        for slot in dest.iter_mut() {
+            self.0 = self.0.wrapping_add(29);
+            *slot = self.0;
+        }
+        Ok(())
+    }
+}
+
+pub(crate) fn open_chacha_db(
+    dir: &TempTestDir,
+    name: &str,
+    key_byte: u8,
+) -> NativeSqliteConnection {
+    let path = dir.path().join(name);
+    let key = [key_byte; 32];
+    let mut conn = NativeSqliteConnection::open_persistent(path.to_str().unwrap(), &key).unwrap();
+    ensure_full_database_schema(&mut conn, 1_765_000_000_000).unwrap();
+    conn
+}
+
 static TEMP_DIR_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 /// Self-cleaning temporary test directory removed automatically on [`Drop`],

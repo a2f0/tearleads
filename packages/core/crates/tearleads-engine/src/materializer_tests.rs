@@ -285,22 +285,35 @@ fn materializer_persists_contact_calendar_fts5_and_cleans_up_on_chacha20_sqlite(
     assert_empty_attachment_names_json(&mut conn, &contact_doc);
 
     // Deleting projections cleans up every table cleanly and passes VACUUM + FTS5 integrity-check.
-    delete_document_projections(&mut conn, "doc-contact").unwrap();
+    assert_projections_deleted(&mut conn, "doc-contact");
+    verify_fts5_integrity(&mut conn);
+}
+
+fn assert_projections_deleted(conn: &mut NativeSqliteConnection, local_id: &str) {
+    delete_document_projections(conn, local_id).unwrap();
     assert_eq!(
-        search_documents_hybrid(&mut conn, "Hopper", 10)
-            .unwrap()
-            .len(),
+        search_documents_hybrid(conn, "Hopper", 10).unwrap().len(),
         0
     );
-    let remaining_contacts = conn
-        .exec(&SqlQuery {
-            sql: r#"SELECT 1 FROM "contact_projection" WHERE local_id = 'doc-contact'"#.to_owned(),
-            bindings: Vec::new(),
-        })
-        .unwrap();
-    assert_eq!(remaining_contacts.rows.len(), 0);
-
-    verify_fts5_integrity(&mut conn);
+    for table in [
+        "contact_projection",
+        "document_projection",
+        "document_projection_text",
+        "document_calendar_index",
+        "document_calendar_items",
+    ] {
+        let remaining = conn
+            .exec(&SqlQuery {
+                sql: format!(r#"SELECT 1 FROM "{table}" WHERE local_id = ?1"#),
+                bindings: vec![SqlValue::Text(local_id.to_owned())],
+            })
+            .unwrap();
+        assert_eq!(
+            remaining.rows.len(),
+            0,
+            "{table} should be empty after delete"
+        );
+    }
 }
 
 fn assert_empty_attachment_names_json(

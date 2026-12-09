@@ -1,0 +1,224 @@
+//! End-to-end `.tbu` v19 local backup codec, SQLite snapshot export, and
+//! security-anchor-verified atomic restore pipeline over [`StoragePort`],
+//! [`crate::blobs::BlobStorePort`], [`BulkCryptoPort`], [`RngPort`], and
+//! [`ClockPort`].
+
+mod anchors_reconcile;
+/// Chunked `.tbu` v19 binary archive encoder (in-memory buffer API;
+/// incremental streaming host I/O follows in Stage 4B).
+pub mod codec;
+/// SQLite snapshot reader, all-7 security-anchor merge, schema migration,
+/// restored document reconciliation, and FTS5 rebuild helpers.
+pub mod database;
+/// Chunked `.tbu` v19 binary archive authenticating decoder (in-memory buffer
+/// API; incremental streaming host I/O follows in Stage 4B).
+pub mod decoder;
+mod decoder_chunks;
+/// End-to-end `export_local_backup` and `restore_local_backup` orchestrators.
+pub mod pipeline;
+/// Backup DDL, migration ledger, and principal-identity format validation.
+pub mod validation;
+
+use tearleads_client::backup::table::{BackupIndex, BackupTable};
+use tearleads_client::backup::{BackupError, DocumentPurgeConflict};
+use tearleads_client::ports::PortError;
+use tearleads_client::repos::RepoError;
+use tearleads_client::schema::SchemaError;
+use thiserror::Error;
+
+use crate::blobs::BlobError;
+
+/// `.tbu` manifest format identifier (`BACKUP_MANIFEST_FORMAT`).
+pub const BACKUP_MANIFEST_FORMAT: &str = "tearleads.local-backup.manifest";
+/// File extension for `.tbu` archives.
+pub const BACKUP_FILE_EXTENSION: &str = ".tbu";
+/// Default PBKDF2-HMAC-SHA256 iteration count (`600,000`).
+pub const BACKUP_DEFAULT_KDF_ITERATIONS: u32 = 600_000;
+/// Maximum raw attachment part size (`5 MiB`).
+pub const BACKUP_BLOB_CHUNK_SIZE_BYTES: usize = 5 * 1024 * 1024;
+/// Target uncompressed JSON size for each `TABLE_ROWS` chunk (`4 MiB`).
+pub const BACKUP_TARGET_TABLE_ROWS_CHUNK_BYTES: usize = 4 * 1024 * 1024;
+/// Hard ceiling on any single decompressed chunk (`32 MiB`) blocking zip bombs.
+pub const MAX_BACKUP_DECOMPRESSED_CHUNK_BYTES: usize = 32 * 1024 * 1024;
+
+/// Chunk type tag for manifest chunk (`0`).
+pub const BACKUP_CHUNK_MANIFEST: u8 = 0;
+/// Chunk type tag for schema chunk (`1`).
+pub const BACKUP_CHUNK_SCHEMA: u8 = 1;
+/// Chunk type tag for batched table rows chunk (`2`).
+pub const BACKUP_CHUNK_TABLE_ROWS: u8 = 2;
+/// Chunk type tag for raw attachment blob part chunk (`3`).
+pub const BACKUP_CHUNK_BLOB_PART: u8 = 3;
+/// Chunk type tag for authenticated end-of-stream commitment chunk (`4`).
+pub const BACKUP_CHUNK_END: u8 = 4;
+
+/// Outcome of attempting to persist a purge-conflict row in `security_incidents`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum IncidentRecordingOutcome {
+    /// Incident row was durably recorded in `security_incidents`.
+    Recorded {
+        /// Deterministic `incident_v1_<sha256>` row id.
+        incident_id: String,
+    },
+    /// Recording was skipped or pruned at retention cap (`None` returned).
+    NotRetained,
+    /// Recording failed without displacing the restore refusal.
+    Failed(String),
+}
+
+/// Structured conflict report returned when a backup's
+/// `document_purge_checkpoints` row disagrees with a live verified pin.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BackupPurgeConflictReport {
+    /// Conflicting purge checkpoint evidence.
+    pub conflict: DocumentPurgeConflict,
+    /// Durability status of the recorded `security_incidents` entry.
+    pub incident_recording: IncidentRecordingOutcome,
+    /// Non-empty when blob rollback after refusal also encountered failures.
+    pub blob_rollback_errors: Vec<String>,
+}
+
+/// Errors returned by `.tbu` v19 backup encoding, decoding, export, and restore.
+#[derive(Debug, Error)]
+pub enum EngineBackupError {
+    /// Archive format, header, chunk order, summary, or password check failed.
+    #[error("{0}")]
+    InvalidArchive(String),
+    /// Backup encryption/decryption password missing or wrong.
+    #[error("{0}")]
+    Authentication(String),
+    /// DDL validation or monotonic security-anchor merge refused the backup.
+    #[error(transparent)]
+    Validation(#[from] BackupError),
+    /// Backup's `document_purge_checkpoints` disagreed with a live local pin.
+    #[error("Backup disagrees with the local document purge checkpoint")]
+    PurgeConflict(Box<BackupPurgeConflictReport>),
+    /// Blob store read/write/rollback error.
+    #[error(transparent)]
+    Blob(#[from] BlobError),
+    /// SQLite repository error.
+    #[error(transparent)]
+    Repo(#[from] RepoError),
+    /// SQLite schema migration error during restore.
+    #[error(transparent)]
+    Schema(#[from] SchemaError),
+    /// Direct [`StoragePort`] / [`RngPort`] / [`BulkCryptoPort`] error.
+    #[error(transparent)]
+    Port(#[from] PortError),
+}
+
+/// Provenance metadata recorded inside the `.tbu` v19 manifest.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BackupSourceMetadata {
+    /// Local database identifier, if assigned.
+    pub database_id: Option<String>,
+    /// Signing key fingerprint prefix source, if signed in.
+    pub signing_fingerprint: Option<String>,
+    /// Host/runtime user agent string, if available.
+    pub user_agent: Option<String>,
+}
+
+/// Counts committed in both the opening `MANIFEST` chunk and closing `END` chunk.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BackupSummary {
+    /// Total attachment bytes included in `BLOB_PART` chunks.
+    pub blob_bytes: u64,
+    /// Number of attachment blobs archived.
+    pub blob_count: u64,
+    /// Number of referenced attachment blobs absent from local storage at export.
+    pub missing_blob_count: u64,
+    /// Total SQL rows across all archived tables.
+    pub row_count: u64,
+    /// Total archived tables.
+    pub table_count: u64,
+}
+
+/// Validated `.tbu` v19 manifest chunk.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BackupManifest {
+    /// ISO-8601 creation timestamp (`YYYY-MM-DDTHH:MM:SS.sssZ`).
+    pub created_at: String,
+    /// Always `"tearleads.local-backup.manifest"`.
+    pub format: String,
+    /// Referenced storage keys absent when the backup was created.
+    pub missing_blob_storage_keys: Vec<String>,
+    /// Source device/identity provenance metadata.
+    pub source: BackupSourceMetadata,
+    /// Committed table/row/blob counts.
+    pub summary: BackupSummary,
+    /// Always `19`.
+    pub version: u16,
+}
+
+/// One attachment blob stored inside a `.tbu` archive.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BackupArchiveBlob {
+    /// Attachment storage key.
+    pub storage_key: String,
+    /// Plaintext (or store-level) blob bytes.
+    pub bytes: Vec<u8>,
+}
+
+/// Complete decoded and authenticated `.tbu` v19 backup archive.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DecodedBackupArchive {
+    /// Validated manifest.
+    pub manifest: BackupManifest,
+    /// Whether the wire archive was AES-256-GCM encrypted.
+    pub encrypted: bool,
+    /// Archived SQLite tables and rows.
+    pub tables: Vec<BackupTable>,
+    /// Archived SQLite indexes.
+    pub indexes: Vec<BackupIndex>,
+    /// Authenticated attachment blobs.
+    pub blobs: Vec<BackupArchiveBlob>,
+}
+
+/// Options controlling [`pipeline::export_local_backup`].
+#[derive(Debug, Clone)]
+pub struct ExportLocalBackupOptions<'a> {
+    /// Optional password encrypting the `.tbu` v19 stream (`None` = unencrypted).
+    pub password: Option<&'a str>,
+    /// Optional PBKDF2 iteration override (`None` = `600,000`).
+    pub kdf_iterations: Option<u32>,
+    /// Whether to include attachment blobs from `BlobStorePort` (`true` by default).
+    pub include_blobs: bool,
+    /// ISO-8601 creation timestamp stamped in the manifest.
+    pub created_at: &'a str,
+    /// Provenance metadata recorded in the manifest.
+    pub source: BackupSourceMetadata,
+}
+
+/// Result returned by [`pipeline::export_local_backup`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExportLocalBackupResult {
+    /// Suggested `.tbu` filename matching `createBackupFileName`.
+    pub file_name: String,
+    /// Validated backup manifest.
+    pub manifest: BackupManifest,
+    /// Serialized `.tbu` v19 archive bytes.
+    pub bytes: Vec<u8>,
+}
+
+/// Options controlling [`pipeline::restore_local_backup`].
+#[derive(Debug, Clone)]
+pub struct RestoreLocalBackupOptions<'a> {
+    /// Password required when restoring an encrypted `.tbu` v19 archive.
+    pub password: Option<&'a str>,
+    /// Canonical trust domain URL stamped if a purge conflict incident is recorded.
+    pub trust_domain: Option<&'a str>,
+    /// Canonical ISO-8601 current timestamp (`YYYY-MM-DDTHH:MM:SS.sssZ`) used for
+    /// reconciled purge detachments and purge conflict incident timestamps.
+    pub now_iso: &'a str,
+}
+
+/// Result returned by [`pipeline::restore_local_backup`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RestoreLocalBackupResult {
+    /// Validated manifest from the restored `.tbu` v19 archive.
+    pub manifest: BackupManifest,
+    /// Number of attachment blobs written into `BlobStorePort`.
+    pub restored_blob_count: usize,
+    /// Number of external-content FTS5 virtual tables rebuilt post-restore.
+    pub rebuilt_fts_tables: usize,
+}
