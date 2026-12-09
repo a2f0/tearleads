@@ -1,9 +1,14 @@
-import type { EngineWasmHost } from "@tearleads/core/engine-wasm";
+import type {
+  EngineWasmBlobStore,
+  EngineWasmHost,
+} from "@tearleads/core/engine-wasm";
 import type {
   CoLocatedRustEngineRequest,
   CoLocatedRustEngineResponse,
   CoLocatedRustEngineResultPayload,
+  CoLocatedRustEngineWorkerState,
 } from "./coLocatedRustEngineProtocol";
+import type { CoLocatedEngineOpenOptions } from "./protocol";
 
 export type CoLocatedRustEngineCommandRequest = Exclude<
   CoLocatedRustEngineRequest,
@@ -17,7 +22,7 @@ export function describeWorkerError(error: unknown): string {
   return String(error);
 }
 
-export function collectWorkerTransferables(
+function collectWorkerTransferables(
   response: CoLocatedRustEngineResponse,
 ): Transferable[] {
   if (!response.ok || response.payload.kind !== "backupExported") {
@@ -32,6 +37,111 @@ export function collectWorkerTransferables(
     return [bytes.buffer];
   }
   return [];
+}
+
+export function postWorkerResponseSafely(
+  postMessage: (
+    message: CoLocatedRustEngineResponse,
+    transfer?: Transferable[],
+  ) => void,
+  response: CoLocatedRustEngineResponse,
+): void {
+  try {
+    const transfer = collectWorkerTransferables(response);
+    if (transfer.length > 0) {
+      postMessage(response, transfer);
+    } else {
+      postMessage(response);
+    }
+  } catch (postError: unknown) {
+    try {
+      postMessage({
+        error: describeWorkerError(postError),
+        id: response.id,
+        ok: false,
+      });
+    } catch {
+      // Scope is unreachable; avoid surfacing an unhandled rejection.
+    }
+  }
+}
+
+export function validateWorkerOpenPolicy(params: {
+  readonly openOptions: CoLocatedEngineOpenOptions;
+  readonly blobs: unknown;
+  readonly runtimePeerSeed: string | undefined;
+  readonly workerState: CoLocatedRustEngineWorkerState;
+}): void {
+  if (params.openOptions.persistence !== "memory") {
+    if (params.blobs === undefined) {
+      throw new Error(
+        'Persistent opens require an explicit persistent blobs store or factory (omit blobs only with persistence: "memory").',
+      );
+    }
+    if (!params.runtimePeerSeed) {
+      throw new Error(
+        'Persistent opens require an explicit runtimePeerSeed from getRuntimePeerSeed (omit only with persistence: "memory").',
+      );
+    }
+  }
+  const pinnedScope =
+    params.workerState.status !== "disposed"
+      ? params.workerState.pinnedStaticScopeKey
+      : null;
+  if (
+    params.blobs !== undefined &&
+    typeof params.blobs !== "function" &&
+    pinnedScope !== null &&
+    pinnedScope !== params.openOptions.scopeKey
+  ) {
+    throw new Error(
+      "A static EngineWasmBlobStore instance cannot be shared across different scopeKeys; pass a blobs factory function instead.",
+    );
+  }
+}
+
+export function resolveDeleteTargetOptions(
+  previous: CoLocatedRustEngineWorkerState,
+  explicitOptions?: CoLocatedEngineOpenOptions,
+): CoLocatedEngineOpenOptions | null {
+  if (explicitOptions) {
+    return explicitOptions;
+  }
+  if (previous.status === "open" || previous.status === "failed") {
+    return previous.openOptions;
+  }
+  if (previous.status === "closed") {
+    return previous.lastOpenOptions;
+  }
+  return null;
+}
+
+export async function purgeExternalBlobStore(params: {
+  readonly blobs:
+    | EngineWasmBlobStore
+    | ((
+        options: CoLocatedEngineOpenOptions,
+      ) => Promise<EngineWasmBlobStore> | EngineWasmBlobStore)
+    | undefined;
+  readonly deleteBlobs:
+    | ((scopeKey: string) => Promise<void> | void)
+    | undefined;
+  readonly scopeKey: string;
+}): Promise<boolean> {
+  if (params.deleteBlobs) {
+    await params.deleteBlobs(params.scopeKey);
+    return true;
+  }
+  if (
+    params.blobs !== undefined &&
+    typeof params.blobs !== "function" &&
+    "clear" in params.blobs &&
+    typeof params.blobs.clear === "function"
+  ) {
+    params.blobs.clear();
+    return true;
+  }
+  return false;
 }
 
 export function dispatchRustEngineCommand(

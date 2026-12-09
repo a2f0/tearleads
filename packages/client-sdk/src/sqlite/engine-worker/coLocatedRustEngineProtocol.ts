@@ -98,7 +98,12 @@ export type CoLocatedRustEngineRequest =
       readonly options?: EngineWasmBackupRestoreOptions;
     }
   | { readonly id: number; readonly method: "close" }
-  | { readonly id: number; readonly method: "delete" };
+  | {
+      readonly id: number;
+      readonly method: "delete";
+      /** Optional explicit scope/DB options for deleting an unopened or failed-open database. */
+      readonly options?: CoLocatedEngineOpenOptions;
+    };
 
 export type CoLocatedRustEngineResultPayload =
   | { readonly kind: "opened"; readonly version: EngineWasmVersionInfo }
@@ -197,8 +202,9 @@ export type CoLocatedRustEngineWorkerEvent =
       readonly reason: string;
       readonly scopeKey: string;
     }
+  | { readonly type: "OPEN_FAILED" }
   | { readonly type: "CLOSED" }
-  | { readonly type: "DELETED" }
+  | { readonly type: "DELETED"; readonly unpinStaticScope: boolean }
   | { readonly type: "DISPOSED" };
 
 export const INITIAL_CO_LOCATED_RUST_ENGINE_WORKER_STATE: CoLocatedRustEngineWorkerState =
@@ -242,6 +248,12 @@ export function transitionCoLocatedRustEngineWorkerState(
         scopeKey: event.scopeKey,
         status: "failed",
       };
+    case "OPEN_FAILED":
+      return {
+        lastOpenOptions: null,
+        pinnedStaticScopeKey: state.pinnedStaticScopeKey,
+        status: "closed",
+      };
     case "CLOSED": {
       const lastOpenOptions =
         state.status === "open" || state.status === "failed"
@@ -256,7 +268,9 @@ export function transitionCoLocatedRustEngineWorkerState(
     case "DELETED":
       return {
         lastOpenOptions: null,
-        pinnedStaticScopeKey: null,
+        pinnedStaticScopeKey: event.unpinStaticScope
+          ? null
+          : state.pinnedStaticScopeKey,
         status: "closed",
       };
     case "DISPOSED":

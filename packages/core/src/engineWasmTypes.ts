@@ -134,6 +134,7 @@ export interface EngineWasmCalendarItem {
 }
 
 export interface EngineWasmBackupExportCommonOptions {
+  readonly databaseId?: string;
   readonly includeBlobs?: boolean;
   readonly kdfIterations?: number;
   readonly signingFingerprint?: string;

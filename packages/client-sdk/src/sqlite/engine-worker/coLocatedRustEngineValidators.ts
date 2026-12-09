@@ -95,6 +95,7 @@ function isValidBackupExportOptions(value: unknown): boolean {
     validKdf &&
     isOptionalBoolean(allowUnencrypted) &&
     isOptionalBoolean(prop(value, "includeBlobs")) &&
+    isOptionalNonEmptyString(prop(value, "databaseId")) &&
     isOptionalNonEmptyString(prop(value, "signingFingerprint")) &&
     isOptionalNonEmptyString(prop(value, "userAgent"))
   );
@@ -191,8 +192,11 @@ export function hasValidMethodPayload(
     case "version":
     case "migrateSchema":
     case "close":
-    case "delete":
       return true;
+    case "delete": {
+      const opts = prop(obj, "options");
+      return opts === undefined || isValidOpenOptions(opts);
+    }
     case "upsertContainer":
       return isValidContainerParams(prop(obj, "params"));
     case "listContainers":
