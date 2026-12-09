@@ -6,11 +6,16 @@ import {
 } from "@tearleads/core/engine-wasm";
 import type { CoLocatedDatabaseBackend } from "./coLocatedEngineWorker";
 import {
+  type CoLocatedRustEngineCommandRequest,
+  dispatchRustEngineCommand,
+} from "./coLocatedRustEngineDispatch";
+import {
   type ClearableEngineBlobStore,
   type CoLocatedRustEngineRequest,
   type CoLocatedRustEngineResponse,
   type CoLocatedRustEngineResultPayload,
   type CoLocatedRustEngineWorkerState,
+  extractMalformedRequestId,
   INITIAL_CO_LOCATED_RUST_ENGINE_WORKER_STATE,
   isCoLocatedRustEngineRequest,
   transitionCoLocatedRustEngineWorkerState,
@@ -44,6 +49,11 @@ export interface CreateCoLocatedRustEngineWorkerHostOptions {
     | ((
         options: CoLocatedEngineOpenOptions,
       ) => Promise<EngineWasmBlobStore> | EngineWasmBlobStore);
+  /**
+   * Optional hook invoked during `delete` to purge caller-managed blob storage
+   * for `scopeKey` (host-created in-memory blob stores are cleared automatically).
+   */
+  readonly deleteBlobs?: (scopeKey: string) => Promise<void> | void;
   readonly nowMs?: () => number;
   readonly fillRandomBytes?: (dest: Uint8Array) => void;
 }
@@ -173,6 +183,14 @@ class CoLocatedRustEngineWorkerHostImpl
   attach(scope: CoLocatedRustEngineWorkerScope): () => void {
     const listener = (event: MessageEvent<unknown>) => {
       if (!isCoLocatedRustEngineRequest(event.data)) {
+        const malformedId = extractMalformedRequestId(event.data);
+        if (malformedId !== null) {
+          scope.postMessage({
+            error: "Invalid co-located Rust engine request payload.",
+            id: malformedId,
+            ok: false,
+          });
+        }
         return;
       }
       void this.dispatch(event.data).then((response) => {
@@ -235,23 +253,18 @@ class CoLocatedRustEngineWorkerHostImpl
     return this.compiledModule;
   }
 
-  private async resolveBlobs(openOptions: CoLocatedEngineOpenOptions): Promise<{
-    readonly blobs: EngineWasmBlobStore;
-    readonly owned: ClearableEngineBlobStore | null;
-  }> {
-    if (this.options.blobs === undefined) {
-      if (openOptions.persistence !== "memory") {
-        throw new Error(
-          'Persistent opens require an explicit persistent blobs store or factory (omit blobs only with persistence: "memory").',
-        );
-      }
-      const created = createInMemoryEngineBlobStore();
-      return { blobs: created, owned: created };
-    }
-    if (typeof this.options.blobs === "function") {
-      return { blobs: await this.options.blobs(openOptions), owned: null };
+  private validateBlobsPolicy(openOptions: CoLocatedEngineOpenOptions): void {
+    if (
+      this.options.blobs === undefined &&
+      openOptions.persistence !== "memory"
+    ) {
+      throw new Error(
+        'Persistent opens require an explicit persistent blobs store or factory (omit blobs only with persistence: "memory").',
+      );
     }
     if (
+      this.options.blobs !== undefined &&
+      typeof this.options.blobs !== "function" &&
       this.staticBlobsScopeKey !== null &&
       this.staticBlobsScopeKey !== openOptions.scopeKey
     ) {
@@ -259,13 +272,26 @@ class CoLocatedRustEngineWorkerHostImpl
         "A static EngineWasmBlobStore instance cannot be shared across different scopeKeys; pass a blobs factory function instead.",
       );
     }
-    this.staticBlobsScopeKey = openOptions.scopeKey;
+  }
+
+  private async resolveBlobs(openOptions: CoLocatedEngineOpenOptions): Promise<{
+    readonly blobs: EngineWasmBlobStore;
+    readonly owned: ClearableEngineBlobStore | null;
+  }> {
+    if (this.options.blobs === undefined) {
+      const created = createInMemoryEngineBlobStore();
+      return { blobs: created, owned: created };
+    }
+    if (typeof this.options.blobs === "function") {
+      return { blobs: await this.options.blobs(openOptions), owned: null };
+    }
     return { blobs: this.options.blobs, owned: null };
   }
 
   private async openDatabase(
     openOptions: CoLocatedEngineOpenOptions,
   ): Promise<CoLocatedRustEngineResultPayload> {
+    this.validateBlobsPolicy(openOptions);
     const generation = ++this.openGeneration;
     if (this.workerState.status === "open") {
       const previous = this.workerState;
@@ -320,6 +346,12 @@ class CoLocatedRustEngineWorkerHostImpl
           type: "OPENED",
         },
       );
+      if (
+        this.options.blobs !== undefined &&
+        typeof this.options.blobs !== "function"
+      ) {
+        this.staticBlobsScopeKey = openOptions.scopeKey;
+      }
       return { kind: "opened", version };
     } catch (error) {
       engine?.dispose();
@@ -345,6 +377,9 @@ class CoLocatedRustEngineWorkerHostImpl
     );
     if (mode === "delete") {
       await this.options.backend.delete(previous?.db ?? null);
+      if (previous && this.options.deleteBlobs) {
+        await this.options.deleteBlobs(previous.scopeKey);
+      }
       return { kind: "deleted" };
     }
     await this.options.backend.close(previous?.db ?? null);
@@ -370,10 +405,7 @@ class CoLocatedRustEngineWorkerHostImpl
   }
 
   private async runEngineCommand(
-    request: Exclude<
-      CoLocatedRustEngineRequest,
-      { readonly method: "open" | "close" | "delete" }
-    >,
+    request: CoLocatedRustEngineCommandRequest,
   ): Promise<CoLocatedRustEngineResultPayload> {
     if (this.workerState.status !== "open") {
       throw new Error(
@@ -382,7 +414,7 @@ class CoLocatedRustEngineWorkerHostImpl
     }
     const { db, engine, ownedBlobs } = this.workerState;
     try {
-      return this.executeEngineMethod(engine, request);
+      return dispatchRustEngineCommand(engine, request);
     } catch (error: unknown) {
       if (engine.state.status !== "ready") {
         this.openGeneration += 1;
@@ -394,77 +426,6 @@ class CoLocatedRustEngineWorkerHostImpl
         await this.closeDbBestEffort(db);
       }
       throw error;
-    }
-  }
-
-  private executeEngineMethod(
-    engine: EngineWasmHost,
-    request: Exclude<
-      CoLocatedRustEngineRequest,
-      { readonly method: "open" | "close" | "delete" }
-    >,
-  ): CoLocatedRustEngineResultPayload {
-    switch (request.method) {
-      case "version":
-        return { kind: "version", version: engine.version() };
-      case "migrateSchema":
-        return { kind: "migrated", result: engine.migrateSchema() };
-      case "upsertContainer":
-        return {
-          id: engine.upsertContainer(request.params).id,
-          kind: "containerUpserted",
-        };
-      case "listContainers":
-        return {
-          containers: engine.listContainers(request.organizationId),
-          kind: "containers",
-        };
-      case "saveDocument":
-        return {
-          kind: "documentSaved",
-          result: engine.saveDocument(request.params),
-        };
-      case "readDocument":
-        return {
-          document: engine.readDocument(request.localId),
-          kind: "documentRead",
-        };
-      case "listDocuments":
-        return {
-          documents: engine.listDocuments(request.containerId),
-          kind: "documents",
-        };
-      case "searchDocuments":
-        return {
-          kind: "searchResults",
-          localIds: engine.searchDocuments(request.query, request.limit),
-        };
-      case "queryCalendar":
-        return {
-          items: engine.queryCalendar(request.startDate, request.endDate),
-          kind: "calendarItems",
-        };
-      case "writeBlob":
-        return {
-          byteLength: engine.writeBlob(request.storageKey, request.bytes)
-            .byteLength,
-          kind: "blobWritten",
-        };
-      case "exportBackup":
-        return {
-          kind: "backupExported",
-          result: engine.exportBackup(request.options),
-        };
-      case "inspectBackup":
-        return {
-          kind: "backupInspected",
-          result: engine.inspectBackup(request.archiveBytes, request.password),
-        };
-      case "restoreBackup":
-        return {
-          kind: "backupRestored",
-          result: engine.restoreBackup(request.archiveBytes, request.options),
-        };
     }
   }
 }

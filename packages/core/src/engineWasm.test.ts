@@ -182,10 +182,10 @@ describe("tearleads-engine-wasm (co-located worker WASM runtime)", () => {
       expect(host.searchDocuments("postMessage")).toEqual(["doc-1"]);
       expect(host.searchDocuments("top_secret_pw_xyz987")).toEqual([]);
       expect(() => host.readDocument("does-not-exist")).toThrow("[not_found]");
+      expect(() => host.listContainers("")).toThrow("[invalid_params]");
       expect(() =>
         host.exportBackup({ kdfIterations: 0, password: "pw" }),
       ).toThrow("[invalid_params]");
-      expect(() => host.exportBackup({})).toThrow("[invalid_params]");
       expect(() => host.exportBackup({ password: "" })).toThrow(
         "[invalid_params]",
       );
@@ -335,10 +335,11 @@ describe("tearleads-engine-wasm (co-located worker WASM runtime)", () => {
         ]).rowsAffected,
       ).toBe(1);
 
-      // Even when db.changes(false) holds the previous DML count (1), SELECT reports rowsAffected = 0.
+      // Even when db.changes(false) holds the previous DML count (1), SELECT and PRAGMA report rowsAffected = 0.
       const selected = exec("SELECT id, f, big FROM nums ORDER BY id ASC");
       expect(selected.ok).toBe(true);
       expect(selected.rowsAffected).toBe(0);
+      expect(exec("PRAGMA user_version").rowsAffected).toBe(0);
       expect(selected.rows).toEqual([
         [
           { t: "i", v: "1" },

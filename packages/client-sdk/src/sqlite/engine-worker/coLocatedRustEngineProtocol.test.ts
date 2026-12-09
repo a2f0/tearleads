@@ -1,0 +1,127 @@
+import { describe, expect, test } from "bun:test";
+import {
+  extractMalformedRequestId,
+  isCoLocatedRustEngineRequest,
+} from "./coLocatedRustEngineProtocol";
+import type { CoLocatedEngineOpenOptions } from "./protocol";
+
+const TEST_OPEN_OPTIONS: CoLocatedEngineOpenOptions = {
+  cipher: "chacha20",
+  dbName: "rust-engine-protocol-test",
+  key: "a".repeat(64),
+  persistence: "memory",
+  scopeKey: "scope-rust-protocol",
+};
+
+describe("coLocatedRustEngineProtocol request validation", () => {
+  test("accepts valid payloads for every method and rejects malformed or silent-plaintext requests", () => {
+    const validSamples: unknown[] = [
+      { id: 1, method: "open", options: TEST_OPEN_OPTIONS },
+      { id: 2, method: "version" },
+      { id: 3, method: "migrateSchema" },
+      {
+        id: 4,
+        method: "upsertContainer",
+        params: { id: "c1", organizationId: "org-1" },
+      },
+      { id: 5, method: "listContainers", organizationId: "org-1" },
+      { id: 6, method: "saveDocument", params: { localId: "d1" } },
+      { id: 7, method: "readDocument", localId: "d1" },
+      { id: 8, method: "listDocuments", containerId: "c1" },
+      { id: 9, limit: 25, method: "searchDocuments", query: "hello" },
+      {
+        endDate: "2026-07-31",
+        id: 10,
+        method: "queryCalendar",
+        startDate: "2026-07-01",
+      },
+      {
+        bytes: new Uint8Array([1, 2]),
+        id: 11,
+        method: "writeBlob",
+        storageKey: "k",
+      },
+      {
+        id: 12,
+        method: "exportBackup",
+        options: { includeBlobs: true, password: "strong-password" },
+      },
+      {
+        id: 13,
+        method: "exportBackup",
+        options: { allowUnencrypted: true, includeBlobs: false },
+      },
+      {
+        archiveBytes: new Uint8Array([3]),
+        id: 14,
+        method: "inspectBackup",
+        password: "pw",
+      },
+      {
+        archiveBytes: new Uint8Array([3]),
+        id: 15,
+        method: "restoreBackup",
+        options: { password: "pw" },
+      },
+      { id: 16, method: "close" },
+      { id: 17, method: "delete" },
+    ];
+    for (const sample of validSamples) {
+      expect(isCoLocatedRustEngineRequest(sample)).toBe(true);
+    }
+
+    const invalidSamples: unknown[] = [
+      { id: 1, method: "open" },
+      {
+        id: 1,
+        method: "open",
+        options: { ...TEST_OPEN_OPTIONS, persistence: "bogus" },
+      },
+      { id: 2, method: "readDocument" },
+      { id: 3, method: "writeBlob", storageKey: "k" },
+      { id: 4, limit: "25", method: "searchDocuments", query: "hello" },
+      { id: 4, limit: -1, method: "searchDocuments", query: "hello" },
+      { id: 4, limit: 1.5, method: "searchDocuments", query: "hello" },
+      { id: 4, limit: Number.NaN, method: "searchDocuments", query: "hello" },
+      {
+        archiveBytes: new Uint8Array([1]),
+        id: 5,
+        method: "inspectBackup",
+        password: 123,
+      },
+      { id: 6, method: "exportBackup" },
+      { id: 6, method: "exportBackup", options: {} },
+      { id: 6, method: "exportBackup", options: { password: "" } },
+      { id: 6, method: "exportBackup", options: { password: 123 } },
+      {
+        id: 6,
+        method: "exportBackup",
+        options: { allowUnencrypted: true, password: "pw" },
+      },
+      {
+        id: 6,
+        method: "exportBackup",
+        options: { allowUnencrypted: true, password: "" },
+      },
+      {
+        id: 6,
+        method: "exportBackup",
+        options: { kdfIterations: 0, password: "pw" },
+      },
+      { id: 7, method: "listContainers", organizationId: "" },
+      { id: 7, method: "listContainers", organizationId: 42 },
+      { id: 8, method: "restoreBackup", options: [] },
+    ];
+    for (const sample of invalidSamples) {
+      expect(isCoLocatedRustEngineRequest(sample)).toBe(false);
+    }
+
+    expect(extractMalformedRequestId({ id: 42, method: "exportBackup" })).toBe(
+      42,
+    );
+    expect(
+      extractMalformedRequestId({ id: 42, method: "unrelatedMessage" }),
+    ).toBeNull();
+    expect(extractMalformedRequestId("not-an-object")).toBeNull();
+  });
+});

@@ -224,6 +224,8 @@ function parseWireBlobRequest(raw: unknown): WireBlobRequest {
   };
 }
 
+const NON_DML_STATEMENT_PATTERN = /^\s*(SELECT|PRAGMA|CREATE|DROP|EXPLAIN)\b/i;
+
 /** Executes one Rust `host_sql_exec` JSON request synchronously on `db`. */
 export function executeHostSqlJson(
   db: EngineWasmSqliteDatabase,
@@ -242,12 +244,11 @@ export function executeHostSqlJson(
       rowMode: "array",
     });
     const rows = resultRows.map((row) => row.map(encodeWireCell));
-    const rowsAffected =
-      columnNames.length > 0
-        ? 0
-        : typeof db.changes === "function"
-          ? db.changes(false)
-          : 0;
+    const rowsAffected = NON_DML_STATEMENT_PATTERN.test(parsed.sql)
+      ? 0
+      : typeof db.changes === "function"
+        ? db.changes(false)
+        : 0;
     return encodeUtf8(
       JSON.stringify({
         columns: columnNames,

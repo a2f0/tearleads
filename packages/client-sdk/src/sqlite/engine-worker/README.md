@@ -28,7 +28,9 @@ the shipped `app-web` Dedicated Worker entry point.
   `sqlite3.wasm` (`opfs-sahpool` + ChaCha20) and synchronous blob storage. Note:
   `writeBlob` passes bytes straight through `EngineWasmBlobStore`; any durable
   OPFS backing store wired in Stage 4B-2 must apply at-rest encryption (blob v2
-  AEAD framing) rather than writing raw plaintext bytes to OPFS.
+  AEAD framing) rather than writing raw plaintext bytes to OPFS, and callers
+  supplying an external blob store should provide `deleteBlobs` (or purge it
+  themselves) when deleting a database.
 - [`engineWorkerLeaderMachine.ts`](engineWorkerLeaderMachine.ts): explicit
   `status`-tagged multi-tab leader/follower state machine.
 - [`coLocatedWorkerClient.ts`](coLocatedWorkerClient.ts): leader RPC client for

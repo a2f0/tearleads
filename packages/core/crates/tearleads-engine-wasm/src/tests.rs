@@ -390,6 +390,9 @@ fn save_document_refuses_remotely_purged_and_read_missing_returns_not_found()
     assert_eq!(missing["code"], "not_found");
 
     // Validation refuses invalid kdfIterations, silent plaintext backups, and non-string row cells.
+    let bad_org = call_cmd_raw(&host, "listContainers", &json!({ "organizationId": "" }));
+    assert_eq!(bad_org["ok"], false);
+    assert_eq!(bad_org["code"], "invalid_params");
     let bad_kdf = call_cmd_raw(
         &host,
         "exportBackup",

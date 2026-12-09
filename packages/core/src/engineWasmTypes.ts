@@ -123,15 +123,23 @@ export interface EngineWasmCalendarItem {
   readonly location: string;
 }
 
-export interface EngineWasmBackupExportOptions {
-  readonly password?: string;
-  /** Explicit opt-out required when omitting `password` to emit a plaintext archive. */
-  readonly allowUnencrypted?: boolean;
+export interface EngineWasmBackupExportCommonOptions {
   readonly includeBlobs?: boolean;
   readonly kdfIterations?: number;
   readonly signingFingerprint?: string;
   readonly userAgent?: string;
 }
+
+export type EngineWasmBackupExportOptions =
+  | (EngineWasmBackupExportCommonOptions & {
+      readonly password: string;
+      readonly allowUnencrypted?: false;
+    })
+  | (EngineWasmBackupExportCommonOptions & {
+      readonly password?: undefined;
+      /** Explicit opt-out required when omitting `password` to emit a plaintext archive. */
+      readonly allowUnencrypted: true;
+    });
 
 export interface EngineWasmBackupExportResult {
   readonly fileName: string;
@@ -190,7 +198,7 @@ export interface EngineWasmHost {
     bytes: Uint8Array,
   ): { readonly byteLength: number };
   exportBackup(
-    options?: EngineWasmBackupExportOptions,
+    options: EngineWasmBackupExportOptions,
   ): EngineWasmBackupExportResult;
   inspectBackup(
     archiveBytes: Uint8Array,

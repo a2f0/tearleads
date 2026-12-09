@@ -1,23 +1,19 @@
 //! Minimal `wasm32` C ABI exports (6 symbols) and synchronous Dedicated Worker
-//! host imports (5 `env` symbols), mirroring `tearleads-wasm` with zero
-//! `wasm-bindgen` glue.
+//! host imports (5 `tearleads_host` symbols), mirroring `tearleads-wasm` with
+//! zero `wasm-bindgen` glue. Compiled only on `target_arch = "wasm32"` via
+//! `lib.rs`.
 
 use core::ptr;
 use core::sync::atomic::{AtomicUsize, Ordering};
 
+use tearleads_client::ports::PortError;
 use zeroize::Zeroize as _;
 
-#[cfg(target_arch = "wasm32")]
-use tearleads_client::ports::PortError;
-
-#[cfg(target_arch = "wasm32")]
 use crate::commands::dispatch_engine_command;
-#[cfg(target_arch = "wasm32")]
 use crate::host_bridge::EngineHostCallbacks;
 
 static LAST_RESULT_LEN: AtomicUsize = AtomicUsize::new(0);
 
-#[cfg(target_arch = "wasm32")]
 #[allow(unsafe_code)]
 #[link(wasm_import_module = "tearleads_host")]
 unsafe extern "C" {
@@ -43,11 +39,9 @@ unsafe extern "C" {
     fn host_random_bytes(dst_ptr: *mut u8, dst_len: usize) -> i32;
 }
 
-#[cfg(target_arch = "wasm32")]
 #[derive(Debug, Clone, Copy)]
 struct WasmWorkerHost;
 
-#[cfg(target_arch = "wasm32")]
 impl WasmWorkerHost {
     #[allow(unsafe_code)]
     fn take_host_buffer(ptr: *mut u8, len: usize) -> Vec<u8> {
@@ -61,7 +55,6 @@ impl WasmWorkerHost {
     }
 }
 
-#[cfg(target_arch = "wasm32")]
 impl EngineHostCallbacks for WasmWorkerHost {
     #[allow(unsafe_code)]
     fn sql_exec(&self, request_json: &[u8]) -> Vec<u8> {
@@ -122,8 +115,8 @@ fn into_exact_boxed_slice(mut bytes: Vec<u8>) -> Box<[u8]> {
 
 /// Allocates a zero-initialized, exact-sized `len`-byte buffer in linear memory.
 /// Returns null when `len == 0`.
-#[cfg_attr(target_arch = "wasm32", allow(unsafe_code))]
-#[cfg_attr(target_arch = "wasm32", unsafe(no_mangle))]
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
 #[must_use]
 pub extern "C" fn tearleads_engine_alloc(len: usize) -> *mut u8 {
     if len == 0 {
@@ -140,7 +133,7 @@ pub extern "C" fn tearleads_engine_alloc(len: usize) -> *mut u8 {
 /// `(ptr, len)` must be `(null, _)` / `(_, 0)` or an exact buffer allocated by
 /// this module that has not yet been freed or transferred.
 #[allow(unsafe_code)]
-#[cfg_attr(target_arch = "wasm32", unsafe(no_mangle))]
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn tearleads_engine_free(ptr: *mut u8, len: usize) {
     if ptr.is_null() || len == 0 {
         return;
@@ -158,7 +151,6 @@ pub unsafe extern "C" fn tearleads_engine_free(ptr: *mut u8, len: usize) {
 /// # Safety
 /// When `req_ptr` is non-null and `req_len > 0`, `(req_ptr, req_len)` must be
 /// an exact buffer allocated via [`tearleads_engine_alloc`].
-#[cfg(target_arch = "wasm32")]
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn tearleads_engine_call(req_ptr: *mut u8, req_len: usize) -> *mut u8 {
@@ -185,24 +177,24 @@ pub unsafe extern "C" fn tearleads_engine_call(req_ptr: *mut u8, req_len: usize)
 
 /// Returns the byte length of the buffer returned by the most recent
 /// [`tearleads_engine_call`].
-#[cfg_attr(target_arch = "wasm32", allow(unsafe_code))]
-#[cfg_attr(target_arch = "wasm32", unsafe(no_mangle))]
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
 #[must_use]
 pub extern "C" fn tearleads_engine_result_len() -> usize {
     LAST_RESULT_LEN.load(Ordering::Relaxed)
 }
 
 /// Returns a pointer to the static UTF-8 semantic version string.
-#[cfg_attr(target_arch = "wasm32", allow(unsafe_code))]
-#[cfg_attr(target_arch = "wasm32", unsafe(no_mangle))]
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
 #[must_use]
 pub const extern "C" fn tearleads_engine_version_ptr() -> *const u8 {
     tearleads_core::CORE_VERSION.as_ptr()
 }
 
 /// Returns the byte length of the static UTF-8 semantic version string.
-#[cfg_attr(target_arch = "wasm32", allow(unsafe_code))]
-#[cfg_attr(target_arch = "wasm32", unsafe(no_mangle))]
+#[allow(unsafe_code)]
+#[unsafe(no_mangle)]
 #[must_use]
 pub const extern "C" fn tearleads_engine_version_len() -> usize {
     tearleads_core::CORE_VERSION.len()

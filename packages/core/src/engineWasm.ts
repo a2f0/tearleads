@@ -68,6 +68,7 @@ export {
 export type {
   CreateEngineWasmHostOptions,
   EngineWasmAttachmentInput,
+  EngineWasmBackupExportCommonOptions,
   EngineWasmBackupExportOptions,
   EngineWasmBackupExportResult,
   EngineWasmBackupInspectResult,
@@ -86,6 +87,9 @@ export type {
 } from "./engineWasmTypes";
 
 const MAX_ENGINE_WASM_PAYLOAD_BYTES = 256 * 1024 * 1024;
+// Sized to fit a max 256 MiB base64 archive (~342 MiB) plus envelope metadata
+// while still bounding arbitrary JSON command payloads such as saveDocument.
+const MAX_ENGINE_WASM_REQUEST_JSON_BYTES = 360 * 1024 * 1024;
 
 function assertBoundedPayload(bytes: Uint8Array, label: string): void {
   if (bytes.byteLength > MAX_ENGINE_WASM_PAYLOAD_BYTES) {
@@ -192,7 +196,7 @@ class EngineWasmHostImpl implements EngineWasmHost {
   }
 
   exportBackup(
-    exportOpts: EngineWasmBackupExportOptions = {},
+    exportOpts: EngineWasmBackupExportOptions,
   ): EngineWasmBackupExportResult {
     const raw = this.callJson("exportBackup", { ...exportOpts });
     return {
@@ -396,6 +400,11 @@ class EngineWasmHostImpl implements EngineWasmHost {
     const reqBytes = encodeUtf8(JSON.stringify({ method, params }));
     let respBytes: Uint8Array | null = null;
     try {
+      if (reqBytes.byteLength > MAX_ENGINE_WASM_REQUEST_JSON_BYTES) {
+        throw new Error(
+          `[invalid_params] ${method} request (${reqBytes.byteLength} bytes) exceeds ${MAX_ENGINE_WASM_REQUEST_JSON_BYTES}-byte limit`,
+        );
+      }
       respBytes = this.invokeWasmRaw(exp, reqBytes);
       const parsed: unknown = JSON.parse(decodeUtf8(respBytes));
       return unwrapEnvelope(parsed);

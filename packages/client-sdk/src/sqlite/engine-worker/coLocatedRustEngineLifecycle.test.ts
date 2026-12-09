@@ -3,7 +3,6 @@ import type { CoLocatedDatabaseBackend } from "./coLocatedEngineWorker";
 import {
   type CoLocatedRustEngineRequest,
   type CoLocatedRustEngineResponse,
-  isCoLocatedRustEngineRequest,
   transitionCoLocatedRustEngineWorkerState,
 } from "./coLocatedRustEngineProtocol";
 import {
@@ -258,100 +257,6 @@ function createScopeBridge(
 const trappingModule = buildTrappingEngineWasm();
 
 describe("coLocatedRustEngineWorker lifecycle and failure handling", () => {
-  test("isCoLocatedRustEngineRequest validates every method payload and refuses silent plaintext backups", () => {
-    const validSamples: unknown[] = [
-      { id: 1, method: "open", options: TEST_OPEN_OPTIONS },
-      { id: 2, method: "version" },
-      { id: 3, method: "migrateSchema" },
-      {
-        id: 4,
-        method: "upsertContainer",
-        params: { id: "c1", organizationId: "org-1" },
-      },
-      { id: 5, method: "listContainers", organizationId: "org-1" },
-      { id: 6, method: "saveDocument", params: { localId: "d1" } },
-      { id: 7, method: "readDocument", localId: "d1" },
-      { id: 8, method: "listDocuments", containerId: "c1" },
-      { id: 9, limit: 25, method: "searchDocuments", query: "hello" },
-      {
-        endDate: "2026-07-31",
-        id: 10,
-        method: "queryCalendar",
-        startDate: "2026-07-01",
-      },
-      {
-        bytes: new Uint8Array([1, 2]),
-        id: 11,
-        method: "writeBlob",
-        storageKey: "k",
-      },
-      {
-        id: 12,
-        method: "exportBackup",
-        options: { includeBlobs: true, password: "strong-password" },
-      },
-      {
-        id: 13,
-        method: "exportBackup",
-        options: { allowUnencrypted: true, includeBlobs: false },
-      },
-      {
-        archiveBytes: new Uint8Array([3]),
-        id: 14,
-        method: "inspectBackup",
-        password: "pw",
-      },
-      {
-        archiveBytes: new Uint8Array([3]),
-        id: 15,
-        method: "restoreBackup",
-        options: { password: "pw" },
-      },
-      { id: 16, method: "close" },
-      { id: 17, method: "delete" },
-    ];
-    for (const sample of validSamples) {
-      expect(isCoLocatedRustEngineRequest(sample)).toBe(true);
-    }
-
-    const invalidSamples: unknown[] = [
-      { id: 1, method: "open" },
-      {
-        id: 1,
-        method: "open",
-        options: { ...TEST_OPEN_OPTIONS, persistence: "bogus" },
-      },
-      { id: 2, method: "readDocument" },
-      { id: 3, method: "writeBlob", storageKey: "k" },
-      { id: 4, limit: "25", method: "searchDocuments", query: "hello" },
-      {
-        archiveBytes: new Uint8Array([1]),
-        id: 5,
-        method: "inspectBackup",
-        password: 123,
-      },
-      { id: 6, method: "exportBackup" },
-      { id: 6, method: "exportBackup", options: {} },
-      { id: 6, method: "exportBackup", options: { password: "" } },
-      { id: 6, method: "exportBackup", options: { password: 123 } },
-      {
-        id: 6,
-        method: "exportBackup",
-        options: { allowUnencrypted: true, password: "" },
-      },
-      {
-        id: 6,
-        method: "exportBackup",
-        options: { kdfIterations: 0, password: "pw" },
-      },
-      { id: 7, method: "listContainers", organizationId: 42 },
-      { id: 8, method: "restoreBackup", options: [] },
-    ];
-    for (const sample of invalidSamples) {
-      expect(isCoLocatedRustEngineRequest(sample)).toBe(false);
-    }
-  });
-
   test("rejects commands before open, recovers from WASM trap, and closes DB on dispose", async () => {
     const { backend, counts } = createTrackingBackend();
     const host = createCoLocatedRustEngineWorkerHost({
@@ -380,8 +285,42 @@ describe("coLocatedRustEngineWorker lifecycle and failure handling", () => {
       expect(unchanged).toBe(host.state);
     }
 
-    worker.postRaw({ id: 999, method: "open" });
-    await Promise.resolve();
+    // Malformed messages with a numeric id + known method get an error reply instead of silence.
+    const malformedReplies: CoLocatedRustEngineResponse[] = [];
+    const replyWorkerSide = new EventTarget();
+    const detachMalformed = host.attach({
+      addEventListener(type, listener) {
+        replyWorkerSide.addEventListener(type, (event) => {
+          if (event instanceof MessageEvent) {
+            listener(event);
+          }
+        });
+      },
+      postMessage(response) {
+        malformedReplies.push(response);
+      },
+    });
+    replyWorkerSide.dispatchEvent(
+      new MessageEvent("message", {
+        data: { id: 998, method: "exportBackup" },
+      }),
+    );
+    replyWorkerSide.dispatchEvent(
+      new MessageEvent("message", { data: { id: 999, method: "open" } }),
+    );
+    detachMalformed();
+    expect(malformedReplies).toEqual([
+      {
+        error: "Invalid co-located Rust engine request payload.",
+        id: 998,
+        ok: false,
+      },
+      {
+        error: "Invalid co-located Rust engine request payload.",
+        id: 999,
+        ok: false,
+      },
+    ]);
     expect(host.state.status).toBe("open");
     expect(counts.closed).toBe(0);
 
@@ -426,7 +365,7 @@ describe("coLocatedRustEngineWorker lifecycle and failure handling", () => {
     expect(hostThrow.state.status).toBe("closed");
     expect(throwingTrack.counts).toEqual({ closed: 1, opened: 1 });
 
-    // Persistent `opfs-sahpool` open without explicit blobs must fail and close DB.
+    // Persistent `opfs-sahpool` open without explicit blobs fails BEFORE opening DB.
     const persistentTrack = createTrackingBackend();
     const hostPersistent = createCoLocatedRustEngineWorkerHost({
       backend: persistentTrack.backend,
@@ -438,13 +377,17 @@ describe("coLocatedRustEngineWorker lifecycle and failure handling", () => {
       options: { ...TEST_OPEN_OPTIONS, persistence: "opfs-sahpool" },
     });
     expect(persistentResp.ok).toBe(false);
-    expect(persistentTrack.counts).toEqual({ closed: 1, opened: 1 });
+    expect(persistentTrack.counts).toEqual({ closed: 0, opened: 0 });
 
-    // Static EngineWasmBlobStore instance cannot be shared across distinct scopeKeys.
+    // Static EngineWasmBlobStore refuses cross-scope reuse, and delete invokes deleteBlobs.
     const sharedTrack = createTrackingBackend();
+    const deletedScopes: string[] = [];
     const hostShared = createCoLocatedRustEngineWorkerHost({
       backend: sharedTrack.backend,
       blobs: createInMemoryEngineBlobStore(),
+      deleteBlobs(scopeKey) {
+        deletedScopes.push(scopeKey);
+      },
       wasmModule: trappingModule,
     });
     const firstScope = await hostShared.dispatch({
@@ -459,7 +402,39 @@ describe("coLocatedRustEngineWorker lifecycle and failure handling", () => {
       options: { ...TEST_OPEN_OPTIONS, scopeKey: "scope-B" },
     });
     expect(secondScope.ok).toBe(false);
-    expect(sharedTrack.counts).toEqual({ closed: 2, opened: 2 });
+    const deleted = await hostShared.dispatch({ id: 3, method: "delete" });
+    expect(deleted.ok).toBe(true);
+    expect(deletedScopes).toEqual(["scope-A"]);
+    expect(sharedTrack.counts).toEqual({ closed: 1, opened: 1 });
+
+    // Failed open on static blobs does NOT pin staticBlobsScopeKey to the failed scope.
+    let failFirstOpen = true;
+    const retryTrack = createTrackingBackend({
+      onOpen: async () => {
+        if (failFirstOpen) {
+          failFirstOpen = false;
+          throw new Error("transient open failure");
+        }
+      },
+    });
+    const hostRetry = createCoLocatedRustEngineWorkerHost({
+      backend: retryTrack.backend,
+      blobs: createInMemoryEngineBlobStore(),
+      wasmModule: trappingModule,
+    });
+    const failedFirst = await hostRetry.dispatch({
+      id: 1,
+      method: "open",
+      options: { ...TEST_OPEN_OPTIONS, scopeKey: "scope-failed" },
+    });
+    expect(failedFirst.ok).toBe(false);
+    const succeededOther = await hostRetry.dispatch({
+      id: 2,
+      method: "open",
+      options: { ...TEST_OPEN_OPTIONS, scopeKey: "scope-other" },
+    });
+    expect(succeededOther.ok).toBe(true);
+    hostRetry.dispose();
   });
 
   test("dispose() during pending backend.open closes the late-arriving DB and never enters open", async () => {

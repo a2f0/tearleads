@@ -146,7 +146,18 @@ fn cmd_list_containers<H: EngineHostCallbacks>(
     host: &H,
     params: &Value,
 ) -> Result<Value, (&'static str, String)> {
-    let org_filter = opt_str(params, "organizationId");
+    let org_filter = match params.get("organizationId") {
+        None | Some(Value::Null) => None,
+        Some(raw) => match raw.as_str() {
+            Some(s) if !s.is_empty() => Some(s),
+            _ => {
+                return Err((
+                    "invalid_params",
+                    "listContainers 'organizationId' must be a non-empty string".to_owned(),
+                ));
+            }
+        },
+    };
     let mut storage = HostStoragePort::new(host);
     let all = list_all_containers(&mut storage).map_err(|e| ("repo_error", e.to_string()))?;
     let items: Vec<Value> = all

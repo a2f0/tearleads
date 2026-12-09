@@ -77,7 +77,7 @@ export type CoLocatedRustEngineRequest =
   | {
       readonly id: number;
       readonly method: "exportBackup";
-      readonly options?: EngineWasmBackupExportOptions;
+      readonly options: EngineWasmBackupExportOptions;
     }
   | {
       readonly id: number;
@@ -207,6 +207,26 @@ export function transitionCoLocatedRustEngineWorkerState(
 }
 
 const MAX_WORKER_PAYLOAD_BYTES = 256 * 1024 * 1024;
+const MAX_SAVE_DOC_TEXT_CHARS = 32 * 1024 * 1024;
+
+const KNOWN_ENGINE_METHODS = new Set<string>([
+  "open",
+  "version",
+  "migrateSchema",
+  "upsertContainer",
+  "listContainers",
+  "saveDocument",
+  "readDocument",
+  "listDocuments",
+  "searchDocuments",
+  "queryCalendar",
+  "writeBlob",
+  "exportBackup",
+  "inspectBackup",
+  "restoreBackup",
+  "close",
+  "delete",
+]);
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -218,10 +238,6 @@ function prop(obj: Record<string, unknown>, key: string): unknown {
 
 function isNonEmptyString(value: unknown): value is string {
   return typeof value === "string" && value.length > 0;
-}
-
-function isOptionalString(value: unknown): boolean {
-  return value === undefined || typeof value === "string";
 }
 
 function isOptionalNonEmptyString(value: unknown): boolean {
@@ -245,9 +261,10 @@ function isValidBackupExportOptions(value: unknown): boolean {
   const password = prop(value, "password");
   const allowUnencrypted = prop(value, "allowUnencrypted");
   const kdf = prop(value, "kdfIterations");
-  const hasValidPassword = isNonEmptyString(password);
   const validAuth =
-    password !== undefined ? hasValidPassword : allowUnencrypted === true;
+    password !== undefined
+      ? isNonEmptyString(password) && allowUnencrypted !== true
+      : allowUnencrypted === true;
   const validKdf =
     kdf === undefined ||
     (typeof kdf === "number" &&
@@ -304,7 +321,24 @@ function isValidContainerParams(value: unknown): boolean {
 }
 
 function isValidSaveDocParams(value: unknown): boolean {
-  return isPlainRecord(value) && isNonEmptyString(prop(value, "localId"));
+  if (!isPlainRecord(value) || !isNonEmptyString(prop(value, "localId"))) {
+    return false;
+  }
+  const text = prop(value, "text");
+  if (
+    text !== undefined &&
+    (typeof text !== "string" || text.length > MAX_SAVE_DOC_TEXT_CHARS)
+  ) {
+    return false;
+  }
+  return true;
+}
+
+function isOptionalPositiveInt(value: unknown): boolean {
+  return (
+    value === undefined ||
+    (typeof value === "number" && Number.isInteger(value) && value > 0)
+  );
 }
 
 function hasValidMethodPayload(
@@ -322,20 +356,18 @@ function hasValidMethodPayload(
     case "upsertContainer":
       return isValidContainerParams(prop(obj, "params"));
     case "listContainers":
-      return isOptionalString(prop(obj, "organizationId"));
+      return isOptionalNonEmptyString(prop(obj, "organizationId"));
     case "saveDocument":
       return isValidSaveDocParams(prop(obj, "params"));
     case "readDocument":
       return isNonEmptyString(prop(obj, "localId"));
     case "listDocuments":
       return isNonEmptyString(prop(obj, "containerId"));
-    case "searchDocuments": {
-      const limit = prop(obj, "limit");
+    case "searchDocuments":
       return (
         typeof prop(obj, "query") === "string" &&
-        (limit === undefined || typeof limit === "number")
+        isOptionalPositiveInt(prop(obj, "limit"))
       );
-    }
     case "queryCalendar":
       return (
         isNonEmptyString(prop(obj, "startDate")) &&
@@ -379,4 +411,26 @@ export function isCoLocatedRustEngineRequest(
     return false;
   }
   return hasValidMethodPayload(data, method);
+}
+
+/**
+ * Returns the numeric `id` when `data` is addressed to a known engine method
+ * but failed payload validation, so the worker replies with `{ id, ok: false }`
+ * instead of leaving the caller's pending promise unsettled.
+ */
+export function extractMalformedRequestId(data: unknown): number | null {
+  if (!isPlainRecord(data)) {
+    return null;
+  }
+  const id = prop(data, "id");
+  const method = prop(data, "method");
+  if (
+    typeof id === "number" &&
+    Number.isFinite(id) &&
+    typeof method === "string" &&
+    KNOWN_ENGINE_METHODS.has(method)
+  ) {
+    return id;
+  }
+  return null;
 }
