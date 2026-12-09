@@ -307,7 +307,7 @@ fn build_push_body(
         .map_err(|e| SyncError::Protocol(format!("failed to serialize push body: {e}")))?;
     if body_bytes.len() > MAX_DOCUMENT_SYNC_REQUEST_BYTES {
         return Err(SyncError::Protocol(
-            "single outgoing document update exceeds 16 MiB sync ceiling".to_owned(),
+            "serialized outgoing document sync request exceeds 16 MiB ceiling".to_owned(),
         ));
     }
     Ok(body_val)

@@ -347,14 +347,28 @@ fn fetch_and_submit_document_purge_http_helpers_validate_paths_and_round_trip() 
         &fix.auth_path,
         None,
         None,
-        "2026-04-01T00:00:05Z",
         "notes",
+        "2026-04-01T00:00:05Z",
     )
     .unwrap();
     assert_eq!(
         committed.purge_checkpoint.purge_event_hash,
         fix.admin_ev_hash
     );
+    assert_eq!(
+        list_document_projections_in_container(&mut db, "ctr-p")
+            .unwrap()
+            .len(),
+        0,
+        "purge commit must tear down local projections"
+    );
+    assert!(matches!(
+        get_document(&mut db, "notes", "loc-p")
+            .unwrap()
+            .unwrap()
+            .sync_failure,
+        DocumentSyncFailure::RemotelyPurged { .. }
+    ));
     assert_eq!(http.seen.len(), 2);
     assert!(http.seen[0].url.ends_with(&format!(
         "/documents/doc-p/purge?documentCheckpointManifestHash={cp_hash}"

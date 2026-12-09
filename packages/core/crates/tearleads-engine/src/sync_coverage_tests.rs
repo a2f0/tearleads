@@ -1,7 +1,15 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use serde_json::{Value, json};
+use tearleads_client::repos::history::{
+    DocumentHistoryUpdate, HistoryUpdateState, SettledTailOrigin, append_history_updates,
+};
 
+use crate::crdt::document_shape::read_document_text;
+use crate::crdt::{
+    create_document_with_peer_id, encode_base64, encode_version_vector, export_updates_since,
+    import_update_slice,
+};
 use crate::sync::SyncError;
 use crate::sync::containers::{ContainerDocumentLaneRequest, query_container_document_lanes};
 use crate::sync::projections::{
@@ -11,8 +19,11 @@ use crate::sync::projections::{
 use crate::sync::projections_wire::{
     HeldProjectionCitations, compute_access_manifest_bundle_digest,
 };
+use crate::sync::tail_settlement::{
+    TailCompactionOutcome, compact_deferred_tail_cas, reconstruct_document_from_storage,
+};
 use crate::sync_transport_tests::{ScriptedHttp, authed_client, json_resp};
-use crate::test_support::FixedClock;
+use crate::test_support::{FixedClock, TempTestDir, open_chacha_db};
 
 fn make_minimal_doc_manifest_bundle(doc_id: &str) -> (Value, String) {
     let bundle = json!({
@@ -216,4 +227,76 @@ fn document_lane_wire_rejects_non_positive_epoch_and_negative_update_count() {
         ),
         Err(SyncError::Protocol(_))
     ));
+}
+
+#[test]
+fn tail_reconstruction_and_compaction_handle_clock_skewed_out_of_order_created_at_rows() {
+    let dir = TempTestDir::new("tail-clock-skew");
+    let mut db = open_chacha_db(&dir, "skew.db", 0x6c);
+
+    // Remote peer 101 creates initial text with a LATER server timestamp.
+    let remote_doc = create_document_with_peer_id(101).unwrap();
+    remote_doc.get_text("text").insert(0, "remote-").unwrap();
+    remote_doc.commit();
+    let remote_bytes = export_updates_since(&remote_doc, None).unwrap();
+    let remote_vv = encode_version_vector(&remote_doc);
+
+    // Local peer 202 imports remote op and appends dependent edit with an EARLIER local clock!
+    let local_doc = create_document_with_peer_id(202).unwrap();
+    import_update_slice(&local_doc, &remote_bytes).unwrap();
+    local_doc.get_text("text").insert(7, "local").unwrap();
+    local_doc.commit();
+    let local_bytes = export_updates_since(&local_doc, Some(&remote_vv)).unwrap();
+
+    // Store local row with earlier created_at so `ORDER BY created_at ASC` returns it BEFORE remote!
+    append_history_updates(
+        &mut db,
+        &[
+            DocumentHistoryUpdate {
+                id: "local-skewed-1".to_owned(),
+                app_kind: "notes".to_owned(),
+                local_id: "loc-skew".to_owned(),
+                update_data: encode_base64(&local_bytes),
+                created_at: "2026-04-01T00:00:01Z".to_owned(),
+                state: HistoryUpdateState::SettledTail {
+                    origin: SettledTailOrigin::Local,
+                    rekey_count: 0,
+                },
+            },
+            DocumentHistoryUpdate {
+                id: "remote:u-1".to_owned(),
+                app_kind: "notes".to_owned(),
+                local_id: "loc-skew".to_owned(),
+                update_data: encode_base64(&remote_bytes),
+                created_at: "2026-04-01T00:05:00Z".to_owned(),
+                state: HistoryUpdateState::SettledTail {
+                    origin: SettledTailOrigin::Remote,
+                    rekey_count: 0,
+                },
+            },
+        ],
+    )
+    .unwrap();
+
+    let rebuilt = reconstruct_document_from_storage(&mut db, "notes", "loc-skew", 202).unwrap();
+    assert_eq!(read_document_text(&rebuilt.doc), "remote-local");
+
+    let compacted = compact_deferred_tail_cas(
+        &mut db,
+        "notes",
+        "loc-skew",
+        202,
+        "rev-skew-1",
+        "2026-04-01T00:06:00Z",
+    )
+    .unwrap();
+    assert!(matches!(
+        compacted,
+        TailCompactionOutcome::Compacted {
+            settled_rows_deleted: 2,
+            ..
+        }
+    ));
+    let after = reconstruct_document_from_storage(&mut db, "notes", "loc-skew", 202).unwrap();
+    assert_eq!(read_document_text(&after.doc), "remote-local");
 }

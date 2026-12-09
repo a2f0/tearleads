@@ -12,8 +12,9 @@ use tearleads_client::repos::{RepoError, run_in_savepoint};
 use zeroize::Zeroizing;
 
 use crate::crdt::{
-    create_document_with_peer_id, decode_base64, encode_base64, encode_version_vector,
-    export_full_history_snapshot, import_snapshot, import_update_slice, merge_version_vectors,
+    ImportBlobMode, create_document_with_peer_id, decode_base64, encode_base64,
+    encode_version_vector, export_full_history_snapshot, get_import_blob_metadata, import_snapshot,
+    import_updates, merge_version_vectors,
 };
 
 use super::SyncError;
@@ -59,10 +60,7 @@ pub fn reconstruct_document_from_storage<S: StoragePort + ?Sized>(
         let bytes = Zeroizing::new(decode_base64(&cp.snapshot)?);
         import_snapshot(&doc, &bytes)?;
     }
-    for row in &tail_rows {
-        let blob = Zeroizing::new(decode_base64(&row.update_data)?);
-        import_update_slice(&doc, &blob)?;
-    }
+    import_history_tail_updates(&doc, &tail_rows)?;
     Ok(ReconstructedDocumentHistory {
         doc,
         checkpoint,
@@ -116,10 +114,7 @@ pub fn compact_deferred_tail_cas<S: StoragePort + ?Sized>(
         let bytes = Zeroizing::new(decode_base64(&cp.snapshot)?);
         import_snapshot(&doc, &bytes)?;
     }
-    for row in &settled_rows {
-        let blob = Zeroizing::new(decode_base64(&row.update_data)?);
-        import_update_slice(&doc, &blob)?;
-    }
+    import_history_tail_updates(&doc, &settled_rows)?;
 
     let snapshot_bytes = Zeroizing::new(export_full_history_snapshot(&doc)?);
     let end_vv = encode_version_vector(&doc);
@@ -165,4 +160,29 @@ pub fn compact_deferred_tail_cas<S: StoragePort + ?Sized>(
     } else {
         Ok(TailCompactionOutcome::CasConflict)
     }
+}
+
+/// Imports durable-history tail rows matching `documentHistoryImport.ts`:
+/// snapshot-mode rows are imported individually via [`import_snapshot`], while
+/// incremental update rows are imported together via batch [`import_updates`] so
+/// clock-skewed `created_at` ordering between local and remote rows still
+/// resolves causal dependencies cleanly.
+fn import_history_tail_updates<R: std::borrow::Borrow<DocumentHistoryUpdate>>(
+    doc: &LoroDoc,
+    rows: &[R],
+) -> Result<(), SyncError> {
+    let mut ordinary: Vec<Zeroizing<Vec<u8>>> = Vec::with_capacity(rows.len());
+    for row in rows {
+        let bytes = Zeroizing::new(decode_base64(&row.borrow().update_data)?);
+        match get_import_blob_metadata(&bytes)?.mode {
+            ImportBlobMode::Snapshot | ImportBlobMode::ShallowSnapshot => {
+                import_snapshot(doc, &bytes)?;
+            }
+            ImportBlobMode::Update => ordinary.push(bytes),
+        }
+    }
+    if !ordinary.is_empty() {
+        import_updates(doc, &ordinary)?;
+    }
+    Ok(())
 }

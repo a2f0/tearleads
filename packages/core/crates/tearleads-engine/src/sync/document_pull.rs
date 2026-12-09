@@ -447,7 +447,17 @@ fn build_updated_document_row(
     } else {
         None
     };
-    final_frontier.clone_into(&mut doc_row.snapshot_end_version);
+    doc_row.snapshot_end_version = if doc_row.snapshot_end_version.is_empty() {
+        final_frontier.to_owned()
+    } else {
+        merge_version_vectors(&[doc_row.snapshot_end_version.as_str(), final_frontier]).map_err(
+            |err| RepoError::CorruptRow {
+                table: "documents",
+                column: "snapshot_end_version",
+                detail: err.to_string(),
+            },
+        )?
+    };
     // Raise `committed_version` strictly from accepted remote update spans,
     // NEVER from `final_frontier` (which includes unsent local queued ops).
     if !accepted_end_vvs.is_empty() {

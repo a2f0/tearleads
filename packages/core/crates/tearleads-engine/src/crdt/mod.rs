@@ -13,6 +13,7 @@ use loro::{EncodedBlobMode, ExportMode, LoroDoc, LoroError, PeerID, VersionVecto
 use sha2::{Digest, Sha256};
 use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
 use thiserror::Error;
+use zeroize::Zeroize;
 
 /// Change merge interval in seconds matching `packages/loro/src/changeTimestamps.ts`.
 pub const DOCUMENT_CHANGE_MERGE_INTERVAL_SECONDS: i64 = 1;
@@ -429,15 +430,20 @@ pub fn import_snapshot(doc: &LoroDoc, snapshot: &[u8]) -> Result<(), EngineCrdtE
 /// # Errors
 /// Returns [`EngineCrdtError::ObsoleteEncoding`], [`EngineCrdtError::ReusedOperationId`],
 /// [`EngineCrdtError::UnresolvedDependencies`], or [`EngineCrdtError::Loro`].
-pub fn import_updates(doc: &LoroDoc, updates: &[Vec<u8>]) -> Result<(), EngineCrdtError> {
+pub fn import_updates<T: AsRef<[u8]>>(doc: &LoroDoc, updates: &[T]) -> Result<(), EngineCrdtError> {
     if updates.is_empty() {
         return Ok(());
     }
     let mut metas = Vec::with_capacity(updates.len());
     for update in updates {
-        metas.push(get_import_blob_metadata(update)?);
+        metas.push(get_import_blob_metadata(update.as_ref())?);
     }
-    let status = doc.import_batch(updates)?;
+    let mut raw: Vec<Vec<u8>> = updates.iter().map(|u| u.as_ref().to_vec()).collect();
+    let import_res = doc.import_batch(&raw);
+    for buf in &mut raw {
+        buf.zeroize();
+    }
+    let status = import_res?;
     if status.pending.as_ref().is_some_and(|p| !p.is_empty()) {
         let doc_vv = encode_version_vector(doc);
         for meta in &metas {
