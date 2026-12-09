@@ -21,9 +21,8 @@ import type {
 } from "../../../providers/sdk/TearleadsProvider";
 import {
   getLocalRosterProfileDisplayNames,
-  getRosterProfileBindingKey,
+  getRosterProfileBindings,
   getRosterProfileBindingsByLocalId,
-  getRosterProfileBindingsByUserId,
   getRosterProfileBindingsWithoutLocalRow,
   getRosterProfileDocumentIds,
   type RosterProfileBinding,
@@ -369,15 +368,17 @@ function useProfileDisplayNameScope(input: {
   const organizationId = input.appData.auth.organizationId;
   const userId = input.appData.auth.userId;
   const domainScope = input.appData.state.domainScope;
-  const bindingsByUserId = useMemo(
-    () => getRosterProfileBindingsByUserId(input.directory, organizationId),
+  const computedBindings = useMemo(
+    () => getRosterProfileBindings(input.directory, organizationId),
     [input.directory, organizationId],
   );
-  const bindingKey = getRosterProfileBindingKey(
-    input.directory,
-    organizationId,
-    bindingsByUserId,
-  );
+  // Keep bindingsByUserId referentially stable while bindingKey is unchanged so
+  // directory refreshes without profile-binding edits do not churn callbacks.
+  const stableBindingsRef = useRef(computedBindings);
+  if (stableBindingsRef.current.bindingKey !== computedBindings.bindingKey) {
+    stableBindingsRef.current = computedBindings;
+  }
+  const { bindingKey, bindingsByUserId } = stableBindingsRef.current;
   const canRead = Boolean(
     input.canLoadAuthenticatedOrgData &&
       input.appData.auth.isAuthenticated &&

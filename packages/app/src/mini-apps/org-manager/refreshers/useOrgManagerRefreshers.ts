@@ -18,6 +18,7 @@ import type { useOrgManagerRequestGuard } from "../hooks/useOrgManagerRequestGua
 import { ORG_MANAGER_LABELS } from "../labels";
 import type { OrgManagerDialogsEvent } from "../model/orgManagerDialogsMachine";
 import {
+  beginManagedLoading,
   clearErrorIfRequested,
   type DirectoryRefreshOptions,
   type DirectoryRefreshResult,
@@ -27,7 +28,6 @@ import {
   loadAfterOptionalMutation,
   type RefreshBehaviorOptions,
   runScopedRefresher,
-  setLoadingIfManaged,
   setUnknownError,
 } from "../refresh";
 import {
@@ -236,6 +236,7 @@ export function useOrgManagerRefreshers(params: OrgManagerRefreshersParams) {
     setReadModelCursor,
   ]);
 
+  const { isAuthenticated, organizationId } = appData.auth;
   const loadDirectoryAndGroups = useCallback(
     async (
       isCurrentRequest: () => boolean,
@@ -247,12 +248,7 @@ export function useOrgManagerRefreshers(params: OrgManagerRefreshersParams) {
         | "skipNextGroupDetailsEffect"
       > = {},
     ): Promise<DirectoryRefreshResult> => {
-      if (
-        !hasOrganizationSession(
-          appData.auth.organizationId,
-          appData.auth.isAuthenticated,
-        )
-      ) {
+      if (!hasOrganizationSession(organizationId, isAuthenticated)) {
         if (isCurrentRequest()) {
           resetDirectoryState();
         }
@@ -339,8 +335,8 @@ export function useOrgManagerRefreshers(params: OrgManagerRefreshersParams) {
       });
     },
     [
-      appData.auth.isAuthenticated,
-      appData.auth.organizationId,
+      isAuthenticated,
+      organizationId,
       orgManagerActions,
       resetDirectoryState,
       selectGroup,
@@ -362,7 +358,12 @@ export function useOrgManagerRefreshers(params: OrgManagerRefreshersParams) {
       const isCurrentRequest = beginRequest("directory");
       const { shouldClearError, shouldManageLoading } =
         getRefreshBehavior(options);
-      setLoadingIfManaged(shouldManageLoading, setLoading, true);
+      const releaseLoading = beginManagedLoading(
+        beginRequest,
+        setLoading,
+        "directory",
+        shouldManageLoading,
+      );
       clearErrorIfRequested(shouldClearError, setError);
 
       try {
@@ -377,7 +378,7 @@ export function useOrgManagerRefreshers(params: OrgManagerRefreshersParams) {
         return { didLoad: false, groupId: selectedGroupIdRef.current };
       } finally {
         if (isCurrentRequest()) {
-          setLoadingIfManaged(shouldManageLoading, setLoading, false);
+          releaseLoading();
           // Settled means "this scope has been looked at", whatever the pass
           // produced: from here on an empty projection is a real answer.
           markDirectorySettled();

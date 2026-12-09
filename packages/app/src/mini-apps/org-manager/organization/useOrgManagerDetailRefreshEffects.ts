@@ -76,6 +76,7 @@ export function useOrgManagerDetailRefreshEffects(
 
   const previousUserDetailTriggerRef = useRef<{
     readModelCursor: string | null;
+    refreshSelectedUserDetail: OrgManagerDetailRefreshEffectsInput["refreshSelectedUserDetail"];
     selectedUserId: string | null;
     view: OrgManagerView;
   } | null>(null);
@@ -84,6 +85,7 @@ export function useOrgManagerDetailRefreshEffects(
     const previous = previousUserDetailTriggerRef.current;
     previousUserDetailTriggerRef.current = {
       readModelCursor: input.readModelCursor,
+      refreshSelectedUserDetail: input.refreshSelectedUserDetail,
       selectedUserId: input.selectedUserId,
       view: input.view,
     };
@@ -96,6 +98,7 @@ export function useOrgManagerDetailRefreshEffects(
       previous !== null &&
       previous.view === "directory" &&
       previous.selectedUserId === input.selectedUserId &&
+      previous.refreshSelectedUserDetail === input.refreshSelectedUserDetail &&
       previous.readModelCursor !== input.readModelCursor;
     if (isCursorOnlyRefresh) {
       if (input.selectedUserId === null) {

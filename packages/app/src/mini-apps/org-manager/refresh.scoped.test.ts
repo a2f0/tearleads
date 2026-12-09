@@ -1,4 +1,5 @@
 import { expect, mock, test } from "bun:test";
+import { createOrgManagerRequestGuard } from "./hooks/useOrgManagerRequestGuard";
 import { loadAfterOptionalMutation, runScopedRefresher } from "./refresh";
 
 test("scoped refresher applies and settles only the current request", async () => {
@@ -119,11 +120,7 @@ test("a mutation's own post-commit read model replaces the second read", async (
 });
 
 test("a quiet refresh superseding an in-flight managed refresh clears loading when it settles", async () => {
-  let latestId = 0;
-  const beginRequest = () => {
-    const id = ++latestId;
-    return () => id === latestId;
-  };
+  const beginRequest = createOrgManagerRequestGuard();
   const loadingEvents: boolean[] = [];
   let loading = false;
   const setLoading = (next: boolean) => {

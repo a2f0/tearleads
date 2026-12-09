@@ -192,32 +192,34 @@ export function getLocalRosterProfileDisplayNames(input: {
   return names;
 }
 
-export function getRosterProfileBindingsByUserId(
+export interface RosterProfileBindings {
+  readonly bindingKey: string;
+  readonly bindingsByUserId: ReadonlyMap<string, string>;
+}
+
+const EMPTY_ROSTER_PROFILE_BINDINGS: ReadonlyMap<string, string> = new Map();
+
+export function getRosterProfileBindings(
   directory: OrganizationDirectory | null,
   organizationId: string | null,
-): ReadonlyMap<string, string> {
-  const bindings = new Map<string, string>();
+): RosterProfileBindings {
   if (!directory || directory.organizationId !== organizationId) {
-    return bindings;
+    return {
+      bindingKey: "purged",
+      bindingsByUserId: EMPTY_ROSTER_PROFILE_BINDINGS,
+    };
   }
+  const bindingsByUserId = new Map<string, string>();
   for (const user of directory.users) {
     const key = getRosterProfileDocumentBindingKey(user);
     if (key !== null) {
-      bindings.set(user.userId, key);
+      bindingsByUserId.set(user.userId, key);
     }
   }
-  return bindings;
-}
-
-export function getRosterProfileBindingKey(
-  directory: OrganizationDirectory | null,
-  organizationId: string | null,
-  bindingsByUserId: ReadonlyMap<string, string>,
-): string {
-  if (!directory || directory.organizationId !== organizationId) {
-    return "purged";
-  }
-  return JSON.stringify(Array.from(bindingsByUserId.values()).sort());
+  return {
+    bindingKey: JSON.stringify(Array.from(bindingsByUserId.values()).sort()),
+    bindingsByUserId,
+  };
 }
 
 // Keep names for members whose profile binding did not change while a reload

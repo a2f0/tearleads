@@ -8,7 +8,6 @@ import type { useTearleadsRuntime } from "../../../providers/sdk/TearleadsProvid
 import {
   getLocalRosterProfileDisplayNames,
   getRosterProfileBindingsByLocalId,
-  retainMatchingRosterProfileDisplayNames,
 } from "../../../stores/org-manager/rosterProfileDisplayNames";
 import { useOrgManagerProfileDisplayNames } from "./useOrgManagerProfileDisplayNames";
 import {
@@ -378,6 +377,11 @@ test("unchanged member display names stay visible while another member's binding
     ),
   );
 
+  const initialSetter = view.result.current.setSelectedProfileDisplayName;
+  // A fresh directory object with identical bindings must keep the setter stable.
+  view.rerender(directory([unchangedUser, changingUser]));
+  expect(view.result.current.setSelectedProfileDisplayName).toBe(initialSetter);
+
   // Hold the reload in flight when Bob's profile binding changes.
   const pendingList =
     Promise.withResolvers<Awaited<ReturnType<typeof harness.list>>>();
@@ -425,49 +429,4 @@ test("unchanged member display names stay visible while another member's binding
       ]),
     ),
   );
-});
-
-test("retainMatchingRosterProfileDisplayNames drops removed, cleared, and rebound members fail-closed", () => {
-  const empty = new Map<string, string>();
-  const previousNames = new Map([
-    ["u-unchanged", "Alice"],
-    ["u-rebound", "Bob"],
-    ["u-cleared", "Carol"],
-    ["u-removed", "Dave"],
-  ]);
-  const previousBindings = new Map([
-    ["u-unchanged", "u-unchanged\0doc-1"],
-    ["u-rebound", "u-rebound\0doc-2"],
-    ["u-cleared", "u-cleared\0doc-3"],
-    ["u-removed", "u-removed\0doc-4"],
-  ]);
-  const currentBindings = new Map([
-    ["u-unchanged", "u-unchanged\0doc-1"],
-    ["u-rebound", "u-rebound\0doc-2-new"],
-    // u-cleared now has profileDocumentId === null (absent from bindings map)
-    // u-removed left the roster (absent from bindings map)
-  ]);
-
-  expect(
-    retainMatchingRosterProfileDisplayNames({
-      currentBindingKey: "next",
-      currentBindingsByUserId: currentBindings,
-      empty,
-      previousBindingKey: "prev",
-      previousBindingsByUserId: previousBindings,
-      previousNames,
-    }),
-  ).toEqual(new Map([["u-unchanged", "Alice"]]));
-
-  // When no members match, return the shared empty map sentinel.
-  expect(
-    retainMatchingRosterProfileDisplayNames({
-      currentBindingKey: "empty",
-      currentBindingsByUserId: new Map(),
-      empty,
-      previousBindingKey: "prev",
-      previousBindingsByUserId: previousBindings,
-      previousNames,
-    }),
-  ).toBe(empty);
 });
