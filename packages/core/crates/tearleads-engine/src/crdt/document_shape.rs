@@ -98,6 +98,9 @@ pub fn initialize_document_kind(doc: &LoroDoc, kind: &str) -> Result<(), EngineC
     let needs_schema_ver = !matches!(
         metadata.get(DOCUMENT_SCHEMA_VERSION_KEY),
         Some(ValueOrContainer::Value(LoroValue::I64(v))) if v == STRUCTURED_DOCUMENT_SCHEMA_VERSION
+    ) && !matches!(
+        metadata.get(DOCUMENT_SCHEMA_VERSION_KEY),
+        Some(ValueOrContainer::Value(LoroValue::Double(v))) if (v - 1.0).abs() == 0.0
     );
     if needs_schema_ver {
         metadata.insert(

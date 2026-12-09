@@ -161,6 +161,35 @@ pub fn merge_document_purge_checkpoints(
     }))
 }
 
+fn opt_canonical_str(value: Option<&str>) -> CanonicalJson<'_> {
+    value.map_or(CanonicalJson::Null, CanonicalJson::from)
+}
+
+/// Derives the deterministic `incident_v1_<sha256>` identifier matching
+/// `securityIncidentPersistence.ts` and `securityIncidentBackupValidation.ts`.
+#[must_use]
+pub fn derive_security_incident_id(
+    trust_domain: Option<&str>,
+    code: &str,
+    operation: &str,
+    object_kind: &str,
+    object_id: Option<&str>,
+    organization_id: Option<&str>,
+    canonical_evidence_hashes_json: &str,
+) -> String {
+    let tuple = CanonicalJson::Array(vec![
+        opt_canonical_str(trust_domain),
+        CanonicalJson::from(code),
+        CanonicalJson::from(operation),
+        CanonicalJson::from(object_kind),
+        opt_canonical_str(object_id),
+        opt_canonical_str(organization_id),
+        CanonicalJson::from(canonical_evidence_hashes_json),
+    ]);
+    let digest = sha256_bytes(tuple.to_canonical_string().as_bytes());
+    format!("incident_v1_{}", hex_lower(&digest))
+}
+
 /// Validates canonical `evidence_hashes` JSON and `incident_v1_<sha256>`
 /// identity binding for one `security_incidents` backup row.
 ///
@@ -191,27 +220,32 @@ pub fn validate_security_incident_identity(row: &BackupRow) -> Result<(), Backup
         ));
     }
 
-    let mut identity_items = Vec::with_capacity(INCIDENT_IDENTITY_COLUMNS.len());
-    for &column in INCIDENT_IDENTITY_COLUMNS {
-        match row.get(column) {
-            None | Some(BackupSqlValue::Null) => identity_items.push(CanonicalJson::Null),
-            Some(BackupSqlValue::String(text)) => {
-                identity_items.push(CanonicalJson::from(text.as_str()));
-            }
-            Some(BackupSqlValue::Number(value)) => {
-                let number =
-                    tearleads_core::canonical::CanonicalNumber::new(*value).map_err(|_| {
-                        BackupError::invalid(
-                            "Security incident backup id does not match its evidence",
-                        )
-                    })?;
-                identity_items.push(CanonicalJson::Number(number));
-            }
+    let opt_str_col = |col: &str| -> Result<Option<&str>, BackupError> {
+        match row.get(col) {
+            None | Some(BackupSqlValue::Null) => Ok(None),
+            Some(BackupSqlValue::String(text)) => Ok(Some(text.as_str())),
+            Some(BackupSqlValue::Number(_)) => Err(BackupError::invalid(
+                "Security incident backup id does not match its evidence",
+            )),
         }
-    }
-    let identity_json = CanonicalJson::Array(identity_items).to_canonical_string();
-    let digest = sha256_bytes(identity_json.as_bytes());
-    let expected_id = format!("incident_v1_{}", hex_lower(&digest));
+    };
+    let req_str_col = |col: &str| -> Result<&str, BackupError> {
+        match row.get(col) {
+            Some(BackupSqlValue::String(text)) => Ok(text.as_str()),
+            _ => Err(BackupError::invalid(
+                "Security incident backup id does not match its evidence",
+            )),
+        }
+    };
+    let expected_id = derive_security_incident_id(
+        opt_str_col("trust_domain")?,
+        req_str_col("code")?,
+        req_str_col("operation")?,
+        req_str_col("object_kind")?,
+        opt_str_col("object_id")?,
+        opt_str_col("organization_id")?,
+        evidence,
+    );
     if row.get("id") != Some(&BackupSqlValue::String(expected_id)) {
         return Err(BackupError::invalid(
             "Security incident backup id does not match its evidence",

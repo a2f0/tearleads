@@ -251,14 +251,23 @@ pub fn project_document_state(
     }
 }
 
-/// Reads and projects a [`LoroDoc`] without mutating it.
+/// Reads and projects a [`LoroDoc`] using pre-read rows without mutating it.
 #[must_use]
-pub fn project_loro_document(doc: &LoroDoc) -> ProjectedDocumentState {
+pub fn project_loro_document_with_rows(
+    doc: &LoroDoc,
+    rows: &[DocumentRow],
+) -> ProjectedDocumentState {
     let kind = read_document_kind(doc);
     let text = read_document_text(doc);
     let raw_fields = read_raw_structured_fields(doc);
+    project_document_state(&kind, &text, &raw_fields, rows)
+}
+
+/// Reads and projects a [`LoroDoc`] without mutating it.
+#[must_use]
+pub fn project_loro_document(doc: &LoroDoc) -> ProjectedDocumentState {
     let rows = list_document_rows(doc);
-    project_document_state(&kind, &text, &raw_fields, &rows)
+    project_loro_document_with_rows(doc, &rows)
 }
 
 /// Extracts the secret-filtered, capped search projection for a projected

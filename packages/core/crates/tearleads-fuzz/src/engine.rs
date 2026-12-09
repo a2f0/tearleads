@@ -2,6 +2,9 @@
 
 use std::collections::BTreeMap;
 
+use tearleads_engine::backup::decoder::{decode_backup_archive, inspect_backup_manifest};
+use tearleads_engine::blobs::envelope::{decrypt_blob_range, read_encrypted_blob_envelope};
+use tearleads_engine::blobs::{PureRustBulkCrypto, SliceBlobSource};
 use tearleads_engine::crdt::document_shape::{DocumentRow, RawFieldValue};
 use tearleads_engine::crdt::{decode_base64, derive_peer_id, encode_base64};
 use tearleads_engine::projectors::helpers::{
@@ -136,4 +139,18 @@ fn fuzz_all_26_document_projectors_never_panic_and_redact_secrets() {
             }
             let _ = extract_document_calendar_projection(&state, &rows);
         });
+}
+
+#[test]
+fn fuzz_encrypted_blob_envelope_and_tbu_v19_decoder_never_panic() {
+    let crypto = PureRustBulkCrypto;
+    let key = [0x42_u8; 32];
+    bolero::check!().with_type::<Vec<u8>>().for_each(|bytes| {
+        let src = SliceBlobSource(bytes);
+        if let Ok(parsed) = read_encrypted_blob_envelope(&src) {
+            let _ = decrypt_blob_range(&src, &parsed, &crypto, &key, "ns", "k", 0, 0);
+        }
+        let _ = inspect_backup_manifest(&crypto, bytes, None);
+        let _ = decode_backup_archive(&crypto, bytes, None);
+    });
 }

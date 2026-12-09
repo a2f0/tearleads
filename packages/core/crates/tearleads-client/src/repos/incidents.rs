@@ -5,14 +5,15 @@ use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 use tearleads_core::canonical::{CanonicalJson, CanonicalObject};
-use tearleads_core::hash::sha256_bytes;
 
+pub use crate::backup::anchors_terminal::derive_security_incident_id;
 use crate::ports::{SqlValue, StoragePort};
 
 use super::{RepoError, exec_sql, opt_text, opt_text_bind, req_i64, req_text, run_in_savepoint};
 
 /// Maximum `security_incidents` rows retained per trust domain.
 pub const MAX_SECURITY_INCIDENTS_PER_DOMAIN: usize = 1_000;
+const MAX_SAFE_OCCURRENCE_COUNT: i64 = 9_007_199_254_740_991;
 
 /// Unpersisted write input for [`append_security_incident`].
 ///
@@ -70,20 +71,6 @@ pub struct SecurityIncidentRecord {
     pub occurrence_count: i64,
 }
 
-fn hex_lower(bytes: &[u8]) -> String {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut out = String::with_capacity(bytes.len() * 2);
-    for &byte in bytes {
-        let hi = usize::from(byte >> 4);
-        let lo = usize::from(byte & 0x0f);
-        if let (Some(&h), Some(&l)) = (HEX.get(hi), HEX.get(lo)) {
-            out.push(char::from(h));
-            out.push(char::from(l));
-        }
-    }
-    out
-}
-
 /// Serializes `evidence_hashes` to canonical JSON (UTF-16 key order, matching
 /// `serializeKeyingCanonicalJson` and `backup::anchors_terminal`).
 ///
@@ -110,35 +97,6 @@ pub fn serialize_canonical_evidence_hashes(
     Ok(CanonicalJson::Object(object).to_canonical_string())
 }
 
-fn opt_canonical_str(v: Option<&str>) -> CanonicalJson<'_> {
-    v.map_or(CanonicalJson::Null, CanonicalJson::from)
-}
-
-/// Derives the deterministic `incident_v1_<sha256>` identifier matching
-/// `securityIncidentPersistence.ts` and `backup::anchors_terminal::validate_security_incident_identity`.
-#[must_use]
-pub fn derive_security_incident_id(
-    trust_domain: Option<&str>,
-    code: &str,
-    operation: &str,
-    object_kind: &str,
-    object_id: Option<&str>,
-    organization_id: Option<&str>,
-    canonical_evidence_hashes_json: &str,
-) -> String {
-    let tuple = CanonicalJson::Array(vec![
-        opt_canonical_str(trust_domain),
-        CanonicalJson::from(code),
-        CanonicalJson::from(operation),
-        CanonicalJson::from(object_kind),
-        opt_canonical_str(object_id),
-        opt_canonical_str(organization_id),
-        CanonicalJson::from(canonical_evidence_hashes_json),
-    ]);
-    let digest = sha256_bytes(tuple.to_canonical_string().as_bytes());
-    format!("incident_v1_{}", hex_lower(&digest))
-}
-
 /// Derives the canonical evidence JSON and deterministic `incident_v1_<sha256>`
 /// id, upserts into `security_incidents` (aggregating `occurrence_count`,
 /// `min(detected_at)`, and `max(last_detected_at)`), and prunes all overflow
@@ -156,9 +114,9 @@ pub fn append_security_incident<S: StoragePort + ?Sized>(
     storage: &mut S,
     incident: &SecurityIncidentWrite,
 ) -> Result<Option<SecurityIncidentRecord>, RepoError> {
-    if incident.occurrence_count < 1 {
+    if incident.occurrence_count < 1 || incident.occurrence_count > MAX_SAFE_OCCURRENCE_COUNT {
         return Err(RepoError::InvalidInput(
-            "security incident occurrence_count must be >= 1".to_owned(),
+            "security incident occurrence_count must be in 1..=9007199254740991".to_owned(),
         ));
     }
     let evidence_hashes_json = serialize_canonical_evidence_hashes(&incident.evidence_hashes)?;
@@ -181,7 +139,11 @@ pub fn append_security_incident<S: StoragePort + ?Sized>(
                ON CONFLICT (id) DO UPDATE SET
                  detected_at = min(security_incidents.detected_at, excluded.detected_at),
                  last_detected_at = max(security_incidents.last_detected_at, excluded.last_detected_at),
-                 occurrence_count = security_incidents.occurrence_count + excluded.occurrence_count"#,
+                 occurrence_count = CASE
+                   WHEN security_incidents.occurrence_count > 9007199254740991 - excluded.occurrence_count
+                     THEN 9007199254740991
+                   ELSE security_incidents.occurrence_count + excluded.occurrence_count
+                 END"#,
             vec![
                 SqlValue::Text(id.clone()),
                 opt_text_bind(incident.trust_domain.as_deref()),

@@ -23,7 +23,7 @@ use crate::crdt::document_shape::{
 use crate::crdt::encode_version_vector;
 use crate::projectors::{
     DocumentFieldValidationIssue, extract_contact_projection, extract_document_calendar_projection,
-    extract_document_search_projection, project_loro_document,
+    extract_document_search_projection, project_loro_document_with_rows,
 };
 
 /// Current document search index schema version (`DOCUMENT_SEARCH_INDEX_VERSION`).
@@ -139,8 +139,8 @@ pub fn materialize_document_projections<S: StoragePort + ?Sized>(
     doc: &LoroDoc,
     input: &DocumentMaterializationInput<'_>,
 ) -> Result<DocumentMaterializationSummary, RepoError> {
-    let state = project_loro_document(doc);
     let rows = list_document_rows(doc);
+    let state = project_loro_document_with_rows(doc, &rows);
     let attachments = list_document_attachments(doc);
     let attachment_names: Vec<String> = attachments.iter().map(|a| a.name.clone()).collect();
     // Always write a JSON object string (`"{}"` when empty) because `NULL` is
