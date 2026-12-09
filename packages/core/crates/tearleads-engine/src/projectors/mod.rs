@@ -10,6 +10,7 @@ pub mod helpers;
 mod identity_records;
 mod lists_calendar;
 mod policy_records;
+mod search_order;
 mod secrets_health;
 mod validators;
 
@@ -20,6 +21,7 @@ use tearleads_client::persistence::calendar::NormalizedCalendarProjection;
 use tearleads_client::persistence::projections::{
     NormalizedDocumentSearchProjection, extract_default_document_search_projection,
 };
+pub use tearleads_client::repos::documents::ContactProjectionRecord;
 
 use crate::crdt::document_shape::{
     DEFAULT_DOCUMENT_KIND, DocumentRow, RawFieldValue, list_document_rows, read_document_kind,
@@ -39,6 +41,7 @@ use self::policy_records::{
     extract_identity_calendar, project_insurance_policy, project_license,
     project_organization_profile,
 };
+use self::search_order::{ordered_search_fields, ordered_search_row_fields};
 use self::secrets_health::{
     project_blood_pressure, project_env_file, project_eyeglass_prescription, project_medication,
     project_passcode, project_weight,
@@ -91,33 +94,6 @@ pub struct ProjectedDocumentState {
     pub structured_fields: BTreeMap<String, String>,
     /// Validation issues collected across structured fields and rows.
     pub field_validation_issues: Vec<DocumentFieldValidationIssue>,
-}
-
-/// Projected SQLite row for `contact_projection` (`contactClientProjection.ts`).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ContactProjectionRow {
-    /// Local document id.
-    pub local_id: String,
-    /// Optional server document id.
-    pub document_id: Option<String>,
-    /// Optional primary container id.
-    pub container_id: Option<String>,
-    /// Contact first name.
-    pub first_name: String,
-    /// Contact last name.
-    pub last_name: String,
-    /// Contact nickname.
-    pub nickname: String,
-    /// Birthday string (`YYYY-MM-DD` or empty).
-    pub birthday: String,
-    /// Optional linked Tearleads user id.
-    pub user_id: Option<String>,
-    /// Optional base64 ML-KEM encapsulation public key.
-    pub encapsulation_public_key: Option<String>,
-    /// Whether this contact represents the signed-in user.
-    pub is_self: bool,
-    /// ISO-8601 projection timestamp.
-    pub updated_at: String,
 }
 
 /// Returns `true` when `kind` is excluded from search and calendar summaries.
@@ -286,15 +262,8 @@ pub fn project_loro_document(doc: &LoroDoc) -> ProjectedDocumentState {
 }
 
 /// Extracts the secret-filtered, capped search projection for a projected
-/// document. Returns `None` for hidden summary kinds (`organization_profile`).
-///
-/// Custom secret-filtering kinds (`note`, `contact`, `credit_card`, `env_file`,
-/// `passcode`, `todo_list`, `calendar`) preserve exact TypeScript field order.
-/// Default-extractor kinds join `structured_fields` and row cells in
-/// deterministic `BTreeMap` alphabetical key order (rather than JS
-/// object-literal insertion order), which is accepted as canonical for
-/// cross-platform FTS5 indexing; only documents exceeding the 32,768 UTF-16
-/// code unit structured-text cap can differ in which trailing tokens are kept.
+/// document matching TypeScript field and row ordering across all 26 kinds.
+/// Returns `None` for hidden summary kinds (`organization_profile`).
 #[must_use]
 pub fn extract_document_search_projection(
     state: &ProjectedDocumentState,
@@ -332,21 +301,12 @@ pub fn extract_document_search_projection(
         return Some(custom);
     }
 
-    let field_pairs: Vec<(String, String)> = state
-        .structured_fields
-        .iter()
-        .map(|(k, v)| (k.clone(), v.clone()))
-        .collect();
+    let field_pairs = ordered_search_fields(&state.document_kind, &state.structured_fields);
     let row_pairs: Vec<Vec<(String, String)>> = if state.document_kind == DEFAULT_DOCUMENT_KIND {
         Vec::new()
     } else {
         rows.iter()
-            .map(|r| {
-                r.fields
-                    .iter()
-                    .map(|(k, v)| (k.clone(), v.clone()))
-                    .collect()
-            })
+            .map(|r| ordered_search_row_fields(&state.document_kind, &r.fields))
             .collect()
     };
     Some(extract_default_document_search_projection(
@@ -381,7 +341,7 @@ pub fn extract_document_calendar_projection(
     )
 }
 
-/// Extracts a `contact_projection` row from a projected `contact` document.
+/// Extracts a `contact_projection` record from a projected `contact` document.
 #[must_use]
 pub fn extract_contact_projection(
     local_id: &str,
@@ -389,9 +349,9 @@ pub fn extract_contact_projection(
     container_id: Option<&str>,
     updated_at: &str,
     structured_fields: &BTreeMap<String, String>,
-) -> ContactProjectionRow {
+) -> ContactProjectionRecord {
     let get = |key: &str| structured_fields.get(key).map_or("", String::as_str);
-    ContactProjectionRow {
+    ContactProjectionRecord {
         local_id: local_id.to_owned(),
         document_id: document_id.map(str::to_owned),
         container_id: container_id.map(str::to_owned),

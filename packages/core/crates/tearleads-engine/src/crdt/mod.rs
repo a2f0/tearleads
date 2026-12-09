@@ -84,6 +84,9 @@ pub enum EngineCrdtError {
     /// Exporting a full-history snapshot unexpectedly produced a shallow/partial blob.
     #[error("Document export lost full history; document was restored from an incomplete source")]
     LostFullHistory,
+    /// Base64 payload was malformed or non-canonical.
+    #[error("invalid base64 payload")]
+    InvalidBase64,
     /// Base64 or binary version vector was malformed or out of range.
     #[error("invalid version vector: {0}")]
     InvalidVersionVector(String),
@@ -114,10 +117,9 @@ pub fn encode_base64(bytes: &[u8]) -> String {
 /// Decodes standard padded RFC 4648 base64 via `tearleads_core::keying::base64`.
 ///
 /// # Errors
-/// Returns [`EngineCrdtError::InvalidVersionVector`] if `text` is not valid canonical base64.
+/// Returns [`EngineCrdtError::InvalidBase64`] if `text` is not valid canonical base64.
 pub fn decode_base64(text: &str) -> Result<Vec<u8>, EngineCrdtError> {
-    decode_canonical_base64(text)
-        .ok_or_else(|| EngineCrdtError::InvalidVersionVector("invalid base64 payload".to_owned()))
+    decode_canonical_base64(text).ok_or(EngineCrdtError::InvalidBase64)
 }
 
 /// Derives a non-zero 64-bit Loro peer ID from the first 8 big-endian bytes of

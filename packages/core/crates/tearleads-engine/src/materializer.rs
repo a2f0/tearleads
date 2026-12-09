@@ -3,12 +3,15 @@
 //! inside one atomic SQLite savepoint over [`StoragePort`].
 
 use loro::LoroDoc;
-use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
+use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::calendar::{
     DocumentCalendarIndexEntry, DocumentCalendarItem, delete_document_calendar,
     replace_document_calendar,
 };
-use tearleads_client::repos::documents::{DocumentProjectionRecord, upsert_document_projection};
+use tearleads_client::repos::documents::{
+    DocumentProjectionRecord, delete_contact_projection, delete_document_projection,
+    upsert_contact_projection, upsert_document_projection,
+};
 use tearleads_client::repos::search::{
     DocumentSearchEntry, delete_document_search_entry, upsert_document_search_entry,
 };
@@ -19,9 +22,8 @@ use crate::crdt::document_shape::{
 };
 use crate::crdt::encode_version_vector;
 use crate::projectors::{
-    ContactProjectionRow, DocumentFieldValidationIssue, extract_contact_projection,
-    extract_document_calendar_projection, extract_document_search_projection,
-    project_loro_document,
+    DocumentFieldValidationIssue, extract_contact_projection, extract_document_calendar_projection,
+    extract_document_search_projection, project_loro_document,
 };
 
 /// Current document search index schema version (`DOCUMENT_SEARCH_INDEX_VERSION`).
@@ -63,62 +65,6 @@ pub struct DocumentMaterializationSummary {
     pub calendar_item_count: usize,
     /// Whether `contact_projection` was populated for this document.
     pub contact_projected: bool,
-}
-
-fn opt_text_bind(value: Option<&str>) -> SqlValue {
-    match value {
-        Some(text) => SqlValue::Text(text.to_owned()),
-        None => SqlValue::Null,
-    }
-}
-
-fn exec_sql<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    sql: &str,
-    bindings: Vec<SqlValue>,
-) -> Result<(), RepoError> {
-    let _ = storage.exec(&SqlQuery {
-        sql: sql.to_owned(),
-        bindings,
-    })?;
-    Ok(())
-}
-
-fn upsert_contact_projection_row<S: StoragePort + ?Sized>(
-    tx: &mut S,
-    row: &ContactProjectionRow,
-) -> Result<(), RepoError> {
-    exec_sql(
-        tx,
-        r#"INSERT INTO "contact_projection" (
-             local_id, document_id, container_id, first_name, last_name,
-             nickname, birthday, user_id, encapsulation_public_key, is_self, updated_at
-           ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
-           ON CONFLICT (local_id) DO UPDATE SET
-             document_id = excluded.document_id,
-             container_id = excluded.container_id,
-             first_name = excluded.first_name,
-             last_name = excluded.last_name,
-             nickname = excluded.nickname,
-             birthday = excluded.birthday,
-             user_id = excluded.user_id,
-             encapsulation_public_key = excluded.encapsulation_public_key,
-             is_self = excluded.is_self,
-             updated_at = excluded.updated_at"#,
-        vec![
-            SqlValue::Text(row.local_id.clone()),
-            opt_text_bind(row.document_id.as_deref()),
-            opt_text_bind(row.container_id.as_deref()),
-            SqlValue::Text(row.first_name.clone()),
-            SqlValue::Text(row.last_name.clone()),
-            SqlValue::Text(row.nickname.clone()),
-            SqlValue::Text(row.birthday.clone()),
-            opt_text_bind(row.user_id.as_deref()),
-            opt_text_bind(row.encapsulation_public_key.as_deref()),
-            SqlValue::Integer(i64::from(row.is_self)),
-            SqlValue::Text(row.updated_at.clone()),
-        ],
-    )
 }
 
 fn sync_calendar_projection<S: StoragePort + ?Sized>(
@@ -175,13 +121,19 @@ fn sync_calendar_projection<S: StoragePort + ?Sized>(
 
 /// Projects `doc` through all 26 Tearleads document projectors and atomically
 /// updates every dependent SQLite projection table inside one `SAVEPOINT`:
-/// - `document_projection` & `document_projection_text` (including attachment names JSON),
-/// - `document_search_content` + FTS5 `word` & `trigram` (or deletes stale search rows for hidden kinds),
-/// - `document_calendar_index` + `document_calendar_items` + FTS5 `word` & `trigram`,
+/// - `document_projection` & `document_projection_text` (always stamping
+///   `attachment_names` as a JSON object string, `"{}"` when empty, never
+///   `NULL`, matching TypeScript `serializeDocumentAttachmentNames` and
+///   `attachmentFilenameBackfill`),
+/// - `document_search_content` + FTS5 `word` & `trigram` (or deletes stale
+///   search rows for hidden kinds),
+/// - `document_calendar_index` + `document_calendar_items` + FTS5 `word` &
+///   `trigram`,
 /// - `contact_projection` (upserted for `contact`, deleted for all other kinds).
 ///
 /// # Errors
-/// Returns [`RepoError`] if any SQLite statement fails (rolling back the entire savepoint).
+/// Returns [`RepoError`] if any SQLite statement fails (rolling back the entire
+/// savepoint).
 pub fn materialize_document_projections<S: StoragePort + ?Sized>(
     storage: &mut S,
     doc: &LoroDoc,
@@ -191,11 +143,9 @@ pub fn materialize_document_projections<S: StoragePort + ?Sized>(
     let rows = list_document_rows(doc);
     let attachments = list_document_attachments(doc);
     let attachment_names: Vec<String> = attachments.iter().map(|a| a.name.clone()).collect();
-    let attachment_names_json = if attachments.is_empty() {
-        None
-    } else {
-        Some(serialize_document_attachment_names(doc))
-    };
+    // Always write a JSON object string (`"{}"` when empty) because `NULL` is
+    // reserved for unprojected legacy rows targeted by `attachmentFilenameBackfill`.
+    let attachment_names_json = serialize_document_attachment_names(doc);
     let snapshot_end_version = encode_version_vector(doc);
     let search_projection = extract_document_search_projection(&state, &attachment_names, &rows);
     let calendar_projection = extract_document_calendar_projection(&state, &rows);
@@ -214,7 +164,7 @@ pub fn materialize_document_projections<S: StoragePort + ?Sized>(
                 updated_at: input.updated_at.to_owned(),
             },
             &state.text,
-            attachment_names_json.as_deref(),
+            Some(attachment_names_json.as_str()),
         )?;
 
         let search_indexed = if let Some(proj) = &search_projection {
@@ -251,14 +201,10 @@ pub fn materialize_document_projections<S: StoragePort + ?Sized>(
                 input.updated_at,
                 &state.structured_fields,
             );
-            upsert_contact_projection_row(tx, &contact_row)?;
+            upsert_contact_projection(tx, &contact_row)?;
             true
         } else {
-            exec_sql(
-                tx,
-                r#"DELETE FROM "contact_projection" WHERE local_id = ?1"#,
-                vec![SqlValue::Text(input.local_id.to_owned())],
-            )?;
+            delete_contact_projection(tx, input.local_id)?;
             false
         };
 
@@ -287,21 +233,8 @@ pub fn delete_document_projections<S: StoragePort + ?Sized>(
     run_in_savepoint(storage, "delete_doc_proj", |tx| {
         let _ = delete_document_search_entry(tx, local_id)?;
         delete_document_calendar(tx, local_id)?;
-        exec_sql(
-            tx,
-            r#"DELETE FROM "contact_projection" WHERE local_id = ?1"#,
-            vec![SqlValue::Text(local_id.to_owned())],
-        )?;
-        exec_sql(
-            tx,
-            r#"DELETE FROM "document_projection_text" WHERE local_id = ?1"#,
-            vec![SqlValue::Text(local_id.to_owned())],
-        )?;
-        exec_sql(
-            tx,
-            r#"DELETE FROM "document_projection" WHERE local_id = ?1"#,
-            vec![SqlValue::Text(local_id.to_owned())],
-        )?;
+        delete_contact_projection(tx, local_id)?;
+        delete_document_projection(tx, local_id)?;
         Ok(())
     })
 }

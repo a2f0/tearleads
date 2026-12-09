@@ -13,7 +13,6 @@ loro.workspace = true
 sha2.workspace = true
 tearleads-client = { path = "../tearleads-client" }
 tearleads-core = { path = "../tearleads-core" }
-tearleads-viewmodels = { path = "../tearleads-viewmodels" }
 thiserror.workspace = true
 
 [dev-dependencies]

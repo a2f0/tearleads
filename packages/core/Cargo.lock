@@ -2126,7 +2126,6 @@ dependencies = [
  "tearleads-client",
  "tearleads-core",
  "tearleads-sqlite",
- "tearleads-viewmodels",
  "thiserror 2.0.21",
 ]
 

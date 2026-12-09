@@ -14,8 +14,8 @@ use crate::crdt::document_shape::RawFieldValue;
 
 pub use super::validators::{
     add_date_only_format_issue, add_date_order_issue, is_valid_amount, is_valid_currency_code,
-    is_valid_date_only, is_valid_datetime_local, is_valid_iana_time_zone, is_valid_reading,
-    is_valid_year_month, year_month_to_last_day_iso,
+    is_valid_date_only, is_valid_datetime_local, is_valid_iana_time_zone, is_valid_order_key,
+    is_valid_reading, is_valid_year_month, year_month_to_last_day_iso,
 };
 
 /// Validation issue surfaced when projecting a structured document.

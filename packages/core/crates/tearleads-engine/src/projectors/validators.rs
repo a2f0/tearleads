@@ -147,6 +147,20 @@ pub fn is_valid_datetime_local(value: &str) -> bool {
     is_valid_date_only(date_part) && is_valid_calendar_clock_time(time_part)
 }
 
+/// Validates a non-empty base-62 fractional order key not ending in `'0'`
+/// (matching `todoOrder.ts::isValidOrderKey`).
+#[must_use]
+pub fn is_valid_order_key(key: &str) -> bool {
+    let bytes = key.as_bytes();
+    let Some(&last) = bytes.last() else {
+        return false;
+    };
+    if last == b'0' || !last.is_ascii_alphanumeric() {
+        return false;
+    }
+    bytes.iter().all(u8::is_ascii_alphanumeric)
+}
+
 /// Validates an IANA time zone identifier case-insensitively against the full
 /// bundled IANA tzdb via `jiff-tzdb` (covering canonical zones and backward
 /// links such as `UTC`, `Japan`, `EST5EDT`, `Singapore`, and `Zulu` while

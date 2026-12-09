@@ -191,7 +191,6 @@ fn assert_calendar_matches(
 
 fn check_search_parity(
     name: &str,
-    kind: &str,
     actual: Option<&NormalizedDocumentSearchProjection>,
     expected: &Value,
     diffs: &mut Vec<String>,
@@ -219,31 +218,11 @@ fn check_search_parity(
         ));
     }
     let exp_structured = expected["structuredText"].as_str().unwrap();
-    let custom_order_kind = matches!(
-        kind,
-        "note" | "contact" | "credit_card" | "env_file" | "passcode" | "todo_list" | "calendar"
-    );
-    if custom_order_kind {
-        if s.structured_text != exp_structured {
-            diffs.push(format!(
-                "{name}: search.structuredText {:?} != {:?}",
-                s.structured_text, exp_structured
-            ));
-        }
-    } else {
-        // Default search extraction joins `BTreeMap`-ordered fields/row cells in Rust vs
-        // JS object-literal insertion order in TypeScript; verify exact length and
-        // identical sorted whitespace-separated token multiset.
-        let mut actual_tokens: Vec<&str> = s.structured_text.split_whitespace().collect();
-        let mut expected_tokens: Vec<&str> = exp_structured.split_whitespace().collect();
-        actual_tokens.sort_unstable();
-        expected_tokens.sort_unstable();
-        if s.structured_text.len() != exp_structured.len() || actual_tokens != expected_tokens {
-            diffs.push(format!(
-                "{name}: search.structuredText tokens {:?} != {:?}",
-                s.structured_text, exp_structured
-            ));
-        }
+    if s.structured_text != exp_structured {
+        diffs.push(format!(
+            "{name}: search.structuredText {:?} != {:?}",
+            s.structured_text, exp_structured
+        ));
     }
     if s.attachment_text != expected["attachmentText"].as_str().unwrap() {
         diffs.push(format!(
@@ -322,7 +301,7 @@ fn all_26_document_projectors_match_typescript_golden_parity_vectors() {
         }
 
         let search = extract_document_search_projection(&state, &attachments, &rows);
-        check_search_parity(name, kind, search.as_ref(), &expected["search"], &mut diffs);
+        check_search_parity(name, search.as_ref(), &expected["search"], &mut diffs);
 
         let calendar = extract_document_calendar_projection(&state, &rows);
         assert_calendar_matches(name, calendar.as_ref(), &expected["calendar"]);

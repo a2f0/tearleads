@@ -6,8 +6,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use tearleads_client::ports::{SqlQuery, StoragePort};
 use tearleads_client::repos::calendar::{
-    DocumentCalendarIndexEntry, DocumentCalendarItem, query_calendar_items_overlapping,
-    replace_document_calendar,
+    DocumentCalendarIndexEntry, DocumentCalendarItem, delete_document_calendar,
+    query_calendar_items_overlapping, replace_document_calendar,
 };
 use tearleads_client::repos::search::{
     DocumentSearchEntry, delete_container_search_entry, delete_document_search_entry,
@@ -223,8 +223,40 @@ fn exercise_calendar_and_vacuum_integrity(conn: &mut NativeSqliteConnection) {
         })
         .unwrap();
     assert_eq!(new_fts.rows.len(), 1);
-
     verify_fts5_integrity_after_vacuum(conn);
+}
+
+fn assert_calendar_deleted(conn: &mut NativeSqliteConnection, local_id: &str) {
+    delete_document_calendar(conn, local_id).unwrap();
+    assert_eq!(
+        query_calendar_items_overlapping(conn, "2026-01-01", "2026-12-31")
+            .unwrap()
+            .len(),
+        0
+    );
+    let idx_after = conn
+        .exec(&SqlQuery {
+            sql: r#"SELECT 1 FROM "document_calendar_index" WHERE local_id = ?1"#.to_owned(),
+            bindings: vec![tearleads_client::ports::SqlValue::Text(local_id.to_owned())],
+        })
+        .unwrap();
+    assert_eq!(idx_after.rows.len(), 0);
+    for fts in [
+        "document_calendar_items_fts_word",
+        "document_calendar_items_fts_trigram",
+    ] {
+        let fts_after = conn
+            .exec(&SqlQuery {
+                sql: format!(r#"SELECT rowid FROM "{fts}" WHERE "{fts}" MATCH 'Milestone'"#),
+                bindings: Vec::new(),
+            })
+            .unwrap();
+        assert_eq!(
+            fts_after.rows.len(),
+            0,
+            "{fts} should be empty after delete"
+        );
+    }
 }
 
 fn verify_fts5_integrity_after_vacuum(conn: &mut NativeSqliteConnection) {
@@ -279,6 +311,8 @@ fn fts5_search_and_calendar_repositories_stay_synced_across_updates_deletes_vacu
                 .len(),
             1
         );
+        assert_calendar_deleted(&mut reopened, "cal-1");
+        verify_fts5_integrity_after_vacuum(&mut reopened);
     }
 
     let _ = fs::remove_dir_all(&dir);

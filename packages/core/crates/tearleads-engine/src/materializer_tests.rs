@@ -12,7 +12,8 @@ use tearleads_sqlite::NativeSqliteConnection;
 use crate::crdt::create_document;
 use crate::crdt::document_shape::{
     DocumentAttachment, DocumentRowAttribution, RawFieldValue, add_document_attachments,
-    initialize_document_kind, set_document_text, upsert_document_row, write_structured_fields,
+    initialize_document_kind, remove_document_attachments, set_document_text, upsert_document_row,
+    write_structured_fields,
 };
 use crate::materializer::{
     DocumentMaterializationInput, delete_document_projections, materialize_document_projections,
@@ -279,6 +280,10 @@ fn materializer_persists_contact_calendar_fts5_and_cleans_up_on_chacha20_sqlite(
     assert_eq!(cutover.exdates, "2026-07-17,2026-07-24");
     assert_eq!(cutover.time_zone.as_deref(), Some("America/New_York"));
 
+    // Materializing a note with zero attachments or removing the last attachment
+    // must stamp `attachment_names = "{}"` (never `NULL`).
+    assert_empty_attachment_names_json(&mut conn, &contact_doc);
+
     // Deleting projections cleans up every table cleanly and passes VACUUM + FTS5 integrity-check.
     delete_document_projections(&mut conn, "doc-contact").unwrap();
     assert_eq!(
@@ -296,6 +301,62 @@ fn materializer_persists_contact_calendar_fts5_and_cleans_up_on_chacha20_sqlite(
     assert_eq!(remaining_contacts.rows.len(), 0);
 
     verify_fts5_integrity(&mut conn);
+}
+
+fn assert_empty_attachment_names_json(
+    conn: &mut NativeSqliteConnection,
+    contact_doc: &loro::LoroDoc,
+) {
+    let note_doc = create_document(b"mat-note-empty-att").unwrap();
+    set_document_text(&note_doc, "Plain note without attachments").unwrap();
+    materialize_document_projections(
+        conn,
+        &note_doc,
+        &DocumentMaterializationInput {
+            local_id: "doc-note",
+            document_id: None,
+            container_id: Some("ctr-1"),
+            organization_id: Some("org-1"),
+            icon: None,
+            updated_at: "2026-01-07T00:00:00Z",
+        },
+    )
+    .unwrap();
+    let note_att = conn
+        .exec(&SqlQuery {
+            sql: r#"SELECT attachment_names FROM "document_projection_text" WHERE local_id = 'doc-note'"#.to_owned(),
+            bindings: Vec::new(),
+        })
+        .unwrap();
+    assert_eq!(
+        note_att.rows[0].columns.get("attachment_names"),
+        Some(&SqlValue::Text("{}".to_owned()))
+    );
+
+    remove_document_attachments(contact_doc, &["photo-1"]).unwrap();
+    materialize_document_projections(
+        conn,
+        contact_doc,
+        &DocumentMaterializationInput {
+            local_id: "doc-contact",
+            document_id: Some("srv-contact"),
+            container_id: Some("ctr-1"),
+            organization_id: Some("org-1"),
+            icon: None,
+            updated_at: "2026-01-08T00:00:00Z",
+        },
+    )
+    .unwrap();
+    let cleared_att = conn
+        .exec(&SqlQuery {
+            sql: r#"SELECT attachment_names FROM "document_projection_text" WHERE local_id = 'doc-contact'"#.to_owned(),
+            bindings: Vec::new(),
+        })
+        .unwrap();
+    assert_eq!(
+        cleared_att.rows[0].columns.get("attachment_names"),
+        Some(&SqlValue::Text("{}".to_owned()))
+    );
 }
 
 struct FailOnContactUpsert<'a> {

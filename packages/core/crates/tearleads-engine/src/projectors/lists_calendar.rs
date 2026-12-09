@@ -10,15 +10,14 @@ use tearleads_client::persistence::projections::{
     DOCUMENT_SEARCH_MAX_ATTACHMENT_CHARS, DOCUMENT_SEARCH_MAX_STRUCTURED_CHARS,
     NormalizedDocumentSearchProjection,
 };
-use tearleads_viewmodels::documents::todo::is_valid_order_key;
 
 use crate::crdt::document_shape::{DocumentRow, RawFieldValue};
 
 use super::ProjectedDocumentState;
 use super::helpers::{
     DocumentFieldValidationIssue, add_date_only_format_issue, add_date_order_issue,
-    add_format_issue, cap_search_projection, is_valid_iana_time_zone, join_search_parts,
-    read_string_field,
+    add_format_issue, cap_search_projection, is_valid_iana_time_zone, is_valid_order_key,
+    join_search_parts, read_string_field,
 };
 use super::secrets_health::row_cell;
 

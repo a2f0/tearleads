@@ -178,6 +178,11 @@ pub fn list_recorded_attachment_slot_ids(doc: &LoroDoc) -> Vec<String> {
 
 /// Serializes `document_projection_text.attachment_names` JSON matching
 /// `serializeDocumentAttachmentNames` (`{ "<sha256>:<slotId>": { "name", "search" } }`).
+///
+/// Always emits a JSON object string (`"{}"` when empty, never `NULL`). Keys
+/// are emitted in canonical sorted order via `CanonicalJson` (semantically
+/// identical under SQLite `json_each` and `JSON.parse`, while key order may
+/// differ from TypeScript's `JSON.stringify` attachment-list order).
 #[must_use]
 pub fn serialize_document_attachment_names(doc: &LoroDoc) -> String {
     let attachments = list_document_attachments(doc);
