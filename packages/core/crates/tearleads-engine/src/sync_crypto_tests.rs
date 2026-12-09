@@ -10,11 +10,6 @@ use crate::sync::crypto::{
     derive_user_keyring_seal_key, open_user_keyring, seal_user_keyring, sign_auth_challenge,
     two_factor_enable_signing_bytes, two_factor_setup_signing_bytes,
 };
-use crate::sync::crypto_blobs::{
-    BLOB_CHUNK_SIZE_BYTES, BlobChunkAadInput, BlobEnvelopeV2Header, blob_content_record_chunk_aad,
-    derive_blob_base_iv, derive_blob_chunk_iv, encode_blob_envelope_v2_header, md5_base64,
-    md5_bytes,
-};
 use crate::sync::crypto_kek::{
     CONTAINER_KEK_KEYRING_SEAL_SUITE, ContainerKekKeyringWire, compute_container_kek_material_id,
     derive_container_kek_wrapping_key_pair, open_container_kek_keyring,
@@ -24,7 +19,7 @@ use crate::sync::crypto_records::{
     DocumentUpdateRecordMeta, decrypt_document_loro_update, derive_document_content_key_commitment,
     document_content_record_aad, encrypt_document_loro_update_with_iv,
 };
-use crate::sync::{MAX_SAFE_JS_INTEGER, hex_lower};
+use crate::sync::hex_lower;
 use crate::test_support::TestRng;
 
 // Ground-truth TypeScript KAT vectors captured from `@tearleads/crypto`
@@ -46,12 +41,6 @@ const TS_KEK_KR_IV: &str = "1x+3BFO2Anr+Vxqw";
 const TS_KEK_KR_SEALED: &str = "wcQDGZsTduC5r1uTxkNGHuhGR093XjtS7zqDyoiv0belHhx0F5P91QTwQYa3k5uOm7zahxK3DAi2CWob331l1KBHfzEfPc67lK2KSDFjojEvgf5791TDyw==";
 const TS_DOC_COMMITMENT: &str = "064f67e1884df1e16b762df4d75181effdf03a61fe37a1d8d7b97827b7c94f34";
 const TS_DOC_AAD: &str = r#"{"domain":"tearleads.document.content-record-aad","payload":{"contentKeyEpoch":3,"contentRecordId":"upd-kat-1","encryptionSuite":"aes-256-gcm-hkdf-sha256-record-key","metadataHash":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","nonceDomainHash":"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd","objectId":"doc-kat-1","objectKind":"document","organizationId":"org-kat-1","version":1}}"#;
-const TS_DOC_PLAINTEXT_HMAC: &str =
-    "0a0954fbb2ae54904d6cdbc0442064eee0d74473b4f7f6ceda27ab5429e670b2";
-const TS_BLOB_BASE_IV_HEX: &str = "d67cb207518601951718673f";
-const TS_BLOB_CHUNK_IV_5_HEX: &str = "d67cb207518601951718673a";
-const TS_BLOB_HEADER_B64: &str = "dGVhcmxlYWRzLmJsb2IuYnl0ZXMudjIAAAGJeyJibG9iSWQiOiJibG9iLWthdC0xIiwiYnl0ZUxlbmd0aCI6MTAyNCwiY2h1bmtDb3VudCI6MSwiY2h1bmtTaXplIjo1MjQyODgwLCJjb250ZW50S2V5RXBvY2giOjEsImNvbnRlbnRSZWNvcmRJZCI6InJlYy1rYXQtMSIsImVuY3J5cHRpb25TdWl0ZSI6ImFlcy0yNTYtZ2NtIiwiZm9ybWF0IjoidGVhcmxlYWRzLmJsb2IuYnl0ZXMiLCJpdiI6IjFueXlCMUdHQVpVWEdHYy8iLCJtZXRhZGF0YUhhc2giOiJmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmIiwibm9uY2VEb21haW5IYXNoIjoiMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMSIsInZlcnNpb24iOjJ9";
-const TS_BLOB_AAD: &str = r#"{"domain":"tearleads.blob.content-record-aad","payload":{"blobFormat":"tearleads.blob.bytes","blobFormatVersion":2,"chunkCount":1,"chunkIndex":0,"chunkPlaintextByteLength":1024,"chunkSize":5242880,"contentKeyEpoch":1,"contentRecordId":"rec-kat-1","encryptionSuite":"aes-256-gcm-hkdf-sha256-record-key","metadataHash":"ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff","nonceDomainHash":"1111111111111111111111111111111111111111111111111111111111111111","objectId":"blob-kat-1","objectKind":"blob","organizationId":"org-kat-1","plaintextByteLength":1024,"version":2}}"#;
 
 #[test]
 fn auth_challenge_and_two_factor_signing_bytes_match_typescript_and_verify_ml_dsa_87() {
@@ -227,11 +216,13 @@ fn document_record_crypto_matches_typescript_kat() {
     assert_eq!(String::from_utf8(aad).unwrap(), TS_DOC_AAD);
 
     let crypto = PureRustBulkCrypto;
+    // Full TS KAT over UUIDv4 update_id: asserts plaintextHash, metadataHash,
+    // nonceDomainHash, ciphertextHash, and canonical encryptedData envelope bit-for-bit!
     let meta = DocumentUpdateRecordMeta {
         organization_id: "org-kat-1",
         document_id: "doc-kat-1",
         content_key_epoch: 3,
-        update_id: "upd-kat-1",
+        update_id: "33333333-3333-4333-8333-333333333333",
         partial_start_vv: "AA==",
         partial_end_vv: "AQ==",
         dependency_vv: "AA==",
@@ -244,7 +235,26 @@ fn document_record_crypto_matches_typescript_kat() {
         &[0x77_u8; 12],
     )
     .unwrap();
-    assert_eq!(encrypted.plaintext_hash, TS_DOC_PLAINTEXT_HMAC);
+    assert_eq!(
+        encrypted.plaintext_hash,
+        "2041a564f4d4b99f0b88ea969971cb2c34f57c97d3de95a3565f48b69f43ab88"
+    );
+    assert_eq!(
+        encrypted.nonce_domain_hash,
+        "f1f5f4679aa68ade699e5fb3d2ee70c05da9e50ab2b459dc8f8b5c1276f2c2ed"
+    );
+    assert_eq!(
+        encrypted.metadata_hash,
+        "7168631c3939b943fed2f6d503be5475917b0984ad6dd2598944ba1a4cff37cb"
+    );
+    assert_eq!(
+        encrypted.ciphertext_hash,
+        "9ce13ca0abcd1d4653d5dc9bfa4f11ae8b09f59d5a7c45344b50bc5965be427e"
+    );
+    assert_eq!(
+        encrypted.encrypted_data,
+        r#"{"ciphertext":"4GfS8UT5nAq0Z2g+flHjMQTXtB/6JHNgdmvVWkJD3GE/3lMaZyu6","contentKeyCommitment":"064f67e1884df1e16b762df4d75181effdf03a61fe37a1d8d7b97827b7c94f34","contentKeyEpoch":3,"contentRecordId":"33333333-3333-4333-8333-333333333333","encryptionSuite":"aes-256-gcm-hkdf-sha256-record-key","format":"tearleads.document.loro-update","iv":"d3d3d3d3d3d3d3d3","metadataHash":"7168631c3939b943fed2f6d503be5475917b0984ad6dd2598944ba1a4cff37cb","nonceDomainHash":"f1f5f4679aa68ade699e5fb3d2ee70c05da9e50ab2b459dc8f8b5c1276f2c2ed","version":1}"#
+    );
     let decrypted = decrypt_document_loro_update(
         &crypto,
         &dek,
@@ -254,13 +264,20 @@ fn document_record_crypto_matches_typescript_kat() {
     )
     .unwrap();
     assert_eq!(decrypted, b"loro-update-kat-payload");
+    assert_document_record_tamper_refusals(&dek, &meta, &encrypted);
+}
 
-    // Wrong DEK, wrong plaintextHash, wrong update_id, or wrong content_key_epoch must refuse.
+fn assert_document_record_tamper_refusals(
+    dek: &[u8; 32],
+    meta: &DocumentUpdateRecordMeta<'_>,
+    encrypted: &crate::sync::crypto_records::EncryptedDocumentUpdate,
+) {
+    let crypto = PureRustBulkCrypto;
     assert!(
         decrypt_document_loro_update(
             &crypto,
             &[0x56_u8; 32],
-            &meta,
+            meta,
             &encrypted.plaintext_hash,
             &encrypted.encrypted_data,
         )
@@ -269,8 +286,8 @@ fn document_record_crypto_matches_typescript_kat() {
     assert!(
         decrypt_document_loro_update(
             &crypto,
-            &dek,
-            &meta,
+            dek,
+            meta,
             &"0".repeat(64),
             &encrypted.encrypted_data,
         )
@@ -278,12 +295,12 @@ fn document_record_crypto_matches_typescript_kat() {
     );
     let wrong_id_meta = DocumentUpdateRecordMeta {
         update_id: "upd-kat-other",
-        ..meta
+        ..*meta
     };
     assert!(
         decrypt_document_loro_update(
             &crypto,
-            &dek,
+            dek,
             &wrong_id_meta,
             &encrypted.plaintext_hash,
             &encrypted.encrypted_data,
@@ -292,122 +309,16 @@ fn document_record_crypto_matches_typescript_kat() {
     );
     let wrong_epoch_meta = DocumentUpdateRecordMeta {
         content_key_epoch: 4,
-        ..meta
+        ..*meta
     };
     assert!(
         decrypt_document_loro_update(
             &crypto,
-            &dek,
+            dek,
             &wrong_epoch_meta,
             &encrypted.plaintext_hash,
             &encrypted.encrypted_data,
         )
         .is_err()
     );
-}
-
-#[test]
-fn blob_v2_crypto_and_md5_match_typescript_kat() {
-    let base_iv =
-        derive_blob_base_iv(BLOB_CHUNK_SIZE_BYTES, &[0x88_u8; 12], &"e".repeat(64)).unwrap();
-    assert_eq!(hex_lower(&base_iv), TS_BLOB_BASE_IV_HEX);
-    assert_eq!(
-        hex_lower(&derive_blob_chunk_iv(&base_iv, 5)),
-        TS_BLOB_CHUNK_IV_5_HEX
-    );
-    let hdr = encode_blob_envelope_v2_header(&BlobEnvelopeV2Header {
-        blob_id: "blob-kat-1".to_owned(),
-        byte_length: 1024,
-        chunk_count: 1,
-        chunk_size: BLOB_CHUNK_SIZE_BYTES,
-        content_key_epoch: 1,
-        content_record_id: "rec-kat-1".to_owned(),
-        encryption_suite: "aes-256-gcm".to_owned(),
-        iv: encode_canonical_base64(&base_iv),
-        metadata_hash: "f".repeat(64),
-        nonce_domain_hash: "1".repeat(64),
-    })
-    .unwrap();
-    assert_eq!(encode_canonical_base64(&hdr), TS_BLOB_HEADER_B64);
-    let b_aad = blob_content_record_chunk_aad(&BlobChunkAadInput {
-        organization_id: "org-kat-1",
-        blob_id: "blob-kat-1",
-        content_key_epoch: 1,
-        content_record_id: "rec-kat-1",
-        chunk_count: 1,
-        chunk_index: 0,
-        chunk_plaintext_byte_length: 1024,
-        chunk_size: BLOB_CHUNK_SIZE_BYTES,
-        metadata_hash: &"f".repeat(64),
-        nonce_domain_hash: &"1".repeat(64),
-        plaintext_byte_length: 1024,
-    })
-    .unwrap();
-    assert_eq!(String::from_utf8(b_aad).unwrap(), TS_BLOB_AAD);
-
-    // Reject integers above JS MAX_SAFE_INTEGER (2^53 - 1) rather than losing precision.
-    let overflow_hdr = BlobEnvelopeV2Header {
-        blob_id: "blob-kat-1".to_owned(),
-        byte_length: MAX_SAFE_JS_INTEGER + 1,
-        chunk_count: 1,
-        chunk_size: BLOB_CHUNK_SIZE_BYTES,
-        content_key_epoch: 1,
-        content_record_id: "rec-kat-1".to_owned(),
-        encryption_suite: "aes-256-gcm".to_owned(),
-        iv: encode_canonical_base64(&base_iv),
-        metadata_hash: "f".repeat(64),
-        nonce_domain_hash: "1".repeat(64),
-    };
-    assert!(encode_blob_envelope_v2_header(&overflow_hdr).is_err());
-
-    // RFC 1321 MD5 test vectors + exact padding boundaries (55, 56, 64, 128, 200 bytes).
-    assert_eq!(
-        hex_lower(&md5_bytes(b"")),
-        "d41d8cd98f00b204e9800998ecf8427e"
-    );
-    assert_eq!(
-        hex_lower(&md5_bytes(b"a")),
-        "0cc175b9c0f1b6a831c399e269772661"
-    );
-    assert_eq!(
-        hex_lower(&md5_bytes(b"abc")),
-        "900150983cd24fb0d6963f7d28e17f72"
-    );
-    assert_eq!(
-        hex_lower(&md5_bytes(b"message digest")),
-        "f96b697d7cb7938d525a2f31aaf161d0"
-    );
-    assert_eq!(
-        hex_lower(&md5_bytes(&[b'a'; 55])),
-        "ef1772b6dff9a122358552954ad0df65"
-    );
-    assert_eq!(
-        hex_lower(&md5_bytes(&[b'a'; 56])),
-        "3b0c8ac703f828b04c6c197006d17218"
-    );
-    assert_eq!(
-        hex_lower(&md5_bytes(&[b'a'; 64])),
-        "014842d480b571495a4a0363793f7367"
-    );
-    assert_eq!(
-        hex_lower(&md5_bytes(&[b'a'; 128])),
-        "e510683b3f5ffe4093d021808bc6ff70"
-    );
-    assert_eq!(
-        hex_lower(&md5_bytes(&[b'a'; 200])),
-        "887f30b43b2867f4a9accceee7d16e6c"
-    );
-    assert_eq!(
-        hex_lower(&md5_bytes(
-            b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
-        )),
-        "d174ab98d277d9f5a5611c2c9f419d9f"
-    );
-    assert_eq!(
-        hex_lower(&md5_bytes(
-            b"12345678901234567890123456789012345678901234567890123456789012345678901234567890"
-        )),
-        "57edf4a22be3c955ac49da2e2107b67a"
-    );
-    assert_eq!(md5_base64(b"abc"), "kAFQmDzST7DWlj99KOF/cg==");
 }

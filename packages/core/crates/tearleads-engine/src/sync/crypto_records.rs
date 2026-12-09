@@ -21,6 +21,21 @@ pub const CONTENT_RECORD_ENCRYPTION_SUITE: &str = "aes-256-gcm-hkdf-sha256-recor
 /// Document encrypted Loro update format tag.
 pub const DOCUMENT_ENCRYPTED_LORO_UPDATE_FORMAT: &str = "tearleads.document.loro-update";
 
+const DOCUMENT_PLAINTEXT_HASH_DOMAIN: &[u8] = b"tearleads.document.content-record-plaintext";
+
+fn compute_document_plaintext_hmac(
+    mac_key: &[u8; 32],
+    plaintext: &[u8],
+) -> Result<String, SyncError> {
+    let domain_len = u32::try_from(DOCUMENT_PLAINTEXT_HASH_DOMAIN.len())
+        .map_err(|_| SyncError::Crypto("plaintext hash domain overflow".to_owned()))?;
+    let mut framed = Vec::with_capacity(4 + DOCUMENT_PLAINTEXT_HASH_DOMAIN.len() + plaintext.len());
+    framed.extend_from_slice(&domain_len.to_be_bytes());
+    framed.extend_from_slice(DOCUMENT_PLAINTEXT_HASH_DOMAIN);
+    framed.extend_from_slice(plaintext);
+    Ok(hex_lower(&*hmac_sha256(mac_key, &framed)?))
+}
+
 fn doc_record_entries<'a>(
     organization_id: &'a str,
     document_id: &'a str,
@@ -105,7 +120,9 @@ pub fn compute_document_content_record_metadata_hash(
             CanonicalJson::from(partial_start_vv),
         ),
         ("plaintextHash", CanonicalJson::from(plaintext_hash)),
+        ("recordKind", CanonicalJson::from("loro_update")),
         ("updateId", CanonicalJson::from(update_id)),
+        ("version", canonical_u64(1)?),
     ])?;
     let digest = keying_domain_hash(
         KeyingHashDomain::DocumentContentRecordMetadata,
@@ -237,7 +254,7 @@ pub fn encrypt_document_loro_update_with_iv<C: BulkCryptoPort + ?Sized>(
     )?;
     let rec_key = hkdf_32(dek, DOCUMENT_CONTENT_RECORD_HKDF_SALT, &rec_key_info)?;
     let mac_key = hkdf_32(dek, DOCUMENT_CONTENT_RECORD_HKDF_SALT, &mac_key_info)?;
-    let plaintext_hash = hex_lower(&*hmac_sha256(&*mac_key, plaintext)?);
+    let plaintext_hash = compute_document_plaintext_hmac(&mac_key, plaintext)?;
     let metadata_hash = compute_document_content_record_metadata_hash(
         meta.document_id,
         meta.update_id,
@@ -398,7 +415,7 @@ pub fn decrypt_document_loro_update<C: BulkCryptoPort + ?Sized>(
         SyncError::Crypto("encryptedData ciphertext is invalid base64".to_owned())
     })?;
     let plaintext = crypto.aes_256_gcm_open(&*rec_key, &iv, &aad, &ct)?;
-    let actual_plaintext_hash = hex_lower(&*hmac_sha256(&*mac_key, &plaintext)?);
+    let actual_plaintext_hash = compute_document_plaintext_hmac(&mac_key, &plaintext)?;
     if actual_plaintext_hash != expected_plaintext_hash {
         return Err(SyncError::Crypto(
             "decrypted Loro update fails keyed plaintextHash verification".to_owned(),

@@ -150,6 +150,45 @@ fn put_raw_absolute_never_attaches_bearer_token_and_surfaces_http_errors() {
 }
 
 #[test]
+fn put_json_and_delete_json_send_expected_headers_and_handle_empty_204() {
+    let mut http = ScriptedHttp::new(vec![
+        json_resp(200, &json!({ "updated": true })),
+        HttpResponse {
+            status: 204,
+            headers: Vec::new(),
+            body: Vec::new(),
+        },
+    ]);
+    let clock = FixedClock(50_000);
+    let mut client = SyncHttpClient::new("https://api.tearleads.test", &mut http, &clock).unwrap();
+    client
+        .set_session(make_session("user-1", "tok-pd"))
+        .unwrap();
+
+    let put_out = client
+        .put_json("/items/1", &json!({ "name": "a" }), true)
+        .unwrap();
+    assert_eq!(put_out["updated"], Value::Bool(true));
+    assert_eq!(client.http().seen[0].method, HttpMethod::Put);
+    assert!(
+        client.http().seen[0]
+            .headers
+            .iter()
+            .any(|h| h.name == "Content-Type" && h.value == "application/json")
+    );
+    assert!(
+        client.http().seen[0]
+            .headers
+            .iter()
+            .any(|h| h.name == "Authorization" && h.value == "Bearer tok-pd")
+    );
+
+    let del_out = client.delete_json("/items/1", true).unwrap();
+    assert_eq!(del_out, Value::Null);
+    assert_eq!(client.http().seen[1].method, HttpMethod::Delete);
+}
+
+#[test]
 fn preparation_202_honors_retry_after_backoff_hook_and_single_attempt_handoff() {
     let mut prep_with_retry_after = json_resp(
         202,

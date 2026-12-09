@@ -97,6 +97,10 @@ fn canonical_auth_origin_normalizes_and_rejects_invalid_inputs() {
     assert!(canonical_auth_origin("https://user:pass@example.com").is_err());
     assert!(canonical_auth_origin("/relative/path").is_err());
     assert!(canonical_auth_origin("https://example.com:0").is_err());
+    assert!(canonical_auth_origin("https://bad%host.example").is_err());
+    assert!(canonical_auth_origin("https://bad\\host.example").is_err());
+    assert!(canonical_auth_origin("https://..example.com").is_err());
+    assert!(canonical_auth_origin("https://[not-ipv6]").is_err());
 }
 
 #[test]

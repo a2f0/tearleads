@@ -57,6 +57,7 @@ pub fn canonical_auth_origin(raw: &str) -> Result<String, SyncError> {
     }
 
     let (host, port) = split_host_port(authority)?;
+    validate_host(host)?;
     let lower_host = host.to_ascii_lowercase();
     let default_port = if scheme == "https" {
         Some(443)
@@ -114,6 +115,35 @@ fn split_host_port(authority: &str) -> Result<(&str, Option<u16>), SyncError> {
         }
         Ok((authority, None))
     }
+}
+
+fn validate_host(host: &str) -> Result<(), SyncError> {
+    if let Some(ipv6) = host.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+        if ipv6.is_empty()
+            || !ipv6.contains(':')
+            || !ipv6.bytes().all(|b| b.is_ascii_hexdigit() || b == b':')
+        {
+            return Err(SyncError::Protocol(
+                "Authentication origin IPv6 host contains invalid characters".to_owned(),
+            ));
+        }
+        return Ok(());
+    }
+    if host.is_empty()
+        || host.starts_with('.')
+        || host.ends_with('.')
+        || host.starts_with('-')
+        || host.ends_with('-')
+        || host.contains("..")
+        || !host
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.'))
+    {
+        return Err(SyncError::Protocol(
+            "Authentication origin host contains invalid characters".to_owned(),
+        ));
+    }
+    Ok(())
 }
 
 fn parse_port(port_str: &str) -> Result<u16, SyncError> {

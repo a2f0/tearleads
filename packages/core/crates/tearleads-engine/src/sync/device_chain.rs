@@ -48,9 +48,9 @@ pub struct SyncUserDeviceChainParams<'a> {
     /// Target user identifier.
     pub user_id: &'a str,
     /// Pinned root ML-DSA-87 public key bytes (`2,592` bytes).
-    /// Checked against `trusted_user_identity_pins` whenever a pin exists for
-    /// `(api_origin, user_id)`; callers must establish that pin first (via
-    /// `fetch_and_pin_user_identity` or self-pinning) so rollback protection
+    /// Must match an existing `trusted_user_identity_pins` row for
+    /// `(api_origin, user_id)` (established via `fetch_and_pin_user_identity`
+    /// or self-pinning); unpinned calls fail closed so rollback protection
     /// cannot be reset by supplying alternate root keys.
     pub root_signing_public_key: &'a [u8],
     /// Pinned root ML-KEM-1024 public key bytes (`1,568` bytes).
@@ -115,23 +115,7 @@ where
     let server_head_version = pages.server_head_version;
     let server_head_hash = pages.server_head_hash;
 
-    let identity = RootIdentity::new(
-        params.user_id,
-        params.root_signing_public_key,
-        params.root_recovery_public_key,
-    );
-    let mut run = ChainRun::start(&identity, params.starting_chain.clone(), ChainMode::Chain)?;
-    let mut obligations = Obligations::new();
-    for link_val in &all_link_values {
-        let artifact = artifact_from_json(link_val)?;
-        let step_res = read_artifact(Some(&artifact), "link", |val| {
-            run.advance(val, &mut obligations)
-        })?;
-        step_res?;
-    }
-    // Check EVERY ML-DSA-87 signature before finishing or trusting any advance.
-    verify_obligations(&obligations)?;
-    let advance = run.finish()?;
+    let advance = verify_chain_links(&params, &all_link_values)?;
 
     let final_chain = apply_advance_to_chain(
         params.starting_chain,
@@ -196,6 +180,49 @@ where
     })
 }
 
+fn verify_chain_links(
+    params: &SyncUserDeviceChainParams<'_>,
+    all_link_values: &[Value],
+) -> Result<ChainAdvance, SyncError> {
+    let identity = RootIdentity::new(
+        params.user_id,
+        params.root_signing_public_key,
+        params.root_recovery_public_key,
+    );
+    let mut run = ChainRun::start(&identity, params.starting_chain.clone(), ChainMode::Chain)?;
+    let mut obligations = Obligations::new();
+    let mut advance_err: Option<SyncError> = None;
+    for link_val in all_link_values {
+        let artifact = match artifact_from_json(link_val) {
+            Ok(a) => a,
+            Err(err) => {
+                advance_err = Some(err);
+                break;
+            }
+        };
+        let step_res = match read_artifact(Some(&artifact), "link", |val| {
+            run.advance(val, &mut obligations)
+        }) {
+            Ok(r) => r,
+            Err(err) => {
+                advance_err = Some(err.into());
+                break;
+            }
+        };
+        if let Err(err) = step_res {
+            advance_err = Some(err.into());
+            break;
+        }
+    }
+    // Always settle ML-DSA-87 signature obligations FIRST (matching `settleKeyingOutcome`),
+    // before surfacing any structural/transition refusal recorded after earlier links.
+    verify_obligations(&obligations)?;
+    if let Some(err) = advance_err {
+        return Err(err);
+    }
+    Ok(run.finish()?)
+}
+
 fn verify_root_identity_pin<S: StoragePort + ?Sized>(
     storage: &mut S,
     api_origin: &str,
@@ -203,9 +230,13 @@ fn verify_root_identity_pin<S: StoragePort + ?Sized>(
     root_signing_fp: &str,
     root_recovery_fp: &str,
 ) -> Result<(), SyncError> {
-    if let Some(pin) = get_trusted_user_identity_pin(storage, api_origin, user_id)?
-        && (pin.signing_key_fingerprint != root_signing_fp
-            || pin.encapsulation_key_fingerprint != root_recovery_fp)
+    let Some(pin) = get_trusted_user_identity_pin(storage, api_origin, user_id)? else {
+        return Err(SyncError::Protocol(format!(
+            "user root identity for {user_id} is not pinned in trusted_user_identity_pins; pin identity before syncing device chain"
+        )));
+    };
+    if pin.signing_key_fingerprint != root_signing_fp
+        || pin.encapsulation_key_fingerprint != root_recovery_fp
     {
         return Err(RepoError::EquivocationDetected {
             scope: format!("trusted_user_identity_pins:{api_origin}/{user_id}"),
@@ -297,14 +328,12 @@ fn fetch_device_chain_pages<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
             format!("/auth/device-states/{user_id}")
         };
         let resp = client.get_json(&path, true)?;
-        if let Some(head) = resp.get("head").and_then(Value::as_object) {
-            if let Some(ver) = head.get("version").and_then(Value::as_u64) {
-                server_head_version = Some(ver);
-            }
-            if let Some(hash) = head.get("stateHash").and_then(Value::as_str) {
-                server_head_hash = Some(hash.to_owned());
-            }
-        }
+        let head = resp.get("head").and_then(Value::as_object);
+        server_head_version = head.and_then(|h| h.get("version")).and_then(Value::as_u64);
+        server_head_hash = head
+            .and_then(|h| h.get("stateHash"))
+            .and_then(Value::as_str)
+            .map(str::to_owned);
         let links = resp.get("links").and_then(Value::as_array).ok_or_else(|| {
             SyncError::Protocol("device-states response missing links array".to_owned())
         })?;

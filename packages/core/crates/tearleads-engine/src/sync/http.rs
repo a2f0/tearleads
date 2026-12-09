@@ -254,7 +254,8 @@ impl<'a, H: HttpPort + ?Sized, K: ClockPort + ?Sized> SyncHttpClient<'a, H, K> {
         extra_headers: &[HttpHeader],
         body: Vec<u8>,
     ) -> Result<HttpResponse, SyncError> {
-        let _ = canonical_auth_origin(absolute_url)?;
+        let trimmed_url = absolute_url.trim();
+        let _ = canonical_auth_origin(trimmed_url)?;
         let mut headers = Vec::with_capacity(extra_headers.len() + 1);
         headers.push(HttpHeader {
             name: "Content-Type".to_owned(),
@@ -263,7 +264,7 @@ impl<'a, H: HttpPort + ?Sized, K: ClockPort + ?Sized> SyncHttpClient<'a, H, K> {
         headers.extend_from_slice(extra_headers);
         let resp = self.http.send(&HttpRequest {
             method: HttpMethod::Put,
-            url: absolute_url.to_owned(),
+            url: trimmed_url.to_owned(),
             headers,
             body,
         })?;
@@ -289,16 +290,17 @@ impl<'a, H: HttpPort + ?Sized, K: ClockPort + ?Sized> SyncHttpClient<'a, H, K> {
         url_or_path: &str,
         authenticated: bool,
     ) -> Result<HttpResponse, SyncError> {
-        let url = if is_absolute_url(url_or_path) {
-            let target_origin = canonical_auth_origin(url_or_path)?;
+        let trimmed = url_or_path.trim();
+        let url = if is_absolute_url(trimmed) {
+            let target_origin = canonical_auth_origin(trimmed)?;
             if authenticated && target_origin != self.api_origin {
                 return Err(SyncError::Protocol(format!(
                     "refusing to send Bearer credentials to cross-origin URL ({target_origin})"
                 )));
             }
-            url_or_path.to_owned()
+            trimmed.to_owned()
         } else {
-            self.build_url(url_or_path)
+            self.build_url(trimmed)
         };
         let mut headers = Vec::new();
         if authenticated {
@@ -351,9 +353,9 @@ impl<'a, H: HttpPort + ?Sized, K: ClockPort + ?Sized> SyncHttpClient<'a, H, K> {
         };
         let url = self.build_url(path_and_query);
         let mut saw_preparation = false;
-        let mut last_progress_token: Option<String> = None;
+        let mut attempt: u32 = 1;
 
-        for attempt in 1..=self.max_preparation_attempts {
+        loop {
             let mut headers = Vec::with_capacity(3);
             headers.push(HttpHeader {
                 name: "Accept".to_owned(),
@@ -383,30 +385,27 @@ impl<'a, H: HttpPort + ?Sized, K: ClockPort + ?Sized> SyncHttpClient<'a, H, K> {
                 if code == Some("principal_history_preparation_pending") && committed == Some(false)
                 {
                     saw_preparation = true;
-                    last_progress_token = parsed
+                    let progress_token = parsed
                         .get("progressToken")
                         .and_then(Value::as_str)
                         .map(str::to_owned);
-                    let retry_after_ms = parse_retry_after_ms(&resp.headers);
-                    let delay_ms = retry_after_ms.unwrap_or_else(|| {
+                    let delay_ms = parse_retry_after_ms(&resp.headers).unwrap_or_else(|| {
                         let shift = (attempt - 1).min(5);
                         250_u64.saturating_mul(1_u64 << shift).min(5_000)
                     });
-                    let Some(wait_hook) = self.preparation_wait.as_mut() else {
+                    let Some(wait_hook) = self
+                        .preparation_wait
+                        .as_mut()
+                        .filter(|_| attempt < self.max_preparation_attempts)
+                    else {
                         return Err(SyncError::PreparationExhausted {
                             attempts: attempt,
-                            progress_token: last_progress_token,
+                            progress_token,
                             retry_after_ms: Some(delay_ms),
                         });
                     };
-                    if attempt == self.max_preparation_attempts {
-                        return Err(SyncError::PreparationExhausted {
-                            attempts: attempt,
-                            progress_token: last_progress_token,
-                            retry_after_ms: Some(delay_ms),
-                        });
-                    }
                     wait_hook(delay_ms);
+                    attempt += 1;
                     continue;
                 }
                 return Err(SyncError::Protocol(
@@ -428,12 +427,6 @@ impl<'a, H: HttpPort + ?Sized, K: ClockPort + ?Sized> SyncHttpClient<'a, H, K> {
             }
             return Err(err);
         }
-
-        Err(SyncError::PreparationExhausted {
-            attempts: self.max_preparation_attempts,
-            progress_token: last_progress_token,
-            retry_after_ms: None,
-        })
     }
 
     fn build_url(&self, path_and_query: &str) -> String {

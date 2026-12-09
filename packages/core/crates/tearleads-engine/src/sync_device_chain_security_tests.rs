@@ -2,10 +2,6 @@
 
 use serde_json::{Value, json};
 use tearleads_client::repos::RepoError;
-use tearleads_client::repos::identity_pins::{
-    IdentityPinProvenance, TrustedUserIdentityPin, upsert_trusted_user_identity_pin,
-};
-use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_core::keying::device::state::UserDeviceState;
 use tearleads_core::keying::{KeyingRefusalKind, KeyingVerificationCode, read_artifact};
@@ -17,8 +13,10 @@ use crate::sync::device_chain::{
     fetch_and_open_user_device_keys, sync_user_device_chain,
 };
 use crate::sync::http::SyncHttpClient;
-use crate::sync::{SyncError, artifact_from_json, hex_lower};
-use crate::sync_device_chain_tests::{build_device_chain_fixture, extend_chain_link, make_session};
+use crate::sync::{SyncError, artifact_from_json};
+use crate::sync_device_chain_tests::{
+    build_device_chain_fixture, extend_chain_link, make_session, pin_fixture_root_identity,
+};
 use crate::sync_transport_tests::{ScriptedHttp, json_resp};
 use crate::test_support::{FixedClock, TempTestDir, open_chacha_db};
 
@@ -34,6 +32,7 @@ fn device_chain_handles_incremental_sync_head_mismatch_and_forked_checkpoint_equ
     );
     let dir = TempTestDir::new("sync-dc-sec");
     let mut conn = open_chacha_db(&dir, "dc-sec.db", 0x1b);
+    pin_fixture_root_identity(&mut conn, &fx);
     let mut http = ScriptedHttp::new(vec![
         // 1) Initial sync to v1
         json_resp(
@@ -143,6 +142,7 @@ fn device_chain_refuses_mismatched_or_ahead_starting_chain_against_stored_checkp
     let fx = build_device_chain_fixture();
     let dir = TempTestDir::new("sync-dc-start-cp");
     let mut conn = open_chacha_db(&dir, "dc-scp.db", 0x1f);
+    pin_fixture_root_identity(&mut conn, &fx);
     let mut http = ScriptedHttp::new(vec![
         // 1) Sync to v1 so durable checkpoint is at v1.
         json_resp(
@@ -247,6 +247,7 @@ fn device_chain_paginates_across_real_64_link_page_boundary_with_valid_signature
 
     let dir = TempTestDir::new("sync-dc-multipage");
     let mut conn = open_chacha_db(&dir, "dc-mp.db", 0x1e);
+    pin_fixture_root_identity(&mut conn, &fx);
     let mut http = ScriptedHttp::new(vec![
         json_resp(
             200,
@@ -307,6 +308,24 @@ fn device_chain_refuses_pagination_overflow_and_root_pin_conflict() {
     let mut client = SyncHttpClient::new("https://api.tearleads.test", &mut http, &clock).unwrap();
     client.set_session(make_session(fx.user_id)).unwrap();
 
+    // 0) Unpinned root identity MUST refuse BEFORE issuing any HTTP request!
+    let unpinned_err = sync_user_device_chain(
+        &mut conn,
+        &mut client,
+        SyncUserDeviceChainParams {
+            user_id: fx.user_id,
+            root_signing_public_key: &fx.root_sign_pk,
+            root_recovery_public_key: &fx.root_rec_pk,
+            starting_chain: None,
+            now_iso: "2026-06-03T00:00:00.000Z",
+        },
+    )
+    .unwrap_err();
+    assert!(matches!(unpinned_err, SyncError::Protocol(_)));
+    assert_eq!(client.http().seen.len(), 0);
+
+    pin_fixture_root_identity(&mut conn, &fx);
+
     let ov_err = sync_user_device_chain(
         &mut conn,
         &mut client,
@@ -322,24 +341,7 @@ fn device_chain_refuses_pagination_overflow_and_root_pin_conflict() {
     assert!(matches!(ov_err, SyncError::Protocol(ref msg) if msg.contains("maximum")));
     assert_eq!(client.http().seen.len(), MAX_DEVICE_CHAIN_PAGES);
 
-    // 2) Root identity pin conflict: pin user_id to root A, then attempt sync with root B.
-    upsert_trusted_user_identity_pin(
-        &mut conn,
-        &TrustedUserIdentityPin {
-            identity_trust_domain: "https://api.tearleads.test".to_owned(),
-            user_id: fx.user_id.to_owned(),
-            format_version: 1,
-            signing_suite: "ML-DSA-87".to_owned(),
-            signing_public_key: encode_canonical_base64(&fx.root_sign_pk),
-            signing_key_fingerprint: hex_lower(&sha256_bytes(&fx.root_sign_pk)),
-            encapsulation_suite: "ML-KEM-1024".to_owned(),
-            encapsulation_public_key: encode_canonical_base64(&fx.root_rec_pk),
-            encapsulation_key_fingerprint: hex_lower(&sha256_bytes(&fx.root_rec_pk)),
-            first_seen_at: "2026-06-01T00:00:00.000Z".to_owned(),
-            provenance: IdentityPinProvenance::SelfPin,
-        },
-    )
-    .unwrap();
+    // 2) Root identity pin conflict: attempt sync with a different root signing key.
     let (other_root_pub, _) = ml_dsa87_keygen(&[0x99_u8; 32]).unwrap();
     let pin_err = sync_user_device_chain(
         &mut conn,
@@ -396,6 +398,7 @@ fn device_keys_refuses_tampered_sealed_keyring_or_envelopes_against_signed_state
     let fx = build_device_chain_fixture();
     let dir = TempTestDir::new("sync-dc-keys-tamper");
     let mut conn = open_chacha_db(&dir, "dc-kt.db", 0x1d);
+    pin_fixture_root_identity(&mut conn, &fx);
     let mut http = ScriptedHttp::new(build_tampered_keys_responses(&fx));
     let clock = FixedClock(100_000);
     let mut client = SyncHttpClient::new("https://api.tearleads.test", &mut http, &clock).unwrap();

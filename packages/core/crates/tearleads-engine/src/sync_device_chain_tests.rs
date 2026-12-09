@@ -1,7 +1,11 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use serde_json::{Value, json};
+use tearleads_client::ports::StoragePort;
 use tearleads_client::repos::RepoError;
+use tearleads_client::repos::identity_pins::{
+    IdentityPinProvenance, TrustedUserIdentityPin, upsert_trusted_user_identity_pin,
+};
 use tearleads_core::envelope::dek::{DekRecipient, wrap_dek};
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::encode_canonical_base64;
@@ -21,6 +25,29 @@ use crate::sync::http::{SessionContext, SyncHttpClient};
 use crate::sync::{SyncError, artifact_from_json, hex_lower};
 use crate::sync_transport_tests::{ScriptedHttp, json_resp};
 use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
+
+pub(crate) fn pin_fixture_root_identity<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    fx: &DeviceChainFixture,
+) {
+    upsert_trusted_user_identity_pin(
+        storage,
+        &TrustedUserIdentityPin {
+            identity_trust_domain: "https://api.tearleads.test".to_owned(),
+            user_id: fx.user_id.to_owned(),
+            format_version: 1,
+            signing_suite: "ML-DSA-87".to_owned(),
+            signing_public_key: encode_canonical_base64(&fx.root_sign_pk),
+            signing_key_fingerprint: hex_lower(&sha256_bytes(&fx.root_sign_pk)),
+            encapsulation_suite: "ML-KEM-1024".to_owned(),
+            encapsulation_public_key: encode_canonical_base64(&fx.root_rec_pk),
+            encapsulation_key_fingerprint: hex_lower(&sha256_bytes(&fx.root_rec_pk)),
+            first_seen_at: "2026-06-01T00:00:00.000Z".to_owned(),
+            provenance: IdentityPinProvenance::SelfPin,
+        },
+    )
+    .unwrap();
+}
 
 pub(crate) fn make_session(user_id: &str) -> SessionContext {
     SessionContext {
@@ -383,6 +410,7 @@ fn device_chain_sync_verifies_ml_dsa_87_recovers_all_epochs_and_refuses_forgery_
     let fx = build_device_chain_fixture();
     let dir = TempTestDir::new("sync-device-chain");
     let mut conn = open_chacha_db(&dir, "dc.db", 0x18);
+    pin_fixture_root_identity(&mut conn, &fx);
     let mut http = ScriptedHttp::new(vec![
         json_resp(
             200,
@@ -418,18 +446,21 @@ fn device_chain_sync_verifies_ml_dsa_87_recovers_all_epochs_and_refuses_forgery_
     let mut client = SyncHttpClient::new("https://api.tearleads.test", &mut http, &clock).unwrap();
     client.set_session(make_session(fx.user_id)).unwrap();
 
-    let synced = sync_user_device_chain(
-        &mut conn,
-        &mut client,
-        SyncUserDeviceChainParams {
-            user_id: fx.user_id,
-            root_signing_public_key: &fx.root_sign_pk,
-            root_recovery_public_key: &fx.root_rec_pk,
-            starting_chain: None,
-            now_iso: "2026-06-02T00:00:00.000Z",
-        },
-    )
-    .unwrap();
+    let sync_once = |conn: &mut _, client: &mut _, ts: &str| {
+        sync_user_device_chain(
+            conn,
+            client,
+            SyncUserDeviceChainParams {
+                user_id: fx.user_id,
+                root_signing_public_key: &fx.root_sign_pk,
+                root_recovery_public_key: &fx.root_rec_pk,
+                starting_chain: None,
+                now_iso: ts,
+            },
+        )
+    };
+
+    let synced = sync_once(&mut conn, &mut client, "2026-06-02T00:00:00.000Z").unwrap();
     assert_eq!(synced.checkpoint.version, 2);
     assert_eq!(synced.checkpoint.state_hash, fx.hash2);
 
@@ -446,36 +477,14 @@ fn device_chain_sync_verifies_ml_dsa_87_recovers_all_epochs_and_refuses_forgery_
     assert_eq!(*keys.secrets_by_epoch[&1], fx.ep1_secret);
     assert_eq!(*keys.secrets_by_epoch[&2], fx.ep2_secret);
 
-    let forged_err = sync_user_device_chain(
-        &mut conn,
-        &mut client,
-        SyncUserDeviceChainParams {
-            user_id: fx.user_id,
-            root_signing_public_key: &fx.root_sign_pk,
-            root_recovery_public_key: &fx.root_rec_pk,
-            starting_chain: None,
-            now_iso: "2026-06-03T00:00:00.000Z",
-        },
-    )
-    .unwrap_err();
+    let forged_err = sync_once(&mut conn, &mut client, "2026-06-03T00:00:00.000Z").unwrap_err();
     assert!(matches!(
         forged_err,
         SyncError::Keying(ref r)
             if r.kind == KeyingRefusalKind::Verification(KeyingVerificationCode::SignatureMismatch)
     ));
 
-    let rollback_err = sync_user_device_chain(
-        &mut conn,
-        &mut client,
-        SyncUserDeviceChainParams {
-            user_id: fx.user_id,
-            root_signing_public_key: &fx.root_sign_pk,
-            root_recovery_public_key: &fx.root_rec_pk,
-            starting_chain: None,
-            now_iso: "2026-06-03T00:00:00.000Z",
-        },
-    )
-    .unwrap_err();
+    let rollback_err = sync_once(&mut conn, &mut client, "2026-06-03T00:00:00.000Z").unwrap_err();
     assert!(matches!(
         rollback_err,
         SyncError::Repo(RepoError::RollbackDetected { .. })
