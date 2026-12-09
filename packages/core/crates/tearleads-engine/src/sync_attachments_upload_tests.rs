@@ -1,98 +1,24 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use std::collections::BTreeMap;
-
 use serde_json::{Value, json};
-use tearleads_client::ports::{HttpHeader, HttpMethod, HttpResponse, RngPort};
+use tearleads_client::ports::{HttpHeader, HttpMethod, HttpResponse};
 use tearleads_client::repos::attachments::{
     PendingAttachmentRecord, StagedAttachmentUpload, StagedMultipartUpload,
     list_attachment_blob_projections, list_pending_attachments, upsert_pending_attachment,
 };
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::encode_canonical_base64;
-use tearleads_core::pqc::ml_dsa87_keygen;
 
 use crate::blobs::{BlobStorePort, MemoryBlobStore, PureRustBulkCrypto};
 use crate::sync::attachments::{
-    AttachmentAccessMaterial, AttachmentEventSigner, AttachmentUploadInput,
-    AttachmentUploadOutcome, BlobContentKeyTargetRef, VerifiedDocumentBindVersion,
+    AttachmentUploadInput, AttachmentUploadOutcome, VerifiedDocumentBindVersion,
     upload_and_bind_document_attachment,
 };
-use crate::sync::crypto_kek::derive_container_kek_wrapping_key_pair;
 use crate::sync::hex_lower;
 use crate::sync_transport_tests::{ScriptedHttp, authed_client, json_resp};
-use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
-
-pub(crate) struct AttachmentTestFixture {
-    pub(crate) dsa_pk: Vec<u8>,
-    pub(crate) dsa_sk: Vec<u8>,
-    pub(crate) dsa_fp: String,
-    pub(crate) container_kek: [u8; 32],
-    pub(crate) kem_pk: Vec<u8>,
-}
-
-impl AttachmentTestFixture {
-    pub(crate) fn new(rng: &mut TestRng) -> Self {
-        let mut dsa_seed = [0_u8; 32];
-        rng.fill_bytes(&mut dsa_seed).unwrap();
-        let (verify_pk, sign_sk) = ml_dsa87_keygen(&dsa_seed).unwrap();
-        let dsa_fp = hex_lower(&sha256_bytes(&verify_pk));
-        let mut container_kek = [0_u8; 32];
-        rng.fill_bytes(&mut container_kek).unwrap();
-        let kp = derive_container_kek_wrapping_key_pair("ctr-1", &container_kek).unwrap();
-        Self {
-            dsa_pk: verify_pk,
-            dsa_sk: sign_sk,
-            dsa_fp,
-            container_kek,
-            kem_pk: kp.public_key,
-        }
-    }
-
-    pub(crate) fn signer(&self) -> AttachmentEventSigner<'_> {
-        AttachmentEventSigner {
-            signer_user_id: "user-test",
-            signer_device_id: "dev-test",
-            signer_public_key: &self.dsa_pk,
-            signer_secret_key: &self.dsa_sk,
-        }
-    }
-
-    pub(crate) fn access(
-        &self,
-        doc_manifest_hash: &str,
-        ctr_manifest_hash: &str,
-    ) -> AttachmentAccessMaterial {
-        let mut pks = BTreeMap::new();
-        pks.insert("cke-1".to_owned(), self.kem_pk.clone());
-        AttachmentAccessMaterial {
-            organization_id: "org-1".to_owned(),
-            document_manifest_hash: doc_manifest_hash.to_owned(),
-            authorizing_container_path_refs: json!([[ctr_manifest_hash]]),
-            authorizing_container_manifest_hashes: vec![ctr_manifest_hash.to_owned()],
-            wrap_targets: vec![BlobContentKeyTargetRef {
-                binding_id: String::new(),
-                document_id: "doc-1".to_owned(),
-                container_id: "ctr-1".to_owned(),
-                container_manifest_hash: ctr_manifest_hash.to_owned(),
-                container_key_epoch_id: "cke-1".to_owned(),
-                container_key_epoch: 1,
-            }],
-            container_public_keys_by_epoch_id: pks,
-        }
-    }
-}
-
-pub(crate) fn raw_resp(status: u16, body: Vec<u8>) -> HttpResponse {
-    HttpResponse {
-        status,
-        headers: vec![HttpHeader {
-            name: "X-Tearleads-Api-Version".to_owned(),
-            value: "7".to_owned(),
-        }],
-        body,
-    }
-}
+use crate::test_support::{
+    AttachmentTestFixture, FixedClock, TempTestDir, TestRng, open_chacha_db,
+};
 
 fn empty_resp(status: u16, headers: Vec<HttpHeader>) -> HttpResponse {
     HttpResponse {
@@ -462,7 +388,52 @@ fn multipart_resume_skips_completed_parts_handles_500_404_and_abandonment() {
     assert_eq!(ver_calls, 2);
     assert_eq!(http_res.seen.len(), 2);
 
-    // 3. Explicit 404 multipart_blob_stage_not_found checks active bindings and rotates identity.
+    // 3. 404 stage_not_found when slot is ALREADY bound to blob_id adopts it atomically (no loop!).
+    let mut http_adopt = ScriptedHttp::new(vec![
+        json_resp(
+            404,
+            &json!({ "code": "multipart_blob_stage_not_found", "error": "already promoted" }),
+        ),
+        json_resp(
+            200,
+            &json!([{
+                "bindingId": "bind-adopted-1",
+                "blobId": persisted_blob_id,
+                "slotId": "slot-2",
+                "previousBindingId": Value::Null,
+                "documentManifestHash": "1".repeat(64),
+                "bindingEvent": {},
+                "writeHeader": {},
+                "blobKekTargets": { "blobKeyTargetHash": "a".repeat(64), "targets": [] },
+                "writeAuthorization": { "blobKeyTargetHash": "a".repeat(64) },
+                "contentKeyBundle": { "contentKeyEpoch": 1, "targets": [] },
+            }]),
+        ),
+    ]);
+    let mut client_adopt = authed_client(&mut http_adopt, &clock);
+    let adopted = upload_and_bind_document_attachment(
+        &mut db,
+        &mut client_adopt,
+        &mut store,
+        &crypto,
+        &mut rng,
+        make_input(pending.clone()),
+        |_c| unreachable!(),
+        |_c, _| unreachable!(),
+    )
+    .unwrap();
+    assert!(matches!(
+        adopted,
+        AttachmentUploadOutcome::AlreadyBound { ref binding_id, ref blob_id }
+            if binding_id == "bind-adopted-1" && blob_id == persisted_blob_id
+    ));
+    assert_eq!(list_pending_attachments(&mut db, "loc-2").unwrap().len(), 0);
+    let adopted_proj = list_attachment_blob_projections(&mut db, "loc-2").unwrap();
+    assert_eq!(adopted_proj.len(), 1);
+    assert_eq!(adopted_proj[0].blob_id.as_deref(), Some(persisted_blob_id));
+
+    // Re-seed pending row to verify 404 WITHOUT active binding rotates identity instead.
+    upsert_pending_attachment(&mut db, &pending).unwrap();
     let mut http_404 = ScriptedHttp::new(vec![
         json_resp(
             404,

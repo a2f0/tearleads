@@ -87,6 +87,7 @@ impl SyncEngine {
     {
         self.realtime_mut().stop(deps.ws);
         self.scheduler_mut().dispose();
+        self.clear_parked_lanes();
         let mut client = self.http_client(deps.http, deps.clock)?;
         let res = logout_session(&mut client);
         self.replace_session(None);
@@ -278,7 +279,7 @@ impl SyncEngine {
         {
             return Ok(false);
         }
-        let rev = self.next_revalidation_revision();
+        let rev = Self::next_revalidation_revision(deps.rng)?;
         self.realtime_mut().record_reconnect_crawl_started();
         let mut client = self.http_client(deps.http, deps.clock)?;
         let outcome =

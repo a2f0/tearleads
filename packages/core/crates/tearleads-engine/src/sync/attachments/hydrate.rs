@@ -185,27 +185,7 @@ where
             "attachment writeHeader ciphertextHash does not match downloaded blob".to_owned(),
         ));
     }
-    let targets_arr = binding
-        .content_key_bundle
-        .get("targets")
-        .and_then(Value::as_array)
-        .ok_or_else(|| SyncError::Crypto("contentKeyBundle missing targets".to_owned()))?;
-    let blob_dek = unwrap_blob_content_key_from_targets(
-        &binding.blob_id,
-        binding.content_key_epoch,
-        &binding.binding_id,
-        input.document_id,
-        targets_arr,
-        input.container_keks_by_epoch_id,
-    )?;
-    let plaintext = decrypt_blob_v2_bytes(
-        crypto,
-        &blob_dek,
-        input.organization_id,
-        &binding.blob_id,
-        binding.content_key_epoch,
-        &encrypted_bytes,
-    )?;
+    let plaintext = decrypt_verified_binding_bytes(crypto, binding, input, &encrypted_bytes)?;
     let content_sha256 = hex_lower(&sha256_bytes(&plaintext));
     let intent_mismatch = content_sha256 != slot.content_sha256;
     if intent_mismatch && input.held_slots.contains_key(&slot.slot_id) {
@@ -234,6 +214,11 @@ where
             detached_at: None,
         },
     )?;
+    if let Some((old_storage_key, _)) = input.held_slots.get(&slot.slot_id)
+        && old_storage_key != &storage_key
+    {
+        let _ = blob_store.delete_blob(old_storage_key);
+    }
     Ok(Some(HydratedAttachmentResult {
         slot_id: slot.slot_id.clone(),
         blob_id: binding.blob_id.clone(),
@@ -242,6 +227,55 @@ where
         content_sha256,
         intent_mismatch,
     }))
+}
+
+fn decrypt_verified_binding_bytes<C: BulkCryptoPort + ?Sized>(
+    crypto: &C,
+    binding: &BlobAttachmentSummaryWire,
+    input: &HydrateAttachmentsInput<'_>,
+    encrypted_bytes: &[u8],
+) -> Result<Zeroizing<Vec<u8>>, SyncError> {
+    let verified_target_hash = binding
+        .blob_kek_targets
+        .get("blobKeyTargetHash")
+        .and_then(Value::as_str);
+    if binding
+        .content_key_bundle
+        .get("targetHash")
+        .and_then(Value::as_str)
+        != verified_target_hash
+        || binding
+            .content_key_bundle
+            .get("contentKeyEpoch")
+            .and_then(Value::as_u64)
+            != Some(u64::from(binding.content_key_epoch))
+    {
+        return Err(SyncError::Crypto(
+            "attachment contentKeyBundle targetHash or epoch disagreed with verified targets"
+                .to_owned(),
+        ));
+    }
+    let targets_arr = binding
+        .content_key_bundle
+        .get("targets")
+        .and_then(Value::as_array)
+        .ok_or_else(|| SyncError::Crypto("contentKeyBundle missing targets".to_owned()))?;
+    let blob_dek = unwrap_blob_content_key_from_targets(
+        &binding.blob_id,
+        binding.content_key_epoch,
+        &binding.binding_id,
+        input.document_id,
+        targets_arr,
+        input.container_keks_by_epoch_id,
+    )?;
+    decrypt_blob_v2_bytes(
+        crypto,
+        &blob_dek,
+        input.organization_id,
+        &binding.blob_id,
+        binding.content_key_epoch,
+        encrypted_bytes,
+    )
 }
 
 fn should_hydrate_slot(

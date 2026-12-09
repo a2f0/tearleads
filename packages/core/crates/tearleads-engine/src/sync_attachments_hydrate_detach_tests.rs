@@ -17,9 +17,10 @@ use crate::sync::attachments::{
 };
 use crate::sync::document_sync_wire::{DocumentWriteAuthorizationEvidence, WriterKeyIdentity};
 use crate::sync::hex_lower;
-use crate::sync_attachments_upload_tests::{AttachmentTestFixture, raw_resp};
 use crate::sync_transport_tests::{ScriptedHttp, authed_client, json_resp};
-use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
+use crate::test_support::{
+    AttachmentTestFixture, FixedClock, TempTestDir, TestRng, open_chacha_db, raw_resp,
+};
 
 #[test]
 #[allow(clippy::too_many_lines)]
@@ -332,6 +333,51 @@ fn hydrate_verifies_decrypts_flags_empty_mismatch_and_protects_held_copy() {
         b"locally held canonical copy"
     );
     assert!(rejected.contains(&("slot-1".to_owned(), "bind-h-1".to_owned(), "f".repeat(64),)));
+
+    // 4. Replacing a held slot with a matching new blob deletes the orphaned old blob.
+    let mut http3 = ScriptedHttp::new(vec![
+        json_resp(200, &summary_json),
+        json_resp(
+            200,
+            &json!({
+                "blobId": blob_id,
+                "byteLength": plan.encrypted_byte_length,
+                "sha256": plan.encrypted_sha256,
+                "source": { "kind": "api" },
+            }),
+        ),
+        raw_resp(
+            200,
+            plan.encrypt_transport_part(&crypto, &source, 0).unwrap(),
+        ),
+    ]);
+    let mut client3 = authed_client(&mut http3, &clock);
+    let res3 = hydrate_document_attachments(
+        &mut db,
+        &mut client3,
+        &mut store,
+        &crypto,
+        HydrateAttachmentsInput {
+            local_id: "loc-h-1",
+            document_id: "doc-h-1",
+            organization_id: "org-1",
+            slots: &[DocumentAttachmentSlotIntent {
+                slot_id: "slot-1".to_owned(),
+                mime_type: Some("text/plain".to_owned()),
+                content_sha256: hex_lower(&sha256_bytes(plaintext)),
+                max_encrypted_bytes: None,
+            }],
+            held_slots: &held_slots,
+            document_authorization: &doc_auth,
+            signer_public_keys: &signer_pks,
+            container_keks_by_epoch_id: &keks,
+            rejected_served_bindings: &mut rejected,
+            now_iso: "2026-04-01T00:00:13.000Z",
+        },
+    )
+    .unwrap();
+    assert_eq!(res3.len(), 1);
+    assert!(store.read_blob("blob/held-good").unwrap().is_none());
 }
 
 #[test]

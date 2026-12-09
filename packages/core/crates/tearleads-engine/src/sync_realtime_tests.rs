@@ -241,7 +241,34 @@ fn realtime_controller_enforces_restart_probe_ack_barrier_and_remove_before_add(
     assert_eq!(close_fx.outcome, RealtimeOutcomeKind::NeedsSessionReauth);
     assert!(matches!(
         rt.connection_state(),
-        RealtimeConnectionState::Disconnected { next_reconnect_at_ms, attempts: 1 }
-            if *next_reconnect_at_ms >= 21_000
+        RealtimeConnectionState::Disconnected {
+            next_reconnect_at_ms: 21_000,
+            attempts: 1
+        }
+    ));
+
+    // Repeated handshake failures MUST grow backoff exponentially (1s -> 2s -> 4s).
+    let mut http_tkt = ScriptedHttp::new(vec![
+        crate::sync_transport_tests::json_resp(200, &json!({ "ticket": "ws-tkt-2" })),
+        crate::sync_transport_tests::json_resp(200, &json!({ "ticket": "ws-tkt-3" })),
+    ]);
+    let mut client2 = authed_client(&mut http_tkt, &clock);
+    assert!(rt.connect_if_due(&mut client2, &mut ws, 21_000).unwrap());
+    let _ = rt.on_socket_close(Some(1006), 21_000);
+    assert!(matches!(
+        rt.connection_state(),
+        RealtimeConnectionState::Disconnected {
+            next_reconnect_at_ms: 23_000,
+            attempts: 2
+        }
+    ));
+    assert!(rt.connect_if_due(&mut client2, &mut ws, 23_000).unwrap());
+    let _ = rt.on_socket_close(Some(1006), 23_000);
+    assert!(matches!(
+        rt.connection_state(),
+        RealtimeConnectionState::Disconnected {
+            next_reconnect_at_ms: 27_000,
+            attempts: 3
+        }
     ));
 }

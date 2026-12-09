@@ -114,7 +114,7 @@ impl RealtimeController {
     pub const fn pending_connect_attempt(&self) -> Option<u64> {
         match self.state {
             RealtimeConnectionState::Connecting { attempt, .. }
-            | RealtimeConnectionState::AwaitingTree { attempt }
+            | RealtimeConnectionState::AwaitingTree { attempt, .. }
             | RealtimeConnectionState::DeclaringInitial { attempt, .. } => Some(attempt),
             RealtimeConnectionState::Disconnected { .. }
             | RealtimeConnectionState::Acknowledged { .. }
@@ -168,6 +168,7 @@ impl RealtimeController {
         self.state = RealtimeConnectionState::Connecting {
             attempt,
             started_at_ms: now_ms,
+            attempts,
         };
         Ok(true)
     }
@@ -183,10 +184,13 @@ impl RealtimeController {
         nodes: &[InterestContainerNode],
         tree_ready: bool,
     ) -> Result<(), SyncError> {
-        let RealtimeConnectionState::Connecting { attempt, .. } = self.state else {
+        let RealtimeConnectionState::Connecting {
+            attempt, attempts, ..
+        } = self.state
+        else {
             return Ok(());
         };
-        self.state = RealtimeConnectionState::AwaitingTree { attempt };
+        self.state = RealtimeConnectionState::AwaitingTree { attempt, attempts };
         if tree_ready {
             self.sync_interest(ws, nodes, true)?;
         }
@@ -216,13 +220,14 @@ impl RealtimeController {
         let current = select_declared_root_ids(nodes);
 
         match self.state {
-            RealtimeConnectionState::AwaitingTree { attempt } => {
+            RealtimeConnectionState::AwaitingTree { attempt, attempts } => {
                 let ids: Vec<String> = current.iter().cloned().collect();
                 let decl_id = self.send_container_decl(ws, "known_containers", &ids)?;
                 self.declared_containers = current;
                 self.state = RealtimeConnectionState::DeclaringInitial {
                     attempt,
                     declaration_id: decl_id,
+                    attempts,
                 };
             }
             RealtimeConnectionState::Acknowledged { .. } => {
@@ -304,9 +309,11 @@ impl RealtimeController {
             return effects;
         }
         let prev_attempts = match self.state {
-            RealtimeConnectionState::Disconnected { attempts, .. } => attempts,
-            RealtimeConnectionState::Acknowledged { .. } => 0,
-            _ => 1,
+            RealtimeConnectionState::Disconnected { attempts, .. }
+            | RealtimeConnectionState::Connecting { attempts, .. }
+            | RealtimeConnectionState::AwaitingTree { attempts, .. }
+            | RealtimeConnectionState::DeclaringInitial { attempts, .. } => attempts,
+            RealtimeConnectionState::Acknowledged { .. } | RealtimeConnectionState::Closed => 0,
         };
         if matches!(code, Some(1008 | 1013)) {
             effects.outcome = RealtimeOutcomeKind::NeedsSessionReauth;
@@ -415,6 +422,7 @@ impl RealtimeController {
         if let RealtimeConnectionState::DeclaringInitial {
             attempt,
             declaration_id: ref expected_id,
+            ..
         } = self.state
             && expected_id == declaration_id
         {
@@ -467,9 +475,9 @@ impl RealtimeController {
             },
         };
         let encoded = decl.to_json_text()?;
+        ws.send(WebSocketFrame::Text(encoded))?;
         self.pending_acks
             .register(&decl_id, &bounded, self.tree_generation);
-        ws.send(WebSocketFrame::Text(encoded))?;
         Ok(decl_id)
     }
 

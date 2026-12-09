@@ -32,6 +32,9 @@ pub(super) enum StageAttempt {
         stage_id: String,
         parts_uploaded: usize,
     },
+    AlreadyBound {
+        binding_id: String,
+    },
     StageUnavailableRecovered,
 }
 
@@ -72,14 +75,16 @@ where
             Ok(s) => s,
             Err(err) if is_multipart_stage_replaceable(&err) => {
                 let bindings = list_document_attachments(client, document_id)?;
-                let still_active = bindings
+                if let Some(active) = bindings
                     .iter()
-                    .any(|b| b.slot_id == pending.slot_id && b.blob_id == plan.blob_id);
-                if !still_active {
-                    pending.upload =
-                        Some(create_fresh_upload_identity(rng, &plan.plaintext_sha256)?);
-                    upsert_pending_attachment(storage, pending)?;
+                    .find(|b| b.slot_id == pending.slot_id && b.blob_id == plan.blob_id)
+                {
+                    return Ok(StageAttempt::AlreadyBound {
+                        binding_id: active.binding_id.clone(),
+                    });
                 }
+                pending.upload = Some(create_fresh_upload_identity(rng, &plan.plaintext_sha256)?);
+                upsert_pending_attachment(storage, pending)?;
                 return Ok(StageAttempt::StageUnavailableRecovered);
             }
             Err(err) => return Err(err),

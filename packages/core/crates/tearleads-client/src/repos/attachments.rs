@@ -5,7 +5,7 @@ use crate::ports::{SqlValue, StoragePort};
 
 use super::{
     RepoError, exec_sql, opt_i64, opt_i64_bind, opt_text, opt_text_bind, req_bool, req_i64,
-    req_text,
+    req_text, run_in_savepoint,
 };
 
 /// Multipart stage parameters attached to a staged pending attachment upload
@@ -327,6 +327,22 @@ pub fn delete_pending_attachment<S: StoragePort + ?Sized>(
         ],
     )?;
     Ok(res.rows_affected > 0)
+}
+
+/// Atomically upserts the bound attachment blob projection and deletes the
+/// corresponding pending upload row inside one SQLite savepoint.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`] or [`RepoError::Schema`].
+pub fn commit_bound_attachment_projection<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    record: &AttachmentBlobProjectionRecord,
+) -> Result<(), RepoError> {
+    run_in_savepoint(storage, "commit_bound_attachment", |tx| {
+        upsert_attachment_blob_projection(tx, record)?;
+        let _ = delete_pending_attachment(tx, &record.local_id, &record.slot_id)?;
+        Ok(())
+    })
 }
 
 /// Lists all attachment blob projections belonging to `local_id` ordered by `slot_id ASC`.

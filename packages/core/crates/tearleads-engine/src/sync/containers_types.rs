@@ -365,7 +365,13 @@ pub(super) fn parse_iso8601_utc_nanos(raw: &str) -> Option<(i64, u32)> {
     let hour: i64 = raw.get(11..13)?.parse().ok()?;
     let min: i64 = raw.get(14..16)?.parse().ok()?;
     let sec: i64 = raw.get(17..19)?.parse().ok()?;
-    if !(1..=12).contains(&month) || !(1..=31).contains(&day) || hour > 23 || min > 59 || sec > 60 {
+    if !(1..=12).contains(&month)
+        || day == 0
+        || day > days_in_gregorian_month(year, month)
+        || hour > 23
+        || min > 59
+        || sec > 60
+    {
         return None;
     }
     let rest = raw.get(19..)?;
@@ -422,5 +428,20 @@ pub(super) fn iso_timestamp_is_strictly_newer(candidate: &str, baseline: &str) -
     ) {
         (Some(a), Some(b)) => a > b,
         _ => candidate > baseline,
+    }
+}
+
+const fn days_in_gregorian_month(year: i64, month: u32) -> u32 {
+    match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 => {
+            if (year % 4 == 0 && year % 100 != 0) || year % 400 == 0 {
+                29
+            } else {
+                28
+            }
+        }
+        _ => 0,
     }
 }

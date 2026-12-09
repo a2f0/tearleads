@@ -295,7 +295,15 @@ pub fn download_encrypted_blob_bytes<H: HttpPort + ?Sized, K: ClockPort + ?Sized
             client.get_raw_bytes(&format!("/blobs/{blob_id}/bytes"), true)?
         }
     };
-    if u64::try_from(raw_resp.body.len()).unwrap_or(u64::MAX) != desc.byte_length {
+    let actual_len = u64::try_from(raw_resp.body.len()).unwrap_or(u64::MAX);
+    if let Some(limit) = max_encrypted_bytes
+        && actual_len > limit
+    {
+        return Err(SyncError::Protocol(format!(
+            "downloaded blob {blob_id} size {actual_len} exceeds max expected encrypted bytes {limit}"
+        )));
+    }
+    if actual_len != desc.byte_length {
         return Err(SyncError::Protocol(format!(
             "downloaded blob {blob_id} byte length mismatch"
         )));

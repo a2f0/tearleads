@@ -6,8 +6,7 @@ use std::collections::BTreeMap;
 use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_client::repos::attachments::{
-    AttachmentBlobProjectionRecord, PendingAttachmentRecord, delete_pending_attachment,
-    upsert_attachment_blob_projection,
+    AttachmentBlobProjectionRecord, PendingAttachmentRecord, commit_bound_attachment_projection,
 };
 use tearleads_core::hash::sha256_bytes;
 use zeroize::Zeroizing;
@@ -119,11 +118,19 @@ pub enum AttachmentUploadOutcome {
         /// Total multipart part PUTs issued (`0` when resumed stage was already complete).
         parts_uploaded: usize,
     },
+    /// Staged blob was already promoted by an earlier committed bind (e.g. crash
+    /// before local SQLite promotion); projection written and pending row cleared.
+    AlreadyBound {
+        /// Server binding ID adopted from `GET /documents/{documentId}/attachments`.
+        binding_id: String,
+        /// Server blob ID adopted.
+        blob_id: String,
+    },
     /// Document version check returned `None` (slot no longer requests these bytes).
     Abandoned,
     /// Document kept advancing past `MAX_DOCUMENT_VERSION_REFRESHES`.
     DocumentChangedExhausted,
-    /// Persisted stage disappeared and was replaced/detached; fresh identity persisted for next pass.
+    /// Persisted stage disappeared without an active binding; fresh identity persisted for next pass.
     StageUnavailableRecovered,
 }
 
@@ -191,6 +198,19 @@ where
             stage_id,
             parts_uploaded,
         } => (stage_id, parts_uploaded),
+        StageAttempt::AlreadyBound { binding_id } => {
+            persist_bound_attachment(
+                storage,
+                &input.pending,
+                &plan.blob_id,
+                &plaintext_sha256,
+                input.now_iso,
+            )?;
+            return Ok(AttachmentUploadOutcome::AlreadyBound {
+                binding_id,
+                blob_id: plan.blob_id,
+            });
+        }
         StageAttempt::StageUnavailableRecovered => {
             return Ok(AttachmentUploadOutcome::StageUnavailableRecovered);
         }
@@ -320,7 +340,7 @@ fn persist_bound_attachment<S: StoragePort + ?Sized>(
     plaintext_sha256: &str,
     now_iso: &str,
 ) -> Result<(), SyncError> {
-    upsert_attachment_blob_projection(
+    commit_bound_attachment_projection(
         storage,
         &AttachmentBlobProjectionRecord {
             local_id: pending.local_id.clone(),
@@ -334,6 +354,5 @@ fn persist_bound_attachment<S: StoragePort + ?Sized>(
             detached_at: None,
         },
     )?;
-    let _ = delete_pending_attachment(storage, &pending.local_id, &pending.slot_id)?;
     Ok(())
 }

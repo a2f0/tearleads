@@ -1,13 +1,23 @@
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use tearleads_client::ports::{ClockPort, PortError, RngPort};
+use serde_json::json;
+use tearleads_client::ports::{ClockPort, HttpHeader, HttpResponse, PortError, RngPort};
 use tearleads_client::schema::ensure_full_database_schema;
+use tearleads_core::hash::sha256_bytes;
+use tearleads_core::pqc::ml_dsa87_keygen;
 use tearleads_sqlite::NativeSqliteConnection;
+
+use crate::sync::attachments::{
+    AttachmentAccessMaterial, AttachmentEventSigner, BlobContentKeyTargetRef,
+};
+use crate::sync::crypto_kek::derive_container_kek_wrapping_key_pair;
+use crate::sync::hex_lower;
 
 pub(crate) struct FixedClock(pub(crate) u64);
 
@@ -69,5 +79,76 @@ impl TempTestDir {
 impl Drop for TempTestDir {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+pub(crate) struct AttachmentTestFixture {
+    pub(crate) dsa_pk: Vec<u8>,
+    pub(crate) dsa_sk: Vec<u8>,
+    pub(crate) dsa_fp: String,
+    pub(crate) container_kek: [u8; 32],
+    pub(crate) kem_pk: Vec<u8>,
+}
+
+impl AttachmentTestFixture {
+    pub(crate) fn new(rng: &mut TestRng) -> Self {
+        let mut dsa_seed = [0_u8; 32];
+        rng.fill_bytes(&mut dsa_seed).unwrap();
+        let (verify_pk, sign_sk) = ml_dsa87_keygen(&dsa_seed).unwrap();
+        let dsa_fp = hex_lower(&sha256_bytes(&verify_pk));
+        let mut container_kek = [0_u8; 32];
+        rng.fill_bytes(&mut container_kek).unwrap();
+        let kp = derive_container_kek_wrapping_key_pair("ctr-1", &container_kek).unwrap();
+        Self {
+            dsa_pk: verify_pk,
+            dsa_sk: sign_sk,
+            dsa_fp,
+            container_kek,
+            kem_pk: kp.public_key,
+        }
+    }
+
+    pub(crate) fn signer(&self) -> AttachmentEventSigner<'_> {
+        AttachmentEventSigner {
+            signer_user_id: "user-test",
+            signer_device_id: "dev-test",
+            signer_public_key: &self.dsa_pk,
+            signer_secret_key: &self.dsa_sk,
+        }
+    }
+
+    pub(crate) fn access(
+        &self,
+        doc_manifest_hash: &str,
+        ctr_manifest_hash: &str,
+    ) -> AttachmentAccessMaterial {
+        let mut pks = BTreeMap::new();
+        pks.insert("cke-1".to_owned(), self.kem_pk.clone());
+        AttachmentAccessMaterial {
+            organization_id: "org-1".to_owned(),
+            document_manifest_hash: doc_manifest_hash.to_owned(),
+            authorizing_container_path_refs: json!([[ctr_manifest_hash]]),
+            authorizing_container_manifest_hashes: vec![ctr_manifest_hash.to_owned()],
+            wrap_targets: vec![BlobContentKeyTargetRef {
+                binding_id: String::new(),
+                document_id: "doc-1".to_owned(),
+                container_id: "ctr-1".to_owned(),
+                container_manifest_hash: ctr_manifest_hash.to_owned(),
+                container_key_epoch_id: "cke-1".to_owned(),
+                container_key_epoch: 1,
+            }],
+            container_public_keys_by_epoch_id: pks,
+        }
+    }
+}
+
+pub(crate) fn raw_resp(status: u16, body: Vec<u8>) -> HttpResponse {
+    HttpResponse {
+        status,
+        headers: vec![HttpHeader {
+            name: "X-Tearleads-Api-Version".to_owned(),
+            value: "7".to_owned(),
+        }],
+        body,
     }
 }

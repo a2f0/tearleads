@@ -47,8 +47,8 @@ pub struct SyncEngine {
     pauses: OrganizationSyncPauseMap,
     owed_resume: OwedDiscoveryResumeState,
     lane_refusals: BTreeMap<String, SyncRefusalCode>,
+    parked_paused_lanes: BTreeMap<String, SyncLaneKind>,
     purge_hint_document_ids: BTreeSet<String>,
-    revalidation_seq: u64,
     tree_ready: bool,
 }
 
@@ -78,8 +78,8 @@ impl SyncEngine {
             pauses: OrganizationSyncPauseMap::new(),
             owed_resume: OwedDiscoveryResumeState::AwaitingHydration,
             lane_refusals: BTreeMap::new(),
+            parked_paused_lanes: BTreeMap::new(),
             purge_hint_document_ids: BTreeSet::new(),
-            revalidation_seq: 1,
             tree_ready: false,
         }
     }
@@ -99,8 +99,14 @@ impl SyncEngine {
     /// Installs or renews the active session context (enforcing `SessionRetryIdentity.tla`).
     ///
     /// # Errors
-    /// Returns [`SyncError::SessionActorChanged`] on actor mismatch.
+    /// Returns [`SyncError::SessionActorChanged`] on actor mismatch against `config.user_id` or prior session.
     pub fn set_session(&mut self, next: SessionContext) -> Result<(), SyncError> {
+        if next.user_id != self.config.user_id {
+            return Err(SyncError::SessionActorChanged {
+                expected_user_id: self.config.user_id.clone(),
+                actual_user_id: next.user_id,
+            });
+        }
         if let Some(cur) = self.session.as_mut() {
             cur.apply_renewal(next)
         } else {
@@ -168,7 +174,12 @@ impl SyncEngine {
         pick_primary_sync_refusal_code(self.lane_refusals.values().map(|c| c.as_str()))
     }
 
-    /// Loads authoritative organization sync pause rows into the disjoint pause map.
+    pub(super) fn clear_parked_lanes(&mut self) {
+        self.parked_paused_lanes.clear();
+    }
+
+    /// Loads authoritative organization sync pause rows into the disjoint pause map
+    /// and replays any lanes that were parked while paused or unreadable.
     pub fn load_organization_pauses(
         &mut self,
         paused: BTreeSet<String>,
@@ -187,6 +198,10 @@ impl SyncEngine {
             self.pause_read,
             OrganizationSyncPauseReadEvent::Succeed,
         );
+        let parked = std::mem::take(&mut self.parked_paused_lanes);
+        for (_, kind) in parked {
+            self.scheduler.request_immediate(kind, None);
+        }
     }
 
     /// Marks the organization pause storage read as failed (fail-closed: blocks all orgs).
@@ -417,6 +432,8 @@ impl SyncEngine {
                     report.lane_succeeded = Some(true);
                 }
                 Ok(false) => {
+                    self.parked_paused_lanes
+                        .insert(admitted.key.clone(), admitted.kind.clone());
                     self.scheduler.settle_success(&admitted.key, admitted.token);
                     report.lane_succeeded = None;
                 }
@@ -447,9 +464,9 @@ impl SyncEngine {
         Ok(client)
     }
 
-    pub(super) fn next_revalidation_revision(&mut self) -> String {
-        let seq = self.revalidation_seq;
-        self.revalidation_seq = self.revalidation_seq.saturating_add(1);
-        format!("rev-{seq}")
+    pub(super) fn next_revalidation_revision<R: RngPort + ?Sized>(
+        rng: &mut R,
+    ) -> Result<String, SyncError> {
+        random_uuid_v4(rng)
     }
 }

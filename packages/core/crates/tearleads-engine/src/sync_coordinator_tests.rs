@@ -173,6 +173,17 @@ fn coordinator_enforces_structural_barrier_local_backoff_fail_closed_pauses_and_
         user_id: "user-test".to_owned(),
         device_id: "dev-test".to_owned(),
     });
+    // Reject mismatched initial session actor against config.user_id.
+    let wrong_actor = engine
+        .set_session(SessionContext {
+            user_id: "user-other".to_owned(),
+            token: "tok-wrong".to_owned(),
+            issued_at_ms: clock.0,
+            login_ws_ticket: None,
+        })
+        .unwrap_err();
+    assert!(matches!(wrong_actor, SyncError::SessionActorChanged { .. }));
+
     engine
         .set_session(SessionContext {
             user_id: "user-test".to_owned(),
@@ -296,7 +307,7 @@ fn coordinator_enforces_structural_barrier_local_backoff_fail_closed_pauses_and_
     assert_eq!(r3.lane_succeeded, Some(true));
     assert_eq!(exec.synced_docs, vec!["doc-b"]);
 
-    // Tick 4: doc-p belongs to org-paused -> skipped cleanly.
+    // Tick 4: doc-p belongs to org-paused -> parked (NOT dropped!).
     let r4 = engine
         .step(&mut deps, &mut exec, "2026-04-01T00:00:05Z")
         .unwrap();
@@ -311,6 +322,15 @@ fn coordinator_enforces_structural_barrier_local_backoff_fail_closed_pauses_and_
     assert_eq!(r5.executed_lane_key.as_deref(), Some("blob:doc-b"));
     assert_eq!(r5.lane_succeeded, Some(true));
     assert_eq!(exec.synced_attachments, vec!["doc-b"]);
+
+    // Unpausing org-paused replays parked doc-p automatically!
+    engine.load_organization_pauses(BTreeSet::new(), BTreeMap::new());
+    let r6 = engine
+        .step(&mut deps, &mut exec, "2026-04-01T00:00:06Z")
+        .unwrap();
+    assert_eq!(r6.executed_lane_key.as_deref(), Some("doc:doc-p"));
+    assert_eq!(r6.lane_succeeded, Some(true));
+    assert_eq!(exec.synced_docs, vec!["doc-b", "doc-p"]);
 
     // ContainerPathChanged WS frame evicts held_citations.
     engine

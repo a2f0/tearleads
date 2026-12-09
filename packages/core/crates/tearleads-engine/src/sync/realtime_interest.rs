@@ -36,12 +36,16 @@ pub enum RealtimeConnectionState {
         attempt: u64,
         /// Timestamp when connect started.
         started_at_ms: u64,
+        /// Consecutive unacknowledged reconnect attempt counter.
+        attempts: u32,
     },
     /// Socket is open, waiting for local container tree hydration before
     /// declaring `known_containers` (`RestartProbeConvergence.tla`).
     AwaitingTree {
         /// Active connect attempt identifier.
         attempt: u64,
+        /// Consecutive unacknowledged reconnect attempt counter.
+        attempts: u32,
     },
     /// Initial `known_containers` frame sent; waiting for matching `known_containers_ack`.
     DeclaringInitial {
@@ -49,6 +53,8 @@ pub enum RealtimeConnectionState {
         attempt: u64,
         /// Correlation ID expected in `known_containers_ack`.
         declaration_id: String,
+        /// Consecutive unacknowledged reconnect attempt counter.
+        attempts: u32,
     },
     /// Ordering barrier established; hints and incremental diffs are active.
     Acknowledged {
