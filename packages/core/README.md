@@ -19,6 +19,7 @@ Protobuf-generated TypeScript bindings.
 | `crates/tearleads-ffi/` | Native-target host FFI boundary and non-`wasm32` `NativeHostRuntime` / `NativeBulkCrypto` composition (zero `wasm-bindgen`, zero `unsafe`) for native mobile (`UniFFI` Swift/Kotlin), desktop, and CLI hosts |
 | `crates/tearleads-sqlite/` | Native `SQLite3MultipleCiphers` driver (`StoragePort` + JSON query executor + POSIX VFS enforcing `0600` mode, symlink refusal, and temp-file refusal) for non-`wasm32` hosts |
 | `crates/tearleads-native/` | Native C ABI shared library (`cdylib` / `rlib`) exposing `tearleads-sqlite`, `tearleads-ffi` RPC dispatch, `NativeBulkCrypto` AEAD, and native OS keychain storage (macOS Security.framework + Linux pure-Rust D-Bus Secret Service) to Bun CLI (`@tearleads/core/native`); exports are compile-time checked against [`native-abi.json`](native-abi.json) |
+| `crates/tearleads-host/` | Reusable native Rust host runtime (`test:host`) providing production `NativeHttpPort` (`ureq` + OS-native TLS + cross-origin Bearer refusal), `NativeWebSocketPort` (`tungstenite` + non-blocking frame polling), `NativeClock`/`NativeRng`, OS Keychain/Secret Service multi-identity `RecoveryKeyStore`, cross-process `StoreLock` + HKDF-derived `NativeAccountStore` (`ChaCha20` SQLite + HMAC-named encrypted `DiskBlobStore`), and a mountable Virtual Filesystem seam (`vfs` read projection + `vfs_write` in-place sync-ready note updates and safe tree export) for CLI, desktop, and FUSE/`FileProvider` hosts |
 | `crates/tearleads-bench/` | Native Rust microbenchmark and counting-allocator heap/peak-memory profiler (`bench:rust`, `profile:rust`, root `perf:rust-native`) covering `tearleads-core`, `tearleads-ffi`, `tearleads-client`, `tearleads-viewmodels`, and `tearleads-sqlite` |
 | `crates/tearleads-fuzz/` | Bolero property/fuzz harnesses (`test:fuzz`, also runnable under `cargo bolero test --engine libfuzzer`), Lean 4 backup-anchor/UTF-16 vector replay (`lean_backup_vectors.rs`), and optional local Kani proof harnesses (`kani_proofs.rs`, sharing compiled predicates sampled by Bolero in `cargo test`; `cargo kani` is not yet run in CI) without adding bytes to `tearleads-wasm` |
 | `crates/tearleads-sim/` | Pure-Rust seeded deterministic multi-device and adversarial-API sync simulator (`test:sim`, also run in `test:rust` with Bolero schedule fuzzing) driving real `SyncEngine`, `tearleads-sqlite` ChaCha20 databases, and `loro` documents under partitions, crashes, clock skew, and dishonest-API faults while asserting TLA+ safety invariants |
@@ -302,6 +303,8 @@ bun run --cwd packages/core bench:rust
 bun run --cwd packages/core profile:rust -- --filter pqc --duration-ms 5000
 bun run --cwd packages/core profile:wasm-size -- --symbols
 bun run --cwd packages/core test:fuzz
+bun run --cwd packages/core test:host
+bun run --cwd packages/core test:sim
 bun run --cwd packages/core test:all
 ```
 
