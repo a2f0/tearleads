@@ -1,14 +1,14 @@
 //! Property, tamper-soundness, and untrusted-input fuzz harnesses for the
 //! keying transparency log Merkle tree (`tearleads_core::transparency`).
 
-use std::fs;
-use std::path::PathBuf;
-
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::transparency::{
     Checkpoint, ConsistencyProof, Digest, InclusionProof, RefusalCode, create_consistency_proof,
     create_inclusion_proof, merkle_root, verify_consistency, verify_inclusion,
 };
+
+const LEAN_TRANSPARENCY_FIXTURE: &str =
+    include_str!("../../../../../formal/lean/vectors/transparency.json");
 
 #[test]
 fn fuzz_merkle_inclusion_completeness_and_tamper_soundness() {
@@ -213,12 +213,8 @@ fn fuzz_transparency_verifiers_arbitrary_untrusted_inputs() {
 
 #[test]
 fn fuzz_lean_transparency_vectors_under_arbitrary_leaf_seeds() {
-    let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let vector_path = manifest_dir.join("../../../../formal/lean/vectors/transparency.json");
-    let raw = fs::read_to_string(&vector_path)
-        .expect("formal/lean/vectors/transparency.json must be readable");
-    let json: serde_json::Value =
-        serde_json::from_str(&raw).expect("Lean transparency vector JSON must parse");
+    let json: serde_json::Value = serde_json::from_str(LEAN_TRANSPARENCY_FIXTURE)
+        .expect("Lean transparency vector JSON must parse");
     let consistency = json["consistency"].as_array().expect("consistency array");
     assert_ne!(consistency.len(), 0);
 

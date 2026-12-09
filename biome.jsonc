@@ -222,6 +222,7 @@
         "docs/openapi.json",
         "formal/lean/lake-manifest.json",
         "formal/lean/vectors/access.json",
+        "formal/lean/vectors/backup_anchors.json",
         "formal/lean/vectors/transparency.json"
       ],
       "formatter": { "enabled": false },

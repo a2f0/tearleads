@@ -33,6 +33,10 @@ const VECTOR_TARGETS: readonly VectorTarget[] = [
     executable: "access-vectors",
     fixturePath: `${LEAN_PROJECT}/vectors/access.json`,
   },
+  {
+    executable: "backup-anchor-vectors",
+    fixturePath: `${LEAN_PROJECT}/vectors/backup_anchors.json`,
+  },
 ];
 
 function fail(message: string): never {

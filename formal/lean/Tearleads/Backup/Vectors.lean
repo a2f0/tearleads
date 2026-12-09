@@ -1,0 +1,177 @@
+import Tearleads.Backup.Anchors
+import Tearleads.Canonical.Ordering
+
+/-!
+# Backup security-anchor and canonical UTF-16 ordering vector export
+
+Generates `formal/lean/vectors/backup_anchors.json`, replayed directly against
+`tearleads-client`'s monotonic security-anchor merge functions and
+`tearleads-core`'s canonical UTF-16 string comparator.
+-/
+
+namespace Tearleads.Backup.Vectors
+
+open Tearleads.Canonical
+
+structure AccessMergeCase where
+  label : String
+  current : AccessCheckpointRow
+  restored : AccessCheckpointRow
+
+def accessMergeCases : List AccessMergeCase := [
+  { label := "same-epoch-same-hash",
+    current := { epoch := 4, manifestHash := 40 },
+    restored := { epoch := 4, manifestHash := 40 } },
+  { label := "same-epoch-equivocation",
+    current := { epoch := 4, manifestHash := 40 },
+    restored := { epoch := 4, manifestHash := 41 } },
+  { label := "restored-newer-advances",
+    current := { epoch := 4, manifestHash := 40 },
+    restored := { epoch := 7, manifestHash := 70 } },
+  { label := "local-newer-prevents-rollback",
+    current := { epoch := 7, manifestHash := 70 },
+    restored := { epoch := 3, manifestHash := 30 } }
+]
+
+structure IdentityPinCase where
+  label : String
+  current : IdentityPinRow
+  restored : IdentityPinRow
+
+def identityPinCases : List IdentityPinCase := [
+  { label := "observed-and-observed",
+    current := { keyFingerprint := 1, provenance := .observed },
+    restored := { keyFingerprint := 1, provenance := .observed } },
+  { label := "observed-upgrades-to-link",
+    current := { keyFingerprint := 1, provenance := .observed },
+    restored := { keyFingerprint := 1, provenance := .link } },
+  { label := "link-upgrades-to-self",
+    current := { keyFingerprint := 1, provenance := .link },
+    restored := { keyFingerprint := 1, provenance := .self } },
+  { label := "self-does-not-demote-to-observed",
+    current := { keyFingerprint := 1, provenance := .self },
+    restored := { keyFingerprint := 1, provenance := .observed } },
+  { label := "link-does-not-demote-to-observed",
+    current := { keyFingerprint := 1, provenance := .link },
+    restored := { keyFingerprint := 1, provenance := .observed } },
+  { label := "fingerprint-conflict-refused",
+    current := { keyFingerprint := 1, provenance := .self },
+    restored := { keyFingerprint := 2, provenance := .self } }
+]
+
+structure PurgeCase where
+  label : String
+  current : PurgeCheckpointRow
+  restored : PurgeCheckpointRow
+
+def purgeCases : List PurgeCase := [
+  { label := "identical-purge-merges",
+    current := { orgId := 1, documentManifestHash := 10, purgeEventHash := 20 },
+    restored := { orgId := 1, documentManifestHash := 10, purgeEventHash := 20 } },
+  { label := "org-mismatch-conflicts",
+    current := { orgId := 1, documentManifestHash := 10, purgeEventHash := 20 },
+    restored := { orgId := 2, documentManifestHash := 10, purgeEventHash := 20 } },
+  { label := "manifest-hash-mismatch-conflicts",
+    current := { orgId := 1, documentManifestHash := 10, purgeEventHash := 20 },
+    restored := { orgId := 1, documentManifestHash := 11, purgeEventHash := 20 } },
+  { label := "purge-event-hash-mismatch-conflicts",
+    current := { orgId := 1, documentManifestHash := 10, purgeEventHash := 20 },
+    restored := { orgId := 1, documentManifestHash := 10, purgeEventHash := 21 } }
+]
+
+structure FounderCase where
+  label : String
+  current : FounderRow
+  restored : FounderRow
+
+def founderCases : List FounderCase := [
+  { label := "identical-founder-merges",
+    current := { userId := 1, signingKeyFingerprint := 10, genesisStateHash := 20 },
+    restored := { userId := 1, signingKeyFingerprint := 10, genesisStateHash := 20 } },
+  { label := "user-mismatch-conflicts",
+    current := { userId := 1, signingKeyFingerprint := 10, genesisStateHash := 20 },
+    restored := { userId := 2, signingKeyFingerprint := 10, genesisStateHash := 20 } },
+  { label := "key-mismatch-conflicts",
+    current := { userId := 1, signingKeyFingerprint := 10, genesisStateHash := 20 },
+    restored := { userId := 1, signingKeyFingerprint := 11, genesisStateHash := 20 } },
+  { label := "genesis-mismatch-conflicts",
+    current := { userId := 1, signingKeyFingerprint := 10, genesisStateHash := 20 },
+    restored := { userId := 1, signingKeyFingerprint := 10, genesisStateHash := 21 } }
+]
+
+structure OrderingCase where
+  label : String
+  leftScalar : Nat
+  rightScalar : Nat
+
+def orderingCases : List OrderingCase := [
+  { label := "ascii-less", leftScalar := 0x41, rightScalar := 0x61 },
+  { label := "ascii-equal", leftScalar := 0x7A, rightScalar := 0x7A },
+  { label := "bmp-low-before-supplementary", leftScalar := 0xD7FF, rightScalar := 0x10000 },
+  { label := "supplementary-before-bmp-high", leftScalar := 0x1F600, rightScalar := 0xE000 },
+  { label := "bmp-high-after-max-supplementary", leftScalar := 0xFFFF, rightScalar := 0x10FFFF },
+  { label := "supplementary-internal-order", leftScalar := 0x10000, rightScalar := 0x10FFFF }
+]
+
+def orderingName : Ordering → String
+  | .lt => "lt"
+  | .eq => "eq"
+  | .gt => "gt"
+
+def accessCaseJson (c : AccessMergeCase) : String :=
+  let outcome := match mergeAccessCheckpoint c.current c.restored with
+    | .ok row => s!"\{\"status\":\"ok\",\"epoch\":{row.epoch},\"manifestHash\":{row.manifestHash}}"
+    | .error err => s!"\{\"status\":\"error\",\"code\":\"{err.name}\"}"
+  s!"\{\"label\":\"{c.label}\"," ++
+  s!"\"current\":\{\"epoch\":{c.current.epoch},\"manifestHash\":{c.current.manifestHash}}," ++
+  s!"\"restored\":\{\"epoch\":{c.restored.epoch},\"manifestHash\":{c.restored.manifestHash}}," ++
+  s!"\"expect\":{outcome}}"
+
+def identityPinCaseJson (c : IdentityPinCase) : String :=
+  let outcome := match mergeIdentityPin c.current c.restored with
+    | .ok row =>
+      s!"\{\"status\":\"ok\",\"keyFingerprint\":{row.keyFingerprint},\"provenance\":\"{row.provenance.name}\"}"
+    | .error err => s!"\{\"status\":\"error\",\"code\":\"{err.name}\"}"
+  s!"\{\"label\":\"{c.label}\"," ++
+  s!"\"current\":\{\"keyFingerprint\":{c.current.keyFingerprint},\"provenance\":\"{c.current.provenance.name}\"}," ++
+  s!"\"restored\":\{\"keyFingerprint\":{c.restored.keyFingerprint},\"provenance\":\"{c.restored.provenance.name}\"}," ++
+  s!"\"expect\":{outcome}}"
+
+def purgeCaseJson (c : PurgeCase) : String :=
+  let outcome := match mergePurgeCheckpoint c.current c.restored with
+    | .ok _ => "\"ok\""
+    | .error err => s!"\"{err.name}\""
+  s!"\{\"label\":\"{c.label}\"," ++
+  s!"\"current\":\{\"orgId\":{c.current.orgId},\"documentManifestHash\":{c.current.documentManifestHash},\"purgeEventHash\":{c.current.purgeEventHash}}," ++
+  s!"\"restored\":\{\"orgId\":{c.restored.orgId},\"documentManifestHash\":{c.restored.documentManifestHash},\"purgeEventHash\":{c.restored.purgeEventHash}}," ++
+  s!"\"expect\":{outcome}}"
+
+def founderCaseJson (c : FounderCase) : String :=
+  let outcome := match mergeFounder c.current c.restored with
+    | .ok _ => "\"ok\""
+    | .error err => s!"\"{err.name}\""
+  s!"\{\"label\":\"{c.label}\"," ++
+  s!"\"current\":\{\"userId\":{c.current.userId},\"signingKeyFingerprint\":{c.current.signingKeyFingerprint},\"genesisStateHash\":{c.current.genesisStateHash}}," ++
+  s!"\"restored\":\{\"userId\":{c.restored.userId},\"signingKeyFingerprint\":{c.restored.signingKeyFingerprint},\"genesisStateHash\":{c.restored.genesisStateHash}}," ++
+  s!"\"expect\":{outcome}}"
+
+def orderingCaseJson (c : OrderingCase) : String :=
+  let cmp := orderingName (compareScalarUtf16 c.leftScalar c.rightScalar)
+  s!"\{\"label\":\"{c.label}\",\"leftScalar\":{c.leftScalar},\"rightScalar\":{c.rightScalar},\"expect\":\"{cmp}\"}"
+
+def rowsJson (rows : List String) : String :=
+  "[\n    " ++ ",\n    ".intercalate rows ++ "\n  ]"
+
+def fixture : String :=
+  "{\n" ++
+  "  \"$generated\": \"Generated by scripts/protocol/generateProtocolProofVectors.ts " ++
+  "from formal/lean (lake exe backup-anchor-vectors); do not edit.\",\n" ++
+  s!"  \"lean\": \"{Lean.versionString}\",\n" ++
+  s!"  \"accessCheckpoints\": {rowsJson (accessMergeCases.map accessCaseJson)},\n" ++
+  s!"  \"identityPins\": {rowsJson (identityPinCases.map identityPinCaseJson)},\n" ++
+  s!"  \"purgeCheckpoints\": {rowsJson (purgeCases.map purgeCaseJson)},\n" ++
+  s!"  \"founders\": {rowsJson (founderCases.map founderCaseJson)},\n" ++
+  s!"  \"canonicalOrdering\": {rowsJson (orderingCases.map orderingCaseJson)}\n" ++
+  "}\n"
+
+end Tearleads.Backup.Vectors
