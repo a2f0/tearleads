@@ -8,9 +8,10 @@ use tearleads_client::repos::containers::{
     record_superseded_container_binding, upsert_container, upsert_verified_session_root,
 };
 use tearleads_client::repos::intents::{
-    LocalIntentLane, LocalIntentRecord, LocalSyncNoticeRecord, MAX_LOCAL_SYNC_NOTICES,
-    list_local_intents_by_lane_status, list_local_sync_notices, record_local_sync_notice,
-    settle_local_intent_cas, upsert_local_intent,
+    LocalIntentHold, LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus,
+    LocalSyncNoticeRecord, MAX_LOCAL_SYNC_NOTICES, list_local_intents_by_lane_status,
+    list_local_sync_notices, record_local_sync_notice, settle_local_intent_cas,
+    upsert_local_intent,
 };
 use tearleads_client::repos::watermarks::{
     ContainerSyncLane, ContainerSyncWatermark, DocumentLaneRevalidation,
@@ -105,23 +106,46 @@ fn watermarks_and_lane_revalidations_work() {
     seed_root_and_child_containers(&mut conn);
 
     let lane = ContainerSyncLane::Documents("child-1".to_owned());
-    save_container_sync_watermark(
-        &mut conn,
-        &lane,
-        &ContainerSyncWatermark {
-            watermark_updated_at: "2026-01-05".to_owned(),
-            watermark_id: "doc-9".to_owned(),
-            updated_at: "2026-01-05".to_owned(),
-        },
-        Some("2026-01-05"),
-    )
-    .unwrap();
+    assert!(
+        save_container_sync_watermark(
+            &mut conn,
+            &lane,
+            &ContainerSyncWatermark {
+                watermark_updated_at: "2026-01-05".to_owned(),
+                watermark_id: "doc-9".to_owned(),
+                updated_at: "2026-01-05".to_owned(),
+            },
+            Some("2026-01-05"),
+        )
+        .unwrap()
+    );
     assert_eq!(
         get_container_sync_watermark(&mut conn, &lane)
             .unwrap()
             .unwrap()
             .watermark_id,
         "doc-9"
+    );
+
+    // Document-lane save for a container not stored locally must be a no-op.
+    let unheld_lane = ContainerSyncLane::Documents("missing-ctr".to_owned());
+    assert!(
+        !save_container_sync_watermark(
+            &mut conn,
+            &unheld_lane,
+            &ContainerSyncWatermark {
+                watermark_updated_at: "2026-01-05".to_owned(),
+                watermark_id: "doc-x".to_owned(),
+                updated_at: "2026-01-05".to_owned(),
+            },
+            Some("2026-01-05"),
+        )
+        .unwrap()
+    );
+    assert!(
+        get_container_sync_watermark(&mut conn, &unheld_lane)
+            .unwrap()
+            .is_none()
     );
 
     // Legacy cursor_format=1 with '/' must read back as None (forcing replay).
@@ -212,6 +236,20 @@ fn delete_containers_cascade_clears_all_four_tables() {
 
     delete_containers_cascade(&mut conn, &["child-1"]).unwrap();
     assert!(get_container(&mut conn, "child-1").unwrap().is_none());
+    // A late document-lane save racing deletion must not resurrect a cursor.
+    assert!(
+        !save_container_sync_watermark(
+            &mut conn,
+            &docs_lane,
+            &ContainerSyncWatermark {
+                watermark_updated_at: "2026-01-07".to_owned(),
+                watermark_id: "late-doc".to_owned(),
+                updated_at: "2026-01-07".to_owned(),
+            },
+            Some("2026-01-07"),
+        )
+        .unwrap()
+    );
     assert!(
         get_container_sync_watermark(&mut conn, &docs_lane)
             .unwrap()
@@ -252,9 +290,8 @@ fn local_intents_coalesce_with_cas_and_notices_prune_overflow() {
         remote_container_id: None,
         remote_metadata_document_id: None,
         remote_metadata_access_state_hash: None,
-        sync_status: "pending".to_owned(),
-        hold_kind: None,
-        hold_since: None,
+        sync_status: LocalIntentSyncStatus::Pending,
+        hold: LocalIntentHold::None,
         failure_code: None,
         last_error: None,
         last_attempted_at: None,
@@ -269,9 +306,12 @@ fn local_intents_coalesce_with_cas_and_notices_prune_overflow() {
         ..intent
     };
     upsert_local_intent(&mut conn, &coalesced).unwrap();
-    let pending =
-        list_local_intents_by_lane_status(&mut conn, LocalIntentLane::ContainerMove, "pending")
-            .unwrap();
+    let pending = list_local_intents_by_lane_status(
+        &mut conn,
+        LocalIntentLane::ContainerMove,
+        LocalIntentSyncStatus::Pending,
+    )
+    .unwrap();
     assert_eq!(pending.len(), 1);
     assert_eq!(pending[0].target_container_id, "dest-2");
     assert!(!settle_local_intent_cas(&mut conn, "rev-1", "2026-01-01").unwrap());

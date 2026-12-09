@@ -122,6 +122,7 @@ unsafe extern "C" {
         destructor: Option<unsafe extern "C" fn(*mut c_void)>,
     ) -> c_int;
 
+    pub(crate) fn sqlite3_changes64(db: *mut sqlite3) -> i64;
     pub(crate) fn sqlite3_total_changes64(db: *mut sqlite3) -> i64;
     pub(crate) fn sqlite3_errmsg(db: *mut sqlite3) -> *const c_char;
     pub(crate) fn sqlite3_errstr(code: c_int) -> *const c_char;

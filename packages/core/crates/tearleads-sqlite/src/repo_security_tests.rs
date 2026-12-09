@@ -9,7 +9,7 @@ use tearleads_client::repos::RepoError;
 use tearleads_client::repos::checkpoints::{
     AccessManifestCheckpoint, DocumentPurgeCheckpoint, PrincipalPolicyPin,
     advance_access_manifest_checkpoint, advance_principal_policy_checkpoint,
-    record_document_purge_checkpoint,
+    get_principal_policy_checkpoint, record_document_purge_checkpoint,
 };
 use tearleads_client::repos::identity_pins::{
     IdentityPinProvenance, TrustedUserIdentityPin, UserDeviceChainCheckpoint,
@@ -162,6 +162,37 @@ fn principal_policy_checkpoints_enforce_org_ownership_and_monotonic_version() {
         ),
         Err(RepoError::RollbackDetected { .. })
     ));
+    assert!(matches!(
+        advance_principal_policy_checkpoint(
+            &mut conn,
+            "group",
+            "g-1",
+            "org-1",
+            4,
+            "sh4-evil",
+            "2026-01-02"
+        ),
+        Err(RepoError::EquivocationDetected { .. })
+    ));
+
+    // A partially populated pin row (version set, state_hash/updated_at NULL)
+    // must surface `CorruptRow` instead of silently downgrading to OwnerOnly.
+    conn.exec(&SqlQuery {
+        sql: r#"INSERT INTO "principal_policy_checkpoints"
+                (principal_type, principal_id, organization_id, version,
+                 state_hash, updated_at)
+                VALUES ('group', 'g-corrupt', 'org-1', 7, NULL, NULL)"#
+            .to_owned(),
+        bindings: Vec::new(),
+    })
+    .unwrap();
+    assert!(matches!(
+        get_principal_policy_checkpoint(&mut conn, "group", "g-corrupt"),
+        Err(RepoError::CorruptRow {
+            table: "principal_policy_checkpoints",
+            ..
+        })
+    ));
 }
 
 #[test]
@@ -223,9 +254,22 @@ fn identity_pins_device_chains_founders_retirements_and_incidents_enforce_anchor
     assert!(matches!(
         advance_user_device_chain_checkpoint(
             &mut conn,
-            &UserDeviceChainCheckpoint { version: 1, ..dc }
+            &UserDeviceChainCheckpoint {
+                version: 1,
+                ..dc.clone()
+            }
         ),
         Err(RepoError::RollbackDetected { .. })
+    ));
+    assert!(matches!(
+        advance_user_device_chain_checkpoint(
+            &mut conn,
+            &UserDeviceChainCheckpoint {
+                state_hash: "dc-h2-evil".to_owned(),
+                ..dc
+            }
+        ),
+        Err(RepoError::EquivocationDetected { .. })
     ));
 
     let founder = OrganizationFounderPin {

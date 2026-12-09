@@ -87,6 +87,10 @@ fn hex_lower(bytes: &[u8]) -> String {
 /// Serializes `evidence_hashes` to canonical JSON (UTF-16 key order, matching
 /// `serializeKeyingCanonicalJson` and `backup::anchors_terminal`).
 ///
+/// Intentionally stricter at write time than TS `serializeEvidenceHashes`:
+/// rejects empty evidence keys before persistence so no row is written that TS
+/// `parseEvidenceHashes` would silently discard as `{}` on read.
+///
 /// # Errors
 /// Returns [`RepoError::InvalidInput`] if any key is empty.
 pub fn serialize_canonical_evidence_hashes(

@@ -82,6 +82,14 @@ pub fn get_container_sync_watermark<S: StoragePort + ?Sized>(
 
 /// Upserts a `container_sync_watermarks` cursor at `cursor_format = 2` (commit-ordered).
 ///
+/// For [`ContainerSyncLane::Documents`], the write selects from `"containers"`
+/// (`WHERE containers.id = ?2`), matching `containerSyncWatermarkBatchWrite.ts`
+/// so a late listing racing [`super::containers::delete_containers_cascade`]
+/// cannot resurrect a stale watermark for a deleted or unheld container.
+///
+/// Returns `true` when a row was inserted or updated, and `false` when a
+/// `Documents` lane save was skipped because the container is not stored.
+///
 /// # Errors
 /// Returns [`RepoError::Storage`].
 pub fn save_container_sync_watermark<S: StoragePort + ?Sized>(
@@ -89,19 +97,37 @@ pub fn save_container_sync_watermark<S: StoragePort + ?Sized>(
     lane: &ContainerSyncLane,
     watermark: &ContainerSyncWatermark,
     checked_at: Option<&str>,
-) -> Result<(), RepoError> {
+) -> Result<bool, RepoError> {
     let (lane_kind, lane_id) = lane.to_key_parts();
-    let _ = exec_sql(
+    let sql = match lane {
+        ContainerSyncLane::Documents(_) => {
+            r#"INSERT INTO "container_sync_watermarks"
+                 (lane_kind, lane_id, watermark_updated_at, watermark_id, cursor_format, updated_at, checked_at)
+               SELECT ?1, containers.id, ?3, ?4, 2, ?5, ?6
+               FROM "containers"
+               WHERE containers.id = ?2
+               ON CONFLICT (lane_kind, lane_id) DO UPDATE SET
+                 watermark_updated_at = excluded.watermark_updated_at,
+                 watermark_id = excluded.watermark_id,
+                 cursor_format = excluded.cursor_format,
+                 updated_at = excluded.updated_at,
+                 checked_at = COALESCE(excluded.checked_at, container_sync_watermarks.checked_at)"#
+        }
+        ContainerSyncLane::Parent(_) | ContainerSyncLane::Restoration(_) => {
+            r#"INSERT INTO "container_sync_watermarks"
+                 (lane_kind, lane_id, watermark_updated_at, watermark_id, cursor_format, updated_at, checked_at)
+               VALUES (?1, ?2, ?3, ?4, 2, ?5, ?6)
+               ON CONFLICT (lane_kind, lane_id) DO UPDATE SET
+                 watermark_updated_at = excluded.watermark_updated_at,
+                 watermark_id = excluded.watermark_id,
+                 cursor_format = excluded.cursor_format,
+                 updated_at = excluded.updated_at,
+                 checked_at = COALESCE(excluded.checked_at, container_sync_watermarks.checked_at)"#
+        }
+    };
+    let res = exec_sql(
         storage,
-        r#"INSERT INTO "container_sync_watermarks"
-             (lane_kind, lane_id, watermark_updated_at, watermark_id, cursor_format, updated_at, checked_at)
-           VALUES (?1, ?2, ?3, ?4, 2, ?5, ?6)
-           ON CONFLICT (lane_kind, lane_id) DO UPDATE SET
-             watermark_updated_at = excluded.watermark_updated_at,
-             watermark_id = excluded.watermark_id,
-             cursor_format = excluded.cursor_format,
-             updated_at = excluded.updated_at,
-             checked_at = COALESCE(excluded.checked_at, container_sync_watermarks.checked_at)"#,
+        sql,
         vec![
             SqlValue::Text(lane_kind.to_owned()),
             SqlValue::Text(lane_id),
@@ -111,7 +137,7 @@ pub fn save_container_sync_watermark<S: StoragePort + ?Sized>(
             opt_text_bind(checked_at),
         ],
     )?;
-    Ok(())
+    Ok(res.rows_affected > 0)
 }
 
 /// Request entry in `document_lane_revalidations`.
@@ -127,6 +153,11 @@ pub struct DocumentLaneRevalidation {
 
 /// Upserts a batch of `document_lane_revalidations` requests using single-prepare
 /// `StoragePort::exec_many` inside a savepoint.
+///
+/// Matches `DocumentLaneRevalidationRepository.request` in TS by intentionally
+/// recording requests even before the container row is persisted (a tree listing
+/// owes a document-lane check before hydration finishes; unheld requests from
+/// refused or unverified containers are swept by [`forget_unheld_document_lanes`]).
 ///
 /// # Errors
 /// Returns [`RepoError::Storage`] or [`RepoError::Schema`].

@@ -406,6 +406,10 @@ pub fn is_container_binding_superseded<S: StoragePort + ?Sized>(
 /// Derived container search index rows (`container_search_content` and its FTS5
 /// virtual tables) are intentionally managed separately by
 /// [`super::search::delete_container_search_entry`] and search reconciliation.
+/// Security anchors (`container_hydration_tombstones` and
+/// `verified_session_roots`) are also intentionally kept in place so deleted
+/// containers cannot be re-hydrated from stale listings and pinned roots remain
+/// verifiable.
 ///
 /// # Errors
 /// Returns [`RepoError::Storage`] or [`RepoError::Schema`].

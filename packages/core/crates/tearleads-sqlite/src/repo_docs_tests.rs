@@ -28,11 +28,8 @@ fn open_migrated_db() -> NativeSqliteConnection {
     conn
 }
 
-#[test]
-fn document_records_enforce_deferred_tail_index_and_terminal_purged_guard() {
-    let mut conn = open_migrated_db();
-
-    let doc = DocumentRecord {
+fn sample_document() -> DocumentRecord {
+    DocumentRecord {
         app_kind: "documents".to_owned(),
         local_id: "loc-1".to_owned(),
         document_id: Some("srv-1".to_owned()),
@@ -52,7 +49,13 @@ fn document_records_enforce_deferred_tail_index_and_terminal_purged_guard() {
         sync_failure_message: None,
         sync_failure_attempted_at: None,
         updated_at: "2026-01-01".to_owned(),
-    };
+    }
+}
+
+#[test]
+fn document_records_deferred_tail_index_and_clearable_sync_failure() {
+    let mut conn = open_migrated_db();
+    let doc = sample_document();
     assert!(upsert_document(&mut conn, &doc).unwrap());
     assert_eq!(
         find_document_by_server_id(&mut conn, "documents", "srv-1")
@@ -65,6 +68,36 @@ fn document_records_enforce_deferred_tail_index_and_terminal_purged_guard() {
         list_deferred_tail_document_scopes(&mut conn).unwrap(),
         vec![("documents".to_owned(), "loc-1".to_owned())]
     );
+
+    // Non-terminal sync failures can be recorded and cleared before terminal purge.
+    assert!(
+        record_document_sync_failure(
+            &mut conn,
+            "documents",
+            "loc-1",
+            Some("rate_limited"),
+            "slow down",
+            "2026-01-01T12:00:00Z"
+        )
+        .unwrap()
+    );
+    assert!(
+        clear_document_sync_failure(&mut conn, "documents", "loc-1", "2026-01-01T13:00:00Z")
+            .unwrap()
+    );
+    let cleared = get_document(&mut conn, "documents", "loc-1")
+        .unwrap()
+        .unwrap();
+    assert!(cleared.sync_failure_code.is_none());
+    assert!(cleared.sync_failure_message.is_none());
+    assert!(cleared.sync_failure_attempted_at.is_none());
+}
+
+#[test]
+fn document_records_enforce_terminal_purged_guard_and_recovery_fence() {
+    let mut conn = open_migrated_db();
+    let doc = sample_document();
+    assert!(upsert_document(&mut conn, &doc).unwrap());
 
     assert!(
         record_document_sync_failure(

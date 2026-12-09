@@ -41,6 +41,63 @@ impl LocalIntentLane {
     }
 }
 
+/// Closed sync status values for `local_intents`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum LocalIntentSyncStatus {
+    /// Queued for sync replay.
+    Pending,
+    /// Accepted remotely and awaiting final settlement/reconciliation.
+    Synced,
+    /// Held/blocked by a structural conflict or policy refusal.
+    Blocked,
+    /// Permanently denied by server authorization.
+    Denied,
+    /// Target container or parent became unavailable remotely.
+    Unavailable,
+}
+
+impl LocalIntentSyncStatus {
+    /// Canonical SQL `sync_status` string.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Pending => "pending",
+            Self::Synced => "synced",
+            Self::Blocked => "blocked",
+            Self::Denied => "denied",
+            Self::Unavailable => "unavailable",
+        }
+    }
+
+    /// Parses canonical SQL `sync_status` string.
+    #[must_use]
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "pending" => Some(Self::Pending),
+            "synced" => Some(Self::Synced),
+            "blocked" => Some(Self::Blocked),
+            "denied" => Some(Self::Denied),
+            "unavailable" => Some(Self::Unavailable),
+            _ => None,
+        }
+    }
+}
+
+/// Closed hold state for `local_intents` (`hold_kind` + `hold_since` pair).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LocalIntentHold {
+    /// No hold active (`hold_kind` and `hold_since` are both `NULL`).
+    None,
+    /// Held with both `kind` (`awaiting_parent_listing`, `slot_taken`,
+    /// `path_too_deep`) and ISO-8601 `since` timestamp populated.
+    Held {
+        /// Hold reason kind.
+        kind: String,
+        /// ISO-8601 timestamp when the hold began.
+        since: String,
+    },
+}
+
 /// Durable local outbox row in `local_intents`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LocalIntentRecord {
@@ -66,12 +123,10 @@ pub struct LocalIntentRecord {
     pub remote_metadata_document_id: Option<String>,
     /// Accepted remote metadata access state hash (create lane).
     pub remote_metadata_access_state_hash: Option<String>,
-    /// Lane-specific sync status (`pending`, `synced`, `blocked`, `denied`, `unavailable`).
-    pub sync_status: String,
-    /// Optional typed hold kind (`awaiting_parent_listing`, `slot_taken`, `path_too_deep`).
-    pub hold_kind: Option<String>,
-    /// Optional ISO-8601 hold timestamp.
-    pub hold_since: Option<String>,
+    /// Closed lane sync status.
+    pub sync_status: LocalIntentSyncStatus,
+    /// Closed hold state (`hold_kind` + `hold_since`).
+    pub hold: LocalIntentHold,
     /// Closed `SyncRefusalCode` when failed.
     pub failure_code: Option<String>,
     /// Diagnostic replay error message.
@@ -91,6 +146,31 @@ fn decode_local_intent(row: &SqlRow) -> Result<LocalIntentRecord, RepoError> {
         column: "lane",
         detail: format!("unknown lane {raw_lane}"),
     })?;
+    let raw_status = req_text(row, "local_intents", "sync_status")?;
+    let sync_status =
+        LocalIntentSyncStatus::parse(&raw_status).ok_or_else(|| RepoError::CorruptRow {
+            table: "local_intents",
+            column: "sync_status",
+            detail: format!("unknown sync_status {raw_status}"),
+        })?;
+    let hold = match (
+        opt_text(row, "local_intents", "hold_kind")?,
+        opt_text(row, "local_intents", "hold_since")?,
+    ) {
+        (None, None) => LocalIntentHold::None,
+        (Some(kind), Some(since)) => LocalIntentHold::Held { kind, since },
+        (kind, since) => {
+            return Err(RepoError::CorruptRow {
+                table: "local_intents",
+                column: "hold_kind",
+                detail: format!(
+                    "partial hold state: kind={} since={}",
+                    kind.is_some(),
+                    since.is_some()
+                ),
+            });
+        }
+    };
     Ok(LocalIntentRecord {
         id: req_text(row, "local_intents", "id")?,
         lane,
@@ -107,9 +187,8 @@ fn decode_local_intent(row: &SqlRow) -> Result<LocalIntentRecord, RepoError> {
             "local_intents",
             "remote_metadata_access_state_hash",
         )?,
-        sync_status: req_text(row, "local_intents", "sync_status")?,
-        hold_kind: opt_text(row, "local_intents", "hold_kind")?,
-        hold_since: opt_text(row, "local_intents", "hold_since")?,
+        sync_status,
+        hold,
         failure_code: opt_text(row, "local_intents", "failure_code")?,
         last_error: opt_text(row, "local_intents", "last_error")?,
         last_attempted_at: opt_text(row, "local_intents", "last_attempted_at")?,
@@ -134,6 +213,10 @@ pub fn upsert_local_intent<S: StoragePort + ?Sized>(
     storage: &mut S,
     intent: &LocalIntentRecord,
 ) -> Result<(), RepoError> {
+    let (hold_kind, hold_since) = match &intent.hold {
+        LocalIntentHold::None => (None, None),
+        LocalIntentHold::Held { kind, since } => (Some(kind.as_str()), Some(since.as_str())),
+    };
     let _ = exec_sql(
         storage,
         r#"INSERT INTO "local_intents" (
@@ -172,9 +255,9 @@ pub fn upsert_local_intent<S: StoragePort + ?Sized>(
             opt_text_bind(intent.remote_container_id.as_deref()),
             opt_text_bind(intent.remote_metadata_document_id.as_deref()),
             opt_text_bind(intent.remote_metadata_access_state_hash.as_deref()),
-            SqlValue::Text(intent.sync_status.clone()),
-            opt_text_bind(intent.hold_kind.as_deref()),
-            opt_text_bind(intent.hold_since.as_deref()),
+            SqlValue::Text(intent.sync_status.as_str().to_owned()),
+            opt_text_bind(hold_kind),
+            opt_text_bind(hold_since),
             opt_text_bind(intent.failure_code.as_deref()),
             opt_text_bind(intent.last_error.as_deref()),
             opt_text_bind(intent.last_attempted_at.as_deref()),
@@ -192,7 +275,7 @@ pub fn upsert_local_intent<S: StoragePort + ?Sized>(
 pub fn list_local_intents_by_lane_status<S: StoragePort + ?Sized>(
     storage: &mut S,
     lane: LocalIntentLane,
-    sync_status: &str,
+    sync_status: LocalIntentSyncStatus,
 ) -> Result<Vec<LocalIntentRecord>, RepoError> {
     let res = exec_sql(
         storage,
@@ -203,7 +286,7 @@ pub fn list_local_intents_by_lane_status<S: StoragePort + ?Sized>(
         ),
         vec![
             SqlValue::Text(lane.as_str().to_owned()),
-            SqlValue::Text(sync_status.to_owned()),
+            SqlValue::Text(sync_status.as_str().to_owned()),
         ],
     )?;
     res.rows.iter().map(decode_local_intent).collect()
@@ -291,7 +374,11 @@ pub fn record_local_sync_notice<S: StoragePort + ?Sized>(
     })
 }
 
-/// Lists all `local_sync_notices` newest-first.
+/// Lists all raw `local_sync_notices` rows newest-first.
+///
+/// Returns stored rows verbatim without filtering unknown `kind` values or
+/// remapping unrecognized `refusal_code` strings (higher-level notice views
+/// apply organization scoping, kind filtering, and refusal-code normalization).
 ///
 /// # Errors
 /// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].

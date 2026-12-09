@@ -93,6 +93,14 @@ pub enum RepoError {
         /// Description of the malformed value.
         detail: String,
     },
+    /// Rolling back or releasing a savepoint failed after an inner error.
+    #[error("savepoint rollback failed ({rollback}) after error: {inner}")]
+    SavepointRollbackFailed {
+        /// Stringified inner repository error that triggered rollback.
+        inner: String,
+        /// Underlying SQLite failure from `ROLLBACK TO` / `RELEASE`.
+        rollback: PortError,
+    },
 }
 
 pub(crate) fn exec_sql<S: StoragePort + ?Sized>(
@@ -106,6 +114,21 @@ pub(crate) fn exec_sql<S: StoragePort + ?Sized>(
     })?)
 }
 
+fn rollback_and_release_repo_savepoint<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    savepoint_name: &str,
+) -> Result<(), PortError> {
+    let rb = storage.exec(&SqlQuery {
+        sql: format!("ROLLBACK TO SAVEPOINT {savepoint_name}"),
+        bindings: Vec::new(),
+    });
+    let rel = storage.exec(&SqlQuery {
+        sql: format!("RELEASE SAVEPOINT {savepoint_name}"),
+        bindings: Vec::new(),
+    });
+    rb.and(rel).map(|_| ())
+}
+
 pub(crate) fn run_in_savepoint<S, T, F>(
     storage: &mut S,
     savepoint_name: &str,
@@ -115,20 +138,43 @@ where
     S: StoragePort + ?Sized,
     F: FnOnce(&mut S) -> Result<T, RepoError>,
 {
-    let mut inner_err: Option<RepoError> = None;
-    let res = crate::schema::with_savepoint(storage, savepoint_name, |tx| match operation(tx) {
-        Ok(val) => Ok(val),
-        Err(err) => {
-            inner_err = Some(err);
-            Err(SchemaError::InvalidInput(
-                "repository savepoint rollback".to_owned(),
-            ))
+    if savepoint_name.is_empty()
+        || !savepoint_name
+            .bytes()
+            .all(|byte| matches!(byte, b'a'..=b'z' | b'0'..=b'9' | b'_'))
+    {
+        return Err(RepoError::InvalidInput(format!(
+            "invalid SQLite savepoint name: {savepoint_name}"
+        )));
+    }
+    let _ = exec_sql(storage, &format!("SAVEPOINT {savepoint_name}"), Vec::new())?;
+    match operation(storage) {
+        Ok(val) => {
+            if let Err(release_err) = exec_sql(
+                storage,
+                &format!("RELEASE SAVEPOINT {savepoint_name}"),
+                Vec::new(),
+            ) {
+                if let Err(rollback) = rollback_and_release_repo_savepoint(storage, savepoint_name)
+                {
+                    return Err(RepoError::SavepointRollbackFailed {
+                        inner: release_err.to_string(),
+                        rollback,
+                    });
+                }
+                return Err(release_err);
+            }
+            Ok(val)
         }
-    });
-    match (res, inner_err) {
-        (Ok(val), _) => Ok(val),
-        (Err(_), Some(err)) => Err(err),
-        (Err(schema_err), None) => Err(RepoError::Schema(schema_err)),
+        Err(err) => {
+            if let Err(rollback) = rollback_and_release_repo_savepoint(storage, savepoint_name) {
+                return Err(RepoError::SavepointRollbackFailed {
+                    inner: err.to_string(),
+                    rollback,
+                });
+            }
+            Err(err)
+        }
     }
 }
 
@@ -221,5 +267,41 @@ pub(crate) fn req_bool(
             column,
             detail: format!("expected INTEGER 0/1, got {other:?}"),
         }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct FailingRollbackStorage {
+        sqls: Vec<String>,
+        fail_rollback: bool,
+    }
+
+    impl StoragePort for FailingRollbackStorage {
+        fn exec(&mut self, query: &SqlQuery) -> Result<SqlQueryResult, PortError> {
+            self.sqls.push(query.sql.clone());
+            if self.fail_rollback && query.sql.starts_with("ROLLBACK TO SAVEPOINT") {
+                return Err(PortError::Unavailable("disk full".to_owned()));
+            }
+            Ok(SqlQueryResult::default())
+        }
+    }
+
+    #[test]
+    fn run_in_savepoint_surfaces_rollback_failure() {
+        let mut storage = FailingRollbackStorage {
+            sqls: Vec::new(),
+            fail_rollback: true,
+        };
+        let result: Result<(), RepoError> = run_in_savepoint(&mut storage, "test_sp", |_| {
+            Err(RepoError::InvalidInput("boom".to_owned()))
+        });
+        assert!(matches!(
+            result,
+            Err(RepoError::SavepointRollbackFailed { inner, rollback: PortError::Unavailable(msg) })
+                if inner.contains("boom") && msg == "disk full"
+        ));
     }
 }
