@@ -180,8 +180,9 @@ function getSheetStyle(
     style.transform = `translateY(${dragOffset}px)`;
   }
   if (raised) {
-    // Unmeasured (no visual viewport), the stylesheet's fallbacks fill the
-    // pane, as in a WebView that resizes for the keyboard.
+    // When the host resizes its WebView for the keyboard (or there is no
+    // visual viewport), keyboardArea is null and the stylesheet's fallbacks
+    // fill the resized pane (`inset-block-end: 0px`, `100%`).
     if (keyboardArea) {
       style["--routed-sheet-available-height"] = `${keyboardArea.available}px`;
       style["--routed-sheet-keyboard-inset"] = `${keyboardArea.inset}px`;
@@ -197,6 +198,7 @@ export function RoutedPaneSheet({
   allowLauncherPlacementToggle,
   appIds,
   drawerOpen,
+  keyboardResizesViewport,
   keyboardVisible,
   launcherPlacement,
   onCloseDrawer,
@@ -208,6 +210,7 @@ export function RoutedPaneSheet({
   allowLauncherPlacementToggle: boolean;
   appIds: ReadonlyArray<string>;
   drawerOpen: boolean;
+  keyboardResizesViewport: boolean;
   keyboardVisible: boolean;
   launcherPlacement: LauncherPlacement;
   onCloseDrawer: () => void;
@@ -229,7 +232,10 @@ export function RoutedPaneSheet({
     onClose: onCloseDrawer,
   });
   const raised = drawerOpen && keyboardVisible;
-  const keyboardArea = useSheetKeyboardArea(sheetRef, raised);
+  const keyboardArea = useSheetKeyboardArea(
+    sheetRef,
+    raised && !keyboardResizesViewport,
+  );
 
   return (
     <>

@@ -128,6 +128,7 @@ test("arrow keys move between the search and the tiles, and typing on a tile sea
 class TestVisualViewport extends EventTarget {
   height = window.innerHeight;
   offsetTop = 0;
+  pageTop: number | undefined = 0;
   scale = 1;
 }
 
@@ -168,6 +169,186 @@ test("a tablet bottom launcher opened over a native keyboard rises above it", ()
   fireEvent.click(view.getByRole("button", { name: "Menu" }));
   expect(sheet.getAttribute("data-open")).toBe("true");
   expect(sheet.getAttribute("data-keyboard")).toBe("open");
+  // A resizing WebView fills its resized pane via CSS fallbacks, never via
+  // visual-viewport pixel overrides that can double-count the keyboard.
+  expect(sheet.style.getPropertyValue("--routed-sheet-keyboard-inset")).toBe(
+    "",
+  );
+  expect(sheet.style.getPropertyValue("--routed-sheet-available-height")).toBe(
+    "",
+  );
+});
+
+test("a native resizing WebView does not double-count keyboard inset during reflow", () => {
+  const viewport = installVisualViewport();
+  cleanup.push(forceMobileRoutedTier());
+  let notify: ((visible: boolean) => void) | null = null;
+  const view = renderRoutedPane({
+    subscribeKeyboardVisibility: (listener) => {
+      notify = listener;
+      return () => {
+        notify = null;
+      };
+    },
+  });
+  cleanup.push(() => view.unmount());
+  fireEvent.click(view.getByRole("button", { name: "Menu" }));
+  const sheet = view.container.querySelector<HTMLElement>(".routed-pane-sheet");
+  if (!sheet) throw new Error("Expected the launcher sheet.");
+  const pane = sheet.parentElement;
+  if (!pane) throw new Error("Expected the routed pane.");
+  // Simulate Capacitor ResizeNative firing resize before `100dvh` shrinks the
+  // pane: visualViewport is 407px while pane still reports 667px.
+  pane.getBoundingClientRect = () => new DOMRect(0, 0, 375, 667);
+  act(() => {
+    viewport.height = 407;
+    notify?.(true);
+    viewport.dispatchEvent(new Event("resize"));
+  });
+
+  expect(sheet.getAttribute("data-keyboard")).toBe("open");
+  expect(sheet.style.getPropertyValue("--routed-sheet-keyboard-inset")).toBe(
+    "",
+  );
+  expect(sheet.style.getPropertyValue("--routed-sheet-available-height")).toBe(
+    "",
+  );
+});
+
+test("opening the launcher focuses search without scrolling the viewport", () => {
+  cleanup.push(forceMobileRoutedTier());
+  const view = renderRoutedPane();
+  cleanup.push(() => view.unmount());
+  const search = view.getByRole("searchbox", {
+    hidden: true,
+    name: "Search apps",
+  });
+  const calls: Array<FocusOptions | undefined> = [];
+  const originalFocus = search.focus.bind(search);
+  search.focus = (options?: FocusOptions) => {
+    calls.push(options);
+    originalFocus(options);
+  };
+
+  fireEvent.click(view.getByRole("button", { name: "Menu" }));
+  expect(calls).toEqual([{ preventScroll: true }]);
+});
+
+test("the raised launcher tracks iOS Safari scroll without double-counting offsetTop", () => {
+  const viewport = installVisualViewport();
+  const originalScrollY = Object.getOwnPropertyDescriptor(window, "scrollY");
+  const setScrollY = (value: number) =>
+    Object.defineProperty(window, "scrollY", {
+      configurable: true,
+      value,
+    });
+  cleanup.push(() => {
+    if (originalScrollY) {
+      Object.defineProperty(window, "scrollY", originalScrollY);
+    } else {
+      Reflect.deleteProperty(window, "scrollY");
+    }
+  });
+
+  const { sheet } = openMobileLauncher();
+  const pane = sheet.parentElement;
+  if (!pane) throw new Error("Expected the routed pane.");
+  let paneRect = new DOMRect(0, 0, 375, 549);
+  pane.getBoundingClientRect = () => paneRect;
+
+  // Keyboard opens with no scroll yet.
+  act(() => {
+    setScrollY(0);
+    viewport.height = 314;
+    viewport.offsetTop = 0;
+    viewport.pageTop = 0;
+    viewport.dispatchEvent(new Event("resize"));
+  });
+  expect(sheet.style.getPropertyValue("--routed-sheet-keyboard-inset")).toBe(
+    "235px",
+  );
+  expect(sheet.style.getPropertyValue("--routed-sheet-available-height")).toBe(
+    "314px",
+  );
+
+  // iOS Safari scrolls the layout viewport by 64px while also reporting
+  // offsetTop = pageTop = 63.5px; rect is already shifted to -64..485.
+  act(() => {
+    setScrollY(64);
+    paneRect = new DOMRect(0, -64, 375, 549);
+    viewport.offsetTop = 63.5;
+    viewport.pageTop = 63.5;
+    viewport.dispatchEvent(new Event("scroll"));
+  });
+  expect(sheet.style.getPropertyValue("--routed-sheet-keyboard-inset")).toBe(
+    "171px",
+  );
+  expect(sheet.style.getPropertyValue("--routed-sheet-available-height")).toBe(
+    "314px",
+  );
+
+  // A window scroll without a visualViewport scroll event still clears the
+  // stale inset instead of doubling the keyboard gap.
+  act(() => {
+    setScrollY(235);
+    paneRect = new DOMRect(0, -235, 375, 549);
+    viewport.offsetTop = 0;
+    viewport.pageTop = 0;
+    window.dispatchEvent(new Event("scroll"));
+  });
+  expect(sheet.style.getPropertyValue("--routed-sheet-keyboard-inset")).toBe(
+    "0px",
+  );
+  expect(sheet.style.getPropertyValue("--routed-sheet-available-height")).toBe(
+    "314px",
+  );
+});
+
+test("the raised launcher clears stale keyboard inset when its container resizes", () => {
+  const viewport = installVisualViewport();
+  const originalResizeObserver = globalThis.ResizeObserver;
+  let observeCallback: ResizeObserverCallback | null = null;
+  class StubResizeObserver {
+    constructor(callback: ResizeObserverCallback) {
+      observeCallback = callback;
+    }
+    disconnect() {
+      observeCallback = null;
+    }
+    observe() {}
+    unobserve() {}
+  }
+  Reflect.set(globalThis, "ResizeObserver", StubResizeObserver);
+  cleanup.push(() =>
+    Reflect.set(globalThis, "ResizeObserver", originalResizeObserver),
+  );
+
+  const { sheet } = openMobileLauncher();
+  const pane = sheet.parentElement;
+  if (!pane) throw new Error("Expected the routed pane.");
+  let paneRect = new DOMRect(0, 0, 375, 667);
+  pane.getBoundingClientRect = () => paneRect;
+
+  // Viewport shrinks to 407px before `100dvh` reflows the pane.
+  act(() => {
+    viewport.height = 407;
+    viewport.dispatchEvent(new Event("resize"));
+  });
+  expect(sheet.style.getPropertyValue("--routed-sheet-keyboard-inset")).toBe(
+    "260px",
+  );
+
+  // The pane finishes shrinking to 407px without another viewport resize event.
+  act(() => {
+    paneRect = new DOMRect(0, 0, 375, 407);
+    observeCallback?.([], {} as ResizeObserver);
+  });
+  expect(sheet.style.getPropertyValue("--routed-sheet-keyboard-inset")).toBe(
+    "0px",
+  );
+  expect(sheet.style.getPropertyValue("--routed-sheet-available-height")).toBe(
+    "407px",
+  );
 });
 
 test("the open launcher rises above a software keyboard into the room left", () => {

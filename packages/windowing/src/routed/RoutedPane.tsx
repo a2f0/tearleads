@@ -223,6 +223,7 @@ function RoutedPaneFooter({
 
 function RoutedPaneChrome({
   hasSidebar,
+  keyboardResizesViewport,
   keyboardVisible,
   overlays,
   props,
@@ -230,6 +231,7 @@ function RoutedPaneChrome({
   sidebarVisible,
 }: {
   hasSidebar: boolean;
+  keyboardResizesViewport: boolean;
   keyboardVisible: boolean;
   overlays: ReturnType<typeof useRoutedPaneOverlays>;
   props: RoutedPaneSurfaceProps;
@@ -254,6 +256,7 @@ function RoutedPaneChrome({
         allowLauncherPlacementToggle={props.allowLauncherPlacementToggle}
         appIds={props.appIds}
         drawerOpen={overlays.drawerOpen}
+        keyboardResizesViewport={keyboardResizesViewport}
         keyboardVisible={keyboardVisible}
         launcherPlacement={launcherPlacement}
         navPanelId={props.navPanelId}
@@ -304,6 +307,11 @@ function RoutedPaneSurface(props: RoutedPaneSurfaceProps) {
     !props.hidden && (tier === "mobile" || launcherPlacement === "bottom"),
     props.subscribeKeyboardVisibility,
   );
+  // A host that supplies `subscribeKeyboardVisibility` already resizes its
+  // WebView for the keyboard (see RoutedPaneProps), so the sheet fills the
+  // resized pane via CSS instead of measuring `visualViewport` against it.
+  const keyboardResizesViewport =
+    props.subscribeKeyboardVisibility !== undefined;
   const mobileKeyboardVisible = tier === "mobile" && keyboardVisible;
   const sidebarVisible = hasSidebar && overlays.sidebarExpanded;
   const handleKeyDown = useRoutedPaneKeyDown(surfaceRef);
@@ -326,6 +334,7 @@ function RoutedPaneSurface(props: RoutedPaneSurfaceProps) {
     >
       <RoutedPaneChrome
         hasSidebar={hasSidebar}
+        keyboardResizesViewport={keyboardResizesViewport}
         keyboardVisible={keyboardVisible}
         overlays={overlays}
         props={props}
