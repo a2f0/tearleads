@@ -58,6 +58,8 @@ export type CreateCoLocatedEngineWorkerHostOptions = {
 export interface CoLocatedEngineWorkerHost {
   dispatch(request: CoLocatedWorkerRequest): Promise<CoLocatedWorkerResponse>;
   attach(scope: CoLocatedWorkerScope): () => void;
+  /** Synchronously releases any open Rust storage session (e.g. on worker termination). */
+  dispose(): void;
 }
 
 interface ActiveWorkerSession {
@@ -141,6 +143,14 @@ class CoLocatedEngineWorkerHostImpl implements CoLocatedEngineWorkerHost {
     return () => {
       scope.removeEventListener?.("message", listener);
     };
+  }
+
+  dispose(): void {
+    const current = this.active;
+    this.active = null;
+    if (current) {
+      this.closeRustSessionBestEffort(current);
+    }
   }
 
   private closeRustSessionBestEffort(session: ActiveWorkerSession): void {

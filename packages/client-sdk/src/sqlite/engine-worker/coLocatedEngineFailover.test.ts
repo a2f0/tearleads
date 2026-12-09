@@ -123,14 +123,19 @@ describe("co-located engine worker failover and recovery", () => {
         "deleteDatabase() can only be called on the active leader tab.",
       );
 
-      // Follower forwards a 25-row write; durable revision becomes 1.
+      // Follower forwards a 25-row write; durable revision becomes 1 and onSnapshot fires ONCE.
       const batchFromFollower = makeCheckpoints(25, "opfs");
       const followerResult = await tab2.upsertCheckpoints(batchFromFollower);
       expect(followerResult.revision).toBe(1);
       expect(followerResult.snapshot.totalCount).toBe(25);
-      await waitUntil(() =>
-        tab2Snapshots.some((snap) => snap.snapshot.totalCount === 25),
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(tab2Snapshots.filter((snap) => snap.revision === 1)).toHaveLength(
+        1,
       );
+      // Filtered query forwarded by follower must not clobber cached unfiltered snapshot.
+      const followerFiltered = await tab2.querySnapshot("opfs/0000");
+      expect(followerFiltered.snapshot.totalCount).toBe(1);
+      expect(tab2.getLatestSnapshot()?.snapshot.totalCount).toBe(25);
 
       // Simulate an ABRUPT leader crash (no tab1.close()!):
       // 1) Silence tab1's channel & terminate its worker while releasing its SAHPool handles.
@@ -282,11 +287,115 @@ describe("co-located engine worker failover and recovery", () => {
     expect(client.getState().status).toBe("booting");
 
     const stopPromise = client.stop(false);
+    // Second concurrent stop() coalesces onto the same graceful close promise.
+    const secondStop = client.stop(false);
+    expect(secondStop).toBe(stopPromise);
     resolveOpen();
     await stopPromise;
 
     expect(terminated).toBe(true);
     expect(bootedCalls).toBe(0);
     expect(client.getState().status).toBe("idle");
+  });
+
+  test("handles graceful leader close() handover plus forwarded and queued command timeouts", async () => {
+    const locks = new TestLockManager();
+    const hub = new TestBroadcastHub();
+    const lockName = `graceful-lock-${crypto.randomUUID()}`;
+    const channelName = `graceful-chan-${crypto.randomUUID()}`;
+    const openOptions: CoLocatedEngineOpenOptions = {
+      cipher: "chacha20",
+      dbName: `/graceful-${crypto.randomUUID()}.db`,
+      key: TEST_KEY_HEX,
+      persistence: "memory",
+      scopeKey: "co-located-graceful",
+    };
+
+    const leader = createCoLocatedEngineCoordinator({
+      channelName,
+      createBroadcastChannel: (name) => hub.create(name),
+      createWorker: () => new InProcessCoLocatedWorker(),
+      lockName,
+      locks,
+      openOptions,
+      tabId: "graceful-1",
+    });
+    leader.start();
+    await waitUntil(
+      () =>
+        leader.getState().status === "leader" &&
+        leader.getLatestSnapshot() !== null,
+    );
+
+    const followerStates: string[] = [];
+    const follower = createCoLocatedEngineCoordinator({
+      channelName,
+      createBroadcastChannel: (name) => hub.create(name),
+      createWorker: () => new InProcessCoLocatedWorker(),
+      lockName,
+      locks,
+      onStateChange: (s) => followerStates.push(s.status),
+      openOptions,
+      tabId: "graceful-2",
+    });
+    follower.start();
+    await waitUntil(() => follower.getState().status === "follower");
+
+    // Graceful close broadcasts leader-closing -> LEADER_LOST -> Web Lock handover -> leader.
+    await leader.close();
+    await waitUntil(
+      () =>
+        follower.getState().status === "leader" &&
+        follower.getLatestSnapshot() !== null,
+    );
+    expect(followerStates).toContain("follower");
+    expect(followerStates).toContain("leader");
+    await follower.close();
+
+    // Queued command while leader lock is permanently held times out cleanly.
+    const blockedLocks = new TestLockManager();
+    const blockedLockName = `blocked-${crypto.randomUUID()}`;
+    const blockedHub = new TestBroadcastHub();
+    const blockedChanName = `blocked-chan-${crypto.randomUUID()}`;
+    let releaseBlocked!: () => void;
+    void blockedLocks.request(
+      blockedLockName,
+      () =>
+        new Promise<void>((resolve) => {
+          releaseBlocked = resolve;
+        }),
+    );
+
+    const waitingTab = createCoLocatedEngineCoordinator({
+      channelName: blockedChanName,
+      commandTimeoutMs: 40,
+      createBroadcastChannel: (name) => blockedHub.create(name),
+      createWorker: () => new InProcessCoLocatedWorker(),
+      lockName: blockedLockName,
+      locks: blockedLocks,
+      openOptions,
+      tabId: "timeout-queued",
+    });
+    waitingTab.start();
+    await expect(waitingTab.querySnapshot()).rejects.toThrow(
+      "Queued command querySnapshot timed out waiting for engine worker leader.",
+    );
+
+    // Forwarded command to a silent announced leader times out cleanly.
+    const fakeLeaderChan = blockedHub.create(blockedChanName);
+    fakeLeaderChan.postMessage({
+      epoch: 1,
+      latestRevision: 0,
+      leaderId: "silent-leader",
+      type: "leader-ready",
+    });
+    await waitUntil(() => waitingTab.getState().status === "follower");
+    await expect(waitingTab.querySnapshot()).rejects.toThrow(
+      "Forwarded command querySnapshot timed out awaiting leader reply.",
+    );
+
+    fakeLeaderChan.close();
+    await waitingTab.close();
+    releaseBlocked();
   });
 });

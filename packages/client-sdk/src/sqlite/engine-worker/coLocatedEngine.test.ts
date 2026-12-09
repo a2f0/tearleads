@@ -97,6 +97,8 @@ describe("co-located engine worker (real @tearleads/core WASM + ChaCha20 sqlite3
         version: 9,
       },
     ]);
+    // Prefix-filtered query must NEVER overwrite cached unfiltered latestSnapshot.
+    expect(coordinator.getLatestSnapshot()?.snapshot.totalCount).toBe(101);
 
     const afterDelete = await coordinator.deleteCheckpoint("100%_raw/alpha");
     expect(afterDelete.revision).toBe(3);

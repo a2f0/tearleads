@@ -237,6 +237,22 @@ export function isCommandResult(
   );
 }
 
+function isCheckpointEntry(value: unknown): value is CoLocatedCheckpointEntry {
+  if (!isObject(value)) {
+    return false;
+  }
+  const version = Reflect.get(value, "version");
+  const updatedAtMs = Reflect.get(value, "updatedAtMs");
+  return (
+    typeof Reflect.get(value, "key") === "string" &&
+    typeof Reflect.get(value, "valueText") === "string" &&
+    typeof version === "number" &&
+    Number.isSafeInteger(version) &&
+    typeof updatedAtMs === "number" &&
+    Number.isSafeInteger(updatedAtMs)
+  );
+}
+
 function isDomainCommand(value: unknown): value is CoLocatedDomainCommand {
   if (!isObject(value)) {
     return false;
@@ -244,8 +260,10 @@ function isDomainCommand(value: unknown): value is CoLocatedDomainCommand {
   switch (Reflect.get(value, "method")) {
     case "ensureSchema":
       return true;
-    case "upsertCheckpoints":
-      return Array.isArray(Reflect.get(value, "entries"));
+    case "upsertCheckpoints": {
+      const entries = Reflect.get(value, "entries");
+      return Array.isArray(entries) && entries.every(isCheckpointEntry);
+    }
     case "querySnapshot": {
       const keyPrefix = Reflect.get(value, "keyPrefix");
       return keyPrefix === undefined || typeof keyPrefix === "string";

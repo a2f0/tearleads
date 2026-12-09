@@ -163,6 +163,8 @@ function executePreparedBatchQuery(
   return { columnNames: [], rows: [], rowsAffected: totalChanges };
 }
 
+const NON_DML_STATEMENT_PATTERN = /^\s*(SELECT|PRAGMA|CREATE|DROP|EXPLAIN)\b/i;
+
 function executeSingleQuery(
   db: CoLocatedSqliteDatabase,
   query: SqlQueryMessage,
@@ -180,7 +182,9 @@ function executeSingleQuery(
   return {
     columnNames,
     rows: resultRows.map((row) => ({ values: row.map(encodeColumnValue) })),
-    rowsAffected: readChanges(db),
+    rowsAffected: NON_DML_STATEMENT_PATTERN.test(query.sql)
+      ? 0n
+      : readChanges(db),
   };
 }
 
@@ -239,6 +243,15 @@ type ProtoStorageCommandInit = NonNullable<
   Parameters<ClientStorageSessionServiceClient["beginStorageCommand"]>[0]
 >["command"];
 
+function requireSafeIntegerBigInt(value: number, fieldName: string): bigint {
+  if (!Number.isSafeInteger(value)) {
+    throw new Error(
+      `Checkpoint ${fieldName} must be a safe integer; received ${String(value)}.`,
+    );
+  }
+  return BigInt(value);
+}
+
 function toProtoCommand(
   command: CoLocatedDomainCommand,
 ): ProtoStorageCommandInit {
@@ -252,9 +265,12 @@ function toProtoCommand(
           value: {
             entries: command.entries.map((entry) => ({
               key: entry.key,
-              updatedAtMs: BigInt(entry.updatedAtMs),
+              updatedAtMs: requireSafeIntegerBigInt(
+                entry.updatedAtMs,
+                "updatedAtMs",
+              ),
               valueText: entry.valueText,
-              version: BigInt(entry.version),
+              version: requireSafeIntegerBigInt(entry.version, "version"),
             })),
           },
         },

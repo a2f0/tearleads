@@ -7,6 +7,7 @@ import {
 } from "./protocol";
 
 interface PendingFollowerCommand {
+  readonly filtered: boolean;
   readonly resolve: (result: CoLocatedCommandResult) => void;
   readonly reject: (error: Error) => void;
   readonly timeoutId: ReturnType<typeof setTimeout>;
@@ -75,6 +76,10 @@ export class CoLocatedCrossTabChannel {
       );
     }
     const requestId = `${this.tabId}:${this.nextSeq++}`;
+    const filtered =
+      command.method === "querySnapshot" &&
+      command.keyPrefix !== undefined &&
+      command.keyPrefix.length > 0;
     return new Promise((resolve, reject) => {
       const timeoutId = setTimeout(() => {
         this.pending.delete(requestId);
@@ -84,7 +89,7 @@ export class CoLocatedCrossTabChannel {
           ),
         );
       }, this.commandTimeoutMs);
-      this.pending.set(requestId, { reject, resolve, timeoutId });
+      this.pending.set(requestId, { filtered, reject, resolve, timeoutId });
       ch.postMessage({
         command,
         requestId,
@@ -163,7 +168,9 @@ export class CoLocatedCrossTabChannel {
     this.pending.delete(message.requestId);
     clearTimeout(entry.timeoutId);
     if (message.ok) {
-      this.callbacks.onReplySnapshot(message.result);
+      if (!entry.filtered) {
+        this.callbacks.onReplySnapshot(message.result);
+      }
       entry.resolve(message.result);
     } else {
       entry.reject(new Error(message.error));

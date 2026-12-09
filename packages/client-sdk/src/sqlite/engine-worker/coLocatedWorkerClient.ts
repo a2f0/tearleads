@@ -25,7 +25,7 @@ export type CoLocatedWorkerClientState =
       readonly token: number;
       readonly worker: CoLocatedDedicatedWorker;
     }
-  | { readonly status: "stopping" };
+  | { readonly status: "stopping"; readonly done: Promise<void> };
 
 interface PendingWorkerRpc {
   readonly resolve: (payload: CoLocatedWorkerResultPayload) => void;
@@ -184,10 +184,10 @@ export class CoLocatedWorkerClient {
 
   async deleteDatabase(): Promise<void> {
     if (this.state.status === "booting") {
-      await this.state.readyPromise.catch(() => {});
+      await this.state.readyPromise;
     }
     if (this.state.status !== "ready") {
-      return;
+      throw new Error("Leader engine worker is not ready to delete database.");
     }
     await this.send(this.state.worker, {
       id: this.nextRequestId++,
@@ -197,19 +197,25 @@ export class CoLocatedWorkerClient {
 
   stop(terminateOnly: boolean): Promise<void> {
     const current = this.state;
+    if (current.status === "stopping") {
+      return current.done;
+    }
     if (current.status !== "booting" && current.status !== "ready") {
       this.state = { status: "idle" };
       return Promise.resolve();
     }
     const activeWorker = current.worker;
-    this.state = { status: "stopping" };
     if (terminateOnly) {
+      const done = Promise.resolve();
+      this.state = { done, status: "stopping" };
       this.clearPending("Leader engine worker stopped.");
       activeWorker.terminate();
       this.state = { status: "idle" };
-      return Promise.resolve();
+      return done;
     }
-    return this.gracefulClose(activeWorker);
+    const done = this.gracefulClose(activeWorker);
+    this.state = { done, status: "stopping" };
+    return done;
   }
 
   private isCurrentToken(token: number): boolean {

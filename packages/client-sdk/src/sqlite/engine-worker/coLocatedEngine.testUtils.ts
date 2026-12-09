@@ -177,6 +177,7 @@ export class InProcessCoLocatedWorker
   terminate(): void {
     this.terminated = true;
     this.detach();
+    this.host.dispose();
   }
 }
 

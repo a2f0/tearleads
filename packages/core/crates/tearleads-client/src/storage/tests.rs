@@ -383,3 +383,107 @@ fn rpc_open_begin_resume_close_round_trips() {
     );
     assert!(closed.closed);
 }
+
+#[test]
+fn rpc_rejects_missing_command_missing_outcome_and_false_is_null() {
+    use tearleads_proto::Message as _;
+    use tearleads_proto::client::v1::{
+        BeginStorageCommandRequest, CloseStorageSessionRequest, CloseStorageSessionResponse,
+        OpenStorageSessionRequest, OpenStorageSessionResponse, QueryCheckpointsSnapshotCommand,
+        ResumeStorageCommandRequest, SqlBatchOutcomeMessage, SqlQueryResultMessage, SqlRowMessage,
+        SqlValueMessage, StorageCommandMessage, sql_value_message, storage_command_message,
+    };
+    use tearleads_proto::v1::{ErrorCode, RpcRequest, RpcResponse, rpc_response};
+
+    fn expect_invalid_arg<Req: tearleads_proto::Message>(method: &str, req: &Req) {
+        let env = RpcRequest {
+            method: method.to_owned(),
+            payload: req.encode_to_vec(),
+        };
+        let out = crate::dispatch_bytes(&env.encode_to_vec());
+        let resp = RpcResponse::decode(out.as_slice()).unwrap();
+        match &resp.result {
+            Some(rpc_response::Result::Error(err)) => {
+                assert_eq!(err.code, i32::from(ErrorCode::InvalidArgument));
+            }
+            other => panic!("expected InvalidArgument for {method}, got {other:?}"),
+        }
+    }
+
+    let scope = "rpc-validation-test".to_owned();
+    let opened: OpenStorageSessionResponse = rpc_call(
+        "tearleads.client.v1.ClientStorageSessionService/OpenStorageSession",
+        &OpenStorageSessionRequest {
+            scope_key: scope.clone(),
+        },
+    );
+
+    // Missing command rejected.
+    expect_invalid_arg(
+        "tearleads.client.v1.ClientStorageSessionService/BeginStorageCommand",
+        &BeginStorageCommandRequest {
+            session_id: opened.session_id,
+            scope_key: scope.clone(),
+            command: None,
+        },
+    );
+
+    // Begin a real command so session awaits an outcome.
+    let step1: tearleads_proto::client::v1::BeginStorageCommandResponse = rpc_call(
+        "tearleads.client.v1.ClientStorageSessionService/BeginStorageCommand",
+        &BeginStorageCommandRequest {
+            session_id: opened.session_id,
+            scope_key: scope.clone(),
+            command: Some(StorageCommandMessage {
+                command: Some(storage_command_message::Command::QuerySnapshot(
+                    QueryCheckpointsSnapshotCommand {
+                        key_prefix: String::new(),
+                    },
+                )),
+            }),
+        },
+    );
+    let batch_id = step1.step.unwrap().sql_batch.unwrap().batch_id;
+
+    // Missing outcome rejected.
+    expect_invalid_arg(
+        "tearleads.client.v1.ClientStorageSessionService/ResumeStorageCommand",
+        &ResumeStorageCommandRequest {
+            session_id: opened.session_id,
+            scope_key: scope.clone(),
+            outcome: None,
+        },
+    );
+
+    // Explicit `is_null = false` rejected.
+    expect_invalid_arg(
+        "tearleads.client.v1.ClientStorageSessionService/ResumeStorageCommand",
+        &ResumeStorageCommandRequest {
+            session_id: opened.session_id,
+            scope_key: scope.clone(),
+            outcome: Some(SqlBatchOutcomeMessage {
+                batch_id,
+                ok: true,
+                results: vec![SqlQueryResultMessage {
+                    column_names: vec!["c".to_owned()],
+                    rows: vec![SqlRowMessage {
+                        values: vec![SqlValueMessage {
+                            value: Some(sql_value_message::Value::IsNull(false)),
+                        }],
+                    }],
+                    rows_affected: 0,
+                }],
+                error_message: String::new(),
+            }),
+        },
+    );
+
+    let closed: CloseStorageSessionResponse = rpc_call(
+        "tearleads.client.v1.ClientStorageSessionService/CloseStorageSession",
+        &CloseStorageSessionRequest {
+            session_id: opened.session_id,
+            scope_key: scope,
+        },
+    );
+    assert!(closed.closed);
+}

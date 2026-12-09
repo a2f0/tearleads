@@ -96,7 +96,6 @@ export {
   type CoLocatedDedicatedWorker,
   type CoLocatedEngineCoordinator,
   type CoLocatedLockManager,
-  type CoLocatedWorkerClientState,
   type CreateCoLocatedEngineCoordinatorOptions,
   createCoLocatedEngineCoordinator,
 } from "./engine-worker/coLocatedEngineCoordinator";
@@ -107,11 +106,9 @@ export {
   type CreateCoLocatedEngineWorkerHostOptions,
   createCoLocatedEngineWorkerHost,
 } from "./engine-worker/coLocatedEngineWorker";
-export {
-  type CoLocatedSqliteDatabase,
-  type CoLocatedSqliteStatement,
-  driveStorageCommandSync,
-  executeSqlBatchSync,
+export type {
+  CoLocatedSqliteDatabase,
+  CoLocatedSqliteStatement,
 } from "./engine-worker/coLocatedStorageBridge";
 export {
   type EngineWorkerLeaderEffect,
@@ -130,5 +127,4 @@ export type {
   CoLocatedEngineOpenOptions,
   CoLocatedWorkerRequest,
   CoLocatedWorkerResponse,
-  CoLocatedWorkerResultPayload,
 } from "./engine-worker/protocol";
