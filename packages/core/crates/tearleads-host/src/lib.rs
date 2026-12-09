@@ -1,0 +1,45 @@
+//! Reusable native Rust host runtime for Tearleads CLI, desktop, mobile, and
+//! FUSE / `FileProvider` virtual-filesystem hosts.
+//!
+//! Provides production implementations of `tearleads-client` I/O ports
+//! (`NativeHttpPort`, `NativeWebSocketPort`, `NativeClock`, `NativeRng`),
+//! OS Keychain / Linux Secret Service multi-identity credential management
+//! (`OsKeychain`, `MemoryKeychain`, `RecoveryKeyStore`), HKDF-derived local
+//! `SQLite3MultipleCiphers` + encrypted HMAC-named disk blob stores
+//! (`NativeAccountStore`, `DiskBlobStore`), and a mountable virtual filesystem
+//! seam (`vfs`, `vfs_write`).
+
+/// Persistent and ephemeral encrypted SQLite + blob store composition.
+pub mod account_store;
+/// Native wall-clock (`ClockPort`) and OS CSPRNG (`RngPort`).
+pub mod clock_rng;
+/// Crash-safe POSIX HMAC-named disk [`tearleads_engine::blobs::BlobStorePort`].
+pub mod disk_blobs;
+/// Platform data-directory resolution, `0700` directories, inventory, and cleanup.
+pub mod disk_paths;
+/// Structured native host runtime errors.
+pub mod error;
+/// Native HTTP transport port (`ureq` + OS-native TLS + cross-origin auth guard).
+pub mod http_port;
+/// Multi-identity index codec, label validation, and HKDF storage key derivation.
+pub mod identity_index;
+/// Multi-identity Keychain recovery-key store.
+pub mod identity_store;
+/// Safe pure-Rust OS Keychain / Linux Secret Service / in-memory credential backends.
+pub mod keychain;
+/// Deployment targets, API origin validation, and signing fingerprint checks.
+pub mod targets;
+/// Mountable read-only Virtual Filesystem projection over SQLite + blobs + Loro.
+pub mod vfs;
+mod vfs_render;
+/// Virtual Filesystem write mutations (`vfs_write_note`, `vfs_mkdir`) and tree export.
+pub mod vfs_write;
+/// Native WebSocket transport port (`tungstenite` + OS-native TLS + non-blocking poll).
+pub mod ws_port;
+
+#[cfg(test)]
+mod host_tests;
+#[cfg(test)]
+mod transport_tests;
+#[cfg(test)]
+mod vfs_tests;
