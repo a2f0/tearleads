@@ -1,0 +1,147 @@
+//! Error types for the Rust imperative sync engine.
+
+use serde_json::Value;
+use tearleads_client::ports::PortError;
+use tearleads_client::repos::RepoError;
+use tearleads_core::CoreError;
+use tearleads_core::keying::KeyingRefusal;
+use thiserror::Error;
+
+use crate::blobs::BlobError;
+use crate::crdt::EngineCrdtError;
+
+/// Structured error returned by sync transport, cryptographic verification,
+/// identity/device-chain sync, and principal policy sync.
+#[derive(Debug, Error)]
+pub enum SyncError {
+    /// Non-2xx HTTP response carrying structured server error metadata.
+    #[error("HTTP {status} ({code:?}): {message}")]
+    HttpStatus {
+        /// HTTP status code (e.g. `400`, `403`, `404`, `409`, `503`).
+        status: u16,
+        /// Optional machine-readable server error code (`body.code`).
+        code: Option<String>,
+        /// Human-readable server error message (`body.error` or fallback).
+        message: String,
+        /// Optional `Retry-After` hint parsed into milliseconds.
+        retry_after_ms: Option<u64>,
+        /// Parsed JSON error body when present.
+        body: Option<Value>,
+    },
+    /// HTTP `402` billing/payment-required pause for an organization.
+    #[error("organization payment required: {message}")]
+    PaymentRequired {
+        /// Organization identifier named by the billing error, if present.
+        organization_id: Option<String>,
+        /// Server billing error message.
+        message: String,
+    },
+    /// Authentication requires a two-factor code or is rate-limited (`401`/`429`).
+    #[error("two-factor authentication required ({code}): {message}")]
+    TwoFactorRequired {
+        /// Exact error code (`two_factor_required`, `two_factor_invalid`, `two_factor_locked`).
+        code: String,
+        /// Human-readable message.
+        message: String,
+    },
+    /// HTTP `403` `account_suspended` (terminal for this account/session).
+    #[error("account suspended: {0}")]
+    AccountSuspended(String),
+    /// Server remained in `202 principal_history_preparation_pending` past max retries.
+    #[error("principal history preparation did not settle after {attempts} attempts")]
+    PreparationExhausted {
+        /// Total attempts performed.
+        attempts: u32,
+        /// Last `progressToken` returned by the server, if any.
+        progress_token: Option<String>,
+    },
+    /// Server `503` did NOT prove `principal_history_preparation_unavailable` + `committed: false`.
+    #[error("ambiguous 503 during principal history preparation (rollback unproven): {0}")]
+    AmbiguousPreparationOutcome(String),
+    /// Session retry violated `SessionRetryIdentity.tla` by switching actors.
+    #[error("session actor changed from {expected_user_id} to {actual_user_id}")]
+    SessionActorChanged {
+        /// User ID bound to the active session.
+        expected_user_id: String,
+        /// Conflicting user ID returned on retry/renewal.
+        actual_user_id: String,
+    },
+    /// Cryptographic keying verifier or ML-DSA-87 obligation refused the artifact.
+    #[error("keying verification refused ({:?}): {}", .0.kind, .0.message)]
+    Keying(KeyingRefusal),
+    /// Low-level cryptographic primitive failure (AEAD, KEM, HKDF, key length, commitment).
+    #[error("crypto error: {0}")]
+    Crypto(String),
+    /// Malformed wire JSON, missing required field, or violated protocol invariant.
+    #[error("protocol error: {0}")]
+    Protocol(String),
+    /// `tearleads-core` envelope/PQC/canonicalization error.
+    #[error(transparent)]
+    Core(#[from] CoreError),
+    /// Underlying I/O port error (`HttpPort`, `WebSocketPort`, `StoragePort`, `RngPort`, `BulkCryptoPort`).
+    #[error(transparent)]
+    Port(#[from] PortError),
+    /// SQLite repository error (including `RollbackDetected`, `EquivocationDetected`, `OwnershipMismatch`).
+    #[error(transparent)]
+    Repo(#[from] RepoError),
+    /// Blob store error.
+    #[error(transparent)]
+    Blob(#[from] BlobError),
+    /// Loro CRDT runtime error.
+    #[error(transparent)]
+    Crdt(#[from] EngineCrdtError),
+}
+
+impl From<KeyingRefusal> for SyncError {
+    fn from(refusal: KeyingRefusal) -> Self {
+        Self::Keying(refusal)
+    }
+}
+
+impl SyncError {
+    /// Returns `true` only when the server returned HTTP `404` WITH the exact
+    /// typed error `code` (e.g. `"document_not_found"` or `"container_not_found"`).
+    /// Bare `404` responses without the authoritative code never authorize
+    /// destructive local teardown.
+    #[must_use]
+    pub fn is_not_found_with_code(&self, expected_code: &str) -> bool {
+        matches!(
+            self,
+            Self::HttpStatus {
+                status: 404,
+                code: Some(code),
+                ..
+            } if code == expected_code
+        )
+    }
+
+    /// Returns `true` when the server returned HTTP `409` with the exact `code`.
+    #[must_use]
+    pub fn is_conflict_with_code(&self, expected_code: &str) -> bool {
+        matches!(
+            self,
+            Self::HttpStatus {
+                status: 409,
+                code: Some(code),
+                ..
+            } if code == expected_code
+        )
+    }
+
+    /// Returns `true` when the server returned a `503` that explicitly proves
+    /// `code === "principal_history_preparation_unavailable"` and
+    /// `committed === false`.
+    #[must_use]
+    pub fn proves_preparation_rollback(&self) -> bool {
+        matches!(
+            self,
+            Self::HttpStatus {
+                status: 503,
+                code: Some(code),
+                body: Some(body),
+                ..
+            } if code == "principal_history_preparation_unavailable"
+                && body.get("committed").and_then(Value::as_bool) == Some(false)
+        )
+    }
+}

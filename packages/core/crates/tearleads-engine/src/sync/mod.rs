@@ -1,0 +1,135 @@
+//! Target-neutral imperative sync engine primitives over `tearleads-client`
+//! I/O ports (`StoragePort`, `HttpPort`, `WebSocketPort`, `ClockPort`,
+//! `RngPort`, `BulkCryptoPort`) and `tearleads-core` keying/PQC verifiers.
+
+/// Challenge-response authentication and immutable user-identity pinning.
+pub mod auth;
+/// Auth challenge signing and user key-epoch / sealed-user-keyring crypto.
+pub mod crypto;
+/// Attachment blob v2 chunked AEAD framing and RFC 1321 MD5 (`Content-MD5`).
+pub mod crypto_blobs;
+/// Document DEK commitments, sealed DEK keyrings, and DEK predecessor bridges.
+pub mod crypto_dek;
+/// Container KEK ML-KEM wrapping, sealed KEK keyrings, and predecessor bridges.
+pub mod crypto_kek;
+/// Document Loro update record AEAD encryption and decryption.
+pub mod crypto_records;
+/// User device-chain verification, anti-rollback checkpointing, and key-epoch recovery.
+pub mod device_chain;
+/// Structured sync error taxonomy.
+pub mod error;
+/// Typed HTTP transport with Bearer auth, API version tracking, and `202` prep retry.
+pub mod http;
+mod origin;
+/// Principal policy bundle sync, signature verification, and monotonic checkpointing.
+pub mod principal_sync;
+/// Realtime `/events` WebSocket ticket resolution and control/invalidation codec.
+pub mod ws_codec;
+
+use serde_json::Value;
+use tearleads_core::canonical::canonicalize_json;
+use tearleads_core::keying::{KeyingRefusal, Obligations};
+use tearleads_core::pqc::ml_dsa87_verify;
+use tearleads_proto::v1::ArtifactJson;
+
+pub use self::error::SyncError;
+
+/// Verifies every [`tearleads_core::keying::SignatureObligation`] in order
+/// using ML-DSA-87 (empty context `&[]`), returning the first failing
+/// obligation's [`KeyingRefusal`].
+///
+/// Mirrors `settleKeyingOutcome` in `@tearleads/crypto`: no verified artifact
+/// returned by a `tearleads-core` verifier may be trusted until this succeeds.
+///
+/// # Errors
+/// Returns [`SyncError::Keying`] with the exact refusal of the first invalid
+/// signature.
+pub fn verify_obligations(obligations: &Obligations) -> Result<(), SyncError> {
+    for obligation in obligations.as_slice() {
+        let valid = ml_dsa87_verify(
+            &obligation.signature,
+            &obligation.message,
+            &obligation.public_key,
+            &[],
+        );
+        if !valid {
+            return Err(SyncError::Keying(obligation.failure.clone()));
+        }
+    }
+    Ok(())
+}
+
+/// Converts a `serde_json::Value` into a canonical [`ArtifactJson`] ready for
+/// [`tearleads_core::keying::read_artifact`] / `read_artifacts`.
+///
+/// # Errors
+/// Returns [`SyncError::Protocol`] if serialization fails or [`SyncError::Keying`]
+/// if the JSON violates canonical JSON rules (for example duplicate keys or
+/// excessive depth).
+pub fn artifact_from_json(value: &Value) -> Result<ArtifactJson, SyncError> {
+    let raw = serde_json::to_string(value)
+        .map_err(|err| SyncError::Protocol(format!("failed to serialize JSON artifact: {err}")))?;
+    let canonical = canonicalize_json(&raw).map_err(|err| {
+        SyncError::Keying(KeyingRefusal::verification(
+            tearleads_core::keying::KeyingVerificationCode::InvalidShape,
+            err.to_string(),
+        ))
+    })?;
+    Ok(ArtifactJson {
+        json: canonical,
+        notes: Vec::new(),
+    })
+}
+
+/// Encodes `bytes` as lowercase hexadecimal.
+#[must_use]
+pub fn hex_lower(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(bytes.len().saturating_mul(2));
+    for &byte in bytes {
+        let hi = usize::from(byte >> 4);
+        let lo = usize::from(byte & 0x0f);
+        if let (Some(&h), Some(&l)) = (HEX.get(hi), HEX.get(lo)) {
+            out.push(char::from(h));
+            out.push(char::from(l));
+        }
+    }
+    out
+}
+
+/// Returns `true` iff `value` is a 64-character lowercase SHA-256 hex digest.
+#[must_use]
+pub fn is_sha256_hex(value: &str) -> bool {
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// Decodes a 64-character lowercase hex digest into 32 raw bytes.
+///
+/// # Errors
+/// Returns [`SyncError::Crypto`] when `hex` is not 64 lowercase hex characters.
+pub fn decode_sha256_hex(hex: &str) -> Result<[u8; 32], SyncError> {
+    if !is_sha256_hex(hex) {
+        return Err(SyncError::Crypto(
+            "expected 64-character lowercase hex digest".to_owned(),
+        ));
+    }
+    let mut out = [0_u8; 32];
+    let bytes = hex.as_bytes();
+    for (idx, slot) in out.iter_mut().enumerate() {
+        let hi = hex_nibble(*bytes.get(idx * 2).unwrap_or(&0))?;
+        let lo = hex_nibble(*bytes.get(idx * 2 + 1).unwrap_or(&0))?;
+        *slot = (hi << 4) | lo;
+    }
+    Ok(out)
+}
+
+fn hex_nibble(byte: u8) -> Result<u8, SyncError> {
+    match byte {
+        b'0'..=b'9' => Ok(byte - b'0'),
+        b'a'..=b'f' => Ok(byte - b'a' + 10),
+        _ => Err(SyncError::Crypto("invalid lowercase hex digit".to_owned())),
+    }
+}
