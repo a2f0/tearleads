@@ -59,7 +59,6 @@ export function useExplorerDetailAutoFocus(params: {
     OPENING_EXPLORER_AUTO_FOCUS_STATE,
   );
   const [openingFocus] = useState<Element | null>(readActiveElement);
-  const [listOriginFocus, setListOriginFocus] = useState<Element | null>(null);
   const noFolderToShow =
     folderState === "empty" || folderState === "unavailable";
   const effective = transitionExplorerAutoFocus(state, {
@@ -89,35 +88,31 @@ export function useExplorerDetailAutoFocus(params: {
     state,
   ]);
 
-  useEffect(() => {
-    if (
-      listOriginFocus !== null &&
-      effective.status !== "awaiting-target" &&
-      effective.status !== "ready"
-    ) {
-      setListOriginFocus(null);
-    }
-  }, [effective.status, listOriginFocus]);
-
   const handleBusMessage = useCallback((message: ExplorerMiniAppMessage) => {
     if (message.type !== "focus-container-contents") {
       return;
     }
-    setListOriginFocus(readActiveElement());
-    dispatch({ targetId: message.containerId, type: "request-external" });
+    dispatch({
+      originFocus: readActiveElement(),
+      targetId: message.containerId,
+      type: "request-external",
+    });
   }, []);
 
   useOptionalMiniAppMessage("explorer", handleBusMessage);
 
   const onOpenContainer = useCallback(
     (targetId: string) => {
-      setListOriginFocus(readActiveElement());
-      dispatch({ originId: selectedId, targetId, type: "request" });
+      dispatch({
+        originFocus: readActiveElement(),
+        originId: selectedId,
+        targetId,
+        type: "request",
+      });
     },
     [selectedId],
   );
   const onAutoFocusListConsumed = useCallback(() => {
-    setListOriginFocus(null);
     dispatch({ target: "list", type: "consume" });
   }, []);
   const onAutoFocusSearchConsumed = useCallback(() => {
@@ -126,7 +121,7 @@ export function useExplorerDetailAutoFocus(params: {
 
   return {
     listAutoFocusOriginFocus:
-      effective.status === "ready" ? listOriginFocus : null,
+      effective.status === "ready" ? effective.originFocus : null,
     onAutoFocusListConsumed,
     onAutoFocusSearchConsumed,
     onOpenContainer,

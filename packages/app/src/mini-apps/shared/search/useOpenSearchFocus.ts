@@ -6,6 +6,11 @@ import {
   useEffectEvent,
   useState,
 } from "react";
+import {
+  HOST_FOCUS_WAIT_MS,
+  isElementHidden,
+  waitForHostFocus,
+} from "../hostFocusWait";
 import { isFocusInPopup } from "../popupFocus";
 import { focusSearchQueryInput } from "./focusSearchQueryInput";
 
@@ -14,15 +19,7 @@ const PANE_HOST_SELECTOR = `[${KEYBOARD_PANE_HOST_ATTR}="true"]`;
 
 // A new window stays hidden until it is laid out, a frame or two after it
 // mounts. Past this, a window that never took focus is not the front one.
-export const OPEN_SEARCH_FOCUS_WAIT_MS = 2000;
-
-function isHidden(input: HTMLInputElement): boolean {
-  if (typeof input.checkVisibility === "function") {
-    return !input.checkVisibility({ visibilityProperty: true });
-  }
-  const view = input.ownerDocument.defaultView;
-  return view?.getComputedStyle(input).visibility === "hidden";
-}
+export const OPEN_SEARCH_FOCUS_WAIT_MS = HOST_FOCUS_WAIT_MS;
 
 type OpenSearchFocusMove = "now" | "on-window-focus" | "never";
 
@@ -50,7 +47,7 @@ function decideOpenSearchFocus(
   if (isTouchFirst(doc) || isFocusInPopup(doc)) {
     return "never";
   }
-  if (isHidden(input)) {
+  if (isElementHidden(input)) {
     return "on-window-focus";
   }
   const active = doc.activeElement;
@@ -126,22 +123,10 @@ export function useOpenSearchFocus(
       return;
     }
 
-    const settle = () => {
-      host.removeEventListener("focus", takeWindowFocus);
-      window.clearTimeout(timer);
-      consume();
-    };
-    function takeWindowFocus(event: FocusEvent) {
-      if (event.target === host) {
-        focusSearchQueryInput(inputRef.current);
-        settle();
-      }
-    }
-    host.addEventListener("focus", takeWindowFocus);
-    const timer = window.setTimeout(settle, OPEN_SEARCH_FOCUS_WAIT_MS);
-    return () => {
-      host.removeEventListener("focus", takeWindowFocus);
-      window.clearTimeout(timer);
-    };
+    return waitForHostFocus(host, {
+      onFocus: () => focusSearchQueryInput(inputRef.current),
+      onSettled: consume,
+      waitMs: OPEN_SEARCH_FOCUS_WAIT_MS,
+    });
   }, [inputRef, openingFocus, requested]);
 }

@@ -1,5 +1,3 @@
-export type ExplorerListFocusSource = "drill-in" | "external";
-
 export type ExplorerAutoFocusState =
   | { readonly status: "idle" }
   | {
@@ -8,18 +6,20 @@ export type ExplorerAutoFocusState =
       readonly targetId: string | null;
     }
   | {
+      readonly originFocus: Element | null;
       readonly originId: string | null;
       readonly source: "drill-in";
       readonly status: "awaiting-target";
       readonly targetId: string;
     }
   | {
+      readonly originFocus: Element | null;
       readonly source: "external";
       readonly status: "awaiting-target";
       readonly targetId: string;
     }
   | {
-      readonly source: ExplorerListFocusSource;
+      readonly originFocus: Element | null;
       readonly status: "ready";
       readonly targetId: string;
     };
@@ -30,11 +30,13 @@ export type ExplorerAutoFocusTarget = "list" | "search";
 export type ExplorerAutoFocusEvent =
   | { readonly target: ExplorerAutoFocusTarget; readonly type: "consume" }
   | {
+      readonly originFocus?: Element | null | undefined;
       readonly originId: string | null;
       readonly targetId: string;
       readonly type: "request";
     }
   | {
+      readonly originFocus?: Element | null | undefined;
       readonly targetId: string;
       readonly type: "request-external";
     }
@@ -102,7 +104,11 @@ function syncExternalAwaitingRoute(
   event: ExplorerAutoFocusRoute,
 ): ExplorerAutoFocusState {
   if (event.inContainerView && event.selectedId === state.targetId) {
-    return { source: "external", status: "ready", targetId: state.targetId };
+    return {
+      originFocus: state.originFocus,
+      status: "ready",
+      targetId: state.targetId,
+    };
   }
   if (event.noFolderToShow) {
     return INITIAL_EXPLORER_AUTO_FOCUS_STATE;
@@ -135,7 +141,11 @@ function syncExplorerAutoFocusRoute(
   }
   if (state.status === "awaiting-target") {
     if (selectedId === state.targetId) {
-      return { source: "drill-in", status: "ready", targetId: state.targetId };
+      return {
+        originFocus: state.originFocus,
+        status: "ready",
+        targetId: state.targetId,
+      };
     }
     return selectedId === state.originId
       ? state
@@ -170,7 +180,8 @@ function isRequestFor(
  * from another mini-app over the bus (`external`). Once `targetId` is reached
  * (`ready`), `originId` is dropped so navigating back to `originId` before the
  * list finishes loading clears the request instead of leaving stale focus armed
- * for a later click.
+ * for a later click. `originFocus` rides on the list states so settling to
+ * `idle` always releases the DOM reference atomically.
  */
 export function transitionExplorerAutoFocus(
   state: ExplorerAutoFocusState,
@@ -182,18 +193,22 @@ export function transitionExplorerAutoFocus(
         ? INITIAL_EXPLORER_AUTO_FOCUS_STATE
         : state;
 
-    case "request":
+    case "request": {
+      const originFocus = event.originFocus ?? null;
       return event.originId === event.targetId
-        ? { source: "drill-in", status: "ready", targetId: event.targetId }
+        ? { originFocus, status: "ready", targetId: event.targetId }
         : {
+            originFocus,
             originId: event.originId,
             source: "drill-in",
             status: "awaiting-target",
             targetId: event.targetId,
           };
+    }
 
     case "request-external":
       return {
+        originFocus: event.originFocus ?? null,
         source: "external",
         status: "awaiting-target",
         targetId: event.targetId,

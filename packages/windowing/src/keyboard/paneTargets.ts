@@ -162,6 +162,22 @@ export function focusPaneTarget(pane: HTMLElement): boolean {
   return false;
 }
 
+export function hasVisiblePrimaryComposite(pane: HTMLElement): boolean {
+  const hostDialog = pane.closest('[role="dialog"], [role="alertdialog"]');
+  const primaries = pane.querySelectorAll<HTMLElement>(
+    `[${KEYBOARD_PANE_PRIMARY_ATTR}="true"]`,
+  );
+  for (const primary of primaries) {
+    if (
+      !isHiddenOrInert(primary) &&
+      primary.closest('[role="dialog"], [role="alertdialog"]') === hostDialog
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function findVisiblePane(
   root: HTMLElement,
   kind: KeyboardPaneKind,

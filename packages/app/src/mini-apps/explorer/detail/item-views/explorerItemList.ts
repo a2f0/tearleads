@@ -16,8 +16,11 @@ import {
 } from "react";
 import type { AvatarUrlById } from "../../../../document-types/shared/avatar/useAvatarUrls";
 import { explorerDocumentRouteContainerId } from "../../../../stores/explorer/orphanedDocuments";
+import {
+  isElementHidden,
+  waitForHostFocus,
+} from "../../../shared/hostFocusWait";
 import { isFocusInPopup } from "../../../shared/popupFocus";
-import { OPEN_SEARCH_FOCUS_WAIT_MS } from "../../../shared/search/useOpenSearchFocus";
 import type { ExplorerContextMenuTarget } from "../../context-menu/ExplorerContextMenu";
 
 // What the item list's views — the table's two row sizes and the grid — share:
@@ -190,14 +193,6 @@ export function getExplorerItemListFrameHandlers(
   };
 }
 
-function isElementHidden(element: HTMLElement): boolean {
-  if (typeof element.checkVisibility === "function") {
-    return !element.checkVisibility({ visibilityProperty: true });
-  }
-  const view = element.ownerDocument.defaultView;
-  return view?.getComputedStyle(element).visibility === "hidden";
-}
-
 function shouldAbortExplorerAutoFocus(params: {
   anchor: HTMLElement | null | undefined;
   host: HTMLElement | null;
@@ -280,27 +275,14 @@ export function useExplorerItemAutoFocus(params: {
         consume();
         return undefined;
       }
-      const targetHost = host;
-      const settle = () => {
-        targetHost.removeEventListener("focus", takeWindowFocus);
-        window.clearTimeout(timer);
-        consume();
-      };
-      function takeWindowFocus(event: FocusEvent) {
-        if (event.target !== targetHost) {
-          return;
-        }
-        if (!isFocusInPopup(targetHost.ownerDocument)) {
-          focusList(anchor);
-        }
-        settle();
-      }
-      targetHost.addEventListener("focus", takeWindowFocus);
-      const timer = window.setTimeout(settle, OPEN_SEARCH_FOCUS_WAIT_MS);
-      return () => {
-        targetHost.removeEventListener("focus", takeWindowFocus);
-        window.clearTimeout(timer);
-      };
+      return waitForHostFocus(host, {
+        onFocus: () => {
+          if (!isFocusInPopup(host.ownerDocument)) {
+            focusList(anchor);
+          }
+        },
+        onSettled: consume,
+      });
     }
 
     consume();

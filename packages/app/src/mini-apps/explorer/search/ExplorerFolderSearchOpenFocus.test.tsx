@@ -190,6 +190,7 @@ test("the search box and the list each spend only their own focus request", () =
     { originId: "home", targetId: "archive", type: "request" },
   );
   expect(drillIn).toEqual({
+    originFocus: null,
     originId: "home",
     source: "drill-in",
     status: "awaiting-target",
@@ -210,6 +211,7 @@ test("an external bus handoff waits across loading, transient root, and document
     { targetId: "archive", type: "request-external" },
   );
   expect(external).toEqual({
+    originFocus: null,
     source: "external",
     status: "awaiting-target",
     targetId: "archive",
@@ -245,7 +247,7 @@ test("an external bus handoff waits across loading, transient root, and document
     type: "sync-route",
   });
   expect(ready).toEqual({
-    source: "external",
+    originFocus: null,
     status: "ready",
     targetId: "archive",
   });

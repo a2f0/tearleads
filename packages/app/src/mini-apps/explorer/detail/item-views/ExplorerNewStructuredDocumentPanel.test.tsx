@@ -128,6 +128,7 @@ test("transitionExplorerAutoFocus drops originId after reaching targetId so retu
     { originId: "root", targetId: "archive", type: "request" },
   );
   expect(awaiting).toEqual({
+    originFocus: null,
     originId: "root",
     source: "drill-in",
     status: "awaiting-target",
@@ -152,7 +153,7 @@ test("transitionExplorerAutoFocus drops originId after reaching targetId so retu
     type: "sync-route",
   });
   expect(ready).toEqual({
-    source: "drill-in",
+    originFocus: null,
     status: "ready",
     targetId: "archive",
   });

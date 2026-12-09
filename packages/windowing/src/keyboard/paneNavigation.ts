@@ -1,6 +1,10 @@
 import type { KeyboardEvent as ReactKeyboardEvent } from "react";
 import {
-  findActiveRovingItem,
+  consumeKeyEvent,
+  focusPaneOnEvent,
+  handleTabPaneSwitch,
+} from "./paneTabNavigation";
+import {
   findTabbableElements,
   findVisiblePane,
   findVisiblePaneResizer,
@@ -29,268 +33,6 @@ export {
   type KeyboardPaneKind,
   triggerKeyboardContextMenu,
 } from "./paneTargets";
-
-function consumeKeyEvent(event: ReactKeyboardEvent<HTMLElement>): true {
-  event.preventDefault();
-  event.stopPropagation();
-  return true;
-}
-
-function focusNeighborSkippingHeaderChrome(
-  event: ReactKeyboardEvent<HTMLElement>,
-  allTabbables: HTMLElement[],
-  currentAllIndex: number,
-  neighbor: HTMLElement,
-  direction: -1 | 1,
-): boolean {
-  if (allTabbables[currentAllIndex + direction] === neighbor) {
-    return false;
-  }
-  neighbor.focus();
-  return consumeKeyEvent(event);
-}
-
-type ScopedTabOutcome = "boundary" | "handled" | "native";
-
-function isEditableFormField(element: HTMLElement): boolean {
-  if (isCompositeHeaderChrome(element)) {
-    return false;
-  }
-  if (
-    element instanceof HTMLInputElement &&
-    element.type.toLowerCase() === "search"
-  ) {
-    return false;
-  }
-  return isEditableKeyboardTarget(element);
-}
-
-function advanceWithinScopedTabOrder(
-  event: ReactKeyboardEvent<HTMLElement>,
-  scope: HTMLElement,
-  target: HTMLElement,
-  filter?: (element: HTMLElement) => boolean,
-): ScopedTabOutcome {
-  const allTabbables = findTabbableElements(scope);
-  const scopedTabbables = filter ? allTabbables.filter(filter) : allTabbables;
-  const currentIndex = scopedTabbables.indexOf(target);
-  if (currentIndex < 0) {
-    return "boundary";
-  }
-  const direction: -1 | 1 = event.shiftKey ? -1 : 1;
-  const neighbor = scopedTabbables[currentIndex + direction];
-  if (!neighbor) {
-    return "boundary";
-  }
-  const allIndex = allTabbables.indexOf(target);
-  if (allTabbables[allIndex + direction] === neighbor) {
-    return "native";
-  }
-  neighbor.focus();
-  return consumeKeyEvent(event) ? "handled" : "boundary";
-}
-
-function handleProgrammaticSinglePaneTab(params: {
-  content: HTMLElement;
-  event: ReactKeyboardEvent<HTMLElement>;
-  flowTabbables: HTMLElement[];
-  target: HTMLElement;
-}): boolean {
-  const { content, event, flowTabbables, target } = params;
-  if (event.shiftKey) {
-    let previous: HTMLElement | null = null;
-    for (const candidate of flowTabbables) {
-      if (
-        target !== content &&
-        (target.compareDocumentPosition(candidate) &
-          Node.DOCUMENT_POSITION_PRECEDING) !==
-          0
-      ) {
-        previous = candidate;
-      }
-    }
-    if (previous) {
-      previous.focus();
-      return consumeKeyEvent(event);
-    }
-    return false;
-  }
-  const following = flowTabbables.find(
-    (candidate) =>
-      target === content ||
-      (target.compareDocumentPosition(candidate) &
-        (Node.DOCUMENT_POSITION_FOLLOWING |
-          Node.DOCUMENT_POSITION_CONTAINED_BY)) !==
-        0,
-  );
-  if (following) {
-    following.focus();
-    return consumeKeyEvent(event);
-  }
-  return false;
-}
-
-function resolveEffectiveContentTarget(
-  content: HTMLElement,
-  target: HTMLElement,
-): HTMLElement | null {
-  if (target === content) {
-    return null;
-  }
-  if (target.tabIndex >= 0) {
-    return target;
-  }
-  const composite = target.closest<HTMLElement>(
-    `[${KEYBOARD_COMPOSITE_ATTR}="true"]`,
-  );
-  return composite && target !== composite
-    ? findActiveRovingItem(composite)
-    : null;
-}
-
-function focusPrecedingHostChrome(
-  event: ReactKeyboardEvent<HTMLElement>,
-  root: HTMLElement,
-  content: HTMLElement,
-): boolean {
-  let preceding: HTMLElement | null = null;
-  for (const candidate of findTabbableElements(root)) {
-    if (
-      !content.contains(candidate) &&
-      (content.compareDocumentPosition(candidate) &
-        Node.DOCUMENT_POSITION_PRECEDING) !==
-        0
-    ) {
-      preceding = candidate;
-    }
-  }
-  if (!preceding) {
-    return false;
-  }
-  preceding.focus();
-  return consumeKeyEvent(event);
-}
-
-function handleSinglePaneContentTab(
-  event: ReactKeyboardEvent<HTMLElement>,
-  root: HTMLElement,
-  content: HTMLElement,
-  target: HTMLElement,
-): boolean {
-  const allTabbables = findTabbableElements(content);
-  const flowTabbables = allTabbables.filter(
-    (element) => !isCompositeHeaderChrome(element),
-  );
-  const effectiveTarget = resolveEffectiveContentTarget(content, target);
-  if (!effectiveTarget) {
-    return handleProgrammaticSinglePaneTab({
-      content,
-      event,
-      flowTabbables,
-      target,
-    });
-  }
-
-  const flowIndex = flowTabbables.indexOf(effectiveTarget);
-  if (flowIndex < 0) {
-    // Focus is inside table/grid header chrome; keep native Tab traversal.
-    return false;
-  }
-  const allIndex = allTabbables.indexOf(effectiveTarget);
-  const direction: -1 | 1 = event.shiftKey ? -1 : 1;
-  const neighbor = flowTabbables[flowIndex + direction];
-  if (neighbor) {
-    return focusNeighborSkippingHeaderChrome(
-      event,
-      allTabbables,
-      allIndex,
-      neighbor,
-      direction,
-    );
-  }
-  if (!event.shiftKey) {
-    return false;
-  }
-  return allIndex > 0 ? focusPrecedingHostChrome(event, root, content) : false;
-}
-
-function focusPaneOnEvent(
-  event: ReactKeyboardEvent<HTMLElement>,
-  pane: HTMLElement | null,
-): boolean {
-  return pane && focusPaneTarget(pane) ? consumeKeyEvent(event) : false;
-}
-
-function handleTwoPaneContentTab(
-  event: ReactKeyboardEvent<HTMLElement>,
-  content: HTMLElement,
-  sidebar: HTMLElement,
-  target: HTMLElement,
-): boolean {
-  const form = target.closest<HTMLFormElement>("form");
-  if (form && content.contains(form)) {
-    const outcome = advanceWithinScopedTabOrder(event, form, target);
-    if (outcome !== "boundary") {
-      return outcome === "handled";
-    }
-  } else if (isEditableFormField(target)) {
-    const outcome = advanceWithinScopedTabOrder(
-      event,
-      content,
-      target,
-      isEditableFormField,
-    );
-    if (outcome !== "boundary") {
-      return outcome === "handled";
-    }
-  }
-  return focusPaneOnEvent(event, sidebar);
-}
-
-function handleTwoPaneTab(
-  event: ReactKeyboardEvent<HTMLElement>,
-  sidebar: HTMLElement,
-  content: HTMLElement,
-  target: HTMLElement,
-): boolean {
-  if (target.matches(`[${KEYBOARD_PANE_RESIZER_ATTR}="true"]`)) {
-    return focusPaneOnEvent(event, event.shiftKey ? sidebar : content);
-  }
-  if (sidebar.contains(target)) {
-    return focusPaneOnEvent(event, content);
-  }
-  if (content.contains(target)) {
-    return handleTwoPaneContentTab(event, content, sidebar, target);
-  }
-  // Focus sits on the host root or surrounding chrome (title bar, menu bar,
-  // toolbar, rail, taskbar): enter the two-pane toggle loop directly.
-  return focusPaneOnEvent(event, event.shiftKey ? content : sidebar);
-}
-
-function handleTabPaneSwitch(
-  event: ReactKeyboardEvent<HTMLElement>,
-  root: HTMLElement,
-): boolean {
-  const target = event.target;
-  if (!(target instanceof HTMLElement)) {
-    return false;
-  }
-  const sidebar = findVisiblePane(root, "sidebar");
-  const content = findVisiblePane(root, "content");
-
-  if (sidebar && content) {
-    return handleTwoPaneTab(event, sidebar, content, target);
-  }
-  if (target.matches(`[${KEYBOARD_PANE_RESIZER_ATTR}="true"]`)) {
-    return focusPaneOnEvent(event, event.shiftKey ? sidebar : content);
-  }
-  if (target === root && !event.shiftKey) {
-    return focusPaneOnEvent(event, sidebar ?? content);
-  }
-  return content?.contains(target)
-    ? handleSinglePaneContentTab(event, root, content, target)
-    : false;
-}
 
 function focusCompositeHeaderControl(
   root: HTMLElement,
@@ -435,13 +177,14 @@ function handleF6PaneCycle(
 
 /**
  * Window- and routed-shell-level keyboard navigation:
- * - When both sidebar and content panes are visible, `Tab` / `Shift+Tab`
- *   toggles directly between the left (sidebar) and right (content) panes
- *   instead of stepping through surrounding chrome and secondary controls
- *   (while preserving field-to-field Tab inside multi-field forms and
- *   editable groups, toggling back to sidebar at form boundaries).
- * - In single-pane hosts, `Tab` / `Shift+Tab` walks content controls while
- *   skipping table/grid header chrome.
+ * - When both sidebar and content panes expose a visible primary composite
+ *   (e.g. Explorer's folder tree and item list), `Tab` / `Shift+Tab` toggles
+ *   directly between the left (sidebar) and right (content) panes (while still
+ *   stepping through controls inside an inline `<form>` and leaving surrounding
+ *   chrome untrap-free).
+ * - In form/settings/document two-pane views (where content has no primary
+ *   composite) and single-pane views, `Tab` / `Shift+Tab` keeps all controls
+ *   reachable while skipping resize separators and table/grid header chrome.
  * - `Alt+ArrowUp` enters table/grid header controls (sort, resize, columns) and
  *   `Escape` / `Alt+ArrowDown` returns to the active item.
  * - `Alt+Shift+ArrowLeft` / `Alt+Shift+ArrowRight` focuses the sidebar resize
