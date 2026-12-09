@@ -51,18 +51,30 @@ export async function renderSeededDemo(): Promise<{
   const leftPane = getPaneRoot(view, "left");
   const rightPane = getPaneRoot(view, "right");
   await waitForDualPaneProvisioning(leftPane, rightPane);
-  // Both panes recover paged policies before writing their peer memberships.
-  // Wait for both membership commits before draining their follow-up sync.
+  // Both panes recover paged policies before writing their peer memberships
+  // (PUT .../policy-commit) and binding each peer's roster profile document
+  // (PUT .../roster/:userId). Wait for both phases on both panes before
+  // draining follow-up sync so DemoPeerRosterSeeder has settled and cannot
+  // fire mid-test on a retry timer.
   await waitForCondition(
-    () =>
-      listProxiedApiRequests()
-        .slice(startIndex)
-        .filter(
-          (request) =>
-            request.method === "PUT" &&
-            request.status === 200 &&
-            new URL(request.url).pathname.endsWith("/policy-commit"),
-        ).length >= 2,
+    () => {
+      const requests = listProxiedApiRequests().slice(startIndex);
+      const commits = requests.filter(
+        (request) =>
+          request.method === "PUT" &&
+          request.status === 200 &&
+          new URL(request.url).pathname.endsWith("/policy-commit"),
+      ).length;
+      const rosterProfiles = requests.filter(
+        (request) =>
+          request.method === "PUT" &&
+          request.status === 200 &&
+          /^\/organizations\/[^/]+\/roster\/[^/]+$/u.test(
+            new URL(request.url).pathname,
+          ),
+      ).length;
+      return commits >= 2 && rosterProfiles >= 2;
+    },
     "Demo peer roster seeding did not finish.",
     30_000,
   );

@@ -9,11 +9,12 @@ import {
   shouldAttemptRosterSeed,
 } from "./demoPeerRosterSeed";
 
-test("shouldAttemptRosterSeed requires write access, auth, and a peer id", () => {
+test("shouldAttemptRosterSeed requires write access, auth, personal org, and a peer id", () => {
   expect(
     shouldAttemptRosterSeed({
       canWrite: true,
       isAuthenticated: true,
+      isPersonalOrganization: true,
       peerUserId: "peer",
     }),
   ).toBe(true);
@@ -21,6 +22,7 @@ test("shouldAttemptRosterSeed requires write access, auth, and a peer id", () =>
     shouldAttemptRosterSeed({
       canWrite: false,
       isAuthenticated: true,
+      isPersonalOrganization: true,
       peerUserId: "peer",
     }),
   ).toBe(false);
@@ -28,6 +30,15 @@ test("shouldAttemptRosterSeed requires write access, auth, and a peer id", () =>
     shouldAttemptRosterSeed({
       canWrite: true,
       isAuthenticated: false,
+      isPersonalOrganization: true,
+      peerUserId: "peer",
+    }),
+  ).toBe(false);
+  expect(
+    shouldAttemptRosterSeed({
+      canWrite: true,
+      isAuthenticated: true,
+      isPersonalOrganization: false,
       peerUserId: "peer",
     }),
   ).toBe(false);
@@ -36,6 +47,7 @@ test("shouldAttemptRosterSeed requires write access, auth, and a peer id", () =>
       shouldAttemptRosterSeed({
         canWrite: true,
         isAuthenticated: true,
+        isPersonalOrganization: true,
         peerUserId,
       }),
     ).toBe(false);

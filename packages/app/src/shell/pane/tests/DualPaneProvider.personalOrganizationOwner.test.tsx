@@ -115,6 +115,7 @@ test("a custom org still allows another admin to remove its creator from Admins"
     }),
   );
   invariant(custom, "Expected custom organization.");
+  const customOrgRequestStart = listProxiedApiRequests().length;
   await interact(() => leftRuntime.session.setContext(custom));
   const { organizationId } = custom;
   expect(organizationId).not.toBe(personalOrganizationId);
@@ -168,4 +169,19 @@ test("a custom org still allows another admin to remove its creator from Admins"
       isPersonalOrganizationOwner: false,
     }),
   );
+  // DemoPeerRosterSeeder must stay scoped to each pane's personal org so only
+  // the three explicit test mutations commit policy updates on the custom org.
+  const customPolicyCommits = listProxiedApiRequests()
+    .slice(customOrgRequestStart)
+    .filter(
+      (request) =>
+        request.method === "PUT" &&
+        new URL(request.url).pathname.startsWith(
+          `/organizations/${organizationId}/groups/`,
+        ) &&
+        new URL(request.url).pathname.endsWith("/policy-commit"),
+    );
+  expect(customPolicyCommits.map((request) => request.status)).toEqual([
+    200, 200, 200,
+  ]);
 }, 120_000);
