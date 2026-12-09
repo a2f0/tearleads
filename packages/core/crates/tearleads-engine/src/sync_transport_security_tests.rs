@@ -137,6 +137,16 @@ fn put_raw_absolute_never_attaches_bearer_token_and_surfaces_http_errors() {
         .put_raw_absolute("https://r2.storage.example/part/2?sig=bad", &[], Vec::new())
         .unwrap_err();
     assert!(matches!(err, SyncError::HttpStatus { status: 403, .. }));
+
+    // Non-HTTP(S) / relative URLs must fail closed before reaching HttpPort.
+    let seen_before = client.http().seen.len();
+    for bad_url in ["file:///etc/passwd", "ftp://r2.example/x", "/relative/path"] {
+        assert!(matches!(
+            client.put_raw_absolute(bad_url, &[], Vec::new()),
+            Err(SyncError::Protocol(_))
+        ));
+    }
+    assert_eq!(client.http().seen.len(), seen_before);
 }
 
 #[test]

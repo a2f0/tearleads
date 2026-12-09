@@ -243,17 +243,18 @@ impl<'a, H: HttpPort + ?Sized, K: ClockPort + ?Sized> SyncHttpClient<'a, H, K> {
         self.send_json_with_prep_retry(HttpMethod::Delete, path_and_query, None, authenticated)
     }
 
-    /// Sends raw bytes via `PUT` to an absolute URL (such as a signed R2 part
-    /// upload URL) without attaching the Tearleads Bearer session token.
+    /// Sends raw bytes via `PUT` to an absolute `http(s)` URL (such as a signed
+    /// R2 part upload URL) without attaching the Tearleads Bearer session token.
     ///
     /// # Errors
-    /// Returns [`SyncError`] on transport or non-2xx status.
+    /// Returns [`SyncError`] on invalid URL, transport failure, or non-2xx status.
     pub fn put_raw_absolute(
         &mut self,
         absolute_url: &str,
         extra_headers: &[HttpHeader],
         body: Vec<u8>,
     ) -> Result<HttpResponse, SyncError> {
+        let _ = canonical_auth_origin(absolute_url)?;
         let mut headers = Vec::with_capacity(extra_headers.len() + 1);
         headers.push(HttpHeader {
             name: "Content-Type".to_owned(),
@@ -423,7 +424,7 @@ impl<'a, H: HttpPort + ?Sized, K: ClockPort + ?Sized> SyncHttpClient<'a, H, K> {
 
             let err = classify_http_error(&resp);
             if saw_preparation && resp.status == 503 && !err.proves_preparation_rollback() {
-                return Err(SyncError::AmbiguousPreparationOutcome(err.to_string()));
+                return Err(SyncError::AmbiguousPreparationOutcome(Box::new(err)));
             }
             return Err(err);
         }

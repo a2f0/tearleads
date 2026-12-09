@@ -49,7 +49,9 @@ pub struct SyncUserDeviceChainParams<'a> {
     pub user_id: &'a str,
     /// Pinned root ML-DSA-87 public key bytes (`2,592` bytes).
     /// Checked against `trusted_user_identity_pins` whenever a pin exists for
-    /// `(api_origin, user_id)` so root keys can never silently switch scopes.
+    /// `(api_origin, user_id)`; callers must establish that pin first (via
+    /// `fetch_and_pin_user_identity` or self-pinning) so rollback protection
+    /// cannot be reset by supplying alternate root keys.
     pub root_signing_public_key: &'a [u8],
     /// Pinned root ML-KEM-1024 public key bytes (`1,568` bytes).
     pub root_recovery_public_key: &'a [u8],

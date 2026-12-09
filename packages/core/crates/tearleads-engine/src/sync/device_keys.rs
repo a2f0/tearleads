@@ -22,7 +22,7 @@ use super::crypto::{
     open_user_keyring,
 };
 use super::http::SyncHttpClient;
-use super::{SyncError, artifact_from_json, f64_to_u64};
+use super::{SyncError, artifact_from_json, f64_to_u64, hex_lower};
 
 /// Recovered user encryption epoch secrets (`epoch -> 32B secret`, zeroized on drop).
 pub struct RecoveredUserKeyEpochs {
@@ -155,10 +155,12 @@ fn assert_head_state_matches_chain(
     let state_ver = f64_to_u64(head_state.version)?;
     let chain_ep = f64_to_u64(chain.head_key_epoch)?;
     let state_ep = f64_to_u64(head_state.key_epoch)?;
+    let state_hash = hex_lower(&head_state.hash()?);
     if head_state.user_id != chain.user_id
         || state_ver != chain_ver
         || state_ep != chain_ep
         || head_state.user_encryption_key_fingerprint != chain.head_user_encryption_key_fingerprint
+        || chain.head_state_hash.as_deref() != Some(state_hash.as_str())
     {
         return Err(SyncError::Protocol(
             "verified_head_state disagrees with verified_chain head".to_owned(),

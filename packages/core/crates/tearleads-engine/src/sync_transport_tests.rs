@@ -178,7 +178,8 @@ fn http_client_handles_202_prep_retry_503_rollback_and_typed_errors() {
 
     assert!(matches!(
         client.get_json("/test/ambig", false),
-        Err(SyncError::AmbiguousPreparationOutcome(_))
+        Err(SyncError::AmbiguousPreparationOutcome(ref inner))
+            if matches!(**inner, SyncError::HttpStatus { status: 503, .. })
     ));
     let rollback_err = client.get_json("/test/rollback", false).unwrap_err();
     assert!(rollback_err.proves_preparation_rollback());

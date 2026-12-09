@@ -27,8 +27,11 @@ use crate::sync::crypto_records::{
 use crate::sync::{MAX_SAFE_JS_INTEGER, hex_lower};
 use crate::test_support::TestRng;
 
-// Ground-truth TypeScript KAT vectors generated directly by `@tearleads/crypto`
-// and `@tearleads/client-sdk` (see gen_sync_crypto_vectors.ts).
+// Ground-truth TypeScript KAT vectors captured from `@tearleads/crypto`
+// (`authChallengeSigningBytes`, `sealUserKeyring`, `sealContainerKekKeyring`,
+// `computeContainerKekMaterialId`, `deriveDocumentContentKeyCommitment`,
+// `encodeBlobEnvelopeV2Header`) and `@tearleads/client-sdk`
+// (`contentRecordKeys.ts`, `contentRecordAdditionalData.ts`, `blobRecordCrypto.ts`).
 const TS_AUTH_MSG: &str = r#"{"domain":"tearleads.auth.challenge.v2","payload":{"apiOrigin":"https://api.tearleads.test:8443","challenge":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","fingerprint":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}"#;
 const TS_TF_SETUP_MSG: &str = r#"{"domain":"tearleads.auth.two-factor-setup.v1","payload":{"apiOrigin":"https://api.tearleads.test","challenge":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","fingerprint":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}"#;
 const TS_TF_ENABLE_MSG: &str = r#"{"domain":"tearleads.auth.two-factor-enable.v1","payload":{"apiOrigin":"https://api.tearleads.test","fingerprint":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","setupChallenge":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}}"#;
@@ -252,7 +255,7 @@ fn document_record_crypto_matches_typescript_kat() {
     .unwrap();
     assert_eq!(decrypted, b"loro-update-kat-payload");
 
-    // Wrong DEK / wrong plaintextHash must refuse.
+    // Wrong DEK, wrong plaintextHash, wrong update_id, or wrong content_key_epoch must refuse.
     assert!(
         decrypt_document_loro_update(
             &crypto,
@@ -269,6 +272,34 @@ fn document_record_crypto_matches_typescript_kat() {
             &dek,
             &meta,
             &"0".repeat(64),
+            &encrypted.encrypted_data,
+        )
+        .is_err()
+    );
+    let wrong_id_meta = DocumentUpdateRecordMeta {
+        update_id: "upd-kat-other",
+        ..meta
+    };
+    assert!(
+        decrypt_document_loro_update(
+            &crypto,
+            &dek,
+            &wrong_id_meta,
+            &encrypted.plaintext_hash,
+            &encrypted.encrypted_data,
+        )
+        .is_err()
+    );
+    let wrong_epoch_meta = DocumentUpdateRecordMeta {
+        content_key_epoch: 4,
+        ..meta
+    };
+    assert!(
+        decrypt_document_loro_update(
+            &crypto,
+            &dek,
+            &wrong_epoch_meta,
+            &encrypted.plaintext_hash,
             &encrypted.encrypted_data,
         )
         .is_err()

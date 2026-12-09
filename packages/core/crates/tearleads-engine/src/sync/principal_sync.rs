@@ -237,16 +237,18 @@ where
 
 /// Fetches member envelopes for a verified policy head via
 /// `GET /principals/{type}/{id}/policy/member-envelopes?stateHash=...` and
-/// proves their canonical root matches `expected_member_envelopes_root` from
-/// the signed policy state before returning them.
+/// validates `principalType`, `principalId`, `epoch`, `stateHash`, and the
+/// canonical `memberEnvelopesRoot` against the signed policy state before
+/// returning them.
 ///
 /// # Errors
-/// Returns [`SyncError`] on invalid parameters, HTTP failure, malformed
-/// response, or `memberEnvelopesRoot` mismatch.
+/// Returns [`SyncError`] on invalid parameters, HTTP failure, header/identity
+/// mismatch, malformed response, or `memberEnvelopesRoot` mismatch.
 pub fn fetch_principal_member_envelopes<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
     client: &mut SyncHttpClient<'_, H, K>,
     principal_type: &str,
     principal_id: &str,
+    expected_key_epoch: u64,
     state_hash: &str,
     expected_member_envelopes_root: &str,
 ) -> Result<Value, SyncError> {
@@ -256,18 +258,25 @@ pub fn fetch_principal_member_envelopes<H: HttpPort + ?Sized, K: ClockPort + ?Si
         )));
     }
     validate_path_segment(principal_id, "principalId")?;
-    if !is_sha256_hex(state_hash) || !is_sha256_hex(expected_member_envelopes_root) {
+    if expected_key_epoch < 1
+        || !is_sha256_hex(state_hash)
+        || !is_sha256_hex(expected_member_envelopes_root)
+    {
         return Err(SyncError::Protocol(
-            "member-envelopes stateHash and expected root must be 64-char lowercase hex".to_owned(),
+            "member-envelopes requires epoch >= 1 and 64-char lowercase hex hashes".to_owned(),
         ));
     }
     let path = format!(
         "/principals/{principal_type}/{principal_id}/policy/member-envelopes?stateHash={state_hash}"
     );
     let resp = client.get_json(&path, true)?;
-    if resp.get("stateHash").and_then(Value::as_str) != Some(state_hash) {
+    if resp.get("principalType").and_then(Value::as_str) != Some(principal_type)
+        || resp.get("principalId").and_then(Value::as_str) != Some(principal_id)
+        || resp.get("epoch").and_then(Value::as_u64) != Some(expected_key_epoch)
+        || resp.get("stateHash").and_then(Value::as_str) != Some(state_hash)
+    {
         return Err(SyncError::Protocol(
-            "member-envelopes response stateHash disagreed with requested stateHash".to_owned(),
+            "member-envelopes response metadata disagreed with verified policy head".to_owned(),
         ));
     }
     let envelopes = resp

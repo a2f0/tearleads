@@ -60,8 +60,9 @@ pub enum SyncError {
         retry_after_ms: Option<u64>,
     },
     /// Server `503` did NOT prove `principal_history_preparation_unavailable` + `committed: false`.
+    /// Preserves the underlying [`SyncError`] (`status`, `code`, `retry_after_ms`, `body`).
     #[error("ambiguous 503 during principal history preparation (rollback unproven): {0}")]
-    AmbiguousPreparationOutcome(String),
+    AmbiguousPreparationOutcome(Box<SyncError>),
     /// Session retry violated `SessionRetryIdentity.tla` by switching actors.
     #[error("session actor changed from {expected_user_id} to {actual_user_id}")]
     SessionActorChanged {

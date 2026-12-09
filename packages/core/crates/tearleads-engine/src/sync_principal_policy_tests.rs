@@ -417,8 +417,11 @@ fn fetch_principal_member_envelopes_verifies_signed_root_and_refuses_tampering()
     let valid_root = fx.bundle2["currentState"]["memberEnvelopesRoot"]
         .as_str()
         .unwrap();
+    let mut wrong_epoch = fx.bundle2["currentMemberEnvelopes"].clone();
+    wrong_epoch["epoch"] = json!(99);
     let mut http = ScriptedHttp::new(vec![
         json_resp(200, &fx.bundle2["currentMemberEnvelopes"]),
+        json_resp(200, &wrong_epoch),
         json_resp(
             200,
             &json!({
@@ -441,6 +444,7 @@ fn fetch_principal_member_envelopes_verifies_signed_root_and_refuses_tampering()
             &mut client,
             "organization",
             fx.org_id,
+            2,
             "not-hex",
             valid_root,
         ),
@@ -451,16 +455,29 @@ fn fetch_principal_member_envelopes_verifies_signed_root_and_refuses_tampering()
         &mut client,
         "organization",
         fx.org_id,
+        2,
         &fx.hash2,
         valid_root,
     )
     .unwrap();
     assert_eq!(envs["envelopes"].as_array().unwrap().len(), 1);
 
+    let wrong_epoch_err = fetch_principal_member_envelopes(
+        &mut client,
+        "organization",
+        fx.org_id,
+        2,
+        &fx.hash2,
+        valid_root,
+    )
+    .unwrap_err();
+    assert!(matches!(wrong_epoch_err, SyncError::Protocol(_)));
+
     let tampered_err = fetch_principal_member_envelopes(
         &mut client,
         "organization",
         fx.org_id,
+        2,
         &fx.hash2,
         valid_root,
     )

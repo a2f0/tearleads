@@ -7,7 +7,8 @@ use tearleads_client::repos::identity_pins::{
 };
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::encode_canonical_base64;
-use tearleads_core::keying::{KeyingRefusalKind, KeyingVerificationCode};
+use tearleads_core::keying::device::state::UserDeviceState;
+use tearleads_core::keying::{KeyingRefusalKind, KeyingVerificationCode, read_artifact};
 use tearleads_core::pqc::ml_dsa87_keygen;
 
 use crate::blobs::PureRustBulkCrypto;
@@ -16,7 +17,7 @@ use crate::sync::device_chain::{
     fetch_and_open_user_device_keys, sync_user_device_chain,
 };
 use crate::sync::http::SyncHttpClient;
-use crate::sync::{SyncError, hex_lower};
+use crate::sync::{SyncError, artifact_from_json, hex_lower};
 use crate::sync_device_chain_tests::{build_device_chain_fixture, extend_chain_link, make_session};
 use crate::sync_transport_tests::{ScriptedHttp, json_resp};
 use crate::test_support::{FixedClock, TempTestDir, open_chacha_db};
@@ -358,19 +359,24 @@ fn device_chain_refuses_pagination_overflow_and_root_pin_conflict() {
     ));
 }
 
-#[test]
-fn device_keys_refuses_tampered_sealed_keyring_or_envelopes_against_signed_state() {
-    let fx = build_device_chain_fixture();
-    let dir = TempTestDir::new("sync-dc-keys-tamper");
-    let mut conn = open_chacha_db(&dir, "dc-kt.db", 0x1d);
-
+fn build_tampered_keys_responses(
+    fx: &crate::sync_device_chain_tests::DeviceChainFixture,
+) -> Vec<tearleads_client::ports::HttpResponse> {
     let mut wrong_kr = fx.sealed_kr_json.clone();
     wrong_kr["iv"] = Value::String(encode_canonical_base64(&[0xaa_u8; 12]));
-
     let mut wrong_envs = fx.envs2.clone();
     wrong_envs[0]["wrappedKey"] = Value::String(encode_canonical_base64(&[0xbb_u8; 48]));
-
-    let mut http = ScriptedHttp::new(vec![
+    let mk = |hash: &str, envs: &Value, kr: &Value| {
+        json_resp(
+            200,
+            &json!({
+                "head": { "userId": fx.user_id, "version": 2, "stateHash": hash },
+                "keyEnvelopes": envs,
+                "sealedUserKeyring": kr
+            }),
+        )
+    };
+    vec![
         json_resp(
             200,
             &json!({
@@ -378,34 +384,19 @@ fn device_keys_refuses_tampered_sealed_keyring_or_envelopes_against_signed_state
                 "links": [fx.link1, fx.link2]
             }),
         ),
-        // 1) Missing sealedUserKeyring when head_state commits to one
-        json_resp(
-            200,
-            &json!({
-                "head": { "userId": fx.user_id, "version": 2, "stateHash": fx.hash2 },
-                "keyEnvelopes": fx.envs2,
-                "sealedUserKeyring": Value::Null
-            }),
-        ),
-        // 2) Tampered sealedUserKeyring hash (doesn't match head_state.sealed_user_keyring_hash)
-        json_resp(
-            200,
-            &json!({
-                "head": { "userId": fx.user_id, "version": 2, "stateHash": fx.hash2 },
-                "keyEnvelopes": fx.envs2,
-                "sealedUserKeyring": wrong_kr
-            }),
-        ),
-        // 3) Tampered keyEnvelopes hash (doesn't match head_state.key_envelopes_hash)
-        json_resp(
-            200,
-            &json!({
-                "head": { "userId": fx.user_id, "version": 2, "stateHash": fx.hash2 },
-                "keyEnvelopes": wrong_envs,
-                "sealedUserKeyring": fx.sealed_kr_json
-            }),
-        ),
-    ]);
+        mk(&fx.hash2, &fx.envs2, &Value::Null),
+        mk(&fx.hash2, &fx.envs2, &wrong_kr),
+        mk(&fx.hash2, &wrong_envs, &fx.sealed_kr_json),
+        mk(&fx.alt_hash2, &fx.envs2, &fx.sealed_kr_json),
+    ]
+}
+
+#[test]
+fn device_keys_refuses_tampered_sealed_keyring_or_envelopes_against_signed_state() {
+    let fx = build_device_chain_fixture();
+    let dir = TempTestDir::new("sync-dc-keys-tamper");
+    let mut conn = open_chacha_db(&dir, "dc-kt.db", 0x1d);
+    let mut http = ScriptedHttp::new(build_tampered_keys_responses(&fx));
     let clock = FixedClock(100_000);
     let mut client = SyncHttpClient::new("https://api.tearleads.test", &mut http, &clock).unwrap();
     client.set_session(make_session(fx.user_id)).unwrap();
@@ -424,45 +415,52 @@ fn device_keys_refuses_tampered_sealed_keyring_or_envelopes_against_signed_state
     .unwrap();
     let head_state = synced.advance.head.as_ref().unwrap();
 
-    let missing_kr = fetch_and_open_user_device_keys(
+    let mut alt_state_unsigned = fx.alt_link2["state"].clone();
+    alt_state_unsigned
+        .as_object_mut()
+        .unwrap()
+        .remove("signature");
+    let alt_art = artifact_from_json(&alt_state_unsigned).unwrap();
+    let alt_head_state = read_artifact(Some(&alt_art), "state", UserDeviceState::normalize)
+        .unwrap()
+        .unwrap();
+    let seen_before = client.http().seen.len();
+    let alt_err = fetch_and_open_user_device_keys(
         &mut client,
         &PureRustBulkCrypto,
         &synced.chain,
-        head_state,
+        &alt_head_state,
         &fx.dev_kem_sk,
     )
     .unwrap_err();
+    assert!(matches!(alt_err, SyncError::Protocol(_)));
+    assert_eq!(client.http().seen.len(), seen_before);
+
+    let fetch = |c: &mut _| {
+        fetch_and_open_user_device_keys(
+            c,
+            &PureRustBulkCrypto,
+            &synced.chain,
+            head_state,
+            &fx.dev_kem_sk,
+        )
+        .unwrap_err()
+    };
+
     assert!(matches!(
-        missing_kr,
+        fetch(&mut client),
         SyncError::Keying(ref r)
             if r.kind == KeyingRefusalKind::Verification(KeyingVerificationCode::MissingDependency)
     ));
-
-    let bad_kr = fetch_and_open_user_device_keys(
-        &mut client,
-        &PureRustBulkCrypto,
-        &synced.chain,
-        head_state,
-        &fx.dev_kem_sk,
-    )
-    .unwrap_err();
     assert!(matches!(
-        bad_kr,
+        fetch(&mut client),
         SyncError::Keying(ref r)
             if r.kind == KeyingRefusalKind::Verification(KeyingVerificationCode::HashMismatch)
     ));
-
-    let bad_envs = fetch_and_open_user_device_keys(
-        &mut client,
-        &PureRustBulkCrypto,
-        &synced.chain,
-        head_state,
-        &fx.dev_kem_sk,
-    )
-    .unwrap_err();
     assert!(matches!(
-        bad_envs,
+        fetch(&mut client),
         SyncError::Keying(ref r)
             if r.kind == KeyingRefusalKind::Verification(KeyingVerificationCode::HashMismatch)
     ));
+    assert!(matches!(fetch(&mut client), SyncError::Protocol(_)));
 }
