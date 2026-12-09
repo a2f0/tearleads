@@ -14,7 +14,11 @@ export interface BlobInfoListState {
 export type BlobInfoFetchState =
   | {
       readonly list: BlobInfoListState;
-      readonly requestKey: string | null;
+      readonly status: "idle";
+    }
+  | {
+      readonly list: BlobInfoListState;
+      readonly requestKey: string;
       readonly status: "loading";
     }
   | {
@@ -50,8 +54,7 @@ export const INITIAL_BLOB_INFO_FETCH_STATE: BlobInfoFetchState = {
     rows: [],
     totalCount: 0,
   },
-  requestKey: null,
-  status: "loading",
+  status: "idle",
 };
 
 type FieldComparators<T> = {
@@ -161,11 +164,15 @@ export function transitionBlobInfoFetch(
 ): BlobInfoFetchState {
   switch (event.type) {
     case "start":
+      if (state.status === "loading" && state.requestKey === event.requestKey) {
+        return state;
+      }
+      // Keep the settled view steady (without flashing a loading state) when
+      // refreshing the same query (even when empty) or while non-empty rows are
+      // already on screen.
       if (
-        (state.status === "settled" &&
-          (state.requestKey === event.requestKey ||
-            state.list.rows.length > 0)) ||
-        (state.status === "loading" && state.list.isLoading)
+        state.status === "settled" &&
+        (state.requestKey === event.requestKey || state.list.rows.length > 0)
       ) {
         return state;
       }

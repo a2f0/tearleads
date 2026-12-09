@@ -70,7 +70,7 @@ function setupSdkMock() {
   return { listBlobInfoCalls, listeners };
 }
 
-test("useExplorerBlobInfoLoader ignores unrelated state.events and debounces document updates", async () => {
+test("useExplorerBlobInfoLoader ignores unrelated state.events and coalesces document updates", async () => {
   const { listBlobInfoCalls, listeners } = setupSdkMock();
   const domainScope = createDomainScope();
   restorers.push(() => getOrCreateDomainSyncCoordinator(domainScope).dispose());
@@ -83,7 +83,10 @@ test("useExplorerBlobInfoLoader ignores unrelated state.events and debounces doc
     }: {
       appData: Pick<TearleadsProvider.RuntimeSnapshot, "infra" | "state">;
     }) => {
-      const loadBlobInfo = useExplorerBlobInfoLoader({ appData });
+      const loadBlobInfo = useExplorerBlobInfoLoader({
+        appData,
+        debounceMs: 10,
+      });
       useEffect(() => {
         void loadBlobInfo({ limit: 10 });
       }, [loadBlobInfo]);
@@ -95,7 +98,8 @@ test("useExplorerBlobInfoLoader ignores unrelated state.events and debounces doc
   const initialLoader = view.result.current;
   expect(listBlobInfoCalls).toHaveLength(1);
 
-  // Rotating appData.state because of incoming WebSocket events must not rotate the loader.
+  // Rotating appData.state because of incoming WebSocket events or online flaps
+  // must not rotate the loader.
   view.rerender({
     appData: {
       infra: baseAppData.infra,
@@ -108,35 +112,30 @@ test("useExplorerBlobInfoLoader ignores unrelated state.events and debounces doc
             type: "known_containers_ack",
           },
         ] as TearleadsProvider.RuntimeSnapshot["state"]["events"],
+        online: false,
       },
     },
   });
   expect(view.result.current).toBe(initialLoader);
   expect(listBlobInfoCalls).toHaveLength(1);
 
-  // Rapid persisted document notifications trailing-debounce into a single refetch.
+  // Rapid persisted document notifications coalesce into a single refetch.
   act(() => {
     for (const listener of listeners) {
       listener();
-    }
-  });
-  await act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 60));
-    for (const listener of listeners) {
+      listener();
       listener();
     }
   });
-  // Still inside the debounce window after the second write — no refetch yet.
   expect(view.result.current).toBe(initialLoader);
-  expect(listBlobInfoCalls).toHaveLength(1);
 
   await waitFor(() => expect(listBlobInfoCalls).toHaveLength(2));
   const refreshedLoader = view.result.current;
   expect(refreshedLoader).not.toBe(initialLoader);
 
-  // Wait past another full debounce interval to confirm no duplicate rotation occurs.
+  // Confirm no second rotation fires after the coalesced timer settles.
   await act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 260));
+    await new Promise((resolve) => setTimeout(resolve, 40));
   });
   expect(view.result.current).toBe(refreshedLoader);
   expect(listBlobInfoCalls).toHaveLength(2);
@@ -150,7 +149,7 @@ test("useExplorerBlobInfoLoader ignores upload progress ticks and refreshes once
   const appData = createRuntimeInput(domainScope, []);
 
   const view = renderHook(() => {
-    const loadBlobInfo = useExplorerBlobInfoLoader({ appData });
+    const loadBlobInfo = useExplorerBlobInfoLoader({ appData, debounceMs: 10 });
     useEffect(() => {
       void loadBlobInfo({ limit: 5 });
     }, [loadBlobInfo]);
@@ -172,7 +171,7 @@ test("useExplorerBlobInfoLoader ignores upload progress ticks and refreshes once
     partsTotal: 2,
   });
   await act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 260));
+    await new Promise((resolve) => setTimeout(resolve, 40));
   });
   expect(view.result.current).toBe(initialLoader);
   expect(listBlobInfoCalls).toHaveLength(1);

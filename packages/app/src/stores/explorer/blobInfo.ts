@@ -22,12 +22,12 @@ export type ExplorerBlobInfoLoader = (
 
 export function useExplorerBlobInfoLoader(input: {
   readonly appData: Pick<RuntimeSnapshot, "infra" | "state">;
+  readonly debounceMs?: number | undefined;
 }): ExplorerBlobInfoLoader {
-  const { appData } = input;
+  const { appData, debounceMs = BLOB_INFO_REFRESH_DEBOUNCE_MS } = input;
   const { containerContents, documents } = useTearleads();
   const dbReady = appData.infra.dbStatus === "ready";
   const domainScope = appData.state.domainScope;
-  const online = appData.state.online;
   const [refreshRevision, setRefreshRevision] = useState(0);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -43,9 +43,13 @@ export function useExplorerBlobInfoLoader(input: {
       timerRef.current = setTimeout(() => {
         timerRef.current = null;
         setRefreshRevision((current) => current + 1);
-      }, BLOB_INFO_REFRESH_DEBOUNCE_MS);
+      }, debounceMs);
     };
 
+    // Persisted document writes and sync-coordinator settlements cover local
+    // edits, uploads, and remote hydration. Local document deletions emit an
+    // SDK-internal signal that is not yet exposed on `tearleads.documents`, so
+    // an open blob browser reflects local deletions on the next save or sync.
     const unsubDocuments = documents.subscribe(scheduleRefresh);
     let wasPendingWork =
       getDomainSyncCoordinatorSnapshot(domainScope).hasPendingWork;
@@ -66,15 +70,14 @@ export function useExplorerBlobInfoLoader(input: {
         timerRef.current = null;
       }
     };
-  }, [dbReady, documents, domainScope]);
+  }, [dbReady, debounceMs, documents, domainScope]);
 
+  // Rotate callback identity only when the database, domain scope, or debounced
+  // document/sync refresh revision changes so mounted blob views refresh on
+  // real persistence/sync changes without thrashing on unrelated WS events.
   return useCallback(
-    (query?: BlobInfoInput | undefined) => {
-      // Participate in callback identity so mounted blob views refresh when
-      // persisted documents or sync work settle, not on unrelated WS frames.
-      void refreshRevision;
-      return containerContents.listBlobInfo(query);
-    },
-    [appData.infra, containerContents, domainScope, online, refreshRevision],
+    (query?: BlobInfoInput | undefined) =>
+      containerContents.listBlobInfo(query),
+    [appData.infra, containerContents, domainScope, refreshRevision],
   );
 }

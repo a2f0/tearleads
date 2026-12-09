@@ -165,3 +165,38 @@ test("BlobInfoTable keeps row node and focus mounted when a pending blob transit
   ).toBe(button);
   expect(document.activeElement).toBe(button);
 });
+
+test("BlobInfoGrid keeps tile node and focus mounted when a pending blob transitions to synced", () => {
+  const pending: BlobInfo = {
+    ...makeBlob("1", "photo.png"),
+    blobId: null,
+    key: "storage:storage-1",
+  };
+  const synced: BlobInfo = makeBlob("1", "photo.png");
+
+  const renderGrid = (rows: ReadonlyArray<BlobInfo>) => (
+    <BlobInfoGrid
+      blobStore={BLOB_STORE}
+      columns={2}
+      error={null}
+      frameRef={() => undefined}
+      isLoading={false}
+      onSelectBlob={() => undefined}
+      onSort={() => undefined}
+      rowHeight={136}
+      rowOffset={0}
+      rows={rows}
+      sort={{ direction: "desc", key: "updated" }}
+      totalCount={rows.length}
+    />
+  );
+
+  const view = render(renderGrid([pending]));
+  const tile = view.getByRole("button", { name: "photo.png" });
+  tile.focus();
+  expect(document.activeElement).toBe(tile);
+
+  view.rerender(renderGrid([synced]));
+  expect(view.getByRole("button", { name: "photo.png" })).toBe(tile);
+  expect(document.activeElement).toBe(tile);
+});
