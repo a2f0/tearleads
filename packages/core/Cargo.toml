@@ -5,6 +5,7 @@ members = [
   "crates/tearleads-core",
   "crates/tearleads-client",
   "crates/tearleads-viewmodels",
+  "crates/tearleads-engine",
   "crates/tearleads-wasm",
   "crates/tearleads-ffi",
   "crates/tearleads-sqlite",
@@ -29,6 +30,8 @@ fips203 = { version = "0.5.0", default-features = false, features = ["ml-kem-102
 fips204 = { version = "0.5.0", default-features = false, features = ["ml-dsa-87"] }
 hkdf = "0.13"
 hmac = { version = "0.13", features = ["zeroize"] }
+jiff-tzdb = "1.0.0"
+loro = { version = "1.20.0", default-features = false }
 prost = "0.14"
 prost-build = "0.14"
 protox = "0.9"

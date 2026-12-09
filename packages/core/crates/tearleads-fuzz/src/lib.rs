@@ -17,6 +17,8 @@ mod client_and_viewmodels;
 #[cfg(test)]
 mod crypto;
 #[cfg(test)]
+mod engine;
+#[cfg(test)]
 mod kani_proofs;
 #[cfg(test)]
 mod keying;

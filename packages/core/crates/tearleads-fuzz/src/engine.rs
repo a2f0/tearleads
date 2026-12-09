@@ -1,0 +1,139 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
+
+use std::collections::BTreeMap;
+
+use tearleads_engine::crdt::document_shape::{DocumentRow, RawFieldValue};
+use tearleads_engine::crdt::{decode_base64, derive_peer_id, encode_base64};
+use tearleads_engine::projectors::helpers::{
+    extract_url_host, is_valid_date_only, is_valid_iana_time_zone, year_month_to_last_day_iso,
+};
+use tearleads_engine::projectors::{
+    ALL_REGISTERED_DOCUMENT_KINDS, extract_document_calendar_projection,
+    extract_document_search_projection, project_document_state,
+};
+
+const SECRET_PASSWORD: &str = "FUZZ_SENTINEL_PASSWORD_9F3A";
+const SECRET_OTP: &str = "FUZZ_SENTINEL_OTP_8C1E";
+const SECRET_CVV: &str = "FUZZ_SENTINEL_CVV_7B2D";
+const SECRET_CARD_NUM: &str = "FUZZ_SENTINEL_PAN_6A4C";
+const SECRET_ENCAP_PK: &str = "FUZZ_SENTINEL_ENCAP_PK_5E9B";
+const SECRET_ENV_ROW_VAL: &str = "FUZZ_SENTINEL_ENV_VAL_4D8A";
+const SECRET_PASS_PROTECTED_VAL: &str = "FUZZ_SENTINEL_PROT_VAL_3C7F";
+
+#[test]
+fn fuzz_peer_id_base64_and_date_helpers_never_panic() {
+    bolero::check!().with_type::<Vec<u8>>().for_each(|bytes| {
+        assert_ne!(derive_peer_id(bytes), 0);
+        let encoded = encode_base64(bytes);
+        assert_eq!(decode_base64(&encoded).unwrap(), *bytes);
+    });
+
+    bolero::check!().with_type::<String>().for_each(|input| {
+        let _ = extract_url_host(input);
+        let _ = is_valid_date_only(input);
+        let _ = is_valid_iana_time_zone(input);
+        if let Some(iso) = year_month_to_last_day_iso(input) {
+            assert!(is_valid_date_only(&iso));
+        }
+    });
+}
+
+#[test]
+fn fuzz_all_26_document_projectors_never_panic_and_redact_secrets() {
+    bolero::check!()
+        .with_type::<(u8, String, Vec<(String, String)>)>()
+        .for_each(|(kind_idx, text, pairs)| {
+            let kind = ALL_REGISTERED_DOCUMENT_KINDS
+                [usize::from(*kind_idx) % ALL_REGISTERED_DOCUMENT_KINDS.len()];
+            let mut raw = BTreeMap::new();
+            for (k, v) in pairs.iter().take(12) {
+                raw.insert(k.clone(), RawFieldValue::String(v.clone()));
+            }
+            let mut rows = Vec::new();
+            match kind {
+                "passcode" => {
+                    raw.insert(
+                        "password".to_owned(),
+                        RawFieldValue::String(SECRET_PASSWORD.to_owned()),
+                    );
+                    raw.insert(
+                        "otp".to_owned(),
+                        RawFieldValue::String(SECRET_OTP.to_owned()),
+                    );
+                    let mut fields = BTreeMap::new();
+                    fields.insert("name".to_owned(), "Secret Attr".to_owned());
+                    fields.insert("value".to_owned(), SECRET_PASS_PROTECTED_VAL.to_owned());
+                    fields.insert("protected".to_owned(), "true".to_owned());
+                    rows.push(DocumentRow {
+                        id: "r-prot".to_owned(),
+                        fields,
+                        created_by: String::new(),
+                        created_at: String::new(),
+                        updated_by: String::new(),
+                        updated_at: String::new(),
+                        updated_by_peer: None,
+                        created_by_peer: None,
+                        field_editors: BTreeMap::new(),
+                    });
+                }
+                "credit_card" => {
+                    raw.insert(
+                        "cardNumber".to_owned(),
+                        RawFieldValue::String(SECRET_CARD_NUM.to_owned()),
+                    );
+                    raw.insert(
+                        "cvvCode".to_owned(),
+                        RawFieldValue::String(SECRET_CVV.to_owned()),
+                    );
+                }
+                "contact" => {
+                    raw.insert(
+                        "encapsulationPublicKey".to_owned(),
+                        RawFieldValue::String(SECRET_ENCAP_PK.to_owned()),
+                    );
+                }
+                "env_file" => {
+                    let mut fields = BTreeMap::new();
+                    fields.insert("key".to_owned(), "SECRET_KEY".to_owned());
+                    fields.insert("value".to_owned(), SECRET_ENV_ROW_VAL.to_owned());
+                    rows.push(DocumentRow {
+                        id: "r-env".to_owned(),
+                        fields,
+                        created_by: String::new(),
+                        created_at: String::new(),
+                        updated_by: String::new(),
+                        updated_at: String::new(),
+                        updated_by_peer: None,
+                        created_by_peer: None,
+                        field_editors: BTreeMap::new(),
+                    });
+                }
+                _ => {}
+            }
+
+            let state = project_document_state(kind, text, &raw, &rows);
+            assert_ne!(state.title, "");
+            if let Some(search) = extract_document_search_projection(&state, &[], &rows) {
+                match kind {
+                    "passcode" => {
+                        assert!(!search.structured_text.contains(SECRET_PASSWORD));
+                        assert!(!search.structured_text.contains(SECRET_OTP));
+                        assert!(!search.structured_text.contains(SECRET_PASS_PROTECTED_VAL));
+                    }
+                    "credit_card" => {
+                        assert!(!search.structured_text.contains(SECRET_CARD_NUM));
+                        assert!(!search.structured_text.contains(SECRET_CVV));
+                    }
+                    "contact" => {
+                        assert!(!search.structured_text.contains(SECRET_ENCAP_PK));
+                    }
+                    "env_file" => {
+                        assert!(!search.structured_text.contains(SECRET_ENV_ROW_VAL));
+                        assert_eq!(search.body_text, "");
+                    }
+                    _ => {}
+                }
+            }
+            let _ = extract_document_calendar_projection(&state, &rows);
+        });
+}

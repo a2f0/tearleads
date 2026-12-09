@@ -4,7 +4,7 @@
 
 use crate::ports::{SqlValue, StoragePort};
 
-use super::{RepoError, exec_sql, opt_text, opt_text_bind, req_text, run_in_savepoint};
+use super::{RepoError, exec_sql, opt_text, opt_text_bind, req_bool, req_text, run_in_savepoint};
 
 /// Summary projection row in `document_projection`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -116,6 +116,148 @@ pub fn upsert_document_projection<S: StoragePort + ?Sized>(
         )?;
         Ok(())
     })
+}
+
+/// Projected contact row in `contact_projection` (`contactClientProjection.ts`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ContactProjectionRecord {
+    /// Local document id.
+    pub local_id: String,
+    /// Optional server document id.
+    pub document_id: Option<String>,
+    /// Optional primary container id.
+    pub container_id: Option<String>,
+    /// Contact first name.
+    pub first_name: String,
+    /// Contact last name.
+    pub last_name: String,
+    /// Contact nickname.
+    pub nickname: String,
+    /// Birthday string (`YYYY-MM-DD` or empty).
+    pub birthday: String,
+    /// Optional linked Tearleads user id.
+    pub user_id: Option<String>,
+    /// Optional base64 ML-KEM encapsulation public key.
+    pub encapsulation_public_key: Option<String>,
+    /// Whether this contact represents the signed-in user.
+    pub is_self: bool,
+    /// ISO-8601 projection timestamp.
+    pub updated_at: String,
+}
+
+/// Deletes a document's summary and text projection rows (`document_projection_text`
+/// and `document_projection`) atomically inside one savepoint.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`].
+pub fn delete_document_projection<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    local_id: &str,
+) -> Result<(), RepoError> {
+    run_in_savepoint(storage, "delete_doc_projection", |tx| {
+        let _ = exec_sql(
+            tx,
+            r#"DELETE FROM "document_projection_text" WHERE local_id = ?1"#,
+            vec![SqlValue::Text(local_id.to_owned())],
+        )?;
+        let _ = exec_sql(
+            tx,
+            r#"DELETE FROM "document_projection" WHERE local_id = ?1"#,
+            vec![SqlValue::Text(local_id.to_owned())],
+        )?;
+        Ok(())
+    })
+}
+
+/// Upserts a projected contact row in `contact_projection`.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`].
+pub fn upsert_contact_projection<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    row: &ContactProjectionRecord,
+) -> Result<(), RepoError> {
+    let _ = exec_sql(
+        storage,
+        r#"INSERT INTO "contact_projection" (
+             local_id, document_id, container_id, first_name, last_name,
+             nickname, birthday, user_id, encapsulation_public_key, is_self, updated_at
+           ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+           ON CONFLICT (local_id) DO UPDATE SET
+             document_id = excluded.document_id,
+             container_id = excluded.container_id,
+             first_name = excluded.first_name,
+             last_name = excluded.last_name,
+             nickname = excluded.nickname,
+             birthday = excluded.birthday,
+             user_id = excluded.user_id,
+             encapsulation_public_key = excluded.encapsulation_public_key,
+             is_self = excluded.is_self,
+             updated_at = excluded.updated_at"#,
+        vec![
+            SqlValue::Text(row.local_id.clone()),
+            opt_text_bind(row.document_id.as_deref()),
+            opt_text_bind(row.container_id.as_deref()),
+            SqlValue::Text(row.first_name.clone()),
+            SqlValue::Text(row.last_name.clone()),
+            SqlValue::Text(row.nickname.clone()),
+            SqlValue::Text(row.birthday.clone()),
+            opt_text_bind(row.user_id.as_deref()),
+            opt_text_bind(row.encapsulation_public_key.as_deref()),
+            SqlValue::Integer(i64::from(row.is_self)),
+            SqlValue::Text(row.updated_at.clone()),
+        ],
+    )?;
+    Ok(())
+}
+
+/// Deletes a `contact_projection` row by `local_id`.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`].
+pub fn delete_contact_projection<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    local_id: &str,
+) -> Result<(), RepoError> {
+    let _ = exec_sql(
+        storage,
+        r#"DELETE FROM "contact_projection" WHERE local_id = ?1"#,
+        vec![SqlValue::Text(local_id.to_owned())],
+    )?;
+    Ok(())
+}
+
+/// Reads a `contact_projection` row by `local_id`, if present.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
+pub fn get_contact_projection<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    local_id: &str,
+) -> Result<Option<ContactProjectionRecord>, RepoError> {
+    let res = exec_sql(
+        storage,
+        r#"SELECT local_id, document_id, container_id, first_name, last_name,
+                  nickname, birthday, user_id, encapsulation_public_key, is_self, updated_at
+           FROM "contact_projection" WHERE local_id = ?1"#,
+        vec![SqlValue::Text(local_id.to_owned())],
+    )?;
+    let Some(row) = res.rows.first() else {
+        return Ok(None);
+    };
+    Ok(Some(ContactProjectionRecord {
+        local_id: req_text(row, "contact_projection", "local_id")?,
+        document_id: opt_text(row, "contact_projection", "document_id")?,
+        container_id: opt_text(row, "contact_projection", "container_id")?,
+        first_name: req_text(row, "contact_projection", "first_name")?,
+        last_name: req_text(row, "contact_projection", "last_name")?,
+        nickname: req_text(row, "contact_projection", "nickname")?,
+        birthday: req_text(row, "contact_projection", "birthday")?,
+        user_id: opt_text(row, "contact_projection", "user_id")?,
+        encapsulation_public_key: opt_text(row, "contact_projection", "encapsulation_public_key")?,
+        is_self: req_bool(row, "contact_projection", "is_self")?,
+        updated_at: req_text(row, "contact_projection", "updated_at")?,
+    }))
 }
 
 /// Lists `document_projection` summaries in a container ordered newest-first
