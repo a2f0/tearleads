@@ -4,6 +4,7 @@ import type {
 } from "./coLocatedRustEngineProtocol";
 import {
   type BlobSlot,
+  computeBytesCrc32,
   encodeRecordFrame,
   encodeStorageKey,
   MAX_BLOB_BYTES,
@@ -40,25 +41,70 @@ interface PackHandles {
 }
 
 const DEFAULT_COMPACT_THRESHOLD_BYTES = 4 * 1024 * 1024;
+const ACTIVE_MAGIC_V2 = new Uint8Array([0x54, 0x4c, 0x42, 0x32]); // "TLB2"
+const ACTIVE_FILE_BYTES = 5;
 
 function readActiveSlot(activeHandle: SyncAccessHandleLike): 0 | 1 {
-  if (activeHandle.getSize() < 1) {
+  const size = activeHandle.getSize();
+  if (size === 0) {
     return 0;
   }
-  const byte = readExact(activeHandle, 1, 0);
-  if (byte === null) {
+  if (size !== ACTIVE_FILE_BYTES) {
+    throw new Error(
+      `Unsupported OPFS SAHPool blob store active marker size (${size} bytes; expected ${ACTIVE_FILE_BYTES}).`,
+    );
+  }
+  const bytes = readExact(activeHandle, ACTIVE_FILE_BYTES, 0);
+  if (bytes === null) {
     throw new Error("OPFS SAHPool blob store short read on blobs.active.");
   }
-  return byte[0] === 1 ? 1 : 0;
+  for (let i = 0; i < ACTIVE_MAGIC_V2.byteLength; i += 1) {
+    if (bytes[i] !== ACTIVE_MAGIC_V2[i]) {
+      throw new Error(
+        "Unsupported OPFS SAHPool blob store format version in blobs.active.",
+      );
+    }
+  }
+  const slot = bytes[4];
+  if (slot !== 0 && slot !== 1) {
+    throw new Error(`Invalid OPFS SAHPool blob active slot value (${slot}).`);
+  }
+  return slot;
 }
 
 function writeActiveSlot(
   activeHandle: SyncAccessHandleLike,
   slot: 0 | 1,
 ): void {
-  writeAll(activeHandle, new Uint8Array([slot]), 0);
-  activeHandle.truncate(1);
+  const buf = new Uint8Array(ACTIVE_FILE_BYTES);
+  buf.set(ACTIVE_MAGIC_V2, 0);
+  buf[4] = slot;
+  writeAll(activeHandle, buf, 0);
+  activeHandle.truncate(ACTIVE_FILE_BYTES);
   activeHandle.flush();
+}
+
+function readAndVerifySlotValue(
+  pack: SyncAccessHandleLike,
+  storageKey: string,
+  slot: BlobSlot,
+  context: string,
+): Uint8Array {
+  if (slot.valueLength === 0) {
+    return new Uint8Array(0);
+  }
+  const data = readExact(pack, slot.valueLength, slot.valueOffset);
+  if (data === null) {
+    throw new Error(
+      `OPFS SAHPool blob store short read ${context} for '${storageKey}'.`,
+    );
+  }
+  if (computeBytesCrc32(data) !== slot.bodyCrc32) {
+    throw new Error(
+      `OPFS SAHPool blob store body CRC-32 checksum mismatch ${context} for '${storageKey}'.`,
+    );
+  }
+  return data;
 }
 
 class OpfsSahPoolBlobPackImpl implements OpfsSahPoolBlobStore {
@@ -106,20 +152,12 @@ class OpfsSahPoolBlobPackImpl implements OpfsSahPoolBlobStore {
     if (!slot) {
       return null;
     }
-    if (slot.valueLength === 0) {
-      return new Uint8Array(0);
-    }
-    const data = readExact(
+    return readAndVerifySlotValue(
       this.packs[this.activeSlot],
-      slot.valueLength,
-      slot.valueOffset,
+      storageKey,
+      slot,
+      "on readBlob",
     );
-    if (data === null) {
-      throw new Error(
-        `OPFS SAHPool blob store short read for '${storageKey}'.`,
-      );
-    }
-    return data;
   }
 
   writeBlob(storageKey: string, bytes: Uint8Array): void {
@@ -130,7 +168,7 @@ class OpfsSahPoolBlobPackImpl implements OpfsSahPoolBlobStore {
       );
     }
     const keyBytes = encodeStorageKey(storageKey);
-    const frame = encodeRecordFrame(OP_PUT, keyBytes, bytes);
+    const { bodyCrc32, frame } = encodeRecordFrame(OP_PUT, keyBytes, bytes);
     const startOffset = this.appendFrameSafely(frame);
     const prev = this.index.get(storageKey);
     if (prev) {
@@ -138,6 +176,7 @@ class OpfsSahPoolBlobPackImpl implements OpfsSahPoolBlobStore {
       this.deadBytes += prev.recordSize;
     }
     this.index.set(storageKey, {
+      bodyCrc32,
       keyBytesLength: keyBytes.byteLength,
       recordSize: frame.byteLength,
       valueLength: bytes.byteLength,
@@ -154,7 +193,7 @@ class OpfsSahPoolBlobPackImpl implements OpfsSahPoolBlobStore {
       return;
     }
     const keyBytes = encodeStorageKey(storageKey);
-    const frame = encodeRecordFrame(OP_DEL, keyBytes, new Uint8Array(0));
+    const { frame } = encodeRecordFrame(OP_DEL, keyBytes, new Uint8Array(0));
     this.appendFrameSafely(frame);
     this.index.delete(storageKey);
     this.liveBytes -= prev.recordSize;
@@ -174,18 +213,20 @@ class OpfsSahPoolBlobPackImpl implements OpfsSahPoolBlobStore {
     try {
       for (const [key, slot] of this.index) {
         const keyBytes = utf8Encoder.encode(key);
-        const valueBytes =
-          slot.valueLength === 0
-            ? new Uint8Array(0)
-            : readExact(sourcePack, slot.valueLength, slot.valueOffset);
-        if (valueBytes === null) {
-          throw new Error(
-            `OPFS SAHPool blob store short read during compaction for '${key}'.`,
-          );
-        }
-        const frame = encodeRecordFrame(OP_PUT, keyBytes, valueBytes);
+        const valueBytes = readAndVerifySlotValue(
+          sourcePack,
+          key,
+          slot,
+          "during compaction",
+        );
+        const { bodyCrc32, frame } = encodeRecordFrame(
+          OP_PUT,
+          keyBytes,
+          valueBytes,
+        );
         writeAll(targetPack, frame, nextCursor);
         nextIndex.set(key, {
+          bodyCrc32,
           keyBytesLength: keyBytes.byteLength,
           recordSize: frame.byteLength,
           valueLength: valueBytes.byteLength,

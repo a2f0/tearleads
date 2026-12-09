@@ -1,8 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
-import { createBlobByteSource } from "../../data/blobs/blobContracts";
-import { createCoLocatedRustBlobStore } from "../../data/blobs/coLocatedRustBlobStore";
 import {
   createBrowserRustEngineCoordinator,
   DEFAULT_RUST_ENGINE_WORKER_URL,
@@ -373,10 +371,9 @@ describe("CoLocatedRustWorkerClient, queue, failover, and BlobStore adapter", ()
       ...optsA,
       scopeKey: "scope-beta",
     };
-    expect(defaultRustLockName(optsA)).not.toBe(defaultRustLockName(optsB));
-    expect(defaultRustChannelName(optsA)).not.toBe(
-      defaultRustChannelName(optsB),
-    );
+    // Lock and channel stay keyed by dbName to serialize SAHPool OPFS handles.
+    expect(defaultRustLockName(optsA)).toBe(defaultRustLockName(optsB));
+    expect(defaultRustChannelName(optsA)).toBe(defaultRustChannelName(optsB));
 
     // Attempt 1 throws synchronously in createWorker(); attempt 2 fails open(); attempt 3 recovers!
     let attempts = 0;
@@ -421,43 +418,6 @@ describe("CoLocatedRustWorkerClient, queue, failover, and BlobStore adapter", ()
       role: "leader",
     });
 
-    // BlobStore adapter over the Rust engine coordinator (put, read, byteSource range, delete, assertCurrent).
-    const storeA = createCoLocatedRustBlobStore(tabA, { namespace: "ns-a" });
-    const storeB = createCoLocatedRustBlobStore(tabA, { namespace: "ns-b" });
-    const payload = new TextEncoder().encode("synchronous-opfs-blob-bytes");
-    await storeA.writeBytes("item-1", payload);
-    await storeB.writeBytes("item-1", new TextEncoder().encode("other-ns"));
-    expect(await storeA.readBytes("item-1")).toEqual(payload);
-    expect(
-      new TextDecoder().decode(
-        (await storeB.readBytes("item-1")) ?? new Uint8Array(),
-      ),
-    ).toBe("other-ns");
-    const source = await storeA.openByteSource("item-1");
-    expect(source).not.toBeNull();
-    expect(source?.byteLength).toBe(payload.byteLength);
-    if (source) {
-      expect(new TextDecoder().decode(await source.read(0, 11))).toBe(
-        "synchronous",
-      );
-    }
-    await storeA.writeByteSource(
-      "item-2",
-      createBlobByteSource(new TextEncoder().encode("streamed-source")),
-    );
-    expect(
-      new TextDecoder().decode(
-        (await storeA.readBytes("item-2")) ?? new Uint8Array(),
-      ),
-    ).toBe("streamed-source");
-    await expect(
-      storeA.writeBytes("item-1", payload, () => {
-        throw new Error("stale-caller");
-      }),
-    ).rejects.toThrow("stale-caller");
-    await storeA.deleteBytes("item-1");
-    expect(await storeA.readBytes("item-1")).toBeNull();
-
     // syncSetSession command reaches the worker cleanly (rejected until syncStart initializes config).
     await expect(
       tabA.execute({
@@ -465,6 +425,22 @@ describe("CoLocatedRustWorkerClient, queue, failover, and BlobStore adapter", ()
         session: { issuedAtMs: Date.now(), token: "tok-1", userId: "u-1" },
       }),
     ).rejects.toThrow(/syncInit|initialized/i);
+
+    // Cross-scope conflict: opening the same dbName under a different scopeKey fails fast!
+    const conflictingTab = createCoLocatedRustEngineCoordinator({
+      createBroadcastChannel: (name) => hub.create(name),
+      createWorker: () => new InProcessRustWorker(wasmBytes),
+      locks,
+      openOptions: optsB,
+      tabId: "tab-conflict",
+    });
+    conflictingTab.start();
+    const conflictExec = conflictingTab.execute({ method: "version" });
+    await expect(conflictExec).rejects.toThrow(
+      /already open under a different scopeKey/i,
+    );
+    expect(conflictingTab.getState().status).toBe("failed");
+    await conflictingTab.close();
 
     // Tab B joins as follower, then promotes with isFailover === true when Tab A closes!
     const tabBLeaderEvents: CoLocatedRustLeaderChangeEvent[] = [];

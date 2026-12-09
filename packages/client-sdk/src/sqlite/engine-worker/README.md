@@ -35,10 +35,10 @@ Dedicated Worker per origin — with zero per-statement SQL `postMessage`, zero
 - [`opfsSahPoolBlobFrame.ts`](opfsSahPoolBlobFrame.ts),
   [`opfsSahPoolBlobPack.ts`](opfsSahPoolBlobPack.ts), &
   [`opfsSahPoolBlobStore.ts`](opfsSahPoolBlobStore.ts): synchronous, crash-safe
-  dual-pack OPFS `FileSystemSyncAccessHandle` encrypted blob store scoped by
-  SHA-256 `scopeKey` digest, with per-record IEEE CRC-32 integrity validation,
-  torn-tail recovery, fail-closed mid-file corruption rejection, and best-effort
-  atomic compaction.
+  versioned (`TLB2`) dual-pack OPFS `FileSystemSyncAccessHandle` encrypted blob
+  store scoped by SHA-256 `scopeKey` digest, with O(metadata) open-time header
+  CRC-32 verification, read/compaction body CRC-32 verification, torn-tail
+  recovery, fail-closed corruption rejection, and best-effort atomic compaction.
 - [`coLocatedSqliteWasmBackend.ts`](coLocatedSqliteWasmBackend.ts) &
   [`engineWorkerEntrypoint.ts`](engineWorkerEntrypoint.ts): self-contained
   Dedicated Worker bundle entrypoint (`/engine-worker.js`) uniting
@@ -50,7 +50,8 @@ Dedicated Worker per origin — with zero per-statement SQL `postMessage`, zero
   [`coLocatedRustCoordinatorTypes.ts`](coLocatedRustCoordinatorTypes.ts), &
   [`coLocatedRustEngineCoordinator.ts`](coLocatedRustEngineCoordinator.ts):
   explicit `status`-tagged multi-tab Web Locks + `BroadcastChannel` coordinator
-  scoped by `(dbName, scopeKey)` with leader-failover notifications (`onLeaderChange`)
+  serialized by `dbName` (matching `opfs-sahpool` SQLite isolation) with
+  cross-scope conflict rejection, leader-failover notifications (`onLeaderChange`),
   and channel-boundary rejection of forged lifecycle commands.
 - [`browserRustEngineCoordinator.ts`](browserRustEngineCoordinator.ts) &
   [`coLocatedRustBlobStore.ts`](../../data/blobs/coLocatedRustBlobStore.ts):

@@ -11,12 +11,19 @@ export interface CreateCoLocatedRustBlobStoreOptions {
   /**
    * Optional logical namespace prefixing storage keys inside the worker's
    * synchronous OPFS `FileSystemSyncAccessHandle` dual-pack store so multiple
-   * SDK namespaces never collide.
+   * SDK namespaces never collide with each other or un-namespaced keys.
    */
   readonly namespace?: string;
 }
 
 function toBlobBytes(bytes: Uint8Array): BlobBytes {
+  if (
+    bytes.buffer instanceof ArrayBuffer &&
+    bytes.byteOffset === 0 &&
+    bytes.byteLength === bytes.buffer.byteLength
+  ) {
+    return new Uint8Array(bytes.buffer);
+  }
   const copy = new Uint8Array(bytes.byteLength);
   copy.set(bytes);
   return copy;
@@ -30,9 +37,9 @@ function qualifyStorageKey(
     throw new Error("Blob storageKey must not be empty.");
   }
   if (!namespace || namespace.length === 0) {
-    return storageKey;
+    return `r/${storageKey}`;
   }
-  return `${encodeURIComponent(namespace)}/${storageKey}`;
+  return `n/${encodeURIComponent(namespace)}/${storageKey}`;
 }
 
 /**
@@ -41,6 +48,10 @@ function qualifyStorageKey(
  * Dedicated Worker over its v2 AES-256-GCM encrypted `FileSystemSyncAccessHandle`
  * dual-pack store — eliminating main-thread async OPFS `FileSystemWritableFileStream`
  * I/O (including on WebKit/WKWebView).
+ *
+ * Note: `openByteSource` and `writeByteSource` currently buffer the full blob
+ * across the worker boundary (`readBlob` / `writeBlob`) until ranged worker
+ * streaming lands; returned buffers avoid an extra copy when transferred whole.
  */
 export function createCoLocatedRustBlobStore(
   coordinator: Pick<CoLocatedRustEngineCoordinator, "execute">,

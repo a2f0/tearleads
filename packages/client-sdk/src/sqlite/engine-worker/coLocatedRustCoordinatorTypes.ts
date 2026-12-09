@@ -13,11 +13,32 @@ import type {
 
 export const DEFAULT_RUST_COMMAND_TIMEOUT_MS = 15_000;
 export const DEFAULT_RUST_RETRY_BASE_DELAY_MS = 250;
-export const MAX_RUST_RETRY_DELAY_MS = 4_000;
+const MAX_RUST_RETRY_DELAY_MS = 4_000;
+
+export function computeRustRetryDelayMs(
+  baseDelayMs: number,
+  attempt: number,
+): number {
+  return Math.min(
+    baseDelayMs * 2 ** Math.max(0, attempt - 1),
+    MAX_RUST_RETRY_DELAY_MS,
+  );
+}
 
 export interface CoLocatedRustLeaderRef {
   readonly leaderId: string;
   readonly epoch: number;
+}
+
+export function hasRustLeaderChanged(
+  previous: CoLocatedRustLeaderRef | null,
+  leaderId: string,
+  epoch: number,
+): boolean {
+  return (
+    previous !== null &&
+    (previous.leaderId !== leaderId || previous.epoch !== epoch)
+  );
 }
 
 export interface CoLocatedRustLeaderChangeEvent {

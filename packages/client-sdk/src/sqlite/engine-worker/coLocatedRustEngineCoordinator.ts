@@ -3,9 +3,10 @@ import {
   type CoLocatedRustEngineCoordinator,
   type CoLocatedRustLeaderRef,
   type CreateCoLocatedRustEngineCoordinatorOptions,
+  computeRustRetryDelayMs,
   DEFAULT_RUST_COMMAND_TIMEOUT_MS,
   DEFAULT_RUST_RETRY_BASE_DELAY_MS,
-  MAX_RUST_RETRY_DELAY_MS,
+  hasRustLeaderChanged,
 } from "./coLocatedRustCoordinatorTypes";
 import {
   CoLocatedRustCommandQueue,
@@ -109,7 +110,8 @@ class CoLocatedRustEngineCoordinatorImpl
         onLeaderClosing: (leaderId, epoch) =>
           this.onLeaderClosing(leaderId, epoch),
         onLeaderPing: () => this.onLeaderPing(),
-        onLeaderReady: (leaderId, epoch) => this.onLeaderReady(leaderId, epoch),
+        onLeaderReady: (leaderId, epoch, scopeKey) =>
+          this.onLeaderReady(leaderId, epoch, scopeKey),
         onSyncStatus: (_leaderId, epoch, status) =>
           this.onRemoteSyncStatus(epoch, status),
       },
@@ -181,23 +183,15 @@ class CoLocatedRustEngineCoordinatorImpl
   }
 
   close(): Promise<void> {
-    if (this.closePromise) {
-      return this.closePromise;
-    }
-    this.closePromise = this.performClose();
+    this.closePromise ??= this.performClose();
     return this.closePromise;
   }
 
   private async performClose(): Promise<void> {
-    if (this.state.status === "closed") {
-      return;
-    }
-    const wasLeader = this.state.status === "leader";
-    if (wasLeader) {
+    if (this.state.status === "closed") return;
+    if (this.state.status === "leader") {
       this.dispatchEvent({ type: "BEGIN_CLOSE" });
-      if (this.workerClient.hasWorker()) {
-        await this.workerClient.stop(false);
-      }
+      if (this.workerClient.hasWorker()) await this.workerClient.stop(false);
     }
     this.dispatchEvent({ type: "CLOSE" });
     this.crossTab.close();
@@ -215,9 +209,7 @@ class CoLocatedRustEngineCoordinatorImpl
   }
 
   private broadcastAndEmitInvalidation(sliceKeys: ReadonlyArray<string>): void {
-    if (sliceKeys.length === 0) {
-      return;
-    }
+    if (sliceKeys.length === 0) return;
     this.options.onInvalidateSlices?.(sliceKeys);
     if (this.state.status === "leader") {
       this.crossTab.post({
@@ -256,12 +248,24 @@ class CoLocatedRustEngineCoordinatorImpl
       this.crossTab.post({
         epoch: this.state.epoch,
         leaderId: this.tabId,
+        scopeKey: this.options.openOptions.scopeKey,
         type: "leader-ready",
       });
     }
   }
 
-  private onLeaderReady(leaderId: string, leaderEpoch: number): void {
+  private onLeaderReady(
+    leaderId: string,
+    leaderEpoch: number,
+    scopeKey: string,
+  ): void {
+    if (scopeKey !== this.options.openOptions.scopeKey) {
+      this.dispatchEvent({
+        reason: `Database "${this.options.openOptions.dbName}" is already open under a different scopeKey.`,
+        type: "SCOPE_CONFLICT",
+      });
+      return;
+    }
     const previousLeader = this.lastKnownLeader;
     this.dispatchEvent({
       latestRevision: 0,
@@ -269,14 +273,11 @@ class CoLocatedRustEngineCoordinatorImpl
       leaderId,
       type: "LEADER_ANNOUNCED",
     });
-    const leaderChanged =
-      previousLeader === null ||
-      previousLeader.leaderId !== leaderId ||
-      previousLeader.epoch !== leaderEpoch;
     if (
       this.state.status === "follower" &&
       this.state.leaderId === leaderId &&
-      leaderChanged
+      (previousLeader === null ||
+        hasRustLeaderChanged(previousLeader, leaderId, leaderEpoch))
     ) {
       this.emitLeaderChange("follower", leaderEpoch, leaderId);
     }
@@ -293,31 +294,32 @@ class CoLocatedRustEngineCoordinatorImpl
     }
   }
 
+  private isStaleFollowerEpoch(epoch: number): boolean {
+    return this.state.status === "follower" && epoch < this.state.leaderEpoch;
+  }
+
   private onRemoteInvalidation(
     epoch: number,
     sliceKeys: ReadonlyArray<string>,
   ): void {
-    if (this.state.status === "follower" && epoch < this.state.leaderEpoch) {
-      return;
+    if (!this.isStaleFollowerEpoch(epoch)) {
+      this.options.onInvalidateSlices?.(sliceKeys);
     }
-    this.options.onInvalidateSlices?.(sliceKeys);
   }
 
   private onRemoteSyncStatus(
     epoch: number,
     status: EngineWasmSyncStatus,
   ): void {
-    if (this.state.status === "follower" && epoch < this.state.leaderEpoch) {
-      return;
+    if (!this.isStaleFollowerEpoch(epoch)) {
+      this.options.onSyncStatus?.(status);
     }
-    this.options.onSyncStatus?.(status);
   }
 
   private onDatabaseDeleted(epoch: number): void {
-    if (this.state.status === "follower" && epoch < this.state.leaderEpoch) {
-      return;
+    if (!this.isStaleFollowerEpoch(epoch)) {
+      this.dispatchEvent({ leaderEpoch: epoch, type: "DATABASE_DELETED" });
     }
-    this.dispatchEvent({ leaderEpoch: epoch, type: "DATABASE_DELETED" });
   }
 
   private onForwardedCommand(
@@ -325,28 +327,24 @@ class CoLocatedRustEngineCoordinatorImpl
     senderId: string,
     command: CoLocatedRustEngineCommand,
   ): void {
-    if (this.state.status !== "leader") {
-      return;
-    }
+    if (this.state.status !== "leader") return;
     void this.executeOnLeader(command).then(
-      (payload) => {
+      (payload) =>
         this.crossTab.post({
           ok: true,
           payload,
           requestId,
           targetId: senderId,
           type: "reply",
-        });
-      },
-      (error: unknown) => {
+        }),
+      (error: unknown) =>
         this.crossTab.post({
           error: describeRustCoordinatorError(error),
           ok: false,
           requestId,
           targetId: senderId,
           type: "reply",
-        });
-      },
+        }),
     );
   }
 
@@ -417,6 +415,7 @@ class CoLocatedRustEngineCoordinatorImpl
         this.crossTab.post({
           epoch,
           leaderId: this.tabId,
+          scopeKey: this.options.openOptions.scopeKey,
           type: "leader-ready",
         });
         this.emitLeaderChange("leader", epoch, this.tabId);
@@ -434,16 +433,15 @@ class CoLocatedRustEngineCoordinatorImpl
 
   private scheduleRetry(epoch: number, attempt: number): void {
     this.cancelRetry();
-    const delayMs = Math.min(
-      this.retryBaseDelayMs * 2 ** Math.max(0, attempt - 1),
-      MAX_RUST_RETRY_DELAY_MS,
+    this.retryTimerId = setTimeout(
+      () => {
+        this.retryTimerId = null;
+        if (this.state.status === "failed" && this.state.epoch === epoch) {
+          this.retry();
+        }
+      },
+      computeRustRetryDelayMs(this.retryBaseDelayMs, attempt),
     );
-    this.retryTimerId = setTimeout(() => {
-      this.retryTimerId = null;
-      if (this.state.status === "failed" && this.state.epoch === epoch) {
-        this.retry();
-      }
-    }, delayMs);
   }
 
   private cancelRetry(): void {
@@ -458,10 +456,11 @@ class CoLocatedRustEngineCoordinatorImpl
     epoch: number,
     leaderId: string,
   ): void {
-    const isFailover =
-      this.lastKnownLeader !== null &&
-      (this.lastKnownLeader.leaderId !== leaderId ||
-        this.lastKnownLeader.epoch !== epoch);
+    const isFailover = hasRustLeaderChanged(
+      this.lastKnownLeader,
+      leaderId,
+      epoch,
+    );
     this.lastKnownLeader = { epoch, leaderId };
     try {
       this.options.onLeaderChange?.({ epoch, isFailover, leaderId, role });

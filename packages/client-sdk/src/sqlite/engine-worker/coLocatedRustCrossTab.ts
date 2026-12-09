@@ -14,6 +14,7 @@ export type CoLocatedRustCrossTabMessage =
       readonly type: "leader-ready";
       readonly leaderId: string;
       readonly epoch: number;
+      readonly scopeKey: string;
     }
   | {
       readonly type: "leader-closing";
@@ -92,13 +93,15 @@ export function dirtySlicesForRustCommand(
 export function defaultRustChannelName(
   openOptions: CoLocatedEngineOpenOptions,
 ): string {
-  return `tearleads-rust-engine:${encodeURIComponent(openOptions.dbName)}:${encodeURIComponent(openOptions.scopeKey)}`;
+  return `tearleads-rust-engine:${encodeURIComponent(openOptions.dbName)}`;
 }
 
 export function defaultRustLockName(
   openOptions: CoLocatedEngineOpenOptions,
 ): string {
-  return `tearleads-rust-engine-lock:${encodeURIComponent(openOptions.dbName)}:${encodeURIComponent(openOptions.scopeKey)}`;
+  // Key the exclusive leader lock by dbName to match SAHPool's per-dbName OPFS
+  // directory so two tabs can never contend on the same SQLite handles.
+  return `tearleads-rust-engine-lock:${encodeURIComponent(openOptions.dbName)}`;
 }
 
 export function validateRustCoordinatorOpenOptions(
@@ -158,6 +161,11 @@ function isRustCrossTabMessage(
     case "leader-ping":
       return typeof prop(data, "senderId") === "string";
     case "leader-ready":
+      return (
+        typeof prop(data, "leaderId") === "string" &&
+        typeof prop(data, "epoch") === "number" &&
+        typeof prop(data, "scopeKey") === "string"
+      );
     case "leader-closing":
     case "database-deleted":
       return (
@@ -212,7 +220,11 @@ function isRustCrossTabMessage(
 
 export interface CoLocatedRustCrossTabHandlers {
   readonly onLeaderPing: () => void;
-  readonly onLeaderReady: (leaderId: string, epoch: number) => void;
+  readonly onLeaderReady: (
+    leaderId: string,
+    epoch: number,
+    scopeKey: string,
+  ) => void;
   readonly onLeaderClosing: (leaderId: string, epoch: number) => void;
   readonly onDatabaseDeleted: (leaderId: string, epoch: number) => void;
   readonly onForwardedCommand: (
@@ -388,7 +400,11 @@ export class CoLocatedRustCrossTabChannel {
         this.handlers.onLeaderPing();
         return;
       case "leader-ready":
-        this.handlers.onLeaderReady(message.leaderId, message.epoch);
+        this.handlers.onLeaderReady(
+          message.leaderId,
+          message.epoch,
+          message.scopeKey,
+        );
         return;
       case "leader-closing":
         this.handlers.onLeaderClosing(message.leaderId, message.epoch);

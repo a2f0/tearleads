@@ -15,6 +15,7 @@ export interface BlobSlot {
   readonly keyBytesLength: number;
   readonly valueOffset: number;
   readonly valueLength: number;
+  readonly bodyCrc32: number;
   readonly recordSize: number;
 }
 
@@ -23,6 +24,7 @@ export interface ParsedPackRecord {
   readonly key: string;
   readonly keyLen: number;
   readonly valLen: number;
+  readonly bodyCrc32: number;
   readonly recordSize: number;
 }
 
@@ -33,10 +35,11 @@ type PackRecordScanOutcome =
 
 export const OP_PUT = 1;
 export const OP_DEL = 2;
-const MAGIC_HEADER = 0x544c4250; // "TLBP"
+const MAGIC_HEADER_V1 = 0x544c4250; // "TLBP" (pre-CRC legacy)
+const MAGIC_HEADER_V2 = 0x544c4232; // "TLB2" (v2 with split header/body CRC-32)
 const MAGIC_TAIL = 0x50424c54; // "PBLT"
-// 4 magic + 1 op + 4 keyLen + 4 valLen + 4 crc32
-export const RECORD_HEADER_BYTES = 17;
+// 4 magic + 1 op + 4 keyLen + 4 valLen + 4 headerCrc32 + 4 bodyCrc32
+export const RECORD_HEADER_BYTES = 21;
 const RECORD_TAIL_BYTES = 4;
 const MAX_KEY_BYTES = 1024;
 export const MAX_BLOB_BYTES = 256 * 1024 * 1024;
@@ -65,18 +68,21 @@ function updateCrc32(crc: number, bytes: Uint8Array): number {
   return state >>> 0;
 }
 
-function computeRecordCrc32(
+function computeHeaderCrc32(
   metaBytes: Uint8Array,
   keyBytes: Uint8Array,
-  valueBytes: Uint8Array,
 ): number {
   let crc = 0xffffffff;
   crc = updateCrc32(crc, metaBytes);
   crc = updateCrc32(crc, keyBytes);
-  if (valueBytes.byteLength > 0) {
-    crc = updateCrc32(crc, valueBytes);
-  }
   return (crc ^ 0xffffffff) >>> 0;
+}
+
+export function computeBytesCrc32(bytes: Uint8Array): number {
+  if (bytes.byteLength === 0) {
+    return 0;
+  }
+  return (updateCrc32(0xffffffff, bytes) ^ 0xffffffff) >>> 0;
 }
 
 export function readExact(
@@ -119,7 +125,7 @@ export function encodeRecordFrame(
   op: typeof OP_PUT | typeof OP_DEL,
   keyBytes: Uint8Array,
   valueBytes: Uint8Array,
-): Uint8Array {
+): { readonly frame: Uint8Array; readonly bodyCrc32: number } {
   const total =
     RECORD_HEADER_BYTES +
     keyBytes.byteLength +
@@ -127,18 +133,20 @@ export function encodeRecordFrame(
     RECORD_TAIL_BYTES;
   const frame = new Uint8Array(total);
   const view = new DataView(frame.buffer, frame.byteOffset, frame.byteLength);
-  view.setUint32(0, MAGIC_HEADER, false);
+  view.setUint32(0, MAGIC_HEADER_V2, false);
   view.setUint8(4, op);
   view.setUint32(5, keyBytes.byteLength, false);
   view.setUint32(9, valueBytes.byteLength, false);
-  const crc = computeRecordCrc32(frame.subarray(4, 13), keyBytes, valueBytes);
-  view.setUint32(13, crc, false);
+  const headerCrc32 = computeHeaderCrc32(frame.subarray(4, 13), keyBytes);
+  const bodyCrc32 = computeBytesCrc32(valueBytes);
+  view.setUint32(13, headerCrc32, false);
+  view.setUint32(17, bodyCrc32, false);
   frame.set(keyBytes, RECORD_HEADER_BYTES);
   if (valueBytes.byteLength > 0) {
     frame.set(valueBytes, RECORD_HEADER_BYTES + keyBytes.byteLength);
   }
   view.setUint32(total - RECORD_TAIL_BYTES, MAGIC_TAIL, false);
-  return frame;
+  return { bodyCrc32, frame };
 }
 
 function isAllZeroRemainder(
@@ -162,36 +170,12 @@ function isAllZeroRemainder(
   return true;
 }
 
-function verifyBodyCrc(
-  pack: SyncAccessHandleLike,
-  metaBytes: Uint8Array,
-  keyBytes: Uint8Array,
-  valOffset: number,
-  valLen: number,
-  expectedCrc: number,
-): "ok" | "short-read" | "crc-mismatch" {
-  let crc = 0xffffffff;
-  crc = updateCrc32(crc, metaBytes);
-  crc = updateCrc32(crc, keyBytes);
-  const chunkSize = 256 * 1024;
-  for (let remaining = valLen, pos = valOffset; remaining > 0; ) {
-    const len = Math.min(chunkSize, remaining);
-    const chunk = readExact(pack, len, pos);
-    if (!chunk) {
-      return "short-read";
-    }
-    crc = updateCrc32(crc, chunk);
-    pos += len;
-    remaining -= len;
-  }
-  return (crc ^ 0xffffffff) >>> 0 === expectedCrc ? "ok" : "crc-mismatch";
-}
-
 interface DecodedRecordHeader {
   readonly op: typeof OP_PUT | typeof OP_DEL;
   readonly keyLen: number;
   readonly valLen: number;
-  readonly expectedCrc: number;
+  readonly headerCrc32: number;
+  readonly bodyCrc32: number;
   readonly recordSize: number;
   readonly metaBytes: Uint8Array;
 }
@@ -207,6 +191,12 @@ function classifyInvalidMagic(
   offset: number,
   totalSize: number,
 ): HeaderScanOutcome {
+  if (magic === MAGIC_HEADER_V1) {
+    return {
+      kind: "corrupt",
+      reason: "unsupported OPFS blob pack format version (v1 TLBP)",
+    };
+  }
   if (magic === 0) {
     const zeroTail = isAllZeroRemainder(pack, offset, totalSize);
     if (zeroTail === null) {
@@ -237,7 +227,7 @@ function parseRecordHeader(
     header.byteLength,
   );
   const magic = view.getUint32(0, false);
-  if (magic !== MAGIC_HEADER) {
+  if (magic !== MAGIC_HEADER_V2) {
     return classifyInvalidMagic(pack, magic, offset, totalSize);
   }
   const op = view.getUint8(4);
@@ -258,7 +248,8 @@ function parseRecordHeader(
   }
   return {
     header: {
-      expectedCrc: view.getUint32(13, false),
+      bodyCrc32: view.getUint32(17, false),
+      headerCrc32: view.getUint32(13, false),
       keyLen,
       metaBytes: header.subarray(4, 13),
       op: typedOp,
@@ -269,7 +260,7 @@ function parseRecordHeader(
   };
 }
 
-function verifyRecordBodyAndKey(
+function verifyRecordMetadataAndKey(
   pack: SyncAccessHandleLike,
   offset: number,
   totalSize: number,
@@ -293,24 +284,17 @@ function verifyRecordBodyAndKey(
   if (!keyBytes) {
     return { kind: "corrupt", reason: "short read while scanning key" };
   }
-  const crcCheck = verifyBodyCrc(
-    pack,
-    hdr.metaBytes,
-    keyBytes,
-    offset + RECORD_HEADER_BYTES + hdr.keyLen,
-    hdr.valLen,
-    hdr.expectedCrc,
-  );
-  if (crcCheck === "short-read") {
-    return { kind: "corrupt", reason: "short read while verifying record CRC" };
-  }
-  if (crcCheck === "crc-mismatch") {
-    return { kind: "corrupt", reason: "record CRC-32 checksum mismatch" };
+  if (computeHeaderCrc32(hdr.metaBytes, keyBytes) !== hdr.headerCrc32) {
+    return {
+      kind: "corrupt",
+      reason: "record header CRC-32 checksum mismatch",
+    };
   }
   try {
     return {
       kind: "record",
       record: {
+        bodyCrc32: hdr.bodyCrc32,
         key: utf8Decoder.decode(keyBytes),
         keyLen: hdr.keyLen,
         op: hdr.op,
@@ -332,9 +316,19 @@ function inspectSinglePackRecord(
   if (headerOutcome.kind !== "header") {
     return headerOutcome;
   }
-  return verifyRecordBodyAndKey(pack, offset, totalSize, headerOutcome.header);
+  return verifyRecordMetadataAndKey(
+    pack,
+    offset,
+    totalSize,
+    headerOutcome.header,
+  );
 }
 
+/**
+ * Scans record headers, keys, header CRC-32s, and tail markers without reading
+ * blob payloads on open (O(metadata) boot); blob body CRC-32s are verified on
+ * `readBlob` and `compact`. Truncates only incomplete torn tails at EOF.
+ */
 export function scanPackIntoIndex(
   pack: SyncAccessHandleLike,
   index: Map<string, BlobSlot>,
@@ -367,6 +361,7 @@ export function scanPackIntoIndex(
     }
     if (rec.op === OP_PUT) {
       index.set(rec.key, {
+        bodyCrc32: rec.bodyCrc32,
         keyBytesLength: rec.keyLen,
         recordSize: rec.recordSize,
         valueLength: rec.valLen,
