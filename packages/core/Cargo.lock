@@ -2387,6 +2387,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "tearleads-engine-wasm"
+version = "0.1.0"
+dependencies = [
+ "loro",
+ "serde_json",
+ "tearleads-client",
+ "tearleads-core",
+ "tearleads-engine",
+ "tearleads-sqlite",
+ "zeroize",
+]
+
+[[package]]
 name = "tearleads-ffi"
 version = "0.1.0"
 dependencies = [

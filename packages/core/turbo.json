@@ -8,7 +8,10 @@
         "$TURBO_ROOT$/.mise.toml",
         "$TURBO_ROOT$/mise.lock"
       ],
-      "env": ["TEARLEADS_WASM_MAX_GZIP_BYTES"],
+      "env": [
+        "TEARLEADS_ENGINE_WASM_MAX_GZIP_BYTES",
+        "TEARLEADS_WASM_MAX_GZIP_BYTES"
+      ],
       "passThroughEnv": [
         "CARGO_HOME",
         "CARGO_TARGET_DIR",

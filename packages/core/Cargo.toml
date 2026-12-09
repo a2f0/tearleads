@@ -6,6 +6,7 @@ members = [
   "crates/tearleads-client",
   "crates/tearleads-viewmodels",
   "crates/tearleads-engine",
+  "crates/tearleads-engine-wasm",
   "crates/tearleads-wasm",
   "crates/tearleads-ffi",
   "crates/tearleads-sqlite",

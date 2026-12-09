@@ -106,7 +106,7 @@ jobs:
       - name: Build @tearleads/core WASM
         if: steps.decide.outputs.publish == 'true'
         run: |
-          rustup target add wasm32-unknown-unknown
+          rustup target add wasm32-unknown-unknown wasm32-wasip1
           bun run --cwd packages/core build
 
       # Installs the packed package outside the workspace and imports,

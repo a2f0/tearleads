@@ -1,0 +1,395 @@
+import {
+  decodeBase64,
+  decodeUtf8,
+  encodeBase64,
+  encodeUtf8,
+  executeHostBlobJson,
+  executeHostSqlJson,
+} from "./engineWasmCodec";
+import {
+  decodeBackupInspectResult,
+  decodeBackupRestoreResult,
+  decodeCalendarItems,
+  decodeContainers,
+  decodeDocuments,
+  decodeMigrateResult,
+  decodeReadDocumentResult,
+  decodeSaveDocumentResult,
+  decodeStringArray,
+  decodeVersionInfo,
+  reqNumber,
+  reqString,
+  unwrapEnvelope,
+} from "./engineWasmDecoders";
+import {
+  assertAllowedImports,
+  bindEngineExports,
+  createWasiImports,
+  defaultFillRandom,
+} from "./engineWasmImports";
+import {
+  type EngineWasmHostState,
+  INITIAL_ENGINE_WASM_HOST_STATE,
+  type TearleadsEngineWasmExports,
+  transitionEngineWasmHostState,
+} from "./engineWasmState";
+import type {
+  CreateEngineWasmHostOptions,
+  EngineWasmBackupExportOptions,
+  EngineWasmBackupExportResult,
+  EngineWasmBackupInspectResult,
+  EngineWasmBackupRestoreOptions,
+  EngineWasmBackupRestoreResult,
+  EngineWasmCalendarItem,
+  EngineWasmContainerInput,
+  EngineWasmContainerSummary,
+  EngineWasmDocumentSummary,
+  EngineWasmHost,
+  EngineWasmMigrateResult,
+  EngineWasmReadDocumentResult,
+  EngineWasmSaveDocumentInput,
+  EngineWasmSaveDocumentResult,
+  EngineWasmVersionInfo,
+} from "./engineWasmTypes";
+
+export type {
+  EngineWasmBindScalar,
+  EngineWasmBlobStore,
+  EngineWasmSqliteDatabase,
+} from "./engineWasmCodec";
+export type {
+  EngineWasmHostEvent,
+  EngineWasmHostState,
+  TearleadsEngineWasmExports,
+} from "./engineWasmState";
+export {
+  INITIAL_ENGINE_WASM_HOST_STATE,
+  transitionEngineWasmHostState,
+} from "./engineWasmState";
+export type {
+  CreateEngineWasmHostOptions,
+  EngineWasmAttachmentInput,
+  EngineWasmBackupExportOptions,
+  EngineWasmBackupExportResult,
+  EngineWasmBackupInspectResult,
+  EngineWasmBackupRestoreOptions,
+  EngineWasmBackupRestoreResult,
+  EngineWasmCalendarItem,
+  EngineWasmContainerInput,
+  EngineWasmContainerSummary,
+  EngineWasmDocumentSummary,
+  EngineWasmHost,
+  EngineWasmMigrateResult,
+  EngineWasmReadDocumentResult,
+  EngineWasmSaveDocumentInput,
+  EngineWasmSaveDocumentResult,
+  EngineWasmVersionInfo,
+} from "./engineWasmTypes";
+
+class EngineWasmHostImpl implements EngineWasmHost {
+  private readonly nowMs: () => number;
+  private readonly fillRandom: (dest: Uint8Array) => void;
+  private hostState: EngineWasmHostState = INITIAL_ENGINE_WASM_HOST_STATE;
+  private lastHostLen = 0;
+
+  constructor(private readonly options: CreateEngineWasmHostOptions) {
+    const compiled =
+      options.wasmModule instanceof WebAssembly.Module
+        ? options.wasmModule
+        : new WebAssembly.Module(options.wasmModule);
+    assertAllowedImports(compiled);
+    this.nowMs = options.nowMs ?? (() => Date.now());
+    this.fillRandom = options.fillRandomBytes ?? defaultFillRandom;
+
+    const instance = new WebAssembly.Instance(compiled, this.buildImports());
+    this.hostState = transitionEngineWasmHostState(this.hostState, {
+      exports: bindEngineExports(instance),
+      type: "INITIALIZED",
+    });
+  }
+
+  get state(): EngineWasmHostState {
+    return this.hostState;
+  }
+
+  version(): EngineWasmVersionInfo {
+    return decodeVersionInfo(this.callJson("version", {}));
+  }
+
+  migrateSchema(): EngineWasmMigrateResult {
+    return decodeMigrateResult(this.callJson("migrateSchema", {}));
+  }
+
+  upsertContainer(params: EngineWasmContainerInput): { readonly id: string } {
+    const res = this.callJson("upsertContainer", { ...params });
+    return { id: reqString(res, "id", "upsertContainer") };
+  }
+
+  listContainers(
+    organizationId?: string,
+  ): ReadonlyArray<EngineWasmContainerSummary> {
+    return decodeContainers(
+      this.callJson(
+        "listContainers",
+        organizationId !== undefined ? { organizationId } : {},
+      ),
+    );
+  }
+
+  saveDocument(
+    params: EngineWasmSaveDocumentInput,
+  ): EngineWasmSaveDocumentResult {
+    return decodeSaveDocumentResult(
+      this.callJson("saveDocument", { ...params }),
+    );
+  }
+
+  readDocument(localId: string): EngineWasmReadDocumentResult {
+    return decodeReadDocumentResult(this.callJson("readDocument", { localId }));
+  }
+
+  listDocuments(containerId: string): ReadonlyArray<EngineWasmDocumentSummary> {
+    return decodeDocuments(this.callJson("listDocuments", { containerId }));
+  }
+
+  searchDocuments(query: string, limit?: number): ReadonlyArray<string> {
+    const res = this.callJson("searchDocuments", {
+      query,
+      ...(limit !== undefined ? { limit } : {}),
+    });
+    return decodeStringArray(res, "localIds", "searchDocuments");
+  }
+
+  queryCalendar(
+    startDate: string,
+    endDate: string,
+  ): ReadonlyArray<EngineWasmCalendarItem> {
+    return decodeCalendarItems(
+      this.callJson("queryCalendar", { endDate, startDate }),
+    );
+  }
+
+  writeBlob(
+    storageKey: string,
+    bytes: Uint8Array,
+  ): { readonly byteLength: number } {
+    const res = this.callJson("writeBlob", {
+      dataBase64: encodeBase64(bytes),
+      storageKey,
+    });
+    return { byteLength: reqNumber(res, "byteLength", "writeBlob") };
+  }
+
+  exportBackup(
+    exportOpts: EngineWasmBackupExportOptions = {},
+  ): EngineWasmBackupExportResult {
+    const raw = this.callJson("exportBackup", { ...exportOpts });
+    return {
+      blobBytes: reqNumber(raw, "blobBytes", "exportBackup"),
+      blobCount: reqNumber(raw, "blobCount", "exportBackup"),
+      bytes: decodeBase64(reqString(raw, "archiveBase64", "exportBackup")),
+      fileName: reqString(raw, "fileName", "exportBackup"),
+      rowCount: reqNumber(raw, "rowCount", "exportBackup"),
+      tableCount: reqNumber(raw, "tableCount", "exportBackup"),
+    };
+  }
+
+  inspectBackup(
+    archiveBytes: Uint8Array,
+    password?: string,
+  ): EngineWasmBackupInspectResult {
+    return decodeBackupInspectResult(
+      this.callJson("inspectBackup", {
+        archiveBase64: encodeBase64(archiveBytes),
+        ...(password !== undefined ? { password } : {}),
+      }),
+    );
+  }
+
+  restoreBackup(
+    archiveBytes: Uint8Array,
+    restoreOpts: EngineWasmBackupRestoreOptions = {},
+  ): EngineWasmBackupRestoreResult {
+    return decodeBackupRestoreResult(
+      this.callJson("restoreBackup", {
+        archiveBase64: encodeBase64(archiveBytes),
+        ...restoreOpts,
+      }),
+    );
+  }
+
+  dispose(): void {
+    this.lastHostLen = 0;
+    if (this.hostState.status === "ready") {
+      try {
+        new Uint8Array(this.hostState.exports.memory.buffer).fill(0);
+      } catch {
+        // Best-effort zeroize if linear memory is already detached.
+      }
+    }
+    this.hostState = transitionEngineWasmHostState(this.hostState, {
+      type: "DISPOSE",
+    });
+  }
+
+  private getExports(): TearleadsEngineWasmExports {
+    if (this.hostState.status !== "ready") {
+      throw new Error(
+        `EngineWasmHost is not ready (status: ${this.hostState.status})`,
+      );
+    }
+    return this.hostState.exports;
+  }
+
+  private writeBufferToWasm(bytes: Uint8Array): number {
+    const exp = this.getExports();
+    this.lastHostLen = bytes.byteLength;
+    if (bytes.byteLength === 0) {
+      return 0;
+    }
+    const ptr = exp.tearleads_engine_alloc(bytes.byteLength) >>> 0;
+    if (ptr === 0) {
+      this.lastHostLen = 0;
+      throw new Error(
+        `tearleads-engine-wasm failed to allocate ${bytes.byteLength} host bytes`,
+      );
+    }
+    new Uint8Array(exp.memory.buffer, ptr, bytes.byteLength).set(bytes);
+    return ptr;
+  }
+
+  private readWasmSlice(ptr: number, len: number): Uint8Array {
+    if (ptr === 0 || len === 0) {
+      return new Uint8Array(0);
+    }
+    const exp = this.getExports();
+    return new Uint8Array(exp.memory.buffer, ptr >>> 0, len >>> 0).slice();
+  }
+
+  private fillRandomSlice(dstPtr: number, dstLen: number): boolean {
+    try {
+      if (dstLen > 0) {
+        const exp = this.getExports();
+        const view = new Uint8Array(
+          exp.memory.buffer,
+          dstPtr >>> 0,
+          dstLen >>> 0,
+        );
+        this.fillRandom(view);
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  private handleHostJsonOp(
+    reqPtr: number,
+    reqLen: number,
+    exec: (req: Uint8Array) => Uint8Array,
+  ): number {
+    const req = this.readWasmSlice(reqPtr, reqLen);
+    let resp: Uint8Array | null = null;
+    try {
+      resp = exec(req);
+      return this.writeBufferToWasm(resp);
+    } finally {
+      req.fill(0);
+      resp?.fill(0);
+    }
+  }
+
+  private buildImports(): WebAssembly.Imports {
+    return {
+      tearleads_host: {
+        host_blob_op: (reqPtr: number, reqLen: number): number =>
+          this.handleHostJsonOp(reqPtr, reqLen, (req) =>
+            executeHostBlobJson(this.options.blobs, req),
+          ),
+        host_last_len: (): number => {
+          const len = this.lastHostLen >>> 0;
+          this.lastHostLen = 0;
+          return len;
+        },
+        host_now_ms: (): number => this.nowMs(),
+        host_random_bytes: (dstPtr: number, dstLen: number): number =>
+          this.fillRandomSlice(dstPtr, dstLen) ? 0 : 1,
+        host_sql_exec: (reqPtr: number, reqLen: number): number =>
+          this.handleHostJsonOp(reqPtr, reqLen, (req) =>
+            executeHostSqlJson(this.options.database, req),
+          ),
+      },
+      wasi_snapshot_preview1: createWasiImports({
+        fillRandomSlice: (dstPtr, dstLen) =>
+          this.fillRandomSlice(dstPtr, dstLen),
+        getMemory: () => this.getExports().memory,
+        nowMs: this.nowMs,
+      }),
+    };
+  }
+
+  private invokeWasmRaw(
+    exp: TearleadsEngineWasmExports,
+    reqBytes: Uint8Array,
+  ): Uint8Array {
+    const reqLen = reqBytes.byteLength;
+    const reqPtr = exp.tearleads_engine_alloc(reqLen) >>> 0;
+    if (reqPtr === 0) {
+      throw new Error(
+        `tearleads-engine-wasm failed to allocate ${reqLen} request bytes`,
+      );
+    }
+    try {
+      new Uint8Array(exp.memory.buffer, reqPtr, reqLen).set(reqBytes);
+    } catch (copyError) {
+      exp.tearleads_engine_free(reqPtr, reqLen);
+      throw copyError;
+    }
+    let respPtr: number;
+    let respLen: number;
+    try {
+      respPtr = exp.tearleads_engine_call(reqPtr, reqLen) >>> 0;
+      respLen = exp.tearleads_engine_result_len() >>> 0;
+    } catch (trapError: unknown) {
+      this.dispose();
+      throw trapError;
+    }
+    try {
+      return respPtr === 0 || respLen === 0
+        ? new Uint8Array(0)
+        : new Uint8Array(exp.memory.buffer, respPtr, respLen).slice();
+    } finally {
+      if (respPtr !== 0 && respLen > 0) {
+        exp.tearleads_engine_free(respPtr, respLen);
+      }
+    }
+  }
+
+  private callJson(
+    method: string,
+    params: Record<string, unknown>,
+  ): Record<string, unknown> {
+    const exp = this.getExports();
+    const reqBytes = encodeUtf8(JSON.stringify({ method, params }));
+    let respBytes: Uint8Array | null = null;
+    try {
+      respBytes = this.invokeWasmRaw(exp, reqBytes);
+      const parsed: unknown = JSON.parse(decodeUtf8(respBytes));
+      return unwrapEnvelope(parsed);
+    } finally {
+      reqBytes.fill(0);
+      respBytes?.fill(0);
+    }
+  }
+}
+
+/**
+ * Instantiates `tearleads_engine_wasm.wasm` synchronously inside a browser
+ * Dedicated Worker (or Bun test host) over a co-located SQLite database and
+ * synchronous blob store.
+ */
+export function createEngineWasmHost(
+  options: CreateEngineWasmHostOptions,
+): EngineWasmHost {
+  return new EngineWasmHostImpl(options);
+}

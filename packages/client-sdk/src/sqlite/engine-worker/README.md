@@ -19,6 +19,13 @@ the shipped `app-web` Dedicated Worker entry point.
 - [`coLocatedEngineWorker.ts`](coLocatedEngineWorker.ts): worker-side host
   driving `@tearleads/core` storage sessions over an injected
   `CoLocatedDatabaseBackend`.
+- [`coLocatedRustEngineProtocol.ts`](coLocatedRustEngineProtocol.ts): coarse
+  command/response protocol and explicit `status`-tagged lifecycle state
+  machine for the compiled Rust `tearleads-engine-wasm` Dedicated Worker host.
+- [`coLocatedRustEngineWorker.ts`](coLocatedRustEngineWorker.ts): worker-side
+  host co-locating `@tearleads/core/engine-wasm` (Loro CRDT, 74-table schema,
+  26 projectors, FTS5, and `.tbu` v19 backup/restore) directly with
+  `sqlite3.wasm` (`opfs-sahpool` + ChaCha20) and synchronous blob storage.
 - [`engineWorkerLeaderMachine.ts`](engineWorkerLeaderMachine.ts): explicit
   `status`-tagged multi-tab leader/follower state machine.
 - [`coLocatedWorkerClient.ts`](coLocatedWorkerClient.ts): leader RPC client for

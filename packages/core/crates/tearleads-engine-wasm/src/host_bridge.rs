@@ -1,0 +1,166 @@
+//! Pure-Rust host callback seam adapting [`EngineHostCallbacks`] into
+//! `tearleads_client::ports::{StoragePort, ClockPort, RngPort}` and
+//! `tearleads_engine::blobs::BlobStorePort` with zero `unsafe`.
+
+use serde_json::Value;
+use tearleads_client::ports::{
+    ClockPort, PortError, RngPort, SqlQuery, SqlQueryResult, StoragePort,
+};
+use tearleads_core::keying::base64::decode_canonical_base64;
+use tearleads_engine::blobs::{BlobError, BlobStorePort};
+use zeroize::Zeroize as _;
+
+use crate::sql_codec::{
+    decode_blob_response, decode_sql_response, encode_blob_request, encode_sql_request,
+};
+
+/// Synchronous host callbacks provided by either the `wasm32` Dedicated Worker
+/// JS glue (`wasm_abi.rs`) or native Rust test harnesses (`tests.rs`).
+///
+/// Uses `&self` so `HostStoragePort`, `HostBlobStore`, and `HostRng` can be
+/// borrowed simultaneously by pipelines such as `export_local_backup` and
+/// `restore_local_backup` without borrow-checker conflicts.
+pub trait EngineHostCallbacks {
+    /// Executes one SQL statement + bindings JSON request and returns JSON result bytes.
+    fn sql_exec(&self, request_json: &[u8]) -> Vec<u8>;
+
+    /// Executes one synchronous blob operation JSON request and returns JSON result bytes.
+    fn blob_op(&self, request_json: &[u8]) -> Vec<u8>;
+
+    /// Returns current UTC Unix epoch time in milliseconds.
+    fn now_ms(&self) -> u64;
+
+    /// Fills `dst` with cryptographically strong random bytes.
+    ///
+    /// # Errors
+    /// Returns [`PortError::Crypto`] if the host CSPRNG fails.
+    fn fill_random(&self, dst: &mut [u8]) -> Result<(), PortError>;
+}
+
+/// [`StoragePort`] backed by synchronous [`EngineHostCallbacks::sql_exec`].
+#[derive(Debug)]
+pub(crate) struct HostStoragePort<'a, H: EngineHostCallbacks> {
+    host: &'a H,
+}
+
+impl<'a, H: EngineHostCallbacks> HostStoragePort<'a, H> {
+    pub(crate) const fn new(host: &'a H) -> Self {
+        Self { host }
+    }
+}
+
+impl<H: EngineHostCallbacks> StoragePort for HostStoragePort<'_, H> {
+    fn exec(&mut self, query: &SqlQuery) -> Result<SqlQueryResult, PortError> {
+        let mut req = encode_sql_request(query)?;
+        let mut resp = self.host.sql_exec(&req);
+        req.zeroize();
+        let decoded = decode_sql_response(&resp);
+        resp.zeroize();
+        decoded
+    }
+}
+
+/// [`BlobStorePort`] backed by synchronous [`EngineHostCallbacks::blob_op`].
+#[derive(Debug)]
+pub(crate) struct HostBlobStore<'a, H: EngineHostCallbacks> {
+    host: &'a H,
+}
+
+impl<'a, H: EngineHostCallbacks> HostBlobStore<'a, H> {
+    pub(crate) const fn new(host: &'a H) -> Self {
+        Self { host }
+    }
+}
+
+impl<H: EngineHostCallbacks> BlobStorePort for HostBlobStore<'_, H> {
+    fn read_blob(&mut self, storage_key: &str) -> Result<Option<Vec<u8>>, BlobError> {
+        let mut req = encode_blob_request("read", Some(storage_key), None)?;
+        let mut resp = self.host.blob_op(&req);
+        req.zeroize();
+        let obj = decode_blob_response(&resp);
+        resp.zeroize();
+        let obj = obj?;
+        match obj.get("data") {
+            None | Some(Value::Null) => Ok(None),
+            Some(Value::String(b64)) => decode_canonical_base64(b64)
+                .map(Some)
+                .ok_or_else(|| BlobError::Io("host blob data was not canonical base64".to_owned())),
+            Some(_) => Err(BlobError::Io(
+                "host blob read response 'data' must be null or base64 string".to_owned(),
+            )),
+        }
+    }
+
+    fn write_blob(&mut self, storage_key: &str, bytes: &[u8]) -> Result<(), BlobError> {
+        let mut req = encode_blob_request("write", Some(storage_key), Some(bytes))?;
+        let mut resp = self.host.blob_op(&req);
+        req.zeroize();
+        let decoded = decode_blob_response(&resp);
+        resp.zeroize();
+        let _ = decoded?;
+        Ok(())
+    }
+
+    fn delete_blob(&mut self, storage_key: &str) -> Result<(), BlobError> {
+        let mut req = encode_blob_request("delete", Some(storage_key), None)?;
+        let mut resp = self.host.blob_op(&req);
+        req.zeroize();
+        let decoded = decode_blob_response(&resp);
+        resp.zeroize();
+        let _ = decoded?;
+        Ok(())
+    }
+}
+
+/// Snapshot UTC [`ClockPort`] captured from [`EngineHostCallbacks::now_ms`].
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct FixedClock(pub(crate) u64);
+
+impl ClockPort for FixedClock {
+    fn now_ms(&self) -> u64 {
+        self.0
+    }
+}
+
+/// [`RngPort`] backed by [`EngineHostCallbacks::fill_random`].
+#[derive(Debug)]
+pub(crate) struct HostRng<'a, H: EngineHostCallbacks> {
+    host: &'a H,
+}
+
+impl<'a, H: EngineHostCallbacks> HostRng<'a, H> {
+    pub(crate) const fn new(host: &'a H) -> Self {
+        Self { host }
+    }
+}
+
+impl<H: EngineHostCallbacks> RngPort for HostRng<'_, H> {
+    fn fill_bytes(&mut self, dst: &mut [u8]) -> Result<(), PortError> {
+        self.host.fill_random(dst)
+    }
+}
+
+/// Formats `ms` since Unix epoch into ISO-8601 `YYYY-MM-DDTHH:MM:SS.mmmZ`
+/// using pure integer civil-from-days arithmetic (no external crate or `unsafe`).
+#[must_use]
+pub(crate) fn format_epoch_ms_iso(ms: u64) -> String {
+    let total_secs = ms / 1000;
+    let millis = ms % 1000;
+    let days = i64::try_from(total_secs / 86_400).unwrap_or(0);
+    let secs_of_day = total_secs % 86_400;
+    let hour = secs_of_day / 3_600;
+    let minute = (secs_of_day % 3_600) / 60;
+    let second = secs_of_day % 60;
+
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = u64::try_from(z - era * 146_097).unwrap_or(0);
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = i64::try_from(yoe).unwrap_or(0) + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = if month <= 2 { y + 1 } else { y };
+    format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}.{millis:03}Z")
+}
