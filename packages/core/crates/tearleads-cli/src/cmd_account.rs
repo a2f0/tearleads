@@ -191,31 +191,62 @@ fn format_container_tree(containers: &[ContainerRecord]) -> Vec<String> {
             name_a.cmp(name_b).then_with(|| a.id.cmp(&b.id))
         });
     }
+    let mut visited = BTreeSet::new();
     let mut lines = Vec::new();
-    render_subtree(&by_parent, None, 0, &mut lines);
+    render_subtree(&by_parent, None, 0, &mut visited, &mut lines);
+
+    // Any containers still unvisited participate in parent cycles (A -> B -> A or A -> A);
+    // render them deterministically as roots rather than silently dropping them.
+    let mut remaining: Vec<&ContainerRecord> = containers
+        .iter()
+        .filter(|c| !visited.contains(c.id.as_str()))
+        .collect();
+    remaining.sort_by(|a, b| {
+        let name_a = a.display_name.as_deref().unwrap_or("");
+        let name_b = b.display_name.as_deref().unwrap_or("");
+        name_a.cmp(name_b).then_with(|| a.id.cmp(&b.id))
+    });
+    for node in remaining {
+        if visited.insert(node.id.as_str()) {
+            render_single_node(&by_parent, node, 0, &mut visited, &mut lines);
+        }
+    }
     lines
 }
 
-fn render_subtree(
-    by_parent: &BTreeMap<Option<&str>, Vec<&ContainerRecord>>,
-    parent: Option<&str>,
+fn render_subtree<'a>(
+    by_parent: &BTreeMap<Option<&'a str>, Vec<&'a ContainerRecord>>,
+    parent: Option<&'a str>,
     depth: usize,
+    visited: &mut BTreeSet<&'a str>,
     lines: &mut Vec<String>,
 ) {
     let Some(children) = by_parent.get(&parent) else {
         return;
     };
-    let indent = "  ".repeat(depth);
     for child in children {
-        let label = child
-            .display_name
-            .as_deref()
-            .filter(|s| !s.trim().is_empty())
-            .or(child.system_slot.as_deref())
-            .unwrap_or("/");
-        lines.push(format!("{indent}{label}  ({})", child.id));
-        if depth < 64 {
-            render_subtree(by_parent, Some(child.id.as_str()), depth + 1, lines);
+        if visited.insert(child.id.as_str()) {
+            render_single_node(by_parent, child, depth, visited, lines);
         }
+    }
+}
+
+fn render_single_node<'a>(
+    by_parent: &BTreeMap<Option<&'a str>, Vec<&'a ContainerRecord>>,
+    node: &'a ContainerRecord,
+    depth: usize,
+    visited: &mut BTreeSet<&'a str>,
+    lines: &mut Vec<String>,
+) {
+    let indent = "  ".repeat(depth);
+    let label = node
+        .display_name
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+        .or(node.system_slot.as_deref())
+        .unwrap_or("/");
+    lines.push(format!("{indent}{label}  ({})", node.id));
+    if depth < 64 {
+        render_subtree(by_parent, Some(node.id.as_str()), depth + 1, visited, lines);
     }
 }

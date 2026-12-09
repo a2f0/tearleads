@@ -3,6 +3,7 @@
 //! that always revokes its session token on exit.
 
 use std::fmt::{self, Write as _};
+use std::io::Read;
 use std::path::PathBuf;
 
 use tearleads_client::ports::{ClockPort, HttpPort};
@@ -278,10 +279,79 @@ where
     result
 }
 
-/// Short 12-character fingerprint prefix for concise human output.
+/// Maximum single-line secret size accepted from stdin (`read_secret`, 4 KiB).
+pub(crate) const MAX_SECRET_BYTES: usize = 4096;
+
+/// Reads all UTF-8 bytes from `reader` up to `max_bytes` (refusing larger inputs
+/// before allocating unbounded memory).
+pub(crate) fn read_bounded_utf8<R: Read>(reader: R, max_bytes: usize) -> Result<String, CliError> {
+    let cap = u64::try_from(max_bytes).unwrap_or(u64::MAX);
+    let mut raw = Vec::new();
+    let _ = reader.take(cap.saturating_add(1)).read_to_end(&mut raw)?;
+    if raw.len() > max_bytes {
+        return Err(CliError::Runtime(format!(
+            "stdin input exceeds maximum supported size ({max_bytes} bytes)"
+        )));
+    }
+    String::from_utf8(raw)
+        .map_err(|err| CliError::Runtime(format!("stdin input is not valid UTF-8: {err}")))
+}
+
+/// Reads a single secret line from `reader` directly into a pre-allocated
+/// [`Zeroizing`] byte buffer up to `max_bytes` without intermediate `BufReader`
+/// buffering or heap reallocation copies.
+pub(crate) fn read_bounded_secret<R: Read>(
+    mut reader: R,
+    max_bytes: usize,
+) -> Result<Zeroizing<String>, CliError> {
+    let mut buf = Zeroizing::new(Vec::with_capacity(max_bytes.min(512)));
+    let mut byte = [0_u8; 1];
+    let mut saw_any = false;
+    loop {
+        match reader.read(&mut byte) {
+            Ok(0) => break,
+            Ok(_) => {
+                saw_any = true;
+                if byte[0] == b'\n' {
+                    break;
+                }
+                if buf.len() >= max_bytes {
+                    return Err(CliError::Runtime(format!(
+                        "secret input exceeds maximum supported size ({max_bytes} bytes)"
+                    )));
+                }
+                buf.push(byte[0]);
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(err) => return Err(CliError::Io(err)),
+        }
+    }
+    if !saw_any {
+        return Err(CliError::Runtime(
+            "unexpected end of input while reading secret".to_owned(),
+        ));
+    }
+    if buf.last() == Some(&b'\r') {
+        let _ = buf.pop();
+    }
+    let text = String::from_utf8(std::mem::take(&mut *buf))
+        .map_err(|_| CliError::Runtime("secret input is not valid UTF-8".to_owned()))?;
+    Ok(Zeroizing::new(text))
+}
+
+/// Formats any [`CliError`] for terminal stderr output by escaping control
+/// characters and Unicode bidirectional overrides from untrusted sources
+/// (such as API error messages or archive manifest fields).
 #[must_use]
-pub(crate) fn short_fingerprint(fp: &str) -> &str {
-    fp.get(..12).unwrap_or(fp)
+pub(crate) fn format_cli_error(err: &CliError) -> String {
+    printable(&err.to_string())
+}
+
+/// Short 12-character fingerprint prefix for concise human output (always safe
+/// on arbitrary UTF-8 strings, including untrusted archive metadata).
+#[must_use]
+pub(crate) fn short_fingerprint(fp: &str) -> String {
+    fp.chars().take(12).collect()
 }
 
 /// Escapes terminal control characters and Unicode bidirectional overrides
@@ -335,6 +405,10 @@ pub(crate) fn format_bytes(bytes: u64) -> String {
 
 /// Safe RAII Unix terminal echo guard over `rustix::termios` (zero `unsafe`,
 /// zero subprocess spawning) restoring the original `Termios` on drop.
+///
+/// Note: because this crate enforces `unsafe_code = "forbid"` and `panic = "abort"`,
+/// interrupting an interactive secret prompt with `SIGINT`/`SIGTERM` bypasses `Drop`;
+/// run `stty sane` (or `stty echo`) if a terminal is left with echo disabled.
 #[cfg(unix)]
 #[derive(Debug)]
 pub(crate) struct EchoOffGuard {

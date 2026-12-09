@@ -14,6 +14,7 @@ const FLAG_FORCE: u8 = 1 << 3;
 const FLAG_INSPECT: u8 = 1 << 4;
 const FLAG_HELP: u8 = 1 << 5;
 const FLAG_VERSION: u8 = 1 << 6;
+const FLAG_ENV_SET: u8 = 1 << 7;
 
 struct FlagValues {
     global: GlobalOptions,
@@ -116,6 +117,7 @@ fn collect_flags_and_positionals(args: &[String]) -> Result<FlagValues, CliError
                 let raw = take_value(args, &mut idx, "--env")?;
                 out.global.target =
                     TargetName::parse(&raw).map_err(|e| CliError::Usage(e.to_string()))?;
+                out.bits |= FLAG_ENV_SET;
             }
             "--identity" => out.global.identity = Some(take_value(args, &mut idx, "--identity")?),
             "--api-url" => {
@@ -126,7 +128,7 @@ fn collect_flags_and_positionals(args: &[String]) -> Result<FlagValues, CliError
             }
             "--org" => out.global.org = Some(take_value(args, &mut idx, "--org")?),
             "--label" => out.label = Some(take_value(args, &mut idx, "--label")?),
-            other if other.starts_with('-') => {
+            other if other.starts_with('-') && other != "-" => {
                 return Err(CliError::Usage(format!("unknown flag '{other}'")));
             }
             _ => out.positionals.push(arg.clone()),

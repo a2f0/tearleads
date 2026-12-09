@@ -389,6 +389,24 @@ fn vfs_renders_env_file_rows_safely_and_filters_invalid_keys()
     assert!(!rendered.contains("fileName"));
     assert!(!rendered.contains("injected"));
     assert!(!rendered.contains("starts-with-digit"));
+
+    // An `env_file` with no rows and only `fileName` falls back to its raw text body.
+    let mut text_only_fields = BTreeMap::new();
+    text_only_fields.insert("fileName".to_owned(), Some("fallback.env".to_owned()));
+    seed_structured_doc(
+        &mut acct,
+        "doc-env-text",
+        "ctr-ops",
+        "env_file",
+        "RAW_LINE=1\n",
+        &text_only_fields,
+        &[],
+    )?;
+    let (db2, blobs2) = acct.split_mut();
+    assert_eq!(
+        String::from_utf8(vfs_read_file(db2, blobs2, "/Ops/fallback.env")?)?,
+        "RAW_LINE=1\n"
+    );
     acct.close_now();
     Ok(())
 }

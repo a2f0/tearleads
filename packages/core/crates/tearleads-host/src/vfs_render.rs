@@ -220,7 +220,10 @@ fn render_env_bytes(
         }
         return out.into_bytes();
     }
-    if fields.is_empty() {
+    let has_kv_fields = fields
+        .keys()
+        .any(|k| !(kind == "env_file" && k == "fileName"));
+    if !has_kv_fields {
         return text.as_bytes().to_vec();
     }
     let mut out = String::new();

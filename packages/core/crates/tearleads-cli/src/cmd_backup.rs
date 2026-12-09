@@ -240,12 +240,12 @@ fn confirm_restore_overwrite<I: CliIo>(
 ) -> Result<(), CliError> {
     let mismatch = backup_fp.is_some_and(|fp| fp != target_fp);
     if mismatch {
-        let src_short = backup_fp.map_or("unknown", short_fingerprint);
+        let src_short = backup_fp.map_or_else(|| "unknown".to_owned(), short_fingerprint);
         let dst_short = short_fingerprint(target_fp);
         if !force {
-            return Err(CliError::Runtime(format!(
+            return Err(CliError::Runtime(printable(&format!(
                 "backup belongs to identity {src_short}, not {dst_short}; pass --force to restore it into this identity's local store anyway"
-            )));
+            ))));
         }
         io.write_stderr_line(&printable(&format!(
             "Warning: restoring backup from identity {src_short} into {dst_short} (--force)."
