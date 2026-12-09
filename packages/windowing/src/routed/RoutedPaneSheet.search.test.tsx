@@ -302,6 +302,21 @@ test("the raised launcher tracks iOS Safari scroll without double-counting offse
   expect(sheet.style.getPropertyValue("--routed-sheet-available-height")).toBe(
     "314px",
   );
+
+  // When a minimal VisualViewport omits `pageTop`, fall back to `offsetTop`.
+  act(() => {
+    setScrollY(0);
+    paneRect = new DOMRect(0, 0, 375, 549);
+    viewport.pageTop = undefined;
+    viewport.offsetTop = 40;
+    viewport.dispatchEvent(new Event("scroll"));
+  });
+  expect(sheet.style.getPropertyValue("--routed-sheet-keyboard-inset")).toBe(
+    "195px",
+  );
+  expect(sheet.style.getPropertyValue("--routed-sheet-available-height")).toBe(
+    "314px",
+  );
 });
 
 test("the raised launcher clears stale keyboard inset when its container resizes", () => {

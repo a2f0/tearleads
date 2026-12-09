@@ -18,10 +18,11 @@ function sameArea(a: SheetKeyboardArea | null, b: SheetKeyboardArea | null) {
 // keeps the layout viewport when the keyboard opens (iOS Safari, Chrome for
 // Android) only shrinks the visual viewport, so the keyboard covers the bottom
 // of the pane. Client rects are measured from the layout viewport (shifted by
-// `-window.scrollY`). In the Visual Viewport spec, `pageTop` is the visual
-// viewport's top in document coordinates, so `pageTop - window.scrollY` puts it
-// in the same coordinate frame as `rect` without double-counting iOS Safari's
-// `offsetTop` (which tracks `scrollY` alongside `rect`).
+// `-window.scrollY`). In spec-compliant browsers `pageTop - window.scrollY`
+// equals `offsetTop`, so this only changes behavior on iOS Safari — where
+// `offsetTop` tracks `scrollY` alongside `rect` (which would double-count the
+// scroll offset) and `Math.max(0, ...)` absorbs iOS's sub-pixel rounding
+// mismatch (e.g. `pageTop: 63.5` vs `scrollY: 64`) and transient scroll lag.
 function measureSheetKeyboardArea(
   sheet: HTMLElement,
 ): SheetKeyboardArea | null {

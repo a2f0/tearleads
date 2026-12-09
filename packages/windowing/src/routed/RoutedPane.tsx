@@ -123,7 +123,12 @@ export interface RoutedPaneProps {
   renderAboveTaskbar?:
     | ((state: { keyboardVisible: boolean }) => ReactNode)
     | undefined;
-  /** Native keyboard state, for a WebView whose resizing hides it. */
+  /**
+   * Native keyboard state for a WebView that resizes its viewport above the
+   * software keyboard (hiding the shrink from `visualViewport`). When set, the
+   * raised launcher sheet sizes to the resized pane via CSS instead of applying
+   * `visualViewport` insets.
+   */
   subscribeKeyboardVisibility?: SubscribeKeyboardVisibility | undefined;
   /** The taskbar's start-aligned slot, such as a pane label or switcher. */
   taskbarStart?: ReactNode;

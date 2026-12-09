@@ -236,6 +236,8 @@ test("keeps tracking the keyboard when iOS Safari shrinks innerHeight on scroll"
     viewport.restore();
     if (originalInnerHeight) {
       Object.defineProperty(window, "innerHeight", originalInnerHeight);
+    } else {
+      Reflect.deleteProperty(window, "innerHeight");
     }
     if (originalClientHeight) {
       Object.defineProperty(
