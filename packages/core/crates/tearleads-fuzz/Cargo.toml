@@ -13,6 +13,7 @@ bolero.workspace = true
 serde_json.workspace = true
 tearleads-client = { path = "../tearleads-client" }
 tearleads-core = { path = "../tearleads-core" }
+tearleads-engine = { path = "../tearleads-engine" }
 tearleads-ffi = { path = "../tearleads-ffi" }
 tearleads-proto = { path = "../tearleads-proto" }
 tearleads-viewmodels = { path = "../tearleads-viewmodels" }

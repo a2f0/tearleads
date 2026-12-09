@@ -3,7 +3,11 @@
 all-features = true
 
 [advisories]
-ignore = []
+ignore = [
+  # Informational unmaintained advisory pulled only on no-atomic targets via
+  # `loro-internal -> postcard -> heapless` (not compiled on x86_64/aarch64/wasm32).
+  { id = "RUSTSEC-2023-0089", reason = "Transitive no-atomic polyfill in loro -> postcard -> heapless; unused on supported targets." },
+]
 
 [licenses]
 allow = [
@@ -11,6 +15,8 @@ allow = [
   "Apache-2.0 WITH LLVM-exception",
   "BSD-2-Clause",
   "BSD-3-Clause",
+  # Boost Software License 1.0 (OSI/FSF permissive) used by `xxhash-rust` inside `loro-internal`.
+  "BSL-1.0",
   "CC0-1.0",
   "ISC",
   "MIT",
