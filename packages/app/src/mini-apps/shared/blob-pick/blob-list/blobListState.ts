@@ -187,6 +187,26 @@ export function reconcileBlobInfoListState(
   };
 }
 
+// Use storageKey as the stable UI identity when unique in the current page so a
+// pending blob row/tile does not unmount and flash its thumbnail or drop focus
+// when sync assigns its blobId (changing blob.key from `storage:<storageKey>`
+// to `blob:<blobId>`). Fall back to `blob.key` if two rows share a storageKey.
+export function createBlobRowKeyResolver(
+  rows: ReadonlyArray<BlobInfo>,
+): (blob: BlobInfo) => string {
+  const counts = new Map<string, number>();
+  for (const row of rows) {
+    counts.set(row.storageKey, (counts.get(row.storageKey) ?? 0) + 1);
+  }
+  return (blob) =>
+    counts.get(blob.storageKey) === 1 ? `storage:${blob.storageKey}` : blob.key;
+}
+
+interface SettledBlobInfoListState {
+  list: BlobInfoListState;
+  settledQueryKey: string | null;
+}
+
 function useBlobInfoList(params: {
   limit: number;
   loadBlobInfo: (query?: BlobInfoInput | undefined) => Promise<BlobInfoList>;
@@ -195,20 +215,36 @@ function useBlobInfoList(params: {
   sort: BlobInfoSort;
 }) {
   const { limit, loadBlobInfo, offset, query, sort } = params;
-  const [state, setState] = useState<BlobInfoListState>({
-    error: null,
-    isLoading: false,
-    offset: 0,
-    rows: [],
-    totalCount: 0,
+  const [state, setState] = useState<SettledBlobInfoListState>({
+    list: {
+      error: null,
+      isLoading: false,
+      offset: 0,
+      rows: [],
+      totalCount: 0,
+    },
+    settledQueryKey: null,
   });
+  const requestKey = [
+    query,
+    sort.key,
+    sort.direction,
+    String(offset),
+    String(limit),
+  ].join(BLOB_BROWSER_RESET_KEY_SEPARATOR);
 
   useEffect(() => {
     let cancelled = false;
     setState((current) =>
-      current.error === null && (current.rows.length > 0 || current.isLoading)
+      current.list.error === null &&
+      (current.list.rows.length > 0 ||
+        current.settledQueryKey === requestKey ||
+        current.list.isLoading)
         ? current
-        : { ...current, error: null, isLoading: true },
+        : {
+            list: { ...current.list, error: null, isLoading: true },
+            settledQueryKey: current.settledQueryKey,
+          },
     );
 
     void loadBlobInfo({
@@ -219,23 +255,30 @@ function useBlobInfoList(params: {
     })
       .then((result) => {
         if (!cancelled) {
-          setState((current) =>
-            reconcileBlobInfoListState(current, {
+          setState((current) => {
+            const nextList = reconcileBlobInfoListState(current.list, {
               offset,
               rows: result.rows,
               totalCount: result.totalCount,
-            }),
-          );
+            });
+            return nextList === current.list &&
+              current.settledQueryKey === requestKey
+              ? current
+              : { list: nextList, settledQueryKey: requestKey };
+          });
         }
       })
       .catch((error: unknown) => {
         if (!cancelled) {
           setState({
-            error: unknownErrorMessage(error),
-            isLoading: false,
-            offset,
-            rows: [],
-            totalCount: 0,
+            list: {
+              error: unknownErrorMessage(error),
+              isLoading: false,
+              offset,
+              rows: [],
+              totalCount: 0,
+            },
+            settledQueryKey: null,
           });
         }
       });
@@ -243,9 +286,30 @@ function useBlobInfoList(params: {
     return () => {
       cancelled = true;
     };
-  }, [limit, loadBlobInfo, offset, query, sort]);
+  }, [limit, loadBlobInfo, offset, query, requestKey, sort]);
 
-  return state;
+  return state.list;
+}
+
+function findSelectedBlobRow(
+  rows: ReadonlyArray<BlobInfo>,
+  selected: BlobInfo,
+): BlobInfo | undefined {
+  const exact = rows.find((blob) => blob.key === selected.key);
+  if (exact || selected.blobId !== null) {
+    return exact;
+  }
+  let storageMatch: BlobInfo | undefined;
+  for (const row of rows) {
+    if (row.storageKey !== selected.storageKey) {
+      continue;
+    }
+    if (storageMatch !== undefined) {
+      return undefined;
+    }
+    storageMatch = row;
+  }
+  return storageMatch;
 }
 
 function matchesRouteTarget(blob: BlobInfo, route: BlobBrowserRoute): boolean {
@@ -275,10 +339,7 @@ function getSelectedBlob(params: {
     case "dismissed":
       return null;
     case "selected":
-      return (
-        params.rows.find((blob) => blob.key === selection.blob.key) ??
-        selection.blob
-      );
+      return findSelectedBlobRow(params.rows, selection.blob) ?? selection.blob;
     case "following-route":
       // The list is the default screen; only open the detail screen when the
       // route deep-links to a specific blob. Do not fall back to the first row,

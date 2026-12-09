@@ -26,8 +26,6 @@ import {
 } from "./ExplorerBlobBrowserSections";
 import { useBlobBrowserContextMenu } from "./useBlobBrowserContextMenu";
 
-type BlobBrowserData = ReturnType<typeof useBlobBrowserData>;
-
 // The Explorer shows a per-blob sync badge in the list's sync column; the shared
 // table computes the sync state and defers this host-specific rendering.
 function renderExplorerSyncCell(
@@ -54,18 +52,26 @@ interface ExplorerBlobBrowserPanelProps {
 }
 
 // Browse mode: view blob metadata/preview, and right-click (or long-press) a row
-// to download the blob's local bytes.
+// to download the blob's local bytes. Owns `useBlobBrowserData` so pick mode
+// does not run a duplicate hidden blob-list query behind `BlobPickSurface`.
 function BlobBrowserBrowseScreen(params: {
   blobStore: BlobStore;
-  containerNamesById: ReadonlyMap<string, string>;
-  data: BlobBrowserData;
+  loadBlobInfo: ExplorerBlobInfoLoader;
+  nodes: ReadonlyArray<ContainerNode>;
   online: boolean;
   organizationNamesById?: ReadonlyMap<string, string> | undefined;
   openDocumentInfoRoute: (localId: string, containerId: string) => void;
-  previewRefreshTrigger?: unknown;
+  route: BlobBrowserRoute;
   selectDocumentProjection: (documentId: string, containerId: string) => void;
 }) {
-  const { data } = params;
+  const data = useBlobBrowserData({
+    loadBlobInfo: params.loadBlobInfo,
+    route: params.route,
+  });
+  const containerNamesById = useMemo(
+    () => getContainerNameById(params.nodes),
+    [params.nodes],
+  );
   const {
     closeContextMenu,
     contextMenu,
@@ -103,11 +109,11 @@ function BlobBrowserBrowseScreen(params: {
           <BlobDetail
             blob={data.selectedBlob}
             blobStore={params.blobStore}
-            containerNamesById={params.containerNamesById}
+            containerNamesById={containerNamesById}
             downloadMessage={downloadMessage}
             onDownload={downloadBlob}
             openDocumentInfoRoute={params.openDocumentInfoRoute}
-            previewRefreshTrigger={params.previewRefreshTrigger}
+            previewRefreshTrigger={params.loadBlobInfo}
             selectDocumentProjection={params.selectDocumentProjection}
           />
         </div>
@@ -153,14 +159,6 @@ function BlobBrowserBrowseScreen(params: {
 export function ExplorerBlobBrowserPanel(
   params: ExplorerBlobBrowserPanelProps,
 ) {
-  const data = useBlobBrowserData({
-    loadBlobInfo: params.loadBlobInfo,
-    route: params.route,
-  });
-  const containerNamesById = useMemo(
-    () => getContainerNameById(params.nodes),
-    [params.nodes],
-  );
   const pickBlob = params.onPickBlob;
   const onCancel = params.onCancelBlobPick;
   const pickBackAction = useMemo(
@@ -200,12 +198,12 @@ export function ExplorerBlobBrowserPanel(
       ) : (
         <BlobBrowserBrowseScreen
           blobStore={params.blobStore}
-          containerNamesById={containerNamesById}
-          data={data}
+          loadBlobInfo={params.loadBlobInfo}
+          nodes={params.nodes}
           online={params.online}
           openDocumentInfoRoute={params.openDocumentInfoRoute}
           organizationNamesById={params.organizationNamesById}
-          previewRefreshTrigger={params.loadBlobInfo}
+          route={params.route}
           selectDocumentProjection={params.selectDocumentProjection}
         />
       )}

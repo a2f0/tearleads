@@ -40,6 +40,7 @@ import {
   getVisibleBlobInfoColumnIds,
 } from "./blobListColumns";
 import { BLOB_LIST_LABELS } from "./blobListLabels";
+import { createBlobRowKeyResolver } from "./blobListState";
 import { EMPTY_ORGANIZATION_NAMES } from "./useBlobOrganizationNames";
 import "./BlobList.css";
 
@@ -119,6 +120,7 @@ function BlobInfoTableContent(params: {
     blob: BlobInfo,
     globalIndex: number,
   ) => KeyboardRovingItemProps;
+  getRowKey: (blob: BlobInfo) => string;
   isRowSelectable?: ((blob: BlobInfo) => boolean) | undefined;
   isLoading: boolean;
   largeRows: boolean;
@@ -162,7 +164,7 @@ function BlobInfoTableContent(params: {
               blobStore={params.blobStore}
               compact={params.compact}
               compactFieldColumnIds={compactFieldColumnIds}
-              key={blob.key}
+              key={params.getRowKey(blob)}
               keyboardProps={
                 selectable
                   ? params.getKeyboardProps(blob, params.rowOffset + localIndex)
@@ -285,10 +287,14 @@ export function BlobInfoTable(params: {
     sort: params.sort,
   });
   const columnWidths = useBlobInfoColumnWidths();
+  const getRowKey = useMemo(
+    () => createBlobRowKeyResolver(params.rows),
+    [params.rows],
+  );
   const keyboard = useKeyboardListNavigation({
     canFocusItem: params.isRowSelectable,
     frame: params.frame,
-    getItemKey: (blob) => blob.key,
+    getItemKey: getRowKey,
     items: params.rows,
     offset: params.rowOffset,
     onExitTop: params.onExitTop,
@@ -330,10 +336,11 @@ export function BlobInfoTable(params: {
           getKeyboardProps={(blob, globalIndex) =>
             keyboard.getItemProps({
               index: globalIndex,
-              key: blob.key,
+              key: getRowKey(blob),
               onActivate: () => params.onSelectBlob(blob),
             })
           }
+          getRowKey={getRowKey}
           isLoading={params.isLoading}
           isRowSelectable={params.isRowSelectable}
           largeRows={params.largeRows}

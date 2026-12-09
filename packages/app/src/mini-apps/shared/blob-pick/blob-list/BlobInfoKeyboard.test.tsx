@@ -62,13 +62,13 @@ test("BlobInfoTable skips unselectable rows with arrows and activates selectable
   );
 
   const alpha = view.container.querySelector<HTMLElement>(
-    '[data-keyboard-item-key="blob:1"]',
+    '[data-keyboard-item-key="storage:storage-1"]',
   );
   const blocked = view.container.querySelector<HTMLElement>(
-    '[data-keyboard-item-key="blob:2"]',
+    '[data-keyboard-item-key="storage:storage-2"]',
   );
   const gamma = view.container.querySelector<HTMLElement>(
-    '[data-keyboard-item-key="blob:3"]',
+    '[data-keyboard-item-key="storage:storage-3"]',
   );
   if (!alpha || !gamma) {
     throw new Error("Expected selectable blob row controls.");
@@ -116,4 +116,52 @@ test("BlobInfoGrid skips unselectable tiles in 2D navigation and activates selec
 
   fireEvent.keyDown(gamma, { key: "Enter" });
   expect(selected).toEqual(["blob:3"]);
+});
+
+test("BlobInfoTable keeps row node and focus mounted when a pending blob transitions to synced", () => {
+  const pending: BlobInfo = {
+    ...makeBlob("1", "photo.png"),
+    blobId: null,
+    key: "storage:storage-1",
+  };
+  const synced: BlobInfo = makeBlob("1", "photo.png");
+
+  const renderTable = (rows: ReadonlyArray<BlobInfo>) => (
+    <BlobInfoTable
+      activeBlob={null}
+      blobStore={BLOB_STORE}
+      compact={false}
+      error={null}
+      frameRef={() => undefined}
+      isLoading={false}
+      largeRows={false}
+      online
+      onSelectBlob={() => undefined}
+      onSort={() => undefined}
+      renderSyncCell={() => <span>Synced</span>}
+      rowHeight={36}
+      rowOffset={0}
+      rows={rows}
+      sort={{ direction: "desc", key: "updated" }}
+      totalCount={rows.length}
+    />
+  );
+
+  const view = render(renderTable([pending]));
+  const button = view.container.querySelector<HTMLElement>(
+    '[data-keyboard-item-key="storage:storage-1"]',
+  );
+  if (!button) {
+    throw new Error("Expected pending blob row control.");
+  }
+  button.focus();
+  expect(document.activeElement).toBe(button);
+
+  view.rerender(renderTable([synced]));
+  expect(
+    view.container.querySelector<HTMLElement>(
+      '[data-keyboard-item-key="storage:storage-1"]',
+    ),
+  ).toBe(button);
+  expect(document.activeElement).toBe(button);
 });
