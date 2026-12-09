@@ -128,6 +128,11 @@ export type CoLocatedCrossTabMessage =
       readonly epoch: number;
     }
   | {
+      readonly type: "database-deleted";
+      readonly leaderId: string;
+      readonly epoch: number;
+    }
+  | {
       readonly type: "command";
       readonly requestId: string;
       readonly senderId: string;
@@ -291,6 +296,7 @@ export function isCrossTabMessage(
         typeof Reflect.get(value, "latestRevision") === "number"
       );
     case "leader-closing":
+    case "database-deleted":
       return (
         typeof Reflect.get(value, "leaderId") === "string" &&
         typeof Reflect.get(value, "epoch") === "number"

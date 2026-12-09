@@ -49,7 +49,7 @@ fn ensure_schema_runs_two_step_trampoline_and_restores_durable_revision() {
     };
     assert_eq!(revision, 0);
     assert!(sql_batch.transactional);
-    assert_eq!(sql_batch.queries.len(), 4);
+    assert_eq!(sql_batch.queries.len(), 3);
     assert!(!session.is_idle());
 
     let step2 = session
@@ -57,7 +57,6 @@ fn ensure_schema_runs_two_step_trampoline_and_restores_durable_revision() {
             batch_id: sql_batch.batch_id,
             ok: true,
             results: vec![
-                SqlBatchQueryResult::default(),
                 SqlBatchQueryResult::default(),
                 SqlBatchQueryResult::default(),
                 SqlBatchQueryResult::default(),
@@ -322,7 +321,7 @@ fn rpc_open_begin_resume_close_round_trips() {
     let s1 = step1.step.unwrap();
     assert_eq!(s1.status, i32::from(StorageStepStatus::NeedSql));
     let b1 = s1.sql_batch.unwrap();
-    assert_eq!(b1.queries.len(), 4);
+    assert_eq!(b1.queries.len(), 3);
 
     let step2: ResumeStorageCommandResponse = rpc_call(
         "tearleads.client.v1.ClientStorageSessionService/ResumeStorageCommand",
@@ -333,7 +332,6 @@ fn rpc_open_begin_resume_close_round_trips() {
                 batch_id: b1.batch_id,
                 ok: true,
                 results: vec![
-                    SqlQueryResultMessage::default(),
                     SqlQueryResultMessage::default(),
                     SqlQueryResultMessage::default(),
                     SqlQueryResultMessage::default(),

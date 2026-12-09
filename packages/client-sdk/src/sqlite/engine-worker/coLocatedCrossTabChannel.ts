@@ -21,6 +21,7 @@ export interface CrossTabChannelCallbacks {
     latestRevision: number,
   ) => void;
   readonly onLeaderClosing: (leaderId: string, epoch: number) => void;
+  readonly onDatabaseDeleted: (leaderId: string, epoch: number) => void;
   readonly onForwardedCommand: (
     requestId: string,
     senderId: string,
@@ -133,6 +134,11 @@ export class CoLocatedCrossTabChannel {
         return;
       case "leader-closing":
         this.callbacks.onLeaderClosing(message.leaderId, message.epoch);
+        return;
+      case "database-deleted":
+        if (message.leaderId !== this.tabId) {
+          this.callbacks.onDatabaseDeleted(message.leaderId, message.epoch);
+        }
         return;
       case "command":
         this.callbacks.onForwardedCommand(

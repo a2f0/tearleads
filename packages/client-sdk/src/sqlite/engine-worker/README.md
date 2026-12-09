@@ -1,10 +1,13 @@
-# Co-Located Engine Dedicated Worker
+# Co-Located Engine Dedicated Worker (Experimental)
 
-Co-locates `@tearleads/core` WASM (`ClientStorageSessionService`) and
-`sqlite3.wasm` (`opfs-sahpool` + ChaCha20) inside a single browser Dedicated
-Worker so multi-statement transactions execute synchronously in-worker with zero
+Experimental Stage 2 host/coordinator primitives for co-locating
+`@tearleads/core` WASM (`ClientStorageSessionService`) and `sqlite3.wasm`
+(`opfs-sahpool` + ChaCha20) inside a single browser Dedicated Worker so
+multi-statement transactions execute synchronously in-worker with zero
 per-statement `postMessage`, zero `await`, zero `TransactionLease`, zero
-COOP/COEP / `SharedArrayBuffer`, and zero WASM host imports.
+COOP/COEP / `SharedArrayBuffer`, and zero WASM host imports. Hosts inject their
+SQLite backend (`CoLocatedDatabaseBackend`) and core transport; Stage 4B wires
+the shipped `app-web` Dedicated Worker entry point.
 
 ## Modules
 

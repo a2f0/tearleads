@@ -398,4 +398,75 @@ describe("co-located engine worker failover and recovery", () => {
     await waitingTab.close();
     releaseBlocked();
   });
+
+  test("resets follower snapshot and revision cleanly after leader deleteDatabase()", async () => {
+    const uninstallOpfs = installTestOpfs();
+    const dbName = `co-located-delete-${crypto.randomUUID()}.sqlite3`;
+    const openOptions: CoLocatedEngineOpenOptions = {
+      cipher: "chacha20",
+      dbName,
+      key: TEST_KEY_HEX,
+      persistence: "opfs-sahpool",
+      scopeKey: "co-located-delete-sync",
+    };
+
+    try {
+      const locks = new TestLockManager();
+      const hub = new TestBroadcastHub();
+      const lockName = `del-lock:${dbName}`;
+      const channelName = `del-chan:${dbName}`;
+      const followerSnapshots: CoLocatedCommandResult[] = [];
+
+      const tab1 = createCoLocatedEngineCoordinator({
+        channelName,
+        createBroadcastChannel: (name) => hub.create(name),
+        createWorker: () => new InProcessCoLocatedWorker(),
+        lockName,
+        locks,
+        openOptions,
+        tabId: "del-tab-1",
+      });
+      tab1.start();
+      await waitUntil(
+        () =>
+          tab1.getState().status === "leader" &&
+          tab1.getLatestSnapshot() !== null,
+      );
+
+      const tab2 = createCoLocatedEngineCoordinator({
+        channelName,
+        createBroadcastChannel: (name) => hub.create(name),
+        createWorker: () => new InProcessCoLocatedWorker(),
+        lockName,
+        locks,
+        onSnapshot: (snap) => followerSnapshots.push(snap),
+        openOptions,
+        tabId: "del-tab-2",
+      });
+      tab2.start();
+      await waitUntil(() => tab2.getState().status === "follower");
+
+      // Write 10 rows (durable revision = 1), observed on tab2.
+      await tab1.upsertCheckpoints(makeCheckpoints(10, "ephemeral"));
+      await waitUntil(() => tab2.getLatestSnapshot()?.revision === 1);
+      expect(tab2.getLatestSnapshot()?.snapshot.totalCount).toBe(10);
+
+      // Tab 1 deletes the encrypted OPFS database and broadcasts database-deleted.
+      await tab1.deleteDatabase();
+
+      // Tab 2 promotes, boots a fresh empty DB at revision 0, and replaces its stale snapshot!
+      await waitUntil(
+        () =>
+          tab2.getState().status === "leader" &&
+          tab2.getLatestSnapshot() !== null &&
+          tab2.getLatestSnapshot()?.snapshot.totalCount === 0,
+      );
+      expect(tab2.getLatestSnapshot()?.revision).toBe(0);
+      expect(followerSnapshots.at(-1)?.snapshot.totalCount).toBe(0);
+
+      await tab2.deleteDatabase();
+    } finally {
+      uninstallOpfs();
+    }
+  });
 });

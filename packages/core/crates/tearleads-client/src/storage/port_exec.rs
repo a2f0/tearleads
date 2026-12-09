@@ -32,10 +32,6 @@ CREATE TABLE IF NOT EXISTS engine_checkpoints (\
   updated_at_ms INTEGER NOT NULL\
 )";
 
-pub(super) const CREATE_ENGINE_CHECKPOINTS_INDEX_SQL: &str = "\
-CREATE INDEX IF NOT EXISTS idx_engine_checkpoints_updated_at \
-ON engine_checkpoints (updated_at_ms)";
-
 pub(super) const UPSERT_ENGINE_CHECKPOINT_SQL: &str = "\
 INSERT INTO engine_checkpoints (checkpoint_key, value_text, version, updated_at_ms) \
 VALUES (?1, ?2, ?3, ?4) \
@@ -52,11 +48,39 @@ SELECT checkpoint_key, value_text, version, updated_at_ms \
 FROM engine_checkpoints \
 ORDER BY checkpoint_key ASC";
 
-pub(super) const SELECT_PREFIX_CHECKPOINTS_SQL: &str = "\
+pub(super) const SELECT_PREFIX_BOUNDED_CHECKPOINTS_SQL: &str = "\
 SELECT checkpoint_key, value_text, version, updated_at_ms \
 FROM engine_checkpoints \
-WHERE substr(checkpoint_key, 1, length(?1)) = ?1 \
+WHERE checkpoint_key >= ?1 AND checkpoint_key < ?2 \
 ORDER BY checkpoint_key ASC";
+
+pub(super) const SELECT_PREFIX_UNBOUNDED_CHECKPOINTS_SQL: &str = "\
+SELECT checkpoint_key, value_text, version, updated_at_ms \
+FROM engine_checkpoints \
+WHERE checkpoint_key >= ?1 \
+ORDER BY checkpoint_key ASC";
+
+/// Computes the tightest exclusive UTF-8 upper bound for `prefix` so prefix
+/// queries can use the `checkpoint_key` primary-key B-tree index directly while
+/// matching SQL wildcard characters (`%`, `_`) literally.
+pub(super) fn prefix_exclusive_upper_bound(prefix: &str) -> Option<String> {
+    let mut chars: Vec<char> = prefix.chars().collect();
+    while let Some(last) = chars.pop() {
+        let code = u32::from(last);
+        let next_code = if code == 0xD7FF {
+            0xE000
+        } else if code < u32::from(char::MAX) {
+            code + 1
+        } else {
+            continue;
+        };
+        if let Some(next_char) = char::from_u32(next_code) {
+            chars.push(next_char);
+            return Some(chars.into_iter().collect());
+        }
+    }
+    None
+}
 
 pub(super) fn execute_batch_on_storage_port<S: StoragePort>(
     storage: &mut S,

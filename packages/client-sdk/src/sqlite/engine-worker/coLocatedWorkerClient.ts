@@ -283,10 +283,11 @@ export class CoLocatedWorkerClient {
         this.state = { status: "idle" };
         resolve();
       };
+      const closeTimeoutMs = Math.min(2_000, this.commandTimeoutMs);
       const timeoutId = setTimeout(() => {
         this.pending.delete(closeId);
         finish();
-      }, 2_000);
+      }, closeTimeoutMs);
       this.pending.set(closeId, {
         reject: finish,
         resolve: finish,

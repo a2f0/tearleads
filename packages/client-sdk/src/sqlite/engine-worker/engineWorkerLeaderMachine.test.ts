@@ -106,6 +106,25 @@ describe("transitionEngineWorkerLeader", () => {
       },
       { epoch: 3, type: "START_WORKER" },
     ]);
+
+    // DATABASE_DELETED resets follower latestRevision so a recreated empty DB at rev 0 is accepted.
+    const deleted = transitionEngineWorkerLeader(following.state, {
+      leaderEpoch: 2,
+      type: "DATABASE_DELETED",
+    });
+    expect(deleted.state).toEqual({
+      epoch: 1,
+      latestRevision: 0,
+      leaderEpoch: 2,
+      leaderId: null,
+      status: "follower",
+    });
+    expect(deleted.effects).toEqual([
+      {
+        reason: "Co-located engine database was deleted.",
+        type: "FAIL_FORWARDED_COMMANDS",
+      },
+    ]);
   });
 
   test("recovers from WORKER_FAILED via RETRY and treats CLOSE as absorbing", () => {

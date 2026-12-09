@@ -17,7 +17,7 @@ import {
 import { createCoLocatedEngineCoordinator } from "./coLocatedEngineCoordinator";
 import { createCoLocatedEngineWorkerHost } from "./coLocatedEngineWorker";
 import { executeSqlBatchSync } from "./coLocatedStorageBridge";
-import type { CoLocatedCheckpointEntry } from "./protocol";
+import { type CoLocatedCheckpointEntry, isCrossTabMessage } from "./protocol";
 
 const TEST_KEY_HEX = "11".repeat(32);
 
@@ -309,5 +309,73 @@ describe("co-located engine worker (real @tearleads/core WASM + ChaCha20 sqlite3
     // 5 rounds: 5 coarse messages vs 5 * 103 = 515 per-statement messages (103x fewer IPC hops).
     expect(coLocatedMessages).toBe(ROUNDS);
     expect(legacyBatchMessages).toBe(ROUNDS * (ROW_COUNT + 3));
+  });
+
+  test("validates cross-tab payloads and supports executeSqlBatchSync without db.prepare", async () => {
+    expect(isCrossTabMessage(null)).toBe(false);
+    expect(isCrossTabMessage({ type: "leader-ready", leaderId: "x" })).toBe(
+      false,
+    );
+    expect(
+      isCrossTabMessage({
+        command: {
+          entries: [{ key: "k", updatedAtMs: 1.5, valueText: "v", version: 1 }],
+          method: "upsertCheckpoints",
+        },
+        requestId: "r1",
+        senderId: "s1",
+        type: "command",
+      }),
+    ).toBe(false);
+    expect(
+      isCrossTabMessage({ epoch: 1, leaderId: "t1", type: "database-deleted" }),
+    ).toBe(true);
+
+    // Backend exposing exec() without prepare() exercises the fallback batch path.
+    const noPrepareBackend = {
+      ...realSqliteWasmBackend,
+      async open(opts: Parameters<typeof realSqliteWasmBackend.open>[0]) {
+        const db = await realSqliteWasmBackend.open(opts);
+        return {
+          ...(db.changes
+            ? { changes: (t?: boolean) => db.changes?.(t) ?? 0 }
+            : {}),
+          close: () => db.close(),
+          exec: db.exec.bind(db),
+        };
+      },
+    };
+    const host = createCoLocatedEngineWorkerHost({
+      backend: noPrepareBackend,
+      transport: defaultCoreTransport,
+    });
+    expect(
+      (
+        await host.dispatch({
+          id: 1,
+          method: "open",
+          options: {
+            cipher: "chacha20",
+            dbName: `/no-prepare-${crypto.randomUUID()}.db`,
+            key: TEST_KEY_HEX,
+            persistence: "memory",
+            scopeKey: "no-prepare",
+          },
+        })
+      ).ok,
+    ).toBe(true);
+    expect((await host.dispatch({ id: 2, method: "ensureSchema" })).ok).toBe(
+      true,
+    );
+    const res = await host.dispatch({
+      entries: makeCheckpoints(3, "fallback"),
+      id: 3,
+      method: "upsertCheckpoints",
+    });
+    expect(res.ok).toBe(true);
+    if (res.ok && res.payload.kind === "command") {
+      expect(res.payload.result.snapshot.totalCount).toBe(3);
+    }
+    await host.dispatch({ id: 4, method: "close" });
   });
 });

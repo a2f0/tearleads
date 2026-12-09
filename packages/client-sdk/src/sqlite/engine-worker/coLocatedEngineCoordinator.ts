@@ -62,6 +62,7 @@ class CoLocatedEngineCoordinatorImpl implements CoLocatedEngineCoordinator {
   private state: EngineWorkerLeaderState = INITIAL_ENGINE_WORKER_LEADER_STATE;
   private latestSnapshot: CoLocatedCommandResult | null = null;
   private releaseLock: (() => void) | null = null;
+  private closingLeader = false;
 
   constructor(
     private readonly options: CreateCoLocatedEngineCoordinatorOptions,
@@ -92,6 +93,7 @@ class CoLocatedEngineCoordinatorImpl implements CoLocatedEngineCoordinator {
       this.commandTimeoutMs,
       options.createBroadcastChannel ?? resolveDefaultChannel,
       {
+        onDatabaseDeleted: (_leaderId, epoch) => this.onDatabaseDeleted(epoch),
         onForwardedCommand: (requestId, senderId, command) =>
           this.onForwardedCommand(requestId, senderId, command),
         onLeaderClosing: (leaderId, epoch) =>
@@ -198,13 +200,29 @@ class CoLocatedEngineCoordinatorImpl implements CoLocatedEngineCoordinator {
         "deleteDatabase() can only be called on the active leader tab.",
       );
     }
+    const deleteEpoch = this.state.epoch;
     await this.workerClient.deleteDatabase();
+    this.latestSnapshot = null;
+    this.dispatchEvent({ leaderEpoch: deleteEpoch, type: "DATABASE_DELETED" });
+    this.crossTab.post({
+      epoch: deleteEpoch,
+      leaderId: this.tabId,
+      type: "database-deleted",
+    });
     await this.close();
   }
 
   async close(): Promise<void> {
     if (this.state.status === "closed") {
       return;
+    }
+    if (this.state.status === "leader" && !this.closingLeader) {
+      this.closingLeader = true;
+      this.crossTab.post({
+        epoch: this.state.epoch,
+        leaderId: this.tabId,
+        type: "leader-closing",
+      });
     }
     if (this.state.status === "leader" && this.workerClient.hasWorker()) {
       await this.workerClient.stop(false);
@@ -310,12 +328,20 @@ class CoLocatedEngineCoordinatorImpl implements CoLocatedEngineCoordinator {
     this.recordSnapshot(result);
   }
 
+  private onDatabaseDeleted(epoch: number): void {
+    if (this.state.status === "follower" && epoch < this.state.leaderEpoch) {
+      return;
+    }
+    this.latestSnapshot = null;
+    this.dispatchEvent({ leaderEpoch: epoch, type: "DATABASE_DELETED" });
+  }
+
   private onForwardedCommand(
     requestId: string,
     senderId: string,
     command: CoLocatedDomainCommand,
   ): void {
-    if (this.state.status !== "leader") {
+    if (this.state.status !== "leader" || this.closingLeader) {
       return;
     }
     void this.executeOnLeader(command).then(
@@ -355,11 +381,13 @@ class CoLocatedEngineCoordinatorImpl implements CoLocatedEngineCoordinator {
         void this.workerClient.stop(true);
         return;
       case "ANNOUNCE_CLOSING":
-        this.crossTab.post({
-          epoch: effect.epoch,
-          leaderId: this.tabId,
-          type: "leader-closing",
-        });
+        if (!this.closingLeader) {
+          this.crossTab.post({
+            epoch: effect.epoch,
+            leaderId: this.tabId,
+            type: "leader-closing",
+          });
+        }
         return;
       case "RELEASE_LEADER_LOCK": {
         const release = this.releaseLock;

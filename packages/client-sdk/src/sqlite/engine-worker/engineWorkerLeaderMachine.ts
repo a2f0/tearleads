@@ -41,6 +41,7 @@ export type EngineWorkerLeaderEvent =
       readonly latestRevision: number;
     }
   | { readonly type: "SNAPSHOT_OBSERVED"; readonly revision: number }
+  | { readonly type: "DATABASE_DELETED"; readonly leaderEpoch: number }
   | { readonly type: "LEADER_LOST" }
   | { readonly type: "WORKER_FAILED"; readonly reason: string }
   | { readonly type: "CLOSE" };
@@ -204,6 +205,32 @@ export function transitionEngineWorkerLeader(
       return onLeaderAnnounced(state, event);
     case "SNAPSHOT_OBSERVED":
       return onSnapshotObserved(state, event.revision);
+    case "DATABASE_DELETED":
+      if (state.status === "leader") {
+        return {
+          effects: [],
+          state: { ...state, latestRevision: 0 },
+        };
+      }
+      if (
+        state.status === "follower" &&
+        event.leaderEpoch >= state.leaderEpoch
+      ) {
+        return {
+          effects: [
+            {
+              reason: "Co-located engine database was deleted.",
+              type: "FAIL_FORWARDED_COMMANDS",
+            },
+          ],
+          state: {
+            ...state,
+            latestRevision: 0,
+            leaderId: null,
+          },
+        };
+      }
+      return noop(state);
     case "LEADER_LOST":
       return state.status === "follower"
         ? {

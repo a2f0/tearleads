@@ -32,10 +32,10 @@ use crate::ClientError;
 use crate::ports::{SqlValue, StoragePort};
 
 use port_exec::{
-    BUMP_ENGINE_REVISION_SQL, CREATE_ENGINE_CHECKPOINTS_INDEX_SQL,
-    CREATE_ENGINE_CHECKPOINTS_TABLE_SQL, CREATE_ENGINE_META_TABLE_SQL,
+    BUMP_ENGINE_REVISION_SQL, CREATE_ENGINE_CHECKPOINTS_TABLE_SQL, CREATE_ENGINE_META_TABLE_SQL,
     DELETE_ENGINE_CHECKPOINT_SQL, SEED_ENGINE_REVISION_SQL, SELECT_ALL_CHECKPOINTS_SQL,
-    SELECT_ENGINE_REVISION_SQL, SELECT_PREFIX_CHECKPOINTS_SQL, UPSERT_ENGINE_CHECKPOINT_SQL,
+    SELECT_ENGINE_REVISION_SQL, SELECT_PREFIX_BOUNDED_CHECKPOINTS_SQL,
+    SELECT_PREFIX_UNBOUNDED_CHECKPOINTS_SQL, UPSERT_ENGINE_CHECKPOINT_SQL,
 };
 
 /// Maximum entries permitted in one [`StorageCommand::UpsertCheckpointsBatch`].
@@ -154,7 +154,6 @@ impl StorageSession {
             SqlBatchQuery::single(CREATE_ENGINE_META_TABLE_SQL, Vec::new()),
             SqlBatchQuery::single(SEED_ENGINE_REVISION_SQL, Vec::new()),
             SqlBatchQuery::single(CREATE_ENGINE_CHECKPOINTS_TABLE_SQL, Vec::new()),
-            SqlBatchQuery::single(CREATE_ENGINE_CHECKPOINTS_INDEX_SQL, Vec::new()),
         ];
         self.emit_sql_batch(true, queries, CommandContinuation::EnsureSchemaReadback)
     }
@@ -221,9 +220,14 @@ impl StorageSession {
         }
         let select_query = if key_prefix.is_empty() {
             SqlBatchQuery::single(SELECT_ALL_CHECKPOINTS_SQL, Vec::new())
+        } else if let Some(upper_bound) = port_exec::prefix_exclusive_upper_bound(&key_prefix) {
+            SqlBatchQuery::single(
+                SELECT_PREFIX_BOUNDED_CHECKPOINTS_SQL,
+                vec![SqlValue::Text(key_prefix), SqlValue::Text(upper_bound)],
+            )
         } else {
             SqlBatchQuery::single(
-                SELECT_PREFIX_CHECKPOINTS_SQL,
+                SELECT_PREFIX_UNBOUNDED_CHECKPOINTS_SQL,
                 vec![SqlValue::Text(key_prefix)],
             )
         };
@@ -327,12 +331,12 @@ impl StorageSession {
         &mut self,
         results: &[SqlBatchQueryResult],
     ) -> StorageCommandStep {
-        if results.len() != 4 {
+        if results.len() != 3 {
             self.phase = SessionPhase::Idle;
             return StorageCommandStep::Failed {
                 revision: self.revision,
                 error_message: format!(
-                    "schema DDL batch returned {} results; expected 4",
+                    "schema DDL batch returned {} results; expected 3",
                     results.len()
                 ),
             };
