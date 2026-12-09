@@ -11,20 +11,25 @@ use crate::sync::crypto::{
     two_factor_enable_signing_bytes, two_factor_setup_signing_bytes,
 };
 use crate::sync::crypto_blobs::{
-    BLOB_CHUNK_SIZE_BYTES, BlobEnvelopeV2Header, blob_content_record_chunk_aad,
+    BLOB_CHUNK_SIZE_BYTES, BlobChunkAadInput, BlobEnvelopeV2Header, blob_content_record_chunk_aad,
     derive_blob_base_iv, derive_blob_chunk_iv, encode_blob_envelope_v2_header, md5_base64,
     md5_bytes,
 };
+use crate::sync::crypto_dek::{
+    DocumentDekPredecessorBridgeInput, open_document_dek_keyring,
+    open_document_dek_predecessor_bridge,
+};
 use crate::sync::crypto_kek::{
-    CONTAINER_KEK_KEYRING_SEAL_SUITE, ContainerKekKeyringWire, compute_container_kek_material_id,
-    derive_container_kek_wrapping_key_pair, open_container_kek_keyring,
+    CONTAINER_KEK_KEYRING_SEAL_SUITE, ContainerKekKeyringWire, ContainerKekPredecessorBridgeInput,
+    compute_container_kek_material_id, derive_container_kek_wrapping_key_pair,
+    open_container_kek_keyring, open_container_kek_predecessor_bridge,
     unwrap_container_kek_parent_wrap, wrap_container_kek_for_parent,
 };
 use crate::sync::crypto_records::{
     DocumentUpdateRecordMeta, decrypt_document_loro_update, derive_document_content_key_commitment,
     document_content_record_aad, encrypt_document_loro_update_with_iv,
 };
-use crate::sync::hex_lower;
+use crate::sync::{MAX_SAFE_JS_INTEGER, hex_lower};
 use crate::test_support::TestRng;
 
 // Ground-truth TypeScript KAT vectors generated directly by `@tearleads/crypto`
@@ -285,21 +290,36 @@ fn blob_v2_crypto_and_md5_match_typescript_kat() {
     })
     .unwrap();
     assert_eq!(encode_canonical_base64(&hdr), TS_BLOB_HEADER_B64);
-    let b_aad = blob_content_record_chunk_aad(
-        "org-kat-1",
-        "blob-kat-1",
-        1,
-        "rec-kat-1",
-        1,
-        0,
-        1024,
-        BLOB_CHUNK_SIZE_BYTES,
-        &"f".repeat(64),
-        &"1".repeat(64),
-        1024,
-    )
+    let b_aad = blob_content_record_chunk_aad(&BlobChunkAadInput {
+        organization_id: "org-kat-1",
+        blob_id: "blob-kat-1",
+        content_key_epoch: 1,
+        content_record_id: "rec-kat-1",
+        chunk_count: 1,
+        chunk_index: 0,
+        chunk_plaintext_byte_length: 1024,
+        chunk_size: BLOB_CHUNK_SIZE_BYTES,
+        metadata_hash: &"f".repeat(64),
+        nonce_domain_hash: &"1".repeat(64),
+        plaintext_byte_length: 1024,
+    })
     .unwrap();
     assert_eq!(String::from_utf8(b_aad).unwrap(), TS_BLOB_AAD);
+
+    // Reject integers above JS MAX_SAFE_INTEGER (2^53 - 1) rather than losing precision.
+    let overflow_hdr = BlobEnvelopeV2Header {
+        blob_id: "blob-kat-1".to_owned(),
+        byte_length: MAX_SAFE_JS_INTEGER + 1,
+        chunk_count: 1,
+        chunk_size: BLOB_CHUNK_SIZE_BYTES,
+        content_key_epoch: 1,
+        content_record_id: "rec-kat-1".to_owned(),
+        encryption_suite: "aes-256-gcm".to_owned(),
+        iv: encode_canonical_base64(&base_iv),
+        metadata_hash: "f".repeat(64),
+        nonce_domain_hash: "1".repeat(64),
+    };
+    assert!(encode_blob_envelope_v2_header(&overflow_hdr).is_err());
 
     // RFC 1321 MD5 test vectors.
     assert_eq!(
@@ -319,4 +339,98 @@ fn blob_v2_crypto_and_md5_match_typescript_kat() {
         "f96b697d7cb7938d525a2f31aaf161d0"
     );
     assert_eq!(md5_base64(b"abc"), "kAFQmDzST7DWlj99KOF/cg==");
+}
+
+#[test]
+fn container_kek_predecessor_bridge_matches_ts_kat_and_verifies_material_id() {
+    let crypto = PureRustBulkCrypto;
+    let kek1 = [0x33_u8; 32];
+    let kek2 = [0x44_u8; 32];
+    let input = ContainerKekPredecessorBridgeInput {
+        container_id: "ctr-kat-1",
+        predecessor_key_epoch: 1,
+        predecessor_epoch_id: TS_KEK_EPOCH_ID_1,
+        successor_epoch_id: TS_KEK_EPOCH_ID_2,
+        iv_b64: "ZIVLtujIFitIO6t+",
+        wrapped_key_b64: "42Xbah0iX4ivjrKECa9N7T80YENMcTMpuxNnzmXV6NRp/i7vE1qk01T3dO4BxgN3",
+    };
+    let opened = open_container_kek_predecessor_bridge(&crypto, &input, &kek2).unwrap();
+    assert_eq!(*opened, kek1);
+
+    // Wrong successor KEK must refuse AEAD open.
+    assert!(open_container_kek_predecessor_bridge(&crypto, &input, &[0x99_u8; 32]).is_err());
+
+    // Wrong predecessor_key_epoch (causes material-ID recomputation mismatch) must refuse.
+    let bad_epoch = ContainerKekPredecessorBridgeInput {
+        predecessor_key_epoch: 2,
+        ..input
+    };
+    assert!(open_container_kek_predecessor_bridge(&crypto, &bad_epoch, &kek2).is_err());
+
+    // Identical predecessor & successor epoch IDs must refuse.
+    let same_id = ContainerKekPredecessorBridgeInput {
+        predecessor_epoch_id: TS_KEK_EPOCH_ID_2,
+        ..input
+    };
+    assert!(open_container_kek_predecessor_bridge(&crypto, &same_id, &kek2).is_err());
+}
+
+#[test]
+fn document_dek_keyring_and_predecessor_bridge_match_ts_kat_and_refuse_tampering() {
+    const COMM1: &str = "d0f177b1cb9322a62bee45d32164b13b3bb81a73a75749e0cb69670ebcfc8777";
+    const COMM2: &str = "38d47c0bba4543521700d7fe79e574cd46b3b5b532e4b3e1861ccf7cd7a139e5";
+    const COMM3: &str = "4f114199efb095b785aad8e03eb4225c6311e90e19e996f358cf5c50feb1c299";
+    const KR_IV: &str = "rTWqCg8p6qZ9ClR9";
+    const KR_SEALED: &str = "2eWG2+wWSYWbDxCUIrBDRsvUlBig8xt3Uqh9Lkb+4uBluV77pbeqh7RDUD6WyuwbzleeQjyGQF2KSioc/5JDvjdP/Akb13QynHy8Q+z2W6arw7HMu0QUYR3JPSR8uZ5O3PDqqWk8LQnMS+c/QWa6THIsBG8LRJoCoMTbZGUceWGJFeanP0DldG5Dpe1nceneaoYvaqzJKDw=";
+    const BR_IV: &str = "wuSbI2O5E06vxxrk";
+    const BR_WRAPPED: &str = "VeNYpQwkzPvEZKhQ4dF8KCfvQ8jHEO+8Ljf4SuYkc62jxOomaTkm0oD/1viZlWDd";
+
+    let crypto = PureRustBulkCrypto;
+    let dek1 = [0x61_u8; 32];
+    let dek2 = [0x62_u8; 32];
+    let dek3 = [0x63_u8; 32];
+
+    let opened_kr =
+        open_document_dek_keyring(&crypto, "doc-kat-1", 3, COMM3, KR_IV, KR_SEALED, &dek3).unwrap();
+    assert_eq!(opened_kr.len(), 2);
+    assert_eq!(opened_kr[0].content_key_epoch, 1);
+    assert_eq!(opened_kr[0].content_key_commitment, COMM1);
+    assert_eq!(*opened_kr[0].key_material, dek1);
+    assert_eq!(opened_kr[1].content_key_epoch, 2);
+    assert_eq!(opened_kr[1].content_key_commitment, COMM2);
+    assert_eq!(*opened_kr[1].key_material, dek2);
+
+    assert!(
+        open_document_dek_keyring(&crypto, "doc-kat-1", 3, COMM2, KR_IV, KR_SEALED, &dek3).is_err()
+    );
+    assert!(
+        open_document_dek_keyring(&crypto, "doc-kat-1", 3, COMM3, KR_IV, KR_SEALED, &dek2).is_err()
+    );
+    assert!(
+        open_document_dek_keyring(&crypto, "doc-kat-1", 1, COMM3, KR_IV, KR_SEALED, &dek3).is_err()
+    );
+
+    let bridge = DocumentDekPredecessorBridgeInput {
+        document_id: "doc-kat-1",
+        predecessor_epoch: 2,
+        predecessor_commitment: COMM2,
+        successor_epoch: 3,
+        successor_commitment: COMM3,
+        iv_b64: BR_IV,
+        wrapped_key_b64: BR_WRAPPED,
+    };
+    let unwrapped_dek2 = open_document_dek_predecessor_bridge(&crypto, &bridge, &dek3).unwrap();
+    assert_eq!(*unwrapped_dek2, dek2);
+
+    assert!(open_document_dek_predecessor_bridge(&crypto, &bridge, &dek1).is_err());
+    let bad_gap = DocumentDekPredecessorBridgeInput {
+        predecessor_epoch: 1,
+        ..bridge
+    };
+    assert!(open_document_dek_predecessor_bridge(&crypto, &bad_gap, &dek3).is_err());
+    let bad_comm = DocumentDekPredecessorBridgeInput {
+        predecessor_commitment: COMM1,
+        ..bridge
+    };
+    assert!(open_document_dek_predecessor_bridge(&crypto, &bad_comm, &dek3).is_err());
 }

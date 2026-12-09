@@ -10,6 +10,8 @@ use tearleads_client::ports::{
 };
 
 use super::SyncError;
+pub use super::error::find_header;
+use super::error::{classify_http_error, parse_json_body, parse_retry_after_ms};
 pub use super::origin::canonical_auth_origin;
 
 /// Response header naming the live server API protocol version.
@@ -17,6 +19,16 @@ pub const API_VERSION_HEADER: &str = "x-tearleads-api-version";
 
 /// Default maximum attempts when the server returns `202 principal_history_preparation_pending`.
 pub const DEFAULT_MAX_PREPARATION_ATTEMPTS: u32 = 8;
+
+/// Single-use WebSocket ticket returned by `POST /auth/verify`, paired with
+/// its issuance timestamp so a ticket can never exist without an age check.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LoginWsTicket {
+    /// Opaque single-use ticket string.
+    pub ticket: String,
+    /// Epoch milliseconds when `ticket` was issued.
+    pub issued_at_ms: u64,
+}
 
 /// Actor-bound authenticated session state (`SessionRetryIdentity.tla`).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -28,9 +40,7 @@ pub struct SessionContext {
     /// Epoch milliseconds when this session token was issued.
     pub issued_at_ms: u64,
     /// Optional single-use WebSocket ticket returned by `POST /auth/verify`.
-    pub login_ws_ticket: Option<String>,
-    /// Epoch milliseconds when `login_ws_ticket` was issued.
-    pub login_ws_ticket_issued_at_ms: Option<u64>,
+    pub login_ws_ticket: Option<LoginWsTicket>,
 }
 
 impl SessionContext {
@@ -59,6 +69,7 @@ pub struct SyncHttpClient<'a, H: HttpPort + ?Sized, K: ClockPort + ?Sized> {
     session: Option<SessionContext>,
     last_api_version: Option<u64>,
     max_preparation_attempts: u32,
+    preparation_wait: Option<Box<dyn FnMut(u64)>>,
 }
 
 impl<H: HttpPort + ?Sized, K: ClockPort + ?Sized> std::fmt::Debug for SyncHttpClient<'_, H, K> {
@@ -88,6 +99,7 @@ impl<'a, H: HttpPort + ?Sized, K: ClockPort + ?Sized> SyncHttpClient<'a, H, K> {
             session: None,
             last_api_version: None,
             max_preparation_attempts: DEFAULT_MAX_PREPARATION_ATTEMPTS,
+            preparation_wait: None,
         })
     }
 
@@ -95,6 +107,12 @@ impl<'a, H: HttpPort + ?Sized, K: ClockPort + ?Sized> SyncHttpClient<'a, H, K> {
     #[must_use]
     pub fn api_origin(&self) -> &str {
         &self.api_origin
+    }
+
+    /// Read-only access to the underlying [`HttpPort`].
+    #[must_use]
+    pub fn http(&self) -> &H {
+        self.http
     }
 
     /// Active session context, if authenticated.
@@ -136,8 +154,17 @@ impl<'a, H: HttpPort + ?Sized, K: ClockPort + ?Sized> SyncHttpClient<'a, H, K> {
     }
 
     /// Overrides the maximum `202 principal_history_preparation_pending` attempts.
+    /// Setting `1` returns [`SyncError::PreparationExhausted`] immediately with
+    /// the server's `progress_token` and `retry_after_ms` so non-blocking
+    /// callers can reschedule without retrying inline.
     pub fn set_max_preparation_attempts(&mut self, max_attempts: u32) {
         self.max_preparation_attempts = max_attempts.max(1);
+    }
+
+    /// Registers a delay callback invoked with the computed backoff (or server
+    /// `Retry-After`) milliseconds before each `202` preparation retry.
+    pub fn set_preparation_wait_hook(&mut self, hook: impl FnMut(u64) + 'static) {
+        self.preparation_wait = Some(Box::new(hook));
     }
 
     /// Current epoch timestamp in milliseconds from [`ClockPort`].
@@ -228,14 +255,26 @@ impl<'a, H: HttpPort + ?Sized, K: ClockPort + ?Sized> SyncHttpClient<'a, H, K> {
 
     /// Downloads raw binary bytes from an API path or absolute signed URL.
     ///
+    /// When `url_or_path` is an absolute URL and `authenticated` is `true`,
+    /// the target's canonical origin MUST equal `self.api_origin`; cross-origin
+    /// authenticated requests are refused to prevent leaking Bearer session
+    /// tokens to object-storage or server-supplied hosts.
+    ///
     /// # Errors
-    /// Returns [`SyncError`] on transport or non-2xx status.
+    /// Returns [`SyncError`] on cross-origin credential refusal, transport error,
+    /// or non-2xx status.
     pub fn get_raw_bytes(
         &mut self,
         url_or_path: &str,
         authenticated: bool,
     ) -> Result<HttpResponse, SyncError> {
-        let url = if url_or_path.starts_with("http://") || url_or_path.starts_with("https://") {
+        let url = if is_absolute_url(url_or_path) {
+            let target_origin = canonical_auth_origin(url_or_path)?;
+            if authenticated && target_origin != self.api_origin {
+                return Err(SyncError::Protocol(format!(
+                    "refusing to send Bearer credentials to cross-origin URL ({target_origin})"
+                )));
+            }
             url_or_path.to_owned()
         } else {
             self.build_url(url_or_path)
@@ -256,6 +295,24 @@ impl<'a, H: HttpPort + ?Sized, K: ClockPort + ?Sized> SyncHttpClient<'a, H, K> {
         } else {
             Err(classify_http_error(&resp))
         }
+    }
+
+    pub(super) fn revoke_token_best_effort(&mut self, token: &str) {
+        let _ = self.http.send(&HttpRequest {
+            method: HttpMethod::Post,
+            url: self.build_url("/auth/logout"),
+            headers: vec![
+                HttpHeader {
+                    name: "Accept".to_owned(),
+                    value: "application/json".to_owned(),
+                },
+                HttpHeader {
+                    name: "Authorization".to_owned(),
+                    value: format!("Bearer {token}"),
+                },
+            ],
+            body: Vec::new(),
+        });
     }
 
     fn send_json_with_prep_retry(
@@ -309,11 +366,20 @@ impl<'a, H: HttpPort + ?Sized, K: ClockPort + ?Sized> SyncHttpClient<'a, H, K> {
                         .get("progressToken")
                         .and_then(Value::as_str)
                         .map(str::to_owned);
+                    let retry_after_ms = parse_retry_after_ms(&resp.headers);
                     if attempt == self.max_preparation_attempts {
                         return Err(SyncError::PreparationExhausted {
                             attempts: attempt,
                             progress_token: last_progress_token,
+                            retry_after_ms,
                         });
+                    }
+                    let delay_ms = retry_after_ms.unwrap_or_else(|| {
+                        let shift = (attempt - 1).min(5);
+                        250_u64.saturating_mul(1_u64 << shift).min(5_000)
+                    });
+                    if let Some(wait_hook) = self.preparation_wait.as_mut() {
+                        wait_hook(delay_ms);
                     }
                     continue;
                 }
@@ -340,6 +406,7 @@ impl<'a, H: HttpPort + ?Sized, K: ClockPort + ?Sized> SyncHttpClient<'a, H, K> {
         Err(SyncError::PreparationExhausted {
             attempts: self.max_preparation_attempts,
             progress_token: last_progress_token,
+            retry_after_ms: None,
         })
     }
 
@@ -371,66 +438,11 @@ impl<'a, H: HttpPort + ?Sized, K: ClockPort + ?Sized> SyncHttpClient<'a, H, K> {
     }
 }
 
-/// Case-insensitive HTTP header lookup.
-#[must_use]
-pub fn find_header<'a>(headers: &'a [HttpHeader], name: &str) -> Option<&'a str> {
-    headers
-        .iter()
-        .find(|h| h.name.eq_ignore_ascii_case(name))
-        .map(|h| h.value.as_str())
-}
-
-fn parse_json_body(body: &[u8]) -> Result<Value, SyncError> {
-    serde_json::from_slice(body)
-        .map_err(|err| SyncError::Protocol(format!("invalid JSON response body: {err}")))
-}
-
-fn classify_http_error(resp: &HttpResponse) -> SyncError {
-    let parsed_body = serde_json::from_slice::<Value>(&resp.body).ok();
-    let code = parsed_body
-        .as_ref()
-        .and_then(|v| v.get("code"))
-        .and_then(Value::as_str)
-        .map(str::to_owned);
-    let message = parsed_body
-        .as_ref()
-        .and_then(|v| v.get("error").or_else(|| v.get("message")))
-        .and_then(Value::as_str)
-        .map_or_else(|| format!("HTTP {}", resp.status), str::to_owned);
-    let retry_after_ms = find_header(&resp.headers, "retry-after")
-        .and_then(|raw| raw.trim().parse::<u64>().ok())
-        .map(|secs| secs.saturating_mul(1_000));
-
-    if resp.status == 402 {
-        let organization_id = parsed_body
-            .as_ref()
-            .and_then(|v| v.get("organizationId"))
-            .and_then(Value::as_str)
-            .map(str::to_owned);
-        return SyncError::PaymentRequired {
-            organization_id,
-            message,
-        };
-    }
-    if resp.status == 403 && code.as_deref() == Some("account_suspended") {
-        return SyncError::AccountSuspended(message);
-    }
-    if matches!(
-        (resp.status, code.as_deref()),
-        (401, Some("two_factor_required" | "two_factor_invalid"))
-            | (429, Some("two_factor_locked"))
-    ) {
-        return SyncError::TwoFactorRequired {
-            code: code.unwrap_or_default(),
-            message,
-        };
-    }
-
-    SyncError::HttpStatus {
-        status: resp.status,
-        code,
-        message,
-        retry_after_ms,
-        body: parsed_body,
-    }
+fn is_absolute_url(raw: &str) -> bool {
+    raw.split_once("://").is_some_and(|(scheme, _)| {
+        !scheme.is_empty()
+            && scheme
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'))
+    })
 }

@@ -168,57 +168,80 @@ pub fn derive_blob_content_record_key(
     hkdf_32(blob_dek, BLOB_CONTENT_RECORD_HKDF_SALT, &info)
 }
 
+/// Parameters for building per-chunk canonical AAD bytes of a blob v2 attachment.
+#[derive(Debug, Clone, Copy)]
+pub struct BlobChunkAadInput<'a> {
+    /// Owning organization identifier.
+    pub organization_id: &'a str,
+    /// Blob identifier.
+    pub blob_id: &'a str,
+    /// Content key epoch (`>= 1`).
+    pub content_key_epoch: u32,
+    /// Unique content record identifier.
+    pub content_record_id: &'a str,
+    /// Total chunk count (`>= 1`).
+    pub chunk_count: u32,
+    /// Zero-based chunk index.
+    pub chunk_index: u32,
+    /// Plaintext byte length of this chunk.
+    pub chunk_plaintext_byte_length: u64,
+    /// Fixed chunk size (`5 MiB`).
+    pub chunk_size: usize,
+    /// 64-hex metadata hash.
+    pub metadata_hash: &'a str,
+    /// 64-hex nonce domain hash.
+    pub nonce_domain_hash: &'a str,
+    /// Total plaintext byte length of the blob.
+    pub plaintext_byte_length: u64,
+}
+
 /// Builds per-chunk canonical AAD bytes for a blob v2 attachment chunk
 /// (`contentRecordAdditionalDataBytes` in `blobRecordCrypto.ts`).
 ///
 /// # Errors
 /// Returns [`SyncError::Crypto`] on canonical encoding failure.
-#[allow(clippy::too_many_arguments)]
-pub fn blob_content_record_chunk_aad(
-    organization_id: &str,
-    blob_id: &str,
-    content_key_epoch: u32,
-    content_record_id: &str,
-    chunk_count: u32,
-    chunk_index: u32,
-    chunk_plaintext_byte_length: u64,
-    chunk_size: usize,
-    metadata_hash: &str,
-    nonce_domain_hash: &str,
-    plaintext_byte_length: u64,
-) -> Result<Vec<u8>, SyncError> {
+pub fn blob_content_record_chunk_aad(input: &BlobChunkAadInput<'_>) -> Result<Vec<u8>, SyncError> {
     let payload = canonical_obj(vec![
         ("version", canonical_u64(2)?),
-        ("organizationId", CanonicalJson::from(organization_id)),
+        ("organizationId", CanonicalJson::from(input.organization_id)),
         ("objectKind", CanonicalJson::from("blob")),
-        ("objectId", CanonicalJson::from(blob_id)),
+        ("objectId", CanonicalJson::from(input.blob_id)),
         (
             "contentKeyEpoch",
-            canonical_u64(u64::from(content_key_epoch))?,
+            canonical_u64(u64::from(input.content_key_epoch))?,
         ),
         (
             "encryptionSuite",
             CanonicalJson::from(CONTENT_RECORD_ENCRYPTION_SUITE),
         ),
-        ("contentRecordId", CanonicalJson::from(content_record_id)),
+        (
+            "contentRecordId",
+            CanonicalJson::from(input.content_record_id),
+        ),
         (
             "blobFormat",
             CanonicalJson::from(BLOB_ENCRYPTED_BYTES_FORMAT),
         ),
         ("blobFormatVersion", canonical_u64(2)?),
-        ("chunkCount", canonical_u64(u64::from(chunk_count))?),
-        ("chunkIndex", canonical_u64(u64::from(chunk_index))?),
+        ("chunkCount", canonical_u64(u64::from(input.chunk_count))?),
+        ("chunkIndex", canonical_u64(u64::from(input.chunk_index))?),
         (
             "chunkPlaintextByteLength",
-            canonical_u64(chunk_plaintext_byte_length)?,
+            canonical_u64(input.chunk_plaintext_byte_length)?,
         ),
         (
             "chunkSize",
-            canonical_u64(u64::try_from(chunk_size).unwrap_or(0))?,
+            canonical_u64(u64::try_from(input.chunk_size).unwrap_or(0))?,
         ),
-        ("metadataHash", CanonicalJson::from(metadata_hash)),
-        ("nonceDomainHash", CanonicalJson::from(nonce_domain_hash)),
-        ("plaintextByteLength", canonical_u64(plaintext_byte_length)?),
+        ("metadataHash", CanonicalJson::from(input.metadata_hash)),
+        (
+            "nonceDomainHash",
+            CanonicalJson::from(input.nonce_domain_hash),
+        ),
+        (
+            "plaintextByteLength",
+            canonical_u64(input.plaintext_byte_length)?,
+        ),
     ])?;
     canonical_domain_bytes("tearleads.blob.content-record-aad", payload)
 }

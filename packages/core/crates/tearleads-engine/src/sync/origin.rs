@@ -1,16 +1,24 @@
-//! Canonical `scheme://host[:port]` origin parsing and validation matching
+//! Canonical `scheme://host[:port]` origin parsing and validation based on
 //! `canonicalAuthOrigin` in `packages/crypto/src/identity/challenge.ts`.
 
 use super::SyncError;
 
-/// Validates and normalizes `raw` into canonical `scheme://host[:port]`
-/// matching `canonicalAuthOrigin` in `@tearleads/crypto`.
+/// Extracts and normalizes `raw` into canonical `scheme://host[:port]`.
 ///
-/// Rejects paths, query strings, fragments, userinfo, non-`http(s)` schemes,
-/// and non-canonical default ports (`:80` for `http`, `:443` for `https`).
+/// Like TypeScript's `new URL(input).origin`, any path, query string, or
+/// fragment suffix after the authority is stripped, scheme and ASCII host are
+/// lowercased, and default ports (`:80` for `http`, `:443` for `https`) are
+/// elided.
+///
+/// Deliberate stricter differences from WHATWG `new URL().origin`:
+/// - Embedded userinfo (`user:pass@host`) is rejected rather than silently stripped.
+/// - Port `0` is rejected.
+/// - Hostnames are expected in already-normalized ASCII / bracketed-IPv6 form
+///   (no IDNA punycode conversion or IPv6 canonical zero-compression).
 ///
 /// # Errors
-/// Returns [`SyncError::Protocol`] if `raw` is not a valid canonical HTTP(S) origin.
+/// Returns [`SyncError::Protocol`] if `raw` is not a valid HTTP(S) URL with a
+/// clean authority.
 pub fn canonical_auth_origin(raw: &str) -> Result<String, SyncError> {
     let trimmed = raw.trim();
     let (scheme, rest) = if let Some(after) = trimmed.strip_prefix("https://") {

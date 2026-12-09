@@ -16,7 +16,10 @@ use tearleads_core::keying::principal::policy::{
 use tearleads_core::keying::{Obligations, read_artifacts};
 
 use super::http::SyncHttpClient;
-use super::{SyncError, artifact_from_json, verify_obligations};
+use super::{
+    SyncError, artifact_from_json, f64_to_u64, is_sha256_hex, validate_path_segment,
+    verify_obligations,
+};
 
 /// Resolved signer key bound to one principal policy chain signer.
 #[derive(Debug, Clone)]
@@ -82,61 +85,102 @@ pub enum PrincipalPolicySyncOutcome {
     },
 }
 
+/// Parameters for [`sync_principal_policy`].
+#[derive(Debug, Clone, Copy)]
+pub struct PrincipalPolicySyncRequest<'a> {
+    /// Owning organization ID pinned to `(principal_type, principal_id)`.
+    pub organization_id: &'a str,
+    /// `"organization"` or `"group"`.
+    pub principal_type: &'a str,
+    /// Principal identifier.
+    pub principal_id: &'a str,
+    /// Resolved trusted signer keys for ML-DSA-87 verification.
+    pub signers: &'a [PrincipalPolicySignerKey],
+    /// Optional external-authority anchor JSON.
+    pub external_authority: Option<&'a Value>,
+    /// Optional expected head reference that the fetched policy chain must satisfy.
+    /// Forces an unconditional fetch and refuses `{ unchanged: true }`.
+    pub expected_reference: Option<&'a ExpectedPrincipalHead>,
+    /// Current ISO-8601 timestamp for checkpoint persistence.
+    pub now_iso: &'a str,
+}
+
 /// Synchronizes, verifies, and monotonically checkpoints a principal's policy
 /// bundle via `GET /principals/{principalType}/{principalId}/policy`.
 ///
 /// Enforces:
-/// 1. Immutable organization ownership (`pin_principal_policy_owner`).
-/// 2. Conditional `ifVersion` + `ifStateHash` fast path when pinned (refusing
-///    any server `{ unchanged: true }` response that disagrees with the pin!).
+/// 1. Strict path-segment validation and immutable organization ownership
+///    (`pin_principal_policy_owner`).
+/// 2. Conditional `ifVersion` + `ifStateHash` fast path ONLY when pinned and
+///    `expected_reference` is `None`; refuses `{ unchanged: true }` on any
+///    unconditional fetch or whenever the returned head disagrees with the pin.
 /// 3. Full `verify_principal_policy` verification + ML-DSA-87 signature checks
 ///    (`verify_obligations`) BEFORE trusting the bundle or advancing the pin.
 /// 4. Monotonic anti-rollback + equivocation refusal via
 ///    `advance_principal_policy_checkpoint`.
 ///
 /// # Errors
-/// Returns [`SyncError`] on HTTP failure, keying/signature refusal, ownership
-/// conflict, rollback, or equivocation.
-#[allow(clippy::too_many_arguments)]
+/// Returns [`SyncError`] on HTTP failure, invalid path ID, illegal `unchanged`
+/// shortcut, keying/signature refusal, ownership conflict, rollback, or equivocation.
 pub fn sync_principal_policy<S, H, K>(
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
-    organization_id: &str,
-    principal_type: &str,
-    principal_id: &str,
-    signers: &[PrincipalPolicySignerKey],
-    external_authority: Option<&Value>,
-    expected_reference: Option<&ExpectedPrincipalHead>,
-    now_iso: &str,
+    req: &PrincipalPolicySyncRequest<'_>,
 ) -> Result<PrincipalPolicySyncOutcome, SyncError>
 where
     S: StoragePort + ?Sized,
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
-    if principal_type != "organization" && principal_type != "group" {
+    if req.principal_type != "organization" && req.principal_type != "group" {
         return Err(SyncError::Protocol(format!(
-            "unsupported principal_type: {principal_type}"
+            "unsupported principal_type: {}",
+            req.principal_type
         )));
     }
-    let existing_cp =
-        pin_principal_policy_owner(storage, principal_type, principal_id, organization_id)?;
+    validate_path_segment(req.principal_id, "principalId")?;
+    let existing_cp = pin_principal_policy_owner(
+        storage,
+        req.principal_type,
+        req.principal_id,
+        req.organization_id,
+    )?;
 
-    let path = match &existing_cp.pin {
+    let (path, sent_conditional) = match &existing_cp.pin {
         PrincipalPolicyPin::Pinned {
             version,
             state_hash,
             ..
-        } if expected_reference.is_none() => {
-            format!(
-                "/principals/{principal_type}/{principal_id}/policy?ifVersion={version}&ifStateHash={state_hash}"
+        } if req.expected_reference.is_none() => {
+            if !is_sha256_hex(state_hash) {
+                return Err(SyncError::Protocol(
+                    "stored principal policy checkpoint state_hash is invalid hex".to_owned(),
+                ));
+            }
+            (
+                format!(
+                    "/principals/{}/{}/policy?ifVersion={version}&ifStateHash={state_hash}",
+                    req.principal_type, req.principal_id
+                ),
+                true,
             )
         }
-        _ => format!("/principals/{principal_type}/{principal_id}/policy"),
+        _ => (
+            format!(
+                "/principals/{}/{}/policy",
+                req.principal_type, req.principal_id
+            ),
+            false,
+        ),
     };
 
     let resp = client.get_json(&path, true)?;
     if resp.get("unchanged").and_then(Value::as_bool) == Some(true) {
+        if !sent_conditional {
+            return Err(SyncError::Protocol(
+                "server returned unchanged: true for an unconditional policy request".to_owned(),
+            ));
+        }
         let PrincipalPolicyPin::Pinned {
             version,
             state_hash,
@@ -164,9 +208,9 @@ where
 
     let head = verify_principal_policy_bundle_json(
         &resp,
-        signers,
-        external_authority,
-        expected_reference,
+        req.signers,
+        req.external_authority,
+        req.expected_reference,
         &existing_cp,
     )?;
 
@@ -174,12 +218,12 @@ where
         .map_err(|_| SyncError::Protocol("principal policy version exceeds i64".to_owned()))?;
     let checkpoint = advance_principal_policy_checkpoint(
         storage,
-        principal_type,
-        principal_id,
-        organization_id,
+        req.principal_type,
+        req.principal_id,
+        req.organization_id,
         ver_i64,
         &head.state_hash,
-        now_iso,
+        req.now_iso,
     )?;
 
     Ok(PrincipalPolicySyncOutcome::Updated {
@@ -193,13 +237,24 @@ where
 /// `GET /principals/{type}/{id}/policy/member-envelopes?stateHash=...`.
 ///
 /// # Errors
-/// Returns [`SyncError`] on HTTP failure or malformed response envelope.
+/// Returns [`SyncError`] on invalid parameters, HTTP failure, or malformed response envelope.
 pub fn fetch_principal_member_envelopes<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
     client: &mut SyncHttpClient<'_, H, K>,
     principal_type: &str,
     principal_id: &str,
     state_hash: &str,
 ) -> Result<Value, SyncError> {
+    if principal_type != "organization" && principal_type != "group" {
+        return Err(SyncError::Protocol(format!(
+            "unsupported principal_type: {principal_type}"
+        )));
+    }
+    validate_path_segment(principal_id, "principalId")?;
+    if !is_sha256_hex(state_hash) {
+        return Err(SyncError::Protocol(
+            "member-envelopes stateHash must be 64-char lowercase hex".to_owned(),
+        ));
+    }
     let path = format!(
         "/principals/{principal_type}/{principal_id}/policy/member-envelopes?stateHash={state_hash}"
     );
@@ -355,27 +410,27 @@ fn verify_principal_policy_bundle_json(
                     "principal policy chain is empty",
                 )
             })?;
-            Ok(VerifiedPrincipalPolicyHead {
-                principal_type: last.state.principal_type.to_owned(),
-                principal_id: last.state.principal_id.to_owned(),
-                version: f64_to_u64(last.state.version),
-                key_epoch: f64_to_u64(last.state.key_epoch),
-                key_fingerprint: last.state.key_fingerprint.to_owned(),
-                state_hash: last.state_hash.to_owned(),
-            })
+            Ok((
+                last.state.principal_type.to_owned(),
+                last.state.principal_id.to_owned(),
+                last.state.version,
+                last.state.key_epoch,
+                last.state.key_fingerprint.to_owned(),
+                last.state_hash.to_owned(),
+            ))
         },
     )?;
     // Always check ML-DSA-87 signature obligations FIRST (matching `settleKeyingOutcome`),
     // because refusals recorded after signatures travel behind those obligations.
     verify_obligations(&obligations)?;
-    Ok(verify_result?)
-}
-
-#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-fn f64_to_u64(v: f64) -> u64 {
-    if v.is_finite() && v >= 0.0 {
-        v as u64
-    } else {
-        0
-    }
+    let (principal_type, principal_id, version_f64, key_epoch_f64, key_fingerprint, state_hash) =
+        verify_result?;
+    Ok(VerifiedPrincipalPolicyHead {
+        principal_type,
+        principal_id,
+        version: f64_to_u64(version_f64)?,
+        key_epoch: f64_to_u64(key_epoch_f64)?,
+        key_fingerprint,
+        state_hash,
+    })
 }

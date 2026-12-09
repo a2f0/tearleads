@@ -12,7 +12,7 @@ use tearleads_core::pqc::{ml_dsa87_sign, ml_kem1024_keygen};
 use zeroize::Zeroizing;
 
 use super::http::canonical_auth_origin;
-use super::{SyncError, decode_sha256_hex, hex_lower, is_sha256_hex};
+use super::{MAX_SAFE_JS_INTEGER, SyncError, decode_sha256_hex, hex_lower, is_sha256_hex};
 
 /// Sealed user keyring wire suite (`USER_KEYRING_SEAL_SUITE`).
 pub const USER_KEYRING_SEAL_SUITE: &str = "tearleads.user-keyring.aes-256-gcm.v1";
@@ -54,11 +54,72 @@ pub(super) fn canonical_domain_bytes(
 }
 
 pub(super) fn canonical_u64(val: u64) -> Result<CanonicalJson<'static>, SyncError> {
+    if val > MAX_SAFE_JS_INTEGER {
+        return Err(SyncError::Crypto(format!(
+            "canonical integer {val} exceeds JS MAX_SAFE_INTEGER ({MAX_SAFE_JS_INTEGER})"
+        )));
+    }
     #[allow(clippy::cast_precision_loss)]
     let f = val as f64;
     CanonicalNumber::new(f)
         .map(CanonicalJson::Number)
         .map_err(|err| SyncError::Crypto(format!("invalid canonical integer: {err}")))
+}
+
+pub(super) struct RawKeyringEntry<'a> {
+    pub(super) digest: &'a [u8; 32],
+    pub(super) secret: &'a [u8; 32],
+}
+
+/// Parses the common `version(4) || count(4) || (digest32 || secret32) * count`
+/// binary keyring layout shared by user, container KEK, and document DEK keyrings.
+pub(super) fn parse_keyring_entries<'a>(
+    plaintext: &'a [u8],
+    expected_count: u32,
+    label: &str,
+) -> Result<Vec<RawKeyringEntry<'a>>, SyncError> {
+    let expected = usize::try_from(expected_count)
+        .map_err(|_| SyncError::Crypto(format!("{label} entry count overflow")))?;
+    let expected_len = expected
+        .checked_mul(KEYRING_ENTRY_BYTES)
+        .and_then(|n| n.checked_add(KEYRING_HEADER_BYTES))
+        .ok_or_else(|| SyncError::Crypto(format!("{label} plaintext size overflow")))?;
+    if plaintext.len() != expected_len {
+        return Err(SyncError::Crypto(format!(
+            "{label} plaintext length does not match expected entry count"
+        )));
+    }
+    let ver = u32::from_be_bytes(
+        plaintext
+            .get(0..4)
+            .and_then(|s| s.try_into().ok())
+            .ok_or_else(|| SyncError::Crypto(format!("truncated {label} header")))?,
+    );
+    let count = u32::from_be_bytes(
+        plaintext
+            .get(4..8)
+            .and_then(|s| s.try_into().ok())
+            .ok_or_else(|| SyncError::Crypto(format!("truncated {label} count")))?,
+    );
+    if ver != KEYRING_FORMAT_VERSION || count != expected_count {
+        return Err(SyncError::Crypto(format!(
+            "{label} header version or count mismatch"
+        )));
+    }
+    let mut out = Vec::with_capacity(expected);
+    for idx in 0..expected {
+        let off = KEYRING_HEADER_BYTES + idx * KEYRING_ENTRY_BYTES;
+        let digest: &[u8; 32] = plaintext
+            .get(off..off + 32)
+            .and_then(|s| s.try_into().ok())
+            .ok_or_else(|| SyncError::Crypto(format!("truncated {label} digest entry")))?;
+        let secret: &[u8; 32] = plaintext
+            .get(off + 32..off + 64)
+            .and_then(|s| s.try_into().ok())
+            .ok_or_else(|| SyncError::Crypto(format!("truncated {label} key entry")))?;
+        out.push(RawKeyringEntry { digest, secret });
+    }
+    Ok(out)
 }
 
 pub(super) fn hkdf_32(
@@ -382,44 +443,13 @@ pub fn open_user_keyring<C: BulkCryptoPort + ?Sized>(
         &keyring.user_encryption_key_fingerprint,
     )?;
     let plaintext = Zeroizing::new(crypto.aes_256_gcm_open(&*seal_key, &iv, &aad, &ciphertext)?);
-    let expected_entries = usize::try_from(keyring.key_epoch - 1)
-        .map_err(|_| SyncError::Crypto("user keyring entry count overflow".to_owned()))?;
-    if plaintext.len() != KEYRING_HEADER_BYTES + expected_entries * KEYRING_ENTRY_BYTES {
-        return Err(SyncError::Crypto(
-            "sealed user keyring plaintext length does not match its key epoch".to_owned(),
-        ));
-    }
-    let ver = u32::from_be_bytes(
-        plaintext
-            .get(0..4)
-            .and_then(|s| s.try_into().ok())
-            .ok_or_else(|| SyncError::Crypto("truncated user keyring header".to_owned()))?,
-    );
-    let count = u32::from_be_bytes(
-        plaintext
-            .get(4..8)
-            .and_then(|s| s.try_into().ok())
-            .ok_or_else(|| SyncError::Crypto("truncated user keyring count".to_owned()))?,
-    );
-    if ver != KEYRING_FORMAT_VERSION || count != keyring.key_epoch - 1 {
-        return Err(SyncError::Crypto(
-            "sealed user keyring plaintext does not match its key epoch".to_owned(),
-        ));
-    }
-    let mut entries = Vec::with_capacity(expected_entries);
+    let raw_entries = parse_keyring_entries(&plaintext, keyring.key_epoch - 1, "user keyring")?;
+    let mut entries = Vec::with_capacity(raw_entries.len());
     let mut seen_fps = BTreeSet::new();
     seen_fps.insert(current_fp);
-    for idx in 0..expected_entries {
-        let off = KEYRING_HEADER_BYTES + idx * KEYRING_ENTRY_BYTES;
-        let fp_slice = plaintext
-            .get(off..off + 32)
-            .ok_or_else(|| SyncError::Crypto("truncated user keyring entry".to_owned()))?;
-        let sec_slice = plaintext
-            .get(off + 32..off + 64)
-            .ok_or_else(|| SyncError::Crypto("truncated user keyring entry".to_owned()))?;
-        let mut secret = Zeroizing::new([0_u8; 32]);
-        secret.copy_from_slice(sec_slice);
-        let fp_hex = hex_lower(fp_slice);
+    for (idx, raw) in raw_entries.into_iter().enumerate() {
+        let secret = Zeroizing::new(*raw.secret);
+        let fp_hex = hex_lower(raw.digest);
         if compute_user_encryption_key_fingerprint(&secret)? != fp_hex {
             return Err(SyncError::Crypto(format!(
                 "user keyring entry {idx} does not derive the key it names"

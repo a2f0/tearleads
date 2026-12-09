@@ -229,7 +229,6 @@ fn authenticate_verifies_ml_dsa_87_enforces_actor_binding_and_handles_ws_tickets
         token: "tok-bob".to_owned(),
         issued_at_ms: 100_001,
         login_ws_ticket: None,
-        login_ws_ticket_issued_at_ms: None,
     };
     assert!(matches!(
         client.set_session(wrong_actor),
@@ -362,7 +361,6 @@ fn fetch_and_pin_user_identity_pins_and_refuses_key_equivocation() {
             token: "tok".to_owned(),
             issued_at_ms: 50_000,
             login_ws_ticket: None,
-            login_ws_ticket_issued_at_ms: None,
         })
         .unwrap();
 

@@ -16,6 +16,7 @@ pub mod crypto_kek;
 pub mod crypto_records;
 /// User device-chain verification, anti-rollback checkpointing, and key-epoch recovery.
 pub mod device_chain;
+mod device_keys;
 /// Structured sync error taxonomy.
 pub mod error;
 /// Typed HTTP transport with Bearer auth, API version tracking, and `202` prep retry.
@@ -124,6 +125,47 @@ pub fn decode_sha256_hex(hex: &str) -> Result<[u8; 32], SyncError> {
         *slot = (hi << 4) | lo;
     }
     Ok(out)
+}
+
+/// Maximum exact integer representable in JavaScript IEEE-754 `number` (`2^53 - 1`).
+pub const MAX_SAFE_JS_INTEGER: u64 = (1_u64 << 53) - 1;
+
+/// Validates that `value` is a safe, single URL path segment (non-empty,
+/// ASCII unreserved characters only, and neither `"."` nor `".."`).
+///
+/// Prevents path traversal (`..`, `/`, `\`) and query/fragment smuggling
+/// (`?`, `#`, `%`, `&`) when interpolating IDs into API route paths.
+///
+/// # Errors
+/// Returns [`SyncError::Protocol`] if `value` is empty or contains disallowed characters.
+pub fn validate_path_segment(value: &str, label: &str) -> Result<(), SyncError> {
+    if value.is_empty()
+        || value == "."
+        || value == ".."
+        || !value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~'))
+    {
+        return Err(SyncError::Protocol(format!("invalid {label} path segment")));
+    }
+    Ok(())
+}
+
+/// Converts a verified JavaScript integer (`f64`) returned by `tearleads-core`
+/// into a `u64`, rejecting negative, non-finite, fractional, or `> 2^53 - 1` values.
+///
+/// # Errors
+/// Returns [`SyncError::Protocol`] if `value` is not a safe non-negative integer.
+pub fn f64_to_u64(value: f64) -> Result<u64, SyncError> {
+    #[allow(clippy::cast_precision_loss)]
+    let max_safe = MAX_SAFE_JS_INTEGER as f64;
+    if !value.is_finite() || value < 0.0 || value.fract() != 0.0 || value > max_safe {
+        return Err(SyncError::Protocol(format!(
+            "expected safe non-negative integer, got {value}"
+        )));
+    }
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    Ok(value as u64)
 }
 
 fn hex_nibble(byte: u8) -> Result<u8, SyncError> {

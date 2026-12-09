@@ -1,7 +1,7 @@
 //! Error types for the Rust imperative sync engine.
 
 use serde_json::Value;
-use tearleads_client::ports::PortError;
+use tearleads_client::ports::{HttpHeader, HttpResponse, PortError};
 use tearleads_client::repos::RepoError;
 use tearleads_core::CoreError;
 use tearleads_core::keying::KeyingRefusal;
@@ -54,6 +54,8 @@ pub enum SyncError {
         attempts: u32,
         /// Last `progressToken` returned by the server, if any.
         progress_token: Option<String>,
+        /// Optional `Retry-After` delay hint in milliseconds from the final `202`.
+        retry_after_ms: Option<u64>,
     },
     /// Server `503` did NOT prove `principal_history_preparation_unavailable` + `committed: false`.
     #[error("ambiguous 503 during principal history preparation (rollback unproven): {0}")]
@@ -143,5 +145,73 @@ impl SyncError {
             } if code == "principal_history_preparation_unavailable"
                 && body.get("committed").and_then(Value::as_bool) == Some(false)
         )
+    }
+}
+
+/// Case-insensitive HTTP header lookup.
+#[must_use]
+pub fn find_header<'a>(headers: &'a [HttpHeader], name: &str) -> Option<&'a str> {
+    headers
+        .iter()
+        .find(|h| h.name.eq_ignore_ascii_case(name))
+        .map(|h| h.value.as_str())
+}
+
+pub(super) fn parse_retry_after_ms(headers: &[HttpHeader]) -> Option<u64> {
+    find_header(headers, "retry-after")
+        .and_then(|raw| raw.trim().parse::<u64>().ok())
+        .map(|secs| secs.saturating_mul(1_000))
+}
+
+pub(super) fn parse_json_body(body: &[u8]) -> Result<Value, SyncError> {
+    serde_json::from_slice(body)
+        .map_err(|err| SyncError::Protocol(format!("invalid JSON response body: {err}")))
+}
+
+pub(super) fn classify_http_error(resp: &HttpResponse) -> SyncError {
+    let parsed_body = serde_json::from_slice::<Value>(&resp.body).ok();
+    let code = parsed_body
+        .as_ref()
+        .and_then(|v| v.get("code"))
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    let message = parsed_body
+        .as_ref()
+        .and_then(|v| v.get("error").or_else(|| v.get("message")))
+        .and_then(Value::as_str)
+        .map_or_else(|| format!("HTTP {}", resp.status), str::to_owned);
+    let retry_after_ms = parse_retry_after_ms(&resp.headers);
+
+    if resp.status == 402 {
+        let organization_id = parsed_body
+            .as_ref()
+            .and_then(|v| v.get("organizationId"))
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        return SyncError::PaymentRequired {
+            organization_id,
+            message,
+        };
+    }
+    if resp.status == 403 && code.as_deref() == Some("account_suspended") {
+        return SyncError::AccountSuspended(message);
+    }
+    if matches!(
+        (resp.status, code.as_deref()),
+        (401, Some("two_factor_required" | "two_factor_invalid"))
+            | (429, Some("two_factor_locked"))
+    ) {
+        return SyncError::TwoFactorRequired {
+            code: code.unwrap_or_default(),
+            message,
+        };
+    }
+
+    SyncError::HttpStatus {
+        status: resp.status,
+        code,
+        message,
+        retry_after_ms,
+        body: parsed_body,
     }
 }

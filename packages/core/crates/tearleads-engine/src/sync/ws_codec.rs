@@ -32,15 +32,12 @@ pub fn resolve_ws_ticket<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
 ) -> Result<String, SyncError> {
     let now = client.now_ms();
     if let Some(session) = client.session_mut()
-        && let (Some(ticket), Some(issued_at)) = (
-            session.login_ws_ticket.take(),
-            session.login_ws_ticket_issued_at_ms.take(),
-        )
-        && !ticket.is_empty()
-        && now >= issued_at
-        && now - issued_at < WS_TICKET_REUSE_WINDOW_MS
+        && let Some(login_ticket) = session.login_ws_ticket.take()
+        && !login_ticket.ticket.is_empty()
+        && now >= login_ticket.issued_at_ms
+        && now - login_ticket.issued_at_ms < WS_TICKET_REUSE_WINDOW_MS
     {
-        return Ok(ticket);
+        return Ok(login_ticket.ticket);
     }
 
     let resp = client.post_json("/auth/ws-ticket", None, true)?;

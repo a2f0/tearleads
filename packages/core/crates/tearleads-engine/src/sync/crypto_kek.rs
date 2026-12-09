@@ -10,7 +10,9 @@ use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_b
 use tearleads_core::pqc::ml_kem1024_keygen;
 use zeroize::Zeroizing;
 
-use super::crypto::{KemKeyPair, canonical_domain_bytes, canonical_obj, canonical_u64};
+use super::crypto::{
+    KemKeyPair, canonical_domain_bytes, canonical_obj, canonical_u64, parse_keyring_entries,
+};
 use super::{SyncError, hex_lower};
 
 /// Container KEK material-ID prefix (`CONTAINER_KEK_MATERIAL_ID_PREFIX`).
@@ -24,9 +26,6 @@ pub const CONTAINER_KEK_PREDECESSOR_WRAP_SUITE: &str =
 
 const CONTAINER_KEK_WRAPPING_SALT: &[u8] =
     b"tearleads.container-kek.parent-wrapping.ml-kem-1024.v1";
-const KEYRING_FORMAT_VERSION: u32 = 1;
-const KEYRING_HEADER_BYTES: usize = 8;
-const KEYRING_ENTRY_BYTES: usize = 64;
 
 /// Derives a container KEK's deterministic ML-KEM-1024 wrapping key pair.
 ///
@@ -222,44 +221,16 @@ pub fn open_container_kek_keyring<C: BulkCryptoPort + ?Sized>(
     let aad = container_kek_keyring_aad(&keyring.container_id, &keyring.container_key_epoch_id)?;
     let plaintext =
         Zeroizing::new(crypto.aes_256_gcm_open(successor_kek, &iv, &aad, &ciphertext)?);
-    let expected_entries = usize::try_from(key_epoch - 1)
-        .map_err(|_| SyncError::Crypto("container KEK keyring count overflow".to_owned()))?;
-    if plaintext.len() != KEYRING_HEADER_BYTES + expected_entries * KEYRING_ENTRY_BYTES {
-        return Err(SyncError::Crypto(
-            "container KEK keyring plaintext length mismatch".to_owned(),
-        ));
-    }
-    let ver = u32::from_be_bytes(
-        plaintext
-            .get(0..4)
-            .and_then(|s| s.try_into().ok())
-            .ok_or_else(|| SyncError::Crypto("truncated container keyring header".to_owned()))?,
-    );
-    let count = u32::from_be_bytes(
-        plaintext
-            .get(4..8)
-            .and_then(|s| s.try_into().ok())
-            .ok_or_else(|| SyncError::Crypto("truncated container keyring count".to_owned()))?,
-    );
-    if ver != KEYRING_FORMAT_VERSION || count != key_epoch - 1 {
-        return Err(SyncError::Crypto(
-            "container KEK keyring header count mismatch".to_owned(),
-        ));
-    }
-    let mut entries = Vec::with_capacity(expected_entries);
-    for idx in 0..expected_entries {
-        let off = KEYRING_HEADER_BYTES + idx * KEYRING_ENTRY_BYTES;
-        let id_hash = plaintext
-            .get(off..off + 32)
-            .ok_or_else(|| SyncError::Crypto("truncated container keyring entry".to_owned()))?;
-        let key_slice = plaintext
-            .get(off + 32..off + 64)
-            .ok_or_else(|| SyncError::Crypto("truncated container keyring entry".to_owned()))?;
-        let mut material = Zeroizing::new([0_u8; 32]);
-        material.copy_from_slice(key_slice);
+    let raw_entries = parse_keyring_entries(&plaintext, key_epoch - 1, "container KEK keyring")?;
+    let mut entries = Vec::with_capacity(raw_entries.len());
+    for (idx, raw) in raw_entries.into_iter().enumerate() {
+        let material = Zeroizing::new(*raw.secret);
         let epoch_u32 = u32::try_from(idx + 1)
             .map_err(|_| SyncError::Crypto("container KEK epoch overflow".to_owned()))?;
-        let committed_id = format!("{CONTAINER_KEK_MATERIAL_ID_PREFIX}{}", hex_lower(id_hash));
+        let committed_id = format!(
+            "{CONTAINER_KEK_MATERIAL_ID_PREFIX}{}",
+            hex_lower(raw.digest)
+        );
         let recomputed =
             compute_container_kek_material_id(&keyring.container_id, epoch_u32, &material)?;
         if recomputed != committed_id {
@@ -276,44 +247,84 @@ pub fn open_container_kek_keyring<C: BulkCryptoPort + ?Sized>(
     Ok(entries)
 }
 
-/// Opens a container KEK predecessor bridge sealed under `successor_kek`.
+/// Inputs for opening and verifying a container KEK predecessor bridge.
+#[derive(Debug, Clone, Copy)]
+pub struct ContainerKekPredecessorBridgeInput<'a> {
+    /// Container identifier.
+    pub container_id: &'a str,
+    /// Predecessor epoch number (`>= 1`) whose material ID must match `predecessor_epoch_id`.
+    pub predecessor_key_epoch: u32,
+    /// Authoritative committed predecessor `containerKeyEpochId`.
+    pub predecessor_epoch_id: &'a str,
+    /// Authoritative committed successor `containerKeyEpochId`.
+    pub successor_epoch_id: &'a str,
+    /// Canonical base64 12-byte AES-GCM IV.
+    pub iv_b64: &'a str,
+    /// Canonical base64 AES-GCM ciphertext wrapping the 32-byte predecessor KEK.
+    pub wrapped_key_b64: &'a str,
+}
+
+/// Opens a container KEK predecessor bridge sealed under `successor_kek` and
+/// verifies that the unwrapped predecessor KEK recomputes `predecessor_epoch_id`
+/// and does not reuse `successor_kek`.
 ///
 /// # Errors
-/// Returns [`SyncError::Crypto`] on decryption failure or wrong length.
+/// Returns [`SyncError::Crypto`] on decryption failure, wrong length, key reuse,
+/// or material-ID mismatch.
 pub fn open_container_kek_predecessor_bridge<C: BulkCryptoPort + ?Sized>(
     crypto: &C,
-    container_id: &str,
-    predecessor_epoch_id: &str,
-    successor_epoch_id: &str,
-    iv_b64: &str,
-    wrapped_key_b64: &str,
+    input: &ContainerKekPredecessorBridgeInput<'_>,
     successor_kek: &[u8; 32],
 ) -> Result<Zeroizing<[u8; 32]>, SyncError> {
+    if input.container_id.is_empty()
+        || input.predecessor_key_epoch < 1
+        || input.predecessor_epoch_id == input.successor_epoch_id
+    {
+        return Err(SyncError::Crypto(
+            "container KEK predecessor bridge parameters are invalid".to_owned(),
+        ));
+    }
     let payload = canonical_obj(vec![
         ("version", canonical_u64(1)?),
         (
             "wrappingSuite",
             CanonicalJson::from(CONTAINER_KEK_PREDECESSOR_WRAP_SUITE),
         ),
-        ("containerId", CanonicalJson::from(container_id)),
+        ("containerId", CanonicalJson::from(input.container_id)),
         (
             "predecessorContainerKeyEpochId",
-            CanonicalJson::from(predecessor_epoch_id),
+            CanonicalJson::from(input.predecessor_epoch_id),
         ),
         (
             "successorContainerKeyEpochId",
-            CanonicalJson::from(successor_epoch_id),
+            CanonicalJson::from(input.successor_epoch_id),
         ),
     ])?;
     let aad = canonical_domain_bytes("tearleads.container-kek-predecessor-bridge.aad", payload)?;
-    let iv = decode_canonical_base64(iv_b64)
+    let iv = decode_canonical_base64(input.iv_b64)
         .ok_or_else(|| SyncError::Crypto("invalid base64 bridge IV".to_owned()))?;
-    let wrapped = decode_canonical_base64(wrapped_key_b64)
+    let wrapped = decode_canonical_base64(input.wrapped_key_b64)
         .ok_or_else(|| SyncError::Crypto("invalid base64 bridge wrappedKey".to_owned()))?;
     let plain = Zeroizing::new(crypto.aes_256_gcm_open(successor_kek, &iv, &aad, &wrapped)?);
     let arr: [u8; 32] = plain
         .as_slice()
         .try_into()
         .map_err(|_| SyncError::Crypto("unwrapped predecessor KEK is not 32 bytes".to_owned()))?;
-    Ok(Zeroizing::new(arr))
+    let predecessor = Zeroizing::new(arr);
+    if *predecessor == *successor_kek {
+        return Err(SyncError::Crypto(
+            "container KEK predecessor bridge reuses successor key material".to_owned(),
+        ));
+    }
+    let recomputed = compute_container_kek_material_id(
+        input.container_id,
+        input.predecessor_key_epoch,
+        &predecessor,
+    )?;
+    if recomputed != input.predecessor_epoch_id {
+        return Err(SyncError::Crypto(
+            "unwrapped predecessor KEK fails material ID verification".to_owned(),
+        ));
+    }
+    Ok(predecessor)
 }

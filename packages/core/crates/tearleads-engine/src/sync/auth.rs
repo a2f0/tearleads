@@ -15,8 +15,8 @@ use tearleads_core::pqc::{
 
 use super::SyncError;
 use super::crypto::sign_auth_challenge;
-use super::http::{SessionContext, SyncHttpClient};
-use super::{hex_lower, is_sha256_hex};
+use super::http::{LoginWsTicket, SessionContext, SyncHttpClient};
+use super::{hex_lower, is_sha256_hex, validate_path_segment};
 
 const ML_DSA_87_SUITE: &str = "ML-DSA-87";
 const ML_KEM_1024_SUITE: &str = "ML-KEM-1024";
@@ -33,6 +33,10 @@ pub enum TwoFactorCredential<'a> {
 /// Optional parameters for [`authenticate_with_signing_key`].
 #[derive(Debug, Default, Clone)]
 pub struct AuthenticateOptions<'a> {
+    /// Expected user ID when renewing an already-active session. If `client`
+    /// holds a session for a different user, authentication is refused before
+    /// requesting a challenge so no orphaned server session is created.
+    pub expected_user_id: Option<&'a str>,
     /// Two-factor verification code when prompted (`401 two_factor_required`).
     pub two_factor: Option<TwoFactorCredential<'a>>,
     /// Trusted-device token returned by a previous 2FA login.
@@ -78,6 +82,14 @@ where
         return Err(SyncError::Crypto(format!(
             "signing public key must be {ML_DSA87_PUBLIC_KEY_BYTES} bytes"
         )));
+    }
+    if let (Some(current), Some(expected_uid)) = (client.session(), options.expected_user_id)
+        && current.user_id != expected_uid
+    {
+        return Err(SyncError::SessionActorChanged {
+            expected_user_id: current.user_id.clone(),
+            actual_user_id: expected_uid.to_owned(),
+        });
     }
     let fingerprint = hex_lower(&sha256_bytes(signing_public_key));
     let challenge_resp = client.post_json(
@@ -131,13 +143,18 @@ where
     let ws_ticket = opt_non_empty_str(&resp, "wsTicket");
     let now = client.now_ms();
     let session = SessionContext {
-        user_id: user_id.clone(),
-        token,
+        user_id,
+        token: token.clone(),
         issued_at_ms: now,
-        login_ws_ticket_issued_at_ms: ws_ticket.as_ref().map(|_| now),
-        login_ws_ticket: ws_ticket,
+        login_ws_ticket: ws_ticket.map(|ticket| LoginWsTicket {
+            ticket,
+            issued_at_ms: now,
+        }),
     };
-    client.set_session(session.clone())?;
+    if let Err(err) = client.set_session(session.clone()) {
+        client.revoke_token_best_effort(&token);
+        return Err(err);
+    }
 
     Ok(AuthenticatedSession {
         session,
@@ -183,11 +200,7 @@ where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
-    if user_id.is_empty() || user_id.contains('/') || user_id.contains('?') {
-        return Err(SyncError::Protocol(
-            "invalid userId for identity fetch".to_owned(),
-        ));
-    }
+    validate_path_segment(user_id, "userId")?;
     let path = format!("/auth/user-identity/{user_id}");
     let resp = client.get_json(&path, true)?;
     let resp_user_id = req_non_empty_str(&resp, "userId")?;

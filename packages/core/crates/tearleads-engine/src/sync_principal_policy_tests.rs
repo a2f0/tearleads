@@ -9,12 +9,13 @@ use tearleads_core::keying::principal::{
     PrincipalState, principal_container_grant_root, principal_member_envelopes_root,
     principal_membership_root, principal_projection_root, principal_state_payload_ciphertext_hash,
 };
-use tearleads_core::keying::read_artifact;
+use tearleads_core::keying::{KeyingRefusalKind, KeyingVerificationCode, read_artifact};
 use tearleads_core::pqc::{ml_dsa87_keygen, ml_dsa87_sign, ml_kem1024_keygen};
 
 use crate::sync::http::{SessionContext, SyncHttpClient};
 use crate::sync::principal_sync::{
-    PrincipalPolicySignerKey, PrincipalPolicySyncOutcome, sync_principal_policy,
+    ExpectedPrincipalHead, PrincipalPolicySignerKey, PrincipalPolicySyncOutcome,
+    PrincipalPolicySyncRequest, fetch_principal_member_envelopes, sync_principal_policy,
 };
 use crate::sync::{SyncError, artifact_from_json, hex_lower};
 use crate::sync_transport_tests::{ScriptedHttp, json_resp};
@@ -143,6 +144,7 @@ struct PolicySyncFixture {
     bundle2: Value,
     forged_bundle2: Value,
     hash2: String,
+    kem2_fp: String,
     signers: Vec<PrincipalPolicySignerKey>,
 }
 
@@ -154,6 +156,7 @@ fn build_policy_sync_fixture() -> PolicySyncFixture {
     let (kem_pub1, _) = ml_kem1024_keygen(&[0x33_u8; 64]).unwrap();
     let (kem_pub2, _) = ml_kem1024_keygen(&[0x34_u8; 64]).unwrap();
     let admin_fp = hex_lower(&sha256_bytes(&admin_pub));
+    let kem2_fp = hex_lower(&sha256_bytes(&kem_pub2));
     let id_bundle_fp = "a".repeat(64);
 
     let (bundle1, hash1) = build_signed_principal_bundle(
@@ -200,7 +203,17 @@ fn build_policy_sync_fixture() -> PolicySyncFixture {
         bundle2,
         forged_bundle2,
         hash2,
+        kem2_fp,
         signers,
+    }
+}
+
+fn make_policy_session(user_id: &str) -> SessionContext {
+    SessionContext {
+        user_id: user_id.to_owned(),
+        token: "tok-test".to_owned(),
+        issued_at_ms: 100_000,
+        login_ws_ticket: None,
     }
 }
 
@@ -221,26 +234,22 @@ fn principal_policy_sync_verifies_signatures_handles_unchanged_and_refuses_tampe
     let clock = FixedClock(100_000);
     let mut client = SyncHttpClient::new("https://api.tearleads.test", &mut http, &clock).unwrap();
     client
-        .set_session(SessionContext {
-            user_id: fx.admin_id.to_owned(),
-            token: "tok-test".to_owned(),
-            issued_at_ms: 100_000,
-            login_ws_ticket: None,
-            login_ws_ticket_issued_at_ms: None,
-        })
+        .set_session(make_policy_session(fx.admin_id))
         .unwrap();
 
     let run_sync = |conn: &mut _, client: &mut _, owner: &str, ts: &str| {
         sync_principal_policy(
             conn,
             client,
-            owner,
-            "organization",
-            fx.org_id,
-            &fx.signers,
-            None,
-            None,
-            ts,
+            &PrincipalPolicySyncRequest {
+                organization_id: owner,
+                principal_type: "organization",
+                principal_id: fx.org_id,
+                signers: &fx.signers,
+                external_authority: None,
+                expected_reference: None,
+                now_iso: ts,
+            },
         )
     };
 
@@ -283,7 +292,11 @@ fn principal_policy_sync_verifies_signatures_handles_unchanged_and_refuses_tampe
         "2026-06-03T00:00:00.000Z",
     )
     .unwrap_err();
-    assert!(matches!(forged_err, SyncError::Keying(_)));
+    assert!(matches!(
+        forged_err,
+        SyncError::Keying(ref r)
+            if r.kind == KeyingRefusalKind::Verification(KeyingVerificationCode::SignatureMismatch)
+    ));
 
     let rb_err = run_sync(
         &mut conn,
@@ -292,7 +305,11 @@ fn principal_policy_sync_verifies_signatures_handles_unchanged_and_refuses_tampe
         "2026-06-03T00:00:00.000Z",
     )
     .unwrap_err();
-    assert!(matches!(rb_err, SyncError::Keying(_)));
+    assert!(matches!(
+        rb_err,
+        SyncError::Keying(ref r)
+            if r.kind == KeyingRefusalKind::Verification(KeyingVerificationCode::Rollback)
+    ));
 
     let own_err = run_sync(
         &mut conn,
@@ -305,5 +322,95 @@ fn principal_policy_sync_verifies_signatures_handles_unchanged_and_refuses_tampe
         own_err,
         SyncError::Repo(RepoError::OwnershipMismatch { .. })
     ));
-    assert!(http.seen[1].url.contains("ifVersion=2"));
+    assert!(client.http().seen[1].url.contains("ifVersion=2"));
+}
+
+#[test]
+fn principal_policy_expected_reference_enforces_head_and_refuses_unconditional_unchanged() {
+    let fx = build_policy_sync_fixture();
+    let dir = TempTestDir::new("sync-principal-expected-ref");
+    let mut conn = open_chacha_db(&dir, "pp-ref.db", 0x1a);
+    let mut http = ScriptedHttp::new(vec![
+        json_resp(200, &fx.bundle2),
+        json_resp(
+            200,
+            &json!({ "unchanged": true, "head": { "version": 2, "stateHash": fx.hash2 } }),
+        ),
+        json_resp(200, &fx.bundle2),
+        json_resp(200, &fx.bundle2),
+    ]);
+    let clock = FixedClock(100_000);
+    let mut client = SyncHttpClient::new("https://api.tearleads.test", &mut http, &clock).unwrap();
+    client
+        .set_session(make_policy_session(fx.admin_id))
+        .unwrap();
+
+    let run_with_ref = |conn: &mut _, client: &mut _, expected: Option<&ExpectedPrincipalHead>| {
+        sync_principal_policy(
+            conn,
+            client,
+            &PrincipalPolicySyncRequest {
+                organization_id: fx.org_id,
+                principal_type: "organization",
+                principal_id: fx.org_id,
+                signers: &fx.signers,
+                external_authority: None,
+                expected_reference: expected,
+                now_iso: "2026-06-03T00:00:00.000Z",
+            },
+        )
+    };
+
+    run_with_ref(&mut conn, &mut client, None).unwrap();
+
+    let expected_v2 = ExpectedPrincipalHead {
+        principal_type: "organization".to_owned(),
+        principal_id: fx.org_id.to_owned(),
+        version: 2,
+        key_epoch: 2,
+        key_fingerprint: fx.kem2_fp.clone(),
+        state_hash: fx.hash2.clone(),
+    };
+
+    // Unconditional fetch with expected_reference MUST refuse { unchanged: true }.
+    let shortcut_err = run_with_ref(&mut conn, &mut client, Some(&expected_v2)).unwrap_err();
+    assert!(matches!(shortcut_err, SyncError::Protocol(_)));
+    assert!(!client.http().seen[1].url.contains("ifVersion="));
+
+    // Full bundle matching expected_reference succeeds.
+    let ok = run_with_ref(&mut conn, &mut client, Some(&expected_v2)).unwrap();
+    assert!(matches!(ok, PrincipalPolicySyncOutcome::Updated { .. }));
+
+    // Bundle disagreeing with expected_reference refuses with StateConflict.
+    let mismatched_ref = ExpectedPrincipalHead {
+        state_hash: "f".repeat(64),
+        ..expected_v2
+    };
+    let mismatch_err = run_with_ref(&mut conn, &mut client, Some(&mismatched_ref)).unwrap_err();
+    assert!(matches!(
+        mismatch_err,
+        SyncError::Keying(ref r)
+            if r.kind == KeyingRefusalKind::Verification(KeyingVerificationCode::HashMismatch)
+    ));
+
+    // Path traversal / invalid hex validation refuses before hitting network.
+    let bad_path = sync_principal_policy(
+        &mut conn,
+        &mut client,
+        &PrincipalPolicySyncRequest {
+            organization_id: fx.org_id,
+            principal_type: "organization",
+            principal_id: "../evil",
+            signers: &fx.signers,
+            external_authority: None,
+            expected_reference: None,
+            now_iso: "2026-06-03T00:00:00.000Z",
+        },
+    )
+    .unwrap_err();
+    assert!(matches!(bad_path, SyncError::Protocol(_)));
+    assert!(matches!(
+        fetch_principal_member_envelopes(&mut client, "organization", fx.org_id, "not-hex"),
+        Err(SyncError::Protocol(_))
+    ));
 }

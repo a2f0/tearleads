@@ -37,9 +37,13 @@ mod redaction_tests;
 #[cfg(test)]
 mod sync_crypto_tests;
 #[cfg(test)]
+mod sync_device_chain_security_tests;
+#[cfg(test)]
 mod sync_device_chain_tests;
 #[cfg(test)]
 mod sync_principal_policy_tests;
+#[cfg(test)]
+mod sync_transport_security_tests;
 #[cfg(test)]
 mod sync_transport_tests;
 #[cfg(test)]

@@ -7,26 +7,27 @@ use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::encode_canonical_base64;
 use tearleads_core::keying::device::state::UserDeviceState;
 use tearleads_core::keying::limits::USER_DEVICE_STATE_SUITE;
-use tearleads_core::keying::read_artifact;
+use tearleads_core::keying::{KeyingRefusalKind, KeyingVerificationCode, read_artifact};
 use tearleads_core::pqc::{ml_dsa87_keygen, ml_dsa87_sign, ml_kem1024_keygen};
 
 use crate::blobs::PureRustBulkCrypto;
 use crate::sync::crypto::{
     compute_user_encryption_key_fingerprint, derive_user_encryption_key_pair, seal_user_keyring,
 };
-use crate::sync::device_chain::{fetch_and_open_user_device_keys, sync_user_device_chain};
+use crate::sync::device_chain::{
+    SyncUserDeviceChainParams, fetch_and_open_user_device_keys, sync_user_device_chain,
+};
 use crate::sync::http::{SessionContext, SyncHttpClient};
 use crate::sync::{SyncError, artifact_from_json, hex_lower};
 use crate::sync_transport_tests::{ScriptedHttp, json_resp};
 use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
 
-fn make_session(user_id: &str) -> SessionContext {
+pub(crate) fn make_session(user_id: &str) -> SessionContext {
     SessionContext {
         user_id: user_id.to_owned(),
         token: "tok-test".to_owned(),
         issued_at_ms: 100_000,
         login_ws_ticket: None,
-        login_ws_ticket_issued_at_ms: None,
     }
 }
 
@@ -115,20 +116,22 @@ fn build_device_envelopes(
     (envs, hash)
 }
 
-struct DeviceChainFixture {
-    user_id: &'static str,
-    root_sign_pk: Vec<u8>,
-    root_rec_pk: Vec<u8>,
-    dev_kem_sk: Vec<u8>,
-    ep1_secret: [u8; 32],
-    ep2_secret: [u8; 32],
-    hash1: String,
-    hash2: String,
-    link1: Value,
-    link2: Value,
-    forged_link2: Value,
-    envs2: Value,
-    sealed_kr_json: Value,
+pub(crate) struct DeviceChainFixture {
+    pub(crate) user_id: &'static str,
+    pub(crate) root_sign_pk: Vec<u8>,
+    pub(crate) root_rec_pk: Vec<u8>,
+    pub(crate) dev_kem_sk: Vec<u8>,
+    pub(crate) ep1_secret: [u8; 32],
+    pub(crate) ep2_secret: [u8; 32],
+    pub(crate) hash1: String,
+    pub(crate) hash2: String,
+    pub(crate) alt_hash2: String,
+    pub(crate) link1: Value,
+    pub(crate) link2: Value,
+    pub(crate) alt_link2: Value,
+    pub(crate) forged_link2: Value,
+    pub(crate) envs2: Value,
+    pub(crate) sealed_kr_json: Value,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -225,7 +228,33 @@ fn generate_fixture_keys() -> FixtureKeys {
     }
 }
 
-fn build_device_chain_fixture() -> DeviceChainFixture {
+fn build_v2_variants(
+    unsigned2: &Value,
+    k: &FixtureKeys,
+    ep2_pub_b64: &str,
+) -> (Value, String, Value, String, Value) {
+    let (signed2, hash2) = sign_device_state(unsigned2, &k.dev_sign_priv);
+    let link2 = json!({
+        "state": signed2,
+        "addedDeviceKeys": [],
+        "userEncryptionPublicKey": ep2_pub_b64,
+    });
+    let mut forged_link2 = link2.clone();
+    let (wrong_sig, _) = sign_device_state(unsigned2, &k.root_sign_priv);
+    forged_link2["state"]["signature"] = wrong_sig["signature"].clone();
+
+    let mut alt_unsigned2 = unsigned2.clone();
+    alt_unsigned2["signedAt"] = json!("2026-06-02T00:00:01.000Z");
+    let (alt_signed2, alt_hash2) = sign_device_state(&alt_unsigned2, &k.dev_sign_priv);
+    let alt_link2 = json!({
+        "state": alt_signed2,
+        "addedDeviceKeys": [],
+        "userEncryptionPublicKey": ep2_pub_b64,
+    });
+    (link2, hash2, alt_link2, alt_hash2, forged_link2)
+}
+
+pub(crate) fn build_device_chain_fixture() -> DeviceChainFixture {
     let user_id = "11111111-1111-4111-8111-111111111111";
     let dev_id = "22222222-2222-4222-8222-222222222222";
     let k = generate_fixture_keys();
@@ -300,15 +329,9 @@ fn build_device_chain_fixture() -> DeviceChainFixture {
         "2026-06-02T00:00:00.000Z",
         Some(dev_id),
     );
-    let (signed2, hash2) = sign_device_state(&unsigned2, &k.dev_sign_priv);
-    let link2 = json!({
-        "state": signed2,
-        "addedDeviceKeys": [],
-        "userEncryptionPublicKey": encode_canonical_base64(&ep2_pair.public_key),
-    });
-    let mut forged_link2 = link2.clone();
-    let (wrong_sig, _) = sign_device_state(&unsigned2, &k.root_sign_priv);
-    forged_link2["state"]["signature"] = wrong_sig["signature"].clone();
+    let ep2_pub_b64 = encode_canonical_base64(&ep2_pair.public_key);
+    let (link2, hash2, alt_link2, alt_hash2, forged_link2) =
+        build_v2_variants(&unsigned2, &k, &ep2_pub_b64);
 
     DeviceChainFixture {
         user_id,
@@ -319,8 +342,10 @@ fn build_device_chain_fixture() -> DeviceChainFixture {
         ep2_secret,
         hash1,
         hash2,
+        alt_hash2,
         link1,
         link2,
+        alt_link2,
         forged_link2,
         envs2,
         sealed_kr_json,
@@ -370,20 +395,24 @@ fn device_chain_sync_verifies_ml_dsa_87_recovers_all_epochs_and_refuses_forgery_
     let synced = sync_user_device_chain(
         &mut conn,
         &mut client,
-        fx.user_id,
-        &fx.root_sign_pk,
-        &fx.root_rec_pk,
-        None,
-        "2026-06-02T00:00:00.000Z",
+        SyncUserDeviceChainParams {
+            user_id: fx.user_id,
+            root_signing_public_key: &fx.root_sign_pk,
+            root_recovery_public_key: &fx.root_rec_pk,
+            starting_chain: None,
+            now_iso: "2026-06-02T00:00:00.000Z",
+        },
     )
     .unwrap();
     assert_eq!(synced.checkpoint.version, 2);
     assert_eq!(synced.checkpoint.state_hash, fx.hash2);
 
+    let head_state = synced.advance.head.as_ref().unwrap();
     let keys = fetch_and_open_user_device_keys(
         &mut client,
         &PureRustBulkCrypto,
         &synced.chain,
+        head_state,
         &fx.dev_kem_sk,
     )
     .unwrap();
@@ -394,23 +423,31 @@ fn device_chain_sync_verifies_ml_dsa_87_recovers_all_epochs_and_refuses_forgery_
     let forged_err = sync_user_device_chain(
         &mut conn,
         &mut client,
-        fx.user_id,
-        &fx.root_sign_pk,
-        &fx.root_rec_pk,
-        None,
-        "2026-06-03T00:00:00.000Z",
+        SyncUserDeviceChainParams {
+            user_id: fx.user_id,
+            root_signing_public_key: &fx.root_sign_pk,
+            root_recovery_public_key: &fx.root_rec_pk,
+            starting_chain: None,
+            now_iso: "2026-06-03T00:00:00.000Z",
+        },
     )
     .unwrap_err();
-    assert!(matches!(forged_err, SyncError::Keying(_)));
+    assert!(matches!(
+        forged_err,
+        SyncError::Keying(ref r)
+            if r.kind == KeyingRefusalKind::Verification(KeyingVerificationCode::SignatureMismatch)
+    ));
 
     let rollback_err = sync_user_device_chain(
         &mut conn,
         &mut client,
-        fx.user_id,
-        &fx.root_sign_pk,
-        &fx.root_rec_pk,
-        None,
-        "2026-06-03T00:00:00.000Z",
+        SyncUserDeviceChainParams {
+            user_id: fx.user_id,
+            root_signing_public_key: &fx.root_sign_pk,
+            root_recovery_public_key: &fx.root_rec_pk,
+            starting_chain: None,
+            now_iso: "2026-06-03T00:00:00.000Z",
+        },
     )
     .unwrap_err();
     assert!(matches!(
