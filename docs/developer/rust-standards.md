@@ -43,10 +43,10 @@ and every member crate opts in via `[lints] workspace = true`:
 - **Memory and panic safety**:
   - `unsafe_code = "forbid"` across the pure workspace crates
     (`tearleads-proto`, `tearleads-core`, `tearleads-client`,
-    `tearleads-viewmodels`, `tearleads-ffi`). Foreign C/WASM ABI boundaries and
-    the non-shipping `GlobalAlloc` benchmark shim are isolated strictly inside
-    `tearleads-sqlite`, `tearleads-native`, `tearleads-wasm`, and
-    `tearleads-bench` (`unsafe_code = "deny"` with narrow
+    `tearleads-viewmodels`, `tearleads-ffi`, `tearleads-fuzz`). Foreign C/WASM
+    ABI boundaries and the non-shipping `GlobalAlloc` benchmark shim are
+    isolated strictly inside `tearleads-sqlite`, `tearleads-native`,
+    `tearleads-wasm`, and `tearleads-bench` (`unsafe_code = "deny"` with narrow
     `#[allow(unsafe_code)]` blocks and `// SAFETY:` comments).
   - `clippy::unwrap_used = "deny"`, `clippy::expect_used = "deny"`,
     `clippy::panic = "deny"`, `clippy::indexing_slicing = "deny"`,

@@ -10,6 +10,7 @@ members = [
   "crates/tearleads-sqlite",
   "crates/tearleads-native",
   "crates/tearleads-bench",
+  "crates/tearleads-fuzz",
 ]
 
 [workspace.package]
@@ -22,6 +23,7 @@ repository = "https://github.com/a2f0/tearleads"
 
 [workspace.dependencies]
 aes-gcm = { version = "0.11", default-features = false, features = ["aes", "alloc", "zeroize"] }
+bolero = "0.13"
 cc = "1"
 fips203 = { version = "0.5.0", default-features = false, features = ["ml-kem-1024"] }
 fips204 = { version = "0.5.0", default-features = false, features = ["ml-dsa-87"] }

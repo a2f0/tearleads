@@ -36,6 +36,7 @@
     "lint:rust:deny": "GIT_CONFIG_GLOBAL=/dev/null cargo-deny check",
     "profile:rust": "cargo run --locked --profile profiling -p tearleads-bench --",
     "profile:wasm-size": "bun ./scripts/profileWasmSize.ts",
+    "test:fuzz": "cargo test -p tearleads-fuzz",
     "test:rust": "cargo test --workspace",
     "test:ts": "bun test src scripts",
     "test:all": "bun run test:rust && bun run build && bun run test:ts"
