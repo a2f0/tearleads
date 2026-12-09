@@ -42,6 +42,29 @@ export function shouldAttemptRosterSeed(gate: DemoPeerRosterSeedGate): boolean {
  */
 export type PeerRosterSeedOutcome = "settled" | "unsettled" | "busy";
 
+function guardRosterSeedActions(
+  actions: RosterSeedActions,
+  isCurrent?: () => boolean,
+): RosterSeedActions {
+  if (!isCurrent) {
+    return actions;
+  }
+  return {
+    addUserToGroup: (groupId, targetUserId, expectedGroupName) =>
+      isCurrent()
+        ? actions.addUserToGroup(groupId, targetUserId, expectedGroupName)
+        : Promise.resolve(null),
+    ensureRosterProfileDocument: (user, names) =>
+      isCurrent()
+        ? actions.ensureRosterProfileDocument(user, names)
+        : Promise.resolve(null),
+    loadDirectoryAndGroups: () =>
+      isCurrent() ? actions.loadDirectoryAndGroups() : Promise.resolve(null),
+    loadGroupMembers: (groupId) =>
+      isCurrent() ? actions.loadGroupMembers(groupId) : Promise.resolve(null),
+  };
+}
+
 export async function attemptPeerRosterSeed(
   actions: RosterSeedActions,
   peerUserId: string,
@@ -52,10 +75,13 @@ export async function attemptPeerRosterSeed(
   },
   isCurrent?: () => boolean,
 ): Promise<PeerRosterSeedOutcome> {
+  const guardedActions = guardRosterSeedActions(actions, isCurrent);
   try {
-    // A pane whose peer changed stops before seeding a stale peer again.
+    // A pane whose peer or active organization changed stops before writing
+    // into a stale scope.
     const settled = await retryWhileDatabaseBusy(
-      () => seedRosterEntry(actions, peerUserId, { nickname: peerNickname }),
+      () =>
+        seedRosterEntry(guardedActions, peerUserId, { nickname: peerNickname }),
       { isCurrent },
     );
     return settled ? "settled" : "unsettled";

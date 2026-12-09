@@ -2,7 +2,11 @@ import { expect, test } from "bun:test";
 import { DATABASE_BUSY_RUN_LIMIT } from "@tearleads/client-sdk/sqlite";
 import { KeyingVerificationError } from "@tearleads/crypto";
 import { DATABASE_TRANSACTION_BUSY_MESSAGE } from "@tearleads/sqlite-worker/types";
-import { fakeRosterSeedActions } from "../stores/org-manager/rosterSeed.testUtils";
+import {
+  directoryAndGroups,
+  fakeRosterSeedActions,
+  members,
+} from "../stores/org-manager/rosterSeed.testUtils";
 import {
   attemptPeerRosterSeed,
   demoAttemptsAfterFailure,
@@ -40,6 +44,14 @@ test("shouldAttemptRosterSeed requires write access, auth, personal org, and a p
       isAuthenticated: true,
       isPersonalOrganization: false,
       peerUserId: "peer",
+    }),
+  ).toBe(false);
+  expect(
+    shouldAttemptRosterSeed({
+      canWrite: false,
+      isAuthenticated: false,
+      isPersonalOrganization: true,
+      peerUserId: null,
     }),
   ).toBe(false);
   for (const peerUserId of [null, "", "   "]) {
@@ -150,4 +162,33 @@ test("a roster seed stops retrying a busy refusal once its pane moves on", async
     ),
   ).resolves.toBe("busy");
   expect(loads).toBe(2);
+});
+
+test("an in-flight roster seed does not write after isCurrent becomes false", async () => {
+  let current = true;
+  const fixture = fakeRosterSeedActions({
+    directoryAndGroups: directoryAndGroups({
+      memberGroupId: "member-group",
+      users: [],
+    }),
+    members: members([]),
+  });
+  const baseLoad = fixture.actions.loadDirectoryAndGroups;
+  const outcome = await attemptPeerRosterSeed(
+    {
+      ...fixture.actions,
+      loadDirectoryAndGroups: async () => {
+        const result = await baseLoad();
+        current = false;
+        return result;
+      },
+    },
+    "peer",
+    "Peer 2",
+    { log: () => undefined, logError: () => undefined },
+    () => current,
+  );
+  expect(outcome).toBe("unsettled");
+  expect(fixture.calls.addUserToGroup).toBe(0);
+  expect(fixture.calls.ensureRosterProfileDocument).toBe(0);
 });
