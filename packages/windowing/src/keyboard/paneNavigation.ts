@@ -178,10 +178,11 @@ function handleF6PaneCycle(
 /**
  * Window- and routed-shell-level keyboard navigation:
  * - When both sidebar and content panes expose a visible primary composite
- *   (e.g. Explorer's folder tree and item list), `Tab` / `Shift+Tab` toggles
- *   directly between the left (sidebar) and right (content) panes (while still
- *   stepping through controls inside an inline `<form>` and leaving surrounding
- *   chrome untrap-free).
+ *   (e.g. Explorer's folder tree and item list), `Tab` / `Shift+Tab` inside
+ *   either primary composite toggles directly between the left (sidebar) and
+ *   right (content) panes, while controls outside the primary composites
+ *   (inline forms, toolbars, table headers entered via `Alt+ArrowUp`, trailing
+ *   actions, and surrounding host chrome) keep normal Tab traversal.
  * - In form/settings/document two-pane views (where content has no primary
  *   composite) and single-pane views, `Tab` / `Shift+Tab` keeps all controls
  *   reachable while skipping resize separators and table/grid header chrome.

@@ -205,10 +205,10 @@ test("dual-primary two-pane view steps through inline <form> controls (including
   );
   expect(document.activeElement).toBe(searchInput);
 
-  // At the end of <form>, forward Tab toggles to sidebar.
+  // At the end of <form>, forward Tab moves natively to the following primary
+  // composite item, where Tab toggles straight back to the sidebar.
   submitButton.focus();
-  expect(fireEvent.keyDown(submitButton, { key: "Tab" })).toBe(false);
-  expect(document.activeElement).toBe(sidebarItem);
+  expect(fireEvent.keyDown(submitButton, { key: "Tab" })).toBe(true);
 
   // Primary composite items toggle directly between sidebar and content.
   identityRow.focus();

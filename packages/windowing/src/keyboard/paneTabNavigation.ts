@@ -7,6 +7,8 @@ import {
   hasVisiblePrimaryComposite,
   isCompositeHeaderChrome,
   KEYBOARD_COMPOSITE_ATTR,
+  KEYBOARD_ITEM_ATTR,
+  KEYBOARD_PANE_PRIMARY_ATTR,
   KEYBOARD_PANE_RESIZER_ATTR,
 } from "./paneTargets";
 
@@ -61,8 +63,6 @@ function focusNeighborSkippingHeaderChrome(
   return consumeKeyEvent(event);
 }
 
-type ScopedTabOutcome = "boundary" | "handled" | "native";
-
 function findProgrammaticNeighbor(
   tabbables: ReadonlyArray<HTMLElement>,
   scope: HTMLElement,
@@ -93,30 +93,6 @@ function findProgrammaticNeighbor(
           0,
     ) ?? null
   );
-}
-
-function advanceWithinFormTabOrder(
-  event: ReactKeyboardEvent<HTMLElement>,
-  form: HTMLFormElement,
-  target: HTMLElement,
-): ScopedTabOutcome {
-  const formTabbables = findTabbableElements(form);
-  const currentIndex = formTabbables.indexOf(target);
-  if (currentIndex < 0) {
-    const neighbor = findProgrammaticNeighbor(
-      formTabbables,
-      form,
-      target,
-      event.shiftKey,
-    );
-    if (!neighbor) {
-      return "boundary";
-    }
-    neighbor.focus();
-    return consumeKeyEvent(event) ? "handled" : "boundary";
-  }
-  const direction: -1 | 1 = event.shiftKey ? -1 : 1;
-  return formTabbables[currentIndex + direction] ? "native" : "boundary";
 }
 
 function handleProgrammaticContentTab(params: {
@@ -153,7 +129,7 @@ function resolveEffectiveContentTarget(
   const composite = target.closest<HTMLElement>(
     `[${KEYBOARD_COMPOSITE_ATTR}="true"]`,
   );
-  return composite && target !== composite
+  return composite && target !== composite && !target.closest("form")
     ? findActiveRovingItem(composite)
     : null;
 }
@@ -220,7 +196,7 @@ function handleContentTab(
       direction,
     );
   }
-  // Never wrap forward Tab from the end of non-dual-composite content back
+  // Never wrap forward Tab from the end of non-primary content controls back
   // into sidebar: keep footers, taskbars, and sibling windows reachable.
   if (!event.shiftKey) {
     return false;
@@ -231,20 +207,60 @@ function handleContentTab(
   return allIndex > 0 ? focusPrecedingHostChrome(event, root, content) : false;
 }
 
+function isPrimaryCompositeFocusTarget(
+  pane: HTMLElement,
+  target: HTMLElement,
+): boolean {
+  if (isCompositeHeaderChrome(target)) {
+    return false;
+  }
+  const primary = target.closest<HTMLElement>(
+    `[${KEYBOARD_PANE_PRIMARY_ATTR}="true"]`,
+  );
+  if (!primary || !pane.contains(primary)) {
+    return false;
+  }
+  if (target === primary) {
+    return true;
+  }
+  const item = target.closest<HTMLElement>(`[${KEYBOARD_ITEM_ATTR}]`);
+  if (item && primary.contains(item)) {
+    return true;
+  }
+  // A primary composite without roving item markers (for example an empty
+  // container) toggles on its own contents, while a roving list/table keeps
+  // non-item controls (such as a trailing "Show more" button) in normal flow.
+  return primary.querySelector(`[${KEYBOARD_ITEM_ATTR}]`) === null;
+}
+
+function handleDualPrimarySidebarTab(
+  event: ReactKeyboardEvent<HTMLElement>,
+  sidebar: HTMLElement,
+  content: HTMLElement,
+  target: HTMLElement,
+): boolean {
+  if (target === sidebar || isPrimaryCompositeFocusTarget(sidebar, target)) {
+    return focusPaneOnEvent(event, content);
+  }
+  return !event.shiftKey
+    ? handleSidebarForwardTab(event, sidebar, content, target)
+    : false;
+}
+
 function handleDualPrimaryContentTab(
   event: ReactKeyboardEvent<HTMLElement>,
+  root: HTMLElement,
   content: HTMLElement,
   sidebar: HTMLElement,
   target: HTMLElement,
 ): boolean {
-  const form = target.closest<HTMLFormElement>("form");
-  if (form && content.contains(form)) {
-    const outcome = advanceWithinFormTabOrder(event, form, target);
-    if (outcome !== "boundary") {
-      return outcome === "handled";
-    }
+  if (
+    isPrimaryCompositeFocusTarget(content, target) &&
+    !target.closest("form")
+  ) {
+    return focusPaneOnEvent(event, sidebar);
   }
-  return focusPaneOnEvent(event, sidebar);
+  return handleContentTab(event, root, content, sidebar, target);
 }
 
 function handleDualPrimaryPaneTab(
@@ -261,10 +277,10 @@ function handleDualPrimaryPaneTab(
     return focusPaneOnEvent(event, event.shiftKey ? content : sidebar);
   }
   if (sidebar.contains(target)) {
-    return focusPaneOnEvent(event, content);
+    return handleDualPrimarySidebarTab(event, sidebar, content, target);
   }
   if (content.contains(target)) {
-    return handleDualPrimaryContentTab(event, content, sidebar, target);
+    return handleDualPrimaryContentTab(event, root, content, sidebar, target);
   }
   // Leave surrounding host chrome (title bar, menu bar, toolbar, rail, taskbar)
   // on native Tab so chrome remains reachable and never traps focus.

@@ -62,6 +62,7 @@ export function useExplorerDetailAutoFocus(params: {
   const noFolderToShow =
     folderState === "empty" || folderState === "unavailable";
   const effective = transitionExplorerAutoFocus(state, {
+    hasPendingExternalFocus,
     inContainerView,
     noFolderToShow,
     routeTargetId,
@@ -72,6 +73,7 @@ export function useExplorerDetailAutoFocus(params: {
   useEffect(() => {
     if (effective !== state) {
       dispatch({
+        hasPendingExternalFocus,
         inContainerView,
         noFolderToShow,
         routeTargetId,
@@ -81,6 +83,7 @@ export function useExplorerDetailAutoFocus(params: {
     }
   }, [
     effective,
+    hasPendingExternalFocus,
     inContainerView,
     noFolderToShow,
     routeTargetId,
@@ -129,8 +132,6 @@ export function useExplorerDetailAutoFocus(params: {
     shouldAutoFocusList:
       effective.status === "ready" && selectedId === effective.targetId,
     shouldAutoFocusSearch:
-      !hasPendingExternalFocus &&
-      effective.status === "opening" &&
-      effective.targetId === selectedId,
+      effective.status === "opening" && effective.targetId === selectedId,
   };
 }

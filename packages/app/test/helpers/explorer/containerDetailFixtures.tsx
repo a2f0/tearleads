@@ -95,6 +95,7 @@ export function containerDetailElement(props: {
   onContainerContextMenu?:
     | ((event: MouseEvent<HTMLElement>, containerId: string) => void)
     | undefined;
+  onOpenContainer?: ((containerId: string) => void) | undefined;
   selectDocumentProjection?:
     | ((documentId: string, containerId: string) => void)
     | undefined;
@@ -123,6 +124,7 @@ export function containerDetailElement(props: {
       openingFocus={props.openingFocus}
       onContainerContextMenu={props.onContainerContextMenu ?? (() => undefined)}
       onItemContextMenu={() => undefined}
+      onOpenContainer={props.onOpenContainer}
       refreshError={null}
       selectDocumentProjection={
         props.selectDocumentProjection ?? (() => undefined)

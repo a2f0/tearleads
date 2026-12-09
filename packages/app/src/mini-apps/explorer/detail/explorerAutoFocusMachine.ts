@@ -41,6 +41,12 @@ export type ExplorerAutoFocusEvent =
       readonly type: "request-external";
     }
   | {
+      /**
+       * True when an external focus handoff for Explorer is already queued on
+       * the mini-app bus, so `opening` settles to `idle` instead of focusing
+       * the folder search box before the bus message is claimed.
+       */
+      readonly hasPendingExternalFocus?: boolean | undefined;
       readonly inContainerView: boolean;
       /** No folder is coming: the workspace is empty or its folders unavailable. */
       readonly noFolderToShow: boolean;
@@ -76,11 +82,18 @@ type ExplorerAutoFocusRoute = Extract<
 >;
 
 // Pins the request to the first folder shown, and drops it once that folder
-// is left or no folder is coming.
+// is left, no folder is coming, or an external bus handoff supersedes it.
 function syncOpeningRoute(
   state: Extract<ExplorerAutoFocusState, { status: "opening" }>,
-  { noFolderToShow, selectedId }: ExplorerAutoFocusRoute,
+  {
+    hasPendingExternalFocus,
+    noFolderToShow,
+    selectedId,
+  }: ExplorerAutoFocusRoute,
 ): ExplorerAutoFocusState {
+  if (hasPendingExternalFocus) {
+    return INITIAL_EXPLORER_AUTO_FOCUS_STATE;
+  }
   if (state.targetId !== null) {
     return selectedId === state.targetId
       ? state

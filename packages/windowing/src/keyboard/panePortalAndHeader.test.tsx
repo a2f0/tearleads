@@ -181,7 +181,7 @@ test("two-pane grid Tab toggles between sidebar and tile while Alt+ArrowUp reach
   expect(fireEvent.keyDown(folderA, { key: "Tab" })).toBe(false);
   expect(document.activeElement).toBe(tile1);
 
-  // Tab and Shift+Tab from Tile 1 or Search toggle straight back to Folder A.
+  // Tab and Shift+Tab from primary Tile 1 toggle straight back to Folder A.
   expect(fireEvent.keyDown(tile1, { key: "Tab" })).toBe(false);
   expect(document.activeElement).toBe(folderA);
 
@@ -189,18 +189,25 @@ test("two-pane grid Tab toggles between sidebar and tile while Alt+ArrowUp reach
   expect(fireEvent.keyDown(tile1, { key: "Tab", shiftKey: true })).toBe(false);
   expect(document.activeElement).toBe(folderA);
 
+  // Outside the primary grid, Search keeps normal content Tab flow: forward Tab
+  // skips grid header chrome straight to Tile 1 and Shift+Tab returns to Folder A.
   search.focus();
   expect(fireEvent.keyDown(search, { key: "Tab" })).toBe(false);
+  expect(document.activeElement).toBe(tile1);
+
+  search.focus();
+  expect(fireEvent.keyDown(search, { key: "Tab", shiftKey: true })).toBe(false);
   expect(document.activeElement).toBe(folderA);
 
-  // Alt+ArrowUp reaches the skipped grid header sort button, and Escape returns
-  // focus back to Tile 1.
+  // Alt+ArrowUp reaches the skipped grid header sort button, Tab stays native
+  // inside header chrome, and Escape returns focus back to Tile 1.
   tile1.focus();
   const sortButton = view.getByRole("button", { name: "Sort: Name" });
   expect(fireEvent.keyDown(tile1, { altKey: true, key: "ArrowUp" })).toBe(
     false,
   );
   expect(document.activeElement).toBe(sortButton);
+  expect(fireEvent.keyDown(sortButton, { key: "Tab" })).toBe(true);
 
   expect(fireEvent.keyDown(sortButton, { key: "Escape" })).toBe(false);
   expect(document.activeElement).toBe(tile1);

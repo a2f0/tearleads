@@ -421,3 +421,62 @@ test("useOptionalMiniAppMessage and useHasPendingMiniAppMessage work safely outs
   expect(observedPendingOnRender[0]).toBe(true);
   expect(observedPendingOnRender.at(-1)).toBe(false);
 });
+
+test("bus messages for one app do not re-render subscribers of another app", async () => {
+  let explorerRenders = 0;
+  const contactsDelivered: string[] = [];
+
+  function ExplorerListener() {
+    explorerRenders += 1;
+    useHasPendingMiniAppMessage("explorer");
+    useOptionalMiniAppMessage("explorer", () => {});
+    return null;
+  }
+
+  function ContactsListener() {
+    useMiniAppMessage("contacts", (message) => {
+      contactsDelivered.push(message.userId);
+    });
+    return null;
+  }
+
+  function SendContactsButton() {
+    const { sendMiniAppMessage } = useMiniAppBusActions();
+    return (
+      <button
+        onClick={() =>
+          sendMiniAppMessage({
+            appId: "contacts",
+            type: "import-contact",
+            userId: "user-9",
+          })
+        }
+        type="button"
+      >
+        Send contacts message
+      </button>
+    );
+  }
+
+  const view = render(
+    <WindowStateProvider>
+      <AppNavigationTestProvider
+        mode="windowed"
+        launcher={{ apps: createMiniApps(EmptyMiniApp) }}
+      >
+        <MiniAppBusProvider>
+          <ExplorerListener />
+          <ContactsListener />
+          <SendContactsButton />
+        </MiniAppBusProvider>
+      </AppNavigationTestProvider>
+    </WindowStateProvider>,
+  );
+
+  const rendersBeforeSend = explorerRenders;
+  fireEvent.click(view.getByRole("button", { name: "Send contacts message" }));
+  await waitFor(() => {
+    expect(contactsDelivered).toEqual(["user-9"]);
+  });
+  expect(explorerRenders).toBe(rendersBeforeSend);
+});
