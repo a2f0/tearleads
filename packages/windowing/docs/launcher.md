@@ -284,7 +284,9 @@ subtree mounted, `launcherPlacement`
 ([`LauncherPlacement`](https://github.com/a2f0/tearleads/blob/main/packages/windowing/src/routed/launcherPlacement.ts))
 fixes the tablet tier to `"side"` or `"bottom"` without showing the placement
 toggle or touching storage, and `subscribeKeyboardVisibility` reports a native
-keyboard a WebView hides. Overlays that should fill the content pane rather than
+keyboard in a WebView that resizes above it (the raised launcher sheet then
+fills the resized pane via CSS rather than measuring `visualViewport` insets).
+Overlays that should fill the content pane rather than
 the screen portal into `useRoutedPaneOverlayHost().host`. The shell sizes to the
 box its host gives `.routed-pane`, as a grid item or a block with a height.
 Tearleads dresses it in

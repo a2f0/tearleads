@@ -42,9 +42,11 @@ export function useLauncherSheetSearch({
 
   // A layout effect focuses within the tap that opened the sheet, which iOS
   // needs before it raises the keyboard for a field focused from script.
+  // `preventScroll` keeps iOS from scrolling the layout viewport to chase the
+  // sheet while it is still translated off the bottom of the pane.
   useLayoutEffect(() => {
     if (drawerOpen) {
-      searchRef.current?.focus();
+      searchRef.current?.focus({ preventScroll: true });
       return;
     }
     dispatch({ type: "closed" });

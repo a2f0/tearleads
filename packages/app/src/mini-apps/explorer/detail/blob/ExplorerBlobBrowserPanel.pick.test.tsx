@@ -61,17 +61,20 @@ function BackActionProbe() {
 }
 
 function renderPickPanel(overrides: {
+  loadBlobInfo?: () => Promise<{ rows: BlobInfo[]; totalCount: number }>;
   onCancelBlobPick?: () => void;
   onPickBlob?: (blob: BlobInfo) => void;
   pickTarget?: BlobPickTarget;
   rows?: BlobInfo[];
 }) {
   const rows = overrides.rows ?? createBlobRows();
+  const loadBlobInfo =
+    overrides.loadBlobInfo ?? (async () => ({ rows, totalCount: rows.length }));
   return render(
     <WindowMenuProvider>
       <ExplorerBlobBrowserPanel
         blobStore={createBlobStore()}
-        loadBlobInfo={async () => ({ rows, totalCount: rows.length })}
+        loadBlobInfo={loadBlobInfo}
         nodes={[]}
         online={true}
         onCancelBlobPick={overrides.onCancelBlobPick ?? (() => undefined)}
@@ -181,4 +184,18 @@ test("pick mode toolbar Back abandons the pick", async () => {
 
   fireEvent.click(await view.findByRole("button", { name: "Back" }));
   expect(cancelled).toBe(1);
+});
+
+test("pick mode loads blob info once instead of running a duplicate browse-mode loader", async () => {
+  const rows = createBlobRows();
+  let calls = 0;
+  const view = renderPickPanel({
+    loadBlobInfo: async () => {
+      calls += 1;
+      return { rows, totalCount: rows.length };
+    },
+  });
+
+  await view.findByRole("button", { name: "blob-2" });
+  expect(calls).toBe(1);
 });

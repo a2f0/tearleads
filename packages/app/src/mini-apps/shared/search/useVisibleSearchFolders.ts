@@ -19,6 +19,8 @@ import { buildSortedContainerSelectOptions } from "../containers/containerTreeMo
 const VISIBLE_FOREIGN_SYSTEM_CONTAINER_NAMES: ReadonlyArray<string> = [
   CONTACTS_CONTAINER_NAME,
 ];
+const EMPTY_STRING_LIST: ReadonlyArray<string> = [];
+const STRING_LIST_KEY_SEPARATOR = "\u0000";
 
 function collectTrashContainerIds(
   nodes: ReadonlyArray<ContainerNode>,
@@ -92,18 +94,30 @@ export function useVisibleSearchFolders(
     () => buildSortedContainerSelectOptions(visibleNodes, nodesById),
     [nodesById, visibleNodes],
   );
+  // Value-stabilize list outputs so unrelated container sync updates that do
+  // not change trash containers or system slots keep the same array identity
+  // and do not cancel/re-run downstream Search and Calendar SQLite queries.
+  const trashContainerIdsKey = collectTrashContainerIds(
+    containerSnapshot.nodes,
+    appData.auth.organizationId,
+    trashSystemSlot,
+  ).join(STRING_LIST_KEY_SEPARATOR);
   const trashContainerIds = useMemo(
     () =>
-      collectTrashContainerIds(
-        containerSnapshot.nodes,
-        appData.auth.organizationId,
-        trashSystemSlot,
-      ),
-    [appData.auth.organizationId, containerSnapshot.nodes, trashSystemSlot],
+      trashContainerIdsKey.length > 0
+        ? trashContainerIdsKey.split(STRING_LIST_KEY_SEPARATOR)
+        : EMPTY_STRING_LIST,
+    [trashContainerIdsKey],
   );
+  const visibleSystemSlotKey = Array.from(visibleSystemSlots)
+    .sort()
+    .join(STRING_LIST_KEY_SEPARATOR);
   const visibleSystemSlotList = useMemo(
-    () => Array.from(visibleSystemSlots).sort(),
-    [visibleSystemSlots],
+    () =>
+      visibleSystemSlotKey.length > 0
+        ? visibleSystemSlotKey.split(STRING_LIST_KEY_SEPARATOR)
+        : EMPTY_STRING_LIST,
+    [visibleSystemSlotKey],
   );
 
   return {

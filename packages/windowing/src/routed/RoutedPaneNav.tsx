@@ -192,6 +192,7 @@ export function RoutedPaneNav({
   allowLauncherPlacementToggle = true,
   appIds,
   drawerOpen,
+  keyboardResizesViewport,
   keyboardVisible,
   launcherPlacement,
   navPanelId,
@@ -207,6 +208,8 @@ export function RoutedPaneNav({
   allowLauncherPlacementToggle?: boolean | undefined;
   appIds: ReadonlyArray<string>;
   drawerOpen: boolean;
+  /** Whether the host WebView resizes itself above the software keyboard. */
+  keyboardResizesViewport: boolean;
   /** Whether a software keyboard covers the bottom of the viewport. */
   keyboardVisible: boolean;
   launcherPlacement: LauncherPlacement;
@@ -243,6 +246,7 @@ export function RoutedPaneNav({
       allowLauncherPlacementToggle={allowLauncherPlacementToggle}
       appIds={appIds}
       drawerOpen={drawerOpen}
+      keyboardResizesViewport={keyboardResizesViewport}
       keyboardVisible={keyboardVisible}
       launcherPlacement={launcherPlacement}
       onCloseDrawer={onCloseDrawer}

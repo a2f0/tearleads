@@ -39,12 +39,21 @@ function isTextInputElement(target: EventTarget | null): boolean {
 
 function isSoftwareKeyboardVisible(target: EventTarget | null): boolean {
   const viewport = window.visualViewport;
+  // When iOS Safari scrolls to keep a focused field in view, it shrinks
+  // `window.innerHeight` by `scrollY` while `documentElement.clientHeight`
+  // keeps the full layout viewport height; measuring from `innerHeight` alone
+  // drops the keyboard signal once `scrollY` grows large enough.
+  const documentHeight =
+    document.compatMode !== "BackCompat"
+      ? (document.documentElement?.clientHeight ?? 0)
+      : 0;
+  const layoutHeight = Math.max(window.innerHeight, documentHeight);
   return (
     isTextInputElement(target) &&
     viewport !== undefined &&
     viewport !== null &&
     viewport.scale <= 1 &&
-    window.innerHeight - viewport.height >= MIN_KEYBOARD_INSET_PX
+    layoutHeight - viewport.height >= MIN_KEYBOARD_INSET_PX
   );
 }
 

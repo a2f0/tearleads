@@ -54,6 +54,7 @@ describe("calendarSearchMachine", () => {
     const secondRow = makeSearchRow({ itemKey: "event:2", title: "Alpine" });
 
     let state = transitionCalendarSearchState(INITIAL_CALENDAR_SEARCH_STATE, {
+      query: "alp",
       requestId: 1,
       type: "start",
     });
@@ -61,6 +62,7 @@ describe("calendarSearchMachine", () => {
     expect(readDisplayedCalendarSearchResults(state)).toEqual({
       displayedTotalCount: null,
       items: [],
+      settledQuery: null,
       totalCount: 0,
     });
 
@@ -75,14 +77,17 @@ describe("calendarSearchMachine", () => {
 
     // Start request 2: previous settled results stay displayed while searching.
     state = transitionCalendarSearchState(state, {
+      query: "alpi",
       requestId: 2,
       type: "start",
     });
     expect(state.status).toBe("searching");
     expect(readDisplayedCalendarSearchResults(state).items).toEqual([firstRow]);
+    expect(readDisplayedCalendarSearchResults(state).settledQuery).toBe("alp");
 
     // Start request 3 before request 2 finishes.
     state = transitionCalendarSearchState(state, {
+      query: "alpine",
       requestId: 3,
       type: "start",
     });
@@ -116,6 +121,7 @@ describe("calendarSearchMachine", () => {
     expect(readDisplayedCalendarSearchResults(state)).toEqual({
       displayedTotalCount: 1,
       items: [secondRow],
+      settledQuery: "alpine",
       totalCount: 1,
     });
 
