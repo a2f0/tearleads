@@ -59,7 +59,9 @@ pub struct SqlBatchQuery {
     pub sql: String,
     /// Positional bindings for single-shot execution (when `batch_bindings` is empty).
     pub bindings: Vec<SqlValue>,
-    /// Optional multi-row parameter sets executed against a single prepared statement.
+    /// Optional multi-row parameter sets for write-only DML executed against a
+    /// single prepared statement (`rows` in the corresponding
+    /// [`SqlBatchQueryResult`] are omitted; only `rows_affected` is populated).
     pub batch_bindings: Vec<Vec<SqlValue>>,
 }
 
@@ -72,6 +74,8 @@ impl SqlBatchQuery {
         }
     }
 
+    /// Creates a write-only multi-row prepared batch query (returns `rows_affected`
+    /// only, never row payloads).
     pub(super) fn many(sql: &str, batch_bindings: Vec<Vec<SqlValue>>) -> Self {
         Self {
             sql: sql.to_owned(),

@@ -19,6 +19,11 @@ pub mod persistence;
 /// Core I/O port traits (`StoragePort`, `HttpPort`, `WebSocketPort`,
 /// `ClockPort`, `RngPort`, `BulkCryptoPort`, `HostCapabilityPort`).
 pub mod ports;
+/// Typed synchronous SQLite repositories (security checkpoints, identity pins,
+/// organization founders & grant retirements, containers, watermarks, intents,
+/// notices, documents, history, attachments, FTS5 search, calendar, and
+/// security incidents) over [`ports::StoragePort`].
+pub mod repos;
 /// Canonical local SQLite schema catalog, append-only v1–v25 migrations, and
 /// transactional table ensure helpers over [`ports::StoragePort`].
 pub mod schema;

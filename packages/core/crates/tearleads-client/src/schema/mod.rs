@@ -181,7 +181,12 @@ pub fn assert_required_columns<S: StoragePort + ?Sized>(
 
 /// Runs [`migrate_local_schema_with_verify`] (checking `required_columns`
 /// atomically inside the migration savepoint), then creates every table and
-/// index in `tables` inside one atomic `SAVEPOINT`.
+/// index in `tables` inside a second `SAVEPOINT`.
+///
+/// Matches `ensureSqlTables` in `packages/client-sdk`: the migration savepoint
+/// and table-creation savepoint commit sequentially, so a failure during table
+/// creation leaves the ledger current and recovers cleanly on the next call via
+/// `IF NOT EXISTS`.
 ///
 /// # Errors
 /// Returns [`SchemaError`] if migration is refused, a pre-existing table lacks

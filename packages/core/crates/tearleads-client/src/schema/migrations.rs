@@ -163,7 +163,7 @@ pub fn parse_local_schema_ledger_rows(rows: &[SqlRow]) -> Option<Vec<LocalSchema
 
 fn read_non_negative_count(row: &SqlRow, column: &str) -> i64 {
     match row.columns.get(column) {
-        Some(SqlValue::Integer(val)) => *val,
+        Some(SqlValue::Integer(val)) => (*val).max(0),
         _ => 0,
     }
 }
@@ -395,4 +395,24 @@ fn run_pending_versions<S: StoragePort + ?Sized>(
         record_steps(storage, &[step], now_ms)?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod count_tests {
+    use std::collections::BTreeMap;
+
+    use super::*;
+
+    #[test]
+    fn read_non_negative_count_clamps_negative_and_handles_missing_values() {
+        let mut columns = BTreeMap::new();
+        columns.insert("neg".to_owned(), SqlValue::Integer(-5));
+        columns.insert("pos".to_owned(), SqlValue::Integer(7));
+        columns.insert("text".to_owned(), SqlValue::Text("3".to_owned()));
+        let row = SqlRow { columns };
+        assert_eq!(read_non_negative_count(&row, "neg"), 0);
+        assert_eq!(read_non_negative_count(&row, "pos"), 7);
+        assert_eq!(read_non_negative_count(&row, "text"), 0);
+        assert_eq!(read_non_negative_count(&row, "missing"), 0);
+    }
 }

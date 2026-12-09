@@ -1,0 +1,352 @@
+//! Typed synchronous client SQLite repositories over [`StoragePort`].
+//!
+//! Every repository executes synchronously over [`StoragePort`] (using
+//! `SAVEPOINT` boundaries and `StoragePort::exec_many` for batched writes) so
+//! native hosts (`tearleads-sqlite`), deterministic multi-device simulators,
+//! and co-located browser Dedicated Workers share one strictly-typed storage
+//! contract with zero SQL duplication.
+
+/// Pending attachment upload and local blob projection repositories.
+pub mod attachments;
+/// Calendar index ledger and external-content FTS5 item repositories.
+pub mod calendar;
+/// Monotonic anti-rollback checkpoints (`access_manifest_checkpoints`,
+/// `document_purge_checkpoints`, and `principal_policy_checkpoints`).
+pub mod checkpoints;
+/// Containers, hydration tombstones, verified session roots, superseded
+/// bindings, and container delete cascade.
+pub mod containers;
+mod document_projections;
+/// Documents, projections, and document-container link repositories.
+pub mod documents;
+/// Durable document checkpoint + tail/queue history and compaction repositories.
+pub mod history;
+mod history_types;
+/// Immutable trusted user identity pins and verified device-chain checkpoints.
+pub mod identity_pins;
+/// Security incidents repository with canonical `incident_v1_<sha256>` IDs.
+pub mod incidents;
+/// Local outbox intents and local sync notices repositories.
+pub mod intents;
+/// Immutable organization founders and terminal principal grant retirements.
+pub mod org_anchors;
+/// External-content FTS5 hybrid search repositories (documents & containers).
+pub mod search;
+/// Container sync watermarks and document lane revalidation repositories.
+pub mod watermarks;
+
+use thiserror::Error;
+
+use crate::ports::{PortError, SqlQuery, SqlQueryResult, SqlRow, SqlValue, StoragePort};
+use crate::schema::SchemaError;
+
+/// Domain and persistence errors returned by client SQLite repositories.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum RepoError {
+    /// Underlying [`StoragePort`] failure.
+    #[error(transparent)]
+    Storage(#[from] PortError),
+    /// Schema migration or savepoint failure.
+    #[error(transparent)]
+    Schema(#[from] SchemaError),
+    /// Caller provided invalid arguments or violated a repository precondition.
+    #[error("invalid repository input: {0}")]
+    InvalidInput(String),
+    /// Server or caller attempted to move a monotonic checkpoint backward.
+    #[error(
+        "rollback detected for {scope}: stored {stored_version}, candidate {candidate_version}"
+    )]
+    RollbackDetected {
+        /// Human-readable scope identifier.
+        scope: String,
+        /// Highest previously verified version/epoch.
+        stored_version: i64,
+        /// Lower candidate version/epoch that was refused.
+        candidate_version: i64,
+    },
+    /// Conflicting state or identity observed at the same epoch/version or on an
+    /// immutable terminal pin.
+    #[error("equivocation detected for {scope}: {detail}")]
+    EquivocationDetected {
+        /// Human-readable scope identifier.
+        scope: String,
+        /// Description of the conflicting fields.
+        detail: String,
+    },
+    /// Attempted cross-organization write against a principal owned by another org.
+    #[error(
+        "organization ownership mismatch for {scope}: expected {expected_org}, got {actual_org}"
+    )]
+    OwnershipMismatch {
+        /// Human-readable scope identifier.
+        scope: String,
+        /// Pinned owning organization id.
+        expected_org: String,
+        /// Conflicting caller organization id.
+        actual_org: String,
+    },
+    /// Stored SQLite row had an unexpected column type or missing column.
+    #[error("corrupt row in {table}.{column}: {detail}")]
+    CorruptRow {
+        /// Table name.
+        table: &'static str,
+        /// Column name.
+        column: &'static str,
+        /// Description of the malformed value.
+        detail: String,
+    },
+    /// Rolling back or releasing a savepoint failed after an inner error.
+    #[error("savepoint rollback failed ({rollback}) after error: {inner}")]
+    SavepointRollbackFailed {
+        /// Stringified inner repository error that triggered rollback.
+        inner: String,
+        /// Underlying SQLite failure from `ROLLBACK TO` / `RELEASE`.
+        rollback: PortError,
+    },
+}
+
+pub(crate) fn exec_sql<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    sql: &str,
+    bindings: Vec<SqlValue>,
+) -> Result<SqlQueryResult, RepoError> {
+    Ok(storage.exec(&SqlQuery {
+        sql: sql.to_owned(),
+        bindings,
+    })?)
+}
+
+fn rollback_and_release_repo_savepoint<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    savepoint_name: &str,
+) -> Result<(), PortError> {
+    let rb = storage.exec(&SqlQuery {
+        sql: format!("ROLLBACK TO SAVEPOINT {savepoint_name}"),
+        bindings: Vec::new(),
+    });
+    let rel = storage.exec(&SqlQuery {
+        sql: format!("RELEASE SAVEPOINT {savepoint_name}"),
+        bindings: Vec::new(),
+    });
+    rb.and(rel).map(|_| ())
+}
+
+pub(crate) fn run_in_savepoint<S, T, F>(
+    storage: &mut S,
+    savepoint_name: &str,
+    operation: F,
+) -> Result<T, RepoError>
+where
+    S: StoragePort + ?Sized,
+    F: FnOnce(&mut S) -> Result<T, RepoError>,
+{
+    if savepoint_name.is_empty()
+        || !savepoint_name
+            .bytes()
+            .all(|byte| matches!(byte, b'a'..=b'z' | b'0'..=b'9' | b'_'))
+    {
+        return Err(RepoError::InvalidInput(format!(
+            "invalid SQLite savepoint name: {savepoint_name}"
+        )));
+    }
+    let _ = exec_sql(storage, &format!("SAVEPOINT {savepoint_name}"), Vec::new())?;
+    match operation(storage) {
+        Ok(val) => {
+            if let Err(release_err) = exec_sql(
+                storage,
+                &format!("RELEASE SAVEPOINT {savepoint_name}"),
+                Vec::new(),
+            ) {
+                if let Err(rollback) = rollback_and_release_repo_savepoint(storage, savepoint_name)
+                {
+                    return Err(RepoError::SavepointRollbackFailed {
+                        inner: release_err.to_string(),
+                        rollback,
+                    });
+                }
+                return Err(release_err);
+            }
+            Ok(val)
+        }
+        Err(err) => {
+            if let Err(rollback) = rollback_and_release_repo_savepoint(storage, savepoint_name) {
+                return Err(RepoError::SavepointRollbackFailed {
+                    inner: err.to_string(),
+                    rollback,
+                });
+            }
+            Err(err)
+        }
+    }
+}
+
+pub(crate) fn opt_text_bind(value: Option<&str>) -> SqlValue {
+    match value {
+        Some(text) => SqlValue::Text(text.to_owned()),
+        None => SqlValue::Null,
+    }
+}
+
+pub(crate) fn opt_i64_bind(value: Option<i64>) -> SqlValue {
+    match value {
+        Some(n) => SqlValue::Integer(n),
+        None => SqlValue::Null,
+    }
+}
+
+pub(crate) fn req_text(
+    row: &SqlRow,
+    table: &'static str,
+    column: &'static str,
+) -> Result<String, RepoError> {
+    match row.columns.get(column) {
+        Some(SqlValue::Text(s)) => Ok(s.clone()),
+        other => Err(RepoError::CorruptRow {
+            table,
+            column,
+            detail: format!("expected TEXT, got {other:?}"),
+        }),
+    }
+}
+
+pub(crate) fn opt_text(
+    row: &SqlRow,
+    table: &'static str,
+    column: &'static str,
+) -> Result<Option<String>, RepoError> {
+    match row.columns.get(column) {
+        None | Some(SqlValue::Null) => Ok(None),
+        Some(SqlValue::Text(s)) => Ok(Some(s.clone())),
+        other => Err(RepoError::CorruptRow {
+            table,
+            column,
+            detail: format!("expected nullable TEXT, got {other:?}"),
+        }),
+    }
+}
+
+pub(crate) fn req_i64(
+    row: &SqlRow,
+    table: &'static str,
+    column: &'static str,
+) -> Result<i64, RepoError> {
+    match row.columns.get(column) {
+        Some(SqlValue::Integer(n)) => Ok(*n),
+        other => Err(RepoError::CorruptRow {
+            table,
+            column,
+            detail: format!("expected INTEGER, got {other:?}"),
+        }),
+    }
+}
+
+pub(crate) fn opt_i64(
+    row: &SqlRow,
+    table: &'static str,
+    column: &'static str,
+) -> Result<Option<i64>, RepoError> {
+    match row.columns.get(column) {
+        None | Some(SqlValue::Null) => Ok(None),
+        Some(SqlValue::Integer(n)) => Ok(Some(*n)),
+        other => Err(RepoError::CorruptRow {
+            table,
+            column,
+            detail: format!("expected nullable INTEGER, got {other:?}"),
+        }),
+    }
+}
+
+pub(crate) fn req_bool(
+    row: &SqlRow,
+    table: &'static str,
+    column: &'static str,
+) -> Result<bool, RepoError> {
+    match row.columns.get(column) {
+        Some(SqlValue::Integer(0)) => Ok(false),
+        Some(SqlValue::Integer(1)) => Ok(true),
+        other => Err(RepoError::CorruptRow {
+            table,
+            column,
+            detail: format!("expected INTEGER 0/1, got {other:?}"),
+        }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct ScriptedSavepointStorage {
+        sqls: Vec<String>,
+        fail_release_count: usize,
+        fail_rollback: bool,
+    }
+
+    impl StoragePort for ScriptedSavepointStorage {
+        fn exec(&mut self, query: &SqlQuery) -> Result<SqlQueryResult, PortError> {
+            self.sqls.push(query.sql.clone());
+            if self.fail_rollback && query.sql.starts_with("ROLLBACK TO SAVEPOINT") {
+                return Err(PortError::Unavailable("disk full".to_owned()));
+            }
+            if query.sql.starts_with("RELEASE SAVEPOINT") && self.fail_release_count > 0 {
+                self.fail_release_count -= 1;
+                return Err(PortError::Unavailable("busy on release".to_owned()));
+            }
+            Ok(SqlQueryResult::default())
+        }
+    }
+
+    #[test]
+    fn run_in_savepoint_surfaces_rollback_failure() {
+        let mut storage = ScriptedSavepointStorage {
+            sqls: Vec::new(),
+            fail_release_count: 0,
+            fail_rollback: true,
+        };
+        let result: Result<(), RepoError> = run_in_savepoint(&mut storage, "test_sp", |_| {
+            Err(RepoError::InvalidInput("boom".to_owned()))
+        });
+        assert!(matches!(
+            result,
+            Err(RepoError::SavepointRollbackFailed { inner, rollback: PortError::Unavailable(msg) })
+                if inner.contains("boom") && msg == "disk full"
+        ));
+    }
+
+    #[test]
+    fn run_in_savepoint_handles_release_failure_and_nested_rollback() {
+        // Case 1: RELEASE fails, recovery ROLLBACK+RELEASE succeeds -> returns release Storage error.
+        let mut s1 = ScriptedSavepointStorage {
+            sqls: Vec::new(),
+            fail_release_count: 1,
+            fail_rollback: false,
+        };
+        let r1: Result<(), RepoError> = run_in_savepoint(&mut s1, "rel_sp", |_| Ok(()));
+        assert!(matches!(
+            r1,
+            Err(RepoError::Storage(PortError::Unavailable(msg))) if msg == "busy on release"
+        ));
+        assert_eq!(
+            s1.sqls,
+            vec![
+                "SAVEPOINT rel_sp",
+                "RELEASE SAVEPOINT rel_sp",
+                "ROLLBACK TO SAVEPOINT rel_sp",
+                "RELEASE SAVEPOINT rel_sp",
+            ]
+        );
+
+        // Case 2: RELEASE fails AND recovery ROLLBACK fails -> surfaces SavepointRollbackFailed.
+        let mut s2 = ScriptedSavepointStorage {
+            sqls: Vec::new(),
+            fail_release_count: 1,
+            fail_rollback: true,
+        };
+        let r2: Result<(), RepoError> = run_in_savepoint(&mut s2, "rel_sp", |_| Ok(()));
+        assert!(matches!(
+            r2,
+            Err(RepoError::SavepointRollbackFailed { inner, rollback: PortError::Unavailable(msg) })
+                if inner.contains("busy on release") && msg == "disk full"
+        ));
+    }
+}

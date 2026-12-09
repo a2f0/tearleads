@@ -1,0 +1,285 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
+
+use std::fs;
+use std::path::PathBuf;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use tearleads_client::ports::{SqlQuery, StoragePort};
+use tearleads_client::repos::calendar::{
+    DocumentCalendarIndexEntry, DocumentCalendarItem, query_calendar_items_overlapping,
+    replace_document_calendar,
+};
+use tearleads_client::repos::search::{
+    DocumentSearchEntry, delete_container_search_entry, delete_document_search_entry,
+    search_containers_hybrid, search_documents_hybrid, upsert_container_search_entry,
+    upsert_document_search_entry,
+};
+use tearleads_client::schema::ensure_full_database_schema;
+
+use crate::NativeSqliteConnection;
+
+fn temp_dir(prefix: &str) -> PathBuf {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let dir = std::env::temp_dir().join(format!(
+        "tearleads-sqlite-repo-search-{prefix}-{}-{nanos}",
+        std::process::id()
+    ));
+    fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+fn exercise_document_and_container_search(conn: &mut NativeSqliteConnection) {
+    let doc1 = DocumentSearchEntry {
+        local_id: "doc-1".to_owned(),
+        title: "Résumé Roadmap".to_owned(),
+        structured_text: "cryptography post-quantum".to_owned(),
+        attachment_text: "architecture.pdf".to_owned(),
+        body_text: "Co-located worker design".to_owned(),
+        index_version: 1,
+        snapshot_end_version: "vv-1".to_owned(),
+    };
+    let doc2 = DocumentSearchEntry {
+        local_id: "doc-2".to_owned(),
+        title: "Grocery List".to_owned(),
+        structured_text: String::new(),
+        attachment_text: String::new(),
+        body_text: "Espresso beans".to_owned(),
+        index_version: 1,
+        snapshot_end_version: "vv-1".to_owned(),
+    };
+    let r1 = upsert_document_search_entry(conn, &doc1).unwrap();
+    let _ = upsert_document_search_entry(conn, &doc2).unwrap();
+
+    assert_eq!(
+        search_documents_hybrid(conn, "resume", 10).unwrap(),
+        vec!["doc-1"]
+    );
+    assert_eq!(
+        search_documents_hybrid(conn, "graph", 10).unwrap(),
+        vec!["doc-1"]
+    );
+
+    let r1_updated = upsert_document_search_entry(
+        conn,
+        &DocumentSearchEntry {
+            title: "Final Blueprint".to_owned(),
+            body_text: "Rust native storage".to_owned(),
+            ..doc1
+        },
+    )
+    .unwrap();
+    assert_eq!(r1_updated, r1);
+    assert_eq!(
+        search_documents_hybrid(conn, "resume", 10).unwrap().len(),
+        0
+    );
+    assert_eq!(
+        search_documents_hybrid(conn, "bluepr", 10).unwrap(),
+        vec!["doc-1"]
+    );
+    // Insert a second matching document to exercise word+trigram dedupe and `limit` truncation.
+    let doc3 = DocumentSearchEntry {
+        local_id: "doc-3".to_owned(),
+        title: "Blueprint Notes".to_owned(),
+        structured_text: String::new(),
+        attachment_text: String::new(),
+        body_text: "Secondary blueprint draft".to_owned(),
+        index_version: 1,
+        snapshot_end_version: "vv-1".to_owned(),
+    };
+    let _ = upsert_document_search_entry(conn, &doc3).unwrap();
+    assert_eq!(
+        search_documents_hybrid(conn, "blueprint", 10)
+            .unwrap()
+            .len(),
+        2
+    );
+    assert_eq!(
+        search_documents_hybrid(conn, "blueprint", 1).unwrap().len(),
+        1
+    );
+    assert!(delete_document_search_entry(conn, "doc-3").unwrap());
+
+    assert!(delete_document_search_entry(conn, "doc-2").unwrap());
+    assert_eq!(
+        search_documents_hybrid(conn, "espresso", 10).unwrap().len(),
+        0
+    );
+
+    upsert_container_search_entry(conn, "ctr-1", "Taxes 2026", "Taxes 2026").unwrap();
+    upsert_container_search_entry(conn, "ctr-2", "Temporary", "Temporary").unwrap();
+    assert_eq!(
+        search_containers_hybrid(conn, "axes", 10).unwrap(),
+        vec!["ctr-1"]
+    );
+    upsert_container_search_entry(conn, "ctr-1", "Receipts", "Receipts").unwrap();
+    assert_eq!(
+        search_containers_hybrid(conn, "taxes", 10).unwrap().len(),
+        0
+    );
+    assert_eq!(
+        search_containers_hybrid(conn, "ceipt", 10).unwrap(),
+        vec!["ctr-1"]
+    );
+    assert!(delete_container_search_entry(conn, "ctr-2").unwrap());
+    assert_eq!(search_containers_hybrid(conn, "temp", 10).unwrap().len(), 0);
+}
+
+fn exercise_calendar_and_vacuum_integrity(conn: &mut NativeSqliteConnection) {
+    let cal_index = DocumentCalendarIndexEntry {
+        local_id: "cal-1".to_owned(),
+        index_version: 1,
+        snapshot_end_version: "vv-1".to_owned(),
+        is_calendar_source: true,
+        calendar_color: Some("blue".to_owned()),
+        calendar_description: Some("Team releases".to_owned()),
+        calendar_time_zone: Some("UTC".to_owned()),
+    };
+    let event1 = DocumentCalendarItem {
+        local_id: "cal-1".to_owned(),
+        item_key: "event:1".to_owned(),
+        category: "event".to_owned(),
+        title: "Launch Review".to_owned(),
+        all_day: false,
+        start_date: "2026-06-10".to_owned(),
+        start_time: Some("10:00".to_owned()),
+        end_date: "2026-06-10".to_owned(),
+        end_time: Some("11:00".to_owned()),
+        time_zone: Some("UTC".to_owned()),
+        location: "Room A".to_owned(),
+        notes: "Check FTS5".to_owned(),
+        repeat: String::new(),
+        repeat_interval: 1,
+        repeat_until: None,
+        exdates: String::new(),
+        row_id: Some("1".to_owned()),
+    };
+    let recurring = DocumentCalendarItem {
+        item_key: "event:2".to_owned(),
+        title: "Weekly Standup".to_owned(),
+        start_date: "2026-05-01".to_owned(),
+        end_date: "2026-05-01".to_owned(),
+        repeat: "weekly".to_owned(),
+        repeat_until: None,
+        ..event1.clone()
+    };
+    let expired_recurring = DocumentCalendarItem {
+        item_key: "event:3".to_owned(),
+        title: "Ended Sprint".to_owned(),
+        start_date: "2026-01-01".to_owned(),
+        end_date: "2026-01-01".to_owned(),
+        repeat: "weekly".to_owned(),
+        repeat_until: Some("2026-05-31".to_owned()),
+        ..event1.clone()
+    };
+    replace_document_calendar(
+        conn,
+        &cal_index,
+        &[event1.clone(), recurring, expired_recurring],
+    )
+    .unwrap();
+    // June query includes event1 + open-ended recurring (`repeat_until IS NULL`)
+    // and excludes `expired_recurring` (`repeat_until = 2026-05-31 < 2026-06-01`).
+    let hits = query_calendar_items_overlapping(conn, "2026-06-01", "2026-06-30").unwrap();
+    assert_eq!(hits.len(), 2);
+    // May query includes `expired_recurring` because `repeat_until >= 2026-05-01`.
+    let may_hits = query_calendar_items_overlapping(conn, "2026-05-01", "2026-05-31").unwrap();
+    assert_eq!(may_hits.len(), 2);
+
+    // Second replace exercises the external-content FTS5 'delete' path before re-inserting.
+    let updated_event = DocumentCalendarItem {
+        title: "Ship Milestone".to_owned(),
+        notes: "Updated release plan".to_owned(),
+        ..event1
+    };
+    // Mismatched item.local_id must be rejected with InvalidInput rather than silently reassigned.
+    let wrong_local = DocumentCalendarItem {
+        local_id: "other-doc".to_owned(),
+        ..updated_event.clone()
+    };
+    assert!(matches!(
+        replace_document_calendar(conn, &cal_index, &[wrong_local]),
+        Err(tearleads_client::repos::RepoError::InvalidInput(_))
+    ));
+
+    replace_document_calendar(conn, &cal_index, &[updated_event]).unwrap();
+    let hits_after = query_calendar_items_overlapping(conn, "2026-06-01", "2026-06-30").unwrap();
+    assert_eq!(hits_after.len(), 1);
+    assert_eq!(hits_after[0].title, "Ship Milestone");
+
+    let old_fts = conn
+        .exec(&SqlQuery {
+            sql: r#"SELECT rowid FROM "document_calendar_items_fts_word" WHERE "document_calendar_items_fts_word" MATCH 'Launch'"#.to_owned(),
+            bindings: Vec::new(),
+        })
+        .unwrap();
+    assert_eq!(old_fts.rows.len(), 0);
+    let new_fts = conn
+        .exec(&SqlQuery {
+            sql: r#"SELECT rowid FROM "document_calendar_items_fts_trigram" WHERE "document_calendar_items_fts_trigram" MATCH '"ilest"'"#.to_owned(),
+            bindings: Vec::new(),
+        })
+        .unwrap();
+    assert_eq!(new_fts.rows.len(), 1);
+
+    verify_fts5_integrity_after_vacuum(conn);
+}
+
+fn verify_fts5_integrity_after_vacuum(conn: &mut NativeSqliteConnection) {
+    conn.exec(&SqlQuery {
+        sql: "VACUUM".to_owned(),
+        bindings: Vec::new(),
+    })
+    .unwrap();
+    for fts in [
+        "document_search_fts_word",
+        "document_search_fts_trigram",
+        "container_search_fts_word",
+        "container_search_fts_trigram",
+        "document_calendar_items_fts_word",
+        "document_calendar_items_fts_trigram",
+    ] {
+        conn.exec(&SqlQuery {
+            sql: format!(r#"INSERT INTO "{fts}" ("{fts}") VALUES ('integrity-check')"#),
+            bindings: Vec::new(),
+        })
+        .unwrap();
+    }
+}
+
+#[test]
+fn fts5_search_and_calendar_repositories_stay_synced_across_updates_deletes_vacuum_and_reopen() {
+    let dir = temp_dir("fts5-repos");
+    let db_path = dir.join("search.db");
+    let path_str = db_path.to_str().unwrap();
+    let key = [0x33_u8; 32];
+
+    {
+        let mut conn = NativeSqliteConnection::open_persistent(path_str, &key).unwrap();
+        ensure_full_database_schema(&mut conn, 1_765_000_000_000).unwrap();
+        exercise_document_and_container_search(&mut conn);
+        exercise_calendar_and_vacuum_integrity(&mut conn);
+    }
+
+    {
+        let mut reopened = NativeSqliteConnection::open_persistent(path_str, &key).unwrap();
+        assert_eq!(
+            search_documents_hybrid(&mut reopened, "blueprint", 10).unwrap(),
+            vec!["doc-1"]
+        );
+        assert_eq!(
+            search_containers_hybrid(&mut reopened, "receipts", 10).unwrap(),
+            vec!["ctr-1"]
+        );
+        assert_eq!(
+            query_calendar_items_overlapping(&mut reopened, "2026-06-10", "2026-06-10")
+                .unwrap()
+                .len(),
+            1
+        );
+    }
+
+    let _ = fs::remove_dir_all(&dir);
+}
