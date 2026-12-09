@@ -315,19 +315,38 @@ pub fn encrypt_document_loro_update_with_iv<C: BulkCryptoPort + ?Sized>(
     })
 }
 
-/// Decrypts and authenticates one wire `encryptedData` JSON envelope, verifying
-/// `contentKeyCommitment`, `nonceDomainHash`, `metadataHash`, AES-256-GCM AAD,
-/// and the keyed HMAC-SHA256 `plaintextHash`.
+/// Typed result of decrypting a committed document Loro update envelope.
+pub enum DocumentRecordDecryptOutcome {
+    /// AEAD tag and keyed `plaintextHash` both verified.
+    Plaintext(Zeroizing<Vec<u8>>),
+    /// AEAD opened under the committed DEK, but keyed `plaintextHash` disagreed.
+    PlaintextIntegrityMismatch,
+}
+
+impl std::fmt::Debug for DocumentRecordDecryptOutcome {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Plaintext(bytes) => write!(f, "Plaintext([REDACTED; {} bytes])", bytes.len()),
+            Self::PlaintextIntegrityMismatch => write!(f, "PlaintextIntegrityMismatch"),
+        }
+    }
+}
+
+/// Decrypts and authenticates one wire `encryptedData` JSON envelope, returning
+/// a typed [`DocumentRecordDecryptOutcome`] so callers distinguish keyed
+/// `plaintextHash` mismatches from AEAD/header/port errors without string matching.
 ///
 /// # Errors
-/// Returns [`SyncError::Crypto`] or [`SyncError::Protocol`] if any check fails.
-pub fn decrypt_document_loro_update<C: BulkCryptoPort + ?Sized>(
+/// Returns [`SyncError::Port`] on crypto-port errors (with `PortError::CryptoFailed`
+/// indicating AES-256-GCM authentication failure), or [`SyncError::Crypto`] /
+/// [`SyncError::Protocol`] on malformed envelope or commitment mismatch.
+pub fn decrypt_document_loro_update_typed<C: BulkCryptoPort + ?Sized>(
     crypto: &C,
     dek: &[u8; 32],
     meta: &DocumentUpdateRecordMeta<'_>,
     expected_plaintext_hash: &str,
     encrypted_data: &str,
-) -> Result<Vec<u8>, SyncError> {
+) -> Result<DocumentRecordDecryptOutcome, SyncError> {
     let parsed: Value = serde_json::from_str(encrypted_data)
         .map_err(|err| SyncError::Protocol(format!("invalid encryptedData JSON: {err}")))?;
     let obj = parsed
@@ -417,12 +436,37 @@ pub fn decrypt_document_loro_update<C: BulkCryptoPort + ?Sized>(
     let ct = decode_canonical_base64(req_s("ciphertext")?).ok_or_else(|| {
         SyncError::Crypto("encryptedData ciphertext is invalid base64".to_owned())
     })?;
-    let plaintext = crypto.aes_256_gcm_open(&*rec_key, &iv, &aad, &ct)?;
+    let plaintext = Zeroizing::new(crypto.aes_256_gcm_open(&*rec_key, &iv, &aad, &ct)?);
     let actual_plaintext_hash = compute_document_plaintext_hmac(&mac_key, &plaintext)?;
     if actual_plaintext_hash != expected_plaintext_hash {
-        return Err(SyncError::Crypto(
-            "decrypted Loro update fails keyed plaintextHash verification".to_owned(),
-        ));
+        return Ok(DocumentRecordDecryptOutcome::PlaintextIntegrityMismatch);
     }
-    Ok(plaintext)
+    Ok(DocumentRecordDecryptOutcome::Plaintext(plaintext))
+}
+
+/// Decrypts and authenticates one wire `encryptedData` JSON envelope, verifying
+/// `contentKeyCommitment`, `nonceDomainHash`, `metadataHash`, AES-256-GCM AAD,
+/// and the keyed HMAC-SHA256 `plaintextHash`.
+///
+/// # Errors
+/// Returns [`SyncError::Crypto`] or [`SyncError::Protocol`] if any check fails.
+pub fn decrypt_document_loro_update<C: BulkCryptoPort + ?Sized>(
+    crypto: &C,
+    dek: &[u8; 32],
+    meta: &DocumentUpdateRecordMeta<'_>,
+    expected_plaintext_hash: &str,
+    encrypted_data: &str,
+) -> Result<Vec<u8>, SyncError> {
+    match decrypt_document_loro_update_typed(
+        crypto,
+        dek,
+        meta,
+        expected_plaintext_hash,
+        encrypted_data,
+    )? {
+        DocumentRecordDecryptOutcome::Plaintext(bytes) => Ok(bytes.to_vec()),
+        DocumentRecordDecryptOutcome::PlaintextIntegrityMismatch => Err(SyncError::Crypto(
+            "decrypted Loro update fails keyed plaintextHash verification".to_owned(),
+        )),
+    }
 }

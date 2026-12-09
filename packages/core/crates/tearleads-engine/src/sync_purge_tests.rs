@@ -261,6 +261,7 @@ fn assert_purged_doc_refuses_pull(db: &mut tearleads_sqlite::NativeSqliteConnect
     let empty_deks = RecoveredDocumentDeks {
         by_epoch: BTreeMap::new(),
     };
+    let empty_writers = BTreeMap::new();
     let pull_err = judge_and_apply_pulled_document_page(
         db,
         &crypto,
@@ -271,7 +272,7 @@ fn assert_purged_doc_refuses_pull(db: &mut tearleads_sqlite::NativeSqliteConnect
             organization_id: "org-p",
             own_peer_id: 800,
             deks: &empty_deks,
-            writer_public_keys: None,
+            writer_public_keys: &empty_writers,
             is_first_page: true,
             sent_processed_cursor: None,
             rebuild_budget_bytes: None,

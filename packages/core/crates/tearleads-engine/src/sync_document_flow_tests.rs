@@ -21,7 +21,9 @@ use crate::crdt::{
 use crate::materializer::DocumentMaterializationInput;
 use crate::sync::crypto_records::compute_content_record_nonce_domain_hash;
 use crate::sync::document_pull::{
-    ApplyPulledPageInput, judge_and_apply_pulled_document_page, read_sendable_processed_cursor,
+    ApplyPulledPageInput, DocumentPullBatchResult, DocumentPullItemFailure,
+    judge_and_apply_pulled_document_page, pull_document_page, query_document_pulls,
+    read_sendable_processed_cursor,
 };
 use crate::sync::document_push::{
     DocumentPushOutcome, DocumentPushRequest, push_queued_document_updates,
@@ -300,7 +302,7 @@ fn two_device_push_pull_materialize_and_compaction_preserve_queued_rows() {
             organization_id: "org-1",
             own_peer_id: 202,
             deks: &deks,
-            writer_public_keys: Some(&writer_keys),
+            writer_public_keys: &writer_keys,
             is_first_page: true,
             sent_processed_cursor: None,
             rebuild_budget_bytes: None,
@@ -380,4 +382,94 @@ fn assert_compaction_preserves_queued_row(
             .len(),
         1
     );
+}
+
+#[test]
+fn query_document_pulls_and_pull_document_page_handle_sync_deferred_and_failures() {
+    let clock = FixedClock(1_765_000_000_000);
+    let make_frontier = |id: &str| DocumentPullFrontier {
+        document_id: id.to_owned(),
+        content_key_epoch: 1,
+        expected_link_set_manifest_hash: "3".repeat(64),
+        expected_target_hash: "5".repeat(64),
+        local_version_vector: None,
+        max_page_updates: Some(16),
+        min_lsn: None,
+        processed_through_update_id: None,
+        pull_cursor: None,
+    };
+    let batch_resp = json!({
+        "results": [
+            {
+                "documentId": "doc-sync-1",
+                "sync": {
+                    "documentId": "doc-sync-1",
+                    "acceptedOutgoingUpdateIds": [],
+                    "commitLsn": "0/1",
+                    "commitLsnMode": "tracked",
+                    "contentKeyBundles": [],
+                    "pullPage": {
+                        "hasMore": false, "nextCursor": Value::Null,
+                        "throughUpdateCount": 0, "throughUpdateId": Value::Null,
+                    },
+                    "updates": [],
+                },
+            },
+            { "documentId": "doc-defer-2", "deferred": true },
+            {
+                "documentId": "doc-gone-3",
+                "failure": {
+                    "status": 404,
+                    "body": { "code": "document_not_found", "error": "gone" },
+                },
+            },
+        ],
+    });
+    let single_resp = json!({
+        "documentId": "doc-single-4",
+        "acceptedOutgoingUpdateIds": [],
+        "commitLsn": "0/0",
+        "commitLsnMode": "untracked",
+        "contentKeyBundles": [],
+        "pullPage": {
+            "hasMore": false, "nextCursor": Value::Null,
+            "throughUpdateCount": 0, "throughUpdateId": Value::Null,
+        },
+        "updates": [],
+    });
+    let mut http = ScriptedHttp::new(vec![
+        json_resp(200, &batch_resp),
+        json_resp(200, &single_resp),
+    ]);
+    let mut client = authed_client(&mut http, &clock);
+
+    let batch = query_document_pulls(
+        &mut client,
+        &[
+            make_frontier("doc-sync-1"),
+            make_frontier("doc-defer-2"),
+            make_frontier("doc-gone-3"),
+        ],
+    )
+    .unwrap();
+    assert_eq!(batch.len(), 3);
+    assert!(matches!(
+        &batch[0],
+        DocumentPullBatchResult::Sync { document_id, .. } if document_id == "doc-sync-1"
+    ));
+    assert!(matches!(
+        &batch[1],
+        DocumentPullBatchResult::Deferred { document_id } if document_id == "doc-defer-2"
+    ));
+    assert!(matches!(
+        &batch[2],
+        DocumentPullBatchResult::Failure {
+            document_id,
+            failure: DocumentPullItemFailure::NotFound { code, .. },
+        } if document_id == "doc-gone-3" && code.as_deref() == Some("document_not_found")
+    ));
+
+    let single = pull_document_page(&mut client, &make_frontier("doc-single-4")).unwrap();
+    assert_eq!(single.document_id, "doc-single-4");
+    assert!(!single.commit_lsn_tracked);
 }

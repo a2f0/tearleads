@@ -282,3 +282,156 @@ fn judge_upgrade_clears_old_voids_and_held_page_abandons_in_progress_pull() {
     assert_eq!(prog.judge.as_deref(), Some(judge_v2));
     assert_eq!(prog.through_update_id.as_deref(), Some("upd-v2-clean"));
 }
+
+fn page_pos(
+    first: bool,
+    last: bool,
+    sent_cursor: Option<&str>,
+    count: i64,
+    through: &str,
+) -> PullPagePosition {
+    PullPagePosition {
+        first,
+        held: false,
+        last,
+        sent_cursor: sent_cursor.map(str::to_owned),
+        through_update_count: count,
+        through_update_id: Some(through.to_owned()),
+    }
+}
+
+#[test]
+fn multi_page_cursor_premise_advances_and_abandons_on_mismatch() {
+    let mut db = open_migrated_db();
+    seed_doc(&mut db, "notes", "loc-mp", "doc-mp");
+    let judge_a = "void-rules-8:a";
+
+    // Page 1 (first, not last) -> Pulling premise recorded.
+    record_single_void(
+        &mut db,
+        "loc-mp",
+        "doc-mp",
+        judge_a,
+        None,
+        &[],
+        &page_pos(true, false, Some("cur-0"), 1, "upd-1"),
+    );
+    let p1 = get_document_sync_progress(&mut db, "notes", "loc-mp")
+        .unwrap()
+        .unwrap();
+    assert_eq!(p1.pull_judge.as_deref(), Some(judge_a));
+    assert_eq!(p1.pull_sent_cursor.as_deref(), Some("cur-0"));
+    assert!(p1.through_update_id.is_none());
+
+    // Page 2 (middle, matching sent_cursor) -> Unchanged (premise preserved).
+    record_single_void(
+        &mut db,
+        "loc-mp",
+        "doc-mp",
+        judge_a,
+        None,
+        &[],
+        &page_pos(false, false, Some("cur-0"), 2, "upd-2"),
+    );
+    let p2 = get_document_sync_progress(&mut db, "notes", "loc-mp")
+        .unwrap()
+        .unwrap();
+    assert_eq!(p2.pull_judge.as_deref(), Some(judge_a));
+    assert!(p2.through_update_id.is_none());
+
+    // Page 3 (last, matching sent_cursor) -> Advanced to upd-3!
+    record_single_void(
+        &mut db,
+        "loc-mp",
+        "doc-mp",
+        judge_a,
+        None,
+        &[],
+        &page_pos(false, true, Some("cur-0"), 3, "upd-3"),
+    );
+    let p3 = get_document_sync_progress(&mut db, "notes", "loc-mp")
+        .unwrap()
+        .unwrap();
+    assert_eq!(p3.through_update_id.as_deref(), Some("upd-3"));
+    assert!(p3.pull_judge.is_none());
+
+    // Mismatched sent_cursor on page 2 -> Abandoned (cursor does not advance).
+    record_single_void(
+        &mut db,
+        "loc-mp",
+        "doc-mp",
+        judge_a,
+        None,
+        &[],
+        &page_pos(true, false, Some("upd-3"), 4, "upd-4"),
+    );
+    record_single_void(
+        &mut db,
+        "loc-mp",
+        "doc-mp",
+        judge_a,
+        None,
+        &[],
+        &page_pos(false, true, Some("stale-other"), 5, "upd-5"),
+    );
+    let p_abandoned = get_document_sync_progress(&mut db, "notes", "loc-mp")
+        .unwrap()
+        .unwrap();
+    assert_eq!(p_abandoned.through_update_id.as_deref(), Some("upd-3"));
+    assert!(p_abandoned.pull_judge.is_none());
+}
+
+#[test]
+fn judge_upgrade_resets_runtime_attempt_count_instead_of_inheriting() {
+    let mut db = open_migrated_db();
+    seed_doc(&mut db, "notes", "loc-jr", "doc-jr");
+    let judge_a = "void-rules-8:a";
+    let judge_b = "void-rules-9:b";
+
+    record_single_void(
+        &mut db,
+        "loc-jr",
+        "doc-jr",
+        judge_a,
+        Some(DocumentVoidVerdict {
+            update_id: "upd-rt".to_owned(),
+            stage: DocumentVoidStage::LoroRuntime,
+            message: "oom 1".to_owned(),
+            attempts: Some(2),
+        }),
+        &[],
+        &PullPagePosition {
+            first: true,
+            held: false,
+            last: false,
+            sent_cursor: None,
+            through_update_count: 1,
+            through_update_id: Some("upd-rt".to_owned()),
+        },
+    );
+    record_single_void(
+        &mut db,
+        "loc-jr",
+        "doc-jr",
+        judge_b,
+        Some(DocumentVoidVerdict {
+            update_id: "upd-rt".to_owned(),
+            stage: DocumentVoidStage::LoroRuntime,
+            message: "fresh attempt".to_owned(),
+            attempts: Some(1),
+        }),
+        &[],
+        &PullPagePosition {
+            first: true,
+            held: false,
+            last: false,
+            sent_cursor: None,
+            through_update_count: 1,
+            through_update_id: Some("upd-rt".to_owned()),
+        },
+    );
+    let voids_b = list_recorded_import_voids(&mut db, "notes", "loc-jr", judge_b).unwrap();
+    assert_eq!(voids_b.len(), 1);
+    assert_eq!(voids_b[0].attempts, Some(1));
+    assert!(!voids_b[0].is_final());
+}

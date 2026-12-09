@@ -18,7 +18,8 @@ use zeroize::Zeroizing;
 use crate::blobs::PureRustBulkCrypto;
 use crate::crdt::document_shape::{initialize_document_kind, set_document_text};
 use crate::crdt::{
-    create_document_with_peer_id, encode_base64, export_updates_since, get_import_blob_metadata,
+    create_document_with_peer_id, encode_base64, encode_version_vector, export_updates_since,
+    get_import_blob_metadata,
 };
 use crate::sync::crypto_records::{
     DocumentUpdateRecordMeta, compute_document_content_record_ciphertext_hash,
@@ -36,7 +37,7 @@ use crate::sync::{SyncError, hex_lower};
 use crate::test_support::{TempTestDir, TestRng, open_chacha_db};
 
 #[allow(clippy::too_many_arguments)]
-fn build_encrypted_wire_update(
+pub(crate) fn build_encrypted_wire_update(
     rng: &mut TestRng,
     doc_id: &str,
     org_id: &str,
@@ -117,20 +118,20 @@ fn build_encrypted_wire_update(
     }
 }
 
-fn make_single_dek(dek: [u8; 32]) -> RecoveredDocumentDeks {
+pub(crate) fn make_single_dek(dek: [u8; 32]) -> RecoveredDocumentDeks {
     let mut map = BTreeMap::new();
     map.insert(1, Zeroizing::new(dek));
     RecoveredDocumentDeks { by_epoch: map }
 }
 
-fn make_valid_note_update_bytes() -> Vec<u8> {
+pub(crate) fn make_valid_note_update_bytes() -> Vec<u8> {
     let doc = create_document_with_peer_id(303).unwrap();
     initialize_document_kind(&doc, "note").unwrap();
     set_document_text(&doc, "Valid survivor").unwrap();
     export_updates_since(&doc, None).unwrap()
 }
 
-fn make_apply_input<'a>(
+pub(crate) fn make_apply_input<'a>(
     local_id: &'a str,
     deks: &'a RecoveredDocumentDeks,
     writer_keys: &'a BTreeMap<String, Vec<u8>>,
@@ -143,7 +144,7 @@ fn make_apply_input<'a>(
         organization_id: "org-1",
         own_peer_id: 999,
         deks,
-        writer_public_keys: Some(writer_keys),
+        writer_public_keys: writer_keys,
         is_first_page: true,
         sent_processed_cursor: None,
         rebuild_budget_bytes,
@@ -250,7 +251,7 @@ fn commitment_mismatch_never_voids_while_corrupt_ciphertext_voids_without_stalli
     );
 }
 
-fn seed_own_peer_tail(db: &mut tearleads_sqlite::NativeSqliteConnection) {
+pub(crate) fn seed_own_peer_tail(db: &mut tearleads_sqlite::NativeSqliteConnection) {
     let own_doc = create_document_with_peer_id(999).unwrap();
     initialize_document_kind(&own_doc, "note").unwrap();
     set_document_text(&own_doc, "own local original").unwrap();
@@ -340,7 +341,7 @@ fn scratch_rebuild_budget_exhaustion_defers_remaining_updates_and_holds_cursor()
             organization_id: "org-1",
             own_peer_id: 999,
             deks: &real_deks,
-            writer_public_keys: Some(&writer_keys),
+            writer_public_keys: &writer_keys,
             is_first_page: true,
             sent_processed_cursor: None,
             rebuild_budget_bytes: Some(0),
@@ -365,4 +366,28 @@ fn scratch_rebuild_budget_exhaustion_defers_remaining_updates_and_holds_cursor()
             .iter()
             .any(|v| v.update_id == u_bad_loro.id && v.stage == DocumentVoidStage::LoroImport)
     );
+}
+
+/// Builds a single Loro update blob whose `partial_start_vv` is empty, containing
+/// valid ops from peer 777 (no missing deps) PLUS ops from peer 888 depending on
+/// an absent peer 887. `LoroDoc::import` applies peer 777's text into `scratch`
+/// before returning `pending` (`UnresolvedDependencies`).
+pub(crate) fn build_partial_taint_loro_blob() -> Vec<u8> {
+    let forged = create_document_with_peer_id(887).unwrap();
+    initialize_document_kind(&forged, "note").unwrap();
+    set_document_text(&forged, "missing dep").unwrap();
+    forged.commit();
+    let vv_missing = encode_version_vector(&forged);
+
+    let taint = create_document_with_peer_id(777).unwrap();
+    initialize_document_kind(&taint, "note").unwrap();
+    set_document_text(&taint, "FORGED TEXT MUST NEVER RENDER").unwrap();
+    taint.commit();
+    forged
+        .import(&export_updates_since(&taint, None).unwrap())
+        .unwrap();
+    forged.set_peer_id(888).unwrap();
+    set_document_text(&forged, "depends on missing 887").unwrap();
+    forged.commit();
+    export_updates_since(&forged, Some(&vv_missing)).unwrap()
 }

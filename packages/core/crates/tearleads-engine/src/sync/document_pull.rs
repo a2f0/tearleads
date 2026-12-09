@@ -14,11 +14,11 @@ use tearleads_client::repos::documents::{
 use tearleads_client::repos::history::{
     DocumentHistoryUpdate, HistoryUpdateState, SettledTailOrigin, append_history_updates,
 };
-use tearleads_client::repos::run_in_savepoint;
 use tearleads_client::repos::verdicts::{
     DocumentSyncVerdictInput, DocumentVoidStage, PullPagePosition, RecordedDocumentVoid,
     get_document_sync_progress, list_recorded_import_voids, record_document_sync_verdicts,
 };
+use tearleads_client::repos::{RepoError, run_in_savepoint};
 
 use crate::crdt::{
     encode_base64, encode_version_vector, export_full_history_snapshot, merge_version_vectors,
@@ -222,9 +222,9 @@ pub struct ApplyPulledPageInput<'a> {
     pub own_peer_id: PeerID,
     /// Recovered DEKs indexed by `contentKeyEpoch` (current + historical).
     pub deks: &'a RecoveredDocumentDeks,
-    /// Optional map of `writerKeyFingerprint -> raw ML-DSA-87 public key` for
-    /// `WriteHeader` signature verification.
-    pub writer_public_keys: Option<&'a BTreeMap<String, Vec<u8>>>,
+    /// Required map of `writerKeyFingerprint -> raw ML-DSA-87 public key` for
+    /// mandatory `WriteHeader` signature verification on every served update.
+    pub writer_public_keys: &'a BTreeMap<String, Vec<u8>>,
     /// True if this page started the pull (`pullCursor` was `None`).
     pub is_first_page: bool,
     /// Processed cursor sent in this page's pull request, if any.
@@ -373,8 +373,16 @@ fn commit_pulled_page_to_storage<S: StoragePort + ?Sized>(
         .collect();
 
     run_in_savepoint(storage, "apply_pulled_page", |tx| {
-        append_history_updates(tx, &tail_rows)?;
         let existing = get_document(tx, input.app_kind, input.local_id)?;
+        if let Some(bound_id) = existing.as_ref().and_then(|d| d.document_id.as_deref())
+            && bound_id != response.document_id
+        {
+            return Err(RepoError::InvalidInput(format!(
+                "refusing pull response for document {} against local row bound to {bound_id}",
+                response.document_id
+            )));
+        }
+        append_history_updates(tx, &tail_rows)?;
         let doc_row = build_updated_document_row(
             existing,
             response,

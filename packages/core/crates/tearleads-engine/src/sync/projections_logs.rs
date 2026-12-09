@@ -99,22 +99,33 @@ pub fn recover_container_kek_epochs<C: BulkCryptoPort + ?Sized>(
         .by_epoch
         .insert(current_epoch, Zeroizing::new(*current_kek));
 
+    let mut by_ep = BTreeMap::new();
+    for entry in log_epochs {
+        let ep = parse_u32_field(entry, "containerKeyEpoch", "container KEK log epoch")?;
+        let _ = by_ep.insert(ep, entry);
+    }
+
     if let Some(kr) = current_keyring.filter(|v| !v.is_null())
         && let Some(wire) = parse_container_kek_keyring_wire(kr)
         && let Ok(entries) = open_container_kek_keyring(crypto, &wire, current_epoch, current_kek)
     {
         for entry in entries {
-            let _ = recovered
-                .by_epoch
-                .entry(entry.key_epoch)
-                .or_insert(entry.key_material);
+            let computed_id = compute_container_kek_material_id(
+                container_id,
+                entry.key_epoch,
+                &entry.key_material,
+            )?;
+            let matches_log = by_ep.get(&entry.key_epoch).is_none_or(|log_ep| {
+                log_ep.get("containerKeyEpochId").and_then(Value::as_str)
+                    == Some(computed_id.as_str())
+            });
+            if computed_id == entry.container_key_epoch_id && matches_log {
+                let _ = recovered
+                    .by_epoch
+                    .entry(entry.key_epoch)
+                    .or_insert(entry.key_material);
+            }
         }
-    }
-
-    let mut by_ep = BTreeMap::new();
-    for entry in log_epochs {
-        let ep = parse_u32_field(entry, "containerKeyEpoch", "container KEK log epoch")?;
-        let _ = by_ep.insert(ep, entry);
     }
 
     for (&ep, entry) in by_ep.iter().rev() {
@@ -199,6 +210,12 @@ pub fn recover_document_dek_epochs<C: BulkCryptoPort + ?Sized>(
         .by_epoch
         .insert(current_epoch, Zeroizing::new(*current_dek));
 
+    let mut by_ep = BTreeMap::new();
+    for entry in log_epochs {
+        let ep = parse_u32_field(entry, "contentKeyEpoch", "document DEK log epoch")?;
+        let _ = by_ep.insert(ep, entry);
+    }
+
     if let Some(kr) = current_keyring.filter(|v| !v.is_null())
         && let (Some(iv), Some(sealed)) = (
             kr.get("iv").and_then(Value::as_str),
@@ -215,17 +232,22 @@ pub fn recover_document_dek_epochs<C: BulkCryptoPort + ?Sized>(
         )
     {
         for entry in entries {
-            let _ = recovered
-                .by_epoch
-                .entry(entry.content_key_epoch)
-                .or_insert(entry.key_material);
+            let computed = derive_document_content_key_commitment(
+                document_id,
+                entry.content_key_epoch,
+                &entry.key_material,
+            )?;
+            let matches_log = by_ep.get(&entry.content_key_epoch).is_none_or(|log_ep| {
+                log_ep.get("contentKeyCommitment").and_then(Value::as_str)
+                    == Some(computed.as_str())
+            });
+            if computed == entry.content_key_commitment && matches_log {
+                let _ = recovered
+                    .by_epoch
+                    .entry(entry.content_key_epoch)
+                    .or_insert(entry.key_material);
+            }
         }
-    }
-
-    let mut by_ep = BTreeMap::new();
-    for entry in log_epochs {
-        let ep = parse_u32_field(entry, "contentKeyEpoch", "document DEK log epoch")?;
-        let _ = by_ep.insert(ep, entry);
     }
 
     for (&ep, entry) in by_ep.iter().rev() {
@@ -348,9 +370,8 @@ pub fn unwrap_document_dek_from_targets(
             {
                 return Ok(Some(dek));
             }
-            return Err(SyncError::Crypto(
-                "unwrapped document DEK failed contentKeyCommitment verification".to_owned(),
-            ));
+            // Ignore decoy wraps that fail commitment verification and continue
+            // checking remaining targets so one forged wrap cannot block recovery.
         }
     }
     Ok(None)
@@ -390,14 +411,9 @@ fn try_unwrap_container_kek_backstop(
             parent_kek,
             kem_ct_b64,
             wrapped_b64,
-        ) {
-            if compute_container_kek_material_id(container_id, key_epoch, &kek)?
-                != expected_epoch_id
-            {
-                return Err(SyncError::Crypto(
-                    "unwrapped container KEK does not match containerKeyEpochId".to_owned(),
-                ));
-            }
+        ) && compute_container_kek_material_id(container_id, key_epoch, &kek)?
+            == expected_epoch_id
+        {
             return Ok(Some(kek));
         }
     }

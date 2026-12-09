@@ -450,3 +450,23 @@ pub fn import_updates(doc: &LoroDoc, updates: &[Vec<u8>]) -> Result<(), EngineCr
     }
     Ok(())
 }
+
+/// Imports a single borrowed incremental update slice without allocating an
+/// intermediate heap copy (preserving caller `Zeroizing` ownership).
+///
+/// # Errors
+/// Returns [`EngineCrdtError::ObsoleteEncoding`], [`EngineCrdtError::ReusedOperationId`],
+/// [`EngineCrdtError::UnresolvedDependencies`], or [`EngineCrdtError::Loro`].
+pub fn import_update_slice(doc: &LoroDoc, update: &[u8]) -> Result<(), EngineCrdtError> {
+    let meta = get_import_blob_metadata(update)?;
+    let status = doc.import(update)?;
+    if status.pending.as_ref().is_some_and(|p| !p.is_empty()) {
+        let doc_vv = encode_version_vector(doc);
+        if !satisfies_version_vector(Some(&doc_vv), &meta.partial_end_version_vector)? {
+            return Err(EngineCrdtError::UnresolvedDependencies {
+                kind: ImportKind::Updates,
+            });
+        }
+    }
+    Ok(())
+}

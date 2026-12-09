@@ -186,8 +186,13 @@ fn citation_decode_refuses_unheld_omissions_and_query_retries_without_citations(
     let clock = FixedClock(1_765_000_000_000);
     let mut client = authed_client(&mut http, &clock);
     let ids = vec!["ctr-1".to_owned()];
-    let results = query_container_writer_projections(&mut client, &ids, false, &held).unwrap();
+    let results = query_container_writer_projections(&mut client, &ids, false, &mut held).unwrap();
     assert_eq!(http.seen.len(), 2, "must automatically retry un-cited once");
+    assert_eq!(
+        held.bundles.len(),
+        0,
+        "stale held citations must be evicted"
+    );
     assert_eq!(results.len(), 1);
     assert!(matches!(
         &results[0],
@@ -289,6 +294,9 @@ fn document_dek_log_recovers_via_container_kek_wrap_backstop() {
         },
     }))
     .unwrap();
+    let decoy_dek = [0xee_u8; 32];
+    let decoy_wrap =
+        wrap_content_key(&child_kp.public_key, &wrap_seed, &decoy_dek, &dek_aad).unwrap();
     let dek_wrap = wrap_content_key(&child_kp.public_key, &wrap_seed, &d1, &dek_aad).unwrap();
     let dek_log_resp = json!({
         "documentId": "doc-1",
@@ -296,12 +304,20 @@ fn document_dek_log_recovers_via_container_kek_wrap_backstop() {
             {
                 "contentKeyEpoch": 1,
                 "contentKeyCommitment": c1,
-                "targets": [{
-                    "containerId": "ctr-kat-1",
-                    "containerKeyEpochId": eid3,
-                    "wrappedKey": encode_canonical_base64(&dek_wrap.wrapped_key),
-                    "wrappingMetadata": { "kemCipherText": encode_canonical_base64(&dek_wrap.kem_ciphertext) },
-                }],
+                "targets": [
+                    {
+                        "containerId": "ctr-kat-1",
+                        "containerKeyEpochId": eid3,
+                        "wrappedKey": encode_canonical_base64(&decoy_wrap.wrapped_key),
+                        "wrappingMetadata": { "kemCipherText": encode_canonical_base64(&decoy_wrap.kem_ciphertext) },
+                    },
+                    {
+                        "containerId": "ctr-kat-1",
+                        "containerKeyEpochId": eid3,
+                        "wrappedKey": encode_canonical_base64(&dek_wrap.wrapped_key),
+                        "wrappingMetadata": { "kemCipherText": encode_canonical_base64(&dek_wrap.kem_ciphertext) },
+                    },
+                ],
             },
             { "contentKeyEpoch": 2, "contentKeyCommitment": c2 },
         ],

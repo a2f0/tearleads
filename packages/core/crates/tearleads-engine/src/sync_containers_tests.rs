@@ -11,8 +11,10 @@ use tearleads_client::repos::watermarks::{
     ContainerSyncLane, get_container_sync_watermark, list_owed_document_lane_containers,
 };
 
+use crate::sync::SyncError;
 use crate::sync::containers::{
-    ContainerLaneFailure, crawl_container_document_lane, crawl_container_parent_lane,
+    ContainerLaneFailure, ContainerParentLaneRequest, crawl_container_document_lane,
+    crawl_container_parent_lane, query_container_parent_lanes,
 };
 use crate::sync_transport_tests::{ScriptedHttp, authed_client, json_resp};
 use crate::test_support::{FixedClock, TempTestDir, open_chacha_db};
@@ -365,4 +367,126 @@ fn bare_404_never_tears_down_container_while_authoritative_404_container_not_fou
             .reason,
         TombstoneReason::Deleted
     );
+}
+
+fn make_doc_lane_single_item(epoch: i64, hash_char: &str, level: &str) -> Value {
+    json!({
+        "results": [{
+            "laneId": "docs:ctr-1",
+            "page": {
+                "items": [{
+                    "id": "doc-ep",
+                    "currentAccessEpoch": epoch,
+                    "currentAccessStateHash": hash_char.repeat(64),
+                    "effectiveAccessLevel": level,
+                    "linkedContainerIds": ["ctr-1"],
+                    "updateCount": 1,
+                    "createdAt": "2026-04-01T00:00:00Z",
+                    "updatedAt": "2026-04-01T00:00:02Z",
+                }],
+                "tombstones": [], "hasMore": false, "nextWatermark": Value::Null,
+            },
+        }],
+    })
+}
+
+#[test]
+fn lane_queries_refuse_unexpected_or_missing_lanes_mismatched_parent_and_stale_doc_epoch() {
+    let dir = TempTestDir::new("sync-lane-validation");
+    let mut db = open_chacha_db(&dir, "lane-val.db", 0x34);
+    let clock = FixedClock(1_765_000_000_000);
+
+    let wrong_lane_resp = json!({
+        "results": [{
+            "laneId": "parent:wrong",
+            "page": { "items": [], "tombstones": [], "hasMore": false, "nextWatermark": Value::Null },
+        }],
+    });
+    let missing_lane_resp = json!({
+        "results": [{
+            "laneId": "root",
+            "page": { "items": [], "tombstones": [], "hasMore": false, "nextWatermark": Value::Null },
+        }],
+    });
+    let wrong_parent_resp = json!({
+        "results": [{
+            "laneId": "root",
+            "page": {
+                "items": [make_container_summary("ctr-sneaky", "org-1", Some("other-parent"), None)],
+                "tombstones": [],
+                "hasMore": false,
+                "nextWatermark": Value::Null,
+            },
+        }],
+    });
+    let doc_newer = make_doc_lane_single_item(5, "5", "admin");
+    let doc_stale = make_doc_lane_single_item(2, "2", "read");
+
+    let mut http = ScriptedHttp::new(vec![
+        json_resp(200, &wrong_lane_resp),
+        json_resp(200, &missing_lane_resp),
+        json_resp(200, &wrong_parent_resp),
+        json_resp(200, &doc_newer),
+        json_resp(200, &doc_stale),
+    ]);
+    let mut client = authed_client(&mut http, &clock);
+
+    assert!(matches!(
+        crawl_container_parent_lane(&mut db, &mut client, None, "r1", "2026-04-01T00:00:00Z"),
+        Err(SyncError::Protocol(_))
+    ));
+    assert!(matches!(
+        query_container_parent_lanes(
+            &mut client,
+            &[
+                ContainerParentLaneRequest {
+                    lane_id: "root".to_owned(),
+                    parent_id: None,
+                    watermark: None,
+                    limit: Some(10),
+                    ids_only: false,
+                },
+                ContainerParentLaneRequest {
+                    lane_id: "parent:c1".to_owned(),
+                    parent_id: Some("c1".to_owned()),
+                    watermark: None,
+                    limit: Some(10),
+                    ids_only: false,
+                },
+            ],
+        ),
+        Err(SyncError::Protocol(_))
+    ));
+    assert!(matches!(
+        crawl_container_parent_lane(&mut db, &mut client, None, "r2", "2026-04-01T00:00:00Z"),
+        Err(SyncError::Protocol(_))
+    ));
+
+    let _ = crawl_container_document_lane(
+        &mut db,
+        &mut client,
+        "ctr-1",
+        "notes",
+        None,
+        "2026-04-01T00:00:03Z",
+    )
+    .unwrap();
+    let _ = crawl_container_document_lane(
+        &mut db,
+        &mut client,
+        "ctr-1",
+        "notes",
+        None,
+        "2026-04-01T00:00:04Z",
+    )
+    .unwrap();
+    let doc = find_document_by_server_id(&mut db, "notes", "doc-ep")
+        .unwrap()
+        .unwrap();
+    assert_eq!(doc.access_epoch, 5);
+    assert_eq!(
+        doc.access_state_hash.as_deref(),
+        Some("5".repeat(64).as_str())
+    );
+    assert_eq!(doc.effective_access_level, "admin");
 }

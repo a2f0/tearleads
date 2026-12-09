@@ -258,3 +258,37 @@ pub enum ContainerDocumentLaneResult {
         failure: ContainerLaneFailure,
     },
 }
+
+/// Maximum pages crawled in a single lane pass (guards against buggy/malicious
+/// infinite `hasMore: true` server loops).
+pub const MAX_LANE_CRAWL_PAGES: usize = 1024;
+
+/// Summary returned by [`super::containers::crawl_container_parent_lane`].
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ParentLaneCrawlOutcome {
+    /// Containers hydrated or updated locally.
+    pub hydrated_container_ids: Vec<String>,
+    /// Containers skipped due to an active tombstone fence.
+    pub fenced_container_ids: Vec<String>,
+    /// Containers tombstoned and cascaded locally.
+    pub tombstoned_container_ids: Vec<String>,
+    /// Non-fatal lane refusal (e.g. `403`, `404 container_not_found`, `409`).
+    pub lane_failure: Option<ContainerLaneFailure>,
+    /// Total pages consumed.
+    pub pages_fetched: usize,
+}
+
+/// Summary returned by [`super::containers::crawl_container_document_lane`].
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct DocumentLaneCrawlOutcome {
+    /// Server document IDs discovered or updated.
+    pub discovered_document_ids: Vec<String>,
+    /// Server document IDs unlinked from this container via tombstone.
+    pub unlinked_document_ids: Vec<String>,
+    /// Whether the caller's revalidation revision was settled via CAS.
+    pub revalidation_settled: bool,
+    /// Non-fatal lane refusal (`403`, `404`, `409`).
+    pub lane_failure: Option<ContainerLaneFailure>,
+    /// Total pages consumed.
+    pub pages_fetched: usize,
+}

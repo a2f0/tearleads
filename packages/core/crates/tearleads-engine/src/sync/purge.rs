@@ -33,7 +33,9 @@ use super::{
 pub struct CommittedDocumentPurge {
     /// Terminal `document_purge_checkpoints` pin recorded locally.
     pub purge_checkpoint: DocumentPurgeCheckpoint,
-    /// Optional server-reclaimed blob storage keys (present on `POST /purge`).
+    /// Unauthenticated server-advisory list of reclaimed blob storage keys
+    /// returned alongside `POST /purge` (NOT covered by the ML-DSA-87 purge
+    /// event signature; callers must treat it only as a cache-eviction hint).
     pub reclaimed_blob_storage_keys: Vec<String>,
     /// Deterministic replacement document ID when `recreation_secret` was supplied.
     pub recreation_document_id: Option<String>,

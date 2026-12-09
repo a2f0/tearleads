@@ -11,6 +11,7 @@ use tearleads_client::repos::history::{
     HistoryUpdateState, list_queued_history_updates, rekey_queued_history_update,
     settle_queued_history_update,
 };
+use tearleads_client::repos::run_in_savepoint;
 use tearleads_client::sync::settlement::{
     OutgoingSettlementDecision, OutgoingSettlementPass, settle_outgoing_pass_and_decide_rearm,
 };
@@ -264,7 +265,9 @@ fn encrypt_outgoing_batch<C: BulkCryptoPort + ?Sized, R: RngPort + ?Sized>(
             encrypted_data: enc.encrypted_data,
             write_header: signed_hdr.header_json,
         };
-        let wire_size = serde_json::to_vec(&wire.to_json()).map_or(0, |b| b.len());
+        let wire_size = serde_json::to_vec(&wire.to_json())
+            .map_err(|e| SyncError::Protocol(format!("failed to serialize outgoing update: {e}")))?
+            .len();
         if !outgoing_wires.is_empty()
             && approx_bytes.saturating_add(wire_size) > MAX_DOCUMENT_SYNC_REQUEST_BYTES
         {
@@ -330,35 +333,38 @@ fn settle_push_success<S: StoragePort + ?Sized>(
             )));
         }
     }
-    let mut settled_count = 0_u32;
-    let mut committed_vvs: Vec<&str> = Vec::new();
-    for acc_id in &response.accepted_outgoing_update_ids {
-        if settle_queued_history_update(storage, req.app_kind, req.local_id, acc_id)? {
-            settled_count = settled_count.saturating_add(1);
-        }
-        if let Some((_, _, end_vv)) = sent_meta.iter().find(|(id, _, _)| id == acc_id) {
-            committed_vvs.push(end_vv.as_str());
-        }
-    }
-    if let Some(mut doc_row) = get_document(storage, req.app_kind, req.local_id)? {
-        if response.commit_lsn_tracked
-            && let Some(ref lsn) = response.commit_lsn
-        {
-            doc_row.last_commit_lsn = Some(lsn.clone());
-        }
-        if !committed_vvs.is_empty() {
-            let mut all_vvs = Vec::with_capacity(committed_vvs.len() + 1);
-            if let Some(prev) = doc_row.committed_version.as_deref() {
-                all_vvs.push(prev);
+    let settled_count = run_in_savepoint(storage, "settle_push_success", |tx| {
+        let mut count = 0_u32;
+        let mut committed_vvs: Vec<&str> = Vec::new();
+        for acc_id in &response.accepted_outgoing_update_ids {
+            if settle_queued_history_update(tx, req.app_kind, req.local_id, acc_id)? {
+                count = count.saturating_add(1);
             }
-            all_vvs.extend(committed_vvs);
-            if let Ok(merged) = merge_version_vectors(&all_vvs) {
-                doc_row.committed_version = Some(merged);
+            if let Some((_, _, end_vv)) = sent_meta.iter().find(|(id, _, _)| id == acc_id) {
+                committed_vvs.push(end_vv.as_str());
             }
         }
-        req.now_iso.clone_into(&mut doc_row.updated_at);
-        let _ = upsert_document(storage, &doc_row)?;
-    }
+        if let Some(mut doc_row) = get_document(tx, req.app_kind, req.local_id)? {
+            if response.commit_lsn_tracked
+                && let Some(ref lsn) = response.commit_lsn
+            {
+                doc_row.last_commit_lsn = Some(lsn.clone());
+            }
+            if !committed_vvs.is_empty() {
+                let mut all_vvs = Vec::with_capacity(committed_vvs.len() + 1);
+                if let Some(prev) = doc_row.committed_version.as_deref() {
+                    all_vvs.push(prev);
+                }
+                all_vvs.extend(committed_vvs);
+                if let Ok(merged) = merge_version_vectors(&all_vvs) {
+                    doc_row.committed_version = Some(merged);
+                }
+            }
+            req.now_iso.clone_into(&mut doc_row.updated_at);
+            let _ = upsert_document(tx, &doc_row)?;
+        }
+        Ok(count)
+    })?;
     let settlement = settle_outgoing_pass_and_decide_rearm(
         req.rekey_only_pass_count,
         OutgoingSettlementPass {
@@ -386,24 +392,30 @@ fn handle_push_conflict<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
 ) -> Result<DocumentPushOutcome, SyncError> {
     match parse_document_sync_conflict(code, body)? {
         DocumentSyncConflictKind::UpdateIdConflict => {
-            let mut rekeyed = 0_u32;
+            let mut rekey_plan: Vec<(&str, String)> = Vec::new();
             let mut exhausted = 0_u32;
             for (old_id, rekey_count, _) in sent_meta {
                 if *rekey_count >= MAX_PENDING_UPDATE_REKEY_COUNT {
                     exhausted = exhausted.saturating_add(1);
                     continue;
                 }
-                let fresh_id = random_uuid_v4(rng)?;
-                if rekey_queued_history_update(
-                    storage,
-                    req.app_kind,
-                    req.local_id,
-                    old_id,
-                    &fresh_id,
-                )? {
-                    rekeyed = rekeyed.saturating_add(1);
-                }
+                rekey_plan.push((old_id.as_str(), random_uuid_v4(rng)?));
             }
+            let rekeyed = run_in_savepoint(storage, "rekey_push_conflict", |tx| {
+                let mut rekeyed_count = 0_u32;
+                for (old_id, fresh_id) in &rekey_plan {
+                    if rekey_queued_history_update(
+                        tx,
+                        req.app_kind,
+                        req.local_id,
+                        old_id,
+                        fresh_id,
+                    )? {
+                        rekeyed_count = rekeyed_count.saturating_add(1);
+                    }
+                }
+                Ok(rekeyed_count)
+            })?;
             let settlement = settle_outgoing_pass_and_decide_rearm(
                 req.rekey_only_pass_count,
                 OutgoingSettlementPass {

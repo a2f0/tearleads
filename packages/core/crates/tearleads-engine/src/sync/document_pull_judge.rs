@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 
 use loro::{LoroDoc, PeerID};
 use serde_json::{Value, json};
-use tearleads_client::ports::BulkCryptoPort;
+use tearleads_client::ports::{BulkCryptoPort, PortError};
 use tearleads_client::repos::verdicts::{
     DocumentPeerPreemption, DocumentVoidStage, DocumentVoidVerdict,
 };
@@ -16,13 +16,14 @@ use zeroize::Zeroizing;
 
 use crate::crdt::{
     EngineCrdtError, create_document_with_peer_id, encode_version_vector, get_import_blob_metadata,
-    import_snapshot, import_updates, satisfies_version_vector, version_vectors_equal,
+    import_snapshot, import_update_slice, satisfies_version_vector, version_vectors_equal,
 };
 
 use super::crypto_dek::derive_document_content_key_commitment;
 use super::crypto_records::{
-    DocumentUpdateRecordMeta, compute_document_content_record_ciphertext_hash,
-    compute_document_content_record_metadata_hash, decrypt_document_loro_update,
+    DocumentRecordDecryptOutcome, DocumentUpdateRecordMeta,
+    compute_document_content_record_ciphertext_hash, compute_document_content_record_metadata_hash,
+    decrypt_document_loro_update_typed,
 };
 use super::document_sync_wire::DocumentSyncUpdateWire;
 use super::projections_logs::RecoveredDocumentDeks;
@@ -46,7 +47,7 @@ pub(super) struct JudgePageContext<'a> {
     pub(super) own_held_counter: i32,
     pub(super) base_snapshot: &'a [u8],
     pub(super) deks: &'a RecoveredDocumentDeks,
-    pub(super) writer_public_keys: Option<&'a BTreeMap<String, Vec<u8>>>,
+    pub(super) writer_public_keys: &'a BTreeMap<String, Vec<u8>>,
     pub(super) known_final_voids: &'a BTreeMap<String, DocumentVoidStage>,
     pub(super) rebuild_budget_bytes: usize,
 }
@@ -150,6 +151,10 @@ pub(super) fn judge_pulled_updates_on_scratch<C: BulkCryptoPort + ?Sized>(
         }
     }
 
+    if scratch_dirty {
+        scratch = rebuild_clean_scratch(ctx, &accepted)?;
+    }
+
     Ok(JudgedPullPage {
         scratch,
         accepted,
@@ -175,6 +180,18 @@ fn build_peer_preemption(
     }
 }
 
+fn rebuild_clean_scratch(
+    ctx: &JudgePageContext<'_>,
+    accepted: &[(String, Zeroizing<Vec<u8>>, String)],
+) -> Result<LoroDoc, SyncError> {
+    let scratch = create_document_with_peer_id(ctx.own_peer_id)?;
+    import_snapshot(&scratch, ctx.base_snapshot)?;
+    for (_, bytes, _) in accepted {
+        import_update_slice(&scratch, bytes)?;
+    }
+    Ok(scratch)
+}
+
 fn rebuild_scratch_if_within_budget(
     ctx: &JudgePageContext<'_>,
     accepted: &[(String, Zeroizing<Vec<u8>>, String)],
@@ -186,11 +203,7 @@ fn rebuild_scratch_if_within_budget(
         return Ok(None);
     }
     *budget_left -= rebuild_cost;
-    let scratch = create_document_with_peer_id(ctx.own_peer_id)?;
-    import_snapshot(&scratch, ctx.base_snapshot)?;
-    let accepted_blobs: Vec<Vec<u8>> = accepted.iter().map(|(_, b, _)| b.to_vec()).collect();
-    import_updates(&scratch, &accepted_blobs)?;
-    Ok(Some(scratch))
+    Ok(Some(rebuild_clean_scratch(ctx, accepted)?))
 }
 
 enum DecryptVerdict {
@@ -213,22 +226,21 @@ fn decrypt_committed_update<C: BulkCryptoPort + ?Sized>(
         partial_end_vv: &update.partial_end_version_vector,
         dependency_vv: &update.dependency_version_vector,
     };
-    match decrypt_document_loro_update(
+    match decrypt_document_loro_update_typed(
         crypto,
         dek,
         &meta,
         &update.plaintext_hash,
         &update.encrypted_data,
     ) {
-        Ok(bytes) => Ok(DecryptVerdict::Plaintext(Zeroizing::new(bytes))),
-        Err(SyncError::Crypto(msg)) if msg.contains("plaintextHash") => Ok(DecryptVerdict::Void(
+        Ok(DocumentRecordDecryptOutcome::Plaintext(bytes)) => Ok(DecryptVerdict::Plaintext(bytes)),
+        Ok(DocumentRecordDecryptOutcome::PlaintextIntegrityMismatch) => Ok(DecryptVerdict::Void(
             DocumentVoidStage::PlaintextIntegrity,
-            msg,
+            "decrypted Loro update fails keyed plaintextHash verification".to_owned(),
         )),
-        Err(SyncError::Port(e)) => Ok(DecryptVerdict::Void(
-            DocumentVoidStage::Decrypt,
-            e.to_string(),
-        )),
+        Err(SyncError::Port(PortError::CryptoFailed(msg))) => {
+            Ok(DecryptVerdict::Void(DocumentVoidStage::Decrypt, msg))
+        }
         Err(err) => Err(err),
     }
 }
@@ -292,7 +304,7 @@ fn judge_decrypted_update_on_scratch(
         });
     }
 
-    match import_updates(scratch, &[plaintext.to_vec()]) {
+    match import_update_slice(scratch, plaintext) {
         Ok(()) => Ok(ScratchOutcome::Accepted),
         Err(EngineCrdtError::ReusedOperationId { peer_id, counter }) => Ok(ScratchOutcome::Void {
             stage: DocumentVoidStage::LoroImport,
@@ -315,7 +327,7 @@ fn judge_decrypted_update_on_scratch(
 fn verify_update_write_header(
     update: &DocumentSyncUpdateWire,
     organization_id: &str,
-    writer_public_keys: Option<&BTreeMap<String, Vec<u8>>>,
+    writer_public_keys: &BTreeMap<String, Vec<u8>>,
 ) -> Result<(), SyncError> {
     let expected_ct_hash = compute_document_content_record_ciphertext_hash(&update.encrypted_data);
     let expected_meta_hash = compute_document_content_record_metadata_hash(
@@ -351,49 +363,53 @@ fn verify_update_write_header(
             "writeHeader does not bind update record hashes/epoch".to_owned(),
         ));
     }
-    if let Some(pks) = writer_public_keys {
-        let fp = update
-            .write_header
-            .get("writerKeyFingerprint")
-            .and_then(Value::as_str)
-            .ok_or_else(|| {
-                SyncError::Protocol("writeHeader missing writerKeyFingerprint".to_owned())
-            })?;
-        let pk = pks.get(fp).ok_or_else(|| {
-            SyncError::Crypto(format!("missing writer public key for fingerprint {fp}"))
+    let fp = update
+        .write_header
+        .get("writerKeyFingerprint")
+        .and_then(Value::as_str)
+        .ok_or_else(|| {
+            SyncError::Protocol("writeHeader missing writerKeyFingerprint".to_owned())
         })?;
-        let hdr_art = artifact_from_json(&update.write_header)?;
-        let evi_art = artifact_from_json(&json!({
-            "expectedObject": {
-                "objectKind": "document",
-                "objectId": update.document_id,
-                "organizationId": organization_id,
-            }
-        }))?;
-        let undef_art = artifact_undefined();
-        let mut obligations = Obligations::new();
-        let res = read_artifacts(
-            [
-                (Some(&hdr_art), "header"),
-                (Some(&evi_art), "evidence"),
-                (Some(&undef_art), "undef"),
-            ],
-            |[hdr_v, evi_v, undef]| {
-                verify_write_header(
-                    &WriteHeaderInput {
-                        header: hdr_v,
-                        writer_public_key: pk,
-                        evidence: evi_v,
-                        paths: [(undef, undef); 2],
-                    },
-                    &mut obligations,
-                )
-                .map(|_| ())
-            },
-        )?;
-        verify_obligations(&obligations)?;
-        res?;
+    if update.author_fingerprint != fp {
+        return Err(SyncError::Crypto(
+            "server authorFingerprint disagrees with signed writeHeader.writerKeyFingerprint"
+                .to_owned(),
+        ));
     }
+    let pk = writer_public_keys.get(fp).ok_or_else(|| {
+        SyncError::Crypto(format!("missing writer public key for fingerprint {fp}"))
+    })?;
+    let hdr_art = artifact_from_json(&update.write_header)?;
+    let evi_art = artifact_from_json(&json!({
+        "expectedObject": {
+            "objectKind": "document",
+            "objectId": update.document_id,
+            "organizationId": organization_id,
+        }
+    }))?;
+    let undef_art = artifact_undefined();
+    let mut obligations = Obligations::new();
+    let res = read_artifacts(
+        [
+            (Some(&hdr_art), "header"),
+            (Some(&evi_art), "evidence"),
+            (Some(&undef_art), "undef"),
+        ],
+        |[hdr_v, evi_v, undef]| {
+            verify_write_header(
+                &WriteHeaderInput {
+                    header: hdr_v,
+                    writer_public_key: pk,
+                    evidence: evi_v,
+                    paths: [(undef, undef); 2],
+                },
+                &mut obligations,
+            )
+            .map(|_| ())
+        },
+    )?;
+    verify_obligations(&obligations)?;
+    res?;
     Ok(())
 }
 

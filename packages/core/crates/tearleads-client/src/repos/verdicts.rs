@@ -270,10 +270,15 @@ fn upsert_void_rows<S: StoragePort + ?Sized>(
                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
                ON CONFLICT (app_kind, local_id, update_id) DO UPDATE SET
                  document_id = excluded.document_id,
+                 attempts = CASE
+                   WHEN document_void_updates.judge = excluded.judge
+                   THEN COALESCE(excluded.attempts, document_void_updates.attempts)
+                   ELSE excluded.attempts
+                 END,
                  judge = excluded.judge,
-                 attempts = COALESCE(excluded.attempts, document_void_updates.attempts),
                  message = CASE
                    WHEN document_void_updates.stage = excluded.stage
+                     AND document_void_updates.judge = excluded.judge
                    THEN document_void_updates.message
                    ELSE excluded.message
                  END,
@@ -408,11 +413,27 @@ fn apply_cursor_transition<S: StoragePort + ?Sized>(
                      pull_judge, pull_sent_cursor
                    ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, NULL, NULL)
                    ON CONFLICT (app_kind, local_id) DO UPDATE SET
+                     through_update_id = CASE
+                       WHEN document_sync_progress.document_id = excluded.document_id
+                       THEN COALESCE(excluded.through_update_id, document_sync_progress.through_update_id)
+                       ELSE excluded.through_update_id
+                     END,
+                     through_update_count = CASE
+                       WHEN document_sync_progress.document_id = excluded.document_id
+                       THEN COALESCE(excluded.through_update_count, document_sync_progress.through_update_count)
+                       ELSE excluded.through_update_count
+                     END,
+                     through_version = CASE
+                       WHEN document_sync_progress.document_id = excluded.document_id
+                       THEN COALESCE(excluded.through_version, document_sync_progress.through_version)
+                       ELSE excluded.through_version
+                     END,
+                     judge = CASE
+                       WHEN document_sync_progress.document_id = excluded.document_id
+                       THEN COALESCE(excluded.judge, document_sync_progress.judge)
+                       ELSE excluded.judge
+                     END,
                      document_id = excluded.document_id,
-                     through_update_id = COALESCE(excluded.through_update_id, document_sync_progress.through_update_id),
-                     through_update_count = COALESCE(excluded.through_update_count, document_sync_progress.through_update_count),
-                     through_version = COALESCE(excluded.through_version, document_sync_progress.through_version),
-                     judge = COALESCE(excluded.judge, document_sync_progress.judge),
                      pull_judge = NULL,
                      pull_sent_cursor = NULL"#,
                 vec![

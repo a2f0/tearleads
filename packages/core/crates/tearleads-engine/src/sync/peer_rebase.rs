@@ -5,6 +5,7 @@
 use std::collections::BTreeMap;
 
 use loro::{ID, LoroDoc, PeerID, VersionVector};
+use zeroize::Zeroizing;
 
 use crate::crdt::{
     decode_version_vector, encode_encoded_version_vector, encode_version_vector_counters,
@@ -45,14 +46,14 @@ pub enum PeerRefusalRecovery {
         /// Forked document containing kept ops + net rebased ops on `new_peer`.
         fork: LoroDoc,
         /// Encoded Loro update blob carrying all unsent ops from `unsent_base`.
-        update_bytes: Vec<u8>,
+        update_bytes: Zeroizing<Vec<u8>>,
     },
     /// Server lost ops this device saw committed (e.g. post-purge recreate); relay them.
     Relay {
         /// Version vector known to be committed on the server.
         committed_version: String,
         /// Encoded Loro update blob replaying lost committed + unsent ops.
-        update_bytes: Vec<u8>,
+        update_bytes: Zeroizing<Vec<u8>>,
     },
 }
 
@@ -208,7 +209,7 @@ pub fn plan_peer_refusal_recovery(
     Ok(PeerRefusalRecovery::Rebase {
         committed_version: encode_map_vv(&known_committed)?,
         fork,
-        update_bytes,
+        update_bytes: Zeroizing::new(update_bytes),
     })
 }
 
@@ -240,7 +241,7 @@ fn plan_relay_recovery(
     }
     Ok(PeerRefusalRecovery::Relay {
         committed_version: encode_map_vv(known_committed)?,
-        update_bytes,
+        update_bytes: Zeroizing::new(update_bytes),
     })
 }
 

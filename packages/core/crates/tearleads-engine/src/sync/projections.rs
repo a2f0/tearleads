@@ -42,7 +42,7 @@ pub fn query_container_writer_projections<H, K>(
     client: &mut SyncHttpClient<'_, H, K>,
     container_ids: &[String],
     include_metadata_document: bool,
-    held: &HeldProjectionCitations,
+    held: &mut HeldProjectionCitations,
 ) -> Result<Vec<DecodedContainerProjectionItem>, SyncError>
 where
     H: HttpPort + ?Sized,
@@ -72,16 +72,18 @@ where
         match decode_container_writer_projections_batch(&resp, held) {
             Ok(batch) => all.extend(batch.results),
             Err(_) if has_citations => {
+                // Evict stale held citations so subsequent batches do not pay
+                // repeated double round-trips.
+                held.bundles.clear();
+                held.kek_levels.clear();
+                held.directories.clear();
                 let _ = body.remove("knownCitations");
                 let retry_resp = client.post_json(
                     "/containers/writer-projections/query",
                     Some(&Value::Object(body)),
                     true,
                 )?;
-                let batch = decode_container_writer_projections_batch(
-                    &retry_resp,
-                    &HeldProjectionCitations::default(),
-                )?;
+                let batch = decode_container_writer_projections_batch(&retry_resp, held)?;
                 all.extend(batch.results);
             }
             Err(err) => return Err(err),
@@ -99,7 +101,7 @@ where
 pub fn query_document_writer_projections<H, K>(
     client: &mut SyncHttpClient<'_, H, K>,
     document_ids: &[String],
-    held: &HeldProjectionCitations,
+    held: &mut HeldProjectionCitations,
 ) -> Result<Vec<DecodedDocumentProjectionItem>, SyncError>
 where
     H: HttpPort + ?Sized,
@@ -126,16 +128,16 @@ where
         match decode_document_writer_projections_batch(&resp, held) {
             Ok(batch) => all.extend(batch.results),
             Err(_) if has_citations => {
+                held.bundles.clear();
+                held.kek_levels.clear();
+                held.directories.clear();
                 let _ = body.remove("knownCitations");
                 let retry_resp = client.post_json(
                     "/documents/writer-projections/query",
                     Some(&Value::Object(body)),
                     true,
                 )?;
-                let batch = decode_document_writer_projections_batch(
-                    &retry_resp,
-                    &HeldProjectionCitations::default(),
-                )?;
+                let batch = decode_document_writer_projections_batch(&retry_resp, held)?;
                 all.extend(batch.results);
             }
             Err(err) => return Err(err),

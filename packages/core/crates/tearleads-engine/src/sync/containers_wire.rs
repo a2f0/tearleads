@@ -81,6 +81,11 @@ pub fn query_container_parent_lanes<H: HttpPort + ?Sized, K: ClockPort + ?Sized>
     let mut out = Vec::with_capacity(results.len());
     for entry in results {
         let lane_id = req_str(entry, "laneId", "parent-lane result")?.to_owned();
+        if !seen_req.contains(lane_id.as_str()) {
+            return Err(SyncError::Protocol(format!(
+                "unexpected laneId in parent-lanes response: {lane_id}"
+            )));
+        }
         if !seen_resp.insert(lane_id.clone()) {
             return Err(SyncError::Protocol(format!(
                 "duplicate laneId in parent-lanes response: {lane_id}"
@@ -110,6 +115,11 @@ pub fn query_container_parent_lanes<H: HttpPort + ?Sized, K: ClockPort + ?Sized>
                 "parent-lane result missing page, idsPage, and failure".to_owned(),
             ));
         }
+    }
+    if seen_resp.len() != seen_req.len() {
+        return Err(SyncError::Protocol(
+            "parent-lanes response omitted one or more requested lanes".to_owned(),
+        ));
     }
     Ok(out)
 }
@@ -180,6 +190,11 @@ pub fn query_container_document_lanes<H: HttpPort + ?Sized, K: ClockPort + ?Size
     let mut out = Vec::with_capacity(results.len());
     for entry in results {
         let lane_id = req_str(entry, "laneId", "document-lane result")?.to_owned();
+        if !seen_req.contains(lane_id.as_str()) {
+            return Err(SyncError::Protocol(format!(
+                "unexpected laneId in document-lanes response: {lane_id}"
+            )));
+        }
         if !seen_resp.insert(lane_id.clone()) {
             return Err(SyncError::Protocol(format!(
                 "duplicate laneId in document-lanes response: {lane_id}"
@@ -198,6 +213,11 @@ pub fn query_container_document_lanes<H: HttpPort + ?Sized, K: ClockPort + ?Size
                 "document-lane result missing page and failure".to_owned(),
             ));
         }
+    }
+    if seen_resp.len() != seen_req.len() {
+        return Err(SyncError::Protocol(
+            "document-lanes response omitted one or more requested lanes".to_owned(),
+        ));
     }
     Ok(out)
 }

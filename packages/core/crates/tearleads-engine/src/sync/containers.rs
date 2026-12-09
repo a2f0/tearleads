@@ -12,7 +12,6 @@
 //!   (`UnappliedLaneIsOwed`), and document lanes settle their revalidation
 //!   revision only after completing all pages (`SettledLaneIsApplied`).
 
-use serde_json::Value;
 use tearleads_client::ports::{ClockPort, HttpPort, SqlValue, StoragePort};
 use tearleads_client::repos::containers::{
     ContainerRecord, TombstoneReason, clear_container_tombstone_if_generation,
@@ -31,6 +30,9 @@ use tearleads_client::repos::watermarks::{
 };
 
 use super::SyncError;
+pub use super::containers_types::{
+    DocumentLaneCrawlOutcome, MAX_LANE_CRAWL_PAGES, ParentLaneCrawlOutcome,
+};
 pub use super::containers_wire::{
     ContainerDocumentHeadWire, ContainerDocumentLaneRequest, ContainerDocumentLaneResult,
     ContainerDocumentSummaryWire, ContainerDocumentTombstoneWire, ContainerLaneFailure,
@@ -41,38 +43,17 @@ pub use super::containers_wire::{
 };
 use super::http::SyncHttpClient;
 
-/// Maximum pages crawled in a single lane pass (guards against buggy/malicious
-/// infinite `hasMore: true` server loops).
-pub const MAX_LANE_CRAWL_PAGES: usize = 1024;
-
-/// Summary returned by [`crawl_container_parent_lane`].
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct ParentLaneCrawlOutcome {
-    /// Containers hydrated or updated locally.
-    pub hydrated_container_ids: Vec<String>,
-    /// Containers skipped due to an active tombstone fence.
-    pub fenced_container_ids: Vec<String>,
-    /// Containers tombstoned and cascaded locally.
-    pub tombstoned_container_ids: Vec<String>,
-    /// Non-fatal lane refusal (e.g. `403`, `404 container_not_found`, `409`).
-    pub lane_failure: Option<ContainerLaneFailure>,
-    /// Total pages consumed.
-    pub pages_fetched: usize,
-}
-
-/// Summary returned by [`crawl_container_document_lane`].
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct DocumentLaneCrawlOutcome {
-    /// Server document IDs discovered or updated.
-    pub discovered_document_ids: Vec<String>,
-    /// Server document IDs unlinked from this container via tombstone.
-    pub unlinked_document_ids: Vec<String>,
-    /// Whether the caller's revalidation revision was settled via CAS.
-    pub revalidation_settled: bool,
-    /// Non-fatal lane refusal (`403`, `404`, `409`).
-    pub lane_failure: Option<ContainerLaneFailure>,
-    /// Total pages consumed.
-    pub pages_fetched: usize,
+fn tombstone_authoritative_404<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    container_id: &str,
+    now_iso: &str,
+) -> Result<(), SyncError> {
+    run_in_savepoint(storage, "tombstone_container_404", |tx| {
+        let _ = record_container_tombstone(tx, container_id, TombstoneReason::Deleted, now_iso)?;
+        delete_containers_cascade(tx, &[container_id])?;
+        Ok(())
+    })?;
+    Ok(())
 }
 
 /// Crawls one container parent lane (`None` = root lane, `Some(id)` = child lane)
@@ -122,17 +103,19 @@ where
         outcome.pages_fetched += 1;
 
         match first {
-            ContainerParentLaneResult::Failure { failure, .. } => {
+            ContainerParentLaneResult::Failure {
+                lane_id: resp_lane,
+                failure,
+            } => {
+                if resp_lane != lane_id {
+                    return Err(SyncError::Protocol(format!(
+                        "parent-lane response laneId {resp_lane} != requested {lane_id}"
+                    )));
+                }
                 if failure.is_authoritative_not_found()
                     && let Some(pid) = parent_id
                 {
-                    let _ = record_container_tombstone(
-                        storage,
-                        pid,
-                        TombstoneReason::Deleted,
-                        now_iso,
-                    )?;
-                    delete_containers_cascade(storage, &[pid])?;
+                    tombstone_authoritative_404(storage, pid, now_iso)?;
                 }
                 outcome.lane_failure = Some(failure);
                 return Ok(outcome);
@@ -143,16 +126,21 @@ where
                 ));
             }
             ContainerParentLaneResult::Page {
+                lane_id: resp_lane,
                 items,
                 tombstones,
                 has_more,
                 next_watermark,
-                ..
             } => {
+                if resp_lane != lane_id {
+                    return Err(SyncError::Protocol(format!(
+                        "parent-lane response laneId {resp_lane} != requested {lane_id}"
+                    )));
+                }
                 apply_parent_lane_page(
                     storage,
                     &lane_key,
-                    parent_id.is_none(),
+                    parent_id,
                     &items,
                     &tombstones,
                     next_watermark.as_ref(),
@@ -187,7 +175,7 @@ where
 fn apply_parent_lane_page<S: StoragePort + ?Sized>(
     storage: &mut S,
     lane_key: &ContainerSyncLane,
-    is_root_lane: bool,
+    expected_parent_id: Option<&str>,
     items: &[ContainerSummaryWire],
     tombstones: &[ContainerTombstoneWire],
     next_watermark: Option<&SyncWatermarkWire>,
@@ -195,6 +183,15 @@ fn apply_parent_lane_page<S: StoragePort + ?Sized>(
     now_iso: &str,
     outcome: &mut ParentLaneCrawlOutcome,
 ) -> Result<(), SyncError> {
+    let is_root_lane = expected_parent_id.is_none();
+    for item in items {
+        if item.parent_id.as_deref() != expected_parent_id {
+            return Err(SyncError::Protocol(format!(
+                "container {} parentId {:?} disagrees with requested parent lane {:?}",
+                item.id, item.parent_id, expected_parent_id
+            )));
+        }
+    }
     let mut page_hydrated = Vec::new();
     let mut page_fenced = Vec::new();
     let mut page_tombstoned = Vec::new();
@@ -333,26 +330,34 @@ where
         outcome.pages_fetched += 1;
 
         match first {
-            ContainerDocumentLaneResult::Failure { failure, .. } => {
+            ContainerDocumentLaneResult::Failure {
+                lane_id: resp_lane,
+                failure,
+            } => {
+                if resp_lane != lane_id {
+                    return Err(SyncError::Protocol(format!(
+                        "document-lane response laneId {resp_lane} != requested {lane_id}"
+                    )));
+                }
                 if failure.is_authoritative_not_found() {
-                    let _ = record_container_tombstone(
-                        storage,
-                        container_id,
-                        TombstoneReason::Deleted,
-                        now_iso,
-                    )?;
-                    delete_containers_cascade(storage, &[container_id])?;
+                    tombstone_authoritative_404(storage, container_id, now_iso)?;
                 }
                 outcome.lane_failure = Some(failure);
                 return Ok(outcome);
             }
             ContainerDocumentLaneResult::Page {
+                lane_id: resp_lane,
                 items,
                 tombstones,
                 has_more,
                 next_watermark,
                 ..
             } => {
+                if resp_lane != lane_id {
+                    return Err(SyncError::Protocol(format!(
+                        "document-lane response laneId {resp_lane} != requested {lane_id}"
+                    )));
+                }
                 apply_document_lane_page(
                     storage,
                     &lane_key,
@@ -412,10 +417,12 @@ fn apply_document_lane_page<S: StoragePort + ?Sized>(
                 .map_or_else(|| item.id.clone(), |d| d.local_id.clone());
             let record = match existing {
                 Some(mut doc) => {
-                    doc.access_epoch = item.current_access_epoch.max(doc.access_epoch);
-                    doc.access_state_hash = Some(item.current_access_state_hash.clone());
-                    doc.effective_access_level
-                        .clone_from(&item.effective_access_level);
+                    if item.current_access_epoch >= doc.access_epoch {
+                        doc.access_epoch = item.current_access_epoch;
+                        doc.access_state_hash = Some(item.current_access_state_hash.clone());
+                        doc.effective_access_level
+                            .clone_from(&item.effective_access_level);
+                    }
                     now_iso.clone_into(&mut doc.updated_at);
                     doc
                 }
@@ -482,10 +489,4 @@ fn apply_document_lane_page<S: StoragePort + ?Sized>(
     outcome.discovered_document_ids.extend(page_discovered);
     outcome.unlinked_document_ids.extend(page_unlinked);
     Ok(())
-}
-
-/// Convenience helper for parsing an optional ISO timestamp from wire JSON.
-#[must_use]
-pub fn json_optional_str<'a>(val: &'a Value, field: &str) -> Option<&'a str> {
-    val.get(field).and_then(Value::as_str)
 }
