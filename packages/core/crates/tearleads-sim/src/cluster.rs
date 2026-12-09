@@ -260,8 +260,16 @@ impl SimCluster {
                     self.expectations
                         .unhydrated_devices
                         .insert(dev.device_id.clone());
-                    dev.authenticate()?;
+                    let authed = dev.authenticate().is_ok();
                     dev.set_paused_orgs(BTreeSet::new());
+                    if authed {
+                        // Exercise the post-restart unhydrated AwaitingTree barrier BEFORE hydrating!
+                        let _ = dev.step();
+                        let _ = dev.complete_ws_open();
+                    }
+                }
+                self.check_invariants()?;
+                if let Some(dev) = self.devices.get_mut(dev_idx) {
                     dev.hydrate_tree()?;
                     self.expectations.unhydrated_devices.remove(&dev.device_id);
                     for doc_id in &self.expectations.document_ids {
@@ -307,6 +315,9 @@ impl SimCluster {
             srv.faults.transient_500_remaining.clear();
         }
         for dev in &mut self.devices {
+            if dev.engine.session().is_none() {
+                dev.authenticate()?;
+            }
             dev.set_paused_orgs(BTreeSet::new());
             for doc_id in &self.expectations.document_ids {
                 if !self

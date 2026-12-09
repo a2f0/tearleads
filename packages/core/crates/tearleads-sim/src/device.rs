@@ -76,6 +76,8 @@ pub struct SimDevice {
     pub engine: SyncEngine,
     /// Production [`SimLaneExecutor`].
     pub executor: SimLaneExecutor,
+    /// Initial deterministic peer ID restored on cold restart.
+    initial_peer_id: u64,
     /// Shared server reference for pause-audit synchronization.
     server: Arc<Mutex<SimServer>>,
 }
@@ -154,6 +156,7 @@ impl SimDevice {
             ws,
             engine,
             executor,
+            initial_peer_id: peer_id,
             server,
         })
     }
@@ -319,6 +322,9 @@ impl SimDevice {
             user_id: self.user_id.clone(),
             device_id: self.device_id.clone(),
         });
+        // Reset in-memory rotated peer ID and ephemeral rejection cache like a real cold start.
+        self.executor.peer_id = self.initial_peer_id;
+        self.executor.rejected_served_bindings.clear();
         if let Ok(mut srv) = self.server.lock() {
             srv.audit
                 .device_pauses_unreadable

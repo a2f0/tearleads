@@ -296,13 +296,11 @@ impl SyncEngine {
     ) -> Result<String, SyncError> {
         self.ensure_active()?;
         let update_id = random_uuid_v4(rng)?;
-        let partial =
-            get_import_blob_metadata(loro_update_bytes)
-                .ok()
-                .map(|m| PartialVersionRange {
-                    start_version_vector: m.partial_start_version_vector,
-                    end_version_vector: m.partial_end_version_vector,
-                });
+        let meta = get_import_blob_metadata(loro_update_bytes)?;
+        let partial = Some(PartialVersionRange {
+            start_version_vector: meta.partial_start_version_vector,
+            end_version_vector: meta.partial_end_version_vector,
+        });
         append_history_updates(
             storage,
             &[DocumentHistoryUpdate {

@@ -4,7 +4,11 @@
 //! `tearleads-sqlite` crates.
 
 #[cfg(test)]
+mod adversarial_realtime_tests;
+#[cfg(test)]
 mod adversarial_tests;
+#[cfg(test)]
+mod bolero_tests;
 #[cfg(test)]
 mod convergence_tests;
 

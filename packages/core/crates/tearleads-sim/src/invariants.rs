@@ -15,6 +15,7 @@ use tearleads_core::hash::sha256_bytes;
 use tearleads_engine::blobs::BlobStorePort;
 use tearleads_engine::sync::coordinator::SyncEngineLifecycle;
 use tearleads_engine::sync::hex_lower;
+use tearleads_engine::sync::ws_codec::MAX_WS_KNOWN_CONTAINERS;
 
 use crate::device::SimDevice;
 use crate::error::SimError;
@@ -294,21 +295,8 @@ fn assert_realtime_frame_invariants(
     let Some(ws) = server.ws_sessions.get(&dev.device_id) else {
         return Ok(());
     };
-    if exp.unhydrated_devices.contains(&dev.device_id) {
-        let sent_interest = ws
-            .observed_client_frames
-            .iter()
-            .any(|f| f.contains("\"known_containers\"") || f.contains("\"known_containers_diff\""));
-        if sent_interest {
-            return Err(SimError::InvariantViolation {
-                invariant: "realtime_awaiting_tree_barrier",
-                detail: format!(
-                    "device {} emitted known_containers before local tree hydration",
-                    dev.device_id
-                ),
-            });
-        }
-    }
+    let mut saw_initial_decl = false;
+    let mut declared: BTreeSet<String> = BTreeSet::new();
     for raw in &ws.observed_client_frames {
         let Ok(val) = serde_json::from_str::<serde_json::Value>(raw) else {
             return Err(SimError::InvariantViolation {
@@ -316,26 +304,80 @@ fn assert_realtime_frame_invariants(
                 detail: format!("device {} emitted invalid WS JSON frame", dev.device_id),
             });
         };
-        if val.get("type").and_then(serde_json::Value::as_str) == Some("known_containers_diff") {
-            let add: BTreeSet<&str> = val
-                .get("add")
-                .and_then(serde_json::Value::as_array)
-                .map(|a| a.iter().filter_map(serde_json::Value::as_str).collect())
-                .unwrap_or_default();
-            let remove: BTreeSet<&str> = val
-                .get("remove")
-                .and_then(serde_json::Value::as_array)
-                .map(|a| a.iter().filter_map(serde_json::Value::as_str).collect())
-                .unwrap_or_default();
-            if add.intersection(&remove).next().is_some() {
-                return Err(SimError::InvariantViolation {
-                    invariant: "realtime_remove_before_add",
-                    detail: format!(
-                        "device {} sent overlapping add/remove diff frame",
-                        dev.device_id
-                    ),
-                });
+        let frame_type = val.get("type").and_then(serde_json::Value::as_str);
+        let is_container_decl = matches!(
+            frame_type,
+            Some("known_containers" | "known_containers.add" | "known_containers.remove")
+        );
+        if is_container_decl && exp.unhydrated_devices.contains(&dev.device_id) {
+            return Err(SimError::InvariantViolation {
+                invariant: "realtime_awaiting_tree_barrier",
+                detail: format!(
+                    "device {} emitted {frame_type:?} before local tree hydration",
+                    dev.device_id
+                ),
+            });
+        }
+        if !is_container_decl {
+            continue;
+        }
+        let ids: Vec<&str> = val
+            .get("containerIds")
+            .and_then(serde_json::Value::as_array)
+            .map(|a| a.iter().filter_map(serde_json::Value::as_str).collect())
+            .unwrap_or_default();
+        let unique: BTreeSet<&str> = ids.iter().copied().collect();
+        if unique.len() != ids.len() {
+            return Err(SimError::InvariantViolation {
+                invariant: "realtime_unique_container_ids",
+                detail: format!(
+                    "device {} emitted duplicate containerIds in {frame_type:?}",
+                    dev.device_id
+                ),
+            });
+        }
+        match frame_type {
+            Some("known_containers") => {
+                saw_initial_decl = true;
+                declared = unique.into_iter().map(str::to_owned).collect();
             }
+            Some("known_containers.add") => {
+                if !saw_initial_decl {
+                    return Err(SimError::InvariantViolation {
+                        invariant: "realtime_initial_declaration_first",
+                        detail: format!(
+                            "device {} sent known_containers.add before known_containers",
+                            dev.device_id
+                        ),
+                    });
+                }
+                declared.extend(unique.into_iter().map(str::to_owned));
+            }
+            Some("known_containers.remove") => {
+                if !saw_initial_decl {
+                    return Err(SimError::InvariantViolation {
+                        invariant: "realtime_initial_declaration_first",
+                        detail: format!(
+                            "device {} sent known_containers.remove before known_containers",
+                            dev.device_id
+                        ),
+                    });
+                }
+                for id in unique {
+                    declared.remove(id);
+                }
+            }
+            _ => {}
+        }
+        if declared.len() > MAX_WS_KNOWN_CONTAINERS {
+            return Err(SimError::InvariantViolation {
+                invariant: "realtime_remove_before_add",
+                detail: format!(
+                    "device {} exceeded MAX_WS_KNOWN_CONTAINERS ({} > {MAX_WS_KNOWN_CONTAINERS})",
+                    dev.device_id,
+                    declared.len()
+                ),
+            });
         }
     }
     Ok(())

@@ -7,6 +7,7 @@ use tearleads_core::hash::sha256_bytes;
 use tearleads_engine::sync::hex_lower;
 
 use crate::server_http::{SIM_R2_ORIGIN, audit_org_access, json_response};
+use crate::server_http_blobs::maybe_tamper_blob_bytes;
 use crate::server_types::{SimAttachmentBinding, SimServer};
 
 pub(crate) fn handle_bind(
@@ -311,14 +312,7 @@ pub(crate) fn handle_blob_bytes(srv: &mut SimServer, blob_id: &str) -> HttpRespo
     let Some(mut bytes) = srv.blobs.get(blob_id).cloned() else {
         return json_response(404, &json!({ "error": "blob not found" }));
     };
-    if srv.faults.tamper_blob_downloads > 0 {
-        srv.faults.tamper_blob_downloads -= 1;
-        srv.audit.adversarial_attacks_injected =
-            srv.audit.adversarial_attacks_injected.saturating_add(1);
-        if let Some(last) = bytes.last_mut() {
-            *last ^= 0xff;
-        }
-    }
+    maybe_tamper_blob_bytes(srv, &mut bytes);
     let sha = hex_lower(&sha256_bytes(&bytes));
     HttpResponse {
         status: 200,

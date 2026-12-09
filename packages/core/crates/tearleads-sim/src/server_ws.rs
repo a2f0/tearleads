@@ -54,6 +54,7 @@ impl SimWebSocketPort {
             sess.connected = false;
             sess.declared_containers.clear();
             sess.outbound_frames.clear();
+            sess.observed_client_frames.clear();
         }
     }
 

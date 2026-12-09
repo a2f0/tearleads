@@ -62,14 +62,7 @@ fn handle_r2_stage_put(srv: &mut SimServer, req: &HttpRequest, rest: &str) -> Ht
     }
 }
 
-fn handle_r2_blob_get(srv: &mut SimServer, rest: &str) -> HttpResponse {
-    let blob_id = rest
-        .strip_prefix("/blob/")
-        .and_then(|s| s.split('?').next())
-        .unwrap_or("");
-    let Some(mut bytes) = srv.blobs.get(blob_id).cloned() else {
-        return json_response(404, &json!({ "error": "blob not found" }));
-    };
+pub(crate) fn maybe_tamper_blob_bytes(srv: &mut SimServer, bytes: &mut [u8]) {
     if srv.faults.tamper_blob_downloads > 0 {
         srv.faults.tamper_blob_downloads -= 1;
         srv.audit.adversarial_attacks_injected =
@@ -78,6 +71,17 @@ fn handle_r2_blob_get(srv: &mut SimServer, rest: &str) -> HttpResponse {
             *last ^= 0xff;
         }
     }
+}
+
+fn handle_r2_blob_get(srv: &mut SimServer, rest: &str) -> HttpResponse {
+    let blob_id = rest
+        .strip_prefix("/blob/")
+        .and_then(|s| s.split('?').next())
+        .unwrap_or("");
+    let Some(mut bytes) = srv.blobs.get(blob_id).cloned() else {
+        return json_response(404, &json!({ "error": "blob not found" }));
+    };
+    maybe_tamper_blob_bytes(srv, &mut bytes);
     HttpResponse {
         status: 200,
         headers: vec![HttpHeader {

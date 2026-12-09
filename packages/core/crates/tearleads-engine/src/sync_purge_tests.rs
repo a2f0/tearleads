@@ -5,8 +5,8 @@ use std::collections::BTreeMap;
 use serde_json::{Value, json};
 use tearleads_client::repos::checkpoints::get_document_purge_checkpoint;
 use tearleads_client::repos::documents::{
-    DocumentRecord, DocumentSyncFailure, get_document, list_document_projections_in_container,
-    upsert_document,
+    DocumentRecord, DocumentSyncFailure, get_document, list_document_container_links,
+    list_document_projections_in_container, replace_document_container_links, upsert_document,
 };
 use tearleads_core::pqc::ml_dsa87_keygen;
 
@@ -76,6 +76,7 @@ fn seed_local_doc_and_projection(db: &mut tearleads_sqlite::NativeSqliteConnecti
         },
     )
     .unwrap();
+    replace_document_container_links(db, "doc-p", &["ctr-p"], "2026-04-01T00:00:00Z").unwrap();
 }
 
 fn build_purge_fixture(db: &mut tearleads_sqlite::NativeSqliteConnection) -> PurgeFixture {
@@ -157,16 +158,14 @@ fn build_purge_fixture(db: &mut tearleads_sqlite::NativeSqliteConnection) -> Pur
     }
 }
 
-#[test]
-fn verified_document_purge_proof_pins_terminal_anchor_deletes_projections_and_blocks_pulls() {
-    let dir = TempTestDir::new("doc-purge-proof");
-    let mut db = open_chacha_db(&dir, "purge.db", 0x56);
-    let fx = build_purge_fixture(&mut db);
-
+fn assert_invalid_purges_rejected(
+    db: &mut tearleads_sqlite::NativeSqliteConnection,
+    fx: &PurgeFixture,
+) {
     // 1. Security negative: write-only signer MUST be refused with ZERO local teardown!
     assert!(
         verify_and_commit_document_purge_proof(
-            &mut db,
+            db,
             &fx.writer_proof,
             "doc-p",
             "org-p",
@@ -180,21 +179,25 @@ fn verified_document_purge_proof_pins_terminal_anchor_deletes_projections_and_bl
         .is_err()
     );
     assert!(
-        get_document_purge_checkpoint(&mut db, "doc-p")
+        get_document_purge_checkpoint(db, "doc-p")
             .unwrap()
             .is_none()
     );
     assert_eq!(
-        list_document_projections_in_container(&mut db, "ctr-p")
+        list_document_projections_in_container(db, "ctr-p")
             .unwrap()
             .len(),
         1
+    );
+    assert_eq!(
+        list_document_container_links(db, "doc-p").unwrap(),
+        vec!["ctr-p"]
     );
 
     // 2. Security negative: wrong ML-DSA-87 public key MUST fail signature verification!
     assert!(
         verify_and_commit_document_purge_proof(
-            &mut db,
+            db,
             &fx.admin_proof,
             "doc-p",
             "org-p",
@@ -213,7 +216,7 @@ fn verified_document_purge_proof_pins_terminal_anchor_deletes_projections_and_bl
     bad_manifest_state_proof["documentManifest"]["state"]["epoch"] = json!(999);
     assert!(
         verify_and_commit_document_purge_proof(
-            &mut db,
+            db,
             &bad_manifest_state_proof,
             "doc-p",
             "org-p",
@@ -226,6 +229,14 @@ fn verified_document_purge_proof_pins_terminal_anchor_deletes_projections_and_bl
         )
         .is_err()
     );
+}
+
+#[test]
+fn verified_document_purge_proof_pins_terminal_anchor_deletes_projections_and_blocks_pulls() {
+    let dir = TempTestDir::new("doc-purge-proof");
+    let mut db = open_chacha_db(&dir, "purge.db", 0x56);
+    let fx = build_purge_fixture(&mut db);
+    assert_invalid_purges_rejected(&mut db, &fx);
 
     // 3. Valid admin purge proof commits terminal pin, marks RemotelyPurged, deletes projection!
     let committed = verify_and_commit_document_purge_proof(
@@ -252,6 +263,12 @@ fn verified_document_purge_proof_pins_terminal_anchor_deletes_projections_and_bl
             .unwrap()
             .len(),
         0
+    );
+    assert!(
+        list_document_container_links(&mut db, "doc-p")
+            .unwrap()
+            .is_empty(),
+        "valid admin purge commit must tear down document_container_projection links"
     );
     assert!(matches!(
         get_document(&mut db, "notes", "loc-p")
