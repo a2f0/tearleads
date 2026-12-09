@@ -406,10 +406,13 @@ fn disk_blob_store_roundtrip_tamper_and_symlink_refusal() -> Result<(), Box<dyn 
         fs::write(&decoy, b"outside")?;
         let sym_name = derive_blob_file_name(&name_key, "symlink-key")?;
         std::os::unix::fs::symlink(&decoy, blobs_dir.join(&sym_name))?;
-        let mut raw_store = DiskBlobStore::open_unlocked(blobs_dir, name_key)?;
+        let mut raw_store = DiskBlobStore::open_readonly(blobs_dir, name_key)?;
         assert!(raw_store.read_blob("symlink-key").is_err());
         assert!(raw_store.write_blob("symlink-key", b"x").is_err());
         assert!(raw_store.delete_blob("symlink-key").is_err());
+        // Read-only DiskBlobStore refuses mutations even on non-symlink keys.
+        assert!(raw_store.write_blob("normal-key", b"x").is_err());
+        assert!(raw_store.delete_blob("normal-key").is_err());
     }
     Ok(())
 }

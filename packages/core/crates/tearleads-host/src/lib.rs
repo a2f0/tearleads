@@ -29,6 +29,7 @@ pub mod identity_store;
 pub mod keychain;
 /// Cross-process exclusive store lock compatible with `storageLock.ts`.
 pub mod store_lock;
+mod store_lock_sys;
 /// Deployment targets, API origin validation, and signing fingerprint checks.
 pub mod targets;
 /// Mountable read-only Virtual Filesystem projection over SQLite + blobs + Loro.

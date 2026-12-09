@@ -70,6 +70,30 @@ fn vfs_write_note_and_mkdir_queue_loro_updates_and_enforce_readonly()
     );
     assert!(vfs_write_note(db, "/ReadOnly", "Blocked.md", "nope", 77, "upd-3", NOW).is_err());
     assert!(vfs_write_note(db, "/Work/Journal", "ZeroPeer.md", "nope", 0, "upd-4", NOW).is_err());
+
+    // Fail-closed allowlist: unknown/empty/"none" access levels must NOT be writable.
+    seed_container(&mut acct, "ctr-none", None, "NoAccess", "none")?;
+    seed_container(&mut acct, "ctr-empty", None, "EmptyAccess", "")?;
+    seed_container(&mut acct, "ctr-viewer", None, "Viewer", "viewer")?;
+    for path in ["/NoAccess", "/EmptyAccess", "/Viewer"] {
+        assert!(!vfs_stat(acct.db_mut(), path)?.writable);
+        assert!(vfs_mkdir(acct.db_mut(), path, "Sub", "ctr-sub-bad", NOW).is_err());
+        assert!(vfs_write_note(acct.db_mut(), path, "a.md", "body", 77, "u-bad", NOW).is_err());
+    }
+
+    // vfs_mkdir refuses colliding existing container IDs and case-insensitive sibling collisions.
+    assert!(vfs_mkdir(acct.db_mut(), "/Work", "Other", "ctr-journal", NOW).is_err());
+    assert!(vfs_mkdir(acct.db_mut(), "/Work", "journal", "ctr-journal-lower", NOW).is_err());
+    assert!(
+        vfs_mkdir(
+            acct.db_mut(),
+            "/Work/Journal",
+            "daily log.md",
+            "ctr-doc-clash",
+            NOW
+        )
+        .is_err()
+    );
     Ok(())
 }
 

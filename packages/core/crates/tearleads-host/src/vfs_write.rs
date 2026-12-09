@@ -7,9 +7,7 @@ use std::io::Write;
 use std::path::Path;
 
 use tearleads_client::ports::{RngPort, StoragePort};
-use tearleads_client::repos::containers::{
-    ContainerRecord, list_child_containers, upsert_container,
-};
+use tearleads_client::repos::containers::{ContainerRecord, get_container, upsert_container};
 use tearleads_client::repos::documents::{
     DocumentRecord, DocumentSyncFailure, get_document, replace_document_container_links,
     upsert_document,
@@ -287,6 +285,16 @@ pub fn vfs_mkdir<S: StoragePort + ?Sized>(
     new_container_id: &str,
     now_iso: &str,
 ) -> Result<ContainerRecord, HostError> {
+    if new_container_id.trim().is_empty() {
+        return Err(HostError::Vfs(
+            "new_container_id must be non-empty".to_owned(),
+        ));
+    }
+    if get_container(storage, new_container_id)?.is_some() {
+        return Err(HostError::Vfs(format!(
+            "container id '{new_container_id}' already exists"
+        )));
+    }
     let clean_name = validate_single_name(name, "directory")?;
     let parent = resolve_container_by_path(storage, parent_path)?;
     if !is_writable_access(&parent.effective_access_level) {
@@ -294,14 +302,13 @@ pub fn vfs_mkdir<S: StoragePort + ?Sized>(
             "parent container '{parent_path}' is read-only"
         )));
     }
-    let siblings = list_child_containers(storage, &parent.id)?;
-    if siblings.iter().any(|c| {
-        c.display_name
-            .as_deref()
-            .is_some_and(|existing| sanitize_vfs_name(existing, "") == clean_name)
-    }) {
+    let siblings = list_container_children(storage, &parent)?;
+    if siblings
+        .iter()
+        .any(|(existing, _)| existing.eq_ignore_ascii_case(&clean_name))
+    {
         return Err(HostError::Vfs(format!(
-            "directory '{clean_name}' already exists under '{parent_path}'"
+            "entry '{clean_name}' already exists under '{parent_path}'"
         )));
     }
     let record = ContainerRecord {

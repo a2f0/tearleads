@@ -18,6 +18,18 @@ use crate::targets::{extract_url_origin, is_loopback_host};
 
 /// Default TCP connect and WebSocket/TLS handshake timeout (`30s`).
 pub const DEFAULT_WS_CONNECT_TIMEOUT_SECS: u64 = 30;
+const CLOSE_FLUSH_TIMEOUT_MS: u64 = 100;
+
+/// Explicit non-blocking poll outcome returned by [`NativeWebSocketPort::try_recv_frame`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WebSocketPoll {
+    /// A complete `Text` or `Binary` data frame arrived.
+    Frame(WebSocketFrame),
+    /// Socket is still open and no frame is buffered yet.
+    Pending,
+    /// Peer closed the connection cleanly; port has transitioned to [`WebSocketState::Closed`].
+    Closed,
+}
 
 struct ActiveWebSocket {
     socket: WebSocket<MaybeTlsStream<TcpStream>>,
@@ -95,14 +107,15 @@ impl NativeWebSocketPort {
     /// Non-blocking poll for the next incoming data frame (`Text` or `Binary`).
     ///
     /// Drains any pending buffered writes (including `tungstenite`'s automatic
-    /// `Pong` replies to incoming `Ping` frames), transitions to
-    /// [`WebSocketState::Closed`] on `Close`, and returns `Ok(None)` when no
-    /// frame is currently buffered on the socket.
+    /// `Pong` replies to incoming `Ping` frames), returning:
+    /// - [`WebSocketPoll::Frame`] when a data frame arrives,
+    /// - [`WebSocketPoll::Pending`] when the socket is still open with no buffered frame,
+    /// - [`WebSocketPoll::Closed`] when the peer closed the connection cleanly.
     ///
     /// # Errors
-    /// Returns [`PortError::Unavailable`] if disconnected or [`PortError::Io`]
-    /// on socket failure (closing the socket before returning).
-    pub fn try_recv_frame(&mut self) -> Result<Option<WebSocketFrame>, PortError> {
+    /// Returns [`PortError::Unavailable`] if already disconnected or
+    /// [`PortError::Io`] on socket failure (closing the socket before returning).
+    pub fn try_recv_frame(&mut self) -> Result<WebSocketPoll, PortError> {
         self.flush()?;
         loop {
             let Some(conn) = self.connection.as_mut() else {
@@ -110,10 +123,10 @@ impl NativeWebSocketPort {
             };
             match conn.socket.read() {
                 Ok(Message::Text(text)) => {
-                    return Ok(Some(WebSocketFrame::Text(text.to_string())));
+                    return Ok(WebSocketPoll::Frame(WebSocketFrame::Text(text.to_string())));
                 }
                 Ok(Message::Binary(bytes)) => {
-                    return Ok(Some(WebSocketFrame::Binary(bytes.to_vec())));
+                    return Ok(WebSocketPoll::Frame(WebSocketFrame::Binary(bytes.to_vec())));
                 }
                 Ok(Message::Ping(_)) => {
                     // tungstenite already enqueues the matching Pong reply;
@@ -134,10 +147,10 @@ impl NativeWebSocketPort {
                 Ok(Message::Close(_))
                 | Err(tungstenite::Error::ConnectionClosed | tungstenite::Error::AlreadyClosed) => {
                     self.connection = None;
-                    return Ok(None);
+                    return Ok(WebSocketPoll::Closed);
                 }
                 Err(tungstenite::Error::Io(err)) if err.kind() == ErrorKind::WouldBlock => {
-                    return Ok(None);
+                    return Ok(WebSocketPoll::Pending);
                 }
                 Err(err) => {
                     self.connection = None;
@@ -295,11 +308,26 @@ impl WebSocketPort for NativeWebSocketPort {
 
     fn close(&mut self, code: Option<u16>, reason: Option<&str>) {
         if let Some(mut conn) = self.connection.take() {
+            // Switch to bounded blocking mode briefly so the Close frame flushes
+            // onto the wire rather than being dropped on WouldBlock.
+            let flush_timeout = Duration::from_millis(CLOSE_FLUSH_TIMEOUT_MS);
+            match conn.socket.get_mut() {
+                MaybeTlsStream::Plain(tcp) => {
+                    let _ = tcp.set_nonblocking(false);
+                    let _ = tcp.set_write_timeout(Some(flush_timeout));
+                }
+                MaybeTlsStream::NativeTls(tls) => {
+                    let _ = tls.get_mut().set_nonblocking(false);
+                    let _ = tls.get_mut().set_write_timeout(Some(flush_timeout));
+                }
+                _ => {}
+            }
             let frame = code.map(|c| CloseFrame {
                 code: CloseCode::from(c),
                 reason: reason.unwrap_or_default().into(),
             });
             let _ = conn.socket.close(frame);
+            let _ = conn.socket.flush();
         }
     }
 }

@@ -1,14 +1,12 @@
 //! Cross-process exclusive store lock compatible with
 //! `packages/cli/src/storage/storageLock.ts` (`{ "hostname", "pid", "token" }\n`,
 //! `.takeover` marker, OS hostname + safe POSIX `kill(pid, 0)` liveness via
-//! `rustix`, background heartbeat thread + `assert_held` `mtime` renewal, and
-//! `tearleads_sqlite::WriteGuard`).
+//! `rustix`, explicit [`LockLifecycle`] state machine driving the background
+//! heartbeat thread + `assert_held` `mtime` renewal, and `WriteGuard`).
 
 use std::fmt;
-use std::fs::{self, OpenOptions};
-use std::io::{ErrorKind, Read, Write};
+use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Condvar, Mutex, Weak};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime};
@@ -20,6 +18,11 @@ use tearleads_sqlite::WriteGuard;
 
 use crate::clock_rng::NativeRng;
 use crate::error::HostError;
+pub(crate) use crate::store_lock_sys::local_hostname;
+use crate::store_lock_sys::{
+    create_exclusive_private, is_process_alive, read_regular_file_with_mtime, reject_if_symlink,
+    renew_mtime,
+};
 
 /// Default lock heartbeat renewal interval (`5s`, matching `storageLock.ts`).
 pub const DEFAULT_LOCK_HEARTBEAT_MS: u64 = 5_000;
@@ -31,9 +34,33 @@ pub const DEFAULT_LOCK_WAIT_MS: u64 = 30_000;
 const POLL_INTERVAL: Duration = Duration::from_millis(50);
 const TAKEOVER_ABANDONED_MS: u64 = 10_000;
 
-const STATE_HELD: u8 = 0;
-const STATE_LOST: u8 = 1;
-const STATE_RELEASED: u8 = 2;
+/// Closed lifecycle state machine for an acquired [`StoreLock`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LockLifecycle {
+    /// Lock is actively owned by this holder; background heartbeat is running.
+    Held,
+    /// Lock was taken over or removed externally; all writes must fail closed.
+    Lost,
+    /// Lock was explicitly released by this holder.
+    Released,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LockEvent {
+    LostToPeer,
+    Release,
+}
+
+/// Pure transition function for [`LockLifecycle`].
+const fn transition_lock_lifecycle(state: LockLifecycle, event: LockEvent) -> LockLifecycle {
+    match (state, event) {
+        (LockLifecycle::Held | LockLifecycle::Lost, LockEvent::LostToPeer) => LockLifecycle::Lost,
+        (LockLifecycle::Held | LockLifecycle::Lost, LockEvent::Release)
+        | (LockLifecycle::Released, LockEvent::LostToPeer | LockEvent::Release) => {
+            LockLifecycle::Released
+        }
+    }
+}
 
 /// Tuning parameters for [`StoreLock::acquire`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -76,42 +103,43 @@ struct LockInner {
     lock_file: PathBuf,
     token: String,
     heartbeat: Duration,
-    state: AtomicU8,
+    lifecycle: Mutex<LockLifecycle>,
+    lifecycle_changed: Condvar,
     last_renewed: Mutex<Instant>,
-    stop_signal: Arc<(Mutex<bool>, Condvar)>,
     heartbeat_thread: Mutex<Option<JoinHandle<()>>>,
 }
 
 impl LockInner {
+    fn current_lifecycle(&self) -> LockLifecycle {
+        self.lifecycle.lock().map_or(LockLifecycle::Lost, |g| *g)
+    }
+
+    fn apply_event(&self, event: LockEvent) -> LockLifecycle {
+        let Ok(mut state) = self.lifecycle.lock() else {
+            return LockLifecycle::Lost;
+        };
+        let next = transition_lock_lifecycle(*state, event);
+        if next != *state {
+            *state = next;
+            self.lifecycle_changed.notify_all();
+        }
+        next
+    }
+
     fn still_ours(&self) -> bool {
-        if self.state.load(Ordering::SeqCst) != STATE_HELD {
+        if self.current_lifecycle() != LockLifecycle::Held {
             return false;
         }
         match observe_lock(&self.lock_file) {
             Ok(Some(obs)) if obs.holder.as_ref().is_some_and(|h| h.token == self.token) => true,
             _ => {
-                let _ = self.state.compare_exchange(
-                    STATE_HELD,
-                    STATE_LOST,
-                    Ordering::SeqCst,
-                    Ordering::SeqCst,
-                );
-                self.signal_stop();
+                let _ = self.apply_event(LockEvent::LostToPeer);
                 false
             }
         }
     }
 
-    fn signal_stop(&self) {
-        let (lock, cvar) = &*self.stop_signal;
-        if let Ok(mut stopped) = lock.lock() {
-            *stopped = true;
-            cvar.notify_all();
-        }
-    }
-
     fn join_heartbeat(&self) {
-        self.signal_stop();
         if let Ok(mut slot) = self.heartbeat_thread.lock()
             && let Some(handle) = slot.take()
             && handle.thread().id() != thread::current().id()
@@ -140,11 +168,12 @@ impl LockInner {
     }
 
     fn release(&self) {
+        let should_unlink = self.still_ours();
+        let _ = self.apply_event(LockEvent::Release);
         self.join_heartbeat();
-        if self.still_ours() {
+        if should_unlink {
             let _ = fs::remove_file(&self.lock_file);
         }
-        self.state.store(STATE_RELEASED, Ordering::SeqCst);
     }
 }
 
@@ -158,7 +187,7 @@ impl fmt::Debug for StoreLock {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("StoreLock")
             .field("lock_file", &self.inner.lock_file)
-            .field("state", &self.inner.state.load(Ordering::SeqCst))
+            .field("lifecycle", &self.inner.current_lifecycle())
             .finish_non_exhaustive()
     }
 }
@@ -227,18 +256,23 @@ impl StoreLock {
             thread::sleep(POLL_INTERVAL);
         }
 
-        let stop_signal = Arc::new((Mutex::new(false), Condvar::new()));
         let inner = Arc::new(LockInner {
             lock_file,
             token,
             heartbeat: options.heartbeat,
-            state: AtomicU8::new(STATE_HELD),
+            lifecycle: Mutex::new(LockLifecycle::Held),
+            lifecycle_changed: Condvar::new(),
             last_renewed: Mutex::new(Instant::now()),
-            stop_signal: Arc::clone(&stop_signal),
             heartbeat_thread: Mutex::new(None),
         });
-        spawn_heartbeat_thread(&inner, stop_signal);
+        spawn_heartbeat_thread(&inner);
         Ok(Self { inner })
+    }
+
+    /// Current closed [`LockLifecycle`] state.
+    #[must_use]
+    pub fn lifecycle(&self) -> LockLifecycle {
+        self.inner.current_lifecycle()
     }
 
     /// Re-verifies this process still owns the lock file and renews its
@@ -264,27 +298,29 @@ impl StoreLock {
     }
 }
 
-fn spawn_heartbeat_thread(inner: &Arc<LockInner>, stop_signal: Arc<(Mutex<bool>, Condvar)>) {
+fn spawn_heartbeat_thread(inner: &Arc<LockInner>) {
     let weak: Weak<LockInner> = Arc::downgrade(inner);
     let interval = inner.heartbeat.max(Duration::from_millis(1));
     if let Ok(handle) = thread::Builder::new()
         .name("tearleads-store-lock-hb".to_owned())
         .spawn(move || {
-            let (lock, cvar) = &*stop_signal;
-            let Ok(mut stopped) = lock.lock() else {
-                return;
-            };
-            while !*stopped {
-                let Ok((guard, _)) = cvar.wait_timeout(stopped, interval) else {
-                    return;
-                };
-                stopped = guard;
-                if *stopped {
-                    break;
-                }
+            loop {
                 let Some(strong) = weak.upgrade() else {
                     break;
                 };
+                let Ok(guard) = strong.lifecycle.lock() else {
+                    break;
+                };
+                if *guard != LockLifecycle::Held {
+                    break;
+                }
+                let Ok((after, _)) = strong.lifecycle_changed.wait_timeout(guard, interval) else {
+                    break;
+                };
+                if *after != LockLifecycle::Held {
+                    break;
+                }
+                drop(after);
                 if !strong.still_ours() {
                     break;
                 }
@@ -300,65 +336,10 @@ fn spawn_heartbeat_thread(inner: &Arc<LockInner>, stop_signal: Arc<(Mutex<bool>,
     }
 }
 
-fn reject_if_symlink(path: &Path) -> Result<(), HostError> {
-    match fs::symlink_metadata(path) {
-        Ok(m) if m.file_type().is_symlink() => Err(HostError::InvalidInput(format!(
-            "refusing symbolic link at lock path {}",
-            path.display()
-        ))),
-        Ok(_) => Ok(()),
-        Err(err) if err.kind() == ErrorKind::NotFound => Ok(()),
-        Err(err) => Err(HostError::Io(err)),
-    }
-}
-
-fn create_exclusive_private(path: &Path, bytes: &[u8]) -> Result<bool, HostError> {
-    let mut opts = OpenOptions::new();
-    opts.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        opts.mode(0o600);
-    }
-    match opts.open(path) {
-        Ok(mut file) => {
-            file.write_all(bytes)?;
-            file.sync_all()?;
-            Ok(true)
-        }
-        Err(err) if err.kind() == ErrorKind::AlreadyExists => Ok(false),
-        Err(err) => Err(HostError::Io(err)),
-    }
-}
-
 fn observe_lock(path: &Path) -> Result<Option<ObservedLock>, HostError> {
-    let meta = match fs::symlink_metadata(path) {
-        Ok(m) => m,
-        Err(err) if err.kind() == ErrorKind::NotFound => return Ok(None),
-        Err(err) => return Err(HostError::Io(err)),
+    let Some((text, modified)) = read_regular_file_with_mtime(path)? else {
+        return Ok(None);
     };
-    if meta.file_type().is_symlink() || !meta.is_file() {
-        return Err(HostError::InvalidInput(format!(
-            "lock path {} is not a regular file",
-            path.display()
-        )));
-    }
-    let mut opts = OpenOptions::new();
-    opts.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        opts.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
-    }
-    let mut file = match opts.open(path) {
-        Ok(f) => f,
-        Err(err) if err.kind() == ErrorKind::NotFound => return Ok(None),
-        Err(err) => return Err(HostError::Io(err)),
-    };
-    let opened_meta = file.metadata()?;
-    let modified = opened_meta.modified().unwrap_or(SystemTime::UNIX_EPOCH);
-    let mut text = String::new();
-    file.read_to_string(&mut text)?;
     Ok(Some(ObservedLock {
         holder: parse_holder(&text),
         modified,
@@ -429,56 +410,4 @@ fn take_over_stale(
     })();
     let _ = fs::remove_file(&marker);
     result
-}
-
-fn renew_mtime(lock_file: &Path) {
-    let mut opts = OpenOptions::new();
-    opts.write(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        opts.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
-    }
-    if let Ok(file) = opts.open(lock_file) {
-        let _ = file.set_modified(SystemTime::now());
-    }
-}
-
-#[cfg(unix)]
-pub(crate) fn local_hostname() -> String {
-    let uname = rustix::system::uname();
-    let name = uname.nodename().to_string_lossy().trim().to_owned();
-    if !name.is_empty() {
-        return name;
-    }
-    format!("host-pid-{}", std::process::id())
-}
-
-#[cfg(not(unix))]
-pub(crate) fn local_hostname() -> String {
-    if let Ok(h) = std::env::var("COMPUTERNAME").or_else(|_| std::env::var("HOSTNAME"))
-        && !h.trim().is_empty()
-    {
-        return h.trim().to_owned();
-    }
-    format!("host-pid-{}", std::process::id())
-}
-
-#[cfg(unix)]
-fn is_process_alive(pid: u32) -> bool {
-    let Ok(raw_pid) = i32::try_from(pid) else {
-        return true;
-    };
-    let Some(target) = rustix::process::Pid::from_raw(raw_pid) else {
-        return false;
-    };
-    !matches!(
-        rustix::process::test_kill_process(target),
-        Err(rustix::io::Errno::SRCH)
-    )
-}
-
-#[cfg(not(unix))]
-fn is_process_alive(_pid: u32) -> bool {
-    true
 }

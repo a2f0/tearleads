@@ -138,7 +138,7 @@ pub fn derive_vfs_inode(tag: &str, entity_id: &str) -> u64 {
 }
 
 pub(crate) fn is_writable_access(level: &str) -> bool {
-    !level.eq_ignore_ascii_case("read")
+    level.eq_ignore_ascii_case("write") || level.eq_ignore_ascii_case("admin")
 }
 
 pub(crate) fn document_file_extension(kind: &str) -> &'static str {

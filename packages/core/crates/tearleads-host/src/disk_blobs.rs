@@ -79,17 +79,19 @@ impl DiskBlobStore {
         })
     }
 
-    /// Opens an existing real directory without taking a store lock.
+    /// Opens an existing real directory in strictly read-only mode without
+    /// acquiring a store lock.
     ///
-    /// Does NOT delete `*.blob.tmp.*` files on open so concurrent writers
-    /// holding a lock are never disrupted. Prefer [`Self::open_locked`] or
+    /// Does NOT delete `*.blob.tmp.*` files on open and refuses `write_blob` /
+    /// `delete_blob` calls so concurrent locked writers are never disrupted.
+    /// Use [`Self::open_locked`] or
     /// [`crate::account_store::NativeAccountStore::open_persistent`] for
-    /// persistent writable stores.
+    /// writable persistent stores.
     ///
     /// # Errors
     /// Returns [`HostError::InvalidInput`] if `directory` is missing or a
     /// symlink, or [`HostError::Io`] on filesystem failure.
-    pub fn open_unlocked(
+    pub fn open_readonly(
         directory: PathBuf,
         name_key: Zeroizing<[u8; 32]>,
     ) -> Result<Self, HostError> {
@@ -119,10 +121,12 @@ impl DiskBlobStore {
     }
 
     fn assert_writable(&self) -> Result<(), BlobError> {
-        if let Some(ref guard) = self.write_guard {
-            guard().map_err(BlobError::Io)?;
-        }
-        Ok(())
+        let Some(ref guard) = self.write_guard else {
+            return Err(BlobError::Io(
+                "cannot mutate read-only DiskBlobStore without StoreLock write guard".to_owned(),
+            ));
+        };
+        guard().map_err(BlobError::Io)
     }
 }
 

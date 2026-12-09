@@ -12,7 +12,7 @@ use tearleads_client::ports::{
 use tungstenite::Message;
 
 use crate::http_port::{NativeHttpConfig, NativeHttpPort};
-use crate::ws_port::NativeWebSocketPort;
+use crate::ws_port::{NativeWebSocketPort, WebSocketPoll};
 
 fn spawn_single_http_responder(
     response_bytes: Vec<u8>,
@@ -198,7 +198,7 @@ fn websocket_port_roundtrips_frames_handles_ping_and_redacts_ticket()
 
     let mut received = None;
     for _ in 0..100 {
-        if let Some(frame) = ws.try_recv_frame()? {
+        if let WebSocketPoll::Frame(frame) = ws.try_recv_frame()? {
             received = Some(frame);
             break;
         }
