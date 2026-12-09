@@ -117,8 +117,8 @@ The explicit data/deploy sequence is:
    remain, and apply its inspected storage destruction plan.
 4. Generate, validate, and apply saved creation plans through the individual
    PostgreSQL/storage wrappers, requiring a new database branch ID and empty data.
-5. Deploy API through its normal migration/secret reconciliation helper and
-   verify health, snapshot table names, zero rows, and full journal SQL hashes.
+5. Deploy API through its normal migration/secret reconciliation helper; verify
+   health, snapshot tables, zero non-`job_runs` rows, and journal SQL hashes.
 6. Deploy app/demo (`deployAppWeb.sh`) and website (`--skip-terraform`), verify
    unchanged inventory and HTTP 200 on all four URLs, and write `summary.json`.
 
@@ -131,11 +131,11 @@ and blob runtime credentials; the API's normal deployment also reconciles
 remote Worker secrets, including removal of unmanaged secrets. It does **not**
 promise to retain arbitrary remote Worker secrets. Existing client-local data
 and identity pins are unchanged; coordinate users and writers during the reset.
-Public clients can write again once API publication ends maintenance, so an
-empty-data check can legitimately fail if a client has already registered.
-HTTP checks are not browser/account smoke tests or proof of external-provider
-cleanup. Native release instructions elsewhere in this runbook do not apply to
-this command.
+Public clients can write once API publication ends maintenance, so empty-data
+checks fail if a client already registered; only `job_runs` is exempt because
+the Worker's `* * * * *` cron writes there on empty databases. HTTP checks are
+not browser smoke tests or proof of external-provider cleanup, and native
+release instructions elsewhere in this runbook do not apply to this command.
 
 ### Timing records and manual recovery
 
