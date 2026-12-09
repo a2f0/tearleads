@@ -413,19 +413,22 @@ test("clamps virtual row offset when a scrolled favorites list shrinks", async (
   });
 });
 
-test("ignores unrelated persisted documents and reloads favorited documents without flashing refresh", async () => {
-  const workNode = makeNode("work-folder", "Work");
+test("ignores unrelated persisted documents and keeps background reloads quiet while manual refresh stays busy", async () => {
   const listeners = new Set<PersistedDocumentListener>();
   activeSpies.push(
     spyOn(ClientSdk, "subscribeToPersistedDocuments").mockImplementation(
       (_scope, listener) => {
         listeners.add(listener);
-        return () => {
-          listeners.delete(listener);
-        };
+        return () => listeners.delete(listener);
       },
     ),
   );
+  const emitDocument = (summary: DocumentSummary) =>
+    act(() => {
+      for (const listener of listeners) {
+        listener(summary, { placementChanged: false });
+      }
+    });
 
   saveLocalFavorites(getFavoritesStorageKey("fp-alice"), [
     {
@@ -434,38 +437,43 @@ test("ignores unrelated persisted documents and reloads favorited documents with
       kind: "document",
     },
   ]);
-  const documents = new Map<string, DocumentSummary>([
-    [BUDGET_SUMMARY.id, BUDGET_SUMMARY],
-  ]);
+  const documents = new Map([[BUDGET_SUMMARY.id, BUDGET_SUMMARY]]);
   const harness = createMutableRuntimeHarness({
     containersReady: true,
     documents,
-    nodes: [workNode],
+    nodes: [makeNode("work-folder", "Work")],
   });
 
   const view = renderHarness();
-  await waitFor(() => {
-    expect(view.getByRole("button", { name: "Q4 Budget" })).toBeTruthy();
-  });
+  const refreshButton = (state: "busy" | "idle") =>
+    view.getByRole("button", { name: `Refresh Probe (${state})` });
+  await waitFor(() =>
+    expect(view.getByRole("button", { name: "Q4 Budget" })).toBeTruthy(),
+  );
   expect(harness.getLoadDocumentSummaryCalls()).toBe(1);
   expect(listeners.size).toBe(1);
 
-  // An unrelated persisted document write must not trigger a Favorites reload.
-  act(() => {
-    for (const listener of listeners) {
-      listener(
-        { ...BUDGET_SUMMARY, id: "doc-unrelated", title: "Other" },
-        { placementChanged: false },
-      );
-    }
-  });
-  await new Promise((resolve) => setTimeout(resolve, 140));
+  // An unrelated write must not reload even past DOCUMENT_SUBSCRIPTION_FLUSH_MS (150ms).
+  emitDocument({ ...BUDGET_SUMMARY, id: "doc-unrelated", title: "Other" });
+  await new Promise((resolve) => setTimeout(resolve, 220));
   expect(harness.getLoadDocumentSummaryCalls()).toBe(1);
-  expect(
-    view.getByRole("button", { name: "Refresh Probe (idle)" }),
-  ).toBeTruthy();
+  expect(refreshButton("idle")).toBeTruthy();
 
-  // Updating the favorited document reloads quietly without flipping Refresh busy while in flight.
+  // Manual Refresh keeps Refresh Probe busy while its document reload is in flight.
+  const manualLoad = Promise.withResolvers<DocumentSummary | null>();
+  harness.setNextDocumentSummaryLoad(manualLoad.promise);
+  fireEvent.click(refreshButton("idle"));
+  await waitFor(() => {
+    expect(harness.getLoadDocumentSummaryCalls()).toBe(2);
+    expect(refreshButton("busy")).toBeTruthy();
+  });
+  await act(async () => {
+    manualLoad.resolve(BUDGET_SUMMARY);
+    await manualLoad.promise;
+  });
+  await waitFor(() => expect(refreshButton("idle")).toBeTruthy());
+
+  // Updating the favorited document reloads quietly without flipping Refresh busy.
   const updatedBudget: DocumentSummary = {
     ...BUDGET_SUMMARY,
     title: "Q4 Budget Final",
@@ -473,26 +481,16 @@ test("ignores unrelated persisted documents and reloads favorited documents with
   documents.set(BUDGET_SUMMARY.id, updatedBudget);
   const nextSummaryLoad = Promise.withResolvers<DocumentSummary | null>();
   harness.setNextDocumentSummaryLoad(nextSummaryLoad.promise);
-  act(() => {
-    for (const listener of listeners) {
-      listener(updatedBudget, { placementChanged: false });
-    }
-  });
-  await waitFor(() => {
-    expect(harness.getLoadDocumentSummaryCalls()).toBe(2);
-  });
-  expect(
-    view.getByRole("button", { name: "Refresh Probe (idle)" }),
-  ).toBeTruthy();
+  emitDocument(updatedBudget);
+  await waitFor(() => expect(harness.getLoadDocumentSummaryCalls()).toBe(3));
+  expect(refreshButton("idle")).toBeTruthy();
 
   await act(async () => {
     nextSummaryLoad.resolve(updatedBudget);
     await nextSummaryLoad.promise;
   });
-  await waitFor(() => {
-    expect(view.getByRole("button", { name: "Q4 Budget Final" })).toBeTruthy();
-  });
-  expect(
-    view.getByRole("button", { name: "Refresh Probe (idle)" }),
-  ).toBeTruthy();
+  await waitFor(() =>
+    expect(view.getByRole("button", { name: "Q4 Budget Final" })).toBeTruthy(),
+  );
+  expect(refreshButton("idle")).toBeTruthy();
 });

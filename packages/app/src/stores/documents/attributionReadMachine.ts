@@ -199,6 +199,20 @@ export function transitionAttributionRead<Result>(
 }
 
 /**
+ * What `request`'s own read yielded: its result once ready, else null.
+ * Effects request after commit, so this already hides an old request's result
+ * in the first render of a new one.
+ */
+export function currentAttributionResult<Result>(
+  state: AttributionReadState<Result>,
+  request: AttributionReadRequest | null,
+): Result | null {
+  return state.status === "ready" && state.request === request
+    ? state.result
+    : null;
+}
+
+/**
  * The latest result read in `request`'s scope: its own once ready, and until
  * then (while a refresh loads, after it fails, and in the render before it is
  * requested) the one it refreshes. Never another document's or session's.

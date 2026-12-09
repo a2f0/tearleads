@@ -5,6 +5,9 @@ import { useExplorerContainerInfo } from "./ExplorerContainerInfoState";
 import {
   type ExplorerContainerInfoGrant,
   getContainerInfoShareableGroups,
+  INITIAL_CONTAINER_INFO_RELOAD_STATE,
+  isBlockingContainerInfoReload,
+  transitionContainerInfoReload,
   upsertContainerInfoGrant,
 } from "./explorerContainerInfoStateHelpers";
 
@@ -469,4 +472,28 @@ test("useExplorerContainerInfo clears loading when a reloadToken refresh superse
     await secondLoad.promise;
   });
   expect(view.result.current.isLoadingContainerInfo).toBe(false);
+});
+
+test("transitionContainerInfoReload preserves blocking mode until the superseding quiet reload settles", () => {
+  const s1 = transitionContainerInfoReload(
+    INITIAL_CONTAINER_INFO_RELOAD_STATE,
+    {
+      mode: "blocking",
+      requestId: 1,
+      type: "start",
+    },
+  );
+  expect(isBlockingContainerInfoReload(s1)).toBe(true);
+  const s2 = transitionContainerInfoReload(s1, {
+    mode: "quiet",
+    requestId: 2,
+    type: "start",
+  });
+  expect(isBlockingContainerInfoReload(s2)).toBe(true);
+  expect(
+    transitionContainerInfoReload(s2, { requestId: 1, type: "settle" }),
+  ).toBe(s2);
+  expect(
+    transitionContainerInfoReload(s2, { requestId: 2, type: "settle" }),
+  ).toEqual(INITIAL_CONTAINER_INFO_RELOAD_STATE);
 });

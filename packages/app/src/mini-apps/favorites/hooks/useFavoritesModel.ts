@@ -69,9 +69,13 @@ function useFavoriteDocumentRevision(
   documentLocalIds: ReadonlyArray<string>,
 ): {
   readonly bumpRevision: () => void;
+  readonly manualRefreshRevision: number | null;
   readonly revision: number;
 } {
-  const [revision, setRevision] = useState(0);
+  const [revisionState, setRevisionState] = useState<{
+    readonly manualRefreshRevision: number | null;
+    readonly revision: number;
+  }>({ manualRefreshRevision: null, revision: 0 });
   const flushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const favoritedDocumentIds = useMemo(
     () => new Set(documentLocalIds),
@@ -82,7 +86,10 @@ function useFavoriteDocumentRevision(
   const hasDocumentFavorites = documentLocalIds.length > 0;
 
   const bumpRevision = useCallback(() => {
-    setRevision((value) => value + 1);
+    setRevisionState((current) => {
+      const next = current.revision + 1;
+      return { manualRefreshRevision: next, revision: next };
+    });
   }, []);
 
   useEffect(() => {
@@ -101,7 +108,10 @@ function useFavoriteDocumentRevision(
         }
         flushTimerRef.current = setTimeout(() => {
           flushTimerRef.current = null;
-          setRevision((value) => value + 1);
+          setRevisionState((current) => ({
+            manualRefreshRevision: current.manualRefreshRevision,
+            revision: current.revision + 1,
+          }));
         }, DOCUMENT_SUBSCRIPTION_FLUSH_MS);
       },
     );
@@ -115,7 +125,11 @@ function useFavoriteDocumentRevision(
     };
   }, [dbStatus, domainScope, hasDocumentFavorites]);
 
-  return { bumpRevision, revision };
+  return {
+    bumpRevision,
+    manualRefreshRevision: revisionState.manualRefreshRevision,
+    revision: revisionState.revision,
+  };
 }
 
 function useResolvedFavoriteDocuments(params: {
@@ -394,11 +408,12 @@ export function useFavoritesModel(): FavoritesModel {
   const { documentLocalIds, hasContainerFavorites } =
     useFavoriteTargetSummary(favorites);
 
-  const { bumpRevision, revision } = useFavoriteDocumentRevision(
-    appData.state.domainScope,
-    appData.infra.dbStatus,
-    documentLocalIds,
-  );
+  const { bumpRevision, manualRefreshRevision, revision } =
+    useFavoriteDocumentRevision(
+      appData.state.domainScope,
+      appData.infra.dbStatus,
+      documentLocalIds,
+    );
   const documentLoadState = useResolvedFavoriteDocuments({
     containersReady,
     currentOrganizationId: appData.auth.organizationId ?? null,
@@ -453,7 +468,8 @@ export function useFavoritesModel(): FavoritesModel {
       (hasContainerFavorites && !containersReady) || waitingForDocuments,
     isRefreshing:
       isRefreshingContainers ||
-      (documentLoadState.status === "loading" && !documentLoadState.hasSettled),
+      (documentLoadState.status === "loading" &&
+        (!documentLoadState.hasSettled || revision === manualRefreshRevision)),
     online: appData.state.online,
     rows,
     scopeKey,

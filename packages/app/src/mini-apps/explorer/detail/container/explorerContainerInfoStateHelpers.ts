@@ -237,9 +237,59 @@ export function useContainerInfoOrganizationGroups(params: {
   return groupsRef;
 }
 
+export type ContainerInfoReloadMode = "blocking" | "quiet";
+
+export type ContainerInfoReloadState =
+  | { readonly status: "idle" }
+  | {
+      readonly mode: ContainerInfoReloadMode;
+      readonly requestId: number;
+      readonly status: "loading";
+    };
+
+export type ContainerInfoReloadEvent =
+  | {
+      readonly mode: ContainerInfoReloadMode;
+      readonly requestId: number;
+      readonly type: "start";
+    }
+  | { readonly requestId: number; readonly type: "settle" };
+
+export const INITIAL_CONTAINER_INFO_RELOAD_STATE: ContainerInfoReloadState = {
+  status: "idle",
+};
+
+export function transitionContainerInfoReload(
+  state: ContainerInfoReloadState,
+  event: ContainerInfoReloadEvent,
+): ContainerInfoReloadState {
+  switch (event.type) {
+    case "start": {
+      // A quiet refresh superseding an in-flight blocking refresh inherits
+      // blocking mode until the superseding request settles.
+      const mode: ContainerInfoReloadMode =
+        state.status === "loading" && state.mode === "blocking"
+          ? "blocking"
+          : event.mode;
+      return { mode, requestId: event.requestId, status: "loading" };
+    }
+    case "settle":
+      return state.status === "loading" && state.requestId === event.requestId
+        ? INITIAL_CONTAINER_INFO_RELOAD_STATE
+        : state;
+  }
+}
+
+export function isBlockingContainerInfoReload(
+  state: ContainerInfoReloadState,
+): boolean {
+  return state.status === "loading" && state.mode === "blocking";
+}
+
 interface ContainerInfoReloadRuntime {
   readonly containerId: string;
   readonly containerInfoRef: { current: ContainerInfo | null };
+  readonly dispatchReload: (event: ContainerInfoReloadEvent) => void;
   readonly isMountedRef: { current: boolean };
   readonly loadContainerInfo: (containerId: string) => Promise<ContainerInfo>;
   readonly organizationGroupsRef: {
@@ -252,7 +302,6 @@ interface ContainerInfoReloadRuntime {
   readonly setDraftShareGroupId: (
     value: string | ((current: string) => string),
   ) => void;
-  readonly setIsLoadingContainerInfo: (value: boolean) => void;
   readonly setPanelError: (error: string | null) => void;
 }
 
@@ -291,17 +340,13 @@ export async function reloadExplorerContainerInfo(
       setDraftShareGroupId: runtime.setDraftShareGroupId,
     });
   runtime.requestIdRef.current = requestId;
-  // Background reloadToken refreshes (preserveDrafts without resetDrafts) keep
-  // the current panel steady instead of flashing loading states when info is
-  // already painted; finally always clears loading on settle so superseding an
-  // in-flight initial load cannot leave loading stuck true.
-  const isQuietBackgroundReload =
-    Boolean(options.preserveDrafts) &&
+  const reloadMode: ContainerInfoReloadMode =
+    options.preserveDrafts &&
     !options.resetDrafts &&
-    runtime.containerInfoRef.current !== null;
-  if (!isQuietBackgroundReload) {
-    runtime.setIsLoadingContainerInfo(true);
-  }
+    runtime.containerInfoRef.current !== null
+      ? "quiet"
+      : "blocking";
+  runtime.dispatchReload({ mode: reloadMode, requestId, type: "start" });
   runtime.setContainerInfoError(null);
   if (options.resetDrafts) {
     resetContainerInfoState(runtime);
@@ -333,7 +378,7 @@ export async function reloadExplorerContainerInfo(
     runtime.setContainerInfoError(unknownErrorMessage(error));
   } finally {
     if (isCurrentRequest(runtime, requestId)) {
-      runtime.setIsLoadingContainerInfo(false);
+      runtime.dispatchReload({ requestId, type: "settle" });
     }
   }
 }
