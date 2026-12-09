@@ -1,10 +1,12 @@
 //! Property and fuzz test harnesses for `@tearleads/core`.
 //!
-//! All harnesses are compiled under `#[cfg(test)]` so they execute
-//! automatically under `cargo test --workspace` (using `bolero`'s built-in
-//! shrinking/corpus runner) and can also be driven by libFuzzer or Kani via
-//! `cargo bolero test` without adding any dependencies or bytes to
-//! `tearleads-wasm`.
+//! Harnesses live under `#[cfg(test)]` modules here (rather than separate
+//! `tests/*.rs` binaries) so `[workspace.lints.rust]`'s
+//! `unused_crate_dependencies` check passes cleanly across `[dev-dependencies]`
+//! in a single test compilation unit. They execute automatically under
+//! `cargo test --workspace` (using `bolero`'s built-in shrinking/corpus runner)
+//! and can also be driven by libFuzzer via `cargo bolero test --engine
+//! libfuzzer` without adding any dependencies or bytes to `tearleads-wasm`.
 
 #[cfg(test)]
 mod backup;

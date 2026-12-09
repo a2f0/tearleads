@@ -30,8 +30,51 @@ fn make_valid_order_key(seed_bytes: &[u8]) -> String {
     out
 }
 
-fn has_balanced_double_quotes(expr: &str) -> bool {
-    expr.chars().filter(|&ch| ch == '"').count() % 2 == 0
+/// Verifies that an emitted FTS5 `MATCH` expression consists exclusively of
+/// space-separated double-quoted phrase literals (`"..."`, with `""` escaping
+/// internal quotes), optionally suffixed with `*` when `allow_prefix_star` is
+/// `true`. Rejects unquoted operators (`OR`, `AND`, `NOT`, `NEAR`), stray
+/// quotes, or bare wildcards.
+fn is_safe_quoted_fts5_expr(expr: &str, allow_prefix_star: bool) -> bool {
+    let bytes = expr.as_bytes();
+    let mut i = 0;
+    let mut token_count = 0_usize;
+    while i < bytes.len() {
+        if bytes[i] != b'"' {
+            return false;
+        }
+        i += 1;
+        let mut closed = false;
+        while i < bytes.len() {
+            if bytes[i] == b'"' {
+                if bytes.get(i + 1) == Some(&b'"') {
+                    i += 2;
+                    continue;
+                }
+                i += 1;
+                closed = true;
+                break;
+            }
+            i += 1;
+        }
+        if !closed {
+            return false;
+        }
+        if allow_prefix_star && bytes.get(i) == Some(&b'*') {
+            i += 1;
+        }
+        token_count += 1;
+        if i < bytes.len() {
+            if bytes[i] != b' ' {
+                return false;
+            }
+            i += 1;
+            if i == bytes.len() {
+                return false;
+            }
+        }
+    }
+    token_count > 0
 }
 
 #[test]
@@ -46,14 +89,14 @@ fn fuzz_fts5_hybrid_search_and_snippets() {
             );
             if let Some(word_expr) = &parsed.word_match_expr {
                 assert!(
-                    has_balanced_double_quotes(word_expr),
-                    "FTS5 word MATCH expression has unbalanced quotes: {word_expr}"
+                    is_safe_quoted_fts5_expr(word_expr, true),
+                    "FTS5 word MATCH expression contains unquoted/unsafe syntax: {word_expr}"
                 );
             }
             if let Some(trigram_expr) = &parsed.trigram_match_expr {
                 assert!(
-                    has_balanced_double_quotes(trigram_expr),
-                    "FTS5 trigram MATCH expression has unbalanced quotes: {trigram_expr}"
+                    is_safe_quoted_fts5_expr(trigram_expr, false),
+                    "FTS5 trigram MATCH expression contains unquoted/unsafe syntax: {trigram_expr}"
                 );
             }
 
@@ -173,8 +216,59 @@ fn assert_not_vouched(state: &CatchUpState, cid: &str) {
     }
 }
 
-fn step_catch_up(state: &CatchUpState, op: u8, wait_id: u64, cid: String) -> CatchUpState {
-    match op % 9 {
+fn apply_fuzzed_listed(
+    state: &CatchUpState,
+    wait_id: u64,
+    ack_guess: u64,
+    gen_guess: u64,
+    cid: String,
+) -> CatchUpState {
+    let mut gens = BTreeMap::new();
+    if gen_guess > 0 {
+        gens.insert(cid.clone(), gen_guess);
+    }
+    let expected_match = match state {
+        CatchUpState::Idle => false,
+        CatchUpState::AwaitingCrawl(p) | CatchUpState::AwaitingTurn(p) => {
+            p.listings.wait_id == wait_id
+                && p.listings.acknowledgements == ack_guess
+                && p.listings
+                    .pending_generations
+                    .get(&cid)
+                    .copied()
+                    .unwrap_or(0)
+                    == gen_guess
+        }
+        CatchUpState::Overdue(l) => {
+            l.wait_id == wait_id
+                && l.acknowledgements == ack_guess
+                && l.pending_generations.get(&cid).copied().unwrap_or(0) == gen_guess
+        }
+    };
+    let (next, changed) = transition_catch_up(
+        state,
+        &CatchUpEvent::Listed {
+            wait_id,
+            acknowledgements: ack_guess,
+            container_ids: vec![cid],
+            pending_generations: gens,
+        },
+    );
+    if !expected_match {
+        assert!(!changed, "mismatched Listed must never mutate state");
+    }
+    next
+}
+
+fn step_catch_up(
+    state: &CatchUpState,
+    op: u8,
+    wait_id: u64,
+    ack_guess: u64,
+    gen_guess: u64,
+    cid: String,
+) -> CatchUpState {
+    match op % 10 {
         0 => {
             let (next, changed) =
                 transition_catch_up(state, &CatchUpEvent::Acknowledged { wait_id });
@@ -254,6 +348,7 @@ fn step_catch_up(state: &CatchUpState, op: u8, wait_id: u64, cid: String) -> Cat
             next
         }
         7 => transition_catch_up(state, &CatchUpEvent::TurnTaken { wait_id }).0,
+        8 => apply_fuzzed_listed(state, wait_id, ack_guess, gen_guess, cid),
         _ => {
             let (next, _) = transition_catch_up(state, &CatchUpEvent::Stopped);
             assert_eq!(next, CatchUpState::Idle);
@@ -265,15 +360,17 @@ fn step_catch_up(state: &CatchUpState, op: u8, wait_id: u64, cid: String) -> Cat
 #[test]
 fn fuzz_catch_up_state_machine_tla_safety_invariants() {
     bolero::check!()
-        .with_type::<Vec<(u8, u8, u8)>>()
+        .with_type::<Vec<(u8, u8, u8, u8, u8)>>()
         .for_each(|steps| {
             let mut state = CatchUpState::Idle;
             let containers = ["c0", "c1", "c2", "c3"];
 
-            for &(op, raw_wait, raw_container) in steps.iter().take(40) {
+            for &(op, raw_wait, raw_ack, raw_gen, raw_container) in steps.iter().take(40) {
                 let wait_id = u64::from(raw_wait % 4) + 1;
+                let ack_guess = u64::from(raw_ack % 4) + 1;
+                let gen_guess = u64::from(raw_gen % 4);
                 let cid = containers[usize::from(raw_container) % containers.len()].to_owned();
-                state = step_catch_up(&state, op, wait_id, cid);
+                state = step_catch_up(&state, op, wait_id, ack_guess, gen_guess, cid);
             }
         });
 }

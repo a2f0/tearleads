@@ -1,5 +1,6 @@
-//! Property, tamper-rejection, and differential fuzz harnesses for AES-256-GCM,
-//! native `.tbu` chunk AEAD, BIP-39 identity seed phrases, and ML-KEM envelopes.
+//! Property, tamper-rejection, and port-contract parity fuzz harnesses for
+//! AES-256-GCM, native `.tbu` chunk AEAD, BIP-39 identity seed phrases, and
+//! ML-KEM envelopes.
 
 use tearleads_client::backup::header::{
     BACKUP_IV_BYTES, BACKUP_SALT_BYTES, build_backup_chunk_aad, derive_backup_chunk_iv,
@@ -16,7 +17,7 @@ use tearleads_core::identity::{
 use tearleads_ffi::native_crypto::NativeBulkCrypto;
 
 #[test]
-fn fuzz_aead_roundtrip_tamper_and_native_core_differential() {
+fn fuzz_aead_roundtrip_tamper_and_port_contract_parity() {
     let native = NativeBulkCrypto::new();
 
     bolero::check!()
@@ -29,7 +30,8 @@ fn fuzz_aead_roundtrip_tamper_and_native_core_differential() {
                 .aes_256_gcm_seal(key, iv, aad, plaintext)
                 .expect("native AEAD seal must succeed");
 
-            // Exact byte-for-byte differential parity between native port and core.
+            // Port-contract check: verifies `BulkCryptoPort`'s `(aad, plaintext)`
+            // argument order maps identically onto `tearleads-core`'s `(plaintext, aad)`.
             assert_eq!(core_sealed, native_sealed);
 
             let core_opened = aes_256_gcm_open(key, iv, &core_sealed, aad)
@@ -76,7 +78,7 @@ fn fuzz_aead_roundtrip_tamper_and_native_core_differential() {
 }
 
 #[test]
-fn fuzz_backup_chunk_aead_roundtrip_tamper_and_differential() {
+fn fuzz_backup_chunk_aead_roundtrip_tamper_and_aad_binding() {
     let native = NativeBulkCrypto::new();
 
     bolero::check!()
@@ -125,7 +127,7 @@ fn fuzz_backup_chunk_aead_roundtrip_tamper_and_differential() {
                     .expect("authentic backup chunk must open");
                 assert_eq!(opened.as_slice(), plaintext.as_slice());
 
-                // Differential check against explicit IV + AAD + core AEAD.
+                // Cross-check against explicit IV derivation + 68-byte AAD assembly + core AEAD.
                 let expected_iv = derive_backup_chunk_iv(base_iv, f64::from(*chunk_index)).unwrap();
                 let expected_aad = build_backup_chunk_aad(&file_header, &chunk_header).unwrap();
                 let core_opened = aes_256_gcm_open(key, &expected_iv, &sealed, &expected_aad)
