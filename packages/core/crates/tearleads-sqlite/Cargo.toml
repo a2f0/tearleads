@@ -26,6 +26,7 @@ sqlite3mc-src.workspace = true
 unsafe_code = "deny"
 missing_debug_implementations = "warn"
 missing_docs = "warn"
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }
 unreachable_pub = "warn"
 unused_crate_dependencies = "warn"
 
