@@ -12,11 +12,7 @@ use tearleads_client::repos::history::{
 };
 use tearleads_client::repos::watermarks::list_owed_document_lane_containers;
 use tearleads_client::sync::attention::{SyncRefusalCode, pick_primary_sync_refusal_code};
-use tearleads_client::sync::pauses::{
-    OrganizationSyncPauseEntry, OrganizationSyncPauseEvent, OrganizationSyncPauseMap,
-    OrganizationSyncPauseRead, OrganizationSyncPauseReadEvent, transition_org_sync_pause_map,
-    transition_org_sync_pause_read,
-};
+use tearleads_client::sync::pauses::OrganizationSyncPauseRead;
 use tearleads_client::sync::reconciliation::{
     OwedDiscoveryResumeEvent, OwedDiscoveryResumeState, transition_owed_discovery_resume,
 };
@@ -30,7 +26,7 @@ pub use super::coordinator_types::{
     ContainerRestorationVerification, SyncEngineConfig, SyncEngineDeps, SyncEngineLifecycle,
     SyncLaneExecutor, SyncStepReport,
 };
-use super::coordinator_types::{classify_sync_error, load_interest_nodes};
+use super::coordinator_types::{OrganizationPauseGate, classify_sync_error, load_interest_nodes};
 use super::document_write::random_uuid_v4;
 use super::http::{SessionContext, SyncHttpClient};
 use super::projections_wire::HeldProjectionCitations;
@@ -44,11 +40,9 @@ pub struct SyncEngine {
     held_citations: HeldProjectionCitations,
     realtime: RealtimeController,
     scheduler: SyncLaneScheduler,
-    pause_read: OrganizationSyncPauseRead,
-    pauses: OrganizationSyncPauseMap,
+    pause_gate: OrganizationPauseGate,
     owed_resume: OwedDiscoveryResumeState,
     lane_refusals: BTreeMap<String, SyncRefusalCode>,
-    parked_paused_lanes: BTreeMap<String, SyncLaneKind>,
     purge_hint_document_ids: BTreeSet<String>,
     tree_ready: bool,
 }
@@ -60,7 +54,7 @@ impl std::fmt::Debug for SyncEngine {
             .field("lifecycle", &self.lifecycle)
             .field("session", &self.session)
             .field("realtime_state", self.realtime.connection_state())
-            .field("pause_read", &self.pause_read)
+            .field("pause_read", &self.pause_gate.read_state())
             .field("tree_ready", &self.tree_ready)
             .finish_non_exhaustive()
     }
@@ -77,11 +71,9 @@ impl SyncEngine {
             held_citations: HeldProjectionCitations::default(),
             realtime: RealtimeController::new(),
             scheduler: SyncLaneScheduler::new(),
-            pause_read: OrganizationSyncPauseRead::Unread,
-            pauses: OrganizationSyncPauseMap::new(),
+            pause_gate: OrganizationPauseGate::new(),
             owed_resume: OwedDiscoveryResumeState::AwaitingHydration,
             lane_refusals: BTreeMap::new(),
-            parked_paused_lanes: BTreeMap::new(),
             purge_hint_document_ids: BTreeSet::new(),
             tree_ready: false,
         }
@@ -148,7 +140,7 @@ impl SyncEngine {
     pub(super) fn enter_logged_out(&mut self) {
         self.lifecycle = SyncEngineLifecycle::LoggedOut;
         self.session = None;
-        self.parked_paused_lanes.clear();
+        self.pause_gate.clear_parked();
         self.lane_refusals.clear();
         self.purge_hint_document_ids.clear();
         self.held_citations.bundles.clear();
@@ -198,7 +190,7 @@ impl SyncEngine {
     }
 
     pub(super) const fn pause_read_state(&self) -> OrganizationSyncPauseRead {
-        self.pause_read
+        self.pause_gate.read_state()
     }
 
     /// Highest-precedence active refusal code across all sync lanes.
@@ -208,14 +200,11 @@ impl SyncEngine {
     }
 
     pub(super) fn has_any_paused_organization(&self) -> bool {
-        self.pauses
-            .values()
-            .any(|entry| matches!(entry, OrganizationSyncPauseEntry::Paused))
+        self.pause_gate.has_any_paused()
     }
 
     pub(super) fn replay_parked_lanes(&mut self) {
-        let parked = std::mem::take(&mut self.parked_paused_lanes);
-        for (_, kind) in parked {
+        for (_, kind) in self.pause_gate.take_parked() {
             self.scheduler.request_immediate(kind, None);
         }
     }
@@ -230,28 +219,13 @@ impl SyncEngine {
         if self.lifecycle == SyncEngineLifecycle::LoggedOut {
             return;
         }
-        self.pause_read =
-            transition_org_sync_pause_read(self.pause_read, OrganizationSyncPauseReadEvent::Start);
-        self.pauses = transition_org_sync_pause_map(
-            &self.pauses,
-            &OrganizationSyncPauseEvent::Loaded {
-                paused,
-                resume_resets,
-            },
-        );
-        self.pause_read = transition_org_sync_pause_read(
-            self.pause_read,
-            OrganizationSyncPauseReadEvent::Succeed,
-        );
+        self.pause_gate.load(paused, resume_resets);
         self.replay_parked_lanes();
     }
 
     /// Marks the organization pause storage read as failed (fail-closed: blocks all orgs).
     pub fn mark_organization_pauses_read_failed(&mut self) {
-        self.pause_read =
-            transition_org_sync_pause_read(self.pause_read, OrganizationSyncPauseReadEvent::Start);
-        self.pause_read =
-            transition_org_sync_pause_read(self.pause_read, OrganizationSyncPauseReadEvent::Fail);
+        self.pause_gate.mark_read_failed();
     }
 
     /// Returns `true` when remote sync for `organization_id` must be held
@@ -259,13 +233,7 @@ impl SyncEngine {
     /// a read failed, or `organization_id` is paused).
     #[must_use]
     pub fn is_organization_sync_blocked(&self, organization_id: &str) -> bool {
-        if !matches!(self.pause_read, OrganizationSyncPauseRead::Read) {
-            return true;
-        }
-        matches!(
-            self.pauses.get(organization_id),
-            Some(OrganizationSyncPauseEntry::Paused)
-        )
+        self.pause_gate.is_blocked(organization_id)
     }
 
     /// Signals local container hydration; resumes owed document lanes when
@@ -443,8 +411,19 @@ impl SyncEngine {
 
         if self.session.is_some() {
             let mut client = self.http_client(deps.http, deps.clock)?;
-            if let Ok(started) = self.realtime.connect_if_due(&mut client, deps.ws, now_ms) {
-                report.realtime_connect_started = started;
+            match self.realtime.connect_if_due(&mut client, deps.ws, now_ms) {
+                Ok(started) => {
+                    if started {
+                        let _ = self.lane_refusals.remove("realtime:connect");
+                    }
+                    report.realtime_connect_started = started;
+                }
+                Err(err) => {
+                    let code = classify_sync_error(&err);
+                    self.lane_refusals
+                        .insert("realtime:connect".to_owned(), code);
+                    report.realtime_connect_error = Some(code);
+                }
             }
             self.session = client.session().cloned();
         }
@@ -458,8 +437,8 @@ impl SyncEngine {
                     report.lane_succeeded = Some(true);
                 }
                 Ok(false) => {
-                    self.parked_paused_lanes
-                        .insert(admitted.key.clone(), admitted.kind.clone());
+                    self.pause_gate
+                        .park(admitted.key.clone(), admitted.kind.clone());
                     let _ = self.lane_refusals.remove(&admitted.key);
                     self.scheduler.settle_success(&admitted.key, admitted.token);
                     report.lane_succeeded = None;

@@ -190,7 +190,7 @@ pub(crate) fn make_bind_ack_from_request(
         "blobId": blob_id,
         "documentId": body["documentId"],
         "slotId": body["slotId"],
-        "previousBindingId": body["previousBindingId"],
+        "previousBindingId": body["expectedBindingId"],
         "documentManifestHash": body["documentManifestHash"],
         "blobAccessManifestHash": wh["accessManifestHash"],
         "blobKeyTargetHash": ckb["targetHash"],

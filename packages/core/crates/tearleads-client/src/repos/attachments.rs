@@ -332,9 +332,11 @@ pub fn delete_pending_attachment<S: StoragePort + ?Sized>(
 /// Atomically promotes a bound attachment projection and deletes its matching
 /// pending upload row inside one SQLite savepoint.
 ///
-/// If a concurrent replacement wrote a newer pending row for `(local_id, slot_id)`
-/// with a different `(upload_blob_id, content_sha256)`, neither the newer pending
-/// row nor the existing projection is modified (returns `Ok(false)`).
+/// Returns `Ok(false)` without modifying SQLite if the pending row is already
+/// absent (slot removed/already promoted while upload was in flight) or was
+/// replaced by a newer pending row with a different `storage_key`, a different
+/// `upload_blob_id`, or (when `upload_blob_id` is unset) a different
+/// `content_sha256`.
 ///
 /// # Errors
 /// Returns [`RepoError::Storage`], [`RepoError::CorruptRow`], or [`RepoError::Schema`].
@@ -345,7 +347,7 @@ pub fn commit_bound_attachment_projection<S: StoragePort + ?Sized>(
     run_in_savepoint(storage, "commit_bound_attachment", |tx| {
         let existing = exec_sql(
             tx,
-            r#"SELECT upload_blob_id, content_sha256
+            r#"SELECT storage_key, upload_blob_id, content_sha256
                FROM "document_pending_attachments"
                WHERE local_id = ?1 AND slot_id = ?2"#,
             vec![
@@ -353,16 +355,20 @@ pub fn commit_bound_attachment_projection<S: StoragePort + ?Sized>(
                 SqlValue::Text(record.slot_id.clone()),
             ],
         )?;
-        if let Some(row) = existing.rows.first() {
-            let pending_blob_id = opt_text(row, "document_pending_attachments", "upload_blob_id")?;
-            let pending_sha = req_text(row, "document_pending_attachments", "content_sha256")?;
-            let matches_blob = record.blob_id.is_some() && pending_blob_id == record.blob_id;
-            let matches_sha = pending_sha == record.content_sha256;
-            if !matches_blob && !matches_sha {
-                return Ok(false);
-            }
-            let _ = delete_pending_attachment(tx, &record.local_id, &record.slot_id)?;
+        let Some(row) = existing.rows.first() else {
+            return Ok(false);
+        };
+        let pending_key = req_text(row, "document_pending_attachments", "storage_key")?;
+        let pending_blob_id = opt_text(row, "document_pending_attachments", "upload_blob_id")?;
+        let pending_sha = req_text(row, "document_pending_attachments", "content_sha256")?;
+        let identity_matches = match pending_blob_id {
+            Some(ref bid) => record.blob_id.as_deref() == Some(bid.as_str()),
+            None => pending_sha == record.content_sha256,
+        };
+        if pending_key != record.storage_key || !identity_matches {
+            return Ok(false);
         }
+        let _ = delete_pending_attachment(tx, &record.local_id, &record.slot_id)?;
         upsert_attachment_blob_projection(tx, record)?;
         Ok(true)
     })

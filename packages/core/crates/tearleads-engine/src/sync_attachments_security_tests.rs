@@ -176,19 +176,20 @@ fn commit_bound_attachment_projection_preserves_concurrently_replaced_pending_ro
     let dir = TempTestDir::new("att-cond-delete");
     let mut db = open_chacha_db(&dir, "att.db", 0x53);
 
+    let payload = b"shared attachment bytes";
+    let shared_sha = hex_lower(&sha256_bytes(payload));
     let newer = staged_pending_attachment(
         "loc-race",
         "slot-race",
         "blob/new-copy",
-        b"newer slot payload",
+        payload,
         "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
         "stage-new",
     );
     upsert_pending_attachment(&mut db, &newer).unwrap();
 
-    // Older upload completes and commits its projection -> MUST NOT delete newer pending row
-    // OR clobber document_attachment_blob_projection with the older blob!
-    let promoted = commit_bound_attachment_projection(
+    // 1. Same content_sha256, different upload_blob_id AND storage_key -> MUST NOT delete or clobber!
+    let promoted_same_hash_diff_blob = commit_bound_attachment_projection(
         &mut db,
         &AttachmentBlobProjectionRecord {
             local_id: "loc-race".to_owned(),
@@ -196,17 +197,62 @@ fn commit_bound_attachment_projection_preserves_concurrently_replaced_pending_ro
             blob_id: Some("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb".to_owned()),
             storage_key: "blob/old-copy".to_owned(),
             mime_type: Some("application/octet-stream".to_owned()),
-            byte_length: 12,
-            content_sha256: "f".repeat(64),
+            byte_length: i64::try_from(payload.len()).unwrap(),
+            content_sha256: shared_sha.clone(),
             updated_at: "2026-04-01T00:00:10.000Z".to_owned(),
             detached_at: None,
         },
     )
     .unwrap();
-    assert!(!promoted);
+    assert!(!promoted_same_hash_diff_blob);
+
+    // 2. Unstaged newer pending row (upload = None) with same hash but different storage_key -> MUST preserve!
+    let mut unstaged_newer = newer.clone();
+    unstaged_newer.upload = None;
+    upsert_pending_attachment(&mut db, &unstaged_newer).unwrap();
+    let promoted_diff_key = commit_bound_attachment_projection(
+        &mut db,
+        &AttachmentBlobProjectionRecord {
+            local_id: "loc-race".to_owned(),
+            slot_id: "slot-race".to_owned(),
+            blob_id: Some("cccccccc-cccc-4ccc-8ccc-cccccccccccc".to_owned()),
+            storage_key: "blob/old-copy".to_owned(),
+            mime_type: Some("application/octet-stream".to_owned()),
+            byte_length: i64::try_from(payload.len()).unwrap(),
+            content_sha256: shared_sha.clone(),
+            updated_at: "2026-04-01T00:00:11.000Z".to_owned(),
+            detached_at: None,
+        },
+    )
+    .unwrap();
+    assert!(!promoted_diff_key);
     let remaining = list_pending_attachments(&mut db, "loc-race").unwrap();
     assert_eq!(remaining.len(), 1);
     assert_eq!(remaining[0].storage_key, "blob/new-copy");
+    assert_eq!(
+        list_attachment_blob_projections(&mut db, "loc-race")
+            .unwrap()
+            .len(),
+        0
+    );
+
+    // 3. Absent pending row (slot removed while upload in flight) -> MUST NOT resurrect projection!
+    let promoted_absent = commit_bound_attachment_projection(
+        &mut db,
+        &AttachmentBlobProjectionRecord {
+            local_id: "loc-race".to_owned(),
+            slot_id: "slot-removed".to_owned(),
+            blob_id: Some("dddddddd-dddd-4ddd-8ddd-dddddddddddd".to_owned()),
+            storage_key: "blob/removed-copy".to_owned(),
+            mime_type: Some("application/octet-stream".to_owned()),
+            byte_length: i64::try_from(payload.len()).unwrap(),
+            content_sha256: shared_sha,
+            updated_at: "2026-04-01T00:00:12.000Z".to_owned(),
+            detached_at: None,
+        },
+    )
+    .unwrap();
+    assert!(!promoted_absent);
     assert_eq!(
         list_attachment_blob_projections(&mut db, "loc-race")
             .unwrap()

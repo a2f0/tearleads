@@ -1,16 +1,24 @@
 //! Configuration, dependency bundle, lane-executor trait, and report types for
 //! [`super::coordinator::SyncEngine`].
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use serde_json::Value;
 use tearleads_client::ports::{
     BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort, WebSocketPort,
 };
 use tearleads_client::repos::containers::list_all_containers;
 use tearleads_client::sync::attention::{SyncRefusalCode, classify_sync_submit_refusal};
+use tearleads_client::sync::pauses::{
+    OrganizationSyncPauseEntry, OrganizationSyncPauseEvent, OrganizationSyncPauseMap,
+    OrganizationSyncPauseRead, OrganizationSyncPauseReadEvent, transition_org_sync_pause_map,
+    transition_org_sync_pause_read,
+};
 
 use crate::blobs::BlobStorePort;
 
 use super::SyncError;
+use super::coordinator_lanes::SyncLaneKind;
 use super::http::SyncHttpClient;
 use super::projections_wire::HeldProjectionCitations;
 use super::realtime_interest::InterestContainerNode;
@@ -132,6 +140,8 @@ where
 pub struct SyncStepReport {
     /// Whether `ws.connect` was initiated on this tick.
     pub realtime_connect_started: bool,
+    /// Classified refusal code when realtime ticket minting or `ws.connect` failed on this tick.
+    pub realtime_connect_error: Option<SyncRefusalCode>,
     /// Lane key executed on this tick, if any.
     pub executed_lane_key: Option<String>,
     /// Whether the executed lane succeeded (`None` if no lane ran or lane skipped due to pause).
@@ -186,5 +196,78 @@ pub(super) fn classify_sync_error(err: &SyncError) -> SyncRefusalCode {
             ..
         } => classify_sync_submit_refusal(Some(i32::from(*status)), code.as_deref(), message),
         other => classify_sync_submit_refusal(None, None, &other.to_string()),
+    }
+}
+
+#[derive(Debug)]
+pub(super) struct OrganizationPauseGate {
+    read: OrganizationSyncPauseRead,
+    pauses: OrganizationSyncPauseMap,
+    parked_lanes: BTreeMap<String, SyncLaneKind>,
+}
+
+impl OrganizationPauseGate {
+    pub(super) fn new() -> Self {
+        Self {
+            read: OrganizationSyncPauseRead::Unread,
+            pauses: OrganizationSyncPauseMap::new(),
+            parked_lanes: BTreeMap::new(),
+        }
+    }
+
+    pub(super) const fn read_state(&self) -> OrganizationSyncPauseRead {
+        self.read
+    }
+
+    pub(super) fn load(
+        &mut self,
+        paused: BTreeSet<String>,
+        resume_resets: BTreeMap<String, String>,
+    ) {
+        self.read =
+            transition_org_sync_pause_read(self.read, OrganizationSyncPauseReadEvent::Start);
+        self.pauses = transition_org_sync_pause_map(
+            &self.pauses,
+            &OrganizationSyncPauseEvent::Loaded {
+                paused,
+                resume_resets,
+            },
+        );
+        self.read =
+            transition_org_sync_pause_read(self.read, OrganizationSyncPauseReadEvent::Succeed);
+    }
+
+    pub(super) fn mark_read_failed(&mut self) {
+        self.read =
+            transition_org_sync_pause_read(self.read, OrganizationSyncPauseReadEvent::Start);
+        self.read = transition_org_sync_pause_read(self.read, OrganizationSyncPauseReadEvent::Fail);
+    }
+
+    pub(super) fn is_blocked(&self, organization_id: &str) -> bool {
+        if !matches!(self.read, OrganizationSyncPauseRead::Read) {
+            return true;
+        }
+        matches!(
+            self.pauses.get(organization_id),
+            Some(OrganizationSyncPauseEntry::Paused)
+        )
+    }
+
+    pub(super) fn has_any_paused(&self) -> bool {
+        self.pauses
+            .values()
+            .any(|entry| matches!(entry, OrganizationSyncPauseEntry::Paused))
+    }
+
+    pub(super) fn park(&mut self, key: String, kind: SyncLaneKind) {
+        self.parked_lanes.insert(key, kind);
+    }
+
+    pub(super) fn take_parked(&mut self) -> BTreeMap<String, SyncLaneKind> {
+        std::mem::take(&mut self.parked_lanes)
+    }
+
+    pub(super) fn clear_parked(&mut self) {
+        self.parked_lanes.clear();
     }
 }

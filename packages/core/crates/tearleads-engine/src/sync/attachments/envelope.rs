@@ -22,7 +22,7 @@ use super::super::crypto_records::{
 use super::super::{SyncError, hex_lower};
 use super::parts::{
     EncryptedUploadPartsLayout, compute_blob_chunk_count, compute_blob_content_metadata_hash,
-    compute_blob_encrypted_byte_length,
+    compute_blob_encrypted_byte_length, hash_source_sha256,
 };
 
 /// Prepared deterministic blob v2 encryption plan ready for multipart staging
@@ -102,9 +102,16 @@ impl BlobEncryptionPlan {
         let plain = Zeroizing::new(if len == 0 {
             Vec::new()
         } else {
-            source
+            let bytes = source
                 .read_range(offset, len)
-                .map_err(|e| SyncError::Crypto(format!("blob source read failed: {e}")))?
+                .map_err(|e| SyncError::Crypto(format!("blob source read failed: {e}")))?;
+            if bytes.len() != len {
+                return Err(SyncError::Crypto(format!(
+                    "blob source short read: expected {len} bytes, got {}",
+                    bytes.len()
+                )));
+            }
+            bytes
         });
         let iv = derive_blob_chunk_iv(&self.base_iv, chunk_index);
         let aad = blob_content_record_chunk_aad(&BlobChunkAadInput {
@@ -245,29 +252,6 @@ pub fn prepare_blob_encryption<C: BulkCryptoPort + ?Sized, S: BlobByteSource + ?
     }
     plan.encrypted_sha256 = hex_lower(&hasher.finalize());
     Ok(plan)
-}
-
-fn hash_source_sha256<S: BlobByteSource + ?Sized>(
-    source: &S,
-    chunk_size: usize,
-    chunk_count: u32,
-) -> Result<String, SyncError> {
-    let total = source.byte_length();
-    let mut hasher = Sha256::new();
-    let cs_u64 = u64::try_from(chunk_size).unwrap_or(1);
-    for idx in 0..chunk_count {
-        let off = u64::from(idx) * cs_u64;
-        let len_u64 = total.saturating_sub(off).min(cs_u64);
-        let len = usize::try_from(len_u64).unwrap_or(0);
-        if len > 0 {
-            let chunk =
-                Zeroizing::new(source.read_range(off, len).map_err(|e| {
-                    SyncError::Crypto(format!("blob source hash read failed: {e}"))
-                })?);
-            hasher.update(&*chunk);
-        }
-    }
-    Ok(hex_lower(&hasher.finalize()))
 }
 
 /// Parsed blob v2 header + byte offset where chunk `0` ciphertext begins.

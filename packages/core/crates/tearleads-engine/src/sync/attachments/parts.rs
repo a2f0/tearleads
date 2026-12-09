@@ -1,9 +1,12 @@
 //! Attachment blob v2 metadata hashing, chunk/size math, and R2 fixed-size
 //! transport part repartitioning (`encryptedUploadParts.ts` parity).
 
+use sha2::{Digest as _, Sha256};
 use tearleads_core::canonical::CanonicalJson;
 use tearleads_core::hash::sha256_bytes;
+use zeroize::Zeroizing;
 
+use crate::blobs::BlobByteSource;
 use crate::blobs::envelope::AES_GCM_TAG_BYTES;
 
 use super::super::crypto::{canonical_domain_bytes, canonical_obj, canonical_u64};
@@ -261,4 +264,33 @@ impl EncryptedUploadPartsLayout {
         }
         Ok(out)
     }
+}
+
+pub(super) fn hash_source_sha256<S: BlobByteSource + ?Sized>(
+    source: &S,
+    chunk_size: usize,
+    chunk_count: u32,
+) -> Result<String, SyncError> {
+    let total = source.byte_length();
+    let mut hasher = Sha256::new();
+    let cs_u64 = u64::try_from(chunk_size).unwrap_or(1);
+    for idx in 0..chunk_count {
+        let off = u64::from(idx) * cs_u64;
+        let len_u64 = total.saturating_sub(off).min(cs_u64);
+        let len = usize::try_from(len_u64).unwrap_or(0);
+        if len > 0 {
+            let chunk =
+                Zeroizing::new(source.read_range(off, len).map_err(|e| {
+                    SyncError::Crypto(format!("blob source hash read failed: {e}"))
+                })?);
+            if chunk.len() != len {
+                return Err(SyncError::Crypto(format!(
+                    "blob source short read during hash: expected {len} bytes, got {}",
+                    chunk.len()
+                )));
+            }
+            hasher.update(&*chunk);
+        }
+    }
+    Ok(hex_lower(&hasher.finalize()))
 }

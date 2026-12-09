@@ -300,6 +300,11 @@ impl SyncEngine {
         K: ClockPort + ?Sized,
         R: RngPort + ?Sized,
     {
+        // Fail closed on ALL lanes (including root) until pause rows have been read.
+        // Once read, the root lane (`parent_id: None`) stays runnable even when an
+        // organization is paused so metadata roots remain discoverable for resume
+        // (matching `syncsWhileOrganizationPaused` in `organizationSyncPauses.ts`);
+        // child parent lanes, document lanes, and document/attachment sync stay blocked.
         if !matches!(self.pause_read_state(), OrganizationSyncPauseRead::Read) {
             return Ok(false);
         }

@@ -126,6 +126,14 @@ pub enum AttachmentUploadOutcome {
         /// Server blob ID adopted.
         blob_id: String,
     },
+    /// Server bind succeeded (or was adopted), but the local pending slot was
+    /// concurrently replaced or deleted while in flight so SQLite was not overwritten.
+    SupersededLocalSlot {
+        /// Server binding ID returned or adopted.
+        binding_id: String,
+        /// Server blob ID.
+        blob_id: String,
+    },
     /// Document version check returned `None` (slot no longer requests these bytes).
     Abandoned,
     /// Document kept advancing past `MAX_DOCUMENT_VERSION_REFRESHES`.
@@ -200,7 +208,7 @@ where
             parts_uploaded,
         } => (stage_id, parts_uploaded),
         StageAttempt::AlreadyBound { binding_id } => {
-            persist_bound_attachment(
+            let committed = persist_bound_attachment(
                 storage,
                 &input.pending,
                 &plan.blob_id,
@@ -208,6 +216,12 @@ where
                 &plaintext_sha256,
                 input.now_iso,
             )?;
+            if !committed {
+                return Ok(AttachmentUploadOutcome::SupersededLocalSlot {
+                    binding_id,
+                    blob_id: plan.blob_id,
+                });
+            }
             return Ok(AttachmentUploadOutcome::AlreadyBound {
                 binding_id,
                 blob_id: plan.blob_id,
@@ -297,7 +311,7 @@ where
         )? {
             BindLoopOutcome::Bound { ack, doc_refreshes } => {
                 total_doc_refreshes += doc_refreshes;
-                persist_bound_attachment(
+                let committed = persist_bound_attachment(
                     storage,
                     &input.pending,
                     &plan.blob_id,
@@ -305,6 +319,12 @@ where
                     plaintext_sha256,
                     input.now_iso,
                 )?;
+                if !committed {
+                    return Ok(AttachmentUploadOutcome::SupersededLocalSlot {
+                        binding_id: ack.binding_id,
+                        blob_id: plan.blob_id.clone(),
+                    });
+                }
                 return Ok(AttachmentUploadOutcome::Bound {
                     ack,
                     stage_id,
@@ -343,8 +363,8 @@ fn persist_bound_attachment<S: StoragePort + ?Sized>(
     plaintext_byte_length: u64,
     plaintext_sha256: &str,
     now_iso: &str,
-) -> Result<(), SyncError> {
-    let _promoted = commit_bound_attachment_projection(
+) -> Result<bool, SyncError> {
+    let promoted = commit_bound_attachment_projection(
         storage,
         &AttachmentBlobProjectionRecord {
             local_id: pending.local_id.clone(),
@@ -358,5 +378,5 @@ fn persist_bound_attachment<S: StoragePort + ?Sized>(
             detached_at: None,
         },
     )?;
-    Ok(())
+    Ok(promoted)
 }

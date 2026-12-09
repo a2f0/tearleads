@@ -65,11 +65,12 @@ where
         .map(|b| (b.slot_id.as_str(), b))
         .collect();
     let mut report = DetachReconcileReport::default();
-    let slot_ids: Vec<String> = slot_states.keys().cloned().collect();
+    let mut staged_states = slot_states.clone();
+    let slot_ids: Vec<String> = staged_states.keys().cloned().collect();
     let initial_org = access.organization_id.clone();
 
     for slot_id in slot_ids {
-        let Some(cur_state) = slot_states.get(&slot_id).cloned() else {
+        let Some(cur_state) = staged_states.get(&slot_id).cloned() else {
             continue;
         };
         if cur_state == RemovedSlotDetachState::None {
@@ -78,7 +79,7 @@ where
         let Some(&binding) = active_by_slot.get(slot_id.as_str()) else {
             let (next, write, _) =
                 transition_removed_slot_detach(cur_state, RemovedSlotDetachEvent::Settled);
-            slot_states.insert(slot_id.clone(), next);
+            staged_states.insert(slot_id.clone(), next);
             report.sighting_writes.push((slot_id.clone(), write));
             report.settled_slot_ids.push(slot_id);
             continue;
@@ -109,7 +110,7 @@ where
             SingleDetachResult::Detached => {
                 let (next, write, _) =
                     transition_removed_slot_detach(cur_state, RemovedSlotDetachEvent::Settled);
-                slot_states.insert(slot_id.clone(), next);
+                staged_states.insert(slot_id.clone(), next);
                 report.sighting_writes.push((slot_id.clone(), write));
                 report.settled_slot_ids.push(slot_id);
             }
@@ -121,12 +122,13 @@ where
                         version_vector: document_version_vector.to_owned(),
                     },
                 );
-                slot_states.insert(slot_id.clone(), next);
+                staged_states.insert(slot_id.clone(), next);
                 report.sighting_writes.push((slot_id.clone(), write));
                 report.document_changed_slot_ids.push(slot_id);
             }
         }
     }
+    *slot_states = staged_states;
     Ok(report)
 }
 

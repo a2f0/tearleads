@@ -289,3 +289,76 @@ fn coordinator_authenticate_pins_actor_and_logout_enters_terminal_logged_out_sta
             .is_err()
     );
 }
+
+#[test]
+fn coordinator_step_surfaces_realtime_connect_error_and_clears_on_recovery() {
+    let dir = TempTestDir::new("sync-coord-rt-err");
+    let mut db = open_chacha_db(&dir, "coord.db", 0x67);
+    let mut rng = TestRng(0x68);
+    let crypto = PureRustBulkCrypto;
+    let mut blob_store = MemoryBlobStore::new();
+    let mut ws = MockWs::new();
+    let mut exec = RecordingExecutor {
+        synced_docs: Vec::new(),
+        synced_attachments: Vec::new(),
+        fail_doc_id: None,
+    };
+    let mut engine = SyncEngine::new(SyncEngineConfig {
+        api_origin: "https://api.tearleads.test".to_owned(),
+        app_kind: "notes".to_owned(),
+        user_id: "user-test".to_owned(),
+        device_id: "dev-1".to_owned(),
+    });
+    engine
+        .set_session(SessionContext {
+            user_id: "user-test".to_owned(),
+            token: "tok-test".to_owned(),
+            issued_at_ms: 100_000,
+            login_ws_ticket: None,
+        })
+        .unwrap();
+
+    let mut http = ScriptedHttp::new(vec![
+        json_resp(500, &json!({ "error": "ws ticket service unavailable" })),
+        json_resp(200, &json!({ "ticket": "ws-tkt-recovered" })),
+    ]);
+
+    // Tick 1 at 100_000: POST /auth/ws-ticket fails (500) -> surfaced in report + primary_attention!
+    let clock1 = FixedClock(100_000);
+    let mut deps1 = SyncEngineDeps {
+        storage: &mut db,
+        http: &mut http,
+        ws: &mut ws,
+        blob_store: &mut blob_store,
+        crypto: &crypto,
+        clock: &clock1,
+        rng: &mut rng,
+    };
+    let r1 = engine
+        .step(&mut deps1, &mut exec, "2026-04-01T00:00:00Z")
+        .unwrap();
+    assert!(!r1.realtime_connect_started);
+    assert_eq!(
+        r1.realtime_connect_error,
+        Some(tearleads_client::sync::attention::SyncRefusalCode::ServerRejected)
+    );
+    assert_eq!(r1.primary_attention, r1.realtime_connect_error);
+
+    // Tick 2 after 1s reconnect backoff at 101_000: ticket minting succeeds -> refusal clears!
+    let clock2 = FixedClock(101_000);
+    let mut deps2 = SyncEngineDeps {
+        storage: &mut db,
+        http: &mut http,
+        ws: &mut ws,
+        blob_store: &mut blob_store,
+        crypto: &crypto,
+        clock: &clock2,
+        rng: &mut rng,
+    };
+    let r2 = engine
+        .step(&mut deps2, &mut exec, "2026-04-01T00:00:01Z")
+        .unwrap();
+    assert!(r2.realtime_connect_started);
+    assert_eq!(r2.realtime_connect_error, None);
+    assert_eq!(r2.primary_attention, None);
+}

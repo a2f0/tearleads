@@ -3,7 +3,8 @@
 use serde_json::{Value, json};
 use tearleads_client::ports::{HttpHeader, HttpMethod, HttpResponse};
 use tearleads_client::repos::attachments::{
-    PendingAttachmentRecord, list_pending_attachments, upsert_pending_attachment,
+    PendingAttachmentRecord, delete_pending_attachment, list_attachment_blob_projections,
+    list_pending_attachments, upsert_pending_attachment,
 };
 
 use crate::blobs::{BlobStorePort, MemoryBlobStore, PureRustBulkCrypto, SliceBlobSource};
@@ -243,4 +244,168 @@ fn expired_initial_part_grant_falls_back_to_fresh_grant_request() {
     .unwrap();
     assert!(matches!(out, AttachmentUploadOutcome::Bound { .. }));
     assert_eq!(http.0, 1);
+}
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn upload_supports_expected_binding_id_replacement_and_reports_superseded_local_slot() {
+    struct ReplaceBindHttp {
+        plan_len: u64,
+        plan_sha: String,
+    }
+    impl tearleads_client::ports::HttpPort for ReplaceBindHttp {
+        fn send(
+            &mut self,
+            req: &tearleads_client::ports::HttpRequest,
+        ) -> Result<HttpResponse, tearleads_client::ports::PortError> {
+            if req.method == HttpMethod::Get && req.url.contains("/blobs/stages/multipart/") {
+                return Ok(json_resp(
+                    200,
+                    &json!({
+                        "stageId": "stage-rep-1",
+                        "uploadId": "up-rep-1",
+                        "organizationId": "org-1",
+                        "byteLength": self.plan_len,
+                        "sha256": self.plan_sha,
+                        "completed": true,
+                        "expiresAt": "2026-04-02T00:00:00.000Z",
+                        "uploadedParts": [{
+                            "partNumber": 1,
+                            "byteLength": self.plan_len,
+                            "etag": "\"etag-1\"",
+                        }],
+                    }),
+                ));
+            }
+            if req.method == HttpMethod::Post && req.url.ends_with("/attachment-bindings") {
+                let parsed: Value = serde_json::from_slice(&req.body).unwrap();
+                let bid = req
+                    .url
+                    .split("/blobs/")
+                    .nth(1)
+                    .unwrap()
+                    .split('/')
+                    .next()
+                    .unwrap();
+                return Ok(json_resp(201, &make_bind_ack_from_request(&parsed, bid)));
+            }
+            panic!("unexpected request: {:?} {}", req.method, req.url);
+        }
+    }
+
+    let dir = TempTestDir::new("att-replace-superseded");
+    let mut db = open_chacha_db(&dir, "att.db", 0x56);
+    let mut rng = TestRng(0x87);
+    let fx = AttachmentTestFixture::new(&mut rng);
+    let crypto = PureRustBulkCrypto;
+    let clock = FixedClock(1_765_000_000_000);
+
+    let payload = b"replacement attachment payload";
+    let blob_id = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
+    let mut store = MemoryBlobStore::new();
+    store.write_blob("blob/rep-1", payload).unwrap();
+    let pending = staged_pending_attachment(
+        "loc-rep",
+        "slot-rep",
+        "blob/rep-1",
+        payload,
+        blob_id,
+        "stage-rep-1",
+    );
+    upsert_pending_attachment(&mut db, &pending).unwrap();
+
+    let plan = prepare_blob_encryption(
+        &crypto,
+        "org-1",
+        blob_id,
+        1,
+        &[0x77_u8; 32],
+        &[0x33_u8; 12],
+        &SliceBlobSource(payload),
+    )
+    .unwrap();
+
+    // 1. Replacement bind with expected_binding_id = Some("bind-prev-1") verifies ack.previous_binding_id!
+    let mut http1 = ReplaceBindHttp {
+        plan_len: plan.encrypted_byte_length,
+        plan_sha: plan.encrypted_sha256.clone(),
+    };
+    let mut client1 =
+        crate::sync::http::SyncHttpClient::new("https://api.tearleads.test", &mut http1, &clock)
+            .unwrap();
+    client1
+        .set_session(crate::sync::http::SessionContext {
+            user_id: "user-test".to_owned(),
+            token: "tok-secret".to_owned(),
+            issued_at_ms: clock.0,
+            login_ws_ticket: None,
+        })
+        .unwrap();
+    let mut in1 = upload_input(pending.clone(), "doc-rep", &fx);
+    in1.expected_binding_id = Some("bind-prev-1");
+    let out1 = upload_and_bind_document_attachment(
+        &mut db,
+        &mut client1,
+        &mut store,
+        &crypto,
+        &mut rng,
+        in1,
+        |_c| unreachable!(),
+        |_c, _| {
+            Ok(Some(VerifiedDocumentBindVersion {
+                document_version_vector: "vv-rep".to_owned(),
+                processed_through_update_id: None,
+            }))
+        },
+    )
+    .unwrap();
+    let AttachmentUploadOutcome::Bound { ack, .. } = out1 else {
+        panic!("expected Bound, got {out1:?}");
+    };
+    assert_eq!(ack.previous_binding_id.as_deref(), Some("bind-prev-1"));
+
+    // 2. If pending row is absent at commit time, caller receives SupersededLocalSlot explicitly!
+    let _ = delete_pending_attachment(&mut db, "loc-rep", "slot-rep").unwrap();
+    let mut http2 = ReplaceBindHttp {
+        plan_len: plan.encrypted_byte_length,
+        plan_sha: plan.encrypted_sha256,
+    };
+    let mut client2 =
+        crate::sync::http::SyncHttpClient::new("https://api.tearleads.test", &mut http2, &clock)
+            .unwrap();
+    client2
+        .set_session(crate::sync::http::SessionContext {
+            user_id: "user-test".to_owned(),
+            token: "tok-secret".to_owned(),
+            issued_at_ms: clock.0,
+            login_ws_ticket: None,
+        })
+        .unwrap();
+    let out2 = upload_and_bind_document_attachment(
+        &mut db,
+        &mut client2,
+        &mut store,
+        &crypto,
+        &mut rng,
+        upload_input(pending, "doc-rep", &fx),
+        |_c| unreachable!(),
+        |_c, _| {
+            Ok(Some(VerifiedDocumentBindVersion {
+                document_version_vector: "vv-rep-2".to_owned(),
+                processed_through_update_id: None,
+            }))
+        },
+    )
+    .unwrap();
+    assert!(matches!(
+        out2,
+        AttachmentUploadOutcome::SupersededLocalSlot { ref blob_id, .. }
+            if blob_id == "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
+    ));
+    assert_eq!(
+        list_attachment_blob_projections(&mut db, "loc-rep")
+            .unwrap()
+            .len(),
+        1
+    );
 }
