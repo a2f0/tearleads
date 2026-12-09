@@ -267,9 +267,13 @@ fn backup_inspect_restore_roundtrip_and_overwrite_guards() -> Result<(), CliErro
         assert_eq!(mode, 0o600);
     }
 
-    // 2. Overwrite refused without --force; allowed with --force.
+    // 2. Overwrite refused without --force with explicit error; allowed with --force.
     let mut no_force = MockIo::with_secret("correct horse battery staple");
-    assert!(run_cli(&argv(&["backup", &archive_s]), &mut env, &mut no_force).is_err());
+    let no_force_err = run_cli(&argv(&["backup", &archive_s]), &mut env, &mut no_force).err();
+    assert!(
+        matches!(no_force_err, Some(CliError::Runtime(ref msg)) if msg.contains("already exists; pass --force to overwrite")),
+        "expected overwrite refusal, got {no_force_err:?}"
+    );
 
     let mut with_force = MockIo::with_secret("correct horse battery staple");
     run_cli(
@@ -289,15 +293,17 @@ fn backup_inspect_restore_roundtrip_and_overwrite_guards() -> Result<(), CliErro
     )?;
     assert!(plain_io.stderr.iter().any(|l| l.contains("not encrypted")));
 
-    // 4. Inspect refuses wrong password and succeeds with right password.
+    // 4. Inspect refuses wrong password with Backup codec error and succeeds with right password.
     let mut wrong_pw = MockIo::with_secret("wrong-password");
+    let wrong_pw_err = run_cli(
+        &argv(&["restore", &archive_s, "--inspect"]),
+        &mut env,
+        &mut wrong_pw,
+    )
+    .err();
     assert!(
-        run_cli(
-            &argv(&["restore", &archive_s, "--inspect"]),
-            &mut env,
-            &mut wrong_pw
-        )
-        .is_err()
+        matches!(wrong_pw_err, Some(CliError::Backup(_))),
+        "expected Backup authentication error on wrong password, got {wrong_pw_err:?}"
     );
 
     let mut inspect_io = MockIo::with_secret("correct horse battery staple");

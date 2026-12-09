@@ -8,6 +8,10 @@ use tearleads_host::identity_store::RecoveryKeyStore;
 use tearleads_host::keychain::MemoryKeychain;
 use tearleads_host::targets::TargetName;
 
+use crate::cmd_backup::{
+    MAX_ARCHIVE_BYTES, check_archive_size, read_regular_archive_file_with_limit,
+};
+use crate::cmd_fs::MAX_NOTE_STDIN_BYTES;
 use crate::error::CliError;
 use crate::io_ctx::{CliEnv, format_bytes, printable};
 use crate::runner::{NativeHttpFactory, run_cli};
@@ -155,6 +159,7 @@ fn verify_local_ls_storage_and_lock_safe_logout(
         &mut tree_io,
     )?;
     assert!(tree_io.stdout_str().contains("Root  (c-root)"));
+    assert!(tree_io.stdout_str().contains("Orphan Folder  (c-orphan)"));
     assert!(!tree_io.stdout_str().contains("Other Org"));
 
     let mut status_io = MockIo::new();
@@ -260,6 +265,24 @@ fn seed_two_org_containers(data_dir: &Path, alice: &TestIdentity) -> Result<(), 
             server_updated_at: None,
         },
     )?;
+    upsert_container(
+        store.db_mut(),
+        &ContainerRecord {
+            id: "c-orphan".to_owned(),
+            organization_id: "org-personal".to_owned(),
+            parent_id: Some("c-missing-parent".to_owned()),
+            metadata_document_id: None,
+            system_slot: None,
+            display_name: Some("Orphan Folder".to_owned()),
+            icon: None,
+            effective_access_level: "write".to_owned(),
+            root_lane_member: false,
+            local_created_at: now.to_owned(),
+            local_updated_at: now.to_owned(),
+            server_created_at: None,
+            server_updated_at: None,
+        },
+    )?;
     store.close_now();
     Ok(())
 }
@@ -293,5 +316,94 @@ fn whoami_key_stdin_with_production_http_factory_uses_no_keychain_or_disk() -> R
     assert!(out.contains("user-stdin"));
     assert!(out.contains(&alice.fingerprint));
     assert_eq!(server.logout_calls.load(Ordering::Relaxed), 1);
+    assert_eq!(
+        env.key_store
+            .read_index(TargetName::Production)?
+            .identities
+            .len(),
+        0,
+        "--key-stdin must not persist any Keychain identity"
+    );
+
+    // Logout revocation failure emits a clear stderr warning instead of failing silently.
+    server.fail_logout.store(true, Ordering::Relaxed);
+    let mut warn_io = MockIo::with_secret(&alice.phrase);
+    run_cli(
+        &argv(&["whoami", "--key-stdin", "--api-url", &server.origin]),
+        &mut env,
+        &mut warn_io,
+    )?;
+    assert!(
+        warn_io
+            .stderr
+            .iter()
+            .any(|l| l.contains("failed to revoke CLI session")),
+        "expected stderr warning when POST /auth/logout fails, got {:?}",
+        warn_io.stderr
+    );
+    Ok(())
+}
+
+#[test]
+fn symmetric_archive_and_stdin_size_caps_enforce_limits_before_locking() -> Result<(), CliError> {
+    let id = make_identity(0x66)?;
+    let tmp = TempDirGuard::new("size-caps")?;
+    let over_file = tmp.path().join("oversized.tbu");
+    std::fs::write(&over_file, vec![0xAB_u8; 65])?;
+
+    let read_err = read_regular_archive_file_with_limit(&over_file, 64).err();
+    assert!(
+        matches!(read_err, Some(CliError::Runtime(ref m)) if m.contains("exceeds maximum supported size")),
+        "expected restore size-cap refusal, got {read_err:?}"
+    );
+    assert!(read_regular_archive_file_with_limit(&over_file, 65).is_ok());
+
+    let export_err = check_archive_size(MAX_ARCHIVE_BYTES + 1, MAX_ARCHIVE_BYTES).err();
+    assert!(
+        matches!(export_err, Some(CliError::Runtime(ref m)) if m.contains("exceeds maximum supported size")),
+        "expected backup export size-cap refusal, got {export_err:?}"
+    );
+    assert!(check_archive_size(MAX_ARCHIVE_BYTES, MAX_ARCHIVE_BYTES).is_ok());
+
+    // Prove `fs update-note` enforces stdin cap BEFORE acquiring StoreLock.
+    let data_dir = tmp.path().join("data");
+    std::fs::create_dir_all(&data_dir)?;
+    let key_store = RecoveryKeyStore::new(MemoryKeychain::default());
+    let _ = key_store.save_identity(
+        TargetName::Production,
+        tearleads_host::identity_index::SavedIdentity {
+            signing_fingerprint: id.fingerprint.clone(),
+            user_id: "user-cap".to_owned(),
+            label: Some("cap".to_owned()),
+        },
+        &zeroize::Zeroizing::new(id.phrase.clone()),
+    )?;
+    let mut env = CliEnv {
+        key_store,
+        http_factory: NativeHttpFactory,
+        data_dir: Some(data_dir.clone()),
+        clock: NativeClock,
+        rng: NativeRng,
+    };
+    let mut held_lock = NativeAccountStore::open_persistent(
+        &data_dir,
+        TargetName::Production,
+        &id.fingerprint,
+        &id.secret_key,
+        1_700_000_000_000,
+    )?;
+    let mut huge_io = MockIo::new();
+    huge_io.stdin_body = "x".repeat(MAX_NOTE_STDIN_BYTES + 1);
+    let huge_err = run_cli(
+        &argv(&["fs", "update-note", "/Projects", "Plan.md"]),
+        &mut env,
+        &mut huge_io,
+    )
+    .err();
+    held_lock.close_now();
+    assert!(
+        matches!(huge_err, Some(CliError::Runtime(ref m)) if m.contains("exceeds maximum supported size")),
+        "expected stdin cap error before StoreLock, got {huge_err:?}"
+    );
     Ok(())
 }

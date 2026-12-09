@@ -44,9 +44,10 @@ pub(crate) fn run_login<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
     }
 
     let api_origin = resolve_api_origin(global).to_owned();
-    let user_id = with_authenticated_session(env, &api_origin, &derived, None, |_client, auth| {
-        Ok(auth.session.user_id.clone())
-    })?;
+    let user_id =
+        with_authenticated_session(env, &api_origin, &derived, None, io, |_client, auth| {
+            Ok(auth.session.user_id.clone())
+        })?;
 
     let saved = SavedIdentity {
         signing_fingerprint: derived.signing_fingerprint.clone(),

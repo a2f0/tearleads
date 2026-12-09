@@ -1,6 +1,6 @@
 //! Account and folder-browsing commands (`whoami`, `orgs`, `ls`).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
 use tearleads_client::repos::containers::{ContainerRecord, list_all_containers};
@@ -34,6 +34,7 @@ pub(crate) fn run_whoami<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
         &api_origin,
         &cred.derived,
         expected_uid.as_deref(),
+        io,
         |_client, auth| {
             Ok((
                 auth.session.user_id.clone(),
@@ -77,6 +78,7 @@ pub(crate) fn run_orgs<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
         &api_origin,
         &cred.derived,
         expected_uid.as_deref(),
+        io,
         |client, _auth| {
             let body = client.get_json("/organizations", true)?;
             Ok(format_organizations_response(&body))
@@ -172,9 +174,15 @@ pub(crate) fn run_ls<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
 }
 
 fn format_container_tree(containers: &[ContainerRecord]) -> Vec<String> {
+    let present_ids: BTreeSet<&str> = containers.iter().map(|c| c.id.as_str()).collect();
     let mut by_parent: BTreeMap<Option<&str>, Vec<&ContainerRecord>> = BTreeMap::new();
     for c in containers {
-        by_parent.entry(c.parent_id.as_deref()).or_default().push(c);
+        // Render orphan containers (parent not cached or filtered out by --org) as roots.
+        let effective_parent = c
+            .parent_id
+            .as_deref()
+            .filter(|pid| present_ids.contains(pid));
+        by_parent.entry(effective_parent).or_default().push(c);
     }
     for children in by_parent.values_mut() {
         children.sort_by(|a, b| {

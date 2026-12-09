@@ -237,6 +237,14 @@ fn rejects_unsafe_and_misscoped_flag_combinations() {
     );
     assert_usage_err(&["--bogus"], "unknown flag");
     assert_usage_err(&["--env"], "requires a value");
+    assert_usage_err(
+        &["whoami", "--identity", "--force"],
+        "requires a value (got flag '--force')",
+    );
+    assert_usage_err(
+        &["login", "--label", "--env"],
+        "requires a value (got flag '--env')",
+    );
     assert_usage_err(&["nope"], "unknown command");
     assert_usage_err(&["storage", "bogus"], "unknown storage action");
     assert_usage_err(&["fs"], "fs requires a subcommand");

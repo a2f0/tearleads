@@ -25,8 +25,21 @@ use crate::io_ctx::{
     resolve_api_origin, resolve_credential,
 };
 
-/// Maximum `.tbu` archive size accepted by `restore` (256 MiB).
-const MAX_ARCHIVE_BYTES: u64 = 256 * 1024 * 1024;
+/// Maximum `.tbu` archive size supported symmetrically by `backup` and `restore`
+/// while using the in-memory codec (256 MiB; incremental streaming I/O lands in Stage 4B).
+pub(crate) const MAX_ARCHIVE_BYTES: u64 = 256 * 1024 * 1024;
+
+/// Verifies that an archive byte length fits within `limit` bytes.
+pub(crate) fn check_archive_size(len: u64, limit: u64) -> Result<(), CliError> {
+    if len > limit {
+        return Err(CliError::Runtime(format!(
+            "backup archive ({}) exceeds maximum supported size ({})",
+            format_bytes(len),
+            format_bytes(limit)
+        )));
+    }
+    Ok(())
+}
 
 /// Options for [`run_backup`].
 #[derive(Debug, Clone)]
@@ -82,6 +95,10 @@ pub(crate) fn run_backup<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
     let (db, blobs) = store.split_mut();
     let exported = export_local_backup(db, blobs, &crypto, &mut env.rng, &export_opts)?;
     store.close_now();
+    check_archive_size(
+        u64::try_from(exported.bytes.len()).unwrap_or(u64::MAX),
+        MAX_ARCHIVE_BYTES,
+    )?;
 
     let dest = if let Some(ref explicit) = opts.output {
         explicit.clone()
@@ -206,6 +223,13 @@ fn validate_bare_filename(name: &str) -> Result<(), CliError> {
 }
 
 fn read_regular_archive_file(path: &Path) -> Result<Vec<u8>, CliError> {
+    read_regular_archive_file_with_limit(path, MAX_ARCHIVE_BYTES)
+}
+
+pub(crate) fn read_regular_archive_file_with_limit(
+    path: &Path,
+    max_bytes: u64,
+) -> Result<Vec<u8>, CliError> {
     let meta = fs::symlink_metadata(path)?;
     if meta.file_type().is_symlink() || !meta.is_file() {
         return Err(CliError::Runtime(format!(
@@ -227,20 +251,12 @@ fn read_regular_archive_file(path: &Path) -> Result<Vec<u8>, CliError> {
             "backup archive handle is not a regular file".to_owned(),
         ));
     }
-    if opened_meta.len() > MAX_ARCHIVE_BYTES {
-        return Err(CliError::Runtime(format!(
-            "backup archive exceeds maximum supported size ({})",
-            format_bytes(MAX_ARCHIVE_BYTES)
-        )));
-    }
+    check_archive_size(opened_meta.len(), max_bytes)?;
     let mut bytes = Vec::new();
-    let _ = file.take(MAX_ARCHIVE_BYTES + 1).read_to_end(&mut bytes)?;
-    if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > MAX_ARCHIVE_BYTES {
-        return Err(CliError::Runtime(format!(
-            "backup archive exceeds maximum supported size ({})",
-            format_bytes(MAX_ARCHIVE_BYTES)
-        )));
-    }
+    let _ = file
+        .take(max_bytes.saturating_add(1))
+        .read_to_end(&mut bytes)?;
+    check_archive_size(u64::try_from(bytes.len()).unwrap_or(u64::MAX), max_bytes)?;
     Ok(bytes)
 }
 
@@ -292,9 +308,32 @@ fn write_archive_atomically(dest: &Path, bytes: &[u8], force: bool) -> Result<()
         if force {
             fs::rename(&temp, dest)?;
         } else {
-            // Atomic non-clobbering link; fails with AlreadyExists if dest raced into existence.
-            fs::hard_link(&temp, dest)?;
-            let _ = fs::remove_file(&temp);
+            // Prefer atomic non-clobbering hard link; fall back to atomic create_new
+            // on filesystems without hard-link support (e.g. FAT32/exFAT/SMB).
+            match fs::hard_link(&temp, dest) {
+                Ok(()) => {
+                    let _ = fs::remove_file(&temp);
+                }
+                Err(err)
+                    if matches!(
+                        err.kind(),
+                        ErrorKind::Unsupported | ErrorKind::PermissionDenied
+                    ) =>
+                {
+                    let mut direct = OpenOptions::new();
+                    direct.write(true).create_new(true);
+                    #[cfg(unix)]
+                    {
+                        use std::os::unix::fs::OpenOptionsExt;
+                        direct.mode(0o600);
+                    }
+                    let mut dest_file = direct.open(dest)?;
+                    dest_file.write_all(bytes)?;
+                    dest_file.sync_all()?;
+                    let _ = fs::remove_file(&temp);
+                }
+                Err(err) => return Err(err),
+            }
         }
         Ok(())
     })();

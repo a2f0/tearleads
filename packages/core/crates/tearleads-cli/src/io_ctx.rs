@@ -54,11 +54,11 @@ pub(crate) trait CliIo {
     /// Returns [`CliError`] on I/O failure or empty input.
     fn read_secret(&mut self, prompt: &str) -> Result<Zeroizing<String>, CliError>;
 
-    /// Reads all remaining UTF-8 text from stdin (used by `fs update-note`).
+    /// Reads all remaining UTF-8 text from stdin up to `max_bytes` (used by `fs update-note`).
     ///
     /// # Errors
-    /// Returns [`CliError`] on I/O or UTF-8 failure.
-    fn read_stdin_to_string(&mut self) -> Result<String, CliError>;
+    /// Returns [`CliError`] on I/O, UTF-8, or size-limit failure.
+    fn read_stdin_to_string(&mut self, max_bytes: usize) -> Result<String, CliError>;
 }
 
 /// Factory creating an [`HttpPort`] bound to a validated API origin.
@@ -224,21 +224,24 @@ pub(crate) fn open_account_store<K: KeychainBackend, F: HttpPortFactory>(
     )?)
 }
 
-/// Runs `work` inside an authenticated ML-DSA-87 API session and guarantees
-/// `POST /auth/logout` revocation before returning (even if `work` errors).
+/// Runs `work` inside an authenticated ML-DSA-87 API session and always calls
+/// `POST /auth/logout` before returning (emitting a warning on stderr if server
+/// revocation fails so a lingering bearer token is never hidden silently).
 ///
 /// # Errors
 /// Returns [`CliError`] if authentication fails or `work` fails.
-pub(crate) fn with_authenticated_session<K, F, T, W>(
+pub(crate) fn with_authenticated_session<K, F, I, T, W>(
     env: &mut CliEnv<K, F>,
     api_origin: &str,
     derived: &DerivedIdentity,
     expected_user_id: Option<&str>,
+    io: &mut I,
     work: W,
 ) -> Result<T, CliError>
 where
     K: KeychainBackend,
     F: HttpPortFactory,
+    I: CliIo,
     W: FnOnce(
         &mut SyncHttpClient<'_, F::Port, NativeClock>,
         &AuthenticatedSession,
@@ -258,7 +261,11 @@ where
         },
     )?;
     let result = work(&mut client, &auth);
-    let _ = logout_session(&mut client);
+    if let Err(logout_err) = logout_session(&mut client) {
+        let _ = io.write_stderr_line(&printable(&format!(
+            "Warning: failed to revoke CLI session via POST /auth/logout: {logout_err}"
+        )));
+    }
     result
 }
 

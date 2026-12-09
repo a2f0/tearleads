@@ -13,6 +13,9 @@ use crate::io_ctx::{
     CliEnv, CliIo, HttpPortFactory, format_bytes, open_account_store, printable, resolve_credential,
 };
 
+/// Maximum Markdown note size accepted from stdin by `fs update-note` (16 MiB).
+pub(crate) const MAX_NOTE_STDIN_BYTES: usize = 16 * 1024 * 1024;
+
 /// Dispatches `tearleads fs <ls|stat|cat|tree|export|update-note>`.
 ///
 /// # Errors
@@ -24,6 +27,21 @@ pub(crate) fn run_fs<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
     io: &mut I,
 ) -> Result<(), CliError> {
     let cred = resolve_credential(env, global, io)?;
+    // Read stdin BEFORE acquiring StoreLock so an interactive or stalled pipe
+    // never holds the exclusive local database lock open.
+    let pending_note_body = if matches!(sub, FsCommand::UpdateNote { .. }) {
+        let body = io.read_stdin_to_string(MAX_NOTE_STDIN_BYTES)?;
+        if body.len() > MAX_NOTE_STDIN_BYTES {
+            return Err(CliError::Runtime(format!(
+                "note input exceeds maximum supported size ({})",
+                format_bytes(u64::try_from(MAX_NOTE_STDIN_BYTES).unwrap_or(u64::MAX))
+            )));
+        }
+        Some(body)
+    } else {
+        None
+    };
+
     let mut store = open_account_store(env, global, &cred)?;
     let result = match sub {
         FsCommand::Ls { path } => run_fs_ls(store.db_mut(), path, io),
@@ -55,7 +73,7 @@ pub(crate) fn run_fs<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
             folder_path,
             file_name,
         } => {
-            let content = io.read_stdin_to_string()?;
+            let content = pending_note_body.unwrap_or_default();
             let mut peer_seed = [0_u8; 32];
             env.rng
                 .fill_bytes(&mut peer_seed)

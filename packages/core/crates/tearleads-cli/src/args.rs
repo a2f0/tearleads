@@ -113,6 +113,11 @@ fn take_value(args: &[String], idx: &mut usize, flag: &str) -> Result<String, Cl
     let Some(val) = args.get(*idx) else {
         return Err(CliError::Usage(format!("{flag} requires a value")));
     };
+    if val.starts_with('-') {
+        return Err(CliError::Usage(format!(
+            "{flag} requires a value (got flag '{val}')"
+        )));
+    }
     *idx += 1;
     Ok(val.clone())
 }

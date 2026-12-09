@@ -67,7 +67,12 @@ impl CliIo for MockIo {
             .ok_or_else(|| CliError::Runtime("no mock secret queued".to_owned()))
     }
 
-    fn read_stdin_to_string(&mut self) -> Result<String, CliError> {
+    fn read_stdin_to_string(&mut self, max_bytes: usize) -> Result<String, CliError> {
+        if self.stdin_body.len() > max_bytes {
+            return Err(CliError::Runtime(format!(
+                "stdin input exceeds maximum supported size ({max_bytes} bytes)"
+            )));
+        }
         Ok(self.stdin_body.clone())
     }
 }
@@ -154,6 +159,7 @@ impl HttpPortFactory for LoopbackHttpFactory {
 pub(crate) struct MockAuthServer {
     pub(crate) origin: String,
     pub(crate) logout_calls: Arc<AtomicUsize>,
+    pub(crate) fail_logout: Arc<AtomicBool>,
     stop: Arc<AtomicBool>,
     handle: Option<thread::JoinHandle<()>>,
 }
@@ -168,8 +174,10 @@ impl MockAuthServer {
         listener.set_nonblocking(true)?;
         let origin = format!("http://127.0.0.1:{}", addr.port());
         let logout_calls = Arc::new(AtomicUsize::new(0));
+        let fail_logout = Arc::new(AtomicBool::new(false));
         let stop = Arc::new(AtomicBool::new(false));
         let logouts_bg = Arc::clone(&logout_calls);
+        let fail_logout_bg = Arc::clone(&fail_logout);
         let stop_bg = Arc::clone(&stop);
         let challenge_hex = "a".repeat(64);
         let sign_origin = if expected_sign_origin.is_empty() {
@@ -189,6 +197,7 @@ impl MockAuthServer {
                             &challenge_hex,
                             &identities,
                             &logouts_bg,
+                            &fail_logout_bg,
                         );
                     }
                     Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
@@ -202,6 +211,7 @@ impl MockAuthServer {
         Ok(Self {
             origin,
             logout_calls,
+            fail_logout,
             stop,
             handle: Some(handle),
         })
@@ -223,6 +233,7 @@ fn handle_http_conn(
     challenge_hex: &str,
     identities: &[(String, String, Vec<u8>)],
     logout_calls: &AtomicUsize,
+    fail_logout: &AtomicBool,
 ) {
     let Ok(cloned) = stream.try_clone() else {
         return;
@@ -281,8 +292,12 @@ fn handle_http_conn(
             }),
         ),
         ("POST", "/auth/logout") if has_bearer => {
-            logout_calls.fetch_add(1, Ordering::Relaxed);
-            (200, json!({ "ok": true }))
+            if fail_logout.load(Ordering::Relaxed) {
+                (500, json!({ "error": "logout unavailable" }))
+            } else {
+                logout_calls.fetch_add(1, Ordering::Relaxed);
+                (200, json!({ "ok": true }))
+            }
         }
         _ => (404, json!({ "error": "not found" })),
     };

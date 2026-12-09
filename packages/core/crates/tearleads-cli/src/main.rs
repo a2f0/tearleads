@@ -78,16 +78,33 @@ impl CliIo for StdCliIo {
         Ok(Zeroizing::new(trimmed))
     }
 
-    fn read_stdin_to_string(&mut self) -> Result<String, CliError> {
-        let mut buf = String::new();
-        io::stdin().lock().read_to_string(&mut buf)?;
-        Ok(buf)
+    fn read_stdin_to_string(&mut self, max_bytes: usize) -> Result<String, CliError> {
+        let cap = u64::try_from(max_bytes).unwrap_or(u64::MAX);
+        let mut raw = Vec::new();
+        let _ = io::stdin()
+            .lock()
+            .take(cap.saturating_add(1))
+            .read_to_end(&mut raw)?;
+        if raw.len() > max_bytes {
+            return Err(CliError::Runtime(format!(
+                "stdin input exceeds maximum supported size ({max_bytes} bytes)"
+            )));
+        }
+        String::from_utf8(raw)
+            .map_err(|err| CliError::Runtime(format!("stdin input is not valid UTF-8: {err}")))
     }
 }
 
 fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
     let mut io = StdCliIo;
+    let mut args = Vec::new();
+    for raw in std::env::args_os().skip(1) {
+        let Ok(arg) = raw.into_string() else {
+            let _ = io.write_stderr_line("command-line argument contains invalid UTF-8");
+            return ExitCode::from(2);
+        };
+        args.push(arg);
+    }
     let data_dir = match resolve_data_dir() {
         Ok(dir) => Some(dir),
         Err(err) => {
