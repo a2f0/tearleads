@@ -8,7 +8,7 @@ use tearleads_client::ports::{
     BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort, WebSocketPort,
 };
 use tearleads_client::repos::history::{
-    DocumentHistoryUpdate, HistoryUpdateState, append_history_updates,
+    DocumentHistoryUpdate, HistoryUpdateState, PartialVersionRange, append_history_updates,
 };
 use tearleads_client::repos::watermarks::list_owed_document_lane_containers;
 use tearleads_client::sync::attention::{SyncRefusalCode, pick_primary_sync_refusal_code};
@@ -18,7 +18,7 @@ use tearleads_client::sync::reconciliation::{
 };
 
 use crate::blobs::BlobStorePort;
-use crate::crdt::encode_base64;
+use crate::crdt::{encode_base64, get_import_blob_metadata};
 
 use super::SyncError;
 pub use super::coordinator_lanes::{AdmittedLane, SyncLaneKind, SyncLaneScheduler};
@@ -281,8 +281,7 @@ impl SyncEngine {
         self.realtime.sync_interest(deps.ws, &nodes, true)
     }
 
-    /// Queues a locally authored Loro update for `(local_id, document_id)` and
-    /// requests immediate scheduling of its `DocumentSync` lane.
+    /// Queues a locally authored Loro update and requests immediate document sync.
     ///
     /// # Errors
     /// Returns [`SyncError`] on RNG or SQLite persistence failure.
@@ -297,6 +296,11 @@ impl SyncEngine {
     ) -> Result<String, SyncError> {
         self.ensure_active()?;
         let update_id = random_uuid_v4(rng)?;
+        let meta = get_import_blob_metadata(loro_update_bytes)?;
+        let partial = Some(PartialVersionRange {
+            start_version_vector: meta.partial_start_version_vector,
+            end_version_vector: meta.partial_end_version_vector,
+        });
         append_history_updates(
             storage,
             &[DocumentHistoryUpdate {
@@ -308,7 +312,7 @@ impl SyncEngine {
                 state: HistoryUpdateState::QueuedLocal {
                     update_id: update_id.clone(),
                     rekey_count: 0,
-                    partial: None,
+                    partial,
                 },
             }],
         )?;
@@ -330,24 +334,20 @@ impl SyncEngine {
 
     /// Requests immediate sync for one document lane.
     pub fn request_document_sync(&mut self, local_id: String, document_id: String) {
-        self.scheduler.request_immediate(
-            SyncLaneKind::DocumentSync {
-                local_id,
-                document_id,
-            },
-            None,
-        );
+        let kind = SyncLaneKind::DocumentSync {
+            local_id,
+            document_id,
+        };
+        self.scheduler.request_immediate(kind, None);
     }
 
     /// Requests immediate sync for one attachment lane.
     pub fn request_attachment_sync(&mut self, local_id: String, document_id: String) {
-        self.scheduler.request_immediate(
-            SyncLaneKind::AttachmentSync {
-                local_id,
-                document_id,
-            },
-            None,
-        );
+        let kind = SyncLaneKind::AttachmentSync {
+            local_id,
+            document_id,
+        };
+        self.scheduler.request_immediate(kind, None);
     }
 
     /// Handles the realtime WebSocket opening.

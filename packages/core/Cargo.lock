@@ -2226,6 +2226,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "tearleads-sim"
+version = "0.1.0"
+dependencies = [
+ "bolero",
+ "serde_json",
+ "tearleads-client",
+ "tearleads-core",
+ "tearleads-engine",
+ "tearleads-sqlite",
+ "thiserror 2.0.21",
+ "zeroize",
+]
+
+[[package]]
 name = "tearleads-sqlite"
 version = "0.1.0"
 dependencies = [

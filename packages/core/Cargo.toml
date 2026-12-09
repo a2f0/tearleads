@@ -12,6 +12,7 @@ members = [
   "crates/tearleads-native",
   "crates/tearleads-bench",
   "crates/tearleads-fuzz",
+  "crates/tearleads-sim",
 ]
 
 [workspace.package]

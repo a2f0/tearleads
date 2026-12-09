@@ -7,13 +7,15 @@ use tearleads_client::ports::{
     BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort, WebSocketFrame,
 };
 use tearleads_client::repos::documents::replace_document_container_links;
-use tearleads_client::repos::history::list_history_tail_updates;
+use tearleads_client::repos::history::{HistoryUpdateState, list_history_tail_updates};
 use tearleads_client::repos::watermarks::{
     DocumentLaneRevalidation, request_document_lane_revalidations,
 };
 use tearleads_client::sync::attention::SyncRefusalCode;
 
 use crate::blobs::{BlobStorePort, MemoryBlobStore, PureRustBulkCrypto};
+use crate::crdt::document_shape::{initialize_document_kind, set_document_text};
+use crate::crdt::{create_document_with_peer_id, export_all_updates};
 use crate::sync::SyncError;
 use crate::sync::coordinator::{
     ContainerRestorationVerification, SyncEngine, SyncEngineConfig, SyncEngineDeps,
@@ -154,22 +156,50 @@ fn coordinator_enforces_structural_barrier_local_backoff_fail_closed_pauses_and_
     assert!(!engine.is_organization_sync_blocked("org-active"));
     assert!(engine.is_organization_sync_blocked("org-paused"));
 
-    // 2. Local edit queues QueuedLocal history update and schedules doc-a.
+    // 2. Local edit rejects malformed non-Loro bytes and records PartialVersionRange for valid deltas.
+    assert!(
+        engine
+            .on_local_edit(
+                &mut db,
+                &mut rng,
+                "loc-a",
+                "doc-a",
+                b"not-a-valid-loro-blob",
+                "2026-04-01T00:00:00Z",
+            )
+            .is_err()
+    );
+    assert_eq!(
+        list_history_tail_updates(&mut db, "notes", "loc-a")
+            .unwrap()
+            .len(),
+        0
+    );
+    let edit_doc = create_document_with_peer_id(777).unwrap();
+    initialize_document_kind(&edit_doc, "note").unwrap();
+    set_document_text(&edit_doc, "hello coordinator").unwrap();
+    let valid_delta = export_all_updates(&edit_doc).unwrap();
     let _upd_id = engine
         .on_local_edit(
             &mut db,
             &mut rng,
             "loc-a",
             "doc-a",
-            b"crdt-delta",
+            &valid_delta,
             "2026-04-01T00:00:01Z",
         )
         .unwrap();
-    assert_eq!(
-        list_history_tail_updates(&mut db, "notes", "loc-a")
-            .unwrap()
-            .len(),
-        1
+    let queued_rows = list_history_tail_updates(&mut db, "notes", "loc-a").unwrap();
+    assert_eq!(queued_rows.len(), 1);
+    assert!(
+        matches!(
+            &queued_rows[0].state,
+            HistoryUpdateState::QueuedLocal {
+                partial: Some(p),
+                ..
+            } if !p.end_version_vector.is_empty()
+        ),
+        "on_local_edit must persist PartialVersionRange bounds from Loro blob metadata"
     );
     engine.request_document_sync("loc-b".to_owned(), "doc-b".to_owned());
     engine.request_document_sync("loc-p".to_owned(), "doc-p".to_owned());
