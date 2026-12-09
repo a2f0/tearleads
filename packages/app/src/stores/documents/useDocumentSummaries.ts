@@ -54,12 +54,45 @@ function orderDocumentSummaries(
     : nextDocumentSummaries;
 }
 
+type FieldComparators<T> = {
+  readonly [K in keyof T]-?: (left: T, right: T) => boolean;
+};
+
+const DOCUMENT_SUMMARY_COMPARATORS = Object.values({
+  accessStateHash: (left, right) =>
+    left.accessStateHash === right.accessStateHash,
+  containerId: (left, right) => left.containerId === right.containerId,
+  createdAt: (left, right) => left.createdAt === right.createdAt,
+  documentId: (left, right) => left.documentId === right.documentId,
+  documentKind: (left, right) => left.documentKind === right.documentKind,
+  effectiveAccessLevel: (left, right) =>
+    left.effectiveAccessLevel === right.effectiveAccessLevel,
+  icon: (left, right) => left.icon === right.icon,
+  id: (left, right) => left.id === right.id,
+  title: (left, right) => left.title === right.title,
+  updatedAt: (left, right) => left.updatedAt === right.updatedAt,
+} satisfies FieldComparators<DocumentSummary>);
+
+function areDocumentSummariesEqual(
+  left: DocumentSummary,
+  right: DocumentSummary,
+): boolean {
+  return DOCUMENT_SUMMARY_COMPARATORS.every((compare) => compare(left, right));
+}
+
 export function mergeDocumentSummary(
   currentDocumentSummaries: ReadonlyArray<DocumentSummary>,
   nextDocumentSummary: DocumentSummary,
   documentKind: StoredDocumentKind | undefined,
 ): ReadonlyArray<DocumentSummary> {
   if (!documentSummaryMatchesKind(nextDocumentSummary, documentKind)) {
+    if (
+      !currentDocumentSummaries.some(
+        (summary) => summary.id === nextDocumentSummary.id,
+      )
+    ) {
+      return currentDocumentSummaries;
+    }
     return currentDocumentSummaries.filter(
       (summary) => summary.id !== nextDocumentSummary.id,
     );
@@ -68,11 +101,19 @@ export function mergeDocumentSummary(
   const existingDocumentIndex = currentDocumentSummaries.findIndex(
     (documentSummary) => documentSummary.id === nextDocumentSummary.id,
   );
-  return existingDocumentIndex < 0
-    ? [...currentDocumentSummaries, nextDocumentSummary]
-    : currentDocumentSummaries.map((documentSummary, index) =>
-        index === existingDocumentIndex ? nextDocumentSummary : documentSummary,
-      );
+  if (existingDocumentIndex < 0) {
+    return [...currentDocumentSummaries, nextDocumentSummary];
+  }
+  const existingDocument = currentDocumentSummaries[existingDocumentIndex];
+  if (
+    existingDocument !== undefined &&
+    areDocumentSummariesEqual(existingDocument, nextDocumentSummary)
+  ) {
+    return currentDocumentSummaries;
+  }
+  return currentDocumentSummaries.map((documentSummary, index) =>
+    index === existingDocumentIndex ? nextDocumentSummary : documentSummary,
+  );
 }
 
 function useDocumentSummaryMutations(input: {
@@ -85,14 +126,20 @@ function useDocumentSummaryMutations(input: {
   const mergeSummary = useCallback(
     (nextDocumentSummary: DocumentSummary) => {
       setSummaryState((current) => {
+        const sameScope = current.domainScope === domainScope;
+        const baseSummaries = sameScope ? current.summaries : [];
+        const nextSummaries = mergeDocumentSummary(
+          baseSummaries,
+          nextDocumentSummary,
+          documentKind,
+        );
+        if (sameScope && nextSummaries === current.summaries) {
+          return current;
+        }
         return {
           domainScope,
-          ready: current.domainScope === domainScope && current.ready,
-          summaries: mergeDocumentSummary(
-            current.domainScope === domainScope ? current.summaries : [],
-            nextDocumentSummary,
-            documentKind,
-          ),
+          ready: sameScope && current.ready,
+          summaries: nextSummaries,
         };
       });
     },

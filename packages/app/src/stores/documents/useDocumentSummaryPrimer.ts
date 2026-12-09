@@ -12,16 +12,19 @@ export function useDocumentSummaryPrimer(): (
 ) => void {
   const tearleads = useTearleads();
   const runtime = useTearleadsRuntime();
+  const { execSql } = runtime.infra;
+  const { domainScope } = runtime.state;
+  const { organizationId, userId } = runtime.auth;
   return useCallback(
     (summaries: ReadonlyArray<DocumentSummary>) => {
       const isCurrent = () => {
         const current = tearleads.runtime.input();
         return (
           current.infra.dbStatus === "ready" &&
-          current.infra.execSql === runtime.infra.execSql &&
-          current.state.domainScope === runtime.state.domainScope &&
-          current.auth.organizationId === runtime.auth.organizationId &&
-          current.auth.userId === runtime.auth.userId
+          current.infra.execSql === execSql &&
+          current.state.domainScope === domainScope &&
+          current.auth.organizationId === organizationId &&
+          current.auth.userId === userId
         );
       };
       if (!isCurrent()) return;
@@ -31,6 +34,6 @@ export function useDocumentSummaryPrimer(): (
         summaries,
       });
     },
-    [runtime, tearleads],
+    [domainScope, execSql, organizationId, tearleads, userId],
   );
 }
