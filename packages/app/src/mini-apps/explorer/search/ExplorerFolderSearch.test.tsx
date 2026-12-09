@@ -61,6 +61,7 @@ async function renderHomeFolder(
     userSystemContainers: systemContainers?.userSystemContainers,
   });
   activeSpies.push(...fixture.spies);
+  const autoFocusedFolders: string[] = [];
   const openedDocuments: Array<[string, string]> = [];
   const openedFolders: Array<string | null> = [];
   // The folder's own listing never settles, so "Loading..." marks it on screen.
@@ -71,6 +72,9 @@ async function renderHomeFolder(
   ) =>
     containerDetailElement({
       ...renderContainerDetail({ documentQueries, selectedNode }),
+      onOpenContainer: (id) => {
+        autoFocusedFolders.push(id);
+      },
       uploadManager,
       visibleSystemSlots: systemContainers?.visibleSystemSlots,
       selectDocumentProjection: (documentId, containerId) => {
@@ -91,6 +95,7 @@ async function renderHomeFolder(
   };
 
   return {
+    autoFocusedFolders,
     dispose,
     fixture,
     folderElement,
@@ -151,8 +156,14 @@ test("the folder header searches in place and opens a match in Explorer", async 
 });
 
 test("a match's menu opens it or its folder in Explorer, and a miss says so", async () => {
-  const { dispose, input, openedDocuments, openedFolders, view } =
-    await renderHomeFolder("explorer-folder-search-menu");
+  const {
+    autoFocusedFolders,
+    dispose,
+    input,
+    openedDocuments,
+    openedFolders,
+    view,
+  } = await renderHomeFolder("explorer-folder-search-menu");
   try {
     fireEvent.change(input, { target: { value: "Roadmap" } });
     const match = await waitForMatch(view.container);
@@ -179,6 +190,7 @@ test("a match's menu opens it or its folder in Explorer, and a miss says so", as
       }),
     );
     expect(openedFolders).toEqual(["folder-root"]);
+    expect(autoFocusedFolders).toEqual(["folder-root"]);
     expect(input.value).toBe("");
     expect(view.container.querySelector(ROADMAP_MATCH)).toBeNull();
     expect(view.getByText("Loading...")).toBeTruthy();
@@ -411,7 +423,7 @@ test("files dropped on the matches import into the open folder", async () => {
 });
 
 test("folder search matches child folders, excludes the scoped folder itself, and opens matched folders", async () => {
-  const { dispose, fixture, input, openedFolders, view } =
+  const { autoFocusedFolders, dispose, fixture, input, openedFolders, view } =
     await renderHomeFolder("explorer-folder-search-containers");
   try {
     const execSql = fixture.database.execSql as ExecSql;
@@ -447,6 +459,7 @@ test("folder search matches child folders, excludes the scoped folder itself, an
 
     fireEvent.click(subfolderMatch);
     expect(openedFolders).toEqual(["folder-home-sub"]);
+    expect(autoFocusedFolders).toEqual(["folder-home-sub"]);
     expect(fixture.loggedErrors).toEqual([]);
   } finally {
     dispose();

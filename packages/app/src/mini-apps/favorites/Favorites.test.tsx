@@ -12,6 +12,7 @@ import {
   WindowStateProvider,
 } from "@tearleads/windowing";
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
+import { useState } from "react";
 import { AppNavigationTestProvider } from "../../../test/helpers/appNavigationTestProvider";
 import { createMiniApps } from "../../../test/helpers/miniAppBusFixtures";
 import { WithWindowToolbar } from "../../../test/helpers/windowToolbarProbe";
@@ -28,7 +29,7 @@ import {
   useFavorites,
 } from "../../stores/favorites/FavoritesProvider";
 import { MINI_APP_TITLES } from "../catalog";
-import { MiniAppBusProvider } from "../shared/bus/bus";
+import { MiniAppBusProvider, useMiniAppMessage } from "../shared/bus/bus";
 import { Favorites } from "./Favorites";
 import { FAVORITES_LABELS } from "./labels";
 
@@ -207,10 +208,21 @@ function setupFavoritesRuntimeMocks(options: {
 
 function ExplorerRouteProbe() {
   const explorerRoute = useMiniAppRouteSegments("explorer");
+  const [focusedContainers, setFocusedContainers] = useState<string[]>([]);
+  useMiniAppMessage("explorer", (message) => {
+    if (message.type === "focus-container-contents") {
+      setFocusedContainers((current) => [...current, message.containerId]);
+    }
+  });
   return (
-    <output data-testid="explorer-route">
-      {explorerRoute.pathSegments.join("/")}
-    </output>
+    <>
+      <output data-testid="explorer-route">
+        {explorerRoute.pathSegments.join("/")}
+      </output>
+      <output data-testid="explorer-focus-messages">
+        {focusedContainers.join(",")}
+      </output>
+    </>
   );
 }
 
@@ -367,11 +379,14 @@ test("defaults to compact rows, cycles the three-way view switcher, resolves pin
   });
   expect(view.getByText("2 items")).toBeTruthy();
 
-  // Clicking the folder opens it in Explorer.
+  // Clicking the folder opens it in Explorer and asks Explorer to focus its contents.
   fireEvent.click(view.getByRole("button", { name: "Work" }));
   await waitFor(() => {
     expect(view.getByTestId("explorer-route").textContent).toBe(
       "items/work-folder",
+    );
+    expect(view.getByTestId("explorer-focus-messages").textContent).toBe(
+      "work-folder",
     );
   });
 
@@ -393,6 +408,9 @@ test("defaults to compact rows, cycles the three-way view switcher, resolves pin
   await waitFor(() => {
     expect(view.getByTestId("explorer-route").textContent).toBe(
       "items/work-folder",
+    );
+    expect(view.getByTestId("explorer-focus-messages").textContent).toBe(
+      "work-folder,work-folder",
     );
   });
 

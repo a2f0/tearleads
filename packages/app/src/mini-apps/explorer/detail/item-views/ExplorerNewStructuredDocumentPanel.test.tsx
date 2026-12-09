@@ -128,7 +128,9 @@ test("transitionExplorerAutoFocus drops originId after reaching targetId so retu
     { originId: "root", targetId: "archive", type: "request" },
   );
   expect(awaiting).toEqual({
+    originFocus: null,
     originId: "root",
+    source: "drill-in",
     status: "awaiting-target",
     targetId: "archive",
   });
@@ -150,7 +152,11 @@ test("transitionExplorerAutoFocus drops originId after reaching targetId so retu
     selectedId: "archive",
     type: "sync-route",
   });
-  expect(ready).toEqual({ status: "ready", targetId: "archive" });
+  expect(ready).toEqual({
+    originFocus: null,
+    status: "ready",
+    targetId: "archive",
+  });
 
   // Navigating back to root before archive consumed focus MUST clear to idle.
   const returnedToOrigin = transitionExplorerAutoFocus(ready, {

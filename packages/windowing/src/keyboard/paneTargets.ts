@@ -113,23 +113,30 @@ export function findActiveRovingItem(
   return null;
 }
 
+function findVisiblePrimaryComposites(pane: HTMLElement): HTMLElement[] {
+  const hostDialog = pane.closest('[role="dialog"], [role="alertdialog"]');
+  const primaries = pane.querySelectorAll<HTMLElement>(
+    `[${KEYBOARD_PANE_PRIMARY_ATTR}="true"]`,
+  );
+  const results: HTMLElement[] = [];
+  for (const primary of primaries) {
+    if (
+      !isHiddenOrInert(primary) &&
+      primary.closest('[role="dialog"], [role="alertdialog"]') === hostDialog
+    ) {
+      results.push(primary);
+    }
+  }
+  return results;
+}
+
 /**
  * Focus the preferred interactive control inside a pane: its marked primary
  * composite (e.g. a folder's item list or table), else its first tabbable
  * control, else the pane container itself when programmatically focusable.
  */
 export function focusPaneTarget(pane: HTMLElement): boolean {
-  const hostDialog = pane.closest('[role="dialog"], [role="alertdialog"]');
-  const primaries = pane.querySelectorAll<HTMLElement>(
-    `[${KEYBOARD_PANE_PRIMARY_ATTR}="true"]`,
-  );
-  for (const primary of primaries) {
-    if (
-      isHiddenOrInert(primary) ||
-      primary.closest('[role="dialog"], [role="alertdialog"]') !== hostDialog
-    ) {
-      continue;
-    }
+  for (const primary of findVisiblePrimaryComposites(pane)) {
     const activeItem = findActiveRovingItem(primary);
     if (activeItem) {
       activeItem.focus();
@@ -160,6 +167,10 @@ export function focusPaneTarget(pane: HTMLElement): boolean {
   }
 
   return false;
+}
+
+export function hasVisiblePrimaryComposite(pane: HTMLElement): boolean {
+  return findVisiblePrimaryComposites(pane).length > 0;
 }
 
 export function findVisiblePane(

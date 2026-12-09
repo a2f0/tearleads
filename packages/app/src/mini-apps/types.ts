@@ -3,6 +3,7 @@ import type {
   OpenMiniAppRequest as LauncherOpenMiniAppRequest,
 } from "@tearleads/windowing";
 import type { ContactsMiniAppMessage } from "./contacts/messages";
+import type { ExplorerMiniAppMessage } from "./explorer/messages";
 import type { OrgManagerMiniAppMessage } from "./org-manager/messages";
 import type { SearchMiniAppMessage } from "./search/messages";
 
@@ -43,6 +44,7 @@ export interface MiniAppWindowPosition {
 // Each mini-app owns the messages it accepts; the bus carries their union.
 export type MiniAppMessage =
   | ContactsMiniAppMessage
+  | ExplorerMiniAppMessage
   | OrgManagerMiniAppMessage
   | SearchMiniAppMessage;
 

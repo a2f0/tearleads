@@ -25,19 +25,84 @@ interface MiniAppMessageEnvelope {
 }
 
 interface MiniAppBusActions {
-  // Claims a pending message for delivery. Returns true exactly once per
-  // message, so two subscribers of the same app (or an effect React runs
-  // twice) never both handle it.
-  claimMiniAppMessage: (sequence: number) => boolean;
   openMiniApp: (request: OpenMiniAppRequest) => void;
   sendMiniAppMessage: (message: MiniAppMessage) => void;
 }
 
-interface MiniAppBusMessages {
-  // Undelivered messages in send order. A message waits here until a
-  // subscriber of its app claims it, so a burst of sends, or a send to an app
-  // whose window has not mounted yet, loses nothing.
-  pendingMessages: ReadonlyArray<MiniAppMessageEnvelope>;
+interface MiniAppBusStore {
+  // Claims a pending message for delivery. Returns true exactly once per
+  // message, so two subscribers of the same app (or an effect React runs
+  // twice) never both handle it.
+  claim: (appId: MiniAppId, sequence: number) => boolean;
+  enqueue: (message: MiniAppMessage, windowId: string | null) => void;
+  getPending: (appId: MiniAppId) => ReadonlyArray<MiniAppMessageEnvelope>;
+  subscribe: (appId: MiniAppId, listener: () => void) => () => void;
+}
+
+const EMPTY_MESSAGES: ReadonlyArray<MiniAppMessageEnvelope> = [];
+
+function createMiniAppBusStore(): MiniAppBusStore {
+  let sequence = 0;
+  const pendingByApp = new Map<
+    MiniAppId,
+    ReadonlyArray<MiniAppMessageEnvelope>
+  >();
+  const listenersByApp = new Map<MiniAppId, Set<() => void>>();
+
+  const notify = (appId: MiniAppId) => {
+    const listeners = listenersByApp.get(appId);
+    if (!listeners) {
+      return;
+    }
+    for (const listener of listeners) {
+      listener();
+    }
+  };
+
+  return {
+    claim(appId, targetSequence) {
+      const current = pendingByApp.get(appId);
+      if (!current?.some((envelope) => envelope.sequence === targetSequence)) {
+        return false;
+      }
+      const next = current.filter(
+        (envelope) => envelope.sequence !== targetSequence,
+      );
+      if (next.length === 0) {
+        pendingByApp.delete(appId);
+      } else {
+        pendingByApp.set(appId, next);
+      }
+      notify(appId);
+      return true;
+    },
+    enqueue(message, windowId) {
+      sequence += 1;
+      const current = pendingByApp.get(message.appId) ?? EMPTY_MESSAGES;
+      pendingByApp.set(message.appId, [
+        ...current,
+        { message, sequence, windowId },
+      ]);
+      notify(message.appId);
+    },
+    getPending(appId) {
+      return pendingByApp.get(appId) ?? EMPTY_MESSAGES;
+    },
+    subscribe(appId, listener) {
+      let listeners = listenersByApp.get(appId);
+      if (!listeners) {
+        listeners = new Set();
+        listenersByApp.set(appId, listeners);
+      }
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+        if (listeners.size === 0) {
+          listenersByApp.delete(appId);
+        }
+      };
+    },
+  };
 }
 
 function isMiniAppMessageFor<AppId extends MiniAppId>(
@@ -48,18 +113,7 @@ function isMiniAppMessageFor<AppId extends MiniAppId>(
 }
 
 const MiniAppBusActionsContext = createContext<MiniAppBusActions | null>(null);
-const MiniAppBusMessagesContext = createContext<MiniAppBusMessages | null>(
-  null,
-);
-
-function useMiniAppBusMessages() {
-  const context = useContext(MiniAppBusMessagesContext);
-  if (!context) {
-    throw new Error("useMiniAppBusMessages requires MiniAppBusProvider");
-  }
-
-  return context;
-}
+const MiniAppBusStoreContext = createContext<MiniAppBusStore | null>(null);
 
 export function useMiniAppBusActions() {
   const context = useContext(MiniAppBusActionsContext);
@@ -70,78 +124,111 @@ export function useMiniAppBusActions() {
   return context;
 }
 
-export function useMiniAppMessage<AppId extends MiniAppId>(
+function usePendingMiniAppMessages(
+  store: MiniAppBusStore | null,
+  appId: MiniAppId,
+): ReadonlyArray<MiniAppMessageEnvelope> {
+  const current = store ? store.getPending(appId) : EMPTY_MESSAGES;
+  const [, setSnapshot] = useState(current);
+
+  useEffect(() => {
+    if (!store) {
+      return undefined;
+    }
+    const sync = () => {
+      setSnapshot(store.getPending(appId));
+    };
+    const unsubscribe = store.subscribe(appId, sync);
+    sync();
+    return unsubscribe;
+  }, [appId, store]);
+
+  return current;
+}
+
+function useClaimMiniAppMessages<AppId extends MiniAppId>(
   appId: AppId,
+  store: MiniAppBusStore | null,
   onMessage: (message: Extract<MiniAppMessage, { appId: AppId }>) => void,
 ) {
-  const { claimMiniAppMessage } = useMiniAppBusActions();
-  const { pendingMessages } = useMiniAppBusMessages();
+  const pendingMessages = usePendingMiniAppMessages(store, appId);
   const hostWindowId = useMiniAppWindowRouteSegments(appId)?.windowId ?? null;
 
   useEffect(() => {
+    if (!store || pendingMessages.length === 0) {
+      return;
+    }
     for (const { message, sequence, windowId } of pendingMessages) {
       if (
         isMiniAppMessageFor(message, appId) &&
         (windowId === null || windowId === hostWindowId) &&
-        claimMiniAppMessage(sequence)
+        store.claim(appId, sequence)
       ) {
         onMessage(message);
       }
     }
-  }, [appId, claimMiniAppMessage, hostWindowId, onMessage, pendingMessages]);
+  }, [appId, hostWindowId, onMessage, pendingMessages, store]);
+}
+
+export function useMiniAppMessage<AppId extends MiniAppId>(
+  appId: AppId,
+  onMessage: (message: Extract<MiniAppMessage, { appId: AppId }>) => void,
+) {
+  const store = useContext(MiniAppBusStoreContext);
+  if (!store) {
+    throw new Error("useMiniAppMessage requires MiniAppBusProvider");
+  }
+  useClaimMiniAppMessages(appId, store, onMessage);
+}
+
+/**
+ * Like `useMiniAppMessage`, but silently no-ops when rendered outside a
+ * `MiniAppBusProvider` (for example in isolated unit tests).
+ */
+export function useOptionalMiniAppMessage<AppId extends MiniAppId>(
+  appId: AppId,
+  onMessage: (message: Extract<MiniAppMessage, { appId: AppId }>) => void,
+) {
+  const store = useContext(MiniAppBusStoreContext);
+  useClaimMiniAppMessages(appId, store, onMessage);
+}
+
+/**
+ * True when an undelivered bus message matching `appId` (and optional
+ * `predicate`) is queued for this host window or any subscriber of `appId`.
+ * Subscribes only to `appId`'s queue so traffic for other apps does not
+ * re-render this component.
+ */
+export function useHasPendingMiniAppMessage<AppId extends MiniAppId>(
+  appId: AppId,
+  predicate?: (message: Extract<MiniAppMessage, { appId: AppId }>) => boolean,
+): boolean {
+  const store = useContext(MiniAppBusStoreContext);
+  const pendingMessages = usePendingMiniAppMessages(store, appId);
+  const hostWindowId = useMiniAppWindowRouteSegments(appId)?.windowId ?? null;
+  if (!store || pendingMessages.length === 0) {
+    return false;
+  }
+  return pendingMessages.some(
+    ({ message, windowId }) =>
+      isMiniAppMessageFor(message, appId) &&
+      (windowId === null || windowId === hostWindowId) &&
+      (predicate ? predicate(message) : true),
+  );
 }
 
 export function MiniAppBusProvider({ children }: PropsWithChildren) {
   const appNavigation = useAppNavigationActions();
-  const sequenceRef = useRef(0);
-  // Claims are recorded synchronously, ahead of the state update that drops
-  // the message, because every subscriber's effect in one commit sees the same
-  // pending snapshot. A delivered sequence leaves the snapshot on the next
-  // render and is never claimed again, so its entry can be dropped then.
-  const claimedRef = useRef(new Set<number>());
-  const [pendingMessages, setPendingMessages] = useState<
-    ReadonlyArray<MiniAppMessageEnvelope>
-  >([]);
+  const storeRef = useRef<MiniAppBusStore | null>(null);
+  if (!storeRef.current) {
+    storeRef.current = createMiniAppBusStore();
+  }
+  const store = storeRef.current;
 
-  const enqueueMessage = useCallback(
-    (message: MiniAppMessage, windowId: string | null) => {
-      const sequence = sequenceRef.current + 1;
-      sequenceRef.current = sequence;
-      setPendingMessages((current) => [
-        ...current,
-        { message, sequence, windowId },
-      ]);
-    },
-    [],
-  );
   const sendMiniAppMessage = useCallback(
-    (message: MiniAppMessage) => enqueueMessage(message, null),
-    [enqueueMessage],
+    (message: MiniAppMessage) => store.enqueue(message, null),
+    [store],
   );
-
-  // Runs after every subscriber effect of the commit that rendered this
-  // snapshot, so a sequence missing from it can no longer be offered.
-  useEffect(() => {
-    const pending = new Set(
-      pendingMessages.map((envelope) => envelope.sequence),
-    );
-    for (const sequence of claimedRef.current) {
-      if (!pending.has(sequence)) {
-        claimedRef.current.delete(sequence);
-      }
-    }
-  }, [pendingMessages]);
-
-  const claimMiniAppMessage = useCallback((sequence: number) => {
-    if (claimedRef.current.has(sequence)) {
-      return false;
-    }
-    claimedRef.current.add(sequence);
-    setPendingMessages((current) =>
-      current.filter((envelope) => envelope.sequence !== sequence),
-    );
-    return true;
-  }, []);
 
   const openMiniApp = useCallback(
     ({
@@ -159,27 +246,25 @@ export function MiniAppBusProvider({ children }: PropsWithChildren) {
       });
 
       if (message) {
-        enqueueMessage(message, windowId);
+        store.enqueue(message, windowId);
       }
     },
-    [appNavigation, enqueueMessage],
+    [appNavigation, store],
   );
 
   const actions = useMemo(
     () => ({
-      claimMiniAppMessage,
       openMiniApp,
       sendMiniAppMessage,
     }),
-    [claimMiniAppMessage, openMiniApp, sendMiniAppMessage],
+    [openMiniApp, sendMiniAppMessage],
   );
-  const messages = useMemo(() => ({ pendingMessages }), [pendingMessages]);
 
   return (
     <MiniAppBusActionsContext.Provider value={actions}>
-      <MiniAppBusMessagesContext.Provider value={messages}>
+      <MiniAppBusStoreContext.Provider value={store}>
         {children}
-      </MiniAppBusMessagesContext.Provider>
+      </MiniAppBusStoreContext.Provider>
     </MiniAppBusActionsContext.Provider>
   );
 }

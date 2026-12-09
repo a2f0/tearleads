@@ -4,9 +4,22 @@ import type {
   ContainerItemSortKey,
   ContainerNode,
 } from "@tearleads/client-sdk";
-import { type DragEvent, type MouseEvent, useEffect } from "react";
+import {
+  KEYBOARD_PANE_ATTR,
+  KEYBOARD_PANE_HOST_ATTR,
+} from "@tearleads/windowing";
+import {
+  type DragEvent,
+  type MouseEvent,
+  useEffect,
+  useEffectEvent,
+} from "react";
 import type { AvatarUrlById } from "../../../../document-types/shared/avatar/useAvatarUrls";
 import { explorerDocumentRouteContainerId } from "../../../../stores/explorer/orphanedDocuments";
+import {
+  isElementHidden,
+  waitForHostFocus,
+} from "../../../shared/hostFocusWait";
 import { isFocusInPopup } from "../../../shared/popupFocus";
 import type { ExplorerContextMenuTarget } from "../../context-menu/ExplorerContextMenu";
 
@@ -32,8 +45,9 @@ export interface ExplorerItemListProps {
   handleDrop: (event: DragEvent<HTMLElement>) => void;
   isImporting: boolean;
   isLoading: boolean;
+  listAutoFocusOriginFocus?: Element | null | undefined;
   onFocusSearch?: (() => boolean) | undefined;
-  onKeyboardOpenContainer?: ((containerId: string) => void) | undefined;
+  onOpenContainer?: ((containerId: string) => void) | undefined;
   online: boolean;
   onBlankContextMenu:
     | ((event: MouseEvent<HTMLElement>, containerId: string) => void)
@@ -65,11 +79,12 @@ export interface ExplorerItemListProps {
 export function openExplorerItem(
   ctx: Pick<
     ExplorerItemListProps,
-    "selectDocumentProjection" | "setSelectedId"
+    "onOpenContainer" | "selectDocumentProjection" | "setSelectedId"
   > & { row: ContainerItemRow },
 ): void {
   const { row } = ctx;
   if (row.itemKind === "container") {
+    ctx.onOpenContainer?.(row.id);
     ctx.setSelectedId(row.id);
     return;
   }
@@ -178,10 +193,13 @@ export function getExplorerItemListFrameHandlers(
   };
 }
 
-function shouldAbortExplorerAutoFocus(
-  frame: HTMLElement | null | undefined,
-): boolean {
-  const doc = frame?.ownerDocument ?? document;
+function shouldAbortExplorerAutoFocus(params: {
+  anchor: HTMLElement | null | undefined;
+  host: HTMLElement | null;
+  originFocus: Element | null;
+}): boolean {
+  const { anchor, host, originFocus } = params;
+  const doc = anchor?.ownerDocument ?? document;
   const active = doc.activeElement;
   if (!(active instanceof HTMLElement) || active === doc.body) {
     return false;
@@ -189,21 +207,31 @@ function shouldAbortExplorerAutoFocus(
   if (isFocusInPopup(doc)) {
     return true;
   }
-  const contentPane = frame?.closest('[data-keyboard-pane="content"]') ?? null;
+  // Allow moving focus from Explorer's newly focused window root or from the
+  // element that initiated the navigation (such as a Search result in another
+  // window, or a sidebar item before a right-pane mouse click on Safari).
+  if (active === host || (originFocus !== null && active === originFocus)) {
+    return false;
+  }
+  const contentPane =
+    anchor?.closest(`[${KEYBOARD_PANE_ATTR}="content"]`) ?? null;
   return contentPane !== null && !contentPane.contains(active);
 }
 
 /**
- * One-shot focus handoff when the user drills into a subfolder via Enter/Space
- * from the right pane: waits until loading completes, consumes the request, and
- * focuses the first item (or the scroll frame when empty) unless focus moved to
- * a dialog, popup menu, or another pane while loading.
+ * One-shot focus handoff when opening a folder from the content pane (by mouse
+ * or keyboard) or from another mini-app over the bus: waits until loading
+ * completes (and a newly opened window finishes laying out), consumes the
+ * request, and focuses the first item (or the scroll frame when empty) unless
+ * focus moved to a dialog, popup menu, or another pane while loading.
  */
 export function useExplorerItemAutoFocus(params: {
   focusIndex: (index: number) => void;
   frame: HTMLElement | null | undefined;
+  getContainerNode?: (() => HTMLElement | null) | undefined;
   isLoading: boolean;
   onAutoFocusListConsumed?: (() => void) | undefined;
+  originFocus?: Element | null | undefined;
   rowCount: number;
   rowOffset: number;
   shouldAutoFocusList?: boolean | undefined;
@@ -211,32 +239,57 @@ export function useExplorerItemAutoFocus(params: {
   const {
     focusIndex,
     frame,
+    getContainerNode,
     isLoading,
     onAutoFocusListConsumed,
+    originFocus = null,
     rowCount,
     rowOffset,
     shouldAutoFocusList,
   } = params;
-  useEffect(() => {
-    if (!shouldAutoFocusList || isLoading) {
-      return;
-    }
-    onAutoFocusListConsumed?.();
-    if (shouldAbortExplorerAutoFocus(frame)) {
-      return;
-    }
+  const consume = useEffectEvent(() => onAutoFocusListConsumed?.());
+  const focusList = useEffectEvent((anchor: HTMLElement | null) => {
     if (rowCount > 0) {
       focusIndex(rowOffset);
     } else {
-      frame?.focus({ preventScroll: true });
+      const fallbackFrame =
+        frame ?? anchor?.closest<HTMLElement>("[tabindex]") ?? null;
+      fallbackFrame?.focus({ preventScroll: true });
     }
-  }, [
-    focusIndex,
-    frame,
-    isLoading,
-    onAutoFocusListConsumed,
-    rowCount,
-    rowOffset,
-    shouldAutoFocusList,
-  ]);
+  });
+
+  useEffect(() => {
+    if (!shouldAutoFocusList || isLoading) {
+      return undefined;
+    }
+    const anchor = frame ?? getContainerNode?.() ?? null;
+    const host =
+      anchor?.closest<HTMLElement>(`[${KEYBOARD_PANE_HOST_ATTR}="true"]`) ??
+      null;
+
+    // A newly opened window lays out while `visibility: hidden`, and browsers
+    // ignore focus moved into hidden subtrees. Wait for the window to take
+    // focus once shown.
+    if (host && isElementHidden(host)) {
+      if (!host.hasAttribute("tabindex")) {
+        consume();
+        return undefined;
+      }
+      return waitForHostFocus(host, {
+        onFocus: () => {
+          if (!isFocusInPopup(host.ownerDocument)) {
+            focusList(anchor);
+          }
+        },
+        onSettled: consume,
+      });
+    }
+
+    consume();
+    if (shouldAbortExplorerAutoFocus({ anchor, host, originFocus })) {
+      return undefined;
+    }
+    focusList(anchor);
+    return undefined;
+  }, [frame, getContainerNode, isLoading, originFocus, shouldAutoFocusList]);
 }

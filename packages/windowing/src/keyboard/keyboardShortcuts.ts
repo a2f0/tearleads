@@ -98,7 +98,7 @@ export const WINDOWING_PANE_SHORTCUT_SECTION: KeyboardShortcutSection = {
   shortcuts: [
     {
       chords: [["Tab"], ["Shift", "Tab"]],
-      description: "Move between sidebar and content",
+      description: "Toggle between sidebar and content",
       id: "pane-tab",
     },
     {

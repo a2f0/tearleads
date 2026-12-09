@@ -259,33 +259,38 @@ function useFavoritesActions(params: {
     setRefreshState({ forRefresh: refreshContainers, inFlight: false });
   }, [refreshContainers]);
 
-  const openItem = useCallback(
-    (row: ContainerItemRow) => {
-      openMiniApp(
-        row.itemKind === "container"
-          ? { appId: "explorer", pathSegments: ["items", row.id] }
-          : {
-              appId: "explorer",
-              pathSegments: [
-                "containers",
-                explorerDocumentRouteContainerId(row.containerId),
-                "documents",
-                row.localId,
-              ],
-            },
-      );
-    },
-    [openMiniApp],
-  );
-
   const openContainingFolder = useCallback(
     (containerId: string) => {
       openMiniApp({
         appId: "explorer",
+        message: {
+          appId: "explorer",
+          containerId,
+          type: "focus-container-contents",
+        },
         pathSegments: ["items", containerId],
       });
     },
     [openMiniApp],
+  );
+
+  const openItem = useCallback(
+    (row: ContainerItemRow) => {
+      if (row.itemKind === "container") {
+        openContainingFolder(row.id);
+        return;
+      }
+      openMiniApp({
+        appId: "explorer",
+        pathSegments: [
+          "containers",
+          explorerDocumentRouteContainerId(row.containerId),
+          "documents",
+          row.localId,
+        ],
+      });
+    },
+    [openContainingFolder, openMiniApp],
   );
 
   const openExplorer = useCallback(() => {

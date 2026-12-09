@@ -109,7 +109,7 @@ test("portaled Menu inside a window isolates F6, Tab, and Alt+ArrowLeft from pan
   expect(onBack).not.toHaveBeenCalled();
 });
 
-test("Tab and Shift+Tab skip sibling composite headers marked with data-keyboard-composite-header", async () => {
+test("two-pane grid Tab toggles between sidebar and tile while Alt+ArrowUp reaches grid header", async () => {
   function GridWindowHarness() {
     const { create } = useWindowActions();
     useEffect(() => {
@@ -181,21 +181,33 @@ test("Tab and Shift+Tab skip sibling composite headers marked with data-keyboard
   expect(fireEvent.keyDown(folderA, { key: "Tab" })).toBe(false);
   expect(document.activeElement).toBe(tile1);
 
-  // Shift+Tab from Tile 1 skips the sibling grid sort header straight to Search.
-  expect(fireEvent.keyDown(tile1, { key: "Tab", shiftKey: true })).toBe(false);
-  expect(document.activeElement).toBe(search);
+  // Tab and Shift+Tab from primary Tile 1 toggle straight back to Folder A.
+  expect(fireEvent.keyDown(tile1, { key: "Tab" })).toBe(false);
+  expect(document.activeElement).toBe(folderA);
 
-  // Tab from Search skips the sibling grid sort header straight back to Tile 1.
+  tile1.focus();
+  expect(fireEvent.keyDown(tile1, { key: "Tab", shiftKey: true })).toBe(false);
+  expect(document.activeElement).toBe(folderA);
+
+  // Outside the primary grid, Search keeps normal content Tab flow: forward Tab
+  // skips grid header chrome straight to Tile 1 and Shift+Tab returns to Folder A.
+  search.focus();
   expect(fireEvent.keyDown(search, { key: "Tab" })).toBe(false);
   expect(document.activeElement).toBe(tile1);
 
-  // Alt+ArrowUp reaches the skipped grid header sort button, and Escape returns
-  // focus back to Tile 1.
+  search.focus();
+  expect(fireEvent.keyDown(search, { key: "Tab", shiftKey: true })).toBe(false);
+  expect(document.activeElement).toBe(folderA);
+
+  // Alt+ArrowUp reaches the skipped grid header sort button, Tab stays native
+  // inside header chrome, and Escape returns focus back to Tile 1.
+  tile1.focus();
   const sortButton = view.getByRole("button", { name: "Sort: Name" });
   expect(fireEvent.keyDown(tile1, { altKey: true, key: "ArrowUp" })).toBe(
     false,
   );
   expect(document.activeElement).toBe(sortButton);
+  expect(fireEvent.keyDown(sortButton, { key: "Tab" })).toBe(true);
 
   expect(fireEvent.keyDown(sortButton, { key: "Escape" })).toBe(false);
   expect(document.activeElement).toBe(tile1);
@@ -222,33 +234,11 @@ test("Tab and Shift+Tab skip sibling composite headers marked with data-keyboard
   expect(document.activeElement).toBe(folderA);
 });
 
-test("pointer-focused row kebabs and empty table frames preserve preceding controls and skip thead", async () => {
+test("single-pane pointer-focused row kebabs and empty table frames preserve preceding controls and skip thead", async () => {
   function EdgeFocusHarness() {
     const { create } = useWindowActions();
     useEffect(() => {
       function EdgeApp() {
-        const { setSidebar } = useWindowSidebar();
-        const sidebar = useMemo(
-          () => (
-            <div
-              {...{
-                [KEYBOARD_COMPOSITE_ATTR]: "true",
-                [KEYBOARD_PANE_PRIMARY_ATTR]: "true",
-              }}
-            >
-              <button
-                {...{ [KEYBOARD_ITEM_ATTR]: "side-1" }}
-                tabIndex={0}
-                type="button"
-              >
-                Side 1
-              </button>
-            </div>
-          ),
-          [],
-        );
-        useRegisteredWindowSidebar({ setSidebar, sidebar });
-
         return (
           <div>
             <input aria-label="Leading filter" type="search" />
@@ -327,7 +317,7 @@ test("pointer-focused row kebabs and empty table frames preserve preceding contr
   expect(document.activeElement).toBe(afterEmpty);
 });
 
-test("RoutedPane supports Tab/F6 pane navigation, Alt+ArrowLeft back, and non-trapping forward Tab", async () => {
+test("RoutedPane Tab toggles between sidebar and content panes while F6 and Alt+ArrowLeft work", async () => {
   const restoreTablet = forceTabletRoutedTier();
   const onBack = mock(() => {});
   let view: ReturnType<typeof renderRoutedPane> | undefined;
@@ -411,8 +401,14 @@ test("RoutedPane supports Tab/F6 pane navigation, Alt+ArrowLeft back, and non-tr
     ).toBe(false);
     expect(onBack).toHaveBeenCalledTimes(1);
 
-    // Forward Tab from the end of content does NOT trap focus away from footer/taskbar.
-    expect(fireEvent.keyDown(itemButton, { key: "Tab" })).toBe(true);
+    // Forward Tab from content toggles directly back to sidebar (and Shift+Tab
+    // from sidebar toggles directly back to content).
+    expect(fireEvent.keyDown(itemButton, { key: "Tab" })).toBe(false);
+    expect(document.activeElement).toBe(sideButton);
+    expect(fireEvent.keyDown(sideButton, { key: "Tab", shiftKey: true })).toBe(
+      false,
+    );
+    expect(document.activeElement).toBe(itemButton);
   } finally {
     view?.unmount();
     restoreTablet();

@@ -278,6 +278,7 @@ export function useKeyboardGridNavigation<TItem>(
     activeKey,
     containerProps,
     focusIndex: focus.focusIndex,
+    getContainerNode: focus.getContainerNode,
     getItemProps,
     setContainerNode: focus.setContainerNode,
   };
