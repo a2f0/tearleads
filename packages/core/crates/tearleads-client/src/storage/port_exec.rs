@@ -82,84 +82,92 @@ pub(super) fn prefix_exclusive_upper_bound(prefix: &str) -> Option<String> {
     None
 }
 
+fn convert_rows_to_columnar(result: crate::ports::SqlQueryResult) -> SqlBatchQueryResult {
+    let mut column_names: Vec<String> = Vec::new();
+    let mut rows: Vec<Vec<SqlValue>> = Vec::with_capacity(result.rows.len());
+    for row in result.rows {
+        if column_names.is_empty() {
+            column_names = row.columns.keys().cloned().collect();
+        }
+        let values = column_names
+            .iter()
+            .map(|col| row.columns.get(col).cloned().unwrap_or(SqlValue::Null))
+            .collect();
+        rows.push(values);
+    }
+    SqlBatchQueryResult {
+        column_names,
+        rows,
+        rows_affected: result.rows_affected,
+    }
+}
+
 pub(super) fn execute_batch_on_storage_port<S: StoragePort>(
     storage: &mut S,
     batch: &SqlBatchRequest,
 ) -> SqlBatchOutcome {
-    let mut flat_queries = Vec::new();
-    let mut group_sizes = Vec::with_capacity(batch.queries.len());
-
-    for query in &batch.queries {
-        if query.batch_bindings.is_empty() {
-            flat_queries.push(SqlQuery {
-                sql: query.sql.clone(),
-                bindings: query.bindings.clone(),
-            });
-            group_sizes.push(1_usize);
-        } else {
-            for row in &query.batch_bindings {
-                flat_queries.push(SqlQuery {
-                    sql: query.sql.clone(),
-                    bindings: row.clone(),
-                });
-            }
-            group_sizes.push(query.batch_bindings.len());
-        }
-    }
-
-    let flat_result = if batch.transactional {
-        storage.exec_batch(&flat_queries)
-    } else {
-        let mut results = Vec::with_capacity(flat_queries.len());
-        let mut error = None;
-        for query in &flat_queries {
-            match storage.exec(query) {
-                Ok(res) => results.push(res),
-                Err(err) => {
-                    error = Some(err);
-                    break;
+    let exec_queries =
+        |storage: &mut S| -> Result<Vec<SqlBatchQueryResult>, crate::ports::PortError> {
+            let mut results = Vec::with_capacity(batch.queries.len());
+            for query in &batch.queries {
+                if query.batch_bindings.is_empty() {
+                    let res = storage.exec(&SqlQuery {
+                        sql: query.sql.clone(),
+                        bindings: query.bindings.clone(),
+                    })?;
+                    results.push(convert_rows_to_columnar(res));
+                } else {
+                    let rows_affected = storage.exec_many(&query.sql, &query.batch_bindings)?;
+                    results.push(SqlBatchQueryResult {
+                        column_names: Vec::new(),
+                        rows: Vec::new(),
+                        rows_affected,
+                    });
                 }
             }
+            Ok(results)
+        };
+
+    let batch_result = if batch.transactional {
+        let begin = SqlQuery {
+            sql: "BEGIN".to_owned(),
+            bindings: Vec::new(),
+        };
+        let commit = SqlQuery {
+            sql: "COMMIT".to_owned(),
+            bindings: Vec::new(),
+        };
+        let rollback = SqlQuery {
+            sql: "ROLLBACK".to_owned(),
+            bindings: Vec::new(),
+        };
+        match storage.exec(&begin) {
+            Err(err) => Err(err),
+            Ok(_) => match exec_queries(storage) {
+                Ok(results) => match storage.exec(&commit) {
+                    Ok(_) => Ok(results),
+                    Err(err) => {
+                        let _ = storage.exec(&rollback);
+                        Err(err)
+                    }
+                },
+                Err(err) => {
+                    let _ = storage.exec(&rollback);
+                    Err(err)
+                }
+            },
         }
-        error.map_or(Ok(results), Err)
+    } else {
+        exec_queries(storage)
     };
 
-    match flat_result {
-        Ok(flat_results) => {
-            let mut results = Vec::with_capacity(group_sizes.len());
-            let mut cursor = flat_results.into_iter();
-            for group_size in group_sizes {
-                let mut total_affected = 0_u64;
-                let mut column_names: Vec<String> = Vec::new();
-                let mut rows: Vec<Vec<SqlValue>> = Vec::new();
-                for _ in 0..group_size {
-                    if let Some(res) = cursor.next() {
-                        total_affected = total_affected.saturating_add(res.rows_affected);
-                        for row in res.rows {
-                            if column_names.is_empty() {
-                                column_names = row.columns.keys().cloned().collect();
-                            }
-                            let values = column_names
-                                .iter()
-                                .map(|col| row.columns.get(col).cloned().unwrap_or(SqlValue::Null))
-                                .collect();
-                            rows.push(values);
-                        }
-                    }
-                }
-                results.push(SqlBatchQueryResult {
-                    column_names,
-                    rows,
-                    rows_affected: total_affected,
-                });
-            }
-            SqlBatchOutcome {
-                batch_id: batch.batch_id,
-                ok: true,
-                results,
-                error_message: String::new(),
-            }
-        }
+    match batch_result {
+        Ok(results) => SqlBatchOutcome {
+            batch_id: batch.batch_id,
+            ok: true,
+            results,
+            error_message: String::new(),
+        },
         Err(err) => SqlBatchOutcome {
             batch_id: batch.batch_id,
             ok: false,

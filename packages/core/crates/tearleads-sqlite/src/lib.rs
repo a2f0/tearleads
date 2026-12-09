@@ -9,6 +9,10 @@ mod ffi;
 mod guard;
 #[cfg(not(target_arch = "wasm32"))]
 mod json_exec;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod migration_tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod schema_tests;
 #[cfg(not(target_arch = "wasm32"))]
 mod storage_port;
 #[cfg(all(test, not(target_arch = "wasm32")))]

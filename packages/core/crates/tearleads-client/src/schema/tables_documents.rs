@@ -1,0 +1,265 @@
+//! Canonical SQLite tables for documents, update history, discovery evidence, sync verdicts, Loro windows, and placement/reclaim queues.
+
+use super::{TableCategory, TableDefinition, TableKind};
+
+pub(super) const DOCUMENT_CORE_TABLES: &[TableDefinition] = &[
+    TableDefinition {
+        name: "document_discovery_heads",
+        kind: TableKind::Table,
+        category: TableCategory::ClientSdk,
+        create_sql: r#"CREATE TABLE IF NOT EXISTS "document_discovery_heads" (
+  "document_id" TEXT NOT NULL,
+  "organization_id" TEXT NOT NULL,
+  "manifest_hash" TEXT NOT NULL,
+  "access_epoch" INTEGER NOT NULL,
+  "links_json" TEXT NOT NULL,
+  PRIMARY KEY ("document_id", "organization_id")
+)"#,
+        indexes: &[],
+        required_columns: &["organization_id"],
+    },
+    TableDefinition {
+        name: "document_discovery_sequence",
+        kind: TableKind::Table,
+        category: TableCategory::ClientSdk,
+        create_sql: r#"CREATE TABLE IF NOT EXISTS "document_discovery_sequence" (
+  "id" TEXT NOT NULL PRIMARY KEY,
+  "generation" INTEGER NOT NULL,
+  "invalidated_through" INTEGER NOT NULL DEFAULT 0
+)"#,
+        indexes: &[],
+        required_columns: &[],
+    },
+    TableDefinition {
+        name: "document_history_checkpoints",
+        kind: TableKind::Table,
+        category: TableCategory::ClientSdk,
+        create_sql: r#"CREATE TABLE IF NOT EXISTS "document_history_checkpoints" (
+  "app_kind" TEXT NOT NULL,
+  "local_id" TEXT NOT NULL,
+  "snapshot" TEXT NOT NULL,
+  "end_version_vector" TEXT NOT NULL,
+  "revision" TEXT NOT NULL,
+  "updated_at" TEXT NOT NULL,
+  PRIMARY KEY ("app_kind", "local_id")
+)"#,
+        indexes: &[],
+        required_columns: &[],
+    },
+    TableDefinition {
+        name: "document_history_updates",
+        kind: TableKind::Table,
+        category: TableCategory::ClientSdk,
+        create_sql: r#"CREATE TABLE IF NOT EXISTS "document_history_updates" (
+  "id" TEXT PRIMARY KEY,
+  "app_kind" TEXT NOT NULL,
+  "local_id" TEXT NOT NULL,
+  "update_data" TEXT NOT NULL,
+  "origin" TEXT NOT NULL,
+  "created_at" TEXT NOT NULL,
+  "update_id" TEXT,
+  "partial_start_version_vector" TEXT,
+  "partial_end_version_vector" TEXT,
+  "rekey_count" INTEGER NOT NULL DEFAULT 0
+)"#,
+        indexes: &[
+            r#"CREATE INDEX IF NOT EXISTS "document_history_updates_scope_created_idx" ON "document_history_updates" ("app_kind", "local_id", "created_at")"#,
+            r#"CREATE UNIQUE INDEX IF NOT EXISTS "document_history_updates_update_id_idx" ON "document_history_updates" ("update_id") WHERE "update_id" IS NOT NULL"#,
+            r#"CREATE INDEX IF NOT EXISTS "document_history_updates_queued_scope_idx" ON "document_history_updates" ("app_kind", "local_id", "created_at") WHERE "update_id" IS NOT NULL"#,
+        ],
+        required_columns: &["update_id"],
+    },
+    TableDefinition {
+        name: "document_intent_link_targets",
+        kind: TableKind::Table,
+        category: TableCategory::ClientSdk,
+        create_sql: r#"CREATE TABLE IF NOT EXISTS "document_intent_link_targets" (
+  "intent_id" TEXT NOT NULL,
+  "operation" TEXT NOT NULL DEFAULT 'link',
+  "container_id" TEXT NOT NULL,
+  PRIMARY KEY ("intent_id", "container_id")
+)"#,
+        indexes: &[],
+        required_columns: &[],
+    },
+    TableDefinition {
+        name: "document_listing_revalidations",
+        kind: TableKind::Table,
+        category: TableCategory::ClientSdk,
+        create_sql: r#"CREATE TABLE IF NOT EXISTS "document_listing_revalidations" (
+  "local_id" TEXT NOT NULL PRIMARY KEY,
+  "document_id" TEXT NOT NULL,
+  "advertised_update_count" INTEGER NOT NULL,
+  "advertised_access_epoch" INTEGER NOT NULL,
+  "revision" TEXT NOT NULL,
+  "requested_at" TEXT NOT NULL
+)"#,
+        indexes: &[],
+        required_columns: &["local_id", "advertised_access_epoch"],
+    },
+    TableDefinition {
+        name: "document_loro_isolation",
+        kind: TableKind::Table,
+        category: TableCategory::ClientSdk,
+        create_sql: r#"CREATE TABLE IF NOT EXISTS "document_loro_isolation" (
+  "app_kind" TEXT NOT NULL,
+  "local_id" TEXT NOT NULL,
+  "document_id" TEXT NOT NULL,
+  "suspects" TEXT NOT NULL,
+  PRIMARY KEY ("app_kind", "local_id")
+)"#,
+        indexes: &[],
+        required_columns: &[],
+    },
+    TableDefinition {
+        name: "document_loro_windows",
+        kind: TableKind::Table,
+        category: TableCategory::ClientSdk,
+        create_sql: r#"CREATE TABLE IF NOT EXISTS "document_loro_windows" (
+  "app_kind" TEXT NOT NULL,
+  "local_id" TEXT NOT NULL,
+  "lifetime_id" TEXT NOT NULL,
+  "window_id" TEXT NOT NULL,
+  "document_id" TEXT NOT NULL,
+  "update_ids" TEXT NOT NULL,
+  "counts" INTEGER NOT NULL,
+  "judge" TEXT NOT NULL,
+  "opened_at" TEXT NOT NULL,
+  "kind" TEXT NOT NULL DEFAULT 'read',
+  PRIMARY KEY ("app_kind", "local_id", "lifetime_id")
+)"#,
+        indexes: &[],
+        required_columns: &["kind"],
+    },
+    TableDefinition {
+        name: "document_orphan_blob_reclaims",
+        kind: TableKind::Table,
+        category: TableCategory::ClientSdk,
+        create_sql: r#"CREATE TABLE IF NOT EXISTS "document_orphan_blob_reclaims" (
+  "storage_key" TEXT NOT NULL PRIMARY KEY
+)"#,
+        indexes: &[],
+        required_columns: &[],
+    },
+    TableDefinition {
+        name: "document_peer_preemptions",
+        kind: TableKind::Table,
+        category: TableCategory::ClientSdk,
+        create_sql: r#"CREATE TABLE IF NOT EXISTS "document_peer_preemptions" (
+  "app_kind" TEXT NOT NULL,
+  "local_id" TEXT NOT NULL,
+  "document_id" TEXT NOT NULL,
+  "update_id" TEXT NOT NULL,
+  "peer_id" TEXT NOT NULL,
+  "writer_user_id" TEXT,
+  "author_fingerprint" TEXT,
+  "noticed_at" TEXT NOT NULL,
+  PRIMARY KEY ("app_kind", "local_id", "update_id")
+)"#,
+        indexes: &[],
+        required_columns: &[],
+    },
+    TableDefinition {
+        name: "document_sync_progress",
+        kind: TableKind::Table,
+        category: TableCategory::ClientSdk,
+        create_sql: r#"CREATE TABLE IF NOT EXISTS "document_sync_progress" (
+  "app_kind" TEXT NOT NULL,
+  "local_id" TEXT NOT NULL,
+  "document_id" TEXT NOT NULL,
+  "through_update_id" TEXT,
+  "through_update_count" INTEGER,
+  "through_version" TEXT,
+  "judge" TEXT,
+  "pull_judge" TEXT,
+  "pull_sent_cursor" TEXT,
+  PRIMARY KEY ("app_kind", "local_id")
+)"#,
+        indexes: &[],
+        required_columns: &["through_update_count"],
+    },
+    TableDefinition {
+        name: "document_void_updates",
+        kind: TableKind::Table,
+        category: TableCategory::ClientSdk,
+        create_sql: r#"CREATE TABLE IF NOT EXISTS "document_void_updates" (
+  "app_kind" TEXT NOT NULL,
+  "local_id" TEXT NOT NULL,
+  "document_id" TEXT NOT NULL,
+  "update_id" TEXT NOT NULL,
+  "stage" TEXT NOT NULL,
+  "message" TEXT NOT NULL,
+  "attempts" INTEGER,
+  "judge" TEXT NOT NULL,
+  "voided_at" TEXT NOT NULL,
+  PRIMARY KEY ("app_kind", "local_id", "update_id")
+)"#,
+        indexes: &[],
+        required_columns: &[],
+    },
+    TableDefinition {
+        name: "documents",
+        kind: TableKind::Table,
+        category: TableCategory::ClientSdk,
+        create_sql: r#"CREATE TABLE IF NOT EXISTS "documents" (
+  "app_kind" TEXT NOT NULL,
+  "local_id" TEXT NOT NULL,
+  "document_id" TEXT,
+  "access_epoch" INTEGER NOT NULL DEFAULT 1,
+  "access_state_hash" TEXT,
+  "effective_access_level" TEXT NOT NULL DEFAULT 'read',
+  "last_commit_lsn" TEXT,
+  "document_manifest_bundle" TEXT,
+  "content_key_bundle" TEXT,
+  "document_kek_targets" TEXT,
+  "pending_base_version" TEXT,
+  "pull_continuation" TEXT,
+  "peer_salt" TEXT,
+  "committed_version" TEXT,
+  "recovery_generation" INTEGER NOT NULL DEFAULT 0,
+  "recovery_document_id" TEXT,
+  "snapshot_end_version" TEXT NOT NULL DEFAULT '',
+  "restored_from_backup" INTEGER NOT NULL DEFAULT 0,
+  "sync_failure_code" TEXT,
+  "sync_failure_message" TEXT,
+  "sync_failure_attempted_at" TEXT,
+  "updated_at" TEXT NOT NULL,
+  PRIMARY KEY ("app_kind", "local_id")
+)"#,
+        indexes: &[
+            r#"CREATE INDEX IF NOT EXISTS "documents_app_document_idx" ON "documents" ("app_kind", "document_id") WHERE "document_id" IS NOT NULL"#,
+            r#"CREATE INDEX IF NOT EXISTS "documents_deferred_tail_idx" ON "documents" ("app_kind", "local_id") WHERE "snapshot_end_version" <> '' AND "pending_base_version" IS NOT "snapshot_end_version""#,
+            r#"CREATE INDEX IF NOT EXISTS "documents_sync_failure_idx" ON "documents" ("app_kind", "local_id") WHERE "sync_failure_message" IS NOT NULL"#,
+        ],
+        required_columns: &[
+            "pull_continuation",
+            "peer_salt",
+            "committed_version",
+            "recovery_generation",
+            "recovery_document_id",
+            "restored_from_backup",
+            "sync_failure_code",
+            "sync_failure_message",
+            "sync_failure_attempted_at",
+        ],
+    },
+    TableDefinition {
+        name: "pending_document_discoveries",
+        kind: TableKind::Table,
+        category: TableCategory::ClientSdk,
+        create_sql: r#"CREATE TABLE IF NOT EXISTS "pending_document_discoveries" (
+  "container_id" TEXT NOT NULL,
+  "document_id" TEXT NOT NULL,
+  "access_epoch" INTEGER NOT NULL,
+  "generation" INTEGER NOT NULL,
+  "input_json" TEXT NOT NULL,
+  "retry_at" INTEGER NOT NULL DEFAULT 0,
+  "attempts" INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY ("container_id", "document_id")
+)"#,
+        indexes: &[
+            r#"CREATE INDEX IF NOT EXISTS "pending_document_discoveries_document_idx" ON "pending_document_discoveries" ("document_id", "container_id")"#,
+        ],
+        required_columns: &[],
+    },
+];

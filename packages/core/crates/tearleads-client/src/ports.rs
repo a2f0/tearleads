@@ -90,6 +90,26 @@ pub trait StoragePort {
     /// on other execution failures.
     fn exec(&mut self, query: &SqlQuery) -> Result<SqlQueryResult, PortError>;
 
+    /// Executes one parameterized SQL statement across multiple binding rows,
+    /// returning the cumulative `rows_affected` count.
+    ///
+    /// Native implementations override this to prepare `sql` once and reuse the
+    /// prepared statement across every binding row via `reset` + `clear_bindings`.
+    ///
+    /// # Errors
+    /// Returns the first statement error encountered while executing the rows.
+    fn exec_many(&mut self, sql: &str, batch_bindings: &[Vec<SqlValue>]) -> Result<u64, PortError> {
+        let mut total_affected = 0_u64;
+        for bindings in batch_bindings {
+            let result = self.exec(&SqlQuery {
+                sql: sql.to_owned(),
+                bindings: bindings.clone(),
+            })?;
+            total_affected = total_affected.saturating_add(result.rows_affected);
+        }
+        Ok(total_affected)
+    }
+
     /// Executes a sequence of statements atomically inside a `BEGIN` / `COMMIT`
     /// transaction, issuing `ROLLBACK` if any statement fails.
     ///
