@@ -1,0 +1,161 @@
+syntax = "proto3";
+
+package tearleads.client.v1;
+
+// Sans-I/O co-located storage session step driver.
+//
+// In browser Dedicated Workers, Rust emits transactional SQL batches that the
+// co-located worker runs synchronously against `sqlite3.wasm` (`opfs-sahpool`)
+// without per-statement `postMessage`, `await`, `TransactionLease`, or WASM
+// host imports. Native hosts run the exact same Rust session logic directly
+// against `tearleads_client::ports::StoragePort` (`NativeSqliteConnection`).
+service ClientStorageSessionService {
+  // Opens a bounded storage session scoped to `scope_key`.
+  rpc OpenStorageSession(OpenStorageSessionRequest) returns (OpenStorageSessionResponse);
+
+  // Begins a coarse domain command on `session_id` and returns the first
+  // Sans-I/O step (`NEED_SQL`, `COMPLETED`, or `FAILED`).
+  rpc BeginStorageCommand(BeginStorageCommandRequest) returns (BeginStorageCommandResponse);
+
+  // Feeds the synchronous SQL batch outcome back into `session_id` and
+  // advances the command state machine until `COMPLETED` or `FAILED`.
+  rpc ResumeStorageCommand(ResumeStorageCommandRequest) returns (ResumeStorageCommandResponse);
+
+  // Closes `session_id` and releases its slot in the bounded session registry.
+  rpc CloseStorageSession(CloseStorageSessionRequest) returns (CloseStorageSessionResponse);
+}
+
+enum StorageStepStatus {
+  STORAGE_STEP_STATUS_UNSPECIFIED = 0;
+  STORAGE_STEP_STATUS_NEED_SQL = 1;
+  STORAGE_STEP_STATUS_COMPLETED = 2;
+  STORAGE_STEP_STATUS_FAILED = 3;
+}
+
+message SqlValueMessage {
+  oneof value {
+    bool is_null = 1;
+    sint64 integer_value = 2;
+    double real_value = 3;
+    string text_value = 4;
+    bytes blob_value = 5;
+  }
+}
+
+message SqlBindRowMessage {
+  repeated SqlValueMessage values = 1;
+}
+
+message SqlQueryMessage {
+  string sql = 1;
+  repeated SqlValueMessage bindings = 2;
+  // Optional multi-row parameter sets executed against a single prepared
+  // statement (`db.prepare(sql)` -> bind/step/reset loop -> finalize).
+  repeated SqlBindRowMessage batch_bindings = 3;
+}
+
+message SqlRowMessage {
+  repeated SqlValueMessage values = 1;
+}
+
+message SqlQueryResultMessage {
+  repeated string column_names = 1;
+  repeated SqlRowMessage rows = 2;
+  uint64 rows_affected = 3;
+}
+
+message SqlBatchRequestMessage {
+  uint64 batch_id = 1;
+  bool transactional = 2;
+  repeated SqlQueryMessage queries = 3;
+}
+
+message SqlBatchOutcomeMessage {
+  uint64 batch_id = 1;
+  bool ok = 2;
+  repeated SqlQueryResultMessage results = 3;
+  string error_message = 4;
+}
+
+message CheckpointEntryMessage {
+  string key = 1;
+  string value_text = 2;
+  sint64 version = 3;
+  sint64 updated_at_ms = 4;
+}
+
+message CheckpointsSnapshotMessage {
+  uint64 revision = 1;
+  repeated CheckpointEntryMessage entries = 2;
+  uint64 total_count = 3;
+}
+
+message EnsureEngineSchemaCommand {}
+
+message UpsertCheckpointsBatchCommand {
+  repeated CheckpointEntryMessage entries = 1;
+}
+
+message QueryCheckpointsSnapshotCommand {
+  string key_prefix = 1;
+}
+
+message DeleteCheckpointCommand {
+  string key = 1;
+}
+
+message StorageCommandMessage {
+  oneof command {
+    EnsureEngineSchemaCommand ensure_schema = 1;
+    UpsertCheckpointsBatchCommand upsert_checkpoints = 2;
+    QueryCheckpointsSnapshotCommand query_snapshot = 3;
+    DeleteCheckpointCommand delete_checkpoint = 4;
+  }
+}
+
+message StorageCommandStepMessage {
+  StorageStepStatus status = 1;
+  uint64 revision = 2;
+  repeated string dirty_slices = 3;
+  SqlBatchRequestMessage sql_batch = 4;
+  CheckpointsSnapshotMessage checkpoints_snapshot = 5;
+  string error_message = 6;
+}
+
+message OpenStorageSessionRequest {
+  string scope_key = 1;
+}
+
+message OpenStorageSessionResponse {
+  uint64 session_id = 1;
+  uint64 revision = 2;
+}
+
+message BeginStorageCommandRequest {
+  uint64 session_id = 1;
+  string scope_key = 2;
+  StorageCommandMessage command = 3;
+}
+
+message BeginStorageCommandResponse {
+  StorageCommandStepMessage step = 1;
+}
+
+message ResumeStorageCommandRequest {
+  uint64 session_id = 1;
+  string scope_key = 2;
+  SqlBatchOutcomeMessage outcome = 3;
+}
+
+message ResumeStorageCommandResponse {
+  StorageCommandStepMessage step = 1;
+}
+
+message CloseStorageSessionRequest {
+  uint64 session_id = 1;
+  string scope_key = 2;
+}
+
+message CloseStorageSessionResponse {
+  bool closed = 1;
+}

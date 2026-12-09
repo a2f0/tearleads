@@ -19,6 +19,9 @@ pub mod persistence;
 /// Core I/O port traits (`StoragePort`, `HttpPort`, `WebSocketPort`,
 /// `ClockPort`, `RngPort`, `BulkCryptoPort`, `HostCapabilityPort`).
 pub mod ports;
+/// Sans-I/O co-located storage session step driver shared by browser
+/// Dedicated Workers and native `StoragePort` hosts.
+pub mod storage;
 /// Stateful client subsystem machines (Loro, attachments, container hydration,
 /// principals, orgs, sessions, and keyring scopes).
 pub mod subsystems;

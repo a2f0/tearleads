@@ -1,0 +1,30 @@
+# Co-Located Engine Dedicated Worker (Experimental)
+
+Experimental Stage 2 host/coordinator primitives for co-locating
+`@tearleads/core` WASM (`ClientStorageSessionService`) and `sqlite3.wasm`
+(`opfs-sahpool` + ChaCha20) inside a single browser Dedicated Worker so
+multi-statement transactions execute synchronously in-worker with zero
+per-statement `postMessage`, zero `await`, zero `TransactionLease`, zero
+COOP/COEP / `SharedArrayBuffer`, and zero WASM host imports. Hosts inject their
+SQLite backend (`CoLocatedDatabaseBackend`) and core transport; Stage 4B wires
+the shipped `app-web` Dedicated Worker entry point.
+
+## Modules
+
+- [`protocol.ts`](protocol.ts): coarse command/snapshot messages exchanged across
+  the Dedicated Worker and `BroadcastChannel` boundaries.
+- [`coLocatedStorageBridge.ts`](coLocatedStorageBridge.ts): synchronous in-worker
+  trampoline executing prepared multi-row `batchBindings` and columnar query
+  results against `CoLocatedSqliteDatabase`.
+- [`coLocatedEngineWorker.ts`](coLocatedEngineWorker.ts): worker-side host
+  driving `@tearleads/core` storage sessions over an injected
+  `CoLocatedDatabaseBackend`.
+- [`engineWorkerLeaderMachine.ts`](engineWorkerLeaderMachine.ts): explicit
+  `status`-tagged multi-tab leader/follower state machine.
+- [`coLocatedWorkerClient.ts`](coLocatedWorkerClient.ts): leader RPC client for
+  Dedicated Worker boot, command execution, and graceful teardown.
+- [`coLocatedCrossTabChannel.ts`](coLocatedCrossTabChannel.ts): cross-tab
+  `BroadcastChannel` listener and forwarded-command request/reply correlation.
+- [`coLocatedEngineCoordinator.ts`](coLocatedEngineCoordinator.ts): Web Locks +
+  `BroadcastChannel` coordinator guaranteeing one active OPFS worker per origin
+  with automatic follower failover on leader close or crash.
