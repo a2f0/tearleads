@@ -196,6 +196,7 @@ export interface CreateCoLocatedEngineCoordinatorOptions {
   readonly lockName?: string;
   readonly tabId?: string;
   readonly commandTimeoutMs?: number;
+  readonly retryBaseDelayMs?: number;
   readonly locks?: CoLocatedLockManager;
   readonly createBroadcastChannel?: (name: string) => CoLocatedBroadcastChannel;
   readonly onSnapshot?: (result: CoLocatedCommandResult) => void;
@@ -278,6 +279,47 @@ function isDomainCommand(value: unknown): value is CoLocatedDomainCommand {
     default:
       return false;
   }
+}
+
+function isOpenOptions(value: unknown): value is CoLocatedEngineOpenOptions {
+  if (!isObject(value)) {
+    return false;
+  }
+  const cipher = Reflect.get(value, "cipher");
+  const persistence = Reflect.get(value, "persistence");
+  const validCipher =
+    cipher === "sqlcipher" ||
+    cipher === "chacha20" ||
+    cipher === "aes128cbc" ||
+    cipher === "aes256cbc" ||
+    cipher === "ascon128";
+  const validPersistence =
+    persistence === undefined ||
+    persistence === "memory" ||
+    persistence === "opfs-sahpool";
+  return (
+    typeof Reflect.get(value, "dbName") === "string" &&
+    validCipher &&
+    typeof Reflect.get(value, "key") === "string" &&
+    validPersistence &&
+    typeof Reflect.get(value, "scopeKey") === "string"
+  );
+}
+
+export function isCoLocatedWorkerRequest(
+  value: unknown,
+): value is CoLocatedWorkerRequest {
+  if (!isObject(value) || typeof Reflect.get(value, "id") !== "number") {
+    return false;
+  }
+  const method = Reflect.get(value, "method");
+  if (method === "open") {
+    return isOpenOptions(Reflect.get(value, "options"));
+  }
+  if (method === "close" || method === "delete") {
+    return true;
+  }
+  return isDomainCommand(value);
 }
 
 export function isCrossTabMessage(

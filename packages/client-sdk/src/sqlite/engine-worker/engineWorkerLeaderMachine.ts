@@ -10,11 +10,16 @@
  */
 export type EngineWorkerLeaderState =
   | { readonly status: "idle" }
-  | { readonly status: "electing"; readonly epoch: number }
+  | {
+      readonly status: "electing";
+      readonly epoch: number;
+      readonly retryAttempt: number;
+    }
   | {
       readonly status: "leader";
       readonly epoch: number;
       readonly latestRevision: number;
+      readonly retryAttempt: number;
     }
   | {
       readonly status: "follower";
@@ -27,6 +32,7 @@ export type EngineWorkerLeaderState =
       readonly status: "failed";
       readonly epoch: number;
       readonly reason: string;
+      readonly retryAttempt: number;
     }
   | { readonly status: "closing"; readonly epoch: number }
   | { readonly status: "closed"; readonly epoch: number };
@@ -59,6 +65,12 @@ export type EngineWorkerLeaderEffect =
   | { readonly type: "STOP_WORKER" }
   | { readonly type: "ANNOUNCE_CLOSING"; readonly epoch: number }
   | { readonly type: "RELEASE_LEADER_LOCK" }
+  | {
+      readonly type: "SCHEDULE_RETRY";
+      readonly epoch: number;
+      readonly attempt: number;
+    }
+  | { readonly type: "CANCEL_RETRY" }
   | { readonly type: "FAIL_FORWARDED_COMMANDS"; readonly reason: string }
   | { readonly type: "FAIL_PENDING_COMMANDS"; readonly reason: string };
 
@@ -81,7 +93,12 @@ function onLockAcquired(
   if (state.status === "electing") {
     return {
       effects: [{ epoch: state.epoch, type: "START_WORKER" }],
-      state: { epoch: state.epoch, latestRevision: 0, status: "leader" },
+      state: {
+        epoch: state.epoch,
+        latestRevision: 0,
+        retryAttempt: state.retryAttempt,
+        status: "leader",
+      },
     };
   }
   if (state.status === "follower") {
@@ -98,6 +115,7 @@ function onLockAcquired(
       state: {
         epoch,
         latestRevision: state.latestRevision,
+        retryAttempt: 0,
         status: "leader",
       },
     };
@@ -125,8 +143,18 @@ function onLeaderAnnounced(
     if (event.leaderEpoch < state.leaderEpoch) {
       return noop(state);
     }
+    const leaderChanged =
+      state.leaderId !== null && state.leaderId !== event.leaderId;
     return {
-      effects: [],
+      effects: leaderChanged
+        ? [
+            {
+              reason:
+                "Co-located engine leader changed; previous leader disconnected.",
+              type: "FAIL_FORWARDED_COMMANDS",
+            },
+          ]
+        : [],
       state: {
         epoch: state.epoch,
         latestRevision: Math.max(state.latestRevision, event.latestRevision),
@@ -139,7 +167,10 @@ function onLeaderAnnounced(
   if (state.status === "failed") {
     const nextEpoch = Math.max(state.epoch, event.leaderEpoch) + 1;
     return {
-      effects: [{ epoch: nextEpoch, type: "REQUEST_LEADER_LOCK" }],
+      effects: [
+        { type: "CANCEL_RETRY" },
+        { epoch: nextEpoch, type: "REQUEST_LEADER_LOCK" },
+      ],
       state: {
         epoch: nextEpoch,
         latestRevision: event.latestRevision,
@@ -163,6 +194,15 @@ function onSnapshotObserved(
   const latestRevision = forceReplace
     ? revision
     : Math.max(state.latestRevision, revision);
+  if (state.status === "leader") {
+    if (latestRevision === state.latestRevision && state.retryAttempt === 0) {
+      return noop(state);
+    }
+    return {
+      effects: [],
+      state: { ...state, latestRevision, retryAttempt: 0 },
+    };
+  }
   if (latestRevision === state.latestRevision) {
     return noop(state);
   }
@@ -198,6 +238,7 @@ function onBeginClose(
   }
   return {
     effects: [
+      { type: "CANCEL_RETRY" },
       { epoch: state.epoch, type: "ANNOUNCE_CLOSING" },
       {
         reason: "Co-located engine coordinator is closing.",
@@ -210,7 +251,7 @@ function onBeginClose(
 
 function onClose(state: EngineWorkerLeaderState): EngineWorkerLeaderTransition {
   const epoch = state.status === "idle" ? 0 : state.epoch;
-  const effects: EngineWorkerLeaderEffect[] = [];
+  const effects: EngineWorkerLeaderEffect[] = [{ type: "CANCEL_RETRY" }];
   if (state.status === "leader") {
     effects.push({ epoch, type: "ANNOUNCE_CLOSING" }, { type: "STOP_WORKER" });
   }
@@ -247,17 +288,22 @@ export function transitionEngineWorkerLeader(
               { epoch: 1, type: "REQUEST_LEADER_LOCK" },
               { type: "PING_LEADER" },
             ],
-            state: { epoch: 1, status: "electing" },
+            state: { epoch: 1, retryAttempt: 0, status: "electing" },
           }
         : noop(state);
     case "RETRY":
       return state.status === "failed"
         ? {
             effects: [
+              { type: "CANCEL_RETRY" },
               { epoch: state.epoch + 1, type: "REQUEST_LEADER_LOCK" },
               { type: "PING_LEADER" },
             ],
-            state: { epoch: state.epoch + 1, status: "electing" },
+            state: {
+              epoch: state.epoch + 1,
+              retryAttempt: state.retryAttempt,
+              status: "electing",
+            },
           }
         : noop(state);
     case "LOCK_ACQUIRED":
@@ -284,22 +330,31 @@ export function transitionEngineWorkerLeader(
             state: { ...state, leaderId: null },
           }
         : noop(state);
-    case "WORKER_FAILED":
-      return state.status === "leader"
-        ? {
-            effects: [
-              { epoch: state.epoch, type: "ANNOUNCE_CLOSING" },
-              { type: "STOP_WORKER" },
-              { type: "RELEASE_LEADER_LOCK" },
-              { reason: event.reason, type: "FAIL_PENDING_COMMANDS" },
-            ],
-            state: {
-              epoch: state.epoch,
-              reason: event.reason,
-              status: "failed",
-            },
-          }
-        : noop(state);
+    case "WORKER_FAILED": {
+      if (state.status !== "leader") {
+        return noop(state);
+      }
+      const nextAttempt = state.retryAttempt + 1;
+      return {
+        effects: [
+          { epoch: state.epoch, type: "ANNOUNCE_CLOSING" },
+          { type: "STOP_WORKER" },
+          { type: "RELEASE_LEADER_LOCK" },
+          { reason: event.reason, type: "FAIL_PENDING_COMMANDS" },
+          {
+            attempt: nextAttempt,
+            epoch: state.epoch,
+            type: "SCHEDULE_RETRY",
+          },
+        ],
+        state: {
+          epoch: state.epoch,
+          reason: event.reason,
+          retryAttempt: nextAttempt,
+          status: "failed",
+        },
+      };
+    }
     case "BEGIN_CLOSE":
       return onBeginClose(state);
     case "CLOSE":

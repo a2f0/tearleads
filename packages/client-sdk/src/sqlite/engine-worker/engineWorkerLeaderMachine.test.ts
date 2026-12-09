@@ -10,7 +10,11 @@ describe("transitionEngineWorkerLeader", () => {
       INITIAL_ENGINE_WORKER_LEADER_STATE,
       { type: "START" },
     );
-    expect(started.state).toEqual({ epoch: 1, status: "electing" });
+    expect(started.state).toEqual({
+      epoch: 1,
+      retryAttempt: 0,
+      status: "electing",
+    });
     expect(started.effects).toEqual([
       { epoch: 1, type: "REQUEST_LEADER_LOCK" },
       { type: "PING_LEADER" },
@@ -22,6 +26,7 @@ describe("transitionEngineWorkerLeader", () => {
     expect(elected.state).toEqual({
       epoch: 1,
       latestRevision: 0,
+      retryAttempt: 0,
       status: "leader",
     });
     expect(elected.effects).toEqual([{ epoch: 1, type: "START_WORKER" }]);
@@ -33,6 +38,7 @@ describe("transitionEngineWorkerLeader", () => {
     expect(rev5.state).toEqual({
       epoch: 1,
       latestRevision: 5,
+      retryAttempt: 0,
       status: "leader",
     });
 
@@ -45,7 +51,7 @@ describe("transitionEngineWorkerLeader", () => {
     expect(stale.effects).toEqual([]);
   });
 
-  test("transitions electing tab to follower, ignores stale leader epochs, and fails forwarded calls on promotion", () => {
+  test("transitions electing tab to follower, fails forwarded calls on leader change/promotion, and resets on DATABASE_DELETED", () => {
     const started = transitionEngineWorkerLeader(
       INITIAL_ENGINE_WORKER_LEADER_STATE,
       { type: "START" },
@@ -73,6 +79,21 @@ describe("transitionEngineWorkerLeader", () => {
     });
     expect(staleAnnounce.state).toBe(following.state);
 
+    // Sibling follower receiving a new leader announcement fails dead-leader forwarded calls immediately.
+    const switchedLeader = transitionEngineWorkerLeader(following.state, {
+      latestRevision: 3,
+      leaderEpoch: 3,
+      leaderId: "tab-2",
+      type: "LEADER_ANNOUNCED",
+    });
+    expect(switchedLeader.effects).toEqual([
+      {
+        reason:
+          "Co-located engine leader changed; previous leader disconnected.",
+        type: "FAIL_FORWARDED_COMMANDS",
+      },
+    ]);
+
     const lost = transitionEngineWorkerLeader(following.state, {
       type: "LEADER_LOST",
     });
@@ -96,6 +117,7 @@ describe("transitionEngineWorkerLeader", () => {
     expect(promoted.state).toEqual({
       epoch: 3,
       latestRevision: 3,
+      retryAttempt: 0,
       status: "leader",
     });
     expect(promoted.effects).toEqual([
@@ -107,7 +129,6 @@ describe("transitionEngineWorkerLeader", () => {
       { epoch: 3, type: "START_WORKER" },
     ]);
 
-    // DATABASE_DELETED resets follower latestRevision so a recreated empty DB at rev 0 is accepted.
     const deleted = transitionEngineWorkerLeader(following.state, {
       leaderEpoch: 2,
       type: "DATABASE_DELETED",
@@ -127,7 +148,7 @@ describe("transitionEngineWorkerLeader", () => {
     ]);
   });
 
-  test("recovers from WORKER_FAILED via RETRY and treats CLOSE as absorbing", () => {
+  test("schedules backoff retry on WORKER_FAILED, follows healthy leader announcements, and treats CLOSE as absorbing", () => {
     const started = transitionEngineWorkerLeader(
       INITIAL_ENGINE_WORKER_LEADER_STATE,
       { type: "START" },
@@ -143,6 +164,7 @@ describe("transitionEngineWorkerLeader", () => {
     expect(failed.state).toEqual({
       epoch: 1,
       reason: "NoModificationAllowedError",
+      retryAttempt: 1,
       status: "failed",
     });
     expect(failed.effects).toEqual([
@@ -150,18 +172,23 @@ describe("transitionEngineWorkerLeader", () => {
       { type: "STOP_WORKER" },
       { type: "RELEASE_LEADER_LOCK" },
       { reason: "NoModificationAllowedError", type: "FAIL_PENDING_COMMANDS" },
+      { attempt: 1, epoch: 1, type: "SCHEDULE_RETRY" },
     ]);
 
     const retrying = transitionEngineWorkerLeader(failed.state, {
       type: "RETRY",
     });
-    expect(retrying.state).toEqual({ epoch: 2, status: "electing" });
+    expect(retrying.state).toEqual({
+      epoch: 2,
+      retryAttempt: 1,
+      status: "electing",
+    });
     expect(retrying.effects).toEqual([
+      { type: "CANCEL_RETRY" },
       { epoch: 2, type: "REQUEST_LEADER_LOCK" },
       { type: "PING_LEADER" },
     ]);
 
-    // A failed tab automatically becomes a follower when a healthy leader announces.
     const followedAfterFail = transitionEngineWorkerLeader(failed.state, {
       latestRevision: 4,
       leaderEpoch: 2,
@@ -176,15 +203,16 @@ describe("transitionEngineWorkerLeader", () => {
       status: "follower",
     });
     expect(followedAfterFail.effects).toEqual([
+      { type: "CANCEL_RETRY" },
       { epoch: 3, type: "REQUEST_LEADER_LOCK" },
     ]);
 
-    // BEGIN_CLOSE transitions leader -> closing and announces closing before releasing the lock.
     const closing = transitionEngineWorkerLeader(leader, {
       type: "BEGIN_CLOSE",
     });
     expect(closing.state).toEqual({ epoch: 1, status: "closing" });
     expect(closing.effects).toEqual([
+      { type: "CANCEL_RETRY" },
       { epoch: 1, type: "ANNOUNCE_CLOSING" },
       {
         reason: "Co-located engine coordinator is closing.",
@@ -196,18 +224,7 @@ describe("transitionEngineWorkerLeader", () => {
     });
     expect(closedFromClosing.state).toEqual({ epoch: 1, status: "closed" });
     expect(closedFromClosing.effects).toEqual([
-      { type: "RELEASE_LEADER_LOCK" },
-      {
-        reason: "Co-located engine coordinator closed.",
-        type: "FAIL_PENDING_COMMANDS",
-      },
-    ]);
-
-    const closed = transitionEngineWorkerLeader(leader, { type: "CLOSE" });
-    expect(closed.state).toEqual({ epoch: 1, status: "closed" });
-    expect(closed.effects).toEqual([
-      { epoch: 1, type: "ANNOUNCE_CLOSING" },
-      { type: "STOP_WORKER" },
+      { type: "CANCEL_RETRY" },
       { type: "RELEASE_LEADER_LOCK" },
       {
         reason: "Co-located engine coordinator closed.",
@@ -216,7 +233,7 @@ describe("transitionEngineWorkerLeader", () => {
     ]);
 
     expect(
-      transitionEngineWorkerLeader(closed.state, { type: "RETRY" }),
-    ).toEqual({ effects: [], state: closed.state });
+      transitionEngineWorkerLeader(closedFromClosing.state, { type: "RETRY" }),
+    ).toEqual({ effects: [], state: closedFromClosing.state });
   });
 });

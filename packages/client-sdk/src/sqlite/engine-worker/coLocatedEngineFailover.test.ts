@@ -183,15 +183,14 @@ describe("co-located engine worker failover and recovery", () => {
     }
   });
 
-  test("recovers from WORKER_FAILED boot error via retry() and ignores late boot replies after stop()", async () => {
+  test("auto-recovers from synchronous createWorker() throw and async WORKER_FAILED via backoff retry", async () => {
     let attempt = 0;
     const locks = new TestLockManager();
     const hub = new TestBroadcastHub();
     const failingBackend = {
       ...realSqliteWasmBackend,
       async open(opts: CoLocatedEngineOpenOptions) {
-        attempt += 1;
-        if (attempt === 1) {
+        if (attempt === 2) {
           throw new Error("NoModificationAllowedError: handles draining");
         }
         return realSqliteWasmBackend.open(opts);
@@ -200,7 +199,13 @@ describe("co-located engine worker failover and recovery", () => {
 
     const coordinator = createCoLocatedEngineCoordinator({
       createBroadcastChannel: (name) => hub.create(name),
-      createWorker: () => new InProcessCoLocatedWorker(failingBackend),
+      createWorker: () => {
+        attempt += 1;
+        if (attempt === 1) {
+          throw new Error("SecurityError: worker construction failed");
+        }
+        return new InProcessCoLocatedWorker(failingBackend);
+      },
       locks,
       openOptions: {
         cipher: "chacha20",
@@ -209,15 +214,15 @@ describe("co-located engine worker failover and recovery", () => {
         persistence: "memory",
         scopeKey: "co-located-retry",
       },
+      retryBaseDelayMs: 15,
     });
 
+    // Attempt 1 throws synchronously in createWorker(); attempt 2 throws in open();
+    // automatic backoff retries reach attempt 3 and promote cleanly without manual retry().
     coordinator.start();
-    await waitUntil(() => coordinator.getState().status === "failed");
-    expect(locks.held.size).toBe(0);
-
-    coordinator.retry();
     await waitUntil(
       () =>
+        attempt >= 3 &&
         coordinator.getState().status === "leader" &&
         coordinator.getLatestSnapshot() !== null,
     );

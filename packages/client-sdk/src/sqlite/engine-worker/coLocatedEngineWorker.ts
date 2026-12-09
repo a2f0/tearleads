@@ -9,12 +9,13 @@ import {
   driveStorageCommandSync,
   type executeSqlBatchSync,
 } from "./coLocatedStorageBridge";
-import type {
-  CoLocatedDomainCommand,
-  CoLocatedEngineOpenOptions,
-  CoLocatedWorkerRequest,
-  CoLocatedWorkerResponse,
-  CoLocatedWorkerResultPayload,
+import {
+  type CoLocatedDomainCommand,
+  type CoLocatedEngineOpenOptions,
+  type CoLocatedWorkerRequest,
+  type CoLocatedWorkerResponse,
+  type CoLocatedWorkerResultPayload,
+  isCoLocatedWorkerRequest,
 } from "./protocol";
 
 /**
@@ -73,26 +74,6 @@ function describeError(error: unknown): string {
     return error.message;
   }
   return String(error);
-}
-
-function isCoLocatedWorkerRequest(
-  value: unknown,
-): value is CoLocatedWorkerRequest {
-  if (typeof value !== "object" || value === null) {
-    return false;
-  }
-  const id = Reflect.get(value, "id");
-  const method = Reflect.get(value, "method");
-  return (
-    typeof id === "number" &&
-    (method === "open" ||
-      method === "ensureSchema" ||
-      method === "upsertCheckpoints" ||
-      method === "querySnapshot" ||
-      method === "deleteCheckpoint" ||
-      method === "close" ||
-      method === "delete")
-  );
 }
 
 class CoLocatedEngineWorkerHostImpl implements CoLocatedEngineWorkerHost {

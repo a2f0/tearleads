@@ -6,6 +6,60 @@ import {
   isCrossTabMessage,
 } from "./protocol";
 
+interface QueuedCommand {
+  readonly command: CoLocatedDomainCommand;
+  readonly resolve: (result: CoLocatedCommandResult) => void;
+  readonly reject: (error: Error) => void;
+  readonly timeoutId: ReturnType<typeof setTimeout>;
+}
+
+/** Bounded-timeout queue for commands arriving while leader election settles. */
+export class CoLocatedCommandQueue {
+  private readonly items: QueuedCommand[] = [];
+
+  constructor(private readonly commandTimeoutMs: number) {}
+
+  enqueue(command: CoLocatedDomainCommand): Promise<CoLocatedCommandResult> {
+    return new Promise((resolve, reject) => {
+      const entry: QueuedCommand = {
+        command,
+        reject,
+        resolve,
+        timeoutId: setTimeout(() => {
+          const index = this.items.indexOf(entry);
+          if (index >= 0) {
+            this.items.splice(index, 1);
+          }
+          reject(
+            new Error(
+              `Queued command ${command.method} timed out waiting for engine worker leader.`,
+            ),
+          );
+        }, this.commandTimeoutMs),
+      };
+      this.items.push(entry);
+    });
+  }
+
+  flush(
+    dispatch: (
+      command: CoLocatedDomainCommand,
+    ) => Promise<CoLocatedCommandResult>,
+  ): void {
+    for (const item of this.items.splice(0)) {
+      clearTimeout(item.timeoutId);
+      dispatch(item.command).then(item.resolve, item.reject);
+    }
+  }
+
+  failAll(reason: string): void {
+    for (const item of this.items.splice(0)) {
+      clearTimeout(item.timeoutId);
+      item.reject(new Error(reason));
+    }
+  }
+}
+
 interface PendingFollowerCommand {
   readonly filtered: boolean;
   readonly resolve: (result: CoLocatedCommandResult) => void;

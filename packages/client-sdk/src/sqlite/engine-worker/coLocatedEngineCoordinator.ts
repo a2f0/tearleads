@@ -1,4 +1,7 @@
-import { CoLocatedCrossTabChannel } from "./coLocatedCrossTabChannel";
+import {
+  CoLocatedCommandQueue,
+  CoLocatedCrossTabChannel,
+} from "./coLocatedCrossTabChannel";
 import { CoLocatedWorkerClient } from "./coLocatedWorkerClient";
 import {
   type EngineWorkerLeaderEffect,
@@ -27,13 +30,8 @@ export type {
 } from "./protocol";
 
 const DEFAULT_COMMAND_TIMEOUT_MS = 15_000;
-
-interface QueuedCommand {
-  readonly command: CoLocatedDomainCommand;
-  readonly resolve: (result: CoLocatedCommandResult) => void;
-  readonly reject: (error: Error) => void;
-  readonly timeoutId: ReturnType<typeof setTimeout>;
-}
+const DEFAULT_RETRY_BASE_DELAY_MS = 250;
+const MAX_RETRY_DELAY_MS = 4_000;
 
 function isFilteredQuery(command: CoLocatedDomainCommand): boolean {
   return (
@@ -54,15 +52,17 @@ class CoLocatedEngineCoordinatorImpl implements CoLocatedEngineCoordinator {
   readonly tabId: string;
   private readonly lockName: string;
   private readonly commandTimeoutMs: number;
+  private readonly retryBaseDelayMs: number;
   private readonly locks: CoLocatedLockManager;
   private readonly workerClient: CoLocatedWorkerClient;
   private readonly crossTab: CoLocatedCrossTabChannel;
-  private readonly queued: QueuedCommand[] = [];
+  private readonly queue: CoLocatedCommandQueue;
 
   private state: EngineWorkerLeaderState = INITIAL_ENGINE_WORKER_LEADER_STATE;
   private latestSnapshot: CoLocatedCommandResult | null = null;
   private releaseLock: (() => void) | null = null;
   private closePromise: Promise<void> | null = null;
+  private retryTimerId: ReturnType<typeof setTimeout> | null = null;
 
   constructor(
     private readonly options: CreateCoLocatedEngineCoordinatorOptions,
@@ -76,7 +76,10 @@ class CoLocatedEngineCoordinatorImpl implements CoLocatedEngineCoordinator {
       `tearleads-co-located-engine-lock:${options.openOptions.dbName}`;
     this.commandTimeoutMs =
       options.commandTimeoutMs ?? DEFAULT_COMMAND_TIMEOUT_MS;
+    this.retryBaseDelayMs =
+      options.retryBaseDelayMs ?? DEFAULT_RETRY_BASE_DELAY_MS;
     this.locks = options.locks ?? resolveDefaultLocks();
+    this.queue = new CoLocatedCommandQueue(this.commandTimeoutMs);
     this.workerClient = new CoLocatedWorkerClient(
       options.openOptions,
       options.createWorker,
@@ -173,25 +176,7 @@ class CoLocatedEngineCoordinatorImpl implements CoLocatedEngineCoordinator {
     if (this.state.status === "follower" && this.state.leaderId !== null) {
       return this.crossTab.forward(command);
     }
-    return new Promise((resolve, reject) => {
-      const entry: QueuedCommand = {
-        command,
-        reject,
-        resolve,
-        timeoutId: setTimeout(() => {
-          const index = this.queued.indexOf(entry);
-          if (index >= 0) {
-            this.queued.splice(index, 1);
-          }
-          reject(
-            new Error(
-              `Queued command ${command.method} timed out waiting for engine worker leader.`,
-            ),
-          );
-        }, this.commandTimeoutMs),
-      };
-      this.queued.push(entry);
-    });
+    return this.queue.enqueue(command);
   }
 
   async deleteDatabase(): Promise<void> {
@@ -274,21 +259,12 @@ class CoLocatedEngineCoordinatorImpl implements CoLocatedEngineCoordinator {
   }
 
   private flushQueued(): void {
-    if (this.queued.length === 0) {
-      return;
-    }
     if (this.state.status === "leader" && this.workerClient.isReady()) {
-      for (const item of this.queued.splice(0)) {
-        clearTimeout(item.timeoutId);
-        this.executeOnLeader(item.command).then(item.resolve, item.reject);
-      }
+      this.queue.flush((command) => this.executeOnLeader(command));
       return;
     }
     if (this.state.status === "follower" && this.state.leaderId !== null) {
-      for (const item of this.queued.splice(0)) {
-        clearTimeout(item.timeoutId);
-        this.crossTab.forward(item.command).then(item.resolve, item.reject);
-      }
+      this.queue.flush((command) => this.crossTab.forward(command));
     }
   }
 
@@ -402,12 +378,18 @@ class CoLocatedEngineCoordinatorImpl implements CoLocatedEngineCoordinator {
         release?.();
         return;
       }
+      case "SCHEDULE_RETRY":
+        this.scheduleRetry(effect.epoch, effect.attempt);
+        return;
+      case "CANCEL_RETRY":
+        this.cancelRetry();
+        return;
       case "FAIL_FORWARDED_COMMANDS":
         this.crossTab.failAll(effect.reason);
         return;
       case "FAIL_PENDING_COMMANDS":
         this.crossTab.failAll(effect.reason);
-        this.failQueued(effect.reason);
+        this.queue.failAll(effect.reason);
     }
   }
 
@@ -428,25 +410,48 @@ class CoLocatedEngineCoordinatorImpl implements CoLocatedEngineCoordinator {
   }
 
   private startWorkerForEpoch(epoch: number): void {
-    this.workerClient.start((schemaResult) => {
-      if (this.state.status !== "leader" || this.state.epoch !== epoch) {
-        return;
-      }
-      this.recordSnapshot(schemaResult, true);
-      this.crossTab.post({
-        epoch,
-        latestRevision: schemaResult.revision,
-        leaderId: this.tabId,
-        type: "leader-ready",
+    try {
+      this.workerClient.start((schemaResult) => {
+        if (this.state.status !== "leader" || this.state.epoch !== epoch) {
+          return;
+        }
+        this.recordSnapshot(schemaResult, true);
+        this.crossTab.post({
+          epoch,
+          latestRevision: schemaResult.revision,
+          leaderId: this.tabId,
+          type: "leader-ready",
+        });
+        this.flushQueued();
       });
-      this.flushQueued();
-    });
+    } catch (error: unknown) {
+      if (this.state.status === "leader" && this.state.epoch === epoch) {
+        this.dispatchEvent({
+          reason: describeError(error),
+          type: "WORKER_FAILED",
+        });
+      }
+    }
   }
 
-  private failQueued(reason: string): void {
-    for (const item of this.queued.splice(0)) {
-      clearTimeout(item.timeoutId);
-      item.reject(new Error(reason));
+  private scheduleRetry(epoch: number, attempt: number): void {
+    this.cancelRetry();
+    const delayMs = Math.min(
+      this.retryBaseDelayMs * 2 ** Math.max(0, attempt - 1),
+      MAX_RETRY_DELAY_MS,
+    );
+    this.retryTimerId = setTimeout(() => {
+      this.retryTimerId = null;
+      if (this.state.status === "failed" && this.state.epoch === epoch) {
+        this.retry();
+      }
+    }, delayMs);
+  }
+
+  private cancelRetry(): void {
+    if (this.retryTimerId !== null) {
+      clearTimeout(this.retryTimerId);
+      this.retryTimerId = null;
     }
   }
 
