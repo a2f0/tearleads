@@ -380,3 +380,93 @@ test("useExplorerContainerInfo preserves optimistic grants when reload fails", a
     expect(view.result.current.isLoadingContainerInfo).toBe(false);
   });
 });
+
+test("useExplorerContainerInfo keeps loading false during background reloadToken refreshes", async () => {
+  const firstLoad = createDeferred<ContainerInfo>();
+  const secondLoad = createDeferred<ContainerInfo>();
+  let callCount = 0;
+  const loadContainerInfo = () => {
+    callCount += 1;
+    return callCount === 1 ? firstLoad.promise : secondLoad.promise;
+  };
+  const view = renderHook(
+    ({ reloadToken }: { reloadToken: string }) =>
+      useExplorerContainerInfo({
+        containerId: "container-1",
+        loadContainerInfo,
+        reloadToken,
+      }),
+    { initialProps: { reloadToken: "rev-1" } },
+  );
+
+  expect(view.result.current.isLoadingContainerInfo).toBe(true);
+  await act(async () => {
+    firstLoad.resolve(createContainerInfo());
+    await firstLoad.promise;
+  });
+  expect(view.result.current.isLoadingContainerInfo).toBe(false);
+
+  // Trigger a background reloadToken refresh while the panel is already loaded.
+  view.rerender({ reloadToken: "rev-2" });
+  await waitFor(() => {
+    expect(callCount).toBe(2);
+  });
+  // Loading must stay false while the background reload is in flight.
+  expect(view.result.current.isLoadingContainerInfo).toBe(false);
+  expect(view.result.current.containerInfo).not.toBeNull();
+
+  await act(async () => {
+    secondLoad.resolve(
+      createContainerInfo({
+        local: {
+          createdAt: "2026-05-18T10:00:00.000Z",
+          updatedAt: "2026-05-18T12:00:00.000Z",
+        },
+      }),
+    );
+    await secondLoad.promise;
+  });
+  expect(view.result.current.isLoadingContainerInfo).toBe(false);
+  expect(view.result.current.containerInfo?.local.updatedAt).toBe(
+    "2026-05-18T12:00:00.000Z",
+  );
+});
+
+test("useExplorerContainerInfo clears loading when a reloadToken refresh supersedes an in-flight initial load", async () => {
+  const firstLoad = createDeferred<ContainerInfo>();
+  const secondLoad = createDeferred<ContainerInfo>();
+  let callCount = 0;
+  const loadContainerInfo = () => {
+    callCount += 1;
+    return callCount === 1 ? firstLoad.promise : secondLoad.promise;
+  };
+  const view = renderHook(
+    ({ reloadToken }: { reloadToken: string }) =>
+      useExplorerContainerInfo({
+        containerId: "container-1",
+        loadContainerInfo,
+        reloadToken,
+      }),
+    { initialProps: { reloadToken: "rev-1" } },
+  );
+
+  expect(view.result.current.isLoadingContainerInfo).toBe(true);
+  view.rerender({ reloadToken: "rev-2" });
+  await waitFor(() => {
+    expect(callCount).toBe(2);
+  });
+  expect(view.result.current.isLoadingContainerInfo).toBe(true);
+
+  await act(async () => {
+    firstLoad.resolve(createContainerInfo());
+    await firstLoad.promise;
+  });
+  // Superseded initial load must not clear loading prematurely.
+  expect(view.result.current.isLoadingContainerInfo).toBe(true);
+
+  await act(async () => {
+    secondLoad.resolve(createContainerInfo());
+    await secondLoad.promise;
+  });
+  expect(view.result.current.isLoadingContainerInfo).toBe(false);
+});

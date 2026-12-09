@@ -66,31 +66,45 @@ export interface FavoritesModel {
 function useFavoriteDocumentRevision(
   domainScope: DomainScope,
   dbStatus: string,
+  documentLocalIds: ReadonlyArray<string>,
 ): {
   readonly bumpRevision: () => void;
   readonly revision: number;
 } {
   const [revision, setRevision] = useState(0);
   const flushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const favoritedDocumentIds = useMemo(
+    () => new Set(documentLocalIds),
+    [documentLocalIds],
+  );
+  const favoritedDocumentIdsRef = useRef(favoritedDocumentIds);
+  favoritedDocumentIdsRef.current = favoritedDocumentIds;
+  const hasDocumentFavorites = documentLocalIds.length > 0;
 
   const bumpRevision = useCallback(() => {
     setRevision((value) => value + 1);
   }, []);
 
   useEffect(() => {
-    if (dbStatus !== "ready") {
+    if (dbStatus !== "ready" || !hasDocumentFavorites) {
       return;
     }
 
-    const unsubscribe = subscribeToPersistedDocuments(domainScope, () => {
-      if (flushTimerRef.current !== null) {
-        return;
-      }
-      flushTimerRef.current = setTimeout(() => {
-        flushTimerRef.current = null;
-        setRevision((value) => value + 1);
-      }, DOCUMENT_SUBSCRIPTION_FLUSH_MS);
-    });
+    const unsubscribe = subscribeToPersistedDocuments(
+      domainScope,
+      (document) => {
+        if (
+          !favoritedDocumentIdsRef.current.has(document.id) ||
+          flushTimerRef.current !== null
+        ) {
+          return;
+        }
+        flushTimerRef.current = setTimeout(() => {
+          flushTimerRef.current = null;
+          setRevision((value) => value + 1);
+        }, DOCUMENT_SUBSCRIPTION_FLUSH_MS);
+      },
+    );
 
     return () => {
       unsubscribe();
@@ -99,7 +113,7 @@ function useFavoriteDocumentRevision(
         flushTimerRef.current = null;
       }
     };
-  }, [dbStatus, domainScope]);
+  }, [dbStatus, domainScope, hasDocumentFavorites]);
 
   return { bumpRevision, revision };
 }
@@ -383,6 +397,7 @@ export function useFavoritesModel(): FavoritesModel {
   const { bumpRevision, revision } = useFavoriteDocumentRevision(
     appData.state.domainScope,
     appData.infra.dbStatus,
+    documentLocalIds,
   );
   const documentLoadState = useResolvedFavoriteDocuments({
     containersReady,
@@ -437,7 +452,8 @@ export function useFavoritesModel(): FavoritesModel {
     isLoading:
       (hasContainerFavorites && !containersReady) || waitingForDocuments,
     isRefreshing:
-      documentLoadState.status === "loading" || isRefreshingContainers,
+      isRefreshingContainers ||
+      (documentLoadState.status === "loading" && !documentLoadState.hasSettled),
     online: appData.state.online,
     rows,
     scopeKey,

@@ -4,7 +4,7 @@ import { useCallback, useMemo } from "react";
 import { useTearleads } from "../../providers/sdk/TearleadsProvider";
 import {
   type AttributionReadRequest,
-  currentAttributionResult,
+  heldAttributionResult,
 } from "./attributionReadMachine";
 import { useDocument } from "./DocumentsProvider";
 import {
@@ -64,8 +64,10 @@ export function useDocumentRowWriters(enabled: boolean): RowWriterResolver {
 }
 
 // The open document's complete edit-attribution segments, for callers that
-// resolve an exact operation rather than a peer. Empty while they load or when
-// attribution is unavailable (offline, unsynced, unauthenticated, truncated).
+// resolve an exact operation rather than a peer. Holds the scope's last settled
+// segments across post-sync refreshes, and clears immediately on document or
+// session changes or when attribution is unavailable (offline, unsynced,
+// unauthenticated, truncated, or failed).
 export function useDocumentAttributionSegments(
   enabled: boolean,
 ): AttributionSegments {
@@ -93,18 +95,22 @@ function useAttributionSegmentsForDocument(input: {
   const request = useAttributionRequest(input);
   const load = useCallback(
     ({ documentId }: AttributionReadRequest) =>
-      containerContents
-        .loadDocumentEditAttribution(documentId)
-        .then((response) =>
+      containerContents.loadDocumentEditAttribution(documentId).then(
+        (response) =>
           selectAttributionSegments(
             response?.documentId === documentId ? response : null,
           ),
-        ),
+        // Settle failed refreshes to NO_SEGMENTS so a rejection clears prior
+        // attribution fail-closed and later refreshes cannot resurrect it.
+        () => NO_SEGMENTS,
+      ),
     [containerContents],
   );
-  // Only this request's own read: a refresh shows nothing until it is ready.
+  // Hold the scope's latest settled segments across same-scope post-sync
+  // refreshes so verified writer labels do not blank while a refresh loads;
+  // scope/document switches and unavailable/failed refreshes clear fail-closed.
   return (
-    currentAttributionResult(useAttributionRead(request, load), request) ??
+    heldAttributionResult(useAttributionRead(request, load), request) ??
     NO_SEGMENTS
   );
 }

@@ -2,7 +2,6 @@ import { expect, test } from "bun:test";
 import {
   type AttributionReadPrior,
   type AttributionReadState,
-  currentAttributionResult,
   hasAttributionReadSettled,
   heldAttributionResult,
   transitionAttributionRead,
@@ -229,33 +228,6 @@ for (const row of refreshTable) {
     ).toEqual({ status: "ready", request: next, result: "b" });
   });
 }
-
-test("a current reader sees only its own request's result", () => {
-  const own = request(scopeA);
-  const older = request(scopeA);
-  const ready: State = { status: "ready", request: own, result: "a" };
-
-  expect(currentAttributionResult(ready, own)).toBe("a");
-  // The render before an effect requests the refresh, and a refresh loading.
-  expect(currentAttributionResult(ready, request(scopeA))).toBeNull();
-  expect(
-    currentAttributionResult(
-      {
-        status: "loading",
-        request: own,
-        prior: { kind: "settled", previous: "a" },
-      },
-      own,
-    ),
-  ).toBeNull();
-  expect(
-    currentAttributionResult(
-      { status: "ready", request: older, result: "a" },
-      own,
-    ),
-  ).toBeNull();
-  expect(currentAttributionResult(ready, null)).toBeNull();
-});
 
 test("a held reader sees the latest result in its scope, never another's", () => {
   const own = request(scopeA);

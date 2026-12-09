@@ -50,6 +50,9 @@ import {
 } from "./StructuredDocument";
 
 const FILE_DOCUMENT_EMPTY_VALUE = "—";
+const FILE_DOCUMENT_DOWNLOAD_ICON = (
+  <DownloadSimpleIcon aria-hidden size={18} />
+);
 const NO_EXTRA_FIELDS: ReadonlyArray<FileDocumentExtraField> = [];
 
 // A metadata field is rendered, never an input: size, MIME type, and the like
@@ -188,7 +191,7 @@ export function FileDocumentFields({
   const downloadAction = useMemo(
     () => ({
       disabled: downloadDisabled,
-      icon: <DownloadSimpleIcon aria-hidden size={18} />,
+      icon: FILE_DOCUMENT_DOWNLOAD_ICON,
       id: "file-document-download",
       label: FILE_DOCUMENT_DOWNLOAD_LABEL,
       onClick: onDownload,

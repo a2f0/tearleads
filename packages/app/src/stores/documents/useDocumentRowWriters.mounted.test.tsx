@@ -290,6 +290,9 @@ test("refreshes only when a sync completes and ignores the pre-sync response", a
   view.rerender({ ...fixture.input, syncing: true });
   view.rerender({ ...fixture.input });
   expect(fixture.requests).toHaveLength(3);
+  // While the same-scope post-sync refresh is in flight, the last settled
+  // writer stays visible instead of blanking to unknown.
+  expect(view.result.current("7")).toBe("synced-writer");
   await fixture.complete(2, response("doc-1", "next-sync-writer"));
   expect(view.result.current("7")).toBe("next-sync-writer");
 });
@@ -315,6 +318,11 @@ test.each(["truncated", "ambiguous", "null", "rejected"] as const)(
           : { ...fresh, truncated: reason === "truncated" },
       );
     }
+    expect(view.result.current("7")).toBeNull();
+    // A subsequent in-flight sync refresh must not resurrect pre-failure attribution.
+    view.rerender({ ...fixture.input, syncing: true });
+    view.rerender({ ...fixture.input });
+    expect(fixture.requests).toHaveLength(3);
     expect(view.result.current("7")).toBeNull();
   },
 );

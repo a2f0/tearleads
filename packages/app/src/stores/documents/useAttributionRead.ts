@@ -113,7 +113,7 @@ export interface AttributionReadContext<Result> {
  * Run one attribution read per request, through `transitionAttributionRead`.
  * `load` resolves null for a read that yielded nothing usable, and its result
  * is dropped if its request is no longer the current one. Readers project the
- * state with `currentAttributionResult` or `heldAttributionResult`.
+ * state with `heldAttributionResult`.
  */
 export function useAttributionRead<Result>(
   request: AttributionReadRequest | null,

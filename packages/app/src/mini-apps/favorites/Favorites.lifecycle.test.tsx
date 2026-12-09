@@ -1,9 +1,11 @@
 import { afterEach, expect, spyOn, test } from "bun:test";
+import * as ClientSdk from "@tearleads/client-sdk";
 import {
   type ContainerDocumentQueries,
   type ContainerNode,
   createDomainScope,
   type DocumentSummary,
+  type PersistedDocumentListener,
   syncedContainerDocumentObjectSyncState,
 } from "@tearleads/client-sdk";
 import {
@@ -122,6 +124,7 @@ function createMutableRuntimeHarness(initial: {
     ready: initial.containersReady,
   };
   let loadDocumentSummaryCalls = 0;
+  let pendingSummaryLoad: Promise<DocumentSummary | null> | null = null;
   let refreshFn = initial.refreshContainers ?? (async () => undefined);
   let domainScope = createDomainScope();
   let signingFingerprint = initial.signingFingerprint ?? "fp-alice";
@@ -153,6 +156,11 @@ function createMutableRuntimeHarness(initial: {
     },
     loadDocumentSummary: async (localId) => {
       loadDocumentSummaryCalls += 1;
+      if (pendingSummaryLoad) {
+        const nextPromise = pendingSummaryLoad;
+        pendingSummaryLoad = null;
+        return nextPromise;
+      }
       return documents.get(localId) ?? null;
     },
     loadDocumentSyncState: async () => syncedContainerDocumentObjectSyncState,
@@ -222,6 +230,9 @@ function createMutableRuntimeHarness(initial: {
 
   return {
     getLoadDocumentSummaryCalls: () => loadDocumentSummaryCalls,
+    setNextDocumentSummaryLoad: (promise: Promise<DocumentSummary | null>) => {
+      pendingSummaryLoad = promise;
+    },
     rotateScope: (next: {
       readonly refreshContainers: () => Promise<void>;
       readonly signingFingerprint: string;
@@ -400,4 +411,88 @@ test("clamps virtual row offset when a scrolled favorites list shrinks", async (
     expect(view.getByRole("button", { name: "Folder 02" })).toBeTruthy();
     expect(view.getByRole("button", { name: "Folder 03" })).toBeTruthy();
   });
+});
+
+test("ignores unrelated persisted documents and reloads favorited documents without flashing refresh", async () => {
+  const workNode = makeNode("work-folder", "Work");
+  const listeners = new Set<PersistedDocumentListener>();
+  activeSpies.push(
+    spyOn(ClientSdk, "subscribeToPersistedDocuments").mockImplementation(
+      (_scope, listener) => {
+        listeners.add(listener);
+        return () => {
+          listeners.delete(listener);
+        };
+      },
+    ),
+  );
+
+  saveLocalFavorites(getFavoritesStorageKey("fp-alice"), [
+    {
+      addedAt: "2026-02-01T00:00:00.000Z",
+      id: BUDGET_SUMMARY.id,
+      kind: "document",
+    },
+  ]);
+  const documents = new Map<string, DocumentSummary>([
+    [BUDGET_SUMMARY.id, BUDGET_SUMMARY],
+  ]);
+  const harness = createMutableRuntimeHarness({
+    containersReady: true,
+    documents,
+    nodes: [workNode],
+  });
+
+  const view = renderHarness();
+  await waitFor(() => {
+    expect(view.getByRole("button", { name: "Q4 Budget" })).toBeTruthy();
+  });
+  expect(harness.getLoadDocumentSummaryCalls()).toBe(1);
+  expect(listeners.size).toBe(1);
+
+  // An unrelated persisted document write must not trigger a Favorites reload.
+  act(() => {
+    for (const listener of listeners) {
+      listener(
+        { ...BUDGET_SUMMARY, id: "doc-unrelated", title: "Other" },
+        { placementChanged: false },
+      );
+    }
+  });
+  await new Promise((resolve) => setTimeout(resolve, 140));
+  expect(harness.getLoadDocumentSummaryCalls()).toBe(1);
+  expect(
+    view.getByRole("button", { name: "Refresh Probe (idle)" }),
+  ).toBeTruthy();
+
+  // Updating the favorited document reloads quietly without flipping Refresh busy while in flight.
+  const updatedBudget: DocumentSummary = {
+    ...BUDGET_SUMMARY,
+    title: "Q4 Budget Final",
+  };
+  documents.set(BUDGET_SUMMARY.id, updatedBudget);
+  const nextSummaryLoad = Promise.withResolvers<DocumentSummary | null>();
+  harness.setNextDocumentSummaryLoad(nextSummaryLoad.promise);
+  act(() => {
+    for (const listener of listeners) {
+      listener(updatedBudget, { placementChanged: false });
+    }
+  });
+  await waitFor(() => {
+    expect(harness.getLoadDocumentSummaryCalls()).toBe(2);
+  });
+  expect(
+    view.getByRole("button", { name: "Refresh Probe (idle)" }),
+  ).toBeTruthy();
+
+  await act(async () => {
+    nextSummaryLoad.resolve(updatedBudget);
+    await nextSummaryLoad.promise;
+  });
+  await waitFor(() => {
+    expect(view.getByRole("button", { name: "Q4 Budget Final" })).toBeTruthy();
+  });
+  expect(
+    view.getByRole("button", { name: "Refresh Probe (idle)" }),
+  ).toBeTruthy();
 });

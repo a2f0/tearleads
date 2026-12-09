@@ -291,7 +291,17 @@ export async function reloadExplorerContainerInfo(
       setDraftShareGroupId: runtime.setDraftShareGroupId,
     });
   runtime.requestIdRef.current = requestId;
-  runtime.setIsLoadingContainerInfo(true);
+  // Background reloadToken refreshes (preserveDrafts without resetDrafts) keep
+  // the current panel steady instead of flashing loading states when info is
+  // already painted; finally always clears loading on settle so superseding an
+  // in-flight initial load cannot leave loading stuck true.
+  const isQuietBackgroundReload =
+    Boolean(options.preserveDrafts) &&
+    !options.resetDrafts &&
+    runtime.containerInfoRef.current !== null;
+  if (!isQuietBackgroundReload) {
+    runtime.setIsLoadingContainerInfo(true);
+  }
   runtime.setContainerInfoError(null);
   if (options.resetDrafts) {
     resetContainerInfoState(runtime);

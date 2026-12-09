@@ -1,14 +1,17 @@
 import { afterEach, expect, test } from "bun:test";
 import { cleanup, renderHook } from "@testing-library/react";
+import type { ReactNode } from "react";
 import { useWindowItemRegistration } from "./useWindowItemRegistration";
 import { sameWindowItem } from "./useWindowItemRegistry";
 
 interface TestInput {
+  icon?: ReactNode;
   label: string;
   onAction: () => unknown;
 }
 
 interface RegisteredTestItem {
+  icon?: ReactNode;
   label: string;
   onAction: () => unknown;
 }
@@ -17,7 +20,11 @@ function createRegisteredTestItem(
   input: TestInput,
   onAction: () => unknown,
 ): RegisteredTestItem {
-  return { label: input.label, onAction };
+  return {
+    ...(input.icon === undefined ? {} : { icon: input.icon }),
+    label: input.label,
+    onAction,
+  };
 }
 
 afterEach(cleanup);
@@ -108,4 +115,93 @@ test("window item equality compares every registered field", () => {
     ),
   ).toBe(true);
   expect(sameWindowItem({ ...item, priority: 1 }, item)).toBe(false);
+});
+
+function FirstIcon({ size }: { readonly size: number }) {
+  return <svg data-size={size} />;
+}
+
+function SecondIcon({ size }: { readonly size: number }) {
+  return <svg data-size={size} />;
+}
+
+test("window item equality ignores equivalent inline React icon elements", () => {
+  const onAction = () => undefined;
+  const base = { label: "Download", onAction, priority: 10 };
+
+  expect(
+    sameWindowItem(
+      { ...base, icon: <FirstIcon size={18} /> },
+      { ...base, icon: <FirstIcon size={18} /> },
+    ),
+  ).toBe(true);
+  expect(
+    sameWindowItem(
+      { ...base, icon: <FirstIcon size={18} /> },
+      { ...base, icon: <FirstIcon size={20} /> },
+    ),
+  ).toBe(false);
+  expect(
+    sameWindowItem(
+      { ...base, icon: <FirstIcon size={18} /> },
+      { ...base, icon: <SecondIcon size={18} /> },
+    ),
+  ).toBe(false);
+  expect(
+    sameWindowItem(
+      { ...base, icon: <FirstIcon key="a" size={18} /> },
+      { ...base, icon: <FirstIcon key="b" size={18} /> },
+    ),
+  ).toBe(false);
+
+  // Registration must not churn when a caller re-renders with a fresh inline icon element.
+  let registerCount = 0;
+  let unregisterCount = 0;
+  const registerItem = () => {
+    registerCount += 1;
+  };
+  const unregisterItem = () => {
+    unregisterCount += 1;
+  };
+  const view = renderHook<void, { input: TestInput }>(
+    ({ input }: { input: TestInput }) =>
+      useWindowItemRegistration({
+        action: input.onAction,
+        createRegisteredItem: createRegisteredTestItem,
+        input,
+        registerItem,
+        unregisterItem,
+      }),
+    {
+      initialProps: {
+        input: {
+          icon: <FirstIcon size={18} />,
+          label: "Download",
+          onAction,
+        },
+      },
+    },
+  );
+  expect(registerCount).toBe(1);
+  expect(unregisterCount).toBe(0);
+
+  view.rerender({
+    input: {
+      icon: <FirstIcon size={18} />,
+      label: "Download",
+      onAction: () => undefined,
+    },
+  });
+  expect(registerCount).toBe(1);
+  expect(unregisterCount).toBe(0);
+
+  view.rerender({
+    input: {
+      icon: <FirstIcon size={20} />,
+      label: "Download",
+      onAction,
+    },
+  });
+  expect(registerCount).toBe(2);
+  expect(unregisterCount).toBe(1);
 });
