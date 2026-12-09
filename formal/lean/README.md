@@ -24,6 +24,9 @@ tests fit together.
 | [`Tearleads/Access/PathAccess.lean`](Tearleads/Access/PathAccess.lean) | [`resolve_container_path_user_access_level`](../../packages/core/crates/tearleads-core/src/keying/container/grants/path.rs) and [`resolveContainerStatePathUserAccessLevel`](../../packages/crypto/src/keying/containerAccess/containerPathAccess.ts) |
 | [`Tearleads/Access/CheckpointLineage.lean`](Tearleads/Access/CheckpointLineage.lean) | [`check_access_manifest_local_checkpoint`](../../packages/core/crates/tearleads-core/src/keying/container/access/checkpoint.rs), [`verifyAccessManifestLocalCheckpoint`](../../packages/crypto/src/keying/access/checkpoints.ts), and [`lineage.rs`](../../packages/core/crates/tearleads-core/src/keying/container/kek/lineage.rs) |
 | [`Tearleads/Access/Vectors.lean`](Tearleads/Access/Vectors.lean) | The cases in [`vectors/access.json`](vectors/access.json) |
+| [`Tearleads/Canonical/Ordering.lean`](Tearleads/Canonical/Ordering.lean) | [`utf16_rank`](../../packages/core/crates/tearleads-core/src/canonical/ordering.rs) and [`compare_canonical_strings`](../../packages/core/crates/tearleads-core/src/canonical/ordering.rs) |
+| [`Tearleads/Backup/Anchors.lean`](Tearleads/Backup/Anchors.lean) | Monotonic `.tbu` restore merges in [`anchors.rs`](../../packages/core/crates/tearleads-client/src/backup/anchors.rs), [`anchors_pins.rs`](../../packages/core/crates/tearleads-client/src/backup/anchors_pins.rs), and [`anchors_terminal.rs`](../../packages/core/crates/tearleads-client/src/backup/anchors_terminal.rs) |
+| [`Tearleads/Backup/Vectors.lean`](Tearleads/Backup/Vectors.lean) | The cases in [`vectors/backup_anchors.json`](vectors/backup_anchors.json) |
 
 Every recursive definition takes explicit fuel and recurses structurally on it.
 The public wrappers pass the tree size, which always bounds the depth, and
@@ -84,6 +87,22 @@ and key-epoch histories:
 Every Gate F4 theorem uses `#guard_msgs` on `#print axioms` and stays strictly
 constructive (at most `[propext, Quot.sound]`, zero `Classical.choice` or
 `sorryAx`).
+
+### Canonical UTF-16 ordering and backup security-anchor merges
+
+[`Tearleads/Canonical/Ordering.lean`](Tearleads/Canonical/Ordering.lean) proves
+that `utf16_rank` in `tearleads-core` is strictly injective and order-isomorphic
+to lexicographic UTF-16 code-unit order across all valid Unicode scalar values
+(`utf16Rank_lt_iff_utf16CodeUnits_lexLt`, `utf16Rank_injective`).
+[`Tearleads/Backup/Anchors.lean`](Tearleads/Backup/Anchors.lean) proves
+anti-rollback, equivocation refusal, provenance non-demotion, immutable key /
+purge / founder binding, commutativity, and idempotence for the `.tbu` v19
+security-anchor restore merges in `tearleads-client`. Every theorem pins its
+dependencies with `#guard_msgs` on `#print axioms`, passes
+`leanchecker-paranoid`, and exports
+[`vectors/backup_anchors.json`](vectors/backup_anchors.json), which
+[`lean_backup_vectors.rs`](../../packages/core/crates/tearleads-fuzz/src/lean_backup_vectors.rs)
+replays directly through the production Rust crates under `cargo test`.
 
 ## How the proofs go
 
@@ -219,10 +238,14 @@ and
   supported subset, duplicating or wrapping types that today execute directly
   over protobuf/JS evidence.
 - **Decision**: Retain the zero-dependency Lean 4 model + `leanchecker-paranoid`
-  kernel re-check + dual Rust/TypeScript vector replay architecture for now.
-  Revisit Charon/Aeneas only if upstream supports stable `rustc` and a vendored
-  or offline Aeneas standard library, starting from a small isolated pure-Rust
-  transparency proof crate.
+  kernel re-check + Rust/TypeScript vector replay architecture for unbounded
+  algebraic theorems, and complement it with direct Rust bounded model-checking
+  harnesses (`#[cfg(kani)] #[kani::proof]`) in
+  [`kani_proofs.rs`](../../packages/core/crates/tearleads-fuzz/src/kani_proofs.rs)
+  over production Rust functions (`largest_power_of_two_less_than`,
+  `compare_canonical_strings`, `.tbu` header/IV codecs, `unix_days_to_ymd`, and
+  `transition_catch_up`). Revisit Charon/Aeneas only if upstream supports stable
+  `rustc` and an offline Aeneas standard library.
 
 ## Limits
 

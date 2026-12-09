@@ -1,6 +1,6 @@
 name = "tearleads-proofs"
 version = "0.1.0"
-defaultTargets = ["Tearleads", "transparency-vectors", "access-vectors"]
+defaultTargets = ["Tearleads", "transparency-vectors", "access-vectors", "backup-anchor-vectors"]
 
 [leanOptions]
 autoImplicit = false
@@ -16,3 +16,7 @@ root = "TransparencyVectors"
 [[lean_exe]]
 name = "access-vectors"
 root = "AccessVectors"
+
+[[lean_exe]]
+name = "backup-anchor-vectors"
+root = "BackupVectors"

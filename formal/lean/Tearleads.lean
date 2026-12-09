@@ -9,3 +9,6 @@ import Tearleads.Transparency.Proof.ConsistencySound
 import Tearleads.Access.PathAccess
 import Tearleads.Access.CheckpointLineage
 import Tearleads.Access.Vectors
+import Tearleads.Canonical.Ordering
+import Tearleads.Backup.Anchors
+import Tearleads.Backup.Vectors

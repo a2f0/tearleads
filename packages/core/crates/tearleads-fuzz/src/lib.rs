@@ -17,7 +17,11 @@ mod client_and_viewmodels;
 #[cfg(test)]
 mod crypto;
 #[cfg(test)]
+mod kani_proofs;
+#[cfg(test)]
 mod keying;
+#[cfg(test)]
+mod lean_backup_vectors;
 #[cfg(test)]
 mod rpc_dispatch;
 #[cfg(test)]
