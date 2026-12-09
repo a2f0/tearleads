@@ -138,8 +138,9 @@ reviewing this skill does not request a reset.
    its 60-second drain and post-drain HTTP `503` (`x-tearleads-maintenance:
    reset`) + hostname verification (never `wrangler delete`, which detaches
    custom domains and caches NXDOMAIN), Postgres and blob R2 replacement, API
-   migration and zero-row schema verification against the full journal, web and
-   website deployment, and public health checks.
+   migration and empty application-table schema verification against the full
+   journal (allowing post-deploy cron rows in `job_runs`), web and website
+   deployment, and public health checks.
 4. **Release every selected target.** When native/desktop releases are in scope,
    follow the release matrix and concurrency rules in the release runbook.
    Preserve the frozen source revision throughout. Record real exit statuses,

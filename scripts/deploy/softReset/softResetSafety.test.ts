@@ -129,6 +129,8 @@ test.each([
   ["wrong-migration-time", "verify-schema", "deployAppWeb.sh"],
   ["missing-migration", "verify-schema", "deployAppWeb.sh"],
   ["wrong-schema", "verify-schema", "deployAppWeb.sh"],
+  ["non-empty-data", "verify-schema", "deployAppWeb.sh"],
+  ["duplicate-row-count", "verify-schema", "deployAppWeb.sh"],
 ])(
   "failed data verification %s stops at %s",
   (fault, label, forbidden) => {
@@ -274,6 +276,27 @@ test("Terraform unknown identity must not excuse a known wrong create target", (
           (call) => call[0] === "run-postgres-stack.sh" && call[2] === "apply",
         ),
     ).toHaveLength(1);
+  } finally {
+    rmSync(f.root, { recursive: true, force: true });
+  }
+}, 30_000);
+
+test("post-deploy cron ticks in job_runs do not fail verify-schema", () => {
+  const f = fixture();
+  try {
+    writeFileSync(join(f.root, "cron-job-run"), "");
+    const result = f.run();
+    expect(result.exitCode, result.stderr.toString()).toBe(0);
+    const { dir, record } = f.records();
+    expect(record.status).toBe("succeeded");
+    expect(
+      JSON.parse(readFileSync(join(dir, "schema.json"), "utf8")),
+    ).toMatchObject({
+      applicationDataEmpty: true,
+      cronTableRows: { job_runs: 2 },
+    });
+    expect(f.calls().some((call) => call[0] === "deployAppWeb.sh")).toBe(true);
+    expect(f.calls().some((call) => call[0] === "deployWebsite.sh")).toBe(true);
   } finally {
     rmSync(f.root, { recursive: true, force: true });
   }

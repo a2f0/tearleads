@@ -140,6 +140,7 @@ export function assertLocalSchemaMigrations() {}\n`,
     "blob_stages",
     "containers",
     "container_sync_tombstones",
+    "job_runs",
   ];
   const original = ["old_users", ...tables.slice(1)];
   write(

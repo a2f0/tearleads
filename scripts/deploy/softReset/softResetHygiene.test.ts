@@ -303,7 +303,7 @@ test("missing origin/main or unmerged commit fails credentials and releases lock
       databaseBranchAfter: "new-branch",
       bucket: "tearleads-blobs-prod",
       apiMigrations: 2,
-      publicTables: 5,
+      publicTables: 6,
     });
     expect(JSON.stringify(summary)).not.toContain("SECRET_CANARY");
   } finally {
