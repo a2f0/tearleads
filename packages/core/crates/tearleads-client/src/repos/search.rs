@@ -333,6 +333,44 @@ pub fn upsert_container_search_entry<S: StoragePort + ?Sized>(
     })
 }
 
+/// Atomically removes a container from `container_search_content` and both
+/// external-content FTS5 virtual tables. Returns `true` if removed.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`], [`RepoError::Schema`], or [`RepoError::CorruptRow`].
+pub fn delete_container_search_entry<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    container_id: &str,
+) -> Result<bool, RepoError> {
+    run_in_savepoint(storage, "delete_ctr_search", |tx| {
+        let existing = exec_sql(
+            tx,
+            r#"SELECT search_rowid, name FROM "container_search_content" WHERE container_id = ?1"#,
+            vec![SqlValue::Text(container_id.to_owned())],
+        )?;
+        let Some(row) = existing.rows.first() else {
+            return Ok(false);
+        };
+        let rowid = req_i64(row, "container_search_content", "search_rowid")?;
+        let old_name = req_text(row, "container_search_content", "name")?;
+        for table in ["container_search_fts_word", "container_search_fts_trigram"] {
+            let _ = exec_sql(
+                tx,
+                &format!(
+                    r#"INSERT INTO "{table}" ("{table}", rowid, name) VALUES ('delete', ?1, ?2)"#
+                ),
+                vec![SqlValue::Integer(rowid), SqlValue::Text(old_name.clone())],
+            )?;
+        }
+        let _ = exec_sql(
+            tx,
+            r#"DELETE FROM "container_search_content" WHERE search_rowid = ?1"#,
+            vec![SqlValue::Integer(rowid)],
+        )?;
+        Ok(true)
+    })
+}
+
 /// Runs a hybrid (`unicode61` word + `trigram` substring) FTS5 search over
 /// `container_search_content`.
 ///

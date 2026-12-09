@@ -53,7 +53,7 @@ fn document_records_enforce_deferred_tail_index_and_terminal_purged_guard() {
         sync_failure_attempted_at: None,
         updated_at: "2026-01-01".to_owned(),
     };
-    upsert_document(&mut conn, &doc).unwrap();
+    assert!(upsert_document(&mut conn, &doc).unwrap());
     assert_eq!(
         find_document_by_server_id(&mut conn, "documents", "srv-1")
             .unwrap()
@@ -89,13 +89,52 @@ fn document_records_enforce_deferred_tail_index_and_terminal_purged_guard() {
         .unwrap()
     );
     assert!(!clear_document_sync_failure(&mut conn, "documents", "loc-1", "2026-01-04").unwrap());
+
+    // A later upsert_document MUST NOT clear terminal `remotely_purged` or `restored_from_backup`,
+    // and a lower `recovery_generation` MUST leave the stored row untouched.
+    assert!(
+        upsert_document(
+            &mut conn,
+            &DocumentRecord {
+                recovery_generation: 2,
+                restored_from_backup: false,
+                sync_failure_code: None,
+                sync_failure_message: None,
+                sync_failure_attempted_at: None,
+                updated_at: "2026-01-05".to_owned(),
+                ..doc.clone()
+            },
+        )
+        .unwrap()
+    );
+    let after_upsert = get_document(&mut conn, "documents", "loc-1")
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        after_upsert.sync_failure_code.as_deref(),
+        Some(REMOTELY_PURGED_REFUSAL_CODE)
+    );
+    assert_eq!(after_upsert.sync_failure_message.as_deref(), Some("purged"));
+    assert!(after_upsert.restored_from_backup);
+    assert_eq!(after_upsert.recovery_generation, 2);
+
+    assert!(
+        !upsert_document(
+            &mut conn,
+            &DocumentRecord {
+                recovery_generation: 1,
+                snapshot_end_version: "stale-vv".to_owned(),
+                ..doc
+            },
+        )
+        .unwrap()
+    );
     assert_eq!(
         get_document(&mut conn, "documents", "loc-1")
             .unwrap()
             .unwrap()
-            .sync_failure_code
-            .as_deref(),
-        Some(REMOTELY_PURGED_REFUSAL_CODE)
+            .snapshot_end_version,
+        "v2"
     );
 }
 

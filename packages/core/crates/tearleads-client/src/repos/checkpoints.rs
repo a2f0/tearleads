@@ -209,6 +209,22 @@ pub fn record_document_purge_checkpoint<S: StoragePort + ?Sized>(
     })
 }
 
+/// Pin state for a managed principal in `principal_policy_checkpoints`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PrincipalPolicyPin {
+    /// Owning organization is recorded before any policy version is pinned.
+    OwnerOnly,
+    /// Monotonic verified head version and state hash.
+    Pinned {
+        /// Highest verified policy head version (`>= 1`).
+        version: i64,
+        /// Hex SHA-256 state hash pinned at `version`.
+        state_hash: String,
+        /// ISO-8601 timestamp when last pinned.
+        updated_at: String,
+    },
+}
+
 /// Principal policy ownership and monotonic anti-rollback checkpoint in
 /// `principal_policy_checkpoints`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -219,12 +235,8 @@ pub struct PrincipalPolicyCheckpoint {
     pub principal_id: String,
     /// Immutable owning organization id.
     pub organization_id: String,
-    /// Highest verified policy head version (`None` when owner-only).
-    pub version: Option<i64>,
-    /// Hex SHA-256 state hash pinned at `version`.
-    pub state_hash: Option<String>,
-    /// ISO-8601 timestamp when last pinned.
-    pub updated_at: Option<String>,
+    /// Closed pin state (`OwnerOnly` or `Pinned`).
+    pub pin: PrincipalPolicyPin,
 }
 
 /// Reads one `principal_policy_checkpoints` row.
@@ -249,13 +261,29 @@ pub fn get_principal_policy_checkpoint<S: StoragePort + ?Sized>(
     let Some(row) = res.rows.first() else {
         return Ok(None);
     };
+    let version = opt_i64(row, "principal_policy_checkpoints", "version")?;
+    let state_hash = opt_text(row, "principal_policy_checkpoints", "state_hash")?;
+    let updated_at = opt_text(row, "principal_policy_checkpoints", "updated_at")?;
+    let pin = match (version, state_hash, updated_at) {
+        (None, None, None) => PrincipalPolicyPin::OwnerOnly,
+        (Some(version), Some(state_hash), Some(updated_at)) => PrincipalPolicyPin::Pinned {
+            version,
+            state_hash,
+            updated_at,
+        },
+        _ => {
+            return Err(RepoError::CorruptRow {
+                table: "principal_policy_checkpoints",
+                column: "version",
+                detail: "partially populated pin columns".to_owned(),
+            });
+        }
+    };
     Ok(Some(PrincipalPolicyCheckpoint {
         principal_type: req_text(row, "principal_policy_checkpoints", "principal_type")?,
         principal_id: req_text(row, "principal_policy_checkpoints", "principal_id")?,
         organization_id: req_text(row, "principal_policy_checkpoints", "organization_id")?,
-        version: opt_i64(row, "principal_policy_checkpoints", "version")?,
-        state_hash: opt_text(row, "principal_policy_checkpoints", "state_hash")?,
-        updated_at: opt_text(row, "principal_policy_checkpoints", "updated_at")?,
+        pin,
     }))
 }
 
@@ -290,7 +318,12 @@ pub fn advance_principal_policy_checkpoint<S: StoragePort + ?Sized>(
                     actual_org: organization_id.to_owned(),
                 });
             }
-            if let Some(stored_version) = existing.version {
+            if let PrincipalPolicyPin::Pinned {
+                version: stored_version,
+                state_hash: ref stored_hash,
+                ..
+            } = existing.pin
+            {
                 if version < stored_version {
                     return Err(RepoError::RollbackDetected {
                         scope,
@@ -299,7 +332,7 @@ pub fn advance_principal_policy_checkpoint<S: StoragePort + ?Sized>(
                     });
                 }
                 if version == stored_version {
-                    if existing.state_hash.as_deref() != Some(state_hash) {
+                    if stored_hash != state_hash {
                         return Err(RepoError::EquivocationDetected {
                             scope,
                             detail: format!("version {stored_version} state hash mismatch"),
@@ -331,9 +364,11 @@ pub fn advance_principal_policy_checkpoint<S: StoragePort + ?Sized>(
             principal_type: principal_type.to_owned(),
             principal_id: principal_id.to_owned(),
             organization_id: organization_id.to_owned(),
-            version: Some(version),
-            state_hash: Some(state_hash.to_owned()),
-            updated_at: Some(updated_at.to_owned()),
+            pin: PrincipalPolicyPin::Pinned {
+                version,
+                state_hash: state_hash.to_owned(),
+                updated_at: updated_at.to_owned(),
+            },
         })
     })
 }

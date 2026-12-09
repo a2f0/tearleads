@@ -100,7 +100,7 @@ fn containers_tombstones_roots_and_superseded_bindings_enforce_guards() {
 }
 
 #[test]
-fn watermarks_lane_revalidations_and_container_delete_cascade_work() {
+fn watermarks_and_lane_revalidations_work() {
     let mut conn = open_migrated_db();
     seed_root_and_child_containers(&mut conn);
 
@@ -162,14 +162,78 @@ fn watermarks_lane_revalidations_and_container_delete_cascade_work() {
     );
     assert!(!settle_document_lane_revalidation(&mut conn, "child-1", "wrong-rev").unwrap());
     assert!(settle_document_lane_revalidation(&mut conn, "child-1", "r1").unwrap());
+}
+
+#[test]
+fn delete_containers_cascade_clears_all_four_tables() {
+    let mut conn = open_migrated_db();
+    seed_root_and_child_containers(&mut conn);
+
+    let docs_lane = ContainerSyncLane::Documents("child-1".to_owned());
+    let parent_lane = ContainerSyncLane::Parent(Some("child-1".to_owned()));
+    save_container_sync_watermark(
+        &mut conn,
+        &docs_lane,
+        &ContainerSyncWatermark {
+            watermark_updated_at: "2026-01-05".to_owned(),
+            watermark_id: "doc-9".to_owned(),
+            updated_at: "2026-01-05".to_owned(),
+        },
+        Some("2026-01-05"),
+    )
+    .unwrap();
+    save_container_sync_watermark(
+        &mut conn,
+        &parent_lane,
+        &ContainerSyncWatermark {
+            watermark_updated_at: "2026-01-06".to_owned(),
+            watermark_id: "sub-1".to_owned(),
+            updated_at: "2026-01-06".to_owned(),
+        },
+        None,
+    )
+    .unwrap();
+    request_document_lane_revalidations(
+        &mut conn,
+        &[DocumentLaneRevalidation {
+            container_id: "child-1".to_owned(),
+            revision: "r3".to_owned(),
+            requested_at: "2026-01-06".to_owned(),
+        }],
+    )
+    .unwrap();
+    tearleads_client::repos::documents::replace_document_container_links(
+        &mut conn,
+        "doc-linked",
+        &["child-1"],
+        "2026-01-06",
+    )
+    .unwrap();
 
     delete_containers_cascade(&mut conn, &["child-1"]).unwrap();
     assert!(get_container(&mut conn, "child-1").unwrap().is_none());
     assert!(
-        get_container_sync_watermark(&mut conn, &lane)
+        get_container_sync_watermark(&mut conn, &docs_lane)
             .unwrap()
             .is_none()
     );
+    assert!(
+        get_container_sync_watermark(&mut conn, &parent_lane)
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(
+        list_owed_document_lane_containers(&mut conn).unwrap().len(),
+        0
+    );
+    let remaining_links = conn
+        .exec(&SqlQuery {
+            sql: r#"SELECT 1 FROM "document_container_projection" WHERE container_id = 'child-1'"#
+                .to_owned(),
+            bindings: Vec::new(),
+        })
+        .unwrap();
+    assert_eq!(remaining_links.rows.len(), 0);
 }
 
 #[test]

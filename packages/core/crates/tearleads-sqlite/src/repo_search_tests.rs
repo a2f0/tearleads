@@ -10,8 +10,9 @@ use tearleads_client::repos::calendar::{
     replace_document_calendar,
 };
 use tearleads_client::repos::search::{
-    DocumentSearchEntry, delete_document_search_entry, search_containers_hybrid,
-    search_documents_hybrid, upsert_container_search_entry, upsert_document_search_entry,
+    DocumentSearchEntry, delete_container_search_entry, delete_document_search_entry,
+    search_containers_hybrid, search_documents_hybrid, upsert_container_search_entry,
+    upsert_document_search_entry,
 };
 use tearleads_client::schema::ensure_full_database_schema;
 
@@ -86,6 +87,7 @@ fn exercise_document_and_container_search(conn: &mut NativeSqliteConnection) {
     );
 
     upsert_container_search_entry(conn, "ctr-1", "Taxes 2026", "Taxes 2026").unwrap();
+    upsert_container_search_entry(conn, "ctr-2", "Temporary", "Temporary").unwrap();
     assert_eq!(
         search_containers_hybrid(conn, "axes", 10).unwrap(),
         vec!["ctr-1"]
@@ -99,6 +101,8 @@ fn exercise_document_and_container_search(conn: &mut NativeSqliteConnection) {
         search_containers_hybrid(conn, "ceipt", 10).unwrap(),
         vec!["ctr-1"]
     );
+    assert!(delete_container_search_entry(conn, "ctr-2").unwrap());
+    assert_eq!(search_containers_hybrid(conn, "temp", 10).unwrap().len(), 0);
 }
 
 fn exercise_calendar_and_vacuum_integrity(conn: &mut NativeSqliteConnection) {
@@ -138,9 +142,35 @@ fn exercise_calendar_and_vacuum_integrity(conn: &mut NativeSqliteConnection) {
         repeat: "weekly".to_owned(),
         ..event1.clone()
     };
-    replace_document_calendar(conn, &cal_index, &[event1, recurring]).unwrap();
+    replace_document_calendar(conn, &cal_index, &[event1.clone(), recurring]).unwrap();
     let hits = query_calendar_items_overlapping(conn, "2026-06-01", "2026-06-30").unwrap();
     assert_eq!(hits.len(), 2);
+
+    // Second replace exercises the external-content FTS5 'delete' path before re-inserting.
+    let updated_event = DocumentCalendarItem {
+        title: "Ship Milestone".to_owned(),
+        notes: "Updated release plan".to_owned(),
+        ..event1
+    };
+    replace_document_calendar(conn, &cal_index, &[updated_event]).unwrap();
+    let hits_after = query_calendar_items_overlapping(conn, "2026-06-01", "2026-06-30").unwrap();
+    assert_eq!(hits_after.len(), 1);
+    assert_eq!(hits_after[0].title, "Ship Milestone");
+
+    let old_fts = conn
+        .exec(&SqlQuery {
+            sql: r#"SELECT rowid FROM "document_calendar_items_fts_word" WHERE "document_calendar_items_fts_word" MATCH 'Launch'"#.to_owned(),
+            bindings: Vec::new(),
+        })
+        .unwrap();
+    assert_eq!(old_fts.rows.len(), 0);
+    let new_fts = conn
+        .exec(&SqlQuery {
+            sql: r#"SELECT rowid FROM "document_calendar_items_fts_trigram" WHERE "document_calendar_items_fts_trigram" MATCH '"ilest"'"#.to_owned(),
+            bindings: Vec::new(),
+        })
+        .unwrap();
+    assert_eq!(new_fts.rows.len(), 1);
 
     conn.exec(&SqlQuery {
         sql: "VACUUM".to_owned(),
@@ -191,7 +221,7 @@ fn fts5_search_and_calendar_repositories_stay_synced_across_updates_deletes_vacu
             query_calendar_items_overlapping(&mut reopened, "2026-06-10", "2026-06-10")
                 .unwrap()
                 .len(),
-            2
+            1
         );
     }
 

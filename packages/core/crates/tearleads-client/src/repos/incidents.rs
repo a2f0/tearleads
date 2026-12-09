@@ -14,7 +14,36 @@ use super::{RepoError, exec_sql, opt_text, opt_text_bind, req_i64, req_text, run
 /// Maximum `security_incidents` rows retained per trust domain.
 pub const MAX_SECURITY_INCIDENTS_PER_DOMAIN: usize = 1_000;
 
-/// Security incident write/read record for `security_incidents`.
+/// Unpersisted write input for [`append_security_incident`].
+///
+/// The repository derives `evidence_hashes_json` (canonical JSON) and the
+/// deterministic `incident_v1_<sha256>` row id internally so a caller can never
+/// persist a forged or non-canonical incident row.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SecurityIncidentWrite {
+    /// Canonical trust domain URL or `None`.
+    pub trust_domain: Option<String>,
+    /// Keying verification failure code.
+    pub code: String,
+    /// Operation that detected the incident.
+    pub operation: String,
+    /// Object kind (`blob`, `container`, `document`, `principal`, `user`, `unknown`).
+    pub object_kind: String,
+    /// Optional object id.
+    pub object_id: Option<String>,
+    /// Optional organization id.
+    pub organization_id: Option<String>,
+    /// Evidence hash entries (`key -> value`, keys must be non-empty).
+    pub evidence_hashes: BTreeMap<String, String>,
+    /// Earliest ISO-8601 detection timestamp.
+    pub detected_at: String,
+    /// Latest ISO-8601 detection timestamp.
+    pub last_detected_at: String,
+    /// Positive occurrence increment (`>= 1`).
+    pub occurrence_count: i64,
+}
+
+/// Persisted security incident row read from `security_incidents`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SecurityIncidentRecord {
     /// Deterministic `incident_v1_<sha256>` id derived from identity columns.
@@ -106,22 +135,37 @@ pub fn derive_security_incident_id(
     format!("incident_v1_{}", hex_lower(&digest))
 }
 
-/// Upserts a `security_incidents` row (aggregating `occurrence_count`,
-/// `min(detected_at)`, and `max(last_detected_at)`) and prunes rows beyond
+/// Derives the canonical evidence JSON and deterministic `incident_v1_<sha256>`
+/// id, upserts into `security_incidents` (aggregating `occurrence_count`,
+/// `min(detected_at)`, and `max(last_detected_at)`), and prunes rows beyond
 /// [`MAX_SECURITY_INCIDENTS_PER_DOMAIN`] (`1_000`) within the same trust domain.
+///
+/// Returns `Ok(None)` when the trust domain is already at the retention cap and
+/// this incident's `last_detected_at` / `id` fell outside the newest 1,000 rows
+/// (matching `securityIncidentPersistence.ts`).
 ///
 /// # Errors
 /// Returns [`RepoError::InvalidInput`], [`RepoError::Storage`], or
 /// [`RepoError::CorruptRow`].
 pub fn append_security_incident<S: StoragePort + ?Sized>(
     storage: &mut S,
-    incident: &SecurityIncidentRecord,
-) -> Result<SecurityIncidentRecord, RepoError> {
+    incident: &SecurityIncidentWrite,
+) -> Result<Option<SecurityIncidentRecord>, RepoError> {
     if incident.occurrence_count < 1 {
         return Err(RepoError::InvalidInput(
             "security incident occurrence_count must be >= 1".to_owned(),
         ));
     }
+    let evidence_hashes_json = serialize_canonical_evidence_hashes(&incident.evidence_hashes)?;
+    let id = derive_security_incident_id(
+        incident.trust_domain.as_deref(),
+        &incident.code,
+        &incident.operation,
+        &incident.object_kind,
+        incident.object_id.as_deref(),
+        incident.organization_id.as_deref(),
+        &evidence_hashes_json,
+    );
     run_in_savepoint(storage, "append_sec_incident", |tx| {
         let _ = exec_sql(
             tx,
@@ -134,14 +178,14 @@ pub fn append_security_incident<S: StoragePort + ?Sized>(
                  last_detected_at = max(security_incidents.last_detected_at, excluded.last_detected_at),
                  occurrence_count = security_incidents.occurrence_count + excluded.occurrence_count"#,
             vec![
-                SqlValue::Text(incident.id.clone()),
+                SqlValue::Text(id.clone()),
                 opt_text_bind(incident.trust_domain.as_deref()),
                 SqlValue::Text(incident.code.clone()),
                 SqlValue::Text(incident.operation.clone()),
                 SqlValue::Text(incident.object_kind.clone()),
                 opt_text_bind(incident.object_id.as_deref()),
                 opt_text_bind(incident.organization_id.as_deref()),
-                SqlValue::Text(incident.evidence_hashes_json.clone()),
+                SqlValue::Text(evidence_hashes_json),
                 SqlValue::Text(incident.detected_at.clone()),
                 SqlValue::Text(incident.last_detected_at.clone()),
                 SqlValue::Integer(incident.occurrence_count),
@@ -167,14 +211,12 @@ pub fn append_security_incident<S: StoragePort + ?Sized>(
             r#"SELECT id, trust_domain, code, operation, object_kind, object_id,
                       organization_id, evidence_hashes, detected_at, last_detected_at, occurrence_count
                FROM "security_incidents" WHERE id = ?1"#,
-            vec![SqlValue::Text(incident.id.clone())],
+            vec![SqlValue::Text(id)],
         )?;
-        let row = res.rows.first().ok_or_else(|| RepoError::CorruptRow {
-            table: "security_incidents",
-            column: "id",
-            detail: "incident row missing after upsert".to_owned(),
-        })?;
-        Ok(SecurityIncidentRecord {
+        let Some(row) = res.rows.first() else {
+            return Ok(None);
+        };
+        Ok(Some(SecurityIncidentRecord {
             id: req_text(row, "security_incidents", "id")?,
             trust_domain: opt_text(row, "security_incidents", "trust_domain")?,
             code: req_text(row, "security_incidents", "code")?,
@@ -186,6 +228,6 @@ pub fn append_security_incident<S: StoragePort + ?Sized>(
             detected_at: req_text(row, "security_incidents", "detected_at")?,
             last_detected_at: req_text(row, "security_incidents", "last_detected_at")?,
             occurrence_count: req_i64(row, "security_incidents", "occurrence_count")?,
-        })
+        }))
     })
 }

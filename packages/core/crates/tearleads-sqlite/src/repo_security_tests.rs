@@ -4,18 +4,20 @@ use std::collections::BTreeMap;
 
 use tearleads_client::backup::anchors_terminal::validate_security_incident_identity;
 use tearleads_client::backup::table::{BackupRow, BackupSqlValue};
+use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::RepoError;
 use tearleads_client::repos::checkpoints::{
-    AccessManifestCheckpoint, DocumentPurgeCheckpoint, advance_access_manifest_checkpoint,
-    advance_principal_policy_checkpoint, record_document_purge_checkpoint,
+    AccessManifestCheckpoint, DocumentPurgeCheckpoint, PrincipalPolicyPin,
+    advance_access_manifest_checkpoint, advance_principal_policy_checkpoint,
+    record_document_purge_checkpoint,
 };
 use tearleads_client::repos::identity_pins::{
     IdentityPinProvenance, TrustedUserIdentityPin, UserDeviceChainCheckpoint,
     advance_user_device_chain_checkpoint, upsert_trusted_user_identity_pin,
 };
 use tearleads_client::repos::incidents::{
-    SecurityIncidentRecord, append_security_incident, derive_security_incident_id,
-    serialize_canonical_evidence_hashes,
+    MAX_SECURITY_INCIDENTS_PER_DOMAIN, SecurityIncidentWrite, append_security_incident,
+    derive_security_incident_id, serialize_canonical_evidence_hashes,
 };
 use tearleads_client::repos::org_anchors::{
     OrganizationFounderPin, is_principal_grant_retired, pin_organization_founder,
@@ -118,8 +120,24 @@ fn checkpoint_repositories_enforce_monotonicity_equivocation_and_org_ownership()
 #[test]
 fn principal_policy_checkpoints_enforce_org_ownership_and_monotonic_version() {
     let mut conn = open_migrated_db();
-    advance_principal_policy_checkpoint(&mut conn, "group", "g-1", "org-1", 4, "sh4", "2026-01-01")
-        .unwrap();
+    let pinned = advance_principal_policy_checkpoint(
+        &mut conn,
+        "group",
+        "g-1",
+        "org-1",
+        4,
+        "sh4",
+        "2026-01-01",
+    )
+    .unwrap();
+    assert_eq!(
+        pinned.pin,
+        PrincipalPolicyPin::Pinned {
+            version: 4,
+            state_hash: "sh4".to_owned(),
+            updated_at: "2026-01-01".to_owned(),
+        }
+    );
     assert!(matches!(
         advance_principal_policy_checkpoint(
             &mut conn,
@@ -241,7 +259,7 @@ fn security_incident_repository_aggregates_and_matches_backup_identity_validator
     ev.insert("a".to_owned(), "1".to_owned());
     let ev_json = serialize_canonical_evidence_hashes(&ev).unwrap();
     assert_eq!(ev_json, r#"{"a":"1","b":"2"}"#);
-    let id = derive_security_incident_id(
+    let expected_id = derive_security_incident_id(
         Some("https://api.tearleads.test"),
         "manifest_equivocation",
         "verify_manifest",
@@ -250,36 +268,41 @@ fn security_incident_repository_aggregates_and_matches_backup_identity_validator
         Some("org-1"),
         &ev_json,
     );
-    let inc = SecurityIncidentRecord {
-        id: id.clone(),
+    let write = SecurityIncidentWrite {
         trust_domain: Some("https://api.tearleads.test".to_owned()),
         code: "manifest_equivocation".to_owned(),
         operation: "verify_manifest".to_owned(),
         object_kind: "document".to_owned(),
         object_id: Some("doc-1".to_owned()),
         organization_id: Some("org-1".to_owned()),
-        evidence_hashes_json: ev_json.clone(),
+        evidence_hashes: ev,
         detected_at: "2026-01-02T00:00:00Z".to_owned(),
         last_detected_at: "2026-01-02T00:00:00Z".to_owned(),
         occurrence_count: 1,
     };
-    let saved1 = append_security_incident(&mut conn, &inc).unwrap();
+    let saved1 = append_security_incident(&mut conn, &write)
+        .unwrap()
+        .unwrap();
+    assert_eq!(saved1.id, expected_id);
+    assert_eq!(saved1.evidence_hashes_json, ev_json);
+
     let saved2 = append_security_incident(
         &mut conn,
-        &SecurityIncidentRecord {
+        &SecurityIncidentWrite {
             detected_at: "2026-01-01T00:00:00Z".to_owned(),
             last_detected_at: "2026-01-05T00:00:00Z".to_owned(),
             occurrence_count: 2,
-            ..saved1
+            ..write
         },
     )
+    .unwrap()
     .unwrap();
     assert_eq!(saved2.occurrence_count, 3);
     assert_eq!(saved2.detected_at, "2026-01-01T00:00:00Z");
     assert_eq!(saved2.last_detected_at, "2026-01-05T00:00:00Z");
 
     let mut backup_row = BackupRow::default();
-    backup_row.set("id", BackupSqlValue::String(id));
+    backup_row.set("id", BackupSqlValue::String(saved2.id));
     backup_row.set(
         "trust_domain",
         BackupSqlValue::String("https://api.tearleads.test".to_owned()),
@@ -300,4 +323,105 @@ fn security_incident_repository_aggregates_and_matches_backup_identity_validator
     );
     backup_row.set("evidence_hashes", BackupSqlValue::String(ev_json));
     validate_security_incident_identity(&backup_row).unwrap();
+}
+
+#[test]
+fn security_incident_retention_cap_prunes_overflow_and_returns_none_when_new_row_pruned() {
+    let mut conn = open_migrated_db();
+    let domain = "https://cap.tearleads.test";
+
+    // Seed exactly MAX_SECURITY_INCIDENTS_PER_DOMAIN rows via exec_many for speed.
+    let rows: Vec<Vec<SqlValue>> = (0..MAX_SECURITY_INCIDENTS_PER_DOMAIN)
+        .map(|i| {
+            let obj = format!("obj-{i:04}");
+            let ts = format!(
+                "2026-02-01T{:02}:{:02}:{:02}Z",
+                i / 3600,
+                (i / 60) % 60,
+                i % 60
+            );
+            let id = derive_security_incident_id(
+                Some(domain),
+                "manifest_rollback",
+                "verify",
+                "document",
+                Some(&obj),
+                None,
+                "{}",
+            );
+            vec![
+                SqlValue::Text(id),
+                SqlValue::Text(domain.to_owned()),
+                SqlValue::Text("manifest_rollback".to_owned()),
+                SqlValue::Text("verify".to_owned()),
+                SqlValue::Text("document".to_owned()),
+                SqlValue::Text(obj),
+                SqlValue::Null,
+                SqlValue::Text("{}".to_owned()),
+                SqlValue::Text(ts.clone()),
+                SqlValue::Text(ts),
+                SqlValue::Integer(1),
+            ]
+        })
+        .collect();
+    conn.exec_many(
+        r#"INSERT INTO "security_incidents" (
+             id, trust_domain, code, operation, object_kind, object_id,
+             organization_id, evidence_hashes, detected_at, last_detected_at, occurrence_count
+           ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)"#,
+        &rows,
+    )
+    .unwrap();
+
+    // Appending a 1,001st newer incident must succeed and keep count at 1,000.
+    let newest = append_security_incident(
+        &mut conn,
+        &SecurityIncidentWrite {
+            trust_domain: Some(domain.to_owned()),
+            code: "manifest_rollback".to_owned(),
+            operation: "verify".to_owned(),
+            object_kind: "document".to_owned(),
+            object_id: Some("newest-doc".to_owned()),
+            organization_id: None,
+            evidence_hashes: BTreeMap::new(),
+            detected_at: "2026-03-01T00:00:00Z".to_owned(),
+            last_detected_at: "2026-03-01T00:00:00Z".to_owned(),
+            occurrence_count: 1,
+        },
+    )
+    .unwrap();
+    assert!(newest.is_some());
+
+    // Appending an older incident below the 1,000-row retention cutoff returns Ok(None) cleanly.
+    let too_old = append_security_incident(
+        &mut conn,
+        &SecurityIncidentWrite {
+            trust_domain: Some(domain.to_owned()),
+            code: "manifest_rollback".to_owned(),
+            operation: "verify".to_owned(),
+            object_kind: "document".to_owned(),
+            object_id: Some("ancient-doc".to_owned()),
+            organization_id: None,
+            evidence_hashes: BTreeMap::new(),
+            detected_at: "2025-01-01T00:00:00Z".to_owned(),
+            last_detected_at: "2025-01-01T00:00:00Z".to_owned(),
+            occurrence_count: 1,
+        },
+    )
+    .unwrap();
+    assert!(too_old.is_none());
+
+    let count = conn
+        .exec(&SqlQuery {
+            sql: r#"SELECT count(*) AS n FROM "security_incidents" WHERE trust_domain = ?1"#
+                .to_owned(),
+            bindings: vec![SqlValue::Text(domain.to_owned())],
+        })
+        .unwrap();
+    assert_eq!(
+        count.rows[0].columns.get("n"),
+        Some(&SqlValue::Integer(
+            i64::try_from(MAX_SECURITY_INCIDENTS_PER_DOMAIN).unwrap()
+        ))
+    );
 }

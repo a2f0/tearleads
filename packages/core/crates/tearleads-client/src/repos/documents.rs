@@ -83,15 +83,19 @@ fn decode_document(row: &SqlRow) -> Result<DocumentRecord, RepoError> {
     })
 }
 
-/// Inserts or updates a `documents` runtime metadata row.
+/// Inserts or updates a `documents` runtime metadata row while honoring both:
+/// - the `recovery_generation` fence (a stale writer with a lower
+///   `recovery_generation` leaves the stored row untouched and returns `false`),
+/// - the terminal `remotely_purged` guard (never overwrites `restored_from_backup`
+///   or `sync_failure_*` once `sync_failure_code = 'remotely_purged'`).
 ///
 /// # Errors
 /// Returns [`RepoError::Storage`].
 pub fn upsert_document<S: StoragePort + ?Sized>(
     storage: &mut S,
     doc: &DocumentRecord,
-) -> Result<(), RepoError> {
-    let _ = exec_sql(
+) -> Result<bool, RepoError> {
+    let res = exec_sql(
         storage,
         r#"INSERT INTO "documents" (
              app_kind, local_id, document_id, access_epoch, access_state_hash,
@@ -113,11 +117,24 @@ pub fn upsert_document<S: StoragePort + ?Sized>(
              recovery_generation = excluded.recovery_generation,
              recovery_document_id = excluded.recovery_document_id,
              snapshot_end_version = excluded.snapshot_end_version,
-             restored_from_backup = excluded.restored_from_backup,
-             sync_failure_code = excluded.sync_failure_code,
-             sync_failure_message = excluded.sync_failure_message,
-             sync_failure_attempted_at = excluded.sync_failure_attempted_at,
-             updated_at = excluded.updated_at"#,
+             restored_from_backup = CASE
+               WHEN documents.sync_failure_code = 'remotely_purged' THEN documents.restored_from_backup
+               ELSE excluded.restored_from_backup
+             END,
+             sync_failure_code = CASE
+               WHEN documents.sync_failure_code = 'remotely_purged' THEN documents.sync_failure_code
+               ELSE excluded.sync_failure_code
+             END,
+             sync_failure_message = CASE
+               WHEN documents.sync_failure_code = 'remotely_purged' THEN documents.sync_failure_message
+               ELSE excluded.sync_failure_message
+             END,
+             sync_failure_attempted_at = CASE
+               WHEN documents.sync_failure_code = 'remotely_purged' THEN documents.sync_failure_attempted_at
+               ELSE excluded.sync_failure_attempted_at
+             END,
+             updated_at = excluded.updated_at
+           WHERE documents.recovery_generation <= excluded.recovery_generation"#,
         vec![
             SqlValue::Text(doc.app_kind.clone()),
             SqlValue::Text(doc.local_id.clone()),
@@ -140,7 +157,7 @@ pub fn upsert_document<S: StoragePort + ?Sized>(
             SqlValue::Text(doc.updated_at.clone()),
         ],
     )?;
-    Ok(())
+    Ok(res.rows_affected > 0)
 }
 
 /// Fetches one `documents` row by `(app_kind, local_id)`.

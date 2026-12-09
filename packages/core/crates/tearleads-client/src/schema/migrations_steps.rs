@@ -1,10 +1,10 @@
 //! SQL execution bodies for the canonical local SQLite schema migrations (v2
 //! through v25).
 //!
-//! Note: column-adding and column-dropping steps check `pragma_table_info`
-//! before issuing `ALTER TABLE`, making each step defensively idempotent on
-//! partially migrated schemas while preserving exact behavior on v1–v24
-//! databases.
+//! Note: steps routed through `add_column_if_missing` and
+//! `drop_column_if_present` inspect `pragma_table_info` before issuing
+//! `ALTER TABLE`, making them defensively idempotent on partially migrated
+//! schemas while preserving exact behavior on v1–v24 databases.
 
 use crate::ports::{SqlQuery, StoragePort};
 

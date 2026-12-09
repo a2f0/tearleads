@@ -403,6 +403,10 @@ pub fn is_container_binding_superseded<S: StoragePort + ?Sized>(
 /// Atomically deletes containers alongside their sync watermarks, owed lane
 /// revalidations, and document-container projection links.
 ///
+/// Derived container search index rows (`container_search_content` and its FTS5
+/// virtual tables) are intentionally managed separately by
+/// [`super::search::delete_container_search_entry`] and search reconciliation.
+///
 /// # Errors
 /// Returns [`RepoError::Storage`] or [`RepoError::Schema`].
 pub fn delete_containers_cascade<S: StoragePort + ?Sized>(

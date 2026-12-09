@@ -155,6 +155,8 @@ impl StoragePort for NativeSqliteConnection {
 
         // Measure `sqlite3_total_changes64` delta so read-only queries and DDL
         // (`CREATE`/`DROP`) report 0 rather than inheriting an earlier DML count.
+        // Note: on virtual tables such as FTS5, SQLite includes internal shadow
+        // table modifications in `sqlite3_total_changes64`.
         // SAFETY: `db` is valid.
         let total_before = unsafe { ffi::sqlite3_total_changes64(db) };
 
