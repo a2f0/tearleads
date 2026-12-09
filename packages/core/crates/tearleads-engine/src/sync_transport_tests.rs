@@ -60,6 +60,22 @@ pub(crate) fn json_resp(status: u16, body: &Value) -> HttpResponse {
     }
 }
 
+pub(crate) fn authed_client<'a>(
+    http: &'a mut ScriptedHttp,
+    clock: &'a FixedClock,
+) -> SyncHttpClient<'a, ScriptedHttp, FixedClock> {
+    let mut client = SyncHttpClient::new("https://api.tearleads.test", http, clock).unwrap();
+    client
+        .set_session(SessionContext {
+            user_id: "user-test".to_owned(),
+            token: "tok-test".to_owned(),
+            issued_at_ms: clock.0,
+            login_ws_ticket: None,
+        })
+        .unwrap();
+    client
+}
+
 struct MutableClock(Cell<u64>);
 impl MutableClock {
     fn new(ms: u64) -> Self {

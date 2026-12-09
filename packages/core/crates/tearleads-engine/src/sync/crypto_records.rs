@@ -6,6 +6,7 @@ use tearleads_client::ports::{BulkCryptoPort, RngPort};
 use tearleads_core::canonical::{CanonicalJson, KeyingHashDomain, keying_domain_hash};
 use tearleads_core::hash::hmac_sha256;
 use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
+use zeroize::Zeroizing;
 
 use super::crypto::{canonical_domain_bytes, canonical_obj, canonical_u64, hkdf_32};
 use super::crypto_dek::DOCUMENT_CONTENT_RECORD_HKDF_SALT;
@@ -29,7 +30,9 @@ fn compute_document_plaintext_hmac(
 ) -> Result<String, SyncError> {
     let domain_len = u32::try_from(DOCUMENT_PLAINTEXT_HASH_DOMAIN.len())
         .map_err(|_| SyncError::Crypto("plaintext hash domain overflow".to_owned()))?;
-    let mut framed = Vec::with_capacity(4 + DOCUMENT_PLAINTEXT_HASH_DOMAIN.len() + plaintext.len());
+    let mut framed = Zeroizing::new(Vec::with_capacity(
+        4 + DOCUMENT_PLAINTEXT_HASH_DOMAIN.len() + plaintext.len(),
+    ));
     framed.extend_from_slice(&domain_len.to_be_bytes());
     framed.extend_from_slice(DOCUMENT_PLAINTEXT_HASH_DOMAIN);
     framed.extend_from_slice(plaintext);

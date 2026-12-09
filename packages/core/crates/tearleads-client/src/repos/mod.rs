@@ -32,6 +32,9 @@ pub mod intents;
 pub mod org_anchors;
 /// External-content FTS5 hybrid search repositories (documents & containers).
 pub mod search;
+/// Document sync void verdicts, peer preemptions, and processed-cursor progress.
+pub mod verdicts;
+mod verdicts_types;
 /// Container sync watermarks and document lane revalidation repositories.
 pub mod watermarks;
 

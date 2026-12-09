@@ -4,6 +4,11 @@
 
 /// Challenge-response authentication and immutable user-identity pinning.
 pub mod auth;
+/// Container parent-lane and document-lane discovery crawlers.
+pub mod containers;
+mod containers_types;
+/// Wire types and batched HTTP queries for container/document discovery lanes.
+pub mod containers_wire;
 /// Auth challenge signing and user key-epoch / sealed-user-keyring crypto.
 pub mod crypto;
 /// Attachment blob v2 chunked AEAD framing and RFC 1321 MD5 (`Content-MD5`).
@@ -17,13 +22,38 @@ pub mod crypto_records;
 /// User device-chain verification, anti-rollback checkpointing, and key-epoch recovery.
 pub mod device_chain;
 mod device_keys;
+/// Batched & single document pull, committed-DEK decryption, void judgement, and materialization.
+pub mod document_pull;
+mod document_pull_judge;
+/// Outgoing queue push, settlement, and 409 conflict handling.
+pub mod document_push;
+mod document_sync_types;
+/// Wire types and strict validators for document sync requests, responses, and 409 conflicts.
+pub mod document_sync_wire;
+/// `WriteHeader` ML-DSA-87 signing and `POST /documents` creation ack validation.
+pub mod document_write;
 /// Structured sync error taxonomy.
 pub mod error;
 /// Typed HTTP transport with Bearer auth, API version tracking, and `202` prep retry.
 pub mod http;
 mod origin;
+/// 409 peer-refusal rebase and relay planner (`PeerOwnership.tla`).
+pub mod peer_rebase;
 /// Principal policy bundle sync, signature verification, and monotonic checkpointing.
 pub mod principal_sync;
+/// Writer-projection batch queries and KEK/DEK log pagination.
+pub mod projections;
+mod projections_citations;
+/// Wrap-backstop historical KEK/DEK recovery from keyrings, bridges, and retained wraps.
+pub mod projections_logs;
+/// Cryptographic verification of container/document manifest and content-key bundles.
+pub mod projections_verify;
+/// Wire bundle completion, citation digests, held-citation cache, and batch decoders.
+pub mod projections_wire;
+/// Verified document purge proof fetching, cryptographic verification, and terminal teardown.
+pub mod purge;
+/// Document history reconstruction, deferred-tail CAS compaction, and 409 peer-refusal rebase.
+pub mod tail_settlement;
 /// Realtime `/events` WebSocket ticket resolution and control/invalidation codec.
 pub mod ws_codec;
 
@@ -31,7 +61,7 @@ use serde_json::Value;
 use tearleads_core::canonical::canonicalize_json;
 use tearleads_core::keying::{KeyingRefusal, Obligations};
 use tearleads_core::pqc::ml_dsa87_verify;
-use tearleads_proto::v1::ArtifactJson;
+use tearleads_proto::v1::{ArtifactJson, JsValueKind, JsValueNote};
 
 pub use self::error::SyncError;
 
@@ -83,6 +113,19 @@ pub fn artifact_from_json(value: &Value) -> Result<ArtifactJson, SyncError> {
         json: canonical,
         notes: Vec::new(),
     })
+}
+
+/// Constructs an [`ArtifactJson`] whose root reads as JavaScript `undefined`.
+#[must_use]
+pub(crate) fn artifact_undefined() -> ArtifactJson {
+    ArtifactJson {
+        json: "null".to_owned(),
+        notes: vec![JsValueNote {
+            path: Vec::new(),
+            kind: JsValueKind::Undefined as i32,
+            utf16: Vec::new(),
+        }],
+    }
 }
 
 /// Encodes `bytes` as lowercase hexadecimal.

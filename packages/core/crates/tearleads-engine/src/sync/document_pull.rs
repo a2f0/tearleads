@@ -1,0 +1,470 @@
+//! Batched and single-document pull (`POST /documents/pulls/query`,
+//! `POST /documents/{id}/sync`), sendable processed-cursor resolution,
+//! durable tail persistence, and atomic projection materialization.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use loro::PeerID;
+use serde_json::{Map, Value, json};
+use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, StoragePort};
+use tearleads_client::repos::checkpoints::get_document_purge_checkpoint;
+use tearleads_client::repos::documents::{
+    DocumentRecord, DocumentSyncFailure, get_document, upsert_document,
+};
+use tearleads_client::repos::history::{
+    DocumentHistoryUpdate, HistoryUpdateState, SettledTailOrigin, append_history_updates,
+};
+use tearleads_client::repos::run_in_savepoint;
+use tearleads_client::repos::verdicts::{
+    DocumentSyncVerdictInput, DocumentVoidStage, PullPagePosition, RecordedDocumentVoid,
+    get_document_sync_progress, list_recorded_import_voids, record_document_sync_verdicts,
+};
+
+use crate::crdt::{
+    encode_base64, encode_version_vector, export_full_history_snapshot, merge_version_vectors,
+    satisfies_version_vector,
+};
+use crate::materializer::{DocumentMaterializationInput, materialize_document_projections};
+
+pub use super::document_pull_judge::DEFAULT_SCRATCH_REBUILD_BUDGET_BYTES;
+use super::document_pull_judge::{
+    JudgePageContext, JudgedPullPage, judge_pulled_updates_on_scratch,
+};
+pub use super::document_sync_wire::DocumentPullItemFailure;
+use super::document_sync_wire::{
+    DocumentPullFrontier, DocumentSyncResponseWire, MAX_DOCUMENT_PULL_BATCH_ITEMS,
+    parse_document_sync_response, parse_pull_item_failure,
+};
+use super::http::SyncHttpClient;
+use super::projections_logs::RecoveredDocumentDeks;
+use super::tail_settlement::reconstruct_document_from_storage;
+use super::{SyncError, validate_path_segment};
+
+/// Running void-verdict judge identifier (matches `DOCUMENT_VOID_RULES_VERSION`).
+pub const DOCUMENT_VERDICT_JUDGE: &str = "void-rules-8:loro-rs-1.20.0";
+
+/// One outcome from `POST /documents/pulls/query`.
+#[derive(Debug, Clone)]
+pub enum DocumentPullBatchResult {
+    /// Pulled sync page ready for verification & application.
+    Sync {
+        /// Server document ID.
+        document_id: String,
+        /// Validated sync response.
+        response: DocumentSyncResponseWire,
+    },
+    /// Server deferred this document to keep batch latency bounded.
+    Deferred {
+        /// Server document ID.
+        document_id: String,
+    },
+    /// Per-document failure (`400`, `402`, `403`, `404`, `409`).
+    Failure {
+        /// Server document ID.
+        document_id: String,
+        /// Typed failure.
+        failure: DocumentPullItemFailure,
+    },
+}
+
+/// Returns the sendable processed cursor for `(app_kind, local_id)` iff the
+/// stored `document_sync_progress` matches `document_id`, `DOCUMENT_VERDICT_JUDGE`,
+/// and `frontier_vv` still covers `through_version`.
+///
+/// # Errors
+/// Returns [`SyncError`] on repository or version-vector decoding failure.
+pub fn read_sendable_processed_cursor<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    app_kind: &str,
+    local_id: &str,
+    document_id: &str,
+    frontier_vv: &str,
+) -> Result<Option<String>, SyncError> {
+    let Some(progress) = get_document_sync_progress(storage, app_kind, local_id)? else {
+        return Ok(None);
+    };
+    let (Some(uid), Some(through_ver), Some(judge)) = (
+        progress.through_update_id,
+        progress.through_version,
+        progress.judge,
+    ) else {
+        return Ok(None);
+    };
+    if progress.document_id != document_id || judge != DOCUMENT_VERDICT_JUDGE {
+        return Ok(None);
+    }
+    if satisfies_version_vector(Some(frontier_vv), &through_ver)? {
+        Ok(Some(uid))
+    } else {
+        Ok(None)
+    }
+}
+
+/// Queries `POST /documents/pulls/query` for up to 32 unique documents.
+///
+/// # Errors
+/// Returns [`SyncError`] on invalid request, HTTP failure, or malformed batch.
+pub fn query_document_pulls<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
+    client: &mut SyncHttpClient<'_, H, K>,
+    items: &[DocumentPullFrontier],
+) -> Result<Vec<DocumentPullBatchResult>, SyncError> {
+    if items.is_empty() || items.len() > MAX_DOCUMENT_PULL_BATCH_ITEMS {
+        return Err(SyncError::Protocol(format!(
+            "document pulls batch size must be 1..={MAX_DOCUMENT_PULL_BATCH_ITEMS}"
+        )));
+    }
+    let mut planned_epochs = BTreeMap::new();
+    let mut req_items = Vec::with_capacity(items.len());
+    for item in items {
+        if item.document_id.is_empty()
+            || planned_epochs
+                .insert(item.document_id.as_str(), item.content_key_epoch)
+                .is_some()
+        {
+            return Err(SyncError::Protocol(
+                "document pulls batch has empty or duplicate documentId".to_owned(),
+            ));
+        }
+        let mut obj = Map::new();
+        obj.insert(
+            "documentId".to_owned(),
+            Value::String(item.document_id.clone()),
+        );
+        item.write_fields_into(&mut obj)?;
+        req_items.push(Value::Object(obj));
+    }
+
+    let resp = client.post_json(
+        "/documents/pulls/query",
+        Some(&json!({ "items": req_items })),
+        true,
+    )?;
+    let raw_results = resp
+        .get("results")
+        .and_then(Value::as_array)
+        .filter(|a| !a.is_empty() && a.len() <= MAX_DOCUMENT_PULL_BATCH_ITEMS)
+        .ok_or_else(|| SyncError::Protocol("document pulls response missing results".to_owned()))?;
+
+    let mut seen = BTreeSet::new();
+    let mut out = Vec::with_capacity(raw_results.len());
+    for entry in raw_results {
+        let doc_id = entry
+            .get("documentId")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| {
+                SyncError::Protocol("document pull result missing documentId".to_owned())
+            })?
+            .to_owned();
+        if !seen.insert(doc_id.clone()) {
+            return Err(SyncError::Protocol(format!(
+                "duplicate documentId in pulls response: {doc_id}"
+            )));
+        }
+        if entry.get("deferred").and_then(Value::as_bool) == Some(true) {
+            out.push(DocumentPullBatchResult::Deferred {
+                document_id: doc_id,
+            });
+        } else if let Some(sync_val) = entry.get("sync") {
+            let planned_epoch = planned_epochs
+                .get(doc_id.as_str())
+                .copied()
+                .ok_or_else(|| {
+                    SyncError::Protocol(format!(
+                        "unrequested documentId in pulls response: {doc_id}"
+                    ))
+                })?;
+            let response = parse_document_sync_response(sync_val, &doc_id, planned_epoch)?;
+            out.push(DocumentPullBatchResult::Sync {
+                document_id: doc_id,
+                response,
+            });
+        } else if let Some(fail_val) = entry.get("failure") {
+            out.push(DocumentPullBatchResult::Failure {
+                document_id: doc_id,
+                failure: parse_pull_item_failure(fail_val)?,
+            });
+        } else {
+            return Err(SyncError::Protocol(
+                "document pull result missing sync, deferred, and failure".to_owned(),
+            ));
+        }
+    }
+    Ok(out)
+}
+
+/// Fetches a single read-only pull page via `POST /documents/{documentId}/sync`.
+///
+/// # Errors
+/// Returns [`SyncError`] on invalid path/frontier, HTTP error, or invalid response.
+pub fn pull_document_page<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
+    client: &mut SyncHttpClient<'_, H, K>,
+    frontier: &DocumentPullFrontier,
+) -> Result<DocumentSyncResponseWire, SyncError> {
+    validate_path_segment(&frontier.document_id, "documentId")?;
+    let mut body = Map::new();
+    frontier.write_fields_into(&mut body)?;
+    body.insert("outgoingUpdates".to_owned(), Value::Array(Vec::new()));
+    let path = format!("/documents/{}/sync", frontier.document_id);
+    let resp = client.post_json(&path, Some(&Value::Object(body)), true)?;
+    parse_document_sync_response(&resp, &frontier.document_id, frontier.content_key_epoch)
+}
+
+/// Parameters for [`judge_and_apply_pulled_document_page`].
+pub struct ApplyPulledPageInput<'a> {
+    /// Local document `app_kind`.
+    pub app_kind: &'a str,
+    /// Local document `local_id`.
+    pub local_id: &'a str,
+    /// Owning organization ID.
+    pub organization_id: &'a str,
+    /// Local Loro peer ID used to detect peer-ID preemption.
+    pub own_peer_id: PeerID,
+    /// Recovered DEKs indexed by `contentKeyEpoch` (current + historical).
+    pub deks: &'a RecoveredDocumentDeks,
+    /// Optional map of `writerKeyFingerprint -> raw ML-DSA-87 public key` for
+    /// `WriteHeader` signature verification.
+    pub writer_public_keys: Option<&'a BTreeMap<String, Vec<u8>>>,
+    /// True if this page started the pull (`pullCursor` was `None`).
+    pub is_first_page: bool,
+    /// Processed cursor sent in this page's pull request, if any.
+    pub sent_processed_cursor: Option<&'a str>,
+    /// Optional scratch rebuild byte budget override (defaults to `32 MiB`).
+    pub rebuild_budget_bytes: Option<usize>,
+    /// Optional projection metadata to materialize atomically after applying.
+    pub projection_metadata: Option<&'a DocumentMaterializationInput<'a>>,
+    /// Current ISO-8601 timestamp.
+    pub now_iso: &'a str,
+}
+
+impl std::fmt::Debug for ApplyPulledPageInput<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ApplyPulledPageInput")
+            .field("app_kind", &self.app_kind)
+            .field("local_id", &self.local_id)
+            .field("organization_id", &self.organization_id)
+            .field("own_peer_id", &self.own_peer_id)
+            .field("deks", &self.deks)
+            .finish()
+    }
+}
+
+/// Summary returned by [`judge_and_apply_pulled_document_page`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AppliedPullPageOutcome {
+    /// Update IDs accepted and appended to durable tail history.
+    pub accepted_update_ids: Vec<String>,
+    /// Update IDs judged void on this page.
+    pub voided_update_ids: Vec<String>,
+    /// Update IDs deferred due to scratch rebuild budget exhaustion.
+    pub deferred_update_ids: Vec<String>,
+    /// Update IDs that reused this device's own peer ID.
+    pub preempted_update_ids: Vec<String>,
+    /// Resulting durable frontier version vector.
+    pub frontier_version_vector: String,
+    /// True when more pages or deferred updates remain to pull.
+    pub has_more: bool,
+}
+
+/// Verifies, decrypts, sequentially judges on a scratch `LoroDoc`, persists to
+/// SQLite, advances the processed cursor, and optionally materializes projections
+/// for one pulled `DocumentSyncResponseWire`.
+///
+/// # Errors
+/// Returns [`SyncError`] if the document is terminally purged, if an update's
+/// epoch DEK is missing or fails commitment verification, if a `WriteHeader`
+/// signature fails, or on SQLite failure.
+pub fn judge_and_apply_pulled_document_page<S, C>(
+    storage: &mut S,
+    crypto: &C,
+    response: &DocumentSyncResponseWire,
+    input: &ApplyPulledPageInput<'_>,
+) -> Result<AppliedPullPageOutcome, SyncError>
+where
+    S: StoragePort + ?Sized,
+    C: BulkCryptoPort + ?Sized,
+{
+    if get_document_purge_checkpoint(storage, &response.document_id)?.is_some() {
+        return Err(SyncError::Protocol(format!(
+            "refusing pull page for terminally purged document {}",
+            response.document_id
+        )));
+    }
+
+    let reconstructed = reconstruct_document_from_storage(
+        storage,
+        input.app_kind,
+        input.local_id,
+        input.own_peer_id,
+    )?;
+    let base_snapshot = export_full_history_snapshot(&reconstructed.doc)?;
+    let own_held_counter = reconstructed
+        .doc
+        .oplog_vv()
+        .get(&input.own_peer_id)
+        .copied()
+        .unwrap_or(0);
+    let known_final_voids: BTreeMap<String, DocumentVoidStage> = list_recorded_import_voids(
+        storage,
+        input.app_kind,
+        input.local_id,
+        DOCUMENT_VERDICT_JUDGE,
+    )?
+    .into_iter()
+    .filter(RecordedDocumentVoid::is_final)
+    .map(|v| (v.update_id, v.stage))
+    .collect();
+
+    let judged = judge_pulled_updates_on_scratch(
+        crypto,
+        &response.updates,
+        &JudgePageContext {
+            document_id: &response.document_id,
+            organization_id: input.organization_id,
+            own_peer_id: input.own_peer_id,
+            own_held_counter,
+            base_snapshot: &base_snapshot,
+            deks: input.deks,
+            writer_public_keys: input.writer_public_keys,
+            known_final_voids: &known_final_voids,
+            rebuild_budget_bytes: input
+                .rebuild_budget_bytes
+                .unwrap_or(DEFAULT_SCRATCH_REBUILD_BUDGET_BYTES),
+        },
+    )?;
+
+    commit_pulled_page_to_storage(storage, response, input, &judged)
+}
+
+fn commit_pulled_page_to_storage<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    response: &DocumentSyncResponseWire,
+    input: &ApplyPulledPageInput<'_>,
+    judged: &JudgedPullPage,
+) -> Result<AppliedPullPageOutcome, SyncError> {
+    let final_frontier = encode_version_vector(&judged.scratch);
+    let accepted_ids: Vec<String> = judged
+        .accepted
+        .iter()
+        .map(|(id, _, _)| id.clone())
+        .collect();
+    let voided_ids: Vec<String> = judged.voids.iter().map(|v| v.update_id.clone()).collect();
+    let preempted_ids: Vec<String> = judged
+        .preemptions
+        .iter()
+        .map(|p| p.update_id.clone())
+        .collect();
+    let has_incomplete = response.pull_page.has_more || !judged.deferred_ids.is_empty();
+
+    let tail_rows: Vec<DocumentHistoryUpdate> = judged
+        .accepted
+        .iter()
+        .map(|(uid, bytes, created_at)| DocumentHistoryUpdate {
+            id: format!("remote:{uid}"),
+            app_kind: input.app_kind.to_owned(),
+            local_id: input.local_id.to_owned(),
+            update_data: encode_base64(bytes),
+            created_at: created_at.clone(),
+            state: HistoryUpdateState::SettledTail {
+                origin: SettledTailOrigin::Remote,
+                rekey_count: 0,
+            },
+        })
+        .collect();
+
+    run_in_savepoint(storage, "apply_pulled_page", |tx| {
+        append_history_updates(tx, &tail_rows)?;
+        let existing = get_document(tx, input.app_kind, input.local_id)?;
+        let doc_row = build_updated_document_row(
+            existing,
+            response,
+            input,
+            &final_frontier,
+            judged.deferred_ids.is_empty(),
+        );
+        let _ = upsert_document(tx, &doc_row)?;
+
+        let pull_pos = PullPagePosition {
+            first: input.is_first_page,
+            held: false,
+            last: !has_incomplete,
+            sent_cursor: input.sent_processed_cursor.map(str::to_owned),
+            through_update_count: response.pull_page.through_update_count,
+            through_update_id: response.pull_page.through_update_id.clone(),
+        };
+        let _ = record_document_sync_verdicts(
+            tx,
+            &DocumentSyncVerdictInput {
+                app_kind: input.app_kind,
+                local_id: input.local_id,
+                document_id: &response.document_id,
+                judge: DOCUMENT_VERDICT_JUDGE,
+                now_iso: input.now_iso,
+                accepted_update_ids: &accepted_ids,
+                voids: &judged.voids,
+                preemptions: &judged.preemptions,
+                pull_page: Some(&pull_pos),
+            },
+        )?;
+        if let Some(proj_meta) = input.projection_metadata {
+            let _ = materialize_document_projections(tx, &judged.scratch, proj_meta)?;
+        }
+        Ok(())
+    })?;
+
+    Ok(AppliedPullPageOutcome {
+        accepted_update_ids: accepted_ids,
+        voided_update_ids: voided_ids,
+        deferred_update_ids: judged.deferred_ids.clone(),
+        preempted_update_ids: preempted_ids,
+        frontier_version_vector: final_frontier,
+        has_more: has_incomplete,
+    })
+}
+
+fn build_updated_document_row(
+    existing: Option<DocumentRecord>,
+    response: &DocumentSyncResponseWire,
+    input: &ApplyPulledPageInput<'_>,
+    final_frontier: &str,
+    no_deferred: bool,
+) -> DocumentRecord {
+    let mut doc_row = existing.unwrap_or_else(|| DocumentRecord {
+        app_kind: input.app_kind.to_owned(),
+        local_id: input.local_id.to_owned(),
+        document_id: Some(response.document_id.clone()),
+        access_epoch: 1,
+        access_state_hash: None,
+        effective_access_level: "read".to_owned(),
+        last_commit_lsn: None,
+        pending_base_version: None,
+        pull_continuation: None,
+        peer_salt: None,
+        committed_version: None,
+        recovery_generation: 0,
+        recovery_document_id: None,
+        snapshot_end_version: String::new(),
+        restored_from_backup: false,
+        sync_failure: DocumentSyncFailure::None,
+        updated_at: input.now_iso.to_owned(),
+    });
+    doc_row.document_id = Some(response.document_id.clone());
+    if response.commit_lsn_tracked
+        && let Some(ref lsn) = response.commit_lsn
+    {
+        doc_row.last_commit_lsn = Some(lsn.clone());
+    }
+    doc_row.pull_continuation = if no_deferred {
+        response.pull_page.next_cursor.clone()
+    } else {
+        None
+    };
+    final_frontier.clone_into(&mut doc_row.snapshot_end_version);
+    doc_row.committed_version = Some(match doc_row.committed_version.as_deref() {
+        Some(prev) => merge_version_vectors(&[prev, final_frontier])
+            .unwrap_or_else(|_| final_frontier.to_owned()),
+        None => final_frontier.to_owned(),
+    });
+    input.now_iso.clone_into(&mut doc_row.updated_at);
+    doc_row
+}

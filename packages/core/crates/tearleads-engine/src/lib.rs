@@ -35,6 +35,8 @@ mod projector_parity_tests;
 #[cfg(test)]
 mod redaction_tests;
 #[cfg(test)]
+mod sync_containers_tests;
+#[cfg(test)]
 mod sync_crypto_bridges_tests;
 #[cfg(test)]
 mod sync_crypto_tests;
@@ -43,7 +45,19 @@ mod sync_device_chain_security_tests;
 #[cfg(test)]
 mod sync_device_chain_tests;
 #[cfg(test)]
+mod sync_document_flow_tests;
+#[cfg(test)]
+mod sync_document_recovery_tests;
+#[cfg(test)]
+mod sync_document_voids_tests;
+#[cfg(test)]
 mod sync_principal_policy_tests;
+#[cfg(test)]
+mod sync_projections_tests;
+#[cfg(test)]
+mod sync_projections_verify_tests;
+#[cfg(test)]
+mod sync_purge_tests;
 #[cfg(test)]
 mod sync_transport_security_tests;
 #[cfg(test)]

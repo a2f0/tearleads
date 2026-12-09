@@ -1,0 +1,263 @@
+//! Wire types for document sync (`POST /documents/pulls/query`,
+//! `POST /documents/{id}/sync`, `POST /documents`, and `409` conflicts).
+
+use serde_json::{Map, Value, json};
+
+use super::SyncError;
+
+/// Maximum items in one `POST /documents/pulls/query` batch.
+pub const MAX_DOCUMENT_PULL_BATCH_ITEMS: usize = 32;
+/// Maximum outgoing updates per `POST /documents/{id}/sync` request.
+pub const MAX_DOCUMENT_SYNC_OUTGOING_UPDATES: usize = 64;
+/// Maximum incoming updates per response page.
+pub const MAX_DOCUMENT_SYNC_RESPONSE_PAGE_UPDATES: usize = 64;
+/// Maximum serialized byte size of one document sync request (`16 MiB`).
+pub const MAX_DOCUMENT_SYNC_REQUEST_BYTES: usize = 16 * 1024 * 1024;
+/// Maximum peer frontiers named in a `409` peer refusal body.
+pub const MAX_DOCUMENT_PEER_FRONTIERS: usize = 64;
+
+/// Pull frontier parameters shared by batched pulls and single-document sync.
+#[derive(Debug, Clone)]
+pub struct DocumentPullFrontier {
+    /// Server document ID.
+    pub document_id: String,
+    /// Planned positive content-key epoch.
+    pub content_key_epoch: u32,
+    /// Expected link-set manifest hash.
+    pub expected_link_set_manifest_hash: String,
+    /// Expected document KEK target hash.
+    pub expected_target_hash: String,
+    /// Local Loro version vector (`None` when pulling from empty).
+    pub local_version_vector: Option<String>,
+    /// Optional page update limit (`1..=64`).
+    pub max_page_updates: Option<u32>,
+    /// Optional WAL LSN floor.
+    pub min_lsn: Option<String>,
+    /// Optional sendable processed cursor (requires `local_version_vector.is_some()`).
+    pub processed_through_update_id: Option<String>,
+    /// Optional pull continuation cursor (read-only only).
+    pub pull_cursor: Option<String>,
+}
+
+impl DocumentPullFrontier {
+    /// Serializes pull frontier fields into `obj`, enforcing protocol preconditions.
+    ///
+    /// # Errors
+    /// Returns [`SyncError::Protocol`] if `processed_through_update_id` is set
+    /// without `local_version_vector` or `max_page_updates` is out of range.
+    pub fn write_fields_into(&self, obj: &mut Map<String, Value>) -> Result<(), SyncError> {
+        if self.content_key_epoch == 0 {
+            return Err(SyncError::Protocol(
+                "contentKeyEpoch must be >= 1".to_owned(),
+            ));
+        }
+        if self.processed_through_update_id.is_some() && self.local_version_vector.is_none() {
+            return Err(SyncError::Protocol(
+                "processedThroughUpdateId requires a non-null localVersionVector".to_owned(),
+            ));
+        }
+        if let Some(max_u) = self.max_page_updates
+            && (max_u == 0 || max_u as usize > MAX_DOCUMENT_SYNC_RESPONSE_PAGE_UPDATES)
+        {
+            return Err(SyncError::Protocol(format!(
+                "maxPageUpdates must be 1..={MAX_DOCUMENT_SYNC_RESPONSE_PAGE_UPDATES}"
+            )));
+        }
+        obj.insert("contentKeyEpoch".to_owned(), json!(self.content_key_epoch));
+        obj.insert(
+            "expectedLinkSetManifestHash".to_owned(),
+            Value::String(self.expected_link_set_manifest_hash.clone()),
+        );
+        obj.insert(
+            "expectedTargetHash".to_owned(),
+            Value::String(self.expected_target_hash.clone()),
+        );
+        obj.insert(
+            "localVersionVector".to_owned(),
+            self.local_version_vector
+                .as_ref()
+                .map_or(Value::Null, |v| Value::String(v.clone())),
+        );
+        if let Some(max_u) = self.max_page_updates {
+            obj.insert("maxPageUpdates".to_owned(), json!(max_u));
+        }
+        if let Some(ref lsn) = self.min_lsn {
+            obj.insert("minLsn".to_owned(), Value::String(lsn.clone()));
+        }
+        if let Some(ref cursor) = self.processed_through_update_id {
+            obj.insert(
+                "processedThroughUpdateId".to_owned(),
+                Value::String(cursor.clone()),
+            );
+        }
+        if let Some(ref pull_cursor) = self.pull_cursor {
+            obj.insert("pullCursor".to_owned(), Value::String(pull_cursor.clone()));
+        }
+        obj.insert("supportsPullPagination".to_owned(), Value::Bool(true));
+        Ok(())
+    }
+}
+
+/// Wire outgoing update sent in `POST /documents/{id}/sync`.
+#[derive(Debug, Clone)]
+pub struct DocumentOutgoingUpdateWire {
+    /// Update `UUIDv4` (`contentRecordId`).
+    pub id: String,
+    /// Base64 Loro `dependencyVersionVector`.
+    pub dependency_version_vector: String,
+    /// Base64 Loro `partialStartVersionVector`.
+    pub partial_start_version_vector: String,
+    /// Base64 Loro `partialEndVersionVector`.
+    pub partial_end_version_vector: String,
+    /// Keyed HMAC-SHA256 `plaintextHash`.
+    pub plaintext_hash: String,
+    /// Canonical JSON `encryptedData` wire envelope.
+    pub encrypted_data: String,
+    /// Signed `WriteHeader` JSON object.
+    pub write_header: Value,
+}
+
+impl DocumentOutgoingUpdateWire {
+    /// Serializes into wire JSON.
+    #[must_use]
+    pub fn to_json(&self) -> Value {
+        json!({
+            "id": self.id,
+            "dependencyVersionVector": self.dependency_version_vector,
+            "partialStartVersionVector": self.partial_start_version_vector,
+            "partialEndVersionVector": self.partial_end_version_vector,
+            "plaintextHash": self.plaintext_hash,
+            "encryptedData": self.encrypted_data,
+            "writeHeader": self.write_header,
+        })
+    }
+}
+
+/// One incoming served update in `DocumentSyncResponse`.
+#[derive(Debug, Clone)]
+pub struct DocumentSyncUpdateWire {
+    /// Update `UUIDv4`.
+    pub id: String,
+    /// Server document ID.
+    pub document_id: String,
+    /// Content-key epoch used to encrypt this update (`accessEpoch`).
+    pub access_epoch: u32,
+    /// Writer signing key fingerprint.
+    pub author_fingerprint: String,
+    /// Server commit timestamp.
+    pub created_at: String,
+    /// Base64 Loro `dependencyVersionVector`.
+    pub dependency_version_vector: String,
+    /// Base64 Loro `partialStartVersionVector`.
+    pub partial_start_version_vector: String,
+    /// Base64 Loro `partialEndVersionVector`.
+    pub partial_end_version_vector: String,
+    /// Keyed HMAC-SHA256 `plaintextHash`.
+    pub plaintext_hash: String,
+    /// Wire `encryptedData` JSON envelope.
+    pub encrypted_data: String,
+    /// Signed `WriteHeader` JSON object.
+    pub write_header: Value,
+}
+
+/// Pagination upper bound of a `DocumentSyncResponse`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DocumentSyncPullPageWire {
+    /// True when more pages remain.
+    pub has_more: bool,
+    /// Continuation cursor (present iff `has_more`).
+    pub next_cursor: Option<String>,
+    /// Update count through `through_update_id` (`0` iff `through_update_id.is_none()`).
+    pub through_update_count: i64,
+    /// Upper-bound update `UUIDv4`.
+    pub through_update_id: Option<String>,
+}
+
+/// Validated `DocumentSyncResponse`.
+#[derive(Debug, Clone)]
+pub struct DocumentSyncResponseWire {
+    /// Server document ID.
+    pub document_id: String,
+    /// Accepted outgoing update IDs (subset of sent IDs, distinct).
+    pub accepted_outgoing_update_ids: Vec<String>,
+    /// Server WAL commit LSN (`"0/0"` iff `commit_lsn_tracked == false`).
+    pub commit_lsn: Option<String>,
+    /// True when `commitLsnMode == "tracked"`.
+    pub commit_lsn_tracked: bool,
+    /// Historical content-key bundles (distinct epochs strictly `< planned_epoch`).
+    pub content_key_bundles: Vec<Value>,
+    /// Pull pagination metadata.
+    pub pull_page: DocumentSyncPullPageWire,
+    /// Served incoming updates in commit order (distinct IDs).
+    pub updates: Vec<DocumentSyncUpdateWire>,
+}
+
+/// Refused peer and server's committed frontier on it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DocumentPeerFrontier {
+    /// Decimal Loro peer ID (`u64`).
+    pub peer_id: String,
+    /// Committed counter frontier (`>= 0`).
+    pub committed_end_counter: i32,
+}
+
+/// Structured `409` conflict kind returned by document sync.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DocumentSyncConflictKind {
+    /// Generic sync conflict (`document_sync_conflict`).
+    Conflict,
+    /// Access/projection state stale (`document_sync_state_stale`).
+    StateStale {
+        /// Optional stale principal heads returned for policy repair.
+        principal_heads: Vec<Value>,
+    },
+    /// Outgoing update ID collided with a committed update (`document_sync_update_id_conflict`).
+    UpdateIdConflict,
+    /// Inline container rekey requires standalone descendant repair.
+    DescendantRekeysRequired,
+    /// Outgoing update extended a peer owned by another user (`document_sync_peer_owned`).
+    PeerOwned {
+        /// Refused peer frontiers.
+        peer_frontiers: Vec<DocumentPeerFrontier>,
+    },
+    /// Outgoing update depended on an uncommitted op (`document_sync_dependency_uncommitted`).
+    DependencyUncommitted {
+        /// Refused peer frontiers.
+        peer_frontiers: Vec<DocumentPeerFrontier>,
+    },
+}
+
+/// Per-item failure inside `POST /documents/pulls/query`.
+#[derive(Debug, Clone)]
+pub enum DocumentPullItemFailure {
+    /// `400` bad request (including `document_sync_content_key_epoch_ahead`).
+    BadRequest {
+        /// Optional server error code.
+        code: Option<String>,
+        /// Error message.
+        error: String,
+    },
+    /// `402` organization payment required.
+    PaymentRequired {
+        /// Optional organization ID.
+        organization_id: Option<String>,
+        /// Error message.
+        error: String,
+    },
+    /// `403` access or org 2FA refusal.
+    Forbidden {
+        /// Optional error code.
+        code: Option<String>,
+        /// Error message.
+        error: String,
+    },
+    /// `404` (only `code == Some("document_not_found")` authorizes teardown).
+    NotFound {
+        /// Optional error code.
+        code: Option<String>,
+        /// Error message.
+        error: String,
+    },
+    /// `409` structured sync conflict.
+    Conflict(DocumentSyncConflictKind),
+}
