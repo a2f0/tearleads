@@ -1,0 +1,158 @@
+import type {
+  CoLocatedRustEnginePushEvent,
+  CoLocatedRustEngineWorkerMessage,
+} from "./coLocatedRustEngineProtocol";
+import {
+  type CoLocatedRustEngineWorkerHost,
+  type CoLocatedRustEngineWorkerScope,
+  createCoLocatedRustEngineWorkerHost,
+  createInMemoryEngineBlobStore,
+} from "./coLocatedRustEngineWorker";
+import { createSqliteWasmCoLocatedBackend } from "./coLocatedSqliteWasmBackend";
+import {
+  deleteOpfsSahPoolBlobStore,
+  openOpfsSahPoolBlobStore,
+} from "./opfsSahPoolBlobStore";
+
+interface RawDedicatedWorkerGlobal {
+  addEventListener(type: string, listener: EventListener): void;
+  removeEventListener?(type: string, listener: EventListener): void;
+  postMessage(
+    message: CoLocatedRustEngineWorkerMessage,
+    transfer?: Transferable[],
+  ): void;
+}
+
+function isRawDedicatedWorkerGlobal(
+  value: unknown,
+): value is RawDedicatedWorkerGlobal {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    typeof Reflect.get(value, "addEventListener") === "function" &&
+    typeof Reflect.get(value, "postMessage") === "function"
+  );
+}
+
+function adaptDedicatedWorkerScope(
+  raw: RawDedicatedWorkerGlobal,
+): CoLocatedRustEngineWorkerScope {
+  const listeners = new Map<
+    (event: MessageEvent<unknown>) => void,
+    EventListener
+  >();
+  return {
+    addEventListener(type, listener) {
+      const wrapped: EventListener = (event) => {
+        if (event instanceof MessageEvent) {
+          listener(event);
+        }
+      };
+      listeners.set(listener, wrapped);
+      raw.addEventListener(type, wrapped);
+    },
+    postMessage(message, transfer) {
+      if (transfer !== undefined) {
+        raw.postMessage(message, transfer);
+      } else {
+        raw.postMessage(message);
+      }
+    },
+    removeEventListener(type, listener) {
+      const wrapped = listeners.get(listener);
+      if (wrapped) {
+        listeners.delete(listener);
+        raw.removeEventListener?.(type, wrapped);
+      }
+    },
+  };
+}
+
+async function fetchAndCompileEngineWasm(): Promise<WebAssembly.Module> {
+  const wasmUrl = new URL("tearleads_engine_wasm.wasm", import.meta.url);
+  const response = await fetch(wasmUrl);
+  if (!response.ok) {
+    throw new Error(
+      `Failed to fetch ${wasmUrl.href}: HTTP ${response.status} ${response.statusText}`,
+    );
+  }
+  if (typeof WebAssembly.compileStreaming === "function") {
+    try {
+      return await WebAssembly.compileStreaming(response.clone());
+    } catch {
+      // Fall back to arrayBuffer compilation when MIME type is not application/wasm.
+    }
+  }
+  return WebAssembly.compile(await response.arrayBuffer());
+}
+
+function postPushEvent(
+  scope: CoLocatedRustEngineWorkerScope,
+  event: CoLocatedRustEnginePushEvent,
+): void {
+  try {
+    scope.postMessage(event);
+  } catch {
+    // Ignore push delivery failures after main-thread teardown.
+  }
+}
+
+/**
+ * Registers the browser Dedicated Worker host that co-locates
+ * `tearleads_engine_wasm.wasm`, `sqlite3.wasm` (`opfs-sahpool` + ChaCha20),
+ * synchronous OPFS `FileSystemSyncAccessHandle` encrypted blob storage, and
+ * the step-driven async sync runner in one thread.
+ */
+export function registerCoLocatedRustEngineWorker(
+  scope?: CoLocatedRustEngineWorkerScope,
+): CoLocatedRustEngineWorkerHost {
+  const resolvedScope =
+    scope ??
+    (isRawDedicatedWorkerGlobal(globalThis)
+      ? adaptDedicatedWorkerScope(globalThis)
+      : null);
+  if (!resolvedScope) {
+    throw new Error(
+      "Co-located Rust engine worker must run inside a Dedicated Worker scope.",
+    );
+  }
+  const host = createCoLocatedRustEngineWorkerHost({
+    backend: createSqliteWasmCoLocatedBackend(),
+    blobs: async (openOptions) => {
+      if (openOptions.persistence === "opfs-sahpool") {
+        return openOpfsSahPoolBlobStore(openOptions.scopeKey);
+      }
+      const mem = createInMemoryEngineBlobStore();
+      return {
+        clear: () => mem.clear(),
+        close: () => mem.clear(),
+        deleteBlob: (key) => mem.deleteBlob(key),
+        readBlob: (key) => mem.readBlob(key),
+        writeBlob: (key, bytes) => mem.writeBlob(key, bytes),
+      };
+    },
+    deleteBlobs: (scopeKey) => deleteOpfsSahPoolBlobStore(scopeKey),
+    syncNetwork: {
+      onInvalidateSlices: (sliceKeys) =>
+        postPushEvent(resolvedScope, { event: "invalidateSlices", sliceKeys }),
+      onSyncError: (error) =>
+        postPushEvent(resolvedScope, {
+          event: "syncError",
+          message: error.message,
+        }),
+      onSyncStatus: (status) =>
+        postPushEvent(resolvedScope, { event: "syncStatus", status }),
+    },
+    wasmModule: fetchAndCompileEngineWasm,
+  });
+  host.attach(resolvedScope);
+  return host;
+}
+
+if (
+  typeof globalThis !== "undefined" &&
+  typeof Reflect.get(globalThis, "window") === "undefined" &&
+  isRawDedicatedWorkerGlobal(globalThis)
+) {
+  registerCoLocatedRustEngineWorker();
+}

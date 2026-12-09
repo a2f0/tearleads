@@ -6,6 +6,7 @@ import type {
 import type { CoLocatedDatabaseBackend } from "./coLocatedEngineWorker";
 import type {
   ClearableEngineBlobStore,
+  ClosableEngineBlobStore,
   CoLocatedRustEngineRequest,
   CoLocatedRustEngineResponse,
   CoLocatedRustEngineResultPayload,
@@ -51,14 +52,14 @@ export function createInMemoryEngineBlobStore(): ClearableEngineBlobStore {
 
 export async function resolveWorkerBlobStore(
   blobsOption:
-    | EngineWasmBlobStore
+    | ClosableEngineBlobStore
     | ((
         options: CoLocatedEngineOpenOptions,
-      ) => Promise<EngineWasmBlobStore> | EngineWasmBlobStore)
+      ) => Promise<ClosableEngineBlobStore> | ClosableEngineBlobStore)
     | undefined,
   openOptions: CoLocatedEngineOpenOptions,
 ): Promise<{
-  readonly blobs: EngineWasmBlobStore;
+  readonly blobs: ClosableEngineBlobStore;
   readonly owned: ClearableEngineBlobStore | null;
 }> {
   if (blobsOption === undefined) {
@@ -69,6 +70,16 @@ export async function resolveWorkerBlobStore(
     return { blobs: await blobsOption(openOptions), owned: null };
   }
   return { blobs: blobsOption, owned: null };
+}
+
+export async function closeBlobsBestEffort(
+  blobs: ClosableEngineBlobStore | null | undefined,
+): Promise<void> {
+  try {
+    await blobs?.close?.();
+  } catch {
+    // Best-effort OPFS SyncAccessHandle release on teardown.
+  }
 }
 
 export async function closeDatabaseBestEffort(
@@ -280,7 +291,9 @@ export function validateWorkerOpenPolicy(params: {
         "Persistent opens with external blobs require a deleteBlobs hook (or a clearable static store) so delete can purge blobs.",
       );
     }
-    if (!params.runtimePeerSeed) {
+    const effectivePeerSeed =
+      params.openOptions.runtimePeerSeed ?? params.runtimePeerSeed;
+    if (!effectivePeerSeed) {
       throw new Error(
         'Persistent opens require an explicit runtimePeerSeed from getRuntimePeerSeed (omit only with persistence: "memory").',
       );
@@ -460,6 +473,7 @@ export function dispatchRustEngineCommand(
         result: engine.restoreBackup(request.archiveBytes, request.options),
       };
     case "syncStart":
+    case "syncSetSession":
     case "syncNow":
     case "syncStatus":
     case "syncLogout":

@@ -81,8 +81,18 @@ describe("coLocatedRustEngineProtocol request validation", () => {
           userId: "u1",
         },
       },
+      {
+        id: 185,
+        method: "syncSetSession",
+        session: {
+          issuedAtMs: 1_750_000_000_000,
+          token: "tok-refreshed",
+          userId: "u1",
+        },
+      },
       { id: 19, method: "syncNow" },
-      { containerId: "c1", id: 20, method: "syncNow", parentId: "p1" },
+      { id: 20, method: "syncNow", parentId: "p1" },
+      { containerId: "c1", id: 205, method: "syncNow" },
       { id: 21, method: "syncStatus" },
       { id: 22, method: "syncLogout" },
     ];
@@ -237,7 +247,9 @@ describe("coLocatedRustEngineProtocol request validation", () => {
         session: { issuedAtMs: 1, token: "tok", userId: "u2" },
       },
       { containerId: "", id: 19, method: "syncNow" },
+      { containerId: "c1", id: 19, method: "syncNow", parentId: "p1" },
       { id: 19, method: "syncNow", parentId: 123 },
+      { id: 19, method: "syncSetSession", session: { userId: "u1" } },
       {
         id: 9,
         method: "saveDocument",

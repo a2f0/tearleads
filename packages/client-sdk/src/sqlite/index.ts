@@ -107,13 +107,26 @@ export {
   createCoLocatedEngineWorkerHost,
 } from "./engine-worker/coLocatedEngineWorker";
 export {
+  type CoLocatedRustBroadcastChannel,
+  type CoLocatedRustCrossTabMessage,
+  type CoLocatedRustDedicatedWorker,
+  type CoLocatedRustEngineCommand,
+  type CoLocatedRustEngineCoordinator,
+  type CreateCoLocatedRustEngineCoordinatorOptions,
+  createCoLocatedRustEngineCoordinator,
+} from "./engine-worker/coLocatedRustEngineCoordinator";
+export {
   type ClearableEngineBlobStore,
+  type ClosableEngineBlobStore,
+  type CoLocatedRustEnginePushEvent,
   type CoLocatedRustEngineRequest,
   type CoLocatedRustEngineResponse,
   type CoLocatedRustEngineResultPayload,
   type CoLocatedRustEngineWorkerEvent,
+  type CoLocatedRustEngineWorkerMessage,
   type CoLocatedRustEngineWorkerState,
   INITIAL_CO_LOCATED_RUST_ENGINE_WORKER_STATE,
+  isCoLocatedRustEnginePushEvent,
   isCoLocatedRustEngineRequest,
   transitionCoLocatedRustEngineWorkerState,
 } from "./engine-worker/coLocatedRustEngineProtocol";
@@ -139,6 +152,19 @@ export {
   INITIAL_ENGINE_WORKER_LEADER_STATE,
   transitionEngineWorkerLeader,
 } from "./engine-worker/engineWorkerLeaderMachine";
+export {
+  type DeleteOpfsSahPoolBlobStoreOptions,
+  deleteOpfsSahPoolBlobStore,
+  deriveOpfsBlobScopeDirName,
+  OPFS_BLOB_STORE_ROOT_DIR,
+  type OpenOpfsSahPoolBlobStoreOptions,
+  type OpfsDirectoryHandleLike,
+  type OpfsFileHandleLike,
+  type OpfsSahPoolBlobPackOptions,
+  type OpfsSahPoolBlobStore,
+  openOpfsSahPoolBlobStore,
+  type SyncAccessHandleLike,
+} from "./engine-worker/opfsSahPoolBlobStore";
 export type {
   CoLocatedCheckpointEntry,
   CoLocatedCheckpointsSnapshot,

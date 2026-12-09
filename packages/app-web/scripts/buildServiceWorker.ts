@@ -23,7 +23,9 @@ const PRECACHE_EXTENSIONS = new Set([
 ]);
 const REQUIRED_PRECACHE_URLS = [
   "/worker.js",
+  "/engine-worker.js",
   "/sqlite3.wasm",
+  "/tearleads_engine_wasm.wasm",
   `/pdfjs/${pdfjsVersion}/pdf.worker.js`,
   `/pdfjs/${pdfjsVersion}/cmaps/UniJIS-UCS2-H.bcmap`,
   `/pdfjs/${pdfjsVersion}/wasm/openjpeg.wasm`,

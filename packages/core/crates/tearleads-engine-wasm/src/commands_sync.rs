@@ -104,6 +104,12 @@ pub(crate) fn cmd_sync_request_crawl(
 ) -> Result<Value, (&'static str, String)> {
     let parent_id = opt_str(params, "parentId")?.map(str::to_owned);
     let container_id = opt_str(params, "containerId")?.map(str::to_owned);
+    if parent_id.is_some() && container_id.is_some() {
+        return Err((
+            "invalid_params",
+            "specify either 'parentId' or 'containerId', not both".to_owned(),
+        ));
+    }
     let runtime = require_sync(state)?;
     if let Some(cid) = container_id {
         runtime.request_document_lane_crawl(cid);
@@ -126,8 +132,13 @@ pub(crate) fn cmd_sync_http_response<H: EngineHostCallbacks>(
     params: &Value,
 ) -> Result<Value, (&'static str, String)> {
     let request_id = req_u64(params, "requestId")?;
-    let response = decode_http_response(params)?;
-    Ok(require_sync(state)?.deliver_http(host, request_id, Ok(response)))
+    let runtime = require_sync(state)?;
+    match decode_http_response(params) {
+        Ok(response) => Ok(runtime.deliver_http(host, request_id, Ok(response))),
+        Err((_code, message)) => {
+            Ok(runtime.deliver_http(host, request_id, Err(PortError::Io(message))))
+        }
+    }
 }
 
 pub(crate) fn cmd_sync_http_error<H: EngineHostCallbacks>(

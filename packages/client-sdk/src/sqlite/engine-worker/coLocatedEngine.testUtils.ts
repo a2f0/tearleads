@@ -1,9 +1,4 @@
 import { defaultCoreTransport } from "@tearleads/core/wasm";
-import {
-  closeDatabase,
-  deleteDatabase,
-  initDatabase,
-} from "@tearleads/sqlite-worker/load-sqlite3";
 import type {
   CoLocatedBroadcastChannel,
   CoLocatedDedicatedWorker,
@@ -14,94 +9,19 @@ import {
   type CoLocatedEngineWorkerHost,
   createCoLocatedEngineWorkerHost,
 } from "./coLocatedEngineWorker";
-import type {
-  CoLocatedSqliteDatabase,
-  CoLocatedSqliteStatement,
-} from "./coLocatedStorageBridge";
+import { createSqliteWasmCoLocatedBackend } from "./coLocatedSqliteWasmBackend";
 import type {
   CoLocatedCrossTabMessage,
   CoLocatedWorkerRequest,
   CoLocatedWorkerResponse,
 } from "./protocol";
 
-type SqliteWasmDb = Awaited<ReturnType<typeof initDatabase>>;
-
-const rawDbByHandle = new WeakMap<CoLocatedSqliteDatabase, SqliteWasmDb>();
-
-function wrapSqliteWasmDb(db: SqliteWasmDb): CoLocatedSqliteDatabase {
-  const handle: CoLocatedSqliteDatabase = {
-    changes(total) {
-      return db.changes(total);
-    },
-    close() {
-      db.close();
-    },
-    exec(sql, options) {
-      if (!options) {
-        return db.exec(sql);
-      }
-      if (options.rowMode === "array" && options.resultRows !== undefined) {
-        const rows: (string | number | bigint | Uint8Array | null)[][] = [];
-        db.exec(sql, {
-          ...(options.bind !== undefined ? { bind: [...options.bind] } : {}),
-          ...(options.columnNames !== undefined
-            ? { columnNames: options.columnNames }
-            : {}),
-          resultRows: rows,
-          rowMode: "array",
-        });
-        options.resultRows.push(...rows);
-        return rows;
-      }
-      return db.exec(sql, {
-        ...(options.bind !== undefined ? { bind: [...options.bind] } : {}),
-      });
-    },
-    prepare(sql): CoLocatedSqliteStatement {
-      const stmt = db.prepare(sql);
-      return {
-        bind(values) {
-          return stmt.bind([...values]);
-        },
-        finalize() {
-          return stmt.finalize();
-        },
-        reset(clearBindings) {
-          return stmt.reset(clearBindings);
-        },
-        step() {
-          return stmt.step();
-        },
-      };
-    },
-  };
-  rawDbByHandle.set(handle, db);
-  return handle;
-}
-
 /**
  * Real ChaCha20 `sqlite3.wasm` backend wired to `@tearleads/sqlite-worker/load-sqlite3`
  * (including `opfs-sahpool` + cipher VFS when `persistence === "opfs-sahpool"`).
  */
-export const realSqliteWasmBackend: CoLocatedDatabaseBackend = {
-  async open(options) {
-    const db = await initDatabase({
-      cipher: options.cipher,
-      dbName: options.dbName,
-      key: options.key,
-      ...(options.persistence !== undefined
-        ? { persistence: options.persistence }
-        : {}),
-    });
-    return wrapSqliteWasmDb(db);
-  },
-  close(db) {
-    return closeDatabase(db ? (rawDbByHandle.get(db) ?? null) : null);
-  },
-  delete(db) {
-    return deleteDatabase(db ? (rawDbByHandle.get(db) ?? null) : null);
-  },
-};
+export const realSqliteWasmBackend: CoLocatedDatabaseBackend =
+  createSqliteWasmCoLocatedBackend();
 
 /**
  * In-process Dedicated Worker shim that delivers messages asynchronously (like

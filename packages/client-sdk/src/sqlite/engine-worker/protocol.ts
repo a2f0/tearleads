@@ -39,6 +39,8 @@ export interface CoLocatedEngineOpenOptions {
   readonly key: string;
   readonly persistence?: DatabasePersistenceMode;
   readonly scopeKey: string;
+  /** Optional device-local CRDT peer seed forwarded to `tearleads-engine-wasm`. */
+  readonly runtimePeerSeed?: string;
 }
 
 /** Coarse domain commands forwarded from tabs to the leader engine worker. */

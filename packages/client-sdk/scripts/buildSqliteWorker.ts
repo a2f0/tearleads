@@ -45,21 +45,26 @@ function buildSqliteInstance() {
   }
 }
 
-// Writes the files a host serves for createSQLiteRuntime: the worker as one
-// self-contained module, the SQLite WebAssembly it loads from beside itself
-// (resolved against the module's own URL), and the licenses both carry. Every
-// host, inside the workspace or installing from npm, serves these same files.
-export async function buildSqliteWorker(outDir: string): Promise<void> {
-  buildSqliteInstance();
+const engineWorkerEntrypointPath = fileURLToPath(
+  new URL(
+    "../src/sqlite/engine-worker/engineWorkerEntrypoint.ts",
+    import.meta.url,
+  ),
+);
+
+async function buildBundledWorker(
+  entrypoint: string,
+  label: string,
+): Promise<string> {
   const build = await Bun.build({
-    entrypoints: [fileURLToPath(getDefaultDatabaseWorkerEntrypointUrl())],
+    entrypoints: [entrypoint],
     format: "esm",
     minify: true,
     target: "browser",
   });
   const [worker] = build.outputs;
   if (!build.success || !worker) {
-    throw new AggregateError(build.logs, "Failed to build the SQLite worker");
+    throw new AggregateError(build.logs, `Failed to build ${label}`);
   }
   // Bun leaves an import it cannot resolve in the bundle instead of failing,
   // and a host serves the worker on its own, so any import left would only
@@ -67,10 +72,30 @@ export async function buildSqliteWorker(outDir: string): Promise<void> {
   const source = await worker.text();
   const unresolved = moduleSpecifiers(source);
   if (unresolved.length > 0) {
-    throw new Error(`the SQLite worker still imports ${unresolved.join(", ")}`);
+    throw new Error(`${label} still imports ${unresolved.join(", ")}`);
   }
+  return source;
+}
+
+// Writes the files a host serves for createSQLiteRuntime and the co-located
+// Rust engine worker: each worker as one self-contained module, the SQLite and
+// Rust engine WebAssembly modules they load beside themselves (resolved against
+// each module's own URL), and the SQLite licenses.
+export async function buildSqliteWorker(outDir: string): Promise<void> {
+  buildSqliteInstance();
+  const [workerSource, engineWorkerSource] = await Promise.all([
+    buildBundledWorker(
+      fileURLToPath(getDefaultDatabaseWorkerEntrypointUrl()),
+      "the SQLite worker",
+    ),
+    buildBundledWorker(
+      engineWorkerEntrypointPath,
+      "the co-located Rust engine worker",
+    ),
+  ]);
   await mkdir(outDir, { recursive: true });
-  await Bun.write(join(outDir, "worker.js"), source);
+  await Bun.write(join(outDir, "worker.js"), workerSource);
+  await Bun.write(join(outDir, "engine-worker.js"), engineWorkerSource);
   await copyFile(
     fileURLToPath(getSqliteWasmAssetUrl()),
     join(outDir, "sqlite3.wasm"),

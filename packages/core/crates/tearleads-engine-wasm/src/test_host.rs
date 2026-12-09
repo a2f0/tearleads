@@ -185,3 +185,33 @@ pub(crate) fn call_cmd(
             .to_owned())
     }
 }
+
+pub(crate) struct FaultySqlHost {
+    pub(crate) inner: NativeCallbackHost,
+    pub(crate) fail_matching: Cell<Option<&'static str>>,
+}
+
+impl EngineHostCallbacks for FaultySqlHost {
+    fn sql_exec(&self, request_json: &[u8]) -> Vec<u8> {
+        if let Some(needle) = self.fail_matching.get()
+            && std::str::from_utf8(request_json).is_ok_and(|s| s.contains(needle))
+        {
+            return json!({"ok": false, "kind": "storage", "message": "injected sql fault"})
+                .to_string()
+                .into_bytes();
+        }
+        self.inner.sql_exec(request_json)
+    }
+
+    fn blob_op(&self, request_json: &[u8]) -> Vec<u8> {
+        self.inner.blob_op(request_json)
+    }
+
+    fn now_ms(&self) -> u64 {
+        self.inner.now_ms()
+    }
+
+    fn fill_random(&self, dst: &mut [u8]) -> Result<(), PortError> {
+        self.inner.fill_random(dst)
+    }
+}

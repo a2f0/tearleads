@@ -6,7 +6,7 @@ import {
   createTrackingBackend,
 } from "./coLocatedRustEngine.testUtils";
 import {
-  type CoLocatedRustEngineResponse,
+  type CoLocatedRustEngineWorkerMessage,
   transitionCoLocatedRustEngineWorkerState,
 } from "./coLocatedRustEngineProtocol";
 import {
@@ -55,6 +55,7 @@ describe("coLocatedRustEngineWorker lifecycle and failure handling", () => {
     expect(host.state.status).toBe("open");
     if (host.state.status === "open") {
       const unchanged = transitionCoLocatedRustEngineWorkerState(host.state, {
+        blobs: createInMemoryEngineBlobStore(),
         db: createFakeDb(),
         engine: host.state.engine,
         openOptions: TEST_OPEN_OPTIONS,
@@ -66,7 +67,7 @@ describe("coLocatedRustEngineWorker lifecycle and failure handling", () => {
       expect(unchanged).toBe(host.state);
     }
 
-    const malformedReplies: CoLocatedRustEngineResponse[] = [];
+    const malformedReplies: CoLocatedRustEngineWorkerMessage[] = [];
     const replyWorkerSide = new EventTarget();
     const detachMalformed = host.attach({
       addEventListener(type, listener) {

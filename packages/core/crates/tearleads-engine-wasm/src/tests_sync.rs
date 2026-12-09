@@ -1,13 +1,12 @@
 use std::cell::Cell;
 
 use serde_json::{Value, json};
-use tearleads_client::ports::PortError;
 use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
 
 use crate::commands::dispatch_engine_command_with_state;
 use crate::host_bridge::EngineHostCallbacks;
 use crate::session_state::WasmEngineState;
-use crate::test_host::NativeCallbackHost;
+use crate::test_host::{FaultySqlHost, NativeCallbackHost};
 use crate::tests::test_blob_key_b64;
 
 fn call_stateful<H: EngineHostCallbacks>(
@@ -281,36 +280,6 @@ fn step_driven_sync_drives_ws_ticket_paginated_crawl_ack_reconnect_and_logout()
     Ok(())
 }
 
-struct FaultySqlHost {
-    inner: NativeCallbackHost,
-    fail_matching: Cell<Option<&'static str>>,
-}
-
-impl EngineHostCallbacks for FaultySqlHost {
-    fn sql_exec(&self, request_json: &[u8]) -> Vec<u8> {
-        if let Some(needle) = self.fail_matching.get()
-            && std::str::from_utf8(request_json).is_ok_and(|s| s.contains(needle))
-        {
-            return json!({"ok": false, "kind": "storage", "message": "injected sql fault"})
-                .to_string()
-                .into_bytes();
-        }
-        self.inner.sql_exec(request_json)
-    }
-
-    fn blob_op(&self, request_json: &[u8]) -> Vec<u8> {
-        self.inner.blob_op(request_json)
-    }
-
-    fn now_ms(&self) -> u64 {
-        self.inner.now_ms()
-    }
-
-    fn fill_random(&self, dst: &mut [u8]) -> Result<(), PortError> {
-        self.inner.fill_random(dst)
-    }
-}
-
 fn setup_faulty_sync_host() -> Result<(FaultySqlHost, WasmEngineState), Box<dyn std::error::Error>>
 {
     let host = FaultySqlHost {
@@ -351,6 +320,15 @@ fn find_scheduled_timer(status: &Value) -> Option<(u64, u64)> {
         .and_then(|e| Some((e["timerId"].as_u64()?, e["delayMs"].as_u64()?)))
 }
 
+fn empty_root_page() -> Value {
+    json_http_ok(&json!({
+        "results": [{
+            "laneId": "root",
+            "page": { "items": [], "tombstones": [], "hasMore": false, "nextWatermark": null }
+        }]
+    }))
+}
+
 #[test]
 fn admitted_lane_settles_and_retries_after_storage_error() -> Result<(), Box<dyn std::error::Error>>
 {
@@ -375,15 +353,39 @@ fn admitted_lane_settles_and_retries_after_storage_error() -> Result<(), Box<dyn
     let crawl_id = retried["pendingHttpRequestId"]
         .as_u64()
         .ok_or("expected retried root crawl HTTP request")?;
-    let mut ok_crawl = json_http_ok(&json!({
-        "results": [{
-            "laneId": "root",
-            "page": { "items": [], "tombstones": [], "hasMore": false, "nextWatermark": null }
-        }]
-    }));
+    let mut ok_crawl = empty_root_page();
     ok_crawl["requestId"] = json!(crawl_id);
     let finished = call_stateful(&host, &mut state, "syncDeliverHttpResponse", &ok_crawl)?;
     assert_eq!(finished["treeReady"], true);
+
+    // syncRequestCrawl must refuse specifying both parentId and containerId.
+    assert!(
+        call_stateful(
+            &host,
+            &mut state,
+            "syncRequestCrawl",
+            &json!({ "parentId": "p1", "containerId": "c1" }),
+        )
+        .is_err()
+    );
+    // Malformed HTTP response decode still releases the pending HTTP slot instead of wedging sync.
+    let _ = call_stateful(
+        &host,
+        &mut state,
+        "syncRequestCrawl",
+        &json!({ "containerId": "c1" }),
+    )?;
+    let doc_step = call_stateful(&host, &mut state, "syncStep", &json!({}))?;
+    let doc_req = doc_step["pendingHttpRequestId"]
+        .as_u64()
+        .ok_or("expected doc HTTP")?;
+    let bad_decode = call_stateful(
+        &host,
+        &mut state,
+        "syncDeliverHttpResponse",
+        &json!({ "requestId": doc_req, "status": 200, "headers": [], "bodyBase64": "%%%invalid%%%" }),
+    )?;
+    assert!(bad_decode["pendingHttpRequestId"].is_null());
     Ok(())
 }
 
@@ -459,12 +461,7 @@ fn ws_close_during_lane_backoff_preserves_both_wakeups() -> Result<(), Box<dyn s
             .to_string()
             .contains("/containers/parent-lanes/query")
     );
-    let mut ok_crawl = json_http_ok(&json!({
-        "results": [{
-            "laneId": "root",
-            "page": { "items": [], "tombstones": [], "hasMore": false, "nextWatermark": null }
-        }]
-    }));
+    let mut ok_crawl = empty_root_page();
     ok_crawl["requestId"] = json!(crawl_retry_req);
     let done = call_stateful(&host, &mut state, "syncDeliverHttpResponse", &ok_crawl)?;
     assert_eq!(done["treeReady"], true);

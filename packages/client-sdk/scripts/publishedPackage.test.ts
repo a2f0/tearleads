@@ -41,6 +41,7 @@ test("the published manifest is consumable outside the workspace", () => {
     ".": { types: "./index.d.ts", default: "./index.js" },
     "./sqlite": { types: "./sqlite/index.d.ts", default: "./sqlite/index.js" },
     "./sqlite/worker.js": "./sqlite/worker.js",
+    "./sqlite/engine-worker.js": "./sqlite/engine-worker.js",
     "./sqlite/sqlite3.wasm": "./sqlite/sqlite3.wasm",
     "./sqlite/sqlite3-licenses.md": "./sqlite/sqlite3-licenses.md",
     "./sqlite/tearleads_engine_wasm.wasm":
@@ -87,6 +88,14 @@ test("the SQLite worker ships as one self-contained module", () => {
   );
   expect(readOutput("sqlite/sqlite3-licenses.md")).toContain(
     "SQLite3 Multiple Ciphers",
+  );
+  const engineWorker = readOutput("sqlite/engine-worker.js");
+  expect(moduleSpecifiers(engineWorker)).toEqual([]);
+  expect(engineWorker).toMatch(
+    /new URL\(\s*["']sqlite3\.wasm["']\s*,\s*import\.meta\.url\s*\)/,
+  );
+  expect(engineWorker).toMatch(
+    /new URL\(\s*["']tearleads_engine_wasm\.wasm["']\s*,\s*import\.meta\.url\s*\)/,
   );
 });
 

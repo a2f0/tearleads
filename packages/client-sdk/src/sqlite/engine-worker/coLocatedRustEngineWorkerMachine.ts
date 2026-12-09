@@ -9,6 +9,10 @@ export interface ClearableEngineBlobStore extends EngineWasmBlobStore {
   clear(): void;
 }
 
+export interface ClosableEngineBlobStore extends EngineWasmBlobStore {
+  close?(): Promise<void> | void;
+}
+
 export type CoLocatedRustEngineWorkerState =
   | {
       readonly status: "closed";
@@ -17,6 +21,7 @@ export type CoLocatedRustEngineWorkerState =
     }
   | {
       readonly status: "open";
+      readonly blobs: ClosableEngineBlobStore;
       readonly db: CoLocatedSqliteDatabase;
       readonly engine: EngineWasmHost;
       readonly openOptions: CoLocatedEngineOpenOptions;
@@ -36,6 +41,7 @@ export type CoLocatedRustEngineWorkerState =
 export type CoLocatedRustEngineWorkerEvent =
   | {
       readonly type: "OPENED";
+      readonly blobs: ClosableEngineBlobStore;
       readonly db: CoLocatedSqliteDatabase;
       readonly engine: EngineWasmHost;
       readonly openOptions: CoLocatedEngineOpenOptions;
@@ -114,6 +120,7 @@ export function transitionCoLocatedRustEngineWorkerState(
         return state;
       }
       return {
+        blobs: event.blobs,
         db: event.db,
         engine: event.engine,
         openOptions: event.openOptions,

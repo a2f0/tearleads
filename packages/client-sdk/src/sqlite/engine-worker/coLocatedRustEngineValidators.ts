@@ -22,6 +22,7 @@ export const KNOWN_ENGINE_METHODS = new Set<string>([
   "inspectBackup",
   "restoreBackup",
   "syncStart",
+  "syncSetSession",
   "syncNow",
   "syncStatus",
   "syncLogout",
@@ -82,6 +83,7 @@ function isValidOpenOptions(value: unknown): boolean {
     isNonEmptyString(prop(value, "dbName")) &&
     isNonEmptyString(prop(value, "scopeKey")) &&
     isNonEmptyString(prop(value, "key")) &&
+    isOptionalNonEmptyString(prop(value, "runtimePeerSeed")) &&
     validCipher &&
     validPersistence
   );
@@ -205,10 +207,8 @@ function isValidSaveDocFields(fields: unknown, allowNull = true): boolean {
   return true;
 }
 
-function isValidSyncStartPayload(obj: Record<string, unknown>): boolean {
-  const config = prop(obj, "config");
-  const session = prop(obj, "session");
-  if (!isPlainRecord(config) || !isPlainRecord(session)) {
+function isValidSyncSession(session: unknown): boolean {
+  if (!isPlainRecord(session)) {
     return false;
   }
   const ticket = prop(session, "loginWsTicket");
@@ -218,19 +218,29 @@ function isValidSyncStartPayload(obj: Record<string, unknown>): boolean {
       isNonEmptyString(prop(ticket, "ticket")) &&
       typeof prop(ticket, "issuedAtMs") === "number" &&
       Number.isFinite(prop(ticket, "issuedAtMs")));
+  return (
+    isNonEmptyString(prop(session, "userId")) &&
+    isNonEmptyString(prop(session, "token")) &&
+    typeof prop(session, "issuedAtMs") === "number" &&
+    Number.isFinite(prop(session, "issuedAtMs")) &&
+    validTicket
+  );
+}
+
+function isValidSyncStartPayload(obj: Record<string, unknown>): boolean {
+  const config = prop(obj, "config");
+  const session = prop(obj, "session");
+  if (!isPlainRecord(config) || !isValidSyncSession(session)) {
+    return false;
+  }
   const configUserId = prop(config, "userId");
-  const sessionUserId = prop(session, "userId");
+  const sessionUserId = isPlainRecord(session) ? prop(session, "userId") : null;
   return (
     isNonEmptyString(prop(config, "apiOrigin")) &&
     isOptionalNonEmptyString(prop(config, "appKind")) &&
     isNonEmptyString(configUserId) &&
     isNonEmptyString(prop(config, "deviceId")) &&
-    isNonEmptyString(sessionUserId) &&
     sessionUserId === configUserId &&
-    isNonEmptyString(prop(session, "token")) &&
-    typeof prop(session, "issuedAtMs") === "number" &&
-    Number.isFinite(prop(session, "issuedAtMs")) &&
-    validTicket &&
     isOptionalBoolean(prop(obj, "initialCrawl"))
   );
 }
@@ -293,11 +303,17 @@ export function hasValidMethodPayload(
       return true;
     case "syncStart":
       return isValidSyncStartPayload(obj);
-    case "syncNow":
+    case "syncSetSession":
+      return isValidSyncSession(prop(obj, "session"));
+    case "syncNow": {
+      const parentId = prop(obj, "parentId");
+      const containerId = prop(obj, "containerId");
       return (
-        isOptionalNonEmptyString(prop(obj, "parentId")) &&
-        isOptionalNonEmptyString(prop(obj, "containerId"))
+        !(parentId !== undefined && containerId !== undefined) &&
+        isOptionalNonEmptyString(parentId) &&
+        isOptionalNonEmptyString(containerId)
       );
+    }
     case "delete": {
       const opts = prop(obj, "options");
       return opts === undefined || isValidOpenOptions(opts);
