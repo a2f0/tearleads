@@ -66,6 +66,28 @@ pub fn replace_document_container_links<S: StoragePort + ?Sized>(
     })
 }
 
+/// Removes one projected `(document_id, container_id)` link from
+/// `document_container_projection`.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`].
+pub fn unlink_document_container<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    document_id: &str,
+    container_id: &str,
+) -> Result<(), RepoError> {
+    let _ = exec_sql(
+        storage,
+        r#"DELETE FROM "document_container_projection"
+           WHERE document_id = ?1 AND container_id = ?2"#,
+        vec![
+            SqlValue::Text(document_id.to_owned()),
+            SqlValue::Text(container_id.to_owned()),
+        ],
+    )?;
+    Ok(())
+}
+
 /// Upserts `document_projection` and `document_projection_text` atomically.
 ///
 /// # Errors

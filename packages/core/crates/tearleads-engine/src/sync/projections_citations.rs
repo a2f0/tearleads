@@ -376,3 +376,80 @@ pub struct DecodedDocumentProjectionBatch {
     /// Held citations consumed from the caller during decoding.
     pub used_citations: UsedHeldCitations,
 }
+
+pub(super) fn parse_batch_failure(
+    val: &Value,
+    label: &str,
+) -> Result<ProjectionBatchFailure, SyncError> {
+    let obj = val
+        .as_object()
+        .ok_or_else(|| SyncError::Protocol(format!("{label} failure must be an object")))?;
+    let status_u64 = obj
+        .get("status")
+        .and_then(Value::as_u64)
+        .filter(|s| matches!(s, 403 | 404 | 409))
+        .ok_or_else(|| SyncError::Protocol(format!("{label} failure has invalid status")))?;
+    let status = u16::try_from(status_u64)
+        .map_err(|_| SyncError::Protocol(format!("{label} failure status overflow")))?;
+    let error = obj
+        .get("error")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| SyncError::Protocol(format!("{label} failure missing error")))?
+        .to_owned();
+    let code = obj.get("code").and_then(Value::as_str).map(str::to_owned);
+    Ok(ProjectionBatchFailure {
+        status,
+        code,
+        error,
+    })
+}
+
+pub(super) fn req_non_empty_str<'a>(
+    val: &'a Value,
+    field: &str,
+    label: &str,
+) -> Result<&'a str, SyncError> {
+    val.get(field)
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| SyncError::Protocol(format!("{label} missing {field}")))
+}
+
+pub(super) fn expected_id_set<'a>(
+    ids: &'a [String],
+    label: &str,
+) -> Result<std::collections::BTreeSet<&'a str>, SyncError> {
+    if ids.is_empty() || ids.len() > MAX_WRITER_PROJECTION_BATCH_ITEMS {
+        return Err(SyncError::Protocol(format!(
+            "{label} expected IDs must be 1..={MAX_WRITER_PROJECTION_BATCH_ITEMS}"
+        )));
+    }
+    Ok(ids.iter().map(String::as_str).collect())
+}
+
+pub(super) fn parse_expected_item_id(
+    obj: &Map<String, Value>,
+    field: &str,
+    label: &str,
+    expected: &std::collections::BTreeSet<&str>,
+    seen: &mut std::collections::BTreeSet<String>,
+) -> Result<String, SyncError> {
+    let id = obj
+        .get(field)
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| SyncError::Protocol(format!("{label} result missing {field}")))?
+        .to_owned();
+    if !expected.contains(id.as_str()) {
+        return Err(SyncError::Protocol(format!(
+            "unexpected {field} in {label} batch: {id}"
+        )));
+    }
+    if !seen.insert(id.clone()) {
+        return Err(SyncError::Protocol(format!(
+            "duplicate {field} in {label} batch: {id}"
+        )));
+    }
+    Ok(id)
+}

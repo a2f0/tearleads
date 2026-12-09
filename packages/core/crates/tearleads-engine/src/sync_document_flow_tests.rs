@@ -114,6 +114,8 @@ fn write_header_signing_matches_ts_kat_and_create_ack_seeds_progress() {
 
     let exp_ok = DocumentCreatePlanExpectation {
         expected_document_id: "doc-new-1",
+        expected_content_key_epoch: 1,
+        expected_bundle_digest: &"a".repeat(64),
         expected_event_hash: &"b".repeat(64),
         expected_manifest_hash: &"c".repeat(64),
         expected_target_hash: &"d".repeat(64),

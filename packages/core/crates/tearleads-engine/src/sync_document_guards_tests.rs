@@ -5,8 +5,12 @@ use std::collections::BTreeMap;
 use serde_json::json;
 use tearleads_client::ports::{BulkCryptoBackend, BulkCryptoPort, PortError};
 use tearleads_client::repos::RepoError;
-use tearleads_client::repos::documents::list_document_projections_in_container;
-use tearleads_client::repos::verdicts::list_final_void_update_ids;
+use tearleads_client::repos::documents::{
+    DocumentRecord, DocumentSyncFailure, list_document_projections_in_container, upsert_document,
+};
+use tearleads_client::repos::verdicts::{
+    list_final_void_update_ids, record_committed_seed_progress,
+};
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::pqc::ml_dsa87_keygen;
 
@@ -344,14 +348,28 @@ fn document_create_ack_refuses_mismatched_id_seed_and_invalid_lsn() {
         "targetHash": "d".repeat(64), "createdAt": "2026-04-01T00:00:00Z",
         "initialSync": { "acceptedOutgoingUpdateIds": ["seed-1"], "commitLsn": "not-an-lsn" },
     });
+    let bad_epoch = json!({
+        "id": "doc-1", "bundleDigest": "a".repeat(64), "contentKeyEpoch": 2,
+        "eventHash": "b".repeat(64), "manifestHash": "c".repeat(64),
+        "targetHash": "d".repeat(64), "createdAt": "2026-04-01T00:00:00Z",
+    });
+    let bad_digest = json!({
+        "id": "doc-1", "bundleDigest": "f".repeat(64), "contentKeyEpoch": 1,
+        "eventHash": "b".repeat(64), "manifestHash": "c".repeat(64),
+        "targetHash": "d".repeat(64), "createdAt": "2026-04-01T00:00:00Z",
+    });
     let mut http = ScriptedHttp::new(vec![
         json_resp(200, &wrong_id),
         json_resp(200, &wrong_seed),
         json_resp(200, &bad_lsn),
+        json_resp(200, &bad_epoch),
+        json_resp(200, &bad_digest),
     ]);
     let mut client = authed_client(&mut http, &clock);
     let exp = DocumentCreatePlanExpectation {
         expected_document_id: "doc-1",
+        expected_content_key_epoch: 1,
+        expected_bundle_digest: &"a".repeat(64),
         expected_event_hash: &"b".repeat(64),
         expected_manifest_hash: &"c".repeat(64),
         expected_target_hash: &"d".repeat(64),
@@ -368,5 +386,56 @@ fn document_create_ack_refuses_mismatched_id_seed_and_invalid_lsn() {
     assert!(matches!(
         create_document_on_server(&mut db, &mut client, &json!({}), &exp, None),
         Err(SyncError::Protocol(_))
+    ));
+    assert!(matches!(
+        create_document_on_server(&mut db, &mut client, &json!({}), &exp, None),
+        Err(SyncError::Crypto(_))
+    ));
+    assert!(matches!(
+        create_document_on_server(&mut db, &mut client, &json!({}), &exp, None),
+        Err(SyncError::Crypto(_))
+    ));
+
+    // Seed progress MUST refuse overwriting a local scope bound to a different document_id!
+    assert_seed_progress_refuses_cross_document_scope(&mut db);
+}
+
+fn assert_seed_progress_refuses_cross_document_scope(
+    db: &mut tearleads_sqlite::NativeSqliteConnection,
+) {
+    let _ = upsert_document(
+        db,
+        &DocumentRecord {
+            app_kind: "notes".to_owned(),
+            local_id: "loc-bound".to_owned(),
+            document_id: Some("doc-original".to_owned()),
+            access_epoch: 1,
+            access_state_hash: None,
+            effective_access_level: "write".to_owned(),
+            last_commit_lsn: None,
+            pending_base_version: None,
+            pull_continuation: None,
+            peer_salt: None,
+            committed_version: None,
+            recovery_generation: 0,
+            recovery_document_id: None,
+            snapshot_end_version: String::new(),
+            restored_from_backup: false,
+            sync_failure: DocumentSyncFailure::None,
+            updated_at: "2026-04-01T00:00:00Z".to_owned(),
+        },
+    )
+    .unwrap();
+    assert!(matches!(
+        record_committed_seed_progress(
+            db,
+            "notes",
+            "loc-bound",
+            "doc-different",
+            "seed-1",
+            "vv-1",
+            DOCUMENT_VERDICT_JUDGE,
+        ),
+        Err(RepoError::InvalidInput(_))
     ));
 }

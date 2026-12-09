@@ -70,7 +70,7 @@ where
             Some(&Value::Object(body.clone())),
             true,
         )?;
-        let batch = match decode_container_writer_projections_batch(&resp, held) {
+        let batch = match decode_container_writer_projections_batch(&resp, chunk, held) {
             Ok(batch) => batch,
             Err(_) if has_citations => {
                 evict_cited_or_clear(&resp, held);
@@ -80,7 +80,7 @@ where
                     Some(&Value::Object(body)),
                     true,
                 )?;
-                decode_container_writer_projections_batch(&retry_resp, held)?
+                decode_container_writer_projections_batch(&retry_resp, chunk, held)?
             }
             Err(err) => return Err(err),
         };
@@ -127,7 +127,7 @@ where
             Some(&Value::Object(body.clone())),
             true,
         )?;
-        let batch = match decode_document_writer_projections_batch(&resp, held) {
+        let batch = match decode_document_writer_projections_batch(&resp, chunk, held) {
             Ok(batch) => batch,
             Err(_) if has_citations => {
                 evict_cited_or_clear(&resp, held);
@@ -137,7 +137,7 @@ where
                     Some(&Value::Object(body)),
                     true,
                 )?;
-                decode_document_writer_projections_batch(&retry_resp, held)?
+                decode_document_writer_projections_batch(&retry_resp, chunk, held)?
             }
             Err(err) => return Err(err),
         };
@@ -196,22 +196,31 @@ fn evict_cited_or_clear(resp: &Value, held: &mut HeldProjectionCitations) {
     }
 }
 
-fn collect_kek_level_digests(val: &Value, out: &mut BTreeSet<String>) {
-    match val {
-        Value::Object(map) => {
-            if let Some(d) = map.get("levelDigest").and_then(Value::as_str) {
-                let _ = out.insert(d.to_owned());
-            }
-            for child in map.values() {
-                collect_kek_level_digests(child, out);
-            }
-        }
-        Value::Array(items) => {
-            for child in items {
-                collect_kek_level_digests(child, out);
+fn collect_kek_level_digests(resp: &Value, out: &mut BTreeSet<String>) {
+    let Some(results) = resp.get("results").and_then(Value::as_array) else {
+        return;
+    };
+    let collect_keks = |obj: &Value, out: &mut BTreeSet<String>| {
+        if let Some(keks) = obj.get("containerKeks").and_then(Value::as_array) {
+            for kek in keks {
+                if let Some(d) = kek.get("levelDigest").and_then(Value::as_str) {
+                    let _ = out.insert(d.to_owned());
+                }
             }
         }
-        _ => {}
+    };
+    for item in results {
+        if let Some(proj) = item.get("projection") {
+            collect_keks(proj, out);
+            if let Some(auth_paths) = proj
+                .get("authorizingContainerPaths")
+                .and_then(Value::as_array)
+            {
+                for path in auth_paths {
+                    collect_keks(path, out);
+                }
+            }
+        }
     }
 }
 

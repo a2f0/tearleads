@@ -141,30 +141,48 @@ pub fn record_committed_seed_progress<S: StoragePort + ?Sized>(
     frontier_version: &str,
     judge: &str,
 ) -> Result<(), RepoError> {
-    let _ = exec_sql(
-        storage,
-        r#"INSERT INTO "document_sync_progress" (
-             app_kind, local_id, document_id, through_update_id, through_update_count,
-             through_version, judge, pull_judge, pull_sent_cursor
-           ) VALUES (?1, ?2, ?3, ?4, 1, ?5, ?6, NULL, NULL)
-           ON CONFLICT (app_kind, local_id) DO UPDATE SET
-             document_id = excluded.document_id,
-             through_update_id = excluded.through_update_id,
-             through_update_count = excluded.through_update_count,
-             through_version = excluded.through_version,
-             judge = excluded.judge,
-             pull_judge = NULL,
-             pull_sent_cursor = NULL"#,
-        vec![
-            SqlValue::Text(app_kind.to_owned()),
-            SqlValue::Text(local_id.to_owned()),
-            SqlValue::Text(document_id.to_owned()),
-            SqlValue::Text(seed_update_id.to_owned()),
-            SqlValue::Text(frontier_version.to_owned()),
-            SqlValue::Text(judge.to_owned()),
-        ],
-    )?;
-    Ok(())
+    run_in_savepoint(storage, "record_seed_progress", |tx| {
+        let doc_res = exec_sql(
+            tx,
+            r#"SELECT document_id FROM "documents" WHERE app_kind = ?1 AND local_id = ?2"#,
+            vec![
+                SqlValue::Text(app_kind.to_owned()),
+                SqlValue::Text(local_id.to_owned()),
+            ],
+        )?;
+        if let Some(row) = doc_res.rows.first()
+            && let Some(bound_id) = opt_text(row, "documents", "document_id")?
+            && bound_id != document_id
+        {
+            return Err(RepoError::InvalidInput(format!(
+                "refusing seed progress for document {document_id} on local row bound to {bound_id}"
+            )));
+        }
+        let _ = exec_sql(
+            tx,
+            r#"INSERT INTO "document_sync_progress" (
+                 app_kind, local_id, document_id, through_update_id, through_update_count,
+                 through_version, judge, pull_judge, pull_sent_cursor
+               ) VALUES (?1, ?2, ?3, ?4, 1, ?5, ?6, NULL, NULL)
+               ON CONFLICT (app_kind, local_id) DO UPDATE SET
+                 document_id = excluded.document_id,
+                 through_update_id = excluded.through_update_id,
+                 through_update_count = excluded.through_update_count,
+                 through_version = excluded.through_version,
+                 judge = excluded.judge,
+                 pull_judge = NULL,
+                 pull_sent_cursor = NULL"#,
+            vec![
+                SqlValue::Text(app_kind.to_owned()),
+                SqlValue::Text(local_id.to_owned()),
+                SqlValue::Text(document_id.to_owned()),
+                SqlValue::Text(seed_update_id.to_owned()),
+                SqlValue::Text(frontier_version.to_owned()),
+                SqlValue::Text(judge.to_owned()),
+            ],
+        )?;
+        Ok(())
+    })
 }
 
 /// Atomically records one sync page's accepted updates, void verdicts, peer
@@ -362,26 +380,10 @@ fn apply_cursor_transition<S: StoragePort + ?Sized>(
                      app_kind, local_id, document_id, pull_judge, pull_sent_cursor
                    ) VALUES (?1, ?2, ?3, ?4, ?5)
                    ON CONFLICT (app_kind, local_id) DO UPDATE SET
-                     through_update_id = CASE
-                       WHEN document_sync_progress.document_id = excluded.document_id
-                       THEN document_sync_progress.through_update_id
-                       ELSE NULL
-                     END,
-                     through_update_count = CASE
-                       WHEN document_sync_progress.document_id = excluded.document_id
-                       THEN document_sync_progress.through_update_count
-                       ELSE NULL
-                     END,
-                     through_version = CASE
-                       WHEN document_sync_progress.document_id = excluded.document_id
-                       THEN document_sync_progress.through_version
-                       ELSE NULL
-                     END,
-                     judge = CASE
-                       WHEN document_sync_progress.document_id = excluded.document_id
-                       THEN document_sync_progress.judge
-                       ELSE NULL
-                     END,
+                     through_update_id = CASE WHEN document_sync_progress.document_id = excluded.document_id THEN document_sync_progress.through_update_id ELSE NULL END,
+                     through_update_count = CASE WHEN document_sync_progress.document_id = excluded.document_id THEN document_sync_progress.through_update_count ELSE NULL END,
+                     through_version = CASE WHEN document_sync_progress.document_id = excluded.document_id THEN document_sync_progress.through_version ELSE NULL END,
+                     judge = CASE WHEN document_sync_progress.document_id = excluded.document_id THEN document_sync_progress.judge ELSE NULL END,
                      document_id = excluded.document_id,
                      pull_judge = excluded.pull_judge,
                      pull_sent_cursor = excluded.pull_sent_cursor"#,
@@ -452,26 +454,10 @@ fn apply_advanced_transition<S: StoragePort + ?Sized>(
              pull_judge, pull_sent_cursor
            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, NULL, NULL)
            ON CONFLICT (app_kind, local_id) DO UPDATE SET
-             through_update_id = CASE
-               WHEN document_sync_progress.document_id = excluded.document_id
-               THEN COALESCE(excluded.through_update_id, document_sync_progress.through_update_id)
-               ELSE excluded.through_update_id
-             END,
-             through_update_count = CASE
-               WHEN document_sync_progress.document_id = excluded.document_id
-               THEN COALESCE(excluded.through_update_count, document_sync_progress.through_update_count)
-               ELSE excluded.through_update_count
-             END,
-             through_version = CASE
-               WHEN document_sync_progress.document_id = excluded.document_id
-               THEN COALESCE(excluded.through_version, document_sync_progress.through_version)
-               ELSE excluded.through_version
-             END,
-             judge = CASE
-               WHEN document_sync_progress.document_id = excluded.document_id
-               THEN COALESCE(excluded.judge, document_sync_progress.judge)
-               ELSE excluded.judge
-             END,
+             through_update_id = CASE WHEN document_sync_progress.document_id = excluded.document_id THEN COALESCE(excluded.through_update_id, document_sync_progress.through_update_id) ELSE excluded.through_update_id END,
+             through_update_count = CASE WHEN document_sync_progress.document_id = excluded.document_id THEN COALESCE(excluded.through_update_count, document_sync_progress.through_update_count) ELSE excluded.through_update_count END,
+             through_version = CASE WHEN document_sync_progress.document_id = excluded.document_id THEN COALESCE(excluded.through_version, document_sync_progress.through_version) ELSE excluded.through_version END,
+             judge = CASE WHEN document_sync_progress.document_id = excluded.document_id THEN COALESCE(excluded.judge, document_sync_progress.judge) ELSE excluded.judge END,
              document_id = excluded.document_id,
              pull_judge = NULL,
              pull_sent_cursor = NULL"#,

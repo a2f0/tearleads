@@ -166,6 +166,11 @@ pub fn query_document_pulls<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
             ));
         }
     }
+    if seen.len() != planned_epochs.len() {
+        return Err(SyncError::Protocol(
+            "document pulls response omitted requested documentIds".to_owned(),
+        ));
+    }
     Ok(out)
 }
 

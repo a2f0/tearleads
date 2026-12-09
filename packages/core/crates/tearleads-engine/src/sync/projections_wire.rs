@@ -16,32 +16,10 @@ pub use super::projections_citations::{
     complete_served_access_manifest_bundle, compute_access_manifest_bundle_digest,
     compute_container_kek_level_digest, to_served_access_manifest_bundle,
 };
+use super::projections_citations::{
+    expected_id_set, parse_batch_failure, parse_expected_item_id, req_non_empty_str,
+};
 use super::{SyncError, is_sha256_hex};
-
-fn parse_batch_failure(val: &Value, label: &str) -> Result<ProjectionBatchFailure, SyncError> {
-    let obj = val
-        .as_object()
-        .ok_or_else(|| SyncError::Protocol(format!("{label} failure must be an object")))?;
-    let status_u64 = obj
-        .get("status")
-        .and_then(Value::as_u64)
-        .filter(|s| matches!(s, 403 | 404 | 409))
-        .ok_or_else(|| SyncError::Protocol(format!("{label} failure has invalid status")))?;
-    let status = u16::try_from(status_u64)
-        .map_err(|_| SyncError::Protocol(format!("{label} failure status overflow")))?;
-    let error = obj
-        .get("error")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| SyncError::Protocol(format!("{label} failure missing error")))?
-        .to_owned();
-    let code = obj.get("code").and_then(Value::as_str).map(str::to_owned);
-    Ok(ProjectionBatchFailure {
-        status,
-        code,
-        error,
-    })
-}
 
 fn build_bundle_map(
     resp: &Value,
@@ -288,26 +266,6 @@ fn decode_doc_manifest_fields(
     Ok(out)
 }
 
-fn parse_unique_item_id(
-    obj: &Map<String, Value>,
-    field: &str,
-    label: &str,
-    seen: &mut BTreeSet<String>,
-) -> Result<String, SyncError> {
-    let id = obj
-        .get(field)
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| SyncError::Protocol(format!("{label} result missing {field}")))?
-        .to_owned();
-    if !seen.insert(id.clone()) {
-        return Err(SyncError::Protocol(format!(
-            "duplicate {field} in {label} batch: {id}"
-        )));
-    }
-    Ok(id)
-}
-
 fn parse_batch_results<'a>(resp: &'a Value, label: &str) -> Result<&'a [Value], SyncError> {
     resp.get("results")
         .and_then(Value::as_array)
@@ -326,8 +284,10 @@ fn parse_batch_results<'a>(resp: &'a Value, label: &str) -> Result<&'a [Value], 
 /// Returns [`SyncError::Protocol`] on malformed response or unheld citation.
 pub fn decode_container_writer_projections_batch(
     resp: &Value,
+    expected_container_ids: &[String],
     held: &HeldProjectionCitations,
 ) -> Result<DecodedContainerProjectionBatch, SyncError> {
+    let expected = expected_id_set(expected_container_ids, "container projection")?;
     let mut used = UsedHeldCitations::default();
     let by_hash = build_bundle_map(resp, held, &mut used)?;
     let results = parse_batch_results(resp, "container projection")?;
@@ -337,8 +297,13 @@ pub fn decode_container_writer_projections_batch(
         let obj = item.as_object().ok_or_else(|| {
             SyncError::Protocol("container projection result must be an object".to_owned())
         })?;
-        let container_id =
-            parse_unique_item_id(obj, "containerId", "container projection", &mut seen)?;
+        let container_id = parse_expected_item_id(
+            obj,
+            "containerId",
+            "container projection",
+            &expected,
+            &mut seen,
+        )?;
         if let Some(fail_val) = obj.get("failure") {
             decoded.push(DecodedContainerProjectionItem::Failure {
                 container_id,
@@ -382,6 +347,11 @@ pub fn decode_container_writer_projections_batch(
             metadata_document_failure,
         });
     }
+    if seen.len() != expected.len() {
+        return Err(SyncError::Protocol(
+            "container projection batch omitted requested containerIds".to_owned(),
+        ));
+    }
     Ok(DecodedContainerProjectionBatch {
         results: decoded,
         used_citations: used,
@@ -395,8 +365,10 @@ pub fn decode_container_writer_projections_batch(
 /// Returns [`SyncError::Protocol`] on malformed response or unheld citation.
 pub fn decode_document_writer_projections_batch(
     resp: &Value,
+    expected_document_ids: &[String],
     held: &HeldProjectionCitations,
 ) -> Result<DecodedDocumentProjectionBatch, SyncError> {
+    let expected = expected_id_set(expected_document_ids, "document projection")?;
     let mut used = UsedHeldCitations::default();
     let by_hash = build_bundle_map(resp, held, &mut used)?;
     let results = parse_batch_results(resp, "document projection")?;
@@ -406,8 +378,13 @@ pub fn decode_document_writer_projections_batch(
         let obj = item.as_object().ok_or_else(|| {
             SyncError::Protocol("document projection result must be an object".to_owned())
         })?;
-        let document_id =
-            parse_unique_item_id(obj, "documentId", "document projection", &mut seen)?;
+        let document_id = parse_expected_item_id(
+            obj,
+            "documentId",
+            "document projection",
+            &expected,
+            &mut seen,
+        )?;
         if let Some(fail_val) = obj.get("failure") {
             decoded.push(DecodedDocumentProjectionItem::Failure {
                 document_id,
@@ -463,17 +440,15 @@ pub fn decode_document_writer_projections_batch(
             projection: Value::Object(out),
         });
     }
+    if seen.len() != expected.len() {
+        return Err(SyncError::Protocol(
+            "document projection batch omitted requested documentIds".to_owned(),
+        ));
+    }
     Ok(DecodedDocumentProjectionBatch {
         results: decoded,
         used_citations: used,
     })
-}
-
-fn req_non_empty_str<'a>(val: &'a Value, field: &str, label: &str) -> Result<&'a str, SyncError> {
-    val.get(field)
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| SyncError::Protocol(format!("{label} missing {field}")))
 }
 
 fn decode_public_paths(

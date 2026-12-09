@@ -3,22 +3,26 @@
 //! `container_sync_watermarks`, `document_lane_revalidations`, `documents`).
 //!
 //! Enforces:
-//! - `ContainerTombstoneRecovery.tla`: `Deleted` tombstones never resurrect;
-//!   `AccessRevoked` tombstones block stale listings until cleared via
-//!   generation-checked `clear_container_tombstone_if_generation` on an item
-//!   carrying a 64-hex `restorationId` watermark.
+//! - `ContainerTombstoneRecovery.tla`: unsigned listing tombstones and unsigned
+//!   `404 container_not_found` responses quarantine the root and every cached
+//!   descendant with `AccessRevoked` fences while strictly preserving
+//!   `local_intents`, `documents` metadata, and `container_restoration` receipts;
+//!   explicit `Deleted` tombstones never resurrect; `AccessRevoked` fences only
+//!   clear via generation-checked `clear_container_tombstone_if_generation` on an
+//!   item carrying a fresh (non-replayed) 64-hex `restorationId` receipt.
 //! - `DiscoveryLaneResumption.tla`: discovered containers record owed
 //!   `document_lane_revalidations` BEFORE advancing the parent watermark
 //!   (`UnappliedLaneIsOwed`), and document lanes settle their revalidation
 //!   revision only after completing all pages (`SettledLaneIsApplied`).
 
-use tearleads_client::ports::{ClockPort, HttpPort, SqlValue, StoragePort};
+use tearleads_client::ports::{ClockPort, HttpPort, StoragePort};
 use tearleads_client::repos::containers::{
-    TombstoneReason, clear_container_tombstone_if_generation, delete_containers_cascade,
-    get_container, get_container_tombstone, record_container_tombstone, upsert_container,
+    TombstoneReason, clear_container_tombstone_if_generation, get_container,
+    get_container_tombstone, quarantine_containers_discovery, upsert_container,
 };
 use tearleads_client::repos::documents::{
-    find_document_by_server_id, get_document, replace_document_container_links, upsert_document,
+    find_document_by_server_id, get_document, replace_document_container_links,
+    unlink_document_container, upsert_document,
 };
 use tearleads_client::repos::watermarks::{
     ContainerSyncLane, ContainerSyncWatermark, DocumentLaneRevalidation,
@@ -42,16 +46,12 @@ pub use super::containers_wire::{
 };
 use super::http::SyncHttpClient;
 
-fn tombstone_authoritative_404<S: StoragePort + ?Sized>(
+fn quarantine_authoritative_404<S: StoragePort + ?Sized>(
     storage: &mut S,
     container_id: &str,
     now_iso: &str,
 ) -> Result<(), SyncError> {
-    run_in_savepoint(storage, "tombstone_container_404", |tx| {
-        let _ = record_container_tombstone(tx, container_id, TombstoneReason::Deleted, now_iso)?;
-        delete_containers_cascade(tx, &[container_id])?;
-        Ok(())
-    })?;
+    let _ = quarantine_containers_discovery(storage, &[(container_id, now_iso)])?;
     Ok(())
 }
 
@@ -114,7 +114,7 @@ where
                 if failure.is_authoritative_not_found()
                     && let Some(pid) = parent_id
                 {
-                    tombstone_authoritative_404(storage, pid, now_iso)?;
+                    quarantine_authoritative_404(storage, pid, now_iso)?;
                 }
                 outcome.lane_failure = Some(failure);
                 return Ok(outcome);
@@ -205,18 +205,12 @@ fn apply_parent_lane_page<S: StoragePort + ?Sized>(
 
     run_in_savepoint(storage, "apply_parent_lane", |tx| {
         if !tombstones.is_empty() {
-            let mut cascade_ids = Vec::with_capacity(tombstones.len());
-            for tomb in tombstones {
-                let _ = record_container_tombstone(
-                    tx,
-                    &tomb.container_id,
-                    tomb.reason,
-                    &tomb.updated_at,
-                )?;
-                cascade_ids.push(tomb.container_id.as_str());
-                page_tombstoned.push(tomb.container_id.clone());
-            }
-            delete_containers_cascade(tx, &cascade_ids)?;
+            let removals: Vec<(&str, &str)> = tombstones
+                .iter()
+                .map(|t| (t.container_id.as_str(), t.updated_at.as_str()))
+                .collect();
+            let quarantined = quarantine_containers_discovery(tx, &removals)?;
+            page_tombstoned.extend(quarantined);
         }
 
         let mut owed = Vec::new();
@@ -224,11 +218,32 @@ fn apply_parent_lane_page<S: StoragePort + ?Sized>(
             if let Some(tomb) = get_container_tombstone(tx, &item.id)?
                 && !tomb.cleared
             {
-                let may_restore =
-                    tomb.reason == TombstoneReason::AccessRevoked && item.restoration_id.is_some();
-                if !may_restore
-                    || !clear_container_tombstone_if_generation(tx, &item.id, tomb.generation)?
+                let mut restored = false;
+                if tomb.reason == TombstoneReason::AccessRevoked
+                    && let Some(rid) = item.restoration_id.as_deref()
                 {
+                    let rest_lane = ContainerSyncLane::Restoration(item.id.clone());
+                    let prev_receipt = get_container_sync_watermark(tx, &rest_lane)?;
+                    let is_replayed = prev_receipt
+                        .as_ref()
+                        .is_some_and(|wm| wm.watermark_id == rid);
+                    if !is_replayed
+                        && clear_container_tombstone_if_generation(tx, &item.id, tomb.generation)?
+                    {
+                        let _ = save_container_sync_watermark(
+                            tx,
+                            &rest_lane,
+                            &ContainerSyncWatermark {
+                                watermark_updated_at: item.updated_at.clone(),
+                                watermark_id: rid.to_owned(),
+                                updated_at: now_iso.to_owned(),
+                            },
+                            Some(now_iso),
+                        )?;
+                        restored = true;
+                    }
+                }
+                if !restored {
                     page_fenced.push(item.id.clone());
                     continue;
                 }
@@ -330,7 +345,7 @@ where
                     )));
                 }
                 if failure.is_authoritative_not_found() {
-                    tombstone_authoritative_404(storage, container_id, now_iso)?;
+                    quarantine_authoritative_404(storage, container_id, now_iso)?;
                 }
                 outcome.lane_failure = Some(failure);
                 return Ok(outcome);
@@ -455,15 +470,7 @@ fn apply_document_lane_page<S: StoragePort + ?Sized>(
 
         for tomb in tombstones {
             if let Some(existing) = find_document_by_server_id(tx, app_kind, &tomb.document_id)? {
-                let _ = tx.exec(&tearleads_client::ports::SqlQuery {
-                    sql: r#"DELETE FROM "document_container_projection"
-                            WHERE document_id = ?1 AND container_id = ?2"#
-                        .to_owned(),
-                    bindings: vec![
-                        SqlValue::Text(existing.local_id),
-                        SqlValue::Text(tomb.container_id.clone()),
-                    ],
-                })?;
+                unlink_document_container(tx, &existing.local_id, &tomb.container_id)?;
             }
             page_unlinked.push(tomb.document_id.clone());
         }

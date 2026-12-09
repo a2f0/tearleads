@@ -3,7 +3,14 @@
 use serde_json::json;
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::RepoError;
+use tearleads_client::repos::containers::{
+    ContainerRecord, TombstoneReason, get_container, get_container_tombstone, upsert_container,
+};
 use tearleads_client::repos::documents::{DocumentRecord, DocumentSyncFailure, upsert_document};
+use tearleads_client::repos::intents::{
+    LocalIntentHold, LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus,
+    list_local_intents_by_lane_status, upsert_local_intent,
+};
 
 use crate::sync::SyncError;
 use crate::sync::containers::{
@@ -269,11 +276,15 @@ fn lane_tombstones_and_pull_batch_refuse_cross_lane_and_unrequested_ids() {
             "failure": { "status": 404, "code": "document_not_found", "error": "nope" },
         }],
     });
+    let omitted_doc_resp = json!({
+        "results": [{ "documentId": "doc-asked", "deferred": true }],
+    });
     let mut http = ScriptedHttp::new(vec![
         json_resp(200, &bad_parent_tomb),
         json_resp(200, &bad_doc_tomb),
         json_resp(200, &unrequested_deferred),
         json_resp(200, &unrequested_fail),
+        json_resp(200, &omitted_doc_resp),
     ]);
     let mut client = authed_client(&mut http, &clock);
     assert!(matches!(
@@ -302,12 +313,174 @@ fn lane_tombstones_and_pull_batch_refuse_cross_lane_and_unrequested_ids() {
         processed_through_update_id: None,
         pull_cursor: None,
     };
+    let frontier2 = DocumentPullFrontier {
+        document_id: "doc-asked-2".to_owned(),
+        ..frontier.clone()
+    };
     assert!(matches!(
         query_document_pulls(&mut client, std::slice::from_ref(&frontier)),
         Err(SyncError::Protocol(_))
     ));
     assert!(matches!(
-        query_document_pulls(&mut client, &[frontier]),
+        query_document_pulls(&mut client, std::slice::from_ref(&frontier)),
         Err(SyncError::Protocol(_))
     ));
+    assert!(matches!(
+        query_document_pulls(&mut client, &[frontier, frontier2]),
+        Err(SyncError::Protocol(_))
+    ));
+}
+
+fn seed_ctr(db: &mut impl StoragePort, id: &str, parent_id: Option<&str>) {
+    upsert_container(
+        db,
+        &ContainerRecord {
+            id: id.to_owned(),
+            organization_id: "org-1".to_owned(),
+            parent_id: parent_id.map(str::to_owned),
+            metadata_document_id: Some(format!("meta-{id}")),
+            system_slot: None,
+            display_name: None,
+            icon: None,
+            effective_access_level: "admin".to_owned(),
+            root_lane_member: parent_id.is_none(),
+            local_created_at: "2026-04-01T00:00:00Z".to_owned(),
+            local_updated_at: "2026-04-01T00:00:00Z".to_owned(),
+            server_created_at: None,
+            server_updated_at: None,
+        },
+    )
+    .unwrap();
+}
+
+fn seed_pending_move_intent(db: &mut impl StoragePort, container_id: &str) {
+    upsert_local_intent(
+        db,
+        &LocalIntentRecord {
+            id: format!("intent-move-{container_id}"),
+            lane: LocalIntentLane::ContainerMove,
+            intent_type: "container.move".to_owned(),
+            subject_id: container_id.to_owned(),
+            local_id: None,
+            target_container_id: "ctr-dest".to_owned(),
+            source_container_id: None,
+            replace_linked_containers: false,
+            remote_container_id: None,
+            remote_metadata_document_id: None,
+            remote_metadata_access_state_hash: None,
+            sync_status: LocalIntentSyncStatus::Pending,
+            hold: LocalIntentHold::None,
+            failure_code: None,
+            last_error: None,
+            last_attempted_at: None,
+            created_at: "2026-04-01T00:00:00Z".to_owned(),
+            updated_at: "2026-04-01T00:00:00Z".to_owned(),
+        },
+    )
+    .unwrap();
+}
+
+#[test]
+fn unsigned_tombstone_quarantines_descendants_preserves_intents_and_blocks_replayed_restoration() {
+    let dir = TempTestDir::new("quarantine-and-replay");
+    let mut db = open_chacha_db(&dir, "qr.db", 0x60);
+    let clock = FixedClock(1_765_000_000_000);
+    seed_ctr(&mut db, "ctr-root", None);
+    seed_ctr(&mut db, "ctr-child", Some("ctr-root"));
+    seed_pending_move_intent(&mut db, "ctr-root");
+
+    let r1 = "a".repeat(64);
+    let r2 = "b".repeat(64);
+    let revoke_page = |ts: &str| {
+        json!({
+            "results": [{
+                "laneId": "root",
+                "page": {
+                    "items": [],
+                    "tombstones": [{
+                        "containerId": "ctr-root", "parentId": null,
+                        "reason": "deleted", "updatedAt": ts,
+                    }],
+                    "hasMore": false, "nextWatermark": null,
+                },
+            }],
+        })
+    };
+    let restore_page = |rid: &str, ts: &str| {
+        json!({
+            "results": [{
+                "laneId": "root",
+                "page": {
+                    "items": [{
+                        "id": "ctr-root", "organizationId": "org-1", "parentId": null,
+                        "systemSlot": null, "metadataDocumentId": "meta-ctr-root",
+                        "effectiveAccessLevel": "admin", "restorationId": rid,
+                        "createdAt": "2026-04-01T00:00:00Z", "updatedAt": ts,
+                    }],
+                    "tombstones": [], "hasMore": false, "nextWatermark": null,
+                },
+            }],
+        })
+    };
+    let mut http = ScriptedHttp::new(vec![
+        json_resp(200, &revoke_page("2026-04-01T00:00:01Z")),
+        json_resp(200, &restore_page(&r1, "2026-04-01T00:00:02Z")),
+        json_resp(200, &revoke_page("2026-04-01T00:00:03Z")),
+        json_resp(200, &restore_page(&r1, "2026-04-01T00:00:04Z")),
+        json_resp(200, &restore_page(&r2, "2026-04-01T00:00:05Z")),
+    ]);
+    let mut client = authed_client(&mut http, &clock);
+
+    // 1. Unsigned listing tombstone fences BOTH root and child as AccessRevoked & preserves intents!
+    let _ =
+        crawl_container_parent_lane(&mut db, &mut client, None, "rev-1", "2026-04-01T00:00:01Z")
+            .unwrap();
+    assert_eq!(
+        get_container_tombstone(&mut db, "ctr-root")
+            .unwrap()
+            .unwrap()
+            .reason,
+        TombstoneReason::AccessRevoked
+    );
+    assert_eq!(
+        get_container_tombstone(&mut db, "ctr-child")
+            .unwrap()
+            .unwrap()
+            .reason,
+        TombstoneReason::AccessRevoked
+    );
+    assert_eq!(
+        list_local_intents_by_lane_status(
+            &mut db,
+            LocalIntentLane::ContainerMove,
+            LocalIntentSyncStatus::Pending,
+        )
+        .unwrap()
+        .len(),
+        1,
+        "LocalWorkSurvives: unsigned quarantine MUST retain local_intents"
+    );
+
+    // 2. Fresh restorationId r1 restores ctr-root and records its receipt.
+    let out_r1 =
+        crawl_container_parent_lane(&mut db, &mut client, None, "rev-2", "2026-04-01T00:00:02Z")
+            .unwrap();
+    assert_eq!(out_r1.hydrated_container_ids, vec!["ctr-root"]);
+
+    // 3. Second revocation + replayed r1 MUST STAY FENCED!
+    let _ =
+        crawl_container_parent_lane(&mut db, &mut client, None, "rev-3", "2026-04-01T00:00:03Z")
+            .unwrap();
+    let out_replay =
+        crawl_container_parent_lane(&mut db, &mut client, None, "rev-4", "2026-04-01T00:00:04Z")
+            .unwrap();
+    assert_eq!(out_replay.fenced_container_ids, vec!["ctr-root"]);
+    assert!(get_container(&mut db, "ctr-root").unwrap().is_none());
+
+    // 4. Fresh restorationId r2 clears the new fence and restores ctr-root!
+    let out_r2 =
+        crawl_container_parent_lane(&mut db, &mut client, None, "rev-5", "2026-04-01T00:00:05Z")
+            .unwrap();
+    assert_eq!(out_r2.hydrated_container_ids, vec!["ctr-root"]);
+    assert!(get_container(&mut db, "ctr-root").unwrap().is_some());
 }

@@ -8,7 +8,8 @@ use super::{RepoError, exec_sql, opt_text, opt_text_bind, req_bool, req_i64, req
 pub use super::document_projections::{
     ContactProjectionRecord, DocumentProjectionRecord, delete_contact_projection,
     delete_document_projection, get_contact_projection, list_document_projections_in_container,
-    replace_document_container_links, upsert_contact_projection, upsert_document_projection,
+    replace_document_container_links, unlink_document_container, upsert_contact_projection,
+    upsert_document_projection,
 };
 
 /// Terminal refusal code that cannot be overwritten or cleared by retries.

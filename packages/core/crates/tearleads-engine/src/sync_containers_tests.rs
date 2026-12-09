@@ -129,12 +129,13 @@ fn parent_and_document_lanes_enforce_resumption_and_tombstone_fences() {
     assert!(get_container(&mut db, "ctr-live").unwrap().is_some());
     assert!(get_container(&mut db, "ctr-deleted").unwrap().is_none());
     assert!(get_container(&mut db, "ctr-revoked").unwrap().is_none());
+    // Unsigned listing tombstones quarantine as AccessRevoked (never permanent Deleted!).
     assert_eq!(
         get_container_tombstone(&mut db, "ctr-gone")
             .unwrap()
             .unwrap()
             .reason,
-        TombstoneReason::Deleted
+        TombstoneReason::AccessRevoked
     );
 
     // DiscoveryLaneResumption.tla: owed document-lane revalidation recorded atomically
@@ -356,16 +357,17 @@ fn bare_404_never_tears_down_container_while_authoritative_404_container_not_fou
             .and_then(|f| f.code.as_deref()),
         Some("container_not_found")
     );
+    // Unsigned 404 container_not_found quarantines as AccessRevoked (never permanent Deleted!).
     assert!(
         get_container(&mut db, "ctr-target").unwrap().is_none(),
-        "authoritative 404 container_not_found must tear down container"
+        "authoritative 404 container_not_found must quarantine container"
     );
     assert_eq!(
         get_container_tombstone(&mut db, "ctr-target")
             .unwrap()
             .unwrap()
             .reason,
-        TombstoneReason::Deleted
+        TombstoneReason::AccessRevoked
     );
 }
 

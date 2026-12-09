@@ -169,7 +169,9 @@ fn citation_decode_refuses_unheld_omissions_and_query_retries_without_citations(
             },
         }],
     });
-    let err = decode_container_writer_projections_batch(&cited_response, &held).unwrap_err();
+    let expected_ctr = vec!["ctr-1".to_owned()];
+    let err = decode_container_writer_projections_batch(&cited_response, &expected_ctr, &held)
+        .unwrap_err();
     assert!(matches!(err, SyncError::Protocol(_)));
 
     let full_response = json!({
@@ -189,6 +191,8 @@ fn citation_decode_refuses_unheld_omissions_and_query_retries_without_citations(
             },
         }],
     });
+    // Batch decoder MUST refuse both unexpected containerIds and omitted requested IDs!
+    assert_projection_batch_id_guards(&full_response, &held);
     let mut http = ScriptedHttp::new(vec![
         json_resp(200, &cited_response),
         json_resp(200, &full_response),
@@ -210,6 +214,21 @@ fn citation_decode_refuses_unheld_omissions_and_query_retries_without_citations(
     assert!(matches!(
         &batch.results[0],
         DecodedContainerProjectionItem::Projection { container_id, .. } if container_id == "ctr-1"
+    ));
+}
+
+fn assert_projection_batch_id_guards(full_response: &Value, held: &HeldProjectionCitations) {
+    assert!(matches!(
+        decode_container_writer_projections_batch(full_response, &["ctr-other".to_owned()], held),
+        Err(SyncError::Protocol(_))
+    ));
+    assert!(matches!(
+        decode_container_writer_projections_batch(
+            full_response,
+            &["ctr-1".to_owned(), "ctr-missing".to_owned()],
+            held,
+        ),
+        Err(SyncError::Protocol(_))
     ));
 }
 

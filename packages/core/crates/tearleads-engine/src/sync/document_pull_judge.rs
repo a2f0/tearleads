@@ -1,6 +1,12 @@
 //! Per-update `WriteHeader` verification, DEK commitment checking, decryption,
 //! and sequential `ScratchHistory` void judgement (`VoidUpdateProgress.tla`,
 //! `ContentKeyCommitment.tla`).
+//!
+//! Pure-Rust `loro-rs` surfaces decode/import errors as deterministic
+//! `EngineCrdtError` values, which become final `DocumentVoidStage::LoroImport`
+//! verdicts. The `LoroRuntime` stage and `MAX_LORO_RUNTIME_ATTEMPTS` cap remain
+//! supported by `tearleads-client::repos::verdicts` for host-level trap /
+//! panic-recovery callers (e.g. WASM host runtime failures).
 
 use std::collections::BTreeMap;
 
@@ -301,7 +307,8 @@ fn decrypt_committed_update<C: BulkCryptoPort + ?Sized>(
             DocumentVoidStage::PlaintextIntegrity,
             "decrypted Loro update fails keyed plaintextHash verification".to_owned(),
         )),
-        Err(SyncError::Port(PortError::CryptoFailed(msg))) => {
+        Ok(DocumentRecordDecryptOutcome::MalformedEnvelope(msg))
+        | Err(SyncError::Port(PortError::CryptoFailed(msg))) => {
             Ok(DecryptVerdict::Void(DocumentVoidStage::Decrypt, msg))
         }
         Err(err) => Err(err),

@@ -168,6 +168,10 @@ pub struct DocumentCreateAck {
 pub struct DocumentCreatePlanExpectation<'a> {
     /// Planned document ID signed in the creation event.
     pub expected_document_id: &'a str,
+    /// Planned content-key epoch (`>= 1`).
+    pub expected_content_key_epoch: u32,
+    /// Planned 64-hex `bundleDigest`.
+    pub expected_bundle_digest: &'a str,
     /// Signed creation event hash.
     pub expected_event_hash: &'a str,
     /// Committed link-set manifest hash.
@@ -216,7 +220,9 @@ where
         .map_err(|_| SyncError::Protocol("contentKeyEpoch exceeds u32".to_owned()))?;
 
     if id != expected.expected_document_id
+        || content_key_epoch != expected.expected_content_key_epoch
         || !is_sha256_hex(&bundle_digest)
+        || bundle_digest != expected.expected_bundle_digest
         || event_hash != expected.expected_event_hash
         || manifest_hash != expected.expected_manifest_hash
         || target_hash != expected.expected_target_hash
