@@ -1,4 +1,3 @@
-import type { CoLocatedRustEngineCoordinator } from "../../sqlite/engine-worker/coLocatedRustEngineCoordinator";
 import {
   type BlobByteSource,
   type BlobBytes,
@@ -6,6 +5,29 @@ import {
   createBlobByteSource,
   readBlobByteSource,
 } from "./blobContracts";
+
+/**
+ * Minimal structural port for executing encrypted blob commands against a
+ * co-located Rust engine worker coordinator without coupling `data/blobs` to
+ * `sqlite/engine-worker`.
+ */
+export interface CoLocatedRustBlobExecutor {
+  execute(
+    command:
+      | { readonly method: "readBlob"; readonly storageKey: string }
+      | {
+          readonly method: "writeBlob";
+          readonly storageKey: string;
+          readonly bytes: Uint8Array;
+        }
+      | { readonly method: "deleteBlob"; readonly storageKey: string },
+  ): Promise<
+    | { readonly kind: "blobRead"; readonly bytes: Uint8Array | null }
+    | { readonly kind: "blobWritten"; readonly byteLength: number }
+    | { readonly kind: "blobDeleted" }
+    | { readonly kind: string }
+  >;
+}
 
 export interface CreateCoLocatedRustBlobStoreOptions {
   /**
@@ -43,7 +65,7 @@ function qualifyStorageKey(
 }
 
 /**
- * Adapts a {@link CoLocatedRustEngineCoordinator} to the SDK's {@link BlobStore}
+ * Adapts a co-located Rust engine coordinator to the SDK's {@link BlobStore}
  * contract. Every read, write, and delete runs synchronously inside the leader
  * Dedicated Worker over its v2 AES-256-GCM encrypted `FileSystemSyncAccessHandle`
  * dual-pack store — eliminating main-thread async OPFS `FileSystemWritableFileStream`
@@ -54,7 +76,7 @@ function qualifyStorageKey(
  * streaming lands; returned buffers avoid an extra copy when transferred whole.
  */
 export function createCoLocatedRustBlobStore(
-  coordinator: Pick<CoLocatedRustEngineCoordinator, "execute">,
+  coordinator: CoLocatedRustBlobExecutor,
   options: CreateCoLocatedRustBlobStoreOptions = {},
 ): BlobStore {
   const namespace = options.namespace;
@@ -64,7 +86,7 @@ export function createCoLocatedRustBlobStore(
       method: "readBlob",
       storageKey: qualifyStorageKey(namespace, storageKey),
     });
-    if (payload.kind !== "blobRead") {
+    if (payload.kind !== "blobRead" || !("bytes" in payload)) {
       throw new Error(
         `Unexpected response kind "${payload.kind}" for readBlob.`,
       );

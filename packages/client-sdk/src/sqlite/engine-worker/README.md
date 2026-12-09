@@ -4,7 +4,7 @@ Co-locates `tearleads_engine_wasm.wasm` (Loro CRDT, 74-table schema, 26 document
 projectors, FTS5, step-driven sync, encrypted v2 blobs, and `.tbu` v19 backup /
 restore), `sqlite3.wasm` (`opfs-sahpool` + ChaCha20), and synchronous OPFS
 `FileSystemSyncAccessHandle` encrypted dual-pack blob storage inside one browser
-Dedicated Worker per origin — with zero per-statement SQL `postMessage`, zero
+Dedicated Worker per database — with zero per-statement SQL `postMessage`, zero
 `TransactionLease`, zero `SharedWorker`, and zero COOP/COEP / `SharedArrayBuffer`.
 
 ## Modules

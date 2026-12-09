@@ -507,6 +507,7 @@ export type {
   BlobBytes,
   BlobChunkAeadCipher,
   BlobStore,
+  CoLocatedRustBlobExecutor,
   CreateCoLocatedRustBlobStoreOptions,
   DecryptDocumentAttachmentBlobRequest,
   DetachDocumentAttachmentRequest,

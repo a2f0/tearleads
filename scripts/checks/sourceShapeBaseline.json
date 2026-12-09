@@ -92,8 +92,8 @@
       "bytes": 31883
     },
     "packages/client-sdk/src/index.ts": {
-      "lines": 873,
-      "bytes": 25474
+      "lines": 874,
+      "bytes": 25503
     },
     "packages/client-sdk/src/workflows/README.md": {
       "lines": 631,

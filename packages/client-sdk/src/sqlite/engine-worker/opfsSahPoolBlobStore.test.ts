@@ -364,13 +364,23 @@ describe("OpfsSahPoolBlobStore (synchronous OPFS SyncAccessHandle pack store)", 
     );
     recoveredZero.close();
 
-    // 2) Truncated v2 body > header length at EOF is truncated cleanly.
-    const truncated = new Uint8Array(cleanSnapshot.byteLength + 32);
-    truncated.set(cleanSnapshot);
-    truncated.set(
-      [0x54, 0x4c, 0x42, 0x32, 1, 0, 0, 0, 4, 0, 0, 0, 100],
-      cleanSnapshot.byteLength,
+    // 2) Authentic v2 record truncated mid-body at EOF is treated as torn tail and truncated cleanly.
+    const extraActive = new MemorySyncFile();
+    const extraPack0 = new MemorySyncFile();
+    const extraPack1 = new MemorySyncFile();
+    const extraStore = createOpfsSahPoolBlobPack("scope-torn-body", {
+      active: extraActive.createHandle(),
+      pack0: extraPack0.createHandle(),
+      pack1: extraPack1.createHandle(),
+    });
+    extraStore.writeBlob("k-torn", new Uint8Array(64).fill(9));
+    extraStore.close();
+    const tornBodyFrame = extraPack0.data.subarray(0, 40);
+    const truncated = new Uint8Array(
+      cleanSnapshot.byteLength + tornBodyFrame.byteLength,
     );
+    truncated.set(cleanSnapshot);
+    truncated.set(tornBodyFrame, cleanSnapshot.byteLength);
     pack0.data = truncated;
     const recoveredTrunc = createOpfsSahPoolBlobPack("scope-crc", {
       active: active.createHandle(),
@@ -379,6 +389,25 @@ describe("OpfsSahPoolBlobStore (synchronous OPFS SyncAccessHandle pack store)", 
     });
     expect(pack0.data.byteLength).toBe(cleanSnapshot.byteLength);
     recoveredTrunc.close();
+
+    // 2b) Mid-file bit-flip in valLen inflating recordSize past EOF fails closed (NEVER truncates k-2).
+    const inflatedValLen = cleanSnapshot.slice();
+    inflatedValLen[11] = (inflatedValLen[11] ?? 0) ^ 0x40;
+    pack0.data = inflatedValLen;
+    const ivA = active.createHandle();
+    const iv0 = pack0.createHandle();
+    const iv1 = pack1.createHandle();
+    expect(() =>
+      createOpfsSahPoolBlobPack("scope-crc", {
+        active: ivA,
+        pack0: iv0,
+        pack1: iv1,
+      }),
+    ).toThrow(/header CRC-32 checksum mismatch/i);
+    ivA.close();
+    iv0.close();
+    iv1.close();
+    expect(pack0.data.byteLength).toBe(inflatedValLen.byteLength);
 
     // 3) Legacy v1 TLBP header fails closed with explicit format-version error.
     const legacyV1 = cleanSnapshot.slice();

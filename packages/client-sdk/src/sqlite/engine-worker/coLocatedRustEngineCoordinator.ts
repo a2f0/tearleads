@@ -173,6 +173,7 @@ class CoLocatedRustEngineCoordinatorImpl
     }
     const deleteEpoch = this.state.epoch;
     await this.workerClient.deleteDatabase();
+    this.lastKnownLeader = null;
     this.dispatchEvent({ leaderEpoch: deleteEpoch, type: "DATABASE_DELETED" });
     this.crossTab.post({
       epoch: deleteEpoch,
@@ -318,6 +319,7 @@ class CoLocatedRustEngineCoordinatorImpl
 
   private onDatabaseDeleted(epoch: number): void {
     if (!this.isStaleFollowerEpoch(epoch)) {
+      this.lastKnownLeader = null;
       this.dispatchEvent({ leaderEpoch: epoch, type: "DATABASE_DELETED" });
     }
   }

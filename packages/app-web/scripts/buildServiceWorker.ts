@@ -22,10 +22,8 @@ const PRECACHE_EXTENSIONS = new Set([
   ".woff2",
 ]);
 const REQUIRED_PRECACHE_URLS = [
-  "/engine-worker.js",
   "/worker.js",
   "/sqlite3.wasm",
-  "/tearleads_engine_wasm.wasm",
   `/pdfjs/${pdfjsVersion}/pdf.worker.js`,
   `/pdfjs/${pdfjsVersion}/cmaps/UniJIS-UCS2-H.bcmap`,
   `/pdfjs/${pdfjsVersion}/wasm/openjpeg.wasm`,
@@ -67,6 +65,8 @@ export async function listPrecacheFiles(
       if (
         urlPath.endsWith(".map") ||
         urlPath === "/sw.js" ||
+        urlPath === "/engine-worker.js" ||
+        urlPath === "/tearleads_engine_wasm.wasm" ||
         urlPath.startsWith("/continuity/")
       ) {
         return false;

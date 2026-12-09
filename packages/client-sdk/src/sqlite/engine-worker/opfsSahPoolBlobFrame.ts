@@ -172,18 +172,80 @@ function isAllZeroRemainder(
 
 interface DecodedRecordHeader {
   readonly op: typeof OP_PUT | typeof OP_DEL;
+  readonly keyBytes: Uint8Array;
   readonly keyLen: number;
   readonly valLen: number;
-  readonly headerCrc32: number;
   readonly bodyCrc32: number;
   readonly recordSize: number;
-  readonly metaBytes: Uint8Array;
 }
 
 type HeaderScanOutcome =
   | { readonly kind: "header"; readonly header: DecodedRecordHeader }
   | { readonly kind: "torn-tail" }
   | { readonly kind: "corrupt"; readonly reason: string };
+
+function hasTrailingV2Magic(
+  pack: SyncAccessHandleLike,
+  startOffset: number,
+  totalSize: number,
+): boolean | null {
+  const len = totalSize - startOffset;
+  if (len < 4) {
+    return false;
+  }
+  const bytes = readExact(pack, len, startOffset);
+  if (!bytes) {
+    return null;
+  }
+  for (let i = 0; i <= bytes.byteLength - 4; i += 1) {
+    if (
+      bytes[i] === 0x54 &&
+      bytes[i + 1] === 0x4c &&
+      bytes[i + 2] === 0x42 &&
+      bytes[i + 3] === 0x32
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function readAndVerifyHeaderKey(
+  pack: SyncAccessHandleLike,
+  offset: number,
+  totalSize: number,
+  header: Uint8Array,
+  keyLen: number,
+  expectedHeaderCrc: number,
+):
+  | { readonly kind: "ok"; readonly keyBytes: Uint8Array }
+  | { readonly kind: "torn-tail" }
+  | { readonly kind: "corrupt"; readonly reason: string } {
+  // Verify header+key CRC-32 BEFORE checking offset + recordSize > totalSize
+  // so a mid-file bit-flip in valLen or keyLen never truncates later records.
+  if (offset + RECORD_HEADER_BYTES + keyLen > totalSize) {
+    const trailing = hasTrailingV2Magic(pack, offset + 4, totalSize);
+    if (trailing === null) {
+      return { kind: "corrupt", reason: "short read while scanning torn key" };
+    }
+    return trailing
+      ? { kind: "corrupt", reason: "corrupted mid-file key length" }
+      : { kind: "torn-tail" };
+  }
+  const keyBytes = readExact(pack, keyLen, offset + RECORD_HEADER_BYTES);
+  if (!keyBytes) {
+    return { kind: "corrupt", reason: "short read while scanning key" };
+  }
+  if (
+    computeHeaderCrc32(header.subarray(4, 13), keyBytes) !== expectedHeaderCrc
+  ) {
+    return {
+      kind: "corrupt",
+      reason: "record header CRC-32 checksum mismatch",
+    };
+  }
+  return { keyBytes, kind: "ok" };
+}
 
 function classifyInvalidMagic(
   pack: SyncAccessHandleLike,
@@ -242,6 +304,17 @@ function parseRecordHeader(
   if (typedOp === null || keyLen === 0 || keyLen > MAX_KEY_BYTES) {
     return { kind: "corrupt", reason: "invalid record opcode or lengths" };
   }
+  const keyCheck = readAndVerifyHeaderKey(
+    pack,
+    offset,
+    totalSize,
+    header,
+    keyLen,
+    view.getUint32(13, false),
+  );
+  if (keyCheck.kind !== "ok") {
+    return keyCheck;
+  }
   const recordSize = RECORD_HEADER_BYTES + keyLen + valLen + RECORD_TAIL_BYTES;
   if (offset + recordSize > totalSize) {
     return { kind: "torn-tail" };
@@ -249,9 +322,8 @@ function parseRecordHeader(
   return {
     header: {
       bodyCrc32: view.getUint32(17, false),
-      headerCrc32: view.getUint32(13, false),
+      keyBytes: keyCheck.keyBytes,
       keyLen,
-      metaBytes: header.subarray(4, 13),
       op: typedOp,
       recordSize,
       valLen,
@@ -280,22 +352,12 @@ function verifyRecordMetadataAndKey(
       ? { kind: "torn-tail" }
       : { kind: "corrupt", reason: "invalid mid-file record tail magic" };
   }
-  const keyBytes = readExact(pack, hdr.keyLen, offset + RECORD_HEADER_BYTES);
-  if (!keyBytes) {
-    return { kind: "corrupt", reason: "short read while scanning key" };
-  }
-  if (computeHeaderCrc32(hdr.metaBytes, keyBytes) !== hdr.headerCrc32) {
-    return {
-      kind: "corrupt",
-      reason: "record header CRC-32 checksum mismatch",
-    };
-  }
   try {
     return {
       kind: "record",
       record: {
         bodyCrc32: hdr.bodyCrc32,
-        key: utf8Decoder.decode(keyBytes),
+        key: utf8Decoder.decode(hdr.keyBytes),
         keyLen: hdr.keyLen,
         op: hdr.op,
         recordSize: hdr.recordSize,
