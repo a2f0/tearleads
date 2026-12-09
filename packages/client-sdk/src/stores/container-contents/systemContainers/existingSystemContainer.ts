@@ -57,7 +57,14 @@ export async function updateExistingSystemContainer(
       }
       const result = await persistContainerState(state, containerState, {
         saveOptions: promotion.queueCreateIntent
-          ? { createIntent: { parentContainerId: promotion.parentContainerId } }
+          ? {
+              createIntent: {
+                ...(promotion.awaitParentListing
+                  ? { awaitParentListing: true }
+                  : {}),
+                parentContainerId: promotion.parentContainerId,
+              },
+            }
           : undefined,
         localUpdate: promotion.metadataUpdate,
         isCurrent,

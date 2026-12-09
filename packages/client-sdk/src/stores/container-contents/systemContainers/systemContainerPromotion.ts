@@ -1,4 +1,9 @@
 import { base64ToBytes } from "@tearleads/encoding";
+import {
+  ContainerSyncWatermarkRepository,
+  createContainerParentSyncLane,
+} from "../../../workflows/container-contents/containerPersistence";
+import { isRemoteBackedContainerState } from "../remoteEvents/remoteBackedContainerState";
 import type { ContainerWriteGuard } from "../remoteWrites/writeGeneration";
 import type {
   ContainerContentsStoreSyncAgent,
@@ -19,6 +24,31 @@ export function hasAdvancedManagedPrincipalReference(
   );
 }
 
+// A deferred (`deferRemoteSync: true`) local system container re-homed onto
+// a remote root has no create intent yet; if that root's child lane has not
+// been listed yet, hold the new create intent until the listing can fold any
+// existing remote twin on the same slot (#3290).
+async function shouldAwaitRemoteRootParentListing(input: {
+  containerState: ContainerState;
+  execSql: ContainerContentsStoreState["runtime"]["infra"]["execSql"];
+  parentContainerId: string;
+  rootState: ContainerState | null;
+}): Promise<boolean> {
+  const { containerState, execSql, parentContainerId, rootState } = input;
+  if (
+    containerState.container.systemSlot == null ||
+    rootState == null ||
+    !isRemoteBackedContainerState(rootState) ||
+    rootState.container.id !== parentContainerId
+  ) {
+    return false;
+  }
+  const [parentCheck] = await new ContainerSyncWatermarkRepository(
+    execSql,
+  ).loadCheckRecords([createContainerParentSyncLane(parentContainerId)]);
+  return !parentCheck?.checkedAt;
+}
+
 export async function promoteExistingLocalSystemContainerSync(input: {
   containerState: ContainerState;
   logLabel: string;
@@ -26,6 +56,7 @@ export async function promoteExistingLocalSystemContainerSync(input: {
   persistPromotion: (
     containerState: ContainerState,
     promotion: {
+      awaitParentListing?: boolean | undefined;
       metadataUpdate?: Uint8Array | undefined;
       parentContainerId: string;
       queueCreateIntent: boolean;
@@ -71,7 +102,18 @@ export async function promoteExistingLocalSystemContainerSync(input: {
     return true;
   }
 
+  const awaitParentListing = shouldQueueCreateIntent
+    ? await shouldAwaitRemoteRootParentListing({
+        containerState,
+        execSql,
+        parentContainerId,
+        rootState,
+      })
+    : false;
+  if (!isCurrent()) return false;
+
   const persisted = await input.persistPromotion(containerState, {
+    ...(awaitParentListing ? { awaitParentListing: true } : {}),
     ...(shouldQueueMetadataUpdate
       ? {
           metadataUpdate: base64ToBytes(containerState.record.metadataUpdates),
