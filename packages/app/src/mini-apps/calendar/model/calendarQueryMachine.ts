@@ -59,7 +59,7 @@ export const INITIAL_CALENDAR_QUERY_STATE: CalendarQueryState = {
 };
 
 type FieldComparators<T> = {
-  readonly [K in keyof T]: (left: T, right: T) => boolean;
+  readonly [K in keyof T]-?: (left: T, right: T) => boolean;
 };
 
 function areStringArraysEqual(
@@ -183,15 +183,6 @@ export function transitionCalendarQueryState(
         CALENDAR_SOURCE_COMPARATORS,
       );
       const loadedRange = reconcileRange(state.loadedRange, event.range);
-      if (
-        state.status === "ready" &&
-        items === state.items &&
-        sources === state.sources &&
-        loadedRange === state.loadedRange &&
-        state.unhydratedDocumentCount === event.unhydratedDocumentCount
-      ) {
-        return state;
-      }
       return {
         items,
         loadedRange,

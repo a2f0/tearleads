@@ -2,7 +2,7 @@ import { isDocumentsAuthorityCurrent } from "@tearleads/app-domain/stores/docume
 import type { ResolvedUserIdentity, Tearleads } from "@tearleads/client-sdk";
 import { toFingerprint } from "@tearleads/crypto";
 import { bytesToBase64 } from "@tearleads/encoding";
-import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { useTearleads } from "../../providers/sdk/TearleadsProvider";
 import { useRuntimeScopedMemo } from "../../providers/sdk/useRuntimeScopedMemo";
 import { useDocumentsAuthorityGeneration } from "../documents/useDocumentsAuthorityGeneration";
@@ -67,12 +67,13 @@ export function useContactsStoreForContainer(
     contactsContainerId,
     resolveTrashContainerForDocument,
   );
-  const store = useContactsStore(runtime);
   const runtimeRef = useRef(runtime);
-
-  useLayoutEffect(() => {
-    runtimeRef.current = runtime;
-  }, [runtime]);
+  runtimeRef.current = runtime;
+  const store = useContactsStore(
+    runtime.documents.state.domainScope,
+    runtime.documents.state.containerId,
+    runtimeRef,
+  );
 
   useEffect(() => {
     store.updateRuntime(runtime);
@@ -146,16 +147,17 @@ function useContactsRuntime(
   );
 }
 
-function useContactsStore(runtime: ContactsRuntime): ContactsStore {
+function useContactsStore(
+  domainScope: ContactsRuntime["documents"]["state"]["domainScope"],
+  containerId: ContactsRuntime["documents"]["state"]["containerId"],
+  runtimeRef: { readonly current: ContactsRuntime },
+): ContactsStore {
   const tearleads = useTearleads();
-  const domainScope = runtime.documents.state.domainScope;
-  const runtimeRef = useRef(runtime);
-  runtimeRef.current = runtime;
   return useMemo(
     () => createContactsStore(runtimeRef.current, tearleads),
-    // getOrCreateContactsStore keys its scoped singleton on domainScope;
+    // getOrCreateContactsStore keys its scoped singleton on (domainScope, containerId);
     // subsequent runtime updates flow through store.updateRuntime in useEffect.
-    [domainScope, tearleads],
+    [containerId, domainScope, runtimeRef, tearleads],
   );
 }
 

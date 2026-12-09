@@ -62,7 +62,11 @@ function executeCalendarSearchRequest(input: {
   readonly visibleForeignSystemContainerNames: ReadonlyArray<string>;
   readonly visibleSystemSlotList: ReadonlyArray<string>;
 }): void {
-  input.dispatchSearch({ requestId: input.requestId, type: "start" });
+  input.dispatchSearch({
+    query: input.query,
+    requestId: input.requestId,
+    type: "start",
+  });
   void input.tearleads.containerContents
     .searchCalendarItems({
       categories: input.categories,

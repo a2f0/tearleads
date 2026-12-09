@@ -29,12 +29,17 @@ function formatMatchTime(match: ResolvedCalendarSearchMatch): string {
 function formatSummaryLabel(params: {
   readonly displayed: DisplayedCalendarSearchResults;
   readonly isPendingDebounce: boolean;
+  readonly isSettledCurrentQuery: boolean;
   readonly searchState: CalendarSearchState;
 }): string {
-  const { displayed, isPendingDebounce, searchState } = params;
+  const { displayed, isPendingDebounce, isSettledCurrentQuery, searchState } =
+    params;
+  const isWaitingForResults =
+    searchState.status === "searching" || isPendingDebounce;
   if (
-    displayed.displayedTotalCount === null &&
-    (searchState.status === "searching" || isPendingDebounce)
+    isWaitingForResults &&
+    (displayed.displayedTotalCount === null ||
+      (displayed.totalCount === 0 && !isSettledCurrentQuery))
   ) {
     return CALENDAR_LABELS.searchSearching;
   }
@@ -311,9 +316,14 @@ export function CalendarSearchResultsView(params: {
     sourcesByLocalId,
     todayIso,
   } = params;
-  const isPendingDebounce = query.trim() !== effectiveQuery.trim();
+  const trimmedQuery = query.trim();
+  const isPendingDebounce = trimmedQuery !== effectiveQuery.trim();
+  const isSettledCurrentQuery =
+    displayed.displayedTotalCount !== null &&
+    displayed.settledQuery === trimmedQuery;
   const isInitialLoad =
-    displayed.displayedTotalCount === null &&
+    resolvedMatches.length === 0 &&
+    !isSettledCurrentQuery &&
     (searchState.status === "searching" || isPendingDebounce);
   const isErrorWithoutResults =
     resolvedMatches.length === 0 && searchState.status === "error";
@@ -324,6 +334,7 @@ export function CalendarSearchResultsView(params: {
   const summary = formatSummaryLabel({
     displayed,
     isPendingDebounce,
+    isSettledCurrentQuery,
     searchState,
   });
 
