@@ -100,6 +100,7 @@ beforeEach(() => {
     containerId: null,
     isAuthenticated: false,
     isRoot: false,
+    pendingInitialSignIn: false,
     sessionRestoreSettled: true,
   });
   const lock = spyOn(Lock, "useLocalKeyringLock").mockImplementation(

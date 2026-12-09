@@ -188,6 +188,7 @@ export async function registerSessionIdentity(
       containerId: response.rootContainerId,
       defaultOrganizationId: response.organizationId,
       organizationId: response.organizationId,
+      pendingInitialSignIn: true,
       userId: response.userId,
     },
     reporter: dependencies.reportSecurityIncident,

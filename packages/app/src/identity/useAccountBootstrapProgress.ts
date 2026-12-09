@@ -46,6 +46,7 @@ function useAccountBootstrapPhase(): AccountBootstrapPhase {
     isLocked,
     legalTerms: autoProvisioning.legalTerms,
     localIdentityRestoreSettled: identity.localIdentityRestoreSettled,
+    pendingInitialSignIn: session.pendingInitialSignIn,
     registration: autoProvisioning.registration.status,
     sessionRestoreSettled: session.sessionRestoreSettled,
     systemBootstrapStatus,

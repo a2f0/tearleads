@@ -51,6 +51,42 @@ describe("resolveAccountBootstrapPhase", () => {
     expect(phaseOf({ userId: "user-1" })).toBe("creating-account");
   });
 
+  test("an interrupted first sign-in reports signing in until it fails or logs out", () => {
+    expect(
+      phaseOf({
+        identityRestored: true,
+        pendingInitialSignIn: true,
+        registration: "idle",
+        userId: "user-1",
+      }),
+    ).toBe("signing-in");
+    expect(
+      phaseOf({
+        identityRestored: true,
+        pendingInitialSignIn: true,
+        registration: "failed",
+        userId: "user-1",
+      }),
+    ).toBe("signed-out");
+    expect(
+      phaseOf({
+        autoRegisterIdentity: false,
+        identityRestored: true,
+        pendingInitialSignIn: true,
+        registration: "idle",
+        userId: "user-1",
+      }),
+    ).toBe("signed-out");
+    expect(
+      phaseOf({
+        identityRestored: true,
+        pendingInitialSignIn: false,
+        registration: "idle",
+        userId: "user-1",
+      }),
+    ).toBe("signed-out");
+  });
+
   test("a restored identity without a session is signing in", () => {
     expect(phaseOf({ identityRestored: true })).toBe("signing-in");
   });

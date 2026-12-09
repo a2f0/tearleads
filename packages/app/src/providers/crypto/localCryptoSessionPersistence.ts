@@ -40,6 +40,8 @@ export interface PersistedCryptoSessionContext {
   /** Platform-operator flag reported at login; the API enforces root access. */
   readonly isRoot: boolean;
   readonly organizationId: string | null;
+  /** True between registration and the account's first completed sign-in. */
+  readonly pendingInitialSignIn: boolean;
   /** This device's remembered second factor, kept across sign-outs. */
   readonly twoFactorDeviceToken: string | null;
   readonly userId: string | null;
@@ -62,10 +64,19 @@ export function restoreReloadCryptoSessionContext(
     isAuthenticated: false,
     isRoot: false,
     organizationId: null,
+    pendingInitialSignIn: false,
     rootAcknowledgments: context.rootAcknowledgments,
     twoFactorDeviceToken: context.twoFactorDeviceToken,
     userId: context.userId,
   };
+}
+
+function normalizedPendingInitialSignIn(
+  isAuthenticated: boolean,
+  userId: string | null,
+  pendingInitialSignIn: unknown,
+): boolean {
+  return !isAuthenticated && userId !== null && pendingInitialSignIn === true;
 }
 
 /**
@@ -80,6 +91,7 @@ export function persistableCryptoSessionContext(
   snapshot: PersistedCryptoSessionContext,
   userIdAcknowledged: boolean,
 ): PersistedCryptoSessionContext {
+  const userId = userIdAcknowledged ? snapshot.userId : null;
   return {
     authToken: snapshot.authToken,
     containerId: snapshot.containerId,
@@ -87,9 +99,14 @@ export function persistableCryptoSessionContext(
     isAuthenticated: snapshot.isAuthenticated,
     isRoot: snapshot.isRoot,
     organizationId: snapshot.organizationId,
+    pendingInitialSignIn: normalizedPendingInitialSignIn(
+      snapshot.isAuthenticated,
+      userId,
+      snapshot.pendingInitialSignIn,
+    ),
     rootAcknowledgments: snapshot.rootAcknowledgments,
     twoFactorDeviceToken: snapshot.twoFactorDeviceToken,
-    userId: userIdAcknowledged ? snapshot.userId : null,
+    userId,
   };
 }
 
@@ -202,6 +219,15 @@ function parsePersistedCryptoSession(
   if (typeof isRoot !== "boolean") {
     return null;
   }
+  // Older v1 records predate `pendingInitialSignIn`; treat absence as false so
+  // existing logged-in and logged-out sessions keep their stored context.
+  const rawPendingInitialSignIn = Reflect.get(value, "pendingInitialSignIn");
+  if (
+    rawPendingInitialSignIn !== undefined &&
+    typeof rawPendingInitialSignIn !== "boolean"
+  ) {
+    return null;
+  }
   // Every authenticated session carries its identity's default organization;
   // system/Contacts bootstrap keys on it, so restoring an authenticated
   // session without one would leave bootstrap waiting forever. Fail closed —
@@ -209,6 +235,11 @@ function parsePersistedCryptoSession(
   if (isAuthenticated && strings.defaultOrganizationId === null) {
     return null;
   }
+  const pendingInitialSignIn = normalizedPendingInitialSignIn(
+    isAuthenticated,
+    strings.userId,
+    rawPendingInitialSignIn,
+  );
 
   return {
     ...strings,
@@ -216,6 +247,7 @@ function parsePersistedCryptoSession(
     format: LOCAL_CRYPTO_SESSION_FORMAT,
     isAuthenticated,
     isRoot,
+    pendingInitialSignIn,
     signingFingerprint,
     storedAt,
     version: 1,
@@ -313,15 +345,21 @@ export async function restorePersistedCryptoSession(input: {
       return null;
     }
 
+    const isAuthenticated =
+      persistedSession.isAuthenticated && persistedSession.authToken !== null;
     return {
       rootAcknowledgments: persistedSession.rootAcknowledgments,
       authToken: persistedSession.authToken,
       containerId: persistedSession.containerId,
       defaultOrganizationId: persistedSession.defaultOrganizationId,
-      isAuthenticated:
-        persistedSession.isAuthenticated && persistedSession.authToken !== null,
+      isAuthenticated,
       isRoot: persistedSession.isRoot,
       organizationId: persistedSession.organizationId,
+      pendingInitialSignIn: normalizedPendingInitialSignIn(
+        isAuthenticated,
+        persistedSession.userId,
+        persistedSession.pendingInitialSignIn,
+      ),
       twoFactorDeviceToken: persistedSession.twoFactorDeviceToken,
       userId: persistedSession.userId,
     };

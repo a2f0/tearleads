@@ -53,6 +53,11 @@ export interface AccountBootstrapInput {
    */
   readonly legalTerms: LegalTermsRequirement;
   readonly localIdentityRestoreSettled: boolean;
+  /**
+   * True when registration committed `userId` before the account's first
+   * sign-in completed, so the autopilot will still finish signing in.
+   */
+  readonly pendingInitialSignIn?: boolean | undefined;
   readonly registration: AutoProvisioningStep["status"];
   readonly sessionRestoreSettled: boolean;
   readonly systemBootstrapStatus: SystemBootstrapStatus;
@@ -101,28 +106,17 @@ export function resolveAccountBootstrapPhase(
   return registrationPhase(input);
 }
 
-/** The phase once the signing key and the session restore have settled. */
-function registrationPhase(
+/** The phase for an identity with no account yet. */
+function unregisteredPhase(
   input: AccountBootstrapInput,
+  stalled: boolean,
 ): AccountBootstrapPhase {
-  const autoRegistering =
-    input.autoProvisioningEnabled && input.autoRegisterIdentity;
-  // Registration stores the user id before its login lands, so an in-flight
-  // run outranks the user-id check below.
-  if (autoRegistering && input.registration === "running") {
-    return input.identityRestored ? "signing-in" : "creating-account";
-  }
-  if (!autoRegistering || input.userId !== null) {
-    return "signed-out";
-  }
   // Registration records the agreement, so it waits for it, and then for the
   // name, whatever an earlier run (say, for another identity before a switch
   // back) or bootstrap reported. Onboarding asks in the same order.
   if (input.legalTerms === "required") {
     return "accepting-terms";
   }
-  const stalled =
-    input.registration === "failed" || input.systemBootstrapStatus === "error";
   // Only a key this device stored can already have an account, and it signs
   // back in unless the device's binding says otherwise.
   if (input.legalTerms === "checking") {
@@ -135,6 +129,28 @@ function registrationPhase(
     return "signed-out";
   }
   return input.identityRestored ? "signing-in" : "creating-account";
+}
+
+/** The phase once the signing key and the session restore have settled. */
+function registrationPhase(
+  input: AccountBootstrapInput,
+): AccountBootstrapPhase {
+  const autoRegistering =
+    input.autoProvisioningEnabled && input.autoRegisterIdentity;
+  // Registration stores the user id before its login lands, so an in-flight
+  // run outranks the user-id check below.
+  if (autoRegistering && input.registration === "running") {
+    return input.identityRestored ? "signing-in" : "creating-account";
+  }
+  if (!autoRegistering) {
+    return "signed-out";
+  }
+  const stalled =
+    input.registration === "failed" || input.systemBootstrapStatus === "error";
+  if (input.userId !== null) {
+    return input.pendingInitialSignIn && !stalled ? "signing-in" : "signed-out";
+  }
+  return unregisteredPhase(input, stalled);
 }
 
 type AccountBootstrapProgressPhase = Exclude<

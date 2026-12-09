@@ -46,6 +46,7 @@ export function useLegalTermsRequirement(
   const requirement = legalTermsRequirement({
     agreed,
     binding,
+    hasAccount: userId !== null,
     identityRestored:
       signingFingerprint !== null &&
       localIdentityRestoredFingerprint === signingFingerprint,

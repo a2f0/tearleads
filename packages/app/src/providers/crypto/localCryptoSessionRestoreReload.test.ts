@@ -44,6 +44,7 @@ async function persistedSessionFixture() {
     isAuthenticated: true,
     isRoot: false,
     organizationId: "org-1",
+    pendingInitialSignIn: false,
     rootAcknowledgments: [
       {
         signingFingerprint,
@@ -97,6 +98,7 @@ test("a restore reload signs out and unpins the root but keeps acknowledgements"
     isAuthenticated: false,
     isRoot: false,
     organizationId: null,
+    pendingInitialSignIn: false,
     rootAcknowledgments: context.rootAcknowledgments,
     // The device stays remembered for the same identity after the reload.
     twoFactorDeviceToken: "device-1",

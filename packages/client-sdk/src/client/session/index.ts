@@ -11,6 +11,7 @@ import {
   mergeSessionContext,
   sessionSnapshotsEqual,
 } from "./sessionContext";
+import type { ClearAuthenticationOptions } from "./sessionDeviceSignIn";
 import {
   currentKeyBoundUserId,
   SessionIdentityAcknowledgments,
@@ -46,7 +47,6 @@ import type {
   SessionRecoverOrganizationResult,
   SessionRegistrationRefusal,
   SessionRegistrationResult,
-  SessionSignInRefusal,
   SessionSnapshot,
   SessionTwoFactorCode,
   UserSession,
@@ -96,6 +96,9 @@ class SessionService implements Session {
   }
   get organizationId() {
     return this.snapshotValue.organizationId;
+  }
+  get pendingInitialSignIn() {
+    return this.snapshotValue.pendingInitialSignIn;
   }
   get snapshot() {
     return this.snapshotValue;
@@ -198,11 +201,24 @@ class SessionService implements Session {
 
   clearAuthentication(
     renewal: boolean,
-    signInRefusal: SessionSignInRefusal = null,
+    options: ClearAuthenticationOptions = {},
   ): void {
     if (renewal) this.refusedSignIn = sessionLifetime(this).signInRevision;
+    const signInRefusal = options.signInRefusal ?? null;
+    const preservePendingInitialSignIn =
+      !renewal &&
+      signInRefusal === null &&
+      options.preservePendingInitialSignIn === true;
     this.commitContext(
-      { authToken: null, isAuthenticated: false, isRoot: false, signInRefusal },
+      {
+        authToken: null,
+        isAuthenticated: false,
+        isRoot: false,
+        ...(preservePendingInitialSignIn
+          ? {}
+          : { pendingInitialSignIn: false }),
+        signInRefusal,
+      },
       renewal ? "renewal-refused" : "boundary",
     );
   }

@@ -40,6 +40,7 @@ async function sessionFixture() {
     isAuthenticated: true,
     isRoot: false,
     organizationId: "org-1",
+    pendingInitialSignIn: false,
     rootAcknowledgments: [
       {
         signingFingerprint,

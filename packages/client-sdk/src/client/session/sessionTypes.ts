@@ -136,6 +136,12 @@ export interface SessionContext {
   /** Platform-operator flag reported by the server at login. */
   isRoot?: boolean | undefined;
   organizationId?: string | null | undefined;
+  /**
+   * True only between registration committing a new account and that account's
+   * first completed sign-in. Hosts persist it so an interrupted first sign-in
+   * can finish on reload without undoing explicit logouts.
+   */
+  pendingInitialSignIn?: boolean | undefined;
   /** Reason the latest sign-in attempt was refused, when known. */
   signInRefusal?: SessionSignInRefusal | undefined;
   /** The token a remembered device signs in with in place of a code. */
@@ -163,6 +169,11 @@ export interface SessionSnapshot {
   /** Platform-operator flag reported by the server at login. */
   isRoot: boolean;
   organizationId: string | null;
+  /**
+   * True after registration committed this account before its first sign-in
+   * completed. Cleared on sign-in, explicit logout, refusal, or identity reset.
+   */
+  pendingInitialSignIn: boolean;
   /** Reason the latest sign-in attempt was refused, or null when clear. */
   signInRefusal: SessionSignInRefusal;
   /**
@@ -270,6 +281,11 @@ export interface Session {
    */
   readonly isRoot: boolean;
   readonly organizationId: string | null;
+  /**
+   * True after registration committed this account before its first sign-in
+   * completed.
+   */
+  readonly pendingInitialSignIn: boolean;
   readonly snapshot: SessionSnapshot;
   /** Controls server replication without changing network connectivity. */
   readonly syncEnabled: boolean;

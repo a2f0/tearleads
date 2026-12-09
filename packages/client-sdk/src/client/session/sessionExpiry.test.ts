@@ -132,6 +132,7 @@ for (const [sameUser, selected] of [
           },
         ],
         organizationId: selected === "org-1" ? "org-2" : selected,
+        pendingInitialSignIn: false,
         signInRefusal: null,
         twoFactorDeviceToken: null,
         userId: "22222222-2222-4222-8222-222222222222",

@@ -820,7 +820,11 @@ seedless device-backed identities (`RootPublicIdentity`, `Identity.rootIdentity`
 `setDeviceBackedIdentity`, and `discardRootSecrets`). The root entry point
 exports those types and the facade's type,
 [`UserDevices`](../../../packages/client-sdk/src/client/session/installDevice.ts).
-Sessions report the device that opened them as `UserSession.deviceId` and expose
+Sessions report the device that opened them as `UserSession.deviceId`, expose
+`SessionSnapshot.pendingInitialSignIn` (and `Session.pendingInitialSignIn`)
+between `session.registerIdentity()` committing an account and its first
+completed sign-in so hosts can resume an interrupted first sign-in without
+undoing explicit logouts, and expose
 `SessionSnapshot.signInRefusal` (`"device_removed" | null`) and
 `Session.deviceSignInRemoved` when sign-in was refused because this install's
 device was removed from the user's device chain. Sign-in fails closed without
