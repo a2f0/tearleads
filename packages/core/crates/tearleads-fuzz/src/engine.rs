@@ -14,6 +14,8 @@ use tearleads_engine::projectors::{
     ALL_REGISTERED_DOCUMENT_KINDS, extract_document_calendar_projection,
     extract_document_search_projection, project_document_state,
 };
+use tearleads_engine::sync::http::canonical_auth_origin;
+use tearleads_engine::sync::ws_codec::parse_ws_server_message;
 
 const SECRET_PASSWORD: &str = "FUZZ_SENTINEL_PASSWORD_9F3A";
 const SECRET_OTP: &str = "FUZZ_SENTINEL_OTP_8C1E";
@@ -152,5 +154,13 @@ fn fuzz_encrypted_blob_envelope_and_tbu_v19_decoder_never_panic() {
         }
         let _ = inspect_backup_manifest(&crypto, bytes, None);
         let _ = decode_backup_archive(&crypto, bytes, None);
+    });
+}
+
+#[test]
+fn fuzz_ws_server_message_and_auth_origin_never_panic() {
+    bolero::check!().with_type::<String>().for_each(|text| {
+        let _ = canonical_auth_origin(text);
+        let _ = parse_ws_server_message(text);
     });
 }

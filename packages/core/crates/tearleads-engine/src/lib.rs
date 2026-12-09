@@ -14,6 +14,9 @@ pub mod materializer;
 /// All 26 Tearleads document projectors (titles, validation, search, calendar,
 /// and `contact_projection` row extraction).
 pub mod projectors;
+/// Target-neutral imperative sync transport, PQC/AEAD/HKDF crypto codecs,
+/// authentication/device-chain verification, and principal policy sync.
+pub mod sync;
 
 #[cfg(test)]
 mod backup_e2e_tests;
@@ -31,5 +34,19 @@ mod materializer_tests;
 mod projector_parity_tests;
 #[cfg(test)]
 mod redaction_tests;
+#[cfg(test)]
+mod sync_crypto_bridges_tests;
+#[cfg(test)]
+mod sync_crypto_tests;
+#[cfg(test)]
+mod sync_device_chain_security_tests;
+#[cfg(test)]
+mod sync_device_chain_tests;
+#[cfg(test)]
+mod sync_principal_policy_tests;
+#[cfg(test)]
+mod sync_transport_security_tests;
+#[cfg(test)]
+mod sync_transport_tests;
 #[cfg(test)]
 mod test_support;

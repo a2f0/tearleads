@@ -1,0 +1,203 @@
+//! Own-device key-epoch recovery (`GET /auth/device-state/keys`) verifying
+//! `keyEnvelopes` and `sealedUserKeyring` against the signed commitments of a
+//! verified [`UserDeviceState`] before ML-KEM-1024 unwrapping and keyring opening.
+
+use std::collections::BTreeMap;
+
+use serde_json::Value;
+use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort};
+use tearleads_core::envelope::dek::{WrappedDekRef, unwrap_dek};
+use tearleads_core::keying::base64::decode_canonical_base64;
+use tearleads_core::keying::device::envelopes::{
+    UserKeyEnvelope, user_key_envelopes_matching_state,
+};
+use tearleads_core::keying::device::keyring::SealedUserKeyring;
+use tearleads_core::keying::device::progress::UserDeviceChain;
+use tearleads_core::keying::device::state::UserDeviceState;
+use tearleads_core::keying::read_artifact;
+use zeroize::Zeroizing;
+
+use super::crypto::{
+    SealedUserKeyringWire, USER_KEYRING_SEAL_SUITE, compute_user_encryption_key_fingerprint,
+    open_user_keyring,
+};
+use super::http::SyncHttpClient;
+use super::{SyncError, artifact_from_json, f64_to_u64, hex_lower};
+
+/// Recovered user encryption epoch secrets (`epoch -> 32B secret`, zeroized on drop).
+pub struct RecoveredUserKeyEpochs {
+    /// Head key epoch number (`>= 1`).
+    pub head_key_epoch: u32,
+    /// Map from `1..=head_key_epoch` to verified 32-byte epoch secret.
+    pub secrets_by_epoch: BTreeMap<u32, Zeroizing<[u8; 32]>>,
+}
+
+impl std::fmt::Debug for RecoveredUserKeyEpochs {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let epochs: Vec<u32> = self.secrets_by_epoch.keys().copied().collect();
+        f.debug_struct("RecoveredUserKeyEpochs")
+            .field("head_key_epoch", &self.head_key_epoch)
+            .field("recovered_epochs", &epochs)
+            .field("secrets", &"[REDACTED]")
+            .finish()
+    }
+}
+
+/// Fetches `GET /auth/device-state/keys`, verifies that `keyEnvelopes` and
+/// `sealedUserKeyring` match the signed commitments (`keyEnvelopesHash`,
+/// `sealedUserKeyringHash`, `userId`, `keyEpoch`, `userEncryptionKeyFingerprint`)
+/// of `verified_head_state`, unwraps the caller's head key-epoch secret with
+/// `device_encapsulation_secret_key` (ML-KEM-1024), opens any sealed keyring,
+/// and verifies every recovered epoch `1..=head_epoch` against
+/// `verified_chain.key_epoch_fingerprints`.
+///
+/// # Errors
+/// Returns [`SyncError`] on HTTP failure, head/commitment mismatch, ML-KEM
+/// unwrap failure, keyring tampering, incomplete epochs, or fingerprint mismatch.
+pub fn fetch_and_open_user_device_keys<H, K, C>(
+    client: &mut SyncHttpClient<'_, H, K>,
+    crypto: &C,
+    verified_chain: &UserDeviceChain,
+    verified_head_state: &UserDeviceState,
+    device_encapsulation_secret_key: &[u8],
+) -> Result<RecoveredUserKeyEpochs, SyncError>
+where
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+    C: BulkCryptoPort + ?Sized,
+{
+    let head_epoch = assert_head_state_matches_chain(verified_chain, verified_head_state)?;
+    let resp = client.get_json("/auth/device-state/keys", true)?;
+    let head = resp
+        .get("head")
+        .and_then(Value::as_object)
+        .ok_or_else(|| SyncError::Protocol("device-state/keys response missing head".to_owned()))?;
+    let head_hash = head
+        .get("stateHash")
+        .and_then(Value::as_str)
+        .ok_or_else(|| {
+            SyncError::Protocol("device-state/keys head missing stateHash".to_owned())
+        })?;
+    if verified_chain.head_state_hash.as_deref() != Some(head_hash) {
+        return Err(SyncError::Protocol(
+            "device-state/keys head does not match verified device chain head".to_owned(),
+        ));
+    }
+
+    let raw_envs = resp.get("keyEnvelopes").ok_or_else(|| {
+        SyncError::Protocol("device-state/keys response missing keyEnvelopes".to_owned())
+    })?;
+    let envs_art = artifact_from_json(raw_envs)?;
+    let verified_envs = read_artifact(Some(&envs_art), "keyEnvelopes", |val| {
+        user_key_envelopes_matching_state(verified_head_state, val)
+    })??;
+    let head_secret = unwrap_head_epoch_secret(&verified_envs, device_encapsulation_secret_key)?;
+
+    let derived_head_fp = compute_user_encryption_key_fingerprint(&head_secret)?;
+    if derived_head_fp != verified_chain.head_user_encryption_key_fingerprint {
+        return Err(SyncError::Crypto(
+            "unwrapped head user key epoch does not match verified chain head fingerprint"
+                .to_owned(),
+        ));
+    }
+
+    let kr_val = resp.get("sealedUserKeyring").unwrap_or(&Value::Null);
+    let kr_art = artifact_from_json(kr_val)?;
+    let verified_kr = read_artifact(Some(&kr_art), "sealedUserKeyring", |val| {
+        SealedUserKeyring::matching_state(verified_head_state, val)
+    })??;
+
+    let mut secrets_by_epoch = BTreeMap::new();
+    if let Some(kr) = verified_kr {
+        let kr_wire = SealedUserKeyringWire {
+            version: 1,
+            sealing_suite: USER_KEYRING_SEAL_SUITE.to_owned(),
+            user_id: kr.user_id,
+            key_epoch: head_epoch,
+            user_encryption_key_fingerprint: kr.user_encryption_key_fingerprint,
+            iv: kr.iv,
+            sealed: kr.sealed,
+        };
+        let opened = open_user_keyring(crypto, &kr_wire, &head_secret)?;
+        for entry in opened {
+            let expected_fp = verified_chain
+                .key_epoch_fingerprints
+                .get(usize::try_from(entry.key_epoch - 1).unwrap_or(usize::MAX));
+            if expected_fp.map(String::as_str)
+                != Some(entry.user_encryption_key_fingerprint.as_str())
+            {
+                return Err(SyncError::Crypto(format!(
+                    "sealedUserKeyring epoch {} fingerprint disagrees with verified device chain",
+                    entry.key_epoch
+                )));
+            }
+            secrets_by_epoch.insert(entry.key_epoch, entry.secret);
+        }
+    }
+    secrets_by_epoch.insert(head_epoch, head_secret);
+    if secrets_by_epoch.len() != usize::try_from(head_epoch).unwrap_or(usize::MAX) {
+        return Err(SyncError::Crypto(
+            "recovered user key epochs are incomplete".to_owned(),
+        ));
+    }
+
+    Ok(RecoveredUserKeyEpochs {
+        head_key_epoch: head_epoch,
+        secrets_by_epoch,
+    })
+}
+
+fn assert_head_state_matches_chain(
+    chain: &UserDeviceChain,
+    head_state: &UserDeviceState,
+) -> Result<u32, SyncError> {
+    let chain_ver = f64_to_u64(chain.head_version)?;
+    let state_ver = f64_to_u64(head_state.version)?;
+    let chain_ep = f64_to_u64(chain.head_key_epoch)?;
+    let state_ep = f64_to_u64(head_state.key_epoch)?;
+    let state_hash = hex_lower(&head_state.hash()?);
+    if head_state.user_id != chain.user_id
+        || state_ver != chain_ver
+        || state_ep != chain_ep
+        || head_state.user_encryption_key_fingerprint != chain.head_user_encryption_key_fingerprint
+        || chain.head_state_hash.as_deref() != Some(state_hash.as_str())
+    {
+        return Err(SyncError::Protocol(
+            "verified_head_state disagrees with verified_chain head".to_owned(),
+        ));
+    }
+    u32::try_from(chain_ep)
+        .ok()
+        .filter(|&e| e >= 1)
+        .ok_or_else(|| SyncError::Protocol("verified head_key_epoch out of u32 range".to_owned()))
+}
+
+fn unwrap_head_epoch_secret(
+    verified_envs: &[UserKeyEnvelope],
+    device_encapsulation_secret_key: &[u8],
+) -> Result<Zeroizing<[u8; 32]>, SyncError> {
+    let mut decoded = Vec::with_capacity(verified_envs.len());
+    for env in verified_envs {
+        let kem = decode_canonical_base64(&env.kem_cipher_text).ok_or_else(|| {
+            SyncError::Crypto("invalid base64 keyEnvelope kemCipherText".to_owned())
+        })?;
+        let wrapped = decode_canonical_base64(&env.wrapped_key)
+            .ok_or_else(|| SyncError::Crypto("invalid base64 keyEnvelope wrappedKey".to_owned()))?;
+        decoded.push((env.recipient_key_fingerprint.as_str(), kem, wrapped));
+    }
+    let refs: Vec<WrappedDekRef<'_>> = decoded
+        .iter()
+        .map(|(fp, kem, wrapped)| WrappedDekRef {
+            key_fingerprint: fp,
+            kem_ciphertext: kem.as_slice(),
+            wrapped_key: wrapped.as_slice(),
+        })
+        .collect();
+    let unwrapped = unwrap_dek(refs, device_encapsulation_secret_key).map_err(|err| {
+        SyncError::Crypto(format!("failed to unwrap head user key epoch: {err:?}"))
+    })?;
+    let head_secret_arr: [u8; 32] = unwrapped.as_slice().try_into().map_err(|_| {
+        SyncError::Crypto("unwrapped user key epoch secret is not 32 bytes".to_owned())
+    })?;
+    Ok(Zeroizing::new(head_secret_arr))
+}
