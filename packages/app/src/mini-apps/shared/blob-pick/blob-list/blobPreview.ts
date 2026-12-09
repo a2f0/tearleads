@@ -3,7 +3,7 @@ import {
   isImageDocumentAttachmentBlob,
 } from "@tearleads/app-domain/document-types/shared/documentAttachmentUtils";
 import type { BlobInfo, BlobStore } from "@tearleads/client-sdk";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { unknownErrorMessage } from "../../../../utils/unknownErrorMessage";
 
 const BLOB_TEXT_PREVIEW_LIMIT = 64 * 1024;
@@ -123,11 +123,147 @@ async function readBlobPreview(input: {
   }
 }
 
+function isSameRetryablePreviewState(
+  current: BlobPreviewState,
+  next: BlobPreviewState,
+): boolean {
+  if (current.status !== next.status) {
+    return false;
+  }
+  if (current.status === "missing") {
+    return true;
+  }
+  return current.status === "error" && next.status === "error"
+    ? current.error === next.error
+    : false;
+}
+
+function revokeObjectUrl(objectUrlRef: { current: string | null }): void {
+  if (objectUrlRef.current) {
+    URL.revokeObjectURL(objectUrlRef.current);
+    objectUrlRef.current = null;
+  }
+}
+
+function startBlobPreviewRead(input: {
+  blobStore: BlobStore;
+  commitState: (next: BlobPreviewState) => void;
+  mimeType: string | null;
+  objectUrlRef: { current: string | null };
+  requestId: number;
+  requestIdRef: { current: number };
+  storageKey: string;
+}): () => void {
+  let cancelled = false;
+  const isCurrent = () =>
+    !cancelled && input.requestIdRef.current === input.requestId;
+
+  void readBlobPreview({
+    blobStore: input.blobStore,
+    mimeType: input.mimeType,
+    storageKey: input.storageKey,
+  })
+    .then((preview) => {
+      if (!isCurrent()) {
+        if (preview.objectUrl) {
+          URL.revokeObjectURL(preview.objectUrl);
+        }
+        return;
+      }
+
+      if (preview.objectUrl) {
+        revokeObjectUrl(input.objectUrlRef);
+        input.objectUrlRef.current = preview.objectUrl;
+      }
+      input.commitState(preview.state);
+    })
+    .catch((error: unknown) => {
+      if (isCurrent()) {
+        input.commitState({
+          error: unknownErrorMessage(error),
+          status: "error",
+          text: null,
+          truncated: false,
+          url: null,
+        });
+      }
+    });
+
+  return () => {
+    cancelled = true;
+  };
+}
+
+function useBlobPreviewRetryEffect(input: {
+  blobStore: BlobStore;
+  commitState: (next: BlobPreviewState) => void;
+  isPreviewAllowed: boolean;
+  mimeType: string | null;
+  objectUrlRef: { current: string | null };
+  refreshTrigger: unknown;
+  requestIdRef: { current: number };
+  stateRef: { current: BlobPreviewState };
+  storageKey: string | null;
+}): void {
+  const {
+    blobStore,
+    commitState,
+    isPreviewAllowed,
+    mimeType,
+    objectUrlRef,
+    refreshTrigger,
+    requestIdRef,
+    stateRef,
+    storageKey,
+  } = input;
+  const lastRefreshTriggerRef = useRef<unknown>(refreshTrigger);
+
+  // If the bytes were missing or failed to read, re-check silently on sync
+  // refreshes so a blob that hydrates under the same storageKey recovers
+  // without flashing "Loading..." or disturbing an already-ready preview.
+  useEffect(() => {
+    if (lastRefreshTriggerRef.current === refreshTrigger) {
+      return;
+    }
+    lastRefreshTriggerRef.current = refreshTrigger;
+
+    const currentStatus = stateRef.current.status;
+    if (
+      storageKey === null ||
+      !isPreviewAllowed ||
+      (currentStatus !== "missing" && currentStatus !== "error")
+    ) {
+      return;
+    }
+
+    return startBlobPreviewRead({
+      blobStore,
+      commitState,
+      mimeType,
+      objectUrlRef,
+      requestId: requestIdRef.current,
+      requestIdRef,
+      storageKey,
+    });
+  }, [
+    blobStore,
+    commitState,
+    isPreviewAllowed,
+    mimeType,
+    objectUrlRef,
+    refreshTrigger,
+    requestIdRef,
+    stateRef,
+    storageKey,
+  ]);
+}
+
 export function useBlobPreview(params: {
   blob: BlobInfo | null;
   blobStore: BlobStore;
+  refreshTrigger?: unknown;
 }): BlobPreviewState {
-  const { blob, blobStore } = params;
+  const { blob, blobStore, refreshTrigger } = params;
   // Derive primitive preview inputs so a refreshed BlobInfo object for the same
   // blob (for example during background sync) keeps the live preview and its
   // object URL instead of revoking, flashing "Loading...", and re-reading bytes.
@@ -137,61 +273,83 @@ export function useBlobPreview(params: {
   const mimeType = blob?.mimeType ?? null;
   const storageKey = blob?.storageKey ?? null;
   const [state, setState] = useState<BlobPreviewState>(IDLE_BLOB_PREVIEW);
+  const stateRef = useRef<BlobPreviewState>(IDLE_BLOB_PREVIEW);
+  const objectUrlRef = useRef<string | null>(null);
+  const requestIdRef = useRef(0);
+
+  const commitState = useCallback((next: BlobPreviewState) => {
+    if (isSameRetryablePreviewState(stateRef.current, next)) {
+      return;
+    }
+    stateRef.current = next;
+    setState(next);
+  }, []);
 
   useEffect(() => {
+    requestIdRef.current += 1;
+    const requestId = requestIdRef.current;
+    revokeObjectUrl(objectUrlRef);
+
     if (storageKey === null) {
-      setState((current) =>
-        current.status === "idle" ? current : IDLE_BLOB_PREVIEW,
-      );
+      if (stateRef.current.status !== "idle") {
+        commitState(IDLE_BLOB_PREVIEW);
+      }
       return;
     }
 
     if (!isPreviewAllowed) {
-      const byteLength = fallbackByteLength ?? 0;
-      setState((current) => readyWithoutPreview(current, byteLength));
+      const next = readyWithoutPreview(
+        stateRef.current,
+        fallbackByteLength ?? 0,
+      );
+      if (next !== stateRef.current) {
+        commitState(next);
+      }
       return;
     }
 
-    let cancelled = false;
-    let objectUrl: string | null = null;
-    setState({
+    commitState({
       status: "loading",
       text: null,
       truncated: false,
       url: null,
     });
 
-    void readBlobPreview({ blobStore, mimeType, storageKey })
-      .then((preview) => {
-        if (cancelled) {
-          if (preview.objectUrl) {
-            URL.revokeObjectURL(preview.objectUrl);
-          }
-          return;
-        }
-
-        objectUrl = preview.objectUrl;
-        setState(preview.state);
-      })
-      .catch((error: unknown) => {
-        if (!cancelled) {
-          setState({
-            error: unknownErrorMessage(error),
-            status: "error",
-            text: null,
-            truncated: false,
-            url: null,
-          });
-        }
-      });
+    const cancelRead = startBlobPreviewRead({
+      blobStore,
+      commitState,
+      mimeType,
+      objectUrlRef,
+      requestId,
+      requestIdRef,
+      storageKey,
+    });
 
     return () => {
-      cancelled = true;
-      if (objectUrl) {
-        URL.revokeObjectURL(objectUrl);
-      }
+      cancelRead();
+      requestIdRef.current += 1;
+      revokeObjectUrl(objectUrlRef);
     };
-  }, [blobStore, fallbackByteLength, isPreviewAllowed, mimeType, storageKey]);
+  }, [
+    blobStore,
+    commitState,
+    fallbackByteLength,
+    isPreviewAllowed,
+    mimeType,
+    storageKey,
+  ]);
+
+  useBlobPreviewRetryEffect({
+    blobStore,
+    commitState,
+    isPreviewAllowed,
+    mimeType,
+    objectUrlRef,
+    refreshTrigger,
+    requestIdRef,
+    stateRef,
+    storageKey,
+  });
 
   return state;
 }

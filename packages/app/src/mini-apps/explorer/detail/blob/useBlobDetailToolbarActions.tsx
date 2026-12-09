@@ -1,6 +1,6 @@
 import type { BlobInfo } from "@tearleads/client-sdk";
 import { useWindowTitleBarAction } from "@tearleads/windowing";
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowsOutIcon,
   DownloadSimpleIcon,
@@ -38,7 +38,9 @@ export function useBlobDetailToolbarActions(params: {
   const { blob, onDownload } = params;
   const hasBlob = blob !== null;
   const blobRef = useRef(blob);
-  blobRef.current = blob;
+  useLayoutEffect(() => {
+    blobRef.current = blob;
+  }, [blob]);
   const previewUrl =
     params.preview.status === "ready" ? params.preview.url : null;
   const isImage = getMediaPreviewKind(blob?.mimeType) === "image";

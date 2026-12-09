@@ -362,3 +362,79 @@ test("sync refreshes do not cancel an in-flight download or clear its message on
   await act(async () => Promise.resolve());
   expect(view.getByText("Local bytes are unavailable.")).toBeTruthy();
 });
+
+test("missing blob detail preview recovers when sync hydrates bytes under the same storageKey", async () => {
+  const revokedUrls: string[] = [];
+  const originalRevoke = URL.revokeObjectURL;
+  URL.revokeObjectURL = (url: string) => {
+    revokedUrls.push(url);
+    originalRevoke.call(URL, url);
+  };
+
+  try {
+    let availableBytes: BlobBytes | null = null;
+    let readCount = 0;
+    const blobStore = createBlobStore({
+      readBytes: async () => {
+        readCount += 1;
+        return availableBytes;
+      },
+    });
+    const renderTree = () => (
+      <WindowMenuProvider>
+        <ExplorerBlobBrowserPanel
+          blobStore={blobStore}
+          loadBlobInfo={async () => ({
+            rows: [createBlobRow()],
+            totalCount: 1,
+          })}
+          nodes={[]}
+          online={true}
+          onCancelBlobPick={() => undefined}
+          openDocumentInfoRoute={() => undefined}
+          route={{ blobId: "blob-image", storageKey: null }}
+          selectDocumentProjection={() => undefined}
+        />
+        <ToolbarActionObserver onActions={() => undefined} />
+      </WindowMenuProvider>
+    );
+
+    const view = render(renderTree());
+    await view.findByText("Local bytes are unavailable.");
+    expect(readCount).toBe(1);
+    expect(
+      (view.getByRole("button", { name: "Open" }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+
+    // Hydration writes bytes under the same storageKey without changing BlobInfo fields.
+    availableBytes = new Uint8Array([7, 8, 9]) as BlobBytes;
+    view.rerender(renderTree());
+
+    // Silent recovery must not flash "Loading..." before showing the image.
+    expect(view.queryByText("Loading...")).toBeNull();
+    const image = (await view.findByAltText("photo.png")) as HTMLImageElement;
+    const recoveredSrc = image.getAttribute("src");
+    expect(recoveredSrc?.startsWith("blob:")).toBe(true);
+    expect(readCount).toBe(2);
+    await waitFor(() =>
+      expect(
+        (view.getByRole("button", { name: "Open" }) as HTMLButtonElement)
+          .disabled,
+      ).toBe(false),
+    );
+
+    // Once ready, subsequent sync refreshes do not re-read or revoke the preview.
+    view.rerender(renderTree());
+    await act(async () => Promise.resolve());
+    expect(readCount).toBe(2);
+    expect(revokedUrls).toEqual([]);
+    expect(image.getAttribute("src")).toBe(recoveredSrc);
+
+    // Unmounting revokes the recovered object URL.
+    view.unmount();
+    expect(revokedUrls).toEqual([recoveredSrc as string]);
+  } finally {
+    URL.revokeObjectURL = originalRevoke;
+  }
+});

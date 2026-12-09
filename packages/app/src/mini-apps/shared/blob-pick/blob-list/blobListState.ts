@@ -86,6 +86,48 @@ export function getContainerNameById(
   return new Map(nodes.map((node) => [node.id, node.name]));
 }
 
+// Exhaustive key maps: adding a field to BlobInfo or BlobInfoDocumentReference
+// without updating these breaks typecheck instead of reusing stale rows.
+const BLOB_INFO_REFERENCE_FIELDS = {
+  attachmentKind: true,
+  blobId: true,
+  byteLength: true,
+  containerId: true,
+  createdAt: true,
+  documentIcon: true,
+  documentId: true,
+  documentKind: true,
+  documentTitle: true,
+  localId: true,
+  mimeType: true,
+  name: true,
+  slotId: true,
+  storageKey: true,
+  updatedAt: true,
+} as const satisfies Record<keyof BlobInfoDocumentReference, true>;
+
+const BLOB_INFO_REFERENCE_KEYS = Object.keys(
+  BLOB_INFO_REFERENCE_FIELDS,
+) as ReadonlyArray<keyof BlobInfoDocumentReference>;
+
+const BLOB_INFO_SCALAR_FIELDS = {
+  blobId: true,
+  byteLength: true,
+  createdAt: true,
+  documentCount: true,
+  key: true,
+  mimeType: true,
+  name: true,
+  organizationId: true,
+  referenceCount: true,
+  storageKey: true,
+  updatedAt: true,
+} as const satisfies Record<Exclude<keyof BlobInfo, "references">, true>;
+
+const BLOB_INFO_SCALAR_KEYS = Object.keys(
+  BLOB_INFO_SCALAR_FIELDS,
+) as ReadonlyArray<Exclude<keyof BlobInfo, "references">>;
+
 function areBlobInfoReferencesEqual(
   left: ReadonlyArray<BlobInfoDocumentReference>,
   right: ReadonlyArray<BlobInfoDocumentReference>,
@@ -98,38 +140,14 @@ function areBlobInfoReferencesEqual(
     const other = right[index];
     return (
       other !== undefined &&
-      ref.attachmentKind === other.attachmentKind &&
-      ref.blobId === other.blobId &&
-      ref.byteLength === other.byteLength &&
-      ref.containerId === other.containerId &&
-      ref.createdAt === other.createdAt &&
-      ref.documentIcon === other.documentIcon &&
-      ref.documentId === other.documentId &&
-      ref.documentKind === other.documentKind &&
-      ref.documentTitle === other.documentTitle &&
-      ref.localId === other.localId &&
-      ref.mimeType === other.mimeType &&
-      ref.name === other.name &&
-      ref.slotId === other.slotId &&
-      ref.storageKey === other.storageKey &&
-      ref.updatedAt === other.updatedAt
+      BLOB_INFO_REFERENCE_KEYS.every((key) => ref[key] === other[key])
     );
   });
 }
 
 function areBlobInfoEqual(left: BlobInfo, right: BlobInfo): boolean {
   return (
-    left.blobId === right.blobId &&
-    left.byteLength === right.byteLength &&
-    left.createdAt === right.createdAt &&
-    left.documentCount === right.documentCount &&
-    left.key === right.key &&
-    left.mimeType === right.mimeType &&
-    left.name === right.name &&
-    left.organizationId === right.organizationId &&
-    left.referenceCount === right.referenceCount &&
-    left.storageKey === right.storageKey &&
-    left.updatedAt === right.updatedAt &&
+    BLOB_INFO_SCALAR_KEYS.every((key) => left[key] === right[key]) &&
     areBlobInfoReferencesEqual(left.references, right.references)
   );
 }
