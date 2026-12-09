@@ -6,7 +6,6 @@ import {
   TestLockManager,
   waitUntil,
 } from "./coLocatedEngine.testUtils";
-import type { CoLocatedDatabaseBackend } from "./coLocatedEngineWorker";
 import type {
   CoLocatedRustBroadcastChannel,
   CoLocatedRustCrossTabMessage,
@@ -23,8 +22,11 @@ import {
   createCoLocatedRustEngineWorkerHost,
   createInMemoryEngineBlobStore,
 } from "./coLocatedRustEngineWorker";
-import type { CoLocatedSqliteDatabase } from "./coLocatedStorageBridge";
-import type { CoLocatedEngineOpenOptions } from "./protocol";
+import type {
+  CoLocatedDatabaseBackend,
+  CoLocatedEngineOpenOptions,
+  CoLocatedSqliteDatabase,
+} from "./protocol";
 
 const ENGINE_WASM_PATH = resolve(
   import.meta.dir,
@@ -75,22 +77,18 @@ class TestRustChannelEndpoint implements CoLocatedRustBroadcastChannel {
 
   addEventListener(
     _type: "message",
-    listener: (event: MessageEvent<unknown>) => void,
+    listener: (e: MessageEvent<unknown>) => void,
   ): void {
     this.messageListeners.add(listener);
   }
-
   removeEventListener(
     _type: "message",
-    listener: (event: MessageEvent<unknown>) => void,
+    listener: (e: MessageEvent<unknown>) => void,
   ): void {
     this.messageListeners.delete(listener);
   }
-
   postMessage(message: CoLocatedRustCrossTabMessage): void {
-    if (!this.closed) {
-      this.hub.broadcast(this.name, this, message);
-    }
+    if (!this.closed) this.hub.broadcast(this.name, this, message);
   }
 
   deliver(message: CoLocatedRustCrossTabMessage): void {

@@ -201,7 +201,7 @@ describe("OpfsSahPoolBlobStore (synchronous OPFS SyncAccessHandle pack store)", 
     const validLen = pack0.data.byteLength;
     const torn = new Uint8Array(validLen + 19);
     torn.set(pack0.data);
-    torn.set([0x54, 0x4c, 0x42, 0x50, 1, 0, 0, 0, 10, 0, 0, 0, 99], validLen);
+    torn.set([0x54, 0x4c, 0x42, 0x32, 1, 0, 0, 0, 10, 0, 0, 0, 99], validLen);
     pack0.data = torn;
 
     // Reopen MUST truncate torn tail and preserve every committed record intact.
@@ -247,9 +247,9 @@ describe("OpfsSahPoolBlobStore (synchronous OPFS SyncAccessHandle pack store)", 
       store.writeBlob("hot-key", new Uint8Array(40).fill(i + 1));
     }
     // Compaction flipped active slot to 1 and truncated old pack 0 to 0 bytes.
-    expect(active.data[0]).toBe(1);
+    expect(active.data[4]).toBe(1);
     expect(pack0.data.byteLength).toBe(0);
-    expect(pack1.data.byteLength).toBeLessThan(100);
+    expect(pack1.data.byteLength).toBeLessThan(120);
     expect(store.readBlob("hot-key")).toEqual(new Uint8Array(40).fill(6));
     store.close();
 
@@ -288,7 +288,7 @@ describe("OpfsSahPoolBlobStore (synchronous OPFS SyncAccessHandle pack store)", 
     // Second write triggers maybeCompact() which fails on pack1 quota, but writeBlob MUST succeed.
     store.writeBlob("k", new Uint8Array(40).fill(2));
     expect(store.readBlob("k")).toEqual(new Uint8Array(40).fill(2));
-    expect(active.data.byteLength === 0 || active.data[0] === 0).toBe(true);
+    expect(active.data.byteLength === 0 || active.data[4] === 0).toBe(true);
     expect(pack1.data.byteLength).toBe(0);
     store.close();
   });
@@ -331,5 +331,153 @@ describe("OpfsSahPoolBlobStore (synchronous OPFS SyncAccessHandle pack store)", 
 
     // Deleting an already-deleted scope is idempotent.
     await deleteOpfsSahPoolBlobStore("a/b", { getRootDirectory });
+  });
+
+  test("CRC-32 catches version, header, and body corruption while recovering zero and truncated tails", () => {
+    const active = new MemorySyncFile();
+    const pack0 = new MemorySyncFile();
+    const pack1 = new MemorySyncFile();
+
+    const store = createOpfsSahPoolBlobPack("scope-crc", {
+      active: active.createHandle(),
+      pack0: pack0.createHandle(),
+      pack1: pack1.createHandle(),
+    });
+    store.writeBlob("k-1", new Uint8Array([10, 20, 30, 40]));
+    store.writeBlob("k-2", new Uint8Array([50, 60, 70, 80]));
+    store.close();
+
+    const cleanSnapshot = pack0.data.slice();
+
+    // 1) OS zero-filled tail at EOF is truncated cleanly.
+    const zeroTail = new Uint8Array(cleanSnapshot.byteLength + 32);
+    zeroTail.set(cleanSnapshot);
+    pack0.data = zeroTail;
+    const recoveredZero = createOpfsSahPoolBlobPack("scope-crc", {
+      active: active.createHandle(),
+      pack0: pack0.createHandle(),
+      pack1: pack1.createHandle(),
+    });
+    expect(pack0.data.byteLength).toBe(cleanSnapshot.byteLength);
+    expect(recoveredZero.readBlob("k-2")).toEqual(
+      new Uint8Array([50, 60, 70, 80]),
+    );
+    recoveredZero.close();
+
+    // 2) Authentic v2 record truncated mid-body at EOF is treated as torn tail and truncated cleanly.
+    const extraActive = new MemorySyncFile();
+    const extraPack0 = new MemorySyncFile();
+    const extraPack1 = new MemorySyncFile();
+    const extraStore = createOpfsSahPoolBlobPack("scope-torn-body", {
+      active: extraActive.createHandle(),
+      pack0: extraPack0.createHandle(),
+      pack1: extraPack1.createHandle(),
+    });
+    extraStore.writeBlob("k-torn", new Uint8Array(64).fill(9));
+    extraStore.close();
+    const tornBodyFrame = extraPack0.data.subarray(0, 40);
+    const truncated = new Uint8Array(
+      cleanSnapshot.byteLength + tornBodyFrame.byteLength,
+    );
+    truncated.set(cleanSnapshot);
+    truncated.set(tornBodyFrame, cleanSnapshot.byteLength);
+    pack0.data = truncated;
+    const recoveredTrunc = createOpfsSahPoolBlobPack("scope-crc", {
+      active: active.createHandle(),
+      pack0: pack0.createHandle(),
+      pack1: pack1.createHandle(),
+    });
+    expect(pack0.data.byteLength).toBe(cleanSnapshot.byteLength);
+    recoveredTrunc.close();
+
+    // 2b) Mid-file bit-flip in valLen inflating recordSize past EOF fails closed (NEVER truncates k-2).
+    const inflatedValLen = cleanSnapshot.slice();
+    inflatedValLen[11] = (inflatedValLen[11] ?? 0) ^ 0x40;
+    pack0.data = inflatedValLen;
+    const ivA = active.createHandle();
+    const iv0 = pack0.createHandle();
+    const iv1 = pack1.createHandle();
+    expect(() =>
+      createOpfsSahPoolBlobPack("scope-crc", {
+        active: ivA,
+        pack0: iv0,
+        pack1: iv1,
+      }),
+    ).toThrow(/header CRC-32 checksum mismatch/i);
+    ivA.close();
+    iv0.close();
+    iv1.close();
+    expect(pack0.data.byteLength).toBe(inflatedValLen.byteLength);
+
+    // 3) Legacy v1 TLBP header fails closed with explicit format-version error.
+    const legacyV1 = cleanSnapshot.slice();
+    legacyV1[3] = 0x50; // "TLBP"
+    pack0.data = legacyV1;
+    const v1A = active.createHandle();
+    const v10 = pack0.createHandle();
+    const v11 = pack1.createHandle();
+    expect(() =>
+      createOpfsSahPoolBlobPack("scope-crc", {
+        active: v1A,
+        pack0: v10,
+        pack1: v11,
+      }),
+    ).toThrow(/unsupported OPFS blob pack format version/i);
+    v1A.close();
+    v10.close();
+    v11.close();
+
+    // 4) Mid-file header/key bit-flip fails closed on open (header CRC-32) without truncating.
+    const corruptedHeader = cleanSnapshot.slice();
+    corruptedHeader[21] = (corruptedHeader[21] ?? 0) ^ 0xff; // flip key byte in record #1
+    pack0.data = corruptedHeader;
+    const mA = active.createHandle();
+    const m0 = pack0.createHandle();
+    const m1 = pack1.createHandle();
+    expect(() =>
+      createOpfsSahPoolBlobPack("scope-crc", {
+        active: mA,
+        pack0: m0,
+        pack1: m1,
+      }),
+    ).toThrow(/header CRC-32 checksum mismatch/i);
+    mA.close();
+    m0.close();
+    m1.close();
+    expect(pack0.data.byteLength).toBe(corruptedHeader.byteLength);
+
+    // 5) Body bit-flip passes O(metadata) open, then fails closed on readBlob and compact().
+    const corruptedBody = cleanSnapshot.slice();
+    const bodyIdx = corruptedBody.byteLength - 6;
+    corruptedBody[bodyIdx] = (corruptedBody[bodyIdx] ?? 0) ^ 0xff;
+    pack0.data = corruptedBody;
+    const bodyStore = createOpfsSahPoolBlobPack("scope-crc", {
+      active: active.createHandle(),
+      pack0: pack0.createHandle(),
+      pack1: pack1.createHandle(),
+    });
+    expect(() => bodyStore.readBlob("k-2")).toThrow(
+      /body CRC-32 checksum mismatch/i,
+    );
+    expect(() => bodyStore.compact()).toThrow(/body CRC-32 checksum mismatch/i);
+    bodyStore.close();
+
+    // 6) Short read during scan fails closed instead of silently truncating valid records.
+    pack0.data = cleanSnapshot.slice();
+    pack0.shortReadNext = true;
+    const sA = active.createHandle();
+    const s0 = pack0.createHandle();
+    const s1 = pack1.createHandle();
+    expect(() =>
+      createOpfsSahPoolBlobPack("scope-crc", {
+        active: sA,
+        pack0: s0,
+        pack1: s1,
+      }),
+    ).toThrow(/short read/i);
+    sA.close();
+    s0.close();
+    s1.close();
+    expect(pack0.data.byteLength).toBe(cleanSnapshot.byteLength);
   });
 });

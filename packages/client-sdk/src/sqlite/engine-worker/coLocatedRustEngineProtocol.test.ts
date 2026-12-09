@@ -95,6 +95,7 @@ describe("coLocatedRustEngineProtocol request validation", () => {
       { containerId: "c1", id: 205, method: "syncNow" },
       { id: 21, method: "syncStatus" },
       { id: 22, method: "syncLogout" },
+      { id: 23, method: "deleteBlob", storageKey: "blob-1" },
     ];
     for (const sample of validSamples) {
       expect(isCoLocatedRustEngineRequest(sample)).toBe(true);
@@ -144,6 +145,9 @@ describe("coLocatedRustEngineProtocol request validation", () => {
       },
       { id: 2, method: "readDocument" },
       { id: 3, method: "writeBlob", storageKey: "k" },
+      { id: 3, method: "deleteBlob" },
+      { id: 3, method: "deleteBlob", storageKey: "" },
+      { id: 3, method: "deleteBlob", storageKey: 42 },
       { id: 4, limit: "25", method: "searchDocuments", query: "hello" },
       { id: 4, limit: -1, method: "searchDocuments", query: "hello" },
       { id: 4, limit: 1.5, method: "searchDocuments", query: "hello" },

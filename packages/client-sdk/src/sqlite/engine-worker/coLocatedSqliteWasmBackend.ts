@@ -3,11 +3,11 @@ import {
   deleteDatabase,
   initDatabase,
 } from "@tearleads/sqlite-worker/load-sqlite3";
-import type { CoLocatedDatabaseBackend } from "./coLocatedEngineWorker";
 import type {
+  CoLocatedDatabaseBackend,
   CoLocatedSqliteDatabase,
   CoLocatedSqliteStatement,
-} from "./coLocatedStorageBridge";
+} from "./protocol";
 
 type SqliteWasmDb = Awaited<ReturnType<typeof initDatabase>>;
 

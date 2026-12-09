@@ -32,6 +32,11 @@ export {
   createBlobByteSource,
   readBlobByteSource,
 } from "../../data/blobs/blobContracts";
+export {
+  type CoLocatedRustBlobExecutor,
+  type CreateCoLocatedRustBlobStoreOptions,
+  createCoLocatedRustBlobStore,
+} from "../../data/blobs/coLocatedRustBlobStore";
 export { createBlobStore } from "../../data/blobs/createBlobStore";
 export type {
   BlobChunkAeadCipher,

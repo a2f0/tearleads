@@ -1,6 +1,8 @@
+import { createCoLocatedRustBlobStore } from "@tearleads/client-sdk";
 import {
   type CoLocatedRustEngineCommand,
-  createCoLocatedRustEngineCoordinator,
+  type CoLocatedRustLeaderChangeEvent,
+  createBrowserRustEngineCoordinator,
   deriveOpfsBlobScopeDirName,
   OPFS_BLOB_STORE_ROOT_DIR,
 } from "@tearleads/client-sdk/sqlite";
@@ -13,12 +15,15 @@ const tabId = params.get("tab") ?? crypto.randomUUID();
 const runtimePeerSeed = params.get("peer") ?? "e2e-stable-peer-seed";
 
 const invalidations: string[][] = [];
+const leaderChanges: CoLocatedRustLeaderChangeEvent[] = [];
 const states: string[] = [];
 
-const coordinator = createCoLocatedRustEngineCoordinator({
-  createWorker: () => new Worker("/engine-worker.js", { type: "module" }),
+const coordinator = createBrowserRustEngineCoordinator({
   onInvalidateSlices(sliceKeys) {
     invalidations.push([...sliceKeys]);
+  },
+  onLeaderChange(event) {
+    leaderChanges.push(event);
   },
   onStateChange(next) {
     states.push(next.status);
@@ -37,6 +42,10 @@ const coordinator = createCoLocatedRustEngineCoordinator({
     scopeKey,
   },
   tabId,
+});
+
+const blobStore = createCoLocatedRustBlobStore(coordinator, {
+  namespace: "e2e-attachments",
 });
 
 async function inspectRawOpfsBlobPack(targetScope: string): Promise<{
@@ -74,11 +83,26 @@ async function inspectRawOpfsBlobPack(targetScope: string): Promise<{
 }
 
 const fixtureApi = {
+  blobDelete: (storageKey: string) => blobStore.deleteBytes(storageKey),
+  blobReadRange: async (
+    storageKey: string,
+    offset: number,
+    byteLength: number,
+  ): Promise<string | null> => {
+    const source = await blobStore.openByteSource(storageKey);
+    if (!source) {
+      return null;
+    }
+    return new TextDecoder().decode(await source.read(offset, byteLength));
+  },
+  blobWriteText: (storageKey: string, text: string) =>
+    blobStore.writeBytes(storageKey, new TextEncoder().encode(text)),
   close: () => coordinator.close(),
   deleteDatabase: () => coordinator.deleteDatabase(),
   execute: (command: CoLocatedRustEngineCommand) =>
     coordinator.execute(command),
   getInvalidations: () => invalidations.map((entry) => [...entry]),
+  getLeaderChanges: () => [...leaderChanges],
   getState: () => coordinator.getState(),
   getStates: () => [...states],
   inspectRawOpfsBlobPack,

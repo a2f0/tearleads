@@ -146,6 +146,22 @@ pub(crate) fn cmd_read_blob<H: EngineHostCallbacks>(
     }))
 }
 
+pub(crate) fn cmd_delete_blob<H: EngineHostCallbacks>(
+    host: &H,
+    state: &WasmEngineState,
+    params: &Value,
+) -> Result<Value, (&'static str, String)> {
+    let storage_key = req_str(params, "storageKey")?;
+    let mut blobs = state.open_encrypted_blob_store(host, params)?;
+    blobs
+        .delete_blob(storage_key)
+        .map_err(|e| ("blob_error", e.to_string()))?;
+    Ok(json!({
+        "storageKey": storage_key,
+        "deleted": true,
+    }))
+}
+
 pub(crate) fn cmd_export_backup<H: EngineHostCallbacks>(
     host: &H,
     state: &WasmEngineState,

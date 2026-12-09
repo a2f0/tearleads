@@ -55,6 +55,7 @@ export type EngineWorkerLeaderEvent =
   | { readonly type: "DATABASE_DELETED"; readonly leaderEpoch: number }
   | { readonly type: "LEADER_LOST" }
   | { readonly type: "WORKER_FAILED"; readonly reason: string }
+  | { readonly type: "SCOPE_CONFLICT"; readonly reason: string }
   | { readonly type: "BEGIN_CLOSE" }
   | { readonly type: "CLOSE" };
 
@@ -355,6 +356,23 @@ export function transitionEngineWorkerLeader(
         },
       };
     }
+    case "SCOPE_CONFLICT":
+      if (state.status !== "electing" && state.status !== "follower") {
+        return noop(state);
+      }
+      return {
+        effects: [
+          { type: "CANCEL_RETRY" },
+          { type: "RELEASE_LEADER_LOCK" },
+          { reason: event.reason, type: "FAIL_PENDING_COMMANDS" },
+        ],
+        state: {
+          epoch: state.epoch,
+          reason: event.reason,
+          retryAttempt: 0,
+          status: "failed",
+        },
+      };
     case "BEGIN_CLOSE":
       return onBeginClose(state);
     case "CLOSE":

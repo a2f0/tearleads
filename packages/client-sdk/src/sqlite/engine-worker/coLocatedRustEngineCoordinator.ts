@@ -1,8 +1,18 @@
 import type { EngineWasmSyncStatus } from "@tearleads/core/engine-wasm";
 import {
-  type CoLocatedRustBroadcastChannel,
+  type CoLocatedRustEngineCoordinator,
+  type CoLocatedRustLeaderRef,
+  type CreateCoLocatedRustEngineCoordinatorOptions,
+  computeRustRetryDelayMs,
+  DEFAULT_RUST_COMMAND_TIMEOUT_MS,
+  DEFAULT_RUST_RETRY_BASE_DELAY_MS,
+  hasRustLeaderChanged,
+} from "./coLocatedRustCoordinatorTypes";
+import {
   CoLocatedRustCommandQueue,
   CoLocatedRustCrossTabChannel,
+  defaultRustChannelName,
+  defaultRustLockName,
   describeRustCoordinatorError,
   dirtySlicesForRustCommand,
   resolveDefaultRustChannel,
@@ -10,7 +20,6 @@ import {
 } from "./coLocatedRustCrossTab";
 import type { CoLocatedRustEngineResultPayload } from "./coLocatedRustEngineProtocol";
 import {
-  type CoLocatedRustDedicatedWorker,
   type CoLocatedRustEngineCommand,
   CoLocatedRustWorkerClient,
 } from "./coLocatedRustWorkerClient";
@@ -21,12 +30,13 @@ import {
   INITIAL_ENGINE_WORKER_LEADER_STATE,
   transitionEngineWorkerLeader,
 } from "./engineWorkerLeaderMachine";
-import {
-  type CoLocatedEngineOpenOptions,
-  type CoLocatedLockManager,
-  resolveDefaultLocks,
-} from "./protocol";
+import { type CoLocatedLockManager, resolveDefaultLocks } from "./protocol";
 
+export type {
+  CoLocatedRustEngineCoordinator,
+  CoLocatedRustLeaderChangeEvent,
+  CreateCoLocatedRustEngineCoordinatorOptions,
+} from "./coLocatedRustCoordinatorTypes";
 export type {
   CoLocatedRustBroadcastChannel,
   CoLocatedRustCrossTabMessage,
@@ -34,41 +44,8 @@ export type {
 export type {
   CoLocatedRustDedicatedWorker,
   CoLocatedRustEngineCommand,
+  CoLocatedRustWorkerClientStatus,
 } from "./coLocatedRustWorkerClient";
-
-const DEFAULT_COMMAND_TIMEOUT_MS = 15_000;
-const DEFAULT_RETRY_BASE_DELAY_MS = 250;
-const MAX_RETRY_DELAY_MS = 4_000;
-
-export interface CreateCoLocatedRustEngineCoordinatorOptions {
-  readonly openOptions: CoLocatedEngineOpenOptions;
-  readonly createWorker: () => CoLocatedRustDedicatedWorker;
-  readonly tabId?: string;
-  readonly channelName?: string;
-  readonly lockName?: string;
-  readonly commandTimeoutMs?: number;
-  readonly retryBaseDelayMs?: number;
-  readonly locks?: CoLocatedLockManager;
-  readonly createBroadcastChannel?: (
-    name: string,
-  ) => CoLocatedRustBroadcastChannel;
-  readonly onStateChange?: (state: EngineWorkerLeaderState) => void;
-  readonly onInvalidateSlices?: (sliceKeys: ReadonlyArray<string>) => void;
-  readonly onSyncStatus?: (status: EngineWasmSyncStatus) => void;
-  readonly onSyncError?: (message: string) => void;
-}
-
-export interface CoLocatedRustEngineCoordinator {
-  readonly tabId: string;
-  start(): void;
-  retry(): void;
-  getState(): EngineWorkerLeaderState;
-  execute(
-    command: CoLocatedRustEngineCommand,
-  ): Promise<CoLocatedRustEngineResultPayload>;
-  deleteDatabase(): Promise<void>;
-  close(): Promise<void>;
-}
 
 class CoLocatedRustEngineCoordinatorImpl
   implements CoLocatedRustEngineCoordinator
@@ -83,6 +60,7 @@ class CoLocatedRustEngineCoordinatorImpl
   private readonly queue: CoLocatedRustCommandQueue;
 
   private state: EngineWorkerLeaderState = INITIAL_ENGINE_WORKER_LEADER_STATE;
+  private lastKnownLeader: CoLocatedRustLeaderRef | null = null;
   private releaseLock: (() => void) | null = null;
   private closePromise: Promise<void> | null = null;
   private retryTimerId: ReturnType<typeof setTimeout> | null = null;
@@ -93,15 +71,13 @@ class CoLocatedRustEngineCoordinatorImpl
     validateRustCoordinatorOpenOptions(options.openOptions);
     this.tabId = options.tabId ?? crypto.randomUUID();
     const channelName =
-      options.channelName ??
-      `tearleads-rust-engine:${options.openOptions.dbName}`;
+      options.channelName ?? defaultRustChannelName(options.openOptions);
     this.lockName =
-      options.lockName ??
-      `tearleads-rust-engine-lock:${options.openOptions.dbName}`;
+      options.lockName ?? defaultRustLockName(options.openOptions);
     this.commandTimeoutMs =
-      options.commandTimeoutMs ?? DEFAULT_COMMAND_TIMEOUT_MS;
+      options.commandTimeoutMs ?? DEFAULT_RUST_COMMAND_TIMEOUT_MS;
     this.retryBaseDelayMs =
-      options.retryBaseDelayMs ?? DEFAULT_RETRY_BASE_DELAY_MS;
+      options.retryBaseDelayMs ?? DEFAULT_RUST_RETRY_BASE_DELAY_MS;
     this.locks = options.locks ?? resolveDefaultLocks();
     this.queue = new CoLocatedRustCommandQueue(this.commandTimeoutMs);
     this.workerClient = new CoLocatedRustWorkerClient(
@@ -134,7 +110,8 @@ class CoLocatedRustEngineCoordinatorImpl
         onLeaderClosing: (leaderId, epoch) =>
           this.onLeaderClosing(leaderId, epoch),
         onLeaderPing: () => this.onLeaderPing(),
-        onLeaderReady: (leaderId, epoch) => this.onLeaderReady(leaderId, epoch),
+        onLeaderReady: (leaderId, epoch, scopeKey) =>
+          this.onLeaderReady(leaderId, epoch, scopeKey),
         onSyncStatus: (_leaderId, epoch, status) =>
           this.onRemoteSyncStatus(epoch, status),
       },
@@ -196,6 +173,7 @@ class CoLocatedRustEngineCoordinatorImpl
     }
     const deleteEpoch = this.state.epoch;
     await this.workerClient.deleteDatabase();
+    this.lastKnownLeader = null;
     this.dispatchEvent({ leaderEpoch: deleteEpoch, type: "DATABASE_DELETED" });
     this.crossTab.post({
       epoch: deleteEpoch,
@@ -206,23 +184,15 @@ class CoLocatedRustEngineCoordinatorImpl
   }
 
   close(): Promise<void> {
-    if (this.closePromise) {
-      return this.closePromise;
-    }
-    this.closePromise = this.performClose();
+    this.closePromise ??= this.performClose();
     return this.closePromise;
   }
 
   private async performClose(): Promise<void> {
-    if (this.state.status === "closed") {
-      return;
-    }
-    const wasLeader = this.state.status === "leader";
-    if (wasLeader) {
+    if (this.state.status === "closed") return;
+    if (this.state.status === "leader") {
       this.dispatchEvent({ type: "BEGIN_CLOSE" });
-      if (this.workerClient.hasWorker()) {
-        await this.workerClient.stop(false);
-      }
+      if (this.workerClient.hasWorker()) await this.workerClient.stop(false);
     }
     this.dispatchEvent({ type: "CLOSE" });
     this.crossTab.close();
@@ -240,9 +210,7 @@ class CoLocatedRustEngineCoordinatorImpl
   }
 
   private broadcastAndEmitInvalidation(sliceKeys: ReadonlyArray<string>): void {
-    if (sliceKeys.length === 0) {
-      return;
-    }
+    if (sliceKeys.length === 0) return;
     this.options.onInvalidateSlices?.(sliceKeys);
     if (this.state.status === "leader") {
       this.crossTab.post({
@@ -281,18 +249,39 @@ class CoLocatedRustEngineCoordinatorImpl
       this.crossTab.post({
         epoch: this.state.epoch,
         leaderId: this.tabId,
+        scopeKey: this.options.openOptions.scopeKey,
         type: "leader-ready",
       });
     }
   }
 
-  private onLeaderReady(leaderId: string, leaderEpoch: number): void {
+  private onLeaderReady(
+    leaderId: string,
+    leaderEpoch: number,
+    scopeKey: string,
+  ): void {
+    if (scopeKey !== this.options.openOptions.scopeKey) {
+      this.dispatchEvent({
+        reason: `Database "${this.options.openOptions.dbName}" is already open under a different scopeKey.`,
+        type: "SCOPE_CONFLICT",
+      });
+      return;
+    }
+    const previousLeader = this.lastKnownLeader;
     this.dispatchEvent({
       latestRevision: 0,
       leaderEpoch,
       leaderId,
       type: "LEADER_ANNOUNCED",
     });
+    if (
+      this.state.status === "follower" &&
+      this.state.leaderId === leaderId &&
+      (previousLeader === null ||
+        hasRustLeaderChanged(previousLeader, leaderId, leaderEpoch))
+    ) {
+      this.emitLeaderChange("follower", leaderEpoch, leaderId);
+    }
     this.flushQueued();
   }
 
@@ -306,31 +295,33 @@ class CoLocatedRustEngineCoordinatorImpl
     }
   }
 
+  private isStaleFollowerEpoch(epoch: number): boolean {
+    return this.state.status === "follower" && epoch < this.state.leaderEpoch;
+  }
+
   private onRemoteInvalidation(
     epoch: number,
     sliceKeys: ReadonlyArray<string>,
   ): void {
-    if (this.state.status === "follower" && epoch < this.state.leaderEpoch) {
-      return;
+    if (!this.isStaleFollowerEpoch(epoch)) {
+      this.options.onInvalidateSlices?.(sliceKeys);
     }
-    this.options.onInvalidateSlices?.(sliceKeys);
   }
 
   private onRemoteSyncStatus(
     epoch: number,
     status: EngineWasmSyncStatus,
   ): void {
-    if (this.state.status === "follower" && epoch < this.state.leaderEpoch) {
-      return;
+    if (!this.isStaleFollowerEpoch(epoch)) {
+      this.options.onSyncStatus?.(status);
     }
-    this.options.onSyncStatus?.(status);
   }
 
   private onDatabaseDeleted(epoch: number): void {
-    if (this.state.status === "follower" && epoch < this.state.leaderEpoch) {
-      return;
+    if (!this.isStaleFollowerEpoch(epoch)) {
+      this.lastKnownLeader = null;
+      this.dispatchEvent({ leaderEpoch: epoch, type: "DATABASE_DELETED" });
     }
-    this.dispatchEvent({ leaderEpoch: epoch, type: "DATABASE_DELETED" });
   }
 
   private onForwardedCommand(
@@ -338,28 +329,24 @@ class CoLocatedRustEngineCoordinatorImpl
     senderId: string,
     command: CoLocatedRustEngineCommand,
   ): void {
-    if (this.state.status !== "leader") {
-      return;
-    }
+    if (this.state.status !== "leader") return;
     void this.executeOnLeader(command).then(
-      (payload) => {
+      (payload) =>
         this.crossTab.post({
           ok: true,
           payload,
           requestId,
           targetId: senderId,
           type: "reply",
-        });
-      },
-      (error: unknown) => {
+        }),
+      (error: unknown) =>
         this.crossTab.post({
           error: describeRustCoordinatorError(error),
           ok: false,
           requestId,
           targetId: senderId,
           type: "reply",
-        });
-      },
+        }),
     );
   }
 
@@ -430,8 +417,10 @@ class CoLocatedRustEngineCoordinatorImpl
         this.crossTab.post({
           epoch,
           leaderId: this.tabId,
+          scopeKey: this.options.openOptions.scopeKey,
           type: "leader-ready",
         });
+        this.emitLeaderChange("leader", epoch, this.tabId);
         this.flushQueued();
       });
     } catch (error: unknown) {
@@ -446,22 +435,39 @@ class CoLocatedRustEngineCoordinatorImpl
 
   private scheduleRetry(epoch: number, attempt: number): void {
     this.cancelRetry();
-    const delayMs = Math.min(
-      this.retryBaseDelayMs * 2 ** Math.max(0, attempt - 1),
-      MAX_RETRY_DELAY_MS,
+    this.retryTimerId = setTimeout(
+      () => {
+        this.retryTimerId = null;
+        if (this.state.status === "failed" && this.state.epoch === epoch) {
+          this.retry();
+        }
+      },
+      computeRustRetryDelayMs(this.retryBaseDelayMs, attempt),
     );
-    this.retryTimerId = setTimeout(() => {
-      this.retryTimerId = null;
-      if (this.state.status === "failed" && this.state.epoch === epoch) {
-        this.retry();
-      }
-    }, delayMs);
   }
 
   private cancelRetry(): void {
     if (this.retryTimerId !== null) {
       clearTimeout(this.retryTimerId);
       this.retryTimerId = null;
+    }
+  }
+
+  private emitLeaderChange(
+    role: "leader" | "follower",
+    epoch: number,
+    leaderId: string,
+  ): void {
+    const isFailover = hasRustLeaderChanged(
+      this.lastKnownLeader,
+      leaderId,
+      epoch,
+    );
+    this.lastKnownLeader = { epoch, leaderId };
+    try {
+      this.options.onLeaderChange?.({ epoch, isFailover, leaderId, role });
+    } catch {
+      // Host callbacks must not break coordinator state transitions.
     }
   }
 
@@ -479,14 +485,8 @@ class CoLocatedRustEngineCoordinatorImpl
 }
 
 /**
- * Multi-tab coordinator for the co-located Rust engine Dedicated Worker
- * (`/engine-worker.js`).
- *
- * Uses one exclusive Web Lock so only the leader tab spawns the Dedicated
- * Worker and holds `opfs-sahpool` SQLite + `FileSystemSyncAccessHandle` blob
- * pack handles. Follower tabs forward coarse Rust engine commands over
- * `BroadcastChannel`, receive `invalidateSlices` and `syncStatus` updates, and
- * seamlessly promote to leader when the leader tab closes or crashes.
+ * Multi-tab Web Locks + `BroadcastChannel` coordinator for `/engine-worker.js`,
+ * ensuring one leader tab holds OPFS SQLite + blob pack handles per `dbName`.
  */
 export function createCoLocatedRustEngineCoordinator(
   options: CreateCoLocatedRustEngineCoordinatorOptions,

@@ -92,26 +92,18 @@ export {
   type StoragePersistencePolicy,
 } from "../data/sqlite/storagePersistence";
 export {
-  type CoLocatedBroadcastChannel,
-  type CoLocatedDedicatedWorker,
-  type CoLocatedEngineCoordinator,
-  type CoLocatedLockManager,
-  type CreateCoLocatedEngineCoordinatorOptions,
-  createCoLocatedEngineCoordinator,
-} from "./engine-worker/coLocatedEngineCoordinator";
-export {
-  type CoLocatedDatabaseBackend,
-  type CoLocatedEngineWorkerHost,
-  type CoLocatedWorkerScope,
-  type CreateCoLocatedEngineWorkerHostOptions,
-  createCoLocatedEngineWorkerHost,
-} from "./engine-worker/coLocatedEngineWorker";
+  type CreateBrowserRustEngineCoordinatorOptions,
+  createBrowserRustEngineCoordinator,
+  DEFAULT_RUST_ENGINE_WORKER_URL,
+} from "./engine-worker/browserRustEngineCoordinator";
 export {
   type CoLocatedRustBroadcastChannel,
   type CoLocatedRustCrossTabMessage,
   type CoLocatedRustDedicatedWorker,
   type CoLocatedRustEngineCommand,
   type CoLocatedRustEngineCoordinator,
+  type CoLocatedRustLeaderChangeEvent,
+  type CoLocatedRustWorkerClientStatus,
   type CreateCoLocatedRustEngineCoordinatorOptions,
   createCoLocatedRustEngineCoordinator,
 } from "./engine-worker/coLocatedRustEngineCoordinator";
@@ -140,10 +132,6 @@ export {
   createCoLocatedRustEngineWorkerHost,
   createInMemoryEngineBlobStore,
 } from "./engine-worker/coLocatedRustEngineWorker";
-export type {
-  CoLocatedSqliteDatabase,
-  CoLocatedSqliteStatement,
-} from "./engine-worker/coLocatedStorageBridge";
 export {
   type EngineWorkerLeaderEffect,
   type EngineWorkerLeaderEvent,
@@ -166,12 +154,9 @@ export {
   type SyncAccessHandleLike,
 } from "./engine-worker/opfsSahPoolBlobStore";
 export type {
-  CoLocatedCheckpointEntry,
-  CoLocatedCheckpointsSnapshot,
-  CoLocatedCommandResult,
-  CoLocatedCrossTabMessage,
-  CoLocatedDomainCommand,
+  CoLocatedDatabaseBackend,
   CoLocatedEngineOpenOptions,
-  CoLocatedWorkerRequest,
-  CoLocatedWorkerResponse,
+  CoLocatedLockManager,
+  CoLocatedSqliteDatabase,
+  CoLocatedSqliteStatement,
 } from "./engine-worker/protocol";

@@ -1,71 +1,60 @@
-# Co-Located Engine Dedicated Worker (Experimental)
+# Co-Located Rust Engine Dedicated Worker
 
-Experimental Stage 2 host/coordinator primitives for co-locating
-`@tearleads/core` WASM (`ClientStorageSessionService`) and `sqlite3.wasm`
-(`opfs-sahpool` + ChaCha20) inside a single browser Dedicated Worker so
-multi-statement transactions execute synchronously in-worker with zero
-per-statement `postMessage`, zero `await`, zero `TransactionLease`, zero
-COOP/COEP / `SharedArrayBuffer`, and zero WASM host imports. Hosts inject their
-SQLite backend (`CoLocatedDatabaseBackend`) and core transport; Stage 4B wires
-the shipped `app-web` Dedicated Worker entry point.
+Co-locates `tearleads_engine_wasm.wasm` (Loro CRDT, 74-table schema, 26 document
+projectors, FTS5, step-driven sync, encrypted v2 blobs, and `.tbu` v19 backup /
+restore), `sqlite3.wasm` (`opfs-sahpool` + ChaCha20), and synchronous OPFS
+`FileSystemSyncAccessHandle` encrypted dual-pack blob storage inside one browser
+Dedicated Worker per database — with zero per-statement SQL `postMessage`, zero
+`TransactionLease`, zero `SharedWorker`, and zero COOP/COEP / `SharedArrayBuffer`.
 
 ## Modules
 
-- [`protocol.ts`](protocol.ts): coarse command/snapshot messages exchanged across
-  the Dedicated Worker and `BroadcastChannel` boundaries.
-- [`coLocatedStorageBridge.ts`](coLocatedStorageBridge.ts): synchronous in-worker
-  trampoline executing prepared multi-row `batchBindings` and columnar query
-  results against `CoLocatedSqliteDatabase`.
-- [`coLocatedEngineWorker.ts`](coLocatedEngineWorker.ts): worker-side host
-  driving `@tearleads/core` storage sessions over an injected
-  `CoLocatedDatabaseBackend`.
-- [`coLocatedRustEngineProtocol.ts`](coLocatedRustEngineProtocol.ts) &
+- [`protocol.ts`](protocol.ts): shared open options, structural SQLite handle
+  and backend interfaces, and Web Locks resolution.
+- [`coLocatedRustEngineProtocol.ts`](coLocatedRustEngineProtocol.ts),
+  [`coLocatedRustEngineValidators.ts`](coLocatedRustEngineValidators.ts), &
   [`coLocatedRustEngineWorkerMachine.ts`](coLocatedRustEngineWorkerMachine.ts):
-  coarse command/response protocol and explicit `status`-tagged lifecycle state
-  machine for the compiled Rust `tearleads-engine-wasm` Dedicated Worker host.
-- [`coLocatedRustSyncRunner.ts`](coLocatedRustSyncRunner.ts): async `fetch`,
+  coarse command/response protocol, payload validation, and explicit `status`-tagged
+  lifecycle state machine for the Rust engine worker host.
+- [`coLocatedRustSyncRunner.ts`](coLocatedRustSyncRunner.ts) &
+  [`coLocatedRustSyncHttp.ts`](coLocatedRustSyncHttp.ts): async `fetch`,
   `WebSocket`, and timer effect runner driving `tearleads-engine-wasm`'s
   step-driven `WasmSyncRuntime` without blocking local SQLite UI commands.
-- [`coLocatedRustEngineWorker.ts`](coLocatedRustEngineWorker.ts): worker-side
-  host co-locating `@tearleads/core/engine-wasm` (Loro CRDT, 74-table schema,
-  26 projectors, FTS5, step-driven sync, and `.tbu` v19 backup/restore) directly
-  with `sqlite3.wasm` (`opfs-sahpool` + ChaCha20) and synchronous blob storage.
-  `tearleads-engine-wasm` installs the 32-byte blob encryption key once on open
-  (zeroized on `dispose()`) and always wraps `EngineWasmBlobStore` inside
-  Tearleads' v2 chunked AES-256-GCM `EncryptedBlobStore` bound to
-  `(scopeKey, storageKey)` so plaintext attachment bytes never reach durable
-  blob storage. `open` requires explicit `persistence` (`"memory"` or
-  `"opfs-sahpool"`), and persistent opens require an explicit `blobs`
+- [`coLocatedRustEngineWorker.ts`](coLocatedRustEngineWorker.ts) &
+  [`coLocatedRustEngineDispatch.ts`](coLocatedRustEngineDispatch.ts): worker-side
+  host co-locating `@tearleads/core/engine-wasm` directly with `sqlite3.wasm`
+  (`opfs-sahpool` + ChaCha20) and synchronous blob storage. `tearleads-engine-wasm`
+  installs the 32-byte blob encryption key once on open (zeroized on `dispose()`)
+  and wraps `EngineWasmBlobStore` inside Tearleads' v2 chunked AES-256-GCM
+  `EncryptedBlobStore` bound to `(scopeKey, storageKey)` so plaintext bytes never
+  reach durable blob storage. `open` requires explicit `persistence` (`"memory"`
+  or `"opfs-sahpool"`), and persistent opens require an explicit `blobs`
   store/factory, `deleteBlobs` (or a clearable static store), and
-  `runtimePeerSeed`. `deleteBlobs(scopeKey)` also runs for explicit
-  `delete({ options })` targets (after any active database is closed). While
-  `closed` (after `close`) or `failed` (after a WASM trap), the worker retains
-  the last `openOptions` (including the DB key) until `delete`, `dispose()`, or
-  a failed `open` targeting a different database/scope (same-scope failed opens
-  preserve `lastOpenOptions`; cross-scope failed opens clear it so bare `delete`
-  never deletes the wrong database).
-- [`engineWorkerLeaderMachine.ts`](engineWorkerLeaderMachine.ts): explicit
-  `status`-tagged multi-tab leader/follower state machine.
-- [`coLocatedWorkerClient.ts`](coLocatedWorkerClient.ts): leader RPC client for
-  Dedicated Worker boot, command execution, and graceful teardown.
-- [`coLocatedCrossTabChannel.ts`](coLocatedCrossTabChannel.ts): cross-tab
-  `BroadcastChannel` listener and forwarded-command request/reply correlation.
-- [`coLocatedEngineCoordinator.ts`](coLocatedEngineCoordinator.ts): Web Locks +
-  `BroadcastChannel` coordinator guaranteeing one active OPFS worker per origin
-  with automatic follower failover on leader close or crash.
-- [`opfsSahPoolBlobPack.ts`](opfsSahPoolBlobPack.ts) &
+  `runtimePeerSeed`. `deleteBlobs(scopeKey, persistence)` also runs for explicit
+  `delete({ options })` targets (after any active database and blob handles close).
+- [`opfsSahPoolBlobFrame.ts`](opfsSahPoolBlobFrame.ts),
+  [`opfsSahPoolBlobPack.ts`](opfsSahPoolBlobPack.ts), &
   [`opfsSahPoolBlobStore.ts`](opfsSahPoolBlobStore.ts): synchronous, crash-safe
-  dual-pack OPFS `FileSystemSyncAccessHandle` encrypted blob store scoped by
-  SHA-256 `scopeKey` digest, with torn-tail recovery and best-effort atomic
-  compaction.
+  versioned (`TLB2`) dual-pack OPFS `FileSystemSyncAccessHandle` encrypted blob
+  store scoped by SHA-256 `scopeKey` digest, with O(metadata) open-time header
+  CRC-32 verification, read/compaction body CRC-32 verification, torn-tail
+  recovery, fail-closed corruption rejection, and best-effort atomic compaction.
 - [`coLocatedSqliteWasmBackend.ts`](coLocatedSqliteWasmBackend.ts) &
   [`engineWorkerEntrypoint.ts`](engineWorkerEntrypoint.ts): self-contained
   Dedicated Worker bundle entrypoint (`/engine-worker.js`) uniting
   `tearleads_engine_wasm.wasm`, `sqlite3.wasm` (`opfs-sahpool` + ChaCha20),
   synchronous OPFS blob storage, and push event forwarding.
-- [`coLocatedRustWorkerClient.ts`](coLocatedRustWorkerClient.ts),
-  [`coLocatedRustCrossTab.ts`](coLocatedRustCrossTab.ts), &
+- [`engineWorkerLeaderMachine.ts`](engineWorkerLeaderMachine.ts),
+  [`coLocatedRustWorkerClient.ts`](coLocatedRustWorkerClient.ts),
+  [`coLocatedRustCrossTab.ts`](coLocatedRustCrossTab.ts),
+  [`coLocatedRustCoordinatorTypes.ts`](coLocatedRustCoordinatorTypes.ts), &
   [`coLocatedRustEngineCoordinator.ts`](coLocatedRustEngineCoordinator.ts):
-  multi-tab Web Locks + `BroadcastChannel` coordinator wired to the Rust engine
-  command/push-event protocol (rejecting forwarded lifecycle commands at the
-  channel boundary).
+  explicit `status`-tagged multi-tab Web Locks + `BroadcastChannel` coordinator
+  serialized by `dbName` (matching `opfs-sahpool` SQLite isolation) with
+  cross-scope conflict rejection, leader-failover notifications (`onLeaderChange`),
+  and channel-boundary rejection of forged lifecycle commands.
+- [`browserRustEngineCoordinator.ts`](browserRustEngineCoordinator.ts) &
+  [`coLocatedRustBlobStore.ts`](../../data/blobs/coLocatedRustBlobStore.ts):
+  browser entrypoint targeting `/engine-worker.js` and SDK `BlobStore` adapter
+  backed by the worker's synchronous OPFS `FileSystemSyncAccessHandle` dual-pack
+  store.

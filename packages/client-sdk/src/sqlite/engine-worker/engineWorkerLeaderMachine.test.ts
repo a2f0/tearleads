@@ -236,4 +236,71 @@ describe("transitionEngineWorkerLeader", () => {
       transitionEngineWorkerLeader(closedFromClosing.state, { type: "RETRY" }),
     ).toEqual({ effects: [], state: closedFromClosing.state });
   });
+
+  test("handles SCOPE_CONFLICT from electing and follower while ignoring leader, failed, and closed", () => {
+    const conflictEvent = {
+      reason: 'Database "shared" is already open under a different scopeKey.',
+      type: "SCOPE_CONFLICT" as const,
+    };
+
+    const electing = transitionEngineWorkerLeader(
+      INITIAL_ENGINE_WORKER_LEADER_STATE,
+      { type: "START" },
+    ).state;
+    const failedFromElecting = transitionEngineWorkerLeader(
+      electing,
+      conflictEvent,
+    );
+    expect(failedFromElecting.state).toEqual({
+      epoch: 1,
+      reason: conflictEvent.reason,
+      retryAttempt: 0,
+      status: "failed",
+    });
+    expect(failedFromElecting.effects).toEqual([
+      { type: "CANCEL_RETRY" },
+      { type: "RELEASE_LEADER_LOCK" },
+      { reason: conflictEvent.reason, type: "FAIL_PENDING_COMMANDS" },
+    ]);
+
+    const follower = transitionEngineWorkerLeader(electing, {
+      latestRevision: 0,
+      leaderEpoch: 2,
+      leaderId: "other-tab",
+      type: "LEADER_ANNOUNCED",
+    }).state;
+    const failedFromFollower = transitionEngineWorkerLeader(
+      follower,
+      conflictEvent,
+    );
+    expect(failedFromFollower.state).toEqual({
+      epoch: 1,
+      reason: conflictEvent.reason,
+      retryAttempt: 0,
+      status: "failed",
+    });
+    expect(failedFromFollower.effects).toEqual([
+      { type: "CANCEL_RETRY" },
+      { type: "RELEASE_LEADER_LOCK" },
+      { reason: conflictEvent.reason, type: "FAIL_PENDING_COMMANDS" },
+    ]);
+
+    const leader = transitionEngineWorkerLeader(electing, {
+      type: "LOCK_ACQUIRED",
+    }).state;
+    expect(transitionEngineWorkerLeader(leader, conflictEvent)).toEqual({
+      effects: [],
+      state: leader,
+    });
+    expect(
+      transitionEngineWorkerLeader(failedFromElecting.state, conflictEvent),
+    ).toEqual({ effects: [], state: failedFromElecting.state });
+    const closed = transitionEngineWorkerLeader(leader, {
+      type: "CLOSE",
+    }).state;
+    expect(transitionEngineWorkerLeader(closed, conflictEvent)).toEqual({
+      effects: [],
+      state: closed,
+    });
+  });
 });

@@ -2,8 +2,10 @@ import type {
   EngineWasmBlobStore,
   EngineWasmHost,
 } from "@tearleads/core/engine-wasm";
-import type { CoLocatedSqliteDatabase } from "./coLocatedStorageBridge";
-import type { CoLocatedEngineOpenOptions } from "./protocol";
+import type {
+  CoLocatedEngineOpenOptions,
+  CoLocatedSqliteDatabase,
+} from "./protocol";
 
 export interface ClearableEngineBlobStore extends EngineWasmBlobStore {
   clear(): void;
