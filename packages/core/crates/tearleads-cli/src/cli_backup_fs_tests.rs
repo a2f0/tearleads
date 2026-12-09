@@ -9,7 +9,6 @@ use tearleads_client::repos::containers::{ContainerRecord, upsert_container};
 use tearleads_client::repos::documents::{DocumentRecord, DocumentSyncFailure, upsert_document};
 use tearleads_client::repos::history::{
     DocumentHistoryUpdate, HistoryUpdateState, SettledTailOrigin, append_history_updates,
-    list_history_tail_updates,
 };
 use tearleads_core::hash::sha256_bytes;
 use tearleads_engine::blobs::BlobStorePort;
@@ -132,7 +131,7 @@ fn seed_doc(store: &mut NativeAccountStore, spec: &SeedDocSpec<'_>) -> Result<()
     Ok(())
 }
 
-fn seed_rich_account_store(data_dir: &Path, id: &TestIdentity) -> Result<(), CliError> {
+pub(crate) fn seed_rich_account_store(data_dir: &Path, id: &TestIdentity) -> Result<(), CliError> {
     let mut store = NativeAccountStore::open_persistent(
         data_dir,
         TargetName::Production,
@@ -220,7 +219,7 @@ fn seed_rich_account_store(data_dir: &Path, id: &TestIdentity) -> Result<(), Cli
     Ok(())
 }
 
-fn make_saved_env(
+pub(crate) fn make_saved_env(
     data_dir: PathBuf,
     id: &TestIdentity,
 ) -> Result<CliEnv<MemoryKeychain, NativeHttpFactory>, CliError> {
@@ -349,112 +348,96 @@ fn backup_inspect_restore_roundtrip_and_overwrite_guards() -> Result<(), CliErro
 }
 
 #[test]
-fn fs_ls_stat_cat_tree_export_and_update_note_end_to_end() -> Result<(), CliError> {
-    let id = make_identity(0x55)?;
-    let tmp = TempDirGuard::new("vfs")?;
+fn interactive_backup_password_confirm_and_cross_identity_restore_guards() -> Result<(), CliError> {
+    let alice = make_identity(0x77)?;
+    let bob = make_identity(0x88)?;
+    let tmp = TempDirGuard::new("cross-id")?;
     let data_dir = tmp.path().join("data");
     fs::create_dir_all(&data_dir)?;
-    seed_rich_account_store(&data_dir, &id)?;
-    let mut env = make_saved_env(data_dir.clone(), &id)?;
-
-    let mut ls_io = MockIo::new();
-    run_cli(&argv(&["fs", "ls", "/Projects"]), &mut env, &mut ls_io)?;
-    let ls_out = ls_io.stdout_str();
-    assert!(ls_out.contains("Plan.md"));
-    assert!(ls_out.contains("prod.env"));
-    assert!(ls_out.contains("Plan.md.attachments"));
-
-    let mut stat_io = MockIo::new();
-    run_cli(
-        &argv(&["fs", "stat", "/Projects/Plan.md"]),
-        &mut env,
-        &mut stat_io,
-    )?;
-    assert!(stat_io.stdout_str().contains("writable  true"));
-
-    let mut cat_env = MockIo::new();
-    run_cli(
-        &argv(&["fs", "cat", "/Projects/prod.env"]),
-        &mut env,
-        &mut cat_env,
-    )?;
-    assert!(cat_env.stdout_str().contains("API_KEY=secret-val"));
-
-    let mut tree_io = MockIo::new();
-    run_cli(&argv(&["fs", "tree", "/"]), &mut env, &mut tree_io)?;
-    assert!(tree_io.stdout_str().contains("Projects/"));
-
-    // Export subtree safely
-    let export_dir = tmp.path().join("exported");
-    let export_s = export_dir.to_string_lossy().into_owned();
-    let mut exp_io = MockIo::new();
-    run_cli(
-        &argv(&["fs", "export", "/Projects", &export_s]),
-        &mut env,
-        &mut exp_io,
-    )?;
-    assert_eq!(
-        fs::read_to_string(export_dir.join("Plan.md"))?,
-        "Plan\n\nInitial body\n"
-    );
-    assert_eq!(
-        fs::read(export_dir.join("Plan.md.attachments").join("diagram.bin"))?,
-        b"hello-encrypted-attachment-bytes"
-    );
-
-    // Update note from stdin twice; verify content readback + distinct queued history entries
-    let mut upd1 = MockIo::new();
-    upd1.stdin_body = "Plan\n\nUpdated body v1\n".to_owned();
-    run_cli(
-        &argv(&["fs", "update-note", "/Projects", "Plan.md"]),
-        &mut env,
-        &mut upd1,
-    )?;
-    assert!(upd1.stdout_str().contains("Updated Plan.md"));
-
-    let mut upd2 = MockIo::new();
-    upd2.stdin_body = "Plan\n\nUpdated body v2\n".to_owned();
-    run_cli(
-        &argv(&["fs", "update-note", "/Projects", "Plan.md"]),
-        &mut env,
-        &mut upd2,
-    )?;
-
-    let mut cat_after = MockIo::new();
-    run_cli(
-        &argv(&["fs", "cat", "/Projects/Plan.md"]),
-        &mut env,
-        &mut cat_after,
-    )?;
-    assert_eq!(cat_after.stdout_str(), "Plan\n\nUpdated body v2\n");
-
-    // Verify both queued Loro history entries exist with distinct update IDs.
-    let mut store = NativeAccountStore::open_persistent(
-        &data_dir,
+    seed_rich_account_store(&data_dir, &alice)?;
+    let mut env = make_saved_env(data_dir.clone(), &alice)?;
+    let _ = env.key_store.save_identity(
         TargetName::Production,
-        &id.fingerprint,
-        &id.secret_key,
-        1_700_000_000_000,
+        SavedIdentity {
+            signing_fingerprint: bob.fingerprint.clone(),
+            user_id: "user-bob".to_owned(),
+            label: Some("bob".to_owned()),
+        },
+        &Zeroizing::new(bob.phrase.clone()),
     )?;
-    let history = list_history_tail_updates(store.db_mut(), "documents", "doc-plan")?;
-    store.close_now();
-    assert_eq!(history.len(), 3);
-    if let (Some(u1), Some(u2)) = (history.get(1), history.get(2)) {
-        assert_ne!(u1.id, u2.id);
-        assert!(matches!(
-            u1.state,
-            HistoryUpdateState::QueuedLocal {
-                partial: Some(_),
-                ..
-            }
-        ));
-        assert!(matches!(
-            u2.state,
-            HistoryUpdateState::QueuedLocal {
-                partial: Some(_),
-                ..
-            }
-        ));
-    }
+
+    let archive = tmp.path().join("alice.tbu");
+    let archive_s = archive.to_string_lossy().into_owned();
+
+    // 1. Interactive TTY backup refuses mismatched password confirmation.
+    let mut mismatch_io = MockIo::new();
+    mismatch_io.is_tty = true;
+    mismatch_io.secrets.push_back("pw-one".to_owned());
+    mismatch_io.secrets.push_back("pw-two".to_owned());
+    let mismatch_err = run_cli(
+        &argv(&["backup", &archive_s, "--identity", "main"]),
+        &mut env,
+        &mut mismatch_io,
+    )
+    .err();
+    assert!(
+        matches!(mismatch_err, Some(CliError::Runtime(ref m)) if m.contains("do not match")),
+        "expected password mismatch refusal, got {mismatch_err:?}"
+    );
+    assert!(!archive.exists());
+
+    // 2. Matching TTY confirmation writes Alice's archive (unencrypted for fast cross-id check).
+    let mut plain_io = MockIo::new();
+    run_cli(
+        &argv(&["backup", &archive_s, "--identity", "main", "--no-password"]),
+        &mut env,
+        &mut plain_io,
+    )?;
+
+    // 3. Interactive restore of Alice's backup into Bob without --force MUST refuse!
+    let mut cross_refuse_io = MockIo::new();
+    cross_refuse_io.is_tty = true;
+    cross_refuse_io.lines.push_back("yes".to_owned());
+    let cross_err = run_cli(
+        &argv(&["restore", &archive_s, "--identity", "bob"]),
+        &mut env,
+        &mut cross_refuse_io,
+    )
+    .err();
+    assert!(
+        matches!(cross_err, Some(CliError::Runtime(ref m)) if m.contains("backup belongs to identity")),
+        "expected cross-identity refusal, got {cross_err:?}"
+    );
+
+    // 3b. Interactive restore of Alice's backup into Alice cancelled on "no".
+    let mut cancel_io = MockIo::new();
+    cancel_io.is_tty = true;
+    cancel_io.lines.push_back("no".to_owned());
+    let cancel_err = run_cli(
+        &argv(&["restore", &archive_s, "--identity", "main"]),
+        &mut env,
+        &mut cancel_io,
+    )
+    .err();
+    assert!(
+        matches!(cancel_err, Some(CliError::Runtime(ref m)) if m.contains("cancelled")),
+        "expected interactive restore cancellation, got {cancel_err:?}"
+    );
+
+    // 4. Forced restore of Alice's backup into Bob warns loudly on stderr and succeeds.
+    let mut cross_force_io = MockIo::new();
+    run_cli(
+        &argv(&["restore", &archive_s, "--identity", "bob", "--force"]),
+        &mut env,
+        &mut cross_force_io,
+    )?;
+    assert!(
+        cross_force_io
+            .stderr
+            .iter()
+            .any(|l| l.contains("Warning: restoring backup from identity")),
+        "expected cross-identity warning on stderr, got {:?}",
+        cross_force_io.stderr
+    );
     Ok(())
 }

@@ -22,7 +22,7 @@ use crate::args::GlobalOptions;
 use crate::error::CliError;
 use crate::io_ctx::{
     CliEnv, CliIo, HttpPortFactory, format_bytes, open_account_store, printable,
-    resolve_api_origin, resolve_credential,
+    resolve_api_origin, resolve_credential, short_fingerprint,
 };
 
 /// Maximum `.tbu` archive size supported symmetrically by `backup` and `restore`
@@ -74,6 +74,14 @@ pub(crate) fn run_backup<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
                 "backup password cannot be empty (pass --no-password for an unencrypted archive)"
                     .to_owned(),
             ));
+        }
+        if io.stdin_is_terminal() {
+            let confirm = io.read_secret("Confirm backup password: ")?;
+            if *pw != *confirm {
+                return Err(CliError::Runtime(
+                    "backup passwords do not match".to_owned(),
+                ));
+            }
         }
         Some(pw)
     };
@@ -129,7 +137,8 @@ pub(crate) fn run_backup<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
 ///
 /// # Errors
 /// Returns [`CliError`] on symlink refusal, wrong password, tampered archive,
-/// security-anchor/purge conflict refusal, or missing `--force`.
+/// cross-identity refusal without `--force`, security-anchor/purge conflict
+/// refusal, or missing confirmation.
 pub(crate) fn run_restore<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
     env: &CliEnv<K, F>,
     global: &GlobalOptions,
@@ -138,7 +147,7 @@ pub(crate) fn run_restore<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
     force: bool,
     io: &mut I,
 ) -> Result<(), CliError> {
-    if !inspect_only && !force {
+    if !inspect_only && !force && !io.stdin_is_terminal() {
         return Err(CliError::Usage(
             "restore replaces the active identity's local store; pass --force to confirm"
                 .to_owned(),
@@ -155,12 +164,12 @@ pub(crate) fn run_restore<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
     };
 
     let crypto = PureRustBulkCrypto;
+    let (hdr, manifest) = inspect_backup_manifest(
+        &crypto,
+        &archive_bytes,
+        password.as_deref().map(String::as_str),
+    )?;
     if inspect_only {
-        let (hdr, manifest) = inspect_backup_manifest(
-            &crypto,
-            &archive_bytes,
-            password.as_deref().map(String::as_str),
-        )?;
         io.write_stdout_line(&format!("format      {}", manifest.format))?;
         io.write_stdout_line(&format!("version     {}", manifest.version))?;
         io.write_stdout_line(&format!(
@@ -182,6 +191,15 @@ pub(crate) fn run_restore<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
     }
 
     let cred = resolve_credential(env, global, io)?;
+    confirm_restore_overwrite(
+        manifest.source.signing_fingerprint.as_deref(),
+        &cred.derived.signing_fingerprint,
+        hdr.encrypted,
+        global.target.as_str(),
+        force,
+        io,
+    )?;
+
     let mut store = open_account_store(env, global, &cred)?;
     let now_iso = env.clock.now_iso();
     let trust_domain = resolve_api_origin(global).to_owned();
@@ -209,6 +227,51 @@ pub(crate) fn run_restore<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
         result.restored_blob_count,
         result.rebuilt_fts_tables,
     )))?;
+    Ok(())
+}
+
+fn confirm_restore_overwrite<I: CliIo>(
+    backup_fp: Option<&str>,
+    target_fp: &str,
+    encrypted: bool,
+    target_name: &str,
+    force: bool,
+    io: &mut I,
+) -> Result<(), CliError> {
+    let mismatch = backup_fp.is_some_and(|fp| fp != target_fp);
+    if mismatch {
+        let src_short = backup_fp.map_or("unknown", short_fingerprint);
+        let dst_short = short_fingerprint(target_fp);
+        if !force {
+            return Err(CliError::Runtime(format!(
+                "backup belongs to identity {src_short}, not {dst_short}; pass --force to restore it into this identity's local store anyway"
+            )));
+        }
+        io.write_stderr_line(&printable(&format!(
+            "Warning: restoring backup from identity {src_short} into {dst_short} (--force)."
+        )))?;
+    }
+    if backup_fp.is_none() {
+        io.write_stderr_line(
+            "Warning: this backup does not record a source identity fingerprint.",
+        )?;
+    }
+    if !encrypted {
+        io.write_stderr_line(
+            "Warning: this backup is not encrypted. Anyone with the file could read or modify its contents.",
+        )?;
+    }
+    if force {
+        return Ok(());
+    }
+    io.write_stderr_line(&printable(&format!(
+        "This will replace the local database for {target_name} identity {}.",
+        short_fingerprint(target_fp)
+    )))?;
+    let answer = io.read_line("Type yes to replace this identity's local data: ")?;
+    if !answer.trim().eq_ignore_ascii_case("yes") {
+        return Err(CliError::Runtime("restore cancelled".to_owned()));
+    }
     Ok(())
 }
 
@@ -328,8 +391,14 @@ fn write_archive_atomically(dest: &Path, bytes: &[u8], force: bool) -> Result<()
                         direct.mode(0o600);
                     }
                     let mut dest_file = direct.open(dest)?;
-                    dest_file.write_all(bytes)?;
-                    dest_file.sync_all()?;
+                    if let Err(write_err) = dest_file
+                        .write_all(bytes)
+                        .and_then(|()| dest_file.sync_all())
+                    {
+                        drop(dest_file);
+                        let _ = fs::remove_file(dest);
+                        return Err(write_err);
+                    }
                     let _ = fs::remove_file(&temp);
                 }
                 Err(err) => return Err(err),

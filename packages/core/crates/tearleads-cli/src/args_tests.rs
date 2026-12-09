@@ -37,6 +37,11 @@ fn parses_help_and_version_flags() -> Result<(), CliError> {
     assert_eq!(parse_cli_args(&s(&["-V"]))?.command, Command::Version);
     assert_eq!(parse_cli_args(&s(&["version"]))?.command, Command::Version);
     assert_usage_err(&["--version", "whoami"], "--version cannot be combined");
+    assert_usage_err(&["--version", "--force"], "--version cannot be combined");
+    assert_usage_err(&["--force"], "missing command");
+    assert_usage_err(&["--org", "o1"], "missing command");
+    assert_usage_err(&["help", "whoami"], "help accepts at most 0");
+    assert_usage_err(&["help", "--force"], "--force is only supported");
     Ok(())
 }
 

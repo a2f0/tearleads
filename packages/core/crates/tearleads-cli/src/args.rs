@@ -26,6 +26,16 @@ impl FlagValues {
     const fn has(&self, flag: u8) -> bool {
         (self.bits & flag) != 0
     }
+
+    fn has_any_non_meta_flag(&self) -> bool {
+        let non_meta_bits = self.bits & !(FLAG_HELP | FLAG_VERSION);
+        non_meta_bits != 0
+            || self.label.is_some()
+            || self.global.identity.is_some()
+            || self.global.api_url.is_some()
+            || self.global.key_stdin
+            || self.global.org.is_some()
+    }
 }
 
 /// Parses `argv` (excluding `argv[0]`) into a validated [`ParsedCli`].
@@ -34,23 +44,39 @@ impl FlagValues {
 /// Returns [`CliError::Usage`] on unknown flags, missing flag values, invalid
 /// flag combinations, or missing/extra positional arguments.
 pub(crate) fn parse_cli_args(args: &[String]) -> Result<ParsedCli, CliError> {
+    if args.is_empty() {
+        return Ok(ParsedCli {
+            global: GlobalOptions::default(),
+            command: Command::Help,
+        });
+    }
     let parsed = collect_flags_and_positionals(args)?;
-    if parsed.has(FLAG_HELP) || (parsed.positionals.is_empty() && !parsed.has(FLAG_VERSION)) {
+    if parsed.has(FLAG_HELP) {
+        if parsed.has(FLAG_VERSION) {
+            return Err(CliError::Usage(
+                "--help cannot be combined with --version".to_owned(),
+            ));
+        }
         return Ok(ParsedCli {
             global: parsed.global,
             command: Command::Help,
         });
     }
     if parsed.has(FLAG_VERSION) {
-        if !parsed.positionals.is_empty() {
+        if !parsed.positionals.is_empty() || parsed.has_any_non_meta_flag() {
             return Err(CliError::Usage(
-                "--version cannot be combined with a subcommand".to_owned(),
+                "--version cannot be combined with a subcommand or extra flags".to_owned(),
             ));
         }
         return Ok(ParsedCli {
             global: parsed.global,
             command: Command::Version,
         });
+    }
+    if parsed.positionals.is_empty() {
+        return Err(CliError::Usage(
+            "missing command (run `tearleads --help` for usage)".to_owned(),
+        ));
     }
     validate_global_combinations(&parsed.global)?;
     let command = build_command(&parsed)?;
@@ -145,7 +171,10 @@ fn build_command(p: &FlagValues) -> Result<Command, CliError> {
         .unwrap_or_default();
     let rest = p.positionals.get(1..).unwrap_or(&[]);
     match cmd {
-        "help" => Ok(Command::Help),
+        "help" => {
+            expect_max_args("help", rest, 0)?;
+            Ok(Command::Help)
+        }
         "version" => {
             expect_max_args("version", rest, 0)?;
             Ok(Command::Version)

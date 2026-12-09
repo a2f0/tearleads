@@ -2,7 +2,7 @@
 //! printable terminal sanitization, and RAII authenticated session execution
 //! that always revokes its session token on exit.
 
-use std::fmt;
+use std::fmt::{self, Write as _};
 use std::path::PathBuf;
 
 use tearleads_client::ports::{ClockPort, HttpPort};
@@ -54,11 +54,20 @@ pub(crate) trait CliIo {
     /// Returns [`CliError`] on I/O failure or empty input.
     fn read_secret(&mut self, prompt: &str) -> Result<Zeroizing<String>, CliError>;
 
+    /// Reads one plain line from stdin (prompting on stderr if interactive).
+    ///
+    /// # Errors
+    /// Returns [`CliError`] on I/O or EOF failure.
+    fn read_line(&mut self, prompt: &str) -> Result<String, CliError>;
+
     /// Reads all remaining UTF-8 text from stdin up to `max_bytes` (used by `fs update-note`).
     ///
     /// # Errors
     /// Returns [`CliError`] on I/O, UTF-8, or size-limit failure.
     fn read_stdin_to_string(&mut self, max_bytes: usize) -> Result<String, CliError>;
+
+    /// Returns `true` when stdin is attached to an interactive terminal.
+    fn stdin_is_terminal(&self) -> bool;
 }
 
 /// Factory creating an [`HttpPort`] bound to a validated API origin.
@@ -275,13 +284,25 @@ pub(crate) fn short_fingerprint(fp: &str) -> &str {
     fp.get(..12).unwrap_or(fp)
 }
 
-/// Strips ANSI escape/control characters from untrusted server or document text
-/// before printing to a terminal (matching `packages/cli/src/printable.ts`).
+/// Escapes terminal control characters and Unicode bidirectional overrides
+/// (`\p{Cc}`, U+200E–U+200F, U+202A–U+202E, U+2066–U+2069) as `\u{xxxx}`,
+/// matching `packages/cli/src/printable.ts`.
 #[must_use]
 pub(crate) fn printable(raw: &str) -> String {
-    raw.chars()
-        .map(|ch| if ch.is_control() { ' ' } else { ch })
-        .collect()
+    let mut out = String::with_capacity(raw.len());
+    for ch in raw.chars() {
+        let is_bidi = matches!(
+            ch,
+            '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'
+        );
+        if ch.is_control() || is_bidi {
+            let code = u32::from(ch);
+            let _ = write!(out, "\\u{{{code:04x}}}");
+        } else {
+            out.push(ch);
+        }
+    }
+    out
 }
 
 /// Formats a byte count in human-readable IEC units (`bytes`, `KiB`, `MiB`, `GiB`)

@@ -16,6 +16,8 @@ mod args_tests;
 #[cfg(test)]
 mod cli_backup_fs_tests;
 #[cfg(test)]
+mod cli_fs_tests;
+#[cfg(test)]
 mod cli_tests;
 #[cfg(test)]
 mod test_support;
@@ -78,6 +80,22 @@ impl CliIo for StdCliIo {
         Ok(Zeroizing::new(trimmed))
     }
 
+    fn read_line(&mut self, prompt: &str) -> Result<String, CliError> {
+        if io::stdin().is_terminal() {
+            let mut err = io::stderr().lock();
+            err.write_all(prompt.as_bytes())?;
+            err.flush()?;
+        }
+        let mut line = String::new();
+        let bytes_read = io::stdin().lock().read_line(&mut line)?;
+        if bytes_read == 0 {
+            return Err(CliError::Runtime(
+                "unexpected end of input while reading response".to_owned(),
+            ));
+        }
+        Ok(line.trim_end_matches(['\r', '\n']).to_owned())
+    }
+
     fn read_stdin_to_string(&mut self, max_bytes: usize) -> Result<String, CliError> {
         let cap = u64::try_from(max_bytes).unwrap_or(u64::MAX);
         let mut raw = Vec::new();
@@ -92,6 +110,10 @@ impl CliIo for StdCliIo {
         }
         String::from_utf8(raw)
             .map_err(|err| CliError::Runtime(format!("stdin input is not valid UTF-8: {err}")))
+    }
+
+    fn stdin_is_terminal(&self) -> bool {
+        io::stdin().is_terminal()
     }
 }
 
@@ -124,6 +146,7 @@ fn main() -> ExitCode {
     };
     match run_cli(&args, &mut env, &mut io) {
         Ok(()) => ExitCode::SUCCESS,
+        Err(CliError::Io(ref err)) if err.kind() == io::ErrorKind::BrokenPipe => ExitCode::SUCCESS,
         Err(err) => {
             let _ = io.write_stderr_line(&err.to_string());
             ExitCode::from(err.exit_code())

@@ -28,16 +28,10 @@ pub(crate) fn run_fs<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
 ) -> Result<(), CliError> {
     let cred = resolve_credential(env, global, io)?;
     // Read stdin BEFORE acquiring StoreLock so an interactive or stalled pipe
-    // never holds the exclusive local database lock open.
+    // never holds the exclusive local database lock open. `CliIo::read_stdin_to_string`
+    // owns the `MAX_NOTE_STDIN_BYTES` size limit.
     let pending_note_body = if matches!(sub, FsCommand::UpdateNote { .. }) {
-        let body = io.read_stdin_to_string(MAX_NOTE_STDIN_BYTES)?;
-        if body.len() > MAX_NOTE_STDIN_BYTES {
-            return Err(CliError::Runtime(format!(
-                "note input exceeds maximum supported size ({})",
-                format_bytes(u64::try_from(MAX_NOTE_STDIN_BYTES).unwrap_or(u64::MAX))
-            )));
-        }
-        Some(body)
+        Some(io.read_stdin_to_string(MAX_NOTE_STDIN_BYTES)?)
     } else {
         None
     };
@@ -47,6 +41,8 @@ pub(crate) fn run_fs<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
         FsCommand::Ls { path } => run_fs_ls(store.db_mut(), path, io),
         FsCommand::Stat { path } => run_fs_stat(store.db_mut(), path, io),
         FsCommand::Cat { path } => {
+            // Streams raw document/attachment bytes identically to POSIX `cat` so
+            // binary attachments and Markdown pipe cleanly without corruption.
             let (db, blobs) = store.split_mut();
             let bytes = vfs_read_file(db, blobs, path)?;
             io.write_stdout_bytes(&bytes)?;

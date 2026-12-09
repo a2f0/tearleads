@@ -36,7 +36,10 @@ fn help_version_printable_and_format_bytes() -> Result<(), CliError> {
     run_cli(&argv(&["--version"]), &mut env, &mut io_ver)?;
     assert!(io_ver.stdout_str().starts_with("tearleads "));
 
-    assert_eq!(printable("hi\x1b[31m\nthere"), "hi [31m there");
+    assert_eq!(
+        printable("hi\x1b[31m\n\u{202e}there"),
+        "hi\\u{001b}[31m\\u{000a}\\u{202e}there"
+    );
     assert_eq!(format_bytes(0), "0 bytes");
     assert_eq!(format_bytes(1), "1 byte");
     assert_eq!(format_bytes(1536), "1.5 KiB");
