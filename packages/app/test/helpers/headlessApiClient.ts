@@ -2,6 +2,7 @@ import {
   createMemoryBlobStore,
   LEGAL_TERMS_VERSION,
   Tearleads,
+  type TearleadsOptions,
 } from "@tearleads/client-sdk";
 import type { ExecSql } from "@tearleads/client-sdk/sqlite";
 import {
@@ -10,10 +11,17 @@ import {
 } from "@tearleads/crypto";
 
 /** A real SDK client using the test API and caller-owned local SQLite. */
-export async function createHeadlessApiClient(execSql: ExecSql, id: string) {
+export async function createHeadlessApiClient(
+  execSql: ExecSql,
+  id: string,
+  options?: Pick<TearleadsOptions, "documentProjectors"> | undefined,
+) {
   const sdk = new Tearleads({
     apiBaseUrl: "http://localhost:3001",
     blobStore: createMemoryBlobStore(),
+    ...(options?.documentProjectors
+      ? { documentProjectors: options.documentProjectors }
+      : {}),
     database: {
       id,
       client: {

@@ -38,6 +38,7 @@ import {
 import { useRuntimeScopedMemo } from "../../providers/sdk/useRuntimeScopedMemo";
 import { useTearleadsExternalStoreSnapshot } from "../../providers/sdk/useTearleadsSubscription";
 import { useUserSystemContainers } from "../../providers/system-bootstrap/UserSystemContainersProvider";
+import { isAwaitingUserEncryptionKeys } from "../../providers/system-bootstrap/userEncryptionKeyReadiness";
 import { useDeviceFirstContainerContents } from "../device-first/DeviceFirstProvider";
 import {
   type DeleteToTrashTarget,
@@ -353,10 +354,7 @@ export function ContactsProvider({ children }: PropsWithChildren) {
     appData,
     nodes: containerContentsSnapshot.nodes,
   });
-  const awaitingUserEncryptionKeys =
-    appData.auth.isAuthenticated &&
-    Array.isArray(appData.crypto.userEncryptionSecretKeys) &&
-    appData.crypto.userEncryptionSecretKeys.length === 0;
+  const awaitingUserEncryptionKeys = isAwaitingUserEncryptionKeys(appData);
   // Contacts stays projected on the default org while a custom org is active,
   // so the org equality keeps bootstrap from creating another Contacts folder
   // under the custom root. Wait for user encryption keys and leave local-only

@@ -230,9 +230,11 @@ export async function updateReparentedDescendantContainers(input: {
             })
           : NO_CREATE_INTENT_HOLD,
       );
-      // Only re-home an existing queued create intent — never fabricate one
-      // for a deferred (`deferRemoteSync: true`) local-only container that has
-      // no metadata update queued yet and waits for explicit promotion.
+      // Only re-home an existing queued create intent (matching container.move
+      // below and reparentLocalContainerChildren): never fabricate one for a
+      // deferred (`deferRemoteSync: true`) local-only container, which has no
+      // queued metadata update and waits for explicit promotion. Non-deferred
+      // offline creates write their create intent atomically with the container.
       await tx
         .update(localIntents)
         .set({
