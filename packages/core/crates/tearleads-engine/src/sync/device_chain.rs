@@ -104,6 +104,10 @@ where
         Some(c) => f64_to_u64(c.head_version)?,
         None => 0,
     };
+    let starting_head_hash = params
+        .starting_chain
+        .as_ref()
+        .and_then(|c| c.head_state_hash.clone());
     let pages = fetch_device_chain_pages(client, params.user_id, start_version)?;
     let all_link_values = pages.links;
     let server_head_version = pages.server_head_version;
@@ -158,20 +162,16 @@ where
         ));
     }
 
-    // Also reject server rollback against a stored checkpoint before advancing.
-    if let Some(cp) = &stored_cp
-        && head_ver_i64 < cp.version
-    {
-        return Err(RepoError::RollbackDetected {
-            scope: format!(
-                "user_device_chain:{}/{}",
-                client.api_origin(),
-                params.user_id
-            ),
-            stored_version: cp.version,
-            candidate_version: head_ver_i64,
-        }
-        .into());
+    if let Some(cp) = &stored_cp {
+        verify_chain_extends_checkpoint(
+            client.api_origin(),
+            params.user_id,
+            cp,
+            start_version,
+            starting_head_hash.as_deref(),
+            head_ver_i64,
+            &advance.state_hashes,
+        )?;
     }
 
     let checkpoint = advance_user_device_chain_checkpoint(
@@ -215,6 +215,62 @@ fn verify_root_identity_pin<S: StoragePort + ?Sized>(
         .into());
     }
     Ok(())
+}
+
+fn verify_chain_extends_checkpoint(
+    api_origin: &str,
+    user_id: &str,
+    cp: &UserDeviceChainCheckpoint,
+    start_version: u64,
+    starting_head_hash: Option<&str>,
+    head_ver_i64: i64,
+    advance_state_hashes: &[[u8; 32]],
+) -> Result<(), SyncError> {
+    let scope = format!("user_device_chain:{api_origin}/{user_id}");
+    if head_ver_i64 < cp.version {
+        return Err(RepoError::RollbackDetected {
+            scope,
+            stored_version: cp.version,
+            candidate_version: head_ver_i64,
+        }
+        .into());
+    }
+    let cp_ver_u64 = u64::try_from(cp.version).map_err(|_| {
+        SyncError::Protocol("stored device chain checkpoint version < 0".to_owned())
+    })?;
+    if cp_ver_u64 > start_version {
+        let offset = usize::try_from(cp_ver_u64 - start_version - 1)
+            .map_err(|_| SyncError::Protocol("checkpoint offset out of usize range".to_owned()))?;
+        let observed = advance_state_hashes.get(offset).map(|h| hex_lower(h));
+        if observed.as_deref() != Some(cp.state_hash.as_str()) {
+            return Err(RepoError::EquivocationDetected {
+                scope,
+                detail: format!(
+                    "verified device chain state at version {} ({observed:?}) forked from stored checkpoint ({})",
+                    cp.version, cp.state_hash
+                ),
+            }
+            .into());
+        }
+        return Ok(());
+    }
+    if cp_ver_u64 == start_version {
+        if starting_head_hash != Some(cp.state_hash.as_str()) {
+            return Err(RepoError::EquivocationDetected {
+                scope,
+                detail: format!(
+                    "starting_chain head at version {} ({starting_head_hash:?}) conflicts with stored checkpoint ({})",
+                    cp.version, cp.state_hash
+                ),
+            }
+            .into());
+        }
+        return Ok(());
+    }
+    Err(SyncError::Protocol(format!(
+        "starting_chain version {start_version} is ahead of stored checkpoint version {}; resync from genesis or checkpoint",
+        cp.version
+    )))
 }
 
 struct FetchedDeviceChainPages {

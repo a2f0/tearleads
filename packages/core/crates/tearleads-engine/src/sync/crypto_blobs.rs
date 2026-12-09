@@ -319,60 +319,77 @@ const MD5_CONSTS: [u32; 64] = [
     0xeb86_d391,
 ];
 
-/// Pure-Rust RFC 1321 MD5 digest (used ONLY for S3/R2 `Content-MD5` integrity
-/// headers on already AES-256-GCM-encrypted multipart blob parts — never for
-/// cryptographic security).
+fn md5_compress(state: &mut [u32; 4], chunk: &[u8; 64]) {
+    let mut words = [0_u32; 16];
+    for (idx, word) in words.iter_mut().enumerate() {
+        let off = idx * 4;
+        if let Some(bytes) = chunk.get(off..off + 4)
+            && let Ok(arr) = <[u8; 4]>::try_from(bytes)
+        {
+            *word = u32::from_le_bytes(arr);
+        }
+    }
+    let (mut st_a, mut st_b, mut st_c, mut st_d) = (state[0], state[1], state[2], state[3]);
+    for round in 0..64 {
+        let (mix, word_idx) = match round {
+            0..=15 => ((st_b & st_c) | ((!st_b) & st_d), round),
+            16..=31 => ((st_d & st_b) | ((!st_d) & st_c), (5 * round + 1) % 16),
+            32..=47 => (st_b ^ st_c ^ st_d, (3 * round + 5) % 16),
+            _ => (st_c ^ (st_b | (!st_d)), (7 * round) % 16),
+        };
+        let k_val = MD5_CONSTS.get(round).copied().unwrap_or(0);
+        let shift = MD5_SHIFTS.get(round).copied().unwrap_or(0);
+        let word = words.get(word_idx).copied().unwrap_or(0);
+        let tmp = st_a
+            .wrapping_add(mix)
+            .wrapping_add(k_val)
+            .wrapping_add(word);
+        st_a = st_d;
+        st_d = st_c;
+        st_c = st_b;
+        st_b = st_b.wrapping_add(tmp.rotate_left(shift));
+    }
+    state[0] = state[0].wrapping_add(st_a);
+    state[1] = state[1].wrapping_add(st_b);
+    state[2] = state[2].wrapping_add(st_c);
+    state[3] = state[3].wrapping_add(st_d);
+}
+
+/// Pure-Rust zero-allocation streaming RFC 1321 MD5 digest (used ONLY for S3/R2
+/// `Content-MD5` integrity headers on already AES-256-GCM-encrypted multipart
+/// blob parts — never for cryptographic security).
 #[must_use]
 pub fn md5_bytes(input: &[u8]) -> [u8; 16] {
-    let mut padded = input.to_vec();
-    padded.push(0x80);
-    while padded.len() % 64 != 56 {
-        padded.push(0);
-    }
-    let bit_len = (input.len() as u64).wrapping_mul(8);
-    padded.extend_from_slice(&bit_len.to_le_bytes());
-
     let mut state = [
         0x6745_2301_u32,
         0xefcd_ab89_u32,
         0x98ba_dcfe_u32,
         0x1032_5476_u32,
     ];
-    for chunk in padded.as_chunks::<64>().0 {
-        let mut words = [0_u32; 16];
-        for (idx, word) in words.iter_mut().enumerate() {
-            let off = idx * 4;
-            if let Some(bytes) = chunk.get(off..off + 4)
-                && let Ok(arr) = <[u8; 4]>::try_from(bytes)
-            {
-                *word = u32::from_le_bytes(arr);
-            }
-        }
-        let (mut st_a, mut st_b, mut st_c, mut st_d) = (state[0], state[1], state[2], state[3]);
-        for round in 0..64 {
-            let (mix, word_idx) = match round {
-                0..=15 => ((st_b & st_c) | ((!st_b) & st_d), round),
-                16..=31 => ((st_d & st_b) | ((!st_d) & st_c), (5 * round + 1) % 16),
-                32..=47 => (st_b ^ st_c ^ st_d, (3 * round + 5) % 16),
-                _ => (st_c ^ (st_b | (!st_d)), (7 * round) % 16),
-            };
-            let k_val = MD5_CONSTS.get(round).copied().unwrap_or(0);
-            let shift = MD5_SHIFTS.get(round).copied().unwrap_or(0);
-            let word = words.get(word_idx).copied().unwrap_or(0);
-            let tmp = st_a
-                .wrapping_add(mix)
-                .wrapping_add(k_val)
-                .wrapping_add(word);
-            st_a = st_d;
-            st_d = st_c;
-            st_c = st_b;
-            st_b = st_b.wrapping_add(tmp.rotate_left(shift));
-        }
-        state[0] = state[0].wrapping_add(st_a);
-        state[1] = state[1].wrapping_add(st_b);
-        state[2] = state[2].wrapping_add(st_c);
-        state[3] = state[3].wrapping_add(st_d);
+    let (full_blocks, remainder) = input.as_chunks::<64>();
+    for block in full_blocks {
+        md5_compress(&mut state, block);
     }
+
+    let mut tail = [0_u8; 128];
+    let rem_len = remainder.len();
+    if let Some(prefix) = tail.get_mut(..rem_len) {
+        prefix.copy_from_slice(remainder);
+    }
+    if let Some(pad_slot) = tail.get_mut(rem_len) {
+        *pad_slot = 0x80;
+    }
+    let final_len = if rem_len < 56 { 64 } else { 128 };
+    let bit_len = (input.len() as u64).wrapping_mul(8);
+    if let Some(len_slot) = tail.get_mut(final_len - 8..final_len) {
+        len_slot.copy_from_slice(&bit_len.to_le_bytes());
+    }
+    if let Some(final_slice) = tail.get(..final_len) {
+        for block in final_slice.as_chunks::<64>().0 {
+            md5_compress(&mut state, block);
+        }
+    }
+
     let mut out = [0_u8; 16];
     out[0..4].copy_from_slice(&state[0].to_le_bytes());
     out[4..8].copy_from_slice(&state[1].to_le_bytes());

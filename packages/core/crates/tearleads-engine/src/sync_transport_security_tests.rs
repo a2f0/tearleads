@@ -107,15 +107,32 @@ fn preparation_202_honors_retry_after_backoff_hook_and_single_attempt_handoff() 
         }),
     );
     let mut http = ScriptedHttp::new(vec![
+        // 1) Without a wait hook set, 202 must NOT tight-loop: returns immediately after 1 attempt!
+        prep_with_retry_after.clone(),
+        // 2) With a wait hook set, honors Retry-After: 2 (2000ms) then default exponential 500ms.
         prep_with_retry_after.clone(),
         prep_default,
         json_resp(200, &json!({ "ok": true })),
+        // 3) max_preparation_attempts(1) with hook hands progressToken + retry_after_ms back.
         prep_with_retry_after,
     ]);
     let clock = FixedClock(10_000);
     let delays = Rc::new(RefCell::new(Vec::new()));
     let delays_cb = Rc::clone(&delays);
     let mut client = SyncHttpClient::new("https://api.tearleads.test", &mut http, &clock).unwrap();
+
+    // No wait hook installed -> single attempt, no server hammering!
+    let no_hook_err = client.get_json("/test/prep-no-hook", false).unwrap_err();
+    assert!(matches!(
+        no_hook_err,
+        SyncError::PreparationExhausted {
+            attempts: 1,
+            progress_token: Some(ref tok),
+            retry_after_ms: Some(2_000),
+        } if tok == "prog-1"
+    ));
+    assert_eq!(client.http().seen.len(), 1);
+
     client.set_preparation_wait_hook(move |ms| delays_cb.borrow_mut().push(ms));
     let ok = client.get_json("/test/prep-backoff", false).unwrap();
     assert_eq!(ok["ok"], Value::Bool(true));
@@ -184,7 +201,7 @@ fn authenticate_serializes_2fa_payloads_and_prevents_actor_mismatch_session_leak
     let res1 = auth(
         &mut client,
         AuthenticateOptions {
-            expected_user_id: None,
+            user_id: None,
             two_factor: Some(TwoFactorCredential::TotpCode("123456")),
             two_factor_device_token: Some("dev-tok-old"),
         },
@@ -195,12 +212,12 @@ fn authenticate_serializes_2fa_payloads_and_prevents_actor_mismatch_session_leak
     assert_eq!(verify1["twoFactor"], json!({ "code": "123456" }));
     assert_eq!(verify1["twoFactorDeviceToken"], "dev-tok-old");
 
-    // Preflight actor conflict via expected_user_id refuses BEFORE calling /auth/challenge.
+    // Preflight actor conflict via user_id refuses BEFORE calling /auth/challenge.
     let seen_before = client.http().seen.len();
     let preflight_err = auth(
         &mut client,
         AuthenticateOptions {
-            expected_user_id: Some("user-bob"),
+            user_id: Some("user-bob"),
             two_factor: None,
             two_factor_device_token: None,
         },
@@ -208,7 +225,10 @@ fn authenticate_serializes_2fa_payloads_and_prevents_actor_mismatch_session_leak
     .unwrap_err();
     assert!(matches!(
         preflight_err,
-        SyncError::SessionActorChanged { .. }
+        SyncError::SessionActorChanged {
+            ref expected_user_id,
+            ref actual_user_id,
+        } if expected_user_id == "user-alice" && actual_user_id == "user-bob"
     ));
     assert_eq!(client.http().seen.len(), seen_before);
 
@@ -216,7 +236,7 @@ fn authenticate_serializes_2fa_payloads_and_prevents_actor_mismatch_session_leak
     auth(
         &mut client,
         AuthenticateOptions {
-            expected_user_id: Some("user-alice"),
+            user_id: Some("user-alice"),
             two_factor: Some(TwoFactorCredential::RecoveryCode("ABCD-1234")),
             two_factor_device_token: None,
         },

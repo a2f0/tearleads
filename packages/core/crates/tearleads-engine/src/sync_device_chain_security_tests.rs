@@ -17,18 +17,24 @@ use crate::sync::device_chain::{
 };
 use crate::sync::http::SyncHttpClient;
 use crate::sync::{SyncError, hex_lower};
-use crate::sync_device_chain_tests::{build_device_chain_fixture, make_session};
+use crate::sync_device_chain_tests::{build_device_chain_fixture, extend_chain_link, make_session};
 use crate::sync_transport_tests::{ScriptedHttp, json_resp};
 use crate::test_support::{FixedClock, TempTestDir, open_chacha_db};
 
 #[test]
-fn device_chain_handles_multipage_fetch_server_head_mismatch_and_equivocation() {
+fn device_chain_handles_incremental_sync_head_mismatch_and_forked_checkpoint_equivocation() {
     let fx = build_device_chain_fixture();
+    let (alt_link3, alt_hash3) = extend_chain_link(
+        &fx.alt_link2,
+        &fx.alt_hash2,
+        3,
+        "2026-06-02T00:00:02.000Z",
+        &fx.dev_sign_priv,
+    );
     let dir = TempTestDir::new("sync-dc-sec");
     let mut conn = open_chacha_db(&dir, "dc-sec.db", 0x1b);
     let mut http = ScriptedHttp::new(vec![
-        // 1) Page 1 returns link 1 with head.version=2 (still < 2), triggering page 2 with afterVersion=1.
-        //    Wait: since links.len() (1) < PAGE_LIMIT (64), we test explicit continuation via starting_chain.
+        // 1) Initial sync to v1
         json_resp(
             200,
             &json!({
@@ -66,6 +72,14 @@ fn device_chain_handles_multipage_fetch_server_head_mismatch_and_equivocation() 
             &json!({
                 "head": { "userId": fx.user_id, "version": 2, "stateHash": fx.alt_hash2 },
                 "links": [fx.link1, fx.alt_link2]
+            }),
+        ),
+        // 6) Fork-and-outpace equivocation: validly signed v3 chain splitting off before stored v2 checkpoint!
+        json_resp(
+            200,
+            &json!({
+                "head": { "userId": fx.user_id, "version": 3, "stateHash": alt_hash3 },
+                "links": [fx.link1, fx.alt_link2, alt_link3]
             }),
         ),
     ]);
@@ -114,6 +128,73 @@ fn device_chain_handles_multipage_fetch_server_head_mismatch_and_equivocation() 
         eq_err,
         SyncError::Repo(RepoError::EquivocationDetected { .. })
     ));
+
+    // Fork-and-outpace equivocation (validly signed v3 that omits stored v2) MUST refuse!
+    let fork_err = sync_from(&mut conn, &mut client, None, "2026-06-03T00:00:00.000Z").unwrap_err();
+    assert!(matches!(
+        fork_err,
+        SyncError::Repo(RepoError::EquivocationDetected { .. })
+    ));
+}
+
+#[test]
+fn device_chain_paginates_across_real_64_link_page_boundary_with_valid_signatures() {
+    let fx = build_device_chain_fixture();
+    let mut all_links = vec![fx.link1.clone(), fx.link2.clone()];
+    let mut prev_link = fx.link2.clone();
+    let mut prev_hash = fx.hash2.clone();
+    for ver in 3..=65_u64 {
+        let mins = ver / 60;
+        let secs = ver % 60;
+        let ts = format!("2026-06-02T00:{mins:02}:{secs:02}.000Z");
+        let (next_link, next_hash) =
+            extend_chain_link(&prev_link, &prev_hash, ver, &ts, &fx.dev_sign_priv);
+        all_links.push(next_link.clone());
+        prev_link = next_link;
+        prev_hash = next_hash;
+    }
+    assert_eq!(all_links.len(), USER_DEVICE_CHAIN_PAGE_LIMIT + 1);
+    let page1 = all_links[..USER_DEVICE_CHAIN_PAGE_LIMIT].to_vec();
+    let page2 = all_links[USER_DEVICE_CHAIN_PAGE_LIMIT..].to_vec();
+
+    let dir = TempTestDir::new("sync-dc-multipage");
+    let mut conn = open_chacha_db(&dir, "dc-mp.db", 0x1e);
+    let mut http = ScriptedHttp::new(vec![
+        json_resp(
+            200,
+            &json!({
+                "head": { "userId": fx.user_id, "version": 65, "stateHash": prev_hash },
+                "links": page1
+            }),
+        ),
+        json_resp(
+            200,
+            &json!({
+                "head": { "userId": fx.user_id, "version": 65, "stateHash": prev_hash },
+                "links": page2
+            }),
+        ),
+    ]);
+    let clock = FixedClock(100_000);
+    let mut client = SyncHttpClient::new("https://api.tearleads.test", &mut http, &clock).unwrap();
+    client.set_session(make_session(fx.user_id)).unwrap();
+
+    let synced = sync_user_device_chain(
+        &mut conn,
+        &mut client,
+        SyncUserDeviceChainParams {
+            user_id: fx.user_id,
+            root_signing_public_key: &fx.root_sign_pk,
+            root_recovery_public_key: &fx.root_rec_pk,
+            starting_chain: None,
+            now_iso: "2026-06-02T01:00:00.000Z",
+        },
+    )
+    .unwrap();
+    assert_eq!(synced.checkpoint.version, 65);
+    assert_eq!(synced.checkpoint.state_hash, prev_hash);
+    assert_eq!(client.http().seen.len(), 2);
+    assert!(client.http().seen[1].url.contains("?afterVersion=64"));
 }
 
 #[test]

@@ -2,8 +2,11 @@
 //! keyrings, and DEK predecessor bridges matching
 //! `@tearleads/crypto/src/keying/documentContentKey/*`.
 
+use std::collections::BTreeSet;
+
 use tearleads_client::ports::BulkCryptoPort;
 use tearleads_core::canonical::CanonicalJson;
+use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::decode_canonical_base64;
 use zeroize::Zeroizing;
 
@@ -140,6 +143,10 @@ pub fn open_document_dek_keyring<C: BulkCryptoPort + ?Sized>(
     let plain = Zeroizing::new(crypto.aes_256_gcm_open(&*seal_key, &iv, &aad, &sealed)?);
     let raw_entries = parse_keyring_entries(&plain, content_key_epoch - 1, "document DEK keyring")?;
     let mut entries = Vec::with_capacity(raw_entries.len());
+    let mut seen_key_hashes = BTreeSet::new();
+    seen_key_hashes.insert(sha256_bytes(successor_dek));
+    let mut seen_commitments = BTreeSet::new();
+    seen_commitments.insert(content_key_commitment.to_owned());
     for (idx, raw) in raw_entries.into_iter().enumerate() {
         let dek = Zeroizing::new(*raw.secret);
         let epoch_u32 = u32::try_from(idx + 1)
@@ -148,6 +155,13 @@ pub fn open_document_dek_keyring<C: BulkCryptoPort + ?Sized>(
         if derive_document_content_key_commitment(document_id, epoch_u32, &dek)? != comm_hex {
             return Err(SyncError::Crypto(format!(
                 "document DEK keyring entry {idx} fails contentKeyCommitment"
+            )));
+        }
+        if !seen_key_hashes.insert(sha256_bytes(&*dek))
+            || !seen_commitments.insert(comm_hex.clone())
+        {
+            return Err(SyncError::Crypto(format!(
+                "document DEK keyring entry {idx} reuses key material or commitment"
             )));
         }
         entries.push(OpenedDocumentDekEntry {
@@ -196,6 +210,16 @@ pub fn open_document_dek_predecessor_bridge<C: BulkCryptoPort + ?Sized>(
     {
         return Err(SyncError::Crypto(
             "document DEK predecessor bridge epochs or commitments are invalid".to_owned(),
+        ));
+    }
+    if derive_document_content_key_commitment(
+        input.document_id,
+        input.successor_epoch,
+        successor_dek,
+    )? != input.successor_commitment
+    {
+        return Err(SyncError::Crypto(
+            "successor DEK fails commitment verification for bridge".to_owned(),
         ));
     }
     let seal_key = derive_document_dek_artifact_seal_key(

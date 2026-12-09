@@ -376,15 +376,22 @@ pub fn seal_user_keyring<C: BulkCryptoPort + ?Sized, R: RngPort + ?Sized>(
     ));
     plaintext.extend_from_slice(&KEYRING_FORMAT_VERSION.to_be_bytes());
     plaintext.extend_from_slice(&pred_count.to_be_bytes());
-    let mut seen = BTreeSet::new();
-    seen.insert(*current_secret);
+    let mut seen_hashes = BTreeSet::new();
+    seen_hashes.insert(sha256_bytes(current_secret));
+    let mut seen_fps = BTreeSet::new();
+    seen_fps.insert(current_fp.clone());
     for secret in predecessor_secrets {
-        if !seen.insert(*secret) {
+        if !seen_hashes.insert(sha256_bytes(secret)) {
             return Err(SyncError::Crypto(
                 "user keyring entry reuses a key epoch secret".to_owned(),
             ));
         }
         let fp = compute_user_encryption_key_fingerprint(secret)?;
+        if !seen_fps.insert(fp.clone()) {
+            return Err(SyncError::Crypto(
+                "user keyring entry reuses a key epoch fingerprint".to_owned(),
+            ));
+        }
         let fp_bytes = decode_sha256_hex(&fp)?;
         plaintext.extend_from_slice(&fp_bytes);
         plaintext.extend_from_slice(secret);

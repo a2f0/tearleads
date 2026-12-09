@@ -2,6 +2,8 @@
 //! sealed container KEK keyrings, and KEK predecessor bridges matching
 //! `@tearleads/crypto/src/keying/containerKek/*`.
 
+use std::collections::BTreeSet;
+
 use tearleads_client::ports::{BulkCryptoPort, RngPort};
 use tearleads_core::canonical::{CanonicalJson, KeyingHashDomain, keying_domain_hash};
 use tearleads_core::envelope::dek::{DekRecipient, WrappedDekRef, unwrap_dek, wrap_dek};
@@ -213,6 +215,13 @@ pub fn open_container_kek_keyring<C: BulkCryptoPort + ?Sized>(
             "container KEK keyring metadata is invalid".to_owned(),
         ));
     }
+    let expected_successor_id =
+        compute_container_kek_material_id(&keyring.container_id, key_epoch, successor_kek)?;
+    if expected_successor_id != keyring.container_key_epoch_id {
+        return Err(SyncError::Crypto(
+            "successor KEK does not match keyring containerKeyEpochId".to_owned(),
+        ));
+    }
     let iv = decode_canonical_base64(&keyring.iv)
         .ok_or_else(|| SyncError::Crypto("container KEK keyring IV invalid base64".to_owned()))?;
     let ciphertext = decode_canonical_base64(&keyring.sealed).ok_or_else(|| {
@@ -223,6 +232,10 @@ pub fn open_container_kek_keyring<C: BulkCryptoPort + ?Sized>(
         Zeroizing::new(crypto.aes_256_gcm_open(successor_kek, &iv, &aad, &ciphertext)?);
     let raw_entries = parse_keyring_entries(&plaintext, key_epoch - 1, "container KEK keyring")?;
     let mut entries = Vec::with_capacity(raw_entries.len());
+    let mut seen_key_hashes = BTreeSet::new();
+    seen_key_hashes.insert(sha256_bytes(successor_kek));
+    let mut seen_ids = BTreeSet::new();
+    seen_ids.insert(keyring.container_key_epoch_id.clone());
     for (idx, raw) in raw_entries.into_iter().enumerate() {
         let material = Zeroizing::new(*raw.secret);
         let epoch_u32 = u32::try_from(idx + 1)
@@ -236,6 +249,13 @@ pub fn open_container_kek_keyring<C: BulkCryptoPort + ?Sized>(
         if recomputed != committed_id {
             return Err(SyncError::Crypto(format!(
                 "container KEK keyring entry {idx} does not match its committed epoch id"
+            )));
+        }
+        if !seen_key_hashes.insert(sha256_bytes(&*material))
+            || !seen_ids.insert(committed_id.clone())
+        {
+            return Err(SyncError::Crypto(format!(
+                "container KEK keyring entry {idx} reuses key material or epoch id"
             )));
         }
         entries.push(OpenedContainerKekEntry {
@@ -252,10 +272,12 @@ pub fn open_container_kek_keyring<C: BulkCryptoPort + ?Sized>(
 pub struct ContainerKekPredecessorBridgeInput<'a> {
     /// Container identifier.
     pub container_id: &'a str,
-    /// Predecessor epoch number (`>= 1`) whose material ID must match `predecessor_epoch_id`.
+    /// Predecessor epoch number (`>= 1`, must equal `successor_key_epoch - 1`).
     pub predecessor_key_epoch: u32,
     /// Authoritative committed predecessor `containerKeyEpochId`.
     pub predecessor_epoch_id: &'a str,
+    /// Successor epoch number (`>= 2`).
+    pub successor_key_epoch: u32,
     /// Authoritative committed successor `containerKeyEpochId`.
     pub successor_epoch_id: &'a str,
     /// Canonical base64 12-byte AES-GCM IV.
@@ -265,12 +287,13 @@ pub struct ContainerKekPredecessorBridgeInput<'a> {
 }
 
 /// Opens a container KEK predecessor bridge sealed under `successor_kek` and
-/// verifies that the unwrapped predecessor KEK recomputes `predecessor_epoch_id`
-/// and does not reuse `successor_kek`.
+/// verifies that `successor_kek` matches `successor_epoch_id`, the epochs are
+/// consecutive, the unwrapped predecessor KEK recomputes `predecessor_epoch_id`,
+/// and key material is not reused.
 ///
 /// # Errors
-/// Returns [`SyncError::Crypto`] on decryption failure, wrong length, key reuse,
-/// or material-ID mismatch.
+/// Returns [`SyncError::Crypto`] on invalid epochs, decryption failure, wrong
+/// length, key reuse, or material-ID mismatch.
 pub fn open_container_kek_predecessor_bridge<C: BulkCryptoPort + ?Sized>(
     crypto: &C,
     input: &ContainerKekPredecessorBridgeInput<'_>,
@@ -278,10 +301,21 @@ pub fn open_container_kek_predecessor_bridge<C: BulkCryptoPort + ?Sized>(
 ) -> Result<Zeroizing<[u8; 32]>, SyncError> {
     if input.container_id.is_empty()
         || input.predecessor_key_epoch < 1
+        || input.predecessor_key_epoch.checked_add(1) != Some(input.successor_key_epoch)
         || input.predecessor_epoch_id == input.successor_epoch_id
     {
         return Err(SyncError::Crypto(
             "container KEK predecessor bridge parameters are invalid".to_owned(),
+        ));
+    }
+    let expected_successor_id = compute_container_kek_material_id(
+        input.container_id,
+        input.successor_key_epoch,
+        successor_kek,
+    )?;
+    if expected_successor_id != input.successor_epoch_id {
+        return Err(SyncError::Crypto(
+            "successor KEK fails material ID verification for bridge".to_owned(),
         ));
     }
     let payload = canonical_obj(vec![

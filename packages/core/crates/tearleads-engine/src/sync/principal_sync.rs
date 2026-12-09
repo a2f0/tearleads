@@ -10,6 +10,7 @@ use tearleads_client::repos::checkpoints::{
     PrincipalPolicyCheckpoint, PrincipalPolicyPin, advance_principal_policy_checkpoint,
     pin_principal_policy_owner,
 };
+use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::principal::policy::{
     PolicyChainEntryInput, PolicyChainInput, PolicyCurrentArtifacts, verify_principal_policy,
 };
@@ -17,7 +18,7 @@ use tearleads_core::keying::{Obligations, read_artifacts};
 
 use super::http::SyncHttpClient;
 use super::{
-    SyncError, artifact_from_json, f64_to_u64, is_sha256_hex, validate_path_segment,
+    SyncError, artifact_from_json, f64_to_u64, hex_lower, is_sha256_hex, validate_path_segment,
     verify_obligations,
 };
 
@@ -291,6 +292,14 @@ fn build_policy_bundle_artifacts(
     expected_reference: Option<&ExpectedPrincipalHead>,
     existing_cp: &PrincipalPolicyCheckpoint,
 ) -> Result<PolicyBundleArtifacts, SyncError> {
+    for signer in signers {
+        if hex_lower(&sha256_bytes(&signer.signing_public_key)) != signer.signing_key_fingerprint {
+            return Err(SyncError::Crypto(format!(
+                "principal policy signer {} fingerprint does not match signing_public_key",
+                signer.user_id
+            )));
+        }
+    }
     let signers_json = Value::Array(
         signers
             .iter()

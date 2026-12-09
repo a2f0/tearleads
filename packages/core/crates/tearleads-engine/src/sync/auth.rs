@@ -33,10 +33,12 @@ pub enum TwoFactorCredential<'a> {
 /// Optional parameters for [`authenticate_with_signing_key`].
 #[derive(Debug, Default, Clone)]
 pub struct AuthenticateOptions<'a> {
-    /// Expected user ID when renewing an already-active session. If `client`
-    /// holds a session for a different user, authentication is refused before
-    /// requesting a challenge so no orphaned server session is created.
-    pub expected_user_id: Option<&'a str>,
+    /// Target user ID being authenticated. When an active session is already
+    /// installed on `client` for a different user, authentication is refused
+    /// before calling `/auth/challenge` so no orphaned server session is minted;
+    /// when `/auth/verify` returns a different `userId`, the new token is
+    /// revoked and authentication fails.
+    pub user_id: Option<&'a str>,
     /// Two-factor verification code when prompted (`401 two_factor_required`).
     pub two_factor: Option<TwoFactorCredential<'a>>,
     /// Trusted-device token returned by a previous 2FA login.
@@ -83,12 +85,12 @@ where
             "signing public key must be {ML_DSA87_PUBLIC_KEY_BYTES} bytes"
         )));
     }
-    if let (Some(current), Some(expected_uid)) = (client.session(), options.expected_user_id)
-        && current.user_id != expected_uid
+    if let (Some(current), Some(requested_uid)) = (client.session(), options.user_id)
+        && current.user_id != requested_uid
     {
         return Err(SyncError::SessionActorChanged {
             expected_user_id: current.user_id.clone(),
-            actual_user_id: expected_uid.to_owned(),
+            actual_user_id: requested_uid.to_owned(),
         });
     }
     let fingerprint = hex_lower(&sha256_bytes(signing_public_key));
@@ -140,6 +142,15 @@ where
     }
     let token = req_non_empty_str(&resp, "token")?;
     let user_id = req_non_empty_str(&resp, "userId")?;
+    if let Some(requested_uid) = options.user_id
+        && user_id != requested_uid
+    {
+        client.revoke_token_best_effort(&token);
+        return Err(SyncError::SessionActorChanged {
+            expected_user_id: requested_uid.to_owned(),
+            actual_user_id: user_id,
+        });
+    }
     let ws_ticket = opt_non_empty_str(&resp, "wsTicket");
     let now = client.now_ms();
     let session = SessionContext {

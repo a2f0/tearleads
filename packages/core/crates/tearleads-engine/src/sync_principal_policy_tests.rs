@@ -381,7 +381,7 @@ fn principal_policy_expected_reference_enforces_head_and_refuses_unconditional_u
     let ok = run_with_ref(&mut conn, &mut client, Some(&expected_v2)).unwrap();
     assert!(matches!(ok, PrincipalPolicySyncOutcome::Updated { .. }));
 
-    // Bundle disagreeing with expected_reference refuses with StateConflict.
+    // Bundle disagreeing with expected_reference refuses with HashMismatch.
     let mismatched_ref = ExpectedPrincipalHead {
         state_hash: "f".repeat(64),
         ..expected_v2

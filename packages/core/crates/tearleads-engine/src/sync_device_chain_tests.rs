@@ -120,6 +120,7 @@ pub(crate) struct DeviceChainFixture {
     pub(crate) user_id: &'static str,
     pub(crate) root_sign_pk: Vec<u8>,
     pub(crate) root_rec_pk: Vec<u8>,
+    pub(crate) dev_sign_priv: Vec<u8>,
     pub(crate) dev_kem_sk: Vec<u8>,
     pub(crate) ep1_secret: [u8; 32],
     pub(crate) ep2_secret: [u8; 32],
@@ -132,6 +133,30 @@ pub(crate) struct DeviceChainFixture {
     pub(crate) forged_link2: Value,
     pub(crate) envs2: Value,
     pub(crate) sealed_kr_json: Value,
+}
+
+/// Extends a device-signed link at `version` (same key epoch and devices) with a
+/// fresh ML-DSA-87 signature over `prev_hash`.
+pub(crate) fn extend_chain_link(
+    template_link: &Value,
+    prev_hash: &str,
+    version: u64,
+    signed_at: &str,
+    dev_sign_priv: &[u8],
+) -> (Value, String) {
+    let mut unsigned = template_link["state"].clone();
+    let obj = unsigned.as_object_mut().unwrap();
+    obj.remove("signature");
+    obj.insert("version".to_owned(), json!(version));
+    obj.insert("prevStateHash".to_owned(), json!(prev_hash));
+    obj.insert("signedAt".to_owned(), json!(signed_at));
+    let (signed, hash) = sign_device_state(&unsigned, dev_sign_priv);
+    let link = json!({
+        "state": signed,
+        "addedDeviceKeys": [],
+        "userEncryptionPublicKey": Value::Null,
+    });
+    (link, hash)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -337,6 +362,7 @@ pub(crate) fn build_device_chain_fixture() -> DeviceChainFixture {
         user_id,
         root_sign_pk: k.root_sign_pub,
         root_rec_pk: k.root_rec_pub,
+        dev_sign_priv: k.dev_sign_priv,
         dev_kem_sk: k.dev_kem_priv,
         ep1_secret,
         ep2_secret,

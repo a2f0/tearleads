@@ -367,6 +367,17 @@ impl<'a, H: HttpPort + ?Sized, K: ClockPort + ?Sized> SyncHttpClient<'a, H, K> {
                         .and_then(Value::as_str)
                         .map(str::to_owned);
                     let retry_after_ms = parse_retry_after_ms(&resp.headers);
+                    let delay_ms = retry_after_ms.unwrap_or_else(|| {
+                        let shift = (attempt - 1).min(5);
+                        250_u64.saturating_mul(1_u64 << shift).min(5_000)
+                    });
+                    let Some(wait_hook) = self.preparation_wait.as_mut() else {
+                        return Err(SyncError::PreparationExhausted {
+                            attempts: attempt,
+                            progress_token: last_progress_token,
+                            retry_after_ms: Some(delay_ms),
+                        });
+                    };
                     if attempt == self.max_preparation_attempts {
                         return Err(SyncError::PreparationExhausted {
                             attempts: attempt,
@@ -374,13 +385,7 @@ impl<'a, H: HttpPort + ?Sized, K: ClockPort + ?Sized> SyncHttpClient<'a, H, K> {
                             retry_after_ms,
                         });
                     }
-                    let delay_ms = retry_after_ms.unwrap_or_else(|| {
-                        let shift = (attempt - 1).min(5);
-                        250_u64.saturating_mul(1_u64 << shift).min(5_000)
-                    });
-                    if let Some(wait_hook) = self.preparation_wait.as_mut() {
-                        wait_hook(delay_ms);
-                    }
+                    wait_hook(delay_ms);
                     continue;
                 }
                 return Err(SyncError::Protocol(

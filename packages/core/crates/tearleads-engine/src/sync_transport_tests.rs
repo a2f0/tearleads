@@ -153,6 +153,7 @@ fn http_client_handles_202_prep_retry_503_rollback_and_typed_errors() {
         ),
     ]);
     let mut client = SyncHttpClient::new("https://api.tearleads.test", &mut http, &clock).unwrap();
+    client.set_preparation_wait_hook(|_| {});
     let ok = client.get_json("/test/prep", false).unwrap();
     assert_eq!(ok["ok"], Value::Bool(true));
     assert_eq!(client.last_api_version(), Some(7));
