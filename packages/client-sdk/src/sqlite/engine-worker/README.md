@@ -25,7 +25,10 @@ the shipped `app-web` Dedicated Worker entry point.
 - [`coLocatedRustEngineWorker.ts`](coLocatedRustEngineWorker.ts): worker-side
   host co-locating `@tearleads/core/engine-wasm` (Loro CRDT, 74-table schema,
   26 projectors, FTS5, and `.tbu` v19 backup/restore) directly with
-  `sqlite3.wasm` (`opfs-sahpool` + ChaCha20) and synchronous blob storage.
+  `sqlite3.wasm` (`opfs-sahpool` + ChaCha20) and synchronous blob storage. Note:
+  `writeBlob` passes bytes straight through `EngineWasmBlobStore`; any durable
+  OPFS backing store wired in Stage 4B-2 must apply at-rest encryption (blob v2
+  AEAD framing) rather than writing raw plaintext bytes to OPFS.
 - [`engineWorkerLeaderMachine.ts`](engineWorkerLeaderMachine.ts): explicit
   `status`-tagged multi-tab leader/follower state machine.
 - [`coLocatedWorkerClient.ts`](coLocatedWorkerClient.ts): leader RPC client for

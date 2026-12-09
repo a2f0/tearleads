@@ -38,6 +38,7 @@ function createWorkerBridge(
   let nextId = 1;
   let inboundMessages = 0;
   let outboundPostMessages = 0;
+  const transfersByRequestId = new Map<number, ReadonlyArray<Transferable>>();
   const pending = new Map<
     number,
     (response: CoLocatedRustEngineResponse) => void
@@ -52,8 +53,11 @@ function createWorkerBridge(
         }
       });
     },
-    postMessage(response) {
+    postMessage(response, transfer) {
       outboundPostMessages += 1;
+      if (transfer && transfer.length > 0) {
+        transfersByRequestId.set(response.id, transfer);
+      }
       const resolvePending = pending.get(response.id);
       if (resolvePending) {
         pending.delete(response.id);
@@ -85,6 +89,7 @@ function createWorkerBridge(
     detach,
     getInboundMessages: () => inboundMessages,
     getOutboundPostMessages: () => outboundPostMessages,
+    getTransferFor: (id: number) => transfersByRequestId.get(id) ?? [],
     send,
   };
 }
@@ -131,6 +136,18 @@ describe("coLocatedRustEngineWorker (real tearleads_engine_wasm.wasm + real ChaC
         },
       });
       expect(ctrResp.ok).toBe(true);
+
+      const listCtrResp = await worker.send({
+        method: "listContainers",
+        organizationId: "org-1",
+      });
+      expect(listCtrResp.ok).toBe(true);
+      if (!listCtrResp.ok || listCtrResp.payload.kind !== "containers") {
+        throw new Error("expected containers payload");
+      }
+      expect(listCtrResp.payload.containers.map((c) => c.id)).toEqual([
+        "ctr-vault",
+      ]);
 
       const blobPayload = new TextEncoder().encode("real-sqlite3-wasm-blob");
       const writeBlobResp = await worker.send({
@@ -207,6 +224,52 @@ describe("coLocatedRustEngineWorker (real tearleads_engine_wasm.wasm + real ChaC
       }
       expect(secretMiss.payload.localIds).toEqual([]);
 
+      const calSaveResp = await worker.send({
+        method: "saveDocument",
+        params: {
+          containerId: "ctr-vault",
+          documentKind: "calendar",
+          fields: { name: "Launch" },
+          localId: "doc-cal",
+          organizationId: "org-1",
+          rows: [
+            {
+              fields: {
+                allDay: "true",
+                endDate: "2026-07-04",
+                startDate: "2026-07-04",
+                title: "Rust Engine Milestone",
+              },
+              id: "ev-1",
+            },
+          ],
+        },
+      });
+      expect(calSaveResp.ok).toBe(true);
+
+      const calQueryResp = await worker.send({
+        endDate: "2026-07-31",
+        method: "queryCalendar",
+        startDate: "2026-07-01",
+      });
+      expect(calQueryResp.ok).toBe(true);
+      if (!calQueryResp.ok || calQueryResp.payload.kind !== "calendarItems") {
+        throw new Error("expected calendarItems payload");
+      }
+      expect(calQueryResp.payload.items.map((item) => item.title)).toEqual([
+        "Rust Engine Milestone",
+      ]);
+
+      const listDocsResp = await worker.send({
+        containerId: "ctr-vault",
+        method: "listDocuments",
+      });
+      expect(listDocsResp.ok).toBe(true);
+      if (!listDocsResp.ok || listDocsResp.payload.kind !== "documents") {
+        throw new Error("expected documents payload");
+      }
+      expect(listDocsResp.payload.documents).toHaveLength(3);
+
       const exportResp = await worker.send({
         method: "exportBackup",
         options: {
@@ -222,10 +285,25 @@ describe("coLocatedRustEngineWorker (real tearleads_engine_wasm.wasm + real ChaC
       }
       const archiveBytes = exportResp.payload.result.bytes;
       expect(exportResp.payload.result.blobCount).toBe(1);
+      expect(worker.getTransferFor(exportResp.id)).toEqual([
+        archiveBytes.buffer,
+      ]);
 
-      // Verify exact 1:1 inbound/outbound worker postMessage ratio across all 9 coarse RPCs.
-      expect(worker.getInboundMessages()).toBe(9);
-      expect(worker.getOutboundPostMessages()).toBe(9);
+      const inspectResp = await worker.send({
+        archiveBytes,
+        method: "inspectBackup",
+        password: "chacha20-worker-password",
+      });
+      expect(inspectResp.ok).toBe(true);
+      if (!inspectResp.ok || inspectResp.payload.kind !== "backupInspected") {
+        throw new Error("expected backupInspected payload");
+      }
+      expect(inspectResp.payload.result.encrypted).toBe(true);
+      expect(inspectResp.payload.result.blobCount).toBe(1);
+
+      // Verify exact 1:1 inbound/outbound worker postMessage ratio across all 14 coarse RPCs.
+      expect(worker.getInboundMessages()).toBe(14);
+      expect(worker.getOutboundPostMessages()).toBe(14);
 
       // Restore the encrypted backup into a brand-new ChaCha20 sqlite3.wasm DB + blob store.
       const freshBlobs = createInMemoryEngineBlobStore();
@@ -279,8 +357,12 @@ describe("coLocatedRustEngineWorker (real tearleads_engine_wasm.wasm + real ChaC
         }
         expect(read2.payload.document.text).toContain("zero SQL IPC");
 
-        const close2 = await freshHost.dispatch({ id: 5, method: "close" });
-        expect(close2.ok).toBe(true);
+        const delete2 = await freshHost.dispatch({ id: 5, method: "delete" });
+        expect(delete2.ok).toBe(true);
+        if (!delete2.ok || delete2.payload.kind !== "deleted") {
+          throw new Error("expected deleted payload");
+        }
+        expect(freshHost.state.status).toBe("closed");
       } finally {
         freshHost.dispose();
         freshBlobs.clear();

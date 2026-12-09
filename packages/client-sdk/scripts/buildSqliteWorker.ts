@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import { copyFile, mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -12,6 +13,29 @@ import { moduleSpecifiers } from "./packageOutput";
 const sqliteInstanceDir = fileURLToPath(
   new URL("../../sqlite-instance/", import.meta.url),
 );
+const coreDir = fileURLToPath(new URL("../../core/", import.meta.url));
+const engineWasmSourcePath = join(
+  coreDir,
+  "pkg",
+  "engine",
+  "tearleads_engine_wasm.wasm",
+);
+
+function ensureEngineWasmAsset(): void {
+  if (existsSync(engineWasmSourcePath)) {
+    return;
+  }
+  const result = spawnSync(
+    process.execPath,
+    ["run", "--cwd", coreDir, "build:engine-wasm"],
+    { stdio: "inherit" },
+  );
+  if (result.status !== 0) {
+    throw new Error(
+      `building @tearleads/core engine WASM exited with ${result.status}`,
+    );
+  }
+}
 
 // The worker bundles SQLite's module and copies its WebAssembly, which
 // @tearleads/sqlite-instance downloads when it builds and skips once present,
@@ -62,6 +86,11 @@ export async function buildSqliteWorker(outDir: string): Promise<void> {
   await copyFile(
     fileURLToPath(getSqliteLicensesUrl()),
     join(outDir, "sqlite3-licenses.md"),
+  );
+  ensureEngineWasmAsset();
+  await copyFile(
+    engineWasmSourcePath,
+    join(outDir, "tearleads_engine_wasm.wasm"),
   );
 }
 

@@ -4,6 +4,7 @@ import {
   type CoLocatedRustEngineRequest,
   type CoLocatedRustEngineResponse,
   isCoLocatedRustEngineRequest,
+  transitionCoLocatedRustEngineWorkerState,
 } from "./coLocatedRustEngineProtocol";
 import { createCoLocatedRustEngineWorkerHost } from "./coLocatedRustEngineWorker";
 import type { CoLocatedSqliteDatabase } from "./coLocatedStorageBridge";
@@ -273,18 +274,76 @@ describe("coLocatedRustEngineWorker lifecycle and failure handling", () => {
       },
     };
 
-    // 1. Payload guard validates method payloads strictly.
-    expect(isCoLocatedRustEngineRequest({ id: 1, method: "open" })).toBe(false);
-    expect(
-      isCoLocatedRustEngineRequest({ id: 2, method: "readDocument" }),
-    ).toBe(false);
-    expect(
-      isCoLocatedRustEngineRequest({
-        id: 3,
+    // 1. Payload guard accepts valid requests and rejects malformed/invalid optional fields.
+    const validSamples: unknown[] = [
+      { id: 1, method: "open", options: TEST_OPEN_OPTIONS },
+      { id: 2, method: "version" },
+      { id: 3, method: "migrateSchema" },
+      {
+        id: 4,
+        method: "upsertContainer",
+        params: { id: "c1", organizationId: "org-1" },
+      },
+      { id: 5, method: "listContainers", organizationId: "org-1" },
+      { id: 6, method: "saveDocument", params: { localId: "d1" } },
+      { id: 7, method: "readDocument", localId: "d1" },
+      { id: 8, method: "listDocuments", containerId: "c1" },
+      { id: 9, limit: 25, method: "searchDocuments", query: "hello" },
+      {
+        endDate: "2026-07-31",
+        id: 10,
+        method: "queryCalendar",
+        startDate: "2026-07-01",
+      },
+      {
+        bytes: new Uint8Array([1, 2]),
+        id: 11,
         method: "writeBlob",
         storageKey: "k",
-      }),
-    ).toBe(false);
+      },
+      { id: 12, method: "exportBackup", options: { includeBlobs: true } },
+      {
+        archiveBytes: new Uint8Array([3]),
+        id: 13,
+        method: "inspectBackup",
+        password: "pw",
+      },
+      {
+        archiveBytes: new Uint8Array([3]),
+        id: 14,
+        method: "restoreBackup",
+        options: { password: "pw" },
+      },
+      { id: 15, method: "close" },
+      { id: 16, method: "delete" },
+    ];
+    for (const sample of validSamples) {
+      expect(isCoLocatedRustEngineRequest(sample)).toBe(true);
+    }
+
+    const invalidSamples: unknown[] = [
+      { id: 1, method: "open" },
+      {
+        id: 1,
+        method: "open",
+        options: { ...TEST_OPEN_OPTIONS, persistence: "bogus" },
+      },
+      { id: 2, method: "readDocument" },
+      { id: 3, method: "writeBlob", storageKey: "k" },
+      { id: 4, limit: "25", method: "searchDocuments", query: "hello" },
+      {
+        archiveBytes: new Uint8Array([1]),
+        id: 5,
+        method: "inspectBackup",
+        password: 123,
+      },
+      { id: 6, method: "exportBackup", options: "not-an-object" },
+      { id: 7, method: "listContainers", organizationId: 42 },
+      { id: 8, method: "restoreBackup", options: [] },
+    ];
+    for (const sample of invalidSamples) {
+      expect(isCoLocatedRustEngineRequest(sample)).toBe(false);
+    }
 
     // 2. Command before open fails cleanly without touching backend.
     const host1 = createCoLocatedRustEngineWorkerHost({
@@ -304,6 +363,17 @@ describe("coLocatedRustEngineWorker lifecycle and failure handling", () => {
     });
     expect(opened.ok).toBe(true);
     expect(host1.state.status).toBe("open");
+    if (host1.state.status === "open") {
+      // OPENED must be ignored when already in `open` state.
+      const unchanged = transitionCoLocatedRustEngineWorkerState(host1.state, {
+        db: createFakeDb(),
+        engine: host1.state.engine,
+        ownedBlobs: null,
+        scopeKey: "other-scope",
+        type: "OPENED",
+      });
+      expect(unchanged).toBe(host1.state);
+    }
 
     worker1.postRaw({ id: 999, method: "open" });
     await Promise.resolve();

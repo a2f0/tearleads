@@ -107,6 +107,7 @@ export {
   createCoLocatedEngineWorkerHost,
 } from "./engine-worker/coLocatedEngineWorker";
 export {
+  type ClearableEngineBlobStore,
   type CoLocatedRustEngineRequest,
   type CoLocatedRustEngineResponse,
   type CoLocatedRustEngineResultPayload,

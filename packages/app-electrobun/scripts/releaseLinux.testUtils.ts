@@ -187,8 +187,8 @@ export async function runLinuxRelease(
         'echo workspace >> "$RELEASE_TEST_LOG"',
         leakProbe,
         '[ "$RELEASE_TEST_FAILURE" != workspace ] || exit 5',
-        'mkdir -p "$RELEASE_TEST_ROOT/packages/core/pkg"',
-        'for f in inline.js syncGlue.js tearleads_wasm.js tearleads_wasm_bg.wasm; do echo "$f" > "$RELEASE_TEST_ROOT/packages/core/pkg/$f"; done',
+        'mkdir -p "$RELEASE_TEST_ROOT/packages/core/pkg/engine"',
+        'for f in inline.js syncGlue.js tearleads_wasm.js tearleads_wasm_bg.wasm engine/tearleads_engine_wasm.wasm; do echo "$f" > "$RELEASE_TEST_ROOT/packages/core/pkg/$f"; done',
       ].join("\n"),
     );
     await write(

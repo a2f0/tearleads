@@ -8,9 +8,13 @@ cd "$PKG_ROOT"
 OUT_DIR="$PKG_ROOT/pkg/engine"
 WASM_FILE="$OUT_DIR/tearleads_engine_wasm.wasm"
 
-if [ -n "${TEARLEADS_CORE_USE_PREBUILT_WASM:-}" ] && [ -f "$WASM_FILE" ]; then
-  echo "Using prebuilt tearleads-engine-wasm in $OUT_DIR"
-  exit 0
+if [ -n "${TEARLEADS_CORE_USE_PREBUILT_WASM:-}" ]; then
+  if [ -f "$WASM_FILE" ]; then
+    echo "Using prebuilt tearleads-engine-wasm in $OUT_DIR"
+    exit 0
+  fi
+  echo "error: TEARLEADS_CORE_USE_PREBUILT_WASM is set but prebuilt $WASM_FILE is missing" >&2
+  exit 1
 fi
 
 # Compile tearleads-engine-wasm to wasm32-wasip1 so loro-internal builds with

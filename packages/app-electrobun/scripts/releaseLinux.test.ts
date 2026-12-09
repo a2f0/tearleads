@@ -42,6 +42,7 @@ for (const tier of ["staging", "production"]) {
       "packages/core/pkg/syncGlue.js",
       "packages/core/pkg/tearleads_wasm.js",
       "packages/core/pkg/tearleads_wasm_bg.wasm",
+      "packages/core/pkg/engine/tearleads_engine_wasm.wasm",
     ])
       expect(result.context).toContain(coreAsset);
     for (const excluded of [".secrets", "node_modules", ".git/", "local.env"])

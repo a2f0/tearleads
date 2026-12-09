@@ -4,6 +4,7 @@ import type {
   EngineWasmBackupInspectResult,
   EngineWasmBackupRestoreOptions,
   EngineWasmBackupRestoreResult,
+  EngineWasmBlobStore,
   EngineWasmCalendarItem,
   EngineWasmContainerInput,
   EngineWasmContainerSummary,
@@ -17,6 +18,10 @@ import type {
 } from "@tearleads/core/engine-wasm";
 import type { CoLocatedSqliteDatabase } from "./coLocatedStorageBridge";
 import type { CoLocatedEngineOpenOptions } from "./protocol";
+
+export interface ClearableEngineBlobStore extends EngineWasmBlobStore {
+  clear(): void;
+}
 
 export type CoLocatedRustEngineRequest =
   | {
@@ -152,6 +157,7 @@ export type CoLocatedRustEngineWorkerState =
       readonly status: "open";
       readonly db: CoLocatedSqliteDatabase;
       readonly engine: EngineWasmHost;
+      readonly ownedBlobs: ClearableEngineBlobStore | null;
       readonly scopeKey: string;
     }
   | { readonly status: "failed"; readonly reason: string }
@@ -162,6 +168,7 @@ export type CoLocatedRustEngineWorkerEvent =
       readonly type: "OPENED";
       readonly db: CoLocatedSqliteDatabase;
       readonly engine: EngineWasmHost;
+      readonly ownedBlobs: ClearableEngineBlobStore | null;
       readonly scopeKey: string;
     }
   | { readonly type: "ENGINE_FAILED"; readonly reason: string }
@@ -180,9 +187,13 @@ export function transitionCoLocatedRustEngineWorkerState(
   }
   switch (event.type) {
     case "OPENED":
+      if (state.status !== "closed" && state.status !== "failed") {
+        return state;
+      }
       return {
         db: event.db,
         engine: event.engine,
+        ownedBlobs: event.ownedBlobs,
         scopeKey: event.scopeKey,
         status: "open",
       };

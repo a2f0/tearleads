@@ -111,6 +111,7 @@ Supported package entry points:
 | `@tearleads/client-sdk/sqlite/worker.js` | The SQLite worker module a host serves for `createSQLiteRuntime` |
 | `@tearleads/client-sdk/sqlite/sqlite3.wasm` | The SQLite WebAssembly the host serves beside `worker.js` |
 | `@tearleads/client-sdk/sqlite/sqlite3-licenses.md` | The licenses that ship with the two SQLite files |
+| `@tearleads/client-sdk/sqlite/tearleads_engine_wasm.wasm` | The compiled Rust `tearleads-engine-wasm` WebAssembly module served for `createCoLocatedRustEngineWorkerHost` |
 | `@tearleads/client-sdk/testing` | Nominal trusted-identity fixtures for lower-level repository integration tests; never production code |
 
 Each module export maps `types` to an emitted `.d.ts` file and `default` to an

@@ -90,6 +90,7 @@ class EngineWasmHostImpl implements EngineWasmHost {
   private readonly fillRandom: (dest: Uint8Array) => void;
   private hostState: EngineWasmHostState = INITIAL_ENGINE_WASM_HOST_STATE;
   private lastHostLen = 0;
+  private takeWasiStderr: () => string = () => "";
 
   constructor(private readonly options: CreateEngineWasmHostOptions) {
     const compiled =
@@ -219,8 +220,11 @@ class EngineWasmHostImpl implements EngineWasmHost {
 
   dispose(): void {
     this.lastHostLen = 0;
+    this.takeWasiStderr();
     if (this.hostState.status === "ready") {
       try {
+        // Best-effort wipe of WASM linear memory; JS string copies from prior
+        // JSON calls remain subject to JS engine GC.
         new Uint8Array(this.hostState.exports.memory.buffer).fill(0);
       } catch {
         // Best-effort zeroize if linear memory is already detached.
@@ -299,6 +303,12 @@ class EngineWasmHostImpl implements EngineWasmHost {
   }
 
   private buildImports(): WebAssembly.Imports {
+    const wasi = createWasiImports({
+      fillRandomSlice: (dstPtr, dstLen) => this.fillRandomSlice(dstPtr, dstLen),
+      getMemory: () => this.getExports().memory,
+      nowMs: this.nowMs,
+    });
+    this.takeWasiStderr = wasi.takeStderr;
     return {
       tearleads_host: {
         host_blob_op: (reqPtr: number, reqLen: number): number =>
@@ -318,12 +328,7 @@ class EngineWasmHostImpl implements EngineWasmHost {
             executeHostSqlJson(this.options.database, req),
           ),
       },
-      wasi_snapshot_preview1: createWasiImports({
-        fillRandomSlice: (dstPtr, dstLen) =>
-          this.fillRandomSlice(dstPtr, dstLen),
-        getMemory: () => this.getExports().memory,
-        nowMs: this.nowMs,
-      }),
+      wasi_snapshot_preview1: wasi.imports,
     };
   }
 
@@ -350,7 +355,13 @@ class EngineWasmHostImpl implements EngineWasmHost {
       respPtr = exp.tearleads_engine_call(reqPtr, reqLen) >>> 0;
       respLen = exp.tearleads_engine_result_len() >>> 0;
     } catch (trapError: unknown) {
+      const stderr = this.takeWasiStderr();
       this.dispose();
+      if (stderr.length > 0) {
+        const base =
+          trapError instanceof Error ? trapError.message : String(trapError);
+        throw new Error(`${base} (stderr: ${stderr})`);
+      }
       throw trapError;
     }
     try {

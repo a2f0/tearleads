@@ -16,8 +16,14 @@ use crate::host_bridge::{
     EngineHostCallbacks, FixedClock, HostBlobStore, HostRng, HostStoragePort, format_epoch_ms_iso,
 };
 
-/// Symmetric upper bound on backup archive size accepted or emitted through
+/// Upper bound on backup archive size accepted or emitted through
 /// `tearleads-engine-wasm` (matches `tearleads-cli`: 256 MiB).
+///
+/// Note: archives currently cross the JSON+base64 command envelope in both
+/// directions, which expands peak WASM + JS memory to roughly 5× the archive
+/// byte length and retains grown WASM linear memory until `dispose()`. Keep
+/// browser Dedicated Worker backups well below this hard ceiling until binary
+/// chunked streaming lands in Stage 4B-2.
 pub(crate) const MAX_BACKUP_ARCHIVE_BYTES: usize = 256 * 1024 * 1024;
 const MAX_BACKUP_BASE64_LEN: usize = MAX_BACKUP_ARCHIVE_BYTES.div_ceil(3) * 4;
 

@@ -92,6 +92,19 @@ test("the bundled @tearleads/core WASM runs ML-DSA-87 and ML-KEM-1024", async ()
   const decrypted = await decryptAsRecipient(envelope, kemKeys.secretKey);
   expect([...decrypted]).toEqual([...payload]);
 });
+
+test("the published engine WASM resolves and exports tearleads_engine_call", async () => {
+  const { readFileSync } = await import("node:fs");
+  const { fileURLToPath } = await import("node:url");
+  const wasmUrl = import.meta.resolve(
+    "@tearleads/client-sdk/sqlite/tearleads_engine_wasm.wasm",
+  );
+  const wasmModule = new WebAssembly.Module(
+    readFileSync(fileURLToPath(wasmUrl)),
+  );
+  const exportNames = WebAssembly.Module.exports(wasmModule).map((e) => e.name);
+  expect(exportNames).toContain("tearleads_engine_call");
+});
 `;
 
 // Node resolves ES modules strictly: every relative import needs its
@@ -104,7 +117,12 @@ import { fileURLToPath } from "node:url";
 await import("@tearleads/client-sdk");
 await import("@tearleads/client-sdk/sqlite");
 await import("@tearleads/client-sdk/testing");
-for (const file of ["worker.js", "sqlite3.wasm", "sqlite3-licenses.md"]) {
+for (const file of [
+  "worker.js",
+  "sqlite3.wasm",
+  "sqlite3-licenses.md",
+  "tearleads_engine_wasm.wasm",
+]) {
   const url = import.meta.resolve("@tearleads/client-sdk/sqlite/" + file);
   if (!existsSync(fileURLToPath(url))) {
     throw new Error(file + " does not resolve to a file");

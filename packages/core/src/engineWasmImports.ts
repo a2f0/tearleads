@@ -5,8 +5,13 @@ const ALLOWED_WASM_IMPORT_MODULES = new Set([
   "wasi_snapshot_preview1",
 ]);
 
+const WASI_CLOCK_MONOTONIC = 1;
 const WASI_ENOSYS = 52;
 const WASI_EIO = 29;
+const WASI_STDERR_FD = 2;
+const MAX_STDERR_BYTES = 4096;
+
+const STDERR_DECODER = new TextDecoder("utf-8", { fatal: false });
 
 function readNumericExport(
   exports: WebAssembly.Exports,
@@ -93,18 +98,80 @@ export function bindEngineExports(
   };
 }
 
+function monotonicTimeMs(fallbackNowMs: () => number): number {
+  if (
+    typeof performance !== "undefined" &&
+    typeof performance.now === "function"
+  ) {
+    return performance.now();
+  }
+  return fallbackNowMs();
+}
+
+function createStderrBuffer() {
+  const chunks: Uint8Array[] = [];
+  let bytes = 0;
+  return {
+    capture(
+      buffer: ArrayBufferLike,
+      iovsPtr: number,
+      iovsLen: number,
+      nwrittenPtr: number,
+    ): number {
+      const view = new DataView(buffer);
+      let totalWritten = 0;
+      for (let i = 0; i < iovsLen; i += 1) {
+        const base = (iovsPtr >>> 0) + i * 8;
+        const ptr = view.getUint32(base, true);
+        const len = view.getUint32(base + 4, true);
+        totalWritten += len;
+        const remaining = MAX_STDERR_BYTES - bytes;
+        if (remaining > 0 && len > 0) {
+          const take = Math.min(len, remaining);
+          chunks.push(new Uint8Array(buffer, ptr, take).slice());
+          bytes += take;
+        }
+      }
+      view.setUint32(nwrittenPtr >>> 0, totalWritten >>> 0, true);
+      return 0;
+    },
+    take(): string {
+      if (chunks.length === 0) {
+        return "";
+      }
+      const merged = new Uint8Array(bytes);
+      let offset = 0;
+      for (const chunk of chunks) {
+        merged.set(chunk, offset);
+        offset += chunk.byteLength;
+      }
+      chunks.length = 0;
+      bytes = 0;
+      return STDERR_DECODER.decode(merged).trim();
+    },
+  };
+}
+
 export function createWasiImports(options: {
   readonly getMemory: () => WebAssembly.Memory;
   readonly nowMs: () => number;
   readonly fillRandomSlice: (dstPtr: number, dstLen: number) => boolean;
-}): WebAssembly.ModuleImports {
-  return {
+}): {
+  readonly imports: WebAssembly.ModuleImports;
+  readonly takeStderr: () => string;
+} {
+  const stderr = createStderrBuffer();
+  const imports: WebAssembly.ModuleImports = {
     clock_time_get: (
-      _clockId: number,
+      clockId: number,
       _precision: bigint,
       outPtr: number,
     ): number => {
-      const ns = BigInt(Math.max(0, Math.floor(options.nowMs()))) * 1_000_000n;
+      const ms =
+        clockId === WASI_CLOCK_MONOTONIC
+          ? monotonicTimeMs(options.nowMs)
+          : options.nowMs();
+      const ns = BigInt(Math.max(0, Math.floor(ms))) * 1_000_000n;
       new DataView(options.getMemory().buffer).setBigUint64(
         outPtr >>> 0,
         ns,
@@ -119,13 +186,34 @@ export function createWasiImports(options: {
       view.setUint32(bufSizePtr >>> 0, 0, true);
       return 0;
     },
-    fd_write: (): number => WASI_ENOSYS,
+    fd_write: (
+      fd: number,
+      iovsPtr: number,
+      iovsLen: number,
+      nwrittenPtr: number,
+    ): number => {
+      if (fd !== WASI_STDERR_FD) {
+        return WASI_ENOSYS;
+      }
+      return stderr.capture(
+        options.getMemory().buffer,
+        iovsPtr,
+        iovsLen,
+        nwrittenPtr,
+      );
+    },
     poll_oneoff: (): number => WASI_ENOSYS,
     proc_exit: (code: number): never => {
-      throw new Error(`tearleads-engine-wasm exited unexpectedly (${code})`);
+      const captured = stderr.take();
+      const suffix = captured.length > 0 ? `: ${captured}` : "";
+      throw new Error(
+        `tearleads-engine-wasm exited unexpectedly (${code})${suffix}`,
+      );
     },
     random_get: (bufPtr: number, bufLen: number): number =>
       options.fillRandomSlice(bufPtr, bufLen) ? 0 : WASI_EIO,
     sched_yield: (): number => 0,
   };
+
+  return { imports, takeStderr: () => stderr.take() };
 }
