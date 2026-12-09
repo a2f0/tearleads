@@ -5,17 +5,23 @@ use std::collections::BTreeMap;
 
 use loro::LoroDoc;
 use serde_json::Value;
+use tearleads_client::ports::BulkCryptoPort as _;
 use tearleads_client::repos::attachments::AttachmentBlobProjectionRecord;
 use tearleads_client::repos::documents::{DocumentRecord, DocumentSyncFailure};
 use tearleads_client::repos::history::{
     DocumentHistoryUpdate, HistoryUpdateState, PartialVersionRange,
 };
+use tearleads_engine::blobs::{BlobStorePort as _, PureRustBulkCrypto};
 use tearleads_engine::crdt::document_shape::{
     DocumentAttachment, DocumentRowAttribution, add_document_attachments, set_document_text,
     upsert_document_row, write_structured_fields,
 };
+use tearleads_engine::sync::hex_lower;
+use zeroize::Zeroize as _;
 
 use crate::commands::{opt_str, req_str};
+use crate::commands_backup::open_encrypted_blob_store;
+use crate::host_bridge::EngineHostCallbacks;
 
 pub(crate) fn build_queued_history_update(
     local_id: &str,
@@ -48,23 +54,24 @@ pub(crate) fn build_doc_record(
     existing: Option<&DocumentRecord>,
     end_vv: &str,
     now_iso: &str,
-) -> DocumentRecord {
+) -> Result<DocumentRecord, (&'static str, String)> {
+    let document_id = opt_str(params, "documentId")?.map(str::to_owned);
     if let Some(prev) = existing {
         let mut next = prev.clone();
         if next.document_id.is_none() {
-            next.document_id = opt_str(params, "documentId").map(str::to_owned);
+            next.document_id = document_id;
         }
         end_vv.clone_into(&mut next.snapshot_end_version);
         now_iso.clone_into(&mut next.updated_at);
-        return next;
+        return Ok(next);
     }
-    DocumentRecord {
+    Ok(DocumentRecord {
         app_kind: "documents".to_owned(),
         local_id: local_id.to_owned(),
-        document_id: opt_str(params, "documentId").map(str::to_owned),
+        document_id,
         access_epoch: 1,
         access_state_hash: None,
-        effective_access_level: opt_str(params, "effectiveAccessLevel")
+        effective_access_level: opt_str(params, "effectiveAccessLevel")?
             .unwrap_or("admin")
             .to_owned(),
         last_commit_lsn: None,
@@ -78,7 +85,7 @@ pub(crate) fn build_doc_record(
         restored_from_backup: false,
         sync_failure: DocumentSyncFailure::None,
         updated_at: now_iso.to_owned(),
-    }
+    })
 }
 
 fn parse_byte_length(att: &Value) -> Result<u64, (&'static str, String)> {
@@ -115,7 +122,7 @@ pub(crate) fn apply_document_mutations(
     }
     if let Some(rows_arr) = params.get("rows").and_then(Value::as_array) {
         let attr = DocumentRowAttribution {
-            user_id: opt_str(params, "userId").unwrap_or("local").to_owned(),
+            user_id: opt_str(params, "userId")?.unwrap_or("local").to_owned(),
             at: now_iso.to_owned(),
         };
         for row in rows_arr {
@@ -143,7 +150,7 @@ pub(crate) fn apply_document_mutations(
             atts.push(DocumentAttachment {
                 slot_id: req_str(a, "slotId")?.to_owned(),
                 name: req_str(a, "name")?.to_owned(),
-                mime_type: opt_str(a, "mimeType").map(str::to_owned),
+                mime_type: opt_str(a, "mimeType")?.map(str::to_owned),
                 byte_length: parse_byte_length(a)?,
                 content_sha256: req_str(a, "contentSha256")?.to_owned(),
             });
@@ -163,14 +170,14 @@ pub(crate) fn parse_attachment_projections(
     };
     let mut out = Vec::new();
     for a in arr {
-        if let Some(storage_key) = opt_str(a, "storageKey") {
+        if let Some(storage_key) = opt_str(a, "storageKey")? {
             let byte_length = i64::try_from(parse_byte_length(a)?).unwrap_or(i64::MAX);
             out.push(AttachmentBlobProjectionRecord {
                 local_id: local_id.to_owned(),
                 slot_id: req_str(a, "slotId")?.to_owned(),
-                blob_id: opt_str(a, "blobId").map(str::to_owned),
+                blob_id: opt_str(a, "blobId")?.map(str::to_owned),
                 storage_key: storage_key.to_owned(),
-                mime_type: opt_str(a, "mimeType").map(str::to_owned),
+                mime_type: opt_str(a, "mimeType")?.map(str::to_owned),
                 byte_length,
                 content_sha256: req_str(a, "contentSha256")?.to_owned(),
                 updated_at: now_iso.to_owned(),
@@ -179,4 +186,54 @@ pub(crate) fn parse_attachment_projections(
         }
     }
     Ok(out)
+}
+
+/// Verifies every locally-stored attachment projection (`storageKey` present)
+/// against the decrypted blob in the encrypted blob store so callers cannot
+/// record mismatched `byteLength` or `contentSha256` metadata.
+pub(crate) fn verify_attachment_blobs<H: EngineHostCallbacks>(
+    host: &H,
+    params: &Value,
+    projections: &[AttachmentBlobProjectionRecord],
+) -> Result<(), (&'static str, String)> {
+    if projections.is_empty() {
+        return Ok(());
+    }
+    let mut blobs = open_encrypted_blob_store(host, params)?;
+    for att in projections {
+        let Some(mut plain) = blobs
+            .read_blob(&att.storage_key)
+            .map_err(|e| ("blob_error", e.to_string()))?
+        else {
+            return Err((
+                "not_found",
+                format!(
+                    "attachment blob '{}' must be stored via writeBlob before linking",
+                    att.storage_key
+                ),
+            ));
+        };
+        let actual_len = i64::try_from(plain.len()).unwrap_or(i64::MAX);
+        let actual_sha = hex_lower(&PureRustBulkCrypto.sha256(&plain));
+        plain.zeroize();
+        if actual_len != att.byte_length {
+            return Err((
+                "integrity_error",
+                format!(
+                    "attachment '{}' byteLength {} does not match stored blob length {}",
+                    att.storage_key, att.byte_length, actual_len
+                ),
+            ));
+        }
+        if actual_sha != att.content_sha256 {
+            return Err((
+                "integrity_error",
+                format!(
+                    "attachment '{}' contentSha256 does not match stored blob digest",
+                    att.storage_key
+                ),
+            ));
+        }
+    }
+    Ok(())
 }

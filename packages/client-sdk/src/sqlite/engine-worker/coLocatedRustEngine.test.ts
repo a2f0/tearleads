@@ -279,7 +279,27 @@ describe("coLocatedRustEngineWorker (real tearleads_engine_wasm.wasm + real ChaC
           throw new Error("expected backupRestored payload");
         }
         expect(restored.payload.result.restoredBlobCount).toBe(1);
-        expect(freshBlobs.readBlob("vault-blob-1")).toEqual(blobPayload);
+        const rawRestoredBlob = freshBlobs.readBlob("vault-blob-1");
+        expect(rawRestoredBlob).not.toBeNull();
+        const rawRestoredText = new TextDecoder("utf-8", {
+          fatal: false,
+        }).decode(rawRestoredBlob ?? new Uint8Array());
+        expect(
+          rawRestoredText.startsWith("tearleads.local-blob-store.encrypted.v2"),
+        ).toBe(true);
+        expect(rawRestoredText).not.toContain(
+          new TextDecoder().decode(blobPayload),
+        );
+        const readBlob2 = await freshHost.dispatch({
+          id: 31,
+          method: "readBlob",
+          storageKey: "vault-blob-1",
+        });
+        expect(readBlob2.ok).toBe(true);
+        if (!readBlob2.ok || readBlob2.payload.kind !== "blobRead") {
+          throw new Error("expected blobRead payload");
+        }
+        expect(readBlob2.payload.bytes).toEqual(blobPayload);
 
         const read2 = await freshHost.dispatch({
           id: 4,
@@ -315,5 +335,114 @@ describe("coLocatedRustEngineWorker (real tearleads_engine_wasm.wasm + real ChaC
     expect(host.state.status).toBe("disposed");
     const afterDispose = await host.dispatch({ id: 99, method: "version" });
     expect(afterDispose.ok).toBe(false);
+  });
+
+  test("persistent opfs-sahpool store never receives plaintext blobs and decrypts across reopens with same key only", async () => {
+    const persistentBlobs = createInMemoryEngineBlobStore();
+    const deletedScopes: string[] = [];
+    const persistentOpts: CoLocatedEngineOpenOptions = {
+      cipher: "chacha20",
+      dbName: "rust-engine-persistent-blob-test",
+      key: "d".repeat(64),
+      persistence: "opfs-sahpool",
+      scopeKey: "scope-persistent-blobs",
+    };
+    const secretBytes = new TextEncoder().encode(
+      "PERSISTENT_OPFS_SECRET_PLAINTEXT_NEVER_STORED_RAW",
+    );
+    const wasmBytes = new Uint8Array(await readFile(ENGINE_WASM_PATH));
+    const host = createCoLocatedRustEngineWorkerHost({
+      backend: {
+        close: (db) => realSqliteWasmBackend.close(db),
+        delete: (db) => realSqliteWasmBackend.delete(db),
+        open: (opts) =>
+          realSqliteWasmBackend.open({ ...opts, persistence: "memory" }),
+      },
+      blobs: () => persistentBlobs,
+      deleteBlobs(scopeKey) {
+        deletedScopes.push(scopeKey);
+        persistentBlobs.clear();
+      },
+      runtimePeerSeed: "stable-device-seed-persistent",
+      wasmModule: wasmBytes,
+    });
+    try {
+      expect(
+        (
+          await host.dispatch({
+            id: 1,
+            method: "open",
+            options: persistentOpts,
+          })
+        ).ok,
+      ).toBe(true);
+      expect(
+        (
+          await host.dispatch({
+            bytes: secretBytes,
+            id: 2,
+            method: "writeBlob",
+            storageKey: "secret-doc-blob",
+          })
+        ).ok,
+      ).toBe(true);
+
+      // Raw persistent store MUST hold Tearleads v2 encrypted ciphertext, never plaintext.
+      const raw = persistentBlobs.readBlob("secret-doc-blob");
+      expect(raw).not.toBeNull();
+      const rawText = new TextDecoder("utf-8", { fatal: false }).decode(
+        raw ?? new Uint8Array(),
+      );
+      expect(
+        rawText.startsWith("tearleads.local-blob-store.encrypted.v2"),
+      ).toBe(true);
+      expect(rawText).not.toContain("PERSISTENT_OPFS_SECRET_PLAINTEXT");
+
+      // Reopen same scope with same key -> decrypts cleanly.
+      expect((await host.dispatch({ id: 3, method: "close" })).ok).toBe(true);
+      expect(
+        (
+          await host.dispatch({
+            id: 4,
+            method: "open",
+            options: persistentOpts,
+          })
+        ).ok,
+      ).toBe(true);
+      const readSameKey = await host.dispatch({
+        id: 5,
+        method: "readBlob",
+        storageKey: "secret-doc-blob",
+      });
+      expect(readSameKey.ok).toBe(true);
+      if (!readSameKey.ok || readSameKey.payload.kind !== "blobRead") {
+        throw new Error("expected blobRead payload");
+      }
+      expect(readSameKey.payload.bytes).toEqual(secretBytes);
+
+      // Reopen same scope with a DIFFERENT key -> fails decryption.
+      expect((await host.dispatch({ id: 6, method: "close" })).ok).toBe(true);
+      expect(
+        (
+          await host.dispatch({
+            id: 7,
+            method: "open",
+            options: { ...persistentOpts, key: "e".repeat(64) },
+          })
+        ).ok,
+      ).toBe(true);
+      const readWrongKey = await host.dispatch({
+        id: 8,
+        method: "readBlob",
+        storageKey: "secret-doc-blob",
+      });
+      expect(readWrongKey.ok).toBe(false);
+
+      expect((await host.dispatch({ id: 9, method: "delete" })).ok).toBe(true);
+      expect(deletedScopes).toEqual(["scope-persistent-blobs"]);
+      expect(persistentBlobs.readBlob("secret-doc-blob")).toBeNull();
+    } finally {
+      host.dispose();
+    }
   });
 });

@@ -41,6 +41,7 @@ describe("coLocatedRustEngineProtocol request validation", () => {
         method: "writeBlob",
         storageKey: "k",
       },
+      { id: 111, method: "readBlob", storageKey: "k" },
       {
         id: 12,
         method: "exportBackup",
@@ -76,6 +77,41 @@ describe("coLocatedRustEngineProtocol request validation", () => {
         id: 1,
         method: "open",
         options: { ...TEST_OPEN_OPTIONS, persistence: "bogus" },
+      },
+      {
+        id: 1,
+        method: "open",
+        options: { ...TEST_OPEN_OPTIONS, persistence: undefined },
+      },
+      {
+        id: 1,
+        method: "open",
+        options: { ...TEST_OPEN_OPTIONS, cipher: "plaintext" },
+      },
+      {
+        id: 4,
+        method: "upsertContainer",
+        params: { id: "c1", organizationId: "org-1", parentId: 42 },
+      },
+      {
+        id: 4,
+        method: "upsertContainer",
+        params: { id: "c1", organizationId: "org-1", rootLaneMember: "yes" },
+      },
+      {
+        id: 6,
+        method: "saveDocument",
+        params: { containerId: 5, localId: "d1" },
+      },
+      {
+        id: 6,
+        method: "saveDocument",
+        params: { documentKind: 123, localId: "d1" },
+      },
+      {
+        id: 6,
+        method: "saveDocument",
+        params: { icon: true, localId: "d1" },
       },
       { id: 2, method: "readDocument" },
       { id: 3, method: "writeBlob", storageKey: "k" },

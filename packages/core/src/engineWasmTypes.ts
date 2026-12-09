@@ -4,10 +4,24 @@ import type {
 } from "./engineWasmCodec";
 import type { EngineWasmHostState } from "./engineWasmState";
 
+export interface EngineWasmBlobEncryption {
+  /** Exact 32-byte AES-256-GCM key passed into `EncryptedBlobStore` inside WASM. */
+  readonly key: Uint8Array;
+  /** Non-empty namespace bound into every encrypted blob's AAD (typically `scopeKey`). */
+  readonly namespace: string;
+}
+
 export interface CreateEngineWasmHostOptions {
   readonly wasmModule: WebAssembly.Module | BufferSource;
   readonly database: EngineWasmSqliteDatabase;
   readonly blobs: EngineWasmBlobStore;
+  /**
+   * Key and namespace used by `tearleads-engine-wasm` to wrap `blobs` inside
+   * Tearleads' v2 chunked AES-256-GCM `EncryptedBlobStore`. When omitted, an
+   * ephemeral random 32-byte key and namespace are generated for this instance
+   * so plaintext attachment bytes are never written to `blobs`.
+   */
+  readonly blobEncryption?: EngineWasmBlobEncryption;
   /**
    * Device/runtime-local secret peer seed (never persisted to SQLite or `.tbu`
    * backups) matching `getRuntimePeerSeed` in `@tearleads/client-sdk`. Browser
@@ -210,6 +224,7 @@ export interface EngineWasmHost {
     storageKey: string,
     bytes: Uint8Array,
   ): { readonly byteLength: number };
+  readBlob(storageKey: string): Uint8Array | null;
   exportBackup(
     options: EngineWasmBackupExportOptions,
   ): EngineWasmBackupExportResult;

@@ -23,6 +23,8 @@ mod wasm_abi;
 mod test_host;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_security;
 
 pub use commands::dispatch_engine_command;
 pub use host_bridge::EngineHostCallbacks;

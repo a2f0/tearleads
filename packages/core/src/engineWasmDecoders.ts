@@ -44,7 +44,7 @@ export function reqString(
   return value;
 }
 
-function optStringOrNull(
+export function optStringOrNull(
   obj: Record<string, unknown>,
   key: string,
   label: string,

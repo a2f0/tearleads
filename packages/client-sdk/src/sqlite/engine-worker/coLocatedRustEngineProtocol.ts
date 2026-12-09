@@ -82,6 +82,11 @@ export type CoLocatedRustEngineRequest =
     }
   | {
       readonly id: number;
+      readonly method: "readBlob";
+      readonly storageKey: string;
+    }
+  | {
+      readonly id: number;
       readonly method: "exportBackup";
       readonly options: EngineWasmBackupExportOptions;
     }
@@ -135,6 +140,7 @@ export type CoLocatedRustEngineResultPayload =
       readonly items: ReadonlyArray<EngineWasmCalendarItem>;
     }
   | { readonly kind: "blobWritten"; readonly byteLength: number }
+  | { readonly kind: "blobRead"; readonly bytes: Uint8Array | null }
   | {
       readonly kind: "backupExported";
       readonly result: EngineWasmBackupExportResult;
@@ -202,7 +208,10 @@ export type CoLocatedRustEngineWorkerEvent =
       readonly reason: string;
       readonly scopeKey: string;
     }
-  | { readonly type: "OPEN_FAILED" }
+  | {
+      readonly type: "OPEN_FAILED";
+      readonly attemptedOptions: CoLocatedEngineOpenOptions;
+    }
   | { readonly type: "CLOSED" }
   | {
       readonly type: "DELETED";
@@ -228,6 +237,23 @@ function activeOrLastOpenOptions(
     return state.openOptions;
   }
   return state.lastOpenOptions;
+}
+
+function retainedOpenOptionsOnOpenFailed(
+  state: Exclude<
+    CoLocatedRustEngineWorkerState,
+    { readonly status: "disposed" }
+  >,
+  attemptedOptions: CoLocatedEngineOpenOptions,
+): CoLocatedEngineOpenOptions | null {
+  if (
+    state.status === "failed" &&
+    state.openOptions.dbName === attemptedOptions.dbName &&
+    state.openOptions.scopeKey === attemptedOptions.scopeKey
+  ) {
+    return state.openOptions;
+  }
+  return null;
 }
 
 export function transitionCoLocatedRustEngineWorkerState(
@@ -266,7 +292,10 @@ export function transitionCoLocatedRustEngineWorkerState(
       };
     case "OPEN_FAILED":
       return {
-        lastOpenOptions: null,
+        lastOpenOptions: retainedOpenOptionsOnOpenFailed(
+          state,
+          event.attemptedOptions,
+        ),
         pinnedStaticScopeKey: state.pinnedStaticScopeKey,
         status: "closed",
       };

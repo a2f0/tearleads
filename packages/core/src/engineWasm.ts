@@ -17,6 +17,7 @@ import {
   decodeSaveDocumentResult,
   decodeStringArray,
   decodeVersionInfo,
+  optStringOrNull,
   reqNumber,
   reqString,
   unwrapEnvelope,
@@ -28,8 +29,13 @@ import {
   defaultFillRandom,
 } from "./engineWasmImports";
 import {
+  assertBoundedPayload,
   type EngineWasmHostState,
+  EngineWasmTrappedError,
   INITIAL_ENGINE_WASM_HOST_STATE,
+  invokeWasmCommandRaw,
+  MAX_ENGINE_WASM_REQUEST_JSON_BYTES,
+  resolveBlobEncryptionConfig,
   type TearleadsEngineWasmExports,
   transitionEngineWasmHostState,
 } from "./engineWasmState";
@@ -62,6 +68,7 @@ export type {
   TearleadsEngineWasmExports,
 } from "./engineWasmState";
 export {
+  EngineWasmTrappedError,
   INITIAL_ENGINE_WASM_HOST_STATE,
   transitionEngineWasmHostState,
 } from "./engineWasmState";
@@ -74,6 +81,7 @@ export type {
   EngineWasmBackupInspectResult,
   EngineWasmBackupRestoreOptions,
   EngineWasmBackupRestoreResult,
+  EngineWasmBlobEncryption,
   EngineWasmCalendarItem,
   EngineWasmContainerInput,
   EngineWasmContainerSummary,
@@ -86,23 +94,12 @@ export type {
   EngineWasmVersionInfo,
 } from "./engineWasmTypes";
 
-const MAX_ENGINE_WASM_PAYLOAD_BYTES = 256 * 1024 * 1024;
-// Sized to fit a max 256 MiB base64 archive (~342 MiB) plus envelope metadata
-// while still bounding arbitrary JSON command payloads such as saveDocument.
-const MAX_ENGINE_WASM_REQUEST_JSON_BYTES = 360 * 1024 * 1024;
-
-function assertBoundedPayload(bytes: Uint8Array, label: string): void {
-  if (bytes.byteLength > MAX_ENGINE_WASM_PAYLOAD_BYTES) {
-    throw new Error(
-      `[invalid_params] ${label} (${bytes.byteLength} bytes) exceeds ${MAX_ENGINE_WASM_PAYLOAD_BYTES}-byte limit`,
-    );
-  }
-}
-
 class EngineWasmHostImpl implements EngineWasmHost {
   private readonly nowMs: () => number;
   private readonly fillRandom: (dest: Uint8Array) => void;
   private readonly runtimePeerSeed: string;
+  private readonly blobKey: Uint8Array;
+  private readonly blobNamespace: string;
   private hostState: EngineWasmHostState = INITIAL_ENGINE_WASM_HOST_STATE;
   private lastHostLen = 0;
   private takeWasiStderr: () => string = () => "";
@@ -120,6 +117,12 @@ class EngineWasmHostImpl implements EngineWasmHost {
     assertAllowedImports(compiled);
     this.nowMs = options.nowMs ?? (() => Date.now());
     this.fillRandom = options.fillRandomBytes ?? defaultFillRandom;
+    const blobEnc = resolveBlobEncryptionConfig(
+      options.blobEncryption,
+      this.fillRandom,
+    );
+    this.blobKey = blobEnc.key;
+    this.blobNamespace = blobEnc.namespace;
     this.runtimePeerSeed =
       options.runtimePeerSeed && options.runtimePeerSeed.length > 0
         ? options.runtimePeerSeed
@@ -163,9 +166,12 @@ class EngineWasmHostImpl implements EngineWasmHost {
   saveDocument(
     params: EngineWasmSaveDocumentInput,
   ): EngineWasmSaveDocumentResult {
+    const needsBlobKey =
+      params.attachments?.some((att) => att.storageKey !== undefined) === true;
     return decodeSaveDocumentResult(
       this.callJson("saveDocument", {
         ...params,
+        ...(needsBlobKey ? this.blobEncryptionParams() : {}),
         runtimePeerSeed: params.runtimePeerSeed ?? this.runtimePeerSeed,
       }),
     );
@@ -202,16 +208,29 @@ class EngineWasmHostImpl implements EngineWasmHost {
   ): { readonly byteLength: number } {
     assertBoundedPayload(bytes, "blob payload");
     const res = this.callJson("writeBlob", {
+      ...this.blobEncryptionParams(),
       dataBase64: encodeBase64(bytes),
       storageKey,
     });
     return { byteLength: reqNumber(res, "byteLength", "writeBlob") };
   }
 
+  readBlob(storageKey: string): Uint8Array | null {
+    const res = this.callJson("readBlob", {
+      ...this.blobEncryptionParams(),
+      storageKey,
+    });
+    const raw = optStringOrNull(res, "dataBase64", "readBlob");
+    return raw === null ? null : decodeBase64(raw);
+  }
+
   exportBackup(
     exportOpts: EngineWasmBackupExportOptions,
   ): EngineWasmBackupExportResult {
-    const raw = this.callJson("exportBackup", { ...exportOpts });
+    const raw = this.callJson("exportBackup", {
+      ...exportOpts,
+      ...this.blobEncryptionParams(),
+    });
     return {
       blobBytes: reqNumber(raw, "blobBytes", "exportBackup"),
       blobCount: reqNumber(raw, "blobCount", "exportBackup"),
@@ -242,14 +261,16 @@ class EngineWasmHostImpl implements EngineWasmHost {
     assertBoundedPayload(archiveBytes, "backup archive");
     return decodeBackupRestoreResult(
       this.callJson("restoreBackup", {
-        archiveBase64: encodeBase64(archiveBytes),
         ...restoreOpts,
+        ...this.blobEncryptionParams(),
+        archiveBase64: encodeBase64(archiveBytes),
       }),
     );
   }
 
   dispose(): void {
     this.lastHostLen = 0;
+    this.blobKey.fill(0);
     this.takeWasiStderr();
     if (this.hostState.status === "ready") {
       try {
@@ -263,6 +284,16 @@ class EngineWasmHostImpl implements EngineWasmHost {
     this.hostState = transitionEngineWasmHostState(this.hostState, {
       type: "DISPOSE",
     });
+  }
+
+  private blobEncryptionParams(): {
+    readonly blobKeyBase64: string;
+    readonly blobNamespace: string;
+  } {
+    return {
+      blobKeyBase64: encodeBase64(this.blobKey),
+      blobNamespace: this.blobNamespace,
+    };
   }
 
   private getExports(): TearleadsEngineWasmExports {
@@ -378,12 +409,10 @@ class EngineWasmHostImpl implements EngineWasmHost {
       }
     }
     this.dispose();
-    if (stderr.length > 0) {
-      const base =
-        trapError instanceof Error ? trapError.message : String(trapError);
-      throw new Error(`${base} (stderr: ${stderr})`);
-    }
-    throw trapError;
+    const base =
+      trapError instanceof Error ? trapError.message : String(trapError);
+    const msg = stderr.length > 0 ? `${base} (stderr: ${stderr})` : base;
+    throw new EngineWasmTrappedError(msg, { cause: trapError });
   }
 
   private freeWasmOrPoison(
@@ -398,52 +427,10 @@ class EngineWasmHostImpl implements EngineWasmHost {
       exp.tearleads_engine_free(ptr, len);
     } catch (freeTrap: unknown) {
       this.dispose();
-      throw freeTrap;
+      const base =
+        freeTrap instanceof Error ? freeTrap.message : String(freeTrap);
+      throw new EngineWasmTrappedError(base, { cause: freeTrap });
     }
-  }
-
-  private invokeWasmRaw(
-    exp: TearleadsEngineWasmExports,
-    reqBytes: Uint8Array,
-  ): Uint8Array {
-    const reqLen = reqBytes.byteLength;
-    let reqPtr = 0;
-    try {
-      reqPtr = exp.tearleads_engine_alloc(reqLen) >>> 0;
-    } catch (trapError: unknown) {
-      this.handleWasmTrap(exp, 0, reqLen, false, trapError);
-    }
-    if (reqPtr === 0) {
-      throw new Error(
-        `tearleads-engine-wasm failed to allocate ${reqLen} request bytes`,
-      );
-    }
-    try {
-      new Uint8Array(exp.memory.buffer, reqPtr, reqLen).set(reqBytes);
-    } catch (copyError: unknown) {
-      this.freeWasmOrPoison(exp, reqPtr, reqLen);
-      throw copyError;
-    }
-    let respPtr: number;
-    let respLen: number;
-    try {
-      respPtr = exp.tearleads_engine_call(reqPtr, reqLen) >>> 0;
-      respLen = exp.tearleads_engine_result_len() >>> 0;
-    } catch (trapError: unknown) {
-      this.handleWasmTrap(exp, reqPtr, reqLen, true, trapError);
-    }
-    let respBytes: Uint8Array;
-    try {
-      respBytes =
-        respPtr === 0 || respLen === 0
-          ? new Uint8Array(0)
-          : new Uint8Array(exp.memory.buffer, respPtr, respLen).slice();
-    } catch (readError: unknown) {
-      this.freeWasmOrPoison(exp, respPtr, respLen);
-      throw readError;
-    }
-    this.freeWasmOrPoison(exp, respPtr, respLen);
-    return respBytes;
   }
 
   private callJson(
@@ -459,7 +446,12 @@ class EngineWasmHostImpl implements EngineWasmHost {
           `[invalid_params] ${method} request (${reqBytes.byteLength} bytes) exceeds ${MAX_ENGINE_WASM_REQUEST_JSON_BYTES}-byte limit`,
         );
       }
-      respBytes = this.invokeWasmRaw(exp, reqBytes);
+      respBytes = invokeWasmCommandRaw(
+        exp,
+        reqBytes,
+        (e, p, l, c, err) => this.handleWasmTrap(e, p, l, c, err),
+        (e, p, l) => this.freeWasmOrPoison(e, p, l),
+      );
       const parsed: unknown = JSON.parse(decodeUtf8(respBytes));
       return unwrapEnvelope(parsed);
     } finally {

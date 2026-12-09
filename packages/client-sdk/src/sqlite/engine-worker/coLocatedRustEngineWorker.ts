@@ -2,17 +2,20 @@ import {
   createEngineWasmHost,
   type EngineWasmBlobStore,
   type EngineWasmHost,
-  type EngineWasmSqliteDatabase,
+  EngineWasmTrappedError,
 } from "@tearleads/core/engine-wasm";
 import type { CoLocatedDatabaseBackend } from "./coLocatedEngineWorker";
 import {
+  adaptCoLocatedSqliteDatabase,
   buildDeletedTransition,
   type CoLocatedRustEngineCommandRequest,
+  createInMemoryEngineBlobStore,
   describeWorkerError,
   dispatchRustEngineCommand,
   postWorkerResponseSafely,
   purgeExternalBlobStore,
   resolveDeleteTargetOptions,
+  resolveWorkerBlobEncryptionKey,
   validateWorkerOpenPolicy,
 } from "./coLocatedRustEngineDispatch";
 import {
@@ -62,6 +65,18 @@ export interface CreateCoLocatedRustEngineWorkerHostOptions {
         options: CoLocatedEngineOpenOptions,
       ) => Promise<EngineWasmBlobStore> | EngineWasmBlobStore);
   /**
+   * Optional explicit 32-byte AES-256-GCM key (or per-open factory) passed to
+   * `tearleads-engine-wasm`'s `EncryptedBlobStore`. When omitted, a
+   * domain-separated 32-byte key is derived via HKDF-SHA-256 from
+   * `(openOptions.key, openOptions.scopeKey)` so plaintext attachment bytes
+   * never reach `blobs`.
+   */
+  readonly blobKey?:
+    | Uint8Array
+    | ((
+        options: CoLocatedEngineOpenOptions,
+      ) => Promise<Uint8Array> | Uint8Array);
+  /**
    * Optional hook invoked during `delete` to purge caller-managed blob storage
    * for `scopeKey` (host-created in-memory blob stores are cleared automatically).
    */
@@ -86,60 +101,10 @@ export interface CoLocatedRustEngineWorkerHost {
   dispose(): void;
 }
 
-/**
- * Creates an in-worker memory-backed {@link EngineWasmBlobStore} whose `clear()`
- * performs best-effort `fill(0)` overwriting on stored `Uint8Array` buffers
- * (copies previously returned to callers remain subject to JS GC).
- */
-export function createInMemoryEngineBlobStore(): ClearableEngineBlobStore {
-  const blobs = new Map<string, Uint8Array>();
-  return {
-    readBlob(storageKey) {
-      const found = blobs.get(storageKey);
-      return found ? found.slice() : null;
-    },
-    writeBlob(storageKey, bytes) {
-      const existing = blobs.get(storageKey);
-      existing?.fill(0);
-      blobs.set(storageKey, bytes.slice());
-    },
-    deleteBlob(storageKey) {
-      const existing = blobs.get(storageKey);
-      existing?.fill(0);
-      blobs.delete(storageKey);
-    },
-    clear() {
-      for (const buf of blobs.values()) {
-        buf.fill(0);
-      }
-      blobs.clear();
-    },
-  };
-}
-
-/**
- * Adapts a {@link CoLocatedSqliteDatabase} (`sqlite3.wasm` `oo1.DB`) for
- * `@tearleads/core/engine-wasm`. Throws immediately if `changes()` is absent so
- * DML `rowsAffected` checks can never silently observe `0`.
- */
-export function adaptCoLocatedSqliteDatabase(
-  db: CoLocatedSqliteDatabase,
-): EngineWasmSqliteDatabase {
-  if (typeof db.changes !== "function") {
-    throw new Error(
-      "CoLocatedSqliteDatabase must implement changes(total) for tearleads-engine-wasm.",
-    );
-  }
-  const readChanges = db.changes.bind(db);
-  return {
-    exec(sql, options) {
-      return db.exec(sql, options);
-    },
-    changes(total) {
-      return readChanges(total);
-    },
-  };
-}
+export {
+  adaptCoLocatedSqliteDatabase,
+  createInMemoryEngineBlobStore,
+} from "./coLocatedRustEngineDispatch";
 
 class CoLocatedRustEngineWorkerHostImpl
   implements CoLocatedRustEngineWorkerHost
@@ -239,11 +204,13 @@ class CoLocatedRustEngineWorkerHostImpl
     }
   }
 
-  private isStaleOrDisposed(generation: number): boolean {
-    return (
+  private assertNotStale(generation: number): void {
+    if (
       this.workerState.status === "disposed" ||
       generation !== this.openGeneration
-    );
+    ) {
+      throw new Error("Co-located Rust engine worker has been disposed.");
+    }
   }
 
   private async resolveWasmModule(): Promise<WebAssembly.Module> {
@@ -293,29 +260,31 @@ class CoLocatedRustEngineWorkerHostImpl
         { type: "CLOSED" },
       );
       await this.closeDbBestEffort(previous.db);
-      if (this.isStaleOrDisposed(generation)) {
-        throw new Error("Co-located Rust engine worker has been disposed.");
-      }
+      this.assertNotStale(generation);
     }
 
     let db: CoLocatedSqliteDatabase | null = null;
     let ownedBlobs: ClearableEngineBlobStore | null = null;
     let engine: EngineWasmHost | null = null;
+    let derivedBlobKey: Uint8Array | null = null;
     try {
       const wasmModule = await this.resolveWasmModule();
-      if (this.isStaleOrDisposed(generation)) {
-        throw new Error("Co-located Rust engine worker has been disposed.");
-      }
+      this.assertNotStale(generation);
       db = await this.options.backend.open(openOptions);
-      if (this.isStaleOrDisposed(generation)) {
-        throw new Error("Co-located Rust engine worker has been disposed.");
-      }
+      this.assertNotStale(generation);
       const resolvedBlobs = await this.resolveBlobs(openOptions);
       ownedBlobs = resolvedBlobs.owned;
-      if (this.isStaleOrDisposed(generation)) {
-        throw new Error("Co-located Rust engine worker has been disposed.");
-      }
+      this.assertNotStale(generation);
+      derivedBlobKey = await resolveWorkerBlobEncryptionKey(
+        openOptions,
+        this.options.blobKey,
+      );
+      this.assertNotStale(generation);
       engine = createEngineWasmHost({
+        blobEncryption: {
+          key: derivedBlobKey,
+          namespace: openOptions.scopeKey,
+        },
         blobs: resolvedBlobs.blobs,
         database: adaptCoLocatedSqliteDatabase(db),
         ...(this.options.fillRandomBytes !== undefined
@@ -352,9 +321,11 @@ class CoLocatedRustEngineWorkerHostImpl
       }
       this.workerState = transitionCoLocatedRustEngineWorkerState(
         this.workerState,
-        { type: "OPEN_FAILED" },
+        { attemptedOptions: openOptions, type: "OPEN_FAILED" },
       );
       throw error;
+    } finally {
+      derivedBlobKey?.fill(0);
     }
   }
 
@@ -455,7 +426,7 @@ class CoLocatedRustEngineWorkerHostImpl
     try {
       return dispatchRustEngineCommand(engine, request);
     } catch (error: unknown) {
-      if (engine.state.status !== "ready") {
+      if (error instanceof EngineWasmTrappedError) {
         this.openGeneration += 1;
         ownedBlobs?.clear();
         this.workerState = transitionCoLocatedRustEngineWorkerState(

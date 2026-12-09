@@ -2,13 +2,18 @@ use serde_json::json;
 use tearleads_client::ports::{PortError, SqlQuery, SqlValue, StoragePort};
 use tearleads_client::schema::all_tables;
 use tearleads_core::hash::sha256_bytes;
-use tearleads_core::keying::base64::encode_canonical_base64;
+use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
+use tearleads_engine::blobs::envelope::ENCRYPTED_BLOB_MAGIC;
 use tearleads_engine::crdt::{decode_version_vector, derive_peer_id};
 use tearleads_engine::sync::hex_lower;
 
 use crate::commands_documents::derive_record_peer_id;
 use crate::sql_codec::{decode_sql_value, encode_sql_value};
 use crate::test_host::{NativeCallbackHost, call_cmd, call_cmd_raw};
+
+pub(crate) fn test_blob_key_b64() -> String {
+    encode_canonical_base64(&[0x42_u8; 32])
+}
 
 fn seed_workspace_docs(
     host: &NativeCallbackHost,
@@ -34,14 +39,18 @@ fn seed_workspace_docs(
     assert_eq!(containers["containers"].as_array().map(Vec::len), Some(1));
 
     let blob_sha = hex_lower(&sha256_bytes(blob_bytes));
+    let blob_key_b64 = test_blob_key_b64();
     let _ = call_cmd(
         host,
         "writeBlob",
         &json!({
             "storageKey": "att-blob-1",
             "dataBase64": encode_canonical_base64(blob_bytes),
+            "blobKeyBase64": blob_key_b64,
+            "blobNamespace": "scope-a",
         }),
     )?;
+
     let saved = call_cmd(
         host,
         "saveDocument",
@@ -54,6 +63,8 @@ fn seed_workspace_docs(
             "organizationId": "org-1",
             "documentKind": "note",
             "text": "Architecture Plan\n\nZero postMessage SQLite in worker.",
+            "blobKeyBase64": blob_key_b64,
+            "blobNamespace": "scope-a",
             "attachments": [{
                 "slotId": "slot-1",
                 "storageKey": "att-blob-1",
@@ -131,6 +142,7 @@ fn engine_wasm_dispatcher_runs_schema_docs_search_calendar_and_backup_roundtrip(
     )?;
     assert_eq!(cal["items"][0]["title"], "Rust Engine Cutover");
 
+    let blob_key_b64 = test_blob_key_b64();
     let exported = call_cmd(
         &host,
         "exportBackup",
@@ -139,6 +151,8 @@ fn engine_wasm_dispatcher_runs_schema_docs_search_calendar_and_backup_roundtrip(
             "kdfIterations": 1000,
             "includeBlobs": true,
             "signingFingerprint": "1".repeat(64),
+            "blobKeyBase64": blob_key_b64,
+            "blobNamespace": "scope-a",
         }),
     )?;
     assert_eq!(exported["blobCount"], 1);
@@ -160,6 +174,7 @@ fn engine_wasm_dispatcher_runs_schema_docs_search_calendar_and_backup_roundtrip(
     assert_eq!(inspected["encrypted"], true);
 
     let fresh = NativeCallbackHost::open_memory()?;
+    let fresh_key_b64 = encode_canonical_base64(&[0x77_u8; 32]);
     let _ = call_cmd(&fresh, "migrateSchema", &json!({}))?;
     let restored = call_cmd(
         &fresh,
@@ -168,11 +183,34 @@ fn engine_wasm_dispatcher_runs_schema_docs_search_calendar_and_backup_roundtrip(
             "archiveBase64": archive_b64,
             "password": "worker-backup-passphrase",
             "trustDomain": "https://api.tearleads.com",
+            "blobKeyBase64": fresh_key_b64,
+            "blobNamespace": "scope-fresh",
         }),
     )?;
     assert_eq!(restored["restoredBlobCount"], 1);
+    let raw_restored = fresh
+        .blobs
+        .borrow()
+        .get("att-blob-1")
+        .cloned()
+        .unwrap_or_default();
+    assert!(raw_restored.starts_with(ENCRYPTED_BLOB_MAGIC));
+    assert!(
+        !raw_restored
+            .windows(blob_bytes.len())
+            .any(|w| w == blob_bytes)
+    );
+    let decrypted_blob = call_cmd(
+        &fresh,
+        "readBlob",
+        &json!({
+            "storageKey": "att-blob-1",
+            "blobKeyBase64": fresh_key_b64,
+            "blobNamespace": "scope-fresh",
+        }),
+    )?;
     assert_eq!(
-        fresh.blobs.borrow().get("att-blob-1").map(Vec::as_slice),
+        decode_canonical_base64(decrypted_blob["dataBase64"].as_str().unwrap_or("")).as_deref(),
         Some(blob_bytes.as_slice())
     );
     let restored_doc = call_cmd(&fresh, "readDocument", &json!({ "localId": "doc-note-1" }))?;
@@ -319,10 +357,16 @@ fn backup_validation_blocks_silent_plaintext_export_and_restore()
         assert_eq!(refused_export["ok"], false);
         assert_eq!(refused_export["code"], "invalid_params");
     }
+    let blob_key_b64 = test_blob_key_b64();
     let explicit_plain = call_cmd(
         &host,
         "exportBackup",
-        &json!({ "allowUnencrypted": true, "includeBlobs": false }),
+        &json!({
+            "allowUnencrypted": true,
+            "includeBlobs": false,
+            "blobKeyBase64": blob_key_b64,
+            "blobNamespace": "scope-plain",
+        }),
     )?;
     let inspected_plain = call_cmd(
         &host,
@@ -333,7 +377,11 @@ fn backup_validation_blocks_silent_plaintext_export_and_restore()
     let refused_plain_restore = call_cmd_raw(
         &host,
         "restoreBackup",
-        &json!({ "archiveBase64": explicit_plain["archiveBase64"] }),
+        &json!({
+            "archiveBase64": explicit_plain["archiveBase64"],
+            "blobKeyBase64": blob_key_b64,
+            "blobNamespace": "scope-plain",
+        }),
     );
     assert_eq!(refused_plain_restore["ok"], false);
     assert_eq!(refused_plain_restore["code"], "invalid_params");
@@ -344,6 +392,8 @@ fn backup_validation_blocks_silent_plaintext_export_and_restore()
             "archiveBase64": explicit_plain["archiveBase64"],
             "allowUnencrypted": true,
             "trustDomain": "https://api.tearleads.com",
+            "blobKeyBase64": blob_key_b64,
+            "blobNamespace": "scope-plain",
         }),
     )?;
     assert!(accepted_plain_restore["tableCount"].as_u64().is_some());

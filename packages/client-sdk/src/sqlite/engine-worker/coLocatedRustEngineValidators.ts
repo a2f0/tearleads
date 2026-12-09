@@ -13,6 +13,7 @@ export const KNOWN_ENGINE_METHODS = new Set<string>([
   "searchDocuments",
   "queryCalendar",
   "writeBlob",
+  "readBlob",
   "exportBackup",
   "inspectBackup",
   "restoreBackup",
@@ -59,16 +60,21 @@ function isValidOpenOptions(value: unknown): boolean {
   if (!isPlainRecord(value)) {
     return false;
   }
+  const cipher = prop(value, "cipher");
+  const validCipher =
+    cipher === "sqlcipher" ||
+    cipher === "chacha20" ||
+    cipher === "aes128cbc" ||
+    cipher === "aes256cbc" ||
+    cipher === "ascon128";
   const persistence = prop(value, "persistence");
   const validPersistence =
-    persistence === undefined ||
-    persistence === "memory" ||
-    persistence === "opfs-sahpool";
+    persistence === "memory" || persistence === "opfs-sahpool";
   return (
     isNonEmptyString(prop(value, "dbName")) &&
     isNonEmptyString(prop(value, "scopeKey")) &&
     isNonEmptyString(prop(value, "key")) &&
-    isNonEmptyString(prop(value, "cipher")) &&
+    validCipher &&
     validPersistence
   );
 }
@@ -119,7 +125,18 @@ function isValidContainerParams(value: unknown): boolean {
   return (
     isPlainRecord(value) &&
     isNonEmptyString(prop(value, "id")) &&
-    isNonEmptyString(prop(value, "organizationId"))
+    isNonEmptyString(prop(value, "organizationId")) &&
+    isOptionalNonEmptyString(prop(value, "parentId")) &&
+    isOptionalNonEmptyString(prop(value, "metadataDocumentId")) &&
+    isOptionalNonEmptyString(prop(value, "systemSlot")) &&
+    isOptionalNonEmptyString(prop(value, "displayName")) &&
+    isOptionalNonEmptyString(prop(value, "icon")) &&
+    isOptionalNonEmptyString(prop(value, "effectiveAccessLevel")) &&
+    isOptionalNonEmptyString(prop(value, "localCreatedAt")) &&
+    isOptionalNonEmptyString(prop(value, "localUpdatedAt")) &&
+    isOptionalNonEmptyString(prop(value, "serverCreatedAt")) &&
+    isOptionalNonEmptyString(prop(value, "serverUpdatedAt")) &&
+    isOptionalBoolean(prop(value, "rootLaneMember"))
   );
 }
 
@@ -149,8 +166,24 @@ function isValidSaveDocAttachment(att: unknown): boolean {
   );
 }
 
+function hasValidSaveDocOptionals(value: Record<string, unknown>): boolean {
+  return (
+    isOptionalNonEmptyString(prop(value, "documentId")) &&
+    isOptionalNonEmptyString(prop(value, "containerId")) &&
+    isOptionalNonEmptyString(prop(value, "organizationId")) &&
+    isOptionalNonEmptyString(prop(value, "documentKind")) &&
+    isOptionalNonEmptyString(prop(value, "userId")) &&
+    isOptionalNonEmptyString(prop(value, "icon")) &&
+    isOptionalNonEmptyString(prop(value, "effectiveAccessLevel"))
+  );
+}
+
 function isValidSaveDocParams(value: unknown): boolean {
-  if (!isPlainRecord(value) || !isNonEmptyString(prop(value, "localId"))) {
+  if (
+    !isPlainRecord(value) ||
+    !isNonEmptyString(prop(value, "localId")) ||
+    !hasValidSaveDocOptionals(value)
+  ) {
     return false;
   }
   const text = prop(value, "text");
@@ -225,6 +258,8 @@ export function hasValidMethodPayload(
         isNonEmptyString(prop(obj, "storageKey")) &&
         isBoundedBytes(prop(obj, "bytes"))
       );
+    case "readBlob":
+      return isNonEmptyString(prop(obj, "storageKey"));
     case "exportBackup":
       return isValidBackupExportOptions(prop(obj, "options"));
     case "inspectBackup":

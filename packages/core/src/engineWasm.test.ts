@@ -131,6 +131,34 @@ describe("tearleads-engine-wasm (co-located worker WASM runtime)", () => {
 
       const attBytes = new TextEncoder().encode("co-located-wasm-attachment");
       host.writeBlob("blob-key-wasm-1", attBytes);
+      // Underlying raw blob store must hold Tearleads v2 ciphertext, never plaintext.
+      const rawStored = blobs.readBlob("blob-key-wasm-1");
+      expect(rawStored).not.toBeNull();
+      const rawText = new TextDecoder("utf-8", { fatal: false }).decode(
+        rawStored ?? new Uint8Array(),
+      );
+      expect(
+        rawText.startsWith("tearleads.local-blob-store.encrypted.v2"),
+      ).toBe(true);
+      expect(rawText).not.toContain("co-located-wasm-attachment");
+      expect(host.readBlob("blob-key-wasm-1")).toEqual(attBytes);
+      expect(host.readBlob("missing-blob")).toBeNull();
+
+      // Attachment projection with mismatched SHA-256 must be rejected.
+      expect(() =>
+        host.saveDocument({
+          attachments: [
+            {
+              byteLength: attBytes.byteLength,
+              contentSha256: "0".repeat(64),
+              name: "readme.txt",
+              slotId: "slot-bad",
+              storageKey: "blob-key-wasm-1",
+            },
+          ],
+          localId: "doc-bad-att",
+        }),
+      ).toThrow("[integrity_error]");
 
       const saved = host.saveDocument({
         attachments: [
@@ -246,11 +274,29 @@ describe("tearleads-engine-wasm (co-located worker WASM runtime)", () => {
           trustDomain: "https://api.tearleads.com",
         });
         expect(restored.restoredBlobCount).toBe(1);
-        expect(freshBlobs.readBlob("blob-key-wasm-1")).toEqual(attBytes);
+        const rawRestored = freshBlobs.readBlob("blob-key-wasm-1");
+        expect(rawRestored).not.toBeNull();
+        const rawRestoredText = new TextDecoder("utf-8", {
+          fatal: false,
+        }).decode(rawRestored ?? new Uint8Array());
+        expect(
+          rawRestoredText.startsWith("tearleads.local-blob-store.encrypted.v2"),
+        ).toBe(true);
+        expect(rawRestoredText).not.toContain("co-located-wasm-attachment");
+        expect(freshHost.readBlob("blob-key-wasm-1")).toEqual(attBytes);
         expect(freshHost.readDocument("doc-1").text).toContain(
           "zero postMessage",
         );
         expect(freshHost.searchDocuments("postMessage")).toEqual(["doc-1"]);
+
+        // Tampering raw ciphertext causes readBlob to reject authentication.
+        const tampered = (rawRestored ?? new Uint8Array()).slice();
+        tampered[tampered.length - 1] =
+          (tampered[tampered.length - 1] ?? 0) ^ 0xff;
+        freshBlobs.writeBlob("blob-key-wasm-1", tampered);
+        expect(() => freshHost.readBlob("blob-key-wasm-1")).toThrow(
+          "[blob_error]",
+        );
       } finally {
         freshHost.dispose();
         freshDb.close();

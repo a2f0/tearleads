@@ -30,7 +30,7 @@ use zeroize::Zeroize as _;
 use crate::commands::{opt_str, req_str};
 use crate::commands_doc_mutations::{
     apply_document_mutations, build_doc_record, build_queued_history_update,
-    parse_attachment_projections,
+    parse_attachment_projections, verify_attachment_blobs,
 };
 use crate::host_bridge::{EngineHostCallbacks, HostRng, HostStoragePort, format_epoch_ms_iso};
 
@@ -88,10 +88,11 @@ pub(crate) fn cmd_save_document<H: EngineHostCallbacks>(
 ) -> Result<Value, (&'static str, String)> {
     let local_id = req_str(params, "localId")?;
     let runtime_seed = req_str(params, "runtimePeerSeed")?;
-    let user_id = opt_str(params, "userId");
-    let document_kind = opt_str(params, "documentKind").unwrap_or("note");
-    let container_id = opt_str(params, "containerId");
-    let organization_id = opt_str(params, "organizationId");
+    let user_id = opt_str(params, "userId")?;
+    let document_kind = opt_str(params, "documentKind")?.unwrap_or("note");
+    let container_id = opt_str(params, "containerId")?;
+    let organization_id = opt_str(params, "organizationId")?;
+    let icon = opt_str(params, "icon")?;
     let now_iso = format_epoch_ms_iso(host.now_ms());
 
     let mut storage = HostStoragePort::new(host);
@@ -133,8 +134,9 @@ pub(crate) fn cmd_save_document<H: EngineHostCallbacks>(
         .map_err(|e| ("repo_error", e.to_string()))?;
     let effective_primary = container_id.or_else(|| existing_links.first().map(String::as_str));
 
-    let doc_record = build_doc_record(local_id, params, existing.as_ref(), &end_vv_b64, &now_iso);
+    let doc_record = build_doc_record(local_id, params, existing.as_ref(), &end_vv_b64, &now_iso)?;
     let attachments_meta = parse_attachment_projections(local_id, params, &now_iso)?;
+    verify_attachment_blobs(host, params, &attachments_meta)?;
     let history_update = build_queued_history_update(
         local_id,
         &update_id,
@@ -155,7 +157,7 @@ pub(crate) fn cmd_save_document<H: EngineHostCallbacks>(
                 document_id: doc_record.document_id.as_deref(),
                 container_id: effective_primary,
                 organization_id,
-                icon: opt_str(params, "icon"),
+                icon,
                 updated_at: &now_iso,
             },
         )

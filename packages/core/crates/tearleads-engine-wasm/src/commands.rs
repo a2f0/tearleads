@@ -11,7 +11,7 @@ use tearleads_client::schema::{
 use tearleads_engine::projectors::ALL_REGISTERED_DOCUMENT_KINDS;
 
 use crate::commands_backup::{
-    cmd_export_backup, cmd_inspect_backup, cmd_restore_backup, cmd_write_blob,
+    cmd_export_backup, cmd_inspect_backup, cmd_read_blob, cmd_restore_backup, cmd_write_blob,
 };
 use crate::commands_documents::{
     cmd_list_documents, cmd_query_calendar, cmd_read_document, cmd_save_document,
@@ -49,6 +49,7 @@ pub fn dispatch_engine_command<H: EngineHostCallbacks>(host: &H, req_bytes: &[u8
         "searchDocuments" => cmd_search_documents(host, params),
         "queryCalendar" => cmd_query_calendar(host, params),
         "writeBlob" => cmd_write_blob(host, params),
+        "readBlob" => cmd_read_blob(host, params),
         "exportBackup" => cmd_export_backup(host, params),
         "inspectBackup" => cmd_inspect_backup(params),
         "restoreBackup" => cmd_restore_backup(host, params),
@@ -87,11 +88,29 @@ pub(crate) fn req_str<'a>(
         })
 }
 
-pub(crate) fn opt_str<'a>(params: &'a Value, field: &str) -> Option<&'a str> {
-    params
-        .get(field)
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
+pub(crate) fn opt_str<'a>(
+    params: &'a Value,
+    field: &str,
+) -> Result<Option<&'a str>, (&'static str, String)> {
+    let Some(raw) = params.get(field) else {
+        return Ok(None);
+    };
+    if raw.is_null() {
+        return Ok(None);
+    }
+    let Some(s) = raw.as_str() else {
+        return Err((
+            "invalid_params",
+            format!("optional field '{field}' must be a non-empty string"),
+        ));
+    };
+    if s.is_empty() {
+        return Err((
+            "invalid_params",
+            format!("optional field '{field}' must not be empty"),
+        ));
+    }
+    Ok(Some(s))
 }
 
 fn cmd_migrate_schema<H: EngineHostCallbacks>(host: &H) -> Result<Value, (&'static str, String)> {
@@ -112,30 +131,36 @@ fn cmd_upsert_container<H: EngineHostCallbacks>(
     let now_iso = format_epoch_ms_iso(host.now_ms());
     let id = req_str(params, "id")?.to_owned();
     let organization_id = req_str(params, "organizationId")?.to_owned();
-    let parent_id = opt_str(params, "parentId").map(str::to_owned);
+    let parent_id = opt_str(params, "parentId")?.map(str::to_owned);
+    let root_lane_member = match params.get("rootLaneMember") {
+        None | Some(Value::Null) => parent_id.is_none(),
+        Some(raw) => raw.as_bool().ok_or_else(|| {
+            (
+                "invalid_params",
+                "optional field 'rootLaneMember' must be a boolean".to_owned(),
+            )
+        })?,
+    };
     let record = ContainerRecord {
         id: id.clone(),
         organization_id,
-        parent_id: parent_id.clone(),
-        metadata_document_id: opt_str(params, "metadataDocumentId").map(str::to_owned),
-        system_slot: opt_str(params, "systemSlot").map(str::to_owned),
-        display_name: opt_str(params, "displayName").map(str::to_owned),
-        icon: opt_str(params, "icon").map(str::to_owned),
-        effective_access_level: opt_str(params, "effectiveAccessLevel")
+        parent_id,
+        metadata_document_id: opt_str(params, "metadataDocumentId")?.map(str::to_owned),
+        system_slot: opt_str(params, "systemSlot")?.map(str::to_owned),
+        display_name: opt_str(params, "displayName")?.map(str::to_owned),
+        icon: opt_str(params, "icon")?.map(str::to_owned),
+        effective_access_level: opt_str(params, "effectiveAccessLevel")?
             .unwrap_or("admin")
             .to_owned(),
-        root_lane_member: params
-            .get("rootLaneMember")
-            .and_then(Value::as_bool)
-            .unwrap_or(parent_id.is_none()),
-        local_created_at: opt_str(params, "localCreatedAt")
+        root_lane_member,
+        local_created_at: opt_str(params, "localCreatedAt")?
             .unwrap_or(&now_iso)
             .to_owned(),
-        local_updated_at: opt_str(params, "localUpdatedAt")
+        local_updated_at: opt_str(params, "localUpdatedAt")?
             .unwrap_or(&now_iso)
             .to_owned(),
-        server_created_at: opt_str(params, "serverCreatedAt").map(str::to_owned),
-        server_updated_at: opt_str(params, "serverUpdatedAt").map(str::to_owned),
+        server_created_at: opt_str(params, "serverCreatedAt")?.map(str::to_owned),
+        server_updated_at: opt_str(params, "serverUpdatedAt")?.map(str::to_owned),
     };
     let mut storage = HostStoragePort::new(host);
     upsert_container(&mut storage, &record).map_err(|e| ("repo_error", e.to_string()))?;

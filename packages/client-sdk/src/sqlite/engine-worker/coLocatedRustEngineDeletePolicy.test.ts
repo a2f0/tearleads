@@ -234,4 +234,56 @@ describe("coLocatedRustEngineWorker delete scope and persistence policy", () => 
     hostNoDelete.dispose();
     hostNoSeed.dispose();
   });
+
+  test("WASM trap followed by failed reopen of same scope still allows bare delete to purge DB and blobs", async () => {
+    let openAttempt = 0;
+    const deletedScopes: string[] = [];
+    const deletedCount = { value: 0 };
+    const backend = {
+      async open() {
+        openAttempt += 1;
+        if (openAttempt === 2) {
+          throw new Error("transient reopen failure");
+        }
+        return createFakeDb();
+      },
+      async close() {},
+      async delete() {
+        deletedCount.value += 1;
+      },
+    };
+    const trappedOpts: CoLocatedEngineOpenOptions = {
+      ...TEST_OPEN_OPTIONS,
+      dbName: "db-trapped-same",
+      scopeKey: "scope-trapped-same",
+    };
+    const host = createCoLocatedRustEngineWorkerHost({
+      backend,
+      blobs: () => createInMemoryEngineBlobStore(),
+      deleteBlobs(scopeKey) {
+        deletedScopes.push(scopeKey);
+      },
+      wasmModule: trappingModule,
+    });
+    expect(
+      (await host.dispatch({ id: 1, method: "open", options: trappedOpts })).ok,
+    ).toBe(true);
+    // Trigger WASM trap -> transitions to failed(trappedOpts).
+    expect((await host.dispatch({ id: 2, method: "migrateSchema" })).ok).toBe(
+      false,
+    );
+    expect(host.state.status).toBe("failed");
+
+    // Failed reopen of the SAME trapped scope preserves trappedOpts in lastOpenOptions.
+    expect(
+      (await host.dispatch({ id: 3, method: "open", options: trappedOpts })).ok,
+    ).toBe(false);
+    expect(host.state.status).toBe("closed");
+
+    // Plain delete still purges the trapped DB and its blobs.
+    expect((await host.dispatch({ id: 4, method: "delete" })).ok).toBe(true);
+    expect(deletedCount.value).toBe(1);
+    expect(deletedScopes).toEqual(["scope-trapped-same"]);
+    host.dispose();
+  });
 });
