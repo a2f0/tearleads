@@ -108,6 +108,11 @@ class EngineWasmHostImpl implements EngineWasmHost {
   private takeWasiStderr: () => string = () => "";
 
   constructor(private readonly options: CreateEngineWasmHostOptions) {
+    if (typeof options.database.changes !== "function") {
+      throw new Error(
+        "EngineWasmSqliteDatabase must implement changes(total) for tearleads-engine-wasm.",
+      );
+    }
     const compiled =
       options.wasmModule instanceof WebAssembly.Module
         ? options.wasmModule

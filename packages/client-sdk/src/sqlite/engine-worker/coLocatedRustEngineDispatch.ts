@@ -124,17 +124,60 @@ export function validateWorkerOpenPolicy(params: {
 export function resolveDeleteTargetOptions(
   previous: CoLocatedRustEngineWorkerState,
   explicitOptions?: CoLocatedEngineOpenOptions,
-): CoLocatedEngineOpenOptions | null {
-  if (explicitOptions) {
-    return explicitOptions;
+): CoLocatedEngineOpenOptions {
+  if (
+    previous.status === "open" &&
+    explicitOptions !== undefined &&
+    (previous.openOptions.dbName !== explicitOptions.dbName ||
+      previous.openOptions.scopeKey !== explicitOptions.scopeKey)
+  ) {
+    throw new Error(
+      "Cannot delete a different database while another database is open; close the active database first.",
+    );
   }
-  if (previous.status === "open" || previous.status === "failed") {
-    return previous.openOptions;
+  const target =
+    explicitOptions ??
+    (previous.status === "open" || previous.status === "failed"
+      ? previous.openOptions
+      : previous.status === "closed"
+        ? previous.lastOpenOptions
+        : null);
+  if (target === null) {
+    throw new Error(
+      "No open or previously closed database scope to delete; pass explicit options to delete an unopened database.",
+    );
   }
-  if (previous.status === "closed") {
-    return previous.lastOpenOptions;
-  }
-  return null;
+  return target;
+}
+
+export function buildDeletedTransition(params: {
+  readonly previous: CoLocatedRustEngineWorkerState;
+  readonly targetOptions: CoLocatedEngineOpenOptions;
+  readonly blobs: unknown;
+  readonly pinnedStaticScopeKey: string | null;
+  readonly purgedExternal: boolean;
+}): {
+  readonly type: "DELETED";
+  readonly unpinStaticScope: boolean;
+  readonly clearLastOpenOptions: boolean;
+} {
+  const isStaticStore =
+    params.blobs !== undefined && typeof params.blobs !== "function";
+  const unpinStaticScope =
+    !isStaticStore ||
+    (params.purgedExternal &&
+      params.pinnedStaticScopeKey === params.targetOptions.scopeKey);
+  const prevLast =
+    params.previous.status === "open" || params.previous.status === "failed"
+      ? params.previous.openOptions
+      : params.previous.status === "closed"
+        ? params.previous.lastOpenOptions
+        : null;
+  const clearLastOpenOptions =
+    prevLast === null ||
+    (prevLast.dbName === params.targetOptions.dbName &&
+      prevLast.scopeKey === params.targetOptions.scopeKey);
+  return { clearLastOpenOptions, type: "DELETED", unpinStaticScope };
 }
 
 export async function purgeExternalBlobStore(params: {

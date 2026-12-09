@@ -418,6 +418,10 @@ fn save_document_refuses_remotely_purged_and_read_missing_returns_not_found()
     assert_eq!(refused["ok"], false);
     assert_eq!(refused["code"], "document_remotely_purged");
 
+    let refused_read = call_cmd_raw(&host, "readDocument", &json!({ "localId": "doc-purged" }));
+    assert_eq!(refused_read["ok"], false);
+    assert_eq!(refused_read["code"], "document_remotely_purged");
+
     let after_count = host.db.borrow_mut().exec(&SqlQuery {
         sql: "SELECT COUNT(*) AS cnt FROM document_history_updates WHERE local_id = 'doc-purged'"
             .to_owned(),

@@ -16,7 +16,7 @@ export interface EngineWasmSqliteDatabase {
       resultRows?: unknown[][];
     },
   ): unknown;
-  changes?(total?: boolean): number;
+  changes(total?: boolean): number;
 }
 
 /**

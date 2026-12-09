@@ -112,6 +112,7 @@ describe("coLocatedRustEngineWorker delete scope and persistence policy", () => 
         })
       ).ok,
     ).toBe(true);
+    // Explicit delete(B) while A is open MUST fail and leave A open with A's blobs untouched.
     expect(
       (
         await hostCross.dispatch({
@@ -124,13 +125,33 @@ describe("coLocatedRustEngineWorker delete scope and persistence policy", () => 
           },
         })
       ).ok,
-    ).toBe(true);
+    ).toBe(false);
+    expect(hostCross.state.status).toBe("open");
     expect(staticBlobsA.readBlob("k-a")).toEqual(new Uint8Array([9, 8, 7]));
-    // Static pin remains on scope-A, so opening scope-B still fails.
+
+    // After closing A, explicit delete(B) succeeds without clearing A's static blobs or pin.
+    expect((await hostCross.dispatch({ id: 3, method: "close" })).ok).toBe(
+      true,
+    );
     expect(
       (
         await hostCross.dispatch({
-          id: 3,
+          id: 4,
+          method: "delete",
+          options: {
+            ...TEST_OPEN_OPTIONS,
+            dbName: "db-B",
+            scopeKey: "scope-B",
+          },
+        })
+      ).ok,
+    ).toBe(true);
+    expect(staticBlobsA.readBlob("k-a")).toEqual(new Uint8Array([9, 8, 7]));
+    // Static pin remains on scope-A, so opening scope-B still fails, and lastOpenOptions still tracks A.
+    expect(
+      (
+        await hostCross.dispatch({
+          id: 5,
           method: "open",
           options: {
             ...TEST_OPEN_OPTIONS,

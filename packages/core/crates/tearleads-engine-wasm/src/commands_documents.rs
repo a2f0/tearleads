@@ -193,10 +193,19 @@ pub(crate) fn cmd_read_document<H: EngineHostCallbacks>(
 ) -> Result<Value, (&'static str, String)> {
     let local_id = req_str(params, "localId")?;
     let mut storage = HostStoragePort::new(host);
-    let existing = get_document(&mut storage, "documents", local_id)
-        .map_err(|e| ("repo_error", e.to_string()))?;
-    if existing.is_none() {
+    let Some(existing) = get_document(&mut storage, "documents", local_id)
+        .map_err(|e| ("repo_error", e.to_string()))?
+    else {
         return Err(("not_found", format!("document '{local_id}' not found")));
+    };
+    if matches!(
+        existing.sync_failure,
+        DocumentSyncFailure::RemotelyPurged { .. }
+    ) {
+        return Err((
+            "document_remotely_purged",
+            format!("cannot read terminally purged document '{local_id}'"),
+        ));
     }
     let rec = reconstruct_document_from_storage(&mut storage, "documents", local_id, 1)
         .map_err(|e| ("crdt_error", e.to_string()))?;

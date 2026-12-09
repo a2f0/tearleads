@@ -131,6 +131,22 @@ describe("coLocatedRustEngineProtocol request validation", () => {
         method: "saveDocument",
         params: {
           attachments: [
+            {
+              byteLength: 10,
+              contentSha256: "a",
+              name: "n",
+              slotId: "s",
+              storageKey: 123,
+            },
+          ],
+          localId: "d1",
+        },
+      },
+      {
+        id: 9,
+        method: "saveDocument",
+        params: {
+          attachments: [
             { byteLength: -1, contentSha256: "a", name: "n", slotId: "s" },
           ],
           localId: "d1",

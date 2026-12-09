@@ -140,6 +140,9 @@ function isValidSaveDocAttachment(att: unknown): boolean {
     isNonEmptyString(prop(att, "slotId")) &&
     isNonEmptyString(prop(att, "name")) &&
     isNonEmptyString(prop(att, "contentSha256")) &&
+    isOptionalNonEmptyString(prop(att, "storageKey")) &&
+    isOptionalNonEmptyString(prop(att, "blobId")) &&
+    isOptionalNonEmptyString(prop(att, "mimeType")) &&
     typeof byteLength === "number" &&
     Number.isInteger(byteLength) &&
     byteLength >= 0

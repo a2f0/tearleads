@@ -6,6 +6,7 @@ import {
 } from "@tearleads/core/engine-wasm";
 import type { CoLocatedDatabaseBackend } from "./coLocatedEngineWorker";
 import {
+  buildDeletedTransition,
   type CoLocatedRustEngineCommandRequest,
   describeWorkerError,
   dispatchRustEngineCommand,
@@ -389,45 +390,37 @@ class CoLocatedRustEngineWorkerHostImpl
   private async deleteDatabase(
     explicitOptions?: CoLocatedEngineOpenOptions,
   ): Promise<CoLocatedRustEngineResultPayload> {
-    this.openGeneration += 1;
     const previous = this.workerState;
     const targetOptions = resolveDeleteTargetOptions(previous, explicitOptions);
-    if (targetOptions === null) {
-      throw new Error(
-        "No open or previously closed database scope to delete; pass explicit options to delete an unopened database.",
-      );
-    }
-    const sameOpenDb =
-      previous.status === "open" &&
-      previous.openOptions.dbName === targetOptions.dbName &&
-      previous.openOptions.scopeKey === targetOptions.scopeKey;
+    this.openGeneration += 1;
+    const pinnedStaticScopeKey =
+      previous.status !== "disposed" ? previous.pinnedStaticScopeKey : null;
     if (previous.status === "open") {
       previous.engine.dispose();
       previous.ownedBlobs?.clear();
-      if (!sameOpenDb) {
-        await this.closeDbBestEffort(previous.db);
-      }
+      this.workerState = transitionCoLocatedRustEngineWorkerState(
+        this.workerState,
+        { type: "CLOSED" },
+      );
+      await this.options.backend.delete(previous.db);
+    } else {
+      await this.deleteReopenedDatabase(targetOptions);
     }
-    await (sameOpenDb && previous.status === "open"
-      ? this.options.backend.delete(previous.db)
-      : this.deleteReopenedDatabase(targetOptions));
-    const pinnedStaticScopeKey =
-      previous.status !== "disposed" ? previous.pinnedStaticScopeKey : null;
     const purgedExternal = await purgeExternalBlobStore({
       blobs: this.options.blobs,
       deleteBlobs: this.options.deleteBlobs,
       pinnedStaticScopeKey,
       scopeKey: targetOptions.scopeKey,
     });
-    const isStaticStore =
-      this.options.blobs !== undefined &&
-      typeof this.options.blobs !== "function";
-    const unpinStaticScope =
-      !isStaticStore ||
-      (purgedExternal && pinnedStaticScopeKey === targetOptions.scopeKey);
     this.workerState = transitionCoLocatedRustEngineWorkerState(
       this.workerState,
-      { type: "DELETED", unpinStaticScope },
+      buildDeletedTransition({
+        blobs: this.options.blobs,
+        pinnedStaticScopeKey,
+        previous,
+        purgedExternal,
+        targetOptions,
+      }),
     );
     return { kind: "deleted" };
   }

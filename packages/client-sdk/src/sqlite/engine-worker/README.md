@@ -30,7 +30,9 @@ the shipped `app-web` Dedicated Worker entry point.
   OPFS backing store wired in Stage 4B-2 must apply at-rest encryption (blob v2
   AEAD framing) rather than writing raw plaintext bytes to OPFS, and callers
   supplying an external blob store should provide `deleteBlobs` (or purge it
-  themselves) when deleting a database. While `closed` (after `close`) or
+  themselves) when deleting a database; `deleteBlobs(scopeKey)` also runs for
+  explicit `delete({ options })` targets (after any active database is closed).
+  While `closed` (after `close`) or
   `failed` (after a WASM trap), the worker retains the last `openOptions`
   (including the DB key) until `delete` or `dispose()` so post-close or
   post-trap `delete` can still purge the database and caller blob store.

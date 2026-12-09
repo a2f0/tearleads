@@ -2,6 +2,7 @@
 //! and blob-write command handlers for `tearleads-engine-wasm`.
 
 use serde_json::{Value, json};
+use tearleads_client::backup::header::parse_backup_file_header;
 use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
 use tearleads_engine::backup::decoder::inspect_backup_manifest;
 use tearleads_engine::backup::pipeline::{export_local_backup, restore_local_backup};
@@ -237,9 +238,8 @@ pub(crate) fn cmd_restore_backup<H: EngineHostCallbacks>(
     let now_iso = format_epoch_ms_iso(now_ms);
 
     let crypto = PureRustBulkCrypto;
-    let inspected = inspect_backup_manifest(&crypto, &archive_bytes, password);
-    let (hdr, _) = match inspected {
-        Ok(pair) => pair,
+    let hdr = match parse_backup_file_header(&archive_bytes) {
+        Ok(parsed) => parsed,
         Err(e) => {
             archive_bytes.zeroize();
             return Err(("backup_error", e.to_string()));
