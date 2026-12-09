@@ -4,7 +4,7 @@ import type {
   BlobInfoSortKey,
   BlobStore,
 } from "@tearleads/client-sdk";
-import type { MouseEvent } from "react";
+import { type MouseEvent, useMemo } from "react";
 import {
   MiniAppItemGrid,
   MiniAppItemGridHeader,
@@ -19,12 +19,8 @@ import { classNames } from "../../../../components/shared/classNames";
 import { BlobListCompactSortHeader } from "./BlobListCompactSortHeader";
 import { BlobThumbnail, getBlobIdentityTitle } from "./blobInfoCells";
 import { BLOB_LIST_LABELS } from "./blobListLabels";
-import { getBlobDisplayName } from "./blobListState";
+import { createBlobRowKeyResolver, getBlobDisplayName } from "./blobListState";
 import "./BlobList.css";
-
-function getBlobKey(blob: BlobInfo): string {
-  return blob.key;
-}
 
 function getBlobGridStatus(params: {
   error: string | null;
@@ -115,6 +111,10 @@ export function BlobInfoGrid(params: {
   totalCount: number;
 }) {
   const { isRowSelectable } = params;
+  const getBlobKey = useMemo(
+    () => createBlobRowKeyResolver(params.rows),
+    [params.rows],
+  );
   const keyboard = useKeyboardGridNavigation({
     canFocusItem: isRowSelectable,
     columns: params.columns,
