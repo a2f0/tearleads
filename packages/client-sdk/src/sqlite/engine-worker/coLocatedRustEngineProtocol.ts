@@ -92,6 +92,11 @@ export type CoLocatedRustEngineRequest =
     }
   | {
       readonly id: number;
+      readonly method: "deleteBlob";
+      readonly storageKey: string;
+    }
+  | {
+      readonly id: number;
       readonly method: "exportBackup";
       readonly options: EngineWasmBackupExportOptions;
     }
@@ -166,6 +171,7 @@ export type CoLocatedRustEngineResultPayload =
     }
   | { readonly kind: "blobWritten"; readonly byteLength: number }
   | { readonly kind: "blobRead"; readonly bytes: Uint8Array | null }
+  | { readonly kind: "blobDeleted" }
   | {
       readonly kind: "backupExported";
       readonly result: EngineWasmBackupExportResult;

@@ -231,6 +231,7 @@ export interface EngineWasmHost {
     bytes: Uint8Array,
   ): { readonly byteLength: number };
   readBlob(storageKey: string): Uint8Array | null;
+  deleteBlob(storageKey: string): void;
   exportBackup(
     options: EngineWasmBackupExportOptions,
   ): EngineWasmBackupExportResult;

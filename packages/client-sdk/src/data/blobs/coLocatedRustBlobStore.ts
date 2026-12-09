@@ -1,0 +1,122 @@
+import type { CoLocatedRustEngineCoordinator } from "../../sqlite/engine-worker/coLocatedRustEngineCoordinator";
+import {
+  type BlobByteSource,
+  type BlobBytes,
+  type BlobStore,
+  createBlobByteSource,
+  readBlobByteSource,
+} from "./blobContracts";
+
+export interface CreateCoLocatedRustBlobStoreOptions {
+  /**
+   * Optional logical namespace prefixing storage keys inside the worker's
+   * synchronous OPFS `FileSystemSyncAccessHandle` dual-pack store so multiple
+   * SDK namespaces never collide.
+   */
+  readonly namespace?: string;
+}
+
+function toBlobBytes(bytes: Uint8Array): BlobBytes {
+  const copy = new Uint8Array(bytes.byteLength);
+  copy.set(bytes);
+  return copy;
+}
+
+function qualifyStorageKey(
+  namespace: string | undefined,
+  storageKey: string,
+): string {
+  if (storageKey.length === 0) {
+    throw new Error("Blob storageKey must not be empty.");
+  }
+  if (!namespace || namespace.length === 0) {
+    return storageKey;
+  }
+  return `${encodeURIComponent(namespace)}/${storageKey}`;
+}
+
+/**
+ * Adapts a {@link CoLocatedRustEngineCoordinator} to the SDK's {@link BlobStore}
+ * contract. Every read, write, and delete runs synchronously inside the leader
+ * Dedicated Worker over its v2 AES-256-GCM encrypted `FileSystemSyncAccessHandle`
+ * dual-pack store — eliminating main-thread async OPFS `FileSystemWritableFileStream`
+ * I/O (including on WebKit/WKWebView).
+ */
+export function createCoLocatedRustBlobStore(
+  coordinator: Pick<CoLocatedRustEngineCoordinator, "execute">,
+  options: CreateCoLocatedRustBlobStoreOptions = {},
+): BlobStore {
+  const namespace = options.namespace;
+
+  async function readBytes(storageKey: string): Promise<BlobBytes | null> {
+    const payload = await coordinator.execute({
+      method: "readBlob",
+      storageKey: qualifyStorageKey(namespace, storageKey),
+    });
+    if (payload.kind !== "blobRead") {
+      throw new Error(
+        `Unexpected response kind "${payload.kind}" for readBlob.`,
+      );
+    }
+    return payload.bytes === null ? null : toBlobBytes(payload.bytes);
+  }
+
+  async function writeBytes(
+    storageKey: string,
+    bytes: BlobBytes,
+    assertCurrent?: () => void,
+  ): Promise<void> {
+    assertCurrent?.();
+    const payload = await coordinator.execute({
+      bytes,
+      method: "writeBlob",
+      storageKey: qualifyStorageKey(namespace, storageKey),
+    });
+    if (payload.kind !== "blobWritten") {
+      throw new Error(
+        `Unexpected response kind "${payload.kind}" for writeBlob.`,
+      );
+    }
+  }
+
+  async function openByteSource(
+    storageKey: string,
+  ): Promise<BlobByteSource | null> {
+    const bytes = await readBytes(storageKey);
+    return bytes === null ? null : createBlobByteSource(bytes);
+  }
+
+  async function writeByteSource(
+    storageKey: string,
+    source: BlobByteSource,
+    assertCurrent?: () => void,
+  ): Promise<void> {
+    assertCurrent?.();
+    const bytes = await readBlobByteSource(source);
+    await writeBytes(storageKey, bytes, assertCurrent);
+  }
+
+  async function deleteBytes(
+    storageKey: string,
+    assertCurrent?: () => void,
+  ): Promise<void> {
+    assertCurrent?.();
+    const payload = await coordinator.execute({
+      method: "deleteBlob",
+      storageKey: qualifyStorageKey(namespace, storageKey),
+    });
+    if (payload.kind !== "blobDeleted") {
+      throw new Error(
+        `Unexpected response kind "${payload.kind}" for deleteBlob.`,
+      );
+    }
+  }
+
+  return {
+    deleteBytes,
+    openByteSource,
+    readBytes,
+    writeBytes,
+    writeByteSource,
+  };
+}

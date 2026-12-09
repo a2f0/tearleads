@@ -200,19 +200,7 @@ fn engine_wasm_dispatcher_runs_schema_docs_search_calendar_and_backup_roundtrip(
             .windows(blob_bytes.len())
             .any(|w| w == blob_bytes)
     );
-    let decrypted_blob = call_cmd(
-        &fresh,
-        "readBlob",
-        &json!({
-            "storageKey": "att-blob-1",
-            "blobKeyBase64": fresh_key_b64,
-            "blobNamespace": "scope-fresh",
-        }),
-    )?;
-    assert_eq!(
-        decode_canonical_base64(decrypted_blob["dataBase64"].as_str().unwrap_or("")).as_deref(),
-        Some(blob_bytes.as_slice())
-    );
+    assert_blob_read_and_delete_roundtrip(&fresh, &fresh_key_b64, blob_bytes)?;
     let restored_doc = call_cmd(&fresh, "readDocument", &json!({ "localId": "doc-note-1" }))?;
     assert!(
         restored_doc["text"]
@@ -226,6 +214,26 @@ fn engine_wasm_dispatcher_runs_schema_docs_search_calendar_and_backup_roundtrip(
         &json!({ "query": "postMessage" }),
     )?;
     assert_eq!(restored_search["localIds"], json!(["doc-note-1"]));
+    Ok(())
+}
+
+fn assert_blob_read_and_delete_roundtrip(
+    host: &NativeCallbackHost,
+    key_b64: &str,
+    expected: &[u8],
+) -> Result<(), Box<dyn std::error::Error>> {
+    let params = json!({
+        "storageKey": "att-blob-1",
+        "blobKeyBase64": key_b64,
+        "blobNamespace": "scope-fresh",
+    });
+    let decrypted = call_cmd(host, "readBlob", &params)?;
+    assert_eq!(
+        decode_canonical_base64(decrypted["dataBase64"].as_str().unwrap_or("")).as_deref(),
+        Some(expected)
+    );
+    assert_eq!(call_cmd(host, "deleteBlob", &params)?["deleted"], true);
+    assert!(call_cmd(host, "readBlob", &params)?["dataBase64"].is_null());
     Ok(())
 }
 

@@ -18,6 +18,7 @@ export const KNOWN_ENGINE_METHODS = new Set<string>([
   "queryCalendar",
   "writeBlob",
   "readBlob",
+  "deleteBlob",
   "exportBackup",
   "inspectBackup",
   "restoreBackup",
@@ -344,6 +345,7 @@ export function hasValidMethodPayload(
         isBoundedBytes(prop(obj, "bytes"))
       );
     case "readBlob":
+    case "deleteBlob":
       return isNonEmptyString(prop(obj, "storageKey"));
     case "exportBackup":
       return isValidBackupExportOptions(prop(obj, "options"));

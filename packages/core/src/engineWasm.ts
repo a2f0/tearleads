@@ -239,6 +239,10 @@ class EngineWasmHostImpl {
     return raw === null ? null : decodeBase64(raw);
   }
 
+  deleteBlob(storageKey: string): void {
+    this.callJson("deleteBlob", { storageKey });
+  }
+
   exportBackup(
     exportOpts: EngineWasmBackupExportOptions,
   ): EngineWasmBackupExportResult {
@@ -463,6 +467,7 @@ export function createEngineWasmHost(
     core.callJson(method, params),
   );
   return {
+    deleteBlob: (storageKey) => core.deleteBlob(storageKey),
     dispose: () => core.dispose(),
     exportBackup: (exportOpts) => core.exportBackup(exportOpts),
     inspectBackup: (archiveBytes, password) =>

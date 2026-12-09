@@ -1,10 +1,12 @@
-import type { CoLocatedDatabaseBackend } from "./coLocatedEngineWorker";
 import type {
   CoLocatedRustEngineRequest,
   CoLocatedRustEngineResponse,
 } from "./coLocatedRustEngineProtocol";
 import type { createCoLocatedRustEngineWorkerHost } from "./coLocatedRustEngineWorker";
-import type { CoLocatedSqliteDatabase } from "./coLocatedStorageBridge";
+import type {
+  CoLocatedDatabaseBackend,
+  CoLocatedSqliteDatabase,
+} from "./protocol";
 
 function encUleb(n: number): number[] {
   const out: number[] = [];

@@ -11,7 +11,8 @@ use tearleads_client::schema::{
 use tearleads_engine::projectors::ALL_REGISTERED_DOCUMENT_KINDS;
 
 use crate::commands_backup::{
-    cmd_export_backup, cmd_inspect_backup, cmd_read_blob, cmd_restore_backup, cmd_write_blob,
+    cmd_delete_blob, cmd_export_backup, cmd_inspect_backup, cmd_read_blob, cmd_restore_backup,
+    cmd_write_blob,
 };
 use crate::commands_documents::{
     cmd_list_documents, cmd_query_calendar, cmd_read_document, cmd_save_document,
@@ -69,6 +70,7 @@ pub fn dispatch_engine_command_with_state<H: EngineHostCallbacks>(
         "queryCalendar" => cmd_query_calendar(host, params),
         "writeBlob" => cmd_write_blob(host, state, params),
         "readBlob" => cmd_read_blob(host, state, params),
+        "deleteBlob" => cmd_delete_blob(host, state, params),
         "exportBackup" => cmd_export_backup(host, state, params),
         "inspectBackup" => cmd_inspect_backup(params),
         "restoreBackup" => cmd_restore_backup(host, state, params),

@@ -2,19 +2,22 @@ import type {
   ClearableEngineBlobStore,
   ClosableEngineBlobStore,
 } from "./coLocatedRustEngineProtocol";
+import {
+  type BlobSlot,
+  encodeRecordFrame,
+  encodeStorageKey,
+  MAX_BLOB_BYTES,
+  OP_DEL,
+  OP_PUT,
+  RECORD_HEADER_BYTES,
+  readExact,
+  type SyncAccessHandleLike,
+  scanPackIntoIndex,
+  utf8Encoder,
+  writeAll,
+} from "./opfsSahPoolBlobFrame";
 
-/**
- * Minimal synchronous OPFS access-handle contract matching the browser
- * Dedicated Worker `FileSystemSyncAccessHandle` API.
- */
-export interface SyncAccessHandleLike {
-  read(buffer: ArrayBufferView, options?: { readonly at?: number }): number;
-  write(buffer: ArrayBufferView, options?: { readonly at?: number }): number;
-  getSize(): number;
-  truncate(newSize: number): void;
-  flush(): void;
-  close(): void;
-}
+export type { SyncAccessHandleLike } from "./opfsSahPoolBlobFrame";
 
 export interface OpfsSahPoolBlobStore
   extends ClearableEngineBlobStore,
@@ -23,13 +26,6 @@ export interface OpfsSahPoolBlobStore
   readonly isClosed: boolean;
   compact(): void;
   close(): void;
-}
-
-interface BlobSlot {
-  readonly keyBytesLength: number;
-  readonly valueOffset: number;
-  readonly valueLength: number;
-  readonly recordSize: number;
 }
 
 export interface OpfsSahPoolBlobPackOptions {
@@ -43,93 +39,17 @@ interface PackHandles {
   readonly pack1: SyncAccessHandleLike;
 }
 
-interface ParsedPackRecord {
-  readonly op: typeof OP_PUT | typeof OP_DEL;
-  readonly key: string;
-  readonly keyLen: number;
-  readonly valLen: number;
-  readonly recordSize: number;
-}
-
-const MAGIC_HEADER = 0x544c4250; // "TLBP"
-const MAGIC_TAIL = 0x50424c54; // "PBLT"
-const OP_PUT = 1;
-const OP_DEL = 2;
-const RECORD_HEADER_BYTES = 13; // 4 magic + 1 op + 4 keyLen + 4 valLen
-const RECORD_TAIL_BYTES = 4; // 4 tailMagic
-const MAX_KEY_BYTES = 1024;
-const MAX_BLOB_BYTES = 256 * 1024 * 1024;
 const DEFAULT_COMPACT_THRESHOLD_BYTES = 4 * 1024 * 1024;
-
-const utf8Encoder = new TextEncoder();
-const utf8Decoder = new TextDecoder("utf-8", { fatal: true });
-
-function readExact(
-  handle: SyncAccessHandleLike,
-  length: number,
-  at: number,
-): Uint8Array | null {
-  const buf = new Uint8Array(length);
-  const read = handle.read(buf, { at });
-  return read === length ? buf : null;
-}
-
-function writeAll(
-  handle: SyncAccessHandleLike,
-  bytes: Uint8Array,
-  at: number,
-): void {
-  const written = handle.write(bytes, { at });
-  if (written !== bytes.byteLength) {
-    throw new Error(
-      `OPFS SyncAccessHandle short write (${written}/${bytes.byteLength} bytes).`,
-    );
-  }
-}
-
-function encodeRecordFrame(
-  op: typeof OP_PUT | typeof OP_DEL,
-  keyBytes: Uint8Array,
-  valueBytes: Uint8Array,
-): Uint8Array {
-  const total =
-    RECORD_HEADER_BYTES +
-    keyBytes.byteLength +
-    valueBytes.byteLength +
-    RECORD_TAIL_BYTES;
-  const frame = new Uint8Array(total);
-  const view = new DataView(frame.buffer, frame.byteOffset, frame.byteLength);
-  view.setUint32(0, MAGIC_HEADER, false);
-  view.setUint8(4, op);
-  view.setUint32(5, keyBytes.byteLength, false);
-  view.setUint32(9, valueBytes.byteLength, false);
-  frame.set(keyBytes, RECORD_HEADER_BYTES);
-  if (valueBytes.byteLength > 0) {
-    frame.set(valueBytes, RECORD_HEADER_BYTES + keyBytes.byteLength);
-  }
-  view.setUint32(total - RECORD_TAIL_BYTES, MAGIC_TAIL, false);
-  return frame;
-}
-
-function encodeStorageKey(storageKey: string): Uint8Array {
-  if (storageKey.length === 0) {
-    throw new Error("OPFS blob storageKey must not be empty.");
-  }
-  const keyBytes = utf8Encoder.encode(storageKey);
-  if (keyBytes.byteLength > MAX_KEY_BYTES) {
-    throw new Error(
-      `OPFS blob storageKey exceeds ${MAX_KEY_BYTES}-byte UTF-8 limit.`,
-    );
-  }
-  return keyBytes;
-}
 
 function readActiveSlot(activeHandle: SyncAccessHandleLike): 0 | 1 {
   if (activeHandle.getSize() < 1) {
     return 0;
   }
   const byte = readExact(activeHandle, 1, 0);
-  return byte?.[0] === 1 ? 1 : 0;
+  if (byte === null) {
+    throw new Error("OPFS SAHPool blob store short read on blobs.active.");
+  }
+  return byte[0] === 1 ? 1 : 0;
 }
 
 function writeActiveSlot(
@@ -139,114 +59,6 @@ function writeActiveSlot(
   writeAll(activeHandle, new Uint8Array([slot]), 0);
   activeHandle.truncate(1);
   activeHandle.flush();
-}
-
-function readSinglePackRecord(
-  pack: SyncAccessHandleLike,
-  offset: number,
-  totalSize: number,
-): ParsedPackRecord | null {
-  const header = readExact(pack, RECORD_HEADER_BYTES, offset);
-  if (!header) {
-    return null;
-  }
-  const view = new DataView(
-    header.buffer,
-    header.byteOffset,
-    header.byteLength,
-  );
-  if (view.getUint32(0, false) !== MAGIC_HEADER) {
-    return null;
-  }
-  const op = view.getUint8(4);
-  const keyLen = view.getUint32(5, false);
-  const valLen = view.getUint32(9, false);
-  const typedOp =
-    op === OP_PUT && valLen <= MAX_BLOB_BYTES
-      ? OP_PUT
-      : op === OP_DEL && valLen === 0
-        ? OP_DEL
-        : null;
-  if (typedOp === null || keyLen === 0 || keyLen > MAX_KEY_BYTES) {
-    return null;
-  }
-  const recordSize = RECORD_HEADER_BYTES + keyLen + valLen + RECORD_TAIL_BYTES;
-  if (offset + recordSize > totalSize) {
-    return null;
-  }
-  const tail = readExact(
-    pack,
-    RECORD_TAIL_BYTES,
-    offset + recordSize - RECORD_TAIL_BYTES,
-  );
-  if (!tail) {
-    return null;
-  }
-  const tailView = new DataView(tail.buffer, tail.byteOffset, tail.byteLength);
-  if (tailView.getUint32(0, false) !== MAGIC_TAIL) {
-    return null;
-  }
-  const keyBytes = readExact(pack, keyLen, offset + RECORD_HEADER_BYTES);
-  if (!keyBytes) {
-    return null;
-  }
-  try {
-    return {
-      key: utf8Decoder.decode(keyBytes),
-      keyLen,
-      op: typedOp,
-      recordSize,
-      valLen,
-    };
-  } catch {
-    return null;
-  }
-}
-
-function scanPackIntoIndex(
-  pack: SyncAccessHandleLike,
-  index: Map<string, BlobSlot>,
-): {
-  readonly validEnd: number;
-  readonly liveBytes: number;
-  readonly deadBytes: number;
-} {
-  index.clear();
-  const totalSize = pack.getSize();
-  let offset = 0;
-  let liveBytes = 0;
-  let deadBytes = 0;
-
-  while (offset + RECORD_HEADER_BYTES + RECORD_TAIL_BYTES <= totalSize) {
-    const rec = readSinglePackRecord(pack, offset, totalSize);
-    if (!rec) {
-      break;
-    }
-    const prev = index.get(rec.key);
-    if (prev) {
-      liveBytes -= prev.recordSize;
-      deadBytes += prev.recordSize;
-    }
-    if (rec.op === OP_PUT) {
-      index.set(rec.key, {
-        keyBytesLength: rec.keyLen,
-        recordSize: rec.recordSize,
-        valueLength: rec.valLen,
-        valueOffset: offset + RECORD_HEADER_BYTES + rec.keyLen,
-      });
-      liveBytes += rec.recordSize;
-    } else {
-      index.delete(rec.key);
-      deadBytes += rec.recordSize;
-    }
-    offset += rec.recordSize;
-  }
-
-  if (offset < totalSize) {
-    pack.truncate(offset);
-    pack.flush();
-  }
-  return { deadBytes, liveBytes, validEnd: offset };
 }
 
 class OpfsSahPoolBlobPackImpl implements OpfsSahPoolBlobStore {

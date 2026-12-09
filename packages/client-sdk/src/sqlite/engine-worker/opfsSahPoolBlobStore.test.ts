@@ -332,4 +332,108 @@ describe("OpfsSahPoolBlobStore (synchronous OPFS SyncAccessHandle pack store)", 
     // Deleting an already-deleted scope is idempotent.
     await deleteOpfsSahPoolBlobStore("a/b", { getRootDirectory });
   });
+
+  test("CRC-32 catches committed and mid-file corruption while still recovering zero and truncated tails", () => {
+    const active = new MemorySyncFile();
+    const pack0 = new MemorySyncFile();
+    const pack1 = new MemorySyncFile();
+
+    const store = createOpfsSahPoolBlobPack("scope-crc", {
+      active: active.createHandle(),
+      pack0: pack0.createHandle(),
+      pack1: pack1.createHandle(),
+    });
+    store.writeBlob("k-1", new Uint8Array([10, 20, 30, 40]));
+    store.writeBlob("k-2", new Uint8Array([50, 60, 70, 80]));
+    store.close();
+
+    const cleanSnapshot = pack0.data.slice();
+
+    // 1) OS zero-filled tail at EOF is treated as torn tail and truncated cleanly.
+    const zeroTail = new Uint8Array(cleanSnapshot.byteLength + 32);
+    zeroTail.set(cleanSnapshot);
+    pack0.data = zeroTail;
+    const recoveredZero = createOpfsSahPoolBlobPack("scope-crc", {
+      active: active.createHandle(),
+      pack0: pack0.createHandle(),
+      pack1: pack1.createHandle(),
+    });
+    expect(pack0.data.byteLength).toBe(cleanSnapshot.byteLength);
+    expect(recoveredZero.readBlob("k-2")).toEqual(
+      new Uint8Array([50, 60, 70, 80]),
+    );
+    recoveredZero.close();
+
+    // 2) Truncated body > header length at EOF is treated as torn tail and truncated cleanly.
+    const truncated = new Uint8Array(cleanSnapshot.byteLength + 28);
+    truncated.set(cleanSnapshot);
+    truncated.set(
+      [0x54, 0x4c, 0x42, 0x50, 1, 0, 0, 0, 4, 0, 0, 0, 100],
+      cleanSnapshot.byteLength,
+    );
+    pack0.data = truncated;
+    const recoveredTrunc = createOpfsSahPoolBlobPack("scope-crc", {
+      active: active.createHandle(),
+      pack0: pack0.createHandle(),
+      pack1: pack1.createHandle(),
+    });
+    expect(pack0.data.byteLength).toBe(cleanSnapshot.byteLength);
+    recoveredTrunc.close();
+
+    // 3) Bit-flip in committed final record fails closed on CRC-32 mismatch (never truncated).
+    const corruptedFinal = cleanSnapshot.slice();
+    const flipIdx = corruptedFinal.byteLength - 6;
+    corruptedFinal[flipIdx] = (corruptedFinal[flipIdx] ?? 0) ^ 0xff;
+    pack0.data = corruptedFinal;
+    const hA = active.createHandle();
+    const h0 = pack0.createHandle();
+    const h1 = pack1.createHandle();
+    expect(() =>
+      createOpfsSahPoolBlobPack("scope-crc", {
+        active: hA,
+        pack0: h0,
+        pack1: h1,
+      }),
+    ).toThrow(/CRC-32 checksum mismatch/i);
+    hA.close();
+    h0.close();
+    h1.close();
+    expect(pack0.data.byteLength).toBe(corruptedFinal.byteLength);
+
+    // 4) Mid-file corruption (flipped byte in record #1 while record #2 follows) fails closed.
+    const corruptedMid = cleanSnapshot.slice();
+    corruptedMid[20] = (corruptedMid[20] ?? 0) ^ 0xff;
+    pack0.data = corruptedMid;
+    const mA = active.createHandle();
+    const m0 = pack0.createHandle();
+    const m1 = pack1.createHandle();
+    expect(() =>
+      createOpfsSahPoolBlobPack("scope-crc", {
+        active: mA,
+        pack0: m0,
+        pack1: m1,
+      }),
+    ).toThrow(/corruption/i);
+    mA.close();
+    m0.close();
+    m1.close();
+
+    // 5) Short read during scan fails closed instead of silently truncating valid records.
+    pack0.data = cleanSnapshot.slice();
+    pack0.shortReadNext = true;
+    const sA = active.createHandle();
+    const s0 = pack0.createHandle();
+    const s1 = pack1.createHandle();
+    expect(() =>
+      createOpfsSahPoolBlobPack("scope-crc", {
+        active: sA,
+        pack0: s0,
+        pack1: s1,
+      }),
+    ).toThrow(/short read/i);
+    sA.close();
+    s0.close();
+    s1.close();
+    expect(pack0.data.byteLength).toBe(cleanSnapshot.byteLength);
+  });
 });

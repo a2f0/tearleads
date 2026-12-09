@@ -43,6 +43,28 @@ export interface CoLocatedRustWorkerPushHandlers {
   readonly onSyncError?: (message: string) => void;
 }
 
+export type CoLocatedRustWorkerClientStatus =
+  | "idle"
+  | "opening"
+  | "ready"
+  | "stopping";
+
+interface ActiveWorkerBinding {
+  readonly worker: CoLocatedRustDedicatedWorker;
+  readonly generation: number;
+  readonly messageListener: (event: MessageEvent<unknown>) => void;
+  readonly errorListener: (event: Event) => void;
+}
+
+type WorkerClientState =
+  | { readonly status: "idle" }
+  | ({ readonly status: "opening" } & ActiveWorkerBinding)
+  | ({ readonly status: "ready" } & ActiveWorkerBinding)
+  | ({
+      readonly status: "stopping";
+      readonly stopPromise: Promise<void>;
+    } & ActiveWorkerBinding);
+
 interface PendingWorkerRequest {
   readonly resolve: (payload: CoLocatedRustEngineResultPayload) => void;
   readonly reject: (error: Error) => void;
@@ -79,13 +101,10 @@ function describeError(error: unknown): string {
  * inside the leader tab.
  */
 export class CoLocatedRustWorkerClient {
-  private worker: CoLocatedRustDedicatedWorker | null = null;
-  private ready = false;
+  private state: WorkerClientState = { status: "idle" };
+  private nextGeneration = 1;
   private nextRequestId = 1;
   private readonly pending = new Map<number, PendingWorkerRequest>();
-  private messageListener: ((event: MessageEvent<unknown>) => void) | null =
-    null;
-  private errorListener: ((event: Event) => void) | null = null;
 
   constructor(
     private readonly openOptions: CoLocatedEngineOpenOptions,
@@ -95,21 +114,34 @@ export class CoLocatedRustWorkerClient {
     private readonly pushHandlers: CoLocatedRustWorkerPushHandlers,
   ) {}
 
+  getStatus(): CoLocatedRustWorkerClientStatus {
+    return this.state.status;
+  }
+
   isReady(): boolean {
-    return this.ready && this.worker !== null;
+    return this.state.status === "ready";
   }
 
   hasWorker(): boolean {
-    return this.worker !== null;
+    return this.state.status !== "idle";
   }
 
   start(onReady: () => void): void {
+    if (this.state.status !== "idle") {
+      this.teardownBinding(
+        this.state,
+        "Co-located Rust engine worker restarted.",
+      );
+    }
     const worker = this.createWorker();
-    this.worker = worker;
-    this.ready = false;
+    const generation = this.nextGeneration;
+    this.nextGeneration += 1;
 
     const messageListener = (event: MessageEvent<unknown>) => {
-      if (worker !== this.worker) {
+      if (
+        this.state.status === "idle" ||
+        this.state.generation !== generation
+      ) {
         return;
       }
       if (isCoLocatedRustEnginePushEvent(event.data)) {
@@ -133,7 +165,10 @@ export class CoLocatedRustWorkerClient {
     };
 
     const errorListener = (event: Event) => {
-      if (worker !== this.worker) {
+      if (
+        (this.state.status !== "opening" && this.state.status !== "ready") ||
+        this.state.generation !== generation
+      ) {
         return;
       }
       const message =
@@ -143,52 +178,88 @@ export class CoLocatedRustWorkerClient {
       this.onFailure(message);
     };
 
-    this.messageListener = messageListener;
-    this.errorListener = errorListener;
+    this.state = {
+      errorListener,
+      generation,
+      messageListener,
+      status: "opening",
+      worker,
+    };
     worker.addEventListener("message", messageListener);
     worker.addEventListener("error", errorListener);
 
-    void this.openAndMigrate(worker, onReady);
+    void this.openAndMigrate(worker, generation, onReady);
   }
 
   runCommand(
     command: CoLocatedRustEngineCommand,
   ): Promise<CoLocatedRustEngineResultPayload> {
-    if (!this.worker || !this.ready) {
+    if (this.state.status !== "ready") {
       return Promise.reject(
         new Error("Co-located Rust engine worker is not ready."),
       );
     }
     const id = this.nextRequestId;
     this.nextRequestId += 1;
-    return this.sendRequest(this.worker, { ...command, id });
+    return this.sendRequest(this.state.worker, { ...command, id });
   }
 
   async deleteDatabase(): Promise<void> {
-    if (!this.worker) {
+    if (this.state.status !== "opening" && this.state.status !== "ready") {
       throw new Error("Co-located Rust engine worker is not active.");
     }
     const id = this.nextRequestId;
     this.nextRequestId += 1;
-    await this.sendRequest(this.worker, { id, method: "delete" });
+    await this.sendRequest(this.state.worker, { id, method: "delete" });
   }
 
-  async stop(immediate: boolean): Promise<void> {
-    const worker = this.worker;
-    if (!worker) {
-      return;
+  stop(immediate: boolean): Promise<void> {
+    if (this.state.status === "idle") {
+      return Promise.resolve();
     }
-    this.ready = false;
-    if (!immediate) {
-      try {
-        const id = this.nextRequestId;
-        this.nextRequestId += 1;
-        await this.sendRequest(worker, { id, method: "close" });
-      } catch {
-        // Worker termination below releases OPFS handles on close failure.
+    if (this.state.status === "stopping") {
+      if (immediate) {
+        this.teardownBinding(
+          this.state,
+          "Co-located Rust engine worker stopped.",
+        );
+      }
+      return this.state.status === "stopping"
+        ? this.state.stopPromise
+        : Promise.resolve();
+    }
+    const binding: ActiveWorkerBinding = {
+      errorListener: this.state.errorListener,
+      generation: this.state.generation,
+      messageListener: this.state.messageListener,
+      worker: this.state.worker,
+    };
+    if (immediate) {
+      this.teardownBinding(binding, "Co-located Rust engine worker stopped.");
+      return Promise.resolve();
+    }
+    const stopPromise = this.performGracefulStop(binding);
+    this.state = { ...binding, status: "stopping", stopPromise };
+    return stopPromise;
+  }
+
+  private async performGracefulStop(
+    binding: ActiveWorkerBinding,
+  ): Promise<void> {
+    try {
+      const id = this.nextRequestId;
+      this.nextRequestId += 1;
+      await this.sendRequest(binding.worker, { id, method: "close" });
+    } catch {
+      // Worker termination below releases OPFS handles on close failure.
+    } finally {
+      if (
+        this.state.status === "stopping" &&
+        this.state.generation === binding.generation
+      ) {
+        this.teardownBinding(binding, "Co-located Rust engine worker stopped.");
       }
     }
-    this.teardownWorker(worker, "Co-located Rust engine worker stopped.");
   }
 
   private handlePushEvent(event: CoLocatedRustEnginePushEvent): void {
@@ -205,8 +276,15 @@ export class CoLocatedRustWorkerClient {
     }
   }
 
+  private isOpeningGeneration(generation: number): boolean {
+    return (
+      this.state.status === "opening" && this.state.generation === generation
+    );
+  }
+
   private async openAndMigrate(
     worker: CoLocatedRustDedicatedWorker,
+    generation: number,
     onReady: () => void,
   ): Promise<void> {
     try {
@@ -217,7 +295,7 @@ export class CoLocatedRustWorkerClient {
         method: "open",
         options: this.openOptions,
       });
-      if (this.worker !== worker) {
+      if (!this.isOpeningGeneration(generation)) {
         return;
       }
       const migrateId = this.nextRequestId;
@@ -226,13 +304,22 @@ export class CoLocatedRustWorkerClient {
         id: migrateId,
         method: "migrateSchema",
       });
-      if (this.worker !== worker) {
+      if (
+        this.state.status !== "opening" ||
+        this.state.generation !== generation
+      ) {
         return;
       }
-      this.ready = true;
+      this.state = {
+        errorListener: this.state.errorListener,
+        generation: this.state.generation,
+        messageListener: this.state.messageListener,
+        status: "ready",
+        worker: this.state.worker,
+      };
       onReady();
     } catch (error: unknown) {
-      if (this.worker !== worker) {
+      if (!this.isOpeningGeneration(generation)) {
         return;
       }
       this.onFailure(describeError(error));
@@ -264,23 +351,16 @@ export class CoLocatedRustWorkerClient {
     });
   }
 
-  private teardownWorker(
-    worker: CoLocatedRustDedicatedWorker,
-    reason: string,
-  ): void {
-    if (this.worker === worker) {
-      this.worker = null;
-      this.ready = false;
+  private teardownBinding(binding: ActiveWorkerBinding, reason: string): void {
+    if (
+      this.state.status !== "idle" &&
+      this.state.generation === binding.generation
+    ) {
+      this.state = { status: "idle" };
     }
-    if (this.messageListener) {
-      worker.removeEventListener("message", this.messageListener);
-      this.messageListener = null;
-    }
-    if (this.errorListener) {
-      worker.removeEventListener("error", this.errorListener);
-      this.errorListener = null;
-    }
-    worker.terminate();
+    binding.worker.removeEventListener("message", binding.messageListener);
+    binding.worker.removeEventListener("error", binding.errorListener);
+    binding.worker.terminate();
     for (const pending of this.pending.values()) {
       clearTimeout(pending.timeoutId);
       pending.reject(new Error(reason));

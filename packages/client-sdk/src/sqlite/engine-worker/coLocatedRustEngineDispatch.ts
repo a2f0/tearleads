@@ -3,7 +3,6 @@ import type {
   EngineWasmHost,
   EngineWasmSqliteDatabase,
 } from "@tearleads/core/engine-wasm";
-import type { CoLocatedDatabaseBackend } from "./coLocatedEngineWorker";
 import type {
   ClearableEngineBlobStore,
   ClosableEngineBlobStore,
@@ -16,8 +15,11 @@ import {
   type CoLocatedRustSyncEffectRunner,
   dispatchRustSyncCommand,
 } from "./coLocatedRustSyncRunner";
-import type { CoLocatedSqliteDatabase } from "./coLocatedStorageBridge";
-import type { CoLocatedEngineOpenOptions } from "./protocol";
+import type {
+  CoLocatedDatabaseBackend,
+  CoLocatedEngineOpenOptions,
+  CoLocatedSqliteDatabase,
+} from "./protocol";
 
 /**
  * Creates an in-worker memory-backed {@link EngineWasmBlobStore} whose `clear()`
@@ -461,6 +463,9 @@ export function dispatchRustEngineCommand(
         bytes: engine.readBlob(request.storageKey),
         kind: "blobRead",
       };
+    case "deleteBlob":
+      engine.deleteBlob(request.storageKey);
+      return { kind: "blobDeleted" };
     case "exportBackup":
       return {
         kind: "backupExported",

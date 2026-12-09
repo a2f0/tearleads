@@ -3,7 +3,6 @@ import {
   type EngineWasmHost,
   EngineWasmTrappedError,
 } from "@tearleads/core/engine-wasm";
-import type { CoLocatedDatabaseBackend } from "./coLocatedEngineWorker";
 import {
   adaptCoLocatedSqliteDatabase,
   buildDeletedTransition,
@@ -37,8 +36,11 @@ import {
   CoLocatedRustSyncEffectRunner,
   type CoLocatedSyncNetworkOptions,
 } from "./coLocatedRustSyncRunner";
-import type { CoLocatedSqliteDatabase } from "./coLocatedStorageBridge";
-import type { CoLocatedEngineOpenOptions } from "./protocol";
+import type {
+  CoLocatedDatabaseBackend,
+  CoLocatedEngineOpenOptions,
+  CoLocatedSqliteDatabase,
+} from "./protocol";
 
 export type {
   CoLocatedSyncNetworkOptions,

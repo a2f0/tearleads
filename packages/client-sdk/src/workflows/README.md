@@ -357,6 +357,8 @@ Document stores use the `blobs` facade's
 [`BlobAttachmentService`](blobs/blobAttachmentService.ts) through
 `runtime.blobAttachments`. Its `withExpectedDownloads(documentId, sizesBySlot)`
 bounds verification reads to known file sizes. The facade also exports
+[`createCoLocatedRustBlobStore`](../data/blobs/coLocatedRustBlobStore.ts) for
+co-located Rust engine workers,
 [`createLazyEncryptedBlobStore`](../data/blobs/encryptedBlobStore.ts) for async
 keyring providers and [`wrapEncryptedBlobStore`](../data/blobs/encryptedBlobStore.ts)
 with an optional synchronous `aead` ([`BlobChunkAeadCipher`](../data/blobs/encryptedBlobByteSource.ts))

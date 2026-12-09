@@ -9,7 +9,20 @@ interface FixtureResult {
 
 interface FixtureHandle {
   execute(command: Record<string, unknown>): Promise<FixtureResult>;
+  blobWriteText(storageKey: string, text: string): Promise<void>;
+  blobReadRange(
+    storageKey: string,
+    offset: number,
+    byteLength: number,
+  ): Promise<string | null>;
+  blobDelete(storageKey: string): Promise<void>;
   getInvalidations(): string[][];
+  getLeaderChanges(): ReadonlyArray<{
+    readonly role: "leader" | "follower";
+    readonly epoch: number;
+    readonly leaderId: string;
+    readonly isFailover: boolean;
+  }>;
   close(): Promise<void>;
   deleteDatabase(): Promise<void>;
   inspectRawOpfsBlobPack(scopeKey: string): Promise<{
@@ -148,9 +161,47 @@ async function verifyReloadAndEncryptedBackup(
   });
 }
 
+async function verifyFailoverAndBlobStore(pageB: Page): Promise<void> {
+  await expect(pageB.locator("output")).toHaveText("Rust engine leader");
+  await expect
+    .poll(async () =>
+      pageB.evaluate(() => {
+        const api = Reflect.get(
+          globalThis,
+          "__tearleadsRustEngineFixture",
+        ) as FixtureHandle;
+        return api.getLeaderChanges();
+      }),
+    )
+    .toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          isFailover: true,
+          leaderId: "tab-B",
+          role: "leader",
+        }),
+      ]),
+    );
+
+  // Verify the SDK BlobStore adapter (writeBytes / openByteSource range read / deleteBytes) over OPFS SyncAccessHandle.
+  const blobStoreRange = await pageB.evaluate(async () => {
+    const api = Reflect.get(
+      globalThis,
+      "__tearleadsRustEngineFixture",
+    ) as FixtureHandle;
+    await api.blobWriteText("sdk-blob-1", "HELLO_CO_LOCATED_BLOB_STORE");
+    const slice = await api.blobReadRange("sdk-blob-1", 6, 10);
+    await api.blobDelete("sdk-blob-1");
+    const afterDelete = await api.blobReadRange("sdk-blob-1", 0, 5);
+    return { afterDelete, slice };
+  });
+  expect(blobStoreRange).toEqual({ afterDelete: null, slice: "CO_LOCATED" });
+}
+
 test("co-located Rust engine Dedicated Worker persists OPFS SQLite + encrypted SAHPool blobs and fails over across tabs", async ({
   context,
 }) => {
+  test.setTimeout(60_000);
   const suffix = crypto.randomUUID().slice(0, 8);
   const db = `e2e-rust-${suffix}`;
   const scope = `scope-rust-${suffix}`;
@@ -187,7 +238,7 @@ test("co-located Rust engine Dedicated Worker persists OPFS SQLite + encrypted S
     ).close(),
   );
   await pageA.close();
-  await expect(pageB.locator("output")).toHaveText("Rust engine leader");
+  await verifyFailoverAndBlobStore(pageB);
 
   // Close Tab B cleanly so OPFS SyncAccessHandles release, then inspect raw OPFS bytes.
   await pageB.evaluate(() =>

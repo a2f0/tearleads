@@ -79,11 +79,26 @@ export function dirtySlicesForRustCommand(
       return ["containers"];
     case "saveDocument":
       return ["documents"];
+    case "writeBlob":
+    case "deleteBlob":
+      return ["blobs"];
     case "restoreBackup":
-      return ["containers", "documents"];
+      return ["containers", "documents", "blobs"];
     default:
       return [];
   }
+}
+
+export function defaultRustChannelName(
+  openOptions: CoLocatedEngineOpenOptions,
+): string {
+  return `tearleads-rust-engine:${encodeURIComponent(openOptions.dbName)}:${encodeURIComponent(openOptions.scopeKey)}`;
+}
+
+export function defaultRustLockName(
+  openOptions: CoLocatedEngineOpenOptions,
+): string {
+  return `tearleads-rust-engine-lock:${encodeURIComponent(openOptions.dbName)}:${encodeURIComponent(openOptions.scopeKey)}`;
 }
 
 export function validateRustCoordinatorOpenOptions(
