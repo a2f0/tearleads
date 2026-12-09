@@ -63,13 +63,14 @@ and every member crate opts in via `[lints] workspace = true`:
     `unreachable_pub = "warn"`, `unused_crate_dependencies = "warn"`.
   - `clippy::dbg_macro = "deny"`, `clippy::print_stdout = "deny"`,
     `clippy::print_stderr = "deny"`.
-- **Dual-target Clippy**:
+- **Multi-target Clippy**:
   - Run `bun run --cwd packages/core lint:rust` to check `rustfmt`,
     host `clippy --workspace --all-targets`, the core `wasm32-unknown-unknown`
     check (`tearleads-client`, `tearleads-viewmodels`, `tearleads-wasm`),
-    and a separate `clippy -p tearleads-engine --target wasm32-unknown-unknown`
+    a separate `clippy -p tearleads-engine --target wasm32-unknown-unknown`
     invocation (kept separate so Cargo does not unify `loro`'s JS features into
-    `tearleads-wasm`).
+    `tearleads-wasm`), and `clippy -p tearleads-engine-wasm --target wasm32-wasip1`
+    (requires `rustup target add wasm32-unknown-unknown wasm32-wasip1`).
 - **Supply-chain and license hygiene (`deny.toml`)**:
   - `bun run --cwd packages/core lint:rust:deny` checks RustSec
     advisories, an explicit OSI license allowlist, banned/wildcard dependencies,

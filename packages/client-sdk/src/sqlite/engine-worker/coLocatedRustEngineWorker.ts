@@ -44,6 +44,12 @@ export interface CreateCoLocatedRustEngineWorkerHostOptions {
     | WebAssembly.Module
     | BufferSource
     | (() => Promise<WebAssembly.Module | BufferSource>);
+  /**
+   * Synchronous blob store (or per-open factory). A static instance stays
+   * pinned to its first successfully opened `scopeKey` across `close`/`failed`
+   * until `delete` purges it; pass a factory function when serving multiple
+   * scopes on one worker host.
+   */
   readonly blobs?:
     | EngineWasmBlobStore
     | ((
@@ -54,6 +60,8 @@ export interface CreateCoLocatedRustEngineWorkerHostOptions {
    * for `scopeKey` (host-created in-memory blob stores are cleared automatically).
    */
   readonly deleteBlobs?: (scopeKey: string) => Promise<void> | void;
+  /** Device/runtime-local secret CRDT peer seed (forwarded to `createEngineWasmHost`). */
+  readonly runtimePeerSeed?: string;
   readonly nowMs?: () => number;
   readonly fillRandomBytes?: (dest: Uint8Array) => void;
 }
@@ -332,6 +340,9 @@ class CoLocatedRustEngineWorkerHostImpl
           : {}),
         ...(this.options.nowMs !== undefined
           ? { nowMs: this.options.nowMs }
+          : {}),
+        ...(this.options.runtimePeerSeed !== undefined
+          ? { runtimePeerSeed: this.options.runtimePeerSeed }
           : {}),
         wasmModule,
       });

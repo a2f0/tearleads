@@ -35,6 +35,15 @@ describe("coLocatedRustEngineWorker lifecycle and failure handling", () => {
     const beforeOpen = await host.dispatch({ id: 1, method: "version" });
     expect(beforeOpen.ok).toBe(false);
     expect(host.state.status).toBe("closed");
+    // ENGINE_FAILED is ignored when not in `open` state.
+    expect(
+      transitionCoLocatedRustEngineWorkerState(host.state, {
+        openOptions: TEST_OPEN_OPTIONS,
+        reason: "spurious",
+        scopeKey: TEST_OPEN_OPTIONS.scopeKey,
+        type: "ENGINE_FAILED",
+      }),
+    ).toBe(host.state);
 
     const worker = createScopeBridge(host);
     const opened = await worker.send({

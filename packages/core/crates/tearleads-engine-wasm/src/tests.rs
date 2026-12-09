@@ -1,9 +1,12 @@
 use serde_json::json;
 use tearleads_client::ports::{PortError, SqlQuery, SqlValue, StoragePort};
+use tearleads_client::schema::all_tables;
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::encode_canonical_base64;
+use tearleads_engine::crdt::{decode_version_vector, derive_peer_id};
 use tearleads_engine::sync::hex_lower;
 
+use crate::commands_documents::derive_record_peer_id;
 use crate::sql_codec::{decode_sql_value, encode_sql_value};
 use crate::test_host::{NativeCallbackHost, call_cmd, call_cmd_raw};
 
@@ -44,6 +47,8 @@ fn seed_workspace_docs(
         "saveDocument",
         &json!({
             "localId": "doc-note-1",
+            "runtimePeerSeed": "device-seed-a",
+            "userId": "user-1",
             "documentId": "srv-note-1",
             "containerId": "c-work",
             "organizationId": "org-1",
@@ -68,6 +73,8 @@ fn seed_workspace_docs(
         "saveDocument",
         &json!({
             "localId": "doc-env-1",
+            "runtimePeerSeed": "device-seed-a",
+            "userId": "user-1",
             "containerId": "c-work",
             "organizationId": "org-1",
             "documentKind": "env_file",
@@ -81,6 +88,8 @@ fn seed_workspace_docs(
         "saveDocument",
         &json!({
             "localId": "doc-cal-1",
+            "runtimePeerSeed": "device-seed-a",
+            "userId": "user-1",
             "containerId": "c-work",
             "organizationId": "org-1",
             "documentKind": "calendar",
@@ -202,56 +211,89 @@ fn sql_codec_roundtrips_i64_extremes_and_binary_blobs_losslessly() -> Result<(),
 }
 
 #[test]
-fn save_document_reuses_deterministic_peer_salt_across_edits()
+fn save_document_derives_sdk_compatible_peer_ids_without_mutating_peer_salt()
 -> Result<(), Box<dyn std::error::Error>> {
+    // Exact byte-for-byte parity with `recordPeerSeed` in `packages/client-sdk/src/data/sync/crdtPeerSeed.ts`.
+    let expected_unsalted = derive_peer_id(br#"["seed-a","user-1","doc-1"]"#);
+    assert_eq!(
+        derive_record_peer_id("seed-a", Some("user-1"), "doc-1", None).ok(),
+        Some(expected_unsalted)
+    );
+    let expected_salted = derive_peer_id(br#"["seed-a","user-1","doc-1","salt-9"]"#);
+    assert_eq!(
+        derive_record_peer_id("seed-a", Some("user-1"), "doc-1", Some("salt-9")).ok(),
+        Some(expected_salted)
+    );
+
     let host = NativeCallbackHost::open_memory()?;
     let _ = call_cmd(&host, "migrateSchema", &json!({}))?;
+
+    // Two edits from the same device+user keep 1 Loro peer and leave documents.peer_salt NULL.
     let _ = call_cmd(
         &host,
         "saveDocument",
-        &json!({ "localId": "doc-peer-1", "documentKind": "note", "text": "v1" }),
+        &json!({ "localId": "doc-peer-1", "runtimePeerSeed": "dev-A", "userId": "u-1", "text": "v1" }),
     )?;
-    let row_1 = host.db.borrow_mut().exec(&SqlQuery {
-        sql: "SELECT peer_salt FROM documents WHERE local_id = 'doc-peer-1'".to_owned(),
-        bindings: Vec::new(),
-    })?;
-    let first_salt = row_1
-        .rows
-        .first()
-        .and_then(|r| r.columns.get("peer_salt"))
-        .cloned();
-    assert!(matches!(first_salt, Some(SqlValue::Text(ref s)) if !s.is_empty()));
-
-    for text in ["v2", "v3"] {
-        let _ = call_cmd(
-            &host,
-            "saveDocument",
-            &json!({ "localId": "doc-peer-1", "text": text }),
-        )?;
-    }
-    let row_3 = host.db.borrow_mut().exec(&SqlQuery {
+    let _ = call_cmd(
+        &host,
+        "saveDocument",
+        &json!({ "localId": "doc-peer-1", "runtimePeerSeed": "dev-A", "userId": "u-1", "text": "v2" }),
+    )?;
+    let salt_row = host.db.borrow_mut().exec(&SqlQuery {
         sql: "SELECT peer_salt FROM documents WHERE local_id = 'doc-peer-1'".to_owned(),
         bindings: Vec::new(),
     })?;
     assert_eq!(
-        row_3.rows.first().and_then(|r| r.columns.get("peer_salt")),
-        first_salt.as_ref()
+        salt_row
+            .rows
+            .first()
+            .and_then(|r| r.columns.get("peer_salt")),
+        Some(&SqlValue::Null)
     );
+    let vv_1 = call_cmd(&host, "readDocument", &json!({ "localId": "doc-peer-1" }))?;
+    let peers_1 = decode_version_vector(vv_1["versionVector"].as_str())?;
+    assert_eq!(peers_1.len(), 1);
+
+    // Same localId edited by a second device (different runtimePeerSeed) gets a distinct peer.
+    let _ = call_cmd(
+        &host,
+        "saveDocument",
+        &json!({ "localId": "doc-peer-1", "runtimePeerSeed": "dev-B", "userId": "u-1", "text": "v3" }),
+    )?;
+    let vv_2 = call_cmd(&host, "readDocument", &json!({ "localId": "doc-peer-1" }))?;
+    let peers_2 = decode_version_vector(vv_2["versionVector"].as_str())?;
+    assert_eq!(peers_2.len(), 2);
+
+    // Same localId and device edited by a second user (different userId) gets a 3rd distinct peer.
+    let _ = call_cmd(
+        &host,
+        "saveDocument",
+        &json!({ "localId": "doc-peer-1", "runtimePeerSeed": "dev-B", "userId": "u-2", "text": "v4" }),
+    )?;
+    let vv_3 = call_cmd(&host, "readDocument", &json!({ "localId": "doc-peer-1" }))?;
+    let peers_3 = decode_version_vector(vv_3["versionVector"].as_str())?;
+    assert_eq!(peers_3.len(), 3);
     Ok(())
 }
 
 #[test]
-fn save_document_refuses_remotely_purged_and_read_missing_returns_not_found()
+fn tearleads_sqlite_schema_declares_no_real_columns() {
+    for table in all_tables() {
+        assert!(
+            !table.create_sql.to_ascii_uppercase().contains(" REAL"),
+            "table {} unexpectedly declares a REAL column: {}",
+            table.name,
+            table.create_sql
+        );
+    }
+}
+
+#[test]
+fn backup_validation_blocks_silent_plaintext_export_and_restore()
 -> Result<(), Box<dyn std::error::Error>> {
     let host = NativeCallbackHost::open_memory()?;
     let _ = call_cmd(&host, "migrateSchema", &json!({}))?;
 
-    // Missing document returns structured not_found instead of an empty LoroDoc.
-    let missing = call_cmd_raw(&host, "readDocument", &json!({ "localId": "missing-id" }));
-    assert_eq!(missing["ok"], false);
-    assert_eq!(missing["code"], "not_found");
-
-    // Validation refuses invalid kdfIterations, silent plaintext backups, and non-string row cells.
     let bad_org = call_cmd_raw(&host, "listContainers", &json!({ "organizationId": "" }));
     assert_eq!(bad_org["ok"], false);
     assert_eq!(bad_org["code"], "invalid_params");
@@ -285,11 +327,42 @@ fn save_document_refuses_remotely_purged_and_read_missing_returns_not_found()
         &json!({ "archiveBase64": explicit_plain["archiveBase64"] }),
     )?;
     assert_eq!(inspected_plain["encrypted"], false);
+    let refused_plain_restore = call_cmd_raw(
+        &host,
+        "restoreBackup",
+        &json!({ "archiveBase64": explicit_plain["archiveBase64"] }),
+    );
+    assert_eq!(refused_plain_restore["ok"], false);
+    assert_eq!(refused_plain_restore["code"], "invalid_params");
+    let accepted_plain_restore = call_cmd(
+        &host,
+        "restoreBackup",
+        &json!({
+            "archiveBase64": explicit_plain["archiveBase64"],
+            "allowUnencrypted": true,
+            "trustDomain": "https://api.tearleads.com",
+        }),
+    )?;
+    assert!(accepted_plain_restore["tableCount"].as_u64().is_some());
+    Ok(())
+}
+
+#[test]
+fn save_document_refuses_remotely_purged_and_read_missing_returns_not_found()
+-> Result<(), Box<dyn std::error::Error>> {
+    let host = NativeCallbackHost::open_memory()?;
+    let _ = call_cmd(&host, "migrateSchema", &json!({}))?;
+
+    let missing = call_cmd_raw(&host, "readDocument", &json!({ "localId": "missing-id" }));
+    assert_eq!(missing["ok"], false);
+    assert_eq!(missing["code"], "not_found");
+
     let bad_row = call_cmd_raw(
         &host,
         "saveDocument",
         &json!({
             "localId": "doc-bad-row",
+            "runtimePeerSeed": "device-seed-a",
             "documentKind": "env_file",
             "rows": [{ "id": "r1", "fields": { "key": 123 } }],
         }),
@@ -302,7 +375,12 @@ fn save_document_refuses_remotely_purged_and_read_missing_returns_not_found()
     let _ = call_cmd(
         &host,
         "saveDocument",
-        &json!({ "localId": "doc-purged", "documentKind": "note", "text": "Original secret" }),
+        &json!({
+            "localId": "doc-purged",
+            "runtimePeerSeed": "device-seed-a",
+            "documentKind": "note",
+            "text": "Original secret",
+        }),
     )?;
     {
         let mut db = host.db.borrow_mut();
@@ -328,7 +406,11 @@ fn save_document_refuses_remotely_purged_and_read_missing_returns_not_found()
     let refused = call_cmd_raw(
         &host,
         "saveDocument",
-        &json!({ "localId": "doc-purged", "text": "Attempted resurrection" }),
+        &json!({
+            "localId": "doc-purged",
+            "runtimePeerSeed": "device-seed-a",
+            "text": "Attempted resurrection",
+        }),
     );
     assert_eq!(refused["ok"], false);
     assert_eq!(refused["code"], "document_remotely_purged");

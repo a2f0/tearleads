@@ -102,6 +102,7 @@ function assertBoundedPayload(bytes: Uint8Array, label: string): void {
 class EngineWasmHostImpl implements EngineWasmHost {
   private readonly nowMs: () => number;
   private readonly fillRandom: (dest: Uint8Array) => void;
+  private readonly runtimePeerSeed: string;
   private hostState: EngineWasmHostState = INITIAL_ENGINE_WASM_HOST_STATE;
   private lastHostLen = 0;
   private takeWasiStderr: () => string = () => "";
@@ -114,6 +115,10 @@ class EngineWasmHostImpl implements EngineWasmHost {
     assertAllowedImports(compiled);
     this.nowMs = options.nowMs ?? (() => Date.now());
     this.fillRandom = options.fillRandomBytes ?? defaultFillRandom;
+    this.runtimePeerSeed =
+      options.runtimePeerSeed && options.runtimePeerSeed.length > 0
+        ? options.runtimePeerSeed
+        : crypto.randomUUID();
 
     const instance = new WebAssembly.Instance(compiled, this.buildImports());
     this.hostState = transitionEngineWasmHostState(this.hostState, {
@@ -154,7 +159,10 @@ class EngineWasmHostImpl implements EngineWasmHost {
     params: EngineWasmSaveDocumentInput,
   ): EngineWasmSaveDocumentResult {
     return decodeSaveDocumentResult(
-      this.callJson("saveDocument", { ...params }),
+      this.callJson("saveDocument", {
+        ...params,
+        runtimePeerSeed: params.runtimePeerSeed ?? this.runtimePeerSeed,
+      }),
     );
   }
 

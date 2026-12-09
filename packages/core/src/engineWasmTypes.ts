@@ -8,6 +8,12 @@ export interface CreateEngineWasmHostOptions {
   readonly wasmModule: WebAssembly.Module | BufferSource;
   readonly database: EngineWasmSqliteDatabase;
   readonly blobs: EngineWasmBlobStore;
+  /**
+   * Device/runtime-local secret peer seed (never persisted to SQLite or `.tbu`
+   * backups) matching `getRuntimePeerSeed` in `@tearleads/client-sdk`. Defaults
+   * to a fresh random UUID per host instance.
+   */
+  readonly runtimePeerSeed?: string;
   readonly nowMs?: () => number;
   readonly fillRandomBytes?: (dest: Uint8Array) => void;
 }
@@ -69,6 +75,8 @@ export interface EngineWasmSaveDocumentInput {
     readonly fields: Readonly<Record<string, string>>;
   }>;
   readonly attachments?: ReadonlyArray<EngineWasmAttachmentInput>;
+  /** Optional per-call runtime peer seed override (defaults to the host's `runtimePeerSeed`). */
+  readonly runtimePeerSeed?: string;
   readonly userId?: string;
 }
 
@@ -164,6 +172,8 @@ export interface EngineWasmBackupInspectResult {
 
 export interface EngineWasmBackupRestoreOptions {
   readonly password?: string;
+  /** Explicit opt-in required to restore an unencrypted `.tbu` archive. */
+  readonly allowUnencrypted?: boolean;
   readonly trustDomain?: string;
 }
 

@@ -11,6 +11,7 @@
 /// Coarse domain command dispatcher (`migrateSchema`, `saveDocument`, etc.).
 pub mod commands;
 mod commands_backup;
+mod commands_doc_mutations;
 mod commands_documents;
 /// Pure-Rust `EngineHostCallbacks` trait and `StoragePort`/`BlobStorePort` adapters.
 pub mod host_bridge;

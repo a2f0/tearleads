@@ -197,6 +197,10 @@ export function createScopeBridge(
 ) {
   const workerSide = new EventTarget();
   let nextId = 1;
+  let sentCount = 0;
+  let inboundMessages = 0;
+  let outboundPostMessages = 0;
+  const transfersByRequestId = new Map<number, ReadonlyArray<Transferable>>();
   const pending = new Map<
     number,
     (response: CoLocatedRustEngineResponse) => void
@@ -206,11 +210,16 @@ export function createScopeBridge(
     addEventListener(type, listener) {
       workerSide.addEventListener(type, (event) => {
         if (event instanceof MessageEvent) {
+          inboundMessages += 1;
           listener(event);
         }
       });
     },
-    postMessage(response) {
+    postMessage(response, transfer) {
+      outboundPostMessages += 1;
+      if (transfer && transfer.length > 0) {
+        transfersByRequestId.set(response.id, transfer);
+      }
       const resolvePending = pending.get(response.id);
       if (resolvePending) {
         pending.delete(response.id);
@@ -227,6 +236,7 @@ export function createScopeBridge(
       : never,
   >(request: TReq): Promise<CoLocatedRustEngineResponse> {
     const id = nextId++;
+    sentCount += 1;
     const envelope: unknown = { ...request, id };
     return new Promise<CoLocatedRustEngineResponse>((resolve) => {
       pending.set(id, resolve);
@@ -238,5 +248,12 @@ export function createScopeBridge(
     });
   }
 
-  return { detach, send };
+  return {
+    detach,
+    getInboundMessages: () => inboundMessages,
+    getOutboundPostMessages: () => outboundPostMessages,
+    getSentCount: () => sentCount,
+    getTransferFor: (id: number) => transfersByRequestId.get(id) ?? [],
+    send,
+  };
 }

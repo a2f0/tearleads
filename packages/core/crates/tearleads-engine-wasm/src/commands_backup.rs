@@ -231,14 +231,32 @@ pub(crate) fn cmd_restore_backup<H: EngineHostCallbacks>(
 ) -> Result<Value, (&'static str, String)> {
     let mut archive_bytes = decode_bounded_base64(params, "archiveBase64", "backup archive")?;
     let password = parse_optional_non_empty_str(params, "password")?;
+    let allow_unencrypted = parse_optional_bool(params, "allowUnencrypted", false)?;
     let trust_domain = parse_optional_non_empty_str(params, "trustDomain")?;
     let now_ms = host.now_ms();
     let now_iso = format_epoch_ms_iso(now_ms);
 
+    let crypto = PureRustBulkCrypto;
+    let inspected = inspect_backup_manifest(&crypto, &archive_bytes, password);
+    let (hdr, _) = match inspected {
+        Ok(pair) => pair,
+        Err(e) => {
+            archive_bytes.zeroize();
+            return Err(("backup_error", e.to_string()));
+        }
+    };
+    if !hdr.encrypted && !allow_unencrypted {
+        archive_bytes.zeroize();
+        return Err((
+            "invalid_params",
+            "restoreBackup requires 'allowUnencrypted: true' to restore an unencrypted archive"
+                .to_owned(),
+        ));
+    }
+
     let mut storage = HostStoragePort::new(host);
     let mut blobs = HostBlobStore::new(host);
     let clock = FixedClock(now_ms);
-    let crypto = PureRustBulkCrypto;
     let outcome = restore_local_backup(
         &mut storage,
         &mut blobs,

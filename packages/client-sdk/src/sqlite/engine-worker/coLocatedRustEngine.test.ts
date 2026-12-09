@@ -2,10 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { realSqliteWasmBackend } from "./coLocatedEngine.testUtils";
-import type {
-  CoLocatedRustEngineRequest,
-  CoLocatedRustEngineResponse,
-} from "./coLocatedRustEngineProtocol";
+import { createScopeBridge } from "./coLocatedRustEngine.testUtils";
 import {
   createCoLocatedRustEngineWorkerHost,
   createInMemoryEngineBlobStore,
@@ -31,72 +28,6 @@ function sha256Hex(bytes: Uint8Array): string {
   return hasher.digest("hex");
 }
 
-function createWorkerBridge(
-  host: ReturnType<typeof createCoLocatedRustEngineWorkerHost>,
-) {
-  const workerSide = new EventTarget();
-  let nextId = 1;
-  let sentCount = 0;
-  let inboundMessages = 0;
-  let outboundPostMessages = 0;
-  const transfersByRequestId = new Map<number, ReadonlyArray<Transferable>>();
-  const pending = new Map<
-    number,
-    (response: CoLocatedRustEngineResponse) => void
-  >();
-
-  const detach = host.attach({
-    addEventListener(type, listener) {
-      workerSide.addEventListener(type, (event) => {
-        if (event instanceof MessageEvent) {
-          inboundMessages += 1;
-          listener(event);
-        }
-      });
-    },
-    postMessage(response, transfer) {
-      outboundPostMessages += 1;
-      if (transfer && transfer.length > 0) {
-        transfersByRequestId.set(response.id, transfer);
-      }
-      const resolvePending = pending.get(response.id);
-      if (resolvePending) {
-        pending.delete(response.id);
-        resolvePending(response);
-      }
-    },
-  });
-
-  function send<
-    TReq extends CoLocatedRustEngineRequest extends infer R
-      ? R extends { readonly id: number }
-        ? Omit<R, "id">
-        : never
-      : never,
-  >(request: TReq): Promise<CoLocatedRustEngineResponse> {
-    const id = nextId++;
-    sentCount += 1;
-    const envelope = { ...request, id } as CoLocatedRustEngineRequest;
-    return new Promise<CoLocatedRustEngineResponse>((resolve) => {
-      pending.set(id, resolve);
-      queueMicrotask(() => {
-        workerSide.dispatchEvent(
-          new MessageEvent("message", { data: envelope }),
-        );
-      });
-    });
-  }
-
-  return {
-    detach,
-    getInboundMessages: () => inboundMessages,
-    getOutboundPostMessages: () => outboundPostMessages,
-    getSentCount: () => sentCount,
-    getTransferFor: (id: number) => transfersByRequestId.get(id) ?? [],
-    send,
-  };
-}
-
 describe("coLocatedRustEngineWorker (real tearleads_engine_wasm.wasm + real ChaCha20 sqlite3.wasm)", () => {
   test("executes 74-table migration, Loro docs, FTS5 secret filtering, and encrypted backup restore with one message per command", async () => {
     const wasmBytes = new Uint8Array(await readFile(ENGINE_WASM_PATH));
@@ -109,7 +40,7 @@ describe("coLocatedRustEngineWorker (real tearleads_engine_wasm.wasm + real ChaC
       nowMs: () => clockMs,
       wasmModule: wasmBytes,
     });
-    const worker = createWorkerBridge(host);
+    const worker = createScopeBridge(host);
 
     try {
       const openResp = await worker.send({
