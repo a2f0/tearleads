@@ -11,7 +11,7 @@ use tearleads_engine::backup::{
 use tearleads_engine::blobs::{BlobStorePort, PureRustBulkCrypto};
 use zeroize::Zeroize as _;
 
-use crate::commands::{opt_str, req_str};
+use crate::commands::req_str;
 use crate::host_bridge::{
     EngineHostCallbacks, FixedClock, HostBlobStore, HostRng, HostStoragePort, format_epoch_ms_iso,
 };
@@ -27,30 +27,68 @@ use crate::host_bridge::{
 pub(crate) const MAX_BACKUP_ARCHIVE_BYTES: usize = 256 * 1024 * 1024;
 const MAX_BACKUP_BASE64_LEN: usize = MAX_BACKUP_ARCHIVE_BYTES.div_ceil(3) * 4;
 
-fn decode_bounded_archive(params: &Value) -> Result<Vec<u8>, (&'static str, String)> {
-    let archive_b64 = req_str(params, "archiveBase64")?;
-    if archive_b64.len() > MAX_BACKUP_BASE64_LEN {
+fn decode_bounded_base64(
+    params: &Value,
+    field: &str,
+    label: &str,
+) -> Result<Vec<u8>, (&'static str, String)> {
+    let encoded = req_str(params, field)?;
+    if encoded.len() > MAX_BACKUP_BASE64_LEN {
         return Err((
             "invalid_params",
-            format!("archiveBase64 exceeds {MAX_BACKUP_ARCHIVE_BYTES}-byte limit"),
+            format!("{field} exceeds {MAX_BACKUP_ARCHIVE_BYTES}-byte limit"),
         ));
     }
-    let bytes = decode_canonical_base64(archive_b64).ok_or_else(|| {
+    let bytes = decode_canonical_base64(encoded).ok_or_else(|| {
         (
             "invalid_params",
-            "archiveBase64 must be canonical base64".to_owned(),
+            format!("{field} must be canonical base64"),
         )
     })?;
     if bytes.len() > MAX_BACKUP_ARCHIVE_BYTES {
         return Err((
             "invalid_params",
             format!(
-                "backup archive ({} bytes) exceeds {MAX_BACKUP_ARCHIVE_BYTES}-byte limit",
+                "{label} ({} bytes) exceeds {MAX_BACKUP_ARCHIVE_BYTES}-byte limit",
                 bytes.len()
             ),
         ));
     }
     Ok(bytes)
+}
+
+fn parse_optional_non_empty_str<'a>(
+    params: &'a Value,
+    field: &str,
+) -> Result<Option<&'a str>, (&'static str, String)> {
+    let Some(raw) = params.get(field) else {
+        return Ok(None);
+    };
+    if raw.is_null() {
+        return Ok(None);
+    }
+    let Some(s) = raw.as_str() else {
+        return Err((
+            "invalid_params",
+            format!("'{field}' must be a non-empty string"),
+        ));
+    };
+    if s.is_empty() {
+        return Err(("invalid_params", format!("'{field}' must not be empty")));
+    }
+    Ok(Some(s))
+}
+
+fn parse_optional_bool(
+    params: &Value,
+    field: &str,
+    default: bool,
+) -> Result<bool, (&'static str, String)> {
+    let Some(raw) = params.get(field) else {
+        return Ok(default);
+    };
+    raw.as_bool()
+        .ok_or_else(|| ("invalid_params", format!("'{field}' must be a boolean")))
 }
 
 fn parse_optional_kdf_iterations(params: &Value) -> Result<Option<u32>, (&'static str, String)> {
@@ -78,13 +116,7 @@ pub(crate) fn cmd_write_blob<H: EngineHostCallbacks>(
     params: &Value,
 ) -> Result<Value, (&'static str, String)> {
     let storage_key = req_str(params, "storageKey")?;
-    let data_b64 = req_str(params, "dataBase64")?;
-    let mut bytes = decode_canonical_base64(data_b64).ok_or_else(|| {
-        (
-            "invalid_params",
-            "dataBase64 must be canonical base64".to_owned(),
-        )
-    })?;
+    let mut bytes = decode_bounded_base64(params, "dataBase64", "blob payload")?;
     let byte_length = bytes.len();
     let mut blobs = HostBlobStore::new(host);
     let res = blobs.write_blob(storage_key, &bytes);
@@ -100,17 +132,38 @@ pub(crate) fn cmd_export_backup<H: EngineHostCallbacks>(
     host: &H,
     params: &Value,
 ) -> Result<Value, (&'static str, String)> {
+    let password = match params.get("password") {
+        None => None,
+        Some(raw) => match raw.as_str() {
+            Some(s) if !s.is_empty() => Some(s),
+            _ => {
+                return Err((
+                    "invalid_params",
+                    "exportBackup 'password' must be a non-empty string".to_owned(),
+                ));
+            }
+        },
+    };
+    let allow_unencrypted = parse_optional_bool(params, "allowUnencrypted", false)?;
+    if password.is_none() && !allow_unencrypted {
+        return Err((
+            "invalid_params",
+            "exportBackup requires a non-empty 'password' unless 'allowUnencrypted' is true"
+                .to_owned(),
+        ));
+    }
+    let include_blobs = parse_optional_bool(params, "includeBlobs", true)?;
+    let kdf_iterations = parse_optional_kdf_iterations(params)?;
+    let database_id = parse_optional_non_empty_str(params, "databaseId")?.map(str::to_owned);
+    let signing_fingerprint =
+        parse_optional_non_empty_str(params, "signingFingerprint")?.map(str::to_owned);
+    let user_agent = parse_optional_non_empty_str(params, "userAgent")?.map(str::to_owned);
+
     let mut storage = HostStoragePort::new(host);
     let mut blobs = HostBlobStore::new(host);
     let mut rng = HostRng::new(host);
     let crypto = PureRustBulkCrypto;
     let now_iso = format_epoch_ms_iso(host.now_ms());
-    let password = opt_str(params, "password");
-    let include_blobs = params
-        .get("includeBlobs")
-        .and_then(Value::as_bool)
-        .unwrap_or(true);
-    let kdf_iterations = parse_optional_kdf_iterations(params)?;
 
     let mut exported = export_local_backup(
         &mut storage,
@@ -123,9 +176,9 @@ pub(crate) fn cmd_export_backup<H: EngineHostCallbacks>(
             include_blobs,
             created_at: &now_iso,
             source: BackupSourceMetadata {
-                database_id: opt_str(params, "databaseId").map(str::to_owned),
-                signing_fingerprint: opt_str(params, "signingFingerprint").map(str::to_owned),
-                user_agent: opt_str(params, "userAgent").map(str::to_owned),
+                database_id,
+                signing_fingerprint,
+                user_agent,
             },
         },
     )
@@ -153,8 +206,8 @@ pub(crate) fn cmd_export_backup<H: EngineHostCallbacks>(
 }
 
 pub(crate) fn cmd_inspect_backup(params: &Value) -> Result<Value, (&'static str, String)> {
-    let mut archive_bytes = decode_bounded_archive(params)?;
-    let password = opt_str(params, "password");
+    let mut archive_bytes = decode_bounded_base64(params, "archiveBase64", "backup archive")?;
+    let password = parse_optional_non_empty_str(params, "password")?;
     let crypto = PureRustBulkCrypto;
     let inspected = inspect_backup_manifest(&crypto, &archive_bytes, password);
     archive_bytes.zeroize();
@@ -176,9 +229,9 @@ pub(crate) fn cmd_restore_backup<H: EngineHostCallbacks>(
     host: &H,
     params: &Value,
 ) -> Result<Value, (&'static str, String)> {
-    let mut archive_bytes = decode_bounded_archive(params)?;
-    let password = opt_str(params, "password");
-    let trust_domain = opt_str(params, "trustDomain");
+    let mut archive_bytes = decode_bounded_base64(params, "archiveBase64", "backup archive")?;
+    let password = parse_optional_non_empty_str(params, "password")?;
+    let trust_domain = parse_optional_non_empty_str(params, "trustDomain")?;
     let now_ms = host.now_ms();
     let now_iso = format_epoch_ms_iso(now_ms);
 

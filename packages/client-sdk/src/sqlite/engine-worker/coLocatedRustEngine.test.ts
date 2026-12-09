@@ -36,6 +36,7 @@ function createWorkerBridge(
 ) {
   const workerSide = new EventTarget();
   let nextId = 1;
+  let sentCount = 0;
   let inboundMessages = 0;
   let outboundPostMessages = 0;
   const transfersByRequestId = new Map<number, ReadonlyArray<Transferable>>();
@@ -74,6 +75,7 @@ function createWorkerBridge(
       : never,
   >(request: TReq): Promise<CoLocatedRustEngineResponse> {
     const id = nextId++;
+    sentCount += 1;
     const envelope = { ...request, id } as CoLocatedRustEngineRequest;
     return new Promise<CoLocatedRustEngineResponse>((resolve) => {
       pending.set(id, resolve);
@@ -89,6 +91,7 @@ function createWorkerBridge(
     detach,
     getInboundMessages: () => inboundMessages,
     getOutboundPostMessages: () => outboundPostMessages,
+    getSentCount: () => sentCount,
     getTransferFor: (id: number) => transfersByRequestId.get(id) ?? [],
     send,
   };
@@ -301,9 +304,10 @@ describe("coLocatedRustEngineWorker (real tearleads_engine_wasm.wasm + real ChaC
       expect(inspectResp.payload.result.encrypted).toBe(true);
       expect(inspectResp.payload.result.blobCount).toBe(1);
 
-      // Verify exact 1:1 inbound/outbound worker postMessage ratio across all 14 coarse RPCs.
-      expect(worker.getInboundMessages()).toBe(14);
-      expect(worker.getOutboundPostMessages()).toBe(14);
+      // Verify exact 1:1 inbound/outbound worker postMessage ratio across every coarse RPC.
+      expect(worker.getSentCount()).toBeGreaterThan(0);
+      expect(worker.getInboundMessages()).toBe(worker.getSentCount());
+      expect(worker.getOutboundPostMessages()).toBe(worker.getSentCount());
 
       // Restore the encrypted backup into a brand-new ChaCha20 sqlite3.wasm DB + blob store.
       const freshBlobs = createInMemoryEngineBlobStore();

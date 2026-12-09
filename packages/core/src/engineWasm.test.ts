@@ -7,6 +7,7 @@ import {
   type EngineWasmBlobStore,
   type EngineWasmSqliteDatabase,
 } from "./engineWasm";
+import { decodeUtf8, encodeUtf8, executeHostSqlJson } from "./engineWasmCodec";
 
 const ENGINE_WASM_PATH = resolve(
   import.meta.dir,
@@ -181,7 +182,11 @@ describe("tearleads-engine-wasm (co-located worker WASM runtime)", () => {
       expect(host.searchDocuments("postMessage")).toEqual(["doc-1"]);
       expect(host.searchDocuments("top_secret_pw_xyz987")).toEqual([]);
       expect(() => host.readDocument("does-not-exist")).toThrow("[not_found]");
-      expect(() => host.exportBackup({ kdfIterations: 0 })).toThrow(
+      expect(() =>
+        host.exportBackup({ kdfIterations: 0, password: "pw" }),
+      ).toThrow("[invalid_params]");
+      expect(() => host.exportBackup({})).toThrow("[invalid_params]");
+      expect(() => host.exportBackup({ password: "" })).toThrow(
         "[invalid_params]",
       );
 
@@ -273,6 +278,79 @@ describe("tearleads-engine-wasm (co-located worker WASM runtime)", () => {
           wasmModule: unexpectedImportWasm,
         }),
       ).toThrow('unexpected import "env.leak"');
+    } finally {
+      db.close();
+    }
+  });
+
+  test("SQL codec handles REAL columns, i64 extremes, and reports rowsAffected=0 on SELECT", () => {
+    const db = new Database(":memory:", { safeIntegers: true });
+    try {
+      let staleChanges = 7;
+      const adapter: EngineWasmSqliteDatabase = {
+        changes: () => staleChanges,
+        exec(sql, options) {
+          const stmt = db.query(sql);
+          const binds = (options?.bind ?? []) as ReadonlyArray<
+            string | number | bigint | Uint8Array | null
+          >;
+          if (stmt.columnNames.length > 0) {
+            options?.columnNames?.push(...stmt.columnNames);
+            const rows = stmt.values(...binds);
+            for (const row of rows) {
+              options?.resultRows?.push(row as unknown[]);
+            }
+          } else {
+            const res = stmt.run(...binds);
+            staleChanges = Number(res.changes);
+          }
+        },
+      };
+      const exec = (sql: string, bindings: unknown[] = []) =>
+        JSON.parse(
+          decodeUtf8(
+            executeHostSqlJson(
+              adapter,
+              encodeUtf8(JSON.stringify({ bindings, sql })),
+            ),
+          ),
+        );
+
+      expect(
+        exec("CREATE TABLE nums (id INTEGER PRIMARY KEY, f REAL, big INTEGER)")
+          .ok,
+      ).toBe(true);
+      expect(
+        exec("INSERT INTO nums (id, f, big) VALUES (?1, ?2, ?3)", [
+          { t: "i", v: "1" },
+          { t: "r", v: 3.25 },
+          { t: "i", v: "9007199254740993" },
+        ]).rowsAffected,
+      ).toBe(1);
+      expect(
+        exec("INSERT INTO nums (id, f, big) VALUES (?1, ?2, ?3)", [
+          { t: "i", v: "2" },
+          { t: "r", v: 3.0 },
+          { t: "i", v: "-9007199254740993" },
+        ]).rowsAffected,
+      ).toBe(1);
+
+      // Even when db.changes(false) holds the previous DML count (1), SELECT reports rowsAffected = 0.
+      const selected = exec("SELECT id, f, big FROM nums ORDER BY id ASC");
+      expect(selected.ok).toBe(true);
+      expect(selected.rowsAffected).toBe(0);
+      expect(selected.rows).toEqual([
+        [
+          { t: "i", v: "1" },
+          { t: "r", v: 3.25 },
+          { t: "i", v: "9007199254740993" },
+        ],
+        [
+          { t: "i", v: "2" },
+          { t: "i", v: "3" },
+          { t: "i", v: "-9007199254740993" },
+        ],
+      ]);
     } finally {
       db.close();
     }

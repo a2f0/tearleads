@@ -389,10 +389,37 @@ fn save_document_refuses_remotely_purged_and_read_missing_returns_not_found()
     assert_eq!(missing["ok"], false);
     assert_eq!(missing["code"], "not_found");
 
-    // Validation refuses invalid kdfIterations and non-string row cells.
-    let bad_kdf = call_cmd_raw(&host, "exportBackup", &json!({ "kdfIterations": 0 }));
+    // Validation refuses invalid kdfIterations, silent plaintext backups, and non-string row cells.
+    let bad_kdf = call_cmd_raw(
+        &host,
+        "exportBackup",
+        &json!({ "password": "pw", "kdfIterations": 0 }),
+    );
     assert_eq!(bad_kdf["ok"], false);
     assert_eq!(bad_kdf["code"], "invalid_params");
+    for bad_export in [
+        json!({}),
+        json!({ "password": "" }),
+        json!({ "password": 123 }),
+        json!({ "password": null }),
+        json!({ "password": "", "allowUnencrypted": true }),
+        json!({ "allowUnencrypted": false }),
+    ] {
+        let refused_export = call_cmd_raw(&host, "exportBackup", &bad_export);
+        assert_eq!(refused_export["ok"], false);
+        assert_eq!(refused_export["code"], "invalid_params");
+    }
+    let explicit_plain = call_cmd(
+        &host,
+        "exportBackup",
+        &json!({ "allowUnencrypted": true, "includeBlobs": false }),
+    )?;
+    let inspected_plain = call_cmd(
+        &host,
+        "inspectBackup",
+        &json!({ "archiveBase64": explicit_plain["archiveBase64"] }),
+    )?;
+    assert_eq!(inspected_plain["encrypted"], false);
     let bad_row = call_cmd_raw(
         &host,
         "saveDocument",

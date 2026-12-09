@@ -22,17 +22,9 @@ const engineWasmSourcePath = join(
 );
 
 function ensureEngineWasmAsset(): void {
-  if (existsSync(engineWasmSourcePath)) {
-    return;
-  }
-  const result = spawnSync(
-    process.execPath,
-    ["run", "--cwd", coreDir, "build:engine-wasm"],
-    { stdio: "inherit" },
-  );
-  if (result.status !== 0) {
+  if (!existsSync(engineWasmSourcePath)) {
     throw new Error(
-      `building @tearleads/core engine WASM exited with ${result.status}`,
+      `Missing ${engineWasmSourcePath}. Run \`bun run --cwd packages/core build:engine-wasm\` (or build via Turbo \`^build\`) first.`,
     );
   }
 }

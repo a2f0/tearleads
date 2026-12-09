@@ -206,6 +206,8 @@ export function transitionCoLocatedRustEngineWorkerState(
   }
 }
 
+const MAX_WORKER_PAYLOAD_BYTES = 256 * 1024 * 1024;
+
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -222,8 +224,57 @@ function isOptionalString(value: unknown): boolean {
   return value === undefined || typeof value === "string";
 }
 
-function isOptionalRecord(value: unknown): boolean {
-  return value === undefined || isPlainRecord(value);
+function isOptionalNonEmptyString(value: unknown): boolean {
+  return value === undefined || isNonEmptyString(value);
+}
+
+function isOptionalBoolean(value: unknown): boolean {
+  return value === undefined || typeof value === "boolean";
+}
+
+function isBoundedBytes(value: unknown): value is Uint8Array {
+  return (
+    value instanceof Uint8Array && value.byteLength <= MAX_WORKER_PAYLOAD_BYTES
+  );
+}
+
+function isValidBackupExportOptions(value: unknown): boolean {
+  if (!isPlainRecord(value)) {
+    return false;
+  }
+  const password = prop(value, "password");
+  const allowUnencrypted = prop(value, "allowUnencrypted");
+  const kdf = prop(value, "kdfIterations");
+  const hasValidPassword = isNonEmptyString(password);
+  const validAuth =
+    password !== undefined ? hasValidPassword : allowUnencrypted === true;
+  const validKdf =
+    kdf === undefined ||
+    (typeof kdf === "number" &&
+      Number.isInteger(kdf) &&
+      kdf > 0 &&
+      kdf <= 0xffffffff);
+  return (
+    validAuth &&
+    validKdf &&
+    isOptionalBoolean(allowUnencrypted) &&
+    isOptionalBoolean(prop(value, "includeBlobs")) &&
+    isOptionalNonEmptyString(prop(value, "signingFingerprint")) &&
+    isOptionalNonEmptyString(prop(value, "userAgent"))
+  );
+}
+
+function isValidBackupRestoreOptions(value: unknown): boolean {
+  if (value === undefined) {
+    return true;
+  }
+  if (!isPlainRecord(value)) {
+    return false;
+  }
+  return (
+    isOptionalNonEmptyString(prop(value, "password")) &&
+    isOptionalNonEmptyString(prop(value, "trustDomain"))
+  );
 }
 
 function isValidOpenOptions(value: unknown): boolean {
@@ -293,19 +344,19 @@ function hasValidMethodPayload(
     case "writeBlob":
       return (
         isNonEmptyString(prop(obj, "storageKey")) &&
-        prop(obj, "bytes") instanceof Uint8Array
+        isBoundedBytes(prop(obj, "bytes"))
       );
     case "exportBackup":
-      return isOptionalRecord(prop(obj, "options"));
+      return isValidBackupExportOptions(prop(obj, "options"));
     case "inspectBackup":
       return (
-        prop(obj, "archiveBytes") instanceof Uint8Array &&
-        isOptionalString(prop(obj, "password"))
+        isBoundedBytes(prop(obj, "archiveBytes")) &&
+        isOptionalNonEmptyString(prop(obj, "password"))
       );
     case "restoreBackup":
       return (
-        prop(obj, "archiveBytes") instanceof Uint8Array &&
-        isOptionalRecord(prop(obj, "options"))
+        isBoundedBytes(prop(obj, "archiveBytes")) &&
+        isValidBackupRestoreOptions(prop(obj, "options"))
       );
     default:
       return false;

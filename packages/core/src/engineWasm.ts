@@ -85,6 +85,16 @@ export type {
   EngineWasmVersionInfo,
 } from "./engineWasmTypes";
 
+const MAX_ENGINE_WASM_PAYLOAD_BYTES = 256 * 1024 * 1024;
+
+function assertBoundedPayload(bytes: Uint8Array, label: string): void {
+  if (bytes.byteLength > MAX_ENGINE_WASM_PAYLOAD_BYTES) {
+    throw new Error(
+      `[invalid_params] ${label} (${bytes.byteLength} bytes) exceeds ${MAX_ENGINE_WASM_PAYLOAD_BYTES}-byte limit`,
+    );
+  }
+}
+
 class EngineWasmHostImpl implements EngineWasmHost {
   private readonly nowMs: () => number;
   private readonly fillRandom: (dest: Uint8Array) => void;
@@ -173,6 +183,7 @@ class EngineWasmHostImpl implements EngineWasmHost {
     storageKey: string,
     bytes: Uint8Array,
   ): { readonly byteLength: number } {
+    assertBoundedPayload(bytes, "blob payload");
     const res = this.callJson("writeBlob", {
       dataBase64: encodeBase64(bytes),
       storageKey,
@@ -198,6 +209,7 @@ class EngineWasmHostImpl implements EngineWasmHost {
     archiveBytes: Uint8Array,
     password?: string,
   ): EngineWasmBackupInspectResult {
+    assertBoundedPayload(archiveBytes, "backup archive");
     return decodeBackupInspectResult(
       this.callJson("inspectBackup", {
         archiveBase64: encodeBase64(archiveBytes),
@@ -210,6 +222,7 @@ class EngineWasmHostImpl implements EngineWasmHost {
     archiveBytes: Uint8Array,
     restoreOpts: EngineWasmBackupRestoreOptions = {},
   ): EngineWasmBackupRestoreResult {
+    assertBoundedPayload(archiveBytes, "backup archive");
     return decodeBackupRestoreResult(
       this.callJson("restoreBackup", {
         archiveBase64: encodeBase64(archiveBytes),

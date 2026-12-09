@@ -6,7 +6,10 @@ import {
   isCoLocatedRustEngineRequest,
   transitionCoLocatedRustEngineWorkerState,
 } from "./coLocatedRustEngineProtocol";
-import { createCoLocatedRustEngineWorkerHost } from "./coLocatedRustEngineWorker";
+import {
+  createCoLocatedRustEngineWorkerHost,
+  createInMemoryEngineBlobStore,
+} from "./coLocatedRustEngineWorker";
 import type { CoLocatedSqliteDatabase } from "./coLocatedStorageBridge";
 import type { CoLocatedEngineOpenOptions } from "./protocol";
 
@@ -50,9 +53,9 @@ function encSleb(n: number): number[] {
 }
 
 /**
- * Builds a minimal valid WASM module matching the 6 `tearleads_engine_*` exports
- * where `tearleads_engine_call` succeeds on call #1 (`version`) and executes
- * `unreachable` (WASM trap) on call #2.
+ * Minimal valid WASM module matching the 6 `tearleads_engine_*` exports where
+ * `tearleads_engine_call` succeeds on call #1 (`version`) and traps via
+ * `unreachable` on call #2.
  */
 function buildTrappingEngineWasm(): WebAssembly.Module {
   const encStr = (s: string) => [s.length, ...new TextEncoder().encode(s)];
@@ -85,44 +88,30 @@ function buildTrappingEngineWasm(): WebAssembly.Module {
   const funcSec = sec(3, [6, 0, 1, 2, 3, 3, 3]);
   const memSec = sec(5, [1, 0x00, 1]);
   const globalSec = sec(6, [1, 0x7f, 0x01, 0x41, 0x00, 0x0b]);
+  const exportEntries: ReadonlyArray<[string, number, number]> = [
+    ["memory", 0x02, 0],
+    ["tearleads_engine_alloc", 0x00, 0],
+    ["tearleads_engine_call", 0x00, 1],
+    ["tearleads_engine_free", 0x00, 2],
+    ["tearleads_engine_result_len", 0x00, 3],
+    ["tearleads_engine_version_ptr", 0x00, 4],
+    ["tearleads_engine_version_len", 0x00, 5],
+  ];
   const exportSec = sec(7, [
-    7,
-    ...encStr("memory"),
-    0x02,
-    0,
-    ...encStr("tearleads_engine_alloc"),
-    0x00,
-    0,
-    ...encStr("tearleads_engine_call"),
-    0x00,
-    1,
-    ...encStr("tearleads_engine_free"),
-    0x00,
-    2,
-    ...encStr("tearleads_engine_result_len"),
-    0x00,
-    3,
-    ...encStr("tearleads_engine_version_ptr"),
-    0x00,
-    4,
-    ...encStr("tearleads_engine_version_len"),
-    0x00,
-    5,
+    exportEntries.length,
+    ...exportEntries.flatMap(([name, kind, idx]) => [
+      ...encStr(name),
+      kind,
+      idx,
+    ]),
   ]);
 
+  const callPrefix = [
+    0, 0x23, 0x00, 0x45, 0x04, 0x7f, 0x41, 0x01, 0x24, 0x00, 0x41,
+  ];
   const fnAlloc = fnBody([0, 0x41, ...encSleb(1024), 0x0b]);
   const fnCall = fnBody([
-    0,
-    0x23,
-    0x00,
-    0x45,
-    0x04,
-    0x7f,
-    0x41,
-    0x01,
-    0x24,
-    0x00,
-    0x41,
+    ...callPrefix,
     ...encSleb(256),
     0x05,
     0x00,
@@ -188,6 +177,33 @@ function createFakeDb(): CoLocatedSqliteDatabase {
   };
 }
 
+function createTrackingBackend(hooks?: {
+  readonly onOpen?: () => Promise<void>;
+}): {
+  readonly backend: CoLocatedDatabaseBackend;
+  readonly counts: { opened: number; closed: number };
+} {
+  const counts = { closed: 0, opened: 0 };
+  const backend: CoLocatedDatabaseBackend = {
+    async open() {
+      counts.opened += 1;
+      await hooks?.onOpen?.();
+      return createFakeDb();
+    },
+    async close(db) {
+      if (db !== null) {
+        counts.closed += 1;
+      }
+    },
+    async delete(db) {
+      if (db !== null) {
+        counts.closed += 1;
+      }
+    },
+  };
+  return { backend, counts };
+}
+
 function createScopeBridge(
   host: ReturnType<typeof createCoLocatedRustEngineWorkerHost>,
 ) {
@@ -239,42 +255,10 @@ function createScopeBridge(
   return { detach, postRaw, send };
 }
 
+const trappingModule = buildTrappingEngineWasm();
+
 describe("coLocatedRustEngineWorker lifecycle and failure handling", () => {
-  test("rejects malformed requests, closes DB on WASM trap, open failure, and dispose-during-open", async () => {
-    const trappingModule = buildTrappingEngineWasm();
-    let closedDbs = 0;
-    let openedDbs = 0;
-    const openGate: {
-      release: (() => void) | null;
-      notifyEntered: (() => void) | null;
-    } = { notifyEntered: null, release: null };
-    let blockNextOpen = false;
-
-    const trackingBackend: CoLocatedDatabaseBackend = {
-      async open() {
-        openedDbs += 1;
-        if (blockNextOpen) {
-          blockNextOpen = false;
-          openGate.notifyEntered?.();
-          await new Promise<void>((resolve) => {
-            openGate.release = resolve;
-          });
-        }
-        return createFakeDb();
-      },
-      async close(db) {
-        if (db !== null) {
-          closedDbs += 1;
-        }
-      },
-      async delete(db) {
-        if (db !== null) {
-          closedDbs += 1;
-        }
-      },
-    };
-
-    // 1. Payload guard accepts valid requests and rejects malformed/invalid optional fields.
+  test("isCoLocatedRustEngineRequest validates every method payload and refuses silent plaintext backups", () => {
     const validSamples: unknown[] = [
       { id: 1, method: "open", options: TEST_OPEN_OPTIONS },
       { id: 2, method: "version" },
@@ -301,21 +285,30 @@ describe("coLocatedRustEngineWorker lifecycle and failure handling", () => {
         method: "writeBlob",
         storageKey: "k",
       },
-      { id: 12, method: "exportBackup", options: { includeBlobs: true } },
+      {
+        id: 12,
+        method: "exportBackup",
+        options: { includeBlobs: true, password: "strong-password" },
+      },
+      {
+        id: 13,
+        method: "exportBackup",
+        options: { allowUnencrypted: true, includeBlobs: false },
+      },
       {
         archiveBytes: new Uint8Array([3]),
-        id: 13,
+        id: 14,
         method: "inspectBackup",
         password: "pw",
       },
       {
         archiveBytes: new Uint8Array([3]),
-        id: 14,
+        id: 15,
         method: "restoreBackup",
         options: { password: "pw" },
       },
-      { id: 15, method: "close" },
-      { id: 16, method: "delete" },
+      { id: 16, method: "close" },
+      { id: 17, method: "delete" },
     ];
     for (const sample of validSamples) {
       expect(isCoLocatedRustEngineRequest(sample)).toBe(true);
@@ -337,109 +330,170 @@ describe("coLocatedRustEngineWorker lifecycle and failure handling", () => {
         method: "inspectBackup",
         password: 123,
       },
-      { id: 6, method: "exportBackup", options: "not-an-object" },
+      { id: 6, method: "exportBackup" },
+      { id: 6, method: "exportBackup", options: {} },
+      { id: 6, method: "exportBackup", options: { password: "" } },
+      { id: 6, method: "exportBackup", options: { password: 123 } },
+      {
+        id: 6,
+        method: "exportBackup",
+        options: { allowUnencrypted: true, password: "" },
+      },
+      {
+        id: 6,
+        method: "exportBackup",
+        options: { kdfIterations: 0, password: "pw" },
+      },
       { id: 7, method: "listContainers", organizationId: 42 },
       { id: 8, method: "restoreBackup", options: [] },
     ];
     for (const sample of invalidSamples) {
       expect(isCoLocatedRustEngineRequest(sample)).toBe(false);
     }
+  });
 
-    // 2. Command before open fails cleanly without touching backend.
-    const host1 = createCoLocatedRustEngineWorkerHost({
-      backend: trackingBackend,
+  test("rejects commands before open, recovers from WASM trap, and closes DB on dispose", async () => {
+    const { backend, counts } = createTrackingBackend();
+    const host = createCoLocatedRustEngineWorkerHost({
+      backend,
       wasmModule: trappingModule,
     });
-    const beforeOpen = await host1.dispatch({ id: 1, method: "version" });
+    const beforeOpen = await host.dispatch({ id: 1, method: "version" });
     expect(beforeOpen.ok).toBe(false);
-    expect(host1.state.status).toBe("closed");
+    expect(host.state.status).toBe("closed");
 
-    // 3. Open succeeds, malformed `open` without `options` is ignored by guard,
-    // and WASM trap transitions `open` -> `failed` while closing the DB handle.
-    const worker1 = createScopeBridge(host1);
-    const opened = await worker1.send({
+    const worker = createScopeBridge(host);
+    const opened = await worker.send({
       method: "open",
       options: TEST_OPEN_OPTIONS,
     });
     expect(opened.ok).toBe(true);
-    expect(host1.state.status).toBe("open");
-    if (host1.state.status === "open") {
-      // OPENED must be ignored when already in `open` state.
-      const unchanged = transitionCoLocatedRustEngineWorkerState(host1.state, {
+    expect(host.state.status).toBe("open");
+    if (host.state.status === "open") {
+      const unchanged = transitionCoLocatedRustEngineWorkerState(host.state, {
         db: createFakeDb(),
-        engine: host1.state.engine,
+        engine: host.state.engine,
         ownedBlobs: null,
         scopeKey: "other-scope",
         type: "OPENED",
       });
-      expect(unchanged).toBe(host1.state);
+      expect(unchanged).toBe(host.state);
     }
 
-    worker1.postRaw({ id: 999, method: "open" });
+    worker.postRaw({ id: 999, method: "open" });
     await Promise.resolve();
-    expect(host1.state.status).toBe("open");
-    expect(closedDbs).toBe(0);
+    expect(host.state.status).toBe("open");
+    expect(counts.closed).toBe(0);
 
-    const trapped = await worker1.send({ method: "migrateSchema" });
+    const trapped = await worker.send({ method: "migrateSchema" });
     expect(trapped.ok).toBe(false);
-    expect(host1.state.status).toBe("failed");
-    expect(closedDbs).toBe(1);
+    expect(host.state.status).toBe("failed");
+    expect(counts.closed).toBe(1);
 
-    const whileFailed = await worker1.send({ method: "version" });
+    const whileFailed = await worker.send({ method: "version" });
     expect(whileFailed.ok).toBe(false);
 
-    // Reopen recovers from `failed`, then dispose() closes the open DB handle.
-    const reopened = await worker1.send({
+    const reopened = await worker.send({
       method: "open",
       options: TEST_OPEN_OPTIONS,
     });
     expect(reopened.ok).toBe(true);
-    expect(host1.state.status).toBe("open");
-    worker1.detach();
-    host1.dispose();
-    await Promise.resolve();
-    expect(host1.state.status).toBe("disposed");
-    expect(closedDbs).toBe(2);
+    expect(host.state.status).toBe("open");
 
-    // 4. Open failure after backend.open closes DB cleanly and stays `closed`.
-    const host2 = createCoLocatedRustEngineWorkerHost({
-      backend: trackingBackend,
+    worker.detach();
+    host.dispose();
+    await Promise.resolve();
+    expect(host.state.status).toBe("disposed");
+    expect(counts.opened).toBe(2);
+    expect(counts.closed).toBe(2);
+  });
+
+  test("closes DB on open failure, persistent open without blobs, and static blobs reused across scopeKeys", async () => {
+    const throwingTrack = createTrackingBackend();
+    const hostThrow = createCoLocatedRustEngineWorkerHost({
+      backend: throwingTrack.backend,
       blobs: () => {
         throw new Error("blob init failed");
       },
       wasmModule: trappingModule,
     });
-    const failedOpen = await host2.dispatch({
+    const failedOpen = await hostThrow.dispatch({
       id: 1,
       method: "open",
       options: TEST_OPEN_OPTIONS,
     });
     expect(failedOpen.ok).toBe(false);
-    expect(host2.state.status).toBe("closed");
-    expect(closedDbs).toBe(3);
+    expect(hostThrow.state.status).toBe("closed");
+    expect(throwingTrack.counts).toEqual({ closed: 1, opened: 1 });
 
-    // 5. dispose() while backend.open is pending closes the late-arriving DB and never enters `open`.
-    blockNextOpen = true;
+    // Persistent `opfs-sahpool` open without explicit blobs must fail and close DB.
+    const persistentTrack = createTrackingBackend();
+    const hostPersistent = createCoLocatedRustEngineWorkerHost({
+      backend: persistentTrack.backend,
+      wasmModule: trappingModule,
+    });
+    const persistentResp = await hostPersistent.dispatch({
+      id: 1,
+      method: "open",
+      options: { ...TEST_OPEN_OPTIONS, persistence: "opfs-sahpool" },
+    });
+    expect(persistentResp.ok).toBe(false);
+    expect(persistentTrack.counts).toEqual({ closed: 1, opened: 1 });
+
+    // Static EngineWasmBlobStore instance cannot be shared across distinct scopeKeys.
+    const sharedTrack = createTrackingBackend();
+    const hostShared = createCoLocatedRustEngineWorkerHost({
+      backend: sharedTrack.backend,
+      blobs: createInMemoryEngineBlobStore(),
+      wasmModule: trappingModule,
+    });
+    const firstScope = await hostShared.dispatch({
+      id: 1,
+      method: "open",
+      options: { ...TEST_OPEN_OPTIONS, scopeKey: "scope-A" },
+    });
+    expect(firstScope.ok).toBe(true);
+    const secondScope = await hostShared.dispatch({
+      id: 2,
+      method: "open",
+      options: { ...TEST_OPEN_OPTIONS, scopeKey: "scope-B" },
+    });
+    expect(secondScope.ok).toBe(false);
+    expect(sharedTrack.counts).toEqual({ closed: 2, opened: 2 });
+  });
+
+  test("dispose() during pending backend.open closes the late-arriving DB and never enters open", async () => {
+    const openGate: {
+      release: (() => void) | null;
+      notifyEntered: (() => void) | null;
+    } = { notifyEntered: null, release: null };
     const enteredOpen = new Promise<void>((resolve) => {
       openGate.notifyEntered = resolve;
     });
-    const host3 = createCoLocatedRustEngineWorkerHost({
-      backend: trackingBackend,
+    const { backend, counts } = createTrackingBackend({
+      onOpen: async () => {
+        openGate.notifyEntered?.();
+        await new Promise<void>((resolve) => {
+          openGate.release = resolve;
+        });
+      },
+    });
+    const host = createCoLocatedRustEngineWorkerHost({
+      backend,
       wasmModule: trappingModule,
     });
-    const pendingOpen = host3.dispatch({
+    const pendingOpen = host.dispatch({
       id: 1,
       method: "open",
       options: TEST_OPEN_OPTIONS,
     });
     await enteredOpen;
-    host3.dispose();
-    expect(host3.state.status).toBe("disposed");
+    host.dispose();
+    expect(host.state.status).toBe("disposed");
     openGate.release?.();
     const pendingResult = await pendingOpen;
     expect(pendingResult.ok).toBe(false);
-    expect(host3.state.status).toBe("disposed");
-    expect(openedDbs).toBe(4);
-    expect(closedDbs).toBe(4);
+    expect(host.state.status).toBe("disposed");
+    expect(counts).toEqual({ closed: 1, opened: 1 });
   });
 });

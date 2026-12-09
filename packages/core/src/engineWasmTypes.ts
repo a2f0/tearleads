@@ -125,6 +125,8 @@ export interface EngineWasmCalendarItem {
 
 export interface EngineWasmBackupExportOptions {
   readonly password?: string;
+  /** Explicit opt-out required when omitting `password` to emit a plaintext archive. */
+  readonly allowUnencrypted?: boolean;
   readonly includeBlobs?: boolean;
   readonly kdfIterations?: number;
   readonly signingFingerprint?: string;

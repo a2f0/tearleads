@@ -132,6 +132,7 @@ class CoLocatedRustEngineWorkerHostImpl
   private workerState: CoLocatedRustEngineWorkerState =
     INITIAL_CO_LOCATED_RUST_ENGINE_WORKER_STATE;
   private compiledModule: WebAssembly.Module | null = null;
+  private staticBlobsScopeKey: string | null = null;
   private openGeneration = 0;
   private queue: Promise<void> = Promise.resolve();
 
@@ -239,14 +240,27 @@ class CoLocatedRustEngineWorkerHostImpl
     readonly owned: ClearableEngineBlobStore | null;
   }> {
     if (this.options.blobs === undefined) {
+      if (openOptions.persistence !== "memory") {
+        throw new Error(
+          'Persistent opens require an explicit persistent blobs store or factory (omit blobs only with persistence: "memory").',
+        );
+      }
       const created = createInMemoryEngineBlobStore();
       return { blobs: created, owned: created };
     }
-    const blobs =
-      typeof this.options.blobs === "function"
-        ? await this.options.blobs(openOptions)
-        : this.options.blobs;
-    return { blobs, owned: null };
+    if (typeof this.options.blobs === "function") {
+      return { blobs: await this.options.blobs(openOptions), owned: null };
+    }
+    if (
+      this.staticBlobsScopeKey !== null &&
+      this.staticBlobsScopeKey !== openOptions.scopeKey
+    ) {
+      throw new Error(
+        "A static EngineWasmBlobStore instance cannot be shared across different scopeKeys; pass a blobs factory function instead.",
+      );
+    }
+    this.staticBlobsScopeKey = openOptions.scopeKey;
+    return { blobs: this.options.blobs, owned: null };
   }
 
   private async openDatabase(

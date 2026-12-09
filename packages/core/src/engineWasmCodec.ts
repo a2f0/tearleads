@@ -243,7 +243,11 @@ export function executeHostSqlJson(
     });
     const rows = resultRows.map((row) => row.map(encodeWireCell));
     const rowsAffected =
-      typeof db.changes === "function" ? db.changes(false) : 0;
+      columnNames.length > 0
+        ? 0
+        : typeof db.changes === "function"
+          ? db.changes(false)
+          : 0;
     return encodeUtf8(
       JSON.stringify({
         columns: columnNames,
