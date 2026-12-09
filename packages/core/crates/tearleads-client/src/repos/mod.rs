@@ -14,8 +14,9 @@ pub mod calendar;
 /// `document_purge_checkpoints`, and `principal_policy_checkpoints`).
 pub mod checkpoints;
 /// Containers, hydration tombstones, verified session roots, superseded
-/// bindings, and container delete cascade.
+/// bindings, and container delete/quarantine cascades.
 pub mod containers;
+mod containers_removal;
 mod document_projections;
 /// Documents, projections, and document-container link repositories.
 pub mod documents;
@@ -32,6 +33,9 @@ pub mod intents;
 pub mod org_anchors;
 /// External-content FTS5 hybrid search repositories (documents & containers).
 pub mod search;
+/// Document sync void verdicts, peer preemptions, and processed-cursor progress.
+pub mod verdicts;
+mod verdicts_types;
 /// Container sync watermarks and document lane revalidation repositories.
 pub mod watermarks;
 

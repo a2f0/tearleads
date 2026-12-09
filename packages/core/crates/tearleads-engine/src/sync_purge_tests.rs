@@ -1,0 +1,377 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
+
+use std::collections::BTreeMap;
+
+use serde_json::{Value, json};
+use tearleads_client::repos::checkpoints::get_document_purge_checkpoint;
+use tearleads_client::repos::documents::{
+    DocumentRecord, DocumentSyncFailure, get_document, list_document_projections_in_container,
+    upsert_document,
+};
+use tearleads_core::pqc::ml_dsa87_keygen;
+
+use crate::blobs::PureRustBulkCrypto;
+use crate::crdt::create_document_with_peer_id;
+use crate::crdt::document_shape::{initialize_document_kind, set_document_text};
+use crate::materializer::{DocumentMaterializationInput, materialize_document_projections};
+use crate::sync::SyncError;
+use crate::sync::document_pull::{ApplyPulledPageInput, judge_and_apply_pulled_document_page};
+use crate::sync::document_sync_wire::{DocumentSyncPullPageWire, DocumentSyncResponseWire};
+use crate::sync::projections_logs::RecoveredDocumentDeks;
+use crate::sync::purge::{
+    fetch_document_purge_proof, submit_document_purge, verify_and_commit_document_purge_proof,
+};
+use crate::sync_projections_verify_tests::{
+    build_signed_doc_link_bundle, build_signed_root_container_bundle, sign_access_event_fixture,
+};
+use crate::sync_transport_tests::{ScriptedHttp, authed_client, json_resp};
+use crate::test_support::{FixedClock, TempTestDir, open_chacha_db};
+
+struct PurgeFixture {
+    admin_pub: Vec<u8>,
+    writer_pub: Vec<u8>,
+    auth_path: Value,
+    writer_proof: Value,
+    admin_proof: Value,
+    admin_ev_hash: String,
+}
+
+fn seed_local_doc_and_projection(db: &mut tearleads_sqlite::NativeSqliteConnection) {
+    let _ = upsert_document(
+        db,
+        &DocumentRecord {
+            app_kind: "notes".to_owned(),
+            local_id: "loc-p".to_owned(),
+            document_id: Some("doc-p".to_owned()),
+            access_epoch: 1,
+            access_state_hash: None,
+            effective_access_level: "admin".to_owned(),
+            last_commit_lsn: None,
+            pending_base_version: None,
+            pull_continuation: None,
+            peer_salt: None,
+            committed_version: None,
+            recovery_generation: 0,
+            recovery_document_id: None,
+            snapshot_end_version: String::new(),
+            restored_from_backup: false,
+            sync_failure: DocumentSyncFailure::None,
+            updated_at: "2026-04-01T00:00:00Z".to_owned(),
+        },
+    )
+    .unwrap();
+    let note = create_document_with_peer_id(800).unwrap();
+    initialize_document_kind(&note, "note").unwrap();
+    set_document_text(&note, "To be purged").unwrap();
+    materialize_document_projections(
+        db,
+        &note,
+        &DocumentMaterializationInput {
+            local_id: "loc-p",
+            document_id: Some("doc-p"),
+            container_id: Some("ctr-p"),
+            organization_id: Some("org-p"),
+            icon: None,
+            updated_at: "2026-04-01T00:00:00Z",
+        },
+    )
+    .unwrap();
+}
+
+fn build_purge_fixture(db: &mut tearleads_sqlite::NativeSqliteConnection) -> PurgeFixture {
+    seed_local_doc_and_projection(db);
+    let (admin_pub, admin_priv) = ml_dsa87_keygen(&[0x71_u8; 32]).unwrap();
+    let (writer_pub, writer_priv) = ml_dsa87_keygen(&[0x72_u8; 32]).unwrap();
+
+    let ctr_bundle = build_signed_root_container_bundle(
+        "ctr-p",
+        "org-p",
+        &json!([
+            { "subjectType": "user", "subjectId": "admin-1", "accessLevel": "admin" },
+            { "subjectType": "user", "subjectId": "writer-1", "accessLevel": "write" },
+        ]),
+        "admin-1",
+        &admin_pub,
+        &admin_priv,
+    );
+    let ctr_hash = ctr_bundle["manifestHash"].as_str().unwrap();
+    let doc_bundle = build_signed_doc_link_bundle(
+        "doc-p",
+        "org-p",
+        "ctr-p",
+        ctr_hash,
+        "admin-1",
+        &admin_pub,
+        &admin_priv,
+    );
+    let doc_hash = doc_bundle["manifestHash"].as_str().unwrap();
+    let auth_path = json!([{ "manifestHash": ctr_hash, "state": ctr_bundle["state"] }]);
+    let purge_body = json!({
+        "eventType": "document.purge",
+        "containerId": "ctr-p",
+        "containerManifestHash": ctr_hash,
+        "documentManifestHash": doc_hash,
+        "authorizingContainerManifestHashes": [ctr_hash],
+    });
+    let (writer_ev, _) = sign_access_event_fixture(
+        "document",
+        "doc-p",
+        "org-p",
+        "document.purge",
+        Some(doc_hash),
+        &[ctr_hash],
+        &purge_body,
+        "writer-1",
+        &writer_pub,
+        &writer_priv,
+    );
+    let (admin_ev, admin_ev_hash) = sign_access_event_fixture(
+        "document",
+        "doc-p",
+        "org-p",
+        "document.purge",
+        Some(doc_hash),
+        &[ctr_hash],
+        &purge_body,
+        "admin-1",
+        &admin_pub,
+        &admin_priv,
+    );
+    PurgeFixture {
+        admin_pub,
+        writer_pub,
+        auth_path,
+        writer_proof: json!({
+            "documentId": "doc-p",
+            "purgeEvent": { "event": writer_ev, "body": purge_body },
+            "documentManifest": { "manifestHash": doc_hash, "state": doc_bundle["state"] },
+            "reclaimedBlobStorageKeys": ["blob/1"],
+        }),
+        admin_proof: json!({
+            "documentId": "doc-p",
+            "purgeEvent": { "event": admin_ev, "body": purge_body },
+            "documentManifest": { "manifestHash": doc_hash, "state": doc_bundle["state"] },
+            "reclaimedBlobStorageKeys": ["blob/1"],
+        }),
+        admin_ev_hash,
+    }
+}
+
+#[test]
+fn verified_document_purge_proof_pins_terminal_anchor_deletes_projections_and_blocks_pulls() {
+    let dir = TempTestDir::new("doc-purge-proof");
+    let mut db = open_chacha_db(&dir, "purge.db", 0x56);
+    let fx = build_purge_fixture(&mut db);
+
+    // 1. Security negative: write-only signer MUST be refused with ZERO local teardown!
+    assert!(
+        verify_and_commit_document_purge_proof(
+            &mut db,
+            &fx.writer_proof,
+            "doc-p",
+            "org-p",
+            &fx.writer_pub,
+            &fx.auth_path,
+            None,
+            None,
+            "notes",
+            "2026-04-01T00:00:01Z",
+        )
+        .is_err()
+    );
+    assert!(
+        get_document_purge_checkpoint(&mut db, "doc-p")
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(
+        list_document_projections_in_container(&mut db, "ctr-p")
+            .unwrap()
+            .len(),
+        1
+    );
+
+    // 2. Security negative: wrong ML-DSA-87 public key MUST fail signature verification!
+    assert!(
+        verify_and_commit_document_purge_proof(
+            &mut db,
+            &fx.admin_proof,
+            "doc-p",
+            "org-p",
+            &fx.writer_pub,
+            &fx.auth_path,
+            None,
+            None,
+            "notes",
+            "2026-04-01T00:00:02Z",
+        )
+        .is_err()
+    );
+
+    // 2b. Tampered documentManifest.state (disagrees with manifestHash) MUST be refused!
+    let mut bad_manifest_state_proof = fx.admin_proof.clone();
+    bad_manifest_state_proof["documentManifest"]["state"]["epoch"] = json!(999);
+    assert!(
+        verify_and_commit_document_purge_proof(
+            &mut db,
+            &bad_manifest_state_proof,
+            "doc-p",
+            "org-p",
+            &fx.admin_pub,
+            &fx.auth_path,
+            None,
+            None,
+            "notes",
+            "2026-04-01T00:00:02Z",
+        )
+        .is_err()
+    );
+
+    // 3. Valid admin purge proof commits terminal pin, marks RemotelyPurged, deletes projection!
+    let committed = verify_and_commit_document_purge_proof(
+        &mut db,
+        &fx.admin_proof,
+        "doc-p",
+        "org-p",
+        &fx.admin_pub,
+        &fx.auth_path,
+        None,
+        Some(&[0xaa_u8; 32]),
+        "notes",
+        "2026-04-01T00:00:03Z",
+    )
+    .unwrap();
+    assert_eq!(
+        committed.purge_checkpoint.purge_event_hash,
+        fx.admin_ev_hash
+    );
+    assert_eq!(committed.reclaimed_blob_storage_keys, vec!["blob/1"]);
+    assert!(committed.recreation_document_id.is_some());
+    assert_eq!(
+        list_document_projections_in_container(&mut db, "ctr-p")
+            .unwrap()
+            .len(),
+        0
+    );
+    assert!(matches!(
+        get_document(&mut db, "notes", "loc-p")
+            .unwrap()
+            .unwrap()
+            .sync_failure,
+        DocumentSyncFailure::RemotelyPurged { .. }
+    ));
+
+    assert_purged_doc_refuses_pull(&mut db);
+}
+
+fn assert_purged_doc_refuses_pull(db: &mut tearleads_sqlite::NativeSqliteConnection) {
+    let crypto = PureRustBulkCrypto;
+    let empty_pull = DocumentSyncResponseWire {
+        document_id: "doc-p".to_owned(),
+        accepted_outgoing_update_ids: Vec::new(),
+        commit_lsn: Some("0/1".to_owned()),
+        commit_lsn_tracked: true,
+        content_key_bundles: Vec::new(),
+        pull_page: DocumentSyncPullPageWire {
+            has_more: false,
+            next_cursor: None,
+            through_update_count: 0,
+            through_update_id: None,
+        },
+        updates: Vec::new(),
+    };
+    let empty_deks = RecoveredDocumentDeks {
+        by_epoch: BTreeMap::new(),
+    };
+    let empty_writers: BTreeMap<_, _> = BTreeMap::new();
+    let empty_auths = BTreeMap::new();
+    let pull_err = judge_and_apply_pulled_document_page(
+        db,
+        &crypto,
+        &empty_pull,
+        &ApplyPulledPageInput {
+            app_kind: "notes",
+            local_id: "loc-p",
+            organization_id: "org-p",
+            own_peer_id: 800,
+            deks: &empty_deks,
+            writer_public_keys: &empty_writers,
+            document_authorizations: &empty_auths,
+            is_first_page: true,
+            sent_processed_cursor: None,
+            rebuild_budget_bytes: None,
+            projection_metadata: None,
+            now_iso: "2026-04-01T00:00:04Z",
+        },
+    )
+    .unwrap_err();
+    assert!(matches!(pull_err, SyncError::Protocol(_)));
+}
+
+#[test]
+fn fetch_and_submit_document_purge_http_helpers_validate_paths_and_round_trip() {
+    let dir = TempTestDir::new("sync-purge-http");
+    let mut db = open_chacha_db(&dir, "purge-http.db", 0x6b);
+    let clock = FixedClock(1_765_000_000_000);
+    let fix = build_purge_fixture(&mut db);
+    let cp_hash = "a".repeat(64);
+    let mut http = ScriptedHttp::new(vec![
+        json_resp(200, &fix.admin_proof),
+        json_resp(200, &fix.admin_proof),
+    ]);
+    let mut client = authed_client(&mut http, &clock);
+
+    // Invalid path segment / non-hex checkpoint hash MUST fail before HTTP.
+    assert!(matches!(
+        fetch_document_purge_proof(&mut client, "../evil", None),
+        Err(SyncError::Protocol(_))
+    ));
+    assert!(matches!(
+        fetch_document_purge_proof(&mut client, "doc-p", Some("not-hex")),
+        Err(SyncError::Protocol(_))
+    ));
+    assert!(matches!(
+        submit_document_purge(&mut client, "doc/p", &json!({})),
+        Err(SyncError::Protocol(_))
+    ));
+
+    let fetched = fetch_document_purge_proof(&mut client, "doc-p", Some(&cp_hash)).unwrap();
+    assert_eq!(fetched["documentId"], "doc-p");
+    let submitted = submit_document_purge(&mut client, "doc-p", &json!({ "purge": true })).unwrap();
+    let committed = verify_and_commit_document_purge_proof(
+        &mut db,
+        &submitted,
+        "doc-p",
+        "org-p",
+        &fix.admin_pub,
+        &fix.auth_path,
+        None,
+        None,
+        "notes",
+        "2026-04-01T00:00:05Z",
+    )
+    .unwrap();
+    assert_eq!(
+        committed.purge_checkpoint.purge_event_hash,
+        fix.admin_ev_hash
+    );
+    assert_eq!(
+        list_document_projections_in_container(&mut db, "ctr-p")
+            .unwrap()
+            .len(),
+        0,
+        "purge commit must tear down local projections"
+    );
+    assert!(matches!(
+        get_document(&mut db, "notes", "loc-p")
+            .unwrap()
+            .unwrap()
+            .sync_failure,
+        DocumentSyncFailure::RemotelyPurged { .. }
+    ));
+    assert_eq!(http.seen.len(), 2);
+    assert!(http.seen[0].url.ends_with(&format!(
+        "/documents/doc-p/purge?documentCheckpointManifestHash={cp_hash}"
+    )));
+    assert!(http.seen[1].url.ends_with("/documents/doc-p/purge"));
+}

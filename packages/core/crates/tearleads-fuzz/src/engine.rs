@@ -164,3 +164,30 @@ fn fuzz_ws_server_message_and_auth_origin_never_panic() {
         let _ = parse_ws_server_message(text);
     });
 }
+
+#[test]
+fn fuzz_projection_and_document_sync_wire_decoders_never_panic() {
+    use tearleads_engine::sync::document_sync_wire::{
+        parse_document_sync_conflict, parse_document_sync_response, parse_pull_item_failure,
+    };
+    use tearleads_engine::sync::projections_wire::{
+        HeldProjectionCitations, complete_served_access_manifest_bundle,
+        compute_access_manifest_bundle_digest, compute_container_kek_level_digest,
+        decode_container_writer_projections_batch, decode_document_writer_projections_batch,
+    };
+
+    bolero::check!().with_type::<String>().for_each(|text| {
+        if let Ok(val) = serde_json::from_str::<serde_json::Value>(text) {
+            let _ = complete_served_access_manifest_bundle(&val);
+            let _ = compute_container_kek_level_digest(&val);
+            let _ = compute_access_manifest_bundle_digest(&val);
+            let held = HeldProjectionCitations::default();
+            let exp = vec!["fuzz-id".to_owned()];
+            let _ = decode_container_writer_projections_batch(&val, &exp, &held);
+            let _ = decode_document_writer_projections_batch(&val, &exp, &held);
+            let _ = parse_document_sync_response(&val, "doc-fuzz", 10);
+            let _ = parse_document_sync_conflict(Some("document_sync_peer_owned"), Some(&val));
+            let _ = parse_pull_item_failure(&val);
+        }
+    });
+}

@@ -6,9 +6,12 @@ use tearleads_client::ports::{BulkCryptoPort, RngPort};
 use tearleads_core::canonical::{CanonicalJson, KeyingHashDomain, keying_domain_hash};
 use tearleads_core::hash::hmac_sha256;
 use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
+use zeroize::Zeroizing;
 
 use super::crypto::{canonical_domain_bytes, canonical_obj, canonical_u64, hkdf_32};
-use super::crypto_dek::DOCUMENT_CONTENT_RECORD_HKDF_SALT;
+use super::crypto_dek::{
+    AeadRecordOpening, DOCUMENT_CONTENT_RECORD_HKDF_SALT, open_aes_gcm_record_with_canary,
+};
 pub use super::crypto_dek::{
     OpenedDocumentDekEntry, derive_document_content_key_commitment,
     derive_document_dek_artifact_seal_key, open_document_dek_keyring,
@@ -29,7 +32,9 @@ fn compute_document_plaintext_hmac(
 ) -> Result<String, SyncError> {
     let domain_len = u32::try_from(DOCUMENT_PLAINTEXT_HASH_DOMAIN.len())
         .map_err(|_| SyncError::Crypto("plaintext hash domain overflow".to_owned()))?;
-    let mut framed = Vec::with_capacity(4 + DOCUMENT_PLAINTEXT_HASH_DOMAIN.len() + plaintext.len());
+    let mut framed = Zeroizing::new(Vec::with_capacity(
+        4 + DOCUMENT_PLAINTEXT_HASH_DOMAIN.len() + plaintext.len(),
+    ));
     framed.extend_from_slice(&domain_len.to_be_bytes());
     framed.extend_from_slice(DOCUMENT_PLAINTEXT_HASH_DOMAIN);
     framed.extend_from_slice(plaintext);
@@ -217,6 +222,40 @@ pub fn encrypt_document_loro_update<C: BulkCryptoPort + ?Sized, R: RngPort + ?Si
     encrypt_document_loro_update_with_iv(crypto, dek, meta, plaintext, &iv)
 }
 
+struct DocumentRecordKeys {
+    rec_key: Zeroizing<[u8; 32]>,
+    mac_key: Zeroizing<[u8; 32]>,
+}
+
+fn derive_document_record_keys(
+    dek: &[u8; 32],
+    meta: &DocumentUpdateRecordMeta<'_>,
+) -> Result<DocumentRecordKeys, SyncError> {
+    let base_entries = doc_record_entries(
+        meta.organization_id,
+        meta.document_id,
+        meta.content_key_epoch,
+        meta.update_id,
+    )?;
+    let rec_key = hkdf_32(
+        dek,
+        DOCUMENT_CONTENT_RECORD_HKDF_SALT,
+        &canonical_domain_bytes(
+            "tearleads.document.content-record-key-info",
+            canonical_obj(base_entries.clone())?,
+        )?,
+    )?;
+    let mac_key = hkdf_32(
+        dek,
+        DOCUMENT_CONTENT_RECORD_HKDF_SALT,
+        &canonical_domain_bytes(
+            "tearleads.document.content-record-plaintext-hash-key-info",
+            canonical_obj(base_entries)?,
+        )?,
+    )?;
+    Ok(DocumentRecordKeys { rec_key, mac_key })
+}
+
 /// Deterministic-IV variant of [`encrypt_document_loro_update`] for KAT verification.
 ///
 /// # Errors
@@ -238,22 +277,7 @@ pub fn encrypt_document_loro_update_with_iv<C: BulkCryptoPort + ?Sized>(
         meta.content_key_epoch,
         meta.update_id,
     )?;
-    let base_entries = doc_record_entries(
-        meta.organization_id,
-        meta.document_id,
-        meta.content_key_epoch,
-        meta.update_id,
-    )?;
-    let rec_key_info = canonical_domain_bytes(
-        "tearleads.document.content-record-key-info",
-        canonical_obj(base_entries.clone())?,
-    )?;
-    let mac_key_info = canonical_domain_bytes(
-        "tearleads.document.content-record-plaintext-hash-key-info",
-        canonical_obj(base_entries)?,
-    )?;
-    let rec_key = hkdf_32(dek, DOCUMENT_CONTENT_RECORD_HKDF_SALT, &rec_key_info)?;
-    let mac_key = hkdf_32(dek, DOCUMENT_CONTENT_RECORD_HKDF_SALT, &mac_key_info)?;
+    let DocumentRecordKeys { rec_key, mac_key } = derive_document_record_keys(dek, meta)?;
     let plaintext_hash = compute_document_plaintext_hmac(&mac_key, plaintext)?;
     let metadata_hash = compute_document_content_record_metadata_hash(
         meta.document_id,
@@ -312,45 +336,60 @@ pub fn encrypt_document_loro_update_with_iv<C: BulkCryptoPort + ?Sized>(
     })
 }
 
-/// Decrypts and authenticates one wire `encryptedData` JSON envelope, verifying
-/// `contentKeyCommitment`, `nonceDomainHash`, `metadataHash`, AES-256-GCM AAD,
-/// and the keyed HMAC-SHA256 `plaintextHash`.
+/// Typed result of decrypting a committed document Loro update envelope.
+pub enum DocumentRecordDecryptOutcome {
+    /// AEAD tag and keyed `plaintextHash` both verified.
+    Plaintext(Zeroizing<Vec<u8>>),
+    /// AEAD opened under the committed DEK, but keyed `plaintextHash` disagreed.
+    PlaintextIntegrityMismatch,
+    /// AEAD refused twice under the committed DEK with bracketed record-sized
+    /// canaries passing (`ContentKeyCommitment.tla`: voidable at `Decrypt`).
+    AeadRefused(String),
+}
+
+impl std::fmt::Debug for DocumentRecordDecryptOutcome {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Plaintext(bytes) => write!(f, "Plaintext([REDACTED; {} bytes])", bytes.len()),
+            Self::PlaintextIntegrityMismatch => write!(f, "PlaintextIntegrityMismatch"),
+            Self::AeadRefused(msg) => write!(f, "AeadRefused({msg:?})"),
+        }
+    }
+}
+
+/// Decrypts and authenticates one wire `encryptedData` JSON envelope, returning
+/// a typed [`DocumentRecordDecryptOutcome`] so callers distinguish voidable
+/// under-committed-key failures (`AeadRefused` after bracketed canaries and
+/// `PlaintextIntegrityMismatch`) from non-void envelope errors
+/// (`encrypted_record`), `contentKeyCommitment` mismatches (`content_key`), and
+/// runtime/canary failures (`decrypt_runtime`).
 ///
 /// # Errors
-/// Returns [`SyncError::Crypto`] or [`SyncError::Protocol`] if any check fails.
-pub fn decrypt_document_loro_update<C: BulkCryptoPort + ?Sized>(
+/// Returns [`SyncError::Crypto`] on envelope shape/header/hash/commitment
+/// mismatch (`ContentKeyCommitment.md`: never void!), or [`SyncError::Port`] on
+/// `BulkCryptoPort` / canary runtime failure.
+pub fn decrypt_document_loro_update_typed<C: BulkCryptoPort + ?Sized>(
     crypto: &C,
     dek: &[u8; 32],
     meta: &DocumentUpdateRecordMeta<'_>,
     expected_plaintext_hash: &str,
     encrypted_data: &str,
-) -> Result<Vec<u8>, SyncError> {
+) -> Result<DocumentRecordDecryptOutcome, SyncError> {
     let parsed: Value = serde_json::from_str(encrypted_data)
-        .map_err(|err| SyncError::Protocol(format!("invalid encryptedData JSON: {err}")))?;
+        .map_err(|_| SyncError::Crypto("invalid encryptedData JSON".to_owned()))?;
     let obj = parsed
         .as_object()
-        .ok_or_else(|| SyncError::Protocol("encryptedData must be a JSON object".to_owned()))?;
-    let req_s = |k: &str| -> Result<&str, SyncError> {
-        obj.get(k)
-            .and_then(Value::as_str)
-            .ok_or_else(|| SyncError::Protocol(format!("encryptedData missing {k}")))
-    };
-    if req_s("format")? != DOCUMENT_ENCRYPTED_LORO_UPDATE_FORMAT
+        .ok_or_else(|| SyncError::Crypto("encryptedData must be a JSON object".to_owned()))?;
+    let get_s = |k: &str| obj.get(k).and_then(Value::as_str);
+    if get_s("format") != Some(DOCUMENT_ENCRYPTED_LORO_UPDATE_FORMAT)
         || obj.get("version").and_then(Value::as_u64) != Some(1)
-        || req_s("encryptionSuite")? != CONTENT_RECORD_ENCRYPTION_SUITE
+        || get_s("encryptionSuite") != Some(CONTENT_RECORD_ENCRYPTION_SUITE)
         || obj.get("contentKeyEpoch").and_then(Value::as_u64)
             != Some(u64::from(meta.content_key_epoch))
-        || req_s("contentRecordId")? != meta.update_id
+        || get_s("contentRecordId") != Some(meta.update_id)
     {
         return Err(SyncError::Crypto(
             "encryptedData header fields do not match update metadata".to_owned(),
-        ));
-    }
-    let commitment =
-        derive_document_content_key_commitment(meta.document_id, meta.content_key_epoch, dek)?;
-    if req_s("contentKeyCommitment")? != commitment {
-        return Err(SyncError::Crypto(
-            "encryptedData contentKeyCommitment does not match epoch DEK".to_owned(),
         ));
     }
     let expected_nonce_hash = compute_content_record_nonce_domain_hash(
@@ -361,7 +400,7 @@ pub fn decrypt_document_loro_update<C: BulkCryptoPort + ?Sized>(
         meta.content_key_epoch,
         meta.update_id,
     )?;
-    if req_s("nonceDomainHash")? != expected_nonce_hash {
+    if get_s("nonceDomainHash") != Some(expected_nonce_hash.as_str()) {
         return Err(SyncError::Crypto(
             "encryptedData nonceDomainHash mismatch".to_owned(),
         ));
@@ -374,33 +413,39 @@ pub fn decrypt_document_loro_update<C: BulkCryptoPort + ?Sized>(
         meta.dependency_vv,
         expected_plaintext_hash,
     )?;
-    if req_s("metadataHash")? != expected_meta_hash {
+    if get_s("metadataHash") != Some(expected_meta_hash.as_str()) {
         return Err(SyncError::Crypto(
             "encryptedData metadataHash mismatch".to_owned(),
         ));
     }
-    let base_entries = doc_record_entries(
-        meta.organization_id,
-        meta.document_id,
-        meta.content_key_epoch,
-        meta.update_id,
-    )?;
-    let rec_key = hkdf_32(
-        dek,
-        DOCUMENT_CONTENT_RECORD_HKDF_SALT,
-        &canonical_domain_bytes(
-            "tearleads.document.content-record-key-info",
-            canonical_obj(base_entries.clone())?,
-        )?,
-    )?;
-    let mac_key = hkdf_32(
-        dek,
-        DOCUMENT_CONTENT_RECORD_HKDF_SALT,
-        &canonical_domain_bytes(
-            "tearleads.document.content-record-plaintext-hash-key-info",
-            canonical_obj(base_entries)?,
-        )?,
-    )?;
+    let (Some(iv_s), Some(ct_s)) = (get_s("iv"), get_s("ciphertext")) else {
+        return Err(SyncError::Crypto(
+            "encryptedData missing iv or ciphertext".to_owned(),
+        ));
+    };
+    let (Some(iv), Some(ct)) = (decode_canonical_base64(iv_s), decode_canonical_base64(ct_s))
+    else {
+        return Err(SyncError::Crypto(
+            "encryptedData iv or ciphertext is invalid base64".to_owned(),
+        ));
+    };
+    let iv_arr: [u8; 12] = iv
+        .as_slice()
+        .try_into()
+        .map_err(|_| SyncError::Crypto("encryptedData iv must be 12 bytes".to_owned()))?;
+    // Verify `contentKeyCommitment` against `dek` before invoking AES-GCM
+    // (`ContentKeyCommitment.tla`: a stale/wrong DEK MUST hold cursor, never void).
+    let claimed_comm = get_s("contentKeyCommitment").ok_or_else(|| {
+        SyncError::Crypto("encryptedData missing contentKeyCommitment".to_owned())
+    })?;
+    let commitment =
+        derive_document_content_key_commitment(meta.document_id, meta.content_key_epoch, dek)?;
+    if claimed_comm != commitment {
+        return Err(SyncError::Crypto(
+            "encryptedData contentKeyCommitment does not match epoch DEK".to_owned(),
+        ));
+    }
+    let DocumentRecordKeys { rec_key, mac_key } = derive_document_record_keys(dek, meta)?;
     let aad = document_content_record_aad(
         meta.organization_id,
         meta.document_id,
@@ -409,17 +454,43 @@ pub fn decrypt_document_loro_update<C: BulkCryptoPort + ?Sized>(
         &expected_meta_hash,
         &expected_nonce_hash,
     )?;
-    let iv = decode_canonical_base64(req_s("iv")?)
-        .ok_or_else(|| SyncError::Crypto("encryptedData IV is invalid base64".to_owned()))?;
-    let ct = decode_canonical_base64(req_s("ciphertext")?).ok_or_else(|| {
-        SyncError::Crypto("encryptedData ciphertext is invalid base64".to_owned())
-    })?;
-    let plaintext = crypto.aes_256_gcm_open(&*rec_key, &iv, &aad, &ct)?;
+    let plaintext = match open_aes_gcm_record_with_canary(crypto, &rec_key, &iv_arr, &aad, &ct)? {
+        AeadRecordOpening::Opened(bytes) => bytes,
+        AeadRecordOpening::ConfirmedRefused(msg) => {
+            return Ok(DocumentRecordDecryptOutcome::AeadRefused(msg));
+        }
+    };
     let actual_plaintext_hash = compute_document_plaintext_hmac(&mac_key, &plaintext)?;
     if actual_plaintext_hash != expected_plaintext_hash {
-        return Err(SyncError::Crypto(
-            "decrypted Loro update fails keyed plaintextHash verification".to_owned(),
-        ));
+        return Ok(DocumentRecordDecryptOutcome::PlaintextIntegrityMismatch);
     }
-    Ok(plaintext)
+    Ok(DocumentRecordDecryptOutcome::Plaintext(plaintext))
+}
+
+/// Decrypts and authenticates one wire `encryptedData` JSON envelope, verifying
+/// `contentKeyCommitment`, `nonceDomainHash`, `metadataHash`, AES-256-GCM AAD,
+/// and the keyed HMAC-SHA256 `plaintextHash`.
+///
+/// # Errors
+/// Returns [`SyncError::Crypto`] or [`SyncError::Port`] if any check fails.
+pub fn decrypt_document_loro_update<C: BulkCryptoPort + ?Sized>(
+    crypto: &C,
+    dek: &[u8; 32],
+    meta: &DocumentUpdateRecordMeta<'_>,
+    expected_plaintext_hash: &str,
+    encrypted_data: &str,
+) -> Result<Zeroizing<Vec<u8>>, SyncError> {
+    match decrypt_document_loro_update_typed(
+        crypto,
+        dek,
+        meta,
+        expected_plaintext_hash,
+        encrypted_data,
+    )? {
+        DocumentRecordDecryptOutcome::Plaintext(bytes) => Ok(bytes),
+        DocumentRecordDecryptOutcome::PlaintextIntegrityMismatch => Err(SyncError::Crypto(
+            "decrypted Loro update fails keyed plaintextHash verification".to_owned(),
+        )),
+        DocumentRecordDecryptOutcome::AeadRefused(msg) => Err(SyncError::Crypto(msg)),
+    }
 }

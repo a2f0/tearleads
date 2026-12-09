@@ -3,7 +3,11 @@ import { containerSyncWatermarks } from "../../../data/sqlite/schema/containerSy
 import { remoteResetBatches } from "../../../data/sqlite/sqliteBindBudget";
 import type { ClientSQLiteTransactionScope } from "../../../data/sqlite/sqlitePersistenceRuntime";
 
-const CONTAINER_ID_LANES = ["container_documents", "container_restoration"];
+const CONTAINER_ID_LANES = [
+  "container_documents",
+  "container_restoration",
+  "container_quarantine_parent",
+];
 const CONTAINER_PARENT_LANE = "container_parent";
 // The API root feed lists every accessible organization. Its one cursor must
 // reset on any organization's purge; child feeds use globally unique IDs.

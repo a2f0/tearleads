@@ -1,0 +1,201 @@
+//! Explicit deletion cascade vs unsigned discovery quarantine for containers.
+//!
+//! Aligned with `formal/tla/container-keying/ContainerTombstoneRecovery.tla`:
+//! - [`quarantine_containers_discovery`] handles unsigned listing tombstones
+//!   and unsigned `404 container_not_found` responses: it fences every removed
+//!   container and every cached descendant with [`TombstoneReason::AccessRevoked`]
+//!   (`LateProofNeverRestores`) while retaining `local_intents`, `documents`
+//!   metadata rows (`LocalWorkSurvives`), and `container_restoration` receipts.
+//!   Pure descendants (not themselves explicit removal roots) also receive a
+//!   generation-bound `container_quarantine_parent` marker binding
+//!   `(<descendant_gen>:<parent_gen>, <parent_id>)` so only a verified
+//!   restoration of that exact parent quarantine generation may unblock them.
+//! - [`delete_containers_cascade`] handles explicit user-authorized container
+//!   deletions, removing `container.create` / `container.move` intents too.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use crate::ports::{SqlValue, StoragePort};
+
+use super::containers::{TombstoneReason, record_container_tombstone};
+use super::watermarks::{
+    ContainerSyncLane, ContainerSyncWatermark, delete_container_sync_watermark,
+    save_container_sync_watermark,
+};
+use super::{RepoError, exec_sql, opt_text, req_text, run_in_savepoint};
+
+/// Quarantines containers named by an unsigned discovery hint (parent-lane
+/// tombstone or unsigned `404 container_not_found`) alongside all cached
+/// descendants inside one savepoint (`ContainerTombstoneRecovery.tla`).
+///
+/// Enforces:
+/// - `LateProofNeverRestores`: every removed container AND every cached
+///   descendant receives a [`TombstoneReason::AccessRevoked`] hydration fence
+///   (preserving any pre-existing explicit [`TombstoneReason::Deleted`] fence).
+///   Direct removal roots clear any prior `QuarantineParent` marker; pure
+///   descendants record a single-use generation-bound `QuarantineParent` marker.
+/// - `LocalWorkSurvives`: `local_intents`, `documents` metadata rows, and
+///   `container_restoration` watermark receipts are strictly preserved.
+///
+/// Returns every quarantined container ID (roots + fenced descendants).
+///
+/// # Errors
+/// Returns [`RepoError::Storage`], [`RepoError::Schema`], or [`RepoError::CorruptRow`].
+pub fn quarantine_containers_discovery<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    removals: &[(&str, &str)],
+) -> Result<Vec<String>, RepoError> {
+    if removals.is_empty() {
+        return Ok(Vec::new());
+    }
+    let explicit_roots: BTreeSet<&str> = removals.iter().map(|&(id, _)| id).collect();
+    run_in_savepoint(storage, "quarantine_containers_discovery", |tx| {
+        let mut seen = BTreeSet::new();
+        let mut entries: Vec<(String, Option<String>, &str)> = Vec::new();
+        for &(root_id, updated_at) in removals {
+            // `UNION` (rather than `UNION ALL`) deduplicates visited
+            // `(id, fenced_by)` pairs in SQLite so traversal always terminates
+            // even on cyclic `parent_id` graphs from a hostile or buggy server.
+            let subtree_res = exec_sql(
+                tx,
+                r#"WITH RECURSIVE subtree(id, fenced_by) AS (
+                     SELECT ?1, NULL
+                     UNION
+                     SELECT c.id, s.id FROM "containers" c JOIN subtree s ON c.parent_id = s.id
+                   )
+                   SELECT id, fenced_by FROM subtree"#,
+                vec![SqlValue::Text(root_id.to_owned())],
+            )?;
+            for row in &subtree_res.rows {
+                let cid = req_text(row, "containers", "id")?;
+                let fenced_by = opt_text(row, "containers", "fenced_by")?;
+                if seen.insert(cid.clone()) {
+                    let parent_link = if explicit_roots.contains(cid.as_str()) {
+                        None
+                    } else {
+                        fenced_by
+                    };
+                    entries.push((cid, parent_link, updated_at));
+                }
+            }
+        }
+        record_quarantine_tombstones_and_markers(tx, &entries)?;
+        let quarantined: Vec<String> = entries.into_iter().map(|(cid, _, _)| cid).collect();
+        let id_rows: Vec<Vec<SqlValue>> = quarantined
+            .iter()
+            .map(|id| vec![SqlValue::Text(id.clone())])
+            .collect();
+        let parent_rows: Vec<Vec<SqlValue>> = quarantined
+            .iter()
+            .map(|id| vec![SqlValue::Text(format!("parent:{id}"))])
+            .collect();
+        let _ = tx.exec_many(r#"DELETE FROM "containers" WHERE id = ?1"#, &id_rows)?;
+        let _ = tx.exec_many(
+            r#"DELETE FROM "container_sync_watermarks"
+               WHERE lane_kind = 'container_parent' AND lane_id = ?1"#,
+            &parent_rows,
+        )?;
+        // Intentionally preserve `container_restoration` watermark receipts so
+        // stale/replayed `restorationId` listings cannot clear a newer fence.
+        let _ = tx.exec_many(
+            r#"DELETE FROM "container_sync_watermarks"
+               WHERE lane_kind = 'container_documents' AND lane_id = ?1"#,
+            &id_rows,
+        )?;
+        let _ = tx.exec_many(
+            r#"DELETE FROM "document_lane_revalidations" WHERE container_id = ?1"#,
+            &id_rows,
+        )?;
+        let _ = tx.exec_many(
+            r#"DELETE FROM "document_container_projection" WHERE container_id = ?1"#,
+            &id_rows,
+        )?;
+        Ok(quarantined)
+    })
+}
+
+fn record_quarantine_tombstones_and_markers<S: StoragePort + ?Sized>(
+    tx: &mut S,
+    entries: &[(String, Option<String>, &str)],
+) -> Result<(), RepoError> {
+    let mut gen_by_id: BTreeMap<String, i64> = BTreeMap::new();
+    for (cid, _, updated_at) in entries {
+        let tomb = record_container_tombstone(tx, cid, TombstoneReason::AccessRevoked, updated_at)?;
+        let _ = gen_by_id.insert(cid.clone(), tomb.generation);
+    }
+    for (cid, parent_link, updated_at) in entries {
+        let marker_lane = ContainerSyncLane::QuarantineParent(cid.clone());
+        if let Some(pid) = parent_link.as_deref()
+            && let (Some(&c_gen), Some(&p_gen)) = (gen_by_id.get(cid.as_str()), gen_by_id.get(pid))
+        {
+            let _ = save_container_sync_watermark(
+                tx,
+                &marker_lane,
+                &ContainerSyncWatermark {
+                    watermark_updated_at: format!("{c_gen}:{p_gen}"),
+                    watermark_id: pid.to_owned(),
+                    updated_at: (*updated_at).to_owned(),
+                },
+                None,
+            )?;
+        } else {
+            let _ = delete_container_sync_watermark(tx, &marker_lane)?;
+        }
+    }
+    Ok(())
+}
+
+/// Atomically deletes containers alongside their container-lane `local_intents`
+/// (`container.create` and `container.move`), sync watermarks, owed lane
+/// revalidations, and document-container projection links inside one savepoint.
+///
+/// Reserved for explicit user-authorized container deletions. Unsigned
+/// discovery removals MUST call [`quarantine_containers_discovery`] instead.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`] or [`RepoError::Schema`].
+pub fn delete_containers_cascade<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    container_ids: &[&str],
+) -> Result<(), RepoError> {
+    if container_ids.is_empty() {
+        return Ok(());
+    }
+    run_in_savepoint(storage, "delete_containers_cascade", |tx| {
+        let id_rows: Vec<Vec<SqlValue>> = container_ids
+            .iter()
+            .map(|id| vec![SqlValue::Text((*id).to_owned())])
+            .collect();
+        let parent_rows: Vec<Vec<SqlValue>> = container_ids
+            .iter()
+            .map(|id| vec![SqlValue::Text(format!("parent:{id}"))])
+            .collect();
+        let _ = tx.exec_many(
+            r#"DELETE FROM "local_intents"
+               WHERE lane IN ('container.create', 'container.move') AND subject_id = ?1"#,
+            &id_rows,
+        )?;
+        let _ = tx.exec_many(r#"DELETE FROM "containers" WHERE id = ?1"#, &id_rows)?;
+        let _ = tx.exec_many(
+            r#"DELETE FROM "container_sync_watermarks"
+               WHERE lane_kind = 'container_parent' AND lane_id = ?1"#,
+            &parent_rows,
+        )?;
+        let _ = tx.exec_many(
+            r#"DELETE FROM "container_sync_watermarks"
+               WHERE lane_kind IN (
+                 'container_documents', 'container_restoration', 'container_quarantine_parent'
+               ) AND lane_id = ?1"#,
+            &id_rows,
+        )?;
+        let _ = tx.exec_many(
+            r#"DELETE FROM "document_lane_revalidations" WHERE container_id = ?1"#,
+            &id_rows,
+        )?;
+        let _ = tx.exec_many(
+            r#"DELETE FROM "document_container_projection" WHERE container_id = ?1"#,
+            &id_rows,
+        )?;
+        Ok(())
+    })
+}

@@ -245,3 +245,56 @@ fn sync_secret_and_credential_types_redact_debug_output() {
     }
     assert!(all_debug.contains("[REDACTED]"));
 }
+
+#[test]
+fn sync_recovery_and_push_types_redact_debug_output() {
+    use zeroize::Zeroizing;
+
+    let mut kek_epochs = BTreeMap::new();
+    kek_epochs.insert(1, Zeroizing::new([0x5a_u8; 32]));
+    let container_keks = crate::sync::projections_logs::RecoveredContainerKeks {
+        by_epoch: kek_epochs,
+    };
+    let mut dek_epochs = BTreeMap::new();
+    dek_epochs.insert(1, Zeroizing::new([0x6b_u8; 32]));
+    let doc_deks = crate::sync::projections_logs::RecoveredDocumentDeks {
+        by_epoch: dek_epochs,
+    };
+    let frontier = crate::sync::document_sync_wire::DocumentPullFrontier {
+        document_id: "doc-1".to_owned(),
+        content_key_epoch: 1,
+        expected_link_set_manifest_hash: "a".repeat(64),
+        expected_target_hash: "b".repeat(64),
+        local_version_vector: None,
+        max_page_updates: None,
+        min_lsn: None,
+        processed_through_update_id: None,
+        pull_cursor: None,
+    };
+    let auth_refs = serde_json::json!([]);
+    let push_req = crate::sync::document_push::DocumentPushRequest {
+        app_kind: "notes",
+        local_id: "loc-1",
+        organization_id: "org-1",
+        frontier: &frontier,
+        current_dek: Zeroizing::new([0x7c_u8; 32]),
+        authorizing_container_path_refs: &auth_refs,
+        dependency_manifest_hashes: &[],
+        writer_user_id: "u-1",
+        writer_device_id: "d-1",
+        writer_public_key: &[0x11_u8; 4],
+        writer_secret_key: Zeroizing::new(vec![0x8d_u8; 32]),
+        content_key_bundle: None,
+        rekey_only_pass_count: 0,
+        now_iso: "2026-04-01T00:00:00Z",
+    };
+
+    let debug_out = format!("{container_keks:?}\n{doc_deks:?}\n{push_req:?}\n{push_req:#?}");
+    for forbidden in ["90, 90", "107, 107", "124, 124", "141, 141"] {
+        assert!(
+            !debug_out.contains(forbidden),
+            "secret `{forbidden}` leaked into Debug output: {debug_out}"
+        );
+    }
+    assert!(debug_out.contains("[REDACTED]"));
+}

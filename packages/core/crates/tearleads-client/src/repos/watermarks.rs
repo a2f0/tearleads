@@ -14,6 +14,9 @@ pub enum ContainerSyncLane {
     Documents(String),
     /// Access-restoration crawl lane for one container.
     Restoration(String),
+    /// Generation-bound ancestor quarantine marker (`lane_id = <descendant>`,
+    /// `watermark_id = <parent>`, `watermark_updated_at = "<child_gen>:<parent_gen>"`).
+    QuarantineParent(String),
 }
 
 impl ContainerSyncLane {
@@ -25,6 +28,9 @@ impl ContainerSyncLane {
             Self::Parent(Some(parent_id)) => ("container_parent", format!("parent:{parent_id}")),
             Self::Documents(container_id) => ("container_documents", container_id.clone()),
             Self::Restoration(container_id) => ("container_restoration", container_id.clone()),
+            Self::QuarantineParent(container_id) => {
+                ("container_quarantine_parent", container_id.clone())
+            }
         }
     }
 }
@@ -113,7 +119,9 @@ pub fn save_container_sync_watermark<S: StoragePort + ?Sized>(
                  updated_at = excluded.updated_at,
                  checked_at = COALESCE(excluded.checked_at, container_sync_watermarks.checked_at)"#
         }
-        ContainerSyncLane::Parent(_) | ContainerSyncLane::Restoration(_) => {
+        ContainerSyncLane::Parent(_)
+        | ContainerSyncLane::Restoration(_)
+        | ContainerSyncLane::QuarantineParent(_) => {
             r#"INSERT INTO "container_sync_watermarks"
                  (lane_kind, lane_id, watermark_updated_at, watermark_id, cursor_format, updated_at, checked_at)
                VALUES (?1, ?2, ?3, ?4, 2, ?5, ?6)
@@ -135,6 +143,27 @@ pub fn save_container_sync_watermark<S: StoragePort + ?Sized>(
             SqlValue::Text(watermark.watermark_id.clone()),
             SqlValue::Text(watermark.updated_at.clone()),
             opt_text_bind(checked_at),
+        ],
+    )?;
+    Ok(res.rows_affected > 0)
+}
+
+/// Deletes the saved `container_sync_watermarks` row for `lane`, if present.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`].
+pub fn delete_container_sync_watermark<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    lane: &ContainerSyncLane,
+) -> Result<bool, RepoError> {
+    let (lane_kind, lane_id) = lane.to_key_parts();
+    let res = exec_sql(
+        storage,
+        r#"DELETE FROM "container_sync_watermarks"
+           WHERE lane_kind = ?1 AND lane_id = ?2"#,
+        vec![
+            SqlValue::Text(lane_kind.to_owned()),
+            SqlValue::Text(lane_id),
         ],
     )?;
     Ok(res.rows_affected > 0)

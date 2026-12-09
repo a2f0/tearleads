@@ -3,6 +3,7 @@
 
 use crate::ports::{SqlRow, SqlValue, StoragePort};
 
+pub use super::containers_removal::{delete_containers_cascade, quarantine_containers_discovery};
 use super::{
     RepoError, exec_sql, opt_text, opt_text_bind, req_bool, req_i64, req_text, run_in_savepoint,
 };
@@ -416,62 +417,4 @@ pub fn is_container_binding_superseded<S: StoragePort + ?Sized>(
         ],
     )?;
     Ok(!res.rows.is_empty())
-}
-
-/// Atomically deletes containers alongside their container-lane `local_intents`
-/// (`container.create` and `container.move`), sync watermarks, owed lane
-/// revalidations, and document-container projection links inside one savepoint.
-///
-/// Higher-level container removal workflows compose
-/// [`record_container_tombstone`], document-placement intent repair, and
-/// [`super::search::delete_container_search_entry`] in the same outer
-/// transaction when needed. Security anchors (`container_hydration_tombstones`
-/// and `verified_session_roots`) are intentionally kept in place so deleted
-/// containers cannot be re-hydrated from stale listings and pinned roots remain
-/// verifiable.
-///
-/// # Errors
-/// Returns [`RepoError::Storage`] or [`RepoError::Schema`].
-pub fn delete_containers_cascade<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    container_ids: &[&str],
-) -> Result<(), RepoError> {
-    if container_ids.is_empty() {
-        return Ok(());
-    }
-    run_in_savepoint(storage, "delete_containers_cascade", |tx| {
-        let id_rows: Vec<Vec<SqlValue>> = container_ids
-            .iter()
-            .map(|id| vec![SqlValue::Text((*id).to_owned())])
-            .collect();
-        let parent_rows: Vec<Vec<SqlValue>> = container_ids
-            .iter()
-            .map(|id| vec![SqlValue::Text(format!("parent:{id}"))])
-            .collect();
-        let _ = tx.exec_many(
-            r#"DELETE FROM "local_intents"
-               WHERE lane IN ('container.create', 'container.move') AND subject_id = ?1"#,
-            &id_rows,
-        )?;
-        let _ = tx.exec_many(r#"DELETE FROM "containers" WHERE id = ?1"#, &id_rows)?;
-        let _ = tx.exec_many(
-            r#"DELETE FROM "container_sync_watermarks"
-               WHERE lane_kind = 'container_parent' AND lane_id = ?1"#,
-            &parent_rows,
-        )?;
-        let _ = tx.exec_many(
-            r#"DELETE FROM "container_sync_watermarks"
-               WHERE lane_kind IN ('container_documents', 'container_restoration') AND lane_id = ?1"#,
-            &id_rows,
-        )?;
-        let _ = tx.exec_many(
-            r#"DELETE FROM "document_lane_revalidations" WHERE container_id = ?1"#,
-            &id_rows,
-        )?;
-        let _ = tx.exec_many(
-            r#"DELETE FROM "document_container_projection" WHERE container_id = ?1"#,
-            &id_rows,
-        )?;
-        Ok(())
-    })
 }

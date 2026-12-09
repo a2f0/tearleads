@@ -2,10 +2,12 @@
 //! keyrings, and DEK predecessor bridges matching
 //! `@tearleads/crypto/src/keying/documentContentKey/*`.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
-use tearleads_client::ports::BulkCryptoPort;
+use serde_json::Value;
+use tearleads_client::ports::{BulkCryptoPort, PortError};
 use tearleads_core::canonical::CanonicalJson;
+use tearleads_core::envelope::content_key::unwrap_content_key;
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::decode_canonical_base64;
 use zeroize::Zeroizing;
@@ -13,10 +15,14 @@ use zeroize::Zeroizing;
 use super::crypto::{
     canonical_domain_bytes, canonical_obj, canonical_u64, hkdf_32, parse_keyring_entries,
 };
+use super::crypto_kek::derive_container_kek_wrapping_key_pair;
 use super::{SyncError, hex_lower};
 
 pub(super) const DOCUMENT_CONTENT_RECORD_HKDF_SALT: &[u8] =
     b"tearleads.document.content-record-hkdf-salt";
+const CONTENT_KEY_KEM_WRAP_AAD_DOMAIN: &str = "tearleads.content-key-kem-wrap.aad";
+const DOCUMENT_CONTENT_KEY_WRAP_SUITE: &str =
+    "tearleads.document.content-key-wrap.ml-kem-1024-aes-256-gcm-container-kek";
 const DOCUMENT_CONTENT_KEY_PREDECESSOR_WRAP_SUITE: &str =
     "tearleads.document.content-key-wrap.aes-256-gcm-predecessor-dek";
 const DOCUMENT_CONTENT_KEY_KEYRING_SEAL_SUITE: &str =
@@ -288,4 +294,163 @@ pub fn open_document_dek_predecessor_bridge<C: BulkCryptoPort + ?Sized>(
         ));
     }
     Ok(dek)
+}
+
+/// Maximum ML-KEM target wraps evaluated per document DEK epoch to bound CPU work.
+pub const MAX_DOCUMENT_DEK_TARGETS_PER_EPOCH: usize = 64;
+
+/// Unwraps a document DEK from a bundle or log epoch's `targets` using any held
+/// container KEK matching `containerKeyEpochId`, verifying `contentKeyCommitment`.
+///
+/// # Errors
+/// Returns [`SyncError`] on invalid target encoding, excessive target count, or
+/// commitment mismatch.
+pub fn unwrap_document_dek_from_targets(
+    document_id: &str,
+    content_key_epoch: u32,
+    expected_commitment: &str,
+    targets: Option<&Vec<Value>>,
+    container_keks_by_epoch_id: &BTreeMap<String, Zeroizing<[u8; 32]>>,
+) -> Result<Option<Zeroizing<[u8; 32]>>, SyncError> {
+    let Some(targets) = targets else {
+        return Ok(None);
+    };
+    if targets.len() > MAX_DOCUMENT_DEK_TARGETS_PER_EPOCH {
+        return Err(SyncError::Protocol(format!(
+            "document DEK epoch target count ({}) exceeds {MAX_DOCUMENT_DEK_TARGETS_PER_EPOCH}",
+            targets.len()
+        )));
+    }
+    for target in targets {
+        let (Some(container_id), Some(epoch_id), Some(wrapped_b64)) = (
+            target.get("containerId").and_then(Value::as_str),
+            target.get("containerKeyEpochId").and_then(Value::as_str),
+            target.get("wrappedKey").and_then(Value::as_str),
+        ) else {
+            continue;
+        };
+        let Some(container_kek) = container_keks_by_epoch_id.get(epoch_id) else {
+            continue;
+        };
+        let Some(kem_ct_b64) = target
+            .get("wrappingMetadata")
+            .and_then(|m| m.get("kemCipherText"))
+            .and_then(Value::as_str)
+        else {
+            continue;
+        };
+        let pair = derive_container_kek_wrapping_key_pair(container_id, container_kek)?;
+        let pk_fp = hex_lower(&sha256_bytes(&pair.public_key));
+        let aad = canonical_domain_bytes(
+            CONTENT_KEY_KEM_WRAP_AAD_DOMAIN,
+            canonical_obj(vec![
+                ("containerId", CanonicalJson::from(container_id)),
+                ("containerKeyEpochId", CanonicalJson::from(epoch_id)),
+                (
+                    "containerKeyPublicKeyFingerprint",
+                    CanonicalJson::from(pk_fp.as_str()),
+                ),
+                (
+                    "contentKeyEpoch",
+                    canonical_u64(u64::from(content_key_epoch))?,
+                ),
+                ("objectId", CanonicalJson::from(document_id)),
+                (
+                    "suite",
+                    CanonicalJson::from(DOCUMENT_CONTENT_KEY_WRAP_SUITE),
+                ),
+                ("version", canonical_u64(1)?),
+            ])?,
+        )?;
+        let (Some(kem_ct), Some(wrapped_key)) = (
+            decode_canonical_base64(kem_ct_b64),
+            decode_canonical_base64(wrapped_b64),
+        ) else {
+            continue;
+        };
+        if let Ok(Some(opened)) = unwrap_content_key(&pair.secret_key, &kem_ct, &wrapped_key, &aad)
+            && opened.len() == 32
+        {
+            let mut dek = Zeroizing::new([0_u8; 32]);
+            dek.copy_from_slice(&opened);
+            if derive_document_content_key_commitment(document_id, content_key_epoch, &dek)?
+                == expected_commitment
+            {
+                return Ok(Some(dek));
+            }
+            // Ignore decoy wraps that fail commitment verification and continue
+            // checking remaining targets so one forged wrap cannot block recovery.
+        }
+    }
+    Ok(None)
+}
+
+const AES_GCM_TAG_BYTES: usize = 16;
+
+/// Outcome of opening an AES-256-GCM record with bracketed canary verification.
+pub(super) enum AeadRecordOpening {
+    /// AEAD tag verified and plaintext opened.
+    Opened(Zeroizing<Vec<u8>>),
+    /// Two AES-GCM refusals bracketed by record-sized canaries under the same
+    /// key and AAD (`ContentKeyCommitment.tla` / `aesGcmRecordOpening.ts`).
+    ConfirmedRefused(String),
+}
+
+fn canary_plaintext(len: usize) -> Vec<u8> {
+    (0..len)
+        .map(|i| u8::try_from((i.wrapping_mul(31).wrapping_add(7)) & 0xff).unwrap_or(0))
+        .collect()
+}
+
+fn round_trip_canary<C: BulkCryptoPort + ?Sized>(
+    crypto: &C,
+    rec_key: &[u8; 32],
+    aad: &[u8],
+    canary_iv: &[u8; 12],
+    expected: &[u8],
+) -> Result<(), SyncError> {
+    let sealed = crypto.aes_256_gcm_seal(rec_key, canary_iv, aad, expected)?;
+    let opened = crypto.aes_256_gcm_open(rec_key, canary_iv, aad, &sealed)?;
+    if opened.as_slice() != expected {
+        return Err(SyncError::Port(PortError::CryptoFailed(
+            "AES-GCM canary did not round-trip".to_owned(),
+        )));
+    }
+    Ok(())
+}
+
+/// Opens an AES-256-GCM record matching `aesGcmRecordOpening.ts`:
+/// on the first `PortError::CryptoFailed`, requires a record-sized canary
+/// round-trip before and after a second refusal before blaming the record
+/// (`ConfirmedRefused`). Any canary failure or non-auth port error propagates
+/// as a non-void runtime error (`decrypt_runtime`).
+pub(super) fn open_aes_gcm_record_with_canary<C: BulkCryptoPort + ?Sized>(
+    crypto: &C,
+    rec_key: &[u8; 32],
+    iv: &[u8; 12],
+    aad: &[u8],
+    ct: &[u8],
+) -> Result<AeadRecordOpening, SyncError> {
+    let first_err = match crypto.aes_256_gcm_open(rec_key, iv, aad, ct) {
+        Ok(pt) => return Ok(AeadRecordOpening::Opened(Zeroizing::new(pt))),
+        Err(PortError::CryptoFailed(msg)) => msg,
+        Err(err) => return Err(SyncError::Port(err)),
+    };
+    let mut canary_iv_1 = *iv;
+    let mut canary_iv_2 = *iv;
+    for b in &mut canary_iv_1 {
+        *b ^= 0xa5;
+    }
+    for b in &mut canary_iv_2 {
+        *b ^= 0x5a;
+    }
+    let canary = canary_plaintext(ct.len().saturating_sub(AES_GCM_TAG_BYTES));
+    round_trip_canary(crypto, rec_key, aad, &canary_iv_1, &canary)?;
+    match crypto.aes_256_gcm_open(rec_key, iv, aad, ct) {
+        Ok(pt) => return Ok(AeadRecordOpening::Opened(Zeroizing::new(pt))),
+        Err(PortError::CryptoFailed(_)) => {}
+        Err(err) => return Err(SyncError::Port(err)),
+    }
+    round_trip_canary(crypto, rec_key, aad, &canary_iv_2, &canary)?;
+    Ok(AeadRecordOpening::ConfirmedRefused(first_err))
 }
