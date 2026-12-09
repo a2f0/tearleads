@@ -304,7 +304,6 @@ impl SyncEngine {
             .is_none()
             .then(|| self.realtime_mut().record_reconnect_crawl_started());
         let mut client = self.http_client(deps.http, deps.clock)?;
-        let now_ms = deps.clock.now_ms();
         let outcome = match crawl_container_parent_lane(
             deps.storage,
             &mut client,
@@ -319,12 +318,13 @@ impl SyncEngine {
                         crawl_id,
                         ReconnectRefreshOutcome::Retry,
                         false,
-                        now_ms,
+                        client.now_ms(),
                     );
                 }
                 return Err(err);
             }
         };
+        let finished_at_ms = client.now_ms();
         if !outcome.hydrated_container_ids.is_empty() {
             self.replay_parked_lanes();
         }
@@ -342,12 +342,13 @@ impl SyncEngine {
                 crawl_id,
                 refresh_out,
                 complete,
-                now_ms,
+                finished_at_ms,
             );
         }
-        let nodes = load_interest_nodes(deps.storage)?;
         let ready = self.is_tree_ready();
-        match self.realtime_mut().sync_interest(deps.ws, &nodes, ready) {
+        match load_interest_nodes(deps.storage)
+            .and_then(|nodes| self.realtime_mut().sync_interest(deps.ws, &nodes, ready))
+        {
             Ok(()) => self.record_lane_refusal("realtime:interest", None),
             Err(err) => {
                 self.realtime_mut().mark_interest_resync_needed();

@@ -279,6 +279,8 @@ where
             (bytes, md5)
         };
         let grant = if let Some(pre_grant) = stage.initial_part_grants.get(&part_num)
+            && pre_grant.byte_length == part_bytes.len()
+            && pre_grant.content_md5 == md5
             && is_part_grant_fresh(pre_grant, client.now_ms())
         {
             pre_grant.clone()
@@ -334,9 +336,17 @@ pub(super) fn ensure_persisted_upload_identity<S: StoragePort + ?Sized, R: RngPo
     let Some(u) = pending.upload.as_ref() else {
         return Err(SyncError::Protocol("missing upload identity".to_owned()));
     };
-    let ck: [u8; 32] = decode_canonical_base64(&u.content_key)
-        .and_then(|v| v.as_slice().try_into().ok())
-        .ok_or_else(|| SyncError::Crypto("persisted attachment content_key invalid".to_owned()))?;
+    let ck_vec =
+        Zeroizing::new(decode_canonical_base64(&u.content_key).ok_or_else(|| {
+            SyncError::Crypto("persisted attachment content_key invalid".to_owned())
+        })?);
+    let mut content_key = Zeroizing::new([0_u8; 32]);
+    if ck_vec.len() != 32 {
+        return Err(SyncError::Crypto(
+            "persisted attachment content_key invalid".to_owned(),
+        ));
+    }
+    content_key.copy_from_slice(&ck_vec);
     let iv: [u8; 12] = decode_canonical_base64(&u.iv)
         .and_then(|v| v.as_slice().try_into().ok())
         .ok_or_else(|| SyncError::Crypto("persisted attachment iv invalid".to_owned()))?;
@@ -346,7 +356,7 @@ pub(super) fn ensure_persisted_upload_identity<S: StoragePort + ?Sized, R: RngPo
         .ok_or_else(|| SyncError::Crypto("persisted attachment epoch invalid".to_owned()))?;
     Ok(Some(ResolvedUploadIdentity {
         blob_id: u.blob_id.clone(),
-        content_key: Zeroizing::new(ck),
+        content_key,
         nonce_seed: iv,
         content_key_epoch: ep,
     }))

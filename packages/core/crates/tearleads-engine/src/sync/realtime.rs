@@ -423,10 +423,22 @@ impl RealtimeController {
         } = self.state
             && expected_id == declaration_id
         {
-            let wait_id = self.next_wait_id;
+            let proposed_wait_id = self.next_wait_id;
             self.next_wait_id = self.next_wait_id.saturating_add(1);
-            self.state = RealtimeConnectionState::Acknowledged { attempt, wait_id };
-            let _ = self.record_catch_up_event(&CatchUpEvent::Acknowledged { wait_id });
+            let _ = self.record_catch_up_event(&CatchUpEvent::Acknowledged {
+                wait_id: proposed_wait_id,
+            });
+            let active_wait_id = match &self.catch_up {
+                CatchUpState::AwaitingCrawl(p) | CatchUpState::AwaitingTurn(p) => {
+                    p.listings.wait_id
+                }
+                CatchUpState::Overdue(l) => l.wait_id,
+                CatchUpState::Idle => proposed_wait_id,
+            };
+            self.state = RealtimeConnectionState::Acknowledged {
+                attempt,
+                wait_id: active_wait_id,
+            };
             self.reconnect.on_acknowledged();
             effects.outcome = RealtimeOutcomeKind::InitialAcknowledged;
             effects.crawl_root_lane = true;

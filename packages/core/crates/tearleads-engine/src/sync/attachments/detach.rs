@@ -35,7 +35,10 @@ pub struct DetachReconcileReport {
 }
 
 /// Reconciles removed attachment slots driven by
-/// [`transition_removed_slot_detach`] (`AttachmentRemovedSlotDetach.tla`).
+/// [`transition_removed_slot_detach`] (`AttachmentRemovedSlotDetach.tla`),
+/// matching TypeScript `detachDocumentAttachment` parity (a detach only
+/// relinquishes an already-removed slot's server binding for `(document_id,
+/// slot_id)` under the caller's verified `documentManifestHash` and version).
 ///
 /// # Errors
 /// Returns [`SyncError`] on HTTP failure (other than `409 attachment_document_changed`

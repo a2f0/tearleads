@@ -271,6 +271,11 @@ fn coordinator_authenticate_pins_actor_and_logout_enters_terminal_logged_out_sta
         .unwrap_err();
     assert!(matches!(wrong_srv, SyncError::SessionActorChanged { .. }));
     assert!(engine.session().is_none());
+    // Mismatched /auth/verify token MUST be revoked best-effort via /auth/logout!
+    assert_eq!(
+        deps.http.seen[2].url,
+        "https://api.tearleads.test/auth/logout"
+    );
 
     let authed = engine
         .authenticate(

@@ -204,6 +204,7 @@ where
         bool,
     ) -> Result<Option<VerifiedDocumentBindVersion>, SyncError>,
 {
+    let mut carried = carried_doc_sync;
     for refreshes in 0..=MAX_DOCUMENT_VERSION_REFRESHES {
         let Some(ver) = resolve_version(client, refreshes > 0)? else {
             return Ok(BindLoopOutcome::Abandoned);
@@ -216,12 +217,13 @@ where
         if let Some(cursor) = ver.processed_through_update_id {
             req_map.insert("processedThroughUpdateId".to_owned(), Value::String(cursor));
         }
-        let attempt = if let Some(sync_val) = carried_doc_sync {
+        let attempt = if let Some(sync_val) = carried {
             let mut carried_map = req_map.clone();
             carried_map.insert("documentSync".to_owned(), sync_val.clone());
             match post_blob_attachment_bind(client, blob_id, &Value::Object(carried_map)) {
                 Ok(ack) => Ok(ack),
                 Err(ref err) if is_refused_carried_bind(err) => {
+                    carried = None;
                     post_blob_attachment_bind(client, blob_id, &Value::Object(req_map))
                 }
                 Err(err) => Err(err),

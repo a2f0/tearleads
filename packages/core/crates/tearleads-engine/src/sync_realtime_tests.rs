@@ -407,3 +407,71 @@ fn connect_if_due_backs_off_when_ws_ticket_fails_url_construction() {
     ));
     assert!(!rt.connect_if_due(&mut client, &mut ws, 10_500).unwrap());
 }
+
+#[test]
+fn disconnect_reconnect_and_re_ack_before_crawl_settles_preserves_catch_up_wait_id() {
+    use tearleads_client::subsystems::containers::ReconnectRefreshOutcome;
+
+    let clock = FixedClock(10_000);
+    let mut http = ScriptedHttp::new(vec![
+        crate::sync_transport_tests::json_resp(200, &json!({ "ticket": "ws-tkt-a" })),
+        crate::sync_transport_tests::json_resp(200, &json!({ "ticket": "ws-tkt-b" })),
+    ]);
+    let mut client = authed_client(&mut http, &clock);
+    let mut ws = MockWs::new();
+    let mut rt = RealtimeController::new();
+    let nodes = vec![InterestContainerNode {
+        id: "ctr-1".to_owned(),
+        parent_id: None,
+        root_lane_member: true,
+    }];
+
+    // Connection 1 acknowledges (wait_id = 1, CatchUpState::AwaitingCrawl(wait_id=1)).
+    assert!(rt.connect_if_due(&mut client, &mut ws, 10_000).unwrap());
+    ws.mark_open();
+    rt.on_socket_open(&mut ws, &nodes, true).unwrap();
+    let d1: Value = serde_json::from_str(&ws.sent_frames[0]).unwrap();
+    let _ = rt
+        .on_ws_frame(
+            &mut ws,
+            &WebSocketFrame::Text(
+                json!({
+                    "type": "known_containers_ack",
+                    "declarationId": d1["declarationId"],
+                    "containerIds": ["ctr-1"],
+                })
+                .to_string(),
+            ),
+            &nodes,
+            true,
+        )
+        .unwrap();
+
+    // Disconnect BEFORE crawl settles, then reconnect and re-ack!
+    let _ = rt.on_socket_close(Some(1006), 11_000);
+    assert!(rt.connect_if_due(&mut client, &mut ws, 12_000).unwrap());
+    ws.mark_open();
+    rt.on_socket_open(&mut ws, &nodes, true).unwrap();
+    let d2: Value = serde_json::from_str(&ws.sent_frames[1]).unwrap();
+    let _ = rt
+        .on_ws_frame(
+            &mut ws,
+            &WebSocketFrame::Text(
+                json!({
+                    "type": "known_containers_ack",
+                    "declarationId": d2["declarationId"],
+                    "containerIds": ["ctr-1"],
+                })
+                .to_string(),
+            ),
+            &nodes,
+            true,
+        )
+        .unwrap();
+
+    // Root crawl completes on connection 2 -> MUST settle CatchUpState::AwaitingCrawl -> AwaitingTurn!
+    let crawl_id = rt.record_reconnect_crawl_started();
+    rt.record_reconnect_crawl_finished(crawl_id, ReconnectRefreshOutcome::Complete, true, 12_100);
+    assert_eq!(rt.tree_catch_up_status(), TreeCatchUpStatus::Complete);
+    assert!(matches!(rt.catch_up_state(), CatchUpState::AwaitingTurn(_)));
+}
