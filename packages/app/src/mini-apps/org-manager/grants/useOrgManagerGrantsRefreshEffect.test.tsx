@@ -29,7 +29,9 @@ test("grants entry and re-entry repaint only from the local projection", async (
     expect(refreshGrants).toHaveBeenCalledTimes(1);
   });
 
-  const replacementLocalRefresh = mock(async () => {});
+  const replacementLocalRefresh = mock(
+    async (_options?: { clearError?: boolean; manageLoading?: boolean }) => {},
+  );
   view.rerender(
     <GrantsRefreshProbe
       input={{
@@ -53,6 +55,10 @@ test("grants entry and re-entry repaint only from the local projection", async (
   );
   await waitFor(() => {
     expect(replacementLocalRefresh).toHaveBeenCalledTimes(1);
+  });
+  expect(replacementLocalRefresh).toHaveBeenLastCalledWith({
+    clearError: true,
+    manageLoading: false,
   });
   expect(refreshGrants).toHaveBeenCalledTimes(1);
 

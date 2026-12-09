@@ -54,6 +54,7 @@ export type DirectoryRefreshResult =
 export type GroupDetailsRefreshOptions = {
   clearError?: boolean;
   beforeVersion?: number;
+  manageLoading?: boolean;
 };
 
 export type DataUsageRefreshOptions = {
@@ -157,19 +158,37 @@ export function clearErrorIfRequested(
   }
 }
 
-export function setLoadingIfManaged(
+export interface OrgManagerRequestGuard {
+  (kind: OrgManagerRequestKind): () => boolean;
+  readonly consumeManagedLoading?: (kind: OrgManagerRequestKind) => boolean;
+  readonly markManagedLoading?: (kind: OrgManagerRequestKind) => void;
+}
+
+export function beginManagedLoading(
+  beginRequest: OrgManagerRequestGuard,
+  setLoading: ((loading: boolean) => void) | undefined,
+  kind: OrgManagerRequestKind,
   shouldManageLoading: boolean,
-  setLoading: (loading: boolean) => void,
-  loading: boolean,
-) {
-  if (shouldManageLoading) {
-    setLoading(loading);
+): () => void {
+  if (setLoading && shouldManageLoading) {
+    beginRequest.markManagedLoading?.(kind);
+    setLoading(true);
   }
+  return () => {
+    if (!setLoading) {
+      return;
+    }
+    const inheritedManagedLoading =
+      beginRequest.consumeManagedLoading?.(kind) ?? false;
+    if (shouldManageLoading || inheritedManagedLoading) {
+      setLoading(false);
+    }
+  };
 }
 
 interface ScopedRefresherInput<Result> {
   readonly apply: (result: Result) => void;
-  readonly beginRequest: (kind: OrgManagerRequestKind) => () => boolean;
+  readonly beginRequest: OrgManagerRequestGuard;
   readonly load: (() => Promise<Result>) | null;
   readonly onError?: (error: unknown) => void;
   readonly onSettled?: () => void;
@@ -201,6 +220,12 @@ export async function runScopedRefresher<Result>(
     return;
   }
   if (input.load === null) {
+    beginManagedLoading(
+      input.beginRequest,
+      input.setLoading,
+      input.requestKind,
+      false,
+    )();
     input.onUnavailable?.();
     return;
   }
@@ -208,9 +233,12 @@ export async function runScopedRefresher<Result>(
   const { shouldClearError, shouldManageLoading } = getRefreshBehavior(
     input.options ?? {},
   );
-  if (input.setLoading) {
-    setLoadingIfManaged(shouldManageLoading, input.setLoading, true);
-  }
+  const releaseLoading = beginManagedLoading(
+    input.beginRequest,
+    input.setLoading,
+    input.requestKind,
+    shouldManageLoading,
+  );
   clearErrorIfRequested(shouldClearError, input.setError);
 
   try {
@@ -224,9 +252,7 @@ export async function runScopedRefresher<Result>(
     }
   } finally {
     if (isCurrentRequest()) {
-      if (input.setLoading) {
-        setLoadingIfManaged(shouldManageLoading, input.setLoading, false);
-      }
+      releaseLoading();
       input.onSettled?.();
     }
   }

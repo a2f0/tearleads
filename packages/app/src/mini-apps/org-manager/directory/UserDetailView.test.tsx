@@ -303,3 +303,46 @@ test("a member sees the two-factor requirement without a control", () => {
     }),
   ).toBeNull();
 });
+
+test("refreshing detail DTO does not re-register the profile edit toolbar action", async () => {
+  let latestActions: ReturnType<typeof useWindowTitleBarActions> = [];
+  function ActionsObserver() {
+    latestActions = useWindowTitleBarActions();
+    return null;
+  }
+
+  const renderWithDetail = (nextDetail: OrganizationUserDetail) => (
+    <WindowMenuProvider>
+      <ActionsObserver />
+      <UserDetailView
+        memberGroupId={null}
+        canEditRosterProfile
+        canRevokeGrants={false}
+        detail={nextDetail}
+        twoFactorRequirement={null}
+        pending={false}
+        mutating={false}
+        onRosterProfileDisplayNameChange={() => undefined}
+        openGrantRoute={() => undefined}
+        openGroupRoute={() => undefined}
+        organizationId={nextDetail.organizationId}
+        profileDisplayNamesByUserId={new Map()}
+        revokeGrant={() => undefined}
+        rosterProfileEditRequestKey={null}
+        syncSeatAssigned={null}
+      />
+    </WindowMenuProvider>
+  );
+
+  const view = render(renderWithDetail(detail));
+  await waitFor(() => expect(latestActions).toHaveLength(1));
+  const initialActions = latestActions;
+
+  view.rerender(
+    renderWithDetail({
+      ...detail,
+      user: { ...detail.user, updatedAt: "2026-05-25T12:00:00.000Z" },
+    }),
+  );
+  expect(latestActions).toBe(initialActions);
+});

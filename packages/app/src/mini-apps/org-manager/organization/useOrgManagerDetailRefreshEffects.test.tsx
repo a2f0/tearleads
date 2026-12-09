@@ -1,6 +1,9 @@
 import { afterEach, expect, test } from "bun:test";
 import { act, cleanup, render } from "@testing-library/react";
-import type { GroupDetailsEffectKey } from "../refresh";
+import type {
+  GroupDetailsEffectKey,
+  GroupDetailsRefreshOptions,
+} from "../refresh";
 import type { OrgManagerView } from "../routes";
 import { useOrgManagerDetailRefreshEffects } from "./useOrgManagerDetailRefreshEffects";
 
@@ -14,7 +17,10 @@ interface DetailRefreshProbeProps {
   readonly refreshSelectedGroupDetails: (
     groupId: string | null,
   ) => Promise<void>;
-  readonly refreshSelectedUserDetail: (userId: string | null) => Promise<void>;
+  readonly refreshSelectedUserDetail: (
+    userId: string | null,
+    options?: GroupDetailsRefreshOptions,
+  ) => Promise<void>;
   readonly selectedGroupAvailable: boolean;
   readonly selectedGroupId: string | null;
   readonly selectedGroupStateHash: string | null;
@@ -300,4 +306,77 @@ test("cursor advancement repaints local details without reloading group policy",
     );
   });
   expect(userLoads).toEqual(["user-a", "user-a"]);
+});
+
+test("cursor updates on directory refresh selected user quietly and skip when no user is selected", () => {
+  const userCalls: Array<{
+    options: GroupDetailsRefreshOptions | undefined;
+    userId: string | null;
+  }> = [];
+  const stableProps = {
+    refreshSelectedGroupContainers: async () => {},
+    refreshSelectedGroupDetails: async () => {},
+    refreshSelectedUserDetail: async (
+      userId: string | null,
+      options?: GroupDetailsRefreshOptions,
+    ) => {
+      userCalls.push({ options, userId });
+    },
+    selectedGroupAvailable: false,
+    selectedGroupId: null,
+    selectedGroupStateHash: null,
+    skippedGroupDetailsEffectRef: { current: null },
+    view: "directory" as const,
+  };
+
+  const view = render(
+    <DetailRefreshProbe
+      {...stableProps}
+      readModelCursor="cursor-1"
+      selectedUserId="user-a"
+    />,
+  );
+  expect(userCalls).toEqual([{ options: undefined, userId: "user-a" }]);
+
+  // Cursor-only sync update runs quietly without flipping loadingUserDetail.
+  act(() => {
+    view.rerender(
+      <DetailRefreshProbe
+        {...stableProps}
+        readModelCursor="cursor-2"
+        selectedUserId="user-a"
+      />,
+    );
+  });
+  expect(userCalls).toEqual([
+    { options: undefined, userId: "user-a" },
+    {
+      options: { clearError: true, manageLoading: false },
+      userId: "user-a",
+    },
+  ]);
+
+  // Deselecting clears once; subsequent cursor updates with null user do not re-run.
+  act(() => {
+    view.rerender(
+      <DetailRefreshProbe
+        {...stableProps}
+        readModelCursor="cursor-2"
+        selectedUserId={null}
+      />,
+    );
+  });
+  expect(userCalls).toHaveLength(3);
+  expect(userCalls[2]).toEqual({ options: undefined, userId: null });
+
+  act(() => {
+    view.rerender(
+      <DetailRefreshProbe
+        {...stableProps}
+        readModelCursor="cursor-3"
+        selectedUserId={null}
+      />,
+    );
+  });
+  expect(userCalls).toHaveLength(3);
 });

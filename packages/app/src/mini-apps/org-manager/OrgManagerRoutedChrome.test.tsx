@@ -1,5 +1,9 @@
 import { afterEach, expect, test } from "bun:test";
-import { WindowMenuProvider, WindowToolBar } from "@tearleads/windowing";
+import {
+  useWindowTitleBarActions,
+  WindowMenuProvider,
+  WindowToolBar,
+} from "@tearleads/windowing";
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { ORG_MANAGER_LABELS } from "./labels";
 import { useOrgManagerRoutedChromeActions } from "./OrgManagerRoutedChrome";
@@ -292,4 +296,32 @@ test("drops the toolbar again when authenticated org data stops loading", async 
   await waitFor(() => {
     expect(view.container.querySelector(".window-toolbar")).toBeNull();
   });
+});
+
+test("keeps toolbar action registration stable when loading toggles without changing disabled state", async () => {
+  let latestActions: ReturnType<typeof useWindowTitleBarActions> = [];
+  function ActionsObserver() {
+    latestActions = useWindowTitleBarActions();
+    return null;
+  }
+
+  function Harness({ loading }: { loading: boolean }) {
+    return (
+      <WindowMenuProvider>
+        <ActionsObserver />
+        <OrgManagerRoutedChromeHarness
+          canCreateGroup={false}
+          loading={loading}
+          view="groups"
+        />
+      </WindowMenuProvider>
+    );
+  }
+
+  const view = render(<Harness loading={false} />);
+  await waitFor(() => expect(latestActions).toHaveLength(1));
+  const initialActions = latestActions;
+
+  view.rerender(<Harness loading />);
+  expect(latestActions).toBe(initialActions);
 });

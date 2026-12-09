@@ -150,3 +150,50 @@ test("a delayed follow-up cannot start a policy load after Org Manager unmounts"
   expect(load).not.toHaveBeenCalled();
   expect(updateView).not.toHaveBeenCalled();
 });
+
+test("scope changes clear managed loading marks so a quiet refresh in the next scope does not clear loading", async () => {
+  const captured: {
+    current: ReturnType<typeof useOrgManagerRequestGuard> | null;
+  } = { current: null };
+  const capture = (next: ReturnType<typeof useOrgManagerRequestGuard>) => {
+    captured.current = next;
+  };
+  const view = render(<GuardProbe capture={capture} scopeKey="org-a" />);
+  const beginRequest = requireBeginRequest(captured.current);
+
+  const loadingEvents: boolean[] = [];
+  const setLoading = (loading: boolean) => loadingEvents.push(loading);
+  const firstGrantsLoad = Promise.withResolvers<string>();
+
+  const firstPromise = runScopedRefresher({
+    apply: () => undefined,
+    beginRequest,
+    load: () => firstGrantsLoad.promise,
+    requestKind: "grants",
+    setError: () => undefined,
+    setLoading,
+  });
+  expect(loadingEvents).toEqual([true]);
+
+  // Switch scope before org-a's managed grants refresh settles.
+  act(() => {
+    view.rerender(<GuardProbe capture={capture} scopeKey="org-b" />);
+  });
+  loadingEvents.length = 0;
+
+  // A quiet grants refresh in org-b must not inherit org-a's managed loading mark.
+  await runScopedRefresher({
+    apply: () => undefined,
+    beginRequest,
+    load: async () => "org-b-grants",
+    options: { clearError: true, manageLoading: false },
+    requestKind: "grants",
+    setError: () => undefined,
+    setLoading,
+  });
+  expect(loadingEvents).toEqual([]);
+
+  firstGrantsLoad.resolve("stale-org-a");
+  await firstPromise;
+  expect(loadingEvents).toEqual([]);
+});

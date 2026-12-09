@@ -13,6 +13,7 @@ import { createSqlRuntimeBase } from "../../../test/helpers/createSqlRuntime";
 import {
   getLocalRosterProfileDisplayNames,
   getRosterProfileBindingsByLocalId,
+  retainMatchingRosterProfileDisplayNames,
 } from "./rosterProfileDisplayNames";
 
 const ORGANIZATION_ID = "00000000-0000-4000-8000-000000000001";
@@ -167,4 +168,48 @@ test("one registered profile document resolves every current roster binding", as
   } finally {
     close();
   }
+});
+
+test("retainMatchingRosterProfileDisplayNames drops removed, cleared, and rebound members fail-closed", () => {
+  const empty = new Map<string, string>();
+  const previousNames = new Map([
+    ["u-unchanged", "Alice"],
+    ["u-rebound", "Bob"],
+    ["u-cleared", "Carol"],
+    ["u-removed", "Dave"],
+  ]);
+  const previousBindings = new Map([
+    ["u-unchanged", "u-unchanged\0doc-1"],
+    ["u-rebound", "u-rebound\0doc-2"],
+    ["u-cleared", "u-cleared\0doc-3"],
+    ["u-removed", "u-removed\0doc-4"],
+  ]);
+  const currentBindings = new Map([
+    ["u-unchanged", "u-unchanged\0doc-1"],
+    ["u-rebound", "u-rebound\0doc-2-new"],
+    // u-cleared now has profileDocumentId === null (absent from bindings map)
+    // u-removed left the roster (absent from bindings map)
+  ]);
+
+  expect(
+    retainMatchingRosterProfileDisplayNames({
+      currentBindingKey: "next",
+      currentBindingsByUserId: currentBindings,
+      empty,
+      previousBindingKey: "prev",
+      previousBindingsByUserId: previousBindings,
+      previousNames,
+    }),
+  ).toEqual(new Map([["u-unchanged", "Alice"]]));
+
+  expect(
+    retainMatchingRosterProfileDisplayNames({
+      currentBindingKey: "empty-roster",
+      currentBindingsByUserId: new Map(),
+      empty,
+      previousBindingKey: "prev",
+      previousBindingsByUserId: previousBindings,
+      previousNames,
+    }),
+  ).toBe(empty);
 });

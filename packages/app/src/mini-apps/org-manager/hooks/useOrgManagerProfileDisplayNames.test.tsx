@@ -323,3 +323,110 @@ test("placeholder contact titles do not replace the roster user fallback", () =>
     ).toEqual(new Map());
   }
 });
+
+test("unchanged member display names stay visible while another member's binding reloads", async () => {
+  const secondUserId = "550e8400-e29b-41d4-a716-446655440099";
+  const unchangedUser = rosterUser({
+    profileDocumentId: PROFILE_DOCUMENT_ID,
+    userId: USER_ID,
+  });
+  const changingUser = rosterUser({
+    profileDocumentId: SECOND_PROFILE_DOCUMENT_ID,
+    userId: secondUserId,
+  });
+  const thirdProfileDocId = "550e8400-e29b-41d4-a716-446655440077";
+  const harness = createTearleadsHarness([
+    profileSummary({
+      profileDocumentId: PROFILE_DOCUMENT_ID,
+      title: "Alice",
+      userId: USER_ID,
+    }),
+    profileSummary({
+      profileDocumentId: SECOND_PROFILE_DOCUMENT_ID,
+      title: "Bob Old",
+      userId: secondUserId,
+    }),
+  ]);
+  const appData = runtime();
+  const selectedUserIdRef = { current: USER_ID };
+  const view = renderHook(
+    (activeDirectory: OrganizationDirectory | null) =>
+      useOrgManagerProfileDisplayNames({
+        appData,
+        canLoadAuthenticatedOrgData: true,
+        directory: activeDirectory,
+        findRosterProfileContainer: findNoRosterProfileContainer,
+        selectedUserIdRef,
+        subscribeToContainers: subscribeToNoContainerChanges,
+        tearleads: harness.tearleads,
+      }),
+    {
+      initialProps: directory([
+        unchangedUser,
+        changingUser,
+      ]) as OrganizationDirectory | null,
+    },
+  );
+
+  await waitFor(() =>
+    expect(view.result.current.profileDisplayNamesByUserId).toEqual(
+      new Map([
+        [USER_ID, "Alice"],
+        [secondUserId, "Bob Old"],
+      ]),
+    ),
+  );
+
+  const initialSetter = view.result.current.setSelectedProfileDisplayName;
+  // A fresh directory object with identical bindings must keep the setter stable.
+  view.rerender(directory([unchangedUser, changingUser]));
+  expect(view.result.current.setSelectedProfileDisplayName).toBe(initialSetter);
+
+  // Hold the reload in flight when Bob's profile binding changes.
+  const pendingList =
+    Promise.withResolvers<Awaited<ReturnType<typeof harness.list>>>();
+  harness.list.mockImplementationOnce(() => pendingList.promise);
+
+  view.rerender(
+    directory([
+      unchangedUser,
+      rosterUser({
+        profileDocumentId: thirdProfileDocId,
+        userId: secondUserId,
+      }),
+    ]),
+  );
+
+  // Alice stays visible (no flash to raw user ID); Bob's changed binding clears fail-closed.
+  expect(view.result.current.profileDisplayNamesByUserId).toEqual(
+    new Map([[USER_ID, "Alice"]]),
+  );
+
+  await act(async () => {
+    pendingList.resolve({
+      rows: [
+        profileSummary({
+          profileDocumentId: PROFILE_DOCUMENT_ID,
+          title: "Alice",
+          userId: USER_ID,
+        }),
+        profileSummary({
+          profileDocumentId: thirdProfileDocId,
+          title: "Bob New",
+          userId: secondUserId,
+        }),
+      ],
+      totalCount: 2,
+    });
+    await Promise.resolve();
+  });
+
+  await waitFor(() =>
+    expect(view.result.current.profileDisplayNamesByUserId).toEqual(
+      new Map([
+        [USER_ID, "Alice"],
+        [secondUserId, "Bob New"],
+      ]),
+    ),
+  );
+});
