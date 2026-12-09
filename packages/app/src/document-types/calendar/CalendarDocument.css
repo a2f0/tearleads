@@ -100,10 +100,12 @@
   flex-wrap: wrap;
   gap: var(--space-sm);
   align-items: center;
+  min-height: var(--control-height);
 }
 
 .calendar-color-swatch {
   appearance: none;
+  flex: 0 0 auto;
   margin: 0;
   width: 1.5rem;
   height: 1.5rem;
