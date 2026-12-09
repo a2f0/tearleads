@@ -1,6 +1,5 @@
-//! Target-neutral realtime WebSocket controller over [`WebSocketPort`]
-//! enforcing `ContainerInterest.tla`, `RestartProbeConvergence.tla`, and
-//! `CatchUpCoordination.tla`.
+//! Target-neutral realtime WebSocket controller enforcing
+//! `ContainerInterest.tla`, `RestartProbeConvergence.tla`, and `CatchUpCoordination.tla`.
 
 use std::collections::BTreeSet;
 
@@ -25,9 +24,8 @@ use super::ws_codec::{
     MAX_WS_KNOWN_CONTAINERS, WsServerMessage, build_events_ws_url, resolve_ws_ticket,
 };
 
-/// Stateful realtime WebSocket controller driving ticket auth, prioritized
-/// container-interest declaration, acknowledgement barriers, catch-up vouching,
-/// reconnect refresh backoff, and hint routing.
+/// Stateful realtime WebSocket controller driving ticket auth, interest barriers,
+/// catch-up vouching, reconnect refresh backoff, and hint routing.
 #[derive(Debug, Clone)]
 pub struct RealtimeController {
     state: RealtimeConnectionState,
@@ -75,10 +73,7 @@ impl RealtimeController {
         &self.state
     }
 
-    /// Current `CatchUpCoordination` state (`Acknowledged`, `CrawlSettled`, and
-    /// `Stopped` are driven automatically; hosts drive `AlreadyOwed`, `Opened`,
-    /// `Listed`, `PendingDiscovery`, `TurnOverdue`, and `TurnTaken` via
-    /// [`Self::record_catch_up_event`]).
+    /// Current `CatchUpCoordination` state (drive turns via [`Self::record_catch_up_event`]).
     #[must_use]
     pub const fn catch_up_state(&self) -> &CatchUpState {
         &self.catch_up
@@ -99,6 +94,12 @@ impl RealtimeController {
     #[must_use]
     pub const fn reconnect_refresh_state(&self) -> ReconnectRefreshState {
         self.reconnect.refresh
+    }
+
+    /// Earliest reconnect-refresh backoff deadline, if any.
+    #[must_use]
+    pub const fn next_reconnect_refresh_at_ms(&self) -> Option<u64> {
+        self.reconnect.next_retry_at_ms()
     }
 
     /// Current `TreeCatchUpStatus`.
@@ -125,46 +126,44 @@ impl RealtimeController {
         state_pending_connect_attempt(&self.state)
     }
 
-    /// Connects to `/events?ticket=...` if currently `Disconnected` and
-    /// `now_ms >= next_reconnect_at_ms`. Returns `Ok(true)` if `ws.connect` was called.
-    ///
+    /// Connects to `/events?ticket=...` if currently `Disconnected` and due.
     /// # Errors
     /// Returns [`SyncError`] if ticket minting or `ws.connect` fails (scheduling backoff).
-    pub fn connect_if_due<H, K, W>(
+    pub fn connect_if_due<
+        H: HttpPort + ?Sized,
+        K: ClockPort + ?Sized,
+        W: WebSocketPort + ?Sized,
+    >(
         &mut self,
         client: &mut SyncHttpClient<'_, H, K>,
         ws: &mut W,
         now_ms: u64,
-    ) -> Result<bool, SyncError>
-    where
-        H: HttpPort + ?Sized,
-        K: ClockPort + ?Sized,
-        W: WebSocketPort + ?Sized,
-    {
-        let RealtimeConnectionState::Disconnected {
-            next_reconnect_at_ms,
-            attempts,
-        } = self.state
-        else {
+    ) -> Result<bool, SyncError> {
+        let Some(attempts) = self.disconnected_due_attempts(now_ms) else {
             return Ok(false);
         };
-        if now_ms < next_reconnect_at_ms {
+        let ticket = resolve_ws_ticket(client).inspect_err(|_| {
+            self.schedule_reconnect_backoff(now_ms, attempts);
+        })?;
+        self.connect_with_ticket(client.api_origin(), &ticket, ws, now_ms)
+    }
+
+    /// Connects to `/events?ticket=...` using a resolved ticket when due.
+    /// # Errors
+    /// Returns [`SyncError`] if URL construction or `ws.connect` fails (scheduling backoff).
+    pub fn connect_with_ticket<W: WebSocketPort + ?Sized>(
+        &mut self,
+        api_origin: &str,
+        ticket: &str,
+        ws: &mut W,
+        now_ms: u64,
+    ) -> Result<bool, SyncError> {
+        let Some(attempts) = self.disconnected_due_attempts(now_ms) else {
             return Ok(false);
-        }
-        let ticket = match resolve_ws_ticket(client) {
-            Ok(t) => t,
-            Err(err) => {
-                self.schedule_reconnect_backoff(now_ms, attempts);
-                return Err(err);
-            }
         };
-        let url = match build_events_ws_url(client.api_origin(), &ticket) {
-            Ok(u) => u,
-            Err(err) => {
-                self.schedule_reconnect_backoff(now_ms, attempts);
-                return Err(err);
-            }
-        };
+        let url = build_events_ws_url(api_origin, ticket).inspect_err(|_| {
+            self.schedule_reconnect_backoff(now_ms, attempts);
+        })?;
         if let Err(err) = ws.connect(&url) {
             self.schedule_reconnect_backoff(now_ms, attempts);
             return Err(SyncError::Port(err));
@@ -181,9 +180,24 @@ impl RealtimeController {
         Ok(true)
     }
 
-    /// Handles socket opening. Waits for `tree_ready == true` before sending the
-    /// initial `known_containers` barrier (`RestartProbeConvergence.tla`).
-    ///
+    /// Schedules reconnect backoff after an external step-driven ticket-minting failure.
+    pub fn record_connect_failure(&mut self, now_ms: u64) {
+        if let RealtimeConnectionState::Disconnected { attempts, .. } = self.state {
+            self.schedule_reconnect_backoff(now_ms, attempts);
+        }
+    }
+
+    const fn disconnected_due_attempts(&self, now_ms: u64) -> Option<u32> {
+        match self.state {
+            RealtimeConnectionState::Disconnected {
+                next_reconnect_at_ms,
+                attempts,
+            } if now_ms >= next_reconnect_at_ms => Some(attempts),
+            _ => None,
+        }
+    }
+
+    /// Handles socket opening; waits for `tree_ready` before `known_containers`.
     /// # Errors
     /// Returns [`SyncError`] if sending the initial declaration frame fails.
     pub fn on_socket_open<W: WebSocketPort + ?Sized>(

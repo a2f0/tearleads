@@ -1,5 +1,9 @@
 const MAX_WORKER_PAYLOAD_BYTES = 256 * 1024 * 1024;
 const MAX_SAVE_DOC_TEXT_CHARS = 32 * 1024 * 1024;
+const MAX_SAVE_DOC_FIELDS = 1_000;
+const MAX_SAVE_DOC_FIELD_CHARS = 1_024 * 1_024;
+const MAX_SAVE_DOC_ROWS = 50_000;
+const MAX_SAVE_DOC_ATTACHMENTS = 5_000;
 
 export const KNOWN_ENGINE_METHODS = new Set<string>([
   "open",
@@ -17,6 +21,10 @@ export const KNOWN_ENGINE_METHODS = new Set<string>([
   "exportBackup",
   "inspectBackup",
   "restoreBackup",
+  "syncStart",
+  "syncNow",
+  "syncStatus",
+  "syncLogout",
   "close",
   "delete",
 ]);
@@ -144,7 +152,7 @@ function isValidSaveDocRow(row: unknown): boolean {
   return (
     isPlainRecord(row) &&
     isNonEmptyString(prop(row, "id")) &&
-    isPlainRecord(prop(row, "fields"))
+    isValidSaveDocFields(prop(row, "fields"), false)
   );
 }
 
@@ -178,6 +186,55 @@ function hasValidSaveDocOptionals(value: Record<string, unknown>): boolean {
   );
 }
 
+function isValidSaveDocFields(fields: unknown, allowNull = true): boolean {
+  if (!isPlainRecord(fields)) {
+    return false;
+  }
+  const entries = Object.entries(fields);
+  if (entries.length > MAX_SAVE_DOC_FIELDS) {
+    return false;
+  }
+  for (const [, val] of entries) {
+    if (
+      !(allowNull && val === null) &&
+      (typeof val !== "string" || val.length > MAX_SAVE_DOC_FIELD_CHARS)
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function isValidSyncStartPayload(obj: Record<string, unknown>): boolean {
+  const config = prop(obj, "config");
+  const session = prop(obj, "session");
+  if (!isPlainRecord(config) || !isPlainRecord(session)) {
+    return false;
+  }
+  const ticket = prop(session, "loginWsTicket");
+  const validTicket =
+    ticket === undefined ||
+    (isPlainRecord(ticket) &&
+      isNonEmptyString(prop(ticket, "ticket")) &&
+      typeof prop(ticket, "issuedAtMs") === "number" &&
+      Number.isFinite(prop(ticket, "issuedAtMs")));
+  const configUserId = prop(config, "userId");
+  const sessionUserId = prop(session, "userId");
+  return (
+    isNonEmptyString(prop(config, "apiOrigin")) &&
+    isOptionalNonEmptyString(prop(config, "appKind")) &&
+    isNonEmptyString(configUserId) &&
+    isNonEmptyString(prop(config, "deviceId")) &&
+    isNonEmptyString(sessionUserId) &&
+    sessionUserId === configUserId &&
+    isNonEmptyString(prop(session, "token")) &&
+    typeof prop(session, "issuedAtMs") === "number" &&
+    Number.isFinite(prop(session, "issuedAtMs")) &&
+    validTicket &&
+    isOptionalBoolean(prop(obj, "initialCrawl"))
+  );
+}
+
 function isValidSaveDocParams(value: unknown): boolean {
   if (
     !isPlainRecord(value) ||
@@ -197,13 +254,15 @@ function isValidSaveDocParams(value: unknown): boolean {
     return false;
   }
   const fields = prop(value, "fields");
-  if (fields !== undefined && !isPlainRecord(fields)) {
+  if (fields !== undefined && !isValidSaveDocFields(fields)) {
     return false;
   }
   const rows = prop(value, "rows");
   if (
     rows !== undefined &&
-    (!Array.isArray(rows) || !rows.every(isValidSaveDocRow))
+    (!Array.isArray(rows) ||
+      rows.length > MAX_SAVE_DOC_ROWS ||
+      !rows.every(isValidSaveDocRow))
   ) {
     return false;
   }
@@ -211,6 +270,7 @@ function isValidSaveDocParams(value: unknown): boolean {
   if (
     attachments !== undefined &&
     (!Array.isArray(attachments) ||
+      attachments.length > MAX_SAVE_DOC_ATTACHMENTS ||
       !attachments.every(isValidSaveDocAttachment))
   ) {
     return false;
@@ -227,8 +287,17 @@ export function hasValidMethodPayload(
       return isValidOpenOptions(prop(obj, "options"));
     case "version":
     case "migrateSchema":
+    case "syncStatus":
+    case "syncLogout":
     case "close":
       return true;
+    case "syncStart":
+      return isValidSyncStartPayload(obj);
+    case "syncNow":
+      return (
+        isOptionalNonEmptyString(prop(obj, "parentId")) &&
+        isOptionalNonEmptyString(prop(obj, "containerId"))
+      );
     case "delete": {
       const opts = prop(obj, "options");
       return opts === undefined || isValidOpenOptions(opts);

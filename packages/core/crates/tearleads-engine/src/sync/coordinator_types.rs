@@ -189,7 +189,11 @@ pub(super) fn extract_restoration_leaf_bundle(projection: &Value) -> Option<&Val
         })
 }
 
-pub(super) fn load_interest_nodes<S: StoragePort + ?Sized>(
+/// Loads container tree nodes from SQLite for prioritized WS interest declaration.
+///
+/// # Errors
+/// Returns [`SyncError`] on SQLite query failure.
+pub fn load_interest_nodes<S: StoragePort + ?Sized>(
     storage: &mut S,
 ) -> Result<Vec<InterestContainerNode>, SyncError> {
     let containers = list_all_containers(storage)?;
@@ -203,7 +207,9 @@ pub(super) fn load_interest_nodes<S: StoragePort + ?Sized>(
         .collect())
 }
 
-pub(super) fn classify_sync_error(err: &SyncError) -> SyncRefusalCode {
+/// Classifies a [`SyncError`] into a user-facing [`SyncRefusalCode`].
+#[must_use]
+pub fn classify_sync_error(err: &SyncError) -> SyncRefusalCode {
     match err {
         SyncError::HttpStatus {
             status,

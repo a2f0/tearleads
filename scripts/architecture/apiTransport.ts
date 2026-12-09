@@ -57,6 +57,10 @@ export const nonApiNetworkSourceFiles: ReadonlyMap<string, string> = new Map([
     "the app Worker's request handler and its static assets binding",
   ],
   [
+    `${packageSourcePath.clientSdk}/sqlite/engine-worker/coLocatedRustSyncRunner.ts`,
+    "executes HTTP and WebSocket host effects emitted by the co-located Rust tearleads-engine-wasm sync runtime inside a Dedicated Worker",
+  ],
+  [
     `${packageSourcePath.diagnostics}/core/fetch.ts`,
     "Sentry envelopes and the packaged sentry-assets.json",
   ],

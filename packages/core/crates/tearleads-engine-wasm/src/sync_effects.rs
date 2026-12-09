@@ -1,0 +1,361 @@
+//! Step-driven Sans-I/O port adapters (`StepHttpPort`, `EffectWebSocketPort`),
+//! `HostEffect` JSON encoding, HTTP response decoding, and organization sync
+//! pause loading for `tearleads-engine-wasm`.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use serde_json::{Value, json};
+use tearleads_client::execution::HostEffect;
+use tearleads_client::ports::{
+    HttpHeader, HttpMethod, HttpPort, HttpRequest, HttpResponse, PortError, SqlQuery, SqlValue,
+    StoragePort, WebSocketFrame, WebSocketPort, WebSocketState,
+};
+use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
+use tearleads_engine::sync::containers::{
+    DocumentLaneCrawlOutcome, ParentLaneCrawlOutcome, SyncWatermarkWire,
+};
+use tearleads_engine::sync::coordinator::SyncEngine;
+
+/// In-flight state for a step-driven multi-page container parent-lane crawl.
+#[derive(Debug)]
+pub(crate) struct ParentLanePageState {
+    pub(crate) request_id: u64,
+    pub(crate) admitted_key: String,
+    pub(crate) admitted_token: u64,
+    pub(crate) parent_id: Option<String>,
+    pub(crate) lane_id: String,
+    pub(crate) watermark: Option<SyncWatermarkWire>,
+    pub(crate) revalidation_revision: String,
+    pub(crate) root_crawl_id: Option<u64>,
+    pub(crate) outcome: ParentLaneCrawlOutcome,
+}
+
+/// In-flight state for a step-driven multi-page container document-lane crawl.
+#[derive(Debug)]
+pub(crate) struct DocumentLanePageState {
+    pub(crate) request_id: u64,
+    pub(crate) admitted_key: String,
+    pub(crate) admitted_token: u64,
+    pub(crate) container_id: String,
+    pub(crate) lane_id: String,
+    pub(crate) watermark: Option<SyncWatermarkWire>,
+    pub(crate) revalidation_revision: Option<String>,
+    pub(crate) outcome: DocumentLaneCrawlOutcome,
+}
+
+/// Closed state of the single in-flight async HTTP operation driven by JS `fetch`.
+#[derive(Debug)]
+pub(crate) enum PendingHttpOp {
+    MintWsTicket { request_id: u64 },
+    ParentLanePage(Box<ParentLanePageState>),
+    DocumentLanePage(Box<DocumentLanePageState>),
+    Logout { request_id: u64 },
+}
+
+impl PendingHttpOp {
+    pub(crate) const fn request_id(&self) -> u64 {
+        match self {
+            Self::MintWsTicket { request_id } | Self::Logout { request_id } => *request_id,
+            Self::ParentLanePage(p) => p.request_id,
+            Self::DocumentLanePage(d) => d.request_id,
+        }
+    }
+}
+
+/// Hard upper bound on sync HTTP response bodies decoded across the WASM boundary (`16 MiB`).
+pub(crate) const MAX_SYNC_HTTP_BODY_BYTES: usize = 16 * 1024 * 1024;
+const MAX_SYNC_HTTP_BASE64_LEN: usize = MAX_SYNC_HTTP_BODY_BYTES.div_ceil(3) * 4;
+pub(crate) const STEP_HTTP_YIELD_MARKER: &str = "__tearleads_step_http_yield__";
+
+/// Single-shot [`HttpPort`] supporting capture-before-yield and replay-on-resume
+/// so `tearleads-engine`'s exact `SyncHttpClient` request builders and response
+/// parsers execute without duplicating wire formats or blocking on async `fetch`.
+#[derive(Debug)]
+pub(crate) enum StepHttpPort {
+    Capture {
+        captured: Option<HttpRequest>,
+    },
+    Replay {
+        response: Option<Result<HttpResponse, PortError>>,
+    },
+}
+
+impl StepHttpPort {
+    pub(crate) const fn capture() -> Self {
+        Self::Capture { captured: None }
+    }
+
+    pub(crate) const fn replay(response: Result<HttpResponse, PortError>) -> Self {
+        Self::Replay {
+            response: Some(response),
+        }
+    }
+
+    pub(crate) fn take_captured(self) -> Option<HttpRequest> {
+        match self {
+            Self::Capture { captured } => captured,
+            Self::Replay { .. } => None,
+        }
+    }
+}
+
+impl HttpPort for StepHttpPort {
+    fn send(&mut self, request: &HttpRequest) -> Result<HttpResponse, PortError> {
+        match self {
+            Self::Capture { captured } => {
+                if captured.is_none() {
+                    *captured = Some(request.clone());
+                }
+                Err(PortError::Io(STEP_HTTP_YIELD_MARKER.to_owned()))
+            }
+            Self::Replay { response } => response.take().unwrap_or_else(|| {
+                Err(PortError::Io(
+                    "step-driven HTTP replay received unexpected second request".to_owned(),
+                ))
+            }),
+        }
+    }
+}
+
+/// Non-blocking [`WebSocketPort`] recording [`HostEffect`] actions for the JS
+/// Dedicated Worker to execute on its real `WebSocket` instance.
+#[derive(Debug)]
+pub(crate) struct EffectWebSocketPort {
+    state: WebSocketState,
+    effects: Vec<HostEffect>,
+}
+
+impl EffectWebSocketPort {
+    pub(crate) const fn new(state: WebSocketState) -> Self {
+        Self {
+            state,
+            effects: Vec::new(),
+        }
+    }
+
+    pub(crate) fn into_parts(self) -> (WebSocketState, Vec<HostEffect>) {
+        (self.state, self.effects)
+    }
+}
+
+impl WebSocketPort for EffectWebSocketPort {
+    fn state(&self) -> WebSocketState {
+        self.state
+    }
+
+    fn connect(&mut self, url: &str) -> Result<(), PortError> {
+        self.state = WebSocketState::Connecting;
+        self.effects.push(HostEffect::ConnectWebSocket {
+            url: url.to_owned(),
+        });
+        Ok(())
+    }
+
+    fn send(&mut self, frame: WebSocketFrame) -> Result<(), PortError> {
+        self.effects.push(HostEffect::SendWebSocket { frame });
+        Ok(())
+    }
+
+    fn close(&mut self, code: Option<u16>, reason: Option<&str>) {
+        self.state = WebSocketState::Closed;
+        self.effects.push(HostEffect::CloseWebSocket {
+            code,
+            reason: reason.map(str::to_owned),
+        });
+    }
+}
+
+/// Loads `organization_sync_pauses` and `organization_sync_resume_resets` from
+/// SQLite into `engine`, marking pauses read-failed (fail-closed) on any SQL error.
+pub(crate) fn load_org_pauses_from_storage<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    engine: &mut SyncEngine,
+) {
+    let paused_res = storage.exec(&SqlQuery {
+        sql: "SELECT organization_id FROM organization_sync_pauses".to_owned(),
+        bindings: Vec::new(),
+    });
+    let resets_res = storage.exec(&SqlQuery {
+        sql: "SELECT organization_id, resume_nonce FROM organization_sync_resume_resets".to_owned(),
+        bindings: Vec::new(),
+    });
+    let (Ok(paused_rows), Ok(reset_rows)) = (paused_res, resets_res) else {
+        engine.mark_organization_pauses_read_failed();
+        return;
+    };
+    let mut paused = BTreeSet::new();
+    for row in paused_rows.rows {
+        if let Some(SqlValue::Text(org_id)) = row.columns.get("organization_id") {
+            paused.insert(org_id.clone());
+        }
+    }
+    let mut resets = BTreeMap::new();
+    for row in reset_rows.rows {
+        if let (Some(SqlValue::Text(org_id)), Some(SqlValue::Text(nonce))) = (
+            row.columns.get("organization_id"),
+            row.columns.get("resume_nonce"),
+        ) {
+            resets.insert(org_id.clone(), nonce.clone());
+        }
+    }
+    engine.load_organization_pauses(paused, resets);
+}
+
+const fn http_method_str(method: HttpMethod) -> &'static str {
+    match method {
+        HttpMethod::Get => "GET",
+        HttpMethod::Post => "POST",
+        HttpMethod::Put => "PUT",
+        HttpMethod::Patch => "PATCH",
+        HttpMethod::Delete => "DELETE",
+    }
+}
+
+/// Serializes emitted [`HostEffect`] items into the worker JSON protocol.
+pub(crate) fn encode_host_effects(effects: &[HostEffect]) -> Vec<Value> {
+    let mut out = Vec::with_capacity(effects.len());
+    for eff in effects {
+        let encoded = match eff {
+            HostEffect::SendHttp {
+                request_id,
+                request,
+            } => {
+                let headers: Vec<Value> = request
+                    .headers
+                    .iter()
+                    .map(|h| json!({ "name": h.name, "value": h.value }))
+                    .collect();
+                let body_b64 =
+                    (!request.body.is_empty()).then(|| encode_canonical_base64(&request.body));
+                json!({
+                    "type": "sendHttp",
+                    "requestId": request_id,
+                    "method": http_method_str(request.method),
+                    "url": request.url,
+                    "headers": headers,
+                    "bodyBase64": body_b64,
+                })
+            }
+            HostEffect::ConnectWebSocket { url } => json!({
+                "type": "connectWebSocket",
+                "url": url,
+            }),
+            HostEffect::SendWebSocket { frame } => match frame {
+                WebSocketFrame::Text(text) => json!({
+                    "type": "sendWebSocket",
+                    "text": text,
+                }),
+                WebSocketFrame::Binary(bytes) => json!({
+                    "type": "sendWebSocket",
+                    "bytesBase64": encode_canonical_base64(bytes),
+                }),
+            },
+            HostEffect::CloseWebSocket { code, reason } => json!({
+                "type": "closeWebSocket",
+                "code": code,
+                "reason": reason,
+            }),
+            HostEffect::ScheduleTimer { timer_id, delay_ms } => json!({
+                "type": "scheduleTimer",
+                "timerId": timer_id,
+                "delayMs": delay_ms,
+            }),
+            HostEffect::CancelTimer { timer_id } => json!({
+                "type": "cancelTimer",
+                "timerId": timer_id,
+            }),
+            HostEffect::InvalidateSlices { slice_keys } => json!({
+                "type": "invalidateSlices",
+                "sliceKeys": slice_keys,
+            }),
+            HostEffect::ExecuteSql { .. }
+            | HostEffect::SaveFile { .. }
+            | HostEffect::ClearNativeCache { .. } => continue,
+        };
+        out.push(encoded);
+    }
+    out
+}
+
+/// Decodes an HTTP response delivered by the JS Dedicated Worker `fetch` driver.
+///
+/// # Errors
+/// Returns `("invalid_params", message)` on invalid status, headers, or body.
+pub(crate) fn decode_http_response(params: &Value) -> Result<HttpResponse, (&'static str, String)> {
+    let status_u64 = params
+        .get("status")
+        .and_then(Value::as_u64)
+        .filter(|&s| (100..=599).contains(&s))
+        .ok_or_else(|| {
+            (
+                "invalid_params",
+                "HTTP response 'status' must be an integer 100..=599".to_owned(),
+            )
+        })?;
+    let status = u16::try_from(status_u64).unwrap_or(500);
+    let mut headers = Vec::new();
+    if let Some(raw_headers) = params.get("headers") {
+        let Some(arr) = raw_headers.as_array() else {
+            return Err((
+                "invalid_params",
+                "HTTP response 'headers' must be an array".to_owned(),
+            ));
+        };
+        for item in arr {
+            let name = item
+                .get("name")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| {
+                    (
+                        "invalid_params",
+                        "HTTP header missing non-empty 'name'".to_owned(),
+                    )
+                })?;
+            let value = item
+                .get("value")
+                .and_then(Value::as_str)
+                .ok_or_else(|| ("invalid_params", "HTTP header missing 'value'".to_owned()))?;
+            headers.push(HttpHeader {
+                name: name.to_owned(),
+                value: value.to_owned(),
+            });
+        }
+    }
+    let body = match params.get("bodyBase64") {
+        None | Some(Value::Null) => Vec::new(),
+        Some(Value::String(s)) if s.is_empty() => Vec::new(),
+        Some(Value::String(b64)) => {
+            if b64.len() > MAX_SYNC_HTTP_BASE64_LEN {
+                return Err((
+                    "invalid_params",
+                    format!("HTTP response body exceeds {MAX_SYNC_HTTP_BODY_BYTES}-byte limit"),
+                ));
+            }
+            let bytes = decode_canonical_base64(b64).ok_or_else(|| {
+                (
+                    "invalid_params",
+                    "HTTP response 'bodyBase64' must be canonical base64".to_owned(),
+                )
+            })?;
+            if bytes.len() > MAX_SYNC_HTTP_BODY_BYTES {
+                return Err((
+                    "invalid_params",
+                    format!("HTTP response body exceeds {MAX_SYNC_HTTP_BODY_BYTES}-byte limit"),
+                ));
+            }
+            bytes
+        }
+        Some(_) => {
+            return Err((
+                "invalid_params",
+                "HTTP response 'bodyBase64' must be string or null".to_owned(),
+            ));
+        }
+    };
+    Ok(HttpResponse {
+        status,
+        headers,
+        body,
+    })
+}

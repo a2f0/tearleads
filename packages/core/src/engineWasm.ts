@@ -7,6 +7,7 @@ import {
   executeHostSqlJson,
 } from "./engineWasmCodec";
 import {
+  decodeBackupExportResult,
   decodeBackupInspectResult,
   decodeBackupRestoreResult,
   decodeCalendarItems,
@@ -35,10 +36,13 @@ import {
   INITIAL_ENGINE_WASM_HOST_STATE,
   invokeWasmCommandRaw,
   MAX_ENGINE_WASM_REQUEST_JSON_BYTES,
+  readWasmMemorySlice,
   resolveBlobEncryptionConfig,
   type TearleadsEngineWasmExports,
   transitionEngineWasmHostState,
+  writeWasmMemoryBuffer,
 } from "./engineWasmState";
+import { createEngineWasmSyncMethods } from "./engineWasmSyncDecoders";
 import type {
   CreateEngineWasmHostOptions,
   EngineWasmBackupExportOptions,
@@ -73,6 +77,18 @@ export {
   transitionEngineWasmHostState,
 } from "./engineWasmState";
 export type {
+  EngineWasmHostEffect,
+  EngineWasmPendingDocumentSync,
+  EngineWasmRealtimeState,
+  EngineWasmSyncConfig,
+  EngineWasmSyncHttpHeader,
+  EngineWasmSyncHttpResponse,
+  EngineWasmSyncLifecycle,
+  EngineWasmSyncLoginWsTicket,
+  EngineWasmSyncSessionInput,
+  EngineWasmSyncStatus,
+} from "./engineWasmSyncTypes";
+export type {
   CreateEngineWasmHostOptions,
   EngineWasmAttachmentInput,
   EngineWasmBackupExportCommonOptions,
@@ -94,12 +110,10 @@ export type {
   EngineWasmVersionInfo,
 } from "./engineWasmTypes";
 
-class EngineWasmHostImpl implements EngineWasmHost {
+class EngineWasmHostImpl {
   private readonly nowMs: () => number;
   private readonly fillRandom: (dest: Uint8Array) => void;
   private readonly runtimePeerSeed: string;
-  private readonly blobKey: Uint8Array;
-  private readonly blobNamespace: string;
   private hostState: EngineWasmHostState = INITIAL_ENGINE_WASM_HOST_STATE;
   private lastHostLen = 0;
   private takeWasiStderr: () => string = () => "";
@@ -117,22 +131,30 @@ class EngineWasmHostImpl implements EngineWasmHost {
     assertAllowedImports(compiled);
     this.nowMs = options.nowMs ?? (() => Date.now());
     this.fillRandom = options.fillRandomBytes ?? defaultFillRandom;
-    const blobEnc = resolveBlobEncryptionConfig(
-      options.blobEncryption,
-      this.fillRandom,
-    );
-    this.blobKey = blobEnc.key;
-    this.blobNamespace = blobEnc.namespace;
     this.runtimePeerSeed =
       options.runtimePeerSeed && options.runtimePeerSeed.length > 0
         ? options.runtimePeerSeed
         : crypto.randomUUID();
-
-    const instance = new WebAssembly.Instance(compiled, this.buildImports());
-    this.hostState = transitionEngineWasmHostState(this.hostState, {
-      exports: bindEngineExports(instance),
-      type: "INITIALIZED",
-    });
+    const blobEnc = resolveBlobEncryptionConfig(
+      options.blobEncryption,
+      this.fillRandom,
+    );
+    try {
+      const instance = new WebAssembly.Instance(compiled, this.buildImports());
+      this.hostState = transitionEngineWasmHostState(this.hostState, {
+        exports: bindEngineExports(instance),
+        type: "INITIALIZED",
+      });
+      this.callJson("installBlobKey", {
+        blobKeyBase64: encodeBase64(blobEnc.key),
+        blobNamespace: blobEnc.namespace,
+      });
+    } catch (error: unknown) {
+      this.dispose();
+      throw error;
+    } finally {
+      blobEnc.key.fill(0);
+    }
   }
 
   get state(): EngineWasmHostState {
@@ -166,12 +188,9 @@ class EngineWasmHostImpl implements EngineWasmHost {
   saveDocument(
     params: EngineWasmSaveDocumentInput,
   ): EngineWasmSaveDocumentResult {
-    const needsBlobKey =
-      params.attachments?.some((att) => att.storageKey !== undefined) === true;
     return decodeSaveDocumentResult(
       this.callJson("saveDocument", {
         ...params,
-        ...(needsBlobKey ? this.blobEncryptionParams() : {}),
         runtimePeerSeed: params.runtimePeerSeed ?? this.runtimePeerSeed,
       }),
     );
@@ -208,7 +227,6 @@ class EngineWasmHostImpl implements EngineWasmHost {
   ): { readonly byteLength: number } {
     assertBoundedPayload(bytes, "blob payload");
     const res = this.callJson("writeBlob", {
-      ...this.blobEncryptionParams(),
       dataBase64: encodeBase64(bytes),
       storageKey,
     });
@@ -216,10 +234,7 @@ class EngineWasmHostImpl implements EngineWasmHost {
   }
 
   readBlob(storageKey: string): Uint8Array | null {
-    const res = this.callJson("readBlob", {
-      ...this.blobEncryptionParams(),
-      storageKey,
-    });
+    const res = this.callJson("readBlob", { storageKey });
     const raw = optStringOrNull(res, "dataBase64", "readBlob");
     return raw === null ? null : decodeBase64(raw);
   }
@@ -227,18 +242,10 @@ class EngineWasmHostImpl implements EngineWasmHost {
   exportBackup(
     exportOpts: EngineWasmBackupExportOptions,
   ): EngineWasmBackupExportResult {
-    const raw = this.callJson("exportBackup", {
-      ...exportOpts,
-      ...this.blobEncryptionParams(),
-    });
-    return {
-      blobBytes: reqNumber(raw, "blobBytes", "exportBackup"),
-      blobCount: reqNumber(raw, "blobCount", "exportBackup"),
-      bytes: decodeBase64(reqString(raw, "archiveBase64", "exportBackup")),
-      fileName: reqString(raw, "fileName", "exportBackup"),
-      rowCount: reqNumber(raw, "rowCount", "exportBackup"),
-      tableCount: reqNumber(raw, "tableCount", "exportBackup"),
-    };
+    return decodeBackupExportResult(
+      this.callJson("exportBackup", { ...exportOpts }),
+      decodeBase64,
+    );
   }
 
   inspectBackup(
@@ -262,20 +269,27 @@ class EngineWasmHostImpl implements EngineWasmHost {
     return decodeBackupRestoreResult(
       this.callJson("restoreBackup", {
         ...restoreOpts,
-        ...this.blobEncryptionParams(),
         archiveBase64: encodeBase64(archiveBytes),
       }),
     );
   }
 
   dispose(): void {
+    if (this.hostState.status === "ready") {
+      try {
+        this.callJson("clearSession", {});
+      } catch {
+        // Best-effort clear before wiping WASM linear memory.
+      }
+    }
+    this.poisonAndDispose();
+  }
+
+  private poisonAndDispose(): void {
     this.lastHostLen = 0;
-    this.blobKey.fill(0);
     this.takeWasiStderr();
     if (this.hostState.status === "ready") {
       try {
-        // Best-effort wipe of WASM linear memory; JS string copies from prior
-        // JSON calls remain subject to JS engine GC.
         new Uint8Array(this.hostState.exports.memory.buffer).fill(0);
       } catch {
         // Best-effort zeroize if linear memory is already detached.
@@ -284,16 +298,6 @@ class EngineWasmHostImpl implements EngineWasmHost {
     this.hostState = transitionEngineWasmHostState(this.hostState, {
       type: "DISPOSE",
     });
-  }
-
-  private blobEncryptionParams(): {
-    readonly blobKeyBase64: string;
-    readonly blobNamespace: string;
-  } {
-    return {
-      blobKeyBase64: encodeBase64(this.blobKey),
-      blobNamespace: this.blobNamespace,
-    };
   }
 
   private getExports(): TearleadsEngineWasmExports {
@@ -306,28 +310,13 @@ class EngineWasmHostImpl implements EngineWasmHost {
   }
 
   private writeBufferToWasm(bytes: Uint8Array): number {
-    const exp = this.getExports();
     this.lastHostLen = bytes.byteLength;
-    if (bytes.byteLength === 0) {
-      return 0;
-    }
-    const ptr = exp.tearleads_engine_alloc(bytes.byteLength) >>> 0;
-    if (ptr === 0) {
+    try {
+      return writeWasmMemoryBuffer(this.getExports(), bytes);
+    } catch (error: unknown) {
       this.lastHostLen = 0;
-      throw new Error(
-        `tearleads-engine-wasm failed to allocate ${bytes.byteLength} host bytes`,
-      );
+      throw error;
     }
-    new Uint8Array(exp.memory.buffer, ptr, bytes.byteLength).set(bytes);
-    return ptr;
-  }
-
-  private readWasmSlice(ptr: number, len: number): Uint8Array {
-    if (ptr === 0 || len === 0) {
-      return new Uint8Array(0);
-    }
-    const exp = this.getExports();
-    return new Uint8Array(exp.memory.buffer, ptr >>> 0, len >>> 0).slice();
   }
 
   private fillRandomSlice(dstPtr: number, dstLen: number): boolean {
@@ -352,7 +341,7 @@ class EngineWasmHostImpl implements EngineWasmHost {
     reqLen: number,
     exec: (req: Uint8Array) => Uint8Array,
   ): number {
-    const req = this.readWasmSlice(reqPtr, reqLen);
+    const req = readWasmMemorySlice(this.getExports(), reqPtr, reqLen);
     let resp: Uint8Array | null = null;
     try {
       resp = exec(req);
@@ -408,7 +397,7 @@ class EngineWasmHostImpl implements EngineWasmHost {
         // Best-effort cleanup before poisoning the instance.
       }
     }
-    this.dispose();
+    this.poisonAndDispose();
     const base =
       trapError instanceof Error ? trapError.message : String(trapError);
     const msg = stderr.length > 0 ? `${base} (stderr: ${stderr})` : base;
@@ -426,14 +415,14 @@ class EngineWasmHostImpl implements EngineWasmHost {
     try {
       exp.tearleads_engine_free(ptr, len);
     } catch (freeTrap: unknown) {
-      this.dispose();
+      this.poisonAndDispose();
       const base =
         freeTrap instanceof Error ? freeTrap.message : String(freeTrap);
       throw new EngineWasmTrappedError(base, { cause: freeTrap });
     }
   }
 
-  private callJson(
+  callJson(
     method: string,
     params: Record<string, unknown>,
   ): Record<string, unknown> {
@@ -469,5 +458,32 @@ class EngineWasmHostImpl implements EngineWasmHost {
 export function createEngineWasmHost(
   options: CreateEngineWasmHostOptions,
 ): EngineWasmHost {
-  return new EngineWasmHostImpl(options);
+  const core = new EngineWasmHostImpl(options);
+  const sync = createEngineWasmSyncMethods((method, params) =>
+    core.callJson(method, params),
+  );
+  return {
+    dispose: () => core.dispose(),
+    exportBackup: (exportOpts) => core.exportBackup(exportOpts),
+    inspectBackup: (archiveBytes, password) =>
+      core.inspectBackup(archiveBytes, password),
+    listContainers: (organizationId) => core.listContainers(organizationId),
+    listDocuments: (containerId) => core.listDocuments(containerId),
+    migrateSchema: () => core.migrateSchema(),
+    queryCalendar: (startDate, endDate) =>
+      core.queryCalendar(startDate, endDate),
+    readBlob: (storageKey) => core.readBlob(storageKey),
+    readDocument: (localId) => core.readDocument(localId),
+    restoreBackup: (archiveBytes, restoreOpts) =>
+      core.restoreBackup(archiveBytes, restoreOpts),
+    saveDocument: (params) => core.saveDocument(params),
+    searchDocuments: (query, limit) => core.searchDocuments(query, limit),
+    get state() {
+      return core.state;
+    },
+    ...sync,
+    upsertContainer: (params) => core.upsertContainer(params),
+    version: () => core.version(),
+    writeBlob: (storageKey, bytes) => core.writeBlob(storageKey, bytes),
+  };
 }

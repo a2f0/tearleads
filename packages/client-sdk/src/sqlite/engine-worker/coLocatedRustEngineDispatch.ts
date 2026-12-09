@@ -3,6 +3,7 @@ import type {
   EngineWasmHost,
   EngineWasmSqliteDatabase,
 } from "@tearleads/core/engine-wasm";
+import type { CoLocatedDatabaseBackend } from "./coLocatedEngineWorker";
 import type {
   ClearableEngineBlobStore,
   CoLocatedRustEngineRequest,
@@ -10,6 +11,10 @@ import type {
   CoLocatedRustEngineResultPayload,
   CoLocatedRustEngineWorkerState,
 } from "./coLocatedRustEngineProtocol";
+import {
+  type CoLocatedRustSyncEffectRunner,
+  dispatchRustSyncCommand,
+} from "./coLocatedRustSyncRunner";
 import type { CoLocatedSqliteDatabase } from "./coLocatedStorageBridge";
 import type { CoLocatedEngineOpenOptions } from "./protocol";
 
@@ -42,6 +47,52 @@ export function createInMemoryEngineBlobStore(): ClearableEngineBlobStore {
       blobs.clear();
     },
   };
+}
+
+export async function resolveWorkerBlobStore(
+  blobsOption:
+    | EngineWasmBlobStore
+    | ((
+        options: CoLocatedEngineOpenOptions,
+      ) => Promise<EngineWasmBlobStore> | EngineWasmBlobStore)
+    | undefined,
+  openOptions: CoLocatedEngineOpenOptions,
+): Promise<{
+  readonly blobs: EngineWasmBlobStore;
+  readonly owned: ClearableEngineBlobStore | null;
+}> {
+  if (blobsOption === undefined) {
+    const created = createInMemoryEngineBlobStore();
+    return { blobs: created, owned: created };
+  }
+  if (typeof blobsOption === "function") {
+    return { blobs: await blobsOption(openOptions), owned: null };
+  }
+  return { blobs: blobsOption, owned: null };
+}
+
+export async function closeDatabaseBestEffort(
+  backend: CoLocatedDatabaseBackend,
+  db: CoLocatedSqliteDatabase,
+): Promise<void> {
+  try {
+    await backend.close(db);
+  } catch {
+    // Best-effort cleanup on dispose/failure paths.
+  }
+}
+
+export async function deleteReopenedDatabase(
+  backend: CoLocatedDatabaseBackend,
+  openOptions: CoLocatedEngineOpenOptions,
+): Promise<void> {
+  let db: CoLocatedSqliteDatabase | null = null;
+  try {
+    db = await backend.open(openOptions);
+  } catch {
+    // Fall back to deleting without an open handle if reopen fails.
+  }
+  await backend.delete(db);
 }
 
 /**
@@ -340,6 +391,7 @@ export async function purgeExternalBlobStore(params: {
 export function dispatchRustEngineCommand(
   engine: EngineWasmHost,
   request: CoLocatedRustEngineCommandRequest,
+  syncRunner?: CoLocatedRustSyncEffectRunner,
 ): CoLocatedRustEngineResultPayload {
   switch (request.method) {
     case "version":
@@ -407,5 +459,10 @@ export function dispatchRustEngineCommand(
         kind: "backupRestored",
         result: engine.restoreBackup(request.archiveBytes, request.options),
       };
+    case "syncStart":
+    case "syncNow":
+    case "syncStatus":
+    case "syncLogout":
+      return dispatchRustSyncCommand(engine, request, syncRunner);
   }
 }

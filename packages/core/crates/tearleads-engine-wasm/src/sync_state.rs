@@ -1,0 +1,180 @@
+//! Explicit closed state machine governing `WasmSyncRuntime`'s in-flight HTTP
+//! slot, reconciled wakeup timer, and WebSocket reauth gate.
+
+use tearleads_client::execution::HostEffect;
+use tearleads_client::ports::WebSocketState;
+
+use crate::sync_effects::PendingHttpOp;
+
+/// Closed state of the single in-flight HTTP request slot.
+#[derive(Debug)]
+pub(crate) enum PendingHttpState {
+    Idle,
+    InFlight(PendingHttpOp),
+}
+
+impl PendingHttpState {
+    #[must_use]
+    pub(crate) const fn is_in_flight(&self) -> bool {
+        matches!(self, Self::InFlight(_))
+    }
+
+    #[must_use]
+    pub(crate) fn request_id(&self) -> Option<u64> {
+        match self {
+            Self::Idle => None,
+            Self::InFlight(op) => Some(op.request_id()),
+        }
+    }
+}
+
+/// Closed state of the single reconciled wakeup timer slot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum WakeupTimerState {
+    Idle,
+    Armed { timer_id: u64, fire_at_ms: u64 },
+}
+
+/// Typed events transitioning [`WasmSyncDriverState`].
+pub(crate) enum DriverEvent {
+    SessionUpdated,
+    WsStateChanged(WebSocketState),
+    WsReauthRequired,
+    StartHttp(PendingHttpOp),
+    ReconcileTimer {
+        now_ms: u64,
+        desired_at_ms: Option<u64>,
+    },
+    ResetForLogout,
+}
+
+/// Explicit driver state for `WasmSyncRuntime` I/O effects.
+#[derive(Debug)]
+pub(crate) struct WasmSyncDriverState {
+    http: PendingHttpState,
+    timer: WakeupTimerState,
+    ws_state: WebSocketState,
+    ws_reauth_required: bool,
+    next_request_id: u64,
+    next_timer_id: u64,
+}
+
+impl WasmSyncDriverState {
+    #[must_use]
+    pub(crate) const fn new() -> Self {
+        Self {
+            http: PendingHttpState::Idle,
+            timer: WakeupTimerState::Idle,
+            ws_state: WebSocketState::Closed,
+            ws_reauth_required: false,
+            next_request_id: 1,
+            next_timer_id: 1,
+        }
+    }
+
+    #[must_use]
+    pub(crate) const fn is_http_in_flight(&self) -> bool {
+        self.http.is_in_flight()
+    }
+
+    #[must_use]
+    pub(crate) fn pending_http_request_id(&self) -> Option<u64> {
+        self.http.request_id()
+    }
+
+    #[must_use]
+    pub(crate) const fn ws_state(&self) -> WebSocketState {
+        self.ws_state
+    }
+
+    #[must_use]
+    pub(crate) const fn ws_reauth_required(&self) -> bool {
+        self.ws_reauth_required
+    }
+
+    pub(crate) fn alloc_request_id(&mut self) -> u64 {
+        let id = self.next_request_id;
+        self.next_request_id = self.next_request_id.saturating_add(1);
+        id
+    }
+
+    /// Pure state transition producing any timer host effects.
+    pub(crate) fn transition(&mut self, event: DriverEvent, effects: &mut Vec<HostEffect>) {
+        match event {
+            DriverEvent::SessionUpdated => {
+                self.ws_reauth_required = false;
+            }
+            DriverEvent::WsStateChanged(state) => {
+                self.ws_state = state;
+            }
+            DriverEvent::WsReauthRequired => {
+                self.ws_reauth_required = true;
+            }
+            DriverEvent::StartHttp(op) => {
+                self.http = PendingHttpState::InFlight(op);
+            }
+            DriverEvent::ReconcileTimer {
+                now_ms,
+                desired_at_ms,
+            } => self.reconcile_timer(now_ms, desired_at_ms, effects),
+            DriverEvent::ResetForLogout => {
+                self.http = PendingHttpState::Idle;
+                self.ws_reauth_required = false;
+                self.reconcile_timer(0, None, effects);
+            }
+        }
+    }
+
+    /// Consumes the matching in-flight HTTP operation (`Idle` on match).
+    pub(crate) fn take_matching_http(&mut self, request_id: u64) -> Option<PendingHttpOp> {
+        if self.http.request_id() != Some(request_id) {
+            return None;
+        }
+        match std::mem::replace(&mut self.http, PendingHttpState::Idle) {
+            PendingHttpState::Idle => None,
+            PendingHttpState::InFlight(op) => Some(op),
+        }
+    }
+
+    /// Consumes a fired timer iff its ID matches the currently armed timer.
+    pub(crate) fn consume_fired_timer(&mut self, timer_id: u64) -> bool {
+        match self.timer {
+            WakeupTimerState::Armed { timer_id: id, .. } if id == timer_id => {
+                self.timer = WakeupTimerState::Idle;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    fn reconcile_timer(
+        &mut self,
+        now_ms: u64,
+        desired_at_ms: Option<u64>,
+        effects: &mut Vec<HostEffect>,
+    ) {
+        match (self.timer, desired_at_ms) {
+            (WakeupTimerState::Idle, None) => {}
+            (WakeupTimerState::Armed { timer_id, .. }, None) => {
+                self.timer = WakeupTimerState::Idle;
+                effects.push(HostEffect::CancelTimer { timer_id });
+            }
+            (WakeupTimerState::Armed { fire_at_ms, .. }, Some(target)) if fire_at_ms == target => {}
+            (prev, Some(target)) => {
+                if let WakeupTimerState::Armed { timer_id, .. } = prev {
+                    effects.push(HostEffect::CancelTimer { timer_id });
+                }
+                let timer_id = self.next_timer_id;
+                self.next_timer_id = self.next_timer_id.saturating_add(1);
+                self.timer = WakeupTimerState::Armed {
+                    timer_id,
+                    fire_at_ms: target,
+                };
+                effects.push(HostEffect::ScheduleTimer {
+                    timer_id,
+                    delay_ms: target.saturating_sub(now_ms),
+                });
+            }
+        }
+    }
+}

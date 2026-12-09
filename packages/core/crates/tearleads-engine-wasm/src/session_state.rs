@@ -1,0 +1,115 @@
+//! Per-instance WASM session state holding the installed 32-byte blob
+//! encryption key (installed once on open and zeroized on close/dispose) and
+//! the persistent step-driven [`WasmSyncRuntime`].
+
+use serde_json::Value;
+use tearleads_core::keying::base64::decode_canonical_base64;
+use tearleads_engine::blobs::{EncryptedBlobKey, EncryptedBlobStore, PureRustBulkCrypto};
+use zeroize::{Zeroize as _, Zeroizing};
+
+use crate::commands::req_str;
+use crate::commands_backup::HostEncryptedBlobStore;
+use crate::host_bridge::{EngineHostCallbacks, HostBlobStore, HostRng};
+use crate::sync_runtime::WasmSyncRuntime;
+
+/// Blob encryption key + namespace installed once per WASM instance.
+pub struct InstalledBlobEncryption {
+    key: Zeroizing<[u8; 32]>,
+    namespace: String,
+}
+
+impl std::fmt::Debug for InstalledBlobEncryption {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("InstalledBlobEncryption")
+            .field("key", &"[REDACTED]")
+            .field("namespace", &self.namespace)
+            .finish()
+    }
+}
+
+/// Mutable per-WASM-instance state owned by `wasm_abi.rs` (single-threaded
+/// `RefCell` on `wasm32`) or by callers in native unit tests.
+#[derive(Debug, Default)]
+pub struct WasmEngineState {
+    pub(crate) blob_encryption: Option<InstalledBlobEncryption>,
+    pub(crate) sync: Option<WasmSyncRuntime>,
+}
+
+impl WasmEngineState {
+    /// Creates an empty session state with no blob key or sync runtime installed.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Installs (or replaces) the 32-byte AES-256-GCM blob key and namespace.
+    pub fn install_blob_encryption(&mut self, key: Zeroizing<[u8; 32]>, namespace: String) {
+        self.blob_encryption = Some(InstalledBlobEncryption { key, namespace });
+    }
+
+    /// Zeroizes and drops all installed secrets and live sync session state.
+    pub fn clear(&mut self) {
+        self.blob_encryption = None;
+        self.sync = None;
+    }
+
+    /// Opens an [`EncryptedBlobStore`] wrapping [`HostBlobStore`] using the
+    /// installed blob key when present, or explicit `blobKeyBase64` /
+    /// `blobNamespace` params for stateless command calls.
+    ///
+    /// # Errors
+    /// Returns `("invalid_params" | "blob_error", message)` if no valid 32-byte
+    /// key and non-empty namespace are available.
+    pub(crate) fn open_encrypted_blob_store<'a, H: EngineHostCallbacks>(
+        &self,
+        host: &'a H,
+        params: &Value,
+    ) -> Result<HostEncryptedBlobStore<'a, H>, (&'static str, String)> {
+        if let Some(ref installed) = self.blob_encryption {
+            return EncryptedBlobStore::new(
+                HostBlobStore::new(host),
+                PureRustBulkCrypto,
+                HostRng::new(host),
+                installed.namespace.clone(),
+                EncryptedBlobKey::RawKey(installed.key.clone()),
+            )
+            .map_err(|e| ("blob_error", e.to_string()));
+        }
+        let (key, namespace) = decode_blob_key_params(params)?;
+        EncryptedBlobStore::new(
+            HostBlobStore::new(host),
+            PureRustBulkCrypto,
+            HostRng::new(host),
+            namespace,
+            EncryptedBlobKey::RawKey(key),
+        )
+        .map_err(|e| ("blob_error", e.to_string()))
+    }
+}
+
+pub(crate) type DecodedBlobKey = (Zeroizing<[u8; 32]>, String);
+
+pub(crate) fn decode_blob_key_params(
+    params: &Value,
+) -> Result<DecodedBlobKey, (&'static str, String)> {
+    let key_b64 = req_str(params, "blobKeyBase64")?;
+    let namespace = req_str(params, "blobNamespace")?;
+    let mut decoded = decode_canonical_base64(key_b64).ok_or_else(|| {
+        (
+            "invalid_params",
+            "blobKeyBase64 must be canonical base64".to_owned(),
+        )
+    })?;
+    let key_arr: [u8; 32] = if let Ok(arr) = decoded.as_slice().try_into() {
+        decoded.zeroize();
+        arr
+    } else {
+        let len = decoded.len();
+        decoded.zeroize();
+        return Err((
+            "invalid_params",
+            format!("blobKeyBase64 must decode to exactly 32 bytes (got {len})"),
+        ));
+    };
+    Ok((Zeroizing::new(key_arr), namespace.to_owned()))
+}

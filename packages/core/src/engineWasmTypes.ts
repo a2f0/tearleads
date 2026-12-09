@@ -3,6 +3,12 @@ import type {
   EngineWasmSqliteDatabase,
 } from "./engineWasmCodec";
 import type { EngineWasmHostState } from "./engineWasmState";
+import type {
+  EngineWasmSyncConfig,
+  EngineWasmSyncHttpResponse,
+  EngineWasmSyncSessionInput,
+  EngineWasmSyncStatus,
+} from "./engineWasmSyncTypes";
 
 export interface EngineWasmBlobEncryption {
   /** Exact 32-byte AES-256-GCM key passed into `EncryptedBlobStore` inside WASM. */
@@ -236,5 +242,26 @@ export interface EngineWasmHost {
     archiveBytes: Uint8Array,
     options?: EngineWasmBackupRestoreOptions,
   ): EngineWasmBackupRestoreResult;
+  syncInit(config: EngineWasmSyncConfig): EngineWasmSyncStatus;
+  syncSetSession(session: EngineWasmSyncSessionInput): EngineWasmSyncStatus;
+  syncRequestCrawl(options?: {
+    readonly parentId?: string;
+    readonly containerId?: string;
+  }): EngineWasmSyncStatus;
+  syncStep(): EngineWasmSyncStatus;
+  syncDeliverHttpResponse(
+    requestId: number,
+    response: EngineWasmSyncHttpResponse,
+  ): EngineWasmSyncStatus;
+  syncDeliverHttpError(
+    requestId: number,
+    message: string,
+  ): EngineWasmSyncStatus;
+  syncOnWsOpen(): EngineWasmSyncStatus;
+  syncOnWsFrame(text: string): EngineWasmSyncStatus;
+  syncOnWsClose(code?: number): EngineWasmSyncStatus;
+  syncOnTimer(timerId: number): EngineWasmSyncStatus;
+  syncLogout(): EngineWasmSyncStatus;
+  syncStatus(): EngineWasmSyncStatus;
   dispose(): void;
 }

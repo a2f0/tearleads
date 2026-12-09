@@ -445,4 +445,50 @@ describe("coLocatedRustEngineWorker (real tearleads_engine_wasm.wasm + real ChaC
       host.dispose();
     }
   });
+
+  test("worker restoreBackup refuses unencrypted archive unless allowUnencrypted is true", async () => {
+    const wasmBytes = new Uint8Array(await readFile(ENGINE_WASM_PATH));
+    const host = createCoLocatedRustEngineWorkerHost({
+      backend: realSqliteWasmBackend,
+      wasmModule: wasmBytes,
+    });
+    try {
+      expect(
+        (
+          await host.dispatch({
+            id: 1,
+            method: "open",
+            options: TEST_OPEN_OPTIONS,
+          })
+        ).ok,
+      ).toBe(true);
+      expect((await host.dispatch({ id: 2, method: "migrateSchema" })).ok).toBe(
+        true,
+      );
+      const exported = await host.dispatch({
+        id: 3,
+        method: "exportBackup",
+        options: { allowUnencrypted: true, includeBlobs: false },
+      });
+      expect(exported.ok).toBe(true);
+      if (!exported.ok || exported.payload.kind !== "backupExported") {
+        throw new Error("expected backupExported");
+      }
+      const refused = await host.dispatch({
+        archiveBytes: exported.payload.result.bytes,
+        id: 4,
+        method: "restoreBackup",
+      });
+      expect(refused.ok).toBe(false);
+      const allowed = await host.dispatch({
+        archiveBytes: exported.payload.result.bytes,
+        id: 5,
+        method: "restoreBackup",
+        options: { allowUnencrypted: true },
+      });
+      expect(allowed.ok).toBe(true);
+    } finally {
+      host.dispose();
+    }
+  });
 });

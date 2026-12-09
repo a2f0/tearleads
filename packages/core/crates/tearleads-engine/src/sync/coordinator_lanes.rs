@@ -306,6 +306,15 @@ impl SyncLaneScheduler {
         select_coordinator_lane(&inputs, now_ms as f64, self.disposed).has_runnable_work
     }
 
+    /// Returns the earliest backoff/timer wake-up timestamp across queued lanes, if any.
+    #[must_use]
+    pub fn next_wakeup_ms(&self) -> Option<u64> {
+        self.lanes
+            .values()
+            .filter_map(|lane| lane.backoff_until_ms)
+            .min()
+    }
+
     /// Returns the number of lanes currently occupying an active worker slot.
     #[must_use]
     pub fn active_worker_count(&self) -> usize {

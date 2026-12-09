@@ -413,4 +413,52 @@ describe("tearleads-engine-wasm (co-located worker WASM runtime)", () => {
       db.close();
     }
   });
+
+  test("rejects invalid blobEncryption key length and exposes step-driven sync methods", async () => {
+    const db = new Database(":memory:", { safeIntegers: true });
+    try {
+      const wasmBytes = await readFile(ENGINE_WASM_PATH);
+      expect(() =>
+        createEngineWasmHost({
+          blobEncryption: { key: new Uint8Array(12), namespace: "ns" },
+          blobs: createMemoryBlobStore(),
+          database: createBunSqliteAdapter(db),
+          wasmModule: wasmBytes,
+        }),
+      ).toThrow(/32-byte/i);
+
+      const host = createEngineWasmHost({
+        blobs: createMemoryBlobStore(),
+        database: createBunSqliteAdapter(db),
+        nowMs: () => 1_750_000_000_000,
+        wasmModule: wasmBytes,
+      });
+      try {
+        host.migrateSchema();
+        const init = host.syncInit({
+          apiOrigin: "https://api.example.test",
+          deviceId: "dev-1",
+          userId: "user-1",
+        });
+        expect(init.lifecycle).toBe("active");
+        expect(init.authenticated).toBe(false);
+        const set = host.syncSetSession({
+          issuedAtMs: 1_750_000_000_000,
+          token: "tok",
+          userId: "user-1",
+        });
+        expect(set.lifecycle).toBe("active");
+        expect(set.authenticated).toBe(true);
+        host.syncRequestCrawl();
+        const stepped = host.syncStep();
+        expect(stepped.effects.some((e) => e.type === "sendHttp")).toBe(true);
+        const loggedOut = host.syncLogout();
+        expect(loggedOut.lifecycle).toBe("logged_out");
+      } finally {
+        host.dispose();
+      }
+    } finally {
+      db.close();
+    }
+  });
 });

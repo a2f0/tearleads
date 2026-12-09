@@ -9,15 +9,14 @@ use tearleads_engine::backup::pipeline::{export_local_backup, restore_local_back
 use tearleads_engine::backup::{
     BackupSourceMetadata, ExportLocalBackupOptions, RestoreLocalBackupOptions,
 };
-use tearleads_engine::blobs::{
-    BlobStorePort, EncryptedBlobKey, EncryptedBlobStore, PureRustBulkCrypto,
-};
-use zeroize::{Zeroize as _, Zeroizing};
+use tearleads_engine::blobs::{BlobStorePort, EncryptedBlobStore, PureRustBulkCrypto};
+use zeroize::Zeroize as _;
 
 use crate::commands::{opt_str, req_str};
 use crate::host_bridge::{
     EngineHostCallbacks, FixedClock, HostBlobStore, HostRng, HostStoragePort, format_epoch_ms_iso,
 };
+use crate::session_state::WasmEngineState;
 
 /// Upper bound on backup archive size accepted or emitted through
 /// `tearleads-engine-wasm` (matches `tearleads-cli`: 256 MiB).
@@ -95,47 +94,15 @@ fn parse_optional_kdf_iterations(params: &Value) -> Result<Option<u32>, (&'stati
 pub(crate) type HostEncryptedBlobStore<'a, H> =
     EncryptedBlobStore<HostBlobStore<'a, H>, PureRustBulkCrypto, HostRng<'a, H>>;
 
-pub(crate) fn open_encrypted_blob_store<'a, H: EngineHostCallbacks>(
-    host: &'a H,
-    params: &Value,
-) -> Result<HostEncryptedBlobStore<'a, H>, (&'static str, String)> {
-    let key_b64 = req_str(params, "blobKeyBase64")?;
-    let namespace = req_str(params, "blobNamespace")?;
-    let mut decoded = decode_canonical_base64(key_b64).ok_or_else(|| {
-        (
-            "invalid_params",
-            "blobKeyBase64 must be canonical base64".to_owned(),
-        )
-    })?;
-    let key_arr: [u8; 32] = if let Ok(arr) = decoded.as_slice().try_into() {
-        decoded.zeroize();
-        arr
-    } else {
-        let len = decoded.len();
-        decoded.zeroize();
-        return Err((
-            "invalid_params",
-            format!("blobKeyBase64 must decode to exactly 32 bytes (got {len})"),
-        ));
-    };
-    EncryptedBlobStore::new(
-        HostBlobStore::new(host),
-        PureRustBulkCrypto,
-        HostRng::new(host),
-        namespace,
-        EncryptedBlobKey::RawKey(Zeroizing::new(key_arr)),
-    )
-    .map_err(|e| ("blob_error", e.to_string()))
-}
-
 pub(crate) fn cmd_write_blob<H: EngineHostCallbacks>(
     host: &H,
+    state: &WasmEngineState,
     params: &Value,
 ) -> Result<Value, (&'static str, String)> {
     let storage_key = req_str(params, "storageKey")?;
     let mut bytes = decode_bounded_base64(params, "dataBase64", "blob payload")?;
     let byte_length = bytes.len();
-    let mut blobs = open_encrypted_blob_store(host, params)?;
+    let mut blobs = state.open_encrypted_blob_store(host, params)?;
     let res = blobs.write_blob(storage_key, &bytes);
     bytes.zeroize();
     res.map_err(|e| ("blob_error", e.to_string()))?;
@@ -147,10 +114,11 @@ pub(crate) fn cmd_write_blob<H: EngineHostCallbacks>(
 
 pub(crate) fn cmd_read_blob<H: EngineHostCallbacks>(
     host: &H,
+    state: &WasmEngineState,
     params: &Value,
 ) -> Result<Value, (&'static str, String)> {
     let storage_key = req_str(params, "storageKey")?;
-    let mut blobs = open_encrypted_blob_store(host, params)?;
+    let mut blobs = state.open_encrypted_blob_store(host, params)?;
     let maybe_bytes = blobs
         .read_blob(storage_key)
         .map_err(|e| ("blob_error", e.to_string()))?;
@@ -180,6 +148,7 @@ pub(crate) fn cmd_read_blob<H: EngineHostCallbacks>(
 
 pub(crate) fn cmd_export_backup<H: EngineHostCallbacks>(
     host: &H,
+    state: &WasmEngineState,
     params: &Value,
 ) -> Result<Value, (&'static str, String)> {
     let password = match params.get("password") {
@@ -209,7 +178,7 @@ pub(crate) fn cmd_export_backup<H: EngineHostCallbacks>(
     let user_agent = opt_str(params, "userAgent")?.map(str::to_owned);
 
     let mut storage = HostStoragePort::new(host);
-    let mut blobs = open_encrypted_blob_store(host, params)?;
+    let mut blobs = state.open_encrypted_blob_store(host, params)?;
     let mut rng = HostRng::new(host);
     let crypto = PureRustBulkCrypto;
     let now_iso = format_epoch_ms_iso(host.now_ms());
@@ -276,6 +245,7 @@ pub(crate) fn cmd_inspect_backup(params: &Value) -> Result<Value, (&'static str,
 
 pub(crate) fn cmd_restore_backup<H: EngineHostCallbacks>(
     host: &H,
+    state: &WasmEngineState,
     params: &Value,
 ) -> Result<Value, (&'static str, String)> {
     let mut archive_bytes = decode_bounded_base64(params, "archiveBase64", "backup archive")?;
@@ -303,7 +273,7 @@ pub(crate) fn cmd_restore_backup<H: EngineHostCallbacks>(
     }
 
     let mut storage = HostStoragePort::new(host);
-    let mut blobs = match open_encrypted_blob_store(host, params) {
+    let mut blobs = match state.open_encrypted_blob_store(host, params) {
         Ok(store) => store,
         Err(err) => {
             archive_bytes.zeroize();

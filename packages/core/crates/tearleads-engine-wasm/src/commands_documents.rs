@@ -33,6 +33,7 @@ use crate::commands_doc_mutations::{
     parse_attachment_projections, verify_attachment_blobs,
 };
 use crate::host_bridge::{EngineHostCallbacks, HostRng, HostStoragePort, format_epoch_ms_iso};
+use crate::session_state::WasmEngineState;
 
 /// Derives the CRDT peer ID using the exact `recordPeerSeed` JSON array layout
 /// from `packages/client-sdk/src/data/sync/crdtPeerSeed.ts`:
@@ -84,6 +85,7 @@ fn load_or_init_document<H: EngineHostCallbacks>(
 
 pub(crate) fn cmd_save_document<H: EngineHostCallbacks>(
     host: &H,
+    state: &WasmEngineState,
     params: &Value,
 ) -> Result<Value, (&'static str, String)> {
     let local_id = req_str(params, "localId")?;
@@ -136,7 +138,7 @@ pub(crate) fn cmd_save_document<H: EngineHostCallbacks>(
 
     let doc_record = build_doc_record(local_id, params, existing.as_ref(), &end_vv_b64, &now_iso)?;
     let attachments_meta = parse_attachment_projections(local_id, params, &now_iso)?;
-    verify_attachment_blobs(host, params, &attachments_meta)?;
+    verify_attachment_blobs(host, state, params, &attachments_meta)?;
     let history_update = build_queued_history_update(
         local_id,
         &update_id,
