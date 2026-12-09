@@ -148,7 +148,8 @@ fn resumable_multipart_upload_and_409_access_stale_reuses_stage_without_reupload
     let payload = b"resumable attachment bytes for 409 stage reuse test";
     let mut store = MemoryBlobStore::new();
     store.write_blob("blob/local-1", payload).unwrap();
-    let pending = make_pending("loc-1", "slot-1", "blob/local-1", payload, None);
+    let mut pending = make_pending("loc-1", "slot-1", "blob/local-1", payload, None);
+    pending.byte_length = 1; // Deliberately stale metadata; projection must record actual plaintext len.
     upsert_pending_attachment(&mut db, &pending).unwrap();
 
     let mut http = UploadStaleHttp {
@@ -218,6 +219,10 @@ fn resumable_multipart_upload_and_409_access_stale_reuses_stage_without_reupload
     assert_eq!(
         projections[0].blob_id.as_deref(),
         Some(ack.blob_id.as_str())
+    );
+    assert_eq!(
+        projections[0].byte_length,
+        i64::try_from(payload.len()).unwrap()
     );
 }
 

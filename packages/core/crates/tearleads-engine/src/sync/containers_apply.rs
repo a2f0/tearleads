@@ -419,8 +419,8 @@ pub(super) fn apply_document_lane_page<S: StoragePort + ?Sized>(
         // Document-lane unlink tombstones carry `{ containerId, documentId, updatedAt }`
         // with no `accessEpoch` and are commit-ordered on the requested container lane.
         // Skip any tombstone not strictly newer than a live relink item for the same
-        // document on this page so a relink is never undone by an earlier or same-instant
-        // unlink (normalizing ISO-8601 UTC timestamps across `.000Z` vs `Z` precision).
+        // document on this page (exact parity with `documentDiscoveryInputs.ts`, which
+        // keeps the live item on equal timestamp, normalizing ISO-8601 UTC precision).
         for tomb in tombstones {
             if item_updated_at_by_id
                 .get(tomb.document_id.as_str())

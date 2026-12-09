@@ -204,6 +204,7 @@ where
                 storage,
                 &input.pending,
                 &plan.blob_id,
+                plan.plaintext_byte_length,
                 &plaintext_sha256,
                 input.now_iso,
             )?;
@@ -300,6 +301,7 @@ where
                     storage,
                     &input.pending,
                     &plan.blob_id,
+                    plan.plaintext_byte_length,
                     plaintext_sha256,
                     input.now_iso,
                 )?;
@@ -338,6 +340,7 @@ fn persist_bound_attachment<S: StoragePort + ?Sized>(
     storage: &mut S,
     pending: &PendingAttachmentRecord,
     blob_id: &str,
+    plaintext_byte_length: u64,
     plaintext_sha256: &str,
     now_iso: &str,
 ) -> Result<(), SyncError> {
@@ -349,7 +352,7 @@ fn persist_bound_attachment<S: StoragePort + ?Sized>(
             blob_id: Some(blob_id.to_owned()),
             storage_key: pending.storage_key.clone(),
             mime_type: pending.mime_type.clone(),
-            byte_length: pending.byte_length,
+            byte_length: i64::try_from(plaintext_byte_length).unwrap_or(i64::MAX),
             content_sha256: plaintext_sha256.to_owned(),
             updated_at: now_iso.to_owned(),
             detached_at: None,

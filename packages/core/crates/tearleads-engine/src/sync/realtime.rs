@@ -14,16 +14,16 @@ use tearleads_client::sync::catchup::{CatchUpEvent, CatchUpState, transition_cat
 use super::SyncError;
 use super::http::SyncHttpClient;
 use super::realtime_interest::{
-    ContainerDeclKind, PendingDeclarations, apply_server_hint_message, encode_container_decl,
-    encode_org_decl, reconnect_backoff_delay_ms,
+    ContainerDeclKind, PendingDeclarations, apply_server_hint_message, compute_interest_diff,
+    encode_container_decl, encode_org_decl, parse_ws_text_frame, reconnect_backoff_delay_ms,
+    state_pending_attempts, state_pending_connect_attempt,
 };
 pub use super::realtime_interest::{
     InterestContainerNode, RealtimeConnectionState, RealtimeEffects, RealtimeOutcomeKind,
     select_declared_root_ids,
 };
 use super::ws_codec::{
-    MAX_WS_KNOWN_CONTAINERS, WsServerMessage, build_events_ws_url, parse_ws_server_message,
-    resolve_ws_ticket,
+    MAX_WS_KNOWN_CONTAINERS, WsServerMessage, build_events_ws_url, resolve_ws_ticket,
 };
 
 /// Stateful realtime WebSocket controller driving ticket auth, prioritized
@@ -117,14 +117,7 @@ impl RealtimeController {
     /// Active in-flight connect attempt ID while `Connecting`/`AwaitingTree`/`DeclaringInitial`.
     #[must_use]
     pub const fn pending_connect_attempt(&self) -> Option<u64> {
-        match self.state {
-            RealtimeConnectionState::Connecting { attempt, .. }
-            | RealtimeConnectionState::AwaitingTree { attempt, .. }
-            | RealtimeConnectionState::DeclaringInitial { attempt, .. } => Some(attempt),
-            RealtimeConnectionState::Disconnected { .. }
-            | RealtimeConnectionState::Acknowledged { .. }
-            | RealtimeConnectionState::Closed => None,
-        }
+        state_pending_connect_attempt(&self.state)
     }
 
     /// Connects to `/events?ticket=...` if currently `Disconnected` and
@@ -160,7 +153,13 @@ impl RealtimeController {
                 return Err(err);
             }
         };
-        let url = build_events_ws_url(client.api_origin(), &ticket)?;
+        let url = match build_events_ws_url(client.api_origin(), &ticket) {
+            Ok(u) => u,
+            Err(err) => {
+                self.schedule_reconnect_backoff(now_ms, attempts);
+                return Err(err);
+            }
+        };
         if let Err(err) = ws.connect(&url) {
             self.schedule_reconnect_backoff(now_ms, attempts);
             return Err(SyncError::Port(err));
@@ -236,15 +235,7 @@ impl RealtimeController {
                 };
             }
             RealtimeConnectionState::Acknowledged { .. } => {
-                let removed: Vec<String> = self
-                    .declared_containers
-                    .difference(&current)
-                    .cloned()
-                    .collect();
-                let added: Vec<String> = current
-                    .difference(&self.declared_containers)
-                    .cloned()
-                    .collect();
+                let (removed, added) = compute_interest_diff(&self.declared_containers, &current);
                 if !removed.is_empty() {
                     let _ = self.send_container_decl(ws, ContainerDeclKind::Remove, &removed)?;
                 }
@@ -288,16 +279,51 @@ impl RealtimeController {
         nodes: &[InterestContainerNode],
         tree_ready: bool,
     ) -> Result<RealtimeEffects, SyncError> {
+        self.on_ws_frame_with_nodes(ws, frame, tree_ready, || Ok(nodes.to_vec()))
+    }
+
+    /// Processes one incoming WebSocket frame, loading container interest nodes lazily
+    /// via `load_nodes` only when an acknowledgement triggers an immediate re-sync.
+    ///
+    /// # Errors
+    /// Returns [`SyncError`] if `load_nodes` or a triggered re-declaration write fails.
+    pub fn on_ws_frame_with_nodes<W, F>(
+        &mut self,
+        ws: &mut W,
+        frame: &WebSocketFrame,
+        tree_ready: bool,
+        load_nodes: F,
+    ) -> Result<RealtimeEffects, SyncError>
+    where
+        W: WebSocketPort + ?Sized,
+        F: FnOnce() -> Result<Vec<InterestContainerNode>, SyncError>,
+    {
         let mut effects = RealtimeEffects::default();
-        let WebSocketFrame::Text(text) = frame else {
+        let Some(msg) = parse_ws_text_frame(frame) else {
             effects.outcome = RealtimeOutcomeKind::DroppedMalformed;
             return Ok(effects);
         };
-        let Ok(msg) = parse_ws_server_message(text) else {
-            effects.outcome = RealtimeOutcomeKind::DroppedMalformed;
-            return Ok(effects);
-        };
-        self.route_server_message(ws, msg, nodes, tree_ready, &mut effects)?;
+        match msg {
+            WsServerMessage::KnownContainersAck {
+                container_ids,
+                declaration_id,
+            } => self.handle_containers_ack(
+                ws,
+                &declaration_id,
+                &container_ids,
+                tree_ready,
+                load_nodes,
+                &mut effects,
+            )?,
+            WsServerMessage::ResyncRequired { container_ids } => {
+                for cid in container_ids {
+                    self.declared_containers.remove(&cid);
+                    self.pending_acks.invalidate(&cid);
+                    effects.reconcile_container_ids.insert(cid);
+                }
+            }
+            other => apply_server_hint_message(other, &mut effects),
+        }
         Ok(effects)
     }
 
@@ -308,13 +334,7 @@ impl RealtimeController {
         if matches!(self.state, RealtimeConnectionState::Closed) {
             return effects;
         }
-        let prev_attempts = match self.state {
-            RealtimeConnectionState::Disconnected { attempts, .. }
-            | RealtimeConnectionState::Connecting { attempts, .. }
-            | RealtimeConnectionState::AwaitingTree { attempts, .. }
-            | RealtimeConnectionState::DeclaringInitial { attempts, .. } => attempts,
-            RealtimeConnectionState::Acknowledged { .. } | RealtimeConnectionState::Closed => 0,
-        };
+        let prev_attempts = state_pending_attempts(&self.state);
         if matches!(code, Some(1008 | 1013)) {
             effects.outcome = RealtimeOutcomeKind::NeedsSessionReauth;
         }
@@ -383,47 +403,19 @@ impl RealtimeController {
         self.reconnect_refresh = t.next;
     }
 
-    fn route_server_message<W: WebSocketPort + ?Sized>(
-        &mut self,
-        ws: &mut W,
-        msg: WsServerMessage,
-        nodes: &[InterestContainerNode],
-        tree_ready: bool,
-        effects: &mut RealtimeEffects,
-    ) -> Result<(), SyncError> {
-        match msg {
-            WsServerMessage::KnownContainersAck {
-                container_ids,
-                declaration_id,
-            } => self.handle_containers_ack(
-                ws,
-                &declaration_id,
-                &container_ids,
-                nodes,
-                tree_ready,
-                effects,
-            )?,
-            WsServerMessage::ResyncRequired { container_ids } => {
-                for cid in container_ids {
-                    self.declared_containers.remove(&cid);
-                    self.pending_acks.invalidate(&cid);
-                    effects.reconcile_container_ids.insert(cid);
-                }
-            }
-            other => apply_server_hint_message(other, effects),
-        }
-        Ok(())
-    }
-
-    fn handle_containers_ack<W: WebSocketPort + ?Sized>(
+    fn handle_containers_ack<W, F>(
         &mut self,
         ws: &mut W,
         declaration_id: &str,
         accepted_ids: &[String],
-        nodes: &[InterestContainerNode],
         tree_ready: bool,
+        load_nodes: F,
         effects: &mut RealtimeEffects,
-    ) -> Result<(), SyncError> {
+    ) -> Result<(), SyncError>
+    where
+        W: WebSocketPort + ?Sized,
+        F: FnOnce() -> Result<Vec<InterestContainerNode>, SyncError>,
+    {
         let (processed, retry) = self.pending_acks.apply_ack(
             declaration_id,
             accepted_ids,
@@ -457,7 +449,8 @@ impl RealtimeController {
             effects.crawl_root_lane = true;
         }
         if retry || self.sync_requested_while_pending {
-            self.sync_interest(ws, nodes, tree_ready)?;
+            let nodes = load_nodes()?;
+            self.sync_interest(ws, &nodes, tree_ready)?;
         }
         Ok(())
     }

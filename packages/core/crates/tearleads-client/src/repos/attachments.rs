@@ -330,7 +330,9 @@ pub fn delete_pending_attachment<S: StoragePort + ?Sized>(
 }
 
 /// Atomically upserts the bound attachment blob projection and deletes the
-/// corresponding pending upload row inside one SQLite savepoint.
+/// corresponding pending upload row inside one SQLite savepoint, only when the
+/// pending row still matches the uploaded `blob_id` or `content_sha256` (so a
+/// concurrent slot replacement written during upload is preserved).
 ///
 /// # Errors
 /// Returns [`RepoError::Storage`] or [`RepoError::Schema`].
@@ -340,7 +342,21 @@ pub fn commit_bound_attachment_projection<S: StoragePort + ?Sized>(
 ) -> Result<(), RepoError> {
     run_in_savepoint(storage, "commit_bound_attachment", |tx| {
         upsert_attachment_blob_projection(tx, record)?;
-        let _ = delete_pending_attachment(tx, &record.local_id, &record.slot_id)?;
+        let _ = exec_sql(
+            tx,
+            r#"DELETE FROM "document_pending_attachments"
+               WHERE local_id = ?1 AND slot_id = ?2
+                 AND (
+                   (?3 IS NOT NULL AND upload_blob_id = ?3)
+                   OR content_sha256 = ?4
+                 )"#,
+            vec![
+                SqlValue::Text(record.local_id.clone()),
+                SqlValue::Text(record.slot_id.clone()),
+                opt_text_bind(record.blob_id.as_deref()),
+                SqlValue::Text(record.content_sha256.clone()),
+            ],
+        )?;
         Ok(())
     })
 }

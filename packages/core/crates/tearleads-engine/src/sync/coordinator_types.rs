@@ -15,6 +15,15 @@ use super::http::SyncHttpClient;
 use super::projections_wire::HeldProjectionCitations;
 use super::realtime_interest::InterestContainerNode;
 
+/// Closed lifecycle state of one [`super::coordinator::SyncEngine`] instance.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SyncEngineLifecycle {
+    /// Engine is active and may authenticate, process realtime frames, and execute lanes.
+    Active,
+    /// Engine has been logged out and disposed; construct a fresh engine for a new session.
+    LoggedOut,
+}
+
 /// Immutable configuration for one [`super::coordinator::SyncEngine`] instance.
 #[derive(Debug, Clone)]
 pub struct SyncEngineConfig {

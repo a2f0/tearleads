@@ -5,11 +5,13 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use tearleads_client::ports::WebSocketFrame;
 use tearleads_client::subsystems::containers::{RECONNECT_FIRST_DELAY_MS, RECONNECT_MAX_RETRY_MS};
 
 use super::SyncError;
 use super::ws_codec::{
     DocumentMutationHintKind, MAX_WS_KNOWN_CONTAINERS, WsClientDeclaration, WsServerMessage,
+    parse_ws_server_message,
 };
 
 /// Minimal container tree node view needed for prioritized WS root declaration.
@@ -232,6 +234,43 @@ pub fn select_declared_root_ids(nodes: &[InterestContainerNode]) -> BTreeSet<Str
         }
     }
     selected
+}
+
+pub(super) const fn state_pending_connect_attempt(state: &RealtimeConnectionState) -> Option<u64> {
+    match *state {
+        RealtimeConnectionState::Connecting { attempt, .. }
+        | RealtimeConnectionState::AwaitingTree { attempt, .. }
+        | RealtimeConnectionState::DeclaringInitial { attempt, .. } => Some(attempt),
+        RealtimeConnectionState::Disconnected { .. }
+        | RealtimeConnectionState::Acknowledged { .. }
+        | RealtimeConnectionState::Closed => None,
+    }
+}
+
+pub(super) const fn state_pending_attempts(state: &RealtimeConnectionState) -> u32 {
+    match *state {
+        RealtimeConnectionState::Disconnected { attempts, .. }
+        | RealtimeConnectionState::Connecting { attempts, .. }
+        | RealtimeConnectionState::AwaitingTree { attempts, .. }
+        | RealtimeConnectionState::DeclaringInitial { attempts, .. } => attempts,
+        RealtimeConnectionState::Acknowledged { .. } | RealtimeConnectionState::Closed => 0,
+    }
+}
+
+pub(super) fn compute_interest_diff(
+    declared: &BTreeSet<String>,
+    current: &BTreeSet<String>,
+) -> (Vec<String>, Vec<String>) {
+    let removed = declared.difference(current).cloned().collect();
+    let added = current.difference(declared).cloned().collect();
+    (removed, added)
+}
+
+pub(super) fn parse_ws_text_frame(frame: &WebSocketFrame) -> Option<WsServerMessage> {
+    let WebSocketFrame::Text(text) = frame else {
+        return None;
+    };
+    parse_ws_server_message(text).ok()
 }
 
 pub(super) fn reconnect_backoff_delay_ms(prev_attempts: u32) -> u64 {

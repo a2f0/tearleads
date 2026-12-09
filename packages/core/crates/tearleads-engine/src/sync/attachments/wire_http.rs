@@ -271,6 +271,11 @@ pub fn list_document_attachments<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
 /// (unauthenticated for `signed-url`, authenticated `/blobs/{blobId}/bytes` for `api`),
 /// enforcing `max_encrypted_bytes`, exact `byteLength`, and SHA-256.
 ///
+/// Note: [`HttpPort`] currently returns buffered `Vec<u8>` bodies, so
+/// `max_encrypted_bytes` is checked against the descriptor metadata before
+/// downloading and again against the received payload; mid-stream transfer
+/// cancellation pairs with Stage 4B's streaming `HttpPort`.
+///
 /// # Errors
 /// Returns [`SyncError`] on HTTP failure, size cap exceeded, or length/SHA-256 mismatch.
 pub fn download_encrypted_blob_bytes<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(

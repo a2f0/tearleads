@@ -6,10 +6,8 @@ use serde_json::{Value, json};
 use tearleads_client::ports::{
     BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort, WebSocketFrame,
 };
-use tearleads_client::repos::containers::{ContainerRecord, upsert_container};
 use tearleads_client::repos::documents::{
-    DocumentRecord, DocumentSyncFailure, list_document_container_links,
-    replace_document_container_links, upsert_document,
+    list_document_container_links, replace_document_container_links,
 };
 use tearleads_client::repos::history::list_history_tail_updates;
 use tearleads_client::repos::watermarks::{
@@ -19,16 +17,19 @@ use tearleads_client::sync::attention::SyncRefusalCode;
 
 use crate::blobs::{BlobStorePort, MemoryBlobStore, PureRustBulkCrypto};
 use crate::sync::SyncError;
+use crate::sync::auth::AuthenticateOptions;
 use crate::sync::containers::crawl_container_document_lane;
 use crate::sync::coordinator::{
     ContainerRestorationVerification, SyncEngine, SyncEngineConfig, SyncEngineDeps,
-    SyncLaneExecutor,
+    SyncEngineLifecycle, SyncLaneExecutor,
 };
 use crate::sync::http::{LoginWsTicket, SessionContext, SyncHttpClient};
 use crate::sync::projections_wire::HeldProjectionCitations;
 use crate::sync_realtime_tests::MockWs;
 use crate::sync_transport_tests::{ScriptedHttp, authed_client, json_resp};
-use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
+use crate::test_support::{
+    FixedClock, TempTestDir, TestRng, open_chacha_db, seed_container, seed_document_stub,
+};
 
 struct RecordingExecutor {
     synced_docs: Vec<String>,
@@ -87,34 +88,6 @@ where
     }
 }
 
-fn seed_container(
-    db: &mut impl StoragePort,
-    id: &str,
-    org_id: &str,
-    parent_id: Option<&str>,
-    root_lane_member: bool,
-) {
-    upsert_container(
-        db,
-        &ContainerRecord {
-            id: id.to_owned(),
-            organization_id: org_id.to_owned(),
-            parent_id: parent_id.map(str::to_owned),
-            system_slot: None,
-            metadata_document_id: Some(format!("meta-{id}")),
-            effective_access_level: "admin".to_owned(),
-            display_name: Some(id.to_owned()),
-            icon: None,
-            root_lane_member,
-            local_created_at: "2026-04-01T00:00:00Z".to_owned(),
-            local_updated_at: "2026-04-01T00:00:00Z".to_owned(),
-            server_created_at: Some("2026-04-01T00:00:00Z".to_owned()),
-            server_updated_at: Some("2026-04-01T00:00:00Z".to_owned()),
-        },
-    )
-    .unwrap();
-}
-
 #[test]
 #[allow(clippy::too_many_lines)]
 fn coordinator_enforces_structural_barrier_local_backoff_fail_closed_pauses_and_eviction() {
@@ -143,29 +116,7 @@ fn coordinator_enforces_structural_barrier_local_backoff_fail_closed_pauses_and_
         .unwrap();
     replace_document_container_links(&mut db, "doc-p", &["ctr-paused"], "2026-04-01T00:00:00Z")
         .unwrap();
-    upsert_document(
-        &mut db,
-        &DocumentRecord {
-            app_kind: "notes".to_owned(),
-            local_id: "loc-a".to_owned(),
-            document_id: Some("doc-a".to_owned()),
-            access_epoch: 1,
-            access_state_hash: None,
-            effective_access_level: "write".to_owned(),
-            last_commit_lsn: None,
-            pending_base_version: None,
-            pull_continuation: None,
-            peer_salt: None,
-            committed_version: None,
-            recovery_generation: 0,
-            recovery_document_id: None,
-            snapshot_end_version: String::new(),
-            restored_from_backup: false,
-            sync_failure: DocumentSyncFailure::None,
-            updated_at: "2026-04-01T00:00:00Z".to_owned(),
-        },
-    )
-    .unwrap();
+    seed_document_stub(&mut db, "notes", "loc-a", "doc-a");
 
     let mut engine = SyncEngine::new(SyncEngineConfig {
         api_origin: "https://api.tearleads.test".to_owned(),
@@ -417,5 +368,119 @@ fn document_lane_tombstone_compares_iso8601_instants_not_lexicographic_strings()
     assert_eq!(
         list_document_container_links(&mut db, "doc-iso-1").unwrap(),
         vec!["ctr-iso"]
+    );
+}
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn coordinator_authenticate_pins_actor_and_logout_enters_terminal_logged_out_state() {
+    let dir = TempTestDir::new("sync-coord-auth-logout");
+    let mut db = open_chacha_db(&dir, "coord.db", 0x63);
+    let clock = FixedClock(100_000);
+    let mut rng = TestRng(0x64);
+    let fx = crate::test_support::AttachmentTestFixture::new(&mut rng);
+    let crypto = PureRustBulkCrypto;
+    let mut blob_store = MemoryBlobStore::new();
+    let mut ws = MockWs::new();
+    let mut exec = RecordingExecutor {
+        synced_docs: Vec::new(),
+        synced_attachments: Vec::new(),
+        fail_doc_id: None,
+    };
+    let mut engine = SyncEngine::new(SyncEngineConfig {
+        api_origin: "https://api.tearleads.test".to_owned(),
+        app_kind: "notes".to_owned(),
+        user_id: "user-expected".to_owned(),
+        device_id: "dev-1".to_owned(),
+    });
+    assert_eq!(engine.lifecycle(), SyncEngineLifecycle::Active);
+
+    // 1. Mismatched options.user_id fails BEFORE any HTTP call.
+    let mut http = ScriptedHttp::new(vec![
+        json_resp(200, &json!({ "challenge": "a".repeat(64) })),
+        json_resp(
+            200,
+            &json!({ "authenticated": true, "token": "tok-rogue", "userId": "user-rogue" }),
+        ),
+        json_resp(200, &json!({ "ok": true })),
+        json_resp(200, &json!({ "challenge": "b".repeat(64) })),
+        json_resp(
+            200,
+            &json!({ "authenticated": true, "token": "tok-good", "userId": "user-expected" }),
+        ),
+        json_resp(200, &json!({ "ok": true })),
+    ]);
+    let mut deps = SyncEngineDeps {
+        storage: &mut db,
+        http: &mut http,
+        ws: &mut ws,
+        blob_store: &mut blob_store,
+        crypto: &crypto,
+        clock: &clock,
+        rng: &mut rng,
+    };
+    let wrong_opt = engine
+        .authenticate(
+            &mut deps,
+            &fx.dsa_pk,
+            &fx.dsa_sk,
+            &AuthenticateOptions {
+                user_id: Some("user-other"),
+                ..AuthenticateOptions::default()
+            },
+        )
+        .unwrap_err();
+    assert!(matches!(wrong_opt, SyncError::SessionActorChanged { .. }));
+    assert_eq!(deps.http.seen.len(), 0);
+
+    // 2. options.user_id == None still pins config.user_id against a mismatched /auth/verify!
+    let wrong_srv = engine
+        .authenticate(
+            &mut deps,
+            &fx.dsa_pk,
+            &fx.dsa_sk,
+            &AuthenticateOptions::default(),
+        )
+        .unwrap_err();
+    assert!(matches!(wrong_srv, SyncError::SessionActorChanged { .. }));
+    assert!(engine.session().is_none());
+
+    // 3. Matching user_id succeeds, then logout transitions permanently to LoggedOut.
+    let authed = engine
+        .authenticate(
+            &mut deps,
+            &fx.dsa_pk,
+            &fx.dsa_sk,
+            &AuthenticateOptions::default(),
+        )
+        .unwrap();
+    assert_eq!(authed.session.user_id, "user-expected");
+    engine.logout(&mut deps).unwrap();
+    assert_eq!(engine.lifecycle(), SyncEngineLifecycle::LoggedOut);
+    assert!(engine.session().is_none());
+    assert!(
+        engine
+            .step(&mut deps, &mut exec, "2026-04-01T00:00:09Z")
+            .is_err()
+    );
+    assert!(
+        engine
+            .authenticate(
+                &mut deps,
+                &fx.dsa_pk,
+                &fx.dsa_sk,
+                &AuthenticateOptions::default()
+            )
+            .is_err()
+    );
+    assert!(
+        engine
+            .set_session(SessionContext {
+                user_id: "user-expected".to_owned(),
+                token: "tok-new".to_owned(),
+                issued_at_ms: clock.0,
+                login_ws_ticket: None,
+            })
+            .is_err()
     );
 }

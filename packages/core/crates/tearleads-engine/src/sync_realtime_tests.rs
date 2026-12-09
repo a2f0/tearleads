@@ -340,3 +340,32 @@ fn reconnect_crawl_tags_ignore_stale_finishes_and_advance_backoff_on_retry() {
     ));
     assert_eq!(rt.tree_catch_up_status(), TreeCatchUpStatus::Incomplete);
 }
+
+#[test]
+fn connect_if_due_backs_off_when_ws_ticket_fails_url_construction() {
+    let clock = FixedClock(10_000);
+    let mut http = ScriptedHttp::new(vec![]);
+    let mut client = authed_client(&mut http, &clock);
+    client
+        .set_session(SessionContext {
+            user_id: "user-test".to_owned(),
+            token: "tok-test".to_owned(),
+            issued_at_ms: clock.0,
+            login_ws_ticket: Some(LoginWsTicket {
+                ticket: "bad ticket\n".to_owned(),
+                issued_at_ms: clock.0,
+            }),
+        })
+        .unwrap();
+    let mut ws = MockWs::new();
+    let mut rt = RealtimeController::new();
+    assert!(rt.connect_if_due(&mut client, &mut ws, 10_000).is_err());
+    assert!(matches!(
+        rt.connection_state(),
+        RealtimeConnectionState::Disconnected {
+            next_reconnect_at_ms: 11_000,
+            attempts: 1
+        }
+    ));
+    assert!(!rt.connect_if_due(&mut client, &mut ws, 10_500).unwrap());
+}

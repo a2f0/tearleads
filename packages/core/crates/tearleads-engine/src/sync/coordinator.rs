@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use tearleads_client::ports::{
-    BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort, WebSocketFrame, WebSocketPort,
+    BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort, WebSocketPort,
 };
 use tearleads_client::repos::history::{
     DocumentHistoryUpdate, HistoryUpdateState, append_history_updates,
@@ -27,18 +27,19 @@ use crate::crdt::encode_base64;
 use super::SyncError;
 pub use super::coordinator_lanes::{AdmittedLane, SyncLaneKind, SyncLaneScheduler};
 pub use super::coordinator_types::{
-    ContainerRestorationVerification, SyncEngineConfig, SyncEngineDeps, SyncLaneExecutor,
-    SyncStepReport,
+    ContainerRestorationVerification, SyncEngineConfig, SyncEngineDeps, SyncEngineLifecycle,
+    SyncLaneExecutor, SyncStepReport,
 };
 use super::coordinator_types::{classify_sync_error, load_interest_nodes};
 use super::document_write::random_uuid_v4;
 use super::http::{SessionContext, SyncHttpClient};
 use super::projections_wire::HeldProjectionCitations;
-use super::realtime::{RealtimeController, RealtimeEffects};
+use super::realtime::RealtimeController;
 
 /// Top-level imperative Tearleads sync engine coordinator.
 pub struct SyncEngine {
     config: SyncEngineConfig,
+    lifecycle: SyncEngineLifecycle,
     session: Option<SessionContext>,
     held_citations: HeldProjectionCitations,
     realtime: RealtimeController,
@@ -56,6 +57,7 @@ impl std::fmt::Debug for SyncEngine {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("SyncEngine")
             .field("config", &self.config)
+            .field("lifecycle", &self.lifecycle)
             .field("session", &self.session)
             .field("realtime_state", self.realtime.connection_state())
             .field("pause_read", &self.pause_read)
@@ -70,6 +72,7 @@ impl SyncEngine {
     pub fn new(config: SyncEngineConfig) -> Self {
         Self {
             config,
+            lifecycle: SyncEngineLifecycle::Active,
             session: None,
             held_citations: HeldProjectionCitations::default(),
             realtime: RealtimeController::new(),
@@ -90,6 +93,12 @@ impl SyncEngine {
         &self.config
     }
 
+    /// Closed engine lifecycle state (`Active` or `LoggedOut`).
+    #[must_use]
+    pub const fn lifecycle(&self) -> SyncEngineLifecycle {
+        self.lifecycle
+    }
+
     /// Active authenticated session context, if any.
     #[must_use]
     pub const fn session(&self) -> Option<&SessionContext> {
@@ -99,8 +108,10 @@ impl SyncEngine {
     /// Installs or renews the active session context (enforcing `SessionRetryIdentity.tla`).
     ///
     /// # Errors
-    /// Returns [`SyncError::SessionActorChanged`] on actor mismatch against `config.user_id` or prior session.
+    /// Returns [`SyncError::Protocol`] if logged out, or [`SyncError::SessionActorChanged`]
+    /// on actor mismatch against `config.user_id` or prior session.
     pub fn set_session(&mut self, next: SessionContext) -> Result<(), SyncError> {
+        self.ensure_active()?;
         if next.user_id != self.config.user_id {
             return Err(SyncError::SessionActorChanged {
                 expected_user_id: self.config.user_id.clone(),
@@ -125,8 +136,25 @@ impl SyncEngine {
         &mut self.realtime
     }
 
-    pub(super) fn replace_session(&mut self, next: Option<SessionContext>) {
-        self.session = next;
+    pub(super) fn ensure_active(&self) -> Result<(), SyncError> {
+        match self.lifecycle {
+            SyncEngineLifecycle::Active => Ok(()),
+            SyncEngineLifecycle::LoggedOut => Err(SyncError::Protocol(
+                "sync engine is logged out; create a new engine for a new session".to_owned(),
+            )),
+        }
+    }
+
+    pub(super) fn enter_logged_out(&mut self) {
+        self.lifecycle = SyncEngineLifecycle::LoggedOut;
+        self.session = None;
+        self.parked_paused_lanes.clear();
+        self.lane_refusals.clear();
+        self.purge_hint_document_ids.clear();
+        self.held_citations.bundles.clear();
+        self.held_citations.kek_levels.clear();
+        self.tree_ready = false;
+        self.owed_resume = OwedDiscoveryResumeState::AwaitingHydration;
     }
 
     /// Borrowed lane scheduler.
@@ -179,10 +207,6 @@ impl SyncEngine {
         pick_primary_sync_refusal_code(self.lane_refusals.values().map(|c| c.as_str()))
     }
 
-    pub(super) fn clear_parked_lanes(&mut self) {
-        self.parked_paused_lanes.clear();
-    }
-
     /// Loads authoritative organization sync pause rows into the disjoint pause map
     /// and replays any lanes that were parked while paused or unreadable.
     pub fn load_organization_pauses(
@@ -190,6 +214,9 @@ impl SyncEngine {
         paused: BTreeSet<String>,
         resume_resets: BTreeMap<String, String>,
     ) {
+        if self.lifecycle == SyncEngineLifecycle::LoggedOut {
+            return;
+        }
         self.pause_read =
             transition_org_sync_pause_read(self.pause_read, OrganizationSyncPauseReadEvent::Start);
         self.pauses = transition_org_sync_pause_map(
@@ -247,6 +274,7 @@ impl SyncEngine {
         K: ClockPort + ?Sized,
         R: RngPort + ?Sized,
     {
+        self.ensure_active()?;
         self.tree_ready = true;
         let (next_owed, should_resume) = transition_owed_discovery_resume(
             self.owed_resume,
@@ -279,6 +307,7 @@ impl SyncEngine {
         loro_update_bytes: &[u8],
         now_iso: &str,
     ) -> Result<String, SyncError> {
+        self.ensure_active()?;
         let update_id = random_uuid_v4(rng)?;
         append_history_updates(
             storage,
@@ -336,7 +365,7 @@ impl SyncEngine {
     /// Handles the realtime WebSocket opening.
     ///
     /// # Errors
-    /// Returns [`SyncError`] on SQLite or WebSocket send failure.
+    /// Returns [`SyncError`] if logged out, or on SQLite or WebSocket send failure.
     pub fn on_ws_open<S, H, W, B, C, K, R>(
         &mut self,
         deps: &mut SyncEngineDeps<'_, S, H, W, B, C, K, R>,
@@ -350,44 +379,18 @@ impl SyncEngine {
         K: ClockPort + ?Sized,
         R: RngPort + ?Sized,
     {
+        self.ensure_active()?;
         let nodes = load_interest_nodes(deps.storage)?;
         self.realtime
             .on_socket_open(deps.ws, &nodes, self.tree_ready)
     }
 
-    /// Handles one incoming realtime WebSocket frame and routes invalidation hints.
-    ///
-    /// # Errors
-    /// Returns [`SyncError`] on SQLite or WebSocket send failure.
-    pub fn on_ws_frame<S, H, W, B, C, K, R>(
-        &mut self,
-        deps: &mut SyncEngineDeps<'_, S, H, W, B, C, K, R>,
-        frame: &WebSocketFrame,
-    ) -> Result<RealtimeEffects, SyncError>
-    where
-        S: StoragePort + ?Sized,
-        H: HttpPort + ?Sized,
-        W: WebSocketPort + ?Sized,
-        B: BlobStorePort + ?Sized,
-        C: BulkCryptoPort + ?Sized,
-        K: ClockPort + ?Sized,
-        R: RngPort + ?Sized,
-    {
-        let nodes = match frame {
-            WebSocketFrame::Text(t) if t.contains("known_containers_ack") => {
-                load_interest_nodes(deps.storage)?
-            }
-            _ => Vec::new(),
-        };
-        let effects = self
-            .realtime
-            .on_ws_frame(deps.ws, frame, &nodes, self.tree_ready)?;
-        self.apply_realtime_effects(deps.storage, &effects)?;
-        Ok(effects)
-    }
-
     /// Handles realtime WebSocket closure and reconnect backoff scheduling.
-    pub fn on_ws_close(&mut self, code: Option<u16>, now_ms: u64) -> RealtimeEffects {
+    pub fn on_ws_close(
+        &mut self,
+        code: Option<u16>,
+        now_ms: u64,
+    ) -> super::realtime::RealtimeEffects {
         let effects = self.realtime.on_socket_close(code, now_ms);
         let (next_owed, _) = transition_owed_discovery_resume(
             self.owed_resume,
@@ -404,8 +407,8 @@ impl SyncEngine {
     /// `DOCUMENT_LANE_CONCURRENCY = 4`, fail-closed org pauses, and local backoff.
     ///
     /// # Errors
-    /// Returns [`SyncError`] only on fatal local client construction errors; lane
-    /// HTTP/crypto failures record local backoff and attention codes cleanly.
+    /// Returns [`SyncError`] if logged out or on fatal local client construction errors;
+    /// lane HTTP/crypto failures record local backoff and attention codes cleanly.
     pub fn step<S, H, W, B, C, K, R, E>(
         &mut self,
         deps: &mut SyncEngineDeps<'_, S, H, W, B, C, K, R>,
@@ -422,6 +425,7 @@ impl SyncEngine {
         R: RngPort + ?Sized,
         E: SyncLaneExecutor<S, H, B, C, K, R> + ?Sized,
     {
+        self.ensure_active()?;
         let now_ms = deps.clock.now_ms();
         let mut report = SyncStepReport::default();
 

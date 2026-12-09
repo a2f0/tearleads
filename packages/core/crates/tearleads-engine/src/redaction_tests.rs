@@ -308,7 +308,8 @@ fn sync_attachment_and_coordinator_types_redact_debug_output() {
     use crate::blobs::{PureRustBulkCrypto, SliceBlobSource};
     use crate::sync::attachments::{
         AttachmentAccessMaterial, AttachmentEventSigner, AttachmentUploadInput,
-        HydrateAttachmentsInput, prepare_blob_encryption,
+        BlobDownloadDescriptorWire, BlobDownloadSourceWire, HydrateAttachmentsInput,
+        MultipartPartUploadGrantWire, prepare_blob_encryption,
     };
     use crate::sync::coordinator::{SyncEngine, SyncEngineConfig};
     use crate::sync::document_sync_wire::DocumentWriteAuthorizationEvidence;
@@ -398,8 +399,24 @@ fn sync_attachment_and_coordinator_types_redact_debug_output() {
         })
         .unwrap();
 
+    let grant = MultipartPartUploadGrantWire {
+        part_number: 1,
+        byte_length: 1024,
+        content_md5: "md5==".to_owned(),
+        signed_url: "https://r2.example/put?X-Amz-Signature=SECRET_UPLOAD_SIG_111".to_owned(),
+        expires_at: "2026-04-01T01:00:00Z".to_owned(),
+    };
+    let dl_desc = BlobDownloadDescriptorWire {
+        blob_id: "b-1".to_owned(),
+        byte_length: 1024,
+        sha256: "a".repeat(64),
+        source: BlobDownloadSourceWire::SignedUrl {
+            url: "https://r2.example/get?X-Amz-Signature=SECRET_DOWNLOAD_SIG_222".to_owned(),
+            expires_at: "2026-04-01T01:00:00Z".to_owned(),
+        },
+    };
     let out = format!(
-        "{plan:?}\n{:?}\n{upload_in:?}\n{hydrate_in:?}\n{engine:?}",
+        "{plan:?}\n{:?}\n{upload_in:?}\n{hydrate_in:?}\n{engine:?}\n{grant:?}\n{grant:#?}\n{dl_desc:?}\n{dl_desc:#?}",
         upload_in.signer
     );
     for forbidden in [
@@ -407,6 +424,8 @@ fn sync_attachment_and_coordinator_types_redact_debug_output() {
         "158, 158",
         "127, 127",
         "SECRET_COORDINATOR_TOKEN_4242",
+        "SECRET_UPLOAD_SIG_111",
+        "SECRET_DOWNLOAD_SIG_222",
     ] {
         assert!(
             !out.contains(forbidden),

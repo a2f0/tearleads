@@ -22,7 +22,7 @@ pub struct MultipartUploadedPartWire {
 }
 
 /// Signed direct-upload URL issued for a single multipart part.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct MultipartPartUploadGrantWire {
     /// 1-based part number.
     pub part_number: u32,
@@ -34,6 +34,18 @@ pub struct MultipartPartUploadGrantWire {
     pub signed_url: String,
     /// ISO-8601 expiration timestamp.
     pub expires_at: String,
+}
+
+impl std::fmt::Debug for MultipartPartUploadGrantWire {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MultipartPartUploadGrantWire")
+            .field("part_number", &self.part_number)
+            .field("byte_length", &self.byte_length)
+            .field("content_md5", &self.content_md5)
+            .field("signed_url", &"[REDACTED]")
+            .field("expires_at", &self.expires_at)
+            .finish()
+    }
 }
 
 /// Server state of a multipart upload stage (`POST /blobs/stages/multipart` or `GET .../stages/multipart/{stageId}`).
@@ -140,7 +152,7 @@ pub struct BlobAttachmentSummaryWire {
 }
 
 /// Download source returned by `GET /blobs/{blobId}/download`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum BlobDownloadSourceWire {
     /// Direct signed object-store URL (must be fetched WITHOUT Bearer token).
     SignedUrl {
@@ -151,6 +163,19 @@ pub enum BlobDownloadSourceWire {
     },
     /// Stream directly from authenticated `GET /blobs/{blobId}/bytes`.
     Api,
+}
+
+impl std::fmt::Debug for BlobDownloadSourceWire {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::SignedUrl { expires_at, .. } => f
+                .debug_struct("SignedUrl")
+                .field("url", &"[REDACTED]")
+                .field("expires_at", expires_at)
+                .finish(),
+            Self::Api => f.write_str("Api"),
+        }
+    }
 }
 
 /// Download descriptor returned by `GET /blobs/{blobId}/download`.

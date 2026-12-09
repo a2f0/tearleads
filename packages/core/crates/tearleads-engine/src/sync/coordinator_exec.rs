@@ -3,7 +3,7 @@
 
 use serde_json::Value;
 use tearleads_client::ports::{
-    BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort, WebSocketPort,
+    BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort, WebSocketFrame, WebSocketPort,
 };
 use tearleads_client::repos::containers::get_container;
 use tearleads_client::repos::documents::{
@@ -23,7 +23,8 @@ use super::containers::{crawl_container_document_lane, crawl_container_parent_la
 use super::coordinator::SyncEngine;
 use super::coordinator_lanes::{AdmittedLane, SyncLaneKind};
 use super::coordinator_types::{
-    ContainerRestorationVerification, SyncEngineDeps, SyncLaneExecutor, load_interest_nodes,
+    ContainerRestorationVerification, SyncEngineDeps, SyncEngineLifecycle, SyncLaneExecutor,
+    load_interest_nodes,
 };
 use super::principal_sync::{
     PrincipalPolicySyncOutcome, PrincipalPolicySyncRequest, sync_principal_policy,
@@ -39,7 +40,8 @@ impl SyncEngine {
     /// Authenticates via ML-DSA-87 challenge-response and binds the session.
     ///
     /// # Errors
-    /// Returns [`SyncError`] on auth failure or actor mismatch.
+    /// Returns [`SyncError`] if logged out, on auth failure, or on actor mismatch
+    /// against `config().user_id`.
     pub fn authenticate<S, H, W, B, C, K, R>(
         &mut self,
         deps: &mut SyncEngineDeps<'_, S, H, W, B, C, K, R>,
@@ -56,22 +58,38 @@ impl SyncEngine {
         K: ClockPort + ?Sized,
         R: RngPort + ?Sized,
     {
+        self.ensure_active()?;
+        if let Some(requested_user_id) = options.user_id
+            && requested_user_id != self.config().user_id
+        {
+            return Err(SyncError::SessionActorChanged {
+                expected_user_id: self.config().user_id.clone(),
+                actual_user_id: requested_user_id.to_owned(),
+            });
+        }
+        let expected_user_id = self.config().user_id.clone();
+        let scoped_options = AuthenticateOptions {
+            user_id: Some(expected_user_id.as_str()),
+            two_factor: options.two_factor.clone(),
+            two_factor_device_token: options.two_factor_device_token,
+        };
         let mut client = self.http_client(deps.http, deps.clock)?;
         let authed = authenticate_with_signing_key(
             &mut client,
             deps.rng,
             signing_public_key,
             signing_secret_key,
-            options,
+            &scoped_options,
         )?;
-        self.replace_session(client.session().cloned());
+        self.set_session(authed.session.clone())?;
         Ok(authed)
     }
 
-    /// Logs out and stops the realtime connection.
+    /// Logs out, stops realtime, disposes scheduling, and transitions permanently
+    /// to [`SyncEngineLifecycle::LoggedOut`].
     ///
     /// # Errors
-    /// Returns [`SyncError`] if server logout fails (local session is still cleared).
+    /// Returns [`SyncError`] if server logout fails (engine still transitions to `LoggedOut`).
     pub fn logout<S, H, W, B, C, K, R>(
         &mut self,
         deps: &mut SyncEngineDeps<'_, S, H, W, B, C, K, R>,
@@ -85,19 +103,25 @@ impl SyncEngine {
         K: ClockPort + ?Sized,
         R: RngPort + ?Sized,
     {
+        if self.lifecycle() == SyncEngineLifecycle::LoggedOut {
+            return Ok(());
+        }
         self.realtime_mut().stop(deps.ws);
         self.scheduler_mut().dispose();
-        self.clear_parked_lanes();
-        let mut client = self.http_client(deps.http, deps.clock)?;
-        let res = logout_session(&mut client);
-        self.replace_session(None);
+        let res = if self.session().is_some() {
+            self.http_client(deps.http, deps.clock)
+                .and_then(|mut client| logout_session(&mut client))
+        } else {
+            Ok(())
+        };
+        self.enter_logged_out();
         res
     }
 
     /// Synchronizes and monotonically checkpoints a principal policy bundle.
     ///
     /// # Errors
-    /// Returns [`SyncError`] on HTTP, verification, or rollback failure.
+    /// Returns [`SyncError`] if logged out or on HTTP, verification, or rollback failure.
     pub fn sync_principal<S, H, W, B, C, K, R>(
         &mut self,
         deps: &mut SyncEngineDeps<'_, S, H, W, B, C, K, R>,
@@ -112,6 +136,7 @@ impl SyncEngine {
         K: ClockPort + ?Sized,
         R: RngPort + ?Sized,
     {
+        self.ensure_active()?;
         let mut client = self.http_client(deps.http, deps.clock)?;
         sync_principal_policy(deps.storage, &mut client, req)
     }
@@ -120,7 +145,8 @@ impl SyncEngine {
     /// multi-generation restoration fence (`ContainerTombstoneRecovery.tla`).
     ///
     /// # Errors
-    /// Returns [`SyncError`] if the projection is missing, refused, or fails ML-DSA-87 checks.
+    /// Returns [`SyncError`] if logged out, or if the projection is missing, refused,
+    /// or fails ML-DSA-87 checks.
     pub fn verify_container_restoration_destination<S, H, W, B, C, K, R>(
         &mut self,
         deps: &mut SyncEngineDeps<'_, S, H, W, B, C, K, R>,
@@ -136,6 +162,7 @@ impl SyncEngine {
         K: ClockPort + ?Sized,
         R: RngPort + ?Sized,
     {
+        self.ensure_active()?;
         let mut client = self.http_client(deps.http, deps.clock)?;
         let batch = query_container_writer_projections(
             &mut client,
@@ -360,6 +387,34 @@ impl SyncEngine {
             }
         }
         Ok(true)
+    }
+
+    /// Handles one incoming realtime WebSocket frame and routes invalidation hints.
+    ///
+    /// # Errors
+    /// Returns [`SyncError`] if logged out, or on SQLite or WebSocket send failure.
+    pub fn on_ws_frame<S, H, W, B, C, K, R>(
+        &mut self,
+        deps: &mut SyncEngineDeps<'_, S, H, W, B, C, K, R>,
+        frame: &WebSocketFrame,
+    ) -> Result<RealtimeEffects, SyncError>
+    where
+        S: StoragePort + ?Sized,
+        H: HttpPort + ?Sized,
+        W: WebSocketPort + ?Sized,
+        B: BlobStorePort + ?Sized,
+        C: BulkCryptoPort + ?Sized,
+        K: ClockPort + ?Sized,
+        R: RngPort + ?Sized,
+    {
+        self.ensure_active()?;
+        let ready = self.is_tree_ready();
+        let storage = &mut *deps.storage;
+        let effects = self
+            .realtime_mut()
+            .on_ws_frame_with_nodes(deps.ws, frame, ready, || load_interest_nodes(storage))?;
+        self.apply_realtime_effects(storage, &effects)?;
+        Ok(effects)
     }
 
     pub(super) fn apply_realtime_effects<S: StoragePort + ?Sized>(

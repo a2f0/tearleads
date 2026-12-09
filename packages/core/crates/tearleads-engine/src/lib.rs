@@ -39,6 +39,8 @@ mod sync_attachments_hydrate_detach_tests;
 #[cfg(test)]
 mod sync_attachments_kat_tests;
 #[cfg(test)]
+mod sync_attachments_security_tests;
+#[cfg(test)]
 mod sync_attachments_upload_tests;
 #[cfg(test)]
 mod sync_canary_and_parity_tests;
