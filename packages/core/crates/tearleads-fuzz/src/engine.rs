@@ -166,7 +166,7 @@ fn fuzz_ws_server_message_and_auth_origin_never_panic() {
 }
 
 #[test]
-fn fuzz_stage_3c2_projection_and_document_sync_wire_decoders_never_panic() {
+fn fuzz_projection_and_document_sync_wire_decoders_never_panic() {
     use tearleads_engine::sync::document_sync_wire::{
         parse_document_sync_conflict, parse_document_sync_response, parse_pull_item_failure,
     };

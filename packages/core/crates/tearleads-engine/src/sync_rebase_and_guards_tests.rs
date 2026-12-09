@@ -180,7 +180,7 @@ fn tracked_commit_lsn_validation_refuses_malformed_lsn() {
 }
 
 #[test]
-fn cross_document_push_settlement_refuses_rebind_and_idempotent_history_ignores_pk_dup() {
+fn cross_document_push_settlement_refuses_rebind() {
     let dir = TempTestDir::new("push-rebind-guard");
     let mut db = open_chacha_db(&dir, "push-rb.db", 0x66);
     let clock = FixedClock(1_765_000_000_000);

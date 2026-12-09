@@ -277,6 +277,11 @@ pub fn verify_document_link_set_bundle<S: StoragePort + ?Sized>(
     storage: &mut S,
     ctx: &DocumentBundleVerificationContext<'_>,
 ) -> Result<VerifiedDocumentManifestSummary, SyncError> {
+    if ctx.historical && ctx.persist_checkpoint {
+        return Err(SyncError::Protocol(
+            "cannot persist head checkpoint when verifying historical document manifest".to_owned(),
+        ));
+    }
     let (raw_event, raw_body, raw_manifest, expected_hash, event_hash) =
         extract_and_verify_bundle_event(ctx.bundle, "document", ctx.signer_public_key)?;
 

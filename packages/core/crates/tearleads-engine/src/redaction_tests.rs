@@ -247,7 +247,7 @@ fn sync_secret_and_credential_types_redact_debug_output() {
 }
 
 #[test]
-fn stage_3c2_sync_secret_types_redact_debug_output() {
+fn sync_recovery_and_push_types_redact_debug_output() {
     use zeroize::Zeroizing;
 
     let mut kek_epochs = BTreeMap::new();

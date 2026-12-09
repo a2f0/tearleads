@@ -6,13 +6,14 @@ use tearleads_client::repos::checkpoints::{
     DocumentPurgeCheckpoint, record_document_purge_checkpoint,
 };
 use tearleads_client::repos::containers::{
-    ContainerRecord, TombstoneReason, get_container, get_container_tombstone,
-    quarantine_containers_discovery, record_container_tombstone, upsert_container,
+    ContainerRecord, TombstoneReason, delete_containers_cascade, get_container,
+    get_container_tombstone, quarantine_containers_discovery, record_container_tombstone,
+    upsert_container,
 };
 use tearleads_client::repos::documents::find_document_by_server_id;
 use tearleads_client::repos::watermarks::{
-    DocumentLaneRevalidation, list_owed_document_lane_containers,
-    request_document_lane_revalidations,
+    ContainerSyncLane, DocumentLaneRevalidation, get_container_sync_watermark,
+    list_owed_document_lane_containers, request_document_lane_revalidations,
 };
 
 use crate::sync::SyncError;
@@ -198,9 +199,11 @@ fn stale_parent_receipt_never_clears_first_seen_tombstone_or_individually_revoke
         ),
         tombs_page("root", &[tomb("ctr-root", None, "access_revoked", t)]),
         items_page("root", &[ctr("ctr-root", None, Some(&r1), t)]),
+        // Parent restored via R1: API still returns child's persistent old R0!
+        // Child MUST fall through to parent quarantine marker and unblock!
         items_page(
             "parent:ctr-root",
-            &[ctr("ctr-own", Some("ctr-root"), None, t)],
+            &[ctr("ctr-own", Some("ctr-root"), Some(&r0), t)],
         ),
         // Case 1: ctr-first-tomb first seen as tombstone; Case 2: ctr-own (own R0) revoked individually.
         tombs_page(
@@ -368,7 +371,11 @@ fn document_lane_never_resurrects_terminally_purged_document() {
                 "createdAt": "2026-04-01T00:00:00Z", "updatedAt": "2026-04-01T00:00:02Z",
             },
         ]),
-        &json!([]),
+        &json!([{
+            "containerId": "ctr-live",
+            "documentId": "doc-never-local",
+            "updatedAt": "2026-04-01T00:00:02Z",
+        }]),
     );
     let mut http = ScriptedHttp::new(vec![doc_page]);
     let mut client = authed_client(&mut http, &clock);
@@ -382,6 +389,7 @@ fn document_lane_never_resurrects_terminally_purged_document() {
     )
     .unwrap();
     assert_eq!(live_out.discovered_document_ids, vec!["doc-alive"]);
+    assert_eq!(live_out.unlinked_document_ids, Vec::<String>::new());
     assert!(
         find_document_by_server_id(&mut db, "notes", "doc-purged")
             .unwrap()
@@ -391,5 +399,29 @@ fn document_lane_never_resurrects_terminally_purged_document() {
         find_document_by_server_id(&mut db, "notes", "doc-alive")
             .unwrap()
             .is_some()
+    );
+}
+
+#[test]
+fn explicit_delete_cascade_removes_quarantine_parent_markers() {
+    let dir = TempTestDir::new("delete-cascade-marker");
+    let mut db = open_chacha_db(&dir, "del-m.db", 0x68);
+    seed_ctr(&mut db, "ctr-root", None);
+    seed_ctr(&mut db, "ctr-desc", Some("ctr-root"));
+
+    let _ =
+        quarantine_containers_discovery(&mut db, &[("ctr-root", "2026-04-01T00:00:01Z")]).unwrap();
+    let lane = ContainerSyncLane::QuarantineParent("ctr-desc".to_owned());
+    assert!(
+        get_container_sync_watermark(&mut db, &lane)
+            .unwrap()
+            .is_some()
+    );
+
+    delete_containers_cascade(&mut db, &["ctr-desc"]).unwrap();
+    assert!(
+        get_container_sync_watermark(&mut db, &lane)
+            .unwrap()
+            .is_none()
     );
 }

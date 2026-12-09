@@ -343,6 +343,23 @@ fn real_ml_dsa_87_container_and_document_manifest_verification_enforces_purge_fe
     )
     .unwrap_err();
     assert!(matches!(purged_err, SyncError::Protocol(_)));
+
+    // Historical verification MUST refuse persisting head checkpoints.
+    let hist_cp_err = verify_document_link_set_bundle(
+        &mut db,
+        &DocumentBundleVerificationContext {
+            bundle: &doc_bundle,
+            signer_public_key: &admin_pub,
+            previous_manifest: None,
+            target_container_path: &target_path,
+            authorizing_paths: None,
+            historical: true,
+            now_iso: "2026-04-01T00:00:03Z",
+            persist_checkpoint: true,
+        },
+    )
+    .unwrap_err();
+    assert!(matches!(hist_cp_err, SyncError::Protocol(_)));
 }
 
 #[test]
