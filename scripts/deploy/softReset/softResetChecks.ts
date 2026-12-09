@@ -309,7 +309,7 @@ export const POST_DEPLOY_CRON_TABLES: ReadonlySet<string> = new Set([
 export function validatePostMigrationRowCounts(
   rows: unknown,
   expectedNames: readonly string[],
-): ReadonlyMap<string, number> {
+): Readonly<Record<string, number>> {
   if (!Array.isArray(rows) || rows.length !== expectedNames.length)
     throw new Error("Invalid database verification result.");
   const counted = new Map<string, number>();
@@ -325,15 +325,18 @@ export function validatePostMigrationRowCounts(
       throw new Error("Invalid database verification result.");
     counted.set(name, count);
   }
-  if (expectedNames.some((name) => !counted.has(name)))
-    throw new Error("Invalid database verification result.");
-  if (
-    expectedNames.some(
-      (name) => !POST_DEPLOY_CRON_TABLES.has(name) && counted.get(name) !== 0,
-    )
-  )
+  const cronTableRows: Record<string, number> = {};
+  let hasApplicationData = false;
+  for (const name of expectedNames) {
+    const count = counted.get(name);
+    if (count === undefined)
+      throw new Error("Invalid database verification result.");
+    if (POST_DEPLOY_CRON_TABLES.has(name)) cronTableRows[name] = count;
+    else if (count !== 0) hasApplicationData = true;
+  }
+  if (hasApplicationData)
     throw new Error("Application data is not empty after migration.");
-  return counted;
+  return cronTableRows;
 }
 
 export async function databaseCheck(
@@ -392,7 +395,7 @@ export async function databaseCheck(
   const rows = await query(
     `SELECT json_agg(t) FROM (${expected.names.map((name) => `SELECT '${name}' AS name, count(*)::int AS rows FROM public."${name}"`).join(" UNION ALL ")}) t`,
   );
-  const counted = validatePostMigrationRowCounts(rows, expected.names);
+  const cronTableRows = validatePostMigrationRowCounts(rows, expected.names);
   const migrations = await query(
     "SELECT json_agg(json_build_array(created_at, hash) ORDER BY id) FROM drizzle.__drizzle_migrations",
   );
@@ -400,18 +403,13 @@ export async function databaseCheck(
     throw new Error(
       "Migration journal does not match the source migration history.",
     );
-  const cronTableRows = Object.fromEntries(
-    expected.names
-      .filter((name) => POST_DEPLOY_CRON_TABLES.has(name))
-      .map((name) => [name, counted.get(name) ?? 0]),
-  );
   writeFileSync(
     join(run.dir, "schema.json"),
     JSON.stringify({
       tables: expected.names,
       baseline: expected.migrations[0]?.[1],
       migrations: expected.migrations,
-      empty: true,
+      applicationDataEmpty: true,
       ...(Object.keys(cronTableRows).length > 0 ? { cronTableRows } : {}),
     }),
     { mode: 0o600 },

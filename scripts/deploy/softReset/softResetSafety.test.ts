@@ -292,7 +292,7 @@ test("post-deploy cron ticks in job_runs do not fail verify-schema", () => {
     expect(
       JSON.parse(readFileSync(join(dir, "schema.json"), "utf8")),
     ).toMatchObject({
-      empty: true,
+      applicationDataEmpty: true,
       cronTableRows: { job_runs: 2 },
     });
     expect(f.calls().some((call) => call[0] === "deployAppWeb.sh")).toBe(true);

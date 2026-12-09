@@ -35,7 +35,7 @@ test("authorized reset completes only the application sequence with private timi
             .digest("hex"),
         ],
       ),
-      empty: true,
+      applicationDataEmpty: true,
       cronTableRows: { job_runs: 0 },
     });
     expect(record.steps.map((step: { label: string }) => step.label)).toEqual([

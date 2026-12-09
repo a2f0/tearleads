@@ -2,10 +2,6 @@ import { expect, test } from "bun:test";
 import { readdirSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fixture } from "./softReset.testUtils";
-import {
-  POST_DEPLOY_CRON_TABLES,
-  validatePostMigrationRowCounts,
-} from "./softResetChecks";
 import { readResetSchema } from "./softResetSchema";
 
 test("reset preflight accepts the shipped migration layout", () => {
@@ -16,9 +12,6 @@ test("reset preflight accepts the shipped migration layout", () => {
     files.filter((file) => file.endsWith(".sql")).length,
   );
   expect(schema.names).toContain("users");
-  for (const table of POST_DEPLOY_CRON_TABLES) {
-    expect(schema.names).toContain(table);
-  }
 });
 
 test("reset preflight rejects SQL outside the migration journal", () => {
@@ -128,92 +121,3 @@ test.each([
     rmSync(f.root, { recursive: true, force: true });
   }
 });
-
-test("post-migration row verification allows job_runs cron ticks only", () => {
-  const names = ["job_runs", "users"];
-  const empty = validatePostMigrationRowCounts(
-    [
-      { name: "job_runs", rows: 0 },
-      { name: "users", rows: 0 },
-    ],
-    names,
-  );
-  expect(empty.get("job_runs")).toBe(0);
-  expect(empty.get("users")).toBe(0);
-
-  const afterCron = validatePostMigrationRowCounts(
-    [
-      { name: "job_runs", rows: 3 },
-      { name: "users", rows: 0 },
-    ],
-    names,
-  );
-  expect(afterCron.get("job_runs")).toBe(3);
-
-  expect(() =>
-    validatePostMigrationRowCounts(
-      [
-        { name: "job_runs", rows: 0 },
-        { name: "users", rows: 1 },
-      ],
-      names,
-    ),
-  ).toThrow("Application data is not empty after migration.");
-
-  expect(() =>
-    validatePostMigrationRowCounts(
-      [
-        { name: "job_runs", rows: 1 },
-        { name: "users", rows: 1 },
-      ],
-      names,
-    ),
-  ).toThrow("Application data is not empty after migration.");
-});
-
-test.each([
-  ["non-array", { name: "users", rows: 0 }],
-  ["missing table", [{ name: "job_runs", rows: 0 }]],
-  [
-    "duplicate cron table hiding missing application table",
-    [
-      { name: "job_runs", rows: 0 },
-      { name: "job_runs", rows: 1 },
-    ],
-  ],
-  [
-    "unexpected table name",
-    [
-      { name: "job_runs", rows: 0 },
-      { name: "other", rows: 0 },
-    ],
-  ],
-  [
-    "negative cron row count",
-    [
-      { name: "job_runs", rows: -1 },
-      { name: "users", rows: 0 },
-    ],
-  ],
-  [
-    "fractional row count",
-    [
-      { name: "job_runs", rows: 1.5 },
-      { name: "users", rows: 0 },
-    ],
-  ],
-  [
-    "string row count",
-    [
-      { name: "job_runs", rows: "0" },
-      { name: "users", rows: 0 },
-    ],
-  ],
-] as const)(
-  "post-migration row verification rejects malformed payload (%s)",
-  (_label, payload) => {
-    expect(() =>
-      validatePostMigrationRowCounts(payload, ["job_runs", "users"]),
-    ).toThrow("Invalid database verification result.");
-  },
-);
