@@ -14,6 +14,7 @@ export interface RegistrationRun {
 
 interface RegistrationOutcome {
   readonly fingerprint: string | null;
+  readonly identity: object;
   readonly step: AutoProvisioningStep;
 }
 
@@ -58,9 +59,18 @@ export function transitionRegistrationRun(
 ): RegistrationRunState {
   switch (event.type) {
     case "started":
-      return state.status === "running"
-        ? state
-        : { rearm: state.rearm, run: event.run, status: "running" };
+      if (state.status === "running") {
+        return state;
+      }
+      // Once a run fails for an identity snapshot, stay idle for that snapshot
+      // even if an effect rendered before `setState` committed retries `start`.
+      if (
+        state.outcome?.step.status === "failed" &&
+        state.outcome.identity === event.run.identity
+      ) {
+        return state;
+      }
+      return { rearm: state.rearm, run: event.run, status: "running" };
     case "settled":
       if (state.status !== "running" || state.run !== event.run) {
         return state;
@@ -70,7 +80,11 @@ export function transitionRegistrationRun(
       // changed (a switch away, even one switched back) reports nothing.
       return event.identity === event.run.identity
         ? {
-            outcome: { fingerprint: event.run.fingerprint, step: event.step },
+            outcome: {
+              fingerprint: event.run.fingerprint,
+              identity: event.run.identity,
+              step: event.step,
+            },
             rearm: state.rearm,
             status: "idle",
           }
@@ -78,17 +92,20 @@ export function transitionRegistrationRun(
   }
 }
 
-/** The step shown for `fingerprint`: only its own run or result. */
+/** The step shown for `fingerprint` and `identity`: only its own run or result. */
 export function registrationStepFor(
   state: RegistrationRunState,
   fingerprint: string | null,
+  identity: object,
 ): AutoProvisioningStep {
   if (state.status === "running") {
-    return state.run.fingerprint === fingerprint
+    return state.run.fingerprint === fingerprint &&
+      state.run.identity === identity
       ? RUNNING
       : AUTO_PROVISIONING_IDLE;
   }
-  return state.outcome?.fingerprint === fingerprint
+  return state.outcome?.fingerprint === fingerprint &&
+    state.outcome.identity === identity
     ? state.outcome.step
     : AUTO_PROVISIONING_IDLE;
 }

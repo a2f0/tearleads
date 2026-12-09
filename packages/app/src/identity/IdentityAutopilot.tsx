@@ -13,6 +13,7 @@ import { useIdentity } from "../providers/identity/IdentityProvider";
 import { useLocalKeyringLock } from "../providers/local-keyring/LocalKeyringLockProvider";
 import { useLog } from "../providers/logging/LogProvider";
 import { useTearleads } from "../providers/sdk/TearleadsProvider";
+import { useTearleadsStoreSnapshot } from "../providers/sdk/useTearleadsSubscription";
 import { useSystemBootstrap } from "../providers/system-bootstrap/SystemBootstrapProvider";
 import { AccountNameContactSeeder } from "./AccountNameContactSeeder";
 import type { AccountNamingState } from "./accountNamingMachine";
@@ -198,10 +199,11 @@ function pendingRegistration(pending: PendingRegistration) {
 /**
  * Runs {@link transitionRegistrationRun}. The machine is mirrored in a ref so
  * a start the StrictMode double-invoke (or any re-render) repeats before the
- * state commits still sees the run already outstanding.
+ * state commits still sees an in-flight or failed run for the same identity.
  */
 function useRegistrationRuns(signingFingerprint: string | null) {
   const tearleads = useTearleads();
+  const identity = useTearleadsStoreSnapshot(tearleads.identity);
   const current = useRef(INITIAL_REGISTRATION_RUN);
   const [state, setState] = useState(INITIAL_REGISTRATION_RUN);
   const send = useCallback((event: RegistrationRunEvent) => {
@@ -214,7 +216,11 @@ function useRegistrationRuns(signingFingerprint: string | null) {
   }, []);
   const start = useCallback(
     (fingerprint: string | null): RegistrationRun | null => {
-      const run = { fingerprint, identity: tearleads.identity.snapshot };
+      const currentIdentity = tearleads.identity.snapshot;
+      if (currentIdentity.signingFingerprint !== fingerprint) {
+        return null;
+      }
+      const run = { fingerprint, identity: currentIdentity };
       const next = send({ run, type: "started" });
       return next.status === "running" && next.run === run ? run : null;
     },
@@ -233,7 +239,7 @@ function useRegistrationRuns(signingFingerprint: string | null) {
   );
   return {
     rearm: state.rearm,
-    registration: registrationStepFor(state, signingFingerprint),
+    registration: registrationStepFor(state, signingFingerprint, identity),
     settle,
     start,
   };
