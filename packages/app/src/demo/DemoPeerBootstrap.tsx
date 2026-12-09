@@ -116,6 +116,29 @@ function DemoPeerContactSeeder({
 const ROSTER_SEED_MAX_ATTEMPTS = 10;
 const ROSTER_SEED_RETRY_MS = 2000;
 
+function canSeedPersonalOrgRoster(
+  runtime: ReturnType<typeof useTearleadsRuntime>,
+  peerUserId: string | null,
+): boolean {
+  const isPersonalOrganization = Boolean(
+    runtime.auth.organizationId &&
+      runtime.auth.organizationId === runtime.auth.defaultOrganizationId,
+  );
+  const canWrite = Boolean(
+    runtime.auth.organizationId &&
+      runtime.auth.userId &&
+      runtime.crypto.signingFingerprint &&
+      runtime.crypto.signingKeyPair &&
+      runtime.crypto.encapsulationKeyPair,
+  );
+  return shouldAttemptRosterSeed({
+    canWrite,
+    isAuthenticated: runtime.auth.isAuthenticated,
+    isPersonalOrganization,
+    peerUserId,
+  });
+}
+
 // Headless seeder: once this pane is authenticated with its personal org and the
 // peer's identity link is verified, adds the peer to the pane's own member group so the
 // peer appears on the pane's roster and gives the peer's roster entry a friendly
@@ -141,20 +164,7 @@ function DemoPeerRosterSeeder({
   const settledPeerRef = useRef<string | null>(null);
   const peerNickname = peerPaneLabel(side);
 
-  // The signing/encapsulation material and resolved org/user id the member-group
-  // policy write needs (mirrors the org-manager `canImportRosterUser` gate).
-  const canWrite = Boolean(
-    runtime.auth.organizationId &&
-      runtime.auth.userId &&
-      runtime.crypto.signingFingerprint &&
-      runtime.crypto.signingKeyPair &&
-      runtime.crypto.encapsulationKeyPair,
-  );
-  const canSeedRoster = shouldAttemptRosterSeed({
-    canWrite,
-    isAuthenticated: runtime.auth.isAuthenticated,
-    peerUserId,
-  });
+  const canSeedRoster = canSeedPersonalOrgRoster(runtime, peerUserId);
 
   useEffect(() => {
     if (
