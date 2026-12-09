@@ -194,11 +194,17 @@ test.each(["organization", "Admins"] as const)(
     const substitute = generateSigningSeedAndKeyPair();
     const trusted = fixture.identities.get(signerUserId);
     if (!trusted) throw new Error("Expected the signer identity");
-    fixture.identities.set(signerUserId, {
-      ...trusted,
-      signingKeyFingerprint: await toFingerprint(substitute.signingPublicKey),
-      signingPublicKey: substitute.signingPublicKey,
-    });
+    fixture.identities.set(
+      signerUserId,
+      createTestTrustedUserIdentity({
+        encapsulationKeyFingerprint: trusted.encapsulationKeyFingerprint,
+        encapsulationPublicKey: trusted.encapsulationPublicKey,
+        identityTrustDomain: trusted.identityTrustDomain,
+        signingKeyFingerprint: await toFingerprint(substitute.signingPublicKey),
+        signingPublicKey: substitute.signingPublicKey,
+        userId: trusted.userId,
+      }),
+    );
     const { close, execSql } = await createTestExecSql(
       `external-admin-${signer}-signer-mismatch`,
     );

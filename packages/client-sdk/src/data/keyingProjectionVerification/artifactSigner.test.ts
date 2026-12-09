@@ -39,7 +39,7 @@ test("any name but a device's resolves the root key", async () => {
         signingKeyFingerprint: "a".repeat(64),
         userId: "user-1",
       }),
-    ).resolves.toBe(rootKey);
+    ).resolves.toEqual(rootKey);
   }
   expect(asked).toEqual([]);
 });

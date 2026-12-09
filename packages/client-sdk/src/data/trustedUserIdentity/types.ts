@@ -7,6 +7,7 @@ export const TRUSTED_USER_IDENTITY_ENCAPSULATION_SUITE = "ML-KEM-1024";
 
 const trustedUserIdentityBrand: unique symbol = Symbol("trustedUserIdentity");
 const trustedUserIdentityBrandValue = true;
+const trustedUserIdentities = new WeakSet<object>();
 
 /**
  * A complete user identity bundle that has passed strict key validation and
@@ -14,7 +15,10 @@ const trustedUserIdentityBrandValue = true;
  *
  * The nominal brand keeps raw API and organization response objects from being
  * accepted at cryptographic boundaries by structural typing. Its private
- * symbol and constructor remain package-private to the SDK trust gateway.
+ * symbol is non-enumerable, runtime checks verify membership in a private
+ * `WeakSet`, the object is frozen, and public-key getters return defensive
+ * copies so cloning or key-byte mutation cannot forge or corrupt a trusted
+ * identity.
  */
 export interface TrustedUserIdentity {
   readonly [trustedUserIdentityBrand]: true;
@@ -216,13 +220,40 @@ export interface TrustedUserIdentityServiceDependencies {
   readonly remoteSource: RemoteUserIdentitySource;
 }
 
+function copyPublicKeyBytes(bytes: Uint8Array): Uint8Array {
+  const copy = new Uint8Array(bytes.byteLength);
+  copy.set(bytes);
+  return copy;
+}
+
 export function brandTrustedUserIdentity(
   input: ValidatedUserIdentityCandidate,
 ): TrustedUserIdentity {
-  return {
-    ...input,
-    [trustedUserIdentityBrand]: trustedUserIdentityBrandValue,
+  const encapsulationPublicKey = copyPublicKeyBytes(
+    input.encapsulationPublicKey,
+  );
+  const signingPublicKey = copyPublicKeyBytes(input.signingPublicKey);
+  const trusted = {
+    encapsulationKeyFingerprint: input.encapsulationKeyFingerprint,
+    identityTrustDomain: input.identityTrustDomain,
+    signingKeyFingerprint: input.signingKeyFingerprint,
+    userId: input.userId,
+    get encapsulationPublicKey(): Uint8Array {
+      return encapsulationPublicKey.slice();
+    },
+    get signingPublicKey(): Uint8Array {
+      return signingPublicKey.slice();
+    },
   };
+  Object.defineProperty(trusted, trustedUserIdentityBrand, {
+    configurable: false,
+    enumerable: false,
+    value: trustedUserIdentityBrandValue,
+    writable: false,
+  });
+  Object.freeze(trusted);
+  trustedUserIdentities.add(trusted);
+  return trusted as TrustedUserIdentity;
 }
 
 export function isTrustedUserIdentity(
@@ -231,7 +262,6 @@ export function isTrustedUserIdentity(
   return (
     typeof value === "object" &&
     value !== null &&
-    Reflect.get(value, trustedUserIdentityBrand) ===
-      trustedUserIdentityBrandValue
+    trustedUserIdentities.has(value)
   );
 }

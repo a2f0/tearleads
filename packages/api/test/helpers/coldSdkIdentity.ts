@@ -1,4 +1,7 @@
-import { createTestTrustedUserIdentityResolver } from "@tearleads/client-sdk/testing";
+import {
+  createTestTrustedUserIdentity,
+  type createTestTrustedUserIdentityResolver,
+} from "@tearleads/client-sdk/testing";
 import {
   authorUserDeviceState,
   toFingerprint,
@@ -14,30 +17,19 @@ export function trustedResolver(
   ...users: TestUser[]
 ): ReturnType<typeof createTestTrustedUserIdentityResolver> {
   const usersById = new Map(users.map((user) => [user.userId, user]));
-  const resolvers = users.map((user) =>
-    createTestTrustedUserIdentityResolver({
-      encapsulationPublicKey: user.kem.publicKey,
-      signingKeyFingerprint: user.fingerprint,
-      signingPublicKey: user.signing.signingPublicKey,
-      userId: user.userId,
-    }),
-  );
   const resolve: ReturnType<
     typeof createTestTrustedUserIdentityResolver
   > = async (userId: string) => {
-    for (const resolveUser of resolvers) {
-      const identity = await resolveUser(userId);
-      if (identity) {
-        return {
-          ...identity,
-          identityTrustDomain: API_TEST_IDENTITY_TRUST_DOMAIN,
-          encapsulationKeyFingerprint: await toFingerprint(
-            identity.encapsulationPublicKey,
-          ),
-        };
-      }
-    }
-    return null;
+    const user = usersById.get(userId);
+    if (!user) return null;
+    return createTestTrustedUserIdentity({
+      encapsulationKeyFingerprint: await toFingerprint(user.kem.publicKey),
+      encapsulationPublicKey: user.kem.publicKey,
+      identityTrustDomain: API_TEST_IDENTITY_TRUST_DOMAIN,
+      signingKeyFingerprint: user.fingerprint,
+      signingPublicKey: user.signing.signingPublicKey,
+      userId: user.userId,
+    });
   };
 
   const userDeviceChain = async (identity: {

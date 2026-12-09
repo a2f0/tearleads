@@ -61,6 +61,7 @@ async function syntheticUserDeviceChainProgress(
 interface TestTrustedUserIdentityInput {
   readonly encapsulationKeyFingerprint?: string | undefined;
   readonly encapsulationPublicKey?: Uint8Array | undefined;
+  readonly identityTrustDomain?: string | undefined;
   readonly signingKeyFingerprint: string;
   readonly signingPublicKey: Uint8Array;
   readonly userId: string;
@@ -73,7 +74,8 @@ export function createTestTrustedUserIdentity(
     encapsulationKeyFingerprint:
       input.encapsulationKeyFingerprint ?? "test-encapsulation-fingerprint",
     encapsulationPublicKey: input.encapsulationPublicKey ?? new Uint8Array(),
-    identityTrustDomain: "https://api.example.test",
+    identityTrustDomain:
+      input.identityTrustDomain ?? "https://api.example.test",
     signingKeyFingerprint: input.signingKeyFingerprint,
     signingPublicKey: input.signingPublicKey,
     userId: input.userId,
