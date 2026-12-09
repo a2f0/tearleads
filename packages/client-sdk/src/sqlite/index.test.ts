@@ -1,8 +1,10 @@
 import { expect, test } from "bun:test";
 import { integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
 import {
+  createBrowserRustEngineCoordinator,
   createSQLiteRuntime,
   createSQLiteRuntimeFromWorker,
+  DEFAULT_RUST_ENGINE_WORKER_URL,
   defineSqlTableSchema,
   type ExecSql,
   getSQLitePersistenceRuntime,
@@ -113,4 +115,6 @@ test("SQLite facade exposes typed persistence DSL helpers", () => {
     name: "example_projection",
   });
   expect(getSQLitePersistenceRuntime(execSql).execSql).toBe(execSql);
+  expect(typeof createBrowserRustEngineCoordinator).toBe("function");
+  expect(DEFAULT_RUST_ENGINE_WORKER_URL).toBe("/engine-worker.js");
 });

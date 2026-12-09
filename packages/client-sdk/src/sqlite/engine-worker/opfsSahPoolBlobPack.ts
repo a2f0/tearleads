@@ -49,7 +49,22 @@ function readActiveSlot(activeHandle: SyncAccessHandleLike): 0 | 1 {
   if (size === 0) {
     return 0;
   }
-  if (size !== ACTIVE_FILE_BYTES) {
+  if (size < ACTIVE_FILE_BYTES) {
+    const partial = readExact(activeHandle, size, 0);
+    if (partial === null) {
+      throw new Error("OPFS SAHPool blob store short read on blobs.active.");
+    }
+    const isTornV2Prefix = partial.every(
+      (b, idx) => b === ACTIVE_MAGIC_V2[idx],
+    );
+    if (isTornV2Prefix) {
+      return 0;
+    }
+    throw new Error(
+      `Unsupported OPFS SAHPool blob store active marker size (${size} bytes; expected ${ACTIVE_FILE_BYTES}).`,
+    );
+  }
+  if (size > ACTIVE_FILE_BYTES) {
     throw new Error(
       `Unsupported OPFS SAHPool blob store active marker size (${size} bytes; expected ${ACTIVE_FILE_BYTES}).`,
     );

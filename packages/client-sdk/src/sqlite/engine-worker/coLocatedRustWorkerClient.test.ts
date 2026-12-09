@@ -131,16 +131,11 @@ class LocalChannelEndpoint implements CoLocatedRustBroadcastChannel {
 }
 
 class InProcessRustWorker implements CoLocatedRustDedicatedWorker {
-  private readonly hostSide = new EventTarget();
   private readonly workerSide = new EventTarget();
-  private readonly msgListeners = new Map<
-    (event: MessageEvent<unknown>) => void,
-    EventListener
+  private readonly msgListeners = new Set<
+    (event: MessageEvent<unknown>) => void
   >();
-  private readonly errListeners = new Map<
-    (event: Event) => void,
-    EventListener
-  >();
+  private readonly errListeners = new Set<(event: Event) => void>();
   private readonly host: ReturnType<typeof createCoLocatedRustEngineWorkerHost>;
   private readonly detach: () => void;
   private terminated = false;
@@ -166,18 +161,15 @@ class InProcessRustWorker implements CoLocatedRustDedicatedWorker {
     this.detach = this.host.attach({
       addEventListener: (type, listener) => {
         this.workerSide.addEventListener(type, (event) => {
-          if (event instanceof MessageEvent) {
-            listener(event);
-          }
+          if (event instanceof MessageEvent) listener(event);
         });
       },
       postMessage: (message: CoLocatedRustEngineWorkerMessage) => {
         if (!this.terminated) {
           queueMicrotask(() => {
             if (!this.terminated) {
-              this.hostSide.dispatchEvent(
-                new MessageEvent("message", { data: message }),
-              );
+              const ev = new MessageEvent("message", { data: message });
+              for (const fn of this.msgListeners) fn(ev);
             }
           });
         }
@@ -209,19 +201,9 @@ class InProcessRustWorker implements CoLocatedRustDedicatedWorker {
       | ((event: Event) => void),
   ): void {
     if (type === "message") {
-      const msgFn = listener as (event: MessageEvent<unknown>) => void;
-      const wrapped: EventListener = (event) => {
-        if (event instanceof MessageEvent) {
-          msgFn(event);
-        }
-      };
-      this.msgListeners.set(msgFn, wrapped);
-      this.hostSide.addEventListener("message", wrapped);
+      this.msgListeners.add(listener as (event: MessageEvent<unknown>) => void);
     } else {
-      const errFn = listener as (event: Event) => void;
-      const wrapped: EventListener = (event) => errFn(event);
-      this.errListeners.set(errFn, wrapped);
-      this.hostSide.addEventListener("error", wrapped);
+      this.errListeners.add(listener as (event: Event) => void);
     }
   }
 
@@ -237,19 +219,11 @@ class InProcessRustWorker implements CoLocatedRustDedicatedWorker {
       | ((event: Event) => void),
   ): void {
     if (type === "message") {
-      const msgFn = listener as (event: MessageEvent<unknown>) => void;
-      const wrapped = this.msgListeners.get(msgFn);
-      if (wrapped) {
-        this.msgListeners.delete(msgFn);
-        this.hostSide.removeEventListener("message", wrapped);
-      }
+      this.msgListeners.delete(
+        listener as (event: MessageEvent<unknown>) => void,
+      );
     } else {
-      const errFn = listener as (event: Event) => void;
-      const wrapped = this.errListeners.get(errFn);
-      if (wrapped) {
-        this.errListeners.delete(errFn);
-        this.hostSide.removeEventListener("error", wrapped);
-      }
+      this.errListeners.delete(listener as (event: Event) => void);
     }
   }
 
@@ -444,10 +418,12 @@ describe("CoLocatedRustWorkerClient, queue, failover, and BlobStore adapter", ()
 
     // Tab B joins as follower, then promotes with isFailover === true when Tab A closes!
     const tabBLeaderEvents: CoLocatedRustLeaderChangeEvent[] = [];
+    const tabBInvalidations: string[][] = [];
     const tabB = createCoLocatedRustEngineCoordinator({
       createBroadcastChannel: (name) => hub.create(name),
       createWorker: () => new InProcessRustWorker(wasmBytes),
       locks,
+      onInvalidateSlices: (slices) => tabBInvalidations.push([...slices]),
       onLeaderChange: (event) => tabBLeaderEvents.push(event),
       openOptions: optsA,
       tabId: "tab-b",
@@ -459,6 +435,34 @@ describe("CoLocatedRustWorkerClient, queue, failover, and BlobStore adapter", ()
       leaderId: "tab-a",
       role: "follower",
     });
+
+    // Cross-tab writeBlob -> readBlob -> deleteBlob -> readBlob(null) + "blobs" slice invalidation.
+    const written = await tabB.execute({
+      bytes: new Uint8Array([1, 2, 3]),
+      method: "writeBlob",
+      storageKey: "k-xtab",
+    });
+    expect(written).toEqual({ byteLength: 3, kind: "blobWritten" });
+    expect(
+      await tabA.execute({ method: "readBlob", storageKey: "k-xtab" }),
+    ).toEqual({
+      bytes: new Uint8Array([1, 2, 3]),
+      kind: "blobRead",
+    });
+    expect(
+      await tabB.execute({ method: "deleteBlob", storageKey: "k-xtab" }),
+    ).toEqual({
+      kind: "blobDeleted",
+    });
+    expect(
+      await tabB.execute({ method: "readBlob", storageKey: "k-xtab" }),
+    ).toEqual({
+      bytes: null,
+      kind: "blobRead",
+    });
+    await waitUntil(
+      () => tabBInvalidations.flat().filter((s) => s === "blobs").length >= 2,
+    );
 
     await tabA.close();
     await waitUntil(() => tabB.getState().status === "leader");

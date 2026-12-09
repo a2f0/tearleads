@@ -223,10 +223,9 @@ export class CoLocatedRustWorkerClient {
           this.state,
           "Co-located Rust engine worker stopped.",
         );
+        return Promise.resolve();
       }
-      return this.state.status === "stopping"
-        ? this.state.stopPromise
-        : Promise.resolve();
+      return this.state.stopPromise;
     }
     const binding: ActiveWorkerBinding = {
       errorListener: this.state.errorListener,
