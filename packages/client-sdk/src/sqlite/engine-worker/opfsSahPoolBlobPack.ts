@@ -115,6 +115,7 @@ class OpfsSahPoolBlobPackImpl implements OpfsSahPoolBlobStore {
   private writeCursor: number;
   private liveBytes: number;
   private deadBytes: number;
+  private nextAutoCompactDeadBytes: number;
   private closed = false;
 
   constructor(
@@ -134,6 +135,7 @@ class OpfsSahPoolBlobPackImpl implements OpfsSahPoolBlobStore {
     this.writeCursor = initial.validEnd;
     this.liveBytes = initial.liveBytes;
     this.deadBytes = initial.deadBytes;
+    this.nextAutoCompactDeadBytes = this.compactThresholdBytes;
 
     const inactive = this.packs[this.activeSlot === 0 ? 1 : 0];
     if (inactive.getSize() > 0) {
@@ -255,6 +257,7 @@ class OpfsSahPoolBlobPackImpl implements OpfsSahPoolBlobStore {
     this.writeCursor = nextCursor;
     this.liveBytes = nextCursor;
     this.deadBytes = 0;
+    this.nextAutoCompactDeadBytes = this.compactThresholdBytes;
 
     sourcePack.truncate(0);
     sourcePack.flush();
@@ -272,6 +275,7 @@ class OpfsSahPoolBlobPackImpl implements OpfsSahPoolBlobStore {
     this.writeCursor = 0;
     this.liveBytes = 0;
     this.deadBytes = 0;
+    this.nextAutoCompactDeadBytes = this.compactThresholdBytes;
   }
 
   close(): void {
@@ -320,13 +324,18 @@ class OpfsSahPoolBlobPackImpl implements OpfsSahPoolBlobStore {
 
   private maybeCompact(): void {
     if (
-      this.deadBytes >= this.compactThresholdBytes &&
+      this.deadBytes >= this.nextAutoCompactDeadBytes &&
       this.deadBytes >= this.liveBytes
     ) {
       try {
         this.compact();
       } catch {
-        // Background compaction is best-effort; the triggering write/delete is already durable.
+        // Back off automatic compaction after a failure so repeated writes do
+        // not re-scan all live blobs on every call; explicit compact() still runs.
+        this.nextAutoCompactDeadBytes = Math.max(
+          this.deadBytes * 2,
+          this.deadBytes + this.compactThresholdBytes,
+        );
       }
     }
   }

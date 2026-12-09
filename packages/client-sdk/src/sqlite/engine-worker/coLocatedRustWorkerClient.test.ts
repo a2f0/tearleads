@@ -355,7 +355,7 @@ describe("CoLocatedRustWorkerClient, queue, failover, and BlobStore adapter", ()
     await expect(failed).rejects.toThrow("leader closed");
   });
 
-  test("auto-recovers via backoff retry, isolates locks by scopeKey, signals failover via onLeaderChange, and drives BlobStore + syncSetSession", async () => {
+  test("auto-recovers via backoff retry, serializes locks by dbName, rejects cross-scope open, signals failover, and dispatches syncSetSession", async () => {
     const wasmBytes = new Uint8Array(await readFile(ENGINE_WASM_PATH));
     const locks = new TestLockManager();
     const hub = new LocalBroadcastHub();

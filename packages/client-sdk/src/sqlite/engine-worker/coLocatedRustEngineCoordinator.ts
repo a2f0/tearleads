@@ -486,7 +486,7 @@ class CoLocatedRustEngineCoordinatorImpl
 
 /**
  * Multi-tab Web Locks + `BroadcastChannel` coordinator for `/engine-worker.js`,
- * ensuring one leader tab holds OPFS SQLite + blob pack handles per scope.
+ * ensuring one leader tab holds OPFS SQLite + blob pack handles per `dbName`.
  */
 export function createCoLocatedRustEngineCoordinator(
   options: CreateCoLocatedRustEngineCoordinatorOptions,

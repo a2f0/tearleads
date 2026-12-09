@@ -71,9 +71,11 @@ function qualifyStorageKey(
  * dual-pack store — eliminating main-thread async OPFS `FileSystemWritableFileStream`
  * I/O (including on WebKit/WKWebView).
  *
- * Note: `openByteSource` and `writeByteSource` currently buffer the full blob
- * across the worker boundary (`readBlob` / `writeBlob`) until ranged worker
- * streaming lands; returned buffers avoid an extra copy when transferred whole.
+ * Note: keys are tagged (`r/<key>` for root, `n/<namespace>/<key>` for
+ * namespaced stores) so they do not mix with raw `writeBlob`/`readBlob` calls.
+ * `openByteSource` and `writeByteSource` currently buffer the full blob across
+ * the worker boundary until ranged worker streaming lands; returned buffers
+ * avoid an extra copy when transferred whole.
  */
 export function createCoLocatedRustBlobStore(
   coordinator: CoLocatedRustBlobExecutor,

@@ -209,6 +209,7 @@ const EXPECTED_ROOT_VALUE_EXPORTS = [
   "createBrowserLocalKeyring",
   "createBrowserLocalKeyringManifestStore",
   "createBrowserNetworkStatusSource",
+  "createCoLocatedRustBlobStore",
   "createContainerContentsDocumentsRuntime",
   "createContainerContentsProjectionUserKeyResolver",
   "createContainerContentsStore",

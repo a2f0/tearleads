@@ -87,5 +87,19 @@ describe("createCoLocatedRustBlobStore", () => {
     await nsA.deleteBytes("item-1");
     expect(await nsA.readBytes("item-1")).toBeNull();
     expect(await rootStore.readBytes("ns-a/item-1")).not.toBeNull();
+
+    // Unexpected response kinds fail closed on read/write/delete.
+    const badStore = createCoLocatedRustBlobStore({
+      execute: async () => ({ kind: "opened" }),
+    });
+    await expect(badStore.readBytes("k")).rejects.toThrow(
+      /Unexpected response kind/i,
+    );
+    await expect(badStore.writeBytes("k", new Uint8Array([1]))).rejects.toThrow(
+      /Unexpected response kind/i,
+    );
+    await expect(badStore.deleteBytes("k")).rejects.toThrow(
+      /Unexpected response kind/i,
+    );
   });
 });
