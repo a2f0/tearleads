@@ -4,6 +4,13 @@ import {
 } from "@tearleads/app-domain/document-types/shared/documentAttachmentUtils";
 import type { BlobStore } from "@tearleads/client-sdk";
 import { useEffect, useRef, useState } from "react";
+import {
+  type AvatarUrlById,
+  type AvatarUrlLoadEvent,
+  type AvatarUrlLoadState,
+  INITIAL_AVATAR_URL_LOAD_STATE,
+  transitionAvatarUrlLoad,
+} from "./avatarUrlLoadMachine";
 import type { DocumentAvatarRef } from "./documentAvatarRef";
 
 /** One document, keyed by its local id, and the avatar it has chosen. */
@@ -12,12 +19,7 @@ export interface AvatarEntry {
   id: string;
 }
 
-export type AvatarUrlById = Readonly<Record<string, string>>;
-
-interface AvatarObjectUrlEntry {
-  storageKey: string;
-  url: string;
-}
+export type { AvatarUrlById };
 
 type LoadableAvatar = DocumentAvatarRef & { storageKey: string };
 
@@ -37,153 +39,45 @@ function getLoadableAvatar(entry: AvatarEntry): LoadableAvatar | null {
 function collectAvatarTargets(
   entries: ReadonlyArray<AvatarEntry>,
   blobStore: BlobStore | null,
-): Map<string, LoadableAvatar> {
-  const targets = new Map<string, LoadableAvatar>();
+): {
+  avatarsById: Map<string, LoadableAvatar>;
+  storageKeysById: Map<string, string>;
+} {
+  const avatarsById = new Map<string, LoadableAvatar>();
+  const storageKeysById = new Map<string, string>();
   if (!blobStore) {
-    return targets;
+    return { avatarsById, storageKeysById };
   }
   for (const entry of entries) {
     const avatar = getLoadableAvatar(entry);
     if (avatar) {
-      targets.set(entry.id, avatar);
+      avatarsById.set(entry.id, avatar);
+      storageKeysById.set(entry.id, avatar.storageKey);
     }
   }
-  return targets;
-}
-
-function snapshotAvatarUrls(
-  published: ReadonlyMap<string, AvatarObjectUrlEntry>,
-): AvatarUrlById {
-  const nextUrlById: Record<string, string> = {};
-  for (const [id, entry] of published.entries()) {
-    nextUrlById[id] = entry.url;
-  }
-  return nextUrlById;
-}
-
-function pruneStaleAvatarUrls(
-  published: Map<string, AvatarObjectUrlEntry>,
-  targets: ReadonlyMap<string, LoadableAvatar>,
-  sameStore: boolean,
-): boolean {
-  let changed = false;
-  for (const [id, entry] of published.entries()) {
-    if (sameStore && targets.get(id)?.storageKey === entry.storageKey) {
-      continue;
-    }
-    URL.revokeObjectURL(entry.url);
-    published.delete(id);
-    changed = true;
-  }
-  return changed;
-}
-
-function revokeAvatarObjectUrls(
-  objectUrls: ReadonlyMap<string, AvatarObjectUrlEntry>,
-) {
-  for (const entry of objectUrls.values()) {
-    URL.revokeObjectURL(entry.url);
-  }
+  return { avatarsById, storageKeysById };
 }
 
 async function loadAvatarObjectUrl(
   avatar: LoadableAvatar,
   blobStore: BlobStore,
 ): Promise<string | null> {
-  const blobBytes = await readAutomaticPreviewBlobBytes(
-    blobStore,
-    avatar.storageKey,
-  );
-  if (!blobBytes) {
+  try {
+    const blobBytes = await readAutomaticPreviewBlobBytes(
+      blobStore,
+      avatar.storageKey,
+    );
+    if (!blobBytes) {
+      return null;
+    }
+
+    return URL.createObjectURL(
+      new Blob([blobBytes], {
+        type: avatar.mimeType ?? "application/octet-stream",
+      }),
+    );
+  } catch {
     return null;
-  }
-
-  return URL.createObjectURL(
-    new Blob([blobBytes], {
-      type: avatar.mimeType ?? "application/octet-stream",
-    }),
-  );
-}
-
-interface PendingAvatarLoad {
-  avatar: LoadableAvatar;
-  id: string;
-}
-
-function commitAvatarUrl(input: {
-  id: string;
-  published: Map<string, AvatarObjectUrlEntry>;
-  setUrlById: (next: AvatarUrlById) => void;
-  stillWanted: boolean;
-  storageKey: string;
-  url: string;
-}): void {
-  const { id, published, setUrlById, stillWanted, storageKey, url } = input;
-  const existing = published.get(id);
-  if (!stillWanted || existing?.storageKey === storageKey) {
-    URL.revokeObjectURL(url);
-    return;
-  }
-  if (existing) {
-    URL.revokeObjectURL(existing.url);
-  }
-  published.set(id, { storageKey, url });
-  setUrlById(snapshotAvatarUrls(published));
-}
-
-async function loadPendingAvatarUrls(input: {
-  blobStore: BlobStore;
-  blobStoreRef: { current: BlobStore | null };
-  inFlight: Map<string, string>;
-  mountedRef: { current: boolean };
-  pending: ReadonlyArray<PendingAvatarLoad>;
-  published: Map<string, AvatarObjectUrlEntry>;
-  setUrlById: (next: AvatarUrlById) => void;
-  targetsRef: { current: ReadonlyMap<string, LoadableAvatar> };
-}): Promise<void> {
-  const {
-    blobStore,
-    blobStoreRef,
-    inFlight,
-    mountedRef,
-    pending,
-    published,
-    setUrlById,
-    targetsRef,
-  } = input;
-  const isStillWanted = (id: string, storageKey: string) =>
-    mountedRef.current &&
-    blobStoreRef.current === blobStore &&
-    targetsRef.current.get(id)?.storageKey === storageKey;
-  const clearInFlight = (id: string, storageKey: string) => {
-    if (inFlight.get(id) === storageKey) {
-      inFlight.delete(id);
-    }
-  };
-
-  for (const { avatar, id } of pending) {
-    if (!isStillWanted(id, avatar.storageKey)) {
-      clearInFlight(id, avatar.storageKey);
-      continue;
-    }
-
-    let url: string | null = null;
-    try {
-      url = await loadAvatarObjectUrl(avatar, blobStore);
-    } finally {
-      clearInFlight(id, avatar.storageKey);
-    }
-    if (!url) {
-      continue;
-    }
-    commitAvatarUrl({
-      id,
-      published,
-      setUrlById,
-      stillWanted: isStillWanted(id, avatar.storageKey),
-      storageKey: avatar.storageKey,
-      url,
-    });
   }
 }
 
@@ -195,64 +89,71 @@ export function useAvatarUrls(
   entries: ReadonlyArray<AvatarEntry>,
   blobStore: BlobStore | null,
 ): AvatarUrlById {
-  const [urlById, setUrlById] = useState<AvatarUrlById>({});
-  const objectUrlsRef = useRef(new Map<string, AvatarObjectUrlEntry>());
-  const inFlightRef = useRef(new Map<string, string>());
-  const targetsRef = useRef(new Map<string, LoadableAvatar>());
-  const blobStoreRef = useRef<BlobStore | null>(blobStore);
-  const mountedRef = useRef(true);
+  const [urlById, setUrlById] = useState<AvatarUrlById>(
+    INITIAL_AVATAR_URL_LOAD_STATE.urls,
+  );
+  const stateRef = useRef<AvatarUrlLoadState>(INITIAL_AVATAR_URL_LOAD_STATE);
+
+  const send = useRef((event: AvatarUrlLoadEvent) => {
+    const previous = stateRef.current;
+    const transition = transitionAvatarUrlLoad(previous, event);
+    stateRef.current = transition.state;
+    for (const url of transition.toRevoke) {
+      URL.revokeObjectURL(url);
+    }
+    if (transition.state.urls !== previous.urls) {
+      setUrlById(transition.state.urls);
+    }
+    return transition;
+  }).current;
 
   useEffect(() => {
-    mountedRef.current = true;
     return () => {
-      mountedRef.current = false;
-      inFlightRef.current.clear();
-      revokeAvatarObjectUrls(objectUrlsRef.current);
-      objectUrlsRef.current.clear();
+      send({ type: "unmount" });
     };
-  }, []);
+  }, [send]);
 
   useEffect(() => {
-    const published = objectUrlsRef.current;
-    const inFlight = inFlightRef.current;
-    const targets = collectAvatarTargets(entries, blobStore);
-    const sameStore = blobStoreRef.current === blobStore;
-    blobStoreRef.current = blobStore;
-    targetsRef.current = targets;
-
-    if (!sameStore) {
-      inFlight.clear();
-    }
-    if (pruneStaleAvatarUrls(published, targets, sameStore)) {
-      setUrlById(snapshotAvatarUrls(published));
-    }
-
-    if (!blobStore) {
-      return;
-    }
-
-    const pending: PendingAvatarLoad[] = [];
-    for (const [id, avatar] of targets.entries()) {
-      if (!published.has(id) && inFlight.get(id) !== avatar.storageKey) {
-        inFlight.set(id, avatar.storageKey);
-        pending.push({ avatar, id });
-      }
-    }
-    if (pending.length === 0) {
-      return;
-    }
-
-    void loadPendingAvatarUrls({
+    const { avatarsById, storageKeysById } = collectAvatarTargets(
+      entries,
       blobStore,
-      blobStoreRef,
-      inFlight,
-      mountedRef,
-      pending,
-      published,
-      setUrlById,
-      targetsRef,
+    );
+    const { toLoad } = send({
+      blobStore,
+      request: {},
+      targets: storageKeysById,
+      type: "sync",
     });
-  }, [blobStore, entries]);
+
+    if (!blobStore || toLoad.length === 0) {
+      return;
+    }
+
+    void (async () => {
+      for (const item of toLoad) {
+        const currentSlot = stateRef.current.slots.get(item.id);
+        if (
+          stateRef.current.blobStore !== blobStore ||
+          currentSlot?.status !== "loading" ||
+          currentSlot.request !== item.request
+        ) {
+          continue;
+        }
+        const avatar = avatarsById.get(item.id);
+        const url = avatar
+          ? await loadAvatarObjectUrl(avatar, blobStore)
+          : null;
+        send({
+          blobStore,
+          id: item.id,
+          request: item.request,
+          storageKey: item.storageKey,
+          type: "resolved",
+          url,
+        });
+      }
+    })();
+  }, [blobStore, entries, send]);
 
   return urlById;
 }

@@ -1,6 +1,5 @@
 import type {
   BlobInfo,
-  BlobInfoDocumentReference,
   BlobInfoInput,
   BlobInfoList,
   BlobInfoSort,
@@ -18,10 +17,18 @@ import { shouldFoldCompactRows } from "../../../../components/mini-app/MiniAppTa
 import { useMiniAppVirtualWindow } from "../../../../components/mini-app/virtual/MiniAppVirtual";
 import { unknownErrorMessage } from "../../../../utils/unknownErrorMessage";
 import {
+  type BlobInfoListState,
+  INITIAL_BLOB_INFO_FETCH_STATE,
+  reconcileBlobInfoListState,
+  transitionBlobInfoFetch,
+} from "./blobListFetchMachine";
+import {
   type BlobSelectionState,
   FOLLOWING_ROUTE,
   transitionBlobSelection,
 } from "./blobSelectionMachine";
+
+export { type BlobInfoListState, reconcileBlobInfoListState };
 
 // The subset of a host route the blob list reads: the deep-link target (blob id
 // or storage key) that seeds the initial search/selection. Standalone so the
@@ -31,14 +38,6 @@ import {
 export interface BlobBrowserRoute {
   blobId: string | null;
   storageKey: string | null;
-}
-
-export interface BlobInfoListState {
-  error: string | null;
-  isLoading: boolean;
-  offset: number;
-  rows: ReadonlyArray<BlobInfo>;
-  totalCount: number;
 }
 
 // NUL separator: a query can never contain it, so the query and sort fields
@@ -86,107 +85,6 @@ export function getContainerNameById(
   return new Map(nodes.map((node) => [node.id, node.name]));
 }
 
-type FieldComparators<T> = {
-  readonly [K in keyof T]: (left: T, right: T) => boolean;
-};
-
-// Exhaustive comparator maps: adding a field to BlobInfo or
-// BlobInfoDocumentReference without updating these breaks typecheck instead of
-// silently reusing stale rows.
-const BLOB_INFO_REFERENCE_COMPARATORS = Object.values({
-  attachmentKind: (left, right) => left.attachmentKind === right.attachmentKind,
-  blobId: (left, right) => left.blobId === right.blobId,
-  byteLength: (left, right) => left.byteLength === right.byteLength,
-  containerId: (left, right) => left.containerId === right.containerId,
-  createdAt: (left, right) => left.createdAt === right.createdAt,
-  documentIcon: (left, right) => left.documentIcon === right.documentIcon,
-  documentId: (left, right) => left.documentId === right.documentId,
-  documentKind: (left, right) => left.documentKind === right.documentKind,
-  documentTitle: (left, right) => left.documentTitle === right.documentTitle,
-  localId: (left, right) => left.localId === right.localId,
-  mimeType: (left, right) => left.mimeType === right.mimeType,
-  name: (left, right) => left.name === right.name,
-  slotId: (left, right) => left.slotId === right.slotId,
-  storageKey: (left, right) => left.storageKey === right.storageKey,
-  updatedAt: (left, right) => left.updatedAt === right.updatedAt,
-} satisfies FieldComparators<BlobInfoDocumentReference>);
-
-function areBlobInfoReferencesEqual(
-  left: ReadonlyArray<BlobInfoDocumentReference>,
-  right: ReadonlyArray<BlobInfoDocumentReference>,
-): boolean {
-  if (left.length !== right.length) {
-    return false;
-  }
-
-  return left.every((ref, index) => {
-    const other = right[index];
-    return (
-      other !== undefined &&
-      BLOB_INFO_REFERENCE_COMPARATORS.every((compare) => compare(ref, other))
-    );
-  });
-}
-
-const BLOB_INFO_COMPARATORS = Object.values({
-  blobId: (left, right) => left.blobId === right.blobId,
-  byteLength: (left, right) => left.byteLength === right.byteLength,
-  createdAt: (left, right) => left.createdAt === right.createdAt,
-  documentCount: (left, right) => left.documentCount === right.documentCount,
-  key: (left, right) => left.key === right.key,
-  mimeType: (left, right) => left.mimeType === right.mimeType,
-  name: (left, right) => left.name === right.name,
-  organizationId: (left, right) => left.organizationId === right.organizationId,
-  referenceCount: (left, right) => left.referenceCount === right.referenceCount,
-  references: (left, right) =>
-    areBlobInfoReferencesEqual(left.references, right.references),
-  storageKey: (left, right) => left.storageKey === right.storageKey,
-  updatedAt: (left, right) => left.updatedAt === right.updatedAt,
-} satisfies FieldComparators<BlobInfo>);
-
-function areBlobInfoEqual(left: BlobInfo, right: BlobInfo): boolean {
-  return BLOB_INFO_COMPARATORS.every((compare) => compare(left, right));
-}
-
-// Keep previous row references (and skip state updates when the whole page is
-// unchanged) so background sync refreshes do not re-render or churn object
-// identities for blobs whose metadata has not changed.
-export function reconcileBlobInfoListState(
-  current: BlobInfoListState,
-  next: {
-    offset: number;
-    rows: ReadonlyArray<BlobInfo>;
-    totalCount: number;
-  },
-): BlobInfoListState {
-  const previousByKey = new Map(current.rows.map((row) => [row.key, row]));
-  const rows = next.rows.map((row) => {
-    const previous = previousByKey.get(row.key);
-    return previous && areBlobInfoEqual(previous, row) ? previous : row;
-  });
-  const rowsUnchanged =
-    rows.length === current.rows.length &&
-    rows.every((row, index) => row === current.rows[index]);
-
-  if (
-    rowsUnchanged &&
-    current.error === null &&
-    !current.isLoading &&
-    current.offset === next.offset &&
-    current.totalCount === next.totalCount
-  ) {
-    return current;
-  }
-
-  return {
-    error: null,
-    isLoading: false,
-    offset: next.offset,
-    rows,
-    totalCount: next.totalCount,
-  };
-}
-
 // Use storageKey as the stable UI identity when unique in the current page so a
 // pending blob row/tile does not unmount and flash its thumbnail or drop focus
 // when sync assigns its blobId (changing blob.key from `storage:<storageKey>`
@@ -202,11 +100,6 @@ export function createBlobRowKeyResolver(
     counts.get(blob.storageKey) === 1 ? `storage:${blob.storageKey}` : blob.key;
 }
 
-interface SettledBlobInfoListState {
-  list: BlobInfoListState;
-  settledQueryKey: string | null;
-}
-
 function useBlobInfoList(params: {
   limit: number;
   loadBlobInfo: (query?: BlobInfoInput | undefined) => Promise<BlobInfoList>;
@@ -214,71 +107,48 @@ function useBlobInfoList(params: {
   query: string;
   sort: BlobInfoSort;
 }) {
-  const { limit, loadBlobInfo, offset, query, sort } = params;
-  const [state, setState] = useState<SettledBlobInfoListState>({
-    list: {
-      error: null,
-      isLoading: false,
-      offset: 0,
-      rows: [],
-      totalCount: 0,
-    },
-    settledQueryKey: null,
-  });
+  const { limit, loadBlobInfo, offset, query } = params;
+  const sortKey = params.sort.key;
+  const sortDirection = params.sort.direction;
+  const [state, dispatch] = useReducer(
+    transitionBlobInfoFetch,
+    INITIAL_BLOB_INFO_FETCH_STATE,
+  );
   const requestKey = [
     query,
-    sort.key,
-    sort.direction,
+    sortKey,
+    sortDirection,
     String(offset),
     String(limit),
   ].join(BLOB_BROWSER_RESET_KEY_SEPARATOR);
 
   useEffect(() => {
     let cancelled = false;
-    setState((current) =>
-      current.list.error === null &&
-      (current.list.rows.length > 0 ||
-        current.settledQueryKey === requestKey ||
-        current.list.isLoading)
-        ? current
-        : {
-            list: { ...current.list, error: null, isLoading: true },
-            settledQueryKey: current.settledQueryKey,
-          },
-    );
+    dispatch({ requestKey, type: "start" });
 
     void loadBlobInfo({
       limit,
       offset,
       query,
-      sort,
+      sort: { direction: sortDirection, key: sortKey },
     })
       .then((result) => {
         if (!cancelled) {
-          setState((current) => {
-            const nextList = reconcileBlobInfoListState(current.list, {
-              offset,
-              rows: result.rows,
-              totalCount: result.totalCount,
-            });
-            return nextList === current.list &&
-              current.settledQueryKey === requestKey
-              ? current
-              : { list: nextList, settledQueryKey: requestKey };
+          dispatch({
+            offset,
+            requestKey,
+            rows: result.rows,
+            totalCount: result.totalCount,
+            type: "settled",
           });
         }
       })
       .catch((error: unknown) => {
         if (!cancelled) {
-          setState({
-            list: {
-              error: unknownErrorMessage(error),
-              isLoading: false,
-              offset,
-              rows: [],
-              totalCount: 0,
-            },
-            settledQueryKey: null,
+          dispatch({
+            error: unknownErrorMessage(error),
+            offset,
+            type: "failed",
           });
         }
       });
@@ -286,7 +156,7 @@ function useBlobInfoList(params: {
     return () => {
       cancelled = true;
     };
-  }, [limit, loadBlobInfo, offset, query, requestKey, sort]);
+  }, [limit, loadBlobInfo, offset, query, requestKey, sortDirection, sortKey]);
 
   return state.list;
 }

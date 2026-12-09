@@ -1,6 +1,7 @@
 import {
   type BlobInfoInput,
   type BlobInfoList,
+  getDomainSyncCoordinatorSnapshot,
   subscribeToDomainSyncCoordinator,
 } from "@tearleads/client-sdk";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -9,10 +10,10 @@ import {
   useTearleads,
 } from "../../providers/sdk/TearleadsProvider";
 
-// Coalesce bursts of persisted-document and sync-coordinator notifications so
-// rapid sync ticks trigger at most one blob-list / preview refresh per window
-// instead of rotating the loader on every incoming WebSocket event.
-const BLOB_INFO_REFRESH_COALESCE_MS = 200;
+// Trailing debounce for persisted-document bursts so rapid writes trigger one
+// blob-list / preview refresh once quiet, while upload/sync lane ticks wait for
+// pending sync work to settle instead of re-querying on every upload part.
+const BLOB_INFO_REFRESH_DEBOUNCE_MS = 200;
 
 // The one shape every consumer of the blob-info loader shares.
 export type ExplorerBlobInfoLoader = (
@@ -37,25 +38,28 @@ export function useExplorerBlobInfoLoader(input: {
 
     const scheduleRefresh = () => {
       if (timerRef.current !== null) {
-        return;
+        clearTimeout(timerRef.current);
       }
       timerRef.current = setTimeout(() => {
         timerRef.current = null;
         setRefreshRevision((current) => current + 1);
-      }, BLOB_INFO_REFRESH_COALESCE_MS);
+      }, BLOB_INFO_REFRESH_DEBOUNCE_MS);
     };
 
-    const unsubDocuments =
-      typeof documents?.subscribe === "function"
-        ? documents.subscribe(scheduleRefresh)
-        : undefined;
-    const unsubSync = subscribeToDomainSyncCoordinator(
-      domainScope,
-      scheduleRefresh,
-    );
+    const unsubDocuments = documents.subscribe(scheduleRefresh);
+    let wasPendingWork =
+      getDomainSyncCoordinatorSnapshot(domainScope).hasPendingWork;
+    const unsubSync = subscribeToDomainSyncCoordinator(domainScope, () => {
+      const hasPendingWork =
+        getDomainSyncCoordinatorSnapshot(domainScope).hasPendingWork;
+      if (wasPendingWork && !hasPendingWork) {
+        scheduleRefresh();
+      }
+      wasPendingWork = hasPendingWork;
+    });
 
     return () => {
-      unsubDocuments?.();
+      unsubDocuments();
       unsubSync();
       if (timerRef.current !== null) {
         clearTimeout(timerRef.current);
@@ -67,7 +71,7 @@ export function useExplorerBlobInfoLoader(input: {
   return useCallback(
     (query?: BlobInfoInput | undefined) => {
       // Participate in callback identity so mounted blob views refresh when
-      // persisted documents or sync state change, not on unrelated WS frames.
+      // persisted documents or sync work settle, not on unrelated WS frames.
       void refreshRevision;
       return containerContents.listBlobInfo(query);
     },

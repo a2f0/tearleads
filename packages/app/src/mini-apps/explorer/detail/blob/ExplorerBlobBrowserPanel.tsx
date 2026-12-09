@@ -53,6 +53,7 @@ interface ExplorerBlobBrowserPanelProps {
 
 // Browse mode: view blob metadata/preview, and right-click (or long-press) a row
 // to download the blob's local bytes. Owns `useBlobBrowserData` so pick mode
+// (which is entered from a document route and returns there on resolve/cancel)
 // does not run a duplicate hidden blob-list query behind `BlobPickSurface`.
 function BlobBrowserBrowseScreen(params: {
   blobStore: BlobStore;
