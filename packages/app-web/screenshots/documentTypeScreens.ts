@@ -6,10 +6,8 @@ import {
   seedExpectations,
   type VehicleExpectation,
 } from "./continuity";
-import {
-  openExplorerDocument,
-  openExplorerFolderPath,
-} from "./householdScreens";
+import { openExplorerDocument } from "./documentImages";
+import { openExplorerFolderPath } from "./householdScreens";
 import { assertImagesDecoded } from "./imageReadiness";
 
 /*

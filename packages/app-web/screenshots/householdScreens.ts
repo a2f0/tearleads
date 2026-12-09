@@ -5,17 +5,8 @@ import {
   seedExpectations,
   type TrackerExpectation,
 } from "./continuity";
-import { openDocumentImage } from "./documentImages";
+import { openDocumentImage, openExplorerDocument } from "./documentImages";
 import { assertImagesDecoded } from "./imageReadiness";
-
-export async function openExplorerDocument(
-  scope: Page | Locator,
-  title: string,
-): Promise<void> {
-  const row = scope.locator(".explorer-item-row-button", { hasText: title });
-  await expect(row).toHaveCount(1, { timeout: 20_000 });
-  await row.click();
-}
 
 // Each detail screen starts from a fresh root Explorer view (routed runs
 // reload `/app/explorer`; windowed runs open a new Explorer window).
