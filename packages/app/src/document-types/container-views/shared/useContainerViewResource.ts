@@ -5,14 +5,20 @@ import {
   transitionContainerViewResource,
 } from "./containerViewResourceMachine";
 
-/** Only an explicit, unchanged resource identity may retain data during refresh. */
+/**
+ * Load a container-view resource while retaining data across same-identity
+ * refreshes (for example sync revision bumps). Callers must pass an explicit
+ * `identity` object whose dependencies exclude refresh revisions so background
+ * sync never flashes a loading state or unmounts mounted views.
+ */
 export function useContainerViewResource<T>(
   load: () => Promise<T>,
-  identity?: object,
+  identity: object,
 ): ContainerViewResource<T> {
   const [state, setState] = useState<ContainerViewResource<T>>({
     status: "loading",
     request: load,
+    identity,
   });
   useEffect(() => {
     let active = true;

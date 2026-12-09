@@ -1,5 +1,5 @@
 import "./ContainerNotes.css";
-import { useCallback, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import {
   MiniAppButton,
   MiniAppStatus,
@@ -21,6 +21,7 @@ export function ContainerNotes({
   "containerId" | "documentQueries" | "onOpenDocument" | "revision"
 >) {
   const [offset, setOffset] = useState(0);
+  const identity = useMemo(() => ({}), [containerId, documentQueries, offset]);
   const load = useCallback(() => {
     void revision;
     return documentQueries.listContainerDocumentSidebarWindow({
@@ -30,7 +31,9 @@ export function ContainerNotes({
       limit: PAGE_SIZE,
     });
   }, [containerId, documentQueries, offset, revision]);
-  const page = useContainerViewResource(load);
+  const page = useContainerViewResource(load, identity);
+  const data =
+    page.status === "ready" || page.status === "refreshing" ? page.value : null;
   return (
     <section aria-label="Container notes" className="container-view-notes">
       <h3>Notes</h3>
@@ -40,12 +43,12 @@ export function ContainerNotes({
       {page.status === "failed" ? (
         <MiniAppStatus tone="error">{page.error}</MiniAppStatus>
       ) : null}
-      {page.status === "ready" ? (
+      {data !== null ? (
         <>
-          {page.value.totalCount === 0 ? (
+          {data.totalCount === 0 ? (
             <MiniAppStatus>No notes in this container.</MiniAppStatus>
           ) : null}
-          {page.value.rows.map((note) => (
+          {data.rows.map((note) => (
             <article key={note.localId} className="container-view-note">
               <MiniAppButton
                 onClick={() => onOpenDocument(note.localId, containerId)}
@@ -67,9 +70,9 @@ export function ContainerNotes({
             >
               Previous notes
             </MiniAppButton>
-            <span>{page.value.totalCount} notes</span>
+            <span>{data.totalCount} notes</span>
             <MiniAppButton
-              disabled={offset + PAGE_SIZE >= page.value.totalCount}
+              disabled={offset + PAGE_SIZE >= data.totalCount}
               onClick={() => setOffset(offset + PAGE_SIZE)}
             >
               Next notes

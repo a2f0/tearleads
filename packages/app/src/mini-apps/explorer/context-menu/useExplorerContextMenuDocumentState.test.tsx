@@ -6,7 +6,7 @@ import {
   syncedContainerDocumentObjectSyncState,
 } from "@tearleads/client-sdk";
 import { deriveOrganizationTrashSystemSlot } from "@tearleads/crypto";
-import { renderHook, waitFor } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import type { RuntimeSnapshot } from "../../../providers/sdk/TearleadsProvider";
 import { useExplorerContextMenuDocumentState } from "../hooks/useExplorerContextMenuDocumentState";
 import { createCanonicalSelfContactIdentity } from "../model/canonicalSelfContact.testUtils";
@@ -133,5 +133,88 @@ test("a linked row uses the clicked folder's permissions and Trash state in a sh
     expect(view.result.current.canPurgeContextMenuDocument).toBe(true),
   );
   expect(view.result.current.canDeleteContextMenuDocument).toBe(false);
+  view.unmount();
+});
+
+test("sync revision bumps keep open document context menu permissions intact while refreshing", async () => {
+  const row: DocumentSummary = {
+    id: "local-file",
+    documentId: "remote-file",
+    documentKind: "pdf",
+    containerId: "folder",
+    title: "Report.pdf",
+    updatedAt: "2026-11-19T00:00:00Z",
+  };
+  const folder: ContainerNode = {
+    id: "folder",
+    name: "Folder",
+    kind: "container",
+    parentId: "root",
+    organizationId: "viewer-org",
+    effectiveAccessLevel: "write",
+    syncState: syncedContainerDocumentObjectSyncState,
+  };
+  const pending = Promise.withResolvers<DocumentSummary | null>();
+  let loadCalls = 0;
+  const queries = {
+    loadDocumentSummary: () => {
+      loadCalls += 1;
+      return loadCalls === 1 ? Promise.resolve(row) : pending.promise;
+    },
+    loadContainerDocumentSummary: async () => row,
+  } as unknown as ContainerDocumentQueries;
+  const trashSlot = deriveOrganizationTrashSystemSlot("viewer-org");
+  const baseParams = {
+    appData: {
+      auth: { isAuthenticated: true },
+      infra: { dbStatus: "ready" },
+      state: { online: true },
+      util: { logError: () => {} },
+    } as unknown as RuntimeSnapshot,
+    canResolveTrashContainer: true,
+    contextMenu: {
+      id: { kind: "document" as const, containerId: "folder", localId: row.id },
+      position: { x: 0, y: 0 },
+    },
+    documentQueries: queries,
+    documentSummaries: [row],
+    linkedContainerIdsByDocumentId: new Map(),
+    nodes: [folder, { ...folder, id: "trash", systemSlot: trashSlot }],
+    rulesContext: createExplorerContainerRulesContext({
+      contactsContainerId: null,
+      contactsSystemSlot: null,
+      currentOrganizationId: "viewer-org",
+      selfContactIdentity: await createCanonicalSelfContactIdentity("viewer"),
+      trashSystemSlot: trashSlot,
+    }),
+    trashContainerId: "trash",
+    trashSystemSlot: trashSlot,
+  };
+
+  const view = renderHook(
+    ({ documentListRevision }: { documentListRevision: number }) =>
+      useExplorerContextMenuDocumentState({
+        ...baseParams,
+        documentListRevision,
+      }),
+    { initialProps: { documentListRevision: 1 } },
+  );
+
+  await waitFor(() => {
+    expect(view.result.current.canDeleteContextMenuDocument).toBe(true);
+    expect(view.result.current.canDownloadContextMenuDocument).toBe(true);
+  });
+
+  // Sync bumps documentListRevision while the context menu stays open.
+  view.rerender({ documentListRevision: 2 });
+  await waitFor(() => expect(loadCalls).toBe(2));
+
+  // Optional menu items must stay enabled rather than vanishing mid-refresh.
+  expect(view.result.current.canDeleteContextMenuDocument).toBe(true);
+  expect(view.result.current.canDownloadContextMenuDocument).toBe(true);
+
+  await act(async () => pending.resolve(row));
+  expect(view.result.current.canDeleteContextMenuDocument).toBe(true);
+  expect(view.result.current.canDownloadContextMenuDocument).toBe(true);
   view.unmount();
 });
