@@ -131,7 +131,17 @@ fn rollback_and_release_repo_savepoint<S: StoragePort + ?Sized>(
     rb.and(rel).map(|_| ())
 }
 
-pub(crate) fn run_in_savepoint<S, T, F>(
+/// Executes `operation` inside a named SQLite `SAVEPOINT`, releasing on success
+/// or rolling back and releasing on failure.
+///
+/// Rejects non-`[a-z0-9_]` savepoint names before issuing SQL and returns
+/// [`RepoError::SavepointRollbackFailed`] if cleanup itself fails.
+///
+/// # Errors
+/// Returns [`RepoError::InvalidInput`] for invalid savepoint names, the inner
+/// `operation` error after rolling back, or [`RepoError::SavepointRollbackFailed`]
+/// if `ROLLBACK TO SAVEPOINT` / `RELEASE SAVEPOINT` fails.
+pub fn run_in_savepoint<S, T, F>(
     storage: &mut S,
     savepoint_name: &str,
     operation: F,

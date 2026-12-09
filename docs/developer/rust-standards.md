@@ -43,7 +43,8 @@ and every member crate opts in via `[lints] workspace = true`:
 - **Memory and panic safety**:
   - `unsafe_code = "forbid"` across the pure workspace crates
     (`tearleads-proto`, `tearleads-core`, `tearleads-client`,
-    `tearleads-viewmodels`, `tearleads-ffi`, `tearleads-fuzz`). Foreign C/WASM
+    `tearleads-viewmodels`, `tearleads-engine`, `tearleads-ffi`,
+    `tearleads-fuzz`). Foreign C/WASM
     ABI boundaries and the non-shipping `GlobalAlloc` benchmark shim are
     isolated strictly inside `tearleads-sqlite`, `tearleads-native`,
     `tearleads-wasm`, and `tearleads-bench` (`unsafe_code = "deny"` with narrow
@@ -64,8 +65,11 @@ and every member crate opts in via `[lints] workspace = true`:
     `clippy::print_stderr = "deny"`.
 - **Dual-target Clippy**:
   - Run `bun run --cwd packages/core lint:rust` to check `rustfmt`,
-    host `clippy --workspace --all-targets`, and
-    `clippy -p tearleads-wasm --target wasm32-unknown-unknown`.
+    host `clippy --workspace --all-targets`, the core `wasm32-unknown-unknown`
+    check (`tearleads-client`, `tearleads-viewmodels`, `tearleads-wasm`),
+    and a separate `clippy -p tearleads-engine --target wasm32-unknown-unknown`
+    invocation (kept separate so Cargo does not unify `loro`'s JS features into
+    `tearleads-wasm`).
 - **Supply-chain and license hygiene (`deny.toml`)**:
   - `bun run --cwd packages/core lint:rust:deny` checks RustSec
     advisories, an explicit OSI license allowlist, banned/wildcard dependencies,

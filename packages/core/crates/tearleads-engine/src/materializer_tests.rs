@@ -1,11 +1,8 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use std::collections::BTreeMap;
-use std::fs;
-use std::path::PathBuf;
-use std::time::{SystemTime, UNIX_EPOCH};
 
-use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
+use tearleads_client::ports::{PortError, SqlQuery, SqlQueryResult, SqlValue, StoragePort};
 use tearleads_client::repos::calendar::query_calendar_items_overlapping;
 use tearleads_client::repos::documents::list_document_projections_in_container;
 use tearleads_client::repos::search::search_documents_hybrid;
@@ -25,18 +22,7 @@ use crate::projectors::{
     extract_document_search_projection, get_document_type_label, get_untitled_document_title,
     project_document_state, project_loro_document,
 };
-
-fn temp_dir(prefix: &str) -> PathBuf {
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_nanos());
-    let dir = std::env::temp_dir().join(format!(
-        "tearleads-engine-{prefix}-{}-{nanos}",
-        std::process::id()
-    ));
-    fs::create_dir_all(&dir).unwrap();
-    dir
-}
+use crate::test_support::TempTestDir;
 
 fn fields_from(pairs: &[(&str, &str)]) -> BTreeMap<String, RawFieldValue> {
     pairs
@@ -205,8 +191,8 @@ fn seed_calendar_doc() -> loro::LoroDoc {
 
 #[test]
 fn materializer_persists_contact_calendar_fts5_and_cleans_up_on_chacha20_sqlite() {
-    let dir = temp_dir("mat-sqlite");
-    let db_path = dir.join("engine.db");
+    let dir = TempTestDir::new("mat-sqlite");
+    let db_path = dir.path().join("engine.db");
     let path_str = db_path.to_str().unwrap();
     let key = [0x44_u8; 32];
 
@@ -310,8 +296,103 @@ fn materializer_persists_contact_calendar_fts5_and_cleans_up_on_chacha20_sqlite(
     assert_eq!(remaining_contacts.rows.len(), 0);
 
     verify_fts5_integrity(&mut conn);
-    drop(conn);
-    let _ = fs::remove_dir_all(&dir);
+}
+
+struct FailOnContactUpsert<'a> {
+    inner: &'a mut NativeSqliteConnection,
+}
+
+impl StoragePort for FailOnContactUpsert<'_> {
+    fn exec(&mut self, query: &SqlQuery) -> Result<SqlQueryResult, PortError> {
+        if query.sql.contains(r#"INSERT INTO "contact_projection""#) {
+            return Err(PortError::Io(
+                "injected contact_projection failure".to_owned(),
+            ));
+        }
+        self.inner.exec(query)
+    }
+
+    fn exec_many(&mut self, sql: &str, bindings_batch: &[Vec<SqlValue>]) -> Result<u64, PortError> {
+        self.inner.exec_many(sql, bindings_batch)
+    }
+}
+
+#[test]
+fn materializer_rolls_back_all_projection_tables_atomically_on_mid_write_failure() {
+    let dir = TempTestDir::new("mat-rollback");
+    let db_path = dir.path().join("rollback.db");
+    let key = [0x66_u8; 32];
+    let mut conn =
+        NativeSqliteConnection::open_persistent(db_path.to_str().unwrap(), &key).unwrap();
+    ensure_full_database_schema(&mut conn, 1_765_000_000_000).unwrap();
+
+    // Commit an initial contact document ("Grace Hopper", birthday 1906-12-09).
+    let grace_doc = seed_contact_doc();
+    let input = DocumentMaterializationInput {
+        local_id: "doc-atomic",
+        document_id: Some("srv-atomic"),
+        container_id: Some("ctr-atomic"),
+        organization_id: Some("org-1"),
+        icon: None,
+        updated_at: "2026-01-05T00:00:00Z",
+    };
+    materialize_document_projections(&mut conn, &grace_doc, &input).unwrap();
+
+    // Prepare an updated contact document ("Ada Lovelace", birthday 1815-12-10)
+    // and inject a storage failure on the final `contact_projection` upsert.
+    let ada_doc = create_document(b"mat-ada-rollback").unwrap();
+    initialize_document_kind(&ada_doc, "contact").unwrap();
+    let mut patch = BTreeMap::new();
+    patch.insert("firstName".to_owned(), Some("Ada".to_owned()));
+    patch.insert("lastName".to_owned(), Some("Lovelace".to_owned()));
+    patch.insert("birthday".to_owned(), Some("1815-12-10".to_owned()));
+    write_structured_fields(&ada_doc, &patch).unwrap();
+    set_document_text(&ada_doc, "Analytical Engine").unwrap();
+
+    let mut failing = FailOnContactUpsert { inner: &mut conn };
+    let err = materialize_document_projections(&mut failing, &ada_doc, &input).unwrap_err();
+    assert!(
+        err.to_string()
+            .contains("injected contact_projection failure"),
+        "unexpected error: {err}"
+    );
+
+    // Every table written before `contact_projection` (document_projection,
+    // search + FTS5, calendar + FTS5, contact_projection) must still reflect
+    // Grace Hopper untouched, with zero partial Ada Lovelace rows.
+    let projections = list_document_projections_in_container(&mut conn, "ctr-atomic").unwrap();
+    assert_eq!(projections.len(), 1);
+    assert_eq!(projections[0].title, "Grace Hopper");
+
+    assert_eq!(
+        search_documents_hybrid(&mut conn, "Hopper", 10).unwrap(),
+        vec!["doc-atomic"]
+    );
+    assert_eq!(
+        search_documents_hybrid(&mut conn, "Lovelace", 10)
+            .unwrap()
+            .len(),
+        0
+    );
+
+    let cal_items =
+        query_calendar_items_overlapping(&mut conn, "2026-01-01", "2026-12-31").unwrap();
+    assert_eq!(cal_items.len(), 1);
+    assert_eq!(cal_items[0].start_date, "1906-12-09");
+    assert_eq!(cal_items[0].title, "Grace Hopper's Birthday");
+
+    let contact_rows = conn
+        .exec(&SqlQuery {
+            sql: r#"SELECT first_name FROM "contact_projection" WHERE local_id = 'doc-atomic'"#
+                .to_owned(),
+            bindings: Vec::new(),
+        })
+        .unwrap();
+    assert_eq!(
+        contact_rows.rows[0].columns.get("first_name"),
+        Some(&SqlValue::Text("Grace".to_owned()))
+    );
+    verify_fts5_integrity(&mut conn);
 }
 
 fn verify_fts5_integrity(conn: &mut NativeSqliteConnection) {

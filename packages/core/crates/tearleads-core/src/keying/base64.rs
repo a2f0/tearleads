@@ -53,6 +53,32 @@ pub fn decode_canonical_base64(text: &str) -> Option<Vec<u8>> {
     Some(bytes)
 }
 
+/// Encodes `bytes` as canonical padded RFC 4648 base64 matching
+/// `bytesToBase64` in `@tearleads/encoding`.
+///
+/// Every byte slice has a unique output string that round-trips through
+/// [`decode_canonical_base64`].
+#[must_use]
+pub fn encode_canonical_base64(bytes: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let b0 = u32::from(*chunk.first().unwrap_or(&0));
+        let b1 = u32::from(*chunk.get(1).unwrap_or(&0));
+        let b2 = u32::from(*chunk.get(2).unwrap_or(&0));
+        let triple = (b0 << 16) | (b1 << 8) | b2;
+        let idx = |shift: u32| -> char {
+            let pos = usize::try_from((triple >> shift) & 0x3f).unwrap_or(0);
+            char::from(*TABLE.get(pos).unwrap_or(&b'A'))
+        };
+        out.push(idx(18));
+        out.push(idx(12));
+        out.push(if chunk.len() > 1 { idx(6) } else { '=' });
+        out.push(if chunk.len() > 2 { idx(0) } else { '=' });
+    }
+    out
+}
+
 /// The bytes `text` spells in canonical base64, if there are exactly
 /// `byte_length` of them. A text of the wrong length is refused before it is
 /// read, so an oversized one costs nothing.
@@ -88,6 +114,26 @@ mod tests {
             decode_canonical_base64("+/++"),
             Some(vec![0xfb, 0xff, 0xbe])
         );
+    }
+
+    #[test]
+    fn encodes_the_rfc_4648_vectors_canonically() {
+        for (text, bytes) in [
+            ("", ""),
+            ("Zg==", "f"),
+            ("Zm8=", "fo"),
+            ("Zm9v", "foo"),
+            ("Zm9vYg==", "foob"),
+            ("Zm9vYmE=", "fooba"),
+            ("Zm9vYmFy", "foobar"),
+        ] {
+            assert_eq!(encode_canonical_base64(bytes.as_bytes()), text);
+            assert_eq!(
+                decode_canonical_base64(&encode_canonical_base64(bytes.as_bytes())).as_deref(),
+                Some(bytes.as_bytes())
+            );
+        }
+        assert_eq!(encode_canonical_base64(&[0xfb, 0xff, 0xbe]), "+/++");
     }
 
     #[test]

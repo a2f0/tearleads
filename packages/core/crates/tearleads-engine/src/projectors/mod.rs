@@ -287,6 +287,14 @@ pub fn project_loro_document(doc: &LoroDoc) -> ProjectedDocumentState {
 
 /// Extracts the secret-filtered, capped search projection for a projected
 /// document. Returns `None` for hidden summary kinds (`organization_profile`).
+///
+/// Custom secret-filtering kinds (`note`, `contact`, `credit_card`, `env_file`,
+/// `passcode`, `todo_list`, `calendar`) preserve exact TypeScript field order.
+/// Default-extractor kinds join `structured_fields` and row cells in
+/// deterministic `BTreeMap` alphabetical key order (rather than JS
+/// object-literal insertion order), which is accepted as canonical for
+/// cross-platform FTS5 indexing; only documents exceeding the 32,768 UTF-16
+/// code unit structured-text cap can differ in which trailing tokens are kept.
 #[must_use]
 pub fn extract_document_search_projection(
     state: &ProjectedDocumentState,

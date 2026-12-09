@@ -219,6 +219,8 @@ pub fn add_document_attachments(
     }
     let content = doc.get_map(DOCUMENT_CONTENT_MAP_KEY);
     let existing = list_attachments_with_order(doc);
+    // Matches `documentContent.ts::addDocumentAttachments`:
+    // `existingAttachments.reduce((highest, att, idx) => Math.max(highest, att.order ?? idx), -1) + 1`.
     let mut highest: i64 = -1;
     for (idx, (_, order)) in existing.iter().enumerate() {
         #[allow(clippy::cast_possible_truncation)]

@@ -1,9 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use std::collections::BTreeMap;
-use std::fs;
-use std::path::PathBuf;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use tearleads_client::repos::search::search_documents_hybrid;
 use tearleads_client::schema::ensure_full_database_schema;
@@ -16,18 +13,7 @@ use crate::crdt::document_shape::{
 };
 use crate::materializer::{DocumentMaterializationInput, materialize_document_projections};
 use crate::projectors::{extract_document_search_projection, project_loro_document};
-
-fn temp_dir(prefix: &str) -> PathBuf {
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_nanos());
-    let dir = std::env::temp_dir().join(format!(
-        "tearleads-engine-redact-{prefix}-{}-{nanos}",
-        std::process::id()
-    ));
-    fs::create_dir_all(&dir).unwrap();
-    dir
-}
+use crate::test_support::TempTestDir;
 
 fn assert_env_file_redaction(conn: &mut NativeSqliteConnection, attr: &DocumentRowAttribution) {
     let env_doc = create_document(b"redact-env-file").unwrap();
@@ -160,8 +146,8 @@ fn assert_passcode_redaction(conn: &mut NativeSqliteConnection, attr: &DocumentR
 
 #[test]
 fn env_file_and_passcode_protected_row_secrets_are_redacted_in_search_and_fts5() {
-    let dir = temp_dir("secrets");
-    let db_path = dir.join("redact.db");
+    let dir = TempTestDir::new("redact-secrets");
+    let db_path = dir.path().join("redact.db");
     let key = [0x55_u8; 32];
     let mut conn =
         NativeSqliteConnection::open_persistent(db_path.to_str().unwrap(), &key).unwrap();
@@ -173,7 +159,4 @@ fn env_file_and_passcode_protected_row_secrets_are_redacted_in_search_and_fts5()
     };
     assert_env_file_redaction(&mut conn, &attr);
     assert_passcode_redaction(&mut conn, &attr);
-
-    drop(conn);
-    let _ = fs::remove_dir_all(&dir);
 }

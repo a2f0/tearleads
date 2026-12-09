@@ -18,3 +18,5 @@ mod materializer_tests;
 mod projector_parity_tests;
 #[cfg(test)]
 mod redaction_tests;
+#[cfg(test)]
+mod test_support;

@@ -127,19 +127,24 @@ fn build_calendar_event_item(
             .map(|s| s.trim().to_owned())
             .filter(|s| is_valid_iso_calendar_date(s))
             .collect();
+        // Matches `calendarEventFields.ts::parseRepeatInterval`: any all-digit
+        // string parsing to a finite JS integer >= 1 clamps to 999 (including
+        // digit strings exceeding `u32::MAX` such as `"99999999999"`), while
+        // overflow to `Infinity` or `< 1` falls back to 1.
         let iv_raw = row_cell(row, "repeatInterval").trim();
-        let iv = if iv_raw.bytes().all(|b| b.is_ascii_digit()) {
-            iv_raw
-                .parse::<u32>()
-                .ok()
-                .filter(|&n| n >= 1)
-                .map_or(1, |n| n.min(999))
+        let iv = if !iv_raw.is_empty() && iv_raw.bytes().all(|b| b.is_ascii_digit()) {
+            match iv_raw.parse::<f64>() {
+                Ok(parsed) if parsed.is_finite() && parsed.fract() == 0.0 && parsed >= 1.0 => {
+                    parsed.min(999.0)
+                }
+                _ => 1.0,
+            }
         } else {
-            1
+            1.0
         };
         let ru_raw = row_cell(row, "repeatUntil").trim();
         let ru = (!ru_raw.is_empty()).then(|| ru_raw.to_owned());
-        (ex, f64::from(iv), ru)
+        (ex, iv, ru)
     };
     let row_tz_raw = row_cell(row, "timeZone").trim();
     let time_zone = if !row_tz_raw.is_empty() && is_valid_iana_time_zone(row_tz_raw) {

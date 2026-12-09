@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 
 use loro::{EncodedBlobMode, ExportMode, LoroDoc, LoroError, PeerID, VersionVector};
 use sha2::{Digest, Sha256};
-use tearleads_core::keying::base64::decode_canonical_base64;
+use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
 use thiserror::Error;
 
 /// Change merge interval in seconds matching `packages/loro/src/changeTimestamps.ts`.
@@ -104,26 +104,11 @@ impl From<LoroError> for EngineCrdtError {
     }
 }
 
-/// Encodes `bytes` as canonical padded RFC 4648 base64 matching `@tearleads/encoding`.
+/// Encodes `bytes` as canonical padded RFC 4648 base64 via
+/// `tearleads_core::keying::base64::encode_canonical_base64`.
 #[must_use]
 pub fn encode_base64(bytes: &[u8]) -> String {
-    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
-    for chunk in bytes.chunks(3) {
-        let b0 = u32::from(*chunk.first().unwrap_or(&0));
-        let b1 = u32::from(*chunk.get(1).unwrap_or(&0));
-        let b2 = u32::from(*chunk.get(2).unwrap_or(&0));
-        let triple = (b0 << 16) | (b1 << 8) | b2;
-        let idx = |shift: u32| -> char {
-            let pos = usize::try_from((triple >> shift) & 0x3f).unwrap_or(0);
-            char::from(*TABLE.get(pos).unwrap_or(&b'A'))
-        };
-        out.push(idx(18));
-        out.push(idx(12));
-        out.push(if chunk.len() > 1 { idx(6) } else { '=' });
-        out.push(if chunk.len() > 2 { idx(0) } else { '=' });
-    }
-    out
+    encode_canonical_base64(bytes)
 }
 
 /// Decodes standard padded RFC 4648 base64 via `tearleads_core::keying::base64`.
@@ -413,8 +398,13 @@ pub fn export_full_history_snapshot(doc: &LoroDoc) -> Result<Vec<u8>, EngineCrdt
     Ok(snapshot)
 }
 
-/// Imports a full-history snapshot via single `doc.import()` (never `import_batch`),
-/// rejecting obsolete encodings, reused op IDs, or unresolved pending dependencies.
+/// Imports a single Loro blob via `doc.import()` (never `import_batch`),
+/// validating metadata to reject obsolete pre-v1 encodings and failing on
+/// reused op IDs or unresolved pending dependencies.
+///
+/// Like TypeScript `importSnapshot`, this accepts any current non-obsolete
+/// Loro encoding mode (snapshot, shallow snapshot, or updates); full-history
+/// preservation is enforced on export by [`export_full_history_snapshot`].
 ///
 /// # Errors
 /// Returns [`EngineCrdtError::ObsoleteEncoding`], [`EngineCrdtError::ReusedOperationId`],

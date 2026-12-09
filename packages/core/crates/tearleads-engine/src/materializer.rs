@@ -3,8 +3,7 @@
 //! inside one atomic SQLite savepoint over [`StoragePort`].
 
 use loro::LoroDoc;
-use tearleads_client::ports::{PortError, SqlQuery, SqlValue, StoragePort};
-use tearleads_client::repos::RepoError;
+use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::calendar::{
     DocumentCalendarIndexEntry, DocumentCalendarItem, delete_document_calendar,
     replace_document_calendar,
@@ -13,6 +12,7 @@ use tearleads_client::repos::documents::{DocumentProjectionRecord, upsert_docume
 use tearleads_client::repos::search::{
     DocumentSearchEntry, delete_document_search_entry, upsert_document_search_entry,
 };
+use tearleads_client::repos::{RepoError, run_in_savepoint};
 
 use crate::crdt::document_shape::{
     list_document_attachments, list_document_rows, serialize_document_attachment_names,
@@ -82,60 +82,6 @@ fn exec_sql<S: StoragePort + ?Sized>(
         bindings,
     })?;
     Ok(())
-}
-
-fn rollback_and_release<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    savepoint: &str,
-) -> Result<(), PortError> {
-    let rb = storage.exec(&SqlQuery {
-        sql: format!("ROLLBACK TO SAVEPOINT {savepoint}"),
-        bindings: Vec::new(),
-    });
-    let rel = storage.exec(&SqlQuery {
-        sql: format!("RELEASE SAVEPOINT {savepoint}"),
-        bindings: Vec::new(),
-    });
-    rb.and(rel).map(|_| ())
-}
-
-fn with_materializer_savepoint<S, T, F>(
-    storage: &mut S,
-    savepoint: &str,
-    op: F,
-) -> Result<T, RepoError>
-where
-    S: StoragePort + ?Sized,
-    F: FnOnce(&mut S) -> Result<T, RepoError>,
-{
-    exec_sql(storage, &format!("SAVEPOINT {savepoint}"), Vec::new())?;
-    match op(storage) {
-        Ok(val) => {
-            if let Err(release_err) = exec_sql(
-                storage,
-                &format!("RELEASE SAVEPOINT {savepoint}"),
-                Vec::new(),
-            ) {
-                if let Err(rollback) = rollback_and_release(storage, savepoint) {
-                    return Err(RepoError::SavepointRollbackFailed {
-                        inner: release_err.to_string(),
-                        rollback,
-                    });
-                }
-                return Err(release_err);
-            }
-            Ok(val)
-        }
-        Err(err) => {
-            if let Err(rollback) = rollback_and_release(storage, savepoint) {
-                return Err(RepoError::SavepointRollbackFailed {
-                    inner: err.to_string(),
-                    rollback,
-                });
-            }
-            Err(err)
-        }
-    }
 }
 
 fn upsert_contact_projection_row<S: StoragePort + ?Sized>(
@@ -254,7 +200,7 @@ pub fn materialize_document_projections<S: StoragePort + ?Sized>(
     let search_projection = extract_document_search_projection(&state, &attachment_names, &rows);
     let calendar_projection = extract_document_calendar_projection(&state, &rows);
 
-    with_materializer_savepoint(storage, "materialize_doc_proj", |tx| {
+    run_in_savepoint(storage, "materialize_doc_proj", |tx| {
         upsert_document_projection(
             tx,
             &DocumentProjectionRecord {
@@ -338,7 +284,7 @@ pub fn delete_document_projections<S: StoragePort + ?Sized>(
     storage: &mut S,
     local_id: &str,
 ) -> Result<(), RepoError> {
-    with_materializer_savepoint(storage, "delete_doc_proj", |tx| {
+    run_in_savepoint(storage, "delete_doc_proj", |tx| {
         let _ = delete_document_search_entry(tx, local_id)?;
         delete_document_calendar(tx, local_id)?;
         exec_sql(
