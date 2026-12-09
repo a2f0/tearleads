@@ -9,7 +9,7 @@ use tearleads_client::repos::attachments::{
     AttachmentBlobProjectionRecord, list_attachment_blob_projections,
 };
 use tearleads_client::repos::containers::ContainerRecord;
-use tearleads_client::repos::documents::DocumentProjectionRecord;
+use tearleads_client::repos::documents::{DocumentProjectionRecord, get_document};
 use tearleads_engine::crdt::document_shape::{
     RawFieldValue, list_document_attachments, list_document_rows, read_document_kind,
     read_document_text, read_raw_structured_fields,
@@ -238,7 +238,9 @@ pub(crate) fn attr_for_node<S: StoragePort + ?Sized>(
             doc,
         } => {
             let bytes = render_document_bytes(storage, doc)?;
-            let writable = *parent_writable && doc.document_kind == "note";
+            let doc_writable = get_document(storage, "documents", &doc.local_id)?
+                .is_none_or(|row| is_writable_access(&row.effective_access_level));
+            let writable = *parent_writable && doc_writable && doc.document_kind == "note";
             Ok(VfsAttr {
                 inode: derive_vfs_inode("document", &doc.local_id),
                 kind: VfsEntryKind::File,

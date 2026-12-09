@@ -93,7 +93,7 @@ impl<K: KeychainBackend> RecoveryKeyStore<K> {
         idx.identities.push(normalized);
         idx.identities
             .sort_by(|a, b| a.signing_fingerprint.cmp(&b.signing_fingerprint));
-        let encoded = encode_identity_index(&idx);
+        let encoded = encode_identity_index(&idx)?;
         self.backend
             .set(IDENTITIES_SERVICE, target.as_str(), encoded.as_bytes())?;
         Ok(idx)
@@ -160,7 +160,7 @@ impl<K: KeychainBackend> RecoveryKeyStore<K> {
         let chosen = self.resolve_identity(target, Some(selector))?;
         let mut idx = self.read_index(target)?;
         idx.active = Some(chosen.signing_fingerprint.clone());
-        let encoded = encode_identity_index(&idx);
+        let encoded = encode_identity_index(&idx)?;
         self.backend
             .set(IDENTITIES_SERVICE, target.as_str(), encoded.as_bytes())?;
         Ok(chosen)
@@ -195,7 +195,7 @@ impl<K: KeychainBackend> RecoveryKeyStore<K> {
         if idx.identities.is_empty() {
             let _ = self.backend.delete(IDENTITIES_SERVICE, target.as_str())?;
         } else {
-            let encoded = encode_identity_index(&idx);
+            let encoded = encode_identity_index(&idx)?;
             self.backend
                 .set(IDENTITIES_SERVICE, target.as_str(), encoded.as_bytes())?;
         }
@@ -204,10 +204,13 @@ impl<K: KeychainBackend> RecoveryKeyStore<K> {
 
     /// Removes every saved identity and the index for `target`.
     ///
+    /// Fails closed if the saved identity index is corrupted rather than
+    /// deleting the index and stranding recovery keys in the OS Keychain.
+    ///
     /// # Errors
-    /// Returns [`HostError`] on keychain error.
+    /// Returns [`HostError`] on corrupted index or keychain error.
     pub fn remove_all(&self, target: TargetName) -> Result<usize, HostError> {
-        let idx = self.read_index(target).unwrap_or_default();
+        let idx = self.read_index(target)?;
         let mut count = 0_usize;
         for entry in &idx.identities {
             let account = format!("{}:{}", target.as_str(), entry.signing_fingerprint);

@@ -182,8 +182,35 @@ fn enforce_owner_only_dir_mode(_directory: &Path, _meta: &fs::Metadata) -> Resul
     Ok(())
 }
 
+/// Ensures `directory` exists as a real directory (refusing symlinks). When
+/// `directory` did not exist yet, creates it with owner-only (`0700`) mode on
+/// Unix; if it already existed, leaves the caller's existing permissions intact.
+///
+/// # Errors
+/// Returns [`HostError::InvalidInput`] if `directory` is a symlink or file, or
+/// [`HostError::Io`] on filesystem failure.
+pub fn ensure_export_directory(directory: &Path) -> Result<(), HostError> {
+    let created = match fs::create_dir(directory) {
+        Ok(()) => true,
+        Err(err) if err.kind() == ErrorKind::AlreadyExists => false,
+        Err(err) => return Err(HostError::Io(err)),
+    };
+    let meta = fs::symlink_metadata(directory)?;
+    if meta.file_type().is_symlink() || !meta.is_dir() {
+        return Err(HostError::InvalidInput(format!(
+            "{} is not a real directory; refusing to write through it.",
+            directory.display()
+        )));
+    }
+    if created {
+        enforce_owner_only_dir_mode(directory, &meta)?;
+    }
+    Ok(())
+}
+
 /// Creates the private (`0700`) directory hierarchy for `location`, rejecting
-/// symlinks at the target, identity, and blob directories.
+/// symlinks at `data_dir`, the target directory, the identity directory, and
+/// the blob directory.
 ///
 /// # Errors
 /// Returns [`HostError`] if any path is a symlink or cannot be created.
@@ -192,7 +219,30 @@ pub fn ensure_store_directories(
     target: TargetName,
     location: &StoreLocation,
 ) -> Result<(), HostError> {
-    fs::create_dir_all(data_dir)?;
+    let existed = match fs::symlink_metadata(data_dir) {
+        Ok(meta) => {
+            if meta.file_type().is_symlink() || !meta.is_dir() {
+                return Err(HostError::InvalidInput(format!(
+                    "{} is not a real directory; local data must be in one.",
+                    data_dir.display()
+                )));
+            }
+            true
+        }
+        Err(err) if err.kind() == ErrorKind::NotFound => false,
+        Err(err) => return Err(HostError::Io(err)),
+    };
+    if !existed {
+        fs::create_dir_all(data_dir)?;
+        let meta = fs::symlink_metadata(data_dir)?;
+        if meta.file_type().is_symlink() || !meta.is_dir() {
+            return Err(HostError::InvalidInput(format!(
+                "{} is not a real directory; local data must be in one.",
+                data_dir.display()
+            )));
+        }
+        enforce_owner_only_dir_mode(data_dir, &meta)?;
+    }
     ensure_private_directory(&target_directory(data_dir, target))?;
     ensure_private_directory(&location.directory)?;
     ensure_private_directory(&location.blob_directory)?;

@@ -120,8 +120,10 @@ pub fn normalize_identity_label(raw: &str) -> Result<String, HostError> {
 
 /// Encodes [`TargetIdentityIndex`] into the versioned `v1.<base64url>` string
 /// stored in the OS Keychain.
-#[must_use]
-pub fn encode_identity_index(index: &TargetIdentityIndex) -> String {
+///
+/// # Errors
+/// Returns [`HostError::InvalidInput`] if JSON serialization fails.
+pub fn encode_identity_index(index: &TargetIdentityIndex) -> Result<String, HostError> {
     let items: Vec<Value> = index
         .identities
         .iter()
@@ -141,13 +143,15 @@ pub fn encode_identity_index(index: &TargetIdentityIndex) -> String {
         "active": index.active,
         "identities": items,
     });
-    let bytes = serde_json::to_vec(&payload).unwrap_or_default();
+    let bytes = serde_json::to_vec(&payload).map_err(|err| {
+        HostError::InvalidInput(format!("failed to encode identity index: {err}"))
+    })?;
     let b64 = encode_canonical_base64(&bytes)
         .replace('+', "-")
         .replace('/', "_")
         .trim_end_matches('=')
         .to_owned();
-    format!("v1.{b64}")
+    Ok(format!("v1.{b64}"))
 }
 
 /// Decodes a `v1.<base64url>` identity index string.

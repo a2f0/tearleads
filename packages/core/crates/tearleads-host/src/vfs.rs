@@ -158,6 +158,87 @@ pub(crate) enum ResolvedNode {
     },
 }
 
+/// Unified namespace item inside a container directory so child folders,
+/// documents, and `<doc>.attachments` directories never shadow or duplicate.
+#[derive(Debug, Clone)]
+pub(crate) enum ContainerChild {
+    Subdir(ContainerRecord),
+    Document {
+        parent_writable: bool,
+        doc: DocumentProjectionRecord,
+    },
+    AttachmentDir {
+        doc: DocumentProjectionRecord,
+        base_name: String,
+    },
+}
+
+impl ContainerChild {
+    fn base_name(&self) -> String {
+        match self {
+            Self::Subdir(c) => container_display_base(c),
+            Self::Document { doc, .. } => document_file_base(doc),
+            Self::AttachmentDir { base_name, .. } => base_name.clone(),
+        }
+    }
+
+    fn entity_id(&self) -> &str {
+        match self {
+            Self::Subdir(c) => c.id.as_str(),
+            Self::Document { doc, .. } | Self::AttachmentDir { doc, .. } => doc.local_id.as_str(),
+        }
+    }
+
+    fn into_resolved_node(self) -> ResolvedNode {
+        match self {
+            Self::Subdir(c) => ResolvedNode::Container(c),
+            Self::Document {
+                parent_writable,
+                doc,
+            } => ResolvedNode::Document {
+                parent_writable,
+                doc,
+            },
+            Self::AttachmentDir { doc, .. } => ResolvedNode::AttachmentDir { doc },
+        }
+    }
+}
+
+/// Lists all direct children of `container` with unified collision-free names.
+pub(crate) fn list_container_children<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    container: &ContainerRecord,
+) -> Result<Vec<(String, ContainerChild)>, HostError> {
+    let mut items = Vec::new();
+    for child in list_child_containers(storage, &container.id)? {
+        items.push(ContainerChild::Subdir(child));
+    }
+    let docs = assign_unique_names(
+        list_document_projections_in_container(storage, &container.id)?,
+        document_file_base,
+        |d| d.local_id.as_str(),
+    );
+    let writable = is_writable_access(&container.effective_access_level);
+    for (doc_name, doc) in docs {
+        let has_live_att = !list_live_attachment_projections(storage, &doc.local_id)?.is_empty();
+        items.push(ContainerChild::Document {
+            parent_writable: writable,
+            doc: doc.clone(),
+        });
+        if has_live_att {
+            items.push(ContainerChild::AttachmentDir {
+                doc,
+                base_name: format!("{doc_name}.attachments"),
+            });
+        }
+    }
+    Ok(assign_unique_names(
+        items,
+        ContainerChild::base_name,
+        ContainerChild::entity_id,
+    ))
+}
+
 fn root_containers<S: StoragePort + ?Sized>(
     storage: &mut S,
 ) -> Result<Vec<(String, ContainerRecord)>, HostError> {
@@ -199,7 +280,17 @@ fn step_child<S: StoragePort + ?Sized>(
             }
             Err(HostError::Vfs(format!("not found: '/{seg}'")))
         }
-        ResolvedNode::Container(container) => step_inside_container(storage, container, seg),
+        ResolvedNode::Container(container) => {
+            for (name, child) in list_container_children(storage, container)? {
+                if name == seg {
+                    return Ok(child.into_resolved_node());
+                }
+            }
+            Err(HostError::Vfs(format!(
+                "entry '{seg}' not found in container '{}'",
+                container.id
+            )))
+        }
         ResolvedNode::AttachmentDir { doc } => {
             for (name, proj) in list_attachment_entries(storage, doc)? {
                 if name == seg {
@@ -215,47 +306,6 @@ fn step_child<S: StoragePort + ?Sized>(
             format!("cannot traverse through file to '{seg}'"),
         )),
     }
-}
-
-fn step_inside_container<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    container: &ContainerRecord,
-    seg: &str,
-) -> Result<ResolvedNode, HostError> {
-    let subdirs = assign_unique_names(
-        list_child_containers(storage, &container.id)?,
-        container_display_base,
-        |c| c.id.as_str(),
-    );
-    for (name, child) in subdirs {
-        if name == seg {
-            return Ok(ResolvedNode::Container(child));
-        }
-    }
-    let docs = assign_unique_names(
-        list_document_projections_in_container(storage, &container.id)?,
-        document_file_base,
-        |d| d.local_id.as_str(),
-    );
-    let writable = is_writable_access(&container.effective_access_level);
-    for (name, doc) in docs {
-        if name == seg {
-            return Ok(ResolvedNode::Document {
-                parent_writable: writable,
-                doc,
-            });
-        }
-        if format!("{name}.attachments") == seg {
-            let live = list_live_attachment_projections(storage, &doc.local_id)?;
-            if !live.is_empty() {
-                return Ok(ResolvedNode::AttachmentDir { doc });
-            }
-        }
-    }
-    Err(HostError::Vfs(format!(
-        "entry '{seg}' not found in container '{}'",
-        container.id
-    )))
 }
 
 pub(crate) fn resolve_container_by_path<S: StoragePort + ?Sized>(
@@ -305,7 +355,10 @@ pub fn vfs_readdir<S: StoragePort + ?Sized>(
             }
         }
         ResolvedNode::Container(container) => {
-            collect_container_entries(storage, &container, &mut entries)?;
+            for (name, child) in list_container_children(storage, &container)? {
+                let attr = attr_for_node(storage, &child.into_resolved_node())?;
+                entries.push(VfsDirEntry { name, attr });
+            }
         }
         ResolvedNode::AttachmentDir { doc } => {
             for (name, proj) in list_attachment_entries(storage, &doc)? {
@@ -325,50 +378,6 @@ pub fn vfs_readdir<S: StoragePort + ?Sized>(
     }
     entries.sort_by(|a, b| a.name.cmp(&b.name));
     Ok(entries)
-}
-
-fn collect_container_entries<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    container: &ContainerRecord,
-    entries: &mut Vec<VfsDirEntry>,
-) -> Result<(), HostError> {
-    let subdirs = assign_unique_names(
-        list_child_containers(storage, &container.id)?,
-        container_display_base,
-        |c| c.id.as_str(),
-    );
-    for (name, child) in subdirs {
-        let attr = attr_for_node(storage, &ResolvedNode::Container(child))?;
-        entries.push(VfsDirEntry { name, attr });
-    }
-    let docs = assign_unique_names(
-        list_document_projections_in_container(storage, &container.id)?,
-        document_file_base,
-        |d| d.local_id.as_str(),
-    );
-    let writable = is_writable_access(&container.effective_access_level);
-    for (name, doc) in docs {
-        let live = list_live_attachment_projections(storage, &doc.local_id)?;
-        let doc_attr = attr_for_node(
-            storage,
-            &ResolvedNode::Document {
-                parent_writable: writable,
-                doc: doc.clone(),
-            },
-        )?;
-        entries.push(VfsDirEntry {
-            name: name.clone(),
-            attr: doc_attr,
-        });
-        if !live.is_empty() {
-            let att_attr = attr_for_node(storage, &ResolvedNode::AttachmentDir { doc })?;
-            entries.push(VfsDirEntry {
-                name: format!("{name}.attachments"),
-                attr: att_attr,
-            });
-        }
-    }
-    Ok(())
 }
 
 /// Reads the full projected or decrypted attachment bytes of file `path`.

@@ -1,10 +1,12 @@
 //! Production native [`WebSocketPort`] over `tungstenite` + OS-native TLS,
-//! enforcing `wss://` for non-loopback hosts and supporting non-blocking
-//! frame polling (`try_recv_frame`) for realtime sync event loops.
+//! enforcing `wss://` for non-loopback hosts, bounded connect/handshake
+//! timeouts, non-blocking `WouldBlock`-safe send/flush, and frame polling
+//! (`try_recv_frame`) for realtime sync event loops.
 
 use std::fmt;
 use std::io::ErrorKind;
-use std::net::TcpStream;
+use std::net::{TcpStream, ToSocketAddrs};
+use std::time::Duration;
 
 use tearleads_client::ports::{PortError, WebSocketFrame, WebSocketPort, WebSocketState};
 use tungstenite::protocol::CloseFrame;
@@ -14,10 +16,14 @@ use tungstenite::{Message, WebSocket};
 
 use crate::targets::{extract_url_origin, is_loopback_host};
 
+/// Default TCP connect and WebSocket/TLS handshake timeout (`30s`).
+pub const DEFAULT_WS_CONNECT_TIMEOUT_SECS: u64 = 30;
+
 /// Native [`WebSocketPort`] backed by `tungstenite` + OS-native TLS.
 pub struct NativeWebSocketPort {
     socket: Option<WebSocket<MaybeTlsStream<TcpStream>>>,
     connected_origin: Option<String>,
+    connect_timeout: Duration,
 }
 
 impl Default for NativeWebSocketPort {
@@ -32,30 +38,66 @@ impl fmt::Debug for NativeWebSocketPort {
         f.debug_struct("NativeWebSocketPort")
             .field("state", &self.state())
             .field("connected_origin", &self.connected_origin)
+            .field("connect_timeout", &self.connect_timeout)
             .finish_non_exhaustive()
     }
 }
 
 impl NativeWebSocketPort {
-    /// Creates a new disconnected [`NativeWebSocketPort`].
+    /// Creates a new disconnected [`NativeWebSocketPort`] with the default
+    /// `30s` connect/handshake timeout.
     #[must_use]
     pub const fn new() -> Self {
+        Self::with_timeout(Duration::from_secs(DEFAULT_WS_CONNECT_TIMEOUT_SECS))
+    }
+
+    /// Creates a new disconnected [`NativeWebSocketPort`] with an explicit
+    /// TCP connect and WebSocket/TLS handshake timeout.
+    #[must_use]
+    pub const fn with_timeout(connect_timeout: Duration) -> Self {
         Self {
             socket: None,
             connected_origin: None,
+            connect_timeout,
+        }
+    }
+
+    /// Flushes any queued outgoing WebSocket frames buffered after non-blocking
+    /// backpressure (`WouldBlock` keeps the socket open and returns `Ok(())`).
+    ///
+    /// # Errors
+    /// Returns [`PortError::Unavailable`] if disconnected or [`PortError::Io`]
+    /// on fatal write failure.
+    pub fn flush(&mut self) -> Result<(), PortError> {
+        let Some(socket) = self.socket.as_mut() else {
+            return Err(PortError::Unavailable("WebSocket is not open".to_owned()));
+        };
+        match socket.flush() {
+            Ok(()) => Ok(()),
+            Err(tungstenite::Error::Io(err)) if err.kind() == ErrorKind::WouldBlock => Ok(()),
+            Err(tungstenite::Error::ConnectionClosed | tungstenite::Error::AlreadyClosed) => {
+                self.drop_socket();
+                Err(PortError::Io("WebSocket closed during flush".to_owned()))
+            }
+            Err(err) => {
+                self.drop_socket();
+                Err(PortError::Io(format!("WebSocket flush failed: {err}")))
+            }
         }
     }
 
     /// Non-blocking poll for the next incoming data frame (`Text` or `Binary`).
     ///
-    /// Automatically responds to `Ping` frames with `Pong`, transitions to
-    /// [`WebSocketState::Closed`] on `Close`, and returns `Ok(None)` when no
-    /// frame is currently buffered on the socket.
+    /// Drains any pending buffered writes, automatically responds to `Ping`
+    /// frames with `Pong` (preserving the socket across `WouldBlock`),
+    /// transitions to [`WebSocketState::Closed`] on `Close`, and returns
+    /// `Ok(None)` when no frame is currently buffered on the socket.
     ///
     /// # Errors
     /// Returns [`PortError::Unavailable`] if disconnected or [`PortError::Io`]
     /// on socket failure (closing the socket before returning).
     pub fn try_recv_frame(&mut self) -> Result<Option<WebSocketFrame>, PortError> {
+        self.flush()?;
         loop {
             let Some(socket) = self.socket.as_mut() else {
                 return Err(PortError::Unavailable("WebSocket is not open".to_owned()));
@@ -67,12 +109,14 @@ impl NativeWebSocketPort {
                 Ok(Message::Binary(bytes)) => {
                     return Ok(Some(WebSocketFrame::Binary(bytes.to_vec())));
                 }
-                Ok(Message::Ping(payload)) => {
-                    if let Err(err) = socket.send(Message::Pong(payload)) {
+                Ok(Message::Ping(payload)) => match socket.send(Message::Pong(payload)) {
+                    Ok(()) => {}
+                    Err(tungstenite::Error::Io(err)) if err.kind() == ErrorKind::WouldBlock => {}
+                    Err(err) => {
                         self.drop_socket();
                         return Err(PortError::Io(format!("WebSocket pong failed: {err}")));
                     }
-                }
+                },
                 Ok(Message::Pong(_) | Message::Frame(_)) => {}
                 Ok(Message::Close(_))
                 | Err(tungstenite::Error::ConnectionClosed | tungstenite::Error::AlreadyClosed) => {
@@ -96,7 +140,13 @@ impl NativeWebSocketPort {
     }
 }
 
-fn validate_ws_url(url: &str) -> Result<String, PortError> {
+struct ParsedWsEndpoint {
+    origin: String,
+    dial_host: String,
+    port: u16,
+}
+
+fn parse_and_validate_ws_url(url: &str) -> Result<ParsedWsEndpoint, PortError> {
     let (origin, host) =
         extract_url_origin(url).map_err(|e| PortError::InvalidInput(e.to_string()))?;
     let is_wss = origin.starts_with("wss://");
@@ -111,16 +161,85 @@ fn validate_ws_url(url: &str) -> Result<String, PortError> {
             "refusing plaintext ws:// connection to non-loopback host '{host}'"
         )));
     }
-    Ok(origin)
+    let authority = origin.split_once("://").map_or("", |(_, a)| a);
+    let default_port: u16 = if is_wss { 443 } else { 80 };
+    let (dial_host, port) = if let Some(after_bracket) = authority.strip_prefix('[') {
+        let (ipv6, tail) = after_bracket
+            .split_once(']')
+            .ok_or_else(|| PortError::InvalidInput("invalid IPv6 WebSocket host".to_owned()))?;
+        let port = match tail.strip_prefix(':') {
+            Some(p) => p
+                .parse::<u16>()
+                .map_err(|_| PortError::InvalidInput("invalid WebSocket port".to_owned()))?,
+            None => default_port,
+        };
+        (ipv6.to_owned(), port)
+    } else if let Some((h, p)) = authority.rsplit_once(':') {
+        let port = p
+            .parse::<u16>()
+            .map_err(|_| PortError::InvalidInput("invalid WebSocket port".to_owned()))?;
+        (h.to_owned(), port)
+    } else {
+        (authority.to_owned(), default_port)
+    };
+    Ok(ParsedWsEndpoint {
+        origin,
+        dial_host,
+        port,
+    })
 }
 
-fn set_socket_nonblocking(stream: &mut MaybeTlsStream<TcpStream>) -> Result<(), PortError> {
-    let res = match stream {
-        MaybeTlsStream::Plain(tcp) => tcp.set_nonblocking(true),
-        MaybeTlsStream::NativeTls(tls) => tls.get_mut().set_nonblocking(true),
-        _ => return Ok(()),
+fn connect_tcp_with_timeout(
+    host: &str,
+    port: u16,
+    timeout: Duration,
+) -> Result<TcpStream, PortError> {
+    let addrs: Vec<_> = (host, port)
+        .to_socket_addrs()
+        .map_err(|err| PortError::Io(format!("WebSocket DNS resolution failed: {err}")))?
+        .collect();
+    if addrs.is_empty() {
+        return Err(PortError::Io(
+            "WebSocket DNS resolution returned no addresses".to_owned(),
+        ));
+    }
+    let mut last_err = None;
+    for addr in addrs {
+        match TcpStream::connect_timeout(&addr, timeout) {
+            Ok(stream) => {
+                stream.set_read_timeout(Some(timeout)).map_err(|err| {
+                    PortError::Io(format!("failed to set handshake read timeout: {err}"))
+                })?;
+                stream.set_write_timeout(Some(timeout)).map_err(|err| {
+                    PortError::Io(format!("failed to set handshake write timeout: {err}"))
+                })?;
+                return Ok(stream);
+            }
+            Err(err) => last_err = Some(err),
+        }
+    }
+    Err(PortError::Io(format!(
+        "WebSocket TCP connect failed: {}",
+        last_err.map_or_else(|| "unknown error".to_owned(), |e| e.to_string())
+    )))
+}
+
+fn configure_stream_nonblocking(stream: &mut MaybeTlsStream<TcpStream>) -> Result<(), PortError> {
+    let tcp = match stream {
+        MaybeTlsStream::Plain(tcp) => tcp,
+        MaybeTlsStream::NativeTls(tls) => tls.get_mut(),
+        _ => {
+            return Err(PortError::Unavailable(
+                "unsupported WebSocket TLS stream variant cannot be set non-blocking".to_owned(),
+            ));
+        }
     };
-    res.map_err(|err| PortError::Io(format!("failed to enable non-blocking WebSocket: {err}")))
+    tcp.set_read_timeout(None)
+        .map_err(|err| PortError::Io(format!("failed to clear read timeout: {err}")))?;
+    tcp.set_write_timeout(None)
+        .map_err(|err| PortError::Io(format!("failed to clear write timeout: {err}")))?;
+    tcp.set_nonblocking(true)
+        .map_err(|err| PortError::Io(format!("failed to enable non-blocking WebSocket: {err}")))
 }
 
 impl WebSocketPort for NativeWebSocketPort {
@@ -133,13 +252,14 @@ impl WebSocketPort for NativeWebSocketPort {
     }
 
     fn connect(&mut self, url: &str) -> Result<(), PortError> {
-        let origin = validate_ws_url(url)?;
+        let parsed = parse_and_validate_ws_url(url)?;
         self.close(None, None);
-        let (mut socket, _response) = tungstenite::connect(url)
+        let tcp = connect_tcp_with_timeout(&parsed.dial_host, parsed.port, self.connect_timeout)?;
+        let (mut socket, _response) = tungstenite::client_tls(url, tcp)
             .map_err(|err| PortError::Io(format!("WebSocket handshake failed: {err}")))?;
-        set_socket_nonblocking(socket.get_mut())?;
+        configure_stream_nonblocking(socket.get_mut())?;
         self.socket = Some(socket);
-        self.connected_origin = Some(origin);
+        self.connected_origin = Some(parsed.origin);
         Ok(())
     }
 
@@ -151,11 +271,16 @@ impl WebSocketPort for NativeWebSocketPort {
             WebSocketFrame::Text(text) => Message::Text(text.into()),
             WebSocketFrame::Binary(bytes) => Message::Binary(bytes.into()),
         };
-        if let Err(err) = socket.send(msg) {
-            self.drop_socket();
-            return Err(PortError::Io(format!("WebSocket send failed: {err}")));
+        match socket.send(msg) {
+            Ok(()) => Ok(()),
+            // On non-blocking sockets, tungstenite queues the frame before
+            // flushing; keep the connection open and drain on subsequent polls.
+            Err(tungstenite::Error::Io(err)) if err.kind() == ErrorKind::WouldBlock => Ok(()),
+            Err(err) => {
+                self.drop_socket();
+                Err(PortError::Io(format!("WebSocket send failed: {err}")))
+            }
         }
-        Ok(())
     }
 
     fn close(&mut self, code: Option<u16>, reason: Option<&str>) {

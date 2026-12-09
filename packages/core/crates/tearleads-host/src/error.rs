@@ -27,6 +27,9 @@ pub enum HostError {
     /// Native filesystem or local storage I/O error.
     #[error("io error: {0}")]
     Io(#[from] std::io::Error),
+    /// Another process holds the exclusive store lock for this account.
+    #[error("store busy: {0}")]
+    StoreBusy(String),
     /// Native `SQLite3MultipleCiphers` database error.
     #[error("sqlite error: {0}")]
     Sqlite(#[from] NativeSqliteError),

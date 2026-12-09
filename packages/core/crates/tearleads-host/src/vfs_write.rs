@@ -11,8 +11,8 @@ use tearleads_client::repos::containers::{
     ContainerRecord, list_child_containers, upsert_container,
 };
 use tearleads_client::repos::documents::{
-    DocumentRecord, DocumentSyncFailure, get_document, list_document_projections_in_container,
-    replace_document_container_links, upsert_document,
+    DocumentRecord, DocumentSyncFailure, get_document, replace_document_container_links,
+    upsert_document,
 };
 use tearleads_client::repos::history::{
     DocumentHistoryUpdate, HistoryUpdateState, PartialVersionRange, append_history_updates,
@@ -29,11 +29,11 @@ use tearleads_engine::materializer::{
 };
 use tearleads_engine::sync::tail_settlement::reconstruct_document_from_storage;
 
-use crate::disk_paths::ensure_private_directory;
+use crate::disk_paths::ensure_export_directory;
 use crate::error::HostError;
 use crate::vfs::{
-    VfsEntryKind, is_writable_access, resolve_container_by_path, sanitize_vfs_name, vfs_read_file,
-    vfs_readdir,
+    ContainerChild, VfsEntryKind, is_writable_access, list_container_children,
+    resolve_container_by_path, sanitize_vfs_name, vfs_read_file, vfs_readdir,
 };
 
 /// Result of creating or updating a note via [`vfs_write_note`].
@@ -41,7 +41,7 @@ use crate::vfs::{
 pub struct VfsWriteOutcome {
     /// Local document ID in SQLite (`documents.local_id`).
     pub local_id: String,
-    /// Normalized virtual filename (`*.md`).
+    /// Materialized virtual filename (`*.md`) matching [`crate::vfs::vfs_readdir`].
     pub file_name: String,
     /// Projected document title materialized into `document_projection`.
     pub title: String,
@@ -73,9 +73,21 @@ fn validate_single_name(raw: &str, label: &str) -> Result<String, HostError> {
 /// `document_history_updates` and materializing SQLite + FTS5 projections
 /// atomically inside one SQLite savepoint.
 ///
+/// Target resolution uses the exact same [`list_container_children`] naming
+/// rules as [`crate::vfs::vfs_readdir`], so both plain filenames and
+/// disambiguated sibling filenames (e.g. `Notes (local-aa).md`) update the
+/// exact targeted document without ambiguity.
+///
+/// **Peer ID requirement:** `peer_id` must be non-zero and globally unique to
+/// this device/writer (for example derived via
+/// `tearleads_engine::crdt::derive_peer_id` from `(device_id, peer_salt)`),
+/// because reusing a Loro peer ID across concurrent writers corrupts CRDT
+/// operation IDs. `update_id` must be non-empty and unique per queued update.
+///
 /// # Errors
-/// Returns [`HostError::Vfs`] if `folder_path` is read-only or invalid, or
-/// [`HostError::Repo`] / [`HostError::Crdt`] on persistence or Loro failure.
+/// Returns [`HostError::Vfs`] if `folder_path` or the target document is
+/// read-only, if the target path names a directory or non-note document, or if
+/// `peer_id == 0` / `update_id` is empty.
 pub fn vfs_write_note<S: StoragePort + ?Sized>(
     storage: &mut S,
     folder_path: &str,
@@ -85,16 +97,21 @@ pub fn vfs_write_note<S: StoragePort + ?Sized>(
     update_id: &str,
     now_iso: &str,
 ) -> Result<VfsWriteOutcome, HostError> {
+    if peer_id == 0 {
+        return Err(HostError::Vfs(
+            "peer_id must be non-zero and unique to this device writer".to_owned(),
+        ));
+    }
+    if update_id.trim().is_empty() {
+        return Err(HostError::Vfs("update_id must be non-empty".to_owned()));
+    }
     let clean_name = validate_single_name(file_name, "note file")?;
     let normalized_file = if clean_name.to_ascii_lowercase().ends_with(".md") {
-        clean_name
+        clean_name.clone()
     } else {
         format!("{clean_name}.md")
     };
-    let stem = normalized_file
-        .strip_suffix(".md")
-        .or_else(|| normalized_file.strip_suffix(".MD"))
-        .unwrap_or(&normalized_file);
+
     let container = resolve_container_by_path(storage, folder_path)?;
     if !is_writable_access(&container.effective_access_level) {
         return Err(HostError::Vfs(format!(
@@ -102,19 +119,13 @@ pub fn vfs_write_note<S: StoragePort + ?Sized>(
         )));
     }
 
-    let existing_proj = list_document_projections_in_container(storage, &container.id)?
-        .into_iter()
-        .find(|d| {
-            d.document_kind == "note"
-                && sanitize_vfs_name(&d.title, &d.local_id).eq_ignore_ascii_case(stem)
-        });
-
-    let (local_id, existing_doc, created) = if let Some(proj) = existing_proj {
-        let doc_row = get_document(storage, "documents", &proj.local_id)?;
-        (proj.local_id, doc_row, false)
-    } else {
-        (format!("vfs_note_{update_id}"), None, true)
-    };
+    let (local_id, existing_doc, created) = resolve_note_write_target(
+        storage,
+        &container,
+        &clean_name,
+        &normalized_file,
+        update_id,
+    )?;
 
     let doc = if created {
         create_document_with_peer_id(peer_id)?
@@ -170,12 +181,15 @@ pub fn vfs_write_note<S: StoragePort + ?Sized>(
         )
     })?;
 
-    let materialized_stem = sanitize_vfs_name(&summary.title, &local_id);
-    let materialized_file = if materialized_stem.to_ascii_lowercase().ends_with(".md") {
-        materialized_stem
-    } else {
-        format!("{materialized_stem}.md")
-    };
+    // Resolve the actual VFS filename materialized by `list_container_children`
+    // (including any sibling disambiguation suffix).
+    let materialized_file = list_container_children(storage, &container)?
+        .into_iter()
+        .find_map(|(name, child)| match child {
+            ContainerChild::Document { doc: proj, .. } if proj.local_id == local_id => Some(name),
+            _ => None,
+        })
+        .unwrap_or_else(|| format!("{}.md", sanitize_vfs_name(&summary.title, &local_id)));
 
     Ok(VfsWriteOutcome {
         local_id,
@@ -185,6 +199,40 @@ pub fn vfs_write_note<S: StoragePort + ?Sized>(
         byte_length: content_utf8.len(),
         created,
     })
+}
+
+fn resolve_note_write_target<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    container: &ContainerRecord,
+    clean_name: &str,
+    normalized_file: &str,
+    update_id: &str,
+) -> Result<(String, Option<DocumentRecord>, bool), HostError> {
+    let children = list_container_children(storage, container)?;
+    let matched = children
+        .into_iter()
+        .find(|(name, _)| name == clean_name || name == normalized_file);
+    match matched {
+        Some((name, ContainerChild::Subdir(_) | ContainerChild::AttachmentDir { .. })) => Err(
+            HostError::Vfs(format!("cannot overwrite directory '{name}' with a note")),
+        ),
+        Some((name, ContainerChild::Document { doc, .. })) => {
+            if doc.document_kind != "note" {
+                return Err(HostError::Vfs(format!(
+                    "cannot overwrite non-note document '{name}' (kind '{}')",
+                    doc.document_kind
+                )));
+            }
+            let doc_row = get_document(storage, "documents", &doc.local_id)?;
+            if let Some(ref row) = doc_row
+                && !is_writable_access(&row.effective_access_level)
+            {
+                return Err(HostError::Vfs(format!("document '{name}' is read-only")));
+            }
+            Ok((doc.local_id, doc_row, false))
+        }
+        None => Ok((format!("vfs_note_{update_id}"), None, true)),
+    }
 }
 
 fn build_updated_document_row(
@@ -281,9 +329,10 @@ pub struct VfsExportSummary {
     pub bytes_written: u64,
 }
 
-/// Recursively exports a VFS directory subtree at `vfs_path` into `dest_dir`
-/// using owner-only permissions (`0700` dirs, `0600` files), refusing symlinks
-/// and never overwriting pre-existing files.
+/// Recursively exports a VFS directory subtree at `vfs_path` into `dest_dir`,
+/// creating new directories with `0700` and files with `0600` (without changing
+/// permissions on a pre-existing `dest_dir`), refusing symlinks and never
+/// overwriting pre-existing files.
 ///
 /// # Errors
 /// Returns [`HostError`] on VFS lookup failure, symlink refusal, file collision,
@@ -311,7 +360,7 @@ fn export_dir_recursive<S: StoragePort + ?Sized, B: BlobStorePort + ?Sized>(
     dest_dir: &Path,
     summary: &mut VfsExportSummary,
 ) -> Result<(), HostError> {
-    ensure_private_directory(dest_dir)?;
+    ensure_export_directory(dest_dir)?;
     summary.directories_created = summary.directories_created.saturating_add(1);
     let entries = vfs_readdir(storage, vfs_path)?;
     for entry in entries {

@@ -27,6 +27,8 @@ pub mod identity_index;
 pub mod identity_store;
 /// Safe pure-Rust OS Keychain / Linux Secret Service / in-memory credential backends.
 pub mod keychain;
+/// Cross-process exclusive store lock compatible with `storageLock.ts`.
+pub mod store_lock;
 /// Deployment targets, API origin validation, and signing fingerprint checks.
 pub mod targets;
 /// Mountable read-only Virtual Filesystem projection over SQLite + blobs + Loro.
@@ -40,6 +42,10 @@ pub mod ws_port;
 #[cfg(test)]
 mod host_tests;
 #[cfg(test)]
+mod store_lock_tests;
+#[cfg(test)]
 mod transport_tests;
 #[cfg(test)]
 mod vfs_tests;
+#[cfg(test)]
+mod vfs_write_tests;

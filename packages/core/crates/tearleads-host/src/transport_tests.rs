@@ -214,3 +214,58 @@ fn websocket_port_roundtrips_frames_handles_ping_and_redacts_ticket()
     let _ = server.join();
     Ok(())
 }
+
+#[test]
+fn http_port_initiates_native_tls_handshake_for_https_urls()
+-> Result<(), Box<dyn std::error::Error>> {
+    // Bind a plain local TCP listener and send an `https://` request to it.
+    // When NativeTls is properly configured on ureq, the listener receives a
+    // genuine TLS ClientHello record (`0x16 0x03 ...`) before handshake fails.
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let port = listener.local_addr()?.port();
+    let observed = thread::spawn(move || {
+        let mut header = [0_u8; 2];
+        if let Ok((mut stream, _)) = listener.accept() {
+            let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+            let _ = stream.read_exact(&mut header);
+            let _ = stream.write_all(b"HTTP/1.1 400 Bad Request\r\n\r\n");
+        }
+        header
+    });
+
+    let origin = format!("https://127.0.0.1:{port}");
+    let mut cfg = NativeHttpConfig::new(&origin)?;
+    cfg.timeout = Duration::from_secs(2);
+    let mut http = NativeHttpPort::new(cfg)?;
+    let res = http.send(&HttpRequest {
+        method: HttpMethod::Get,
+        url: "/v1/health".to_owned(),
+        headers: Vec::new(),
+        body: Vec::new(),
+    });
+    assert!(matches!(res, Err(PortError::Io(_))));
+    let client_hello_prefix = observed.join().unwrap_or([0, 0]);
+    assert_eq!(
+        client_hello_prefix,
+        [0x16, 0x03],
+        "expected TLS handshake record header (NativeTls must be configured on ureq)"
+    );
+    Ok(())
+}
+
+#[test]
+fn websocket_port_honors_handshake_timeout_on_stalled_server()
+-> Result<(), Box<dyn std::error::Error>> {
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let port = listener.local_addr()?.port();
+    let _stalled = thread::spawn(move || {
+        if let Ok((_stream, _)) = listener.accept() {
+            thread::sleep(Duration::from_millis(500));
+        }
+    });
+    let mut ws = NativeWebSocketPort::with_timeout(Duration::from_millis(80));
+    let res = ws.connect(&format!("ws://127.0.0.1:{port}/events"));
+    assert!(matches!(res, Err(PortError::Io(_))));
+    assert_eq!(ws.state(), WebSocketState::Closed);
+    Ok(())
+}

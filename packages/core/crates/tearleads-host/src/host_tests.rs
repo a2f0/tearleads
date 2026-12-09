@@ -21,7 +21,7 @@ use crate::identity_index::{
     SavedIdentity, StorageKeyPurpose, decode_identity_index, derive_storage_key,
     encode_identity_index, normalize_identity_label,
 };
-use crate::identity_store::RecoveryKeyStore;
+use crate::identity_store::{IDENTITIES_SERVICE, RecoveryKeyStore};
 use crate::keychain::{KeychainBackend, MemoryKeychain};
 use crate::targets::{TargetName, is_signing_fingerprint, validate_api_origin};
 
@@ -233,9 +233,14 @@ fn recovery_key_store_multi_identity_lifecycle_and_redaction() -> Result<(), Hos
     assert!(!dbg.contains("secret-recovery-b"));
 
     // Encode/decode roundtrip check.
-    let encoded = encode_identity_index(&store.read_index(TargetName::Production)?);
+    let encoded = encode_identity_index(&store.read_index(TargetName::Production)?)?;
     assert!(encoded.starts_with("v1."));
     assert_eq!(decode_identity_index(&encoded)?.identities.len(), 2);
+
+    // Corrupt index makes remove_all fail closed without deleting the index or stranding keys.
+    kc.set(IDENTITIES_SERVICE, "staging", b"corrupt-index")?;
+    assert!(store.remove_all(TargetName::Staging).is_err());
+    assert!(kc.get(IDENTITIES_SERVICE, "staging")?.is_some());
 
     // Removing active identity falls back to remaining identity.
     assert!(store.remove_identity(TargetName::Production, FP_A)?);
@@ -342,13 +347,19 @@ fn disk_blob_store_roundtrip_tamper_and_symlink_refusal() -> Result<(), Box<dyn 
     let name_key = Zeroizing::new([0x11_u8; 32]);
     let enc_key = Zeroizing::new([0x22_u8; 32]);
 
-    // Stale crashed temp file must be cleaned up on open.
+    // Stale crashed temp file must be cleaned up on lock-guarded open.
     let stale_tmp = blobs_dir.join(format!(
         "deadbeef{BLOB_FILE_SUFFIX}{BLOB_TEMP_MARK}leftover"
     ));
     fs::write(&stale_tmp, b"partial")?;
-    let mut enc_store =
-        open_encrypted_disk_blob_store(blobs_dir.clone(), "test-ns", enc_key, name_key.clone())?;
+    let allow_guard: tearleads_sqlite::WriteGuard = std::sync::Arc::new(|| Ok(()));
+    let mut enc_store = open_encrypted_disk_blob_store(
+        blobs_dir.clone(),
+        "test-ns",
+        enc_key,
+        name_key.clone(),
+        allow_guard,
+    )?;
     assert!(!stale_tmp.exists());
 
     enc_store.write_blob("att/slot-1", b"confidential attachment")?;
@@ -377,7 +388,7 @@ fn disk_blob_store_roundtrip_tamper_and_symlink_refusal() -> Result<(), Box<dyn 
         fs::write(&decoy, b"outside")?;
         let sym_name = derive_blob_file_name(&name_key, "symlink-key")?;
         std::os::unix::fs::symlink(&decoy, blobs_dir.join(&sym_name))?;
-        let mut raw_store = DiskBlobStore::open(blobs_dir, name_key)?;
+        let mut raw_store = DiskBlobStore::open_unlocked(blobs_dir, name_key)?;
         assert!(raw_store.read_blob("symlink-key").is_err());
         assert!(raw_store.write_blob("symlink-key", b"x").is_err());
         assert!(raw_store.delete_blob("symlink-key").is_err());

@@ -1,6 +1,7 @@
-//! Per-account local encrypted storage bundle composing `NativeSqliteConnection`
-//! (`ChaCha20`), `ensure_full_database_schema`, and `EncryptedBlobStore`
-//! (persistent on-disk or ephemeral in-memory).
+//! Per-account local encrypted storage bundle composing [`StoreLock`],
+//! `NativeSqliteConnection` (`ChaCha20` + `WriteGuard`),
+//! `ensure_full_database_schema`, and `EncryptedBlobStore` (persistent on-disk
+//! or ephemeral in-memory).
 
 use std::fmt;
 use std::path::Path;
@@ -19,6 +20,7 @@ use crate::disk_blobs::{EncryptedDiskBlobStore, open_encrypted_disk_blob_store};
 use crate::disk_paths::{StoreLocation, ensure_store_directories, store_location};
 use crate::error::HostError;
 use crate::identity_index::{StorageKeyPurpose, derive_storage_key};
+use crate::store_lock::{StoreLock, StoreLockOptions};
 use crate::targets::TargetName;
 
 /// Encrypted blob store backend owned by [`NativeAccountStore`].
@@ -54,9 +56,13 @@ impl BlobStorePort for AccountBlobStore {
 }
 
 /// Complete native encrypted SQLite + encrypted blob store for one Tearleads account.
+///
+/// For persistent stores, holds the exclusive [`StoreLock`] from before opening
+/// SQLite/blobs until after SQLite closes on [`Self::close_now`] or `Drop`.
 pub struct NativeAccountStore {
     db: NativeSqliteConnection,
     blobs: AccountBlobStore,
+    lock: Option<StoreLock>,
     location: Option<StoreLocation>,
     target: TargetName,
     signing_fingerprint: String,
@@ -70,17 +76,30 @@ impl fmt::Debug for NativeAccountStore {
             .field("persistent", &self.location.is_some())
             .field("db", &self.db)
             .field("blobs", &self.blobs)
-            .finish()
+            .finish_non_exhaustive()
+    }
+}
+
+impl Drop for NativeAccountStore {
+    fn drop(&mut self) {
+        // Close SQLite (including rollback/journal cleanup) BEFORE releasing
+        // the exclusive store lock so the VFS guard remains active until close.
+        self.db.close_now();
+        if let Some(lock) = self.lock.take() {
+            lock.release();
+        }
     }
 }
 
 impl NativeAccountStore {
-    /// Opens (or initializes) a persistent `ChaCha20`-encrypted SQLite store
-    /// and HMAC-named AES-256-GCM disk blob store under `data_dir`.
+    /// Opens (or initializes) a persistent lock-guarded `ChaCha20`-encrypted
+    /// SQLite store and HMAC-named AES-256-GCM disk blob store under `data_dir`
+    /// using default [`StoreLockOptions`].
     ///
     /// # Errors
-    /// Returns [`HostError`] on invalid fingerprint, symlink refusal, key
-    /// mismatch (`NotADatabase`), schema migration error, or I/O failure.
+    /// Returns [`HostError`] on invalid fingerprint, lock contention
+    /// (`StoreBusy`), symlink refusal, key mismatch (`NotADatabase`), schema
+    /// migration error, or I/O failure.
     pub fn open_persistent(
         data_dir: &Path,
         target: TargetName,
@@ -88,8 +107,35 @@ impl NativeAccountStore {
         signing_private_key: &[u8],
         now_ms: i64,
     ) -> Result<Self, HostError> {
+        Self::open_persistent_with_lock_options(
+            data_dir,
+            target,
+            signing_fingerprint,
+            signing_private_key,
+            now_ms,
+            &StoreLockOptions::default(),
+        )
+    }
+
+    /// Opens (or initializes) a persistent lock-guarded store with explicit
+    /// [`StoreLockOptions`] (for configuring wait/stale timeouts).
+    ///
+    /// # Errors
+    /// Returns [`HostError`] on invalid fingerprint, lock contention, symlink
+    /// refusal, key mismatch, schema error, or I/O failure.
+    pub fn open_persistent_with_lock_options(
+        data_dir: &Path,
+        target: TargetName,
+        signing_fingerprint: &str,
+        signing_private_key: &[u8],
+        now_ms: i64,
+        lock_options: &StoreLockOptions,
+    ) -> Result<Self, HostError> {
         let location = store_location(data_dir, target, signing_fingerprint)?;
         ensure_store_directories(data_dir, target, &location)?;
+
+        let lock = StoreLock::acquire(location.lock_file.clone(), lock_options)?;
+        let write_guard = lock.write_guard();
 
         let sqlite_key =
             derive_storage_key(signing_private_key, StorageKeyPurpose::Sqlite, target)?;
@@ -100,7 +146,11 @@ impl NativeAccountStore {
         let db_path = location.database_file.to_str().ok_or_else(|| {
             HostError::InvalidInput("database file path is not valid UTF-8".to_owned())
         })?;
-        let mut db = NativeSqliteConnection::open_persistent(db_path, &sqlite_key)?;
+        let mut db = NativeSqliteConnection::open_persistent_with_guard(
+            db_path,
+            &sqlite_key,
+            Some(&write_guard),
+        )?;
         ensure_full_database_schema(&mut db, now_ms)?;
 
         let namespace = format!("tearleads-host:{}:{signing_fingerprint}", target.as_str());
@@ -109,11 +159,13 @@ impl NativeAccountStore {
             namespace,
             blobs_key,
             name_key,
+            write_guard,
         )?;
 
         Ok(Self {
             db,
             blobs: AccountBlobStore::Disk(blobs),
+            lock: Some(lock),
             location: Some(location),
             target,
             signing_fingerprint: signing_fingerprint.to_owned(),
@@ -150,6 +202,7 @@ impl NativeAccountStore {
         Ok(Self {
             db,
             blobs: AccountBlobStore::Memory(blobs),
+            lock: None,
             location: None,
             target,
             signing_fingerprint,
@@ -198,8 +251,22 @@ impl NativeAccountStore {
         &self.signing_fingerprint
     }
 
-    /// Explicitly closes the underlying SQLite connection immediately.
+    /// Verifies that the exclusive store lock is still held (no-op for ephemeral stores).
+    ///
+    /// # Errors
+    /// Returns [`HostError::StoreBusy`] if another process took over the lock.
+    pub fn assert_lock_held(&self) -> Result<(), HostError> {
+        if let Some(ref lock) = self.lock {
+            lock.assert_held().map_err(HostError::StoreBusy)?;
+        }
+        Ok(())
+    }
+
+    /// Explicitly closes SQLite first and then releases the exclusive store lock.
     pub fn close_now(&mut self) {
         self.db.close_now();
+        if let Some(lock) = self.lock.take() {
+            lock.release();
+        }
     }
 }

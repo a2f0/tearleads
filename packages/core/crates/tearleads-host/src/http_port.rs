@@ -79,7 +79,12 @@ impl NativeHttpPort {
                 "max_response_bytes must be >= 1".to_owned(),
             ));
         }
+        let tls_cfg = ureq::tls::TlsConfig::builder()
+            .provider(ureq::tls::TlsProvider::NativeTls)
+            .root_certs(ureq::tls::RootCerts::PlatformVerifier)
+            .build();
         let ureq_cfg = ureq::Agent::config_builder()
+            .tls_config(tls_cfg)
             .http_status_as_error(false)
             .max_redirects(0)
             .timeout_global(Some(config.timeout))
