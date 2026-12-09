@@ -86,47 +86,30 @@ export function getContainerNameById(
   return new Map(nodes.map((node) => [node.id, node.name]));
 }
 
-// Exhaustive key maps: adding a field to BlobInfo or BlobInfoDocumentReference
-// without updating these breaks typecheck instead of reusing stale rows.
-const BLOB_INFO_REFERENCE_FIELDS = {
-  attachmentKind: true,
-  blobId: true,
-  byteLength: true,
-  containerId: true,
-  createdAt: true,
-  documentIcon: true,
-  documentId: true,
-  documentKind: true,
-  documentTitle: true,
-  localId: true,
-  mimeType: true,
-  name: true,
-  slotId: true,
-  storageKey: true,
-  updatedAt: true,
-} as const satisfies Record<keyof BlobInfoDocumentReference, true>;
+type FieldComparators<T> = {
+  readonly [K in keyof T]: (left: T, right: T) => boolean;
+};
 
-const BLOB_INFO_REFERENCE_KEYS = Object.keys(
-  BLOB_INFO_REFERENCE_FIELDS,
-) as ReadonlyArray<keyof BlobInfoDocumentReference>;
-
-const BLOB_INFO_SCALAR_FIELDS = {
-  blobId: true,
-  byteLength: true,
-  createdAt: true,
-  documentCount: true,
-  key: true,
-  mimeType: true,
-  name: true,
-  organizationId: true,
-  referenceCount: true,
-  storageKey: true,
-  updatedAt: true,
-} as const satisfies Record<Exclude<keyof BlobInfo, "references">, true>;
-
-const BLOB_INFO_SCALAR_KEYS = Object.keys(
-  BLOB_INFO_SCALAR_FIELDS,
-) as ReadonlyArray<Exclude<keyof BlobInfo, "references">>;
+// Exhaustive comparator maps: adding a field to BlobInfo or
+// BlobInfoDocumentReference without updating these breaks typecheck instead of
+// silently reusing stale rows.
+const BLOB_INFO_REFERENCE_COMPARATORS = Object.values({
+  attachmentKind: (left, right) => left.attachmentKind === right.attachmentKind,
+  blobId: (left, right) => left.blobId === right.blobId,
+  byteLength: (left, right) => left.byteLength === right.byteLength,
+  containerId: (left, right) => left.containerId === right.containerId,
+  createdAt: (left, right) => left.createdAt === right.createdAt,
+  documentIcon: (left, right) => left.documentIcon === right.documentIcon,
+  documentId: (left, right) => left.documentId === right.documentId,
+  documentKind: (left, right) => left.documentKind === right.documentKind,
+  documentTitle: (left, right) => left.documentTitle === right.documentTitle,
+  localId: (left, right) => left.localId === right.localId,
+  mimeType: (left, right) => left.mimeType === right.mimeType,
+  name: (left, right) => left.name === right.name,
+  slotId: (left, right) => left.slotId === right.slotId,
+  storageKey: (left, right) => left.storageKey === right.storageKey,
+  updatedAt: (left, right) => left.updatedAt === right.updatedAt,
+} satisfies FieldComparators<BlobInfoDocumentReference>);
 
 function areBlobInfoReferencesEqual(
   left: ReadonlyArray<BlobInfoDocumentReference>,
@@ -140,16 +123,29 @@ function areBlobInfoReferencesEqual(
     const other = right[index];
     return (
       other !== undefined &&
-      BLOB_INFO_REFERENCE_KEYS.every((key) => ref[key] === other[key])
+      BLOB_INFO_REFERENCE_COMPARATORS.every((compare) => compare(ref, other))
     );
   });
 }
 
+const BLOB_INFO_COMPARATORS = Object.values({
+  blobId: (left, right) => left.blobId === right.blobId,
+  byteLength: (left, right) => left.byteLength === right.byteLength,
+  createdAt: (left, right) => left.createdAt === right.createdAt,
+  documentCount: (left, right) => left.documentCount === right.documentCount,
+  key: (left, right) => left.key === right.key,
+  mimeType: (left, right) => left.mimeType === right.mimeType,
+  name: (left, right) => left.name === right.name,
+  organizationId: (left, right) => left.organizationId === right.organizationId,
+  referenceCount: (left, right) => left.referenceCount === right.referenceCount,
+  references: (left, right) =>
+    areBlobInfoReferencesEqual(left.references, right.references),
+  storageKey: (left, right) => left.storageKey === right.storageKey,
+  updatedAt: (left, right) => left.updatedAt === right.updatedAt,
+} satisfies FieldComparators<BlobInfo>);
+
 function areBlobInfoEqual(left: BlobInfo, right: BlobInfo): boolean {
-  return (
-    BLOB_INFO_SCALAR_KEYS.every((key) => left[key] === right[key]) &&
-    areBlobInfoReferencesEqual(left.references, right.references)
-  );
+  return BLOB_INFO_COMPARATORS.every((compare) => compare(left, right));
 }
 
 // Keep previous row references (and skip state updates when the whole page is
