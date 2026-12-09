@@ -206,11 +206,13 @@ export function BlobDetail(params: {
   downloadMessage: string | null;
   onDownload: (blob: BlobInfo) => void;
   openDocumentInfoRoute: (localId: string, containerId: string) => void;
+  previewRefreshTrigger?: unknown;
   selectDocumentProjection: (documentId: string, containerId: string) => void;
 }) {
   const preview = useBlobPreview({
     blob: params.blob,
     blobStore: params.blobStore,
+    refreshTrigger: params.previewRefreshTrigger,
   });
   // Open and Download live on the window toolbar / routed app bar rather than in
   // a bar of their own inside the panel, so the detail screen is all content.
