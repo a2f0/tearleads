@@ -2,6 +2,8 @@
 //! I/O ports (`StoragePort`, `HttpPort`, `WebSocketPort`, `ClockPort`,
 //! `RngPort`, `BulkCryptoPort`) and `tearleads-core` keying/PQC verifiers.
 
+/// Attachment blob v2 encryption, multipart staging, binding/detach, and hydration.
+pub mod attachments;
 /// Challenge-response authentication and immutable user-identity pinning.
 pub mod auth;
 /// Container parent-lane and document-lane discovery crawlers.
@@ -10,6 +12,12 @@ mod containers_apply;
 mod containers_types;
 /// Wire types and batched HTTP queries for container/document discovery lanes.
 pub mod containers_wire;
+/// Top-level imperative sync engine coordinator (`SyncEngine`).
+pub mod coordinator;
+mod coordinator_exec;
+/// Deterministic lane scheduler enforcing `SyncLaneConcurrency.tla`.
+pub mod coordinator_lanes;
+mod coordinator_types;
 /// Auth challenge signing and user key-epoch / sealed-user-keyring crypto.
 pub mod crypto;
 /// Attachment blob v2 chunked AEAD framing and RFC 1321 MD5 (`Content-MD5`).
@@ -53,6 +61,9 @@ pub mod projections_verify;
 pub mod projections_wire;
 /// Verified document purge proof fetching, cryptographic verification, and terminal teardown.
 pub mod purge;
+/// Realtime `/events` WebSocket controller enforcing `ContainerInterest.tla` and `RestartProbeConvergence.tla`.
+pub mod realtime;
+mod realtime_interest;
 /// Document history reconstruction, deferred-tail CAS compaction, and 409 peer-refusal rebase.
 pub mod tail_settlement;
 /// Realtime `/events` WebSocket ticket resolution and control/invalidation codec.

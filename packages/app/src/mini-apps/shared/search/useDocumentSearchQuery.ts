@@ -71,6 +71,7 @@ function startEmptySearchRefresh(params: {
 }
 
 export interface DocumentSearchQueryParams {
+  readonly allowEmptyQuery?: boolean | undefined;
   readonly containersReady: boolean;
   readonly currentOrganizationId: string | null;
   readonly documentKindsFilterList:
@@ -93,12 +94,14 @@ export interface DocumentSearchQueryParams {
 }
 
 interface SearchQueryInputs {
+  readonly allowEmptyQuery: boolean;
   readonly containersReady: boolean;
   readonly currentOrganizationId: string | null;
   readonly documentKindsFilterList:
     | ReadonlyArray<StoredDocumentKind>
     | undefined;
   readonly effectiveQuery: string;
+  readonly hasActiveQuery: boolean;
   readonly itemKindsFilterList:
     | ReadonlyArray<DocumentSearchItemKind>
     | undefined;
@@ -113,6 +116,7 @@ interface SearchQueryInputs {
 }
 
 function startActiveSearchRequest(params: {
+  readonly allowEmptyQuery: boolean;
   readonly containerContents: ReturnType<
     typeof useTearleads
   >["containerContents"];
@@ -138,6 +142,7 @@ function startActiveSearchRequest(params: {
   void params.containerContents
     .searchDocuments({
       ...params.queryInput,
+      ...(params.allowEmptyQuery ? { allowEmptyQuery: true } : {}),
       limit: params.limit,
       offset: params.offset,
       query: params.query,
@@ -201,7 +206,7 @@ function runSearchQueryEffect(params: {
     visibleSystemSlots: currentInputs.visibleSystemSlots,
   };
 
-  if (currentInputs.effectiveQuery.length === 0) {
+  if (!currentInputs.hasActiveQuery) {
     startEmptySearchRefresh({
       containerContents: currentInputs.tearleads.containerContents,
       dispatchQuery,
@@ -212,6 +217,7 @@ function runSearchQueryEffect(params: {
   }
 
   startActiveSearchRequest({
+    allowEmptyQuery: currentInputs.allowEmptyQuery,
     containerContents: currentInputs.tearleads.containerContents,
     dispatchQuery,
     isCurrent,
@@ -243,16 +249,21 @@ function useSearchQueryInputs(
     visibleForeignSystemContainerNames,
     visibleSystemSlots,
   } = params;
+  const allowEmptyQuery = params.allowEmptyQuery === true;
   const trimmed = effectiveQuery.trim();
-  const activeProgressRefreshRevision =
-    trimmed.length > 0 ? settledProgressRefreshRevision : 0;
+  const hasActiveQuery = trimmed.length > 0 || allowEmptyQuery;
+  const activeProgressRefreshRevision = hasActiveQuery
+    ? settledProgressRefreshRevision
+    : 0;
 
   return useMemo<SearchQueryInputs>(
     () => ({
+      allowEmptyQuery,
       containersReady,
       currentOrganizationId,
       documentKindsFilterList,
       effectiveQuery: trimmed,
+      hasActiveQuery,
       itemKindsFilterList,
       progressRefreshRevision: activeProgressRefreshRevision,
       queryToken: Symbol("search-query"),
@@ -265,9 +276,11 @@ function useSearchQueryInputs(
     }),
     [
       activeProgressRefreshRevision,
+      allowEmptyQuery,
       containersReady,
       currentOrganizationId,
       documentKindsFilterList,
+      hasActiveQuery,
       itemKindsFilterList,
       refreshRevision,
       searchScope,
@@ -340,7 +353,7 @@ export function useDocumentSearchQuery(
     }
 
     if (
-      currentInputs.effectiveQuery.length > 0 &&
+      currentInputs.hasActiveQuery &&
       isCurrentWindowCovered(currentInputs.queryToken, offset, limit)
     ) {
       return;

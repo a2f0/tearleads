@@ -239,6 +239,19 @@ describe("searchHistoryState", () => {
       unhydratedDocumentCount: 0,
     });
     expect("queryToken" in restored && restored.queryToken).toBeFalsy();
+
+    const restoredAll = createRestoredSearchQueryState(
+      makeSnapshot({ allowEmptyQuery: true, query: "" }),
+    );
+    expect(restoredAll).toEqual({
+      offset: 0,
+      requestId: 0,
+      rows: [SAMPLE_ROW],
+      status: "ready",
+      totalCount: 1,
+      unhydratedDocumentCount: 0,
+    });
+    expect("queryToken" in restoredAll && restoredAll.queryToken).toBeFalsy();
   });
 
   test("reconciles restored scope state against route segments while preserving checkbox flags", () => {

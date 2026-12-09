@@ -23,6 +23,7 @@ export interface SearchHistoryResultsSnapshot {
 }
 
 export interface SearchHistorySnapshot {
+  readonly allowEmptyQuery?: boolean | undefined;
   readonly documentKindFilter: string;
   readonly query: string;
   readonly results: SearchHistoryResultsSnapshot | null;
@@ -106,7 +107,11 @@ export function extractSearchHistoryResults(
 export function createRestoredSearchQueryState(
   snapshot: SearchHistorySnapshot | null,
 ): SearchQueryState {
-  if (!snapshot || snapshot.query.trim().length === 0 || !snapshot.results) {
+  if (
+    !snapshot ||
+    (!snapshot.allowEmptyQuery && snapshot.query.trim().length === 0) ||
+    !snapshot.results
+  ) {
     return INITIAL_SEARCH_QUERY_STATE;
   }
   // Leave queryToken undefined so useDocumentSearchQuery immediately runs a

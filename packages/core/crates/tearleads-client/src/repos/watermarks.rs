@@ -238,6 +238,33 @@ pub fn list_owed_document_lane_containers<S: StoragePort + ?Sized>(
         .collect()
 }
 
+/// Fetches the current `document_lane_revalidations` row for `container_id`, if any.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
+pub fn get_document_lane_revalidation<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    container_id: &str,
+) -> Result<Option<DocumentLaneRevalidation>, RepoError> {
+    let res = exec_sql(
+        storage,
+        r#"SELECT container_id, revision, requested_at
+           FROM "document_lane_revalidations"
+           WHERE container_id = ?1"#,
+        vec![SqlValue::Text(container_id.to_owned())],
+    )?;
+    res.rows
+        .first()
+        .map(|row| {
+            Ok(DocumentLaneRevalidation {
+                container_id: req_text(row, "document_lane_revalidations", "container_id")?,
+                revision: req_text(row, "document_lane_revalidations", "revision")?,
+                requested_at: req_text(row, "document_lane_revalidations", "requested_at")?,
+            })
+        })
+        .transpose()
+}
+
 /// Settles one `document_lane_revalidations` row only if its `revision` still
 /// matches. Returns `true` when settled.
 ///

@@ -10,24 +10,52 @@ import "./SearchQueryInput.css";
 
 /**
  * A search box: the query field with its glyph and a clear button. ArrowDown
- * hands focus to the results when the host can take it; Escape clears a
- * non-empty query and stops there, so it never also closes the host. A host
- * that moves focus back to the box passes `inputRef`.
+ * hands focus to the results when the host can take it; Enter invokes
+ * `onSubmit` when provided; Escape clears a non-empty (or clearable) query and
+ * stops there, so it never also closes the host. A host that moves focus back
+ * to the box passes `inputRef`.
  */
 export function SearchQueryInput(props: {
   readonly ariaLabel: string;
   readonly autoFocus?: boolean | undefined;
+  readonly canClear?: boolean | undefined;
   readonly className?: string | undefined;
   readonly inputRef?: RefObject<HTMLInputElement | null> | undefined;
   readonly onChangeQuery: (value: string) => void;
+  readonly onClear?: (() => void) | undefined;
   readonly onFocusResults?: (() => boolean) | undefined;
+  readonly onSubmit?: (() => void) | undefined;
   readonly placeholder: string;
   readonly query: string;
 }) {
   const ownInputRef = useRef<HTMLInputElement>(null);
   const inputRef = props.inputRef ?? ownInputRef;
+  const isClearable = props.query.length > 0 || props.canClear === true;
+
+  function clearQuery() {
+    if (props.onClear) {
+      props.onClear();
+    } else {
+      props.onChangeQuery("");
+    }
+  }
 
   function handleKeyDown(event: KeyboardEvent<HTMLInputElement>) {
+    if (
+      event.key === "Enter" &&
+      props.onSubmit &&
+      !event.defaultPrevented &&
+      !event.altKey &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      !event.shiftKey &&
+      !event.nativeEvent.isComposing
+    ) {
+      event.preventDefault();
+      props.onSubmit();
+      return;
+    }
+
     if (
       event.key === "ArrowDown" &&
       !event.altKey &&
@@ -41,10 +69,10 @@ export function SearchQueryInput(props: {
       return;
     }
 
-    if (event.key === "Escape" && props.query.length > 0) {
+    if (event.key === "Escape" && isClearable) {
       event.preventDefault();
       event.stopPropagation();
-      props.onChangeQuery("");
+      clearQuery();
     }
   }
 
@@ -67,12 +95,12 @@ export function SearchQueryInput(props: {
         type="search"
         value={props.query}
       />
-      {props.query.length > 0 ? (
+      {isClearable ? (
         <button
           aria-label={SEARCH_RESULT_LABELS.clearQueryAction}
           className="search-query-clear"
           onClick={() => {
-            props.onChangeQuery("");
+            clearQuery();
             inputRef.current?.focus();
           }}
           title={SEARCH_RESULT_LABELS.clearQueryAction}

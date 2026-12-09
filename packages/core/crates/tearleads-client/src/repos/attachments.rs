@@ -5,7 +5,7 @@ use crate::ports::{SqlValue, StoragePort};
 
 use super::{
     RepoError, exec_sql, opt_i64, opt_i64_bind, opt_text, opt_text_bind, req_bool, req_i64,
-    req_text,
+    req_text, run_in_savepoint,
 };
 
 /// Multipart stage parameters attached to a staged pending attachment upload
@@ -305,8 +305,171 @@ pub fn list_attachment_projections_by_storage_key<S: StoragePort + ?Sized>(
            WHERE storage_key = ?1 ORDER BY local_id ASC, slot_id ASC"#,
         vec![SqlValue::Text(storage_key.to_owned())],
     )?;
-    res.rows
-        .iter()
+    decode_attachment_projection_rows(&res.rows)
+}
+
+/// Deletes a `document_pending_attachments` row keyed by `(local_id, slot_id)`.
+/// Returns `true` if a row existed and was removed.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`].
+pub fn delete_pending_attachment<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    local_id: &str,
+    slot_id: &str,
+) -> Result<bool, RepoError> {
+    let res = exec_sql(
+        storage,
+        r#"DELETE FROM "document_pending_attachments" WHERE local_id = ?1 AND slot_id = ?2"#,
+        vec![
+            SqlValue::Text(local_id.to_owned()),
+            SqlValue::Text(slot_id.to_owned()),
+        ],
+    )?;
+    Ok(res.rows_affected > 0)
+}
+
+/// Returns `true` iff a `document_pending_attachments` row for `(local_id, slot_id)`
+/// still exists with matching `(storage_key, upload_blob_id)`.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`].
+pub fn pending_attachment_matches<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    local_id: &str,
+    slot_id: &str,
+    expected_storage_key: &str,
+    expected_upload_blob_id: Option<&str>,
+) -> Result<bool, RepoError> {
+    let res = exec_sql(
+        storage,
+        r#"SELECT 1 FROM "document_pending_attachments"
+           WHERE local_id = ?1 AND slot_id = ?2 AND storage_key = ?3
+             AND ((?4 IS NULL AND upload_blob_id IS NULL) OR upload_blob_id = ?4)
+           LIMIT 1"#,
+        vec![
+            SqlValue::Text(local_id.to_owned()),
+            SqlValue::Text(slot_id.to_owned()),
+            SqlValue::Text(expected_storage_key.to_owned()),
+            opt_text_bind(expected_upload_blob_id),
+        ],
+    )?;
+    Ok(!res.rows.is_empty())
+}
+
+/// Atomically updates ONLY the staged upload columns of an existing
+/// `document_pending_attachments` row when `(storage_key, upload_blob_id)` match.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`].
+pub fn update_pending_attachment_upload_if_matching<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    local_id: &str,
+    slot_id: &str,
+    expected_storage_key: &str,
+    expected_upload_blob_id: Option<&str>,
+    next_upload: &StagedAttachmentUpload,
+) -> Result<bool, RepoError> {
+    let part_size = next_upload.multipart.as_ref().map(|m| m.part_size);
+    let stage_id = next_upload.multipart.as_ref().map(|m| m.stage_id.as_str());
+    let res = exec_sql(
+        storage,
+        r#"UPDATE "document_pending_attachments"
+           SET upload_blob_id = ?5,
+               upload_content_key = ?6,
+               upload_iv = ?7,
+               upload_content_key_epoch = ?8,
+               upload_part_size = ?9,
+               upload_plaintext_sha256 = ?10,
+               upload_stage_id = ?11
+           WHERE local_id = ?1 AND slot_id = ?2
+             AND storage_key = ?3
+             AND ((?4 IS NULL AND upload_blob_id IS NULL) OR upload_blob_id = ?4)"#,
+        vec![
+            SqlValue::Text(local_id.to_owned()),
+            SqlValue::Text(slot_id.to_owned()),
+            SqlValue::Text(expected_storage_key.to_owned()),
+            opt_text_bind(expected_upload_blob_id),
+            SqlValue::Text(next_upload.blob_id.clone()),
+            SqlValue::Text(next_upload.content_key.clone()),
+            SqlValue::Text(next_upload.iv.clone()),
+            SqlValue::Integer(next_upload.content_key_epoch),
+            opt_i64_bind(part_size),
+            SqlValue::Text(next_upload.plaintext_sha256.clone()),
+            opt_text_bind(stage_id),
+        ],
+    )?;
+    Ok(res.rows_affected > 0)
+}
+
+/// Atomically promotes a bound attachment projection and deletes its matching
+/// pending upload row inside one SQLite savepoint.
+///
+/// Returns `Ok(false)` without modifying SQLite if the pending row is already
+/// absent (slot removed/already promoted while upload was in flight) or was
+/// replaced by a newer pending row with a different `storage_key`, a different
+/// `upload_blob_id`, or (when `upload_blob_id` is unset) a different
+/// `content_sha256`.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`], [`RepoError::CorruptRow`], or [`RepoError::Schema`].
+pub fn commit_bound_attachment_projection<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    record: &AttachmentBlobProjectionRecord,
+) -> Result<bool, RepoError> {
+    run_in_savepoint(storage, "commit_bound_attachment", |tx| {
+        let existing = exec_sql(
+            tx,
+            r#"SELECT storage_key, upload_blob_id, content_sha256
+               FROM "document_pending_attachments"
+               WHERE local_id = ?1 AND slot_id = ?2"#,
+            vec![
+                SqlValue::Text(record.local_id.clone()),
+                SqlValue::Text(record.slot_id.clone()),
+            ],
+        )?;
+        let Some(row) = existing.rows.first() else {
+            return Ok(false);
+        };
+        let pending_key = req_text(row, "document_pending_attachments", "storage_key")?;
+        let pending_blob_id = opt_text(row, "document_pending_attachments", "upload_blob_id")?;
+        let pending_sha = req_text(row, "document_pending_attachments", "content_sha256")?;
+        let identity_matches = match pending_blob_id {
+            Some(ref bid) => record.blob_id.as_deref() == Some(bid.as_str()),
+            None => pending_sha == record.content_sha256,
+        };
+        if pending_key != record.storage_key || !identity_matches {
+            return Ok(false);
+        }
+        let _ = delete_pending_attachment(tx, &record.local_id, &record.slot_id)?;
+        upsert_attachment_blob_projection(tx, record)?;
+        Ok(true)
+    })
+}
+
+/// Lists all attachment blob projections belonging to `local_id` ordered by `slot_id ASC`.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
+pub fn list_attachment_blob_projections<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    local_id: &str,
+) -> Result<Vec<AttachmentBlobProjectionRecord>, RepoError> {
+    let res = exec_sql(
+        storage,
+        r#"SELECT local_id, slot_id, blob_id, storage_key, mime_type, byte_length,
+                  content_sha256, updated_at, detached_at
+           FROM "document_attachment_blob_projection"
+           WHERE local_id = ?1 ORDER BY slot_id ASC"#,
+        vec![SqlValue::Text(local_id.to_owned())],
+    )?;
+    decode_attachment_projection_rows(&res.rows)
+}
+
+fn decode_attachment_projection_rows(
+    rows: &[crate::ports::SqlRow],
+) -> Result<Vec<AttachmentBlobProjectionRecord>, RepoError> {
+    rows.iter()
         .map(|row| {
             Ok(AttachmentBlobProjectionRecord {
                 local_id: req_text(row, "document_attachment_blob_projection", "local_id")?,

@@ -75,7 +75,9 @@ function ContainerViewSession(props: ContainerDocumentViewProps) {
   const view = document ? resolveContainerView(document) : null;
   return (
     <>
-      {node.primaryDocumentId && primary.status === "ready" && !document ? (
+      {node.primaryDocumentId &&
+      (primary.status === "ready" || primary.status === "refreshing") &&
+      !document ? (
         <MiniAppStatus>
           Primary document is unavailable on this device. Showing contents.
         </MiniAppStatus>
