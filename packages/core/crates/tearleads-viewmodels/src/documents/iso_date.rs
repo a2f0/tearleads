@@ -73,9 +73,24 @@ pub fn ymd_to_unix_days(year: i32, month: u32, day: u32) -> i64 {
 }
 
 /// Converts days since Unix epoch `1970-01-01` into Gregorian `(year, month, day)`.
+///
+/// Inputs outside the `i32` Gregorian year range are clamped rather than
+/// overflowing `i64` intermediate arithmetic or truncating the output year.
 #[must_use]
 pub const fn unix_days_to_ymd(days: i64) -> (i32, u32, u32) {
-    let z = days + 719_468;
+    // Covers years roughly -2,147,478,000 through +2,147,478,000 while keeping
+    // all intermediate `i64` shifts (`+ 719_468`, `- 146_096`) and the output
+    // `i32` year strictly overflow-free.
+    const MIN_SAFE_UNIX_DAYS: i64 = -784_352_000_000;
+    const MAX_SAFE_UNIX_DAYS: i64 = 784_350_000_000;
+    let clamped = if days < MIN_SAFE_UNIX_DAYS {
+        MIN_SAFE_UNIX_DAYS
+    } else if days > MAX_SAFE_UNIX_DAYS {
+        MAX_SAFE_UNIX_DAYS
+    } else {
+        days
+    };
+    let z = clamped + 719_468;
     let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
     let doe = z - era * 146_097;
     let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
