@@ -1,5 +1,6 @@
 import type {
   BlobInfo,
+  BlobInfoDocumentReference,
   BlobInfoInput,
   BlobInfoList,
   BlobInfoSort,
@@ -85,6 +86,93 @@ export function getContainerNameById(
   return new Map(nodes.map((node) => [node.id, node.name]));
 }
 
+function areBlobInfoReferencesEqual(
+  left: ReadonlyArray<BlobInfoDocumentReference>,
+  right: ReadonlyArray<BlobInfoDocumentReference>,
+): boolean {
+  if (left.length !== right.length) {
+    return false;
+  }
+
+  return left.every((ref, index) => {
+    const other = right[index];
+    return (
+      other !== undefined &&
+      ref.attachmentKind === other.attachmentKind &&
+      ref.blobId === other.blobId &&
+      ref.byteLength === other.byteLength &&
+      ref.containerId === other.containerId &&
+      ref.createdAt === other.createdAt &&
+      ref.documentIcon === other.documentIcon &&
+      ref.documentId === other.documentId &&
+      ref.documentKind === other.documentKind &&
+      ref.documentTitle === other.documentTitle &&
+      ref.localId === other.localId &&
+      ref.mimeType === other.mimeType &&
+      ref.name === other.name &&
+      ref.slotId === other.slotId &&
+      ref.storageKey === other.storageKey &&
+      ref.updatedAt === other.updatedAt
+    );
+  });
+}
+
+function areBlobInfoEqual(left: BlobInfo, right: BlobInfo): boolean {
+  return (
+    left.blobId === right.blobId &&
+    left.byteLength === right.byteLength &&
+    left.createdAt === right.createdAt &&
+    left.documentCount === right.documentCount &&
+    left.key === right.key &&
+    left.mimeType === right.mimeType &&
+    left.name === right.name &&
+    left.organizationId === right.organizationId &&
+    left.referenceCount === right.referenceCount &&
+    left.storageKey === right.storageKey &&
+    left.updatedAt === right.updatedAt &&
+    areBlobInfoReferencesEqual(left.references, right.references)
+  );
+}
+
+// Keep previous row references (and skip state updates when the whole page is
+// unchanged) so background sync refreshes do not re-render or churn object
+// identities for blobs whose metadata has not changed.
+export function reconcileBlobInfoListState(
+  current: BlobInfoListState,
+  next: {
+    offset: number;
+    rows: ReadonlyArray<BlobInfo>;
+    totalCount: number;
+  },
+): BlobInfoListState {
+  const previousByKey = new Map(current.rows.map((row) => [row.key, row]));
+  const rows = next.rows.map((row) => {
+    const previous = previousByKey.get(row.key);
+    return previous && areBlobInfoEqual(previous, row) ? previous : row;
+  });
+  const rowsUnchanged =
+    rows.length === current.rows.length &&
+    rows.every((row, index) => row === current.rows[index]);
+
+  if (
+    rowsUnchanged &&
+    current.error === null &&
+    !current.isLoading &&
+    current.offset === next.offset &&
+    current.totalCount === next.totalCount
+  ) {
+    return current;
+  }
+
+  return {
+    error: null,
+    isLoading: false,
+    offset: next.offset,
+    rows,
+    totalCount: next.totalCount,
+  };
+}
+
 function useBlobInfoList(params: {
   limit: number;
   loadBlobInfo: (query?: BlobInfoInput | undefined) => Promise<BlobInfoList>;
@@ -103,7 +191,11 @@ function useBlobInfoList(params: {
 
   useEffect(() => {
     let cancelled = false;
-    setState((current) => ({ ...current, error: null, isLoading: true }));
+    setState((current) =>
+      current.error === null && (current.rows.length > 0 || current.isLoading)
+        ? current
+        : { ...current, error: null, isLoading: true },
+    );
 
     void loadBlobInfo({
       limit,
@@ -113,13 +205,13 @@ function useBlobInfoList(params: {
     })
       .then((result) => {
         if (!cancelled) {
-          setState({
-            error: null,
-            isLoading: false,
-            offset,
-            rows: result.rows,
-            totalCount: result.totalCount,
-          });
+          setState((current) =>
+            reconcileBlobInfoListState(current, {
+              offset,
+              rows: result.rows,
+              totalCount: result.totalCount,
+            }),
+          );
         }
       })
       .catch((error: unknown) => {

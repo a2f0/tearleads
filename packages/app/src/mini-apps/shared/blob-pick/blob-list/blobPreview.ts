@@ -51,24 +51,42 @@ function decodePreviewText(bytes: Uint8Array<ArrayBuffer>): {
   };
 }
 
-async function readBlobPreview(input: {
-  blob: BlobInfo;
-  blobStore: BlobStore;
-}): Promise<{ objectUrl: string | null; state: BlobPreviewState }> {
-  if (!isAutomaticBlobPreviewAllowed(input.blob)) {
-    return {
-      objectUrl: null,
-      state: {
-        byteLength: input.blob.byteLength,
-        status: "ready",
-        text: null,
-        truncated: false,
-        url: null,
-      },
-    };
+const IDLE_BLOB_PREVIEW: BlobPreviewState = {
+  status: "idle",
+  text: null,
+  truncated: false,
+  url: null,
+};
+
+function readyWithoutPreview(
+  current: BlobPreviewState,
+  byteLength: number,
+): BlobPreviewState {
+  if (
+    current.status === "ready" &&
+    current.url === null &&
+    current.text === null &&
+    !current.truncated &&
+    current.byteLength === byteLength
+  ) {
+    return current;
   }
 
-  const bytes = await input.blobStore.readBytes(input.blob.storageKey);
+  return {
+    byteLength,
+    status: "ready",
+    text: null,
+    truncated: false,
+    url: null,
+  };
+}
+
+async function readBlobPreview(input: {
+  blobStore: BlobStore;
+  mimeType: string | null;
+  storageKey: string;
+}): Promise<{ objectUrl: string | null; state: BlobPreviewState }> {
+  const bytes = await input.blobStore.readBytes(input.storageKey);
   if (!bytes) {
     return {
       objectUrl: null,
@@ -81,11 +99,11 @@ async function readBlobPreview(input: {
     };
   }
 
-  const mimeType = input.blob.mimeType ?? "application/octet-stream";
+  const mimeType = input.mimeType ?? "application/octet-stream";
   const objectUrl = URL.createObjectURL(new Blob([bytes], { type: mimeType }));
 
   try {
-    const textPreview = isTextMimeType(input.blob.mimeType)
+    const textPreview = isTextMimeType(input.mimeType)
       ? decodePreviewText(bytes)
       : null;
 
@@ -110,21 +128,27 @@ export function useBlobPreview(params: {
   blobStore: BlobStore;
 }): BlobPreviewState {
   const { blob, blobStore } = params;
-  const [state, setState] = useState<BlobPreviewState>({
-    status: "idle",
-    text: null,
-    truncated: false,
-    url: null,
-  });
+  // Derive primitive preview inputs so a refreshed BlobInfo object for the same
+  // blob (for example during background sync) keeps the live preview and its
+  // object URL instead of revoking, flashing "Loading...", and re-reading bytes.
+  const isPreviewAllowed = blob !== null && isAutomaticBlobPreviewAllowed(blob);
+  const fallbackByteLength =
+    blob !== null && !isPreviewAllowed ? blob.byteLength : null;
+  const mimeType = blob?.mimeType ?? null;
+  const storageKey = blob?.storageKey ?? null;
+  const [state, setState] = useState<BlobPreviewState>(IDLE_BLOB_PREVIEW);
 
   useEffect(() => {
-    if (!blob) {
-      setState({
-        status: "idle",
-        text: null,
-        truncated: false,
-        url: null,
-      });
+    if (storageKey === null) {
+      setState((current) =>
+        current.status === "idle" ? current : IDLE_BLOB_PREVIEW,
+      );
+      return;
+    }
+
+    if (!isPreviewAllowed) {
+      const byteLength = fallbackByteLength ?? 0;
+      setState((current) => readyWithoutPreview(current, byteLength));
       return;
     }
 
@@ -137,7 +161,7 @@ export function useBlobPreview(params: {
       url: null,
     });
 
-    void readBlobPreview({ blob, blobStore })
+    void readBlobPreview({ blobStore, mimeType, storageKey })
       .then((preview) => {
         if (cancelled) {
           if (preview.objectUrl) {
@@ -167,7 +191,7 @@ export function useBlobPreview(params: {
         URL.revokeObjectURL(objectUrl);
       }
     };
-  }, [blob, blobStore]);
+  }, [blobStore, fallbackByteLength, isPreviewAllowed, mimeType, storageKey]);
 
   return state;
 }
