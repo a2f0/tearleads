@@ -1,20 +1,30 @@
 //! `WriteHeader` ML-DSA-87 signing and document creation (`POST /documents`)
 //! acknowledgement validation.
 
+use std::collections::BTreeMap;
+
 use serde_json::{Value, json};
 use tearleads_client::ports::{ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_client::repos::verdicts::record_committed_seed_progress;
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::encode_canonical_base64;
-use tearleads_core::keying::document::header::WriteHeader;
-use tearleads_core::keying::read_artifact;
+use tearleads_core::keying::document::header::{
+    WriteHeader, WriteHeaderInput, verify_write_header,
+};
+use tearleads_core::keying::{Obligations, read_artifact, read_artifacts};
 use tearleads_core::pqc::ml_dsa87_sign;
 use zeroize::Zeroizing;
 
-use super::crypto_records::CONTENT_RECORD_ENCRYPTION_SUITE;
+use super::crypto_records::{
+    CONTENT_RECORD_ENCRYPTION_SUITE, compute_document_content_record_ciphertext_hash,
+    compute_document_content_record_metadata_hash,
+};
 use super::document_pull::DOCUMENT_VERDICT_JUDGE;
+use super::document_sync_wire::{DocumentSyncUpdateWire, DocumentWriteAuthorizationEvidence};
 use super::http::SyncHttpClient;
-use super::{SyncError, artifact_from_json, hex_lower, is_sha256_hex};
+use super::{
+    SyncError, artifact_from_json, artifact_undefined, hex_lower, is_sha256_hex, verify_obligations,
+};
 
 /// Unsigned fields required to sign a document or blob `WriteHeader`.
 #[derive(Debug, Clone)]
@@ -151,20 +161,34 @@ pub struct DocumentCreateAck {
     pub seed_commit_lsn: Option<String>,
 }
 
+/// Expected signed-plan fields verified against `POST /documents` response.
+#[derive(Debug, Clone, Copy)]
+pub struct DocumentCreatePlanExpectation<'a> {
+    /// Planned document ID signed in the creation event.
+    pub expected_document_id: &'a str,
+    /// Signed creation event hash.
+    pub expected_event_hash: &'a str,
+    /// Committed link-set manifest hash.
+    pub expected_manifest_hash: &'a str,
+    /// Committed KEK target hash.
+    pub expected_target_hash: &'a str,
+    /// Expected seed update ID when `initialSync` was submitted.
+    pub expected_seed_update_id: Option<&'a str>,
+}
+
 /// Submits `POST /documents`, validates the hash-only acknowledgement against
-/// expected plan hashes, and records committed seed progress when `initialSync`
+/// expected plan hashes and IDs, validates `initialSync` seed acceptance and
+/// commit LSN format, and records committed seed progress when `initialSync`
 /// accepted the seed update.
 ///
 /// # Errors
-/// Returns [`SyncError`] on HTTP error, hash mismatch, or storage error.
-#[allow(clippy::too_many_arguments)]
+/// Returns [`SyncError`] on HTTP error, hash/ID mismatch, invalid LSN, or
+/// storage error.
 pub fn create_document_on_server<S, H, K>(
     storage: &mut S,
     client: &mut SyncHttpClient<'_, H, K>,
     request_body: &Value,
-    expected_event_hash: &str,
-    expected_manifest_hash: &str,
-    expected_target_hash: &str,
+    expected: &DocumentCreatePlanExpectation<'_>,
     local_scope: Option<(&str, &str, &str)>,
 ) -> Result<DocumentCreateAck, SyncError>
 where
@@ -189,42 +213,20 @@ where
     let content_key_epoch = u32::try_from(ep_u64)
         .map_err(|_| SyncError::Protocol("contentKeyEpoch exceeds u32".to_owned()))?;
 
-    if !is_sha256_hex(&bundle_digest)
-        || event_hash != expected_event_hash
-        || manifest_hash != expected_manifest_hash
-        || target_hash != expected_target_hash
+    if id != expected.expected_document_id
+        || !is_sha256_hex(&bundle_digest)
+        || event_hash != expected.expected_event_hash
+        || manifest_hash != expected.expected_manifest_hash
+        || target_hash != expected.expected_target_hash
     {
         return Err(SyncError::Crypto(
-            "document create acknowledgement hashes disagreed with signed plan".to_owned(),
+            "document create acknowledgement disagreed with signed plan".to_owned(),
         ));
     }
 
     let (accepted_seed_update_id, seed_commit_lsn) =
         if let Some(seed) = resp.get("initialSync").and_then(Value::as_object) {
-            let accepted_id = seed
-                .get("acceptedOutgoingUpdateIds")
-                .and_then(Value::as_array)
-                .and_then(|a| a.first())
-                .and_then(Value::as_str)
-                .map(str::to_owned);
-            let lsn = seed
-                .get("commitLsn")
-                .and_then(Value::as_str)
-                .map(str::to_owned);
-            if let (Some(seed_uid), Some((app_kind, local_id, frontier_vv))) =
-                (accepted_id.as_deref(), local_scope)
-            {
-                record_committed_seed_progress(
-                    storage,
-                    app_kind,
-                    local_id,
-                    &id,
-                    seed_uid,
-                    frontier_vv,
-                    DOCUMENT_VERDICT_JUDGE,
-                )?;
-            }
-            (accepted_id, lsn)
+            validate_initial_sync_ack(storage, seed, &id, expected, local_scope)?
         } else {
             (None, None)
         };
@@ -240,6 +242,203 @@ where
         accepted_seed_update_id,
         seed_commit_lsn,
     })
+}
+
+fn validate_initial_sync_ack<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    seed: &serde_json::Map<String, Value>,
+    document_id: &str,
+    expected: &DocumentCreatePlanExpectation<'_>,
+    local_scope: Option<(&str, &str, &str)>,
+) -> Result<(Option<String>, Option<String>), SyncError> {
+    let accepted_arr = seed
+        .get("acceptedOutgoingUpdateIds")
+        .and_then(Value::as_array)
+        .ok_or_else(|| {
+            SyncError::Protocol(
+                "document create initialSync missing acceptedOutgoingUpdateIds array".to_owned(),
+            )
+        })?;
+    let mut accepted_ids = Vec::with_capacity(accepted_arr.len());
+    for item in accepted_arr {
+        let s = item.as_str().filter(|s| !s.is_empty()).ok_or_else(|| {
+            SyncError::Protocol(
+                "document create initialSync acceptedOutgoingUpdateIds must be non-empty strings"
+                    .to_owned(),
+            )
+        })?;
+        accepted_ids.push(s.to_owned());
+    }
+    let accepted_id = if let Some(want) = expected.expected_seed_update_id {
+        if accepted_ids.as_slice() != [want] {
+            return Err(SyncError::Protocol(
+                "document create initialSync did not acknowledge exact sent seed update ID"
+                    .to_owned(),
+            ));
+        }
+        Some(want.to_owned())
+    } else {
+        if !accepted_ids.is_empty() {
+            return Err(SyncError::Protocol(
+                "document create initialSync acknowledged unexpected seed update IDs".to_owned(),
+            ));
+        }
+        None
+    };
+    let lsn = match seed.get("commitLsn") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(s)) if is_valid_wal_lsn(s) => Some(s.clone()),
+        Some(_) => {
+            return Err(SyncError::Protocol(
+                "document create initialSync commitLsn is not a valid WAL LSN".to_owned(),
+            ));
+        }
+    };
+    if let (Some(seed_uid), Some((app_kind, local_id, frontier_vv))) =
+        (accepted_id.as_deref(), local_scope)
+    {
+        record_committed_seed_progress(
+            storage,
+            app_kind,
+            local_id,
+            document_id,
+            seed_uid,
+            frontier_vv,
+            DOCUMENT_VERDICT_JUDGE,
+        )?;
+    }
+    Ok((accepted_id, lsn))
+}
+
+fn is_valid_wal_lsn(lsn: &str) -> bool {
+    let Some((hi, lo)) = lsn.split_once('/') else {
+        return false;
+    };
+    (1..=8).contains(&hi.len())
+        && (1..=8).contains(&lo.len())
+        && hi.bytes().all(|b| b.is_ascii_hexdigit())
+        && lo.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+fn assert_write_header_binds_update_record(
+    update: &DocumentSyncUpdateWire,
+) -> Result<(), SyncError> {
+    let expected_ct_hash = compute_document_content_record_ciphertext_hash(&update.encrypted_data);
+    let expected_meta_hash = compute_document_content_record_metadata_hash(
+        &update.document_id,
+        &update.id,
+        &update.partial_start_version_vector,
+        &update.partial_end_version_vector,
+        &update.dependency_version_vector,
+        &update.plaintext_hash,
+    )?;
+    if update
+        .write_header
+        .get("ciphertextHash")
+        .and_then(Value::as_str)
+        != Some(expected_ct_hash.as_str())
+        || update
+            .write_header
+            .get("metadataHash")
+            .and_then(Value::as_str)
+            != Some(expected_meta_hash.as_str())
+        || update
+            .write_header
+            .get("contentRecordId")
+            .and_then(Value::as_str)
+            != Some(update.id.as_str())
+        || update
+            .write_header
+            .get("contentKeyEpoch")
+            .and_then(Value::as_u64)
+            != Some(u64::from(update.access_epoch))
+    {
+        return Err(SyncError::Crypto(
+            "writeHeader does not bind update record hashes/epoch".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
+pub(super) fn verify_update_write_header(
+    update: &DocumentSyncUpdateWire,
+    organization_id: &str,
+    writer_public_keys: &BTreeMap<String, Vec<u8>>,
+    document_authorizations: &BTreeMap<(String, String), DocumentWriteAuthorizationEvidence>,
+) -> Result<(), SyncError> {
+    assert_write_header_binds_update_record(update)?;
+    let fp = update
+        .write_header
+        .get("writerKeyFingerprint")
+        .and_then(Value::as_str)
+        .ok_or_else(|| {
+            SyncError::Protocol("writeHeader missing writerKeyFingerprint".to_owned())
+        })?;
+    if update.author_fingerprint != fp {
+        return Err(SyncError::Crypto(
+            "server authorFingerprint disagrees with signed writeHeader.writerKeyFingerprint"
+                .to_owned(),
+        ));
+    }
+    let pk = writer_public_keys.get(fp).ok_or_else(|| {
+        SyncError::Crypto(format!("missing writer public key for fingerprint {fp}"))
+    })?;
+    let manifest_hash = update
+        .write_header
+        .get("accessManifestHash")
+        .and_then(Value::as_str)
+        .ok_or_else(|| SyncError::Protocol("writeHeader missing accessManifestHash".to_owned()))?;
+    let target_hash = update
+        .write_header
+        .get("targetHash")
+        .and_then(Value::as_str)
+        .ok_or_else(|| SyncError::Protocol("writeHeader missing targetHash".to_owned()))?;
+    let doc_auth = document_authorizations
+        .get(&(manifest_hash.to_owned(), target_hash.to_owned()))
+        .ok_or_else(|| {
+            SyncError::Crypto(format!(
+                "missing verified documentAuthorization for writeHeader ({manifest_hash}, {target_hash})"
+            ))
+        })?;
+    let doc_auth_json = doc_auth.to_authorization_json();
+    let hdr_art = artifact_from_json(&update.write_header)?;
+    let doc_auth_art = artifact_from_json(&doc_auth_json)?;
+    let evi_art = artifact_from_json(&json!({
+        "expectedAccessManifestHash": manifest_hash,
+        "expectedTargetHash": target_hash,
+        "expectedObject": {
+            "objectKind": "document",
+            "objectId": update.document_id,
+            "organizationId": organization_id,
+        },
+        "historical": doc_auth.historical,
+        "documentAuthorization": doc_auth_json,
+    }))?;
+    let undef_art = artifact_undefined();
+    let mut obligations = Obligations::new();
+    let res = read_artifacts(
+        [
+            (Some(&hdr_art), "header"),
+            (Some(&evi_art), "evidence"),
+            (Some(&doc_auth_art), "documentPaths"),
+            (Some(&undef_art), "undef"),
+        ],
+        |[hdr_v, evi_v, doc_paths_v, undef]| {
+            verify_write_header(
+                &WriteHeaderInput {
+                    header: hdr_v,
+                    writer_public_key: pk,
+                    evidence: evi_v,
+                    paths: [(doc_paths_v, undef), (undef, undef)],
+                },
+                &mut obligations,
+            )
+            .map(|_| ())
+        },
+    )?;
+    verify_obligations(&obligations)?;
+    res?;
+    Ok(())
 }
 
 /// Generates a lowercase RFC 4122 version-4 UUID from `rng`.

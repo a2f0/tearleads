@@ -434,4 +434,46 @@ fn judge_upgrade_resets_runtime_attempt_count_instead_of_inheriting() {
     assert_eq!(voids_b.len(), 1);
     assert_eq!(voids_b[0].attempts, Some(1));
     assert!(!voids_b[0].is_final());
+
+    // Rebinding document_sync_progress to a new server document_id must NOT
+    // inherit the previous document's processed cursor on an Advanced empty page!
+    seed_doc(&mut db, "notes", "loc-rb", "doc-old");
+    record_single_void(
+        &mut db,
+        "loc-rb",
+        "doc-old",
+        judge_a,
+        None,
+        &[],
+        &page_pos(true, true, None, 4, "upd-old-4"),
+    );
+    let p_old = get_document_sync_progress(&mut db, "notes", "loc-rb")
+        .unwrap()
+        .unwrap();
+    assert_eq!(p_old.through_update_id.as_deref(), Some("upd-old-4"));
+    assert_eq!(p_old.through_update_count, Some(4));
+
+    seed_doc(&mut db, "notes", "loc-rb", "doc-rebound");
+    record_single_void(
+        &mut db,
+        "loc-rb",
+        "doc-rebound",
+        judge_a,
+        None,
+        &[],
+        &PullPagePosition {
+            first: true,
+            held: false,
+            last: true,
+            sent_cursor: None,
+            through_update_count: 0,
+            through_update_id: None,
+        },
+    );
+    let p_new = get_document_sync_progress(&mut db, "notes", "loc-rb")
+        .unwrap()
+        .unwrap();
+    assert_eq!(p_new.document_id, "doc-rebound");
+    assert_eq!(p_new.through_update_id, None);
+    assert_eq!(p_new.through_update_count, None);
 }

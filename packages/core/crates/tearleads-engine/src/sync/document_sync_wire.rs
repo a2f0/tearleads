@@ -9,8 +9,8 @@ use super::SyncError;
 pub use super::document_sync_types::{
     DocumentOutgoingUpdateWire, DocumentPeerFrontier, DocumentPullFrontier,
     DocumentPullItemFailure, DocumentSyncConflictKind, DocumentSyncPullPageWire,
-    DocumentSyncResponseWire, DocumentSyncUpdateWire, MAX_DOCUMENT_PEER_FRONTIERS,
-    MAX_DOCUMENT_PULL_BATCH_ITEMS, MAX_DOCUMENT_SYNC_OUTGOING_UPDATES,
+    DocumentSyncResponseWire, DocumentSyncUpdateWire, DocumentWriteAuthorizationEvidence,
+    MAX_DOCUMENT_PEER_FRONTIERS, MAX_DOCUMENT_PULL_BATCH_ITEMS, MAX_DOCUMENT_SYNC_OUTGOING_UPDATES,
     MAX_DOCUMENT_SYNC_REQUEST_BYTES, MAX_DOCUMENT_SYNC_RESPONSE_PAGE_UPDATES,
 };
 

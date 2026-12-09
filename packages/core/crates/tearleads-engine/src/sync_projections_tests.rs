@@ -136,6 +136,16 @@ fn citation_decode_refuses_unheld_omissions_and_query_retries_without_citations(
 
     let mut held = HeldProjectionCitations::default();
     held.insert_served_bundle(served.clone());
+    let unrelated = build_signed_root_container_bundle(
+        "ctr-unrelated",
+        "org-1",
+        &json!([{ "subjectType": "user", "subjectId": "admin-1", "accessLevel": "admin" }]),
+        "admin-1",
+        &pub_k,
+        &priv_k,
+    );
+    let unrelated_hash = unrelated["manifestHash"].as_str().unwrap().to_owned();
+    held.insert_served_bundle(to_served_access_manifest_bundle(&unrelated).unwrap());
     let kdigest = held.insert_kek_level(kek_level.clone()).unwrap();
 
     let cited_response = json!({
@@ -186,16 +196,19 @@ fn citation_decode_refuses_unheld_omissions_and_query_retries_without_citations(
     let clock = FixedClock(1_765_000_000_000);
     let mut client = authed_client(&mut http, &clock);
     let ids = vec!["ctr-1".to_owned()];
-    let results = query_container_writer_projections(&mut client, &ids, false, &mut held).unwrap();
+    let batch = query_container_writer_projections(&mut client, &ids, false, &mut held).unwrap();
     assert_eq!(http.seen.len(), 2, "must automatically retry un-cited once");
-    assert_eq!(
-        held.bundles.len(),
-        0,
-        "stale held citations must be evicted"
+    assert!(
+        !held.bundles.contains_key(&mhash) && !held.kek_levels.contains_key(&kdigest),
+        "cited stale entries must be selectively evicted"
     );
-    assert_eq!(results.len(), 1);
+    assert!(
+        held.bundles.contains_key(&unrelated_hash),
+        "unrelated held citations must remain cached across selective eviction"
+    );
+    assert_eq!(batch.results.len(), 1);
     assert!(matches!(
-        &results[0],
+        &batch.results[0],
         DecodedContainerProjectionItem::Projection { container_id, .. } if container_id == "ctr-1"
     ));
 }
@@ -262,6 +275,23 @@ fn container_kek_log_recovers_via_bridge_and_wrap_backstop() {
     assert_eq!(container_keks.by_epoch[&1].as_slice(), &k1);
     assert_eq!(container_keks.by_epoch[&2].as_slice(), &k2);
     assert_eq!(container_keks.by_epoch[&3].as_slice(), &k3);
+
+    // Bridge predecessorContainerKeyEpochId disagreeing with epoch 1 log entry MUST fail!
+    let mut forged_kek_epochs = kek_epochs;
+    forged_kek_epochs[0]["containerKeyEpochId"] = json!("0".repeat(64));
+    assert!(matches!(
+        recover_container_kek_epochs(
+            &crypto,
+            "ctr-kat-1",
+            3,
+            &eid3,
+            &k3,
+            None,
+            &forged_kek_epochs,
+            &parent_map,
+        ),
+        Err(SyncError::Crypto(_))
+    ));
 }
 
 #[test]
@@ -333,4 +363,31 @@ fn document_dek_log_recovers_via_container_kek_wrap_backstop() {
             .unwrap();
     assert_eq!(doc_deks.by_epoch[&1].as_slice(), &d1);
     assert_eq!(doc_deks.by_epoch[&2].as_slice(), &d2);
+
+    // Bridge predecessorCommitment disagreeing with epoch 1 log entry MUST fail!
+    let mismatched_bridge_epochs = vec![
+        json!({ "contentKeyEpoch": 1, "contentKeyCommitment": "0".repeat(64) }),
+        json!({
+            "contentKeyEpoch": 2,
+            "contentKeyCommitment": c2,
+            "predecessorBridge": {
+                "predecessorCommitment": c1,
+                "iv": "AAAAAAAAAAAAAAAA",
+                "wrappedKey": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+            },
+        }),
+    ];
+    assert!(matches!(
+        recover_document_dek_epochs(
+            &crypto,
+            "doc-1",
+            2,
+            &d2,
+            &c2,
+            None,
+            &mismatched_bridge_epochs,
+            &ctr_keks,
+        ),
+        Err(SyncError::Crypto(_))
+    ));
 }

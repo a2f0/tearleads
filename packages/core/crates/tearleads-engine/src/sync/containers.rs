@@ -6,7 +6,7 @@
 //! - `ContainerTombstoneRecovery.tla`: `Deleted` tombstones never resurrect;
 //!   `AccessRevoked` tombstones block stale listings until cleared via
 //!   generation-checked `clear_container_tombstone_if_generation` on an item
-//!   carrying a verified `restorationId`.
+//!   carrying a 64-hex `restorationId` watermark.
 //! - `DiscoveryLaneResumption.tla`: discovered containers record owed
 //!   `document_lane_revalidations` BEFORE advancing the parent watermark
 //!   (`UnappliedLaneIsOwed`), and document lanes settle their revalidation
@@ -19,17 +19,17 @@ use tearleads_client::repos::containers::{
     upsert_container,
 };
 use tearleads_client::repos::documents::{
-    DocumentRecord, DocumentSyncFailure, find_document_by_server_id,
-    replace_document_container_links, upsert_document,
+    find_document_by_server_id, get_document, replace_document_container_links, upsert_document,
 };
-use tearleads_client::repos::run_in_savepoint;
 use tearleads_client::repos::watermarks::{
     ContainerSyncLane, ContainerSyncWatermark, DocumentLaneRevalidation,
     get_container_sync_watermark, request_document_lane_revalidations,
     save_container_sync_watermark, settle_document_lane_revalidation,
 };
+use tearleads_client::repos::{RepoError, run_in_savepoint};
 
 use super::SyncError;
+use super::containers_types::build_discovered_document_record;
 pub use super::containers_types::{
     DocumentLaneCrawlOutcome, MAX_LANE_CRAWL_PAGES, ParentLaneCrawlOutcome,
 };
@@ -360,6 +360,7 @@ where
                 }
                 apply_document_lane_page(
                     storage,
+                    container_id,
                     &lane_key,
                     app_kind,
                     &items,
@@ -398,6 +399,7 @@ where
 #[allow(clippy::too_many_arguments)]
 fn apply_document_lane_page<S: StoragePort + ?Sized>(
     storage: &mut S,
+    container_id: &str,
     lane_key: &ContainerSyncLane,
     app_kind: &str,
     items: &[ContainerDocumentSummaryWire],
@@ -406,45 +408,39 @@ fn apply_document_lane_page<S: StoragePort + ?Sized>(
     now_iso: &str,
     outcome: &mut DocumentLaneCrawlOutcome,
 ) -> Result<(), SyncError> {
+    for item in items {
+        if !item.linked_container_ids.iter().any(|c| c == container_id) {
+            return Err(SyncError::Protocol(format!(
+                "document {} on container lane {container_id} omitted {container_id} from linkedContainerIds",
+                item.id
+            )));
+        }
+    }
     let mut page_discovered = Vec::new();
     let mut page_unlinked = Vec::new();
 
     run_in_savepoint(storage, "apply_doc_lane", |tx| {
         for item in items {
             let existing = find_document_by_server_id(tx, app_kind, &item.id)?;
-            let local_id = existing
-                .as_ref()
-                .map_or_else(|| item.id.clone(), |d| d.local_id.clone());
-            let record = match existing {
-                Some(mut doc) => {
-                    if item.current_access_epoch >= doc.access_epoch {
-                        doc.access_epoch = item.current_access_epoch;
-                        doc.access_state_hash = Some(item.current_access_state_hash.clone());
-                        doc.effective_access_level
-                            .clone_from(&item.effective_access_level);
-                    }
-                    now_iso.clone_into(&mut doc.updated_at);
-                    doc
+            let (local_id, record) = if let Some(mut doc) = existing {
+                if item.current_access_epoch >= doc.access_epoch {
+                    doc.access_epoch = item.current_access_epoch;
+                    doc.access_state_hash = Some(item.current_access_state_hash.clone());
+                    doc.effective_access_level
+                        .clone_from(&item.effective_access_level);
                 }
-                None => DocumentRecord {
-                    app_kind: app_kind.to_owned(),
-                    local_id: local_id.clone(),
-                    document_id: Some(item.id.clone()),
-                    access_epoch: item.current_access_epoch,
-                    access_state_hash: Some(item.current_access_state_hash.clone()),
-                    effective_access_level: item.effective_access_level.clone(),
-                    last_commit_lsn: None,
-                    pending_base_version: None,
-                    pull_continuation: None,
-                    peer_salt: None,
-                    committed_version: None,
-                    recovery_generation: 0,
-                    recovery_document_id: None,
-                    snapshot_end_version: String::new(),
-                    restored_from_backup: false,
-                    sync_failure: DocumentSyncFailure::None,
-                    updated_at: now_iso.to_owned(),
-                },
+                now_iso.clone_into(&mut doc.updated_at);
+                (doc.local_id.clone(), doc)
+            } else {
+                if get_document(tx, app_kind, &item.id)?.is_some() {
+                    return Err(RepoError::InvalidInput(format!(
+                        "discovered document {} collides with existing local row ({app_kind}, {})",
+                        item.id, item.id
+                    )));
+                }
+                let doc =
+                    build_discovered_document_record(app_kind, item.id.clone(), item, now_iso);
+                (item.id.clone(), doc)
             };
             let _ = upsert_document(tx, &record)?;
             let link_refs: Vec<&str> = item

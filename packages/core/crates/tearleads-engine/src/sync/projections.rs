@@ -19,9 +19,9 @@ pub use super::projections_verify::{
     verify_document_link_set_bundle, verify_signed_document_content_key_bundle,
 };
 use super::projections_wire::{
-    DecodedContainerProjectionItem, DecodedDocumentProjectionItem, HeldProjectionCitations,
-    MAX_WRITER_PROJECTION_BATCH_ITEMS, decode_container_writer_projections_batch,
-    decode_document_writer_projections_batch,
+    DecodedContainerProjectionBatch, DecodedDocumentProjectionBatch, HeldProjectionCitations,
+    MAX_WRITER_PROJECTION_BATCH_ITEMS, UsedHeldCitations,
+    decode_container_writer_projections_batch, decode_document_writer_projections_batch,
 };
 use super::{SyncError, validate_path_segment};
 
@@ -43,13 +43,14 @@ pub fn query_container_writer_projections<H, K>(
     container_ids: &[String],
     include_metadata_document: bool,
     held: &mut HeldProjectionCitations,
-) -> Result<Vec<DecodedContainerProjectionItem>, SyncError>
+) -> Result<DecodedContainerProjectionBatch, SyncError>
 where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
     let unique = deduplicate_non_empty(container_ids, "containerIds")?;
     let mut all = Vec::with_capacity(unique.len());
+    let mut used = UsedHeldCitations::default();
     for chunk in unique.chunks(MAX_WRITER_PROJECTION_BATCH_ITEMS) {
         let mut body = Map::new();
         body.insert(
@@ -69,27 +70,27 @@ where
             Some(&Value::Object(body.clone())),
             true,
         )?;
-        match decode_container_writer_projections_batch(&resp, held) {
-            Ok(batch) => all.extend(batch.results),
+        let batch = match decode_container_writer_projections_batch(&resp, held) {
+            Ok(batch) => batch,
             Err(_) if has_citations => {
-                // Evict stale held citations so subsequent batches do not pay
-                // repeated double round-trips.
-                held.bundles.clear();
-                held.kek_levels.clear();
-                held.directories.clear();
+                evict_cited_or_clear(&resp, held);
                 let _ = body.remove("knownCitations");
                 let retry_resp = client.post_json(
                     "/containers/writer-projections/query",
                     Some(&Value::Object(body)),
                     true,
                 )?;
-                let batch = decode_container_writer_projections_batch(&retry_resp, held)?;
-                all.extend(batch.results);
+                decode_container_writer_projections_batch(&retry_resp, held)?
             }
             Err(err) => return Err(err),
-        }
+        };
+        all.extend(batch.results);
+        merge_used_citations(&mut used, batch.used_citations);
     }
-    Ok(all)
+    Ok(DecodedContainerProjectionBatch {
+        results: all,
+        used_citations: used,
+    })
 }
 
 /// Queries `POST /documents/writer-projections/query` in batches of up to 32
@@ -102,13 +103,14 @@ pub fn query_document_writer_projections<H, K>(
     client: &mut SyncHttpClient<'_, H, K>,
     document_ids: &[String],
     held: &mut HeldProjectionCitations,
-) -> Result<Vec<DecodedDocumentProjectionItem>, SyncError>
+) -> Result<DecodedDocumentProjectionBatch, SyncError>
 where
     H: HttpPort + ?Sized,
     K: ClockPort + ?Sized,
 {
     let unique = deduplicate_non_empty(document_ids, "documentIds")?;
     let mut all = Vec::with_capacity(unique.len());
+    let mut used = UsedHeldCitations::default();
     for chunk in unique.chunks(MAX_WRITER_PROJECTION_BATCH_ITEMS) {
         let mut body = Map::new();
         body.insert(
@@ -125,25 +127,92 @@ where
             Some(&Value::Object(body.clone())),
             true,
         )?;
-        match decode_document_writer_projections_batch(&resp, held) {
-            Ok(batch) => all.extend(batch.results),
+        let batch = match decode_document_writer_projections_batch(&resp, held) {
+            Ok(batch) => batch,
             Err(_) if has_citations => {
-                held.bundles.clear();
-                held.kek_levels.clear();
-                held.directories.clear();
+                evict_cited_or_clear(&resp, held);
                 let _ = body.remove("knownCitations");
                 let retry_resp = client.post_json(
                     "/documents/writer-projections/query",
                     Some(&Value::Object(body)),
                     true,
                 )?;
-                let batch = decode_document_writer_projections_batch(&retry_resp, held)?;
-                all.extend(batch.results);
+                decode_document_writer_projections_batch(&retry_resp, held)?
             }
             Err(err) => return Err(err),
+        };
+        all.extend(batch.results);
+        merge_used_citations(&mut used, batch.used_citations);
+    }
+    Ok(DecodedDocumentProjectionBatch {
+        results: all,
+        used_citations: used,
+    })
+}
+
+fn merge_used_citations(dst: &mut UsedHeldCitations, src: UsedHeldCitations) {
+    dst.bundle_hashes.extend(src.bundle_hashes);
+    dst.kek_level_digests.extend(src.kek_level_digests);
+    dst.directory_state_hashes
+        .extend(src.directory_state_hashes);
+}
+
+fn evict_cited_or_clear(resp: &Value, held: &mut HeldProjectionCitations) {
+    let mut cited = UsedHeldCitations::default();
+    if let Some(omitted) = resp.get("omittedBundles").and_then(Value::as_array) {
+        for h in omitted.iter().filter_map(Value::as_str) {
+            let _ = cited.bundle_hashes.insert(h.to_owned());
         }
     }
-    Ok(all)
+    if let Some(by_org) = resp
+        .get("policyEvidenceByOrganization")
+        .and_then(Value::as_object)
+    {
+        for org_ev in by_org.values() {
+            if let Some(payloads) = org_ev.get("organizationPayloads").and_then(Value::as_array) {
+                for entry in payloads {
+                    if entry.get("payload").is_some_and(Value::is_null)
+                        && let Some(sh) = entry
+                            .get("reference")
+                            .and_then(|r| r.get("stateHash"))
+                            .and_then(Value::as_str)
+                    {
+                        let _ = cited.directory_state_hashes.insert(sh.to_owned());
+                    }
+                }
+            }
+        }
+    }
+    collect_kek_level_digests(resp, &mut cited.kek_level_digests);
+    if cited.bundle_hashes.is_empty()
+        && cited.kek_level_digests.is_empty()
+        && cited.directory_state_hashes.is_empty()
+    {
+        held.bundles.clear();
+        held.kek_levels.clear();
+        held.directories.clear();
+    } else {
+        held.evict_used(&cited);
+    }
+}
+
+fn collect_kek_level_digests(val: &Value, out: &mut BTreeSet<String>) {
+    match val {
+        Value::Object(map) => {
+            if let Some(d) = map.get("levelDigest").and_then(Value::as_str) {
+                let _ = out.insert(d.to_owned());
+            }
+            for child in map.values() {
+                collect_kek_level_digests(child, out);
+            }
+        }
+        Value::Array(items) => {
+            for child in items {
+                collect_kek_level_digests(child, out);
+            }
+        }
+        _ => {}
+    }
 }
 
 struct KeyLogSpec<'a> {

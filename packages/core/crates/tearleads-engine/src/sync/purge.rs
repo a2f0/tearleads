@@ -16,8 +16,12 @@ use tearleads_client::repos::documents::{
 };
 use tearleads_client::repos::run_in_savepoint;
 use tearleads_client::sync::purge_ids::{PurgeReplacementDomain, derive_purge_replacement_id};
-use tearleads_core::keying::container::access::{AccessEventBody, verify_signed_access_event};
-use tearleads_core::keying::document::access::verify_document_purge_event;
+use tearleads_core::keying::container::access::{
+    AccessEventBody, Cited, verify_signed_access_event,
+};
+use tearleads_core::keying::document::access::{
+    derive_document_link_set_snapshot, verify_document_purge_event,
+};
 use tearleads_core::keying::{Obligations, read_artifacts};
 
 use crate::materializer::delete_document_projections;
@@ -181,43 +185,13 @@ pub fn verify_and_commit_document_purge_proof<S: StoragePort + ?Sized>(
 ) -> Result<CommittedDocumentPurge, SyncError> {
     let extracted = extract_purge_proof(proof, expected_document_id, expected_organization_id)?;
 
-    // 1. Verify signed purge event and settle ML-DSA-87 signature FIRST.
-    let ev_art = artifact_from_json(extracted.raw_event)?;
-    let body_art = artifact_from_json(extracted.raw_body)?;
-    let mut obligations = Obligations::new();
-    let purge_event_hash = read_artifacts(
-        [(Some(&body_art), "body"), (Some(&ev_art), "event")],
-        |[body_val, ev_val]| {
-            let verified = verify_signed_access_event(
-                AccessEventBody::Value(body_val),
-                ev_val,
-                purge_signer_public_key,
-                &mut obligations,
-            )?;
-            Ok(hex_lower(&verified.event_hash))
-        },
-    )??;
-    verify_obligations(&obligations)?;
-
-    // 2. Verify purge body, single-container link set, path contiguity, and admin authority.
-    let evidence = json!({
-        "event": { "eventHash": purge_event_hash, "event": extracted.raw_event },
-        "documentManifest": {
-            "manifestHash": extracted.doc_manifest_hash,
-            "state": extracted.doc_state,
-        },
-        "authorizingContainerPath": verified_authorizing_container_path,
-        "expectedDocumentId": expected_document_id,
-        "principalPolicies": principal_policies.cloned().unwrap_or(Value::Null),
-    });
-    let purge_evidence_art = artifact_from_json(&evidence)?;
-    read_artifacts(
-        [
-            (Some(&body_art), "body"),
-            (Some(&purge_evidence_art), "evidence"),
-        ],
-        |[body_val, evi_val]| verify_document_purge_event(body_val, evi_val),
-    )??;
+    let purge_event_hash = verify_purge_proof_cryptography(
+        &extracted,
+        expected_document_id,
+        purge_signer_public_key,
+        verified_authorizing_container_path,
+        principal_policies,
+    )?;
 
     // 3. Atomically advance manifest checkpoint, record terminal purge pin, and tear down local state.
     let pin = DocumentPurgeCheckpoint {
@@ -285,4 +259,58 @@ pub fn verify_and_commit_document_purge_proof<S: StoragePort + ?Sized>(
         reclaimed_blob_storage_keys: reclaimed,
         recreation_document_id,
     })
+}
+
+fn verify_purge_proof_cryptography(
+    extracted: &ExtractedPurgeProof<'_>,
+    expected_document_id: &str,
+    purge_signer_public_key: &[u8],
+    verified_authorizing_container_path: &Value,
+    principal_policies: Option<&Value>,
+) -> Result<String, SyncError> {
+    // 1. Verify signed purge event and settle ML-DSA-87 signature FIRST.
+    let ev_art = artifact_from_json(extracted.raw_event)?;
+    let body_art = artifact_from_json(extracted.raw_body)?;
+    let mut obligations = Obligations::new();
+    let purge_event_hash = read_artifacts(
+        [(Some(&body_art), "body"), (Some(&ev_art), "event")],
+        |[body_val, ev_val]| {
+            let verified = verify_signed_access_event(
+                AccessEventBody::Value(body_val),
+                ev_val,
+                purge_signer_public_key,
+                &mut obligations,
+            )?;
+            Ok(hex_lower(&verified.event_hash))
+        },
+    )??;
+    verify_obligations(&obligations)?;
+
+    // 1b. Verify `documentManifest.state` actually derives `documentManifest.manifestHash`.
+    let state_art = artifact_from_json(&Value::Object(extracted.doc_state.clone()))?;
+    read_artifacts([(Some(&state_art), "documentState")], |[state_val]| {
+        derive_document_link_set_snapshot(state_val, Cited::Text(extracted.doc_manifest_hash))
+            .map(|_| ())
+    })??;
+
+    // 2. Verify purge body, single-container link set, path contiguity, and admin authority.
+    let evidence = json!({
+        "event": { "eventHash": purge_event_hash, "event": extracted.raw_event },
+        "documentManifest": {
+            "manifestHash": extracted.doc_manifest_hash,
+            "state": extracted.doc_state,
+        },
+        "authorizingContainerPath": verified_authorizing_container_path,
+        "expectedDocumentId": expected_document_id,
+        "principalPolicies": principal_policies.cloned().unwrap_or(Value::Null),
+    });
+    let purge_evidence_art = artifact_from_json(&evidence)?;
+    read_artifacts(
+        [
+            (Some(&body_art), "body"),
+            (Some(&purge_evidence_art), "evidence"),
+        ],
+        |[body_val, evi_val]| verify_document_purge_event(body_val, evi_val),
+    )??;
+    Ok(purge_event_hash)
 }

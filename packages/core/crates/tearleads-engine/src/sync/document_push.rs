@@ -218,7 +218,7 @@ fn encrypt_outgoing_batch<C: BulkCryptoPort + ?Sized, R: RngPort + ?Sized>(
             } => (update_id.clone(), *rekey_count),
             HistoryUpdateState::SettledTail { .. } => continue,
         };
-        let raw_bytes = decode_base64(&row.update_data)?;
+        let raw_bytes = Zeroizing::new(decode_base64(&row.update_data)?);
         let blob_meta = get_import_blob_metadata(&raw_bytes)?;
         let enc = encrypt_document_loro_update(
             crypto,
@@ -365,6 +365,9 @@ fn settle_push_success<S: StoragePort + ?Sized>(
         }
         Ok(count)
     })?;
+    // `OutgoingQueueMerge` requires `outgoing_update_count` to reflect all
+    // queued local updates (`total_queued`, matching `syncRequest.ts`
+    // `queuedUpdateCount`), so a 64-update / 16 MiB capped batch re-arms.
     let settlement = settle_outgoing_pass_and_decide_rearm(
         req.rekey_only_pass_count,
         OutgoingSettlementPass {

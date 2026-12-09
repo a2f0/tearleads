@@ -261,3 +261,126 @@ pub enum DocumentPullItemFailure {
     /// `409` structured sync conflict.
     Conflict(DocumentSyncConflictKind),
 }
+
+/// Verified document write-authorization evidence supplied to `tearleads-core`
+/// `verify_write_header` (`assert_document_authorization`), proving the writer
+/// held write/admin access on the committed document link set and authorizing
+/// container paths at `(accessManifestHash, targetHash)`.
+#[derive(Debug, Clone)]
+pub struct DocumentWriteAuthorizationEvidence {
+    /// Verified document link-set manifest:
+    /// `{ manifestHash, state: { documentId, organizationId, epoch, linkedContainerIds } }`.
+    pub document_manifest: Value,
+    /// Verified document KEK targets:
+    /// `{ documentId, linkSetManifestHash, documentKeyTargetHash, targets: [{ containerId, containerManifestHash }] }`.
+    pub document_kek_targets: Value,
+    /// Verified container manifests along the authorizing chains:
+    /// `[{ manifestHash, state, principals }]`.
+    pub containers: Vec<Value>,
+    /// Index chains into `containers` (`AuthorizingPaths::read`).
+    pub chains: Vec<Vec<usize>>,
+    /// Flat `(chain_index, length)` pairs naming each authorizing container path.
+    pub authorizing_container_paths: Vec<usize>,
+    /// Optional inline verified principal-policy directory (`principalPolicies`).
+    pub principal_policies: Option<Value>,
+    /// Whether paths are evaluated as of their cited historical manifests.
+    pub historical: bool,
+}
+
+impl DocumentWriteAuthorizationEvidence {
+    /// Serializes the `documentAuthorization` crossing JSON expected by
+    /// `tearleads_core::keying::document::header::verify_write_header`.
+    #[must_use]
+    pub fn to_authorization_json(&self) -> Value {
+        let mut obj = Map::new();
+        obj.insert(
+            "documentManifest".to_owned(),
+            self.document_manifest.clone(),
+        );
+        obj.insert(
+            "documentKekTargets".to_owned(),
+            self.document_kek_targets.clone(),
+        );
+        obj.insert(
+            "containers".to_owned(),
+            Value::Array(self.containers.clone()),
+        );
+        obj.insert(
+            "chains".to_owned(),
+            Value::Array(
+                self.chains
+                    .iter()
+                    .map(|chain| {
+                        Value::Array(chain.iter().map(|&idx| Value::Number(idx.into())).collect())
+                    })
+                    .collect(),
+            ),
+        );
+        obj.insert(
+            "authorizingContainerPaths".to_owned(),
+            Value::Array(
+                self.authorizing_container_paths
+                    .iter()
+                    .map(|&n| Value::Number(n.into()))
+                    .collect(),
+            ),
+        );
+        if let Some(policies) = &self.principal_policies {
+            obj.insert("principalPolicies".to_owned(), policies.clone());
+        }
+        Value::Object(obj)
+    }
+
+    /// Convenience constructor for a single-container direct-grant document
+    /// authorization path (`containers = [container]`, `chains = [[0]]`,
+    /// `authorizing_container_paths = [0, 1]`).
+    #[must_use]
+    #[allow(clippy::too_many_arguments)]
+    pub fn single_direct_container(
+        document_id: &str,
+        organization_id: &str,
+        document_manifest_hash: &str,
+        document_target_hash: &str,
+        container_id: &str,
+        container_manifest_hash: &str,
+        direct_grants: &[Value],
+        historical: bool,
+    ) -> Self {
+        Self {
+            document_manifest: json!({
+                "manifestHash": document_manifest_hash,
+                "state": {
+                    "documentId": document_id,
+                    "organizationId": organization_id,
+                    "epoch": 1,
+                    "linkedContainerIds": [container_id],
+                },
+            }),
+            document_kek_targets: json!({
+                "documentId": document_id,
+                "linkSetManifestHash": document_manifest_hash,
+                "documentKeyTargetHash": document_target_hash,
+                "targets": [{
+                    "containerId": container_id,
+                    "containerManifestHash": container_manifest_hash,
+                }],
+            }),
+            containers: vec![json!({
+                "manifestHash": container_manifest_hash,
+                "state": {
+                    "containerId": container_id,
+                    "organizationId": organization_id,
+                    "parentContainerId": Value::Null,
+                    "parentManifestHash": Value::Null,
+                    "systemSlot": Value::Null,
+                    "directGrants": direct_grants,
+                },
+                "principals": [],
+            })],
+            chains: vec![vec![0]],
+            authorizing_container_paths: vec![0, 1],
+            principal_policies: None,
+            historical,
+        }
+    }
+}

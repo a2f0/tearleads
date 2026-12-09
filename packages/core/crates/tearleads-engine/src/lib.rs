@@ -47,6 +47,8 @@ mod sync_device_chain_tests;
 #[cfg(test)]
 mod sync_document_flow_tests;
 #[cfg(test)]
+mod sync_document_guards_tests;
+#[cfg(test)]
 mod sync_document_recovery_tests;
 #[cfg(test)]
 mod sync_document_voids_tests;

@@ -292,3 +292,30 @@ pub struct DocumentLaneCrawlOutcome {
     /// Total pages consumed.
     pub pages_fetched: usize,
 }
+
+pub(super) fn build_discovered_document_record(
+    app_kind: &str,
+    local_id: String,
+    item: &ContainerDocumentSummaryWire,
+    now_iso: &str,
+) -> tearleads_client::repos::documents::DocumentRecord {
+    tearleads_client::repos::documents::DocumentRecord {
+        app_kind: app_kind.to_owned(),
+        local_id,
+        document_id: Some(item.id.clone()),
+        access_epoch: item.current_access_epoch,
+        access_state_hash: Some(item.current_access_state_hash.clone()),
+        effective_access_level: item.effective_access_level.clone(),
+        last_commit_lsn: None,
+        pending_base_version: None,
+        pull_continuation: None,
+        peer_salt: None,
+        committed_version: None,
+        recovery_generation: 0,
+        recovery_document_id: None,
+        snapshot_end_version: String::new(),
+        restored_from_backup: false,
+        sync_failure: tearleads_client::repos::documents::DocumentSyncFailure::None,
+        updated_at: now_iso.to_owned(),
+    }
+}

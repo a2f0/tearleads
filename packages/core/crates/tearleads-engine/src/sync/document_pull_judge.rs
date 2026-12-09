@@ -5,13 +5,11 @@
 use std::collections::BTreeMap;
 
 use loro::{LoroDoc, PeerID};
-use serde_json::{Value, json};
+use serde_json::Value;
 use tearleads_client::ports::{BulkCryptoPort, PortError};
 use tearleads_client::repos::verdicts::{
     DocumentPeerPreemption, DocumentVoidStage, DocumentVoidVerdict,
 };
-use tearleads_core::keying::document::header::{WriteHeaderInput, verify_write_header};
-use tearleads_core::keying::{Obligations, read_artifacts};
 use zeroize::Zeroizing;
 
 use crate::crdt::{
@@ -19,15 +17,14 @@ use crate::crdt::{
     import_snapshot, import_update_slice, satisfies_version_vector, version_vectors_equal,
 };
 
+use super::SyncError;
 use super::crypto_dek::derive_document_content_key_commitment;
 use super::crypto_records::{
-    DocumentRecordDecryptOutcome, DocumentUpdateRecordMeta,
-    compute_document_content_record_ciphertext_hash, compute_document_content_record_metadata_hash,
-    decrypt_document_loro_update_typed,
+    DocumentRecordDecryptOutcome, DocumentUpdateRecordMeta, decrypt_document_loro_update_typed,
 };
-use super::document_sync_wire::DocumentSyncUpdateWire;
+use super::document_sync_wire::{DocumentSyncUpdateWire, DocumentWriteAuthorizationEvidence};
+use super::document_write::verify_update_write_header;
 use super::projections_logs::RecoveredDocumentDeks;
-use super::{SyncError, artifact_from_json, artifact_undefined, verify_obligations};
 
 /// Default scratch-document rebuild byte budget per pull page (`32 MiB`).
 pub const DEFAULT_SCRATCH_REBUILD_BUDGET_BYTES: usize = 32 * 1024 * 1024;
@@ -48,8 +45,19 @@ pub(super) struct JudgePageContext<'a> {
     pub(super) base_snapshot: &'a [u8],
     pub(super) deks: &'a RecoveredDocumentDeks,
     pub(super) writer_public_keys: &'a BTreeMap<String, Vec<u8>>,
+    pub(super) document_authorizations:
+        &'a BTreeMap<(String, String), DocumentWriteAuthorizationEvidence>,
     pub(super) known_final_voids: &'a BTreeMap<String, DocumentVoidStage>,
     pub(super) rebuild_budget_bytes: usize,
+}
+
+/// Explicit state machine governing scratch-document cleanliness and rebuild
+/// deferral: once `Deferring` is entered (budget exhausted while dirty), no
+/// further update on the page may be judged.
+enum ScratchJudgeState {
+    Clean { budget_left: usize },
+    Dirty { budget_left: usize },
+    Deferring,
 }
 
 pub(super) fn judge_pulled_updates_on_scratch<C: BulkCryptoPort + ?Sized>(
@@ -59,8 +67,9 @@ pub(super) fn judge_pulled_updates_on_scratch<C: BulkCryptoPort + ?Sized>(
 ) -> Result<JudgedPullPage, SyncError> {
     let mut scratch = create_document_with_peer_id(ctx.own_peer_id)?;
     import_snapshot(&scratch, ctx.base_snapshot)?;
-    let mut scratch_dirty = false;
-    let mut budget_left = ctx.rebuild_budget_bytes;
+    let mut judge_mode = ScratchJudgeState::Clean {
+        budget_left: ctx.rebuild_budget_bytes,
+    };
 
     let mut accepted: Vec<(String, Zeroizing<Vec<u8>>, String)> = Vec::new();
     let mut voids: Vec<DocumentVoidVerdict> = Vec::new();
@@ -78,21 +87,12 @@ pub(super) fn judge_pulled_updates_on_scratch<C: BulkCryptoPort + ?Sized>(
             });
             continue;
         }
-        if !deferred_ids.is_empty() {
+        if matches!(judge_mode, ScratchJudgeState::Deferring) {
             deferred_ids.push(update.id.clone());
             continue;
         }
 
-        let dek = ctx.deks.by_epoch.get(&update.access_epoch).ok_or_else(|| {
-            SyncError::Crypto(format!(
-                "missing DEK for document {} epoch {}",
-                ctx.document_id, update.access_epoch
-            ))
-        })?;
-        verify_update_write_header(update, ctx.organization_id, ctx.writer_public_keys)?;
-        assert_envelope_commitment_matches_dek(update, dek)?;
-
-        let plaintext = match decrypt_committed_update(crypto, update, ctx.organization_id, dek)? {
+        let plaintext = match verify_and_decrypt_update(crypto, update, ctx)? {
             DecryptVerdict::Plaintext(bytes) => bytes,
             DecryptVerdict::Void(stage, message) => {
                 voids.push(DocumentVoidVerdict {
@@ -105,20 +105,17 @@ pub(super) fn judge_pulled_updates_on_scratch<C: BulkCryptoPort + ?Sized>(
             }
         };
 
-        if scratch_dirty {
-            if let Some(rebuilt) = rebuild_scratch_if_within_budget(
-                ctx,
-                &accepted,
-                accepted_bytes_total,
-                &mut budget_left,
-            )? {
-                scratch = rebuilt;
-                scratch_dirty = false;
-            } else {
-                deferred_ids.push(update.id.clone());
-                continue;
-            }
-        }
+        let Some(budget_left) = prepare_clean_scratch(
+            ctx,
+            &mut scratch,
+            &mut judge_mode,
+            &accepted,
+            accepted_bytes_total,
+        )?
+        else {
+            deferred_ids.push(update.id.clone());
+            continue;
+        };
 
         match judge_decrypted_update_on_scratch(
             &scratch,
@@ -137,7 +134,9 @@ pub(super) fn judge_pulled_updates_on_scratch<C: BulkCryptoPort + ?Sized>(
                 mutated_scratch,
                 preempted_own_peer,
             } => {
-                scratch_dirty = mutated_scratch;
+                if mutated_scratch {
+                    judge_mode = ScratchJudgeState::Dirty { budget_left };
+                }
                 voids.push(DocumentVoidVerdict {
                     update_id: update.id.clone(),
                     stage,
@@ -151,7 +150,7 @@ pub(super) fn judge_pulled_updates_on_scratch<C: BulkCryptoPort + ?Sized>(
         }
     }
 
-    if scratch_dirty {
+    if !matches!(judge_mode, ScratchJudgeState::Clean { .. }) {
         scratch = rebuild_clean_scratch(ctx, &accepted)?;
     }
 
@@ -162,6 +161,34 @@ pub(super) fn judge_pulled_updates_on_scratch<C: BulkCryptoPort + ?Sized>(
         deferred_ids,
         preemptions,
     })
+}
+
+fn prepare_clean_scratch(
+    ctx: &JudgePageContext<'_>,
+    scratch: &mut LoroDoc,
+    judge_mode: &mut ScratchJudgeState,
+    accepted: &[(String, Zeroizing<Vec<u8>>, String)],
+    accepted_bytes_total: usize,
+) -> Result<Option<usize>, SyncError> {
+    match *judge_mode {
+        ScratchJudgeState::Clean { budget_left } => Ok(Some(budget_left)),
+        ScratchJudgeState::Dirty { mut budget_left } => {
+            if let Some(rebuilt) = rebuild_scratch_if_within_budget(
+                ctx,
+                accepted,
+                accepted_bytes_total,
+                &mut budget_left,
+            )? {
+                *scratch = rebuilt;
+                *judge_mode = ScratchJudgeState::Clean { budget_left };
+                Ok(Some(budget_left))
+            } else {
+                *judge_mode = ScratchJudgeState::Deferring;
+                Ok(None)
+            }
+        }
+        ScratchJudgeState::Deferring => Ok(None),
+    }
 }
 
 fn build_peer_preemption(
@@ -209,6 +236,27 @@ fn rebuild_scratch_if_within_budget(
 enum DecryptVerdict {
     Plaintext(Zeroizing<Vec<u8>>),
     Void(DocumentVoidStage, String),
+}
+
+fn verify_and_decrypt_update<C: BulkCryptoPort + ?Sized>(
+    crypto: &C,
+    update: &DocumentSyncUpdateWire,
+    ctx: &JudgePageContext<'_>,
+) -> Result<DecryptVerdict, SyncError> {
+    let dek = ctx.deks.by_epoch.get(&update.access_epoch).ok_or_else(|| {
+        SyncError::Crypto(format!(
+            "missing DEK for document {} epoch {}",
+            ctx.document_id, update.access_epoch
+        ))
+    })?;
+    verify_update_write_header(
+        update,
+        ctx.organization_id,
+        ctx.writer_public_keys,
+        ctx.document_authorizations,
+    )?;
+    assert_envelope_commitment_matches_dek(update, dek)?;
+    decrypt_committed_update(crypto, update, ctx.organization_id, dek)
 }
 
 fn decrypt_committed_update<C: BulkCryptoPort + ?Sized>(
@@ -322,95 +370,6 @@ fn judge_decrypted_update_on_scratch(
             preempted_own_peer: false,
         }),
     }
-}
-
-fn verify_update_write_header(
-    update: &DocumentSyncUpdateWire,
-    organization_id: &str,
-    writer_public_keys: &BTreeMap<String, Vec<u8>>,
-) -> Result<(), SyncError> {
-    let expected_ct_hash = compute_document_content_record_ciphertext_hash(&update.encrypted_data);
-    let expected_meta_hash = compute_document_content_record_metadata_hash(
-        &update.document_id,
-        &update.id,
-        &update.partial_start_version_vector,
-        &update.partial_end_version_vector,
-        &update.dependency_version_vector,
-        &update.plaintext_hash,
-    )?;
-    if update
-        .write_header
-        .get("ciphertextHash")
-        .and_then(Value::as_str)
-        != Some(expected_ct_hash.as_str())
-        || update
-            .write_header
-            .get("metadataHash")
-            .and_then(Value::as_str)
-            != Some(expected_meta_hash.as_str())
-        || update
-            .write_header
-            .get("contentRecordId")
-            .and_then(Value::as_str)
-            != Some(update.id.as_str())
-        || update
-            .write_header
-            .get("contentKeyEpoch")
-            .and_then(Value::as_u64)
-            != Some(u64::from(update.access_epoch))
-    {
-        return Err(SyncError::Crypto(
-            "writeHeader does not bind update record hashes/epoch".to_owned(),
-        ));
-    }
-    let fp = update
-        .write_header
-        .get("writerKeyFingerprint")
-        .and_then(Value::as_str)
-        .ok_or_else(|| {
-            SyncError::Protocol("writeHeader missing writerKeyFingerprint".to_owned())
-        })?;
-    if update.author_fingerprint != fp {
-        return Err(SyncError::Crypto(
-            "server authorFingerprint disagrees with signed writeHeader.writerKeyFingerprint"
-                .to_owned(),
-        ));
-    }
-    let pk = writer_public_keys.get(fp).ok_or_else(|| {
-        SyncError::Crypto(format!("missing writer public key for fingerprint {fp}"))
-    })?;
-    let hdr_art = artifact_from_json(&update.write_header)?;
-    let evi_art = artifact_from_json(&json!({
-        "expectedObject": {
-            "objectKind": "document",
-            "objectId": update.document_id,
-            "organizationId": organization_id,
-        }
-    }))?;
-    let undef_art = artifact_undefined();
-    let mut obligations = Obligations::new();
-    let res = read_artifacts(
-        [
-            (Some(&hdr_art), "header"),
-            (Some(&evi_art), "evidence"),
-            (Some(&undef_art), "undef"),
-        ],
-        |[hdr_v, evi_v, undef]| {
-            verify_write_header(
-                &WriteHeaderInput {
-                    header: hdr_v,
-                    writer_public_key: pk,
-                    evidence: evi_v,
-                    paths: [(undef, undef); 2],
-                },
-                &mut obligations,
-            )
-            .map(|_| ())
-        },
-    )?;
-    verify_obligations(&obligations)?;
-    res?;
-    Ok(())
 }
 
 fn assert_envelope_commitment_matches_dek(

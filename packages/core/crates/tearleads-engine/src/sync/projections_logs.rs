@@ -157,7 +157,19 @@ pub fn recover_container_kek_epochs<C: BulkCryptoPort + ?Sized>(
                 bridge.get("iv").and_then(Value::as_str),
                 bridge.get("wrappedKey").and_then(Value::as_str),
             )
-            && let Ok(pred_kek) = open_container_kek_predecessor_bridge(
+        {
+            if let Some(pred_entry) = by_ep.get(&(ep - 1))
+                && pred_entry
+                    .get("containerKeyEpochId")
+                    .and_then(Value::as_str)
+                    != Some(pred_id)
+            {
+                return Err(SyncError::Crypto(format!(
+                    "container KEK bridge predecessor epoch id disagrees with log epoch {}",
+                    ep - 1
+                )));
+            }
+            if let Ok(pred_kek) = open_container_kek_predecessor_bridge(
                 crypto,
                 &ContainerKekPredecessorBridgeInput {
                     container_id,
@@ -169,9 +181,9 @@ pub fn recover_container_kek_epochs<C: BulkCryptoPort + ?Sized>(
                     wrapped_key_b64: wrapped,
                 },
                 &succ_kek,
-            )
-        {
-            let _ = recovered.by_epoch.insert(ep - 1, pred_kek);
+            ) {
+                let _ = recovered.by_epoch.insert(ep - 1, pred_kek);
+            }
         }
     }
 
@@ -216,39 +228,16 @@ pub fn recover_document_dek_epochs<C: BulkCryptoPort + ?Sized>(
         let _ = by_ep.insert(ep, entry);
     }
 
-    if let Some(kr) = current_keyring.filter(|v| !v.is_null())
-        && let (Some(iv), Some(sealed)) = (
-            kr.get("iv").and_then(Value::as_str),
-            kr.get("sealed").and_then(Value::as_str),
-        )
-        && let Ok(entries) = open_document_dek_keyring(
-            crypto,
-            document_id,
-            current_epoch,
-            current_commitment,
-            iv,
-            sealed,
-            current_dek,
-        )
-    {
-        for entry in entries {
-            let computed = derive_document_content_key_commitment(
-                document_id,
-                entry.content_key_epoch,
-                &entry.key_material,
-            )?;
-            let matches_log = by_ep.get(&entry.content_key_epoch).is_none_or(|log_ep| {
-                log_ep.get("contentKeyCommitment").and_then(Value::as_str)
-                    == Some(computed.as_str())
-            });
-            if computed == entry.content_key_commitment && matches_log {
-                let _ = recovered
-                    .by_epoch
-                    .entry(entry.content_key_epoch)
-                    .or_insert(entry.key_material);
-            }
-        }
-    }
+    merge_document_dek_keyring(
+        crypto,
+        document_id,
+        current_epoch,
+        current_commitment,
+        current_dek,
+        current_keyring,
+        &by_ep,
+        &mut recovered,
+    )?;
 
     for (&ep, entry) in by_ep.iter().rev() {
         let commitment = entry
@@ -277,7 +266,19 @@ pub fn recover_document_dek_epochs<C: BulkCryptoPort + ?Sized>(
                 bridge.get("iv").and_then(Value::as_str),
                 bridge.get("wrappedKey").and_then(Value::as_str),
             )
-            && let Ok(pred_dek) = open_document_dek_predecessor_bridge(
+        {
+            if let Some(pred_entry) = by_ep.get(&(ep - 1))
+                && pred_entry
+                    .get("contentKeyCommitment")
+                    .and_then(Value::as_str)
+                    != Some(pred_comm)
+            {
+                return Err(SyncError::Crypto(format!(
+                    "document DEK bridge predecessor commitment disagrees with log epoch {}",
+                    ep - 1
+                )));
+            }
+            if let Ok(pred_dek) = open_document_dek_predecessor_bridge(
                 crypto,
                 &DocumentDekPredecessorBridgeInput {
                     document_id,
@@ -289,9 +290,9 @@ pub fn recover_document_dek_epochs<C: BulkCryptoPort + ?Sized>(
                     wrapped_key_b64: wrapped,
                 },
                 &succ_dek,
-            )
-        {
-            let _ = recovered.by_epoch.insert(ep - 1, pred_dek);
+            ) {
+                let _ = recovered.by_epoch.insert(ep - 1, pred_dek);
+            }
         }
     }
 
@@ -438,4 +439,54 @@ fn parse_u32_field(obj: &Value, field: &str, label: &str) -> Result<u32, SyncErr
         .and_then(Value::as_u64)
         .ok_or_else(|| SyncError::Protocol(format!("{label} missing {field}")))?;
     u32::try_from(raw).map_err(|_| SyncError::Protocol(format!("{label} {field} exceeds u32")))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn merge_document_dek_keyring<C: BulkCryptoPort + ?Sized>(
+    crypto: &C,
+    document_id: &str,
+    current_epoch: u32,
+    current_commitment: &str,
+    current_dek: &[u8; 32],
+    current_keyring: Option<&Value>,
+    by_ep: &BTreeMap<u32, &Value>,
+    recovered: &mut RecoveredDocumentDeks,
+) -> Result<(), SyncError> {
+    let Some(kr) = current_keyring.filter(|v| !v.is_null()) else {
+        return Ok(());
+    };
+    let (Some(iv), Some(sealed)) = (
+        kr.get("iv").and_then(Value::as_str),
+        kr.get("sealed").and_then(Value::as_str),
+    ) else {
+        return Ok(());
+    };
+    let Ok(entries) = open_document_dek_keyring(
+        crypto,
+        document_id,
+        current_epoch,
+        current_commitment,
+        iv,
+        sealed,
+        current_dek,
+    ) else {
+        return Ok(());
+    };
+    for entry in entries {
+        let computed = derive_document_content_key_commitment(
+            document_id,
+            entry.content_key_epoch,
+            &entry.key_material,
+        )?;
+        let matches_log = by_ep.get(&entry.content_key_epoch).is_none_or(|log_ep| {
+            log_ep.get("contentKeyCommitment").and_then(Value::as_str) == Some(computed.as_str())
+        });
+        if computed == entry.content_key_commitment && matches_log {
+            let _ = recovered
+                .by_epoch
+                .entry(entry.content_key_epoch)
+                .or_insert(entry.key_material);
+        }
+    }
+    Ok(())
 }

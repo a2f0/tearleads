@@ -12,7 +12,8 @@ use tearleads_client::repos::documents::{
     DocumentRecord, DocumentSyncFailure, get_document, upsert_document,
 };
 use tearleads_client::repos::history::{
-    DocumentHistoryUpdate, HistoryUpdateState, SettledTailOrigin, append_history_updates,
+    DocumentHistoryUpdate, HistoryUpdateState, SettledTailOrigin,
+    append_remote_history_updates_idempotent,
 };
 use tearleads_client::repos::verdicts::{
     DocumentSyncVerdictInput, DocumentVoidStage, PullPagePosition, RecordedDocumentVoid,
@@ -32,8 +33,8 @@ use super::document_pull_judge::{
 };
 pub use super::document_sync_wire::DocumentPullItemFailure;
 use super::document_sync_wire::{
-    DocumentPullFrontier, DocumentSyncResponseWire, MAX_DOCUMENT_PULL_BATCH_ITEMS,
-    parse_document_sync_response, parse_pull_item_failure,
+    DocumentPullFrontier, DocumentSyncResponseWire, DocumentWriteAuthorizationEvidence,
+    MAX_DOCUMENT_PULL_BATCH_ITEMS, parse_document_sync_response, parse_pull_item_failure,
 };
 use super::http::SyncHttpClient;
 use super::projections_logs::RecoveredDocumentDeks;
@@ -225,6 +226,10 @@ pub struct ApplyPulledPageInput<'a> {
     /// Required map of `writerKeyFingerprint -> raw ML-DSA-87 public key` for
     /// mandatory `WriteHeader` signature verification on every served update.
     pub writer_public_keys: &'a BTreeMap<String, Vec<u8>>,
+    /// Required map of `(accessManifestHash, targetHash) -> DocumentWriteAuthorizationEvidence`
+    /// proving each update's writer held write/admin access through committed
+    /// container paths (`assert_document_authorization`).
+    pub document_authorizations: &'a BTreeMap<(String, String), DocumentWriteAuthorizationEvidence>,
     /// True if this page started the pull (`pullCursor` was `None`).
     pub is_first_page: bool,
     /// Processed cursor sent in this page's pull request, if any.
@@ -326,6 +331,7 @@ where
             base_snapshot: &base_snapshot,
             deks: input.deks,
             writer_public_keys: input.writer_public_keys,
+            document_authorizations: input.document_authorizations,
             known_final_voids: &known_final_voids,
             rebuild_budget_bytes: input
                 .rebuild_budget_bytes
@@ -382,7 +388,7 @@ fn commit_pulled_page_to_storage<S: StoragePort + ?Sized>(
                 response.document_id
             )));
         }
-        append_history_updates(tx, &tail_rows)?;
+        append_remote_history_updates_idempotent(tx, &tail_rows)?;
         let doc_row = build_updated_document_row(
             existing,
             response,

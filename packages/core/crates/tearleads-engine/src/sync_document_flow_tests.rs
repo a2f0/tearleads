@@ -30,13 +30,15 @@ use crate::sync::document_push::{
 };
 use crate::sync::document_sync_wire::{DocumentPullFrontier, parse_document_sync_response};
 use crate::sync::document_write::{
-    WriteHeaderSignInput, create_document_on_server, sign_write_header,
+    DocumentCreatePlanExpectation, WriteHeaderSignInput, create_document_on_server,
+    sign_write_header,
 };
 use crate::sync::hex_lower;
 use crate::sync::projections_logs::RecoveredDocumentDeks;
 use crate::sync::tail_settlement::{
     TailCompactionOutcome, compact_deferred_tail_cas, reconstruct_document_from_storage,
 };
+use crate::sync_document_voids_tests::make_doc_auths;
 use crate::sync_transport_tests::{ScriptedHttp, authed_client, json_resp};
 use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
 
@@ -110,13 +112,18 @@ fn write_header_signing_matches_ts_kat_and_create_ack_seeds_progress() {
     ]);
     let mut client = authed_client(&mut http, &clock);
 
+    let exp_ok = DocumentCreatePlanExpectation {
+        expected_document_id: "doc-new-1",
+        expected_event_hash: &"b".repeat(64),
+        expected_manifest_hash: &"c".repeat(64),
+        expected_target_hash: &"d".repeat(64),
+        expected_seed_update_id: Some("11111111-1111-4111-8111-111111111111"),
+    };
     let ack = create_document_on_server(
         &mut db,
         &mut client,
         &json!({ "documentId": "doc-new-1" }),
-        &"b".repeat(64),
-        &"c".repeat(64),
-        &"d".repeat(64),
+        &exp_ok,
         Some(("notes", "loc-new-1", "vv-seed")),
     )
     .unwrap();
@@ -128,18 +135,12 @@ fn write_header_signing_matches_ts_kat_and_create_ack_seeds_progress() {
         prog.through_update_id.as_deref(),
         Some("11111111-1111-4111-8111-111111111111")
     );
-    assert!(
-        create_document_on_server(
-            &mut db,
-            &mut client,
-            &json!({}),
-            &"b".repeat(64),
-            &"c".repeat(64),
-            &"d".repeat(64),
-            None,
-        )
-        .is_err()
-    );
+    let exp_bad = DocumentCreatePlanExpectation {
+        expected_document_id: "doc-new-2",
+        expected_seed_update_id: None,
+        ..exp_ok
+    };
+    assert!(create_document_on_server(&mut db, &mut client, &json!({}), &exp_bad, None).is_err());
 }
 
 fn push_from_device_a(
@@ -283,6 +284,7 @@ fn two_device_push_pull_materialize_and_compaction_preserve_queued_rows() {
     let deks = RecoveredDocumentDeks { by_epoch: deks_map };
     let mut writer_keys = BTreeMap::new();
     writer_keys.insert(hex_lower(&sha256_bytes(&pub_a)), pub_a);
+    let doc_auths = make_doc_auths("doc-shared-1", "org-1", "alice", "write");
     let proj_meta = DocumentMaterializationInput {
         local_id: "loc-b",
         document_id: Some("doc-shared-1"),
@@ -303,6 +305,7 @@ fn two_device_push_pull_materialize_and_compaction_preserve_queued_rows() {
             own_peer_id: 202,
             deks: &deks,
             writer_public_keys: &writer_keys,
+            document_authorizations: &doc_auths,
             is_first_page: true,
             sent_processed_cursor: None,
             rebuild_budget_bytes: None,

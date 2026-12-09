@@ -205,6 +205,25 @@ fn verified_document_purge_proof_pins_terminal_anchor_deletes_projections_and_bl
         .is_err()
     );
 
+    // 2b. Tampered documentManifest.state (disagrees with manifestHash) MUST be refused!
+    let mut bad_manifest_state_proof = fx.admin_proof.clone();
+    bad_manifest_state_proof["documentManifest"]["state"]["epoch"] = json!(999);
+    assert!(
+        verify_and_commit_document_purge_proof(
+            &mut db,
+            &bad_manifest_state_proof,
+            "doc-p",
+            "org-p",
+            &fx.admin_pub,
+            &fx.auth_path,
+            None,
+            None,
+            "notes",
+            "2026-04-01T00:00:02Z",
+        )
+        .is_err()
+    );
+
     // 3. Valid admin purge proof commits terminal pin, marks RemotelyPurged, deletes projection!
     let committed = verify_and_commit_document_purge_proof(
         &mut db,
@@ -262,6 +281,7 @@ fn assert_purged_doc_refuses_pull(db: &mut tearleads_sqlite::NativeSqliteConnect
         by_epoch: BTreeMap::new(),
     };
     let empty_writers = BTreeMap::new();
+    let empty_auths = BTreeMap::new();
     let pull_err = judge_and_apply_pulled_document_page(
         db,
         &crypto,
@@ -273,6 +293,7 @@ fn assert_purged_doc_refuses_pull(db: &mut tearleads_sqlite::NativeSqliteConnect
             own_peer_id: 800,
             deks: &empty_deks,
             writer_public_keys: &empty_writers,
+            document_authorizations: &empty_auths,
             is_first_page: true,
             sent_processed_cursor: None,
             rebuild_budget_bytes: None,

@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use serde_json::Value;
+use serde_json::{Value, json};
 use tearleads_client::repos::history::{
     DocumentHistoryUpdate, HistoryUpdateState, SettledTailOrigin, append_history_updates,
 };
@@ -30,6 +30,7 @@ use crate::sync::document_pull::{
 };
 use crate::sync::document_sync_wire::{
     DocumentSyncPullPageWire, DocumentSyncResponseWire, DocumentSyncUpdateWire,
+    DocumentWriteAuthorizationEvidence,
 };
 use crate::sync::document_write::{WriteHeaderSignInput, sign_write_header};
 use crate::sync::projections_logs::RecoveredDocumentDeks;
@@ -131,10 +132,39 @@ pub(crate) fn make_valid_note_update_bytes() -> Vec<u8> {
     export_updates_since(&doc, None).unwrap()
 }
 
+pub(crate) fn make_doc_auths(
+    doc_id: &str,
+    org_id: &str,
+    writer_user_id: &str,
+    access_level: &str,
+) -> BTreeMap<(String, String), DocumentWriteAuthorizationEvidence> {
+    let manifest_hash = "3".repeat(64);
+    let target_hash = "5".repeat(64);
+    let container_hash = "1".repeat(64);
+    let ev = DocumentWriteAuthorizationEvidence::single_direct_container(
+        doc_id,
+        org_id,
+        &manifest_hash,
+        &target_hash,
+        "ctr-auth-1",
+        &container_hash,
+        &[json!({
+            "accessLevel": access_level,
+            "subjectId": writer_user_id,
+            "subjectType": "user",
+        })],
+        false,
+    );
+    let mut map = BTreeMap::new();
+    map.insert((manifest_hash, target_hash), ev);
+    map
+}
+
 pub(crate) fn make_apply_input<'a>(
     local_id: &'a str,
     deks: &'a RecoveredDocumentDeks,
     writer_keys: &'a BTreeMap<String, Vec<u8>>,
+    doc_auths: &'a BTreeMap<(String, String), DocumentWriteAuthorizationEvidence>,
     rebuild_budget_bytes: Option<usize>,
     now_iso: &'a str,
 ) -> ApplyPulledPageInput<'a> {
@@ -145,6 +175,7 @@ pub(crate) fn make_apply_input<'a>(
         own_peer_id: 999,
         deks,
         writer_public_keys: writer_keys,
+        document_authorizations: doc_auths,
         is_first_page: true,
         sent_processed_cursor: None,
         rebuild_budget_bytes,
@@ -203,6 +234,7 @@ fn commitment_mismatch_never_voids_while_corrupt_ciphertext_voids_without_stalli
     };
     let mut writer_keys = BTreeMap::new();
     writer_keys.insert(hex_lower(&sha256_bytes(&pub_k)), pub_k);
+    let doc_auths = make_doc_auths("doc-v", "org-1", "writer-1", "write");
 
     // 1. ContentKeyCommitment.tla: wrong DEK MUST error out and NEVER record a void!
     let wrong_deks = make_single_dek([0x99_u8; 32]);
@@ -214,6 +246,7 @@ fn commitment_mismatch_never_voids_while_corrupt_ciphertext_voids_without_stalli
             "loc-v",
             &wrong_deks,
             &writer_keys,
+            &doc_auths,
             None,
             "2026-04-01T00:00:00Z",
         ),
@@ -238,6 +271,7 @@ fn commitment_mismatch_never_voids_while_corrupt_ciphertext_voids_without_stalli
             "loc-v",
             &real_deks,
             &writer_keys,
+            &doc_auths,
             None,
             "2026-04-01T00:00:01Z",
         ),
@@ -273,6 +307,80 @@ pub(crate) fn seed_own_peer_tail(db: &mut tearleads_sqlite::NativeSqliteConnecti
     .unwrap();
 }
 
+fn build_budget_test_page(
+    rng: &mut TestRng,
+    real_dek: &[u8; 32],
+    pub_k: &[u8],
+    priv_k: &[u8],
+) -> (
+    DocumentSyncResponseWire,
+    DocumentSyncUpdateWire,
+    DocumentSyncUpdateWire,
+    DocumentSyncUpdateWire,
+) {
+    let valid_bytes = make_valid_note_update_bytes();
+    let forged_peer_doc = create_document_with_peer_id(999).unwrap();
+    initialize_document_kind(&forged_peer_doc, "note").unwrap();
+    set_document_text(&forged_peer_doc, "EVIL FORGED REUSE OF PEER 999").unwrap();
+    let reused_delta = export_updates_since(&forged_peer_doc, None).unwrap();
+
+    let d_before = create_document_with_peer_id(202).unwrap();
+    initialize_document_kind(&d_before, "note").unwrap();
+    set_document_text(&d_before, "accepted before bad").unwrap();
+    let before_bytes = export_updates_since(&d_before, None).unwrap();
+    let u_before = build_encrypted_wire_update(
+        rng,
+        "doc-b",
+        "org-1",
+        "55555555-5555-4555-8555-555555555555",
+        1,
+        real_dek,
+        &before_bytes,
+        pub_k,
+        priv_k,
+        false,
+    );
+    let u_bad_loro = build_encrypted_wire_update(
+        rng,
+        "doc-b",
+        "org-1",
+        "66666666-6666-4666-8666-666666666666",
+        1,
+        real_dek,
+        &reused_delta,
+        pub_k,
+        priv_k,
+        false,
+    );
+    let u_after_bad = build_encrypted_wire_update(
+        rng,
+        "doc-b",
+        "org-1",
+        "77777777-7777-4777-8777-777777777777",
+        1,
+        real_dek,
+        &valid_bytes,
+        pub_k,
+        priv_k,
+        false,
+    );
+    let resp = DocumentSyncResponseWire {
+        document_id: "doc-b".to_owned(),
+        accepted_outgoing_update_ids: Vec::new(),
+        commit_lsn: Some("0/2".to_owned()),
+        commit_lsn_tracked: true,
+        content_key_bundles: Vec::new(),
+        pull_page: DocumentSyncPullPageWire {
+            has_more: false,
+            next_cursor: None,
+            through_update_count: 3,
+            through_update_id: Some(u_after_bad.id.clone()),
+        },
+        updates: vec![u_before.clone(), u_bad_loro.clone(), u_after_bad.clone()],
+    };
+    (resp, u_before, u_bad_loro, u_after_bad)
+}
+
 #[test]
 fn scratch_rebuild_budget_exhaustion_defers_remaining_updates_and_holds_cursor() {
     let dir = TempTestDir::new("voids-budget");
@@ -282,77 +390,32 @@ fn scratch_rebuild_budget_exhaustion_defers_remaining_updates_and_holds_cursor()
     let (pub_k, priv_k) = ml_dsa87_keygen(&[0x65_u8; 32]).unwrap();
     let real_dek = [0x89_u8; 32];
     let real_deks = make_single_dek(real_dek);
-    let valid_bytes = make_valid_note_update_bytes();
 
     seed_own_peer_tail(&mut db);
-    let forged_peer_doc = create_document_with_peer_id(999).unwrap();
-    initialize_document_kind(&forged_peer_doc, "note").unwrap();
-    set_document_text(&forged_peer_doc, "EVIL FORGED REUSE OF PEER 999").unwrap();
-    let reused_delta = export_updates_since(&forged_peer_doc, None).unwrap();
-
-    let u_bad_loro = build_encrypted_wire_update(
-        &mut rng,
-        "doc-b",
-        "org-1",
-        "66666666-6666-4666-8666-666666666666",
-        1,
-        &real_dek,
-        &reused_delta,
-        &pub_k,
-        &priv_k,
-        false,
-    );
-    let u_after_bad = build_encrypted_wire_update(
-        &mut rng,
-        "doc-b",
-        "org-1",
-        "77777777-7777-4777-8777-777777777777",
-        1,
-        &real_dek,
-        &valid_bytes,
-        &pub_k,
-        &priv_k,
-        false,
-    );
-    let resp_budget = DocumentSyncResponseWire {
-        document_id: "doc-b".to_owned(),
-        accepted_outgoing_update_ids: Vec::new(),
-        commit_lsn: Some("0/2".to_owned()),
-        commit_lsn_tracked: true,
-        content_key_bundles: Vec::new(),
-        pull_page: DocumentSyncPullPageWire {
-            has_more: false,
-            next_cursor: None,
-            through_update_count: 2,
-            through_update_id: Some(u_after_bad.id.clone()),
-        },
-        updates: vec![u_bad_loro.clone(), u_after_bad.clone()],
-    };
+    let (resp_budget, u_before, u_bad_loro, u_after_bad) =
+        build_budget_test_page(&mut rng, &real_dek, &pub_k, &priv_k);
     let mut writer_keys = BTreeMap::new();
     writer_keys.insert(hex_lower(&sha256_bytes(&pub_k)), pub_k);
+    let doc_auths = make_doc_auths("doc-b", "org-1", "writer-1", "admin");
 
     let out_budget = judge_and_apply_pulled_document_page(
         &mut db,
         &crypto,
         &resp_budget,
-        &ApplyPulledPageInput {
-            app_kind: "notes",
-            local_id: "loc-b",
-            organization_id: "org-1",
-            own_peer_id: 999,
-            deks: &real_deks,
-            writer_public_keys: &writer_keys,
-            is_first_page: true,
-            sent_processed_cursor: None,
-            rebuild_budget_bytes: Some(0),
-            projection_metadata: None,
-            now_iso: "2026-04-01T00:00:02Z",
-        },
+        &make_apply_input(
+            "loc-b",
+            &real_deks,
+            &writer_keys,
+            &doc_auths,
+            Some(0),
+            "2026-04-01T00:00:02Z",
+        ),
     )
     .unwrap();
+    assert_eq!(out_budget.accepted_update_ids, vec![u_before.id.clone()]);
     assert_eq!(out_budget.voided_update_ids, vec![u_bad_loro.id.clone()]);
     assert_eq!(out_budget.preempted_update_ids, vec![u_bad_loro.id.clone()]);
-    assert_eq!(out_budget.deferred_update_ids, vec![u_after_bad.id]);
+    assert_eq!(out_budget.deferred_update_ids, vec![u_after_bad.id.clone()]);
     assert!(out_budget.has_more);
     // Cursor MUST NOT advance past deferred updates!
     let prog = get_document_sync_progress(&mut db, "notes", "loc-b")
@@ -365,6 +428,37 @@ fn scratch_rebuild_budget_exhaustion_defers_remaining_updates_and_holds_cursor()
         all_voids
             .iter()
             .any(|v| v.update_id == u_bad_loro.id && v.stage == DocumentVoidStage::LoroImport)
+    );
+
+    // Re-pulling the exact same page after deferral MUST succeed idempotently
+    // without a PK collision on `remote:{u_before.id}`, skip the known void,
+    // accept `u_after_bad`, and advance the processed cursor!
+    let out_retry = judge_and_apply_pulled_document_page(
+        &mut db,
+        &crypto,
+        &resp_budget,
+        &make_apply_input(
+            "loc-b",
+            &real_deks,
+            &writer_keys,
+            &doc_auths,
+            None,
+            "2026-04-01T00:00:03Z",
+        ),
+    )
+    .unwrap();
+    assert_eq!(
+        out_retry.accepted_update_ids,
+        vec![u_before.id, u_after_bad.id.clone()]
+    );
+    assert_eq!(out_retry.deferred_update_ids.len(), 0);
+    assert!(!out_retry.has_more);
+    let prog_after = get_document_sync_progress(&mut db, "notes", "loc-b")
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        prog_after.through_update_id.as_deref(),
+        Some(u_after_bad.id.as_str())
     );
 }
 

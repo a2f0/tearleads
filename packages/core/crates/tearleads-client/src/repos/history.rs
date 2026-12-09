@@ -98,19 +98,9 @@ pub fn save_history_checkpoint_cas<S: StoragePort + ?Sized>(
     }
 }
 
-/// Appends a batch of `document_history_updates` rows inside a savepoint using
-/// single-prepare `StoragePort::exec_many`.
-///
-/// # Errors
-/// Returns [`RepoError::InvalidInput`], [`RepoError::Storage`], or
-/// [`RepoError::Schema`].
-pub fn append_history_updates<S: StoragePort + ?Sized>(
-    storage: &mut S,
+fn encode_history_batch(
     updates: &[DocumentHistoryUpdate],
-) -> Result<(), RepoError> {
-    if updates.is_empty() {
-        return Ok(());
-    }
+) -> Result<Vec<Vec<SqlValue>>, RepoError> {
     let mut batch = Vec::with_capacity(updates.len());
     for u in updates {
         let encoded = encode_update_state(&u.state)?;
@@ -127,9 +117,67 @@ pub fn append_history_updates<S: StoragePort + ?Sized>(
             SqlValue::Integer(encoded.rekey_count),
         ]);
     }
+    Ok(batch)
+}
+
+/// Appends a batch of `document_history_updates` rows inside a savepoint using
+/// single-prepare `StoragePort::exec_many`.
+///
+/// # Errors
+/// Returns [`RepoError::InvalidInput`], [`RepoError::Storage`], or
+/// [`RepoError::Schema`].
+pub fn append_history_updates<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    updates: &[DocumentHistoryUpdate],
+) -> Result<(), RepoError> {
+    if updates.is_empty() {
+        return Ok(());
+    }
+    let batch = encode_history_batch(updates)?;
     run_in_savepoint(storage, "append_doc_updates", |tx| {
         let _ = tx.exec_many(
             r#"INSERT INTO "document_history_updates" (
+                 id, app_kind, local_id, update_data, origin, created_at,
+                 update_id, partial_start_version_vector, partial_end_version_vector, rekey_count
+               ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)"#,
+            &batch,
+        )?;
+        Ok(())
+    })
+}
+
+/// Idempotently appends remote settled tail updates (`INSERT OR IGNORE`) so
+/// re-pulling a page after a scratch-rebuild deferral never stalls on an
+/// already-persisted `remote:{uid}` primary key.
+///
+/// # Errors
+/// Returns [`RepoError::InvalidInput`] if any row is not a remote settled tail
+/// row, or [`RepoError::Storage`] / [`RepoError::Schema`] on SQLite failure.
+pub fn append_remote_history_updates_idempotent<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    updates: &[DocumentHistoryUpdate],
+) -> Result<(), RepoError> {
+    if updates.is_empty() {
+        return Ok(());
+    }
+    for u in updates {
+        if !matches!(
+            u.state,
+            HistoryUpdateState::SettledTail {
+                origin: SettledTailOrigin::Remote,
+                ..
+            }
+        ) {
+            return Err(RepoError::InvalidInput(format!(
+                "append_remote_history_updates_idempotent requires Remote SettledTail row: {}",
+                u.id
+            )));
+        }
+    }
+    let batch = encode_history_batch(updates)?;
+    run_in_savepoint(storage, "append_remote_doc_updates", |tx| {
+        let _ = tx.exec_many(
+            r#"INSERT OR IGNORE INTO "document_history_updates" (
                  id, app_kind, local_id, update_data, origin, created_at,
                  update_id, partial_start_version_vector, partial_end_version_vector, rekey_count
                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)"#,
