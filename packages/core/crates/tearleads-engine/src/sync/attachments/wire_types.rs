@@ -107,7 +107,8 @@ pub struct BlobAttachmentBindAck {
     pub event_hash: String,
     /// Signed write header hash.
     pub write_header_hash: String,
-    /// Optional carried `documentSync` response payload.
+    /// Optional carried `documentSync` response payload (unverified raw wire JSON;
+    /// callers must run full document-sync verification before applying it).
     pub document_sync: Option<Value>,
 }
 

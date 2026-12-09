@@ -203,6 +203,14 @@ impl SyncEngine {
         self.pause_gate.has_any_paused()
     }
 
+    pub(super) fn record_lane_refusal(&mut self, key: &str, code: Option<SyncRefusalCode>) {
+        if let Some(c) = code {
+            self.lane_refusals.insert(key.to_owned(), c);
+        } else {
+            let _ = self.lane_refusals.remove(key);
+        }
+    }
+
     pub(super) fn replay_parked_lanes(&mut self) {
         for (_, kind) in self.pause_gate.take_parked() {
             self.scheduler.request_immediate(kind, None);
@@ -409,7 +417,13 @@ impl SyncEngine {
         let now_ms = deps.clock.now_ms();
         let mut report = SyncStepReport::default();
 
-        if self.session.is_some() {
+        if self.session.is_none() {
+            report.primary_attention = self.primary_attention_code();
+            report.has_more_work = self.scheduler.has_runnable_work(now_ms);
+            return Ok(report);
+        }
+
+        {
             let mut client = self.http_client(deps.http, deps.clock)?;
             match self.realtime.connect_if_due(&mut client, deps.ws, now_ms) {
                 Ok(started) => {
@@ -426,6 +440,9 @@ impl SyncEngine {
                 }
             }
             self.session = client.session().cloned();
+        }
+        if self.realtime.poll_reconnect_refresh_retry(now_ms) {
+            self.request_container_crawl(None);
         }
 
         if let Some(admitted) = self.scheduler.admit_next(now_ms) {

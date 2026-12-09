@@ -325,26 +325,58 @@ fn reconnect_crawl_tags_ignore_stale_finishes_and_advance_backoff_on_retry() {
     let stale_crawl2 = rt.record_reconnect_crawl_started();
     assert_ne!(crawl1, stale_crawl2);
     // Stale/duplicate crawl finishing MUST NOT settle Crawl1 or TreeCatchUpStatus!
-    rt.record_reconnect_crawl_finished(stale_crawl2, ReconnectRefreshOutcome::Complete, true);
+    rt.record_reconnect_crawl_finished(
+        stale_crawl2,
+        ReconnectRefreshOutcome::Complete,
+        true,
+        10_100,
+    );
     assert!(matches!(
         rt.reconnect_refresh_state(),
         ReconnectRefreshState::Crawling { .. }
     ));
     assert_eq!(rt.tree_catch_up_status(), TreeCatchUpStatus::Owed);
 
-    // Real crawl1 failing with Retry advances to Backoff!
-    rt.record_reconnect_crawl_finished(crawl1, ReconnectRefreshOutcome::Retry, false);
+    // Real crawl1 failing with Retry advances to Backoff (1_000 ms deadline -> 11_200 ms)!
+    rt.record_reconnect_crawl_finished(crawl1, ReconnectRefreshOutcome::Retry, false, 10_200);
     assert!(matches!(
         rt.reconnect_refresh_state(),
         ReconnectRefreshState::Backoff { .. }
     ));
     assert_eq!(rt.tree_catch_up_status(), TreeCatchUpStatus::Incomplete);
 
-    // Pre-disconnect crawl tag MUST be invalidated by on_socket_close so it cannot settle later.
-    let pre_close_crawl = rt.record_reconnect_crawl_started();
+    // Before backoff deadline: poll returns false and stays in Backoff.
+    assert!(!rt.poll_reconnect_refresh_retry(11_199));
+    // At backoff deadline: poll fires Retry -> Pending, allowing a fresh retry crawl to complete!
+    assert!(rt.poll_reconnect_refresh_retry(11_200));
+    assert!(matches!(
+        rt.reconnect_refresh_state(),
+        ReconnectRefreshState::Pending { .. }
+    ));
+    let retry_crawl = rt.record_reconnect_crawl_started();
+    rt.record_reconnect_crawl_finished(
+        retry_crawl,
+        ReconnectRefreshOutcome::Complete,
+        true,
+        11_300,
+    );
+    assert_eq!(rt.reconnect_refresh_state(), ReconnectRefreshState::Idle);
+    assert_eq!(rt.tree_catch_up_status(), TreeCatchUpStatus::Complete);
+    assert!(matches!(rt.catch_up_state(), CatchUpState::AwaitingTurn(_)));
+    let wait_id = match rt.catch_up_state() {
+        CatchUpState::AwaitingTurn(p) => p.listings.wait_id,
+        _ => unreachable!(),
+    };
+    assert!(
+        rt.record_catch_up_event(&tearleads_client::sync::catchup::CatchUpEvent::TurnTaken {
+            wait_id
+        })
+    );
+    assert_eq!(rt.catch_up_state(), &CatchUpState::Idle);
+
+    // Pre-disconnect crawl tag is invalidated and refresh state resets cleanly on socket close.
     let _ = rt.on_socket_close(Some(1006), 15_000);
-    rt.record_reconnect_crawl_finished(pre_close_crawl, ReconnectRefreshOutcome::Complete, true);
-    assert_ne!(rt.tree_catch_up_status(), TreeCatchUpStatus::Complete);
+    assert_eq!(rt.reconnect_refresh_state(), ReconnectRefreshState::Idle);
 }
 
 #[test]

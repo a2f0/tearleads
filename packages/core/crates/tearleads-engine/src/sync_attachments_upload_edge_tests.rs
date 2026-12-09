@@ -293,29 +293,14 @@ fn upload_supports_expected_binding_id_replacement_and_reports_superseded_local_
         }
     }
 
-    struct FreshStageOnlyHttp;
-    impl tearleads_client::ports::HttpPort for FreshStageOnlyHttp {
+    struct NoHttpExpected;
+    impl tearleads_client::ports::HttpPort for NoHttpExpected {
         fn send(
             &mut self,
             req: &tearleads_client::ports::HttpRequest,
         ) -> Result<HttpResponse, tearleads_client::ports::PortError> {
-            if req.method == HttpMethod::Post && req.url.ends_with("/blobs/stages/multipart") {
-                let p: Value = serde_json::from_slice(&req.body).unwrap();
-                return Ok(json_resp(
-                    201,
-                    &json!({
-                        "stageId": "stage-ghost-1",
-                        "uploadId": "up-ghost-1",
-                        "organizationId": p["organizationId"],
-                        "byteLength": p["byteLength"],
-                        "sha256": p["sha256"],
-                        "expiresAt": "2026-04-02T00:00:00.000Z",
-                        "uploadedParts": [],
-                    }),
-                ));
-            }
             panic!(
-                "should have stopped at persist_stage_id without PUT/bind: {:?} {}",
+                "deleted pending slot must short-circuit BEFORE any HTTP call: {:?} {}",
                 req.method, req.url
             );
         }
@@ -439,8 +424,8 @@ fn upload_supports_expected_binding_id_replacement_and_reports_superseded_local_
         1
     );
 
-    // 3. Fresh stage initiation with pending row ALREADY deleted -> persist_stage_id MUST NOT
-    //    resurrect the deleted pending row and returns SupersededLocalSlot BEFORE uploading parts!
+    // 3. Fresh stage initiation with pending row ALREADY deleted -> short-circuits BEFORE
+    //    creating an orphaned server stage (zero HTTP calls!) and never resurrects the row!
     let mut fresh_pending = staged_pending_attachment(
         "loc-ghost",
         "slot-ghost",
@@ -450,8 +435,7 @@ fn upload_supports_expected_binding_id_replacement_and_reports_superseded_local_
         "unused",
     );
     fresh_pending.upload.as_mut().unwrap().multipart = None;
-    // Notice: we deliberately DO NOT insert `fresh_pending` into SQLite (simulating concurrent delete)!
-    let mut http3 = FreshStageOnlyHttp;
+    let mut http3 = NoHttpExpected;
     let mut client3 =
         crate::sync::http::SyncHttpClient::new("https://api.tearleads.test", &mut http3, &clock)
             .unwrap();

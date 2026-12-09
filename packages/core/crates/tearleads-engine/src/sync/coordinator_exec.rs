@@ -1,7 +1,6 @@
 //! Lane execution, realtime-effect dispatch, and signed container restoration
 //! destination verification for [`super::coordinator::SyncEngine`].
 
-use serde_json::Value;
 use tearleads_client::ports::{
     BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort, WebSocketFrame, WebSocketPort,
 };
@@ -24,7 +23,7 @@ use super::coordinator::SyncEngine;
 use super::coordinator_lanes::{AdmittedLane, SyncLaneKind};
 use super::coordinator_types::{
     ContainerRestorationVerification, SyncEngineDeps, SyncEngineLifecycle, SyncLaneExecutor,
-    load_interest_nodes,
+    classify_sync_error, extract_restoration_leaf_bundle, load_interest_nodes,
 };
 use super::principal_sync::{
     PrincipalPolicySyncOutcome, PrincipalPolicySyncRequest, sync_principal_policy,
@@ -177,20 +176,7 @@ impl SyncEngine {
                 "container {container_id} restoration destination projection unavailable"
             )));
         };
-        let leaf_bundle = projection
-            .get("path")
-            .and_then(Value::as_array)
-            .and_then(|arr| arr.last())
-            .or_else(|| {
-                projection
-                    .get("containerKeks")
-                    .and_then(Value::as_array)
-                    .and_then(|arr| arr.last())
-                    .and_then(|lvl| lvl.get("containerManifestHistory"))
-                    .and_then(Value::as_array)
-                    .and_then(|hist| hist.last())
-            });
-        let Some(bundle) = leaf_bundle else {
+        let Some(bundle) = extract_restoration_leaf_bundle(&projection) else {
             return Err(SyncError::Crypto(format!(
                 "container {container_id} writer projection missing leaf manifest bundle"
             )));
@@ -318,6 +304,7 @@ impl SyncEngine {
             .is_none()
             .then(|| self.realtime_mut().record_reconnect_crawl_started());
         let mut client = self.http_client(deps.http, deps.clock)?;
+        let now_ms = deps.clock.now_ms();
         let outcome = match crawl_container_parent_lane(
             deps.storage,
             &mut client,
@@ -332,6 +319,7 @@ impl SyncEngine {
                         crawl_id,
                         ReconnectRefreshOutcome::Retry,
                         false,
+                        now_ms,
                     );
                 }
                 return Err(err);
@@ -350,12 +338,22 @@ impl SyncEngine {
             } else {
                 ReconnectRefreshOutcome::Retry
             };
-            self.realtime_mut()
-                .record_reconnect_crawl_finished(crawl_id, refresh_out, complete);
+            self.realtime_mut().record_reconnect_crawl_finished(
+                crawl_id,
+                refresh_out,
+                complete,
+                now_ms,
+            );
         }
         let nodes = load_interest_nodes(deps.storage)?;
         let ready = self.is_tree_ready();
-        let _ = self.realtime_mut().sync_interest(deps.ws, &nodes, ready);
+        match self.realtime_mut().sync_interest(deps.ws, &nodes, ready) {
+            Ok(()) => self.record_lane_refusal("realtime:interest", None),
+            Err(err) => {
+                self.realtime_mut().mark_interest_resync_needed();
+                self.record_lane_refusal("realtime:interest", Some(classify_sync_error(&err)));
+            }
+        }
         Ok(true)
     }
 

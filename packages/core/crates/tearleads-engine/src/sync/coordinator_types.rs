@@ -173,6 +173,22 @@ pub struct ContainerRestorationVerification<'a> {
     pub now_iso: &'a str,
 }
 
+pub(super) fn extract_restoration_leaf_bundle(projection: &Value) -> Option<&Value> {
+    projection
+        .get("path")
+        .and_then(Value::as_array)
+        .and_then(|arr| arr.last())
+        .or_else(|| {
+            projection
+                .get("containerKeks")
+                .and_then(Value::as_array)
+                .and_then(|arr| arr.last())
+                .and_then(|lvl| lvl.get("containerManifestHistory"))
+                .and_then(Value::as_array)
+                .and_then(|hist| hist.last())
+        })
+}
+
 pub(super) fn load_interest_nodes<S: StoragePort + ?Sized>(
     storage: &mut S,
 ) -> Result<Vec<InterestContainerNode>, SyncError> {

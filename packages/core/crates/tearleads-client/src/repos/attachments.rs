@@ -329,13 +329,36 @@ pub fn delete_pending_attachment<S: StoragePort + ?Sized>(
     Ok(res.rows_affected > 0)
 }
 
-/// Atomically updates ONLY the staged upload columns of an existing
-/// `document_pending_attachments` row when its `(storage_key, upload_blob_id)`
-/// still match `expected_storage_key` and `expected_upload_blob_id`.
+/// Returns `true` iff a `document_pending_attachments` row for `(local_id, slot_id)`
+/// still exists with matching `(storage_key, upload_blob_id)`.
 ///
-/// Returns `Ok(false)` without modifying SQLite if the row was concurrently
-/// deleted or replaced (preventing stale upload tasks from resurrecting removed
-/// slots or overwriting newer slot bytes).
+/// # Errors
+/// Returns [`RepoError::Storage`].
+pub fn pending_attachment_matches<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    local_id: &str,
+    slot_id: &str,
+    expected_storage_key: &str,
+    expected_upload_blob_id: Option<&str>,
+) -> Result<bool, RepoError> {
+    let res = exec_sql(
+        storage,
+        r#"SELECT 1 FROM "document_pending_attachments"
+           WHERE local_id = ?1 AND slot_id = ?2 AND storage_key = ?3
+             AND ((?4 IS NULL AND upload_blob_id IS NULL) OR upload_blob_id = ?4)
+           LIMIT 1"#,
+        vec![
+            SqlValue::Text(local_id.to_owned()),
+            SqlValue::Text(slot_id.to_owned()),
+            SqlValue::Text(expected_storage_key.to_owned()),
+            opt_text_bind(expected_upload_blob_id),
+        ],
+    )?;
+    Ok(!res.rows.is_empty())
+}
+
+/// Atomically updates ONLY the staged upload columns of an existing
+/// `document_pending_attachments` row when `(storage_key, upload_blob_id)` match.
 ///
 /// # Errors
 /// Returns [`RepoError::Storage`].

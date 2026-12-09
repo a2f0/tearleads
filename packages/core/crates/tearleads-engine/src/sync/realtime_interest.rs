@@ -6,7 +6,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use tearleads_client::ports::WebSocketFrame;
-use tearleads_client::subsystems::containers::{RECONNECT_FIRST_DELAY_MS, RECONNECT_MAX_RETRY_MS};
+use tearleads_client::subsystems::containers::{
+    RECONNECT_FIRST_DELAY_MS, RECONNECT_MAX_RETRY_MS, ReconnectRefreshEvent,
+    ReconnectRefreshOutcome, ReconnectRefreshState, TreeCatchUpStatus,
+    transition_reconnect_refresh, transition_tree_catch_up,
+};
 
 use super::SyncError;
 use super::ws_codec::{
@@ -285,6 +289,114 @@ pub(super) fn parse_ws_text_frame(frame: &WebSocketFrame) -> Option<WsServerMess
         return None;
     };
     parse_ws_server_message(text).ok()
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum ReconnectCrawlSlot {
+    #[default]
+    None,
+    Crawling {
+        crawl_id: u64,
+    },
+    Backoff {
+        retry_at_ms: u64,
+    },
+}
+
+#[derive(Debug, Clone)]
+pub(super) struct ReconnectCrawlTracker {
+    pub(super) refresh: ReconnectRefreshState,
+    pub(super) tree_catch_up: TreeCatchUpStatus,
+    next_crawl_id: u64,
+    slot: ReconnectCrawlSlot,
+}
+
+impl ReconnectCrawlTracker {
+    pub(super) const fn new() -> Self {
+        Self {
+            refresh: ReconnectRefreshState::Idle,
+            tree_catch_up: TreeCatchUpStatus::None,
+            next_crawl_id: 1,
+            slot: ReconnectCrawlSlot::None,
+        }
+    }
+
+    pub(super) fn on_acknowledged(&mut self) {
+        let (next_tree, _) = transition_tree_catch_up(self.tree_catch_up, true, false);
+        self.tree_catch_up = next_tree;
+        self.refresh =
+            transition_reconnect_refresh(self.refresh, ReconnectRefreshEvent::Acknowledged).next;
+        self.slot = ReconnectCrawlSlot::None;
+    }
+
+    pub(super) fn on_socket_close(&mut self) {
+        self.slot = ReconnectCrawlSlot::None;
+        self.refresh =
+            transition_reconnect_refresh(self.refresh, ReconnectRefreshEvent::RuntimeChanged).next;
+    }
+
+    pub(super) fn on_stop(&mut self) {
+        self.slot = ReconnectCrawlSlot::None;
+        self.refresh =
+            transition_reconnect_refresh(self.refresh, ReconnectRefreshEvent::Disposed).next;
+    }
+
+    pub(super) fn start_crawl(&mut self) -> u64 {
+        let crawl_id = self.next_crawl_id;
+        self.next_crawl_id = self.next_crawl_id.saturating_add(1);
+        let t = transition_reconnect_refresh(self.refresh, ReconnectRefreshEvent::Start);
+        self.refresh = t.next;
+        if t.use_event_crawl {
+            self.slot = ReconnectCrawlSlot::Crawling { crawl_id };
+        }
+        crawl_id
+    }
+
+    pub(super) fn finish_crawl(
+        &mut self,
+        crawl_id: u64,
+        outcome: ReconnectRefreshOutcome,
+        complete: bool,
+        now_ms: u64,
+    ) -> bool {
+        let same_crawl =
+            matches!(self.slot, ReconnectCrawlSlot::Crawling { crawl_id: a } if a == crawl_id);
+        let t = transition_reconnect_refresh(
+            self.refresh,
+            ReconnectRefreshEvent::Finish {
+                same_crawl,
+                outcome,
+            },
+        );
+        self.refresh = t.next;
+        if !same_crawl {
+            return false;
+        }
+        self.slot = if let ReconnectRefreshState::Backoff { delay_ms, .. } = t.next {
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            let retry_at_ms = now_ms.saturating_add(delay_ms.max(0.0) as u64);
+            ReconnectCrawlSlot::Backoff { retry_at_ms }
+        } else {
+            ReconnectCrawlSlot::None
+        };
+        let (next_tree, _) = transition_tree_catch_up(self.tree_catch_up, false, complete);
+        self.tree_catch_up = next_tree;
+        complete
+    }
+
+    pub(super) fn poll_retry(&mut self, now_ms: u64) -> bool {
+        if !matches!(self.slot, ReconnectCrawlSlot::Backoff { retry_at_ms } if now_ms >= retry_at_ms)
+        {
+            return false;
+        }
+        let t = transition_reconnect_refresh(
+            self.refresh,
+            ReconnectRefreshEvent::Retry { same_crawl: true },
+        );
+        self.refresh = t.next;
+        self.slot = ReconnectCrawlSlot::None;
+        t.changed
+    }
 }
 
 pub(super) fn reconnect_backoff_delay_ms(prev_attempts: u32) -> u64 {

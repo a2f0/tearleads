@@ -6,17 +6,16 @@ use std::collections::BTreeSet;
 
 use tearleads_client::ports::{ClockPort, HttpPort, WebSocketFrame, WebSocketPort, WebSocketState};
 use tearleads_client::subsystems::containers::{
-    ReconnectRefreshEvent, ReconnectRefreshOutcome, ReconnectRefreshState, TreeCatchUpStatus,
-    transition_reconnect_refresh, transition_tree_catch_up,
+    ReconnectRefreshOutcome, ReconnectRefreshState, TreeCatchUpStatus,
 };
 use tearleads_client::sync::catchup::{CatchUpEvent, CatchUpState, transition_catch_up};
 
 use super::SyncError;
 use super::http::SyncHttpClient;
 use super::realtime_interest::{
-    ContainerDeclKind, PendingDeclarations, apply_server_hint_message, compute_interest_diff,
-    encode_container_decl, encode_org_decl, parse_ws_text_frame, reconnect_backoff_delay_ms,
-    state_pending_attempts, state_pending_connect_attempt,
+    ContainerDeclKind, PendingDeclarations, ReconnectCrawlTracker, apply_server_hint_message,
+    compute_interest_diff, encode_container_decl, encode_org_decl, parse_ws_text_frame,
+    reconnect_backoff_delay_ms, state_pending_attempts, state_pending_connect_attempt,
 };
 pub use super::realtime_interest::{
     InterestContainerNode, RealtimeConnectionState, RealtimeEffects, RealtimeOutcomeKind,
@@ -33,16 +32,13 @@ use super::ws_codec::{
 pub struct RealtimeController {
     state: RealtimeConnectionState,
     catch_up: CatchUpState,
-    reconnect_refresh: ReconnectRefreshState,
-    tree_catch_up: TreeCatchUpStatus,
+    reconnect: ReconnectCrawlTracker,
     declared_containers: BTreeSet<String>,
     pending_acks: PendingDeclarations,
     declared_organization_id: Option<String>,
     next_attempt_id: u64,
     next_declaration_seq: u64,
     next_wait_id: u64,
-    next_reconnect_crawl_id: u64,
-    active_reconnect_crawl_id: Option<u64>,
     tree_generation: u64,
 }
 
@@ -62,16 +58,13 @@ impl RealtimeController {
                 attempts: 0,
             },
             catch_up: CatchUpState::Idle,
-            reconnect_refresh: ReconnectRefreshState::Idle,
-            tree_catch_up: TreeCatchUpStatus::None,
+            reconnect: ReconnectCrawlTracker::new(),
             declared_containers: BTreeSet::new(),
             pending_acks: PendingDeclarations::default(),
             declared_organization_id: None,
             next_attempt_id: 1,
             next_declaration_seq: 1,
             next_wait_id: 1,
-            next_reconnect_crawl_id: 1,
-            active_reconnect_crawl_id: None,
             tree_generation: 0,
         }
     }
@@ -82,22 +75,36 @@ impl RealtimeController {
         &self.state
     }
 
-    /// Current `CatchUpCoordination` state.
+    /// Current `CatchUpCoordination` state (`Acknowledged`, `CrawlSettled`, and
+    /// `Stopped` are driven automatically; hosts drive `AlreadyOwed`, `Opened`,
+    /// `Listed`, `PendingDiscovery`, `TurnOverdue`, and `TurnTaken` via
+    /// [`Self::record_catch_up_event`]).
     #[must_use]
     pub const fn catch_up_state(&self) -> &CatchUpState {
         &self.catch_up
     }
 
+    /// Applies one explicit [`CatchUpEvent`] to `CatchUpState` (`CatchUpCoordination.tla`).
+    pub fn record_catch_up_event(&mut self, event: &CatchUpEvent) -> bool {
+        let (next, changed) = transition_catch_up(&self.catch_up, event);
+        self.catch_up = next;
+        changed
+    }
+
+    pub(super) fn mark_interest_resync_needed(&mut self) {
+        self.pending_acks.mark_resync_requested();
+    }
+
     /// Current `ReconnectRefreshState`.
     #[must_use]
     pub const fn reconnect_refresh_state(&self) -> ReconnectRefreshState {
-        self.reconnect_refresh
+        self.reconnect.refresh
     }
 
     /// Current `TreeCatchUpStatus`.
     #[must_use]
     pub const fn tree_catch_up_status(&self) -> TreeCatchUpStatus {
-        self.tree_catch_up
+        self.reconnect.tree_catch_up
     }
 
     /// Currently declared container root IDs.
@@ -341,67 +348,50 @@ impl RealtimeController {
         }
         self.declared_containers.clear();
         self.pending_acks.clear();
-        self.active_reconnect_crawl_id = None;
+        self.reconnect.on_socket_close();
         self.declared_organization_id = None;
         self.schedule_reconnect_backoff(now_ms, prev_attempts);
         effects
     }
 
-    /// Records completion of a tagged root reconnect crawl (`crawl_id`), advancing
-    /// `TreeCatchUpStatus`, `ReconnectRefreshState`, and `CatchUpState` only when
-    /// `crawl_id` matches the active crawl.
+    /// Advances `ReconnectRefreshState::Backoff` -> `Pending` once the backoff
+    /// deadline expires, returning `true` when the caller should re-queue a root crawl.
+    pub fn poll_reconnect_refresh_retry(&mut self, now_ms: u64) -> bool {
+        self.reconnect.poll_retry(now_ms)
+    }
+
+    /// Records completion of a tagged root reconnect crawl (`crawl_id`), arming
+    /// backoff retry deadlines on retryable outcomes or settling catch-up on completion.
     pub fn record_reconnect_crawl_finished(
         &mut self,
         crawl_id: u64,
         outcome: ReconnectRefreshOutcome,
         complete: bool,
+        now_ms: u64,
     ) {
-        let same_crawl = self.active_reconnect_crawl_id == Some(crawl_id);
-        let t = transition_reconnect_refresh(
-            self.reconnect_refresh,
-            ReconnectRefreshEvent::Finish {
-                same_crawl,
-                outcome,
-            },
-        );
-        self.reconnect_refresh = t.next;
-        if same_crawl {
-            self.active_reconnect_crawl_id = None;
-            let (next_tree, _) = transition_tree_catch_up(self.tree_catch_up, false, complete);
-            self.tree_catch_up = next_tree;
-            if complete && let RealtimeConnectionState::Acknowledged { wait_id, .. } = self.state {
-                let (next_cu, _) =
-                    transition_catch_up(&self.catch_up, &CatchUpEvent::CrawlSettled { wait_id });
-                self.catch_up = next_cu;
-            }
+        if self
+            .reconnect
+            .finish_crawl(crawl_id, outcome, complete, now_ms)
+            && let RealtimeConnectionState::Acknowledged { wait_id, .. } = self.state
+        {
+            let _ = self.record_catch_up_event(&CatchUpEvent::CrawlSettled { wait_id });
         }
     }
 
     /// Starts a root reconnect crawl and returns its monotonic tag for
     /// [`Self::record_reconnect_crawl_finished`].
     pub fn record_reconnect_crawl_started(&mut self) -> u64 {
-        let crawl_id = self.next_reconnect_crawl_id;
-        self.next_reconnect_crawl_id = self.next_reconnect_crawl_id.saturating_add(1);
-        let t = transition_reconnect_refresh(self.reconnect_refresh, ReconnectRefreshEvent::Start);
-        self.reconnect_refresh = t.next;
-        if t.use_event_crawl {
-            self.active_reconnect_crawl_id = Some(crawl_id);
-        }
-        crawl_id
+        self.reconnect.start_crawl()
     }
 
     /// Closes the socket and transitions permanently to `Closed`.
     pub fn stop<W: WebSocketPort + ?Sized>(&mut self, ws: &mut W) {
         ws.close(Some(1000), Some("client stopped"));
         self.state = RealtimeConnectionState::Closed;
-        self.active_reconnect_crawl_id = None;
         self.declared_containers.clear();
         self.pending_acks.clear();
-        let (next_cu, _) = transition_catch_up(&self.catch_up, &CatchUpEvent::Stopped);
-        self.catch_up = next_cu;
-        let t =
-            transition_reconnect_refresh(self.reconnect_refresh, ReconnectRefreshEvent::Disposed);
-        self.reconnect_refresh = t.next;
+        let _ = self.record_catch_up_event(&CatchUpEvent::Stopped);
+        self.reconnect.on_stop();
     }
 
     fn handle_containers_ack<W, F>(
@@ -436,16 +426,8 @@ impl RealtimeController {
             let wait_id = self.next_wait_id;
             self.next_wait_id = self.next_wait_id.saturating_add(1);
             self.state = RealtimeConnectionState::Acknowledged { attempt, wait_id };
-            let (next_cu, _) =
-                transition_catch_up(&self.catch_up, &CatchUpEvent::Acknowledged { wait_id });
-            self.catch_up = next_cu;
-            let (next_tree, _) = transition_tree_catch_up(self.tree_catch_up, true, false);
-            self.tree_catch_up = next_tree;
-            let t = transition_reconnect_refresh(
-                self.reconnect_refresh,
-                ReconnectRefreshEvent::Acknowledged,
-            );
-            self.reconnect_refresh = t.next;
+            let _ = self.record_catch_up_event(&CatchUpEvent::Acknowledged { wait_id });
+            self.reconnect.on_acknowledged();
             effects.outcome = RealtimeOutcomeKind::InitialAcknowledged;
             effects.crawl_root_lane = true;
         }

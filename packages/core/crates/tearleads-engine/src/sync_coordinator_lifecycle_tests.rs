@@ -52,6 +52,27 @@ fn coordinator_pauses_fail_closed_when_unread_or_org_unresolved_and_replay() {
         user_id: "user-test".to_owned(),
         device_id: "dev-1".to_owned(),
     });
+    // Without a session, step() must NOT admit queued lanes or trigger auth backoff.
+    engine.request_document_sync("loc-unlinked".to_owned(), "doc-unlinked".to_owned());
+    let mut http_no_sess = ScriptedHttp::new(vec![]);
+    {
+        let mut no_sess_deps = SyncEngineDeps {
+            storage: &mut db,
+            http: &mut http_no_sess,
+            ws: &mut ws,
+            blob_store: &mut blob_store,
+            crypto: &crypto,
+            clock: &clock,
+            rng: &mut rng,
+        };
+        let r_unauth = engine
+            .step(&mut no_sess_deps, &mut exec, "2026-04-01T00:00:00Z")
+            .unwrap();
+        assert_eq!(r_unauth.executed_lane_key, None);
+        assert!(r_unauth.has_more_work);
+        assert_eq!(r_unauth.primary_attention, None);
+    }
+
     assert!(engine.is_organization_sync_blocked("org-any"));
     engine
         .set_session(SessionContext {

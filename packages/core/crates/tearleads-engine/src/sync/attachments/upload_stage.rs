@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use tearleads_client::ports::{BulkCryptoPort, ClockPort, HttpPort, RngPort, StoragePort};
 use tearleads_client::repos::attachments::{
     PendingAttachmentRecord, StagedAttachmentUpload, StagedMultipartUpload,
-    update_pending_attachment_upload_if_matching,
+    pending_attachment_matches, update_pending_attachment_upload_if_matching,
 };
 use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
 use zeroize::Zeroizing;
@@ -125,6 +125,15 @@ where
             Err(err) => return Err(err),
         }
     } else {
+        if !pending_attachment_matches(
+            storage,
+            &pending.local_id,
+            &pending.slot_id,
+            &pending.storage_key,
+            Some(&plan.blob_id),
+        )? {
+            return Ok(StageAttempt::SupersededLocalSlot);
+        }
         initiate_fresh_stage(
             client,
             crypto,
