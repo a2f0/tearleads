@@ -63,6 +63,8 @@ test("post-migration row verification allows job_runs cron ticks only", () => {
 
 test.each([
   ["non-array", { name: "users", rows: 0 }],
+  ["non-object entry", [null, { name: "users", rows: 0 }]],
+  ["array entry", [[], { name: "users", rows: 0 }]],
   ["missing table", [{ name: "job_runs", rows: 0 }]],
   [
     "duplicate cron table hiding missing application table",

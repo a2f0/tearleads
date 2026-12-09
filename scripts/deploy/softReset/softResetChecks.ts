@@ -300,11 +300,25 @@ export async function emptyBucket(
   }
 }
 
-// deploy-api enables the API Worker's Cron Triggers (including * * * * *),
-// which record each firing in job_runs even on an empty database.
+// deploy-api enables every API Worker Cron Trigger, each of which records its
+// firing in job_runs even on an empty database.
 export const POST_DEPLOY_CRON_TABLES: ReadonlySet<string> = new Set([
   "job_runs",
 ]);
+
+function parseRowCountEntry(entry: unknown): readonly [string, number] {
+  if (!entry || typeof entry !== "object" || Array.isArray(entry))
+    throw new Error("Invalid database verification result.");
+  const { name, rows: count } = object(entry);
+  if (
+    typeof name !== "string" ||
+    typeof count !== "number" ||
+    !Number.isSafeInteger(count) ||
+    count < 0
+  )
+    throw new Error("Invalid database verification result.");
+  return [name, count];
+}
 
 export function validatePostMigrationRowCounts(
   rows: unknown,
@@ -314,14 +328,8 @@ export function validatePostMigrationRowCounts(
     throw new Error("Invalid database verification result.");
   const counted = new Map<string, number>();
   for (const entry of rows) {
-    const { name, rows: count } = object(entry);
-    if (
-      typeof name !== "string" ||
-      typeof count !== "number" ||
-      !Number.isSafeInteger(count) ||
-      count < 0 ||
-      counted.has(name)
-    )
+    const [name, count] = parseRowCountEntry(entry);
+    if (counted.has(name))
       throw new Error("Invalid database verification result.");
     counted.set(name, count);
   }
@@ -410,7 +418,7 @@ export async function databaseCheck(
       baseline: expected.migrations[0]?.[1],
       migrations: expected.migrations,
       applicationDataEmpty: true,
-      ...(Object.keys(cronTableRows).length > 0 ? { cronTableRows } : {}),
+      cronTableRows,
     }),
     { mode: 0o600 },
   );
