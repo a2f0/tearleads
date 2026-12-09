@@ -1,0 +1,215 @@
+/**
+ * Explicit multi-tab leader/follower state machine for the co-located engine
+ * Dedicated Worker.
+ *
+ * Exactly one tab per origin holds the exclusive Web Lock and owns the
+ * Dedicated Worker + OPFS sync access handles (`status: "leader"`). Other tabs
+ * forward coarse commands over `BroadcastChannel` (`status: "follower"`) while
+ * holding a queued Web Lock request so the browser automatically promotes the
+ * next tab if the leader closes or crashes.
+ */
+export type EngineWorkerLeaderState =
+  | { readonly status: "idle" }
+  | { readonly status: "electing"; readonly epoch: number }
+  | {
+      readonly status: "leader";
+      readonly epoch: number;
+      readonly latestRevision: number;
+    }
+  | {
+      readonly status: "follower";
+      readonly epoch: number;
+      readonly latestRevision: number;
+      readonly leaderId: string | null;
+    }
+  | {
+      readonly status: "failed";
+      readonly epoch: number;
+      readonly reason: string;
+    }
+  | { readonly status: "closed"; readonly epoch: number };
+
+export type EngineWorkerLeaderEvent =
+  | { readonly type: "START" }
+  | { readonly type: "LOCK_ACQUIRED" }
+  | {
+      readonly type: "LEADER_ANNOUNCED";
+      readonly leaderId: string;
+      readonly latestRevision: number;
+    }
+  | { readonly type: "SNAPSHOT_OBSERVED"; readonly revision: number }
+  | { readonly type: "LEADER_LOST" }
+  | { readonly type: "WORKER_FAILED"; readonly reason: string }
+  | { readonly type: "CLOSE" };
+
+export type EngineWorkerLeaderEffect =
+  | { readonly type: "REQUEST_LEADER_LOCK"; readonly epoch: number }
+  | { readonly type: "PING_LEADER" }
+  | { readonly type: "START_WORKER"; readonly epoch: number }
+  | { readonly type: "STOP_WORKER" }
+  | {
+      readonly type: "ANNOUNCE_CLOSING";
+      readonly epoch: number;
+    }
+  | { readonly type: "RELEASE_LEADER_LOCK" }
+  | { readonly type: "FAIL_PENDING_COMMANDS"; readonly reason: string };
+
+export interface EngineWorkerLeaderTransition {
+  readonly state: EngineWorkerLeaderState;
+  readonly effects: ReadonlyArray<EngineWorkerLeaderEffect>;
+}
+
+export const INITIAL_ENGINE_WORKER_LEADER_STATE: EngineWorkerLeaderState = {
+  status: "idle",
+};
+
+function noop(state: EngineWorkerLeaderState): EngineWorkerLeaderTransition {
+  return { effects: [], state };
+}
+
+function onLockAcquired(
+  state: EngineWorkerLeaderState,
+): EngineWorkerLeaderTransition {
+  if (state.status === "electing") {
+    return {
+      effects: [{ epoch: state.epoch, type: "START_WORKER" }],
+      state: { epoch: state.epoch, latestRevision: 0, status: "leader" },
+    };
+  }
+  if (state.status === "follower") {
+    const epoch = state.epoch + 1;
+    return {
+      effects: [{ epoch, type: "START_WORKER" }],
+      state: {
+        epoch,
+        latestRevision: state.latestRevision,
+        status: "leader",
+      },
+    };
+  }
+  return noop(state);
+}
+
+function onLeaderAnnounced(
+  state: EngineWorkerLeaderState,
+  leaderId: string,
+  latestRevision: number,
+): EngineWorkerLeaderTransition {
+  if (state.status === "electing") {
+    return {
+      effects: [],
+      state: {
+        epoch: state.epoch,
+        latestRevision,
+        leaderId,
+        status: "follower",
+      },
+    };
+  }
+  if (state.status === "follower") {
+    return {
+      effects: [],
+      state: {
+        epoch: state.epoch,
+        latestRevision: Math.max(state.latestRevision, latestRevision),
+        leaderId,
+        status: "follower",
+      },
+    };
+  }
+  return noop(state);
+}
+
+function onSnapshotObserved(
+  state: EngineWorkerLeaderState,
+  revision: number,
+): EngineWorkerLeaderTransition {
+  if (state.status !== "leader" && state.status !== "follower") {
+    return noop(state);
+  }
+  const latestRevision = Math.max(state.latestRevision, revision);
+  if (latestRevision === state.latestRevision) {
+    return noop(state);
+  }
+  return { effects: [], state: { ...state, latestRevision } };
+}
+
+function onClose(state: EngineWorkerLeaderState): EngineWorkerLeaderTransition {
+  const epoch = state.status === "idle" ? 0 : state.epoch;
+  const effects: EngineWorkerLeaderEffect[] = [];
+  if (state.status === "leader") {
+    effects.push({ epoch, type: "ANNOUNCE_CLOSING" }, { type: "STOP_WORKER" });
+  }
+  if (
+    state.status === "leader" ||
+    state.status === "electing" ||
+    state.status === "follower"
+  ) {
+    effects.push(
+      { type: "RELEASE_LEADER_LOCK" },
+      {
+        reason: "Co-located engine coordinator closed.",
+        type: "FAIL_PENDING_COMMANDS",
+      },
+    );
+  }
+  return { effects, state: { epoch, status: "closed" } };
+}
+
+/** Pure transition function for {@link EngineWorkerLeaderState}. */
+export function transitionEngineWorkerLeader(
+  state: EngineWorkerLeaderState,
+  event: EngineWorkerLeaderEvent,
+): EngineWorkerLeaderTransition {
+  if (state.status === "closed") {
+    return noop(state);
+  }
+  switch (event.type) {
+    case "START":
+      return state.status === "idle"
+        ? {
+            effects: [
+              { epoch: 1, type: "REQUEST_LEADER_LOCK" },
+              { type: "PING_LEADER" },
+            ],
+            state: { epoch: 1, status: "electing" },
+          }
+        : noop(state);
+    case "LOCK_ACQUIRED":
+      return onLockAcquired(state);
+    case "LEADER_ANNOUNCED":
+      return onLeaderAnnounced(state, event.leaderId, event.latestRevision);
+    case "SNAPSHOT_OBSERVED":
+      return onSnapshotObserved(state, event.revision);
+    case "LEADER_LOST":
+      return state.status === "follower"
+        ? {
+            effects: [
+              {
+                reason: "Co-located engine leader closed; awaiting failover.",
+                type: "FAIL_PENDING_COMMANDS",
+              },
+            ],
+            state: { ...state, leaderId: null },
+          }
+        : noop(state);
+    case "WORKER_FAILED":
+      return state.status === "leader"
+        ? {
+            effects: [
+              { epoch: state.epoch, type: "ANNOUNCE_CLOSING" },
+              { type: "STOP_WORKER" },
+              { type: "RELEASE_LEADER_LOCK" },
+              { reason: event.reason, type: "FAIL_PENDING_COMMANDS" },
+            ],
+            state: {
+              epoch: state.epoch,
+              reason: event.reason,
+              status: "failed",
+            },
+          }
+        : noop(state);
+    case "CLOSE":
+      return onClose(state);
+  }
+}

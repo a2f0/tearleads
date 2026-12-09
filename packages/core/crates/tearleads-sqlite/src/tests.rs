@@ -398,3 +398,100 @@ fn persistent_connection_refuses_temp_files_and_symlinks() {
 
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn storage_session_runs_atomically_over_persistent_encrypted_native_sqlite() {
+    use tearleads_client::storage::{CheckpointEntry, StorageCommand, StorageSession};
+
+    let dir = temp_dir("storage-session");
+    let db_path = dir.join("engine.db");
+    let path_str = db_path.to_str().unwrap();
+    let key = [42_u8; 32];
+
+    let entries: Vec<CheckpointEntry> = (0..100_i64)
+        .map(|i| CheckpointEntry {
+            key: format!("scope/cp-{i:03}"),
+            value_text: format!("payload-{i}"),
+            version: i + 1,
+            updated_at_ms: 1_700_000_000_000 + i,
+        })
+        .collect();
+
+    {
+        let mut conn = NativeSqliteConnection::open_persistent(path_str, &key).unwrap();
+        let mut session = StorageSession::new(1, "native-scope".to_owned());
+
+        let init_out = session
+            .execute_on_storage_port(&mut conn, StorageCommand::EnsureEngineSchema)
+            .unwrap();
+        assert_eq!(init_out.revision, 1);
+        assert_eq!(init_out.snapshot.total_count, 0);
+
+        let batch_out = session
+            .execute_on_storage_port(
+                &mut conn,
+                StorageCommand::UpsertCheckpointsBatch {
+                    entries: entries.clone(),
+                },
+            )
+            .unwrap();
+        assert_eq!(batch_out.revision, 2);
+        assert_eq!(batch_out.snapshot.total_count, 100);
+        assert_eq!(batch_out.snapshot.entries, entries);
+
+        // Prefix filter must handle SQL LIKE metacharacters safely.
+        let wildcard_entry = CheckpointEntry {
+            key: "100%_raw/item".to_owned(),
+            value_text: "literal".to_owned(),
+            version: 7,
+            updated_at_ms: 1_700_000_001_000,
+        };
+        let _ = session
+            .execute_on_storage_port(
+                &mut conn,
+                StorageCommand::UpsertCheckpointsBatch {
+                    entries: vec![wildcard_entry.clone()],
+                },
+            )
+            .unwrap();
+        let filtered = session
+            .execute_on_storage_port(
+                &mut conn,
+                StorageCommand::QueryCheckpointsSnapshot {
+                    key_prefix: "100%_".to_owned(),
+                },
+            )
+            .unwrap();
+        assert_eq!(filtered.revision, 3);
+        assert_eq!(filtered.snapshot.entries, vec![wildcard_entry]);
+    }
+
+    // Reopen from encrypted disk and verify all 101 rows survived intact.
+    {
+        let mut conn = NativeSqliteConnection::open_persistent(path_str, &key).unwrap();
+        let mut session = StorageSession::new(2, "native-scope".to_owned());
+        let after_reopen = session
+            .execute_on_storage_port(
+                &mut conn,
+                StorageCommand::QueryCheckpointsSnapshot {
+                    key_prefix: String::new(),
+                },
+            )
+            .unwrap();
+        assert_eq!(after_reopen.revision, 0);
+        assert_eq!(after_reopen.snapshot.total_count, 101);
+
+        let after_delete = session
+            .execute_on_storage_port(
+                &mut conn,
+                StorageCommand::DeleteCheckpoint {
+                    key: "100%_raw/item".to_owned(),
+                },
+            )
+            .unwrap();
+        assert_eq!(after_delete.revision, 1);
+        assert_eq!(after_delete.snapshot.total_count, 100);
+    }
+
+    let _ = fs::remove_dir_all(&dir);
+}

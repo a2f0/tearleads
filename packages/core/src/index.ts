@@ -31,6 +31,24 @@ export {
   SearchMatchField as CoreSearchMatchField,
 } from "./generated/tearleads/client/v1/persistence_pb";
 export {
+  type ClientStorageSessionServiceClient,
+  createClientStorageSessionServiceClient,
+} from "./generated/tearleads/client/v1/storage_session_client";
+export {
+  type CheckpointEntryMessage,
+  type CheckpointsSnapshotMessage,
+  type SqlBatchOutcomeMessage,
+  type SqlBatchRequestMessage,
+  type SqlBindRowMessage,
+  type SqlQueryMessage,
+  type SqlQueryResultMessage,
+  type SqlRowMessage,
+  type SqlValueMessage,
+  type StorageCommandMessage,
+  type StorageCommandStepMessage,
+  StorageStepStatus,
+} from "./generated/tearleads/client/v1/storage_session_pb";
+export {
   type ClientSubsystemsServiceClient,
   createClientSubsystemsServiceClient,
 } from "./generated/tearleads/client/v1/subsystems_client";

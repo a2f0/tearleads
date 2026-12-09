@@ -25,4 +25,6 @@ mod lean_backup_vectors;
 #[cfg(test)]
 mod rpc_dispatch;
 #[cfg(test)]
+mod storage_session;
+#[cfg(test)]
 mod transparency;

@@ -91,3 +91,43 @@ export {
   resolveStoragePersistencePolicy,
   type StoragePersistencePolicy,
 } from "../data/sqlite/storagePersistence";
+export {
+  type CoLocatedBroadcastChannel,
+  type CoLocatedDedicatedWorker,
+  type CoLocatedEngineCoordinator,
+  type CoLocatedLockManager,
+  type CreateCoLocatedEngineCoordinatorOptions,
+  createCoLocatedEngineCoordinator,
+} from "./engine-worker/coLocatedEngineCoordinator";
+export {
+  type CoLocatedDatabaseBackend,
+  type CoLocatedEngineWorkerHost,
+  type CoLocatedWorkerScope,
+  type CreateCoLocatedEngineWorkerHostOptions,
+  createCoLocatedEngineWorkerHost,
+} from "./engine-worker/coLocatedEngineWorker";
+export {
+  type CoLocatedSqliteDatabase,
+  type CoLocatedSqliteStatement,
+  driveStorageCommandSync,
+  executeSqlBatchSync,
+} from "./engine-worker/coLocatedStorageBridge";
+export {
+  type EngineWorkerLeaderEffect,
+  type EngineWorkerLeaderEvent,
+  type EngineWorkerLeaderState,
+  type EngineWorkerLeaderTransition,
+  INITIAL_ENGINE_WORKER_LEADER_STATE,
+  transitionEngineWorkerLeader,
+} from "./engine-worker/engineWorkerLeaderMachine";
+export type {
+  CoLocatedCheckpointEntry,
+  CoLocatedCheckpointsSnapshot,
+  CoLocatedCommandResult,
+  CoLocatedCrossTabMessage,
+  CoLocatedDomainCommand,
+  CoLocatedEngineOpenOptions,
+  CoLocatedWorkerRequest,
+  CoLocatedWorkerResponse,
+  CoLocatedWorkerResultPayload,
+} from "./engine-worker/protocol";
