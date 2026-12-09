@@ -37,6 +37,7 @@
     "profile:rust": "cargo run --locked --profile profiling -p tearleads-bench --",
     "profile:wasm-size": "bun ./scripts/profileWasmSize.ts",
     "test:fuzz": "cargo test -p tearleads-fuzz",
+    "test:sim": "cargo test -p tearleads-sim",
     "test:rust": "cargo test --workspace",
     "test:ts": "bun test src scripts",
     "test:all": "bun run test:rust && bun run build && bun run test:ts"

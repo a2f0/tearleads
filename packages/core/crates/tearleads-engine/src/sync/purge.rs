@@ -12,7 +12,8 @@ use tearleads_client::repos::checkpoints::{
     record_document_purge_checkpoint,
 };
 use tearleads_client::repos::documents::{
-    DocumentSyncFailure, find_document_by_server_id, set_document_sync_failure,
+    DocumentSyncFailure, find_document_by_server_id, replace_document_container_links,
+    set_document_sync_failure,
 };
 use tearleads_client::repos::run_in_savepoint;
 use tearleads_client::sync::purge_ids::{PurgeReplacementDomain, derive_purge_replacement_id};
@@ -214,6 +215,7 @@ pub fn verify_and_commit_document_purge_proof<S: StoragePort + ?Sized>(
             },
         )?;
         let recorded = record_document_purge_checkpoint(tx, &pin)?;
+        replace_document_container_links(tx, expected_document_id, &[], now_iso)?;
         if let Some(doc_row) = find_document_by_server_id(tx, app_kind, expected_document_id)? {
             let _ = set_document_sync_failure(
                 tx,

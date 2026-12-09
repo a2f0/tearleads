@@ -1,0 +1,228 @@
+//! In-memory simulated Tearleads API server state, adversarial attack toggles,
+//! and security audit counters.
+
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+
+use serde_json::Value;
+
+/// Deterministic fault / adversarial-API attack flags evaluated on the simulated server.
+#[derive(Debug, Clone, Default)]
+pub struct FaultSchedule {
+    /// Devices currently network-partitioned from both HTTP and WebSocket.
+    pub partitioned_devices: BTreeSet<String>,
+    /// Number of transient HTTP 500 responses to inject per device before allowing traffic.
+    pub transient_500_remaining: BTreeMap<String, u32>,
+    /// Number of `409 document_sync_update_id_conflict` responses to inject per device.
+    pub inject_update_id_conflict: BTreeMap<String, u32>,
+    /// Number of `409 document_sync_peer_owned` responses to inject per device.
+    pub inject_peer_owned_conflict: BTreeMap<String, u32>,
+    /// Number of `409 attachment_access_state_stale` responses to inject per device.
+    pub inject_attachment_stale: BTreeMap<String, u32>,
+    /// Number of `409 attachment_document_changed` responses to inject per device.
+    pub inject_attachment_doc_changed: BTreeMap<String, u32>,
+    /// Count of pulled doc updates whose ML-DSA-87 `WriteHeader` signature is corrupted.
+    pub forge_pulled_write_headers: u32,
+    /// Count of blob downloads whose encrypted payload is tampered on the wire.
+    pub tamper_blob_downloads: u32,
+    /// When set, the server returns a mismatched `userId` on the next `/auth/verify`.
+    pub spoof_next_auth_user_id: Option<String>,
+    /// When set, the server re-lists purged documents on document-lane crawls (dishonest server).
+    pub dishonest_relist_purged_docs: bool,
+    /// When set, the server replays revoked containers without a fresh `restorationId`.
+    pub dishonest_replay_revoked_containers: bool,
+    /// Count of `GET /blobs/stages/multipart/{id}` requests returning 404 to test forged `AlreadyBound`.
+    pub forge_already_bound_adoptions: u32,
+    /// Optional forged attachment binding served by `GET /documents/{id}/attachments`.
+    pub forged_already_bound_by_doc: BTreeMap<String, SimAttachmentBinding>,
+}
+
+/// Simulated container metadata stored on the server.
+#[derive(Debug, Clone)]
+pub struct SimServerContainer {
+    /// Container UUID.
+    pub id: String,
+    /// Owning organization ID.
+    pub organization_id: String,
+    /// Parent container ID (`None` for root).
+    pub parent_id: Option<String>,
+    /// Container manifest hash (64-hex).
+    pub manifest_hash: String,
+    /// Active container key epoch ID.
+    pub key_epoch_id: String,
+    /// Whether container is currently revoked/tombstoned for clients.
+    pub revoked: bool,
+    /// Current `restorationId` minted upon restoration (`None` before any restore).
+    pub restoration_id: Option<String>,
+    /// Monotonic update ISO-8601 timestamp.
+    pub updated_at: String,
+}
+
+/// One committed encrypted document update stored on the server.
+#[derive(Debug, Clone)]
+pub struct SimCommittedDocUpdate {
+    /// Monotonic server sequence / LSN counter.
+    pub lsn: u64,
+    /// Canonical update UUID.
+    pub update_id: String,
+    /// Raw wire update JSON (preserving `writeHeader`, `payload`, `iv`, `contentKeyEpoch`, etc.).
+    pub wire_json: Value,
+    /// Writer user ID.
+    pub writer_user_id: String,
+    /// Writer device ID.
+    pub writer_device_id: String,
+}
+
+/// Simulated document state stored on the server.
+#[derive(Debug, Clone)]
+pub struct SimServerDocument {
+    /// Document UUID.
+    pub id: String,
+    /// Owning organization ID.
+    pub organization_id: String,
+    /// Linked container IDs.
+    pub linked_container_ids: Vec<String>,
+    /// Current document link-set manifest hash (64-hex).
+    pub manifest_hash: String,
+    /// Current target hash (64-hex).
+    pub target_hash: String,
+    /// Current content key epoch (`>= 1`).
+    pub content_key_epoch: u32,
+    /// Current access epoch (`>= 1`).
+    pub access_epoch: i64,
+    /// Ordered committed encrypted updates.
+    pub updates: Vec<SimCommittedDocUpdate>,
+    /// Known accepted update IDs (for duplicate/conflict detection).
+    pub update_ids: BTreeSet<String>,
+    /// Latest committed Loro version vector string observed from writers.
+    pub latest_version_vector: String,
+    /// Optional verified terminal purge proof JSON.
+    pub purge_proof: Option<Value>,
+    /// Monotonic ISO-8601 timestamp.
+    pub updated_at: String,
+}
+
+/// Server-side multipart blob stage.
+#[derive(Debug, Clone)]
+pub struct SimMultipartStage {
+    /// Stage ID.
+    pub stage_id: String,
+    /// Upload ID.
+    pub upload_id: String,
+    /// Owning organization ID.
+    pub organization_id: String,
+    /// Expected total encrypted byte length.
+    pub byte_length: u64,
+    /// Expected encrypted SHA-256 hex digest.
+    pub sha256: String,
+    /// Uploaded parts (`part_number -> (bytes, etag)`).
+    pub parts: BTreeMap<u32, (Vec<u8>, String)>,
+    /// Whether promoted/completed.
+    pub promoted: bool,
+}
+
+/// Active server attachment binding stored for a document slot.
+#[derive(Debug, Clone)]
+pub struct SimAttachmentBinding {
+    /// Binding UUID.
+    pub binding_id: String,
+    /// Server blob UUID.
+    pub blob_id: String,
+    /// Target document UUID.
+    pub document_id: String,
+    /// Target slot ID.
+    pub slot_id: String,
+    /// Previous binding ID replaced, if any.
+    pub previous_binding_id: Option<String>,
+    /// Document manifest hash cited by binding.
+    pub document_manifest_hash: String,
+    /// Signed binding event JSON (`{ event, body, eventHash }`).
+    pub binding_event: Value,
+    /// Signed blob `WriteHeader` JSON.
+    pub write_header: Value,
+    /// `blobKekTargets` projection JSON.
+    pub blob_kek_targets: Value,
+    /// `writeAuthorization` projection JSON.
+    pub write_authorization: Value,
+    /// `contentKeyBundle` JSON.
+    pub content_key_bundle: Value,
+    /// Content key epoch.
+    pub content_key_epoch: u32,
+}
+
+/// Per-device WebSocket broker mailbox on the simulated server.
+#[derive(Debug, Clone, Default)]
+pub struct SimWsSession {
+    /// Whether this device currently holds an open WebSocket.
+    pub connected: bool,
+    /// Declared container IDs from client `known_containers*`.
+    pub declared_containers: BTreeSet<String>,
+    /// Pending server-to-client text frames awaiting deterministic delivery.
+    pub outbound_frames: VecDeque<String>,
+    /// All client-to-server text frames sent (for protocol order assertions).
+    pub observed_client_frames: Vec<String>,
+}
+
+/// Security and protocol audit telemetry collected across the entire simulation.
+#[derive(Debug, Clone, Default)]
+pub struct SimAuditLog {
+    /// Count of any Bearer `Authorization` header sent to `sim-r2.test` (MUST stay `0`!).
+    pub r2_bearer_leaks: u64,
+    /// Count of HTTP requests issued for an organization while that device had the org paused.
+    pub paused_org_http_violations: u64,
+    /// Count of total HTTP requests handled by the simulated server.
+    pub total_http_requests: u64,
+    /// Count of R2 presigned part PUT requests handled by the simulated object store.
+    pub r2_put_count: u64,
+    /// Count of forged-signature / tampered-blob attacks injected.
+    pub adversarial_attacks_injected: u64,
+    /// Per-device currently paused organizations (populated by cluster harness for audit checks).
+    pub device_paused_orgs: BTreeMap<String, BTreeSet<String>>,
+    /// Per-device `Unread`/`Failed` pause state (blocks ALL orgs when `true`).
+    pub device_pauses_unreadable: BTreeMap<String, bool>,
+}
+
+/// Complete stateful simulated Tearleads server shared across all simulated devices.
+#[derive(Debug, Default)]
+pub struct SimServer {
+    /// Monotonic sequence counter for server LSNs, tickets, and stages.
+    pub next_seq: u64,
+    /// Active sessions (`bearer_token -> user_id`).
+    pub sessions: BTreeMap<String, String>,
+    /// Active single-use WS tickets (`ticket -> user_id`).
+    pub ws_tickets: BTreeMap<String, String>,
+    /// Known ML-DSA-87 device public key fingerprints (`fingerprint -> user_id`).
+    pub user_by_fingerprint: BTreeMap<String, String>,
+    /// Containers keyed by container ID.
+    pub containers: BTreeMap<String, SimServerContainer>,
+    /// Documents keyed by document ID.
+    pub documents: BTreeMap<String, SimServerDocument>,
+    /// Active multipart upload stages keyed by stage ID.
+    pub stages: BTreeMap<String, SimMultipartStage>,
+    /// Promoted encrypted blob bytes in R2 object store (`blob_id -> encrypted bytes`).
+    pub blobs: BTreeMap<String, Vec<u8>>,
+    /// Active attachment bindings (`document_id -> (slot_id -> binding)`).
+    pub bindings_by_doc: BTreeMap<String, BTreeMap<String, SimAttachmentBinding>>,
+    /// Per-device WebSocket broker sessions.
+    pub ws_sessions: BTreeMap<String, SimWsSession>,
+    /// Fault and adversarial attack schedule.
+    pub faults: FaultSchedule,
+    /// Security & protocol audit log.
+    pub audit: SimAuditLog,
+}
+
+impl SimServer {
+    /// Allocates the next monotonic server sequence number.
+    pub fn alloc_seq(&mut self) -> u64 {
+        self.next_seq = self.next_seq.saturating_add(1);
+        self.next_seq
+    }
+
+    /// Broadcasts a server hint JSON frame to every connected device except `exclude_device`.
+    pub fn broadcast_ws_hint(&mut self, frame_json: &str, exclude_device: Option<&str>) {
+        for (dev_id, sess) in &mut self.ws_sessions {
+            if sess.connected && exclude_device != Some(dev_id.as_str()) {
+                sess.outbound_frames.push_back(frame_json.to_owned());
+            }
+        }
+    }
+}
