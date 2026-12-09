@@ -11,6 +11,7 @@ members = [
   "crates/tearleads-sqlite",
   "crates/tearleads-native",
   "crates/tearleads-host",
+  "crates/tearleads-cli",
   "crates/tearleads-bench",
   "crates/tearleads-fuzz",
   "crates/tearleads-sim",

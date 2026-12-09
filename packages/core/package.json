@@ -21,6 +21,7 @@
   "scripts": {
     "bench:rust": "cargo run --locked --profile release-native -p tearleads-bench --",
     "build": "bash ./scripts/buildWasm.sh && bash ./scripts/buildNative.sh",
+    "build:cli-rust": "cargo build --profile release-native -p tearleads-cli",
     "build:native": "bash ./scripts/buildNative.sh",
     "build:wasm": "bash ./scripts/buildWasm.sh",
     "check": "tsc -p tsconfig.json --noEmit",
@@ -36,6 +37,7 @@
     "lint:rust:deny": "GIT_CONFIG_GLOBAL=/dev/null cargo-deny check",
     "profile:rust": "cargo run --locked --profile profiling -p tearleads-bench --",
     "profile:wasm-size": "bun ./scripts/profileWasmSize.ts",
+    "test:cli-rust": "cargo test -p tearleads-cli",
     "test:fuzz": "cargo test -p tearleads-fuzz",
     "test:host": "cargo test -p tearleads-host",
     "test:sim": "cargo test -p tearleads-sim",

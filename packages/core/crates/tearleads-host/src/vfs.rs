@@ -160,7 +160,7 @@ pub(crate) fn is_writable_access(level: &str) -> bool {
 pub(crate) fn document_file_extension(kind: &str) -> &'static str {
     match kind {
         "note" => "md",
-        "env" => "env",
+        "env" | "env_file" => "env",
         _ => "json",
     }
 }

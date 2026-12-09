@@ -1,0 +1,347 @@
+//! Injectable CLI runtime context (`CliIo`, `CliEnv`), identity key derivation,
+//! printable terminal sanitization, and RAII authenticated session execution
+//! that always revokes its session token on exit.
+
+use std::fmt;
+use std::path::PathBuf;
+
+use tearleads_client::ports::{ClockPort, HttpPort};
+use tearleads_core::hash::sha256_bytes;
+use tearleads_core::identity::{IdentityKeyPairs, derive_identity_key_pairs, read_seed_phrase};
+use tearleads_engine::sync::auth::{
+    AuthenticateOptions, AuthenticatedSession, authenticate_with_signing_key, logout_session,
+};
+use tearleads_engine::sync::hex_lower;
+use tearleads_engine::sync::http::SyncHttpClient;
+use tearleads_host::account_store::NativeAccountStore;
+use tearleads_host::clock_rng::{NativeClock, NativeRng};
+use tearleads_host::identity_index::SavedIdentity;
+use tearleads_host::identity_store::RecoveryKeyStore;
+use tearleads_host::keychain::KeychainBackend;
+use zeroize::Zeroizing;
+
+use crate::args::GlobalOptions;
+use crate::error::CliError;
+
+/// Abstract terminal I/O seam for zero-`print_stdout` production output and
+/// deterministic in-memory CLI tests.
+pub(crate) trait CliIo {
+    /// Writes raw bytes to stdout (used by `fs cat` and line writers).
+    ///
+    /// # Errors
+    /// Returns [`std::io::Error`] on write failure.
+    fn write_stdout_bytes(&mut self, bytes: &[u8]) -> Result<(), std::io::Error>;
+
+    /// Writes one line (plus trailing `\n`) to stdout.
+    ///
+    /// # Errors
+    /// Returns [`std::io::Error`] on write failure.
+    fn write_stdout_line(&mut self, line: &str) -> Result<(), std::io::Error> {
+        self.write_stdout_bytes(line.as_bytes())?;
+        self.write_stdout_bytes(b"\n")
+    }
+
+    /// Writes one line (plus trailing `\n`) to stderr.
+    ///
+    /// # Errors
+    /// Returns [`std::io::Error`] on write failure.
+    fn write_stderr_line(&mut self, line: &str) -> Result<(), std::io::Error>;
+
+    /// Reads a secret (recovery key or backup password) with echo disabled when
+    /// attached to an interactive TTY, returning a [`Zeroizing`] buffer.
+    ///
+    /// # Errors
+    /// Returns [`CliError`] on I/O failure or empty input.
+    fn read_secret(&mut self, prompt: &str) -> Result<Zeroizing<String>, CliError>;
+
+    /// Reads all remaining UTF-8 text from stdin (used by `fs update-note`).
+    ///
+    /// # Errors
+    /// Returns [`CliError`] on I/O or UTF-8 failure.
+    fn read_stdin_to_string(&mut self) -> Result<String, CliError>;
+}
+
+/// Factory creating an [`HttpPort`] bound to a validated API origin.
+pub(crate) trait HttpPortFactory {
+    /// Concrete [`HttpPort`] produced by this factory.
+    type Port: HttpPort;
+
+    /// Constructs a transport bound to `api_origin`.
+    ///
+    /// # Errors
+    /// Returns [`CliError`] if the origin is invalid or transport setup fails.
+    fn create(&self, api_origin: &str) -> Result<Self::Port, CliError>;
+}
+
+/// Injectable environment uniting Keychain storage, HTTP transport factory,
+/// data directory, clock, and RNG.
+pub(crate) struct CliEnv<K: KeychainBackend, F: HttpPortFactory> {
+    /// Multi-identity recovery key store.
+    pub(crate) key_store: RecoveryKeyStore<K>,
+    /// HTTP transport factory.
+    pub(crate) http_factory: F,
+    /// Optional local data directory (`None` forces ephemeral/error where required).
+    pub(crate) data_dir: Option<PathBuf>,
+    /// Wall clock.
+    pub(crate) clock: NativeClock,
+    /// OS CSPRNG.
+    pub(crate) rng: NativeRng,
+}
+
+impl<K: KeychainBackend + fmt::Debug, F: HttpPortFactory> fmt::Debug for CliEnv<K, F> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("CliEnv")
+            .field("key_store", &self.key_store)
+            .field("data_dir", &self.data_dir)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Derived identity key material + normalized BIP-39 phrase + signing fingerprint.
+pub(crate) struct DerivedIdentity {
+    /// Normalized lowercase single-space BIP-39 recovery key.
+    pub(crate) normalized_phrase: Zeroizing<String>,
+    /// 64-hex lowercase SHA-256 fingerprint of the ML-DSA-87 signing public key.
+    pub(crate) signing_fingerprint: String,
+    /// ML-DSA-87 + ML-KEM-1024 key pairs.
+    pub(crate) keys: IdentityKeyPairs,
+}
+
+impl fmt::Debug for DerivedIdentity {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("DerivedIdentity")
+            .field("signing_fingerprint", &self.signing_fingerprint)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Validates a 24-word English BIP-39 recovery key and derives its ML-DSA-87 +
+/// ML-KEM-1024 key pairs and SHA-256 signing fingerprint.
+///
+/// # Errors
+/// Returns [`CliError::Runtime`] if the recovery phrase is invalid.
+pub(crate) fn derive_identity_from_phrase(raw_phrase: &str) -> Result<DerivedIdentity, CliError> {
+    let phrase = read_seed_phrase(raw_phrase).map_err(|err| {
+        CliError::Runtime(format!(
+            "invalid recovery key ({err:?}): expected a valid 24-word BIP-39 seed phrase"
+        ))
+    })?;
+    let keys = derive_identity_key_pairs(&phrase.entropy)?;
+    let signing_fingerprint = hex_lower(&sha256_bytes(&keys.signing_public_key));
+    Ok(DerivedIdentity {
+        normalized_phrase: phrase.normalized,
+        signing_fingerprint,
+        keys,
+    })
+}
+
+/// Resolved credential ready for signing in or opening the local account store.
+#[derive(Debug)]
+pub(crate) struct LoadedCredential {
+    /// Derived ML-DSA-87 / ML-KEM-1024 key material and signing fingerprint.
+    pub(crate) derived: DerivedIdentity,
+    /// Saved identity metadata when loaded from OS Keychain (`None` for `--key-stdin`).
+    pub(crate) saved: Option<SavedIdentity>,
+}
+
+/// Resolves the active (or `--identity`) saved identity from Keychain, or reads
+/// a one-time recovery key from stdin when `--key-stdin` is set.
+///
+/// # Errors
+/// Returns [`CliError`] if no identity is saved, the recovery key is missing,
+/// or the stored fingerprint disagrees with the derived signing public key.
+pub(crate) fn resolve_credential<K: KeychainBackend, F: HttpPortFactory, I: CliIo>(
+    env: &CliEnv<K, F>,
+    global: &GlobalOptions,
+    io: &mut I,
+) -> Result<LoadedCredential, CliError> {
+    if global.key_stdin {
+        let secret = io.read_secret("Recovery key: ")?;
+        let derived = derive_identity_from_phrase(&secret)?;
+        return Ok(LoadedCredential {
+            derived,
+            saved: None,
+        });
+    }
+    let saved = env
+        .key_store
+        .resolve_identity(global.target, global.identity.as_deref())?;
+    let secret = env
+        .key_store
+        .read_recovery_key(global.target, &saved.signing_fingerprint)?
+        .ok_or_else(|| {
+            CliError::Runtime(format!(
+                "recovery key for {} is missing from {}; run `tearleads login` again",
+                short_fingerprint(&saved.signing_fingerprint),
+                env.key_store.label()
+            ))
+        })?;
+    let derived = derive_identity_from_phrase(&secret)?;
+    if derived.signing_fingerprint != saved.signing_fingerprint {
+        return Err(CliError::Runtime(
+            "stored recovery key fingerprint does not match saved identity index".to_owned(),
+        ));
+    }
+    Ok(LoadedCredential {
+        derived,
+        saved: Some(saved),
+    })
+}
+
+/// Resolves the API origin for `global` (`--api-url` override or target default).
+#[must_use]
+pub(crate) fn resolve_api_origin(global: &GlobalOptions) -> &str {
+    global
+        .api_url
+        .as_deref()
+        .unwrap_or_else(|| global.target.api_origin())
+}
+
+/// Opens the identity's persistent lock-guarded [`NativeAccountStore`] in
+/// `env.data_dir`.
+///
+/// # Errors
+/// Returns [`CliError`] if no data directory is configured or if opening or
+/// migrating SQLite/blobs fails.
+pub(crate) fn open_account_store<K: KeychainBackend, F: HttpPortFactory>(
+    env: &CliEnv<K, F>,
+    global: &GlobalOptions,
+    cred: &LoadedCredential,
+) -> Result<NativeAccountStore, CliError> {
+    let now_ms = i64::try_from(env.clock.now_ms()).unwrap_or(i64::MAX);
+    let data_dir = env.data_dir.as_deref().ok_or_else(|| {
+        CliError::Runtime(
+            "no local data directory is configured; set TEARLEADS_DATA_DIR to an absolute path"
+                .to_owned(),
+        )
+    })?;
+    Ok(NativeAccountStore::open_persistent(
+        data_dir,
+        global.target,
+        &cred.derived.signing_fingerprint,
+        &cred.derived.keys.signing_secret_key,
+        now_ms,
+    )?)
+}
+
+/// Runs `work` inside an authenticated ML-DSA-87 API session and guarantees
+/// `POST /auth/logout` revocation before returning (even if `work` errors).
+///
+/// # Errors
+/// Returns [`CliError`] if authentication fails or `work` fails.
+pub(crate) fn with_authenticated_session<K, F, T, W>(
+    env: &mut CliEnv<K, F>,
+    api_origin: &str,
+    derived: &DerivedIdentity,
+    expected_user_id: Option<&str>,
+    work: W,
+) -> Result<T, CliError>
+where
+    K: KeychainBackend,
+    F: HttpPortFactory,
+    W: FnOnce(
+        &mut SyncHttpClient<'_, F::Port, NativeClock>,
+        &AuthenticatedSession,
+    ) -> Result<T, CliError>,
+{
+    let mut http = env.http_factory.create(api_origin)?;
+    let mut client = SyncHttpClient::new(api_origin, &mut http, &env.clock)?;
+    let auth = authenticate_with_signing_key(
+        &mut client,
+        &mut env.rng,
+        &derived.keys.signing_public_key,
+        &derived.keys.signing_secret_key,
+        &AuthenticateOptions {
+            user_id: expected_user_id,
+            two_factor: None,
+            two_factor_device_token: None,
+        },
+    )?;
+    let result = work(&mut client, &auth);
+    let _ = logout_session(&mut client);
+    result
+}
+
+/// Short 12-character fingerprint prefix for concise human output.
+#[must_use]
+pub(crate) fn short_fingerprint(fp: &str) -> &str {
+    fp.get(..12).unwrap_or(fp)
+}
+
+/// Strips ANSI escape/control characters from untrusted server or document text
+/// before printing to a terminal (matching `packages/cli/src/printable.ts`).
+#[must_use]
+pub(crate) fn printable(raw: &str) -> String {
+    raw.chars()
+        .map(|ch| if ch.is_control() { ' ' } else { ch })
+        .collect()
+}
+
+/// Formats a byte count in human-readable IEC units (`bytes`, `KiB`, `MiB`, `GiB`)
+/// using pure integer rounding (zero floating-point precision loss).
+#[must_use]
+pub(crate) fn format_bytes(bytes: u64) -> String {
+    const KIB: u128 = 1024;
+    const MIB: u128 = 1024 * 1024;
+    const GIB: u128 = 1024 * 1024 * 1024;
+    if bytes < 1024 {
+        return if bytes == 1 {
+            "1 byte".to_owned()
+        } else {
+            format!("{bytes} bytes")
+        };
+    }
+    let n = u128::from(bytes);
+    let (denom, unit) = if n < MIB {
+        (KIB, "KiB")
+    } else if n < GIB {
+        (MIB, "MiB")
+    } else {
+        (GIB, "GiB")
+    };
+    let tenths = (n * 10 + denom / 2) / denom;
+    let whole = tenths / 10;
+    let frac = tenths % 10;
+    format!("{whole}.{frac} {unit}")
+}
+
+/// Safe RAII Unix terminal echo guard over `rustix::termios` (zero `unsafe`,
+/// zero subprocess spawning) restoring the original `Termios` on drop.
+#[cfg(unix)]
+#[derive(Debug)]
+pub(crate) struct EchoOffGuard {
+    original: Option<rustix::termios::Termios>,
+}
+
+#[cfg(unix)]
+impl EchoOffGuard {
+    /// Disables `ECHO` on stdin if attached to a TTY, returning a guard that
+    /// restores the original terminal mode when dropped.
+    #[must_use]
+    pub(crate) fn disable_stdin() -> Self {
+        use rustix::termios::{LocalModes, OptionalActions, tcgetattr, tcsetattr};
+        let stdin = std::io::stdin();
+        let Ok(original) = tcgetattr(&stdin) else {
+            return Self { original: None };
+        };
+        let mut muted = original.clone();
+        muted.local_modes.remove(LocalModes::ECHO);
+        if tcsetattr(&stdin, OptionalActions::Now, &muted).is_err() {
+            return Self { original: None };
+        }
+        Self {
+            original: Some(original),
+        }
+    }
+}
+
+#[cfg(unix)]
+impl Drop for EchoOffGuard {
+    fn drop(&mut self) {
+        if let Some(ref original) = self.original {
+            use rustix::termios::{OptionalActions, tcsetattr};
+            let stdin = std::io::stdin();
+            let _ = tcsetattr(&stdin, OptionalActions::Now, original);
+        }
+    }
+}

@@ -2324,6 +2324,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "tearleads-cli"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "rustix",
+ "serde_json",
+ "tearleads-client",
+ "tearleads-core",
+ "tearleads-engine",
+ "tearleads-host",
+ "thiserror 2.0.21",
+ "zeroize",
+]
+
+[[package]]
 name = "tearleads-client"
 version = "0.1.0"
 dependencies = [

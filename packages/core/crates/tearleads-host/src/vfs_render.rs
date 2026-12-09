@@ -12,7 +12,7 @@ use tearleads_client::repos::containers::ContainerRecord;
 use tearleads_client::repos::documents::{DocumentProjectionRecord, get_document};
 use tearleads_core::hash::sha256_bytes;
 use tearleads_engine::crdt::document_shape::{
-    RawFieldValue, list_document_attachments, list_document_rows, read_document_kind,
+    DocumentRow, RawFieldValue, list_document_attachments, list_document_rows, read_document_kind,
     read_document_text, read_raw_structured_fields,
 };
 use tearleads_engine::sync::hex_lower;
@@ -162,25 +162,12 @@ pub(crate) fn render_document_bytes<S: StoragePort + ?Sized>(
     let kind = read_document_kind(doc);
     match kind.as_str() {
         "note" => Ok(read_document_text(doc).into_bytes()),
-        "env" => {
-            let fields = read_raw_structured_fields(doc);
-            if fields.is_empty() {
-                Ok(read_document_text(doc).into_bytes())
-            } else {
-                let mut out = String::new();
-                for (k, v) in fields {
-                    if let RawFieldValue::String(s) = v
-                        && is_safe_env_key(&k)
-                    {
-                        out.push_str(&k);
-                        out.push('=');
-                        out.push_str(&format_env_value(&s));
-                        out.push('\n');
-                    }
-                }
-                Ok(out.into_bytes())
-            }
-        }
+        "env" | "env_file" => Ok(render_env_bytes(
+            &kind,
+            &list_document_rows(doc),
+            &read_raw_structured_fields(doc),
+            &read_document_text(doc),
+        )),
         _ => {
             let fields = raw_fields_to_json(read_raw_structured_fields(doc));
             let rows: Vec<Value> = list_document_rows(doc)
@@ -211,6 +198,46 @@ pub(crate) fn render_document_bytes<S: StoragePort + ?Sized>(
                 .map_err(|err| HostError::Vfs(format!("JSON render failed: {err}")))
         }
     }
+}
+
+fn render_env_bytes(
+    kind: &str,
+    rows: &[DocumentRow],
+    fields: &BTreeMap<String, RawFieldValue>,
+    text: &str,
+) -> Vec<u8> {
+    if kind == "env_file" && !rows.is_empty() {
+        let mut out = String::new();
+        for row in rows {
+            let key = row.fields.get("key").map_or("", String::as_str).trim();
+            let val = row.fields.get("value").map_or("", String::as_str);
+            if is_safe_env_key(key) {
+                out.push_str(key);
+                out.push('=');
+                out.push_str(&format_env_value(val));
+                out.push('\n');
+            }
+        }
+        return out.into_bytes();
+    }
+    if fields.is_empty() {
+        return text.as_bytes().to_vec();
+    }
+    let mut out = String::new();
+    for (k, v) in fields {
+        if kind == "env_file" && k == "fileName" {
+            continue;
+        }
+        if let RawFieldValue::String(s) = v
+            && is_safe_env_key(k)
+        {
+            out.push_str(k);
+            out.push('=');
+            out.push_str(&format_env_value(s));
+            out.push('\n');
+        }
+    }
+    out.into_bytes()
 }
 
 fn is_safe_env_key(key: &str) -> bool {

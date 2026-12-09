@@ -1,0 +1,248 @@
+use std::path::PathBuf;
+
+use tearleads_host::targets::TargetName;
+
+use crate::args::{Command, FsCommand, StorageAction, parse_cli_args};
+use crate::error::CliError;
+
+fn s(items: &[&str]) -> Vec<String> {
+    items.iter().map(|v| (*v).to_owned()).collect()
+}
+
+fn assert_usage_err(args: &[&str], needle: &str) {
+    let err = parse_cli_args(&s(args)).err();
+    assert!(
+        matches!(err, Some(CliError::Usage(_))),
+        "expected Usage error for {args:?}, got {err:?}"
+    );
+    if let Some(e) = err {
+        assert_eq!(e.exit_code(), 2);
+        assert!(
+            e.to_string().contains(needle),
+            "expected error containing {needle:?}, got: {e}"
+        );
+    }
+}
+
+#[test]
+fn parses_help_and_version_flags() -> Result<(), CliError> {
+    assert_eq!(parse_cli_args(&s(&[]))?.command, Command::Help);
+    assert_eq!(parse_cli_args(&s(&["--help"]))?.command, Command::Help);
+    assert_eq!(parse_cli_args(&s(&["-h"]))?.command, Command::Help);
+    assert_eq!(parse_cli_args(&s(&["help"]))?.command, Command::Help);
+    assert_eq!(
+        parse_cli_args(&s(&["--version"]))?.command,
+        Command::Version
+    );
+    assert_eq!(parse_cli_args(&s(&["-V"]))?.command, Command::Version);
+    assert_eq!(parse_cli_args(&s(&["version"]))?.command, Command::Version);
+    assert_usage_err(&["--version", "whoami"], "--version cannot be combined");
+    Ok(())
+}
+
+#[test]
+fn parses_identity_and_online_commands() -> Result<(), CliError> {
+    let login = parse_cli_args(&s(&["login", "--label", "work", "--env", "staging"]))?;
+    assert_eq!(login.global.target, TargetName::Staging);
+    assert_eq!(
+        login.command,
+        Command::Login {
+            label: Some("work".to_owned())
+        }
+    );
+
+    let ids = parse_cli_args(&s(&["identities", "--env", "development"]))?;
+    assert_eq!(ids.global.target, TargetName::Development);
+    assert_eq!(ids.command, Command::Identities);
+
+    let sw = parse_cli_args(&s(&["switch", "work"]))?;
+    assert_eq!(
+        sw.command,
+        Command::Switch {
+            selector: "work".to_owned()
+        }
+    );
+
+    let lo = parse_cli_args(&s(&["logout", "--all"]))?;
+    assert_eq!(
+        lo.command,
+        Command::Logout {
+            selector: None,
+            all: true
+        }
+    );
+
+    let who = parse_cli_args(&s(&[
+        "whoami",
+        "--key-stdin",
+        "--api-url",
+        "http://127.0.0.1:4123/",
+    ]))?;
+    assert!(who.global.key_stdin);
+    assert_eq!(who.global.api_url.as_deref(), Some("http://127.0.0.1:4123"));
+    assert_eq!(who.command, Command::Whoami);
+
+    let orgs = parse_cli_args(&s(&["orgs", "--identity", "abcd"]))?;
+    assert_eq!(orgs.global.identity.as_deref(), Some("abcd"));
+    assert_eq!(orgs.command, Command::Orgs);
+    Ok(())
+}
+
+#[test]
+fn parses_local_store_backup_restore_storage_and_fs_commands() -> Result<(), CliError> {
+    let ls = parse_cli_args(&s(&["ls", "--org", "org-1"]))?;
+    assert_eq!(ls.global.org.as_deref(), Some("org-1"));
+    assert_eq!(ls.command, Command::Ls);
+
+    let bk = parse_cli_args(&s(&[
+        "backup",
+        "--no-blobs",
+        "--no-password",
+        "--force",
+        "--",
+        "-archive.tbu",
+    ]))?;
+    assert_eq!(
+        bk.command,
+        Command::Backup {
+            output: Some(PathBuf::from("-archive.tbu")),
+            no_blobs: true,
+            no_password: true,
+            force: true,
+        }
+    );
+
+    let inspect = parse_cli_args(&s(&["restore", "snap.tbu", "--inspect"]))?;
+    assert_eq!(
+        inspect.command,
+        Command::Restore {
+            archive: PathBuf::from("snap.tbu"),
+            inspect: true,
+            force: false,
+        }
+    );
+
+    let st = parse_cli_args(&s(&["storage", "status"]))?;
+    assert_eq!(st.command, Command::Storage(StorageAction::Status));
+
+    assert_eq!(
+        parse_cli_args(&s(&["fs", "ls"]))?.command,
+        Command::Fs(FsCommand::Ls {
+            path: "/".to_owned()
+        })
+    );
+    assert_eq!(
+        parse_cli_args(&s(&["fs", "stat", "/Projects/Plan.md"]))?.command,
+        Command::Fs(FsCommand::Stat {
+            path: "/Projects/Plan.md".to_owned()
+        })
+    );
+    assert_eq!(
+        parse_cli_args(&s(&["fs", "cat", "/Projects/Plan.md"]))?.command,
+        Command::Fs(FsCommand::Cat {
+            path: "/Projects/Plan.md".to_owned()
+        })
+    );
+    assert_eq!(
+        parse_cli_args(&s(&["fs", "tree", "/Projects"]))?.command,
+        Command::Fs(FsCommand::Tree {
+            path: "/Projects".to_owned()
+        })
+    );
+    assert_eq!(
+        parse_cli_args(&s(&["fs", "export", "/Projects", "/tmp/out"]))?.command,
+        Command::Fs(FsCommand::Export {
+            vfs_path: "/Projects".to_owned(),
+            dest_dir: PathBuf::from("/tmp/out"),
+        })
+    );
+    assert_eq!(
+        parse_cli_args(&s(&["fs", "update-note", "/Projects", "Plan.md"]))?.command,
+        Command::Fs(FsCommand::UpdateNote {
+            folder_path: "/Projects".to_owned(),
+            file_name: "Plan.md".to_owned(),
+        })
+    );
+    Ok(())
+}
+
+#[test]
+fn rejects_unsafe_and_misscoped_flag_combinations() {
+    assert_usage_err(
+        &["whoami", "--api-url", "https://api.example.com"],
+        "requires --key-stdin",
+    );
+    assert_usage_err(
+        &[
+            "whoami",
+            "--key-stdin",
+            "--api-url",
+            "http://evil.example.com",
+        ],
+        "plain http://",
+    );
+    assert_usage_err(
+        &["whoami", "--key-stdin", "--identity", "work"],
+        "cannot be combined",
+    );
+    assert_usage_err(
+        &["login", "--key-stdin"],
+        "only supported on online API commands",
+    );
+    assert_usage_err(
+        &["ls", "--key-stdin"],
+        "only supported on online API commands",
+    );
+    assert_usage_err(
+        &["backup", "--key-stdin"],
+        "only supported on online API commands",
+    );
+    assert_usage_err(
+        &["fs", "ls", "--key-stdin"],
+        "only supported on online API commands",
+    );
+    assert_usage_err(&["whoami", "--label", "x"], "--label is only supported");
+    assert_usage_err(&["ls", "--all"], "--all is only supported");
+    assert_usage_err(&["ls", "--no-password"], "--no-blobs and --no-password");
+    assert_usage_err(&["backup", "--inspect"], "--inspect is only supported");
+    assert_usage_err(
+        &["restore", "a.tbu", "--inspect", "--force"],
+        "--force cannot be combined",
+    );
+    assert_usage_err(&["whoami", "--force"], "--force is only supported");
+    assert_usage_err(&["whoami", "--org", "o1"], "--org is only supported");
+    assert_usage_err(
+        &["login", "--identity", "work"],
+        "--identity is not supported",
+    );
+    assert_usage_err(
+        &["logout", "--all", "--identity", "work"],
+        "--identity is not supported",
+    );
+    assert_usage_err(
+        &["logout", "work", "--identity", "other"],
+        "--identity is not supported",
+    );
+    assert_usage_err(
+        &["restore", "a.tbu", "--inspect", "--identity", "work"],
+        "--identity is not supported",
+    );
+    assert_usage_err(
+        &["storage", "status", "--identity", "work"],
+        "--identity is not supported",
+    );
+    assert_usage_err(
+        &["logout", "--all", "work"],
+        "does not accept an identity argument",
+    );
+    assert_usage_err(&["--bogus"], "unknown flag");
+    assert_usage_err(&["--env"], "requires a value");
+    assert_usage_err(&["nope"], "unknown command");
+    assert_usage_err(&["storage", "bogus"], "unknown storage action");
+    assert_usage_err(&["fs"], "fs requires a subcommand");
+    assert_usage_err(&["fs", "export", "/only-one"], "fs export requires");
+    assert_usage_err(
+        &["fs", "update-note", "/only-one"],
+        "fs update-note requires",
+    );
+}
