@@ -252,7 +252,7 @@ export function recordResetSummary(
     { mode: 0o600 },
   );
   console.log(
-    `Completed ${run.tier} application reset at ${run.sourceSha.slice(0, 12)}: branch ${String(before.database.branch_id)} -> ${String(after.database.branch_id)}, ${hygiene.schema.migrations.length} migrations, ${hygiene.schema.names.length} empty tables.`,
+    `Completed ${run.tier} application reset at ${run.sourceSha.slice(0, 12)}: branch ${String(before.database.branch_id)} -> ${String(after.database.branch_id)}, ${hygiene.schema.migrations.length} migrations, ${hygiene.schema.names.length} tables (application data empty).`,
   );
   for (const note of followUp) console.log(`Note: ${note}`);
 }
@@ -298,6 +298,42 @@ export async function emptyBucket(
     )
       throw new Error("Application bucket is not empty.");
   }
+}
+
+// deploy-api enables the API Worker's Cron Triggers (including * * * * *),
+// which record each firing in job_runs even on an empty database.
+export const POST_DEPLOY_CRON_TABLES: ReadonlySet<string> = new Set([
+  "job_runs",
+]);
+
+export function validatePostMigrationRowCounts(
+  rows: unknown,
+  expectedNames: readonly string[],
+): ReadonlyMap<string, number> {
+  if (!Array.isArray(rows) || rows.length !== expectedNames.length)
+    throw new Error("Invalid database verification result.");
+  const counted = new Map<string, number>();
+  for (const entry of rows) {
+    const { name, rows: count } = object(entry);
+    if (
+      typeof name !== "string" ||
+      typeof count !== "number" ||
+      !Number.isSafeInteger(count) ||
+      count < 0 ||
+      counted.has(name)
+    )
+      throw new Error("Invalid database verification result.");
+    counted.set(name, count);
+  }
+  if (expectedNames.some((name) => !counted.has(name)))
+    throw new Error("Invalid database verification result.");
+  if (
+    expectedNames.some(
+      (name) => !POST_DEPLOY_CRON_TABLES.has(name) && counted.get(name) !== 0,
+    )
+  )
+    throw new Error("Application data is not empty after migration.");
+  return counted;
 }
 
 export async function databaseCheck(
@@ -356,12 +392,7 @@ export async function databaseCheck(
   const rows = await query(
     `SELECT json_agg(t) FROM (${expected.names.map((name) => `SELECT '${name}' AS name, count(*)::int AS rows FROM public."${name}"`).join(" UNION ALL ")}) t`,
   );
-  if (
-    !Array.isArray(rows) ||
-    rows.length !== expected.names.length ||
-    rows.some((row) => object(row).rows !== 0)
-  )
-    throw new Error("Application data is not empty after migration.");
+  const counted = validatePostMigrationRowCounts(rows, expected.names);
   const migrations = await query(
     "SELECT json_agg(json_build_array(created_at, hash) ORDER BY id) FROM drizzle.__drizzle_migrations",
   );
@@ -369,6 +400,11 @@ export async function databaseCheck(
     throw new Error(
       "Migration journal does not match the source migration history.",
     );
+  const cronTableRows = Object.fromEntries(
+    expected.names
+      .filter((name) => POST_DEPLOY_CRON_TABLES.has(name))
+      .map((name) => [name, counted.get(name) ?? 0]),
+  );
   writeFileSync(
     join(run.dir, "schema.json"),
     JSON.stringify({
@@ -376,6 +412,7 @@ export async function databaseCheck(
       baseline: expected.migrations[0]?.[1],
       migrations: expected.migrations,
       empty: true,
+      ...(Object.keys(cronTableRows).length > 0 ? { cronTableRows } : {}),
     }),
     { mode: 0o600 },
   );

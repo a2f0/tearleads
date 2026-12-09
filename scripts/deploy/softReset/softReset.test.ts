@@ -22,6 +22,7 @@ test("authorized reset completes only the application sequence with private timi
         "blobs",
         "container_sync_tombstones",
         "containers",
+        "job_runs",
         "users",
       ],
       migrations: ["0000_greenfield_baseline.sql", "0001_rename_users.sql"].map(
@@ -35,6 +36,7 @@ test("authorized reset completes only the application sequence with private timi
         ],
       ),
       empty: true,
+      cronTableRows: { job_runs: 0 },
     });
     expect(record.steps.map((step: { label: string }) => step.label)).toEqual([
       "credentials",

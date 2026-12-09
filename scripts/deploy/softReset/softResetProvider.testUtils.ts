@@ -398,6 +398,7 @@ if (tool.startsWith("run-")) {
     "blobs",
     "container_sync_tombstones",
     "containers",
+    "job_runs",
     "users",
   ];
   const {
@@ -442,7 +443,20 @@ if (tool.startsWith("run-")) {
   } else
     output(
       tierState("api-deployed")
-        ? tables.map((name) => ({ name, rows: 0 }))
+        ? fault("duplicate-row-count")
+          ? tables.map((name) => ({
+              name: name === "users" ? "job_runs" : name,
+              rows: 0,
+            }))
+          : tables.map((name) => ({
+              name,
+              rows:
+                fault("non-empty-data") && name === "users"
+                  ? 1
+                  : fault("cron-job-run") && name === "job_runs"
+                    ? 2
+                    : 0,
+            }))
         : fault("old-relations")
           ? ["users"]
           : [],
