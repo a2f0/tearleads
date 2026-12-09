@@ -399,9 +399,10 @@ impl DocumentWriteAuthorizationEvidence {
         Value::Object(obj)
     }
 
-    /// Convenience constructor for a single-container direct-grant document
-    /// authorization path (`containers = [container]`, `chains = [[0]]`,
-    /// `authorizing_container_paths = [0, 1]`).
+    /// Test-only convenience constructor for a single-container direct-grant
+    /// document authorization fixture (`containers = [container]`,
+    /// `chains = [[0]]`, `authorizing_container_paths = [0, 1]`).
+    #[cfg(test)]
     #[must_use]
     #[allow(clippy::too_many_arguments)]
     pub fn single_direct_container(

@@ -369,7 +369,7 @@ pub(super) fn apply_document_lane_page<S: StoragePort + ?Sized>(
                 continue;
             }
             let existing = find_document_by_server_id(tx, app_kind, &item.id)?;
-            let (local_id, record, update_links) = if let Some(mut doc) = existing {
+            let (record, update_links) = if let Some(mut doc) = existing {
                 let is_fresh = item.current_access_epoch >= doc.access_epoch;
                 if is_fresh {
                     doc.access_epoch = item.current_access_epoch;
@@ -378,17 +378,16 @@ pub(super) fn apply_document_lane_page<S: StoragePort + ?Sized>(
                         .clone_from(&item.effective_access_level);
                 }
                 now_iso.clone_into(&mut doc.updated_at);
-                (doc.local_id.clone(), doc, is_fresh)
+                (doc, is_fresh)
             } else {
                 if get_document(tx, app_kind, &item.id)?.is_some() {
-                    return Err(RepoError::InvalidInput(format!(
-                        "discovered document {} collides with existing local row ({app_kind}, {})",
-                        item.id, item.id
-                    )));
+                    // Skip colliding local_id without overwriting the existing
+                    // local row or blocking remaining valid items on the page.
+                    continue;
                 }
                 let doc =
                     build_discovered_document_record(app_kind, item.id.clone(), item, now_iso);
-                (item.id.clone(), doc, true)
+                (doc, true)
             };
             let _ = upsert_document(tx, &record)?;
             if update_links {
@@ -397,14 +396,14 @@ pub(super) fn apply_document_lane_page<S: StoragePort + ?Sized>(
                     .iter()
                     .map(String::as_str)
                     .collect();
-                replace_document_container_links(tx, &local_id, &link_refs, now_iso)?;
+                replace_document_container_links(tx, &item.id, &link_refs, now_iso)?;
             }
             page_discovered.push(item.id.clone());
         }
 
         for tomb in tombstones {
-            if let Some(existing) = find_document_by_server_id(tx, app_kind, &tomb.document_id)? {
-                unlink_document_container(tx, &existing.local_id, &tomb.container_id)?;
+            if find_document_by_server_id(tx, app_kind, &tomb.document_id)?.is_some() {
+                unlink_document_container(tx, &tomb.document_id, &tomb.container_id)?;
                 page_unlinked.push(tomb.document_id.clone());
             }
         }

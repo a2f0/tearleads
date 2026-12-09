@@ -3,8 +3,11 @@
 use std::collections::BTreeMap;
 
 use serde_json::json;
+use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::RepoError;
-use tearleads_client::repos::documents::{DocumentRecord, DocumentSyncFailure, upsert_document};
+use tearleads_client::repos::documents::{
+    DocumentRecord, DocumentSyncFailure, replace_document_container_links, upsert_document,
+};
 use tearleads_client::repos::history::{
     DocumentHistoryUpdate, HistoryUpdateState, SettledTailOrigin, append_history_updates,
     append_remote_history_updates_idempotent, list_history_tail_updates,
@@ -20,6 +23,7 @@ use crate::crdt::{
     import_snapshot, import_update_slice,
 };
 use crate::sync::SyncError;
+use crate::sync::containers::crawl_container_document_lane;
 use crate::sync::document_push::{DocumentPushRequest, push_queued_document_updates};
 use crate::sync::document_sync_wire::{
     DocumentPeerFrontier, DocumentPullFrontier, parse_document_sync_response,
@@ -304,5 +308,123 @@ fn idempotent_remote_history_insert_ignores_duplicate_pk() {
             .unwrap()
             .len(),
         1
+    );
+}
+
+fn query_links_for_doc_id(db: &mut impl StoragePort, doc_id: &str) -> Vec<String> {
+    let res = db
+        .exec(&SqlQuery {
+            sql: r#"SELECT container_id FROM "document_container_projection"
+                    WHERE document_id = ?1 ORDER BY container_id ASC"#
+                .to_owned(),
+            bindings: vec![SqlValue::Text(doc_id.to_owned())],
+        })
+        .unwrap();
+    res.rows
+        .iter()
+        .filter_map(|r| match r.columns.get("container_id") {
+            Some(SqlValue::Text(s)) => Some(s.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn document_lane_links_and_unlinks_use_server_document_id_when_local_id_differs() {
+    let dir = TempTestDir::new("doc-lane-server-id-links");
+    let mut db = open_chacha_db(&dir, "srv-links.db", 0x6a);
+    let clock = FixedClock(1_765_000_000_000);
+
+    let _ = upsert_document(
+        &mut db,
+        &DocumentRecord {
+            app_kind: "notes".to_owned(),
+            local_id: "loc-uuid-99".to_owned(),
+            document_id: Some("doc-srv-99".to_owned()),
+            access_epoch: 1,
+            access_state_hash: None,
+            effective_access_level: "write".to_owned(),
+            last_commit_lsn: None,
+            pending_base_version: None,
+            pull_continuation: None,
+            peer_salt: None,
+            committed_version: None,
+            recovery_generation: 0,
+            recovery_document_id: None,
+            snapshot_end_version: String::new(),
+            restored_from_backup: false,
+            sync_failure: DocumentSyncFailure::None,
+            updated_at: "2026-04-01T00:00:00Z".to_owned(),
+        },
+    )
+    .unwrap();
+    replace_document_container_links(&mut db, "doc-srv-99", &["ctr-old"], "2026-04-01T00:00:00Z")
+        .unwrap();
+
+    let discover_page = json!({
+        "results": [{
+            "laneId": "docs:ctr-live",
+            "page": {
+                "items": [{
+                    "id": "doc-srv-99", "currentAccessEpoch": 2,
+                    "currentAccessStateHash": "2".repeat(64), "effectiveAccessLevel": "admin",
+                    "linkedContainerIds": ["ctr-live", "ctr-extra"], "updateCount": 1,
+                    "createdAt": "2026-04-01T00:00:00Z", "updatedAt": "2026-04-01T00:00:01Z",
+                }],
+                "tombstones": [], "hasMore": false, "nextWatermark": null,
+            },
+        }],
+    });
+    let unlink_page = json!({
+        "results": [{
+            "laneId": "docs:ctr-live",
+            "page": {
+                "items": [],
+                "tombstones": [{
+                    "containerId": "ctr-live", "documentId": "doc-srv-99",
+                    "updatedAt": "2026-04-01T00:00:02Z",
+                }],
+                "hasMore": false, "nextWatermark": null,
+            },
+        }],
+    });
+    let mut http = ScriptedHttp::new(vec![
+        json_resp(200, &discover_page),
+        json_resp(200, &unlink_page),
+    ]);
+    let mut client = authed_client(&mut http, &clock);
+
+    let out_disc = crawl_container_document_lane(
+        &mut db,
+        &mut client,
+        "ctr-live",
+        "notes",
+        None,
+        "2026-04-01T00:00:01Z",
+    )
+    .unwrap();
+    assert_eq!(out_disc.discovered_document_ids, vec!["doc-srv-99"]);
+    assert_eq!(
+        query_links_for_doc_id(&mut db, "doc-srv-99"),
+        vec!["ctr-extra".to_owned(), "ctr-live".to_owned()]
+    );
+    assert_eq!(
+        query_links_for_doc_id(&mut db, "loc-uuid-99"),
+        Vec::<String>::new()
+    );
+
+    let out_unlink = crawl_container_document_lane(
+        &mut db,
+        &mut client,
+        "ctr-live",
+        "notes",
+        None,
+        "2026-04-01T00:00:02Z",
+    )
+    .unwrap();
+    assert_eq!(out_unlink.unlinked_document_ids, vec!["doc-srv-99"]);
+    assert_eq!(
+        query_links_for_doc_id(&mut db, "doc-srv-99"),
+        vec!["ctr-extra".to_owned()]
     );
 }

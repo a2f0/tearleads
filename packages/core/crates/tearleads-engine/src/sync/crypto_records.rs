@@ -468,7 +468,7 @@ pub fn decrypt_document_loro_update_typed<C: BulkCryptoPort + ?Sized>(
 /// and the keyed HMAC-SHA256 `plaintextHash`.
 ///
 /// # Errors
-/// Returns [`SyncError::Crypto`] or [`SyncError::Protocol`] if any check fails.
+/// Returns [`SyncError::Crypto`] or [`SyncError::Port`] if any check fails.
 pub fn decrypt_document_loro_update<C: BulkCryptoPort + ?Sized>(
     crypto: &C,
     dek: &[u8; 32],

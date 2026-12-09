@@ -2,11 +2,12 @@
 
 use serde_json::json;
 use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
-use tearleads_client::repos::RepoError;
 use tearleads_client::repos::containers::{
     ContainerRecord, TombstoneReason, get_container, get_container_tombstone, upsert_container,
 };
-use tearleads_client::repos::documents::{DocumentRecord, DocumentSyncFailure, upsert_document};
+use tearleads_client::repos::documents::{
+    DocumentRecord, DocumentSyncFailure, get_document, upsert_document,
+};
 use tearleads_client::repos::intents::{
     LocalIntentHold, LocalIntentLane, LocalIntentRecord, LocalIntentSyncStatus,
     list_local_intents_by_lane_status, upsert_local_intent,
@@ -77,37 +78,27 @@ fn document_lane_refuses_unlinked_container_and_local_id_collision() {
     let dir = TempTestDir::new("lane-shape-guards");
     let mut db = open_chacha_db(&dir, "lane-g.db", 0x5c);
     let clock = FixedClock(1_765_000_000_000);
-    let unlinked_doc = json!({
-        "results": [{
-            "laneId": "docs:ctr-1",
-            "page": {
-                "items": [{
-                    "id": "doc-unlinked", "currentAccessEpoch": 1,
-                    "currentAccessStateHash": "1".repeat(64), "effectiveAccessLevel": "read",
-                    "linkedContainerIds": ["ctr-other"], "updateCount": 1,
-                    "createdAt": "2026-04-01T00:00:00Z", "updatedAt": "2026-04-01T00:00:00Z",
-                }],
-                "tombstones": [], "hasMore": false, "nextWatermark": null,
-            },
-        }],
-    });
-    let colliding_doc = json!({
-        "results": [{
-            "laneId": "docs:ctr-1",
-            "page": {
-                "items": [{
-                    "id": "loc-clash", "currentAccessEpoch": 1,
-                    "currentAccessStateHash": "1".repeat(64), "effectiveAccessLevel": "read",
-                    "linkedContainerIds": ["ctr-1"], "updateCount": 1,
-                    "createdAt": "2026-04-01T00:00:00Z", "updatedAt": "2026-04-01T00:00:00Z",
-                }],
-                "tombstones": [], "hasMore": false, "nextWatermark": null,
-            },
-        }],
-    });
+    let doc_item = |id: &str, links: &[&str]| {
+        json!({
+            "id": id, "currentAccessEpoch": 1, "currentAccessStateHash": "1".repeat(64),
+            "effectiveAccessLevel": "read", "linkedContainerIds": links, "updateCount": 1,
+            "createdAt": "2026-04-01T00:00:00Z", "updatedAt": "2026-04-01T00:00:00Z",
+        })
+    };
+    let page = |items: serde_json::Value| {
+        json_resp(
+            200,
+            &json!({ "results": [{ "laneId": "docs:ctr-1", "page": {
+                "items": items, "tombstones": [], "hasMore": false, "nextWatermark": null,
+            } }] }),
+        )
+    };
     let mut http = ScriptedHttp::new(vec![
-        json_resp(200, &unlinked_doc),
-        json_resp(200, &colliding_doc),
+        page(json!([doc_item("doc-unlinked", &["ctr-other"])])),
+        page(json!([
+            doc_item("loc-clash", &["ctr-1"]),
+            doc_item("doc-sibling-ok", &["ctr-1"]),
+        ])),
     ]);
     let mut client = authed_client(&mut http, &clock);
 
@@ -146,17 +137,24 @@ fn document_lane_refuses_unlinked_container_and_local_id_collision() {
         },
     )
     .unwrap();
-    assert!(matches!(
-        crawl_container_document_lane(
-            &mut db,
-            &mut client,
-            "ctr-1",
-            "notes",
-            None,
-            "2026-04-01T00:00:01Z"
-        ),
-        Err(SyncError::Repo(RepoError::InvalidInput(_)))
-    ));
+    let clash_out = crawl_container_document_lane(
+        &mut db,
+        &mut client,
+        "ctr-1",
+        "notes",
+        None,
+        "2026-04-01T00:00:01Z",
+    )
+    .unwrap();
+    assert_eq!(clash_out.discovered_document_ids, vec!["doc-sibling-ok"]);
+    assert_eq!(
+        get_document(&mut db, "notes", "loc-clash")
+            .unwrap()
+            .unwrap()
+            .document_id
+            .as_deref(),
+        Some("doc-different")
+    );
 }
 
 #[test]

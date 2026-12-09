@@ -17,7 +17,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::ports::{SqlValue, StoragePort};
 
-use super::containers::{TombstoneReason, record_container_tombstone};
+use super::containers::{TombstoneReason, get_container_tombstone, record_container_tombstone};
 use super::watermarks::{
     ContainerSyncLane, ContainerSyncWatermark, delete_container_sync_watermark,
     save_container_sync_watermark,
@@ -79,32 +79,7 @@ pub fn quarantine_containers_discovery<S: StoragePort + ?Sized>(
                 }
             }
         }
-        let mut gen_by_id: BTreeMap<String, i64> = BTreeMap::new();
-        for (cid, _, updated_at) in &entries {
-            let tomb =
-                record_container_tombstone(tx, cid, TombstoneReason::AccessRevoked, updated_at)?;
-            let _ = gen_by_id.insert(cid.clone(), tomb.generation);
-        }
-        for (cid, parent_link, updated_at) in &entries {
-            let marker_lane = ContainerSyncLane::QuarantineParent(cid.clone());
-            if let Some(pid) = parent_link.as_deref()
-                && let (Some(&c_gen), Some(&p_gen)) =
-                    (gen_by_id.get(cid.as_str()), gen_by_id.get(pid))
-            {
-                let _ = save_container_sync_watermark(
-                    tx,
-                    &marker_lane,
-                    &ContainerSyncWatermark {
-                        watermark_updated_at: format!("{c_gen}:{p_gen}"),
-                        watermark_id: pid.to_owned(),
-                        updated_at: (*updated_at).to_owned(),
-                    },
-                    None,
-                )?;
-            } else {
-                let _ = delete_container_sync_watermark(tx, &marker_lane)?;
-            }
-        }
+        record_quarantine_tombstones_and_markers(tx, &entries)?;
         let quarantined: Vec<String> = entries.into_iter().map(|(cid, _, _)| cid).collect();
         let id_rows: Vec<Vec<SqlValue>> = quarantined
             .iter()
@@ -137,6 +112,62 @@ pub fn quarantine_containers_discovery<S: StoragePort + ?Sized>(
         )?;
         Ok(quarantined)
     })
+}
+
+fn record_quarantine_tombstones_and_markers<S: StoragePort + ?Sized>(
+    tx: &mut S,
+    entries: &[(String, Option<String>, &str)],
+) -> Result<(), RepoError> {
+    let mut gen_by_id: BTreeMap<String, i64> = BTreeMap::new();
+    for (cid, _, updated_at) in entries {
+        let prev_uncleared_gen = get_container_tombstone(tx, cid)?
+            .filter(|t| !t.cleared)
+            .map(|t| t.generation);
+        let tomb = record_container_tombstone(tx, cid, TombstoneReason::AccessRevoked, updated_at)?;
+        // If an already-fenced parent is tombstoned again while its
+        // descendants are already absent from `containers`, advance their
+        // `QuarantineParent` suffix from `:<old>` to `:<new>` so restoring
+        // the parent later still unblocks them.
+        if let Some(old_gen) = prev_uncleared_gen
+            && old_gen != tomb.generation
+        {
+            let _ = exec_sql(
+                tx,
+                r#"UPDATE "container_sync_watermarks"
+                   SET watermark_updated_at =
+                     substr(watermark_updated_at, 1, instr(watermark_updated_at, ':')) || ?3
+                   WHERE lane_kind = 'container_quarantine_parent'
+                     AND watermark_id = ?1
+                     AND watermark_updated_at LIKE '%:' || ?2"#,
+                vec![
+                    SqlValue::Text(cid.clone()),
+                    SqlValue::Text(old_gen.to_string()),
+                    SqlValue::Text(tomb.generation.to_string()),
+                ],
+            )?;
+        }
+        let _ = gen_by_id.insert(cid.clone(), tomb.generation);
+    }
+    for (cid, parent_link, updated_at) in entries {
+        let marker_lane = ContainerSyncLane::QuarantineParent(cid.clone());
+        if let Some(pid) = parent_link.as_deref()
+            && let (Some(&c_gen), Some(&p_gen)) = (gen_by_id.get(cid.as_str()), gen_by_id.get(pid))
+        {
+            let _ = save_container_sync_watermark(
+                tx,
+                &marker_lane,
+                &ContainerSyncWatermark {
+                    watermark_updated_at: format!("{c_gen}:{p_gen}"),
+                    watermark_id: pid.to_owned(),
+                    updated_at: (*updated_at).to_owned(),
+                },
+                None,
+            )?;
+        } else {
+            let _ = delete_container_sync_watermark(tx, &marker_lane)?;
+        }
+    }
+    Ok(())
 }
 
 /// Atomically deletes containers alongside their container-lane `local_intents`

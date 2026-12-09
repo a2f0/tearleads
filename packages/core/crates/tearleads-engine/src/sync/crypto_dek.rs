@@ -296,11 +296,15 @@ pub fn open_document_dek_predecessor_bridge<C: BulkCryptoPort + ?Sized>(
     Ok(dek)
 }
 
+/// Maximum ML-KEM target wraps evaluated per document DEK epoch to bound CPU work.
+pub const MAX_DOCUMENT_DEK_TARGETS_PER_EPOCH: usize = 64;
+
 /// Unwraps a document DEK from a bundle or log epoch's `targets` using any held
 /// container KEK matching `containerKeyEpochId`, verifying `contentKeyCommitment`.
 ///
 /// # Errors
-/// Returns [`SyncError`] on invalid target encoding or commitment mismatch.
+/// Returns [`SyncError`] on invalid target encoding, excessive target count, or
+/// commitment mismatch.
 pub fn unwrap_document_dek_from_targets(
     document_id: &str,
     content_key_epoch: u32,
@@ -311,6 +315,12 @@ pub fn unwrap_document_dek_from_targets(
     let Some(targets) = targets else {
         return Ok(None);
     };
+    if targets.len() > MAX_DOCUMENT_DEK_TARGETS_PER_EPOCH {
+        return Err(SyncError::Protocol(format!(
+            "document DEK epoch target count ({}) exceeds {MAX_DOCUMENT_DEK_TARGETS_PER_EPOCH}",
+            targets.len()
+        )));
+    }
     for target in targets {
         let (Some(container_id), Some(epoch_id), Some(wrapped_b64)) = (
             target.get("containerId").and_then(Value::as_str),
