@@ -1,6 +1,6 @@
 import "./ContactMedications.css";
 import { MEDICATION_DOCUMENT_KIND } from "@tearleads/app-domain/document-types/medication/medicationDocumentDefinition";
-import { useCallback, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import {
   MiniAppButton,
   MiniAppStatus,
@@ -24,6 +24,7 @@ export function ContactMedications({
   "containerId" | "documentQueries" | "onOpenDocument" | "revision"
 >) {
   const [offset, setOffset] = useState(0);
+  const identity = useMemo(() => ({}), [containerId, documentQueries, offset]);
   const load = useCallback(() => {
     void revision;
     return documentQueries.listContainerDocumentSidebarWindow({
@@ -33,7 +34,9 @@ export function ContactMedications({
       limit: PAGE_SIZE,
     });
   }, [containerId, documentQueries, offset, revision]);
-  const page = useContainerViewResource(load);
+  const page = useContainerViewResource(load, identity);
+  const data =
+    page.status === "ready" || page.status === "refreshing" ? page.value : null;
 
   return (
     <section aria-label="Medications" className="contact-medications">
@@ -44,14 +47,14 @@ export function ContactMedications({
       {page.status === "failed" ? (
         <MiniAppStatus tone="error">{page.error}</MiniAppStatus>
       ) : null}
-      {page.status === "ready" ? (
+      {data !== null ? (
         <>
-          {page.value.totalCount === 0 ? (
+          {data.totalCount === 0 ? (
             <MiniAppStatus>No medications in this container.</MiniAppStatus>
           ) : null}
-          {page.value.rows.length > 0 ? (
+          {data.rows.length > 0 ? (
             <ul>
-              {page.value.rows.map((medication) => (
+              {data.rows.map((medication) => (
                 <li key={medication.localId}>
                   <MiniAppButton
                     onClick={() =>
@@ -66,7 +69,7 @@ export function ContactMedications({
           ) : null}
           {/* Past the first page the way back stays, even when records
               removed since leave this page empty. */}
-          {offset > 0 || page.value.totalCount > PAGE_SIZE ? (
+          {offset > 0 || data.totalCount > PAGE_SIZE ? (
             <nav aria-label="Medication pages">
               <MiniAppButton
                 disabled={offset === 0}
@@ -74,9 +77,9 @@ export function ContactMedications({
               >
                 Previous medications
               </MiniAppButton>
-              <span>{page.value.totalCount} medications</span>
+              <span>{data.totalCount} medications</span>
               <MiniAppButton
-                disabled={offset + PAGE_SIZE >= page.value.totalCount}
+                disabled={offset + PAGE_SIZE >= data.totalCount}
                 onClick={() => setOffset(offset + PAGE_SIZE)}
               >
                 Next medications

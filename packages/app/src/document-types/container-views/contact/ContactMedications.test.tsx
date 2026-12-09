@@ -3,7 +3,13 @@ import {
   type ContainerDocumentQueries,
   syncedContainerDocumentObjectSyncState,
 } from "@tearleads/client-sdk";
-import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  waitFor,
+} from "@testing-library/react";
 import { ContactMedications } from "./ContactMedications";
 
 afterEach(cleanup);
@@ -144,5 +150,88 @@ test("a page emptied by removed records keeps its way back", async () => {
   fireEvent.click(previous);
   expect(
     await view.findByRole("button", { name: "Medication 0" }),
+  ).toBeTruthy();
+});
+
+test("sync revision refresh keeps medications mounted without flashing loading", async () => {
+  const pending = Promise.withResolvers<{
+    rows: Array<{
+      containerId: string;
+      documentId: string;
+      documentKind: string;
+      localId: string;
+      syncState: typeof syncedContainerDocumentObjectSyncState;
+      title: string;
+      updatedAt: null;
+    }>;
+    totalCount: number;
+  }>();
+  let calls = 0;
+  const queries = {
+    listContainerDocumentSidebarWindow: () => {
+      calls += 1;
+      if (calls === 1) {
+        return Promise.resolve({
+          rows: [
+            {
+              containerId: "person",
+              documentId: "remote-med-1",
+              documentKind: "medication",
+              localId: "med-1",
+              syncState: syncedContainerDocumentObjectSyncState,
+              title: "Lisinopril 10 mg",
+              updatedAt: null,
+            },
+          ],
+          totalCount: 1,
+        });
+      }
+      return pending.promise;
+    },
+  } as unknown as ContainerDocumentQueries;
+
+  const view = render(
+    <ContactMedications
+      containerId="person"
+      documentQueries={queries}
+      onOpenDocument={() => undefined}
+      revision={0}
+    />,
+  );
+  const button = await view.findByRole("button", { name: "Lisinopril 10 mg" });
+  button.focus();
+
+  view.rerender(
+    <ContactMedications
+      containerId="person"
+      documentQueries={queries}
+      onOpenDocument={() => undefined}
+      revision={1}
+    />,
+  );
+  await waitFor(() => expect(calls).toBe(2));
+
+  expect(view.queryByText("Loading medications…")).toBeNull();
+  expect(view.getByRole("button", { name: "Lisinopril 10 mg" })).toBe(button);
+  expect(document.activeElement).toBe(button);
+
+  await act(async () =>
+    pending.resolve({
+      rows: [
+        {
+          containerId: "person",
+          documentId: "remote-med-1",
+          documentKind: "medication",
+          localId: "med-1",
+          syncState: syncedContainerDocumentObjectSyncState,
+          title: "Lisinopril 20 mg",
+          updatedAt: null,
+        },
+      ],
+      totalCount: 1,
+    }),
+  );
+  expect(
+    await view.findByRole("button", { name: "Lisinopril 20 mg" }),
   ).toBeTruthy();
 });

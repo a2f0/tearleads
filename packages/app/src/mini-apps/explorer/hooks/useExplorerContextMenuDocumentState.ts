@@ -55,7 +55,21 @@ function useMenuPlacement(
   const stableAccessibleIds = useStableOrganizationIds(
     accessibleOrganizationIds,
   );
+  const targetLocalId = target?.kind === "document" ? target.localId : null;
+  const targetContainerId =
+    target?.kind === "document" ? target.containerId : null;
+  const identity = useMemo(
+    () => ({}),
+    [
+      queries,
+      targetLocalId,
+      targetContainerId,
+      currentOrganizationId,
+      stableAccessibleIds,
+    ],
+  );
   const load = useCallback(async (): Promise<LoadedMenuPlacement | null> => {
+    void revision;
     if (target?.kind !== "document") return null;
     const summary = await queries.loadDocumentSummary(target.localId, {
       requireHydrated: true,
@@ -78,8 +92,8 @@ function useMenuPlacement(
       summary: placement,
     };
   }, [queries, target, currentOrganizationId, stableAccessibleIds, revision]);
-  const resource = useContainerViewResource(load);
-  return resource.status === "ready"
+  const resource = useContainerViewResource(load, identity);
+  return resource.status === "ready" || resource.status === "refreshing"
     ? (resource.value ?? undefined)
     : undefined;
 }

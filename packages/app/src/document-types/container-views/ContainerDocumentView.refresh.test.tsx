@@ -149,3 +149,43 @@ test.each(["primary", "account", "container", "access", "failed"])(
     }
   },
 );
+
+test("unavailable primary notice stays visible across sync revision refreshes", async () => {
+  const p = setup();
+  const pending = Promise.withResolvers<DocumentSummary | null>();
+  const load = mock(async () => null as DocumentSummary | null);
+  p.documentQueries.loadContainerDocumentSummary = load;
+  const view = render(
+    <ContainerDocumentView {...p}>Contents</ContainerDocumentView>,
+  );
+
+  await waitFor(() =>
+    expect(
+      view.queryByText(
+        "Primary document is unavailable on this device. Showing contents.",
+      ),
+    ).not.toBeNull(),
+  );
+
+  load.mockImplementation(() => pending.promise);
+  view.rerender(
+    <ContainerDocumentView {...p} revision={1}>
+      Contents
+    </ContainerDocumentView>,
+  );
+  await waitFor(() => expect(load).toHaveBeenCalledTimes(2));
+
+  // Notice stays mounted while the refresh is in flight rather than blinking out.
+  expect(
+    view.queryByText(
+      "Primary document is unavailable on this device. Showing contents.",
+    ),
+  ).not.toBeNull();
+
+  await act(async () => pending.resolve(null));
+  expect(
+    view.queryByText(
+      "Primary document is unavailable on this device. Showing contents.",
+    ),
+  ).not.toBeNull();
+});
