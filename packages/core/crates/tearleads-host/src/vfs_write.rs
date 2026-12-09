@@ -1,16 +1,21 @@
-//! Virtual Filesystem write mutations (`vfs_write_note`, `vfs_mkdir`) and
-//! safe read-only tree export (`vfs_export_tree`) over `StoragePort` +
+//! Virtual Filesystem in-place note update (`vfs_update_note`) and safe
+//! read-only tree export (`vfs_export_tree`) over `StoragePort` +
 //! `BlobStorePort` + `tearleads-engine`.
+//!
+//! Container creation and new document creation in Tearleads require signed
+//! server-side access manifests (`container.create` / `POST /documents`). This
+//! module therefore only permits in-place edits of existing, server-bound
+//! (`document_id: Some(...)`) writable Markdown notes, queuing real Loro
+//! updates with [`PartialVersionRange`] ready for `SyncEngine` push.
 
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::Path;
 
-use tearleads_client::ports::{RngPort, StoragePort};
-use tearleads_client::repos::containers::{ContainerRecord, get_container, upsert_container};
+use tearleads_client::ports::StoragePort;
+use tearleads_client::repos::containers::ContainerRecord;
 use tearleads_client::repos::documents::{
-    DocumentRecord, DocumentSyncFailure, get_document, replace_document_container_links,
-    upsert_document,
+    DocumentRecord, get_document, replace_document_container_links, upsert_document,
 };
 use tearleads_client::repos::history::{
     DocumentHistoryUpdate, HistoryUpdateState, PartialVersionRange, append_history_updates,
@@ -19,16 +24,13 @@ use tearleads_client::repos::run_in_savepoint;
 use tearleads_engine::blobs::BlobStorePort;
 use tearleads_engine::crdt::document_shape::set_document_text;
 use tearleads_engine::crdt::{
-    create_document_with_peer_id, encode_base64, encode_version_vector, export_updates_since,
-    get_import_blob_metadata,
+    encode_base64, encode_version_vector, export_updates_since, get_import_blob_metadata,
 };
 use tearleads_engine::materializer::{
     DocumentMaterializationInput, materialize_document_projections,
 };
-use tearleads_engine::sync::hex_lower;
 use tearleads_engine::sync::tail_settlement::reconstruct_document_from_storage;
 
-use crate::clock_rng::NativeRng;
 use crate::disk_paths::ensure_export_directory;
 use crate::error::HostError;
 use crate::vfs::{
@@ -36,11 +38,13 @@ use crate::vfs::{
     resolve_container_by_path, sanitize_vfs_name, vfs_read_file, vfs_readdir,
 };
 
-/// Result of creating or updating a note via [`vfs_write_note`].
+/// Result of updating an existing server-bound note via [`vfs_update_note`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VfsWriteOutcome {
     /// Local document ID in SQLite (`documents.local_id`).
     pub local_id: String,
+    /// Server document ID (`documents.document_id`) used by `SyncEngine` push.
+    pub document_id: String,
     /// Materialized virtual filename (`*.md`) matching [`crate::vfs::vfs_readdir`].
     pub file_name: String,
     /// Projected document title materialized into `document_projection`.
@@ -49,8 +53,6 @@ pub struct VfsWriteOutcome {
     pub queued_update_id: String,
     /// Plaintext byte length written.
     pub byte_length: usize,
-    /// `true` if a new local document was created, `false` if updated in place.
-    pub created: bool,
 }
 
 fn validate_single_name(raw: &str, label: &str) -> Result<String, HostError> {
@@ -68,31 +70,31 @@ fn validate_single_name(raw: &str, label: &str) -> Result<String, HostError> {
     Ok(trimmed.to_owned())
 }
 
-/// Creates or updates a Markdown note inside container `folder_path`, recording
-/// a real Loro CRDT update with [`PartialVersionRange`] in
-/// `document_history_updates` and materializing SQLite + FTS5 projections
-/// atomically inside one SQLite savepoint.
+/// Updates an existing, server-bound writable Markdown note inside container
+/// `folder_path`, recording a real incremental Loro CRDT update with
+/// [`PartialVersionRange`] in `document_history_updates` and materializing
+/// SQLite + FTS5 projections atomically inside one SQLite savepoint.
 ///
 /// Target resolution uses the exact same [`list_container_children`] naming
 /// rules as [`crate::vfs::vfs_readdir`], so both plain filenames and
-/// disambiguated sibling filenames (e.g. `Notes (local-aa).md`) update the
-/// exact targeted document without ambiguity. Because a note's virtual
-/// filename is derived from its materialized first-line title, writing a new
-/// note whose first line differs from `file_name` materializes under the
-/// title-derived name returned in [`VfsWriteOutcome::file_name`]; callers that
-/// subsequently edit the note should address it by `outcome.file_name`.
+/// disambiguated sibling filenames (e.g. `Same Title (local-aa).md`) update
+/// the exact targeted note. Because a note's virtual filename is derived from
+/// its materialized first-line title, changing the first line updates
+/// [`VfsWriteOutcome::file_name`] accordingly.
 ///
-/// **Peer ID requirement:** `peer_id` must be non-zero and globally unique to
-/// this device/writer (for example derived via
-/// `tearleads_engine::crdt::derive_peer_id` from `(device_id, peer_salt)`),
-/// because reusing a Loro peer ID across concurrent writers corrupts CRDT
-/// operation IDs. `update_id` must be non-empty and unique per queued update.
+/// **Sync & peer-ID requirements:**
+/// - Only existing notes already bound to a server `document_id` may be edited
+///   through the VFS; creating brand-new documents or folders requires signed
+///   server creation through `SyncEngine`.
+/// - `peer_id` must be non-zero and globally unique to this device writer
+///   (e.g. derived via `tearleads_engine::crdt::derive_peer_id`).
+/// - `update_id` must be non-empty and unique per queued update.
 ///
 /// # Errors
-/// Returns [`HostError::Vfs`] if `folder_path` or the target document is
-/// read-only, if the target path names a directory or non-note document, or if
-/// `peer_id == 0` / `update_id` is empty.
-pub fn vfs_write_note<S: StoragePort + ?Sized>(
+/// Returns [`HostError::Vfs`] if the note does not exist, lacks a server
+/// `document_id`, is not a `note`, is read-only (at either container or
+/// document level), or if `peer_id == 0` / `update_id` is empty.
+pub fn vfs_update_note<S: StoragePort + ?Sized>(
     storage: &mut S,
     folder_path: &str,
     file_name: &str,
@@ -123,27 +125,19 @@ pub fn vfs_write_note<S: StoragePort + ?Sized>(
         )));
     }
 
-    let (local_id, existing_doc, created) =
-        resolve_note_write_target(storage, &container, &clean_name, &normalized_file)?;
+    let (local_id, server_doc_id, mut existing_doc) =
+        resolve_existing_server_note(storage, &container, &clean_name, &normalized_file)?;
 
-    let doc = if created {
-        create_document_with_peer_id(peer_id)?
-    } else {
-        reconstruct_document_from_storage(storage, "documents", &local_id, peer_id)?.doc
-    };
+    let doc = reconstruct_document_from_storage(storage, "documents", &local_id, peer_id)?.doc;
     let before_vv = encode_version_vector(&doc);
     set_document_text(&doc, content_utf8)?;
-    let delta_bytes = export_updates_since(&doc, if created { None } else { Some(&before_vv) })?;
+    let delta_bytes = export_updates_since(&doc, Some(&before_vv))?;
     let meta = get_import_blob_metadata(&delta_bytes)?;
     let snapshot_end_version = encode_version_vector(&doc);
 
-    let next_doc_row = build_updated_document_row(
-        existing_doc,
-        &local_id,
-        &container.effective_access_level,
-        &snapshot_end_version,
-        now_iso,
-    );
+    snapshot_end_version.clone_into(&mut existing_doc.snapshot_end_version);
+    now_iso.clone_into(&mut existing_doc.updated_at);
+
     let history_row = DocumentHistoryUpdate {
         id: format!("local:{update_id}"),
         app_kind: "documents".to_owned(),
@@ -160,18 +154,16 @@ pub fn vfs_write_note<S: StoragePort + ?Sized>(
         },
     };
 
-    let summary = run_in_savepoint(storage, "vfs_write_note", |tx| {
-        let _ = upsert_document(tx, &next_doc_row)?;
+    let summary = run_in_savepoint(storage, "vfs_update_note", |tx| {
+        let _ = upsert_document(tx, &existing_doc)?;
         append_history_updates(tx, &[history_row])?;
-        if let Some(ref server_doc_id) = next_doc_row.document_id {
-            replace_document_container_links(tx, server_doc_id, &[container.id.as_str()], now_iso)?;
-        }
+        replace_document_container_links(tx, &server_doc_id, &[container.id.as_str()], now_iso)?;
         materialize_document_projections(
             tx,
             &doc,
             &DocumentMaterializationInput {
                 local_id: &local_id,
-                document_id: next_doc_row.document_id.as_deref(),
+                document_id: Some(&server_doc_id),
                 container_id: Some(&container.id),
                 organization_id: Some(&container.organization_id),
                 icon: None,
@@ -180,8 +172,6 @@ pub fn vfs_write_note<S: StoragePort + ?Sized>(
         )
     })?;
 
-    // Resolve the actual VFS filename materialized by `list_container_children`
-    // (including any sibling disambiguation suffix).
     let materialized_file = list_container_children(storage, &container)?
         .into_iter()
         .find_map(|(name, child)| match child {
@@ -192,20 +182,20 @@ pub fn vfs_write_note<S: StoragePort + ?Sized>(
 
     Ok(VfsWriteOutcome {
         local_id,
+        document_id: server_doc_id,
         file_name: materialized_file,
         title: summary.title,
         queued_update_id: update_id.to_owned(),
         byte_length: content_utf8.len(),
-        created,
     })
 }
 
-fn resolve_note_write_target<S: StoragePort + ?Sized>(
+fn resolve_existing_server_note<S: StoragePort + ?Sized>(
     storage: &mut S,
     container: &ContainerRecord,
     clean_name: &str,
     normalized_file: &str,
-) -> Result<(String, Option<DocumentRecord>, bool), HostError> {
+) -> Result<(String, String, DocumentRecord), HostError> {
     let children = list_container_children(storage, container)?;
     let matched = children
         .into_iter()
@@ -221,113 +211,27 @@ fn resolve_note_write_target<S: StoragePort + ?Sized>(
                     doc.document_kind
                 )));
             }
-            let doc_row = get_document(storage, "documents", &doc.local_id)?;
-            if let Some(ref row) = doc_row
-                && !is_writable_access(&row.effective_access_level)
-            {
+            let doc_row = get_document(storage, "documents", &doc.local_id)?.ok_or_else(|| {
+                HostError::Vfs(format!("document runtime row missing for '{name}'"))
+            })?;
+            if !is_writable_access(&doc_row.effective_access_level) {
                 return Err(HostError::Vfs(format!("document '{name}' is read-only")));
             }
-            Ok((doc.local_id, doc_row, false))
+            let server_doc_id = doc_row
+                .document_id
+                .clone()
+                .filter(|id| !id.is_empty())
+                .ok_or_else(|| {
+                    HostError::Vfs(format!(
+                        "document '{name}' has no server document_id; create via SyncEngine before VFS editing"
+                    ))
+                })?;
+            Ok((doc.local_id, server_doc_id, doc_row))
         }
-        None => {
-            let mut rand_bytes = [0_u8; 16];
-            let mut rng = NativeRng;
-            rng.fill_bytes(&mut rand_bytes)?;
-            Ok((format!("vfs_note_{}", hex_lower(&rand_bytes)), None, true))
-        }
+        None => Err(HostError::Vfs(format!(
+            "note '{clean_name}' not found; creating new documents requires signed SyncEngine creation"
+        ))),
     }
-}
-
-fn build_updated_document_row(
-    existing: Option<DocumentRecord>,
-    local_id: &str,
-    effective_access_level: &str,
-    snapshot_end_version: &str,
-    now_iso: &str,
-) -> DocumentRecord {
-    match existing {
-        Some(mut row) => {
-            snapshot_end_version.clone_into(&mut row.snapshot_end_version);
-            now_iso.clone_into(&mut row.updated_at);
-            row
-        }
-        None => DocumentRecord {
-            app_kind: "documents".to_owned(),
-            local_id: local_id.to_owned(),
-            document_id: None,
-            access_epoch: 1,
-            access_state_hash: None,
-            effective_access_level: effective_access_level.to_owned(),
-            last_commit_lsn: None,
-            pending_base_version: None,
-            pull_continuation: None,
-            peer_salt: None,
-            committed_version: None,
-            recovery_generation: 0,
-            recovery_document_id: None,
-            snapshot_end_version: snapshot_end_version.to_owned(),
-            restored_from_backup: false,
-            sync_failure: DocumentSyncFailure::None,
-            updated_at: now_iso.to_owned(),
-        },
-    }
-}
-
-/// Creates a local child folder container under `parent_path`.
-///
-/// # Errors
-/// Returns [`HostError::Vfs`] if `parent_path` is read-only or a sibling with
-/// the same name exists, or [`HostError::Repo`] on SQLite failure.
-pub fn vfs_mkdir<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    parent_path: &str,
-    name: &str,
-    new_container_id: &str,
-    now_iso: &str,
-) -> Result<ContainerRecord, HostError> {
-    if new_container_id.trim().is_empty() {
-        return Err(HostError::Vfs(
-            "new_container_id must be non-empty".to_owned(),
-        ));
-    }
-    if get_container(storage, new_container_id)?.is_some() {
-        return Err(HostError::Vfs(format!(
-            "container id '{new_container_id}' already exists"
-        )));
-    }
-    let clean_name = validate_single_name(name, "directory")?;
-    let parent = resolve_container_by_path(storage, parent_path)?;
-    if !is_writable_access(&parent.effective_access_level) {
-        return Err(HostError::Vfs(format!(
-            "parent container '{parent_path}' is read-only"
-        )));
-    }
-    let siblings = list_container_children(storage, &parent)?;
-    if siblings
-        .iter()
-        .any(|(existing, _)| existing.eq_ignore_ascii_case(&clean_name))
-    {
-        return Err(HostError::Vfs(format!(
-            "entry '{clean_name}' already exists under '{parent_path}'"
-        )));
-    }
-    let record = ContainerRecord {
-        id: new_container_id.to_owned(),
-        organization_id: parent.organization_id,
-        parent_id: Some(parent.id),
-        metadata_document_id: None,
-        system_slot: None,
-        display_name: Some(clean_name),
-        icon: None,
-        effective_access_level: parent.effective_access_level,
-        root_lane_member: false,
-        local_created_at: now_iso.to_owned(),
-        local_updated_at: now_iso.to_owned(),
-        server_created_at: None,
-        server_updated_at: None,
-    };
-    upsert_container(storage, &record)?;
-    Ok(record)
 }
 
 /// Statistics returned by [`vfs_export_tree`].

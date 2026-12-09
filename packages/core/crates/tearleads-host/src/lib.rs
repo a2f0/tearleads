@@ -1,4 +1,4 @@
-//! Reusable native Rust host runtime for Tearleads CLI, desktop, mobile, and
+//! Reusable native Rust host runtime for Tearleads CLI, desktop, and
 //! FUSE / `FileProvider` virtual-filesystem hosts.
 //!
 //! Provides production implementations of `tearleads-client` I/O ports
@@ -6,8 +6,9 @@
 //! OS Keychain / Linux Secret Service multi-identity credential management
 //! (`OsKeychain`, `MemoryKeychain`, `RecoveryKeyStore`), HKDF-derived local
 //! `SQLite3MultipleCiphers` + encrypted HMAC-named disk blob stores
-//! (`NativeAccountStore`, `DiskBlobStore`), and a mountable virtual filesystem
-//! seam (`vfs`, `vfs_write`).
+//! (`NativeAccountStore`, `DiskBlobStore`, `StoreLock`), and a mountable
+//! virtual filesystem seam (`vfs` read projection, `vfs_write` sync-ready
+//! in-place note updates and safe tree export).
 
 /// Persistent and ephemeral encrypted SQLite + blob store composition.
 pub mod account_store;
@@ -32,10 +33,10 @@ pub mod store_lock;
 mod store_lock_sys;
 /// Deployment targets, API origin validation, and signing fingerprint checks.
 pub mod targets;
-/// Mountable read-only Virtual Filesystem projection over SQLite + blobs + Loro.
+/// Mountable Virtual Filesystem read projection over SQLite + blobs + Loro.
 pub mod vfs;
 mod vfs_render;
-/// Virtual Filesystem write mutations (`vfs_write_note`, `vfs_mkdir`) and tree export.
+/// Virtual Filesystem sync-ready in-place note updates (`vfs_update_note`) and tree export.
 pub mod vfs_write;
 /// Native WebSocket transport port (`tungstenite` + OS-native TLS + non-blocking poll).
 pub mod ws_port;

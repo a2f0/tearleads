@@ -3,7 +3,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use tearleads_client::repos::attachments::{
     AttachmentBlobProjectionRecord, upsert_attachment_blob_projection,
 };
-use tearleads_client::repos::documents::{DocumentRecord, DocumentSyncFailure, upsert_document};
+use tearleads_client::repos::documents::{
+    DocumentRecord, DocumentSyncFailure, list_document_container_links, upsert_document,
+};
 use tearleads_client::repos::history::{HistoryUpdateState, list_queued_history_updates};
 use tearleads_engine::blobs::BlobStorePort;
 use tearleads_engine::crdt::document_shape::DocumentAttachment;
@@ -12,35 +14,52 @@ use crate::account_store::NativeAccountStore;
 use crate::targets::TargetName;
 use crate::vfs::{vfs_read_file, vfs_readdir, vfs_stat};
 use crate::vfs_tests::{FP, NOW, seed_container, seed_structured_doc};
-use crate::vfs_write::{vfs_mkdir, vfs_write_note};
+use crate::vfs_write::vfs_update_note;
 
 #[test]
-fn vfs_write_note_and_mkdir_queue_loro_updates_and_enforce_readonly()
+fn vfs_update_note_queues_sync_ready_updates_and_enforces_allowlist()
 -> Result<(), Box<dyn std::error::Error>> {
     let mut acct =
         NativeAccountStore::open_ephemeral(TargetName::Development, FP, 1_700_000_000_000)?;
     seed_container(&mut acct, "ctr-work", None, "Work", "write")?;
     seed_container(&mut acct, "ctr-ro", None, "ReadOnly", "read")?;
-
-    let sub = vfs_mkdir(acct.db_mut(), "/Work", "Journal", "ctr-journal", NOW)?;
-    assert_eq!(sub.parent_id.as_deref(), Some("ctr-work"));
-    assert!(vfs_mkdir(acct.db_mut(), "/Work", "Journal", "ctr-journal-2", NOW).is_err());
-    assert!(vfs_mkdir(acct.db_mut(), "/ReadOnly", "Nope", "ctr-nope", NOW).is_err());
-
-    let created = vfs_write_note(
-        acct.db_mut(),
-        "/Work/Journal",
-        "Daily Log",
+    let empty_fields = BTreeMap::new();
+    seed_structured_doc(
+        &mut acct,
+        "doc-log-1",
+        "ctr-work",
+        "note",
         "Daily Log\n\nFirst entry.",
+        &empty_fields,
+        &[],
+    )?;
+    seed_structured_doc(
+        &mut acct,
+        "doc-ro-1",
+        "ctr-ro",
+        "note",
+        "ReadOnly Note\n\nLocked.",
+        &empty_fields,
+        &[],
+    )?;
+
+    // In-place update on an existing server-bound note queues a Loro delta with
+    // PartialVersionRange and updates document_container_projection + projections.
+    let updated = vfs_update_note(
+        acct.db_mut(),
+        "/Work",
+        "Daily Log.md",
+        "Daily Log\n\nSecond entry.",
         77,
         "upd-1",
-        NOW,
+        "2026-04-01T12:05:00.000Z",
     )?;
-    assert!(created.created);
-    assert_eq!(created.file_name, "Daily Log.md");
-    assert_eq!(created.title, "Daily Log");
+    assert_eq!(updated.local_id, "doc-log-1");
+    assert_eq!(updated.document_id, "srv-doc-log-1");
+    assert_eq!(updated.file_name, "Daily Log.md");
+    assert_eq!(updated.title, "Daily Log");
 
-    let queued = list_queued_history_updates(acct.db_mut(), "documents", &created.local_id)?;
+    let queued = list_queued_history_updates(acct.db_mut(), "documents", "doc-log-1")?;
     assert_eq!(queued.len(), 1);
     assert!(matches!(
         queued.first().map(|u| &u.state),
@@ -50,50 +69,45 @@ fn vfs_write_note_and_mkdir_queue_loro_updates_and_enforce_readonly()
             ..
         }) if update_id == "upd-1"
     ));
-
-    let updated = vfs_write_note(
-        acct.db_mut(),
-        "/Work/Journal",
-        "Daily Log.md",
-        "Daily Log\n\nSecond entry.",
-        77,
-        "upd-2",
-        "2026-04-01T12:05:00.000Z",
-    )?;
-    assert!(!updated.created);
-    assert_eq!(updated.local_id, created.local_id);
+    assert_eq!(
+        list_document_container_links(acct.db_mut(), "srv-doc-log-1")?,
+        vec!["ctr-work".to_owned()]
+    );
 
     let (db, blobs) = acct.split_mut();
     assert_eq!(
-        String::from_utf8(vfs_read_file(db, blobs, "/Work/Journal/Daily Log.md")?)?,
+        String::from_utf8(vfs_read_file(db, blobs, "/Work/Daily Log.md")?)?,
         "Daily Log\n\nSecond entry."
     );
-    assert!(vfs_write_note(db, "/ReadOnly", "Blocked.md", "nope", 77, "upd-3", NOW).is_err());
-    assert!(vfs_write_note(db, "/Work/Journal", "ZeroPeer.md", "nope", 0, "upd-4", NOW).is_err());
+
+    // Non-existent notes, zero peer_id, and read-only containers fail closed.
+    assert!(vfs_update_note(db, "/Work", "Missing.md", "nope", 77, "u-miss", NOW).is_err());
+    assert!(vfs_update_note(db, "/ReadOnly", "ReadOnly Note.md", "nope", 77, "u-ro", NOW).is_err());
+    assert!(vfs_update_note(db, "/Work", "Daily Log.md", "nope", 0, "u-zero", NOW).is_err());
 
     // Fail-closed allowlist: unknown/empty/"none" access levels must NOT be writable.
-    seed_container(&mut acct, "ctr-none", None, "NoAccess", "none")?;
-    seed_container(&mut acct, "ctr-empty", None, "EmptyAccess", "")?;
-    seed_container(&mut acct, "ctr-viewer", None, "Viewer", "viewer")?;
-    for path in ["/NoAccess", "/EmptyAccess", "/Viewer"] {
-        assert!(!vfs_stat(acct.db_mut(), path)?.writable);
-        assert!(vfs_mkdir(acct.db_mut(), path, "Sub", "ctr-sub-bad", NOW).is_err());
-        assert!(vfs_write_note(acct.db_mut(), path, "a.md", "body", 77, "u-bad", NOW).is_err());
+    for (id, name, level) in [
+        ("ctr-none", "NoAccess", "none"),
+        ("ctr-empty", "EmptyAccess", ""),
+        ("ctr-viewer", "Viewer", "viewer"),
+    ] {
+        seed_container(&mut acct, id, None, name, level)?;
+        seed_structured_doc(
+            &mut acct,
+            &format!("doc-{id}"),
+            id,
+            "note",
+            "Note\nBody",
+            &empty_fields,
+            &[],
+        )?;
+        let dir_path = format!("/{name}");
+        assert!(!vfs_stat(acct.db_mut(), &dir_path)?.writable);
+        assert!(!vfs_stat(acct.db_mut(), &format!("{dir_path}/Note.md"))?.writable);
+        assert!(
+            vfs_update_note(acct.db_mut(), &dir_path, "Note.md", "x", 77, "u-bad", NOW).is_err()
+        );
     }
-
-    // vfs_mkdir refuses colliding existing container IDs and case-insensitive sibling collisions.
-    assert!(vfs_mkdir(acct.db_mut(), "/Work", "Other", "ctr-journal", NOW).is_err());
-    assert!(vfs_mkdir(acct.db_mut(), "/Work", "journal", "ctr-journal-lower", NOW).is_err());
-    assert!(
-        vfs_mkdir(
-            acct.db_mut(),
-            "/Work/Journal",
-            "daily log.md",
-            "ctr-doc-clash",
-            NOW
-        )
-        .is_err()
-    );
     Ok(())
 }
 
@@ -131,7 +145,7 @@ fn vfs_disambiguates_duplicate_siblings_and_updates_exact_target()
         vec!["Same Title (local-aa).md", "Same Title (local-bb).md"]
     );
 
-    let upd = vfs_write_note(
+    let upd = vfs_update_note(
         db,
         "/Dup",
         "Same Title (local-aa).md",
@@ -140,8 +154,8 @@ fn vfs_disambiguates_duplicate_siblings_and_updates_exact_target()
         "upd-dup-a",
         "2026-04-01T12:10:00.000Z",
     )?;
-    assert!(!upd.created);
     assert_eq!(upd.local_id, "local-aaa");
+    assert_eq!(upd.document_id, "srv-local-aaa");
     assert_eq!(
         String::from_utf8(vfs_read_file(db, blobs, "/Dup/Same Title (local-aa).md")?)?,
         "Same Title\nUpdated Body A"
@@ -153,13 +167,43 @@ fn vfs_disambiguates_duplicate_siblings_and_updates_exact_target()
     Ok(())
 }
 
+fn overwrite_doc_meta(
+    db: &mut tearleads_sqlite::NativeSqliteConnection,
+    local_id: &str,
+    document_id: Option<&str>,
+    access_level: &str,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let _ = upsert_document(
+        db,
+        &DocumentRecord {
+            app_kind: "documents".to_owned(),
+            local_id: local_id.to_owned(),
+            document_id: document_id.map(str::to_owned),
+            access_epoch: 1,
+            access_state_hash: None,
+            effective_access_level: access_level.to_owned(),
+            last_commit_lsn: None,
+            pending_base_version: None,
+            pull_continuation: None,
+            peer_salt: None,
+            committed_version: None,
+            recovery_generation: 0,
+            recovery_document_id: None,
+            snapshot_end_version: String::new(),
+            restored_from_backup: false,
+            sync_failure: DocumentSyncFailure::None,
+            updated_at: "2026-04-01T12:15:00.000Z".to_owned(),
+        },
+    )?;
+    Ok(())
+}
+
 #[test]
-fn vfs_write_note_handles_mismatched_title_readonly_doc_and_attachment_dir_collision()
+fn vfs_update_note_refuses_unbound_readonly_doc_and_disambiguates_attachments_collision()
 -> Result<(), Box<dyn std::error::Error>> {
     let mut acct =
         NativeAccountStore::open_ephemeral(TargetName::Development, FP, 1_700_000_000_000)?;
     seed_container(&mut acct, "ctr-dup", None, "Dup", "admin")?;
-    // Child folder deliberately named identically to a document's generated `.attachments` dir.
     seed_container(
         &mut acct,
         "ctr-collide",
@@ -185,6 +229,15 @@ fn vfs_write_note_handles_mismatched_title_readonly_doc_and_attachment_dir_colli
         &empty_fields,
         &[att],
     )?;
+    seed_structured_doc(
+        &mut acct,
+        "local-unbound",
+        "ctr-dup",
+        "note",
+        "Unbound Note\nBody",
+        &empty_fields,
+        &[],
+    )?;
     acct.blobs_mut().write_blob("blob-pic", b"IMG")?;
     upsert_attachment_blob_projection(
         acct.db_mut(),
@@ -202,59 +255,18 @@ fn vfs_write_note_handles_mismatched_title_readonly_doc_and_attachment_dir_colli
     )?;
 
     let (db, _) = acct.split_mut();
-    // Unified container namespace disambiguates the colliding child folder vs attachments dir.
     let entries = vfs_readdir(db, "/Dup")?;
     let unique_names: BTreeSet<&str> = entries.iter().map(|e| e.name.as_str()).collect();
     assert_eq!(unique_names.len(), entries.len());
 
-    // Filename differing from first-line title materializes under title and updates cleanly.
-    let diff = vfs_write_note(
-        db,
-        "/Dup",
-        "draft.md",
-        "Actual Title\nBody 1",
-        88,
-        "u1",
-        NOW,
-    )?;
-    assert!(diff.created);
-    assert_eq!(diff.file_name, "Actual Title.md");
-    let diff2 = vfs_write_note(
-        db,
-        "/Dup",
-        &diff.file_name,
-        "Actual Title\nBody 2",
-        88,
-        "u2",
-        "2026-04-01T12:12:00.000Z",
-    )?;
-    assert!(!diff2.created);
-    assert_eq!(diff2.local_id, diff.local_id);
+    // Document lacking a server `document_id` must NOT be writable via VFS.
+    overwrite_doc_meta(db, "local-unbound", None, "admin")?;
+    assert!(!vfs_stat(db, "/Dup/Unbound Note.md")?.writable);
+    assert!(vfs_update_note(db, "/Dup", "Unbound Note.md", "Blocked", 88, "u-unb", NOW).is_err());
 
     // Read-only document inside a writable container cannot be overwritten.
-    let _ = upsert_document(
-        db,
-        &DocumentRecord {
-            app_kind: "documents".to_owned(),
-            local_id: "local-ro".to_owned(),
-            document_id: Some("srv-local-ro".to_owned()),
-            access_epoch: 1,
-            access_state_hash: None,
-            effective_access_level: "read".to_owned(),
-            last_commit_lsn: None,
-            pending_base_version: None,
-            pull_continuation: None,
-            peer_salt: None,
-            committed_version: None,
-            recovery_generation: 0,
-            recovery_document_id: None,
-            snapshot_end_version: String::new(),
-            restored_from_backup: false,
-            sync_failure: DocumentSyncFailure::None,
-            updated_at: "2026-04-01T12:15:00.000Z".to_owned(),
-        },
-    )?;
+    overwrite_doc_meta(db, "local-ro", Some("srv-local-ro"), "read")?;
     assert!(!vfs_stat(db, "/Dup/Locked Note.md")?.writable);
-    assert!(vfs_write_note(db, "/Dup", "Locked Note.md", "Blocked", 88, "u3", NOW).is_err());
+    assert!(vfs_update_note(db, "/Dup", "Locked Note.md", "Blocked", 88, "u3", NOW).is_err());
     Ok(())
 }

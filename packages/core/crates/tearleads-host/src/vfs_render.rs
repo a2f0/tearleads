@@ -261,8 +261,11 @@ pub(crate) fn attr_for_node<S: StoragePort + ?Sized>(
             doc,
         } => {
             let bytes = render_document_bytes(storage, doc)?;
-            let doc_writable = get_document(storage, "documents", &doc.local_id)?
-                .is_none_or(|row| is_writable_access(&row.effective_access_level));
+            let doc_writable =
+                get_document(storage, "documents", &doc.local_id)?.is_some_and(|row| {
+                    row.document_id.as_deref().is_some_and(|id| !id.is_empty())
+                        && is_writable_access(&row.effective_access_level)
+                });
             let writable = *parent_writable && doc_writable && doc.document_kind == "note";
             Ok(VfsAttr {
                 inode: derive_vfs_inode("document", &doc.local_id),

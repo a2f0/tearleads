@@ -299,6 +299,9 @@ impl WebSocketPort for NativeWebSocketPort {
             // On non-blocking sockets, tungstenite queues the frame before
             // flushing; keep the connection open and drain on subsequent polls.
             Err(tungstenite::Error::Io(err)) if err.kind() == ErrorKind::WouldBlock => Ok(()),
+            Err(tungstenite::Error::WriteBufferFull(_)) => Err(PortError::Busy(
+                "WebSocket write buffer full; retry after flush".to_owned(),
+            )),
             Err(err) => {
                 self.connection = None;
                 Err(PortError::Io(format!("WebSocket send failed: {err}")))

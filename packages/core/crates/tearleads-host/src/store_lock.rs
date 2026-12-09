@@ -405,6 +405,8 @@ fn take_over_stale(
         if current.text != seen.text || !is_stale(&current, local_host, stale_after) {
             return Ok(false);
         }
+        // Matches `storageLock.ts`: even if a suspended holder resumed just before
+        // unlink, it checks `still_ours()` before every SQLite/blob write and stops.
         let _ = fs::remove_file(lock_file);
         Ok(true)
     })();

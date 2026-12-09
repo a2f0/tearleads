@@ -145,6 +145,20 @@ pub fn store_location(
     })
 }
 
+fn create_private_dir_once(directory: &Path) -> Result<bool, std::io::Error> {
+    let mut builder = fs::DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    match builder.create(directory) {
+        Ok(()) => Ok(true),
+        Err(err) if err.kind() == ErrorKind::AlreadyExists => Ok(false),
+        Err(err) => Err(err),
+    }
+}
+
 /// Ensures `directory` exists as a real directory (refusing symlinks) and has
 /// owner-only (`0700`) permissions on Unix.
 ///
@@ -152,11 +166,7 @@ pub fn store_location(
 /// Returns [`HostError::InvalidInput`] if `directory` is a symlink or file, or
 /// [`HostError::Io`] on filesystem failure.
 pub fn ensure_private_directory(directory: &Path) -> Result<(), HostError> {
-    match fs::create_dir(directory) {
-        Ok(()) => {}
-        Err(err) if err.kind() == ErrorKind::AlreadyExists => {}
-        Err(err) => return Err(HostError::Io(err)),
-    }
+    let _ = create_private_dir_once(directory)?;
     let meta = fs::symlink_metadata(directory)?;
     if meta.file_type().is_symlink() || !meta.is_dir() {
         return Err(HostError::InvalidInput(format!(
@@ -190,11 +200,7 @@ fn enforce_owner_only_dir_mode(_directory: &Path, _meta: &fs::Metadata) -> Resul
 /// Returns [`HostError::InvalidInput`] if `directory` is a symlink or file, or
 /// [`HostError::Io`] on filesystem failure.
 pub fn ensure_export_directory(directory: &Path) -> Result<(), HostError> {
-    let created = match fs::create_dir(directory) {
-        Ok(()) => true,
-        Err(err) if err.kind() == ErrorKind::AlreadyExists => false,
-        Err(err) => return Err(HostError::Io(err)),
-    };
+    let created = create_private_dir_once(directory)?;
     let meta = fs::symlink_metadata(directory)?;
     if meta.file_type().is_symlink() || !meta.is_dir() {
         return Err(HostError::InvalidInput(format!(

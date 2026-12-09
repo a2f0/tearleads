@@ -41,19 +41,26 @@ pub fn format_utc_iso_ms(ms: u64) -> String {
 }
 
 /// Howard Hinnant's civil-from-days algorithm (UTC Gregorian calendar).
-const fn civil_from_days(days_since_epoch: i64) -> (i64, u32, u32) {
-    let z = days_since_epoch + 719_468;
-    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
-    let doe = (z - era * 146_097).cast_unsigned();
+fn civil_from_days(days_since_epoch: i64) -> (i64, u32, u32) {
+    let shifted = days_since_epoch + 719_468;
+    let era = if shifted >= 0 {
+        shifted
+    } else {
+        shifted - 146_096
+    } / 146_097;
+    let doe = (shifted - era * 146_097).cast_unsigned();
     let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
-    let y = yoe.cast_signed() + era * 400;
+    let base_year = yoe.cast_signed() + era * 400;
     let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
     let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = y + if m <= 2 { 1 } else { 0 };
-    #[allow(clippy::cast_possible_truncation)]
-    (year, m as u32, d as u32)
+    let day_num = doy - (153 * mp + 2) / 5 + 1;
+    let month_num = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = base_year + i64::from(month_num <= 2);
+    (
+        year,
+        u32::try_from(month_num).unwrap_or(1),
+        u32::try_from(day_num).unwrap_or(1),
+    )
 }
 
 /// Production OS CSPRNG [`RngPort`] backed by [`getrandom::fill`].

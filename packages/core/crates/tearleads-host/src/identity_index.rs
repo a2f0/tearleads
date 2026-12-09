@@ -1,6 +1,8 @@
 //! Identity index codec, label validation, and HKDF local storage key
 //! derivation matching `packages/cli/src/{identityIndex,storage/storageKeys}.ts`.
 
+use std::collections::BTreeSet;
+
 use serde_json::{Value, json};
 use tearleads_core::hash::hkdf_sha256;
 use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
@@ -188,8 +190,23 @@ pub fn decode_identity_index(raw: &str) -> Result<TargetIdentityIndex, HostError
             HostError::InvalidInput("saved identity index missing identities".to_owned())
         })?;
     let mut identities = Vec::with_capacity(arr.len());
+    let mut seen_fps = BTreeSet::new();
+    let mut seen_labels = BTreeSet::new();
     for entry in arr {
-        identities.push(parse_identity_entry(entry)?);
+        let parsed = parse_identity_entry(entry)?;
+        if !seen_fps.insert(parsed.signing_fingerprint.clone()) {
+            return Err(HostError::InvalidInput(
+                "saved identity index contains duplicate signingFingerprint".to_owned(),
+            ));
+        }
+        if let Some(ref lbl) = parsed.label
+            && !seen_labels.insert(lbl.clone())
+        {
+            return Err(HostError::InvalidInput(
+                "saved identity index contains duplicate identity label".to_owned(),
+            ));
+        }
+        identities.push(parsed);
     }
     if let Some(ref act) = active
         && !identities.iter().any(|i| &i.signing_fingerprint == act)

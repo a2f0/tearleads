@@ -6,7 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 repository.workspace = true
-description = "Reusable native Rust host runtime (OS Keychain, encrypted disk stores, sync HTTP/WS transports, and mountable VFS seam) for CLI, FUSE/FileProvider, desktop, and mobile."
+description = "Reusable native Rust host runtime (OS Keychain, encrypted disk stores, sync HTTP/WS transports, and mountable VFS seam) for CLI, desktop, and FUSE/FileProvider hosts."
 
 [lints]
 workspace = true
