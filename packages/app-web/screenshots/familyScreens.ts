@@ -4,8 +4,8 @@ import {
   type PasscodeExpectation,
   seedExpectations,
 } from "./continuity";
+import { openExplorerDocument } from "./documentImages";
 import { openItemInfo } from "./getInfoScreens";
-import { openExplorerDocument } from "./householdScreens";
 import { expectHistoryLanes } from "./sharedRecordScreens";
 
 /*

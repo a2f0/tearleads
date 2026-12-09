@@ -15,6 +15,7 @@ import type { RuntimeSnapshot } from "../../../providers/sdk/TearleadsProvider";
 import { useDomainDocumentQueries } from "../../../providers/sdk/useDomainDocumentQueries";
 import { useDomainStructuralSyncActive } from "../../../providers/sdk/useDomainSyncSnapshot";
 import { useTearleadsExternalStoreSnapshot } from "../../../providers/sdk/useTearleadsSubscription";
+import { isAwaitingUserEncryptionKeys } from "../../../providers/system-bootstrap/userEncryptionKeyReadiness";
 import { findCurrentSelfContactLocalId } from "../../../stores/contacts/contactLabels";
 import { useContactsStoreForContainer } from "../../../stores/contacts/useContactsStoreForContainer";
 import { useCurrentSelfContactIdentity } from "../../../stores/contacts/useCurrentSelfContactIdentity";
@@ -321,6 +322,7 @@ export function useExplorerModel(
         : undefined,
     [explorer.nodes, selection.activeContainerId],
   );
+  const awaitingUserEncryptionKeys = isAwaitingUserEncryptionKeys(appData);
   useEffect(() => {
     const node = activeContainerNode;
     const activeSystemSlot = node?.systemSlot ?? null;
@@ -329,6 +331,8 @@ export function useExplorerModel(
       !activeSystemSlot ||
       !node ||
       node.syncState.status !== "local-only" ||
+      (activeSystemSlot === explorer.contactsSystemSlot &&
+        awaitingUserEncryptionKeys) ||
       (activeSystemSlot !== explorer.contactsSystemSlot &&
         activeSystemSlot !== explorer.trashSystemSlot)
     ) {
@@ -347,6 +351,7 @@ export function useExplorerModel(
   }, [
     activeContainerNode,
     appData.auth.isAuthenticated,
+    awaitingUserEncryptionKeys,
     explorer.contactsSystemSlot,
     explorer.ensureSystemContainer,
     explorer.trashSystemSlot,

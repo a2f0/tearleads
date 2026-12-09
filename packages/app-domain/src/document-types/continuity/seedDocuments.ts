@@ -4,9 +4,13 @@ import { BIRTH_CERTIFICATE_ATTACHMENT_SLOTS } from "../birth-certificate/birthCe
 import { CONTACT_PHOTOS } from "../contact/contactDocumentDefinition";
 import { CREDIT_CARD_ATTACHMENT_SLOTS } from "../credit-card/creditCardDocument";
 import { DRIVER_LICENSE_ATTACHMENT_SLOTS } from "../drivers-license/driverLicenseDocument";
+import { INSURANCE_POLICY_SLOTS } from "../insurance-policy/insurancePolicyDocumentDefinition";
+import { LICENSE_SLOTS } from "../license/licenseDocumentDefinition";
+import { MEDICATION_SLOTS } from "../medication/medicationDocumentDefinition";
 import { PASSPORT_ATTACHMENT_SLOTS } from "../passport/passportDocument";
 import type { DocumentAttachmentSlot } from "../shared/documentAttachmentUtils";
 import { toolDocumentProjectorDefinition } from "../tool/toolDocumentDefinition";
+import { VEHICLE_SLOTS } from "../vehicle/vehicleDocumentDefinition";
 import { seedTrackerRow } from "./seedTrackerRows";
 import type { SeedAttachment, SeedFile, SeedSpec } from "./seedTypes";
 
@@ -25,6 +29,10 @@ const SLOTS: Partial<
   credit_card: CREDIT_CARD_ATTACHMENT_SLOTS,
   tool: toolDocumentProjectorDefinition.slots,
   appliance: applianceDocumentProjectorDefinition.slots,
+  vehicle: VEHICLE_SLOTS,
+  insurance_policy: INSURANCE_POLICY_SLOTS,
+  license: LICENSE_SLOTS,
+  medication: MEDICATION_SLOTS,
 };
 
 function resolveSeedSlot(
@@ -82,6 +90,7 @@ export function seedFileDocument(file: SeedFile, key: string): SeedDocument {
   return {
     key,
     kind: file.kind,
+    ...(file.text !== undefined ? { text: file.text } : {}),
     fields: file.fields,
     rows: seedFileRows(file.kind, file.rows),
     attachments: file.attachments.map((attachment) => {
@@ -108,6 +117,7 @@ export function continuityDocuments(spec: SeedSpec): SeedDocument[] {
       fields: contact.avatar
         ? { ...contact.fields, avatarPhotoSlotId: seedPortraitSlotId }
         : contact.fields,
+      ...(contact.rows ? { rows: contact.rows } : {}),
       attachments: contact.avatar
         ? [{ ...contact.avatar, slot: seedPortraitSlotId }]
         : [],

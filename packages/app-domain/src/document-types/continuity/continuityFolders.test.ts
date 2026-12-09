@@ -32,7 +32,7 @@ test("folder notes, files, and calendars are keyed by folder and position, with 
   expect(
     continuityFolders(
       {
-        schemaVersion: 7,
+        schemaVersion: 8,
         identitySeedPhrase: "phrase",
         folders: [
           { name: "Empty" },
@@ -69,7 +69,14 @@ test("folder notes, files, and calendars are keyed by folder and position, with 
       { referenceDate: "2026-12-01" },
     ),
   ).toEqual([
-    { name: "Empty", grants: [], notes: [], files: [], calendars: [] },
+    {
+      name: "Empty",
+      grants: [],
+      notes: [],
+      files: [],
+      calendars: [],
+      folders: [],
+    },
     {
       name: "Family",
       grants: [{ group: "Family", access: "write" }],
@@ -157,13 +164,54 @@ test("folder notes, files, and calendars are keyed by folder and position, with 
           attachments: [],
         },
       ],
+      folders: [],
     },
   ]);
 });
 
+test("nested folders carry hierarchical document keys", () => {
+  const [family] = continuityFolders({
+    schemaVersion: 8,
+    identitySeedPhrase: "phrase",
+    folders: [
+      {
+        name: "Family",
+        folders: [
+          {
+            name: "Trips",
+            folders: [
+              {
+                name: "Lake Kestrel",
+                notes: [{ text: "Directions" }],
+                files: [
+                  {
+                    kind: "json_file",
+                    fields: { fileName: "tokens.json" },
+                    attachments: [],
+                    text: '{"a":1}\n',
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  });
+  const lake = family?.folders[0]?.folders[0];
+  expect(lake?.name).toBe("Lake Kestrel");
+  expect(lake?.notes[0]?.document.key).toBe(
+    "folder/0/folder/0/folder/0/note/0",
+  );
+  expect(lake?.files[0]?.document.key).toBe(
+    "folder/0/folder/0/folder/0/file/0",
+  );
+  expect(lake?.files[0]?.document.text).toBe('{"a":1}\n');
+});
+
 test("a folder file keeps each member's additions apart from the owner's document", () => {
   const [folder] = continuityFolders({
-    schemaVersion: 7,
+    schemaVersion: 8,
     identitySeedPhrase: "phrase",
     folders: [
       {

@@ -352,3 +352,57 @@ test("a root fold records the hold on a re-homed create that waits for its paren
     close();
   }
 });
+
+test("a root fold does not fabricate a create intent for a deferred local-only descendant", async () => {
+  const { close, execSql } = await createTestExecSql(
+    "root-repair-deferred-local-only",
+  );
+  try {
+    await sqlContainerContentsPersistence.ensureSchema(execSql);
+    await saveContainer({
+      containerId: "local-root",
+      execSql,
+      parentContainerId: null,
+    });
+    await saveContainer({
+      containerId: "remote-root",
+      execSql,
+      parentContainerId: null,
+    });
+    await saveContainer({
+      containerId: "deferred-contacts",
+      execSql,
+      parentContainerId: "local-root",
+    });
+
+    await sqlContainerContentsPersistence.reconcileLocalRootContainer(execSql, {
+      descendantReparents: [
+        {
+          awaitParentListing: true,
+          containerId: "deferred-contacts",
+          parentContainerId: "remote-root",
+          updateCreateIntent: true,
+        },
+      ],
+      localRootContainerId: "local-root",
+      remoteOrganizationId: "organization",
+      remoteRootContainerId: "remote-root",
+      updatedAt: SAME_UPDATED_AT,
+    });
+
+    expect(
+      await sqlContainerContentsPersistence.listPendingCreateIntents(execSql),
+    ).toEqual([]);
+    const containers =
+      await sqlContainerContentsPersistence.loadContainers(execSql);
+    expect(
+      containers.find((item) => item.container.id === "deferred-contacts")
+        ?.container,
+    ).toMatchObject({
+      organizationId: "organization",
+      parentId: "remote-root",
+    });
+  } finally {
+    close();
+  }
+});

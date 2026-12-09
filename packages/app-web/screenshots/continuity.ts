@@ -56,6 +56,28 @@ export interface EquipmentExpectation extends DocumentExpectation {
   avatar: string;
 }
 
+export interface VehicleExpectation extends DocumentExpectation {
+  hasRegistrationPdf: boolean;
+  fields: {
+    year: string;
+    make: string;
+    model: string;
+    vin: string;
+    licensePlate: string;
+  };
+  avatar?: string;
+  serviceCount: number;
+}
+
+export interface DocumentTypeExpectation {
+  kind: string;
+  title: string;
+  imageCount: number;
+  rowCount?: number;
+  folderPath?: readonly string[];
+  fields: Readonly<Record<string, string>>;
+}
+
 export interface PdfExpectation extends DocumentExpectation {
   pageCount: number;
   fields: {
@@ -81,6 +103,15 @@ export interface FolderNoteExpectation {
   authors: readonly string[];
 }
 
+export interface FolderExpectation {
+  name: string;
+  grants: ReadonlyArray<{ group: string; access: string }>;
+  notes: FolderNoteExpectation[];
+  files?: FolderFileExpectation[];
+  calendars?: FolderCalendarExpectation[];
+  folders?: readonly FolderExpectation[];
+}
+
 export interface TrackerExpectation {
   title: string;
   rowCount: number;
@@ -104,18 +135,23 @@ export const seedExpectations = JSON.parse(
   pdfs: PdfExpectation[];
   tools: EquipmentExpectation[];
   appliances: EquipmentExpectation[];
+  vehicles: VehicleExpectation[];
   weight: TrackerExpectation;
   bloodPressure: TrackerExpectation;
   /** Each group's name and its members' roster names (`firstName lastName`). */
   groups: ReadonlyArray<{ name: string; members: readonly string[] }>;
   passcodes: PasscodeExpectation[];
-  folders: ReadonlyArray<{
-    name: string;
-    grants: ReadonlyArray<{ group: string; access: string }>;
-    notes: FolderNoteExpectation[];
-    files?: FolderFileExpectation[];
-    calendars?: FolderCalendarExpectation[];
-  }>;
+  folders: readonly FolderExpectation[];
+  insurancePolicies: DocumentTypeExpectation[];
+  licenses: DocumentTypeExpectation[];
+  eyeglassPrescriptions: DocumentTypeExpectation[];
+  medications: DocumentTypeExpectation[];
+  todoLists: DocumentTypeExpectation[];
+  envFiles: DocumentTypeExpectation[];
+  jsonFiles: DocumentTypeExpectation[];
+  audio: DocumentTypeExpectation[];
+  videos: DocumentTypeExpectation[];
+  genericFiles: DocumentTypeExpectation[];
 };
 
 // These positional IDs are the website gallery's explicit fixture contract.
@@ -180,9 +216,12 @@ const photoAlbum = seedExpectations.folders.find(
   ({ files }) =>
     (files?.filter(({ kind }) => kind === "image").length ?? 0) > 1,
 );
+const hasNestedFolders = seedExpectations.folders.some(
+  (folder) => (folder.folders?.length ?? 0) > 0,
+);
 
 if (
-  seedExpectations.schemaVersion !== 7 ||
+  seedExpectations.schemaVersion !== 8 ||
   !seedExpectations.groups.some((group) => group.members.length > 0) ||
   !galleryMatches ||
   !sharedNote ||
@@ -191,14 +230,29 @@ if (
   !foundRecords.todoList ||
   !foundCalendar ||
   !photoAlbum ||
+  !hasNestedFolders ||
   !seedExpectations.passcodes.some(
     ({ attributeCount }) => attributeCount > 0,
   ) ||
   ![...seedExpectations.tools, ...seedExpectations.appliances].every(
     ({ avatar }) => avatar,
   ) ||
+  !seedExpectations.vehicles.some(
+    ({ avatar, hasRegistrationPdf, serviceCount }) =>
+      Boolean(avatar) && hasRegistrationPdf && serviceCount > 0,
+  ) ||
   !seedExpectations.pdfs.some(({ folder }) => !folder) ||
   !seedExpectations.pdfs.some(({ folder }) => Boolean(folder)) ||
+  seedExpectations.insurancePolicies.length === 0 ||
+  seedExpectations.licenses.length === 0 ||
+  seedExpectations.eyeglassPrescriptions.length === 0 ||
+  seedExpectations.medications.length === 0 ||
+  seedExpectations.todoLists.length < 2 ||
+  seedExpectations.envFiles.length === 0 ||
+  seedExpectations.jsonFiles.length === 0 ||
+  seedExpectations.audio.length === 0 ||
+  seedExpectations.videos.length === 0 ||
+  seedExpectations.genericFiles.length === 0 ||
   seedExpectations.weight.rowCount < 2 ||
   seedExpectations.bloodPressure.rowCount < 2
 ) {

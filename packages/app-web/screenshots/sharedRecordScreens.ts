@@ -4,8 +4,9 @@ import {
   type SharedRecordExpectation,
   sharedRecords,
 } from "./continuity";
+import { openExplorerDocument } from "./documentImages";
 import { openItemInfo } from "./getInfoScreens";
-import { openExplorerDocument, openExplorerFolder } from "./householdScreens";
+import { openExplorerFolder } from "./householdScreens";
 
 /*
  * The seeded Family folder's records, which the account's owner started and

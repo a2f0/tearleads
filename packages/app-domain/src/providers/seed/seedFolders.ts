@@ -325,72 +325,85 @@ async function seedFolderDocuments(
   return written;
 }
 
-/** Seeds one dataset folder into the counts: its folder, notes, files, calendars, and members' additions. */
+/** Seeds one dataset folder and its nested children into the counts. */
 async function seedFolder(
   run: SeedRun,
   folder: ContinuityFolder,
   roster: FolderRoster | null,
   hooks: SeedFolderHooks,
   count: { -readonly [K in keyof SeededFolders]: number },
+  parentId = run.rootId,
 ): Promise<void> {
   const { tracer } = run.session;
   hooks.folderStarted?.(folder);
-  const folderId = await tracer.span(`folder ${folder.name}`, () =>
-    resolveSeedFolder(run, folder),
-  );
-  await hooks.folderResolved?.(folder, folderId);
-  // The user moved the seed's folder out of the root or to Trash: leave it,
-  // its notes, its files, its calendars, and its grants as they are.
-  if (!folderId) {
-    count.left += 1;
-    return;
+  try {
+    const folderId = await tracer.span(`folder ${folder.name}`, () =>
+      resolveSeedFolder(run, folder, parentId),
+    );
+    await hooks.folderResolved?.(folder, folderId);
+    // The user moved the seed's folder out of its parent or to Trash: leave it,
+    // its notes, its files, its calendars, its children, and its grants as they are.
+    if (!folderId) {
+      count.left += 1;
+      return;
+    }
+    run.folders.add(folderId);
+    count.folders += 1;
+    // A document that exists stays where it is; a new one goes into the folder.
+    const notes = await seedFolderNotes(run, hooks, folderId, folder.notes);
+    count.notes += notes.length;
+    const files = await seedFolderFiles(run, hooks, folderId, folder.files);
+    count.files += files.length;
+    count.calendars += await seedFolderDocuments(
+      run,
+      hooks,
+      folderId,
+      folder.calendars,
+    );
+    if (roster) {
+      // Nested child folders inherit ancestor group grants server-side, so only
+      // folders declaring explicit grants call `grantFolder`.
+      if (folder.grants.length > 0) {
+        count.grants += await tracer.span(`share ${folder.name}`, () =>
+          grantFolder(run.session, folderId, folder.grants),
+        );
+      }
+      const inFolder = ({ containerId }: { readonly containerId: string }) =>
+        containerId === folderId;
+      count.moved += [...notes, ...files].filter(
+        (item) => !inFolder(item) && item.additions.length > 0,
+      ).length;
+      count.additions += await addMemberLines(
+        run,
+        roster,
+        hooks,
+        notes.filter(inFolder),
+      );
+      count.edits += await addMemberEdits(
+        run,
+        roster,
+        hooks,
+        files.filter(inFolder),
+      );
+    }
+    for (const child of folder.folders) {
+      await seedFolder(run, child, roster, hooks, count, folderId);
+    }
+  } finally {
+    hooks.folderFinished?.(folder);
   }
-  run.folders.add(folderId);
-  count.folders += 1;
-  // A document that exists stays where it is; a new one goes into the folder.
-  const notes = await seedFolderNotes(run, hooks, folderId, folder.notes);
-  count.notes += notes.length;
-  const files = await seedFolderFiles(run, hooks, folderId, folder.files);
-  count.files += files.length;
-  count.calendars += await seedFolderDocuments(
-    run,
-    hooks,
-    folderId,
-    folder.calendars,
-  );
-  if (!roster) return;
-  count.grants += await tracer.span(`share ${folder.name}`, () =>
-    grantFolder(run.session, folderId, folder.grants),
-  );
-  const inFolder = ({ containerId }: { readonly containerId: string }) =>
-    containerId === folderId;
-  count.moved += [...notes, ...files].filter(
-    (item) => !inFolder(item) && item.additions.length > 0,
-  ).length;
-  count.additions += await addMemberLines(
-    run,
-    roster,
-    hooks,
-    notes.filter(inFolder),
-  );
-  count.edits += await addMemberEdits(
-    run,
-    roster,
-    hooks,
-    files.filter(inFolder),
-  );
 }
 
 /**
- * Makes each dataset folder under the root and writes its notes, files, and
- * calendars. With the roster, it also grants the folder's groups their access
- * and has each member append their lines to its notes and make their
- * additions to its files. Idempotent: a rerun finds the folder by the seed's
- * id for it, keeps held grants, and skips lines, fields, and rows a document
- * already has. Only the seed's own folder is shared: a note or file the user
- * moved elsewhere stays private to them, so its missing additions are skipped
- * and counted. A seed folder the user moved out of the root is left whole,
- * and counted.
+ * Makes each dataset folder under the root (and any nested child folders under
+ * their parent) and writes its notes, files, and calendars. With the roster,
+ * it also grants the folder's groups their access and has each member append
+ * their lines to its notes and make their additions to its files. Idempotent:
+ * a rerun finds each folder by the seed's id for it, keeps held grants, and
+ * skips lines, fields, and rows a document already has. Only the seed's own
+ * folder is shared: a note or file the user moved elsewhere stays private to
+ * them, so its missing additions are skipped and counted. A seed folder the
+ * user moved out of its parent is left whole with its subtree, and counted.
  */
 export async function seedFolders(
   run: SeedRun,
@@ -411,7 +424,6 @@ export async function seedFolders(
   };
   for (const folder of folders) {
     await seedFolder(run, folder, roster, hooks, count);
-    hooks.folderFinished?.(folder);
   }
   return count;
 }

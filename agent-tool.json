@@ -255,6 +255,42 @@
             "name": "blood-pressure-detail",
             "label": "Blood pressure tracker",
             "alt": "A blood pressure tracker, charting systolic and diastolic readings and pulse over time."
+          },
+          {
+            "name": "vehicle-detail",
+            "label": "Vehicle",
+            "alt": "A vehicle record with its photo avatar, registration details, attached registration PDF, and service history."
+          },
+          {
+            "name": "insurance-policy-detail",
+            "label": "Health insurance policy",
+            "alt": "A health insurance policy showing plan name, member ID, group number, and pharmacy benefit identifiers."
+          },
+          { "name": "license-detail", "label": "Fishing license" },
+          {
+            "name": "eyeglass-prescription-detail",
+            "label": "Eyeglass prescription"
+          },
+          {
+            "name": "medication-detail",
+            "label": "Medication",
+            "alt": "A medication record with dosage directions, pharmacy details, and a dated intake log."
+          },
+          {
+            "name": "personal-todo-list-detail",
+            "label": "Personal to-do list",
+            "alt": "A personal trip-preparation to-do list with priorities, due dates, notes, and completed items."
+          },
+          { "name": "env-file-detail", "label": ".env file" },
+          { "name": "json-file-detail", "label": "JSON file" },
+          { "name": "audio-detail", "label": "Audio file" },
+          { "name": "video-detail", "label": "Video file" },
+          { "name": "pdf-detail", "label": "PDF document" },
+          { "name": "generic-file-detail", "label": "Generic file" },
+          {
+            "name": "nested-folder-detail",
+            "label": "Nested shared folder",
+            "alt": "A three-level nested Family/Trips/Lake Kestrel folder listing shared trip notes, a boating license, and a checklist CSV."
           }
         ]
       }

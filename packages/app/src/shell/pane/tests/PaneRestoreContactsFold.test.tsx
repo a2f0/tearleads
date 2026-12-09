@@ -54,13 +54,13 @@ function contactsNodes(sdk: Tearleads) {
   );
 }
 
-async function queuedCreateParents(sdk: Tearleads): Promise<unknown[]> {
+async function persistedContactsParents(sdk: Tearleads): Promise<unknown[]> {
   const rows = await sdk.runtime
     .input()
     .infra.execSql(
-      "SELECT target_container_id FROM local_intents WHERE lane = 'container.create'",
+      "SELECT parent_id FROM containers WHERE system_slot IS NOT NULL AND display_name = 'Contacts'",
     );
-  return rows.map(({ target_container_id: parentId }) => parentId);
+  return rows.map(({ parent_id: parentId }) => parentId);
 }
 
 function listsChildrenOf(body: string, parentId: string): boolean {
@@ -138,7 +138,8 @@ test(
     await restorePaneRecoveryKey(restoring.pane, recoveryKey);
     // The fold commits before the held listing, which the tree view waits on.
     await waitForCondition(
-      async () => (await queuedCreateParents(restoring.sdk())).includes(rootId),
+      async () =>
+        (await persistedContactsParents(restoring.sdk())).includes(rootId),
       "The restore boot did not fold its own root into the account root.",
       CONTACTS_FOLD_TIMEOUT_MS,
     );

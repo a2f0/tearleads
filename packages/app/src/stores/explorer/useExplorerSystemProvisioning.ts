@@ -76,12 +76,13 @@ export function useExplorerSystemProvisioning(input: {
   );
   const visibleSystemSlots = useMemo(
     () =>
-      getExplorerVisibleSystemSlots(systemContainers, [
-        ...builtInSystemContainers.map(
+      getExplorerVisibleSystemSlots(
+        systemContainers,
+        builtInSystemContainers.map(
           (builtInSystemContainer) => builtInSystemContainer.systemSlot,
         ),
-        ...(contactsSystemSlot ? [contactsSystemSlot] : []),
-      ]),
+        contactsSystemSlot ? { contacts: contactsSystemSlot } : undefined,
+      ),
     [builtInSystemContainers, contactsSystemSlot, systemContainers],
   );
 

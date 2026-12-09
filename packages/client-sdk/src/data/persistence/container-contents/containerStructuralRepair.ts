@@ -1,6 +1,7 @@
 import { and, asc, eq, inArray } from "drizzle-orm";
 import {
   NO_CREATE_INTENT_HOLD,
+  serializeCreateIntentHold,
   transitionCreateIntentHold,
 } from "../../containers/shared/createIntentHoldMachine";
 import {
@@ -23,7 +24,6 @@ import type {
   ContainerRemoval,
   LocalRootDescendantReparentInput,
 } from "./containerContentsPersistenceTypes";
-import { saveContainerCreateIntent } from "./containerIntentPersistence";
 import { containerRemovalBatches } from "./containerRemovalBatches";
 import { deleteContainerWatermarksInTransaction } from "./containerSyncWatermarkPersistence";
 import { deleteContainerMetadataDocumentRowsInTransaction } from "./dormantContainerMetadata";
@@ -222,18 +222,42 @@ export async function updateReparentedDescendantContainers(input: {
       .run();
 
     if (reparent.updateCreateIntent && reparent.parentContainerId) {
-      await saveContainerCreateIntent({
-        containerId: reparent.containerId,
-        createIntent: { parentContainerId: reparent.parentContainerId },
-        hold: reparent.awaitParentListing
+      const { holdKind, holdSince } = serializeCreateIntentHold(
+        reparent.awaitParentListing
           ? transitionCreateIntentHold(NO_CREATE_INTENT_HOLD, {
               since: updatedAt,
               type: "rehomedSystemSlot",
             })
           : NO_CREATE_INTENT_HOLD,
-        tx,
-        updatedAt,
-      });
+      );
+      // Only re-home an existing queued create intent (matching container.move
+      // below and reparentLocalContainerChildren): never fabricate one for a
+      // deferred (`deferRemoteSync: true`) local-only container, which has no
+      // queued metadata update and waits for explicit promotion. Non-deferred
+      // offline creates write their create intent atomically with the container.
+      await tx
+        .update(localIntents)
+        .set({
+          failureCode: null,
+          holdKind,
+          holdSince,
+          id: crypto.randomUUID(),
+          lastAttemptedAt: null,
+          lastError: null,
+          remoteContainerId: null,
+          remoteMetadataAccessStateHash: null,
+          remoteMetadataDocumentId: null,
+          syncStatus: "pending",
+          targetContainerId: reparent.parentContainerId,
+          updatedAt,
+        })
+        .where(
+          and(
+            inLocalIntentLane(LOCAL_INTENT_LANES.containerCreate),
+            eq(localIntents.subjectId, reparent.containerId),
+          ),
+        )
+        .run();
     }
 
     if (reparent.parentContainerId) {

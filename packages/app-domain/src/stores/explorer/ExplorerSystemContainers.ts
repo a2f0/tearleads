@@ -162,7 +162,10 @@ export function getVisibleExplorerNodes(
 type SystemContainerLookupNode = Pick<
   ContainerNode,
   "id" | "organizationId" | "parentId" | "systemSlot"
-> & { readonly name?: string | undefined };
+> & {
+  readonly name?: string | undefined;
+  readonly syncState?: Pick<ContainerNode["syncState"], "status"> | undefined;
+};
 
 function findExplorerSystemNodeForSingleSlot<
   T extends SystemContainerLookupNode,
@@ -171,15 +174,17 @@ function findExplorerSystemNodeForSingleSlot<
   systemSlot: ContainerSystemSlot,
   organizationId?: string | null | undefined,
   rootContainerId?: string | null | undefined,
+  excludeLocalOnly = false,
 ): T | null {
   let fallback: T | null = null;
   for (const node of nodes) {
-    if (node.systemSlot !== systemSlot) {
+    if (
+      node.systemSlot !== systemSlot ||
+      (excludeLocalOnly && node.syncState?.status === "local-only")
+    )
       continue;
-    }
-    if (rootContainerId != null && node.parentId === rootContainerId) {
+    if (rootContainerId != null && node.parentId === rootContainerId)
       return node;
-    }
     if (
       rootContainerId != null
         ? organizationId != null && node.organizationId === organizationId
@@ -199,14 +204,19 @@ export function findExplorerSystemNode<T extends SystemContainerLookupNode>(
 ): T | null {
   if (!systemSlot || !nodes) return null;
   const slots = typeof systemSlot === "string" ? [systemSlot] : systemSlot;
-  for (const candidateSlot of slots) {
-    const found = findExplorerSystemNodeForSingleSlot(
-      nodes,
-      candidateSlot,
-      organizationId,
-      rootContainerId,
-    );
-    if (found) return found;
+  // Prefer remote/synced nodes across candidate slots so an offline local-only
+  // legacy container never shadows a synced container on the current slot.
+  for (const excludeLocalOnly of [true, false]) {
+    for (const candidateSlot of slots) {
+      const found = findExplorerSystemNodeForSingleSlot(
+        nodes,
+        candidateSlot,
+        organizationId,
+        rootContainerId,
+        excludeLocalOnly,
+      );
+      if (found) return found;
+    }
   }
   return null;
 }
@@ -221,24 +231,25 @@ export function findUserSystemContainerNode<
   options?: { readonly allowLegacyPersonalContacts?: boolean | undefined },
 ): T | null {
   if (!systemContainer || !nodes) return null;
-  if (
+  const legacy =
     systemContainer.kind === "contacts" &&
     !systemContainer.legacySystemSlots?.length &&
     options?.allowLegacyPersonalContacts
-  ) {
-    const legacy = findLegacyPersonalContactsNode(
+      ? findLegacyPersonalContactsNode(
+          nodes,
+          systemContainer.systemSlot,
+          organizationId,
+          rootContainerId,
+        )
+      : null;
+  if (legacy && legacy.syncState?.status !== "local-only") return legacy;
+  return (
+    findExplorerSystemNode(
       nodes,
-      systemContainer.systemSlot,
+      allUserSystemContainerSlots(systemContainer),
       organizationId,
       rootContainerId,
-    );
-    if (legacy) return legacy;
-  }
-  return findExplorerSystemNode(
-    nodes,
-    allUserSystemContainerSlots(systemContainer),
-    organizationId,
-    rootContainerId,
+    ) ?? legacy
   );
 }
 
@@ -282,9 +293,7 @@ function findForeignOrgTrashContainerId(
   nodes: ReadonlyArray<ContainerNode> | null | undefined,
   organizationId: string,
 ): string | null {
-  if (!nodes) {
-    return null;
-  }
+  if (!nodes) return null;
 
   const trashSystemSlot = deriveOrganizationTrashSystemSlot(organizationId);
   const trash = nodes.find(
@@ -370,20 +379,14 @@ export function isExplorerContainerUnderTrash(
   containerId: string | null,
   trashContainerId: string | null,
 ): boolean {
-  if (!containerId || !trashContainerId || !nodes) {
-    return false;
-  }
+  if (!containerId || !trashContainerId || !nodes) return false;
 
   const nodesById = new Map(nodes.map((node) => [node.id, node]));
   const visited = new Set<string>();
   let currentId: string | null = containerId;
   while (currentId !== null) {
-    if (currentId === trashContainerId) {
-      return true;
-    }
-    if (visited.has(currentId)) {
-      return false;
-    }
+    if (currentId === trashContainerId) return true;
+    if (visited.has(currentId)) return false;
     visited.add(currentId);
     currentId = nodesById.get(currentId)?.parentId ?? null;
   }
@@ -402,9 +405,7 @@ export function isContainerUnderTrash(
   containerId: string | null | undefined,
   input: TrashLookupInput,
 ): boolean {
-  if (!nodes) {
-    return false;
-  }
+  if (!nodes) return false;
 
   return isContainerUnderTrashByLookup(
     new Map(nodes.map((node) => [node.id, node])),
@@ -454,20 +455,23 @@ export function findTrashSystemContainerSlot(
 export function getExplorerVisibleSystemSlots(
   systemContainers: ReadonlyArray<UserSystemContainer>,
   extraSystemSlots: ReadonlyArray<ContainerSystemSlot> = [],
+  activeSlots?: Partial<
+    Record<UserSystemContainer["kind"], ContainerSystemSlot | null>
+  >,
 ): ReadonlySet<ContainerSystemSlot> {
-  if (systemContainers.length === 0) {
-    return new Set();
-  }
-
+  if (systemContainers.length === 0) return new Set();
   const visibleSlots = new Set<ContainerSystemSlot>();
   for (const systemContainer of systemContainers) {
+    const activeSlot = activeSlots?.[systemContainer.kind];
+    if (activeSlot) {
+      visibleSlots.add(activeSlot);
+      continue;
+    }
     for (const slot of allUserSystemContainerSlots(systemContainer)) {
       visibleSlots.add(slot);
     }
   }
-  for (const systemSlot of extraSystemSlots) {
-    visibleSlots.add(systemSlot);
-  }
+  for (const systemSlot of extraSystemSlots) visibleSlots.add(systemSlot);
   return visibleSlots;
 }
 
@@ -477,14 +481,8 @@ export function canProvisionExplorerSystemContainers(input: {
   organizationId: string | null;
   rootContainerId: string | null;
 }): boolean {
-  if (!input.isAuthenticated) {
-    return true;
-  }
-
-  if (!input.organizationId || !input.rootContainerId) {
-    return false;
-  }
-
+  if (!input.isAuthenticated) return true;
+  if (!input.organizationId || !input.rootContainerId) return false;
   return (
     input.nodes?.some(
       (node) =>
