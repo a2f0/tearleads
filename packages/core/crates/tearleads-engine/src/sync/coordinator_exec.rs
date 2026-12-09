@@ -434,6 +434,7 @@ impl SyncEngine {
             self.request_container_crawl(None);
         }
         if !effects.evict_writer_projection_container_ids.is_empty() {
+            // Coarse full-cache eviction is safe and avoids stale transitive citations.
             let citations = self.held_citations_mut();
             citations.bundles.clear();
             citations.kek_levels.clear();

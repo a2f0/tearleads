@@ -126,13 +126,13 @@ pub enum AttachmentUploadOutcome {
         /// Server blob ID adopted.
         blob_id: String,
     },
-    /// Server bind succeeded (or was adopted), but the local pending slot was
-    /// concurrently replaced or deleted while in flight so SQLite was not overwritten.
+    /// Pending slot was concurrently replaced or deleted while staging/binding was
+    /// in flight, so SQLite was not overwritten or resurrected.
     SupersededLocalSlot {
-        /// Server binding ID returned or adopted.
-        binding_id: String,
-        /// Server blob ID.
-        blob_id: String,
+        /// Server binding ID if a bind already succeeded or was adopted, else `None`.
+        binding_id: Option<String>,
+        /// Server blob ID if already resolved, else `None`.
+        blob_id: Option<String>,
     },
     /// Document version check returned `None` (slot no longer requests these bytes).
     Abandoned,
@@ -180,8 +180,14 @@ where
             })?,
     );
     let plaintext_sha256 = hex_lower(&sha256_bytes(&raw_plain));
-    let identity =
-        ensure_persisted_upload_identity(storage, rng, &mut input.pending, &plaintext_sha256)?;
+    let Some(identity) =
+        ensure_persisted_upload_identity(storage, rng, &mut input.pending, &plaintext_sha256)?
+    else {
+        return Ok(AttachmentUploadOutcome::SupersededLocalSlot {
+            binding_id: None,
+            blob_id: None,
+        });
+    };
     let source = SliceBlobSource(&raw_plain);
     let plan = prepare_blob_encryption(
         crypto,
@@ -218,8 +224,8 @@ where
             )?;
             if !committed {
                 return Ok(AttachmentUploadOutcome::SupersededLocalSlot {
-                    binding_id,
-                    blob_id: plan.blob_id,
+                    binding_id: Some(binding_id),
+                    blob_id: Some(plan.blob_id),
                 });
             }
             return Ok(AttachmentUploadOutcome::AlreadyBound {
@@ -229,6 +235,12 @@ where
         }
         StageAttempt::StageUnavailableRecovered => {
             return Ok(AttachmentUploadOutcome::StageUnavailableRecovered);
+        }
+        StageAttempt::SupersededLocalSlot => {
+            return Ok(AttachmentUploadOutcome::SupersededLocalSlot {
+                binding_id: None,
+                blob_id: Some(plan.blob_id),
+            });
         }
     };
     promote_staged_attachment(
@@ -274,7 +286,6 @@ where
     let staged_org_id = input.initial_access.organization_id.clone();
     let mut access = input.initial_access.clone();
     let binding_id = random_uuid_v4(rng)?;
-    let event_id = random_uuid_v4(rng)?;
     let mut total_doc_refreshes = 0_u32;
 
     for access_refreshes in 0..=MAX_ACCESS_STATE_REFRESHES {
@@ -283,6 +294,7 @@ where
                 "attachment organization changed across projection refresh".to_owned(),
             ));
         }
+        let event_id = random_uuid_v4(rng)?;
         let prepared_bind = build_signed_bind_envelope(
             rng,
             &input.signer,
@@ -321,8 +333,8 @@ where
                 )?;
                 if !committed {
                     return Ok(AttachmentUploadOutcome::SupersededLocalSlot {
-                        binding_id: ack.binding_id,
-                        blob_id: plan.blob_id.clone(),
+                        binding_id: Some(ack.binding_id),
+                        blob_id: Some(plan.blob_id.clone()),
                     });
                 }
                 return Ok(AttachmentUploadOutcome::Bound {

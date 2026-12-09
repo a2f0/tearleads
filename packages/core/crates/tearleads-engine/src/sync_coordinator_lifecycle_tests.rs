@@ -362,3 +362,33 @@ fn coordinator_step_surfaces_realtime_connect_error_and_clears_on_recovery() {
     assert_eq!(r2.realtime_connect_error, None);
     assert_eq!(r2.primary_attention, None);
 }
+
+#[test]
+fn lane_scheduler_backs_off_exponentially_caps_at_max_and_re_admits_after_expiry() {
+    use crate::sync::coordinator_lanes::{MAX_LANE_BACKOFF_MS, SyncLaneKind, SyncLaneScheduler};
+
+    let mut sched = SyncLaneScheduler::new();
+    sched.request_immediate(
+        SyncLaneKind::DocumentSync {
+            local_id: "loc-b".to_owned(),
+            document_id: "doc-b".to_owned(),
+        },
+        None,
+    );
+    let mut now = 10_000_u64;
+    // Drive 7 consecutive failures -> backoff hits MAX_LANE_BACKOFF_MS (60_000 ms).
+    for attempt in 0..7_u32 {
+        let admitted = sched.admit_next(now).unwrap();
+        assert_eq!(admitted.key, "doc:doc-b");
+        sched.settle_failure(&admitted.key, admitted.token, now, true);
+        let expected_delay = (2_000_u64 << attempt.min(6)).min(MAX_LANE_BACKOFF_MS);
+        // Strictly before deadline -> MUST NOT re-admit.
+        assert!(sched.admit_next(now + expected_delay - 1).is_none());
+        now += expected_delay;
+    }
+    // Exactly at MAX_LANE_BACKOFF_MS expiry -> lane is re-admitted and settles cleanly.
+    let recovered = sched.admit_next(now).unwrap();
+    assert_eq!(recovered.key, "doc:doc-b");
+    sched.settle_success(&recovered.key, recovered.token);
+    assert!(sched.admit_next(now + 1).is_none());
+}

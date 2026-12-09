@@ -329,6 +329,56 @@ pub fn delete_pending_attachment<S: StoragePort + ?Sized>(
     Ok(res.rows_affected > 0)
 }
 
+/// Atomically updates ONLY the staged upload columns of an existing
+/// `document_pending_attachments` row when its `(storage_key, upload_blob_id)`
+/// still match `expected_storage_key` and `expected_upload_blob_id`.
+///
+/// Returns `Ok(false)` without modifying SQLite if the row was concurrently
+/// deleted or replaced (preventing stale upload tasks from resurrecting removed
+/// slots or overwriting newer slot bytes).
+///
+/// # Errors
+/// Returns [`RepoError::Storage`].
+pub fn update_pending_attachment_upload_if_matching<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    local_id: &str,
+    slot_id: &str,
+    expected_storage_key: &str,
+    expected_upload_blob_id: Option<&str>,
+    next_upload: &StagedAttachmentUpload,
+) -> Result<bool, RepoError> {
+    let part_size = next_upload.multipart.as_ref().map(|m| m.part_size);
+    let stage_id = next_upload.multipart.as_ref().map(|m| m.stage_id.as_str());
+    let res = exec_sql(
+        storage,
+        r#"UPDATE "document_pending_attachments"
+           SET upload_blob_id = ?5,
+               upload_content_key = ?6,
+               upload_iv = ?7,
+               upload_content_key_epoch = ?8,
+               upload_part_size = ?9,
+               upload_plaintext_sha256 = ?10,
+               upload_stage_id = ?11
+           WHERE local_id = ?1 AND slot_id = ?2
+             AND storage_key = ?3
+             AND ((?4 IS NULL AND upload_blob_id IS NULL) OR upload_blob_id = ?4)"#,
+        vec![
+            SqlValue::Text(local_id.to_owned()),
+            SqlValue::Text(slot_id.to_owned()),
+            SqlValue::Text(expected_storage_key.to_owned()),
+            opt_text_bind(expected_upload_blob_id),
+            SqlValue::Text(next_upload.blob_id.clone()),
+            SqlValue::Text(next_upload.content_key.clone()),
+            SqlValue::Text(next_upload.iv.clone()),
+            SqlValue::Integer(next_upload.content_key_epoch),
+            opt_i64_bind(part_size),
+            SqlValue::Text(next_upload.plaintext_sha256.clone()),
+            opt_text_bind(stage_id),
+        ],
+    )?;
+    Ok(res.rows_affected > 0)
+}
+
 /// Atomically promotes a bound attachment projection and deletes its matching
 /// pending upload row inside one SQLite savepoint.
 ///

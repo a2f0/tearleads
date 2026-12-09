@@ -4,10 +4,22 @@
 use std::collections::BTreeSet;
 
 use serde_json::Value;
+use tearleads_core::canonical::parse_canonical_json;
+use tearleads_core::hash::sha256_bytes;
+use tearleads_core::keying::base64::decode_canonical_base64;
+use tearleads_core::keying::container::access::{
+    AccessEvent, access_event_body_hash, access_event_hash, access_event_signing_bytes,
+};
+use tearleads_core::keying::document::header::WriteHeader;
+use tearleads_core::keying::enums::{AccessEventType, AccessObjectKind};
+use tearleads_core::keying::read_artifact;
+use tearleads_core::pqc::ml_dsa87_verify;
 
-use super::super::SyncError;
+use super::super::{SyncError, artifact_from_json, hex_lower};
+use super::envelope::BlobEncryptionPlan;
 use super::keys::BlobContentKeyTargetRef;
 use super::verify::VerifiedBlobKekProjection;
+use super::wire_types::BlobAttachmentSummaryWire;
 
 pub(super) fn assert_write_targets_anchored_to_document(
     doc_auth_json: &Value,
@@ -105,6 +117,148 @@ fn assert_write_header_deps_anchored(
     {
         return Err(SyncError::Crypto(
             "attachment blob writeHeader cites an unanchored container manifest".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
+/// Cryptographically verifies that an active server binding adopted during 404
+/// stage recovery has BOTH a self-authored ML-DSA-87 `WriteHeader` matching the
+/// staged `BlobEncryptionPlan` AND a self-authored ML-DSA-87 `attachment.bind`
+/// `bindingEvent` matching `(document_id, slot_id, binding_id, blob_id)`.
+pub(super) fn verify_self_authored_adopted_binding(
+    active: &BlobAttachmentSummaryWire,
+    document_id: &str,
+    slot_id: &str,
+    plan: &BlobEncryptionPlan,
+    signer_public_key: &[u8],
+) -> Result<(), SyncError> {
+    let hdr_art = artifact_from_json(&active.write_header)?;
+    let expected_fp = hex_lower(&sha256_bytes(signer_public_key));
+    let (signing_bytes, sig_b64) = read_artifact(Some(&hdr_art), "writeHeader", |val| {
+        let hdr = WriteHeader::normalize(val)?;
+        hdr.assert_nonce_domain_hash()?;
+        let matches = hdr.object_id.well_formed() == Some(plan.blob_id.as_str())
+            && hdr.organization_id.well_formed() == Some(plan.organization_id.as_str())
+            && hdr.ciphertext_hash == plan.encrypted_sha256.as_str()
+            && hdr.metadata_hash == plan.metadata_hash.as_str()
+            && hdr.nonce_domain_hash == plan.nonce_domain_hash.as_str()
+            && hdr.writer_key_fingerprint == expected_fp.as_str();
+        if !matches {
+            return Err(tearleads_core::keying::KeyingRefusal::verification(
+                tearleads_core::keying::KeyingVerificationCode::ObjectMismatch,
+                "adopted attachment binding writeHeader did not match staged blob plan",
+            ));
+        }
+        let sig = hdr
+            .signature
+            .and_then(tearleads_core::keying::JsString::well_formed)
+            .map(str::to_owned)
+            .ok_or_else(|| {
+                tearleads_core::keying::KeyingRefusal::verification(
+                    tearleads_core::keying::KeyingVerificationCode::SignatureMismatch,
+                    "adopted attachment binding writeHeader missing signature",
+                )
+            })?;
+        Ok::<_, tearleads_core::keying::KeyingRefusal>((hdr.signing_bytes()?, sig))
+    })??;
+    let sig_bytes = decode_canonical_base64(&sig_b64).ok_or_else(|| {
+        SyncError::Crypto("adopted attachment writeHeader signature invalid base64".to_owned())
+    })?;
+    if !ml_dsa87_verify(&sig_bytes, &signing_bytes, signer_public_key, &[]) {
+        return Err(SyncError::Crypto(
+            "adopted attachment writeHeader ML-DSA-87 signature invalid".to_owned(),
+        ));
+    }
+    verify_self_authored_binding_event(
+        active,
+        document_id,
+        slot_id,
+        plan,
+        &expected_fp,
+        signer_public_key,
+    )
+}
+
+fn verify_self_authored_binding_event(
+    active: &BlobAttachmentSummaryWire,
+    document_id: &str,
+    slot_id: &str,
+    plan: &BlobEncryptionPlan,
+    expected_fp: &str,
+    signer_public_key: &[u8],
+) -> Result<(), SyncError> {
+    let ev_obj = active
+        .binding_event
+        .get("event")
+        .ok_or_else(|| SyncError::Crypto("adopted bindingEvent missing event".to_owned()))?;
+    let body_val = active
+        .binding_event
+        .get("body")
+        .ok_or_else(|| SyncError::Crypto("adopted bindingEvent missing body".to_owned()))?;
+    let claimed_hash = active
+        .binding_event
+        .get("eventHash")
+        .and_then(Value::as_str)
+        .ok_or_else(|| SyncError::Crypto("adopted bindingEvent missing eventHash".to_owned()))?;
+    let body_matches = body_val.get("eventType").and_then(Value::as_str) == Some("attachment.bind")
+        && body_val.get("bindingId").and_then(Value::as_str) == Some(active.binding_id.as_str())
+        && body_val.get("blobId").and_then(Value::as_str) == Some(plan.blob_id.as_str())
+        && body_val.get("documentId").and_then(Value::as_str) == Some(document_id)
+        && body_val.get("slotId").and_then(Value::as_str) == Some(slot_id);
+    if !body_matches {
+        return Err(SyncError::Crypto(
+            "adopted bindingEvent body did not match slot, document, blob, or bindingId".to_owned(),
+        ));
+    }
+    let body_raw = serde_json::to_string(body_val).map_err(|_| {
+        SyncError::Crypto("failed to serialize adopted bindingEvent body".to_owned())
+    })?;
+    let body_canon = parse_canonical_json(&body_raw)
+        .map_err(|_| SyncError::Crypto("invalid canonical adopted bindingEvent body".to_owned()))?;
+    let expected_body_hash = hex_lower(&access_event_body_hash(&body_canon));
+    let ev_art = artifact_from_json(ev_obj)?;
+    let (ev_signing_bytes, ev_sig_b64) = read_artifact(Some(&ev_art), "bindingEvent", |val| {
+        let ev = AccessEvent::normalize(val)?;
+        let matches = ev.unsigned.event_type == AccessEventType::AttachmentBind
+            && ev.unsigned.object_kind == AccessObjectKind::Blob
+            && ev.unsigned.object_id.well_formed() == Some(plan.blob_id.as_str())
+            && ev.unsigned.organization_id.well_formed() == Some(plan.organization_id.as_str())
+            && ev.unsigned.body_hash == expected_body_hash.as_str()
+            && ev.unsigned.signer_key_fingerprint == expected_fp;
+        if !matches {
+            return Err(tearleads_core::keying::KeyingRefusal::verification(
+                tearleads_core::keying::KeyingVerificationCode::ObjectMismatch,
+                "adopted bindingEvent header did not match staged blob or author",
+            ));
+        }
+        if hex_lower(&access_event_hash(&ev)?) != claimed_hash {
+            return Err(tearleads_core::keying::KeyingRefusal::verification(
+                tearleads_core::keying::KeyingVerificationCode::HashMismatch,
+                "adopted bindingEvent eventHash mismatch",
+            ));
+        }
+        let sig = ev
+            .signature
+            .well_formed()
+            .map(str::to_owned)
+            .ok_or_else(|| {
+                tearleads_core::keying::KeyingRefusal::verification(
+                    tearleads_core::keying::KeyingVerificationCode::SignatureMismatch,
+                    "adopted bindingEvent missing signature",
+                )
+            })?;
+        Ok::<_, tearleads_core::keying::KeyingRefusal>((
+            access_event_signing_bytes(&ev.unsigned)?,
+            sig,
+        ))
+    })??;
+    let ev_sig = decode_canonical_base64(&ev_sig_b64).ok_or_else(|| {
+        SyncError::Crypto("adopted bindingEvent signature invalid base64".to_owned())
+    })?;
+    if !ml_dsa87_verify(&ev_sig, &ev_signing_bytes, signer_public_key, &[]) {
+        return Err(SyncError::Crypto(
+            "adopted bindingEvent ML-DSA-87 signature invalid".to_owned(),
         ));
     }
     Ok(())

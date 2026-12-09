@@ -17,8 +17,8 @@ use crate::sync::attachments::{
 use crate::sync::hex_lower;
 use crate::sync_transport_tests::{ScriptedHttp, authed_client, json_resp};
 use crate::test_support::{
-    AttachmentTestFixture, FixedClock, TempTestDir, TestRng, make_bind_ack_from_request,
-    open_chacha_db,
+    AttachmentTestFixture, FixedClock, TempTestDir, TestRng, build_signed_attachment_summary_json,
+    make_bind_ack_from_request, open_chacha_db,
 };
 
 fn empty_resp(status: u16, headers: Vec<HttpHeader>) -> HttpResponse {
@@ -404,33 +404,25 @@ fn multipart_resume_skips_completed_parts_handles_500_404_and_abandonment() {
     );
     assert_eq!(list_pending_attachments(&mut db, "loc-2").unwrap().len(), 1);
 
-    // 3b. Verified self-authored writeHeader on 404 adopts the binding atomically (no loop!).
-    let adopted_hdr = crate::sync::attachments::sign_blob_attachment_write_header(
+    // 3b. Verified self-authored writeHeader + bindingEvent on 404 adopts atomically (no loop!).
+    let adopted_list = build_signed_attachment_summary_json(
+        &fx,
         &mut rng,
-        &fx.signer(),
-        &crate::sync::attachments::BlobWriteHeaderSignInput {
-            organization_id: "org-1",
-            blob_id: persisted_blob_id,
-            blob_access_manifest_hash: &"a".repeat(64),
-            content_key_epoch: 1,
-            target_hash: &"b".repeat(64),
-            nonce_domain_hash: &plan.nonce_domain_hash,
-            metadata_hash: &plan.metadata_hash,
-            encrypted_sha256: &plan.encrypted_sha256,
-            authorizing_container_manifest_hashes: &["c".repeat(64)],
-            signed_at: "2026-04-01T00:00:00.000Z",
-        },
-    )
-    .unwrap();
+        persisted_blob_id,
+        "bind-adopted-1",
+        "doc-2",
+        "slot-2",
+        &"1".repeat(64),
+        &"a".repeat(64),
+        &[0x77_u8; 32],
+        &plan,
+    );
     let mut http_adopt = ScriptedHttp::new(vec![
         json_resp(
             404,
             &json!({ "code": "multipart_blob_stage_not_found", "error": "promoted" }),
         ),
-        json_resp(
-            200,
-            &make_list_entry("bind-adopted-1", adopted_hdr.header_json, &"b".repeat(64)),
-        ),
+        json_resp(200, &adopted_list),
     ]);
     let mut client_adopt = authed_client(&mut http_adopt, &clock);
     let adopted = upload_and_bind_document_attachment(

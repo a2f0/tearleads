@@ -293,6 +293,34 @@ fn upload_supports_expected_binding_id_replacement_and_reports_superseded_local_
         }
     }
 
+    struct FreshStageOnlyHttp;
+    impl tearleads_client::ports::HttpPort for FreshStageOnlyHttp {
+        fn send(
+            &mut self,
+            req: &tearleads_client::ports::HttpRequest,
+        ) -> Result<HttpResponse, tearleads_client::ports::PortError> {
+            if req.method == HttpMethod::Post && req.url.ends_with("/blobs/stages/multipart") {
+                let p: Value = serde_json::from_slice(&req.body).unwrap();
+                return Ok(json_resp(
+                    201,
+                    &json!({
+                        "stageId": "stage-ghost-1",
+                        "uploadId": "up-ghost-1",
+                        "organizationId": p["organizationId"],
+                        "byteLength": p["byteLength"],
+                        "sha256": p["sha256"],
+                        "expiresAt": "2026-04-02T00:00:00.000Z",
+                        "uploadedParts": [],
+                    }),
+                ));
+            }
+            panic!(
+                "should have stopped at persist_stage_id without PUT/bind: {:?} {}",
+                req.method, req.url
+            );
+        }
+    }
+
     let dir = TempTestDir::new("att-replace-superseded");
     let mut db = open_chacha_db(&dir, "att.db", 0x56);
     let mut rng = TestRng(0x87);
@@ -399,13 +427,70 @@ fn upload_supports_expected_binding_id_replacement_and_reports_superseded_local_
     .unwrap();
     assert!(matches!(
         out2,
-        AttachmentUploadOutcome::SupersededLocalSlot { ref blob_id, .. }
-            if blob_id == "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
+        AttachmentUploadOutcome::SupersededLocalSlot {
+            binding_id: Some(_),
+            blob_id: Some(ref bid),
+        } if bid == "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
     ));
     assert_eq!(
         list_attachment_blob_projections(&mut db, "loc-rep")
             .unwrap()
             .len(),
         1
+    );
+
+    // 3. Fresh stage initiation with pending row ALREADY deleted -> persist_stage_id MUST NOT
+    //    resurrect the deleted pending row and returns SupersededLocalSlot BEFORE uploading parts!
+    let mut fresh_pending = staged_pending_attachment(
+        "loc-ghost",
+        "slot-ghost",
+        "blob/rep-1",
+        payload,
+        "ffffffff-ffff-4fff-8fff-ffffffffffff",
+        "unused",
+    );
+    fresh_pending.upload.as_mut().unwrap().multipart = None;
+    // Notice: we deliberately DO NOT insert `fresh_pending` into SQLite (simulating concurrent delete)!
+    let mut http3 = FreshStageOnlyHttp;
+    let mut client3 =
+        crate::sync::http::SyncHttpClient::new("https://api.tearleads.test", &mut http3, &clock)
+            .unwrap();
+    client3
+        .set_session(crate::sync::http::SessionContext {
+            user_id: "user-test".to_owned(),
+            token: "tok-secret".to_owned(),
+            issued_at_ms: clock.0,
+            login_ws_ticket: None,
+        })
+        .unwrap();
+    let out3 = upload_and_bind_document_attachment(
+        &mut db,
+        &mut client3,
+        &mut store,
+        &crypto,
+        &mut rng,
+        upload_input(fresh_pending, "doc-ghost", &fx),
+        |_c| unreachable!(),
+        |_c, _| unreachable!(),
+    )
+    .unwrap();
+    assert!(matches!(
+        out3,
+        AttachmentUploadOutcome::SupersededLocalSlot {
+            binding_id: None,
+            blob_id: Some(ref bid),
+        } if bid == "ffffffff-ffff-4fff-8fff-ffffffffffff"
+    ));
+    assert_eq!(
+        list_pending_attachments(&mut db, "loc-ghost")
+            .unwrap()
+            .len(),
+        0
+    );
+    assert_eq!(
+        list_attachment_blob_projections(&mut db, "loc-ghost")
+            .unwrap()
+            .len(),
+        0
     );
 }

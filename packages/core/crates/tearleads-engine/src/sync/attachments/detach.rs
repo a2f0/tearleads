@@ -158,13 +158,13 @@ where
     R: RngPort + ?Sized,
     FAccess: FnMut(&mut SyncHttpClient<'_, H, K>) -> Result<AttachmentAccessMaterial, SyncError>,
 {
-    let event_id = random_uuid_v4(rng)?;
     for access_refreshes in 0..=MAX_ACCESS_STATE_REFRESHES {
         if access.organization_id != initial_org {
             return Err(SyncError::Crypto(
                 "detach document organization changed across projection refresh".to_owned(),
             ));
         }
+        let event_id = random_uuid_v4(rng)?;
         let signed_ev = sign_blob_attachment_detach_event(
             rng,
             signer,

@@ -7,6 +7,7 @@ use tearleads_client::repos::attachments::{
     AttachmentBlobProjectionRecord, PendingAttachmentRecord, commit_bound_attachment_projection,
     list_attachment_blob_projections, list_pending_attachments, upsert_pending_attachment,
 };
+use tearleads_client::subsystems::documents::RemovedSlotDetachState;
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
 use zeroize::Zeroizing;
@@ -16,7 +17,8 @@ use crate::sync::SyncError;
 use crate::sync::attachments::{
     AttachmentUploadInput, BlobWriteHeaderSignInput, DocumentAttachmentSlotIntent,
     HydrateAttachmentsInput, hydrate_document_attachments, prepare_blob_encryption,
-    sign_blob_attachment_write_header, upload_and_bind_document_attachment,
+    reconcile_removed_attachment_slots, sign_blob_attachment_write_header,
+    upload_and_bind_document_attachment,
 };
 use crate::sync::document_sync_wire::{DocumentWriteAuthorizationEvidence, WriterKeyIdentity};
 use crate::sync::hex_lower;
@@ -156,7 +158,7 @@ fn already_bound_adoption_rejects_wrong_signer_and_corrupted_ml_dsa87_signature(
         &mut store,
         &crypto,
         &mut rng,
-        make_upload_input(pending, "doc-sec", &owner_fx),
+        make_upload_input(pending.clone(), "doc-sec", &owner_fx),
         |_c| unreachable!(),
         |_c, _| unreachable!(),
     )
@@ -164,6 +166,37 @@ fn already_bound_adoption_rejects_wrong_signer_and_corrupted_ml_dsa87_signature(
     assert!(
         matches!(err_sig, SyncError::Crypto(ref msg) if msg.contains("ML-DSA-87 signature invalid")),
         "expected ML-DSA-87 signature refusal, got {err_sig:?}"
+    );
+    assert_eq!(
+        list_pending_attachments(&mut db, "loc-sec").unwrap().len(),
+        1
+    );
+
+    // 3. Valid self-signed writeHeader paired with missing/forged bindingEvent MUST be rejected!
+    let valid_owner_hdr =
+        sign_blob_attachment_write_header(&mut rng, &owner_fx.signer(), &sign_in).unwrap();
+    let mut http_bad_ev = ScriptedHttp::new(vec![
+        json_resp(404, &gone),
+        json_resp(
+            200,
+            &binding_list_entry(blob_id, &valid_owner_hdr.header_json, &"b".repeat(64)),
+        ),
+    ]);
+    let mut client_bad_ev = authed_client(&mut http_bad_ev, &clock);
+    let err_ev = upload_and_bind_document_attachment(
+        &mut db,
+        &mut client_bad_ev,
+        &mut store,
+        &crypto,
+        &mut rng,
+        make_upload_input(pending, "doc-sec", &owner_fx),
+        |_c| unreachable!(),
+        |_c, _| unreachable!(),
+    )
+    .unwrap_err();
+    assert!(
+        matches!(err_ev, SyncError::Crypto(ref msg) if msg.contains("bindingEvent")),
+        "expected bindingEvent refusal, got {err_ev:?}"
     );
     assert_eq!(
         list_pending_attachments(&mut db, "loc-sec").unwrap().len(),
@@ -378,4 +411,76 @@ fn hydrate_rejects_tampered_ciphertext_disagreeing_with_write_header_hash() {
             .unwrap()
             .is_none()
     );
+}
+
+#[test]
+fn removed_slot_detach_refuses_org_change_and_exhausts_access_state_stale() {
+    let mut rng = TestRng(0x88);
+    let fx = AttachmentTestFixture::new(&mut rng);
+    let clock = FixedClock(1_765_000_000_000);
+    let doc_mh = "a".repeat(64);
+    let list_json = json!([{
+        "bindingId": "bind-det-err",
+        "blobId": "12121212-1212-4121-8121-121212121212",
+        "slotId": "slot-err",
+        "previousBindingId": Value::Null,
+        "documentManifestHash": doc_mh,
+        "bindingEvent": {},
+        "writeHeader": {},
+        "blobKekTargets": { "blobKeyTargetHash": "1".repeat(64), "targets": [] },
+        "writeAuthorization": { "blobKeyTargetHash": "1".repeat(64) },
+        "contentKeyBundle": { "contentKeyEpoch": 1, "targets": [] },
+    }]);
+    let stale = json!({ "code": "attachment_access_state_stale", "error": "stale" });
+
+    // 1. Organization change across refresh MUST fail closed with SyncError::Crypto.
+    let mut http_org = ScriptedHttp::new(vec![json_resp(200, &list_json), json_resp(409, &stale)]);
+    let mut client_org = authed_client(&mut http_org, &clock);
+    let mut states_org = BTreeMap::from([("slot-err".to_owned(), RemovedSlotDetachState::Seen)]);
+    let mut wrong_org_access = fx.access(&"2".repeat(64), &"c".repeat(64));
+    wrong_org_access.organization_id = "org-hijacked".to_owned();
+    let err_org = reconcile_removed_attachment_slots(
+        &mut client_org,
+        &mut rng,
+        "doc-det-org",
+        "vv-1",
+        None,
+        &mut states_org,
+        &fx.signer(),
+        fx.access(&doc_mh, &"b".repeat(64)),
+        "2026-04-01T00:00:20.000Z",
+        |_c| Ok(wrong_org_access.clone()),
+    )
+    .unwrap_err();
+    assert!(matches!(err_org, SyncError::Crypto(_)));
+    assert_eq!(
+        states_org.get("slot-err"),
+        Some(&RemovedSlotDetachState::Seen)
+    );
+
+    // 2. Exhausting MAX_ACCESS_STATE_REFRESHES (4 consecutive 409s) returns HttpStatus(409).
+    let mut http_ex = ScriptedHttp::new(vec![
+        json_resp(200, &list_json),
+        json_resp(409, &stale),
+        json_resp(409, &stale),
+        json_resp(409, &stale),
+        json_resp(409, &stale),
+    ]);
+    let mut client_ex = authed_client(&mut http_ex, &clock);
+    let mut states_ex = BTreeMap::from([("slot-err".to_owned(), RemovedSlotDetachState::Seen)]);
+    let next_acc = fx.access(&"3".repeat(64), &"d".repeat(64));
+    let err_ex = reconcile_removed_attachment_slots(
+        &mut client_ex,
+        &mut rng,
+        "doc-det-ex",
+        "vv-1",
+        None,
+        &mut states_ex,
+        &fx.signer(),
+        fx.access(&doc_mh, &"b".repeat(64)),
+        "2026-04-01T00:00:20.000Z",
+        |_c| Ok(next_acc.clone()),
+    )
+    .unwrap_err();
+    assert!(matches!(err_ex, SyncError::HttpStatus { status: 409, .. }));
 }

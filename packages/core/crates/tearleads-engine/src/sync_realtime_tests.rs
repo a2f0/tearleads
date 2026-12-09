@@ -339,6 +339,12 @@ fn reconnect_crawl_tags_ignore_stale_finishes_and_advance_backoff_on_retry() {
         ReconnectRefreshState::Backoff { .. }
     ));
     assert_eq!(rt.tree_catch_up_status(), TreeCatchUpStatus::Incomplete);
+
+    // Pre-disconnect crawl tag MUST be invalidated by on_socket_close so it cannot settle later.
+    let pre_close_crawl = rt.record_reconnect_crawl_started();
+    let _ = rt.on_socket_close(Some(1006), 15_000);
+    rt.record_reconnect_crawl_finished(pre_close_crawl, ReconnectRefreshOutcome::Complete, true);
+    assert_ne!(rt.tree_catch_up_status(), TreeCatchUpStatus::Complete);
 }
 
 #[test]

@@ -341,6 +341,7 @@ impl RealtimeController {
         }
         self.declared_containers.clear();
         self.pending_acks.clear();
+        self.active_reconnect_crawl_id = None;
         self.declared_organization_id = None;
         self.schedule_reconnect_backoff(now_ms, prev_attempts);
         effects
