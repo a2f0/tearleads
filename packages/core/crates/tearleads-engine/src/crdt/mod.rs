@@ -296,6 +296,9 @@ pub fn encode_version_vector_counters(
 
 /// Lists non-empty per-peer counter spans between `partial_start_vv` and `partial_end_vv`.
 ///
+/// Spans are sorted lexicographically by decimal `peer_id` string to match
+/// `packages/loro/src/document.ts` (`left.peerId.localeCompare(right.peerId)`).
+///
 /// # Errors
 /// Returns [`EngineCrdtError::InvalidVersionVector`] if decoding fails or `end < start`.
 pub fn list_version_vector_spans(

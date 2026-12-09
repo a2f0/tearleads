@@ -171,6 +171,51 @@ fn insert_calendar_items_and_fts<S: StoragePort + ?Sized>(
     Ok(())
 }
 
+fn clear_calendar_items_and_fts<S: StoragePort + ?Sized>(
+    tx: &mut S,
+    local_id: &str,
+) -> Result<(), RepoError> {
+    let old_items = exec_sql(
+        tx,
+        r#"SELECT calendar_item_rowid, title, location, notes
+           FROM "document_calendar_items" WHERE local_id = ?1"#,
+        vec![SqlValue::Text(local_id.to_owned())],
+    )?;
+    for row in &old_items.rows {
+        let rowid = req_i64(row, "document_calendar_items", "calendar_item_rowid")?;
+        let title = req_text(row, "document_calendar_items", "title")?;
+        let location = req_text(row, "document_calendar_items", "location")?;
+        let notes = req_text(row, "document_calendar_items", "notes")?;
+        delete_calendar_item_fts(tx, rowid, &title, &location, &notes)?;
+    }
+    let _ = exec_sql(
+        tx,
+        r#"DELETE FROM "document_calendar_items" WHERE local_id = ?1"#,
+        vec![SqlValue::Text(local_id.to_owned())],
+    )?;
+    Ok(())
+}
+
+/// Atomically deletes a document's calendar index ledger, items, and paired
+/// external-content FTS5 virtual table entries inside one savepoint.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
+pub fn delete_document_calendar<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    local_id: &str,
+) -> Result<(), RepoError> {
+    run_in_savepoint(storage, "delete_doc_calendar", |tx| {
+        clear_calendar_items_and_fts(tx, local_id)?;
+        let _ = exec_sql(
+            tx,
+            r#"DELETE FROM "document_calendar_index" WHERE local_id = ?1"#,
+            vec![SqlValue::Text(local_id.to_owned())],
+        )?;
+        Ok(())
+    })
+}
+
 /// Atomically replaces a document's calendar index ledger, items, and paired
 /// external-content FTS5 virtual table entries inside one savepoint.
 ///
@@ -191,24 +236,7 @@ pub fn replace_document_calendar<S: StoragePort + ?Sized>(
         )));
     }
     run_in_savepoint(storage, "replace_doc_calendar", |tx| {
-        let old_items = exec_sql(
-            tx,
-            r#"SELECT calendar_item_rowid, title, location, notes
-               FROM "document_calendar_items" WHERE local_id = ?1"#,
-            vec![SqlValue::Text(index.local_id.clone())],
-        )?;
-        for row in &old_items.rows {
-            let rowid = req_i64(row, "document_calendar_items", "calendar_item_rowid")?;
-            let title = req_text(row, "document_calendar_items", "title")?;
-            let location = req_text(row, "document_calendar_items", "location")?;
-            let notes = req_text(row, "document_calendar_items", "notes")?;
-            delete_calendar_item_fts(tx, rowid, &title, &location, &notes)?;
-        }
-        let _ = exec_sql(
-            tx,
-            r#"DELETE FROM "document_calendar_items" WHERE local_id = ?1"#,
-            vec![SqlValue::Text(index.local_id.clone())],
-        )?;
+        clear_calendar_items_and_fts(tx, &index.local_id)?;
         let _ = exec_sql(
             tx,
             r#"INSERT INTO "document_calendar_index"

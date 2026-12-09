@@ -1,12 +1,9 @@
-//! Shared field readers, format validators, option-label formatters, search
-//! text helpers, and calendar item builders used across all 26 document
-//! projectors.
+//! Shared field readers, option-label formatters, search text helpers, and
+//! calendar item builders used across all 26 document projectors.
 
 use std::collections::BTreeMap;
 
-use tearleads_client::persistence::calendar::{
-    CalendarItemInput, is_valid_calendar_clock_time, is_valid_iso_calendar_date,
-};
+use tearleads_client::persistence::calendar::{CalendarItemInput, is_valid_iso_calendar_date};
 use tearleads_client::persistence::projections::{
     DOCUMENT_SEARCH_MAX_ATTACHMENT_CHARS, DOCUMENT_SEARCH_MAX_BODY_CHARS,
     DOCUMENT_SEARCH_MAX_STRUCTURED_CHARS, DOCUMENT_SEARCH_MAX_TITLE_CHARS,
@@ -14,6 +11,12 @@ use tearleads_client::persistence::projections::{
 };
 
 use crate::crdt::document_shape::RawFieldValue;
+
+pub use super::validators::{
+    add_date_only_format_issue, add_date_order_issue, is_valid_amount, is_valid_currency_code,
+    is_valid_date_only, is_valid_datetime_local, is_valid_iana_time_zone, is_valid_reading,
+    is_valid_year_month, year_month_to_last_day_iso,
+};
 
 /// Validation issue surfaced when projecting a structured document.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -84,190 +87,6 @@ pub fn add_format_issue(
         message: message.to_owned(),
         value: value.to_owned(),
     });
-}
-
-/// Strict `YYYY-MM-DD` calendar-date validator (untrimmed, leap-year aware).
-#[must_use]
-pub fn is_valid_date_only(value: &str) -> bool {
-    is_valid_iso_calendar_date(value)
-}
-
-/// Pushes a date-only validation issue when `value` is non-empty and invalid.
-pub fn add_date_only_format_issue(
-    issues: &mut Vec<DocumentFieldValidationIssue>,
-    field: &str,
-    value: &str,
-) {
-    if !is_valid_date_only(value) {
-        add_format_issue(
-            issues,
-            field,
-            value,
-            "Expected a calendar date in YYYY-MM-DD format.",
-        );
-    }
-}
-
-/// Flags `end_field` when both dates are valid `YYYY-MM-DD` and `end < start`.
-pub fn add_date_order_issue(
-    issues: &mut Vec<DocumentFieldValidationIssue>,
-    start_date: &str,
-    end_date: &str,
-    end_field: &str,
-    message: &str,
-) {
-    if is_valid_date_only(start_date) && is_valid_date_only(end_date) && end_date < start_date {
-        add_format_issue(issues, end_field, end_date, message);
-    }
-}
-
-/// Validates a strict `YYYY-MM` year-month string (untrimmed).
-#[must_use]
-pub fn is_valid_year_month(value: &str) -> bool {
-    let bytes = value.as_bytes();
-    if bytes.len() != 7 || bytes.get(4) != Some(&b'-') {
-        return false;
-    }
-    let Some(year) = value.get(..4) else {
-        return false;
-    };
-    let Some(month_str) = value.get(5..7) else {
-        return false;
-    };
-    if !year.bytes().all(|b| b.is_ascii_digit()) || !month_str.bytes().all(|b| b.is_ascii_digit()) {
-        return false;
-    }
-    month_str
-        .parse::<u32>()
-        .is_ok_and(|month| (1..=12).contains(&month))
-}
-
-/// Converts a trimmed `YYYY-MM` string to the last calendar day `YYYY-MM-DD` of
-/// that month (leap-year aware).
-#[must_use]
-pub fn year_month_to_last_day_iso(raw: &str) -> Option<String> {
-    let trimmed = raw.trim();
-    if !is_valid_year_month(trimmed) {
-        return None;
-    }
-    let year: u32 = trimmed.get(..4)?.parse().ok()?;
-    let month: u32 = trimmed.get(5..7)?.parse().ok()?;
-    let is_leap = year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400));
-    let day = match month {
-        2 if is_leap => 29,
-        2 => 28,
-        4 | 6 | 9 | 11 => 30,
-        _ => 31,
-    };
-    Some(format!("{year:04}-{month:02}-{day:02}"))
-}
-
-/// Matches `/^\d{1,12}(?:\.\d{1,3})?$/` on trimmed input (`isValidAmount`).
-#[must_use]
-pub fn is_valid_amount(value: &str) -> bool {
-    let trimmed = value.trim();
-    let mut parts = trimmed.split('.');
-    let Some(int_part) = parts.next() else {
-        return false;
-    };
-    let frac_part = parts.next();
-    if parts.next().is_some() {
-        return false;
-    }
-    let int_ok = (1..=12).contains(&int_part.len()) && int_part.bytes().all(|b| b.is_ascii_digit());
-    let frac_ok = match frac_part {
-        None => true,
-        Some(frac) => (1..=3).contains(&frac.len()) && frac.bytes().all(|b| b.is_ascii_digit()),
-    };
-    int_ok && frac_ok
-}
-
-/// Matches `/^[A-Z]{3}$/` on trimmed input (`isValidCurrencyCode`).
-#[must_use]
-pub fn is_valid_currency_code(value: &str) -> bool {
-    let trimmed = value.trim();
-    trimmed.len() == 3 && trimmed.bytes().all(|b| b.is_ascii_uppercase())
-}
-
-/// Matches `/^\d{1,9}(?:\.\d)?$/` on trimmed input (`isValidReading`).
-#[must_use]
-pub fn is_valid_reading(value: &str) -> bool {
-    let trimmed = value.trim();
-    let mut parts = trimmed.split('.');
-    let Some(int_part) = parts.next() else {
-        return false;
-    };
-    let frac_part = parts.next();
-    if parts.next().is_some() {
-        return false;
-    }
-    let int_ok = (1..=9).contains(&int_part.len()) && int_part.bytes().all(|b| b.is_ascii_digit());
-    let frac_ok = match frac_part {
-        None => true,
-        Some(frac) => frac.len() == 1 && frac.bytes().all(|b| b.is_ascii_digit()),
-    };
-    int_ok && frac_ok
-}
-
-/// Matches `YYYY-MM-DDTHH:MM` with valid calendar date and 24-hour clock time.
-#[must_use]
-pub fn is_valid_datetime_local(value: &str) -> bool {
-    let trimmed = value.trim();
-    if trimmed.len() != 16 || trimmed.as_bytes().get(10) != Some(&b'T') {
-        return false;
-    }
-    let Some(date_part) = trimmed.get(..10) else {
-        return false;
-    };
-    let Some(time_part) = trimmed.get(11..16) else {
-        return false;
-    };
-    is_valid_date_only(date_part) && is_valid_calendar_clock_time(time_part)
-}
-
-/// Validates canonical IANA time zone syntax (`UTC`, `GMT`, or known IANA
-/// `<Area>/<Location>(/<SubLocation>)?` identifiers) without needing a tzdb.
-#[must_use]
-pub fn is_valid_iana_time_zone(value: &str) -> bool {
-    const AREAS: &[&str] = &[
-        "Africa",
-        "America",
-        "Antarctica",
-        "Arctic",
-        "Asia",
-        "Atlantic",
-        "Australia",
-        "Brazil",
-        "Canada",
-        "Chile",
-        "Etc",
-        "Europe",
-        "Indian",
-        "Mexico",
-        "Pacific",
-        "US",
-    ];
-    let trimmed = value.trim();
-    if matches!(trimmed, "UTC" | "GMT" | "Etc/UTC" | "Etc/GMT") {
-        return true;
-    }
-    let parts: Vec<&str> = trimmed.split('/').collect();
-    if !(2..=3).contains(&parts.len()) {
-        return false;
-    }
-    let Some(&area) = parts.first() else {
-        return false;
-    };
-    if !AREAS.contains(&area) {
-        return false;
-    }
-    parts.iter().skip(1).all(|seg| {
-        !seg.is_empty()
-            && seg.len() <= 32
-            && seg
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'+'))
-    })
 }
 
 /// Formats an option value by lookup or humanizing unknown tokens

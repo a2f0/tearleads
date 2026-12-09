@@ -14,3 +14,7 @@ pub mod projectors;
 mod crdt_interop_tests;
 #[cfg(test)]
 mod materializer_tests;
+#[cfg(test)]
+mod projector_parity_tests;
+#[cfg(test)]
+mod redaction_tests;

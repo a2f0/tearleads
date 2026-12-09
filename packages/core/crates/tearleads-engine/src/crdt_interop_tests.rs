@@ -137,6 +137,13 @@ fn implicit_note_kind_creates_no_ops_and_document_shape_mutators_work() {
     assert_eq!(list_document_rows(&doc).len(), 1);
     assert!(delete_document_row(&doc, "row-1").unwrap());
     assert!(!delete_document_row(&doc, "row-1").unwrap());
+
+    // Deleting an absent structured field key must be a no-op (no Loro ops created).
+    let vv_before = encode_version_vector(&doc);
+    let mut noop_delete = BTreeMap::new();
+    noop_delete.insert("neverExisted".to_owned(), None);
+    write_structured_fields(&doc, &noop_delete).unwrap();
+    assert_eq!(encode_version_vector(&doc), vv_before);
 }
 
 #[test]

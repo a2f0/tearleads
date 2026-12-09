@@ -3,13 +3,15 @@
 //! `contact_projection` row derivation) matching
 //! `packages/app-domain/src/document-projectors/appDocumentProjectors.ts`.
 
+mod calendar_extractors;
 mod equipment_files;
-/// Shared validation, formatting, and calendar builder helpers.
+/// Shared field readers, formatters, search helpers, and calendar builders.
 pub mod helpers;
 mod identity_records;
 mod lists_calendar;
 mod policy_records;
 mod secrets_health;
+mod validators;
 
 use std::collections::BTreeMap;
 
@@ -24,6 +26,7 @@ use crate::crdt::document_shape::{
     read_document_text, read_raw_structured_fields,
 };
 
+use self::calendar_extractors::extract_tracker_calendar;
 use self::equipment_files::{project_equipment, project_file_kind, project_vehicle};
 pub use self::helpers::DocumentFieldValidationIssue;
 use self::helpers::{is_truthy_structured_field, nullable_field, read_string_field};
@@ -31,9 +34,7 @@ use self::identity_records::{
     extract_contact_search, extract_credit_card_search, project_birth_certificate, project_contact,
     project_credit_card, project_drivers_license, project_note, project_passport,
 };
-use self::lists_calendar::{
-    extract_custom_tracker_search, extract_tracker_calendar, project_calendar, project_todo_list,
-};
+use self::lists_calendar::{extract_custom_tracker_search, project_calendar, project_todo_list};
 use self::policy_records::{
     extract_identity_calendar, project_insurance_policy, project_license,
     project_organization_profile,

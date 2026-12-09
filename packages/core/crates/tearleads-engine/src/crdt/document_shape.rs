@@ -162,7 +162,9 @@ pub fn write_structured_fields(
                 }
             }
             None => {
-                fields.delete(key)?;
+                if fields.get(key).is_some() {
+                    fields.delete(key)?;
+                }
             }
         }
     }

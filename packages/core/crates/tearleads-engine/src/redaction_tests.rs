@@ -1,0 +1,179 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::PathBuf;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use tearleads_client::repos::search::search_documents_hybrid;
+use tearleads_client::schema::ensure_full_database_schema;
+use tearleads_sqlite::NativeSqliteConnection;
+
+use crate::crdt::create_document;
+use crate::crdt::document_shape::{
+    DocumentRowAttribution, initialize_document_kind, list_document_rows, set_document_text,
+    upsert_document_row, write_structured_fields,
+};
+use crate::materializer::{DocumentMaterializationInput, materialize_document_projections};
+use crate::projectors::{extract_document_search_projection, project_loro_document};
+
+fn temp_dir(prefix: &str) -> PathBuf {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let dir = std::env::temp_dir().join(format!(
+        "tearleads-engine-redact-{prefix}-{}-{nanos}",
+        std::process::id()
+    ));
+    fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+fn assert_env_file_redaction(conn: &mut NativeSqliteConnection, attr: &DocumentRowAttribution) {
+    let env_doc = create_document(b"redact-env-file").unwrap();
+    initialize_document_kind(&env_doc, "env_file").unwrap();
+    set_document_text(&env_doc, "ENV_RAW_BODY_SECRET_TOKEN").unwrap();
+    let mut env_fields = BTreeMap::new();
+    env_fields.insert("fileName".to_owned(), Some(".env.staging".to_owned()));
+    write_structured_fields(&env_doc, &env_fields).unwrap();
+    let mut env_row = BTreeMap::new();
+    env_row.insert("key".to_owned(), "PAYMENT_WEBHOOK_KEY".to_owned());
+    env_row.insert("value".to_owned(), "ENV_ROW_VALUE_SECRET_98765".to_owned());
+    upsert_document_row(&env_doc, "e1", &env_row, attr).unwrap();
+
+    let env_state = project_loro_document(&env_doc);
+    let env_rows = list_document_rows(&env_doc);
+    let env_search = extract_document_search_projection(&env_state, &[], &env_rows).unwrap();
+    assert!(env_search.structured_text.contains("PAYMENT_WEBHOOK_KEY"));
+    assert!(
+        !env_search
+            .structured_text
+            .contains("ENV_ROW_VALUE_SECRET_98765")
+    );
+    assert!(!env_search.body_text.contains("ENV_RAW_BODY_SECRET_TOKEN"));
+
+    materialize_document_projections(
+        conn,
+        &env_doc,
+        &DocumentMaterializationInput {
+            local_id: "doc-env",
+            document_id: None,
+            container_id: Some("ctr-sec"),
+            organization_id: Some("org-1"),
+            icon: None,
+            updated_at: "2026-01-01T00:00:00Z",
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        search_documents_hybrid(conn, "PAYMENT_WEBHOOK_KEY", 10).unwrap(),
+        vec!["doc-env"]
+    );
+    assert_eq!(
+        search_documents_hybrid(conn, "ENV_ROW_VALUE_SECRET_98765", 10)
+            .unwrap()
+            .len(),
+        0
+    );
+    assert_eq!(
+        search_documents_hybrid(conn, "ENV_RAW_BODY_SECRET_TOKEN", 10)
+            .unwrap()
+            .len(),
+        0
+    );
+}
+
+fn assert_passcode_redaction(conn: &mut NativeSqliteConnection, attr: &DocumentRowAttribution) {
+    let pass_doc = create_document(b"redact-passcode").unwrap();
+    initialize_document_kind(&pass_doc, "passcode").unwrap();
+    let mut pass_fields = BTreeMap::new();
+    pass_fields.insert("title".to_owned(), Some("Vault Entry".to_owned()));
+    pass_fields.insert(
+        "password".to_owned(),
+        Some("PASS_PRIMARY_SECRET_111".to_owned()),
+    );
+    pass_fields.insert("otp".to_owned(), Some("PASS_TOTP_SECRET_222".to_owned()));
+    write_structured_fields(&pass_doc, &pass_fields).unwrap();
+
+    let mut protected_row = BTreeMap::new();
+    protected_row.insert("name".to_owned(), "Recovery Seed".to_owned());
+    protected_row.insert("value".to_owned(), "PROTECTED_ROW_SECRET_333".to_owned());
+    protected_row.insert("protected".to_owned(), "true".to_owned());
+    upsert_document_row(&pass_doc, "p-secret", &protected_row, attr).unwrap();
+
+    let mut public_row = BTreeMap::new();
+    public_row.insert("name".to_owned(), "Cluster Region".to_owned());
+    public_row.insert("value".to_owned(), "UNPROTECTED_ROW_PUBLIC_444".to_owned());
+    public_row.insert("protected".to_owned(), String::new());
+    upsert_document_row(&pass_doc, "p-public", &public_row, attr).unwrap();
+
+    let pass_state = project_loro_document(&pass_doc);
+    let pass_rows = list_document_rows(&pass_doc);
+    let pass_search = extract_document_search_projection(&pass_state, &[], &pass_rows).unwrap();
+    assert!(pass_search.structured_text.contains("Recovery Seed"));
+    assert!(
+        pass_search
+            .structured_text
+            .contains("UNPROTECTED_ROW_PUBLIC_444")
+    );
+    assert!(
+        !pass_search
+            .structured_text
+            .contains("PASS_PRIMARY_SECRET_111")
+    );
+    assert!(!pass_search.structured_text.contains("PASS_TOTP_SECRET_222"));
+    assert!(
+        !pass_search
+            .structured_text
+            .contains("PROTECTED_ROW_SECRET_333")
+    );
+
+    materialize_document_projections(
+        conn,
+        &pass_doc,
+        &DocumentMaterializationInput {
+            local_id: "doc-pass",
+            document_id: None,
+            container_id: Some("ctr-sec"),
+            organization_id: Some("org-1"),
+            icon: None,
+            updated_at: "2026-01-01T00:00:00Z",
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        search_documents_hybrid(conn, "UNPROTECTED_ROW_PUBLIC_444", 10).unwrap(),
+        vec!["doc-pass"]
+    );
+    for secret in [
+        "PASS_PRIMARY_SECRET_111",
+        "PASS_TOTP_SECRET_222",
+        "PROTECTED_ROW_SECRET_333",
+    ] {
+        assert_eq!(
+            search_documents_hybrid(conn, secret, 10).unwrap().len(),
+            0,
+            "secret {secret} leaked into FTS5"
+        );
+    }
+}
+
+#[test]
+fn env_file_and_passcode_protected_row_secrets_are_redacted_in_search_and_fts5() {
+    let dir = temp_dir("secrets");
+    let db_path = dir.join("redact.db");
+    let key = [0x55_u8; 32];
+    let mut conn =
+        NativeSqliteConnection::open_persistent(db_path.to_str().unwrap(), &key).unwrap();
+    ensure_full_database_schema(&mut conn, 1_765_000_000_000).unwrap();
+
+    let attr = DocumentRowAttribution {
+        user_id: "u1".to_owned(),
+        at: "2026-01-01T00:00:00Z".to_owned(),
+    };
+    assert_env_file_redaction(&mut conn, &attr);
+    assert_passcode_redaction(&mut conn, &attr);
+
+    drop(conn);
+    let _ = fs::remove_dir_all(&dir);
+}

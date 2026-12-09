@@ -6,7 +6,8 @@ use loro::LoroDoc;
 use tearleads_client::ports::{PortError, SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::RepoError;
 use tearleads_client::repos::calendar::{
-    DocumentCalendarIndexEntry, DocumentCalendarItem, replace_document_calendar,
+    DocumentCalendarIndexEntry, DocumentCalendarItem, delete_document_calendar,
+    replace_document_calendar,
 };
 use tearleads_client::repos::documents::{DocumentProjectionRecord, upsert_document_projection};
 use tearleads_client::repos::search::{
@@ -174,31 +175,6 @@ fn upsert_contact_projection_row<S: StoragePort + ?Sized>(
     )
 }
 
-fn clear_calendar_projection<S: StoragePort + ?Sized>(
-    tx: &mut S,
-    local_id: &str,
-    snapshot_end_version: &str,
-) -> Result<(), RepoError> {
-    replace_document_calendar(
-        tx,
-        &DocumentCalendarIndexEntry {
-            local_id: local_id.to_owned(),
-            index_version: DOCUMENT_CALENDAR_INDEX_VERSION,
-            snapshot_end_version: snapshot_end_version.to_owned(),
-            is_calendar_source: false,
-            calendar_color: None,
-            calendar_description: None,
-            calendar_time_zone: None,
-        },
-        &[],
-    )?;
-    exec_sql(
-        tx,
-        r#"DELETE FROM "document_calendar_index" WHERE local_id = ?1"#,
-        vec![SqlValue::Text(local_id.to_owned())],
-    )
-}
-
 fn sync_calendar_projection<S: StoragePort + ?Sized>(
     tx: &mut S,
     local_id: &str,
@@ -208,7 +184,7 @@ fn sync_calendar_projection<S: StoragePort + ?Sized>(
     >,
 ) -> Result<usize, RepoError> {
     let Some(cal) = calendar_projection else {
-        clear_calendar_projection(tx, local_id, snapshot_end_version)?;
+        delete_document_calendar(tx, local_id)?;
         return Ok(0);
     };
     let cal_items: Vec<DocumentCalendarItem> = cal
@@ -364,7 +340,7 @@ pub fn delete_document_projections<S: StoragePort + ?Sized>(
 ) -> Result<(), RepoError> {
     with_materializer_savepoint(storage, "delete_doc_proj", |tx| {
         let _ = delete_document_search_entry(tx, local_id)?;
-        clear_calendar_projection(tx, local_id, "")?;
+        delete_document_calendar(tx, local_id)?;
         exec_sql(
             tx,
             r#"DELETE FROM "contact_projection" WHERE local_id = ?1"#,
