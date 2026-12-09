@@ -62,7 +62,7 @@ class CoLocatedEngineCoordinatorImpl implements CoLocatedEngineCoordinator {
   private state: EngineWorkerLeaderState = INITIAL_ENGINE_WORKER_LEADER_STATE;
   private latestSnapshot: CoLocatedCommandResult | null = null;
   private releaseLock: (() => void) | null = null;
-  private closingLeader = false;
+  private closePromise: Promise<void> | null = null;
 
   constructor(
     private readonly options: CreateCoLocatedEngineCoordinatorOptions,
@@ -154,7 +154,7 @@ class CoLocatedEngineCoordinatorImpl implements CoLocatedEngineCoordinator {
   }
 
   execute(command: CoLocatedDomainCommand): Promise<CoLocatedCommandResult> {
-    if (this.state.status === "closed") {
+    if (this.state.status === "closed" || this.state.status === "closing") {
       return Promise.reject(
         new Error("Co-located engine coordinator is closed."),
       );
@@ -212,27 +212,35 @@ class CoLocatedEngineCoordinatorImpl implements CoLocatedEngineCoordinator {
     await this.close();
   }
 
-  async close(): Promise<void> {
+  close(): Promise<void> {
+    if (this.closePromise) {
+      return this.closePromise;
+    }
+    this.closePromise = this.performClose();
+    return this.closePromise;
+  }
+
+  private async performClose(): Promise<void> {
     if (this.state.status === "closed") {
       return;
     }
-    if (this.state.status === "leader" && !this.closingLeader) {
-      this.closingLeader = true;
-      this.crossTab.post({
-        epoch: this.state.epoch,
-        leaderId: this.tabId,
-        type: "leader-closing",
-      });
-    }
-    if (this.state.status === "leader" && this.workerClient.hasWorker()) {
-      await this.workerClient.stop(false);
+    const wasLeader = this.state.status === "leader";
+    if (wasLeader) {
+      this.dispatchEvent({ type: "BEGIN_CLOSE" });
+      if (this.workerClient.hasWorker()) {
+        await this.workerClient.stop(false);
+      }
     }
     this.dispatchEvent({ type: "CLOSE" });
     this.crossTab.close();
   }
 
-  private recordSnapshot(result: CoLocatedCommandResult): void {
+  private recordSnapshot(
+    result: CoLocatedCommandResult,
+    forceReplace = false,
+  ): void {
     const isNewer =
+      forceReplace ||
       this.latestSnapshot === null ||
       result.revision > this.latestSnapshot.revision;
     if (!isNewer) {
@@ -240,6 +248,7 @@ class CoLocatedEngineCoordinatorImpl implements CoLocatedEngineCoordinator {
     }
     this.latestSnapshot = result;
     this.dispatchEvent({
+      ...(forceReplace ? { forceReplace: true } : {}),
       revision: result.revision,
       type: "SNAPSHOT_OBSERVED",
     });
@@ -341,7 +350,7 @@ class CoLocatedEngineCoordinatorImpl implements CoLocatedEngineCoordinator {
     senderId: string,
     command: CoLocatedDomainCommand,
   ): void {
-    if (this.state.status !== "leader" || this.closingLeader) {
+    if (this.state.status !== "leader") {
       return;
     }
     void this.executeOnLeader(command).then(
@@ -381,13 +390,11 @@ class CoLocatedEngineCoordinatorImpl implements CoLocatedEngineCoordinator {
         void this.workerClient.stop(true);
         return;
       case "ANNOUNCE_CLOSING":
-        if (!this.closingLeader) {
-          this.crossTab.post({
-            epoch: effect.epoch,
-            leaderId: this.tabId,
-            type: "leader-closing",
-          });
-        }
+        this.crossTab.post({
+          epoch: effect.epoch,
+          leaderId: this.tabId,
+          type: "leader-closing",
+        });
         return;
       case "RELEASE_LEADER_LOCK": {
         const release = this.releaseLock;
@@ -425,7 +432,7 @@ class CoLocatedEngineCoordinatorImpl implements CoLocatedEngineCoordinator {
       if (this.state.status !== "leader" || this.state.epoch !== epoch) {
         return;
       }
-      this.recordSnapshot(schemaResult);
+      this.recordSnapshot(schemaResult, true);
       this.crossTab.post({
         epoch,
         latestRevision: schemaResult.revision,

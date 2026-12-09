@@ -28,6 +28,7 @@ export type EngineWorkerLeaderState =
       readonly epoch: number;
       readonly reason: string;
     }
+  | { readonly status: "closing"; readonly epoch: number }
   | { readonly status: "closed"; readonly epoch: number };
 
 export type EngineWorkerLeaderEvent =
@@ -40,10 +41,15 @@ export type EngineWorkerLeaderEvent =
       readonly leaderEpoch: number;
       readonly latestRevision: number;
     }
-  | { readonly type: "SNAPSHOT_OBSERVED"; readonly revision: number }
+  | {
+      readonly type: "SNAPSHOT_OBSERVED";
+      readonly revision: number;
+      readonly forceReplace?: boolean;
+    }
   | { readonly type: "DATABASE_DELETED"; readonly leaderEpoch: number }
   | { readonly type: "LEADER_LOST" }
   | { readonly type: "WORKER_FAILED"; readonly reason: string }
+  | { readonly type: "BEGIN_CLOSE" }
   | { readonly type: "CLOSE" };
 
 export type EngineWorkerLeaderEffect =
@@ -130,21 +136,76 @@ function onLeaderAnnounced(
       },
     };
   }
+  if (state.status === "failed") {
+    const nextEpoch = Math.max(state.epoch, event.leaderEpoch) + 1;
+    return {
+      effects: [{ epoch: nextEpoch, type: "REQUEST_LEADER_LOCK" }],
+      state: {
+        epoch: nextEpoch,
+        latestRevision: event.latestRevision,
+        leaderEpoch: event.leaderEpoch,
+        leaderId: event.leaderId,
+        status: "follower",
+      },
+    };
+  }
   return noop(state);
 }
 
 function onSnapshotObserved(
   state: EngineWorkerLeaderState,
   revision: number,
+  forceReplace: boolean,
 ): EngineWorkerLeaderTransition {
   if (state.status !== "leader" && state.status !== "follower") {
     return noop(state);
   }
-  const latestRevision = Math.max(state.latestRevision, revision);
+  const latestRevision = forceReplace
+    ? revision
+    : Math.max(state.latestRevision, revision);
   if (latestRevision === state.latestRevision) {
     return noop(state);
   }
   return { effects: [], state: { ...state, latestRevision } };
+}
+
+function onDatabaseDeleted(
+  state: EngineWorkerLeaderState,
+  leaderEpoch: number,
+): EngineWorkerLeaderTransition {
+  if (state.status === "leader") {
+    return { effects: [], state: { ...state, latestRevision: 0 } };
+  }
+  if (state.status === "follower" && leaderEpoch >= state.leaderEpoch) {
+    return {
+      effects: [
+        {
+          reason: "Co-located engine database was deleted.",
+          type: "FAIL_FORWARDED_COMMANDS",
+        },
+      ],
+      state: { ...state, latestRevision: 0, leaderId: null },
+    };
+  }
+  return noop(state);
+}
+
+function onBeginClose(
+  state: EngineWorkerLeaderState,
+): EngineWorkerLeaderTransition {
+  if (state.status !== "leader") {
+    return noop(state);
+  }
+  return {
+    effects: [
+      { epoch: state.epoch, type: "ANNOUNCE_CLOSING" },
+      {
+        reason: "Co-located engine coordinator is closing.",
+        type: "FAIL_PENDING_COMMANDS",
+      },
+    ],
+    state: { epoch: state.epoch, status: "closing" },
+  };
 }
 
 function onClose(state: EngineWorkerLeaderState): EngineWorkerLeaderTransition {
@@ -155,6 +216,7 @@ function onClose(state: EngineWorkerLeaderState): EngineWorkerLeaderTransition {
   }
   if (
     state.status === "leader" ||
+    state.status === "closing" ||
     state.status === "electing" ||
     state.status === "follower"
   ) {
@@ -189,48 +251,27 @@ export function transitionEngineWorkerLeader(
           }
         : noop(state);
     case "RETRY":
-      if (state.status !== "failed") {
-        return noop(state);
-      }
-      return {
-        effects: [
-          { epoch: state.epoch + 1, type: "REQUEST_LEADER_LOCK" },
-          { type: "PING_LEADER" },
-        ],
-        state: { epoch: state.epoch + 1, status: "electing" },
-      };
+      return state.status === "failed"
+        ? {
+            effects: [
+              { epoch: state.epoch + 1, type: "REQUEST_LEADER_LOCK" },
+              { type: "PING_LEADER" },
+            ],
+            state: { epoch: state.epoch + 1, status: "electing" },
+          }
+        : noop(state);
     case "LOCK_ACQUIRED":
       return onLockAcquired(state);
     case "LEADER_ANNOUNCED":
       return onLeaderAnnounced(state, event);
     case "SNAPSHOT_OBSERVED":
-      return onSnapshotObserved(state, event.revision);
+      return onSnapshotObserved(
+        state,
+        event.revision,
+        event.forceReplace === true,
+      );
     case "DATABASE_DELETED":
-      if (state.status === "leader") {
-        return {
-          effects: [],
-          state: { ...state, latestRevision: 0 },
-        };
-      }
-      if (
-        state.status === "follower" &&
-        event.leaderEpoch >= state.leaderEpoch
-      ) {
-        return {
-          effects: [
-            {
-              reason: "Co-located engine database was deleted.",
-              type: "FAIL_FORWARDED_COMMANDS",
-            },
-          ],
-          state: {
-            ...state,
-            latestRevision: 0,
-            leaderId: null,
-          },
-        };
-      }
-      return noop(state);
+      return onDatabaseDeleted(state, event.leaderEpoch);
     case "LEADER_LOST":
       return state.status === "follower"
         ? {
@@ -259,6 +300,8 @@ export function transitionEngineWorkerLeader(
             },
           }
         : noop(state);
+    case "BEGIN_CLOSE":
+      return onBeginClose(state);
     case "CLOSE":
       return onClose(state);
   }

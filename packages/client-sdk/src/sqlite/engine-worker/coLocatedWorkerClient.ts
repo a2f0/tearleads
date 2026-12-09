@@ -18,12 +18,14 @@ export type CoLocatedWorkerClientState =
       readonly status: "booting";
       readonly token: number;
       readonly worker: CoLocatedDedicatedWorker;
+      readonly detachListeners: () => void;
       readonly readyPromise: Promise<void>;
     }
   | {
       readonly status: "ready";
       readonly token: number;
       readonly worker: CoLocatedDedicatedWorker;
+      readonly detachListeners: () => void;
     }
   | { readonly status: "stopping"; readonly done: Promise<void> };
 
@@ -130,10 +132,10 @@ export class CoLocatedWorkerClient {
     const token = this.nextBootToken++;
     const instance = this.createWorker();
 
-    instance.addEventListener("message", (event) => {
+    const onMessage = (event: Event) => {
       this.handleWorkerMessage(event);
-    });
-    instance.addEventListener("error", (event) => {
+    };
+    const onError = (event: Event) => {
       if (!this.isCurrentToken(token)) {
         return;
       }
@@ -142,9 +144,15 @@ export class CoLocatedWorkerClient {
           ? event.message
           : "Co-located engine Dedicated Worker crashed.";
       this.onCrash(message);
-    });
+    };
+    instance.addEventListener("message", onMessage);
+    instance.addEventListener("error", onError);
+    const detachListeners = () => {
+      instance.removeEventListener?.("message", onMessage);
+      instance.removeEventListener?.("error", onError);
+    };
 
-    const boot = this.boot(token, instance, onBooted).catch(
+    const boot = this.boot(token, instance, detachListeners, onBooted).catch(
       (error: unknown) => {
         if (this.isCurrentToken(token)) {
           this.onCrash(describeError(error));
@@ -154,6 +162,7 @@ export class CoLocatedWorkerClient {
     );
     boot.catch(() => {});
     this.state = {
+      detachListeners,
       readyPromise: boot,
       status: "booting",
       token,
@@ -205,15 +214,17 @@ export class CoLocatedWorkerClient {
       return Promise.resolve();
     }
     const activeWorker = current.worker;
+    const detachListeners = current.detachListeners;
     if (terminateOnly) {
       const done = Promise.resolve();
       this.state = { done, status: "stopping" };
       this.clearPending("Leader engine worker stopped.");
+      detachListeners();
       activeWorker.terminate();
       this.state = { status: "idle" };
       return done;
     }
-    const done = this.gracefulClose(activeWorker);
+    const done = this.gracefulClose(activeWorker, detachListeners);
     this.state = { done, status: "stopping" };
     return done;
   }
@@ -228,6 +239,7 @@ export class CoLocatedWorkerClient {
   private async boot(
     token: number,
     instance: CoLocatedDedicatedWorker,
+    detachListeners: () => void,
     onBooted: (result: CoLocatedCommandResult) => void,
   ): Promise<void> {
     const openPayload = await this.send(instance, {
@@ -251,7 +263,12 @@ export class CoLocatedWorkerClient {
     if (schemaPayload.kind !== "command") {
       throw new Error("Engine worker failed to ensure schema.");
     }
-    this.state = { status: "ready", token, worker: instance };
+    this.state = {
+      detachListeners,
+      status: "ready",
+      token,
+      worker: instance,
+    };
     onBooted(schemaPayload.result);
   }
 
@@ -273,12 +290,16 @@ export class CoLocatedWorkerClient {
     });
   }
 
-  private gracefulClose(activeWorker: CoLocatedDedicatedWorker): Promise<void> {
+  private gracefulClose(
+    activeWorker: CoLocatedDedicatedWorker,
+    detachListeners: () => void,
+  ): Promise<void> {
     const closeId = this.nextRequestId++;
     return new Promise<void>((resolve) => {
       const finish = () => {
         clearTimeout(timeoutId);
         this.clearPending("Leader engine worker closed.");
+        detachListeners();
         activeWorker.terminate();
         this.state = { status: "idle" };
         resolve();

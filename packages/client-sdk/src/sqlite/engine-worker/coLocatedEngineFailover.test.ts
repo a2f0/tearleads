@@ -342,7 +342,11 @@ describe("co-located engine worker failover and recovery", () => {
     await waitUntil(() => follower.getState().status === "follower");
 
     // Graceful close broadcasts leader-closing -> LEADER_LOST -> Web Lock handover -> leader.
-    await leader.close();
+    // Concurrent close() calls coalesce and hold the lock until worker shutdown completes.
+    const close1 = leader.close();
+    const close2 = leader.close();
+    expect(close2).toBe(close1);
+    await close1;
     await waitUntil(
       () =>
         follower.getState().status === "leader" &&

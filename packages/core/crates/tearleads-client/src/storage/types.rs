@@ -142,8 +142,10 @@ pub enum StorageCommandStep {
     },
     /// Command completed cleanly.
     Completed(StorageCommandOutput),
-    /// Command failed (for example, SQLite reported an error and rolled back);
-    /// the session is back in `Idle` with `revision` unchanged.
+    /// Command failed (for example, SQLite reported an error and rolled back,
+    /// leaving durable state and revision unchanged, or the host returned a
+    /// malformed outcome shape); the session is back in `Idle` with its last
+    /// observed `revision`.
     Failed {
         /// Unchanged session revision.
         revision: u64,

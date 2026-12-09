@@ -161,6 +161,48 @@ describe("transitionEngineWorkerLeader", () => {
       { type: "PING_LEADER" },
     ]);
 
+    // A failed tab automatically becomes a follower when a healthy leader announces.
+    const followedAfterFail = transitionEngineWorkerLeader(failed.state, {
+      latestRevision: 4,
+      leaderEpoch: 2,
+      leaderId: "healthy-tab",
+      type: "LEADER_ANNOUNCED",
+    });
+    expect(followedAfterFail.state).toEqual({
+      epoch: 3,
+      latestRevision: 4,
+      leaderEpoch: 2,
+      leaderId: "healthy-tab",
+      status: "follower",
+    });
+    expect(followedAfterFail.effects).toEqual([
+      { epoch: 3, type: "REQUEST_LEADER_LOCK" },
+    ]);
+
+    // BEGIN_CLOSE transitions leader -> closing and announces closing before releasing the lock.
+    const closing = transitionEngineWorkerLeader(leader, {
+      type: "BEGIN_CLOSE",
+    });
+    expect(closing.state).toEqual({ epoch: 1, status: "closing" });
+    expect(closing.effects).toEqual([
+      { epoch: 1, type: "ANNOUNCE_CLOSING" },
+      {
+        reason: "Co-located engine coordinator is closing.",
+        type: "FAIL_PENDING_COMMANDS",
+      },
+    ]);
+    const closedFromClosing = transitionEngineWorkerLeader(closing.state, {
+      type: "CLOSE",
+    });
+    expect(closedFromClosing.state).toEqual({ epoch: 1, status: "closed" });
+    expect(closedFromClosing.effects).toEqual([
+      { type: "RELEASE_LEADER_LOCK" },
+      {
+        reason: "Co-located engine coordinator closed.",
+        type: "FAIL_PENDING_COMMANDS",
+      },
+    ]);
+
     const closed = transitionEngineWorkerLeader(leader, { type: "CLOSE" });
     expect(closed.state).toEqual({ epoch: 1, status: "closed" });
     expect(closed.effects).toEqual([
