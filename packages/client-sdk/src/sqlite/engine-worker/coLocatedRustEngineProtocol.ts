@@ -158,18 +158,24 @@ export type CoLocatedRustEngineResponse =
     };
 
 export type CoLocatedRustEngineWorkerState =
-  | { readonly status: "closed" }
+  | {
+      readonly status: "closed";
+      readonly lastOpenOptions: CoLocatedEngineOpenOptions | null;
+      readonly pinnedStaticScopeKey: string | null;
+    }
   | {
       readonly status: "open";
       readonly db: CoLocatedSqliteDatabase;
       readonly engine: EngineWasmHost;
       readonly openOptions: CoLocatedEngineOpenOptions;
       readonly ownedBlobs: ClearableEngineBlobStore | null;
+      readonly pinnedStaticScopeKey: string | null;
       readonly scopeKey: string;
     }
   | {
       readonly status: "failed";
       readonly openOptions: CoLocatedEngineOpenOptions;
+      readonly pinnedStaticScopeKey: string | null;
       readonly reason: string;
       readonly scopeKey: string;
     }
@@ -182,6 +188,7 @@ export type CoLocatedRustEngineWorkerEvent =
       readonly engine: EngineWasmHost;
       readonly openOptions: CoLocatedEngineOpenOptions;
       readonly ownedBlobs: ClearableEngineBlobStore | null;
+      readonly pinStaticScope: boolean;
       readonly scopeKey: string;
     }
   | {
@@ -191,10 +198,15 @@ export type CoLocatedRustEngineWorkerEvent =
       readonly scopeKey: string;
     }
   | { readonly type: "CLOSED" }
+  | { readonly type: "DELETED" }
   | { readonly type: "DISPOSED" };
 
 export const INITIAL_CO_LOCATED_RUST_ENGINE_WORKER_STATE: CoLocatedRustEngineWorkerState =
-  { status: "closed" };
+  {
+    lastOpenOptions: null,
+    pinnedStaticScopeKey: null,
+    status: "closed",
+  };
 
 export function transitionCoLocatedRustEngineWorkerState(
   state: CoLocatedRustEngineWorkerState,
@@ -213,6 +225,9 @@ export function transitionCoLocatedRustEngineWorkerState(
         engine: event.engine,
         openOptions: event.openOptions,
         ownedBlobs: event.ownedBlobs,
+        pinnedStaticScopeKey: event.pinStaticScope
+          ? event.scopeKey
+          : state.pinnedStaticScopeKey,
         scopeKey: event.scopeKey,
         status: "open",
       };
@@ -222,12 +237,28 @@ export function transitionCoLocatedRustEngineWorkerState(
       }
       return {
         openOptions: event.openOptions,
+        pinnedStaticScopeKey: state.pinnedStaticScopeKey,
         reason: event.reason,
         scopeKey: event.scopeKey,
         status: "failed",
       };
-    case "CLOSED":
-      return { status: "closed" };
+    case "CLOSED": {
+      const lastOpenOptions =
+        state.status === "open" || state.status === "failed"
+          ? state.openOptions
+          : state.lastOpenOptions;
+      return {
+        lastOpenOptions,
+        pinnedStaticScopeKey: state.pinnedStaticScopeKey,
+        status: "closed",
+      };
+    }
+    case "DELETED":
+      return {
+        lastOpenOptions: null,
+        pinnedStaticScopeKey: null,
+        status: "closed",
+      };
     case "DISPOSED":
       return { status: "disposed" };
   }

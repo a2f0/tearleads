@@ -10,6 +10,7 @@ import {
   transitionCoLocatedRustEngineWorkerState,
 } from "./coLocatedRustEngineProtocol";
 import {
+  adaptCoLocatedSqliteDatabase,
   createCoLocatedRustEngineWorkerHost,
   createInMemoryEngineBlobStore,
 } from "./coLocatedRustEngineWorker";
@@ -58,6 +59,7 @@ describe("coLocatedRustEngineWorker lifecycle and failure handling", () => {
         engine: host.state.engine,
         openOptions: TEST_OPEN_OPTIONS,
         ownedBlobs: null,
+        pinStaticScope: false,
         scopeKey: "other-scope",
         type: "OPENED",
       });
@@ -296,6 +298,59 @@ describe("coLocatedRustEngineWorker lifecycle and failure handling", () => {
       options: { ...TEST_OPEN_OPTIONS, scopeKey: "scope-fresh" },
     });
     expect(freshOpen.ok).toBe(true);
+    host.dispose();
+  });
+
+  test("delete after close still purges DB, invokes deleteBlobs, and unpins static scope; adapt throws without changes()", async () => {
+    expect(() =>
+      adaptCoLocatedSqliteDatabase({
+        close: () => {},
+        exec: () => [],
+        prepare: () => ({
+          bind: () => {},
+          finalize: () => {},
+          reset: () => {},
+          step: () => false,
+        }),
+      }),
+    ).toThrow("must implement changes(total)");
+
+    const { backend, counts } = createTrackingBackend();
+    const deletedScopes: string[] = [];
+    const host = createCoLocatedRustEngineWorkerHost({
+      backend,
+      blobs: createInMemoryEngineBlobStore(),
+      deleteBlobs(scopeKey) {
+        deletedScopes.push(scopeKey);
+      },
+      wasmModule: trappingModule,
+    });
+    expect(
+      (
+        await host.dispatch({
+          id: 1,
+          method: "open",
+          options: { ...TEST_OPEN_OPTIONS, scopeKey: "scope-closed" },
+        })
+      ).ok,
+    ).toBe(true);
+    expect((await host.dispatch({ id: 2, method: "close" })).ok).toBe(true);
+    expect(host.state.status).toBe("closed");
+
+    // Delete from `closed` still deletes DB, purges caller blobs, and unpins static scope.
+    expect((await host.dispatch({ id: 3, method: "delete" })).ok).toBe(true);
+    expect(deletedScopes).toEqual(["scope-closed"]);
+    expect(counts.deleted).toBe(1);
+
+    expect(
+      (
+        await host.dispatch({
+          id: 4,
+          method: "open",
+          options: { ...TEST_OPEN_OPTIONS, scopeKey: "scope-next" },
+        })
+      ).ok,
+    ).toBe(true);
     host.dispose();
   });
 });

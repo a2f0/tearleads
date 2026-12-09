@@ -10,8 +10,10 @@ export interface CreateEngineWasmHostOptions {
   readonly blobs: EngineWasmBlobStore;
   /**
    * Device/runtime-local secret peer seed (never persisted to SQLite or `.tbu`
-   * backups) matching `getRuntimePeerSeed` in `@tearleads/client-sdk`. Defaults
-   * to a fresh random UUID per host instance.
+   * backups) matching `getRuntimePeerSeed` in `@tearleads/client-sdk`. Browser
+   * hosts MUST pass a tab/device-stable seed so Loro version vectors do not
+   * accumulate a new peer after every reload; omitting it falls back to a
+   * single random UUID for this host instance.
    */
   readonly runtimePeerSeed?: string;
   readonly nowMs?: () => number;

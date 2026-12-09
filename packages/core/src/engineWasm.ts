@@ -357,37 +357,52 @@ class EngineWasmHostImpl implements EngineWasmHost {
     };
   }
 
+  private handleWasmTrap(
+    exp: TearleadsEngineWasmExports,
+    reqPtr: number,
+    reqLen: number,
+    called: boolean,
+    trapError: unknown,
+  ): never {
+    const stderr = this.takeWasiStderr();
+    if (!called && reqPtr !== 0 && this.hostState.status === "ready") {
+      try {
+        exp.tearleads_engine_free(reqPtr, reqLen);
+      } catch {
+        // Best-effort cleanup before poisoning the instance.
+      }
+    }
+    this.dispose();
+    if (stderr.length > 0) {
+      const base =
+        trapError instanceof Error ? trapError.message : String(trapError);
+      throw new Error(`${base} (stderr: ${stderr})`);
+    }
+    throw trapError;
+  }
+
   private invokeWasmRaw(
     exp: TearleadsEngineWasmExports,
     reqBytes: Uint8Array,
   ): Uint8Array {
     const reqLen = reqBytes.byteLength;
-    const reqPtr = exp.tearleads_engine_alloc(reqLen) >>> 0;
-    if (reqPtr === 0) {
-      throw new Error(
-        `tearleads-engine-wasm failed to allocate ${reqLen} request bytes`,
-      );
-    }
-    try {
-      new Uint8Array(exp.memory.buffer, reqPtr, reqLen).set(reqBytes);
-    } catch (copyError) {
-      exp.tearleads_engine_free(reqPtr, reqLen);
-      throw copyError;
-    }
+    let reqPtr = 0;
+    let called = false;
     let respPtr: number;
     let respLen: number;
     try {
+      reqPtr = exp.tearleads_engine_alloc(reqLen) >>> 0;
+      if (reqPtr === 0) {
+        throw new Error(
+          `tearleads-engine-wasm failed to allocate ${reqLen} request bytes`,
+        );
+      }
+      new Uint8Array(exp.memory.buffer, reqPtr, reqLen).set(reqBytes);
+      called = true;
       respPtr = exp.tearleads_engine_call(reqPtr, reqLen) >>> 0;
       respLen = exp.tearleads_engine_result_len() >>> 0;
     } catch (trapError: unknown) {
-      const stderr = this.takeWasiStderr();
-      this.dispose();
-      if (stderr.length > 0) {
-        const base =
-          trapError instanceof Error ? trapError.message : String(trapError);
-        throw new Error(`${base} (stderr: ${stderr})`);
-      }
-      throw trapError;
+      this.handleWasmTrap(exp, reqPtr, reqLen, called, trapError);
     }
     try {
       return respPtr === 0 || respLen === 0

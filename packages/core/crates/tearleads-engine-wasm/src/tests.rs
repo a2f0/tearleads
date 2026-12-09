@@ -277,14 +277,17 @@ fn save_document_derives_sdk_compatible_peer_ids_without_mutating_peer_salt()
 }
 
 #[test]
-fn tearleads_sqlite_schema_declares_no_real_columns() {
+fn tearleads_sqlite_schema_declares_no_real_or_numeric_columns() {
     for table in all_tables() {
-        assert!(
-            !table.create_sql.to_ascii_uppercase().contains(" REAL"),
-            "table {} unexpectedly declares a REAL column: {}",
-            table.name,
-            table.create_sql
-        );
+        let upper = table.create_sql.to_ascii_uppercase();
+        for forbidden in [" REAL", " FLOAT", " DOUBLE", " NUMERIC", " DECIMAL"] {
+            assert!(
+                !upper.contains(forbidden),
+                "table {} unexpectedly declares a{forbidden} column: {}",
+                table.name,
+                table.create_sql
+            );
+        }
     }
 }
 

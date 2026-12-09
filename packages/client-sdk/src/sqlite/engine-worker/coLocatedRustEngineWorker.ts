@@ -7,6 +7,8 @@ import {
 import type { CoLocatedDatabaseBackend } from "./coLocatedEngineWorker";
 import {
   type CoLocatedRustEngineCommandRequest,
+  collectWorkerTransferables,
+  describeWorkerError,
   dispatchRustEngineCommand,
 } from "./coLocatedRustEngineDispatch";
 import {
@@ -60,7 +62,13 @@ export interface CreateCoLocatedRustEngineWorkerHostOptions {
    * for `scopeKey` (host-created in-memory blob stores are cleared automatically).
    */
   readonly deleteBlobs?: (scopeKey: string) => Promise<void> | void;
-  /** Device/runtime-local secret CRDT peer seed (forwarded to `createEngineWasmHost`). */
+  /**
+   * Device/runtime-local secret CRDT peer seed forwarded to
+   * `createEngineWasmHost`. Browser hosts MUST pass a tab/device seed from
+   * `getRuntimePeerSeed` so Loro version vectors do not accumulate a new peer
+   * after every reload; omitting it falls back to one random UUID per worker
+   * host instance.
+   */
   readonly runtimePeerSeed?: string;
   readonly nowMs?: () => number;
   readonly fillRandomBytes?: (dest: Uint8Array) => void;
@@ -73,30 +81,6 @@ export interface CoLocatedRustEngineWorkerHost {
   ): Promise<CoLocatedRustEngineResponse>;
   attach(scope: CoLocatedRustEngineWorkerScope): () => void;
   dispose(): void;
-}
-
-function describeError(error: unknown): string {
-  if (error instanceof Error && error.message.length > 0) {
-    return error.message;
-  }
-  return String(error);
-}
-
-function collectTransferables(
-  response: CoLocatedRustEngineResponse,
-): Transferable[] {
-  if (!response.ok || response.payload.kind !== "backupExported") {
-    return [];
-  }
-  const { bytes } = response.payload.result;
-  if (
-    bytes.buffer instanceof ArrayBuffer &&
-    bytes.byteOffset === 0 &&
-    bytes.byteLength === bytes.buffer.byteLength
-  ) {
-    return [bytes.buffer];
-  }
-  return [];
 }
 
 /**
@@ -130,16 +114,26 @@ export function createInMemoryEngineBlobStore(): ClearableEngineBlobStore {
   };
 }
 
-/** Adapts a {@link CoLocatedSqliteDatabase} (`sqlite3.wasm` `oo1.DB`) for `@tearleads/core/engine-wasm`. */
+/**
+ * Adapts a {@link CoLocatedSqliteDatabase} (`sqlite3.wasm` `oo1.DB`) for
+ * `@tearleads/core/engine-wasm`. Throws immediately if `changes()` is absent so
+ * DML `rowsAffected` checks can never silently observe `0`.
+ */
 export function adaptCoLocatedSqliteDatabase(
   db: CoLocatedSqliteDatabase,
 ): EngineWasmSqliteDatabase {
+  if (typeof db.changes !== "function") {
+    throw new Error(
+      "CoLocatedSqliteDatabase must implement changes(total) for tearleads-engine-wasm.",
+    );
+  }
+  const readChanges = db.changes.bind(db);
   return {
     exec(sql, options) {
       return db.exec(sql, options);
     },
     changes(total) {
-      return db.changes?.(total) ?? 0;
+      return readChanges(total);
     },
   };
 }
@@ -147,16 +141,21 @@ export function adaptCoLocatedSqliteDatabase(
 class CoLocatedRustEngineWorkerHostImpl
   implements CoLocatedRustEngineWorkerHost
 {
+  private readonly defaultRuntimePeerSeed: string;
   private workerState: CoLocatedRustEngineWorkerState =
     INITIAL_CO_LOCATED_RUST_ENGINE_WORKER_STATE;
   private compiledModule: WebAssembly.Module | null = null;
-  private staticBlobsScopeKey: string | null = null;
   private openGeneration = 0;
   private queue: Promise<void> = Promise.resolve();
 
   constructor(
     private readonly options: CreateCoLocatedRustEngineWorkerHostOptions,
-  ) {}
+  ) {
+    this.defaultRuntimePeerSeed =
+      options.runtimePeerSeed && options.runtimePeerSeed.length > 0
+        ? options.runtimePeerSeed
+        : crypto.randomUUID();
+  }
 
   get state(): CoLocatedRustEngineWorkerState {
     return this.workerState;
@@ -178,7 +177,7 @@ class CoLocatedRustEngineWorkerHostImpl
         resolveResponse({ id: request.id, ok: true, payload });
       } catch (error: unknown) {
         resolveResponse({
-          error: describeError(error),
+          error: describeWorkerError(error),
           id: request.id,
           ok: false,
         });
@@ -202,7 +201,7 @@ class CoLocatedRustEngineWorkerHostImpl
         return;
       }
       void this.dispatch(event.data).then((response) => {
-        const transfer = collectTransferables(response);
+        const transfer = collectWorkerTransferables(response);
         if (transfer.length > 0) {
           scope.postMessage(response, transfer);
         } else {
@@ -270,11 +269,15 @@ class CoLocatedRustEngineWorkerHostImpl
         'Persistent opens require an explicit persistent blobs store or factory (omit blobs only with persistence: "memory").',
       );
     }
+    const pinnedScope =
+      this.workerState.status !== "disposed"
+        ? this.workerState.pinnedStaticScopeKey
+        : null;
     if (
       this.options.blobs !== undefined &&
       typeof this.options.blobs !== "function" &&
-      this.staticBlobsScopeKey !== null &&
-      this.staticBlobsScopeKey !== openOptions.scopeKey
+      pinnedScope !== null &&
+      pinnedScope !== openOptions.scopeKey
     ) {
       throw new Error(
         "A static EngineWasmBlobStore instance cannot be shared across different scopeKeys; pass a blobs factory function instead.",
@@ -341,12 +344,13 @@ class CoLocatedRustEngineWorkerHostImpl
         ...(this.options.nowMs !== undefined
           ? { nowMs: this.options.nowMs }
           : {}),
-        ...(this.options.runtimePeerSeed !== undefined
-          ? { runtimePeerSeed: this.options.runtimePeerSeed }
-          : {}),
+        runtimePeerSeed: this.defaultRuntimePeerSeed,
         wasmModule,
       });
       const version = engine.version();
+      const pinStaticScope =
+        this.options.blobs !== undefined &&
+        typeof this.options.blobs !== "function";
       this.workerState = transitionCoLocatedRustEngineWorkerState(
         this.workerState,
         {
@@ -354,16 +358,11 @@ class CoLocatedRustEngineWorkerHostImpl
           engine,
           openOptions,
           ownedBlobs,
+          pinStaticScope,
           scopeKey: openOptions.scopeKey,
           type: "OPENED",
         },
       );
-      if (
-        this.options.blobs !== undefined &&
-        typeof this.options.blobs !== "function"
-      ) {
-        this.staticBlobsScopeKey = openOptions.scopeKey;
-      }
       return { kind: "opened", version };
     } catch (error) {
       engine?.dispose();
@@ -373,7 +372,7 @@ class CoLocatedRustEngineWorkerHostImpl
     }
   }
 
-  private async deleteFailedDatabase(
+  private async deleteReopenedDatabase(
     openOptions: CoLocatedEngineOpenOptions,
   ): Promise<void> {
     let db: CoLocatedSqliteDatabase | null = null;
@@ -385,9 +384,7 @@ class CoLocatedRustEngineWorkerHostImpl
     await this.options.backend.delete(db);
   }
 
-  private async teardown(
-    mode: "close" | "delete",
-  ): Promise<CoLocatedRustEngineResultPayload> {
+  private async closeDatabase(): Promise<CoLocatedRustEngineResultPayload> {
     this.openGeneration += 1;
     const previous = this.workerState;
     if (previous.status === "open") {
@@ -398,28 +395,40 @@ class CoLocatedRustEngineWorkerHostImpl
       this.workerState,
       { type: "CLOSED" },
     );
-    if (mode === "delete") {
-      if (previous.status === "open") {
-        await this.options.backend.delete(previous.db);
-      } else if (previous.status === "failed") {
-        await this.deleteFailedDatabase(previous.openOptions);
-      } else {
-        await this.options.backend.delete(null);
-      }
-      if (previous.status === "open" || previous.status === "failed") {
-        if (this.options.deleteBlobs) {
-          await this.options.deleteBlobs(previous.scopeKey);
-        }
-        if (this.staticBlobsScopeKey === previous.scopeKey) {
-          this.staticBlobsScopeKey = null;
-        }
-      }
-      return { kind: "deleted" };
-    }
     await this.options.backend.close(
       previous.status === "open" ? previous.db : null,
     );
     return { kind: "closed" };
+  }
+
+  private async deleteDatabase(): Promise<CoLocatedRustEngineResultPayload> {
+    this.openGeneration += 1;
+    const previous = this.workerState;
+    if (previous.status === "open") {
+      previous.engine.dispose();
+      previous.ownedBlobs?.clear();
+    }
+    this.workerState = transitionCoLocatedRustEngineWorkerState(
+      this.workerState,
+      { type: "DELETED" },
+    );
+    const targetOptions =
+      previous.status === "open" || previous.status === "failed"
+        ? previous.openOptions
+        : previous.status === "closed"
+          ? previous.lastOpenOptions
+          : null;
+    if (previous.status === "open") {
+      await this.options.backend.delete(previous.db);
+    } else if (targetOptions !== null) {
+      await this.deleteReopenedDatabase(targetOptions);
+    } else {
+      await this.options.backend.delete(null);
+    }
+    if (targetOptions !== null && this.options.deleteBlobs) {
+      await this.options.deleteBlobs(targetOptions.scopeKey);
+    }
+    return { kind: "deleted" };
   }
 
   private async handleRequest(
@@ -432,9 +441,9 @@ class CoLocatedRustEngineWorkerHostImpl
       case "open":
         return this.openDatabase(request.options);
       case "close":
-        return this.teardown("close");
+        return this.closeDatabase();
       case "delete":
-        return this.teardown("delete");
+        return this.deleteDatabase();
       default:
         return this.runEngineCommand(request);
     }
@@ -459,7 +468,7 @@ class CoLocatedRustEngineWorkerHostImpl
           this.workerState,
           {
             openOptions,
-            reason: describeError(error),
+            reason: describeWorkerError(error),
             scopeKey,
             type: "ENGINE_FAILED",
           },
