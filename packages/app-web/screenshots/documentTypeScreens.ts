@@ -169,15 +169,17 @@ function mediaFileDetail(
     await expect
       .poll(() => media.getAttribute("src"), { timeout: 30_000 })
       .toMatch(/^blob:/u);
-    if (tag === "audio") {
-      await expect
-        .poll(
-          () =>
-            media.evaluate((el) => (el as HTMLMediaElement).readyState >= 1),
-          { timeout: 20_000 },
-        )
-        .toBe(true);
-    }
+    const minReadyState = tag === "video" ? 2 : 1;
+    await expect
+      .poll(
+        () =>
+          media.evaluate(
+            (el, min) => (el as HTMLMediaElement).readyState >= min,
+            minReadyState,
+          ),
+        { timeout: 20_000 },
+      )
+      .toBe(true);
   };
 }
 
