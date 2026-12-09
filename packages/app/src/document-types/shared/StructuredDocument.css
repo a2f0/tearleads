@@ -73,8 +73,9 @@
 
 /* Native text controls only — aligned with MiniAppInput / MiniAppTextarea so
    structured fields match adjacent MiniAppSelectMenu controls across Light,
-   Dark, and Dusk. */
-.structured-document-field input,
+   Dark, and Dusk. Exclude checkboxes and radios (such as the calendar color
+   swatches) so they keep their own geometry and styling. */
+.structured-document-field input:where(:not([type="checkbox"], [type="radio"])),
 .structured-document-field textarea {
   box-sizing: border-box;
   width: 100%;
@@ -89,13 +90,15 @@
   font: inherit;
 }
 
-.structured-document-field input:disabled,
+.structured-document-field
+  input:where(:not([type="checkbox"], [type="radio"])):disabled,
 .structured-document-field textarea:disabled {
   opacity: var(--opacity-disabled);
   cursor: default;
 }
 
-.structured-document-field input[aria-invalid="true"],
+.structured-document-field
+  input:where(:not([type="checkbox"], [type="radio"]))[aria-invalid="true"],
 .structured-document-field textarea[aria-invalid="true"] {
   border-color: var(--color-danger);
 }
