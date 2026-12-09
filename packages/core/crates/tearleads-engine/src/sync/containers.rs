@@ -9,8 +9,9 @@
 //!   `local_intents`, `documents` metadata, and `container_restoration` receipts;
 //!   explicit `Deleted` tombstones never resurrect; `AccessRevoked` fences clear
 //!   via generation-checked `clear_container_tombstone_if_generation` when an
-//!   item carries a `restorationId` (or inherits a live parent's restoration
-//!   receipt on a child lane) that differs from its last applied receipt.
+//!   item carries a `restorationId` distinct from its last applied receipt, or
+//!   when a pure descendant's single-use generation-bound `QuarantineParent`
+//!   marker matches a now-cleared parent quarantine generation.
 //!   Single-watermark deduplication matches TS `restorationReceipt.ts`;
 //!   multi-generation freshness across arbitrary historical IDs requires signed
 //!   writer-projection destination verification in the coordinator.

@@ -62,11 +62,19 @@ fn lane_page(lane_id: &str, items: &Value, tombstones: &Value) -> HttpResponse {
     )
 }
 
-fn ctr_item(id: &str, parent_id: Option<&str>, rid: Option<&str>, ts: &str) -> Value {
+fn items_page(lane_id: &str, items: &[Value]) -> HttpResponse {
+    lane_page(lane_id, &Value::Array(items.to_vec()), &json!([]))
+}
+
+fn tombs_page(lane_id: &str, tombs: &[Value]) -> HttpResponse {
+    lane_page(lane_id, &json!([]), &Value::Array(tombs.to_vec()))
+}
+
+fn ctr(id: &str, parent: Option<&str>, rid: Option<&str>, ts: &str) -> Value {
     json!({
         "id": id,
         "organizationId": "org-1",
-        "parentId": parent_id,
+        "parentId": parent,
         "systemSlot": null,
         "metadataDocumentId": format!("meta-{id}"),
         "effectiveAccessLevel": "admin",
@@ -76,86 +84,8 @@ fn ctr_item(id: &str, parent_id: Option<&str>, rid: Option<&str>, ts: &str) -> V
     })
 }
 
-fn build_descendant_restore_script(r1: &str, r2: &str) -> Vec<HttpResponse> {
-    let empty = json!([]);
-    vec![
-        lane_page(
-            "root",
-            &empty,
-            &json!([{ "containerId": "ctr-root", "parentId": null, "reason": "deleted", "updatedAt": "2026-04-01T00:00:01Z" }]),
-        ),
-        lane_page(
-            "root",
-            &json!([ctr_item("ctr-root", None, Some(r1), "2026-04-01T00:00:02Z")]),
-            &empty,
-        ),
-        lane_page(
-            "parent:ctr-root",
-            &json!([
-                ctr_item("ctr-child", Some("ctr-root"), None, "2026-04-01T00:00:03Z"),
-                ctr_item("ctr-del", Some("ctr-root"), None, "2026-04-01T00:00:03Z"),
-            ]),
-            &empty,
-        ),
-        lane_page(
-            "parent:ctr-child",
-            &json!([ctr_item(
-                "ctr-grand",
-                Some("ctr-child"),
-                None,
-                "2026-04-01T00:00:04Z"
-            )]),
-            &empty,
-        ),
-        lane_page(
-            "parent:ctr-root",
-            &empty,
-            &json!([{ "containerId": "ctr-child", "parentId": "ctr-root", "reason": "access_revoked", "updatedAt": "2026-04-01T00:00:05Z" }]),
-        ),
-        lane_page(
-            "parent:ctr-root",
-            &json!([ctr_item(
-                "ctr-child",
-                Some("ctr-root"),
-                None,
-                "2026-04-01T00:00:06Z"
-            )]),
-            &empty,
-        ),
-        lane_page(
-            "root",
-            &empty,
-            &json!([{ "containerId": "ctr-root", "parentId": null, "reason": "access_revoked", "updatedAt": "2026-04-01T00:00:07Z" }]),
-        ),
-        lane_page(
-            "root",
-            &json!([ctr_item("ctr-root", None, Some(r2), "2026-04-01T00:00:08Z")]),
-            &empty,
-        ),
-        lane_page(
-            "parent:ctr-root",
-            &json!([
-                ctr_item("ctr-child", Some("ctr-root"), None, "2026-04-01T00:00:09Z"),
-                ctr_item("ctr-new", Some("ctr-root"), None, "2026-04-01T00:00:09Z"),
-            ]),
-            &empty,
-        ),
-        lane_page(
-            "parent:ctr-root",
-            &empty,
-            &json!([{ "containerId": "ctr-new", "parentId": "ctr-root", "reason": "access_revoked", "updatedAt": "2026-04-01T00:00:10Z" }]),
-        ),
-        lane_page(
-            "parent:ctr-root",
-            &json!([ctr_item(
-                "ctr-new",
-                Some("ctr-root"),
-                None,
-                "2026-04-01T00:00:11Z"
-            )]),
-            &empty,
-        ),
-    ]
+fn tomb(id: &str, parent: Option<&str>, reason: &str, ts: &str) -> Value {
+    json!({ "containerId": id, "parentId": parent, "reason": reason, "updatedAt": ts })
 }
 
 #[test]
@@ -188,7 +118,7 @@ fn quarantine_terminates_on_cyclic_parent_graph_and_fences_cycle() {
 }
 
 #[test]
-fn parent_restoration_unblocks_descendants_while_preserving_replay_and_deleted_guards() {
+fn parent_quarantine_restoration_unblocks_only_its_quarantined_descendants() {
     let dir = TempTestDir::new("quarantine-child-restore");
     let mut db = open_chacha_db(&dir, "child-r.db", 0x62);
     let clock = FixedClock(1_765_000_000_000);
@@ -203,54 +133,128 @@ fn parent_restoration_unblocks_descendants_while_preserving_replay_and_deleted_g
     )
     .unwrap();
 
-    let mut http = ScriptedHttp::new(build_descendant_restore_script(
-        &"a".repeat(64),
-        &"b".repeat(64),
-    ));
+    let (r1, r2) = ("a".repeat(64), "b".repeat(64));
+    let t = "2026-04-01T00:00:01Z";
+    let mut http = ScriptedHttp::new(vec![
+        tombs_page("root", &[tomb("ctr-root", None, "deleted", t)]),
+        items_page("root", &[ctr("ctr-root", None, Some(&r1), t)]),
+        items_page(
+            "parent:ctr-root",
+            &[
+                ctr("ctr-child", Some("ctr-root"), None, t),
+                ctr("ctr-del", Some("ctr-root"), None, t),
+            ],
+        ),
+        items_page(
+            "parent:ctr-child",
+            &[ctr("ctr-grand", Some("ctr-child"), None, t)],
+        ),
+        tombs_page("root", &[tomb("ctr-root", None, "access_revoked", t)]),
+        items_page("root", &[ctr("ctr-root", None, Some(&r2), t)]),
+        items_page(
+            "parent:ctr-root",
+            &[ctr("ctr-child", Some("ctr-root"), None, t)],
+        ),
+    ]);
     let mut client = authed_client(&mut http, &clock);
-    let mut crawl = |parent: Option<&str>, rev: &str, ts: &str| {
-        crawl_container_parent_lane(&mut db, &mut client, parent, rev, ts).unwrap()
+    let mut crawl = |parent: Option<&str>, rev: &str| {
+        crawl_container_parent_lane(&mut db, &mut client, parent, rev, t).unwrap()
     };
 
-    // Quarantine root -> child lane crawl makes zero HTTP calls while root is fenced.
-    let _ = crawl(None, "rev-1", "2026-04-01T00:00:01Z");
-    assert_eq!(
-        crawl(Some("ctr-root"), "rev-1", "2026-04-01T00:00:01Z").pages_fetched,
-        0
-    );
+    let _ = crawl(None, "rev-1");
+    assert_eq!(crawl(Some("ctr-root"), "rev-1").pages_fetched, 0);
 
-    // Restore root via r1 -> child & grandchild inherit r1; explicit Deleted stays fenced.
-    let _ = crawl(None, "rev-2", "2026-04-01T00:00:02Z");
-    let out_child = crawl(Some("ctr-root"), "rev-3", "2026-04-01T00:00:03Z");
+    let _ = crawl(None, "rev-2");
+    let out_child = crawl(Some("ctr-root"), "rev-3");
     assert_eq!(out_child.hydrated_container_ids, vec!["ctr-child"]);
     assert_eq!(out_child.fenced_container_ids, vec!["ctr-del"]);
     assert_eq!(
-        crawl(Some("ctr-child"), "rev-4", "2026-04-01T00:00:04Z").hydrated_container_ids,
+        crawl(Some("ctr-child"), "rev-4").hydrated_container_ids,
         vec!["ctr-grand"]
     );
 
-    // Re-revoking ctr-child keeps it fenced under same r1; fresh r2 restores it + seeds ctr-new.
-    let _ = crawl(Some("ctr-root"), "rev-5", "2026-04-01T00:00:05Z");
+    let _ = crawl(None, "rev-5");
+    let _ = crawl(None, "rev-6");
     assert_eq!(
-        crawl(Some("ctr-root"), "rev-6", "2026-04-01T00:00:06Z").fenced_container_ids,
+        crawl(Some("ctr-root"), "rev-7").hydrated_container_ids,
         vec!["ctr-child"]
-    );
-    let _ = crawl(None, "rev-7", "2026-04-01T00:00:07Z");
-    let _ = crawl(None, "rev-8", "2026-04-01T00:00:08Z");
-    assert_eq!(
-        crawl(Some("ctr-root"), "rev-9", "2026-04-01T00:00:09Z").hydrated_container_ids,
-        vec!["ctr-child", "ctr-new"]
-    );
-
-    // Individually revoking ctr-new must NOT clear under parent's already-consumed r2.
-    let _ = crawl(Some("ctr-root"), "rev-10", "2026-04-01T00:00:10Z");
-    assert_eq!(
-        crawl(Some("ctr-root"), "rev-11", "2026-04-01T00:00:11Z").fenced_container_ids,
-        vec!["ctr-new"]
     );
     drop(crawl);
     assert!(get_container(&mut db, "ctr-del").unwrap().is_none());
-    assert!(get_container(&mut db, "ctr-new").unwrap().is_none());
+}
+
+#[test]
+fn stale_parent_receipt_never_clears_first_seen_tombstone_or_individually_revoked_child() {
+    let dir = TempTestDir::new("quarantine-stale-parent-neg");
+    let mut db = open_chacha_db(&dir, "stale-p.db", 0x65);
+    let clock = FixedClock(1_765_000_000_000);
+    seed_ctr(&mut db, "ctr-root", None);
+    let (r0, r1) = ("0".repeat(64), "1".repeat(64));
+    let t = "2026-04-01T00:00:01Z";
+    let mut http = ScriptedHttp::new(vec![
+        items_page(
+            "parent:ctr-root",
+            &[ctr("ctr-own", Some("ctr-root"), Some(&r0), t)],
+        ),
+        tombs_page("root", &[tomb("ctr-root", None, "access_revoked", t)]),
+        items_page("root", &[ctr("ctr-root", None, Some(&r1), t)]),
+        items_page(
+            "parent:ctr-root",
+            &[ctr("ctr-own", Some("ctr-root"), None, t)],
+        ),
+        // Case 1: ctr-first-tomb first seen as tombstone; Case 2: ctr-own (own R0) revoked individually.
+        tombs_page(
+            "parent:ctr-root",
+            &[
+                tomb("ctr-first-tomb", Some("ctr-root"), "access_revoked", t),
+                tomb("ctr-own", Some("ctr-root"), "access_revoked", t),
+            ],
+        ),
+        items_page(
+            "parent:ctr-root",
+            &[
+                ctr("ctr-first-tomb", Some("ctr-root"), None, t),
+                ctr("ctr-own", Some("ctr-root"), None, t),
+            ],
+        ),
+        items_page(
+            "parent:ctr-root",
+            &[ctr("ctr-own", Some("ctr-root"), Some(&r0), t)],
+        ),
+    ]);
+    let mut client = authed_client(&mut http, &clock);
+    let mut crawl = |parent: Option<&str>, rev: &str| {
+        crawl_container_parent_lane(&mut db, &mut client, parent, rev, t).unwrap()
+    };
+
+    assert_eq!(
+        crawl(Some("ctr-root"), "rev-1").hydrated_container_ids,
+        vec!["ctr-own"]
+    );
+    let _ = crawl(None, "rev-2");
+    let _ = crawl(None, "rev-3");
+    assert_eq!(
+        crawl(Some("ctr-root"), "rev-4").hydrated_container_ids,
+        vec!["ctr-own"]
+    );
+    let _ = crawl(Some("ctr-root"), "rev-5");
+
+    // Both Case 1 (first-seen tombstone) and Case 2 (individually revoked child with R0) stay fenced!
+    let out_null = crawl(Some("ctr-root"), "rev-6");
+    assert_eq!(
+        out_null.fenced_container_ids,
+        vec!["ctr-first-tomb", "ctr-own"]
+    );
+    assert_eq!(out_null.hydrated_container_ids, Vec::<String>::new());
+
+    // Replaying ctr-own's own R0 stays fenced because R0 was preserved intact!
+    assert_eq!(
+        crawl(Some("ctr-root"), "rev-7").fenced_container_ids,
+        vec!["ctr-own"]
+    );
+    drop(crawl);
+    assert!(get_container(&mut db, "ctr-first-tomb").unwrap().is_none());
+    assert!(get_container(&mut db, "ctr-own").unwrap().is_none());
 }
 
 #[test]

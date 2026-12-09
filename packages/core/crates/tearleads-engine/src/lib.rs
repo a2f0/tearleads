@@ -65,6 +65,8 @@ mod sync_purge_tests;
 #[cfg(test)]
 mod sync_quarantine_tests;
 #[cfg(test)]
+mod sync_rebase_and_guards_tests;
+#[cfg(test)]
 mod sync_transport_security_tests;
 #[cfg(test)]
 mod sync_transport_tests;

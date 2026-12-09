@@ -2,10 +2,12 @@
 //! keyrings, and DEK predecessor bridges matching
 //! `@tearleads/crypto/src/keying/documentContentKey/*`.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
+use serde_json::Value;
 use tearleads_client::ports::BulkCryptoPort;
 use tearleads_core::canonical::CanonicalJson;
+use tearleads_core::envelope::content_key::unwrap_content_key;
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::decode_canonical_base64;
 use zeroize::Zeroizing;
@@ -13,10 +15,14 @@ use zeroize::Zeroizing;
 use super::crypto::{
     canonical_domain_bytes, canonical_obj, canonical_u64, hkdf_32, parse_keyring_entries,
 };
+use super::crypto_kek::derive_container_kek_wrapping_key_pair;
 use super::{SyncError, hex_lower};
 
 pub(super) const DOCUMENT_CONTENT_RECORD_HKDF_SALT: &[u8] =
     b"tearleads.document.content-record-hkdf-salt";
+const CONTENT_KEY_KEM_WRAP_AAD_DOMAIN: &str = "tearleads.content-key-kem-wrap.aad";
+const DOCUMENT_CONTENT_KEY_WRAP_SUITE: &str =
+    "tearleads.document.content-key-wrap.ml-kem-1024-aes-256-gcm-container-kek";
 const DOCUMENT_CONTENT_KEY_PREDECESSOR_WRAP_SUITE: &str =
     "tearleads.document.content-key-wrap.aes-256-gcm-predecessor-dek";
 const DOCUMENT_CONTENT_KEY_KEYRING_SEAL_SUITE: &str =
@@ -288,4 +294,83 @@ pub fn open_document_dek_predecessor_bridge<C: BulkCryptoPort + ?Sized>(
         ));
     }
     Ok(dek)
+}
+
+/// Unwraps a document DEK from a bundle or log epoch's `targets` using any held
+/// container KEK matching `containerKeyEpochId`, verifying `contentKeyCommitment`.
+///
+/// # Errors
+/// Returns [`SyncError`] on invalid target encoding or commitment mismatch.
+pub fn unwrap_document_dek_from_targets(
+    document_id: &str,
+    content_key_epoch: u32,
+    expected_commitment: &str,
+    targets: Option<&Vec<Value>>,
+    container_keks_by_epoch_id: &BTreeMap<String, Zeroizing<[u8; 32]>>,
+) -> Result<Option<Zeroizing<[u8; 32]>>, SyncError> {
+    let Some(targets) = targets else {
+        return Ok(None);
+    };
+    for target in targets {
+        let (Some(container_id), Some(epoch_id), Some(wrapped_b64)) = (
+            target.get("containerId").and_then(Value::as_str),
+            target.get("containerKeyEpochId").and_then(Value::as_str),
+            target.get("wrappedKey").and_then(Value::as_str),
+        ) else {
+            continue;
+        };
+        let Some(container_kek) = container_keks_by_epoch_id.get(epoch_id) else {
+            continue;
+        };
+        let Some(kem_ct_b64) = target
+            .get("wrappingMetadata")
+            .and_then(|m| m.get("kemCipherText"))
+            .and_then(Value::as_str)
+        else {
+            continue;
+        };
+        let pair = derive_container_kek_wrapping_key_pair(container_id, container_kek)?;
+        let pk_fp = hex_lower(&sha256_bytes(&pair.public_key));
+        let aad = canonical_domain_bytes(
+            CONTENT_KEY_KEM_WRAP_AAD_DOMAIN,
+            canonical_obj(vec![
+                ("containerId", CanonicalJson::from(container_id)),
+                ("containerKeyEpochId", CanonicalJson::from(epoch_id)),
+                (
+                    "containerKeyPublicKeyFingerprint",
+                    CanonicalJson::from(pk_fp.as_str()),
+                ),
+                (
+                    "contentKeyEpoch",
+                    canonical_u64(u64::from(content_key_epoch))?,
+                ),
+                ("objectId", CanonicalJson::from(document_id)),
+                (
+                    "suite",
+                    CanonicalJson::from(DOCUMENT_CONTENT_KEY_WRAP_SUITE),
+                ),
+                ("version", canonical_u64(1)?),
+            ])?,
+        )?;
+        let (Some(kem_ct), Some(wrapped_key)) = (
+            decode_canonical_base64(kem_ct_b64),
+            decode_canonical_base64(wrapped_b64),
+        ) else {
+            continue;
+        };
+        if let Ok(Some(opened)) = unwrap_content_key(&pair.secret_key, &kem_ct, &wrapped_key, &aad)
+            && opened.len() == 32
+        {
+            let mut dek = Zeroizing::new([0_u8; 32]);
+            dek.copy_from_slice(&opened);
+            if derive_document_content_key_commitment(document_id, content_key_epoch, &dek)?
+                == expected_commitment
+            {
+                return Ok(Some(dek));
+            }
+            // Ignore decoy wraps that fail commitment verification and continue
+            // checking remaining targets so one forged wrap cannot block recovery.
+        }
+    }
+    Ok(None)
 }

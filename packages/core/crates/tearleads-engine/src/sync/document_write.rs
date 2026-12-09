@@ -21,7 +21,7 @@ use super::crypto_records::{
 };
 use super::document_pull::DOCUMENT_VERDICT_JUDGE;
 use super::document_sync_wire::{
-    DocumentSyncUpdateWire, DocumentWriteAuthorizationEvidence, WriterKeyIdentity,
+    DocumentSyncUpdateWire, DocumentWriteAuthorizationEvidence, WriterKeyIdentity, is_valid_wal_lsn,
 };
 use super::http::SyncHttpClient;
 use super::{
@@ -320,16 +320,6 @@ fn validate_initial_sync_ack<S: StoragePort + ?Sized>(
         )?;
     }
     Ok((accepted_id, lsn))
-}
-
-fn is_valid_wal_lsn(lsn: &str) -> bool {
-    let Some((hi, lo)) = lsn.split_once('/') else {
-        return false;
-    };
-    (1..=8).contains(&hi.len())
-        && (1..=8).contains(&lo.len())
-        && hi.bytes().all(|b| b.is_ascii_hexdigit())
-        && lo.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
 fn assert_write_header_binds_update_record(

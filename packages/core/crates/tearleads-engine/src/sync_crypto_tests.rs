@@ -263,7 +263,7 @@ fn document_record_crypto_matches_typescript_kat() {
         &encrypted.encrypted_data,
     )
     .unwrap();
-    assert_eq!(decrypted, b"loro-update-kat-payload");
+    assert_eq!(decrypted.as_slice(), b"loro-update-kat-payload");
     assert_document_record_tamper_refusals(&dek, &meta, &encrypted);
 }
 

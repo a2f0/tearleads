@@ -64,10 +64,17 @@ fn parse_commit_lsn(resp: &Value) -> Result<(Option<String>, bool), SyncError> {
     let mode = req_str(resp, "commitLsnMode", "document sync response")?;
     let tracked = match mode {
         "tracked" => {
-            if commit_lsn.as_deref() == Some("0/0") {
-                return Err(SyncError::Protocol(
-                    "0/0 commitLsn must be declared untracked".to_owned(),
-                ));
+            if let Some(ref lsn) = commit_lsn {
+                if lsn == "0/0" {
+                    return Err(SyncError::Protocol(
+                        "0/0 commitLsn must be declared untracked".to_owned(),
+                    ));
+                }
+                if !is_valid_wal_lsn(lsn) {
+                    return Err(SyncError::Protocol(
+                        "tracked commitLsn is not a valid WAL LSN".to_owned(),
+                    ));
+                }
             }
             true
         }
@@ -86,6 +93,17 @@ fn parse_commit_lsn(resp: &Value) -> Result<(Option<String>, bool), SyncError> {
         }
     };
     Ok((commit_lsn, tracked))
+}
+
+/// Validates PostgreSQL `X/Y` WAL LSN syntax (`1..=8` hex digits on each side).
+pub(super) fn is_valid_wal_lsn(lsn: &str) -> bool {
+    let Some((hi, lo)) = lsn.split_once('/') else {
+        return false;
+    };
+    (1..=8).contains(&hi.len())
+        && (1..=8).contains(&lo.len())
+        && hi.bytes().all(|b| b.is_ascii_hexdigit())
+        && lo.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
 fn parse_accepted_outgoing_ids(resp: &Value) -> Result<Vec<String>, SyncError> {

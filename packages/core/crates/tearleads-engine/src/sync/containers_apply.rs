@@ -13,8 +13,9 @@ use tearleads_client::repos::documents::{
 };
 use tearleads_client::repos::watermarks::{
     ContainerSyncLane, ContainerSyncWatermark, DocumentLaneRevalidation,
-    get_container_sync_watermark, request_document_lane_revalidations,
-    save_container_sync_watermark, settle_document_lane_revalidation,
+    delete_container_sync_watermark, get_container_sync_watermark,
+    request_document_lane_revalidations, save_container_sync_watermark,
+    settle_document_lane_revalidation,
 };
 use tearleads_client::repos::{RepoError, run_in_savepoint};
 
@@ -62,11 +63,11 @@ pub(super) fn apply_parent_lane_page<S: StoragePort + ?Sized>(
     let mut page_tombstoned = Vec::new();
 
     let applied = run_in_savepoint(storage, "apply_parent_lane", |tx| {
-        let parent_restoration_receipt =
-            match resolve_parent_restoration_receipt(tx, expected_parent_id)? {
-                ParentLaneStatus::Fenced => return Ok(false),
-                ParentLaneStatus::Live(receipt) => receipt,
-            };
+        if let Some(pid) = expected_parent_id
+            && get_container_tombstone(tx, pid)?.is_some_and(|t| !t.cleared)
+        {
+            return Ok(false);
+        }
         if !tombstones.is_empty() {
             let removals: Vec<(&str, &str)> = tombstones
                 .iter()
@@ -78,12 +79,7 @@ pub(super) fn apply_parent_lane_page<S: StoragePort + ?Sized>(
 
         let mut owed = Vec::new();
         for item in items {
-            if !allow_or_clear_container_fence(
-                tx,
-                item,
-                parent_restoration_receipt.as_deref(),
-                now_iso,
-            )? {
+            if !allow_or_clear_container_fence(tx, item, expected_parent_id, now_iso)? {
                 page_fenced.push(item.id.clone());
                 continue;
             }
@@ -126,52 +122,30 @@ pub(super) fn apply_parent_lane_page<S: StoragePort + ?Sized>(
     Ok(applied)
 }
 
-enum ParentLaneStatus {
-    Fenced,
-    Live(Option<String>),
-}
-
-fn resolve_parent_restoration_receipt<S: StoragePort + ?Sized>(
-    tx: &mut S,
-    expected_parent_id: Option<&str>,
-) -> Result<ParentLaneStatus, RepoError> {
-    let Some(pid) = expected_parent_id else {
-        return Ok(ParentLaneStatus::Live(None));
-    };
-    if get_container_tombstone(tx, pid)?.is_some_and(|t| !t.cleared) {
-        return Ok(ParentLaneStatus::Fenced);
-    }
-    if get_container(tx, pid)?.is_none() {
-        return Ok(ParentLaneStatus::Live(None));
-    }
-    let receipt =
-        get_container_sync_watermark(tx, &ContainerSyncLane::Restoration(pid.to_owned()))?
-            .map(|wm| wm.watermark_id);
-    Ok(ParentLaneStatus::Live(receipt))
-}
-
 /// Evaluates an active hydration tombstone fence for `item` and maintains its
-/// single-watermark `container_restoration` deduplication receipt (matching TS
-/// `restorationReceipt.ts`; multi-generation cryptographic freshness requires
+/// own single-watermark `container_restoration` deduplication receipt (matching
+/// TS `restorationReceipt.ts`; multi-generation cryptographic freshness requires
 /// signed writer-projection destination verification in the coordinator).
 ///
-/// When `item` has an uncleared `AccessRevoked` fence, it may clear using either
-/// its own `item.restoration_id` or, on a live child lane whose parent carries a
-/// `Restoration(parent_id)` receipt, that inherited ancestor receipt — provided
-/// the effective receipt has not already been applied for `item.id`. Explicit
-/// `Deleted` tombstones never clear.
+/// An uncleared `AccessRevoked` fence clears ONLY if either:
+/// 1. `item` carries its own fresh `restorationId` distinct from its last
+///    applied `container_restoration` receipt, OR
+/// 2. `item` was quarantined strictly as a cached descendant of `expected_parent_id`
+///    (proven by a single-use generation-bound `QuarantineParent` marker binding
+///    `<child_gen>:<parent_gen>`), and that exact parent quarantine generation is
+///    now live and cleared.
+///
+/// Explicit `Deleted` tombstones never clear, and parent receipts are never
+/// copied into a child's own `container_restoration` slot.
 fn allow_or_clear_container_fence<S: StoragePort + ?Sized>(
     tx: &mut S,
     item: &ContainerSummaryWire,
-    parent_restoration_receipt: Option<&str>,
+    expected_parent_id: Option<&str>,
     now_iso: &str,
 ) -> Result<bool, RepoError> {
     let rest_lane = ContainerSyncLane::Restoration(item.id.clone());
+    let marker_lane = ContainerSyncLane::QuarantineParent(item.id.clone());
     let prev_receipt = get_container_sync_watermark(tx, &rest_lane)?;
-    let effective_rid = item
-        .restoration_id
-        .as_deref()
-        .or(parent_restoration_receipt);
 
     if let Some(tomb) = get_container_tombstone(tx, &item.id)?
         && !tomb.cleared
@@ -179,61 +153,88 @@ fn allow_or_clear_container_fence<S: StoragePort + ?Sized>(
         if tomb.reason != TombstoneReason::AccessRevoked {
             return Ok(false);
         }
-        let Some(rid) = effective_rid else {
-            return Ok(false);
-        };
-        if prev_receipt
-            .as_ref()
-            .is_some_and(|wm| wm.watermark_id == rid)
-        {
-            return Ok(false);
+        if let Some(rid) = item.restoration_id.as_deref() {
+            if prev_receipt
+                .as_ref()
+                .is_some_and(|wm| wm.watermark_id == rid)
+            {
+                return Ok(false);
+            }
+            if !clear_container_tombstone_if_generation(tx, &item.id, tomb.generation)? {
+                return Ok(false);
+            }
+            let _ = save_container_sync_watermark(
+                tx,
+                &rest_lane,
+                &ContainerSyncWatermark {
+                    watermark_updated_at: item.updated_at.clone(),
+                    watermark_id: rid.to_owned(),
+                    updated_at: now_iso.to_owned(),
+                },
+                Some(now_iso),
+            )?;
+            let _ = delete_container_sync_watermark(tx, &marker_lane)?;
+            return Ok(true);
         }
-        if !clear_container_tombstone_if_generation(tx, &item.id, tomb.generation)? {
-            return Ok(false);
-        }
-        let _ = save_container_sync_watermark(
+        return try_clear_inherited_quarantine_fence(
             tx,
-            &rest_lane,
-            &ContainerSyncWatermark {
-                watermark_updated_at: item.updated_at.clone(),
-                watermark_id: rid.to_owned(),
-                updated_at: now_iso.to_owned(),
-            },
-            Some(now_iso),
-        )?;
-        return Ok(true);
+            &item.id,
+            tomb.generation,
+            expected_parent_id,
+            &marker_lane,
+        );
     }
 
-    // Record a receipt observed on live hydration so a subsequent revocation of
-    // this container cannot be cleared by replaying the same receipt (and a
-    // newly created child under a previously restored parent cannot later clear
-    // its own revocation using the parent's already-consumed receipt).
-    let receipt_to_record = if let Some(own_rid) = item.restoration_id.as_deref() {
-        if prev_receipt
+    let _ = delete_container_sync_watermark(tx, &marker_lane)?;
+    if let Some(own_rid) = item.restoration_id.as_deref()
+        && prev_receipt
             .as_ref()
             .is_none_or(|wm| wm.watermark_id != own_rid)
-        {
-            Some(own_rid)
-        } else {
-            None
-        }
-    } else if prev_receipt.is_none() {
-        parent_restoration_receipt
-    } else {
-        None
-    };
-    if let Some(rid) = receipt_to_record {
+    {
         let _ = save_container_sync_watermark(
             tx,
             &rest_lane,
             &ContainerSyncWatermark {
                 watermark_updated_at: item.updated_at.clone(),
-                watermark_id: rid.to_owned(),
+                watermark_id: own_rid.to_owned(),
                 updated_at: now_iso.to_owned(),
             },
             Some(now_iso),
         )?;
     }
+    Ok(true)
+}
+
+fn try_clear_inherited_quarantine_fence<S: StoragePort + ?Sized>(
+    tx: &mut S,
+    container_id: &str,
+    child_generation: i64,
+    expected_parent_id: Option<&str>,
+    marker_lane: &ContainerSyncLane,
+) -> Result<bool, RepoError> {
+    let Some(pid) = expected_parent_id else {
+        return Ok(false);
+    };
+    let Some(marker) = get_container_sync_watermark(tx, marker_lane)? else {
+        return Ok(false);
+    };
+    if marker.watermark_id != pid {
+        return Ok(false);
+    }
+    let Some(parent_tomb) = get_container_tombstone(tx, pid)? else {
+        return Ok(false);
+    };
+    if !parent_tomb.cleared || get_container(tx, pid)?.is_none() {
+        return Ok(false);
+    }
+    let expected_gen_pair = format!("{child_generation}:{}", parent_tomb.generation);
+    if marker.watermark_updated_at != expected_gen_pair {
+        return Ok(false);
+    }
+    if !clear_container_tombstone_if_generation(tx, container_id, child_generation)? {
+        return Ok(false);
+    }
+    let _ = delete_container_sync_watermark(tx, marker_lane)?;
     Ok(true)
 }
 

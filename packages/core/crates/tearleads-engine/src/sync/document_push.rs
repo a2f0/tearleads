@@ -345,6 +345,14 @@ fn settle_push_success<S: StoragePort + ?Sized>(
             }
         }
         if let Some(mut doc_row) = get_document(tx, req.app_kind, req.local_id)? {
+            if let Some(bound_doc_id) = doc_row.document_id.as_deref()
+                && bound_doc_id != req.frontier.document_id
+            {
+                return Err(RepoError::InvalidInput(format!(
+                    "refusing to settle push for {} on local row ({}, {}) already bound to {bound_doc_id}",
+                    req.frontier.document_id, req.app_kind, req.local_id
+                )));
+            }
             if response.commit_lsn_tracked
                 && let Some(ref lsn) = response.commit_lsn
             {

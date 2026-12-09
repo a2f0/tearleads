@@ -11,27 +11,19 @@ use std::fmt;
 
 use serde_json::Value;
 use tearleads_client::ports::BulkCryptoPort;
-use tearleads_core::canonical::CanonicalJson;
-use tearleads_core::envelope::content_key::unwrap_content_key;
-use tearleads_core::hash::sha256_bytes;
-use tearleads_core::keying::base64::decode_canonical_base64;
 use zeroize::Zeroizing;
 
-use super::crypto::{canonical_domain_bytes, canonical_obj, canonical_u64};
+use super::SyncError;
+pub use super::crypto_dek::unwrap_document_dek_from_targets;
 use super::crypto_dek::{
     DocumentDekPredecessorBridgeInput, derive_document_content_key_commitment,
     open_document_dek_keyring, open_document_dek_predecessor_bridge,
 };
 use super::crypto_kek::{
     ContainerKekKeyringWire, ContainerKekPredecessorBridgeInput, compute_container_kek_material_id,
-    derive_container_kek_wrapping_key_pair, open_container_kek_keyring,
-    open_container_kek_predecessor_bridge, unwrap_container_kek_parent_wrap,
+    open_container_kek_keyring, open_container_kek_predecessor_bridge,
+    unwrap_container_kek_parent_wrap,
 };
-use super::{SyncError, hex_lower};
-
-const CONTENT_KEY_KEM_WRAP_AAD_DOMAIN: &str = "tearleads.content-key-kem-wrap.aad";
-const DOCUMENT_CONTENT_KEY_WRAP_SUITE: &str =
-    "tearleads.document.content-key-wrap.ml-kem-1024-aes-256-gcm-container-kek";
 
 /// Recovered historical container KEKs indexed by positive epoch number.
 /// Redacts every secret byte in [`fmt::Debug`].
@@ -99,11 +91,14 @@ pub fn recover_container_kek_epochs<C: BulkCryptoPort + ?Sized>(
         .by_epoch
         .insert(current_epoch, Zeroizing::new(*current_kek));
 
-    let mut by_ep = BTreeMap::new();
-    for entry in log_epochs {
-        let ep = parse_u32_field(entry, "containerKeyEpoch", "container KEK log epoch")?;
-        let _ = by_ep.insert(ep, entry);
-    }
+    let by_ep = index_and_check_log_epochs(
+        log_epochs,
+        "containerKeyEpoch",
+        "containerKeyEpochId",
+        current_epoch,
+        current_epoch_id,
+        "container KEK log epoch",
+    )?;
 
     if let Some(kr) = current_keyring.filter(|v| !v.is_null())
         && let Some(wire) = parse_container_kek_keyring_wire(kr)
@@ -158,17 +153,13 @@ pub fn recover_container_kek_epochs<C: BulkCryptoPort + ?Sized>(
                 bridge.get("wrappedKey").and_then(Value::as_str),
             )
         {
-            if let Some(pred_entry) = by_ep.get(&(ep - 1))
-                && pred_entry
-                    .get("containerKeyEpochId")
-                    .and_then(Value::as_str)
-                    != Some(pred_id)
-            {
-                return Err(SyncError::Crypto(format!(
-                    "container KEK bridge predecessor epoch id disagrees with log epoch {}",
-                    ep - 1
-                )));
-            }
+            assert_log_epoch_matches(
+                &by_ep,
+                ep - 1,
+                "containerKeyEpochId",
+                pred_id,
+                "container KEK bridge predecessor epoch id disagrees with log epoch",
+            )?;
             if let Ok(pred_kek) = open_container_kek_predecessor_bridge(
                 crypto,
                 &ContainerKekPredecessorBridgeInput {
@@ -222,11 +213,14 @@ pub fn recover_document_dek_epochs<C: BulkCryptoPort + ?Sized>(
         .by_epoch
         .insert(current_epoch, Zeroizing::new(*current_dek));
 
-    let mut by_ep = BTreeMap::new();
-    for entry in log_epochs {
-        let ep = parse_u32_field(entry, "contentKeyEpoch", "document DEK log epoch")?;
-        let _ = by_ep.insert(ep, entry);
-    }
+    let by_ep = index_and_check_log_epochs(
+        log_epochs,
+        "contentKeyEpoch",
+        "contentKeyCommitment",
+        current_epoch,
+        current_commitment,
+        "document DEK log epoch",
+    )?;
 
     merge_document_dek_keyring(
         crypto,
@@ -267,17 +261,13 @@ pub fn recover_document_dek_epochs<C: BulkCryptoPort + ?Sized>(
                 bridge.get("wrappedKey").and_then(Value::as_str),
             )
         {
-            if let Some(pred_entry) = by_ep.get(&(ep - 1))
-                && pred_entry
-                    .get("contentKeyCommitment")
-                    .and_then(Value::as_str)
-                    != Some(pred_comm)
-            {
-                return Err(SyncError::Crypto(format!(
-                    "document DEK bridge predecessor commitment disagrees with log epoch {}",
-                    ep - 1
-                )));
-            }
+            assert_log_epoch_matches(
+                &by_ep,
+                ep - 1,
+                "contentKeyCommitment",
+                pred_comm,
+                "document DEK bridge predecessor commitment disagrees with log epoch",
+            )?;
             if let Ok(pred_dek) = open_document_dek_predecessor_bridge(
                 crypto,
                 &DocumentDekPredecessorBridgeInput {
@@ -297,85 +287,6 @@ pub fn recover_document_dek_epochs<C: BulkCryptoPort + ?Sized>(
     }
 
     Ok(recovered)
-}
-
-/// Unwraps a document DEK from a bundle or log epoch's `targets` using any held
-/// container KEK matching `containerKeyEpochId`, verifying `contentKeyCommitment`.
-///
-/// # Errors
-/// Returns [`SyncError`] on invalid target encoding or commitment mismatch.
-pub fn unwrap_document_dek_from_targets(
-    document_id: &str,
-    content_key_epoch: u32,
-    expected_commitment: &str,
-    targets: Option<&Vec<Value>>,
-    container_keks_by_epoch_id: &BTreeMap<String, Zeroizing<[u8; 32]>>,
-) -> Result<Option<Zeroizing<[u8; 32]>>, SyncError> {
-    let Some(targets) = targets else {
-        return Ok(None);
-    };
-    for target in targets {
-        let (Some(container_id), Some(epoch_id), Some(wrapped_b64)) = (
-            target.get("containerId").and_then(Value::as_str),
-            target.get("containerKeyEpochId").and_then(Value::as_str),
-            target.get("wrappedKey").and_then(Value::as_str),
-        ) else {
-            continue;
-        };
-        let Some(container_kek) = container_keks_by_epoch_id.get(epoch_id) else {
-            continue;
-        };
-        let Some(kem_ct_b64) = target
-            .get("wrappingMetadata")
-            .and_then(|m| m.get("kemCipherText"))
-            .and_then(Value::as_str)
-        else {
-            continue;
-        };
-        let pair = derive_container_kek_wrapping_key_pair(container_id, container_kek)?;
-        let pk_fp = hex_lower(&sha256_bytes(&pair.public_key));
-        let aad = canonical_domain_bytes(
-            CONTENT_KEY_KEM_WRAP_AAD_DOMAIN,
-            canonical_obj(vec![
-                ("containerId", CanonicalJson::from(container_id)),
-                ("containerKeyEpochId", CanonicalJson::from(epoch_id)),
-                (
-                    "containerKeyPublicKeyFingerprint",
-                    CanonicalJson::from(pk_fp.as_str()),
-                ),
-                (
-                    "contentKeyEpoch",
-                    canonical_u64(u64::from(content_key_epoch))?,
-                ),
-                ("objectId", CanonicalJson::from(document_id)),
-                (
-                    "suite",
-                    CanonicalJson::from(DOCUMENT_CONTENT_KEY_WRAP_SUITE),
-                ),
-                ("version", canonical_u64(1)?),
-            ])?,
-        )?;
-        let (Some(kem_ct), Some(wrapped_key)) = (
-            decode_canonical_base64(kem_ct_b64),
-            decode_canonical_base64(wrapped_b64),
-        ) else {
-            continue;
-        };
-        if let Ok(Some(opened)) = unwrap_content_key(&pair.secret_key, &kem_ct, &wrapped_key, &aad)
-            && opened.len() == 32
-        {
-            let mut dek = Zeroizing::new([0_u8; 32]);
-            dek.copy_from_slice(&opened);
-            if derive_document_content_key_commitment(document_id, content_key_epoch, &dek)?
-                == expected_commitment
-            {
-                return Ok(Some(dek));
-            }
-            // Ignore decoy wraps that fail commitment verification and continue
-            // checking remaining targets so one forged wrap cannot block recovery.
-        }
-    }
-    Ok(None)
 }
 
 fn try_unwrap_container_kek_backstop(
@@ -431,6 +342,44 @@ fn parse_container_kek_keyring_wire(val: &Value) -> Option<ContainerKekKeyringWi
         iv: val.get("iv")?.as_str()?.to_owned(),
         sealed: val.get("sealed")?.as_str()?.to_owned(),
     })
+}
+
+fn index_and_check_log_epochs<'a>(
+    log_epochs: &'a [Value],
+    epoch_field: &str,
+    id_field: &str,
+    current_epoch: u32,
+    current_id: &str,
+    label: &str,
+) -> Result<BTreeMap<u32, &'a Value>, SyncError> {
+    let mut by_ep = BTreeMap::new();
+    for entry in log_epochs {
+        let ep = parse_u32_field(entry, epoch_field, label)?;
+        let _ = by_ep.insert(ep, entry);
+    }
+    assert_log_epoch_matches(
+        &by_ep,
+        current_epoch,
+        id_field,
+        current_id,
+        &format!("current {label} {id_field} disagrees with log entry"),
+    )?;
+    Ok(by_ep)
+}
+
+fn assert_log_epoch_matches(
+    by_ep: &BTreeMap<u32, &Value>,
+    epoch: u32,
+    field: &str,
+    expected: &str,
+    context: &str,
+) -> Result<(), SyncError> {
+    if let Some(entry) = by_ep.get(&epoch)
+        && entry.get(field).and_then(Value::as_str) != Some(expected)
+    {
+        return Err(SyncError::Crypto(format!("{context} {epoch}")));
+    }
+    Ok(())
 }
 
 fn parse_u32_field(obj: &Value, field: &str, label: &str) -> Result<u32, SyncError> {

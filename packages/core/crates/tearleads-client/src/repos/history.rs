@@ -177,10 +177,11 @@ pub fn append_remote_history_updates_idempotent<S: StoragePort + ?Sized>(
     let batch = encode_history_batch(updates)?;
     run_in_savepoint(storage, "append_remote_doc_updates", |tx| {
         let _ = tx.exec_many(
-            r#"INSERT OR IGNORE INTO "document_history_updates" (
+            r#"INSERT INTO "document_history_updates" (
                  id, app_kind, local_id, update_data, origin, created_at,
                  update_id, partial_start_version_vector, partial_end_version_vector, rekey_count
-               ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)"#,
+               ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+               ON CONFLICT (id) DO NOTHING"#,
             &batch,
         )?;
         Ok(())

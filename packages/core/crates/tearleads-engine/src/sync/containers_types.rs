@@ -1,4 +1,5 @@
-//! Wire types for container parent-lane and document-lane discovery
+//! Wire types, crawl outcomes, and hydrated SQLite record builders for
+//! container parent-lane and document-lane discovery
 //! (`POST /containers/parent-lanes/query` and `POST /containers/documents/query`).
 
 use serde_json::{Value, json};

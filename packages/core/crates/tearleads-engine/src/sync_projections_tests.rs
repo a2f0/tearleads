@@ -376,7 +376,7 @@ fn document_dek_log_recovers_via_container_kek_wrap_backstop() {
     let mut client2 = authed_client(&mut http2, &clock);
     let dek_epochs = fetch_document_dek_log(&mut client2, "doc-1", None, Some(2)).unwrap();
     let mut ctr_keks = BTreeMap::new();
-    ctr_keks.insert(eid3, Zeroizing::new(k3));
+    ctr_keks.insert(eid3.clone(), Zeroizing::new(k3));
     let doc_deks =
         recover_document_dek_epochs(&crypto, "doc-1", 2, &d2, &c2, None, &dek_epochs, &ctr_keks)
             .unwrap();
@@ -406,6 +406,50 @@ fn document_dek_log_recovers_via_container_kek_wrap_backstop() {
             None,
             &mismatched_bridge_epochs,
             &ctr_keks,
+        ),
+        Err(SyncError::Crypto(_))
+    ));
+}
+
+#[test]
+fn current_epoch_log_mismatch_refuses_kek_and_dek_recovery() {
+    let crypto = PureRustBulkCrypto;
+    let k3 = [0x33_u8; 32];
+    let eid3 = compute_container_kek_material_id("ctr-kat-1", 3, &k3).unwrap();
+    let d2 = [0x52_u8; 32];
+    let c2 = derive_document_content_key_commitment("doc-1", 2, &d2).unwrap();
+
+    let bad_cur_kek_log = vec![json!({
+        "containerKeyEpoch": 3,
+        "containerKeyEpochId": "f".repeat(64),
+    })];
+    assert!(matches!(
+        recover_container_kek_epochs(
+            &crypto,
+            "ctr-kat-1",
+            3,
+            &eid3,
+            &k3,
+            None,
+            &bad_cur_kek_log,
+            &BTreeMap::new(),
+        ),
+        Err(SyncError::Crypto(_))
+    ));
+    let bad_doc_log = vec![json!({
+        "contentKeyEpoch": 2,
+        "contentKeyCommitment": "f".repeat(64),
+    })];
+    assert!(matches!(
+        recover_document_dek_epochs(
+            &crypto,
+            "doc-1",
+            2,
+            &d2,
+            &c2,
+            None,
+            &bad_doc_log,
+            &BTreeMap::new(),
         ),
         Err(SyncError::Crypto(_))
     ));

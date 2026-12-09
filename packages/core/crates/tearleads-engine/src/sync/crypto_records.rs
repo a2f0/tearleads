@@ -475,7 +475,7 @@ pub fn decrypt_document_loro_update<C: BulkCryptoPort + ?Sized>(
     meta: &DocumentUpdateRecordMeta<'_>,
     expected_plaintext_hash: &str,
     encrypted_data: &str,
-) -> Result<Vec<u8>, SyncError> {
+) -> Result<Zeroizing<Vec<u8>>, SyncError> {
     match decrypt_document_loro_update_typed(
         crypto,
         dek,
@@ -483,7 +483,7 @@ pub fn decrypt_document_loro_update<C: BulkCryptoPort + ?Sized>(
         expected_plaintext_hash,
         encrypted_data,
     )? {
-        DocumentRecordDecryptOutcome::Plaintext(bytes) => Ok(bytes.to_vec()),
+        DocumentRecordDecryptOutcome::Plaintext(bytes) => Ok(bytes),
         DocumentRecordDecryptOutcome::PlaintextIntegrityMismatch => Err(SyncError::Crypto(
             "decrypted Loro update fails keyed plaintextHash verification".to_owned(),
         )),
