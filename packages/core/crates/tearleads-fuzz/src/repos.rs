@@ -5,12 +5,12 @@ use std::collections::BTreeMap;
 use tearleads_client::backup::anchors_terminal::validate_security_incident_identity;
 use tearleads_client::backup::table::{BackupRow, BackupSqlValue};
 use tearleads_client::repos::containers::TombstoneReason;
-use tearleads_client::repos::history::HistoryUpdateOrigin;
+use tearleads_client::repos::history::SettledTailOrigin;
 use tearleads_client::repos::identity_pins::IdentityPinProvenance;
 use tearleads_client::repos::incidents::{
     derive_security_incident_id, serialize_canonical_evidence_hashes,
 };
-use tearleads_client::repos::intents::LocalIntentLane;
+use tearleads_client::repos::intents::{LocalIntentLane, LocalIntentSyncStatus};
 use tearleads_client::repos::watermarks::ContainerSyncLane;
 
 #[test]
@@ -86,34 +86,38 @@ fn fuzz_repository_enum_parsers_and_lane_keys_round_trip() {
     ] {
         assert_eq!(LocalIntentLane::parse(lane.as_str()), Some(lane));
     }
-    for origin in [
-        HistoryUpdateOrigin::Local,
-        HistoryUpdateOrigin::Remote,
-        HistoryUpdateOrigin::Outbox,
+    for status in [
+        LocalIntentSyncStatus::Pending,
+        LocalIntentSyncStatus::Synced,
+        LocalIntentSyncStatus::Blocked,
+        LocalIntentSyncStatus::Denied,
+        LocalIntentSyncStatus::Unavailable,
     ] {
-        assert_eq!(HistoryUpdateOrigin::parse(origin.as_str()), Some(origin));
+        assert_eq!(LocalIntentSyncStatus::parse(status.as_str()), Some(status));
+    }
+    for origin in [SettledTailOrigin::Local, SettledTailOrigin::Remote] {
+        assert_eq!(SettledTailOrigin::parse(origin.as_str()), Some(origin));
     }
 
-    bolero::check!().with_type::<String>().for_each(|id| {
-        let _ = IdentityPinProvenance::parse(id);
-        let _ = TombstoneReason::parse(id);
-        let _ = LocalIntentLane::parse(id);
-        let _ = HistoryUpdateOrigin::parse(id);
+    bolero::check!().with_type::<String>().for_each(|raw| {
+        if let Some(p) = IdentityPinProvenance::parse(raw) {
+            assert_eq!(p.as_str(), raw);
+        }
+        if let Some(r) = TombstoneReason::parse(raw) {
+            assert_eq!(r.as_str(), raw);
+        }
+        if let Some(l) = LocalIntentLane::parse(raw) {
+            assert_eq!(l.as_str(), raw);
+        }
+        if let Some(s) = LocalIntentSyncStatus::parse(raw) {
+            assert_eq!(s.as_str(), raw);
+        }
+        if let Some(o) = SettledTailOrigin::parse(raw) {
+            assert_eq!(o.as_str(), raw);
+        }
         assert_eq!(
-            ContainerSyncLane::Parent(None).to_key_parts(),
-            ("container_parent", "root".to_owned())
-        );
-        assert_eq!(
-            ContainerSyncLane::Parent(Some(id.clone())).to_key_parts(),
-            ("container_parent", format!("parent:{id}"))
-        );
-        assert_eq!(
-            ContainerSyncLane::Documents(id.clone()).to_key_parts(),
-            ("container_documents", id.clone())
-        );
-        assert_eq!(
-            ContainerSyncLane::Restoration(id.clone()).to_key_parts(),
-            ("container_restoration", id.clone())
+            ContainerSyncLane::Parent(Some(raw.clone())).to_key_parts(),
+            ("container_parent", format!("parent:{raw}"))
         );
     });
 }

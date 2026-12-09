@@ -79,6 +79,28 @@ fn exercise_document_and_container_search(conn: &mut NativeSqliteConnection) {
         search_documents_hybrid(conn, "bluepr", 10).unwrap(),
         vec!["doc-1"]
     );
+    // Insert a second matching document to exercise word+trigram dedupe and `limit` truncation.
+    let doc3 = DocumentSearchEntry {
+        local_id: "doc-3".to_owned(),
+        title: "Blueprint Notes".to_owned(),
+        structured_text: String::new(),
+        attachment_text: String::new(),
+        body_text: "Secondary blueprint draft".to_owned(),
+        index_version: 1,
+        snapshot_end_version: "vv-1".to_owned(),
+    };
+    let _ = upsert_document_search_entry(conn, &doc3).unwrap();
+    assert_eq!(
+        search_documents_hybrid(conn, "blueprint", 10)
+            .unwrap()
+            .len(),
+        2
+    );
+    assert_eq!(
+        search_documents_hybrid(conn, "blueprint", 1).unwrap().len(),
+        1
+    );
+    assert!(delete_document_search_entry(conn, "doc-3").unwrap());
 
     assert!(delete_document_search_entry(conn, "doc-2").unwrap());
     assert_eq!(
@@ -140,11 +162,31 @@ fn exercise_calendar_and_vacuum_integrity(conn: &mut NativeSqliteConnection) {
         start_date: "2026-05-01".to_owned(),
         end_date: "2026-05-01".to_owned(),
         repeat: "weekly".to_owned(),
+        repeat_until: None,
         ..event1.clone()
     };
-    replace_document_calendar(conn, &cal_index, &[event1.clone(), recurring]).unwrap();
+    let expired_recurring = DocumentCalendarItem {
+        item_key: "event:3".to_owned(),
+        title: "Ended Sprint".to_owned(),
+        start_date: "2026-01-01".to_owned(),
+        end_date: "2026-01-01".to_owned(),
+        repeat: "weekly".to_owned(),
+        repeat_until: Some("2026-05-31".to_owned()),
+        ..event1.clone()
+    };
+    replace_document_calendar(
+        conn,
+        &cal_index,
+        &[event1.clone(), recurring, expired_recurring],
+    )
+    .unwrap();
+    // June query includes event1 + open-ended recurring (`repeat_until IS NULL`)
+    // and excludes `expired_recurring` (`repeat_until = 2026-05-31 < 2026-06-01`).
     let hits = query_calendar_items_overlapping(conn, "2026-06-01", "2026-06-30").unwrap();
     assert_eq!(hits.len(), 2);
+    // May query includes `expired_recurring` because `repeat_until >= 2026-05-01`.
+    let may_hits = query_calendar_items_overlapping(conn, "2026-05-01", "2026-05-31").unwrap();
+    assert_eq!(may_hits.len(), 2);
 
     // Second replace exercises the external-content FTS5 'delete' path before re-inserting.
     let updated_event = DocumentCalendarItem {
@@ -182,6 +224,10 @@ fn exercise_calendar_and_vacuum_integrity(conn: &mut NativeSqliteConnection) {
         .unwrap();
     assert_eq!(new_fts.rows.len(), 1);
 
+    verify_fts5_integrity_after_vacuum(conn);
+}
+
+fn verify_fts5_integrity_after_vacuum(conn: &mut NativeSqliteConnection) {
     conn.exec(&SqlQuery {
         sql: "VACUUM".to_owned(),
         bindings: Vec::new(),

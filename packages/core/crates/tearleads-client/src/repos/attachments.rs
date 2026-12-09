@@ -8,6 +8,35 @@ use super::{
     req_text,
 };
 
+/// Multipart stage parameters attached to a staged pending attachment upload
+/// (matches `attachmentRows.ts`: `upload_part_size` and `upload_stage_id` are
+/// always set together and only when an upload identity is present).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StagedMultipartUpload {
+    /// Part size in bytes for multipart blob upload.
+    pub part_size: i64,
+    /// Server multipart upload stage token.
+    pub stage_id: String,
+}
+
+/// Complete staged upload identity for a pending attachment (matches
+/// `attachmentRows.ts`: all five core identity columns are populated together).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StagedAttachmentUpload {
+    /// Staged server blob id.
+    pub blob_id: String,
+    /// Base64 wrapped/raw upload content key.
+    pub content_key: String,
+    /// Base64 upload IV / nonce seed.
+    pub iv: String,
+    /// Document content key epoch used for staging.
+    pub content_key_epoch: i64,
+    /// Hex SHA-256 confirmed during upload.
+    pub plaintext_sha256: String,
+    /// Optional multipart stage parameters.
+    pub multipart: Option<StagedMultipartUpload>,
+}
+
 /// Pending attachment upload row in `document_pending_attachments`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PendingAttachmentRecord {
@@ -29,20 +58,8 @@ pub struct PendingAttachmentRecord {
     pub created_at: String,
     /// Whether requeued after an earlier upload/bind cycle.
     pub requeued: bool,
-    /// Optional staged server blob id.
-    pub upload_blob_id: Option<String>,
-    /// Optional base64 wrapped/raw upload content key.
-    pub upload_content_key: Option<String>,
-    /// Optional base64 upload IV.
-    pub upload_iv: Option<String>,
-    /// Optional document content key epoch used for staging.
-    pub upload_content_key_epoch: Option<i64>,
-    /// Optional part size for multipart uploads.
-    pub upload_part_size: Option<i64>,
-    /// Optional hex SHA-256 confirmed during upload.
-    pub upload_plaintext_sha256: Option<String>,
-    /// Optional upload stage token.
-    pub upload_stage_id: Option<String>,
+    /// Complete staged upload state, or `None` before upload staging begins.
+    pub upload: Option<StagedAttachmentUpload>,
 }
 
 /// Upserts a `document_pending_attachments` row keyed by `(local_id, slot_id)`.
@@ -53,6 +70,19 @@ pub fn upsert_pending_attachment<S: StoragePort + ?Sized>(
     storage: &mut S,
     record: &PendingAttachmentRecord,
 ) -> Result<(), RepoError> {
+    let (blob_id, content_key, iv, epoch, part_size, plaintext_sha, stage_id) = match &record.upload
+    {
+        None => (None, None, None, None, None, None, None),
+        Some(u) => (
+            Some(u.blob_id.as_str()),
+            Some(u.content_key.as_str()),
+            Some(u.iv.as_str()),
+            Some(u.content_key_epoch),
+            u.multipart.as_ref().map(|m| m.part_size),
+            Some(u.plaintext_sha256.as_str()),
+            u.multipart.as_ref().map(|m| m.stage_id.as_str()),
+        ),
+    };
     let _ = exec_sql(
         storage,
         r#"INSERT INTO "document_pending_attachments" (
@@ -84,16 +114,82 @@ pub fn upsert_pending_attachment<S: StoragePort + ?Sized>(
             SqlValue::Text(record.content_sha256.clone()),
             SqlValue::Text(record.created_at.clone()),
             SqlValue::Integer(i64::from(record.requeued)),
-            opt_text_bind(record.upload_blob_id.as_deref()),
-            opt_text_bind(record.upload_content_key.as_deref()),
-            opt_text_bind(record.upload_iv.as_deref()),
-            opt_i64_bind(record.upload_content_key_epoch),
-            opt_i64_bind(record.upload_part_size),
-            opt_text_bind(record.upload_plaintext_sha256.as_deref()),
-            opt_text_bind(record.upload_stage_id.as_deref()),
+            opt_text_bind(blob_id),
+            opt_text_bind(content_key),
+            opt_text_bind(iv),
+            opt_i64_bind(epoch),
+            opt_i64_bind(part_size),
+            opt_text_bind(plaintext_sha),
+            opt_text_bind(stage_id),
         ],
     )?;
     Ok(())
+}
+
+fn decode_staged_upload(
+    row: &crate::ports::SqlRow,
+) -> Result<Option<StagedAttachmentUpload>, RepoError> {
+    let blob_id = opt_text(row, "document_pending_attachments", "upload_blob_id")?;
+    let content_key = opt_text(row, "document_pending_attachments", "upload_content_key")?;
+    let iv = opt_text(row, "document_pending_attachments", "upload_iv")?;
+    let epoch = opt_i64(
+        row,
+        "document_pending_attachments",
+        "upload_content_key_epoch",
+    )?;
+    let part_size = opt_i64(row, "document_pending_attachments", "upload_part_size")?;
+    let plaintext_sha = opt_text(
+        row,
+        "document_pending_attachments",
+        "upload_plaintext_sha256",
+    )?;
+    let stage_id = opt_text(row, "document_pending_attachments", "upload_stage_id")?;
+
+    let multipart = match (part_size, stage_id) {
+        (None, None) => None,
+        (Some(part_size), Some(stage_id)) => Some(StagedMultipartUpload {
+            part_size,
+            stage_id,
+        }),
+        _ => {
+            return Err(RepoError::CorruptRow {
+                table: "document_pending_attachments",
+                column: "upload_stage_id",
+                detail: "incomplete multipart upload identity".to_owned(),
+            });
+        }
+    };
+    match (blob_id, content_key, iv, epoch, plaintext_sha) {
+        (None, None, None, None, None) => {
+            if multipart.is_some() {
+                return Err(RepoError::CorruptRow {
+                    table: "document_pending_attachments",
+                    column: "upload_part_size",
+                    detail: "multipart identity present without upload identity".to_owned(),
+                });
+            }
+            Ok(None)
+        }
+        (
+            Some(blob_id),
+            Some(content_key),
+            Some(iv),
+            Some(content_key_epoch),
+            Some(plaintext_sha256),
+        ) => Ok(Some(StagedAttachmentUpload {
+            blob_id,
+            content_key,
+            iv,
+            content_key_epoch,
+            plaintext_sha256,
+            multipart,
+        })),
+        _ => Err(RepoError::CorruptRow {
+            table: "document_pending_attachments",
+            column: "upload_blob_id",
+            detail: "incomplete staged upload identity".to_owned(),
+        }),
+    }
 }
 
 /// Lists pending attachments for `local_id` ordered by `created_at ASC, slot_id ASC`.
@@ -126,25 +222,7 @@ pub fn list_pending_attachments<S: StoragePort + ?Sized>(
                 content_sha256: req_text(row, "document_pending_attachments", "content_sha256")?,
                 created_at: req_text(row, "document_pending_attachments", "created_at")?,
                 requeued: req_bool(row, "document_pending_attachments", "requeued")?,
-                upload_blob_id: opt_text(row, "document_pending_attachments", "upload_blob_id")?,
-                upload_content_key: opt_text(
-                    row,
-                    "document_pending_attachments",
-                    "upload_content_key",
-                )?,
-                upload_iv: opt_text(row, "document_pending_attachments", "upload_iv")?,
-                upload_content_key_epoch: opt_i64(
-                    row,
-                    "document_pending_attachments",
-                    "upload_content_key_epoch",
-                )?,
-                upload_part_size: opt_i64(row, "document_pending_attachments", "upload_part_size")?,
-                upload_plaintext_sha256: opt_text(
-                    row,
-                    "document_pending_attachments",
-                    "upload_plaintext_sha256",
-                )?,
-                upload_stage_id: opt_text(row, "document_pending_attachments", "upload_stage_id")?,
+                upload: decode_staged_upload(row)?,
             })
         })
         .collect()

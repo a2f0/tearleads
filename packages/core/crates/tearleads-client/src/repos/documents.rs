@@ -3,12 +3,109 @@
 
 use crate::ports::{SqlRow, SqlValue, StoragePort};
 
-use super::{
-    RepoError, exec_sql, opt_text, opt_text_bind, req_bool, req_i64, req_text, run_in_savepoint,
+use super::{RepoError, exec_sql, opt_text, opt_text_bind, req_bool, req_i64, req_text};
+
+pub use super::document_projections::{
+    DocumentProjectionRecord, list_document_projections_in_container,
+    replace_document_container_links, upsert_document_projection,
 };
 
 /// Terminal refusal code that cannot be overwritten or cleared by retries.
 pub const REMOTELY_PURGED_REFUSAL_CODE: &str = "remotely_purged";
+
+/// Closed sync-failure state persisted in the `sync_failure_*` columns of
+/// `documents`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DocumentSyncFailure {
+    /// No recorded sync failure (`sync_failure_*` columns are all `NULL`).
+    None,
+    /// Non-terminal failure (`code` is never `"remotely_purged"`). Can be
+    /// overwritten or cleared by [`set_document_sync_failure`].
+    Failed {
+        /// Optional closed `SyncRefusalCode` (never `"remotely_purged"`).
+        code: Option<String>,
+        /// Human-readable sync failure diagnostic.
+        message: String,
+        /// ISO-8601 timestamp of last sync failure.
+        attempted_at: String,
+    },
+    /// Terminal local lifecycle state (`sync_failure_code = "remotely_purged"`).
+    /// Once entered, neither [`upsert_document`] nor [`set_document_sync_failure`]
+    /// may overwrite or clear it.
+    RemotelyPurged {
+        /// Human-readable sync failure diagnostic.
+        message: String,
+        /// ISO-8601 timestamp of purge detection.
+        attempted_at: String,
+    },
+}
+
+struct EncodedSyncFailure<'a> {
+    code: Option<&'a str>,
+    message: Option<&'a str>,
+    attempted_at: Option<&'a str>,
+}
+
+impl DocumentSyncFailure {
+    fn encode(&self) -> Result<EncodedSyncFailure<'_>, RepoError> {
+        match self {
+            Self::None => Ok(EncodedSyncFailure {
+                code: None,
+                message: None,
+                attempted_at: None,
+            }),
+            Self::Failed {
+                code,
+                message,
+                attempted_at,
+            } => {
+                if code.as_deref() == Some(REMOTELY_PURGED_REFUSAL_CODE) {
+                    return Err(RepoError::InvalidInput(
+                        "use DocumentSyncFailure::RemotelyPurged for remotely_purged".to_owned(),
+                    ));
+                }
+                Ok(EncodedSyncFailure {
+                    code: code.as_deref(),
+                    message: Some(message.as_str()),
+                    attempted_at: Some(attempted_at.as_str()),
+                })
+            }
+            Self::RemotelyPurged {
+                message,
+                attempted_at,
+            } => Ok(EncodedSyncFailure {
+                code: Some(REMOTELY_PURGED_REFUSAL_CODE),
+                message: Some(message.as_str()),
+                attempted_at: Some(attempted_at.as_str()),
+            }),
+        }
+    }
+
+    fn decode(row: &SqlRow) -> Result<Self, RepoError> {
+        let code = opt_text(row, "documents", "sync_failure_code")?;
+        let message = opt_text(row, "documents", "sync_failure_message")?;
+        let attempted_at = opt_text(row, "documents", "sync_failure_attempted_at")?;
+        match (code, message, attempted_at) {
+            (None, None, None) => Ok(Self::None),
+            (Some(c), Some(message), Some(attempted_at)) if c == REMOTELY_PURGED_REFUSAL_CODE => {
+                Ok(Self::RemotelyPurged {
+                    message,
+                    attempted_at,
+                })
+            }
+            (code, Some(message), Some(attempted_at)) => Ok(Self::Failed {
+                code,
+                message,
+                attempted_at,
+            }),
+            _ => Err(RepoError::CorruptRow {
+                table: "documents",
+                column: "sync_failure_code",
+                detail: "partially populated sync_failure_* columns".to_owned(),
+            }),
+        }
+    }
+}
 
 /// Runtime metadata row in `documents`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -43,12 +140,8 @@ pub struct DocumentRecord {
     pub snapshot_end_version: String,
     /// Whether restored from a `.tbu` backup awaiting live existence confirmation.
     pub restored_from_backup: bool,
-    /// Closed `SyncRefusalCode` when blocked or in recovery.
-    pub sync_failure_code: Option<String>,
-    /// Human-readable sync failure diagnostic.
-    pub sync_failure_message: Option<String>,
-    /// ISO-8601 timestamp of last sync failure.
-    pub sync_failure_attempted_at: Option<String>,
+    /// Closed sync-failure state (`None`, `Failed`, or terminal `RemotelyPurged`).
+    pub sync_failure: DocumentSyncFailure,
     /// ISO-8601 last runtime update timestamp.
     pub updated_at: String,
 }
@@ -76,9 +169,7 @@ fn decode_document(row: &SqlRow) -> Result<DocumentRecord, RepoError> {
         recovery_document_id: opt_text(row, "documents", "recovery_document_id")?,
         snapshot_end_version: req_text(row, "documents", "snapshot_end_version")?,
         restored_from_backup: req_bool(row, "documents", "restored_from_backup")?,
-        sync_failure_code: opt_text(row, "documents", "sync_failure_code")?,
-        sync_failure_message: opt_text(row, "documents", "sync_failure_message")?,
-        sync_failure_attempted_at: opt_text(row, "documents", "sync_failure_attempted_at")?,
+        sync_failure: DocumentSyncFailure::decode(row)?,
         updated_at: req_text(row, "documents", "updated_at")?,
     })
 }
@@ -90,11 +181,12 @@ fn decode_document(row: &SqlRow) -> Result<DocumentRecord, RepoError> {
 ///   or `sync_failure_*` once `sync_failure_code = 'remotely_purged'`).
 ///
 /// # Errors
-/// Returns [`RepoError::Storage`].
+/// Returns [`RepoError::InvalidInput`] or [`RepoError::Storage`].
 pub fn upsert_document<S: StoragePort + ?Sized>(
     storage: &mut S,
     doc: &DocumentRecord,
 ) -> Result<bool, RepoError> {
+    let failure = doc.sync_failure.encode()?;
     let res = exec_sql(
         storage,
         r#"INSERT INTO "documents" (
@@ -151,9 +243,9 @@ pub fn upsert_document<S: StoragePort + ?Sized>(
             opt_text_bind(doc.recovery_document_id.as_deref()),
             SqlValue::Text(doc.snapshot_end_version.clone()),
             SqlValue::Integer(i64::from(doc.restored_from_backup)),
-            opt_text_bind(doc.sync_failure_code.as_deref()),
-            opt_text_bind(doc.sync_failure_message.as_deref()),
-            opt_text_bind(doc.sync_failure_attempted_at.as_deref()),
+            opt_text_bind(failure.code),
+            opt_text_bind(failure.message),
+            opt_text_bind(failure.attempted_at),
             SqlValue::Text(doc.updated_at.clone()),
         ],
     )?;
@@ -235,213 +327,39 @@ pub fn list_deferred_tail_document_scopes<S: StoragePort + ?Sized>(
         .collect()
 }
 
-/// Records a sync failure on `(app_kind, local_id)`, refusing to overwrite a
-/// terminal `remotely_purged` status. Returns `true` if updated.
+/// Transitions the `sync_failure` state on `(app_kind, local_id)` (recording
+/// `Failed`, entering terminal `RemotelyPurged`, or clearing to `None`),
+/// refusing to overwrite or clear a row already in terminal `RemotelyPurged`.
+/// Returns `true` if updated.
 ///
 /// # Errors
-/// Returns [`RepoError::Storage`].
-pub fn record_document_sync_failure<S: StoragePort + ?Sized>(
+/// Returns [`RepoError::InvalidInput`] or [`RepoError::Storage`].
+pub fn set_document_sync_failure<S: StoragePort + ?Sized>(
     storage: &mut S,
     app_kind: &str,
     local_id: &str,
-    failure_code: Option<&str>,
-    failure_message: &str,
-    attempted_at: &str,
+    failure: &DocumentSyncFailure,
+    updated_at: &str,
 ) -> Result<bool, RepoError> {
+    let encoded = failure.encode()?;
     let res = exec_sql(
         storage,
         r#"UPDATE "documents"
            SET sync_failure_code = ?3,
                sync_failure_message = ?4,
                sync_failure_attempted_at = ?5,
-               updated_at = ?5
+               updated_at = ?6
            WHERE app_kind = ?1 AND local_id = ?2
-             AND (sync_failure_code IS NULL OR sync_failure_code <> ?6)"#,
+             AND (sync_failure_code IS NULL OR sync_failure_code <> ?7)"#,
         vec![
             SqlValue::Text(app_kind.to_owned()),
             SqlValue::Text(local_id.to_owned()),
-            opt_text_bind(failure_code),
-            SqlValue::Text(failure_message.to_owned()),
-            SqlValue::Text(attempted_at.to_owned()),
-            SqlValue::Text(REMOTELY_PURGED_REFUSAL_CODE.to_owned()),
-        ],
-    )?;
-    Ok(res.rows_affected > 0)
-}
-
-/// Clears a non-terminal sync failure on `(app_kind, local_id)`. Never clears
-/// terminal `remotely_purged`. Returns `true` if cleared.
-///
-/// # Errors
-/// Returns [`RepoError::Storage`].
-pub fn clear_document_sync_failure<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    app_kind: &str,
-    local_id: &str,
-    updated_at: &str,
-) -> Result<bool, RepoError> {
-    let res = exec_sql(
-        storage,
-        r#"UPDATE "documents"
-           SET sync_failure_code = NULL,
-               sync_failure_message = NULL,
-               sync_failure_attempted_at = NULL,
-               updated_at = ?3
-           WHERE app_kind = ?1 AND local_id = ?2
-             AND (sync_failure_code IS NULL OR sync_failure_code <> ?4)"#,
-        vec![
-            SqlValue::Text(app_kind.to_owned()),
-            SqlValue::Text(local_id.to_owned()),
+            opt_text_bind(encoded.code),
+            opt_text_bind(encoded.message),
+            opt_text_bind(encoded.attempted_at),
             SqlValue::Text(updated_at.to_owned()),
             SqlValue::Text(REMOTELY_PURGED_REFUSAL_CODE.to_owned()),
         ],
     )?;
     Ok(res.rows_affected > 0)
-}
-
-/// Summary projection row in `document_projection`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DocumentProjectionRecord {
-    /// Stable local document id.
-    pub local_id: String,
-    /// Server document id when known.
-    pub document_id: Option<String>,
-    /// Primary container id (`None` when orphaned/unlinked).
-    pub container_id: Option<String>,
-    /// Fallback owning organization id when orphaned.
-    pub organization_id: Option<String>,
-    /// Document kind (`note`, `contact`, `calendar`, etc.).
-    pub document_kind: String,
-    /// Optional custom icon slug (`<pack>:<name>`).
-    pub icon: Option<String>,
-    /// Projected display title.
-    pub title: String,
-    /// ISO-8601 timestamp used for list ordering.
-    pub updated_at: String,
-}
-
-/// Atomically replaces a document's projected container links in
-/// `document_container_projection`.
-///
-/// # Errors
-/// Returns [`RepoError::Storage`] or [`RepoError::Schema`].
-pub fn replace_document_container_links<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    document_id: &str,
-    container_ids: &[&str],
-    updated_at: &str,
-) -> Result<(), RepoError> {
-    run_in_savepoint(storage, "replace_doc_links", |tx| {
-        let _ = exec_sql(
-            tx,
-            r#"DELETE FROM "document_container_projection" WHERE document_id = ?1"#,
-            vec![SqlValue::Text(document_id.to_owned())],
-        )?;
-        if !container_ids.is_empty() {
-            let batch: Vec<Vec<SqlValue>> = container_ids
-                .iter()
-                .map(|cid| {
-                    vec![
-                        SqlValue::Text(document_id.to_owned()),
-                        SqlValue::Text((*cid).to_owned()),
-                        SqlValue::Text(updated_at.to_owned()),
-                    ]
-                })
-                .collect();
-            let _ = tx.exec_many(
-                r#"INSERT OR IGNORE INTO "document_container_projection"
-                     (document_id, container_id, updated_at)
-                   VALUES (?1, ?2, ?3)"#,
-                &batch,
-            )?;
-        }
-        Ok(())
-    })
-}
-
-/// Upserts `document_projection` and `document_projection_text` atomically.
-///
-/// # Errors
-/// Returns [`RepoError::Storage`] or [`RepoError::Schema`].
-pub fn upsert_document_projection<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    summary: &DocumentProjectionRecord,
-    plain_text: &str,
-    attachment_names_json: Option<&str>,
-) -> Result<(), RepoError> {
-    run_in_savepoint(storage, "upsert_doc_projection", |tx| {
-        let _ = exec_sql(
-            tx,
-            r#"INSERT INTO "document_projection"
-                 (local_id, document_id, container_id, organization_id, document_kind, icon, title, updated_at)
-               VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
-               ON CONFLICT (local_id) DO UPDATE SET
-                 document_id = excluded.document_id,
-                 container_id = excluded.container_id,
-                 organization_id = excluded.organization_id,
-                 document_kind = excluded.document_kind,
-                 icon = excluded.icon,
-                 title = excluded.title,
-                 updated_at = excluded.updated_at"#,
-            vec![
-                SqlValue::Text(summary.local_id.clone()),
-                opt_text_bind(summary.document_id.as_deref()),
-                opt_text_bind(summary.container_id.as_deref()),
-                opt_text_bind(summary.organization_id.as_deref()),
-                SqlValue::Text(summary.document_kind.clone()),
-                opt_text_bind(summary.icon.as_deref()),
-                SqlValue::Text(summary.title.clone()),
-                SqlValue::Text(summary.updated_at.clone()),
-            ],
-        )?;
-        let _ = exec_sql(
-            tx,
-            r#"INSERT INTO "document_projection_text" (local_id, text, attachment_names)
-               VALUES (?1, ?2, ?3)
-               ON CONFLICT (local_id) DO UPDATE SET
-                 text = excluded.text,
-                 attachment_names = excluded.attachment_names"#,
-            vec![
-                SqlValue::Text(summary.local_id.clone()),
-                SqlValue::Text(plain_text.to_owned()),
-                opt_text_bind(attachment_names_json),
-            ],
-        )?;
-        Ok(())
-    })
-}
-
-/// Lists `document_projection` summaries in a container ordered newest-first
-/// using `document_projection_container_updated_idx`.
-///
-/// # Errors
-/// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
-pub fn list_document_projections_in_container<S: StoragePort + ?Sized>(
-    storage: &mut S,
-    container_id: &str,
-) -> Result<Vec<DocumentProjectionRecord>, RepoError> {
-    let res = exec_sql(
-        storage,
-        r#"SELECT local_id, document_id, container_id, organization_id,
-                  document_kind, icon, title, updated_at
-           FROM "document_projection"
-           WHERE container_id = ?1
-           ORDER BY updated_at DESC, local_id ASC"#,
-        vec![SqlValue::Text(container_id.to_owned())],
-    )?;
-    res.rows
-        .iter()
-        .map(|row| {
-            Ok(DocumentProjectionRecord {
-                local_id: req_text(row, "document_projection", "local_id")?,
-                document_id: opt_text(row, "document_projection", "document_id")?,
-                container_id: opt_text(row, "document_projection", "container_id")?,
-                organization_id: opt_text(row, "document_projection", "organization_id")?,
-                document_kind: req_text(row, "document_projection", "document_kind")?,
-                icon: opt_text(row, "document_projection", "icon")?,
-                title: req_text(row, "document_projection", "title")?,
-                updated_at: req_text(row, "document_projection", "updated_at")?,
-            })
-        })
-        .collect()
 }

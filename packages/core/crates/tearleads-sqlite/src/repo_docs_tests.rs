@@ -1,22 +1,23 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
+use tearleads_client::ports::{SqlQuery, StoragePort};
+use tearleads_client::repos::RepoError;
 use tearleads_client::repos::attachments::{
-    AttachmentBlobProjectionRecord, PendingAttachmentRecord,
-    list_attachment_projections_by_storage_key, list_pending_attachments,
+    AttachmentBlobProjectionRecord, PendingAttachmentRecord, StagedAttachmentUpload,
+    StagedMultipartUpload, list_attachment_projections_by_storage_key, list_pending_attachments,
     upsert_attachment_blob_projection, upsert_pending_attachment,
 };
 use tearleads_client::repos::documents::{
-    DocumentProjectionRecord, DocumentRecord, REMOTELY_PURGED_REFUSAL_CODE,
-    clear_document_sync_failure, find_document_by_server_id, get_document,
-    list_deferred_tail_document_scopes, list_document_projections_in_container,
-    record_document_sync_failure, replace_document_container_links, upsert_document,
-    upsert_document_projection,
+    DocumentProjectionRecord, DocumentRecord, DocumentSyncFailure, REMOTELY_PURGED_REFUSAL_CODE,
+    find_document_by_server_id, get_document, list_deferred_tail_document_scopes,
+    list_document_projections_in_container, replace_document_container_links,
+    set_document_sync_failure, upsert_document, upsert_document_projection,
 };
 use tearleads_client::repos::history::{
-    DocumentHistoryCheckpoint, DocumentHistoryUpdate, HistoryUpdateOrigin, append_history_updates,
-    compact_document_history_cas, get_history_checkpoint, list_history_tail_updates,
-    list_queued_history_updates, rekey_queued_history_update, save_history_checkpoint_cas,
-    settle_queued_history_update,
+    DocumentHistoryCheckpoint, DocumentHistoryUpdate, HistoryUpdateState, PartialVersionRange,
+    SettledTailOrigin, append_history_updates, compact_document_history_cas,
+    get_history_checkpoint, list_history_tail_updates, list_queued_history_updates,
+    rekey_queued_history_update, save_history_checkpoint_cas, settle_queued_history_update,
 };
 use tearleads_client::schema::ensure_full_database_schema;
 
@@ -45,9 +46,7 @@ fn sample_document() -> DocumentRecord {
         recovery_document_id: None,
         snapshot_end_version: "v2".to_owned(),
         restored_from_backup: true,
-        sync_failure_code: None,
-        sync_failure_message: None,
-        sync_failure_attempted_at: None,
+        sync_failure: DocumentSyncFailure::None,
         updated_at: "2026-01-01".to_owned(),
     }
 }
@@ -70,27 +69,56 @@ fn document_records_deferred_tail_index_and_clearable_sync_failure() {
     );
 
     // Non-terminal sync failures can be recorded and cleared before terminal purge.
+    let transient = DocumentSyncFailure::Failed {
+        code: Some("rate_limited".to_owned()),
+        message: "slow down".to_owned(),
+        attempted_at: "2026-01-01T12:00:00Z".to_owned(),
+    };
     assert!(
-        record_document_sync_failure(
+        set_document_sync_failure(
             &mut conn,
             "documents",
             "loc-1",
-            Some("rate_limited"),
-            "slow down",
+            &transient,
             "2026-01-01T12:00:00Z"
         )
         .unwrap()
     );
-    assert!(
-        clear_document_sync_failure(&mut conn, "documents", "loc-1", "2026-01-01T13:00:00Z")
+    assert_eq!(
+        get_document(&mut conn, "documents", "loc-1")
             .unwrap()
+            .unwrap()
+            .sync_failure,
+        transient
     );
-    let cleared = get_document(&mut conn, "documents", "loc-1")
+    assert!(
+        set_document_sync_failure(
+            &mut conn,
+            "documents",
+            "loc-1",
+            &DocumentSyncFailure::None,
+            "2026-01-01T13:00:00Z"
+        )
         .unwrap()
-        .unwrap();
-    assert!(cleared.sync_failure_code.is_none());
-    assert!(cleared.sync_failure_message.is_none());
-    assert!(cleared.sync_failure_attempted_at.is_none());
+    );
+    assert_eq!(
+        get_document(&mut conn, "documents", "loc-1")
+            .unwrap()
+            .unwrap()
+            .sync_failure,
+        DocumentSyncFailure::None
+    );
+
+    // Passing `remotely_purged` through the non-terminal `Failed` variant is refused.
+    let invalid = DocumentSyncFailure::Failed {
+        code: Some(REMOTELY_PURGED_REFUSAL_CODE.to_owned()),
+        message: "bad".to_owned(),
+        attempted_at: "2026-01-01T14:00:00Z".to_owned(),
+    };
+    assert!(matches!(
+        set_document_sync_failure(&mut conn, "documents", "loc-1", &invalid, "2026-01-01"),
+        Err(RepoError::InvalidInput(_))
+    ));
 }
 
 #[test]
@@ -99,31 +127,39 @@ fn document_records_enforce_terminal_purged_guard_and_recovery_fence() {
     let doc = sample_document();
     assert!(upsert_document(&mut conn, &doc).unwrap());
 
+    let purged = DocumentSyncFailure::RemotelyPurged {
+        message: "purged".to_owned(),
+        attempted_at: "2026-01-02".to_owned(),
+    };
     assert!(
-        record_document_sync_failure(
-            &mut conn,
-            "documents",
-            "loc-1",
-            Some(REMOTELY_PURGED_REFUSAL_CODE),
-            "purged",
-            "2026-01-02"
-        )
-        .unwrap()
+        set_document_sync_failure(&mut conn, "documents", "loc-1", &purged, "2026-01-02").unwrap()
     );
     assert!(
-        !record_document_sync_failure(
+        !set_document_sync_failure(
             &mut conn,
             "documents",
             "loc-1",
-            Some("network"),
-            "retry err",
+            &DocumentSyncFailure::Failed {
+                code: Some("network".to_owned()),
+                message: "retry err".to_owned(),
+                attempted_at: "2026-01-03".to_owned(),
+            },
             "2026-01-03"
         )
         .unwrap()
     );
-    assert!(!clear_document_sync_failure(&mut conn, "documents", "loc-1", "2026-01-04").unwrap());
+    assert!(
+        !set_document_sync_failure(
+            &mut conn,
+            "documents",
+            "loc-1",
+            &DocumentSyncFailure::None,
+            "2026-01-04"
+        )
+        .unwrap()
+    );
 
-    // A later upsert_document MUST NOT clear terminal `remotely_purged` or `restored_from_backup`,
+    // Later upsert_document MUST preserve terminal `remotely_purged` and `restored_from_backup`,
     // and a lower `recovery_generation` MUST leave the stored row untouched.
     assert!(
         upsert_document(
@@ -131,9 +167,7 @@ fn document_records_enforce_terminal_purged_guard_and_recovery_fence() {
             &DocumentRecord {
                 recovery_generation: 2,
                 restored_from_backup: false,
-                sync_failure_code: None,
-                sync_failure_message: None,
-                sync_failure_attempted_at: None,
+                sync_failure: DocumentSyncFailure::None,
                 updated_at: "2026-01-05".to_owned(),
                 ..doc.clone()
             },
@@ -143,11 +177,7 @@ fn document_records_enforce_terminal_purged_guard_and_recovery_fence() {
     let after_upsert = get_document(&mut conn, "documents", "loc-1")
         .unwrap()
         .unwrap();
-    assert_eq!(
-        after_upsert.sync_failure_code.as_deref(),
-        Some(REMOTELY_PURGED_REFUSAL_CODE)
-    );
-    assert_eq!(after_upsert.sync_failure_message.as_deref(), Some("purged"));
+    assert_eq!(after_upsert.sync_failure, purged);
     assert!(after_upsert.restored_from_backup);
     assert_eq!(after_upsert.recovery_generation, 2);
 
@@ -199,6 +229,17 @@ fn document_projections_container_links_and_attachments_round_trip() {
         1
     );
 
+    let staged = StagedAttachmentUpload {
+        blob_id: "b-1".to_owned(),
+        content_key: "ck".to_owned(),
+        iv: "iv".to_owned(),
+        content_key_epoch: 1,
+        plaintext_sha256: "abc123".to_owned(),
+        multipart: Some(StagedMultipartUpload {
+            part_size: 1024,
+            stage_id: "stg-1".to_owned(),
+        }),
+    };
     upsert_pending_attachment(
         &mut conn,
         &PendingAttachmentRecord {
@@ -211,20 +252,29 @@ fn document_projections_container_links_and_attachments_round_trip() {
             content_sha256: "abc123".to_owned(),
             created_at: "2026-01-05".to_owned(),
             requeued: false,
-            upload_blob_id: None,
-            upload_content_key: None,
-            upload_iv: None,
-            upload_content_key_epoch: None,
-            upload_part_size: None,
-            upload_plaintext_sha256: None,
-            upload_stage_id: None,
+            upload: Some(staged.clone()),
         },
     )
     .unwrap();
-    assert_eq!(
-        list_pending_attachments(&mut conn, "loc-1").unwrap().len(),
-        1
-    );
+    let pending = list_pending_attachments(&mut conn, "loc-1").unwrap();
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].upload, Some(staged));
+
+    // Partially populated staged upload columns must surface CorruptRow on read.
+    conn.exec(&SqlQuery {
+        sql:
+            r#"UPDATE "document_pending_attachments" SET upload_iv = NULL WHERE local_id = 'loc-1'"#
+                .to_owned(),
+        bindings: Vec::new(),
+    })
+    .unwrap();
+    assert!(matches!(
+        list_pending_attachments(&mut conn, "loc-1"),
+        Err(RepoError::CorruptRow {
+            table: "document_pending_attachments",
+            ..
+        })
+    ));
 
     upsert_attachment_blob_projection(
         &mut conn,
@@ -247,6 +297,17 @@ fn document_projections_container_links_and_attachments_round_trip() {
             .len(),
         1
     );
+}
+
+fn make_update(id: &str, data: &str, ts: &str, state: HistoryUpdateState) -> DocumentHistoryUpdate {
+    DocumentHistoryUpdate {
+        id: id.to_owned(),
+        app_kind: "documents".to_owned(),
+        local_id: "loc-1".to_owned(),
+        update_data: data.to_owned(),
+        created_at: ts.to_owned(),
+        state,
+    }
 }
 
 #[test]
@@ -274,65 +335,68 @@ fn history_checkpoint_cas_settlement_rekey_and_compaction_preserve_queued_rows()
     append_history_updates(
         &mut conn,
         &[
-            DocumentHistoryUpdate {
-                id: "row-1".to_owned(),
-                app_kind: "documents".to_owned(),
-                local_id: "loc-1".to_owned(),
-                update_data: "u1".to_owned(),
-                origin: HistoryUpdateOrigin::Local,
-                created_at: "2026-01-01T00:00:01Z".to_owned(),
-                update_id: Some("upd-1".to_owned()),
-                partial_start_version_vector: Some("vv-1".to_owned()),
-                partial_end_version_vector: Some("vv-2".to_owned()),
-                rekey_count: 0,
-            },
-            DocumentHistoryUpdate {
-                id: "row-2".to_owned(),
-                app_kind: "documents".to_owned(),
-                local_id: "loc-1".to_owned(),
-                update_data: "u2".to_owned(),
-                origin: HistoryUpdateOrigin::Local,
-                created_at: "2026-01-01T00:00:02Z".to_owned(),
-                update_id: Some("upd-2".to_owned()),
-                partial_start_version_vector: None,
-                partial_end_version_vector: None,
-                rekey_count: 0,
-            },
-            DocumentHistoryUpdate {
-                id: "row-outbox".to_owned(),
-                app_kind: "documents".to_owned(),
-                local_id: "loc-1".to_owned(),
-                update_data: "ob".to_owned(),
-                origin: HistoryUpdateOrigin::Outbox,
-                created_at: "2026-01-01T00:00:03Z".to_owned(),
-                update_id: Some("upd-outbox".to_owned()),
-                partial_start_version_vector: None,
-                partial_end_version_vector: None,
-                rekey_count: 0,
-            },
+            make_update(
+                "row-1",
+                "u1",
+                "2026-01-01T00:00:01Z",
+                HistoryUpdateState::QueuedLocal {
+                    update_id: "upd-1".to_owned(),
+                    partial: Some(PartialVersionRange {
+                        start_version_vector: "vv-1".to_owned(),
+                        end_version_vector: "vv-2".to_owned(),
+                    }),
+                    rekey_count: 0,
+                },
+            ),
+            make_update(
+                "row-2",
+                "u2",
+                "2026-01-01T00:00:02Z",
+                HistoryUpdateState::QueuedLocal {
+                    update_id: "upd-2".to_owned(),
+                    partial: None,
+                    rekey_count: 0,
+                },
+            ),
+            make_update(
+                "row-outbox",
+                "ob",
+                "2026-01-01T00:00:03Z",
+                HistoryUpdateState::Outbox {
+                    update_id: "upd-outbox".to_owned(),
+                    partial: None,
+                    rekey_count: 0,
+                },
+            ),
         ],
     )
     .unwrap();
-    assert_eq!(
-        list_history_tail_updates(&mut conn, "documents", "loc-1")
-            .unwrap()
-            .len(),
-        2
-    );
-    assert_eq!(
-        list_queued_history_updates(&mut conn, "documents", "loc-1")
-            .unwrap()
-            .len(),
-        3
+    let tail = list_history_tail_updates(&mut conn, "documents", "loc-1").unwrap();
+    let queued_all = list_queued_history_updates(&mut conn, "documents", "loc-1").unwrap();
+    assert_eq!((tail.len(), queued_all.len()), (2, 3));
+
+    // Wrong document scope must not settle or rekey another document's queued update.
+    assert!(!settle_queued_history_update(&mut conn, "documents", "other", "upd-1").unwrap());
+    assert!(
+        !rekey_queued_history_update(&mut conn, "documents", "other", "upd-2", "upd-x").unwrap()
     );
 
-    assert!(settle_queued_history_update(&mut conn, "upd-1").unwrap());
-    assert!(settle_queued_history_update(&mut conn, "upd-outbox").unwrap());
-    assert!(rekey_queued_history_update(&mut conn, "upd-2", "upd-2-rekey").unwrap());
+    assert!(settle_queued_history_update(&mut conn, "documents", "loc-1", "upd-1").unwrap());
+    assert!(settle_queued_history_update(&mut conn, "documents", "loc-1", "upd-outbox").unwrap());
+    assert!(
+        rekey_queued_history_update(&mut conn, "documents", "loc-1", "upd-2", "upd-2-rekey")
+            .unwrap()
+    );
     let queued = list_queued_history_updates(&mut conn, "documents", "loc-1").unwrap();
     assert_eq!(queued.len(), 1);
-    assert_eq!(queued[0].update_id.as_deref(), Some("upd-2-rekey"));
-    assert_eq!(queued[0].rekey_count, 1);
+    assert_eq!(
+        queued[0].state,
+        HistoryUpdateState::QueuedLocal {
+            update_id: "upd-2-rekey".to_owned(),
+            partial: None,
+            rekey_count: 1,
+        }
+    );
 
     let cp2 = DocumentHistoryCheckpoint {
         snapshot: "snap-2".to_owned(),
@@ -346,4 +410,82 @@ fn history_checkpoint_cas_settlement_rekey_and_compaction_preserve_queued_rows()
     let tail_after = list_history_tail_updates(&mut conn, "documents", "loc-1").unwrap();
     assert_eq!(tail_after.len(), 1);
     assert_eq!(tail_after[0].id, "row-2");
+}
+
+#[test]
+fn history_updates_reject_invalid_inputs_and_corrupt_queue_states() {
+    let mut conn = open_migrated_db();
+
+    let empty_id = DocumentHistoryUpdate {
+        id: "bad-1".to_owned(),
+        app_kind: "documents".to_owned(),
+        local_id: "loc-bad".to_owned(),
+        update_data: "u".to_owned(),
+        created_at: "2026-01-01".to_owned(),
+        state: HistoryUpdateState::Outbox {
+            update_id: String::new(),
+            partial: None,
+            rekey_count: 0,
+        },
+    };
+    assert!(matches!(
+        append_history_updates(&mut conn, &[empty_id]),
+        Err(RepoError::InvalidInput(_))
+    ));
+    let neg_rekey = DocumentHistoryUpdate {
+        id: "bad-2".to_owned(),
+        app_kind: "documents".to_owned(),
+        local_id: "loc-bad".to_owned(),
+        update_data: "u".to_owned(),
+        created_at: "2026-01-01".to_owned(),
+        state: HistoryUpdateState::SettledTail {
+            origin: SettledTailOrigin::Remote,
+            rekey_count: -1,
+        },
+    };
+    assert!(matches!(
+        append_history_updates(&mut conn, &[neg_rekey]),
+        Err(RepoError::InvalidInput(_))
+    ));
+
+    // A corrupt queued 'remote' row stored directly in SQLite must fail decode with CorruptRow.
+    conn.exec(&SqlQuery {
+        sql: r#"INSERT INTO "document_history_updates"
+                (id, app_kind, local_id, update_data, origin, created_at, update_id, rekey_count)
+                VALUES ('c-rem', 'documents', 'loc-rem', 'u', 'remote', '2026-01-01', 'uid-rem', 0)"#
+            .to_owned(),
+        bindings: Vec::new(),
+    })
+    .unwrap();
+    assert!(matches!(
+        list_queued_history_updates(&mut conn, "documents", "loc-rem"),
+        Err(RepoError::CorruptRow {
+            table: "document_history_updates",
+            ..
+        })
+    ));
+
+    // A corrupt orphaned 'outbox' row with NULL update_id cannot be listed as valid history.
+    conn.exec(&SqlQuery {
+        sql: r#"INSERT INTO "document_history_updates"
+                (id, app_kind, local_id, update_data, origin, created_at, update_id, rekey_count)
+                VALUES ('c-ob', 'documents', 'loc-ob', 'u', 'local', '2026-01-01', NULL, 0)"#
+            .to_owned(),
+        bindings: Vec::new(),
+    })
+    .unwrap();
+    conn.exec(&SqlQuery {
+        sql: r#"UPDATE "document_history_updates"
+                SET partial_start_version_vector = 'vv-1' WHERE id = 'c-ob'"#
+            .to_owned(),
+        bindings: Vec::new(),
+    })
+    .unwrap();
+    assert!(matches!(
+        list_history_tail_updates(&mut conn, "documents", "loc-ob"),
+        Err(RepoError::CorruptRow {
+            table: "document_history_updates",
+            ..
+        })
+    ));
 }
