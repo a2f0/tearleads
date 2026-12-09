@@ -131,7 +131,10 @@ export function registerCoLocatedRustEngineWorker(
         writeBlob: (key, bytes) => mem.writeBlob(key, bytes),
       };
     },
-    deleteBlobs: (scopeKey) => deleteOpfsSahPoolBlobStore(scopeKey),
+    deleteBlobs: (scopeKey, persistence) =>
+      persistence === "opfs-sahpool"
+        ? deleteOpfsSahPoolBlobStore(scopeKey)
+        : undefined,
     syncNetwork: {
       onInvalidateSlices: (sliceKeys) =>
         postPushEvent(resolvedScope, { event: "invalidateSlices", sliceKeys }),

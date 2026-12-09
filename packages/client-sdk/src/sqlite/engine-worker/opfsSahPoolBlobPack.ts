@@ -359,30 +359,40 @@ class OpfsSahPoolBlobPackImpl implements OpfsSahPoolBlobStore {
     let nextCursor = 0;
 
     targetPack.truncate(0);
-    for (const [key, slot] of this.index) {
-      const keyBytes = utf8Encoder.encode(key);
-      const valueBytes =
-        slot.valueLength === 0
-          ? new Uint8Array(0)
-          : readExact(sourcePack, slot.valueLength, slot.valueOffset);
-      if (valueBytes === null) {
-        throw new Error(
-          `OPFS SAHPool blob store short read during compaction for '${key}'.`,
-        );
+    try {
+      for (const [key, slot] of this.index) {
+        const keyBytes = utf8Encoder.encode(key);
+        const valueBytes =
+          slot.valueLength === 0
+            ? new Uint8Array(0)
+            : readExact(sourcePack, slot.valueLength, slot.valueOffset);
+        if (valueBytes === null) {
+          throw new Error(
+            `OPFS SAHPool blob store short read during compaction for '${key}'.`,
+          );
+        }
+        const frame = encodeRecordFrame(OP_PUT, keyBytes, valueBytes);
+        writeAll(targetPack, frame, nextCursor);
+        nextIndex.set(key, {
+          keyBytesLength: keyBytes.byteLength,
+          recordSize: frame.byteLength,
+          valueLength: valueBytes.byteLength,
+          valueOffset: nextCursor + RECORD_HEADER_BYTES + keyBytes.byteLength,
+        });
+        nextCursor += frame.byteLength;
       }
-      const frame = encodeRecordFrame(OP_PUT, keyBytes, valueBytes);
-      writeAll(targetPack, frame, nextCursor);
-      nextIndex.set(key, {
-        keyBytesLength: keyBytes.byteLength,
-        recordSize: frame.byteLength,
-        valueLength: valueBytes.byteLength,
-        valueOffset: nextCursor + RECORD_HEADER_BYTES + keyBytes.byteLength,
-      });
-      nextCursor += frame.byteLength;
+      targetPack.truncate(nextCursor);
+      targetPack.flush();
+      writeActiveSlot(this.handles.active, targetSlot);
+    } catch (error: unknown) {
+      try {
+        targetPack.truncate(0);
+        targetPack.flush();
+      } catch {
+        // Best-effort cleanup of incomplete target pack.
+      }
+      throw error;
     }
-    targetPack.truncate(nextCursor);
-    targetPack.flush();
-    writeActiveSlot(this.handles.active, targetSlot);
 
     this.activeSlot = targetSlot;
     this.index.clear();
@@ -460,7 +470,11 @@ class OpfsSahPoolBlobPackImpl implements OpfsSahPoolBlobStore {
       this.deadBytes >= this.compactThresholdBytes &&
       this.deadBytes >= this.liveBytes
     ) {
-      this.compact();
+      try {
+        this.compact();
+      } catch {
+        // Background compaction is best-effort; the triggering write/delete is already durable.
+      }
     }
   }
 }

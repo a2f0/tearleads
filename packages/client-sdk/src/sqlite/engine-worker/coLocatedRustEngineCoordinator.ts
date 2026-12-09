@@ -6,6 +6,7 @@ import {
   describeRustCoordinatorError,
   dirtySlicesForRustCommand,
   resolveDefaultRustChannel,
+  validateRustCoordinatorOpenOptions,
 } from "./coLocatedRustCrossTab";
 import type { CoLocatedRustEngineResultPayload } from "./coLocatedRustEngineProtocol";
 import {
@@ -89,6 +90,7 @@ class CoLocatedRustEngineCoordinatorImpl
   constructor(
     private readonly options: CreateCoLocatedRustEngineCoordinatorOptions,
   ) {
+    validateRustCoordinatorOpenOptions(options.openOptions);
     this.tabId = options.tabId ?? crypto.randomUUID();
     const channelName =
       options.channelName ??

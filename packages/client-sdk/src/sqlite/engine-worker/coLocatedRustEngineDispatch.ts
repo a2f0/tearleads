@@ -382,13 +382,17 @@ export async function purgeExternalBlobStore(params: {
       ) => Promise<EngineWasmBlobStore> | EngineWasmBlobStore)
     | undefined;
   readonly deleteBlobs:
-    | ((scopeKey: string) => Promise<void> | void)
+    | ((
+        scopeKey: string,
+        persistence?: CoLocatedEngineOpenOptions["persistence"],
+      ) => Promise<void> | void)
     | undefined;
+  readonly persistence: CoLocatedEngineOpenOptions["persistence"];
   readonly pinnedStaticScopeKey: string | null;
   readonly scopeKey: string;
 }): Promise<boolean> {
   if (params.deleteBlobs) {
-    await params.deleteBlobs(params.scopeKey);
+    await params.deleteBlobs(params.scopeKey, params.persistence);
     return true;
   }
   if (

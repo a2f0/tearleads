@@ -53,3 +53,19 @@ the shipped `app-web` Dedicated Worker entry point.
 - [`coLocatedEngineCoordinator.ts`](coLocatedEngineCoordinator.ts): Web Locks +
   `BroadcastChannel` coordinator guaranteeing one active OPFS worker per origin
   with automatic follower failover on leader close or crash.
+- [`opfsSahPoolBlobPack.ts`](opfsSahPoolBlobPack.ts) &
+  [`opfsSahPoolBlobStore.ts`](opfsSahPoolBlobStore.ts): synchronous, crash-safe
+  dual-pack OPFS `FileSystemSyncAccessHandle` encrypted blob store scoped by
+  SHA-256 `scopeKey` digest, with torn-tail recovery and best-effort atomic
+  compaction.
+- [`coLocatedSqliteWasmBackend.ts`](coLocatedSqliteWasmBackend.ts) &
+  [`engineWorkerEntrypoint.ts`](engineWorkerEntrypoint.ts): self-contained
+  Dedicated Worker bundle entrypoint (`/engine-worker.js`) uniting
+  `tearleads_engine_wasm.wasm`, `sqlite3.wasm` (`opfs-sahpool` + ChaCha20),
+  synchronous OPFS blob storage, and push event forwarding.
+- [`coLocatedRustWorkerClient.ts`](coLocatedRustWorkerClient.ts),
+  [`coLocatedRustCrossTab.ts`](coLocatedRustCrossTab.ts), &
+  [`coLocatedRustEngineCoordinator.ts`](coLocatedRustEngineCoordinator.ts):
+  multi-tab Web Locks + `BroadcastChannel` coordinator wired to the Rust engine
+  command/push-event protocol (rejecting forwarded lifecycle commands at the
+  channel boundary).

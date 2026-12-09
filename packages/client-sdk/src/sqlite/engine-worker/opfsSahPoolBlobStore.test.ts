@@ -269,6 +269,30 @@ describe("OpfsSahPoolBlobStore (synchronous OPFS SyncAccessHandle pack store)", 
     reopened.close();
   });
 
+  test("best-effort compaction failure under quota pressure still preserves committed writeBlob", () => {
+    const active = new MemorySyncFile();
+    const pack0 = new MemorySyncFile();
+    const pack1 = new MemorySyncFile();
+    pack1.failWritesAfterBytes = 10;
+
+    const store = createOpfsSahPoolBlobPack(
+      "scope-quota-compact",
+      {
+        active: active.createHandle(),
+        pack0: pack0.createHandle(),
+        pack1: pack1.createHandle(),
+      },
+      { compactThresholdBytes: 32 },
+    );
+    store.writeBlob("k", new Uint8Array(40).fill(1));
+    // Second write triggers maybeCompact() which fails on pack1 quota, but writeBlob MUST succeed.
+    store.writeBlob("k", new Uint8Array(40).fill(2));
+    expect(store.readBlob("k")).toEqual(new Uint8Array(40).fill(2));
+    expect(active.data.byteLength === 0 || active.data[0] === 0).toBe(true);
+    expect(pack1.data.byteLength).toBe(0);
+    store.close();
+  });
+
   test("SHA-256 scope isolation prevents collisions, retries contention, and deletes only target scope", async () => {
     const dirA = await deriveOpfsBlobScopeDirName("a/b");
     const dirB = await deriveOpfsBlobScopeDirName("a_b");

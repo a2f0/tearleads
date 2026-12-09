@@ -124,7 +124,6 @@ class InProcessRustEngineWorker implements CoLocatedRustDedicatedWorker {
   private readonly hostMessageListeners = new Set<
     (event: MessageEvent<unknown>) => void
   >();
-  private readonly hostErrorListeners = new Set<(event: Event) => void>();
 
   constructor(
     wasmModule: WebAssembly.Module,
@@ -161,11 +160,6 @@ class InProcessRustEngineWorker implements CoLocatedRustDedicatedWorker {
   }
 
   addEventListener(
-    type: "message",
-    listener: (event: MessageEvent<unknown>) => void,
-  ): void;
-  addEventListener(type: "error", listener: (event: Event) => void): void;
-  addEventListener(
     type: "message" | "error",
     listener:
       | ((event: MessageEvent<unknown>) => void)
@@ -175,16 +169,9 @@ class InProcessRustEngineWorker implements CoLocatedRustDedicatedWorker {
       this.hostMessageListeners.add(
         listener as (event: MessageEvent<unknown>) => void,
       );
-    } else {
-      this.hostErrorListeners.add(listener as (event: Event) => void);
     }
   }
 
-  removeEventListener(
-    type: "message",
-    listener: (event: MessageEvent<unknown>) => void,
-  ): void;
-  removeEventListener(type: "error", listener: (event: Event) => void): void;
   removeEventListener(
     type: "message" | "error",
     listener:
@@ -195,8 +182,6 @@ class InProcessRustEngineWorker implements CoLocatedRustDedicatedWorker {
       this.hostMessageListeners.delete(
         listener as (event: MessageEvent<unknown>) => void,
       );
-    } else {
-      this.hostErrorListeners.delete(listener as (event: Event) => void);
     }
   }
 
@@ -214,11 +199,20 @@ class InProcessRustEngineWorker implements CoLocatedRustDedicatedWorker {
     });
   }
 
+  emitPushEvent(event: CoLocatedRustEngineWorkerMessage): void {
+    if (this.terminated) {
+      return;
+    }
+    const msg = new MessageEvent("message", { data: event });
+    for (const fn of this.hostMessageListeners) {
+      fn(msg);
+    }
+  }
+
   terminate(): void {
     this.terminated = true;
     this.detach();
     this.hostMessageListeners.clear();
-    this.hostErrorListeners.clear();
     this.host.dispose();
   }
 }
@@ -369,6 +363,137 @@ describe("createCoLocatedRustEngineCoordinator (multi-tab Rust engine worker)", 
       await tabA.close();
       await tabB.close();
       await sharedPersistentBackend.delete(null);
+    }
+  });
+
+  test("rejects forged cross-tab lifecycle commands, fans out push events, and handles deleteDatabase", async () => {
+    const wasmModule = await WebAssembly.compile(
+      new Uint8Array(await readFile(ENGINE_WASM_PATH)),
+    );
+    const locks = new TestLockManager();
+    const hub = new TestRustBroadcastHub();
+    const blobs = createInMemoryEngineBlobStore();
+    const openOptions: CoLocatedEngineOpenOptions = {
+      cipher: "chacha20",
+      dbName: "rust-coord-sec",
+      key: "e".repeat(64),
+      persistence: "memory",
+      runtimePeerSeed: "sec-seed",
+      scopeKey: "scope-rust-sec",
+    };
+    const makeWorker = () =>
+      new InProcessRustEngineWorker(wasmModule, realSqliteWasmBackend, blobs);
+
+    expect(() =>
+      createCoLocatedRustEngineCoordinator({
+        createBroadcastChannel: (n) => hub.create(n),
+        createWorker: makeWorker,
+        locks,
+        openOptions: {
+          cipher: "chacha20",
+          dbName: "bad-persist",
+          key: "e".repeat(64),
+          persistence: "opfs-sahpool",
+          scopeKey: "scope-bad-persist",
+        },
+      }),
+    ).toThrow(/runtimePeerSeed/);
+
+    const workers: InProcessRustEngineWorker[] = [];
+    const leaderErrors: string[] = [];
+    const followerStatuses: string[] = [];
+    const followerSlices: string[][] = [];
+    const tabA = createCoLocatedRustEngineCoordinator({
+      createBroadcastChannel: (n) => hub.create(n),
+      createWorker: () => {
+        const w = makeWorker();
+        workers.push(w);
+        return w;
+      },
+      locks,
+      onSyncError: (m) => leaderErrors.push(m),
+      openOptions,
+      tabId: "sec-leader",
+    });
+    const tabB = createCoLocatedRustEngineCoordinator({
+      createBroadcastChannel: (n) => hub.create(n),
+      createWorker: makeWorker,
+      locks,
+      onInvalidateSlices: (s) => followerSlices.push([...s]),
+      onSyncStatus: (st) => followerStatuses.push(st.lifecycle),
+      openOptions,
+      tabId: "sec-follower",
+    });
+    try {
+      tabA.start();
+      await waitUntil(() => tabA.getState().status === "leader");
+      tabB.start();
+      await waitUntil(() => tabB.getState().status === "follower");
+
+      const attacker = hub.create(
+        `tearleads-rust-engine:${openOptions.dbName}`,
+      );
+      const replies: unknown[] = [];
+      attacker.addEventListener("message", (ev) => replies.push(ev.data));
+      for (const forged of [
+        { method: "delete" },
+        { method: "close" },
+        { method: "open", options: openOptions },
+      ]) {
+        attacker.postMessage({
+          command: forged as unknown as Parameters<typeof tabA.execute>[0],
+          requestId: `forged-${forged.method}`,
+          senderId: "attacker",
+          type: "command",
+        });
+      }
+      await new Promise((r) => setTimeout(r, 30));
+      attacker.close();
+      expect(replies).toEqual([]);
+      expect((await tabA.execute({ method: "version" })).kind).toBe("version");
+
+      workers[0]?.emitPushEvent({
+        event: "invalidateSlices",
+        sliceKeys: ["sync-pushed"],
+      });
+      workers[0]?.emitPushEvent({
+        event: "syncStatus",
+        status: {
+          authenticated: true,
+          effects: [],
+          lifecycle: "active",
+          pendingAttachmentSyncs: [],
+          pendingDocumentSyncs: [],
+          pendingHttpRequestId: null,
+          primaryAttention: null,
+          realtimeState: "acknowledged",
+          treeReady: true,
+        },
+      });
+      workers[0]?.emitPushEvent({ event: "syncError", message: "test-err" });
+      await waitUntil(
+        () =>
+          followerSlices.flat().includes("sync-pushed") &&
+          followerStatuses.includes("active"),
+      );
+      expect(leaderErrors).toEqual(["test-err"]);
+
+      await tabA.execute({
+        bytes: new Uint8Array([7, 8, 9]),
+        method: "writeBlob",
+        storageKey: "ephemeral-blob",
+      });
+      await tabA.deleteDatabase();
+      expect(tabA.getState().status).toBe("closed");
+      await waitUntil(() => tabB.getState().status === "leader");
+      const afterDel = await tabB.execute({
+        method: "readBlob",
+        storageKey: "ephemeral-blob",
+      });
+      expect(afterDel).toEqual({ bytes: null, kind: "blobRead" });
+    } finally {
+      await tabA.close();
+      await tabB.close();
     }
   });
 });

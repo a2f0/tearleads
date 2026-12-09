@@ -1,7 +1,12 @@
 import type { EngineWasmSyncStatus } from "@tearleads/core/engine-wasm";
 import type { CoLocatedRustEngineResultPayload } from "./coLocatedRustEngineProtocol";
-import { isPlainRecord, prop } from "./coLocatedRustEngineValidators";
+import {
+  hasValidMethodPayload,
+  isPlainRecord,
+  prop,
+} from "./coLocatedRustEngineValidators";
 import type { CoLocatedRustEngineCommand } from "./coLocatedRustWorkerClient";
+import type { CoLocatedEngineOpenOptions } from "./protocol";
 
 export type CoLocatedRustCrossTabMessage =
   | { readonly type: "leader-ping"; readonly senderId: string }
@@ -81,6 +86,28 @@ export function dirtySlicesForRustCommand(
   }
 }
 
+export function validateRustCoordinatorOpenOptions(
+  openOptions: CoLocatedEngineOpenOptions,
+): void {
+  if (
+    openOptions.dbName.length === 0 ||
+    openOptions.scopeKey.length === 0 ||
+    openOptions.key.length === 0
+  ) {
+    throw new Error(
+      "Co-located Rust engine coordinator requires non-empty dbName, scopeKey, and key.",
+    );
+  }
+  if (
+    openOptions.persistence === "opfs-sahpool" &&
+    !openOptions.runtimePeerSeed
+  ) {
+    throw new Error(
+      'Persistent Rust engine coordinator requires openOptions.runtimePeerSeed when persistence is "opfs-sahpool".',
+    );
+  }
+}
+
 export function describeRustCoordinatorError(error: unknown): string {
   if (error instanceof Error && error.message.length > 0) {
     return error.message;
@@ -124,11 +151,20 @@ function isRustCrossTabMessage(
       );
     case "command": {
       const command = prop(data, "command");
+      if (
+        typeof prop(data, "requestId") !== "string" ||
+        typeof prop(data, "senderId") !== "string" ||
+        !isPlainRecord(command)
+      ) {
+        return false;
+      }
+      const method = prop(command, "method");
       return (
-        typeof prop(data, "requestId") === "string" &&
-        typeof prop(data, "senderId") === "string" &&
-        isPlainRecord(command) &&
-        typeof prop(command, "method") === "string"
+        typeof method === "string" &&
+        method !== "open" &&
+        method !== "close" &&
+        method !== "delete" &&
+        hasValidMethodPayload(command, method)
       );
     }
     case "reply":

@@ -79,7 +79,10 @@ export interface CreateCoLocatedRustEngineWorkerHostOptions {
         options: CoLocatedEngineOpenOptions,
       ) => Promise<Uint8Array> | Uint8Array);
   /** Hook invoked during `delete` to purge caller-managed blob storage for `scopeKey`. */
-  readonly deleteBlobs?: (scopeKey: string) => Promise<void> | void;
+  readonly deleteBlobs?: (
+    scopeKey: string,
+    persistence?: CoLocatedEngineOpenOptions["persistence"],
+  ) => Promise<void> | void;
   /** Device-local CRDT peer seed (required for non-memory opens so Loro peers stay stable). */
   readonly runtimePeerSeed?: string;
   readonly nowMs?: () => number;
@@ -375,6 +378,7 @@ class CoLocatedRustEngineWorkerHostImpl
     const purgedExternal = await purgeExternalBlobStore({
       blobs: this.options.blobs,
       deleteBlobs: this.options.deleteBlobs,
+      persistence: targetOptions.persistence,
       pinnedStaticScopeKey,
       scopeKey: targetOptions.scopeKey,
     });
