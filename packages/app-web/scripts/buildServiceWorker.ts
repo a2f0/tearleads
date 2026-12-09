@@ -65,6 +65,8 @@ export async function listPrecacheFiles(
       if (
         urlPath.endsWith(".map") ||
         urlPath === "/sw.js" ||
+        urlPath === "/engine-worker.js" ||
+        urlPath === "/tearleads_engine_wasm.wasm" ||
         urlPath.startsWith("/continuity/")
       ) {
         return false;

@@ -219,6 +219,9 @@ export function createScopeBridge(
     },
     postMessage(response, transfer) {
       outboundPostMessages += 1;
+      if ("event" in response) {
+        return;
+      }
       if (transfer && transfer.length > 0) {
         transfersByRequestId.set(response.id, transfer);
       }

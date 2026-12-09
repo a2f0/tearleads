@@ -144,7 +144,9 @@ the API, with its reason:
 - the co-located Rust engine Dedicated Worker sync effect runner
   ([`coLocatedRustSyncRunner.ts`](../../../packages/client-sdk/src/sqlite/engine-worker/coLocatedRustSyncRunner.ts)),
   which executes HTTP and WebSocket host effects emitted by
-  `tearleads-engine-wasm`;
+  `tearleads-engine-wasm`, and its worker entrypoint
+  ([`engineWorkerEntrypoint.ts`](../../../packages/client-sdk/src/sqlite/engine-worker/engineWorkerEntrypoint.ts)),
+  which fetches the same-origin `tearleads_engine_wasm.wasm` asset;
 - sqlite-worker's `file:` wasm loads under Bun;
 - the website's installer metadata from the downloads bucket.
 

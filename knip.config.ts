@@ -85,6 +85,8 @@ const baseConfig = {
         "e2e/fixtures/diagnostics.ts",
         // Loaded by the SQLite cache fixture HTML on the E2E server.
         "e2e/fixtures/sqliteRuntime.ts",
+        // Loaded by the co-located Rust engine fixture HTML on the E2E server.
+        "e2e/fixtures/rustEngineWorkerFixture.ts",
         "screenshots/**/*.spec.ts",
       ],
       project: [
@@ -149,6 +151,8 @@ const baseConfig = {
         "src/index.ts",
         "src/data/documents/index.ts",
         "src/sqlite/index.ts",
+        // Bundled into dist/sqlite/engine-worker.js by scripts/buildSqliteWorker.ts.
+        "src/sqlite/engine-worker/engineWorkerEntrypoint.ts",
         "src/data/trustedUserIdentity/testFixtures.ts",
         "src/stores/container-contents/index.ts",
         "src/stores/documents/index.ts",
@@ -339,7 +343,11 @@ const productionConfig = {
     },
     "packages/client-sdk": {
       // The manifest points at dist; these are its runtime source facades.
-      entry: ["src/index.ts!", "src/sqlite/index.ts!"],
+      entry: [
+        "src/index.ts!",
+        "src/sqlite/index.ts!",
+        "src/sqlite/engine-worker/engineWorkerEntrypoint.ts!",
+      ],
       project: productionProject,
     },
     "packages/cli": {

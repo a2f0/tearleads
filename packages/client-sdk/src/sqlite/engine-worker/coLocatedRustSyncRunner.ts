@@ -394,7 +394,14 @@ export class CoLocatedRustSyncEffectRunner {
 
 export type CoLocatedRustSyncCommandRequest = Extract<
   CoLocatedRustEngineRequest,
-  { readonly method: "syncStart" | "syncNow" | "syncStatus" | "syncLogout" }
+  {
+    readonly method:
+      | "syncStart"
+      | "syncSetSession"
+      | "syncNow"
+      | "syncStatus"
+      | "syncLogout";
+  }
 >;
 
 export function dispatchRustSyncCommand(
@@ -410,6 +417,12 @@ export function dispatchRustSyncCommand(
       if (request.initialCrawl !== false) {
         engine.syncRequestCrawl();
       }
+      const status = engine.syncStep();
+      syncRunner?.applyStatus(status);
+      return { kind: "syncStatus", status };
+    }
+    case "syncSetSession": {
+      engine.syncSetSession(request.session);
       const status = engine.syncStep();
       syncRunner?.applyStatus(status);
       return { kind: "syncStatus", status };

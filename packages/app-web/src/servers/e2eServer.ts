@@ -1,4 +1,5 @@
 import { serve } from "bun";
+import rustEngineWorker from "../../e2e/fixtures/rust-engine-worker.html";
 import sqliteRuntime from "../../e2e/fixtures/sqlite-runtime.html";
 import { coreRoutes, devRoute } from "./serverConfig";
 
@@ -11,7 +12,12 @@ const server = serve({
   // pushes an update, which discards a spec's unsaved state mid-run (#3161).
   development: { hmr: false },
   port: appWebPort,
-  routes: { ...coreRoutes, "/e2e/sqlite-runtime": sqliteRuntime, ...devRoute },
+  routes: {
+    ...coreRoutes,
+    "/e2e/rust-engine-worker": rustEngineWorker,
+    "/e2e/sqlite-runtime": sqliteRuntime,
+    ...devRoute,
+  },
   websocket: {
     message() {},
   },

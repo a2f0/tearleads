@@ -27,6 +27,7 @@ import type { CoLocatedEngineOpenOptions } from "./protocol";
 
 export {
   type ClearableEngineBlobStore,
+  type ClosableEngineBlobStore,
   type CoLocatedRustEngineWorkerEvent,
   type CoLocatedRustEngineWorkerState,
   INITIAL_CO_LOCATED_RUST_ENGINE_WORKER_STATE,
@@ -115,6 +116,11 @@ export type CoLocatedRustEngineRequest =
     }
   | {
       readonly id: number;
+      readonly method: "syncSetSession";
+      readonly session: EngineWasmSyncSessionInput;
+    }
+  | {
+      readonly id: number;
       readonly method: "syncNow";
       readonly parentId?: string;
       readonly containerId?: string;
@@ -190,6 +196,47 @@ export type CoLocatedRustEngineResponse =
       readonly ok: false;
       readonly error: string;
     };
+
+export type CoLocatedRustEnginePushEvent =
+  | {
+      readonly event: "invalidateSlices";
+      readonly sliceKeys: ReadonlyArray<string>;
+    }
+  | {
+      readonly event: "syncStatus";
+      readonly status: EngineWasmSyncStatus;
+    }
+  | {
+      readonly event: "syncError";
+      readonly message: string;
+    };
+
+export type CoLocatedRustEngineWorkerMessage =
+  | CoLocatedRustEngineResponse
+  | CoLocatedRustEnginePushEvent;
+
+export function isCoLocatedRustEnginePushEvent(
+  data: unknown,
+): data is CoLocatedRustEnginePushEvent {
+  if (!isPlainRecord(data)) {
+    return false;
+  }
+  const event = prop(data, "event");
+  if (event === "invalidateSlices") {
+    const sliceKeys = prop(data, "sliceKeys");
+    return (
+      Array.isArray(sliceKeys) &&
+      sliceKeys.every((entry) => typeof entry === "string")
+    );
+  }
+  if (event === "syncStatus") {
+    return isPlainRecord(prop(data, "status"));
+  }
+  if (event === "syncError") {
+    return typeof prop(data, "message") === "string";
+  }
+  return false;
+}
 
 export function isCoLocatedRustEngineRequest(
   data: unknown,

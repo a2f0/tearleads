@@ -21,6 +21,12 @@ test("buildStaticAssets copies Continuity dataset only for the demo variant", as
   await withTempDist(async (distDir, distUrl) => {
     await buildStaticAssets({ distUrl, variant: "app" });
     expect(await Bun.file(join(distDir, "worker.js")).exists()).toBe(true);
+    expect(await Bun.file(join(distDir, "engine-worker.js")).exists()).toBe(
+      true,
+    );
+    expect(
+      await Bun.file(join(distDir, "tearleads_engine_wasm.wasm")).exists(),
+    ).toBe(true);
     expect(
       await Bun.file(join(distDir, "continuity/manifest.json")).exists(),
     ).toBe(false);

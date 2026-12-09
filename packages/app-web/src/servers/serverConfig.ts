@@ -66,9 +66,18 @@ export const coreRoutes = {
   "/worker.js": new Response(sqliteAsset("worker.js"), {
     headers: { "Content-Type": "application/javascript" },
   }),
+  "/engine-worker.js": new Response(sqliteAsset("engine-worker.js"), {
+    headers: { "Content-Type": "application/javascript" },
+  }),
   "/sqlite3.wasm": new Response(sqliteAsset("sqlite3.wasm"), {
     headers: { "Content-Type": "application/wasm" },
   }),
+  "/tearleads_engine_wasm.wasm": new Response(
+    sqliteAsset("tearleads_engine_wasm.wasm"),
+    {
+      headers: { "Content-Type": "application/wasm" },
+    },
+  ),
   [`/pdfjs/${pdfjsVersion}/pdf.worker.js`]: new Response(pdfWorker, {
     headers: { "Content-Type": "application/javascript" },
   }),
