@@ -288,3 +288,98 @@ pub(super) fn parse_checkpoint_rows(
     }
     Ok(entries)
 }
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
+
+    use crate::ports::{PortError, SqlQuery, SqlQueryResult, SqlValue, StoragePort};
+    use crate::storage::{SqlBatchQuery, SqlBatchRequest};
+
+    use super::execute_batch_on_storage_port;
+
+    struct RecordingPort {
+        log: Vec<String>,
+        fail_on: Option<&'static str>,
+        exec_many_count: usize,
+    }
+
+    impl StoragePort for RecordingPort {
+        fn exec(&mut self, query: &SqlQuery) -> Result<SqlQueryResult, PortError> {
+            self.log.push(query.sql.clone());
+            if self.fail_on == Some(query.sql.as_str()) {
+                return Err(PortError::Io(format!("boom on {}", query.sql)));
+            }
+            Ok(SqlQueryResult {
+                rows: Vec::new(),
+                rows_affected: 1,
+            })
+        }
+
+        fn exec_many(
+            &mut self,
+            sql: &str,
+            batch_bindings: &[Vec<SqlValue>],
+        ) -> Result<u64, PortError> {
+            self.exec_many_count += 1;
+            self.log.push(format!("MANY:{sql}"));
+            if self.fail_on == Some(sql) {
+                return Err(PortError::Busy("SQLITE_BUSY".to_owned()));
+            }
+            Ok(u64::try_from(batch_bindings.len()).unwrap_or(0))
+        }
+    }
+
+    #[test]
+    fn execute_batch_uses_exec_many_and_rolls_back_on_query_or_commit_failure() {
+        let mut ok_port = RecordingPort {
+            log: Vec::new(),
+            fail_on: None,
+            exec_many_count: 0,
+        };
+        let batch = SqlBatchRequest {
+            batch_id: 7,
+            transactional: true,
+            queries: vec![
+                SqlBatchQuery::many(
+                    "UPSERT",
+                    vec![vec![SqlValue::Integer(1)], vec![SqlValue::Integer(2)]],
+                ),
+                SqlBatchQuery::single("BUMP", Vec::new()),
+            ],
+        };
+        let out = execute_batch_on_storage_port(&mut ok_port, &batch);
+        assert!(out.ok);
+        assert_eq!(ok_port.exec_many_count, 1);
+        assert_eq!(out.results.len(), 2);
+        assert_eq!(out.results[0].rows_affected, 2);
+        assert_eq!(out.results[1].rows_affected, 1);
+        assert_eq!(ok_port.log, vec!["BEGIN", "MANY:UPSERT", "BUMP", "COMMIT"]);
+
+        let mut fail_mid = RecordingPort {
+            log: Vec::new(),
+            fail_on: Some("BUMP"),
+            exec_many_count: 0,
+        };
+        let err_mid = execute_batch_on_storage_port(&mut fail_mid, &batch);
+        assert!(!err_mid.ok);
+        assert!(err_mid.error_message.contains("boom on BUMP"));
+        assert_eq!(
+            fail_mid.log,
+            vec!["BEGIN", "MANY:UPSERT", "BUMP", "ROLLBACK"]
+        );
+
+        let mut fail_commit = RecordingPort {
+            log: Vec::new(),
+            fail_on: Some("COMMIT"),
+            exec_many_count: 0,
+        };
+        let err_commit = execute_batch_on_storage_port(&mut fail_commit, &batch);
+        assert!(!err_commit.ok);
+        assert!(err_commit.error_message.contains("boom on COMMIT"));
+        assert_eq!(
+            fail_commit.log,
+            vec!["BEGIN", "MANY:UPSERT", "BUMP", "COMMIT", "ROLLBACK"]
+        );
+    }
+}

@@ -1,0 +1,235 @@
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
+
+use tearleads_client::ports::{SqlQuery, StoragePort};
+use tearleads_client::repos::containers::{
+    ContainerRecord, TombstoneReason, VerifiedSessionRoot, clear_container_tombstone_if_generation,
+    delete_containers_cascade, get_container, is_container_binding_superseded,
+    list_child_containers, list_root_lane_containers, record_container_tombstone,
+    record_superseded_container_binding, upsert_container, upsert_verified_session_root,
+};
+use tearleads_client::repos::intents::{
+    LocalIntentLane, LocalIntentRecord, LocalSyncNoticeRecord, MAX_LOCAL_SYNC_NOTICES,
+    list_local_intents_by_lane_status, list_local_sync_notices, record_local_sync_notice,
+    settle_local_intent_cas, upsert_local_intent,
+};
+use tearleads_client::repos::watermarks::{
+    ContainerSyncLane, ContainerSyncWatermark, DocumentLaneRevalidation,
+    forget_unheld_document_lanes, get_container_sync_watermark, list_owed_document_lane_containers,
+    request_document_lane_revalidations, save_container_sync_watermark,
+    settle_document_lane_revalidation,
+};
+use tearleads_client::schema::ensure_full_database_schema;
+
+use crate::NativeSqliteConnection;
+
+fn open_migrated_db() -> NativeSqliteConnection {
+    let mut conn = NativeSqliteConnection::open_memory().unwrap();
+    ensure_full_database_schema(&mut conn, 1_765_000_000_000).unwrap();
+    conn
+}
+
+fn seed_root_and_child_containers(conn: &mut NativeSqliteConnection) {
+    let root = ContainerRecord {
+        id: "root-1".to_owned(),
+        organization_id: "org-1".to_owned(),
+        parent_id: None,
+        metadata_document_id: Some("md-1".to_owned()),
+        system_slot: None,
+        display_name: Some("Root".to_owned()),
+        icon: None,
+        effective_access_level: "admin".to_owned(),
+        root_lane_member: true,
+        local_created_at: "2026-01-01".to_owned(),
+        local_updated_at: "2026-01-01".to_owned(),
+        server_created_at: None,
+        server_updated_at: None,
+    };
+    let child = ContainerRecord {
+        id: "child-1".to_owned(),
+        parent_id: Some("root-1".to_owned()),
+        root_lane_member: false,
+        display_name: Some("Folder".to_owned()),
+        ..root.clone()
+    };
+    upsert_container(conn, &root).unwrap();
+    upsert_container(conn, &child).unwrap();
+}
+
+#[test]
+fn containers_tombstones_roots_and_superseded_bindings_enforce_guards() {
+    let mut conn = open_migrated_db();
+    seed_root_and_child_containers(&mut conn);
+    assert_eq!(list_child_containers(&mut conn, "root-1").unwrap().len(), 1);
+    assert_eq!(
+        list_root_lane_containers(&mut conn, "org-1").unwrap().len(),
+        1
+    );
+
+    upsert_verified_session_root(
+        &mut conn,
+        &VerifiedSessionRoot {
+            organization_id: "org-1".to_owned(),
+            container_id: "root-1".to_owned(),
+            create_signer_user_id: "alice".to_owned(),
+            root_container_id: "root-1".to_owned(),
+            root_create_signer_user_id: "alice".to_owned(),
+            parent_id: None,
+            system_slot: None,
+        },
+    )
+    .unwrap();
+    record_superseded_container_binding(&mut conn, "child-1", "org-old", "2026-01-02").unwrap();
+    assert!(is_container_binding_superseded(&mut conn, "child-1", "org-old").unwrap());
+
+    let t1 =
+        record_container_tombstone(&mut conn, "child-1", TombstoneReason::Deleted, "2026-01-03")
+            .unwrap();
+    assert_eq!(t1.generation, 1);
+    let t2 = record_container_tombstone(
+        &mut conn,
+        "child-1",
+        TombstoneReason::AccessRevoked,
+        "2026-01-02",
+    )
+    .unwrap();
+    assert_eq!(t2.generation, 2);
+    assert_eq!(t2.reason, TombstoneReason::Deleted);
+    assert_eq!(t2.updated_at, "2026-01-03");
+    assert!(!clear_container_tombstone_if_generation(&mut conn, "child-1", 1).unwrap());
+    assert!(clear_container_tombstone_if_generation(&mut conn, "child-1", 2).unwrap());
+}
+
+#[test]
+fn watermarks_lane_revalidations_and_container_delete_cascade_work() {
+    let mut conn = open_migrated_db();
+    seed_root_and_child_containers(&mut conn);
+
+    let lane = ContainerSyncLane::Documents("child-1".to_owned());
+    save_container_sync_watermark(
+        &mut conn,
+        &lane,
+        &ContainerSyncWatermark {
+            watermark_updated_at: "2026-01-05".to_owned(),
+            watermark_id: "doc-9".to_owned(),
+            updated_at: "2026-01-05".to_owned(),
+        },
+        Some("2026-01-05"),
+    )
+    .unwrap();
+    assert_eq!(
+        get_container_sync_watermark(&mut conn, &lane)
+            .unwrap()
+            .unwrap()
+            .watermark_id,
+        "doc-9"
+    );
+
+    // Legacy cursor_format=1 with '/' must read back as None (forcing replay).
+    conn.exec(&SqlQuery {
+        sql: r#"INSERT INTO "container_sync_watermarks"
+                (lane_kind, lane_id, watermark_updated_at, watermark_id, cursor_format, updated_at)
+                VALUES ('container_parent', 'root', '2026-01-01', 'a/b', 1, '2026-01-01')"#
+            .to_owned(),
+        bindings: Vec::new(),
+    })
+    .unwrap();
+    assert!(
+        get_container_sync_watermark(&mut conn, &ContainerSyncLane::Parent(None))
+            .unwrap()
+            .is_none()
+    );
+
+    request_document_lane_revalidations(
+        &mut conn,
+        &[
+            DocumentLaneRevalidation {
+                container_id: "child-1".to_owned(),
+                revision: "r1".to_owned(),
+                requested_at: "2026-01-05".to_owned(),
+            },
+            DocumentLaneRevalidation {
+                container_id: "unheld-99".to_owned(),
+                revision: "r2".to_owned(),
+                requested_at: "2026-01-05".to_owned(),
+            },
+        ],
+    )
+    .unwrap();
+    forget_unheld_document_lanes(&mut conn).unwrap();
+    assert_eq!(
+        list_owed_document_lane_containers(&mut conn).unwrap(),
+        vec!["child-1"]
+    );
+    assert!(!settle_document_lane_revalidation(&mut conn, "child-1", "wrong-rev").unwrap());
+    assert!(settle_document_lane_revalidation(&mut conn, "child-1", "r1").unwrap());
+
+    delete_containers_cascade(&mut conn, &["child-1"]).unwrap();
+    assert!(get_container(&mut conn, "child-1").unwrap().is_none());
+    assert!(
+        get_container_sync_watermark(&mut conn, &lane)
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[test]
+fn local_intents_coalesce_with_cas_and_notices_prune_overflow() {
+    let mut conn = open_migrated_db();
+
+    let intent = LocalIntentRecord {
+        id: "rev-1".to_owned(),
+        lane: LocalIntentLane::ContainerMove,
+        intent_type: "container.move".to_owned(),
+        subject_id: "root-1".to_owned(),
+        local_id: None,
+        target_container_id: "dest-1".to_owned(),
+        source_container_id: None,
+        replace_linked_containers: false,
+        remote_container_id: None,
+        remote_metadata_document_id: None,
+        remote_metadata_access_state_hash: None,
+        sync_status: "pending".to_owned(),
+        hold_kind: None,
+        hold_since: None,
+        failure_code: None,
+        last_error: None,
+        last_attempted_at: None,
+        created_at: "2026-01-01".to_owned(),
+        updated_at: "2026-01-01".to_owned(),
+    };
+    upsert_local_intent(&mut conn, &intent).unwrap();
+    let coalesced = LocalIntentRecord {
+        id: "rev-2".to_owned(),
+        target_container_id: "dest-2".to_owned(),
+        updated_at: "2026-01-02".to_owned(),
+        ..intent
+    };
+    upsert_local_intent(&mut conn, &coalesced).unwrap();
+    let pending =
+        list_local_intents_by_lane_status(&mut conn, LocalIntentLane::ContainerMove, "pending")
+            .unwrap();
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].target_container_id, "dest-2");
+    assert!(!settle_local_intent_cas(&mut conn, "rev-1", "2026-01-01").unwrap());
+    assert!(settle_local_intent_cas(&mut conn, "rev-2", "2026-01-02").unwrap());
+
+    for i in 0..205_u32 {
+        record_local_sync_notice(
+            &mut conn,
+            &LocalSyncNoticeRecord {
+                id: format!("n-{i:04}"),
+                kind: "container_move_reverted".to_owned(),
+                organization_id: Some("org-1".to_owned()),
+                object_id: "c-1".to_owned(),
+                refusal_code: "forbidden".to_owned(),
+                message: "reverted".to_owned(),
+                created_at: format!("2026-01-01T00:00:{i:03}Z"),
+            },
+        )
+        .unwrap();
+    }
+    assert_eq!(
+        list_local_sync_notices(&mut conn).unwrap().len(),
+        MAX_LOCAL_SYNC_NOTICES
+    );
+}

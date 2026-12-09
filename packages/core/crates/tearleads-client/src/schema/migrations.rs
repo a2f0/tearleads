@@ -163,7 +163,7 @@ pub fn parse_local_schema_ledger_rows(rows: &[SqlRow]) -> Option<Vec<LocalSchema
 
 fn read_non_negative_count(row: &SqlRow, column: &str) -> i64 {
     match row.columns.get(column) {
-        Some(SqlValue::Integer(val)) => *val,
+        Some(SqlValue::Integer(val)) => (*val).max(0),
         _ => 0,
     }
 }

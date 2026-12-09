@@ -153,6 +153,11 @@ impl StoragePort for NativeSqliteConnection {
         let stmt = RawStmt(stmt_ptr);
         bind_sql_values(db, stmt.0, &query.bindings)?;
 
+        // Measure `sqlite3_total_changes64` delta so read-only queries and DDL
+        // (`CREATE`/`DROP`) report 0 rather than inheriting an earlier DML count.
+        // SAFETY: `db` is valid.
+        let total_before = unsafe { ffi::sqlite3_total_changes64(db) };
+
         // SAFETY: `stmt.0` is a valid prepared statement.
         let col_count = unsafe { ffi::sqlite3_column_count(stmt.0) };
         let mut col_names = Vec::with_capacity(usize::try_from(col_count).unwrap_or(0));
@@ -190,10 +195,11 @@ impl StoragePort for NativeSqliteConnection {
         }
 
         // SAFETY: `db` is valid.
-        let changes = unsafe { ffi::sqlite3_changes64(db) };
+        let total_after = unsafe { ffi::sqlite3_total_changes64(db) };
+        let delta = total_after.saturating_sub(total_before);
         Ok(SqlQueryResult {
             rows,
-            rows_affected: u64::try_from(changes).unwrap_or(0),
+            rows_affected: u64::try_from(delta).unwrap_or(0),
         })
     }
 
@@ -258,6 +264,12 @@ impl StoragePort for NativeSqliteConnection {
         let mut total_affected = 0_u64;
         for bindings in batch_bindings {
             bind_sql_values(db, stmt.0, bindings)?;
+            // SAFETY: `db` is valid.
+            let before = if is_readonly {
+                0
+            } else {
+                unsafe { ffi::sqlite3_total_changes64(db) }
+            };
             loop {
                 // SAFETY: `stmt.0` is a valid prepared statement.
                 let step_rc = unsafe { ffi::sqlite3_step(stmt.0) };
@@ -269,8 +281,9 @@ impl StoragePort for NativeSqliteConnection {
             }
             if !is_readonly {
                 // SAFETY: `db` is valid.
-                let changes = unsafe { ffi::sqlite3_changes64(db) };
-                total_affected = total_affected.saturating_add(u64::try_from(changes).unwrap_or(0));
+                let after = unsafe { ffi::sqlite3_total_changes64(db) };
+                let delta = after.saturating_sub(before);
+                total_affected = total_affected.saturating_add(u64::try_from(delta).unwrap_or(0));
             }
 
             // SAFETY: `stmt.0` is a valid prepared statement.

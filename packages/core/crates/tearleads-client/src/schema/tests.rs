@@ -254,11 +254,11 @@ fn restorable_ledger_accepts_empty_and_prefix_and_rejects_ahead_or_diverged() {
 
     assert!(assert_restorable_local_schema_ledger(&[row(1, "baseline")]).is_ok());
 
-    let ahead = assert_restorable_local_schema_ledger(&[
+    let behind = assert_restorable_local_schema_ledger(&[
         row(1, "baseline"),
         row(2, "drop_directory_user_public_keys"),
     ]);
-    assert!(ahead.is_ok());
+    assert!(behind.is_ok());
 
     let mut too_new: Vec<SqlRow> = canonical_local_schema_steps()
         .into_iter()
