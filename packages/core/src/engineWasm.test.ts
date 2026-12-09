@@ -4,7 +4,6 @@ import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import {
   createEngineWasmHost,
-  type EngineWasmBindScalar,
   type EngineWasmBlobStore,
   type EngineWasmSqliteDatabase,
 } from "./engineWasm";
@@ -277,10 +276,5 @@ describe("tearleads-engine-wasm (co-located worker WASM runtime)", () => {
     } finally {
       db.close();
     }
-  });
-
-  test("preserves unused type check on EngineWasmBindScalar", () => {
-    const sample: EngineWasmBindScalar = 42n;
-    expect(sample).toBe(42n);
   });
 });

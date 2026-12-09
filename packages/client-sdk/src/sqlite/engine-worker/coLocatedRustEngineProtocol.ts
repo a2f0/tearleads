@@ -154,6 +154,7 @@ export type CoLocatedRustEngineWorkerState =
       readonly engine: EngineWasmHost;
       readonly scopeKey: string;
     }
+  | { readonly status: "failed"; readonly reason: string }
   | { readonly status: "disposed" };
 
 export type CoLocatedRustEngineWorkerEvent =
@@ -163,6 +164,7 @@ export type CoLocatedRustEngineWorkerEvent =
       readonly engine: EngineWasmHost;
       readonly scopeKey: string;
     }
+  | { readonly type: "ENGINE_FAILED"; readonly reason: string }
   | { readonly type: "CLOSED" }
   | { readonly type: "DISPOSED" };
 
@@ -184,6 +186,8 @@ export function transitionCoLocatedRustEngineWorkerState(
         scopeKey: event.scopeKey,
         status: "open",
       };
+    case "ENGINE_FAILED":
+      return { reason: event.reason, status: "failed" };
     case "CLOSED":
       return { status: "closed" };
     case "DISPOSED":
@@ -191,36 +195,126 @@ export function transitionCoLocatedRustEngineWorkerState(
   }
 }
 
-const VALID_METHODS = new Set<string>([
-  "open",
-  "version",
-  "migrateSchema",
-  "upsertContainer",
-  "listContainers",
-  "saveDocument",
-  "readDocument",
-  "listDocuments",
-  "searchDocuments",
-  "queryCalendar",
-  "writeBlob",
-  "exportBackup",
-  "inspectBackup",
-  "restoreBackup",
-  "close",
-  "delete",
-]);
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function prop(obj: Record<string, unknown>, key: string): unknown {
+  return obj[key];
+}
+
+function isNonEmptyString(value: unknown): value is string {
+  return typeof value === "string" && value.length > 0;
+}
+
+function isOptionalString(value: unknown): boolean {
+  return value === undefined || typeof value === "string";
+}
+
+function isOptionalRecord(value: unknown): boolean {
+  return value === undefined || isPlainRecord(value);
+}
+
+function isValidOpenOptions(value: unknown): boolean {
+  if (!isPlainRecord(value)) {
+    return false;
+  }
+  const persistence = prop(value, "persistence");
+  const validPersistence =
+    persistence === undefined ||
+    persistence === "memory" ||
+    persistence === "opfs-sahpool";
+  return (
+    isNonEmptyString(prop(value, "dbName")) &&
+    isNonEmptyString(prop(value, "scopeKey")) &&
+    isNonEmptyString(prop(value, "key")) &&
+    isNonEmptyString(prop(value, "cipher")) &&
+    validPersistence
+  );
+}
+
+function isValidContainerParams(value: unknown): boolean {
+  return (
+    isPlainRecord(value) &&
+    isNonEmptyString(prop(value, "id")) &&
+    isNonEmptyString(prop(value, "organizationId"))
+  );
+}
+
+function isValidSaveDocParams(value: unknown): boolean {
+  return isPlainRecord(value) && isNonEmptyString(prop(value, "localId"));
+}
+
+function hasValidMethodPayload(
+  obj: Record<string, unknown>,
+  method: string,
+): boolean {
+  switch (method) {
+    case "open":
+      return isValidOpenOptions(prop(obj, "options"));
+    case "version":
+    case "migrateSchema":
+    case "close":
+    case "delete":
+      return true;
+    case "upsertContainer":
+      return isValidContainerParams(prop(obj, "params"));
+    case "listContainers":
+      return isOptionalString(prop(obj, "organizationId"));
+    case "saveDocument":
+      return isValidSaveDocParams(prop(obj, "params"));
+    case "readDocument":
+      return isNonEmptyString(prop(obj, "localId"));
+    case "listDocuments":
+      return isNonEmptyString(prop(obj, "containerId"));
+    case "searchDocuments": {
+      const limit = prop(obj, "limit");
+      return (
+        typeof prop(obj, "query") === "string" &&
+        (limit === undefined || typeof limit === "number")
+      );
+    }
+    case "queryCalendar":
+      return (
+        isNonEmptyString(prop(obj, "startDate")) &&
+        isNonEmptyString(prop(obj, "endDate"))
+      );
+    case "writeBlob":
+      return (
+        isNonEmptyString(prop(obj, "storageKey")) &&
+        prop(obj, "bytes") instanceof Uint8Array
+      );
+    case "exportBackup":
+      return isOptionalRecord(prop(obj, "options"));
+    case "inspectBackup":
+      return (
+        prop(obj, "archiveBytes") instanceof Uint8Array &&
+        isOptionalString(prop(obj, "password"))
+      );
+    case "restoreBackup":
+      return (
+        prop(obj, "archiveBytes") instanceof Uint8Array &&
+        isOptionalRecord(prop(obj, "options"))
+      );
+    default:
+      return false;
+  }
+}
 
 export function isCoLocatedRustEngineRequest(
   data: unknown,
 ): data is CoLocatedRustEngineRequest {
-  if (typeof data !== "object" || data === null) {
+  if (!isPlainRecord(data)) {
     return false;
   }
-  const id: unknown = Reflect.get(data, "id");
-  const method: unknown = Reflect.get(data, "method");
-  return (
-    typeof id === "number" &&
-    typeof method === "string" &&
-    VALID_METHODS.has(method)
-  );
+  const id = prop(data, "id");
+  const method = prop(data, "method");
+  if (
+    typeof id !== "number" ||
+    !Number.isFinite(id) ||
+    typeof method !== "string"
+  ) {
+    return false;
+  }
+  return hasValidMethodPayload(data, method);
 }

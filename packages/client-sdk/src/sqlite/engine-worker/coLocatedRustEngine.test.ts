@@ -10,11 +10,20 @@ import {
   createCoLocatedRustEngineWorkerHost,
   createInMemoryEngineBlobStore,
 } from "./coLocatedRustEngineWorker";
+import type { CoLocatedEngineOpenOptions } from "./protocol";
 
 const ENGINE_WASM_PATH = resolve(
   import.meta.dir,
   "../../../../core/pkg/engine/tearleads_engine_wasm.wasm",
 );
+
+const TEST_OPEN_OPTIONS: CoLocatedEngineOpenOptions = {
+  cipher: "chacha20",
+  dbName: "rust-engine-worker-test",
+  key: "a".repeat(64),
+  persistence: "memory",
+  scopeKey: "scope-rust-1",
+};
 
 function sha256Hex(bytes: Uint8Array): string {
   const hasher = new Bun.CryptoHasher("sha256");
@@ -27,7 +36,8 @@ function createWorkerBridge(
 ) {
   const workerSide = new EventTarget();
   let nextId = 1;
-  let sentCount = 0;
+  let inboundMessages = 0;
+  let outboundPostMessages = 0;
   const pending = new Map<
     number,
     (response: CoLocatedRustEngineResponse) => void
@@ -37,11 +47,13 @@ function createWorkerBridge(
     addEventListener(type, listener) {
       workerSide.addEventListener(type, (event) => {
         if (event instanceof MessageEvent) {
+          inboundMessages += 1;
           listener(event);
         }
       });
     },
     postMessage(response) {
+      outboundPostMessages += 1;
       const resolvePending = pending.get(response.id);
       if (resolvePending) {
         pending.delete(response.id);
@@ -58,7 +70,6 @@ function createWorkerBridge(
       : never,
   >(request: TReq): Promise<CoLocatedRustEngineResponse> {
     const id = nextId++;
-    sentCount += 1;
     const envelope = { ...request, id } as CoLocatedRustEngineRequest;
     return new Promise<CoLocatedRustEngineResponse>((resolve) => {
       pending.set(id, resolve);
@@ -72,15 +83,15 @@ function createWorkerBridge(
 
   return {
     detach,
-    getSentCount: () => sentCount,
+    getInboundMessages: () => inboundMessages,
+    getOutboundPostMessages: () => outboundPostMessages,
     send,
   };
 }
 
 describe("coLocatedRustEngineWorker (real tearleads_engine_wasm.wasm + real ChaCha20 sqlite3.wasm)", () => {
-  test("executes 74-table migration, Loro docs, FTS5 secret filtering, calendar, and encrypted backup restore with one message per command", async () => {
+  test("executes 74-table migration, Loro docs, FTS5 secret filtering, and encrypted backup restore with one message per command", async () => {
     const wasmBytes = new Uint8Array(await readFile(ENGINE_WASM_PATH));
-    const wasmModule = new WebAssembly.Module(wasmBytes);
     const blobs = createInMemoryEngineBlobStore();
     let clockMs = 1_775_044_800_000;
 
@@ -88,20 +99,14 @@ describe("coLocatedRustEngineWorker (real tearleads_engine_wasm.wasm + real ChaC
       backend: realSqliteWasmBackend,
       blobs,
       nowMs: () => clockMs,
-      wasmModule,
+      wasmModule: wasmBytes,
     });
     const worker = createWorkerBridge(host);
 
     try {
       const openResp = await worker.send({
         method: "open",
-        options: {
-          cipher: "chacha20",
-          dbName: "rust-engine-worker-test-1",
-          key: "a".repeat(64),
-          persistence: "memory",
-          scopeKey: "scope-rust-1",
-        },
+        options: { ...TEST_OPEN_OPTIONS, dbName: "rust-engine-worker-test-1" },
       });
       expect(openResp.ok).toBe(true);
       if (!openResp.ok || openResp.payload.kind !== "opened") {
@@ -218,8 +223,9 @@ describe("coLocatedRustEngineWorker (real tearleads_engine_wasm.wasm + real ChaC
       const archiveBytes = exportResp.payload.result.bytes;
       expect(exportResp.payload.result.blobCount).toBe(1);
 
-      // Verify exact 1:1 coarse command-to-postMessage ratio across all 9 RPC calls.
-      expect(worker.getSentCount()).toBe(9);
+      // Verify exact 1:1 inbound/outbound worker postMessage ratio across all 9 coarse RPCs.
+      expect(worker.getInboundMessages()).toBe(9);
+      expect(worker.getOutboundPostMessages()).toBe(9);
 
       // Restore the encrypted backup into a brand-new ChaCha20 sqlite3.wasm DB + blob store.
       const freshBlobs = createInMemoryEngineBlobStore();
@@ -227,17 +233,16 @@ describe("coLocatedRustEngineWorker (real tearleads_engine_wasm.wasm + real ChaC
         backend: realSqliteWasmBackend,
         blobs: freshBlobs,
         nowMs: () => clockMs,
-        wasmModule,
+        wasmModule: wasmBytes,
       });
       try {
         const opened2 = await freshHost.dispatch({
           id: 1,
           method: "open",
           options: {
-            cipher: "chacha20",
+            ...TEST_OPEN_OPTIONS,
             dbName: "rust-engine-worker-test-2",
             key: "c".repeat(64),
-            persistence: "memory",
             scopeKey: "scope-rust-2",
           },
         });

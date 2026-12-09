@@ -292,6 +292,9 @@ and none an honest client writes is over its bound.
 
 ## Commands
 
+Local WASM builds require both targets installed via Rustup:
+`rustup target add wasm32-unknown-unknown wasm32-wasip1`.
+
 ```sh
 bun run --cwd packages/core generate:proto
 bun run --cwd packages/core generate:native-abi

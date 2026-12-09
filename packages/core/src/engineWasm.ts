@@ -53,7 +53,6 @@ import type {
 } from "./engineWasmTypes";
 
 export type {
-  EngineWasmBindScalar,
   EngineWasmBlobStore,
   EngineWasmSqliteDatabase,
 } from "./engineWasmCodec";

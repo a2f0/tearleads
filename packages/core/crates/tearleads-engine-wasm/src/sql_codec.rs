@@ -1,9 +1,12 @@
-//! Lossless typed JSON wire codec between Rust `StoragePort`/`BlobStorePort`
+//! Typed JSON wire codec between Rust `StoragePort`/`BlobStorePort`
 //! and the synchronous browser Dedicated Worker JS host (`sqlite3.wasm` + blobs).
 //!
 //! 64-bit SQLite integers are serialized as decimal strings (`{"t":"i","v":"123"}`)
 //! so `i64` values never lose precision across ECMAScript `Number`, and SQLite
-//! blobs cross as canonical padded base64 (`{"t":"b","v":"..."}`).
+//! blobs cross as canonical padded base64 (`{"t":"b","v":"..."}`). Whole-number
+//! SQLite `REAL` values returned by `oo1.DB.exec()` as ECMAScript numbers
+//! normalize to `"i"` (matching Tearleads' 74-table schema and `.tbu` JSON
+//! numeric semantics).
 
 use std::collections::BTreeMap;
 

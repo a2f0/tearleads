@@ -14,7 +14,12 @@ export interface EngineWasmSqliteDatabase {
   changes?(total?: boolean): number;
 }
 
-/** Synchronous in-worker encrypted blob store seam (OPFS SyncAccessHandle or memory). */
+/**
+ * Synchronous in-worker blob store seam (OPFS `FileSystemSyncAccessHandle` or
+ * memory). Passes raw/ciphertext bytes straight through without adding its own
+ * encryption layer; at-rest encryption is owned by the caller or backing store
+ * (e.g., encrypted `.tbu` archives or AEAD-framed blob payloads).
+ */
 export interface EngineWasmBlobStore {
   readBlob(storageKey: string): Uint8Array | null;
   writeBlob(storageKey: string, bytes: Uint8Array): void;
@@ -109,6 +114,9 @@ function encodeWireCell(raw: unknown): WireSqlValue {
         `Non-finite SQLite number in engine-wasm bridge: ${String(raw)}`,
       );
     }
+    // `oo1.DB.exec()` surfaces both SQLite INTEGER and whole-number REAL cells
+    // as JS `number`; normalizing safe integers to `"i"` matches Tearleads'
+    // schema and `.tbu` JSON numeric semantics.
     if (Number.isInteger(raw) && Number.isSafeInteger(raw)) {
       return { t: "i", v: String(raw) };
     }
