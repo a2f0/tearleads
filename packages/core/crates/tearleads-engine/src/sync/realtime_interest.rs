@@ -154,11 +154,24 @@ pub(super) fn encode_org_decl(
 pub(super) struct PendingDeclarations {
     pending: BTreeMap<String, (Vec<String>, u64)>,
     latest_by_container: BTreeMap<String, String>,
+    resync_requested: bool,
 }
 
 impl PendingDeclarations {
     pub(super) fn has_pending(&self) -> bool {
         !self.pending.is_empty()
+    }
+
+    pub(super) fn mark_resync_requested(&mut self) {
+        self.resync_requested = true;
+    }
+
+    pub(super) fn clear_resync_requested(&mut self) {
+        self.resync_requested = false;
+    }
+
+    pub(super) fn take_resync_requested(&mut self) -> bool {
+        std::mem::replace(&mut self.resync_requested, false)
     }
 
     pub(super) fn register(&mut self, declaration_id: &str, ids: &[String], generation: u64) {
@@ -201,6 +214,7 @@ impl PendingDeclarations {
     pub(super) fn clear(&mut self) {
         self.pending.clear();
         self.latest_by_container.clear();
+        self.resync_requested = false;
     }
 }
 

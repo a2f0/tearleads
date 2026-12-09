@@ -197,10 +197,15 @@ where
         return Ok(None);
     }
     let storage_key = format!("blob-{}", binding.blob_id);
+    let replacing_different_key = input
+        .held_slots
+        .get(&slot.slot_id)
+        .map(|(old_key, _)| old_key.as_str())
+        != Some(storage_key.as_str());
     blob_store
         .write_blob(&storage_key, &plaintext)
         .map_err(|e| SyncError::Crypto(format!("failed to persist hydrated blob: {e}")))?;
-    upsert_attachment_blob_projection(
+    if let Err(err) = upsert_attachment_blob_projection(
         storage,
         &AttachmentBlobProjectionRecord {
             local_id: input.local_id.to_owned(),
@@ -213,10 +218,17 @@ where
             updated_at: input.now_iso.to_owned(),
             detached_at: None,
         },
-    )?;
+    ) {
+        if replacing_different_key {
+            let _ = blob_store.delete_blob(&storage_key);
+        }
+        return Err(err.into());
+    }
     if let Some((old_storage_key, _)) = input.held_slots.get(&slot.slot_id)
         && old_storage_key != &storage_key
     {
+        // Best-effort cleanup after durable SQLite projection commit: failing
+        // here would falsely report an already-committed hydration as failed.
         let _ = blob_store.delete_blob(old_storage_key);
     }
     Ok(Some(HydratedAttachmentResult {

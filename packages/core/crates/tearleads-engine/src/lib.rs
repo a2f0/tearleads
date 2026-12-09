@@ -41,11 +41,15 @@ mod sync_attachments_kat_tests;
 #[cfg(test)]
 mod sync_attachments_security_tests;
 #[cfg(test)]
+mod sync_attachments_upload_edge_tests;
+#[cfg(test)]
 mod sync_attachments_upload_tests;
 #[cfg(test)]
 mod sync_canary_and_parity_tests;
 #[cfg(test)]
 mod sync_containers_tests;
+#[cfg(test)]
+mod sync_coordinator_lifecycle_tests;
 #[cfg(test)]
 mod sync_coordinator_tests;
 #[cfg(test)]

@@ -174,6 +174,26 @@ impl EncryptedUploadPartsLayout {
     pub fn assemble_part<F>(
         &self,
         part_index: usize,
+        encrypt_chunk: F,
+    ) -> Result<Vec<u8>, SyncError>
+    where
+        F: FnMut(u32) -> Result<Vec<u8>, SyncError>,
+    {
+        let mut last_chunk = None;
+        self.assemble_part_cached(part_index, &mut last_chunk, encrypt_chunk)
+    }
+
+    /// Materializes 0-based transport part `part_index`, caching the most recently
+    /// encrypted chunk in `last_chunk` so sequential multi-part uploads encrypt each
+    /// straddling chunk at most once instead of twice.
+    ///
+    /// # Errors
+    /// Returns [`SyncError`] if `part_index` is out of range, slice bounds mismatch,
+    /// or `encrypt_chunk` fails.
+    pub fn assemble_part_cached<F>(
+        &self,
+        part_index: usize,
+        last_chunk: &mut Option<(u32, Vec<u8>)>,
         mut encrypt_chunk: F,
     ) -> Result<Vec<u8>, SyncError>
     where
@@ -194,12 +214,13 @@ impl EncryptedUploadPartsLayout {
             let hdr_start = usize::try_from(start).unwrap_or(0);
             let hdr_end = usize::try_from(end.min(hdr_len)).unwrap_or(0);
             let copy_len = hdr_end.saturating_sub(hdr_start);
-            if let (Some(dst), Some(src)) = (
-                out.get_mut(..copy_len),
-                self.header_bytes.get(hdr_start..hdr_end),
-            ) {
-                dst.copy_from_slice(src);
-            }
+            let dst = out.get_mut(..copy_len).ok_or_else(|| {
+                SyncError::Crypto("multipart header output slice out of bounds".to_owned())
+            })?;
+            let src = self.header_bytes.get(hdr_start..hdr_end).ok_or_else(|| {
+                SyncError::Crypto("multipart header source slice out of bounds".to_owned())
+            })?;
+            dst.copy_from_slice(src);
         }
 
         let stride_u64 = u64::try_from(self.encrypted_chunk_stride).unwrap_or(1);
@@ -210,7 +231,14 @@ impl EncryptedUploadPartsLayout {
             let chunk_idx = u32::try_from(chunk_idx_u64)
                 .map_err(|_| SyncError::Crypto("chunk index exceeds u32".to_owned()))?;
             let chunk_start = hdr_len + chunk_idx_u64 * stride_u64;
-            let chunk_bytes = encrypt_chunk(chunk_idx)?;
+            if last_chunk.as_ref().map(|(idx, _)| *idx) != Some(chunk_idx) {
+                *last_chunk = Some((chunk_idx, encrypt_chunk(chunk_idx)?));
+            }
+            let Some((_, chunk_bytes)) = last_chunk.as_ref() else {
+                return Err(SyncError::Crypto(
+                    "missing cached encrypted blob chunk".to_owned(),
+                ));
+            };
             let offset = usize::try_from(pos.saturating_sub(chunk_start))
                 .map_err(|_| SyncError::Crypto("chunk slice offset overflow".to_owned()))?;
             let avail = chunk_bytes.len().saturating_sub(offset);
@@ -222,12 +250,13 @@ impl EncryptedUploadPartsLayout {
                 ));
             }
             let dst_off = usize::try_from(pos.saturating_sub(start)).unwrap_or(0);
-            if let (Some(dst), Some(src)) = (
-                out.get_mut(dst_off..dst_off + copy_len),
-                chunk_bytes.get(offset..offset + copy_len),
-            ) {
-                dst.copy_from_slice(src);
-            }
+            let dst = out.get_mut(dst_off..dst_off + copy_len).ok_or_else(|| {
+                SyncError::Crypto("multipart chunk output slice out of bounds".to_owned())
+            })?;
+            let src = chunk_bytes.get(offset..offset + copy_len).ok_or_else(|| {
+                SyncError::Crypto("multipart chunk source slice out of bounds".to_owned())
+            })?;
+            dst.copy_from_slice(src);
             pos = pos.saturating_add(u64::try_from(copy_len).unwrap_or(0));
         }
         Ok(out)

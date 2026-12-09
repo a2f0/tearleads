@@ -9,17 +9,15 @@ use zeroize::Zeroizing;
 
 use crate::blobs::{BlobStorePort, MemoryBlobStore, PureRustBulkCrypto, SliceBlobSource};
 use crate::sync::attachments::{
-    AttachmentEventSignInput, BlobContentKeyTargetRef, BlobWriteHeaderSignInput,
-    DocumentAttachmentSlotIntent, HydrateAttachmentsInput, compute_blob_access_manifest_hash,
-    compute_blob_target_hash, hydrate_document_attachments, prepare_blob_encryption,
-    reconcile_removed_attachment_slots, sign_blob_attachment_bind_event,
-    sign_blob_attachment_write_header, wrap_blob_content_key_targets,
+    DocumentAttachmentSlotIntent, HydrateAttachmentsInput, hydrate_document_attachments,
+    prepare_blob_encryption, reconcile_removed_attachment_slots,
 };
 use crate::sync::document_sync_wire::{DocumentWriteAuthorizationEvidence, WriterKeyIdentity};
 use crate::sync::hex_lower;
 use crate::sync_transport_tests::{ScriptedHttp, authed_client, json_resp};
 use crate::test_support::{
-    AttachmentTestFixture, FixedClock, TempTestDir, TestRng, open_chacha_db, raw_resp,
+    AttachmentTestFixture, FixedClock, TempTestDir, TestRng, build_signed_attachment_summary_json,
+    open_chacha_db, raw_resp,
 };
 
 #[test]
@@ -52,106 +50,18 @@ fn hydrate_verifies_decrypts_flags_empty_mismatch_and_protects_held_copy() {
     )
     .unwrap();
     let encrypted = plan.encrypt_transport_part(&crypto, &source, 0).unwrap();
-
-    let targets = vec![BlobContentKeyTargetRef {
-        binding_id: "bind-h-1".to_owned(),
-        document_id: "doc-h-1".to_owned(),
-        container_id: "ctr-1".to_owned(),
-        container_manifest_hash: ctr_mh.clone(),
-        container_key_epoch_id: "cke-1".to_owned(),
-        container_key_epoch: 1,
-    }];
-    let target_hash = compute_blob_target_hash(&targets).unwrap();
-    let blob_mh = compute_blob_access_manifest_hash(&json!({
-        "version": 1,
-        "blobId": blob_id,
-        "organizationId": "org-1",
-        "activeBindingIds": ["bind-h-1"],
-        "documentManifestHashes": [doc_manifest],
-        "linkedContainerManifestHashes": [ctr_mh],
-        "linkedContainerKeyEpochIds": ["cke-1"],
-        "blobKeyTargetHash": target_hash,
-    }))
-    .unwrap();
-    let mut pks = BTreeMap::new();
-    pks.insert("cke-1".to_owned(), fx.kem_pk.clone());
-    let wrapped =
-        wrap_blob_content_key_targets(&mut rng, blob_id, 1, &content_key, &targets, &pks).unwrap();
-    let bind_ev = sign_blob_attachment_bind_event(
+    let summary_json = build_signed_attachment_summary_json(
+        &fx,
         &mut rng,
-        &fx.signer(),
-        &AttachmentEventSignInput {
-            event_id: "ev-h-1",
-            organization_id: "org-1",
-            binding_id: "bind-h-1",
-            blob_id,
-            document_id: "doc-h-1",
-            slot_id: "slot-1",
-            document_manifest_hash: &doc_manifest,
-            authorizing_container_manifest_hashes: std::slice::from_ref(&ctr_mh),
-            signed_at: "2026-04-01T00:00:00.000Z",
-        },
-        None,
-    )
-    .unwrap();
-    let hdr = sign_blob_attachment_write_header(
-        &mut rng,
-        &fx.signer(),
-        &BlobWriteHeaderSignInput {
-            organization_id: "org-1",
-            blob_id,
-            blob_access_manifest_hash: &blob_mh,
-            content_key_epoch: 1,
-            target_hash: &target_hash,
-            nonce_domain_hash: &plan.nonce_domain_hash,
-            metadata_hash: &plan.metadata_hash,
-            encrypted_sha256: &plan.encrypted_sha256,
-            authorizing_container_manifest_hashes: std::slice::from_ref(&ctr_mh),
-            signed_at: "2026-04-01T00:00:00.000Z",
-        },
-    )
-    .unwrap();
-
-    // Exercises writeAuthorization.targets refill when blobKeyTargetHash matches.
-    let summary_json = json!([{
-        "bindingId": "bind-h-1",
-        "blobId": blob_id,
-        "slotId": "slot-1",
-        "previousBindingId": Value::Null,
-        "documentManifestHash": doc_manifest,
-        "bindingEvent": {
-            "event": bind_ev.event_json,
-            "body": bind_ev.body_json,
-            "eventHash": bind_ev.event_hash,
-        },
-        "writeHeader": hdr.header_json,
-        "blobKekTargets": {
-            "blobId": blob_id,
-            "organizationId": "org-1",
-            "activeBindingIds": ["bind-h-1"],
-            "documentManifestHashes": [doc_manifest],
-            "linkedContainerManifestHashes": [ctr_mh],
-            "linkedContainerKeyEpochIds": ["cke-1"],
-            "targets": targets.iter().map(BlobContentKeyTargetRef::to_json).collect::<Vec<_>>(),
-            "blobKeyTargetHash": target_hash,
-            "blobAccessManifestHash": blob_mh,
-        },
-        "writeAuthorization": {
-            "blobId": blob_id,
-            "organizationId": "org-1",
-            "activeBindingIds": ["bind-h-1"],
-            "documentManifestHashes": [doc_manifest],
-            "linkedContainerManifestHashes": [ctr_mh],
-            "linkedContainerKeyEpochIds": ["cke-1"],
-            "blobKeyTargetHash": target_hash,
-            "blobAccessManifestHash": blob_mh,
-        },
-        "contentKeyBundle": {
-            "contentKeyEpoch": 1,
-            "targetHash": target_hash,
-            "targets": wrapped,
-        },
-    }]);
+        blob_id,
+        "bind-h-1",
+        "doc-h-1",
+        "slot-1",
+        &doc_manifest,
+        &ctr_mh,
+        &content_key,
+        &plan,
+    );
 
     let doc_auth = DocumentWriteAuthorizationEvidence::single_direct_container(
         "doc-h-1",
@@ -472,8 +382,24 @@ fn multi_chunk_over_5mib_encrypt_parts_and_decrypt_round_trip() {
     let plan = prepare_blob_encryption(&crypto, "org-1", blob_id, 1, &key, &nonce, &src).unwrap();
     assert_eq!(plan.chunk_count, 2);
     assert_eq!(plan.layout.part_count, 2);
-    let p0 = plan.encrypt_transport_part(&crypto, &src, 0).unwrap();
-    let p1 = plan.encrypt_transport_part(&crypto, &src, 1).unwrap();
+    // Cached sequential part assembly must encrypt each straddling chunk at most ONCE!
+    let mut cache = None;
+    let mut chunk_encrypt_calls = 0_u32;
+    let p0 = plan
+        .layout
+        .assemble_part_cached(0, &mut cache, |idx| {
+            chunk_encrypt_calls += 1;
+            plan.encrypt_chunk(&crypto, &src, idx)
+        })
+        .unwrap();
+    let p1 = plan
+        .layout
+        .assemble_part_cached(1, &mut cache, |idx| {
+            chunk_encrypt_calls += 1;
+            plan.encrypt_chunk(&crypto, &src, idx)
+        })
+        .unwrap();
+    assert_eq!(chunk_encrypt_calls, 2);
     assert_eq!(p0.len(), plan.layout.transport_part_size);
     let mut assembled = Vec::with_capacity(p0.len() + p1.len());
     assembled.extend_from_slice(&p0);
@@ -482,4 +408,57 @@ fn multi_chunk_over_5mib_encrypt_parts_and_decrypt_round_trip() {
     assert_eq!(hex_lower(&sha256_bytes(&assembled)), plan.encrypted_sha256);
     let decrypted = decrypt_blob_v2_bytes(&crypto, &key, "org-1", blob_id, 1, &assembled).unwrap();
     assert_eq!(decrypted.as_slice(), plaintext.as_slice());
+}
+
+#[test]
+fn removed_slot_detach_skips_already_refused_slot_without_reposting() {
+    let mut rng = TestRng(0x85);
+    let fx = AttachmentTestFixture::new(&mut rng);
+    let clock = FixedClock(1_765_000_000_000);
+    let doc_mh = "a".repeat(64);
+    let mut http = ScriptedHttp::new(vec![json_resp(
+        200,
+        &json!([{
+            "bindingId": "bind-refused-1",
+            "blobId": "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+            "slotId": "slot-refused",
+            "previousBindingId": Value::Null,
+            "documentManifestHash": doc_mh,
+            "bindingEvent": {},
+            "writeHeader": {},
+            "blobKekTargets": { "blobKeyTargetHash": "1".repeat(64), "targets": [] },
+            "writeAuthorization": { "blobKeyTargetHash": "1".repeat(64) },
+            "contentKeyBundle": { "contentKeyEpoch": 1, "targets": [] },
+        }]),
+    )]);
+    let mut client = authed_client(&mut http, &clock);
+    let mut states = BTreeMap::new();
+    states.insert(
+        "slot-refused".to_owned(),
+        RemovedSlotDetachState::Refused {
+            binding_id: "bind-refused-1".to_owned(),
+            version_vector: "vv-10".to_owned(),
+        },
+    );
+    let report = reconcile_removed_attachment_slots(
+        &mut client,
+        &mut rng,
+        "doc-det-skip",
+        "vv-10",
+        None,
+        &mut states,
+        &fx.signer(),
+        fx.access(&doc_mh, &"b".repeat(64)),
+        "2026-04-01T00:00:20.000Z",
+        |_c| unreachable!(),
+    )
+    .unwrap();
+    assert_eq!(report.settled_slot_ids.len(), 0);
+    assert_eq!(report.document_changed_slot_ids.len(), 0);
+    assert_eq!(http.seen.len(), 1);
+    assert!(matches!(
+        states.get("slot-refused"),
+        Some(RemovedSlotDetachState::Refused { binding_id, version_vector })
+            if binding_id == "bind-refused-1" && version_vector == "vv-10"
+    ));
 }

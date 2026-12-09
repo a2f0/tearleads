@@ -5,9 +5,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde_json::{Value, json};
 use tearleads_client::repos::attachments::{
     AttachmentBlobProjectionRecord, PendingAttachmentRecord, commit_bound_attachment_projection,
-    list_pending_attachments, upsert_pending_attachment,
+    list_attachment_blob_projections, list_pending_attachments, upsert_pending_attachment,
 };
-use tearleads_client::subsystems::documents::RemovedSlotDetachState;
 use tearleads_core::hash::sha256_bytes;
 use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
 use zeroize::Zeroizing;
@@ -15,9 +14,8 @@ use zeroize::Zeroizing;
 use crate::blobs::{BlobStorePort, MemoryBlobStore, PureRustBulkCrypto, SliceBlobSource};
 use crate::sync::SyncError;
 use crate::sync::attachments::{
-    AttachmentUploadInput, AttachmentUploadOutcome, BlobWriteHeaderSignInput,
-    DocumentAttachmentSlotIntent, HydrateAttachmentsInput, VerifiedDocumentBindVersion,
-    hydrate_document_attachments, prepare_blob_encryption, reconcile_removed_attachment_slots,
+    AttachmentUploadInput, BlobWriteHeaderSignInput, DocumentAttachmentSlotIntent,
+    HydrateAttachmentsInput, hydrate_document_attachments, prepare_blob_encryption,
     sign_blob_attachment_write_header, upload_and_bind_document_attachment,
 };
 use crate::sync::document_sync_wire::{DocumentWriteAuthorizationEvidence, WriterKeyIdentity};
@@ -174,93 +172,6 @@ fn already_bound_adoption_rejects_wrong_signer_and_corrupted_ml_dsa87_signature(
 }
 
 #[test]
-fn upload_exhausts_after_max_document_changed_conflicts() {
-    let dir = TempTestDir::new("att-doc-changed-exhausted");
-    let mut db = open_chacha_db(&dir, "att.db", 0x52);
-    let mut rng = TestRng(0x82);
-    let fx = AttachmentTestFixture::new(&mut rng);
-    let crypto = PureRustBulkCrypto;
-    let clock = FixedClock(1_765_000_000_000);
-
-    let payload = b"exhausted document version retries";
-    let blob_id = "99999999-9999-4999-8999-999999999999";
-    let mut store = MemoryBlobStore::new();
-    store.write_blob("blob/ex-1", payload).unwrap();
-    let pending = staged_pending_attachment(
-        "loc-ex",
-        "slot-ex",
-        "blob/ex-1",
-        payload,
-        blob_id,
-        "stage-ex-1",
-    );
-    upsert_pending_attachment(&mut db, &pending).unwrap();
-
-    let plan = prepare_blob_encryption(
-        &crypto,
-        "org-1",
-        blob_id,
-        1,
-        &[0x77_u8; 32],
-        &[0x33_u8; 12],
-        &SliceBlobSource(payload),
-    )
-    .unwrap();
-    let mut responses = vec![json_resp(
-        200,
-        &json!({
-            "stageId": "stage-ex-1",
-            "uploadId": "up-ex-1",
-            "organizationId": "org-1",
-            "byteLength": plan.encrypted_byte_length,
-            "sha256": plan.encrypted_sha256,
-            "completed": true,
-            "expiresAt": "2026-04-02T00:00:00.000Z",
-            "uploadedParts": [{
-                "partNumber": 1,
-                "byteLength": plan.encrypted_byte_length,
-                "etag": "\"etag-1\"",
-            }],
-        }),
-    )];
-    for _ in 0..4 {
-        responses.push(json_resp(
-            409,
-            &json!({ "code": "attachment_document_changed", "error": "advanced" }),
-        ));
-    }
-    let mut http = ScriptedHttp::new(responses);
-    let mut client = authed_client(&mut http, &clock);
-    let mut ver_calls = 0_u32;
-    let outcome = upload_and_bind_document_attachment(
-        &mut db,
-        &mut client,
-        &mut store,
-        &crypto,
-        &mut rng,
-        make_upload_input(pending, "doc-ex", &fx),
-        |_c| unreachable!(),
-        |_c, _| {
-            ver_calls += 1;
-            Ok(Some(VerifiedDocumentBindVersion {
-                document_version_vector: format!("vv-{ver_calls}"),
-                processed_through_update_id: None,
-            }))
-        },
-    )
-    .unwrap();
-    assert!(matches!(
-        outcome,
-        AttachmentUploadOutcome::DocumentChangedExhausted
-    ));
-    assert_eq!(ver_calls, 4);
-    assert_eq!(
-        list_pending_attachments(&mut db, "loc-ex").unwrap().len(),
-        1
-    );
-}
-
-#[test]
 fn commit_bound_attachment_projection_preserves_concurrently_replaced_pending_row() {
     let dir = TempTestDir::new("att-cond-delete");
     let mut db = open_chacha_db(&dir, "att.db", 0x53);
@@ -275,8 +186,9 @@ fn commit_bound_attachment_projection_preserves_concurrently_replaced_pending_ro
     );
     upsert_pending_attachment(&mut db, &newer).unwrap();
 
-    // Older upload completes and commits its projection -> MUST NOT delete newer pending row!
-    commit_bound_attachment_projection(
+    // Older upload completes and commits its projection -> MUST NOT delete newer pending row
+    // OR clobber document_attachment_blob_projection with the older blob!
+    let promoted = commit_bound_attachment_projection(
         &mut db,
         &AttachmentBlobProjectionRecord {
             local_id: "loc-race".to_owned(),
@@ -291,9 +203,16 @@ fn commit_bound_attachment_projection_preserves_concurrently_replaced_pending_ro
         },
     )
     .unwrap();
+    assert!(!promoted);
     let remaining = list_pending_attachments(&mut db, "loc-race").unwrap();
     assert_eq!(remaining.len(), 1);
     assert_eq!(remaining[0].storage_key, "blob/new-copy");
+    assert_eq!(
+        list_attachment_blob_projections(&mut db, "loc-race")
+            .unwrap()
+            .len(),
+        0
+    );
 }
 
 #[test]
@@ -413,57 +332,4 @@ fn hydrate_rejects_tampered_ciphertext_disagreeing_with_write_header_hash() {
             .unwrap()
             .is_none()
     );
-}
-
-#[test]
-fn removed_slot_detach_skips_already_refused_slot_without_reposting() {
-    let mut rng = TestRng(0x85);
-    let fx = AttachmentTestFixture::new(&mut rng);
-    let clock = FixedClock(1_765_000_000_000);
-    let doc_mh = "a".repeat(64);
-    let mut http = ScriptedHttp::new(vec![json_resp(
-        200,
-        &json!([{
-            "bindingId": "bind-refused-1",
-            "blobId": "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
-            "slotId": "slot-refused",
-            "previousBindingId": Value::Null,
-            "documentManifestHash": doc_mh,
-            "bindingEvent": {},
-            "writeHeader": {},
-            "blobKekTargets": { "blobKeyTargetHash": "1".repeat(64), "targets": [] },
-            "writeAuthorization": { "blobKeyTargetHash": "1".repeat(64) },
-            "contentKeyBundle": { "contentKeyEpoch": 1, "targets": [] },
-        }]),
-    )]);
-    let mut client = authed_client(&mut http, &clock);
-    let mut states = BTreeMap::new();
-    states.insert(
-        "slot-refused".to_owned(),
-        RemovedSlotDetachState::Refused {
-            binding_id: "bind-refused-1".to_owned(),
-            version_vector: "vv-10".to_owned(),
-        },
-    );
-    let report = reconcile_removed_attachment_slots(
-        &mut client,
-        &mut rng,
-        "doc-det-skip",
-        "vv-10",
-        None,
-        &mut states,
-        &fx.signer(),
-        fx.access(&doc_mh, &"b".repeat(64)),
-        "2026-04-01T00:00:20.000Z",
-        |_c| unreachable!(),
-    )
-    .unwrap();
-    assert_eq!(report.settled_slot_ids.len(), 0);
-    assert_eq!(report.document_changed_slot_ids.len(), 0);
-    assert_eq!(http.seen.len(), 1);
-    assert!(matches!(
-        states.get("slot-refused"),
-        Some(RemovedSlotDetachState::Refused { binding_id, version_vector })
-            if binding_id == "bind-refused-1" && version_vector == "vv-10"
-    ));
 }

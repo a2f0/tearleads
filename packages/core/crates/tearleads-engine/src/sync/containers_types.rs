@@ -347,7 +347,7 @@ pub(super) fn build_hydrated_container_record(
 
 /// Parses an RFC 3339 / ISO-8601 timestamp (`YYYY-MM-DDTHH:MM:SS[.frac](Z|±HH:MM)`)
 /// into `(unix_seconds, nanoseconds)` for precision-normalized ordering.
-pub(super) fn parse_iso8601_utc_nanos(raw: &str) -> Option<(i64, u32)> {
+pub(crate) fn parse_iso8601_utc_nanos(raw: &str) -> Option<(i64, u32)> {
     let b = raw.as_bytes();
     if b.len() < 20 || b.get(4) != Some(&b'-') || b.get(7) != Some(&b'-') {
         return None;

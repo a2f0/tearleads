@@ -17,6 +17,7 @@ use zeroize::Zeroizing;
 
 use crate::blobs::BlobByteSource;
 
+use super::super::containers_types::parse_iso8601_utc_nanos;
 use super::super::crypto_blobs::md5_base64;
 use super::super::document_write::random_uuid_v4;
 use super::super::http::SyncHttpClient;
@@ -27,9 +28,21 @@ use super::wire_http::{
     request_multipart_part_upload_grant, upload_multipart_part_to_signed_url,
 };
 use super::wire_types::{
-    MAX_MULTIPART_FIRST_PARTS, MultipartFirstPartRequest, MultipartStageStatusWire,
-    is_multipart_stage_replaceable,
+    MAX_MULTIPART_FIRST_PARTS, MultipartFirstPartRequest, MultipartPartUploadGrantWire,
+    MultipartStageStatusWire, is_multipart_stage_replaceable,
 };
+
+const PART_GRANT_EXPIRY_SAFETY_MARGIN_MS: u64 = 30_000;
+
+fn is_part_grant_fresh(grant: &MultipartPartUploadGrantWire, now_ms: u64) -> bool {
+    let Some((expires_secs, expires_nanos)) = parse_iso8601_utc_nanos(&grant.expires_at) else {
+        return false;
+    };
+    let min_ms = now_ms.saturating_add(PART_GRANT_EXPIRY_SAFETY_MARGIN_MS);
+    let min_secs = i64::try_from(min_ms / 1_000).unwrap_or(i64::MAX);
+    let min_nanos = u32::try_from((min_ms % 1_000) * 1_000_000).unwrap_or(0);
+    (expires_secs, expires_nanos) > (min_secs, min_nanos)
+}
 
 pub(super) enum StageAttempt {
     Staged {
@@ -63,6 +76,7 @@ where
     Src: BlobByteSource + ?Sized,
 {
     let mut prepared_first_parts: BTreeMap<u32, (Vec<u8>, String)> = BTreeMap::new();
+    let mut last_encrypted_chunk: Option<(u32, Vec<u8>)> = None;
     let resume_stage_id = pending
         .upload
         .as_ref()
@@ -100,7 +114,8 @@ where
         let mut first_reqs = Vec::with_capacity(first_count);
         for idx in 0..first_count {
             let part_num = u32::try_from(idx + 1).unwrap_or(1);
-            let bytes = plan.encrypt_transport_part(crypto, source, idx)?;
+            let bytes =
+                plan.encrypt_transport_part_cached(crypto, source, idx, &mut last_encrypted_chunk)?;
             let md5 = md5_base64(&bytes);
             first_reqs.push(MultipartFirstPartRequest {
                 part_number: part_num,
@@ -136,6 +151,7 @@ where
         source,
         &stage,
         &mut prepared_first_parts,
+        &mut last_encrypted_chunk,
     )?;
     Ok(StageAttempt::Staged {
         stage_id: stage.stage_id,
@@ -207,6 +223,7 @@ fn persist_stage_id<S: StoragePort + ?Sized>(
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn upload_missing_parts<H, K, C, Src>(
     client: &mut SyncHttpClient<'_, H, K>,
     crypto: &C,
@@ -214,6 +231,7 @@ fn upload_missing_parts<H, K, C, Src>(
     source: &Src,
     stage: &MultipartStageStatusWire,
     prepared_first_parts: &mut BTreeMap<u32, (Vec<u8>, String)>,
+    last_encrypted_chunk: &mut Option<(u32, Vec<u8>)>,
 ) -> Result<usize, SyncError>
 where
     H: HttpPort + ?Sized,
@@ -236,11 +254,14 @@ where
         let (part_bytes, md5) = if let Some(pre) = prepared_first_parts.remove(&part_num) {
             pre
         } else {
-            let bytes = plan.encrypt_transport_part(crypto, source, part_idx)?;
+            let bytes =
+                plan.encrypt_transport_part_cached(crypto, source, part_idx, last_encrypted_chunk)?;
             let md5 = md5_base64(&bytes);
             (bytes, md5)
         };
-        let grant = if let Some(pre_grant) = stage.initial_part_grants.get(&part_num) {
+        let grant = if let Some(pre_grant) = stage.initial_part_grants.get(&part_num)
+            && is_part_grant_fresh(pre_grant, client.now_ms())
+        {
             pre_grant.clone()
         } else {
             request_multipart_part_upload_grant(

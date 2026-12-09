@@ -104,9 +104,14 @@ struct ScheduledLane {
     priority: f64,
     last_run_order: u64,
     registration_index: u64,
-    is_active_worker: bool,
     consecutive_failures: u32,
     backoff_until_ms: Option<u64>,
+}
+
+impl ScheduledLane {
+    const fn is_running(&self) -> bool {
+        matches!(self.run, SyncLaneRun::Running { .. })
+    }
 }
 
 /// Deterministic coordinator lane scheduler wrapping `select_coordinator_lane`.
@@ -173,7 +178,6 @@ impl SyncLaneScheduler {
                 priority: default_prio,
                 last_run_order: 0,
                 registration_index: reg,
-                is_active_worker: false,
                 consecutive_failures: 0,
                 backoff_until_ms: None,
             }
@@ -223,7 +227,7 @@ impl SyncLaneScheduler {
                 priority: lane.priority,
                 last_run_order: lane.last_run_order,
                 registration_index: lane.registration_index,
-                is_active_worker: lane.is_active_worker,
+                is_active_worker: lane.is_running(),
             })
             .collect();
         #[allow(clippy::cast_precision_loss)]
@@ -234,7 +238,6 @@ impl SyncLaneScheduler {
         self.next_token = self.next_token.saturating_add(1);
         lane.run = transition_sync_lane_run(lane.run, SyncLaneRunEvent::Start { token });
         lane.request = transition_sync_lane_request(lane.request, SyncLaneRequestEvent::Clear);
-        lane.is_active_worker = true;
         lane.last_run_order = self.next_run_order;
         self.next_run_order = self.next_run_order.saturating_add(1);
         Some(AdmittedLane {
@@ -250,7 +253,6 @@ impl SyncLaneScheduler {
             return;
         };
         lane.run = transition_sync_lane_run(lane.run, SyncLaneRunEvent::Settle { token });
-        lane.is_active_worker = false;
         lane.consecutive_failures = 0;
         lane.backoff_until_ms = None;
     }
@@ -262,7 +264,6 @@ impl SyncLaneScheduler {
             return;
         };
         lane.run = transition_sync_lane_run(lane.run, SyncLaneRunEvent::Settle { token });
-        lane.is_active_worker = false;
         let shift = lane.consecutive_failures.min(6);
         lane.consecutive_failures = lane.consecutive_failures.saturating_add(1);
         let delay = DEFAULT_LANE_BACKOFF_MS
@@ -298,7 +299,7 @@ impl SyncLaneScheduler {
                 priority: lane.priority,
                 last_run_order: lane.last_run_order,
                 registration_index: lane.registration_index,
-                is_active_worker: lane.is_active_worker,
+                is_active_worker: lane.is_running(),
             })
             .collect();
         #[allow(clippy::cast_precision_loss)]
@@ -308,6 +309,6 @@ impl SyncLaneScheduler {
     /// Returns the number of lanes currently occupying an active worker slot.
     #[must_use]
     pub fn active_worker_count(&self) -> usize {
-        self.lanes.values().filter(|l| l.is_active_worker).count()
+        self.lanes.values().filter(|l| l.is_running()).count()
     }
 }

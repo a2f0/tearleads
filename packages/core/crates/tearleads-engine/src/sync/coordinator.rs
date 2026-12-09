@@ -14,8 +14,8 @@ use tearleads_client::repos::watermarks::list_owed_document_lane_containers;
 use tearleads_client::sync::attention::{SyncRefusalCode, pick_primary_sync_refusal_code};
 use tearleads_client::sync::pauses::{
     OrganizationSyncPauseEntry, OrganizationSyncPauseEvent, OrganizationSyncPauseMap,
-    OrganizationSyncPauseRead, OrganizationSyncPauseReadEvent, organization_sync_pauses_unreadable,
-    transition_org_sync_pause_map, transition_org_sync_pause_read,
+    OrganizationSyncPauseRead, OrganizationSyncPauseReadEvent, transition_org_sync_pause_map,
+    transition_org_sync_pause_read,
 };
 use tearleads_client::sync::reconciliation::{
     OwedDiscoveryResumeEvent, OwedDiscoveryResumeState, transition_owed_discovery_resume,
@@ -207,6 +207,19 @@ impl SyncEngine {
         pick_primary_sync_refusal_code(self.lane_refusals.values().map(|c| c.as_str()))
     }
 
+    pub(super) fn has_any_paused_organization(&self) -> bool {
+        self.pauses
+            .values()
+            .any(|entry| matches!(entry, OrganizationSyncPauseEntry::Paused))
+    }
+
+    pub(super) fn replay_parked_lanes(&mut self) {
+        let parked = std::mem::take(&mut self.parked_paused_lanes);
+        for (_, kind) in parked {
+            self.scheduler.request_immediate(kind, None);
+        }
+    }
+
     /// Loads authoritative organization sync pause rows into the disjoint pause map
     /// and replays any lanes that were parked while paused or unreadable.
     pub fn load_organization_pauses(
@@ -230,10 +243,7 @@ impl SyncEngine {
             self.pause_read,
             OrganizationSyncPauseReadEvent::Succeed,
         );
-        let parked = std::mem::take(&mut self.parked_paused_lanes);
-        for (_, kind) in parked {
-            self.scheduler.request_immediate(kind, None);
-        }
+        self.replay_parked_lanes();
     }
 
     /// Marks the organization pause storage read as failed (fail-closed: blocks all orgs).
@@ -244,10 +254,12 @@ impl SyncEngine {
             transition_org_sync_pause_read(self.pause_read, OrganizationSyncPauseReadEvent::Fail);
     }
 
-    /// Returns `true` when remote sync for `organization_id` must be held.
+    /// Returns `true` when remote sync for `organization_id` must be held
+    /// (fail-closed whenever pause rows have not been successfully read yet,
+    /// a read failed, or `organization_id` is paused).
     #[must_use]
     pub fn is_organization_sync_blocked(&self, organization_id: &str) -> bool {
-        if organization_sync_pauses_unreadable(self.pause_read) {
+        if !matches!(self.pause_read, OrganizationSyncPauseRead::Read) {
             return true;
         }
         matches!(

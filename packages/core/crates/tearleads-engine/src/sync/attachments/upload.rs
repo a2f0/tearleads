@@ -344,7 +344,7 @@ fn persist_bound_attachment<S: StoragePort + ?Sized>(
     plaintext_sha256: &str,
     now_iso: &str,
 ) -> Result<(), SyncError> {
-    commit_bound_attachment_projection(
+    let _promoted = commit_bound_attachment_projection(
         storage,
         &AttachmentBlobProjectionRecord {
             local_id: pending.local_id.clone(),

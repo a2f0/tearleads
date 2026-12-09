@@ -44,7 +44,6 @@ pub struct RealtimeController {
     next_reconnect_crawl_id: u64,
     active_reconnect_crawl_id: Option<u64>,
     tree_generation: u64,
-    sync_requested_while_pending: bool,
 }
 
 impl Default for RealtimeController {
@@ -74,7 +73,6 @@ impl RealtimeController {
             next_reconnect_crawl_id: 1,
             active_reconnect_crawl_id: None,
             tree_generation: 0,
-            sync_requested_while_pending: false,
         }
     }
 
@@ -168,7 +166,6 @@ impl RealtimeController {
         self.next_attempt_id = self.next_attempt_id.saturating_add(1);
         self.declared_containers.clear();
         self.pending_acks.clear();
-        self.sync_requested_while_pending = false;
         self.state = RealtimeConnectionState::Connecting {
             attempt,
             started_at_ms: now_ms,
@@ -217,10 +214,10 @@ impl RealtimeController {
             return Ok(());
         }
         if self.pending_acks.has_pending() {
-            self.sync_requested_while_pending = true;
+            self.pending_acks.mark_resync_requested();
             return Ok(());
         }
-        self.sync_requested_while_pending = false;
+        self.pending_acks.clear_resync_requested();
         let current = select_declared_root_ids(nodes);
 
         match self.state {
@@ -285,6 +282,10 @@ impl RealtimeController {
     /// Processes one incoming WebSocket frame, loading container interest nodes lazily
     /// via `load_nodes` only when an acknowledgement triggers an immediate re-sync.
     ///
+    /// Server invalidation hints carry no authoritative state (they only trigger
+    /// HTTP reconciliation or projection eviction), so applying early hints before
+    /// `Acknowledged` is idempotent and safe alongside the initial ack root crawl.
+    ///
     /// # Errors
     /// Returns [`SyncError`] if `load_nodes` or a triggered re-declaration write fails.
     pub fn on_ws_frame_with_nodes<W, F>(
@@ -341,7 +342,6 @@ impl RealtimeController {
         self.declared_containers.clear();
         self.pending_acks.clear();
         self.declared_organization_id = None;
-        self.sync_requested_while_pending = false;
         self.schedule_reconnect_backoff(now_ms, prev_attempts);
         effects
     }
@@ -448,7 +448,7 @@ impl RealtimeController {
             effects.outcome = RealtimeOutcomeKind::InitialAcknowledged;
             effects.crawl_root_lane = true;
         }
-        if retry || self.sync_requested_while_pending {
+        if retry || self.pending_acks.take_resync_requested() {
             let nodes = load_nodes()?;
             self.sync_interest(ws, &nodes, tree_ready)?;
         }

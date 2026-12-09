@@ -136,6 +136,24 @@ impl BlobEncryptionPlan {
         self.layout
             .assemble_part(part_index, |idx| self.encrypt_chunk(crypto, source, idx))
     }
+
+    /// Materializes 0-based R2 transport part `part_index`, reusing `last_chunk`
+    /// across adjacent parts so straddling chunks are encrypted only once.
+    ///
+    /// # Errors
+    /// Returns [`SyncError`] on encryption or read failure.
+    pub fn encrypt_transport_part_cached<C: BulkCryptoPort + ?Sized, S: BlobByteSource + ?Sized>(
+        &self,
+        crypto: &C,
+        source: &S,
+        part_index: usize,
+        last_chunk: &mut Option<(u32, Vec<u8>)>,
+    ) -> Result<Vec<u8>, SyncError> {
+        self.layout
+            .assemble_part_cached(part_index, last_chunk, |idx| {
+                self.encrypt_chunk(crypto, source, idx)
+            })
+    }
 }
 
 /// Prepares a deterministic blob v2 encryption plan (`chunk_size == 5 MiB`,
