@@ -86,9 +86,7 @@ async function seedDataset(
           memberRecoveryKey(signingPrivateKey, contactId),
       },
       {},
-      folderGrants
-        ? { grantedFolderIds: folderGrants.grantedFolderIds }
-        : undefined,
+      folderGrants ?? {},
     ),
   );
   assertCurrent();

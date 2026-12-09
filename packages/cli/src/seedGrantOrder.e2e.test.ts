@@ -4,6 +4,7 @@ import {
   APP_DOCUMENT_PROJECTOR_DEFINITIONS,
   type ContinuityFolder,
   continuityDocuments,
+  continuityFolders,
   continuityGroups,
 } from "@tearleads/app-domain/continuity";
 import { loadContinuityAssets } from "@tearleads/app-domain/continuity/node";
@@ -35,14 +36,14 @@ let apiBaseUrl = "";
 let server: ReturnType<typeof serveCliTestApi> | null = null;
 let blockDocumentId: string | null = null;
 let blockedDocumentAttempt = false;
-let blobStageRequests = 0;
+let blobRequests = 0;
 
 beforeAll(async () => {
   await initializeApiDatabase();
   server = serveCliTestApi(async (request) => {
     const path = new URL(request.url).pathname;
-    if (path === "/blobs/stages/multipart") {
-      blobStageRequests += 1;
+    if (path.startsWith("/blobs/")) {
+      blobRequests += 1;
     }
     if (
       blockDocumentId !== null &&
@@ -99,12 +100,43 @@ function syncIdle(sdk: Tearleads) {
   ).waitForIdle({ timeoutMs: 30_000 });
 }
 
+function hasGrantsInSubtree(folder: ContinuityFolder): boolean {
+  return folder.grants.length > 0 || folder.folders.some(hasGrantsInSubtree);
+}
+
+function collectUngrantedFolderNames(
+  folders: readonly ContinuityFolder[],
+): string[] {
+  const names: string[] = [];
+  for (const folder of folders) {
+    if (!hasGrantsInSubtree(folder)) {
+      names.push(folder.name);
+      continue;
+    }
+    names.push(...collectUngrantedFolderNames(folder.folders));
+  }
+  return names;
+}
+
 test("seed --roster provisions roster and only granted folders before the first document or blob", async () => {
   const { spec, datasetSha256 } = await loadContinuityAssets();
   const firstDocument = continuityDocuments(spec)[0];
+  const datasetFolders = continuityFolders(spec);
+  const expectedRootGrantedFolders = datasetFolders
+    .filter(hasGrantsInSubtree)
+    .map((folder) => folder.name)
+    .sort();
+  const ungrantedFolderNames = collectUngrantedFolderNames(datasetFolders);
   const [familyGroup] = continuityGroups(spec);
-  if (!firstDocument || !familyGroup) {
-    throw new Error("The pinned dataset needs documents and a group.");
+  if (
+    !firstDocument ||
+    !familyGroup ||
+    expectedRootGrantedFolders.length === 0 ||
+    ungrantedFolderNames.length === 0
+  ) {
+    throw new Error(
+      "The pinned dataset needs documents, a group, granted folders, and ungranted folders.",
+    );
   }
 
   const { seedPhrase } = await registerCliTestAccount(apiBaseUrl);
@@ -124,7 +156,7 @@ test("seed --roster provisions roster and only granted folders before the first 
   });
   blockDocumentId = firstDocumentId;
   blockedDocumentAttempt = false;
-  blobStageRequests = 0;
+  blobRequests = 0;
   try {
     expect(
       await runCli(
@@ -145,7 +177,7 @@ test("seed --roster provisions roster and only granted folders before the first 
   }
 
   expect(blockedDocumentAttempt).toBe(true);
-  expect(blobStageRequests).toBe(0);
+  expect(blobRequests).toBe(0);
 
   const trace = output.stderr.join("\n");
   const rosterDoneIndex = trace.indexOf("seed roster done in ");
@@ -154,10 +186,12 @@ test("seed --roster provisions roster and only granted folders before the first 
   expect(rosterDoneIndex).toBeGreaterThan(-1);
   expect(grantsDoneIndex).toBeGreaterThan(rosterDoneIndex);
   expect(firstDocumentStartIndex).toBeGreaterThan(grantsDoneIndex);
-  expect(trace).toContain("share Family done in ");
-  expect(trace).toContain("share Family Photos done in ");
-  expect(trace).not.toContain("folder Work");
-  expect(trace).not.toContain("folder Health");
+  for (const name of expectedRootGrantedFolders) {
+    expect(trace).toContain(`share ${name} done in `);
+  }
+  for (const name of ungrantedFolderNames) {
+    expect(trace).not.toContain(`folder ${name}`);
+  }
 
   await asOwner(seedPhrase, async (session) => {
     const { sdk, userId } = session;
@@ -186,10 +220,9 @@ test("seed --roster provisions roster and only granted folders before the first 
     const datasetRootFolders = nodes.filter(
       (node) => node.parentId === rootId && !node.systemSlot,
     );
-    expect(datasetRootFolders.map((node) => node.name).sort()).toEqual([
-      "Family",
-      "Family Photos",
-    ]);
+    expect(datasetRootFolders.map((node) => node.name).sort()).toEqual(
+      expectedRootGrantedFolders,
+    );
     for (const folder of datasetRootFolders) {
       expect(await groupAccess(sdk, familyGroup.name, folder.id)).toEqual([
         "write",
