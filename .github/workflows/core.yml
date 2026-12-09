@@ -30,7 +30,7 @@ jobs:
 
       - name: Ensure Rust toolchain targets and components
         run: |
-          rustup target add wasm32-unknown-unknown
+          rustup target add wasm32-unknown-unknown wasm32-wasip1
           rustup component add clippy rustfmt
 
       - name: Install dependencies

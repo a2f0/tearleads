@@ -43,6 +43,8 @@ test("the published manifest is consumable outside the workspace", () => {
     "./sqlite/worker.js": "./sqlite/worker.js",
     "./sqlite/sqlite3.wasm": "./sqlite/sqlite3.wasm",
     "./sqlite/sqlite3-licenses.md": "./sqlite/sqlite3-licenses.md",
+    "./sqlite/tearleads_engine_wasm.wasm":
+      "./sqlite/tearleads_engine_wasm.wasm",
     "./testing": {
       types: "./data/trustedUserIdentity/testFixtures.d.ts",
       default: "./data/trustedUserIdentity/testFixtures.js",

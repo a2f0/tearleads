@@ -76,8 +76,8 @@ async function createCheckout(root: string, label: string) {
     [
       "#!/bin/sh",
       `printf 'step workspace %s %s %s\\n' "$(git rev-parse --show-toplevel)" "$(git rev-parse HEAD)" "$RELEASE_TEST_SECRETS" >> "$RELEASE_TEST_LOG"`,
-      "mkdir -p packages/core/pkg",
-      "touch packages/core/pkg/inline.js packages/core/pkg/syncGlue.js packages/core/pkg/tearleads_wasm.js packages/core/pkg/tearleads_wasm_bg.wasm",
+      "mkdir -p packages/core/pkg/engine",
+      "touch packages/core/pkg/inline.js packages/core/pkg/syncGlue.js packages/core/pkg/tearleads_wasm.js packages/core/pkg/tearleads_wasm_bg.wasm packages/core/pkg/engine/tearleads_engine_wasm.wasm",
     ].join("\n"),
   );
   await write(join(root, "checkout.txt"), label);

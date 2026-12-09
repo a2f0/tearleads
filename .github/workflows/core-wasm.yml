@@ -23,7 +23,7 @@ jobs:
   build:
     name: Build core WASM
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
 
     steps:
       - name: Checkout
@@ -37,7 +37,7 @@ jobs:
           cache: true
 
       - name: Ensure wasm32 target
-        run: rustup target add wasm32-unknown-unknown
+        run: rustup target add wasm32-unknown-unknown wasm32-wasip1
 
       - name: Key the Turbo cache to this runtime
         run: echo "CI_TOOLCHAIN=core-wasm-${RUNNER_OS}-${RUNNER_ARCH}" >> "$GITHUB_ENV"

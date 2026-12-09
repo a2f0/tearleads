@@ -86,7 +86,8 @@ sh "$REPO_ROOT/scripts/lib/prepareWorkspace.sh"
     packages/core/pkg/inline.js \
     packages/core/pkg/syncGlue.js \
     packages/core/pkg/tearleads_wasm.js \
-    packages/core/pkg/tearleads_wasm_bg.wasm
+    packages/core/pkg/tearleads_wasm_bg.wasm \
+    packages/core/pkg/engine/tearleads_engine_wasm.wasm
 } | COPYFILE_DISABLE=1 tar --null -T - -czf "$TEMP_DIR/source.tar.gz"
 export BUILD_GIT_SHA
 BUILD_GIT_SHA="$(git rev-parse HEAD)"

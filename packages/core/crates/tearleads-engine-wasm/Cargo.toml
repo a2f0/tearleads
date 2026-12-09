@@ -1,0 +1,52 @@
+[package]
+name = "tearleads-engine-wasm"
+description = "Co-located Dedicated Worker WASM runtime over tearleads-engine, tearleads-client, and tearleads-core with synchronous in-worker SQLite and blob host imports"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+loro.workspace = true
+serde_json.workspace = true
+tearleads-client = { path = "../tearleads-client" }
+tearleads-core = { path = "../tearleads-core" }
+tearleads-engine = { path = "../tearleads-engine" }
+zeroize.workspace = true
+
+[dev-dependencies]
+tearleads-sqlite = { path = "../tearleads-sqlite" }
+
+# Mirrors `[workspace.lints]` except `unsafe_code = "deny"` (instead of
+# `"forbid"`) so the minimal `wasm32` C ABI boundary stays isolated to
+# documented `#[allow(unsafe_code)]` blocks inside `wasm_abi.rs`
+# (matching `tearleads-wasm` and `tearleads-native`).
+[lints.rust]
+unsafe_code = "deny"
+missing_debug_implementations = "warn"
+missing_docs = "warn"
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }
+unreachable_pub = "warn"
+unused_crate_dependencies = "warn"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+dbg_macro = "deny"
+print_stdout = "deny"
+print_stderr = "deny"
+indexing_slicing = "deny"
+fallible_impl_from = "deny"
+exit = "deny"
+mem_forget = "deny"
+module_name_repetitions = "allow"

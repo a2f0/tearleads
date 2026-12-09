@@ -1,0 +1,317 @@
+//! Document CRUD, Loro CRDT mutation, 26-projector materialization, FTS5
+//! search, and calendar query command handlers for `tearleads-engine-wasm`.
+
+use loro::LoroDoc;
+use serde_json::{Map, Value, json};
+use tearleads_client::repos::attachments::upsert_attachment_blob_projection;
+use tearleads_client::repos::calendar::query_calendar_items_overlapping;
+use tearleads_client::repos::documents::{
+    DocumentRecord, DocumentSyncFailure, get_document, list_document_container_links,
+    list_document_projections_in_container, replace_document_container_links, upsert_document,
+};
+use tearleads_client::repos::history::append_history_updates;
+use tearleads_client::repos::run_in_savepoint;
+use tearleads_client::repos::search::search_documents_hybrid;
+use tearleads_engine::crdt::document_shape::{
+    RawFieldValue, initialize_document_kind, list_document_attachments, list_document_rows,
+    read_document_kind, read_document_text, read_raw_structured_fields,
+};
+use tearleads_engine::crdt::{
+    create_document_with_peer_id, derive_peer_id, encode_base64, encode_encoded_version_vector,
+    encode_version_vector, export_updates_since,
+};
+use tearleads_engine::materializer::{
+    DocumentMaterializationInput, materialize_document_projections,
+};
+use tearleads_engine::sync::document_write::random_uuid_v4;
+use tearleads_engine::sync::tail_settlement::reconstruct_document_from_storage;
+use zeroize::Zeroize as _;
+
+use crate::commands::{opt_str, req_str};
+use crate::commands_doc_mutations::{
+    apply_document_mutations, build_doc_record, build_queued_history_update,
+    parse_attachment_projections, verify_attachment_blobs,
+};
+use crate::host_bridge::{EngineHostCallbacks, HostRng, HostStoragePort, format_epoch_ms_iso};
+
+/// Derives the CRDT peer ID using the exact `recordPeerSeed` JSON array layout
+/// from `packages/client-sdk/src/data/sync/crdtPeerSeed.ts`:
+/// `JSON.stringify([runtimeSeed, userId ?? "", recordId, ...optionalPeerSalt])`.
+///
+/// The `runtimeSeed` never enters SQLite or `.tbu` backups, keeping distinct
+/// devices, tabs, and users on non-colliding CRDT peer IDs while honoring any
+/// record-scoped `peer_salt` already persisted in `documents.peer_salt`.
+pub(crate) fn derive_record_peer_id(
+    runtime_seed: &str,
+    user_id: Option<&str>,
+    local_id: &str,
+    peer_salt: Option<&str>,
+) -> Result<u64, (&'static str, String)> {
+    let mut parts = Vec::with_capacity(4);
+    parts.push(runtime_seed);
+    parts.push(user_id.unwrap_or(""));
+    parts.push(local_id);
+    if let Some(salt) = peer_salt {
+        parts.push(salt);
+    }
+    let mut seed_json = serde_json::to_string(&parts)
+        .map_err(|e| ("crdt_error", format!("failed to serialize peer seed: {e}")))?;
+    let peer_id = derive_peer_id(seed_json.as_bytes());
+    seed_json.zeroize();
+    Ok(peer_id)
+}
+
+fn load_or_init_document<H: EngineHostCallbacks>(
+    storage: &mut HostStoragePort<'_, H>,
+    local_id: &str,
+    document_kind: &str,
+    peer_id: u64,
+    existing: Option<&DocumentRecord>,
+) -> Result<(LoroDoc, Option<String>), (&'static str, String)> {
+    if existing.is_some() {
+        let rec = reconstruct_document_from_storage(storage, "documents", local_id, peer_id)
+            .map_err(|e| ("crdt_error", e.to_string()))?;
+        let before = encode_encoded_version_vector(&rec.doc.oplog_vv());
+        Ok((rec.doc, Some(before)))
+    } else {
+        let fresh =
+            create_document_with_peer_id(peer_id).map_err(|e| ("crdt_error", e.to_string()))?;
+        initialize_document_kind(&fresh, document_kind)
+            .map_err(|e| ("crdt_error", e.to_string()))?;
+        Ok((fresh, None))
+    }
+}
+
+pub(crate) fn cmd_save_document<H: EngineHostCallbacks>(
+    host: &H,
+    params: &Value,
+) -> Result<Value, (&'static str, String)> {
+    let local_id = req_str(params, "localId")?;
+    let runtime_seed = req_str(params, "runtimePeerSeed")?;
+    let user_id = opt_str(params, "userId")?;
+    let document_kind = opt_str(params, "documentKind")?.unwrap_or("note");
+    let container_id = opt_str(params, "containerId")?;
+    let organization_id = opt_str(params, "organizationId")?;
+    let icon = opt_str(params, "icon")?;
+    let now_iso = format_epoch_ms_iso(host.now_ms());
+
+    let mut storage = HostStoragePort::new(host);
+    let mut rng = HostRng::new(host);
+
+    let existing = get_document(&mut storage, "documents", local_id)
+        .map_err(|e| ("repo_error", e.to_string()))?;
+    if let Some(ref prev) = existing
+        && matches!(
+            prev.sync_failure,
+            DocumentSyncFailure::RemotelyPurged { .. }
+        )
+    {
+        return Err((
+            "document_remotely_purged",
+            format!("cannot modify terminally purged document '{local_id}'"),
+        ));
+    }
+
+    let peer_salt = existing.as_ref().and_then(|rec| rec.peer_salt.as_deref());
+    let peer_id = derive_record_peer_id(runtime_seed, user_id, local_id, peer_salt)?;
+    let (doc, start_vv_b64) = load_or_init_document(
+        &mut storage,
+        local_id,
+        document_kind,
+        peer_id,
+        existing.as_ref(),
+    )?;
+
+    apply_document_mutations(&doc, params, &now_iso)?;
+    let mut update_bytes = export_updates_since(&doc, start_vv_b64.as_deref())
+        .map_err(|e| ("crdt_error", e.to_string()))?;
+    let update_b64 = encode_base64(&update_bytes);
+    update_bytes.zeroize();
+    let end_vv_b64 = encode_version_vector(&doc);
+    let update_id = random_uuid_v4(&mut rng).map_err(|e| ("rng_error", e.to_string()))?;
+
+    let existing_links = list_document_container_links(&mut storage, local_id)
+        .map_err(|e| ("repo_error", e.to_string()))?;
+    let effective_primary = container_id.or_else(|| existing_links.first().map(String::as_str));
+
+    let doc_record = build_doc_record(local_id, params, existing.as_ref(), &end_vv_b64, &now_iso)?;
+    let attachments_meta = parse_attachment_projections(local_id, params, &now_iso)?;
+    verify_attachment_blobs(host, params, &attachments_meta)?;
+    let history_update = build_queued_history_update(
+        local_id,
+        &update_id,
+        update_b64,
+        start_vv_b64,
+        end_vv_b64,
+        now_iso.clone(),
+    );
+
+    let summary = run_in_savepoint(&mut storage, "engine_wasm_save_doc", |tx| {
+        let _ = upsert_document(tx, &doc_record)?;
+        append_history_updates(tx, std::slice::from_ref(&history_update))?;
+        let mat = materialize_document_projections(
+            tx,
+            &doc,
+            &DocumentMaterializationInput {
+                local_id,
+                document_id: doc_record.document_id.as_deref(),
+                container_id: effective_primary,
+                organization_id,
+                icon,
+                updated_at: &now_iso,
+            },
+        )
+        .map_err(|e| tearleads_client::repos::RepoError::InvalidInput(e.to_string()))?;
+        if let Some(cid) = container_id {
+            let mut links = existing_links.clone();
+            if !links.iter().any(|existing_cid| existing_cid == cid) {
+                links.push(cid.to_owned());
+            }
+            let link_refs: Vec<&str> = links.iter().map(String::as_str).collect();
+            replace_document_container_links(tx, local_id, &link_refs, &now_iso)?;
+        }
+        for att in &attachments_meta {
+            upsert_attachment_blob_projection(tx, att)?;
+        }
+        Ok(mat)
+    })
+    .map_err(|e| ("repo_error", e.to_string()))?;
+
+    Ok(json!({
+        "localId": local_id,
+        "documentKind": summary.document_kind,
+        "title": summary.title,
+        "snapshotEndVersion": summary.snapshot_end_version,
+        "queuedUpdateId": update_id,
+        "searchIndexed": summary.search_indexed,
+        "calendarItemCount": summary.calendar_item_count,
+        "contactProjected": summary.contact_projected,
+    }))
+}
+
+pub(crate) fn cmd_read_document<H: EngineHostCallbacks>(
+    host: &H,
+    params: &Value,
+) -> Result<Value, (&'static str, String)> {
+    let local_id = req_str(params, "localId")?;
+    let mut storage = HostStoragePort::new(host);
+    let Some(existing) = get_document(&mut storage, "documents", local_id)
+        .map_err(|e| ("repo_error", e.to_string()))?
+    else {
+        return Err(("not_found", format!("document '{local_id}' not found")));
+    };
+    if matches!(
+        existing.sync_failure,
+        DocumentSyncFailure::RemotelyPurged { .. }
+    ) {
+        return Err((
+            "document_remotely_purged",
+            format!("cannot read terminally purged document '{local_id}'"),
+        ));
+    }
+    let rec = reconstruct_document_from_storage(&mut storage, "documents", local_id, 1)
+        .map_err(|e| ("crdt_error", e.to_string()))?;
+    let doc = &rec.doc;
+    let mut fields = Map::new();
+    for (k, v) in read_raw_structured_fields(doc) {
+        let jv = match v {
+            RawFieldValue::Null | RawFieldValue::Other => Value::Null,
+            RawFieldValue::String(s) => Value::String(s),
+            RawFieldValue::Bool(b) => Value::Bool(b),
+            RawFieldValue::Integer(n) => Value::from(n),
+            RawFieldValue::Float(f) => Value::from(f),
+        };
+        fields.insert(k, jv);
+    }
+    let rows: Vec<Value> = list_document_rows(doc)
+        .into_iter()
+        .map(|r| json!({ "id": r.id, "fields": r.fields }))
+        .collect();
+    let attachments: Vec<Value> = list_document_attachments(doc)
+        .into_iter()
+        .map(|a| {
+            json!({
+                "slotId": a.slot_id,
+                "name": a.name,
+                "mimeType": a.mime_type,
+                "byteLength": a.byte_length,
+                "contentSha256": a.content_sha256,
+            })
+        })
+        .collect();
+    Ok(json!({
+        "localId": local_id,
+        "documentKind": read_document_kind(doc),
+        "text": read_document_text(doc),
+        "fields": Value::Object(fields),
+        "rows": rows,
+        "attachments": attachments,
+        "versionVector": encode_version_vector(doc),
+    }))
+}
+
+pub(crate) fn cmd_list_documents<H: EngineHostCallbacks>(
+    host: &H,
+    params: &Value,
+) -> Result<Value, (&'static str, String)> {
+    let container_id = req_str(params, "containerId")?;
+    let mut storage = HostStoragePort::new(host);
+    let docs = list_document_projections_in_container(&mut storage, container_id)
+        .map_err(|e| ("repo_error", e.to_string()))?;
+    let items: Vec<Value> = docs
+        .into_iter()
+        .map(|d| {
+            json!({
+                "localId": d.local_id,
+                "documentId": d.document_id,
+                "documentKind": d.document_kind,
+                "title": d.title,
+                "updatedAt": d.updated_at,
+            })
+        })
+        .collect();
+    Ok(json!({ "documents": items }))
+}
+
+pub(crate) fn cmd_search_documents<H: EngineHostCallbacks>(
+    host: &H,
+    params: &Value,
+) -> Result<Value, (&'static str, String)> {
+    let query = params.get("query").and_then(Value::as_str).unwrap_or("");
+    let limit = usize::try_from(params.get("limit").and_then(Value::as_u64).unwrap_or(50))
+        .unwrap_or(50)
+        .min(500);
+    let mut storage = HostStoragePort::new(host);
+    let ids = search_documents_hybrid(&mut storage, query, limit)
+        .map_err(|e| ("repo_error", e.to_string()))?;
+    Ok(json!({ "localIds": ids }))
+}
+
+pub(crate) fn cmd_query_calendar<H: EngineHostCallbacks>(
+    host: &H,
+    params: &Value,
+) -> Result<Value, (&'static str, String)> {
+    let start_date = req_str(params, "startDate")?;
+    let end_date = req_str(params, "endDate")?;
+    let mut storage = HostStoragePort::new(host);
+    let items = query_calendar_items_overlapping(&mut storage, start_date, end_date)
+        .map_err(|e| ("repo_error", e.to_string()))?;
+    let out: Vec<Value> = items
+        .into_iter()
+        .map(|item| {
+            json!({
+                "localId": item.local_id,
+                "itemKey": item.item_key,
+                "category": item.category,
+                "title": item.title,
+                "allDay": item.all_day,
+                "startDate": item.start_date,
+                "startTime": item.start_time,
+                "endDate": item.end_date,
+                "endTime": item.end_time,
+                "location": item.location,
+            })
+        })
+        .collect();
+    Ok(json!({ "items": out }))
+}

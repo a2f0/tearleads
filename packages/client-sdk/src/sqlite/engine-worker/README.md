@@ -19,6 +19,25 @@ the shipped `app-web` Dedicated Worker entry point.
 - [`coLocatedEngineWorker.ts`](coLocatedEngineWorker.ts): worker-side host
   driving `@tearleads/core` storage sessions over an injected
   `CoLocatedDatabaseBackend`.
+- [`coLocatedRustEngineProtocol.ts`](coLocatedRustEngineProtocol.ts): coarse
+  command/response protocol and explicit `status`-tagged lifecycle state
+  machine for the compiled Rust `tearleads-engine-wasm` Dedicated Worker host.
+- [`coLocatedRustEngineWorker.ts`](coLocatedRustEngineWorker.ts): worker-side
+  host co-locating `@tearleads/core/engine-wasm` (Loro CRDT, 74-table schema,
+  26 projectors, FTS5, and `.tbu` v19 backup/restore) directly with
+  `sqlite3.wasm` (`opfs-sahpool` + ChaCha20) and synchronous blob storage.
+  `tearleads-engine-wasm` always wraps `EngineWasmBlobStore` inside Tearleads'
+  v2 chunked AES-256-GCM `EncryptedBlobStore` bound to `(scopeKey, storageKey)`
+  (keyed by `blobKey` or HKDF-SHA-256 over `openOptions.key`) so plaintext
+  attachment bytes never reach durable blob storage. `open` requires explicit
+  `persistence` (`"memory"` or `"opfs-sahpool"`), and persistent opens require
+  an explicit `blobs` store/factory, `deleteBlobs` (or a clearable static
+  store), and `runtimePeerSeed`. `deleteBlobs(scopeKey)` also runs for explicit
+  `delete({ options })` targets (after any active database is closed). While
+  `closed` (after `close`) or `failed` (after a WASM trap), the worker retains
+  the last `openOptions` (including the DB key) until `delete` or `dispose()`
+  so post-close or post-trap `delete` can still purge the database and caller
+  blob store.
 - [`engineWorkerLeaderMachine.ts`](engineWorkerLeaderMachine.ts): explicit
   `status`-tagged multi-tab leader/follower state machine.
 - [`coLocatedWorkerClient.ts`](coLocatedWorkerClient.ts): leader RPC client for

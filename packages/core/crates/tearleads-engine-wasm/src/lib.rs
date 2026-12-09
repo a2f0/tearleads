@@ -1,0 +1,36 @@
+//! Co-located browser Dedicated Worker WASM runtime over `tearleads-engine`,
+//! `tearleads-client`, and `tearleads-core`.
+//!
+//! Runs full 74-table SQLite migrations, Loro CRDT document editing, all 26
+//! document projectors, single-savepoint SQLite materialization, FTS5 hybrid
+//! search, calendar queries, and verified `.tbu` v19 backup/restore
+//! synchronously in-thread over the Dedicated Worker's co-located
+//! `sqlite3.wasm` (`opfs-sahpool`) handle and blob store with zero per-statement
+//! `postMessage`, zero `TransactionLease`, and zero `wasm-bindgen`.
+
+/// Coarse domain command dispatcher (`migrateSchema`, `saveDocument`, etc.).
+pub mod commands;
+mod commands_backup;
+mod commands_doc_mutations;
+mod commands_documents;
+/// Pure-Rust `EngineHostCallbacks` trait and `StoragePort`/`BlobStorePort` adapters.
+pub mod host_bridge;
+mod sql_codec;
+#[cfg(target_arch = "wasm32")]
+mod wasm_abi;
+
+#[cfg(test)]
+mod test_host;
+#[cfg(test)]
+mod tests;
+#[cfg(test)]
+mod tests_security;
+
+pub use commands::dispatch_engine_command;
+pub use host_bridge::EngineHostCallbacks;
+
+#[cfg(target_arch = "wasm32")]
+pub use wasm_abi::{
+    tearleads_engine_alloc, tearleads_engine_call, tearleads_engine_free,
+    tearleads_engine_result_len, tearleads_engine_version_len, tearleads_engine_version_ptr,
+};

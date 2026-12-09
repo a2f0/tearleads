@@ -106,6 +106,25 @@ export {
   type CreateCoLocatedEngineWorkerHostOptions,
   createCoLocatedEngineWorkerHost,
 } from "./engine-worker/coLocatedEngineWorker";
+export {
+  type ClearableEngineBlobStore,
+  type CoLocatedRustEngineRequest,
+  type CoLocatedRustEngineResponse,
+  type CoLocatedRustEngineResultPayload,
+  type CoLocatedRustEngineWorkerEvent,
+  type CoLocatedRustEngineWorkerState,
+  INITIAL_CO_LOCATED_RUST_ENGINE_WORKER_STATE,
+  isCoLocatedRustEngineRequest,
+  transitionCoLocatedRustEngineWorkerState,
+} from "./engine-worker/coLocatedRustEngineProtocol";
+export {
+  adaptCoLocatedSqliteDatabase,
+  type CoLocatedRustEngineWorkerHost,
+  type CoLocatedRustEngineWorkerScope,
+  type CreateCoLocatedRustEngineWorkerHostOptions,
+  createCoLocatedRustEngineWorkerHost,
+  createInMemoryEngineBlobStore,
+} from "./engine-worker/coLocatedRustEngineWorker";
 export type {
   CoLocatedSqliteDatabase,
   CoLocatedSqliteStatement,

@@ -63,6 +63,8 @@ const clientSdkSupportedAssetExports = {
   "./sqlite/worker.js": "./dist/sqlite/worker.js",
   "./sqlite/sqlite3.wasm": "./dist/sqlite/sqlite3.wasm",
   "./sqlite/sqlite3-licenses.md": "./dist/sqlite/sqlite3-licenses.md",
+  "./sqlite/tearleads_engine_wasm.wasm":
+    "./dist/sqlite/tearleads_engine_wasm.wasm",
 } as const;
 export const clientSdkRootWorkflowFacadeReExports = [
   "./workflows/backup",
