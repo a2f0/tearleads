@@ -59,6 +59,8 @@ function validAvatar(kind: unknown, attachments: readonly unknown[]): boolean {
   );
 }
 
+const TEXT_KINDS = new Set(["json_file"]);
+
 function validSeedFile(value: unknown): boolean {
   if (!record(value)) return false;
   const { kind, fields, attachments, rows, text } = value;
@@ -73,7 +75,8 @@ function validSeedFile(value: unknown): boolean {
     validAvatar(kind, attachments) &&
     optionalArray(rows, strings) &&
     (rows === undefined || ROW_KINDS.has(String(kind))) &&
-    (text === undefined || typeof text === "string")
+    (text === undefined ||
+      (typeof text === "string" && TEXT_KINDS.has(String(kind))))
   );
 }
 
@@ -125,7 +128,11 @@ export function validateSeedSpec(value: unknown): asserts value is SeedSpec {
         nonEmptyString(id) &&
         strings(fields) &&
         (avatar === undefined || attachment(avatar)) &&
-        optionalArray(rows, strings)
+        optionalArray(rows, (row) => {
+          if (!record(row) || !strings(row)) return false;
+          const { recordType } = row;
+          return nonEmptyString(recordType);
+        })
       );
     }) ||
     !optionalArray(notes, (item) => {

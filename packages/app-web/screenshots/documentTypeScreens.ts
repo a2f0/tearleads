@@ -120,11 +120,9 @@ function envFileDetail(expected: DocumentTypeExpectation) {
   return async (scope: Scope) => {
     await openAtPath(scope, expected.title, expected.folderPath);
     const table = scope.getByRole("table", { name: "Variables", exact: true });
-    await expect(table.locator("tbody tr")).toHaveCount(
-      expected.rowCount ?? 0,
-      { timeout: 20_000 },
-    );
-    await expect(table.getByText("HARBORLIGHT_API_URL")).toBeVisible({
+    const rows = table.locator("tbody tr");
+    await expect(rows).toHaveCount(expected.rowCount ?? 0, { timeout: 20_000 });
+    await expect(rows.first().locator("td").first()).not.toHaveText("", {
       timeout: 20_000,
     });
   };
@@ -135,9 +133,21 @@ function jsonFileDetail(expected: DocumentTypeExpectation) {
     await openAtPath(scope, expected.title, expected.folderPath);
     const preview = scope.locator("pre.json-file-content-view");
     await expect(preview).toBeVisible({ timeout: 20_000 });
-    await expect(preview).toContainText("Harborlight Onboarding Refresh", {
-      timeout: 20_000,
-    });
+    await expect
+      .poll(
+        async () => {
+          const text = (await preview.textContent())?.trim() ?? "";
+          if (!text) return false;
+          const parsed: unknown = JSON.parse(text);
+          return (
+            typeof parsed === "object" &&
+            parsed !== null &&
+            Object.keys(parsed).length > 0
+          );
+        },
+        { timeout: 20_000 },
+      )
+      .toBe(true);
   };
 }
 

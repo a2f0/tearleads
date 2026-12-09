@@ -24,15 +24,13 @@ import {
   usePrimaryLocalOrganization,
 } from "../sdk/usePrimaryLocalOrganization";
 import { useTearleadsExternalStoreSnapshot } from "../sdk/useTearleadsSubscription";
+import { usePromoteLocalSystemContainers } from "./promoteLocalSystemContainers";
 import {
   createSystemBootstrapTargetKey,
   runSystemBootstrap,
   type SystemBootstrapRunInput,
 } from "./systemBootstrapRun";
-import {
-  usePromoteLocalSystemContainers,
-  useProvisionedSystemContainerPull,
-} from "./systemContainerSyncEffects";
+import { useProvisionedSystemContainerPull } from "./systemContainerSyncEffects";
 import { useUserSystemContainers } from "./UserSystemContainersProvider";
 import {
   type SystemBootstrapContextValue,
@@ -159,13 +157,21 @@ export function SystemBootstrapProvider({
     runBootstrap: runSystemBootstrap,
   });
 
+  const awaitingUserEncryptionKeys =
+    appData.auth.isAuthenticated &&
+    Array.isArray(appData.crypto.userEncryptionSecretKeys) &&
+    appData.crypto.userEncryptionSecretKeys.length === 0;
+  const online = appData.state.online && appData.infra.dbStatus === "ready";
+
   usePromoteLocalSystemContainers({
     allowLegacyPersonalContacts: bootstrapContacts === true,
+    awaitingUserEncryptionKeys,
     currentOrganizationId: appData.auth.organizationId,
     currentRootContainerId: appData.state.containerId,
     enabled,
     isAuthenticated: appData.auth.isAuthenticated,
     logError: tearleads.logError,
+    online,
     snapshotNodes: snapshot.nodes,
     snapshotReady: snapshot.ready,
     store,
@@ -178,7 +184,7 @@ export function SystemBootstrapProvider({
     isAuthenticated: appData.auth.isAuthenticated,
     log: tearleads.log,
     logError: tearleads.logError,
-    online: appData.state.online && appData.infra.dbStatus === "ready",
+    online,
     snapshotReady: snapshot.ready,
     store,
     systemContainers,

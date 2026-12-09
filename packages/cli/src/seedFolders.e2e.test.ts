@@ -242,12 +242,14 @@ test("seedFolders shares each folder with its groups, seeds notes, calendars, an
     ).toHaveLength(album.files.length);
 
     // Verify nested folders inherited write access and received member edits.
+    const healthFolder = family.folders.find((item) => item.name === "Health");
+    expect(healthFolder).toBeDefined();
+    const healthRecords =
+      healthFolder?.files.filter(({ additions }) => additions.length > 0) ?? [];
+    expect(healthRecords.length).toBeGreaterThan(0);
     const healthId = childFolder(nodes, folderId, "Health");
     const healthDocs = await readFolderDocuments(sdk, healthId);
-    const lisinopril = healthDocs.find(
-      ({ snapshot }) => snapshot.documentKind === "medication",
-    );
-    expect(lisinopril?.snapshot.rows.length).toBeGreaterThanOrEqual(3);
+    await expectFolderRecords(sdk, userId, healthDocs, healthRecords);
     const tripsId = childFolder(nodes, folderId, "Trips");
     const lakeKestrelId = childFolder(nodes, tripsId, "Lake Kestrel");
     const lakeDocs = await readFolderDocuments(sdk, lakeKestrelId);

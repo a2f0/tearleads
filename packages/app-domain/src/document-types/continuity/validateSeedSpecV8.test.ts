@@ -85,7 +85,21 @@ test("schema v8 accepts contact rows, file text, new row kinds, and nested folde
     },
     {
       ...valid,
+      contacts: [
+        {
+          id: "rosa",
+          fields: { firstName: "Rosa", lastName: "Reyes" },
+          rows: [{ street: "88 Juniper Lane" }],
+        },
+      ],
+    },
+    {
+      ...valid,
       files: [{ kind: "json_file", attachments: [], text: 42 }],
+    },
+    {
+      ...valid,
+      files: [{ kind: "vehicle", attachments: [], text: "ignored" }],
     },
     {
       ...valid,

@@ -83,6 +83,7 @@ function resolveContactsContainer(input: {
       | "id"
       | "organizationId"
       | "parentId"
+      | "syncState"
       | "systemSlot"
     >
   >;
@@ -94,6 +95,7 @@ function resolveContactsContainer(input: {
   id: string | null;
   organizationId: string | null;
   rootContainerId: string | null;
+  syncStatus: ContainerNode["syncState"]["status"] | null;
 } {
   const id = getExplorerSystemContainerId(
     input.nodes,
@@ -109,6 +111,7 @@ function resolveContactsContainer(input: {
     id,
     organizationId: input.organizationId ?? null,
     rootContainerId: input.rootContainerId ?? null,
+    syncStatus: container?.syncState.status ?? null,
   };
 }
 
@@ -160,6 +163,7 @@ function useContactsSystemContainerResolution(input: {
         id: null,
         organizationId: null,
         rootContainerId: null,
+        syncStatus: null,
       };
     }
 
@@ -190,7 +194,18 @@ function useContactsSystemContainerResolution(input: {
   const trashSystemSlot = contactsContainer.organizationId
     ? deriveOrganizationTrashSystemSlot(contactsContainer.organizationId)
     : (findUserSystemContainer(systemContainers, "trash")?.systemSlot ?? null);
-  return { contactsContainer, contactsSystemSlot, trashSystemSlot };
+  const isLocalOnlyLegacyContactsSlot = Boolean(
+    contactsContainer.syncStatus === "local-only" &&
+      contactsSystemContainer &&
+      contactsSystemSlot &&
+      contactsSystemSlot !== contactsSystemContainer.systemSlot,
+  );
+  return {
+    contactsContainer,
+    contactsSystemSlot,
+    isLocalOnlyLegacyContactsSlot,
+    trashSystemSlot,
+  };
 }
 
 // Builds the per-contact Trash resolver the store uses on removal. Contacts stays
@@ -329,16 +344,27 @@ export function ContactsProvider({ children }: PropsWithChildren) {
   const canBootstrapContactsContainer = useContactsOrganizationPolicy({
     appData,
   });
-  const { contactsContainer, contactsSystemSlot, trashSystemSlot } =
-    useContactsSystemContainerResolution({
-      appData,
-      nodes: containerContentsSnapshot.nodes,
-    });
+  const {
+    contactsContainer,
+    contactsSystemSlot,
+    isLocalOnlyLegacyContactsSlot,
+    trashSystemSlot,
+  } = useContactsSystemContainerResolution({
+    appData,
+    nodes: containerContentsSnapshot.nodes,
+  });
+  const awaitingUserEncryptionKeys =
+    appData.auth.isAuthenticated &&
+    Array.isArray(appData.crypto.userEncryptionSecretKeys) &&
+    appData.crypto.userEncryptionSecretKeys.length === 0;
   // Contacts stays projected on the default org while a custom org is active,
   // so the org equality keeps bootstrap from creating another Contacts folder
-  // under the custom root.
+  // under the custom root. Wait for user encryption keys and leave local-only
+  // legacy slots to SystemBootstrapProvider's remote-checked promotion pass.
   const canBootstrapActiveContactsContainer = Boolean(
     canBootstrapContactsContainer &&
+      !awaitingUserEncryptionKeys &&
+      !isLocalOnlyLegacyContactsSlot &&
       (!appData.auth.isAuthenticated ||
         contactsContainer.organizationId === appData.auth.organizationId),
   );

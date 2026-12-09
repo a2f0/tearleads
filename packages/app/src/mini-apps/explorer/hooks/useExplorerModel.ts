@@ -324,11 +324,17 @@ export function useExplorerModel(
   useEffect(() => {
     const node = activeContainerNode;
     const activeSystemSlot = node?.systemSlot ?? null;
+    const awaitingUserEncryptionKeys =
+      appData.auth.isAuthenticated &&
+      Array.isArray(appData.crypto.userEncryptionSecretKeys) &&
+      appData.crypto.userEncryptionSecretKeys.length === 0;
     if (
       !appData.auth.isAuthenticated ||
       !activeSystemSlot ||
       !node ||
       node.syncState.status !== "local-only" ||
+      (activeSystemSlot === explorer.contactsSystemSlot &&
+        awaitingUserEncryptionKeys) ||
       (activeSystemSlot !== explorer.contactsSystemSlot &&
         activeSystemSlot !== explorer.trashSystemSlot)
     ) {
@@ -347,6 +353,7 @@ export function useExplorerModel(
   }, [
     activeContainerNode,
     appData.auth.isAuthenticated,
+    appData.crypto.userEncryptionSecretKeys,
     explorer.contactsSystemSlot,
     explorer.ensureSystemContainer,
     explorer.trashSystemSlot,

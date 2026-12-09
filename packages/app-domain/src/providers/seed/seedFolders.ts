@@ -344,6 +344,7 @@ async function seedFolder(
   // its notes, its files, its calendars, its children, and its grants as they are.
   if (!folderId) {
     count.left += 1;
+    hooks.folderFinished?.(folder);
     return;
   }
   run.folders.add(folderId);
@@ -385,20 +386,20 @@ async function seedFolder(
   }
   for (const child of folder.folders) {
     await seedFolder(run, child, roster, hooks, count, folderId);
-    hooks.folderFinished?.(child);
   }
+  hooks.folderFinished?.(folder);
 }
 
 /**
- * Makes each dataset folder under the root and writes its notes, files, and
- * calendars. With the roster, it also grants the folder's groups their access
- * and has each member append their lines to its notes and make their
- * additions to its files. Idempotent: a rerun finds the folder by the seed's
- * id for it, keeps held grants, and skips lines, fields, and rows a document
- * already has. Only the seed's own folder is shared: a note or file the user
- * moved elsewhere stays private to them, so its missing additions are skipped
- * and counted. A seed folder the user moved out of the root is left whole,
- * and counted.
+ * Makes each dataset folder under the root (and any nested child folders under
+ * their parent) and writes its notes, files, and calendars. With the roster,
+ * it also grants the folder's groups their access and has each member append
+ * their lines to its notes and make their additions to its files. Idempotent:
+ * a rerun finds each folder by the seed's id for it, keeps held grants, and
+ * skips lines, fields, and rows a document already has. Only the seed's own
+ * folder is shared: a note or file the user moved elsewhere stays private to
+ * them, so its missing additions are skipped and counted. A seed folder the
+ * user moved out of its parent is left whole with its subtree, and counted.
  */
 export async function seedFolders(
   run: SeedRun,
@@ -419,7 +420,6 @@ export async function seedFolders(
   };
   for (const folder of folders) {
     await seedFolder(run, folder, roster, hooks, count);
-    hooks.folderFinished?.(folder);
   }
   return count;
 }

@@ -2,6 +2,7 @@ import { afterEach, expect, mock, spyOn, test } from "bun:test";
 import {
   findExplorerSystemNode,
   findUserSystemContainerNode,
+  getExplorerVisibleSystemSlots,
   resolveActiveUserSystemContainerSlot,
 } from "@tearleads/app-domain/stores/explorer/ExplorerSystemContainers";
 import * as SystemContainers from "@tearleads/app-domain/stores/systemContainers";
@@ -300,6 +301,52 @@ test("derives secret-keyed v2 Contacts for seedless devices and preserves existi
       { allowLegacyPersonalContacts: false },
     ),
   ).toBeNull();
+
+  // An offline local-only v1 Contacts node must never shadow a synced v2
+  // Contacts folder from the server, and visible slots hide the inactive v1 slot.
+  const v2Slot = seedBackedContacts?.systemSlot ?? null;
+  expect(v2Slot).not.toBeNull();
+  const localV1WithSyncedV2 = [
+    {
+      id: "offline-local-v1",
+      name: SystemContainers.CONTACTS_CONTAINER_NAME,
+      organizationId: orgId,
+      parentId: "root-1",
+      syncState: { status: "local-only" as const },
+      systemSlot: v1Slot,
+    },
+    {
+      id: "remote-synced-v2",
+      name: SystemContainers.CONTACTS_CONTAINER_NAME,
+      organizationId: orgId,
+      parentId: "root-1",
+      syncState: { status: "synced" as const },
+      systemSlot: v2Slot,
+    },
+  ];
+  expect(
+    findUserSystemContainerNode(
+      localV1WithSyncedV2,
+      seedBackedContacts,
+      orgId,
+      "root-1",
+      { allowLegacyPersonalContacts: true },
+    )?.id,
+  ).toBe("remote-synced-v2");
+  expect(
+    findUserSystemContainerNode(
+      localV1WithSyncedV2,
+      seedlessContacts,
+      orgId,
+      "root-1",
+      { allowLegacyPersonalContacts: true },
+    )?.id,
+  ).toBe("remote-synced-v2");
+  const visibleSlots = getExplorerVisibleSystemSlots(seedBacked, [], {
+    contacts: v2Slot,
+  });
+  expect(v2Slot && visibleSlots.has(v2Slot)).toBe(true);
+  expect(v1Slot && visibleSlots.has(v1Slot)).toBe(false);
 });
 
 test("derives identical v2 Contacts slot before and after key-epoch rotation (newest-first keyring)", async () => {

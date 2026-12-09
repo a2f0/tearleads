@@ -1,4 +1,3 @@
-import { findUserSystemContainerNode } from "@tearleads/app-domain/stores/explorer/ExplorerSystemContainers";
 import type { UserSystemContainer } from "@tearleads/app-domain/stores/systemContainers";
 import type {
   ContainerContentsStore,
@@ -14,106 +13,9 @@ import {
   transitionProvisionedPull,
 } from "./provisionedPullMachine";
 
-// The two post-auth sync passes SystemBootstrapProvider runs alongside the main
-// device-first bootstrap: one promotes locally-created system containers to
-// remote sync, the other pulls in the containers born server-side with the
-// organization. Kept out of the provider so it stays within the source-shape
-// budget and each pass reads on its own.
-
-// Promote device-first (local-only) system containers into remote sync once the
-// runtime is authenticated.
-//
-// Why this exists separately from the main bootstrap run: the provisioning
-// controller creates each system slot local-only pre-auth and is deliberately
-// keyed so it does NOT re-run on the bare auth transition
-// (createSystemBootstrapTargetKey omits isAuthenticated to avoid re-seeding churn
-// — folding auth into the key instead sends the controller into a setState loop).
-// That leaves a gap: a system container created before login would otherwise stay
-// local-only forever and never reach the server, so a peer granted the root never
-// sees the owner's Contacts. This pass fills the gap. Once promoted Contacts is
-// fully synced, the contacts axis of the bootstrap target key flips and re-runs
-// the main pass to upgrade the self contact with its remote identity.
-//
-// Loop-safety: it only acts on slots still reporting local-only (so it stops once
-// a slot converges and retries if a promotion no-ops during the auth handoff),
-// guards against duplicate in-flight calls per slot, and never calls setState — a
-// no-op ensureSystemContainer does not mutate the snapshot. It does NOT pass
-// skipAdvancedManagedRoot: the create-intent replay keys the child for the managed
-// principal exactly like a normal child create, so promotion under an org-managed
-// (admins-group) root is correct, not skippable.
-export function usePromoteLocalSystemContainers(input: {
-  readonly allowLegacyPersonalContacts?: boolean | undefined;
-  readonly currentOrganizationId: string | null | undefined;
-  readonly currentRootContainerId: string | null | undefined;
-  readonly enabled: boolean;
-  readonly isAuthenticated: boolean;
-  readonly logError: (message: string | Error, cause?: unknown) => void;
-  readonly snapshotNodes: ReadonlyArray<ContainerNode>;
-  readonly snapshotReady: boolean;
-  readonly store: ContainerContentsStore;
-  readonly systemContainers: ReadonlyArray<UserSystemContainer>;
-}): void {
-  const {
-    allowLegacyPersonalContacts,
-    enabled,
-    currentOrganizationId,
-    currentRootContainerId,
-    isAuthenticated,
-    logError,
-    snapshotNodes,
-    snapshotReady,
-    store,
-    systemContainers,
-  } = input;
-  const promotingSystemSlotsRef = useRef<Set<string>>(new Set());
-  useEffect(() => {
-    if (!enabled || !isAuthenticated || !snapshotReady) {
-      return;
-    }
-    for (const systemContainer of systemContainers) {
-      const node = findUserSystemContainerNode(
-        snapshotNodes,
-        systemContainer,
-        currentOrganizationId,
-        currentRootContainerId,
-        { allowLegacyPersonalContacts },
-      );
-      const slot = node?.systemSlot ?? systemContainer.systemSlot;
-      if (
-        node?.syncState.status !== "local-only" ||
-        promotingSystemSlotsRef.current.has(slot)
-      ) {
-        continue;
-      }
-
-      promotingSystemSlotsRef.current.add(slot);
-      void store
-        .ensureSystemContainer(slot, systemContainer.name, {
-          icon: systemContainer.icon,
-        })
-        .catch((error: unknown) => {
-          logError("Failed to promote system container to remote sync", error);
-        })
-        .finally(() => {
-          promotingSystemSlotsRef.current.delete(slot);
-        });
-    }
-    // Narrow to the two snapshot fields this effect actually reads (ready guard +
-    // nodes lookup) rather than the whole snapshot object, so it does not re-run on
-    // every unrelated store update.
-  }, [
-    allowLegacyPersonalContacts,
-    enabled,
-    currentOrganizationId,
-    currentRootContainerId,
-    isAuthenticated,
-    snapshotReady,
-    snapshotNodes,
-    systemContainers,
-    store,
-    logError,
-  ]);
-}
+// Post-auth pull pass SystemBootstrapProvider runs alongside the main
+// device-first bootstrap to surface containers born server-side with the
+// organization (local promotion lives in promoteLocalSystemContainers.ts).
 
 // Runs one effect run (sequence) of the provisioned-container poll against the
 // organization's machine in `machines`, and returns its cleanup. Every state

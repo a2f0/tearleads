@@ -11,7 +11,10 @@ import {
   useTestApiAppHandlers,
 } from "../../../test/helpers/msw/server";
 import { runBrowserContinuitySeed } from "./browserSeedExecution";
-import { createSyntheticContinuityReader } from "./syntheticContinuity.testUtils";
+import {
+  createSyntheticContinuityReader,
+  syntheticContinuitySpec,
+} from "./syntheticContinuity.testUtils";
 
 afterEach(resetMockServer, MOCK_SERVER_RESET_TIMEOUT_MS);
 
@@ -221,6 +224,114 @@ test("runBrowserContinuitySeed succeeds when document sync retries a 409 documen
     ).toBeUndefined();
   } finally {
     globalThis.fetch = originalFetch;
+    owner.dispose();
+    ownerDb.close();
+  }
+}, 30_000);
+
+test("runBrowserContinuitySeed balances progress across nested folders and moved nested parents", async () => {
+  useTestApiAppHandlers();
+  const ownerDb = await createTestExecSql("continuity-seed-nested-owner");
+  const owner = await createHeadlessApiClient(
+    ownerDb.execSql,
+    "continuity-seed-nested-owner",
+  );
+
+  try {
+    const baseSpec = syntheticContinuitySpec();
+    const nestedSpec = {
+      ...baseSpec,
+      folders: [
+        {
+          grants: [{ access: "write", group: "Family" }],
+          name: "Family",
+          notes: [{ text: "Family Plan\nTop-level note." }],
+          folders: [
+            {
+              name: "Trips",
+              folders: [
+                {
+                  name: "Lake Kestrel",
+                  notes: [{ text: "Cabin Note\nCheck ferry times." }],
+                },
+              ],
+            },
+          ],
+        },
+        {
+          name: "Work",
+          folders: [
+            {
+              name: "Studio",
+              notes: [{ text: "Studio Brief\nClient milestones." }],
+            },
+          ],
+        },
+      ],
+    };
+    const assetReader = createSyntheticContinuityReader(nestedSpec);
+    const progressUpdates: SeedProgressUpdate[] = [];
+    const first = await runBrowserContinuitySeed({
+      assetReader,
+      continuityAssetsUrl: "/continuity",
+      onProgress: (update) => progressUpdates.push(update),
+      sdk: owner,
+      signal: new AbortController().signal,
+    });
+
+    expect(first.summary).toBe(
+      "Seeded Continuity dataset (2 documents, 5 folders).",
+    );
+    expect(first.details).toContain("Seeded 5 folders with 3 notes, 0 files.");
+    const numeric = progressUpdates.filter(
+      (update) => update.completed !== undefined && update.total !== undefined,
+    );
+    expect(numeric.length).toBeGreaterThan(0);
+    expect(numeric.at(-1)?.completed).toBe(numeric.at(-1)?.total);
+
+    const tree = await openReadyContainerTree(
+      owner,
+      captureContinuityScope(owner),
+    );
+    const nodes = tree.getSnapshot().nodes;
+    const family = nodes.find((node) => node.name === "Family");
+    const trips = nodes.find(
+      (node) => node.name === "Trips" && node.parentId === family?.id,
+    );
+    const lake = nodes.find(
+      (node) => node.name === "Lake Kestrel" && node.parentId === trips?.id,
+    );
+    const work = nodes.find((node) => node.name === "Work");
+    const studio = nodes.find(
+      (node) => node.name === "Studio" && node.parentId === work?.id,
+    );
+    expect(family && trips && lake && work && studio).toBeTruthy();
+
+    // Moving a parent folder skips its whole subtree while still balancing progress.
+    if (!family || !work) throw new Error("Missing seeded folders.");
+    await tree.moveContainer(work.id, family.id);
+    const coordinator = getOrCreateDomainSyncCoordinator(
+      owner.runtime.input().state.domainScope,
+    );
+    expect(await coordinator.waitForIdle({ timeoutMs: 15_000 })).toBe(true);
+
+    const rerunUpdates: SeedProgressUpdate[] = [];
+    const second = await runBrowserContinuitySeed({
+      assetReader,
+      continuityAssetsUrl: "/continuity",
+      onProgress: (update) => rerunUpdates.push(update),
+      sdk: owner,
+      signal: new AbortController().signal,
+    });
+    expect(second.summary).toBe(
+      "Seeded Continuity dataset (2 documents, 3 folders).",
+    );
+    expect(second.details).toContain("Left 1 moved seeded folder unchanged.");
+    const rerunNumeric = rerunUpdates.filter(
+      (update) => update.completed !== undefined && update.total !== undefined,
+    );
+    expect(rerunNumeric.at(-1)?.completed).toBe(rerunNumeric.at(-1)?.total);
+  } finally {
     owner.dispose();
     ownerDb.close();
   }
