@@ -332,7 +332,7 @@ impl WasmSyncRuntime {
         }
         let mut storage = HostStoragePort::new(host);
         let mut ws = EffectWebSocketPort::new(self.driver.ws_state());
-        if page.root_crawl_id.is_some()
+        let interest_res = if page.root_crawl_id.is_some()
             && page.outcome.lane_failure.is_none()
             && !self.engine.is_tree_ready()
         {
@@ -349,18 +349,23 @@ impl WasmSyncRuntime {
                 clock: &clock,
                 rng: &mut rng,
             };
-            let _ = self.engine.on_local_tree_hydrated(&mut deps);
-        } else if let Ok(nodes) = load_interest_nodes(&mut storage) {
-            let ready = self.engine.is_tree_ready();
-            let _ = self
-                .engine
-                .realtime_mut()
-                .sync_interest(&mut ws, &nodes, ready);
-        }
+            self.engine.on_local_tree_hydrated(&mut deps)
+        } else {
+            load_interest_nodes(&mut storage).and_then(|nodes| {
+                let ready = self.engine.is_tree_ready();
+                self.engine
+                    .realtime_mut()
+                    .sync_interest(&mut ws, &nodes, ready)
+            })
+        };
         let (ws_state, ws_effects) = ws.into_parts();
         self.driver
             .transition(DriverEvent::WsStateChanged(ws_state), effects);
         effects.extend(ws_effects);
+        match interest_res {
+            Ok(()) => self.engine.record_lane_refusal("realtime:interest", None),
+            Err(err) => self.engine.record_interest_sync_error(&err),
+        }
         effects.push(HostEffect::InvalidateSlices {
             slice_keys: vec!["containers".to_owned()],
         });

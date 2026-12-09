@@ -406,68 +406,68 @@ fn ws_close_during_lane_backoff_preserves_both_wakeups() -> Result<(), Box<dyn s
     )?;
     let (lane_timer_id, lane_delay) =
         find_scheduled_timer(&failed_http).ok_or("expected lane backoff timer")?;
-    assert!(lane_delay > 0);
+    // First lane retry backoff (2000ms) is strictly later than first WS reconnect (1000ms).
+    assert_eq!(lane_delay, 2_000);
 
+    // Closing the socket at the same tick reconciles the single timer to the earlier
+    // 1000ms WS reconnect without losing the 2000ms lane backoff!
     let ws_closed = call_stateful(&host, &mut state, "syncOnWsClose", &json!({ "code": 1006 }))?;
-    let first_timer_id = find_scheduled_timer(&ws_closed).map_or(lane_timer_id, |(id, _)| id);
+    let ws_closed_effects = ws_closed["effects"].as_array().ok_or("expected effects")?;
+    assert!(
+        ws_closed_effects
+            .iter()
+            .any(|e| e["type"] == "cancelTimer" && e["timerId"] == lane_timer_id)
+    );
+    let (ws_timer_id, ws_delay) =
+        find_scheduled_timer(&ws_closed).ok_or("expected 1000ms WS reconnect timer")?;
+    assert_eq!(ws_delay, 1_000);
 
-    // Fire earlier timer -> starts whichever work is due and re-arms the other deadline!
-    host.inner.advance_ms(lane_delay.min(1_000));
-    let first_fired = call_stateful(
+    // Fire 1000ms WS reconnect timer -> starts WS ticket mint AND re-arms the remaining 1000ms lane wakeup!
+    host.inner.advance_ms(ws_delay);
+    let ws_fired = call_stateful(
         &host,
         &mut state,
         "syncOnTimer",
-        &json!({ "timerId": first_timer_id }),
+        &json!({ "timerId": ws_timer_id }),
     )?;
-    let first_req = first_fired["pendingHttpRequestId"]
+    let ticket_req = ws_fired["pendingHttpRequestId"]
         .as_u64()
-        .ok_or("expected HTTP on earlier timer")?;
-    let second_timer_id = find_scheduled_timer(&first_fired)
-        .map(|(id, _)| id)
-        .ok_or("expected later deadline to remain armed")?;
-    let mut first_resp = if first_fired["effects"]
-        .to_string()
-        .contains("/auth/ws-ticket")
-    {
-        json_http_ok(&json!({ "ticket": "t-recovered" }))
-    } else {
-        json_http_ok(&json!({
-            "results": [{
-                "laneId": "root",
-                "page": { "items": [], "tombstones": [], "hasMore": false, "nextWatermark": null }
-            }]
-        }))
-    };
-    first_resp["requestId"] = json!(first_req);
-    let after_first = call_stateful(&host, &mut state, "syncDeliverHttpResponse", &first_resp)?;
+        .ok_or("expected WS ticket mint HTTP on first timer")?;
+    assert!(ws_fired["effects"].to_string().contains("/auth/ws-ticket"));
+    let (rearmed_lane_timer, remaining_lane_delay) =
+        find_scheduled_timer(&ws_fired).ok_or("expected re-armed lane backoff timer")?;
+    assert_eq!(remaining_lane_delay, 1_000);
 
-    // Advance past second deadline -> remaining wakeup fires cleanly!
-    host.inner.advance_ms(60_000);
-    let second_fired = call_stateful(
+    let mut ticket_resp = json_http_ok(&json!({ "ticket": "t-recovered-2" }));
+    ticket_resp["requestId"] = json!(ticket_req);
+    let after_ticket = call_stateful(&host, &mut state, "syncDeliverHttpResponse", &ticket_resp)?;
+    assert_eq!(after_ticket["realtimeState"], "connecting");
+
+    // Advance remaining 1000ms -> re-armed lane timer MUST fire and complete the root crawl!
+    host.inner.advance_ms(remaining_lane_delay);
+    let lane_fired = call_stateful(
         &host,
         &mut state,
         "syncOnTimer",
-        &json!({ "timerId": second_timer_id }),
+        &json!({ "timerId": rearmed_lane_timer }),
     )?;
-    assert!(second_fired["pendingHttpRequestId"].is_u64() || after_first["treeReady"] == true);
-    if let Some(second_req) = second_fired["pendingHttpRequestId"].as_u64() {
-        let mut second_resp = if second_fired["effects"]
+    let crawl_retry_req = lane_fired["pendingHttpRequestId"]
+        .as_u64()
+        .ok_or("expected root lane retry HTTP on second timer")?;
+    assert!(
+        lane_fired["effects"]
             .to_string()
-            .contains("/auth/ws-ticket")
-        {
-            json_http_ok(&json!({ "ticket": "t-recovered-2" }))
-        } else {
-            json_http_ok(&json!({
-                "results": [{
-                    "laneId": "root",
-                    "page": { "items": [], "tombstones": [], "hasMore": false, "nextWatermark": null }
-                }]
-            }))
-        };
-        second_resp["requestId"] = json!(second_req);
-        let done = call_stateful(&host, &mut state, "syncDeliverHttpResponse", &second_resp)?;
-        assert_eq!(done["treeReady"], true);
-        assert_eq!(done["realtimeState"], "connecting");
-    }
+            .contains("/containers/parent-lanes/query")
+    );
+    let mut ok_crawl = json_http_ok(&json!({
+        "results": [{
+            "laneId": "root",
+            "page": { "items": [], "tombstones": [], "hasMore": false, "nextWatermark": null }
+        }]
+    }));
+    ok_crawl["requestId"] = json!(crawl_retry_req);
+    let done = call_stateful(&host, &mut state, "syncDeliverHttpResponse", &ok_crawl)?;
+    assert_eq!(done["treeReady"], true);
+    assert_eq!(done["realtimeState"], "connecting");
     Ok(())
 }

@@ -218,12 +218,15 @@ function isValidSyncStartPayload(obj: Record<string, unknown>): boolean {
       isNonEmptyString(prop(ticket, "ticket")) &&
       typeof prop(ticket, "issuedAtMs") === "number" &&
       Number.isFinite(prop(ticket, "issuedAtMs")));
+  const configUserId = prop(config, "userId");
+  const sessionUserId = prop(session, "userId");
   return (
     isNonEmptyString(prop(config, "apiOrigin")) &&
     isOptionalNonEmptyString(prop(config, "appKind")) &&
-    isNonEmptyString(prop(config, "userId")) &&
+    isNonEmptyString(configUserId) &&
     isNonEmptyString(prop(config, "deviceId")) &&
-    isNonEmptyString(prop(session, "userId")) &&
+    isNonEmptyString(sessionUserId) &&
+    sessionUserId === configUserId &&
     isNonEmptyString(prop(session, "token")) &&
     typeof prop(session, "issuedAtMs") === "number" &&
     Number.isFinite(prop(session, "issuedAtMs")) &&

@@ -64,40 +64,21 @@ export interface CreateCoLocatedRustEngineWorkerHostOptions {
     | WebAssembly.Module
     | BufferSource
     | (() => Promise<WebAssembly.Module | BufferSource>);
-  /**
-   * Synchronous blob store (or per-open factory). A static instance stays
-   * pinned to its first successfully opened `scopeKey` across `close`/`failed`
-   * until `delete` purges it via `deleteBlobs` or `clear()`; pass a factory
-   * function when serving multiple scopes on one worker host.
-   */
+  /** Synchronous blob store (or per-open factory); static stores stay pinned to their first `scopeKey` until purged. */
   readonly blobs?:
     | EngineWasmBlobStore
     | ((
         options: CoLocatedEngineOpenOptions,
       ) => Promise<EngineWasmBlobStore> | EngineWasmBlobStore);
-  /**
-   * Optional explicit 32-byte AES-256-GCM key (or per-open factory) passed to
-   * `tearleads-engine-wasm`'s `EncryptedBlobStore`. When omitted, a
-   * domain-separated 32-byte key is derived via HKDF-SHA-256 from
-   * `(openOptions.key, openOptions.scopeKey)` so plaintext attachment bytes
-   * never reach `blobs`.
-   */
+  /** Explicit 32-byte AES-256-GCM key (or factory); defaults to HKDF-SHA-256 over `(key, scopeKey)`. */
   readonly blobKey?:
     | Uint8Array
     | ((
         options: CoLocatedEngineOpenOptions,
       ) => Promise<Uint8Array> | Uint8Array);
-  /**
-   * Optional hook invoked during `delete` to purge caller-managed blob storage
-   * for `scopeKey` (host-created in-memory blob stores are cleared automatically).
-   */
+  /** Hook invoked during `delete` to purge caller-managed blob storage for `scopeKey`. */
   readonly deleteBlobs?: (scopeKey: string) => Promise<void> | void;
-  /**
-   * Device/runtime-local secret CRDT peer seed forwarded to
-   * `createEngineWasmHost`. Required for non-memory opens so Loro version
-   * vectors do not accumulate a new peer after every reload; omitting it on
-   * `"memory"` opens falls back to one random UUID per worker host instance.
-   */
+  /** Device-local CRDT peer seed (required for non-memory opens so Loro peers stay stable). */
   readonly runtimePeerSeed?: string;
   readonly nowMs?: () => number;
   readonly fillRandomBytes?: (dest: Uint8Array) => void;
@@ -457,28 +438,32 @@ class CoLocatedRustEngineWorkerHostImpl
   private runSerializedSyncCallback(
     fn: (engine: EngineWasmHost) => unknown,
   ): Promise<void> {
-    const next = this.queue.then(async () => {
-      if (this.workerState.status !== "open") {
-        return;
-      }
-      const { db, engine, openOptions, ownedBlobs, scopeKey } =
-        this.workerState;
-      try {
-        fn(engine);
-      } catch (error: unknown) {
-        if (error instanceof EngineWasmTrappedError) {
-          await this.handleEngineTrap(
-            error,
-            db,
-            openOptions,
-            ownedBlobs,
-            scopeKey,
-          );
-        } else {
-          this.syncRunner.reportError(error);
+    const next = this.queue
+      .then(async () => {
+        if (this.workerState.status !== "open") {
+          return;
         }
-      }
-    });
+        const { db, engine, openOptions, ownedBlobs, scopeKey } =
+          this.workerState;
+        try {
+          fn(engine);
+        } catch (error: unknown) {
+          if (error instanceof EngineWasmTrappedError) {
+            await this.handleEngineTrap(
+              error,
+              db,
+              openOptions,
+              ownedBlobs,
+              scopeKey,
+            );
+          } else {
+            this.syncRunner.reportError(error);
+          }
+        }
+      })
+      .catch(() => {
+        // Never poison the serialized worker queue with a rejected promise.
+      });
     this.queue = next;
     return next;
   }

@@ -226,6 +226,16 @@ describe("coLocatedRustEngineProtocol request validation", () => {
         method: "syncStart",
         session: { issuedAtMs: 1, token: 123, userId: "u1" },
       },
+      {
+        config: {
+          apiOrigin: "https://api.example.test",
+          deviceId: "dev-1",
+          userId: "u1",
+        },
+        id: 18,
+        method: "syncStart",
+        session: { issuedAtMs: 1, token: "tok", userId: "u2" },
+      },
       { containerId: "", id: 19, method: "syncNow" },
       { id: 19, method: "syncNow", parentId: 123 },
       {

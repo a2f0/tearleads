@@ -8,7 +8,7 @@ use tearleads_client::sync::reconciliation::OwedDiscoveryResumeState;
 use super::SyncError;
 use super::coordinator::SyncEngine;
 use super::coordinator_lanes::SyncLaneKind;
-use super::coordinator_types::SyncEngineLifecycle;
+use super::coordinator_types::{SyncEngineLifecycle, classify_sync_error};
 use super::document_write::random_uuid_v4;
 use super::http::{SessionContext, SyncHttpClient};
 
@@ -47,6 +47,12 @@ impl SyncEngine {
         } else {
             let _ = self.lane_refusals.remove(key);
         }
+    }
+
+    /// Marks realtime container interest for resync and records the refusal.
+    pub fn record_interest_sync_error(&mut self, err: &SyncError) {
+        self.realtime_mut().mark_interest_resync_needed();
+        self.record_lane_refusal("realtime:interest", Some(classify_sync_error(err)));
     }
 
     /// Parks a paused lane for automatic replay when pauses clear.

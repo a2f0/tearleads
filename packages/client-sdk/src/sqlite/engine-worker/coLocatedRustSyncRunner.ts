@@ -1,15 +1,18 @@
 import type {
   EngineWasmHost,
   EngineWasmHostEffect,
-  EngineWasmSyncHttpHeader,
   EngineWasmSyncStatus,
 } from "@tearleads/core/engine-wasm";
 import type {
   CoLocatedRustEngineRequest,
   CoLocatedRustEngineResultPayload,
 } from "./coLocatedRustEngineProtocol";
-
-const MAX_SYNC_HTTP_BODY_BYTES = 16 * 1024 * 1024;
+import {
+  DEFAULT_SYNC_HTTP_TIMEOUT_MS,
+  extractHeaders,
+  MAX_SYNC_HTTP_BODY_BYTES,
+  readBoundedResponseBody,
+} from "./coLocatedRustSyncHttp";
 
 export interface CoLocatedSyncWebSocketLike {
   readonly readyState: number;
@@ -35,6 +38,7 @@ export interface CoLocatedSyncNetworkOptions {
     delayMs: number,
   ) => ReturnType<typeof setTimeout>;
   readonly clearTimeoutImpl?: (id: ReturnType<typeof setTimeout>) => void;
+  readonly httpTimeoutMs?: number;
   readonly onInvalidateSlices?: (sliceKeys: ReadonlyArray<string>) => void;
   readonly onSyncStatus?: (status: EngineWasmSyncStatus) => void;
   readonly onSyncError?: (error: Error) => void;
@@ -48,98 +52,17 @@ export interface CoLocatedRustSyncRunnerHost {
 
 const WS_OPEN_STATE = 1;
 
-function extractHeaders(headers: Headers): EngineWasmSyncHttpHeader[] {
-  const out: EngineWasmSyncHttpHeader[] = [];
-  headers.forEach((value, name) => {
-    out.push({ name, value });
-  });
-  return out;
-}
-
 function defaultCreateWebSocket(url: string): CoLocatedSyncWebSocketLike {
   return new WebSocket(url);
 }
 
-async function assertDeclaredContentLength(
-  response: Response,
-  maxBytes: number,
-): Promise<void> {
-  const declaredHeader = response.headers.get("content-length");
-  if (declaredHeader === null) {
-    return;
-  }
-  const declared = Number(declaredHeader);
-  if (!Number.isFinite(declared) || declared <= maxBytes) {
-    return;
-  }
-  try {
-    await response.body?.cancel();
-  } catch {
-    // Best-effort stream cancel.
-  }
-  throw new Error(
-    `HTTP response content-length (${declared} bytes) exceeds ${maxBytes}-byte limit`,
-  );
-}
-
-async function readStreamBounded(
-  body: ReadableStream<Uint8Array>,
-  maxBytes: number,
-): Promise<Uint8Array> {
-  const reader = body.getReader();
-  const chunks: Uint8Array[] = [];
-  let totalBytes = 0;
-  try {
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) {
-        break;
-      }
-      totalBytes += value.byteLength;
-      if (totalBytes > maxBytes) {
-        await reader.cancel();
-        throw new Error(
-          `HTTP response body (${totalBytes} bytes) exceeds ${maxBytes}-byte limit`,
-        );
-      }
-      chunks.push(value);
-    }
-  } finally {
-    reader.releaseLock();
-  }
-  const combined = new Uint8Array(totalBytes);
-  let offset = 0;
-  for (const chunk of chunks) {
-    combined.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return combined;
-}
-
-async function readBoundedResponseBody(
-  response: Response,
-  maxBytes: number,
-): Promise<Uint8Array> {
-  await assertDeclaredContentLength(response, maxBytes);
-  if (response.body) {
-    return readStreamBounded(response.body, maxBytes);
-  }
-  const raw = new Uint8Array(await response.arrayBuffer());
-  if (raw.byteLength > maxBytes) {
-    throw new Error(
-      `HTTP response body (${raw.byteLength} bytes) exceeds ${maxBytes}-byte limit`,
-    );
-  }
-  return raw;
-}
-
 /**
- * Async Dedicated Worker effect driver executing [`EngineWasmHostEffect`]
+ * Async Dedicated Worker effect driver executing {@link EngineWasmHostEffect}
  * emitted by `tearleads-engine-wasm`'s step-driven `WasmSyncRuntime`.
  *
- * Uses async `fetch()` (with `AbortController`), `WebSocket`, and timers so
- * the Dedicated Worker event loop stays completely non-blocking for local
- * SQLite UI queries while network I/O is in flight.
+ * Uses async `fetch()` (with `AbortController` and bounded timeout),
+ * `WebSocket`, and timers so the Dedicated Worker event loop stays completely
+ * non-blocking for local SQLite UI queries while network I/O is in flight.
  */
 export class CoLocatedRustSyncEffectRunner {
   private readonly fetchImpl: (
@@ -154,6 +77,7 @@ export class CoLocatedRustSyncEffectRunner {
   private readonly clearTimeoutImpl: (
     id: ReturnType<typeof setTimeout>,
   ) => void;
+  private readonly httpTimeoutMs: number;
   private readonly onInvalidateSlices:
     | ((sliceKeys: ReadonlyArray<string>) => void)
     | undefined;
@@ -178,6 +102,12 @@ export class CoLocatedRustSyncEffectRunner {
       options.setTimeoutImpl ?? ((cb, ms) => setTimeout(cb, ms));
     this.clearTimeoutImpl =
       options.clearTimeoutImpl ?? ((id) => clearTimeout(id));
+    this.httpTimeoutMs =
+      typeof options.httpTimeoutMs === "number" &&
+      Number.isFinite(options.httpTimeoutMs) &&
+      options.httpTimeoutMs > 0
+        ? options.httpTimeoutMs
+        : DEFAULT_SYNC_HTTP_TIMEOUT_MS;
     this.onInvalidateSlices = options.onInvalidateSlices;
     this.onSyncStatus = options.onSyncStatus;
     this.onSyncError = options.onSyncError;
@@ -187,7 +117,13 @@ export class CoLocatedRustSyncEffectRunner {
     if (!this.onSyncError) {
       return;
     }
-    this.onSyncError(error instanceof Error ? error : new Error(String(error)));
+    try {
+      this.onSyncError(
+        error instanceof Error ? error : new Error(String(error)),
+      );
+    } catch {
+      // Host error callbacks must never throw into the worker queue.
+    }
   }
 
   abortInFlightFetches(): void {
@@ -198,13 +134,19 @@ export class CoLocatedRustSyncEffectRunner {
   }
 
   applyStatus(status: EngineWasmSyncStatus): void {
-    this.onSyncStatus?.(status);
     const currentGen = this.generation;
     for (const effect of status.effects) {
       if (this.generation !== currentGen) {
         return;
       }
       this.executeEffect(effect, currentGen);
+    }
+    if (this.onSyncStatus) {
+      try {
+        this.onSyncStatus(status);
+      } catch (error: unknown) {
+        this.reportError(error);
+      }
     }
   }
 
@@ -247,7 +189,13 @@ export class CoLocatedRustSyncEffectRunner {
         this.cancelTimer(effect.timerId);
         return;
       case "invalidateSlices":
-        this.onInvalidateSlices?.(effect.sliceKeys);
+        if (this.onInvalidateSlices) {
+          try {
+            this.onInvalidateSlices(effect.sliceKeys);
+          } catch (error: unknown) {
+            this.reportError(error);
+          }
+        }
         return;
     }
   }
@@ -270,22 +218,38 @@ export class CoLocatedRustSyncEffectRunner {
     if (effect.body !== null) {
       init.body = new Uint8Array(effect.body);
     }
-    void this.runHttpFetch(effect.requestId, effect.url, init, gen);
+    void this.runHttpFetch(effect.requestId, effect.url, init, controller, gen);
+  }
+
+  private releaseController(
+    requestId: number,
+    controller: AbortController,
+  ): void {
+    if (this.inFlightControllers.get(requestId) === controller) {
+      this.inFlightControllers.delete(requestId);
+    }
   }
 
   private async runHttpFetch(
     requestId: number,
     url: string,
     init: RequestInit,
+    controller: AbortController,
     gen: number,
   ): Promise<void> {
+    let timedOut = false;
+    const timeoutHandle = this.setTimeoutImpl(() => {
+      timedOut = true;
+      controller.abort();
+    }, this.httpTimeoutMs);
     try {
       const response = await this.fetchImpl(url, init);
       const rawBody = await readBoundedResponseBody(
         response,
         MAX_SYNC_HTTP_BODY_BYTES,
       );
-      this.inFlightControllers.delete(requestId);
+      this.clearTimeoutImpl(timeoutHandle);
+      this.releaseController(requestId, controller);
       if (this.generation !== gen) {
         return;
       }
@@ -298,12 +262,14 @@ export class CoLocatedRustSyncEffectRunner {
         }),
       );
     } catch (error: unknown) {
-      this.inFlightControllers.delete(requestId);
+      this.clearTimeoutImpl(timeoutHandle);
+      this.releaseController(requestId, controller);
       if (this.generation !== gen) {
         return;
       }
-      const message =
-        error instanceof Error && error.message.length > 0
+      const message = timedOut
+        ? `HTTP request timed out after ${this.httpTimeoutMs}ms`
+        : error instanceof Error && error.message.length > 0
           ? error.message
           : String(error);
       await this.deliverCallback(gen, (engine) =>
@@ -390,7 +356,9 @@ export class CoLocatedRustSyncEffectRunner {
     this.cancelTimer(timerId);
     const handle = this.setTimeoutImpl(
       () => {
-        this.timers.delete(timerId);
+        if (this.timers.get(timerId) === handle) {
+          this.timers.delete(timerId);
+        }
         if (this.generation !== gen) {
           return;
         }
