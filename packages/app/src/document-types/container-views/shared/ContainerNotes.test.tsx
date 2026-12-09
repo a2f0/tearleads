@@ -26,18 +26,14 @@ test("sync revision refresh keeps embedded notes mounted without flashing loadin
   );
 
   try {
-    const pending = Promise.withResolvers<{
-      rows: Array<{
-        containerId: string;
-        documentId: string;
-        documentKind: string;
-        localId: string;
-        syncState: typeof syncedContainerDocumentObjectSyncState;
-        title: string;
-        updatedAt: null;
-      }>;
-      totalCount: number;
-    }>();
+    const pending =
+      Promise.withResolvers<
+        Awaited<
+          ReturnType<
+            ContainerDocumentQueries["listContainerDocumentSidebarWindow"]
+          >
+        >
+      >();
     let calls = 0;
     const queries = {
       listContainerDocumentSidebarWindow: () => {

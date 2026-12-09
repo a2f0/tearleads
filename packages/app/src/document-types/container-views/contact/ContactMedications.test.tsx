@@ -154,18 +154,14 @@ test("a page emptied by removed records keeps its way back", async () => {
 });
 
 test("sync revision refresh keeps medications mounted without flashing loading", async () => {
-  const pending = Promise.withResolvers<{
-    rows: Array<{
-      containerId: string;
-      documentId: string;
-      documentKind: string;
-      localId: string;
-      syncState: typeof syncedContainerDocumentObjectSyncState;
-      title: string;
-      updatedAt: null;
-    }>;
-    totalCount: number;
-  }>();
+  const pending =
+    Promise.withResolvers<
+      Awaited<
+        ReturnType<
+          ContainerDocumentQueries["listContainerDocumentSidebarWindow"]
+        >
+      >
+    >();
   let calls = 0;
   const queries = {
     listContainerDocumentSidebarWindow: () => {

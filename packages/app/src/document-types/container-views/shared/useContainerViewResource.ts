@@ -18,6 +18,7 @@ export function useContainerViewResource<T>(
   const [state, setState] = useState<ContainerViewResource<T>>({
     status: "loading",
     request: load,
+    identity,
   });
   useEffect(() => {
     let active = true;
