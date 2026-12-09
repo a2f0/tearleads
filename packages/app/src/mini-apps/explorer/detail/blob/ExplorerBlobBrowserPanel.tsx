@@ -62,6 +62,7 @@ function BlobBrowserBrowseScreen(params: {
   online: boolean;
   organizationNamesById?: ReadonlyMap<string, string> | undefined;
   openDocumentInfoRoute: (localId: string, containerId: string) => void;
+  previewRefreshTrigger?: unknown;
   selectDocumentProjection: (documentId: string, containerId: string) => void;
 }) {
   const { data } = params;
@@ -106,6 +107,7 @@ function BlobBrowserBrowseScreen(params: {
             downloadMessage={downloadMessage}
             onDownload={downloadBlob}
             openDocumentInfoRoute={params.openDocumentInfoRoute}
+            previewRefreshTrigger={params.previewRefreshTrigger}
             selectDocumentProjection={params.selectDocumentProjection}
           />
         </div>
@@ -203,6 +205,7 @@ export function ExplorerBlobBrowserPanel(
           online={params.online}
           openDocumentInfoRoute={params.openDocumentInfoRoute}
           organizationNamesById={params.organizationNamesById}
+          previewRefreshTrigger={params.loadBlobInfo}
           selectDocumentProjection={params.selectDocumentProjection}
         />
       )}

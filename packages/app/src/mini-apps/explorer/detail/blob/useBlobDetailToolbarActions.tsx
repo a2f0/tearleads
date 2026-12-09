@@ -1,6 +1,6 @@
 import type { BlobInfo } from "@tearleads/client-sdk";
 import { useWindowTitleBarAction } from "@tearleads/windowing";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowsOutIcon,
   DownloadSimpleIcon,
@@ -13,6 +13,12 @@ import { EXPLORER_LABELS } from "../../labels";
 // entry point (priority 50 — the toolbar orders highest priority first).
 const BLOB_OPEN_ACTION_PRIORITY = 150;
 const BLOB_DOWNLOAD_ACTION_PRIORITY = 140;
+
+// Module-level icon elements: the title-bar registry compares registered
+// actions structurally (Object.is per field), so stable icon elements keep
+// unchanged actions from re-registering when the selected blob refreshes.
+const BLOB_OPEN_ICON = <ArrowsOutIcon aria-hidden size={18} />;
+const BLOB_DOWNLOAD_ICON = <DownloadSimpleIcon aria-hidden size={18} />;
 
 /**
  * The blob detail screen's chrome: Open and Download, registered on the window
@@ -30,6 +36,11 @@ export function useBlobDetailToolbarActions(params: {
   preview: BlobPreviewState;
 }) {
   const { blob, onDownload } = params;
+  const hasBlob = blob !== null;
+  const blobRef = useRef(blob);
+  useLayoutEffect(() => {
+    blobRef.current = blob;
+  }, [blob]);
   const previewUrl =
     params.preview.status === "ready" ? params.preview.url : null;
   const isImage = getMediaPreviewKind(blob?.mimeType) === "image";
@@ -53,41 +64,42 @@ export function useBlobDetailToolbarActions(params: {
   }, [isImage, previewUrl]);
 
   const handleDownload = useCallback(() => {
-    if (blob) {
-      onDownload(blob);
+    const currentBlob = blobRef.current;
+    if (currentBlob) {
+      onDownload(currentBlob);
     }
-  }, [blob, onDownload]);
+  }, [onDownload]);
 
   const openAction = useMemo(
     () =>
-      blob
+      hasBlob
         ? {
             // Nothing to open until the preview has produced a URL: a blob whose
             // bytes are not on this device, or one too large to preview inline.
             disabled: previewUrl === null,
-            icon: <ArrowsOutIcon aria-hidden size={18} />,
+            icon: BLOB_OPEN_ICON,
             id: "explorer-blob-open",
             label: EXPLORER_LABELS.blobBrowserOpenBlobAction,
             onClick: handleOpen,
             priority: BLOB_OPEN_ACTION_PRIORITY,
           }
         : null,
-    [blob, handleOpen, previewUrl],
+    [handleOpen, hasBlob, previewUrl],
   );
   // Download reads the stored bytes directly, so it stays available even when
   // there is no preview to open.
   const downloadAction = useMemo(
     () =>
-      blob
+      hasBlob
         ? {
-            icon: <DownloadSimpleIcon aria-hidden size={18} />,
+            icon: BLOB_DOWNLOAD_ICON,
             id: "explorer-blob-download",
             label: EXPLORER_LABELS.blobBrowserDownloadAction,
             onClick: handleDownload,
             priority: BLOB_DOWNLOAD_ACTION_PRIORITY,
           }
         : null,
-    [blob, handleDownload],
+    [handleDownload, hasBlob],
   );
 
   useWindowTitleBarAction(openAction);

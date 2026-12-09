@@ -50,6 +50,8 @@ export function useBlobBrowserContextMenu(params: {
   const { closeContextMenu, contextMenu, openContextMenu } =
     useContextMenuState<BlobInfo>({ onOpen: clearDownloadMessage });
 
+  const selectedBlobKey = selectedBlob?.key ?? null;
+
   // A stale download message must not linger once the user moves on, so clear
   // it when the search query or the selected blob changes. Bumping the request
   // id also invalidates any in-flight download so its late result cannot
@@ -57,7 +59,7 @@ export function useBlobBrowserContextMenu(params: {
   useEffect(() => {
     clearDownloadMessage();
     downloadRequestRef.current += 1;
-  }, [query, selectedBlob, clearDownloadMessage]);
+  }, [query, selectedBlobKey, clearDownloadMessage]);
 
   const downloadBlob = useCallback(
     (blob: BlobInfo) => {
