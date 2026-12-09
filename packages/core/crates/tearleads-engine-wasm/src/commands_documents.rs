@@ -19,6 +19,8 @@ use tearleads_client::repos::history::{
 };
 use tearleads_client::repos::run_in_savepoint;
 use tearleads_client::repos::search::search_documents_hybrid;
+use tearleads_core::hash::sha256_bytes;
+use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
 use tearleads_engine::crdt::document_shape::{
     DocumentAttachment, DocumentRowAttribution, RawFieldValue, add_document_attachments,
     initialize_document_kind, list_document_attachments, list_document_rows, read_document_kind,
@@ -39,30 +41,84 @@ use zeroize::Zeroize as _;
 use crate::commands::{opt_str, req_str};
 use crate::host_bridge::{EngineHostCallbacks, HostRng, HostStoragePort, format_epoch_ms_iso};
 
+fn derive_or_init_peer_id<H: EngineHostCallbacks>(
+    rng: &mut HostRng<'_, H>,
+    local_id: &str,
+    existing: Option<&DocumentRecord>,
+) -> Result<(u64, String), (&'static str, String)> {
+    if let Some(salt_b64) = existing.and_then(|rec| rec.peer_salt.as_deref())
+        && !salt_b64.is_empty()
+    {
+        let mut seed_input =
+            decode_canonical_base64(salt_b64).unwrap_or_else(|| salt_b64.as_bytes().to_vec());
+        seed_input.extend_from_slice(local_id.as_bytes());
+        let mut digest = sha256_bytes(&seed_input);
+        seed_input.zeroize();
+        let peer_id = derive_peer_id(&digest);
+        digest.zeroize();
+        return Ok((peer_id, salt_b64.to_owned()));
+    }
+
+    let mut raw_salt = [0_u8; 32];
+    let fill_res = rng.fill_bytes(&mut raw_salt);
+    let salt_b64 = encode_canonical_base64(&raw_salt);
+    let mut seed_input = Vec::with_capacity(raw_salt.len() + local_id.len());
+    seed_input.extend_from_slice(&raw_salt);
+    seed_input.extend_from_slice(local_id.as_bytes());
+    raw_salt.zeroize();
+    let mut digest = sha256_bytes(&seed_input);
+    seed_input.zeroize();
+    let peer_id = derive_peer_id(&digest);
+    digest.zeroize();
+    fill_res.map_err(|e| ("rng_error", e.to_string()))?;
+    Ok((peer_id, salt_b64))
+}
+
 fn load_or_init_document<H: EngineHostCallbacks>(
     storage: &mut HostStoragePort<'_, H>,
     rng: &mut HostRng<'_, H>,
     local_id: &str,
     document_kind: &str,
     existing: Option<&DocumentRecord>,
-) -> Result<(LoroDoc, Option<String>), (&'static str, String)> {
-    let mut peer_seed = [0_u8; 32];
-    let fill_res = rng.fill_bytes(&mut peer_seed);
-    let peer_id = derive_peer_id(&peer_seed);
-    peer_seed.zeroize();
-    fill_res.map_err(|e| ("rng_error", e.to_string()))?;
+) -> Result<(LoroDoc, Option<String>, String), (&'static str, String)> {
+    let (peer_id, peer_salt) = derive_or_init_peer_id(rng, local_id, existing)?;
 
     if existing.is_some() {
         let rec = reconstruct_document_from_storage(storage, "documents", local_id, peer_id)
             .map_err(|e| ("crdt_error", e.to_string()))?;
         let before = encode_encoded_version_vector(&rec.doc.oplog_vv());
-        Ok((rec.doc, Some(before)))
+        Ok((rec.doc, Some(before), peer_salt))
     } else {
         let fresh =
             create_document_with_peer_id(peer_id).map_err(|e| ("crdt_error", e.to_string()))?;
         initialize_document_kind(&fresh, document_kind)
             .map_err(|e| ("crdt_error", e.to_string()))?;
-        Ok((fresh, None))
+        Ok((fresh, None, peer_salt))
+    }
+}
+
+fn build_queued_history_update(
+    local_id: &str,
+    update_id: &str,
+    update_b64: String,
+    start_vv_b64: Option<String>,
+    end_vv_b64: String,
+    now_iso: String,
+) -> DocumentHistoryUpdate {
+    DocumentHistoryUpdate {
+        id: format!("local:{update_id}"),
+        app_kind: "documents".to_owned(),
+        local_id: local_id.to_owned(),
+        update_data: update_b64,
+        created_at: now_iso,
+        state: HistoryUpdateState::QueuedLocal {
+            update_id: update_id.to_owned(),
+            partial: Some(PartialVersionRange {
+                start_version_vector: start_vv_b64.unwrap_or_default(),
+                end_version_vector: end_vv_b64,
+            }),
+            rekey_count: 0,
+        },
     }
 }
 
@@ -93,7 +149,7 @@ pub(crate) fn cmd_save_document<H: EngineHostCallbacks>(
         ));
     }
 
-    let (doc, start_vv_b64) = load_or_init_document(
+    let (doc, start_vv_b64, peer_salt) = load_or_init_document(
         &mut storage,
         &mut rng,
         local_id,
@@ -113,29 +169,28 @@ pub(crate) fn cmd_save_document<H: EngineHostCallbacks>(
         .map_err(|e| ("repo_error", e.to_string()))?;
     let effective_primary = container_id.or_else(|| existing_links.first().map(String::as_str));
 
-    let doc_record = build_doc_record(local_id, params, existing.as_ref(), &end_vv_b64, &now_iso);
+    let doc_record = build_doc_record(
+        local_id,
+        params,
+        existing.as_ref(),
+        &peer_salt,
+        &end_vv_b64,
+        &now_iso,
+    );
     let attachments_meta = parse_attachment_projections(local_id, params, &now_iso)?;
+
+    let history_update = build_queued_history_update(
+        local_id,
+        &update_id,
+        update_b64,
+        start_vv_b64,
+        end_vv_b64,
+        now_iso.clone(),
+    );
 
     let summary = run_in_savepoint(&mut storage, "engine_wasm_save_doc", |tx| {
         let _ = upsert_document(tx, &doc_record)?;
-        append_history_updates(
-            tx,
-            &[DocumentHistoryUpdate {
-                id: format!("local:{update_id}"),
-                app_kind: "documents".to_owned(),
-                local_id: local_id.to_owned(),
-                update_data: update_b64.clone(),
-                created_at: now_iso.clone(),
-                state: HistoryUpdateState::QueuedLocal {
-                    update_id: update_id.clone(),
-                    partial: Some(PartialVersionRange {
-                        start_version_vector: start_vv_b64.clone().unwrap_or_default(),
-                        end_version_vector: end_vv_b64.clone(),
-                    }),
-                    rekey_count: 0,
-                },
-            }],
-        )?;
+        append_history_updates(tx, std::slice::from_ref(&history_update))?;
         let mat = materialize_document_projections(
             tx,
             &doc,
@@ -180,6 +235,7 @@ fn build_doc_record(
     local_id: &str,
     params: &Value,
     existing: Option<&DocumentRecord>,
+    peer_salt: &str,
     end_vv: &str,
     now_iso: &str,
 ) -> DocumentRecord {
@@ -187,6 +243,9 @@ fn build_doc_record(
         let mut next = prev.clone();
         if next.document_id.is_none() {
             next.document_id = opt_str(params, "documentId").map(str::to_owned);
+        }
+        if next.peer_salt.is_none() {
+            next.peer_salt = Some(peer_salt.to_owned());
         }
         end_vv.clone_into(&mut next.snapshot_end_version);
         now_iso.clone_into(&mut next.updated_at);
@@ -204,7 +263,7 @@ fn build_doc_record(
         last_commit_lsn: None,
         pending_base_version: None,
         pull_continuation: None,
-        peer_salt: None,
+        peer_salt: Some(peer_salt.to_owned()),
         committed_version: None,
         recovery_generation: 0,
         recovery_document_id: None,

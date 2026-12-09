@@ -16,6 +16,7 @@ const ENGINE_WASM_PATH = resolve(
 
 function createBunSqliteAdapter(db: Database): EngineWasmSqliteDatabase {
   let lastChanges = 0;
+  let totalChanges = 0;
   return {
     exec(sql, options) {
       const stmt = db.query(sql);
@@ -36,10 +37,11 @@ function createBunSqliteAdapter(db: Database): EngineWasmSqliteDatabase {
       } else {
         const res = stmt.run(...rawBindings);
         lastChanges = Number(res.changes);
+        totalChanges += lastChanges;
       }
     },
-    changes() {
-      return lastChanges;
+    changes(total) {
+      return total ? totalChanges : lastChanges;
     },
   };
 }
@@ -287,8 +289,9 @@ describe("tearleads-engine-wasm (co-located worker WASM runtime)", () => {
     const db = new Database(":memory:", { safeIntegers: true });
     try {
       let staleChanges = 7;
+      let totalChanges = 7;
       const adapter: EngineWasmSqliteDatabase = {
-        changes: () => staleChanges,
+        changes: (total) => (total ? totalChanges : staleChanges),
         exec(sql, options) {
           const stmt = db.query(sql);
           const binds = (options?.bind ?? []) as ReadonlyArray<
@@ -303,6 +306,7 @@ describe("tearleads-engine-wasm (co-located worker WASM runtime)", () => {
           } else {
             const res = stmt.run(...binds);
             staleChanges = Number(res.changes);
+            totalChanges += staleChanges;
           }
         },
       };
@@ -335,10 +339,17 @@ describe("tearleads-engine-wasm (co-located worker WASM runtime)", () => {
         ]).rowsAffected,
       ).toBe(1);
 
-      // Even when db.changes(false) holds the previous DML count (1), SELECT and PRAGMA report rowsAffected = 0.
+      // Even when db.changes(false) holds the previous DML count (1), SELECT, WITH ... SELECT,
+      // SAVEPOINT/RELEASE, and PRAGMA report rowsAffected = 0 via changes(true) delta.
       const selected = exec("SELECT id, f, big FROM nums ORDER BY id ASC");
       expect(selected.ok).toBe(true);
       expect(selected.rowsAffected).toBe(0);
+      expect(
+        exec("WITH cte AS (SELECT id FROM nums) SELECT id FROM cte")
+          .rowsAffected,
+      ).toBe(0);
+      expect(exec("SAVEPOINT sp_test").rowsAffected).toBe(0);
+      expect(exec("RELEASE SAVEPOINT sp_test").rowsAffected).toBe(0);
       expect(exec("PRAGMA user_version").rowsAffected).toBe(0);
       expect(selected.rows).toEqual([
         [

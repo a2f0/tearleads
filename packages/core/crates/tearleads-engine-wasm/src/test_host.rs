@@ -1,0 +1,183 @@
+use std::cell::{Cell, RefCell};
+use std::collections::BTreeMap;
+
+use serde_json::{Value, json};
+use tearleads_client::ports::{PortError, SqlQuery, StoragePort};
+use tearleads_core::keying::base64::{decode_canonical_base64, encode_canonical_base64};
+use tearleads_sqlite::NativeSqliteConnection;
+
+use crate::commands::dispatch_engine_command;
+use crate::host_bridge::EngineHostCallbacks;
+use crate::sql_codec::{decode_sql_value, encode_sql_value};
+
+pub(crate) struct NativeCallbackHost {
+    pub(crate) db: RefCell<NativeSqliteConnection>,
+    pub(crate) blobs: RefCell<BTreeMap<String, Vec<u8>>>,
+    now_ms: Cell<u64>,
+    rng_counter: Cell<u64>,
+}
+
+impl NativeCallbackHost {
+    pub(crate) fn open_memory() -> Result<Self, Box<dyn std::error::Error>> {
+        let conn = NativeSqliteConnection::open_memory()?;
+        Ok(Self {
+            db: RefCell::new(conn),
+            blobs: RefCell::new(BTreeMap::new()),
+            now_ms: Cell::new(1_775_044_800_000),
+            rng_counter: Cell::new(1),
+        })
+    }
+}
+
+impl EngineHostCallbacks for NativeCallbackHost {
+    fn sql_exec(&self, request_json: &[u8]) -> Vec<u8> {
+        let Ok(Value::Object(obj)) = serde_json::from_slice::<Value>(request_json) else {
+            return json!({"ok": false, "kind": "invalid_input", "message": "bad json"})
+                .to_string()
+                .into_bytes();
+        };
+        let sql = obj
+            .get("sql")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_owned();
+        let raw_binds = obj
+            .get("bindings")
+            .and_then(Value::as_array)
+            .map_or(&[][..], Vec::as_slice);
+        let mut bindings = Vec::with_capacity(raw_binds.len());
+        for b in raw_binds {
+            match decode_sql_value(b) {
+                Ok(v) => bindings.push(v),
+                Err(e) => {
+                    return json!({"ok": false, "kind": "invalid_input", "message": e.to_string()})
+                        .to_string()
+                        .into_bytes();
+                }
+            }
+        }
+        let res = self.db.borrow_mut().exec(&SqlQuery { sql, bindings });
+        match res {
+            Ok(out) => {
+                let columns: Vec<String> = out
+                    .rows
+                    .first()
+                    .map(|r| r.columns.keys().cloned().collect())
+                    .unwrap_or_default();
+                let mut rows = Vec::with_capacity(out.rows.len());
+                for r in &out.rows {
+                    let vals: Vec<Value> = columns
+                        .iter()
+                        .map(|c| {
+                            r.columns
+                                .get(c)
+                                .and_then(|v| encode_sql_value(v).ok())
+                                .unwrap_or(Value::Null)
+                        })
+                        .collect();
+                    rows.push(Value::Array(vals));
+                }
+                json!({
+                    "ok": true,
+                    "columns": columns,
+                    "rows": rows,
+                    "rowsAffected": out.rows_affected,
+                })
+                .to_string()
+                .into_bytes()
+            }
+            Err(err) => {
+                let kind = match err {
+                    PortError::Busy(_) => "busy",
+                    PortError::Unavailable(_) => "unavailable",
+                    PortError::InvalidInput(_) => "invalid_input",
+                    PortError::CryptoFailed(_) => "crypto_failed",
+                    PortError::Io(_) => "io",
+                };
+                json!({"ok": false, "kind": kind, "message": err.to_string()})
+                    .to_string()
+                    .into_bytes()
+            }
+        }
+    }
+
+    fn blob_op(&self, request_json: &[u8]) -> Vec<u8> {
+        let Ok(Value::Object(obj)) = serde_json::from_slice::<Value>(request_json) else {
+            return json!({"ok": false, "message": "bad blob json"})
+                .to_string()
+                .into_bytes();
+        };
+        let op = obj.get("op").and_then(Value::as_str).unwrap_or("");
+        let key = obj.get("key").and_then(Value::as_str).unwrap_or("");
+        match op {
+            "read" => {
+                let data = self
+                    .blobs
+                    .borrow()
+                    .get(key)
+                    .map_or(Value::Null, |b| Value::String(encode_canonical_base64(b)));
+                json!({"ok": true, "data": data}).to_string().into_bytes()
+            }
+            "write" => {
+                let b64 = obj.get("data").and_then(Value::as_str).unwrap_or("");
+                match decode_canonical_base64(b64) {
+                    Some(bytes) => {
+                        self.blobs.borrow_mut().insert(key.to_owned(), bytes);
+                        json!({"ok": true}).to_string().into_bytes()
+                    }
+                    None => json!({"ok": false, "message": "bad base64"})
+                        .to_string()
+                        .into_bytes(),
+                }
+            }
+            "delete" => {
+                let _ = self.blobs.borrow_mut().remove(key);
+                json!({"ok": true}).to_string().into_bytes()
+            }
+            _ => json!({"ok": false, "message": "unknown blob op"})
+                .to_string()
+                .into_bytes(),
+        }
+    }
+
+    fn now_ms(&self) -> u64 {
+        self.now_ms.get()
+    }
+
+    fn fill_random(&self, dst: &mut [u8]) -> Result<(), PortError> {
+        for slot in dst.iter_mut() {
+            let next = self
+                .rng_counter
+                .get()
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1);
+            self.rng_counter.set(next);
+            *slot = u8::try_from((next >> 33) & 0xFF).unwrap_or(0);
+        }
+        Ok(())
+    }
+}
+
+pub(crate) fn call_cmd_raw(host: &NativeCallbackHost, method: &str, params: &Value) -> Value {
+    let req = serde_json::to_vec(&json!({ "method": method, "params": params }))
+        .unwrap_or_else(|_| b"{}".to_vec());
+    let resp_bytes = dispatch_engine_command(host, &req);
+    serde_json::from_slice(&resp_bytes).unwrap_or(Value::Null)
+}
+
+pub(crate) fn call_cmd(
+    host: &NativeCallbackHost,
+    method: &str,
+    params: &Value,
+) -> Result<Value, String> {
+    let resp = call_cmd_raw(host, method, params);
+    if resp.get("ok").and_then(Value::as_bool) == Some(true) {
+        Ok(resp.get("result").cloned().unwrap_or(Value::Null))
+    } else {
+        Err(resp
+            .get("message")
+            .and_then(Value::as_str)
+            .unwrap_or("command failed")
+            .to_owned())
+    }
+}

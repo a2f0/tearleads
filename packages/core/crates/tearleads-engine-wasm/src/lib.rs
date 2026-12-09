@@ -19,6 +19,8 @@ mod sql_codec;
 mod wasm_abi;
 
 #[cfg(test)]
+mod test_host;
+#[cfg(test)]
 mod tests;
 
 pub use commands::dispatch_engine_command;

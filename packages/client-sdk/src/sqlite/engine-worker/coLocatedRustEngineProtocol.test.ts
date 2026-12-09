@@ -111,6 +111,26 @@ describe("coLocatedRustEngineProtocol request validation", () => {
       { id: 7, method: "listContainers", organizationId: "" },
       { id: 7, method: "listContainers", organizationId: 42 },
       { id: 8, method: "restoreBackup", options: [] },
+      {
+        id: 9,
+        method: "saveDocument",
+        params: { fields: "bad", localId: "d1" },
+      },
+      {
+        id: 9,
+        method: "saveDocument",
+        params: { localId: "d1", rows: [{ fields: {}, id: "" }] },
+      },
+      {
+        id: 9,
+        method: "saveDocument",
+        params: {
+          attachments: [
+            { byteLength: -1, contentSha256: "a", name: "n", slotId: "s" },
+          ],
+          localId: "d1",
+        },
+      },
     ];
     for (const sample of invalidSamples) {
       expect(isCoLocatedRustEngineRequest(sample)).toBe(false);

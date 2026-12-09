@@ -157,10 +157,16 @@ export type CoLocatedRustEngineWorkerState =
       readonly status: "open";
       readonly db: CoLocatedSqliteDatabase;
       readonly engine: EngineWasmHost;
+      readonly openOptions: CoLocatedEngineOpenOptions;
       readonly ownedBlobs: ClearableEngineBlobStore | null;
       readonly scopeKey: string;
     }
-  | { readonly status: "failed"; readonly reason: string }
+  | {
+      readonly status: "failed";
+      readonly openOptions: CoLocatedEngineOpenOptions;
+      readonly reason: string;
+      readonly scopeKey: string;
+    }
   | { readonly status: "disposed" };
 
 export type CoLocatedRustEngineWorkerEvent =
@@ -168,10 +174,16 @@ export type CoLocatedRustEngineWorkerEvent =
       readonly type: "OPENED";
       readonly db: CoLocatedSqliteDatabase;
       readonly engine: EngineWasmHost;
+      readonly openOptions: CoLocatedEngineOpenOptions;
       readonly ownedBlobs: ClearableEngineBlobStore | null;
       readonly scopeKey: string;
     }
-  | { readonly type: "ENGINE_FAILED"; readonly reason: string }
+  | {
+      readonly type: "ENGINE_FAILED";
+      readonly openOptions: CoLocatedEngineOpenOptions;
+      readonly reason: string;
+      readonly scopeKey: string;
+    }
   | { readonly type: "CLOSED" }
   | { readonly type: "DISPOSED" };
 
@@ -193,12 +205,18 @@ export function transitionCoLocatedRustEngineWorkerState(
       return {
         db: event.db,
         engine: event.engine,
+        openOptions: event.openOptions,
         ownedBlobs: event.ownedBlobs,
         scopeKey: event.scopeKey,
         status: "open",
       };
     case "ENGINE_FAILED":
-      return { reason: event.reason, status: "failed" };
+      return {
+        openOptions: event.openOptions,
+        reason: event.reason,
+        scopeKey: event.scopeKey,
+        status: "failed",
+      };
     case "CLOSED":
       return { status: "closed" };
     case "DISPOSED":
@@ -320,6 +338,29 @@ function isValidContainerParams(value: unknown): boolean {
   );
 }
 
+function isValidSaveDocRow(row: unknown): boolean {
+  return (
+    isPlainRecord(row) &&
+    isNonEmptyString(prop(row, "id")) &&
+    isPlainRecord(prop(row, "fields"))
+  );
+}
+
+function isValidSaveDocAttachment(att: unknown): boolean {
+  if (!isPlainRecord(att)) {
+    return false;
+  }
+  const byteLength = prop(att, "byteLength");
+  return (
+    isNonEmptyString(prop(att, "slotId")) &&
+    isNonEmptyString(prop(att, "name")) &&
+    isNonEmptyString(prop(att, "contentSha256")) &&
+    typeof byteLength === "number" &&
+    Number.isInteger(byteLength) &&
+    byteLength >= 0
+  );
+}
+
 function isValidSaveDocParams(value: unknown): boolean {
   if (!isPlainRecord(value) || !isNonEmptyString(prop(value, "localId"))) {
     return false;
@@ -328,6 +369,25 @@ function isValidSaveDocParams(value: unknown): boolean {
   if (
     text !== undefined &&
     (typeof text !== "string" || text.length > MAX_SAVE_DOC_TEXT_CHARS)
+  ) {
+    return false;
+  }
+  const fields = prop(value, "fields");
+  if (fields !== undefined && !isPlainRecord(fields)) {
+    return false;
+  }
+  const rows = prop(value, "rows");
+  if (
+    rows !== undefined &&
+    (!Array.isArray(rows) || !rows.every(isValidSaveDocRow))
+  ) {
+    return false;
+  }
+  const attachments = prop(value, "attachments");
+  if (
+    attachments !== undefined &&
+    (!Array.isArray(attachments) ||
+      !attachments.every(isValidSaveDocAttachment))
   ) {
     return false;
   }

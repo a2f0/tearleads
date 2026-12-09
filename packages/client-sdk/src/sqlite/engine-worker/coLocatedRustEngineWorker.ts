@@ -301,7 +301,7 @@ class CoLocatedRustEngineWorkerHostImpl
         this.workerState,
         { type: "CLOSED" },
       );
-      await this.options.backend.close(previous.db);
+      await this.closeDbBestEffort(previous.db);
       if (this.isStaleOrDisposed(generation)) {
         throw new Error("Co-located Rust engine worker has been disposed.");
       }
@@ -341,6 +341,7 @@ class CoLocatedRustEngineWorkerHostImpl
         {
           db,
           engine,
+          openOptions,
           ownedBlobs,
           scopeKey: openOptions.scopeKey,
           type: "OPENED",
@@ -361,13 +362,24 @@ class CoLocatedRustEngineWorkerHostImpl
     }
   }
 
+  private async deleteFailedDatabase(
+    openOptions: CoLocatedEngineOpenOptions,
+  ): Promise<void> {
+    let db: CoLocatedSqliteDatabase | null = null;
+    try {
+      db = await this.options.backend.open(openOptions);
+    } catch {
+      // Fall back to deleting without an open handle if reopen fails.
+    }
+    await this.options.backend.delete(db);
+  }
+
   private async teardown(
     mode: "close" | "delete",
   ): Promise<CoLocatedRustEngineResultPayload> {
     this.openGeneration += 1;
-    const previous =
-      this.workerState.status === "open" ? this.workerState : null;
-    if (previous) {
+    const previous = this.workerState;
+    if (previous.status === "open") {
       previous.engine.dispose();
       previous.ownedBlobs?.clear();
     }
@@ -376,13 +388,26 @@ class CoLocatedRustEngineWorkerHostImpl
       { type: "CLOSED" },
     );
     if (mode === "delete") {
-      await this.options.backend.delete(previous?.db ?? null);
-      if (previous && this.options.deleteBlobs) {
-        await this.options.deleteBlobs(previous.scopeKey);
+      if (previous.status === "open") {
+        await this.options.backend.delete(previous.db);
+      } else if (previous.status === "failed") {
+        await this.deleteFailedDatabase(previous.openOptions);
+      } else {
+        await this.options.backend.delete(null);
+      }
+      if (previous.status === "open" || previous.status === "failed") {
+        if (this.options.deleteBlobs) {
+          await this.options.deleteBlobs(previous.scopeKey);
+        }
+        if (this.staticBlobsScopeKey === previous.scopeKey) {
+          this.staticBlobsScopeKey = null;
+        }
       }
       return { kind: "deleted" };
     }
-    await this.options.backend.close(previous?.db ?? null);
+    await this.options.backend.close(
+      previous.status === "open" ? previous.db : null,
+    );
     return { kind: "closed" };
   }
 
@@ -412,7 +437,7 @@ class CoLocatedRustEngineWorkerHostImpl
         `Co-located Rust engine worker is not open (status: ${this.workerState.status}).`,
       );
     }
-    const { db, engine, ownedBlobs } = this.workerState;
+    const { db, engine, openOptions, ownedBlobs, scopeKey } = this.workerState;
     try {
       return dispatchRustEngineCommand(engine, request);
     } catch (error: unknown) {
@@ -421,7 +446,12 @@ class CoLocatedRustEngineWorkerHostImpl
         ownedBlobs?.clear();
         this.workerState = transitionCoLocatedRustEngineWorkerState(
           this.workerState,
-          { reason: describeError(error), type: "ENGINE_FAILED" },
+          {
+            openOptions,
+            reason: describeError(error),
+            scopeKey,
+            type: "ENGINE_FAILED",
+          },
         );
         await this.closeDbBestEffort(db);
       }
