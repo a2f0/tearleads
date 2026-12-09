@@ -3,16 +3,22 @@
 //! zero `wasm-bindgen` glue. Compiled only on `target_arch = "wasm32"` via
 //! `lib.rs`.
 
+use core::cell::RefCell;
 use core::ptr;
 use core::sync::atomic::{AtomicUsize, Ordering};
 
 use tearleads_client::ports::PortError;
 use zeroize::Zeroize as _;
 
-use crate::commands::dispatch_engine_command;
+use crate::commands::dispatch_engine_command_with_state;
 use crate::host_bridge::EngineHostCallbacks;
+use crate::session_state::WasmEngineState;
 
 static LAST_RESULT_LEN: AtomicUsize = AtomicUsize::new(0);
+
+thread_local! {
+    static ENGINE_STATE: RefCell<WasmEngineState> = RefCell::new(WasmEngineState::new());
+}
 
 #[allow(unsafe_code)]
 #[link(wasm_import_module = "tearleads_host")]
@@ -163,7 +169,10 @@ pub unsafe extern "C" fn tearleads_engine_call(req_ptr: *mut u8, req_len: usize)
         boxed.into_vec()
     };
 
-    let response = dispatch_engine_command(&WasmWorkerHost, &request_bytes);
+    let response = ENGINE_STATE.with(|cell| {
+        let mut state = cell.borrow_mut();
+        dispatch_engine_command_with_state(&WasmWorkerHost, &mut state, &request_bytes)
+    });
     request_bytes.zeroize();
     if response.is_empty() {
         LAST_RESULT_LEN.store(0, Ordering::Relaxed);

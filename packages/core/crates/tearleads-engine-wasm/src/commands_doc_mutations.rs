@@ -20,8 +20,8 @@ use tearleads_engine::sync::hex_lower;
 use zeroize::Zeroize as _;
 
 use crate::commands::{opt_str, req_str};
-use crate::commands_backup::open_encrypted_blob_store;
 use crate::host_bridge::EngineHostCallbacks;
+use crate::session_state::WasmEngineState;
 
 pub(crate) fn build_queued_history_update(
     local_id: &str,
@@ -114,7 +114,12 @@ pub(crate) fn apply_document_mutations(
             let opt = match v {
                 Value::Null => None,
                 Value::String(s) => Some(s.clone()),
-                other => Some(other.to_string()),
+                _ => {
+                    return Err((
+                        "invalid_params",
+                        format!("document field '{k}' must be a string or null"),
+                    ));
+                }
             };
             fields.insert(k.clone(), opt);
         }
@@ -193,13 +198,14 @@ pub(crate) fn parse_attachment_projections(
 /// record mismatched `byteLength` or `contentSha256` metadata.
 pub(crate) fn verify_attachment_blobs<H: EngineHostCallbacks>(
     host: &H,
+    state: &WasmEngineState,
     params: &Value,
     projections: &[AttachmentBlobProjectionRecord],
 ) -> Result<(), (&'static str, String)> {
     if projections.is_empty() {
         return Ok(());
     }
-    let mut blobs = open_encrypted_blob_store(host, params)?;
+    let mut blobs = state.open_encrypted_blob_store(host, params)?;
     for att in projections {
         let Some(mut plain) = blobs
             .read_blob(&att.storage_key)

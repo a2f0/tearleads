@@ -64,6 +64,7 @@ export function resolveBlobEncryptionConfig(
 }
 
 const MAX_ENGINE_WASM_PAYLOAD_BYTES = 256 * 1024 * 1024;
+const MAX_SYNC_HTTP_BODY_BYTES = 16 * 1024 * 1024;
 // Sized to fit a max 256 MiB base64 archive (~342 MiB) plus envelope metadata
 // while still bounding arbitrary JSON command payloads such as saveDocument.
 export const MAX_ENGINE_WASM_REQUEST_JSON_BYTES = 360 * 1024 * 1024;
@@ -74,6 +75,42 @@ export function assertBoundedPayload(bytes: Uint8Array, label: string): void {
       `[invalid_params] ${label} (${bytes.byteLength} bytes) exceeds ${MAX_ENGINE_WASM_PAYLOAD_BYTES}-byte limit`,
     );
   }
+}
+
+export function assertBoundedSyncHttpBody(bytes: Uint8Array): void {
+  if (bytes.byteLength > MAX_SYNC_HTTP_BODY_BYTES) {
+    throw new Error(
+      `[invalid_params] sync HTTP body (${bytes.byteLength} bytes) exceeds ${MAX_SYNC_HTTP_BODY_BYTES}-byte limit`,
+    );
+  }
+}
+
+export function readWasmMemorySlice(
+  exp: TearleadsEngineWasmExports,
+  ptr: number,
+  len: number,
+): Uint8Array {
+  if (ptr === 0 || len === 0) {
+    return new Uint8Array(0);
+  }
+  return new Uint8Array(exp.memory.buffer, ptr >>> 0, len >>> 0).slice();
+}
+
+export function writeWasmMemoryBuffer(
+  exp: TearleadsEngineWasmExports,
+  bytes: Uint8Array,
+): number {
+  if (bytes.byteLength === 0) {
+    return 0;
+  }
+  const ptr = exp.tearleads_engine_alloc(bytes.byteLength) >>> 0;
+  if (ptr === 0) {
+    throw new Error(
+      `tearleads-engine-wasm failed to allocate ${bytes.byteLength} host bytes`,
+    );
+  }
+  new Uint8Array(exp.memory.buffer, ptr, bytes.byteLength).set(bytes);
+  return ptr;
 }
 
 export function invokeWasmCommandRaw(

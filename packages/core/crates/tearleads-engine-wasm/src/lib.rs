@@ -13,9 +13,16 @@ pub mod commands;
 mod commands_backup;
 mod commands_doc_mutations;
 mod commands_documents;
+mod commands_sync;
 /// Pure-Rust `EngineHostCallbacks` trait and `StoragePort`/`BlobStorePort` adapters.
 pub mod host_bridge;
+/// Per-instance session state (installed blob key + persistent sync runtime).
+pub mod session_state;
 mod sql_codec;
+mod sync_doc_lane;
+mod sync_effects;
+mod sync_lanes;
+mod sync_runtime;
 #[cfg(target_arch = "wasm32")]
 mod wasm_abi;
 
@@ -25,9 +32,12 @@ mod test_host;
 mod tests;
 #[cfg(test)]
 mod tests_security;
+#[cfg(test)]
+mod tests_sync;
 
-pub use commands::dispatch_engine_command;
+pub use commands::{dispatch_engine_command, dispatch_engine_command_with_state};
 pub use host_bridge::EngineHostCallbacks;
+pub use session_state::WasmEngineState;
 
 #[cfg(target_arch = "wasm32")]
 pub use wasm_abi::{

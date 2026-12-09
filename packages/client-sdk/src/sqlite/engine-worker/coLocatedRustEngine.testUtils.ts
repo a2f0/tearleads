@@ -39,8 +39,8 @@ function encSleb(n: number): number[] {
 
 /**
  * Minimal valid WASM module matching the 6 `tearleads_engine_*` exports where
- * `tearleads_engine_call` succeeds on call #1 (`version`) and traps via
- * `unreachable` on call #2.
+ * `tearleads_engine_call` succeeds on calls #1 (`installBlobKey`) and #2
+ * (`version`) and traps via `unreachable` on call #3.
  */
 export function buildTrappingEngineWasm(): WebAssembly.Module {
   const encStr = (s: string) => [s.length, ...new TextEncoder().encode(s)];
@@ -91,8 +91,10 @@ export function buildTrappingEngineWasm(): WebAssembly.Module {
     ]),
   ]);
 
+  // if (global.get 0 < 2) { global.set 0 (global.get 0 + 1); return 256; } else { unreachable; }
   const callPrefix = [
-    0, 0x23, 0x00, 0x45, 0x04, 0x7f, 0x41, 0x01, 0x24, 0x00, 0x41,
+    0, 0x23, 0x00, 0x41, 0x02, 0x49, 0x04, 0x7f, 0x23, 0x00, 0x41, 0x01, 0x6a,
+    0x24, 0x00, 0x41,
   ];
   const fnAlloc = fnBody([0, 0x41, ...encSleb(1024), 0x0b]);
   const fnCall = fnBody([

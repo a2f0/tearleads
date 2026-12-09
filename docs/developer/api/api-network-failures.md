@@ -141,6 +141,10 @@ the API, with its reason:
 - the Electrobun download and telemetry-consent bridges to its local Bun host,
   and that host's own request handlers;
 - app-web's Worker script, which answers requests that match no static asset;
+- the co-located Rust engine Dedicated Worker sync effect runner
+  ([`coLocatedRustSyncRunner.ts`](../../../packages/client-sdk/src/sqlite/engine-worker/coLocatedRustSyncRunner.ts)),
+  which executes HTTP and WebSocket host effects emitted by
+  `tearleads-engine-wasm`;
 - sqlite-worker's `file:` wasm loads under Bun;
 - the website's installer metadata from the downloads bucket.
 

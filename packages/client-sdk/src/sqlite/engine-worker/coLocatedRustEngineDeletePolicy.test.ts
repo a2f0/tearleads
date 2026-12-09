@@ -286,4 +286,75 @@ describe("coLocatedRustEngineWorker delete scope and persistence policy", () => 
     expect(deletedScopes).toEqual(["scope-trapped-same"]);
     host.dispose();
   });
+
+  test("same-scope failed reopen from closed or open preserves bare delete target; wrong-length blobKey fails", async () => {
+    let failNextOpen = false;
+    const deletedScopes: string[] = [];
+    const deletedCount = { value: 0 };
+    const backend = {
+      async open() {
+        if (failNextOpen) {
+          failNextOpen = false;
+          throw new Error("same-scope reopen failed");
+        }
+        return createFakeDb();
+      },
+      async close() {},
+      async delete() {
+        deletedCount.value += 1;
+      },
+    };
+    const sameOpts: CoLocatedEngineOpenOptions = {
+      ...TEST_OPEN_OPTIONS,
+      dbName: "db-same-scope",
+      scopeKey: "scope-same-reopen",
+    };
+    const host = createCoLocatedRustEngineWorkerHost({
+      backend,
+      blobs: () => createInMemoryEngineBlobStore(),
+      deleteBlobs(scopeKey) {
+        deletedScopes.push(scopeKey);
+      },
+      wasmModule: trappingModule,
+    });
+    // close(A) -> open(A) fails -> bare delete() purges A.
+    expect(
+      (await host.dispatch({ id: 1, method: "open", options: sameOpts })).ok,
+    ).toBe(true);
+    expect((await host.dispatch({ id: 2, method: "close" })).ok).toBe(true);
+    failNextOpen = true;
+    expect(
+      (await host.dispatch({ id: 3, method: "open", options: sameOpts })).ok,
+    ).toBe(false);
+    expect((await host.dispatch({ id: 4, method: "delete" })).ok).toBe(true);
+    expect(deletedCount.value).toBe(1);
+    expect(deletedScopes).toEqual(["scope-same-reopen"]);
+
+    // open(A) -> open(A) fails -> bare delete() purges A.
+    expect(
+      (await host.dispatch({ id: 5, method: "open", options: sameOpts })).ok,
+    ).toBe(true);
+    failNextOpen = true;
+    expect(
+      (await host.dispatch({ id: 6, method: "open", options: sameOpts })).ok,
+    ).toBe(false);
+    expect((await host.dispatch({ id: 7, method: "delete" })).ok).toBe(true);
+    expect(deletedCount.value).toBe(2);
+    expect(deletedScopes).toEqual(["scope-same-reopen", "scope-same-reopen"]);
+    host.dispose();
+
+    // Explicit wrong-length blobKey is rejected on open.
+    const badKeyHost = createCoLocatedRustEngineWorkerHost({
+      backend: createTrackingBackend().backend,
+      blobKey: new Uint8Array(16),
+      wasmModule: trappingModule,
+    });
+    const badKeyRes = await badKeyHost.dispatch({
+      id: 1,
+      method: "open",
+      options: sameOpts,
+    });
+    expect(badKeyRes.ok).toBe(false);
+    badKeyHost.dispose();
+  });
 });

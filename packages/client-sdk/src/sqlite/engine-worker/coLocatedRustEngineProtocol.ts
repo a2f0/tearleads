@@ -4,16 +4,17 @@ import type {
   EngineWasmBackupInspectResult,
   EngineWasmBackupRestoreOptions,
   EngineWasmBackupRestoreResult,
-  EngineWasmBlobStore,
   EngineWasmCalendarItem,
   EngineWasmContainerInput,
   EngineWasmContainerSummary,
   EngineWasmDocumentSummary,
-  EngineWasmHost,
   EngineWasmMigrateResult,
   EngineWasmReadDocumentResult,
   EngineWasmSaveDocumentInput,
   EngineWasmSaveDocumentResult,
+  EngineWasmSyncConfig,
+  EngineWasmSyncSessionInput,
+  EngineWasmSyncStatus,
   EngineWasmVersionInfo,
 } from "@tearleads/core/engine-wasm";
 import {
@@ -22,12 +23,15 @@ import {
   KNOWN_ENGINE_METHODS,
   prop,
 } from "./coLocatedRustEngineValidators";
-import type { CoLocatedSqliteDatabase } from "./coLocatedStorageBridge";
 import type { CoLocatedEngineOpenOptions } from "./protocol";
 
-export interface ClearableEngineBlobStore extends EngineWasmBlobStore {
-  clear(): void;
-}
+export {
+  type ClearableEngineBlobStore,
+  type CoLocatedRustEngineWorkerEvent,
+  type CoLocatedRustEngineWorkerState,
+  INITIAL_CO_LOCATED_RUST_ENGINE_WORKER_STATE,
+  transitionCoLocatedRustEngineWorkerState,
+} from "./coLocatedRustEngineWorkerMachine";
 
 export type CoLocatedRustEngineRequest =
   | {
@@ -102,6 +106,21 @@ export type CoLocatedRustEngineRequest =
       readonly archiveBytes: Uint8Array;
       readonly options?: EngineWasmBackupRestoreOptions;
     }
+  | {
+      readonly id: number;
+      readonly method: "syncStart";
+      readonly config: EngineWasmSyncConfig;
+      readonly session: EngineWasmSyncSessionInput;
+      readonly initialCrawl?: boolean;
+    }
+  | {
+      readonly id: number;
+      readonly method: "syncNow";
+      readonly parentId?: string;
+      readonly containerId?: string;
+    }
+  | { readonly id: number; readonly method: "syncStatus" }
+  | { readonly id: number; readonly method: "syncLogout" }
   | { readonly id: number; readonly method: "close" }
   | {
       readonly id: number;
@@ -153,6 +172,10 @@ export type CoLocatedRustEngineResultPayload =
       readonly kind: "backupRestored";
       readonly result: EngineWasmBackupRestoreResult;
     }
+  | {
+      readonly kind: "syncStatus";
+      readonly status: EngineWasmSyncStatus;
+    }
   | { readonly kind: "closed" }
   | { readonly kind: "deleted" };
 
@@ -167,158 +190,6 @@ export type CoLocatedRustEngineResponse =
       readonly ok: false;
       readonly error: string;
     };
-
-export type CoLocatedRustEngineWorkerState =
-  | {
-      readonly status: "closed";
-      readonly lastOpenOptions: CoLocatedEngineOpenOptions | null;
-      readonly pinnedStaticScopeKey: string | null;
-    }
-  | {
-      readonly status: "open";
-      readonly db: CoLocatedSqliteDatabase;
-      readonly engine: EngineWasmHost;
-      readonly openOptions: CoLocatedEngineOpenOptions;
-      readonly ownedBlobs: ClearableEngineBlobStore | null;
-      readonly pinnedStaticScopeKey: string | null;
-      readonly scopeKey: string;
-    }
-  | {
-      readonly status: "failed";
-      readonly openOptions: CoLocatedEngineOpenOptions;
-      readonly pinnedStaticScopeKey: string | null;
-      readonly reason: string;
-      readonly scopeKey: string;
-    }
-  | { readonly status: "disposed" };
-
-export type CoLocatedRustEngineWorkerEvent =
-  | {
-      readonly type: "OPENED";
-      readonly db: CoLocatedSqliteDatabase;
-      readonly engine: EngineWasmHost;
-      readonly openOptions: CoLocatedEngineOpenOptions;
-      readonly ownedBlobs: ClearableEngineBlobStore | null;
-      readonly pinStaticScope: boolean;
-      readonly scopeKey: string;
-    }
-  | {
-      readonly type: "ENGINE_FAILED";
-      readonly openOptions: CoLocatedEngineOpenOptions;
-      readonly reason: string;
-      readonly scopeKey: string;
-    }
-  | {
-      readonly type: "OPEN_FAILED";
-      readonly attemptedOptions: CoLocatedEngineOpenOptions;
-    }
-  | { readonly type: "CLOSED" }
-  | {
-      readonly type: "DELETED";
-      readonly clearLastOpenOptions: boolean;
-      readonly unpinStaticScope: boolean;
-    }
-  | { readonly type: "DISPOSED" };
-
-export const INITIAL_CO_LOCATED_RUST_ENGINE_WORKER_STATE: CoLocatedRustEngineWorkerState =
-  {
-    lastOpenOptions: null,
-    pinnedStaticScopeKey: null,
-    status: "closed",
-  };
-
-function activeOrLastOpenOptions(
-  state: Exclude<
-    CoLocatedRustEngineWorkerState,
-    { readonly status: "disposed" }
-  >,
-): CoLocatedEngineOpenOptions | null {
-  if (state.status === "open" || state.status === "failed") {
-    return state.openOptions;
-  }
-  return state.lastOpenOptions;
-}
-
-function retainedOpenOptionsOnOpenFailed(
-  state: Exclude<
-    CoLocatedRustEngineWorkerState,
-    { readonly status: "disposed" }
-  >,
-  attemptedOptions: CoLocatedEngineOpenOptions,
-): CoLocatedEngineOpenOptions | null {
-  if (
-    state.status === "failed" &&
-    state.openOptions.dbName === attemptedOptions.dbName &&
-    state.openOptions.scopeKey === attemptedOptions.scopeKey
-  ) {
-    return state.openOptions;
-  }
-  return null;
-}
-
-export function transitionCoLocatedRustEngineWorkerState(
-  state: CoLocatedRustEngineWorkerState,
-  event: CoLocatedRustEngineWorkerEvent,
-): CoLocatedRustEngineWorkerState {
-  if (state.status === "disposed") {
-    return state;
-  }
-  switch (event.type) {
-    case "OPENED":
-      if (state.status !== "closed" && state.status !== "failed") {
-        return state;
-      }
-      return {
-        db: event.db,
-        engine: event.engine,
-        openOptions: event.openOptions,
-        ownedBlobs: event.ownedBlobs,
-        pinnedStaticScopeKey: event.pinStaticScope
-          ? event.scopeKey
-          : state.pinnedStaticScopeKey,
-        scopeKey: event.scopeKey,
-        status: "open",
-      };
-    case "ENGINE_FAILED":
-      if (state.status !== "open") {
-        return state;
-      }
-      return {
-        openOptions: event.openOptions,
-        pinnedStaticScopeKey: state.pinnedStaticScopeKey,
-        reason: event.reason,
-        scopeKey: event.scopeKey,
-        status: "failed",
-      };
-    case "OPEN_FAILED":
-      return {
-        lastOpenOptions: retainedOpenOptionsOnOpenFailed(
-          state,
-          event.attemptedOptions,
-        ),
-        pinnedStaticScopeKey: state.pinnedStaticScopeKey,
-        status: "closed",
-      };
-    case "CLOSED":
-      return {
-        lastOpenOptions: activeOrLastOpenOptions(state),
-        pinnedStaticScopeKey: state.pinnedStaticScopeKey,
-        status: "closed",
-      };
-    case "DELETED":
-      return {
-        lastOpenOptions: event.clearLastOpenOptions
-          ? null
-          : activeOrLastOpenOptions(state),
-        pinnedStaticScopeKey: event.unpinStaticScope
-          ? null
-          : state.pinnedStaticScopeKey,
-        status: "closed",
-      };
-    case "DISPOSED":
-      return { status: "disposed" };
-  }
-}
 
 export function isCoLocatedRustEngineRequest(
   data: unknown,

@@ -66,6 +66,25 @@ describe("coLocatedRustEngineProtocol request validation", () => {
       },
       { id: 16, method: "close" },
       { id: 17, method: "delete" },
+      {
+        config: {
+          apiOrigin: "https://api.example.test",
+          deviceId: "dev-1",
+          userId: "u1",
+        },
+        id: 18,
+        initialCrawl: true,
+        method: "syncStart",
+        session: {
+          issuedAtMs: 1_750_000_000_000,
+          token: "tok",
+          userId: "u1",
+        },
+      },
+      { id: 19, method: "syncNow" },
+      { containerId: "c1", id: 20, method: "syncNow", parentId: "p1" },
+      { id: 21, method: "syncStatus" },
+      { id: 22, method: "syncLogout" },
     ];
     for (const sample of validSamples) {
       expect(isCoLocatedRustEngineRequest(sample)).toBe(true);
@@ -178,6 +197,37 @@ describe("coLocatedRustEngineProtocol request validation", () => {
           localId: "d1",
         },
       },
+      {
+        id: 9,
+        method: "saveDocument",
+        params: { fields: { count: 42 }, localId: "d1" },
+      },
+      {
+        id: 9,
+        method: "saveDocument",
+        params: {
+          localId: "d1",
+          rows: [{ fields: { bad: true }, id: "r1" }],
+        },
+      },
+      {
+        config: { apiOrigin: "", deviceId: "dev-1", userId: "u1" },
+        id: 18,
+        method: "syncStart",
+        session: { issuedAtMs: 1, token: "tok", userId: "u1" },
+      },
+      {
+        config: {
+          apiOrigin: "https://api.example.test",
+          deviceId: "dev-1",
+          userId: "u1",
+        },
+        id: 18,
+        method: "syncStart",
+        session: { issuedAtMs: 1, token: 123, userId: "u1" },
+      },
+      { containerId: "", id: 19, method: "syncNow" },
+      { id: 19, method: "syncNow", parentId: 123 },
       {
         id: 9,
         method: "saveDocument",

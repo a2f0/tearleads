@@ -110,8 +110,7 @@ fn encrypted_blobs_reject_wrong_key_wrong_namespace_and_tampering()
 }
 
 #[test]
-fn save_document_verifies_linked_attachments_and_rejects_non_string_optionals()
--> Result<(), Box<dyn std::error::Error>> {
+fn save_document_verifies_linked_attachments() -> Result<(), Box<dyn std::error::Error>> {
     let host = NativeCallbackHost::open_memory()?;
     let _ = call_cmd(&host, "migrateSchema", &json!({}))?;
     let key = test_blob_key_b64();
@@ -179,7 +178,6 @@ fn save_document_verifies_linked_attachments_and_rejects_non_string_optionals()
         assert_eq!(res["ok"], false, "case {label} should fail");
         assert_eq!(res["code"], expected_code, "case {label}");
     }
-
     Ok(())
 }
 
@@ -220,6 +218,18 @@ fn optional_fields_reject_non_string_values() -> Result<(), Box<dyn std::error::
                 "id": "c-bad-bool",
                 "organizationId": "org-1",
                 "rootLaneMember": "yes",
+            }),
+        )["code"],
+        "invalid_params"
+    );
+    assert_eq!(
+        call_cmd_raw(
+            &host,
+            "saveDocument",
+            &json!({
+                "localId": "doc-bad-field",
+                "runtimePeerSeed": "seed-a",
+                "fields": { "count": 42 },
             }),
         )["code"],
         "invalid_params"

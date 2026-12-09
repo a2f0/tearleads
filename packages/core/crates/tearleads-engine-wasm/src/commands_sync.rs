@@ -1,0 +1,203 @@
+//! Command handlers for per-instance blob key installation (`installBlobKey`,
+//! `clearSession`) and step-driven Sans-I/O sync (`syncInit`, `syncSetSession`,
+//! `syncRequestCrawl`, `syncStep`, `syncDeliverHttpResponse`,
+//! `syncDeliverHttpError`, `syncOnWsOpen`, `syncOnWsFrame`, `syncOnWsClose`,
+//! `syncOnTimer`, `syncLogout`, `syncStatus`).
+
+use serde_json::{Value, json};
+use tearleads_client::ports::PortError;
+use tearleads_engine::sync::coordinator::SyncEngineConfig;
+use tearleads_engine::sync::http::{LoginWsTicket, SessionContext};
+
+use crate::commands::{opt_str, req_str};
+use crate::host_bridge::EngineHostCallbacks;
+use crate::session_state::{WasmEngineState, decode_blob_key_params};
+use crate::sync_effects::decode_http_response;
+use crate::sync_runtime::WasmSyncRuntime;
+
+fn req_u64(params: &Value, field: &str) -> Result<u64, (&'static str, String)> {
+    params.get(field).and_then(Value::as_u64).ok_or_else(|| {
+        (
+            "invalid_params",
+            format!("'{field}' must be a non-negative integer"),
+        )
+    })
+}
+
+fn require_sync(
+    state: &mut WasmEngineState,
+) -> Result<&mut WasmSyncRuntime, (&'static str, String)> {
+    state.sync.as_mut().ok_or_else(|| {
+        (
+            "sync_not_initialized",
+            "sync runtime is not initialized; call syncInit first".to_owned(),
+        )
+    })
+}
+
+pub(crate) fn cmd_install_blob_key(
+    state: &mut WasmEngineState,
+    params: &Value,
+) -> Result<Value, (&'static str, String)> {
+    let (key, namespace) = decode_blob_key_params(params)?;
+    state.install_blob_encryption(key, namespace);
+    Ok(json!({ "installed": true }))
+}
+
+pub(crate) fn cmd_clear_session(state: &mut WasmEngineState) -> Value {
+    state.clear();
+    json!({ "cleared": true })
+}
+
+pub(crate) fn cmd_sync_init(
+    state: &mut WasmEngineState,
+    params: &Value,
+) -> Result<Value, (&'static str, String)> {
+    let api_origin = req_str(params, "apiOrigin")?.to_owned();
+    let app_kind = opt_str(params, "appKind")?
+        .unwrap_or("documents")
+        .to_owned();
+    let user_id = req_str(params, "userId")?.to_owned();
+    let device_id = req_str(params, "deviceId")?.to_owned();
+    let runtime = WasmSyncRuntime::new(SyncEngineConfig {
+        api_origin,
+        app_kind,
+        user_id,
+        device_id,
+    });
+    let status = runtime.status_json(&[]);
+    state.sync = Some(runtime);
+    Ok(status)
+}
+
+pub(crate) fn cmd_sync_set_session(
+    state: &mut WasmEngineState,
+    params: &Value,
+) -> Result<Value, (&'static str, String)> {
+    let user_id = req_str(params, "userId")?.to_owned();
+    let token = req_str(params, "token")?.to_owned();
+    let issued_at_ms = req_u64(params, "issuedAtMs")?;
+    let login_ws_ticket = match params.get("loginWsTicket") {
+        None | Some(Value::Null) => None,
+        Some(obj) => {
+            let ticket = req_str(obj, "ticket")?.to_owned();
+            let ticket_issued = req_u64(obj, "issuedAtMs")?;
+            Some(LoginWsTicket {
+                ticket,
+                issued_at_ms: ticket_issued,
+            })
+        }
+    };
+    let runtime = require_sync(state)?;
+    runtime.set_session(SessionContext {
+        user_id,
+        token,
+        issued_at_ms,
+        login_ws_ticket,
+    })?;
+    Ok(runtime.status_json(&[]))
+}
+
+pub(crate) fn cmd_sync_request_crawl(
+    state: &mut WasmEngineState,
+    params: &Value,
+) -> Result<Value, (&'static str, String)> {
+    let parent_id = opt_str(params, "parentId")?.map(str::to_owned);
+    let container_id = opt_str(params, "containerId")?.map(str::to_owned);
+    let runtime = require_sync(state)?;
+    if let Some(cid) = container_id {
+        runtime.request_document_lane_crawl(cid);
+    } else {
+        runtime.request_container_crawl(parent_id);
+    }
+    Ok(runtime.status_json(&[]))
+}
+
+pub(crate) fn cmd_sync_step<H: EngineHostCallbacks>(
+    host: &H,
+    state: &mut WasmEngineState,
+) -> Result<Value, (&'static str, String)> {
+    require_sync(state)?.step(host)
+}
+
+pub(crate) fn cmd_sync_http_response<H: EngineHostCallbacks>(
+    host: &H,
+    state: &mut WasmEngineState,
+    params: &Value,
+) -> Result<Value, (&'static str, String)> {
+    let request_id = req_u64(params, "requestId")?;
+    let response = decode_http_response(params)?;
+    require_sync(state)?.deliver_http(host, request_id, Ok(response))
+}
+
+pub(crate) fn cmd_sync_http_error<H: EngineHostCallbacks>(
+    host: &H,
+    state: &mut WasmEngineState,
+    params: &Value,
+) -> Result<Value, (&'static str, String)> {
+    let request_id = req_u64(params, "requestId")?;
+    let message = req_str(params, "message")?.to_owned();
+    require_sync(state)?.deliver_http(host, request_id, Err(PortError::Io(message)))
+}
+
+pub(crate) fn cmd_sync_ws_open<H: EngineHostCallbacks>(
+    host: &H,
+    state: &mut WasmEngineState,
+) -> Result<Value, (&'static str, String)> {
+    require_sync(state)?.on_ws_open(host)
+}
+
+pub(crate) fn cmd_sync_ws_frame<H: EngineHostCallbacks>(
+    host: &H,
+    state: &mut WasmEngineState,
+    params: &Value,
+) -> Result<Value, (&'static str, String)> {
+    let text = params
+        .get("text")
+        .and_then(Value::as_str)
+        .ok_or_else(|| ("invalid_params", "missing string field 'text'".to_owned()))?;
+    require_sync(state)?.on_ws_frame(host, text)
+}
+
+pub(crate) fn cmd_sync_ws_close<H: EngineHostCallbacks>(
+    host: &H,
+    state: &mut WasmEngineState,
+    params: &Value,
+) -> Result<Value, (&'static str, String)> {
+    let code = match params.get("code") {
+        None | Some(Value::Null) => None,
+        Some(raw) => Some(
+            raw.as_u64()
+                .and_then(|v| u16::try_from(v).ok())
+                .ok_or_else(|| {
+                    (
+                        "invalid_params",
+                        "'code' must be a 16-bit integer".to_owned(),
+                    )
+                })?,
+        ),
+    };
+    Ok(require_sync(state)?.on_ws_close(host, code))
+}
+
+pub(crate) fn cmd_sync_timer<H: EngineHostCallbacks>(
+    host: &H,
+    state: &mut WasmEngineState,
+    params: &Value,
+) -> Result<Value, (&'static str, String)> {
+    let timer_id = req_u64(params, "timerId")?;
+    require_sync(state)?.on_timer(host, timer_id)
+}
+
+pub(crate) fn cmd_sync_logout<H: EngineHostCallbacks>(
+    host: &H,
+    state: &mut WasmEngineState,
+) -> Result<Value, (&'static str, String)> {
+    Ok(require_sync(state)?.logout(host))
+}
+
+pub(crate) fn cmd_sync_status(
+    state: &mut WasmEngineState,
+) -> Result<Value, (&'static str, String)> {
+    Ok(require_sync(state)?.status_json(&[]))
+}

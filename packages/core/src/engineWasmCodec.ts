@@ -1,3 +1,11 @@
+export function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+export function prop(obj: Record<string, unknown>, key: string): unknown {
+  return obj[key];
+}
+
 /**
  * Minimal synchronous SQLite database handle compatible with `sqlite3.wasm`
  * `oo1.DB`. Adapters serving 64-bit SQLite integers beyond
@@ -167,14 +175,6 @@ function classifySqlError(error: unknown): {
     lower.includes("database is locked") ||
     lower.includes("sqlite_locked");
   return { kind: isBusy ? "busy" : "io", message };
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function prop(obj: Record<string, unknown>, key: string): unknown {
-  return obj[key];
 }
 
 function parseWireSqlBinding(item: unknown): WireSqlValue {

@@ -17,6 +17,7 @@ pub mod coordinator;
 mod coordinator_exec;
 /// Deterministic lane scheduler enforcing `SyncLaneConcurrency.tla`.
 pub mod coordinator_lanes;
+mod coordinator_step;
 mod coordinator_types;
 /// Auth challenge signing and user key-epoch / sealed-user-keyring crypto.
 pub mod crypto;

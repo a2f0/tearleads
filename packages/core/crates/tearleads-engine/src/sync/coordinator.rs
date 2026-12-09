@@ -22,29 +22,29 @@ use crate::crdt::{encode_base64, get_import_blob_metadata};
 
 use super::SyncError;
 pub use super::coordinator_lanes::{AdmittedLane, SyncLaneKind, SyncLaneScheduler};
+use super::coordinator_types::OrganizationPauseGate;
 pub use super::coordinator_types::{
     ContainerRestorationVerification, SyncEngineConfig, SyncEngineDeps, SyncEngineLifecycle,
-    SyncLaneExecutor, SyncStepReport,
+    SyncLaneExecutor, SyncStepReport, classify_sync_error, load_interest_nodes,
 };
-use super::coordinator_types::{OrganizationPauseGate, classify_sync_error, load_interest_nodes};
 use super::document_write::random_uuid_v4;
-use super::http::{SessionContext, SyncHttpClient};
+use super::http::SessionContext;
 use super::projections_wire::HeldProjectionCitations;
 use super::realtime::RealtimeController;
 
 /// Top-level imperative Tearleads sync engine coordinator.
 pub struct SyncEngine {
-    config: SyncEngineConfig,
-    lifecycle: SyncEngineLifecycle,
-    session: Option<SessionContext>,
-    held_citations: HeldProjectionCitations,
+    pub(super) config: SyncEngineConfig,
+    pub(super) lifecycle: SyncEngineLifecycle,
+    pub(super) session: Option<SessionContext>,
+    pub(super) held_citations: HeldProjectionCitations,
     realtime: RealtimeController,
-    scheduler: SyncLaneScheduler,
-    pause_gate: OrganizationPauseGate,
-    owed_resume: OwedDiscoveryResumeState,
-    lane_refusals: BTreeMap<String, SyncRefusalCode>,
-    purge_hint_document_ids: BTreeSet<String>,
-    tree_ready: bool,
+    pub(super) scheduler: SyncLaneScheduler,
+    pub(super) pause_gate: OrganizationPauseGate,
+    pub(super) owed_resume: OwedDiscoveryResumeState,
+    pub(super) lane_refusals: BTreeMap<String, SyncRefusalCode>,
+    pub(super) purge_hint_document_ids: BTreeSet<String>,
+    pub(super) tree_ready: bool,
 }
 
 impl std::fmt::Debug for SyncEngine {
@@ -124,29 +124,9 @@ impl SyncEngine {
         &self.realtime
     }
 
-    pub(super) fn realtime_mut(&mut self) -> &mut RealtimeController {
+    /// Mutable access to the realtime WebSocket controller (for step-driven drivers).
+    pub fn realtime_mut(&mut self) -> &mut RealtimeController {
         &mut self.realtime
-    }
-
-    pub(super) fn ensure_active(&self) -> Result<(), SyncError> {
-        match self.lifecycle {
-            SyncEngineLifecycle::Active => Ok(()),
-            SyncEngineLifecycle::LoggedOut => Err(SyncError::Protocol(
-                "sync engine is logged out; create a new engine for a new session".to_owned(),
-            )),
-        }
-    }
-
-    pub(super) fn enter_logged_out(&mut self) {
-        self.lifecycle = SyncEngineLifecycle::LoggedOut;
-        self.session = None;
-        self.pause_gate.clear_parked();
-        self.lane_refusals.clear();
-        self.purge_hint_document_ids.clear();
-        self.held_citations.bundles.clear();
-        self.held_citations.kek_levels.clear();
-        self.tree_ready = false;
-        self.owed_resume = OwedDiscoveryResumeState::AwaitingHydration;
     }
 
     /// Borrowed lane scheduler.
@@ -155,7 +135,8 @@ impl SyncEngine {
         &self.scheduler
     }
 
-    pub(super) fn scheduler_mut(&mut self) -> &mut SyncLaneScheduler {
+    /// Mutable access to the deterministic lane scheduler (for step-driven drivers).
+    pub fn scheduler_mut(&mut self) -> &mut SyncLaneScheduler {
         &mut self.scheduler
     }
 
@@ -185,11 +166,15 @@ impl SyncEngine {
         self.purge_hint_document_ids.extend(ids.iter().cloned());
     }
 
-    pub(super) const fn is_tree_ready(&self) -> bool {
+    /// Whether local container tree hydration has completed (`tree_ready`).
+    #[must_use]
+    pub const fn is_tree_ready(&self) -> bool {
         self.tree_ready
     }
 
-    pub(super) const fn pause_read_state(&self) -> OrganizationSyncPauseRead {
+    /// Current fail-closed organization sync pause read state.
+    #[must_use]
+    pub const fn pause_read_state(&self) -> OrganizationSyncPauseRead {
         self.pause_gate.read_state()
     }
 
@@ -201,20 +186,6 @@ impl SyncEngine {
 
     pub(super) fn has_any_paused_organization(&self) -> bool {
         self.pause_gate.has_any_paused()
-    }
-
-    pub(super) fn record_lane_refusal(&mut self, key: &str, code: Option<SyncRefusalCode>) {
-        if let Some(c) = code {
-            self.lane_refusals.insert(key.to_owned(), c);
-        } else {
-            let _ = self.lane_refusals.remove(key);
-        }
-    }
-
-    pub(super) fn replay_parked_lanes(&mut self) {
-        for (_, kind) in self.pause_gate.take_parked() {
-            self.scheduler.request_immediate(kind, None);
-        }
     }
 
     /// Loads authoritative organization sync pause rows into the disjoint pause map
@@ -473,23 +444,5 @@ impl SyncEngine {
         report.primary_attention = self.primary_attention_code();
         report.has_more_work = self.scheduler.has_runnable_work(now_ms);
         Ok(report)
-    }
-
-    pub(super) fn http_client<'a, H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
-        &self,
-        http: &'a mut H,
-        clock: &'a K,
-    ) -> Result<SyncHttpClient<'a, H, K>, SyncError> {
-        let mut client = SyncHttpClient::new(&self.config.api_origin, http, clock)?;
-        if let Some(sess) = self.session.clone() {
-            client.set_session(sess)?;
-        }
-        Ok(client)
-    }
-
-    pub(super) fn next_revalidation_revision<R: RngPort + ?Sized>(
-        rng: &mut R,
-    ) -> Result<String, SyncError> {
-        random_uuid_v4(rng)
     }
 }

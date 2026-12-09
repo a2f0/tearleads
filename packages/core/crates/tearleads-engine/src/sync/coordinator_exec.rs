@@ -452,7 +452,10 @@ impl SyncEngine {
         Ok(())
     }
 
-    fn is_container_org_blocked<S: StoragePort + ?Sized>(
+    /// Returns `true` when sync for `container_id` is blocked by org sync pauses.
+    /// # Errors
+    /// Returns [`SyncError`] on SQLite read failure.
+    pub fn is_container_org_blocked<S: StoragePort + ?Sized>(
         &self,
         storage: &mut S,
         container_id: &str,

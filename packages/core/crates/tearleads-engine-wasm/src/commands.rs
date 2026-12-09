@@ -17,13 +17,30 @@ use crate::commands_documents::{
     cmd_list_documents, cmd_query_calendar, cmd_read_document, cmd_save_document,
     cmd_search_documents,
 };
+use crate::commands_sync::{
+    cmd_clear_session, cmd_install_blob_key, cmd_sync_http_error, cmd_sync_http_response,
+    cmd_sync_init, cmd_sync_logout, cmd_sync_request_crawl, cmd_sync_set_session, cmd_sync_status,
+    cmd_sync_step, cmd_sync_timer, cmd_sync_ws_close, cmd_sync_ws_frame, cmd_sync_ws_open,
+};
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort, format_epoch_ms_iso};
+use crate::session_state::WasmEngineState;
 
-/// Dispatches one JSON command envelope `{ "method": "...", "params": { ... } }`
-/// against `host` and returns UTF-8 JSON `{ "ok": true, "result": ... }` or
-/// `{ "ok": false, "code": "...", "message": "..." }`.
+/// Stateless convenience dispatcher creating an ephemeral [`WasmEngineState`].
 #[must_use]
 pub fn dispatch_engine_command<H: EngineHostCallbacks>(host: &H, req_bytes: &[u8]) -> Vec<u8> {
+    let mut state = WasmEngineState::new();
+    dispatch_engine_command_with_state(host, &mut state, req_bytes)
+}
+
+/// Dispatches one JSON command envelope `{ "method": "...", "params": { ... } }`
+/// against `host` and per-instance `state`, returning UTF-8 JSON
+/// `{ "ok": true, "result": ... }` or `{ "ok": false, "code": "...", "message": "..." }`.
+#[must_use]
+pub fn dispatch_engine_command_with_state<H: EngineHostCallbacks>(
+    host: &H,
+    state: &mut WasmEngineState,
+    req_bytes: &[u8],
+) -> Vec<u8> {
     let parsed: Result<Value, _> = serde_json::from_slice(req_bytes);
     let Ok(Value::Object(root)) = parsed else {
         return err_json("invalid_request", "engine command must be a JSON object");
@@ -40,19 +57,33 @@ pub fn dispatch_engine_command<H: EngineHostCallbacks>(host: &H, req_bytes: &[u8
             "tableCount": all_tables().len(),
             "registeredKinds": ALL_REGISTERED_DOCUMENT_KINDS,
         })),
+        "installBlobKey" => cmd_install_blob_key(state, params),
+        "clearSession" => Ok(cmd_clear_session(state)),
         "migrateSchema" => cmd_migrate_schema(host),
         "upsertContainer" => cmd_upsert_container(host, params),
         "listContainers" => cmd_list_containers(host, params),
-        "saveDocument" => cmd_save_document(host, params),
+        "saveDocument" => cmd_save_document(host, state, params),
         "readDocument" => cmd_read_document(host, params),
         "listDocuments" => cmd_list_documents(host, params),
         "searchDocuments" => cmd_search_documents(host, params),
         "queryCalendar" => cmd_query_calendar(host, params),
-        "writeBlob" => cmd_write_blob(host, params),
-        "readBlob" => cmd_read_blob(host, params),
-        "exportBackup" => cmd_export_backup(host, params),
+        "writeBlob" => cmd_write_blob(host, state, params),
+        "readBlob" => cmd_read_blob(host, state, params),
+        "exportBackup" => cmd_export_backup(host, state, params),
         "inspectBackup" => cmd_inspect_backup(params),
-        "restoreBackup" => cmd_restore_backup(host, params),
+        "restoreBackup" => cmd_restore_backup(host, state, params),
+        "syncInit" => cmd_sync_init(state, params),
+        "syncSetSession" => cmd_sync_set_session(state, params),
+        "syncRequestCrawl" => cmd_sync_request_crawl(state, params),
+        "syncStep" => cmd_sync_step(host, state),
+        "syncDeliverHttpResponse" => cmd_sync_http_response(host, state, params),
+        "syncDeliverHttpError" => cmd_sync_http_error(host, state, params),
+        "syncOnWsOpen" => cmd_sync_ws_open(host, state),
+        "syncOnWsFrame" => cmd_sync_ws_frame(host, state, params),
+        "syncOnWsClose" => cmd_sync_ws_close(host, state, params),
+        "syncOnTimer" => cmd_sync_timer(host, state, params),
+        "syncLogout" => cmd_sync_logout(host, state),
+        "syncStatus" => cmd_sync_status(state),
         other => Err((
             "unknown_method",
             format!("unknown tearleads-engine-wasm method '{other}'"),

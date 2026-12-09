@@ -1,4 +1,6 @@
+import { isRecord, prop } from "./engineWasmCodec";
 import type {
+  EngineWasmBackupExportResult,
   EngineWasmBackupInspectResult,
   EngineWasmBackupRestoreResult,
   EngineWasmCalendarItem,
@@ -10,22 +12,19 @@ import type {
   EngineWasmVersionInfo,
 } from "./engineWasmTypes";
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
+export { prop };
 
-function prop(obj: Record<string, unknown>, key: string): unknown {
-  return obj[key];
-}
-
-function asRecord(value: unknown, label: string): Record<string, unknown> {
+export function asRecord(
+  value: unknown,
+  label: string,
+): Record<string, unknown> {
   if (!isRecord(value)) {
     throw new Error(`Invalid engine-wasm ${label}: expected JSON object`);
   }
   return value;
 }
 
-function asArray(value: unknown, label: string): ReadonlyArray<unknown> {
+export function asArray(value: unknown, label: string): ReadonlyArray<unknown> {
   if (!Array.isArray(value)) {
     throw new Error(`Invalid engine-wasm ${label}: expected array`);
   }
@@ -73,7 +72,7 @@ export function reqNumber(
   return value;
 }
 
-function reqBoolean(
+export function reqBoolean(
   obj: Record<string, unknown>,
   key: string,
   label: string,
@@ -255,6 +254,20 @@ export function decodeCalendarItems(
       title: reqString(item, "title", "calendarItem"),
     };
   });
+}
+
+export function decodeBackupExportResult(
+  obj: Record<string, unknown>,
+  decodeBase64: (b64: string) => Uint8Array,
+): EngineWasmBackupExportResult {
+  return {
+    blobBytes: reqNumber(obj, "blobBytes", "exportBackup"),
+    blobCount: reqNumber(obj, "blobCount", "exportBackup"),
+    bytes: decodeBase64(reqString(obj, "archiveBase64", "exportBackup")),
+    fileName: reqString(obj, "fileName", "exportBackup"),
+    rowCount: reqNumber(obj, "rowCount", "exportBackup"),
+    tableCount: reqNumber(obj, "tableCount", "exportBackup"),
+  };
 }
 
 export function decodeBackupInspectResult(

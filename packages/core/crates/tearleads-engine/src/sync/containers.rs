@@ -50,6 +50,127 @@ fn quarantine_authoritative_404<S: StoragePort + ?Sized>(
     Ok(())
 }
 
+/// Single-page outcome returned by [`step_container_parent_lane_page`] and
+/// [`step_container_document_lane_page`] for step-driven async hosts (`wasm32`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ContainerLanePageStep {
+    /// Whether the page was applied without a terminal lane failure or tombstone abort.
+    pub applied: bool,
+    /// Whether the server advertised additional pages beyond `next_watermark`.
+    pub has_more: bool,
+    /// Watermark cursor for the subsequent page when `has_more` is `true`.
+    pub next_watermark: Option<SyncWatermarkWire>,
+}
+
+/// Fetches and atomically applies one page of a container parent lane
+/// (`POST /containers/parent-lanes/query`).
+///
+/// # Errors
+/// Returns [`SyncError`] on HTTP failure, protocol violation, watermark stall,
+/// or repository error.
+#[allow(clippy::too_many_arguments)]
+pub fn step_container_parent_lane_page<S, H, K>(
+    storage: &mut S,
+    client: &mut SyncHttpClient<'_, H, K>,
+    parent_id: Option<&str>,
+    lane_id: &str,
+    watermark: Option<&SyncWatermarkWire>,
+    revalidation_revision: &str,
+    now_iso: &str,
+    outcome: &mut ParentLaneCrawlOutcome,
+) -> Result<ContainerLanePageStep, SyncError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+{
+    let lane_key = ContainerSyncLane::Parent(parent_id.map(str::to_owned));
+    let results = query_container_parent_lanes(
+        client,
+        &[ContainerParentLaneRequest {
+            lane_id: lane_id.to_owned(),
+            parent_id: parent_id.map(str::to_owned),
+            watermark: watermark.cloned(),
+            limit: Some(DEFAULT_CONTAINER_READ_LANE_LIMIT),
+            ids_only: false,
+        }],
+    )?;
+    let Some(first) = results.into_iter().next() else {
+        return Err(SyncError::Protocol(
+            "parent-lanes query returned empty results".to_owned(),
+        ));
+    };
+    outcome.pages_fetched += 1;
+
+    match first {
+        ContainerParentLaneResult::Failure {
+            lane_id: resp_lane,
+            failure,
+        } => {
+            if resp_lane != lane_id {
+                return Err(SyncError::Protocol(format!(
+                    "parent-lane response laneId {resp_lane} != requested {lane_id}"
+                )));
+            }
+            if failure.is_authoritative_not_found()
+                && let Some(pid) = parent_id
+            {
+                quarantine_authoritative_404(storage, pid, now_iso)?;
+            }
+            outcome.lane_failure = Some(failure);
+            Ok(ContainerLanePageStep {
+                applied: false,
+                has_more: false,
+                next_watermark: None,
+            })
+        }
+        ContainerParentLaneResult::IdsPage { .. } => Err(SyncError::Protocol(
+            "unexpected idsPage during full parent-lane crawl".to_owned(),
+        )),
+        ContainerParentLaneResult::Page {
+            lane_id: resp_lane,
+            items,
+            tombstones,
+            has_more,
+            next_watermark,
+        } => {
+            if resp_lane != lane_id {
+                return Err(SyncError::Protocol(format!(
+                    "parent-lane response laneId {resp_lane} != requested {lane_id}"
+                )));
+            }
+            let applied = apply_parent_lane_page(
+                storage,
+                &lane_key,
+                parent_id,
+                &items,
+                &tombstones,
+                next_watermark.as_ref(),
+                revalidation_revision,
+                now_iso,
+                outcome,
+            )?;
+            if applied && has_more {
+                let Some(ref next) = next_watermark else {
+                    return Err(SyncError::Protocol(
+                        "parent lane returned hasMore: true without nextWatermark".to_owned(),
+                    ));
+                };
+                if watermark == Some(next) {
+                    return Err(SyncError::Protocol(
+                        "parent lane watermark failed to advance across pages".to_owned(),
+                    ));
+                }
+            }
+            Ok(ContainerLanePageStep {
+                applied,
+                has_more: applied && has_more,
+                next_watermark,
+            })
+        }
+    }
+}
+
 /// Crawls one container parent lane (`None` = root lane, `Some(id)` = child lane)
 /// to exhaustion from its persisted watermark, enforcing tombstone fences and
 /// recording owed document-lane revalidations atomically with watermark updates.
@@ -84,90 +205,134 @@ where
     let mut outcome = ParentLaneCrawlOutcome::default();
 
     for _ in 0..MAX_LANE_CRAWL_PAGES {
-        let results = query_container_parent_lanes(
+        let step = step_container_parent_lane_page(
+            storage,
             client,
-            &[ContainerParentLaneRequest {
-                lane_id: lane_id.clone(),
-                parent_id: parent_id.map(str::to_owned),
-                watermark: watermark.clone(),
-                limit: Some(DEFAULT_CONTAINER_READ_LANE_LIMIT),
-                ids_only: false,
-            }],
+            parent_id,
+            &lane_id,
+            watermark.as_ref(),
+            revalidation_revision,
+            now_iso,
+            &mut outcome,
         )?;
-        let Some(first) = results.into_iter().next() else {
-            return Err(SyncError::Protocol(
-                "parent-lanes query returned empty results".to_owned(),
-            ));
-        };
-        outcome.pages_fetched += 1;
-
-        match first {
-            ContainerParentLaneResult::Failure {
-                lane_id: resp_lane,
-                failure,
-            } => {
-                if resp_lane != lane_id {
-                    return Err(SyncError::Protocol(format!(
-                        "parent-lane response laneId {resp_lane} != requested {lane_id}"
-                    )));
-                }
-                if failure.is_authoritative_not_found()
-                    && let Some(pid) = parent_id
-                {
-                    quarantine_authoritative_404(storage, pid, now_iso)?;
-                }
-                outcome.lane_failure = Some(failure);
-                return Ok(outcome);
-            }
-            ContainerParentLaneResult::IdsPage { .. } => {
-                return Err(SyncError::Protocol(
-                    "unexpected idsPage during full parent-lane crawl".to_owned(),
-                ));
-            }
-            ContainerParentLaneResult::Page {
-                lane_id: resp_lane,
-                items,
-                tombstones,
-                has_more,
-                next_watermark,
-            } => {
-                if resp_lane != lane_id {
-                    return Err(SyncError::Protocol(format!(
-                        "parent-lane response laneId {resp_lane} != requested {lane_id}"
-                    )));
-                }
-                let applied = apply_parent_lane_page(
-                    storage,
-                    &lane_key,
-                    parent_id,
-                    &items,
-                    &tombstones,
-                    next_watermark.as_ref(),
-                    revalidation_revision,
-                    now_iso,
-                    &mut outcome,
-                )?;
-                if !applied || !has_more {
-                    return Ok(outcome);
-                }
-                let Some(next) = next_watermark else {
-                    return Err(SyncError::Protocol(
-                        "parent lane returned hasMore: true without nextWatermark".to_owned(),
-                    ));
-                };
-                if watermark.as_ref() == Some(&next) {
-                    return Err(SyncError::Protocol(
-                        "parent lane watermark failed to advance across pages".to_owned(),
-                    ));
-                }
-                watermark = Some(next);
-            }
+        if !step.has_more {
+            return Ok(outcome);
         }
+        watermark = step.next_watermark;
     }
 
     Err(SyncError::Protocol(format!(
         "parent lane crawl exceeded {MAX_LANE_CRAWL_PAGES} pages"
     )))
+}
+
+/// Fetches and atomically applies one page of a container document listing lane
+/// (`POST /containers/documents/query`).
+///
+/// # Errors
+/// Returns [`SyncError`] on HTTP failure, protocol violation, watermark stall,
+/// or repository error.
+#[allow(clippy::too_many_arguments)]
+pub fn step_container_document_lane_page<S, H, K>(
+    storage: &mut S,
+    client: &mut SyncHttpClient<'_, H, K>,
+    container_id: &str,
+    app_kind: &str,
+    lane_id: &str,
+    watermark: Option<&SyncWatermarkWire>,
+    revalidation_revision: Option<&str>,
+    now_iso: &str,
+    outcome: &mut DocumentLaneCrawlOutcome,
+) -> Result<ContainerLanePageStep, SyncError>
+where
+    S: StoragePort + ?Sized,
+    H: HttpPort + ?Sized,
+    K: ClockPort + ?Sized,
+{
+    let lane_key = ContainerSyncLane::Documents(container_id.to_owned());
+    let results = query_container_document_lanes(
+        client,
+        &[ContainerDocumentLaneRequest {
+            lane_id: lane_id.to_owned(),
+            container_id: container_id.to_owned(),
+            watermark: watermark.cloned(),
+            limit: Some(DEFAULT_CONTAINER_READ_LANE_LIMIT),
+            heads_only: false,
+        }],
+        None,
+    )?;
+    let Some(first) = results.into_iter().next() else {
+        return Err(SyncError::Protocol(
+            "document-lanes query returned empty results".to_owned(),
+        ));
+    };
+    outcome.pages_fetched += 1;
+
+    match first {
+        ContainerDocumentLaneResult::Failure {
+            lane_id: resp_lane,
+            failure,
+        } => {
+            if resp_lane != lane_id {
+                return Err(SyncError::Protocol(format!(
+                    "document-lane response laneId {resp_lane} != requested {lane_id}"
+                )));
+            }
+            if failure.is_authoritative_not_found() {
+                quarantine_authoritative_404(storage, container_id, now_iso)?;
+            }
+            outcome.lane_failure = Some(failure);
+            Ok(ContainerLanePageStep {
+                applied: false,
+                has_more: false,
+                next_watermark: None,
+            })
+        }
+        ContainerDocumentLaneResult::Page {
+            lane_id: resp_lane,
+            items,
+            tombstones,
+            has_more,
+            next_watermark,
+            ..
+        } => {
+            if resp_lane != lane_id {
+                return Err(SyncError::Protocol(format!(
+                    "document-lane response laneId {resp_lane} != requested {lane_id}"
+                )));
+            }
+            let settle_rev = (!has_more).then_some(revalidation_revision).flatten();
+            let applied = apply_document_lane_page(
+                storage,
+                container_id,
+                &lane_key,
+                app_kind,
+                &items,
+                &tombstones,
+                next_watermark.as_ref(),
+                settle_rev,
+                now_iso,
+                outcome,
+            )?;
+            if applied && has_more {
+                let Some(ref next) = next_watermark else {
+                    return Err(SyncError::Protocol(
+                        "document lane returned hasMore: true without nextWatermark".to_owned(),
+                    ));
+                };
+                if watermark == Some(next) {
+                    return Err(SyncError::Protocol(
+                        "document lane watermark failed to advance across pages".to_owned(),
+                    ));
+                }
+            }
+            Ok(ContainerLanePageStep {
+                applied,
+                has_more: applied && has_more,
+                next_watermark,
+            })
+        }
+    }
 }
 
 /// Crawls one container's document listing lane to exhaustion from its persisted
@@ -213,82 +378,21 @@ where
     let mut outcome = DocumentLaneCrawlOutcome::default();
 
     for _ in 0..MAX_LANE_CRAWL_PAGES {
-        let results = query_container_document_lanes(
+        let step = step_container_document_lane_page(
+            storage,
             client,
-            &[ContainerDocumentLaneRequest {
-                lane_id: lane_id.clone(),
-                container_id: container_id.to_owned(),
-                watermark: watermark.clone(),
-                limit: Some(DEFAULT_CONTAINER_READ_LANE_LIMIT),
-                heads_only: false,
-            }],
-            None,
+            container_id,
+            app_kind,
+            &lane_id,
+            watermark.as_ref(),
+            revalidation_revision,
+            now_iso,
+            &mut outcome,
         )?;
-        let Some(first) = results.into_iter().next() else {
-            return Err(SyncError::Protocol(
-                "document-lanes query returned empty results".to_owned(),
-            ));
-        };
-        outcome.pages_fetched += 1;
-
-        match first {
-            ContainerDocumentLaneResult::Failure {
-                lane_id: resp_lane,
-                failure,
-            } => {
-                if resp_lane != lane_id {
-                    return Err(SyncError::Protocol(format!(
-                        "document-lane response laneId {resp_lane} != requested {lane_id}"
-                    )));
-                }
-                if failure.is_authoritative_not_found() {
-                    quarantine_authoritative_404(storage, container_id, now_iso)?;
-                }
-                outcome.lane_failure = Some(failure);
-                return Ok(outcome);
-            }
-            ContainerDocumentLaneResult::Page {
-                lane_id: resp_lane,
-                items,
-                tombstones,
-                has_more,
-                next_watermark,
-                ..
-            } => {
-                if resp_lane != lane_id {
-                    return Err(SyncError::Protocol(format!(
-                        "document-lane response laneId {resp_lane} != requested {lane_id}"
-                    )));
-                }
-                let settle_rev = (!has_more).then_some(revalidation_revision).flatten();
-                let applied = apply_document_lane_page(
-                    storage,
-                    container_id,
-                    &lane_key,
-                    app_kind,
-                    &items,
-                    &tombstones,
-                    next_watermark.as_ref(),
-                    settle_rev,
-                    now_iso,
-                    &mut outcome,
-                )?;
-                if !applied || !has_more {
-                    return Ok(outcome);
-                }
-                let Some(next) = next_watermark else {
-                    return Err(SyncError::Protocol(
-                        "document lane returned hasMore: true without nextWatermark".to_owned(),
-                    ));
-                };
-                if watermark.as_ref() == Some(&next) {
-                    return Err(SyncError::Protocol(
-                        "document lane watermark failed to advance across pages".to_owned(),
-                    ));
-                }
-                watermark = Some(next);
-            }
+        if !step.has_more {
+            return Ok(outcome);
         }
+        watermark = step.next_watermark;
     }
 
     Err(SyncError::Protocol(format!(

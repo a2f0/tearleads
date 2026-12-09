@@ -121,6 +121,8 @@ export {
   adaptCoLocatedSqliteDatabase,
   type CoLocatedRustEngineWorkerHost,
   type CoLocatedRustEngineWorkerScope,
+  type CoLocatedSyncNetworkOptions,
+  type CoLocatedSyncWebSocketLike,
   type CreateCoLocatedRustEngineWorkerHostOptions,
   createCoLocatedRustEngineWorkerHost,
   createInMemoryEngineBlobStore,
