@@ -16,8 +16,9 @@ use tearleads_client::repos::history::{
     append_remote_history_updates_idempotent,
 };
 use tearleads_client::repos::verdicts::{
-    DocumentSyncVerdictInput, DocumentVoidStage, PullPagePosition, RecordedDocumentVoid,
-    get_document_sync_progress, list_recorded_import_voids, record_document_sync_verdicts,
+    DocumentSyncVerdictInput, DocumentVoidStage, PullPageKind, PullPagePosition,
+    RecordedDocumentVoid, get_document_sync_progress, list_recorded_import_voids,
+    record_document_sync_verdicts,
 };
 use tearleads_client::repos::{RepoError, run_in_savepoint};
 
@@ -31,11 +32,12 @@ pub use super::document_pull_judge::DEFAULT_SCRATCH_REBUILD_BUDGET_BYTES;
 use super::document_pull_judge::{
     JudgePageContext, JudgedPullPage, judge_pulled_updates_on_scratch,
 };
-pub use super::document_sync_wire::DocumentPullItemFailure;
+pub use super::document_sync_types::{AppliedPullPageOutcome, DocumentPullBatchResult};
 use super::document_sync_wire::{
     DocumentPullFrontier, DocumentSyncResponseWire, DocumentWriteAuthorizationEvidence,
     MAX_DOCUMENT_PULL_BATCH_ITEMS, parse_document_sync_response, parse_pull_item_failure,
 };
+pub use super::document_sync_wire::{DocumentPullItemFailure, WriterKeyIdentity};
 use super::http::SyncHttpClient;
 use super::projections_logs::RecoveredDocumentDeks;
 use super::tail_settlement::reconstruct_document_from_storage;
@@ -43,30 +45,6 @@ use super::{SyncError, validate_path_segment};
 
 /// Running void-verdict judge identifier (matches `DOCUMENT_VOID_RULES_VERSION`).
 pub const DOCUMENT_VERDICT_JUDGE: &str = "void-rules-8:loro-rs-1.20.0";
-
-/// One outcome from `POST /documents/pulls/query`.
-#[derive(Debug, Clone)]
-pub enum DocumentPullBatchResult {
-    /// Pulled sync page ready for verification & application.
-    Sync {
-        /// Server document ID.
-        document_id: String,
-        /// Validated sync response.
-        response: DocumentSyncResponseWire,
-    },
-    /// Server deferred this document to keep batch latency bounded.
-    Deferred {
-        /// Server document ID.
-        document_id: String,
-    },
-    /// Per-document failure (`400`, `402`, `403`, `404`, `409`).
-    Failure {
-        /// Server document ID.
-        document_id: String,
-        /// Typed failure.
-        failure: DocumentPullItemFailure,
-    },
-}
 
 /// Returns the sendable processed cursor for `(app_kind, local_id)` iff the
 /// stored `document_sync_progress` matches `document_id`, `DOCUMENT_VERDICT_JUDGE`,
@@ -162,19 +140,16 @@ pub fn query_document_pulls<H: HttpPort + ?Sized, K: ClockPort + ?Sized>(
                 "duplicate documentId in pulls response: {doc_id}"
             )));
         }
+        let Some(&planned_epoch) = planned_epochs.get(doc_id.as_str()) else {
+            return Err(SyncError::Protocol(format!(
+                "unrequested documentId in pulls response: {doc_id}"
+            )));
+        };
         if entry.get("deferred").and_then(Value::as_bool) == Some(true) {
             out.push(DocumentPullBatchResult::Deferred {
                 document_id: doc_id,
             });
         } else if let Some(sync_val) = entry.get("sync") {
-            let planned_epoch = planned_epochs
-                .get(doc_id.as_str())
-                .copied()
-                .ok_or_else(|| {
-                    SyncError::Protocol(format!(
-                        "unrequested documentId in pulls response: {doc_id}"
-                    ))
-                })?;
             let response = parse_document_sync_response(sync_val, &doc_id, planned_epoch)?;
             out.push(DocumentPullBatchResult::Sync {
                 document_id: doc_id,
@@ -223,9 +198,9 @@ pub struct ApplyPulledPageInput<'a> {
     pub own_peer_id: PeerID,
     /// Recovered DEKs indexed by `contentKeyEpoch` (current + historical).
     pub deks: &'a RecoveredDocumentDeks,
-    /// Required map of `writerKeyFingerprint -> raw ML-DSA-87 public key` for
-    /// mandatory `WriteHeader` signature verification on every served update.
-    pub writer_public_keys: &'a BTreeMap<String, Vec<u8>>,
+    /// Required map of `(writerUserId, writerDeviceId, writerKeyFingerprint) -> raw ML-DSA-87 public key`
+    /// for mandatory identity-bound `WriteHeader` signature verification on every served update.
+    pub writer_public_keys: &'a BTreeMap<WriterKeyIdentity, Vec<u8>>,
     /// Required map of `(accessManifestHash, targetHash) -> DocumentWriteAuthorizationEvidence`
     /// proving each update's writer held write/admin access through committed
     /// container paths (`assert_document_authorization`).
@@ -250,25 +225,8 @@ impl std::fmt::Debug for ApplyPulledPageInput<'_> {
             .field("organization_id", &self.organization_id)
             .field("own_peer_id", &self.own_peer_id)
             .field("deks", &self.deks)
-            .finish()
+            .finish_non_exhaustive()
     }
-}
-
-/// Summary returned by [`judge_and_apply_pulled_document_page`].
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AppliedPullPageOutcome {
-    /// Update IDs accepted and appended to durable tail history.
-    pub accepted_update_ids: Vec<String>,
-    /// Update IDs judged void on this page.
-    pub voided_update_ids: Vec<String>,
-    /// Update IDs deferred due to scratch rebuild budget exhaustion.
-    pub deferred_update_ids: Vec<String>,
-    /// Update IDs that reused this device's own peer ID.
-    pub preempted_update_ids: Vec<String>,
-    /// Resulting durable frontier version vector.
-    pub frontier_version_vector: String,
-    /// True when more pages or deferred updates remain to pull.
-    pub has_more: bool,
 }
 
 /// Verifies, decrypts, sequentially judges on a scratch `LoroDoc`, persists to
@@ -349,10 +307,11 @@ fn commit_pulled_page_to_storage<S: StoragePort + ?Sized>(
     judged: &JudgedPullPage,
 ) -> Result<AppliedPullPageOutcome, SyncError> {
     let final_frontier = encode_version_vector(&judged.scratch);
-    let accepted_ids: Vec<String> = judged
+    let accepted_ids: Vec<String> = judged.accepted.iter().map(|u| u.id.clone()).collect();
+    let accepted_end_vvs: Vec<&str> = judged
         .accepted
         .iter()
-        .map(|(id, _, _)| id.clone())
+        .map(|u| u.partial_end_vv.as_str())
         .collect();
     let voided_ids: Vec<String> = judged.voids.iter().map(|v| v.update_id.clone()).collect();
     let preempted_ids: Vec<String> = judged
@@ -365,12 +324,12 @@ fn commit_pulled_page_to_storage<S: StoragePort + ?Sized>(
     let tail_rows: Vec<DocumentHistoryUpdate> = judged
         .accepted
         .iter()
-        .map(|(uid, bytes, created_at)| DocumentHistoryUpdate {
-            id: format!("remote:{uid}"),
+        .map(|u| DocumentHistoryUpdate {
+            id: format!("remote:{}", u.id),
             app_kind: input.app_kind.to_owned(),
             local_id: input.local_id.to_owned(),
-            update_data: encode_base64(bytes),
-            created_at: created_at.clone(),
+            update_data: encode_base64(&u.plaintext),
+            created_at: u.created_at.clone(),
             state: HistoryUpdateState::SettledTail {
                 origin: SettledTailOrigin::Remote,
                 rekey_count: 0,
@@ -394,14 +353,23 @@ fn commit_pulled_page_to_storage<S: StoragePort + ?Sized>(
             response,
             input,
             &final_frontier,
+            &accepted_end_vvs,
             judged.deferred_ids.is_empty(),
-        );
+        )?;
         let _ = upsert_document(tx, &doc_row)?;
 
+        let page_kind = if judged.deferred_ids.is_empty() {
+            match (input.is_first_page, response.pull_page.has_more) {
+                (true, false) => PullPageKind::Single,
+                (true, true) => PullPageKind::First,
+                (false, false) => PullPageKind::Last,
+                (false, true) => PullPageKind::Middle,
+            }
+        } else {
+            PullPageKind::Held
+        };
         let pull_pos = PullPagePosition {
-            first: input.is_first_page,
-            held: false,
-            last: !has_incomplete,
+            kind: page_kind,
             sent_cursor: input.sent_processed_cursor.map(str::to_owned),
             through_update_count: response.pull_page.through_update_count,
             through_update_id: response.pull_page.through_update_id.clone(),
@@ -441,8 +409,9 @@ fn build_updated_document_row(
     response: &DocumentSyncResponseWire,
     input: &ApplyPulledPageInput<'_>,
     final_frontier: &str,
+    accepted_end_vvs: &[&str],
     no_deferred: bool,
-) -> DocumentRecord {
+) -> Result<DocumentRecord, RepoError> {
     let mut doc_row = existing.unwrap_or_else(|| DocumentRecord {
         app_kind: input.app_kind.to_owned(),
         local_id: input.local_id.to_owned(),
@@ -474,11 +443,21 @@ fn build_updated_document_row(
         None
     };
     final_frontier.clone_into(&mut doc_row.snapshot_end_version);
-    doc_row.committed_version = Some(match doc_row.committed_version.as_deref() {
-        Some(prev) => merge_version_vectors(&[prev, final_frontier])
-            .unwrap_or_else(|_| final_frontier.to_owned()),
-        None => final_frontier.to_owned(),
-    });
+    // Raise `committed_version` strictly from accepted remote update spans,
+    // NEVER from `final_frontier` (which includes unsent local queued ops).
+    if !accepted_end_vvs.is_empty() {
+        let mut all_vvs = Vec::with_capacity(accepted_end_vvs.len() + 1);
+        if let Some(prev) = doc_row.committed_version.as_deref() {
+            all_vvs.push(prev);
+        }
+        all_vvs.extend_from_slice(accepted_end_vvs);
+        let merged = merge_version_vectors(&all_vvs).map_err(|err| RepoError::CorruptRow {
+            table: "documents",
+            column: "committed_version",
+            detail: err.to_string(),
+        })?;
+        doc_row.committed_version = Some(merged);
+    }
     input.now_iso.clone_into(&mut doc_row.updated_at);
-    doc_row
+    Ok(doc_row)
 }

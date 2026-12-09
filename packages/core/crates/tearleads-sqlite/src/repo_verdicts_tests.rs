@@ -2,10 +2,10 @@
 
 use tearleads_client::repos::documents::{DocumentRecord, DocumentSyncFailure, upsert_document};
 use tearleads_client::repos::verdicts::{
-    DocumentPeerPreemption, DocumentSyncVerdictInput, DocumentVoidStage, DocumentVoidVerdict,
-    MAX_LORO_RUNTIME_ATTEMPTS, PullPagePosition, get_document_sync_progress,
-    list_final_void_update_ids, list_recorded_import_voids, record_committed_seed_progress,
-    record_document_sync_verdicts,
+    DocumentPeerPreemption, DocumentSyncVerdictInput, DocumentSyncVerdictOutcome,
+    DocumentVoidStage, DocumentVoidVerdict, MAX_LORO_RUNTIME_ATTEMPTS, PullPageKind,
+    PullPagePosition, get_document_sync_progress, list_final_void_update_ids,
+    list_recorded_import_voids, record_committed_seed_progress, record_document_sync_verdicts,
 };
 use tearleads_client::schema::ensure_full_database_schema;
 
@@ -51,9 +51,9 @@ fn record_single_void(
     void: Option<DocumentVoidVerdict>,
     accepted: &[String],
     pos: &PullPagePosition,
-) {
+) -> DocumentSyncVerdictOutcome {
     let voids = void.into_iter().collect::<Vec<_>>();
-    let _ = record_document_sync_verdicts(
+    record_document_sync_verdicts(
         db,
         &DocumentSyncVerdictInput {
             app_kind: "notes",
@@ -67,7 +67,7 @@ fn record_single_void(
             pull_page: Some(pos),
         },
     )
-    .unwrap();
+    .unwrap()
 }
 
 #[test]
@@ -78,9 +78,7 @@ fn verdicts_advance_cursor_on_last_page_and_enforce_runtime_attempt_cap() {
 
     // Page 1 (not last): records decrypt void + 1st loro_runtime attempt, does NOT advance cursor.
     let page1_pos = PullPagePosition {
-        first: true,
-        held: false,
-        last: false,
+        kind: PullPageKind::First,
         sent_cursor: None,
         through_update_count: 2,
         through_update_id: Some("upd-2".to_owned()),
@@ -141,7 +139,7 @@ fn verdicts_advance_cursor_on_last_page_and_enforce_runtime_attempt_cap() {
     // Attempts 2 and 3 reach MAX_LORO_RUNTIME_ATTEMPTS -> final!
     for expected_attempt in 2..=MAX_LORO_RUNTIME_ATTEMPTS {
         let is_last = expected_attempt == MAX_LORO_RUNTIME_ATTEMPTS;
-        record_single_void(
+        let _ = record_single_void(
             &mut db,
             "loc-1",
             "doc-1",
@@ -154,9 +152,11 @@ fn verdicts_advance_cursor_on_last_page_and_enforce_runtime_attempt_cap() {
             }),
             &[],
             &PullPagePosition {
-                first: true,
-                held: false,
-                last: is_last,
+                kind: if is_last {
+                    PullPageKind::Single
+                } else {
+                    PullPageKind::First
+                },
                 sent_cursor: None,
                 through_update_count: 3,
                 through_update_id: Some("upd-3".to_owned()),
@@ -204,7 +204,7 @@ fn judge_upgrade_clears_old_voids_and_held_page_abandons_in_progress_pull() {
     assert_eq!(seeded.through_version.as_deref(), Some("vv-seed-1"));
 
     // Record a final LoroImport void under judge_v1 and advance cursor.
-    record_single_void(
+    let _ = record_single_void(
         &mut db,
         "loc-2",
         "doc-2",
@@ -217,9 +217,7 @@ fn judge_upgrade_clears_old_voids_and_held_page_abandons_in_progress_pull() {
         }),
         &[],
         &PullPagePosition {
-            first: true,
-            held: false,
-            last: true,
+            kind: PullPageKind::Single,
             sent_cursor: Some("seed-upd-1".to_owned()),
             through_update_count: 2,
             through_update_id: Some("upd-bad".to_owned()),
@@ -231,7 +229,7 @@ fn judge_upgrade_clears_old_voids_and_held_page_abandons_in_progress_pull() {
     );
 
     // Held page does NOT advance through_update_id and clears pull premise.
-    record_single_void(
+    let _ = record_single_void(
         &mut db,
         "loc-2",
         "doc-2",
@@ -239,9 +237,7 @@ fn judge_upgrade_clears_old_voids_and_held_page_abandons_in_progress_pull() {
         None,
         &[],
         &PullPagePosition {
-            first: true,
-            held: true,
-            last: true,
+            kind: PullPageKind::Held,
             sent_cursor: Some("upd-bad".to_owned()),
             through_update_count: 3,
             through_update_id: Some("upd-held".to_owned()),
@@ -254,7 +250,7 @@ fn judge_upgrade_clears_old_voids_and_held_page_abandons_in_progress_pull() {
     assert!(after_held.pull_judge.is_none());
 
     // Judge upgrade to judge_v2 (full un-cursored pass) deletes old-judge void rows!
-    record_single_void(
+    let _ = record_single_void(
         &mut db,
         "loc-2",
         "doc-2",
@@ -262,9 +258,7 @@ fn judge_upgrade_clears_old_voids_and_held_page_abandons_in_progress_pull() {
         None,
         &["upd-v2-clean".to_owned()],
         &PullPagePosition {
-            first: true,
-            held: false,
-            last: true,
+            kind: PullPageKind::Single,
             sent_cursor: None,
             through_update_count: 1,
             through_update_id: Some("upd-v2-clean".to_owned()),
@@ -284,16 +278,13 @@ fn judge_upgrade_clears_old_voids_and_held_page_abandons_in_progress_pull() {
 }
 
 fn page_pos(
-    first: bool,
-    last: bool,
+    kind: PullPageKind,
     sent_cursor: Option<&str>,
     count: i64,
     through: &str,
 ) -> PullPagePosition {
     PullPagePosition {
-        first,
-        held: false,
-        last,
+        kind,
         sent_cursor: sent_cursor.map(str::to_owned),
         through_update_count: count,
         through_update_id: Some(through.to_owned()),
@@ -306,15 +297,15 @@ fn multi_page_cursor_premise_advances_and_abandons_on_mismatch() {
     seed_doc(&mut db, "notes", "loc-mp", "doc-mp");
     let judge_a = "void-rules-8:a";
 
-    // Page 1 (first, not last) -> Pulling premise recorded.
-    record_single_void(
+    // Page 1 (First) -> Pulling premise recorded.
+    let _ = record_single_void(
         &mut db,
         "loc-mp",
         "doc-mp",
         judge_a,
         None,
         &[],
-        &page_pos(true, false, Some("cur-0"), 1, "upd-1"),
+        &page_pos(PullPageKind::First, Some("cur-0"), 1, "upd-1"),
     );
     let p1 = get_document_sync_progress(&mut db, "notes", "loc-mp")
         .unwrap()
@@ -323,15 +314,15 @@ fn multi_page_cursor_premise_advances_and_abandons_on_mismatch() {
     assert_eq!(p1.pull_sent_cursor.as_deref(), Some("cur-0"));
     assert!(p1.through_update_id.is_none());
 
-    // Page 2 (middle, matching sent_cursor) -> Unchanged (premise preserved).
-    record_single_void(
+    // Page 2 (Middle, matching sent_cursor) -> Unchanged (premise preserved).
+    let _ = record_single_void(
         &mut db,
         "loc-mp",
         "doc-mp",
         judge_a,
         None,
         &[],
-        &page_pos(false, false, Some("cur-0"), 2, "upd-2"),
+        &page_pos(PullPageKind::Middle, Some("cur-0"), 2, "upd-2"),
     );
     let p2 = get_document_sync_progress(&mut db, "notes", "loc-mp")
         .unwrap()
@@ -339,15 +330,15 @@ fn multi_page_cursor_premise_advances_and_abandons_on_mismatch() {
     assert_eq!(p2.pull_judge.as_deref(), Some(judge_a));
     assert!(p2.through_update_id.is_none());
 
-    // Page 3 (last, matching sent_cursor) -> Advanced to upd-3!
-    record_single_void(
+    // Page 3 (Last, matching sent_cursor) -> Advanced to upd-3!
+    let _ = record_single_void(
         &mut db,
         "loc-mp",
         "doc-mp",
         judge_a,
         None,
         &[],
-        &page_pos(false, true, Some("cur-0"), 3, "upd-3"),
+        &page_pos(PullPageKind::Last, Some("cur-0"), 3, "upd-3"),
     );
     let p3 = get_document_sync_progress(&mut db, "notes", "loc-mp")
         .unwrap()
@@ -356,23 +347,23 @@ fn multi_page_cursor_premise_advances_and_abandons_on_mismatch() {
     assert!(p3.pull_judge.is_none());
 
     // Mismatched sent_cursor on page 2 -> Abandoned (cursor does not advance).
-    record_single_void(
+    let _ = record_single_void(
         &mut db,
         "loc-mp",
         "doc-mp",
         judge_a,
         None,
         &[],
-        &page_pos(true, false, Some("upd-3"), 4, "upd-4"),
+        &page_pos(PullPageKind::First, Some("upd-3"), 4, "upd-4"),
     );
-    record_single_void(
+    let _ = record_single_void(
         &mut db,
         "loc-mp",
         "doc-mp",
         judge_a,
         None,
         &[],
-        &page_pos(false, true, Some("stale-other"), 5, "upd-5"),
+        &page_pos(PullPageKind::Last, Some("stale-other"), 5, "upd-5"),
     );
     let p_abandoned = get_document_sync_progress(&mut db, "notes", "loc-mp")
         .unwrap()
@@ -382,13 +373,13 @@ fn multi_page_cursor_premise_advances_and_abandons_on_mismatch() {
 }
 
 #[test]
-fn judge_upgrade_resets_runtime_attempt_count_instead_of_inheriting() {
+fn judge_upgrade_resets_attempts_reports_newly_voided_and_rebind_clears_pulling_and_advanced() {
     let mut db = open_migrated_db();
     seed_doc(&mut db, "notes", "loc-jr", "doc-jr");
     let judge_a = "void-rules-8:a";
     let judge_b = "void-rules-9:b";
 
-    record_single_void(
+    let out_a = record_single_void(
         &mut db,
         "loc-jr",
         "doc-jr",
@@ -400,16 +391,10 @@ fn judge_upgrade_resets_runtime_attempt_count_instead_of_inheriting() {
             attempts: Some(2),
         }),
         &[],
-        &PullPagePosition {
-            first: true,
-            held: false,
-            last: false,
-            sent_cursor: None,
-            through_update_count: 1,
-            through_update_id: Some("upd-rt".to_owned()),
-        },
+        &page_pos(PullPageKind::First, None, 1, "upd-rt"),
     );
-    record_single_void(
+    assert_eq!(out_a.newly_voided_update_ids, vec!["upd-rt".to_owned()]);
+    let out_b = record_single_void(
         &mut db,
         "loc-jr",
         "doc-jr",
@@ -421,59 +406,76 @@ fn judge_upgrade_resets_runtime_attempt_count_instead_of_inheriting() {
             attempts: Some(1),
         }),
         &[],
-        &PullPagePosition {
-            first: true,
-            held: false,
-            last: false,
-            sent_cursor: None,
-            through_update_count: 1,
-            through_update_id: Some("upd-rt".to_owned()),
-        },
+        &page_pos(PullPageKind::First, None, 1, "upd-rt"),
     );
+    assert_eq!(out_b.newly_voided_update_ids, vec!["upd-rt".to_owned()]);
     let voids_b = list_recorded_import_voids(&mut db, "notes", "loc-jr", judge_b).unwrap();
     assert_eq!(voids_b.len(), 1);
     assert_eq!(voids_b[0].attempts, Some(1));
     assert!(!voids_b[0].is_final());
 
-    // Rebinding document_sync_progress to a new server document_id must NOT
-    // inherit the previous document's processed cursor on an Advanced empty page!
+    // Rebinding document_sync_progress to a new server document_id must clear
+    // old through_* on BOTH Pulling (First) and Advanced (Single empty) transitions!
     seed_doc(&mut db, "notes", "loc-rb", "doc-old");
-    record_single_void(
+    let _ = record_single_void(
         &mut db,
         "loc-rb",
         "doc-old",
         judge_a,
         None,
         &[],
-        &page_pos(true, true, None, 4, "upd-old-4"),
+        &page_pos(PullPageKind::Single, None, 4, "upd-old-4"),
     );
-    let p_old = get_document_sync_progress(&mut db, "notes", "loc-rb")
-        .unwrap()
-        .unwrap();
-    assert_eq!(p_old.through_update_id.as_deref(), Some("upd-old-4"));
-    assert_eq!(p_old.through_update_count, Some(4));
-
     seed_doc(&mut db, "notes", "loc-rb", "doc-rebound");
-    record_single_void(
+    let _ = record_single_void(
         &mut db,
         "loc-rb",
         "doc-rebound",
         judge_a,
         None,
         &[],
+        &page_pos(PullPageKind::First, None, 1, "upd-new-1"),
+    );
+    let p_pulling = get_document_sync_progress(&mut db, "notes", "loc-rb")
+        .unwrap()
+        .unwrap();
+    assert_eq!(p_pulling.document_id, "doc-rebound");
+    assert_eq!(p_pulling.through_update_id, None);
+    assert_eq!(p_pulling.through_update_count, None);
+    assert_eq!(p_pulling.through_version, None);
+    assert_eq!(p_pulling.judge, None);
+    assert_eq!(p_pulling.pull_judge.as_deref(), Some(judge_a));
+
+    // Also verify Advanced empty page after rebind clears prior cursor.
+    seed_doc(&mut db, "notes", "loc-rb2", "doc-old-2");
+    let _ = record_single_void(
+        &mut db,
+        "loc-rb2",
+        "doc-old-2",
+        judge_a,
+        None,
+        &[],
+        &page_pos(PullPageKind::Single, None, 4, "upd-old-4"),
+    );
+    seed_doc(&mut db, "notes", "loc-rb2", "doc-rebound-2");
+    let _ = record_single_void(
+        &mut db,
+        "loc-rb2",
+        "doc-rebound-2",
+        judge_a,
+        None,
+        &[],
         &PullPagePosition {
-            first: true,
-            held: false,
-            last: true,
+            kind: PullPageKind::Single,
             sent_cursor: None,
             through_update_count: 0,
             through_update_id: None,
         },
     );
-    let p_new = get_document_sync_progress(&mut db, "notes", "loc-rb")
+    let p_new = get_document_sync_progress(&mut db, "notes", "loc-rb2")
         .unwrap()
         .unwrap();
-    assert_eq!(p_new.document_id, "doc-rebound");
+    assert_eq!(p_new.document_id, "doc-rebound-2");
     assert_eq!(p_new.through_update_id, None);
     assert_eq!(p_new.through_update_count, None);
 }

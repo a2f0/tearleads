@@ -38,7 +38,7 @@ use crate::sync::projections_logs::RecoveredDocumentDeks;
 use crate::sync::tail_settlement::{
     TailCompactionOutcome, compact_deferred_tail_cas, reconstruct_document_from_storage,
 };
-use crate::sync_document_voids_tests::make_doc_auths;
+use crate::sync_document_voids_tests::{make_doc_auths, make_writer_keys};
 use crate::sync_transport_tests::{ScriptedHttp, authed_client, json_resp};
 use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
 
@@ -282,8 +282,7 @@ fn two_device_push_pull_materialize_and_compaction_preserve_queued_rows() {
     let mut deks_map = BTreeMap::new();
     deks_map.insert(1, Zeroizing::new(dek));
     let deks = RecoveredDocumentDeks { by_epoch: deks_map };
-    let mut writer_keys = BTreeMap::new();
-    writer_keys.insert(hex_lower(&sha256_bytes(&pub_a)), pub_a);
+    let writer_keys = make_writer_keys("alice", "dev-a", pub_a);
     let doc_auths = make_doc_auths("doc-shared-1", "org-1", "alice", "write");
     let proj_meta = DocumentMaterializationInput {
         local_id: "loc-b",

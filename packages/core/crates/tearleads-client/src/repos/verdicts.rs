@@ -12,7 +12,7 @@ use super::verdicts_types::{CursorTransition, PullPremise, compute_cursor_transi
 pub use super::verdicts_types::{
     DocumentPeerPreemption, DocumentSyncProgress, DocumentSyncVerdictInput,
     DocumentSyncVerdictOutcome, DocumentVoidStage, DocumentVoidVerdict, MAX_LORO_RUNTIME_ATTEMPTS,
-    PullPagePosition, RecordedDocumentVoid,
+    PullPageKind, PullPagePosition, RecordedDocumentVoid,
 };
 use super::{
     RepoError, exec_sql, opt_i64, opt_i64_bind, opt_text, opt_text_bind, req_text, run_in_savepoint,
@@ -203,7 +203,9 @@ pub fn record_document_sync_verdicts<S: StoragePort + ?Sized>(
         let newly_preempted = insert_peer_preemptions(tx, input)?;
 
         let stored_premise = match input.pull_page {
-            Some(page) if !page.first => read_pull_premise(tx, input)?,
+            Some(page) if matches!(page.kind, PullPageKind::Middle | PullPageKind::Last) => {
+                read_pull_premise(tx, input)?
+            }
             _ => None,
         };
         let transition =
@@ -252,11 +254,12 @@ fn upsert_void_rows<S: StoragePort + ?Sized>(
         let existed = exec_sql(
             tx,
             r#"SELECT 1 FROM "document_void_updates"
-               WHERE app_kind = ?1 AND local_id = ?2 AND update_id = ?3"#,
+               WHERE app_kind = ?1 AND local_id = ?2 AND update_id = ?3 AND judge = ?4"#,
             vec![
                 SqlValue::Text(input.app_kind.to_owned()),
                 SqlValue::Text(input.local_id.to_owned()),
                 SqlValue::Text(voided.update_id.clone()),
+                SqlValue::Text(input.judge.to_owned()),
             ],
         )?;
         if existed.rows.is_empty() {
@@ -359,6 +362,26 @@ fn apply_cursor_transition<S: StoragePort + ?Sized>(
                      app_kind, local_id, document_id, pull_judge, pull_sent_cursor
                    ) VALUES (?1, ?2, ?3, ?4, ?5)
                    ON CONFLICT (app_kind, local_id) DO UPDATE SET
+                     through_update_id = CASE
+                       WHEN document_sync_progress.document_id = excluded.document_id
+                       THEN document_sync_progress.through_update_id
+                       ELSE NULL
+                     END,
+                     through_update_count = CASE
+                       WHEN document_sync_progress.document_id = excluded.document_id
+                       THEN document_sync_progress.through_update_count
+                       ELSE NULL
+                     END,
+                     through_version = CASE
+                       WHEN document_sync_progress.document_id = excluded.document_id
+                       THEN document_sync_progress.through_version
+                       ELSE NULL
+                     END,
+                     judge = CASE
+                       WHEN document_sync_progress.document_id = excluded.document_id
+                       THEN document_sync_progress.judge
+                       ELSE NULL
+                     END,
                      document_id = excluded.document_id,
                      pull_judge = excluded.pull_judge,
                      pull_sent_cursor = excluded.pull_sent_cursor"#,
@@ -376,11 +399,18 @@ fn apply_cursor_transition<S: StoragePort + ?Sized>(
             let _ = exec_sql(
                 tx,
                 r#"UPDATE "document_sync_progress"
-                   SET pull_judge = NULL, pull_sent_cursor = NULL
+                   SET through_update_id = CASE WHEN document_id = ?3 THEN through_update_id ELSE NULL END,
+                       through_update_count = CASE WHEN document_id = ?3 THEN through_update_count ELSE NULL END,
+                       through_version = CASE WHEN document_id = ?3 THEN through_version ELSE NULL END,
+                       judge = CASE WHEN document_id = ?3 THEN judge ELSE NULL END,
+                       document_id = ?3,
+                       pull_judge = NULL,
+                       pull_sent_cursor = NULL
                    WHERE app_kind = ?1 AND local_id = ?2"#,
                 vec![
                     SqlValue::Text(input.app_kind.to_owned()),
                     SqlValue::Text(input.local_id.to_owned()),
+                    SqlValue::Text(input.document_id.to_owned()),
                 ],
             )?;
             Ok(())
@@ -388,65 +418,72 @@ fn apply_cursor_transition<S: StoragePort + ?Sized>(
         CursorTransition::Advanced {
             drops_other_judges,
             through,
-        } => {
-            if drops_other_judges {
-                let _ = exec_sql(
-                    tx,
-                    r#"DELETE FROM "document_void_updates"
-                       WHERE app_kind = ?1 AND local_id = ?2 AND judge <> ?3"#,
-                    vec![
-                        SqlValue::Text(input.app_kind.to_owned()),
-                        SqlValue::Text(input.local_id.to_owned()),
-                        SqlValue::Text(input.judge.to_owned()),
-                    ],
-                )?;
-            }
-            let (uid, count, ver, judge_val) = match through {
-                Some((u, c, v)) => (Some(u), Some(c), Some(v), Some(input.judge)),
-                None => (None, None, None, None),
-            };
-            let _ = exec_sql(
-                tx,
-                r#"INSERT INTO "document_sync_progress" (
-                     app_kind, local_id, document_id, through_update_id,
-                     through_update_count, through_version, judge,
-                     pull_judge, pull_sent_cursor
-                   ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, NULL, NULL)
-                   ON CONFLICT (app_kind, local_id) DO UPDATE SET
-                     through_update_id = CASE
-                       WHEN document_sync_progress.document_id = excluded.document_id
-                       THEN COALESCE(excluded.through_update_id, document_sync_progress.through_update_id)
-                       ELSE excluded.through_update_id
-                     END,
-                     through_update_count = CASE
-                       WHEN document_sync_progress.document_id = excluded.document_id
-                       THEN COALESCE(excluded.through_update_count, document_sync_progress.through_update_count)
-                       ELSE excluded.through_update_count
-                     END,
-                     through_version = CASE
-                       WHEN document_sync_progress.document_id = excluded.document_id
-                       THEN COALESCE(excluded.through_version, document_sync_progress.through_version)
-                       ELSE excluded.through_version
-                     END,
-                     judge = CASE
-                       WHEN document_sync_progress.document_id = excluded.document_id
-                       THEN COALESCE(excluded.judge, document_sync_progress.judge)
-                       ELSE excluded.judge
-                     END,
-                     document_id = excluded.document_id,
-                     pull_judge = NULL,
-                     pull_sent_cursor = NULL"#,
-                vec![
-                    SqlValue::Text(input.app_kind.to_owned()),
-                    SqlValue::Text(input.local_id.to_owned()),
-                    SqlValue::Text(input.document_id.to_owned()),
-                    opt_text_bind(uid.as_deref()),
-                    opt_i64_bind(count),
-                    opt_text_bind(ver.as_deref()),
-                    opt_text_bind(judge_val),
-                ],
-            )?;
-            Ok(())
-        }
+        } => apply_advanced_transition(tx, input, drops_other_judges, through),
     }
+}
+
+fn apply_advanced_transition<S: StoragePort + ?Sized>(
+    tx: &mut S,
+    input: &DocumentSyncVerdictInput<'_>,
+    drops_other_judges: bool,
+    through: Option<(String, i64, String)>,
+) -> Result<(), RepoError> {
+    if drops_other_judges {
+        let _ = exec_sql(
+            tx,
+            r#"DELETE FROM "document_void_updates"
+               WHERE app_kind = ?1 AND local_id = ?2 AND judge <> ?3"#,
+            vec![
+                SqlValue::Text(input.app_kind.to_owned()),
+                SqlValue::Text(input.local_id.to_owned()),
+                SqlValue::Text(input.judge.to_owned()),
+            ],
+        )?;
+    }
+    let (uid, count, ver, judge_val) = match through {
+        Some((u, c, v)) => (Some(u), Some(c), Some(v), Some(input.judge)),
+        None => (None, None, None, None),
+    };
+    let _ = exec_sql(
+        tx,
+        r#"INSERT INTO "document_sync_progress" (
+             app_kind, local_id, document_id, through_update_id,
+             through_update_count, through_version, judge,
+             pull_judge, pull_sent_cursor
+           ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, NULL, NULL)
+           ON CONFLICT (app_kind, local_id) DO UPDATE SET
+             through_update_id = CASE
+               WHEN document_sync_progress.document_id = excluded.document_id
+               THEN COALESCE(excluded.through_update_id, document_sync_progress.through_update_id)
+               ELSE excluded.through_update_id
+             END,
+             through_update_count = CASE
+               WHEN document_sync_progress.document_id = excluded.document_id
+               THEN COALESCE(excluded.through_update_count, document_sync_progress.through_update_count)
+               ELSE excluded.through_update_count
+             END,
+             through_version = CASE
+               WHEN document_sync_progress.document_id = excluded.document_id
+               THEN COALESCE(excluded.through_version, document_sync_progress.through_version)
+               ELSE excluded.through_version
+             END,
+             judge = CASE
+               WHEN document_sync_progress.document_id = excluded.document_id
+               THEN COALESCE(excluded.judge, document_sync_progress.judge)
+               ELSE excluded.judge
+             END,
+             document_id = excluded.document_id,
+             pull_judge = NULL,
+             pull_sent_cursor = NULL"#,
+        vec![
+            SqlValue::Text(input.app_kind.to_owned()),
+            SqlValue::Text(input.local_id.to_owned()),
+            SqlValue::Text(input.document_id.to_owned()),
+            opt_text_bind(uid.as_deref()),
+            opt_i64_bind(count),
+            opt_text_bind(ver.as_deref()),
+            opt_text_bind(judge_val),
+        ],
+    )?;
+    Ok(())
 }

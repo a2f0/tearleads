@@ -8,7 +8,7 @@ use tearleads_client::repos::history::{
     DocumentHistoryCheckpoint, DocumentHistoryUpdate, HistoryUpdateState,
     compact_document_history_cas, get_history_checkpoint, list_history_tail_updates,
 };
-use tearleads_client::repos::run_in_savepoint;
+use tearleads_client::repos::{RepoError, run_in_savepoint};
 
 use crate::crdt::{
     create_document_with_peer_id, decode_base64, encode_base64, encode_version_vector,
@@ -145,8 +145,13 @@ pub fn compact_deferred_tail_cas<S: StoragePort + ?Sized>(
             let merged = if doc_row.snapshot_end_version.is_empty() {
                 end_vv.clone()
             } else {
-                merge_version_vectors(&[&doc_row.snapshot_end_version, &end_vv])
-                    .unwrap_or_else(|_| end_vv.clone())
+                merge_version_vectors(&[&doc_row.snapshot_end_version, &end_vv]).map_err(|err| {
+                    RepoError::CorruptRow {
+                        table: "documents",
+                        column: "snapshot_end_version",
+                        detail: err.to_string(),
+                    }
+                })?
             };
             doc_row.snapshot_end_version = merged;
             now_iso.clone_into(&mut doc_row.updated_at);

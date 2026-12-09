@@ -18,20 +18,28 @@ use crate::crdt::{
 };
 
 use super::SyncError;
-use super::crypto_dek::derive_document_content_key_commitment;
 use super::crypto_records::{
     DocumentRecordDecryptOutcome, DocumentUpdateRecordMeta, decrypt_document_loro_update_typed,
 };
-use super::document_sync_wire::{DocumentSyncUpdateWire, DocumentWriteAuthorizationEvidence};
+use super::document_sync_wire::{
+    DocumentSyncUpdateWire, DocumentWriteAuthorizationEvidence, WriterKeyIdentity,
+};
 use super::document_write::verify_update_write_header;
 use super::projections_logs::RecoveredDocumentDeks;
 
 /// Default scratch-document rebuild byte budget per pull page (`32 MiB`).
 pub const DEFAULT_SCRATCH_REBUILD_BUDGET_BYTES: usize = 32 * 1024 * 1024;
 
+pub(super) struct AcceptedRemoteUpdate {
+    pub(super) id: String,
+    pub(super) plaintext: Zeroizing<Vec<u8>>,
+    pub(super) created_at: String,
+    pub(super) partial_end_vv: String,
+}
+
 pub(super) struct JudgedPullPage {
     pub(super) scratch: LoroDoc,
-    pub(super) accepted: Vec<(String, Zeroizing<Vec<u8>>, String)>,
+    pub(super) accepted: Vec<AcceptedRemoteUpdate>,
     pub(super) voids: Vec<DocumentVoidVerdict>,
     pub(super) deferred_ids: Vec<String>,
     pub(super) preemptions: Vec<DocumentPeerPreemption>,
@@ -44,7 +52,7 @@ pub(super) struct JudgePageContext<'a> {
     pub(super) own_held_counter: i32,
     pub(super) base_snapshot: &'a [u8],
     pub(super) deks: &'a RecoveredDocumentDeks,
-    pub(super) writer_public_keys: &'a BTreeMap<String, Vec<u8>>,
+    pub(super) writer_public_keys: &'a BTreeMap<WriterKeyIdentity, Vec<u8>>,
     pub(super) document_authorizations:
         &'a BTreeMap<(String, String), DocumentWriteAuthorizationEvidence>,
     pub(super) known_final_voids: &'a BTreeMap<String, DocumentVoidStage>,
@@ -71,7 +79,7 @@ pub(super) fn judge_pulled_updates_on_scratch<C: BulkCryptoPort + ?Sized>(
         budget_left: ctx.rebuild_budget_bytes,
     };
 
-    let mut accepted: Vec<(String, Zeroizing<Vec<u8>>, String)> = Vec::new();
+    let mut accepted: Vec<AcceptedRemoteUpdate> = Vec::new();
     let mut voids: Vec<DocumentVoidVerdict> = Vec::new();
     let mut deferred_ids: Vec<String> = Vec::new();
     let mut preemptions: Vec<DocumentPeerPreemption> = Vec::new();
@@ -126,7 +134,12 @@ pub(super) fn judge_pulled_updates_on_scratch<C: BulkCryptoPort + ?Sized>(
         )? {
             ScratchOutcome::Accepted => {
                 accepted_bytes_total = accepted_bytes_total.saturating_add(plaintext.len());
-                accepted.push((update.id.clone(), plaintext, update.created_at.clone()));
+                accepted.push(AcceptedRemoteUpdate {
+                    id: update.id.clone(),
+                    plaintext,
+                    created_at: update.created_at.clone(),
+                    partial_end_vv: update.partial_end_version_vector.clone(),
+                });
             }
             ScratchOutcome::Void {
                 stage,
@@ -167,7 +180,7 @@ fn prepare_clean_scratch(
     ctx: &JudgePageContext<'_>,
     scratch: &mut LoroDoc,
     judge_mode: &mut ScratchJudgeState,
-    accepted: &[(String, Zeroizing<Vec<u8>>, String)],
+    accepted: &[AcceptedRemoteUpdate],
     accepted_bytes_total: usize,
 ) -> Result<Option<usize>, SyncError> {
     match *judge_mode {
@@ -209,19 +222,19 @@ fn build_peer_preemption(
 
 fn rebuild_clean_scratch(
     ctx: &JudgePageContext<'_>,
-    accepted: &[(String, Zeroizing<Vec<u8>>, String)],
+    accepted: &[AcceptedRemoteUpdate],
 ) -> Result<LoroDoc, SyncError> {
     let scratch = create_document_with_peer_id(ctx.own_peer_id)?;
     import_snapshot(&scratch, ctx.base_snapshot)?;
-    for (_, bytes, _) in accepted {
-        import_update_slice(&scratch, bytes)?;
+    for row in accepted {
+        import_update_slice(&scratch, &row.plaintext)?;
     }
     Ok(scratch)
 }
 
 fn rebuild_scratch_if_within_budget(
     ctx: &JudgePageContext<'_>,
-    accepted: &[(String, Zeroizing<Vec<u8>>, String)],
+    accepted: &[AcceptedRemoteUpdate],
     accepted_bytes_total: usize,
     budget_left: &mut usize,
 ) -> Result<Option<LoroDoc>, SyncError> {
@@ -255,7 +268,9 @@ fn verify_and_decrypt_update<C: BulkCryptoPort + ?Sized>(
         ctx.writer_public_keys,
         ctx.document_authorizations,
     )?;
-    assert_envelope_commitment_matches_dek(update, dek)?;
+    // `decrypt_document_loro_update_typed` checks `contentKeyCommitment`
+    // against `dek` before invoking AES-256-GCM and returns `Err(SyncError::Crypto)`
+    // on mismatch (never voiding the update).
     decrypt_committed_update(crypto, update, ctx.organization_id, dek)
 }
 
@@ -370,26 +385,4 @@ fn judge_decrypted_update_on_scratch(
             preempted_own_peer: false,
         }),
     }
-}
-
-fn assert_envelope_commitment_matches_dek(
-    update: &DocumentSyncUpdateWire,
-    dek: &[u8; 32],
-) -> Result<(), SyncError> {
-    let env: Value = serde_json::from_str(&update.encrypted_data)
-        .map_err(|err| SyncError::Protocol(format!("invalid encryptedData JSON: {err}")))?;
-    let claimed = env
-        .get("contentKeyCommitment")
-        .and_then(Value::as_str)
-        .ok_or_else(|| {
-            SyncError::Protocol("encryptedData missing contentKeyCommitment".to_owned())
-        })?;
-    let expected =
-        derive_document_content_key_commitment(&update.document_id, update.access_epoch, dek)?;
-    if claimed != expected {
-        return Err(SyncError::Crypto(
-            "reader DEK does not match update envelope contentKeyCommitment".to_owned(),
-        ));
-    }
-    Ok(())
 }

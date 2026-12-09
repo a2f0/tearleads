@@ -280,7 +280,7 @@ fn assert_purged_doc_refuses_pull(db: &mut tearleads_sqlite::NativeSqliteConnect
     let empty_deks = RecoveredDocumentDeks {
         by_epoch: BTreeMap::new(),
     };
-    let empty_writers = BTreeMap::new();
+    let empty_writers: BTreeMap<_, _> = BTreeMap::new();
     let empty_auths = BTreeMap::new();
     let pull_err = judge_and_apply_pulled_document_page(
         db,

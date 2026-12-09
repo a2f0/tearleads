@@ -262,6 +262,74 @@ pub enum DocumentPullItemFailure {
     Conflict(DocumentSyncConflictKind),
 }
 
+/// One outcome from `POST /documents/pulls/query`.
+#[derive(Debug, Clone)]
+pub enum DocumentPullBatchResult {
+    /// Pulled sync page ready for verification & application.
+    Sync {
+        /// Server document ID.
+        document_id: String,
+        /// Validated sync response.
+        response: DocumentSyncResponseWire,
+    },
+    /// Server deferred this document to keep batch latency bounded.
+    Deferred {
+        /// Server document ID.
+        document_id: String,
+    },
+    /// Per-document failure (`400`, `402`, `403`, `404`, `409`).
+    Failure {
+        /// Server document ID.
+        document_id: String,
+        /// Typed failure.
+        failure: DocumentPullItemFailure,
+    },
+}
+
+/// Summary returned by [`super::document_pull::judge_and_apply_pulled_document_page`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AppliedPullPageOutcome {
+    /// Update IDs accepted and appended to durable tail history.
+    pub accepted_update_ids: Vec<String>,
+    /// Update IDs judged void on this page.
+    pub voided_update_ids: Vec<String>,
+    /// Update IDs deferred due to scratch rebuild budget exhaustion.
+    pub deferred_update_ids: Vec<String>,
+    /// Update IDs that reused this device's own peer ID.
+    pub preempted_update_ids: Vec<String>,
+    /// Resulting durable frontier version vector.
+    pub frontier_version_vector: String,
+    /// True when more pages or deferred updates remain to pull.
+    pub has_more: bool,
+}
+
+/// Identity tuple binding a writer's ML-DSA-87 public key to the exact
+/// `(writerUserId, writerDeviceId, writerKeyFingerprint)` named in a `WriteHeader`.
+///
+/// Keying the public-key table by this full tuple prevents a lower-privileged
+/// member from signing with their own key while naming an admin in `writerUserId`.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct WriterKeyIdentity {
+    /// Writer user ID (`writeHeader.writerUserId`).
+    pub writer_user_id: String,
+    /// Writer device ID (`writeHeader.writerDeviceId`).
+    pub writer_device_id: String,
+    /// Lowercase 64-hex SHA-256 fingerprint of the writer's ML-DSA-87 public key.
+    pub writer_key_fingerprint: String,
+}
+
+impl WriterKeyIdentity {
+    /// Creates a [`WriterKeyIdentity`] from string slices.
+    #[must_use]
+    pub fn new(user_id: &str, device_id: &str, key_fingerprint: &str) -> Self {
+        Self {
+            writer_user_id: user_id.to_owned(),
+            writer_device_id: device_id.to_owned(),
+            writer_key_fingerprint: key_fingerprint.to_owned(),
+        }
+    }
+}
+
 /// Verified document write-authorization evidence supplied to `tearleads-core`
 /// `verify_write_header` (`assert_document_authorization`), proving the writer
 /// held write/admin access on the committed document link set and authorizing

@@ -20,7 +20,9 @@ use super::crypto_records::{
     compute_document_content_record_metadata_hash,
 };
 use super::document_pull::DOCUMENT_VERDICT_JUDGE;
-use super::document_sync_wire::{DocumentSyncUpdateWire, DocumentWriteAuthorizationEvidence};
+use super::document_sync_wire::{
+    DocumentSyncUpdateWire, DocumentWriteAuthorizationEvidence, WriterKeyIdentity,
+};
 use super::http::SyncHttpClient;
 use super::{
     SyncError, artifact_from_json, artifact_undefined, hex_lower, is_sha256_hex, verify_obligations,
@@ -363,10 +365,22 @@ fn assert_write_header_binds_update_record(
 pub(super) fn verify_update_write_header(
     update: &DocumentSyncUpdateWire,
     organization_id: &str,
-    writer_public_keys: &BTreeMap<String, Vec<u8>>,
+    writer_public_keys: &BTreeMap<WriterKeyIdentity, Vec<u8>>,
     document_authorizations: &BTreeMap<(String, String), DocumentWriteAuthorizationEvidence>,
 ) -> Result<(), SyncError> {
     assert_write_header_binds_update_record(update)?;
+    let writer_user_id = update
+        .write_header
+        .get("writerUserId")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| SyncError::Protocol("writeHeader missing writerUserId".to_owned()))?;
+    let writer_device_id = update
+        .write_header
+        .get("writerDeviceId")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| SyncError::Protocol("writeHeader missing writerDeviceId".to_owned()))?;
     let fp = update
         .write_header
         .get("writerKeyFingerprint")
@@ -380,8 +394,11 @@ pub(super) fn verify_update_write_header(
                 .to_owned(),
         ));
     }
-    let pk = writer_public_keys.get(fp).ok_or_else(|| {
-        SyncError::Crypto(format!("missing writer public key for fingerprint {fp}"))
+    let key_id = WriterKeyIdentity::new(writer_user_id, writer_device_id, fp);
+    let pk = writer_public_keys.get(&key_id).ok_or_else(|| {
+        SyncError::Crypto(format!(
+            "missing verified writer public key for user {writer_user_id} device {writer_device_id} fingerprint {fp}"
+        ))
     })?;
     let manifest_hash = update
         .write_header

@@ -30,7 +30,7 @@ use crate::sync::document_pull::{
 };
 use crate::sync::document_sync_wire::{
     DocumentSyncPullPageWire, DocumentSyncResponseWire, DocumentSyncUpdateWire,
-    DocumentWriteAuthorizationEvidence,
+    DocumentWriteAuthorizationEvidence, WriterKeyIdentity,
 };
 use crate::sync::document_write::{WriteHeaderSignInput, sign_write_header};
 use crate::sync::projections_logs::RecoveredDocumentDeks;
@@ -160,10 +160,21 @@ pub(crate) fn make_doc_auths(
     map
 }
 
+pub(crate) fn make_writer_keys(
+    user_id: &str,
+    device_id: &str,
+    pub_k: Vec<u8>,
+) -> BTreeMap<WriterKeyIdentity, Vec<u8>> {
+    let mut map = BTreeMap::new();
+    let fp = hex_lower(&sha256_bytes(&pub_k));
+    map.insert(WriterKeyIdentity::new(user_id, device_id, &fp), pub_k);
+    map
+}
+
 pub(crate) fn make_apply_input<'a>(
     local_id: &'a str,
     deks: &'a RecoveredDocumentDeks,
-    writer_keys: &'a BTreeMap<String, Vec<u8>>,
+    writer_keys: &'a BTreeMap<WriterKeyIdentity, Vec<u8>>,
     doc_auths: &'a BTreeMap<(String, String), DocumentWriteAuthorizationEvidence>,
     rebuild_budget_bytes: Option<usize>,
     now_iso: &'a str,
@@ -232,8 +243,7 @@ fn commitment_mismatch_never_voids_while_corrupt_ciphertext_voids_without_stalli
         },
         updates: vec![u_bad_ct.clone(), u_good.clone()],
     };
-    let mut writer_keys = BTreeMap::new();
-    writer_keys.insert(hex_lower(&sha256_bytes(&pub_k)), pub_k);
+    let writer_keys = make_writer_keys("writer-1", "dev-1", pub_k);
     let doc_auths = make_doc_auths("doc-v", "org-1", "writer-1", "write");
 
     // 1. ContentKeyCommitment.tla: wrong DEK MUST error out and NEVER record a void!
@@ -394,8 +404,7 @@ fn scratch_rebuild_budget_exhaustion_defers_remaining_updates_and_holds_cursor()
     seed_own_peer_tail(&mut db);
     let (resp_budget, u_before, u_bad_loro, u_after_bad) =
         build_budget_test_page(&mut rng, &real_dek, &pub_k, &priv_k);
-    let mut writer_keys = BTreeMap::new();
-    writer_keys.insert(hex_lower(&sha256_bytes(&pub_k)), pub_k);
+    let writer_keys = make_writer_keys("writer-1", "dev-1", pub_k);
     let doc_auths = make_doc_auths("doc-b", "org-1", "writer-1", "admin");
 
     let out_budget = judge_and_apply_pulled_document_page(
@@ -417,11 +426,11 @@ fn scratch_rebuild_budget_exhaustion_defers_remaining_updates_and_holds_cursor()
     assert_eq!(out_budget.preempted_update_ids, vec![u_bad_loro.id.clone()]);
     assert_eq!(out_budget.deferred_update_ids, vec![u_after_bad.id.clone()]);
     assert!(out_budget.has_more);
-    // Cursor MUST NOT advance past deferred updates!
-    let prog = get_document_sync_progress(&mut db, "notes", "loc-b")
+    // Cursor MUST NOT advance past deferred updates (no progress row or None cursor)!
+    let prog_cursor = get_document_sync_progress(&mut db, "notes", "loc-b")
         .unwrap()
-        .unwrap();
-    assert!(prog.through_update_id.is_none());
+        .and_then(|p| p.through_update_id);
+    assert!(prog_cursor.is_none());
     let all_voids =
         list_recorded_import_voids(&mut db, "notes", "loc-b", DOCUMENT_VERDICT_JUDGE).unwrap();
     assert!(

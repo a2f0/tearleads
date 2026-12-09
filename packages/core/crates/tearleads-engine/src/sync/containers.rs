@@ -14,9 +14,8 @@
 
 use tearleads_client::ports::{ClockPort, HttpPort, SqlValue, StoragePort};
 use tearleads_client::repos::containers::{
-    ContainerRecord, TombstoneReason, clear_container_tombstone_if_generation,
-    delete_containers_cascade, get_container, get_container_tombstone, record_container_tombstone,
-    upsert_container,
+    TombstoneReason, clear_container_tombstone_if_generation, delete_containers_cascade,
+    get_container, get_container_tombstone, record_container_tombstone, upsert_container,
 };
 use tearleads_client::repos::documents::{
     find_document_by_server_id, get_document, replace_document_container_links, upsert_document,
@@ -29,10 +28,10 @@ use tearleads_client::repos::watermarks::{
 use tearleads_client::repos::{RepoError, run_in_savepoint};
 
 use super::SyncError;
-use super::containers_types::build_discovered_document_record;
 pub use super::containers_types::{
     DocumentLaneCrawlOutcome, MAX_LANE_CRAWL_PAGES, ParentLaneCrawlOutcome,
 };
+use super::containers_types::{build_discovered_document_record, build_hydrated_container_record};
 pub use super::containers_wire::{
     ContainerDocumentHeadWire, ContainerDocumentLaneRequest, ContainerDocumentLaneResult,
     ContainerDocumentSummaryWire, ContainerDocumentTombstoneWire, ContainerLaneFailure,
@@ -192,6 +191,14 @@ fn apply_parent_lane_page<S: StoragePort + ?Sized>(
             )));
         }
     }
+    for tomb in tombstones {
+        if tomb.parent_id.as_deref() != expected_parent_id {
+            return Err(SyncError::Protocol(format!(
+                "container tombstone {} parentId {:?} disagrees with requested parent lane {:?}",
+                tomb.container_id, tomb.parent_id, expected_parent_id
+            )));
+        }
+    }
     let mut page_hydrated = Vec::new();
     let mut page_fenced = Vec::new();
     let mut page_tombstoned = Vec::new();
@@ -229,24 +236,7 @@ fn apply_parent_lane_page<S: StoragePort + ?Sized>(
             let existing = get_container(tx, &item.id)?;
             upsert_container(
                 tx,
-                &ContainerRecord {
-                    id: item.id.clone(),
-                    organization_id: item.organization_id.clone(),
-                    parent_id: item.parent_id.clone(),
-                    metadata_document_id: Some(item.metadata_document_id.clone()),
-                    system_slot: item.system_slot.clone(),
-                    display_name: existing.as_ref().and_then(|c| c.display_name.clone()),
-                    icon: existing.as_ref().and_then(|c| c.icon.clone()),
-                    effective_access_level: item.effective_access_level.clone(),
-                    root_lane_member: is_root_lane
-                        || existing.as_ref().is_some_and(|c| c.root_lane_member),
-                    local_created_at: existing
-                        .as_ref()
-                        .map_or_else(|| now_iso.to_owned(), |c| c.local_created_at.clone()),
-                    local_updated_at: now_iso.to_owned(),
-                    server_created_at: Some(item.created_at.clone()),
-                    server_updated_at: Some(item.updated_at.clone()),
-                },
+                &build_hydrated_container_record(item, existing.as_ref(), is_root_lane, now_iso),
             )?;
             owed.push(DocumentLaneRevalidation {
                 container_id: item.id.clone(),
@@ -416,21 +406,30 @@ fn apply_document_lane_page<S: StoragePort + ?Sized>(
             )));
         }
     }
+    for tomb in tombstones {
+        if tomb.container_id != container_id {
+            return Err(SyncError::Protocol(format!(
+                "document tombstone {} containerId {} disagrees with requested document lane {container_id}",
+                tomb.document_id, tomb.container_id
+            )));
+        }
+    }
     let mut page_discovered = Vec::new();
     let mut page_unlinked = Vec::new();
 
     run_in_savepoint(storage, "apply_doc_lane", |tx| {
         for item in items {
             let existing = find_document_by_server_id(tx, app_kind, &item.id)?;
-            let (local_id, record) = if let Some(mut doc) = existing {
-                if item.current_access_epoch >= doc.access_epoch {
+            let (local_id, record, update_links) = if let Some(mut doc) = existing {
+                let is_fresh = item.current_access_epoch >= doc.access_epoch;
+                if is_fresh {
                     doc.access_epoch = item.current_access_epoch;
                     doc.access_state_hash = Some(item.current_access_state_hash.clone());
                     doc.effective_access_level
                         .clone_from(&item.effective_access_level);
                 }
                 now_iso.clone_into(&mut doc.updated_at);
-                (doc.local_id.clone(), doc)
+                (doc.local_id.clone(), doc, is_fresh)
             } else {
                 if get_document(tx, app_kind, &item.id)?.is_some() {
                     return Err(RepoError::InvalidInput(format!(
@@ -440,15 +439,17 @@ fn apply_document_lane_page<S: StoragePort + ?Sized>(
                 }
                 let doc =
                     build_discovered_document_record(app_kind, item.id.clone(), item, now_iso);
-                (item.id.clone(), doc)
+                (item.id.clone(), doc, true)
             };
             let _ = upsert_document(tx, &record)?;
-            let link_refs: Vec<&str> = item
-                .linked_container_ids
-                .iter()
-                .map(String::as_str)
-                .collect();
-            replace_document_container_links(tx, &local_id, &link_refs, now_iso)?;
+            if update_links {
+                let link_refs: Vec<&str> = item
+                    .linked_container_ids
+                    .iter()
+                    .map(String::as_str)
+                    .collect();
+                replace_document_container_links(tx, &local_id, &link_refs, now_iso)?;
+            }
             page_discovered.push(item.id.clone());
         }
 

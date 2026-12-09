@@ -53,6 +53,8 @@ mod sync_document_recovery_tests;
 #[cfg(test)]
 mod sync_document_voids_tests;
 #[cfg(test)]
+mod sync_lane_guards_tests;
+#[cfg(test)]
 mod sync_principal_policy_tests;
 #[cfg(test)]
 mod sync_projections_tests;

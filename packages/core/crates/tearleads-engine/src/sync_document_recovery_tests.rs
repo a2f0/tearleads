@@ -2,7 +2,9 @@
 
 use serde_json::json;
 use tearleads_client::ports::{PortError, SqlQuery, SqlQueryResult, SqlValue, StoragePort};
-use tearleads_client::repos::documents::{DocumentRecord, DocumentSyncFailure, upsert_document};
+use tearleads_client::repos::documents::{
+    DocumentRecord, DocumentSyncFailure, get_document, upsert_document,
+};
 use tearleads_client::repos::history::{
     DocumentHistoryCheckpoint, DocumentHistoryUpdate, HistoryUpdateState, SettledTailOrigin,
     append_history_updates, list_history_tail_updates, list_queued_history_updates,
@@ -19,14 +21,21 @@ use crate::crdt::{
     export_full_history_snapshot, export_updates_since,
 };
 use crate::sync::SyncError;
+use crate::sync::document_pull::judge_and_apply_pulled_document_page;
 use crate::sync::document_push::{
     DocumentPushOutcome, DocumentPushRequest, push_queued_document_updates,
 };
-use crate::sync::document_sync_wire::{DocumentPeerFrontier, DocumentPullFrontier};
+use crate::sync::document_sync_wire::{
+    DocumentPeerFrontier, DocumentPullFrontier, DocumentSyncPullPageWire, DocumentSyncResponseWire,
+};
 use crate::sync::peer_rebase::{
     PeerRefusalKind, PeerRefusalRecovery, QueuedRangeBounds, plan_peer_refusal_recovery,
 };
 use crate::sync::tail_settlement::{TailCompactionOutcome, compact_deferred_tail_cas};
+use crate::sync_document_voids_tests::{
+    build_encrypted_wire_update, make_apply_input, make_doc_auths, make_single_dek,
+    make_valid_note_update_bytes, make_writer_keys,
+};
 use crate::sync_transport_tests::{ScriptedHttp, authed_client, json_resp};
 use crate::test_support::{FixedClock, TempTestDir, TestRng, open_chacha_db};
 
@@ -376,4 +385,91 @@ fn compact_deferred_tail_cas_returns_cas_conflict_when_checkpoint_revision_chang
         1,
         "CAS conflict must preserve settled tail rows"
     );
+}
+
+#[test]
+fn pull_never_pollutes_committed_version_with_unsent_queued_local_ops() {
+    let dir = TempTestDir::new("pull-committed-vv");
+    let mut db = open_chacha_db(&dir, "cvv.db", 0x5d);
+    let crypto = PureRustBulkCrypto;
+    let mut rng = TestRng(41);
+    let (pub_k, priv_k) = ml_dsa87_keygen(&[0x69_u8; 32]).unwrap();
+    let dek = [0x8c_u8; 32];
+    let deks = make_single_dek(dek);
+    let writer_keys = make_writer_keys("writer-1", "dev-1", pub_k.clone());
+    let doc_auths = make_doc_auths("doc-q", "org-1", "writer-1", "write");
+
+    // Queue an UNSENT local edit authored by own peer 999.
+    let local_doc = create_document_with_peer_id(999).unwrap();
+    initialize_document_kind(&local_doc, "note").unwrap();
+    set_document_text(&local_doc, "unsent local draft").unwrap();
+    let unsent_bytes = export_updates_since(&local_doc, None).unwrap();
+    append_history_updates(
+        &mut db,
+        &[DocumentHistoryUpdate {
+            id: "hist-unsent-1".to_owned(),
+            app_kind: "notes".to_owned(),
+            local_id: "loc-q".to_owned(),
+            update_data: encode_base64(&unsent_bytes),
+            created_at: "2026-04-01T00:00:00Z".to_owned(),
+            state: HistoryUpdateState::QueuedLocal {
+                update_id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb".to_owned(),
+                partial: None,
+                rekey_count: 0,
+            },
+        }],
+    )
+    .unwrap();
+
+    // Pull a remote update authored by peer 303.
+    let remote_bytes = make_valid_note_update_bytes();
+    let u_rem = build_encrypted_wire_update(
+        &mut rng,
+        "doc-q",
+        "org-1",
+        "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+        1,
+        &dek,
+        &remote_bytes,
+        &pub_k,
+        &priv_k,
+        false,
+    );
+    let expected_remote_vv = u_rem.partial_end_version_vector.clone();
+    let resp = DocumentSyncResponseWire {
+        document_id: "doc-q".to_owned(),
+        accepted_outgoing_update_ids: Vec::new(),
+        commit_lsn: Some("0/7".to_owned()),
+        commit_lsn_tracked: true,
+        content_key_bundles: Vec::new(),
+        pull_page: DocumentSyncPullPageWire {
+            has_more: false,
+            next_cursor: None,
+            through_update_count: 1,
+            through_update_id: Some(u_rem.id.clone()),
+        },
+        updates: vec![u_rem],
+    };
+    let _ = judge_and_apply_pulled_document_page(
+        &mut db,
+        &crypto,
+        &resp,
+        &make_apply_input(
+            "loc-q",
+            &deks,
+            &writer_keys,
+            &doc_auths,
+            None,
+            "2026-04-01T00:00:01Z",
+        ),
+    )
+    .unwrap();
+
+    // committed_version MUST equal ONLY remote peer 303's end VV — NOT unsent peer 999!
+    let row = get_document(&mut db, "notes", "loc-q").unwrap().unwrap();
+    assert_eq!(
+        row.committed_version.as_deref(),
+        Some(expected_remote_vv.as_str())
+    );
+    assert_ne!(row.snapshot_end_version, expected_remote_vv);
 }

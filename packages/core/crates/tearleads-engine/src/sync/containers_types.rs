@@ -319,3 +319,27 @@ pub(super) fn build_discovered_document_record(
         updated_at: now_iso.to_owned(),
     }
 }
+
+pub(super) fn build_hydrated_container_record(
+    item: &ContainerSummaryWire,
+    existing: Option<&tearleads_client::repos::containers::ContainerRecord>,
+    is_root_lane: bool,
+    now_iso: &str,
+) -> tearleads_client::repos::containers::ContainerRecord {
+    tearleads_client::repos::containers::ContainerRecord {
+        id: item.id.clone(),
+        organization_id: item.organization_id.clone(),
+        parent_id: item.parent_id.clone(),
+        metadata_document_id: Some(item.metadata_document_id.clone()),
+        system_slot: item.system_slot.clone(),
+        display_name: existing.and_then(|c| c.display_name.clone()),
+        icon: existing.and_then(|c| c.icon.clone()),
+        effective_access_level: item.effective_access_level.clone(),
+        root_lane_member: is_root_lane || existing.is_some_and(|c| c.root_lane_member),
+        local_created_at: existing
+            .map_or_else(|| now_iso.to_owned(), |c| c.local_created_at.clone()),
+        local_updated_at: now_iso.to_owned(),
+        server_created_at: Some(item.created_at.clone()),
+        server_updated_at: Some(item.updated_at.clone()),
+    }
+}

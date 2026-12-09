@@ -126,15 +126,29 @@ pub struct DocumentSyncProgress {
     pub pull_sent_cursor: Option<String>,
 }
 
+/// Closed page-position state for one pulled sync page (`VoidUpdateProgress.tla`).
+///
+/// Using an explicit closed enum prevents invalid flag combinations such as
+/// `held && last`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PullPageKind {
+    /// Complete single-page pull (starts and finishes the pull on this page).
+    Single,
+    /// First page of a multi-page pull (`hasMore == true`).
+    First,
+    /// Intermediate page of a multi-page pull (`!first && hasMore`).
+    Middle,
+    /// Final page of a multi-page pull (`!first && !hasMore`).
+    Last,
+    /// Page held back by an unsettled runtime failure or scratch deferral.
+    Held,
+}
+
 /// Where a recorded sync page sits in its pull (`PullPagePosition`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PullPagePosition {
-    /// True when this page began the pull (`pullCursor` was `None`).
-    pub first: bool,
-    /// True when an unsettled runtime failure held updates on this page.
-    pub held: bool,
-    /// True when the pull completed on this page (`!hasMore` and no deferred updates).
-    pub last: bool,
+    /// Closed page position within the pull sequence.
+    pub kind: PullPageKind,
     /// Processed cursor carried in this page's request, if any.
     pub sent_cursor: Option<String>,
     /// Total updates counted through `through_update_id`.
@@ -201,28 +215,7 @@ pub(super) fn compute_cursor_transition(
     let Some(page) = page else {
         return CursorTransition::Unchanged;
     };
-    let premise = if page.first {
-        Some(PullPremise {
-            judge: judge.to_owned(),
-            sent_cursor: page.sent_cursor.clone(),
-        })
-    } else {
-        stored_premise
-    };
-    let Some(premise) = premise else {
-        return CursorTransition::Abandoned;
-    };
-    if page.held || premise.judge != judge || premise.sent_cursor != page.sent_cursor {
-        return CursorTransition::Abandoned;
-    }
-    if !page.last {
-        return if page.first {
-            CursorTransition::Pulling(premise)
-        } else {
-            CursorTransition::Unchanged
-        };
-    }
-    CursorTransition::Advanced {
+    let make_advanced = || CursorTransition::Advanced {
         drops_other_judges: page.sent_cursor.is_none(),
         through: page.through_update_id.as_ref().map(|uid| {
             (
@@ -231,5 +224,29 @@ pub(super) fn compute_cursor_transition(
                 recorded_frontier.to_owned(),
             )
         }),
+    };
+    match page.kind {
+        PullPageKind::Held => CursorTransition::Abandoned,
+        PullPageKind::Single => make_advanced(),
+        PullPageKind::First => CursorTransition::Pulling(PullPremise {
+            judge: judge.to_owned(),
+            sent_cursor: page.sent_cursor.clone(),
+        }),
+        PullPageKind::Middle => {
+            if stored_premise.is_some_and(|p| p.judge == judge && p.sent_cursor == page.sent_cursor)
+            {
+                CursorTransition::Unchanged
+            } else {
+                CursorTransition::Abandoned
+            }
+        }
+        PullPageKind::Last => {
+            if stored_premise.is_some_and(|p| p.judge == judge && p.sent_cursor == page.sent_cursor)
+            {
+                make_advanced()
+            } else {
+                CursorTransition::Abandoned
+            }
+        }
     }
 }

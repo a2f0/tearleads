@@ -11,7 +11,7 @@ use tearleads_client::repos::history::{
     HistoryUpdateState, list_queued_history_updates, rekey_queued_history_update,
     settle_queued_history_update,
 };
-use tearleads_client::repos::run_in_savepoint;
+use tearleads_client::repos::{RepoError, run_in_savepoint};
 use tearleads_client::sync::settlement::{
     OutgoingSettlementDecision, OutgoingSettlementPass, settle_outgoing_pass_and_decide_rearm,
 };
@@ -356,9 +356,13 @@ fn settle_push_success<S: StoragePort + ?Sized>(
                     all_vvs.push(prev);
                 }
                 all_vvs.extend(committed_vvs);
-                if let Ok(merged) = merge_version_vectors(&all_vvs) {
-                    doc_row.committed_version = Some(merged);
-                }
+                let merged =
+                    merge_version_vectors(&all_vvs).map_err(|err| RepoError::CorruptRow {
+                        table: "documents",
+                        column: "committed_version",
+                        detail: err.to_string(),
+                    })?;
+                doc_row.committed_version = Some(merged);
             }
             req.now_iso.clone_into(&mut doc_row.updated_at);
             let _ = upsert_document(tx, &doc_row)?;
