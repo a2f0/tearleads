@@ -6,6 +6,7 @@
 pub mod auth;
 /// Container parent-lane and document-lane discovery crawlers.
 pub mod containers;
+mod containers_apply;
 mod containers_types;
 /// Wire types and batched HTTP queries for container/document discovery lanes.
 pub mod containers_wire;

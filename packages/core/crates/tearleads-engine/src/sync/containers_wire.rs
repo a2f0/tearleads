@@ -138,10 +138,16 @@ pub fn query_container_document_lanes<H: HttpPort + ?Sized, K: ClockPort + ?Size
     let mut req_lanes = Vec::with_capacity(lanes.len());
     let mut heads_only_lanes = BTreeSet::new();
     let mut seen_req = BTreeSet::new();
+    let mut seen_containers = BTreeSet::new();
     for lane in lanes {
         if lane.lane_id.is_empty() || !seen_req.insert(lane.lane_id.as_str()) {
             return Err(SyncError::Protocol(
                 "document lane request has empty or duplicate laneId".to_owned(),
+            ));
+        }
+        if lane.container_id.is_empty() || !seen_containers.insert(lane.container_id.as_str()) {
+            return Err(SyncError::Protocol(
+                "document lane request has empty or duplicate containerId".to_owned(),
             ));
         }
         if lane.heads_only {

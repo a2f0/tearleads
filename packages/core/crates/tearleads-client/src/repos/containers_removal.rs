@@ -42,11 +42,14 @@ pub fn quarantine_containers_discovery<S: StoragePort + ?Sized>(
         let mut seen = BTreeSet::new();
         let mut quarantined = Vec::new();
         for &(root_id, updated_at) in removals {
+            // `UNION` (rather than `UNION ALL`) deduplicates visited container
+            // IDs in SQLite so traversal always terminates even on cyclic
+            // `parent_id` graphs from a hostile or buggy server.
             let subtree_res = exec_sql(
                 tx,
                 r#"WITH RECURSIVE subtree(id) AS (
                      SELECT ?1
-                     UNION ALL
+                     UNION
                      SELECT c.id FROM "containers" c JOIN subtree s ON c.parent_id = s.id
                    )
                    SELECT id FROM subtree"#,

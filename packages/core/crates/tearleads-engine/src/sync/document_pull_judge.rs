@@ -169,6 +169,10 @@ pub(super) fn judge_pulled_updates_on_scratch<C: BulkCryptoPort + ?Sized>(
         }
     }
 
+    // Returning a clean, untainted `LoroDoc` is a mandatory safety invariant
+    // before persisting frontiers or projections, so if the last judged update
+    // dirtied `scratch` (or entered `Deferring`), perform one final rebuild
+    // from `base_snapshot + accepted` (bounded by the 64-update / 16 MiB page cap).
     if !matches!(judge_mode, ScratchJudgeState::Clean { .. }) {
         scratch = rebuild_clean_scratch(ctx, &accepted)?;
     }

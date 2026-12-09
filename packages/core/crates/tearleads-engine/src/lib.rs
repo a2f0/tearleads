@@ -63,6 +63,8 @@ mod sync_projections_verify_tests;
 #[cfg(test)]
 mod sync_purge_tests;
 #[cfg(test)]
+mod sync_quarantine_tests;
+#[cfg(test)]
 mod sync_transport_security_tests;
 #[cfg(test)]
 mod sync_transport_tests;

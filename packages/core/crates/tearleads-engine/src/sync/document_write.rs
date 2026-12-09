@@ -235,6 +235,10 @@ where
     let (accepted_seed_update_id, seed_commit_lsn) =
         if let Some(seed) = resp.get("initialSync").and_then(Value::as_object) {
             validate_initial_sync_ack(storage, seed, &id, expected, local_scope)?
+        } else if expected.expected_seed_update_id.is_some() {
+            return Err(SyncError::Protocol(
+                "document create ack missing expected initialSync".to_owned(),
+            ));
         } else {
             (None, None)
         };

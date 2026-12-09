@@ -399,6 +399,9 @@ fn handle_push_conflict<S: StoragePort + ?Sized, R: RngPort + ?Sized>(
 ) -> Result<DocumentPushOutcome, SyncError> {
     match parse_document_sync_conflict(code, body)? {
         DocumentSyncConflictKind::UpdateIdConflict => {
+            // Rekey every sent update (matching TS `rekeyPendingDocumentUpdates`
+            // parity): the `409 document_sync_update_id_conflict` response does
+            // not identify individual colliding update IDs.
             let mut rekey_plan: Vec<(&str, String)> = Vec::new();
             let mut exhausted = 0_u32;
             for (old_id, rekey_count, _) in sent_meta {

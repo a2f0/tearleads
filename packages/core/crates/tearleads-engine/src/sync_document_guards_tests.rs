@@ -358,12 +358,18 @@ fn document_create_ack_refuses_mismatched_id_seed_and_invalid_lsn() {
         "eventHash": "b".repeat(64), "manifestHash": "c".repeat(64),
         "targetHash": "d".repeat(64), "createdAt": "2026-04-01T00:00:00Z",
     });
+    let missing_initial_sync = json!({
+        "id": "doc-1", "bundleDigest": "a".repeat(64), "contentKeyEpoch": 1,
+        "eventHash": "b".repeat(64), "manifestHash": "c".repeat(64),
+        "targetHash": "d".repeat(64), "createdAt": "2026-04-01T00:00:00Z",
+    });
     let mut http = ScriptedHttp::new(vec![
         json_resp(200, &wrong_id),
         json_resp(200, &wrong_seed),
         json_resp(200, &bad_lsn),
         json_resp(200, &bad_epoch),
         json_resp(200, &bad_digest),
+        json_resp(200, &missing_initial_sync),
     ]);
     let mut client = authed_client(&mut http, &clock);
     let exp = DocumentCreatePlanExpectation {
@@ -394,6 +400,10 @@ fn document_create_ack_refuses_mismatched_id_seed_and_invalid_lsn() {
     assert!(matches!(
         create_document_on_server(&mut db, &mut client, &json!({}), &exp, None),
         Err(SyncError::Crypto(_))
+    ));
+    assert!(matches!(
+        create_document_on_server(&mut db, &mut client, &json!({}), &exp, None),
+        Err(SyncError::Protocol(_))
     ));
 
     // Seed progress MUST refuse overwriting a local scope bound to a different document_id!
