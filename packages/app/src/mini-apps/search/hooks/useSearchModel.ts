@@ -22,8 +22,8 @@ import { useSearchHistoryPersistence } from "./useSearchHistorySync";
 import type { SearchScopeModel } from "./useSearchScopeState";
 
 export interface SearchModel {
-  readonly allowEmptyQuery: boolean;
   readonly backfillState: DocumentIndexState;
+  readonly canClear: boolean;
   readonly clearQuery: () => void;
   readonly currentFolderName: string | null;
   readonly documentAvatarSource: DocumentAvatarSource;
@@ -126,8 +126,8 @@ export function useSearchModel(params: {
     useSearchExplorerNavigation(persistNow);
 
   return {
-    allowEmptyQuery: scope.allowEmptyQuery,
     backfillState,
+    canClear: scope.canClear,
     clearQuery: scope.clearQuery,
     currentFolderName: scope.currentFolderName,
     documentAvatarSource,

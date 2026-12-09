@@ -25,6 +25,7 @@ import {
   transitionSearchScopeState,
 } from "../model/searchStateMachine";
 import {
+  canClearSearchSubmission,
   createInitialSearchSubmissionState,
   hasActiveSearchSubmission,
   isSearchSubmissionAllResults,
@@ -127,6 +128,7 @@ export function useHistoryBackedSearchState(params: {
 
   return {
     allowEmptyQuery: isSearchSubmissionAllResults(submission),
+    canClear: canClearSearchSubmission(submission),
     clearQuery,
     dispatchScope,
     documentKindFilter,

@@ -266,20 +266,24 @@ function buildMatchedItemsCteSql(params: {
   `;
 }
 
-export function buildSharedSearchCtes(params: {
-  readonly candidates: {
-    readonly bind: (string | number)[];
-    readonly ctesSql: string;
-  };
-  readonly includeContainers: boolean;
-  readonly includeDocuments: boolean;
-  readonly parsed: ParsedHybridSearchQuery | null;
-}): { readonly bind: (string | number)[]; readonly ctesSql: string } {
+export type SharedSearchMatchMode =
+  | { readonly matchAll: true; readonly parsed?: undefined }
+  | { readonly matchAll: false; readonly parsed: ParsedHybridSearchQuery };
+
+export function buildSharedSearchCtes(
+  params: {
+    readonly candidates: {
+      readonly bind: (string | number)[];
+      readonly ctesSql: string;
+    };
+    readonly includeContainers: boolean;
+    readonly includeDocuments: boolean;
+  } & SharedSearchMatchMode,
+): { readonly bind: (string | number)[]; readonly ctesSql: string } {
   const cteParts = [params.candidates.ctesSql];
   const bind: (string | number)[] = [...params.candidates.bind];
-  const matchAll = params.parsed === null;
 
-  if (params.parsed !== null) {
+  if (!params.matchAll) {
     if (params.includeDocuments) {
       const documentMatches = buildHybridMatchesCte(
         params.parsed,
@@ -301,7 +305,7 @@ export function buildSharedSearchCtes(params: {
     buildMatchedItemsCteSql({
       includeContainers: params.includeContainers,
       includeDocuments: params.includeDocuments,
-      matchAll,
+      matchAll: params.matchAll,
     }),
   );
 

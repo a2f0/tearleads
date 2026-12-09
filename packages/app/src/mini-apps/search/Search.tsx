@@ -178,10 +178,7 @@ function SearchContent() {
     showItemViewSwitch: hasQuery && totalCount > 0,
   });
   useSearchStatusBar(model.backfillState, model.queryState);
-  const escapeClear = useSearchEscapeClear(
-    model.query.length > 0 || hasQuery,
-    model.clearQuery,
-  );
+  const escapeClear = useSearchEscapeClear(model.canClear, model.clearQuery);
   const focusSearch = useCallback(
     () => focusSearchQueryInput(escapeClear.queryInputRef.current),
     [escapeClear.queryInputRef],

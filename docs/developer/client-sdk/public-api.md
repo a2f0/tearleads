@@ -646,10 +646,13 @@ with `itemKind: "document"` and
 [`DocumentSearchContainerRow`](../../../packages/client-sdk/src/workflows/container-contents/search/searchTypes.ts)
 with `itemKind: "container"`), supporting `itemKinds`
 ([`DocumentSearchItemKind`](../../../packages/client-sdk/src/workflows/container-contents/search/searchTypes.ts))
-and `documentKinds` filtering, and excluding hidden document kinds, hidden
-tombstone holds, and unhydrated remote discovery shells (reported in
-`unhydratedDocumentCount`). Document projector definitions may supply
-`extractSearchText` to exclude sensitive fields from indexed text and snippets.
+and `documentKinds` filtering, optionally returning all visible hydrated items
+in scope when `allowEmptyQuery: true` is paired with a blank `query` (non-blank
+punctuation-only queries still return no matches), and excluding hidden
+document kinds, hidden tombstone holds, and unhydrated remote discovery shells
+(reported in `unhydratedDocumentCount`). Document projector definitions may
+supply `extractSearchText` to exclude sensitive fields from indexed text and
+snippets.
 
 ### Local calendar index
 

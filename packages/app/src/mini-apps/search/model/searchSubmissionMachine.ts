@@ -130,6 +130,12 @@ export function hasActiveSearchSubmission(
   return state.status !== "idle";
 }
 
+export function canClearSearchSubmission(
+  state: SearchSubmissionState,
+): boolean {
+  return state.status !== "idle" || state.query.length > 0;
+}
+
 export function needsSearchSubmissionDebounce(
   state: SearchSubmissionState,
 ): boolean {

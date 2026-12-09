@@ -357,6 +357,7 @@ export function useSearchScopeState() {
   return {
     ...actions,
     allowEmptyQuery: state.allowEmptyQuery,
+    canClear: state.canClear,
     clearQuery: state.clearQuery,
     containersReady: folders.containersReady,
     currentFolderName: derived.currentFolderName,

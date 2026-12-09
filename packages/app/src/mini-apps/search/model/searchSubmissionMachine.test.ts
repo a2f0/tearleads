@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
+  canClearSearchSubmission,
   createInitialSearchSubmissionState,
   hasActiveSearchSubmission,
   isSearchSubmissionAllResults,
@@ -12,6 +13,7 @@ describe("searchSubmissionMachine", () => {
   test("initializes idle, browse-all, and text query states from restored inputs", () => {
     const idle = createInitialSearchSubmissionState({ query: "" });
     expect(idle).toEqual({ query: "", status: "idle" });
+    expect(canClearSearchSubmission(idle)).toBe(false);
     expect(hasActiveSearchSubmission(idle)).toBe(false);
     expect(isSearchSubmissionAllResults(idle)).toBe(false);
     expect(readEffectiveSearchQuery(idle)).toBe("");
@@ -22,6 +24,7 @@ describe("searchSubmissionMachine", () => {
       query: "",
     });
     expect(all).toEqual({ query: "", status: "all" });
+    expect(canClearSearchSubmission(all)).toBe(true);
     expect(hasActiveSearchSubmission(all)).toBe(true);
     expect(isSearchSubmissionAllResults(all)).toBe(true);
     expect(readEffectiveSearchQuery(all)).toBe("");
@@ -60,6 +63,14 @@ describe("searchSubmissionMachine", () => {
     expect(state).toEqual({ query: "bu", status: "all" });
     expect(isSearchSubmissionAllResults(state)).toBe(true);
     expect(needsSearchSubmissionDebounce(state)).toBe(true);
+
+    // Deleting typed input back to empty before debounce settles drops cleanly to idle.
+    const clearedMidType = transitionSearchSubmissionState(state, {
+      type: "change",
+      value: "",
+    });
+    expect(clearedMidType).toEqual({ query: "", status: "idle" });
+    expect(canClearSearchSubmission(clearedMidType)).toBe(false);
 
     // Debounce settle commits the typed query.
     state = transitionSearchSubmissionState(state, { type: "debounce-settle" });

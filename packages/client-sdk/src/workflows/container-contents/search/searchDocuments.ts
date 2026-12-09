@@ -405,12 +405,21 @@ export async function searchLocalDocuments(
     visibility,
     { includeContainers, includeDocuments },
   );
-  const shared = buildSharedSearchCtes({
-    candidates,
-    includeContainers,
-    includeDocuments,
-    parsed,
-  });
+  const shared =
+    parsed === null
+      ? buildSharedSearchCtes({
+          candidates,
+          includeContainers,
+          includeDocuments,
+          matchAll: true,
+        })
+      : buildSharedSearchCtes({
+          candidates,
+          includeContainers,
+          includeDocuments,
+          matchAll: false,
+          parsed,
+        });
   const foldedShortTerms =
     parsed?.trigramMatchExpr != null
       ? parsed.shortTerms.map((term) => foldSearchText(term))
