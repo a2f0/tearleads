@@ -66,31 +66,55 @@ export interface FavoritesModel {
 function useFavoriteDocumentRevision(
   domainScope: DomainScope,
   dbStatus: string,
+  documentLocalIds: ReadonlyArray<string>,
 ): {
   readonly bumpRevision: () => void;
+  readonly manualRefreshRevision: number | null;
   readonly revision: number;
 } {
-  const [revision, setRevision] = useState(0);
+  const [revisionState, setRevisionState] = useState<{
+    readonly manualRefreshRevision: number | null;
+    readonly revision: number;
+  }>({ manualRefreshRevision: null, revision: 0 });
   const flushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const favoritedDocumentIds = useMemo(
+    () => new Set(documentLocalIds),
+    [documentLocalIds],
+  );
+  const favoritedDocumentIdsRef = useRef(favoritedDocumentIds);
+  favoritedDocumentIdsRef.current = favoritedDocumentIds;
+  const hasDocumentFavorites = documentLocalIds.length > 0;
 
   const bumpRevision = useCallback(() => {
-    setRevision((value) => value + 1);
+    setRevisionState((current) => {
+      const next = current.revision + 1;
+      return { manualRefreshRevision: next, revision: next };
+    });
   }, []);
 
   useEffect(() => {
-    if (dbStatus !== "ready") {
+    if (dbStatus !== "ready" || !hasDocumentFavorites) {
       return;
     }
 
-    const unsubscribe = subscribeToPersistedDocuments(domainScope, () => {
-      if (flushTimerRef.current !== null) {
-        return;
-      }
-      flushTimerRef.current = setTimeout(() => {
-        flushTimerRef.current = null;
-        setRevision((value) => value + 1);
-      }, DOCUMENT_SUBSCRIPTION_FLUSH_MS);
-    });
+    const unsubscribe = subscribeToPersistedDocuments(
+      domainScope,
+      (document) => {
+        if (
+          !favoritedDocumentIdsRef.current.has(document.id) ||
+          flushTimerRef.current !== null
+        ) {
+          return;
+        }
+        flushTimerRef.current = setTimeout(() => {
+          flushTimerRef.current = null;
+          setRevisionState((current) => ({
+            manualRefreshRevision: current.manualRefreshRevision,
+            revision: current.revision + 1,
+          }));
+        }, DOCUMENT_SUBSCRIPTION_FLUSH_MS);
+      },
+    );
 
     return () => {
       unsubscribe();
@@ -99,9 +123,13 @@ function useFavoriteDocumentRevision(
         flushTimerRef.current = null;
       }
     };
-  }, [dbStatus, domainScope]);
+  }, [dbStatus, domainScope, hasDocumentFavorites]);
 
-  return { bumpRevision, revision };
+  return {
+    bumpRevision,
+    manualRefreshRevision: revisionState.manualRefreshRevision,
+    revision: revisionState.revision,
+  };
 }
 
 function useResolvedFavoriteDocuments(params: {
@@ -380,10 +408,12 @@ export function useFavoritesModel(): FavoritesModel {
   const { documentLocalIds, hasContainerFavorites } =
     useFavoriteTargetSummary(favorites);
 
-  const { bumpRevision, revision } = useFavoriteDocumentRevision(
-    appData.state.domainScope,
-    appData.infra.dbStatus,
-  );
+  const { bumpRevision, manualRefreshRevision, revision } =
+    useFavoriteDocumentRevision(
+      appData.state.domainScope,
+      appData.infra.dbStatus,
+      documentLocalIds,
+    );
   const documentLoadState = useResolvedFavoriteDocuments({
     containersReady,
     currentOrganizationId: appData.auth.organizationId ?? null,
@@ -437,7 +467,9 @@ export function useFavoritesModel(): FavoritesModel {
     isLoading:
       (hasContainerFavorites && !containersReady) || waitingForDocuments,
     isRefreshing:
-      documentLoadState.status === "loading" || isRefreshingContainers,
+      isRefreshingContainers ||
+      (documentLoadState.status === "loading" &&
+        (!documentLoadState.hasSettled || revision === manualRefreshRevision)),
     online: appData.state.online,
     rows,
     scopeKey,

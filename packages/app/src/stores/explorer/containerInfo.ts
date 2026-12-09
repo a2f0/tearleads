@@ -16,18 +16,18 @@ export function useExplorerContainerInfoLoader(input: {
     [nodes],
   );
 
+  const { isAuthenticated } = appData.auth;
+  const { online } = appData.state;
+
   return useCallback(
     (containerId: string) => {
       const node = nodesById.get(containerId);
       return containerContents.loadContainerInfo({
         containerId,
         parentId: node?.parentId ?? null,
-        remoteInfoMode:
-          appData.auth.isAuthenticated && appData.state.online
-            ? "if-synced"
-            : "never",
+        remoteInfoMode: isAuthenticated && online ? "if-synced" : "never",
       });
     },
-    [appData.auth, appData.state, containerContents, nodesById],
+    [containerContents, isAuthenticated, nodesById, online],
   );
 }

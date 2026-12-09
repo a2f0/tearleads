@@ -5,6 +5,7 @@ import { useTearleads } from "../../providers/sdk/TearleadsProvider";
 import {
   type AttributionReadRequest,
   currentAttributionResult,
+  heldAttributionResult,
 } from "./attributionReadMachine";
 import { useDocument } from "./DocumentsProvider";
 import {
@@ -64,23 +65,38 @@ export function useDocumentRowWriters(enabled: boolean): RowWriterResolver {
 }
 
 // The open document's complete edit-attribution segments, for callers that
-// resolve an exact operation rather than a peer. Empty while they load or when
-// attribution is unavailable (offline, unsynced, unauthenticated, truncated).
+// resolve an exact (peer, counter) operation rather than a peer-level summary.
+// Exact operation intervals are immutable, so settled segments can be held
+// across same-scope post-sync refreshes without misattributing reused peer ids,
+// while document/session switches and unavailable/failed refreshes clear
+// fail-closed.
 export function useDocumentAttributionSegments(
   enabled: boolean,
 ): AttributionSegments {
   const { documentId, syncing } = useDocument();
-  return useAttributionSegmentsForDocument({ documentId, syncing, enabled });
+  return useAttributionSegmentsForDocument({
+    documentId,
+    enabled,
+    holdAcrossRefresh: true,
+    syncing,
+  });
 }
 
 // Contacts and other hosts can request attribution without a DocumentProvider.
 // Both entry points share the same policy and exact request-scope lifetime.
+// Because `writerByPeerId` can flip a peer from one writer to null once newly
+// synced ops reveal a second signing identity on that peer, peer-level row
+// writers stay fail-closed (`currentAttributionResult`) while a post-sync
+// refresh is in flight.
 export function useRowWritersForDocument(input: {
   documentId: string | null;
   syncing: boolean;
   enabled: boolean;
 }): RowWriterResolver {
-  const segments = useAttributionSegmentsForDocument(input);
+  const segments = useAttributionSegmentsForDocument({
+    ...input,
+    holdAcrossRefresh: false,
+  });
   return useMemo(() => createRowWriterResolver(segments), [segments]);
 }
 
@@ -88,23 +104,26 @@ function useAttributionSegmentsForDocument(input: {
   documentId: string | null;
   syncing: boolean;
   enabled: boolean;
+  holdAcrossRefresh: boolean;
 }): AttributionSegments {
   const { containerContents } = useTearleads();
   const request = useAttributionRequest(input);
   const load = useCallback(
     ({ documentId }: AttributionReadRequest) =>
-      containerContents
-        .loadDocumentEditAttribution(documentId)
-        .then((response) =>
+      containerContents.loadDocumentEditAttribution(documentId).then(
+        (response) =>
           selectAttributionSegments(
             response?.documentId === documentId ? response : null,
           ),
-        ),
+        // Settle failed refreshes to NO_SEGMENTS so a rejection clears prior
+        // attribution fail-closed and later refreshes cannot resurrect it.
+        () => NO_SEGMENTS,
+      ),
     [containerContents],
   );
-  // Only this request's own read: a refresh shows nothing until it is ready.
-  return (
-    currentAttributionResult(useAttributionRead(request, load), request) ??
-    NO_SEGMENTS
-  );
+  const state = useAttributionRead(request, load);
+  const segments = input.holdAcrossRefresh
+    ? heldAttributionResult(state, request)
+    : currentAttributionResult(state, request);
+  return segments ?? NO_SEGMENTS;
 }

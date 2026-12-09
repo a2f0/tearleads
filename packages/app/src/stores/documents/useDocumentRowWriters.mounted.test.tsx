@@ -290,6 +290,9 @@ test("refreshes only when a sync completes and ignores the pre-sync response", a
   view.rerender({ ...fixture.input, syncing: true });
   view.rerender({ ...fixture.input });
   expect(fixture.requests).toHaveLength(3);
+  // Peer-level row writers stay fail-closed while the post-sync refresh is in
+  // flight so newly synced ops on a reused peer id cannot show a stale writer.
+  expect(view.result.current("7")).toBeNull();
   await fixture.complete(2, response("doc-1", "next-sync-writer"));
   expect(view.result.current("7")).toBe("next-sync-writer");
 });
@@ -316,6 +319,11 @@ test.each(["truncated", "ambiguous", "null", "rejected"] as const)(
       );
     }
     expect(view.result.current("7")).toBeNull();
+    // A subsequent in-flight sync refresh must not resurrect pre-failure attribution.
+    view.rerender({ ...fixture.input, syncing: true });
+    view.rerender({ ...fixture.input });
+    expect(fixture.requests).toHaveLength(3);
+    expect(view.result.current("7")).toBeNull();
   },
 );
 
@@ -335,4 +343,60 @@ test("StrictMode and unmount cleanup leave only current attribution visible", as
     response("doc-2", "unmounted-writer"),
   );
   expect(fixture.renders).toHaveLength(renderCount);
+});
+
+test("useDocumentAttributionSegments holds exact-op segments across same-scope sync refreshes and clears fail-closed", async () => {
+  const fixture = setup();
+  let snapshot = { documentId: "doc-1", syncing: false };
+  const listeners = new Set<() => void>();
+  const setSnapshot = (next: { documentId: string; syncing: boolean }) => {
+    snapshot = next;
+    for (const listener of listeners) {
+      listener();
+    }
+  };
+  const store = {
+    getSnapshot: () => snapshot,
+    subscribe: (listener: () => void) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+  } as unknown as DocumentStore;
+
+  const view = renderHook(
+    () => RowWriters.useDocumentAttributionSegments(true),
+    {
+      wrapper: ({ children }) => (
+        <DocumentContext.Provider value={store}>
+          {children}
+        </DocumentContext.Provider>
+      ),
+    },
+  );
+
+  await fixture.complete(0, response("doc-1", "writer-1"));
+  expect(view.result.current.map((s) => s.writerUserId)).toEqual(["writer-1"]);
+
+  // Trigger a same-scope post-sync refresh: segments stay visible while loading.
+  act(() => setSnapshot({ documentId: "doc-1", syncing: true }));
+  act(() => setSnapshot({ documentId: "doc-1", syncing: false }));
+  expect(fixture.requests).toHaveLength(2);
+  expect(view.result.current.map((s) => s.writerUserId)).toEqual(["writer-1"]);
+
+  // A rejected refresh discards prior segments fail-closed and a later refresh
+  // must not resurrect them while loading.
+  await fixture.fail(1);
+  expect(view.result.current).toEqual([]);
+  act(() => setSnapshot({ documentId: "doc-1", syncing: true }));
+  act(() => setSnapshot({ documentId: "doc-1", syncing: false }));
+  expect(fixture.requests).toHaveLength(3);
+  expect(view.result.current).toEqual([]);
+
+  // Switching documents clears held segments immediately on first render.
+  await fixture.complete(2, response("doc-1", "writer-2"));
+  expect(view.result.current.map((s) => s.writerUserId)).toEqual(["writer-2"]);
+  act(() => setSnapshot({ documentId: "doc-2", syncing: false }));
+  expect(view.result.current).toEqual([]);
 });

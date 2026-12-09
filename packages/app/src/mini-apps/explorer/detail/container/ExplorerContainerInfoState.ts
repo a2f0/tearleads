@@ -5,15 +5,24 @@ import {
   type OrganizationDirectoryAndGroups,
   UnverifiedUserIdentityError,
 } from "@tearleads/client-sdk";
-import { type FormEvent, useCallback, useRef, useState } from "react";
+import {
+  type FormEvent,
+  useCallback,
+  useReducer,
+  useRef,
+  useState,
+} from "react";
 import { runAfterBusyPaint } from "../../../../components/mini-app/MiniAppLayout";
 import { EXPLORER_LABELS } from "../../labels";
 import {
   DEFAULT_SHARE_ACCESS_LEVEL,
   type ExplorerShareScope,
+  INITIAL_CONTAINER_INFO_RELOAD_STATE,
+  isBlockingContainerInfoReload,
   type ReloadExplorerContainerInfo,
   type ReloadExplorerContainerInfoOptions,
   reloadExplorerContainerInfo,
+  transitionContainerInfoReload,
   useContainerInfoAutoReload,
   useContainerInfoOrganizationGroups,
   useMountedRef,
@@ -98,6 +107,17 @@ function useScopedContainerInfoState(
   return { containerInfo, hasCurrentPresentationScope, setContainerInfo };
 }
 
+function useContainerInfoReloadState() {
+  const [reloadState, dispatchReload] = useReducer(
+    transitionContainerInfoReload,
+    INITIAL_CONTAINER_INFO_RELOAD_STATE,
+  );
+  return {
+    dispatchReload,
+    isLoadingContainerInfo: isBlockingContainerInfoReload(reloadState),
+  };
+}
+
 export function useExplorerContainerInfo(params: ExplorerContainerInfoParams) {
   const {
     containerId,
@@ -119,7 +139,8 @@ export function useExplorerContainerInfo(params: ExplorerContainerInfoParams) {
     DEFAULT_SHARE_ACCESS_LEVEL,
   );
   const [draftShareGroupId, setDraftShareGroupId] = useState("");
-  const [isLoadingContainerInfo, setIsLoadingContainerInfo] = useState(false);
+  const { dispatchReload, isLoadingContainerInfo } =
+    useContainerInfoReloadState();
   const [panelError, setPanelError] = useState<string | null>(null);
   const isMountedRef = useMountedRef();
   const containerInfoRef = useRef<ContainerInfo | null>(null);
@@ -141,6 +162,7 @@ export function useExplorerContainerInfo(params: ExplorerContainerInfoParams) {
         {
           containerId,
           containerInfoRef,
+          dispatchReload,
           isMountedRef,
           loadContainerInfo: (requestedContainerId) =>
             loadContainerInfoRef.current(requestedContainerId),
@@ -150,12 +172,11 @@ export function useExplorerContainerInfo(params: ExplorerContainerInfoParams) {
           setContainerInfoError,
           setDraftShareAccessLevel,
           setDraftShareGroupId,
-          setIsLoadingContainerInfo,
           setPanelError,
         },
         options,
       ),
-    [containerId, setScopedContainerInfo],
+    [containerId, dispatchReload, setScopedContainerInfo],
   );
 
   useContainerInfoAutoReload({
