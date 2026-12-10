@@ -3,14 +3,18 @@ import type {
   DatabaseTransaction,
 } from "@tearleads/api-shared/postgres";
 import type {
+  AccessManifestBundleWireResponse,
   DocumentWriterProjectionBatchItemInput,
   ProjectionPolicyEvidenceResponse,
 } from "@tearleads/validators/response";
-import { recordDocumentManifestObservationInTransaction } from "../../access/write/documentManifestObservationStore";
+import { recordDocumentManifestObservationsInTransaction } from "../../access/write/documentManifestObservationStore";
 import {
+  type ContainerAccessProjectionResult,
   type ContainerWriterProjectionContext,
   createContainerWriterProjectionContext,
+  resolveContainerAccessProjectionBatch,
 } from "../containers/writerProjection";
+import { prefetchVerifiedContainerKeyingPaths } from "../containers/writerProjection/keyingPrefetch";
 import { flushVerificationMarkersAfterRead } from "../containers/writerProjection/verificationMarkers";
 import {
   type BatchOrgEvidenceAcc,
@@ -20,7 +24,16 @@ import {
 import { runPrincipalHistoryTransaction } from "../principals/principalHistoryTransaction";
 import { toDocumentBatchFailure } from "./documentBatchFailure";
 import { loadObservedDocumentManifestBundle } from "./documentManifestBundle";
-import { resolveDocumentWriterProjectionWithoutPolicyEvidence } from "./writerProjection";
+import {
+  completeDocumentWriterProjection,
+  type DocumentProjectionAccess,
+  resolveDocumentProjectionAccess,
+} from "./writerProjection";
+import {
+  prefetchDocumentContentKeys,
+  prefetchDocumentKekTargets,
+  prefetchDocumentProjectionHeads,
+} from "./writerProjectionPrefetch";
 
 async function resolveDocumentOrgPolicyEvidence(input: {
   readonly byOrg: ReadonlyMap<string, BatchOrgEvidenceAcc>;
@@ -51,14 +64,38 @@ async function resolveDocumentOrgPolicyEvidence(input: {
   return { policyEvidenceByOrganization, results };
 }
 
-async function resolveSingleDocumentBatchItem(input: {
-  readonly byOrg: Map<string, BatchOrgEvidenceAcc>;
+type DocumentBatchFailure = Extract<
+  DocumentWriterProjectionBatchItemInput,
+  { readonly failure: unknown }
+>;
+
+interface AuthorizedDocumentBatchItem {
+  readonly access: DocumentProjectionAccess;
+  readonly documentId: string;
+  readonly documentManifest: AccessManifestBundleWireResponse;
+  readonly observed: boolean;
+}
+
+function documentBatchFailure(
+  documentId: string,
+  error: unknown,
+): DocumentBatchFailure {
+  const failure = toDocumentBatchFailure(error);
+  if (!failure) throw error;
+  return { documentId, failure };
+}
+
+/** Everything that can refuse a document before its content key is read. */
+async function authorizeDocumentBatchItem(input: {
   readonly containerProjectionContext: ContainerWriterProjectionContext;
   readonly documentId: string;
-  readonly pendingObservations: Map<string, string>;
+  readonly readerAccessByContainerId: ReadonlyMap<
+    string,
+    ContainerAccessProjectionResult
+  >;
   readonly tx: DatabaseTransaction;
   readonly userId: string;
-}): Promise<DocumentWriterProjectionBatchItemInput> {
+}): Promise<AuthorizedDocumentBatchItem | DocumentBatchFailure> {
   const { containerProjectionContext, documentId, tx, userId } = input;
   try {
     const { bundle: documentManifest, observed } =
@@ -67,16 +104,42 @@ async function resolveSingleDocumentBatchItem(input: {
         documentId,
         userId,
         containerProjectionContext.verificationMarkers,
+        containerProjectionContext.documentReads.headByDocumentId.get(
+          documentId,
+        ),
       );
+    const access = await resolveDocumentProjectionAccess({
+      containerProjectionContext,
+      documentId,
+      documentManifest,
+      executor: tx,
+      readerAccessByContainerId: input.readerAccessByContainerId,
+      userId,
+    });
+    return { access, documentId, documentManifest, observed };
+  } catch (error) {
+    return documentBatchFailure(documentId, error);
+  }
+}
+
+async function completeDocumentBatchItem(input: {
+  readonly byOrg: Map<string, BatchOrgEvidenceAcc>;
+  readonly containerProjectionContext: ContainerWriterProjectionContext;
+  readonly item: AuthorizedDocumentBatchItem;
+  readonly pendingObservations: Map<string, string>;
+  readonly tx: DatabaseTransaction;
+}): Promise<DocumentWriterProjectionBatchItemInput> {
+  const { documentId } = input.item;
+  try {
     const { organizationId, projection } =
-      await resolveDocumentWriterProjectionWithoutPolicyEvidence({
-        containerProjectionContext,
+      await completeDocumentWriterProjection({
+        access: input.item.access,
+        containerProjectionContext: input.containerProjectionContext,
         documentId,
-        documentManifest,
-        executor: tx,
-        userId,
+        documentManifest: input.item.documentManifest,
+        executor: input.tx,
       });
-    if (!observed) {
+    if (!input.item.observed) {
       input.pendingObservations.set(
         documentId,
         projection.documentManifest.manifestHash,
@@ -97,10 +160,116 @@ async function resolveSingleDocumentBatchItem(input: {
     ]);
     return { documentId, organizationId, projection };
   } catch (error) {
-    const failure = toDocumentBatchFailure(error);
-    if (!failure) throw error;
-    return { documentId, failure };
+    return documentBatchFailure(documentId, error);
   }
+}
+
+/**
+ * The requester's read access to every container the resolved link sets
+ * name, decided once as the container route decides its batch, then the KEK
+ * epochs and wraps of the paths it may read. A container whose access was
+ * refused loads no key material, as before. An error that refuses one
+ * document when its own walk meets it must not refuse the batch: then no
+ * decision is kept, and every document resolves its containers itself.
+ */
+async function resolveLinkedContainerReaderAccess(
+  context: ContainerWriterProjectionContext,
+  tx: DatabaseTransaction,
+  userId: string,
+): Promise<Map<string, ContainerAccessProjectionResult>> {
+  let accessByContainerId: Map<string, ContainerAccessProjectionResult>;
+  try {
+    accessByContainerId = await resolveContainerAccessProjectionBatch({
+      containerIds: Array.from(
+        context.documentReads.kekTargetsByDocumentId.values(),
+        (result) =>
+          result.status === "fulfilled"
+            ? result.value.targets.map((target) => target.containerId)
+            : [],
+      ).flat(),
+      context,
+      executor: tx,
+      minimumAccessLevel: "read",
+      userId,
+    });
+  } catch (error) {
+    if (toDocumentBatchFailure(error) === null) throw error;
+    return new Map();
+  }
+  await prefetchVerifiedContainerKeyingPaths(
+    context,
+    Array.from(accessByContainerId.values(), (result) =>
+      result.status === "fulfilled" ? result.value.verifiedPath : [],
+    ).flat(),
+  );
+  return accessByContainerId;
+}
+
+/**
+ * Resolves the batch in two passes over the documents, in request order. The
+ * set reads before the first pass serve every document that has a head: its
+ * manifest bundle, its KEK targets, and the requester's access to its linked
+ * containers. Content keys and write dependencies are read between the
+ * passes, only for the documents the first pass authorized, as the single
+ * reads run only after authorization.
+ */
+async function resolveDocumentBatchItems(input: {
+  readonly byOrg: Map<string, BatchOrgEvidenceAcc>;
+  readonly containerProjectionContext: ContainerWriterProjectionContext;
+  readonly documentIds: readonly string[];
+  readonly pendingObservations: Map<string, string>;
+  readonly tx: DatabaseTransaction;
+  readonly userId: string;
+}): Promise<DocumentWriterProjectionBatchItemInput[]> {
+  const { containerProjectionContext, tx, userId } = input;
+  await prefetchDocumentKekTargets(
+    containerProjectionContext,
+    tx,
+    await prefetchDocumentProjectionHeads(
+      containerProjectionContext,
+      tx,
+      input.documentIds,
+      userId,
+    ),
+  );
+  const readerAccessByContainerId = await resolveLinkedContainerReaderAccess(
+    containerProjectionContext,
+    tx,
+    userId,
+  );
+  const authorized: Array<AuthorizedDocumentBatchItem | DocumentBatchFailure> =
+    [];
+  for (const documentId of input.documentIds) {
+    authorized.push(
+      await authorizeDocumentBatchItem({
+        containerProjectionContext,
+        documentId,
+        readerAccessByContainerId,
+        tx,
+        userId,
+      }),
+    );
+  }
+  await prefetchDocumentContentKeys(
+    containerProjectionContext,
+    tx,
+    authorized.flatMap((item) => ("failure" in item ? [] : [item.documentId])),
+  );
+  const items: DocumentWriterProjectionBatchItemInput[] = [];
+  for (const item of authorized) {
+    items.push(
+      "failure" in item
+        ? item
+        : await completeDocumentBatchItem({
+            byOrg: input.byOrg,
+            containerProjectionContext,
+            item,
+            pendingObservations: input.pendingObservations,
+            tx,
+          }),
+    );
+  }
+  return items;
 }
 
 export async function runQueryDocumentWriterProjectionsWorkflow(
@@ -120,22 +289,16 @@ export async function runQueryDocumentWriterProjectionsWorkflow(
     await runPrincipalHistoryTransaction(db, async (tx) => {
       const containerProjectionContext =
         createContainerWriterProjectionContext(tx);
-      const rawItems: DocumentWriterProjectionBatchItemInput[] = [];
       const byOrg = new Map<string, BatchOrgEvidenceAcc>();
       const pendingObservations = new Map<string, string>();
-
-      for (const documentId of input.documentIds) {
-        rawItems.push(
-          await resolveSingleDocumentBatchItem({
-            byOrg,
-            containerProjectionContext,
-            documentId,
-            pendingObservations,
-            tx,
-            userId: input.userId,
-          }),
-        );
-      }
+      const rawItems = await resolveDocumentBatchItems({
+        byOrg,
+        containerProjectionContext,
+        documentIds: input.documentIds,
+        pendingObservations,
+        tx,
+        userId: input.userId,
+      });
 
       const resolved = await resolveDocumentOrgPolicyEvidence({
         byOrg,
@@ -143,17 +306,22 @@ export async function runQueryDocumentWriterProjectionsWorkflow(
         tx,
         userId: input.userId,
       });
-      for (const item of resolved.results) {
-        if ("failure" in item) continue;
-        const manifestHash = pendingObservations.get(item.documentId);
-        if (manifestHash !== undefined) {
-          await recordDocumentManifestObservationInTransaction(tx, {
-            documentId: item.documentId,
-            manifestHash,
-            userId: input.userId,
-          });
-        }
-      }
+      await recordDocumentManifestObservationsInTransaction(
+        tx,
+        resolved.results.flatMap((item) => {
+          if ("failure" in item) return [];
+          const manifestHash = pendingObservations.get(item.documentId);
+          return manifestHash === undefined
+            ? []
+            : [
+                {
+                  documentId: item.documentId,
+                  manifestHash,
+                  userId: input.userId,
+                },
+              ];
+        }),
+      );
       return {
         markers: containerProjectionContext.verificationMarkers,
         ...resolved,

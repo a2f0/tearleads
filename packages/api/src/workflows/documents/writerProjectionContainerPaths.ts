@@ -3,6 +3,8 @@ import { gatherWithExecutor } from "@tearleads/api-shared/postgres";
 import type { ContainerAccessLevel } from "@tearleads/crypto";
 import type { ContainerKeyingPathResponse } from "@tearleads/validators/response";
 import {
+  buildContainerKeyingPathFromAccess,
+  type ContainerAccessProjectionResult,
   type ContainerWriterProjectionContext,
   ContainerWriterProjectionError,
   resolveContainerReaderKeyingPathWithAccess,
@@ -17,6 +19,13 @@ export async function resolveAuthorizingContainerPathCandidates(input: {
   readonly containerIds: readonly string[];
   readonly context: ContainerWriterProjectionContext;
   readonly executor: DatabaseSession;
+  /**
+   * Read-level access this request's batch resolution already decided for
+   * `userId`, by container. A container without an entry is resolved here.
+   */
+  readonly readerAccessByContainerId?:
+    | ReadonlyMap<string, ContainerAccessProjectionResult>
+    | undefined;
   readonly userId: string;
 }): Promise<AuthorizingContainerPathCandidates> {
   const results = await gatherWithExecutor(
@@ -29,6 +38,18 @@ export async function resolveAuthorizingContainerPathCandidates(input: {
       readonly path: ContainerKeyingPathResponse;
     } | null> => {
       try {
+        const held = input.readerAccessByContainerId?.get(containerId);
+        if (held?.status === "rejected") throw held.reason;
+        if (held) {
+          return {
+            accessLevel: held.value.accessLevel,
+            path: await buildContainerKeyingPathFromAccess({
+              access: held.value,
+              containerId,
+              context: input.context,
+            }),
+          };
+        }
         // Document sync also uses this projection for read-only pulls. Mutations
         // still verify write access before accepting document updates.
         return await resolveContainerReaderKeyingPathWithAccess({

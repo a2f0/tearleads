@@ -9,10 +9,13 @@ import {
   type AccessManifestBundleWireResponse,
   CONTAINER_PROJECTION_STATE_INVALID_ERROR_CODE,
 } from "@tearleads/validators/response";
+import type { StoredAccessManifestHead } from "../../../access/read/accessManifestStore";
 import type {
   getContainerKeyEpochWithKeyring,
   listContainerKeyWraps,
 } from "../../../access/read/containerKekStore";
+import type { StoredDocumentContentKeyBundle } from "../../../access/read/documentContentKeyStore";
+import type { ResolvedDocumentKekTargetsResult } from "../../../access/read/documentKekTargets";
 import type { SignerCache } from "../../signerPublicKey";
 import type { StoredManifestLineage } from "./storedManifestLineage";
 import type { AccessManifestVerificationMarkerStore } from "./verificationMarkers";
@@ -69,6 +72,31 @@ export type DocumentFloorsByHash = Map<
   Map<string, VerifiedContainerAccessManifest>
 >;
 
+/** A document's current head and whether the requester already observed it. */
+export interface DocumentHeadRead {
+  readonly head: StoredAccessManifestHead;
+  readonly observed: boolean;
+}
+
+/**
+ * Per-document rows a batch route read once for all of its documents, in
+ * place of one read per document. A document absent from a map was not found
+ * or not read, and the walk that reaches it issues the single read it always
+ * has: every refusal still comes from the code that reads one document.
+ */
+export interface DocumentProjectionReads {
+  readonly headByDocumentId: Map<string, DocumentHeadRead>;
+  readonly kekTargetsByDocumentId: Map<
+    string,
+    ResolvedDocumentKekTargetsResult
+  >;
+  readonly latestContentKeyBundleByDocumentId: Map<
+    string,
+    StoredDocumentContentKeyBundle
+  >;
+  readonly writeDependencyHashesByDocumentId: Map<string, readonly string[]>;
+}
+
 export interface ContainerWriterProjectionContext {
   readonly keyEpochById: Map<
     string,
@@ -105,6 +133,8 @@ export interface ContainerWriterProjectionContext {
   readonly manifestLineageByHash: StoredManifestLineage;
   /** Document manifest hash -> verified container head floor per containerId. */
   readonly documentFloorsByHash: DocumentFloorsByHash;
+  /** Filled only by the batch projection routes; see `DocumentProjectionReads`. */
+  readonly documentReads: DocumentProjectionReads;
 }
 
 export interface ContainerKekManifestHistory {

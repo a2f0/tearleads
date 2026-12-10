@@ -15,3 +15,4 @@ export type {
 } from "../shared/internal/documentContentKeyTargets";
 export { DocumentContentKeyBundleError } from "../shared/internal/documentContentKeyTargets";
 export { listDocumentContentWriteHeaders } from "../shared/internal/documentContentWriteHeaderStore";
+export { getLatestDocumentContentKeyBundles } from "../shared/internal/latestDocumentContentKeyBundles";

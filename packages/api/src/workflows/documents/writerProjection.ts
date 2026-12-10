@@ -16,10 +16,12 @@ import {
 } from "../../access/read/documentKekTargets";
 import { uniqueSortedStrings } from "../../utils/array";
 import {
+  type ContainerAccessProjectionResult,
   type ContainerWriterProjectionContext,
   ContainerWriterProjectionError,
   loadContainerAccessPath,
 } from "../containers/writerProjection";
+import type { DocumentProjectionReads } from "../containers/writerProjection/types";
 import {
   toContentKeyBundleResponse,
   toDocumentKekTargetsResponse,
@@ -40,6 +42,11 @@ import {
 
 export { DocumentWriterProjectionError } from "./writerProjectionError";
 
+type ReaderAccessByContainerId = ReadonlyMap<
+  string,
+  ContainerAccessProjectionResult
+>;
+
 function projectionError(message: string): DocumentWriterProjectionError {
   return new DocumentWriterProjectionError(message, 409);
 }
@@ -50,6 +57,7 @@ async function loadDocumentWriterProjectionVerificationMaterial(input: {
     | undefined;
   readonly additionalDependencyManifestHashes?: readonly string[] | undefined;
   readonly documentManifest: AccessManifestBundleWireResponse;
+  readonly documentReads: DocumentProjectionReads;
   readonly executor: DatabaseSession;
 }): Promise<
   Pick<
@@ -68,11 +76,16 @@ async function loadDocumentWriterProjectionVerificationMaterial(input: {
     ...input,
     manifestCache,
   });
-  const writeDependencies = await listDocumentContentWriteDependencyHashes(
-    readDocumentManifestDocumentId(input.documentManifest.state),
-    input.executor,
-    { includeContentKeyBundles: true },
+  const documentId = readDocumentManifestDocumentId(
+    input.documentManifest.state,
   );
+  const writeDependencies =
+    input.documentReads.writeDependencyHashesByDocumentId.get(documentId) ??
+    (await listDocumentContentWriteDependencyHashes(
+      documentId,
+      input.executor,
+      { includeContentKeyBundles: true },
+    ));
   const containerMaterial = await loadDocumentContainerDependencyMaterial({
     ...input,
     additionalContainerHistoryManifestHashes:
@@ -168,6 +181,7 @@ async function resolveAuthorizingContainerPaths(input: {
   readonly containerIds: readonly string[];
   readonly context: ContainerWriterProjectionContext;
   readonly executor: DatabaseSession;
+  readonly readerAccessByContainerId?: ReaderAccessByContainerId | undefined;
   readonly userId: string;
 }) {
   const candidates = await resolveAuthorizingContainerPathCandidates(input);
@@ -211,6 +225,27 @@ async function loadDocumentWriterProjectionManifestState(input: {
   return documentState;
 }
 
+/** The batch read's result for this document, or the single resolution. */
+async function currentDocumentKekTargets(input: {
+  readonly containerProjectionContext: ContainerWriterProjectionContext;
+  readonly documentId: string;
+  readonly executor: DatabaseSession;
+}): Promise<Awaited<ReturnType<typeof resolveCurrentDocumentKekTargets>>> {
+  const held =
+    input.containerProjectionContext.documentReads.kekTargetsByDocumentId.get(
+      input.documentId,
+    );
+  if (!held) {
+    return resolveCurrentDocumentKekTargets(
+      input.documentId,
+      input.executor,
+      true,
+    );
+  }
+  if (held.status === "rejected") throw held.reason;
+  return held.value;
+}
+
 async function resolveDocumentTargetsAndAuthorizingPaths(input: {
   readonly authorizingContainerPathsOverride?:
     | DocumentWriterProjectionResponse["authorizingContainerPaths"]
@@ -219,17 +254,14 @@ async function resolveDocumentTargetsAndAuthorizingPaths(input: {
   readonly documentId: string;
   readonly executor: DatabaseSession;
   readonly linkedContainerIds: readonly string[];
+  readonly readerAccessByContainerId?: ReaderAccessByContainerId | undefined;
   readonly userId: string;
 }) {
   try {
     // Run sequentially: this projection always executes inside a transaction,
     // so both reads share one pinned connection. Issuing them concurrently
     // only trips pg's already-executing-query deprecation without parallelism.
-    const documentKekTargets = await resolveCurrentDocumentKekTargets(
-      input.documentId,
-      input.executor,
-      true,
-    );
+    const documentKekTargets = await currentDocumentKekTargets(input);
     const authorizing = input.authorizingContainerPathsOverride
       ? (() => {
           if (input.linkedContainerIds.length !== 1) {
@@ -247,6 +279,7 @@ async function resolveDocumentTargetsAndAuthorizingPaths(input: {
           containerIds: input.linkedContainerIds,
           context: input.containerProjectionContext,
           executor: input.executor,
+          readerAccessByContainerId: input.readerAccessByContainerId,
           userId: input.userId,
         });
     return { authorizing, documentKekTargets };
@@ -265,7 +298,24 @@ async function resolveDocumentTargetsAndAuthorizingPaths(input: {
   }
 }
 
-export async function resolveDocumentWriterProjectionWithoutPolicyEvidence(input: {
+/** What a document's projection resolves before it reads any content key. */
+export interface DocumentProjectionAccess {
+  readonly authorizing: {
+    readonly hasWriteAccess: boolean;
+    readonly paths: DocumentWriterProjectionResponse["authorizingContainerPaths"];
+  };
+  readonly documentKekTargets: Awaited<
+    ReturnType<typeof resolveCurrentDocumentKekTargets>
+  >;
+  readonly documentState: DocumentLinkSetManifestState;
+}
+
+/**
+ * Verifies the stored manifest, resolves the current KEK targets, and
+ * authorizes the requester: everything that can refuse a document before its
+ * content key is read.
+ */
+export async function resolveDocumentProjectionAccess(input: {
   readonly authorizingContainerPathsOverride?:
     | DocumentWriterProjectionResponse["authorizingContainerPaths"]
     | undefined;
@@ -274,11 +324,10 @@ export async function resolveDocumentWriterProjectionWithoutPolicyEvidence(input
   readonly documentManifest: AccessManifestBundleWireResponse;
   readonly expectedSingleLinkedContainerId?: string | undefined;
   readonly executor: DatabaseSession;
+  /** See `resolveAuthorizingContainerPathCandidates`; decided for `userId`. */
+  readonly readerAccessByContainerId?: ReaderAccessByContainerId | undefined;
   readonly userId: string;
-}): Promise<{
-  readonly organizationId: string;
-  readonly projection: Omit<DocumentWriterProjectionResponse, "policyEvidence">;
-}> {
+}): Promise<DocumentProjectionAccess> {
   const { containerProjectionContext, documentManifest } = input;
   const documentState = await loadDocumentWriterProjectionManifestState({
     containerProjectionContext,
@@ -293,13 +342,32 @@ export async function resolveDocumentWriterProjectionWithoutPolicyEvidence(input
       documentId: input.documentId,
       executor: input.executor,
       linkedContainerIds: documentState.linkedContainerIds,
+      readerAccessByContainerId: input.readerAccessByContainerId,
       userId: input.userId,
     });
+  return { authorizing, documentKekTargets, documentState };
+}
+
+/** The rest of an authorized document's projection: its content key and proofs. */
+export async function completeDocumentWriterProjection(input: {
+  readonly access: DocumentProjectionAccess;
+  readonly containerProjectionContext: ContainerWriterProjectionContext;
+  readonly documentId: string;
+  readonly documentManifest: AccessManifestBundleWireResponse;
+  readonly executor: DatabaseSession;
+}): Promise<{
+  readonly organizationId: string;
+  readonly projection: Omit<DocumentWriterProjectionResponse, "policyEvidence">;
+}> {
+  const { containerProjectionContext, documentManifest } = input;
+  const { authorizing, documentKekTargets, documentState } = input.access;
+  const { documentReads } = containerProjectionContext;
   const authorizingContainerPaths = authorizing.paths;
   const contentKeyBundle = await loadWriterProjectionContentKey(
     input.executor,
     input.documentId,
     documentKekTargets,
+    documentReads.latestContentKeyBundleByDocumentId.get(input.documentId),
   );
   const authorizingContainerIds = new Set(
     authorizingContainerPaths.map((path) => path.containerId),
@@ -333,6 +401,7 @@ export async function resolveDocumentWriterProjectionWithoutPolicyEvidence(input
         ),
       ],
       documentManifest,
+      documentReads,
       executor: input.executor,
     });
 
@@ -356,4 +425,27 @@ export async function resolveDocumentWriterProjectionWithoutPolicyEvidence(input
         : {}),
     },
   };
+}
+
+export async function resolveDocumentWriterProjectionWithoutPolicyEvidence(input: {
+  readonly authorizingContainerPathsOverride?:
+    | DocumentWriterProjectionResponse["authorizingContainerPaths"]
+    | undefined;
+  readonly containerProjectionContext: ContainerWriterProjectionContext;
+  readonly documentId: string;
+  readonly documentManifest: AccessManifestBundleWireResponse;
+  readonly expectedSingleLinkedContainerId?: string | undefined;
+  readonly executor: DatabaseSession;
+  readonly userId: string;
+}): Promise<{
+  readonly organizationId: string;
+  readonly projection: Omit<DocumentWriterProjectionResponse, "policyEvidence">;
+}> {
+  return completeDocumentWriterProjection({
+    access: await resolveDocumentProjectionAccess(input),
+    containerProjectionContext: input.containerProjectionContext,
+    documentId: input.documentId,
+    documentManifest: input.documentManifest,
+    executor: input.executor,
+  });
 }

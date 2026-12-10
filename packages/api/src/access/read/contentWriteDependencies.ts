@@ -1,1 +1,4 @@
-export { listDocumentContentWriteDependencyHashes } from "../shared/internal/contentWriteDependencies";
+export {
+  listDocumentContentWriteDependencyHashes,
+  listDocumentContentWriteDependencyHashesByDocumentId,
+} from "../shared/internal/contentWriteDependencies";

@@ -6,6 +6,7 @@ import {
 import {
   DocumentContentKeyBundleError,
   getLatestDocumentContentKeyBundleProjection,
+  type StoredDocumentContentKeyBundle,
 } from "../../access/read/documentContentKeyStore";
 import type { resolveCurrentDocumentKekTargets } from "../../access/read/documentKekTargets";
 import { DocumentWriterProjectionError } from "./writerProjectionError";
@@ -16,6 +17,8 @@ export async function loadWriterProjectionContentKey(
   documentKekTargets: Awaited<
     ReturnType<typeof resolveCurrentDocumentKekTargets>
   >,
+  /** The latest bundle the batch read holds for this document, if any. */
+  latestBundle?: StoredDocumentContentKeyBundle,
 ): Promise<
   NonNullable<
     Awaited<ReturnType<typeof getLatestDocumentContentKeyBundleProjection>>
@@ -23,7 +26,7 @@ export async function loadWriterProjectionContentKey(
 > {
   try {
     const contentKeyBundle = await getLatestDocumentContentKeyBundleProjection(
-      { currentTargets: documentKekTargets, documentId },
+      { currentTargets: documentKekTargets, documentId, latestBundle },
       executor,
     );
     if (!contentKeyBundle)

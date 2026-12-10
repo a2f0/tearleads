@@ -337,12 +337,13 @@ export async function getDocumentContentKeyEpochKeyring(
   return row?.sealedKeyring ?? null;
 }
 
+/** Each epoch's targets; `scope` keeps only those of the given containers. */
 export async function listDocumentContentKeyTargetsByEpochIds(
   epochIds: readonly string[],
   executor: DatabaseSession,
-  scope: { readonly containerIds: readonly string[] },
+  scope?: { readonly containerIds: readonly string[] },
 ): Promise<Map<string, DocumentContentKeyTargetEnvelope[]>> {
-  if (epochIds.length === 0 || scope.containerIds.length === 0) {
+  if (epochIds.length === 0 || scope?.containerIds.length === 0) {
     return new Map();
   }
   const rows = await executor
@@ -354,7 +355,8 @@ export async function listDocumentContentKeyTargetsByEpochIds(
     .where(
       and(
         inArray(documentContentKeyTargets.documentContentKeyEpochId, epochIds),
-        inArray(documentContentKeyTargets.containerId, scope.containerIds),
+        scope &&
+          inArray(documentContentKeyTargets.containerId, scope.containerIds),
       ),
     );
   const byEpochId = new Map<string, DocumentContentKeyTargetEnvelope[]>();

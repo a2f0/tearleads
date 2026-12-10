@@ -5,6 +5,7 @@ export {
 export type {
   DocumentKekTargetsRead,
   DocumentLinkSetFrontier,
+  ResolvedDocumentKekTargetsResult,
 } from "../shared/internal/documentKekTargets";
 export {
   assertDocumentKekTargetsCurrent,

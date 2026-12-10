@@ -19,6 +19,7 @@ import {
   projectionVerifiedAccessEventRecord,
 } from "../../keyingProjectionRecords";
 import { copyProjectionRecord } from "../../keyingProjectionSchemas";
+import type { DocumentHeadRead } from "../containers/writerProjection/types";
 import type { AccessManifestVerificationMarkerStore } from "../containers/writerProjection/verificationMarkers";
 import { DocumentWriterProjectionError } from "./writerProjectionError";
 
@@ -55,13 +56,11 @@ export async function loadCurrentDocumentManifestBundle(
   return loadDocumentManifestBundleForHead(executor, documentId, head, markers);
 }
 
-/** The unique user/document/hash observation joins the exact head being served. */
-export async function loadObservedDocumentManifestBundle(
+async function readObservedDocumentHead(
   executor: DatabaseSession,
   documentId: string,
   userId: string,
-  markers: AccessManifestVerificationMarkerStore,
-): Promise<{ bundle: AccessManifestBundleWireResponse; observed: boolean }> {
+): Promise<DocumentHeadRead | null> {
   const [row] = await executor
     .select({
       head: accessManifestHeads,
@@ -86,14 +85,31 @@ export async function loadObservedDocumentManifestBundle(
       ),
     )
     .limit(1);
+  return row ? { head: row.head, observed: row.observationId !== null } : null;
+}
+
+/**
+ * The unique user/document/hash observation joins the exact head being
+ * served. `held` is that head and observation when the batch read
+ * (`prefetchDocumentProjectionHeads`) found them for this user and document.
+ */
+export async function loadObservedDocumentManifestBundle(
+  executor: DatabaseSession,
+  documentId: string,
+  userId: string,
+  markers: AccessManifestVerificationMarkerStore,
+  held?: DocumentHeadRead,
+): Promise<{ bundle: AccessManifestBundleWireResponse; observed: boolean }> {
+  const current =
+    held ?? (await readObservedDocumentHead(executor, documentId, userId));
   return {
     bundle: await loadDocumentManifestBundleForHead(
       executor,
       documentId,
-      row?.head ?? null,
+      current?.head ?? null,
       markers,
     ),
-    observed: row?.observationId != null,
+    observed: current?.observed ?? false,
   };
 }
 

@@ -7,7 +7,10 @@ import {
   readJsonArray,
 } from "./accessManifestJson";
 import { loadCurrentContainerManifestTargetClosure } from "./containerKekTargetClosure";
-import { listDocumentContentWriteDependencyHashes } from "./contentWriteDependencies";
+import {
+  listDocumentContentWriteDependencyHashes,
+  listDocumentContentWriteDependencyHashesByDocumentId,
+} from "./contentWriteDependencies";
 import { readStoredPrincipalContainerGrants } from "./principalStateRecords";
 
 /** An executor whose every raw query answers `rows`. */
@@ -278,17 +281,27 @@ describe("loadCurrentContainerManifestTargetClosure stored rows", () => {
 
 describe("raw query rows", () => {
   test("write dependency hashes must be strings and come back sorted", async () => {
+    const documentId = "00000000-0000-4000-8000-000000000000";
+    const otherId = "00000000-0000-4000-8000-000000000001";
+    const row = (hash: unknown, id = documentId) => ({ document_id: id, hash });
     const list = (rows: unknown[]) =>
-      listDocumentContentWriteDependencyHashes(
-        "00000000-0000-4000-8000-000000000000",
-        rowsExecutor(rows),
+      listDocumentContentWriteDependencyHashes(documentId, rowsExecutor(rows));
+    expect(await list([row("b"), row("a")])).toEqual(["a", "b"]);
+    for (const rows of [[row(1)], [row("a"), row(null)], [{}], [{ hash: "a" }]])
+      expect(await rejection(() => list(rows))).toBe(
+        "Invalid stored write dependency hash",
       );
-    expect(await list([{ hash: "b" }, { hash: "a" }])).toEqual(["a", "b"]);
-    expect(await rejection(() => list([{ hash: 1 }]))).toBe(
-      "Invalid stored write dependency hash",
-    );
-    expect(await rejection(() => list([{}]))).toBe(
-      "Invalid stored write dependency hash",
+    // The set read leaves out only the document whose own read would throw.
+    expect(
+      await listDocumentContentWriteDependencyHashesByDocumentId(
+        [documentId, otherId, "00000000-0000-4000-8000-000000000002"],
+        rowsExecutor([row("b"), row(1), row("d", otherId), row("c", otherId)]),
+      ),
+    ).toEqual(
+      new Map([
+        [otherId, ["c", "d"]],
+        ["00000000-0000-4000-8000-000000000002", []],
+      ]),
     );
   });
 

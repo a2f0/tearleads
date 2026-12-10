@@ -158,6 +158,11 @@ export async function getLatestDocumentContentKeyBundleProjection(
   input: {
     readonly currentTargets: CurrentDocumentKekTargets;
     readonly documentId: string;
+    /**
+     * The document's latest bundle, when this transaction's batch read
+     * (`getLatestDocumentContentKeyBundles`) already holds it.
+     */
+    readonly latestBundle?: StoredDocumentContentKeyBundle | undefined;
   },
   executor: DatabaseSession,
 ): Promise<LatestDocumentContentKeyBundleProjection | null> {
@@ -167,8 +172,10 @@ export async function getLatestDocumentContentKeyBundleProjection(
         currentTargets: input.currentTargets,
         targets: bundle.targets,
       }),
-    getLatestBundle: () =>
-      getLatestDocumentContentKeyBundle(input.documentId, executor),
+    getLatestBundle: async () =>
+      input.latestBundle?.documentId === input.documentId
+        ? input.latestBundle
+        : getLatestDocumentContentKeyBundle(input.documentId, executor),
     metadataIsCurrent: (bundle) =>
       bundle.linkSetManifestHash === input.currentTargets.linkSetManifestHash &&
       bundle.targetHash === input.currentTargets.documentKeyTargetHash,

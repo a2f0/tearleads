@@ -69,6 +69,12 @@ export function createContainerWriterProjectionContext(
     prefetchedHistoryContainerIds: new Set(),
     manifestLineageByHash: new Map(),
     documentFloorsByHash: new Map(),
+    documentReads: {
+      headByDocumentId: new Map(),
+      kekTargetsByDocumentId: new Map(),
+      latestContentKeyBundleByDocumentId: new Map(),
+      writeDependencyHashesByDocumentId: new Map(),
+    },
   };
 }
 

@@ -2,6 +2,7 @@ import type { DatabaseSession } from "@tearleads/api-shared/postgres";
 import {
   accessManifestDocumentLinkProjection,
   accessManifestHeads,
+  documentManifestObservations,
   documents,
 } from "@tearleads/api-shared/schema";
 import {
@@ -71,6 +72,60 @@ export async function getCurrentAccessManifestHeads(
 
   return new Map(
     heads.map((head) => [head.objectId, toStoredAccessManifestHead(head)]),
+  );
+}
+
+/**
+ * Current heads of several documents, each with whether `userId` holds an
+ * observation of that exact head. `(user, document, hash)` is unique among
+ * observations, so the join cannot multiply rows.
+ */
+export async function getCurrentDocumentHeadsWithObservations(
+  documentIds: readonly string[],
+  userId: string,
+  executor: DatabaseSession,
+): Promise<
+  Map<
+    string,
+    { readonly head: StoredAccessManifestHead; readonly observed: boolean }
+  >
+> {
+  const uniqueIds = unique(documentIds);
+  if (uniqueIds.length === 0) return new Map();
+  const rows = await executor
+    .select({
+      head: accessManifestHeads,
+      observationId: documentManifestObservations.id,
+    })
+    .from(accessManifestHeads)
+    .leftJoin(
+      documentManifestObservations,
+      and(
+        eq(documentManifestObservations.userId, userId),
+        eq(
+          documentManifestObservations.documentId,
+          accessManifestHeads.objectId,
+        ),
+        eq(
+          documentManifestObservations.manifestHash,
+          accessManifestHeads.manifestHash,
+        ),
+      ),
+    )
+    .where(
+      and(
+        eq(accessManifestHeads.objectKind, "document"),
+        inArray(accessManifestHeads.objectId, uniqueIds),
+      ),
+    );
+  return new Map(
+    rows.map((row) => [
+      row.head.objectId,
+      {
+        head: toStoredAccessManifestHead(row.head),
+        observed: row.observationId !== null,
+      },
+    ]),
   );
 }
 
