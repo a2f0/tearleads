@@ -46,13 +46,17 @@ with an explicit manifest store.
 
 WKWebView-based shells that cannot structured-clone `CryptoKey` objects into
 IndexedDB can use
-[`createWebViewLocalKeyring()`](../../../packages/client-sdk/src/client/localKeyring/browser.ts).
-It uses the same manifest and wrapping-key ids as `createBrowserLocalKeyring()`,
-but writes new wrapping keys as raw AES-256 bytes to avoid the WebKit keychain
-clone path. Its records do not interchange with the browser `CryptoKey` mode, so
-hosts must choose a storage mode before creating local identity data. Raw-byte
-storage is weaker at rest: keep the default `createBrowserLocalKeyring()` when
-`CryptoKey` cloning works. [Soft
+[`createWebViewLocalKeyring()`](../../../packages/client-sdk/src/client/localKeyring/browser.ts)
+directly, or — in [`packages/app`](../../../packages/app/) shells such as
+Electrobun and Capacitor — pass `localKeyringKeyMaterialStorage: "raw-bytes"` in
+[`AppHostConfig`](../../../packages/app/src/host/AppHostConfig.ts) instead of a
+custom `createLocalKeyring` so `LocalKeyringLockProvider` keeps optional PIN
+locking enabled. Both use the same manifest and wrapping-key ids as
+`createBrowserLocalKeyring()`, writing new wrapping keys as raw AES-256 bytes to
+avoid the WebKit keychain clone path. Its records do not interchange with the
+browser `CryptoKey` mode, so hosts must choose a storage mode before creating
+local identity data. Raw-byte storage is weaker at rest: keep the default
+`createBrowserLocalKeyring()` when `CryptoKey` cloning works. [Soft
 limits](../../limits-soft.md#keyring-and-indexeddb) lists WKWebView's other
 IndexedDB constraint.
 
@@ -60,9 +64,15 @@ IndexedDB constraint.
 enables opt-in PIN locking.
 
 [`WrappingKeyKeystore`](../../../packages/client-sdk/src/client/localKeyring/types.ts)
-is the platform boundary. Browser, Electron, iOS, and Android hosts should
-implement it with their keychain or secure storage primitive. The SDK stores
-only a manifest containing a wrapped account-root secret;
+is the platform boundary. Browser, Electrobun, iOS, and Android hosts should
+implement it with their keychain or secure storage primitive. For command-line
+hosts, `@tearleads/core/native` and `tearleads-host` provide a first-party
+native OS keychain backend (macOS `Security.framework` and Linux D-Bus Secret
+Service;
+[`keychain_abi.rs`](../../../packages/core/crates/tearleads-native/src/keychain_abi.rs),
+[`recoveryKeyStore.ts`](../../../packages/cli/src/recoveryKeyStore.ts),
+[`keychain.rs`](../../../packages/core/crates/tearleads-host/src/keychain.rs)).
+The SDK stores only a manifest containing a wrapped account-root secret;
 [HKDF](../../cipher-suites.md#key-derivation) over the unwrapped account root
 derives:
 

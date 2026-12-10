@@ -145,17 +145,23 @@ const tables: readonly {
       <p>
         The client isolates local at-rest keys across three keyring scopes—SQLite,
         the local file store, and persisted identities—each backed by its own
-        context-bound wrapped root key. Persistent SQLite and file chunks live in
-        the browser's Origin Private File System (OPFS), the encrypted identity
-        registry lives in <code>localStorage</code>, and the host wrapping key and
-        keyring manifest live in IndexedDB (only the manifest store falls back to
+        context-bound wrapped root key. In browsers (and legacy WebView fallback
+        installs), persistent SQLite and file chunks live in the Origin Private
+        File System (OPFS); the native desktop (Electrobun) and mobile
+        (Capacitor) shells instead store encrypted SQLite and file chunks in
+        native OS app-data directories through <code>libtearleads_native</code>.
+        Across those shells, the encrypted identity registry lives in
+        <code>localStorage</code>, and the host wrapping key and keyring manifest
+        live in IndexedDB (only the manifest store falls back to
         <code>localStorage</code> when IndexedDB is unavailable).
       </p>
       <p>
         The web app persists a non-extractable Web Crypto <code>CryptoKey</code> in
         IndexedDB; the desktop and mobile shells store exported raw AES-256 key
-        bytes in IndexedDB instead. Tearleads does not store this wrapping key
-        in a hardware-backed OS keychain or secure enclave on any platform, so
+        bytes in IndexedDB instead (keeping optional PIN locking intact). The
+        command-line client stores its recovery credentials in the native OS
+        keychain; the web, desktop, and mobile app shells do not store their
+        wrapping key in a hardware-backed OS keychain or secure enclave, so their
         at-rest protection relies on browser, WebView, and OS profile isolation.
       </p>
       <p>

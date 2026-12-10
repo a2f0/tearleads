@@ -22,11 +22,16 @@ the code detects or works around.
 
 ## Browser storage
 
-Every shell keeps local data in its WebView's origin storage: OPFS for the
-SQLite databases, blobs, and desktop state, IndexedDB for the local keyring,
-and localStorage and sessionStorage for preferences
+Browser installs (and legacy desktop/mobile WebView fallback installs) keep
+local data in WebView origin storage: OPFS for SQLite databases, blobs, and
+desktop state, IndexedDB for the local keyring, and localStorage and
+sessionStorage for preferences
 ([storage layout](./storage-layout.md#on-the-device),
 [resetting this device](../packages/app/README.md#resetting-this-device)).
+When native Rust storage is active on Electrobun desktop and Capacitor mobile,
+SQLite databases and attachment blobs live in native OS app-data directories
+outside WebView OPFS quota and eviction, while the IndexedDB keyring and
+localStorage/sessionStorage preferences remain in WebView origin storage.
 Values follow MDN's
 [storage quotas and eviction criteria](https://developer.mozilla.org/en-US/docs/Web/API/Storage_API/Storage_quotas_and_eviction_criteria).
 
@@ -38,19 +43,19 @@ Values follow MDN's
 | localStorage and sessionStorage | Platform-set; a few MiB per origin. | Preferences are best-effort and a failed write is ignored ([`storedPreference.ts`](../packages/app/src/utils/storedPreference.ts)). A host without working localStorage opens [read windows](./sync/advisory-op-spans.md#loro-runtime-failures) that count nothing. | The preference reverts on the next load. |
 | Private browsing | Platform-set: storage lasts only for the session, often under a smaller quota. | Nothing detects it. | Closing the window resets the device. |
 | Secure context | Platform rule: OPFS, `crypto.subtle`, Web Locks, `storage.persist()`, and service workers exist only on HTTPS and loopback origins. | [SQLite setup](./developer/client-sdk/sqlite-setup.md) requires one for OPFS. Without OPFS the automatic policy selects in-memory SQLite, and an explicit `"opfs-sahpool"` request fails. | Served over plain HTTP from a LAN address, the app has no durable storage and no Web Crypto. |
-| Storage is per origin | Platform rule: scheme, host, and port together name the storage. | Electrobun serves the app from a fixed `http://127.0.0.1:3002` ([`index.ts`](../packages/app-electrobun/src/bun/index.ts)); Capacitor fixes `androidScheme` and `iosScheme` to `https` ([`capacitor.config.ts`](../packages/app-capacitor/capacitor.config.ts)). | A changed origin opens an empty device beside the old data. |
+| Storage is per origin | Platform rule: scheme, host, and port together name WebView origin storage. | Electrobun serves the app from a fixed `http://127.0.0.1:3002` ([`index.ts`](../packages/app-electrobun/src/bun/index.ts)); Capacitor fixes `androidScheme` and `iosScheme` to `https` ([`capacitor.config.ts`](../packages/app-capacitor/capacitor.config.ts)). Native SQLite and blob directories live outside WebView origin storage, but the IndexedDB keyring and backend pin still bind to the WebView origin. | A changed origin opens an empty keyring beside the old data. |
 
 ## Client SQLite and OPFS
 
 | Limit | Value | How the code lives with it | Past the limit |
 | --- | --- | --- | --- |
-| WebAssembly heap | 2 GiB: the SQLite3MultipleCiphers build that [`buildSqliteMultipleCiphers.sh`](../packages/sqlite-instance/scripts/buildSqliteMultipleCiphers.sh) downloads grows to at most 32,768 pages of 64 KiB; nothing here sets it. | An OPFS database keeps only its page cache in the heap. A `"memory"` database, the fallback without OPFS, lives in it whole. Nothing measures heap use. | SQLite allocations in the worker fail. |
-| Access-handle exclusivity | Platform rule: a `SyncAccessHandle` locks its file for the whole origin. The SAHPool VFS holds one per pooled file and reserves 12 (`SAHPOOL_MINIMUM_CAPACITY`, [`loadSqlite3.ts`](../packages/sqlite-worker/src/loadSqlite3.ts)). | Install retries `NoModificationAllowedError` for 3 s, backing off from 150 ms to 600 ms. Tabs share one owner worker's handle, kept apart by the [transaction lease](../packages/sqlite-worker/README.md#transaction-lease). | Boot fails and retries on a fresh worker. |
-| Android WebView handle pressure | Platform behavior: while an earlier worker still releases its handles, `createSyncAccessHandle` can hang, neither resolving nor rejecting. | Each acquiring step races 8 s (`SAHPOOL_STEP_HANG_TIMEOUT_MS`, [`sahPoolHangTimeout.ts`](../packages/sqlite-worker/src/sahPoolHangTimeout.ts)), below the app's 15 s boot round trip, so the worker fails, is torn down, and boot retries. | Boot takes longer while the origin drains. |
+| WebAssembly heap | 2 GiB: the SQLite3MultipleCiphers WASM build that [`buildSqliteMultipleCiphers.sh`](../packages/sqlite-instance/scripts/buildSqliteMultipleCiphers.sh) downloads grows to at most 32,768 pages of 64 KiB; nothing here sets it. Applies only to browser/WebView WASM SQLite, not native Rust `SQLite3MultipleCiphers` on Electrobun, Capacitor, or CLI. | An OPFS database keeps only its page cache in the heap. A `"memory"` database, the fallback without OPFS, lives in it whole. Nothing measures heap use. | SQLite allocations in the worker fail. |
+| Access-handle exclusivity | Platform rule: a `SyncAccessHandle` locks its file for the whole origin. The SAHPool VFS holds one per pooled file and reserves 12 (`SAHPOOL_MINIMUM_CAPACITY`, [`loadSqlite3.ts`](../packages/sqlite-worker/src/loadSqlite3.ts)); the co-located browser Rust engine worker holds 3 additional handles per scope for its dual-pack blob store (`opfsSahPoolBlobStore.ts`). | Install retries `NoModificationAllowedError` for 3 s, backing off from 150 ms to 600 ms. In the legacy worker, tabs share one owner worker's handle behind the [transaction lease](../packages/sqlite-worker/README.md#transaction-lease); in the co-located worker, Web Locks + `BroadcastChannel` elect one leader per `dbName`. | Boot fails and retries on a fresh worker. |
+| Android WebView handle pressure | Platform behavior: while an earlier worker still releases its handles, `createSyncAccessHandle` can hang, neither resolving nor rejecting. | Each acquiring step races 8 s (`SAHPOOL_STEP_HANG_TIMEOUT_MS`, [`sahPoolHangTimeout.ts`](../packages/sqlite-worker/src/sahPoolHangTimeout.ts)), below the app's 15 s boot round trip, so the worker fails, is torn down, and boot retries. Bypassed when Capacitor uses native Rust storage. | Boot takes longer while the origin drains. |
 | Back/forward cache | Platform behavior: a navigation can freeze the outgoing page together with its SQLite worker, which keeps its access handles. | The page releases its runtime on `pagehide` and reloads on a `persisted` `pageshow` ([`useReleaseRuntimeOnPageHide.ts`](../packages/app/src/providers/db/useReleaseRuntimeOnPageHide.ts)); in Chromium the next page evicts cached pages through a `BroadcastChannel` they hold open ([`cachedPageEviction.ts`](../packages/sqlite-worker/src/cachedPageEviction.ts)). The [native persistence checks](../packages/app-electrobun/README.md#native-persistence-checks) cover CEF ([#2859](https://github.com/a2f0/tearleads/issues/2859)). | The next page meets contention until the cache lets go. |
-| Main-thread OPFS on WKWebView | Platform-set: iOS and macOS WKWebView expose no `navigator.storage.getDirectory` on the main thread. | The Capacitor and Electrobun shells force the persistent policy rather than auto-detect it, and a device reset has the worker wipe OPFS before it opens anything ([resetting this device](../packages/app/README.md#resetting-this-device)). | Auto-detection would select memory storage. |
-| Worker OPFS on WebKitGTK | Platform-set: the Linux system renderer can omit the worker OPFS APIs the SAHPool VFS needs. | Electrobun bundles CEF on Linux and Windows ([desktop development](../packages/app-electrobun/README.md#development)). | — |
-| A second worker in a WebView | Platform behavior: constructing a second dedicated worker fails in the mobile and desktop WebViews. | The shells set `reuseDatabaseWorker: true` and keep one SQLite worker across identity switches ([`sqliteRuntimeLifecycle.ts`](../packages/app/src/providers/db/sqliteRuntimeLifecycle.ts)). | — |
+| Main-thread OPFS on WKWebView | Platform-set: iOS and macOS WKWebView expose no `navigator.storage.getDirectory` on the main thread. | Native Rust storage on Electrobun and Capacitor bypasses OPFS completely; on the legacy WebView fallback path, shells force the persistent policy rather than auto-detecting it, and a device reset has the worker wipe OPFS before it opens anything ([resetting this device](../packages/app/README.md#resetting-this-device)). | Auto-detection would select memory storage. |
+| Worker OPFS on WebKitGTK | Platform-set: the Linux system renderer can omit the worker OPFS APIs the SAHPool VFS needs. | Electrobun uses native Rust storage by default and bundles CEF on Linux and Windows ([desktop development](../packages/app-electrobun/README.md#development)). | — |
+| A second worker in a WebView | Platform behavior: constructing a second dedicated worker fails in the mobile and desktop WebViews. | Native Rust storage bypasses WebView SQLite workers; on the WebView fallback path, shells set `reuseDatabaseWorker: true` and keep one SQLite worker across identity switches ([`sqliteRuntimeLifecycle.ts`](../packages/app/src/providers/db/sqliteRuntimeLifecycle.ts)). | — |
 
 ## Keyring and IndexedDB
 
@@ -75,7 +80,7 @@ Values follow MDN's
 | Cross-origin fetch on WKWebView | Platform behavior: requests from the Capacitor origin fail with "Load failed". | `CapacitorHttp` carries every request ([`capacitor.config.ts`](../packages/app-capacitor/capacitor.config.ts)). | — |
 | Native HTTP bridge | Platform-set: the bridge buffers whole bodies and ignores abort. | Upload parts stay at most [32 MiB](./limits-hard.md#blobs). A download without a body stream is buffered whole ([`blobDownloadBody.ts`](../packages/api-client/src/routes/blobs/blobDownloadBody.ts), [blob attachment service](./developer/client-sdk/configuration/services.md#blob-attachment-service)). | Memory grows with the attachment. |
 | Downloads and printing | Platform-set: WebViews have no download destination and no print dialog. | Each WebView shell injects a native file saver, since the browser's download-link click does nothing there ([host ports](../packages/client-sdk/src/client/host/README.md)). | — |
-| Native cache directory | Platform-set: the operating system may reclaim it. | Decrypted share and preview copies are staged there and cleared by `clearNativeCache` ([`capacitorFileSaver.ts`](../packages/app-capacitor/src/files/capacitorFileSaver.ts)). | A reclaimed copy is staged again when next needed. |
+| Native cache and native storage wipe | Platform-set: the operating system may reclaim staged cache files, while native SQLite and blobs live in non-cache app data (`Application Support` / `noBackupFilesDir` / `userData`). | Decrypted share and preview copies are staged in the cache directory; on device reset, `clearNativeCache` wipes native SQLite, native blobs, staged files, the storage-backend pin, and RevenueCat state on Capacitor ([`clearNativeAppCache.ts`](../packages/app-capacitor/src/files/clearNativeAppCache.ts)) and wipes `native-sqlite` and `native-blobs` on Electrobun ([`renderer/index.tsx`](../packages/app-electrobun/src/renderer/index.tsx)). | A reclaimed staged copy is regenerated when next needed; a full device reset leaves native storage empty. |
 
 ## Cloudflare Workers
 
@@ -171,7 +176,11 @@ Values follow the
   SQLite row is still bounded at 32 MiB), but app-shell exports still hand one
   contiguous `Uint8Array` to `FileSaver`
   ([`fileSaver.ts`](../packages/client-sdk/src/client/host/fileSaver.ts)) and
-  hold SQLite table rows in memory during schema/anchor validation.
+  hold SQLite table rows in memory during schema/anchor validation. Separately,
+  `tearleads-engine-wasm` and the standalone Rust `tearleads-cli` enforce a
+  256 MiB in-memory archive cap ([hard limits](./limits-hard.md#local-backups)),
+  with base64 command transport expanding peak browser engine-worker memory to
+  roughly 5x the archive size.
 - **WebView process termination.** Nothing handles the operating system ending
   a WebView's content process under memory pressure.
 - **Durable Object singletons.** One `KeyValueStore` and one `RealtimeHub` serve

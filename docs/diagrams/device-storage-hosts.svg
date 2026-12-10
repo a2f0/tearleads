@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="584" viewBox="0 0 720 584" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
+  <title>Device storage topologies across browser, desktop, mobile, and CLI</title>
+  <desc>Five local storage topologies in Tearleads. Browser legacy OPFS keeps SQLite in /tearleads-sqlite/ SAHPool slots and attachments as individual encrypted files under /tearleads/&lt;fingerprint&gt;/, with the local keyring in IndexedDB. The browser co-located Rust engine worker runs tearleads_engine_wasm.wasm and sqlite3.wasm inside one Dedicated Worker and stores encrypted blobs in a dual-pack SAHPool under /tearleads-blobs/scope-&lt;sha256-40hex&gt;/. Electrobun desktop uses native Rust SQLite3MultipleCiphers and atomic disk blobs under &lt;userData&gt;/native-sqlite/ and native-blobs/ with WebView IndexedDB raw-bytes keyring. Capacitor mobile uses the TearleadsEngine plugin over iOS Application Support or Android noBackupFilesDir, pinned fail-closed in localStorage, with WebView IndexedDB raw-bytes keyring. CLI hosts store encrypted state.db, a lock file, and HMAC-named blobs under &lt;dataDir&gt;/&lt;target&gt;/&lt;fingerprint&gt;/ with credentials in the native OS keychain.</desc>
+  <defs>
+    <style>
+      .canvas,.box,.kbox { fill: #ffffff; }
+      .band { fill: #f8fafc; }
+      .box { stroke: #4b5563; stroke-width: 1.25; }
+      .kbox { stroke: #b45309; stroke-width: 1.25; stroke-dasharray: 5 3; }
+      .colhead { font-size: 13px; font-weight: 600; fill: #111827; letter-spacing: 0.04em; text-transform: uppercase; }
+      .name { font-size: 14px; font-weight: 600; fill: #111827; }
+      .meta { font-size: 12px; fill: #4b5563; }
+      .mono { font-size: 12px; fill: #374151; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+      .klabel { font-size: 12px; fill: #92400e; }
+      @media (prefers-color-scheme: dark) {
+        .canvas,.box,.kbox { fill: #18181b; }
+        .band { fill: #242427; }
+        .box { stroke: #d4d4d8; }
+        .kbox { stroke: #fbbf24; }
+        .colhead,.name { fill: #fafafa; }
+        .meta { fill: #d4d4d8; }
+        .mono { fill: #e4e4e7; }
+        .klabel { fill: #fbbf24; }
+      }
+    </style>
+  </defs>
+
+  <rect width="720" height="584" class="canvas"/>
+  <text x="16" y="28" class="colhead">Local storage topologies (all encrypted at rest: ChaCha20 SQLite + AES-256-GCM v2 blobs)</text>
+
+  <rect x="16" y="42" width="688" height="92" rx="4" class="band"/>
+  <text x="28" y="64" class="name">1. Browser · legacy OPFS (default web app &amp; WebView fallback)</text>
+  <text x="28" y="84" class="mono">SQLite (WASM SAHPool): /tearleads-sqlite/app-identity-&lt;fp&gt;.db/.opaque/</text>
+  <text x="28" y="102" class="mono">Blobs (per-key files): /tearleads/&lt;fp&gt;/&lt;uri-encoded-key&gt;.blob</text>
+  <text x="28" y="120" class="klabel">Keyring: IndexedDB tearleads-local-keyring (non-extractable CryptoKey) + manifests</text>
+
+  <rect x="16" y="146" width="688" height="92" rx="4" class="band"/>
+  <text x="28" y="168" class="name">2. Browser · co-located Rust engine worker (/engine-worker.js)</text>
+  <text x="28" y="188" class="mono">SQLite (WASM SAHPool): /tearleads-sqlite/&lt;segment&gt;/.opaque/ (no TransactionLease)</text>
+  <text x="28" y="206" class="mono">Blobs (dual-pack TLB2): /tearleads-blobs/scope-&lt;sha256-40hex&gt;/{blobs.active,blobs-{0,1}.pack}</text>
+  <text x="28" y="224" class="klabel">Keyring: IndexedDB + HKDF-SHA-256 per-scope blob key installed in engine WASM</text>
+
+  <rect x="16" y="250" width="688" height="92" rx="4" class="box"/>
+  <text x="28" y="272" class="name">3. Electrobun desktop · native Rust host (Bun main process)</text>
+  <text x="28" y="292" class="mono">SQLite (native sqlite3mc): &lt;userData&gt;/native-sqlite/&lt;sha256(dbName)&gt;.sqlite3</text>
+  <text x="28" y="310" class="mono">Blobs (atomic disk files): &lt;userData&gt;/native-blobs/&lt;sha256(ns)&gt;/&lt;sha256(key)&gt;.blob</text>
+  <text x="28" y="328" class="klabel">Keyring: WebView IndexedDB (raw-bytes mode, PIN supported) · bypasses OPFS quota</text>
+
+  <rect x="16" y="354" width="688" height="106" rx="4" class="box"/>
+  <text x="28" y="376" class="name">4. Capacitor mobile · native Rust plugin (TearleadsEngine)</text>
+  <text x="28" y="396" class="mono">iOS:     &lt;Application Support&gt;/tearleads/{sqlite,blobs}/... (iCloud backup excluded)</text>
+  <text x="28" y="414" class="mono">Android: &lt;noBackupFilesDir&gt;/tearleads/{sqlite,blobs}/...</text>
+  <text x="28" y="432" class="meta">Fail-closed pin in localStorage["tearleads:capacitor:storage-backend"] ("native" | "webview")</text>
+  <text x="28" y="449" class="klabel">Keyring: WebView IndexedDB (raw-bytes mode, PIN supported) · StorageBootRecovery on boot error</text>
+
+  <rect x="16" y="472" width="688" height="96" rx="4" class="kbox"/>
+  <text x="28" y="494" class="name">5. CLI · @tearleads/cli &amp; standalone Rust tearleads-cli</text>
+  <text x="28" y="514" class="mono">SQLite + lock: &lt;dataDir&gt;/&lt;target&gt;/&lt;fp&gt;/{state.db, lock}</text>
+  <text x="28" y="532" class="mono">Blobs (opaque): &lt;dataDir&gt;/&lt;target&gt;/&lt;fp&gt;/blobs/&lt;hmacSha256(nameKey, key)&gt;.blob</text>
+  <text x="28" y="550" class="klabel">Credentials: OS keychain (com.tearleads.cli.{recovery-key,identities}); keys via HKDF from identity</text>
+</svg>

@@ -77,3 +77,38 @@ runs refused work again a bounded number of times. A client that sits idle in
 its transaction while another one waits is rolled back and fails as a
 [`DatabaseConnectionLostError`](../../../packages/sqlite-worker/src/workerCrash.ts),
 which the host handles by opening the database again.
+
+## Co-located browser Rust engine worker
+
+Browser hosts can also co-locate `tearleads_engine_wasm.wasm`, `sqlite3.wasm`
+(`opfs-sahpool` + ChaCha20), and synchronous OPFS `FileSystemSyncAccessHandle`
+dual-pack blob storage inside one Dedicated Worker per database
+([`engine-worker/README.md`](../../../packages/client-sdk/src/sqlite/engine-worker/README.md)):
+
+- Construct the multi-tab leader coordinator with
+  [`createBrowserRustEngineCoordinator`](../../../packages/client-sdk/src/sqlite/engine-worker/browserRustEngineCoordinator.ts)
+  (exported from `@tearleads/client-sdk/sqlite`), targeting `/engine-worker.js`
+  with `/tearleads_engine_wasm.wasm` and `/sqlite3.wasm` served beside it.
+- Adapt the worker's dual-pack `TLB2` OPFS blob store to the SDK `BlobStore`
+  contract with
+  [`createCoLocatedRustBlobStore`](../../../packages/client-sdk/src/data/blobs/coLocatedRustBlobStore.ts)
+  (or open the pack store directly inside a worker with
+  [`openOpfsSahPoolBlobStore`](../../../packages/client-sdk/src/sqlite/engine-worker/opfsSahPoolBlobStore.ts)).
+- Because all SQLite statements, Loro operations, and encrypted blob reads/writes
+  run inside one owner Dedicated Worker serialized per `dbName` via Web Locks +
+  `BroadcastChannel`, this path eliminates per-statement SQL `postMessage`,
+  `SharedWorker`, and `TransactionLease`.
+
+## Native Rust SQLite hosts
+
+Non-browser and native shells bypass WASM SQLite and OPFS by running native Rust
+`SQLite3MultipleCiphers` (`sqlite3mc-src`, ChaCha20) over OS app-data files
+([storage layout](../../storage-layout.md#native-desktop-and-mobile-storage)):
+
+- **CLI and Electrobun desktop:** open encrypted databases through
+  `@tearleads/core/native` (`openNativePersistentDatabase` in
+  [`packages/cli/src/storage/persistentDatabase.ts`](../../../packages/cli/src/storage/persistentDatabase.ts)
+  and [`packages/app-electrobun/src/nativeSqliteManager.ts`](../../../packages/app-electrobun/src/nativeSqliteManager.ts)).
+- **Capacitor mobile (iOS and Android):** route SQLite and atomic blob storage
+  through the native `TearleadsEngine` plugin
+  ([`tearleadsEnginePlugin.ts`](../../../packages/app-capacitor/src/native/tearleadsEnginePlugin.ts)).
