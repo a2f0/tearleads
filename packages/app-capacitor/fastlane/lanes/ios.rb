@@ -6,6 +6,7 @@ require_relative '../lib/ios_signing_keychain'
 require_relative '../lib/lane_options'
 require_relative '../lib/merged_release_pr'
 require_relative '../lib/native_release_target'
+require_relative '../lib/native_rust_bundle'
 require_relative '../lib/swift_package_pins'
 require_relative '../lib/testflight_upload_options'
 
@@ -241,10 +242,10 @@ def ios_build_xcargs(release_build, team_id)
   settings = [
     ios_xcodebuild_setting('CURRENT_PROJECT_VERSION', release_build.fetch(:build_number)),
     ios_xcodebuild_setting('MARKETING_VERSION', release_build.fetch(:version)),
-    ios_xcodebuild_setting('DEVELOPMENT_TEAM', team_id)
+    ios_xcodebuild_setting('DEVELOPMENT_TEAM', team_id),
+    ios_xcodebuild_setting('TEARLEADS_REQUIRE_NATIVE_XCFRAMEWORK', '1')
   ]
-  keychain_path = active_match_keychain_path
-  unless keychain_path.nil?
+  if (keychain_path = active_match_keychain_path)
     settings << ios_xcodebuild_setting('OTHER_CODE_SIGN_FLAGS', "--keychain #{Shellwords.escape(keychain_path)}")
   end
   settings.join(' ')
@@ -328,6 +329,19 @@ def ensure_release_ios_capacitor_sync!
     'iOS',
     "bun run #{NATIVE_CAPACITOR_SYNC_SCRIPT} ios"
   )
+end
+
+def build_ios_native_rust_library!
+  sh("bun run --cwd #{Shellwords.escape(CORE_PACKAGE_DIR)} build:mobile:ios")
+  NativeRustBundle.verify_ios_xcframework!
+rescue NativeRustBundle::VerificationError => e
+  UI.user_error!(e.message)
+end
+
+def verify_ios_native_ipa!(ipa_path)
+  NativeRustBundle.verify_ios_ipa!(ipa_path)
+rescue NativeRustBundle::VerificationError => e
+  UI.user_error!(e.message)
 end
 
 def ios_testflight_asset_paths(ipa_path)
@@ -422,6 +436,7 @@ platform :ios do
     )
     release_build = next_ios_release_build_number(options)
     team_id = require_ios_team_id!(options)
+    build_ios_native_rust_library!
     Dir.chdir(IOS_PACKAGE_DIR) do
       sh('bun run build:release ios')
       sh("bun run #{NATIVE_CAPACITOR_SYNC_SCRIPT} ios")
@@ -455,6 +470,7 @@ platform :ios do
       end
     end
     assets = require_ios_testflight_assets!(ipa_path)
+    verify_ios_native_ipa!(ipa_path)
     print_ios_testflight_assets(assets)
     ios_testflight_release_result(release_build, ipa_path, assets)
   end

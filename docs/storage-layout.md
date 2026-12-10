@@ -37,11 +37,11 @@ encrypted blob store. Where those files live depends on the host shell:
 
 | Host topology | SQLite location | Blob location | Key custody |
 | --- | --- | --- | --- |
-| Browser (default web app / WebView fallback / shipped Capacitor builds) | OPFS `/tearleads-sqlite/app-identity-<fingerprint>.db/` | OPFS `/tearleads/<fingerprint>/<uri-encoded-key>.blob` | IndexedDB local keyring (`CryptoKey` on web; `raw-bytes` on WebView shells) |
+| Browser (default web app / WebView fallback) | OPFS `/tearleads-sqlite/app-identity-<fingerprint>.db/` | OPFS `/tearleads/<fingerprint>/<uri-encoded-key>.blob` | IndexedDB local keyring (`CryptoKey` on web; `raw-bytes` on WebView shells) |
 | Browser (co-located Rust engine worker via `createEngineClient`; not opened by shipped app flows yet) | OPFS `/tearleads-sqlite/<segment>/` | OPFS `/tearleads-blobs/scope-<sha256-40hex>/{blobs.active,blobs-{0,1}.pack}` | IndexedDB local keyring + HKDF scope blob key |
 | Electrobun desktop (native Rust host) | `<userData>/native-sqlite/<sha256(dbName)>.sqlite3` (plus `native-engine/` when engine opens) | `<userData>/native-blobs/<sha256(namespace)>/<sha256(key)>.blob` (plus `native-engine/<sha256(dbName)>.blobs/` when engine opens) | WebView IndexedDB keyring (`raw-bytes`, PIN supported) |
-| Capacitor iOS (when `TearleadsNative.xcframework` is linked) | `<Application Support>/tearleads/sqlite/<sha256(dbName)>.sqlite3` (plus `engine/` when engine opens) | `<Application Support>/tearleads/blobs/<sha256(ns)>/<sha256(key)>.blob` (plus `engine/<sha256(dbName)>.blobs/` when engine opens) | WebView IndexedDB keyring (`raw-bytes`, PIN supported) |
-| Capacitor Android (when native `jniLibs/` are linked) | `<noBackupFilesDir>/tearleads/sqlite/<sha256(dbName)>.sqlite3` (plus `engine/` when engine opens) | `<noBackupFilesDir>/tearleads/blobs/<sha256(ns)>/<sha256(key)>.blob` (plus `engine/<sha256(dbName)>.blobs/` when engine opens) | WebView IndexedDB keyring (`raw-bytes`, PIN supported) |
+| Capacitor iOS (release builds link `TearleadsNative.xcframework`) | `<Application Support>/tearleads/sqlite/<sha256(dbName)>.sqlite3` (plus `engine/` when engine opens) | `<Application Support>/tearleads/blobs/<sha256(ns)>/<sha256(key)>.blob` (plus `engine/<sha256(dbName)>.blobs/` when engine opens) | WebView IndexedDB keyring (`raw-bytes`, PIN supported) |
+| Capacitor Android (release builds bundle `jniLibs/`) | `<noBackupFilesDir>/tearleads/sqlite/<sha256(dbName)>.sqlite3` (plus `engine/` when engine opens) | `<noBackupFilesDir>/tearleads/blobs/<sha256(ns)>/<sha256(key)>.blob` (plus `engine/<sha256(dbName)>.blobs/` when engine opens) | WebView IndexedDB keyring (`raw-bytes`, PIN supported) |
 | CLI (`@tearleads/cli` & Rust `tearleads-cli`) | `<dataDir>/<target>/<fingerprint>/state.db` (+ `lock`) | `<dataDir>/<target>/<fingerprint>/blobs/<hmacSha256>.blob` | Native OS keychain (`com.tearleads.cli.{recovery-key,identities}`) |
 
 ### Browser OPFS storage
@@ -172,12 +172,14 @@ on-disk encrypted v2 blob files:
   [`TearleadsNativeEngineManager.swift`](../packages/app-capacitor/ios/App/TearleadsEngineState/Sources/TearleadsEngineState/TearleadsNativeEngineManager.swift),
   [`TearleadsEnginePlugin.kt`](../packages/app-capacitor/android/app/src/main/java/com/tearleads/app/TearleadsEnginePlugin.kt),
   [`TearleadsNativeEngineManager.kt`](../packages/app-capacitor/android/app/src/main/java/com/tearleads/app/TearleadsNativeEngineManager.kt)).
-  Shipped mobile store releases do not yet link those native libraries, so
-  `nativeSqlite` probes `false` and fresh installs pin `"webview"` (OPFS).
-  Boot pins the chosen backend fail-closed in
-  `localStorage["tearleads:capacitor:storage-backend"]` (`"native"` or
-  `"webview"`, keeping pre-existing WebView installs on `"webview"`), and
-  surfaces [`StorageBootRecovery`](../packages/app-capacitor/src/native/capacitorStorageBoot.tsx)
+  Fastlane store release builds compile, bundle, and verify those native
+  libraries, so fresh installs on release builds detect `nativeSqlite: true` and
+  pin `"native"` (while local/CI builds without the Rust mobile library probe
+  `nativeSqlite: false` and pin `"webview"`). Boot pins the chosen backend
+  fail-closed in `localStorage["tearleads:capacitor:storage-backend"]`
+  (`"native"` or `"webview"`, keeping pre-existing WebView installs on
+  `"webview"`), and surfaces
+  [`StorageBootRecovery`](../packages/app-capacitor/src/native/capacitorStorageBoot.tsx)
   on boot failure instead of silently switching backends.
 
 ### CLI storage

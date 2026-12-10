@@ -1,8 +1,16 @@
 import { expect, test } from "bun:test";
-import { resolve } from "node:path";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 
 const packageRoot = resolve(import.meta.dir, "../..");
 const read = (path: string) => Bun.file(resolve(packageRoot, path)).text();
+
+function extractDlsymSymbols(source: string): string[] {
+  return [...source.matchAll(/dlsym\([^,]+,\s*"(tearleads_native_[^"]+)"\)/g)]
+    .map((match) => match[1])
+    .filter((name): name is string => name !== undefined);
+}
 
 test("iOS registers, compiles, and tests the TearleadsEngine plugin", async () => {
   const [project, bridgeController, plugin, nativeCheck] = await Promise.all([
@@ -46,18 +54,152 @@ test("iOS registers, compiles, and tests the TearleadsEngine plugin", async () =
   );
 });
 
-test("Android registers the TearleadsEngine plugin", async () => {
-  const [mainActivity, plugin] = await Promise.all([
+test("iOS Xcode project wires conditional XCFramework linking without dead-stripping symbols", async () => {
+  const [project, script, sqliteSwift, engineSwift, rubyLib] =
+    await Promise.all([
+      read("ios/App/App.xcodeproj/project.pbxproj"),
+      read("ios/App/scripts/prepareNativeLdflags.sh"),
+      read(
+        "ios/App/TearleadsEngineState/Sources/TearleadsEngineState/TearleadsNativeSqliteManager.swift",
+      ),
+      read(
+        "ios/App/TearleadsEngineState/Sources/TearleadsEngineState/TearleadsNativeEngineBackend.swift",
+      ),
+      read("fastlane/lib/native_rust_bundle.rb"),
+    ]);
+
+  expect(project).toContain("Prepare TearleadsNative Linker Flags");
+  expect(project).toContain("scripts/prepareNativeLdflags.sh");
+  expect(
+    project.match(/-Wl,@\$\(DERIVED_FILE_DIR\)\/tearleads-native\.ldflags/g)
+      ?.length,
+  ).toBe(3);
+  expect(project.match(/STRIP_STYLE = "non-global";/g)?.length).toBe(3);
+
+  const swiftSymbols = [
+    ...new Set([
+      ...extractDlsymSymbols(sqliteSwift),
+      ...extractDlsymSymbols(engineSwift),
+    ]),
+  ].sort();
+  const ldflagsSymbols = [
+    ...script.matchAll(/^_(tearleads_native_[a-z0-9_]+)$/gm),
+  ]
+    .map((match) => match[1])
+    .filter((name): name is string => name !== undefined)
+    .sort();
+  const rubySymbolsBlock = rubyLib.match(
+    /IOS_NATIVE_REQUIRED_SYMBOLS = %w\[([\s\S]*?)\]\.freeze/,
+  )?.[1];
+  const rubySymbols = (rubySymbolsBlock ?? "").trim().split(/\s+/).sort();
+
+  expect(swiftSymbols.length).toBe(10);
+  expect(ldflagsSymbols).toEqual(swiftSymbols);
+  expect(rubySymbols).toEqual(swiftSymbols);
+});
+
+test("prepareNativeLdflags.sh handles optional, required, and spaced XCFramework paths", async () => {
+  const scriptPath = resolve(
+    packageRoot,
+    "ios/App/scripts/prepareNativeLdflags.sh",
+  );
+  const workDir = await mkdtemp(join(tmpdir(), "tearleads-ios-ldflags-"));
+  const derivedDir = join(workDir, "derived");
+  const xcfDir = join(workDir, "path with spaces/TearleadsNative.xcframework");
+  const outFile = join(derivedDir, "tearleads-native.ldflags");
+
+  try {
+    const { PATH = "" } = process.env;
+    const runScript = (env: Record<string, string>) =>
+      Bun.spawnSync(["sh", scriptPath], {
+        env: {
+          PATH,
+          DERIVED_FILE_DIR: derivedDir,
+          PLATFORM_NAME: "iphoneos",
+          TEARLEADS_NATIVE_XCFRAMEWORK: xcfDir,
+          ...env,
+        },
+        stderr: "pipe",
+      });
+
+    const optionalMissing = runScript({
+      TEARLEADS_REQUIRE_NATIVE_XCFRAMEWORK: "0",
+    });
+    expect(optionalMissing.exitCode, optionalMissing.stderr.toString()).toBe(0);
+    expect(await Bun.file(outFile).text()).toBe("");
+
+    const requiredMissing = runScript({
+      TEARLEADS_REQUIRE_NATIVE_XCFRAMEWORK: "1",
+    });
+    expect(requiredMissing.exitCode).toBe(1);
+    expect(requiredMissing.stderr.toString()).toContain(
+      "Missing TearleadsNative.xcframework slice",
+    );
+
+    await mkdir(join(xcfDir, "ios-arm64"), { recursive: true });
+    await mkdir(join(xcfDir, "ios-arm64-simulator"), { recursive: true });
+    await Bun.write(join(xcfDir, "ios-arm64/libtearleads_native.a"), "arm64");
+    await Bun.write(
+      join(xcfDir, "ios-arm64-simulator/libtearleads_native.a"),
+      "",
+    );
+
+    const deviceOk = runScript({
+      PLATFORM_NAME: "iphoneos",
+      TEARLEADS_REQUIRE_NATIVE_XCFRAMEWORK: "1",
+    });
+    expect(deviceOk.exitCode, deviceOk.stderr.toString()).toBe(0);
+    const deviceFlags = await Bun.file(outFile).text();
+    expect(deviceFlags).toContain("-force_load");
+    expect(deviceFlags).toContain(
+      `"${join(xcfDir, "ios-arm64/libtearleads_native.a")}"`,
+    );
+    expect(deviceFlags).toContain("_tearleads_native_abi_version");
+
+    const emptySim = runScript({ PLATFORM_NAME: "iphonesimulator" });
+    expect(emptySim.exitCode).toBe(1);
+    expect(emptySim.stderr.toString()).toContain("slice is empty");
+
+    await Bun.write(
+      join(xcfDir, "ios-arm64-simulator/libtearleads_native.a"),
+      "sim",
+    );
+    const simOk = runScript({ PLATFORM_NAME: "iphonesimulator" });
+    expect(simOk.exitCode, simOk.stderr.toString()).toBe(0);
+    expect(await Bun.file(outFile).text()).toContain(
+      `"${join(xcfDir, "ios-arm64-simulator/libtearleads_native.a")}"`,
+    );
+  } finally {
+    await rm(workDir, { recursive: true, force: true });
+  }
+});
+
+test("Android registers TearleadsEngine, configures jniLibs, and keeps JNI bridges in R8", async () => {
+  const [mainActivity, plugin, buildGradle, proguardRules] = await Promise.all([
     read("android/app/src/main/java/com/tearleads/app/MainActivity.java"),
     read(
       "android/app/src/main/java/com/tearleads/app/TearleadsEnginePlugin.kt",
     ),
+    read("android/app/build.gradle"),
+    read("android/app/proguard-rules.pro"),
   ]);
 
   expect(mainActivity).toContain(
     "registerPlugin(TearleadsEnginePlugin.class);",
   );
   expect(plugin).toContain('@CapacitorPlugin(name = "TearleadsEngine")');
+  expect(buildGradle).toContain("abiFilters 'arm64-v8a', 'x86_64'");
+  expect(buildGradle).toContain(
+    "jniLibs.srcDir '../../../core/pkg/mobile/android/jniLibs'",
+  );
+  expect(proguardRules).toContain(
+    "-keep,includedescriptorclasses class com.tearleads.app.TearleadsNativeSqliteBridge",
+  );
+  expect(proguardRules).toContain(
+    "-keep,includedescriptorclasses class com.tearleads.app.TearleadsNativeEngineBridge",
+  );
+  expect(proguardRules).toContain("static <methods>;");
+  expect(proguardRules).toContain("native <methods>;");
 });
 
 test("legacy community SQLite and biometric Capacitor plugins are removed", async () => {
