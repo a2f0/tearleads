@@ -134,11 +134,11 @@ carries, and for a container the key epoch and public key its signed body
 carries. Exactly those fields are omitted. The state keeps every other field:
 a container's parent pin, metadata document, system slot, direct grants,
 principal heads, and `referencedUserDeviceHeads`, and a document's linked
-containers. The parent pin appears
-only in a create or move body and the others only as hashes in the manifest,
-so filling them back would need the predecessor chain; the principal heads,
-which every container manifest names in full, are kept as served state for
-now. No signed bytes change. A
+containers. The parent pin appears only in a create or move body and the others
+only as hashes in the manifest, so filling them back would need the predecessor
+chain; the principal heads and `referencedUserDeviceHeads`, which every
+container manifest names in full, are kept as served state for now. No signed
+bytes change. A
 cited hash without a bundle, a bundle stored under a key other than its own
 `manifestHash`, or a bundle nothing cites is a response-shape failure. The
 client resolves every citation to its own copy of the bundle before any cache

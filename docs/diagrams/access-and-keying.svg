@@ -271,7 +271,7 @@
     <circle cx="26" cy="2053" r="10" class="step"/><text x="26" y="2057" class="stepnum">6</text>
     <text x="46" y="2058">Expand groups via signed group policy (Engineering ∋ Bob).</text>
     <text x="46" y="2078">Read: any path grants read. Write: one write path is enough (Bob via C3),</text>
-    <text x="46" y="2098">and every write wraps to all linked containers' signed ML-KEM public keys.</text>
+    <text x="46" y="2098">but the DEK every write uses is wrapped to all linked containers' ML-KEM keys.</text>
   </g>
 
   <text x="16" y="2138" class="foothead">Legend</text>

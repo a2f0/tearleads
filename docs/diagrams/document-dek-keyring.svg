@@ -127,8 +127,8 @@
   <text x="324" y="648" class="name">Fallback · WrapBackstop</text>
   <text x="324" y="666" class="mono">GET /documents/:id/dek-log</text>
   <text x="324" y="684" class="meta">If a dishonest writer poisons a keyring</text>
-  <text x="324" y="700" class="meta">or bridge, recover via retained wraps,</text>
-  <text x="324" y="716" class="meta">bridges &amp; keyringForEpoch; repair next</text>
+  <text x="324" y="700" class="meta">or bridge, recover via wraps, bridges,</text>
+  <text x="324" y="716" class="meta">&amp; keyringForEpoch; repair next rotate</text>
 
   <text x="16" y="760" class="meta">All updates stay encrypted under their original epoch's DEK; no rotation baseline</text>
   <text x="16" y="776" class="meta">is uploaded. Model-checked in formal/tla/document-sync/DocumentKeyringReachability.tla.</text>

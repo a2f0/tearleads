@@ -42,12 +42,12 @@
   <text x="28" y="96" class="meta">Unwrapped via direct user, group, or parent ML-KEM-1024 wrap.</text>
   <text x="28" y="112" class="meta">Current-epoch reads never depend on historical recovery.</text>
 
-  <text x="16" y="152" class="colhead">HISTORICAL KEK RECOVERY LADDER (EPOCHS 1 .. n - 1)</text>
+  <text x="16" y="156" class="colhead">HISTORICAL KEK RECOVERY LADDER (EPOCHS 1 .. n - 1)</text>
 
-  <path d="M52 124 V166" class="kedge" marker-end="url(#key-arrow)"/>
+  <path d="M52 124 V134" class="kedge" marker-end="url(#key-arrow)"/>
   <rect x="16" y="168" width="568" height="104" rx="4" class="kbox"/>
   <text x="28" y="188" class="name">Tier 1 · Hot path: fixed-width sealed keyring (O(1) decrypt)</text>
-  <text x="28" y="206" class="mono">sealed_keyring · 8 + (n - 1) * 64 + 16 B · rewritten on each rotation</text>
+  <text x="28" y="206" class="mono">sealed_keyring · 8 + (n - 1) * 64 + 16 B · re-sealed per new epoch</text>
   <text x="28" y="226" class="meta">One AES-256-GCM decrypt yields every predecessor K_1 .. K_{n-1}. Each entry is checked</text>
   <text x="28" y="242" class="meta">against its material-committing epoch id and signed manifest lineage; over- or under-length</text>
   <text x="28" y="258" class="meta">blobs fail closed before opening. Rotations re-seal only verified entries.</text>

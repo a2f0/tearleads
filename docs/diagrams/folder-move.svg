@@ -60,6 +60,6 @@
   <rect x="188" y="338" width="156" height="68" rx="4" class="kbox"/>
   <text x="198" y="359" class="name">Sealed keyring</text>
   <text x="198" y="378" class="meta">O(1) history</text>
-  <text x="198" y="395" class="meta">for all epochs</text>
+  <text x="198" y="395" class="meta">for all prior epochs</text>
   <text x="16" y="434" class="meta">Team retains only its old route to epoch 1.</text>
 </svg>
