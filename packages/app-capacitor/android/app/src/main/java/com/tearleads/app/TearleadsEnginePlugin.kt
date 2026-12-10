@@ -62,11 +62,11 @@ class TearleadsEnginePlugin : Plugin() {
                 onWipeSiblingStorage = {
                     val sqlite = sqliteManager
                     if (sqlite != null) {
-                        sqlite.wipeAllStorage()
+                        sqlite.wipeOwnStorage()
                     } else {
                         tearleadsDeleteDirectoryRecursively(sqliteDir)
-                        blobStore.wipeAll()
                     }
+                    blobStore.wipeAll()
                 },
             )
         } else {

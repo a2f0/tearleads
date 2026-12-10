@@ -230,14 +230,19 @@ export class NativeSqliteManager {
     this.lastPersistentFileByConnection.clear();
   }
 
+  /** Closes all native SQLite handles and removes only the SQLite directory. */
+  async wipeOwnStorage(): Promise<void> {
+    this.closeAll();
+    await rm(this.sqliteDir, { force: true, recursive: true });
+  }
+
   /**
    * Device reset hook (`DeviceResetGate` runs before any app database mounts):
    * closes any remaining native SQLite handles, removes the persistent SQLite
    * directory, and wipes native disk blobs.
    */
   async wipeAllStorage(): Promise<void> {
-    this.closeAll();
-    await rm(this.sqliteDir, { force: true, recursive: true });
+    await this.wipeOwnStorage();
     await this.onWipeBlobs?.();
   }
 

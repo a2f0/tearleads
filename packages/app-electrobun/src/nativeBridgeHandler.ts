@@ -34,6 +34,7 @@ import type {
 } from "./nativeSqliteManager";
 
 const MAX_BINARY_REQUEST_BYTES = 4 * 1024 * 1024;
+const MAX_SQLITE_JSON_REQUEST_BYTES = 64 * 1024 * 1024;
 // Matches MAX_ENGINE_WASM_REQUEST_JSON_BYTES in @tearleads/core so full
 // desktop backups and inline engine blob commands fit while bounding memory.
 const MAX_ENGINE_JSON_REQUEST_BYTES = 360 * 1024 * 1024;
@@ -181,7 +182,7 @@ async function handleSqliteRequest(
   }
   let body: object | null;
   try {
-    body = await readJsonObject(req, MAX_BINARY_REQUEST_BYTES);
+    body = await readJsonObject(req, MAX_SQLITE_JSON_REQUEST_BYTES);
   } catch (error) {
     if (error instanceof PayloadTooLargeError) {
       return jsonNoStore({ message: error.message, ok: false }, 413);

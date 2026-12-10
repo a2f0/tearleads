@@ -1,6 +1,14 @@
 import { describe, expect, test } from "bun:test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { NativeSqliteDatabase } from "@tearleads/core/native";
+import {
+  ELECTROBUN_NATIVE_BRIDGE_TOKEN_HEADER,
+  ELECTROBUN_NATIVE_ENGINE_PATH,
+  ELECTROBUN_NATIVE_SQLITE_PATH,
+  ELECTROBUN_NATIVE_STORAGE_WIPE_PATH,
+} from "../nativeBridgeProtocol";
 import {
   createElectrobunNativeHost,
   type ElectrobunNativeHostDeps,
@@ -126,5 +134,70 @@ describe("createElectrobunNativeHost boot policy", () => {
     expect(resolvedPaths).toEqual([expectedWorkspaceLib]);
     expect(host.bridgeConfig.nativeStorage).toBe(true);
     await host.close();
+  });
+
+  test("engine, sqlite, and storage wipe RPCs complete without deadlocking across sibling managers", async () => {
+    const tempUserData = await mkdtemp(
+      join(tmpdir(), "tearleads-native-host-wipe-"),
+    );
+    const host = createElectrobunNativeHost(
+      {
+        ...BASE_OPTIONS,
+        requireNativeStorage: true,
+        userDataDir: tempUserData,
+      },
+      createDeps(),
+    );
+    const post = (path: string, body?: unknown) =>
+      host.handleRequest(
+        new Request(`http://127.0.0.1:3002${path}`, {
+          ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+          headers: {
+            "content-type": "application/json",
+            host: "127.0.0.1:3002",
+            origin: "http://127.0.0.1:3002",
+            [ELECTROBUN_NATIVE_BRIDGE_TOKEN_HEADER]: host.bridgeConfig.token,
+          },
+          method: "POST",
+        }),
+      );
+    const withTimeout = <T>(promise: Promise<T>, label: string): Promise<T> =>
+      Promise.race([
+        promise,
+        new Promise<never>((_, reject) => {
+          setTimeout(() => reject(new Error(`Deadlock in ${label}`)), 1000);
+        }),
+      ]);
+
+    try {
+      const engineWipeRes = await withTimeout(
+        post(ELECTROBUN_NATIVE_ENGINE_PATH, {
+          connectionId: "e1",
+          method: "wipeStorage",
+        }),
+        "engine wipeStorage",
+      );
+      expect(engineWipeRes?.status).toBe(200);
+      expect(await engineWipeRes?.json()).toEqual({ ok: true });
+
+      const sqliteWipeRes = await withTimeout(
+        post(ELECTROBUN_NATIVE_SQLITE_PATH, {
+          connectionId: "s1",
+          method: "wipeStorage",
+        }),
+        "sqlite wipeStorage",
+      );
+      expect(sqliteWipeRes?.status).toBe(200);
+      expect(await sqliteWipeRes?.json()).toEqual({ ok: true });
+
+      const storageWipeRes = await withTimeout(
+        post(ELECTROBUN_NATIVE_STORAGE_WIPE_PATH),
+        "storage wipe",
+      );
+      expect(storageWipeRes?.status).toBe(204);
+    } finally {
+      await host.close();
+      await rm(tempUserData, { force: true, recursive: true });
+    }
   });
 });

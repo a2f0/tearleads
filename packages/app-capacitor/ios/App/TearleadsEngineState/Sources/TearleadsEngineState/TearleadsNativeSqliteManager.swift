@@ -295,11 +295,15 @@ final class TearleadsNativeSqliteManager {
         lastPersistentFileByConnection.removeAll()
     }
 
-    func wipeAllStorage() throws {
+    func wipeOwnStorage() throws {
         closeAll()
         if FileManager.default.fileExists(atPath: sqliteDir.path) {
             try FileManager.default.removeItem(at: sqliteDir)
         }
+    }
+
+    func wipeAllStorage() throws {
+        try wipeOwnStorage()
         try onWipeBlobs?()
     }
 

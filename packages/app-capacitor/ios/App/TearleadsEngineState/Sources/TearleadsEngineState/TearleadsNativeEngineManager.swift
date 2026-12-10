@@ -85,10 +85,6 @@ final class TearleadsNativeEngineManager {
         self.onWipeSiblingStorage = onWipeSiblingStorage
     }
 
-    deinit {
-        closeAll()
-    }
-
     func closeAll() {
         for connectionId in connectionOrder {
             closeConnection(connectionId)
@@ -128,7 +124,7 @@ final class TearleadsNativeEngineManager {
             case "delete":
                 return try handleDelete(connectionId: connectionId)
             case "wipeStorage":
-                return try handleWipeStorage(connectionId: connectionId)
+                return try handleWipeStorage()
             default:
                 return encodeEngineJsonError("Unsupported native engine method: \(method)")
             }
@@ -339,10 +335,10 @@ final class TearleadsNativeEngineManager {
         return "{\"ok\":true}"
     }
 
-    private func handleWipeStorage(connectionId: String) throws -> String {
-        if let active = connections[connectionId], active.target != nil {
+    private func handleWipeStorage() throws -> String {
+        if connections.values.contains(where: { $0.target != nil }) {
             return encodeEngineJsonError(
-                "Cannot wipe storage while this connection holds an open persistent engine."
+                "Cannot wipe storage while any connection holds an open persistent engine."
             )
         }
         try wipeAllStorage()

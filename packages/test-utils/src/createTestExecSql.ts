@@ -109,6 +109,12 @@ export async function initTestSqliteDatabase(
   return withExpectedSqliteWarningsSuppressed(() => initDatabase(options));
 }
 
+/**
+ * Opens an ephemeral in-memory native Rust SQLite database (`@tearleads/core/native`).
+ * Requires the built `libtearleads_native` library (`bun run --filter=@tearleads/core build:native`
+ * or CI `core-wasm`); ChaCha20 encryption-at-rest is covered by persistent native
+ * database tests using `openNativePersistentDatabase`.
+ */
 export async function createTestExecSql(_key: string): Promise<{
   close: () => void;
   execSql: TestExecSql;

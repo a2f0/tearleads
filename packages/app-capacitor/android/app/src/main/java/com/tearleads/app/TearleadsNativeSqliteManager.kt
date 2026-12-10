@@ -163,9 +163,13 @@ internal class TearleadsNativeSqliteManager(
         lastPersistentFileByConnection.clear()
     }
 
-    fun wipeAllStorage() {
+    fun wipeOwnStorage() {
         closeAll()
         tearleadsDeleteDirectoryRecursively(sqliteDir)
+    }
+
+    fun wipeAllStorage() {
+        wipeOwnStorage()
         onWipeBlobs?.invoke()
     }
 

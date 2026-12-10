@@ -45,7 +45,9 @@ export interface CreateRemoteEngineTransportOptions {
   readonly closeChannelOnClose?: boolean | undefined;
 }
 
-const READ_ONLY_METHODS = new Set<string>([
+const READ_ONLY_METHODS: ReadonlySet<EngineClientCommand["method"]> = new Set<
+  EngineClientCommand["method"]
+>([
   "version",
   "listContainers",
   "getContainer",

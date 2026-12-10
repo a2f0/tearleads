@@ -98,7 +98,10 @@ function createNativeStorageManagers(
   });
   engineManager = new NativeEngineManager({
     engineDir: paths.engineDir,
-    onWipeSiblingStorage: () => sqliteManager.wipeAllStorage(),
+    onWipeSiblingStorage: async () => {
+      await sqliteManager.wipeOwnStorage();
+      await blobManager.wipeAll();
+    },
   });
   return { blobManager, engineManager, sqliteManager };
 }

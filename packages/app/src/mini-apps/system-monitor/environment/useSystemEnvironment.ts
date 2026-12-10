@@ -1,6 +1,7 @@
 import { useOptionalTheme } from "@tearleads/windowing";
 import { useMemo } from "react";
 import { useApiVersion } from "../../../providers/api/useApiVersion";
+import { useOptionalEngineHost } from "../../../providers/engine/EngineProvider";
 import { useAppHostConfig } from "../../../providers/host/AppHostConfigProvider";
 import {
   applyHighEntropyHints,
@@ -53,8 +54,28 @@ export const ENVIRONMENT_LABELS = {
   deviceMemory: "Device Memory",
   touch: "Touch",
   storage: "Storage",
+  rustEngine: "Rust Engine",
   userAgent: "User Agent",
 } as const;
+
+function formatRustEngineLabel(
+  engineHost: ReturnType<typeof useOptionalEngineHost>,
+  hasFactory: boolean,
+): string {
+  if (engineHost === null) {
+    return hasFactory ? "Available" : "Unavailable";
+  }
+  switch (engineHost.state.status) {
+    case "ready":
+      return "Ready";
+    case "opening":
+      return "Opening";
+    case "error":
+      return "Error";
+    case "idle":
+      return engineHost.available ? "Available" : "Unavailable";
+  }
+}
 
 /**
  * The Environment tab's contents as an ordered list of rows.
@@ -65,6 +86,7 @@ export const ENVIRONMENT_LABELS = {
  */
 export function useSystemEnvironment(): ReadonlyArray<EnvironmentRow> {
   const hostConfig = useAppHostConfig();
+  const engineHost = useOptionalEngineHost();
   const theme = useOptionalTheme();
   const osColorScheme = useOsColorScheme();
   const reducedMotion = useReducedMotion();
@@ -78,6 +100,10 @@ export function useSystemEnvironment(): ReadonlyArray<EnvironmentRow> {
   const { apiBaseUrl, wsUrl } = hostConfig;
   const activeTheme = theme?.activeTheme.id;
   const { platformVersion } = highEntropyHints;
+  const rustEngineLabel = formatRustEngineLabel(
+    engineHost,
+    hostConfig.createEngineClient !== undefined,
+  );
 
   return useMemo(() => {
     const userAgent = readUserAgent();
@@ -141,6 +167,7 @@ export function useSystemEnvironment(): ReadonlyArray<EnvironmentRow> {
       { label: ENVIRONMENT_LABELS.deviceMemory, value: readDeviceMemory() },
       { label: ENVIRONMENT_LABELS.touch, value: readTouchSupport() },
       { label: ENVIRONMENT_LABELS.storage, value: storage },
+      { label: ENVIRONMENT_LABELS.rustEngine, value: rustEngineLabel },
       ...Object.entries(buildInfo?.packageVersions ?? {}).map(
         ([name, version]) => ({ label: `Package: ${name}`, value: version }),
       ),
@@ -157,6 +184,7 @@ export function useSystemEnvironment(): ReadonlyArray<EnvironmentRow> {
     osColorScheme,
     platformVersion,
     reducedMotion,
+    rustEngineLabel,
     storage,
     viewport,
     wsUrl,

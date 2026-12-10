@@ -68,13 +68,11 @@ final class TearleadsEnginePlugin: CAPPlugin, CAPBridgedPlugin {
                 backend: engineBackend,
                 onWipeSiblingStorage: {
                     if let sqlite = weakSqliteManager {
-                        try sqlite.wipeAllStorage()
-                    } else {
-                        if FileManager.default.fileExists(atPath: sqliteDir.path) {
-                            try FileManager.default.removeItem(at: sqliteDir)
-                        }
-                        try blobStore.wipeAll()
+                        try sqlite.wipeOwnStorage()
+                    } else if FileManager.default.fileExists(atPath: sqliteDir.path) {
+                        try FileManager.default.removeItem(at: sqliteDir)
                     }
+                    try blobStore.wipeAll()
                 }
             )
             weakEngineManager = engineManager

@@ -169,7 +169,7 @@ internal class TearleadsNativeEngineManager(
                     "{\"ok\":true}"
                 }
                 "delete" -> handleDelete(connectionId)
-                "wipeStorage" -> handleWipeStorage(connectionId)
+                "wipeStorage" -> handleWipeStorage()
                 else -> encodeEngineJsonError("Unsupported native engine method: $method")
             }
         } catch (error: Throwable) {
@@ -378,11 +378,10 @@ internal class TearleadsNativeEngineManager(
         return "{\"ok\":true}"
     }
 
-    private fun handleWipeStorage(connectionId: String): String {
-        val active = connections[connectionId]
-        if (active != null && active.target != null) {
+    private fun handleWipeStorage(): String {
+        if (connections.values.any { it.target != null }) {
             return encodeEngineJsonError(
-                "Cannot wipe storage while this connection holds an open persistent engine.",
+                "Cannot wipe storage while any connection holds an open persistent engine.",
             )
         }
         wipeAllStorage()

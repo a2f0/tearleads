@@ -242,7 +242,7 @@ export class NativeEngineManager {
         case "delete":
           return await this.handleDelete(request.connectionId);
         case "wipeStorage":
-          return await this.handleWipeStorage(request.connectionId);
+          return await this.handleWipeStorage();
         default:
           return {
             message: `Unsupported native engine method: ${String(request.method)}`,
@@ -326,7 +326,13 @@ export class NativeEngineManager {
     }
 
     const keyBytes = deriveNativeSqliteKey(params.key);
-    const blobKeyBytes = deriveNativeSqliteKey(params.blobKeyBase64);
+    let blobKeyBytes: Uint8Array;
+    try {
+      blobKeyBytes = deriveNativeSqliteKey(params.blobKeyBase64);
+    } catch (error) {
+      keyBytes.fill(0);
+      throw error;
+    }
     try {
       const dbHash = sha256Hex(params.dbName);
       const dbFile = join(this.engineDir, `${dbHash}.sqlite3`);
@@ -405,16 +411,15 @@ export class NativeEngineManager {
     return { ok: true };
   }
 
-  private async handleWipeStorage(
-    connectionId: string,
-  ): Promise<NativeEngineRpcResponse> {
-    const active = this.connections.get(connectionId);
-    if (active?.target !== null && active !== undefined) {
-      return {
-        message:
-          "Cannot wipe storage while this connection holds an open persistent engine.",
-        ok: false,
-      };
+  private async handleWipeStorage(): Promise<NativeEngineRpcResponse> {
+    for (const active of this.connections.values()) {
+      if (active.target !== null) {
+        return {
+          message:
+            "Cannot wipe storage while any connection holds an open persistent engine.",
+          ok: false,
+        };
+      }
     }
     this.closeAll();
     await rm(this.engineDir, { force: true, recursive: true });
