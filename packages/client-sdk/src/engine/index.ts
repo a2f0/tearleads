@@ -1,17 +1,6 @@
 export type { CreateDirectEngineTransportOptions } from "./directEngineTransport";
 export { createDirectEngineTransport } from "./directEngineTransport";
 export { createEngineClient } from "./engineClient";
-export {
-  canonicalizeSliceKey,
-  createInitialSliceMachineState,
-  type EngineSliceMachineEffect,
-  type EngineSliceMachineEvent,
-  type EngineSliceMachineState,
-  type EngineSliceMachineTransition,
-  initialLoadingSliceView,
-  normalizeInvalidatedSlices,
-  transitionEngineSliceMachine,
-} from "./engineClientMachine";
 export type {
   DirectEngineHost,
   EngineClient,

@@ -2,15 +2,17 @@ import { describe, expect, test } from "bun:test";
 import { openNativeMemoryEngine } from "@tearleads/core/native";
 import {
   canonicalizeSliceKey,
+  createInitialSliceMachineState,
+  normalizeInvalidatedSlices,
+  transitionEngineSliceMachine,
+} from "./engineClientMachine";
+import {
   createDirectEngineTransport,
   createEngineClient,
-  createInitialSliceMachineState,
   type EngineClientCommand,
   type EngineClientCommandResult,
   type EngineSliceSnapshot,
   type EngineTransport,
-  normalizeInvalidatedSlices,
-  transitionEngineSliceMachine,
 } from "./index";
 
 async function waitUntil(
