@@ -163,6 +163,38 @@ export function createElectrobunNativeBlobStore(
   bridge: ElectrobunNativeBridgeClient,
   namespace: string,
 ): BlobStore {
+  async function openByteSource(
+    storageKey: string,
+  ): Promise<BlobByteSource | null> {
+    const stat = parseStatResponse(
+      await bridge.postJson(ELECTROBUN_NATIVE_BLOB_STAT_PATH, {
+        namespace,
+        storageKey,
+      }),
+    );
+    if (!stat.exists) {
+      return null;
+    }
+    const totalByteLength = stat.byteLength;
+    return {
+      byteLength: totalByteLength,
+      async read(offset, byteLength) {
+        assertReadRange(totalByteLength, offset, byteLength);
+        if (byteLength === 0) {
+          return new Uint8Array(0);
+        }
+        const result = await bridge.postJsonForBytes(
+          ELECTROBUN_NATIVE_BLOB_READ_PATH,
+          { byteLength, namespace, offset, storageKey },
+        );
+        if (!result || result.bytes.byteLength !== byteLength) {
+          throw new Error("Native blob store returned an incomplete read.");
+        }
+        return result.bytes;
+      },
+    };
+  }
+
   return {
     async deleteBytes(storageKey, assertCurrent) {
       assertCurrent?.();
@@ -171,41 +203,10 @@ export function createElectrobunNativeBlobStore(
         storageKey,
       });
     },
-    async openByteSource(storageKey) {
-      const stat = parseStatResponse(
-        await bridge.postJson(ELECTROBUN_NATIVE_BLOB_STAT_PATH, {
-          namespace,
-          storageKey,
-        }),
-      );
-      if (!stat.exists) {
-        return null;
-      }
-      const totalByteLength = stat.byteLength;
-      return {
-        byteLength: totalByteLength,
-        async read(offset, byteLength) {
-          assertReadRange(totalByteLength, offset, byteLength);
-          if (byteLength === 0) {
-            return new Uint8Array(0);
-          }
-          const result = await bridge.postJsonForBytes(
-            ELECTROBUN_NATIVE_BLOB_READ_PATH,
-            { byteLength, namespace, offset, storageKey },
-          );
-          if (!result || result.bytes.byteLength !== byteLength) {
-            throw new Error("Native blob store returned an incomplete read.");
-          }
-          return result.bytes;
-        },
-      };
-    },
+    openByteSource,
     async readBytes(storageKey) {
-      const result = await bridge.postJsonForBytes(
-        ELECTROBUN_NATIVE_BLOB_READ_PATH,
-        { namespace, storageKey },
-      );
-      return result ? result.bytes : null;
+      const source = await openByteSource(storageKey);
+      return source ? readAllSourceBytes(source) : null;
     },
     async writeByteSource(storageKey, source, assertCurrent) {
       if (source.byteLength <= SINGLE_SHOT_WRITE_LIMIT) {

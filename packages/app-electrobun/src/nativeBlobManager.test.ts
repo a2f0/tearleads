@@ -2,7 +2,10 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { NativeBlobManager } from "./nativeBlobManager";
+import {
+  MAX_NATIVE_BLOB_READ_BYTES,
+  NativeBlobManager,
+} from "./nativeBlobManager";
 
 const ENCODER = new TextEncoder();
 
@@ -45,6 +48,13 @@ describe("NativeBlobManager", () => {
       totalByteLength: 16,
     });
 
+    await expect(manager.readRange("ns-a", "slot-1", -1, 4)).rejects.toThrow(
+      "non-negative safe integers",
+    );
+    await expect(manager.readRange("ns-a", "slot-1", 10, 10)).rejects.toThrow(
+      "exceeds stored file length",
+    );
+
     await manager.deleteBytes("ns-a", "slot-1");
     expect(await manager.stat("ns-a", "slot-1")).toEqual({
       byteLength: 0,
@@ -73,6 +83,52 @@ describe("NativeBlobManager", () => {
     const dirs = await readdir(blobsDir);
     const files = await readdir(join(blobsDir, dirs[0] ?? ""));
     expect(files.some((name) => name.endsWith(".tmp"))).toBe(false);
+  });
+
+  test("reaps idle abandoned uploads so leaked streams never exhaust capacity", async () => {
+    let clock = 1_000;
+    const expiringManager = new NativeBlobManager(join(rootDir, "expiring"), {
+      now: () => clock,
+      uploadIdleTimeoutMs: 500,
+    });
+    try {
+      const leakedIds: string[] = [];
+      for (let i = 0; i < 16; i += 1) {
+        leakedIds.push(await expiringManager.beginWrite("ns", `slot-${i}`));
+      }
+      await expect(
+        expiringManager.beginWrite("ns", "slot-overflow"),
+      ).rejects.toThrow("Too many concurrent native blob uploads");
+
+      // Advance past the idle timeout: abandoned uploads are reaped and unlinked.
+      clock += 600;
+      const freshId = await expiringManager.beginWrite("ns", "slot-recovered");
+      await expiringManager.appendChunk(freshId, ENCODER.encode("recovered"));
+      await expiringManager.commitWrite(freshId);
+
+      await expect(
+        expiringManager.appendChunk(leakedIds[0] ?? "", ENCODER.encode("late")),
+      ).rejects.toThrow("Unknown or closed native blob upload");
+      expect(
+        (await expiringManager.readRange("ns", "slot-recovered"))?.bytes,
+      ).toEqual(ENCODER.encode("recovered"));
+    } finally {
+      await expiringManager.closeAll();
+    }
+  });
+
+  test("enforces MAX_NATIVE_BLOB_READ_BYTES cap on single reads", async () => {
+    const oversized = new Uint8Array(MAX_NATIVE_BLOB_READ_BYTES + 1);
+    const uploadId = await manager.beginWrite("ns-big", "huge");
+    await manager.appendChunk(uploadId, oversized);
+    await manager.commitWrite(uploadId);
+
+    await expect(manager.readRange("ns-big", "huge")).rejects.toThrow(
+      "use chunked range reads",
+    );
+    const chunk = await manager.readRange("ns-big", "huge", 0, 1024);
+    expect(chunk?.bytes.byteLength).toBe(1024);
+    expect(chunk?.totalByteLength).toBe(MAX_NATIVE_BLOB_READ_BYTES + 1);
   });
 
   test("hashes namespaces and keys to prevent path traversal and supports wipeAll", async () => {

@@ -1,32 +1,172 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { randomBytes } from "node:crypto";
+import { existsSync, writeFileSync } from "node:fs";
 import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { isNativeLibraryAvailable } from "@tearleads/core/native";
+import {
+  isNativeLibraryAvailable,
+  type NativeSqliteDatabase,
+} from "@tearleads/core/native";
 import {
   deriveNativeSqliteKey,
+  type NativeSqliteBackend,
   NativeSqliteManager,
 } from "./nativeSqliteManager";
 
 const hasNativeLibrary = isNativeLibraryAvailable();
 
 describe("deriveNativeSqliteKey", () => {
-  test("preserves canonical 32-byte base64 keyring keys directly", () => {
+  test("preserves canonical 32-byte base64 and 64-char hex keys and rejects non-canonical strings", () => {
     const raw = randomBytes(32);
-    const derived = deriveNativeSqliteKey(raw.toString("base64"));
-    expect(derived).toEqual(new Uint8Array(raw));
-  });
-
-  test("preserves 64-char hex keys and deterministically hashes passphrases", () => {
-    const raw = randomBytes(32);
+    expect(deriveNativeSqliteKey(raw.toString("base64"))).toEqual(
+      new Uint8Array(raw),
+    );
     expect(deriveNativeSqliteKey(raw.toString("hex"))).toEqual(
       new Uint8Array(raw),
     );
-    const first = deriveNativeSqliteKey("passphrase-key");
-    const second = deriveNativeSqliteKey("passphrase-key");
-    expect(first.byteLength).toBe(32);
-    expect(first).toEqual(second);
+    expect(() => deriveNativeSqliteKey("weak-passphrase")).toThrow(
+      "32-byte base64 or 64-character hex",
+    );
+    expect(() => deriveNativeSqliteKey("")).toThrow(
+      "32-byte base64 or 64-character hex",
+    );
+  });
+});
+
+describe("NativeSqliteManager (dylib-free injected backend)", () => {
+  let rootDir = "";
+  let openedPaths: string[] = [];
+  let closedCount = 0;
+  let blobsWiped = 0;
+  let manager: NativeSqliteManager;
+
+  beforeEach(async () => {
+    rootDir = await mkdtemp(join(tmpdir(), "tearleads-electrobun-mock-sql-"));
+    openedPaths = [];
+    closedCount = 0;
+    blobsWiped = 0;
+
+    const makeMockDb = (): NativeSqliteDatabase => ({
+      close() {
+        closedCount += 1;
+      },
+      exec(options) {
+        return {
+          rows:
+            options.rowMode === "array"
+              ? [[options.sql]]
+              : [{ sql: options.sql }],
+        };
+      },
+    });
+    const backend: NativeSqliteBackend = {
+      openMemory: makeMockDb,
+      openPersistent(databaseFile, key) {
+        expect(key.byteLength).toBe(32);
+        openedPaths.push(databaseFile);
+        writeFileSync(databaseFile, "stub-db");
+        return makeMockDb();
+      },
+    };
+    manager = new NativeSqliteManager({
+      backend,
+      onWipeBlobs: async () => {
+        blobsWiped += 1;
+      },
+      sqliteDir: join(rootDir, "native-sqlite"),
+    });
+  });
+
+  afterEach(async () => {
+    manager.closeAll();
+    await rm(rootDir, { force: true, recursive: true });
+  });
+
+  test("handles all RPC methods, rejects non-chacha20/weak keys, and evicts stale handles", async () => {
+    const validKey = randomBytes(32).toString("base64");
+
+    expect(
+      await manager.handleRequest({ connectionId: "c1", method: "ping" }),
+    ).toEqual({ message: "pong", ok: true });
+    expect(
+      await manager.handleRequest({
+        connectionId: "c1",
+        method: "exec",
+        params: { sql: "SELECT 1" },
+      }),
+    ).toEqual({ message: "Database has not been initialized.", ok: false });
+
+    const badCipher = await manager.handleRequest({
+      connectionId: "c1",
+      method: "init",
+      params: {
+        cipher: "sqlcipher",
+        dbName: "db-a",
+        key: validKey,
+        persistence: "opfs-sahpool",
+      },
+    });
+    expect(badCipher.ok).toBe(false);
+
+    const weakKey = await manager.handleRequest({
+      connectionId: "c1",
+      method: "init",
+      params: {
+        cipher: "chacha20",
+        dbName: "db-a",
+        key: "not-canonical",
+        persistence: "opfs-sahpool",
+      },
+    });
+    expect(weakKey.ok).toBe(false);
+
+    expect(
+      await manager.handleRequest({
+        connectionId: "c1",
+        method: "init",
+        params: {
+          cipher: "chacha20",
+          dbName: "db-a",
+          key: validKey,
+          persistence: "opfs-sahpool",
+        },
+      }),
+    ).toEqual({ ok: true });
+    expect(
+      await manager.handleRequest({
+        connectionId: "c1",
+        method: "exec",
+        params: { rowMode: "array", sql: "SELECT 1" },
+      }),
+    ).toEqual({ ok: true, rows: [["SELECT 1"]] });
+
+    // Reopen from a second connection closes the first.
+    expect(
+      await manager.handleRequest({
+        connectionId: "c2",
+        method: "init",
+        params: {
+          cipher: "chacha20",
+          dbName: "db-a",
+          key: validKey,
+          persistence: "opfs-sahpool",
+        },
+      }),
+    ).toEqual({ ok: true });
+    expect(closedCount).toBe(1);
+
+    // wipeStorage refuses active persistent connection, while wipeAllStorage clears all.
+    const refusedWipe = await manager.handleRequest({
+      connectionId: "c2",
+      method: "wipeStorage",
+    });
+    expect(refusedWipe.ok).toBe(false);
+
+    await manager.wipeAllStorage();
+    expect(closedCount).toBe(2);
+    expect(blobsWiped).toBe(1);
+    expect(existsSync(openedPaths[0] ?? "")).toBe(false);
   });
 });
 
@@ -51,10 +191,6 @@ describe.if(hasNativeLibrary)(
     test("persists encrypted rows across close/reopen and fails closed on wrong key", async () => {
       const key = randomBytes(32).toString("base64");
       const wrongKey = randomBytes(32).toString("base64");
-
-      expect(
-        await manager.handleRequest({ connectionId: "conn-1", method: "ping" }),
-      ).toEqual({ message: "pong", ok: true });
 
       expect(
         await manager.handleRequest({
@@ -127,112 +263,17 @@ describe.if(hasNativeLibrary)(
         await manager.handleRequest({
           connectionId: "conn-3",
           method: "exec",
-          params: {
-            rowMode: "object",
-            sql: "SELECT id, val FROM items",
-          },
+          params: { rowMode: "object", sql: "SELECT id, val FROM items" },
         }),
       ).toEqual({ ok: true, rows: [{ id: "item-1", val: "hello-native" }] });
-    });
-
-    test("releases stale handle on same-process reload or bfcache reopen", async () => {
-      const key = randomBytes(32).toString("base64");
-      expect(
-        await manager.handleRequest({
-          connectionId: "old-page",
-          method: "init",
-          params: {
-            cipher: "chacha20",
-            dbName: "reload-test",
-            key,
-            persistence: "opfs-sahpool",
-          },
-        }),
-      ).toEqual({ ok: true });
 
       expect(
         await manager.handleRequest({
-          connectionId: "new-page",
-          method: "init",
-          params: {
-            cipher: "chacha20",
-            dbName: "reload-test",
-            key,
-            persistence: "opfs-sahpool",
-          },
+          connectionId: "conn-3",
+          method: "delete",
         }),
       ).toEqual({ ok: true });
-
-      const staleExec = await manager.handleRequest({
-        connectionId: "old-page",
-        method: "exec",
-        params: { sql: "SELECT 1" },
-      });
-      expect(staleExec).toEqual({
-        message: "Database has not been initialized.",
-        ok: false,
-      });
-
-      const freshExec = await manager.handleRequest({
-        connectionId: "new-page",
-        method: "exec",
-        params: { rowMode: "array", sql: "SELECT 42" },
-      });
-      expect(freshExec).toEqual({ ok: true, rows: [[42]] });
-    });
-
-    test("deletes database files and enforces wipeStorage guard + blob wipe callback", async () => {
-      let blobsWiped = 0;
-      const managerWithWipe = new NativeSqliteManager({
-        onWipeBlobs: async () => {
-          blobsWiped += 1;
-        },
-        sqliteDir: join(rootDir, "wipe-sqlite"),
-      });
-      const key = randomBytes(32).toString("base64");
-
-      try {
-        await managerWithWipe.handleRequest({
-          connectionId: "conn-1",
-          method: "init",
-          params: {
-            cipher: "chacha20",
-            dbName: "to-delete",
-            key,
-            persistence: "opfs-sahpool",
-          },
-        });
-        await managerWithWipe.handleRequest({
-          connectionId: "conn-1",
-          method: "exec",
-          params: { sql: "CREATE TABLE t (x INTEGER)" },
-        });
-
-        const rejectedWipe = await managerWithWipe.handleRequest({
-          connectionId: "conn-1",
-          method: "wipeStorage",
-        });
-        expect(rejectedWipe.ok).toBe(false);
-
-        expect(
-          await managerWithWipe.handleRequest({
-            connectionId: "conn-1",
-            method: "delete",
-          }),
-        ).toEqual({ ok: true });
-        const remaining = await readdir(join(rootDir, "wipe-sqlite"));
-        expect(remaining).toEqual([]);
-
-        expect(
-          await managerWithWipe.handleRequest({
-            connectionId: "conn-2",
-            method: "wipeStorage",
-          }),
-        ).toEqual({ ok: true });
-        expect(blobsWiped).toBe(1);
-      } finally {
-        managerWithWipe.closeAll();
-      }
+      expect(await readdir(join(rootDir, "native-sqlite"))).toEqual([]);
     });
   },
 );

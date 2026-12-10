@@ -54,7 +54,7 @@ export const nonApiNetworkSourceFiles: ReadonlyMap<string, string> = new Map([
   ],
   [
     `${packageSourcePath.appElectrobun}/renderer/nativeBridgeClient.ts`,
-    "posts authenticated native SQLite, disk blob, and OS keychain RPCs to the local Bun host bridge",
+    "posts authenticated native SQLite and disk blob RPCs to the local Bun host bridge",
   ],
   [
     `${packageSourcePath.appWeb}/worker/missingAssetWorker.ts`,

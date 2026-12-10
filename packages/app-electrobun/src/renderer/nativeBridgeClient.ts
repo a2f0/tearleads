@@ -1,8 +1,8 @@
 import {
   ELECTROBUN_BLOB_TOTAL_LENGTH_HEADER,
-  ELECTROBUN_NATIVE_BLOB_WIPE_PATH,
-  ELECTROBUN_NATIVE_BRIDGE_META_NAME,
+  ELECTROBUN_NATIVE_BRIDGE_GLOBAL_KEY,
   ELECTROBUN_NATIVE_BRIDGE_TOKEN_HEADER,
+  ELECTROBUN_NATIVE_STORAGE_WIPE_PATH,
   type ElectrobunNativeBridgeConfig,
   parseNativeBridgeConfig,
 } from "../nativeBridgeProtocol";
@@ -29,7 +29,7 @@ export interface ElectrobunNativeBridgeClient {
     payload: unknown,
   ): Promise<ElectrobunNativeBridgeBinaryResponse | null>;
   postJsonNoContent(path: string, payload: unknown): Promise<void>;
-  wipeBlobs(): Promise<void>;
+  wipeStorage(): Promise<void>;
 }
 
 type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
@@ -46,19 +46,19 @@ async function readErrorDetail(response: Response): Promise<string> {
   return `${response.status} ${response.statusText}`.trim();
 }
 
+/**
+ * Reads the per-launch bridge config injected into the WebView by Electrobun's
+ * native `BrowserWindow` preload script (never served over HTTP).
+ */
 export function readElectrobunNativeBridgeConfig(
-  doc: Partial<Pick<Document, "querySelector">> | null = typeof document !==
-  "undefined"
-    ? document
-    : null,
+  scope: object | null = globalThis,
 ): ElectrobunNativeBridgeConfig | null {
-  if (!doc || typeof doc.querySelector !== "function") {
+  if (!scope) {
     return null;
   }
-  const meta = doc.querySelector(
-    `meta[name="${ELECTROBUN_NATIVE_BRIDGE_META_NAME}"]`,
+  return parseNativeBridgeConfig(
+    Reflect.get(scope, ELECTROBUN_NATIVE_BRIDGE_GLOBAL_KEY),
   );
-  return parseNativeBridgeConfig(meta?.getAttribute("content"));
 }
 
 export function createElectrobunNativeBridgeClient(
@@ -157,8 +157,8 @@ export function createElectrobunNativeBridgeClient(
         );
       }
     },
-    wipeBlobs() {
-      return postEmpty(ELECTROBUN_NATIVE_BLOB_WIPE_PATH);
+    wipeStorage() {
+      return postEmpty(ELECTROBUN_NATIVE_STORAGE_WIPE_PATH);
     },
   };
 }

@@ -5,10 +5,7 @@ import { serve } from "bun";
 import Electrobun, { BrowserWindow, Utils } from "electrobun/bun";
 import pdfjsPackage from "pdfjs-dist/package.json" with { type: "json" };
 import { configureMainProcessDiagnostics } from "../diagnostics/mainProcess";
-import {
-  type ElectrobunNativeBridgeConfig,
-  injectNativeBridgeConfigIntoHtml,
-} from "../nativeBridgeProtocol";
+import { verifyLocalAppHostHeader } from "../nativeBridgeAuth";
 import { createRendererBuildConfig } from "../rendererEnvironment";
 import { planSaveFileRequest } from "../saveFileHandler";
 import { planTelemetryConsentRequest } from "../telemetryConsentHandler";
@@ -18,6 +15,7 @@ import { createElectrobunNativeHost } from "./nativeHost";
 import { resolvePdfAssetPath } from "./pdfAssetPaths";
 
 const packageDirEnvName = "TEARLEADS_ELECTROBUN_PACKAGE_DIR";
+const prebuiltWasmEnvName = "TEARLEADS_CORE_USE_PREBUILT_WASM";
 const pdfAssetPrefix = `/pdfjs/${pdfjsPackage.version}/`;
 const isDev = process.env.NODE_ENV !== "production";
 // Keep the origin stable across launches: OPFS and localStorage are scoped
@@ -26,6 +24,10 @@ const appServerHost = "127.0.0.1";
 const appServerPort = 3002;
 const allowedBridgeHost = `${appServerHost}:${appServerPort}`;
 const allowedBridgeOrigin = `http://${allowedBridgeHost}`;
+const requireNativeStorage =
+  typeof TEARLEADS_ELECTROBUN_NATIVE_STORAGE_REQUIRED === "boolean"
+    ? TEARLEADS_ELECTROBUN_NATIVE_STORAGE_REQUIRED
+    : !process.env[prebuiltWasmEnvName];
 // The user's anonymous-telemetry choice as the renderer last reported it (see
 // ../telemetryConsentBridge); nothing is reported until it says yes.
 let telemetryEnabled = false;
@@ -38,6 +40,7 @@ const nativeHost = createElectrobunNativeHost({
   allowedHost: allowedBridgeHost,
   allowedOrigin: allowedBridgeOrigin,
   packageDir: process.env[packageDirEnvName],
+  requireNativeStorage,
   userDataDir: Utils.paths.userData,
 });
 process.once("beforeExit", () => {
@@ -194,27 +197,16 @@ function getPackagedViewAssetPath(viewDir: string, pathname: string) {
   }
 }
 
-function createHtmlResponse(html: string): Response {
-  return new Response(html, {
-    headers: {
-      "Cache-Control": "no-store",
-      "Content-Type": "text/html; charset=utf-8",
-    },
-  });
-}
-
-async function createPackagedServerConfig(
-  bridgeConfig: ElectrobunNativeBridgeConfig,
-) {
+function createPackagedServerConfig() {
   const viewDir = fileURLToPath(new URL("../views/mainview/", import.meta.url));
   const indexPath = resolve(viewDir, "index.html");
-  const indexHtml = injectNativeBridgeConfigIntoHtml(
-    await Bun.file(indexPath).text(),
-    bridgeConfig,
-  );
 
   return {
     async fetch(req: Request) {
+      if (!verifyLocalAppHostHeader(req, allowedBridgeHost)) {
+        return new Response("Forbidden", { status: 403 });
+      }
+
       const bridgeResponse = await handleBridgeRequest(req);
       if (bridgeResponse) {
         return bridgeResponse;
@@ -233,9 +225,6 @@ async function createPackagedServerConfig(
       }
 
       const responsePath = fileExists ? assetPath : indexPath;
-      if (responsePath === indexPath) {
-        return createHtmlResponse(indexHtml);
-      }
       const responseFile = Bun.file(responsePath);
 
       return new Response(responseFile, {
@@ -247,9 +236,7 @@ async function createPackagedServerConfig(
   };
 }
 
-async function createDevServerConfig(
-  bridgeConfig: ElectrobunNativeBridgeConfig,
-) {
+async function createDevServerConfig() {
   // Build the desktop renderer directly in dev. Reusing app-web's entrypoint
   // also reuses app-web's service-worker assumptions, which can affect the
   // desktop shell when stale :3000 browser state exists.
@@ -296,13 +283,13 @@ async function createDevServerConfig(
   if (!indexOutput) {
     throw new Error("Missing built index.html response");
   }
-  const indexHtml = injectNativeBridgeConfigIntoHtml(
-    await indexOutput.text(),
-    bridgeConfig,
-  );
 
   return {
     async fetch(req: Request) {
+      if (!verifyLocalAppHostHeader(req, allowedBridgeHost)) {
+        return new Response("Forbidden", { status: 403 });
+      }
+
       const bridgeResponse = await handleBridgeRequest(req);
       if (bridgeResponse) {
         return bridgeResponse;
@@ -334,14 +321,7 @@ async function createDevServerConfig(
         });
       }
 
-      if (pathname === "/" || pathname === "/index.html") {
-        return createHtmlResponse(indexHtml);
-      }
-
-      const webOutput = webOutputs.get(pathname);
-      if (!webOutput) {
-        return createHtmlResponse(indexHtml);
-      }
+      const webOutput = webOutputs.get(pathname) ?? indexOutput;
       return new Response(webOutput, {
         headers: { "Content-Type": webOutput.type },
       });
@@ -352,9 +332,7 @@ async function createDevServerConfig(
 const appServer = serve({
   hostname: appServerHost,
   port: appServerPort,
-  ...(isDev
-    ? await createDevServerConfig(nativeHost.bridgeConfig)
-    : await createPackagedServerConfig(nativeHost.bridgeConfig)),
+  ...(isDev ? await createDevServerConfig() : createPackagedServerConfig()),
   ...(isDev
     ? {
         development: {
@@ -370,14 +348,15 @@ console.log(`Electrobun app server running at ${appServer.url}`);
 installApplicationMenu(TEARLEADS_ELECTROBUN_APP_NAME);
 
 const mainWindow = new BrowserWindow({
-  title: TEARLEADS_ELECTROBUN_APP_NAME,
-  url: appServer.url.href,
   frame: {
+    height: 800,
+    width: 1200,
     x: 0,
     y: 0,
-    width: 1200,
-    height: 800,
   },
+  preload: nativeHost.preloadScript,
+  title: TEARLEADS_ELECTROBUN_APP_NAME,
+  url: appServer.url.href,
 });
 
 // Electrobun 2 emits `new-window-open-<webviewId>` on the default-exported

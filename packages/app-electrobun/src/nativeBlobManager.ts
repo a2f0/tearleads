@@ -11,6 +11,8 @@ import {
 import { join } from "node:path";
 
 const MAX_ACTIVE_UPLOADS = 16;
+export const MAX_NATIVE_BLOB_READ_BYTES = 16 * 1024 * 1024;
+const DEFAULT_UPLOAD_IDLE_TIMEOUT_MS = 5 * 60 * 1000;
 const IS_WINDOWS = process.platform === "win32";
 const OPEN_NOFOLLOW_FLAG = IS_WINDOWS ? 0 : fsConstants.O_NOFOLLOW;
 
@@ -18,7 +20,13 @@ interface ActiveBlobUpload {
   readonly dirPath: string;
   readonly filePath: string;
   readonly handle: FileHandle;
+  lastActivityMs: number;
   readonly tmpPath: string;
+}
+
+export interface NativeBlobManagerOptions {
+  readonly now?: (() => number) | undefined;
+  readonly uploadIdleTimeoutMs?: number | undefined;
 }
 
 export interface NativeBlobReadResult {
@@ -87,6 +95,26 @@ function resolveBlobLocation(
   return { dirPath, filePath };
 }
 
+function assertOptionalRangeParams(
+  offset: number | undefined,
+  byteLength: number | undefined,
+): void {
+  if (offset !== undefined && (!Number.isSafeInteger(offset) || offset < 0)) {
+    throw new Error("Blob read range must use non-negative safe integers.");
+  }
+  if (
+    byteLength !== undefined &&
+    (!Number.isSafeInteger(byteLength) || byteLength < 0)
+  ) {
+    throw new Error("Blob read range must use non-negative safe integers.");
+  }
+  if (byteLength !== undefined && byteLength > MAX_NATIVE_BLOB_READ_BYTES) {
+    throw new Error(
+      `Blob read range exceeds ${MAX_NATIVE_BLOB_READ_BYTES} bytes; use chunked range reads.`,
+    );
+  }
+}
+
 function assertRangeBounds(
   totalByteLength: number,
   offset: number,
@@ -103,14 +131,24 @@ function assertRangeBounds(
   if (offset + byteLength > totalByteLength) {
     throw new Error("Blob read range exceeds stored file length.");
   }
+  if (byteLength > MAX_NATIVE_BLOB_READ_BYTES) {
+    throw new Error(
+      `Blob read range exceeds ${MAX_NATIVE_BLOB_READ_BYTES} bytes; use chunked range reads.`,
+    );
+  }
 }
 
 export class NativeBlobManager {
   private readonly blobsDir: string;
+  private readonly now: () => number;
+  private readonly uploadIdleTimeoutMs: number;
   private readonly uploads = new Map<string, ActiveBlobUpload>();
 
-  constructor(blobsDir: string) {
+  constructor(blobsDir: string, options: NativeBlobManagerOptions = {}) {
     this.blobsDir = blobsDir;
+    this.now = options.now ?? Date.now;
+    this.uploadIdleTimeoutMs =
+      options.uploadIdleTimeoutMs ?? DEFAULT_UPLOAD_IDLE_TIMEOUT_MS;
   }
 
   async stat(
@@ -151,6 +189,7 @@ export class NativeBlobManager {
       namespace,
       storageKey,
     );
+    assertOptionalRangeParams(offset, byteLength);
     let handle: FileHandle | undefined;
     try {
       handle = await open(filePath, fsConstants.O_RDONLY | OPEN_NOFOLLOW_FLAG);
@@ -206,6 +245,7 @@ export class NativeBlobManager {
   }
 
   async beginWrite(namespace: string, storageKey: string): Promise<string> {
+    await this.reapExpiredUploads();
     if (this.uploads.size >= MAX_ACTIVE_UPLOADS) {
       throw new Error("Too many concurrent native blob uploads.");
     }
@@ -223,15 +263,23 @@ export class NativeBlobManager {
       fsConstants.O_EXCL |
       OPEN_NOFOLLOW_FLAG;
     const handle = await open(tmpPath, flags, 0o600);
-    this.uploads.set(uploadId, { dirPath, filePath, handle, tmpPath });
+    this.uploads.set(uploadId, {
+      dirPath,
+      filePath,
+      handle,
+      lastActivityMs: this.now(),
+      tmpPath,
+    });
     return uploadId;
   }
 
   async appendChunk(uploadId: string, chunk: Uint8Array): Promise<void> {
+    await this.reapExpiredUploads();
     const upload = this.uploads.get(uploadId);
     if (!upload) {
       throw new Error("Unknown or closed native blob upload.");
     }
+    upload.lastActivityMs = this.now();
     let written = 0;
     while (written < chunk.byteLength) {
       const { bytesWritten } = await upload.handle.write(
@@ -247,6 +295,7 @@ export class NativeBlobManager {
   }
 
   async commitWrite(uploadId: string): Promise<void> {
+    await this.reapExpiredUploads();
     const upload = this.uploads.get(uploadId);
     if (!upload) {
       throw new Error("Unknown or closed native blob upload.");
@@ -292,5 +341,16 @@ export class NativeBlobManager {
   async wipeAll(): Promise<void> {
     await this.closeAll();
     await rm(this.blobsDir, { force: true, recursive: true });
+  }
+
+  private async reapExpiredUploads(): Promise<void> {
+    const cutoff = this.now() - this.uploadIdleTimeoutMs;
+    const expiredIds: string[] = [];
+    for (const [uploadId, upload] of this.uploads.entries()) {
+      if (upload.lastActivityMs <= cutoff) {
+        expiredIds.push(uploadId);
+      }
+    }
+    await Promise.all(expiredIds.map((uploadId) => this.abortWrite(uploadId)));
   }
 }

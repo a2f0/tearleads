@@ -6,6 +6,11 @@ import type {
   SqlRowValue,
 } from "@tearleads/client-sdk/sqlite";
 import { ELECTROBUN_NATIVE_SQLITE_PATH } from "../nativeBridgeProtocol";
+import {
+  type ActiveNativeSqliteClientSlot,
+  type NativeSqliteRuntimeState,
+  transitionNativeSqliteRuntimeState,
+} from "./electrobunNativeSqliteRuntimeState";
 import type { ElectrobunNativeBridgeClient } from "./nativeBridgeClient";
 
 function isSqlRowValue(value: unknown): value is SqlRowValue {
@@ -71,47 +76,33 @@ function parseRows(
     : rows.map(parseSqlObjectRow);
 }
 
-function createNativeSqliteClient(
+function createNativeSqliteClientSlot(
   bridge: ElectrobunNativeBridgeClient,
-  connectionId: string,
-): {
-  readonly client: SQLiteWorkerClient;
-  readonly closeBestEffort: (keepalive: boolean) => Promise<void>;
-} {
-  let destroyed = false;
+): ActiveNativeSqliteClientSlot {
+  const id: string = crypto.randomUUID();
+  let status: "open" | "destroyed" = "open";
 
   async function callBridge(
     method: string,
     params?: unknown,
     keepalive?: boolean,
   ): Promise<object> {
-    if (destroyed) {
+    if (status === "destroyed") {
       throw new Error("Database worker client has been destroyed.");
     }
     const raw = await bridge.postJson(
       ELECTROBUN_NATIVE_SQLITE_PATH,
-      { connectionId, method, ...(params !== undefined ? { params } : {}) },
+      {
+        connectionId: id,
+        method,
+        ...(params !== undefined ? { params } : {}),
+      },
       keepalive ? { keepalive: true } : undefined,
     );
     return assertOkResponse(raw);
   }
 
   const client: SQLiteWorkerClient = {
-    async ping() {
-      await callBridge("ping");
-      return { message: "pong", ok: true };
-    },
-    async init(options) {
-      await callBridge("init", options);
-      return { ok: true };
-    },
-    async exec(options) {
-      const response = await callBridge("exec", options);
-      return {
-        ok: true,
-        rows: parseRows(response, options.rowMode ?? "object"),
-      };
-    },
     async close() {
       await callBridge("close");
       return { ok: true };
@@ -127,12 +118,27 @@ function createNativeSqliteClient(
       await callBridge("delete");
       return { ok: true };
     },
+    destroy() {
+      status = "destroyed";
+    },
+    async exec(options) {
+      const response = await callBridge("exec", options);
+      return {
+        ok: true,
+        rows: parseRows(response, options.rowMode ?? "object"),
+      };
+    },
+    async init(options) {
+      await callBridge("init", options);
+      return { ok: true };
+    },
+    async ping() {
+      await callBridge("ping");
+      return { message: "pong", ok: true };
+    },
     async wipeStorage() {
       await callBridge("wipeStorage");
       return { ok: true };
-    },
-    destroy() {
-      destroyed = true;
     },
   };
 
@@ -142,13 +148,14 @@ function createNativeSqliteClient(
       try {
         await bridge.postJson(
           ELECTROBUN_NATIVE_SQLITE_PATH,
-          { connectionId, method: "close" },
+          { connectionId: id, method: "close" },
           keepalive ? { keepalive: true } : undefined,
         );
       } catch {
         // Best-effort teardown during unmount or pagehide.
       }
     },
+    id,
   };
 }
 
@@ -159,58 +166,74 @@ function createNativeSqliteClient(
 export function createElectrobunNativeSQLiteRuntime(
   bridge: ElectrobunNativeBridgeClient,
 ): SQLiteRuntime {
-  let id: string = crypto.randomUUID();
-  let active = createNativeSqliteClient(bridge, id);
-  let tornDown = false;
+  let state: NativeSqliteRuntimeState = {
+    active: createNativeSqliteClientSlot(bridge),
+    status: "active",
+  };
+
+  function retireSlot(
+    slot: ActiveNativeSqliteClientSlot,
+    keepalive: boolean,
+  ): void {
+    slot.client.destroy();
+    void slot.closeBestEffort(keepalive);
+  }
 
   return {
-    get id() {
-      return id;
-    },
     get client() {
-      return active.client;
-    },
-    destroy() {
-      if (tornDown) {
-        return;
-      }
-      tornDown = true;
-      const closing = active;
-      closing.client.destroy();
-      void closing.closeBestEffort(false);
+      return state.status === "active" ? state.active.client : state.lastClient;
     },
     async deleteData() {
-      if (tornDown) {
+      const { effect, nextState } = transitionNativeSqliteRuntimeState(state, {
+        type: "delete",
+      });
+      state = nextState;
+      if (effect.type !== "deleteAndRetire") {
         return;
       }
-      tornDown = true;
-      const deleting = active;
       try {
-        await deleting.client.delete();
+        await effect.slot.client.delete();
       } catch {
         // Best-effort wipe on logout, matching createDatabaseRuntime.
       } finally {
-        deleting.client.destroy();
+        effect.slot.client.destroy();
+      }
+    },
+    destroy() {
+      const { effect, nextState } = transitionNativeSqliteRuntimeState(state, {
+        keepalive: false,
+        type: "close",
+      });
+      state = nextState;
+      if (effect.type === "retire") {
+        retireSlot(effect.slot, effect.keepalive);
+      }
+    },
+    get id() {
+      return state.status === "active" ? state.active.id : state.lastId;
+    },
+    renewClient() {
+      if (state.status !== "active") {
+        return;
+      }
+      const { effect, nextState } = transitionNativeSqliteRuntimeState(state, {
+        next: createNativeSqliteClientSlot(bridge),
+        type: "renew",
+      });
+      state = nextState;
+      if (effect.type === "retire") {
+        retireSlot(effect.slot, effect.keepalive);
       }
     },
     terminateNow() {
-      if (tornDown) {
-        return;
+      const { effect, nextState } = transitionNativeSqliteRuntimeState(state, {
+        keepalive: true,
+        type: "close",
+      });
+      state = nextState;
+      if (effect.type === "retire") {
+        retireSlot(effect.slot, effect.keepalive);
       }
-      tornDown = true;
-      const closing = active;
-      closing.client.destroy();
-      void closing.closeBestEffort(true);
-    },
-    renewClient() {
-      if (tornDown) {
-        return;
-      }
-      const previous = active;
-      id = crypto.randomUUID();
-      active = createNativeSqliteClient(bridge, id);
-      previous.client.destroy();
-      void previous.closeBestEffort(false);
     },
   };
 }

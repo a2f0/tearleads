@@ -1,4 +1,5 @@
-export const ELECTROBUN_NATIVE_BRIDGE_META_NAME = "tearleads-electrobun-bridge";
+export const ELECTROBUN_NATIVE_BRIDGE_GLOBAL_KEY =
+  "__TEARLEADS_ELECTROBUN_BRIDGE__";
 export const ELECTROBUN_NATIVE_BRIDGE_TOKEN_HEADER =
   "x-electrobun-bridge-token";
 export const ELECTROBUN_NATIVE_BRIDGE_PREFIX = "/__electrobun/native/";
@@ -20,9 +21,8 @@ export const ELECTROBUN_NATIVE_BLOB_WRITE_ABORT_PATH =
   "/__electrobun/native/blobs/write-abort";
 export const ELECTROBUN_NATIVE_BLOB_DELETE_PATH =
   "/__electrobun/native/blobs/delete";
-export const ELECTROBUN_NATIVE_BLOB_WIPE_PATH =
-  "/__electrobun/native/blobs/wipe";
-export const ELECTROBUN_NATIVE_KEYCHAIN_PATH = "/__electrobun/native/keychain";
+export const ELECTROBUN_NATIVE_STORAGE_WIPE_PATH =
+  "/__electrobun/native/storage/wipe";
 
 export const ELECTROBUN_BLOB_NAMESPACE_HEADER = "x-electrobun-blob-namespace";
 export const ELECTROBUN_BLOB_KEY_HEADER = "x-electrobun-blob-key";
@@ -30,67 +30,67 @@ export const ELECTROBUN_BLOB_UPLOAD_ID_HEADER = "x-electrobun-blob-upload-id";
 export const ELECTROBUN_BLOB_TOTAL_LENGTH_HEADER =
   "x-electrobun-blob-total-length";
 
+const BRIDGE_TOKEN_PATTERN = /^[0-9a-f]{64}$/u;
+const ALLOWED_ORIGIN_PATTERN = /^http:\/\/127\.0\.0\.1:\d+$/u;
+
 export interface ElectrobunNativeBridgeConfig {
-  readonly nativeKeychain: boolean;
   readonly nativeStorage: boolean;
   readonly token: string;
 }
 
-function escapeHtmlAttribute(value: string): string {
-  return value
-    .replaceAll("&", "&amp;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;");
-}
-
-function serializeNativeBridgeConfigMeta(
+/**
+ * Generates an Electrobun `BrowserWindow` preload script that installs the
+ * per-launch bridge config directly inside the app's WebView before page
+ * modules execute, gated to `allowedOrigin` and never served over HTTP.
+ */
+export function createNativeBridgePreloadScript(
   config: ElectrobunNativeBridgeConfig,
+  allowedOrigin: string,
 ): string {
-  const payload = escapeHtmlAttribute(JSON.stringify(config));
-  return `<meta name="${ELECTROBUN_NATIVE_BRIDGE_META_NAME}" content="${payload}" />`;
-}
-
-export function injectNativeBridgeConfigIntoHtml(
-  html: string,
-  config: ElectrobunNativeBridgeConfig,
-): string {
-  const metaTag = serializeNativeBridgeConfigMeta(config);
-  const headCloseIndex = html.search(/<\/head>/iu);
-  if (headCloseIndex === -1) {
-    return `${metaTag}\n${html}`;
+  if (!BRIDGE_TOKEN_PATTERN.test(config.token)) {
+    throw new Error("Native bridge token must be a 64-character hex string.");
   }
-  return `${html.slice(0, headCloseIndex)}  ${metaTag}\n  ${html.slice(headCloseIndex)}`;
+  if (!ALLOWED_ORIGIN_PATTERN.test(allowedOrigin)) {
+    throw new Error(`Invalid native bridge origin: ${allowedOrigin}`);
+  }
+  const serializedConfig = JSON.stringify({
+    nativeStorage: config.nativeStorage,
+    token: config.token,
+  });
+  const serializedOrigin = JSON.stringify(allowedOrigin);
+  const serializedKey = JSON.stringify(ELECTROBUN_NATIVE_BRIDGE_GLOBAL_KEY);
+  return `(() => {
+  if (typeof globalThis.location !== "object" || globalThis.location === null || globalThis.location.origin !== ${serializedOrigin}) {
+    return;
+  }
+  if (Object.prototype.hasOwnProperty.call(globalThis, ${serializedKey})) {
+    return;
+  }
+  Object.defineProperty(globalThis, ${serializedKey}, {
+    configurable: false,
+    enumerable: false,
+    value: Object.freeze(${serializedConfig}),
+    writable: false,
+  });
+})();`;
 }
 
 export function parseNativeBridgeConfig(
-  raw: string | null | undefined,
+  value: unknown,
 ): ElectrobunNativeBridgeConfig | null {
-  if (!raw) {
+  if (typeof value !== "object" || value === null) {
     return null;
   }
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    return null;
-  }
-  if (typeof parsed !== "object" || parsed === null) {
-    return null;
-  }
-  const token = Reflect.get(parsed, "token");
-  const nativeStorage = Reflect.get(parsed, "nativeStorage");
-  const nativeKeychain = Reflect.get(parsed, "nativeKeychain");
+  const token = Reflect.get(value, "token");
+  const nativeStorage = Reflect.get(value, "nativeStorage");
   if (
     typeof token !== "string" ||
-    token.length === 0 ||
-    typeof nativeStorage !== "boolean" ||
-    typeof nativeKeychain !== "boolean"
+    !BRIDGE_TOKEN_PATTERN.test(token) ||
+    typeof nativeStorage !== "boolean"
   ) {
     return null;
   }
   return {
-    nativeKeychain,
     nativeStorage,
     token,
   };

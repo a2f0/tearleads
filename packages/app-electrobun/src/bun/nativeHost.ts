@@ -10,8 +10,10 @@ import {
 import { NativeBlobManager } from "../nativeBlobManager";
 import { createNativeBridgeToken } from "../nativeBridgeAuth";
 import { createNativeBridgeHandler } from "../nativeBridgeHandler";
-import type { ElectrobunNativeBridgeConfig } from "../nativeBridgeProtocol";
-import { NativeKeychainManager } from "../nativeKeychainManager";
+import {
+  createNativeBridgePreloadScript,
+  type ElectrobunNativeBridgeConfig,
+} from "../nativeBridgeProtocol";
 import { NativeSqliteManager } from "../nativeSqliteManager";
 
 export interface ElectrobunNativeHost {
@@ -19,6 +21,7 @@ export interface ElectrobunNativeHost {
   readonly close: () => Promise<void>;
   readonly closeSync: () => void;
   readonly handleRequest: (req: Request) => Promise<Response | null>;
+  readonly preloadScript: string;
 }
 
 function configureNativeLibraryPath(packageDir: string | undefined): void {
@@ -38,54 +41,58 @@ function configureNativeLibraryPath(packageDir: string | undefined): void {
   }
 }
 
-function verifyNativeSqliteLoads(): boolean {
+function verifyNativeSqliteLoads(): void {
   if (!isNativeLibraryAvailable()) {
-    return false;
-  }
-  try {
-    const probe = openNativeMemoryDatabase();
-    probe.close();
-    return true;
-  } catch (error) {
-    console.warn(
-      "electrobun: native Rust library failed startup probe; falling back to SQLite worker",
-      error,
+    throw new Error(
+      `Native Tearleads Rust library not found at ${resolveNativeLibraryPath()}.`,
     );
-    return false;
   }
+  const probe = openNativeMemoryDatabase();
+  probe.close();
 }
 
 export function createElectrobunNativeHost(options: {
   readonly allowedHost: string;
   readonly allowedOrigin: string;
   readonly packageDir: string | undefined;
+  readonly requireNativeStorage: boolean;
   readonly userDataDir: string;
 }): ElectrobunNativeHost {
   configureNativeLibraryPath(options.packageDir);
 
+  const sqliteDir = join(options.userDataDir, "native-sqlite");
+  const blobsDir = join(options.userDataDir, "native-blobs");
+  const hasExistingNativeStore = existsSync(sqliteDir) || existsSync(blobsDir);
+  const mustUseNativeStorage =
+    options.requireNativeStorage || hasExistingNativeStore;
+
+  let nativeStorage = false;
+  if (mustUseNativeStorage) {
+    // Fail closed rather than silently booting into a separate OPFS copy.
+    verifyNativeSqliteLoads();
+    nativeStorage = true;
+  } else if (isNativeLibraryAvailable()) {
+    verifyNativeSqliteLoads();
+    nativeStorage = true;
+  }
+
   const token = createNativeBridgeToken();
-  const nativeStorage = verifyNativeSqliteLoads();
-  const blobManager = nativeStorage
-    ? new NativeBlobManager(join(options.userDataDir, "native-blobs"))
-    : null;
+  const blobManager = nativeStorage ? new NativeBlobManager(blobsDir) : null;
   const sqliteManager = nativeStorage
     ? new NativeSqliteManager({
         onWipeBlobs: () => blobManager?.wipeAll() ?? Promise.resolve(),
-        sqliteDir: join(options.userDataDir, "native-sqlite"),
+        sqliteDir,
       })
     : null;
-  const candidateKeychainManager = nativeStorage
-    ? new NativeKeychainManager()
-    : null;
-  const nativeKeychain = candidateKeychainManager?.probeAvailable() ?? false;
-  const keychainManager = nativeKeychain ? candidateKeychainManager : null;
 
   const bridgeConfig: ElectrobunNativeBridgeConfig = {
-    nativeKeychain,
     nativeStorage,
     token,
   };
-
+  const preloadScript = createNativeBridgePreloadScript(
+    bridgeConfig,
+    options.allowedOrigin,
+  );
   const handleRequest = createNativeBridgeHandler({
     authPolicy: {
       allowedHost: options.allowedHost,
@@ -93,7 +100,6 @@ export function createElectrobunNativeHost(options: {
       token,
     },
     blobManager,
-    keychainManager,
     sqliteManager,
   });
 
@@ -107,5 +113,6 @@ export function createElectrobunNativeHost(options: {
       sqliteManager?.closeAll();
     },
     handleRequest,
+    preloadScript,
   };
 }

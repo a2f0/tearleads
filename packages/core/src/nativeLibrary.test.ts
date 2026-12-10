@@ -1,26 +1,6 @@
-import { afterEach, describe, expect, test } from "bun:test";
-import {
-  isNativeLibraryAvailable,
-  NATIVE_LIBRARY_PATH_ENV,
-  nativeLibraryFileName,
-  resolveNativeLibraryPath,
-  setNativeLibraryPath,
-} from "./nativeLibrary";
-
-const originalEnvValue = process.env[NATIVE_LIBRARY_PATH_ENV];
-
-afterEach(() => {
-  try {
-    setNativeLibraryPath(null);
-  } catch {
-    // Another test in the same Bun worker may have already loaded the native library.
-  }
-  if (originalEnvValue === undefined) {
-    delete process.env[NATIVE_LIBRARY_PATH_ENV];
-  } else {
-    process.env[NATIVE_LIBRARY_PATH_ENV] = originalEnvValue;
-  }
-});
+import { describe, expect, test } from "bun:test";
+import { fileURLToPath } from "node:url";
+import { nativeLibraryFileName } from "./nativeLibrary";
 
 describe("nativeLibrary resolution", () => {
   test("returns the platform-specific native library file name", () => {
@@ -33,37 +13,55 @@ describe("nativeLibrary resolution", () => {
     expect(nativeLibraryFileName()).toBe(expected);
   });
 
-  test("prefers explicit override, then env var, then default pkg/native path", () => {
-    const defaultPath = resolveNativeLibraryPath();
-    expect(defaultPath.endsWith(`pkg/native/${nativeLibraryFileName()}`)).toBe(
-      true,
+  test("resolves explicit override, env var, and default path in an isolated process", async () => {
+    const modulePath = fileURLToPath(
+      new URL("./nativeLibrary.ts", import.meta.url),
     );
-
-    process.env[NATIVE_LIBRARY_PATH_ENV] = "/tmp/env-libtearleads_native.dylib";
-    expect(resolveNativeLibraryPath()).toBe(
-      "/tmp/env-libtearleads_native.dylib",
+    const child = Bun.spawn(
+      [
+        process.execPath,
+        "-e",
+        `
+        const mod = await import(${JSON.stringify(modulePath)});
+        delete process.env[mod.NATIVE_LIBRARY_PATH_ENV];
+        const expectedSuffix = "pkg/native/" + mod.nativeLibraryFileName();
+        const defaultPath = mod.resolveNativeLibraryPath();
+        if (!defaultPath.endsWith(expectedSuffix)) {
+          console.error("bad default path:", defaultPath);
+          process.exit(1);
+        }
+        process.env[mod.NATIVE_LIBRARY_PATH_ENV] = "/tmp/nonexistent-env-tearleads.dylib";
+        if (mod.resolveNativeLibraryPath() !== "/tmp/nonexistent-env-tearleads.dylib") {
+          console.error("env override failed:", mod.resolveNativeLibraryPath());
+          process.exit(2);
+        }
+        if (mod.isNativeLibraryAvailable() !== false) {
+          console.error("expected unavailable for nonexistent env path");
+          process.exit(3);
+        }
+        mod.setNativeLibraryPath("/tmp/nonexistent-explicit-tearleads.dylib");
+        if (mod.resolveNativeLibraryPath() !== "/tmp/nonexistent-explicit-tearleads.dylib") {
+          console.error("explicit override failed:", mod.resolveNativeLibraryPath());
+          process.exit(4);
+        }
+        if (mod.isNativeLibraryAvailable() !== false) {
+          console.error("expected unavailable for nonexistent explicit path");
+          process.exit(5);
+        }
+        mod.setNativeLibraryPath(null);
+        if (mod.resolveNativeLibraryPath() !== "/tmp/nonexistent-env-tearleads.dylib") {
+          console.error("clearing override did not fall back to env:", mod.resolveNativeLibraryPath());
+          process.exit(6);
+        }
+        `,
+      ],
+      { stderr: "pipe", stdout: "pipe" },
     );
-
-    // If another test already loaded the library in this Bun process, calling
-    // setNativeLibraryPath with a different path intentionally refuses to swap it.
-    let canOverride = true;
-    try {
-      setNativeLibraryPath("/tmp/explicit-libtearleads_native.dylib");
-    } catch {
-      canOverride = false;
-    }
-
-    if (canOverride) {
-      expect(resolveNativeLibraryPath()).toBe(
-        "/tmp/explicit-libtearleads_native.dylib",
-      );
-      expect(isNativeLibraryAvailable()).toBe(false);
-      setNativeLibraryPath(null);
-      expect(resolveNativeLibraryPath()).toBe(
-        "/tmp/env-libtearleads_native.dylib",
-      );
-    } else {
-      expect(isNativeLibraryAvailable()).toBe(true);
-    }
+    const [stderr, exitCode] = await Promise.all([
+      new Response(child.stderr).text(),
+      child.exited,
+    ]);
+    expect(stderr).toBe("");
+    expect(exitCode).toBe(0);
   });
 });

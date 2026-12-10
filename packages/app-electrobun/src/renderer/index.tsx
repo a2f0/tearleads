@@ -14,7 +14,6 @@ import { createRoot } from "react-dom/client";
 import { configureElectrobunSentry } from "../diagnostics/sentry";
 import { createElectrobunFileSaver } from "./electrobunFileSaver";
 import { createElectrobunNativeBlobStore } from "./electrobunNativeBlobStore";
-import { createElectrobunNativePasswordKeychain } from "./electrobunNativePasswordKeychain";
 import { createElectrobunNativeSQLiteRuntime } from "./electrobunNativeSqliteRuntime";
 import { shareTelemetryConsentWithMainProcess } from "./mainProcessTelemetryConsent";
 import {
@@ -42,9 +41,6 @@ const nativeBridgeClient = bridgeConfig
   : null;
 const useNativeStorage = Boolean(
   bridgeConfig?.nativeStorage && nativeBridgeClient,
-);
-const useNativeKeychain = Boolean(
-  bridgeConfig?.nativeKeychain && nativeBridgeClient,
 );
 
 const elem = document.getElementById("root");
@@ -98,7 +94,7 @@ renderApp(createRoot(elem), {
     createFileSaver: createElectrobunFileSaver,
     ...(useNativeStorage && nativeBridgeClient
       ? {
-          clearNativeCache: () => nativeBridgeClient.wipeBlobs(),
+          clearNativeCache: () => nativeBridgeClient.wipeStorage(),
           createBackingBlobStore: (namespace: string) =>
             createElectrobunNativeBlobStore(nativeBridgeClient, namespace),
           createSQLiteRuntime: () =>
@@ -107,12 +103,6 @@ renderApp(createRoot(elem), {
       : {
           createSQLiteRuntime: createFallbackWorkerSQLiteRuntime,
         }),
-    ...(useNativeKeychain && nativeBridgeClient
-      ? {
-          createPasswordKeychain: () =>
-            createElectrobunNativePasswordKeychain(nativeBridgeClient),
-        }
-      : {}),
     probeApiNetworkFailures: true,
     profile: APP_HOST_PROFILES.app,
     // Electrobun is also a single WKWebView backed by one dedicated worker.

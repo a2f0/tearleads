@@ -1,38 +1,23 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { randomBytes } from "node:crypto";
+import { existsSync } from "node:fs";
 import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createLazyEncryptedBlobStore } from "@tearleads/client-sdk";
-import {
-  isNativeLibraryAvailable,
-  type NativeKeychainBackend,
-} from "@tearleads/core/native";
+import { isNativeLibraryAvailable } from "@tearleads/core/native";
 import { NativeBlobManager } from "./nativeBlobManager";
 import { createNativeBridgeToken } from "./nativeBridgeAuth";
 import { createNativeBridgeHandler } from "./nativeBridgeHandler";
 import { ELECTROBUN_NATIVE_SQLITE_PATH } from "./nativeBridgeProtocol";
-import { NativeKeychainManager } from "./nativeKeychainManager";
 import { NativeSqliteManager } from "./nativeSqliteManager";
 import { createElectrobunNativeBlobStore } from "./renderer/electrobunNativeBlobStore";
-import { createElectrobunNativePasswordKeychain } from "./renderer/electrobunNativePasswordKeychain";
 import { createElectrobunNativeSQLiteRuntime } from "./renderer/electrobunNativeSqliteRuntime";
 import { createElectrobunNativeBridgeClient } from "./renderer/nativeBridgeClient";
 
 const hasNativeLibrary = isNativeLibraryAvailable();
 const ENCODER = new TextEncoder();
 const DECODER = new TextDecoder();
-
-function createMemoryKeychain(): NativeKeychainBackend {
-  const map = new Map<string, string>();
-  return {
-    delete: (s, a) => map.delete(`${s}\0${a}`),
-    get: (s, a) => map.get(`${s}\0${a}`) ?? null,
-    set: (s, a, v) => {
-      map.set(`${s}\0${a}`, v);
-    },
-  };
-}
 
 describe.if(hasNativeLibrary)("Electrobun native bridge end-to-end", () => {
   let rootDir = "";
@@ -49,9 +34,6 @@ describe.if(hasNativeLibrary)("Electrobun native bridge end-to-end", () => {
       onWipeBlobs: () => blobManager.wipeAll(),
       sqliteDir: join(rootDir, "native-sqlite"),
     });
-    const keychainManager = new NativeKeychainManager({
-      backend: createMemoryKeychain(),
-    });
     handler = createNativeBridgeHandler({
       authPolicy: {
         allowedHost: "127.0.0.1:3002",
@@ -59,7 +41,6 @@ describe.if(hasNativeLibrary)("Electrobun native bridge end-to-end", () => {
         token,
       },
       blobManager,
-      keychainManager,
       sqliteManager,
     });
 
@@ -89,7 +70,7 @@ describe.if(hasNativeLibrary)("Electrobun native bridge end-to-end", () => {
     await rm(rootDir, { force: true, recursive: true });
   });
 
-  test("drives native SQLite runtime, encrypted disk blobs, and OS keychain over the authenticated bridge", async () => {
+  test("drives native SQLite runtime, encrypted disk blobs, and device-reset wipe end-to-end", async () => {
     const runtime = createElectrobunNativeSQLiteRuntime(bridgeClient);
     const dbKey = randomBytes(32).toString("base64");
 
@@ -154,7 +135,7 @@ describe.if(hasNativeLibrary)("Electrobun native bridge end-to-end", () => {
       ENCODER.encode("top-secret desktop attachment"),
     );
 
-    // Streaming write (> 4 MiB) + ranged read roundtrip.
+    // Streaming write (> 4 MiB) + chunked read roundtrip.
     const largeBytes = new Uint8Array(4 * 1024 * 1024 + 512);
     for (let i = 0; i < largeBytes.byteLength; i += 1) {
       largeBytes[i] = i % 251;
@@ -172,17 +153,11 @@ describe.if(hasNativeLibrary)("Electrobun native bridge end-to-end", () => {
       largeBytes.slice(4 * 1024 * 1024),
     );
 
-    // Native OS keychain save + pick.
-    const keychain = createElectrobunNativePasswordKeychain(bridgeClient);
-    expect(
-      await keychain.save({
-        account: "desktop-user",
-        passphrase: "correct horse battery staple",
-      }),
-    ).toBe("saved");
-    expect(await keychain.pick()).toBe("correct horse battery staple");
-
-    await runtime.deleteData();
+    // Full storage wipe removes BOTH native SQLite and native blobs.
+    await bridgeClient.wipeStorage();
+    expect(existsSync(join(rootDir, "native-sqlite"))).toBe(false);
+    expect(existsSync(join(rootDir, "native-blobs"))).toBe(false);
+    runtime.destroy();
   });
 
   test("rejects unauthenticated requests at the bridge handler", async () => {

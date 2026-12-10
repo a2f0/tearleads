@@ -29,9 +29,21 @@ function tokensEqualConstantTime(provided: string, expected: string): boolean {
 }
 
 /**
- * Enforces method, Host, Origin, and per-launch token checks on every local
- * native bridge request so unrelated local processes or DNS-rebinding pages
- * cannot drive main-process SQLite, disk blob, or OS keychain operations.
+ * Rejects DNS-rebinding requests whose `Host` header does not match the local
+ * Electrobun app server (`127.0.0.1:<port>`).
+ */
+export function verifyLocalAppHostHeader(
+  req: Request,
+  allowedHost: string,
+): boolean {
+  return req.headers.get("host") === allowedHost;
+}
+
+/**
+ * Enforces method, Host, Origin, and per-launch WebView preload token checks on
+ * every local native bridge request. Because the token is injected exclusively
+ * via Electrobun's native `BrowserWindow` preload (never served over HTTP),
+ * unrelated local processes and cross-origin pages cannot invoke the bridge.
  */
 export function verifyNativeBridgeRequest(
   req: Request,
@@ -45,8 +57,7 @@ export function verifyNativeBridgeRequest(
     };
   }
 
-  const host = req.headers.get("host");
-  if (host !== policy.allowedHost) {
+  if (!verifyLocalAppHostHeader(req, policy.allowedHost)) {
     return {
       message: "Invalid bridge host",
       ok: false,

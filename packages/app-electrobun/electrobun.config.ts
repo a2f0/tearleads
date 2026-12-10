@@ -7,8 +7,10 @@ import {
 
 const {
   ELECTROBUN_RELEASE_TIER: releaseTier,
+  TEARLEADS_CORE_USE_PREBUILT_WASM: prebuiltWasmOnly,
   [sourceMapDirEnvName]: sourceMapDir,
 } = process.env;
+const requireNativeStorage = !prebuiltWasmOnly;
 
 const appName =
   process.platform === "darwin" && releaseTier === "staging"
@@ -62,6 +64,8 @@ export default {
       define: {
         ...createMainProcessSentryDefine(process.env),
         TEARLEADS_ELECTROBUN_APP_NAME: JSON.stringify(appName),
+        TEARLEADS_ELECTROBUN_NATIVE_STORAGE_REQUIRED:
+          JSON.stringify(requireNativeStorage),
       },
       ...(sourceMapDir ? { sourcemap: "external" as const } : {}),
     },

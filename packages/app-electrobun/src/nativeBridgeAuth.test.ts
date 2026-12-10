@@ -1,13 +1,18 @@
 import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import vm from "node:vm";
 import {
   createNativeBridgeToken,
   type NativeBridgeAuthPolicy,
+  verifyLocalAppHostHeader,
   verifyNativeBridgeRequest,
 } from "./nativeBridgeAuth";
 import {
+  createNativeBridgePreloadScript,
+  ELECTROBUN_NATIVE_BRIDGE_GLOBAL_KEY,
   ELECTROBUN_NATIVE_BRIDGE_TOKEN_HEADER,
   ELECTROBUN_NATIVE_SQLITE_PATH,
-  injectNativeBridgeConfigIntoHtml,
   parseNativeBridgeConfig,
 } from "./nativeBridgeProtocol";
 
@@ -85,6 +90,12 @@ describe("verifyNativeBridgeRequest", () => {
       ok: false,
       status: 403,
     });
+    expect(
+      verifyLocalAppHostHeader(
+        makeBridgeRequest({ host: "evil.example:3002", method: "GET" }),
+        BASE_POLICY.allowedHost,
+      ),
+    ).toBe(false);
   });
 
   test("rejects missing or cross-origin Origin header with 403", () => {
@@ -145,42 +156,62 @@ describe("verifyNativeBridgeRequest", () => {
   });
 });
 
-describe("nativeBridgeProtocol meta serialization", () => {
-  test("injects an HTML-escaped meta tag into head and round-trips config", () => {
+describe("nativeBridgeProtocol preload injection", () => {
+  test("installs frozen config only on the allowed loopback origin", () => {
     const config = {
-      nativeKeychain: true,
       nativeStorage: true,
       token: createNativeBridgeToken(),
     };
-    const html = "<html><head><title>App</title></head><body></body></html>";
-    const injected = injectNativeBridgeConfigIntoHtml(html, config);
-    expect(injected).not.toContain("<script");
-    const match = /content="([^"]+)"/u.exec(injected);
-    expect(match?.[1]).toBeDefined();
-    const unescaped = (match?.[1] ?? "")
-      .replaceAll("&quot;", '"')
-      .replaceAll("&lt;", "<")
-      .replaceAll("&gt;", ">")
-      .replaceAll("&amp;", "&");
-    expect(parseNativeBridgeConfig(unescaped)).toEqual(config);
+    const script = createNativeBridgePreloadScript(
+      config,
+      "http://127.0.0.1:3002",
+    );
+
+    const trustedContext = vm.createContext({
+      location: { origin: "http://127.0.0.1:3002" },
+    });
+    vm.runInContext(script, trustedContext);
+    const installed = Reflect.get(
+      trustedContext,
+      ELECTROBUN_NATIVE_BRIDGE_GLOBAL_KEY,
+    );
+    expect(parseNativeBridgeConfig(installed)).toEqual(config);
+    expect(Object.isFrozen(installed)).toBe(true);
+
+    const foreignContext = vm.createContext({
+      location: { origin: "https://evil.example" },
+    });
+    vm.runInContext(script, foreignContext);
+    expect(
+      Reflect.get(foreignContext, ELECTROBUN_NATIVE_BRIDGE_GLOBAL_KEY),
+    ).toBeUndefined();
   });
 
-  test("rejects malformed or incomplete bridge config payloads", () => {
+  test("never embeds any bridge token in served renderer index.html", () => {
+    const html = readFileSync(
+      resolve(import.meta.dirname, "renderer/index.html"),
+      "utf8",
+    );
+    expect(html).not.toContain(ELECTROBUN_NATIVE_BRIDGE_GLOBAL_KEY);
+    expect(html).not.toContain(ELECTROBUN_NATIVE_BRIDGE_TOKEN_HEADER);
+  });
+
+  test("rejects malformed bridge tokens and origins", () => {
+    expect(() =>
+      createNativeBridgePreloadScript(
+        { nativeStorage: true, token: "not-hex" },
+        "http://127.0.0.1:3002",
+      ),
+    ).toThrow();
+    expect(() =>
+      createNativeBridgePreloadScript(
+        { nativeStorage: true, token: createNativeBridgeToken() },
+        "https://evil.example",
+      ),
+    ).toThrow();
     expect(parseNativeBridgeConfig(null)).toBeNull();
-    expect(parseNativeBridgeConfig("not-json")).toBeNull();
     expect(
-      parseNativeBridgeConfig(
-        JSON.stringify({
-          nativeKeychain: false,
-          nativeStorage: true,
-          token: "",
-        }),
-      ),
-    ).toBeNull();
-    expect(
-      parseNativeBridgeConfig(
-        JSON.stringify({ nativeStorage: "yes", token: "abc" }),
-      ),
+      parseNativeBridgeConfig({ nativeStorage: true, token: "short" }),
     ).toBeNull();
   });
 });

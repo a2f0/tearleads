@@ -63,17 +63,10 @@ export async function verifyMacosDmg(
       "MacOS/launcher",
       "Resources/version.json",
       "Resources/app/bun/index.js",
+      "Resources/app/pkg/native/libtearleads_native.dylib",
       "Resources/app/views/mainview/index.html",
       "Resources/app/views/mainview/worker.js",
       "Resources/app/views/mainview/sqlite3.wasm",
-      ...(existsSync(
-        join(
-          archivedApp,
-          "Contents/Resources/app/pkg/native/libtearleads_native.dylib",
-        ),
-      )
-        ? ["Resources/app/pkg/native/libtearleads_native.dylib"]
-        : []),
     ])
       assert.deepEqual(
         readFileSync(join(app, "Contents", file)),

@@ -11,17 +11,15 @@ import {
   ELECTROBUN_NATIVE_BLOB_DELETE_PATH,
   ELECTROBUN_NATIVE_BLOB_READ_PATH,
   ELECTROBUN_NATIVE_BLOB_STAT_PATH,
-  ELECTROBUN_NATIVE_BLOB_WIPE_PATH,
   ELECTROBUN_NATIVE_BLOB_WRITE_ABORT_PATH,
   ELECTROBUN_NATIVE_BLOB_WRITE_BEGIN_PATH,
   ELECTROBUN_NATIVE_BLOB_WRITE_CHUNK_PATH,
   ELECTROBUN_NATIVE_BLOB_WRITE_COMMIT_PATH,
   ELECTROBUN_NATIVE_BLOB_WRITE_PATH,
   ELECTROBUN_NATIVE_BRIDGE_PREFIX,
-  ELECTROBUN_NATIVE_KEYCHAIN_PATH,
   ELECTROBUN_NATIVE_SQLITE_PATH,
+  ELECTROBUN_NATIVE_STORAGE_WIPE_PATH,
 } from "./nativeBridgeProtocol";
-import type { NativeKeychainManager } from "./nativeKeychainManager";
 import type {
   NativeSqliteManager,
   NativeSqliteRpcRequest,
@@ -30,7 +28,6 @@ import type {
 export interface NativeBridgeHandlerDependencies {
   readonly authPolicy: NativeBridgeAuthPolicy;
   readonly blobManager: NativeBlobManager | null;
-  readonly keychainManager: NativeKeychainManager | null;
   readonly sqliteManager: NativeSqliteManager | null;
 }
 
@@ -154,6 +151,21 @@ async function handleSqliteRequest(
   }
   const result = await sqliteManager.handleRequest(rpcRequest);
   return jsonNoStore(result, 200);
+}
+
+async function handleStorageWipe(
+  sqliteManager: NativeSqliteManager | null,
+  blobManager: NativeBlobManager | null,
+): Promise<Response> {
+  if (!sqliteManager && !blobManager) {
+    return textNoStore("Native storage backend is unavailable.", 503);
+  }
+  if (sqliteManager) {
+    await sqliteManager.wipeAllStorage();
+  } else {
+    await blobManager?.wipeAll();
+  }
+  return emptyNoStore(204);
 }
 
 async function handleBlobStatOrDelete(
@@ -288,58 +300,11 @@ async function handleBlobRequest(
       case ELECTROBUN_NATIVE_BLOB_WRITE_COMMIT_PATH:
       case ELECTROBUN_NATIVE_BLOB_WRITE_ABORT_PATH:
         return await handleBlobStreamingWrite(pathname, req, blobManager);
-      case ELECTROBUN_NATIVE_BLOB_WIPE_PATH:
-        await blobManager.wipeAll();
-        return emptyNoStore(204);
       default:
         return textNoStore("Not found", 404);
     }
   } catch (error) {
     return textNoStore(errorMessage(error), 400);
-  }
-}
-
-async function handleKeychainRequest(
-  req: Request,
-  keychainManager: NativeKeychainManager | null,
-): Promise<Response> {
-  if (!keychainManager) {
-    return jsonNoStore(
-      { message: "Native OS keychain is unavailable.", ok: false },
-      503,
-    );
-  }
-  const body = await readJsonObject(req);
-  if (!body) {
-    return jsonNoStore(
-      { message: "Invalid keychain payload.", ok: false },
-      400,
-    );
-  }
-  const op = readStringField(body, "op");
-  try {
-    if (op === "save-recovery") {
-      const account = readStringField(body, "account");
-      const passphrase = readStringField(body, "passphrase");
-      if (!account || !passphrase) {
-        return jsonNoStore(
-          { message: "Missing recovery account or passphrase.", ok: false },
-          400,
-        );
-      }
-      const result = keychainManager.saveRecovery({ account, passphrase });
-      return jsonNoStore({ ok: true, outcome: result.outcome }, 200);
-    }
-    if (op === "pick-recovery") {
-      const result = keychainManager.pickRecovery();
-      return jsonNoStore({ ok: true, passphrase: result.passphrase }, 200);
-    }
-    return jsonNoStore(
-      { message: "Unsupported native keychain operation.", ok: false },
-      400,
-    );
-  } catch (error) {
-    return jsonNoStore({ message: errorMessage(error), ok: false }, 500);
   }
 }
 
@@ -360,8 +325,8 @@ export function createNativeBridgeHandler(
     if (pathname === ELECTROBUN_NATIVE_SQLITE_PATH) {
       return handleSqliteRequest(req, deps.sqliteManager);
     }
-    if (pathname === ELECTROBUN_NATIVE_KEYCHAIN_PATH) {
-      return handleKeychainRequest(req, deps.keychainManager);
+    if (pathname === ELECTROBUN_NATIVE_STORAGE_WIPE_PATH) {
+      return handleStorageWipe(deps.sqliteManager, deps.blobManager);
     }
     return handleBlobRequest(pathname, req, deps.blobManager);
   };

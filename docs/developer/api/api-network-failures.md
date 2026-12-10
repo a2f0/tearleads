@@ -139,7 +139,7 @@ the API, with its reason:
   ([`packages/diagnostics`](../../../packages/diagnostics/));
 - the Capacitor scanner reading a captured photo from a local file URL;
 - the Electrobun download, telemetry-consent, and authenticated native
-  SQLite/blob/keychain bridges to its local Bun host
+  SQLite/blob bridges to its local Bun host
   ([`nativeBridgeClient.ts`](../../../packages/app-electrobun/src/renderer/nativeBridgeClient.ts)),
   and that host's own request handlers;
 - app-web's Worker script, which answers requests that match no static asset;

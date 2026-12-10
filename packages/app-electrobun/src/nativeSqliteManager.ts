@@ -12,7 +12,6 @@ import {
 } from "@tearleads/core/native";
 
 const DATABASE_NOT_INITIALIZED_MESSAGE = "Database has not been initialized.";
-const NATIVE_SQLITE_KEY_DOMAIN = "tearleads-native-sqlite-key-v1\0";
 const SQLITE_KEY_BYTES = 32;
 const HEX_KEY_PATTERN = /^[0-9a-fA-F]{64}$/u;
 
@@ -71,9 +70,9 @@ function errorMessage(error: unknown): string {
 }
 
 /**
- * Turns a caller's SQLite cipher key string (typically the keyring's 32-byte
- * base64 `sqliteKey`) into the exact 32-byte key expected by
- * `openNativePersistentDatabase`.
+ * Decodes a canonical 32-byte base64 (local keyring `sqliteKey`) or 64-char
+ * hex key for `openNativePersistentDatabase`. Non-canonical passphrases are
+ * rejected rather than silently weakened with an unsalted hash.
  */
 export function deriveNativeSqliteKey(rawKey: string): Uint8Array {
   const base64Bytes = Buffer.from(rawKey, "base64");
@@ -86,11 +85,8 @@ export function deriveNativeSqliteKey(rawKey: string): Uint8Array {
   if (HEX_KEY_PATTERN.test(rawKey)) {
     return new Uint8Array(Buffer.from(rawKey, "hex"));
   }
-  return new Uint8Array(
-    createHash("sha256")
-      .update(NATIVE_SQLITE_KEY_DOMAIN, "utf8")
-      .update(rawKey, "utf8")
-      .digest(),
+  throw new Error(
+    "Persistent native SQLite key must be a 32-byte base64 or 64-character hex key.",
   );
 }
 
@@ -202,6 +198,13 @@ async function unlinkIfPresent(filePath: string): Promise<void> {
   }
 }
 
+/**
+ * Manages native `SQLite3MultipleCiphers` handles in the Electrobun Bun main
+ * process. Statements execute synchronously via native C FFI (single-bundle
+ * Electrobun main-process packaging precludes spawning an extra Bun worker
+ * entrypoint; full background sync/FTS work moves onto Rust's native worker
+ * thread pool when engine commands replace raw SQL).
+ */
 export class NativeSqliteManager {
   private readonly backend: NativeSqliteBackend;
   private readonly connections = new Map<string, ActiveConnection>();
@@ -222,6 +225,17 @@ export class NativeSqliteManager {
     for (const connectionId of [...this.connections.keys()]) {
       this.closeConnection(connectionId);
     }
+  }
+
+  /**
+   * Device reset hook (`DeviceResetGate` runs before any app database mounts):
+   * closes any remaining native SQLite handles, removes the persistent SQLite
+   * directory, and wipes native disk blobs.
+   */
+  async wipeAllStorage(): Promise<void> {
+    this.closeAll();
+    await rm(this.sqliteDir, { force: true, recursive: true });
+    await this.onWipeBlobs?.();
   }
 
   async handleRequest(
@@ -372,9 +386,7 @@ export class NativeSqliteManager {
         ok: false,
       };
     }
-    this.closeAll();
-    await rm(this.sqliteDir, { force: true, recursive: true });
-    await this.onWipeBlobs?.();
+    await this.wipeAllStorage();
     return { ok: true };
   }
 }
