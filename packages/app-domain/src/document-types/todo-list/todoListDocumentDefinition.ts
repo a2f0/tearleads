@@ -27,9 +27,13 @@ const untitledTitle = "Untitled to-do list";
 export function readTodoListFieldValues(
   source: Readonly<Record<string, unknown>>,
 ): TodoListDocumentFields {
-  return readProjectedFieldsWithRust<TodoListDocumentFields>(
+  return readProjectedFieldsWithRust(
     TODO_LIST_DOCUMENT_KIND,
     source,
+    (get) => ({
+      description: get("description"),
+      listName: get("listName"),
+    }),
   ).fields;
 }
 

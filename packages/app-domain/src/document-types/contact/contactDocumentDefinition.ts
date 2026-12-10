@@ -32,9 +32,18 @@ export type ContactDocumentFields = {
 export function readContactFieldsFromRecord(
   source: Readonly<Record<string, unknown>>,
 ): ValidatedDocumentFields<ContactDocumentFields> {
-  return readProjectedFieldsWithRust<ContactDocumentFields>(
+  return readProjectedFieldsWithRust(
     CONTACT_DOCUMENT_KIND,
     source,
+    (get) => ({
+      birthday: get("birthday"),
+      encapsulationPublicKey: get("encapsulationPublicKey"),
+      firstName: get("firstName"),
+      isSelf: get("isSelf"),
+      lastName: get("lastName"),
+      nickname: get("nickname"),
+      userId: get("userId"),
+    }),
     { stripAvatarPhotoField: true },
   );
 }

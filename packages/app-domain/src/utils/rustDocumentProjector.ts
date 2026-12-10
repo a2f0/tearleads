@@ -189,13 +189,16 @@ export function projectDocumentWithRust(
 
 /**
  * Validates and projects structured fields for `kind` via Rust without
- * attaching row validation or optional avatar-slot passthrough.
+ * attaching row validation or optional avatar-slot passthrough, then maps the
+ * projected string fields into a strongly-typed record without type assertions.
  */
-export function readProjectedFieldsWithRust<
-  TFields extends Record<string, string>,
->(
+export function readProjectedFieldsWithRust<TFields>(
   kind: StoredDocumentKind,
   source: Readonly<Record<string, unknown>>,
+  mapFields: (
+    get: (key: string) => string,
+    fields: Record<string, string>,
+  ) => TFields,
   options?: { readonly stripAvatarPhotoField?: boolean | undefined },
 ): ValidatedDocumentFields<TFields> {
   const projected = projectRawDocumentState(
@@ -205,8 +208,9 @@ export function readProjectedFieldsWithRust<
     undefined,
     options?.stripAvatarPhotoField ?? false,
   );
+  const get = (key: string) => projected.structuredFields[key] ?? "";
   return {
-    fields: projected.structuredFields as TFields,
+    fields: mapFields(get, projected.structuredFields),
     issues: projected.fieldValidationIssues,
   };
 }

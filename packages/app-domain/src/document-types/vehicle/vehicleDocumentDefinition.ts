@@ -48,9 +48,22 @@ export type VehicleDocumentFields = Record<VehicleFieldKey, string>;
 export function readVehicleFieldValues(
   source: Readonly<Record<string, unknown>>,
 ): VehicleDocumentFields {
-  return readProjectedFieldsWithRust<VehicleDocumentFields>(
+  return readProjectedFieldsWithRust(
     VEHICLE_DOCUMENT_KIND,
     source,
+    (get) => ({
+      expirationDate: get("expirationDate"),
+      licensePlate: get("licensePlate"),
+      make: get("make"),
+      model: get("model"),
+      purchaseCurrency: get("purchaseCurrency"),
+      purchaseDate: get("purchaseDate"),
+      purchasePrice: get("purchasePrice"),
+      registrationRegion: get("registrationRegion"),
+      seller: get("seller"),
+      vin: get("vin"),
+      year: get("year"),
+    }),
     { stripAvatarPhotoField: true },
   ).fields;
 }

@@ -25,9 +25,18 @@ export type BirthCertificateDocumentFields = {
 export function readBirthCertificateFieldsFromRecord(
   source: Readonly<Record<string, unknown>>,
 ): ValidatedDocumentFields<BirthCertificateDocumentFields> {
-  return readProjectedFieldsWithRust<BirthCertificateDocumentFields>(
+  return readProjectedFieldsWithRust(
     BIRTH_CERTIFICATE_DOCUMENT_KIND,
     source,
+    (get) => ({
+      certificateNumber: get("certificateNumber"),
+      dateOfBirth: get("dateOfBirth"),
+      fullName: get("fullName"),
+      issueDate: get("issueDate"),
+      issuingAuthority: get("issuingAuthority"),
+      parentNames: get("parentNames"),
+      placeOfBirth: get("placeOfBirth"),
+    }),
   );
 }
 

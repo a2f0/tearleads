@@ -14,9 +14,12 @@ export type JsonFileDocumentFields = {
 export function readJsonFileFields(
   fields: Readonly<Record<string, unknown>>,
 ): JsonFileDocumentFields {
-  return readProjectedFieldsWithRust<JsonFileDocumentFields>(
+  return readProjectedFieldsWithRust(
     JSON_FILE_DOCUMENT_KIND,
     fields,
+    (get) => ({
+      fileName: get("fileName"),
+    }),
   ).fields;
 }
 

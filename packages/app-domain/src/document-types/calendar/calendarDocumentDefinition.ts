@@ -31,10 +31,12 @@ export function isValidIanaTimeZone(value: string): boolean {
 export function readCalendarFieldValues(
   source: Readonly<Record<string, unknown>>,
 ): CalendarDocumentFields {
-  return readProjectedFieldsWithRust<CalendarDocumentFields>(
-    CALENDAR_DOCUMENT_KIND,
-    source,
-  ).fields;
+  return readProjectedFieldsWithRust(CALENDAR_DOCUMENT_KIND, source, (get) => ({
+    calendarName: get("calendarName"),
+    color: get("color"),
+    description: get("description"),
+    timeZone: get("timeZone"),
+  })).fields;
 }
 
 export const calendarDocumentProjectorDefinition = {

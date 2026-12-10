@@ -85,9 +85,26 @@ export function getInsurancePolicyFieldLabel(
 export function readInsurancePolicyFields(
   source: Readonly<Record<string, unknown>>,
 ): ValidatedDocumentFields<InsurancePolicyDocumentFields> {
-  return readProjectedFieldsWithRust<InsurancePolicyDocumentFields>(
+  return readProjectedFieldsWithRust(
     INSURANCE_POLICY_DOCUMENT_KIND,
     source,
+    (get) => ({
+      agentName: get("agentName"),
+      agentPhone: get("agentPhone"),
+      effectiveDate: get("effectiveDate"),
+      expirationDate: get("expirationDate"),
+      groupNumber: get("groupNumber"),
+      insured: get("insured"),
+      insurer: get("insurer"),
+      memberId: get("memberId"),
+      planName: get("planName"),
+      policyNumber: get("policyNumber"),
+      policyType: get("policyType"),
+      policyholder: get("policyholder"),
+      rxBin: get("rxBin"),
+      rxGroup: get("rxGroup"),
+      rxPcn: get("rxPcn"),
+    }),
   );
 }
 

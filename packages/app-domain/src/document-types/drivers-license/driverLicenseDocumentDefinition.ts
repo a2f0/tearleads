@@ -20,9 +20,13 @@ export type DriverLicenseDocumentFields = {
 export function readDriverLicenseFieldsFromRecord(
   source: Readonly<Record<string, unknown>>,
 ): ValidatedDocumentFields<DriverLicenseDocumentFields> {
-  return readProjectedFieldsWithRust<DriverLicenseDocumentFields>(
+  return readProjectedFieldsWithRust(
     DRIVER_LICENSE_DOCUMENT_KIND,
     source,
+    (get) => ({
+      expirationDate: get("expirationDate"),
+      licenseId: get("licenseId"),
+    }),
   );
 }
 

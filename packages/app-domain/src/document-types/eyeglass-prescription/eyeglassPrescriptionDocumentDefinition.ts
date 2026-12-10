@@ -33,9 +33,10 @@ export const PRESCRIPTION_FIELDS = [
 export function readPrescriptionFields(
   source: Readonly<Record<string, unknown>>,
 ): ValidatedDocumentFields<Record<string, string>> {
-  return readProjectedFieldsWithRust<Record<string, string>>(
+  return readProjectedFieldsWithRust(
     EYEGLASS_PRESCRIPTION_DOCUMENT_KIND,
     source,
+    (_get, fields) => fields,
   );
 }
 

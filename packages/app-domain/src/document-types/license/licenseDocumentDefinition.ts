@@ -106,10 +106,19 @@ export function getLicenseFieldLabel(
 export function readLicenseFields(
   source: Readonly<Record<string, unknown>>,
 ): ValidatedDocumentFields<LicenseDocumentFields> {
-  return readProjectedFieldsWithRust<LicenseDocumentFields>(
-    LICENSE_DOCUMENT_KIND,
-    source,
-  );
+  return readProjectedFieldsWithRust(LICENSE_DOCUMENT_KIND, source, (get) => ({
+    customerId: get("customerId"),
+    expirationDate: get("expirationDate"),
+    holderName: get("holderName"),
+    issueDate: get("issueDate"),
+    issuer: get("issuer"),
+    jurisdiction: get("jurisdiction"),
+    licenseNumber: get("licenseNumber"),
+    licenseType: get("licenseType"),
+    privileges: get("privileges"),
+    residency: get("residency"),
+    restrictions: get("restrictions"),
+  }));
 }
 
 export function readLicenseFieldValues(

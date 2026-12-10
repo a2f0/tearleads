@@ -46,10 +46,19 @@ const untitledTitle = "Untitled passcode";
 export function readPasscodeFieldValues(
   source: Readonly<Record<string, unknown>>,
 ): PasscodeDocumentFields {
-  return readProjectedFieldsWithRust<PasscodeDocumentFields>(
-    PASSCODE_DOCUMENT_KIND,
-    source,
-  ).fields;
+  return readProjectedFieldsWithRust(PASSCODE_DOCUMENT_KIND, source, (get) => ({
+    expirationDate: get("expirationDate"),
+    notes: get("notes"),
+    otp: get("otp"),
+    password: get("password"),
+    sourceCreatedAt: get("sourceCreatedAt"),
+    sourceId: get("sourceId"),
+    sourceModifiedAt: get("sourceModifiedAt"),
+    tags: get("tags"),
+    title: get("title"),
+    url: get("url"),
+    username: get("username"),
+  })).fields;
 }
 
 export const passcodeDocumentProjectorDefinition = {

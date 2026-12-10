@@ -74,9 +74,10 @@ describe("rustDocumentProjector", () => {
       model: "DCD771",
     };
 
-    const stripped = readProjectedFieldsWithRust<Record<string, string>>(
+    const stripped = readProjectedFieldsWithRust(
       "tool",
       raw,
+      (_get, fields) => fields,
       { stripAvatarPhotoField: true },
     );
     expect(stripped.fields).not.toHaveProperty("avatarPhotoSlotId");

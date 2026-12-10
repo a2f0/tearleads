@@ -24,9 +24,16 @@ export type CreditCardDocumentFields = {
 export function readCreditCardFieldsFromRecord(
   source: Readonly<Record<string, unknown>>,
 ): ValidatedDocumentFields<CreditCardDocumentFields> {
-  return readProjectedFieldsWithRust<CreditCardDocumentFields>(
+  return readProjectedFieldsWithRust(
     CREDIT_CARD_DOCUMENT_KIND,
     source,
+    (get) => ({
+      cardNumber: get("cardNumber"),
+      cvvCode: get("cvvCode"),
+      expirationDate: get("expirationDate"),
+      issuer: get("issuer"),
+      nameOnCard: get("nameOnCard"),
+    }),
   );
 }
 

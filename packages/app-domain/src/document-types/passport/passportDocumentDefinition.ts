@@ -21,10 +21,12 @@ export type PassportDocumentFields = {
 export function readPassportFieldsFromRecord(
   source: Readonly<Record<string, unknown>>,
 ): ValidatedDocumentFields<PassportDocumentFields> {
-  return readProjectedFieldsWithRust<PassportDocumentFields>(
-    PASSPORT_DOCUMENT_KIND,
-    source,
-  );
+  return readProjectedFieldsWithRust(PASSPORT_DOCUMENT_KIND, source, (get) => ({
+    expirationDate: get("expirationDate"),
+    fullName: get("fullName"),
+    issuingCountry: get("issuingCountry"),
+    passportNumber: get("passportNumber"),
+  }));
 }
 
 export const passportDocumentProjectorDefinition: AppDocumentProjectorDefinition =
