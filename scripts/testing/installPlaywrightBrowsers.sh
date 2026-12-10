@@ -11,11 +11,12 @@ shard="${1:?usage: installPlaywrightBrowsers.sh <shard>}"
 printf '%s\n' 'https://archive.ubuntu.com/ubuntu/' |
   sudo tee /etc/apt/apt-mirrors.txt
 
-# Runner image ubuntu-26.04 20261207 has no apt source that reads that file:
-# apt then lists only the Microsoft repository and cannot locate the fonts
-# Playwright installs. Where a font has no candidate, show what the image
-# configured and name the archive outright. An image whose sources work is
-# left as it is.
+# On runner image ubuntu-26.04 20261207 an update has sometimes listed only
+# the Microsoft repository, with no mirror list read, and Playwright's install
+# then cannot locate its fonts (one of four shards on that image; the others,
+# and image 20261129, read the list). The cause is not known. Where a font has
+# no candidate, show what the image configured and name the archive outright.
+# A runner whose sources answered is left as it is.
 sudo apt-get update -qq
 if ! apt-cache policy fonts-unifont | grep -q 'Candidate: [0-9]'; then
   grep -rHs . /etc/apt/sources.list /etc/apt/sources.list.d | head -60 || true

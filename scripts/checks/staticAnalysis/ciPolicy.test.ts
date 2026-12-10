@@ -382,7 +382,7 @@ test("Web E2E runs every Playwright shard through verified Turbo", async () => {
     `${repoRoot}/scripts/testing/installPlaywrightBrowsers.sh`,
   ).text();
   expect(install).toContain('e2eShardBrowsers.ts "$shard"');
-  // A runner image whose apt lists no Ubuntu source still finds the fonts
+  // A runner whose update listed no Ubuntu index still finds the fonts
   // Playwright installs: the archive is named before the install runs.
   expect(install.indexOf("ubuntu-archive.sources")).toBeGreaterThan(-1);
   expect(install.indexOf("ubuntu-archive.sources")).toBeLessThan(
