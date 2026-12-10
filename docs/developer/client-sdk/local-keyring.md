@@ -78,6 +78,12 @@ and can serialize or parse it with
 [`serializeLocalKeyringManifest(...)`](../../../packages/client-sdk/src/client/localKeyring/manifest.ts)
 and
 [`parseLocalKeyringManifest(...)`](../../../packages/client-sdk/src/client/localKeyring/manifest.ts).
+Stores can also implement optional `createManifestIfAbsent(manifest)` so
+concurrent sessions converge on one root key instead of overwriting each other;
+the IndexedDB store backs it with an atomic `IDBObjectStore.add()` plus
+`ConstraintError` reload, whereas the `localStorage` fallback (used only when
+IndexedDB is unavailable) and memory store perform a same-thread
+check-then-write.
 The wrapped root envelope uses format `tearleads.wrapped-local-secret` and binds
 the wrapping context to the normalized scope plus key purpose.
 

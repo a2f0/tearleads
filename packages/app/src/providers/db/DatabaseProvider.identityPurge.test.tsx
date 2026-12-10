@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, mock, spyOn, test } from "bun:test";
 import { act, cleanup } from "@testing-library/react";
 import { renderDatabaseProvider } from "../../../test/helpers/databaseProviderTestHarness";
 import {
@@ -7,10 +7,14 @@ import {
   createReusableSQLiteRuntimeFactory,
 } from "../../../test/helpers/databaseRuntimeFactories";
 import { installIdentityDataTestStorage } from "../../../test/helpers/identityDataTestStorage";
+import * as sqliteRuntimeRetention from "./sqliteRuntimeRetention";
 
 const A = "a".repeat(64);
 const B = "b".repeat(64);
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  mock.restore();
+});
 
 for (const reuseDatabaseWorker of [false, true]) {
   test(`active identity purge awaits worker deletion (reuse=${reuseDatabaseWorker})`, async () => {
@@ -156,6 +160,13 @@ for (const reuseDatabaseWorker of [false, true]) {
 }
 
 test("an unacknowledged worker delete fails instead of reporting a successful wipe", async () => {
+  const realReset = sqliteRuntimeRetention.resetSQLiteRuntimeDatabase;
+  spyOn(
+    sqliteRuntimeRetention,
+    "resetSQLiteRuntimeDatabase",
+  ).mockImplementation((runtime, mode, timeoutMs, current) =>
+    realReset(runtime, mode, timeoutMs ?? 10, current),
+  );
   const factory = createReusableSQLiteRuntimeFactory({ deferDelete: true });
   const view = renderDatabaseProvider({
     createSQLiteRuntime: factory.createSQLiteRuntime,

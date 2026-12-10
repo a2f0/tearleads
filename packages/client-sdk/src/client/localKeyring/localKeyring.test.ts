@@ -310,3 +310,39 @@ test("local keyring deletes the manifest and wrapping key", async () => {
 
   await expect(keyring.loadSession(scope)).resolves.toBeNull();
 });
+
+test("concurrent local keyrings sharing memory or localStorage stores converge on one root key", async () => {
+  const memoryKeystore = createMemoryWrappingKeyKeystore();
+  const memoryManifestStore = createMemoryLocalKeyringManifestStore();
+  const [memA, memB] = await Promise.all([
+    createLocalKeyring({
+      keystore: memoryKeystore,
+      manifestStore: memoryManifestStore,
+    }).getOrCreateSession(scope),
+    createLocalKeyring({
+      keystore: memoryKeystore,
+      manifestStore: memoryManifestStore,
+    }).getOrCreateSession(scope),
+  ]);
+  expect(memA.sqliteKey).toBe(memB.sqliteKey);
+  expect(memA.blobStoreKey).toEqual(memB.blobStoreKey);
+  memA.dispose();
+  memB.dispose();
+
+  const indexedDB = createFakeIndexedDb();
+  const manifestStorage = createTestManifestStorage();
+  const [lsA, lsB] = await Promise.all([
+    createBrowserLocalKeyring({
+      indexedDB,
+      manifestStorage,
+    }).getOrCreateSession(scope),
+    createBrowserLocalKeyring({
+      indexedDB,
+      manifestStorage,
+    }).getOrCreateSession(scope),
+  ]);
+  expect(lsA.sqliteKey).toBe(lsB.sqliteKey);
+  expect(lsA.blobStoreKey).toEqual(lsB.blobStoreKey);
+  lsA.dispose();
+  lsB.dispose();
+});

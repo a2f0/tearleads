@@ -28,6 +28,19 @@ class MemoryLocalKeyringManifestStore implements LocalKeyringManifestStore {
     LocalKeyringManifest
   >();
 
+  async createManifestIfAbsent(manifest: LocalKeyringManifest): Promise<{
+    readonly created: boolean;
+    readonly manifest: LocalKeyringManifest;
+  }> {
+    const scopeKey = localKeyringScopeKey(manifest.scope);
+    const existing = this.manifestsByScopeKey.get(scopeKey);
+    if (existing) {
+      return { created: false, manifest: cloneManifest(existing) };
+    }
+    this.manifestsByScopeKey.set(scopeKey, cloneManifest(manifest));
+    return { created: true, manifest: cloneManifest(manifest) };
+  }
+
   async deleteManifest(scope: LocalKeyringScope): Promise<void> {
     this.manifestsByScopeKey.delete(localKeyringScopeKey(scope));
   }
@@ -68,14 +81,14 @@ class MemoryWrappingKeyKeystore implements WrappingKeyKeystore {
     const normalizedScope = normalizeLocalKeyringScope(scope);
     const keyId = await memoryWrappingKeyId(normalizedScope);
     if (!this.keysById.has(keyId)) {
-      this.keysById.set(
-        keyId,
-        await crypto.subtle.generateKey(
-          { length: 256, name: "AES-GCM" },
-          false,
-          ["encrypt", "decrypt"],
-        ),
+      const key = await crypto.subtle.generateKey(
+        { length: 256, name: "AES-GCM" },
+        false,
+        ["encrypt", "decrypt"],
       );
+      if (!this.keysById.has(keyId)) {
+        this.keysById.set(keyId, key);
+      }
     }
 
     return { keyId, provider: this.provider };

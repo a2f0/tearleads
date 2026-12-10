@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { afterEach, expect, mock, spyOn, test } from "bun:test";
 import {
   createRetryableSQLiteRuntimeFactory,
   createReusableSQLiteRuntimeFactory,
@@ -8,6 +8,10 @@ import {
   resetSQLiteRuntimeDatabase,
   SQLiteRuntimeResetError,
 } from "./sqliteRuntimeRetention";
+
+afterEach(() => {
+  mock.restore();
+});
 
 test("logs when an opted-in live runtime loses renewal capability", () => {
   const runtime = createRetryableSQLiteRuntimeFactory().createSQLiteRuntime();
@@ -52,4 +56,35 @@ test("a delete failure terminates instead of retaining an unpurged worker", asyn
     renewCount: 0,
     terminateCount: 1,
   });
+});
+
+test("delete defaults to a longer reset timeout than close so large OPFS wipes can finish", async () => {
+  const recordedDelays: number[] = [];
+  const realSetTimeout = globalThis.setTimeout;
+  spyOn(globalThis, "setTimeout").mockImplementation(((
+    callback: (...args: unknown[]) => void,
+    delay?: number,
+    ...args: unknown[]
+  ) => {
+    if (typeof delay === "number") {
+      recordedDelays.push(delay);
+    }
+    return realSetTimeout(callback, delay, ...args);
+  }) as typeof globalThis.setTimeout);
+
+  const closeFactory = createReusableSQLiteRuntimeFactory();
+  await resetSQLiteRuntimeDatabase(closeFactory.createSQLiteRuntime(), "close");
+  const closeDelays = [...recordedDelays];
+  recordedDelays.length = 0;
+
+  const deleteFactory = createReusableSQLiteRuntimeFactory();
+  await resetSQLiteRuntimeDatabase(
+    deleteFactory.createSQLiteRuntime(),
+    "delete",
+  );
+  const deleteDelays = [...recordedDelays];
+
+  expect(closeDelays).toContain(1_000);
+  expect(deleteDelays).toContain(10_000);
+  expect(deleteDelays).not.toContain(1_000);
 });

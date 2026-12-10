@@ -95,6 +95,55 @@ async function assertDatabaseReadable(
 }
 
 const BUSY_RETRY_PAUSE_MS = 100;
+const DATABASE_OWNER_CHANGED_MESSAGE =
+  "The database owner tab changed; retry the request.";
+const MAX_INIT_OWNER_CHANGE_RETRIES = 2;
+
+function isDatabaseOwnerChangedError(error: unknown): boolean {
+  return unknownErrorMessage(error).includes(DATABASE_OWNER_CHANGED_MESSAGE);
+}
+
+// An unbound client that dispatched init right as an unloading tab released
+// the cross-tab owner lock gets rejected once this tab takes ownership. The
+// client remains unbound on the new local owner, so a bounded immediate retry
+// (no backoff needed: the error only fires after the new local owner already
+// holds the lock) heals the reload handoff without surfacing a boot error.
+async function initializeSQLiteClientWithOwnerRetry(
+  runtime: SQLiteRuntime,
+  params: {
+    readonly dbName: string;
+    readonly key: string;
+    readonly persistence: DatabasePersistenceMode;
+  },
+  log: (message: string) => void,
+  options?: Pick<BootSQLiteRuntimeOptions, "isCurrent">,
+): Promise<void> {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      await withBootRoundTripTimeout(
+        runtime.client.init({
+          dbName: params.dbName,
+          cipher: "chacha20",
+          key: params.key,
+          persistence: params.persistence,
+        }),
+        "database initialization",
+      );
+      return;
+    } catch (error) {
+      if (
+        attempt >= MAX_INIT_OWNER_CHANGE_RETRIES ||
+        !isDatabaseOwnerChangedError(error) ||
+        !isBootStillCurrent(options)
+      ) {
+        throw error;
+      }
+      log(
+        "Database owner tab changed during initialization; retrying against the new owner.",
+      );
+    }
+  }
+}
 
 export interface BootSQLiteRuntimeOptions {
   /** Whether this boot attempt still owns the active runtime. */
@@ -293,14 +342,11 @@ export async function bootSQLiteRuntime(
   }
 
   try {
-    await withBootRoundTripTimeout(
-      runtime.client.init({
-        dbName,
-        cipher: "chacha20",
-        key,
-        persistence,
-      }),
-      "database initialization",
+    await initializeSQLiteClientWithOwnerRetry(
+      runtime,
+      { dbName, key, persistence },
+      log,
+      options,
     );
   } catch (error) {
     log(`Failed to initialize SQLite client: ${describeBootError(error)}`);
