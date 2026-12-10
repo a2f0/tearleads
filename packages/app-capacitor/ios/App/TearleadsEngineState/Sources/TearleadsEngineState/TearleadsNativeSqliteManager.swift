@@ -371,7 +371,7 @@ final class TearleadsNativeSqliteManager {
             throw TearleadsEngineStorageError.validation("SQLite init requires a string key.")
         }
         let persistence: String
-        if let rawPersistence = obj["persistence"] {
+        if let rawPersistence = obj["persistence"], !(rawPersistence is NSNull) {
             guard let parsed = rawPersistence as? String,
                   parsed == "memory" || parsed == "opfs-sahpool" else {
                 throw TearleadsEngineStorageError.validation(
@@ -432,7 +432,7 @@ final class TearleadsNativeSqliteManager {
         guard let sql = obj["sql"] as? String, !sql.isEmpty else {
             throw TearleadsEngineStorageError.validation("SQLite exec requires a non-empty SQL string.")
         }
-        if let rawRowMode = obj["rowMode"] {
+        if let rawRowMode = obj["rowMode"], !(rawRowMode is NSNull) {
             guard let rowMode = rawRowMode as? String,
                   rowMode == "object" || rowMode == "array" else {
                 throw TearleadsEngineStorageError.validation("SQLite exec received an invalid rowMode.")

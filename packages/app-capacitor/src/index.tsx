@@ -26,7 +26,7 @@ import { clearNativeAppCache } from "./files/clearNativeAppCache";
 import { createCapacitorNativeBlobStore } from "./native/capacitorNativeBlobStore";
 import { createCapacitorNativeSQLiteRuntime } from "./native/capacitorNativeSqliteRuntime";
 import {
-  resolveCapacitorNativeEngineCapabilitiesOrFallback,
+  resolveCapacitorNativeEngineCapabilities,
   TearleadsEngine,
 } from "./native/tearleadsEnginePlugin";
 
@@ -54,9 +54,15 @@ const { apiBaseUrl, wsUrl } = resolveAppHostRuntimeConfig({
 
 // Error reports follow the user's anonymous-telemetry opt-in, which starts off.
 const telemetryConsent = createTelemetryConsent();
+// TearleadsEnginePlugin is compiled into every native iOS and Android build, so
+// capability discovery fails closed rather than silently falling back across
+// storage backends between launches.
 const nativeCapabilities = Capacitor.isNativePlatform()
-  ? await resolveCapacitorNativeEngineCapabilitiesOrFallback()
+  ? await resolveCapacitorNativeEngineCapabilities()
   : null;
+const useNativeStorage =
+  nativeCapabilities?.nativeBlobs === true &&
+  nativeCapabilities.nativeSqlite === true;
 const hostConfig = createAppHostConfig({
   apiBaseUrl,
   diagnostics: await configureNativeSentry(telemetryConsent),
@@ -81,12 +87,12 @@ const hostConfig = createAppHostConfig({
           wipeNativeStorage: () => TearleadsEngine.storageWipe(),
         })
     : undefined,
-  // Encrypted local blobs live in the first-party native TearleadsEngine disk
-  // store (`Application Support/tearleads/blobs` on iOS,
-  // `noBackupFilesDir/tearleads/blobs` on Android) wrapped with local-keyring
-  // AES-256-GCM by `TearleadsProvider`, avoiding WebView IndexedDB quotas.
-  // Greenfield cutover per roadmap #3767 (no legacy IndexedDB migration shim).
-  createBackingBlobStore: nativeCapabilities?.nativeBlobs
+  // Native disk blobs and native Rust `SQLite3MultipleCiphers` activate
+  // atomically together once the mobile binary links `libtearleads_native`
+  // (avoiding a half-moved state where blobs move to disk while SQLite remains
+  // in WebView OPFS). `TearleadsProvider` wraps every native disk blob in
+  // local-keyring AES-256-GCM while keeping PIN locking intact.
+  createBackingBlobStore: useNativeStorage
     ? (namespace) => createCapacitorNativeBlobStore(TearleadsEngine, namespace)
     : undefined,
   // Capacitor runs inside a WebView (Android System WebView / iOS WKWebView).
@@ -127,9 +133,8 @@ const hostConfig = createAppHostConfig({
     ? createCapacitorScanner
     : undefined,
   // Use the native Rust `SQLite3MultipleCiphers` plugin when linked into the
-  // mobile binary (greenfield cutover per #3767, no OPFS migration shim);
-  // otherwise run the dedicated WebView SQLite worker.
-  createSQLiteRuntime: nativeCapabilities?.nativeSqlite
+  // mobile binary; otherwise run the dedicated WebView SQLite worker.
+  createSQLiteRuntime: useNativeStorage
     ? () => createCapacitorNativeSQLiteRuntime(TearleadsEngine)
     : createCapacitorSQLiteRuntime,
   navigationMode: Capacitor.isNativePlatform() ? "routed" : undefined,

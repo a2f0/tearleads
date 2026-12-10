@@ -233,6 +233,31 @@ final class TearleadsEngineCoreTests: XCTestCase {
         XCTAssertEqual(backend.closedHandles, [1])
     }
 
+    func testSqliteManagerTreatsExplicitNullPersistenceAndRowModeAsOmitted() throws {
+        let sqliteDir = tempRoot.appendingPathComponent("sqlite-null-fields", isDirectory: true)
+        let backend = StubSqliteBackend()
+        let manager = TearleadsNativeSqliteManager(sqliteDir: sqliteDir, backend: backend)
+
+        let initRes = try parseResponse(
+            manager.handleRequest(
+                connectionId: "null-1",
+                method: "init",
+                paramsJson: "{\"dbName\":\"m1\",\"cipher\":\"chacha20\",\"key\":\"\",\"persistence\":null}"
+            )
+        )
+        XCTAssertEqual(initRes["ok"] as? Bool, true)
+        XCTAssertEqual(backend.openedMemoryHandles, [1])
+
+        let execRes = try parseResponse(
+            manager.handleRequest(
+                connectionId: "null-1",
+                method: "exec",
+                paramsJson: "{\"sql\":\"SELECT 1\",\"rowMode\":null}"
+            )
+        )
+        XCTAssertEqual(execRes["ok"] as? Bool, true)
+    }
+
     func testSqliteManagerDeleteSurfacesUnlinkFailure() throws {
         let sqliteDir = tempRoot.appendingPathComponent("sqlite-unlink-fail", isDirectory: true)
         let backend = StubSqliteBackend()

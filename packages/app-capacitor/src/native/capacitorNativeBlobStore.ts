@@ -57,22 +57,29 @@ function parseStatResponse(value: unknown): {
 function parseReadResponse(value: unknown): {
   readonly base64: string;
   readonly exists: boolean;
+  readonly totalByteLength: number;
 } {
   if (typeof value !== "object" || value === null) {
     throw new Error("Native blob read returned a malformed response.");
   }
   const exists = Reflect.get(value, "exists");
-  if (typeof exists !== "boolean") {
+  const totalByteLength = Reflect.get(value, "totalByteLength");
+  if (
+    typeof exists !== "boolean" ||
+    typeof totalByteLength !== "number" ||
+    !Number.isSafeInteger(totalByteLength) ||
+    totalByteLength < 0
+  ) {
     throw new Error("Native blob read returned invalid metadata.");
   }
   if (!exists) {
-    return { base64: "", exists: false };
+    return { base64: "", exists: false, totalByteLength: 0 };
   }
   const base64 = Reflect.get(value, "base64");
   if (typeof base64 !== "string") {
     throw new Error("Native blob read omitted base64 payload.");
   }
-  return { base64, exists: true };
+  return { base64, exists: true, totalByteLength };
 }
 
 function parseUploadId(value: unknown): string {
@@ -107,6 +114,7 @@ async function readNativeSliceChunked(
   plugin: TearleadsEnginePlugin,
   namespace: string,
   storageKey: string,
+  expectedTotalByteLength: number,
   offset: number,
   byteLength: number,
 ): Promise<BlobBytes> {
@@ -119,6 +127,11 @@ async function readNativeSliceChunked(
     );
     if (!parsed.exists) {
       throw new Error("Native blob store returned missing file during read.");
+    }
+    if (parsed.totalByteLength !== expectedTotalByteLength) {
+      throw new Error(
+        "Native blob size changed concurrently during byte source read.",
+      );
     }
     const bytes = decodeBase64ToArrayBufferBytes(parsed.base64);
     if (bytes.byteLength !== byteLength) {
@@ -139,6 +152,11 @@ async function readNativeSliceChunked(
     );
     if (!parsed.exists) {
       throw new Error("Native blob store returned missing file during read.");
+    }
+    if (parsed.totalByteLength !== expectedTotalByteLength) {
+      throw new Error(
+        "Native blob size changed concurrently during byte source read.",
+      );
     }
     const chunk = decodeBase64ToArrayBufferBytes(parsed.base64);
     if (chunk.byteLength !== chunkLength) {
@@ -230,6 +248,7 @@ export function createCapacitorNativeBlobStore(
           plugin,
           namespace,
           storageKey,
+          totalByteLength,
           offset,
           byteLength,
         );

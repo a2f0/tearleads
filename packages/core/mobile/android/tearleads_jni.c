@@ -7,6 +7,14 @@
 #include "tearleads_native.h"
 
 #define TEARLEADS_MAX_ERROR_BYTES 65536u
+#define TEARLEADS_SQLITE_KEY_BYTES 32
+
+static void zeroize_bytes(uint8_t *buf, size_t len) {
+  volatile uint8_t *ptr = buf;
+  for (size_t i = 0; i < len; i++) {
+    ptr[i] = 0u;
+  }
+}
 
 static void throw_native_error(JNIEnv *env, uint64_t err_ptr, uint64_t err_len,
                                const char *fallback) {
@@ -93,28 +101,31 @@ Java_com_tearleads_app_TearleadsNativeSqliteBridge_nativeSqliteOpenPersistent(
   }
   jsize path_len = (*env)->GetArrayLength(env, path_arr);
   jsize key_len = (*env)->GetArrayLength(env, key_arr);
-  if (path_len < 0 || key_len < 0) {
-    throw_native_error(env, 0, 0, "Invalid negative path or key length.");
+  if (path_len < 0 || key_len != TEARLEADS_SQLITE_KEY_BYTES) {
+    throw_native_error(env, 0, 0,
+                       "Invalid SQLite path length or non-32-byte cipher key.");
+    return 0;
+  }
+  uint8_t key_buf[TEARLEADS_SQLITE_KEY_BYTES];
+  (*env)->GetByteArrayRegion(env, key_arr, 0, TEARLEADS_SQLITE_KEY_BYTES,
+                             (jbyte *)key_buf);
+  if ((*env)->ExceptionCheck(env)) {
+    zeroize_bytes(key_buf, sizeof(key_buf));
     return 0;
   }
   jbyte *path_bytes = (*env)->GetByteArrayElements(env, path_arr, NULL);
   if (path_bytes == NULL) {
-    return 0;
-  }
-  jbyte *key_bytes = (*env)->GetByteArrayElements(env, key_arr, NULL);
-  if (key_bytes == NULL) {
-    (*env)->ReleaseByteArrayElements(env, path_arr, path_bytes, JNI_ABORT);
+    zeroize_bytes(key_buf, sizeof(key_buf));
     return 0;
   }
   uint64_t handle = 0;
   uint64_t err_ptr = 0;
   uint64_t err_len = 0;
   int32_t rc = tearleads_native_sqlite_open_persistent(
-      (const uint8_t *)path_bytes, (uint64_t)path_len,
-      (const uint8_t *)key_bytes, (uint64_t)key_len, 0, &handle, &err_ptr,
-      &err_len);
+      (const uint8_t *)path_bytes, (uint64_t)path_len, key_buf,
+      (uint64_t)TEARLEADS_SQLITE_KEY_BYTES, 0, &handle, &err_ptr, &err_len);
+  zeroize_bytes(key_buf, sizeof(key_buf));
   (*env)->ReleaseByteArrayElements(env, path_arr, path_bytes, JNI_ABORT);
-  (*env)->ReleaseByteArrayElements(env, key_arr, key_bytes, JNI_ABORT);
   if (rc != 0) {
     throw_native_error(env, err_ptr, err_len,
                        "Failed to open native persistent SQLite.");

@@ -8,7 +8,6 @@ import {
 } from "./capacitorNativeSqliteRuntimeState";
 import {
   resolveCapacitorNativeEngineCapabilities,
-  resolveCapacitorNativeEngineCapabilitiesOrFallback,
   type TearleadsEnginePlugin,
 } from "./tearleadsEnginePlugin";
 
@@ -140,13 +139,6 @@ test("resolveCapacitorNativeEngineCapabilities validates capability flags", asyn
   await expect(
     resolveCapacitorNativeEngineCapabilities(malformedPlugin),
   ).rejects.toThrow("malformed flags");
-
-  expect(
-    await resolveCapacitorNativeEngineCapabilitiesOrFallback(malformedPlugin),
-  ).toEqual({
-    nativeBlobs: false,
-    nativeSqlite: false,
-  });
 });
 
 test("createCapacitorNativeBlobStore supports single-shot, streaming, chunked reads, abort, and delete", async () => {
@@ -197,6 +189,14 @@ test("createCapacitorNativeBlobStore supports single-shot, streaming, chunked re
 
   await store.deleteBytes("small");
   expect(await store.readBytes("small")).toBeNull();
+
+  // Detects concurrent size change between stat and read.
+  await store.writeBytes("changing", new TextEncoder().encode("123456"));
+  const changingSource = await store.openByteSource("changing");
+  await store.writeBytes("changing", new TextEncoder().encode("1234567890"));
+  await expect(changingSource?.read(0, 6)).rejects.toThrow(
+    "changed concurrently",
+  );
 });
 
 test("createCapacitorNativeSQLiteRuntime executes object/array rows and handles lifecycle transitions", async () => {
