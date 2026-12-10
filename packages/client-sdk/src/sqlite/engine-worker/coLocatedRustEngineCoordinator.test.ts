@@ -459,6 +459,7 @@ describe("createCoLocatedRustEngineCoordinator (multi-tab Rust engine worker)", 
         status: {
           authenticated: true,
           effects: [],
+          lastWorkflowResult: null,
           lifecycle: "active",
           pendingAttachmentSyncs: [],
           pendingDocumentSyncs: [],

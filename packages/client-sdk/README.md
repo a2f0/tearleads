@@ -9,10 +9,12 @@ behavior into the SDK rather than duplicate its setup.
 | Entry point | Use for |
 | --- | --- |
 | `@tearleads/client-sdk` | `Tearleads`, SDK service types, local keyring helpers, document contracts, sync diagnostics, stores, purchase capabilities, and public workflow symbols |
-| `@tearleads/client-sdk/sqlite` | SQLite worker runtime factory, executor contracts, the lost-connection error (`DatabaseConnectionLostError`, `isDatabaseConnectionLostError`, also raised when the worker revokes an idle transaction), `isDatabaseTransactionBusyError` for a statement refused behind another tab's transaction, `classifyDatabaseFailure` (`DatabaseFailureKind`) and `retryWhileDatabaseBusy` (`DATABASE_BUSY_RUN_LIMIT` runs) to keep such refusals out of retry budgets, and adapter helpers |
-| `@tearleads/client-sdk/sqlite/worker.js` | The SQLite worker module to serve |
-| `@tearleads/client-sdk/sqlite/sqlite3.wasm` | The SQLite WebAssembly to serve beside `worker.js` |
-| `@tearleads/client-sdk/sqlite/sqlite3-licenses.md` | The licenses that ship with the two SQLite files |
+| `@tearleads/client-sdk/sqlite` | Default SQLite worker runtime factory (`createSQLiteRuntime`), opt-in co-located browser Rust engine coordinator (`createBrowserRustEngineCoordinator`), `openOpfsSahPoolBlobStore`, executor contracts, the lost-connection error (`DatabaseConnectionLostError`, `isDatabaseConnectionLostError`, also raised when the worker revokes an idle transaction), `isDatabaseTransactionBusyError` for a statement refused behind another tab's transaction, `classifyDatabaseFailure` (`DatabaseFailureKind`) and `retryWhileDatabaseBusy` (`DATABASE_BUSY_RUN_LIMIT` runs) to keep such refusals out of retry budgets, and adapter helpers |
+| `@tearleads/client-sdk/sqlite/worker.js` | The default SQLite worker module to serve |
+| `@tearleads/client-sdk/sqlite/engine-worker.js` | The opt-in co-located browser Rust engine Dedicated Worker module to serve |
+| `@tearleads/client-sdk/sqlite/sqlite3.wasm` | The SQLite WebAssembly to serve beside `worker.js` and `engine-worker.js` |
+| `@tearleads/client-sdk/sqlite/tearleads_engine_wasm.wasm` | The Rust engine WebAssembly to serve beside `engine-worker.js` |
+| `@tearleads/client-sdk/sqlite/sqlite3-licenses.md` | The licenses that ship with the SQLite files |
 | `@tearleads/client-sdk/testing` | Trusted-identity fixtures for integration tests; never production code |
 
 ## Quick start
@@ -59,6 +61,10 @@ for (const file of ["worker.js", "sqlite3.wasm", "sqlite3-licenses.md"]) {
   await copyFile(fileURLToPath(source), `public/${file}`);
 }
 ```
+
+Hosts opting into `createBrowserRustEngineCoordinator` also copy
+`engine-worker.js` and `tearleads_engine_wasm.wasm` beside `sqlite3.wasm` (see
+[SQLite setup](https://github.com/a2f0/tearleads/blob/main/docs/developer/client-sdk/sqlite-setup.md#co-located-browser-rust-engine-worker)).
 
 SQLite defaults to `persistence: "memory"`, which loses the database on worker
 restart or page reload. The example opts into `"opfs-sahpool"` to persist it in

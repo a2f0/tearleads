@@ -125,6 +125,15 @@ impl WasmSyncDriverState {
         }
     }
 
+    /// Takes any currently in-flight HTTP operation regardless of request ID
+    /// (used on logout to surface a cancellation result for caller workflows).
+    pub(crate) fn take_any_http(&mut self) -> Option<PendingHttpOp> {
+        match std::mem::replace(&mut self.http, PendingHttpState::Idle) {
+            PendingHttpState::Idle => None,
+            PendingHttpState::InFlight(op) => Some(op),
+        }
+    }
+
     /// Consumes the matching in-flight HTTP operation (`Idle` on match).
     pub(crate) fn take_matching_http(&mut self, request_id: u64) -> Option<PendingHttpOp> {
         if self.http.request_id() != Some(request_id) {
@@ -133,6 +142,29 @@ impl WasmSyncDriverState {
         match std::mem::replace(&mut self.http, PendingHttpState::Idle) {
             PendingHttpState::Idle => None,
             PendingHttpState::InFlight(op) => Some(op),
+        }
+    }
+
+    /// Marks an in-flight document pull or attachment-list workflow as cancelled
+    /// if it targets `local_id` or `server_doc_id` so late delivery cannot return
+    /// stale data for a locally deleted document.
+    pub(crate) fn cancel_inflight_document_op(
+        &mut self,
+        local_id: &str,
+        server_doc_id: Option<&str>,
+    ) {
+        let matches =
+            |doc_id: &str| doc_id == local_id || server_doc_id.is_some_and(|sid| doc_id == sid);
+        if let PendingHttpState::InFlight(op) = &mut self.http {
+            match op {
+                PendingHttpOp::DocumentPullPage(pull) if matches(&pull.frontier.document_id) => {
+                    pull.cancelled = true;
+                }
+                PendingHttpOp::DocumentAttachmentsList(att) if matches(&att.document_id) => {
+                    att.cancelled = true;
+                }
+                _ => {}
+            }
         }
     }
 

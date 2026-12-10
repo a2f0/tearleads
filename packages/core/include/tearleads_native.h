@@ -9,7 +9,7 @@
 extern "C" {
 #endif
 
-#define TEARLEADS_NATIVE_ABI_VERSION 3u
+#define TEARLEADS_NATIVE_ABI_VERSION 4u
 
 uint32_t tearleads_native_abi_version(void);
 void tearleads_native_free(uint64_t ptr_addr, uint64_t len);
@@ -26,6 +26,10 @@ int32_t tearleads_native_sqlite_open_memory(uint64_t *out_handle, uint64_t *out_
 int32_t tearleads_native_sqlite_open_persistent(const uint8_t *path_ptr, uint64_t path_len, const uint8_t *key_ptr, uint64_t key_len, uint64_t guard_fn_addr, uint64_t *out_handle, uint64_t *out_err_ptr, uint64_t *out_err_len);
 int32_t tearleads_native_sqlite_exec(uint64_t handle, const uint8_t *req_ptr, uint64_t req_len, uint64_t *out_ptr, uint64_t *out_len);
 int32_t tearleads_native_sqlite_close(uint64_t handle);
+int32_t tearleads_native_engine_open_memory(uint64_t *out_handle, uint64_t *out_err_ptr, uint64_t *out_err_len);
+int32_t tearleads_native_engine_open_persistent(const uint8_t *db_path_ptr, uint64_t db_path_len, const uint8_t *key_ptr, uint64_t key_len, const uint8_t *blob_dir_ptr, uint64_t blob_dir_len, uint64_t guard_fn_addr, uint64_t *out_handle, uint64_t *out_err_ptr, uint64_t *out_err_len);
+int32_t tearleads_native_engine_call(uint64_t handle, const uint8_t *req_ptr, uint64_t req_len, uint64_t *out_ptr, uint64_t *out_len);
+int32_t tearleads_native_engine_close(uint64_t handle);
 
 #ifdef __cplusplus
 }

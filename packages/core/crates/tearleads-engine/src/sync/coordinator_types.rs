@@ -289,6 +289,13 @@ impl OrganizationPauseGate {
         std::mem::take(&mut self.parked_lanes)
     }
 
+    pub(super) fn retain_parked<F>(&mut self, mut keep: F)
+    where
+        F: FnMut(&str, &SyncLaneKind) -> bool,
+    {
+        self.parked_lanes.retain(|key, kind| keep(key, kind));
+    }
+
     pub(super) fn clear_parked(&mut self) {
         self.parked_lanes.clear();
     }

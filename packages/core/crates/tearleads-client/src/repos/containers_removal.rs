@@ -196,6 +196,48 @@ pub fn delete_containers_cascade<S: StoragePort + ?Sized>(
             r#"DELETE FROM "document_container_projection" WHERE container_id = ?1"#,
             &id_rows,
         )?;
+        let _ = tx.exec_many(
+            r#"UPDATE "document_projection"
+               SET container_id = (
+                 SELECT container_id FROM "document_container_projection"
+                 WHERE document_id = "document_projection".local_id
+                 ORDER BY container_id ASC LIMIT 1
+               )
+               WHERE container_id = ?1"#,
+            &id_rows,
+        )?;
+        let _ = tx.exec_many(
+            r#"UPDATE "contact_projection"
+               SET container_id = (
+                 SELECT container_id FROM "document_container_projection"
+                 WHERE document_id = "contact_projection".local_id
+                 ORDER BY container_id ASC LIMIT 1
+               )
+               WHERE container_id = ?1"#,
+            &id_rows,
+        )?;
         Ok(())
     })
+}
+
+/// Counts pending `local_intents` rows targeting or moving `container_id`.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
+pub fn count_pending_container_intents<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    container_id: &str,
+) -> Result<u64, RepoError> {
+    let res = exec_sql(
+        storage,
+        r#"SELECT COUNT(*) AS cnt FROM "local_intents"
+           WHERE sync_status = 'pending'
+             AND (subject_id = ?1 OR target_container_id = ?1 OR source_container_id = ?1)"#,
+        vec![SqlValue::Text(container_id.to_owned())],
+    )?;
+    let count = res
+        .rows
+        .first()
+        .map_or(Ok(0_i64), |row| super::req_i64(row, "local_intents", "cnt"))?;
+    Ok(u64::try_from(count).unwrap_or(0))
 }

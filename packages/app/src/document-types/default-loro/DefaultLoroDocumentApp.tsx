@@ -152,6 +152,7 @@ function DefaultLoroDocument() {
 
   return (
     <StructuredDocument
+      findEnabled={false}
       fields={
         <DefaultLoroDocumentFields
           documentKind={documentKind}

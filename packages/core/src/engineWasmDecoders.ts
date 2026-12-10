@@ -141,22 +141,34 @@ export function decodeMigrateResult(
   };
 }
 
+export function decodeContainerSummary(
+  raw: unknown,
+): EngineWasmContainerSummary {
+  const c = asRecord(raw, "container");
+  const localCreatedAt = optStringOrNull(c, "localCreatedAt", "container");
+  return {
+    displayName: optStringOrNull(c, "displayName", "container"),
+    effectiveAccessLevel: reqString(c, "effectiveAccessLevel", "container"),
+    icon: optStringOrNull(c, "icon", "container"),
+    id: reqString(c, "id", "container"),
+    ...(localCreatedAt !== null ? { localCreatedAt } : {}),
+    localUpdatedAt: reqString(c, "localUpdatedAt", "container"),
+    metadataDocumentId: optStringOrNull(c, "metadataDocumentId", "container"),
+    organizationId: reqString(c, "organizationId", "container"),
+    parentId: optStringOrNull(c, "parentId", "container"),
+    rootLaneMember: reqBoolean(c, "rootLaneMember", "container"),
+    serverCreatedAt: optStringOrNull(c, "serverCreatedAt", "container"),
+    serverUpdatedAt: optStringOrNull(c, "serverUpdatedAt", "container"),
+    systemSlot: optStringOrNull(c, "systemSlot", "container"),
+  };
+}
+
 export function decodeContainers(
   obj: Record<string, unknown>,
 ): ReadonlyArray<EngineWasmContainerSummary> {
-  return asArray(prop(obj, "containers"), "listContainers").map((raw) => {
-    const c = asRecord(raw, "container");
-    return {
-      displayName: optStringOrNull(c, "displayName", "container"),
-      effectiveAccessLevel: reqString(c, "effectiveAccessLevel", "container"),
-      id: reqString(c, "id", "container"),
-      localUpdatedAt: reqString(c, "localUpdatedAt", "container"),
-      organizationId: reqString(c, "organizationId", "container"),
-      parentId: optStringOrNull(c, "parentId", "container"),
-      rootLaneMember: reqBoolean(c, "rootLaneMember", "container"),
-      systemSlot: optStringOrNull(c, "systemSlot", "container"),
-    };
-  });
+  return asArray(prop(obj, "containers"), "listContainers").map(
+    decodeContainerSummary,
+  );
 }
 
 export function decodeSaveDocumentResult(

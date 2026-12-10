@@ -2,7 +2,7 @@
 // Do not edit by hand; run: bun run --cwd packages/core generate:native-abi
 import { FFIType } from "bun:ffi";
 
-export const EXPECTED_NATIVE_ABI_VERSION = 3;
+export const EXPECTED_NATIVE_ABI_VERSION = 4;
 
 export const NATIVE_SYMBOLS = {
   tearleads_native_abi_version: {
@@ -146,6 +146,33 @@ export const NATIVE_SYMBOLS = {
     returns: FFIType.i32,
   },
   tearleads_native_sqlite_close: {
+    args: [FFIType.u64],
+    returns: FFIType.i32,
+  },
+  tearleads_native_engine_open_memory: {
+    args: [FFIType.ptr, FFIType.ptr, FFIType.ptr],
+    returns: FFIType.i32,
+  },
+  tearleads_native_engine_open_persistent: {
+    args: [
+      FFIType.ptr,
+      FFIType.u64,
+      FFIType.ptr,
+      FFIType.u64,
+      FFIType.ptr,
+      FFIType.u64,
+      FFIType.u64,
+      FFIType.ptr,
+      FFIType.ptr,
+      FFIType.ptr,
+    ],
+    returns: FFIType.i32,
+  },
+  tearleads_native_engine_call: {
+    args: [FFIType.u64, FFIType.ptr, FFIType.u64, FFIType.ptr, FFIType.ptr],
+    returns: FFIType.i32,
+  },
+  tearleads_native_engine_close: {
     args: [FFIType.u64],
     returns: FFIType.i32,
   },

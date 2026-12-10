@@ -11,8 +11,11 @@
 /// Coarse domain command dispatcher (`migrateSchema`, `saveDocument`, etc.).
 pub mod commands;
 mod commands_backup;
+mod commands_containers;
+mod commands_doc_lifecycle;
 mod commands_doc_mutations;
 mod commands_documents;
+mod commands_org;
 mod commands_sync;
 /// Pure-Rust `EngineHostCallbacks` trait and `StoragePort`/`BlobStorePort` adapters.
 pub mod host_bridge;
@@ -24,6 +27,8 @@ mod sync_effects;
 mod sync_lanes;
 mod sync_runtime;
 mod sync_state;
+mod sync_workflow_codec;
+mod sync_workflows;
 #[cfg(target_arch = "wasm32")]
 mod wasm_abi;
 
@@ -32,9 +37,17 @@ mod test_host;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+mod tests_container_cleanup;
+#[cfg(test)]
+mod tests_delete_cleanup;
+#[cfg(test)]
 mod tests_security;
 #[cfg(test)]
 mod tests_sync;
+#[cfg(test)]
+mod tests_sync_workflows;
+#[cfg(test)]
+mod tests_workflows;
 
 pub use commands::{dispatch_engine_command, dispatch_engine_command_with_state};
 pub use host_bridge::EngineHostCallbacks;

@@ -150,7 +150,7 @@ pub unsafe extern "C" fn tearleads_native_sqlite_open_memory(
 }
 
 #[allow(unsafe_code)]
-unsafe fn decode_guard_fn(guard_fn_addr: u64) -> Result<Option<WriteGuard>, String> {
+pub(crate) unsafe fn decode_guard_fn(guard_fn_addr: u64) -> Result<Option<WriteGuard>, String> {
     if guard_fn_addr == 0 {
         return Ok(None);
     }

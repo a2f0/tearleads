@@ -36,8 +36,38 @@ else
     shasum -a 256 -c -
 fi
 
+extract_archive() {
+  archive="$1"
+  dest="$2"
+  if command -v unzip >/dev/null 2>&1; then
+    unzip -q "$archive" -d "$dest"
+    return
+  fi
+  # Newer Git for Windows / windows-2025 runner images omit unzip; fall back to
+  # Windows' bundled bsdtar (Git Bash's GNU tar cannot read .zip) or pwsh.
+  if command -v cygpath >/dev/null 2>&1; then
+    win_root="${SYSTEMROOT:-${SystemRoot:-C:/Windows}}"
+    win_tar="$(cygpath -u "$win_root")/System32/tar.exe"
+    win_archive="$(cygpath -w "$archive")"
+    win_dest="$(cygpath -w "$dest")"
+    if [ -x "$win_tar" ]; then
+      "$win_tar" -xf "$win_archive" -C "$win_dest"
+      return
+    fi
+    if command -v pwsh >/dev/null 2>&1; then
+      # shellcheck disable=SC2016 # $env:... is expanded by PowerShell, not sh.
+      ARCHIVE_PATH="$win_archive" DEST_PATH="$win_dest" \
+        pwsh -NoProfile -NonInteractive -Command \
+        'Expand-Archive -LiteralPath $env:ARCHIVE_PATH -DestinationPath $env:DEST_PATH -Force'
+      return
+    fi
+  fi
+  echo "error: unzip (or Windows tar.exe / pwsh) is required to extract $archive" >&2
+  return 1
+}
+
 echo "Extracting..."
-unzip -q "$WORK_DIR/$ARCHIVE_NAME" -d "$WORK_DIR"
+extract_archive "$WORK_DIR/$ARCHIVE_NAME" "$WORK_DIR"
 
 rm -rf "$DIST_DIR"
 mkdir -p "$DIST_DIR"

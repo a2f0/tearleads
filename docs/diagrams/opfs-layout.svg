@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="600" height="560" viewBox="0 0 600 560" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
-  <title>What one identity keeps in a device's origin storage</title>
-  <desc>The origin private file system holds two trees for each identity. Under tearleads-sqlite, one SAHPool directory per database keeps SQLite's files in pooled slot files with random names: each slot starts with a 4096-byte header (the file name in bytes 0 to 511, open flags in 512 to 515, a digest in 516 to 523) followed by the file's bytes. Under tearleads, one namespace directory per identity holds one encrypted .blob file per storage key: attachments added on the device, attachments downloaded from the server, and the window layout. Each blob file is a 39-byte magic, a 4-byte header length, a JSON header, and AES-256-GCM chunks of 5 MiB. The local keyring in IndexedDB holds the wrapping keys and manifests from which the database key and each namespace's blob key are derived.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" width="600" height="700" viewBox="0 0 600 700" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
+  <title>What one identity keeps in browser origin storage (OPFS)</title>
+  <desc>Browser origin storage (and WebView fallback installs) uses up to three OPFS trees plus the local keyring in IndexedDB. Under tearleads-sqlite, one SAHPool directory per database keeps SQLite's files in pooled slot files with random names: each slot starts with a 4096-byte header followed by ChaCha20-encrypted database pages. Under tearleads, the default per-key blob store holds one encrypted v2 .blob file per storage key. Under tearleads-blobs, the SDK opt-in co-located browser Rust engine Dedicated Worker stores encrypted blobs in a dual-pack SAHPool directory (blobs.active, blobs-0.pack, blobs-1.pack) with TLB2 records, split header and body CRC-32 checksums, and PBLT tail markers. The local keyring in IndexedDB holds the wrapping keys and manifests from which database and blob keys are derived.</desc>
   <defs>
     <style>
       .canvas,.box,.kbox { fill: #ffffff; }
@@ -21,8 +21,8 @@
       }
     </style>
   </defs>
-  <rect width="600" height="560" class="canvas"/>
-  <text x="16" y="24" class="colhead">ORIGIN PRIVATE FILE SYSTEM (OPFS)</text>
+  <rect width="600" height="700" class="canvas"/>
+  <text x="16" y="24" class="colhead">BROWSER ORIGIN PRIVATE FILE SYSTEM (OPFS)</text>
 
   <rect x="16" y="36" width="568" height="176" rx="4" class="box"/>
   <text x="28" y="58" class="name">SQLite database pool</text>
@@ -46,38 +46,55 @@
   <text x="416" y="161" class="meta">the file’s bytes</text>
   <text x="28" y="194" class="meta">The database’s pages are encrypted by SQLite3MultipleCiphers (ChaCha20).</text>
 
-  <rect x="16" y="228" width="568" height="224" rx="4" class="box"/>
-  <text x="28" y="250" class="name">Blob namespace</text>
-  <text x="28" y="270" class="mono">/tearleads/&lt;signing fingerprint&gt;/</text>
-  <text x="28" y="290" class="meta">One file per storage key, named by the key, URI-encoded, plus .blob:</text>
-  <text x="28" y="310" class="mono">&lt;localId&gt;-&lt;slotId&gt;-&lt;uuid&gt;.blob</text>
-  <text x="330" y="310" class="meta">an attachment added here</text>
-  <text x="28" y="328" class="mono">blob-&lt;blobId&gt;.blob</text>
-  <text x="330" y="328" class="meta">an attachment downloaded</text>
-  <text x="28" y="346" class="mono">shell%2Fdesktop-state.json.blob</text>
-  <text x="330" y="346" class="meta">the window layout</text>
-  <rect x="32" y="360" width="96" height="44" class="box"/>
-  <text x="40" y="378" class="mono">39 B</text>
-  <text x="40" y="395" class="meta">magic</text>
-  <rect x="128" y="360" width="96" height="44" class="box"/>
-  <text x="136" y="378" class="mono">4 B</text>
-  <text x="136" y="395" class="meta">header length</text>
-  <rect x="224" y="360" width="104" height="44" class="box"/>
-  <text x="232" y="378" class="mono">≤ 64 KiB</text>
-  <text x="232" y="395" class="meta">JSON header</text>
-  <rect x="328" y="360" width="120" height="44" class="box"/>
-  <text x="336" y="378" class="mono">5 MiB + 16 B</text>
-  <text x="336" y="395" class="meta">chunk 0</text>
-  <rect x="448" y="360" width="120" height="44" class="box"/>
-  <text x="456" y="378" class="mono">…</text>
-  <text x="456" y="395" class="meta">to the last chunk</text>
-  <text x="28" y="426" class="meta">Each chunk is AES-256-GCM; its additional data binds the namespace, storage</text>
-  <text x="28" y="442" class="meta">key, chunk index, and header, so a file renamed or spliced fails to decrypt.</text>
+  <rect x="16" y="226" width="568" height="218" rx="4" class="box"/>
+  <text x="28" y="248" class="name">Per-key blob namespace (default web app)</text>
+  <text x="28" y="268" class="mono">/tearleads/&lt;signing fingerprint&gt;/</text>
+  <text x="28" y="288" class="meta">One file per storage key, named by the key, URI-encoded, plus .blob:</text>
+  <text x="28" y="308" class="mono">&lt;localId&gt;-&lt;slotId&gt;-&lt;uuid&gt;.blob</text>
+  <text x="330" y="308" class="meta">an attachment added here</text>
+  <text x="28" y="326" class="mono">blob-&lt;blobId&gt;.blob</text>
+  <text x="330" y="326" class="meta">an attachment downloaded</text>
+  <text x="28" y="344" class="mono">shell%2Fdesktop-state.json.blob</text>
+  <text x="330" y="344" class="meta">the window layout</text>
+  <rect x="32" y="356" width="96" height="44" class="box"/>
+  <text x="40" y="374" class="mono">39 B</text>
+  <text x="40" y="391" class="meta">magic</text>
+  <rect x="128" y="356" width="96" height="44" class="box"/>
+  <text x="136" y="374" class="mono">4 B</text>
+  <text x="136" y="391" class="meta">header length</text>
+  <rect x="224" y="356" width="104" height="44" class="box"/>
+  <text x="232" y="374" class="mono">≤ 64 KiB</text>
+  <text x="232" y="391" class="meta">JSON header</text>
+  <rect x="328" y="356" width="120" height="44" class="box"/>
+  <text x="336" y="374" class="mono">5 MiB + 16 B</text>
+  <text x="336" y="391" class="meta">chunk 0</text>
+  <rect x="448" y="356" width="120" height="44" class="box"/>
+  <text x="456" y="374" class="mono">…</text>
+  <text x="456" y="391" class="meta">to the last chunk</text>
+  <text x="28" y="422" class="meta">AES-256-GCM chunks; AAD binds namespace, key, chunk index, and header.</text>
 
-  <rect x="16" y="468" width="568" height="76" rx="4" class="kbox"/>
-  <text x="28" y="490" class="name">Local keyring (IndexedDB, beside OPFS)</text>
-  <text x="28" y="510" class="mono">tearleads-local-keyring · wrappingKeys</text>
-  <text x="28" y="528" class="mono">tearleads-local-keyring-manifests · manifests</text>
-  <text x="572" y="510" text-anchor="end" class="klabel">derives the database key</text>
-  <text x="572" y="528" text-anchor="end" class="klabel">and each namespace’s blob key</text>
+  <rect x="16" y="458" width="568" height="134" rx="4" class="box"/>
+  <text x="28" y="480" class="name">Dual-pack SAHPool blob store (SDK opt-in Rust engine worker)</text>
+  <text x="28" y="500" class="mono">/tearleads-blobs/scope-&lt;sha256-40hex&gt;/{blobs.active,blobs-{0,1}.pack}</text>
+  <text x="28" y="518" class="meta">Three pre-opened SyncAccessHandles; blobs.active (5 B) selects pack 0 or 1.</text>
+  <rect x="32" y="528" width="112" height="40" class="box"/>
+  <text x="40" y="544" class="mono">21 B TLB2</text>
+  <text x="40" y="560" class="meta">op, lens, CRCs</text>
+  <rect x="144" y="528" width="108" height="40" class="box"/>
+  <text x="152" y="544" class="mono">≤ 1024 B</text>
+  <text x="152" y="560" class="meta">scoped key</text>
+  <rect x="252" y="528" width="224" height="40" class="box"/>
+  <text x="260" y="544" class="mono">Encrypted blob v2 (≤ 256 MiB)</text>
+  <text x="260" y="560" class="meta">AES-256-GCM inside engine WASM</text>
+  <rect x="476" y="528" width="92" height="40" class="box"/>
+  <text x="484" y="544" class="mono">4 B PBLT</text>
+  <text x="484" y="560" class="meta">tail marker</text>
+  <text x="28" y="584" class="meta">Atomic ping-pong compaction; torn tails recover safely, corrupt records fail closed.</text>
+
+  <rect x="16" y="608" width="568" height="76" rx="4" class="kbox"/>
+  <text x="28" y="630" class="name">Local keyring (IndexedDB, beside OPFS)</text>
+  <text x="28" y="650" class="mono">tearleads-local-keyring · wrappingKeys</text>
+  <text x="28" y="668" class="mono">tearleads-local-keyring-manifests · manifests</text>
+  <text x="572" y="650" text-anchor="end" class="klabel">derives the database key</text>
+  <text x="572" y="668" text-anchor="end" class="klabel">and each namespace’s blob key</text>
 </svg>

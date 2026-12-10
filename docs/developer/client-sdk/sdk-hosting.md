@@ -6,10 +6,13 @@ Requests authenticate with bearer tokens and retain the
 [signed protocol's](../../protocol-specification.md) verification requirements.
 
 Browser requests must not use cookie credentials (`credentials: "include"`).
-The API returns `Access-Control-Allow-Origin: *` without
-`Access-Control-Allow-Credentials`. It explicitly allows the authorization,
-content-type, and protocol request headers and exposes protocol response headers,
-including the API build version.
+By default the API returns `Access-Control-Allow-Origin: *` without
+`Access-Control-Allow-Credentials` (operators can optionally override this with
+a comma-separated `API_CORS_ORIGINS` allowlist in
+[`corsOrigins.ts`](../../../packages/api/src/corsOrigins.ts)). It explicitly
+allows the authorization, content-type, and protocol request headers and exposes
+protocol response headers, including the API build version and `Server-Timing`
+([`routeApp.ts`](../../../packages/api/src/routeApp.ts)).
 
 [Stripe checkout](../billing/stripe-checkout-client.md) and portal return URLs require
 approval in the API's separate `API_BILLING_RETURN_ORIGINS` allowlist. API
