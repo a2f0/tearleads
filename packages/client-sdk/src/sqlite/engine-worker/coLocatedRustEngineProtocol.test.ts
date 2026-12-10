@@ -405,5 +405,18 @@ describe("coLocatedRustEngineProtocol request validation", () => {
       expect(isCoLocatedRustEngineRequest(sample)).toBe(false);
       expect(extractMalformedRequestId(sample)).toBe(sample.id);
     }
+
+    // Object.prototype keys must never pass validation or throw.
+    for (const protoMethod of [
+      "constructor",
+      "toString",
+      "valueOf",
+      "hasOwnProperty",
+      "__proto__",
+    ]) {
+      const sample = { id: 300, method: protoMethod };
+      expect(isCoLocatedRustEngineRequest(sample)).toBe(false);
+      expect(extractMalformedRequestId(sample)).toBeNull();
+    }
   });
 });

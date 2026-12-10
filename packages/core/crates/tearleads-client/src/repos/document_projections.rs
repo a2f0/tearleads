@@ -287,6 +287,37 @@ fn decode_contact_row(row: &crate::ports::SqlRow) -> Result<ContactProjectionRec
     })
 }
 
+/// Returns `(has_contact_projection, has_calendar_projection)` for `local_id`
+/// using one indexed `EXISTS` lookup.
+///
+/// # Errors
+/// Returns [`RepoError::Storage`].
+pub fn has_secondary_document_projections<S: StoragePort + ?Sized>(
+    storage: &mut S,
+    local_id: &str,
+) -> Result<(bool, bool), RepoError> {
+    let res = exec_sql(
+        storage,
+        r#"SELECT
+            EXISTS(SELECT 1 FROM "contact_projection" WHERE local_id = ?1) AS had_contact,
+            (EXISTS(SELECT 1 FROM "document_calendar_items" WHERE local_id = ?1)
+                OR EXISTS(SELECT 1 FROM "document_calendar_index" WHERE local_id = ?1 AND is_calendar_source = 1)) AS had_calendar"#,
+        vec![SqlValue::Text(local_id.to_owned())],
+    )?;
+    let Some(row) = res.rows.first() else {
+        return Ok((false, false));
+    };
+    let had_contact = matches!(
+        row.columns.get("had_contact"),
+        Some(SqlValue::Integer(n)) if *n != 0
+    );
+    let had_calendar = matches!(
+        row.columns.get("had_calendar"),
+        Some(SqlValue::Integer(n)) if *n != 0
+    );
+    Ok((had_contact, had_calendar))
+}
+
 /// Reads a `contact_projection` row by `local_id`, if present.
 ///
 /// # Errors

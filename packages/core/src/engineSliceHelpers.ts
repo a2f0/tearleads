@@ -177,22 +177,26 @@ export function dispatchEngineSliceSnapshot(
   }
 }
 
-const LEGACY_SLICE_EXPANSIONS: Readonly<
-  Record<string, ReadonlyArray<EngineSliceId>>
-> = {
-  blobs: ["document-session", "system-monitor"],
-  containers: ["explorer", "favorites", "org-manager", "system-monitor"],
-  documents: [
-    "explorer",
-    "document-session",
-    "document-history",
-    "calendar",
-    "favorites",
-    "contacts",
-    "sync-queues",
-    "system-monitor",
+const LEGACY_SLICE_EXPANSIONS: ReadonlyMap<
+  string,
+  ReadonlyArray<EngineSliceId>
+> = new Map<string, ReadonlyArray<EngineSliceId>>([
+  ["blobs", ["document-session", "system-monitor"]],
+  ["containers", ["explorer", "favorites", "org-manager", "system-monitor"]],
+  [
+    "documents",
+    [
+      "explorer",
+      "document-session",
+      "document-history",
+      "calendar",
+      "favorites",
+      "contacts",
+      "sync-queues",
+      "system-monitor",
+    ],
   ],
-};
+]);
 
 /**
  * Normalizes canonical {@link EngineSliceId} keys or, when no canonical slice
@@ -214,7 +218,7 @@ export function expandEngineSliceInvalidationKeys(
   }
   const expanded = new Set<EngineSliceId>();
   for (const key of rawKeys) {
-    const slices = LEGACY_SLICE_EXPANSIONS[key];
+    const slices = LEGACY_SLICE_EXPANSIONS.get(key);
     if (slices) {
       for (const slice of slices) {
         expanded.add(slice);

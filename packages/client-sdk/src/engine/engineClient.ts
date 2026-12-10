@@ -66,6 +66,7 @@ function invokeListenerSafely(listener: () => void): void {
 
 class EngineClientImpl implements EngineClient {
   private readonly bySlice: SliceEntryMaps = createSliceEntryMaps();
+  private readonly accessOrder = new Map<string, EngineSliceId>();
   private readonly syncStatusListeners = new Set<
     (status: EngineWasmSyncStatus) => void
   >();
@@ -194,9 +195,20 @@ class EngineClientImpl implements EngineClient {
     for (const slice of ENGINE_SLICE_IDS) {
       this.bySlice[slice].clear();
     }
+    this.accessOrder.clear();
     this.syncStatusListeners.clear();
     this.syncErrorListeners.clear();
     await this.transport.close?.();
+  }
+
+  private touchAccessOrder(key: string, slice: EngineSliceId): void {
+    this.accessOrder.delete(key);
+    this.accessOrder.set(key, slice);
+  }
+
+  private deleteEntry(slice: EngineSliceId, key: string): void {
+    this.bySlice[slice].delete(key);
+    this.accessOrder.delete(key);
   }
 
   private getOrCreateEntry<K extends EngineSliceId>(
@@ -207,8 +219,7 @@ class EngineClientImpl implements EngineClient {
     const key = canonicalizeSliceKey(slice, params);
     const existing = map.get(key);
     if (existing) {
-      map.delete(key);
-      map.set(key, existing);
+      this.touchAccessOrder(key, slice);
       return existing;
     }
     const created: SliceCacheEntry<K> = {
@@ -219,54 +230,41 @@ class EngineClientImpl implements EngineClient {
       slice,
     };
     map.set(key, created);
+    this.touchAccessOrder(key, slice);
     this.pruneUnsubscribedEntries(key);
     return created;
   }
 
-  private countIdleUnsubscribedEntries(protectedKey?: string): number {
-    let count = 0;
-    for (const slice of ENGINE_SLICE_IDS) {
-      for (const entry of this.bySlice[slice].values()) {
-        if (
-          entry.key !== protectedKey &&
-          entry.listeners.size === 0 &&
-          entry.machine.status !== "fetching"
-        ) {
-          count += 1;
-        }
-      }
-    }
-    return count;
-  }
-
-  private dropIdleEntriesInSlice(
+  private isIdleUnsubscribed(
     slice: EngineSliceId,
-    limit: number,
+    key: string,
     protectedKey?: string,
-  ): number {
-    const map = this.bySlice[slice];
-    let dropped = 0;
-    for (const [key, entry] of map) {
-      if (dropped >= limit) break;
-      if (
-        key !== protectedKey &&
-        entry.listeners.size === 0 &&
-        entry.machine.status !== "fetching"
-      ) {
-        map.delete(key);
-        dropped += 1;
-      }
-    }
-    return dropped;
+  ): boolean {
+    if (key === protectedKey) return false;
+    const entry = this.bySlice[slice].get(key);
+    return (
+      entry !== undefined &&
+      entry.listeners.size === 0 &&
+      entry.machine.status !== "fetching"
+    );
   }
 
   private pruneUnsubscribedEntries(protectedKey?: string): void {
-    let toDrop =
-      this.countIdleUnsubscribedEntries(protectedKey) -
-      MAX_CACHED_UNSUBSCRIBED_ENTRIES;
-    for (const slice of ENGINE_SLICE_IDS) {
-      if (toDrop <= 0) return;
-      toDrop -= this.dropIdleEntriesInSlice(slice, toDrop, protectedKey);
+    const idleKeys: Array<{
+      readonly key: string;
+      readonly slice: EngineSliceId;
+    }> = [];
+    for (const [key, slice] of this.accessOrder) {
+      if (this.isIdleUnsubscribed(slice, key, protectedKey)) {
+        idleKeys.push({ key, slice });
+      }
+    }
+    const toDrop = idleKeys.length - MAX_CACHED_UNSUBSCRIBED_ENTRIES;
+    for (let i = 0; i < toDrop; i += 1) {
+      const target = idleKeys[i];
+      if (target) {
+        this.deleteEntry(target.slice, target.key);
+      }
     }
   }
 
@@ -285,7 +283,7 @@ class EngineClientImpl implements EngineClient {
       if (entry.listeners.size > 0) {
         this.startBackgroundFetch(entry);
       } else {
-        this.bySlice[entry.slice].delete(entry.key);
+        this.deleteEntry(entry.slice, entry.key);
       }
     }
   }
@@ -355,7 +353,7 @@ class EngineClientImpl implements EngineClient {
     const map = this.bySlice[slice];
     for (const entry of Array.from(map.values())) {
       if (entry.listeners.size === 0 && entry.machine.status !== "fetching") {
-        map.delete(entry.key);
+        this.deleteEntry(slice, entry.key);
         continue;
       }
       this.applyEvent(entry, { type: "INVALIDATED" });

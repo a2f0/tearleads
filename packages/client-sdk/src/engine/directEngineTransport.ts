@@ -57,10 +57,15 @@ const READ_ONLY_METHODS = new Set<string>([
   "syncStatus",
 ]);
 
+interface DirectInvalidationBatcher {
+  pendingSlices: Set<string> | null;
+}
+
 function createDirectSyncRunner(
   host: DirectEngineHost,
   syncNetwork: CoLocatedSyncNetworkOptions,
   pushHub: CoLocatedRustPushEventHub,
+  batcher: DirectInvalidationBatcher,
   runSerialized: <T>(fn: () => T) => Promise<T>,
 ): CoLocatedRustSyncEffectRunner {
   return new CoLocatedRustSyncEffectRunner(
@@ -73,6 +78,12 @@ function createDirectSyncRunner(
       ...syncNetwork,
       onInvalidateSlices: (sliceKeys) => {
         syncNetwork.onInvalidateSlices?.(sliceKeys);
+        if (batcher.pendingSlices !== null) {
+          for (const key of sliceKeys) {
+            batcher.pendingSlices.add(key);
+          }
+          return;
+        }
         pushHub.emitInvalidation(sliceKeys);
       },
       onSyncError: (error) => {
@@ -91,22 +102,36 @@ function executeDirectCommand(
   host: DirectEngineHost,
   command: EngineClientCommand,
   pushHub: CoLocatedRustPushEventHub,
+  batcher: DirectInvalidationBatcher,
   syncRunner: CoLocatedRustSyncEffectRunner | undefined,
 ): EngineClientCommandResult {
   const before = READ_ONLY_METHODS.has(command.method)
     ? null
     : indexEngineSliceRevisions(host.listSliceRevisions());
-  const result = dispatchRustEngineCommand(host, command, syncRunner);
+  const collected = new Set<string>();
+  batcher.pendingSlices = collected;
+  let result: EngineClientCommandResult;
+  try {
+    result = dispatchRustEngineCommand(host, command, syncRunner);
+  } finally {
+    batcher.pendingSlices = null;
+  }
   if (before !== null) {
-    const dirty = diffEngineSliceRevisions(before, host.listSliceRevisions());
-    if (dirty.length > 0) {
-      pushHub.emitInvalidation(dirty);
-    } else if (
-      command.method === "writeBlob" ||
-      command.method === "deleteBlob"
-    ) {
-      pushHub.emitInvalidation(["blobs"]);
+    for (const slice of diffEngineSliceRevisions(
+      before,
+      host.listSliceRevisions(),
+    )) {
+      collected.add(slice);
     }
+    if (
+      collected.size === 0 &&
+      (command.method === "writeBlob" || command.method === "deleteBlob")
+    ) {
+      collected.add("blobs");
+    }
+  }
+  if (collected.size > 0) {
+    pushHub.emitInvalidation(Array.from(collected));
   }
   if (result.kind === "syncStatus" && !syncRunner) {
     pushHub.emitSyncStatus(result.status);
@@ -127,6 +152,7 @@ export function createDirectEngineTransport(
   options: CreateDirectEngineTransportOptions = {},
 ): EngineTransport {
   const pushHub = new CoLocatedRustPushEventHub({});
+  const batcher: DirectInvalidationBatcher = { pendingSlices: null };
   const closeHostOnClose = options.closeHostOnClose ?? false;
   let closed = false;
   let queue: Promise<void> = Promise.resolve();
@@ -146,7 +172,13 @@ export function createDirectEngineTransport(
   };
 
   const syncRunner = options.syncNetwork
-    ? createDirectSyncRunner(host, options.syncNetwork, pushHub, runSerialized)
+    ? createDirectSyncRunner(
+        host,
+        options.syncNetwork,
+        pushHub,
+        batcher,
+        runSerialized,
+      )
     : undefined;
 
   return {
@@ -165,7 +197,7 @@ export function createDirectEngineTransport(
     },
     execute(command: EngineClientCommand): Promise<EngineClientCommandResult> {
       return runSerialized(() =>
-        executeDirectCommand(host, command, pushHub, syncRunner),
+        executeDirectCommand(host, command, pushHub, batcher, syncRunner),
       );
     },
     subscribePushEvents(handlers) {

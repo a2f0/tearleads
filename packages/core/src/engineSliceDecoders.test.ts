@@ -299,6 +299,40 @@ describe("@tearleads/core live ViewModel slices", () => {
           engine.deleteContainers(["ctr-parity"], { force: true });
         },
       );
+      const exported = engine.exportBackup({
+        allowUnencrypted: true,
+        includeBlobs: false,
+      });
+      assertParity(
+        "restoreBackup",
+        dirtyEngineSlicesForMethod("restoreBackup"),
+        () => {
+          engine.restoreBackup(exported.bytes, { allowUnencrypted: true });
+        },
+      );
+      assertParity(
+        "syncStart(init+setSession)",
+        dirtyEngineSlicesForMethod("syncStart"),
+        () => {
+          engine.syncInit({
+            apiOrigin: "https://api.example.test",
+            deviceId: "dev-parity",
+            userId: "user-parity",
+          });
+          engine.syncSetSession({
+            issuedAtMs: Date.now(),
+            token: "tok-parity",
+            userId: "user-parity",
+          });
+        },
+      );
+      assertParity(
+        "syncLogout",
+        dirtyEngineSlicesForMethod("syncLogout"),
+        () => {
+          engine.syncLogout();
+        },
+      );
       assertParity(
         "readOnly(listContainers)",
         dirtyEngineSlicesForMethod("listContainers"),
@@ -306,6 +340,18 @@ describe("@tearleads/core live ViewModel slices", () => {
           engine.listContainers();
         },
       );
+      // writeBlob/deleteBlob deliberately emit the TS-only legacy "blobs" token
+      // (used by worker cross-tab blob listeners) without bumping SQLite slice revisions.
+      expect(dirtyEngineSlicesForMethod("writeBlob")).toEqual(["blobs"]);
+      expect(dirtyEngineSlicesForMethod("deleteBlob")).toEqual(["blobs"]);
+      // Prototype keys must never be resolved as legacy slice expansions.
+      expect(
+        expandEngineSliceInvalidationKeys([
+          "constructor",
+          "toString",
+          "hasOwnProperty",
+        ]),
+      ).toEqual([]);
     } finally {
       engine.close();
     }
