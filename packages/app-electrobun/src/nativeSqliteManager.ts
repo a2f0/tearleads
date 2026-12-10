@@ -12,6 +12,7 @@ import {
 } from "@tearleads/core/native";
 
 const DATABASE_NOT_INITIALIZED_MESSAGE = "Database has not been initialized.";
+const MAX_MEMORY_CONNECTIONS = 16;
 const SQLITE_KEY_BYTES = 32;
 const HEX_KEY_PATTERN = /^[0-9a-fA-F]{64}$/u;
 
@@ -208,6 +209,7 @@ async function unlinkIfPresent(filePath: string): Promise<void> {
 export class NativeSqliteManager {
   private readonly backend: NativeSqliteBackend;
   private readonly connections = new Map<string, ActiveConnection>();
+  private readonly lastPersistentFileByConnection = new Map<string, string>();
   private readonly onWipeBlobs: (() => Promise<void>) | undefined;
   private readonly sqliteDir: string;
 
@@ -225,6 +227,7 @@ export class NativeSqliteManager {
     for (const connectionId of [...this.connections.keys()]) {
       this.closeConnection(connectionId);
     }
+    this.lastPersistentFileByConnection.clear();
   }
 
   /**
@@ -290,6 +293,20 @@ export class NativeSqliteManager {
     }
   }
 
+  private evictOldestMemoryConnectionIfFull(): void {
+    let memoryCount = 0;
+    let oldestMemoryId: string | undefined;
+    for (const [id, active] of this.connections.entries()) {
+      if (active.filePath === null) {
+        memoryCount += 1;
+        oldestMemoryId ??= id;
+      }
+    }
+    if (memoryCount >= MAX_MEMORY_CONNECTIONS && oldestMemoryId !== undefined) {
+      this.closeConnection(oldestMemoryId);
+    }
+  }
+
   private handleInit(
     connectionId: string,
     rawParams: unknown,
@@ -298,6 +315,8 @@ export class NativeSqliteManager {
     this.closeConnection(connectionId);
 
     if (params.persistence === "memory") {
+      this.lastPersistentFileByConnection.delete(connectionId);
+      this.evictOldestMemoryConnectionIfFull();
       const db = this.backend.openMemory();
       this.connections.set(connectionId, { db, filePath: null });
       return { ok: true };
@@ -330,6 +349,7 @@ export class NativeSqliteManager {
     try {
       const db = this.backend.openPersistent(filePath, keyBytes);
       this.connections.set(connectionId, { db, filePath });
+      this.lastPersistentFileByConnection.set(connectionId, filePath);
       return { ok: true };
     } finally {
       keyBytes.fill(0);
@@ -363,13 +383,25 @@ export class NativeSqliteManager {
     connectionId: string,
   ): Promise<NativeSqliteRpcResponse> {
     const closed = this.closeConnection(connectionId);
-    if (closed?.filePath) {
-      this.closeConnectionsForFile(closed.filePath);
+    const targetFilePath =
+      closed?.filePath ??
+      this.lastPersistentFileByConnection.get(connectionId) ??
+      null;
+    this.lastPersistentFileByConnection.delete(connectionId);
+    if (targetFilePath) {
+      this.closeConnectionsForFile(targetFilePath);
+      for (const [id, remembered] of [
+        ...this.lastPersistentFileByConnection.entries(),
+      ]) {
+        if (remembered === targetFilePath) {
+          this.lastPersistentFileByConnection.delete(id);
+        }
+      }
       await Promise.all([
-        unlinkIfPresent(closed.filePath),
-        unlinkIfPresent(`${closed.filePath}-journal`),
-        unlinkIfPresent(`${closed.filePath}-wal`),
-        unlinkIfPresent(`${closed.filePath}-shm`),
+        unlinkIfPresent(targetFilePath),
+        unlinkIfPresent(`${targetFilePath}-journal`),
+        unlinkIfPresent(`${targetFilePath}-wal`),
+        unlinkIfPresent(`${targetFilePath}-shm`),
       ]);
     }
     return { ok: true };

@@ -1,4 +1,7 @@
-import type { NativeBlobManager } from "./nativeBlobManager";
+import {
+  type NativeBlobManager,
+  NativeBlobValidationError,
+} from "./nativeBlobManager";
 import {
   type NativeBridgeAuthPolicy,
   verifyNativeBridgeRequest,
@@ -25,13 +28,21 @@ import type {
   NativeSqliteRpcRequest,
 } from "./nativeSqliteManager";
 
+const MAX_BINARY_REQUEST_BYTES = 4 * 1024 * 1024;
+const NO_STORE_HEADERS = { "Cache-Control": "no-store" } as const;
+
 export interface NativeBridgeHandlerDependencies {
   readonly authPolicy: NativeBridgeAuthPolicy;
   readonly blobManager: NativeBlobManager | null;
   readonly sqliteManager: NativeSqliteManager | null;
 }
 
-const NO_STORE_HEADERS = { "Cache-Control": "no-store" } as const;
+class PayloadTooLargeError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "PayloadTooLargeError";
+  }
+}
 
 function jsonNoStore(body: unknown, status = 200): Response {
   return Response.json(body, { headers: NO_STORE_HEADERS, status });
@@ -49,6 +60,28 @@ function errorMessage(error: unknown): string {
   return error instanceof Error && error.message.length > 0
     ? error.message
     : String(error);
+}
+
+async function readBoundedBinaryBody(
+  req: Request,
+  maxBytes: number,
+): Promise<Uint8Array> {
+  const declaredLength = req.headers.get("content-length");
+  if (declaredLength !== null) {
+    const parsedLength = Number(declaredLength);
+    if (Number.isFinite(parsedLength) && parsedLength > maxBytes) {
+      throw new PayloadTooLargeError(
+        `Request body exceeds ${maxBytes} bytes; use chunked streaming.`,
+      );
+    }
+  }
+  const bytes = new Uint8Array(await req.arrayBuffer());
+  if (bytes.byteLength > maxBytes) {
+    throw new PayloadTooLargeError(
+      `Request body exceeds ${maxBytes} bytes; use chunked streaming.`,
+    );
+  }
+  return bytes;
 }
 
 async function readJsonObject(req: Request): Promise<object | null> {
@@ -160,12 +193,16 @@ async function handleStorageWipe(
   if (!sqliteManager && !blobManager) {
     return textNoStore("Native storage backend is unavailable.", 503);
   }
-  if (sqliteManager) {
-    await sqliteManager.wipeAllStorage();
-  } else {
-    await blobManager?.wipeAll();
+  try {
+    if (sqliteManager) {
+      await sqliteManager.wipeAllStorage();
+    } else {
+      await blobManager?.wipeAll();
+    }
+    return emptyNoStore(204);
+  } catch (error) {
+    return textNoStore(errorMessage(error), 500);
   }
-  return emptyNoStore(204);
 }
 
 async function handleBlobStatOrDelete(
@@ -233,7 +270,7 @@ async function handleBlobSingleWrite(
   if (!namespace || !storageKey) {
     return textNoStore("Missing blob write headers", 400);
   }
-  const bytes = new Uint8Array(await req.arrayBuffer());
+  const bytes = await readBoundedBinaryBody(req, MAX_BINARY_REQUEST_BYTES);
   await blobManager.writeBytes(namespace, storageKey, bytes);
   return emptyNoStore(204);
 }
@@ -259,7 +296,7 @@ async function handleBlobStreamingWrite(
     if (!uploadId) {
       return textNoStore("Missing blob upload id", 400);
     }
-    const chunk = new Uint8Array(await req.arrayBuffer());
+    const chunk = await readBoundedBinaryBody(req, MAX_BINARY_REQUEST_BYTES);
     await blobManager.appendChunk(uploadId, chunk);
     return emptyNoStore(204);
   }
@@ -275,6 +312,16 @@ async function handleBlobStreamingWrite(
     await blobManager.abortWrite(uploadId);
   }
   return emptyNoStore(204);
+}
+
+function classifyBlobErrorStatus(error: unknown): number {
+  if (error instanceof PayloadTooLargeError) {
+    return 413;
+  }
+  if (error instanceof NativeBlobValidationError) {
+    return 400;
+  }
+  return 500;
 }
 
 async function handleBlobRequest(
@@ -304,7 +351,7 @@ async function handleBlobRequest(
         return textNoStore("Not found", 404);
     }
   } catch (error) {
-    return textNoStore(errorMessage(error), 400);
+    return textNoStore(errorMessage(error), classifyBlobErrorStatus(error));
   }
 }
 

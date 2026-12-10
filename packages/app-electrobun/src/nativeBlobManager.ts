@@ -17,12 +17,22 @@ const DEFAULT_UPLOAD_IDLE_TIMEOUT_MS = 5 * 60 * 1000;
 const IS_WINDOWS = process.platform === "win32";
 const OPEN_NOFOLLOW_FLAG = IS_WINDOWS ? 0 : fsConstants.O_NOFOLLOW;
 
+/** Caller-input or protocol limit error (mapped to HTTP 400 by the bridge). */
+export class NativeBlobValidationError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "NativeBlobValidationError";
+  }
+}
+
 interface ActiveBlobUpload {
   bytesWritten: number;
+  closed: boolean;
   readonly dirPath: string;
   readonly filePath: string;
   readonly handle: FileHandle;
   lastActivityMs: number;
+  tail: Promise<void>;
   readonly tmpPath: string;
 }
 
@@ -48,7 +58,7 @@ function sha256Hex(value: string): string {
 
 function assertNonEmptyLabel(value: string, label: string): void {
   if (value.length === 0) {
-    throw new Error(`${label} must be non-empty.`);
+    throw new NativeBlobValidationError(`${label} must be non-empty.`);
   }
 }
 
@@ -103,16 +113,20 @@ function assertOptionalRangeParams(
   byteLength: number | undefined,
 ): void {
   if (offset !== undefined && (!Number.isSafeInteger(offset) || offset < 0)) {
-    throw new Error("Blob read range must use non-negative safe integers.");
+    throw new NativeBlobValidationError(
+      "Blob read range must use non-negative safe integers.",
+    );
   }
   if (
     byteLength !== undefined &&
     (!Number.isSafeInteger(byteLength) || byteLength < 0)
   ) {
-    throw new Error("Blob read range must use non-negative safe integers.");
+    throw new NativeBlobValidationError(
+      "Blob read range must use non-negative safe integers.",
+    );
   }
   if (byteLength !== undefined && byteLength > MAX_NATIVE_BLOB_READ_BYTES) {
-    throw new Error(
+    throw new NativeBlobValidationError(
       `Blob read range exceeds ${MAX_NATIVE_BLOB_READ_BYTES} bytes; use chunked range reads.`,
     );
   }
@@ -123,21 +137,30 @@ function assertRangeBounds(
   offset: number,
   byteLength: number,
 ): void {
-  if (
-    !Number.isSafeInteger(offset) ||
-    offset < 0 ||
-    !Number.isSafeInteger(byteLength) ||
-    byteLength < 0
-  ) {
-    throw new Error("Blob read range must use non-negative safe integers.");
-  }
+  assertOptionalRangeParams(offset, byteLength);
   if (offset + byteLength > totalByteLength) {
-    throw new Error("Blob read range exceeds stored file length.");
-  }
-  if (byteLength > MAX_NATIVE_BLOB_READ_BYTES) {
-    throw new Error(
-      `Blob read range exceeds ${MAX_NATIVE_BLOB_READ_BYTES} bytes; use chunked range reads.`,
+    throw new NativeBlobValidationError(
+      "Blob read range exceeds stored file length.",
     );
+  }
+}
+
+async function writeChunkBytes(
+  upload: ActiveBlobUpload,
+  chunk: Uint8Array,
+): Promise<void> {
+  let written = 0;
+  while (written < chunk.byteLength) {
+    const { bytesWritten } = await upload.handle.write(
+      chunk,
+      written,
+      chunk.byteLength - written,
+    );
+    if (bytesWritten === 0) {
+      throw new Error("Short write while writing native blob chunk.");
+    }
+    written += bytesWritten;
+    upload.bytesWritten += bytesWritten;
   }
 }
 
@@ -252,7 +275,9 @@ export class NativeBlobManager {
   async beginWrite(namespace: string, storageKey: string): Promise<string> {
     await this.reapExpiredUploads();
     if (this.uploads.size >= MAX_ACTIVE_UPLOADS) {
-      throw new Error("Too many concurrent native blob uploads.");
+      throw new NativeBlobValidationError(
+        "Too many concurrent native blob uploads.",
+      );
     }
     const { dirPath, filePath } = resolveBlobLocation(
       this.blobsDir,
@@ -270,10 +295,12 @@ export class NativeBlobManager {
     const handle = await open(tmpPath, flags, 0o600);
     this.uploads.set(uploadId, {
       bytesWritten: 0,
+      closed: false,
       dirPath,
       filePath,
       handle,
       lastActivityMs: this.now(),
+      tail: Promise.resolve(),
       tmpPath,
     });
     return uploadId;
@@ -283,47 +310,59 @@ export class NativeBlobManager {
     await this.reapExpiredUploads();
     const upload = this.uploads.get(uploadId);
     if (!upload) {
-      throw new Error("Unknown or closed native blob upload.");
-    }
-    if (upload.bytesWritten + chunk.byteLength > this.maxUploadBytes) {
-      await this.abortWrite(uploadId);
-      throw new Error(
-        `Native blob upload exceeds maximum size (${this.maxUploadBytes} bytes).`,
+      throw new NativeBlobValidationError(
+        "Unknown or closed native blob upload.",
       );
     }
-    upload.lastActivityMs = this.now();
-    let written = 0;
-    while (written < chunk.byteLength) {
-      const { bytesWritten } = await upload.handle.write(
-        chunk,
-        written,
-        chunk.byteLength - written,
-      );
-      if (bytesWritten === 0) {
-        throw new Error("Short write while writing native blob chunk.");
+    await this.serializeUploadOp(upload, async () => {
+      if (upload.closed) {
+        throw new NativeBlobValidationError(
+          "Unknown or closed native blob upload.",
+        );
       }
-      written += bytesWritten;
-      upload.bytesWritten += bytesWritten;
-    }
+      if (upload.bytesWritten + chunk.byteLength > this.maxUploadBytes) {
+        await this.cleanupUploadUnlocked(uploadId, upload);
+        throw new NativeBlobValidationError(
+          `Native blob upload exceeds maximum size (${this.maxUploadBytes} bytes).`,
+        );
+      }
+      upload.lastActivityMs = this.now();
+      try {
+        await writeChunkBytes(upload, chunk);
+      } catch (error) {
+        await this.cleanupUploadUnlocked(uploadId, upload);
+        throw error;
+      }
+    });
   }
 
   async commitWrite(uploadId: string): Promise<void> {
     await this.reapExpiredUploads();
     const upload = this.uploads.get(uploadId);
     if (!upload) {
-      throw new Error("Unknown or closed native blob upload.");
+      throw new NativeBlobValidationError(
+        "Unknown or closed native blob upload.",
+      );
     }
-    this.uploads.delete(uploadId);
-    try {
-      await upload.handle.sync();
-      await upload.handle.close();
-      await rename(upload.tmpPath, upload.filePath);
-      await syncDirectoryBestEffort(upload.dirPath);
-    } catch (error) {
-      await upload.handle.close().catch(() => undefined);
-      await unlinkIfPresent(upload.tmpPath).catch(() => undefined);
-      throw error;
-    }
+    await this.serializeUploadOp(upload, async () => {
+      if (upload.closed) {
+        throw new NativeBlobValidationError(
+          "Unknown or closed native blob upload.",
+        );
+      }
+      upload.closed = true;
+      this.uploads.delete(uploadId);
+      try {
+        await upload.handle.sync();
+        await upload.handle.close();
+        await rename(upload.tmpPath, upload.filePath);
+        await syncDirectoryBestEffort(upload.dirPath);
+      } catch (error) {
+        await upload.handle.close().catch(() => undefined);
+        await unlinkIfPresent(upload.tmpPath).catch(() => undefined);
+        throw error;
+      }
+    });
   }
 
   async abortWrite(uploadId: string): Promise<void> {
@@ -331,9 +370,9 @@ export class NativeBlobManager {
     if (!upload) {
       return;
     }
-    this.uploads.delete(uploadId);
-    await upload.handle.close().catch(() => undefined);
-    await unlinkIfPresent(upload.tmpPath).catch(() => undefined);
+    await this.serializeUploadOp(upload, async () => {
+      await this.cleanupUploadUnlocked(uploadId, upload);
+    });
   }
 
   async deleteBytes(namespace: string, storageKey: string): Promise<void> {
@@ -354,6 +393,31 @@ export class NativeBlobManager {
   async wipeAll(): Promise<void> {
     await this.closeAll();
     await rm(this.blobsDir, { force: true, recursive: true });
+  }
+
+  private async cleanupUploadUnlocked(
+    uploadId: string,
+    upload: ActiveBlobUpload,
+  ): Promise<void> {
+    if (upload.closed) {
+      return;
+    }
+    upload.closed = true;
+    this.uploads.delete(uploadId);
+    await upload.handle.close().catch(() => undefined);
+    await unlinkIfPresent(upload.tmpPath).catch(() => undefined);
+  }
+
+  private serializeUploadOp(
+    upload: ActiveBlobUpload,
+    operation: () => Promise<void>,
+  ): Promise<void> {
+    const next = upload.tail.then(operation);
+    upload.tail = next.then(
+      () => undefined,
+      () => undefined,
+    );
+    return next;
   }
 
   private async reapExpiredUploads(): Promise<void> {

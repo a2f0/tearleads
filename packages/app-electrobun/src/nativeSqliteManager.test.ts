@@ -168,6 +168,40 @@ describe("NativeSqliteManager (dylib-free injected backend)", () => {
     expect(blobsWiped).toBe(1);
     expect(existsSync(openedPaths[0] ?? "")).toBe(false);
   });
+
+  test("deletes persistent database files even when close precedes delete on the same connection", async () => {
+    const validKey = randomBytes(32).toString("base64");
+    expect(
+      await manager.handleRequest({
+        connectionId: "close-then-delete",
+        method: "init",
+        params: {
+          cipher: "chacha20",
+          dbName: "db-close-delete",
+          key: validKey,
+          persistence: "opfs-sahpool",
+        },
+      }),
+    ).toEqual({ ok: true });
+    const filePath = openedPaths[0] ?? "";
+    expect(existsSync(filePath)).toBe(true);
+
+    expect(
+      await manager.handleRequest({
+        connectionId: "close-then-delete",
+        method: "close",
+      }),
+    ).toEqual({ ok: true });
+    expect(existsSync(filePath)).toBe(true);
+
+    expect(
+      await manager.handleRequest({
+        connectionId: "close-then-delete",
+        method: "delete",
+      }),
+    ).toEqual({ ok: true });
+    expect(existsSync(filePath)).toBe(false);
+  });
 });
 
 describe.if(hasNativeLibrary)(

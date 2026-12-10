@@ -8,7 +8,6 @@ import {
   type LocalKeyPurpose,
   type LocalKeyring,
   Tearleads,
-  wrapEncryptedBlobStore,
 } from "@tearleads/client-sdk";
 import {
   createContext,
@@ -66,6 +65,11 @@ function allowDevelopmentBlobStoreFallback(): boolean {
 function createDevelopmentBlobStoreFactory(
   createBackingBlobStore?: BlobStoreFactory | undefined,
 ): BlobStoreFactory {
+  if (createBackingBlobStore) {
+    throw new Error(
+      "A local keyring is required to encrypt blobs written to createBackingBlobStore.",
+    );
+  }
   if (!allowDevelopmentBlobStoreFallback()) {
     throw new Error(
       "AppHostConfig.createBlobStore is required outside local development.",
@@ -73,14 +77,9 @@ function createDevelopmentBlobStoreFactory(
   }
 
   return (namespace) =>
-    createBackingBlobStore
-      ? wrapEncryptedBlobStore(createBackingBlobStore(namespace), {
-          key: DEVELOPMENT_LOCAL_STORAGE_KEY,
-          namespace,
-        })
-      : createEncryptedBlobStore(namespace, {
-          key: DEVELOPMENT_LOCAL_STORAGE_KEY,
-        });
+    createEncryptedBlobStore(namespace, {
+      key: DEVELOPMENT_LOCAL_STORAGE_KEY,
+    });
 }
 
 function localBlobStoreKeyPurpose(namespace: string): LocalKeyPurpose {

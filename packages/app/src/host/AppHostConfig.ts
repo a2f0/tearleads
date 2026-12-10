@@ -131,7 +131,8 @@ export interface AppHostConfigOptions {
    * Raw persistent backing store for local encrypted blobs (for example native
    * disk storage on Electrobun or Capacitor). `TearleadsProvider` wraps it with
    * `createLazyEncryptedBlobStore` using the local keyring (preserving PIN
-   * locking) so only ciphertext ever reaches the backing store.
+   * locking) so only ciphertext ever reaches the backing store. Ignored when
+   * `createBlobStore` is also provided.
    */
   readonly createBackingBlobStore?: BlobStoreFactory | undefined;
   readonly createBlobStore?: BlobStoreFactory | undefined;

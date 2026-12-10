@@ -9,8 +9,11 @@ import { NativeBlobManager } from "./nativeBlobManager";
 import { createNativeBridgeToken } from "./nativeBridgeAuth";
 import { createNativeBridgeHandler } from "./nativeBridgeHandler";
 import {
+  ELECTROBUN_BLOB_KEY_HEADER,
+  ELECTROBUN_BLOB_NAMESPACE_HEADER,
   ELECTROBUN_NATIVE_BLOB_READ_PATH,
   ELECTROBUN_NATIVE_BLOB_STAT_PATH,
+  ELECTROBUN_NATIVE_BLOB_WRITE_PATH,
   ELECTROBUN_NATIVE_BRIDGE_GLOBAL_KEY,
   ELECTROBUN_NATIVE_BRIDGE_TOKEN_HEADER,
   ELECTROBUN_NATIVE_SQLITE_PATH,
@@ -139,7 +142,7 @@ describe("nativeBridgeHandler and renderer adapters (dylib-free)", () => {
     ).toBe(503);
   });
 
-  test("returns 400 on malformed payloads and invalid blob ranges, and 404 on unknown routes", async () => {
+  test("returns 400 on malformed payloads and invalid blob ranges, 413 on oversized single writes, and 404 on unknown routes", async () => {
     expect(
       (await handler(authedRequest("/__electrobun/native/blobs/unknown")))
         ?.status,
@@ -159,6 +162,22 @@ describe("nativeBridgeHandler and renderer adapters (dylib-free)", () => {
         )
       )?.status,
     ).toBe(400);
+
+    const oversizedWrite = new Request(
+      `http://127.0.0.1:3002${ELECTROBUN_NATIVE_BLOB_WRITE_PATH}`,
+      {
+        body: new Uint8Array(4 * 1024 * 1024 + 1),
+        headers: {
+          [ELECTROBUN_BLOB_KEY_HEADER]: "huge",
+          [ELECTROBUN_BLOB_NAMESPACE_HEADER]: "ns",
+          host: "127.0.0.1:3002",
+          origin: "http://127.0.0.1:3002",
+          [ELECTROBUN_NATIVE_BRIDGE_TOKEN_HEADER]: token,
+        },
+        method: "POST",
+      },
+    );
+    expect((await handler(oversizedWrite))?.status).toBe(413);
   });
 
   test("drives SQLite runtime, chunked blob store, and storage wipe without dylib", async () => {
