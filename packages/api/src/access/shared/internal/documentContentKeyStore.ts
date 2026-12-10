@@ -20,6 +20,7 @@ import {
   loadDocumentContentKeyBundles,
   loadDocumentContentKeyEpochRow,
   loadLatestDocumentContentKeyEpochRow,
+  loadLatestDocumentContentKeyEpochRowWithKeyring,
   toStoredBundle,
 } from "./documentContentKeyBundleReads";
 import {
@@ -63,18 +64,13 @@ export {
   listDocumentContentKeyTargetsByEpochIds,
 };
 
+/** One epoch's bundle; its sealed keyring is never read (null). */
 export async function getDocumentContentKeyBundle(
   documentId: string,
   contentKeyEpoch: number,
   executor: DatabaseSession,
-  options?: { readonly includeSealedKeyring?: boolean | undefined },
 ): Promise<StoredDocumentContentKeyBundle | null> {
-  return loadDocumentContentKeyBundle(
-    documentId,
-    contentKeyEpoch,
-    executor,
-    options,
-  );
+  return loadDocumentContentKeyBundle(documentId, contentKeyEpoch, executor);
 }
 
 export async function getDocumentContentKeyBundles(
@@ -87,11 +83,16 @@ export async function getDocumentContentKeyBundles(
   return loadDocumentContentKeyBundles(requests, executor);
 }
 
+/** The latest bundle with its sealed keyring, for the writer projection. */
 async function getLatestDocumentContentKeyBundle(
   documentId: string,
   executor: DatabaseSession,
 ): Promise<StoredDocumentContentKeyBundle | null> {
-  return documentContentKeyStore.getLatestBundle(documentId, executor);
+  const row = await loadLatestDocumentContentKeyEpochRowWithKeyring(
+    documentId,
+    executor,
+  );
+  return row ? toStoredBundle(row, executor) : null;
 }
 
 export async function getLatestDocumentContentKeyEpoch(
