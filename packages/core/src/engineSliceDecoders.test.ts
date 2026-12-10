@@ -4,6 +4,12 @@ import {
   decodeSliceSnapshot,
 } from "./engineSliceDecoders";
 import {
+  diffEngineSliceRevisions,
+  dirtyEngineSlicesForMethod,
+  expandEngineSliceInvalidationKeys,
+  indexEngineSliceRevisions,
+} from "./engineSliceHelpers";
+import {
   ENGINE_SLICE_IDS,
   isEngineSliceId,
   openNativeMemoryEngine,
@@ -113,5 +119,195 @@ describe("@tearleads/core live ViewModel slices", () => {
         state: {},
       }),
     ).toThrow(/Slice snapshot mismatch/);
+  });
+
+  test("TS dirtyEngineSlicesForMethod matches Rust dirty_slices_for_command across mutations", () => {
+    const engine = openNativeMemoryEngine();
+    const assertParity = (
+      label: string,
+      tsRaw: ReadonlyArray<string>,
+      run: () => void,
+    ) => {
+      const before = indexEngineSliceRevisions(engine.listSliceRevisions());
+      run();
+      const rustDirty = [
+        ...diffEngineSliceRevisions(before, engine.listSliceRevisions()),
+      ].sort();
+      const tsDirty = [...expandEngineSliceInvalidationKeys(tsRaw)].sort();
+      expect(tsDirty, label).toEqual(rustDirty);
+    };
+
+    try {
+      assertParity(
+        "migrateSchema",
+        dirtyEngineSlicesForMethod("migrateSchema"),
+        () => {
+          engine.migrateSchema();
+        },
+      );
+      assertParity(
+        "upsertContainer",
+        dirtyEngineSlicesForMethod("upsertContainer"),
+        () => {
+          engine.upsertContainer({
+            displayName: "Parity Folder",
+            id: "ctr-parity",
+            organizationId: "org-parity",
+          });
+        },
+      );
+      assertParity(
+        "saveDocument(note)",
+        dirtyEngineSlicesForMethod("saveDocument", {
+          calendarChanged: false,
+          calendarItemCount: 0,
+          contactChanged: false,
+          contactProjected: false,
+          documentKind: "note",
+        }),
+        () => {
+          const res = engine.saveDocument({
+            containerId: "ctr-parity",
+            documentKind: "note",
+            localId: "doc-parity-note",
+            text: "plain note",
+          });
+          expect(res.contactChanged).toBe(false);
+          expect(res.calendarChanged).toBe(false);
+        },
+      );
+      assertParity(
+        "saveDocument(contact)",
+        dirtyEngineSlicesForMethod("saveDocument", {
+          calendarChanged: false,
+          calendarItemCount: 0,
+          contactChanged: true,
+          contactProjected: true,
+          documentKind: "contact",
+        }),
+        () => {
+          engine.saveDocument({
+            containerId: "ctr-parity",
+            documentKind: "contact",
+            fields: { firstName: "Grace" },
+            localId: "doc-parity-contact",
+          });
+        },
+      );
+      assertParity(
+        "saveDocument(contact update without repeating kind)",
+        dirtyEngineSlicesForMethod("saveDocument", {
+          calendarChanged: false,
+          calendarItemCount: 0,
+          contactChanged: true,
+          contactProjected: true,
+          documentKind: undefined,
+        }),
+        () => {
+          const res = engine.saveDocument({
+            fields: { firstName: "Grace M." },
+            localId: "doc-parity-contact",
+          });
+          expect(res.contactProjected).toBe(true);
+          expect(res.contactChanged).toBe(true);
+        },
+      );
+      assertParity(
+        "saveDocument(todo_list adds due date)",
+        dirtyEngineSlicesForMethod("saveDocument", {
+          calendarChanged: true,
+          calendarItemCount: 1,
+          contactChanged: false,
+          contactProjected: false,
+          documentKind: "todo_list",
+        }),
+        () => {
+          const res = engine.saveDocument({
+            containerId: "ctr-parity",
+            documentKind: "todo_list",
+            localId: "doc-parity-todo",
+            rows: [
+              {
+                fields: { dueDate: "2026-09-01", text: "Milestone" },
+                id: "row-1",
+              },
+            ],
+          });
+          expect(res.calendarItemCount).toBe(1);
+          expect(res.calendarChanged).toBe(true);
+        },
+      );
+      assertParity(
+        "saveDocument(todo_list completes due date -> removal)",
+        dirtyEngineSlicesForMethod("saveDocument", {
+          calendarChanged: true,
+          calendarItemCount: 0,
+          contactChanged: false,
+          contactProjected: false,
+          documentKind: undefined,
+        }),
+        () => {
+          const res = engine.saveDocument({
+            localId: "doc-parity-todo",
+            rows: [
+              {
+                fields: {
+                  completedAt: "2026-08-20T00:00:00Z",
+                  dueDate: "2026-09-01",
+                  text: "Milestone",
+                },
+                id: "row-1",
+              },
+            ],
+          });
+          expect(res.calendarItemCount).toBe(0);
+          expect(res.calendarChanged).toBe(true);
+        },
+      );
+      assertParity(
+        "setDocumentContainerLinks",
+        dirtyEngineSlicesForMethod("setDocumentContainerLinks"),
+        () => {
+          engine.setDocumentContainerLinks("doc-parity-note", ["ctr-parity"]);
+        },
+      );
+      assertParity(
+        "setOrgSyncPause",
+        dirtyEngineSlicesForMethod("setOrgSyncPause"),
+        () => {
+          engine.setOrgSyncPause("org-parity", true);
+        },
+      );
+      assertParity(
+        "deleteDocument",
+        dirtyEngineSlicesForMethod("deleteDocument"),
+        () => {
+          engine.deleteDocument("doc-parity-note", { force: true });
+        },
+      );
+      assertParity(
+        "recordContainerTombstone",
+        dirtyEngineSlicesForMethod("recordContainerTombstone"),
+        () => {
+          engine.recordContainerTombstone("ctr-tomb", "deleted");
+        },
+      );
+      assertParity(
+        "deleteContainers",
+        dirtyEngineSlicesForMethod("deleteContainers"),
+        () => {
+          engine.deleteContainers(["ctr-parity"], { force: true });
+        },
+      );
+      assertParity(
+        "readOnly(listContainers)",
+        dirtyEngineSlicesForMethod("listContainers"),
+        () => {
+          engine.listContainers();
+        },
+      );
+    } finally {
+      engine.close();
+    }
   });
 });

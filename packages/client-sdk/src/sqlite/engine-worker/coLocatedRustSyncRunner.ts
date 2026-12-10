@@ -1,7 +1,10 @@
-import type {
-  EngineWasmHostEffect,
-  EngineWasmSyncMethods,
-  EngineWasmSyncStatus,
+import {
+  diffEngineSliceRevisions,
+  type EngineSliceMethods,
+  type EngineWasmHostEffect,
+  type EngineWasmSyncMethods,
+  type EngineWasmSyncStatus,
+  indexEngineSliceRevisions,
 } from "@tearleads/core/engine-wasm";
 import type {
   CoLocatedRustEngineRequest,
@@ -44,9 +47,13 @@ export interface CoLocatedSyncNetworkOptions {
   readonly onSyncError?: (error: Error) => void;
 }
 
+export type CoLocatedRustSyncEngine = EngineWasmSyncMethods & {
+  readonly listSliceRevisions?: EngineSliceMethods["listSliceRevisions"];
+};
+
 export interface CoLocatedRustSyncRunnerHost {
   runSerializedSyncCallback(
-    fn: (engine: EngineWasmSyncMethods) => EngineWasmSyncStatus | null,
+    fn: (engine: CoLocatedRustSyncEngine) => EngineWasmSyncStatus | null,
   ): Promise<void>;
 }
 
@@ -133,13 +140,30 @@ export class CoLocatedRustSyncEffectRunner {
     this.inFlightControllers.clear();
   }
 
-  applyStatus(status: EngineWasmSyncStatus): void {
+  applyStatus(
+    status: EngineWasmSyncStatus,
+    extraDirtySlices: ReadonlyArray<string> = [],
+  ): void {
     const currentGen = this.generation;
+    const dirtySlices = new Set<string>(extraDirtySlices);
     for (const effect of status.effects) {
       if (this.generation !== currentGen) {
         return;
       }
+      if (effect.type === "invalidateSlices") {
+        for (const key of effect.sliceKeys) {
+          dirtySlices.add(key);
+        }
+        continue;
+      }
       this.executeEffect(effect, currentGen);
+    }
+    if (dirtySlices.size > 0 && this.onInvalidateSlices) {
+      try {
+        this.onInvalidateSlices(Array.from(dirtySlices));
+      } catch (error: unknown) {
+        this.reportError(error);
+      }
     }
     if (this.onSyncStatus) {
       try {
@@ -379,14 +403,21 @@ export class CoLocatedRustSyncEffectRunner {
 
   private async deliverCallback(
     gen: number,
-    fn: (engine: EngineWasmSyncMethods) => EngineWasmSyncStatus,
+    fn: (engine: CoLocatedRustSyncEngine) => EngineWasmSyncStatus,
   ): Promise<void> {
     await this.host.runSerializedSyncCallback((engine) => {
       if (this.generation !== gen) {
         return null;
       }
+      const before = engine.listSliceRevisions
+        ? indexEngineSliceRevisions(engine.listSliceRevisions())
+        : null;
       const nextStatus = fn(engine);
-      this.applyStatus(nextStatus);
+      const dirtyFromRevs =
+        before !== null && engine.listSliceRevisions
+          ? diffEngineSliceRevisions(before, engine.listSliceRevisions())
+          : [];
+      this.applyStatus(nextStatus, dirtyFromRevs);
       return nextStatus;
     });
   }

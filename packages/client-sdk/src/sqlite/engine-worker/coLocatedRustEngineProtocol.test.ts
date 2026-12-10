@@ -277,4 +277,133 @@ describe("coLocatedRustEngineProtocol request validation", () => {
     ).toBeNull();
     expect(extractMalformedRequestId("not-an-object")).toBeNull();
   });
+
+  test("validates every extra domain and ViewModel slice method at the worker trust boundary", () => {
+    const validExtra: unknown[] = [
+      { containerId: "c1", id: 101, method: "getContainer" },
+      { id: 102, method: "listChildContainers", parentId: "p1" },
+      { force: true, id: 103, ids: ["c1", "c2"], method: "deleteContainers" },
+      { id: 104, limit: 20, method: "searchContainers", query: "docs" },
+      {
+        containerId: "c1",
+        id: 105,
+        method: "recordContainerTombstone",
+        reason: "deleted",
+        updatedAt: "2026-08-01T00:00:00Z",
+      },
+      {
+        force: false,
+        id: 106,
+        localId: "d1",
+        method: "deleteDocument",
+        purgeBlobs: true,
+      },
+      {
+        containerIds: ["c1"],
+        id: 107,
+        localId: "d1",
+        method: "setDocumentContainerLinks",
+      },
+      { id: 108, localId: "d1", method: "listDocumentContainerLinks" },
+      {
+        id: 109,
+        includePayloads: true,
+        limit: 50,
+        localId: "d1",
+        method: "listDocumentHistory",
+      },
+      { containerId: "c1", id: 110, limit: 10, method: "listContacts" },
+      {
+        id: 111,
+        method: "getOrgReadModel",
+        organizationId: "org-1",
+        requesterUserId: "u1",
+      },
+      { id: 112, method: "listOrgSyncPauses" },
+      {
+        id: 113,
+        method: "setOrgSyncPause",
+        organizationId: "org-1",
+        paused: true,
+        resumeNonce: "n1",
+      },
+      {
+        id: 114,
+        lane: "document",
+        limit: 25,
+        method: "listLocalIntents",
+        status: "queued",
+      },
+      { id: 115, method: "listLocalSyncNotices" },
+      { id: 116, limit: 15, method: "listSecurityIncidents" },
+      {
+        id: 117,
+        identityTrustDomain: "example.test",
+        method: "getDeviceEnrollment",
+        userId: "u1",
+      },
+      { id: 118, method: "listSliceRevisions" },
+      {
+        id: 119,
+        method: "getSliceSnapshot",
+        params: { containerId: "c1" },
+        slice: "explorer",
+      },
+    ];
+    for (const sample of validExtra) {
+      expect(isCoLocatedRustEngineRequest(sample)).toBe(true);
+    }
+
+    const invalidExtra: ReadonlyArray<{
+      readonly id: number;
+      readonly method: string;
+      [k: string]: unknown;
+    }> = [
+      { containerId: "", id: 201, method: "getContainer" },
+      { id: 202, method: "listChildContainers" },
+      { id: 203, ids: [""], method: "deleteContainers" },
+      { id: 204, limit: 0, method: "searchContainers", query: "q" },
+      {
+        containerId: "c1",
+        id: 205,
+        method: "recordContainerTombstone",
+        reason: "bogus",
+      },
+      { force: "yes", id: 206, localId: "d1", method: "deleteDocument" },
+      {
+        containerIds: [123],
+        id: 207,
+        localId: "d1",
+        method: "setDocumentContainerLinks",
+      },
+      { id: 208, method: "listDocumentContainerLinks" },
+      { id: 209, limit: -5, localId: "d1", method: "listDocumentHistory" },
+      { id: 210, limit: 1.5, method: "listContacts" },
+      { id: 211, method: "getOrgReadModel", organizationId: "" },
+      {
+        id: 213,
+        method: "setOrgSyncPause",
+        organizationId: "org-1",
+        paused: "true",
+      },
+      { id: 214, lane: "", method: "listLocalIntents" },
+      { id: 216, limit: 0, method: "listSecurityIncidents" },
+      {
+        id: 217,
+        identityTrustDomain: "example.test",
+        method: "getDeviceEnrollment",
+      },
+      { id: 219, method: "getSliceSnapshot", slice: "unknown-slice" },
+      {
+        id: 220,
+        method: "getSliceSnapshot",
+        params: ["not-object"],
+        slice: "runtime",
+      },
+    ];
+    for (const sample of invalidExtra) {
+      expect(isCoLocatedRustEngineRequest(sample)).toBe(false);
+      expect(extractMalformedRequestId(sample)).toBe(sample.id);
+    }
+  });
 });

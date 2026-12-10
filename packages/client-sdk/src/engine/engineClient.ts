@@ -9,7 +9,7 @@ import {
   type EngineWasmSyncStatus,
   narrowEngineSliceSnapshot,
 } from "@tearleads/core/engine-wasm";
-import { dirtySlicesForRustCommand } from "../sqlite/engine-worker/coLocatedRustCoordinatorTypes";
+import { dirtySlicesForRustCommand } from "../sqlite/engine-worker/coLocatedRustPushHub";
 import {
   canonicalizeSliceKey,
   createInitialSliceMachineState,
@@ -109,7 +109,7 @@ class EngineClientImpl implements EngineClient {
     }
     const entry = this.getOrCreateEntry(slice, params);
     entry.listeners.add(listener);
-    if (entry.machine.status === "idle") {
+    if (entry.machine.status === "idle" || entry.machine.status === "error") {
       this.startBackgroundFetch(entry);
     }
     return () => {
@@ -149,7 +149,12 @@ class EngineClientImpl implements EngineClient {
   }
 
   async getRevisions(): Promise<ReadonlyArray<EngineSliceRevisionEntry>> {
-    const result = await this.dispatch({ method: "listSliceRevisions" });
+    if (this.closed) {
+      throw new Error("EngineClient is closed.");
+    }
+    const result = await this.transport.execute({
+      method: "listSliceRevisions",
+    });
     if (result.kind !== "sliceRevisions") {
       throw new Error(
         `Unexpected response kind "${result.kind}" for listSliceRevisions.`,
@@ -214,15 +219,19 @@ class EngineClientImpl implements EngineClient {
       slice,
     };
     map.set(key, created);
-    this.pruneUnsubscribedEntries();
+    this.pruneUnsubscribedEntries(key);
     return created;
   }
 
-  private countIdleUnsubscribedEntries(): number {
+  private countIdleUnsubscribedEntries(protectedKey?: string): number {
     let count = 0;
     for (const slice of ENGINE_SLICE_IDS) {
       for (const entry of this.bySlice[slice].values()) {
-        if (entry.listeners.size === 0 && entry.machine.status !== "fetching") {
+        if (
+          entry.key !== protectedKey &&
+          entry.listeners.size === 0 &&
+          entry.machine.status !== "fetching"
+        ) {
           count += 1;
         }
       }
@@ -230,12 +239,20 @@ class EngineClientImpl implements EngineClient {
     return count;
   }
 
-  private dropIdleEntriesInSlice(slice: EngineSliceId, limit: number): number {
+  private dropIdleEntriesInSlice(
+    slice: EngineSliceId,
+    limit: number,
+    protectedKey?: string,
+  ): number {
     const map = this.bySlice[slice];
     let dropped = 0;
     for (const [key, entry] of map) {
       if (dropped >= limit) break;
-      if (entry.listeners.size === 0 && entry.machine.status !== "fetching") {
+      if (
+        key !== protectedKey &&
+        entry.listeners.size === 0 &&
+        entry.machine.status !== "fetching"
+      ) {
         map.delete(key);
         dropped += 1;
       }
@@ -243,12 +260,13 @@ class EngineClientImpl implements EngineClient {
     return dropped;
   }
 
-  private pruneUnsubscribedEntries(): void {
+  private pruneUnsubscribedEntries(protectedKey?: string): void {
     let toDrop =
-      this.countIdleUnsubscribedEntries() - MAX_CACHED_UNSUBSCRIBED_ENTRIES;
+      this.countIdleUnsubscribedEntries(protectedKey) -
+      MAX_CACHED_UNSUBSCRIBED_ENTRIES;
     for (const slice of ENGINE_SLICE_IDS) {
       if (toDrop <= 0) return;
-      toDrop -= this.dropIdleEntriesInSlice(slice, toDrop);
+      toDrop -= this.dropIdleEntriesInSlice(slice, toDrop, protectedKey);
     }
   }
 

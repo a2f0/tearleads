@@ -92,12 +92,12 @@
       "bytes": 31883
     },
     "packages/client-sdk/src/index.ts": {
-      "lines": 906,
-      "bytes": 26442
+      "lines": 897,
+      "bytes": 26161
     },
     "packages/client-sdk/src/workflows/README.md": {
-      "lines": 632,
-      "bytes": 48108
+      "lines": 640,
+      "bytes": 48458
     },
     "packages/core/proto/tearleads/core/v1/keying_container.proto": {
       "lines": 565,

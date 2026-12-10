@@ -88,6 +88,13 @@ impl WasmEngineState {
         SliceId::ALL.map(|slice| (slice, self.slice_revision(slice)))
     }
 
+    /// Snapshots observable sync-status fields (without transient effects) to
+    /// detect whether a sync step actually changed runtime/queue state.
+    #[must_use]
+    pub(crate) fn sync_status_fingerprint(&self) -> Option<Value> {
+        self.sync.as_ref().map(|s| s.status_json(&[]))
+    }
+
     /// Opens an [`EncryptedBlobStore`] wrapping [`HostBlobStore`] using the
     /// installed blob key when present, or explicit `blobKeyBase64` /
     /// `blobNamespace` params for stateless command calls.

@@ -267,3 +267,98 @@ fn get_slice_snapshot_reads_org_favorites_contacts_monitor_and_rejects_invalid()
     );
     assert_eq!(bad_params["code"], "invalid_params");
 }
+
+#[test]
+fn save_document_bumps_contacts_and_calendar_when_projections_change_or_clear() {
+    let (host, mut state) = seed_slice_fixture();
+    // Updating an existing contact without repeating documentKind still bumps contacts.
+    let rev_before_edit = rev_of(
+        &call_ok(&host, &mut state, "listSliceRevisions", &json!({})),
+        "contacts",
+    );
+    let edited = call_ok(
+        &host,
+        &mut state,
+        "saveDocument",
+        &json!({
+            "localId": "contact-1",
+            "runtimePeerSeed": "s1",
+            "fields": { "firstName": "Augusta" }
+        }),
+    );
+    assert_eq!(edited["result"]["contactProjected"], true);
+    assert_eq!(edited["result"]["contactChanged"], true);
+    assert_eq!(
+        rev_of(
+            &call_ok(&host, &mut state, "listSliceRevisions", &json!({})),
+            "contacts",
+        ),
+        rev_before_edit + 1
+    );
+
+    // A todo_list with a dueDate creates a calendar item; completing it clears calendar rows
+    // and MUST still bump SliceId::Calendar even though calendarItemCount drops to 0.
+    let added = call_ok(
+        &host,
+        &mut state,
+        "saveDocument",
+        &json!({
+            "localId": "todo-1",
+            "containerId": "ctr-root",
+            "documentKind": "todo_list",
+            "runtimePeerSeed": "s1",
+            "rows": [{ "id": "t1", "fields": { "text": "Ship slices", "dueDate": "2026-08-15" } }]
+        }),
+    );
+    assert_eq!(added["result"]["calendarItemCount"], 1);
+    assert_eq!(added["result"]["calendarChanged"], true);
+    let rev_before_clear = rev_of(
+        &call_ok(&host, &mut state, "listSliceRevisions", &json!({})),
+        "calendar",
+    );
+    let cleared = call_ok(
+        &host,
+        &mut state,
+        "saveDocument",
+        &json!({
+            "localId": "todo-1",
+            "runtimePeerSeed": "s1",
+            "rows": [{ "id": "t1", "fields": { "text": "Ship slices", "dueDate": "2026-08-15", "completedAt": "2026-08-10T00:00:00Z" } }]
+        }),
+    );
+    assert_eq!(cleared["result"]["calendarItemCount"], 0);
+    assert_eq!(cleared["result"]["calendarChanged"], true);
+    assert_eq!(
+        rev_of(
+            &call_ok(&host, &mut state, "listSliceRevisions", &json!({})),
+            "calendar",
+        ),
+        rev_before_clear + 1
+    );
+    let cal_snap = call_ok(
+        &host,
+        &mut state,
+        "getSliceSnapshot",
+        &json!({ "slice": "calendar" }),
+    );
+    assert_eq!(cal_snap["result"]["state"]["items"], json!([]));
+}
+
+#[test]
+fn noop_sync_step_and_timer_do_not_bump_runtime_or_queue_slices() {
+    let host = NativeCallbackHost::open_memory().unwrap();
+    let mut state = WasmEngineState::new();
+    let _ = call_ok(&host, &mut state, "migrateSchema", &json!({}));
+    let _ = call_ok(
+        &host,
+        &mut state,
+        "syncInit",
+        &json!({ "apiOrigin": "https://api.example.test", "userId": "u1", "deviceId": "dev-1" }),
+    );
+    let _ = call_ok(&host, &mut state, "syncStep", &json!({}));
+    let before = call_ok(&host, &mut state, "listSliceRevisions", &json!({}));
+    let _ = call_ok(&host, &mut state, "syncStep", &json!({}));
+    let _ = call_ok(&host, &mut state, "syncOnTimer", &json!({ "timerId": 999 }));
+    let after = call_ok(&host, &mut state, "listSliceRevisions", &json!({}));
+    assert_eq!(after, before);
+}

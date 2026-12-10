@@ -3,7 +3,7 @@
 //! inside one atomic SQLite savepoint over [`StoragePort`].
 
 use loro::LoroDoc;
-use tearleads_client::ports::StoragePort;
+use tearleads_client::ports::{SqlQuery, SqlValue, StoragePort};
 use tearleads_client::repos::calendar::{
     DocumentCalendarIndexEntry, DocumentCalendarItem, delete_document_calendar,
     replace_document_calendar,
@@ -48,6 +48,15 @@ pub struct DocumentMaterializationInput<'a> {
     pub updated_at: &'a str,
 }
 
+/// Secondary projection tables touched by a document materialization.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ProjectionSliceChanges {
+    /// Whether calendar projection rows were added, updated, or removed.
+    pub calendar: bool,
+    /// Whether a `contact_projection` row was added, updated, or removed.
+    pub contact: bool,
+}
+
 /// Summary returned after atomically materializing all SQLite projections for a document.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DocumentMaterializationSummary {
@@ -65,6 +74,34 @@ pub struct DocumentMaterializationSummary {
     pub calendar_item_count: usize,
     /// Whether `contact_projection` was populated for this document.
     pub contact_projected: bool,
+    /// Secondary projection slices whose rows were added, updated, or removed.
+    pub slice_changes: ProjectionSliceChanges,
+}
+
+fn query_prior_slice_presence<S: StoragePort + ?Sized>(
+    tx: &mut S,
+    local_id: &str,
+) -> Result<(bool, bool), RepoError> {
+    let res = tx.exec(&SqlQuery {
+        sql: r#"SELECT
+            EXISTS(SELECT 1 FROM "contact_projection" WHERE local_id = ?1) AS had_contact,
+            (EXISTS(SELECT 1 FROM "document_calendar_items" WHERE local_id = ?1)
+                OR EXISTS(SELECT 1 FROM "document_calendar_index" WHERE local_id = ?1 AND is_calendar_source = 1)) AS had_calendar"#
+            .to_owned(),
+        bindings: vec![SqlValue::Text(local_id.to_owned())],
+    })?;
+    let Some(row) = res.rows.first() else {
+        return Ok((false, false));
+    };
+    let had_contact = matches!(
+        row.columns.get("had_contact"),
+        Some(SqlValue::Integer(n)) if *n != 0
+    );
+    let had_calendar = matches!(
+        row.columns.get("had_calendar"),
+        Some(SqlValue::Integer(n)) if *n != 0
+    );
+    Ok((had_contact, had_calendar))
 }
 
 fn sync_calendar_projection<S: StoragePort + ?Sized>(
@@ -187,12 +224,19 @@ pub fn materialize_document_projections<S: StoragePort + ?Sized>(
             false
         };
 
+        let (had_contact, had_calendar) = query_prior_slice_presence(tx, input.local_id)?;
+
         let calendar_item_count = sync_calendar_projection(
             tx,
             input.local_id,
             &snapshot_end_version,
             calendar_projection.as_ref(),
         )?;
+        let calendar_changed = calendar_item_count > 0
+            || calendar_projection
+                .as_ref()
+                .is_some_and(|c| c.source.is_some())
+            || had_calendar;
 
         let contact_projected = if state.document_kind == "contact" {
             let contact_row = extract_contact_projection(
@@ -208,6 +252,7 @@ pub fn materialize_document_projections<S: StoragePort + ?Sized>(
             delete_contact_projection(tx, input.local_id)?;
             false
         };
+        let contact_changed = contact_projected || had_contact;
 
         Ok(DocumentMaterializationSummary {
             document_kind: state.document_kind,
@@ -217,6 +262,10 @@ pub fn materialize_document_projections<S: StoragePort + ?Sized>(
             search_indexed,
             calendar_item_count,
             contact_projected,
+            slice_changes: ProjectionSliceChanges {
+                calendar: calendar_changed,
+                contact: contact_changed,
+            },
         })
     })
 }

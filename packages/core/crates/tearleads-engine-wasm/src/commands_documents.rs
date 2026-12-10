@@ -187,7 +187,9 @@ pub(crate) fn cmd_save_document<H: EngineHostCallbacks>(
         "queuedUpdateId": update_id,
         "searchIndexed": summary.search_indexed,
         "calendarItemCount": summary.calendar_item_count,
+        "calendarChanged": summary.slice_changes.calendar,
         "contactProjected": summary.contact_projected,
+        "contactChanged": summary.slice_changes.contact,
     }))
 }
 

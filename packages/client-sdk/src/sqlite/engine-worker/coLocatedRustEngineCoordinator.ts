@@ -2,12 +2,10 @@ import type { EngineWasmSyncStatus } from "@tearleads/core/engine-wasm";
 import {
   type CoLocatedRustEngineCoordinator,
   type CoLocatedRustLeaderRef,
-  CoLocatedRustPushEventHub,
   type CreateCoLocatedRustEngineCoordinatorOptions,
   computeRustRetryDelayMs,
   DEFAULT_RUST_COMMAND_TIMEOUT_MS,
   DEFAULT_RUST_RETRY_BASE_DELAY_MS,
-  dirtySlicesForRustCommand,
   hasRustLeaderChanged,
 } from "./coLocatedRustCoordinatorTypes";
 import {
@@ -20,6 +18,10 @@ import {
   validateRustCoordinatorOpenOptions,
 } from "./coLocatedRustCrossTab";
 import type { CoLocatedRustEngineResultPayload } from "./coLocatedRustEngineProtocol";
+import {
+  CoLocatedRustPushEventHub,
+  dirtySlicesForRustCommand,
+} from "./coLocatedRustPushHub";
 import {
   type CoLocatedRustEngineCommand,
   CoLocatedRustWorkerClient,

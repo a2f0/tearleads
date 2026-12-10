@@ -50,6 +50,19 @@ pub fn dispatch_engine_command<H: EngineHostCallbacks>(host: &H, req_bytes: &[u8
     dispatch_engine_command_with_state(host, &mut state, req_bytes)
 }
 
+fn is_sync_delta_method(method: &str) -> bool {
+    matches!(
+        method,
+        "syncStep"
+            | "syncDeliverHttpResponse"
+            | "syncDeliverHttpError"
+            | "syncOnWsOpen"
+            | "syncOnWsFrame"
+            | "syncOnWsClose"
+            | "syncOnTimer"
+    )
+}
+
 /// Dispatches one JSON command envelope `{ "method": "...", "params": { ... } }`
 /// against `host` and per-instance `state`, returning UTF-8 JSON
 /// `{ "ok": true, "result": ... }` or `{ "ok": false, "code": "...", "message": "..." }`.
@@ -67,6 +80,10 @@ pub fn dispatch_engine_command_with_state<H: EngineHostCallbacks>(
         return err_json("invalid_request", "engine command missing 'method' string");
     };
     let params = root.get("params").unwrap_or(&Value::Null);
+    let track_sync_delta = is_sync_delta_method(method);
+    let prev_sync_fp = track_sync_delta
+        .then(|| state.sync_status_fingerprint())
+        .flatten();
 
     let outcome = match method {
         "version" => Ok(json!({
@@ -138,7 +155,8 @@ pub fn dispatch_engine_command_with_state<H: EngineHostCallbacks>(
 
     match outcome {
         Ok(result) => {
-            let dirty = dirty_slices_for_command(method, params, &result);
+            let sync_changed = !track_sync_delta || state.sync_status_fingerprint() != prev_sync_fp;
+            let dirty = dirty_slices_for_command(method, params, &result, sync_changed);
             if !dirty.is_empty() {
                 state.bump_slices(&dirty);
             }

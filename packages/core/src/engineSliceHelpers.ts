@@ -3,6 +3,7 @@ import {
   type EngineSliceId,
   type EngineSliceMethods,
   type EngineSliceParamsMap,
+  type EngineSliceRevisionEntry,
   type EngineSliceSnapshot,
   type EngineSliceView,
   isEngineSliceId,
@@ -194,27 +195,58 @@ const LEGACY_SLICE_EXPANSIONS: Readonly<
 };
 
 /**
- * Normalizes both canonical {@link EngineSliceId} keys and legacy coarse
- * invalidation tokens (`"containers"`, `"documents"`, `"blobs"`) into a
- * deduplicated list of canonical slice IDs.
+ * Normalizes canonical {@link EngineSliceId} keys or, when no canonical slice
+ * IDs are present, legacy coarse invalidation tokens (`"containers"`,
+ * `"documents"`, `"blobs"`) into a deduplicated list of canonical slice IDs.
+ * Mirrors `push_effect_slices` in Rust `commands_slices.rs`.
  */
 export function expandEngineSliceInvalidationKeys(
   rawKeys: ReadonlyArray<string>,
 ): ReadonlyArray<EngineSliceId> {
-  const result = new Set<EngineSliceId>();
+  const canonical = new Set<EngineSliceId>();
   for (const key of rawKeys) {
     if (isEngineSliceId(key)) {
-      result.add(key);
-      continue;
+      canonical.add(key);
     }
-    const expanded = LEGACY_SLICE_EXPANSIONS[key];
-    if (expanded) {
-      for (const slice of expanded) {
-        result.add(slice);
+  }
+  if (canonical.size > 0) {
+    return Array.from(canonical);
+  }
+  const expanded = new Set<EngineSliceId>();
+  for (const key of rawKeys) {
+    const slices = LEGACY_SLICE_EXPANSIONS[key];
+    if (slices) {
+      for (const slice of slices) {
+        expanded.add(slice);
       }
     }
   }
-  return Array.from(result);
+  return Array.from(expanded);
+}
+
+/** Indexes `listSliceRevisions()` entries by slice ID for fast diffing. */
+export function indexEngineSliceRevisions(
+  entries: ReadonlyArray<EngineSliceRevisionEntry>,
+): Map<EngineSliceId, number> {
+  const map = new Map<EngineSliceId, number>();
+  for (const entry of entries) {
+    map.set(entry.slice, entry.revision);
+  }
+  return map;
+}
+
+/** Returns every {@link EngineSliceId} whose revision changed between `before` and `after`. */
+export function diffEngineSliceRevisions(
+  before: ReadonlyMap<EngineSliceId, number>,
+  after: ReadonlyArray<EngineSliceRevisionEntry>,
+): ReadonlyArray<EngineSliceId> {
+  const dirty: EngineSliceId[] = [];
+  for (const entry of after) {
+    if (before.get(entry.slice) !== entry.revision) {
+      dirty.push(entry.slice);
+    }
+  }
+  return dirty;
 }
 
 const ALL_SLICE_AND_LEGACY_KEYS: ReadonlyArray<string> = [
@@ -227,7 +259,9 @@ const ALL_SLICE_AND_LEGACY_KEYS: ReadonlyArray<string> = [
 export interface DirtySliceSaveHints {
   readonly documentKind?: string | undefined;
   readonly contactProjected?: boolean | undefined;
+  readonly contactChanged?: boolean | undefined;
   readonly calendarItemCount?: number | undefined;
+  readonly calendarChanged?: boolean | undefined;
 }
 
 function dirtySlicesForSaveDocument(
@@ -242,10 +276,15 @@ function dirtySlicesForSaveDocument(
     "system-monitor",
     "documents",
   ];
-  if (saveHints?.contactProjected || saveHints?.documentKind === "contact") {
+  if (
+    saveHints?.contactChanged ||
+    saveHints?.contactProjected ||
+    saveHints?.documentKind === "contact"
+  ) {
     slices.push("contacts");
   }
   if (
+    saveHints?.calendarChanged ||
     (saveHints?.calendarItemCount ?? 0) > 0 ||
     saveHints?.documentKind === "calendar" ||
     saveHints?.documentKind === "event"

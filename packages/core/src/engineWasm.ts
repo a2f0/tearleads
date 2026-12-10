@@ -55,9 +55,11 @@ export type {
 export {
   buildEngineSliceSnapshotInput,
   createEngineSliceMapTable,
+  diffEngineSliceRevisions,
   dirtyEngineSlicesForMethod,
   dispatchEngineSliceSnapshot,
   expandEngineSliceInvalidationKeys,
+  indexEngineSliceRevisions,
   initialLoadingEngineSliceView,
   narrowEngineSliceSnapshot,
 } from "./engineSliceHelpers";

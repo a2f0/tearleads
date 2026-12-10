@@ -175,7 +175,9 @@ export function decodeSaveDocumentResult(
   obj: Record<string, unknown>,
 ): EngineWasmSaveDocumentResult {
   return {
+    calendarChanged: reqBoolean(obj, "calendarChanged", "saveDocument"),
     calendarItemCount: reqNumber(obj, "calendarItemCount", "saveDocument"),
+    contactChanged: reqBoolean(obj, "contactChanged", "saveDocument"),
     contactProjected: reqBoolean(obj, "contactProjected", "saveDocument"),
     documentKind: reqString(obj, "documentKind", "saveDocument"),
     localId: reqString(obj, "localId", "saveDocument"),

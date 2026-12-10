@@ -1,10 +1,10 @@
-import type {
-  EngineSliceId,
-  EngineSliceRevisionEntry,
-  EngineWasmSyncStatus,
+import {
+  diffEngineSliceRevisions,
+  type EngineWasmSyncStatus,
+  indexEngineSliceRevisions,
 } from "@tearleads/core/engine-wasm";
-import { CoLocatedRustPushEventHub } from "../sqlite/engine-worker/coLocatedRustCoordinatorTypes";
 import { dispatchRustEngineCommand } from "../sqlite/engine-worker/coLocatedRustEngineDispatch";
+import { CoLocatedRustPushEventHub } from "../sqlite/engine-worker/coLocatedRustPushHub";
 import {
   CoLocatedRustSyncEffectRunner,
   type CoLocatedSyncNetworkOptions,
@@ -57,72 +57,23 @@ const READ_ONLY_METHODS = new Set<string>([
   "syncStatus",
 ]);
 
-function indexRevisions(
-  entries: ReadonlyArray<EngineSliceRevisionEntry>,
-): Map<EngineSliceId, number> {
-  const map = new Map<EngineSliceId, number>();
-  for (const entry of entries) {
-    map.set(entry.slice, entry.revision);
-  }
-  return map;
-}
-
-function diffRevisions(
-  before: ReadonlyMap<EngineSliceId, number>,
-  after: ReadonlyArray<EngineSliceRevisionEntry>,
-): ReadonlyArray<EngineSliceId> {
-  const dirty: EngineSliceId[] = [];
-  for (const entry of after) {
-    if (before.get(entry.slice) !== entry.revision) {
-      dirty.push(entry.slice);
-    }
-  }
-  return dirty;
-}
-
 function createDirectSyncRunner(
   host: DirectEngineHost,
   syncNetwork: CoLocatedSyncNetworkOptions,
   pushHub: CoLocatedRustPushEventHub,
   runSerialized: <T>(fn: () => T) => Promise<T>,
 ): CoLocatedRustSyncEffectRunner {
-  let pendingCallbackSlices: Set<string> | null = null;
   return new CoLocatedRustSyncEffectRunner(
     {
       runSerializedSyncCallback: async (fn) => {
-        await runSerialized(() => {
-          const before = indexRevisions(host.listSliceRevisions());
-          const collected = new Set<string>();
-          pendingCallbackSlices = collected;
-          try {
-            const status = fn(host);
-            for (const slice of diffRevisions(
-              before,
-              host.listSliceRevisions(),
-            )) {
-              collected.add(slice);
-            }
-            if (collected.size > 0) {
-              pushHub.emitInvalidation(Array.from(collected));
-            }
-            return status;
-          } finally {
-            pendingCallbackSlices = null;
-          }
-        });
+        await runSerialized(() => fn(host));
       },
     },
     {
       ...syncNetwork,
       onInvalidateSlices: (sliceKeys) => {
         syncNetwork.onInvalidateSlices?.(sliceKeys);
-        if (pendingCallbackSlices !== null) {
-          for (const key of sliceKeys) {
-            pendingCallbackSlices.add(key);
-          }
-        } else {
-          pushHub.emitInvalidation(sliceKeys);
-        }
+        pushHub.emitInvalidation(sliceKeys);
       },
       onSyncError: (error) => {
         syncNetwork.onSyncError?.(error);
@@ -144,10 +95,10 @@ function executeDirectCommand(
 ): EngineClientCommandResult {
   const before = READ_ONLY_METHODS.has(command.method)
     ? null
-    : indexRevisions(host.listSliceRevisions());
+    : indexEngineSliceRevisions(host.listSliceRevisions());
   const result = dispatchRustEngineCommand(host, command, syncRunner);
   if (before !== null) {
-    const dirty = diffRevisions(before, host.listSliceRevisions());
+    const dirty = diffEngineSliceRevisions(before, host.listSliceRevisions());
     if (dirty.length > 0) {
       pushHub.emitInvalidation(dirty);
     } else if (

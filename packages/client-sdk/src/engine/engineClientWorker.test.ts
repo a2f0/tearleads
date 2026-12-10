@@ -22,6 +22,7 @@ import {
   createCoLocatedRustEngineWorkerHost,
   createInMemoryEngineBlobStore,
 } from "../sqlite/engine-worker/coLocatedRustEngineWorker";
+import type { CoLocatedSyncWebSocketLike } from "../sqlite/engine-worker/coLocatedRustSyncRunner";
 import type { CoLocatedEngineOpenOptions } from "../sqlite/engine-worker/protocol";
 import { createEngineClient, createWorkerEngineTransport } from "./index";
 
@@ -101,31 +102,77 @@ class TestChannelEndpoint implements CoLocatedRustBroadcastChannel {
   }
 }
 
+class StubWorkerSocket implements CoLocatedSyncWebSocketLike {
+  readyState = 1;
+  private readonly openListeners = new Set<() => void>();
+  addEventListener(type: "open", listener: () => void): void;
+  addEventListener(
+    type: "message",
+    listener: (event: { readonly data: unknown }) => void,
+  ): void;
+  addEventListener(
+    type: "close",
+    listener: (event: { readonly code?: number }) => void,
+  ): void;
+  addEventListener(type: "error", listener: () => void): void;
+  addEventListener(type: string, listener: unknown): void {
+    if (type === "open" && typeof listener === "function") {
+      const fn = listener as () => void;
+      this.openListeners.add(fn);
+      queueMicrotask(() => {
+        if (this.readyState === 1) {
+          for (const cb of this.openListeners) cb();
+        }
+      });
+    }
+  }
+  send(): void {}
+  close(): void {
+    this.readyState = 3;
+    this.openListeners.clear();
+  }
+}
+
 class InProcessWorker implements CoLocatedRustDedicatedWorker {
   private terminated = false;
   private readonly detach: () => void;
   private readonly toWorker = new Set<(e: MessageEvent<unknown>) => void>();
   private readonly fromWorker = new Set<(e: MessageEvent<unknown>) => void>();
+  readonly snapshotCallsBySlice = new Map<string, number>();
 
-  constructor(wasmModule: WebAssembly.Module) {
+  constructor(
+    wasmModule: WebAssembly.Module,
+    fetchImpl?: (input: string, init?: RequestInit) => Promise<Response>,
+  ) {
+    const postFromWorker = (msg: CoLocatedRustEngineWorkerMessage) => {
+      if (this.terminated) return;
+      queueMicrotask(() => {
+        if (this.terminated) return;
+        const ev = new MessageEvent("message", { data: msg });
+        for (const fn of this.fromWorker) fn(ev);
+      });
+    };
     const host = createCoLocatedRustEngineWorkerHost({
       backend: realSqliteWasmBackend,
       blobs: createInMemoryEngineBlobStore(),
       runtimePeerSeed: "engine-client-worker-test-seed",
+      syncNetwork: {
+        createWebSocket: () => new StubWorkerSocket(),
+        ...(fetchImpl ? { fetchImpl } : {}),
+        onInvalidateSlices: (sliceKeys) =>
+          postFromWorker({ event: "invalidateSlices", sliceKeys }),
+        onSyncError: (error) =>
+          postFromWorker({ event: "syncError", message: error.message }),
+        onSyncStatus: (status) =>
+          postFromWorker({ event: "syncStatus", status }),
+      },
       wasmModule,
     });
     this.detach = host.attach({
       addEventListener: (_t, fn) => {
         this.toWorker.add(fn);
       },
-      postMessage: (msg: CoLocatedRustEngineWorkerMessage) => {
-        if (this.terminated) return;
-        queueMicrotask(() => {
-          if (this.terminated) return;
-          const ev = new MessageEvent("message", { data: msg });
-          for (const fn of this.fromWorker) fn(ev);
-        });
-      },
+      postMessage: postFromWorker,
       removeEventListener: (_t, fn) => {
         this.toWorker.delete(fn);
       },
@@ -134,6 +181,12 @@ class InProcessWorker implements CoLocatedRustDedicatedWorker {
 
   postMessage(message: CoLocatedRustEngineRequest): void {
     if (this.terminated) return;
+    if (message.method === "getSliceSnapshot") {
+      this.snapshotCallsBySlice.set(
+        message.slice,
+        (this.snapshotCallsBySlice.get(message.slice) ?? 0) + 1,
+      );
+    }
     queueMicrotask(() => {
       if (this.terminated) return;
       const ev = new MessageEvent("message", { data: message });
@@ -177,16 +230,55 @@ describe("createEngineClient with multi-tab WorkerEngineTransport", () => {
       scopeKey: "scope-xtab",
     };
 
+    const leaderWorkers: InProcessWorker[] = [];
+    const mockFetch = (url: string): Promise<Response> => {
+      if (url.endsWith("/auth/ws-ticket")) {
+        return Promise.resolve(
+          new Response(JSON.stringify({ ticket: "xtab-ticket-1" }), {
+            headers: { "content-type": "application/json" },
+            status: 200,
+          }),
+        );
+      }
+      if (url.endsWith("/containers/parent-lanes/query")) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              results: [
+                {
+                  laneId: "root",
+                  page: {
+                    hasMore: false,
+                    items: [],
+                    nextWatermark: null,
+                    tombstones: [],
+                  },
+                },
+              ],
+            }),
+            {
+              headers: { "content-type": "application/json" },
+              status: 200,
+            },
+          ),
+        );
+      }
+      return Promise.resolve(new Response("{}", { status: 200 }));
+    };
     const coordA = createCoLocatedRustEngineCoordinator({
       createBroadcastChannel: (name) => hub.create(name),
-      createWorker: () => new InProcessWorker(wasmModule),
+      createWorker: () => {
+        const worker = new InProcessWorker(wasmModule, mockFetch);
+        leaderWorkers.push(worker);
+        return worker;
+      },
       locks,
       openOptions,
       tabId: "tab-leader",
     });
     const coordB = createCoLocatedRustEngineCoordinator({
       createBroadcastChannel: (name) => hub.create(name),
-      createWorker: () => new InProcessWorker(wasmModule),
+      createWorker: () => new InProcessWorker(wasmModule, mockFetch),
       locks,
       openOptions,
       tabId: "tab-follower",
@@ -283,6 +375,35 @@ describe("createEngineClient with multi-tab WorkerEngineTransport", () => {
       expect(tabAExplorerUpdates).toBeGreaterThanOrEqual(2);
       expect(tabAOrgUpdates).toBeGreaterThanOrEqual(2);
       expect(tabACalendarUpdates).toBe(1);
+      // Plain note save MUST NOT over-fetch calendar snapshots from the worker!
+      expect(leaderWorkers[0]?.snapshotCallsBySlice.get("calendar")).toBe(1);
+
+      // Background worker sync callbacks invalidate runtime across both tabs.
+      const unsubRuntimeB = clientB.subscribe("runtime", () => {});
+      await waitUntil(() => clientB.getSnapshot("runtime").status === "ready");
+      await clientA.dispatch({
+        config: {
+          apiOrigin: "https://api.example.test",
+          deviceId: "dev-xtab",
+          userId: "user-xtab",
+        },
+        initialCrawl: true,
+        method: "syncStart",
+        session: {
+          issuedAtMs: Date.now(),
+          token: "tok-xtab",
+          userId: "user-xtab",
+        },
+      });
+      await waitUntil(() => {
+        const snap = clientB.getSnapshot("runtime");
+        return (
+          snap.status === "ready" &&
+          snap.state.authenticated &&
+          snap.state.treeReady
+        );
+      });
+      unsubRuntimeB();
 
       // Follower Tab B reads document-session slice & revisions directly.
       const docSlice = await clientB.refreshSlice("document-session", {

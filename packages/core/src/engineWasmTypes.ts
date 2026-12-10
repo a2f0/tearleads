@@ -108,7 +108,9 @@ export interface EngineWasmSaveDocumentResult {
   readonly queuedUpdateId: string;
   readonly searchIndexed: boolean;
   readonly calendarItemCount: number;
+  readonly calendarChanged: boolean;
   readonly contactProjected: boolean;
+  readonly contactChanged: boolean;
 }
 
 export interface EngineWasmReadDocumentResult {

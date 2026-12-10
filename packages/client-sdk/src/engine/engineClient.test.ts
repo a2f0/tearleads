@@ -126,9 +126,17 @@ describe("engineClientMachine", () => {
       }),
     ).toBe(canonicalizeSliceKey("explorer", { limit: 10, containerId: "c1" }));
 
+    // When canonical slice IDs are present, legacy coarse tags are not over-expanded.
     expect(
-      normalizeInvalidatedSlices(["explorer", "containers", "unknown-key"]),
-    ).toEqual(["explorer", "favorites", "org-manager", "system-monitor"]);
+      normalizeInvalidatedSlices(["explorer", "documents", "unknown-key"]),
+    ).toEqual(["explorer"]);
+    // Legacy-only invalidation tokens expand to their canonical slices.
+    expect(normalizeInvalidatedSlices(["containers", "unknown-key"])).toEqual([
+      "explorer",
+      "favorites",
+      "org-manager",
+      "system-monitor",
+    ]);
     expect(normalizeInvalidatedSlices(["blobs"])).toEqual([
       "document-session",
       "system-monitor",
@@ -264,6 +272,57 @@ describe("createEngineClient with direct NativeEngineHost transport", () => {
       });
       expect(contactsNotifies).toBe(2);
       expect(calendarNotifies).toBe(1);
+
+      // Saving a todo_list with a dueDate updates calendar; completing it clears calendar
+      // and MUST still invalidate calendar even though calendarItemCount drops to 0.
+      await client.dispatch({
+        method: "saveDocument",
+        params: {
+          containerId: "ctr-1",
+          documentKind: "todo_list",
+          localId: "doc-todo-1",
+          organizationId: "org-1",
+          rows: [
+            {
+              fields: { dueDate: "2026-08-15", text: "Ship slices" },
+              id: "task-1",
+            },
+          ],
+        },
+      });
+      await waitUntil(() => {
+        const snap = client.getSnapshot("calendar", {
+          endDate: "2026-12-31",
+          startDate: "2026-01-01",
+        });
+        return snap.status === "ready" && snap.state.items.length === 1;
+      });
+      expect(calendarNotifies).toBe(2);
+
+      await client.dispatch({
+        method: "saveDocument",
+        params: {
+          localId: "doc-todo-1",
+          rows: [
+            {
+              fields: {
+                completedAt: "2026-08-10T00:00:00Z",
+                dueDate: "2026-08-15",
+                text: "Ship slices",
+              },
+              id: "task-1",
+            },
+          ],
+        },
+      });
+      await waitUntil(() => {
+        const snap = client.getSnapshot("calendar", {
+          endDate: "2026-12-31",
+          startDate: "2026-01-01",
+        });
+        return snap.status === "ready" && snap.state.items.length === 0;
+      });
+      expect(calendarNotifies).toBe(3);
 
       // getRevisions() reports all 10 canonical slices with exact revisions.
       const revisions = await client.getRevisions();
