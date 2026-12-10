@@ -26,6 +26,21 @@ export function keepassUuid(id: string | null): string | undefined {
     : undefined;
 }
 
+/**
+ * The KeePass UUID a restored passcode's `sourceId` records, if it is one:
+ * canonical base64 of 16 bytes, not all zero.
+ */
+function restoredKeepassUuid(sourceId: string): string | undefined {
+  if (!sourceId.startsWith(KEEPASS_SOURCE_PREFIX)) return undefined;
+  const id = sourceId.slice(KEEPASS_SOURCE_PREFIX.length);
+  const bytes = Buffer.from(id, "base64");
+  const isUuid =
+    bytes.length === 16 &&
+    bytes.toString("base64") === id &&
+    bytes.some((byte) => byte !== 0);
+  return isUuid ? id : undefined;
+}
+
 /** A passcode's ID, fields, and attribute rows, as its snapshot has them. */
 export interface PasscodeDocument {
   readonly documentId: string | null;
@@ -91,15 +106,13 @@ export function entryFromPasscode(document: PasscodeDocument): PasscodeEntry {
       status: "unwritable",
     };
   }
-  const sourceId = field("sourceId");
   return {
     entry: {
       createdAt: field("sourceCreatedAt") || null,
       customFields: customFields(field("otp"), document.rows),
       expiresAt,
       id:
-        (sourceId.startsWith(KEEPASS_SOURCE_PREFIX) &&
-          sourceId.slice(KEEPASS_SOURCE_PREFIX.length)) ||
+        restoredKeepassUuid(field("sourceId")) ??
         keepassUuid(document.documentId),
       notes: field("notes"),
       password: field("password"),

@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { existsSync } from "node:fs";
 import { mkdtemp, readFile, realpath, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -15,7 +16,7 @@ import {
   serveCliTestApi,
   testContext,
 } from "./cli.testUtils";
-import { addDocument } from "./folderDocument.testUtils";
+import { addDocument, editDocument } from "./folderDocument.testUtils";
 import { keepassUuid } from "./keepass/entryFromPasscode";
 import { registerCliTestAccount } from "./registerCliAccount.testUtils";
 
@@ -106,8 +107,10 @@ test("export-keepass writes a restored folder back out as a KeePass database", a
     const original = await readKeepassDatabase(await readFile(input), {
       password: MASTER_PASSWORD,
     });
+    // A saved store, so a later export starts from what an earlier one pulled.
     const { context, keyStore, output } = testContext({
       apiBaseUrl,
+      dataDir: join(base, "data"),
       password: MASTER_PASSWORD,
     });
     await saveTestIdentity(keyStore, "staging", seedPhrase);
@@ -197,6 +200,27 @@ test("export-keepass writes a restored folder back out as a KeePass database", a
     );
     expect(restoredAgain).toEqual(restored);
     expect(githubAgain?.id).toBe(github?.id ?? "none");
+
+    // An expiry another device left invalid stops the export, whole.
+    await editDocument(
+      apiBaseUrl,
+      seedPhrase,
+      ["Family Vault", "Email"],
+      "GitHub",
+      {
+        fields: { expirationDate: "2027-02-30" },
+        kind: "passcode",
+      },
+    );
+    const refused = join(base, "refused.kdbx");
+    expect(await run("export-keepass", refused, "--name", "Family Vault")).toBe(
+      1,
+    );
+    expect(output.stderr).toEqual([
+      "Cannot write Email/GitHub: its expiry date is not a YYYY-MM-DD date.",
+      `Nothing was written to ${refused}: fix 1 passcode in the app, then run the export again.`,
+    ]);
+    expect(existsSync(refused)).toBe(false);
   } finally {
     await server.stop(true);
     await rm(base, { force: true, recursive: true });

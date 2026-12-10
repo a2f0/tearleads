@@ -118,10 +118,16 @@ describe("entryFromPasscode", () => {
 });
 
 test("a passcode whose KeePass source names no UUID takes its own ID", () => {
-  const entry = entryOf(
-    entryFromPasscode(passcode({ sourceId: "keepass:", title: "Bare" })),
-  );
-  expect(entry.id).toBe(keepassUuid(DOCUMENT_ID));
+  for (const sourceId of [
+    "keepass:",
+    "keepass:bad",
+    "keepass:AAAA",
+    "keepass:AAAAAAAAAAAAAAAAAAAAAA==",
+    "keepass:q2s4zG3gS0mvn9Zf8nA4bB==",
+  ]) {
+    const entry = entryOf(entryFromPasscode(passcode({ sourceId })));
+    expect(entry.id).toBe(keepassUuid(DOCUMENT_ID));
+  }
 });
 
 test("keepassUuid takes only a UUID", () => {
