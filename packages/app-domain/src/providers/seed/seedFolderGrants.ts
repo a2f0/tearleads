@@ -12,6 +12,24 @@ export interface SeededFolderGrants {
   readonly grantedFolderIds: ReadonlySet<string>;
 }
 
+export interface SeedFolderGrantsOptions {
+  /**
+   * Whether to apply each folder's declared group grants. Defaults to `true`;
+   * set to `false` when only resolving granted folders for host-specific
+   * sharing (such as demo peer sharing without derived roster groups).
+   */
+  readonly applyGroupGrants?: boolean | undefined;
+  /** Before a granted-branch folder resolves. */
+  readonly folderStarted?: ((folder: ContinuityFolder) => void) | undefined;
+  /**
+   * After a granted-branch folder resolves and before its group grants run;
+   * `folderId` is null when the user moved the folder out of its parent.
+   */
+  readonly folderResolved?:
+    | ((folder: ContinuityFolder, folderId: string | null) => Promise<void>)
+    | undefined;
+}
+
 /** Whether `folder` or any descendant folder declares an explicit group grant. */
 export function hasFolderGrants(folder: ContinuityFolder): boolean {
   return folder.grants.length > 0 || folder.folders.some(hasFolderGrants);
@@ -61,20 +79,23 @@ async function provisionGrantedSubtree(
   run: SeedRun,
   folder: ContinuityFolder,
   grantedFolderIds: Set<string>,
+  options: SeedFolderGrantsOptions,
   parentId: string,
 ): Promise<number> {
   if (!hasFolderGrants(folder)) return 0;
   const { tracer } = run.session;
   throwIfSeedAborted(run.session.signal);
+  options.folderStarted?.(folder);
   const folderId = await tracer.span(`folder ${folder.name}`, () =>
     resolveSeedFolder(run, folder, parentId),
   );
+  await options.folderResolved?.(folder, folderId);
   // The user moved the seed's folder out of its parent or to Trash: leave it,
   // its grants, and its subtree as they are.
   if (!folderId) return 0;
   run.folders.add(folderId);
   let grants = 0;
-  if (folder.grants.length > 0) {
+  if (options.applyGroupGrants !== false && folder.grants.length > 0) {
     grants += await tracer.span(`share ${folder.name}`, () =>
       grantFolder(run.session, folderId, folder.grants),
     );
@@ -85,6 +106,7 @@ async function provisionGrantedSubtree(
       run,
       child,
       grantedFolderIds,
+      options,
       folderId,
     );
   }
@@ -99,6 +121,7 @@ async function provisionGrantedSubtree(
 export async function seedFolderGrants(
   run: SeedRun,
   folders: readonly ContinuityFolder[],
+  options: SeedFolderGrantsOptions = {},
 ): Promise<SeededFolderGrants> {
   const grantedFolderIds = new Set<string>();
   let grants = 0;
@@ -107,6 +130,7 @@ export async function seedFolderGrants(
       run,
       folder,
       grantedFolderIds,
+      options,
       run.rootId,
     );
   }
