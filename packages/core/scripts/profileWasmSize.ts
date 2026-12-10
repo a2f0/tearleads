@@ -3,184 +3,24 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import {
-  DEFAULT_ENGINE_WASM_GZIP_BUDGET_BYTES,
-  DEFAULT_WASM_GZIP_BUDGET_BYTES,
   diffWasmSizeReports,
   inspectWasmBinary,
   type WasmSizeDiff,
   type WasmSizeReport,
 } from "./wasmBinaryInspect";
 import {
+  type ProfileWasmCliOptions,
+  parseProfileWasmArgs,
+  WASM_PROFILE_TARGETS,
+  type WasmProfileTarget,
+} from "./wasmSizeCliArgs";
+import {
   formatWasmSizeTextReport,
   parseWasmBaselineReport,
   type StrippedSizeSummary,
 } from "./wasmSizeReportFormat";
 
-interface CliOptions {
-  readonly wasmPath: string | undefined;
-  readonly engine: boolean;
-  readonly symbols: boolean;
-  readonly top: number;
-  readonly json: boolean;
-  readonly outPath: string | undefined;
-  readonly diffPath: string | undefined;
-  readonly twiggy: boolean;
-  readonly budgetGzipBytes: number;
-}
-
 const PKG_ROOT = resolve(import.meta.dir, "..");
-const WASM_TARGETS = {
-  core: {
-    crate: "tearleads-wasm",
-    defaultPath: resolve(PKG_ROOT, "pkg/tearleads_wasm_bg.wasm"),
-    defaultBudget: DEFAULT_WASM_GZIP_BUDGET_BYTES,
-    budgetEnv: "TEARLEADS_WASM_MAX_GZIP_BYTES",
-    triple: "wasm32-unknown-unknown",
-    artifact: "tearleads_wasm.wasm",
-  },
-  engine: {
-    crate: "tearleads-engine-wasm",
-    defaultPath: resolve(PKG_ROOT, "pkg/engine/tearleads_engine_wasm.wasm"),
-    defaultBudget: DEFAULT_ENGINE_WASM_GZIP_BUDGET_BYTES,
-    budgetEnv: "TEARLEADS_ENGINE_WASM_MAX_GZIP_BYTES",
-    triple: "wasm32-wasip1",
-    artifact: "tearleads_engine_wasm.wasm",
-  },
-} as const;
-
-function parsePositiveInt(value: string, flag: string): number {
-  const parsed = Number(value);
-  if (!Number.isInteger(parsed) || parsed < 1) {
-    throw new Error(`${flag} must be a positive integer`);
-  }
-  return parsed;
-}
-
-type MutableCliOptions = {
-  -readonly [K in keyof CliOptions]: CliOptions[K];
-};
-
-const VALUE_FLAG_HANDLERS: ReadonlyMap<
-  string,
-  (opts: MutableCliOptions, value: string) => void
-> = new Map([
-  [
-    "--wasm",
-    (opts, value) => {
-      opts.wasmPath = resolve(value);
-    },
-  ],
-  [
-    "--top",
-    (opts, value) => {
-      opts.top = parsePositiveInt(value, "--top");
-    },
-  ],
-  [
-    "--out",
-    (opts, value) => {
-      opts.outPath = resolve(value);
-    },
-  ],
-  [
-    "--diff",
-    (opts, value) => {
-      opts.diffPath = resolve(value);
-    },
-  ],
-  [
-    "--budget-gzip",
-    (opts, value) => {
-      opts.budgetGzipBytes = parsePositiveInt(value, "--budget-gzip");
-    },
-  ],
-]);
-
-const BOOL_FLAG_HANDLERS: ReadonlyMap<
-  string,
-  (opts: MutableCliOptions) => void
-> = new Map([
-  [
-    "--engine",
-    (opts) => {
-      opts.engine = true;
-    },
-  ],
-  [
-    "--symbols",
-    (opts) => {
-      opts.symbols = true;
-    },
-  ],
-  [
-    "--json",
-    (opts) => {
-      opts.json = true;
-    },
-  ],
-  [
-    "--twiggy",
-    (opts) => {
-      opts.twiggy = true;
-    },
-  ],
-]);
-
-function resolveDefaultBudget(engine: boolean): number {
-  const target = engine ? WASM_TARGETS.engine : WASM_TARGETS.core;
-  const envBudget = process.env[target.budgetEnv];
-  return envBudget
-    ? parsePositiveInt(envBudget, target.budgetEnv)
-    : target.defaultBudget;
-}
-
-function validateCliOptions(opts: CliOptions): void {
-  if (opts.symbols && opts.wasmPath) {
-    throw new Error("--symbols and --wasm cannot be combined");
-  }
-  if (opts.engine && opts.wasmPath) {
-    throw new Error("--engine and --wasm cannot be combined");
-  }
-  if (opts.json && opts.twiggy) {
-    throw new Error("--json and --twiggy cannot be combined");
-  }
-}
-
-function parseArgs(argv: readonly string[]): CliOptions {
-  let explicitBudget = false;
-  const opts: MutableCliOptions = {
-    wasmPath: undefined,
-    engine: false,
-    symbols: false,
-    top: 25,
-    json: false,
-    outPath: undefined,
-    diffPath: undefined,
-    twiggy: false,
-    budgetGzipBytes: DEFAULT_WASM_GZIP_BUDGET_BYTES,
-  };
-
-  for (let i = 0; i < argv.length; i += 1) {
-    const arg = argv[i] ?? "";
-    const boolHandler = BOOL_FLAG_HANDLERS.get(arg);
-    if (boolHandler) {
-      boolHandler(opts);
-      continue;
-    }
-    const valueHandler = VALUE_FLAG_HANDLERS.get(arg);
-    if (!valueHandler) throw new Error(`Unknown argument: ${arg}`);
-    const value = argv[i + 1];
-    if (!value) throw new Error(`${arg} requires a value`);
-    i += 1;
-    valueHandler(opts, value);
-    if (arg === "--budget-gzip") explicitBudget = true;
-  }
-  if (!explicitBudget) {
-    opts.budgetGzipBytes = resolveDefaultBudget(opts.engine);
-  }
-  validateCliOptions(opts);
-  return opts;
-}
 
 function runOrThrow(
   command: string,
@@ -230,7 +70,7 @@ function buildWasmCargoEnv(): NodeJS.ProcessEnv {
 
 async function buildSymbolizedWasm(
   workDir: string,
-  target: (typeof WASM_TARGETS)[keyof typeof WASM_TARGETS],
+  target: WasmProfileTarget,
 ): Promise<{
   readonly symbolizedPath: string;
   readonly strippedPath: string;
@@ -322,7 +162,7 @@ async function measureStripped(
 }
 
 function emitReportOutput(
-  options: CliOptions,
+  options: ProfileWasmCliOptions,
   targetPath: string,
   report: WasmSizeReport,
   stripped: StrippedSizeSummary | undefined,
@@ -352,12 +192,14 @@ function emitReportOutput(
 }
 
 async function main(): Promise<void> {
-  const options = parseArgs(process.argv.slice(2));
+  const options = parseProfileWasmArgs(process.argv.slice(2));
   const tempDir = options.symbols
     ? await mkdtemp(join(tmpdir(), "tearleads-wasm-profile-"))
     : undefined;
   try {
-    const target = options.engine ? WASM_TARGETS.engine : WASM_TARGETS.core;
+    const target = options.engine
+      ? WASM_PROFILE_TARGETS.engine
+      : WASM_PROFILE_TARGETS.core;
     const built = options.symbols
       ? await buildSymbolizedWasm(tempDir ?? tmpdir(), target)
       : undefined;

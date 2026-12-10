@@ -33,6 +33,12 @@ interface SqliteWorkloadParams extends SqliteColdInitParams {
   readonly probeMemory: boolean;
 }
 
+// These 2 FTS5 DDLs and 3 history/projection-text table schemas mirror
+// package-private definitions in @tearleads/client-sdk (documentRecordSchema,
+// documentProjectionSchema, documentSearchSchema) that are not re-exported from
+// @tearleads/client-sdk/sqlite.
+const QUERY_BATCH_SIZE = 20;
+
 const DOCUMENT_SEARCH_FTS_WORD_DDL = `CREATE VIRTUAL TABLE IF NOT EXISTS "document_search_fts_word" USING fts5(
   title,
   structured_text,
@@ -261,10 +267,9 @@ async function runWorkload(params: SqliteWorkloadParams) {
       organizationId,
       params,
     );
-    const queryBatchSize = 5;
     const indexedLookup = await measureBatchedOps(
       params.queryOps,
-      queryBatchSize,
+      QUERY_BATCH_SIZE,
       async () => {
         const rows = await execSql(
           "SELECT id, organization_id, parent_id, display_name, effective_access_level, local_created_at, local_updated_at FROM containers WHERE id = ?",
@@ -277,7 +282,7 @@ async function runWorkload(params: SqliteWorkloadParams) {
     );
     const listDocuments = await measureBatchedOps(
       params.queryOps,
-      queryBatchSize,
+      QUERY_BATCH_SIZE,
       async () => {
         const rows = await execSql(
           "SELECT local_id, document_id, document_kind, title, updated_at FROM document_projection WHERE container_id = ? ORDER BY updated_at DESC, local_id ASC",
@@ -292,7 +297,7 @@ async function runWorkload(params: SqliteWorkloadParams) {
     );
     const searchDocuments = await measureBatchedOps(
       params.queryOps,
-      queryBatchSize,
+      QUERY_BATCH_SIZE,
       async () => {
         const ids = await searchDocumentsHybridViaSqliteWorker(execSql, 25);
         if (ids.length === 0) {
@@ -302,7 +307,7 @@ async function runWorkload(params: SqliteWorkloadParams) {
     );
     const readDocument = await measureBatchedOps(
       params.queryOps,
-      queryBatchSize,
+      QUERY_BATCH_SIZE,
       async (i) => {
         const targetId = docIds[i % docIds.length] ?? "doc-bench-000";
         const doc = await readDocumentViaSqliteWorker(execSql, targetId);

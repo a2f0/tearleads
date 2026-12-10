@@ -120,7 +120,7 @@ describe("benchmarkEngineWorker helpers", () => {
     const defaults = parseBenchmarkCliArgs([]);
     expect(defaults.browsers).toEqual([...ALL_BROWSERS]);
     expect(defaults.coldRuns).toBe(5);
-    expect(defaults.queryOps).toBe(100);
+    expect(defaults.queryOps).toBe(200);
     expect(defaults.txOps).toBe(30);
     expect(defaults.help).toBe(false);
 

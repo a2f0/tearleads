@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "recordedAt": "2026-12-10T22:45:04.517Z",
-  "revision": "1544fc89d",
+  "recordedAt": "2026-12-10T23:00:03.603Z",
+  "revision": "1c40ad900",
   "environment": {
     "bunVersion": "1.4.3",
     "platform": "darwin",
@@ -11,7 +11,7 @@
   "config": {
     "browsers": ["chromium", "firefox", "webkit"],
     "coldRuns": 5,
-    "queryOps": 100,
+    "queryOps": 200,
     "txOps": 30,
     "seedDocuments": 20,
     "warmupOps": 5
@@ -84,72 +84,72 @@
         "coldInit": {
           "open": {
             "count": 5,
-            "minMs": 146.8,
-            "medianMs": 159.2,
-            "meanMs": 157.84,
-            "p95Ms": 165.94,
-            "maxMs": 166.9
+            "minMs": 93.4,
+            "medianMs": 97.4,
+            "meanMs": 107.22,
+            "p95Ms": 136.9,
+            "maxMs": 145.2
           },
           "migrate": {
             "count": 5,
-            "minMs": 15.5,
-            "medianMs": 16.7,
-            "meanMs": 16.74,
-            "p95Ms": 18.24,
-            "maxMs": 18.6
+            "minMs": 71,
+            "medianMs": 78.2,
+            "meanMs": 77.96,
+            "p95Ms": 83.34,
+            "maxMs": 84
           },
           "total": {
             "count": 5,
-            "minMs": 163.5,
-            "medianMs": 175.3,
-            "meanMs": 174.58,
-            "p95Ms": 183.92,
-            "maxMs": 185.5
+            "minMs": 167.4,
+            "medianMs": 181.4,
+            "meanMs": 185.18,
+            "p95Ms": 215.6,
+            "maxMs": 223.4
           },
           "tableCount": 74
         },
         "queries": {
           "indexedLookup": {
-            "count": 20,
-            "minMs": 0.34,
-            "medianMs": 0.36,
-            "meanMs": 0.372,
-            "p95Ms": 0.422,
-            "maxMs": 0.46
+            "count": 10,
+            "minMs": 0.36,
+            "medianMs": 0.393,
+            "meanMs": 0.388,
+            "p95Ms": 0.411,
+            "maxMs": 0.42
           },
           "listDocuments": {
-            "count": 20,
-            "minMs": 0.56,
-            "medianMs": 0.61,
-            "meanMs": 0.61,
-            "p95Ms": 0.661,
-            "maxMs": 0.68
+            "count": 10,
+            "minMs": 0.58,
+            "medianMs": 0.613,
+            "meanMs": 0.616,
+            "p95Ms": 0.656,
+            "maxMs": 0.665
           },
           "readDocument": {
-            "count": 20,
-            "minMs": 1.06,
-            "medianMs": 1.11,
-            "meanMs": 1.19,
-            "p95Ms": 1.332,
-            "maxMs": 2.32
+            "count": 10,
+            "minMs": 1.075,
+            "medianMs": 1.138,
+            "meanMs": 1.175,
+            "p95Ms": 1.367,
+            "maxMs": 1.45
           },
           "searchDocuments": {
-            "count": 20,
-            "minMs": 1.2,
-            "medianMs": 1.26,
-            "meanMs": 1.281,
-            "p95Ms": 1.423,
-            "maxMs": 1.48
+            "count": 10,
+            "minMs": 1.25,
+            "medianMs": 1.303,
+            "meanMs": 1.3,
+            "p95Ms": 1.369,
+            "maxMs": 1.405
           }
         },
         "transactions": {
           "saveDocumentTx": {
             "count": 30,
-            "minMs": 14.5,
-            "medianMs": 17.9,
-            "meanMs": 17.47,
-            "p95Ms": 19.155,
-            "maxMs": 20.6
+            "minMs": 16.8,
+            "medianMs": 20.85,
+            "meanMs": 20.933,
+            "p95Ms": 24.355,
+            "maxMs": 24.9
           }
         },
         "memory": {
@@ -157,12 +157,12 @@
           "workerWasmMemoryCount": 2,
           "workerJsHeapUsedBytes": null,
           "workerJsHeapTotalBytes": null,
-          "pageJsHeapUsedBytes": 1954874,
-          "pageJsHeapTotalBytes": 3266310,
-          "cdpPageJsHeapUsedBytes": 1958308,
+          "pageJsHeapUsedBytes": 1965508,
+          "pageJsHeapTotalBytes": 3267200,
+          "cdpPageJsHeapUsedBytes": 2691192,
           "cdpPageJsHeapTotalBytes": 3227648,
-          "cdpWorkerJsHeapUsedBytes": 3370008,
-          "cdpWorkerJsHeapTotalBytes": 8126464
+          "cdpWorkerJsHeapUsedBytes": 3586764,
+          "cdpWorkerJsHeapTotalBytes": 7864320
         }
       },
       "sqliteWorker": {
@@ -170,72 +170,72 @@
         "coldInit": {
           "open": {
             "count": 5,
-            "minMs": 73.4,
-            "medianMs": 77.7,
-            "meanMs": 79.18,
-            "p95Ms": 86.14,
-            "maxMs": 87.2
+            "minMs": 79.3,
+            "medianMs": 89.4,
+            "meanMs": 87.38,
+            "p95Ms": 94.6,
+            "maxMs": 95.8
           },
           "migrate": {
             "count": 5,
-            "minMs": 251.7,
-            "medianMs": 298.5,
-            "meanMs": 299.04,
-            "p95Ms": 343.52,
-            "maxMs": 353.2
+            "minMs": 315.5,
+            "medianMs": 340.8,
+            "meanMs": 371.08,
+            "p95Ms": 483.82,
+            "maxMs": 518.5
           },
           "total": {
             "count": 5,
-            "minMs": 329.4,
-            "medianMs": 380.4,
-            "meanMs": 378.22,
-            "p95Ms": 428.42,
-            "maxMs": 440.4
+            "minMs": 394.8,
+            "medianMs": 425.3,
+            "meanMs": 458.46,
+            "p95Ms": 578.34,
+            "maxMs": 614.3
           },
           "tableCount": 56
         },
         "queries": {
           "indexedLookup": {
-            "count": 20,
-            "minMs": 0.32,
-            "medianMs": 0.34,
-            "meanMs": 0.343,
-            "p95Ms": 0.38,
-            "maxMs": 0.38
+            "count": 10,
+            "minMs": 0.305,
+            "medianMs": 0.393,
+            "meanMs": 0.389,
+            "p95Ms": 0.47,
+            "maxMs": 0.47
           },
           "listDocuments": {
-            "count": 20,
-            "minMs": 0.38,
-            "medianMs": 0.42,
-            "meanMs": 0.421,
-            "p95Ms": 0.483,
-            "maxMs": 0.54
+            "count": 10,
+            "minMs": 0.405,
+            "medianMs": 0.442,
+            "meanMs": 0.446,
+            "p95Ms": 0.52,
+            "maxMs": 0.56
           },
           "readDocument": {
-            "count": 20,
-            "minMs": 0.98,
-            "medianMs": 1.06,
-            "meanMs": 1.135,
-            "p95Ms": 1.241,
-            "maxMs": 2.4
+            "count": 10,
+            "minMs": 1.01,
+            "medianMs": 1.108,
+            "meanMs": 1.164,
+            "p95Ms": 1.408,
+            "maxMs": 1.44
           },
           "searchDocuments": {
-            "count": 20,
-            "minMs": 0.96,
-            "medianMs": 1.19,
-            "meanMs": 1.193,
-            "p95Ms": 1.321,
-            "maxMs": 1.34
+            "count": 10,
+            "minMs": 1.095,
+            "medianMs": 1.278,
+            "meanMs": 1.286,
+            "p95Ms": 1.483,
+            "maxMs": 1.58
           }
         },
         "transactions": {
           "saveDocumentTx": {
             "count": 30,
-            "minMs": 13.5,
-            "medianMs": 15.5,
-            "meanMs": 15.56,
-            "p95Ms": 17.56,
-            "maxMs": 20.3
+            "minMs": 14.2,
+            "medianMs": 18.9,
+            "meanMs": 19.523,
+            "p95Ms": 25.075,
+            "maxMs": 27.1
           }
         },
         "memory": {
@@ -243,12 +243,12 @@
           "workerWasmMemoryCount": 1,
           "workerJsHeapUsedBytes": null,
           "workerJsHeapTotalBytes": null,
-          "pageJsHeapUsedBytes": 34680574,
-          "pageJsHeapTotalBytes": 38082622,
-          "cdpPageJsHeapUsedBytes": 13117812,
+          "pageJsHeapUsedBytes": 34629298,
+          "pageJsHeapTotalBytes": 38082514,
+          "cdpPageJsHeapUsedBytes": 13066644,
           "cdpPageJsHeapTotalBytes": 16482304,
-          "cdpWorkerJsHeapUsedBytes": 2954256,
-          "cdpWorkerJsHeapTotalBytes": 4980736
+          "cdpWorkerJsHeapUsedBytes": 2965324,
+          "cdpWorkerJsHeapTotalBytes": 5505024
         }
       }
     },
@@ -261,71 +261,71 @@
         "coldInit": {
           "open": {
             "count": 5,
-            "minMs": 174,
-            "medianMs": 177,
-            "meanMs": 186,
-            "p95Ms": 207.8,
-            "maxMs": 212
+            "minMs": 188,
+            "medianMs": 222,
+            "meanMs": 241,
+            "p95Ms": 305.6,
+            "maxMs": 314
           },
           "migrate": {
             "count": 5,
-            "minMs": 10,
-            "medianMs": 11,
-            "meanMs": 11,
-            "p95Ms": 12,
-            "maxMs": 12
+            "minMs": 54,
+            "medianMs": 75,
+            "meanMs": 82.4,
+            "p95Ms": 122.6,
+            "maxMs": 131
           },
           "total": {
             "count": 5,
-            "minMs": 186,
-            "medianMs": 187,
-            "meanMs": 197,
-            "p95Ms": 219.6,
-            "maxMs": 224
+            "minMs": 263,
+            "medianMs": 340,
+            "meanMs": 323.4,
+            "p95Ms": 366.6,
+            "maxMs": 368
           },
           "tableCount": 74
         },
         "queries": {
           "indexedLookup": {
-            "count": 20,
-            "minMs": 0,
-            "medianMs": 0.2,
-            "meanMs": 0.27,
-            "p95Ms": 0.41,
-            "maxMs": 0.6
+            "count": 10,
+            "minMs": 0.25,
+            "medianMs": 0.375,
+            "meanMs": 0.42,
+            "p95Ms": 0.655,
+            "maxMs": 0.7
           },
           "listDocuments": {
-            "count": 20,
-            "minMs": 0.4,
-            "medianMs": 0.6,
-            "meanMs": 0.57,
-            "p95Ms": 0.8,
-            "maxMs": 0.8
+            "count": 10,
+            "minMs": 0.55,
+            "medianMs": 0.65,
+            "meanMs": 0.67,
+            "p95Ms": 0.805,
+            "maxMs": 0.85
           },
           "readDocument": {
-            "count": 20,
-            "minMs": 0.4,
-            "medianMs": 0.6,
-            "meanMs": 0.66,
-            "p95Ms": 0.81,
-            "maxMs": 1
+            "count": 10,
+            "minMs": 0.75,
+            "medianMs": 0.85,
+            "meanMs": 0.83,
+            "p95Ms": 0.9,
+            "maxMs": 0.9
           },
           "searchDocuments": {
-            "count": 20,
-            "minMs": 0.8,
-            "medianMs": 1.2,
-            "meanMs": 1.28,
-            "p95Ms": 1.62,
-            "maxMs": 2
+            "count": 10,
+            "minMs": 1.2,
+            "medianMs": 1.3,
+            "meanMs": 1.35,
+            "p95Ms": 1.605,
+            "maxMs": 1.65
           }
         },
         "transactions": {
           "saveDocumentTx": {
             "count": 30,
-            "minMs": 6,
-            "medianMs": 8,
-            "meanMs": 7.9,
-            "p95Ms": 9.55,
+            "minMs": 8,
+            "medianMs": 10,
+            "meanMs": 10.5,
+            "p95Ms": 13,
             "maxMs": 15
           }
         },
@@ -347,72 +347,72 @@
         "coldInit": {
           "open": {
             "count": 5,
-            "minMs": 100,
-            "medianMs": 104,
-            "meanMs": 117,
-            "p95Ms": 156.2,
-            "maxMs": 168
+            "minMs": 142,
+            "medianMs": 162,
+            "meanMs": 175.6,
+            "p95Ms": 246,
+            "maxMs": 267
           },
           "migrate": {
             "count": 5,
-            "minMs": 132,
-            "medianMs": 139,
-            "meanMs": 141.2,
-            "p95Ms": 152.8,
-            "maxMs": 155
+            "minMs": 186,
+            "medianMs": 256,
+            "meanMs": 318.4,
+            "p95Ms": 477.6,
+            "maxMs": 479
           },
           "total": {
             "count": 5,
-            "minMs": 236,
-            "medianMs": 253,
-            "meanMs": 258.2,
-            "p95Ms": 295,
-            "maxMs": 304
+            "minMs": 328,
+            "medianMs": 401,
+            "meanMs": 494,
+            "p95Ms": 723.6,
+            "maxMs": 746
           },
           "tableCount": 56
         },
         "queries": {
           "indexedLookup": {
-            "count": 20,
-            "minMs": 0,
-            "medianMs": 0.2,
-            "meanMs": 0.2,
-            "p95Ms": 0.4,
-            "maxMs": 0.4
+            "count": 10,
+            "minMs": 0.2,
+            "medianMs": 0.275,
+            "meanMs": 0.265,
+            "p95Ms": 0.3,
+            "maxMs": 0.3
           },
           "listDocuments": {
-            "count": 20,
-            "minMs": 0.2,
-            "medianMs": 0.4,
-            "meanMs": 0.35,
-            "p95Ms": 0.4,
-            "maxMs": 0.4
+            "count": 10,
+            "minMs": 0.4,
+            "medianMs": 0.45,
+            "meanMs": 0.49,
+            "p95Ms": 0.727,
+            "maxMs": 0.75
           },
           "readDocument": {
-            "count": 20,
-            "minMs": 0.8,
-            "medianMs": 0.9,
-            "meanMs": 0.92,
-            "p95Ms": 1.2,
-            "maxMs": 1.2
+            "count": 10,
+            "minMs": 0.9,
+            "medianMs": 1.125,
+            "meanMs": 1.155,
+            "p95Ms": 1.355,
+            "maxMs": 1.4
           },
           "searchDocuments": {
-            "count": 20,
-            "minMs": 1,
-            "medianMs": 1.2,
-            "meanMs": 1.21,
-            "p95Ms": 1.4,
-            "maxMs": 1.4
+            "count": 10,
+            "minMs": 1.1,
+            "medianMs": 1.6,
+            "meanMs": 1.575,
+            "p95Ms": 2.005,
+            "maxMs": 2.05
           }
         },
         "transactions": {
           "saveDocumentTx": {
             "count": 30,
             "minMs": 7,
-            "medianMs": 10,
-            "meanMs": 9.633,
-            "p95Ms": 11,
-            "maxMs": 12
+            "medianMs": 10.5,
+            "meanMs": 10.967,
+            "p95Ms": 15,
+            "maxMs": 18
           }
         },
         "memory": {
@@ -438,71 +438,71 @@
         "coldInit": {
           "open": {
             "count": 5,
-            "minMs": 194,
-            "medianMs": 196,
-            "meanMs": 200.4,
-            "p95Ms": 212.4,
-            "maxMs": 215
+            "minMs": 154,
+            "medianMs": 159,
+            "meanMs": 164.8,
+            "p95Ms": 186,
+            "maxMs": 192
           },
           "migrate": {
             "count": 5,
-            "minMs": 10,
-            "medianMs": 10,
-            "meanMs": 10.4,
-            "p95Ms": 11,
-            "maxMs": 11
+            "minMs": 49,
+            "medianMs": 52,
+            "meanMs": 51.6,
+            "p95Ms": 54.4,
+            "maxMs": 55
           },
           "total": {
             "count": 5,
-            "minMs": 205,
-            "medianMs": 206,
-            "meanMs": 210.8,
-            "p95Ms": 222.6,
-            "maxMs": 225
+            "minMs": 206,
+            "medianMs": 208,
+            "meanMs": 216.4,
+            "p95Ms": 240.4,
+            "maxMs": 247
           },
           "tableCount": 74
         },
         "queries": {
           "indexedLookup": {
-            "count": 20,
-            "minMs": 0,
+            "count": 10,
+            "minMs": 0.15,
             "medianMs": 0.2,
-            "meanMs": 0.16,
-            "p95Ms": 0.2,
-            "maxMs": 0.2
+            "meanMs": 0.2,
+            "p95Ms": 0.31,
+            "maxMs": 0.4
           },
           "listDocuments": {
-            "count": 20,
-            "minMs": 0.2,
+            "count": 10,
+            "minMs": 0.35,
             "medianMs": 0.4,
-            "meanMs": 0.44,
-            "p95Ms": 0.61,
-            "maxMs": 0.8
+            "meanMs": 0.42,
+            "p95Ms": 0.555,
+            "maxMs": 0.6
           },
           "readDocument": {
-            "count": 20,
-            "minMs": 0.2,
-            "medianMs": 0.4,
-            "meanMs": 0.49,
-            "p95Ms": 0.86,
-            "maxMs": 2
+            "count": 10,
+            "minMs": 0.45,
+            "medianMs": 0.45,
+            "meanMs": 0.56,
+            "p95Ms": 0.95,
+            "maxMs": 0.95
           },
           "searchDocuments": {
-            "count": 20,
-            "minMs": 0.6,
-            "medianMs": 0.8,
-            "meanMs": 0.8,
-            "p95Ms": 1.01,
-            "maxMs": 1.2
+            "count": 10,
+            "minMs": 0.7,
+            "medianMs": 0.7,
+            "meanMs": 0.755,
+            "p95Ms": 0.942,
+            "maxMs": 1.1
           }
         },
         "transactions": {
           "saveDocumentTx": {
             "count": 30,
-            "minMs": 3,
+            "minMs": 4,
             "medianMs": 4,
-            "meanMs": 3.8,
-            "p95Ms": 4,
+            "meanMs": 4.467,
+            "p95Ms": 5,
             "maxMs": 6
           }
         },
@@ -524,72 +524,72 @@
         "coldInit": {
           "open": {
             "count": 5,
-            "minMs": 96,
-            "medianMs": 98,
-            "meanMs": 98.8,
-            "p95Ms": 101.8,
-            "maxMs": 102
+            "minMs": 104,
+            "medianMs": 113,
+            "meanMs": 117.2,
+            "p95Ms": 141.8,
+            "maxMs": 148
           },
           "migrate": {
             "count": 5,
-            "minMs": 81,
-            "medianMs": 84,
-            "meanMs": 84,
-            "p95Ms": 86.8,
-            "maxMs": 87
+            "minMs": 99,
+            "medianMs": 108,
+            "meanMs": 108.2,
+            "p95Ms": 120.8,
+            "maxMs": 124
           },
           "total": {
             "count": 5,
-            "minMs": 180,
-            "medianMs": 183,
-            "meanMs": 182.8,
-            "p95Ms": 184.8,
-            "maxMs": 185
+            "minMs": 203,
+            "medianMs": 221,
+            "meanMs": 225.4,
+            "p95Ms": 262.6,
+            "maxMs": 272
           },
           "tableCount": 56
         },
         "queries": {
           "indexedLookup": {
-            "count": 20,
-            "minMs": 0.2,
-            "medianMs": 0.2,
-            "meanMs": 0.2,
-            "p95Ms": 0.2,
-            "maxMs": 0.2
+            "count": 10,
+            "minMs": 0.35,
+            "medianMs": 0.45,
+            "meanMs": 0.455,
+            "p95Ms": 0.555,
+            "maxMs": 0.6
           },
           "listDocuments": {
-            "count": 20,
-            "minMs": 0.2,
-            "medianMs": 0.4,
-            "meanMs": 0.31,
-            "p95Ms": 0.4,
-            "maxMs": 0.4
+            "count": 10,
+            "minMs": 0.45,
+            "medianMs": 0.55,
+            "meanMs": 0.545,
+            "p95Ms": 0.65,
+            "maxMs": 0.65
           },
           "readDocument": {
-            "count": 20,
-            "minMs": 0.6,
-            "medianMs": 0.8,
-            "meanMs": 0.91,
-            "p95Ms": 1.25,
-            "maxMs": 2.2
+            "count": 10,
+            "minMs": 1.25,
+            "medianMs": 1.375,
+            "meanMs": 1.505,
+            "p95Ms": 1.965,
+            "maxMs": 2.1
           },
           "searchDocuments": {
-            "count": 20,
-            "minMs": 0.8,
-            "medianMs": 1,
-            "meanMs": 0.97,
-            "p95Ms": 1.21,
-            "maxMs": 1.4
+            "count": 10,
+            "minMs": 1.3,
+            "medianMs": 1.525,
+            "meanMs": 1.71,
+            "p95Ms": 2.46,
+            "maxMs": 2.55
           }
         },
         "transactions": {
           "saveDocumentTx": {
             "count": 30,
-            "minMs": 4,
-            "medianMs": 5,
-            "meanMs": 5.3,
-            "p95Ms": 8.1,
-            "maxMs": 9
+            "minMs": 7,
+            "medianMs": 9,
+            "meanMs": 9.167,
+            "p95Ms": 11.55,
+            "maxMs": 13
           }
         },
         "memory": {

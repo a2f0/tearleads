@@ -169,7 +169,7 @@ function printUsage(): void {
       "Options:",
       "  --browsers <list>   Comma-separated subset of chromium,firefox,webkit (default: all)",
       "  --cold-runs <n>     Fresh-context cold-init runs per browser/candidate (default: 5)",
-      "  --query-ops <n>     Warm iterations per query workload (default: 100)",
+      "  --query-ops <n>     Warm iterations per query workload (default: 200)",
       "  --tx-ops <n>        Warm iterations for multi-statement document saves (default: 30)",
       "  --seed-docs <n>     Seeded note documents before warm queries/txs (default: 20)",
       "  --warmup-ops <n>    Warmup iterations before timing (default: 5)",

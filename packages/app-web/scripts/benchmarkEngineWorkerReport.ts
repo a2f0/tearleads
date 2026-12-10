@@ -323,7 +323,7 @@ export function parseBenchmarkCliArgs(
 ): BenchmarkCliOptions {
   let browsers: BrowserId[] = [...ALL_BROWSERS];
   let coldRuns = 5;
-  let queryOps = 100;
+  let queryOps = 200;
   let txOps = 30;
   let seedDocuments = 20;
   let warmupOps = 5;

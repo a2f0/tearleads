@@ -1,5 +1,6 @@
 import {
   type CoLocatedRustDedicatedWorker,
+  type CreateBrowserRustEngineCoordinatorOptions,
   createBrowserRustEngineCoordinator,
 } from "@tearleads/client-sdk/sqlite";
 import {
@@ -26,43 +27,161 @@ interface EngineWorkloadParams extends EngineColdInitParams {
   readonly probeMemory: boolean;
 }
 
-async function openAndMigrateEngine(
-  params: EngineColdInitParams,
-  captureWorker: boolean,
-): Promise<{
+type BrowserWorkerCtor = NonNullable<
+  CreateBrowserRustEngineCoordinatorOptions["workerConstructor"]
+>;
+
+const QUERY_BATCH_SIZE = 20;
+
+function readWorkerLifecycleKind(
+  data: unknown,
+): { readonly kind: string; readonly tableCount?: number } | null {
+  if (
+    typeof data !== "object" ||
+    data === null ||
+    Reflect.get(data, "ok") !== true
+  ) {
+    return null;
+  }
+  const payload = Reflect.get(data, "payload");
+  if (typeof payload !== "object" || payload === null) {
+    return null;
+  }
+  const kind = Reflect.get(payload, "kind");
+  if (typeof kind !== "string") {
+    return null;
+  }
+  if (kind === "migrated") {
+    const result = Reflect.get(payload, "result");
+    const tableCount =
+      typeof result === "object" && result !== null
+        ? Reflect.get(result, "tableCount")
+        : undefined;
+    return typeof tableCount === "number" ? { kind, tableCount } : { kind };
+  }
+  return { kind };
+}
+
+function createObservedWorkerConstructor(handlers: {
+  readonly onCreated: (worker: Worker) => void;
+  readonly onMessage: (data: unknown) => void;
+}): BrowserWorkerCtor {
+  return class ObservedEngineWorker implements CoLocatedRustDedicatedWorker {
+    private readonly inner: Worker;
+
+    constructor(scriptURL: string | URL, options?: WorkerOptions) {
+      const worker = new Worker(scriptURL, options);
+      this.inner = worker;
+      handlers.onCreated(worker);
+      worker.addEventListener("message", (event) => {
+        handlers.onMessage(event.data);
+      });
+    }
+
+    postMessage(message: unknown, transfer?: Transferable[]): void {
+      if (transfer !== undefined) {
+        this.inner.postMessage(message, transfer);
+      } else {
+        this.inner.postMessage(message);
+      }
+    }
+
+    addEventListener(
+      type: "message" | "error",
+      listener:
+        | ((event: MessageEvent<unknown>) => void)
+        | ((event: Event) => void),
+    ): void {
+      if (type === "message") {
+        this.inner.addEventListener(
+          type,
+          listener as (event: MessageEvent<unknown>) => void,
+        );
+      } else {
+        this.inner.addEventListener(type, listener as (event: Event) => void);
+      }
+    }
+
+    removeEventListener(
+      type: "message" | "error",
+      listener:
+        | ((event: MessageEvent<unknown>) => void)
+        | ((event: Event) => void),
+    ): void {
+      if (type === "message") {
+        this.inner.removeEventListener(
+          type,
+          listener as (event: MessageEvent<unknown>) => void,
+        );
+      } else {
+        this.inner.removeEventListener(
+          type,
+          listener as (event: Event) => void,
+        );
+      }
+    }
+
+    terminate(): void {
+      this.inner.terminate();
+    }
+  };
+}
+
+async function teardownCoordinator(
+  coordinator: ReturnType<typeof createBrowserRustEngineCoordinator>,
+): Promise<void> {
+  try {
+    await coordinator.deleteDatabase();
+  } finally {
+    await coordinator.close().catch(() => undefined);
+  }
+}
+
+async function openAndMigrateEngine(params: EngineColdInitParams): Promise<{
   readonly coordinator: ReturnType<typeof createBrowserRustEngineCoordinator>;
   readonly getWorker: () => Worker | null;
   readonly openMs: number;
   readonly migrateMs: number;
+  readonly totalMs: number;
   readonly tableCount: number;
 }> {
   let capturedWorker: Worker | null = null;
-  const workerConstructor = captureWorker
-    ? (class extends Worker {
-        constructor(url: string | URL, opts?: WorkerOptions) {
-          super(url, opts);
-          capturedWorker = this;
-        }
-      } as unknown as new (
-        scriptURL: string | URL,
-        options?: WorkerOptions,
-      ) => CoLocatedRustDedicatedWorker)
-    : undefined;
+  let openedAt: number | null = null;
+  let migratedAt: number | null = null;
+  let tableCount = 0;
 
-  const openStart = performance.now();
-  let resolveReady!: () => void;
-  let rejectReady!: (error: Error) => void;
-  const readyPromise = new Promise<void>((resolve, reject) => {
-    resolveReady = resolve;
-    rejectReady = reject;
+  let resolveMigrated!: () => void;
+  let rejectInit!: (error: Error) => void;
+  const migratedPromise = new Promise<void>((resolve, reject) => {
+    resolveMigrated = resolve;
+    rejectInit = reject;
   });
 
+  const workerConstructor = createObservedWorkerConstructor({
+    onCreated(worker) {
+      capturedWorker = worker;
+    },
+    onMessage(data) {
+      const lifecycle = readWorkerLifecycleKind(data);
+      if (!lifecycle) return;
+      if (lifecycle.kind === "opened" && openedAt === null) {
+        openedAt = performance.now();
+      } else if (lifecycle.kind === "migrated" && migratedAt === null) {
+        migratedAt = performance.now();
+        tableCount = lifecycle.tableCount ?? 0;
+        resolveMigrated();
+      }
+    },
+  });
+
+  // CoLocatedRustWorkerClient automatically runs `open` followed by
+  // `migrateSchema` once leader election succeeds; observing those exact two
+  // worker replies times both phases accurately without an extra no-op call.
+  const coldStart = performance.now();
   const coordinator = createBrowserRustEngineCoordinator({
     onStateChange(next) {
-      if (next.status === "leader") {
-        resolveReady();
-      } else if (next.status === "failed") {
-        rejectReady(new Error(`Rust engine worker failed: ${next.reason}`));
+      if (next.status === "failed") {
+        rejectInit(new Error(`Rust engine worker failed: ${next.reason}`));
       }
     },
     openOptions: {
@@ -74,47 +193,42 @@ async function openAndMigrateEngine(
       scopeKey: params.scopeKey,
     },
     tabId: `bench-engine-${crypto.randomUUID().slice(0, 8)}`,
+    workerConstructor,
     workerUrl: params.workerUrl,
-    ...(workerConstructor ? { workerConstructor } : {}),
   });
-  coordinator.start();
-  await readyPromise;
-  // Wait for the worker to actually finish spawning, compiling WASM, opening
-  // OPFS-SAHPool SQLite + OPFS blobs, and answering its first command so
-  // openMs reflects true worker+WASM+OPFS readiness (not just Web Lock grant).
-  const versionRes = await coordinator.execute({ method: "version" });
-  if (versionRes.kind !== "version") {
-    throw new Error(`Unexpected version result: ${versionRes.kind}`);
-  }
-  const openMs = performance.now() - openStart;
 
-  const migrateStart = performance.now();
-  const migrated = await coordinator.execute({ method: "migrateSchema" });
-  const migrateMs = performance.now() - migrateStart;
-  if (migrated.kind !== "migrated") {
-    throw new Error(`Unexpected migrateSchema result: ${migrated.kind}`);
+  try {
+    coordinator.start();
+    await migratedPromise;
+  } catch (error) {
+    await coordinator.close().catch(() => undefined);
+    throw error;
   }
+
+  const endAt = migratedAt ?? performance.now();
+  const midAt = openedAt ?? endAt;
   return {
     coordinator,
     getWorker: () => capturedWorker,
-    openMs,
-    migrateMs,
-    tableCount: migrated.result.tableCount,
+    openMs: Math.max(0, midAt - coldStart),
+    migrateMs: Math.max(0, endAt - midAt),
+    totalMs: Math.max(0, endAt - coldStart),
+    tableCount,
   };
 }
 
 async function runColdInit(params: EngineColdInitParams) {
-  const { coordinator, openMs, migrateMs, tableCount } =
-    await openAndMigrateEngine(params, false);
+  const { coordinator, openMs, migrateMs, totalMs, tableCount } =
+    await openAndMigrateEngine(params);
   try {
     return {
       openMs,
       migrateMs,
-      totalMs: openMs + migrateMs,
+      totalMs,
       tableCount,
     };
   } finally {
-    await coordinator.deleteDatabase();
+    await teardownCoordinator(coordinator);
   }
 }
 
@@ -187,10 +301,9 @@ async function measureEngineQueries(
   docIds: readonly string[],
   params: EngineWorkloadParams,
 ) {
-  const queryBatchSize = 5;
   const indexedLookup = await measureBatchedOps(
     params.queryOps,
-    queryBatchSize,
+    QUERY_BATCH_SIZE,
     async () => {
       const res = await coordinator.execute({
         method: "getContainer",
@@ -203,7 +316,7 @@ async function measureEngineQueries(
   );
   const listDocuments = await measureBatchedOps(
     params.queryOps,
-    queryBatchSize,
+    QUERY_BATCH_SIZE,
     async () => {
       const res = await coordinator.execute({
         method: "listDocuments",
@@ -219,7 +332,7 @@ async function measureEngineQueries(
   );
   const searchDocuments = await measureBatchedOps(
     params.queryOps,
-    queryBatchSize,
+    QUERY_BATCH_SIZE,
     async () => {
       const res = await coordinator.execute({
         method: "searchDocuments",
@@ -233,7 +346,7 @@ async function measureEngineQueries(
   );
   const readDocument = await measureBatchedOps(
     params.queryOps,
-    queryBatchSize,
+    QUERY_BATCH_SIZE,
     async (i) => {
       const targetId = docIds[i % docIds.length] ?? "doc-bench-000";
       const res = await coordinator.execute({
@@ -249,7 +362,7 @@ async function measureEngineQueries(
 }
 
 async function runWorkload(params: EngineWorkloadParams) {
-  const { coordinator } = await openAndMigrateEngine(params, false);
+  const { coordinator } = await openAndMigrateEngine(params);
   const containerId = "ctr-bench-root";
   const organizationId = "org-bench";
 
@@ -286,7 +399,7 @@ async function runWorkload(params: EngineWorkloadParams) {
 
     return { ...queries, saveDocumentTx };
   } finally {
-    await coordinator.deleteDatabase();
+    await teardownCoordinator(coordinator);
   }
 }
 
@@ -299,10 +412,8 @@ async function runMemoryPass(
     await activeMemoryCleanup();
     activeMemoryCleanup = null;
   }
-  const { coordinator, getWorker } = await openAndMigrateEngine(params, true);
-  activeMemoryCleanup = async () => {
-    await coordinator.deleteDatabase();
-  };
+  const { coordinator, getWorker } = await openAndMigrateEngine(params);
+  activeMemoryCleanup = () => teardownCoordinator(coordinator);
   const containerId = "ctr-bench-root";
   const organizationId = "org-bench";
   try {

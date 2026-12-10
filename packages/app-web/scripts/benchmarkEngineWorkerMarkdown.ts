@@ -63,7 +63,7 @@ function renderEnvironmentSection(
     `| CPU | ${report.environment.cpu ?? "unknown"} |`,
     `| Bun | \`${report.environment.bunVersion}\` |`,
     `| Cold-init runs / browser / candidate | ${report.config.coldRuns} fresh contexts |`,
-    `| Warm queries / op kind | ${report.config.queryOps} ops in batches of 5 (${report.config.warmupOps} warmup, ${report.config.seedDocuments} seeded notes) |`,
+    `| Warm queries / op kind | ${report.config.queryOps} ops in batches of 20 (${report.config.warmupOps} warmup, ${report.config.seedDocuments} seeded notes) |`,
     `| Warm write transactions | ${report.config.txOps} multi-statement document saves (${report.config.warmupOps} warmup) |`,
     ...report.browsers.map(
       (b) =>
@@ -74,15 +74,21 @@ function renderEnvironmentSection(
 }
 
 function renderLatencySections(report: CrossBrowserBenchmarkReport): string[] {
+  const engineTableCount = report.browsers[0]?.engineWorker.coldInit.tableCount;
+  const engineSchemaLabel =
+    engineTableCount && engineTableCount > 0
+      ? `${engineTableCount}-table`
+      : "full";
   return [
     "## 1. Cold-Init Latency (Fresh Profile -> Open + Migrate)",
     "",
     "Speedup is `sqlite-worker / engine-worker` (> `1.00x` means",
     "`/engine-worker.js` is faster). Legacy `sqlite-worker` cold-init measures",
     "worker + `sqlite3.wasm` + `ensureSqlTables` only (main-thread `loro-crdt` and",
-    "`tearleads_wasm_bg.wasm` init are excluded), while `/engine-worker.js` includes",
-    "both `sqlite3.wasm` and `tearleads_engine_wasm.wasm` compilation/instantiation",
-    "plus full 74-table Rust schema migration.",
+    "`tearleads_wasm_bg.wasm` init are excluded), while `/engine-worker.js` times",
+    "the coordinator's automatic `open` (both `sqlite3.wasm` and",
+    "`tearleads_engine_wasm.wasm` compilation/instantiation plus OPFS SAHPool +",
+    `blob pack open) and initial ${engineSchemaLabel} Rust \`migrateSchema\` replies directly.`,
     "",
     "| Browser | Candidate | Open median (p95) | Migrate median (p95) | Total median (p95) | Total min..max | Tables |",
     "| --- | --- | ---: | ---: | ---: | ---: | ---: |",
@@ -93,8 +99,8 @@ function renderLatencySections(report: CrossBrowserBenchmarkReport): string[] {
     "",
     "## 2. Per-Query Latency (Warm Reads & Document Hydration)",
     "",
-    "Each sample averages a 5-op micro-batch so sub-millisecond reads stay",
-    "measurable under Firefox and WebKit's 1 ms `performance.now()` coarsening.",
+    "Each sample averages a 20-op micro-batch (0.05 ms resolution under Firefox",
+    "and WebKit's 1 ms `performance.now()` coarsening).",
     "",
     "| Browser | Workload | `/engine-worker.js` median (p95) | `sqlite-worker` median (p95) | Speedup (`sqlite / engine`) |",
     "| --- | --- | ---: | ---: | ---: |",
