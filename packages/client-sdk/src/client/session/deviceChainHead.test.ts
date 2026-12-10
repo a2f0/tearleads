@@ -226,18 +226,34 @@ test("a head the sign-in reported stands in for the first read", async () => {
     expect(unchanged).toMatchObject({ chainReads: [], keyReads: 0 });
     expect(unchanged.published).toEqual(held.keyEpochSecrets);
 
-    // Behind the checkpoint, or another state at it: refused unread.
-    const behind = await enrollCounting(laptop, user.server.api, genesis);
-    expect(behind.outcome).toHaveProperty("code", "rollback");
+    // Another state at the checkpoint's version: refused unread.
     const forked = await enrollCounting(laptop, fork.api, {
       ...held.checkpoint,
       stateHash: "0".repeat(64),
     });
     expect(forked.outcome).toHaveProperty("code", "equivocation");
-    for (const refused of [behind, forked]) {
-      expect(refused).toMatchObject({ chainReads: [], keyReads: 0 });
-      expect(refused.published).toBeNull();
-    }
+    expect(forked).toMatchObject({ chainReads: [], keyReads: 0 });
+    expect(forked.published).toBeNull();
+
+    // Behind the checkpoint: the sign-in read its head before a state this
+    // database has since stored, so it is not a rollback. The server is asked
+    // again, and its answer decides.
+    const stale = await enrollCounting(laptop, user.server.api, genesis);
+    expect(stale.outcome).toMatchObject({ status: "enrolled" });
+    expect(stale).toMatchObject({ chainReads: [2], keyReads: 0 });
+    const rolledBack = await enrollCounting(
+      laptop,
+      {
+        ...user.server.api,
+        getUserDeviceChainResult: async () => ({
+          ok: true,
+          data: { head: genesis, links: [] },
+        }),
+      },
+      genesis,
+    );
+    expect(rolledBack.outcome).toHaveProperty("code", "rollback");
+    expect(rolledBack.published).toBeNull();
 
     // Past the checkpoint: the chain is read in full, with no probe first.
     await removeByRoot(user, laptop, (await phone.held())?.deviceId ?? "");

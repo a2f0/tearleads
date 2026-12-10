@@ -83,7 +83,8 @@ export interface DeviceEnrollmentInput {
   readonly isCurrent: () => boolean;
   /**
    * The head of the user's chain as the sign-in's response reported it. It
-   * stands in for the first read of the head; a retry reads the head again.
+   * stands in for the first read of the head unless it is behind the stored
+   * checkpoint; a retry reads the head again.
    */
   readonly signInHead?: UserDeviceStateCheckpoint | undefined;
   /** How long enrollment may hold a sign-in; defaults to 15 seconds. */
@@ -177,12 +178,16 @@ async function headUnchanged(
   signInHead: UserDeviceStateCheckpoint | undefined,
 ): Promise<boolean> {
   if (stored.keyEpochSecrets.length === 0) return false;
-  const head = signInHead
-    ? compareServedChainHead(stored.checkpoint, {
-        head: signInHead,
-        linkCount: 0,
-      })
-    : await probeChainHead(context.input, stored.checkpoint);
+  // The sign-in read its head before this enrollment was loaded. Another tab
+  // on this database may have committed and stored a newer state since, so a
+  // head behind the checkpoint is old news, not a rollback: ask again.
+  const head =
+    signInHead && signInHead.version >= stored.checkpoint.version
+      ? compareServedChainHead(stored.checkpoint, {
+          head: signInHead,
+          linkCount: 0,
+        })
+      : await probeChainHead(context.input, stored.checkpoint);
   return head === "unchanged";
 }
 

@@ -117,8 +117,10 @@ version and state hash of the user's device chain head, read in the statement
 that reads the signing key's user and device; a refusal, including
 `two_factor_required`, reports none. An enrolled install compares it with the
 checkpoint it stored: the same head confirms the enrollment without a read, a
-head past it is read and verified, and a head behind it or another state at
-its version is refused as a rollback or a fork.
+head past it is read and verified, and another state at its version is refused
+as a fork. A head behind the checkpoint may only predate a state the install
+stored after the sign-in read it, so the install reads the head again, and a
+head still behind it then is refused as a rollback.
 
 An identity can add a second factor: a TOTP authenticator (RFC 6238, SHA-1,
 six digits, thirty-second steps, one step of drift) with ten single-use
