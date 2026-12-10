@@ -98,10 +98,12 @@ also adds an empty copy of each group: a restore does not keep KeePass group
 IDs, so the export's groups match none of the original's.
 
 It reads every passcode before it writes anything, and writes nothing when one
-cannot be written: an expiry date the app flags as not a `YYYY-MM-DD` date.
-Each is listed by path, to fix in the app. The file is KDBX 4, encrypted with
-AES-256 under an Argon2id key (64 MiB, 10 passes), and written `0600`. Writing
-is done by [`@tearleads/keepass`](../keepass/README.md).
+cannot be written: an expiry date the app flags as not a `YYYY-MM-DD` date, or
+an attribute marked protected with anything but `true` or blank, which the
+export will not guess at. Each is listed by path, to fix in the app. The file
+is KDBX 4, encrypted with AES-256 under an Argon2id key (64 MiB, 10 passes),
+and written `0600`. Writing is done by
+[`@tearleads/keepass`](../keepass/README.md).
 
 What the restore left out does not come back: the recycle bin, attachments,
 and entry history. Like `export-matrix-secrets`, it reads only, opening each

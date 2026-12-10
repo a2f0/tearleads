@@ -84,6 +84,19 @@ describe("entryFromPasscode", () => {
     }
   });
 
+  test("refuses a protected flag the app flags as invalid", () => {
+    for (const flag of ["yes", "TRUE", "false"]) {
+      const rows = [
+        { name: "Account number", protected: "", value: "12-34" },
+        { name: "PIN", protected: flag, value: "4321" },
+      ];
+      expect(entryFromPasscode(passcode({ title: "Bank" }, rows))).toEqual({
+        problem: `its attribute "PIN" is marked protected as "${flag}", not "true" or blank`,
+        status: "unwritable",
+      });
+    }
+  });
+
   test("a typed-in passcode takes its own ID, and no creation time or blank rows", () => {
     const entry = entryOf(
       entryFromPasscode(

@@ -70,6 +70,22 @@ function expiryInstant(date: string): string | null | undefined {
   return instant.toISOString();
 }
 
+/**
+ * Why the passcode's attribute rows cannot be written, if they cannot: a
+ * protected flag the app flags as invalid is neither protected nor not, so
+ * the export refuses it rather than guess and show a secret.
+ */
+function attributeProblem(rows: PasscodeDocument["rows"]): string | undefined {
+  for (const row of rows) {
+    const flag = row[PASSCODE_ATTRIBUTE_PROTECTED_FIELD] ?? "";
+    if (flag !== "" && flag !== PASSCODE_ATTRIBUTE_PROTECTED) {
+      const name = row[PASSCODE_ATTRIBUTE_NAME_FIELD] ?? "";
+      return `its attribute "${name}" is marked protected as "${flag}", not "${PASSCODE_ATTRIBUTE_PROTECTED}" or blank`;
+    }
+  }
+  return undefined;
+}
+
 /** The passcode's attribute rows, its TOTP link first, as custom fields. */
 function customFields(
   otp: string,
@@ -106,6 +122,8 @@ export function entryFromPasscode(document: PasscodeDocument): PasscodeEntry {
       status: "unwritable",
     };
   }
+  const problem = attributeProblem(document.rows);
+  if (problem) return { problem, status: "unwritable" };
   return {
     entry: {
       createdAt: field("sourceCreatedAt") || null,
