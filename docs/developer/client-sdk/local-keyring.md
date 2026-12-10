@@ -53,7 +53,7 @@ Electrobun and Capacitor — pass `localKeyringKeyMaterialStorage: "raw-bytes"` 
 custom `createLocalKeyring` so `LocalKeyringLockProvider` keeps optional PIN
 locking enabled. Both use the same manifest and wrapping-key ids as
 `createBrowserLocalKeyring()`, writing new wrapping keys as raw AES-256 bytes to
-avoid the WebKit keychain clone path. Its records do not interchange with the
+avoid the WebKit keychain clone path. Their records do not interchange with the
 browser `CryptoKey` mode, so hosts must choose a storage mode before creating
 local identity data. Raw-byte storage is weaker at rest: keep the default
 `createBrowserLocalKeyring()` when `CryptoKey` cloning works. [Soft
@@ -65,14 +65,8 @@ enables opt-in PIN locking.
 
 [`WrappingKeyKeystore`](../../../packages/client-sdk/src/client/localKeyring/types.ts)
 is the platform boundary. Browser, Electrobun, iOS, and Android hosts should
-implement it with their keychain or secure storage primitive. For command-line
-hosts, `@tearleads/core/native` and `tearleads-host` provide a first-party
-native OS keychain backend (macOS `Security.framework` and Linux D-Bus Secret
-Service;
-[`keychain_abi.rs`](../../../packages/core/crates/tearleads-native/src/keychain_abi.rs),
-[`recoveryKeyStore.ts`](../../../packages/cli/src/recoveryKeyStore.ts),
-[`keychain.rs`](../../../packages/core/crates/tearleads-host/src/keychain.rs)).
-The SDK stores only a manifest containing a wrapped account-root secret;
+implement it with their keychain or secure storage primitive. The SDK stores
+only a manifest containing a wrapped account-root secret;
 [HKDF](../../cipher-suites.md#key-derivation) over the unwrapped account root
 derives:
 
@@ -80,6 +74,16 @@ derives:
 - `session.blobStoreKey` for encrypted local blob storage
 - `session.identityPersistenceKey` for persisted identity-key material
 - additional 32-byte keys through `session.deriveKey(purpose)`
+
+Command-line hosts do not use `WrappingKeyKeystore` or this local keyring:
+`@tearleads/cli` and standalone Rust `tearleads-cli` store saved recovery
+credentials in the native OS keychain (macOS `Security.framework` and Linux
+D-Bus Secret Service;
+[`keychain_abi.rs`](../../../packages/core/crates/tearleads-native/src/keychain_abi.rs),
+[`recoveryKeyStore.ts`](../../../packages/cli/src/recoveryKeyStore.ts),
+[`keychain.rs`](../../../packages/core/crates/tearleads-host/src/keychain.rs))
+and derive local SQLite and blob keys via HKDF-SHA-256 from the identity's
+signing private key.
 
 The manifest is explicit JSON with format
 `tearleads.local-keyring.manifest`. Hosts persist it through

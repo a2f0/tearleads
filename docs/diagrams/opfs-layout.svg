@@ -75,7 +75,7 @@
 
   <rect x="16" y="458" width="568" height="134" rx="4" class="box"/>
   <text x="28" y="480" class="name">Dual-pack SAHPool blob store (co-located Rust engine worker)</text>
-  <text x="28" y="500" class="mono">/tearleads-blobs/scope-&lt;sha256-40hex&gt;/{blobs.active, blobs-0.pack, blobs-1.pack}</text>
+  <text x="28" y="500" class="mono">/tearleads-blobs/scope-&lt;sha256-40hex&gt;/{blobs.active,blobs-{0,1}.pack}</text>
   <text x="28" y="518" class="meta">Three pre-opened SyncAccessHandles; blobs.active (5 B) selects pack 0 or 1.</text>
   <rect x="32" y="528" width="112" height="40" class="box"/>
   <text x="40" y="544" class="mono">21 B TLB2</text>

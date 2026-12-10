@@ -121,10 +121,11 @@ Three implementations produce the same bytes:
    inside [ML-KEM key wraps](#ml-kem-1024-key-encapsulation), where the 32-byte
    key is already inside the core for the same call.
 
-In WebAssembly (`tearleads-wasm`), Rust `aes-gcm` runs portable code without
-hardware AES or carry-less multiply, topping out near 36 MiB/s. The table gives
-the median microseconds to seal one payload on WebCrypto versus calling across
-the JS boundary into `tearleads-wasm` (Apple M2 Pro):
+In any `wasm32` build (`tearleads-wasm` and `tearleads-engine-wasm` alike),
+Rust `aes-gcm` runs portable code without hardware AES or carry-less multiply,
+topping out near 36 MiB/s. The table gives the median microseconds to seal one
+payload on WebCrypto versus calling across the JS boundary into `tearleads-wasm`
+(Apple M2 Pro):
 
 | Payload | Bun 1.4 | Chromium 156 | WebKit 27.2 |
 | --- | ---: | ---: | ---: |
@@ -142,14 +143,18 @@ document, blob, keyring, and predecessor-key seals on WebCrypto.
 
 Blob and document envelope framing likewise stays in TypeScript for the JS SDK
 and API paths (where crossing into WASM costs 3.3 µs vs 2.3 µs to encode a blob
-header and 16 µs vs 5 µs to parse a 4 KiB document update), while Rust
-implements its own byte-identical envelope framing for `tearleads-engine`
+header and 16 µs vs 5 µs to parse a 4 KiB document update), while
+`tearleads-engine` maintains a byte-identical Rust implementation for its own
+blobs and sync records
 ([`blobs/envelope.rs`](../packages/core/crates/tearleads-engine/src/blobs/envelope.rs),
 [`crypto_blobs.rs`](../packages/core/crates/tearleads-engine/src/sync/crypto_blobs.rs),
-[`crypto_records.rs`](../packages/core/crates/tearleads-engine/src/sync/crypto_records.rs))
-and `.tbu` v19 headers in `tearleads-client`
-([`backup/header.rs`](../packages/core/crates/tearleads-client/src/backup/header.rs),
-shared by the TS SDK via `backupCrypto.ts`).
+[`crypto_records.rs`](../packages/core/crates/tearleads-engine/src/sync/crypto_records.rs)).
+By contrast, `.tbu` v19 56-byte file header encoding/parsing and chunk IV/AAD
+derivation are shared directly from Rust
+([`backup/header.rs`](../packages/core/crates/tearleads-client/src/backup/header.rs)),
+called by the TS SDK through
+[`backupFileHeader.ts`](../packages/client-sdk/src/data/backup/backupFileHeader.ts)
+and [`backupCrypto.ts`](../packages/client-sdk/src/data/backup/backupCrypto.ts).
 
 The [principal policy](./glossary/principals.md#principal-policy-state) payload
 is only its ciphertext, with no suite label, and the payload itself is base64
