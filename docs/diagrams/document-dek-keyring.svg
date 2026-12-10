@@ -72,12 +72,12 @@
 
   <rect x="304" y="230" width="136" height="54" rx="4" class="kbox"/>
   <text x="312" y="249" class="name">Bridge seal key</text>
-  <text x="312" y="265" class="mono">*.predecessor-</text>
+  <text x="312" y="265" class="mono">*-predecessor-</text>
   <text x="312" y="279" class="mono">bridge.seal-key</text>
 
   <rect x="448" y="230" width="136" height="54" rx="4" class="kbox"/>
   <text x="456" y="249" class="name">Keyring seal key</text>
-  <text x="456" y="265" class="mono">*.keyring.</text>
+  <text x="456" y="265" class="mono">*-keyring.</text>
   <text x="456" y="279" class="mono">seal-key</text>
 
   <text x="16" y="324" class="colhead">2. EPOCH ARTIFACTS (e &gt;= 2)</text>

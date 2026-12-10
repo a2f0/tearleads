@@ -77,12 +77,12 @@
   <text x="16" y="498" class="colhead">ON THE SERVER, ONE TRANSACTION</text>
   <rect x="16" y="510" width="376" height="144" rx="4" class="box"/>
   <text x="28" y="531" class="name">Commit everything or nothing</text>
-  <text x="28" y="550" class="meta">Insert org, billing row, root container, user, and</text>
-  <text x="28" y="568" class="meta">Admins/Members groups; lock root &amp; genesis device</text>
-  <text x="28" y="586" class="meta">signing keys; verify &amp; store user_device_states,</text>
-  <text x="28" y="604" class="meta">user_devices, policies, initial roster, signed</text>
-  <text x="28" y="622" class="meta">manifests, KEK state, signed content-key bundles,</text>
-  <text x="28" y="640" class="meta">and encrypted initial updates</text>
+  <text x="28" y="550" class="meta">Lock root &amp; genesis device signing keys; insert org,</text>
+  <text x="28" y="568" class="meta">billing row, root container, user, and Admins/Members</text>
+  <text x="28" y="586" class="meta">groups; store user_device_states, user_devices, initial</text>
+  <text x="28" y="604" class="meta">policies &amp; roster; verify and store signed manifests,</text>
+  <text x="28" y="622" class="meta">KEK state, signed content-key bundles, and encrypted</text>
+  <text x="28" y="640" class="meta">initial updates</text>
   <path d="M392 578 H410" class="edge" marker-end="url(#arrow)"/>
   <rect x="412" y="510" width="172" height="144" rx="4" class="box"/>
   <text x="424" y="531" class="name">Refusals</text>

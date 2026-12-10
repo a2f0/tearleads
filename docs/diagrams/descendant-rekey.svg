@@ -43,7 +43,7 @@
   <text x="62" y="227" class="meta">ML-KEM wrap fresh DEK to Drafts pubkey</text>
   <rect x="16" y="248" width="328" height="68" rx="4" class="kbox"/>
   <text x="26" y="269" class="name">Note · new document DEK</text>
-  <text x="26" y="288" class="meta">Writer-signed bundle commits commitment,</text>
+  <text x="26" y="288" class="meta">Signed bundle commits the key commitment,</text>
   <text x="26" y="305" class="meta">DEK bridge hash, and sealed keyring hash</text>
   <path d="M47 316 V340" class="edge" marker-end="url(#arrow)"/>
   <text x="62" y="333" class="meta">Seal &amp; encrypt</text>

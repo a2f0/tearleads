@@ -101,22 +101,23 @@ The register endpoint creates the identity, genesis device state, organization,
 root container, signed root access manifest, and root metadata document rows in
 one transaction:
 
-1. Insert the organization with `admin_group_id`, `member_group_id`, and
+1. Lock both the root and genesis device signing keys (checking for a known
+ user fingerprint or duplicate device key).
+2. Insert the organization with `admin_group_id`, `member_group_id`, and
  `root_container_id`, and its initial billing row.
-2. Insert the root container (`organization_id = org.id`, `parent_id = NULL`).
-3. Insert the user (`default_organization_id = org.id`), with the agreed legal
- terms revision and the time it was given, lock both the root and genesis
- device signing keys, and store the pre-verified `initialUserDeviceState` in
- `user_device_states` and `user_devices`.
-4. Insert the reserved `Admins` and `Members` group rows.
-5. Store the initial `Admins`, `Members`, and organization policies and the
+3. Insert the root container (`organization_id = org.id`, `parent_id = NULL`).
+4. Insert the user (`default_organization_id = org.id`), with the agreed legal
+ terms revision and the time it was given, and store the pre-verified
+ `initialUserDeviceState` in `user_device_states` and `user_devices`.
+5. Insert the reserved `Admins` and `Members` group rows.
+6. Store the initial `Admins`, `Members`, and organization policies and the
  initial [roster](../glossary/principals.md#organization-roster-entry).
-6. Verify and store the root container manifest and KEK state, which grants
+7. Verify and store the root container manifest and KEK state, which grants
  `Admins` admin access to the root (built-in, derived from
  `root_container_id`).
-7. Verify and store the root metadata document manifest, content-key
+8. Verify and store the root metadata document manifest, content-key
  targets, and initial encrypted update.
-8. Verify and store the roster-profile, organization metadata, and system
+9. Verify and store the roster-profile, organization metadata, and system
  containers, their metadata documents, and the encrypted initial profile
  updates.
 
