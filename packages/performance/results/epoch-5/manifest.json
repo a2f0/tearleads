@@ -108,6 +108,20 @@
       "notes": "Close to idle (one agent finished a repair during it). Canary requests 204 to 201: a reconnect that holds an unchanged membership list no longer reads it (reconnect without pending work 4 to 3 requests, after a peer folder create 7 to 6). Restarts hold no list and read once, as before. Hub authorization is unchanged at 10 statements for a declaration that names no revision; one that names a revision adds the one statement the list route no longer runs. The fresh-reader rotation's 30 requests are an ordering: three reruns of the suite on this tree measured 29. Measured on the device-chain store branch plus the memberships commit, before either was merged.",
       "agent": "Claude Fable 5.2",
       "effort": "low"
+    },
+    {
+      "id": "007-final",
+      "seq": 7,
+      "label": "Final sweep on clean main",
+      "kind": "final",
+      "recordedAt": "2026-12-10T20:47:25.598Z",
+      "revision": "7fa33112dfe66be520a5ab63d7e8e55bda07d19f",
+      "dirty": false,
+      "issues": [],
+      "snapshotFile": "snapshots/007-final.json",
+      "notes": "An idle sweep on clean main after the ratchet (#3846) merged. Against the idle baseline: 21 rows improved, none regressed. Checkpoints 001 to 004 and 006 were swept while implementer agents were building, so their timing rows and ordering-sensitive rows (batched pulls arriving as single syncs; a canary ordering pair two requests and about 25 KB apart) are not comparable with this one; 005 and this snapshot are idle. Checkpoint revisions 001 to 006 are branch commits measured before their pull requests were squashed. Left open, with reasons, in decisions/epoch-5.md: indexing only changed documents, citing held content-key bundles (needs an OpenAPI flag-day ruling), the per-operation directory discovery read, set reads in discovery and projection recovery, memberships on restart, and the root-share canary ceiling (41 against 34 seen, varying with load). The unified audit draft is unpublished.",
+      "agent": "Claude Fable 5.2",
+      "effort": "low"
     }
   ]
 }

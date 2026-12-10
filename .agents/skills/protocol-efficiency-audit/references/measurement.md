@@ -113,6 +113,20 @@ recorder, so their per-endpoint counts sum both panes. A path repeated twice
 may be one read per device rather than a re-read; attribute it with the probe
 below before calling it waste.
 
+A canary's phases overlap: a phase and its `test total`, or a settle phase
+and the mutation it follows, list the same requests. Never sum a route over
+the phase rows of the report. On 2026-12-10 that gave 887,940 B over 29
+container projection requests where the deduplicated `.payloads.jsonl`
+capture holds 580,847 B over 20. Count requests and bytes from the payload
+capture, and use the phase rows only to say which phase a request is in.
+
+Two back-to-back requests on one route are not yet a repeat. Before
+proposing to merge them, capture each request's issuer with a synchronous
+stack at the call site (`--stacks` stops at the first await): on 2026-12-10
+a "double read" of a document projection was a discovery head fetch of one
+document and a sync projection of another, with a cache eviction between
+two reads of the second.
+
 `docs/sync/request-budgets.md` holds no byte profiles; it explains how to print
 them with `DUAL_PANE_REQUEST_PROFILE=1` and
 `DUAL_PANE_REQUEST_PROFILE_DETAIL=1`. Base byte claims on several samples:

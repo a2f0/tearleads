@@ -7,6 +7,15 @@ output of one bounded combined audit (three protocol slices, three database
 slices) at `131ae7e9e`, ranked by where the baseline holds its mass.
 
 - Baseline snapshot: [`000-baseline`](../results/epoch-5/snapshots/000-baseline.json).
+- Final snapshot: [`007-final`](../results/epoch-5/snapshots/007-final.json)
+  at `7fa33112d`, idle like the baseline: `21` rows improved, none
+  regressed. Canary requests `212 -> 197`, canary response bytes `-8.5%`,
+  client SQLite statements `82,151 -> 73,983`, scenario requests
+  `4,072 -> 3,934`, and the cold 54-folder pull `958.5 -> 398.5` PostgreSQL
+  statements, `18 -> 17` serial requests, and `8,931 -> 8,004 ms`. Against
+  Epoch 4's final snapshot `22` rows are still regressed (`26` at the
+  baseline): what remains is mostly what device chains and signed
+  content-key bundles carry on purpose.
 - Drift since Epoch 4 final (`cc08b6a3d` -> baseline): canary requests
   `201 -> 212`, canary response bytes `+28.6%`, client SQLite statements
   `68,035 -> 82,151` (`+20.7%`), scenario HTTP requests `3,485 -> 4,072`,
@@ -269,6 +278,22 @@ client-principal-and-keying, `DA` api-access-and-projections.
 - **Measured**: canary client SQLite statements `78,978 -> 73,750`,
   transaction controls `9,744 -> 9,028`; scenario client statements
   `229,534 -> 218,665`.
+
+### `E5-P5` — Closing ratchet (`shipped`, `#3846`)
+
+- **Method**: each canary file `40` times (`15` idle, `15` beside four `yes`
+  processes, `10` beside sixteen), each ceiling lowered only to the highest
+  count seen, documented orderings kept.
+- **Decision**: request ceilings lowered on the group-mutation, folder,
+  Admins, and bootstrap canaries, including routes no slice of this pass
+  owned (an unlink still allowed the two requests of a rotation preflight
+  removed in `#3615`); every API statement budget made equal to its
+  measurement on PGlite and PostgreSQL. One ceiling rises: the
+  settled-restart response bytes, by the `57` bytes of the membership
+  list's new `revision` (`E5-P4`), which had eaten a documented margin.
+- **Left for an owner**: the root-share fixture's ceiling (`41` against a
+  maximum of `34`). Its count falls under load (`26` to `34` beside sixteen
+  `yes`) across four routes, and no comment says why.
 
 ## Open: argument not closed or decision needed
 

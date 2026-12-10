@@ -207,3 +207,104 @@ lessons here, in both byte-identical copies, as Phase 4 says.
    so `codebaseLines.json` and `apiSurface.json` never record a pre-squash
    branch SHA, then deploy `metrics.tearleads.com` after the closeout PR merges
    onto `main`.
+
+## Lessons Learned (Epoch 5 Pass 1)
+
+1. **A probe that fails is the first queue item, and usually a stale probe.**
+   The baseline sweep could not finish: five probes failed on scratch
+   databases that still held the last epoch's rows (a required-column
+   migration cannot apply to them), and the reload probe failed twice more
+   against device chains. Neither reload failure was a product defect. The
+   simulated peer reused the first device's session and so never enrolled a
+   device key; and the probe bound its view to the runtime at fixed points,
+   while a reloaded device reads its keys from its database afterwards. When
+   a probe's writes never reach the server and the SDK logs no error, compare
+   how the probe binds `view.updateRuntime` with how the app's provider does
+   it before suspecting the product. Repair the probe in its own PR first:
+   `perf:epoch record` refuses reports from two revisions, so the baseline
+   cannot mix a sweep on `main` with a probe rerun on the repair's merge.
+2. **Refresh dependencies before Phase 0.** `main` had moved the
+   `agent-tool` pin and `node_modules` had not followed, so `check:fast`
+   failed at `agents:check` twenty minutes in. Run
+   `mise exec -- bun install --frozen-lockfile` after every fetch of `main`.
+3. **Launch implementers as each audit report lands, and make their first
+   task verification.** Six auditors took ten to sixteen minutes; four
+   implementers in their own clones took about ninety. An implementer that
+   starts by checking the audit's premises drops what does not hold before it
+   costs a review: this pass's implementers left out changed-id indexing
+   (several writers emit no event), a held key-epoch row (organization purge
+   deletes them), the unlocked intent read (an enqueue is three statements),
+   and refuted a "double read" outright with a stack probe (the two reads had
+   different issuers). Tell each implementer which files the others hold.
+4. **Name the branch for the hook.** The pre-commit hook lints the branch
+   name. Give an implementer a conforming name (`perf/<slug>`); every agent
+   told to use `agent/<slug>` had to rename before its first commit.
+5. **Shipping is serial and is the bottleneck; overlap the sweep with the
+   previous PR's CI.** Every PR edits the ledger, so PRs ship one at a time.
+   While PR `n` is on CI, stack slice `n+1` on its branch locally, sweep it,
+   and record its checkpoint; when PR `n` merges, cherry-pick the slice's
+   commits and its ledger commit onto fresh `main` (the tree is the same) and
+   send that to review. The checkpoint's revision is then a local commit the
+   squash leaves out: say so in its note.
+6. **Batched pulls split into single syncs under load.** With implementers
+   building, the scenarios measured about 1% more HTTP requests and 0.6% more
+   API statements on a change that touches neither (36 more single syncs, 16
+   fewer `pulls/query`). Before believing a request or statement regression
+   from a loaded sweep, run that suite on unmodified `main` in a spare clone
+   under the same load: it measured the same. Compare ordering-sensitive rows
+   with the idle baseline, not with a checkpoint taken under a different
+   load.
+7. **A reviewer that repeats a class of finding is pointing at the design.**
+   Two review rounds each found a stale reuse of counts read at the start of
+   an index pass. The second asked where the function is entered: only when
+   there is something to index, so the reuse saved nothing. When a repair
+   narrows a shortcut, check whether the shortcut still earns anything.
+8. **A set read keyed by what the database returns must be looked up the
+   same way.** A `uuid` column returns lower case; a request may spell an id
+   in upper case. Where a miss falls back to the single read it only costs a
+   statement; where the map's answer is final it changes behavior.
+9. **An additive response shape is not always possible.** Citing a held
+   content-key bundle needs the response to say "held", and the OpenAPI gate
+   refuses both a union in place of the bundle and a new `anyOf` member. A
+   proposal that changes what a response may omit needs its gate check at
+   audit time, before an implementer builds the validators.
+10. **Read the canary report's per-phase rows, not sums over them.** Phases
+    overlap (a phase and its `test total`), so summing a route over phases
+    double-counts: 887,940 B over 29 container projection requests was
+    580,847 B over 20.
+11. **`test:postgres-concurrency` needs a user in its URL.** Run it with
+    `DATABASE_URL="postgres://$USER@localhost:5432/tearleads_concurrency_test"`;
+    the lane's default URL names none and four routing tests fail on it. It
+    uses one database, so concurrent implementers take a lock.
+12. **Check a CI diagnosis against the jobs that passed.** A Web E2E shard
+    failed at "Install Playwright browsers" twice in one pass, both times on
+    the newer runner image, and the first write-up blamed the image. Other
+    shards on the same image version had read the apt mirror list and
+    passed. Before writing a cause into a comment or a PR body, list the
+    passing jobs of the same run by image version and by the log line the
+    theory depends on; when the cause is unknown, say so and harden the step
+    against the symptom.
+13. **A doc every slice appends to reaches its size budget on the last one.**
+    `docs/sync/request-budgets.md` passed its 40,000-byte source-shape budget
+    when the sixth slice stacked on the fifth, and the push gate refused it
+    after review. Check the budget of shared docs when a slice is stacked
+    (`bun run lint:source-shape -- --range <base>..<head>`), and split by
+    topic into a sibling directory with the old heading left as a pointer, so
+    inbound anchors hold.
+14. **Rebuild the SDK when the checkout changes slices.** Switching between
+    a stack whose SDK has a new method and a branch without it leaves `dist`
+    from the other one: `tsc` then reports the app calling a method that
+    does not exist, or passes against one that should not. Run
+    `bun run build:runtime` after every checkout that changes SDK source.
+15. **The ratchet finds what the slices could not.** 360 sampling runs
+    lowered ceilings no slice owned (a rotation preflight removed three
+    weeks earlier still had two requests of headroom on unlink), made every
+    API statement budget exact on both dialects, and raised one ceiling: a
+    new response field had eaten a documented byte margin. It also found a
+    fixture whose request count falls under load with no comment to explain
+    it; that one stays for an owner, with its distribution in the PR.
+16. **The pass recovers avoidable cost, not the features' cost.** Against
+    Epoch 4's final snapshot the baseline had 26 rows regressed and the
+    final has 22: signed device chains and content-key bundles are bytes
+    the protocol now carries on purpose. Say in the final report which
+    drift was a necessary cost, so the next pass does not chase it.
