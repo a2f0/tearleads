@@ -1,0 +1,9 @@
+# target: client_and_viewmodels::fuzz_catch_up_state_machine_tla_safety_invariants
+# Crash-free UTF-8 hex seed corpus for deterministic cargo-test replay and libFuzzer hydration.
+
+# Empty step sequence
+empty
+# Ack -> PendingDiscovery -> StaleListed -> CrawlSettled -> TurnOverdue -> TurnTaken
+06000101000005010100000601010000010101000002010100000701010000
+# Multi-container interleaved open/owed/stop sequence
+0500020100010302010002040201000308020101010900000000

@@ -255,13 +255,26 @@ and
   over protobuf/JS evidence.
 - **Decision**: Retain the zero-dependency Lean 4 model + `leanchecker-paranoid`
   kernel re-check + Rust/TypeScript vector replay architecture for unbounded
-  algebraic theorems, and complement it with optional local Kani proof harnesses
-  (`#[cfg(kani)] #[kani::proof]`) in
-  [`kani_proofs.rs`](../../packages/core/crates/tearleads-fuzz/src/kani_proofs.rs)
+  algebraic theorems, and complement it with 19 Kani proof harnesses
+  (`#[cfg(kani)] #[kani::proof]`) across
+  [`kani_proofs.rs`](../../packages/core/crates/tearleads-fuzz/src/kani_proofs.rs),
+  [`kani_proofs_checkpoints.rs`](../../packages/core/crates/tearleads-fuzz/src/kani_proofs_checkpoints.rs),
+  [`kani_proofs_checkpoint_decisions.rs`](../../packages/core/crates/tearleads-fuzz/src/kani_proofs_checkpoint_decisions.rs),
+  [`kani_proofs_sync.rs`](../../packages/core/crates/tearleads-fuzz/src/kani_proofs_sync.rs),
+  and
+  [`kani_proofs_sync_lanes.rs`](../../packages/core/crates/tearleads-fuzz/src/kani_proofs_sync_lanes.rs)
   over production Rust functions (`largest_power_of_two_less_than`,
-  `compare_canonical_strings`, `.tbu` header/IV codecs, `unix_days_to_ymd`, and
-  `transition_catch_up`). CI does not currently run `cargo kani`; instead,
-  `cargo test` continuously compiles and samples the shared proof predicates via
+  `compare_canonical_strings`, `.tbu` header/IV codecs, `unix_days_to_ymd`,
+  `check_normalized_access_manifest_local_checkpoint`, the shared pure
+  checkpoint transition helpers in
+  [`checkpoint_decisions.rs`](../../packages/core/crates/tearleads-client/src/repos/checkpoint_decisions.rs),
+  and the sync state machines in `tearleads-client::sync`). The `tearleads-fuzz`
+  library target depends only on the pure Sans-I/O crates (`tearleads-core`,
+  `tearleads-client`, and `tearleads-viewmodels`), so
+  [`runKani.sh`](../../packages/core/scripts/runKani.sh) (`bun run --cwd
+  packages/core check:kani`) verifies all 19 harnesses directly under CBMC in
+  CI via [`.github/workflows/kani-and-fuzz.yml`](../../.github/workflows/kani-and-fuzz.yml),
+  while `cargo test` also compiles and samples the shared proof predicates via
   Bolero. Revisit Charon/Aeneas only if upstream supports stable `rustc` and an
   offline Aeneas standard library.
 

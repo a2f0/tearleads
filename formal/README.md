@@ -15,7 +15,7 @@ cryptographic verification, database constraints, or integration tests.
 | --- | --- | --- | --- |
 | [`tla/`](./tla/README.md) | TLA+ / TLC | Bounded state-space safety and liveness models across concurrency, keying, sync, attachments, local trust, realtime, and backup restore, plus fault-injected implementation trace bridges and negative controls | [TLA+ guide](./tla/README.md) and [model index](./tla/models.md) |
 | [`lean/`](./lean/README.md) | Lean 4 + `leanchecker-paranoid` | Unbounded machine-checked proofs for the keying transparency log (Gate F3 of #2192), container path-access, checkpoint, and KEK lineage algebra (Gate F4 of #2682), canonical UTF-16 ordering, and `.tbu` v19 backup security-anchor merges, bound to production code via committed vector fixtures | [Lean proofs guide](./lean/README.md) |
-| [`kani_proofs.rs`](../packages/core/crates/tearleads-fuzz/src/kani_proofs.rs) | Kani (local) + Bolero (`cargo test`) | Six direct `#[kani::proof]` harnesses over production Rust functions (Merkle split, canonical UTF-16 order, `.tbu` file/chunk headers and IV injectivity, Gregorian date bijection, and catch-up wait/generation guards); continuously compiled and sampled by Bolero in `cargo test` | [Lean Charon/Kani decision](./lean/README.md#charon-and-aeneas-rust-to-lean-extraction-evaluation) |
+| [`tearleads-fuzz`](../packages/core/crates/tearleads-fuzz/src/lib.rs) | Kani (CI) + Bolero (`cargo test` & nightly `libFuzzer`) | 19 `#[kani::proof]` harnesses over production Rust functions (Merkle split, canonical UTF-16 order, `.tbu` headers and IV injectivity, Gregorian date bijection, access-manifest / principal-policy / document-purge checkpoint transitions, and sync settlement / reconciliation / catch-up / lane / pause state machines) plus single-`check!()` Bolero fuzz harnesses with committed UTF-8 `.hex` seed corpora | [Lean Charon/Kani decision](./lean/README.md#charon-and-aeneas-rust-to-lean-extraction-evaluation) |
 | [`verification-gates.md`](./verification-gates.md) | Cross-layer matrix | Maps the no-bricked-device requirement, keying verifier properties, and member identity admission rules to the TLA+ models, `fast-check` property suites, and Lean proofs that enforce them | [Verification gates](./verification-gates.md) |
 
 ## How the layers fit together
@@ -41,12 +41,17 @@ cryptographic verification, database constraints, or integration tests.
   [`lean_backup_vectors.rs`](../packages/core/crates/tearleads-fuzz/src/lean_backup_vectors.rs).
 - **Kani harnesses and Bolero fuzzing
   ([`packages/core/crates/tearleads-fuzz/`](../packages/core/crates/tearleads-fuzz/))**
-  verify production Rust trust-kernel, framing, date-math, and sync catch-up
-  predicates directly without modeling indirection (`cargo kani` locally;
-  compiled and sampled under `cargo test` via `test:all` → `test:rust` in CI's
-  `Rust and WASM core` workflow (`core.yml`) whenever
-  [`packages/core/`](../packages/core/) or
-  [`formal/lean/vectors/`](./lean/vectors/) change).
+  verify production Rust trust-kernel, framing, date-math, checkpoint/epoch
+  transition, and sync state-machine predicates directly without modeling
+  indirection. The 19 `#[kani::proof]` harnesses run under real CBMC in CI via
+  [`.github/workflows/kani-and-fuzz.yml`](../.github/workflows/kani-and-fuzz.yml)
+  (`Kani proofs`) whenever [`packages/core/`](../packages/core/) changes and on
+  the nightly schedule; the same workflow runs `libFuzzer` nightly across all
+  `tearleads-fuzz` harnesses hydrated from the UTF-8 ASCII `.hex` seed corpora
+  in [`seeds/`](../packages/core/crates/tearleads-fuzz/seeds/). Every `cargo
+  test` run in CI's `Rust and WASM core` workflow (`core.yml`) also compiles
+  and samples the shared proof predicates via Bolero and deterministically
+  replays all committed seed corpora.
 - **Property tests (`test:protocol-conformance`)** exercise signed manifests,
   policy chains, ancestor paths, and Merkle mutations directly against the
   production Rust and TypeScript verifiers.
@@ -85,13 +90,16 @@ bun run check:protocol-proofs
 bun run generate:protocol-proof-vectors
 ```
 
-Bolero fuzz tests and Kani proof predicates run under Cargo (`cargo kani` is
-optional and local-only):
+Bolero fuzz tests, seed-corpus replays, Kani proofs, and `libFuzzer` runs execute
+under Cargo (`check:kani` requires pinned `kani-verifier`, and `fuzz:libfuzzer`
+requires pinned `cargo-bolero` + nightly Rust; both run in
+[`.github/workflows/kani-and-fuzz.yml`](../.github/workflows/kani-and-fuzz.yml)):
 
 ```sh
 bun run --cwd packages/core test:fuzz
 bun run --cwd packages/core test:rust
-cargo kani -p tearleads-fuzz --tests
+bun run --cwd packages/core check:kani
+bun run --cwd packages/core fuzz:libfuzzer
 ```
 
 See the [TLA+ guide](./tla/README.md) for sharding, duration ordering, negative

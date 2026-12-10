@@ -1,0 +1,9 @@
+# target: schema::fuzz_parse_and_restorable_local_schema_ledger_never_panics_and_enforces_history
+# Crash-free UTF-8 hex seed corpus for deterministic cargo-test replay and libFuzzer hydration.
+
+# Empty ledger
+empty
+# Single version-1 row
+01010000000000000004696e697400
+# Mixed integer/text/null/real ledger rows
+0301000000000000000276310002000000000000000276320163000000000000000003

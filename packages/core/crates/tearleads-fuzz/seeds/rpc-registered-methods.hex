@@ -1,0 +1,9 @@
+# target: rpc_dispatch::fuzz_every_registered_rpc_method_with_arbitrary_payload
+# Crash-free UTF-8 hex seed corpus for deterministic cargo-test replay and libFuzzer hydration.
+
+# Method index 0 with empty payload
+00000000000000000000
+# Method index 17 with nested protobuf tag bytes
+1100000000000000060a0474657374
+# Method index 99 with invalid wire type 6/7
+6300000000000000040e0fff00

@@ -16,52 +16,54 @@ impl StoragePort for NoopStorage {
     }
 }
 
+pub(crate) fn check_parse_and_restorable_local_schema_ledger(raw: &[(i64, String, u8)]) {
+    let canonical = canonical_local_schema_steps();
+    let rows: Vec<SqlRow> = raw
+        .iter()
+        .take(40)
+        .map(|(ver, name, kind)| {
+            let mut columns = BTreeMap::new();
+            let v = match kind % 4 {
+                0 => SqlValue::Integer(*ver),
+                1 => SqlValue::Text(ver.to_string()),
+                2 => SqlValue::Null,
+                _ => SqlValue::Real(1.5),
+            };
+            let n = if kind % 5 == 0 {
+                SqlValue::Null
+            } else {
+                SqlValue::Text(name.clone())
+            };
+            columns.insert("version".to_owned(), v);
+            columns.insert("name".to_owned(), n);
+            SqlRow { columns }
+        })
+        .collect();
+
+    let parsed = parse_local_schema_ledger_rows(&rows);
+    let res = assert_restorable_local_schema_ledger(&rows);
+
+    if parsed.is_none() {
+        assert!(matches!(res, Err(SchemaError::Refused(_))));
+    } else if let Some(steps) = parsed {
+        let is_valid_prefix = steps.len() <= canonical.len()
+            && steps
+                .iter()
+                .enumerate()
+                .all(|(idx, step)| canonical.get(idx) == Some(step));
+        if is_valid_prefix {
+            assert!(res.is_ok());
+        } else {
+            assert!(matches!(res, Err(SchemaError::Refused(_))));
+        }
+    }
+}
+
 #[test]
 fn fuzz_parse_and_restorable_local_schema_ledger_never_panics_and_enforces_history() {
-    let canonical = canonical_local_schema_steps();
     bolero::check!()
         .with_type::<Vec<(i64, String, u8)>>()
-        .for_each(|raw| {
-            let rows: Vec<SqlRow> = raw
-                .iter()
-                .take(40)
-                .map(|(ver, name, kind)| {
-                    let mut columns = BTreeMap::new();
-                    let v = match kind % 4 {
-                        0 => SqlValue::Integer(*ver),
-                        1 => SqlValue::Text(ver.to_string()),
-                        2 => SqlValue::Null,
-                        _ => SqlValue::Real(1.5),
-                    };
-                    let n = if kind % 5 == 0 {
-                        SqlValue::Null
-                    } else {
-                        SqlValue::Text(name.clone())
-                    };
-                    columns.insert("version".to_owned(), v);
-                    columns.insert("name".to_owned(), n);
-                    SqlRow { columns }
-                })
-                .collect();
-
-            let parsed = parse_local_schema_ledger_rows(&rows);
-            let res = assert_restorable_local_schema_ledger(&rows);
-
-            if parsed.is_none() {
-                assert!(matches!(res, Err(SchemaError::Refused(_))));
-            } else if let Some(steps) = parsed {
-                let is_valid_prefix = steps.len() <= canonical.len()
-                    && steps
-                        .iter()
-                        .enumerate()
-                        .all(|(idx, step)| canonical.get(idx) == Some(step));
-                if is_valid_prefix {
-                    assert!(res.is_ok());
-                } else {
-                    assert!(matches!(res, Err(SchemaError::Refused(_))));
-                }
-            }
-        });
+        .for_each(|raw| check_parse_and_restorable_local_schema_ledger(raw));
 }
 
 #[test]

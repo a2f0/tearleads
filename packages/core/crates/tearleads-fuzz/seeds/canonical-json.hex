@@ -1,0 +1,15 @@
+# target: canonical::fuzz_parse_and_canonicalize_json_idempotent
+# Crash-free UTF-8 hex seed corpus for deterministic cargo-test replay and libFuzzer hydration.
+
+# Empty input
+empty
+# Canonical object with UTF-16 ordering edge keys
+7b2261223a312c225c7545303030223a747275652c225c75443833445c7544453030223a6e756c6c7d
+# Negative zero and non-canonical numbers
+7b226e223a2d302c2265223a316532302c2266223a302e303030303030317d
+# Duplicate keys and __proto__
+7b225f5f70726f746f5f5f223a312c2261223a312c2261223a327d
+# Deeply nested arrays
+5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d
+# Escaped lone surrogate
+225c754438303022

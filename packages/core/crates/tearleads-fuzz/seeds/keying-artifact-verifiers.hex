@@ -1,0 +1,9 @@
+# target: keying::fuzz_keying_artifact_verifiers_arbitrary_json_and_notes
+# Crash-free UTF-8 hex seed corpus for deterministic cargo-test replay and libFuzzer hydration.
+
+# Empty input
+empty
+# Access manifest JSON object with undefined note
+2e7b2265706f6368223a312c226f626a6563744b696e64223a22636f6e7461696e6572222c226964223a226331227d01046e6f74650002d800
+# Negative zero and ill-formed UTF-16 note
+0a7b2261223a2d302e307d0101610402dc00

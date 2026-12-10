@@ -77,54 +77,52 @@ fn is_safe_quoted_fts5_expr(expr: &str, allow_prefix_star: bool) -> bool {
     token_count > 0
 }
 
+pub(crate) fn check_fts5_hybrid_search_and_snippets(input: &(String, String, String, String)) {
+    let (query, structured, attachment, body) = input;
+    let parsed = parse_hybrid_search_query(query);
+    assert!(
+        parsed.terms.len() <= 16,
+        "search terms must be capped at 16"
+    );
+    if let Some(word_expr) = &parsed.word_match_expr {
+        assert!(
+            is_safe_quoted_fts5_expr(word_expr, true),
+            "FTS5 word MATCH expression contains unquoted/unsafe syntax: {word_expr}"
+        );
+    }
+    if let Some(trigram_expr) = &parsed.trigram_match_expr {
+        assert!(
+            is_safe_quoted_fts5_expr(trigram_expr, false),
+            "FTS5 trigram MATCH expression contains unquoted/unsafe syntax: {trigram_expr}"
+        );
+    }
+
+    let folded = fold_search_text(query);
+    assert_eq!(
+        folded,
+        fold_search_text(&folded),
+        "fold_search_text must be idempotent"
+    );
+
+    // Highlight segments must reconstruct the original text losslessly.
+    let segments = highlight_search_text(body, &parsed.highlight_terms);
+    let reconstructed: String = segments.iter().map(|s| s.text.as_str()).collect();
+    assert_eq!(reconstructed, *body);
+
+    let _ = build_windowed_search_segments(body, &parsed.highlight_terms, false);
+    let _ = build_windowed_search_segments(body, &parsed.highlight_terms, true);
+    let _ = build_document_search_snippet(structured, attachment, body, &parsed.highlight_terms);
+}
+
 #[test]
 fn fuzz_fts5_hybrid_search_and_snippets() {
     bolero::check!()
         .with_type::<(String, String, String, String)>()
-        .for_each(|(query, structured, attachment, body)| {
-            let parsed = parse_hybrid_search_query(query);
-            assert!(
-                parsed.terms.len() <= 16,
-                "search terms must be capped at 16"
-            );
-            if let Some(word_expr) = &parsed.word_match_expr {
-                assert!(
-                    is_safe_quoted_fts5_expr(word_expr, true),
-                    "FTS5 word MATCH expression contains unquoted/unsafe syntax: {word_expr}"
-                );
-            }
-            if let Some(trigram_expr) = &parsed.trigram_match_expr {
-                assert!(
-                    is_safe_quoted_fts5_expr(trigram_expr, false),
-                    "FTS5 trigram MATCH expression contains unquoted/unsafe syntax: {trigram_expr}"
-                );
-            }
-
-            let folded = fold_search_text(query);
-            assert_eq!(
-                folded,
-                fold_search_text(&folded),
-                "fold_search_text must be idempotent"
-            );
-
-            // Highlight segments must reconstruct the original text losslessly.
-            let segments = highlight_search_text(body, &parsed.highlight_terms);
-            let reconstructed: String = segments.iter().map(|s| s.text.as_str()).collect();
-            assert_eq!(reconstructed, *body);
-
-            let _ = build_windowed_search_segments(body, &parsed.highlight_terms, false);
-            let _ = build_windowed_search_segments(body, &parsed.highlight_terms, true);
-            let _ = build_document_search_snippet(
-                structured,
-                attachment,
-                body,
-                &parsed.highlight_terms,
-            );
-        });
+        .for_each(check_fts5_hybrid_search_and_snippets);
 }
 
 #[test]
-fn fuzz_iso_date_arithmetic_and_todo_order_keys() {
+fn fuzz_iso_date_parsers_arbitrary_strings_never_panic() {
     // Explicit extreme i64 boundaries must never overflow or panic.
     for extreme in [
         i64::MIN,
@@ -152,7 +150,10 @@ fn fuzz_iso_date_arithmetic_and_todo_order_keys() {
             let _ = end_of_week_iso(raw_date, *week_start);
             let _ = unix_days_to_ymd(*delta);
         });
+}
 
+#[test]
+fn fuzz_iso_date_gregorian_reversible_arithmetic() {
     // Valid Gregorian dates satisfy exact reversible day arithmetic.
     bolero::check!().with_type::<(u16, u8, u8, i16)>().for_each(
         |(raw_year, raw_month, raw_day, raw_delta)| {
@@ -171,7 +172,10 @@ fn fuzz_iso_date_arithmetic_and_todo_order_keys() {
             assert_eq!(add_days_iso(&shifted, -delta), iso);
         },
     );
+}
 
+#[test]
+fn fuzz_todo_order_keys_midpoint_density() {
     // Strictly ordered valid base-62 order keys always have a strictly between midpoint.
     bolero::check!()
         .with_type::<(Vec<u8>, Vec<u8>)>()
@@ -357,22 +361,24 @@ fn step_catch_up(
     }
 }
 
+pub(crate) fn check_catch_up_state_machine_tla_safety(steps: &[(u8, u8, u8, u8, u8)]) {
+    let mut state = CatchUpState::Idle;
+    let containers = ["c0", "c1", "c2", "c3"];
+
+    for &(op, raw_wait, raw_ack, raw_gen, raw_container) in steps.iter().take(40) {
+        let wait_id = u64::from(raw_wait % 4) + 1;
+        let ack_guess = u64::from(raw_ack % 4) + 1;
+        let gen_guess = u64::from(raw_gen % 4);
+        let cid = containers[usize::from(raw_container) % containers.len()].to_owned();
+        state = step_catch_up(&state, op, wait_id, ack_guess, gen_guess, cid);
+    }
+}
+
 #[test]
 fn fuzz_catch_up_state_machine_tla_safety_invariants() {
     bolero::check!()
         .with_type::<Vec<(u8, u8, u8, u8, u8)>>()
-        .for_each(|steps| {
-            let mut state = CatchUpState::Idle;
-            let containers = ["c0", "c1", "c2", "c3"];
-
-            for &(op, raw_wait, raw_ack, raw_gen, raw_container) in steps.iter().take(40) {
-                let wait_id = u64::from(raw_wait % 4) + 1;
-                let ack_guess = u64::from(raw_ack % 4) + 1;
-                let gen_guess = u64::from(raw_gen % 4);
-                let cid = containers[usize::from(raw_container) % containers.len()].to_owned();
-                state = step_catch_up(&state, op, wait_id, ack_guess, gen_guess, cid);
-            }
-        });
+        .for_each(|steps| check_catch_up_state_machine_tla_safety(steps));
 }
 
 struct RecordingObserver(Vec<(SliceId, SliceRevision)>);

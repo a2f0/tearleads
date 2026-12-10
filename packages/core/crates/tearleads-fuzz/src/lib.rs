@@ -1,12 +1,32 @@
-//! Property and fuzz test harnesses for `@tearleads/core`.
+//! Property, fuzz, and Kani bounded model-checking harnesses for `@tearleads/core`.
 //!
-//! Harnesses live under `#[cfg(test)]` modules here (rather than separate
-//! `tests/*.rs` binaries) so `[workspace.lints.rust]`'s
-//! `unused_crate_dependencies` check passes cleanly across `[dev-dependencies]`
-//! in a single test compilation unit. They execute automatically under
-//! `cargo test --workspace` (using `bolero`'s built-in shrinking/corpus runner)
-//! and can also be driven by libFuzzer via `cargo bolero test --engine
-//! libfuzzer` without adding any dependencies or bytes to `tearleads-wasm`.
+//! Kani proof predicates and `#[cfg(kani)] #[kani::proof]` harnesses live in
+//! the library target (`kani_proofs*`) depending strictly on the pure Sans-I/O
+//! crates (`tearleads-core`, `tearleads-client`, `tearleads-viewmodels`) so
+//! `cargo kani -p tearleads-fuzz` verifies cleanly without building `bolero`,
+//! `loro`, or native SQLite C bindings.
+//!
+//! Bolero property/fuzz harnesses and deterministic seed-corpus replay tests
+//! live under `#[cfg(test)]` modules so `[workspace.lints.rust]`'s
+//! `unused_crate_dependencies` check passes cleanly in one test compilation
+//! unit. Every `#[test]` has at most one `bolero::check!()` call so every
+//! target can run directly under `cargo bolero test --engine libfuzzer`.
+
+/// Direct Kani proof predicates and harnesses for trust-kernel framing,
+/// canonical ordering, date math, and catch-up guards.
+pub mod kani_proofs;
+/// Direct Kani proof predicates and harnesses for pure SQLite/backup checkpoint
+/// transition helpers (`access_manifest`, `principal_policy`, `document_purge`).
+pub mod kani_proofs_checkpoint_decisions;
+/// Direct Kani proof predicates and harnesses for `tearleads-core` local
+/// access-manifest checkpoint chain verification.
+pub mod kani_proofs_checkpoints;
+/// Direct Kani proof predicates and harnesses for Sans-I/O sync state machines
+/// (settlement and reconciliation).
+pub mod kani_proofs_sync;
+/// Direct Kani proof predicates and harnesses for sync lane run/request
+/// scheduling and fail-closed organization sync pause reads.
+pub mod kani_proofs_sync_lanes;
 
 #[cfg(test)]
 mod attachments;
@@ -21,8 +41,6 @@ mod crypto;
 #[cfg(test)]
 mod engine;
 #[cfg(test)]
-mod kani_proofs;
-#[cfg(test)]
 mod keying;
 #[cfg(test)]
 mod lean_backup_vectors;
@@ -32,6 +50,8 @@ mod repos;
 mod rpc_dispatch;
 #[cfg(test)]
 mod schema;
+#[cfg(test)]
+mod seeds;
 #[cfg(test)]
 mod storage_session;
 #[cfg(test)]

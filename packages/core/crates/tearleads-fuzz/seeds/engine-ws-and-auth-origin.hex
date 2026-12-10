@@ -1,0 +1,15 @@
+# target: engine::fuzz_ws_server_message_and_auth_origin_never_panic
+# Crash-free UTF-8 hex seed corpus for deterministic cargo-test replay and libFuzzer hydration.
+
+# Empty input
+empty
+# HTTPS auth origin with default port and path
+68747470733a2f2f6170692e746561726c656164732e636f6d3a3434332f76312f6576656e74733f7469636b65743d616263
+# HTTP localhost origin with credentials
+687474703a2f2f757365723a70617373406c6f63616c686f73743a383738372f7773
+# WebSocket interest acknowledged frame
+7b2274797065223a22696e7465726573745f61636b6e6f776c6564676564222c22776169744964223a227731227d
+# WebSocket event notification frame
+7b2274797065223a226576656e74222c22636f6e7461696e65724964223a226331222c22736571223a34327d
+# Malformed JSON / unknown scheme
+6a6176617363726970743a2f2f6576696c2e6578616d706c652f253061616c657274283129

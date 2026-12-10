@@ -109,28 +109,28 @@ pub struct AccessManifestCheckpointPath<'t, 'e> {
     pub more: bool,
 }
 
-/// `verifyAccessManifestLocalCheckpoint`: holds `current` to the local
-/// checkpoint. A manifest at the checkpoint's epoch must be the checkpoint's;
-/// a later one must be reached from it through `path.predecessors`, each
-/// manifest following the one before.
+/// Holds `current` to an already-normalized local [`AccessManifestCheckpoint`].
 ///
-/// Returns where the path resumes when `path.more` is set and the path so far
-/// extends the checkpoint, and `None` otherwise.
+/// Called by [`check_access_manifest_local_checkpoint`] after normalizing
+/// `path.local_checkpoint`, and exposed directly so bounded model checkers
+/// (Kani) can verify the exact production object-binding, anti-rollback,
+/// same-epoch equivocation, and sequential `epoch + 1` hash-chaining logic
+/// without JSON parsing overhead.
 ///
 /// # Errors
 ///
-/// The refusal the TypeScript gives: for a checkpoint that is not one, of
-/// another object, ahead of `current`, or in conflict with it, and for a path
-/// that does not lead from the checkpoint to `current`.
-pub fn check_access_manifest_local_checkpoint<'e>(
+/// Refuses mismatched objects, rollbacks (`epoch < checkpoint.epoch`),
+/// same-epoch equivocation, invalid resume cursors, empty multi-part paths,
+/// and predecessor chains that fail to advance sequentially by `+1` epoch and
+/// match `previous_manifest_hash`.
+pub fn check_normalized_access_manifest_local_checkpoint<'e>(
     current: &AccessManifestLink<'e>,
-    path: &AccessManifestCheckpointPath<'_, 'e>,
+    checkpoint: &AccessManifestCheckpoint<'_>,
+    predecessors: &'e [AccessManifestLink<'e>],
+    resume: Option<ChainResume<'e>>,
+    more: bool,
 ) -> KeyingResult<Option<ChainResume<'e>>> {
-    if !path.local_checkpoint.is_truthy() {
-        return Ok(None);
-    }
-    let checkpoint = AccessManifestCheckpoint::normalize(path.local_checkpoint)?;
-    let mut expected = if let Some(resume) = path.resume {
+    let mut expected = if let Some(resume) = resume {
         // A path resumes past its checkpoint, where the part before it ended.
         if !resume.expected_epoch.is_finite()
             || resume.expected_epoch.fract() != 0.0
@@ -140,7 +140,7 @@ pub fn check_access_manifest_local_checkpoint<'e>(
         }
         resume
     } else {
-        if !current.is_of(&checkpoint) {
+        if !current.is_of(checkpoint) {
             return refuse(
                 KeyingVerificationCode::ObjectMismatch,
                 "access manifest checkpoint does not match current object",
@@ -169,9 +169,9 @@ pub fn check_access_manifest_local_checkpoint<'e>(
     // What is returned names a link's hash, which is evidence, and never the
     // checkpoint's, which is the artifact's.
     let mut advanced: Option<ChainResume<'e>> = None;
-    let last = (!path.more).then_some(current);
-    for link in path.predecessors.iter().chain(last) {
-        if !link.is_of(&checkpoint) {
+    let last = (!more).then_some(current);
+    for link in predecessors.iter().chain(last) {
+        if !link.is_of(checkpoint) {
             return refuse(
                 KeyingVerificationCode::ObjectMismatch,
                 "access manifest checkpoint predecessor object mismatch",
@@ -194,7 +194,7 @@ pub fn check_access_manifest_local_checkpoint<'e>(
         advanced = Some(next);
         expected = next;
     }
-    if !path.more {
+    if !more {
         return Ok(None);
     }
     // A part that carries nothing would be answered as a path that is
@@ -202,5 +202,35 @@ pub fn check_access_manifest_local_checkpoint<'e>(
     advanced.map_or_else(
         || refuse_error("checkpoint path crossed an empty part"),
         |resume| Ok(Some(resume)),
+    )
+}
+
+/// `verifyAccessManifestLocalCheckpoint`: holds `current` to the local
+/// checkpoint. A manifest at the checkpoint's epoch must be the checkpoint's;
+/// a later one must be reached from it through `path.predecessors`, each
+/// manifest following the one before.
+///
+/// Returns where the path resumes when `path.more` is set and the path so far
+/// extends the checkpoint, and `None` otherwise.
+///
+/// # Errors
+///
+/// The refusal the TypeScript gives: for a checkpoint that is not one, of
+/// another object, ahead of `current`, or in conflict with it, and for a path
+/// that does not lead from the checkpoint to `current`.
+pub fn check_access_manifest_local_checkpoint<'e>(
+    current: &AccessManifestLink<'e>,
+    path: &AccessManifestCheckpointPath<'_, 'e>,
+) -> KeyingResult<Option<ChainResume<'e>>> {
+    if !path.local_checkpoint.is_truthy() {
+        return Ok(None);
+    }
+    let checkpoint = AccessManifestCheckpoint::normalize(path.local_checkpoint)?;
+    check_normalized_access_manifest_local_checkpoint(
+        current,
+        &checkpoint,
+        path.predecessors,
+        path.resume,
+        path.more,
     )
 }

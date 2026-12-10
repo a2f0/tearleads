@@ -7,6 +7,11 @@ use super::table::{
     project_backup_row, require_hash, require_positive_integer, require_string,
     require_timestamp_ms, validate_backup_table_columns,
 };
+use crate::repos::checkpoints::{
+    AccessManifestCheckpointDecision, PrincipalPolicyCheckpointDecision, PrincipalPolicyPinRef,
+    PrincipalPolicyStateRef, decide_access_manifest_checkpoint_transition,
+    decide_principal_policy_checkpoint_transition,
+};
 
 const ACCESS_MANIFEST_TABLE: &str = "access_manifest_checkpoints";
 const ACCESS_MANIFEST_LABEL: &str = "Access manifest checkpoint";
@@ -85,23 +90,47 @@ pub fn merge_access_manifest_checkpoints(
             );
             continue;
         };
-        let current_epoch = require_positive_integer(&current_row, "epoch", ACCESS_MANIFEST_LABEL)?;
-        let restored_epoch =
-            require_positive_integer(&restored_row, "epoch", ACCESS_MANIFEST_LABEL)?;
-        if restored_epoch > current_epoch {
-            merged.insert(
-                key,
-                project_backup_row(&template.columns, &restored_row, Some(&current_row)),
-            );
-            continue;
-        }
-        if restored_epoch == current_epoch
-            && require_hash(&current_row, "manifest_hash", ACCESS_MANIFEST_LABEL)?
-                != require_hash(&restored_row, "manifest_hash", ACCESS_MANIFEST_LABEL)?
-        {
-            return Err(BackupError::invalid(
-                "Backup conflicts with an access manifest checkpoint",
-            ));
+        let current_epoch = i64::try_from(require_positive_integer(
+            &current_row,
+            "epoch",
+            ACCESS_MANIFEST_LABEL,
+        )?)
+        .map_err(|_| {
+            BackupError::invalid("Access manifest checkpoint backup has an invalid epoch value")
+        })?;
+        let restored_epoch = i64::try_from(require_positive_integer(
+            &restored_row,
+            "epoch",
+            ACCESS_MANIFEST_LABEL,
+        )?)
+        .map_err(|_| {
+            BackupError::invalid("Access manifest checkpoint backup has an invalid epoch value")
+        })?;
+        let current_hash = require_hash(&current_row, "manifest_hash", ACCESS_MANIFEST_LABEL)?;
+        let restored_hash = require_hash(&restored_row, "manifest_hash", ACCESS_MANIFEST_LABEL)?;
+        match decide_access_manifest_checkpoint_transition(
+            Some((current_epoch, current_hash)),
+            restored_epoch,
+            restored_hash,
+        ) {
+            AccessManifestCheckpointDecision::Advance => {
+                merged.insert(
+                    key,
+                    project_backup_row(&template.columns, &restored_row, Some(&current_row)),
+                );
+            }
+            AccessManifestCheckpointDecision::KeepExisting
+            | AccessManifestCheckpointDecision::Rollback { .. } => {}
+            AccessManifestCheckpointDecision::Equivocation { .. } => {
+                return Err(BackupError::invalid(
+                    "Backup conflicts with an access manifest checkpoint",
+                ));
+            }
+            AccessManifestCheckpointDecision::InvalidEpoch => {
+                return Err(BackupError::invalid(
+                    "Access manifest checkpoint backup has an invalid epoch value",
+                ));
+            }
         }
     }
 
@@ -113,17 +142,27 @@ pub fn merge_access_manifest_checkpoints(
     }))
 }
 
-fn read_policy_pin_version(row: &BackupRow) -> Result<Option<u64>, BackupError> {
+fn read_policy_pin_ref(row: &BackupRow) -> Result<PrincipalPolicyPinRef<'_>, BackupError> {
     let all_null = ["version", "state_hash", "updated_at"]
         .iter()
         .all(|col| matches!(row.get(col), Some(BackupSqlValue::Null)));
     if all_null {
-        return Ok(None);
+        return Ok(PrincipalPolicyPinRef::OwnerOnly);
     }
-    let version = require_positive_integer(row, "version", PRINCIPAL_POLICY_LABEL)?;
-    let _ = require_hash(row, "state_hash", PRINCIPAL_POLICY_LABEL)?;
+    let version = i64::try_from(require_positive_integer(
+        row,
+        "version",
+        PRINCIPAL_POLICY_LABEL,
+    )?)
+    .map_err(|_| {
+        BackupError::invalid("Principal policy checkpoint backup has an invalid version value")
+    })?;
+    let state_hash = require_hash(row, "state_hash", PRINCIPAL_POLICY_LABEL)?;
     let _ = require_timestamp_ms(row, "updated_at", PRINCIPAL_POLICY_LABEL)?;
-    Ok(Some(version))
+    Ok(PrincipalPolicyPinRef::Pinned {
+        version,
+        state_hash,
+    })
 }
 
 fn validate_principal_policy_row(row: &BackupRow) -> Result<(), BackupError> {
@@ -140,7 +179,7 @@ fn validate_principal_policy_row(row: &BackupRow) -> Result<(), BackupError> {
             "Principal policy checkpoint backup conflicts with organization identity",
         ));
     }
-    let _ = read_policy_pin_version(row)?;
+    let _ = read_policy_pin_ref(row)?;
     Ok(())
 }
 
@@ -185,32 +224,46 @@ pub fn merge_principal_policy_checkpoints(
             );
             continue;
         };
-        if require_string(&current_row, "organization_id", PRINCIPAL_POLICY_LABEL)?
-            != require_string(&restored_row, "organization_id", PRINCIPAL_POLICY_LABEL)?
-        {
-            return Err(BackupError::invalid(
-                "Backup conflicts with principal policy organization ownership",
-            ));
-        }
-        let current_ver = read_policy_pin_version(&current_row)?;
-        let restored_ver = read_policy_pin_version(&restored_row)?;
-        let Some(restored_version) = restored_ver else {
-            continue;
+        let current_state = PrincipalPolicyStateRef {
+            organization_id: require_string(
+                &current_row,
+                "organization_id",
+                PRINCIPAL_POLICY_LABEL,
+            )?,
+            pin: read_policy_pin_ref(&current_row)?,
         };
-        if current_ver.is_none_or(|ver| restored_version > ver) {
-            rows.insert(
-                key,
-                project_backup_row(&template.columns, &restored_row, Some(&current_row)),
-            );
-            continue;
-        }
-        if current_ver == Some(restored_version)
-            && require_hash(&current_row, "state_hash", PRINCIPAL_POLICY_LABEL)?
-                != require_hash(&restored_row, "state_hash", PRINCIPAL_POLICY_LABEL)?
-        {
-            return Err(BackupError::invalid(
-                "Backup conflicts with a principal policy checkpoint",
-            ));
+        let restored_state = PrincipalPolicyStateRef {
+            organization_id: require_string(
+                &restored_row,
+                "organization_id",
+                PRINCIPAL_POLICY_LABEL,
+            )?,
+            pin: read_policy_pin_ref(&restored_row)?,
+        };
+        match decide_principal_policy_checkpoint_transition(Some(current_state), restored_state) {
+            PrincipalPolicyCheckpointDecision::OwnershipMismatch => {
+                return Err(BackupError::invalid(
+                    "Backup conflicts with principal policy organization ownership",
+                ));
+            }
+            PrincipalPolicyCheckpointDecision::Equivocation { .. } => {
+                return Err(BackupError::invalid(
+                    "Backup conflicts with a principal policy checkpoint",
+                ));
+            }
+            PrincipalPolicyCheckpointDecision::InvalidVersion => {
+                return Err(BackupError::invalid(
+                    "Principal policy checkpoint backup has an invalid version value",
+                ));
+            }
+            PrincipalPolicyCheckpointDecision::Advance => {
+                rows.insert(
+                    key,
+                    project_backup_row(&template.columns, &restored_row, Some(&current_row)),
+                );
+            }
+            PrincipalPolicyCheckpointDecision::KeepExisting
+            | PrincipalPolicyCheckpointDecision::Rollback { .. } => {}
         }
     }
 

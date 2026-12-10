@@ -174,41 +174,44 @@ fn fuzz_merkle_consistency_completeness_and_tamper_soundness() {
         });
 }
 
+pub(crate) fn check_transparency_verifiers_untrusted(
+    input: &(u64, u64, u64, Digest, Digest, Vec<Digest>, bool),
+) {
+    let (tree_size, other_size, leaf_index, root_a, root_b, nodes, same_log) = input;
+    let capped_nodes = &nodes[..nodes.len().min(80)];
+    let cp_a = Checkpoint {
+        log_id: "log-a",
+        tree_size: *tree_size,
+        root_hash: *root_a,
+    };
+    let cp_b = Checkpoint {
+        log_id: if *same_log { "log-a" } else { "log-b" },
+        tree_size: *other_size,
+        root_hash: *root_b,
+    };
+    let inc = InclusionProof {
+        tree_size: *other_size,
+        leaf_index: *leaf_index,
+        audit_path: capped_nodes,
+    };
+    let _ = verify_inclusion(root_b, &cp_a, &inc);
+
+    let con = ConsistencyProof {
+        previous_tree_size: *tree_size,
+        tree_size: *other_size,
+        node_hashes: capped_nodes,
+    };
+    let res = verify_consistency(&cp_a, &cp_b, &con);
+    if !same_log {
+        assert_eq!(res.unwrap_err().code, RefusalCode::ObjectMismatch);
+    }
+}
+
 #[test]
 fn fuzz_transparency_verifiers_arbitrary_untrusted_inputs() {
     bolero::check!()
         .with_type::<(u64, u64, u64, Digest, Digest, Vec<Digest>, bool)>()
-        .for_each(
-            |(tree_size, other_size, leaf_index, root_a, root_b, nodes, same_log)| {
-                let capped_nodes = &nodes[..nodes.len().min(80)];
-                let cp_a = Checkpoint {
-                    log_id: "log-a",
-                    tree_size: *tree_size,
-                    root_hash: *root_a,
-                };
-                let cp_b = Checkpoint {
-                    log_id: if *same_log { "log-a" } else { "log-b" },
-                    tree_size: *other_size,
-                    root_hash: *root_b,
-                };
-                let inc = InclusionProof {
-                    tree_size: *other_size,
-                    leaf_index: *leaf_index,
-                    audit_path: capped_nodes,
-                };
-                let _ = verify_inclusion(root_b, &cp_a, &inc);
-
-                let con = ConsistencyProof {
-                    previous_tree_size: *tree_size,
-                    tree_size: *other_size,
-                    node_hashes: capped_nodes,
-                };
-                let res = verify_consistency(&cp_a, &cp_b, &con);
-                if !same_log {
-                    assert_eq!(res.unwrap_err().code, RefusalCode::ObjectMismatch);
-                }
-            },
-        );
+        .for_each(check_transparency_verifiers_untrusted);
 }
 
 #[test]

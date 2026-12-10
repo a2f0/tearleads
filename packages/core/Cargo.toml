@@ -59,7 +59,7 @@ zeroize = "1.9"
 unsafe_code = "forbid"
 missing_debug_implementations = "warn"
 missing_docs = "warn"
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)', 'cfg(fuzzing)', 'cfg(fuzzing_libfuzzer)'] }
 unreachable_pub = "warn"
 unused_crate_dependencies = "warn"
 
@@ -98,4 +98,14 @@ strip = false
 [profile.wasm-profiling]
 inherits = "release"
 debug = true
+strip = false
+
+[profile.fuzz]
+inherits = "dev"
+opt-level = 2
+debug = 1
+debug-assertions = true
+overflow-checks = true
+codegen-units = 16
+incremental = false
 strip = false

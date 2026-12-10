@@ -1,0 +1,11 @@
+# target: client_and_viewmodels::fuzz_fts5_hybrid_search_and_snippets
+# Crash-free UTF-8 hex seed corpus for deterministic cargo-test replay and libFuzzer hydration.
+
+# Empty input
+empty
+# FTS5 operators, quotes, and wildcard injection
+4f5220414e44204e4f54204e454152202271756f74656422202a20666f6f3a626172205e62617a
+# Unicode combining marks + emoji + long body
+63616665cc8120f09f9880207461782072657475726e20323032362070617373706f7274206e756d626572
+# Many whitespace-separated tokens (>16 term cap)
+7431207432207433207434207435207436207437207438207439207431302074313120743132207431332074313420743135207431362074313720743138

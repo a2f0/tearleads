@@ -1,0 +1,9 @@
+# target: storage_session::fuzz_storage_session_monotonic_revisions_and_recovery
+# Crash-free UTF-8 hex seed corpus for deterministic cargo-test replay and libFuzzer hydration.
+
+# Empty command list
+empty
+# EnsureSchema -> Upsert -> Query -> Delete (all succeed)
+040000016b017601000000000000000100016b017602000000000000000200016b0000000000000000000300016b000000000000000000
+# Upsert with injected SQL failure then recovery query
+020101026370027631050000000000000002000163000000000000000000
