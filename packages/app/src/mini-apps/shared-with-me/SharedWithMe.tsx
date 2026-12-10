@@ -1,4 +1,7 @@
-import { useContextMenuState } from "@tearleads/windowing";
+import {
+  useContextMenuState,
+  useWindowRefreshMenuItem,
+} from "@tearleads/windowing";
 import { useCallback, useEffect } from "react";
 import { FolderUserIcon } from "../../components/icons/themedIcons";
 import {
@@ -23,7 +26,15 @@ const EMPTY_ICON = <FolderUserIcon size={40} weight="light" />;
  * sync and leave choices stay reachable.
  */
 export function SharedWithMe() {
-  const { ready, rows, syncChoices } = useSharedWithMe();
+  const {
+    cancelRefresh,
+    isRefreshing,
+    ready,
+    refresh,
+    refreshError,
+    rows,
+    syncChoices,
+  } = useSharedWithMe();
   const { openMiniApp } = useMiniAppBusActions();
   const openFolder = useCallback(
     (folderId: string) =>
@@ -57,9 +68,26 @@ export function SharedWithMe() {
     rowCount: rows.length,
   });
 
+  useWindowRefreshMenuItem({
+    disabled:
+      !ready ||
+      Boolean(surfaceState?.busy) ||
+      syncChoices.changingOrganizationId !== null ||
+      isRefreshing,
+    onCancel: cancelRefresh,
+    onRefresh: refresh,
+    priority: 100,
+    refreshing: isRefreshing,
+  });
+
   if (surfaceState) {
     return (
       <MiniAppRoot className="shared-with-me">
+        {!surfaceState.busy && refreshError ? (
+          <MiniAppStatus role="alert" tone="error">
+            {refreshError}
+          </MiniAppStatus>
+        ) : null}
         <MiniAppStatePanel
           busy={surfaceState.busy}
           description={surfaceState.description}
@@ -72,8 +100,15 @@ export function SharedWithMe() {
 
   return (
     <MiniAppRoot className="shared-with-me">
+      {refreshError ? (
+        <MiniAppStatus role="alert" tone="error">
+          {refreshError}
+        </MiniAppStatus>
+      ) : null}
       {syncChoices.error ? (
-        <MiniAppStatus tone="error">{syncChoices.error}</MiniAppStatus>
+        <MiniAppStatus role="alert" tone="error">
+          {syncChoices.error}
+        </MiniAppStatus>
       ) : null}
       <SharedWithMeTable
         changingOrganizationId={syncChoices.changingOrganizationId}
