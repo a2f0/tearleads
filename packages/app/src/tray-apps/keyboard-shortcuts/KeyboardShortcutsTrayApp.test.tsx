@@ -31,11 +31,21 @@ test("Keyboard Shortcuts starts off, opens shared shortcuts once enabled in Sett
   const toggle = view.getByRole("switch", { name: "Keyboard Shortcuts" });
   expect(toggle).toHaveProperty("checked", false);
   expect(view.queryByRole("button", { name: "Keyboard shortcuts" })).toBeNull();
+  // The tray button listens for ?, so the key does nothing while it is off.
+  fireEvent.keyDown(document.body, { key: "?" });
+  expect(view.queryByRole("dialog", { name: "Keyboard Shortcuts" })).toBeNull();
 
-  // Turning it on in Settings brings the tray button up immediately.
+  // Turning it on in Settings brings the tray button up immediately, and ?
+  // with it.
   fireEvent.click(toggle);
   expect(toggle).toHaveProperty("checked", true);
   const trigger = view.getByRole("button", { name: "Keyboard shortcuts" });
+  fireEvent.keyDown(document.body, { key: "?" });
+  expect(
+    view.getByRole("dialog", { name: "Keyboard Shortcuts" }),
+  ).toBeDefined();
+  fireEvent.keyDown(document.body, { key: "?" });
+  expect(view.queryByRole("dialog", { name: "Keyboard Shortcuts" })).toBeNull();
   fireEvent.click(trigger);
 
   const dialog = view.getByRole("dialog", { name: "Keyboard Shortcuts" });
