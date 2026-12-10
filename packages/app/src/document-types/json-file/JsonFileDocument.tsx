@@ -470,6 +470,7 @@ export function JsonFileDocument(params: {
   );
   return (
     <StructuredDocument
+      findEnabled={false}
       fields={
         <JsonFileFields
           contentInputId={contentInputId}

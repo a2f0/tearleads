@@ -33,6 +33,7 @@ export function EnvFileVariableReadValue(params: {
     <span className="env-file-variable-read-value-with-actions">
       <span
         className="tracker-read-value"
+        data-find-ignore={hasValue && !isValueRevealed ? "true" : undefined}
         title={valueTitle && valueTitle.length > 0 ? valueTitle : undefined}
       >
         {getEnvFileVariableReadValue(variable, isValueRevealed)}

@@ -53,6 +53,7 @@ export function PasscodeSecretReadRow(params: {
             "passcode-value",
             !isRevealed && "passcode-value--masked",
           )}
+          data-find-ignore={isRevealed ? undefined : "true"}
         >
           {isRevealed ? params.value : PASSCODE_MASK}
         </span>

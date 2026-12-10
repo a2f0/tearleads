@@ -26,6 +26,25 @@
   align-content: stretch;
 }
 
+.structured-document:has(> .file-document-fields--fill):has(
+  > .structured-document-find-bar
+) {
+  grid-template-rows: auto minmax(0, 1fr);
+}
+
+.structured-document:focus-visible {
+  outline: 2px solid var(--app-editor-focus-ring);
+  outline-offset: -2px;
+}
+
+.structured-document-find-bar {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  border: var(--border-width) solid var(--color-hairline);
+  border-radius: var(--app-radius-control);
+}
+
 .structured-document-read-fields {
   display: grid;
   gap: var(--space-xs);
