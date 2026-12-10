@@ -13,6 +13,7 @@ import {
   type OrganizationSyncChoices,
   useOrganizationSyncChoices,
 } from "./useOrganizationSyncChoices";
+import { useSharedWithMeRefresh } from "./useSharedWithMeRefresh";
 
 function leaveRequestIds(memberships: OrganizationSyncChoices["memberships"]): {
   leavableOrganizationIds: ReadonlySet<string>;
@@ -36,7 +37,11 @@ function leaveRequestIds(memberships: OrganizationSyncChoices["memberships"]): {
 }
 
 export interface SharedWithMeModel {
+  readonly cancelRefresh: () => void;
+  readonly isRefreshing: boolean;
   readonly ready: boolean;
+  readonly refresh: () => Promise<void>;
+  readonly refreshError: string | null;
   readonly rows: ReadonlyArray<SharedWithMeRow>;
   readonly syncChoices: OrganizationSyncChoices;
 }
@@ -51,8 +56,8 @@ export function useSharedWithMe(): SharedWithMeModel {
   const appData = useTearleadsRuntime();
   const tearleads = useTearleads();
   const scopeKey = appData.state.domainScope;
-  const tree = useMemo(
-    () => tearleads.deviceFirst.open().containerStore,
+  const { containerStore: tree, reconciler } = useMemo(
+    () => tearleads.deviceFirst.open(),
     [scopeKey, tearleads],
   );
   const snapshot = useTearleadsExternalStoreSnapshot(tree);
@@ -60,11 +65,32 @@ export function useSharedWithMe(): SharedWithMeModel {
     () => tearleads.organizations.listLocalOrganizations(),
     [tearleads],
   );
+  const refreshMemberships = useCallback(
+    () => tearleads.organizations.memberships.refresh(),
+    [tearleads],
+  );
+  const {
+    cancelRefresh,
+    isRefreshing,
+    namesRefreshRevision,
+    refresh,
+    refreshError,
+  } = useSharedWithMeRefresh({
+    canReachServer:
+      appData.infra.dbStatus === "ready" &&
+      appData.auth.isAuthenticated &&
+      appData.state.online,
+    logError: appData.util.logError,
+    reconciler,
+    refreshMemberships,
+    scopeKey,
+  });
   const namesById = useOrganizationNames({
     excludedOrganizationId: null,
     listLocalOrganizations,
     nodes: snapshot.nodes,
     ready: snapshot.ready,
+    refreshRevision: namesRefreshRevision,
   });
   const syncChoices = useOrganizationSyncChoices();
   const { memberships, pausedOrganizationIds } = syncChoices;
@@ -86,5 +112,13 @@ export function useSharedWithMe(): SharedWithMeModel {
       snapshot.nodes,
     ],
   );
-  return { ready: snapshot.ready, rows, syncChoices };
+  return {
+    cancelRefresh,
+    isRefreshing,
+    ready: snapshot.ready,
+    refresh,
+    refreshError,
+    rows,
+    syncChoices,
+  };
 }

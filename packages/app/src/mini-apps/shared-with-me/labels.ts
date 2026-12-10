@@ -25,6 +25,7 @@ export const SHARED_WITH_ME_LABELS = {
   permissionMember: "Member",
   permissionRead: "Read",
   permissionWrite: "Write",
+  refreshFailed: "Could not refresh what is shared with you.",
   resumeSync: (organizationName: string) =>
     `Resume sync for ${organizationName}`,
   statusColumn: "Status",

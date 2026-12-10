@@ -121,8 +121,9 @@ function useOrganizationNameResolutionTick(input: {
   foreignOrganizationIds: ReadonlySet<string>;
   namesById: ReadonlyMap<string, string>;
   ready: boolean;
+  refreshRevision: number;
 }): number {
-  const { foreignOrganizationIds, namesById, ready } = input;
+  const { foreignOrganizationIds, namesById, ready, refreshRevision } = input;
   const [tick, setTick] = useState(0);
   const attemptCountRef = useRef(0);
 
@@ -160,41 +161,53 @@ function useOrganizationNameResolutionTick(input: {
       setTick((previous) => previous + 1);
     }, ORGANIZATION_NAME_RETRY_DELAY_MS);
     return () => clearInterval(timer);
-  }, [hasPendingName, foreignIdsKey]);
+  }, [hasPendingName, foreignIdsKey, refreshRevision]);
   return tick;
+}
+
+interface InFlightOrganizationNameLookup {
+  readonly foreignIds: ReadonlySet<string>;
+  readonly token: symbol;
 }
 
 // The effect body of the resolution pass, lifted out of the hook so the hook
 // stays a thin composition. Skips the async lookup when there is nothing new to
 // resolve, and lets an in-flight lookup for the same foreign-org set finish
-// rather than cancel-and-restart it.
+// rather than cancel-and-restart it unless an explicit refresh supersedes it.
 function runOrganizationNameResolution(input: {
   listLocalOrganizations: () => Promise<
     ReadonlyArray<LocalOrganizationSummary>
   >;
   foreignOrganizationIds: ReadonlySet<string>;
   ready: boolean;
+  refreshRevision: number;
   namesRef: MutableRefObject<ReadonlyMap<string, string>>;
   lastResolvedForeignIdsRef: MutableRefObject<ReadonlySet<string>>;
-  inFlightForeignIdsRef: MutableRefObject<ReadonlySet<string> | null>;
+  lastResolvedRevisionRef: MutableRefObject<number>;
+  inFlightLookupRef: MutableRefObject<InFlightOrganizationNameLookup | null>;
   mountedRef: MutableRefObject<boolean>;
   setNames: Dispatch<SetStateAction<ReadonlyMap<string, string>>>;
 }): void {
   if (!input.ready) {
     input.lastResolvedForeignIdsRef.current = new Set();
-    input.inFlightForeignIdsRef.current = null;
+    input.lastResolvedRevisionRef.current = input.refreshRevision;
+    input.inFlightLookupRef.current = null;
     return;
   }
   const { foreignOrganizationIds } = input;
   if (foreignOrganizationIds.size === 0) {
     input.lastResolvedForeignIdsRef.current = foreignOrganizationIds;
-    input.inFlightForeignIdsRef.current = null;
+    input.lastResolvedRevisionRef.current = input.refreshRevision;
+    input.inFlightLookupRef.current = null;
     input.setNames((previous) =>
       previous.size === 0 ? previous : EMPTY_ORGANIZATION_NAMES,
     );
     return;
   }
+  const revisionChanged =
+    input.refreshRevision !== input.lastResolvedRevisionRef.current;
   if (
+    !revisionChanged &&
     !shouldResolveOrganizationNames({
       foreignOrganizationIds,
       lastResolvedForeignIds: input.lastResolvedForeignIdsRef.current,
@@ -204,27 +217,34 @@ function runOrganizationNameResolution(input: {
     return;
   }
   // A lookup for this exact set is already running (a sync burst re-ran the
-  // effect); let it finish instead of cancelling and restarting it.
+  // effect); let it finish instead of cancelling and restarting it unless an
+  // explicit refresh asked to re-read local organization names.
   if (
-    input.inFlightForeignIdsRef.current &&
+    !revisionChanged &&
+    input.inFlightLookupRef.current &&
     organizationIdSetsMatch(
-      input.inFlightForeignIdsRef.current,
+      input.inFlightLookupRef.current.foreignIds,
       foreignOrganizationIds,
     )
   ) {
     return;
   }
+  const lookup: InFlightOrganizationNameLookup = {
+    foreignIds: foreignOrganizationIds,
+    token: Symbol("organization-names"),
+  };
   input.lastResolvedForeignIdsRef.current = foreignOrganizationIds;
-  input.inFlightForeignIdsRef.current = foreignOrganizationIds;
+  input.lastResolvedRevisionRef.current = input.refreshRevision;
+  input.inFlightLookupRef.current = lookup;
 
   void input
     .listLocalOrganizations()
     .then((summaries) => {
-      // Superseded by a later lookup for a different foreign-org set.
-      if (input.inFlightForeignIdsRef.current !== foreignOrganizationIds) {
+      // Superseded by a later lookup for a different org set or refresh.
+      if (input.inFlightLookupRef.current?.token !== lookup.token) {
         return;
       }
-      input.inFlightForeignIdsRef.current = null;
+      input.inFlightLookupRef.current = null;
       if (!input.mountedRef.current) {
         return;
       }
@@ -240,8 +260,8 @@ function runOrganizationNameResolution(input: {
       // Best-effort: keep the last resolved names on failure. Clearing the
       // in-flight marker leaves any still-unnamed org free to be retried on the
       // next container change (via shouldResolveOrganizationNames).
-      if (input.inFlightForeignIdsRef.current === foreignOrganizationIds) {
-        input.inFlightForeignIdsRef.current = null;
+      if (input.inFlightLookupRef.current?.token === lookup.token) {
+        input.inFlightLookupRef.current = null;
       }
     });
 }
@@ -276,19 +296,27 @@ export function useOrganizationNames(params: {
   nodes: ReadonlyArray<ContainerNode>;
   excludedOrganizationId: string | null;
   ready: boolean;
+  /** Increment to force a fresh local lookup (e.g. after a manual refresh). */
+  refreshRevision?: number | undefined;
 }): ReadonlyMap<string, string> {
-  const { excludedOrganizationId, listLocalOrganizations, nodes, ready } =
-    params;
+  const {
+    excludedOrganizationId,
+    listLocalOrganizations,
+    nodes,
+    ready,
+    refreshRevision = 0,
+  } = params;
   const [organizationNamesById, setOrganizationNamesById] = useState<
     ReadonlyMap<string, string>
   >(EMPTY_ORGANIZATION_NAMES);
   const organizationNamesRef = useRef(organizationNamesById);
   organizationNamesRef.current = organizationNamesById;
   const lastResolvedForeignIdsRef = useRef<ReadonlySet<string>>(new Set());
-  // The foreign-org set of the lookup currently in flight, or null when idle.
-  // Its object identity is the supersession token: a resolving lookup applies
-  // its result only while this ref still points at the exact set it queried.
-  const inFlightForeignIdsRef = useRef<ReadonlySet<string> | null>(null);
+  const lastResolvedRevisionRef = useRef<number>(refreshRevision);
+  // The lookup currently in flight, or null when idle. Its token is the
+  // supersession guard: a resolving lookup applies its result only while this
+  // ref still points at the exact lookup it started.
+  const inFlightLookupRef = useRef<InFlightOrganizationNameLookup | null>(null);
   const mountedRef = useRef(true);
   // Computed once per container-tree change, then shared by the retry timer and
   // the resolution effect so neither re-traverses `nodes` on every render or
@@ -301,6 +329,7 @@ export function useOrganizationNames(params: {
     foreignOrganizationIds,
     namesById: organizationNamesById,
     ready,
+    refreshRevision,
   });
   useEffect(
     () => () => {
@@ -311,15 +340,23 @@ export function useOrganizationNames(params: {
   useEffect(() => {
     runOrganizationNameResolution({
       foreignOrganizationIds,
-      inFlightForeignIdsRef,
+      inFlightLookupRef,
       lastResolvedForeignIdsRef,
+      lastResolvedRevisionRef,
       listLocalOrganizations,
       mountedRef,
       namesRef: organizationNamesRef,
       ready,
+      refreshRevision,
       setNames: setOrganizationNamesById,
     });
-  }, [foreignOrganizationIds, listLocalOrganizations, ready, resolveAttempt]);
+  }, [
+    foreignOrganizationIds,
+    listLocalOrganizations,
+    ready,
+    refreshRevision,
+    resolveAttempt,
+  ]);
 
   return organizationNamesById;
 }
