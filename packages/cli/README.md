@@ -149,9 +149,9 @@ from the terminal without echo or from piped stdin, instead of a saved identity.
 It stays outside the saved set and cannot be combined with `--identity` or
 `--label`. The key stays in memory for that command and is never saved, so
 nothing touches the Keychain or keyring: use it over SSH, in a container, or
-on a machine with no desktop session. `restore-keepass` also asks for the
-master password, and piped stdin carries only one secret, so with `--key-stdin`
-it needs a terminal to ask for both.
+on a machine with no desktop session. `restore-keepass` and `export-keepass`
+also ask for a master password, and piped stdin carries only one secret, so
+with `--key-stdin` they need a terminal to ask for both.
 
 `--api-url <origin>` points a command at an API other than the named targets,
 such as a test API on a random port; it requires `--key-stdin`, so no saved

@@ -68,7 +68,11 @@ export async function writeKeepassFile(
     await handle.sync();
     written = true;
   } finally {
-    await handle.close();
-    if (!written) await rm(file, { force: true });
+    try {
+      await handle.close();
+    } finally {
+      // A cleanup failure must not hide why the write failed.
+      if (!written) await rm(file, { force: true }).catch(() => undefined);
+    }
   }
 }

@@ -117,6 +117,13 @@ describe("entryFromPasscode", () => {
   });
 });
 
+test("a passcode whose KeePass source names no UUID takes its own ID", () => {
+  const entry = entryOf(
+    entryFromPasscode(passcode({ sourceId: "keepass:", title: "Bare" })),
+  );
+  expect(entry.id).toBe(keepassUuid(DOCUMENT_ID));
+});
+
 test("keepassUuid takes only a UUID", () => {
   expect(keepassUuid("00010203-0405-0607-0809-0A0B0C0D0E0F")).toBe(
     "AAECAwQFBgcICQoLDA0ODw==",

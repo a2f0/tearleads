@@ -97,9 +97,10 @@ export function entryFromPasscode(document: PasscodeDocument): PasscodeEntry {
       createdAt: field("sourceCreatedAt") || null,
       customFields: customFields(field("otp"), document.rows),
       expiresAt,
-      id: sourceId.startsWith(KEEPASS_SOURCE_PREFIX)
-        ? sourceId.slice(KEEPASS_SOURCE_PREFIX.length)
-        : keepassUuid(document.documentId),
+      id:
+        (sourceId.startsWith(KEEPASS_SOURCE_PREFIX) &&
+          sourceId.slice(KEEPASS_SOURCE_PREFIX.length)) ||
+        keepassUuid(document.documentId),
       notes: field("notes"),
       password: field("password"),
       tags: field("tags")
