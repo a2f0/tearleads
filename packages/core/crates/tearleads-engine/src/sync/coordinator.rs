@@ -184,7 +184,9 @@ impl SyncEngine {
         pick_primary_sync_refusal_code(self.lane_refusals.values().map(|c| c.as_str()))
     }
 
-    pub(super) fn has_any_paused_organization(&self) -> bool {
+    /// Returns `true` when at least one organization is currently paused.
+    #[must_use]
+    pub fn has_any_paused_organization(&self) -> bool {
         self.pause_gate.has_any_paused()
     }
 

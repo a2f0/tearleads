@@ -2,11 +2,15 @@
 //! `ContainerProjectionsQuery`, `DocumentAttachmentsList`) for
 //! [`super::sync_runtime::WasmSyncRuntime`].
 
+use std::collections::BTreeSet;
+
 use serde_json::{Value, json};
 use tearleads_client::execution::HostEffect;
 use tearleads_client::ports::{HttpRequest, HttpResponse, PortError};
 use tearleads_client::repos::checkpoints::get_document_purge_checkpoint;
-use tearleads_client::repos::documents::find_document_by_server_id;
+use tearleads_client::repos::documents::{
+    find_document_by_server_id, list_document_container_links,
+};
 use tearleads_client::sync::pauses::OrganizationSyncPauseRead;
 use tearleads_engine::sync::attachments::list_document_attachments;
 use tearleads_engine::sync::document_pull::pull_document_page;
@@ -55,6 +59,48 @@ impl WasmSyncRuntime {
         Ok(())
     }
 
+    pub(crate) fn is_document_keys_org_blocked<S: tearleads_client::ports::StoragePort + ?Sized>(
+        &self,
+        storage: &mut S,
+        local_id: &str,
+        document_id: &str,
+    ) -> Result<bool, (&'static str, String)> {
+        if !matches!(
+            self.engine.pause_read_state(),
+            OrganizationSyncPauseRead::Read
+        ) {
+            return Ok(true);
+        }
+        if !self.engine.has_any_paused_organization() {
+            return Ok(false);
+        }
+        let mut linked_containers: BTreeSet<String> =
+            list_document_container_links(storage, local_id)
+                .map_err(|e| ("repo_error", e.to_string()))?
+                .into_iter()
+                .collect();
+        if document_id != local_id {
+            for cid in list_document_container_links(storage, document_id)
+                .map_err(|e| ("repo_error", e.to_string()))?
+            {
+                linked_containers.insert(cid);
+            }
+        }
+        if linked_containers.is_empty() {
+            return Ok(true); // Fail closed when neither key resolves to any container.
+        }
+        for cid in &linked_containers {
+            if self
+                .engine
+                .is_container_org_blocked(storage, cid)
+                .map_err(|e| ("sync_error", e.to_string()))?
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     fn ensure_document_workflow_allowed<H: EngineHostCallbacks>(
         &mut self,
         host: &H,
@@ -66,15 +112,7 @@ impl WasmSyncRuntime {
         let link_key = find_document_by_server_id(&mut storage, &app_kind, document_id)
             .map_err(|e| ("repo_error", e.to_string()))?
             .map_or_else(|| document_id.to_owned(), |d| d.local_id);
-        let blocked = self
-            .engine
-            .is_document_org_blocked(&mut storage, &link_key)
-            .map_err(|e| ("sync_error", e.to_string()))?
-            && self
-                .engine
-                .is_document_org_blocked(&mut storage, document_id)
-                .map_err(|e| ("sync_error", e.to_string()))?;
-        if blocked {
+        if self.is_document_keys_org_blocked(&mut storage, &link_key, document_id)? {
             return Err((
                 "org_sync_paused",
                 format!("sync is paused for document '{document_id}'"),

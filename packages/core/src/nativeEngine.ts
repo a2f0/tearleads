@@ -38,7 +38,10 @@ export interface NativeEngineOpenOptions {
   readonly runtimePeerSeed?: string;
 }
 
-export interface NativePersistentEngineOptions extends NativeEngineOpenOptions {
+export interface NativePersistentEngineOptions {
+  /** Required persistent 32-byte AES-256-GCM key + namespace so disk blobs remain decryptable across reopens. */
+  readonly blobEncryption: EngineWasmBlobEncryption;
+  readonly runtimePeerSeed?: string;
   readonly assertWritable?: (() => void) | undefined;
 }
 
@@ -122,6 +125,21 @@ function toNativeError(
   return nativeError;
 }
 
+function unwrapWithGuard(
+  parsed: unknown,
+  guard: GuardHandle | undefined,
+): Record<string, unknown> {
+  try {
+    return unwrapEnvelope(parsed);
+  } catch (error) {
+    const captured = guard?.takeError();
+    if (captured instanceof Error) {
+      throw captured;
+    }
+    throw error;
+  }
+}
+
 function defaultFillRandom(dest: Uint8Array): void {
   crypto.getRandomValues(dest);
 }
@@ -180,7 +198,7 @@ function wrapEngineHandle(
         outLen[0] ?? 0n,
       );
       const parsed: unknown = JSON.parse(decodeNativeUtf8(respBytes));
-      return unwrapEnvelope(parsed);
+      return unwrapWithGuard(parsed, guard);
     } finally {
       reqBytes.fill(0);
     }
@@ -259,10 +277,16 @@ export function openNativePersistentEngine(
   databaseFile: string,
   key: Uint8Array,
   blobDirectory: string,
-  options: NativePersistentEngineOptions = {},
+  options: NativePersistentEngineOptions,
 ): NativeEngineHost {
   if (key.byteLength !== STORE_KEY_BYTES) {
     throw new NativeEngineError("invalid", "A store key is 32 bytes.");
+  }
+  if (!options?.blobEncryption) {
+    throw new NativeEngineError(
+      "invalid",
+      "Persistent native engine requires explicit blobEncryption.",
+    );
   }
   const library = loadNativeLibrary();
   const pathBytes = UTF8_ENCODER.encode(databaseFile);

@@ -44,6 +44,10 @@ describe("@tearleads/core/native unified Rust engine", () => {
         "ctr-2",
         "root-1",
       ]);
+      // Caller order preserves "root-1" as primary container in document_projection.
+      expect(engine.listDocuments("root-1").map((d) => d.localId)).toEqual([
+        "contact-grace",
+      ]);
 
       const pauseRes = engine.setOrgSyncPause("org-1", true);
       expect(pauseRes.paused).toBe(true);
@@ -88,15 +92,55 @@ describe("@tearleads/core/native unified Rust engine", () => {
       expect(() => engine.deleteDocument("contact-grace")).toThrow(
         /pending_local_writes/,
       );
-      expect(
-        engine.deleteDocument("contact-grace", { force: true }).deleted,
-      ).toBe(true);
+      const deleted = engine.deleteDocument("contact-grace", { force: true });
+      expect(deleted.deleted).toBe(true);
+      expect(deleted.failedBlobKeys).toEqual([]);
       expect(engine.deleteContainers(["root-1"]).deletedCount).toBe(1);
     } finally {
       engine.close();
     }
 
     expect(() => engine.version()).toThrow(NativeEngineError);
+  });
+
+  test("persistent engine propagates assertWritable lock-loss errors through engine_call", () => {
+    class CustomLockLostError extends Error {
+      constructor() {
+        super("store write lock lost");
+        this.name = "CustomLockLostError";
+      }
+    }
+    const dir = mkdtempSync(join(tmpdir(), "tearleads-native-engine-guard-"));
+    const dbFile = join(dir, "vault.sqlite");
+    const blobDir = join(dir, "blobs");
+    const storeKey = new Uint8Array(32).fill(0x55);
+    const blobKey = new Uint8Array(32).fill(0x66);
+    let writable = true;
+    try {
+      mkdirSync(blobDir, { recursive: true });
+      const engine = openNativePersistentEngine(dbFile, storeKey, blobDir, {
+        assertWritable: () => {
+          if (!writable) throw new CustomLockLostError();
+        },
+        blobEncryption: { key: blobKey, namespace: "guard-test" },
+        runtimePeerSeed: "guard-seed",
+      });
+      try {
+        engine.migrateSchema();
+        writable = false;
+        expect(() =>
+          engine.saveDocument({
+            containerId: "ctr-1",
+            localId: "blocked-write",
+            text: "should fail with CustomLockLostError",
+          }),
+        ).toThrow(CustomLockLostError);
+      } finally {
+        engine.close();
+      }
+    } finally {
+      rmSync(dir, { force: true, recursive: true });
+    }
   });
 
   test("persistent engine survives reopen with encrypted SQLite and HMAC-named disk blobs", () => {

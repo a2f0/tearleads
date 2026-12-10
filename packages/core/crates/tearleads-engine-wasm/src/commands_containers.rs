@@ -126,6 +126,9 @@ pub(crate) fn cmd_list_child_containers<H: EngineHostCallbacks>(
     Ok(json!({ "containers": items }))
 }
 
+/// Local-only cascade container cleanup (recursively deletes the requested
+/// containers, all descendant child containers, and their FTS5 search entries;
+/// does not queue a server-side container delete intent).
 pub(crate) fn cmd_delete_containers<H: EngineHostCallbacks>(
     host: &H,
     params: &Value,
@@ -133,7 +136,7 @@ pub(crate) fn cmd_delete_containers<H: EngineHostCallbacks>(
     let Some(arr) = params.get("ids").and_then(Value::as_array) else {
         return Err(("invalid_params", "missing required 'ids' array".to_owned()));
     };
-    let mut ids = Vec::with_capacity(arr.len());
+    let mut seed_ids = Vec::with_capacity(arr.len());
     for raw in arr {
         let Some(id) = raw.as_str().filter(|s| !s.is_empty()) else {
             return Err((
@@ -141,18 +144,29 @@ pub(crate) fn cmd_delete_containers<H: EngineHostCallbacks>(
                 "every entry in 'ids' must be a non-empty string".to_owned(),
             ));
         };
-        ids.push(id.to_owned());
+        if !seed_ids.iter().any(|existing| existing == id) {
+            seed_ids.push(id.to_owned());
+        }
     }
-    let id_refs: Vec<&str> = ids.iter().map(String::as_str).collect();
     let mut storage = HostStoragePort::new(host);
     let existing_count = run_in_savepoint(&mut storage, "engine_delete_containers", |tx| {
+        let mut all_ids = Vec::new();
+        let mut queue = seed_ids;
         let mut present = 0_usize;
-        for id in &id_refs {
-            if get_container(tx, id)?.is_some() {
+        while let Some(id) = queue.pop() {
+            if all_ids.iter().any(|seen| seen == &id) {
+                continue;
+            }
+            if get_container(tx, &id)?.is_some() {
                 present += 1;
             }
-            let _ = delete_container_search_entry(tx, id)?;
+            for child in list_child_containers(tx, &id)? {
+                queue.push(child.id);
+            }
+            let _ = delete_container_search_entry(tx, &id)?;
+            all_ids.push(id);
         }
+        let id_refs: Vec<&str> = all_ids.iter().map(String::as_str).collect();
         delete_containers_cascade(tx, &id_refs)?;
         Ok(present)
     })

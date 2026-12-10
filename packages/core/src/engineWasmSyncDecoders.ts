@@ -2,6 +2,7 @@ import { decodeBase64, encodeBase64 } from "./engineWasmCodec";
 import {
   asArray,
   asRecord,
+  decodeStringArray,
   optStringOrNull,
   prop,
   reqBoolean,
@@ -10,13 +11,17 @@ import {
 } from "./engineWasmDecoders";
 import { assertBoundedSyncHttpBody } from "./engineWasmState";
 import type {
+  EngineWasmContainerProjectionItem,
+  EngineWasmDocumentPullResponse,
   EngineWasmHostEffect,
   EngineWasmPendingDocumentSync,
+  EngineWasmProjectionFailure,
   EngineWasmRealtimeState,
   EngineWasmSyncHttpHeader,
   EngineWasmSyncLifecycle,
   EngineWasmSyncMethods,
   EngineWasmSyncStatus,
+  EngineWasmSyncWorkflowResult,
 } from "./engineWasmSyncTypes";
 
 function optNumberOrNull(
@@ -163,6 +168,165 @@ function decodePendingSyncList(
   });
 }
 
+function decodeProjectionFailure(
+  raw: unknown,
+  label: string,
+): EngineWasmProjectionFailure {
+  const rec = asRecord(raw, label);
+  return {
+    code: reqString(rec, "code", label),
+    error: reqString(rec, "error", label),
+    status: reqNumber(rec, "status", label),
+  };
+}
+
+function decodeProjectionItem(raw: unknown): EngineWasmContainerProjectionItem {
+  const rec = asRecord(raw, "projectionItem");
+  const kind = reqString(rec, "kind", "projectionItem");
+  const containerId = reqString(rec, "containerId", "projectionItem");
+  if (kind === "failure") {
+    return {
+      containerId,
+      failure: decodeProjectionFailure(prop(rec, "failure"), "projectionItem"),
+      kind: "failure",
+    };
+  }
+  if (kind === "projection") {
+    const rawMeta = prop(rec, "metadataDocument");
+    const rawMetaFail = prop(rec, "metadataDocumentFailure");
+    return {
+      containerId,
+      kind: "projection",
+      metadataDocument:
+        rawMeta === null || rawMeta === undefined
+          ? null
+          : asRecord(rawMeta, "projectionItem.metadataDocument"),
+      metadataDocumentFailure:
+        rawMetaFail === null || rawMetaFail === undefined
+          ? null
+          : decodeProjectionFailure(
+              rawMetaFail,
+              "projectionItem.metadataDocumentFailure",
+            ),
+      projection: asRecord(prop(rec, "projection"), "projectionItem"),
+    };
+  }
+  throw new Error(`Invalid engine-wasm projectionItem kind: ${kind}`);
+}
+
+function decodePullResponse(raw: unknown): EngineWasmDocumentPullResponse {
+  const rec = asRecord(raw, "documentPullPage.response");
+  const page = asRecord(prop(rec, "pullPage"), "documentPullPage.pullPage");
+  return {
+    acceptedOutgoingUpdateIds: decodeStringArray(
+      rec,
+      "acceptedOutgoingUpdateIds",
+      "documentPullPage",
+    ),
+    commitLsn: optStringOrNull(rec, "commitLsn", "documentPullPage"),
+    commitLsnTracked: reqBoolean(rec, "commitLsnTracked", "documentPullPage"),
+    contentKeyBundles: asArray(
+      prop(rec, "contentKeyBundles"),
+      "documentPullPage.contentKeyBundles",
+    ),
+    documentId: reqString(rec, "documentId", "documentPullPage"),
+    pullPage: {
+      hasMore: reqBoolean(page, "hasMore", "pullPage"),
+      nextCursor: optStringOrNull(page, "nextCursor", "pullPage"),
+      throughUpdateCount: reqNumber(page, "throughUpdateCount", "pullPage"),
+      throughUpdateId: optStringOrNull(page, "throughUpdateId", "pullPage"),
+    },
+    updates: asArray(prop(rec, "updates"), "documentPullPage.updates").map(
+      (u) => asRecord(u, "documentPullPage.update"),
+    ),
+  };
+}
+
+function decodeWorkflowResult(raw: unknown): EngineWasmSyncWorkflowResult {
+  const rec = asRecord(raw, "lastWorkflowResult");
+  const kind = reqString(rec, "kind", "lastWorkflowResult");
+  const requestId = reqNumber(rec, "requestId", "lastWorkflowResult");
+  const ok = reqBoolean(rec, "ok", "lastWorkflowResult");
+  switch (kind) {
+    case "documentPullPage":
+      return ok
+        ? {
+            kind,
+            ok: true,
+            requestId,
+            response: decodePullResponse(prop(rec, "response")),
+          }
+        : {
+            error: reqString(rec, "error", "documentPullPage"),
+            kind,
+            ok: false,
+            requestId,
+          };
+    case "purgeProofFetch": {
+      const documentId = reqString(rec, "documentId", "purgeProofFetch");
+      return ok
+        ? {
+            documentId,
+            kind,
+            ok: true,
+            proof: asRecord(prop(rec, "proof"), "purgeProofFetch.proof"),
+            requestId,
+          }
+        : {
+            documentId,
+            error: reqString(rec, "error", "purgeProofFetch"),
+            kind,
+            ok: false,
+            requestId,
+          };
+    }
+    case "containerProjectionsQuery":
+      return ok
+        ? {
+            kind,
+            ok: true,
+            requestId,
+            results: asArray(
+              prop(rec, "results"),
+              "containerProjectionsQuery.results",
+            ).map(decodeProjectionItem),
+          }
+        : {
+            error: reqString(rec, "error", "containerProjectionsQuery"),
+            kind,
+            ok: false,
+            requestId,
+          };
+    case "documentAttachmentsList": {
+      const documentId = reqString(
+        rec,
+        "documentId",
+        "documentAttachmentsList",
+      );
+      return ok
+        ? {
+            attachments: asArray(
+              prop(rec, "attachments"),
+              "documentAttachmentsList.attachments",
+            ).map((a) => asRecord(a, "documentAttachmentsList.attachment")),
+            documentId,
+            kind,
+            ok: true,
+            requestId,
+          }
+        : {
+            documentId,
+            error: reqString(rec, "error", "documentAttachmentsList"),
+            kind,
+            ok: false,
+            requestId,
+          };
+    }
+    default:
+      throw new Error(`Unknown engine-wasm workflow result kind: ${kind}`);
+  }
+}
+
 function decodeSyncStatus(obj: Record<string, unknown>): EngineWasmSyncStatus {
   const rawWorkflow = prop(obj, "lastWorkflowResult");
   return {
@@ -173,7 +337,7 @@ function decodeSyncStatus(obj: Record<string, unknown>): EngineWasmSyncStatus {
     lastWorkflowResult:
       rawWorkflow === null || rawWorkflow === undefined
         ? null
-        : asRecord(rawWorkflow, "syncStatus.lastWorkflowResult"),
+        : decodeWorkflowResult(rawWorkflow),
     lifecycle: decodeLifecycle(reqString(obj, "lifecycle", "syncStatus")),
     pendingAttachmentSyncs: decodePendingSyncList(
       prop(obj, "pendingAttachmentSyncs"),

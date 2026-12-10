@@ -4,7 +4,13 @@ import type {
   EngineDocumentHistoryItem,
   EngineLocalIntentSummary,
   EngineLocalSyncNoticeSummary,
+  EngineOrgContainerGrantSummary,
+  EngineOrgDataUsageSummary,
+  EngineOrgDirectoryUserSummary,
+  EngineOrgGroupMemberSummary,
+  EngineOrgGroupSummary,
   EngineOrgReadModelResult,
+  EngineOrgStateSummary,
   EngineOrgSyncPausesResult,
   EngineSecurityIncidentSummary,
 } from "./engineCommandTypes";
@@ -62,6 +68,156 @@ export function decodeContacts(
   });
 }
 
+function optNumberOrNull(
+  obj: Record<string, unknown>,
+  key: string,
+  label: string,
+): number | null {
+  const value = prop(obj, key);
+  if (value === null || value === undefined) return null;
+  if (typeof value !== "number" || !Number.isFinite(value)) {
+    throw new Error(`Invalid engine ${label}: '${key}' must be number or null`);
+  }
+  return value;
+}
+
+function decodeOrgState(raw: unknown): EngineOrgStateSummary {
+  const s = asRecord(raw, "orgState");
+  return {
+    cursor: optStringOrNull(s, "cursor", "orgState"),
+    memberGroupId: optStringOrNull(s, "memberGroupId", "orgState"),
+    memberGroupStateHash: optStringOrNull(
+      s,
+      "memberGroupStateHash",
+      "orgState",
+    ),
+    organizationId: reqString(s, "organizationId", "orgState"),
+    organizationKeyEpoch: optNumberOrNull(
+      s,
+      "organizationKeyEpoch",
+      "orgState",
+    ),
+    organizationKeyFingerprint: optStringOrNull(
+      s,
+      "organizationKeyFingerprint",
+      "orgState",
+    ),
+    organizationMemberCount: optNumberOrNull(
+      s,
+      "organizationMemberCount",
+      "orgState",
+    ),
+    organizationStateHash: optStringOrNull(
+      s,
+      "organizationStateHash",
+      "orgState",
+    ),
+    organizationStateVersion: optNumberOrNull(
+      s,
+      "organizationStateVersion",
+      "orgState",
+    ),
+    profileDocumentId: optStringOrNull(s, "profileDocumentId", "orgState"),
+    updatedAt: reqString(s, "updatedAt", "orgState"),
+  };
+}
+
+function decodeOrgDirectoryUser(raw: unknown): EngineOrgDirectoryUserSummary {
+  const u = asRecord(raw, "orgDirectoryUser");
+  return {
+    encapsulationKeyFingerprint: optStringOrNull(
+      u,
+      "encapsulationKeyFingerprint",
+      "orgDirectoryUser",
+    ),
+    isPersonalOrganizationOwner: reqBoolean(
+      u,
+      "isPersonalOrganizationOwner",
+      "orgDirectoryUser",
+    ),
+    joinedAt: optStringOrNull(u, "joinedAt", "orgDirectoryUser"),
+    profileDocumentId: optStringOrNull(
+      u,
+      "profileDocumentId",
+      "orgDirectoryUser",
+    ),
+    signingKeyFingerprint: optStringOrNull(
+      u,
+      "signingKeyFingerprint",
+      "orgDirectoryUser",
+    ),
+    sortOrder: reqNumber(u, "sortOrder", "orgDirectoryUser"),
+    status: reqString(u, "status", "orgDirectoryUser"),
+    twoFactorRequired: reqBoolean(u, "twoFactorRequired", "orgDirectoryUser"),
+    updatedAt: reqString(u, "updatedAt", "orgDirectoryUser"),
+    userId: reqString(u, "userId", "orgDirectoryUser"),
+  };
+}
+
+function decodeOrgGroup(raw: unknown): EngineOrgGroupSummary {
+  const g = asRecord(raw, "orgGroup");
+  return {
+    groupId: reqString(g, "groupId", "orgGroup"),
+    isBuiltin: reqBoolean(g, "isBuiltin", "orgGroup"),
+    keyEpoch: optNumberOrNull(g, "keyEpoch", "orgGroup"),
+    memberCount: optNumberOrNull(g, "memberCount", "orgGroup"),
+    membersStateHash: optStringOrNull(g, "membersStateHash", "orgGroup"),
+    name: reqString(g, "name", "orgGroup"),
+    sortOrder: reqNumber(g, "sortOrder", "orgGroup"),
+    stateHash: optStringOrNull(g, "stateHash", "orgGroup"),
+    stateVersion: optNumberOrNull(g, "stateVersion", "orgGroup"),
+  };
+}
+
+function decodeOrgGroupMember(raw: unknown): EngineOrgGroupMemberSummary {
+  const m = asRecord(raw, "orgGroupMember");
+  return {
+    groupId: reqString(m, "groupId", "orgGroupMember"),
+    role: reqString(m, "role", "orgGroupMember"),
+    sortOrder: reqNumber(m, "sortOrder", "orgGroupMember"),
+    stateHash: optStringOrNull(m, "stateHash", "orgGroupMember"),
+    userId: reqString(m, "userId", "orgGroupMember"),
+  };
+}
+
+function decodeOrgGrant(raw: unknown): EngineOrgContainerGrantSummary {
+  const g = asRecord(raw, "orgGrant");
+  return {
+    accessLevel: reqString(g, "accessLevel", "orgGrant"),
+    containerId: reqString(g, "containerId", "orgGrant"),
+    depth: reqNumber(g, "depth", "orgGrant"),
+    isBuiltin: reqBoolean(g, "isBuiltin", "orgGrant"),
+    parentId: optStringOrNull(g, "parentId", "orgGrant"),
+    signingKeyFingerprint: optStringOrNull(
+      g,
+      "signingKeyFingerprint",
+      "orgGrant",
+    ),
+    subjectId: reqString(g, "subjectId", "orgGrant"),
+    subjectType: reqString(g, "subjectType", "orgGrant"),
+    updatedAt: reqString(g, "updatedAt", "orgGrant"),
+  };
+}
+
+function decodeOrgDataUsage(raw: unknown): EngineOrgDataUsageSummary {
+  const u = asRecord(raw, "orgDataUsage");
+  return {
+    blobByteLength: reqNumber(u, "blobByteLength", "orgDataUsage"),
+    blobCount: reqNumber(u, "blobCount", "orgDataUsage"),
+    categoryBreakdownJson: reqString(
+      u,
+      "categoryBreakdownJson",
+      "orgDataUsage",
+    ),
+    documentByteLength: reqNumber(u, "documentByteLength", "orgDataUsage"),
+    documentCount: reqNumber(u, "documentCount", "orgDataUsage"),
+    documentUpdateCount: reqNumber(u, "documentUpdateCount", "orgDataUsage"),
+    projectionVersion: reqNumber(u, "projectionVersion", "orgDataUsage"),
+    refreshedAt: reqString(u, "refreshedAt", "orgDataUsage"),
+    totalByteLength: reqNumber(u, "totalByteLength", "orgDataUsage"),
+  };
+}
+
 export function decodeOrgReadModel(
   res: Record<string, unknown>,
 ): EngineOrgReadModelResult {
@@ -72,27 +228,27 @@ export function decodeOrgReadModel(
     dataUsage:
       rawUsage === null || rawUsage === undefined
         ? null
-        : asRecord(rawUsage, "getOrgReadModel.dataUsage"),
+        : decodeOrgDataUsage(rawUsage),
     directoryUsers: asArray(
       prop(res, "directoryUsers"),
       "getOrgReadModel.directoryUsers",
-    ).map((e) => asRecord(e, "directoryUser")),
-    grants: asArray(prop(res, "grants"), "getOrgReadModel.grants").map((e) =>
-      asRecord(e, "grant"),
+    ).map(decodeOrgDirectoryUser),
+    grants: asArray(prop(res, "grants"), "getOrgReadModel.grants").map(
+      decodeOrgGrant,
     ),
     groupMembers: asArray(
       prop(res, "groupMembers"),
       "getOrgReadModel.groupMembers",
-    ).map((e) => asRecord(e, "groupMember")),
-    groups: asArray(prop(res, "groups"), "getOrgReadModel.groups").map((e) =>
-      asRecord(e, "group"),
+    ).map(decodeOrgGroupMember),
+    groups: asArray(prop(res, "groups"), "getOrgReadModel.groups").map(
+      decodeOrgGroup,
     ),
     organizationId: reqString(res, "organizationId", "getOrgReadModel"),
     paused: reqBoolean(res, "paused", "getOrgReadModel"),
     state:
       rawState === null || rawState === undefined
         ? null
-        : asRecord(rawState, "getOrgReadModel.state"),
+        : decodeOrgState(rawState),
   };
 }
 

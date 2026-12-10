@@ -124,17 +124,14 @@ function createDocumentMethods(
       });
       return {
         deleted: reqBoolean(res, "deleted", "deleteDocument"),
+        failedBlobKeys: decodeStringArray(
+          res,
+          "failedBlobKeys",
+          "deleteDocument",
+        ),
         localId: reqString(res, "localId", "deleteDocument"),
         purgedBlobCount: reqNumber(res, "purgedBlobCount", "deleteDocument"),
       };
-    },
-    listContacts(containerId?: string) {
-      return decodeContacts(
-        callJson(
-          "listContacts",
-          containerId !== undefined ? { containerId } : {},
-        ),
-      );
     },
     listDocumentContainerLinks(localId: string) {
       return decodeStringArray(
@@ -145,7 +142,7 @@ function createDocumentMethods(
     },
     listDocumentHistory(
       localId: string,
-      options?: { readonly includePayloads?: boolean },
+      options?: { readonly includePayloads?: boolean; readonly limit?: number },
     ) {
       return decodeHistoryItems(
         callJson("listDocumentHistory", {
@@ -153,15 +150,8 @@ function createDocumentMethods(
           ...(options?.includePayloads !== undefined
             ? { includePayloads: options.includePayloads }
             : {}),
+          ...(options?.limit !== undefined ? { limit: options.limit } : {}),
         }),
-      );
-    },
-    listDocuments(containerId: string) {
-      return decodeDocuments(callJson("listDocuments", { containerId }));
-    },
-    queryCalendar(startDate: string, endDate: string) {
-      return decodeCalendarItems(
-        callJson("queryCalendar", { endDate, startDate }),
       );
     },
     readDocument(localId: string) {
@@ -175,16 +165,6 @@ function createDocumentMethods(
         }),
       );
     },
-    searchDocuments(query: string, limit?: number) {
-      return decodeStringArray(
-        callJson("searchDocuments", {
-          query,
-          ...(limit !== undefined ? { limit } : {}),
-        }),
-        "localIds",
-        "searchDocuments",
-      );
-    },
     setDocumentContainerLinks(
       localId: string,
       containerIds: ReadonlyArray<string>,
@@ -196,6 +176,37 @@ function createDocumentMethods(
         }),
         "containerIds",
         "setDocumentContainerLinks",
+      );
+    },
+  };
+}
+
+function createProjectionQueryMethods(callJson: EngineCallJson) {
+  return {
+    listContacts(containerId?: string, limit?: number) {
+      return decodeContacts(
+        callJson("listContacts", {
+          ...(containerId !== undefined ? { containerId } : {}),
+          ...(limit !== undefined ? { limit } : {}),
+        }),
+      );
+    },
+    listDocuments(containerId: string) {
+      return decodeDocuments(callJson("listDocuments", { containerId }));
+    },
+    queryCalendar(startDate: string, endDate: string) {
+      return decodeCalendarItems(
+        callJson("queryCalendar", { endDate, startDate }),
+      );
+    },
+    searchDocuments(query: string, limit?: number) {
+      return decodeStringArray(
+        callJson("searchDocuments", {
+          query,
+          ...(limit !== undefined ? { limit } : {}),
+        }),
+        "localIds",
+        "searchDocuments",
       );
     },
   };
@@ -320,5 +331,6 @@ export function createEngineDomainMethods(
     ...createContainerMethods(callJson),
     ...createDocumentMethods(callJson, runtimePeerSeed),
     ...createOrgAndRuntimeMethods(callJson),
+    ...createProjectionQueryMethods(callJson),
   };
 }

@@ -92,6 +92,97 @@ export interface EngineWasmPullDocumentPageInput {
   readonly pullCursor?: string;
 }
 
+export interface EngineWasmPullPageSummary {
+  readonly hasMore: boolean;
+  readonly nextCursor: string | null;
+  readonly throughUpdateCount: number;
+  readonly throughUpdateId: string | null;
+}
+
+export interface EngineWasmDocumentPullResponse {
+  readonly documentId: string;
+  readonly acceptedOutgoingUpdateIds: ReadonlyArray<string>;
+  readonly commitLsn: string | null;
+  readonly commitLsnTracked: boolean;
+  readonly contentKeyBundles: ReadonlyArray<unknown>;
+  readonly pullPage: EngineWasmPullPageSummary;
+  readonly updates: ReadonlyArray<Readonly<Record<string, unknown>>>;
+}
+
+export interface EngineWasmProjectionFailure {
+  readonly status: number;
+  readonly code: string;
+  readonly error: string;
+}
+
+export type EngineWasmContainerProjectionItem =
+  | {
+      readonly kind: "projection";
+      readonly containerId: string;
+      readonly projection: Readonly<Record<string, unknown>>;
+      readonly metadataDocument: Readonly<Record<string, unknown>> | null;
+      readonly metadataDocumentFailure: EngineWasmProjectionFailure | null;
+    }
+  | {
+      readonly kind: "failure";
+      readonly containerId: string;
+      readonly failure: EngineWasmProjectionFailure;
+    };
+
+export type EngineWasmSyncWorkflowResult =
+  | {
+      readonly kind: "documentPullPage";
+      readonly requestId: number;
+      readonly ok: true;
+      readonly response: EngineWasmDocumentPullResponse;
+    }
+  | {
+      readonly kind: "documentPullPage";
+      readonly requestId: number;
+      readonly ok: false;
+      readonly error: string;
+    }
+  | {
+      readonly kind: "purgeProofFetch";
+      readonly requestId: number;
+      readonly ok: true;
+      readonly documentId: string;
+      readonly proof: Readonly<Record<string, unknown>>;
+    }
+  | {
+      readonly kind: "purgeProofFetch";
+      readonly requestId: number;
+      readonly ok: false;
+      readonly documentId: string;
+      readonly error: string;
+    }
+  | {
+      readonly kind: "containerProjectionsQuery";
+      readonly requestId: number;
+      readonly ok: true;
+      readonly results: ReadonlyArray<EngineWasmContainerProjectionItem>;
+    }
+  | {
+      readonly kind: "containerProjectionsQuery";
+      readonly requestId: number;
+      readonly ok: false;
+      readonly error: string;
+    }
+  | {
+      readonly kind: "documentAttachmentsList";
+      readonly requestId: number;
+      readonly ok: true;
+      readonly documentId: string;
+      readonly attachments: ReadonlyArray<Readonly<Record<string, unknown>>>;
+    }
+  | {
+      readonly kind: "documentAttachmentsList";
+      readonly requestId: number;
+      readonly ok: false;
+      readonly documentId: string;
+      readonly error: string;
+    };
+
 export interface EngineWasmSyncStatus {
   readonly lifecycle: EngineWasmSyncLifecycle;
   readonly authenticated: boolean;
@@ -101,7 +192,7 @@ export interface EngineWasmSyncStatus {
   readonly primaryAttention: string | null;
   readonly pendingDocumentSyncs: ReadonlyArray<EngineWasmPendingDocumentSync>;
   readonly pendingAttachmentSyncs: ReadonlyArray<EngineWasmPendingDocumentSync>;
-  readonly lastWorkflowResult: Readonly<Record<string, unknown>> | null;
+  readonly lastWorkflowResult: EngineWasmSyncWorkflowResult | null;
   readonly effects: ReadonlyArray<EngineWasmHostEffect>;
 }
 

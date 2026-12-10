@@ -38,7 +38,13 @@ export type {
   EngineDomainMethods,
   EngineLocalIntentSummary,
   EngineLocalSyncNoticeSummary,
+  EngineOrgContainerGrantSummary,
+  EngineOrgDataUsageSummary,
+  EngineOrgDirectoryUserSummary,
+  EngineOrgGroupMemberSummary,
+  EngineOrgGroupSummary,
   EngineOrgReadModelResult,
+  EngineOrgStateSummary,
   EngineOrgSyncPausesResult,
   EngineSecurityIncidentSummary,
   EngineWasmHost,
@@ -58,9 +64,13 @@ export {
   transitionEngineWasmHostState,
 } from "./engineWasmState";
 export type {
+  EngineWasmContainerProjectionItem,
+  EngineWasmDocumentPullResponse,
   EngineWasmHostEffect,
   EngineWasmPendingDocumentSync,
+  EngineWasmProjectionFailure,
   EngineWasmPullDocumentPageInput,
+  EngineWasmPullPageSummary,
   EngineWasmRealtimeState,
   EngineWasmSyncConfig,
   EngineWasmSyncHttpHeader,
@@ -69,6 +79,7 @@ export type {
   EngineWasmSyncLoginWsTicket,
   EngineWasmSyncSessionInput,
   EngineWasmSyncStatus,
+  EngineWasmSyncWorkflowResult,
 } from "./engineWasmSyncTypes";
 export type {
   CreateEngineWasmHostOptions,

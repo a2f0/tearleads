@@ -21,29 +21,32 @@ use crate::commands::{opt_str, req_str};
 use crate::host_bridge::{EngineHostCallbacks, HostStoragePort, format_epoch_ms_iso};
 use crate::session_state::WasmEngineState;
 
+fn opt_bool(params: &Value, field: &str) -> Result<bool, (&'static str, String)> {
+    match params.get(field) {
+        None | Some(Value::Null) => Ok(false),
+        Some(raw) => raw.as_bool().ok_or_else(|| {
+            (
+                "invalid_params",
+                format!("optional field '{field}' must be a boolean"),
+            )
+        }),
+    }
+}
+
+/// Local-only document purge (removes local SQLite document/projection rows and
+/// optionally unreferenced blobs; does not queue a server-side delete mutation).
 pub(crate) fn cmd_delete_document<H: EngineHostCallbacks>(
     host: &H,
-    state: &WasmEngineState,
+    state: &mut WasmEngineState,
     params: &Value,
 ) -> Result<Value, (&'static str, String)> {
     let local_id = req_str(params, "localId")?;
-    let purge_blobs = match params.get("purgeBlobs") {
-        None | Some(Value::Null) => false,
-        Some(raw) => raw.as_bool().ok_or_else(|| {
-            (
-                "invalid_params",
-                "optional field 'purgeBlobs' must be a boolean".to_owned(),
-            )
-        })?,
-    };
-    let force = match params.get("force") {
-        None | Some(Value::Null) => false,
-        Some(raw) => raw.as_bool().ok_or_else(|| {
-            (
-                "invalid_params",
-                "optional field 'force' must be a boolean".to_owned(),
-            )
-        })?,
+    let purge_blobs = opt_bool(params, "purgeBlobs")?;
+    let force = opt_bool(params, "force")?;
+    let mut blob_store = if purge_blobs {
+        Some(state.open_encrypted_blob_store(host, params)?)
+    } else {
+        None
     };
     let mut storage = HostStoragePort::new(host);
     if !force {
@@ -69,27 +72,41 @@ pub(crate) fn cmd_delete_document<H: EngineHostCallbacks>(
         Vec::new()
     };
 
-    let (deleted, unreferenced_keys) = run_in_savepoint(&mut storage, "engine_delete_doc", |tx| {
-        delete_document_projections(tx, local_id)?;
-        let existed = delete_document_local_records(tx, "documents", local_id)?;
-        let mut reclaimable = Vec::new();
-        for key in &candidate_keys {
-            if list_attachment_projections_by_storage_key(tx, key)?.is_empty() {
-                reclaimable.push(key.clone());
+    let (deleted, server_doc_id, unreferenced_keys) =
+        run_in_savepoint(&mut storage, "engine_delete_doc", |tx| {
+            let server_id =
+                get_document(tx, "documents", local_id)?.and_then(|doc| doc.document_id);
+            delete_document_projections(tx, local_id)?;
+            let existed = delete_document_local_records(tx, "documents", local_id)?;
+            let mut reclaimable = Vec::new();
+            for key in &candidate_keys {
+                if list_attachment_projections_by_storage_key(tx, key)?.is_empty() {
+                    reclaimable.push(key.clone());
+                }
             }
-        }
-        Ok((existed, reclaimable))
-    })
-    .map_err(|e| ("repo_error", e.to_string()))?;
+            Ok((existed, server_id, reclaimable))
+        })
+        .map_err(|e| ("repo_error", e.to_string()))?;
+
+    if let Some(ref mut sync) = state.sync {
+        let matches_doc = |(lid, did): &(String, String)| {
+            lid == local_id || server_doc_id.as_deref().is_some_and(|sid| did == sid)
+        };
+        sync.pending_document_syncs
+            .retain(|item| !matches_doc(item));
+        sync.pending_attachment_syncs
+            .retain(|item| !matches_doc(item));
+    }
 
     let mut purged_blob_count = 0_u64;
-    if purge_blobs && !unreferenced_keys.is_empty() {
-        let mut blobs = state.open_encrypted_blob_store(host, params)?;
+    let mut failed_blob_keys = Vec::new();
+    if let Some(ref mut blobs) = blob_store {
         for key in &unreferenced_keys {
-            blobs
-                .delete_blob(key)
-                .map_err(|e| ("blob_error", e.to_string()))?;
-            purged_blob_count = purged_blob_count.saturating_add(1);
+            if blobs.delete_blob(key).is_ok() {
+                purged_blob_count = purged_blob_count.saturating_add(1);
+            } else {
+                failed_blob_keys.push(key.clone());
+            }
         }
     }
 
@@ -97,9 +114,13 @@ pub(crate) fn cmd_delete_document<H: EngineHostCallbacks>(
         "localId": local_id,
         "deleted": deleted,
         "purgedBlobCount": purged_blob_count,
+        "failedBlobKeys": failed_blob_keys,
     }))
 }
 
+/// Local-only projection container-link update preserving caller order (first
+/// container ID becomes the primary `document_projection.container_id`; does
+/// not queue a server link-set mutation intent).
 pub(crate) fn cmd_set_document_container_links<H: EngineHostCallbacks>(
     host: &H,
     params: &Value,
@@ -139,8 +160,6 @@ pub(crate) fn cmd_set_document_container_links<H: EngineHostCallbacks>(
             format!("cannot relink terminally purged document '{local_id}'"),
         ));
     }
-    container_ids.sort();
-    container_ids.dedup();
     let refs: Vec<&str> = container_ids.iter().map(String::as_str).collect();
     let primary = refs.first().copied();
     run_in_savepoint(&mut storage, "engine_relink_doc", |tx| {
@@ -180,11 +199,15 @@ pub(crate) fn cmd_list_document_history<H: EngineHostCallbacks>(
             )
         })?,
     };
+    let limit = usize::try_from(params.get("limit").and_then(Value::as_u64).unwrap_or(500))
+        .unwrap_or(500)
+        .clamp(1, 5000);
     let mut storage = HostStoragePort::new(host);
     let updates = list_history_tail_updates(&mut storage, "documents", local_id)
         .map_err(|e| ("repo_error", e.to_string()))?;
     let items: Vec<Value> = updates
         .into_iter()
+        .take(limit)
         .map(|u| {
             let (status, origin, update_id, rekey_count) = match u.state {
                 HistoryUpdateState::QueuedLocal {
@@ -224,8 +247,11 @@ pub(crate) fn cmd_list_contacts<H: EngineHostCallbacks>(
     params: &Value,
 ) -> Result<Value, (&'static str, String)> {
     let container_id = opt_str(params, "containerId")?;
+    let limit = usize::try_from(params.get("limit").and_then(Value::as_u64).unwrap_or(500))
+        .unwrap_or(500)
+        .clamp(1, 5000);
     let mut storage = HostStoragePort::new(host);
-    let contacts = list_contact_projections(&mut storage, container_id)
+    let contacts = list_contact_projections(&mut storage, container_id, limit)
         .map_err(|e| ("repo_error", e.to_string()))?;
     let items: Vec<Value> = contacts
         .into_iter()

@@ -21,6 +21,7 @@ export interface EngineDeleteDocumentResult {
   readonly localId: string;
   readonly deleted: boolean;
   readonly purgedBlobCount: number;
+  readonly failedBlobKeys: ReadonlyArray<string>;
 }
 
 export interface EngineDocumentHistoryItem {
@@ -60,16 +61,87 @@ export interface EngineOrgSyncPausesResult {
   readonly resumeResets: Readonly<Record<string, string>>;
 }
 
+export interface EngineOrgStateSummary {
+  readonly organizationId: string;
+  readonly cursor: string | null;
+  readonly profileDocumentId: string | null;
+  readonly memberGroupId: string | null;
+  readonly memberGroupStateHash: string | null;
+  readonly organizationStateHash: string | null;
+  readonly organizationStateVersion: number | null;
+  readonly organizationKeyEpoch: number | null;
+  readonly organizationKeyFingerprint: string | null;
+  readonly organizationMemberCount: number | null;
+  readonly updatedAt: string;
+}
+
+export interface EngineOrgDirectoryUserSummary {
+  readonly userId: string;
+  readonly sortOrder: number;
+  readonly signingKeyFingerprint: string | null;
+  readonly encapsulationKeyFingerprint: string | null;
+  readonly isPersonalOrganizationOwner: boolean;
+  readonly status: string;
+  readonly profileDocumentId: string | null;
+  readonly joinedAt: string | null;
+  readonly updatedAt: string;
+  readonly twoFactorRequired: boolean;
+}
+
+export interface EngineOrgGroupSummary {
+  readonly groupId: string;
+  readonly sortOrder: number;
+  readonly name: string;
+  readonly isBuiltin: boolean;
+  readonly stateHash: string | null;
+  readonly stateVersion: number | null;
+  readonly keyEpoch: number | null;
+  readonly memberCount: number | null;
+  readonly membersStateHash: string | null;
+}
+
+export interface EngineOrgGroupMemberSummary {
+  readonly groupId: string;
+  readonly userId: string;
+  readonly sortOrder: number;
+  readonly stateHash: string | null;
+  readonly role: string;
+}
+
+export interface EngineOrgContainerGrantSummary {
+  readonly containerId: string;
+  readonly subjectType: string;
+  readonly subjectId: string;
+  readonly signingKeyFingerprint: string | null;
+  readonly accessLevel: string;
+  readonly depth: number;
+  readonly isBuiltin: boolean;
+  readonly parentId: string | null;
+  readonly updatedAt: string;
+}
+
+export interface EngineOrgDataUsageSummary {
+  readonly projectionVersion: number;
+  readonly blobCount: number;
+  readonly blobByteLength: number;
+  readonly documentByteLength: number;
+  readonly documentCount: number;
+  readonly documentUpdateCount: number;
+  readonly totalByteLength: number;
+  readonly categoryBreakdownJson: string;
+  readonly refreshedAt: string;
+}
+
 export interface EngineOrgReadModelResult {
   readonly organizationId: string;
   readonly paused: boolean;
   readonly appliedCursor: string | null;
-  readonly state: Readonly<Record<string, unknown>> | null;
-  readonly directoryUsers: ReadonlyArray<Readonly<Record<string, unknown>>>;
-  readonly groups: ReadonlyArray<Readonly<Record<string, unknown>>>;
-  readonly groupMembers: ReadonlyArray<Readonly<Record<string, unknown>>>;
-  readonly grants: ReadonlyArray<Readonly<Record<string, unknown>>>;
-  readonly dataUsage: Readonly<Record<string, unknown>> | null;
+  readonly state: EngineOrgStateSummary | null;
+  readonly directoryUsers: ReadonlyArray<EngineOrgDirectoryUserSummary>;
+  readonly groups: ReadonlyArray<EngineOrgGroupSummary>;
+  readonly groupMembers: ReadonlyArray<EngineOrgGroupMemberSummary>;
+  readonly grants: ReadonlyArray<EngineOrgContainerGrantSummary>;
+  readonly dataUsage: EngineOrgDataUsageSummary | null;
 }
 
 export interface EngineLocalIntentSummary {
@@ -136,6 +208,7 @@ export interface EngineDomainMethods {
   listChildContainers(
     parentId: string,
   ): ReadonlyArray<EngineWasmContainerSummary>;
+  /** Local-only recursive container cleanup (does not queue server deletes). */
   deleteContainers(ids: ReadonlyArray<string>): {
     readonly deletedCount: number;
   };
@@ -149,10 +222,12 @@ export interface EngineDomainMethods {
     params: EngineWasmSaveDocumentInput,
   ): EngineWasmSaveDocumentResult;
   readDocument(localId: string): EngineWasmReadDocumentResult;
+  /** Local-only document purge (refuses unsynced local writes unless `force: true`; does not queue a server delete). */
   deleteDocument(
     localId: string,
     options?: { readonly force?: boolean; readonly purgeBlobs?: boolean },
   ): EngineDeleteDocumentResult;
+  /** Local-only container-link update preserving caller order (first ID becomes primary container; does not queue a server mutation). */
   setDocumentContainerLinks(
     localId: string,
     containerIds: ReadonlyArray<string>,
@@ -160,7 +235,10 @@ export interface EngineDomainMethods {
   listDocumentContainerLinks(localId: string): ReadonlyArray<string>;
   listDocumentHistory(
     localId: string,
-    options?: { readonly includePayloads?: boolean },
+    options?: {
+      readonly includePayloads?: boolean;
+      readonly limit?: number;
+    },
   ): ReadonlyArray<EngineDocumentHistoryItem>;
   listDocuments(containerId: string): ReadonlyArray<EngineWasmDocumentSummary>;
   searchDocuments(query: string, limit?: number): ReadonlyArray<string>;
@@ -168,7 +246,10 @@ export interface EngineDomainMethods {
     startDate: string,
     endDate: string,
   ): ReadonlyArray<EngineWasmCalendarItem>;
-  listContacts(containerId?: string): ReadonlyArray<EngineContactSummary>;
+  listContacts(
+    containerId?: string,
+    limit?: number,
+  ): ReadonlyArray<EngineContactSummary>;
   getOrgReadModel(
     organizationId: string,
     requesterUserId?: string,

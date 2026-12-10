@@ -304,15 +304,17 @@ pub fn get_contact_projection<S: StoragePort + ?Sized>(
     }))
 }
 
-/// Lists all `contact_projection` rows (optionally filtered by `container_id`),
-/// ordered by `first_name ASC, last_name ASC, local_id ASC`.
+/// Lists `contact_projection` rows (optionally filtered by `container_id`),
+/// bounded by `limit` and ordered by `first_name ASC, last_name ASC, local_id ASC`.
 ///
 /// # Errors
 /// Returns [`RepoError::Storage`] or [`RepoError::CorruptRow`].
 pub fn list_contact_projections<S: StoragePort + ?Sized>(
     storage: &mut S,
     container_id: Option<&str>,
+    limit: usize,
 ) -> Result<Vec<ContactProjectionRecord>, RepoError> {
+    let limit_i64 = i64::try_from(limit).unwrap_or(i64::MAX);
     let res = if let Some(cid) = container_id {
         exec_sql(
             storage,
@@ -320,8 +322,9 @@ pub fn list_contact_projections<S: StoragePort + ?Sized>(
                       nickname, birthday, user_id, encapsulation_public_key, is_self, updated_at
                FROM "contact_projection"
                WHERE container_id = ?1
-               ORDER BY first_name ASC, last_name ASC, local_id ASC"#,
-            vec![SqlValue::Text(cid.to_owned())],
+               ORDER BY first_name ASC, last_name ASC, local_id ASC
+               LIMIT ?2"#,
+            vec![SqlValue::Text(cid.to_owned()), SqlValue::Integer(limit_i64)],
         )?
     } else {
         exec_sql(
@@ -329,8 +332,9 @@ pub fn list_contact_projections<S: StoragePort + ?Sized>(
             r#"SELECT local_id, document_id, container_id, first_name, last_name,
                       nickname, birthday, user_id, encapsulation_public_key, is_self, updated_at
                FROM "contact_projection"
-               ORDER BY first_name ASC, last_name ASC, local_id ASC"#,
-            Vec::new(),
+               ORDER BY first_name ASC, last_name ASC, local_id ASC
+               LIMIT ?1"#,
+            vec![SqlValue::Integer(limit_i64)],
         )?
     };
     res.rows

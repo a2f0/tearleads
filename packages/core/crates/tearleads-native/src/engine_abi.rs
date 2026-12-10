@@ -392,15 +392,18 @@ pub unsafe extern "C" fn tearleads_native_engine_call(
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn tearleads_native_engine_close(handle: u64) -> i32 {
-    let Ok(mut guard) = table().lock() else {
-        return STATUS_ERROR;
-    };
-    let Some(arc) = guard.remove(handle) else {
-        return STATUS_ERROR;
-    };
-    drop(guard);
-    if let Ok(mut inst) = arc.lock() {
-        inst.state.clear();
-    }
-    STATUS_OK
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let Ok(mut guard) = table().lock() else {
+            return STATUS_ERROR;
+        };
+        let Some(arc) = guard.remove(handle) else {
+            return STATUS_ERROR;
+        };
+        drop(guard);
+        if let Ok(mut inst) = arc.lock() {
+            inst.state.clear();
+        }
+        STATUS_OK
+    }))
+    .unwrap_or(STATUS_ERROR)
 }

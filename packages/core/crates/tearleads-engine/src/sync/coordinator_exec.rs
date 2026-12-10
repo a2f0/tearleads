@@ -471,7 +471,7 @@ impl SyncEngine {
         }
         match get_container(storage, container_id)? {
             Some(c) => Ok(self.is_organization_sync_blocked(&c.organization_id)),
-            None => Ok(true),
+            None => Ok(true), // Fail closed when org unknown.
         }
     }
 
@@ -488,7 +488,7 @@ impl SyncEngine {
         }
         let links = list_document_container_links(storage, document_id)?;
         if links.is_empty() {
-            return Ok(true);
+            return Ok(true); // Fail closed when org unknown.
         }
         for cid in &links {
             if self.is_container_org_blocked(storage, cid)? {

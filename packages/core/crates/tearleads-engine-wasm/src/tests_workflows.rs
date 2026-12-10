@@ -114,9 +114,9 @@ fn container_crud_search_tombstone_and_cascade_delete_round_trip() {
         &host,
         &mut state,
         "deleteContainers",
-        &json!({ "ids": ["child-1", "missing-id"] }),
+        &json!({ "ids": ["root-1", "missing-id"] }),
     );
-    assert_eq!(del["result"]["deletedCount"], 1);
+    assert_eq!(del["result"]["deletedCount"], 2);
     assert!(
         call_state(
             &host,
