@@ -30,7 +30,7 @@ declare const TEARLEADS_ELECTROBUN_APP_NAME: string;
 
 /**
  * Whether this desktop build requires the bundled native Rust SQLite library
- * (`false` only for explicit `TEARLEADS_CORE_USE_PREBUILT_WASM=1` builds).
+ * (always `true` across macOS, Linux, and Windows builds).
  */
 declare const TEARLEADS_ELECTROBUN_NATIVE_STORAGE_REQUIRED: boolean | undefined;
 

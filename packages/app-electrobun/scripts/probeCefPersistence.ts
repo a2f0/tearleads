@@ -1,3 +1,4 @@
+import { ELECTROBUN_NATIVE_BRIDGE_GLOBAL_KEY } from "../src/nativeBridgeProtocol";
 import {
   openSystemMonitorExpression,
   submitFirstIdentityExpression,
@@ -16,6 +17,7 @@ interface StorageSnapshot {
   readonly body: string;
   readonly databaseName: string | null;
   readonly hostTransportPort?: number;
+  readonly nativeStorage: boolean;
   readonly registry: string | null;
   readonly rootChildren: number;
   readonly timeOrigin: number;
@@ -42,6 +44,7 @@ const storageSnapshotExpression = [
   // Injected by the pinned native core; fail closed if an upgrade removes it.
   // https://github.com/blackboardsh/electrobun/blob/v2.0.4/package/src/core/main.zig#L1632
   "    hostTransportPort: window.__electrobunHostSocketPort,",
+  `    nativeStorage: Reflect.get(window, ${JSON.stringify(ELECTROBUN_NATIVE_BRIDGE_GLOBAL_KEY)})?.nativeStorage === true,`,
   "    registry: registryKey ? localStorage.getItem(registryKey) : null,",
   "    rootChildren: document.getElementById('root')?.children.length ?? 0,",
   "    timeOrigin: performance.timeOrigin,",
@@ -208,6 +211,9 @@ function toPersistentState(snapshot: StorageSnapshot): PersistentState {
     }
     console.error(`CEF uses host transport port ${String(selectedPort)}.`);
   }
+  if (!snapshot.nativeStorage) {
+    throw new Error("Electrobun did not enable the native Rust SQLite bridge.");
+  }
   if (!snapshot.databaseName || !snapshot.registry) {
     throw new Error("The ready snapshot omitted persistent identity state.");
   }
@@ -290,7 +296,7 @@ async function main(): Promise<void> {
     throw new Error("Electrobun reopened a different identity database.");
   }
   console.log(
-    `Electrobun reopened ${current.databaseName} from CEF OPFS after restart and a nested-route navigation that cached the outgoing page.`,
+    `Electrobun reopened ${current.databaseName} from native Rust SQLite after restart and a nested-route navigation that cached the outgoing page.`,
   );
 }
 

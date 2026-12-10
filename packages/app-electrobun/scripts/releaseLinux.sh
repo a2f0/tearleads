@@ -74,7 +74,8 @@ trap cleanup EXIT
 trap 'exit 1' INT TERM
 # Install the locked dependencies the host upload scripts load, and build the
 # platform-independent @tearleads/core WASM bundle on the host so the Linux
-# container does not need a Rust toolchain.
+# container only needs to compile linux/amd64 libtearleads_native.so (without
+# wasm32 targets or wasm-opt).
 sh "$REPO_ROOT/scripts/lib/prepareWorkspace.sh"
 # Only tracked working files plus the freshly built core WASM bundle enter
 # Docker; ignored build output, host dependencies, .git, and .secrets stay out.

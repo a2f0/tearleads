@@ -30,6 +30,10 @@ for (const tier of ["staging", "production"]) {
     ["worker.js", "false == true"],
     ["sqlite3.wasm", "false == true"],
     ["tearleads_engine_wasm.wasm", "false == true"],
+    ["tearleads_native.dll", "Missing native Windows library"],
+    ["tearleads_native.dll-truncated", "truncated"],
+    ["tearleads_native.dll-arch", "AMD64"],
+    ["tearleads_native.dll-not-dll", "IMAGE_FILE_DLL"],
   ]) {
     test(
       `${tier} Windows archive verifier rejects ${failure}`,

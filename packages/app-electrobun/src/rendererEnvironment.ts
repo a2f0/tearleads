@@ -39,7 +39,6 @@ function releaseSentryTarget(
 // Set only by scripts/withSentryReleaseEnv.ts for a release tier: where the
 // packaging hook stages source maps outside the app.
 export const sourceMapDirEnvName = "TEARLEADS_ELECTROBUN_SOURCEMAP_DIR";
-const prebuiltWasmEnvName = "TEARLEADS_CORE_USE_PREBUILT_WASM";
 
 export function createRendererEnvironmentDefines(
   environment: Readonly<Record<string, string | undefined>>,
@@ -64,9 +63,7 @@ export function createRendererEnvironmentDefines(
           : "undefined",
       ]),
     ),
-    TEARLEADS_ELECTROBUN_NATIVE_STORAGE_REQUIRED: JSON.stringify(
-      !environment[prebuiltWasmEnvName],
-    ),
+    TEARLEADS_ELECTROBUN_NATIVE_STORAGE_REQUIRED: JSON.stringify(true),
   };
 }
 
