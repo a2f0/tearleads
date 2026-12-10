@@ -310,7 +310,9 @@ test("ArrowLeft and ArrowRight navigate Back and Forward outside editable and ho
   await page.keyboard.press("ArrowLeft");
   await expect(page).toHaveURL(/\/app\/explorer/);
 
-  // Inside Explorer's search input, ArrowLeft stays in the text field.
+  // Inside Explorer's search input, ArrowLeft moves the caret instead of
+  // navigating Back. Clear the query afterwards so Explorer's debounced folder
+  // search does not filter out the folder rows before ArrowRight runs.
   const explorerSearch = pane
     .locator(".routed-pane-main")
     .getByRole("searchbox", { name: "Search this folder" });
@@ -318,7 +320,11 @@ test("ArrowLeft and ArrowRight navigate Back and Forward outside editable and ho
   await explorerSearch.focus();
   await page.keyboard.type("abc");
   await page.keyboard.press("ArrowLeft");
+  await page.keyboard.type("x");
+  await expect(explorerSearch).toHaveValue("abxc");
   await expect(page).toHaveURL(/\/app\/explorer/);
+  await explorerSearch.fill("");
+  await expect(explorerSearch).toHaveValue("");
 
   // Moving to an Explorer row button lets ArrowRight step Forward to Settings.
   const firstPrimaryItem = pane
