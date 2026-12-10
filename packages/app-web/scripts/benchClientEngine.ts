@@ -9,6 +9,7 @@ import {
   measureOps,
   probeWorkerMemory,
   readPageJsHeap,
+  readWorkerLifecycleKind,
 } from "./benchClientMemory";
 
 interface EngineColdInitParams {
@@ -32,34 +33,42 @@ type BrowserWorkerCtor = NonNullable<
 >;
 
 const QUERY_BATCH_SIZE = 20;
+const INIT_TIMEOUT_MS = 30_000;
 
-function readWorkerLifecycleKind(
-  data: unknown,
-): { readonly kind: string; readonly tableCount?: number } | null {
-  if (
-    typeof data !== "object" ||
-    data === null ||
-    Reflect.get(data, "ok") !== true
-  ) {
-    return null;
-  }
-  const payload = Reflect.get(data, "payload");
-  if (typeof payload !== "object" || payload === null) {
-    return null;
-  }
-  const kind = Reflect.get(payload, "kind");
-  if (typeof kind !== "string") {
-    return null;
-  }
-  if (kind === "migrated") {
-    const result = Reflect.get(payload, "result");
-    const tableCount =
-      typeof result === "object" && result !== null
-        ? Reflect.get(result, "tableCount")
-        : undefined;
-    return typeof tableCount === "number" ? { kind, tableCount } : { kind };
-  }
-  return { kind };
+function createMigratedWaiter(): {
+  readonly promise: Promise<void>;
+  readonly resolve: () => void;
+  readonly reject: (error: Error) => void;
+  readonly clear: () => void;
+} {
+  let resolve!: () => void;
+  let reject!: (error: Error) => void;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const promise = new Promise<void>((res, rej) => {
+    resolve = () => {
+      if (timer !== undefined) clearTimeout(timer);
+      res();
+    };
+    reject = (error: Error) => {
+      if (timer !== undefined) clearTimeout(timer);
+      rej(error);
+    };
+    timer = setTimeout(() => {
+      rej(
+        new Error(
+          `Timed out waiting ${INIT_TIMEOUT_MS}ms for engine worker open/migrate replies`,
+        ),
+      );
+    }, INIT_TIMEOUT_MS);
+  });
+  return {
+    clear: () => {
+      if (timer !== undefined) clearTimeout(timer);
+    },
+    promise,
+    reject,
+    resolve,
+  };
 }
 
 function createObservedWorkerConstructor(handlers: {
@@ -150,12 +159,7 @@ async function openAndMigrateEngine(params: EngineColdInitParams): Promise<{
   let migratedAt: number | null = null;
   let tableCount = 0;
 
-  let resolveMigrated!: () => void;
-  let rejectInit!: (error: Error) => void;
-  const migratedPromise = new Promise<void>((resolve, reject) => {
-    resolveMigrated = resolve;
-    rejectInit = reject;
-  });
+  const waiter = createMigratedWaiter();
 
   const workerConstructor = createObservedWorkerConstructor({
     onCreated(worker) {
@@ -169,7 +173,7 @@ async function openAndMigrateEngine(params: EngineColdInitParams): Promise<{
       } else if (lifecycle.kind === "migrated" && migratedAt === null) {
         migratedAt = performance.now();
         tableCount = lifecycle.tableCount ?? 0;
-        resolveMigrated();
+        waiter.resolve();
       }
     },
   });
@@ -181,7 +185,7 @@ async function openAndMigrateEngine(params: EngineColdInitParams): Promise<{
   const coordinator = createBrowserRustEngineCoordinator({
     onStateChange(next) {
       if (next.status === "failed") {
-        rejectInit(new Error(`Rust engine worker failed: ${next.reason}`));
+        waiter.reject(new Error(`Rust engine worker failed: ${next.reason}`));
       }
     },
     openOptions: {
@@ -199,8 +203,9 @@ async function openAndMigrateEngine(params: EngineColdInitParams): Promise<{
 
   try {
     coordinator.start();
-    await migratedPromise;
+    await waiter.promise;
   } catch (error) {
+    waiter.clear();
     await coordinator.close().catch(() => undefined);
     throw error;
   }

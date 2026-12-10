@@ -113,6 +113,10 @@ function renderLatencySections(report: CrossBrowserBenchmarkReport): string[] {
     "",
     "## 3. Per-Transaction Latency (Multi-Statement Document Saves)",
     "",
+    "Each sample times one multi-statement write transaction individually",
+    "(`measureOps`); Firefox and WebKit quantize `performance.now()` to 1 ms,",
+    "so single-digit millisecond medians carry up to ±1 ms quantization error.",
+    "",
     "| Browser | `/engine-worker.js` median (p95) | `/engine-worker.js` min..max | `sqlite-worker` median (p95) | `sqlite-worker` min..max | Speedup (`sqlite / engine`) |",
     "| --- | ---: | ---: | ---: | ---: | ---: |",
     ...report.browsers.map(
@@ -160,7 +164,11 @@ function renderMemoryAndSizeSections(
     "| --- | ---: | ---: |",
     `| Candidate A: \`engine-worker.js\` + \`sqlite3.wasm\` + \`tearleads_engine_wasm.wasm\` | ${formatBytesExact(report.bundleSizes.totals.engineWorkerBundle.rawBytes)} | ${formatBytesExact(report.bundleSizes.totals.engineWorkerBundle.gzipBytes)} |`,
     `| Candidate B (worker only): \`worker.js\` + \`sqlite3.wasm\` | ${formatBytesExact(report.bundleSizes.totals.sqliteWorkerOnly.rawBytes)} | ${formatBytesExact(report.bundleSizes.totals.sqliteWorkerOnly.gzipBytes)} |`,
-    `| Candidate B + legacy core WASM (\`tearleads_wasm_bg.wasm\`) | ${formatBytesExact(report.bundleSizes.totals.sqliteWorkerPlusCoreWasm.rawBytes)} | ${formatBytesExact(report.bundleSizes.totals.sqliteWorkerPlusCoreWasm.gzipBytes)} |`,
+    ...(report.bundleSizes.totals.sqliteWorkerPlusCoreWasm
+      ? [
+          `| Candidate B + legacy core WASM (\`tearleads_wasm_bg.wasm\`) | ${formatBytesExact(report.bundleSizes.totals.sqliteWorkerPlusCoreWasm.rawBytes)} | ${formatBytesExact(report.bundleSizes.totals.sqliteWorkerPlusCoreWasm.gzipBytes)} |`,
+        ]
+      : []),
     ...(report.bundleSizes.totals.sqliteWorkerPlusCoreAndLoroWasm
       ? [
           `| Candidate B + legacy core WASM + main-thread \`loro_wasm_bg.wasm\` | ${formatBytesExact(report.bundleSizes.totals.sqliteWorkerPlusCoreAndLoroWasm.rawBytes)} | ${formatBytesExact(report.bundleSizes.totals.sqliteWorkerPlusCoreAndLoroWasm.gzipBytes)} |`,

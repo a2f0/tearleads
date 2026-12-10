@@ -143,6 +143,10 @@ Firefox, and WebKit (using a temporary persistent WebKit profile so OPFS
 ```sh
 bun run --filter='@tearleads/client-sdk' build
 bun run perf:engine-worker
+# Regenerate the committed baseline from the repository root:
+bun run perf:engine-worker -- \
+  --out-json packages/performance/results/engine-worker/cross-browser-baseline.json \
+  --out-md packages/performance/results/engine-worker/cross-browser-baseline.md
 ```
 
 The harness

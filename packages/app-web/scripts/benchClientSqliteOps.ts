@@ -265,7 +265,11 @@ export async function saveDocumentViaSqliteWorker(
 export async function readDocumentViaSqliteWorker(
   execSql: ExecSql,
   localId: string,
-): Promise<{ readonly localId: string; readonly text: string }> {
+): Promise<{
+  readonly localId: string;
+  readonly title: string;
+  readonly text: string;
+}> {
   const docRows = await execSql(
     "SELECT local_id, sync_failure_code FROM documents WHERE app_kind = ? AND local_id = ?",
     ["documents", localId],
@@ -295,8 +299,9 @@ export async function readDocumentViaSqliteWorker(
       importUpdates(doc, blobs);
     }
     const fields = doc.getMap("fields");
-    void (fields instanceof LoroMap ? fields.get("title") : undefined);
-    return { localId, text: doc.getText("text").toString() };
+    const rawTitle = fields instanceof LoroMap ? fields.get("title") : "";
+    const title = typeof rawTitle === "string" ? rawTitle : "";
+    return { localId, title, text: doc.getText("text").toString() };
   } finally {
     doc.free();
   }

@@ -3,6 +3,10 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  measureBatchedOps,
+  readWorkerLifecycleKind,
+} from "./benchClientMemory";
+import {
   formatBytes,
   formatMs,
   formatSpeedup,
@@ -100,6 +104,12 @@ describe("benchmarkEngineWorker helpers", () => {
     expect(summary.total.medianMs).toBe(145);
     expect(summary.tableCount).toBe(74);
     expect(() => summarizeColdInit([])).toThrow(/empty/i);
+    expect(() =>
+      summarizeColdInit([
+        { openMs: 100, migrateMs: 20, totalMs: 120, tableCount: 74 },
+        { openMs: 110, migrateMs: 25, totalMs: 135, tableCount: 55 },
+      ]),
+    ).toThrow(/Inconsistent migrated table counts/i);
   });
 
   it("computes speedups and formats values with clean null handling", () => {
@@ -124,32 +134,35 @@ describe("benchmarkEngineWorker helpers", () => {
     expect(defaults.txOps).toBe(30);
     expect(defaults.help).toBe(false);
 
-    const parsed = parseBenchmarkCliArgs([
-      "--browsers",
-      "webkit,chromium,webkit",
-      "--cold-runs",
-      "3",
-      "--query-ops",
-      "50",
-      "--tx-ops",
-      "25",
-      "--seed-docs",
-      "12",
-      "--warmup-ops",
-      "2",
-      "--out-json",
-      "out/report.json",
-      "--out-md",
-      "out/report.md",
-    ]);
+    const parsed = parseBenchmarkCliArgs(
+      [
+        "--browsers",
+        "webkit,chromium,webkit",
+        "--cold-runs",
+        "3",
+        "--query-ops",
+        "50",
+        "--tx-ops",
+        "25",
+        "--seed-docs",
+        "12",
+        "--warmup-ops",
+        "2",
+        "--out-json",
+        "out/report.json",
+        "--out-md",
+        "out/report.md",
+      ],
+      "/repo-root",
+    );
     expect(parsed.browsers).toEqual(["webkit", "chromium"]);
     expect(parsed.coldRuns).toBe(3);
     expect(parsed.queryOps).toBe(50);
     expect(parsed.txOps).toBe(25);
     expect(parsed.seedDocuments).toBe(12);
     expect(parsed.warmupOps).toBe(2);
-    expect(parsed.outJson).toMatch(/out\/report\.json$/);
-    expect(parsed.outMd).toMatch(/out\/report\.md$/);
+    expect(parsed.outJson).toBe("/repo-root/out/report.json");
+    expect(parsed.outMd).toBe("/repo-root/out/report.md");
 
     expect(parseBenchmarkCliArgs(["--help"]).help).toBe(true);
     expect(() => parseBenchmarkCliArgs(["--browsers", "opera"])).toThrow(
@@ -187,11 +200,24 @@ describe("benchmarkEngineWorker helpers", () => {
       expect(sizes.assets[0]?.path).toBe("engine-worker.js");
       expect(sizes.totals.engineWorkerBundle.rawBytes).toBe(11_000);
       expect(sizes.totals.sqliteWorkerOnly.rawBytes).toBe(4_800);
-      expect(sizes.totals.sqliteWorkerPlusCoreWasm.rawBytes).toBe(6_800);
+      expect(sizes.totals.sqliteWorkerPlusCoreWasm?.rawBytes).toBe(6_800);
       expect(sizes.totals.sqliteWorkerPlusCoreAndLoroWasm?.rawBytes).toBe(
         9_800,
       );
       expect(sizes.totals.engineWorkerBundle.gzipBytes).toBeGreaterThan(0);
+
+      const minimal = await measureArtifactSizes(
+        {
+          engineWorkerJs: files.engineWorkerJs,
+          workerJs: files.workerJs,
+          sqliteWasm: files.sqliteWasm,
+          engineWasm: files.engineWasm,
+        },
+        dir,
+      );
+      expect(minimal.assets).toHaveLength(4);
+      expect(minimal.totals.sqliteWorkerPlusCoreWasm).toBeNull();
+      expect(minimal.totals.sqliteWorkerPlusCoreAndLoroWasm).toBeNull();
     } finally {
       await rm(dir, { force: true, recursive: true });
     }
@@ -267,5 +293,45 @@ describe("benchmarkEngineWorker helpers", () => {
     expect(wrapped).toContain("__tearleadsBenchProbe");
     expect(wrapped).toContain("new Proxy(OrigMemory");
     expect(wrapped.endsWith("console.log('worker');")).toBe(true);
+  });
+
+  it("batches operations with remainder handling and per-op averaging", async () => {
+    const seenIndices: number[] = [];
+    const samples = await measureBatchedOps(7, 3, async (index) => {
+      seenIndices.push(index);
+    });
+    expect(seenIndices).toEqual([0, 1, 2, 3, 4, 5, 6]);
+    expect(samples).toHaveLength(3);
+    for (const sample of samples) {
+      expect(Number.isFinite(sample)).toBe(true);
+      expect(sample).toBeGreaterThanOrEqual(0);
+    }
+
+    const oversizedBatch = await measureBatchedOps(2, 10, async () => {});
+    expect(oversizedBatch).toHaveLength(1);
+  });
+
+  it("parses worker lifecycle replies and rejects malformed payloads", () => {
+    expect(
+      readWorkerLifecycleKind({ ok: true, payload: { kind: "opened" } }),
+    ).toEqual({ kind: "opened" });
+    expect(
+      readWorkerLifecycleKind({
+        ok: true,
+        payload: { kind: "migrated", result: { tableCount: 74 } },
+      }),
+    ).toEqual({ kind: "migrated", tableCount: 74 });
+    expect(
+      readWorkerLifecycleKind({
+        ok: true,
+        payload: { kind: "migrated", result: {} },
+      }),
+    ).toEqual({ kind: "migrated" });
+    expect(
+      readWorkerLifecycleKind({ ok: false, payload: { kind: "opened" } }),
+    ).toBeNull();
+    expect(readWorkerLifecycleKind({ ok: true, payload: null })).toBeNull();
+    expect(readWorkerLifecycleKind(null)).toBeNull();
+    expect(readWorkerLifecycleKind("invalid")).toBeNull();
   });
 });

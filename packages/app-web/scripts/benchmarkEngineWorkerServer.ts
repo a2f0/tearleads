@@ -137,15 +137,13 @@ function resolveSdkSqliteAsset(name: string): string {
 
 function resolveArtifactPaths(): ArtifactSizePaths {
   const repoRoot = resolve(import.meta.dir, "../../..");
-  const coreWasm = resolve(
+  const coreWasmCandidate = resolve(
     repoRoot,
     "packages/core/pkg/tearleads_wasm_bg.wasm",
   );
-  if (!existsSync(coreWasm)) {
-    throw new Error(
-      `Missing ${coreWasm}. Run \`bun run --cwd packages/core build:wasm\` first.`,
-    );
-  }
+  const coreWasm = existsSync(coreWasmCandidate)
+    ? coreWasmCandidate
+    : undefined;
   let loroWasm: string | undefined;
   try {
     const loroRequire = createRequire(

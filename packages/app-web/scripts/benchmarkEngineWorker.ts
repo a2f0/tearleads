@@ -173,21 +173,24 @@ function printUsage(): void {
       "  --tx-ops <n>        Warm iterations for multi-statement document saves (default: 30)",
       "  --seed-docs <n>     Seeded note documents before warm queries/txs (default: 20)",
       "  --warmup-ops <n>    Warmup iterations before timing (default: 5)",
-      "  --out-json <path>   Write machine-readable JSON report to <path>",
-      "  --out-md <path>     Write Markdown report to <path>",
+      "  --out-json <path>   Write JSON report (relative to INIT_CWD or repo root)",
+      "  --out-md <path>     Write Markdown report (relative to INIT_CWD or repo root)",
       "  -h, --help          Show this help message",
     ].join("\n"),
   );
 }
 
 async function main(): Promise<void> {
-  const options = parseBenchmarkCliArgs(process.argv.slice(2));
+  const repoRoot = resolve(import.meta.dir, "../../..");
+  const initCwd = Reflect.get(process.env, "INIT_CWD");
+  const baseDir =
+    typeof initCwd === "string" && initCwd.length > 0 ? initCwd : repoRoot;
+  const options = parseBenchmarkCliArgs(process.argv.slice(2), baseDir);
   if (options.help) {
     printUsage();
     return;
   }
 
-  const repoRoot = resolve(import.meta.dir, "../../..");
   const server = await startBenchmarkServer();
   try {
     const bundleSizes = await measureArtifactSizes(server.assetPaths, repoRoot);

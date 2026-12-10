@@ -1,3 +1,37 @@
+export interface WorkerLifecycleReply {
+  readonly kind: string;
+  readonly tableCount?: number;
+}
+
+export function readWorkerLifecycleKind(
+  data: unknown,
+): WorkerLifecycleReply | null {
+  if (
+    typeof data !== "object" ||
+    data === null ||
+    Reflect.get(data, "ok") !== true
+  ) {
+    return null;
+  }
+  const payload = Reflect.get(data, "payload");
+  if (typeof payload !== "object" || payload === null) {
+    return null;
+  }
+  const kind = Reflect.get(payload, "kind");
+  if (typeof kind !== "string") {
+    return null;
+  }
+  if (kind === "migrated") {
+    const result = Reflect.get(payload, "result");
+    const tableCount =
+      typeof result === "object" && result !== null
+        ? Reflect.get(result, "tableCount")
+        : undefined;
+    return typeof tableCount === "number" ? { kind, tableCount } : { kind };
+  }
+  return { kind };
+}
+
 export interface WorkerMemoryProbePayload {
   readonly wasmLinearMemoryBytes: number | null;
   readonly wasmMemoryCount: number | null;

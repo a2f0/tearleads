@@ -13,8 +13,8 @@ Head-to-head browser OPFS-SAHPool (`chacha20`) benchmark comparing:
 
 | Field | Value |
 | --- | --- |
-| Recorded at | `2026-12-10T23:00:03.603Z` |
-| Revision | `1c40ad900` |
+| Recorded at | `2026-12-10T23:08:53.702Z` |
+| Revision | `0fcb57287` |
 | Platform | `darwin/arm64` |
 | CPU | Apple M2 Pro |
 | Bun | `1.4.3` |
@@ -37,12 +37,12 @@ blob pack open) and initial 74-table Rust `migrateSchema` replies directly.
 
 | Browser | Candidate | Open median (p95) | Migrate median (p95) | Total median (p95) | Total min..max | Tables |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| Chromium | `/engine-worker.js` | 97.40 ms (p95 136.9 ms) | 78.20 ms (p95 83.34 ms) | 181.4 ms (p95 215.6 ms) | 167.4 ms..223.4 ms | 74 |
-| Chromium | `packages/sqlite-worker` | 89.40 ms (p95 94.60 ms) | 340.8 ms (p95 483.8 ms) | 425.3 ms (p95 578.3 ms) | 394.8 ms..614.3 ms | 56 |
-| Firefox | `/engine-worker.js` | 222.0 ms (p95 305.6 ms) | 75.00 ms (p95 122.6 ms) | 340.0 ms (p95 366.6 ms) | 263.0 ms..368.0 ms | 74 |
-| Firefox | `packages/sqlite-worker` | 162.0 ms (p95 246.0 ms) | 256.0 ms (p95 477.6 ms) | 401.0 ms (p95 723.6 ms) | 328.0 ms..746.0 ms | 56 |
-| WebKit (Safari) | `/engine-worker.js` | 159.0 ms (p95 186.0 ms) | 52.00 ms (p95 54.40 ms) | 208.0 ms (p95 240.4 ms) | 206.0 ms..247.0 ms | 74 |
-| WebKit (Safari) | `packages/sqlite-worker` | 113.0 ms (p95 141.8 ms) | 108.0 ms (p95 120.8 ms) | 221.0 ms (p95 262.6 ms) | 203.0 ms..272.0 ms | 56 |
+| Chromium | `/engine-worker.js` | 88.90 ms (p95 114.5 ms) | 69.40 ms (p95 73.58 ms) | 158.3 ms (p95 187.8 ms) | 154.6 ms..195.2 ms | 74 |
+| Chromium | `packages/sqlite-worker` | 76.90 ms (p95 78.34 ms) | 301.9 ms (p95 310.1 ms) | 379.2 ms (p95 388.2 ms) | 355.9 ms..389.3 ms | 54 |
+| Firefox | `/engine-worker.js` | 158.0 ms (p95 177.0 ms) | 43.00 ms (p95 46.40 ms) | 198.0 ms (p95 220.2 ms) | 193.0 ms..224.0 ms | 74 |
+| Firefox | `packages/sqlite-worker` | 115.0 ms (p95 119.2 ms) | 163.0 ms (p95 188.0 ms) | 278.0 ms (p95 306.6 ms) | 259.0 ms..312.0 ms | 54 |
+| WebKit (Safari) | `/engine-worker.js` | 151.0 ms (p95 170.8 ms) | 47.00 ms (p95 51.20 ms) | 198.0 ms (p95 218.6 ms) | 194.0 ms..223.0 ms | 74 |
+| WebKit (Safari) | `packages/sqlite-worker` | 102.0 ms (p95 103.8 ms) | 91.00 ms (p95 97.40 ms) | 193.0 ms (p95 199.4 ms) | 192.0 ms..201.0 ms | 54 |
 
 ## 2. Per-Query Latency (Warm Reads & Document Hydration)
 
@@ -51,26 +51,30 @@ and WebKit's 1 ms `performance.now()` coarsening).
 
 | Browser | Workload | `/engine-worker.js` median (p95) | `sqlite-worker` median (p95) | Speedup (`sqlite / engine`) |
 | --- | --- | ---: | ---: | ---: |
-| Chromium | Single-row PK lookup (`getContainer`) | 0.393 ms (p95 0.411 ms) | 0.393 ms (p95 0.470 ms) | 1.00x |
-| Chromium | Indexed list 20 rows (`listDocuments`) | 0.613 ms (p95 0.656 ms) | 0.442 ms (p95 0.520 ms) | 0.72x |
-| Chromium | Hybrid FTS5 search (`searchDocuments`) | 1.303 ms (p95 1.369 ms) | 1.278 ms (p95 1.483 ms) | 0.98x |
-| Chromium | Multi-query + CRDT read (`readDocument`) | 1.138 ms (p95 1.367 ms) | 1.108 ms (p95 1.408 ms) | 0.97x |
-| Firefox | Single-row PK lookup (`getContainer`) | 0.375 ms (p95 0.655 ms) | 0.275 ms (p95 0.300 ms) | 0.73x |
-| Firefox | Indexed list 20 rows (`listDocuments`) | 0.650 ms (p95 0.805 ms) | 0.450 ms (p95 0.727 ms) | 0.69x |
-| Firefox | Hybrid FTS5 search (`searchDocuments`) | 1.300 ms (p95 1.605 ms) | 1.600 ms (p95 2.005 ms) | 1.23x |
-| Firefox | Multi-query + CRDT read (`readDocument`) | 0.850 ms (p95 0.900 ms) | 1.125 ms (p95 1.355 ms) | 1.32x |
-| WebKit (Safari) | Single-row PK lookup (`getContainer`) | 0.200 ms (p95 0.310 ms) | 0.450 ms (p95 0.555 ms) | 2.25x |
-| WebKit (Safari) | Indexed list 20 rows (`listDocuments`) | 0.400 ms (p95 0.555 ms) | 0.550 ms (p95 0.650 ms) | 1.38x |
-| WebKit (Safari) | Hybrid FTS5 search (`searchDocuments`) | 0.700 ms (p95 0.942 ms) | 1.525 ms (p95 2.460 ms) | 2.18x |
-| WebKit (Safari) | Multi-query + CRDT read (`readDocument`) | 0.450 ms (p95 0.950 ms) | 1.375 ms (p95 1.965 ms) | 3.06x |
+| Chromium | Single-row PK lookup (`getContainer`) | 0.290 ms (p95 0.313 ms) | 0.347 ms (p95 0.378 ms) | 1.20x |
+| Chromium | Indexed list 20 rows (`listDocuments`) | 0.585 ms (p95 0.619 ms) | 0.350 ms (p95 0.441 ms) | 0.60x |
+| Chromium | Hybrid FTS5 search (`searchDocuments`) | 1.197 ms (p95 1.402 ms) | 1.150 ms (p95 1.256 ms) | 0.96x |
+| Chromium | Multi-query + CRDT read (`readDocument`) | 1.175 ms (p95 1.401 ms) | 0.933 ms (p95 1.170 ms) | 0.79x |
+| Firefox | Single-row PK lookup (`getContainer`) | 0.250 ms (p95 0.300 ms) | 0.250 ms (p95 0.277 ms) | 1.00x |
+| Firefox | Indexed list 20 rows (`listDocuments`) | 0.525 ms (p95 0.628 ms) | 0.400 ms (p95 0.428 ms) | 0.76x |
+| Firefox | Hybrid FTS5 search (`searchDocuments`) | 1.125 ms (p95 1.337 ms) | 1.200 ms (p95 1.500 ms) | 1.07x |
+| Firefox | Multi-query + CRDT read (`readDocument`) | 0.600 ms (p95 0.727 ms) | 0.800 ms (p95 0.927 ms) | 1.33x |
+| WebKit (Safari) | Single-row PK lookup (`getContainer`) | 0.150 ms (p95 0.227 ms) | 0.250 ms (p95 0.250 ms) | 1.67x |
+| WebKit (Safari) | Indexed list 20 rows (`listDocuments`) | 0.400 ms (p95 0.455 ms) | 0.350 ms (p95 0.428 ms) | 0.87x |
+| WebKit (Safari) | Hybrid FTS5 search (`searchDocuments`) | 0.700 ms (p95 0.932 ms) | 0.925 ms (p95 1.182 ms) | 1.32x |
+| WebKit (Safari) | Multi-query + CRDT read (`readDocument`) | 0.425 ms (p95 0.737 ms) | 0.825 ms (p95 1.082 ms) | 1.94x |
 
 ## 3. Per-Transaction Latency (Multi-Statement Document Saves)
 
+Each sample times one multi-statement write transaction individually
+(`measureOps`); Firefox and WebKit quantize `performance.now()` to 1 ms,
+so single-digit millisecond medians carry up to ±1 ms quantization error.
+
 | Browser | `/engine-worker.js` median (p95) | `/engine-worker.js` min..max | `sqlite-worker` median (p95) | `sqlite-worker` min..max | Speedup (`sqlite / engine`) |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Chromium | 20.85 ms (p95 24.36 ms) | 16.80 ms..24.90 ms | 18.90 ms (p95 25.07 ms) | 14.20 ms..27.10 ms | 0.91x |
-| Firefox | 10.00 ms (p95 13.00 ms) | 8.000 ms..15.00 ms | 10.50 ms (p95 15.00 ms) | 7.000 ms..18.00 ms | 1.05x |
-| WebKit (Safari) | 4.000 ms (p95 5.000 ms) | 4.000 ms..6.000 ms | 9.000 ms (p95 11.55 ms) | 7.000 ms..13.00 ms | 2.25x |
+| Chromium | 18.05 ms (p95 21.00 ms) | 14.00 ms..21.60 ms | 15.30 ms (p95 18.13 ms) | 12.20 ms..20.20 ms | 0.85x |
+| Firefox | 8.000 ms (p95 11.55 ms) | 6.000 ms..13.00 ms | 8.000 ms (p95 9.000 ms) | 7.000 ms..9.000 ms | 1.00x |
+| WebKit (Safari) | 4.000 ms (p95 4.550 ms) | 3.000 ms..5.000 ms | 5.000 ms (p95 6.000 ms) | 5.000 ms..8.000 ms | 1.25x |
 
 ## 4. Memory Footprint (Post-Workload Snapshot)
 
@@ -85,8 +89,8 @@ where those APIs are unavailable).
 
 | Browser | Candidate | Worker WASM Linear Memory (instances) | Worker JS Heap Used | Page JS Heap Used | CDP Page JS Heap | CDP Worker JS Heap |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| Chromium | `/engine-worker.js` | 9.75 MiB (2) | N/A | 1.87 MiB | 2.57 MiB | 3.42 MiB |
-| Chromium | `packages/sqlite-worker` | 8.00 MiB (1) | N/A | 33.03 MiB | 12.46 MiB | 2.83 MiB |
+| Chromium | `/engine-worker.js` | 9.75 MiB (2) | N/A | 1.88 MiB | 1.88 MiB | 3.61 MiB |
+| Chromium | `packages/sqlite-worker` | 8.00 MiB (1) | N/A | 33.08 MiB | 12.52 MiB | 2.86 MiB |
 | Firefox | `/engine-worker.js` | 9.75 MiB (2) | N/A | N/A | N/A | N/A |
 | Firefox | `packages/sqlite-worker` | 8.00 MiB (1) | N/A | N/A | N/A | N/A |
 | WebKit (Safari) | `/engine-worker.js` | 9.75 MiB (2) | N/A | N/A | N/A | N/A |

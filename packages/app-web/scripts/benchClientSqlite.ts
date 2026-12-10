@@ -163,7 +163,11 @@ async function openAndMigrateSqlite(
     await execSql(DOCUMENT_SEARCH_FTS_TRIGRAM_DDL);
     const migrateMs = performance.now() - migrateStart;
 
-    const tableCount = ALL_CLIENT_TABLES.length + 3;
+    const countRows = await execSql(
+      "SELECT COUNT(*) AS cnt FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'document_search_fts_%_%'",
+    );
+    const rawCount = countRows[0] ? Reflect.get(countRows[0], "cnt") : 0;
+    const tableCount = Number(rawCount);
     return {
       runtime,
       execSql,

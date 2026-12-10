@@ -90,7 +90,7 @@ export interface BundleSizeSummary {
     readonly sqliteWorkerPlusCoreWasm: {
       readonly rawBytes: number;
       readonly gzipBytes: number;
-    };
+    } | null;
     readonly sqliteWorkerPlusCoreAndLoroWasm: {
       readonly rawBytes: number;
       readonly gzipBytes: number;
@@ -139,7 +139,7 @@ export interface ArtifactSizePaths {
   readonly workerJs: string;
   readonly sqliteWasm: string;
   readonly engineWasm: string;
-  readonly coreWasm: string;
+  readonly coreWasm?: string | undefined;
   readonly loroWasm?: string | undefined;
 }
 
@@ -193,12 +193,19 @@ export function summarizeColdInit(
   if (samples.length === 0) {
     throw new Error("Cannot summarize empty cold-init samples.");
   }
-  const last = samples[samples.length - 1];
+  const expectedTableCount = samples[0]?.tableCount ?? 0;
+  for (const sample of samples) {
+    if (sample.tableCount !== expectedTableCount) {
+      throw new Error(
+        `Inconsistent migrated table counts across cold-init runs: expected ${expectedTableCount}, got ${sample.tableCount}`,
+      );
+    }
+  }
   return {
     open: summarizeLatencies(samples.map((s) => s.openMs)),
     migrate: summarizeLatencies(samples.map((s) => s.migrateMs)),
     total: summarizeLatencies(samples.map((s) => s.totalMs)),
-    tableCount: last?.tableCount ?? 0,
+    tableCount: expectedTableCount,
   };
 }
 
@@ -256,14 +263,15 @@ export async function measureArtifactSizes(
   paths: ArtifactSizePaths,
   baseDir?: string,
 ): Promise<BundleSizeSummary> {
-  const [engineWorkerJs, workerJs, sqliteWasm, engineWasm, coreWasm] =
-    await Promise.all([
-      measureOneAsset("engine-worker.js", paths.engineWorkerJs, baseDir),
-      measureOneAsset("worker.js", paths.workerJs, baseDir),
-      measureOneAsset("sqlite3.wasm", paths.sqliteWasm, baseDir),
-      measureOneAsset("tearleads_engine_wasm.wasm", paths.engineWasm, baseDir),
-      measureOneAsset("tearleads_wasm_bg.wasm", paths.coreWasm, baseDir),
-    ]);
+  const [engineWorkerJs, workerJs, sqliteWasm, engineWasm] = await Promise.all([
+    measureOneAsset("engine-worker.js", paths.engineWorkerJs, baseDir),
+    measureOneAsset("worker.js", paths.workerJs, baseDir),
+    measureOneAsset("sqlite3.wasm", paths.sqliteWasm, baseDir),
+    measureOneAsset("tearleads_engine_wasm.wasm", paths.engineWasm, baseDir),
+  ]);
+  const coreWasm = paths.coreWasm
+    ? await measureOneAsset("tearleads_wasm_bg.wasm", paths.coreWasm, baseDir)
+    : undefined;
   const loroWasm = paths.loroWasm
     ? await measureOneAsset("loro_wasm_bg.wasm", paths.loroWasm, baseDir)
     : undefined;
@@ -272,7 +280,7 @@ export async function measureArtifactSizes(
     engineWasm,
     workerJs,
     sqliteWasm,
-    coreWasm,
+    ...(coreWasm ? [coreWasm] : []),
     ...(loroWasm ? [loroWasm] : []),
   ];
   return {
@@ -280,10 +288,13 @@ export async function measureArtifactSizes(
     totals: {
       engineWorkerBundle: sumAssets([engineWorkerJs, sqliteWasm, engineWasm]),
       sqliteWorkerOnly: sumAssets([workerJs, sqliteWasm]),
-      sqliteWorkerPlusCoreWasm: sumAssets([workerJs, sqliteWasm, coreWasm]),
-      sqliteWorkerPlusCoreAndLoroWasm: loroWasm
-        ? sumAssets([workerJs, sqliteWasm, coreWasm, loroWasm])
+      sqliteWorkerPlusCoreWasm: coreWasm
+        ? sumAssets([workerJs, sqliteWasm, coreWasm])
         : null,
+      sqliteWorkerPlusCoreAndLoroWasm:
+        coreWasm && loroWasm
+          ? sumAssets([workerJs, sqliteWasm, coreWasm, loroWasm])
+          : null,
     },
   };
 }
@@ -320,6 +331,7 @@ function parseBrowserList(raw: string): BrowserId[] {
 
 export function parseBenchmarkCliArgs(
   argv: readonly string[],
+  baseDir: string = process.cwd(),
 ): BenchmarkCliOptions {
   let browsers: BrowserId[] = [...ALL_BROWSERS];
   let coldRuns = 5;
@@ -362,10 +374,10 @@ export function parseBenchmarkCliArgs(
         warmupOps = parsePositiveInt(next, arg);
         break;
       case "--out-json":
-        outJson = resolve(next);
+        outJson = resolve(baseDir, next);
         break;
       case "--out-md":
-        outMd = resolve(next);
+        outMd = resolve(baseDir, next);
         break;
       default:
         throw new Error(`Unknown argument: ${arg}`);
