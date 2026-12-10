@@ -404,9 +404,10 @@ pub unsafe extern "C" fn tearleads_native_engine_close(handle: u64) -> i32 {
             return STATUS_ERROR;
         };
         drop(guard);
-        if let Ok(mut inst) = arc.lock() {
-            inst.state.clear();
-        }
+        let mut inst = arc
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        inst.state.clear();
         STATUS_OK
     }))
     .unwrap_or(STATUS_ERROR)

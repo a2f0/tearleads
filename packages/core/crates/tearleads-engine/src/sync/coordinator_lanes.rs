@@ -137,6 +137,30 @@ impl SyncLaneScheduler {
         }
     }
 
+    /// Removes any queued non-running document or attachment sync lanes matching
+    /// `local_id` or `server_doc_id` so a locally deleted document is not admitted
+    /// on a subsequent step.
+    pub fn cancel_document_lanes(&mut self, local_id: &str, server_doc_id: Option<&str>) {
+        self.lanes.retain(|_, lane| {
+            if lane.is_running() {
+                return true;
+            }
+            match &lane.kind {
+                SyncLaneKind::DocumentSync {
+                    local_id: lid,
+                    document_id: did,
+                }
+                | SyncLaneKind::AttachmentSync {
+                    local_id: lid,
+                    document_id: did,
+                } => lid != local_id && server_doc_id.is_none_or(|sid| did != sid),
+                SyncLaneKind::ContainerParent { .. } | SyncLaneKind::ContainerDocuments { .. } => {
+                    true
+                }
+            }
+        });
+    }
+
     /// Marks the scheduler disposed (refuses new admissions).
     pub fn dispose(&mut self) {
         self.disposed = true;

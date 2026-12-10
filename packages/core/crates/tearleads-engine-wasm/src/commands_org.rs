@@ -278,8 +278,11 @@ pub(crate) fn cmd_list_local_intents<H: EngineHostCallbacks>(
 ) -> Result<Value, (&'static str, String)> {
     let lane_raw = opt_str(params, "lane")?;
     let status_raw = opt_str(params, "status")?;
+    let limit = usize::try_from(params.get("limit").and_then(Value::as_u64).unwrap_or(200))
+        .unwrap_or(200)
+        .clamp(1, 1000);
     let mut storage = HostStoragePort::new(host);
-    let rows = match (lane_raw, status_raw) {
+    let mut rows = match (lane_raw, status_raw) {
         (Some(l), Some(s)) => {
             let lane = LocalIntentLane::parse(l)
                 .ok_or_else(|| ("invalid_params", format!("unsupported intent lane '{l}'")))?;
@@ -288,13 +291,8 @@ pub(crate) fn cmd_list_local_intents<H: EngineHostCallbacks>(
             list_local_intents_by_lane_status(&mut storage, lane, status)
                 .map_err(|e| ("repo_error", e.to_string()))?
         }
-        (None, None) => {
-            let limit = usize::try_from(params.get("limit").and_then(Value::as_u64).unwrap_or(200))
-                .unwrap_or(200)
-                .min(1000);
-            list_all_local_intents(&mut storage, limit)
-                .map_err(|e| ("repo_error", e.to_string()))?
-        }
+        (None, None) => list_all_local_intents(&mut storage, limit)
+            .map_err(|e| ("repo_error", e.to_string()))?,
         _ => {
             return Err((
                 "invalid_params",
@@ -302,6 +300,7 @@ pub(crate) fn cmd_list_local_intents<H: EngineHostCallbacks>(
             ));
         }
     };
+    rows.truncate(limit);
     let items: Vec<Value> = rows.into_iter().map(encode_intent).collect();
     Ok(json!({ "intents": items }))
 }

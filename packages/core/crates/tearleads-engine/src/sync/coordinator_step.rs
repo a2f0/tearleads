@@ -71,9 +71,12 @@ impl SyncEngine {
         }
     }
 
-    /// Removes any parked document or attachment sync lanes matching `local_id`
-    /// or `server_doc_id` so a locally deleted document is not replayed on org resume.
-    pub fn drop_parked_document_lanes(&mut self, local_id: &str, server_doc_id: Option<&str>) {
+    /// Removes any queued or parked document/attachment sync lanes matching
+    /// `local_id` or `server_doc_id` so a locally deleted document is neither
+    /// admitted on the next step nor replayed when an org resumes.
+    pub fn drop_document_lanes(&mut self, local_id: &str, server_doc_id: Option<&str>) {
+        self.scheduler
+            .cancel_document_lanes(local_id, server_doc_id);
         self.pause_gate.retain_parked(|_, kind| match kind {
             SyncLaneKind::DocumentSync {
                 local_id: lid,

@@ -300,6 +300,12 @@ pub(crate) fn cmd_sync_query_container_projections<H: EngineHostCallbacks>(
             "missing required 'containerIds' array".to_owned(),
         ));
     };
+    if arr.is_empty() {
+        return Err((
+            "invalid_params",
+            "'containerIds' must not be empty".to_owned(),
+        ));
+    }
     let mut container_ids = Vec::with_capacity(arr.len());
     for raw in arr {
         let Some(cid) = raw.as_str().filter(|s| !s.is_empty()) else {

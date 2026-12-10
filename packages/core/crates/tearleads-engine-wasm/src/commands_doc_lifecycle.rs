@@ -1,8 +1,12 @@
 //! Document lifecycle (delete, container link replacement, history listing)
 //! and contact projection query commands for `tearleads-engine-wasm`.
 
+use std::collections::BTreeSet;
+
 use serde_json::{Value, json};
-use tearleads_client::repos::attachments::list_attachment_blob_projections;
+use tearleads_client::repos::attachments::{
+    list_attachment_blob_projections, list_pending_attachments,
+};
 use tearleads_client::repos::documents::{
     DocumentSyncFailure, delete_document_local_records, get_document,
     is_storage_key_referenced_by_any_attachment, list_contact_projections,
@@ -57,14 +61,20 @@ pub(crate) fn cmd_delete_document<H: EngineHostCallbacks>(
             ));
         }
     }
-    let candidate_keys: Vec<String> = if purge_blobs {
-        list_attachment_blob_projections(&mut storage, local_id)
+    let candidate_keys: BTreeSet<String> = if purge_blobs {
+        let mut keys: BTreeSet<String> = list_attachment_blob_projections(&mut storage, local_id)
             .map_err(|e| ("repo_error", e.to_string()))?
             .into_iter()
             .map(|row| row.storage_key)
-            .collect()
+            .collect();
+        for pending in list_pending_attachments(&mut storage, local_id)
+            .map_err(|e| ("repo_error", e.to_string()))?
+        {
+            keys.insert(pending.storage_key);
+        }
+        keys
     } else {
-        Vec::new()
+        BTreeSet::new()
     };
 
     let (deleted, server_doc_id, unreferenced_keys) =
@@ -92,7 +102,7 @@ pub(crate) fn cmd_delete_document<H: EngineHostCallbacks>(
         sync.pending_attachment_syncs
             .retain(|item| !matches_doc(item));
         sync.engine
-            .drop_parked_document_lanes(local_id, server_doc_id.as_deref());
+            .drop_document_lanes(local_id, server_doc_id.as_deref());
     }
 
     let mut purged_blob_count = 0_u64;
@@ -116,9 +126,10 @@ pub(crate) fn cmd_delete_document<H: EngineHostCallbacks>(
 }
 
 /// Local-only projection container-link update: the first element of
-/// `containerIds` becomes the primary `document_projection.container_id`, while
-/// `listDocumentContainerLinks` returns the linked IDs in canonical sorted order.
-/// Does not queue a server link-set mutation intent.
+/// `containerIds` becomes the primary `document_projection.container_id` (or
+/// `null` when `containerIds` is empty, unassigning the document from all
+/// containers), while `listDocumentContainerLinks` returns linked IDs in
+/// canonical sorted order. Does not queue a server link-set mutation intent.
 pub(crate) fn cmd_set_document_container_links<H: EngineHostCallbacks>(
     host: &H,
     params: &Value,
@@ -183,6 +194,8 @@ pub(crate) fn cmd_list_document_container_links<H: EngineHostCallbacks>(
     Ok(json!({ "containerIds": links }))
 }
 
+/// Lists bounded replayable document history tail updates (`origin <> 'outbox'`,
+/// so outbox rows are never returned by this query).
 pub(crate) fn cmd_list_document_history<H: EngineHostCallbacks>(
     host: &H,
     params: &Value,

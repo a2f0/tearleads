@@ -227,7 +227,7 @@ export interface EngineDomainMethods {
     localId: string,
     options?: { readonly force?: boolean; readonly purgeBlobs?: boolean },
   ): EngineDeleteDocumentResult;
-  /** Local-only container-link update: first ID becomes primary container; `listDocumentContainerLinks` returns canonical sorted IDs. Does not queue a server mutation. */
+  /** Local-only container-link update: first ID becomes primary container (or `null` when empty, unassigning the document from all containers); `listDocumentContainerLinks` returns canonical sorted IDs. Does not queue a server mutation. */
   setDocumentContainerLinks(
     localId: string,
     containerIds: ReadonlyArray<string>,

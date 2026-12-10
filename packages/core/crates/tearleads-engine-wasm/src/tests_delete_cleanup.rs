@@ -51,6 +51,54 @@ fn exec_raw(
         .len()
 }
 
+fn init_sync_session(host: &NativeCallbackHost, state: &mut WasmEngineState) {
+    let _ = call_ok(
+        host,
+        state,
+        "syncInit",
+        &json!({ "apiOrigin": "https://api.example", "userId": "u-1", "deviceId": "d-1" }),
+    );
+    let _ = call_ok(
+        host,
+        state,
+        "syncSetSession",
+        &json!({
+            "userId": "u-1",
+            "token": "tok-1",
+            "issuedAtMs": 1_775_044_800_000_u64,
+            "loginWsTicket": { "ticket": "ws-1", "issuedAtMs": 1_775_044_800_000_u64 }
+        }),
+    );
+}
+
+fn pending_placement_intent(
+    id: &str,
+    subject: &str,
+    local: &str,
+    target: &str,
+) -> LocalIntentRecord {
+    LocalIntentRecord {
+        id: id.to_owned(),
+        lane: LocalIntentLane::DocumentPlacement,
+        intent_type: "document.move".to_owned(),
+        subject_id: subject.to_owned(),
+        local_id: Some(local.to_owned()),
+        target_container_id: target.to_owned(),
+        source_container_id: None,
+        replace_linked_containers: false,
+        remote_container_id: None,
+        remote_metadata_document_id: None,
+        remote_metadata_access_state_hash: None,
+        sync_status: LocalIntentSyncStatus::Pending,
+        hold: LocalIntentHold::None,
+        failure_code: None,
+        last_error: None,
+        last_attempted_at: None,
+        created_at: "2026-04-01T00:00:00Z".to_owned(),
+        updated_at: "2026-04-01T00:00:00Z".to_owned(),
+    }
+}
+
 fn seed_delete_guard_rows(host: &NativeCallbackHost) {
     let mut storage = HostStoragePort::new(host);
     let _ = exec_raw(
@@ -68,26 +116,7 @@ fn seed_delete_guard_rows(host: &NativeCallbackHost) {
     );
     upsert_local_intent(
         &mut storage,
-        &LocalIntentRecord {
-            id: "int-doc-1".to_owned(),
-            lane: LocalIntentLane::DocumentPlacement,
-            intent_type: "document.move".to_owned(),
-            subject_id: "srv-clean".to_owned(),
-            local_id: Some("doc-clean".to_owned()),
-            target_container_id: "ctr-2".to_owned(),
-            source_container_id: Some("ctr-1".to_owned()),
-            replace_linked_containers: true,
-            remote_container_id: None,
-            remote_metadata_document_id: None,
-            remote_metadata_access_state_hash: None,
-            sync_status: LocalIntentSyncStatus::Pending,
-            hold: LocalIntentHold::None,
-            failure_code: None,
-            last_error: None,
-            last_attempted_at: None,
-            created_at: "2026-04-01T00:00:00Z".to_owned(),
-            updated_at: "2026-04-01T00:00:00Z".to_owned(),
-        },
+        &pending_placement_intent("int-doc-1", "srv-clean", "doc-clean", "ctr-2"),
     )
     .unwrap();
     let _ = exec_raw(
@@ -211,23 +240,7 @@ fn delete_drops_parked_lanes_and_inflight_pause_blocks_projection_delivery() {
         "saveDocument",
         &json!({ "localId": "doc-p", "containerId": "ctr-p", "runtimePeerSeed": "s1", "text": "x" }),
     );
-    let _ = call_ok(
-        &host,
-        &mut state,
-        "syncInit",
-        &json!({ "apiOrigin": "https://api.example", "userId": "u-1", "deviceId": "d-1" }),
-    );
-    let _ = call_ok(
-        &host,
-        &mut state,
-        "syncSetSession",
-        &json!({
-            "userId": "u-1",
-            "token": "tok-1",
-            "issuedAtMs": 1_775_044_800_000_u64,
-            "loginWsTicket": { "ticket": "ws-1", "issuedAtMs": 1_775_044_800_000_u64 }
-        }),
-    );
+    init_sync_session(&host, &mut state);
 
     // Start container projection query while org-p is unpaused, then pause org-p BEFORE delivery.
     let started = call_ok(
@@ -292,4 +305,175 @@ fn delete_drops_parked_lanes_and_inflight_pause_blocks_projection_delivery() {
             .len(),
         0
     );
+}
+
+#[test]
+fn request_then_delete_then_step_cancels_queued_lane_and_reclaims_pending_blob() {
+    let host = NativeCallbackHost::open_memory().unwrap();
+    let mut state = WasmEngineState::new();
+    let _ = call_ok(&host, &mut state, "migrateSchema", &json!({}));
+    let key_b64 = encode_canonical_base64(&[0x44_u8; 32]);
+    let _ = call_ok(
+        &host,
+        &mut state,
+        "installBlobKey",
+        &json!({ "blobKeyBase64": key_b64, "blobNamespace": "sched-cancel" }),
+    );
+    let _ = call_ok(
+        &host,
+        &mut state,
+        "writeBlob",
+        &json!({ "storageKey": "blob-pending-only", "dataBase64": encode_canonical_base64(b"pending-only") }),
+    );
+    let _ = call_ok(
+        &host,
+        &mut state,
+        "saveDocument",
+        &json!({ "localId": "doc-queued", "containerId": "ctr-q", "runtimePeerSeed": "s1", "text": "q" }),
+    );
+    {
+        let mut storage = HostStoragePort::new(&host);
+        let _ = exec_raw(
+            &mut storage,
+            r#"INSERT INTO "document_pending_attachments"
+               (local_id, slot_id, name, storage_key, byte_length, content_sha256, created_at)
+               VALUES ('doc-queued', 's1', 'p.bin', 'blob-pending-only', 12, 'bbbb', '2026-04-01T00:00:00Z')"#,
+            Vec::new(),
+        );
+    }
+    init_sync_session(&host, &mut state);
+
+    // Queue lane WITHOUT stepping, delete the document, then step -> lane must NOT be admitted.
+    let _ = call_ok(
+        &host,
+        &mut state,
+        "syncRequestDocumentSync",
+        &json!({ "localId": "doc-queued", "documentId": "srv-queued" }),
+    );
+    let del = call_ok(
+        &host,
+        &mut state,
+        "deleteDocument",
+        &json!({ "localId": "doc-queued", "force": true, "purgeBlobs": true }),
+    );
+    assert_eq!(del["result"]["purgedBlobCount"], 1);
+    assert!(
+        call_ok(
+            &host,
+            &mut state,
+            "readBlob",
+            &json!({ "storageKey": "blob-pending-only" })
+        )["result"]["dataBase64"]
+            .is_null()
+    );
+    let stepped = call_ok(&host, &mut state, "syncStep", &json!({}));
+    assert_eq!(
+        stepped["result"]["pendingDocumentSyncs"]
+            .as_array()
+            .unwrap()
+            .len(),
+        0
+    );
+}
+
+#[test]
+fn filtered_intents_requester_org_read_model_empty_containers_and_inflight_pull_pause() {
+    let host = NativeCallbackHost::open_memory().unwrap();
+    let mut state = WasmEngineState::new();
+    let _ = call_ok(&host, &mut state, "migrateSchema", &json!({}));
+    let _ = call_ok(
+        &host,
+        &mut state,
+        "upsertContainer",
+        &json!({ "id": "ctr-1", "organizationId": "org-1" }),
+    );
+    let _ = call_ok(
+        &host,
+        &mut state,
+        "saveDocument",
+        &json!({ "localId": "doc-1", "containerId": "ctr-1", "runtimePeerSeed": "s1", "text": "x" }),
+    );
+    {
+        let mut storage = HostStoragePort::new(&host);
+        for id in ["i1", "i2"] {
+            upsert_local_intent(
+                &mut storage,
+                &pending_placement_intent(id, "doc-1", "doc-1", "ctr-1"),
+            )
+            .unwrap();
+        }
+        let _ = exec_raw(
+            &mut storage,
+            r#"INSERT INTO "organization_read_model_state"
+               (organization_id, cursor, profile_document_id, member_group_id, member_group_state_hash,
+                organization_state_hash, organization_state_version, organization_key_epoch,
+                organization_key_fingerprint, organization_member_count, updated_at)
+               VALUES ('org-1', 'cur-42', NULL, 'mg-1', 'h1', 'h2', 1, 1, 'fp-1', 1, '2026-04-01T00:00:00Z')"#,
+            Vec::new(),
+        );
+        let _ = exec_raw(
+            &mut storage,
+            r#"INSERT INTO "organization_read_model_requesters"
+               (organization_id, user_id, is_org_admin, applied_cursor, updated_at)
+               VALUES ('org-1', 'u-1', 1, 'cur-42', '2026-04-01T00:00:00Z')"#,
+            Vec::new(),
+        );
+    }
+
+    let filtered = call_ok(
+        &host,
+        &mut state,
+        "listLocalIntents",
+        &json!({ "lane": "document.placement", "status": "pending", "limit": 1 }),
+    );
+    assert_eq!(filtered["result"]["intents"].as_array().unwrap().len(), 1);
+
+    let rm = call_ok(
+        &host,
+        &mut state,
+        "getOrgReadModel",
+        &json!({ "organizationId": "org-1", "requesterUserId": "u-1" }),
+    );
+    assert_eq!(rm["result"]["appliedCursor"], "cur-42");
+
+    init_sync_session(&host, &mut state);
+    let empty_proj = call_state(
+        &host,
+        &mut state,
+        "syncQueryContainerProjections",
+        &json!({ "containerIds": [] }),
+    );
+    assert_eq!(empty_proj["ok"], false);
+    assert_eq!(empty_proj["code"], "invalid_params");
+
+    let pull = call_ok(
+        &host,
+        &mut state,
+        "syncPullDocumentPage",
+        &json!({
+            "documentId": "doc-1",
+            "contentKeyEpoch": 1,
+            "expectedLinkSetManifestHash": "a".repeat(64),
+            "expectedTargetHash": "b".repeat(64)
+        }),
+    );
+    let req_id = pull["result"]["pendingHttpRequestId"].as_u64().unwrap();
+    let _ = call_ok(
+        &host,
+        &mut state,
+        "setOrgSyncPause",
+        &json!({ "organizationId": "org-1", "paused": true }),
+    );
+    let done = call_ok(
+        &host,
+        &mut state,
+        "syncDeliverHttpResponse",
+        &json!({
+            "requestId": req_id,
+            "status": 200,
+            "headers": [],
+            "bodyBase64": encode_canonical_base64(b"{}")
+        }),
+    );
+    assert_eq!(done["result"]["lastWorkflowResult"]["ok"], false);
 }
