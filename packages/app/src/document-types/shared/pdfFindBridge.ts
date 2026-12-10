@@ -60,6 +60,10 @@ export function dispatchPdfFindCommand(
   });
 }
 
+function readObjectProperty(value: object, key: string): unknown {
+  return Reflect.get(value, key);
+}
+
 /**
  * Parse `updatefindmatchescount` or `updatefindcontrolstate` events emitted by
  * `PDFFindController` into 0-based indices for `documentFindMachine`.
@@ -70,20 +74,27 @@ export function parsePdfFindMatchesUpdate(
   if (typeof rawEvent !== "object" || rawEvent === null) {
     return null;
   }
-  const record = rawEvent as {
-    readonly matchesCount?: {
-      readonly current?: unknown;
-      readonly total?: unknown;
-    };
-    readonly rawQuery?: unknown;
-    readonly state?: unknown;
-  };
-  const pending = record.state === PDF_FIND_STATE.PENDING;
-  const total = readNonNegativeInt(record.matchesCount?.total);
-  const current = readNonNegativeInt(record.matchesCount?.current);
+  const stateValue = readObjectProperty(rawEvent, "state");
+  const pending = stateValue === PDF_FIND_STATE.PENDING;
+  const matchesCountValue = readObjectProperty(rawEvent, "matchesCount");
+  const matchesCountObject =
+    typeof matchesCountValue === "object" && matchesCountValue !== null
+      ? matchesCountValue
+      : null;
+  const total = readNonNegativeInt(
+    matchesCountObject
+      ? readObjectProperty(matchesCountObject, "total")
+      : undefined,
+  );
+  const current = readNonNegativeInt(
+    matchesCountObject
+      ? readObjectProperty(matchesCountObject, "current")
+      : undefined,
+  );
   const activeIndex =
     total > 0 ? Math.min(Math.max(current - 1, 0), total - 1) : -1;
-  const rawQuery = typeof record.rawQuery === "string" ? record.rawQuery : null;
+  const rawQueryValue = readObjectProperty(rawEvent, "rawQuery");
+  const rawQuery = typeof rawQueryValue === "string" ? rawQueryValue : null;
 
   return {
     activeIndex,
