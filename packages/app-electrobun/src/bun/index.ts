@@ -5,11 +5,16 @@ import { serve } from "bun";
 import Electrobun, { BrowserWindow, Utils } from "electrobun/bun";
 import pdfjsPackage from "pdfjs-dist/package.json" with { type: "json" };
 import { configureMainProcessDiagnostics } from "../diagnostics/mainProcess";
+import {
+  type ElectrobunNativeBridgeConfig,
+  injectNativeBridgeConfigIntoHtml,
+} from "../nativeBridgeProtocol";
 import { createRendererBuildConfig } from "../rendererEnvironment";
 import { planSaveFileRequest } from "../saveFileHandler";
 import { planTelemetryConsentRequest } from "../telemetryConsentHandler";
 import { installApplicationMenu } from "./applicationMenu";
 import { attachExternalLinkHandler } from "./externalLinks";
+import { createElectrobunNativeHost } from "./nativeHost";
 import { resolvePdfAssetPath } from "./pdfAssetPaths";
 
 const packageDirEnvName = "TEARLEADS_ELECTROBUN_PACKAGE_DIR";
@@ -17,7 +22,10 @@ const pdfAssetPrefix = `/pdfjs/${pdfjsPackage.version}/`;
 const isDev = process.env.NODE_ENV !== "production";
 // Keep the origin stable across launches: OPFS and localStorage are scoped
 // to its port. Stay off app-web's :3000 origin and its service workers.
+const appServerHost = "127.0.0.1";
 const appServerPort = 3002;
+const allowedBridgeHost = `${appServerHost}:${appServerPort}`;
+const allowedBridgeOrigin = `http://${allowedBridgeHost}`;
 // The user's anonymous-telemetry choice as the renderer last reported it (see
 // ../telemetryConsentBridge); nothing is reported until it says yes.
 let telemetryEnabled = false;
@@ -25,6 +33,18 @@ let telemetryEnabled = false;
 // app server binds.
 const mainDiagnostics = configureMainProcessDiagnostics(import.meta.url, {
   enabled: () => telemetryEnabled,
+});
+const nativeHost = createElectrobunNativeHost({
+  allowedHost: allowedBridgeHost,
+  allowedOrigin: allowedBridgeOrigin,
+  packageDir: process.env[packageDirEnvName],
+  userDataDir: Utils.paths.userData,
+});
+process.once("beforeExit", () => {
+  void nativeHost.close();
+});
+process.once("exit", () => {
+  nativeHost.closeSync();
 });
 
 function handleTelemetryConsentRequest(req: Request): Response | null {
@@ -39,7 +59,11 @@ function handleTelemetryConsentRequest(req: Request): Response | null {
 
 // The renderer's same-origin calls into the main process.
 async function handleBridgeRequest(req: Request): Promise<Response | null> {
-  return handleTelemetryConsentRequest(req) ?? handleSaveFileRequest(req);
+  return (
+    (await nativeHost.handleRequest(req)) ??
+    handleTelemetryConsentRequest(req) ??
+    handleSaveFileRequest(req)
+  );
 }
 
 // The renderer's WKWebView has no browser download destination, so the app posts
@@ -170,9 +194,24 @@ function getPackagedViewAssetPath(viewDir: string, pathname: string) {
   }
 }
 
-function createPackagedServerConfig() {
+function createHtmlResponse(html: string): Response {
+  return new Response(html, {
+    headers: {
+      "Cache-Control": "no-store",
+      "Content-Type": "text/html; charset=utf-8",
+    },
+  });
+}
+
+async function createPackagedServerConfig(
+  bridgeConfig: ElectrobunNativeBridgeConfig,
+) {
   const viewDir = fileURLToPath(new URL("../views/mainview/", import.meta.url));
   const indexPath = resolve(viewDir, "index.html");
+  const indexHtml = injectNativeBridgeConfigIntoHtml(
+    await Bun.file(indexPath).text(),
+    bridgeConfig,
+  );
 
   return {
     async fetch(req: Request) {
@@ -194,6 +233,9 @@ function createPackagedServerConfig() {
       }
 
       const responsePath = fileExists ? assetPath : indexPath;
+      if (responsePath === indexPath) {
+        return createHtmlResponse(indexHtml);
+      }
       const responseFile = Bun.file(responsePath);
 
       return new Response(responseFile, {
@@ -205,7 +247,9 @@ function createPackagedServerConfig() {
   };
 }
 
-async function createDevServerConfig() {
+async function createDevServerConfig(
+  bridgeConfig: ElectrobunNativeBridgeConfig,
+) {
   // Build the desktop renderer directly in dev. Reusing app-web's entrypoint
   // also reuses app-web's service-worker assumptions, which can affect the
   // desktop shell when stale :3000 browser state exists.
@@ -252,6 +296,10 @@ async function createDevServerConfig() {
   if (!indexOutput) {
     throw new Error("Missing built index.html response");
   }
+  const indexHtml = injectNativeBridgeConfigIntoHtml(
+    await indexOutput.text(),
+    bridgeConfig,
+  );
 
   return {
     async fetch(req: Request) {
@@ -286,7 +334,14 @@ async function createDevServerConfig() {
         });
       }
 
-      const webOutput = webOutputs.get(pathname) ?? indexOutput;
+      if (pathname === "/" || pathname === "/index.html") {
+        return createHtmlResponse(indexHtml);
+      }
+
+      const webOutput = webOutputs.get(pathname);
+      if (!webOutput) {
+        return createHtmlResponse(indexHtml);
+      }
       return new Response(webOutput, {
         headers: { "Content-Type": webOutput.type },
       });
@@ -295,9 +350,11 @@ async function createDevServerConfig() {
 }
 
 const appServer = serve({
-  hostname: "127.0.0.1",
+  hostname: appServerHost,
   port: appServerPort,
-  ...(isDev ? await createDevServerConfig() : createPackagedServerConfig()),
+  ...(isDev
+    ? await createDevServerConfig(nativeHost.bridgeConfig)
+    : await createPackagedServerConfig(nativeHost.bridgeConfig)),
   ...(isDev
     ? {
         development: {

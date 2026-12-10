@@ -463,3 +463,26 @@ test("encrypted OPFS blob store stores encrypted files under the namespace", asy
     );
   });
 });
+
+test("lazy encrypted blob store encrypts over an injected backing store without OPFS", async () => {
+  const { rawBytesByKey, store: innerStore } = createInspectableBlobStore();
+  const seenNamespaces: string[] = [];
+  const rawKey = crypto.getRandomValues(new Uint8Array(32));
+  const store = createLazyEncryptedBlobStore(
+    "identity-native",
+    async () => rawKey,
+    (namespace) => {
+      seenNamespaces.push(namespace);
+      return innerStore;
+    },
+  );
+
+  await store.writeBytes("slot-1", blobBytes("native disk plaintext"));
+  expect(seenNamespaces).toEqual(["identity-native"]);
+  const rawStored = rawBytesByKey.get("slot-1");
+  expect(rawStored).toBeDefined();
+  expect(TEXT_DECODER.decode(rawStored)).not.toContain("native disk plaintext");
+  await expect(store.readBytes("slot-1")).resolves.toEqual(
+    blobBytes("native disk plaintext"),
+  );
+});

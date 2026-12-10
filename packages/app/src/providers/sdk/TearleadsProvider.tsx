@@ -8,6 +8,7 @@ import {
   type LocalKeyPurpose,
   type LocalKeyring,
   Tearleads,
+  wrapEncryptedBlobStore,
 } from "@tearleads/client-sdk";
 import {
   createContext,
@@ -62,7 +63,9 @@ function allowDevelopmentBlobStoreFallback(): boolean {
   return DEVELOPMENT_HOSTNAMES.has(location.hostname);
 }
 
-function createDevelopmentBlobStoreFactory(): BlobStoreFactory {
+function createDevelopmentBlobStoreFactory(
+  createBackingBlobStore?: BlobStoreFactory | undefined,
+): BlobStoreFactory {
   if (!allowDevelopmentBlobStoreFallback()) {
     throw new Error(
       "AppHostConfig.createBlobStore is required outside local development.",
@@ -70,9 +73,14 @@ function createDevelopmentBlobStoreFactory(): BlobStoreFactory {
   }
 
   return (namespace) =>
-    createEncryptedBlobStore(namespace, {
-      key: DEVELOPMENT_LOCAL_STORAGE_KEY,
-    });
+    createBackingBlobStore
+      ? wrapEncryptedBlobStore(createBackingBlobStore(namespace), {
+          key: DEVELOPMENT_LOCAL_STORAGE_KEY,
+          namespace,
+        })
+      : createEncryptedBlobStore(namespace, {
+          key: DEVELOPMENT_LOCAL_STORAGE_KEY,
+        });
 }
 
 function localBlobStoreKeyPurpose(namespace: string): LocalKeyPurpose {
@@ -80,6 +88,7 @@ function localBlobStoreKeyPurpose(namespace: string): LocalKeyPurpose {
 }
 
 function createLocalKeyringBlobStoreFactory(input: {
+  readonly createBackingBlobStore?: BlobStoreFactory | undefined;
   readonly createLocalKeyring: () => LocalKeyring;
 }): BlobStoreFactory {
   let keyring: LocalKeyring | null = null;
@@ -106,8 +115,10 @@ function createLocalKeyringBlobStoreFactory(input: {
   }
 
   return (namespace) =>
-    createLazyEncryptedBlobStore(namespace, () =>
-      deriveBlobStoreKey(namespace),
+    createLazyEncryptedBlobStore(
+      namespace,
+      () => deriveBlobStoreKey(namespace),
+      input.createBackingBlobStore,
     );
 }
 
@@ -204,24 +215,37 @@ function useNetworkTransitionLog(tearleads: Tearleads): void {
   );
 }
 
+function useBlobStoreFactory(
+  createBlobStore: BlobStoreFactory | undefined,
+  createBackingBlobStore: BlobStoreFactory | undefined,
+  createLocalKeyring: (() => LocalKeyring) | undefined,
+): BlobStoreFactory {
+  return useMemo((): BlobStoreFactory => {
+    if (createBlobStore) {
+      return createBlobStore;
+    }
+
+    if (createLocalKeyring) {
+      return createLocalKeyringBlobStoreFactory({
+        createBackingBlobStore,
+        createLocalKeyring,
+      });
+    }
+
+    return createDevelopmentBlobStoreFactory(createBackingBlobStore);
+  }, [createBackingBlobStore, createBlobStore, createLocalKeyring]);
+}
+
 export function TearleadsProvider({ children }: PropsWithChildren) {
   const hostConfig = useAppHostConfig();
   const localKeyringLock = useLocalKeyringLock();
   const { log, logError } = useLog();
   const { syncEnabled } = useSyncMode();
-  const blobStoreFactory = useMemo((): BlobStoreFactory => {
-    if (hostConfig.createBlobStore) {
-      return hostConfig.createBlobStore;
-    }
-
-    if (localKeyringLock.createLocalKeyring) {
-      return createLocalKeyringBlobStoreFactory({
-        createLocalKeyring: localKeyringLock.createLocalKeyring,
-      });
-    }
-
-    return createDevelopmentBlobStoreFactory();
-  }, [hostConfig.createBlobStore, localKeyringLock.createLocalKeyring]);
+  const blobStoreFactory = useBlobStoreFactory(
+    hostConfig.createBlobStore,
+    hostConfig.createBackingBlobStore,
+    localKeyringLock.createLocalKeyring,
+  );
   const [tearleads] = useState(() => {
     const instance = new Tearleads({
       apiBaseUrl: hostConfig.apiBaseUrl,

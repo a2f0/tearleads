@@ -408,6 +408,7 @@ export function createEncryptedBlobStore(
 export function createLazyEncryptedBlobStore(
   namespace: string,
   keyProvider: () => Promise<EncryptedBlobStoreKey>,
+  createBackingStore?: ((namespace: string) => BlobStore) | undefined,
 ): BlobStore {
   let nextInitId = 0;
   let state: LazyEncryptedBlobStoreState = { status: "idle" };
@@ -427,7 +428,12 @@ export function createLazyEncryptedBlobStore(
     const initId = nextInitId;
     const promise = (async () => {
       const key = await keyProvider();
-      const store = createEncryptedBlobStore(namespace, { key });
+      const store = createBackingStore
+        ? wrapEncryptedBlobStore(createBackingStore(namespace), {
+            key,
+            namespace,
+          })
+        : createEncryptedBlobStore(namespace, { key });
       const { nextState, storeToClose } = transitionLazyEncryptedBlobStoreState(
         state,
         { initId, store, type: "resolve" },

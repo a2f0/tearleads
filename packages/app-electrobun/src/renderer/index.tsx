@@ -13,9 +13,16 @@ import { createTelemetryConsent } from "app/host/telemetryConsent";
 import { createRoot } from "react-dom/client";
 import { configureElectrobunSentry } from "../diagnostics/sentry";
 import { createElectrobunFileSaver } from "./electrobunFileSaver";
+import { createElectrobunNativeBlobStore } from "./electrobunNativeBlobStore";
+import { createElectrobunNativePasswordKeychain } from "./electrobunNativePasswordKeychain";
+import { createElectrobunNativeSQLiteRuntime } from "./electrobunNativeSqliteRuntime";
 import { shareTelemetryConsentWithMainProcess } from "./mainProcessTelemetryConsent";
+import {
+  createElectrobunNativeBridgeClient,
+  readElectrobunNativeBridgeConfig,
+} from "./nativeBridgeClient";
 
-function createElectrobunSQLiteRuntime() {
+function createFallbackWorkerSQLiteRuntime() {
   const workerUrl =
     location.protocol === "http:"
       ? "/worker.js"
@@ -28,6 +35,17 @@ function createElectrobunSQLiteRuntime() {
     workerUrl,
   });
 }
+
+const bridgeConfig = readElectrobunNativeBridgeConfig();
+const nativeBridgeClient = bridgeConfig
+  ? createElectrobunNativeBridgeClient(bridgeConfig.token)
+  : null;
+const useNativeStorage = Boolean(
+  bridgeConfig?.nativeStorage && nativeBridgeClient,
+);
+const useNativeKeychain = Boolean(
+  bridgeConfig?.nativeKeychain && nativeBridgeClient,
+);
 
 const elem = document.getElementById("root");
 if (!elem) {
@@ -78,7 +96,23 @@ renderApp(createRoot(elem), {
     // The desktop WKWebView has no browser download destination; route the
     // download through the Bun main process, which writes to ~/Downloads.
     createFileSaver: createElectrobunFileSaver,
-    createSQLiteRuntime: createElectrobunSQLiteRuntime,
+    ...(useNativeStorage && nativeBridgeClient
+      ? {
+          clearNativeCache: () => nativeBridgeClient.wipeBlobs(),
+          createBackingBlobStore: (namespace: string) =>
+            createElectrobunNativeBlobStore(nativeBridgeClient, namespace),
+          createSQLiteRuntime: () =>
+            createElectrobunNativeSQLiteRuntime(nativeBridgeClient),
+        }
+      : {
+          createSQLiteRuntime: createFallbackWorkerSQLiteRuntime,
+        }),
+    ...(useNativeKeychain && nativeBridgeClient
+      ? {
+          createPasswordKeychain: () =>
+            createElectrobunNativePasswordKeychain(nativeBridgeClient),
+        }
+      : {}),
     probeApiNetworkFailures: true,
     profile: APP_HOST_PROFILES.app,
     // Electrobun is also a single WKWebView backed by one dedicated worker.
