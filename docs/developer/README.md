@@ -8,6 +8,10 @@ For protocol specifications and security guarantees, see the
 
 - [Architecture vocabulary](architecture-vocabulary.md): lanes, layers, planes,
   facades, and [subsystems](../subsystems.md).
+- [Rust core architecture](rust-architecture.md): the 15-crate Rust workspace,
+  four WASM/native host topologies, and TS-to-Rust bridge singletons.
+- [Rust, WASM, and Protobuf standards](rust-standards.md): lint baseline,
+  `unsafe_code` policy, WASM size budgets, and C ABI governance.
 - [Client SDK](client-sdk.md): public API, setup, hosting, storage, seams, and
   runtime behavior for `@tearleads/client-sdk`.
 - [User device state](user-device-state.md): the signed per-user device chain

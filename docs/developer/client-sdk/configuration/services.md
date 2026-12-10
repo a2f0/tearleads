@@ -16,6 +16,7 @@ Client capabilities:
 | `tearleads.identity` | signing and encapsulation key pairs, seed phrase state |
 | `tearleads.blobs` | local blob byte storage |
 | `tearleads.session` | registration, auth token, personal-org identity, and active context |
+| `tearleads.devices` | device-chain listing, renaming, revocation, seedless public-key pairing (`startPairing`/`inspectPairing`/`approvePairing`/`pollPairing`/`finishPairing`/`cancelPairing`), and explicit cold recovery (`recoverWithSeedPhrase`; see [user device pairing](../../user-device-pairing.md)) |
 | `tearleads.twoFactor` | TOTP two-factor enrollment, confirmation, recovery codes, and status (see [local keyring](../local-keyring.md)) |
 | `tearleads.network` | online/offline state passed into sync workflows |
 | `tearleads.apiVersion` | latest `X-Tearleads-Api-Version` response header, for diagnostics |

@@ -29,8 +29,13 @@ exists but is still initializing (`"idle"`) or a failed initialization
 (`"error"`). Publish a destroyed runtime with
 `tearleads.database.clear("terminated")`.
 
-Browser and Electron hosts create worker-backed SQLite runtimes with
-`createSQLiteRuntime()` from `@tearleads/client-sdk/sqlite`.
+Browser hosts (as well as shipped Capacitor builds without a linked mobile
+native library, and Electrobun fallback builds) create worker-backed SQLite
+runtimes with `createSQLiteRuntime()` from `@tearleads/client-sdk/sqlite`.
+Electrobun builds with `libtearleads_native` (and Capacitor builds that link the
+mobile native library) instead boot native Rust `SQLite3MultipleCiphers` +
+atomic disk blobs
+([storage layout](../../storage-layout.md#native-desktop-and-mobile-storage)).
 [`SQLiteRuntime`](../../../packages/client-sdk/src/sqlite/index.ts) is the host
 lifecycle object with required `id`, `client`, `destroy()`, `deleteData()`, and
 `terminateNow()` members and optional `renewClient()` and
@@ -58,6 +63,7 @@ SQLite vocabulary:
 | `ExecSql`, [`SqlTableSchema`](../../../packages/client-sdk/src/data/sqlite/sqlTableSchema.ts), `ensureSqlTables`, [`runSerializedSqlMutation`](../../../packages/client-sdk/src/data/sqlite/sqlExec.ts) | Explicit executor, schema (including optional idempotent `migrate` hooks for host-owned projection tables), and mutation helpers for host-owned persistence edges |
 | [`resetConnectionSchemaMemo(execSql)`](../../../packages/client-sdk/src/data/sqlite/sqlExec.ts) | Forgetting the connection's completed schema-ensure memo after a host operation rebuilds tables out from under the runtime (local backup restore) |
 | [`wipeOpfsStorage(options?)`](../../../packages/sqlite-worker/src/wipeOpfsStorage.ts) | Device reset: removing every entry in the origin's OPFS. It resolves `"unavailable"` where the calling thread has no OPFS (a WKWebView main thread); there the worker client's `wipeStorage()`, sent before the first `init`, does the same |
+| [`createBrowserRustEngineCoordinator`](../../../packages/client-sdk/src/sqlite/engine-worker/browserRustEngineCoordinator.ts), [`createCoLocatedRustEngineCoordinator`](../../../packages/client-sdk/src/sqlite/engine-worker/coLocatedRustEngineCoordinator.ts), [`createCoLocatedRustEngineWorkerHost`](../../../packages/client-sdk/src/sqlite/engine-worker/coLocatedRustEngineWorker.ts), [`openOpfsSahPoolBlobStore`](../../../packages/client-sdk/src/sqlite/engine-worker/opfsSahPoolBlobStore.ts) | Opt-in co-located browser Rust engine Dedicated Worker runtime (`/engine-worker.js` + `/tearleads_engine_wasm.wasm`) with multi-tab Web Locks leader election and dual-pack `TLB2` OPFS blob storage ([co-located engine worker](co-located-engine-worker.md)) |
 
 Host runtime code should use this facade instead of importing
 [`createDatabaseRuntime`](../../../packages/sqlite-worker/src/runtime.ts),
@@ -154,7 +160,9 @@ opts into an identity namespace even when a fixed store was supplied;
 `useEphemeralStore` explicitly selects anonymous storage. Finish or cancel
 pending identity setup before making these explicit host switches.
 
-For browser and Electron hosts, prefer an encrypted local blob store factory:
+For browser and WebView hosts, prefer an encrypted local blob store factory
+(Electrobun and Capacitor native builds wrap their native disk backing store
+with `createLazyEncryptedBlobStore` inside the WebView):
 
 ```ts
 new Tearleads({

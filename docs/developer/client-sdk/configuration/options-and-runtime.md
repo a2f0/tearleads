@@ -9,10 +9,10 @@ Runtime input snapshots expose only these capability groups:
 | Group | Fields |
 | --- | --- |
 | `auth` | `userId`, `defaultOrganizationId`, `organizationId`, `rootContainerId`, `isAuthenticated`, `isRoot` |
-| `crypto` | `signingKeyPair`, `signingFingerprint`, `encapsulationKeyPair` |
+| `crypto` | `signingKeyPair`, `signingFingerprint`, `encapsulationKeyPair`, `artifactSigner`, `userEncryptionSecretKeys` |
 | `infra` | `dbStatus`, `execSql`, `blobStore`, `documentProjectors` |
 | `state` | `containerId`, `domainScope`, `events`, `online`, `serverEventsConnected`, `serverEventsConnectionGeneration`, `serverEventsPendingConnectAttempt`, `peerScope` |
-| `util` | `log`, `logError`, `isRemoteSyncBlocked` |
+| `util` | `log`, `logError`, `isRemoteSyncBlocked`, `reportSecurityIncident` |
 
 `util.logError` is optional for document/container runtimes. Quarantines, failed
 local writes, failed lane runs, and thrown container shares retain the original

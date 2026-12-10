@@ -4,7 +4,13 @@ The `tearleads` command line: a Tearleads client for the terminal, built on the
 [client SDK](../client-sdk/README.md). It signs in to an existing account
 with the account's recovery key and works on it like any other device.
 
-It is workspace-only for now and runs from source with Bun on macOS or Linux.
+It is workspace-only for now and runs from source with Bun on macOS or Linux,
+requiring the compiled native Rust shared library (`@tearleads/core/native`,
+`libtearleads_native.{dylib,so}`) for native RPC transport, ChaCha20 SQLite,
+hardware AES-256-GCM, and native OS keychain access. For a zero-Bun standalone
+native binary sharing the same on-disk store and OS keychain format (plus `fs`
+VFS commands), see
+[`packages/core/crates/tearleads-cli/README.md`](../core/crates/tearleads-cli/README.md).
 
 ## Quick start
 
@@ -12,7 +18,7 @@ From the repository root:
 
 ```sh
 bun install                 # links the CLI's workspace dependencies
-bun run build:runtime       # SQLite and the client SDK, which the CLI loads
+bun run build:runtime       # builds @tearleads/core (WASM + native lib), SQLite, and client SDK
 bun run tearleads login     # paste the recovery key from Identity Manager
 bun run tearleads whoami
 bun run tearleads orgs
@@ -41,11 +47,20 @@ without a Keychain or keyring, skip `login` and pass
 ```text
 Usage: tearleads <command> [--env production|staging|development] [--identity <id>] [--org <id>] [--trace]
        tearleads <command> --ephemeral
+       tearleads <command> --key-stdin [--api-url <origin>]
        tearleads login [--label <label>] [--env <target>]
        tearleads register [--label <label>] [--accept-terms]
        tearleads identities [--env <target>]
        tearleads switch <identity> [--env <target>]
        tearleads logout [<identity> | --all] [--env <target>]
+       tearleads seed [--roster [--accept-terms]]
+       tearleads seed-sync-refusals [output-file] [--no-password] [--force] [--skip-remote] [--accept-terms]
+       tearleads backup [output-file] [--offline] [--no-blobs] [--no-password] [--force] [--org <id>] [--ephemeral]
+       tearleads restore <file.tbu> [--inspect] [--force]
+       tearleads restore-keepass <file.kdbx> [--name <folder>] [--key-file <path>]
+       tearleads restore-matrix-secrets <directory> [--name <folder>]
+       tearleads export-matrix-secrets <directory> [--name <folder>]
+       tearleads storage path|status|clear [--env <target>]
 
 Commands:
   login      Save a recovery key (seed phrase) for the target in the macOS
@@ -126,9 +141,9 @@ with `--key-stdin`. Nothing is asked when the account already exists.
 ### One-time keys
 
 `--key-stdin` makes any command that signs in (not `login`, `logout`,
-`identities`, `switch`, or `storage`) read a one-time recovery key, from the
-terminal without echo or from piped stdin, instead of a saved identity. It
-stays outside the saved set and cannot be combined with `--identity` or
+`identities`, `switch`, `restore`, or `storage`) read a one-time recovery key,
+from the terminal without echo or from piped stdin, instead of a saved identity.
+It stays outside the saved set and cannot be combined with `--identity` or
 `--label`. The key stays in memory for that command and is never saved, so
 nothing touches the Keychain or keyring: use it over SSH, in a container, or
 on a machine with no desktop session. `restore-keepass` also asks for the
