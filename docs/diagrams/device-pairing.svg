@@ -1,0 +1,100 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="516" viewBox="0 0 720 516" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
+  <title>Public-key device pairing rendezvous</title>
+  <desc>Three-lane flow for public-key device pairing. The new device generates random device keys and a pairing nonce, seals its device descriptor, self-signs the request, and posts to POST /auth/device-pairing to receive a pairingId and secret statusToken. It shares a QR or text token and 8-character SAS out of band. The approving device fetches GET /auth/device-pairing/:id, checks the self-signature, commitment, and SAS, commits PUT /auth/device-state adding the new device, and calls POST /auth/device-pairing/:id/complete with an HMAC approvalTag. The new device polls GET /auth/device-pairing/:id/status with X-Pairing-Status-Token, verifies the approvalTag, signs in with its new device key, verifies the user device chain, unwraps key epochs, and adopts a seedless identity.</desc>
+  <defs>
+    <marker id="device-pairing-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0,0 L10,5 L0,10 z" class="arrowhead"/>
+    </marker>
+    <marker id="device-pairing-key" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0,0 L10,5 L0,10 z" class="arrowhead-key"/>
+    </marker>
+    <style>
+      .canvas,.box,.kbox { fill: #ffffff; }
+      .band { fill: #f8fafc; }
+      .box,.edge { stroke: #4b5563; stroke-width: 1.25; }
+      .kbox,.kedge { stroke: #b45309; stroke-width: 1.25; stroke-dasharray: 5 3; }
+      .edge,.kedge { fill: none; }
+      .arrowhead { fill: #4b5563; }
+      .arrowhead-key { fill: #b45309; }
+      .colhead { font-size: 13px; font-weight: 600; fill: #111827; letter-spacing: 0.04em; text-transform: uppercase; }
+      .name { font-size: 14px; font-weight: 600; fill: #111827; }
+      .meta { font-size: 12px; fill: #4b5563; }
+      .mono { font-size: 12px; fill: #374151; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+      .klabel { font-size: 12px; fill: #92400e; }
+      @media (prefers-color-scheme: dark) {
+        .canvas,.box,.kbox { fill: #18181b; }
+        .band { fill: #242427; }
+        .box,.edge { stroke: #d4d4d8; }
+        .kbox,.kedge { stroke: #fbbf24; }
+        .arrowhead,.meta { fill: #d4d4d8; }
+        .arrowhead-key,.klabel { fill: #fbbf24; }
+        .colhead,.name { fill: #fafafa; }
+        .mono { fill: #e4e4e7; }
+      }
+    </style>
+  </defs>
+
+  <rect width="720" height="516" class="canvas"/>
+  <rect x="16" y="16" width="208" height="456" rx="4" class="band"/>
+  <text x="28" y="38" class="colhead">New device (seedless)</text>
+  <rect x="256" y="16" width="208" height="456" rx="4" class="band"/>
+  <text x="268" y="38" class="colhead">API rendezvous</text>
+  <rect x="496" y="16" width="208" height="456" rx="4" class="band"/>
+  <text x="508" y="38" class="colhead">Approving device</text>
+
+  <rect x="24" y="52" width="192" height="82" rx="4" class="box"/>
+  <text x="34" y="74" class="name">1. Start pairing</text>
+  <text x="34" y="93" class="meta">Generate device keys +</text>
+  <text x="34" y="109" class="meta">nonce; seal descriptor;</text>
+  <text x="34" y="125" class="meta">self-sign public keys</text>
+  <path d="M216 93 H262" class="edge" marker-end="url(#device-pairing-arrow)"/>
+
+  <rect x="264" y="52" width="192" height="82" rx="4" class="box"/>
+  <text x="274" y="74" class="name">POST /device-pairing</text>
+  <text x="274" y="93" class="meta">Verify self-signature;</text>
+  <text x="274" y="109" class="meta">store 300 s pending row;</text>
+  <text x="274" y="125" class="meta">issue statusToken</text>
+
+  <rect x="24" y="152" width="192" height="58" rx="4" class="kbox"/>
+  <text x="34" y="174" class="name">2. Out-of-band code</text>
+  <text x="34" y="193" class="meta">QR/token + 8-char SAS</text>
+  <path d="M216 181 H502" class="kedge" marker-end="url(#device-pairing-key)"/>
+  <text x="360" y="174" text-anchor="middle" class="klabel">scan or paste (nonce + commitment)</text>
+
+  <rect x="504" y="152" width="192" height="82" rx="4" class="box"/>
+  <text x="514" y="174" class="name">3. Inspect &amp; confirm</text>
+  <text x="514" y="193" class="meta">GET /device-pairing/:id;</text>
+  <text x="514" y="209" class="meta">verify self-sig, commit,</text>
+  <text x="514" y="225" class="meta">descriptor, and SAS</text>
+  <path d="M600 234 V254" class="edge" marker-end="url(#device-pairing-arrow)"/>
+
+  <rect x="504" y="256" width="192" height="86" rx="4" class="box"/>
+  <text x="514" y="278" class="name">4. Approve &amp; commit</text>
+  <text x="514" y="297" class="meta">PUT /auth/device-state</text>
+  <text x="514" y="313" class="meta">(wraps epoch to device);</text>
+  <text x="514" y="329" class="meta">POST .../complete + tag</text>
+  <path d="M504 299 H458" class="edge" marker-end="url(#device-pairing-arrow)"/>
+
+  <rect x="264" y="256" width="192" height="86" rx="4" class="box"/>
+  <text x="274" y="278" class="name">Complete (60 s TTL)</text>
+  <text x="274" y="297" class="meta">Consume pending row;</text>
+  <text x="274" y="313" class="meta">hold root public keys,</text>
+  <text x="274" y="329" class="meta">head hash &amp; approvalTag</text>
+  <path d="M264 316 H218" class="edge" marker-end="url(#device-pairing-arrow)"/>
+
+  <rect x="24" y="256" width="192" height="86" rx="4" class="box"/>
+  <text x="34" y="278" class="name">5. Poll /status</text>
+  <text x="34" y="297" class="mono">X-Pairing-Status-Token</text>
+  <text x="34" y="315" class="meta">Verify HMAC approvalTag</text>
+  <text x="34" y="331" class="meta">against pairing nonce</text>
+  <path d="M120 342 V362" class="edge" marker-end="url(#device-pairing-arrow)"/>
+
+  <rect x="24" y="364" width="192" height="96" rx="4" class="kbox"/>
+  <text x="34" y="386" class="name">6. Finish &amp; sign in</text>
+  <text x="34" y="405" class="meta">Auth with device key;</text>
+  <text x="34" y="421" class="meta">verify chain &amp; unwrap</text>
+  <text x="34" y="437" class="meta">keyring; adopt seedless</text>
+  <text x="34" y="453" class="meta">identity (no phrase)</text>
+
+  <text x="16" y="498" class="meta">Pair Device tray app supports both directions (Pair another device / Pair this device with identity switch &amp; rollback).</text>
+</svg>

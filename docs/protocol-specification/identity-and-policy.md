@@ -13,8 +13,12 @@ an account create call. `POST /auth/register` submits:
 - `userId`, `organizationId`, and `rootContainerId`
 - signing and encapsulation public keys, each as canonical padded base64 of
   its fixed-length bytes
+- `initialUserDeviceState`, the root-signed version-1 genesis
+  [user device state](../developer/user-device-state.md) carrying the genesis
+  device's public keys, epoch-1 user encryption key, and wrapped epoch envelopes
 - the initial reserved [`Admins` group](../glossary/principals.md#organization-admins-group)
   policy and direct [member envelope](../glossary/keys.md#member-envelope)
+  wrapped to the epoch-1 user encryption key
 - the initial reserved
   [`Members` group](../glossary/principals.md#organization-members-group)
   policy, holding the registering user
@@ -25,15 +29,17 @@ an account create call. `POST /auth/register` submits:
 - optional create requests for the organization profile document, the
   roster-profile container and document, and initial system containers
 
-The API validates the user key fingerprints, creates the user, organization,
-reserved groups, initial principal policies, and every requested container, KEK
-state, and metadata or profile document in one transaction, then returns a login
-challenge. The initial `Admins` policy must project the registering user as the
-sole admin. The initial `Members` policy must project the registering user as
-admin. The initial organization policy must target the new organization, be
-version `1`, use key epoch `1`, be signed by the registering user, project only
-the registering user as admin, and carry a version-2 authority descriptor
-committing the exact initial heads of both reserved groups.
+The API validates the user key fingerprints and `initialUserDeviceState`, locks
+the root and genesis device signing keys, creates the user, `user_device_states`
+and `user_devices`, organization, reserved groups, initial principal policies,
+and every requested container, KEK state, and metadata or profile document in
+one transaction, then returns a login challenge. The initial `Admins` policy
+must project the registering user as the sole admin. The initial `Members`
+policy must project the registering user as admin. The initial organization
+policy must target the new organization, be version `1`, use key epoch `1`, be
+signed by the registering user, project only the registering user as admin, and
+carry a version-2 authority descriptor committing the exact initial heads of
+both reserved groups.
 
 The response returns each created container and document head, each acknowledged
 by hash as described under container mutation conflicts below. The client checks
@@ -95,9 +101,16 @@ device its [device chain](../developer/user-device-state.md) holds active. A
 device's session is bound to that device: removing the device from the chain
 ends its sessions and its key no longer signs in. The key that opened a
 session does not limit which of the user's keys may sign what the session
-submits. A device signs an access event or a write header under a device name
-that cites the chain state it signed under, `device:<deviceId>:<stateHash>`;
-the API accepts it while the device is active and was active in that state.
+submits. A device signs an access event, write header, principal policy state, leave
+request, or replacement authorization under a device name that cites the chain
+state it signed under, `device:<deviceId>:<stateHash>`; the API accepts it while
+the device is active and was active in that state. Additional seedless installs
+enroll via the five `/auth/device-pairing*` rendezvous routes
+([user-device-pairing.md](../developer/user-device-pairing.md)). When
+`POST /organizations` receives bootstrap member envelopes targeting an older
+user encryption key epoch than the caller's current device-chain head, it
+refuses fresh requests with `409 user_key_epoch_stale` so the client refreshes
+its chain and rebuilds.
 
 An identity can add a second factor: a TOTP authenticator (RFC 6238, SHA-1,
 six digits, thirty-second steps, one step of drift) with ten single-use
@@ -195,7 +208,8 @@ Public keys and envelope fields use canonical base64 and exact
 [ML-KEM-1024](../cipher-suites.md#ml-kem-1024-key-encapsulation) sizes: 1568-byte
 public keys/ciphertexts and a 3184-byte wrapped secret plus AES-GCM tag.
 Envelopes cover the direct projection one-to-one and bind each member id,
-recipient fingerprint, KEM ciphertext, and wrapped key. The root does not commit
+`userDeviceStateHash`, `userKeyEpoch`, recipient fingerprint, KEM ciphertext,
+and wrapped key. The root does not commit
 active state; separate policy validation binds the principal and key epoch.
 Principal-state signing and hashing use the domain `tearleads.principal-state`.
 

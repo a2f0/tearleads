@@ -24,7 +24,7 @@ A signed, append-only **device chain** says which device keys act for the
 root identity and which user encryption key is current. Anyone can check the
 chain against the root identity they already pinned.
 
-![The recovery phrase derives a root signing key and a root recovery key. Each device has its own random signing and encapsulation keys. One random secret per key epoch derives the user encryption key, the keyring seal key, and a device-label key, and is wrapped to every active device and to the root recovery key.](../diagrams/user-device-keys.svg)
+![The recovery phrase derives a root signing key and a root recovery key. Each device has its own random signing and encapsulation keys. One random secret per key epoch derives the user encryption key, the keyring seal key, the device-label key, and the device-descriptor key, and is wrapped to every active device and to the root recovery key.](../diagrams/user-device-keys.svg)
 
 ## Status
 
@@ -237,8 +237,10 @@ the platform and operating system a device was added as, is carried the same way
 
 ## API
 
-Three routes, all behind a session
-([`routes/auth/userDeviceState.ts`](../../packages/api/src/routes/auth/userDeviceState.ts)):
+Three device-chain routes, all behind a session
+([`routes/auth/userDeviceState.ts`](../../packages/api/src/routes/auth/userDeviceState.ts)),
+paired with the five public-key pairing rendezvous routes in
+[user-device-pairing.md](user-device-pairing.md#pairing-rendezvous-api):
 
 - `PUT /auth/device-state` appends one state to the caller's own chain. The
   session says whose chain it is; the state's signature, verified against the
@@ -353,60 +355,53 @@ For a device name it reads the signer's chain from
 already trusts for that user, and takes the cited device's key if the device
 was active in the cited state
 ([`deviceSigners.ts`](../../packages/client-sdk/src/data/trustedUserIdentity/deviceSigners.ts)).
-Verified chains are held in a bounded LRU cache with persisted SQLite
-checkpoints (`user_device_chain_checkpoints`, a device-local table excluded
-from backup export/restore) and extended when a citation names a state not yet
-held. A served chain that is shorter than the verified checkpoint, or differs
-from it, is refused as a rollback or an equivocation across restarts and cache
-evictions.
+Verified chains are held in a bounded in-memory LRU cache (with a
+head-version-keyed, TTL-bounded negative cache for unknown citations) and
+extended when a citation names a state not yet held, with durable SQLite
+checkpoints (`user_device_chain_checkpoints`, device-local and excluded from
+backup export/restore;
+[`userDeviceChainCheckpointStore.ts`](../../packages/client-sdk/src/data/trustedUserIdentity/userDeviceChainCheckpointStore.ts))
+keyed by the full root identity (`identityTrustDomain`, `userId`,
+`rootSigningKeyFingerprint`, `rootRecoveryKeyFingerprint`). A served chain that
+is shorter than or diverges from the checkpoint is refused as rollback or
+equivocation across restarts and evictions without letting an unpinned identity
+poison an honest user's checkpoint.
 
 A client cannot tell when a device signed: an artifact that cites a state the
 device was active in verifies even if the device was removed afterwards.
 Refusing what a removed device submits is the API's job, as the table above
 says, so a client relies on the API for that.
 
-An install signs with the device key it signed in with
+An install signs with the enrolled device key it signed in with
 ([`author.ts`](../../packages/client-sdk/src/workflows/documents/author.ts)),
-under a name citing the chain state its enrollment last verified. It signs
-with the root key in a session it did not open with its device key: the first
-session after registration, a session the app restored, and after the server
-refused its device key. The key is dropped when the session ends or the
-identity changes. Revoking a grant from the organization manager signs its
-event with the root key, which is as valid: it takes an explicit root signing
-context, like the policy change it accompanies.
-
-The SDK holds verified chains in a bounded in-memory LRU cache (with a
-head-version-keyed, TTL-bounded negative cache for unknown state citations) and
-persists each verified checkpoint keyed by the full root identity
-(`identityTrustDomain`, `userId`, `rootSigningKeyFingerprint`, and
-`rootRecoveryKeyFingerprint`, storing `version` and `stateHash`) in SQLite
-(`user_device_chain_checkpoints`,
-[`userDeviceChainCheckpointStore.ts`](../../packages/client-sdk/src/data/trustedUserIdentity/userDeviceChainCheckpointStore.ts)),
-so rollback and equivocation are refused across app restarts and LRU evictions
-without letting an unpinned or substituted identity poison an honest user's
-checkpoint.
+under a name citing the chain state its enrollment last verified. It uses the
+root key only when no enrolled device signer is active (the first session after
+registration, a restored session without a device signer, or explicit cold
+recovery) — never after the server refused its device key. Group policy
+mutations and direct container grant revocations from Org Manager likewise sign
+with the active device `artifactSigner`
+([`principalMutations.ts`](../../packages/client-sdk/src/client/organizations/principalMutations.ts)),
+falling back to `"root"` only when no device signer is loaded. The key is
+dropped when the session ends or the identity changes.
 
 ## Managing devices
 
-![Removing a device, in three lanes. The remaining install signs the next state of the chain, which drops the device and opens a new key epoch, and stores the new epoch's secret. The API verifies and stores the state, ends the removed device's sessions, and refuses its key for signing in and for signing artifacts. The removed install's next sign-in with its device key is refused; it signs in with the root key, reads the chain, finds its removal, and erases its device keys.](../diagrams/device-removal.svg)
+![Removing a device, in three lanes. The remaining install signs the next state dropping the device and opening a new key epoch, then rotates personal Admins/Members keys while shared-org admins rotate stale shared groups. The API stores the state, ends the removed device's sessions, and refuses its key. The removed install fails sign-in closed without root fallback, keeps local SQLite intact, and requires explicit recovery or re-pairing.](../diagrams/device-removal.svg)
 
 `tearleads.devices`
-([`deviceManagement.ts`](../../packages/client-sdk/src/client/session/deviceManagement.ts))
+([`installDevice.ts`](../../packages/client-sdk/src/client/session/installDevice.ts),
+[`deviceManagement.ts`](../../packages/client-sdk/src/client/session/deviceManagement.ts))
 reads the signed-in user's chain, verified from the root identity and checked
-against the checkpoint the install holds.
+against the checkpoint the install holds:
 
-- `list()` returns the active devices, oldest first, and says which one this
-  install is.
-- `remove(deviceId)` signs a successor state with this install's active device
-  key (or the root key during recovery) that drops the device and starts a new
-  key epoch, whose secret is wrapped to the remaining devices and the root
-  recovery key only. A commit that loses a race to another install's is read
-  again and retried.
-- `startPairing()` / `inspectPairing()` / `approvePairing()` / `pollPairing()`
-  / `finishPairing()` enroll a new seedless device over the short-lived pairing
-  rendezvous while verifying the out-of-band commitment and HMAC approval tag.
-  The new device may report a [descriptor](user-device-descriptors.md), which
-  the approver confirms or corrects.
+- `list()`, `rename(deviceId, label)`, and `remove(deviceId)` inspect active
+  devices, update sealed labels, and revoke a device (advancing the key epoch
+  and retrying on commit races).
+- `startPairing()`, `inspectPairing()`, `approvePairing()`, `pollPairing()`,
+  `finishPairing()`, `cancelPairing()`, and `recoverWithSeedPhrase()` handle
+  seedless public-key pairing and explicit cold recovery (see
+  [user-device-pairing.md](user-device-pairing.md) and
+  [user-device-descriptors.md](user-device-descriptors.md)).
 
 After the commit the remover stores the new epoch's secret and the new head,
 or, if it removed itself, forgets its keys. The API ends the removed device's
@@ -422,7 +417,7 @@ may manually destroy the local identity.
 
 ## Enrollment
 
-![After a sign-in the install reads and verifies its user's chain. With no chain, the root signs a genesis for this install's device keys. If the chain names the install, it unwraps every key epoch with its device key. If the chain never named it, the root adds this install's device keys through the recovery key. If the chain named it and no longer does, it erases its keys and stays removed. The stored enrollment moves from pending to enrolled, and from either to removed.](../diagrams/device-enrollment.svg)
+![How installs enroll: registration commits genesis atomically, everyday installs pair seedlessly via public-key rendezvous, cold recovery signs a root successor transiently via the recovery key, and removed installs erase keys and stay removed until explicit recovery or re-pairing replaces the marker at a higher version.](../diagrams/device-enrollment.svg)
 
 After a sign-in that is not a renewal, the SDK enrolls the install
 ([`deviceEnrollment.ts`](../../packages/client-sdk/src/client/session/deviceEnrollment.ts)):
@@ -441,10 +436,9 @@ After a sign-in that is not a renewal, the SDK enrolls the install
   keeps a marker, so it is not enrolled again. Enrolling again would undo a
   revocation.
 
-Normal additional installs enroll through public-key pairing (signed by an
-existing active device, keeping the new install seedless). Cold recovery uses
-the recovery phrase on a fresh install to sign a root successor state and
-unwrap the sealed keyring through the root recovery key.
+Everyday additional installs pair seedlessly via public-key rendezvous, while
+cold recovery derives root keys transiently from the recovery phrase
+([user-device-pairing.md](user-device-pairing.md)).
 
 The device keys are stored as pending before the state that names them is
 sent. A sign-in that ends between the two, or a commit whose response is lost,
@@ -464,10 +458,13 @@ nothing.
 
 The stored enrollment is one closed state with a single transition rule,
 [`mayReplaceUserDeviceEnrollment`](../../packages/client-sdk/src/data/trustedUserIdentity/userDeviceEnrollmentStore.ts),
-checked inside the write transaction: the device id never changes, the status
-only moves forward, and the checkpoint neither moves back nor changes at a
-version it already holds. Two tabs signing in at once therefore cannot
-overwrite each other's keys or bring a removed install back.
+checked inside the write transaction: ordinarily the device id never changes,
+the status only moves forward, and the checkpoint never regresses or forks. An
+explicit `allowRecoveryReplacement: true` transition (used only by
+`recoverWithSeedPhrase` and `finishPairing`) allows cold recovery or re-pairing
+to replace a `removed` marker with a fresh `deviceId` at a strictly higher
+`chainVersion`, so concurrent tabs can neither overwrite each other's keys nor
+silently un-revoke an install.
 
 The install's device private keys, the key epoch secrets it has unwrapped, and
 its checkpoint live in the `user_device_enrollments` table of the SDK's

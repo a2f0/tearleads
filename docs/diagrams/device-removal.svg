@@ -1,65 +1,85 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="720" height="404" viewBox="0 0 720 404" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="444" viewBox="0 0 720 444" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
   <title>Removing a device from a user’s device chain</title>
-  <desc>Removing a device, in three lanes: the remaining install, the API, and the removed install. The remaining install signs the next state of the chain, which drops the device and opens a new key epoch wrapped only to the remaining devices and the root recovery key, and stores the new epoch’s secret. The API verifies and stores the state, ends the removed device’s sessions, and from then on refuses its key for signing in and for signing artifacts. The removed install’s next sign-in with its device key is refused; it signs in with the root key, reads the chain, finds its removal, and erases its device keys.</desc>
+  <desc>Removing a device, in three lanes: the remaining install, the API, and the removed install. The remaining install signs the next state of the chain dropping the device and opening a new key epoch, stores the new epoch secret, and rotates personal Admins/Members keys while online admins of shared organizations rotate stale shared groups. The API verifies and stores the state, ends the removed device’s sessions, and refuses its key for signing in and signing artifacts. On its next sign-in the removed install’s device key is refused; it fails closed without falling back to root sign-in, sets deviceSignInRemoved, keeps local SQLite intact, and requires explicit cold recovery or re-pairing.</desc>
   <defs>
     <marker id="device-removal-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
       <path d="M0,0 L10,5 L0,10 z" class="arrowhead"/>
     </marker>
     <style>
-      .canvas { fill: #ffffff; }
+      .canvas,.box { fill: #ffffff; }
       .band { fill: #f8fafc; }
-      .box { fill: #ffffff; stroke: #4b5563; stroke-width: 1.25; }
-      .edge { fill: none; stroke: #4b5563; stroke-width: 1.25; }
+      .box,.edge { stroke: #4b5563; stroke-width: 1.25; }
+      .edge { fill: none; }
       .arrowhead { fill: #4b5563; }
       .colhead { font-size: 13px; font-weight: 600; fill: #111827; letter-spacing: 0.04em; text-transform: uppercase; }
       .name { font-size: 14px; font-weight: 600; fill: #111827; }
       .meta { font-size: 12px; fill: #4b5563; }
       .mono { font-size: 12px; fill: #374151; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
-      .elabel { font-size: 12px; fill: #374151; }
+      @media (prefers-color-scheme: dark) {
+        .canvas,.box { fill: #18181b; }
+        .band { fill: #242427; }
+        .box,.edge { stroke: #d4d4d8; }
+        .arrowhead,.meta { fill: #d4d4d8; }
+        .colhead,.name { fill: #fafafa; }
+        .mono { fill: #e4e4e7; }
+      }
     </style>
   </defs>
 
-  <rect width="720" height="404" class="canvas"/>
-  <rect x="16" y="16" width="208" height="372" rx="4" class="band"/>
+  <rect width="720" height="444" class="canvas"/>
+  <rect x="16" y="16" width="208" height="412" rx="4" class="band"/>
   <text x="28" y="38" class="colhead">Remaining install</text>
-  <rect x="256" y="16" width="208" height="372" rx="4" class="band"/>
+  <rect x="256" y="16" width="208" height="412" rx="4" class="band"/>
   <text x="268" y="38" class="colhead">API</text>
-  <rect x="496" y="16" width="208" height="372" rx="4" class="band"/>
+  <rect x="496" y="16" width="208" height="412" rx="4" class="band"/>
   <text x="508" y="38" class="colhead">Removed install</text>
+
   <rect x="24" y="52" width="192" height="80" rx="4" class="box"/>
   <text x="36" y="76" class="name">Sign the next state</text>
   <text x="36" y="95" class="meta">Drops the device</text>
   <text x="36" y="112" class="meta">Opens a new key epoch</text>
   <path d="M216 92 H262" class="edge" marker-end="url(#device-removal-arrow)"/>
+
   <rect x="264" y="52" width="192" height="80" rx="4" class="box"/>
   <text x="276" y="76" class="name">Verify and store it</text>
   <text x="276" y="95" class="meta">One state per version,</text>
   <text x="276" y="112" class="meta">under the user’s lock</text>
   <path d="M360 132 V150" class="edge" marker-end="url(#device-removal-arrow)"/>
+
   <rect x="264" y="152" width="192" height="80" rx="4" class="box"/>
   <text x="276" y="176" class="name">End its sessions</text>
-  <text x="276" y="195" class="meta">And refuse its key: for</text>
-  <text x="276" y="212" class="meta">sign-in and for artifacts</text>
+  <text x="276" y="195" class="meta">Refuse its key for both</text>
+  <text x="276" y="212" class="meta">sign-in and new artifacts</text>
   <path d="M264 192 H218" class="edge" marker-end="url(#device-removal-arrow)"/>
+
   <rect x="24" y="152" width="192" height="80" rx="4" class="box"/>
   <text x="36" y="176" class="name">Store the new epoch</text>
   <text x="36" y="195" class="meta">Its secret and the new</text>
   <text x="36" y="212" class="meta">head of the chain</text>
+  <path d="M120 232 V250" class="edge" marker-end="url(#device-removal-arrow)"/>
+
+  <rect x="24" y="252" width="192" height="106" rx="4" class="box"/>
+  <text x="36" y="276" class="name">Rotate org keys</text>
+  <text x="36" y="295" class="meta">Rotates personal Admins</text>
+  <text x="36" y="312" class="meta">&amp; Members immediately;</text>
+  <text x="36" y="329" class="meta">shared-org admins auto-</text>
+  <text x="36" y="346" class="meta">rotate stale shared groups</text>
+
   <path d="M456 212 H502" class="edge" marker-end="url(#device-removal-arrow)"/>
   <rect x="504" y="152" width="192" height="80" rx="4" class="box"/>
   <text x="516" y="176" class="name">Device key refused</text>
-  <text x="516" y="195" class="meta">At its next sign-in the</text>
-  <text x="516" y="212" class="meta">server knows no such key</text>
+  <text x="516" y="195" class="meta">Next sign-in gets 404;</text>
+  <text x="516" y="212" class="meta">no fallback to root key</text>
   <path d="M600 232 V250" class="edge" marker-end="url(#device-removal-arrow)"/>
-  <rect x="504" y="252" width="192" height="62" rx="4" class="box"/>
-  <text x="516" y="276" class="name">Sign in with root key</text>
-  <text x="516" y="295" class="meta">It still holds the phrase</text>
-  <path d="M504 283 H458" class="edge" marker-end="url(#device-removal-arrow)"/>
-  <rect x="264" y="252" width="192" height="62" rx="4" class="box"/>
-  <text x="276" y="276" class="name">Serve the chain</text>
-  <text x="276" y="295" class="meta">Which records the removal</text>
-  <path d="M456 300 H480 V346 H502" class="edge" marker-end="url(#device-removal-arrow)"/>
-  <rect x="504" y="326" width="192" height="54" rx="4" class="box"/>
-  <text x="516" y="350" class="name">Erase its device keys</text>
-  <text x="516" y="369" class="meta">And stay removed</text>
+
+  <rect x="504" y="252" width="192" height="76" rx="4" class="box"/>
+  <text x="516" y="276" class="name">Fail closed locally</text>
+  <text x="516" y="295" class="mono">deviceSignInRemoved</text>
+  <text x="516" y="313" class="meta">Keeps local SQLite intact</text>
+  <path d="M600 328 V346" class="edge" marker-end="url(#device-removal-arrow)"/>
+
+  <rect x="504" y="348" width="192" height="68" rx="4" class="box"/>
+  <text x="516" y="372" class="name">Explicit recovery</text>
+  <text x="516" y="391" class="meta">Re-pair, recover with</text>
+  <text x="516" y="407" class="meta">phrase, or destroy local</text>
 </svg>

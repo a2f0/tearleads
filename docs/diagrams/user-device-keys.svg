@@ -1,25 +1,33 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="720" height="470" viewBox="0 0 720 470" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="474" viewBox="0 0 720 474" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
   <title>Root identity, device keys, and the key epoch</title>
-  <desc>The recovery phrase derives a root signing key and a root recovery key. Each device has its own random signing and encapsulation keys. One random secret per key epoch derives the user encryption key, the keyring seal key, and a device-label key, and is wrapped to every active device and to the root recovery key.</desc>
+  <desc>The recovery phrase derives a root signing key and a root recovery key. Each device has its own random signing and encapsulation keys. One random secret per key epoch derives four keys via HKDF-SHA-256: the user encryption key, the keyring seal key, the device-label key, and the device-descriptor key, and is wrapped to every active device and to the root recovery key.</desc>
   <defs>
     <marker id="user-device-keys-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
       <path d="M0,0 L10,5 L0,10 z" class="arrowhead"/>
     </marker>
     <style>
-      .canvas { fill: #ffffff; }
+      .canvas,.box { fill: #ffffff; }
       .band { fill: #f8fafc; }
-      .box { fill: #ffffff; stroke: #4b5563; stroke-width: 1.25; }
-      .edge { fill: none; stroke: #4b5563; stroke-width: 1.25; }
+      .box,.edge { stroke: #4b5563; stroke-width: 1.25; }
+      .edge { fill: none; }
       .arrowhead { fill: #4b5563; }
       .colhead { font-size: 13px; font-weight: 600; fill: #111827; letter-spacing: 0.04em; text-transform: uppercase; }
       .name { font-size: 14px; font-weight: 600; fill: #111827; }
       .meta { font-size: 12px; fill: #4b5563; }
       .mono { font-size: 12px; fill: #374151; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
       .elabel { font-size: 12px; fill: #374151; }
+      @media (prefers-color-scheme: dark) {
+        .canvas,.box { fill: #18181b; }
+        .band { fill: #242427; }
+        .box,.edge { stroke: #d4d4d8; }
+        .arrowhead,.meta,.elabel { fill: #d4d4d8; }
+        .colhead,.name { fill: #fafafa; }
+        .mono { fill: #e4e4e7; }
+      }
     </style>
   </defs>
 
-  <rect width="720" height="470" class="canvas"/>
+  <rect width="720" height="474" class="canvas"/>
   <rect width="720" height="150" class="band"/>
   <text x="16" y="28" class="colhead">Root identity · derived from the recovery phrase</text>
   <rect x="16" y="44" width="200" height="64" rx="4" class="box"/>
@@ -45,14 +53,14 @@
   <rect x="504" y="194" width="200" height="64" rx="4" class="box"/>
   <text x="518" y="218" class="name">Device KEM key</text>
   <text x="518" y="239" class="meta">ML-KEM-1024 · encapsulation</text>
-  <rect y="300" width="720" height="170" class="band"/>
+  <rect y="300" width="720" height="174" class="band"/>
   <text x="16" y="328" class="colhead">Key epoch · one secret, replaced when a device is removed</text>
   <rect x="16" y="344" width="200" height="64" rx="4" class="box"/>
   <text x="30" y="368" class="name">User encryption key</text>
   <text x="30" y="389" class="meta">ML-KEM-1024 · wrap target</text>
   <rect x="260" y="344" width="200" height="64" rx="4" class="box"/>
-  <text x="274" y="368" class="name">Keyring seal key</text>
-  <text x="274" y="389" class="meta">AES-256-GCM · earlier epochs</text>
+  <text x="274" y="368" class="name">Keyring, label &amp; descriptor</text>
+  <text x="274" y="389" class="meta">3 AES-256-GCM sealing keys</text>
   <rect x="504" y="344" width="200" height="64" rx="4" class="box"/>
   <text x="518" y="368" class="name">Key epoch secret</text>
   <text x="518" y="389" class="meta">32 random bytes</text>
@@ -61,7 +69,7 @@
   <path d="M704 76 H713 V376 H706" class="edge" marker-end="url(#user-device-keys-arrow)"/>
   <path d="M502 366 H462" class="edge" marker-end="url(#user-device-keys-arrow)"/>
   <path d="M502 392 H482 V432 H116 V410" class="edge" marker-end="url(#user-device-keys-arrow)"/>
-  <text x="150" y="450" class="mono">HKDF-SHA-256 derives these and the label key</text>
-  <text x="504" y="432" class="meta">Wrapped to every active device</text>
-  <text x="504" y="449" class="meta">and to the root recovery key</text>
+  <text x="16" y="452" class="mono">HKDF-SHA-256 derives all 4 keys (user, keyring, label, descriptor)</text>
+  <text x="704" y="432" text-anchor="end" class="meta">Wrapped to active devices</text>
+  <text x="704" y="450" text-anchor="end" class="meta">&amp; root recovery key</text>
 </svg>

@@ -19,9 +19,16 @@ a signed history chain authenticates their complete identity bundle back to a
 `self` or `link` anchor. The SDK has no public lookup by user ID that trusts
 the server's first answer.
 
-The pinned bundle is the user's root identity. Which devices act for it is a
-separate, signed [device chain](../user-device-state.md), designed to be
-verified against the pin; nothing consults a peer's chain yet.
+The pinned bundle is the user's root identity. Which devices act for it, and
+which user encryption key epoch currently receives wraps for it, are governed by
+a separate signed [device chain](../user-device-state.md) verified against that
+pin via
+[`runtimeIdentityResolution.ts`](../../../packages/client-sdk/src/client/runtime/runtimeIdentityResolution.ts)
+with durable checkpoints in `user_device_chain_checkpoints`
+([`userDeviceChainCheckpointStore.ts`](../../../packages/client-sdk/src/data/trustedUserIdentity/userDeviceChainCheckpointStore.ts)).
+Recipient admission, container projection verification, container sharing and
+rotation wraps, and principal policy verification all consult peers' verified
+device chains.
 
 ## Pinning
 
