@@ -221,4 +221,17 @@ describe("writeKeepassDatabase", () => {
       writeKeepassDatabase(tree, { name: "", password: "" }),
     ).rejects.toThrow("A master password is required.");
   });
+
+  test("refuses an expiry that is not a time, rather than drop it", async () => {
+    const root: KeepassOutputGroup = {
+      entries: [outputEntry("Bank", { expiresAt: "next spring" })],
+      groups: [],
+      name: "Vault",
+    };
+    await expect(
+      writeKeepassDatabase(root, { name: "Vault", password: PASSWORD }),
+    ).rejects.toThrow(
+      'The entry "Bank" expires at "next spring", which is not a time.',
+    );
+  });
 });

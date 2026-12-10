@@ -73,8 +73,13 @@ test("export-keepass asks for a confirmed password before signing in", async () 
   ]);
 
   // A saved key that cannot sign in: a session would fail differently.
-  const answered = async (answers: readonly string[]) => {
-    const prompted = testContext();
+  const prompts: string[] = [];
+  const answered = async (
+    answers: readonly string[],
+    stdinIsTerminal = true,
+  ) => {
+    prompts.length = 0;
+    const prompted = testContext({ stdinIsTerminal });
     await saveTestIdentity(
       prompted.keyStore,
       "production",
@@ -83,7 +88,10 @@ test("export-keepass asks for a confirmed password before signing in", async () 
     const remaining = [...answers];
     const context = {
       ...prompted.context,
-      readPassword: async () => remaining.shift() ?? "",
+      readPassword: async (prompt: string) => {
+        prompts.push(prompt);
+        return remaining.shift() ?? "";
+      },
     };
     expect(await runCli(["export-keepass", file], context)).toBe(1);
     return prompted.output.stderr;
@@ -94,6 +102,16 @@ test("export-keepass asks for a confirmed password before signing in", async () 
   expect(await answered(["one", "two"])).toEqual([
     "The master passwords do not match.",
   ]);
+  expect(prompts).toEqual([
+    "New master password: ",
+    "Confirm master password: ",
+  ]);
+
+  // Piped, the password is read once: there is no one to confirm it.
+  expect(await answered(["one", "two"], false)).not.toContain(
+    "The master passwords do not match.",
+  );
+  expect(prompts).toEqual(["New master password: "]);
 
   // Piped stdin carries the recovery key or the password, not both.
   const piped = testContext({ stdinIsTerminal: false });

@@ -128,6 +128,12 @@ function addEntry(
     entry.times.locationChanged = createdAt;
   }
   const expiresAt = time(spec.expiresAt);
+  // Dropped, the expiry would leave an entry that never expires.
+  if (spec.expiresAt !== null && !expiresAt) {
+    throw new Error(
+      `The entry "${spec.title}" expires at "${spec.expiresAt}", which is not a time.`,
+    );
+  }
   entry.times.expires = expiresAt !== null;
   if (expiresAt) entry.times.expiryTime = expiresAt;
 }

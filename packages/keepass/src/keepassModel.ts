@@ -89,11 +89,14 @@ export interface KeepassOutputEntry {
   readonly url: string;
   readonly notes: string;
   readonly tags: readonly string[];
-  /** ISO 8601; the entry expires only when this is set. */
+  /**
+   * ISO 8601; the entry expires only when this is set. A value that is not a
+   * time stops the write.
+   */
   readonly expiresAt: string | null;
   /**
-   * ISO 8601; the time of writing when null. Also the time the entry was
-   * last moved, so a merge leaves it in the group it already has.
+   * ISO 8601; the time of writing when null or not a time. Also the time the
+   * entry was last moved, so a merge leaves it in the group it already has.
    */
   readonly createdAt: string | null;
   /** String fields beyond the five standard ones, in order. */
