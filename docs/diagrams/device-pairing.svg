@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="720" height="516" viewBox="0 0 720 516" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="532" viewBox="0 0 720 532" font-family="ui-sans-serif, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
   <title>Public-key device pairing rendezvous</title>
   <desc>Three-lane flow for public-key device pairing. The new device generates random device keys and a pairing nonce, seals its device descriptor, self-signs the request, and posts to POST /auth/device-pairing to receive a pairingId and secret statusToken. It shares a QR or text token and 8-character SAS out of band. The approving device fetches GET /auth/device-pairing/:id, checks the self-signature, commitment, and SAS, commits PUT /auth/device-state adding the new device, and calls POST /auth/device-pairing/:id/complete with an HMAC approvalTag. The new device polls GET /auth/device-pairing/:id/status with X-Pairing-Status-Token, verifies the approvalTag, signs in with its new device key, verifies the user device chain, unwraps key epochs, and adopts a seedless identity.</desc>
   <defs>
@@ -34,7 +34,7 @@
     </style>
   </defs>
 
-  <rect width="720" height="516" class="canvas"/>
+  <rect width="720" height="532" class="canvas"/>
   <rect x="16" y="16" width="208" height="456" rx="4" class="band"/>
   <text x="28" y="38" class="colhead">New device (seedless)</text>
   <rect x="256" y="16" width="208" height="456" rx="4" class="band"/>
@@ -76,7 +76,7 @@
   <path d="M504 299 H458" class="edge" marker-end="url(#device-pairing-arrow)"/>
 
   <rect x="264" y="256" width="192" height="86" rx="4" class="box"/>
-  <text x="274" y="278" class="name">Complete (60 s TTL)</text>
+  <text x="274" y="278" class="name">Complete (&gt;= 60 s)</text>
   <text x="274" y="297" class="meta">Consume pending row;</text>
   <text x="274" y="313" class="meta">hold root public keys,</text>
   <text x="274" y="329" class="meta">head hash &amp; approvalTag</text>
@@ -96,5 +96,6 @@
   <text x="34" y="437" class="meta">keyring; adopt seedless</text>
   <text x="34" y="453" class="meta">identity (no phrase)</text>
 
-  <text x="16" y="498" class="meta">Pair Device tray app supports both directions (Pair another device / Pair this device with identity switch &amp; rollback).</text>
+  <text x="16" y="496" class="meta">Pair Device tray app supports both directions: Pair another device (approve a new</text>
+  <text x="16" y="513" class="meta">install) or Pair this device (including identity switch with atomic rollback).</text>
 </svg>

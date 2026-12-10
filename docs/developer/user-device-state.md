@@ -305,7 +305,7 @@ a root sign-in.
 
 ## Device signers
 
-![A signed access event or write header carries a device name its signature covers. A name of the form device, device id, state hash resolves the signer from the user's device chain, verified from the root identity: the device must have been active in the cited state, and its device signing key is the key. Any other name is the user's root signing key. The API also requires the device of an artifact submitted now to be active now; an artifact stored earlier needs only the citation.](../diagrams/device-signers.svg)
+![Access events, write headers, principal policy states, leave requests, and replacement authorizations carry a signer device name covered by the signature. A name of the form device:id:stateHash resolves the signer from the user's device chain verified from the pinned root identity; any other name ("root" or signing-key:fingerprint) resolves to the root signing key. The API requires newly submitted artifacts' devices to be active now; stored artifacts need only the citation (leave requests check active at head).](../diagrams/device-signers.svg)
 
 An access event's `signerDeviceId` and a write header's `writerDeviceId` are
 names the signer chooses and the signature covers. A device names itself and
@@ -417,9 +417,11 @@ may manually destroy the local identity.
 
 ## Enrollment
 
-![How installs enroll: registration commits genesis atomically, everyday installs pair seedlessly via public-key rendezvous, cold recovery signs a root successor transiently via the recovery key, and removed installs erase keys and stay removed until explicit recovery or re-pairing replaces the marker at a higher version.](../diagrams/device-enrollment.svg)
+![Device onboarding lifecycle and stored enrollment transitions: registration commits genesis atomically, everyday installs pair seedlessly via public-key rendezvous, cold recovery signs a root successor transiently via the recovery key, and removed installs erase keys until explicit recovery or re-pairing replaces the marker.](../diagrams/device-enrollment.svg)
 
-After a sign-in that is not a renewal, the SDK enrolls the install
+The diagram summarizes the four onboarding lifecycle paths and the local
+enrollment state machine; after a sign-in that is not a renewal, the SDK runs
+the four-branch enrollment check
 ([`deviceEnrollment.ts`](../../packages/client-sdk/src/client/session/deviceEnrollment.ts)):
 
 - A user with no chain: the install generates device keys and a first key
@@ -462,9 +464,10 @@ checked inside the write transaction: ordinarily the device id never changes,
 the status only moves forward, and the checkpoint never regresses or forks. An
 explicit `allowRecoveryReplacement: true` transition (used only by
 `recoverWithSeedPhrase` and `finishPairing`) allows cold recovery or re-pairing
-to replace a `removed` marker with a fresh `deviceId` at a strictly higher
-`chainVersion`, so concurrent tabs can neither overwrite each other's keys nor
-silently un-revoke an install.
+to replace a `removed` marker with a fresh `deviceId` (`pending` at `>=` the
+stored `chainVersion`, `enrolled` at a strictly higher `chainVersion`), so
+concurrent tabs can neither overwrite each other's keys nor silently un-revoke
+an install.
 
 The install's device private keys, the key epoch secrets it has unwrapped, and
 its checkpoint live in the `user_device_enrollments` table of the SDK's
