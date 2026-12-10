@@ -253,18 +253,6 @@ function transitionMatchesSynced(
   };
 }
 
-/**
- * Pure transition function for in-document Find.
- *
- * State invariants:
- * - `closed` retains `lastQuery` and `matchCase` so reopening restores the
- *   user's prior query and case preference.
- * - `open` always enforces `matchCount >= 0`, `activeIndex === -1` when
- *   `matchCount === 0`, and `0 <= activeIndex < matchCount` otherwise.
- * - `focusRevision` increments whenever the user explicitly opens/refocuses
- *   Find; `scrollRevision` increments whenever navigation or query edits
- *   should scroll the active match into view.
- */
 function transitionQueryChanged(
   state: DocumentFindState,
   event: Extract<DocumentFindEvent, { type: "query-changed" }>,
@@ -303,6 +291,18 @@ function transitionMatchCaseToggled(
   };
 }
 
+/**
+ * Pure transition function for in-document Find.
+ *
+ * State invariants:
+ * - `closed` retains `lastQuery` and `matchCase` so reopening restores the
+ *   user's prior query and case preference.
+ * - `open` always enforces `matchCount >= 0`, `activeIndex === -1` when
+ *   `matchCount === 0`, and `0 <= activeIndex < matchCount` otherwise.
+ * - `focusRevision` increments whenever the user explicitly opens/refocuses
+ *   Find; `scrollRevision` increments whenever navigation or query edits
+ *   should scroll the active match into view.
+ */
 export function transitionDocumentFind(
   state: DocumentFindState,
   event: DocumentFindEvent,

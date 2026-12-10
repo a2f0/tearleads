@@ -90,30 +90,36 @@ test("parses PDFFindController match counts and pending state safely", () => {
   expect(
     parsePdfFindMatchesUpdate({
       matchesCount: { current: 2, total: 5 },
+      rawQuery: "invoice",
       state: PDF_FIND_STATE.FOUND,
     }),
-  ).toEqual({ activeIndex: 1, matchCount: 5, pending: false });
+  ).toEqual({
+    activeIndex: 1,
+    matchCount: 5,
+    pending: false,
+    rawQuery: "invoice",
+  });
 
   expect(
     parsePdfFindMatchesUpdate({
       matchesCount: { current: 0, total: 0 },
       state: PDF_FIND_STATE.PENDING,
     }),
-  ).toEqual({ activeIndex: -1, matchCount: 0, pending: true });
+  ).toEqual({ activeIndex: -1, matchCount: 0, pending: true, rawQuery: null });
 
   expect(
     parsePdfFindMatchesUpdate({
       matchesCount: { current: 0, total: 0 },
       state: PDF_FIND_STATE.NOT_FOUND,
     }),
-  ).toEqual({ activeIndex: -1, matchCount: 0, pending: false });
+  ).toEqual({ activeIndex: -1, matchCount: 0, pending: false, rawQuery: null });
 
   expect(
     parsePdfFindMatchesUpdate({
       matchesCount: { current: 99, total: 3 },
       state: PDF_FIND_STATE.WRAPPED,
     }),
-  ).toEqual({ activeIndex: 2, matchCount: 3, pending: false });
+  ).toEqual({ activeIndex: 2, matchCount: 3, pending: false, rawQuery: null });
 
   expect(parsePdfFindMatchesUpdate(null)).toBeNull();
 });

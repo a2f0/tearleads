@@ -189,7 +189,11 @@ function createPdfViewerRuntime(setup: ViewerSetup) {
     viewer: setup.pages,
   });
   setup.viewerRef.current = viewer;
-  setup.eventBusRef.current = eventBus as unknown as PdfFindEventBus;
+  setup.eventBusRef.current = {
+    dispatch: (eventName, data) => eventBus.dispatch(eventName, data),
+    off: (eventName, listener) => eventBus.off(eventName, listener),
+    on: (eventName, listener) => eventBus.on(eventName, listener),
+  };
   linkService.setViewer(viewer);
   return { assetBase, eventBus, findController, linkService, viewer };
 }

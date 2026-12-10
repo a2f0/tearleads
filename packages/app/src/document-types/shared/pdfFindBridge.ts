@@ -26,6 +26,7 @@ export interface PdfFindMatchesUpdate {
   readonly activeIndex: number;
   readonly matchCount: number;
   readonly pending: boolean;
+  readonly rawQuery: string | null;
 }
 
 function readNonNegativeInt(value: unknown): number {
@@ -74,6 +75,7 @@ export function parsePdfFindMatchesUpdate(
       readonly current?: unknown;
       readonly total?: unknown;
     };
+    readonly rawQuery?: unknown;
     readonly state?: unknown;
   };
   const pending = record.state === PDF_FIND_STATE.PENDING;
@@ -81,10 +83,12 @@ export function parsePdfFindMatchesUpdate(
   const current = readNonNegativeInt(record.matchesCount?.current);
   const activeIndex =
     total > 0 ? Math.min(Math.max(current - 1, 0), total - 1) : -1;
+  const rawQuery = typeof record.rawQuery === "string" ? record.rawQuery : null;
 
   return {
     activeIndex,
     matchCount: total,
     pending,
+    rawQuery,
   };
 }

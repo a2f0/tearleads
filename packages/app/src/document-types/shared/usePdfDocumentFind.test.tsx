@@ -232,3 +232,41 @@ test("closes Find when the PDF document changes", () => {
   view.rerender(<PdfFindHarness bus={bus} documentKey="pdf-b" />);
   expect(view.queryByLabelText("Find text")).toBeNull();
 });
+
+test("ignores stale or post-clear PDFFindController match updates", () => {
+  const { bus } = createRecordingBus();
+  let emit: ((raw: Record<string, unknown>) => void) | undefined;
+  const view = render(
+    <PdfFindHarness
+      bus={bus}
+      registerEmit={(fn) => {
+        emit = fn;
+      }}
+    />,
+  );
+
+  fireEvent.click(view.getByRole("button", { name: "Find" }));
+  const input = view.getByLabelText("Find text");
+  fireEvent.change(input, { target: { value: "fresh" } });
+
+  // Late response from a previous query must not overwrite current state.
+  act(() => {
+    emit?.({
+      matchesCount: { current: 1, total: 9 },
+      rawQuery: "stale",
+      state: PDF_FIND_STATE.FOUND,
+    });
+  });
+  expect(view.getByText("Searching…")).toBeTruthy();
+
+  // Clearing the query ignores any trailing PDF.js FOUND callback.
+  fireEvent.change(input, { target: { value: "" } });
+  act(() => {
+    emit?.({
+      matchesCount: { current: 1, total: 9 },
+      rawQuery: "fresh",
+      state: PDF_FIND_STATE.FOUND,
+    });
+  });
+  expect(view.queryByText("1 of 9")).toBeNull();
+});

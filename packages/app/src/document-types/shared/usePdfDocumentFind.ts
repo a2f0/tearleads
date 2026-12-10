@@ -228,7 +228,11 @@ export function usePdfDocumentFind(params: {
 
   const handleFindMatchesUpdate = useCallback(
     (update: PdfFindMatchesUpdate) => {
-      if (stateRef.current.status !== "open") {
+      const current = stateRef.current;
+      if (current.status !== "open" || current.query.length === 0) {
+        return;
+      }
+      if (update.rawQuery !== null && update.rawQuery !== current.query) {
         return;
       }
       dispatch({

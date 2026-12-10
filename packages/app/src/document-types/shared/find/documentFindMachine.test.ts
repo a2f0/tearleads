@@ -185,3 +185,41 @@ test("toggles matchCase and preserves it across close", () => {
     status: "closed",
   });
 });
+
+test("tracks pending state only for non-empty open queries and clears on sync", () => {
+  const emptyPending = transitionDocumentFind(INITIAL_DOCUMENT_FIND_STATE, {
+    initialQuery: "",
+    pending: true,
+    type: "opened",
+  });
+  expect(emptyPending).toMatchObject({ pending: false, status: "open" });
+
+  const searching = transitionDocumentFind(emptyPending, {
+    pending: true,
+    query: "pdf",
+    type: "query-changed",
+  });
+  expect(searching).toMatchObject({ pending: true, query: "pdf" });
+
+  // Reopening while already open without overriding pending keeps it pending.
+  const refocused = transitionDocumentFind(searching, { type: "opened" });
+  expect(refocused).toMatchObject({
+    focusRevision: 2,
+    pending: true,
+    query: "pdf",
+  });
+
+  const settled = transitionDocumentFind(refocused, {
+    activeIndex: 0,
+    matchCount: 2,
+    pending: false,
+    type: "matches-synced",
+  });
+  expect(settled).toMatchObject({ matchCount: 2, pending: false });
+
+  const toggled = transitionDocumentFind(settled, {
+    pending: true,
+    type: "match-case-toggled",
+  });
+  expect(toggled).toMatchObject({ matchCase: true, pending: true });
+});
