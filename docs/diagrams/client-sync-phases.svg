@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="600" height="632" viewBox="0 0 600 632" font-family="ui-sans-serif, -apple-system, Segoe UI, Helvetica, Arial, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" width="600" height="670" viewBox="0 0 600 670" font-family="ui-sans-serif, -apple-system, Segoe UI, Helvetica, Arial, sans-serif">
   <title>Client sync phases for one domain scope</title>
-  <desc>In @tearleads/client-sdk, lane admission delegates to Rust select_coordinator_lane. The structural container-contents lane runs reconcileRestoredAccess then replays container creates, container moves, container metadata, and document placement from local_intents. A phase barrier holds document work until structural work drains. Then up to four document-phase lanes (documents:* stores and reconciliation:documents) run concurrently and share one pool of four byte-transfer permits. By contrast, Rust tearleads-engine SyncEngine uses three pump-driven phases: Structural (including container document crawls), Document, and Blob.</desc>
+  <desc>In @tearleads/client-sdk, lane admission delegates to Rust select_coordinator_lane. The structural container-contents lane runs reconcileRestoredAccess then replays container creates, container moves, container metadata, and document placement from local_intents. A phase barrier holds document work until structural work drains. Then up to four document-phase lanes — any mix of documents:* stores and reconciliation:documents — run concurrently, rotate by last run while favoring remote revalidation and new content, and share one pool of four byte-transfer permits. By contrast, Rust tearleads-engine SyncEngine uses three pump-driven phases: Structural (including container document crawls), Document, and Blob.</desc>
   <defs>
     <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="arrowhead"/></marker>
     <style>
@@ -23,7 +23,7 @@
       }
     </style>
   </defs>
-  <rect width="600" height="632" class="canvas"/>
+  <rect width="600" height="670" class="canvas"/>
   <text x="16" y="24" class="colhead">ONE DOMAIN SCOPE · TS SYNC COORDINATOR (RUST LANE ADMISSION)</text>
 
   <rect y="36" width="600" height="196" class="band"/>
@@ -70,19 +70,22 @@
   <text x="314" y="376" class="meta">Loro updates,</text>
   <text x="314" y="394" class="meta">blob stage, bind</text>
   <rect x="448" y="336" width="136" height="70" rx="4" class="box"/>
-  <text x="456" y="357" class="lane">reconcil.:docs</text>
-  <text x="456" y="376" class="meta">Container doc</text>
-  <text x="456" y="394" class="meta">lane discovery</text>
+  <text x="458" y="357" class="lane">documents:d</text>
+  <text x="458" y="376" class="meta">Loro updates,</text>
+  <text x="458" y="394" class="meta">blob stage, bind</text>
   <path d="M84 406 V436" class="edge" marker-end="url(#arrow)"/>
   <path d="M228 406 V436" class="edge" marker-end="url(#arrow)"/>
   <path d="M372 406 V436" class="edge" marker-end="url(#arrow)"/>
+  <path d="M516 406 V436" class="edge" marker-end="url(#arrow)"/>
   <rect x="16" y="438" width="568" height="70" rx="4" class="box"/>
   <text x="28" y="459" class="name">Byte I/O pool: four FIFO permits per API client</text>
   <text x="28" y="478" class="meta">Shared by multipart uploads and sync hydration downloads; the</text>
   <text x="28" y="496" class="meta">document lane keeps ownership of binding and persistence</text>
 
-  <text x="16" y="544" class="meta">Non-preemptive: structural requests wait for running document passes,</text>
-  <text x="16" y="562" class="meta">then hold back new ones until drained. Document lanes rotate by last run.</text>
-  <text x="16" y="586" class="meta">Rust tearleads-engine SyncEngine uses 3 pump phases (Structural incl.</text>
-  <text x="16" y="604" class="meta">struct:docs:*, Document, and Blob) with 2 s–60 s exponential backoff.</text>
+  <text x="16" y="544" class="meta">Non-preemptive: structural requests wait for running document passes, then</text>
+  <text x="16" y="562" class="meta">hold back new ones until drained. The four slots hold any mix of documents:*</text>
+  <text x="16" y="580" class="meta">and reconciliation:documents (favor remote revalidation &amp; new content;</text>
+  <text x="16" y="598" class="meta">rotate by last run).</text>
+  <text x="16" y="624" class="meta">Rust tearleads-engine SyncEngine uses 3 pump phases (Structural incl.</text>
+  <text x="16" y="642" class="meta">struct:docs:*, Document, and Blob) with 2 s–60 s exponential backoff.</text>
 </svg>

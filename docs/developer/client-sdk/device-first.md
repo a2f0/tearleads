@@ -5,11 +5,12 @@ The `tearleads.deviceFirst` facade
 provides one device-first scope for reads, writes, and reconciliation. The
 [container](../../glossary/access.md#container) tree and active container's
 [document](../../glossary/content.md#document) list render synchronously from
-local encrypted SQLite (OPFS in browsers and WebView-pinned mobile/desktop
-builds; native Rust `SQLite3MultipleCiphers` on Electrobun desktop with
-`libtearleads_native`, Capacitor builds linking the native library, and CLI),
-ordinary container writes commit locally and queue durable sync, and remote
-reconciliation patches the same state in the background.
+local encrypted SQLite (OPFS in browsers, Capacitor builds without a linked
+mobile native library, and Electrobun fallback builds; native Rust
+`SQLite3MultipleCiphers` on Electrobun desktop with `libtearleads_native`,
+Capacitor builds linking the native library, and CLI), ordinary container writes
+commit locally and queue durable sync, and remote reconciliation patches the
+same state in the background.
 
 Its public handle joins three parts in `client-sdk`:
 

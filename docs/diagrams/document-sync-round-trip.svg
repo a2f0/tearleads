@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="600" height="786" viewBox="0 0 600 786" font-family="ui-sans-serif, -apple-system, Segoe UI, Helvetica, Arial, sans-serif">
   <title>One document sync round trip</title>
-  <desc>The client seals its pending Loro updates and sends them with the expected head, contentKeyEpoch, local version vector, processedThroughUpdateId, and supportsPullPagination: true (read-only pulls batch via POST /documents/pulls/query). The server checks the head, peer ownership, and dependency frontiers, appends encrypted updates, spans, peer owners, and signed write headers in one transaction, and returns one bounded page with commitLsn, commitLsnMode, older-epoch contentKeyBundles, and pullPage. The client checks contentKeyCommitment and write headers, resolves older DEKs via sealedKeyring (falling back to container KEK unwrap or GET /documents/:id/dek-log), voids any invalid update without aborting valid ones, imports valid updates into Loro, and follows pullPage.nextCursor while pullPage.hasMore is true.</desc>
+  <desc>The client seals its pending Loro updates and sends them with the expected head, contentKeyEpoch, local version vector, processedThroughUpdateId, and supportsPullPagination: true (read-only pulls batch via POST /documents/pulls/query). The server checks the head, peer ownership, and dependency frontiers, appends encrypted updates, spans, peer owners, and signed write headers in one transaction, and returns one bounded page (up to 64 updates, 32 MiB of update bytes within a 48 MiB response page) with commitLsn, commitLsnMode, older-epoch contentKeyBundles, and pullPage. The client checks contentKeyCommitment and write headers, resolves older DEKs via sealedKeyring (falling back to container KEK unwrap or GET /documents/:id/dek-log), voids any invalid update without aborting valid ones, imports valid updates into Loro, and follows pullPage.nextCursor while pullPage.hasMore is true.</desc>
   <defs>
     <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="arrowhead"/></marker>
     <style>
@@ -68,7 +68,7 @@
   <rect x="16" y="462" width="376" height="76" rx="4" class="box"/>
   <text x="28" y="483" class="name">4 · Select what the client lacks</text>
   <text x="28" y="502" class="meta">Updates past processedThroughUpdateId not covered</text>
-  <text x="28" y="520" class="meta">by localVV, bounded per page (≤ 64 updates / 48 MiB)</text>
+  <text x="28" y="520" class="meta">by localVV, bounded per page (≤ 64 updates / 32 MiB)</text>
 
   <path d="M204 538 V648" class="edge" marker-end="url(#arrow)"/>
   <text x="218" y="582" class="meta">accepted ids, commitLsn + commitLsnMode,</text>

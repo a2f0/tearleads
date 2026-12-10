@@ -155,11 +155,13 @@ windows may stand in a database that claim cannot see. A host without
 Web Locks, or whose lock request is refused, opens no window. Ephemeral
 (`--ephemeral`) CLI runs use an in-memory database whose windows die with the
 process; persistent CLI runs store encrypted `state.db` on disk behind an
-exclusive process `StoreLock`
-([`openStore.ts`](../../packages/cli/src/storage/openStore.ts),
-[`tearleads-host`](../../packages/core/crates/tearleads-host/src/lib.rs)), and
-without Web Locks do not open read windows. Any other host whose database
-outlives its process must hold a lifetime lock or mark its clean exits.
+exclusive process lock
+([`storageLock.ts`](../../packages/cli/src/storage/storageLock.ts) in
+`@tearleads/cli`, `StoreLock` in
+[`store_lock.rs`](../../packages/core/crates/tearleads-host/src/store_lock.rs)
+for `tearleads-host`), and without Web Locks do not open read windows. Any other
+host whose database outlives its process must hold a lifetime lock or mark its
+clean exits.
 
 Five residuals remain. An honest update that fails the runtime, or ends the
 process while the app is visible, in three separate process lifetimes on one
