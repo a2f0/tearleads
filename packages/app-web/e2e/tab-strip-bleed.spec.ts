@@ -220,7 +220,7 @@ test("windowed tab strip spans the window (settings)", async ({ page }) => {
   const pane = page.locator(".pane:not(.pane-hidden)").first();
   await pane
     .getByRole("list", { name: "System tray" })
-    .getByRole("button", { name: /Switch to .* theme/ })
+    .getByRole("button", { name: "Switch to iPad / mobile layout" })
     .click({ button: "right" });
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   const settings = pane.getByRole("region", { name: "Settings", exact: true });

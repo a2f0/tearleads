@@ -31,11 +31,13 @@ export type TrayAppId = (typeof TRAY_APP_ORDER)[number];
 // component the tray renders and the title and icon Settings and the
 // app's context menu name it with. The app shell mounts this one definition
 // above every pane, so each pane's tray and Settings share the
-// user's choice of which apps are on.
+// user's choice of which apps are on. Keyboard Shortcuts, Network Control,
+// and Theme Switch start off until the user turns them on in Settings.
 export const TRAY_APPS: SystemTrayDefinition<TrayAppId> = {
   apps: {
     "keyboard-shortcuts": {
       component: KeyboardShortcutsTrayApp,
+      defaultEnabled: false,
       icon: KeyboardIcon,
       title: "Keyboard Shortcuts",
     },
@@ -62,6 +64,7 @@ export const TRAY_APPS: SystemTrayDefinition<TrayAppId> = {
     },
     theme: {
       component: ThemeTrayApp,
+      defaultEnabled: false,
       icon: ThemeInvertIcon,
       title: "Theme Switch",
     },

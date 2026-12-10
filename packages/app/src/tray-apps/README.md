@@ -36,7 +36,10 @@ switch. This folder supplies the apps:
   It hides while the local keyring is locked, the screensaver is active, or
   onboarding backup confirmation is pending. Enable
   **Network Control** in Settings to force the current pane online or offline,
-  or restore automatic detection.
+  or restore automatic detection. **Theme Switch** and **Keyboard Shortcuts**
+  also start off; Settings turns them on. The `?` key opens the shortcuts
+  reference only while Keyboard Shortcuts is on, because its tray button
+  listens for it.
 
 ## Layout standard
 

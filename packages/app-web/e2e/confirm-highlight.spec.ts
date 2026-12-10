@@ -1,6 +1,7 @@
 import type { Locator } from "@playwright/test";
 import { expect, test } from "./appTest";
 import { contrastRatio } from "./colorContrast";
+import { enableTrayApps } from "./trayApps";
 
 /*
  * A confirmation sets its runtime value apart (the phrase the user must type,
@@ -48,6 +49,7 @@ test("the phrase to type stays set apart in every theme without relying on bold"
 }) => {
   test.setTimeout(60_000);
   await page.setViewportSize({ width: 390, height: 844 });
+  await enableTrayApps(page, ["theme"]);
   await page.goto("/app/identity-manager/local-data");
   const reset = page.getByRole("button", { name: "Reset Device" });
   await expect(reset).toBeVisible({ timeout: 30_000 });

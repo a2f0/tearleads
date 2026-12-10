@@ -77,15 +77,12 @@ test("desktop App defaults to the tablet shell and can switch to windows", () =>
   );
 
   expect(view.container.querySelector(".layout--routed")).toBeTruthy();
-  expect(
-    view
-      .getByRole("button", { name: /^Switch to .* theme$/ })
-      .closest(".routed-pane-taskbar"),
-  ).not.toBeNull();
+  const layoutSwitch = view.getByRole("button", {
+    name: "Switch to windowed layout",
+  });
+  expect(layoutSwitch.closest(".routed-pane-taskbar")).not.toBeNull();
   expect(view.container.querySelector(".window")).toBeNull();
-  fireEvent.click(
-    view.getByRole("button", { name: "Switch to windowed layout" }),
-  );
+  fireEvent.click(layoutSwitch);
   expect(view.container.querySelector(".layout--routed")).toBeNull();
   expect(
     view.getByRole("button", { name: "Switch to iPad / mobile layout" }),

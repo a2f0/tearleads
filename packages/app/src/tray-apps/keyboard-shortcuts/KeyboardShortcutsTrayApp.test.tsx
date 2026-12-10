@@ -20,14 +20,21 @@ import { MINI_APP_LAUNCHER } from "../../mini-apps/registry";
 import type { MiniAppId } from "../../mini-apps/types";
 import { KeyboardShortcutsTrayApp } from "./KeyboardShortcutsTrayApp";
 
+// Where the pane test providers (AppLayoutTestProviders) keep tray choices.
+const TRAY_STORAGE_KEY = "test.tray.disabled";
+
 afterEach(cleanupPaneTestEnvironment);
 
-test("Keyboard Shortcuts is enabled by default, opens shared shortcuts, and toggles in Settings", () => {
+test("Keyboard Shortcuts starts off, opens shared shortcuts once enabled in Settings, and toggles", () => {
   const view = renderPane({ children: <DisplayProperties /> });
 
   const toggle = view.getByRole("switch", { name: "Keyboard Shortcuts" });
-  expect(toggle).toHaveProperty("checked", true);
+  expect(toggle).toHaveProperty("checked", false);
+  expect(view.queryByRole("button", { name: "Keyboard shortcuts" })).toBeNull();
 
+  // Turning it on in Settings brings the tray button up immediately.
+  fireEvent.click(toggle);
+  expect(toggle).toHaveProperty("checked", true);
   const trigger = view.getByRole("button", { name: "Keyboard shortcuts" });
   fireEvent.click(trigger);
 
@@ -138,6 +145,10 @@ test("tracks the active mini-app's declared keyboard shortcuts across MINI_APP_L
 });
 
 test("pressing ? inside one split pane opens only a single shortcuts popover", () => {
+  localStorage.setItem(
+    TRAY_STORAGE_KEY,
+    JSON.stringify([{ enabled: "keyboard-shortcuts" }]),
+  );
   const view = renderDualPane({
     autoProvisionLeft: false,
     autoProvisionRight: false,
