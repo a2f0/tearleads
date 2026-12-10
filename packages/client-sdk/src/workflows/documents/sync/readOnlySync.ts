@@ -60,32 +60,12 @@ import { settleEmptyReadOnlyPage } from "./readOnlyEmptyPage";
 import {
   handleReadOnlyProjectionCompletionError,
   REFRESH_CACHED_PROJECTION,
+  responseDependsOnStaleSubmittedPlan,
+  SUBMITTED_PLAN_MISMATCH,
 } from "./readOnlyProjectionFailure";
 import type { RemoteDocumentSyncPass } from "./remoteDocumentSyncPass";
 import { syncRemoteDocumentResultFromResponse } from "./syncResponseResult";
 import { type DocumentSyncTraceEmitter, traceSubmitFailed } from "./syncTrace";
-
-const SUBMITTED_PLAN_MISMATCH = Symbol("submitted plan mismatch");
-
-/**
- * The server omits `authorizationTargets` and the current content-key bundle
- * relative to the `(contentKeyEpoch, expectedLinkSetManifestHash,
- * expectedTargetHash)` submitted in the sync request. If the verified writer
- * projection has since moved to a different bundle or target hash (such as
- * after a container share), validating the response against the newer plan
- * would refill omitted wire fields from the wrong bundle.
- */
-function submittedPlanMatchesMaterializedPlan(
-  submittedPlan: DocumentSyncPlan,
-  materializedPlan: DocumentSyncPlan,
-): boolean {
-  return (
-    submittedPlan.contentKeyEpoch === materializedPlan.contentKeyEpoch &&
-    submittedPlan.expectedLinkSetManifestHash ===
-      materializedPlan.expectedLinkSetManifestHash &&
-    submittedPlan.expectedTargetHash === materializedPlan.expectedTargetHash
-  );
-}
 
 async function completeReadOnlyRemoteDocumentSyncWithProjection(
   input: Omit<ReadOnlyDocumentSyncCompletionInput, "writerProjection"> & {
@@ -110,9 +90,10 @@ async function completeReadOnlyRemoteDocumentSyncWithProjection(
     ...projectionVerificationOptions(input),
   });
   if (
-    !submittedPlanMatchesMaterializedPlan(
+    responseDependsOnStaleSubmittedPlan(
       input.submittedPlan,
       materializedPlan.plan,
+      input.response,
     )
   ) {
     return SUBMITTED_PLAN_MISMATCH;

@@ -293,3 +293,95 @@ test("persisted raw continuation fails closed instead of resubmitting when the p
     close();
   }
 });
+
+test("persisted read-only sync with a reused mismatched projection refreshes once and retries cleanly", async () => {
+  const fixture = await createMaterializedSyncFixture();
+  const { close, execSql } = await createTestExecSql(
+    "persisted-plan-mismatch-reused-projection",
+  );
+  try {
+    const initialPlan = await buildMaterializedDocumentSyncPlan({
+      author: fixture.author,
+      localVersionVector: null,
+      pendingUpdates: [createPendingUpdateRecord()],
+      targetSecretKey: fixture.secretKey,
+      trustedLocalProjection: true,
+      writerProjection: fixture.writerProjection,
+    });
+    const initialResponse = await createSyncResponse(initialPlan.plan, {
+      acceptedOutgoingUpdateIds: [],
+    });
+    const foundingUpdate = initialResponse.updates[0];
+    if (!foundingUpdate) {
+      throw new Error("Expected founding update");
+    }
+    const originalTargets =
+      fixture.writerProjection.contentKeyBundle.targets.map(
+        targetEnvelopeReference,
+      );
+    const { projection: advancedProjection, resolveProjectionUserKey } =
+      await createAdvancedManifestProjection(fixture, execSql);
+    let projectionEvictions = 0;
+    let projectionFetches = 0;
+    const submittedTargetHashes: string[] = [];
+
+    const synced = await syncRemoteDocument({
+      apiClient: createMockApiClient({
+        evictDocumentWriterProjection: () => {
+          projectionEvictions += 1;
+        },
+        getDocumentWriterProjection: async () => {
+          projectionFetches += 1;
+          return advancedProjection;
+        },
+        syncDocument: async (documentId, request) => {
+          submittedTargetHashes.push(request.expectedTargetHash);
+          const matchesSubmitted =
+            request.expectedTargetHash ===
+            fixture.writerProjection.contentKeyBundle.targetHash;
+          const { authorizationTargets: _omitted, ...updateWithoutTargets } =
+            foundingUpdate;
+          return createSyncResponse(
+            {
+              ...initialPlan.plan,
+              documentId,
+              expectedTargetHash: request.expectedTargetHash,
+              request,
+            },
+            {
+              acceptedOutgoingUpdateIds: [],
+              updates: [
+                matchesSubmitted
+                  ? updateWithoutTargets
+                  : {
+                      ...updateWithoutTargets,
+                      authorizationTargets: originalTargets,
+                    },
+              ],
+            },
+          );
+        },
+      }),
+      author: fixture.author,
+      documentId: fixture.writerProjection.documentId,
+      execSql,
+      localVersionVector: null,
+      persistedState: persistedStateFromProjection(fixture.writerProjection),
+      resolveProjectionUserKey,
+      resolveWriterPublicKey: writerKeyResolver(fixture),
+      targetSecretKey: fixture.secretKey,
+      writerProjection: advancedProjection,
+    });
+
+    expect(synced).not.toBeNull();
+    expect(synced?.decryptedUpdates).toHaveLength(1);
+    expect(projectionEvictions).toBe(1);
+    expect(projectionFetches).toBe(1);
+    expect(submittedTargetHashes).toEqual([
+      fixture.writerProjection.contentKeyBundle.targetHash,
+      advancedProjection.contentKeyBundle.targetHash,
+    ]);
+  } finally {
+    close();
+  }
+});
