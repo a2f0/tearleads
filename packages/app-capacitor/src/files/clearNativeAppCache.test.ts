@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { clearNativeAppCache } from "./clearNativeAppCache";
 
-test("clearNativeAppCache deletes files and finishes promptly when purchases reset hangs", async () => {
+test("clearNativeAppCache wipes native storage, deletes files, and finishes promptly when purchases reset hangs", async () => {
   const events: string[] = [];
   await clearNativeAppCache({
     deleteStagedFiles: async () => {
@@ -12,9 +12,12 @@ test("clearNativeAppCache deletes files and finishes promptly when purchases res
       return new Promise<void>(() => {});
     },
     resetTimeoutMs: 15,
+    wipeNativeStorage: async () => {
+      events.push("wiped-native");
+    },
   });
 
-  expect(events).toEqual(["deleted", "reset-started"]);
+  expect(events).toEqual(["wiped-native", "deleted", "reset-started"]);
 });
 
 test("clearNativeAppCache tolerates synchronous and asynchronous purchases reset failures", async () => {

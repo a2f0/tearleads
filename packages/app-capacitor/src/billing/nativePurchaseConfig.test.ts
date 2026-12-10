@@ -17,13 +17,13 @@ function parseNativeIdentity(stdout: string) {
     throw new Error("Native identity output is invalid");
   }
   const appId = recordValue(value, "appId");
-  const iosKeychainPrefix = recordValue(value, "iosKeychainPrefix");
-  if (typeof appId !== "string" || typeof iosKeychainPrefix !== "string") {
+  const appName = recordValue(value, "appName");
+  if (typeof appId !== "string" || typeof appName !== "string") {
     throw new Error("Native identity output is invalid");
   }
   return {
     appId,
-    iosKeychainPrefix,
+    appName,
   };
 }
 
@@ -37,7 +37,7 @@ async function readNativeIdentity(tier: string | null) {
     [
       "bun",
       "-e",
-      "import config from './capacitor.config.ts'; process.stdout.write(JSON.stringify({appId: config.appId, iosKeychainPrefix: config.plugins?.CapacitorSQLite?.iosKeychainPrefix}));",
+      "import config from './capacitor.config.ts'; process.stdout.write(JSON.stringify({appId: config.appId, appName: config.appName}));",
     ],
     {
       cwd: packageRoot,
@@ -258,7 +258,7 @@ test("Android staging inherits the production release signing variant", async ()
 test("Capacitor pins production identity and rejects unknown release tiers", async () => {
   const productionIdentity = {
     appId: "com.tearleads.app",
-    iosKeychainPrefix: "com.tearleads.app",
+    appName: "Tearleads",
   };
   const defaultProduction = await readNativeIdentity(null);
   expect(defaultProduction.exitCode).toBe(0);
@@ -274,7 +274,7 @@ test("Capacitor pins production identity and rejects unknown release tiers", asy
   expect(staging.exitCode).toBe(0);
   expect(parseNativeIdentity(staging.stdout)).toEqual({
     appId: "com.tearleads.staging.app",
-    iosKeychainPrefix: "com.tearleads.staging.app",
+    appName: "TL Staging",
   });
   const unknown = await readNativeIdentity("preview");
   expect(unknown.exitCode).not.toBe(0);

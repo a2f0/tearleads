@@ -1,5 +1,5 @@
 {
-  "originHash" : "61a0c9500d2d2ae7fd28924b124ad2c7817a803b12ca333a4dd32d0583859864",
+  "originHash" : "4ee59f4af4f2e39b877c991ec551d59e41b154efe92fab7aa3c28c82c614a264",
   "pins" : [
     {
       "identity" : "capacitor-swift-pm",
@@ -53,24 +53,6 @@
       "state" : {
         "revision" : "95ad250230efa7fc3e811c158ed264832aed2e79",
         "version" : "5.95.0"
-      }
-    },
-    {
-      "identity" : "sqlcipher.swift",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/sqlcipher/SQLCipher.swift.git",
-      "state" : {
-        "revision" : "39f212458aeb88e33bdac2200a793a3f0d55d32b",
-        "version" : "4.19.0"
-      }
-    },
-    {
-      "identity" : "zipfoundation",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/weichsel/ZIPFoundation.git",
-      "state" : {
-        "revision" : "22787ffb59de99e5dc1fbfe80b19c97a904ad48d",
-        "version" : "0.9.20"
       }
     }
   ],

@@ -19,6 +19,9 @@
 		A21D60AC2E3C18A1001DA001 /* RevenueCat in Frameworks */ = {isa = PBXBuildFile; productRef = A21D60AB2E3C18A1001DA001 /* RevenueCat */; };
 		B31E70A22F0A2B3C001DA001 /* PasswordKeychainPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = B31E70A12F0A2B3C001DA001 /* PasswordKeychainPlugin.swift */; };
 		B31E70A42F0A2B3C001DA001 /* PasswordKeychainResults.swift in Sources */ = {isa = PBXBuildFile; fileRef = B31E70A32F0A2B3C001DA001 /* PasswordKeychainResults.swift */; };
+		C42F81A22F1B3C4D001DA001 /* TearleadsEnginePlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = C42F81A12F1B3C4D001DA001 /* TearleadsEnginePlugin.swift */; };
+		C42F81A42F1B3C4D001DA001 /* TearleadsNativeBlobStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = C42F81A32F1B3C4D001DA001 /* TearleadsNativeBlobStore.swift */; };
+		C42F81A62F1B3C4D001DA001 /* TearleadsNativeSqliteManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = C42F81A52F1B3C4D001DA001 /* TearleadsNativeSqliteManager.swift */; };
 		504EC30D1FED79650016851F /* Main.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 504EC30B1FED79650016851F /* Main.storyboard */; };
 		504EC30F1FED79650016851F /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 504EC30E1FED79650016851F /* Assets.xcassets */; };
 		504EC3121FED79650016851F /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 504EC3101FED79650016851F /* LaunchScreen.storyboard */; };
@@ -36,6 +39,9 @@
 		A21D60B02E3C18A1001DA001 /* SceneDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SceneDelegate.swift; sourceTree = "<group>"; };
 		B31E70A12F0A2B3C001DA001 /* PasswordKeychainPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PasswordKeychainPlugin.swift; sourceTree = "<group>"; };
 		B31E70A32F0A2B3C001DA001 /* PasswordKeychainResults.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PasswordKeychainResults.swift; path = ../PasswordKeychainState/Sources/PasswordKeychainState/PasswordKeychainResults.swift; sourceTree = "<group>"; };
+		C42F81A12F1B3C4D001DA001 /* TearleadsEnginePlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TearleadsEnginePlugin.swift; sourceTree = "<group>"; };
+		C42F81A32F1B3C4D001DA001 /* TearleadsNativeBlobStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = TearleadsNativeBlobStore.swift; path = ../TearleadsEngineState/Sources/TearleadsEngineState/TearleadsNativeBlobStore.swift; sourceTree = "<group>"; };
+		C42F81A52F1B3C4D001DA001 /* TearleadsNativeSqliteManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = TearleadsNativeSqliteManager.swift; path = ../TearleadsEngineState/Sources/TearleadsEngineState/TearleadsNativeSqliteManager.swift; sourceTree = "<group>"; };
 		B31E70A52F0A2B3C001DA001 /* App.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = App.entitlements; sourceTree = "<group>"; };
 		A21D60AD2E3C18A1001DA001 /* RevenueCatPreparedPackageStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = RevenueCatPreparedPackageStore.swift; path = ../RevenueCatPurchaseState/Sources/RevenueCatPurchaseState/RevenueCatPreparedPackageStore.swift; sourceTree = "<group>"; };
 		504EC30C1FED79650016851F /* Base */ = {isa = PBXFileReference; lastKnownFileType = file.storyboard; name = Base; path = Base.lproj/Main.storyboard; sourceTree = "<group>"; };
@@ -89,6 +95,9 @@
 				A21D60AD2E3C18A1001DA001 /* RevenueCatPreparedPackageStore.swift */,
 				A21D60B02E3C18A1001DA001 /* SceneDelegate.swift */,
 				A21D60A62E3C18A1001DA001 /* SubscriptionManagementPlugin.swift */,
+				C42F81A12F1B3C4D001DA001 /* TearleadsEnginePlugin.swift */,
+				C42F81A32F1B3C4D001DA001 /* TearleadsNativeBlobStore.swift */,
+				C42F81A52F1B3C4D001DA001 /* TearleadsNativeSqliteManager.swift */,
 				504EC30B1FED79650016851F /* Main.storyboard */,
 				504EC30E1FED79650016851F /* Assets.xcassets */,
 				504EC3101FED79650016851F /* LaunchScreen.storyboard */,
@@ -198,6 +207,9 @@
 				A21D60AE2E3C18A1001DA001 /* RevenueCatPreparedPackageStore.swift in Sources */,
 				A21D60B12E3C18A1001DA001 /* SceneDelegate.swift in Sources */,
 				A21D60A72E3C18A1001DA001 /* SubscriptionManagementPlugin.swift in Sources */,
+				C42F81A22F1B3C4D001DA001 /* TearleadsEnginePlugin.swift in Sources */,
+				C42F81A42F1B3C4D001DA001 /* TearleadsNativeBlobStore.swift in Sources */,
+				C42F81A62F1B3C4D001DA001 /* TearleadsNativeSqliteManager.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

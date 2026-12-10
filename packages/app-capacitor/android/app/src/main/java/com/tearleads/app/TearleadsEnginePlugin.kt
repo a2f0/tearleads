@@ -1,0 +1,289 @@
+package com.tearleads.app
+
+import com.getcapacitor.JSObject
+import com.getcapacitor.Plugin
+import com.getcapacitor.PluginCall
+import com.getcapacitor.PluginMethod
+import com.getcapacitor.annotation.CapacitorPlugin
+import org.json.JSONObject
+import java.io.File
+import java.util.Base64
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import kotlin.math.floor
+
+/**
+ * First-party Capacitor storage plugin backed by atomic native disk blobs and
+ * (when `libtearleads_native_jni.so` is bundled) native Rust `SQLite3MultipleCiphers`.
+ */
+@CapacitorPlugin(name = "TearleadsEngine")
+class TearleadsEnginePlugin : Plugin() {
+    private val executor: ExecutorService = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "tearleads-engine-io").apply { isDaemon = true }
+    }
+
+    private lateinit var sqliteDir: File
+    private lateinit var blobStore: TearleadsNativeBlobStore
+    private var sqliteManager: TearleadsNativeSqliteManager? = null
+
+    override fun load() {
+        val rootDir = File(context.noBackupFilesDir, "tearleads")
+        val blobsDir = File(rootDir, "blobs")
+        sqliteDir = File(rootDir, "sqlite")
+        blobStore = TearleadsNativeBlobStore(blobsDir)
+        sqliteManager = if (TearleadsNativeSqliteBridge.isAvailable) {
+            TearleadsNativeSqliteManager(
+                sqliteDir = sqliteDir,
+                backend = TearleadsNativeSqliteBridge,
+                onWipeBlobs = { blobStore.wipeAll() },
+            )
+        } else {
+            null
+        }
+    }
+
+    override fun handleOnDestroy() {
+        executor.execute {
+            sqliteManager?.closeAll()
+            if (::blobStore.isInitialized) {
+                blobStore.closeAll()
+            }
+        }
+        executor.shutdown()
+    }
+
+    @PluginMethod
+    fun getCapabilities(call: PluginCall) {
+        call.resolve(
+            JSObject()
+                .put("nativeBlobs", true)
+                .put("nativeSqlite", sqliteManager != null),
+        )
+    }
+
+    @PluginMethod
+    fun blobStat(call: PluginCall) {
+        val namespace = call.getString("namespace")
+        val storageKey = call.getString("storageKey")
+        if (namespace == null || storageKey == null) {
+            call.reject("namespace and storageKey are required.", "INVALID_ARGUMENT")
+            return
+        }
+        runOnIo(call) {
+            val result = blobStore.stat(namespace, storageKey)
+            call.resolve(
+                JSObject()
+                    .put("exists", result.exists)
+                    .put("byteLength", result.byteLength),
+            )
+        }
+    }
+
+    @PluginMethod
+    fun blobRead(call: PluginCall) {
+        val namespace = call.getString("namespace")
+        val storageKey = call.getString("storageKey")
+        if (namespace == null || storageKey == null) {
+            call.reject("namespace and storageKey are required.", "INVALID_ARGUMENT")
+            return
+        }
+        val offset: Long?
+        val byteLength: Long?
+        try {
+            offset = parseOptionalLong(call.data, "offset")
+            byteLength = parseOptionalLong(call.data, "byteLength")
+        } catch (error: TearleadsEngineStorageException) {
+            rejectError(call, error)
+            return
+        }
+        runOnIo(call) {
+            val result = blobStore.readRange(namespace, storageKey, offset, byteLength)
+            if (result == null) {
+                call.resolve(
+                    JSObject()
+                        .put("exists", false)
+                        .put("totalByteLength", 0L),
+                )
+            } else {
+                call.resolve(
+                    JSObject()
+                        .put("exists", true)
+                        .put("totalByteLength", result.totalByteLength)
+                        .put("base64", Base64.getEncoder().encodeToString(result.bytes)),
+                )
+            }
+        }
+    }
+
+    @PluginMethod
+    fun blobWrite(call: PluginCall) {
+        val namespace = call.getString("namespace")
+        val storageKey = call.getString("storageKey")
+        val encoded = call.getString("base64")
+        if (namespace == null || storageKey == null || encoded == null) {
+            call.reject("namespace, storageKey, and base64 are required.", "INVALID_ARGUMENT")
+            return
+        }
+        val bytes = decodeBase64(call, encoded) ?: return
+        runOnIo(call) {
+            blobStore.writeBytes(namespace, storageKey, bytes)
+            call.resolve()
+        }
+    }
+
+    @PluginMethod
+    fun blobWriteBegin(call: PluginCall) {
+        val namespace = call.getString("namespace")
+        val storageKey = call.getString("storageKey")
+        if (namespace == null || storageKey == null) {
+            call.reject("namespace and storageKey are required.", "INVALID_ARGUMENT")
+            return
+        }
+        runOnIo(call) {
+            val uploadId = blobStore.beginWrite(namespace, storageKey)
+            call.resolve(JSObject().put("uploadId", uploadId))
+        }
+    }
+
+    @PluginMethod
+    fun blobWriteChunk(call: PluginCall) {
+        val uploadId = call.getString("uploadId")
+        val encoded = call.getString("base64")
+        if (uploadId == null || encoded == null) {
+            call.reject("uploadId and base64 are required.", "INVALID_ARGUMENT")
+            return
+        }
+        val bytes = decodeBase64(call, encoded) ?: return
+        runOnIo(call) {
+            blobStore.appendChunk(uploadId, bytes)
+            call.resolve()
+        }
+    }
+
+    @PluginMethod
+    fun blobWriteCommit(call: PluginCall) {
+        val uploadId = call.getString("uploadId")
+        if (uploadId == null) {
+            call.reject("uploadId is required.", "INVALID_ARGUMENT")
+            return
+        }
+        runOnIo(call) {
+            blobStore.commitWrite(uploadId)
+            call.resolve()
+        }
+    }
+
+    @PluginMethod
+    fun blobWriteAbort(call: PluginCall) {
+        val uploadId = call.getString("uploadId")
+        if (uploadId == null) {
+            call.reject("uploadId is required.", "INVALID_ARGUMENT")
+            return
+        }
+        runOnIo(call) {
+            blobStore.abortWrite(uploadId)
+            call.resolve()
+        }
+    }
+
+    @PluginMethod
+    fun blobDelete(call: PluginCall) {
+        val namespace = call.getString("namespace")
+        val storageKey = call.getString("storageKey")
+        if (namespace == null || storageKey == null) {
+            call.reject("namespace and storageKey are required.", "INVALID_ARGUMENT")
+            return
+        }
+        runOnIo(call) {
+            blobStore.deleteBytes(namespace, storageKey)
+            call.resolve()
+        }
+    }
+
+    @PluginMethod
+    fun sqliteRpc(call: PluginCall) {
+        val connectionId = call.getString("connectionId")
+        val method = call.getString("method")
+        if (connectionId == null || method == null) {
+            call.reject("connectionId and method are required.", "INVALID_ARGUMENT")
+            return
+        }
+        val paramsJson = call.getString("paramsJson")
+        runOnIo(call) {
+            val manager = sqliteManager
+            if (manager == null) {
+                call.reject(
+                    "Native Rust SQLite library is not bundled in this Android build.",
+                    "NATIVE_SQLITE_UNAVAILABLE",
+                )
+                return@runOnIo
+            }
+            val responseJson = manager.handleRequest(connectionId, method, paramsJson)
+            call.resolve(JSObject().put("responseJson", responseJson))
+        }
+    }
+
+    @PluginMethod
+    fun storageWipe(call: PluginCall) {
+        runOnIo(call) {
+            val manager = sqliteManager
+            if (manager != null) {
+                manager.wipeAllStorage()
+            } else {
+                if (::sqliteDir.isInitialized && sqliteDir.exists()) {
+                    sqliteDir.walkBottomUp().forEach { it.delete() }
+                }
+                blobStore.wipeAll()
+            }
+            call.resolve()
+        }
+    }
+
+    private fun runOnIo(call: PluginCall, block: () -> Unit) {
+        executor.execute {
+            try {
+                block()
+            } catch (error: Throwable) {
+                rejectError(call, error)
+            }
+        }
+    }
+
+    private fun decodeBase64(call: PluginCall, raw: String): ByteArray? {
+        return try {
+            Base64.getDecoder().decode(raw)
+        } catch (_: IllegalArgumentException) {
+            call.reject("Invalid base64 payload.", "INVALID_ARGUMENT")
+            null
+        }
+    }
+
+    private fun rejectError(call: PluginCall, error: Throwable) {
+        if (error is TearleadsEngineStorageException) {
+            val code = if (error.isValidation) "INVALID_ARGUMENT" else "STORAGE_ERROR"
+            call.reject(error.message ?: "Native storage error.", code)
+        } else {
+            call.reject(error.message ?: "Native storage error.", "STORAGE_ERROR", error as? Exception)
+        }
+    }
+}
+
+internal fun parseOptionalLong(data: JSONObject, key: String): Long? {
+    if (!data.has(key) || data.isNull(key)) {
+        return null
+    }
+    val value = data.get(key)
+    return when (value) {
+        is Int -> value.toLong()
+        is Long -> value
+        is Double -> {
+            if (!value.isFinite() || floor(value) != value ||
+                value < Long.MIN_VALUE.toDouble() || value >= Long.MAX_VALUE.toDouble()
+            ) {
+                throw TearleadsEngineStorageException(true, "$key must be an integer.")
+            }
+            value.toLong()
+        }
+        else -> throw TearleadsEngineStorageException(true, "$key must be an integer.")
+    }
+}

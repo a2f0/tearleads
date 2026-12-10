@@ -23,6 +23,12 @@ import { deleteStagedNativeFiles } from "./files/capacitorCacheFile";
 import { createCapacitorFileSaver } from "./files/capacitorFileSaver";
 import { createCapacitorFileViewer } from "./files/capacitorFileViewer";
 import { clearNativeAppCache } from "./files/clearNativeAppCache";
+import { createCapacitorNativeBlobStore } from "./native/capacitorNativeBlobStore";
+import { createCapacitorNativeSQLiteRuntime } from "./native/capacitorNativeSqliteRuntime";
+import {
+  resolveCapacitorNativeEngineCapabilities,
+  TearleadsEngine,
+} from "./native/tearleadsEnginePlugin";
 
 // The native build number (Android versionCode / iOS CFBundleVersion) is stamped
 // into the native project by fastlane at release, not inlined into this bundle,
@@ -48,6 +54,9 @@ const { apiBaseUrl, wsUrl } = resolveAppHostRuntimeConfig({
 
 // Error reports follow the user's anonymous-telemetry opt-in, which starts off.
 const telemetryConsent = createTelemetryConsent();
+const nativeCapabilities = Capacitor.isNativePlatform()
+  ? await resolveCapacitorNativeEngineCapabilities()
+  : null;
 const hostConfig = createAppHostConfig({
   apiBaseUrl,
   diagnostics: await configureNativeSentry(telemetryConsent),
@@ -69,7 +78,15 @@ const hostConfig = createAppHostConfig({
           // `createCapacitorPurchases()` returns the process-wide cached
           // singleton shared with `createPurchases` below.
           resetPurchases: () => createCapacitorPurchases().reset(),
+          wipeNativeStorage: () => TearleadsEngine.storageWipe(),
         })
+    : undefined,
+  // Encrypted local blobs live in the first-party native TearleadsEngine disk
+  // store (`Application Support/tearleads/blobs` on iOS,
+  // `noBackupFilesDir/tearleads/blobs` on Android) wrapped with local-keyring
+  // AES-256-GCM by `TearleadsProvider`, avoiding WebView IndexedDB quotas.
+  createBackingBlobStore: nativeCapabilities?.nativeBlobs
+    ? (namespace) => createCapacitorNativeBlobStore(TearleadsEngine, namespace)
     : undefined,
   // Capacitor runs inside a WebView (Android System WebView / iOS WKWebView).
   // The default browser keyring persists its wrapping key as a live,
@@ -108,7 +125,11 @@ const hostConfig = createAppHostConfig({
   createScanner: Capacitor.isNativePlatform()
     ? createCapacitorScanner
     : undefined,
-  createSQLiteRuntime: createCapacitorSQLiteRuntime,
+  // Use the native Rust `SQLite3MultipleCiphers` plugin when linked into the
+  // mobile binary; otherwise run the dedicated WebView SQLite worker.
+  createSQLiteRuntime: nativeCapabilities?.nativeSqlite
+    ? () => createCapacitorNativeSQLiteRuntime(TearleadsEngine)
+    : createCapacitorSQLiteRuntime,
   navigationMode: Capacitor.isNativePlatform() ? "routed" : undefined,
   openSubscriptionManagement:
     Capacitor.getPlatform() === "ios"

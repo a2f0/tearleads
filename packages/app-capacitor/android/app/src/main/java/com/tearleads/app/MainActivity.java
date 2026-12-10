@@ -12,6 +12,7 @@ public class MainActivity extends BridgeActivity {
   public void onCreate(Bundle savedInstanceState) {
     registerPlugin(RevenueCatPurchasePlugin.class);
     registerPlugin(PasswordKeychainPlugin.class);
+    registerPlugin(TearleadsEnginePlugin.class);
     super.onCreate(savedInstanceState);
     requestDebugLocalNetworkAccess();
   }

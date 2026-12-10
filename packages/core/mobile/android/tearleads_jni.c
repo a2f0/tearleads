@@ -1,0 +1,163 @@
+#include <jni.h>
+#include <limits.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "tearleads_native.h"
+
+#define TEARLEADS_MAX_ERROR_BYTES 65536u
+
+static void throw_native_error(JNIEnv *env, uint64_t err_ptr, uint64_t err_len,
+                               const char *fallback) {
+  jclass ex_class = (*env)->FindClass(env, "java/lang/IllegalStateException");
+  if (ex_class == NULL) {
+    if (err_ptr != 0 && err_len != 0) {
+      tearleads_native_free(err_ptr, err_len);
+    }
+    return;
+  }
+  if (err_ptr != 0 && err_len != 0) {
+    size_t copy_len = err_len > (uint64_t)TEARLEADS_MAX_ERROR_BYTES
+                          ? (size_t)TEARLEADS_MAX_ERROR_BYTES
+                          : (size_t)err_len;
+    char *msg = (char *)malloc(copy_len + 1u);
+    if (msg != NULL) {
+      memcpy(msg, (const void *)(uintptr_t)err_ptr, copy_len);
+      for (size_t i = 0; i < copy_len; i++) {
+        if (msg[i] == '\0') {
+          msg[i] = ' ';
+        }
+      }
+      msg[copy_len] = '\0';
+      tearleads_native_free(err_ptr, err_len);
+      (*env)->ThrowNew(env, ex_class, msg);
+      free(msg);
+      return;
+    }
+    tearleads_native_free(err_ptr, err_len);
+  }
+  (*env)->ThrowNew(env, ex_class, fallback);
+}
+
+static jbyteArray take_native_bytes(JNIEnv *env, uint64_t ptr_addr, uint64_t len) {
+  if (ptr_addr == 0 || len == 0) {
+    return (*env)->NewByteArray(env, 0);
+  }
+  if (len > (uint64_t)INT_MAX) {
+    tearleads_native_free(ptr_addr, len);
+    throw_native_error(env, 0, 0, "Native SQLite response exceeds JNI byte array limit.");
+    return NULL;
+  }
+  jsize jlen = (jsize)len;
+  jbyteArray out = (*env)->NewByteArray(env, jlen);
+  if (out != NULL) {
+    const jbyte *src = (const jbyte *)(uintptr_t)ptr_addr;
+    (*env)->SetByteArrayRegion(env, out, 0, jlen, src);
+  }
+  tearleads_native_free(ptr_addr, len);
+  return out;
+}
+
+JNIEXPORT jint JNICALL
+Java_com_tearleads_app_TearleadsNativeSqliteBridge_nativeAbiVersion(
+    JNIEnv *env, jclass clazz) {
+  (void)env;
+  (void)clazz;
+  return (jint)tearleads_native_abi_version();
+}
+
+JNIEXPORT jlong JNICALL
+Java_com_tearleads_app_TearleadsNativeSqliteBridge_nativeSqliteOpenMemory(
+    JNIEnv *env, jclass clazz) {
+  (void)clazz;
+  uint64_t handle = 0;
+  uint64_t err_ptr = 0;
+  uint64_t err_len = 0;
+  int32_t rc = tearleads_native_sqlite_open_memory(&handle, &err_ptr, &err_len);
+  if (rc != 0) {
+    throw_native_error(env, err_ptr, err_len,
+                       "Failed to open native memory SQLite.");
+    return 0;
+  }
+  return (jlong)handle;
+}
+
+JNIEXPORT jlong JNICALL
+Java_com_tearleads_app_TearleadsNativeSqliteBridge_nativeSqliteOpenPersistent(
+    JNIEnv *env, jclass clazz, jbyteArray path_arr, jbyteArray key_arr) {
+  (void)clazz;
+  if (path_arr == NULL || key_arr == NULL) {
+    throw_native_error(env, 0, 0, "Null path or key array.");
+    return 0;
+  }
+  jsize path_len = (*env)->GetArrayLength(env, path_arr);
+  jsize key_len = (*env)->GetArrayLength(env, key_arr);
+  if (path_len < 0 || key_len < 0) {
+    throw_native_error(env, 0, 0, "Invalid negative path or key length.");
+    return 0;
+  }
+  jbyte *path_bytes = (*env)->GetByteArrayElements(env, path_arr, NULL);
+  if (path_bytes == NULL) {
+    return 0;
+  }
+  jbyte *key_bytes = (*env)->GetByteArrayElements(env, key_arr, NULL);
+  if (key_bytes == NULL) {
+    (*env)->ReleaseByteArrayElements(env, path_arr, path_bytes, JNI_ABORT);
+    return 0;
+  }
+  uint64_t handle = 0;
+  uint64_t err_ptr = 0;
+  uint64_t err_len = 0;
+  int32_t rc = tearleads_native_sqlite_open_persistent(
+      (const uint8_t *)path_bytes, (uint64_t)path_len,
+      (const uint8_t *)key_bytes, (uint64_t)key_len, 0, &handle, &err_ptr,
+      &err_len);
+  (*env)->ReleaseByteArrayElements(env, path_arr, path_bytes, JNI_ABORT);
+  (*env)->ReleaseByteArrayElements(env, key_arr, key_bytes, JNI_ABORT);
+  if (rc != 0) {
+    throw_native_error(env, err_ptr, err_len,
+                       "Failed to open native persistent SQLite.");
+    return 0;
+  }
+  return (jlong)handle;
+}
+
+JNIEXPORT jbyteArray JNICALL
+Java_com_tearleads_app_TearleadsNativeSqliteBridge_nativeSqliteExec(
+    JNIEnv *env, jclass clazz, jlong handle, jbyteArray req_arr) {
+  (void)clazz;
+  if (req_arr == NULL) {
+    throw_native_error(env, 0, 0, "Null SQLite exec request array.");
+    return NULL;
+  }
+  jsize req_len = (*env)->GetArrayLength(env, req_arr);
+  if (req_len < 0) {
+    throw_native_error(env, 0, 0, "Invalid negative SQLite exec request length.");
+    return NULL;
+  }
+  jbyte *req_bytes = (*env)->GetByteArrayElements(env, req_arr, NULL);
+  if (req_bytes == NULL) {
+    return NULL;
+  }
+  uint64_t out_ptr = 0;
+  uint64_t out_len = 0;
+  int32_t rc = tearleads_native_sqlite_exec(
+      (uint64_t)handle, (const uint8_t *)req_bytes, (uint64_t)req_len, &out_ptr,
+      &out_len);
+  (*env)->ReleaseByteArrayElements(env, req_arr, req_bytes, JNI_ABORT);
+  if (rc != 0) {
+    throw_native_error(env, out_ptr, out_len,
+                       "Native SQLite execution failed.");
+    return NULL;
+  }
+  return take_native_bytes(env, out_ptr, out_len);
+}
+
+JNIEXPORT void JNICALL
+Java_com_tearleads_app_TearleadsNativeSqliteBridge_nativeSqliteClose(
+    JNIEnv *env, jclass clazz, jlong handle) {
+  (void)env;
+  (void)clazz;
+  (void)tearleads_native_sqlite_close((uint64_t)handle);
+}
