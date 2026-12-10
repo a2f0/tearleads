@@ -1,20 +1,16 @@
-import type { ApiClient } from "@tearleads/api-client";
 import {
   assertUserDeviceChainExtendsCheckpoint,
   authorUserDeviceState,
   createUserKeyEpochSecret,
-  type EncapsulationKeyPair,
   generateUserDeviceKeys,
   KeyingVerificationError,
   recoverUserKeyEpochSecrets,
-  type SigningKeyPair,
   type UserDeviceChainProgress,
   type UserDeviceStateCheckpoint,
   type UserRootIdentity,
   userDeviceStateCheckpoint,
 } from "@tearleads/crypto";
 import { bytesToBase64 } from "@tearleads/encoding";
-import type { ExecSql } from "../../data/sqlite/sqlSchema";
 import {
   type HeldUserDeviceEnrollment,
   loadUserDeviceEnrollment,
@@ -23,7 +19,19 @@ import {
   UserDeviceEnrollmentConflictError,
 } from "../../data/trustedUserIdentity";
 import { compareServedChainHead, probeChainHead } from "./deviceChainHead";
-import { readChain, readVerifiedHead, Unavailable } from "./deviceChainRead";
+import {
+  type HeadKeysRead,
+  readChain,
+  readVerifiedHead,
+  startHeadKeysRead,
+  Unavailable,
+} from "./deviceChainRead";
+import {
+  type Deadlined,
+  type DeviceEnrollmentInput,
+  requireRootKeyPairs,
+  resolveEnrollmentRootIdentity,
+} from "./deviceEnrollmentInput";
 import {
   classifyEnrollmentError,
   type DeviceEnrollmentOutcome,
@@ -31,6 +39,8 @@ import {
 } from "./deviceEnrollmentOutcome";
 
 export {
+  type Deadlined,
+  type DeviceEnrollmentInput,
   type DeviceEnrollmentOutcome,
   readChain,
   readVerifiedHead,
@@ -59,49 +69,6 @@ export {
  * enrollment has to be settled before the session is used; the read is
  * bounded and every failure ends as an outcome the sign-in ignores.
  */
-type DeviceEnrollmentApi = Pick<
-  ApiClient,
-  | "commitUserDeviceStateResult"
-  | "getUserDeviceChainResult"
-  | "getUserDeviceKeysResult"
->;
-
-export interface DeviceEnrollmentInput {
-  readonly api: DeviceEnrollmentApi;
-  readonly execSql: ExecSql;
-  readonly identityTrustDomain: string;
-  readonly userId: string;
-  readonly rootIdentity?:
-    | {
-        readonly rootRecoveryPublicKey: Uint8Array;
-        readonly rootSigningPublicKey: Uint8Array;
-      }
-    | undefined;
-  readonly rootSigningKeyPair?: SigningKeyPair | null | undefined;
-  readonly rootRecoveryKeyPair?: EncapsulationKeyPair | null | undefined;
-  /** False once the sign-in this enrollment belongs to has ended. */
-  readonly isCurrent: () => boolean;
-  /**
-   * The head of the user's chain as the sign-in's response reported it. It
-   * stands in for the first read of the head unless it is behind the stored
-   * checkpoint; a retry reads the head again.
-   */
-  readonly signInHead?: UserDeviceStateCheckpoint | undefined;
-  /** How long enrollment may hold a sign-in; defaults to 15 seconds. */
-  readonly timeoutMs?: number | undefined;
-  /** Internal callback receiving the unwrapped epoch secrets once enrolled. */
-  readonly onEnrolledKeyEpochSecrets?:
-    | ((keyEpochSecrets: readonly Uint8Array[]) => void)
-    | undefined;
-  /** Internal callback fired when a non-self device removal commits. */
-  readonly onOtherDeviceRemovalCommitted?:
-    | ((input: {
-        readonly keyEpochSecrets: readonly Uint8Array[] | null;
-        readonly nextKeyEpoch: number;
-      }) => void)
-    | undefined;
-}
-
 /** Commits lost to another install are re-read and retried this many times. */
 const MAX_ATTEMPTS = 3;
 /**
@@ -115,14 +82,6 @@ const QUIET = { reportErrors: false } as const;
  * `unavailable`, as for an unreachable server.
  */
 const DEVICE_ENROLLMENT_TIMEOUT_MS = 15_000;
-
-/** The caller's input with the deadline applied to it. */
-export interface Deadlined extends DeviceEnrollmentInput {
-  readonly request: {
-    readonly reportErrors: false;
-    readonly signal: AbortSignal;
-  };
-}
 
 type Step =
   | { readonly kind: "done"; readonly outcome: DeviceEnrollmentOutcome }
@@ -196,8 +155,9 @@ async function confirm(
   context: Enrolling,
   stored: HeldUserDeviceEnrollment,
   progress: UserDeviceChainProgress,
+  keysRead: HeadKeysRead | undefined,
 ): Promise<Step> {
-  const head = await readVerifiedHead(context.input, progress);
+  const head = await readVerifiedHead(context.input, progress, keysRead);
   if (!head) return { kind: "retry", stored };
   const keyEpochSecrets = await recoverUserKeyEpochSecrets({
     verified: head,
@@ -226,30 +186,18 @@ async function confirm(
  * between the two never leaves the chain naming keys nobody holds; the next
  * sign-in finds the pending keys and either confirms or sends them again.
  */
-function requireRootKeyPairs(input: Deadlined): {
-  readonly rootRecoveryKeyPair: EncapsulationKeyPair;
-  readonly rootSigningKeyPair: SigningKeyPair;
-} {
-  if (!input.rootSigningKeyPair || !input.rootRecoveryKeyPair) {
-    throw new Unavailable(
-      "root keys are required to enroll an unpaired install",
-    );
-  }
-  return {
-    rootRecoveryKeyPair: input.rootRecoveryKeyPair,
-    rootSigningKeyPair: input.rootSigningKeyPair,
-  };
-}
-
 async function add(
   context: Enrolling,
   stored: HeldUserDeviceEnrollment | null,
   progress: UserDeviceChainProgress | null,
+  keysRead: HeadKeysRead | undefined,
 ): Promise<Step> {
   const { identity, input } = context;
   const { rootRecoveryKeyPair, rootSigningKeyPair } =
     requireRootKeyPairs(input);
-  const head = progress ? await readVerifiedHead(input, progress) : null;
+  const head = progress
+    ? await readVerifiedHead(input, progress, keysRead)
+    : null;
   if (progress && !head) return { kind: "retry", stored };
   const keyEpochSecrets = head
     ? await recoverUserKeyEpochSecrets({
@@ -320,10 +268,36 @@ async function add(
   };
 }
 
+/**
+ * An install that is not enrolled needs the chain, to join it, and the head's
+ * envelopes, to recover the key epochs. With a chain to expect, both are asked
+ * for at once. The envelopes are judged only after the chain is verified, as
+ * when they were read after it, and go unread when there turns out to be no
+ * chain or the chain has removed this install.
+ *
+ * An enrolled install whose head moved may have been removed, and then reads
+ * no envelopes: it asks only once the chain names it.
+ */
+function startKeysReadBesideChain(
+  context: Enrolling,
+  stored: HeldUserDeviceEnrollment | null,
+  chainSeen: boolean,
+): HeadKeysRead | undefined {
+  if (stored?.status === "enrolled") return undefined;
+  return chainSeen || stored?.checkpoint
+    ? startHeadKeysRead(context.input)
+    : undefined;
+}
+
+/**
+ * One pass over the chain. `chainSeen` says this sign-in has reason to expect
+ * a chain: its response reported a head, or this pass is a retry.
+ */
 async function attempt(
   context: Enrolling,
   stored: HeldUserDeviceEnrollment | null,
   signInHead: UserDeviceStateCheckpoint | undefined,
+  chainSeen: boolean,
 ): Promise<Step> {
   if (
     stored?.status === "enrolled" &&
@@ -331,6 +305,7 @@ async function attempt(
   ) {
     return confirmHeld(context, stored);
   }
+  const keysRead = startKeysReadBesideChain(context, stored, chainSeen);
   const progress = await readChain(context.input, context.identity);
   if (progress) {
     assertUserDeviceChainExtendsCheckpoint(
@@ -360,7 +335,7 @@ async function attempt(
         "The device chain names this device id under other keys",
       );
     }
-    return confirm(context, stored, progress);
+    return confirm(context, stored, progress, keysRead);
   }
   // Named once and no longer: removed. Erasing what the install held is the
   // point of a removal, and the marker keeps it from enrolling again.
@@ -371,7 +346,7 @@ async function attempt(
       outcome: { status: "removed", deviceId: stored.deviceId },
     };
   }
-  return add(context, stored, progress);
+  return add(context, stored, progress, keysRead);
 }
 
 /** The stored enrollment, or the outcome a removed install already has. */
@@ -400,9 +375,10 @@ async function attemptOrReload(
   context: Enrolling,
   stored: HeldUserDeviceEnrollment | null,
   signInHead: UserDeviceStateCheckpoint | undefined,
+  chainSeen: boolean,
 ): Promise<Awaited<ReturnType<typeof loadHeld>>> {
   try {
-    const step = await attempt(context, stored, signInHead);
+    const step = await attempt(context, stored, signInHead, chainSeen);
     return step.kind === "done" ? { outcome: step.outcome } : step.stored;
   } catch (error) {
     if (error instanceof UserDeviceEnrollmentConflictError) {
@@ -445,23 +421,6 @@ export async function enrollUserDevice(
   }
 }
 
-function resolveEnrollmentRootIdentity(
-  input: Deadlined,
-): UserRootIdentity | null {
-  const rootSigningPublicKey =
-    input.rootIdentity?.rootSigningPublicKey ??
-    input.rootSigningKeyPair?.signingPublicKey;
-  const rootRecoveryPublicKey =
-    input.rootIdentity?.rootRecoveryPublicKey ??
-    input.rootRecoveryKeyPair?.publicKey;
-  if (!rootSigningPublicKey || !rootRecoveryPublicKey) return null;
-  return {
-    rootRecoveryPublicKey,
-    rootSigningPublicKey,
-    userId: input.userId,
-  };
-}
-
 async function enroll(
   input: Deadlined,
   caller: DeviceEnrollmentInput,
@@ -483,10 +442,13 @@ async function enroll(
     if (stored && "outcome" in stored) return stored.outcome;
     for (let tries = 0; tries < MAX_ATTEMPTS; tries += 1) {
       if (!input.isCurrent()) return SUPERSEDED;
+      // A retry follows a head that moved or a commit the chain refused.
+      const signInHead = tries === 0 ? input.signInHead : undefined;
       const next = await attemptOrReload(
         context,
         stored,
-        tries === 0 ? input.signInHead : undefined,
+        signInHead,
+        tries > 0 || signInHead !== undefined,
       );
       if (next && "outcome" in next) return next.outcome;
       stored = next;

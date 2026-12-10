@@ -438,8 +438,7 @@ After a sign-in that is not a renewal, the SDK runs the enrollment check
   `recoverWithSeedPhrase` ([user-device-pairing.md](user-device-pairing.md)).
 - A chain that named this install and no longer does: the install overwrites
   its device private keys and key epoch secrets in its encrypted database and
-  keeps a marker, so it is not enrolled again. Enrolling again would undo a
-  revocation.
+  keeps a marker, so it is not enrolled again, which would undo a revocation.
 
 The device keys are stored as pending before the state that names them is
 sent. A sign-in that ends between the two, or a commit whose response is lost,
@@ -451,12 +450,15 @@ A sign-in waits for enrollment, which costs an enrolled install no request
 while its chain is unchanged (a retry, which has no sign-in response, reads
 one empty page after its checkpoint), since each `enrolled` row is written
 with the key epochs unwrapped at its checkpoint, and is cut off after 15
-seconds. Enrollment never decides the sign-in: it is skipped without a local
-database or a stable trust domain, an unreachable server or a transient local
-database lock defers it to the next sign-in, and a lost commit is read again
-and retried. The chain read is bounded: each page must continue where the last
-stopped. A chain that fails verification, or is older than the install's
-checkpoint, is recorded as a security incident and stores nothing.
+seconds. An install joining a chain asks for the chain and the head's
+envelopes together, judges the envelopes only against the verified chain, and
+reads both again when they name different heads. Enrollment never decides the
+sign-in: it is skipped without a local database or a stable trust domain, an
+unreachable server or a transient local database lock defers it to the next
+sign-in, and a lost commit is read again and retried. The chain read is
+bounded: each page must continue where the last stopped. A chain that fails
+verification, or is older than the install's checkpoint, is recorded as a
+security incident and stores nothing.
 
 The stored enrollment is one closed state with a single transition rule,
 [`mayReplaceUserDeviceEnrollment`](../../packages/client-sdk/src/data/trustedUserIdentity/userDeviceEnrollmentStore.ts),
@@ -481,10 +483,9 @@ this one's keys.
 [`userDeviceStateWire.ts`](../../packages/validators/src/util/userDeviceStateWire.ts)
 holds the bounds: 32 active devices, 4096 key epochs, a 128-byte device label,
 a 128-byte device descriptor with a 64-byte operating system name, and 64
-states per chain page. A chain holds at most 8192 states and 1024
-devices over its lifetime, which the transition rules enforce, because a
-verifier reads a chain's whole history of hashes and fingerprints to extend
-it.
+states per chain page. A chain holds at most 8192 states and 1024 devices over
+its lifetime, which the transition rules enforce, because a verifier reads a
+chain's whole history of hashes and fingerprints to extend it.
 
 To prevent a compromised active device from exhausting those caps and locking
 out root recovery ([#3619](https://github.com/a2f0/tearleads/issues/3619)),
@@ -496,5 +497,4 @@ syncing, while pairing, removal, or recovery beyond those caps requires the
 recovery phrase. Rate limits and all enforced device-chain bounds are
 summarized in [hard limits](../limits-hard.md#user-device-chains).
 History-preserving chain compaction for returning to unbounded device-signed
-management is tracked in
-[#3621](https://github.com/a2f0/tearleads/issues/3621).
+management is tracked in [#3621](https://github.com/a2f0/tearleads/issues/3621).

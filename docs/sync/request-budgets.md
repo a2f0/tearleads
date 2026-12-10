@@ -432,6 +432,21 @@ Trash. An organization registered without Trash (by the CLI's `register`,
 before it provisioned the app's system containers) used to spend the poll's
 whole budget on every load: 40 requests over ten seconds.
 
+### Device chain reads at sign-in
+
+An enrolled install's sign-in reads nothing about its device chain while the
+head `POST /auth/verify` reports is its checkpoint. An install that is not
+enrolled and signs in with the root keys needs the whole chain, to extend it,
+and the head's key envelopes, to recover the key epochs, before it can commit
+the state that adds it. It sends `GET /auth/device-states/:userId` and
+`GET /auth/device-state/keys` together, so a new device's sign-in is five
+requests in four round trips: challenge, verify, the two reads, and
+`PUT /auth/device-state`. The envelopes are judged only after the chain is
+verified, and a head that moved between the two answers reads both again
+([`deviceEnrollment.ts`](../../packages/client-sdk/src/client/session/deviceEnrollment.ts)).
+The cold-pull probe (`bun run perf:hydration`) counts the round trips as its
+serial requests.
+
 ### Current policy before signed mutations
 
 Group creation and membership changes spend most of their requests reading

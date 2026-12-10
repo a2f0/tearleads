@@ -102,15 +102,35 @@ export async function readChain(
   return verified.value;
 }
 
+/** A read of the head's key envelopes and keyring that is under way. */
+export type HeadKeysRead = ReturnType<
+  DeviceChainReadInput["api"]["getUserDeviceKeysResult"]
+>;
+
+/**
+ * Asks for the head's envelopes and keyring while the chain they belong to is
+ * still being read, so a reader that needs both waits for one round trip
+ * instead of two. `readVerifiedHead` judges the answer once the chain is
+ * verified: a failure surfaces there, and an answer nobody reads is dropped.
+ */
+export function startHeadKeysRead(input: DeviceChainReadInput): HeadKeysRead {
+  const read = input.api.getUserDeviceKeysResult(input.request);
+  read.catch(() => undefined);
+  return read;
+}
+
 /**
  * The head's envelopes and keyring, checked against the verified chain, or
  * null when the chain moved between the two reads and must be read again.
+ * `keysRead` is a read started beside the chain's; without one it is made
+ * here.
  */
 export async function readVerifiedHead(
   input: DeviceChainReadInput,
   progress: UserDeviceChainProgress,
+  keysRead: HeadKeysRead = input.api.getUserDeviceKeysResult(input.request),
 ) {
-  const keys = await input.api.getUserDeviceKeysResult(input.request);
+  const keys = await keysRead;
   if (!keys.ok) throw new Unavailable(keys.message);
   if (keys.data.head.stateHash !== progress.stateHashes.at(-1)) return null;
   const verified = await verifyUserDeviceHeadArtifacts({
