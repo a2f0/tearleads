@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="360" height="424" viewBox="0 0 360 424" font-family="ui-sans-serif, -apple-system, Segoe UI, Helvetica, Arial, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" width="360" height="450" viewBox="0 0 360 450" font-family="ui-sans-serif, -apple-system, Segoe UI, Helvetica, Arial, sans-serif">
   <title>Moving Drafts from Team to Private</title>
-  <desc>Arrows show who can unwrap each Drafts key. The successor key also opens sealed history.</desc>
+  <desc>Arrows show who can unwrap each Drafts key. The successor key wraps to Private's derived ML-KEM-1024 public key and any surviving direct grantees, and opens both the write-once predecessor bridge and the sealed KEK keyring.</desc>
   <defs>
     <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="arrowhead"/></marker>
     <marker id="key-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="arrowhead-key"/></marker>
@@ -28,7 +28,7 @@
       }
     </style>
   </defs>
-  <rect width="360" height="424" class="canvas"/>
+  <rect width="360" height="450" class="canvas"/>
   <text x="16" y="23" class="colhead">BEFORE THE MOVE</text>
   <rect x="16" y="36" width="142" height="52" rx="4" class="box"/>
   <text x="26" y="57" class="name">Team</text>
@@ -37,11 +37,11 @@
   <text x="214" y="57" class="name">Drafts · epoch 1</text>
   <text x="214" y="76" class="meta">Existing folder key</text>
   <path d="M158 62 H202" class="kedge" marker-end="url(#key-arrow)"/>
-  <rect x="0" y="105" width="360" height="319" class="band"/>
+  <rect x="0" y="105" width="360" height="345" class="band"/>
   <text x="16" y="130" class="colhead">AFTER THE MOVE</text>
   <rect x="16" y="144" width="154" height="52" rx="4" class="box"/>
   <text x="26" y="165" class="name">Private</text>
-  <text x="26" y="184" class="meta">New parent</text>
+  <text x="26" y="184" class="meta">ML-KEM parent pubkey</text>
   <rect x="190" y="144" width="154" height="52" rx="4" class="box"/>
   <text x="200" y="165" class="name">Direct grantees</text>
   <text x="200" y="184" class="meta">On Drafts, if any</text>
@@ -50,10 +50,16 @@
   <rect x="86" y="233" width="188" height="52" rx="4" class="kbox"/>
   <text x="96" y="254" class="name">Drafts · epoch 2</text>
   <text x="96" y="273" class="meta">Fresh folder key</text>
-  <path d="M180 285 V336" class="kedge" marker-end="url(#key-arrow)"/>
-  <text x="192" y="316" class="meta">opens</text>
-  <rect x="16" y="338" width="328" height="52" rx="4" class="kbox"/>
-  <text x="26" y="359" class="name">Sealed history</text>
-  <text x="26" y="378" class="meta">Includes the retiring epoch 1 key</text>
-  <text x="16" y="411" class="meta">Team retains only its old route to epoch 1.</text>
+  <path d="M134 285 V336" class="kedge" marker-end="url(#key-arrow)"/>
+  <path d="M226 285 V336" class="kedge" marker-end="url(#key-arrow)"/>
+  <text x="180" y="316" text-anchor="middle" class="meta">opens both</text>
+  <rect x="16" y="338" width="156" height="68" rx="4" class="kbox"/>
+  <text x="26" y="359" class="name">Bridge</text>
+  <text x="26" y="378" class="meta">Write-once wrap</text>
+  <text x="26" y="395" class="meta">of epoch 1 key</text>
+  <rect x="188" y="338" width="156" height="68" rx="4" class="kbox"/>
+  <text x="198" y="359" class="name">Sealed keyring</text>
+  <text x="198" y="378" class="meta">O(1) history</text>
+  <text x="198" y="395" class="meta">for all epochs</text>
+  <text x="16" y="434" class="meta">Team retains only its old route to epoch 1.</text>
 </svg>

@@ -116,7 +116,14 @@ stand in for a verified full keying bundle.
 [`verifyPrincipalPolicyCurrent({ current, history })`](../../packages/crypto/src/keying/principalPolicyCurrent/principalPolicyCurrent.ts)
 checks current payload and member envelopes against a successfully finished
 history. It also checks the current projection, grants, header hash, and exact
-accepted signature bytes. The distinct result type,
+accepted signature bytes. Like `verifyPrincipalPolicyBundle`,
+`verifyPrincipalPolicySnapshot`, and principal membership/reference resolution
+([`reference.rs`](../../packages/core/crates/tearleads-core/src/keying/principal/policy/reference.rs)),
+these rules run inside `@tearleads/core`, streaming oversize payloads, member
+envelopes, projections, grants, transition diffs, external authorities, and
+signer keys through `StepPrincipalPolicy`
+([`principalPolicyArtifactStreamCrossing.ts`](../../packages/crypto/src/keying/principalPolicy/principalPolicyArtifactStreamCrossing.ts)).
+The distinct result type,
 [`VerifiedPrincipalPolicyCurrent`](../../packages/crypto/src/keying/principalPolicy/principalPolicyTypes.ts),
 exposes only `retainedHistory`. It cannot be passed to full-history policy
 consumers. Authorization helpers accept the separate

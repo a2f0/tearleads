@@ -123,16 +123,18 @@ rebuild/repair read path for any current reader.
 Container and document writer projections carry each access-manifest bundle
 once, in a `bundles` map keyed by manifest hash. Every manifest position cites
 that map by hash: the container `path`, each KEK's `containerManifestHistory`,
-and, for documents, every authorizing path, `documentManifest`,
-`documentManifestHistory`, `documentContainerManifestHistory`, and each
-`documentManifestContainerPaths` row. A served bundle is the stored signed
+and, for documents, every authorizing path, `linkedContainerPublicPaths`,
+`documentManifest`, `documentManifestHistory`,
+`documentContainerManifestHistory`, and each `documentManifestContainerPaths`
+row. A served bundle is the stored signed
 event, body and manifest with a reduced `state`: the derived fields the
 bundle's own signed bytes name are left off, namely the version, object id,
 organization, epoch, predecessor and event hash the hash-committed manifest
 carries, and for a container the key epoch and public key its signed body
 carries. Exactly those fields are omitted. The state keeps every other field:
-a container's parent pin, metadata document, system slot, direct grants and
-principal heads, and a document's linked containers. The parent pin appears
+a container's parent pin, metadata document, system slot, direct grants,
+principal heads, and `referencedUserDeviceHeads`, and a document's linked
+containers. The parent pin appears
 only in a create or move body and the others only as hashes in the manifest,
 so filling them back would need the predecessor chain; the principal heads,
 which every container manifest names in full, are kept as served state for

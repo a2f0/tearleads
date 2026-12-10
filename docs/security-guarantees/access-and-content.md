@@ -8,8 +8,8 @@ Part of [security properties](./properties.md) in the [security guarantees](../s
 are deterministic, signed commitments to the access state used for key derivation:
 
 - container manifests include container identity, parent edge, metadata
-  document identity, direct grants, referenced principal heads, predecessor
-  hash, and key target hash
+  document identity, direct grants, referenced principal heads, referenced user
+  device heads, predecessor hash, and key target hash
 - [document link-set manifests](../glossary/access.md#document-link-set-manifest)
   include document identity, linked containers, predecessor hash, and key target
   hash

@@ -167,8 +167,10 @@ Related docs:
 ## Principal
 
 An entity that can receive access or key material. Users are principals with
-registered signing and encapsulation keys; groups and organizations are
-[managed principals](#managed-principal) with
+registered root signing and recovery encapsulation keys plus a signed
+[user device state](../developer/user-device-state.md) chain whose active
+encryption key epoch receives member envelopes and direct-user container wraps;
+groups and organizations are [managed principals](#managed-principal) with
 [signed policy state](#principal-policy-state).
 
 Related docs:

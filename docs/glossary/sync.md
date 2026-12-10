@@ -7,9 +7,12 @@ Part of the [glossary](../glossary.md).
 A client's durable, monotonic local record of the newest verified signed
 [head](#head) it has accepted for an object or principal, used to refuse
 rollback. Production keeps a principal policy checkpoint (`principalType`,
-`principalId`, `version`, `stateHash`) and an
-[access manifest](./access.md#access-manifest) checkpoint (`objectKind`, `organizationId`,
-`objectId`, `epoch`, `manifestHash`). A served head below the checkpoint is
+`principalId`, `version`, `stateHash`), an
+[access manifest](./access.md#access-manifest) checkpoint (`objectKind`,
+`organizationId`, `objectId`, `epoch`, `manifestHash`), and a
+[user device chain](../developer/user-device-state.md) checkpoint
+(`user_device_chain_checkpoints`: `userId`, `version`, `stateHash`). A served
+head below the checkpoint is
 rollback, the same version or epoch with a different hash is equivocation, and
 a newer head is accepted only when its signed chain extends the checkpoint. An
 [identity pin](./principals.md#identity-pin) is separate: it fixes one user's

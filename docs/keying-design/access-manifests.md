@@ -56,7 +56,8 @@ type AccessEvent = {
 The event body is type-specific (the object's own predecessor manifest hash is
 carried on `AccessEvent.previousManifestHash`). For example, `container.grant`
 includes the subject principal, access level, current referenced principal
-policy head, and container key epoch/public key. `document.link` includes
+policy head (or `referencedUserDeviceHead` for direct-user grants), and
+container key epoch/public key. `document.link` includes
 `containerId`, the target `containerManifestHash`, and `blobRewraps`.
 `attachment.bind` includes document id,
 [slot](../glossary/content.md#attachment-slot) id, blob id, expected binding id,
@@ -79,6 +80,13 @@ type ReferencedPrincipalHead = {
  keyFingerprint: string;
 };
 
+type ReferencedUserDeviceHead = {
+ userId: string;
+ userDeviceStateHash: string;
+ userKeyEpoch: number;
+ keyFingerprint: string;
+};
+
 type AccessManifest = {
  version: 1;
  objectKind: "container" | "document" | "blob";
@@ -90,6 +98,7 @@ type AccessManifest = {
  structuralHash: string;
  grantRoot: string;
  referencedPrincipalHeads: ReferencedPrincipalHead[];
+ referencedUserDeviceHeads: ReferencedUserDeviceHead[];
  keyTargetHash: string;
 };
 
@@ -128,6 +137,8 @@ Container manifest inputs:
 - authoritative metadata document id and optional `systemSlot` for the container;
 - direct grants on this container;
 - referenced principal policy heads for direct managed-principal grants;
+- referenced user device heads (`referencedUserDeviceHeads`) for direct-user
+  grants;
 - current container KEK epoch id and `containerKeyPublicKey`;
 - previous container manifest hash;
 - authorizing signed event hash.

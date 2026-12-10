@@ -1,0 +1,131 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="600" height="772" viewBox="0 0 600 772" font-family="ui-sans-serif, -apple-system, Segoe UI, Helvetica, Arial, sans-serif">
+  <title>Document DEK rotation, predecessor bridge, and sealed keyring</title>
+  <desc>A rotated document content-key epoch encapsulates its fresh DEK via ML-KEM-1024 to every linked container's signed containerKeyPublicKey, including co-linked containers outside the writer's own access boundary via linkedContainerPublicPaths. HKDF-SHA-256 derives isolated record keys, contentKeyCommitment, a bridge seal key, and a keyring seal key from the DEK. The epoch persists a write-once predecessor bridge (DEK e-1 under epoch e), a fixed-width sealed keyring (DEKs 1..e-1), and a writer-signed ML-DSA-87 bundle committing their hashes. Cold devices read history in O(1) from the sealed keyring, falling back to GET /documents/:documentId/dek-log wraps and bridges if a dishonest writer poisoned an artifact.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="arrowhead"/></marker>
+    <marker id="key-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="arrowhead-key"/></marker>
+    <style>
+      .canvas,.box,.kbox { fill: #fff; }
+      .band { fill: #f8fafc; }
+      .box,.edge { stroke: #4b5563; }
+      .kbox,.kedge { stroke: #b45309; stroke-dasharray: 5 3; }
+      .box,.kbox,.edge,.kedge { stroke-width: 1.25; }
+      .edge,.kedge { fill: none; }
+      .arrowhead { fill: #4b5563; }
+      .arrowhead-key { fill: #b45309; }
+      .colhead { font-size: 13px; font-weight: 600; letter-spacing: .04em; }
+      .name { font-size: 14px; font-weight: 600; }
+      .colhead,.name { fill: #111827; }
+      .meta { fill: #4b5563; font-size: 12px; }
+      .mono { fill: #374151; font-size: 12px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+      .klabel { fill: #92400e; font-size: 12px; }
+      @media (prefers-color-scheme: dark) {
+        .canvas,.box,.kbox { fill: #18181b; }
+        .band { fill: #242427; }
+        .colhead,.name { fill: #fafafa; }
+        .meta,.arrowhead { fill: #d4d4d8; }
+        .mono { fill: #e4e4e7; }
+        .klabel { fill: #fbbf24; }
+        .box,.edge { stroke: #d4d4d8; }
+        .kbox,.kedge { stroke: #fbbf24; }
+        .arrowhead-key { fill: #fbbf24; }
+      }
+    </style>
+  </defs>
+  <rect width="600" height="772" class="canvas"/>
+  <rect y="376" width="600" height="196" class="band"/>
+
+  <text x="16" y="24" class="colhead">1. CROSS-BOUNDARY WRAPS &amp; HKDF ISOLATION (EPOCH e)</text>
+
+  <rect x="16" y="38" width="272" height="58" rx="4" class="box"/>
+  <text x="28" y="58" class="name">Container A · writer's path</text>
+  <text x="28" y="76" class="mono">containerKeyPublicKey (ML-KEM)</text>
+  <text x="28" y="90" class="meta">verified via authorizingContainerPaths</text>
+
+  <rect x="312" y="38" width="272" height="58" rx="4" class="box"/>
+  <text x="324" y="58" class="name">Container B · co-linked folder</text>
+  <text x="324" y="76" class="mono">containerKeyPublicKey (ML-KEM)</text>
+  <text x="324" y="90" class="meta">verified via linkedContainerPublicPaths</text>
+
+  <path d="M152 96 V116 H260 V134" class="kedge" marker-end="url(#key-arrow)"/>
+  <path d="M448 96 V116 H340 V134" class="kedge" marker-end="url(#key-arrow)"/>
+  <text x="300" y="111" text-anchor="middle" class="klabel">ML-KEM-1024 + HKDF + AES-GCM wraps</text>
+
+  <rect x="116" y="136" width="368" height="48" rx="4" class="kbox"/>
+  <text x="300" y="156" text-anchor="middle" class="name">Document DEK (32-byte key · epoch e)</text>
+  <text x="300" y="174" text-anchor="middle" class="meta">Shared salt; HKDF-SHA-256 isolates each purpose by info domain</text>
+
+  <path d="M180 184 V212 H84 V228" class="edge" marker-end="url(#arrow)"/>
+  <path d="M260 184 V228" class="edge" marker-end="url(#arrow)"/>
+  <path d="M340 184 V228" class="edge" marker-end="url(#arrow)"/>
+  <path d="M420 184 V212 H516 V228" class="edge" marker-end="url(#arrow)"/>
+
+  <rect x="16" y="230" width="136" height="54" rx="4" class="box"/>
+  <text x="24" y="249" class="name">Record keys</text>
+  <text x="24" y="265" class="meta">per-update AEAD</text>
+  <text x="24" y="279" class="meta">for Loro updates</text>
+
+  <rect x="160" y="230" width="136" height="54" rx="4" class="box"/>
+  <text x="168" y="249" class="name">Commitment</text>
+  <text x="168" y="265" class="mono">contentKey-</text>
+  <text x="168" y="279" class="mono">Commitment</text>
+
+  <rect x="304" y="230" width="136" height="54" rx="4" class="kbox"/>
+  <text x="312" y="249" class="name">Bridge seal key</text>
+  <text x="312" y="265" class="mono">*.predecessor-</text>
+  <text x="312" y="279" class="mono">bridge.seal-key</text>
+
+  <rect x="448" y="230" width="136" height="54" rx="4" class="kbox"/>
+  <text x="456" y="249" class="name">Keyring seal key</text>
+  <text x="456" y="265" class="mono">*.keyring.</text>
+  <text x="456" y="279" class="mono">seal-key</text>
+
+  <rect x="16" y="300" width="568" height="62" rx="4" class="box"/>
+  <text x="28" y="320" class="name">SignedDocumentContentKeyBundle (ML-DSA-87 writer signature)</text>
+  <text x="28" y="338" class="mono">commits: contentKeyCommitment · opening/authorizing manifests</text>
+  <text x="28" y="354" class="mono">         predecessorBridgeHash · sealedKeyringHash (null at epoch 1)</text>
+
+  <text x="16" y="398" class="colhead">2. ROTATION ARTIFACTS ON document_content_key_epochs (e &gt;= 2)</text>
+
+  <path d="M372 284 V412 H152 V416" class="kedge" marker-end="url(#key-arrow)"/>
+  <path d="M516 284 V412 H448 V416" class="kedge" marker-end="url(#key-arrow)"/>
+
+  <rect x="16" y="418" width="272" height="138" rx="4" class="kbox"/>
+  <text x="28" y="438" class="name">Predecessor bridge (write-once)</text>
+  <text x="28" y="456" class="mono">predecessor_bridge (48 B wrap)</text>
+  <text x="28" y="476" class="meta">Seals DEK e-1 under epoch e's bridge</text>
+  <text x="28" y="492" class="meta">seal key. AAD binds document id, both</text>
+  <text x="28" y="508" class="meta">consecutive epochs, and commitments.</text>
+  <text x="28" y="528" class="meta">Never rewritten by later rotations;</text>
+  <text x="28" y="544" class="meta">ground truth for dek-log walks.</text>
+
+  <rect x="312" y="418" width="272" height="138" rx="4" class="kbox"/>
+  <text x="324" y="438" class="name">Sealed DEK keyring (O(1) read)</text>
+  <text x="324" y="456" class="mono">sealed_keyring (8+(e-1)*64+16 B)</text>
+  <text x="324" y="476" class="meta">Seals DEKs 1..e-1 under epoch e's</text>
+  <text x="324" y="492" class="meta">keyring seal key: 8 B header plus</text>
+  <text x="324" y="508" class="meta">64 B per epoch (commitment + DEK).</text>
+  <text x="324" y="528" class="meta">Exact length enforced server- and</text>
+  <text x="324" y="544" class="meta">client-side; rebuilt on each rotate.</text>
+
+  <text x="16" y="596" class="colhead">3. COLD-DEVICE HISTORY READ &amp; POISONED-ARTIFACT RECOVERY</text>
+
+  <rect x="16" y="610" width="272" height="106" rx="4" class="box"/>
+  <text x="28" y="630" class="name">Fast path · O(1) keyring</text>
+  <text x="28" y="650" class="meta">1. Verify signedBundle &amp; unwrap DEK e</text>
+  <text x="28" y="666" class="meta">2. Check DEK e against commitment</text>
+  <text x="28" y="682" class="meta">3. Open sealed_keyring in one decrypt</text>
+  <text x="28" y="698" class="meta">4. Verify every entry's commitment</text>
+
+  <path d="M288 663 H310" class="edge" marker-end="url(#arrow)"/>
+
+  <rect x="312" y="610" width="272" height="106" rx="4" class="box"/>
+  <text x="324" y="630" class="name">Fallback · WrapBackstop</text>
+  <text x="324" y="648" class="mono">GET /documents/:id/dek-log</text>
+  <text x="324" y="666" class="meta">If a dishonest writer poisons a keyring</text>
+  <text x="324" y="682" class="meta">or bridge, recover via retained wraps,</text>
+  <text x="324" y="698" class="meta">bridges &amp; keyringForEpoch; repair next</text>
+
+  <text x="16" y="742" class="meta">All updates stay encrypted under their original epoch's DEK; no rotation baseline</text>
+  <text x="16" y="758" class="meta">is uploaded. Model-checked in formal/tla/document-sync/DocumentKeyringReachability.tla.</text>
+</svg>

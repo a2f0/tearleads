@@ -32,7 +32,7 @@ Related docs:
 A canonical, client-verifiable snapshot derived from
 [signed access events](#access-event). A manifest commits to object identity,
 organization, epoch, predecessor, event hash, structural state,
-[grants](#grant), referenced principal heads, and
+[grants](#grant), referenced principal heads, referenced user device heads, and
 [key-target hash](./keys.md#target-hash).
 [Projection rows](./sync.md#projection-row) are caches of manifest state; they
 are not authority.
