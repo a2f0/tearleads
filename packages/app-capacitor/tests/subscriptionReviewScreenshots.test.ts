@@ -62,7 +62,7 @@ beforeAll(async () => {
   shimDirectory = await mkdtemp(
     resolve(tmpdir(), "tearleads-subscription-review-shims-"),
   );
-  for (const command of ["bun", "bunx", "open", "xcodebuild"]) {
+  for (const command of ["bun", "bunx", "open", "sleep", "xcodebuild"]) {
     const path = resolve(shimDirectory, command);
     await Bun.write(
       path,
@@ -197,8 +197,6 @@ async function runScript(options: {
   }
 }
 
-// The script waits two seconds for SpringBoard before capture; allow its
-// mocked subprocesses to finish when Turbo runs another package concurrently.
 test("creates and targets a dedicated iPhone 16 simulator", async () => {
   const result = await runScript({});
 
@@ -207,6 +205,7 @@ test("creates and targets a dedicated iPhone 16 simulator", async () => {
     `xcrun:simctl create ${dedicatedDeviceName} ${deviceTypeIdentifier} ${runtimeIdentifier}`,
   );
   expect(result.log).toContain(`xcrun:simctl boot ${dedicatedUdid}`);
+  expect(result.log).toContain("sleep:2");
   expect(
     result.log.split("\n").filter((line) => line.startsWith("maestro:")),
   ).toEqual([
@@ -214,7 +213,7 @@ test("creates and targets a dedicated iPhone 16 simulator", async () => {
     `maestro:--platform ios --device ${dedicatedUdid} test --test-output-dir ${resolve(result.outputDirectory, "maestro")} ${verificationFlow}`,
   ]);
   expect(result.screenshots).toEqual([true, true, true]);
-}, 15_000);
+});
 
 test("reuses the existing dedicated simulator", async () => {
   const result = await runScript({ initialDevices: [dedicatedDevice] });
@@ -263,7 +262,7 @@ test("skips a same-version runtime that cannot run an iPhone 16", async () => {
     `xcrun:simctl create ${dedicatedDeviceName} ${deviceTypeIdentifier} ${runtimeIdentifier}`,
   );
   expect(result.log).not.toContain(deviceSpecificRuntimeIdentifier);
-}, 15_000);
+});
 
 test("rejects a requested runtime that is not installed", async () => {
   const result = await runScript({ runtimeVersion: "18.0" });
