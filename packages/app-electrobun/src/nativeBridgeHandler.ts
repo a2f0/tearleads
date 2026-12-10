@@ -34,6 +34,10 @@ import type {
 } from "./nativeSqliteManager";
 
 const MAX_BINARY_REQUEST_BYTES = 4 * 1024 * 1024;
+// Matches MAX_ENGINE_WASM_REQUEST_JSON_BYTES in @tearleads/core so full
+// desktop backups and inline engine blob commands fit while bounding memory.
+const MAX_ENGINE_JSON_REQUEST_BYTES = 360 * 1024 * 1024;
+const UTF8_DECODER = new TextDecoder();
 const NO_STORE_HEADERS = { "Cache-Control": "no-store" } as const;
 
 export interface NativeBridgeHandlerDependencies {
@@ -90,9 +94,13 @@ async function readBoundedBinaryBody(
   return bytes;
 }
 
-async function readJsonObject(req: Request): Promise<object | null> {
+async function readJsonObject(
+  req: Request,
+  maxBytes = MAX_BINARY_REQUEST_BYTES,
+): Promise<object | null> {
+  const bytes = await readBoundedBinaryBody(req, maxBytes);
   try {
-    const parsed: unknown = await req.json();
+    const parsed: unknown = JSON.parse(UTF8_DECODER.decode(bytes));
     if (
       typeof parsed !== "object" ||
       parsed === null ||
@@ -171,7 +179,15 @@ async function handleSqliteRequest(
       503,
     );
   }
-  const body = await readJsonObject(req);
+  let body: object | null;
+  try {
+    body = await readJsonObject(req, MAX_BINARY_REQUEST_BYTES);
+  } catch (error) {
+    if (error instanceof PayloadTooLargeError) {
+      return jsonNoStore({ message: error.message, ok: false }, 413);
+    }
+    throw error;
+  }
   if (!body) {
     return jsonNoStore(
       { message: "Invalid SQLite RPC payload.", ok: false },
@@ -225,7 +241,15 @@ async function handleEngineRequest(
       503,
     );
   }
-  const body = await readJsonObject(req);
+  let body: object | null;
+  try {
+    body = await readJsonObject(req, MAX_ENGINE_JSON_REQUEST_BYTES);
+  } catch (error) {
+    if (error instanceof PayloadTooLargeError) {
+      return jsonNoStore({ message: error.message, ok: false }, 413);
+    }
+    throw error;
+  }
   if (!body) {
     return jsonNoStore(
       { message: "Invalid native engine RPC payload.", ok: false },

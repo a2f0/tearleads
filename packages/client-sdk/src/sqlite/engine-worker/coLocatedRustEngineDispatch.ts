@@ -18,6 +18,7 @@ import {
   type CoLocatedRustSyncEffectRunner,
   dispatchRustSyncCommand,
 } from "./coLocatedRustSyncRunner";
+import { deriveLocalEngineBlobKey } from "./localEngineBlobKey";
 import type {
   CoLocatedDatabaseBackend,
   CoLocatedEngineOpenOptions,
@@ -209,10 +210,6 @@ function isClearableStaticStore(
   );
 }
 
-const WORKER_BLOB_KEY_HKDF_SALT = new TextEncoder().encode(
-  "tearleads.engine-worker.local-blob-key.hkdf-salt.v1",
-);
-
 export async function resolveWorkerBlobEncryptionKey(
   openOptions: CoLocatedEngineOpenOptions,
   explicitBlobKey:
@@ -234,32 +231,7 @@ export async function resolveWorkerBlobEncryptionKey(
     }
     return resolved.slice();
   }
-  const keyBytes = new TextEncoder().encode(openOptions.key);
-  try {
-    const baseKey = await crypto.subtle.importKey(
-      "raw",
-      keyBytes,
-      "HKDF",
-      false,
-      ["deriveBits"],
-    );
-    const info = new TextEncoder().encode(
-      `tearleads.engine-worker.local-blob-key.v1:${openOptions.scopeKey}`,
-    );
-    const bits = await crypto.subtle.deriveBits(
-      {
-        hash: "SHA-256",
-        info,
-        name: "HKDF",
-        salt: WORKER_BLOB_KEY_HKDF_SALT,
-      },
-      baseKey,
-      256,
-    );
-    return new Uint8Array(bits);
-  } finally {
-    keyBytes.fill(0);
-  }
+  return deriveLocalEngineBlobKey(openOptions.key, openOptions.scopeKey);
 }
 
 export function validateWorkerOpenPolicy(params: {

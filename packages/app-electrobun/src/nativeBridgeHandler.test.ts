@@ -16,9 +16,11 @@ import {
   ELECTROBUN_NATIVE_BLOB_WRITE_PATH,
   ELECTROBUN_NATIVE_BRIDGE_GLOBAL_KEY,
   ELECTROBUN_NATIVE_BRIDGE_TOKEN_HEADER,
+  ELECTROBUN_NATIVE_ENGINE_PATH,
   ELECTROBUN_NATIVE_SQLITE_PATH,
   ELECTROBUN_NATIVE_STORAGE_WIPE_PATH,
 } from "./nativeBridgeProtocol";
+import { NativeEngineManager } from "./nativeEngineManager";
 import {
   type NativeSqliteBackend,
   NativeSqliteManager,
@@ -116,6 +118,16 @@ describe("nativeBridgeHandler and renderer adapters (dylib-free)", () => {
       blobManager: null,
       sqliteManager: null,
     });
+    expect(
+      (
+        await unavailable(
+          authedRequest(ELECTROBUN_NATIVE_ENGINE_PATH, {
+            connectionId: "e1",
+            method: "ping",
+          }),
+        )
+      )?.status,
+    ).toBe(503);
     expect(
       (
         await unavailable(
@@ -286,6 +298,74 @@ describe("nativeBridgeHandler and renderer adapters (dylib-free)", () => {
         true,
       ),
     ).toEqual({ nativeStorage: true, token });
+  });
+
+  test("validates engine RPC routing, malformed payloads, and 413 size bounds without dylib", async () => {
+    const engineManager = new NativeEngineManager({
+      backend: {
+        openMemory: () => ({
+          callRawJson: () => '{"ok":true,"result":{}}',
+          close: () => undefined,
+        }),
+        openPersistent: () => {
+          throw new Error("unexpected persistent open");
+        },
+      },
+      engineDir: join(rootDir, "native-engine"),
+    });
+    const engineHandler = createNativeBridgeHandler({
+      authPolicy: {
+        allowedHost: "127.0.0.1:3002",
+        allowedOrigin: "http://127.0.0.1:3002",
+        token,
+      },
+      blobManager,
+      engineManager,
+      sqliteManager,
+    });
+    try {
+      expect(
+        (
+          await engineHandler(
+            authedRequest(ELECTROBUN_NATIVE_ENGINE_PATH, {
+              connectionId: "e1",
+              method: "ping",
+            }),
+          )
+        )?.status,
+      ).toBe(200);
+      expect(
+        (await engineHandler(authedRequest(ELECTROBUN_NATIVE_ENGINE_PATH, {})))
+          ?.status,
+      ).toBe(400);
+      expect(
+        (
+          await engineHandler(
+            authedRequest(ELECTROBUN_NATIVE_ENGINE_PATH, {
+              connectionId: "e1",
+              method: "unsupportedMethod",
+            }),
+          )
+        )?.status,
+      ).toBe(400);
+      const oversized = new Request(
+        `http://127.0.0.1:3002${ELECTROBUN_NATIVE_ENGINE_PATH}`,
+        {
+          body: "{}",
+          headers: {
+            "content-length": String(400 * 1024 * 1024),
+            "content-type": "application/json",
+            host: "127.0.0.1:3002",
+            origin: "http://127.0.0.1:3002",
+            [ELECTROBUN_NATIVE_BRIDGE_TOKEN_HEADER]: token,
+          },
+          method: "POST",
+        },
+      );
+      expect((await engineHandler(oversized))?.status).toBe(413);
+    } finally {
+      engineManager.closeAll();
+    }
   });
 
   test("routes oversized writeBytes payloads through chunked streaming", async () => {

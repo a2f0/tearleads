@@ -13,6 +13,9 @@ private struct ActiveEngineConnection {
 }
 
 private let maxMemoryEngines = 16
+// Mobile Capacitor bridge cap matching TearleadsNativeBlobStore.maxReadBytes
+// (16 MiB). Intentionally tighter than desktop/web's 360 MiB in-process limit
+// to bound WebView-to-Swift JSON heap copies on constrained mobile devices.
 private let maxEngineRequestBytes = 16 * 1024 * 1024
 private let engineNotOpenMessage = "Native engine has not been opened."
 

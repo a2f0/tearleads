@@ -26,6 +26,196 @@ async function waitFor<T>(
   throw new Error("Timed out waiting for remote EngineClient condition.");
 }
 
+describe("createRemoteEngineTransport (mock channel, dylib-free)", () => {
+  test("drops sync effects from an in-flight async callback when close() runs mid-await", async () => {
+    let fetchCount = 0;
+    let timerCount = 0;
+    const enteredDeliver = Promise.withResolvers<void>();
+    const releaseDeliver = Promise.withResolvers<void>();
+
+    const makeStatus = (effects: ReadonlyArray<Record<string, unknown>>) => ({
+      authenticated: true,
+      effects,
+      lastWorkflowResult: null,
+      lifecycle: "active",
+      pendingAttachmentSyncs: [],
+      pendingDocumentSyncs: [],
+      pendingHttpRequestId: null,
+      primaryAttention: null,
+      realtimeState: "disconnected",
+      treeReady: false,
+    });
+
+    const transport = createRemoteEngineTransport(
+      {
+        async callRawJson(requestJson) {
+          const parsed: unknown = JSON.parse(requestJson);
+          const method =
+            typeof parsed === "object" && parsed !== null
+              ? Reflect.get(parsed, "method")
+              : null;
+          if (method === "listSliceRevisions") {
+            return JSON.stringify({ ok: true, result: { revisions: [] } });
+          }
+          if (method === "syncStep") {
+            return JSON.stringify({
+              ok: true,
+              result: makeStatus([
+                {
+                  bodyBase64: null,
+                  headers: [],
+                  method: "GET",
+                  requestId: 1,
+                  type: "sendHttp",
+                  url: "https://api.example.test/step-1",
+                },
+              ]),
+            });
+          }
+          if (method === "syncDeliverHttpResponse") {
+            enteredDeliver.resolve();
+            await releaseDeliver.promise;
+            return JSON.stringify({
+              ok: true,
+              result: makeStatus([
+                {
+                  bodyBase64: null,
+                  headers: [],
+                  method: "GET",
+                  requestId: 2,
+                  type: "sendHttp",
+                  url: "https://api.example.test/post-close-leak",
+                },
+                {
+                  delayMs: 50,
+                  timerId: 99,
+                  type: "scheduleTimer",
+                },
+              ]),
+            });
+          }
+          return JSON.stringify({ ok: true, result: makeStatus([]) });
+        },
+      },
+      {
+        syncNetwork: {
+          createWebSocket: () => ({
+            addEventListener: () => undefined,
+            close: () => undefined,
+            readyState: 0,
+            send: () => undefined,
+          }),
+          fetchImpl: async () => {
+            fetchCount += 1;
+            return new Response("{}", { status: 200 });
+          },
+          setTimeoutImpl: (cb, ms) => {
+            if (ms === 50) {
+              timerCount += 1;
+            }
+            return setTimeout(cb, ms);
+          },
+        },
+      },
+    );
+
+    const client = createEngineClient(transport);
+    await client.dispatch({
+      config: {
+        apiOrigin: "https://api.example.test",
+        deviceId: "dev-race",
+        userId: "user-race",
+      },
+      initialCrawl: true,
+      method: "syncStart",
+      session: {
+        issuedAtMs: Date.now(),
+        token: "tok-race",
+        userId: "user-race",
+      },
+    });
+
+    await enteredDeliver.promise;
+    const closing = client.close();
+    releaseDeliver.resolve();
+    await closing;
+
+    expect(fetchCount).toBe(1);
+    expect(timerCount).toBe(0);
+  });
+
+  test("routes core, extra, and error envelopes without requiring the native library", async () => {
+    const seenMethods: string[] = [];
+    const transport = createRemoteEngineTransport({
+      async callRawJson(requestJson) {
+        const parsed: unknown = JSON.parse(requestJson);
+        const method =
+          typeof parsed === "object" && parsed !== null
+            ? String(Reflect.get(parsed, "method"))
+            : "";
+        seenMethods.push(method);
+        if (method === "version") {
+          return JSON.stringify({
+            ok: true,
+            result: {
+              registeredKinds: ["note"],
+              schemaVersion: 1,
+              tableCount: 74,
+              version: "0.1.0",
+            },
+          });
+        }
+        if (method === "listSliceRevisions") {
+          return JSON.stringify({ ok: true, result: { revisions: [] } });
+        }
+        if (method === "listLocalSyncNotices") {
+          return JSON.stringify({ ok: true, result: { notices: [] } });
+        }
+        if (method === "listOrgSyncPauses") {
+          return JSON.stringify({
+            ok: true,
+            result: { pausedOrganizationIds: [], resumeResets: {} },
+          });
+        }
+        if (method === "getContainer") {
+          return JSON.stringify({
+            code: "not_found",
+            message: "container missing",
+            ok: false,
+          });
+        }
+        return JSON.stringify({ ok: true, result: {} });
+      },
+    });
+    const client = createEngineClient(transport);
+    try {
+      expect(await client.dispatch({ method: "version" })).toEqual({
+        kind: "version",
+        version: {
+          registeredKinds: ["note"],
+          schemaVersion: 1,
+          tableCount: 74,
+          version: "0.1.0",
+        },
+      });
+      expect(await client.dispatch({ method: "listLocalSyncNotices" })).toEqual(
+        { kind: "localSyncNotices", notices: [] },
+      );
+      expect(await client.dispatch({ method: "listOrgSyncPauses" })).toEqual({
+        kind: "orgSyncPauses",
+        pauses: { pausedOrganizationIds: [], resumeResets: {} },
+      });
+      await expect(
+        client.dispatch({ containerId: "missing", method: "getContainer" }),
+      ).rejects.toThrow("container missing");
+      expect(seenMethods).toContain("listLocalSyncNotices");
+      expect(seenMethods).toContain("listOrgSyncPauses");
+    } finally {
+      await client.close();
+    }
+  });
+});
+
 describe("deriveRemoteEngineBlobKey", () => {
   test("derives deterministic 32-byte scope-separated HKDF keys", async () => {
     const keyA1 = await deriveRemoteEngineBlobKey("vault-secret", "scope-a");

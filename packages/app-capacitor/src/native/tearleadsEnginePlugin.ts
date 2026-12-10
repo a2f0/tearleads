@@ -227,7 +227,7 @@ export async function resolveCapacitorNativeEngineCapabilities(
   return {
     hasNativeData,
     nativeBlobs,
-    nativeEngine: rawNativeEngine ?? nativeSqlite,
+    nativeEngine: rawNativeEngine ?? false,
     nativeSqlite,
   };
 }

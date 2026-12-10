@@ -90,6 +90,61 @@ describe("NativeEngineManager (stub backend)", () => {
     expect(callRes.ok).toBe(true);
     manager.closeAll();
   });
+
+  test("serializes concurrent delete and reopen on the same dbName without interleaving", async () => {
+    const events: string[] = [];
+    const manager = new NativeEngineManager({
+      backend: {
+        openMemory: () => ({
+          callRawJson: () => '{"ok":true,"result":{}}',
+          close: () => undefined,
+        }),
+        openPersistent: (dbFile) => {
+          events.push(`open:${dbFile}`);
+          return {
+            callRawJson: () => '{"ok":true,"result":{}}',
+            close: () => {
+              events.push(`close:${dbFile}`);
+            },
+          };
+        },
+      },
+      engineDir: join(rootDir, "native-engine-serial"),
+    });
+    const key = randomBytes(32).toString("base64");
+    const blobKey = randomBytes(32).toString("base64");
+    const openParams = {
+      blobKeyBase64: blobKey,
+      blobNamespace: "ns",
+      cipher: "chacha20",
+      dbName: "same-db",
+      key,
+      persistence: "opfs-sahpool",
+    };
+
+    expect(
+      await manager.handleRequest({
+        connectionId: "c1",
+        method: "open",
+        params: openParams,
+      }),
+    ).toEqual({ ok: true });
+
+    const [delRes, reopenRes] = await Promise.all([
+      manager.handleRequest({ connectionId: "c1", method: "delete" }),
+      manager.handleRequest({
+        connectionId: "c2",
+        method: "open",
+        params: openParams,
+      }),
+    ]);
+    expect(delRes).toEqual({ ok: true });
+    expect(reopenRes).toEqual({ ok: true });
+    expect(events).toHaveLength(3);
+    expect(events[1]?.startsWith("close:")).toBe(true);
+    expect(events[2]?.startsWith("open:")).toBe(true);
+    manager.closeAll();
+  });
 });
 
 describe.if(hasNativeLibrary)(

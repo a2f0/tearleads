@@ -11,6 +11,7 @@ import {
   CoLocatedRustSyncEffectRunner,
   type CoLocatedSyncNetworkOptions,
 } from "../sqlite/engine-worker/coLocatedRustSyncRunner";
+import { deriveLocalEngineBlobKey } from "../sqlite/engine-worker/localEngineBlobKey";
 import type {
   EngineClientCommand,
   EngineClientCommandResult,
@@ -18,46 +19,7 @@ import type {
 } from "./engineClientTypes";
 import { dispatchAsyncRustEngineCommand } from "./remoteEngineDispatch";
 
-const REMOTE_BLOB_KEY_HKDF_SALT = new TextEncoder().encode(
-  "tearleads.engine-worker.local-blob-key.hkdf-salt.v1",
-);
-
-/**
- * Derives a deterministic 32-byte AES-256-GCM local blob encryption key from a
- * vault's database key and scope key using the same HKDF-SHA256 domain
- * separation as `/engine-worker.js`.
- */
-export async function deriveRemoteEngineBlobKey(
-  key: string,
-  scopeKey: string,
-): Promise<Uint8Array> {
-  const keyBytes = new TextEncoder().encode(key);
-  try {
-    const baseKey = await crypto.subtle.importKey(
-      "raw",
-      keyBytes,
-      "HKDF",
-      false,
-      ["deriveBits"],
-    );
-    const info = new TextEncoder().encode(
-      `tearleads.engine-worker.local-blob-key.v1:${scopeKey}`,
-    );
-    const bits = await crypto.subtle.deriveBits(
-      {
-        hash: "SHA-256",
-        info,
-        name: "HKDF",
-        salt: REMOTE_BLOB_KEY_HKDF_SALT,
-      },
-      baseKey,
-      256,
-    );
-    return new Uint8Array(bits);
-  } finally {
-    keyBytes.fill(0);
-  }
-}
+export { deriveLocalEngineBlobKey as deriveRemoteEngineBlobKey };
 
 /**
  * Low-level async JSON-RPC channel bridging a WebView renderer (Electrobun or
@@ -155,6 +117,7 @@ async function executeRemoteCommand(
   pushHub: CoLocatedRustPushEventHub,
   batcher: RemoteInvalidationBatcher,
   syncRunner: CoLocatedRustSyncEffectRunner | undefined,
+  isClosed: () => boolean,
 ): Promise<EngineClientCommandResult> {
   const before = READ_ONLY_METHODS.has(command.method)
     ? null
@@ -163,9 +126,17 @@ async function executeRemoteCommand(
   batcher.pendingSlices = collected;
   let result: EngineClientCommandResult;
   try {
-    result = await dispatchAsyncRustEngineCommand(engine, command, syncRunner);
+    result = await dispatchAsyncRustEngineCommand(
+      engine,
+      command,
+      syncRunner,
+      isClosed,
+    );
   } finally {
     batcher.pendingSlices = null;
+  }
+  if (isClosed()) {
+    return result;
   }
   if (before !== null) {
     for (const slice of diffEngineSliceRevisions(
@@ -181,10 +152,10 @@ async function executeRemoteCommand(
       collected.add("blobs");
     }
   }
-  if (collected.size > 0) {
+  if (!isClosed() && collected.size > 0) {
     pushHub.emitInvalidation(Array.from(collected));
   }
-  if (result.kind === "syncStatus" && !syncRunner) {
+  if (!isClosed() && result.kind === "syncStatus" && !syncRunner) {
     pushHub.emitSyncStatus(result.status);
   }
   return result;
@@ -277,7 +248,14 @@ export function createRemoteEngineTransport(
     },
     execute(command: EngineClientCommand): Promise<EngineClientCommandResult> {
       return runSerialized(() =>
-        executeRemoteCommand(engine, command, pushHub, batcher, syncRunner),
+        executeRemoteCommand(
+          engine,
+          command,
+          pushHub,
+          batcher,
+          syncRunner,
+          () => closed,
+        ),
       );
     },
     subscribePushEvents(handlers) {

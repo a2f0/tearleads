@@ -1,7 +1,10 @@
 import { expect, test } from "bun:test";
 import { base64ToBytes } from "@tearleads/encoding";
 import { createCapacitorNativeEngineClient } from "./capacitorNativeEngineClient";
-import type { TearleadsEnginePlugin } from "./tearleadsEnginePlugin";
+import {
+  resolveCapacitorNativeEngineCapabilities,
+  type TearleadsEnginePlugin,
+} from "./tearleadsEnginePlugin";
 
 test("createCapacitorNativeEngineClient opens persistent native engine, dispatches commands, and closes cleanly", async () => {
   const rpcCalls: Array<{
@@ -142,4 +145,45 @@ test("createCapacitorNativeEngineClient surfaces open failure and malformed RPC 
       },
     ),
   ).rejects.toThrow("invalid JSON");
+});
+
+test("resolveCapacitorNativeEngineCapabilities rejects malformed nativeEngine and defaults omitted to false", async () => {
+  const basePlugin = {
+    blobDelete: async () => undefined,
+    blobRead: async () => ({ exists: false, totalByteLength: 0 }),
+    blobStat: async () => ({ byteLength: 0, exists: false }),
+    blobWrite: async () => undefined,
+    blobWriteAbort: async () => undefined,
+    blobWriteBegin: async () => ({ uploadId: "u" }),
+    blobWriteChunk: async () => undefined,
+    blobWriteCommit: async () => undefined,
+    engineRpc: async () => ({ responseJson: '{"ok":true}' }),
+    sqliteRpc: async () => ({ responseJson: '{"ok":true}' }),
+    storageWipe: async () => undefined,
+  };
+
+  await expect(
+    resolveCapacitorNativeEngineCapabilities({
+      ...basePlugin,
+      getCapabilities: async () =>
+        JSON.parse(
+          '{"hasNativeData":false,"nativeBlobs":true,"nativeEngine":"yes","nativeSqlite":true}',
+        ),
+    }),
+  ).rejects.toThrow("malformed flags");
+
+  expect(
+    await resolveCapacitorNativeEngineCapabilities({
+      ...basePlugin,
+      getCapabilities: async () =>
+        JSON.parse(
+          '{"hasNativeData":false,"nativeBlobs":true,"nativeSqlite":true}',
+        ),
+    }),
+  ).toEqual({
+    hasNativeData: false,
+    nativeBlobs: true,
+    nativeEngine: false,
+    nativeSqlite: true,
+  });
 });

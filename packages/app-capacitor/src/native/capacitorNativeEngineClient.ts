@@ -102,6 +102,7 @@ export async function createCapacitorNativeEngineClient(
     {
       closeChannelOnClose: true,
       runtimePeerSeed: options.runtimePeerSeed,
+      syncNetwork: {},
     },
   );
   return createEngineClient(transport);

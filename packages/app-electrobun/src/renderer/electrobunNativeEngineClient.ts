@@ -109,6 +109,7 @@ export async function createElectrobunNativeEngineClient(
     {
       closeChannelOnClose: true,
       runtimePeerSeed: options.runtimePeerSeed,
+      syncNetwork: {},
     },
   );
   return createEngineClient(transport);

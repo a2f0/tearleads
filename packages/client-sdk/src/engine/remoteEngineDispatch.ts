@@ -133,7 +133,15 @@ async function dispatchSyncCommand(
   engine: AsyncEngineHost,
   command: SyncRemoteCommand,
   syncRunner?: CoLocatedRustSyncEffectRunner,
+  isClosed?: () => boolean,
 ): Promise<EngineClientCommandResult> {
+  const applyIfOpen = (
+    status: Awaited<ReturnType<AsyncEngineHost["syncStep"]>>,
+  ) => {
+    if (!isClosed?.()) {
+      syncRunner?.applyStatus(status);
+    }
+  };
   switch (command.method) {
     case "syncStart": {
       syncRunner?.stop();
@@ -143,13 +151,13 @@ async function dispatchSyncCommand(
         await engine.syncRequestCrawl();
       }
       const status = await engine.syncStep();
-      syncRunner?.applyStatus(status);
+      applyIfOpen(status);
       return { kind: "syncStatus", status };
     }
     case "syncSetSession": {
       await engine.syncSetSession(command.session);
       const status = await engine.syncStep();
-      syncRunner?.applyStatus(status);
+      applyIfOpen(status);
       return { kind: "syncStatus", status };
     }
     case "syncNow": {
@@ -162,7 +170,7 @@ async function dispatchSyncCommand(
           : {}),
       });
       const status = await engine.syncStep();
-      syncRunner?.applyStatus(status);
+      applyIfOpen(status);
       return { kind: "syncStatus", status };
     }
     case "syncStatus":
@@ -170,7 +178,7 @@ async function dispatchSyncCommand(
     case "syncLogout": {
       syncRunner?.abortInFlightFetches();
       const status = await engine.syncLogout();
-      syncRunner?.applyStatus(status);
+      applyIfOpen(status);
       return { kind: "syncStatus", status };
     }
   }
@@ -383,6 +391,7 @@ export function dispatchAsyncRustEngineCommand(
   engine: AsyncEngineHost,
   command: EngineClientCommand,
   syncRunner?: CoLocatedRustSyncEffectRunner,
+  isClosed?: () => boolean,
 ): Promise<EngineClientCommandResult> {
   switch (command.method) {
     case "version":
@@ -406,7 +415,7 @@ export function dispatchAsyncRustEngineCommand(
     case "syncNow":
     case "syncStatus":
     case "syncLogout":
-      return dispatchSyncCommand(engine, command, syncRunner);
+      return dispatchSyncCommand(engine, command, syncRunner, isClosed);
     default:
       return dispatchExtraCommand(engine, command);
   }

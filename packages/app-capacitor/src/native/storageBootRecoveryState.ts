@@ -97,9 +97,7 @@ export async function resolveCapacitorBootStorage(deps: {
     const useNativeStorage = backend === "native";
     return {
       ok: true,
-      useNativeEngine:
-        useNativeStorage &&
-        (capabilities.nativeEngine ?? capabilities.nativeSqlite),
+      useNativeEngine: useNativeStorage && capabilities.nativeEngine === true,
       useNativeStorage,
     };
   } catch (error) {

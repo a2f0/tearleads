@@ -23,7 +23,13 @@ export async function checkWindowsFixture(tier: string, failure = "") {
   try {
     const resources = `payload/${names.appName}/Resources`;
     const view = `${resources}/app/views/mainview`;
-    for (const name of ["index.html", "worker.js", "sqlite3.wasm"]) {
+    for (const name of [
+      "index.html",
+      "engine-worker.js",
+      "worker.js",
+      "sqlite3.wasm",
+      "tearleads_engine_wasm.wasm",
+    ]) {
       if (failure === name) continue;
       await write(
         `${view}/${name}`,

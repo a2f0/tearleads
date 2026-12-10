@@ -41,8 +41,10 @@ const originalConfig = JSON.stringify(
 const originalHook = JSON.stringify(join(import.meta.dirname, "postBuild.ts"));
 const packagedAssets = [
   "index.html",
+  "engine-worker.js",
   "worker.js",
   "sqlite3.wasm",
+  "tearleads_engine_wasm.wasm",
   `pdfjs/${pdfjsVersion}/pdf.worker.js`,
   `pdfjs/${pdfjsVersion}/cmaps/UniJIS-UCS2-H.bcmap`,
   `pdfjs/${pdfjsVersion}/wasm/openjpeg.wasm`,

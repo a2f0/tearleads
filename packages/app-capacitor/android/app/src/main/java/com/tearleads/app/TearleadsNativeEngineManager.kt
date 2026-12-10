@@ -93,6 +93,9 @@ internal object TearleadsNativeEngineBridge : TearleadsEngineBackend {
 }
 
 private const val MAX_MEMORY_ENGINES = 16
+// Mobile Capacitor bridge cap matching TearleadsNativeBlobStore.MAX_READ_BYTES
+// (16 MiB). Intentionally tighter than desktop/web's 360 MiB in-process limit
+// to bound WebView-to-JNI JSON heap copies on constrained mobile devices.
 private const val MAX_ENGINE_REQUEST_BYTES = 16 * 1024 * 1024
 private const val ENGINE_NOT_OPEN_MESSAGE = "Native engine has not been opened."
 

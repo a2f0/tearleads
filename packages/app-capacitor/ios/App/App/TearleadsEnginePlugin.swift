@@ -43,13 +43,14 @@ final class TearleadsEnginePlugin: CAPPlugin, CAPBridgedPlugin {
         let blobStore = TearleadsNativeBlobStore(blobsDir: blobsDir)
         let engineManager: TearleadsNativeEngineManager?
         let sqliteManager: TearleadsNativeSqliteManager?
-        var resolvedEngineManager: TearleadsNativeEngineManager?
+        weak var weakEngineManager: TearleadsNativeEngineManager?
+        weak var weakSqliteManager: TearleadsNativeSqliteManager?
         if let sqliteBackend = TearleadsNativeDynamicSqliteBackend.resolve() {
             sqliteManager = TearleadsNativeSqliteManager(
                 sqliteDir: sqliteDir,
                 backend: sqliteBackend,
                 onWipeBlobs: {
-                    if let engine = resolvedEngineManager {
+                    if let engine = weakEngineManager {
                         try engine.wipeOwnStorage()
                     } else if FileManager.default.fileExists(atPath: engineDir.path) {
                         try FileManager.default.removeItem(at: engineDir)
@@ -57,6 +58,7 @@ final class TearleadsEnginePlugin: CAPPlugin, CAPBridgedPlugin {
                     try blobStore.wipeAll()
                 }
             )
+            weakSqliteManager = sqliteManager
         } else {
             sqliteManager = nil
         }
@@ -65,7 +67,7 @@ final class TearleadsEnginePlugin: CAPPlugin, CAPBridgedPlugin {
                 engineDir: engineDir,
                 backend: engineBackend,
                 onWipeSiblingStorage: {
-                    if let sqlite = sqliteManager {
+                    if let sqlite = weakSqliteManager {
                         try sqlite.wipeAllStorage()
                     } else {
                         if FileManager.default.fileExists(atPath: sqliteDir.path) {
@@ -75,7 +77,7 @@ final class TearleadsEnginePlugin: CAPPlugin, CAPBridgedPlugin {
                     }
                 }
             )
-            resolvedEngineManager = engineManager
+            weakEngineManager = engineManager
         } else {
             engineManager = nil
         }

@@ -169,6 +169,7 @@ export class NativeEngineManager {
     PersistentEngineTarget
   >();
   private readonly onWipeSiblingStorage: (() => Promise<void>) | undefined;
+  private operationQueue: Promise<void> = Promise.resolve();
 
   constructor(options: NativeEngineManagerOptions) {
     this.engineDir = options.engineDir;
@@ -192,19 +193,39 @@ export class NativeEngineManager {
     this.lastPersistentTargetByConnection.clear();
   }
 
+  private enqueue<T>(work: () => Promise<T>): Promise<T> {
+    const run = this.operationQueue.then(work);
+    this.operationQueue = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
+  }
+
   /** Closes all native engine handles and deletes the `native-engine` directory. */
-  async wipeOwnStorage(): Promise<void> {
-    this.closeAll();
-    await rm(this.engineDir, { force: true, recursive: true });
+  wipeOwnStorage(): Promise<void> {
+    return this.enqueue(async () => {
+      this.closeAll();
+      await rm(this.engineDir, { force: true, recursive: true });
+    });
   }
 
   /** Wipes native engine storage and any sibling legacy native directories. */
-  async wipeAllStorage(): Promise<void> {
-    await this.wipeOwnStorage();
-    await this.onWipeSiblingStorage?.();
+  wipeAllStorage(): Promise<void> {
+    return this.enqueue(async () => {
+      this.closeAll();
+      await rm(this.engineDir, { force: true, recursive: true });
+      await this.onWipeSiblingStorage?.();
+    });
   }
 
-  async handleRequest(
+  handleRequest(
+    request: NativeEngineRpcRequest,
+  ): Promise<NativeEngineRpcResponse> {
+    return this.enqueue(() => this.executeRequest(request));
+  }
+
+  private async executeRequest(
     request: NativeEngineRpcRequest,
   ): Promise<NativeEngineRpcResponse> {
     try {
@@ -395,7 +416,9 @@ export class NativeEngineManager {
         ok: false,
       };
     }
-    await this.wipeAllStorage();
+    this.closeAll();
+    await rm(this.engineDir, { force: true, recursive: true });
+    await this.onWipeSiblingStorage?.();
     return { ok: true };
   }
 }

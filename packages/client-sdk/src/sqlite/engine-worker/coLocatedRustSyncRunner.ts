@@ -375,9 +375,7 @@ export class CoLocatedRustSyncEffectRunner {
   private closeActiveSocket(code?: number, reason?: string): void {
     const sock = this.activeSocket;
     this.activeSocket = null;
-    if (!sock) {
-      return;
-    }
+    if (!sock) return;
     try {
       sock.close(code, reason);
     } catch {
@@ -404,10 +402,9 @@ export class CoLocatedRustSyncEffectRunner {
 
   private cancelTimer(timerId: number): void {
     const existing = this.timers.get(timerId);
-    if (existing !== undefined) {
-      this.clearTimeoutImpl(existing);
-      this.timers.delete(timerId);
-    }
+    if (existing === undefined) return;
+    this.clearTimeoutImpl(existing);
+    this.timers.delete(timerId);
   }
 
   private async deliverCallback(
@@ -415,17 +412,18 @@ export class CoLocatedRustSyncEffectRunner {
     fn: (engine: CoLocatedRustSyncEngine) => MaybePromise<EngineWasmSyncStatus>,
   ): Promise<void> {
     await this.host.runSerializedSyncCallback(async (engine) => {
-      if (this.generation !== gen) {
-        return null;
-      }
+      if (this.generation !== gen) return null;
       const before = engine.listSliceRevisions
         ? indexEngineSliceRevisions(await engine.listSliceRevisions())
         : null;
+      if (this.generation !== gen) return null;
       const nextStatus = await fn(engine);
+      if (this.generation !== gen) return null;
       const dirtyFromRevs =
         before !== null && engine.listSliceRevisions
           ? diffEngineSliceRevisions(before, await engine.listSliceRevisions())
           : [];
+      if (this.generation !== gen) return null;
       this.applyStatus(nextStatus, dirtyFromRevs);
       return nextStatus;
     });

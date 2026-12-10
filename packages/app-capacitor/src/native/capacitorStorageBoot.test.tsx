@@ -187,6 +187,7 @@ test("boot failure -> executeStorageBootReset -> reboot wipes IndexedDB, OPFS, n
     readCapabilities: async () => ({
       hasNativeData,
       nativeBlobs: true,
+      nativeEngine: true,
       nativeSqlite: true,
     }),
   });
@@ -196,6 +197,23 @@ test("boot failure -> executeStorageBootReset -> reboot wipes IndexedDB, OPFS, n
     useNativeStorage: true,
   });
   expect(map.get(CAPACITOR_STORAGE_BACKEND_KEY)).toBe("native");
+
+  // Older native shell without nativeEngine keeps nativeStorage on while leaving useNativeEngine off.
+  const sqliteOnlyBoot = await resolveCapacitorBootStorage({
+    isNativePlatform: true,
+    pinStore: store,
+    readCapabilities: async () => ({
+      hasNativeData: true,
+      nativeBlobs: true,
+      nativeEngine: false,
+      nativeSqlite: true,
+    }),
+  });
+  expect(sqliteOnlyBoot).toEqual({
+    ok: true,
+    useNativeEngine: false,
+    useNativeStorage: true,
+  });
 });
 
 test("StorageBootRecovery renders Retry and Reset Device Storage without auto-wiping", () => {

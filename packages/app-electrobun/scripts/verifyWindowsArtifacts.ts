@@ -25,8 +25,12 @@ function listArchive(path: string) {
 async function verifyRendererAssets(resources: string, tier: string) {
   const view = join(resources, "app/views/mainview");
   assert.ok(await Bun.file(join(view, "index.html")).exists());
+  assert.ok(await Bun.file(join(view, "engine-worker.js")).exists());
   assert.ok(await Bun.file(join(view, "worker.js")).exists());
   assert.ok(Bun.file(join(view, "sqlite3.wasm")).size > 1_000_000);
+  assert.ok(
+    Bun.file(join(view, "tearleads_engine_wasm.wasm")).size > 1_000_000,
+  );
   const metadata = await Bun.file(join(resources, "build.json")).json();
   assert.equal(metadata.defaultRenderer, "cef");
   assert.ok(metadata.availableRenderers.includes("cef"));
