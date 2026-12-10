@@ -143,6 +143,10 @@ test("a restore keeps this install's device keys and takes none from a backup", 
       stateHash: "c".repeat(64),
       version: 4,
     });
+    // The chain stored with a checkpoint is as local as the checkpoint.
+    await target.execSql(
+      "UPDATE user_device_chain_checkpoints SET verified_progress = 'kept'",
+    );
     const staleOther = await createTestExecSql(
       "device-local-restore-stale-checkpoint",
     );
@@ -155,6 +159,9 @@ test("a restore keeps this install's device keys and takes none from a backup", 
         stateHash: "1".repeat(64),
         version: 1,
       });
+      await staleOther.execSql(
+        "UPDATE user_device_chain_checkpoints SET verified_progress = 'carried'",
+      );
       const [cpDef] = await staleOther.execSql(
         "SELECT sql AS ddl FROM sqlite_master WHERE name = 'user_device_chain_checkpoints'",
       );
@@ -190,6 +197,11 @@ test("a restore keeps this install's device keys and takes none from a backup", 
       userId: peerUserId,
       version: 4,
     });
+    expect(
+      await target.execSql(
+        "SELECT verified_progress FROM user_device_chain_checkpoints",
+      ),
+    ).toEqual([{ verified_progress: "kept" }]);
   } finally {
     source.close();
     target.close();

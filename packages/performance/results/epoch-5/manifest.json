@@ -72,9 +72,24 @@
       "recordedAt": "2026-12-10T16:46:55.970Z",
       "revision": "f29be1079b696557e20293aba2b22baeb6666fa7",
       "dirty": false,
+      "pr": 3843,
       "issues": [],
       "snapshotFile": "snapshots/004-client-read-models.json",
       "notes": "Not an idle sweep (two implementer agents were working); timing rows follow the load. The change is client SQLite only: canary statements 78,978 to 73,750 and transaction controls 9,744 to 9,028 against checkpoint 003; scenario client statements 229,534 to 218,665; settled reload 99 to 95; cold pull 6,684 to 6,404. The rows that moved against it are orderings: canary requests +1 and one more exact-head re-read; and the cold pull's 23.5 requests and 410.5 PostgreSQL statements, where one of the two samples took an extra request (two reruns of the hydration suite on this tree measured 23 requests and 18 serial). Measured on the device-chain branch (#3841) plus the five client commits, before #3841 was squashed.",
+      "agent": "Claude Fable 5.2",
+      "effort": "low"
+    },
+    {
+      "id": "005-device-chain-progress",
+      "seq": 5,
+      "label": "New installs read chain and keys together; chains stored",
+      "kind": "checkpoint",
+      "recordedAt": "2026-12-10T17:13:59.648Z",
+      "revision": "e1a8a7395b813ae197461d3630edfb8b665ef2e3",
+      "dirty": false,
+      "issues": [],
+      "snapshotFile": "snapshots/005-device-chain-progress.json",
+      "notes": "An idle sweep, the first since the baseline. The cold pull's serial requests drop 18 to 17: a new install reads its chain and its keys together. Stored chain progress saves bytes on restarts and cache evictions, which no sweep suite exercises (six restart scenarios outside the sweep: device-chain response bytes 2,271,037 to 2,107,121 over the same 94 reads). The canary rows that moved against checkpoint 004 are one ordering pair, not this change: 2 requests, 24,547 response bytes, 18,410 redundant bytes and about 130 API statements, the same amounts by which checkpoint 002's loaded sweep sat below the idle baseline. Idle sweeps take the form with the two extra requests, loaded ones the other, so compare this checkpoint's wire rows with the baseline (canary requests 212 to 204). Measured on the client read-model branch (#3843) plus the two device-chain commits, before #3843 was squashed.",
       "agent": "Claude Fable 5.2",
       "effort": "low"
     }

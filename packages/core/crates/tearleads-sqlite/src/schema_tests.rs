@@ -147,7 +147,7 @@ fn full_canonical_schema_boots_on_persistent_chacha20_sqlite_with_fts5_and_vacuu
         );
     }
 
-    // Reopen encrypted database from disk: ledger must already be Current(26).
+    // Reopen encrypted database from disk: ledger must already be Current(27).
     {
         let mut reopened = NativeSqliteConnection::open_persistent(path_str, &key).unwrap();
         let state = migrate_local_schema(&mut reopened, now_ms + 1000).unwrap();
@@ -224,7 +224,7 @@ fn step_15_refusal_and_obsolete_columns_roll_back_cleanly() {
 
 #[test]
 fn behind_uppercase_ahead_diverged_and_non_prefix_migrations() {
-    // 3. Behind -> incremental upgrade from v14 -> v26.
+    // 3. Behind -> incremental upgrade from v14 -> v27.
     {
         let mut conn = NativeSqliteConnection::open_memory().unwrap();
         let prefix = &CANONICAL_LOCAL_SCHEMA_MIGRATIONS[..13];
@@ -237,7 +237,7 @@ fn behind_uppercase_ahead_diverged_and_non_prefix_migrations() {
         ));
         assert_eq!(
             migrate_local_schema(&mut conn, 3000).unwrap(),
-            LocalSchemaState::Current { version: 26 }
+            LocalSchemaState::Current { version: 27 }
         );
     }
 

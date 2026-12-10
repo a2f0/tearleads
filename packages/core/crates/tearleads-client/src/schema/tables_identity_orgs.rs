@@ -295,10 +295,11 @@ pub(super) const IDENTITY_AND_ORG_TABLES: &[TableDefinition] = &[
   "version" INTEGER NOT NULL,
   "state_hash" TEXT NOT NULL,
   "updated_at" TEXT NOT NULL,
+  "verified_progress" TEXT,
   PRIMARY KEY ("identity_trust_domain", "user_id", "root_signing_key_fingerprint", "root_recovery_key_fingerprint")
 )"#,
         indexes: &[],
-        required_columns: &[],
+        required_columns: &["verified_progress"],
     },
     TableDefinition {
         name: "user_device_enrollments",

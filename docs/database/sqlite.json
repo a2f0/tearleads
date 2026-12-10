@@ -27,7 +27,8 @@
     "add_sync_refusal_codes",
     "add_local_sync_notices",
     "add_document_restored_from_backup",
-    "add_search_type_text"
+    "add_search_type_text",
+    "add_device_chain_progress"
   ],
   "tables": [
     {
@@ -7132,7 +7133,7 @@
       "name": "user_device_chain_checkpoints",
       "kind": "table",
       "source": "packages/client-sdk/src/data/sqlite/schema/trustedUserIdentityPinSchema.ts",
-      "description": "Durable anti-rollback checkpoints for verified peer (and self) user device\nchains. Keyed by the full trusted root identity\n`(identityTrustDomain, userId, rootSigningKeyFingerprint, rootRecoveryKeyFingerprint)`\nso an unpinned or substituted candidate during staged admission can never\npoison the honest identity's checkpoint, while preventing a dishonest server\nfrom rolling back or equivocating on a verified chain across restarts or LRU\nevictions.",
+      "description": "Durable anti-rollback checkpoints for verified peer (and self) user device\nchains. Keyed by the full trusted root identity\n`(identityTrustDomain, userId, rootSigningKeyFingerprint, rootRecoveryKeyFingerprint)`\nso an unpinned or substituted candidate during staged admission can never\npoison the honest identity's checkpoint, while preventing a dishonest server\nfrom rolling back or equivocating on a verified chain across restarts or LRU\nevictions. Each row may also hold the chain it pins, so a later session\nverifies only what the chain has gained. A table without that column is an\nobsolete local database.",
       "columns": [
         {
           "name": "identity_trust_domain",
@@ -7203,6 +7204,16 @@
           "unique": false,
           "enumValues": null,
           "description": "ISO-8601 time the checkpoint was last written."
+        },
+        {
+          "name": "verified_progress",
+          "type": "text",
+          "notNull": false,
+          "default": null,
+          "primaryKey": false,
+          "unique": false,
+          "enumValues": null,
+          "description": "The chain verified up to `version`, as JSON: its head state, every\nversion's state hash, every device it has held with its public keys,\nand every key epoch's public key. A reader extends it with the links\npast `version` instead of reading the chain again from genesis. Null\nuntil a reader that verified the chain to `version` stores it. A value\nthat does not parse, or whose head does not hash to `stateHash`, is\nignored and replaced after a read from genesis."
         }
       ],
       "primaryKeys": [
@@ -7222,7 +7233,7 @@
       "foreignKeys": [],
       "checks": [],
       "ddl": [
-        "CREATE TABLE IF NOT EXISTS \"user_device_chain_checkpoints\" (\n  \"identity_trust_domain\" TEXT NOT NULL,\n  \"user_id\" TEXT NOT NULL,\n  \"root_signing_key_fingerprint\" TEXT NOT NULL,\n  \"root_recovery_key_fingerprint\" TEXT NOT NULL,\n  \"version\" INTEGER NOT NULL,\n  \"state_hash\" TEXT NOT NULL,\n  \"updated_at\" TEXT NOT NULL,\n  PRIMARY KEY (\"identity_trust_domain\", \"user_id\", \"root_signing_key_fingerprint\", \"root_recovery_key_fingerprint\")\n)"
+        "CREATE TABLE IF NOT EXISTS \"user_device_chain_checkpoints\" (\n  \"identity_trust_domain\" TEXT NOT NULL,\n  \"user_id\" TEXT NOT NULL,\n  \"root_signing_key_fingerprint\" TEXT NOT NULL,\n  \"root_recovery_key_fingerprint\" TEXT NOT NULL,\n  \"version\" INTEGER NOT NULL,\n  \"state_hash\" TEXT NOT NULL,\n  \"updated_at\" TEXT NOT NULL,\n  \"verified_progress\" TEXT,\n  PRIMARY KEY (\"identity_trust_domain\", \"user_id\", \"root_signing_key_fingerprint\", \"root_recovery_key_fingerprint\")\n)"
       ]
     },
     {

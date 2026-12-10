@@ -86,7 +86,9 @@ export const trustedUserIdentityPins = sqliteTable(
  * so an unpinned or substituted candidate during staged admission can never
  * poison the honest identity's checkpoint, while preventing a dishonest server
  * from rolling back or equivocating on a verified chain across restarts or LRU
- * evictions.
+ * evictions. Each row may also hold the chain it pins, so a later session
+ * verifies only what the chain has gained. A table without that column is an
+ * obsolete local database.
  */
 export const userDeviceChainCheckpoints = sqliteTable(
   "user_device_chain_checkpoints",
@@ -120,6 +122,16 @@ export const userDeviceChainCheckpoints = sqliteTable(
     stateHash: text("state_hash").notNull(),
     /** ISO-8601 time the checkpoint was last written. */
     updatedAt: text("updated_at").notNull(),
+    /**
+     * The chain verified up to `version`, as JSON: its head state, every
+     * version's state hash, every device it has held with its public keys,
+     * and every key epoch's public key. A reader extends it with the links
+     * past `version` instead of reading the chain again from genesis. Null
+     * until a reader that verified the chain to `version` stores it. A value
+     * that does not parse, or whose head does not hash to `stateHash`, is
+     * ignored and replaced after a read from genesis.
+     */
+    verifiedProgress: text("verified_progress"),
   },
   (table) => [
     primaryKey({
@@ -138,5 +150,8 @@ export const trustedUserIdentityPinTables: ReadonlyArray<SqlTableSchema> = [
     ...defineSqlTableSchema(trustedUserIdentityPins),
     requiredColumns: ["provenance"],
   },
-  defineSqlTableSchema(userDeviceChainCheckpoints),
+  {
+    ...defineSqlTableSchema(userDeviceChainCheckpoints),
+    requiredColumns: ["verified_progress"],
+  },
 ];

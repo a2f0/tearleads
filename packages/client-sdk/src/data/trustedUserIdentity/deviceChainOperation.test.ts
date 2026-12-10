@@ -8,11 +8,9 @@ import {
   createUserRoot,
   UserDeviceChainFixture,
 } from "@tearleads/crypto/user-device-state-test-fixtures";
+import type { UserDeviceChainSource } from "./deviceChainExtension";
 import { scopeDeviceChainOperation } from "./deviceChainOperation";
-import {
-  createUserDeviceChainResolver,
-  type UserDeviceChainSource,
-} from "./deviceSigners";
+import { createUserDeviceChainResolver } from "./deviceSigners";
 import { createTestTrustedUserIdentity } from "./testFixtures";
 import type {
   TrustedUserIdentity,

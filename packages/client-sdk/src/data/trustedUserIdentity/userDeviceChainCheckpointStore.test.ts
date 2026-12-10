@@ -9,10 +9,8 @@ import {
   UserDeviceChainFixture,
 } from "@tearleads/crypto/user-device-state-test-fixtures";
 import { createTestExecSql } from "@tearleads/test-utils";
-import {
-  createUserDeviceChainResolver,
-  type UserDeviceChainSource,
-} from "./deviceSigners";
+import type { UserDeviceChainSource } from "./deviceChainExtension";
+import { createUserDeviceChainResolver } from "./deviceSigners";
 import { createTestTrustedUserIdentity } from "./testFixtures";
 import { createSqliteUserDeviceChainCheckpointStore } from "./userDeviceChainCheckpointStore";
 

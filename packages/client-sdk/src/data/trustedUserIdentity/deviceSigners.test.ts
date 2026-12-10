@@ -13,10 +13,10 @@ import {
   UserDeviceChainFixture,
 } from "@tearleads/crypto/user-device-state-test-fixtures";
 import { ProjectionDependencyUnavailableError } from "../shared/dependencyUnavailable";
+import type { UserDeviceChainSource } from "./deviceChainExtension";
 import {
   createDeviceSignerResolver,
   createUserDeviceChainResolver,
-  type UserDeviceChainSource,
 } from "./deviceSigners";
 import { createTestTrustedUserIdentity } from "./testFixtures";
 import type { TrustedUserIdentity } from "./types";
