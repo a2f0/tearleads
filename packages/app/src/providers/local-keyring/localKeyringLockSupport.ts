@@ -160,16 +160,11 @@ export function createPlainKeystore(
       });
 }
 
-function createPinKeystore(input: {
-  readonly createWrappingKeyKeystore?: (() => WrappingKeyKeystore) | undefined;
-  readonly keyMaterialStorage: WrappingKeyMaterialStorage | undefined;
-  readonly pinCode: string;
-}): WrappingKeyKeystore {
+function createPinKeystore(
+  input: PlainKeystoreOptions & { readonly pinCode: string },
+): WrappingKeyKeystore {
   return createPinCodeWrappingKeyKeystore({
-    innerKeystore: createPlainKeystore({
-      createWrappingKeyKeystore: input.createWrappingKeyKeystore,
-      keyMaterialStorage: input.keyMaterialStorage,
-    }),
+    innerKeystore: createPlainKeystore(input),
     pinCode: input.pinCode,
   });
 }
@@ -242,6 +237,8 @@ export function createBrowserLocalKeyringForPinCode(input: {
           createWrappingKeyKeystore,
           keyMaterialStorage,
         });
+    // `createLocalKeyring().close()` closes both `manifestStore` and `keystore`
+    // when the cached dynamic keyring rotates or unmounts.
     const manifestStore = createLocalKeyringManifestStore
       ? createLocalKeyringManifestStore()
       : createBrowserLocalKeyringManifestStore();
@@ -344,42 +341,42 @@ async function rewrapManifest(input: {
       }),
       updatedAt: new Date().toISOString(),
     });
+    if (input.sourceKeystore.needsRewrap?.(input.manifest.rootKeyEnvelope)) {
+      await input.sourceKeystore
+        .cleanupMigratedWrappingKey?.(
+          input.manifest.scope,
+          input.manifest.rootKeyEnvelope,
+        )
+        .catch(() => undefined);
+    }
   } finally {
     rootKey.fill(0);
   }
 }
 
-function sourceKeystoreForManifest(input: {
-  readonly createWrappingKeyKeystore?: (() => WrappingKeyKeystore) | undefined;
-  readonly keyMaterialStorage: WrappingKeyMaterialStorage | undefined;
-  readonly manifest: LocalKeyringManifest;
-  readonly pinCode: string | null;
-}): WrappingKeyKeystore {
+function sourceKeystoreForManifest(
+  input: PlainKeystoreOptions & {
+    readonly manifest: LocalKeyringManifest;
+    readonly pinCode: string | null;
+  },
+): WrappingKeyKeystore {
   if (!isPinCodeWrappedLocalSecretEnvelope(input.manifest.rootKeyEnvelope)) {
-    return createPlainKeystore({
-      createWrappingKeyKeystore: input.createWrappingKeyKeystore,
-      keyMaterialStorage: input.keyMaterialStorage,
-    });
+    return createPlainKeystore(input);
   }
   if (!input.pinCode) {
     throw new Error("Current PIN code is required.");
   }
-
-  return createPinKeystore({
-    createWrappingKeyKeystore: input.createWrappingKeyKeystore,
-    keyMaterialStorage: input.keyMaterialStorage,
-    pinCode: input.pinCode,
-  });
+  return createPinKeystore({ ...input, pinCode: input.pinCode });
 }
 
-export async function rewrapExistingManifests(input: {
-  readonly createWrappingKeyKeystore?: (() => WrappingKeyKeystore) | undefined;
-  readonly keyMaterialStorage: WrappingKeyMaterialStorage | undefined;
-  readonly manifestStore: LocalKeyringManifestStore;
-  readonly scopes: readonly LocalKeyringScope[];
-  readonly sourcePinCode: string | null;
-  readonly targetKeystore: WrappingKeyKeystore;
-}): Promise<void> {
+export async function rewrapExistingManifests(
+  input: PlainKeystoreOptions & {
+    readonly manifestStore: LocalKeyringManifestStore;
+    readonly scopes: readonly LocalKeyringScope[];
+    readonly sourcePinCode: string | null;
+    readonly targetKeystore: WrappingKeyKeystore;
+  },
+): Promise<void> {
   for (const scope of input.scopes) {
     const manifest = await input.manifestStore.loadManifest(scope);
     if (!manifest) {
@@ -414,14 +411,14 @@ export async function rewrapExistingManifests(input: {
  * Rewraps every managed manifest under a PIN keystore and reports whether any
  * manifest is now PIN-wrapped (false when no scope had a manifest to protect).
  */
-export async function rewrapExistingManifestsWithPin(input: {
-  readonly createWrappingKeyKeystore?: (() => WrappingKeyKeystore) | undefined;
-  readonly keyMaterialStorage: WrappingKeyMaterialStorage | undefined;
-  readonly manifestStore: LocalKeyringManifestStore;
-  readonly pinCode: string;
-  readonly scopes: readonly LocalKeyringScope[];
-  readonly sourcePinCode: string | null;
-}): Promise<boolean> {
+export async function rewrapExistingManifestsWithPin(
+  input: PlainKeystoreOptions & {
+    readonly manifestStore: LocalKeyringManifestStore;
+    readonly pinCode: string;
+    readonly scopes: readonly LocalKeyringScope[];
+    readonly sourcePinCode: string | null;
+  },
+): Promise<boolean> {
   // Spans every scope, so rewrapExistingManifests cannot close it; this owner
   // does, to keep the WebView shells from accumulating IndexedDB connections.
   const targetKeystore = createPinKeystore({
@@ -448,13 +445,13 @@ export async function rewrapExistingManifestsWithPin(input: {
   });
 }
 
-export async function verifyPinCode(input: {
-  readonly createWrappingKeyKeystore?: (() => WrappingKeyKeystore) | undefined;
-  readonly keyMaterialStorage: WrappingKeyMaterialStorage | undefined;
-  readonly manifestStore: LocalKeyringManifestStore;
-  readonly pinCode: string;
-  readonly scopes: readonly LocalKeyringScope[];
-}): Promise<boolean> {
+export async function verifyPinCode(
+  input: PlainKeystoreOptions & {
+    readonly manifestStore: LocalKeyringManifestStore;
+    readonly pinCode: string;
+    readonly scopes: readonly LocalKeyringScope[];
+  },
+): Promise<boolean> {
   // Verification runs on every unlock attempt, so a leaked connection here
   // accumulates once per wrong PIN.
   const pinKeystore = createPinKeystore({

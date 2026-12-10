@@ -1,50 +1,23 @@
 import {
-  type LocalKeyringScope,
-  type LocalSecretContext,
-  localKeyringScopeKey,
-  normalizeLocalKeyringScope,
-  type UnwrapLocalSecretInput,
-  WRAPPED_LOCAL_SECRET_FORMAT,
-  type WrapLocalSecretInput,
-  type WrappedLocalSecretEnvelope,
-  type WrappingKeyHandle,
+  createIndexedDbWrappingKeyKeystore,
+  createNativeBridgeWrappingKeyKeystore,
+  type NativeBridgeKeystoreTransport,
   type WrappingKeyKeystore,
 } from "@tearleads/client-sdk";
-import { base64ToBytes, bytesToBase64 } from "@tearleads/encoding";
+import type { AppHostConfigOptions } from "app/host/AppHostConfig";
 import type { TearleadsEnginePlugin } from "./tearleadsEnginePlugin";
 
 export const CAPACITOR_IOS_KEYCHAIN_PROVIDER = "ios-keychain";
 export const CAPACITOR_ANDROID_KEYSTORE_PROVIDER = "android-keystore";
-const AES_GCM_ALGORITHM = "aes-256-gcm";
-const UTF8_ENCODER = new TextEncoder();
+const LEGACY_BROWSER_INDEXED_DB_PROVIDER = "browser-indexeddb";
 
 export type CapacitorNativeKeystoreProvider =
   | typeof CAPACITOR_IOS_KEYCHAIN_PROVIDER
   | typeof CAPACITOR_ANDROID_KEYSTORE_PROVIDER;
 
-function canonicalContextJson(context: LocalSecretContext): string {
-  if (context.purpose.trim().length === 0) {
-    throw new Error("Local key purpose must be a non-empty string.");
-  }
-  return JSON.stringify({
-    purpose: context.purpose,
-    scope: normalizeLocalKeyringScope(context.scope),
-  });
-}
-
-async function computeScopeHash(scope: LocalKeyringScope): Promise<string> {
-  const normalized = normalizeLocalKeyringScope(scope);
-  const material = UTF8_ENCODER.encode(
-    `tearleads.local-wrapping-key.v1.${localKeyringScopeKey(normalized)}`,
-  );
-  const digest = new Uint8Array(
-    await crypto.subtle.digest("SHA-256", material),
-  );
-  let hex = "";
-  for (const byte of digest) {
-    hex += byte.toString(16).padStart(2, "0");
-  }
-  return hex;
+export interface CapacitorNativeKeystoreOptions {
+  /** Override IndexedDB factory used only during lazy legacy manifest migration. */
+  readonly legacyIndexedDB?: IDBFactory | undefined;
 }
 
 function readRequiredString(value: unknown, field: string): string {
@@ -73,12 +46,6 @@ function readBase64Field(value: unknown, field: string): string {
   return raw;
 }
 
-function copyBytes(bytes: Uint8Array): Uint8Array<ArrayBuffer> {
-  const out = new Uint8Array(bytes.byteLength);
-  out.set(bytes);
-  return out;
-}
-
 /**
  * Resolves the native keystore provider label for the active Capacitor mobile
  * platform (`"ios-keychain"` on iOS, `"android-keystore"` on Android).
@@ -97,112 +64,107 @@ export function resolveCapacitorKeystoreProvider(
   );
 }
 
+function createCapacitorKeystoreTransport(
+  plugin: TearleadsEnginePlugin,
+): NativeBridgeKeystoreTransport {
+  return {
+    async delete(scopeHash) {
+      await plugin.keystoreDelete({ scopeHash });
+    },
+    async ensure(scopeHash) {
+      const response = await plugin.keystoreEnsure({ scopeHash });
+      return {
+        keyId: readRequiredString(response, "keyId"),
+        provider: readRequiredString(response, "provider"),
+      };
+    },
+    async unwrap({ aadBase64, ciphertextBase64, ivBase64, keyId }) {
+      const response = await plugin.keystoreUnwrap({
+        aadBase64,
+        ciphertextBase64,
+        ivBase64,
+        keyId,
+      });
+      return {
+        plaintextBase64: readBase64Field(response, "plaintextBase64"),
+      };
+    },
+    async wrap({ aadBase64, keyId, plaintextBase64 }) {
+      const response = await plugin.keystoreWrap({
+        aadBase64,
+        keyId,
+        plaintextBase64,
+      });
+      return {
+        algorithm: readRequiredString(response, "algorithm"),
+        ciphertextBase64: readRequiredString(response, "ciphertextBase64"),
+        ivBase64: readRequiredString(response, "ivBase64"),
+        keyId: readRequiredString(response, "keyId"),
+        provider: readRequiredString(response, "provider"),
+      };
+    },
+  };
+}
+
 /**
  * Capacitor {@link WrappingKeyKeystore} backed by iOS Keychain
  * (`SecItem*` + CryptoKit AES-256-GCM) or Android Keystore (`AndroidKeyStore`
  * hardware-backed non-extractable AES-256-GCM). Raw wrapping-key bytes never
- * enter the WebView.
+ * enter the WebView. Pre-existing `browser-indexeddb` raw-bytes manifests are
+ * unwrapped lazily on first open and transparently re-wrapped onto the OS
+ * keystore.
  */
 export function createCapacitorNativeKeystore(
   plugin: TearleadsEnginePlugin,
   provider: CapacitorNativeKeystoreProvider,
+  options?: CapacitorNativeKeystoreOptions,
 ): WrappingKeyKeystore {
-  return {
+  return createNativeBridgeWrappingKeyKeystore({
+    legacyKeystore: {
+      create: () =>
+        createIndexedDbWrappingKeyKeystore({
+          indexedDB: options?.legacyIndexedDB,
+          keyMaterialStorage: "raw-bytes",
+        }),
+      provider: LEGACY_BROWSER_INDEXED_DB_PROVIDER,
+    },
     provider,
+    transport: createCapacitorKeystoreTransport(plugin),
+  });
+}
 
-    async deleteWrappingKey(scope: LocalKeyringScope): Promise<void> {
-      const scopeHash = await computeScopeHash(scope);
-      await plugin.keystoreDelete({ scopeHash });
-    },
-
-    async getOrCreateWrappingKey(
-      scope: LocalKeyringScope,
-    ): Promise<WrappingKeyHandle> {
-      const scopeHash = await computeScopeHash(scope);
-      const response = await plugin.keystoreEnsure({ scopeHash });
-      const keyId = readRequiredString(response, "keyId");
-      const returnedProvider = readRequiredString(response, "provider");
-      if (returnedProvider !== provider) {
-        throw new Error(
-          `Unexpected Capacitor keystore provider: ${returnedProvider}`,
-        );
-      }
-      return { keyId, provider };
-    },
-
-    async unwrapSecret({
-      context,
-      envelope,
-    }: UnwrapLocalSecretInput): Promise<Uint8Array<ArrayBuffer>> {
-      if (envelope.format !== WRAPPED_LOCAL_SECRET_FORMAT) {
-        throw new Error("Wrapped local secret envelope format is unsupported.");
-      }
-      if (envelope.version !== 1) {
-        throw new Error(
-          "Wrapped local secret envelope version is unsupported.",
-        );
-      }
-      if (envelope.provider !== provider) {
-        throw new Error("Wrapped local secret provider is unsupported.");
-      }
-      if (envelope.algorithm !== AES_GCM_ALGORITHM) {
-        throw new Error("Wrapped local secret algorithm is unsupported.");
-      }
-      if (!envelope.iv) {
-        throw new Error("Wrapped local secret IV is required.");
-      }
-      const expectedContextJson = canonicalContextJson(context);
-      if (canonicalContextJson(envelope.context) !== expectedContextJson) {
-        throw new Error("Wrapped local secret context does not match.");
-      }
-      const response = await plugin.keystoreUnwrap({
-        aadBase64: bytesToBase64(UTF8_ENCODER.encode(expectedContextJson)),
-        ciphertextBase64: envelope.ciphertext,
-        ivBase64: envelope.iv,
-        keyId: envelope.keyId,
-      });
-      const plaintextBase64 = readBase64Field(response, "plaintextBase64");
-      return copyBytes(base64ToBytes(plaintextBase64));
-    },
-
-    async wrapSecret({
-      context,
-      handle,
-      plaintext,
-    }: WrapLocalSecretInput): Promise<WrappedLocalSecretEnvelope> {
-      if (handle.provider !== provider) {
-        throw new Error("Wrapping key handle provider is unsupported.");
-      }
-      const normalizedScope = normalizeLocalKeyringScope(context.scope);
-      const normalizedContext: LocalSecretContext = {
-        purpose: context.purpose,
-        scope: normalizedScope,
-      };
-      const aadJson = canonicalContextJson(normalizedContext);
-      const response = await plugin.keystoreWrap({
-        aadBase64: bytesToBase64(UTF8_ENCODER.encode(aadJson)),
-        keyId: handle.keyId,
-        plaintextBase64: bytesToBase64(plaintext),
-      });
-      const algorithm = readRequiredString(response, "algorithm");
-      const ciphertext = readRequiredString(response, "ciphertextBase64");
-      const iv = readRequiredString(response, "ivBase64");
-      const keyId = readRequiredString(response, "keyId");
-      const returnedProvider = readRequiredString(response, "provider");
-      if (returnedProvider !== provider || algorithm !== AES_GCM_ALGORITHM) {
-        throw new Error("Unexpected Capacitor keystore wrap response.");
-      }
-      return {
-        algorithm,
-        ciphertext,
-        context: normalizedContext,
-        format: WRAPPED_LOCAL_SECRET_FORMAT,
-        iv,
-        keyId,
-        provider,
-        version: 1,
-        wrappedAt: new Date().toISOString(),
-      };
-    },
-  };
+/**
+ * Resolves the local-keyring host options for Capacitor boot:
+ * - Native mobile with `nativeKeystore` capability: injects the iOS Keychain /
+ *   Android Keystore `WrappingKeyKeystore` (keeping PIN locking enabled and
+ *   transparently migrating any pre-existing `raw-bytes` manifests).
+ * - Legacy `"webview"`-pinned mobile installs (or native shells lacking the
+ *   `nativeKeystore` capability): keeps `"raw-bytes"` so iOS WKWebView never
+ *   hits `DataCloneError` on non-extractable `CryptoKey` writes and can still
+ *   read existing WebView-pinned keys.
+ * - Non-native browser dev shell: omits both to use standard non-extractable
+ *   `CryptoKey` IndexedDB wrapping.
+ */
+export function resolveCapacitorKeyringHostOptions(input: {
+  readonly isNativePlatform: boolean;
+  readonly platform: string;
+  readonly plugin: TearleadsEnginePlugin;
+  readonly useNativeKeystore: boolean;
+}): Pick<
+  AppHostConfigOptions,
+  "createWrappingKeyKeystore" | "localKeyringKeyMaterialStorage"
+> {
+  if (input.useNativeKeystore) {
+    const provider = resolveCapacitorKeystoreProvider(input.platform);
+    return {
+      createWrappingKeyKeystore: () =>
+        createCapacitorNativeKeystore(input.plugin, provider),
+    };
+  }
+  if (input.isNativePlatform) {
+    return {
+      localKeyringKeyMaterialStorage: "raw-bytes",
+    };
+  }
+  return {};
 }

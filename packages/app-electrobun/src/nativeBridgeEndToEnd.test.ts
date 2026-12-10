@@ -8,6 +8,7 @@ import {
   createLazyEncryptedBlobStore,
   createLocalKeyring,
   createMemoryLocalKeyringManifestStore,
+  createWebViewLocalKeyring,
 } from "@tearleads/client-sdk";
 import {
   isNativeLibraryAvailable,
@@ -36,6 +37,114 @@ import { createElectrobunNativeBridgeClient } from "./renderer/nativeBridgeClien
 const hasNativeLibrary = isNativeLibraryAvailable();
 const ENCODER = new TextEncoder();
 const DECODER = new TextDecoder();
+
+function createMinimalFakeIndexedDb(): {
+  readonly indexedDB: IDBFactory;
+  readonly recordCount: () => number;
+} {
+  const stores = new Map<string, Map<string, unknown>>();
+  const ensureStore = (name: string) => {
+    let map = stores.get(name);
+    if (!map) {
+      map = new Map<string, unknown>();
+      stores.set(name, map);
+    }
+    return map;
+  };
+  const makeReq = <T>(
+    run: () => T,
+    tx: {
+      onabort: ((e: Event) => void) | null;
+      oncomplete: ((e: Event) => void) | null;
+    },
+  ) => {
+    const req: {
+      error: unknown;
+      onerror: ((e: Event) => void) | null;
+      onsuccess: ((e: Event) => void) | null;
+      result: T | undefined;
+    } = {
+      error: null,
+      onerror: null,
+      onsuccess: null,
+      result: undefined,
+    };
+    queueMicrotask(() => {
+      try {
+        req.result = run();
+        req.onsuccess?.({} as Event);
+        tx.oncomplete?.({} as Event);
+      } catch (err) {
+        req.error = err;
+        req.onerror?.({} as Event);
+        tx.onabort?.({} as Event);
+      }
+    });
+    return req as unknown as IDBRequest<T>;
+  };
+  const indexedDB = {
+    open(_name: string) {
+      const db = {
+        close() {},
+        createObjectStore(storeName: string) {
+          ensureStore(storeName);
+          return {};
+        },
+        objectStoreNames: { contains: (s: string) => stores.has(s) },
+        transaction(storeName: string) {
+          const map = ensureStore(storeName);
+          const tx = {
+            abort() {},
+            error: null as Error | null,
+            onabort: null as ((e: Event) => void) | null,
+            oncomplete: null as ((e: Event) => void) | null,
+            onerror: null as ((e: Event) => void) | null,
+            objectStore: () => ({
+              add: (value: { readonly keyId?: unknown }) =>
+                makeReq(() => {
+                  const key = String(value.keyId);
+                  if (map.has(key)) {
+                    throw Object.assign(new Error("exists"), {
+                      name: "ConstraintError",
+                    });
+                  }
+                  map.set(key, value);
+                  return key;
+                }, tx),
+              delete: (key: string) =>
+                makeReq(() => {
+                  map.delete(key);
+                }, tx),
+              get: (key: string) => makeReq(() => map.get(key), tx),
+            }),
+          };
+          return tx;
+        },
+      };
+      const openReq: {
+        onerror: ((e: Event) => void) | null;
+        onsuccess: ((e: Event) => void) | null;
+        onupgradeneeded: ((e: Event) => void) | null;
+        result: typeof db;
+      } = {
+        onerror: null,
+        onsuccess: null,
+        onupgradeneeded: null,
+        result: db,
+      };
+      queueMicrotask(() => {
+        openReq.onupgradeneeded?.({} as Event);
+        openReq.onsuccess?.({} as Event);
+      });
+      return openReq as unknown as IDBOpenDBRequest;
+    },
+  } as unknown as IDBFactory;
+  return {
+    indexedDB,
+    recordCount: () =>
+      [...stores.values()].reduce((sum, map) => sum + map.size, 0),
+  };
+}
 
 describe.if(hasNativeLibrary)("Electrobun native bridge end-to-end", () => {
   let rootDir = "";
@@ -273,6 +382,41 @@ describe.if(hasNativeLibrary)("Electrobun native bridge end-to-end", () => {
     expect(reopened?.blobStoreKey).toEqual(session.blobStoreKey);
     session.dispose();
     reopened?.dispose();
+  });
+
+  test("migrates a pre-existing raw-bytes WebView manifest onto OS keychain and deletes the legacy IndexedDB key", async () => {
+    const legacyDb = createMinimalFakeIndexedDb();
+    const manifestStore = createMemoryLocalKeyringManifestStore();
+    const scope = { namespace: "tearleads.desktop-upgrade" };
+
+    // Pre-upgrade desktop install persisted raw-bytes in IndexedDB.
+    const legacyKeyring = createWebViewLocalKeyring({
+      indexedDB: legacyDb.indexedDB,
+      manifestStore,
+    });
+    const before = await legacyKeyring.getOrCreateSession(scope);
+    expect(before.manifest.rootKeyEnvelope.provider).toBe("browser-indexeddb");
+    expect(legacyDb.recordCount()).toBe(1);
+    legacyKeyring.close?.();
+
+    // Post-upgrade Electrobun unwraps the legacy manifest, re-wraps onto OS
+    // keychain via the native bridge, and removes the old raw-bytes key.
+    const upgraded = createLocalKeyring({
+      keystore: createElectrobunNativeKeystore(bridgeClient, {
+        legacyIndexedDB: legacyDb.indexedDB,
+      }),
+      manifestStore,
+    });
+    const migrated = await upgraded.loadSession(scope);
+    expect(migrated?.sqliteKey).toBe(before.sqliteKey);
+    expect(migrated?.blobStoreKey).toEqual(before.blobStoreKey);
+    expect(migrated?.manifest.rootKeyEnvelope.provider).toBe(
+      "electrobun-os-keychain",
+    );
+    expect(legacyDb.recordCount()).toBe(0);
+    before.dispose();
+    migrated?.dispose();
+    upgraded.close?.();
   });
 
   test("rejects unauthenticated requests at the bridge handler", async () => {

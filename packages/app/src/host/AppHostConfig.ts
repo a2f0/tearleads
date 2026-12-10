@@ -177,6 +177,10 @@ export interface AppHostConfigOptions {
    * `LocalKeyringLockProvider` uses the default browser IndexedDB/localStorage
    * manifest store. Supplying this (with or without
    * {@link createWrappingKeyKeystore}) keeps optional PIN locking enabled.
+   * Should return a fresh closeable handle (or a handle whose `close()` is an
+   * idempotent no-op), because `createLocalKeyring().close()` closes the
+   * manifest store it owns while `LocalKeyringLockProvider` leaves host-supplied
+   * probe stores open across React StrictMode remounts.
    */
   readonly createLocalKeyringManifestStore?:
     | CreateLocalKeyringManifestStoreFn
@@ -184,10 +188,12 @@ export interface AppHostConfigOptions {
   /**
    * Host-supplied wrapping-key keystore (for example OS Keychain / Credential
    * Manager in Electrobun or iOS Keychain / Android Keystore in Capacitor) so
-   * wrapping keys never enter WebView IndexedDB. `LocalKeyringLockProvider`
-   * composes `createPinCodeWrappingKeyKeystore` over this keystore, keeping
-   * optional PIN locking enabled. Ignored when {@link createLocalKeyring} is
-   * also supplied.
+   * wrapping keys never enter WebView IndexedDB. Must return a fresh closeable
+   * instance per call (`createLocalKeyring().close()` and PIN verification
+   * close the keystore they create). `LocalKeyringLockProvider` composes
+   * `createPinCodeWrappingKeyKeystore` over this keystore, keeping optional
+   * PIN locking enabled. Ignored when {@link createLocalKeyring} is also
+   * supplied.
    */
   readonly createWrappingKeyKeystore?: CreateWrappingKeyKeystoreFn | undefined;
   /**

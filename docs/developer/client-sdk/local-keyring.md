@@ -46,18 +46,27 @@ with an explicit manifest store.
 
 Native shells (Electrobun and Capacitor) inject a host-backed
 [`WrappingKeyKeystore`](../../../packages/client-sdk/src/client/localKeyring/types.ts)
+built with
+[`createNativeBridgeWrappingKeyKeystore`](../../../packages/client-sdk/src/client/localKeyring/nativeBridgeKeystore.ts)
 through `createWrappingKeyKeystore` in
 [`AppHostConfig`](../../../packages/app/src/host/AppHostConfig.ts) — using
 macOS Keychain, Windows Credential Manager, Linux D-Bus Secret Service, iOS
 Keychain, or Android Keystore — so raw wrapping-key bytes never enter WebView
 IndexedDB while `LocalKeyringLockProvider` keeps optional PIN locking enabled.
-Legacy WKWebView-only shells without a native keystore bridge can fall back to
+On upgrade from an earlier `"raw-bytes"` install, the native bridge keystore
+lazily unwraps pre-existing `"browser-indexeddb"` manifests (plain or
+PIN-locked), atomically re-wraps them onto the OS keystore, and deletes the
+superseded IndexedDB raw-bytes key; fresh installs never open the legacy
+IndexedDB wrapping-key store. On Linux, Electrobun pins its resolved keystore
+mode (`os-keychain` vs headless `browser-indexeddb`) across boots until a
+device reset. Legacy `"webview"`-pinned Capacitor installs (and WKWebView-only
+shells lacking a native keystore bridge) retain
 [`createWebViewLocalKeyring()`](../../../packages/client-sdk/src/client/localKeyring/browser.ts)
-or `localKeyringKeyMaterialStorage: "raw-bytes"`, which writes raw AES-256 bytes
-into IndexedDB to avoid WebKit's `CryptoKey` structured-clone path. Raw-byte
-storage is weaker at rest and does not interchange with `CryptoKey` or native
-OS keystore records. [Soft limits](../../limits-soft.md#keyring-and-indexeddb)
-lists WKWebView's other IndexedDB constraint.
+/ `localKeyringKeyMaterialStorage: "raw-bytes"` so WebKit never throws
+`DataCloneError` on non-extractable `CryptoKey` writes. Raw-byte storage is
+weaker at rest and does not interchange with `CryptoKey` or native OS keystore
+records. [Soft limits](../../limits-soft.md#keyring-and-indexeddb) lists
+WKWebView's other IndexedDB constraint.
 
 [`createPinCodeBrowserLocalKeyring({ pinCode })`](../../../packages/client-sdk/src/client/localKeyring/localKeyringPinCode.ts)
 enables opt-in PIN locking.

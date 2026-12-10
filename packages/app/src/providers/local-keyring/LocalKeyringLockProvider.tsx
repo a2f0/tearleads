@@ -80,9 +80,14 @@ function useLocalKeyringLockEnvironment(): LocalKeyringLockEnvironment {
   );
   useEffect(
     () => () => {
-      manifestStore?.close?.();
+      // Only close provider-owned browser IndexedDB manifest stores on unmount;
+      // host-supplied factories may return shared handles that must survive
+      // React StrictMode double-mounts.
+      if (!hostCreateLocalKeyringManifestStore) {
+        manifestStore?.close?.();
+      }
     },
-    [manifestStore],
+    [hostCreateLocalKeyringManifestStore, manifestStore],
   );
   const scopes = useMemo(
     () => appLocalKeyringScopes(localIdentityNamespace),

@@ -56,8 +56,18 @@ class LocalKeyringService implements LocalKeyring {
     this.sessionOperationsByScopeKey.delete(scopeKey);
     const currentSession = await currentOperation?.catch(() => null);
     currentSession?.dispose();
+    const existingManifest =
+      await this.options.manifestStore.loadManifest(scope);
     await this.options.manifestStore.deleteManifest(scope);
     await this.options.keystore.deleteWrappingKey(scope);
+    if (
+      existingManifest &&
+      this.options.keystore.needsRewrap?.(existingManifest.rootKeyEnvelope)
+    ) {
+      await this.options.keystore
+        .cleanupMigratedWrappingKey?.(scope, existingManifest.rootKeyEnvelope)
+        .catch(() => undefined);
+    }
   }
 
   async getOrCreateSession(
@@ -159,7 +169,40 @@ class LocalKeyringService implements LocalKeyring {
       envelope: manifest.rootKeyEnvelope,
     });
 
-    return createLocalKeyringSession({ manifest, rootKey });
+    let activeManifest = manifest;
+    if (this.options.keystore.needsRewrap?.(manifest.rootKeyEnvelope)) {
+      try {
+        activeManifest = await this.migrateManifest(manifest, rootKey);
+      } catch (error) {
+        rootKey.fill(0);
+        throw error;
+      }
+    }
+
+    return createLocalKeyringSession({ manifest: activeManifest, rootKey });
+  }
+
+  private async migrateManifest(
+    manifest: LocalKeyringManifest,
+    rootKey: Uint8Array<ArrayBuffer>,
+  ): Promise<LocalKeyringManifest> {
+    const handle = await this.options.keystore.getOrCreateWrappingKey(
+      manifest.scope,
+    );
+    const migratedManifest: LocalKeyringManifest = {
+      ...manifest,
+      rootKeyEnvelope: await this.options.keystore.wrapSecret({
+        context: localSecretContext(manifest.scope, "account-root"),
+        handle,
+        plaintext: rootKey,
+      }),
+      updatedAt: this.options.now().toISOString(),
+    };
+    await this.options.manifestStore.saveManifest(migratedManifest);
+    await this.options.keystore
+      .cleanupMigratedWrappingKey?.(manifest.scope, manifest.rootKeyEnvelope)
+      .catch(() => undefined);
+    return migratedManifest;
   }
 
   private assertOpen(): void {

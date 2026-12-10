@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -54,6 +54,7 @@ function createDeps(
     keychainBackend: createMemoryKeychain(),
     nativeLibraryFileName: () => "libtearleads_native.dylib",
     openNativeMemoryDatabase: makeMockDb,
+    platform: "darwin",
     resolveNativeLibraryPath: () => "/app/pkg/native/libtearleads_native.dylib",
     setNativeLibraryPath: () => {},
     ...overrides,
@@ -136,7 +137,7 @@ describe("createElectrobunNativeHost boot policy", () => {
     await brokenHost.close();
   });
 
-  test("disables nativeKeystore on headless Linux without Secret Service unless a prior keystore marker exists", async () => {
+  test("pins Linux keystore mode across boots and re-probes only after storage wipe", async () => {
     const unavailableKeychain: NativeKeychainBackend = {
       delete: () => false,
       get: () => {
@@ -144,45 +145,105 @@ describe("createElectrobunNativeHost boot policy", () => {
       },
       set: () => {},
     };
-    const headlessHost = createElectrobunNativeHost(
-      { ...BASE_OPTIONS, requireNativeStorage: true },
-      createDeps({ keychainBackend: unavailableKeychain, platform: "linux" }),
-    );
-    expect(headlessHost.bridgeConfig.nativeStorage).toBe(true);
-    expect(headlessHost.bridgeConfig.nativeKeystore).toBe(false);
-    await headlessHost.close();
+    const tempDir = await mkdtemp(join(tmpdir(), "tearleads-linux-mode-"));
+    try {
+      // Boot 1: headless Linux without Secret Service pins browser-indexeddb.
+      const headlessHost = createElectrobunNativeHost(
+        { ...BASE_OPTIONS, requireNativeStorage: true, userDataDir: tempDir },
+        createDeps({ keychainBackend: unavailableKeychain, platform: "linux" }),
+      );
+      expect(headlessHost.bridgeConfig.nativeStorage).toBe(true);
+      expect(headlessHost.bridgeConfig.nativeKeystore).toBe(false);
+      await headlessHost.close();
+
+      // Boot 2: even if Secret Service becomes available later, the pinned
+      // browser-indexeddb mode is honored so existing IndexedDB keys remain
+      // readable instead of silently switching stores.
+      const laterAvailableHost = createElectrobunNativeHost(
+        { ...BASE_OPTIONS, requireNativeStorage: true, userDataDir: tempDir },
+        createDeps({
+          keychainBackend: createMemoryKeychain(),
+          platform: "linux",
+        }),
+      );
+      expect(laterAvailableHost.bridgeConfig.nativeKeystore).toBe(false);
+
+      // Device reset wipes the pinned mode marker so Boot 3 re-probes cleanly.
+      const wipeRes = await laterAvailableHost.handleRequest(
+        new Request(
+          `http://127.0.0.1:3002${ELECTROBUN_NATIVE_STORAGE_WIPE_PATH}`,
+          {
+            headers: {
+              host: "127.0.0.1:3002",
+              origin: "http://127.0.0.1:3002",
+              [ELECTROBUN_NATIVE_BRIDGE_TOKEN_HEADER]:
+                laterAvailableHost.bridgeConfig.token,
+            },
+            method: "POST",
+          },
+        ),
+      );
+      expect(wipeRes?.status).toBe(204);
+      await laterAvailableHost.close();
+
+      const freshAfterWipe = createElectrobunNativeHost(
+        { ...BASE_OPTIONS, requireNativeStorage: true, userDataDir: tempDir },
+        createDeps({
+          keychainBackend: createMemoryKeychain(),
+          platform: "linux",
+        }),
+      );
+      expect(freshAfterWipe.bridgeConfig.nativeKeystore).toBe(true);
+      await freshAfterWipe.close();
+    } finally {
+      await rm(tempDir, { force: true, recursive: true });
+    }
 
     // Once a vault created OS-keychain keys, a subsequent unavailable daemon
     // stays fail-closed on nativeKeystore=true instead of switching stores.
-    const markerPath = join(
-      BASE_OPTIONS.userDataDir,
-      "native-keystore-keys.json",
+    const existingDir = await mkdtemp(
+      join(tmpdir(), "tearleads-linux-marker-"),
     );
-    const existingMarkerHost = createElectrobunNativeHost(
-      { ...BASE_OPTIONS, requireNativeStorage: true },
-      createDeps({
-        existingPaths: new Set([markerPath]),
-        keychainBackend: unavailableKeychain,
-        platform: "linux",
-      }),
-    );
-    expect(existingMarkerHost.bridgeConfig.nativeKeystore).toBe(true);
-    await existingMarkerHost.close();
+    try {
+      const markerPath = join(existingDir, "native-keystore-keys.json");
+      await writeFile(markerPath, JSON.stringify({ keyIds: [], version: 1 }));
+      const existingMarkerHost = createElectrobunNativeHost(
+        {
+          ...BASE_OPTIONS,
+          requireNativeStorage: true,
+          userDataDir: existingDir,
+        },
+        createDeps({
+          existingPaths: new Set([markerPath]),
+          keychainBackend: unavailableKeychain,
+          platform: "linux",
+        }),
+      );
+      expect(existingMarkerHost.bridgeConfig.nativeKeystore).toBe(true);
+      await existingMarkerHost.close();
+    } finally {
+      await rm(existingDir, { force: true, recursive: true });
+    }
 
     // A locked Linux keyring stays fail-closed on nativeKeystore=true.
-    const lockedKeychain: NativeKeychainBackend = {
-      delete: () => false,
-      get: () => {
-        throw new NativeKeychainError("locked", "Keyring is locked");
-      },
-      set: () => {},
-    };
-    const lockedHost = createElectrobunNativeHost(
-      { ...BASE_OPTIONS, requireNativeStorage: true },
-      createDeps({ keychainBackend: lockedKeychain, platform: "linux" }),
-    );
-    expect(lockedHost.bridgeConfig.nativeKeystore).toBe(true);
-    await lockedHost.close();
+    const lockedDir = await mkdtemp(join(tmpdir(), "tearleads-linux-locked-"));
+    try {
+      const lockedKeychain: NativeKeychainBackend = {
+        delete: () => false,
+        get: () => {
+          throw new NativeKeychainError("locked", "Keyring is locked");
+        },
+        set: () => {},
+      };
+      const lockedHost = createElectrobunNativeHost(
+        { ...BASE_OPTIONS, requireNativeStorage: true, userDataDir: lockedDir },
+        createDeps({ keychainBackend: lockedKeychain, platform: "linux" }),
+      );
+      expect(lockedHost.bridgeConfig.nativeKeystore).toBe(true);
+      await lockedHost.close();
+    } finally {
+      await rm(lockedDir, { force: true, recursive: true });
+    }
   });
 
   test("resolves workspace native library via packageDir when packaged path is absent", async () => {

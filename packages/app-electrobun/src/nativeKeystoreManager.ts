@@ -1,6 +1,5 @@
 import { randomBytes as nodeRandomBytes } from "node:crypto";
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
-import { dirname } from "node:path";
+import { rm } from "node:fs/promises";
 import {
   createNativeKeychainBackend,
   type NativeKeychainBackend,
@@ -8,10 +7,15 @@ import {
   nativeAes256GcmOpen,
   nativeAes256GcmSeal,
 } from "@tearleads/core/native";
+import {
+  ELECTROBUN_KEYSTORE_STATE_FILE,
+  readKeystoreStateFile,
+  writeKeystoreStateFile,
+} from "./nativeKeystoreStateFile";
 
+export { ELECTROBUN_KEYSTORE_STATE_FILE };
 export const ELECTROBUN_KEYSTORE_PROVIDER = "electrobun-os-keychain";
 export const ELECTROBUN_KEYSTORE_ALGORITHM = "aes-256-gcm";
-export const ELECTROBUN_KEYSTORE_STATE_FILE = "native-keystore-keys.json";
 
 const KEY_BYTES = 32;
 const IV_BYTES = 12;
@@ -435,36 +439,21 @@ export class NativeKeystoreManager {
     if (this.stateLoaded) {
       return;
     }
-    this.stateLoaded = true;
     try {
-      const text = await readFile(this.stateFilePath, "utf8");
-      const parsed: unknown = JSON.parse(text);
-      if (typeof parsed !== "object" || parsed === null) {
-        return;
-      }
-      const keyIds = Reflect.get(parsed, "keyIds");
-      if (!Array.isArray(keyIds)) {
-        return;
-      }
-      for (const entry of keyIds) {
-        if (typeof entry === "string" && KEY_ID_PATTERN.test(entry)) {
-          this.knownKeyIds.add(entry);
-        }
-      }
-    } catch {
-      // Missing or unreadable marker file starts with an empty set.
+      const loaded = await readKeystoreStateFile(this.stateFilePath);
+      this.knownKeyIds = loaded;
+      this.stateLoaded = true;
+    } catch (error) {
+      throw new NativeKeystoreError(
+        "io",
+        error instanceof Error ? error.message : String(error),
+        500,
+      );
     }
   }
 
   private async persistStateLocked(): Promise<void> {
-    await mkdir(dirname(this.stateFilePath), { recursive: true });
-    const tempPath = `${this.stateFilePath}.tmp.${process.pid}.${Date.now()}`;
-    const payload = JSON.stringify({
-      keyIds: [...this.knownKeyIds].sort(),
-      version: 1,
-    });
-    await writeFile(tempPath, payload, { mode: 0o600 });
-    await rename(tempPath, this.stateFilePath);
+    await writeKeystoreStateFile(this.stateFilePath, this.knownKeyIds);
   }
 
   private async recordKeyId(keyId: string): Promise<void> {

@@ -25,10 +25,7 @@ import { createCapacitorFileViewer } from "./files/capacitorFileViewer";
 import { clearNativeAppCache } from "./files/clearNativeAppCache";
 import { createCapacitorNativeBlobStore } from "./native/capacitorNativeBlobStore";
 import { createCapacitorNativeEngineClient } from "./native/capacitorNativeEngineClient";
-import {
-  createCapacitorNativeKeystore,
-  resolveCapacitorKeystoreProvider,
-} from "./native/capacitorNativeKeystore";
+import { resolveCapacitorKeyringHostOptions } from "./native/capacitorNativeKeystore";
 import { createCapacitorNativeSQLiteRuntime } from "./native/capacitorNativeSqliteRuntime";
 import { renderStorageBootError } from "./native/capacitorStorageBoot";
 import { resolveCapacitorBootStorage } from "./native/storageBootRecoveryState";
@@ -91,7 +88,7 @@ if (!storageBoot.ok) {
     rootElem: elem,
   });
 } else {
-  const { useNativeEngine, useNativeStorage } = storageBoot;
+  const { useNativeEngine, useNativeKeystore, useNativeStorage } = storageBoot;
   const hostConfig = createAppHostConfig({
     apiBaseUrl,
     diagnostics,
@@ -121,19 +118,17 @@ if (!storageBoot.ok) {
     createEngineClient: useNativeEngine
       ? (options) => createCapacitorNativeEngineClient(TearleadsEngine, options)
       : undefined,
-    // On native mobile storage (iOS Keychain / Android Keystore via
-    // TearleadsEngine), inject a host-backed WrappingKeyKeystore so raw
-    // wrapping-key bytes never enter WebView IndexedDB while keeping PIN
-    // locking enabled via LocalKeyringLockProvider. Browser dev shells leave
-    // this unset to use standard non-extractable CryptoKey IndexedDB; legacy
-    // `"webview"` pinned installs no longer persist extractable raw bytes.
-    createWrappingKeyKeystore: useNativeStorage
-      ? () =>
-          createCapacitorNativeKeystore(
-            TearleadsEngine,
-            resolveCapacitorKeystoreProvider(Capacitor.getPlatform()),
-          )
-      : undefined,
+    // Native mobile storage with TearleadsEngine keystore support uses iOS
+    // Keychain / Android Keystore (keeping PIN locking enabled and migrating
+    // pre-existing raw-bytes manifests). Legacy `"webview"`-pinned installs
+    // retain raw-bytes compatibility until reset; browser dev shells use
+    // standard non-extractable CryptoKey IndexedDB.
+    ...resolveCapacitorKeyringHostOptions({
+      isNativePlatform: Capacitor.isNativePlatform(),
+      platform: Capacitor.getPlatform(),
+      plugin: TearleadsEngine,
+      useNativeKeystore,
+    }),
     // Neither native WebView implements window.print(), so a print action would
     // silently do nothing; the share sheet a download opens offers Print.
     disablePrinting: Capacitor.isNativePlatform(),

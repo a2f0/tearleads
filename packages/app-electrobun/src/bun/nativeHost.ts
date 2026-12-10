@@ -1,4 +1,5 @@
 import { existsSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import {
   createNativeKeychainBackend,
@@ -23,9 +24,15 @@ import {
   type NativeKeystoreAead,
   NativeKeystoreManager,
 } from "../nativeKeystoreManager";
+import {
+  ELECTROBUN_KEYSTORE_MODE_FILE,
+  readPinnedKeystoreModeSync,
+  writePinnedKeystoreModeSync,
+} from "../nativeKeystoreStateFile";
 import { NativeSqliteManager } from "../nativeSqliteManager";
 
-const DEFAULT_KEYCHAIN_SERVICE = "com.tearleads.app.dev.local-keyring";
+export const DEFAULT_ELECTROBUN_KEYCHAIN_SERVICE =
+  "com.tearleads.app.dev.local-keyring";
 const KEYCHAIN_PROBE_ACCOUNT = "__tearleads_keystore_probe__";
 
 export interface ElectrobunNativeHost {
@@ -96,6 +103,7 @@ function verifyNativeSqliteLoads(deps: CoreNativeHostDeps): void {
 function resolveNativeKeystoreEnabled(input: {
   readonly hasExistingKeystoreMarker: boolean;
   readonly keychain: NativeKeychainBackend;
+  readonly modeFilePath: string;
   readonly nativeStorage: boolean;
   readonly platform: NodeJS.Platform;
   readonly service: string;
@@ -109,23 +117,29 @@ function resolveNativeKeystoreEnabled(input: {
   if (input.platform !== "linux") {
     return true;
   }
+  const pinnedMode = readPinnedKeystoreModeSync(input.modeFilePath);
+  if (pinnedMode !== null) {
+    return pinnedMode === "os-keychain";
+  }
+  if (input.hasExistingKeystoreMarker) {
+    writePinnedKeystoreModeSync(input.modeFilePath, "os-keychain");
+    return true;
+  }
   try {
     input.keychain.get(input.service, KEYCHAIN_PROBE_ACCOUNT);
+    writePinnedKeystoreModeSync(input.modeFilePath, "os-keychain");
     return true;
   } catch (error) {
-    if (
-      error instanceof NativeKeychainError &&
-      error.kind === "unavailable" &&
-      !input.hasExistingKeystoreMarker
-    ) {
+    if (error instanceof NativeKeychainError && error.kind === "unavailable") {
       console.warn(
-        "electrobun: Linux D-Bus Secret Service is unavailable; using Chromium IndexedDB CryptoKey wrapping",
+        "electrobun: Linux D-Bus Secret Service is unavailable; pinning Chromium IndexedDB CryptoKey wrapping",
         error.message,
       );
+      writePinnedKeystoreModeSync(input.modeFilePath, "browser-indexeddb");
       return false;
     }
-    // Locked keyrings or vaults previously initialized with OS keychain must
-    // stay on nativeKeystore=true so they fail closed instead of switching stores.
+    // Locked keyrings must stay on nativeKeystore=true so they fail closed
+    // instead of switching stores.
     return true;
   }
 }
@@ -136,6 +150,7 @@ function createNativeStorageManagers(
   paths: {
     readonly blobsDir: string;
     readonly engineDir: string;
+    readonly keystoreModeFile: string;
     readonly keystoreStateFile: string;
     readonly sqliteDir: string;
   },
@@ -168,13 +183,17 @@ function createNativeStorageManagers(
     : null;
   const blobManager = new NativeBlobManager(paths.blobsDir);
   let engineManager: NativeEngineManager | null = null;
+  const wipeKeystoreArtifacts = async () => {
+    await keystoreManager?.wipeAll();
+    await rm(paths.keystoreModeFile, { force: true });
+  };
   const sqliteManager = new NativeSqliteManager({
     hasSiblingOpenPersistent: () =>
       engineManager?.hasOpenPersistentConnection() ?? false,
     onWipeBlobs: async () => {
       await engineManager?.wipeOwnStorage();
       await blobManager.wipeAll();
-      await keystoreManager?.wipeAll();
+      await wipeKeystoreArtifacts();
     },
     sqliteDir: paths.sqliteDir,
   });
@@ -184,7 +203,7 @@ function createNativeStorageManagers(
     onWipeSiblingStorage: async () => {
       await sqliteManager.wipeOwnStorage();
       await blobManager.wipeAll();
-      await keystoreManager?.wipeAll();
+      await wipeKeystoreArtifacts();
     },
   });
   return { blobManager, engineManager, keystoreManager, sqliteManager };
@@ -224,18 +243,10 @@ function resolveNativeStorageEnabled(input: {
  * already exist on disk, any native load failure aborts startup instead of
  * silently opening a separate OPFS copy.
  */
-export function createElectrobunNativeHost(
-  options: {
-    readonly allowedHost: string;
-    readonly allowedOrigin: string;
-    readonly keychainService?: string | undefined;
-    readonly packageDir: string | undefined;
-    readonly requireNativeStorage: boolean;
-    readonly userDataDir: string;
-  },
-  overrides: ElectrobunNativeHostDeps = {},
-): ElectrobunNativeHost {
-  const coreDeps: CoreNativeHostDeps = {
+function resolveCoreDeps(
+  overrides: ElectrobunNativeHostDeps,
+): CoreNativeHostDeps {
+  return {
     existsSync: overrides.existsSync ?? existsSync,
     isNativeLibraryAvailable:
       overrides.isNativeLibraryAvailable ?? isNativeLibraryAvailable,
@@ -248,34 +259,67 @@ export function createElectrobunNativeHost(
     setNativeLibraryPath:
       overrides.setNativeLibraryPath ?? setNativeLibraryPath,
   };
+}
+
+function resolveNativeHostPaths(
+  userDataDir: string,
+  checkExists: typeof existsSync,
+) {
+  const engineDir = join(userDataDir, "native-engine");
+  const sqliteDir = join(userDataDir, "native-sqlite");
+  const blobsDir = join(userDataDir, "native-blobs");
+  const keystoreStateFile = join(userDataDir, ELECTROBUN_KEYSTORE_STATE_FILE);
+  const keystoreModeFile = join(userDataDir, ELECTROBUN_KEYSTORE_MODE_FILE);
+  const hasExistingKeystoreMarker = checkExists(keystoreStateFile);
+  const hasExistingNativeStore =
+    checkExists(engineDir) ||
+    checkExists(sqliteDir) ||
+    checkExists(blobsDir) ||
+    hasExistingKeystoreMarker ||
+    checkExists(keystoreModeFile);
+  return {
+    blobsDir,
+    engineDir,
+    hasExistingKeystoreMarker,
+    hasExistingNativeStore,
+    keystoreModeFile,
+    keystoreStateFile,
+    sqliteDir,
+  };
+}
+
+export function createElectrobunNativeHost(
+  options: {
+    readonly allowedHost: string;
+    readonly allowedOrigin: string;
+    readonly keychainService?: string | undefined;
+    readonly packageDir: string | undefined;
+    readonly requireNativeStorage: boolean;
+    readonly userDataDir: string;
+  },
+  overrides: ElectrobunNativeHostDeps = {},
+): ElectrobunNativeHost {
+  const coreDeps = resolveCoreDeps(overrides);
   const platform = overrides.platform ?? process.platform;
   const keychain = overrides.keychainBackend ?? createNativeKeychainBackend();
-  const keychainService = options.keychainService ?? DEFAULT_KEYCHAIN_SERVICE;
+  const keychainService =
+    options.keychainService ?? DEFAULT_ELECTROBUN_KEYCHAIN_SERVICE;
 
   configureNativeLibraryPath(options.packageDir, coreDeps);
 
-  const engineDir = join(options.userDataDir, "native-engine");
-  const sqliteDir = join(options.userDataDir, "native-sqlite");
-  const blobsDir = join(options.userDataDir, "native-blobs");
-  const keystoreStateFile = join(
+  const paths = resolveNativeHostPaths(
     options.userDataDir,
-    ELECTROBUN_KEYSTORE_STATE_FILE,
+    coreDeps.existsSync,
   );
-  const hasExistingKeystoreMarker = coreDeps.existsSync(keystoreStateFile);
-  const hasExistingNativeStore =
-    coreDeps.existsSync(engineDir) ||
-    coreDeps.existsSync(sqliteDir) ||
-    coreDeps.existsSync(blobsDir) ||
-    hasExistingKeystoreMarker;
-
   const nativeStorage = resolveNativeStorageEnabled({
     deps: coreDeps,
-    hasExistingNativeStore,
+    hasExistingNativeStore: paths.hasExistingNativeStore,
     requireNativeStorage: options.requireNativeStorage,
   });
   const nativeKeystore = resolveNativeKeystoreEnabled({
-    hasExistingKeystoreMarker,
+    hasExistingKeystoreMarker: paths.hasExistingKeystoreMarker,
     keychain,
+    modeFilePath: paths.keystoreModeFile,
     nativeStorage,
     platform,
     service: keychainService,
@@ -283,12 +327,11 @@ export function createElectrobunNativeHost(
 
   const token = createNativeBridgeToken();
   const { blobManager, engineManager, keystoreManager, sqliteManager } =
-    createNativeStorageManagers(
-      nativeStorage,
-      nativeKeystore,
-      { blobsDir, engineDir, keystoreStateFile, sqliteDir },
-      { aead: overrides.keychainAead, keychain, service: keychainService },
-    );
+    createNativeStorageManagers(nativeStorage, nativeKeystore, paths, {
+      aead: overrides.keychainAead,
+      keychain,
+      service: keychainService,
+    });
 
   const bridgeConfig: ElectrobunNativeBridgeConfig = {
     nativeKeystore,
@@ -308,6 +351,7 @@ export function createElectrobunNativeHost(
     blobManager,
     engineManager,
     keystoreManager,
+    onStorageWipe: () => rm(paths.keystoreModeFile, { force: true }),
     sqliteManager,
   });
 

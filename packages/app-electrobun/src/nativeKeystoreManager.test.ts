@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { createCipheriv, createDecipheriv } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -309,5 +309,19 @@ describe("NativeKeystoreManager and Electrobun renderer keystore", () => {
       ),
     );
     expect(unauthed?.status).toBe(403);
+  });
+
+  test("fails closed when the keystore state marker file is corrupt instead of overwriting it", async () => {
+    const stateFilePath = join(rootDir, ELECTROBUN_KEYSTORE_STATE_FILE);
+    await writeFile(stateFilePath, "{corrupt json", "utf8");
+    const manager = new NativeKeystoreManager({
+      aead: NODE_AEAD,
+      keychain: stubKeychain.backend,
+      service: "com.tearleads.app.test.local-keyring",
+      stateFilePath,
+    });
+    await expect(manager.ensure("c".repeat(64))).rejects.toThrow(/corrupt/u);
+    await expect(manager.wipeAll()).rejects.toThrow(/corrupt/u);
+    expect(await readFile(stateFilePath, "utf8")).toBe("{corrupt json");
   });
 });

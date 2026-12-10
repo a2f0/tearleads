@@ -51,6 +51,7 @@ export interface NativeBridgeHandlerDependencies {
   readonly blobManager: NativeBlobManager | null;
   readonly engineManager?: NativeEngineManager | null | undefined;
   readonly keystoreManager?: NativeKeystoreManager | null | undefined;
+  readonly onStorageWipe?: (() => Promise<void>) | undefined;
   readonly sqliteManager: NativeSqliteManager | null;
 }
 
@@ -278,23 +279,18 @@ async function handleEngineRequest(
 }
 
 async function handleStorageWipe(
-  engineManager: NativeEngineManager | null,
-  sqliteManager: NativeSqliteManager | null,
-  blobManager: NativeBlobManager | null,
-  keystoreManager: NativeKeystoreManager | null,
+  deps: NativeBridgeHandlerDependencies,
 ): Promise<Response> {
+  const { blobManager, engineManager, keystoreManager, sqliteManager } = deps;
   if (!engineManager && !sqliteManager && !blobManager && !keystoreManager) {
     return textNoStore("Native storage backend is unavailable.", 503);
   }
   try {
-    if (engineManager) {
-      await engineManager.wipeOwnStorage();
-    }
-    if (sqliteManager) {
-      await sqliteManager.wipeOwnStorage();
-    }
+    await engineManager?.wipeOwnStorage();
+    await sqliteManager?.wipeOwnStorage();
     await blobManager?.wipeAll();
     await keystoreManager?.wipeAll();
+    await deps.onStorageWipe?.();
     return emptyNoStore(204);
   } catch (error) {
     return textNoStore(errorMessage(error), 500);
@@ -470,12 +466,7 @@ function dispatchNativeBridgeRoute(
     );
   }
   if (pathname === ELECTROBUN_NATIVE_STORAGE_WIPE_PATH) {
-    return handleStorageWipe(
-      deps.engineManager ?? null,
-      deps.sqliteManager,
-      deps.blobManager,
-      deps.keystoreManager ?? null,
-    );
+    return handleStorageWipe(deps);
   }
   return handleBlobRequest(pathname, req, deps.blobManager);
 }

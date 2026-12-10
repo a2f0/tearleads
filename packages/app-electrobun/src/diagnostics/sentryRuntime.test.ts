@@ -21,12 +21,11 @@ const configured = {
 // listeners, so counting its construction proves whether a build is inert.
 const mocks: Record<string, string> = {
   "@tearleads/client-sdk": `export function createEngineClient() { return {}; }
+    export function createIndexedDbWrappingKeyKeystore() { return {}; }
+    export function createNativeBridgeWrappingKeyKeystore() { return {}; }
     export function createRemoteEngineTransport() { return {}; }
     export function createWorkerEngineTransport() { return {}; }
-    export async function deriveRemoteEngineBlobKey() { return new Uint8Array(32); }
-    export function localKeyringScopeKey(scope) { return JSON.stringify([scope.namespace, scope.accountId ?? null, scope.signingFingerprint ?? null]); }
-    export function normalizeLocalKeyringScope(scope) { return { accountId: scope.accountId ?? null, namespace: scope.namespace, signingFingerprint: scope.signingFingerprint ?? null }; }
-    export const WRAPPED_LOCAL_SECRET_FORMAT = "tearleads.wrapped-local-secret";`,
+    export async function deriveRemoteEngineBlobKey() { return new Uint8Array(32); }`,
   "@tearleads/client-sdk/sqlite": `export const PERSISTENT_STORAGE_POLICY = "persistent";
     export function createBrowserRustEngineCoordinator() { return {}; }
     export function createSQLiteRuntime() { return {}; }`,

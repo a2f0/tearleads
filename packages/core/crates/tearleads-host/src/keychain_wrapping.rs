@@ -18,7 +18,11 @@ use zeroize::Zeroizing;
 use crate::error::HostError;
 use crate::keychain::KeychainBackend;
 
-/// Default provider label emitted by [`KeychainWrappingKeyPort`].
+/// Default provider label emitted by [`KeychainWrappingKeyPort::new`] for
+/// headless/CLI Rust hosts. Desktop and mobile shells supply their own
+/// platform label via [`KeychainWrappingKeyPort::with_provider`]
+/// (`electrobun-os-keychain`, `ios-keychain`, or `android-keystore`) when
+/// targeting manifests created by those shells.
 pub const NATIVE_KEYCHAIN_PROVIDER: &str = "native-os-keychain";
 
 /// [`WrappingKeyPort`] storing 32-byte AES-256-GCM wrapping keys in a

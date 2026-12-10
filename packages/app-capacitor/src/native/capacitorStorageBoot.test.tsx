@@ -40,7 +40,12 @@ test("resolveCapacitorBootStorage skips native and IndexedDB probes for web and 
         throw new Error("should not run on web");
       },
     }),
-  ).toEqual({ ok: true, useNativeEngine: false, useNativeStorage: false });
+  ).toEqual({
+    ok: true,
+    useNativeEngine: false,
+    useNativeKeystore: false,
+    useNativeStorage: false,
+  });
 
   // Existing webview-pinned device succeeds even if native probe and IndexedDB fail.
   const webviewPinned = createMemoryPinStore({
@@ -57,7 +62,12 @@ test("resolveCapacitorBootStorage skips native and IndexedDB probes for web and 
         throw new Error("JNI load error");
       },
     }),
-  ).toEqual({ ok: true, useNativeEngine: false, useNativeStorage: false });
+  ).toEqual({
+    ok: true,
+    useNativeEngine: false,
+    useNativeKeystore: false,
+    useNativeStorage: false,
+  });
 
   const captured: Array<{
     readonly context: DiagnosticErrorContext;
@@ -188,17 +198,20 @@ test("boot failure -> executeStorageBootReset -> reboot wipes IndexedDB, OPFS, n
       hasNativeData,
       nativeBlobs: true,
       nativeEngine: true,
+      nativeKeystore: true,
       nativeSqlite: true,
     }),
   });
   expect(nextBoot).toEqual({
     ok: true,
     useNativeEngine: true,
+    useNativeKeystore: true,
     useNativeStorage: true,
   });
   expect(map.get(CAPACITOR_STORAGE_BACKEND_KEY)).toBe("native");
 
-  // Older native shell without nativeEngine keeps nativeStorage on while leaving useNativeEngine off.
+  // Older native shell without nativeEngine or nativeKeystore keeps
+  // nativeStorage on while leaving useNativeEngine and useNativeKeystore off.
   const sqliteOnlyBoot = await resolveCapacitorBootStorage({
     isNativePlatform: true,
     pinStore: store,
@@ -206,12 +219,14 @@ test("boot failure -> executeStorageBootReset -> reboot wipes IndexedDB, OPFS, n
       hasNativeData: true,
       nativeBlobs: true,
       nativeEngine: false,
+      nativeKeystore: false,
       nativeSqlite: true,
     }),
   });
   expect(sqliteOnlyBoot).toEqual({
     ok: true,
     useNativeEngine: false,
+    useNativeKeystore: false,
     useNativeStorage: true,
   });
 });

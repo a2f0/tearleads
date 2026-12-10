@@ -1,13 +1,7 @@
 import {
-  type LocalKeyringScope,
-  type LocalSecretContext,
-  localKeyringScopeKey,
-  normalizeLocalKeyringScope,
-  type UnwrapLocalSecretInput,
-  WRAPPED_LOCAL_SECRET_FORMAT,
-  type WrapLocalSecretInput,
-  type WrappedLocalSecretEnvelope,
-  type WrappingKeyHandle,
+  createIndexedDbWrappingKeyKeystore,
+  createNativeBridgeWrappingKeyKeystore,
+  type NativeBridgeKeystoreTransport,
   type WrappingKeyKeystore,
 } from "@tearleads/client-sdk";
 import {
@@ -19,193 +13,120 @@ import {
 import type { ElectrobunNativeBridgeClient } from "./nativeBridgeClient";
 
 const ELECTROBUN_OS_KEYCHAIN_PROVIDER = "electrobun-os-keychain";
-const AES_GCM_ALGORITHM = "aes-256-gcm";
-const UTF8_ENCODER = new TextEncoder();
+const LEGACY_BROWSER_INDEXED_DB_PROVIDER = "browser-indexeddb";
 
-function encodeBase64(bytes: Uint8Array): string {
-  let binary = "";
-  for (const byte of bytes) {
-    binary += String.fromCharCode(byte);
-  }
-  return btoa(binary);
+export interface ElectrobunNativeKeystoreOptions {
+  /** Override IndexedDB factory used only during lazy legacy manifest migration. */
+  readonly legacyIndexedDB?: IDBFactory | undefined;
 }
 
-function decodeBase64(encoded: string): Uint8Array<ArrayBuffer> {
-  const binary = atob(encoded);
-  const out = new Uint8Array(binary.length);
-  for (let index = 0; index < binary.length; index += 1) {
-    out[index] = binary.charCodeAt(index);
+function readRequiredString(
+  payload: unknown,
+  field: string,
+  operation: string,
+): string {
+  if (typeof payload !== "object" || payload === null) {
+    throw new Error(`Invalid Electrobun keystore ${operation} response.`);
   }
-  return out;
-}
-
-function canonicalContextJson(context: LocalSecretContext): string {
-  if (context.purpose.trim().length === 0) {
-    throw new Error("Local key purpose must be a non-empty string.");
-  }
-  return JSON.stringify({
-    purpose: context.purpose,
-    scope: normalizeLocalKeyringScope(context.scope),
-  });
-}
-
-async function computeScopeHash(scope: LocalKeyringScope): Promise<string> {
-  const normalized = normalizeLocalKeyringScope(scope);
-  const material = UTF8_ENCODER.encode(
-    `tearleads.local-wrapping-key.v1.${localKeyringScopeKey(normalized)}`,
-  );
-  const digest = new Uint8Array(
-    await crypto.subtle.digest("SHA-256", material),
-  );
-  let hex = "";
-  for (const byte of digest) {
-    hex += byte.toString(16).padStart(2, "0");
-  }
-  return hex;
-}
-
-function readRequiredString(value: unknown, field: string): string {
-  if (typeof value !== "object" || value === null) {
-    throw new Error(`Malformed native keystore response (missing ${field}).`);
-  }
-  const raw = Reflect.get(value, field);
-  if (typeof raw !== "string" || raw.length === 0) {
-    throw new Error(`Malformed native keystore response (${field}).`);
-  }
-  return raw;
-}
-
-function readOptionalBase64Field(value: unknown, field: string): string {
-  if (typeof value !== "object" || value === null) {
-    throw new Error(`Malformed native keystore response (missing ${field}).`);
-  }
-  const raw = Reflect.get(value, field);
-  if (typeof raw !== "string") {
-    throw new Error(`Malformed native keystore response (${field}).`);
-  }
-  return raw;
-}
-
-async function ensureElectrobunWrappingKey(
-  bridgeClient: ElectrobunNativeBridgeClient,
-  scope: LocalKeyringScope,
-): Promise<WrappingKeyHandle> {
-  const scopeHash = await computeScopeHash(scope);
-  const response = await bridgeClient.postJson(
-    ELECTROBUN_NATIVE_KEYSTORE_ENSURE_PATH,
-    { scopeHash },
-  );
-  const keyId = readRequiredString(response, "keyId");
-  const provider = readRequiredString(response, "provider");
-  if (provider !== ELECTROBUN_OS_KEYCHAIN_PROVIDER) {
+  const value = Reflect.get(payload, field);
+  if (typeof value !== "string" || value.length === 0) {
     throw new Error(
-      `Unexpected Electrobun native keystore provider: ${provider}`,
+      `Invalid Electrobun keystore ${operation} response: missing ${field}.`,
     );
   }
-  return { keyId, provider };
+  return value;
 }
 
-async function unwrapElectrobunSecret(
-  bridgeClient: ElectrobunNativeBridgeClient,
-  { context, envelope }: UnwrapLocalSecretInput,
-): Promise<Uint8Array<ArrayBuffer>> {
-  if (envelope.format !== WRAPPED_LOCAL_SECRET_FORMAT) {
-    throw new Error("Wrapped local secret envelope format is unsupported.");
+function readBase64String(
+  payload: unknown,
+  field: string,
+  operation: string,
+): string {
+  if (typeof payload !== "object" || payload === null) {
+    throw new Error(`Invalid Electrobun keystore ${operation} response.`);
   }
-  if (envelope.version !== 1) {
-    throw new Error("Wrapped local secret envelope version is unsupported.");
+  const value = Reflect.get(payload, field);
+  if (typeof value !== "string") {
+    throw new Error(
+      `Invalid Electrobun keystore ${operation} response: missing ${field}.`,
+    );
   }
-  if (envelope.provider !== ELECTROBUN_OS_KEYCHAIN_PROVIDER) {
-    throw new Error("Wrapped local secret provider is unsupported.");
-  }
-  if (envelope.algorithm !== AES_GCM_ALGORITHM) {
-    throw new Error("Wrapped local secret algorithm is unsupported.");
-  }
-  if (!envelope.iv) {
-    throw new Error("Wrapped local secret IV is required.");
-  }
-  const expectedContextJson = canonicalContextJson(context);
-  if (canonicalContextJson(envelope.context) !== expectedContextJson) {
-    throw new Error("Wrapped local secret context does not match.");
-  }
-  const response = await bridgeClient.postJson(
-    ELECTROBUN_NATIVE_KEYSTORE_UNWRAP_PATH,
-    {
-      aadBase64: encodeBase64(UTF8_ENCODER.encode(expectedContextJson)),
-      ciphertextBase64: envelope.ciphertext,
-      ivBase64: envelope.iv,
-      keyId: envelope.keyId,
-    },
-  );
-  const plaintextBase64 = readOptionalBase64Field(response, "plaintextBase64");
-  return decodeBase64(plaintextBase64);
+  return value;
 }
 
-async function wrapElectrobunSecret(
-  bridgeClient: ElectrobunNativeBridgeClient,
-  { context, handle, plaintext }: WrapLocalSecretInput,
-): Promise<WrappedLocalSecretEnvelope> {
-  if (handle.provider !== ELECTROBUN_OS_KEYCHAIN_PROVIDER) {
-    throw new Error("Wrapping key handle provider is unsupported.");
-  }
-  const normalizedScope = normalizeLocalKeyringScope(context.scope);
-  const normalizedContext: LocalSecretContext = {
-    purpose: context.purpose,
-    scope: normalizedScope,
-  };
-  const aadJson = canonicalContextJson(normalizedContext);
-  const response = await bridgeClient.postJson(
-    ELECTROBUN_NATIVE_KEYSTORE_WRAP_PATH,
-    {
-      aadBase64: encodeBase64(UTF8_ENCODER.encode(aadJson)),
-      keyId: handle.keyId,
-      plaintextBase64: encodeBase64(plaintext),
-    },
-  );
-  const algorithm = readRequiredString(response, "algorithm");
-  const ciphertext = readRequiredString(response, "ciphertextBase64");
-  const iv = readRequiredString(response, "ivBase64");
-  const keyId = readRequiredString(response, "keyId");
-  const provider = readRequiredString(response, "provider");
-  if (
-    provider !== ELECTROBUN_OS_KEYCHAIN_PROVIDER ||
-    algorithm !== AES_GCM_ALGORITHM
-  ) {
-    throw new Error("Unexpected Electrobun native keystore wrap response.");
-  }
+function createElectrobunKeystoreTransport(
+  bridge: ElectrobunNativeBridgeClient,
+): NativeBridgeKeystoreTransport {
   return {
-    algorithm,
-    ciphertext,
-    context: normalizedContext,
-    format: WRAPPED_LOCAL_SECRET_FORMAT,
-    iv,
-    keyId,
-    provider,
-    version: 1,
-    wrappedAt: new Date().toISOString(),
+    async delete(scopeHash) {
+      await bridge.postJson(ELECTROBUN_NATIVE_KEYSTORE_DELETE_PATH, {
+        scopeHash,
+      });
+    },
+    async ensure(scopeHash) {
+      const response = await bridge.postJson(
+        ELECTROBUN_NATIVE_KEYSTORE_ENSURE_PATH,
+        { scopeHash },
+      );
+      return {
+        keyId: readRequiredString(response, "keyId", "ensure"),
+        provider: readRequiredString(response, "provider", "ensure"),
+      };
+    },
+    async unwrap({ aadBase64, ciphertextBase64, ivBase64, keyId }) {
+      const response = await bridge.postJson(
+        ELECTROBUN_NATIVE_KEYSTORE_UNWRAP_PATH,
+        { aadBase64, ciphertextBase64, ivBase64, keyId },
+      );
+      return {
+        plaintextBase64: readBase64String(
+          response,
+          "plaintextBase64",
+          "unwrap",
+        ),
+      };
+    },
+    async wrap({ aadBase64, keyId, plaintextBase64 }) {
+      const response = await bridge.postJson(
+        ELECTROBUN_NATIVE_KEYSTORE_WRAP_PATH,
+        { aadBase64, keyId, plaintextBase64 },
+      );
+      return {
+        algorithm: readRequiredString(response, "algorithm", "wrap"),
+        ciphertextBase64: readRequiredString(
+          response,
+          "ciphertextBase64",
+          "wrap",
+        ),
+        ivBase64: readRequiredString(response, "ivBase64", "wrap"),
+        keyId: readRequiredString(response, "keyId", "wrap"),
+        provider: readRequiredString(response, "provider", "wrap"),
+      };
+    },
   };
 }
 
 /**
- * Renderer-side {@link WrappingKeyKeystore} delegating key storage and
- * AES-256-GCM wrapping to the Bun main process's OS Keychain / Credential
- * Manager bridge. Wrapping key bytes never enter the WebView process.
+ * Renderer-side `WrappingKeyKeystore` backed by the Electrobun Bun main process
+ * OS Keychain / Credential Manager / Secret Service bridge. Raw wrapping-key
+ * bytes stay strictly inside the Bun/Rust host process and never cross into the
+ * WebView. Pre-existing `browser-indexeddb` raw-bytes manifests are unwrapped
+ * lazily on first open and transparently re-wrapped onto the OS keychain.
  */
 export function createElectrobunNativeKeystore(
-  bridgeClient: ElectrobunNativeBridgeClient,
+  bridge: ElectrobunNativeBridgeClient,
+  options?: ElectrobunNativeKeystoreOptions,
 ): WrappingKeyKeystore {
-  return {
-    deleteWrappingKey: async (scope) => {
-      const scopeHash = await computeScopeHash(scope);
-      await bridgeClient.postJsonNoContent(
-        ELECTROBUN_NATIVE_KEYSTORE_DELETE_PATH,
-        { scopeHash },
-      );
+  return createNativeBridgeWrappingKeyKeystore({
+    legacyKeystore: {
+      create: () =>
+        createIndexedDbWrappingKeyKeystore({
+          indexedDB: options?.legacyIndexedDB,
+          keyMaterialStorage: "raw-bytes",
+        }),
+      provider: LEGACY_BROWSER_INDEXED_DB_PROVIDER,
     },
-    getOrCreateWrappingKey: (scope) =>
-      ensureElectrobunWrappingKey(bridgeClient, scope),
     provider: ELECTROBUN_OS_KEYCHAIN_PROVIDER,
-    unwrapSecret: (input) => unwrapElectrobunSecret(bridgeClient, input),
-    wrapSecret: (input) => wrapElectrobunSecret(bridgeClient, input),
-  };
+    transport: createElectrobunKeystoreTransport(bridge),
+  });
 }
