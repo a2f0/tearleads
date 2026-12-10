@@ -15,8 +15,9 @@ across greenfield optimization PRs. Started 2026-12-10T14:27:44.597Z.
 | `004-client-read-models` | checkpoint | `f29be1079` | #3843 | — | Claude Fable 5.2 (low) | Client read models and keying reads in one statement | 6 improved, 4 regressed, 2 tradeoffs |
 | `005-device-chain-progress` | checkpoint | `e1a8a7395` | #3844 | — | Claude Fable 5.2 (low) | New installs read chain and keys together; chains stored | 4 improved, 6 regressed, 3 tradeoffs |
 | `006-memberships-revision` | checkpoint | `624004483` | #3845 | — | Claude Fable 5.2 (low) | Unchanged reconnects skip the memberships read | 2 improved, 1 regressed, 1 tradeoffs |
+| `007-final` | final | `7fa33112d` | — | — | Claude Fable 5.2 (low) | Final sweep on clean main | 6 improved, 1 regressed, 1 tradeoffs |
 
-## Cumulative Scorecard (`000-baseline` -> `006-memberships-revision`)
+## Cumulative Scorecard (`000-baseline` -> `007-final`)
 
 | Dimension | Metric | Baseline | Latest | Delta | Verdict |
 | --- | --- | ---: | ---: | ---: | --- |
@@ -25,44 +26,44 @@ across greenfield optimization PRs. Started 2026-12-10T14:27:44.597Z.
 | Schema | API duplicate indexes | 0 indexes | 0 indexes | 0 | unchanged |
 | Schema | Client SQLite tables | 67 tables | 67 tables | 0 | unchanged |
 | Schema | Unread 2xx OpenAPI fields | 3 fields | 3 fields | 0 | unchanged |
-| Schema | Drifted canary ceilings | 18 phases | 17 phases | -1 (-5.6%) | improved |
-| Wire | Canary requests | 212 reqs | 201 reqs | -11 (-5.2%) | improved |
-| Wire | Canary request bytes | 2,049,035 B | 2,049,169 B | +134 (+0%) | unchanged |
-| Wire | Canary response bytes | 1,471,917 B | 1,411,589 B | -60,328 (-4.1%) | improved |
-| Wire | Canary redundant response bytes | 128,875 B | 128,043 B | -832 (-0.6%) | improved |
-| Wire | Exact-head policy re-reads | 11 reads | 8 reads | -3 (-27.3%) | improved |
-| API DB | Canary API SQL statements | 27,940 stmts | 27,628 stmts | -312 (-1.1%) | improved |
-| API DB | Canary API in-tx statements | 22,275 stmts | 22,075 stmts | -200 (-0.9%) | improved |
-| API DB | Canary API lock-hold statements | 15,941 stmts | 15,932 stmts | -9 (-0.1%) | unchanged |
+| Schema | Drifted canary ceilings | 18 phases | 15 phases | -3 (-16.7%) | improved |
+| Wire | Canary requests | 212 reqs | 197 reqs | -15 (-7.1%) | improved |
+| Wire | Canary request bytes | 2,049,035 B | 2,045,697 B | -3,338 (-0.2%) | unchanged |
+| Wire | Canary response bytes | 1,471,917 B | 1,346,518 B | -125,399 (-8.5%) | improved |
+| Wire | Canary redundant response bytes | 128,875 B | 87,807 B | -41,068 (-31.9%) | improved |
+| Wire | Exact-head policy re-reads | 11 reads | 9 reads | -2 (-18.2%) | improved |
+| API DB | Canary API SQL statements | 27,940 stmts | 27,541 stmts | -399 (-1.4%) | improved |
+| API DB | Canary API in-tx statements | 22,275 stmts | 21,989 stmts | -286 (-1.3%) | improved |
+| API DB | Canary API lock-hold statements | 15,941 stmts | 15,917 stmts | -24 (-0.2%) | unchanged |
 | API DB | Canary API pure read repeats | 1,218 repeats | 1,218 repeats | 0 | unchanged |
-| Client SQLite | Canary client SQLite statements | 82,151 stmts | 74,081 stmts | -8,070 (-9.8%) | improved |
-| Client SQLite | Canary SQLite tx controls | 9,852 stmts | 9,066 stmts | -786 (-8%) | improved |
-| Client SQLite | Canary SQLite total duration | 15,862.1 ms | 14,586.7 ms | -1,275.4 (-8%) | improved |
-| Client SQLite | Canary SQLite max lock hold | 53.3 ms | 55.6 ms | +2.3 (+4.3%) | unchanged |
+| Client SQLite | Canary client SQLite statements | 82,151 stmts | 73,983 stmts | -8,168 (-9.9%) | improved |
+| Client SQLite | Canary SQLite tx controls | 9,852 stmts | 9,062 stmts | -790 (-8%) | improved |
+| Client SQLite | Canary SQLite total duration | 15,862.1 ms | 14,452.8 ms | -1,409.3 (-8.9%) | improved |
+| Client SQLite | Canary SQLite max lock hold | 53.3 ms | 48.5 ms | -4.8 (-9%) | unchanged |
 | Plans | Postgres generic Seq Scans | 1 queries | 1 queries | 0 | unchanged |
 | Plans | Postgres generic Sort plans | 2 queries | 2 queries | 0 | unchanged |
 | Plans | Postgres generic Materialize plans | 1 queries | 1 queries | 0 | unchanged |
-| Scenarios | Bob-and-Alice HTTP requests | 4,072 reqs | 3,946 reqs | -126 (-3.1%) | improved |
-| Scenarios | Bob-and-Alice API statements | 99,731 stmts | 96,808 stmts | -2,923 (-2.9%) | improved |
-| Scenarios | Bob-and-Alice pure read repeats | 5,388 repeats | 5,329 repeats | -59 (-1.1%) | improved |
-| Scenarios | Bob-and-Alice client SQLite | 229,608 stmts | 218,653 stmts | -10,955 (-4.8%) | improved |
+| Scenarios | Bob-and-Alice HTTP requests | 4,072 reqs | 3,934 reqs | -138 (-3.4%) | improved |
+| Scenarios | Bob-and-Alice API statements | 99,731 stmts | 96,507 stmts | -3,224 (-3.2%) | improved |
+| Scenarios | Bob-and-Alice pure read repeats | 5,388 repeats | 5,317 repeats | -71 (-1.3%) | improved |
+| Scenarios | Bob-and-Alice client SQLite | 229,608 stmts | 218,683 stmts | -10,925 (-4.8%) | improved |
 | Reload | Settled reload requests (shared max tier) | 2 reqs | 2 reqs | 0 | unchanged |
 | Reload | Settled reload response bytes | 23,899 B | 23,899 B | 0 | unchanged |
-| Reload | Settled reload PG bytes returned | 342,925 B | 342,924 B | -1 (0%) | unchanged |
+| Reload | Settled reload PG bytes returned | 342,925 B | 342,928 B | +3 (+0%) | unchanged |
 | Reload | Settled reload API statements | 49 stmts | 49 stmts | 0 | unchanged |
 | Reload | Settled reload client SQLite | 99 stmts | 95 stmts | -4 (-4%) | improved |
 | Realtime | Realtime hub auth statements | 10 stmts | 10 stmts | 0 | unchanged |
-| Realtime | Realtime hub auth PG bytes | 76,661 B | 76,663 B | +2 (+0%) | unchanged |
+| Realtime | Realtime hub auth PG bytes | 76,661 B | 76,653 B | -8 (0%) | unchanged |
 | Rotations | Rotation group-shrink PG statements | 575 stmts | 575 stmts | 0 | unchanged |
-| Rotations | Rotation fresh-reader requests | 29 reqs | 30 reqs | +1 (+3.4%) | REGRESSED |
-| Rotations | Rotation fresh-reader PG bytes returned | 7,039,133 B | 6,985,512 B | — | n/a |
+| Rotations | Rotation fresh-reader requests | 29 reqs | 29 reqs | 0 | unchanged |
+| Rotations | Rotation fresh-reader PG bytes returned | 7,039,133 B | 6,952,612 B | -86,521 (-1.2%) | improved |
 | Baselines | Baseline first-unlink PG statements | 56 stmts | 56 stmts | 0 | unchanged |
 | Hydration | Cold folder pull requests | 23 reqs | 23 reqs | 0 | unchanged |
 | Hydration | Cold folder pull serial requests | 18 reqs | 17 reqs | -1 (-5.6%) | improved |
-| Hydration | Cold folder pull wall time | 8,931 ms | 8,430 ms | -501 (-5.6%) | unchanged |
+| Hydration | Cold folder pull wall time | 8,931 ms | 8,004 ms | -927 (-10.4%) | improved |
 | Hydration | Cold folder pull HTTP response bytes | 2,590,635 B | 2,590,850 B | +215 (+0%) | unchanged |
 | Hydration | Cold folder pull PG statements | 958.5 stmts | 398.5 stmts | -560 (-58.4%) | improved |
-| Hydration | Cold folder pull PG bytes returned | 8,353,350 B | 7,782,776 B | -570,574 (-6.8%) | improved |
+| Hydration | Cold folder pull PG bytes returned | 8,353,350 B | 7,782,846 B | -570,504 (-6.8%) | improved |
 | Hydration | Cold folder pull client SQLite | 6,684 stmts | 6,404 stmts | -280 (-4.2%) | improved |
 
 ## Step-by-Step Deltas & Tradeoffs
@@ -328,90 +329,125 @@ store branch plus the memberships commit, before either was merged.
   while **Wire** improved (Exact-head policy re-reads: -1 reads (-11.1%);
   Canary requests: -3 reqs (-1.5%))
 
+### `006-memberships-revision` -> `007-final`
+
+Final sweep on clean main. Revisions: `624004483` -> `7fa33112d`. Agent:
+Claude Fable 5.2 (low). Improved: **6**, Regressed: **1**, Tradeoffs: **1**.
+
+Notes: An idle sweep on clean main after the ratchet (#3846) merged. Against
+the idle baseline: 21 rows improved, none regressed. Checkpoints 001 to 004
+and 006 were swept while implementer agents were building, so their timing
+rows and ordering-sensitive rows (batched pulls arriving as single syncs; a
+canary ordering pair two requests and about 25 KB apart) are not comparable
+with this one; 005 and this snapshot are idle. Checkpoint revisions 001 to 006
+are branch commits measured before their pull requests were squashed. Left
+open, with reasons, in decisions/epoch-5.md: indexing only changed documents,
+citing held content-key bundles (needs an OpenAPI flag-day ruling), the
+per-operation directory discovery read, set reads in discovery and projection
+recovery, memberships on restart, and the root-share canary ceiling (41
+against 34 seen, varying with load). The unified audit draft is unpublished.
+
+| Dimension | Metric | Before | After | Delta | Verdict |
+| --- | --- | ---: | ---: | ---: | --- |
+| Schema | Drifted canary ceilings | 17 phases | 15 phases | -2 (-11.8%) | improved |
+| Wire | Canary requests | 201 reqs | 197 reqs | -4 (-2%) | improved |
+| Wire | Canary response bytes | 1,411,589 B | 1,346,518 B | -65,071 (-4.6%) | improved |
+| Wire | Canary redundant response bytes | 128,043 B | 87,807 B | -40,236 (-31.4%) | improved |
+| Wire | Exact-head policy re-reads | 8 reads | 9 reads | +1 (+12.5%) | REGRESSED |
+| Client SQLite | Canary SQLite max lock hold | 55.6 ms | 48.5 ms | -7.1 (-12.8%) | improved |
+| Rotations | Rotation fresh-reader requests | 30 reqs | 29 reqs | -1 (-3.3%) | improved |
+
+**Tradeoffs:**
+
+- **Wire** regressed (Exact-head policy re-reads: +1 reads (+12.5%)) while
+  **Schema**, **Wire**, **Client SQLite**, **Rotations** improved (Canary
+  redundant response bytes: -40236 B (-31.4%); Canary SQLite max lock hold:
+  -7.1 ms (-12.8%); Drifted canary ceilings: -2 phases (-11.8%))
+
 ## Latest Per-Canary Breakdown
 
 | Canary | Reqs | Req B | Res B | Redundant B | Head Re-reads | API Stmts | Pure Repeats | Client SQL |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `DeviceFirstOfflineRequestVolume` | 0 | 0 | 0 | 0 | 0 | 1,217 | 36 | 2,474 |
+| `DeviceFirstOfflineRequestVolume` | 0 | 0 | 0 | 0 | 0 | 1,216 | 36 | 2,471 |
 | `DualPaneProvider.groupsRequestVolume` | 56 | 881,824 | 582,929 | 24,259 | 1 | 2,102 | 105 | 4,797 |
-| `DualPaneProvider.sharing` | 33 | 137,224 | 405,844 | 51,934 | 1 | 8,235 | 410 | 21,885 |
-| `ExplorerUploadRequestVolume` | 4 | 54,449 | 2,096 | 384 | 0 | 994 | 53 | 1,683 |
-| `FolderMutationRequestVolume` | 20 | 142,675 | 41,705 | 23,239 | 5 | 1,453 | 59 | 3,214 |
-| `GroupMutationRequestVolume` | 26 | 172,310 | 237,663 | 18,994 | 1 | 2,258 | 129 | 5,129 |
-| `OrganizationBootstrapRequestVolume` | 19 | 640,323 | 38,913 | 5,266 | 0 | 1,752 | 87 | 3,429 |
-| `PaneReconnectRequestVolume` | 9 | 5,005 | 60,147 | 1,482 | 0 | 2,634 | 80 | 8,376 |
-| `PaneRestartRequestVolume` | 34 | 15,359 | 42,292 | 2,485 | 0 | 6,983 | 259 | 23,094 |
+| `DualPaneProvider.sharing` | 29 | 133,752 | 340,773 | 11,698 | 2 | 8,144 | 410 | 21,770 |
+| `ExplorerUploadRequestVolume` | 4 | 54,449 | 2,096 | 384 | 0 | 994 | 53 | 1,682 |
+| `FolderMutationRequestVolume` | 20 | 142,675 | 41,705 | 23,239 | 5 | 1,452 | 59 | 3,213 |
+| `GroupMutationRequestVolume` | 26 | 172,310 | 237,663 | 18,994 | 1 | 2,258 | 129 | 5,125 |
+| `OrganizationBootstrapRequestVolume` | 19 | 640,323 | 38,913 | 5,266 | 0 | 1,752 | 87 | 3,443 |
+| `PaneReconnectRequestVolume` | 9 | 5,005 | 60,147 | 1,482 | 0 | 2,635 | 80 | 8,371 |
+| `PaneRestartRequestVolume` | 34 | 15,359 | 42,292 | 2,485 | 0 | 6,988 | 259 | 23,111 |
 
 ## Latest Multi-Party Scenarios (`bob-and-alice`)
 
 | Scenario | Reqs | 409s | Req B | Res B | API Stmts | Pure Repeats | Client SQL |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `attachmentAccess` | 332 | 2 | 2,692,309 | 4,013,620 | 7,732 | 406 | 14,512 |
-| `billingPurgeRecovery` | 447 | 5 | 6,152,093 | 5,393,920 | 10,922 | 557 | 24,423 |
-| `concurrentFirstWriters` | 243 | 3 | 1,588,422 | 4,143,126 | 4,919 | 194 | 11,850 |
-| `deviceFirstCatchUp` | 259 | 2 | 2,882,607 | 2,272,928 | 7,221 | 322 | 15,370 |
-| `documentPurge` | 375 | 6 | 3,481,506 | 5,308,483 | 9,109 | 435 | 20,713 |
+| `attachmentAccess` | 332 | 2 | 2,692,412 | 4,013,761 | 7,718 | 406 | 14,544 |
+| `billingPurgeRecovery` | 447 | 5 | 6,152,061 | 5,393,904 | 10,922 | 557 | 24,443 |
+| `concurrentFirstWriters` | 241 | 3 | 1,588,556 | 4,143,397 | 4,875 | 194 | 11,879 |
+| `deviceFirstCatchUp` | 260 | 2 | 2,882,991 | 2,273,225 | 7,245 | 323 | 15,412 |
+| `documentPurge` | 375 | 6 | 3,481,522 | 5,308,483 | 9,109 | 435 | 20,732 |
 | `firstMemberAdd` | 48 | 0 | 983,118 | 465,799 | 1,995 | 120 | 2,879 |
-| `groupShrinkCarry` | 933 | 18 | 5,487,432 | 17,826,395 | 23,106 | 1,459 | 56,663 |
-| `multiLinkDocument` | 250 | 3 | 1,790,638 | 4,125,306 | 6,307 | 360 | 14,606 |
-| `nestedTree` | 447 | 11 | 2,631,600 | 8,655,783 | 10,798 | 679 | 25,328 |
-| `realtimeHints` | 179 | 3 | 2,118,116 | 1,382,028 | 5,122 | 259 | 9,727 |
-| `rotationHistory` | 433 | 9 | 2,313,959 | 8,520,846 | 9,577 | 538 | 22,582 |
+| `groupShrinkCarry` | 922 | 18 | 5,488,142 | 17,825,722 | 22,952 | 1,459 | 56,534 |
+| `multiLinkDocument` | 254 | 3 | 1,790,488 | 4,125,630 | 6,287 | 345 | 14,660 |
+| `nestedTree` | 443 | 11 | 2,632,443 | 8,641,239 | 10,709 | 679 | 25,397 |
+| `realtimeHints` | 180 | 3 | 2,119,332 | 1,375,514 | 5,140 | 261 | 9,648 |
+| `rotationHistory` | 432 | 9 | 2,314,182 | 8,521,014 | 9,555 | 538 | 22,555 |
 
 ## Latest Reload Scaling
 
 | Docs | Folders | Reload | Reqs | Settled ms | API Stmts | Client SQL | Response B | PG B |
 | ---: | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| 10 | 1 | first | 3 | 257 | 39 | 364 | 10,105 | 268,663 |
-| 10 | 1 | settled | 2 | 148.5 | 31 | 76 | 4,674 | 198,323 |
-| 13 | 1 | peer-edited | 10 | 497 | 201 | 725 | 97,832 | 966,902 |
-| 100 | 10 | first | 3 | 553 | 65 | 2,432 | 71,289 | 531,069 |
-| 100 | 10 | settled | 2 | 204.5 | 49 | 95 | 23,899 | 342,924 |
-| 103 | 10 | peer-edited | 10 | 535 | 219 | 789 | 117,074 | 1,111,526 |
+| 10 | 1 | first | 3 | 233 | 39 | 364 | 10,105 | 268,667 |
+| 10 | 1 | settled | 2 | 149.5 | 31 | 76 | 4,674 | 198,326 |
+| 13 | 1 | peer-edited | 9 | 455 | 177 | 725 | 97,969 | 893,789 |
+| 100 | 10 | first | 3 | 540 | 65 | 2,432 | 71,289 | 531,075 |
+| 100 | 10 | settled | 2 | 215 | 49 | 95 | 23,899 | 342,928 |
+| 103 | 10 | peer-edited | 10 | 570 | 219 | 789 | 117,074 | 1,111,536 |
 
 ## Latest Realtime Hub Scaling
 
 | Folders | Pass | Median ms | CPU ms | PG Stmts | Rows | PG Bytes |
 | ---: | --- | ---: | ---: | ---: | ---: | ---: |
-| 100 | declaration | 16.1 | 8.1 | 10 | 17 | 76,663 |
-| 100 | revalidation | 13 | 7.2 | 10 | 17 | 76,663 |
+| 100 | declaration | 17 | 9.2 | 10 | 17 | 76,653 |
+| 100 | revalidation | 17.4 | 6.9 | 10 | 17 | 76,653 |
 
 ## Latest Rotation & Revocation Scaling
 
 | Phase | Rotations | Depth | Reqs | 409s | PG Stmts | PG B | Local SQL | Wall ms |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `group-share` | 1 | 3 | 8 | 0 | 331 | 1,605,039 | 526 | 950 |
-| `group-share` | 4 | 3 | 8 | 0 | 331 | 1,605,060 | 526 | 993 |
-| `group-shrink` | 1 | 3 | 12 | 1 | 574 | 3,150,004 | 835 | 1,248 |
-| `group-shrink` | 4 | 3 | 12 | 1 | 575 | 3,531,623 | 833 | 1,372 |
-| `stale-writer-repair` | 1 | 3 | 12 | 1 | 289 | 2,153,200 | 416 | 550 |
-| `stale-writer-repair` | 4 | 3 | 12 | 1 | 313 | 3,329,016 | 431 | 751 |
-| `direct-revoke` | 1 | 3 | 9 | 1 | 348 | 2,415,863 | 514 | 790 |
-| `direct-revoke` | 4 | 3 | 9 | 1 | 350 | 2,647,543 | 521 | 824 |
-| `grantee-subtree-repair` | 1 | 3 | 9 | 1 | 233 | 1,890,823 | 442 | 715 |
-| `grantee-subtree-repair` | 4 | 3 | 9 | 1 | 243 | 2,599,796 | 459 | 938 |
-| `subtree-move` | 1 | 3 | 6 | 0 | 163 | 1,228,016 | 267 | 483 |
-| `subtree-move` | 4 | 3 | 6 | 0 | 163 | 1,537,577 | 267 | 559 |
-| `fresh-reader-hydration` | 1 | 3 | 29 | 0 | 622 | 5,682,379 | 2,550 | 1,834 |
-| `fresh-reader-hydration` | 4 | 3 | 30 | 0 | 661 | 6,985,512 | 2,570 | 2,223 |
-| `roster-vouched-share` | 1 | 3 | 10 | 0 | 176 | 854,746 | 271 | 291 |
-| `roster-vouched-share` | 4 | 3 | 10 | 0 | 175 | 854,418 | 271 | 597 |
+| `group-share` | 1 | 3 | 8 | 0 | 331 | 1,605,037 | 526 | 1,016 |
+| `group-share` | 4 | 3 | 8 | 0 | 331 | 1,604,991 | 526 | 988 |
+| `group-shrink` | 1 | 3 | 12 | 1 | 574 | 3,149,980 | 835 | 1,262 |
+| `group-shrink` | 4 | 3 | 12 | 1 | 575 | 3,531,523 | 833 | 1,266 |
+| `stale-writer-repair` | 1 | 3 | 12 | 1 | 289 | 2,153,224 | 416 | 554 |
+| `stale-writer-repair` | 4 | 3 | 12 | 1 | 313 | 3,328,949 | 431 | 713 |
+| `direct-revoke` | 1 | 3 | 9 | 1 | 348 | 2,415,879 | 514 | 787 |
+| `direct-revoke` | 4 | 3 | 9 | 1 | 350 | 2,647,415 | 521 | 832 |
+| `grantee-subtree-repair` | 1 | 3 | 9 | 1 | 233 | 1,890,852 | 442 | 739 |
+| `grantee-subtree-repair` | 4 | 3 | 9 | 1 | 243 | 2,599,743 | 459 | 920 |
+| `subtree-move` | 1 | 3 | 6 | 0 | 163 | 1,228,024 | 267 | 439 |
+| `subtree-move` | 4 | 3 | 6 | 0 | 163 | 1,537,536 | 267 | 563 |
+| `fresh-reader-hydration` | 1 | 3 | 29 | 0 | 619 | 5,671,811 | 2,550 | 1,876 |
+| `fresh-reader-hydration` | 4 | 3 | 29 | 0 | 637 | 6,952,612 | 2,570 | 2,175 |
+| `roster-vouched-share` | 1 | 3 | 10 | 0 | 176 | 854,726 | 271 | 303 |
+| `roster-vouched-share` | 4 | 3 | 10 | 0 | 175 | 854,413 | 271 | 273 |
 
 ## Latest Rotation Baseline Scaling
 
 | Phase | MiB | Race | Mode | Reqs | PG Stmts | Local SQL | Peak RSS MiB |
 | --- | ---: | --- | --- | ---: | ---: | ---: | ---: |
-| `seed-history` | 1 | no | — | 4 | 85 | 209 | 132.4 |
-| `seed-history` | 5 | no | — | 4 | 85 | 209 | 353.8 |
-| `first-unlink-rotate` | 1 | no | keyring | 2 | 56 | 190 | 7.9 |
-| `first-unlink-rotate` | 5 | no | keyring | 2 | 56 | 190 | 0.2 |
-| `fresh-reader-sync` | 1 | no | — | 15 | 242 | 1,220 | 161.3 |
-| `fresh-reader-sync` | 5 | no | — | 15 | 242 | 1,220 | 119.3 |
-| `second-unlink-rotate` | 1 | no | keyring | 2 | 56 | 187 | 0.3 |
-| `second-unlink-rotate` | 5 | no | keyring | 2 | 56 | 187 | 0 |
+| `seed-history` | 1 | no | — | 4 | 85 | 209 | 130.5 |
+| `seed-history` | 5 | no | — | 4 | 85 | 209 | 366.7 |
+| `first-unlink-rotate` | 1 | no | keyring | 2 | 56 | 190 | 1.5 |
+| `first-unlink-rotate` | 5 | no | keyring | 2 | 56 | 190 | 0.1 |
+| `fresh-reader-sync` | 1 | no | — | 15 | 242 | 1,220 | 39.7 |
+| `fresh-reader-sync` | 5 | no | — | 15 | 242 | 1,220 | 91.1 |
+| `second-unlink-rotate` | 1 | no | keyring | 2 | 56 | 187 | 3.3 |
+| `second-unlink-rotate` | 5 | no | keyring | 2 | 56 | 187 | 0.1 |
 
 ## Latest Cold Hydration Scaling
 
 | Folders | Docs | Latency ms | Reqs | Serial | Total ms | List ms | Metadata ms | Resp B | PG Stmts | PG B | Local SQL |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 54 | 0 | 300 | 23 | 17 | 8,430 | 6,626.5 | 430.5 | 2,590,850 | 398.5 | 7,782,776 | 6,404 |
+| 54 | 0 | 300 | 23 | 17 | 8,004 | 6,355 | 340.5 | 2,590,850 | 398.5 | 7,782,846 | 6,404 |
