@@ -254,23 +254,15 @@ export interface UserDeviceChainHead {
   readonly version: number;
 }
 
-async function loadHead(
-  executor: DatabaseSession,
-  userId: string,
-): Promise<UserDeviceChainHead | null> {
-  const [head] = await executor
-    .select({
-      stateHash: userDeviceStates.stateHash,
-      version: userDeviceStates.version,
-    })
-    .from(userDeviceStates)
-    .where(eq(userDeviceStates.userId, userId))
-    .orderBy(desc(userDeviceStates.version))
-    .limit(1);
-  return head ? { ...head, userId } : null;
-}
-
-/** One page of links after `afterVersion`, oldest first, and the head. */
+/**
+ * One page of links after `afterVersion`, oldest first, and the head.
+ *
+ * The head and its page are one statement: the newest state, joined to the
+ * states after `afterVersion`. A statement reads one snapshot, so no commit
+ * can land between the head and the links served under it, and a reader that
+ * already holds the head is answered by that one statement. The devices a
+ * page's states add are read after it: their keys never change once added.
+ */
 export async function loadUserDeviceChainPage(
   executor: DatabaseSession,
   input: {
@@ -282,9 +274,19 @@ export async function loadUserDeviceChainPage(
   readonly head: UserDeviceChainHead | null;
   readonly links: UserDeviceStateLink[];
 }> {
-  const head = await loadHead(executor, input.userId);
-  if (!head || input.afterVersion >= head.version) return { head, links: [] };
-  const states = await executor
+  const newest = executor
+    .select({
+      stateHash: userDeviceStates.stateHash,
+      version: userDeviceStates.version,
+    })
+    .from(userDeviceStates)
+    .where(eq(userDeviceStates.userId, input.userId))
+    .orderBy(desc(userDeviceStates.version))
+    .limit(1)
+    .as("newest");
+  // The page is ordered and limited inside its own subquery, so it stops at
+  // the primary key's first `limit` entries however long the chain is.
+  const page = executor
     .select({
       state: userDeviceStates.state,
       userEncryptionPublicKey: userDeviceStates.userEncryptionPublicKey,
@@ -295,13 +297,37 @@ export async function loadUserDeviceChainPage(
       and(
         eq(userDeviceStates.userId, input.userId),
         gt(userDeviceStates.version, input.afterVersion),
-        // A commit between the two reads must not serve links past `head`.
-        lte(userDeviceStates.version, head.version),
       ),
     )
     .orderBy(asc(userDeviceStates.version))
-    .limit(input.limit);
-  const lastVersion = states.at(-1)?.version ?? input.afterVersion;
+    .limit(input.limit)
+    .as("page");
+  const rows = await executor
+    .select({
+      headStateHash: newest.stateHash,
+      headVersion: newest.version,
+      state: page.state,
+      userEncryptionPublicKey: page.userEncryptionPublicKey,
+      version: page.version,
+    })
+    .from(newest)
+    .leftJoinLateral(page, sql`true`)
+    .orderBy(asc(page.version));
+  const [first] = rows;
+  if (!first) return { head: null, links: [] };
+  const head = {
+    stateHash: first.headStateHash,
+    userId: input.userId,
+    version: first.headVersion,
+  };
+  // The head with no state after `afterVersion` is one row of nulls.
+  const states = rows.flatMap((row) =>
+    row.state === null || row.version === null
+      ? []
+      : [{ ...row, state: row.state, version: row.version }],
+  );
+  const lastVersion = states.at(-1)?.version;
+  if (lastVersion === undefined) return { head, links: [] };
   const added = await executor
     .select({
       addedVersion: userDevices.addedVersion,
