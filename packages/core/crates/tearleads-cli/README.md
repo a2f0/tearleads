@@ -73,7 +73,6 @@ Both CLIs share:
   commands other than `whoami` and `orgs` (Rust `args.rs` allows `--key-stdin`
   only on `whoami` and `orgs`), and online-syncing `backup` (Rust `backup`
   always exports from the local encrypted store).
-- **Backup archive size cap:** Rust `backup` and `restore` currently hold the
-  `.tbu` archive in memory and enforce a symmetric 256 MiB ceiling
-  (`MAX_ARCHIVE_BYTES` in [`cmd_backup.rs`](src/cmd_backup.rs)), whereas
-  `@tearleads/cli` streams archives chunk by chunk.
+- **Backup archive streaming:** Like `@tearleads/cli`, Rust `backup` and
+  `restore` stream `.tbu` v19 archives chunk by chunk (5 MiB parts) over
+  positional file I/O with no 256 MiB archive size cap.

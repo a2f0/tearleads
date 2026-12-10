@@ -227,3 +227,33 @@ fn encrypted_blob_store_round_trip_and_key_mode_mismatch() {
         Err(BlobError::InvalidInput(_))
     ));
 }
+
+#[test]
+fn encrypted_blob_byte_source_refuses_evicted_chunk_reseal() {
+    use crate::blobs::envelope::AES_GCM_TAG_BYTES;
+    use crate::blobs::{BlobByteSource, encrypt_blob_from_source};
+
+    let crypto = PureRustBulkCrypto;
+    let key = [0x42_u8; 32];
+    let base_iv = [0x11_u8; 12];
+    let plain = vec![0x7B_u8; ENCRYPTED_BLOB_CHUNK_SIZE + 1024];
+    let plain_src = SliceBlobSource(&plain);
+    let enc_src =
+        encrypt_blob_from_source(&crypto, &key, &base_iv, "ns-seq", "k-seq", None, &plain_src)
+            .unwrap();
+
+    // Sequential read into chunk 0, then chunk 1 (evicting chunk 0), succeeds.
+    let total = enc_src.byte_length();
+    let chunk0_and_prefix = ENCRYPTED_BLOB_CHUNK_SIZE + AES_GCM_TAG_BYTES;
+    let _ = enc_src.read_range(0, chunk0_and_prefix).unwrap();
+    let tail_len = usize::try_from(total - u64::try_from(chunk0_and_prefix).unwrap()).unwrap();
+    let _ = enc_src
+        .read_range(u64::try_from(chunk0_and_prefix).unwrap(), tail_len)
+        .unwrap();
+
+    // Seeking backward into already-evicted chunk 0 must fail closed to prevent nonce reuse.
+    assert!(matches!(
+        enc_src.read_range(512, 64),
+        Err(BlobError::InvalidInput(_))
+    ));
+}

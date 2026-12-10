@@ -49,37 +49,36 @@ and release builds in [`electrobun.config.ts`](electrobun.config.ts).
 
 The packaging step emits the renderer HTML and assets together with Bun,
 PDF.js worker/assets, Loro's WASM, the SQLite worker (`worker.js`,
-`sqlite3.wasm`), the co-located Rust engine worker fallback (`engine-worker.js`,
-`tearleads_engine_wasm.wasm`), and (when built with native storage)
-`packages/core/pkg/native/*`. Both packaged and development apps use
+`sqlite3.wasm`), the co-located Rust engine worker (`engine-worker.js`,
+`tearleads_engine_wasm.wasm`), and the required platform native Rust shared
+library (`packages/core/pkg/native/*`). Both packaged and development apps use
 `http://127.0.0.1:3002` so localStorage and IndexedDB retain the same origin
 after a restart.
 
 ### Native Rust storage and engine (greenfield cutover)
 
-Desktop builds with a compiled `@tearleads/core` native shared library
+All desktop platforms — macOS, Linux (local and Docker release), and Windows
+(CI and release) — compile and bundle `@tearleads/core`'s native shared library
 (`packages/core/pkg/native/libtearleads_native.{dylib,so}` or
-`tearleads_native.dll`) run SQLite, encrypted disk blobs, and native Rust engine
-handles directly in the Bun main process over `@tearleads/core/native`
+`tearleads_native.dll`). They run SQLite, encrypted disk blobs, and native Rust
+engine handles directly in the Bun main process over `@tearleads/core/native`
 (`SQLite3MultipleCiphers` ChaCha20 under `Utils.paths.userData/native-sqlite`,
 atomic ciphertext files under `Utils.paths.userData/native-blobs`, and native
 engine databases/blobs under `Utils.paths.userData/native-engine`),
 authenticated by a per-launch token delivered exclusively through Electrobun's
-native `BrowserWindow` preload. The renderer wires `AppHostConfig.createEngineClient`
-to [`createElectrobunNativeEngineClient`](src/renderer/electrobunNativeEngineClient.ts)
-when native storage is active, or
-[`createFallbackWorkerEngineClient`](src/renderer/electrobunWorkerEngineClient.ts)
-(`/engine-worker.js`) when running in WASM fallback mode.
+native `BrowserWindow` preload. The renderer wires
+`AppHostConfig.createEngineClient` to
+[`createElectrobunNativeEngineClient`](src/renderer/electrobunNativeEngineClient.ts)
+and fails closed if the preload bridge config is missing instead of falling
+back to `/worker.js` OPFS.
 
 This is an intentional greenfield cutover with no legacy OPFS migration. Local
-`dev`, macOS releases, and local non-Docker Linux builds require
+`dev`, macOS releases, Linux Docker releases (`linuxRelease.Dockerfile`), and
+Windows CI/release builds (`electrobun-windows.yml`) all require
 `packages/core/pkg/native/<lib>` (`bun run --filter=@tearleads/core build:native`,
-run automatically by `runElectronbun.sh` and `prepareWorkspace.sh`) and fail
-closed at package time and startup if the library or preload bridge config is
-missing. Build lanes without a Rust toolchain — Windows CI and the Linux Docker
-release container (`linuxRelease.Dockerfile`) — set
-`TEARLEADS_CORE_USE_PREBUILT_WASM=1` to opt into the `/worker.js` OPFS fallback
-explicitly.
+run automatically by `runElectronbun.sh`, `prepareWorkspace.sh`, the Docker
+`rust-builder` stage, and the Windows workflow) and fail closed at package time
+and startup if the library or preload bridge config is missing.
 
 ## macOS releases
 
@@ -221,9 +220,12 @@ Linux smoke test uses an isolated home directory. The container ships Bun and
 does not require a separate Node executable for this launcher.
 
 Only Git-tracked working files, plus the `@tearleads/core` WASM bundle the host
-builds so the container needs no Rust toolchain, enter the Docker context; stage
-new source files before building. Host `node_modules`, other ignored build
-output, `.git`, and `.secrets` are excluded. The host supplies the source commit
+builds so the container needs no `wasm32` targets or `wasm-opt`, enter the
+Docker context; a pinned `rust-builder` stage inside
+[`linuxRelease.Dockerfile`](scripts/linuxRelease.Dockerfile) compiles
+`linux/amd64` `libtearleads_native.so` before packaging. Stage new source files
+before building. Host `node_modules`, other ignored build output, `.git`, and
+`.secrets` are excluded. The host supplies the source commit
 and public desktop Sentry DSNs as build arguments; R2 credentials and the Sentry
 upload token stay on the host. Local source edits are included in build mode.
 Upload refuses staged, unstaged, or untracked files before any Bun process runs,
@@ -261,7 +263,8 @@ Redeploy [`packages/website`](../website/) after publishing to refresh its Linux
 download link.
 The public `/downloads/linux` page explains desktop dependencies and installation.
 
-The build checks the installer contents, the updater's archive hash, and the
+The build checks the installer contents, the updater's archive hash,
+`libtearleads_native.so` (ELF64 x86_64 header and `dlopen` ABI version), and the
 renderer/database assets. Upload also installs the archive and verifies CEF
 persistence before touching R2. To install the archive and reopen the installed
 CEF app twice in an isolated container, run:
@@ -321,10 +324,10 @@ bun run --cwd packages/app-electrobun test:linux-persistence
 ```
 
 The smoke test builds the dev bundle (which runs native Rust
-`SQLite3MultipleCiphers` + atomic disk blobs locally unless
-`TEARLEADS_CORE_USE_PREBUILT_WASM=1` is set; Docker release runs exercise the
-`/worker.js` OPFS fallback), launches bundled CEF twice with an isolated home
-directory, and confirms the populated identity database reopens after relaunch.
+`SQLite3MultipleCiphers` + atomic disk blobs in both local dev and Docker
+release runs), launches bundled CEF twice with an isolated home directory,
+verifies the native SQLite bridge and persisted `.sqlite3` database file on
+disk, and confirms the populated identity database reopens after relaunch.
 It requests a native X11 window close and requires a successful
 process exit before restarting, so CEF can flush its storage. Forced termination
 is reserved for failure cleanup. The test-only close helper uses XRes to restrict

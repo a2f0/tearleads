@@ -19,7 +19,7 @@ use crate::host_bridge::{
 use crate::session_state::WasmEngineState;
 
 /// Upper bound on backup archive size accepted or emitted through
-/// `tearleads-engine-wasm` (matches `tearleads-cli`: 256 MiB).
+/// `tearleads-engine-wasm` (256 MiB).
 ///
 /// Note: archives currently cross the JSON+base64 command envelope in both
 /// directions, which expands peak WASM + JS memory to roughly 5× the archive

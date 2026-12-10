@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { access, mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { verifyNativeLibraryLoad } from "./verifyNativeLibraryLoad";
 
 type Updater = {
   validateUpdateManifest(
@@ -23,9 +24,51 @@ function assertNoSourceMaps(paths: readonly string[], where: string) {
   assert.deepEqual(maps, [], `Source maps must not ship in ${where}`);
 }
 
+const MIN_NATIVE_LIBRARY_BYTES = 1_000_000;
+
+async function verifyLinuxNativeLibrary(
+  resources: string,
+  verifyNativeLoad: boolean,
+): Promise<void> {
+  const nativeLib = join(resources, "app/pkg/native/libtearleads_native.so");
+  await access(nativeLib);
+  assert.ok(
+    Bun.file(nativeLib).size > MIN_NATIVE_LIBRARY_BYTES,
+    "Native Linux library libtearleads_native.so is missing or truncated",
+  );
+  const headerBuffer = await Bun.file(nativeLib).slice(0, 64).arrayBuffer();
+  const header = new Uint8Array(headerBuffer);
+  assert.ok(
+    header.byteLength >= 20,
+    "Native Linux library header is too short",
+  );
+  const view = new DataView(headerBuffer);
+  assert.deepEqual(
+    Array.from(header.slice(0, 4)),
+    [0x7f, 0x45, 0x4c, 0x46],
+    "Native Linux library must have an ELF header",
+  );
+  assert.equal(header[4], 2, "Native Linux library must be ELF64");
+  assert.equal(header[5], 1, "Native Linux library must be little-endian");
+  assert.equal(
+    view.getUint16(16, true),
+    3,
+    "Native Linux library must be an ELF shared object (ET_DYN)",
+  );
+  assert.equal(
+    view.getUint16(18, true),
+    0x3e,
+    "Native Linux library must target x86_64",
+  );
+  if (verifyNativeLoad) {
+    verifyNativeLibraryLoad(nativeLib);
+  }
+}
+
 export async function verifyLinuxArtifacts(
   tier: "staging" | "production",
   packageRoot: string,
+  options?: { readonly verifyNativeLoad?: boolean | undefined },
 ): Promise<void> {
   const channel = tier === "staging" ? "canary" : "stable";
   const app = tier === "staging" ? "Tearleads-canary" : "Tearleads";
@@ -68,6 +111,10 @@ export async function verifyLinuxArtifacts(
     );
     execFileSync("tar", ["-xf", tar, "-C", temporary]);
     const resources = join(temporary, app, "Resources");
+    await verifyLinuxNativeLibrary(
+      resources,
+      options?.verifyNativeLoad ?? false,
+    );
     const view = join(resources, "app/views/mainview");
     await access(join(view, "index.html"));
     await access(join(view, "engine-worker.js"));
@@ -88,7 +135,7 @@ export async function verifyLinuxArtifacts(
       ),
     );
     console.log(
-      `Verified Linux ${tier} installer, updater hash, renderer, and SQLite assets.`,
+      `Verified Linux ${tier} installer, updater hash, native Rust library, renderer, and SQLite assets.`,
     );
   } finally {
     await rm(temporary, { recursive: true, force: true });
@@ -104,5 +151,7 @@ if (import.meta.main) {
     throw new Error(
       "Usage on Linux: bun verifyLinuxArtifacts.ts <staging|production>",
     );
-  await verifyLinuxArtifacts(tier, resolve(import.meta.dirname, ".."));
+  await verifyLinuxArtifacts(tier, resolve(import.meta.dirname, ".."), {
+    verifyNativeLoad: process.arch === "x64",
+  });
 }

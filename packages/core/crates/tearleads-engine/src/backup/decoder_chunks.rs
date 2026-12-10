@@ -4,20 +4,20 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Map, Value};
-use tearleads_client::backup::header::BACKUP_FORMAT_VERSION;
+use tearleads_client::backup::header::{BACKUP_FORMAT_VERSION, ParsedBackupChunkHeader};
 use tearleads_client::backup::table::{BackupIndex, BackupRow, BackupSqlValue, BackupTable};
 
+use super::decoder_stream::{IndexedBackupBlob, IndexedBlobPart};
 use super::{
-    BACKUP_BLOB_CHUNK_SIZE_BYTES, BACKUP_MANIFEST_FORMAT, BackupArchiveBlob, BackupManifest,
-    BackupSourceMetadata, BackupSummary, EngineBackupError,
+    BACKUP_MANIFEST_FORMAT, BackupManifest, BackupSourceMetadata, BackupSummary, EngineBackupError,
 };
 
-pub(super) struct ActiveBlob {
+pub(super) struct ActiveIndexedBlob {
     storage_key: String,
-    byte_length: usize,
-    total_parts: usize,
-    next_part_index: usize,
-    bytes: Vec<u8>,
+    byte_length: u64,
+    total_parts: u32,
+    next_part_offset: u64,
+    parts: Vec<IndexedBlobPart>,
 }
 
 pub(super) struct DecodeState {
@@ -27,8 +27,8 @@ pub(super) struct DecodeState {
     pub(super) decoded_rows: u64,
     pub(super) decoded_blob_bytes: u64,
     pub(super) seen_blob_keys: BTreeSet<String>,
-    pub(super) active_blob: Option<ActiveBlob>,
-    pub(super) blobs: Vec<BackupArchiveBlob>,
+    pub(super) active_blob: Option<ActiveIndexedBlob>,
+    pub(super) blobs: Vec<IndexedBackupBlob>,
 }
 
 fn parse_json_obj(bytes: &[u8], label: &str) -> Result<Map<String, Value>, EngineBackupError> {
@@ -256,7 +256,8 @@ pub(super) fn finalize_active_blob(state: &mut DecodeState) -> Result<(), Engine
     let Some(active) = state.active_blob.take() else {
         return Ok(());
     };
-    if active.next_part_index != active.total_parts || active.bytes.len() != active.byte_length {
+    let expected_parts = usize::try_from(active.total_parts).unwrap_or(usize::MAX);
+    if active.parts.len() != expected_parts || active.next_part_offset != active.byte_length {
         return Err(EngineBackupError::InvalidArchive(format!(
             "Backup blob \"{}\" is incomplete or truncated.",
             active.storage_key
@@ -264,19 +265,28 @@ pub(super) fn finalize_active_blob(state: &mut DecodeState) -> Result<(), Engine
     }
     state.decoded_blob_bytes = state
         .decoded_blob_bytes
-        .saturating_add(u64::try_from(active.byte_length).unwrap_or(0));
-    state.blobs.push(BackupArchiveBlob {
+        .checked_add(active.byte_length)
+        .ok_or_else(|| {
+            EngineBackupError::InvalidArchive("Backup total blob byte length overflow.".to_owned())
+        })?;
+    state.blobs.push(IndexedBackupBlob {
         storage_key: active.storage_key,
-        bytes: active.bytes,
+        byte_length: active.byte_length,
+        parts: active.parts,
     });
     Ok(())
 }
 
-pub(super) fn apply_blob_part_chunk(
-    plaintext: &[u8],
-    state: &mut DecodeState,
-) -> Result<(), EngineBackupError> {
-    state.in_blobs = true;
+struct ParsedBlobPartMeta {
+    storage_key: String,
+    byte_length: u64,
+    part_byte_length: usize,
+    part_index: u32,
+    total_parts: u32,
+    data_start: usize,
+}
+
+fn parse_blob_part_meta(plaintext: &[u8]) -> Result<ParsedBlobPartMeta, EngineBackupError> {
     let len_slice = plaintext.get(..4).ok_or_else(|| {
         EngineBackupError::InvalidArchive("Backup blob part header is truncated.".to_owned())
     })?;
@@ -286,6 +296,11 @@ pub(super) fn apply_blob_part_chunk(
         ));
     };
     let hdr_len = usize::try_from(u32::from_be_bytes(len_arr)).unwrap_or(usize::MAX);
+    if hdr_len == 0 {
+        return Err(EngineBackupError::InvalidArchive(
+            "Backup blob part header length is invalid.".to_owned(),
+        ));
+    }
     let data_start = 4_usize.checked_add(hdr_len).ok_or_else(|| {
         EngineBackupError::InvalidArchive("Blob part header length overflow.".to_owned())
     })?;
@@ -302,15 +317,14 @@ pub(super) fn apply_blob_part_chunk(
             "Backup blob storage key must be non-empty.".to_owned(),
         ));
     }
-    let byte_length = usize::try_from(req_u64(&hdr, "byteLength", "Backup blob part header")?)
-        .map_err(|_| EngineBackupError::InvalidArchive("Blob byteLength overflow.".to_owned()))?;
+    let byte_length = req_u64(&hdr, "byteLength", "Backup blob part header")?;
     let part_byte_length =
         usize::try_from(req_u64(&hdr, "partByteLength", "Backup blob part header")?).map_err(
             |_| EngineBackupError::InvalidArchive("Blob partByteLength overflow.".to_owned()),
         )?;
-    let part_index = usize::try_from(req_u64(&hdr, "partIndex", "Backup blob part header")?)
+    let part_index = u32::try_from(req_u64(&hdr, "partIndex", "Backup blob part header")?)
         .map_err(|_| EngineBackupError::InvalidArchive("Blob partIndex overflow.".to_owned()))?;
-    let total_parts = usize::try_from(req_u64(&hdr, "totalParts", "Backup blob part header")?)
+    let total_parts = u32::try_from(req_u64(&hdr, "totalParts", "Backup blob part header")?)
         .map_err(|_| EngineBackupError::InvalidArchive("Blob totalParts overflow.".to_owned()))?;
     if total_parts == 0 || part_index >= total_parts {
         return Err(EngineBackupError::InvalidArchive(
@@ -322,40 +336,90 @@ pub(super) fn apply_blob_part_chunk(
             "Backup blob part byte length does not match payload.".to_owned(),
         ));
     }
+    if (total_parts > 1 || byte_length > 0) && part_byte_length == 0 {
+        return Err(EngineBackupError::InvalidArchive(
+            "Backup blob part must be non-empty for non-empty or multi-part blobs.".to_owned(),
+        ));
+    }
+    if byte_length == 0 && total_parts != 1 {
+        return Err(EngineBackupError::InvalidArchive(
+            "Empty backup blob must have exactly one part.".to_owned(),
+        ));
+    }
+    Ok(ParsedBlobPartMeta {
+        storage_key: storage_key.to_owned(),
+        byte_length,
+        part_byte_length,
+        part_index,
+        total_parts,
+        data_start,
+    })
+}
 
-    if part_index == 0 {
+pub(super) fn apply_blob_part_chunk(
+    chunk_header: ParsedBackupChunkHeader,
+    payload_file_offset: u64,
+    plaintext: &[u8],
+    state: &mut DecodeState,
+) -> Result<(), EngineBackupError> {
+    state.in_blobs = true;
+    let meta = parse_blob_part_meta(plaintext)?;
+
+    if meta.part_index == 0 {
         finalize_active_blob(state)?;
-        if !state.seen_blob_keys.insert(storage_key.to_owned()) {
+        if !state.seen_blob_keys.insert(meta.storage_key.clone()) {
             return Err(EngineBackupError::InvalidArchive(format!(
-                "Backup contains duplicate blob entries for \"{storage_key}\"."
+                "Backup contains duplicate blob entries for \"{}\".",
+                meta.storage_key
             )));
         }
-        state.active_blob = Some(ActiveBlob {
-            storage_key: storage_key.to_owned(),
-            byte_length,
-            total_parts,
-            next_part_index: 0,
-            bytes: Vec::with_capacity(byte_length.min(BACKUP_BLOB_CHUNK_SIZE_BYTES)),
+        state.active_blob = Some(ActiveIndexedBlob {
+            storage_key: meta.storage_key.clone(),
+            byte_length: meta.byte_length,
+            total_parts: meta.total_parts,
+            next_part_offset: 0,
+            parts: Vec::new(),
         });
     }
 
     let Some(active) = state.active_blob.as_mut() else {
         return Err(EngineBackupError::InvalidArchive(format!(
-            "Backup blob parts for \"{storage_key}\" are out of order or mismatched."
+            "Backup blob parts for \"{}\" are out of order or mismatched.",
+            meta.storage_key
         )));
     };
-    if active.storage_key != storage_key
-        || active.byte_length != byte_length
-        || active.total_parts != total_parts
-        || active.next_part_index != part_index
+    let expected_part_index = u32::try_from(active.parts.len()).unwrap_or(u32::MAX);
+    if active.storage_key != meta.storage_key
+        || active.byte_length != meta.byte_length
+        || active.total_parts != meta.total_parts
+        || expected_part_index != meta.part_index
     {
         return Err(EngineBackupError::InvalidArchive(format!(
-            "Backup blob parts for \"{storage_key}\" are out of order or mismatched."
+            "Backup blob parts for \"{}\" are out of order or mismatched.",
+            meta.storage_key
         )));
     }
-    active.bytes.extend_from_slice(data);
-    active.next_part_index += 1;
-    if active.next_part_index == active.total_parts {
+    let next_offset = active
+        .next_part_offset
+        .checked_add(u64::try_from(meta.part_byte_length).unwrap_or(u64::MAX))
+        .ok_or_else(|| {
+            EngineBackupError::InvalidArchive("Backup blob byte offset overflow.".to_owned())
+        })?;
+    if next_offset > active.byte_length {
+        return Err(EngineBackupError::InvalidArchive(format!(
+            "Backup blob \"{}\" exceeds declared byteLength.",
+            meta.storage_key
+        )));
+    }
+    active.parts.push(IndexedBlobPart {
+        chunk_header,
+        data_offset_in_plaintext: meta.data_start,
+        part_byte_length: meta.part_byte_length,
+        part_offset_in_blob: active.next_part_offset,
+        payload_file_offset,
+    });
+    active.next_part_offset = next_offset;
+    if active.parts.len() == usize::try_from(active.total_parts).unwrap_or(usize::MAX) {
         finalize_active_blob(state)?;
     }
     Ok(())

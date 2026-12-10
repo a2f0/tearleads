@@ -15,7 +15,6 @@ import { createElectrobunNativeHost } from "./nativeHost";
 import { resolvePdfAssetPath } from "./pdfAssetPaths";
 
 const packageDirEnvName = "TEARLEADS_ELECTROBUN_PACKAGE_DIR";
-const prebuiltWasmEnvName = "TEARLEADS_CORE_USE_PREBUILT_WASM";
 const pdfAssetPrefix = `/pdfjs/${pdfjsPackage.version}/`;
 const isDev = process.env.NODE_ENV !== "production";
 // Keep the origin stable across launches: OPFS and localStorage are scoped
@@ -27,7 +26,7 @@ const allowedBridgeOrigin = `http://${allowedBridgeHost}`;
 const requireNativeStorage =
   typeof TEARLEADS_ELECTROBUN_NATIVE_STORAGE_REQUIRED === "boolean"
     ? TEARLEADS_ELECTROBUN_NATIVE_STORAGE_REQUIRED
-    : !process.env[prebuiltWasmEnvName];
+    : true;
 // The user's anonymous-telemetry choice as the renderer last reported it (see
 // ../telemetryConsentBridge); nothing is reported until it says yes.
 let telemetryEnabled = false;

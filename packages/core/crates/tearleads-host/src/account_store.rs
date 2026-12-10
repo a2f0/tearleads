@@ -9,8 +9,8 @@ use std::path::Path;
 use tearleads_client::ports::RngPort;
 use tearleads_client::schema::ensure_full_database_schema;
 use tearleads_engine::blobs::{
-    BlobError, BlobStorePort, EncryptedBlobKey, EncryptedBlobStore, MemoryBlobStore,
-    PureRustBulkCrypto,
+    BlobByteSource, BlobError, BlobStorePort, EncryptedBlobKey, EncryptedBlobStore,
+    MemoryBlobStore, PureRustBulkCrypto,
 };
 use tearleads_sqlite::NativeSqliteConnection;
 use zeroize::Zeroizing;
@@ -51,6 +51,27 @@ impl BlobStorePort for AccountBlobStore {
         match self {
             Self::Disk(store) => store.delete_blob(storage_key),
             Self::Memory(store) => store.delete_blob(storage_key),
+        }
+    }
+
+    fn open_byte_source(
+        &mut self,
+        storage_key: &str,
+    ) -> Result<Option<Box<dyn BlobByteSource>>, BlobError> {
+        match self {
+            Self::Disk(store) => store.open_byte_source(storage_key),
+            Self::Memory(store) => store.open_byte_source(storage_key),
+        }
+    }
+
+    fn write_byte_source(
+        &mut self,
+        storage_key: &str,
+        source: &dyn BlobByteSource,
+    ) -> Result<(), BlobError> {
+        match self {
+            Self::Disk(store) => store.write_byte_source(storage_key, source),
+            Self::Memory(store) => store.write_byte_source(storage_key, source),
         }
     }
 }

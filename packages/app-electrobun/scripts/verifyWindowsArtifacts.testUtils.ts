@@ -8,6 +8,23 @@ import {
   windowsReleaseNames,
 } from "./windowsReleaseArtifacts";
 
+function createPe64Amd64DllFixture(
+  size: number,
+  machine = 0x8664,
+  characteristics = 0x2022,
+): Uint8Array {
+  const bytes = new Uint8Array(size);
+  bytes[0] = 0x4d;
+  bytes[1] = 0x5a;
+  const view = new DataView(bytes.buffer);
+  const peOffset = 0x80;
+  view.setUint32(0x3c, peOffset, true);
+  bytes.set([0x50, 0x45, 0x00, 0x00], peOffset);
+  view.setUint16(peOffset + 4, machine, true);
+  view.setUint16(peOffset + 22, characteristics, true);
+  return bytes;
+}
+
 export async function checkWindowsFixture(tier: string, failure = "") {
   const root = await mkdtemp(join(tmpdir(), "windows-archive-fixture-"));
   const names = windowsReleaseNames(tier);
@@ -22,6 +39,16 @@ export async function checkWindowsFixture(tier: string, failure = "") {
   }
   try {
     const resources = `payload/${names.appName}/Resources`;
+    if (failure !== "tearleads_native.dll") {
+      await write(
+        `${resources}/app/pkg/native/tearleads_native.dll`,
+        createPe64Amd64DllFixture(
+          failure === "tearleads_native.dll-truncated" ? 256 : 1_000_001,
+          failure === "tearleads_native.dll-arch" ? 0xaa64 : 0x8664,
+          failure === "tearleads_native.dll-not-dll" ? 0x0022 : 0x2022,
+        ),
+      );
+    }
     const view = `${resources}/app/views/mainview`;
     for (const name of [
       "index.html",
