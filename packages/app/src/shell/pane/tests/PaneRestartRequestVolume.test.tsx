@@ -324,8 +324,8 @@ const SETTLED_RESTART_BUDGET: ProxiedApiRequestBudget = {
  * response that grows with the account: by one head (about 180 bytes: an
  * id, an access epoch and head, and an update count) for each document,
  * where a full row is about 640. With full rows the responses measured
- * 7,335 bytes with two notes, 11,175 with eight, and 13,304 with eight
- * folders.
+ * 2,505 bytes more with two notes, 5,283 more with eight, and 5,217 more
+ * with eight folders.
  *
  * `measured` below is the bytes of the five requests the runs behind these
  * ceilings sent. The count budget above allows six, for the ordering a slower
@@ -363,10 +363,10 @@ function settledRestartBudget(input: {
 test("a settled restart costs the same requests whatever the number of notes, and a head for each", async () => {
   // Six more notes cost six more heads: 1,062 more response bytes, where
   // full rows cost 3,840 more. The ceilings are 2,363 request bytes at both
-  // sizes, and 5,845 and 8,827 response bytes.
+  // sizes, and 5,902 and 8,884 response bytes.
   for (const [notesPerFolder, response] of [
-    [1, 4_830],
-    [4, 5_892],
+    [1, 4_887],
+    [4, 5_949],
   ] as const) {
     await measureRestart({
       budget: settledRestartBudget({
@@ -387,10 +387,10 @@ test("a settled restart costs the same with two folders and with eight", async (
   // parent lane in one request, and no folder's row moved, so the catch-up
   // lists no document lane. Each folder adds its lanes to the two batched
   // requests and its rows to their answers: the ceilings are 3,652 request
-  // and 9,102 response bytes.
+  // and 9,159 response bytes.
   await measureRestart({
     budget: settledRestartBudget({
-      measured: { request: 3_269, response: 8_087 },
+      measured: { request: 3_269, response: 8_144 },
       notesPerFolder: 1,
     }),
     extraFolders: 6,

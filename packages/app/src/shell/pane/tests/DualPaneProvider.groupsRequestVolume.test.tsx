@@ -67,12 +67,13 @@ const ADMIN_GROUP_OPEN_REQUEST_BUDGET: ProxiedApiRequestBudget = {
 const ADMIN_GROUP_MUTATION_REQUEST_BUDGET = {
   // Held-history recovery, batched container+metadata projections, batched
   // read-only pulls, empty-leaf skip, and read-path policy warmers cut
-  // completed calls from 46 to 26, which includes the one read of the new
-  // admin's device chain that targets its user key epoch (#3580). Keep six
-  // calls of dual-pane scheduling headroom and response headroom for a real 409
+  // completed calls from 46 to 24, or 25 when two read-only pulls miss their
+  // batch, which includes the one read of the new admin's device chain that
+  // targets its user key epoch (#3580). Keep six calls of dual-pane
+  // scheduling headroom over the 24 and response headroom for a real 409
   // stale-target refresh, spaced recitation, or uncoalesced projection.
   // Includes ML-KEM-1024 wraps and ML-DSA-87 signed content-key bundles (#3588).
-  total: 32,
+  total: 30,
   bodyBytes: { request: 145_000, response: 585_000 },
   byRequest: {
     "GET /principals/history": 0,
@@ -81,10 +82,13 @@ const ADMIN_GROUP_MUTATION_REQUEST_BUDGET = {
     "GET /principals/group/:groupId/policy": 3,
     "POST /containers/documents/query": 3,
     "POST /documents/writer-projections/query": 7,
-    // Measured 5 singular + 1 batched pull, all read-only.
+    // Measured 3 singular + 2 batched pulls, or 5 singular + 1 batched when
+    // two pulls miss their batch; all read-only.
     "POST /documents/:documentId/sync": 7,
     "POST /documents/pulls/query": 2,
-    "GET /auth/user-identity/:userId": 2,
+    // None: each pane verified the other's identity link when the dual pane
+    // started, so both hold the identity the add and its discovery resolve.
+    "GET /auth/user-identity/:userId": 0,
     // Measured 1: the add checks the new admin's chain once for Members and
     // Admins. Keep one for the peer's first read of the actor's chain, when
     // its verification lands inside the window.

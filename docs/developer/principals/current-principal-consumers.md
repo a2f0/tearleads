@@ -273,10 +273,10 @@ sets these ceilings, which include private current-policy reads:
 | --- | ---: |
 | Create folder | 3 |
 | Link document | 2 |
-| Unlink document | 5 |
+| Unlink document | 2 |
 | Trash document | 4 |
 | Trash folder | 4 |
-| Restore folder | 6 |
+| Restore folder | 5 |
 
 The folder workflows, whose heads are all completed locally, permit no public
 history or group-policy reads. Sharing discovery reads across passes would need
