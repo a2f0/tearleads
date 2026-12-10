@@ -86,7 +86,11 @@ lessons here, in both byte-identical copies, as Phase 4 says.
    the same ledger files. Review findings go back to the agent that wrote
    the code as one more commit. Fetch the agent's branch again before
    cherry-picking a repair: a missing object fails a multi-commit
-   cherry-pick without applying any of it.
+   cherry-pick without applying any of it. Once their PRs merge and the pass
+   closes out, prune ephemeral `~/github/tearleads-issue<N>` clones (following
+   the `ship-pr` and `reset` safety gates) while leaving standing
+   `~/github/tearleads` and numbered `~/github/tearleads2`..`tearleads12`
+   checkouts intact.
 4. **Statement counts cannot see an over-fetch; the byte rows can.** A memo
    that answered every in-transaction signer read from a five-column identity
    row saved seven statements per registration and added a public key to
