@@ -8,18 +8,20 @@ public `@tearleads/client-sdk/sqlite` executor contracts.
 [`migrations/`](migrations/README.md) moves an existing local database to the
 current schema version before the first table ensure on a connection.
 
-Every table under [`schema/`](schema/), and every exported raw `*_DDL`
-table, carries a doc comment, and every column a note, under the table's
-`Columns:` heading (by SQL name for raw DDL) or in a comment on the property.
-Each `Indexes:` item opens with the columns of a key the table declares, in
-order, with its `where` predicate when the index is partial. After a schema
-change, run `bun run generate:database-reference` from the root and commit
+The canonical SQLite schema catalog and its doc comments live in Rust under
+[`packages/core/crates/tearleads-client/src/schema/tables/`](../../../../core/crates/tearleads-client/src/schema/tables/mod.rs).
+Every table there carries a `///` doc comment with a `Columns:` list (by SQL
+name) and optional `Enums:` list, and each `Indexes:` item opens with the
+columns of a key the table declares, in order, with its `where` predicate when
+the index is partial. After a schema change, keep the legacy Drizzle
+definitions under [`schema/`](schema/) aligned while they remain in service,
+run `bun run generate:database-reference` from the root, and commit
 [`docs/database/sqlite.json`](../../../../../docs/database/sqlite.json), which
 the website renders as the
 [SQLite schema reference](https://tearleads.com/docs/database/sqlite/), in the
-same change; `bun run lint:database-reference` fails when it is stale or when
-a table, column, or `Indexes:` item breaks these rules (see
-[static analysis](../../../../../docs/developer/static-analysis.md#database-schema-reference)).
+same change; `bun run lint:database-reference` and
+`bun run test:database-reference` fail on drift or broken documentation rules
+(see [static analysis](../../../../../docs/developer/static-analysis.md#database-schema-reference)).
 
 Domain persistence modules under [`../persistence/`](../persistence/) import
 these modules and

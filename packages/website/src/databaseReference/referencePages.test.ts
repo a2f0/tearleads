@@ -146,12 +146,27 @@ describe("helpers", () => {
         "packages/client-sdk/src/data/sqlite/schema/documentLoroWindowSchema.ts",
       ),
     ).toBe("Document Loro window");
+    expect(
+      groupTitle(
+        "packages/core/crates/tearleads-client/src/schema/tables/document_loro_windows.rs",
+      ),
+    ).toBe("Document Loro windows");
+    expect(
+      groupTitle(
+        "packages/core/crates/tearleads-client/src/schema/tables/organization_read_models.rs",
+      ),
+    ).toBe("Organization read models");
     expect(groupTitle("packages/loro/src/server/schema.ts")).toBe(
       "Documents and updates",
     );
     expect(
       groupAnchor("packages/api-shared/src/schema/blobContentKeys.ts"),
     ).toBe("blob-content-keys");
+    expect(
+      groupAnchor(
+        "packages/core/crates/tearleads-client/src/schema/tables/document_loro_windows.rs",
+      ),
+    ).toBe("document-loro-windows");
     expect(tablePath("sqlite", "documents")).toBe(
       "/docs/database/sqlite/documents/",
     );

@@ -11,11 +11,7 @@
 mod migrations;
 mod migrations_registry;
 mod migrations_steps;
-mod tables_containers;
-mod tables_documents;
-mod tables_identity_orgs;
-mod tables_principals;
-mod tables_projections;
+mod tables;
 #[cfg(test)]
 mod tests;
 
@@ -34,11 +30,7 @@ pub use migrations_registry::{
 };
 
 use migrations_registry::{exec_plain, table_columns};
-use tables_containers::CONTAINER_TABLES;
-use tables_documents::DOCUMENT_CORE_TABLES;
-use tables_identity_orgs::IDENTITY_AND_ORG_TABLES;
-use tables_principals::PRINCIPAL_AND_KEYING_TABLES;
-use tables_projections::DOCUMENT_PROJECTION_TABLES;
+use tables::TABLE_GROUPS;
 
 /// SQLite object kind matching `docs/database/sqlite.json`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -90,14 +82,6 @@ pub struct TableDefinition {
     /// signal an obsolete local schema requiring a reset.
     pub required_columns: &'static [&'static str],
 }
-
-const TABLE_GROUPS: &[&[TableDefinition]] = &[
-    CONTAINER_TABLES,
-    DOCUMENT_CORE_TABLES,
-    DOCUMENT_PROJECTION_TABLES,
-    PRINCIPAL_AND_KEYING_TABLES,
-    IDENTITY_AND_ORG_TABLES,
-];
 
 const ENSURE_TABLES_SAVEPOINT: &str = "ensure_sql_tables";
 

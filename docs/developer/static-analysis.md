@@ -320,28 +320,35 @@ see [schema migrations](api/api-persistence.md#schema-migrations).
 website's database schema reference in memory and fails when
 [`docs/database/postgres.json`](../database/postgres.json) or
 [`docs/database/sqlite.json`](../database/sqlite.json) differs; run
-`bun run generate:database-reference` to rewrite them. Each package describes
-its own schema (`schema:describe` in
-[`packages/api-shared`](../../packages/api-shared/scripts/describeSchema.ts) and
-[`packages/client-sdk`](../../packages/client-sdk/scripts/describeSchema.ts)),
-and
+`bun run generate:database-reference` to rewrite them. Postgres tables are
+described by [`packages/api-shared`](../../packages/api-shared/scripts/describeSchema.ts)
+(`schema:describe`) from Drizzle definitions; client SQLite tables are parsed
+directly from the canonical Rust schema catalog under
+[`packages/core/crates/tearleads-client/src/schema/tables/`](../../packages/core/crates/tearleads-client/src/schema/tables/mod.rs)
+and its migration registry in
+[`migrations_registry.rs`](../../packages/core/crates/tearleads-client/src/schema/migrations_registry.rs)
+without invoking `cargo`, and introspected with `bun:sqlite`.
 [`scripts/docs/generateDatabaseReference.ts`](../../scripts/docs/generateDatabaseReference.ts)
-joins that with the doc comments beside each table. The check also fails when:
+joins both with the doc comments beside each table. The check also fails when:
 
 - a table has no doc comment;
 - a column has no note, from a `Columns:` item or a comment on its property (a
-  raw DDL table lists its columns by SQL name);
-- a `Columns:` item names a column the table lacks;
+  raw DDL or Rust schema table lists its columns by SQL name);
+- a `Columns:` or `Enums:` item names a column the table lacks, or an `Enums:`
+  item is malformed or conflicts with a schema enum;
 - an `Indexes:` item's opening code span names no key the table declares: it
   gives a primary key, unique constraint, or index's columns in order, with a
   matching `where` predicate when the index is partial (and none otherwise), or
   the key's SQL name (including custom column-level `.unique("name")` names);
 - a comment above an index or constraint names none the table declares;
-- a schema module declares a table the generator does not see.
+- a schema module declares a table the generator does not see, or a Rust table
+  module is missing from `TABLE_GROUPS`.
 
 The rest of the prose is published as written. Each run reports every problem
 in both databases. `bun run test:database-reference` covers the comment
-parsing and these checks.
+parsing, the Rust schema parser, these checks, and parity between the legacy
+TypeScript Drizzle SQLite schema and
+[`docs/database/sqlite.json`](../database/sqlite.json).
 
 ## Shell scripts
 

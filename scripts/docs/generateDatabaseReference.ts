@@ -1,71 +1,32 @@
 /**
  * Generates the database schema references the website renders:
- * docs/database/postgres.json (the API's Postgres tables) and
- * docs/database/sqlite.json (the client SDK's and host app's SQLite tables).
+ * docs/database/postgres.json (the API's Postgres tables, described from
+ * Drizzle via `bun run schema:describe`) and docs/database/sqlite.json (the
+ * client's canonical Rust SQLite catalog under
+ * packages/core/crates/tearleads-client/src/schema/, parsed directly in Bun
+ * without invoking `cargo`).
  *
- * Each owning package describes its tables from their Drizzle definitions
- * (`bun run schema:describe`); this joins that with the comments the schema
- * source writes beside each table, column, and index. `--check` fails when a
- * committed reference is stale.
+ * Each table's definition is joined with the doc comments written beside it,
+ * its columns, its enums, and its indexes. `--check` fails when a committed
+ * reference is stale.
  */
 import { readFileSync } from "node:fs";
 import { relative, resolve } from "node:path";
 import { type DeclaredKey, unmatchedIndexItems } from "./indexDocs";
-import { schemaComments, type TableComments } from "./schemaComments";
-import { tableDocs } from "./tableDocs";
+import { loadRustSchema } from "./rustSchemaDescribe";
+import { schemaComments } from "./schemaComments";
+import type {
+  DeclaredTable,
+  DescribedTable,
+  Description,
+  NamedConstraint,
+} from "./schemaTypes";
+import { enumDocs, tableDocs } from "./tableDocs";
 
-interface DescribedColumn {
-  readonly key: string;
-  readonly name: string;
-  readonly type: string;
-  readonly notNull: boolean;
-  readonly default: string | null;
-  readonly primaryKey: boolean;
-  readonly unique: boolean;
-  readonly uniqueName?: string | null;
-  readonly enumValues: readonly string[] | null;
-}
+export type { DeclaredTable, Description };
 
-interface NamedConstraint {
-  readonly name: string | null;
-}
-
-interface DescribedTable {
-  readonly exportName: string;
-  readonly name: string;
-  readonly kind?: "table" | "virtual";
-  readonly columns: readonly DescribedColumn[];
-  readonly primaryKeys: readonly (NamedConstraint & {
-    readonly columns: readonly string[];
-  })[];
-  readonly uniqueConstraints: readonly (NamedConstraint & {
-    readonly columns: readonly string[];
-  })[];
-  readonly indexes: readonly (NamedConstraint & {
-    readonly unique: boolean;
-    readonly columns: readonly string[];
-    readonly where: string | null;
-    readonly method: string | null;
-  })[];
-  readonly foreignKeys: readonly (NamedConstraint & {
-    readonly columns: readonly string[];
-    readonly foreignTable: string;
-    readonly foreignColumns: readonly string[];
-    readonly onDelete: string | null;
-    readonly onUpdate: string | null;
-  })[];
-  readonly checks: readonly (NamedConstraint & {
-    readonly expression: string;
-  })[];
-  readonly ddl?: readonly string[];
-}
-
-export interface Description {
-  readonly migrations: readonly string[];
-  readonly tables: readonly DescribedTable[];
-}
-
-interface DatabaseSource {
+interface DrizzleDatabaseSource {
+  readonly kind: "drizzle";
   readonly id: "postgres" | "sqlite";
   readonly title: string;
   readonly packageDirectory: string;
@@ -80,10 +41,26 @@ interface DatabaseSource {
   readonly output: string;
 }
 
+interface RustDatabaseSource {
+  readonly kind: "rust";
+  readonly id: "sqlite";
+  readonly title: string;
+  readonly tableRegistry: string;
+  /** Repository-relative globs of the Rust table modules. */
+  readonly sources: readonly string[];
+  readonly baselineMigrationsSource: string;
+  readonly migrationsRegistrySource: string;
+  readonly extraSchemaSources?: readonly string[];
+  readonly output: string;
+}
+
+type DatabaseSource = DrizzleDatabaseSource | RustDatabaseSource;
+
 const repositoryRoot = resolve(import.meta.dir, "../..");
 
 export const databaseSources: readonly DatabaseSource[] = [
   {
+    kind: "drizzle",
     id: "postgres",
     title: "API Postgres",
     packageDirectory: "packages/api-shared",
@@ -94,16 +71,16 @@ export const databaseSources: readonly DatabaseSource[] = [
     output: "docs/database/postgres.json",
   },
   {
+    kind: "rust",
     id: "sqlite",
     title: "Client SQLite",
-    packageDirectory: "packages/client-sdk",
-    sources: [
-      "packages/client-sdk/src/data/sqlite/schema/*.ts",
-      "packages/client-sdk/src/data/sqlite/migrations/migrateLocalSchema.ts",
-    ],
-    extraSchemaSources: [
-      "packages/app-domain/src/document-projectors/*Schema.ts",
-    ],
+    tableRegistry:
+      "packages/core/crates/tearleads-client/src/schema/tables/mod.rs",
+    sources: ["packages/core/crates/tearleads-client/src/schema/tables/*.rs"],
+    baselineMigrationsSource:
+      "packages/core/crates/tearleads-client/src/persistence/migrations.rs",
+    migrationsRegistrySource:
+      "packages/core/crates/tearleads-client/src/schema/migrations_registry.rs",
     output: "docs/database/sqlite.json",
   },
 ];
@@ -160,7 +137,7 @@ function scanSourceFiles(patterns: readonly string[]): string[] {
   return files;
 }
 
-function describe(source: DatabaseSource): Description {
+function describe(source: DrizzleDatabaseSource): Description {
   const extraFiles = scanSourceFiles(source.extraSchemaSources ?? []).map(
     (file) => resolve(repositoryRoot, file),
   );
@@ -182,17 +159,15 @@ function describe(source: DatabaseSource): Description {
   return parseDescription(result.stdout.toString(), source.packageDirectory);
 }
 
-export interface DeclaredTable extends TableComments {
-  readonly file: string;
-}
-
 function allSourcePatterns(
   source: Pick<DatabaseSource, "sources" | "extraSchemaSources">,
 ): readonly string[] {
   return [...source.sources, ...(source.extraSchemaSources ?? [])];
 }
 
-function declaredTables(source: DatabaseSource): Map<string, DeclaredTable> {
+function declaredTables(
+  source: DrizzleDatabaseSource,
+): Map<string, DeclaredTable> {
   const declared = new Map<string, DeclaredTable>();
   for (const file of scanSourceFiles(allSourcePatterns(source))) {
     const text = readFileSync(resolve(repositoryRoot, file), "utf8");
@@ -251,19 +226,42 @@ function referenceTable(
   const where = `${declared.file}: ${declared.exportName}`;
   if (declared.comment === "") problems.push(`${where} needs a doc comment`);
   const docs = tableDocs(declared.comment, table.columns);
-  if (docs.unknownNames.length > 0) {
+  const enums = enumDocs(docs.description, table.columns);
+  const unknownNames = [...docs.unknownNames, ...enums.unknownNames];
+  if (unknownNames.length > 0) {
     problems.push(
-      `${where} documents unknown columns: ${docs.unknownNames.join(", ")}`,
+      `${where} documents unknown columns: ${unknownNames.join(", ")}`,
+    );
+  }
+  if (enums.invalidItems.length > 0) {
+    problems.push(
+      `${where} Enums: items are invalid: ${enums.invalidItems.join(", ")}`,
     );
   }
   // A column the table's `Columns:` list documents keeps that note; a comment
   // on its property is then a maintainer's aside, not more documentation.
   const columns = table.columns.map(
-    ({ key, uniqueName: _uniqueName, ...column }) => ({
-      ...column,
-      description:
-        docs.columns.get(column.name) ?? declared.columns.get(key) ?? null,
-    }),
+    ({ key, uniqueName: _uniqueName, ...column }) => {
+      const annotatedEnum = enums.enums.get(column.name);
+      if (
+        column.enumValues !== null &&
+        annotatedEnum !== undefined &&
+        (column.enumValues.length !== annotatedEnum.length ||
+          column.enumValues.some(
+            (value, index) => value !== annotatedEnum[index],
+          ))
+      ) {
+        problems.push(
+          `${where} Enums: values for ${column.name} conflict with schema enum`,
+        );
+      }
+      return {
+        ...column,
+        enumValues: column.enumValues ?? annotatedEnum ?? null,
+        description:
+          docs.columns.get(column.name) ?? declared.columns.get(key) ?? null,
+      };
+    },
   );
   const undocumented = columns
     .filter((column) => column.description === null)
@@ -289,7 +287,7 @@ function referenceTable(
     name: table.name,
     kind: table.kind ?? "table",
     source: declared.file,
-    description: docs.description,
+    description: enums.description,
     columns,
     primaryKeys: table.primaryKeys.map((key) =>
       withNote(key, constraints, used),
@@ -365,6 +363,10 @@ export function buildReference(
 }
 
 function renderReference(source: DatabaseSource): string {
+  if (source.kind === "rust") {
+    const { description, declared } = loadRustSchema(repositoryRoot, source);
+    return buildReference(source, description, declared);
+  }
   return buildReference(source, describe(source), declaredTables(source));
 }
 

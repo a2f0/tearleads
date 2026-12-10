@@ -89,11 +89,11 @@ const storageLayout = docPath(docForSlug("storage-layout"));
         ) : (
           <>
             <p>
-              The tables the client SDK keeps in each identity's local SQLite
-              database, defined with Drizzle in{" "}
-              <a href={sourceUrl("packages/client-sdk/src/data/sqlite/schema", true)}><code>packages/client-sdk/src/data/sqlite/schema</code></a>.
-              The SDK creates a table the first time a feature needs it, and{" "}
-              <a href={sourceUrl("packages/client-sdk/src/data/sqlite/migrations/README.md")}>local schema migrations</a>{" "}
+              The tables the client keeps in each identity's local SQLite
+              database, defined canonically in Rust in{" "}
+              <a href={sourceUrl("packages/core/crates/tearleads-client/src/schema/tables", true)}><code>packages/core/crates/tearleads-client/src/schema/tables</code></a>.
+              The client creates a table the first time a feature needs it, and{" "}
+              <a href={sourceUrl("packages/core/crates/tearleads-client/src/schema/migrations_registry.rs")}>local schema migrations</a>{" "}
               move an existing database forward before that. The DDL on each
               table's page is exactly what the client runs.
             </p>

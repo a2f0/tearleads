@@ -34,7 +34,7 @@
     {
       "name": "access_manifest_checkpoints",
       "kind": "table",
-      "source": "packages/client-sdk/src/data/sqlite/schema/keyingCheckpointSchema.ts",
+      "source": "packages/core/crates/tearleads-client/src/schema/tables/keying_checkpoints.rs",
       "description": "Anti-rollback pin for verified access manifests.\n\nRecords the highest access-manifest epoch this client has verified for each\nobject, so a later projection that serves an older epoch (rollback) or a\nconflicting manifest at the same epoch (equivocation) is detected before any\nkey is unwrapped. Updated monotonically after a projection verifies cleanly.\n\nIndexes:\n- `(objectKind, organizationId, objectId)` is the primary key and gives one\n  pin per object.",
       "columns": [
         {
@@ -120,7 +120,7 @@
     {
       "name": "contact_projection",
       "kind": "table",
-      "source": "packages/app-domain/src/document-projectors/contactProjectionSchema.ts",
+      "source": "packages/core/crates/tearleads-client/src/schema/tables/contact_projection.rs",
       "description": "App-owned SQLite projection of contact documents for fast Contacts listing.\n\n`contactClientProjection` upserts one row per contact document on save and\ndeletes it when the document is removed. `loadProjectedContacts` joins it\nwith `documents` to compute write access for each listed contact.\n\nIndexes:\n- `containerId` serves container-scoped contact listing in\n  `loadProjectedContacts`.",
       "columns": [
         {
@@ -258,7 +258,7 @@
     {
       "name": "container_document_tombstone_holds",
       "kind": "table",
-      "source": "packages/client-sdk/src/data/sqlite/schema/containerDocumentTombstoneHoldSchema.ts",
+      "source": "packages/core/crates/tearleads-client/src/schema/tables/containers.rs",
       "description": "Listing tombstones held back for lack of signed evidence.\n\nA container listing names `(documentId, containerId)` pairs the server says\nare no longer linked. The pair is only removed from\n`documentContainerProjection` once the document's verified head link-set\nmanifest omits the container. While that evidence is unavailable (the head\ncannot be fetched, or the requester no longer reads the document) the pair\nis held here instead: the row stays, the placement is hidden from container\nviews, and the next discovery of the container retries verification. A\nverified head that still links the container clears `hidden`, but retains the\nretry because that head may lag the listing. A later head that omits it applies\nthe removal. All hidden placements remain available through orphan recovery.\n\nIndexes:\n- `(documentId, containerId)` is the primary key: one hold per placement.",
       "columns": [
         {
@@ -356,7 +356,7 @@
     {
       "name": "container_hydration_tombstones",
       "kind": "table",
-      "source": "packages/client-sdk/src/data/sqlite/schema/containerSchema.ts",
+      "source": "packages/core/crates/tearleads-client/src/schema/tables/containers.rs",
       "description": "Latest removal observed for each container. Hydration must observe the same\ngeneration before fetching verified restoration evidence; unsigned clocks\nnever establish a terminal deletion or bypass a concurrent removal. Cleared\nobservations retain their generation so remove/restore/remove cannot reuse it.",
       "columns": [
         {
@@ -364,7 +364,7 @@
           "type": "text",
           "notNull": true,
           "default": null,
-          "primaryKey": false,
+          "primaryKey": true,
           "unique": false,
           "enumValues": null,
           "description": "Removed container; one row per container."
@@ -410,15 +410,7 @@
           "description": "ISO-8601 time of the latest recorded removal; a new removal keeps the\nlater of the stored and new times."
         }
       ],
-      "primaryKeys": [
-        {
-          "name": "container_hydration_tombstones_container_id_pk",
-          "columns": [
-            "container_id"
-          ],
-          "description": null
-        }
-      ],
+      "primaryKeys": [],
       "uniqueConstraints": [],
       "indexes": [],
       "foreignKeys": [],
@@ -430,7 +422,7 @@
     {
       "name": "container_metadata_revalidations",
       "kind": "table",
-      "source": "packages/client-sdk/src/data/sqlite/schema/containerSchema.ts",
+      "source": "packages/core/crates/tearleads-client/src/schema/tables/containers.rs",
       "description": "Container metadata documents a listing showed may have moved since this\nclient last read them, and that still owe a read. A hint lost before this\nclient subscribed, or while it was offline, is otherwise never recovered for\na clean metadata document. Written before the listing's timestamps and lane\nwatermark advance, so a restart before the read still owes it.",
       "columns": [
         {
@@ -438,7 +430,7 @@
           "type": "text",
           "notNull": true,
           "default": null,
-          "primaryKey": false,
+          "primaryKey": true,
           "unique": false,
           "enumValues": null,
           "description": "Server id of the container metadata document owed a read."
@@ -474,15 +466,7 @@
           "description": "ISO-8601 time of the latest request."
         }
       ],
-      "primaryKeys": [
-        {
-          "name": "container_metadata_revalidations_document_id_pk",
-          "columns": [
-            "document_id"
-          ],
-          "description": null
-        }
-      ],
+      "primaryKeys": [],
       "uniqueConstraints": [],
       "indexes": [],
       "foreignKeys": [],
@@ -494,7 +478,7 @@
     {
       "name": "container_search_content",
       "kind": "table",
-      "source": "packages/client-sdk/src/data/sqlite/schema/containerSearchSchema.ts",
+      "source": "packages/core/crates/tearleads-client/src/schema/tables/container_search.rs",
       "description": "Local full-text search backing table for containers (folders).\n\nEach row mirrors a `containers` row's resolved display name, normalized for\nsearch. An explicit `INTEGER PRIMARY KEY` column (`search_rowid`) anchors\nboth external-content FTS5 virtual tables (`container_search_fts_word` with\n`unicode61` and `container_search_fts_trigram` with `trigram`) so SQLite\n`VACUUM` never renumbers rowids under FTS5.\n\nBecause the FTS5 virtual tables are purely derived, local database backups\nexport this regular table and rebuild both FTS5 indexes on restore.",
       "columns": [
         {
@@ -502,7 +486,7 @@
           "type": "integer",
           "notNull": false,
           "default": null,
-          "primaryKey": false,
+          "primaryKey": true,
           "unique": false,
           "enumValues": null,
           "description": "Integer primary key (an alias of the SQLite rowid) assigned on insert.\nBoth FTS5 indexes use it as their rowid."
@@ -548,15 +532,7 @@
           "description": "Searchable container type terms (e.g. `\"folder folders\"`). Indexed in the\nword FTS5 table only so typing `\"folder\"` matches visible folders without\nsubstring trigram false positives."
         }
       ],
-      "primaryKeys": [
-        {
-          "name": "container_search_content_search_rowid_pk",
-          "columns": [
-            "search_rowid"
-          ],
-          "description": null
-        }
-      ],
+      "primaryKeys": [],
       "uniqueConstraints": [],
       "indexes": [],
       "foreignKeys": [],
@@ -568,7 +544,7 @@
     {
       "name": "container_search_fts_trigram",
       "kind": "virtual",
-      "source": "packages/client-sdk/src/data/sqlite/schema/containerSearchSchema.ts",
+      "source": "packages/core/crates/tearleads-client/src/schema/tables/container_search.rs",
       "description": "Substring index over `container_search_content`: the word index's shape with\nthe `trigram` tokenizer, so a query can match inside folder names.",
       "columns": [
         {
@@ -594,7 +570,7 @@
     {
       "name": "container_search_fts_word",
       "kind": "virtual",
-      "source": "packages/client-sdk/src/data/sqlite/schema/containerSearchSchema.ts",
+      "source": "packages/core/crates/tearleads-client/src/schema/tables/container_search.rs",
       "description": "Word index over `container_search_content`: an external-content FTS5 table\nkeyed by `search_rowid`, tokenized with `unicode61` (diacritics removed). It\nkeeps no copy of the text. Search persistence writes it with each content\nrow and rebuilds it when it is created over existing rows, such as after a\nlocal backup restore.",
       "columns": [
         {
@@ -630,7 +606,7 @@
     {
       "name": "container_sync_watermarks",
       "kind": "table",
-      "source": "packages/client-sdk/src/data/sqlite/schema/containerSyncWatermarkSchema.ts",
+      "source": "packages/core/crates/tearleads-client/src/schema/tables/local_sync.rs",
       "description": "Per-lane sync state for container data: the server cursor and the local\nfreshness marker share one row per lane.\n\nContainer sync is split into lanes, such as a parent-container child lane or\na container-document membership lane. The cursor lets the next request\nresume without replaying the entire tree. The freshness marker records the\nlast fully drained check independently of the cursor: empty server\nresponses do not always carry a new watermark, but startup still needs to\nknow that it recently checked the lane before polling again.\n\nIndexes:\n- `(laneKind, laneId)` is the primary key and stores one row per lane.",
       "columns": [
         {
@@ -725,7 +701,7 @@
     {
       "name": "containers",
       "kind": "table",
-      "source": "packages/client-sdk/src/data/sqlite/schema/containerSchema.ts",
+      "source": "packages/core/crates/tearleads-client/src/schema/tables/containers.rs",
       "description": "Materialized local container tree.\n\nContainer rows describe the tree and its encrypted metadata document;\nmetadata rows live in `documents`. Lists show a container's server\ntimestamps once it has synced, and its local timestamps before.\n`(parentId) where parentId is not null` serves child-folder listings.",
       "columns": [
         {
@@ -733,7 +709,7 @@
           "type": "text",
           "notNull": false,
           "default": null,
-          "primaryKey": false,
+          "primaryKey": true,
           "unique": false,
           "enumValues": null,
           "description": "Container id; the primary key for structural lookups."
@@ -859,15 +835,7 @@
           "description": "ISO-8601 server update time; null until the container has synced, and\ncleared by a remote reset or when the container is re-homed to another\norganization or metadata document."
         }
       ],
-      "primaryKeys": [
-        {
-          "name": "containers_id_pk",
-          "columns": [
-            "id"
-          ],
-          "description": null
-        }
-      ],
+      "primaryKeys": [],
       "uniqueConstraints": [],
       "indexes": [
         {
@@ -902,7 +870,7 @@
     {
       "name": "document_attachment_blob_projection",
       "kind": "table",
-      "source": "packages/client-sdk/src/data/sqlite/schema/documentAttachmentSchema.ts",
+      "source": "packages/core/crates/tearleads-client/src/schema/tables/document_attachments.rs",
       "description": "Local attachment blob projection for stored documents.\n\nThis table tracks the attachment blobs currently available to the client for\neach document slot. `blobId` is optional because the local storage key can be\nknown before the server blob identity has been assigned or downloaded.\n\nIndexes:\n- `(localId, slotId)` is the primary key and keeps one projected blob per\n  document attachment slot.",
       "columns": [
         {
@@ -1029,7 +997,7 @@
     {
       "name": "document_calendar_index",
       "kind": "table",
-      "source": "packages/client-sdk/src/data/sqlite/schema/documentCalendarSchema.ts",
+      "source": "packages/core/crates/tearleads-client/src/schema/tables/document_calendar.rs",
       "description": "Per-document index ledger and calendar source metadata for hydrated Loro\ndocuments that participate in calendar queries.\n\nRows are stamped with `(index_version, snapshot_end_version)` so incremental\nbackfill skips already-indexed documents (including calendars with zero\nevents or dated document types whose date fields are currently blank).",
       "columns": [
         {
@@ -1138,7 +1106,7 @@
     {
       "name": "document_calendar_items",
       "kind": "table",
-      "source": "packages/client-sdk/src/data/sqlite/schema/documentCalendarSchema.ts",
+      "source": "packages/core/crates/tearleads-client/src/schema/tables/document_calendar.rs",
       "description": "Normalized calendar items projected from hydrated Loro documents (both\ncalendar events and virtual dates such as expirations, birthdays, and to-do\ndue dates).\n\nAn explicit `INTEGER PRIMARY KEY` column (`calendar_item_rowid`) anchors both\nexternal-content FTS5 virtual tables (`document_calendar_items_fts_word` with\n`unicode61` and `document_calendar_items_fts_trigram` with `trigram`) so\nSQLite `VACUUM` never renumbers rowids under FTS5.\n\nRe-indexing a document deletes its items and inserts the new projection.\nText fields are trimmed, dates are `YYYY-MM-DD`, and clock times are 24-hour\n`HH:MM`.",
       "columns": [
         {
@@ -1146,7 +1114,7 @@
           "type": "integer",
           "notNull": false,
           "default": null,
-          "primaryKey": false,
+          "primaryKey": true,
           "unique": false,
           "enumValues": null,
           "description": "Rowid assigned by SQLite on insert; the FTS5 tables\nkey their entries by it."
@@ -1322,15 +1290,7 @@
           "description": "Id of the document row the item came from, such as an event or\nto-do row; null for items taken from a document field."
         }
       ],
-      "primaryKeys": [
-        {
-          "name": "document_calendar_items_calendar_item_rowid_pk",
-          "columns": [
-            "calendar_item_rowid"
-          ],
-          "description": null
-        }
-      ],
+      "primaryKeys": [],
       "uniqueConstraints": [
         {
           "name": "document_calendar_items_local_id_item_key_unique",
@@ -1377,7 +1337,7 @@
     {
       "name": "document_calendar_items_fts_trigram",
       "kind": "virtual",
-      "source": "packages/client-sdk/src/data/sqlite/schema/documentCalendarSchema.ts",
+      "source": "packages/core/crates/tearleads-client/src/schema/tables/document_calendar.rs",
       "description": "Substring index over `document_calendar_items`: the word index's shape with\nthe `trigram` tokenizer, so a query can match inside words.",
       "columns": [
         {
@@ -1423,7 +1383,7 @@
     {
       "name": "document_calendar_items_fts_word",
       "kind": "virtual",
-      "source": "packages/client-sdk/src/data/sqlite/schema/documentCalendarSchema.ts",
+      "source": "packages/core/crates/tearleads-client/src/schema/tables/document_calendar.rs",
       "description": "Word index over the title, location, and notes of `document_calendar_items`:\nan external-content FTS5 table keyed by `calendar_item_rowid`, tokenized with\n`unicode61` (diacritics removed). It keeps no copy of the text and is rebuilt\nwhen it is created over existing rows.",
       "columns": [
         {
@@ -1469,7 +1429,7 @@
     {
       "name": "document_container_projection",
       "kind": "table",
-      "source": "packages/client-sdk/src/data/sqlite/schema/documentProjectionSchema.ts",
+      "source": "packages/core/crates/tearleads-client/src/schema/tables/document_projections.rs",
       "description": "Local many-to-many projection between documents and containers.\n\nThe document summary row stores one selected `containerId` for primary list\nplacement, while this table keeps the full set of linked containers returned\nby container/document sync. Removing a container deletes its links and may\nrepair affected document summary rows to point at another remaining link.\n\nIndexes:\n- `(documentId, containerId)` is the primary key and prevents duplicate\n  links for the same document/container pair.\n- `(containerId, documentId)` serves the container-filtered link scans\n  (folder item and sidebar windows) as a covering index search.",
       "columns": [
         {
@@ -1537,7 +1497,7 @@
     {
       "name": "document_discovery_heads",
       "kind": "table",
-      "source": "packages/client-sdk/src/data/sqlite/schema/documentDiscoveryEvidenceSchema.ts",
+      "source": "packages/core/crates/tearleads-client/src/schema/tables/document_discovery.rs",
       "description": "Only the verified signed head writes this cache, never listing fields.",
       "columns": [
         {
@@ -1612,7 +1572,7 @@
     {
       "name": "document_discovery_sequence",
       "kind": "table",
-      "source": "packages/client-sdk/src/data/sqlite/schema/documentDiscoveryEvidenceSchema.ts",
+      "source": "packages/core/crates/tearleads-client/src/schema/tables/document_discovery.rs",
       "description": "Local request order, independent of untrusted server epoch claims.",
       "columns": [
         {
@@ -1658,7 +1618,7 @@
     {
       "name": "document_history_checkpoints",
       "kind": "table",
-      "source": "packages/client-sdk/src/data/sqlite/schema/documentRecordSchema.ts",
+      "source": "packages/core/crates/tearleads-client/src/schema/tables/documents.rs",
       "description": "Full-history persistence for local documents (checkpoint + tail) — the ONLY\ndurable content source. Record rows in `documents` carry runtime metadata\nand the content frontier (`snapshotEndVersion`), never content. The\ncheckpoint holds a full-history snapshot refreshed only at compaction, and\nthe tail appends every update (local deltas and decrypted remote updates)\nwritten since. Restore = import checkpoint + replay tail; compaction =\nexport full history from the live doc, replace the checkpoint, clear the\ntail — all bounded and amortized. Container metadata stores its content (an\nexported-updates blob) as its checkpoint row, with no tail.",
       "columns": [
         {
@@ -1743,7 +1703,7 @@
     {
       "name": "document_history_updates",
       "kind": "table",
-      "source": "packages/client-sdk/src/data/sqlite/schema/documentRecordSchema.ts",
+      "source": "packages/core/crates/tearleads-client/src/schema/tables/documents.rs",
       "description": "The local update log: one row per Loro update, serving as both the history\ntail (restore = checkpoint + tail) and the outbound write queue.\n\nEvery locally authored update is stored once. While it waits for sync it\ncarries an `updateId` (the id submitted to the server) and the version-vector\nmetadata the submission needs; settlement clears them, leaving the row as\nordinary tail history until compaction folds it into a checkpoint. Before a\nsend, a contiguous run of queued local rows may be replaced by one merged\nrow holding exactly their operations: the first row is updated in place\n(same `id`, `createdAt` and `rowid`, so the same queue and replay position)\nunder a fresh `updateId`, and the other rows are deleted.\n\nInvariant: compaction never deletes a queued row, so a checkpoint can cover\na queued update's operations without removing it from the queue.",
       "columns": [
         {
@@ -1751,7 +1711,7 @@
           "type": "text",
           "notNull": false,
           "default": null,
-          "primaryKey": false,
+          "primaryKey": true,
           "unique": false,
           "enumValues": null,
           "description": "Row id; tail compaction deletes by it."
@@ -1847,15 +1807,7 @@
           "description": "Durable bound on rekeys of a queued row; a merged row takes\nthe largest count among the rows it replaces."
         }
       ],
-      "primaryKeys": [
-        {
-          "name": "document_history_updates_id_pk",
-          "columns": [
-            "id"
-          ],
-          "description": null
-        }
-      ],
+      "primaryKeys": [],
       "uniqueConstraints": [],
       "indexes": [
         {
@@ -1905,7 +1857,7 @@
     {
       "name": "document_intent_link_targets",
       "kind": "table",
-      "source": "packages/client-sdk/src/data/sqlite/schema/documentPlacementIntentSchema.ts",
+      "source": "packages/core/crates/tearleads-client/src/schema/tables/document_discovery.rs",
       "description": "Additional link targets of a document placement intent in `localIntents`,\nkeyed by that intent's current revision id and settled with it.",
       "columns": [
         {
@@ -1963,7 +1915,7 @@
     {
       "name": "document_lane_revalidations",
       "kind": "table",
-      "source": "packages/client-sdk/src/data/sqlite/schema/containerSyncWatermarkSchema.ts",
+      "source": "packages/core/crates/tearleads-client/src/schema/tables/local_sync.rs",
       "description": "Containers whose document lane a tree listing showed may have moved, and\nthat still owe a listing. Every server write that changes what a\ncontainer's document lane returns republishes the container's row, so a\ntree listing that is served the row owes the lane one listing. The catch-up\nafter an acknowledged connection lists only the lanes owed here, and the\nlanes that never settled, instead of every lane it knows. The row is\nwritten before the serving lane's watermark advances past the container's\nrow, so a restart before the listing still owes it.",
       "columns": [
         {
@@ -1971,7 +1923,7 @@
           "type": "text",
           "notNull": true,
           "default": null,
-          "primaryKey": false,
+          "primaryKey": true,
           "unique": false,
           "enumValues": null,
           "description": "The container whose document lane is owed a listing."
@@ -1997,15 +1949,7 @@
           "description": "When this device last recorded the request."
         }
       ],
-      "primaryKeys": [
-        {
-          "name": "document_lane_revalidations_container_id_pk",
-          "columns": [
-            "container_id"
-          ],
-          "description": null
-        }
-      ],
+      "primaryKeys": [],
       "uniqueConstraints": [],
       "indexes": [],
       "foreignKeys": [],
@@ -2017,7 +1961,7 @@
     {
       "name": "document_listing_revalidations",
       "kind": "table",
-      "source": "packages/client-sdk/src/data/sqlite/schema/documentListingRevalidationSchema.ts",
+      "source": "packages/core/crates/tearleads-client/src/schema/tables/document_discovery.rs",
       "description": "Records of ordinary documents that a container listing showed moved past\nwhat the record last read, and that still owe a read. A document whose\nlane covers it is not probed when its store opens or its socket\nreconnects, so this row is what recovers an edit or an access change whose\nhint was lost. It is written before the lane watermark advances past the\nlisted row, so a restart before the read still owes it.\n\nA debt belongs to one record, not to the document: after an identity\nrecovery or a relink two records can name one server document, and each\nkeeps its own cursor and key bundle. A store reads and settles only its own\nrecord's debt.",
       "columns": [
         {
@@ -2025,7 +1969,7 @@
           "type": "text",
           "notNull": true,
           "default": null,
-          "primaryKey": false,
+          "primaryKey": true,
           "unique": false,
           "enumValues": null,
           "description": "The record that owes the read."
@@ -2081,15 +2025,7 @@
           "description": "When this device last recorded the request."
         }
       ],
-      "primaryKeys": [
-        {
-          "name": "document_listing_revalidations_local_id_pk",
-          "columns": [
-            "local_id"
-          ],
-          "description": null
-        }
-      ],
+      "primaryKeys": [],
       "uniqueConstraints": [],
       "indexes": [],
       "foreignKeys": [],
@@ -2101,7 +2037,7 @@
     {
       "name": "document_loro_isolation",
       "kind": "table",
-      "source": "packages/client-sdk/src/data/sqlite/schema/documentLoroWindowSchema.ts",
+      "source": "packages/core/crates/tearleads-client/src/schema/tables/document_loro_windows.rs",
       "description": "Updates a death left unattributed: a window of several updates, or one\nread by a lifetime that had already failed. While a scope has suspects its\npulls ask for one update a page, so each is read alone and a later death\ncounts toward it. One row per document scope.",
       "columns": [
         {
@@ -2166,7 +2102,7 @@
     {
       "name": "document_loro_windows",
       "kind": "table",
-      "source": "packages/client-sdk/src/data/sqlite/schema/documentLoroWindowSchema.ts",
+      "source": "packages/core/crates/tearleads-client/src/schema/tables/document_loro_windows.rs",
       "description": "A lifetime reading served updates with Loro. The row is committed once\nthe reader's history is built, before the page's first update is read,\nand deleted when the page's save commits, so a row whose lifetime has\nended was left by a process that crashed or was killed mid-import, and the\nnext sync pass attributes or isolates its updates. One row per\ndocument scope and lifetime: a second pass reading the scope at once\nreplaces it, and each pass deletes only the row it wrote.",
       "columns": [
         {
@@ -2292,7 +2228,7 @@
     {
       "name": "document_orphan_blob_reclaims",
       "kind": "table",
-      "source": "packages/client-sdk/src/data/sqlite/schema/documentOrphanBlobReclaimSchema.ts",
+      "source": "packages/core/crates/tearleads-client/src/schema/tables/document_sync.rs",
       "description": "Durable byte-reclamation queue populated before orphan attachment rows go.",
       "columns": [
         {
@@ -2318,7 +2254,7 @@
     {
       "name": "document_peer_preemptions",
       "kind": "table",
-      "source": "packages/client-sdk/src/data/sqlite/schema/documentSyncVerdictSchema.ts",
+      "source": "packages/core/crates/tearleads-client/src/schema/tables/document_sync.rs",
       "description": "Served updates this device voided because they reused ids of operations it\nholds under its own peer id with other operations: their writer committed\noperations as this device, and a reader that judged that update before\nthis device's own voids this device's. A notice outlives its void row and\nis reported once, when written.",
       "columns": [
         {
@@ -2424,7 +2360,7 @@
     {
       "name": "document_pending_attachments",
       "kind": "table",
-      "source": "packages/client-sdk/src/data/sqlite/schema/documentAttachmentSchema.ts",
+      "source": "packages/core/crates/tearleads-client/src/schema/tables/document_attachments.rs",
       "description": "Pending attachment uploads for local document changes.\n\nThese rows describe attachment blobs referenced by local document mutations\nthat have not yet been folded into the synced attachment/blob projection.\nOnce the attachment is accepted or discarded, the pending row is removed.\n\nIndexes:\n- `(localId, slotId)` is the primary key and keeps one pending blob per\n  document attachment slot.",
       "columns": [
         {
@@ -2621,7 +2557,7 @@
     {
       "name": "document_projection",
       "kind": "table",
-      "source": "packages/client-sdk/src/data/sqlite/schema/documentProjectionSchema.ts",
+      "source": "packages/core/crates/tearleads-client/src/schema/tables/document_projections.rs",
       "description": "Queryable document summary and detail projection.\n\nThe durable Loro state lives in `documents`. This table stores the fields the\napp needs for document lists, summaries, and fast detail hydration without\nopening the full Loro snapshot on every read.\n\nThe projected full text lives in `documentProjectionText`, keyed by the same\n`localId`. Keeping it out of this row keeps list/window scans narrow: the\nsidebar and summary queries read titles and placement from rows whose size\ndoes not grow with document content.\n\nIndexes:\n- `localId` is the primary key for document projection lookups.\n- `(containerId, updatedAt, localId) where containerId is not null` serves\n  container-scoped window/count scans without walking the whole table.\n- `(organizationId) where containerId is null` serves the orphan-recovery\n  existence and window scans.\n- `(documentId) where documentId is not null` serves the linked-placement\n  join from `documentContainerProjection` and server-id lookups.",
       "columns": [
         {
@@ -2629,7 +2565,7 @@
           "type": "text",
           "notNull": false,
           "default": null,
-          "primaryKey": false,
+          "primaryKey": true,
           "unique": false,
           "enumValues": null,
           "description": "Stable local document id. This joins to `documents.localId` for\nrows where `documents.appKind = documents`."
@@ -2705,15 +2641,7 @@
           "description": "Timestamp used for document list ordering."
         }
       ],
-      "primaryKeys": [
-        {
-          "name": "document_projection_local_id_pk",
-          "columns": [
-            "local_id"
-          ],
-          "description": null
-        }
-      ],
+      "primaryKeys": [],
       "uniqueConstraints": [],
       "indexes": [
         {
@@ -2761,7 +2689,7 @@
     {
       "name": "document_projection_text",
       "kind": "table",
-      "source": "packages/client-sdk/src/data/sqlite/schema/documentProjectionSchema.ts",
+      "source": "packages/core/crates/tearleads-client/src/schema/tables/document_projections.rs",
       "description": "Projected document text, split from `documentProjection` so content size\nnever bloats the rows that list/window queries scan. Loaded only by detail\nreads (`loadDocument`) and the save-timestamp change check.",
       "columns": [
         {
@@ -2769,7 +2697,7 @@
           "type": "text",
           "notNull": false,
           "default": null,
-          "primaryKey": false,
+          "primaryKey": true,
           "unique": false,
           "enumValues": null,
           "description": "Stable local document id, matching `documentProjection.localId`."
@@ -2795,15 +2723,7 @@
           "description": "JSON object with one entry per attachment the document\ncontent records, keyed `<contentSha256>:<slotId>`, whose value holds the\nfile `name` and its lower-cased `search` form. Null until the names are\nfirst projected; a backfill fills null rows."
         }
       ],
-      "primaryKeys": [
-        {
-          "name": "document_projection_text_local_id_pk",
-          "columns": [
-            "local_id"
-          ],
-          "description": null
-        }
-      ],
+      "primaryKeys": [],
       "uniqueConstraints": [],
       "indexes": [
         {
@@ -2827,7 +2747,7 @@
     {
       "name": "document_purge_checkpoints",
       "kind": "table",
-      "source": "packages/client-sdk/src/data/sqlite/schema/keyingCheckpointSchema.ts",
+      "source": "packages/core/crates/tearleads-client/src/schema/tables/keying_checkpoints.rs",
       "description": "Durable terminal pins for documents whose signed purge proof was verified.\nThese survive remote-state resets so a dishonest API cannot later replay the\npre-purge writer projection and resurrect locally deleted content.",
       "columns": [
         {
@@ -2893,7 +2813,7 @@
     {
       "name": "document_recorded_attachment_slots",
       "kind": "table",
-      "source": "packages/client-sdk/src/data/sqlite/schema/documentAttachmentSightingSchema.ts",
+      "source": "packages/core/crates/tearleads-client/src/schema/tables/document_attachments.rs",
       "description": "The attachment slots a document store saw its document record, kept so a\nstore opened after a restart or reload still detaches a binding whose slot\nit saw recorded and later reads removed. One row per slot; deleting or\nrebinding the local record drops its rows.",
       "columns": [
         {
@@ -2969,7 +2889,7 @@
     {
       "name": "document_search_content",
       "kind": "table",
-      "source": "packages/client-sdk/src/data/sqlite/schema/documentSearchSchema.ts",
+      "source": "packages/core/crates/tearleads-client/src/schema/tables/document_search.rs",
       "description": "Local full-text search backing table for hydrated Loro documents.\n\nEach row stores normalized, secret-filtered searchable text extracted by the\nactive document projector registry. An explicit `INTEGER PRIMARY KEY` column\n(`search_rowid`) anchors both external-content FTS5 virtual tables\n(`document_search_fts_word` with `unicode61` and `document_search_fts_trigram`\nwith `trigram`) so SQLite `VACUUM` never renumbers rowids under FTS5.\n\nBecause the FTS5 virtual tables are purely derived, local database backups\nexport this regular table and rebuild both FTS5 indexes on restore.",
       "columns": [
         {
@@ -2977,7 +2897,7 @@
           "type": "integer",
           "notNull": false,
           "default": null,
-          "primaryKey": false,
+          "primaryKey": true,
           "unique": false,
           "enumValues": null,
           "description": "Integer primary key (an alias of the SQLite rowid) assigned on insert.\nBoth FTS5 indexes use it as their rowid."
@@ -3063,15 +2983,7 @@
           "description": "The document's `snapshot_end_version` when the row was indexed. The\nbackfill reindexes the row once the document's value differs."
         }
       ],
-      "primaryKeys": [
-        {
-          "name": "document_search_content_search_rowid_pk",
-          "columns": [
-            "search_rowid"
-          ],
-          "description": null
-        }
-      ],
+      "primaryKeys": [],
       "uniqueConstraints": [],
       "indexes": [
         {
@@ -3095,7 +3007,7 @@
     {
       "name": "document_search_fts_trigram",
       "kind": "virtual",
-      "source": "packages/client-sdk/src/data/sqlite/schema/documentSearchSchema.ts",
+      "source": "packages/core/crates/tearleads-client/src/schema/tables/document_search.rs",
       "description": "Substring index over `document_search_content`: the content columns with the\n`trigram` tokenizer, so a query can match inside words. Excludes `type_text`\nso short substrings never match unrelated document type names.",
       "columns": [
         {
@@ -3151,7 +3063,7 @@
     {
       "name": "document_search_fts_word",
       "kind": "virtual",
-      "source": "packages/client-sdk/src/data/sqlite/schema/documentSearchSchema.ts",
+      "source": "packages/core/crates/tearleads-client/src/schema/tables/document_search.rs",
       "description": "Word index over `document_search_content`: an external-content FTS5 table\nkeyed by `search_rowid`, tokenized with `unicode61` (diacritics removed). It\nkeeps no copy of the text. Search persistence writes it with each content\nrow and rebuilds it when it is created over existing rows, such as after a\nlocal backup restore.",
       "columns": [
         {
@@ -3217,7 +3129,7 @@
     {
       "name": "document_sync_progress",
       "kind": "table",
-      "source": "packages/client-sdk/src/data/sqlite/schema/documentSyncVerdictSchema.ts",
+      "source": "packages/core/crates/tearleads-client/src/schema/tables/document_sync.rs",
       "description": "Where a document's last completed pull reached, what it was judged with,\nand what the pull in progress started from. One row per document scope.",
       "columns": [
         {
@@ -3332,7 +3244,7 @@
     {
       "name": "document_void_updates",
       "kind": "table",
-      "source": "packages/client-sdk/src/data/sqlite/schema/documentSyncVerdictSchema.ts",
+      "source": "packages/core/crates/tearleads-client/src/schema/tables/document_sync.rs",
       "description": "Served updates this device will never apply: their payload is not the\nupdate their signed metadata declares, or they cannot join the history\nbuilt from every earlier served update. Each is reported once, when its\nrow is first written; none sets the document's sync failure.",
       "columns": [
         {
@@ -3448,7 +3360,7 @@
     {
       "name": "documents",
       "kind": "table",
-      "source": "packages/client-sdk/src/data/sqlite/schema/documentRecordSchema.ts",
+      "source": "packages/core/crates/tearleads-client/src/schema/tables/documents.rs",
       "description": "Durable Loro-backed document records shared by app features.\n\nThis table stores encrypted document runtime state for multiple app domains.\n`appKind` namespaces records for documents and container metadata. User-facing\nlist data is projected into feature-specific read models.\n\nIndexes:\n- `(appKind, localId)` is the primary key and scopes local document lookups.\n- `(appKind, documentId) where documentId is not null` supports resolving a\n  server document id back to the local row during discovery and relinking.\n- `(appKind, localId)` over records whose `pendingBaseVersion` differs from\n  a non-empty `snapshotEndVersion` serves the pending-write queue's\n  deferred-tail scan, which repeats that condition, so it reads only\n  unsettled records instead of every synced one.",
       "columns": [
         {
@@ -3730,7 +3642,7 @@
     {
       "name": "dormant_container_metadata",
       "kind": "table",
-      "source": "packages/client-sdk/src/data/sqlite/schema/containerSchema.ts",
+      "source": "packages/core/crates/tearleads-client/src/schema/tables/containers.rs",
       "description": "Organization attribution for container metadata retained after access loss.\nThe container row is removed on revocation, so this marker retains the\norganization scope needed by a later access-restoration sweep.",
       "columns": [
         {
@@ -3738,7 +3650,7 @@
           "type": "text",
           "notNull": true,
           "default": null,
-          "primaryKey": false,
+          "primaryKey": true,
           "unique": false,
           "enumValues": null,
           "description": "Removed container whose metadata document rows are retained."
@@ -3764,15 +3676,7 @@
           "description": "ISO-8601 time the container was removed and its metadata retained."
         }
       ],
-      "primaryKeys": [
-        {
-          "name": "dormant_container_metadata_container_id_pk",
-          "columns": [
-            "container_id"
-          ],
-          "description": null
-        }
-      ],
+      "primaryKeys": [],
       "uniqueConstraints": [],
       "indexes": [
         {
@@ -3797,7 +3701,7 @@
     {
       "name": "dormant_metadata_sweep_requests",
       "kind": "table",
-      "source": "packages/client-sdk/src/data/sqlite/schema/containerSchema.ts",
+      "source": "packages/core/crates/tearleads-client/src/schema/tables/containers.rs",
       "description": "Durable request for a post-access-restoration crawl and sweep. Attempt state\nenforces exponential backoff and a bounded retry budget across restarts.",
       "columns": [
         {
@@ -3882,7 +3786,7 @@
     {
       "name": "local_intents",
       "kind": "table",
-      "source": "packages/client-sdk/src/data/sqlite/schema/localIntentSchema.ts",
+      "source": "packages/core/crates/tearleads-client/src/schema/tables/local_sync.rs",
       "description": "Device-first structural writes waiting for remote replay: container creates,\ncontainer moves, and document placement (move and link) intents.\n\nEvery lane shares one revision protocol: `id` is rewritten on each enqueue or\nrepair, settlement compares `(id, updatedAt)` before acting, and replay runs\nin `createdAt` order. Remote reset deletes the scoped intents of every lane\n(and re-queues creates for surviving containers); nothing here survives a\nreset. Durable requests that must survive reset (the principal mutation\njournal and organization provisioning attempts) live in their own tables.\n\nIndexes:\n- `(lane, subjectId)` is unique so repeated enqueues coalesce per lane.\n- `(lane, syncStatus, createdAt)` lists a lane's queue in order.",
       "columns": [
         {
@@ -3890,7 +3794,7 @@
           "type": "text",
           "notNull": false,
           "default": null,
-          "primaryKey": false,
+          "primaryKey": true,
           "unique": false,
           "enumValues": null,
           "description": "Revision token and primary key."
@@ -4076,15 +3980,7 @@
           "description": "ISO-8601 time of the last target or status change."
         }
       ],
-      "primaryKeys": [
-        {
-          "name": "local_intents_id_pk",
-          "columns": [
-            "id"
-          ],
-          "description": null
-        }
-      ],
+      "primaryKeys": [],
       "uniqueConstraints": [
         {
           "name": "local_intents_lane_subject_id_unique",
@@ -4119,7 +4015,7 @@
     {
       "name": "local_schema_migrations",
       "kind": "table",
-      "source": "packages/client-sdk/src/data/sqlite/migrations/migrateLocalSchema.ts",
+      "source": "packages/core/crates/tearleads-client/src/schema/tables/local_schema_migrations.rs",
       "description": "The local schema migration ledger: one row per recorded step of\n`localSchemaMigrations`, the baseline included. A database whose ledger runs\npast this build's newest step is refused as ahead, and one that names a\ndifferent step at some version is refused as diverged (`localSchemaState`).",
       "columns": [
         {
@@ -4140,7 +4036,7 @@
           "primaryKey": false,
           "unique": false,
           "enumValues": null,
-          "description": "The step's name, in lowercase snake_case."
+          "description": "The step's name, in lowercase `snake_case`."
         },
         {
           "name": "applied_at",
@@ -4165,7 +4061,7 @@
     {
       "name": "local_sync_notices",
       "kind": "table",
-      "source": "packages/client-sdk/src/data/sqlite/schema/localSyncNoticeSchema.ts",
+      "source": "packages/core/crates/tearleads-client/src/schema/tables/local_sync.rs",
       "description": "Payload-free, device-local notices for automatic sync actions that leave no\nqueued write behind (such as reverting a folder move that exceeded a hard\nstructural bound). Listed in `DEVICE_LOCAL_TABLE_NAMES` so backups never\nexport or restore rows from another install.",
       "columns": [
         {
@@ -4263,7 +4159,7 @@
     {
       "name": "organization_data_usage_snapshots",
       "kind": "table",
-      "source": "packages/client-sdk/src/data/sqlite/schema/organizationDataUsageSchema.ts",
+      "source": "packages/core/crates/tearleads-client/src/schema/tables/organizations.rs",
       "description": "One server-computed usage snapshot per organization requester. The\nper-category document breakdown is the response's own array, stored as\nJSON in canonical category order in `categoryBreakdownJson` and re-validated\nagainst the response schema on every read; a row that fails is purged.",
       "columns": [
         {
@@ -4398,7 +4294,7 @@
     {
       "name": "organization_founders",
       "kind": "table",
-      "source": "packages/client-sdk/src/data/sqlite/schema/organizationFounderSchema.ts",
+      "source": "packages/core/crates/tearleads-client/src/schema/tables/organizations.rs",
       "description": "Immutable authority for a personal organization's signed replacement.",
       "columns": [
         {
@@ -4454,7 +4350,7 @@
     {
       "name": "organization_presentation_denials",
       "kind": "table",
-      "source": "packages/client-sdk/src/data/sqlite/schema/organizationReadModelSchema.ts",
+      "source": "packages/core/crates/tearleads-client/src/schema/tables/organization_read_models.rs",
       "description": "Durable record of a server 403/404 for one requester's presentation\nprojection. Written before the revoked rows are purged so a purge failure\nfollowed by an offline restart cannot serve the revoked projection; cleared\nonly by a successful authoritative reconcile for the same scope.",
       "columns": [
         {
@@ -4520,7 +4416,7 @@
     {
       "name": "organization_provisioning_attempts",
       "kind": "table",
-      "source": "packages/client-sdk/src/data/sqlite/schema/organizationProvisioningAttemptSchema.ts",
+      "source": "packages/core/crates/tearleads-client/src/schema/tables/organizations.rs",
       "description": "Durable client-side provisioning handoff, keyed by the replacement source,\nnative-restore scope, or (for ordinary creates) the generated organization\nid.\n\nThe replacement request is intentionally retained until both remote\nprovisioning and the organization-scoped local reset commit. A lost HTTP\nresponse or a failed local reset can therefore replay the exact signed\nartifacts instead of minting an incompatible second organization. Ordinary\ncreates retain a user-and-input-scoped intent only until the local bootstrap\ncommits, allowing a subsequent deliberate create with identical inputs.\nGreenfield storage: prechange attempts are not migrated.",
       "columns": [
         {
@@ -4629,7 +4525,7 @@
     {
       "name": "organization_read_model_container_grants",
       "kind": "table",
-      "source": "packages/client-sdk/src/data/sqlite/schema/organizationReadModelSchema.ts",
+      "source": "packages/core/crates/tearleads-client/src/schema/tables/organization_read_models.rs",
       "description": "Whole-lane container grants used only by organization presentation reads.",
       "columns": [
         {
@@ -4826,7 +4722,7 @@
     {
       "name": "organization_read_model_directory_users",
       "kind": "table",
-      "source": "packages/client-sdk/src/data/sqlite/schema/organizationReadModelSchema.ts",
+      "source": "packages/core/crates/tearleads-client/src/schema/tables/organization_read_models.rs",
       "description": "Normalized organization directory rows. `isSelf` is derived at read time.\nRows keep key fingerprints only; keys come from the trusted identity store.",
       "columns": [
         {
@@ -5001,7 +4897,7 @@
     {
       "name": "organization_read_model_group_members",
       "kind": "table",
-      "source": "packages/client-sdk/src/data/sqlite/schema/organizationReadModelSchema.ts",
+      "source": "packages/core/crates/tearleads-client/src/schema/tables/organization_read_models.rs",
       "description": "Direct users bound to the exact state of their group's membership head.\nPublic keys are not repeated here; the directory lane holds them per user.",
       "columns": [
         {
@@ -5087,7 +4983,7 @@
     {
       "name": "organization_read_model_groups",
       "kind": "table",
-      "source": "packages/client-sdk/src/data/sqlite/schema/organizationReadModelSchema.ts",
+      "source": "packages/core/crates/tearleads-client/src/schema/tables/organization_read_models.rs",
       "description": "Normalized visible organization group summaries. The state columns are the\ngroup's exact policy head, all null for a stateless group.\n`members_state_hash` is the state hash of the membership head delivered for\nthe group, null until the groupMemberships lane covers it.",
       "columns": [
         {
@@ -5232,7 +5128,7 @@
     {
       "name": "organization_read_model_requesters",
       "kind": "table",
-      "source": "packages/client-sdk/src/data/sqlite/schema/organizationReadModelSchema.ts",
+      "source": "packages/core/crates/tearleads-client/src/schema/tables/organization_read_models.rs",
       "description": "Requester-scoped fields that must not become organization-global state.",
       "columns": [
         {
@@ -5307,7 +5203,7 @@
     {
       "name": "organization_read_model_state",
       "kind": "table",
-      "source": "packages/client-sdk/src/data/sqlite/schema/organizationReadModelSchema.ts",
+      "source": "packages/core/crates/tearleads-client/src/schema/tables/organization_read_models.rs",
       "description": "Cursor and lane-level fields for one locally projected organization: the\nexact organization policy head, and the state hash of the reserved Members\ngroup's membership head, which the group catalog does not list.",
       "columns": [
         {
@@ -5315,7 +5211,7 @@
           "type": "text",
           "notNull": true,
           "default": null,
-          "primaryKey": false,
+          "primaryKey": true,
           "unique": false,
           "enumValues": null,
           "description": "Organization this projection describes."
@@ -5421,15 +5317,7 @@
           "description": "ISO-8601 time this device last applied a page that changed the row."
         }
       ],
-      "primaryKeys": [
-        {
-          "name": "organization_read_model_state_organization_id_pk",
-          "columns": [
-            "organization_id"
-          ],
-          "description": null
-        }
-      ],
+      "primaryKeys": [],
       "uniqueConstraints": [],
       "indexes": [],
       "foreignKeys": [],
@@ -5441,7 +5329,7 @@
     {
       "name": "organization_sync_pauses",
       "kind": "table",
-      "source": "packages/client-sdk/src/data/sqlite/schema/organizationSyncPauseSchema.ts",
+      "source": "packages/core/crates/tearleads-client/src/schema/tables/organizations.rs",
       "description": "Organizations whose content sync this user has paused on this device.\n\nThe device's own record of the user's choice, which the server also keeps on\ntheir roster entry and sends with their membership list, so a device that\nstarts offline still honors it. It is never an access or keying input: a\npaused organization keeps its grants, keys, and local copy; the device only\nstops sending and fetching its content until the user resumes.",
       "columns": [
         {
@@ -5467,7 +5355,7 @@
     {
       "name": "organization_sync_resume_resets",
       "kind": "table",
-      "source": "packages/client-sdk/src/data/sqlite/schema/organizationSyncPauseSchema.ts",
+      "source": "packages/core/crates/tearleads-client/src/schema/tables/organizations.rs",
       "description": "Organizations resumed from a local sync pause that still owe one completed\nfull-tree remote container crawl so watermarks advanced while paused cannot\nhide containers created or moved during the pause. Keyed by a per-resume\nnonce so a crawl that started before a newer pause/resume cycle cannot clear\nthe newer cycle's owed reset.",
       "columns": [
         {
@@ -5503,7 +5391,7 @@
     {
       "name": "pending_document_discoveries",
       "kind": "table",
-      "source": "packages/client-sdk/src/data/sqlite/schema/documentDiscoveryEvidenceSchema.ts",
+      "source": "packages/core/crates/tearleads-client/src/schema/tables/document_discovery.rs",
       "description": "Untrusted listing candidates retained until signed placement can be checked.",
       "columns": [
         {
@@ -5611,7 +5499,7 @@
     {
       "name": "pending_personal_org_rotations",
       "kind": "table",
-      "source": "packages/client-sdk/src/data/sqlite/schema/userDeviceEnrollmentSchema.ts",
+      "source": "packages/core/crates/tearleads-client/src/schema/tables/identities_and_devices.rs",
       "description": "A personal-organization key rotation still owed after this install removed\na device: one row per identity, cleared once a rotation reaches the target.\nA later removal only raises the target, so an older failure never lowers a\nnewer one.",
       "columns": [
         {
@@ -5676,7 +5564,7 @@
     {
       "name": "principal_grant_retirements",
       "kind": "table",
-      "source": "packages/client-sdk/src/data/sqlite/schema/principalGrantRetirementSchema.ts",
+      "source": "packages/core/crates/tearleads-client/src/schema/tables/principal_policies.rs",
       "description": "A local expectation acknowledged with a policy rotation, not a signed\ndeletion proof. Historical evidence is retained; current resurrection fails.",
       "columns": [
         {
@@ -5741,7 +5629,7 @@
     {
       "name": "principal_history_entries",
       "kind": "table",
-      "source": "packages/client-sdk/src/data/sqlite/schema/principalHistoryEvidenceSchema.ts",
+      "source": "packages/core/crates/tearleads-client/src/schema/tables/principal_history.rs",
       "description": "Entries are selected by their exact signed leaf, including signature bytes,\nor by state hash to supply a held head state to public history reads.",
       "columns": [
         {
@@ -5839,7 +5727,7 @@
     {
       "name": "principal_history_nodes",
       "kind": "table",
-      "source": "packages/client-sdk/src/data/sqlite/schema/principalHistoryEvidenceSchema.ts",
+      "source": "packages/core/crates/tearleads-client/src/schema/tables/principal_history.rs",
       "description": "One row per hash a scope's graph mentions. Child hashes are set once the\nnode itself is stored: that untrusted proof material is checked against a\nlocally restored private root. A row without them is a liveness placeholder\nfor a referenced hash, such as a leaf or a root not stored yet. The count and\n`managed` flag are disposable liveness hints for reclamation.",
       "columns": [
         {
@@ -5961,7 +5849,7 @@
     {
       "name": "principal_history_prefixes",
       "kind": "table",
-      "source": "packages/client-sdk/src/data/sqlite/schema/principalHistoryEvidenceSchema.ts",
+      "source": "packages/core/crates/tearleads-client/src/schema/tables/principal_history.rs",
       "description": "A completed, locally authenticated prefix; never an application trust pin.",
       "columns": [
         {
@@ -6081,7 +5969,7 @@
     {
       "name": "principal_history_stages",
       "kind": "table",
-      "source": "packages/client-sdk/src/data/sqlite/schema/principalHistoryStageSchema.ts",
+      "source": "packages/core/crates/tearleads-client/src/schema/tables/principal_history.rs",
       "description": "Provisional, locally authenticated verification work; never an app\ncheckpoint. `scopeId`, `touchedAt`, and `rootHash` are retention hints,\nnever authenticated recovery state.",
       "columns": [
         {
@@ -6253,7 +6141,7 @@
     {
       "name": "principal_key_envelope_archive",
       "kind": "table",
-      "source": "packages/client-sdk/src/data/sqlite/schema/principalHistoryRetentionSchema.ts",
+      "source": "packages/core/crates/tearleads-client/src/schema/tables/principal_history.rs",
       "description": "Encrypted key candidates survive disposable progress reclamation.",
       "columns": [
         {
@@ -6353,7 +6241,7 @@
     {
       "name": "principal_mutation_journal",
       "kind": "table",
-      "source": "packages/client-sdk/src/data/sqlite/schema/principalMutationJournalSchema.ts",
+      "source": "packages/core/crates/tearleads-client/src/schema/tables/principal_policies.rs",
       "description": "Authored work survives cache resets and remains until its outcome is known.",
       "columns": [
         {
@@ -6419,7 +6307,7 @@
     {
       "name": "principal_policy_bundle_references",
       "kind": "table",
-      "source": "packages/client-sdk/src/data/sqlite/schema/principalPolicySchema.ts",
+      "source": "packages/core/crates/tearleads-client/src/schema/tables/principal_policies.rs",
       "description": "Exact policy states mapped to every retained bundle chain that contains\nthem.",
       "columns": [
         {
@@ -6529,7 +6417,7 @@
     {
       "name": "principal_policy_bundles",
       "kind": "table",
-      "source": "packages/client-sdk/src/data/sqlite/schema/principalPolicySchema.ts",
+      "source": "packages/core/crates/tearleads-client/src/schema/tables/principal_policies.rs",
       "description": "Every verified policy bundle kept per managed principal: the one current\nhead, and older bundles retained for exact-reference verification and epoch\nkey unwrapping. Promotion flips `isCurrent` instead of copying bundles.",
       "columns": [
         {
@@ -6701,7 +6589,7 @@
     {
       "name": "principal_policy_checkpoints",
       "kind": "table",
-      "source": "packages/client-sdk/src/data/sqlite/schema/principalPolicySchema.ts",
+      "source": "packages/core/crates/tearleads-client/src/schema/tables/principal_policies.rs",
       "description": "Durable organization ownership for every managed-principal cache, and its\nmonotonic anti-rollback pin. Policy caching records the owner before any\npin, so a row with a null version, state hash, and update time is owned but\nnot pinned; the pin readers treat it as no checkpoint.",
       "columns": [
         {
@@ -6786,7 +6674,7 @@
     {
       "name": "security_incidents",
       "kind": "table",
-      "source": "packages/client-sdk/src/data/sqlite/schema/securityIncidentSchema.ts",
+      "source": "packages/core/crates/tearleads-client/src/schema/tables/identities_and_devices.rs",
       "description": "Durable local evidence that an SDK trust-boundary verification failed.\n\nError messages and decrypted values are deliberately excluded. Callers may\nattach only hashes that were already part of the verified protocol object.\nRepeated detections of the same evidence update only the occurrence count\nand last-detected timestamp. Remote-state resets do not include this table,\nso an API rollback cannot erase the client's record of having detected it.",
       "columns": [
         {
@@ -6925,7 +6813,7 @@
     {
       "name": "superseded_container_bindings",
       "kind": "table",
-      "source": "packages/client-sdk/src/data/sqlite/schema/containerSchema.ts",
+      "source": "packages/core/crates/tearleads-client/src/schema/tables/containers.rs",
       "description": "Organizations a held folder was re-homed away from by its own owner's signed\ncreate (ordinary billing-purge recovery derives fresh replacement ids instead\nof reusing old container ids). A superseded organization never returns for\nthat id, so a later proof binding the folder back to one of these\norganizations is rejected as a replay. Retained across remote resets.",
       "columns": [
         {
@@ -6980,7 +6868,7 @@
     {
       "name": "trusted_user_identity_pins",
       "kind": "table",
-      "source": "packages/client-sdk/src/data/sqlite/schema/trustedUserIdentityPinSchema.ts",
+      "source": "packages/core/crates/tearleads-client/src/schema/tables/identities_and_devices.rs",
       "description": "Durable pins for user identity bundles.\n\nThe first validated identity accepted for a user in a configured API trust\ndomain is inserted once. Later observations must match every suite, public\nkey, and fingerprint exactly; the persistence adapter never changes those\ncolumns. `firstSeenAt` records when the local trust decision was made and is\nlikewise immutable. `provenance` (`self`, `link`, or `observed`) records how\nthe pin was established; only `self` and `link` admit a user, and it only\nrises. A table without it is an obsolete local database.\n\nIndexes:\n- `(identityTrustDomain, userId)` is the primary key and scopes a user pin to\n  the host-configured API authority that supplied it.\n- `(identityTrustDomain, signingKeyFingerprint)` binds the reverse identity\n  mapping durably, including across session recreation. There is no\n  migration for a table that already violates it. Earlier builds pinned a\n  registration's user id before the server confirmed it, so a device that\n  ran one may hold two users on one key; deployments are greenfield, and\n  such a device clears its local data, which recreates this table empty. A\n  device that used an environment before a reset does the same (see\n  docs/developer/operations/greenfield-reset.md).",
       "columns": [
         {
@@ -7132,7 +7020,7 @@
     {
       "name": "user_device_chain_checkpoints",
       "kind": "table",
-      "source": "packages/client-sdk/src/data/sqlite/schema/trustedUserIdentityPinSchema.ts",
+      "source": "packages/core/crates/tearleads-client/src/schema/tables/identities_and_devices.rs",
       "description": "Durable anti-rollback checkpoints for verified peer (and self) user device\nchains. Keyed by the full trusted root identity\n`(identityTrustDomain, userId, rootSigningKeyFingerprint, rootRecoveryKeyFingerprint)`\nso an unpinned or substituted candidate during staged admission can never\npoison the honest identity's checkpoint, while preventing a dishonest server\nfrom rolling back or equivocating on a verified chain across restarts or LRU\nevictions. Each row may also hold the chain it pins, so a later session\nverifies only what the chain has gained. A table without that column is an\nobsolete local database.",
       "columns": [
         {
@@ -7239,7 +7127,7 @@
     {
       "name": "user_device_enrollments",
       "kind": "table",
-      "source": "packages/client-sdk/src/data/sqlite/schema/userDeviceEnrollmentSchema.ts",
+      "source": "packages/core/crates/tearleads-client/src/schema/tables/identities_and_devices.rs",
       "description": "This install's enrollment in a user's signed device chain (per-device keys\nand user key epochs).\n\nIt holds the device's own private keys and the key epoch secrets it has\nunwrapped, so it is device-local in the strict sense: the keys are random,\nexist nowhere else, and must never leave this database. A backup neither\nexports this table nor replaces it on restore.\n\n`chainVersion` and `chainStateHash` are the device's checkpoint of its own\nuser's chain: a served chain that is older, or that differs at that version,\nis refused.",
       "columns": [
         {
@@ -7384,7 +7272,7 @@
     {
       "name": "verified_access_manifest_bundles",
       "kind": "table",
-      "source": "packages/client-sdk/src/data/sqlite/schema/verifiedManifestBundleSchema.ts",
+      "source": "packages/core/crates/tearleads-client/src/schema/tables/keying_checkpoints.rs",
       "description": "Access-manifest bundles this device verified inside a writer projection,\nkeyed by manifest hash. A later projection read cites them so the API can\nomit their bytes; the client refills each omission from this row and\nverifies the rebuilt projection from scratch. Rows are neither trust nor\ncheckpoint state: a missing, evicted, or damaged row only costs bytes.\n\nContainer KEK levels share the table as typed rows (`objectKind`\n`container-kek-level`), keyed by `computeContainerKekLevelDigest`, the\ndomain-separated hash of their canonical wire bytes.",
       "columns": [
         {
@@ -7519,7 +7407,7 @@
     {
       "name": "verified_session_roots",
       "kind": "table",
-      "source": "packages/client-sdk/src/data/sqlite/schema/containerSchema.ts",
+      "source": "packages/core/crates/tearleads-client/src/schema/tables/containers.rs",
       "description": "Durable verified creator roles for the session user's personal roots and\ndirect system children. Written exclusively after full cryptographic\ndestination verification or local provisioning acknowledgement (never\nbackfilled from unverified local rows). Loaded into the durable session\nlookup cache on cold start and consulted by local destination lookups and\npost-merge same-org system folds until live verification runs (pre-auth\nmerges and stale-root recovery still require a live in-memory verified\nrole). An upgraded database whose table is still empty fails closed offline\nuntil the first online root/child-lane verification populates it.",
       "columns": [
         {
