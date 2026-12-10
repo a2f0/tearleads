@@ -41,17 +41,25 @@ function manifest(objectId: string, epoch = 1): AnyVerifiedAccessManifest {
   } as unknown as AnyVerifiedAccessManifest;
 }
 
-function policy(principalId: string): VerifiedPrincipalPolicy {
-  const stateHash = hash(`${principalId}-state`);
-  const state = { principalId, principalType: "group", stateHash, version: 1 };
+/** `principalId`'s policy at `version`, whose history holds every version. */
+function policy(principalId: string, version = 1): VerifiedPrincipalPolicy {
+  const stateAt = (at: number) => ({
+    principalId,
+    principalType: "group",
+    stateHash: hash(`${principalId}-state${at === 1 ? "" : `-${at}`}`),
+    version: at,
+  });
+  const state = stateAt(version);
   return {
-    checkpoint: { principalId, principalType: "group", stateHash, version: 1 },
-    history: [{ state }],
+    checkpoint: state,
+    history: Array.from({ length: version }, (_, index) => ({
+      state: stateAt(index + 1),
+    })),
     principalId,
     principalType: "group",
     state,
-    stateHash,
-    version: 1,
+    stateHash: state.stateHash,
+    version,
   } as unknown as VerifiedPrincipalPolicy;
 }
 
@@ -88,7 +96,11 @@ async function checkpointDatabase() {
   const { db } = getClientSQLitePersistenceRuntime(sqlite.execSql);
   return {
     ...sqlite,
+    counter,
     db,
+    /** A repository over the counted handle whose clock reads `at`. */
+    repositoryAt: (at: string) =>
+      new KeyingCheckpointRepository(execSql, () => new Date(at)),
     async advance(input: {
       readonly access: readonly AnyVerifiedAccessManifest[];
       readonly policies: readonly VerifiedPrincipalPolicy[];
@@ -180,9 +192,94 @@ test("a checkpoint advance takes a constant number of statements at any batch si
       database.close();
     }
   }
-  // Repeat keeps every transactional guard and recency write, but neither
-  // rewrites an identical access pin nor counts rows when no bundle was added.
-  expect(counts).toEqual([7, 7, 7]);
+  // Repeat keeps every transactional guard and recency write, but rewrites
+  // neither an identical access pin nor an identical policy pin (was 7), and
+  // does not count rows when no bundle was added.
+  expect(counts).toEqual([6, 6, 6]);
+});
+
+const T1 = "2026-12-01T00:00:00.000Z";
+const T2 = "2026-12-02T00:00:00.000Z";
+
+test("a repeated advance writes only the policy pins that changed", async () => {
+  const database = await checkpointDatabase();
+  try {
+    const advance = (at: string, policies: VerifiedPrincipalPolicy[]) =>
+      database.repositoryAt(at).advanceKeyingCheckpointsAtomically({
+        organizationId: "org-1",
+        access: [],
+        policies,
+      });
+    const pins = async () =>
+      (await database.snapshot()).policies.map(
+        ({ principalId, version, updatedAt }) => [
+          principalId,
+          version,
+          updatedAt,
+        ],
+      );
+    await advance(T1, [policy("group-0"), policy("group-1")]);
+    expect(await pins()).toEqual([
+      ["group-0", 1, T1],
+      ["group-1", 1, T1],
+    ]);
+
+    // Both pins already hold these heads: BEGIN, the pin read, COMMIT.
+    database.counter.statements = 0;
+    await advance(T2, [policy("group-0"), policy("group-1")]);
+    expect(database.counter.statements).toBe(3);
+    expect(await pins()).toEqual([
+      ["group-0", 1, T1],
+      ["group-1", 1, T1],
+    ]);
+
+    // One head advanced: its pin alone is written, in one more statement.
+    database.counter.statements = 0;
+    await advance(T2, [policy("group-0"), policy("group-1", 2)]);
+    expect(database.counter.statements).toBe(4);
+    expect(await pins()).toEqual([
+      ["group-0", 1, T1],
+      ["group-1", 2, T2],
+    ]);
+  } finally {
+    database.close();
+  }
+});
+
+test("a pin held under another owner is refused, not skipped", async () => {
+  const database = await checkpointDatabase();
+  try {
+    const head = policy("group-0");
+    // The same pin this advance carries, stored for another organization.
+    await database.db
+      .insert(principalPolicyCheckpoints)
+      .values({
+        principalType: "group",
+        principalId: "group-0",
+        organizationId: "org-2",
+        version: head.version,
+        stateHash: head.stateHash,
+        updatedAt: T1,
+      })
+      .run();
+    await expect(
+      database.repositoryAt(T2).advanceKeyingCheckpointsAtomically({
+        organizationId: "org-1",
+        access: [{ head: manifest("container-0"), predecessors: [] }],
+        policies: [head],
+      }),
+    ).rejects.toThrow(
+      "principal policy cache is already owned by another organization",
+    );
+    const stored = await database.snapshot();
+    // The refusal rolled the whole batch back.
+    expect(stored.access).toEqual([]);
+    expect(stored.policies).toMatchObject([
+      { organizationId: "org-2", updatedAt: T1 },
+    ]);
+  } finally {
+    database.close();
+  }
 });
 
 test("set reads keep the per-row validation order", async () => {

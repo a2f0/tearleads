@@ -62,6 +62,26 @@ const identity = (input: DiscoveredDocumentCandidate) =>
     eq(pending.inputJson, JSON.stringify(input)),
   );
 
+type EvidenceDatabase = ReturnType<
+  typeof getClientSQLitePersistenceRuntime
+>["db"];
+
+/**
+ * Runs `write`'s statements, under the caller's mutation lock, so they commit
+ * together. One statement already does: SQLite applies or backs out a single
+ * statement whole, and the lock keeps every other mutation on the connection
+ * out, so `BEGIN` and `COMMIT` would add nothing to it. Several statements
+ * take a transaction.
+ */
+async function commitTogether(
+  db: EvidenceDatabase,
+  statements: number,
+  write: (tx: ClientSQLiteTransactionScope) => Promise<void>,
+): Promise<void> {
+  if (statements > 1) await db.transaction(write);
+  else await write(db);
+}
+
 /**
  * Untrusted document discovery evidence bound to one executor and clock. The
  * clock (epoch milliseconds, like the `retryAt` column) schedules and reports
@@ -78,9 +98,7 @@ export class DocumentDiscoveryEvidenceRepository {
     return getClientSQLitePersistenceRuntime(this.execSql).db;
   }
   private write<T>(
-    operation: (
-      db: ReturnType<typeof getClientSQLitePersistenceRuntime>["db"],
-    ) => Promise<T>,
+    operation: (db: EvidenceDatabase) => Promise<T>,
   ): Promise<T> {
     return runSerializedSqlMutation(this.execSql, async (locked) => {
       await ensureSqlTables(locked, documentContainerProjectionTables);
@@ -120,79 +138,87 @@ export class DocumentDiscoveryEvidenceRepository {
         return false;
       if (!inputs.length && !removed.length && !conflictingDocumentIds.size)
         return true;
-      await db.transaction(async (tx) => {
-        const rows = inputs.flatMap((input) =>
-          isDiscoveredDocumentCandidate(input)
-            ? input.listedContainerIds.map((containerId) => ({
+      const rows = inputs.flatMap((input) =>
+        isDiscoveredDocumentCandidate(input)
+          ? input.listedContainerIds.map((containerId) => ({
+              containerId,
+              documentId: input.documentId,
+              accessEpoch: input.accessEpoch,
+              generation,
+              inputJson: JSON.stringify({
+                ...input,
                 containerId,
-                documentId: input.documentId,
-                accessEpoch: input.accessEpoch,
-                generation,
-                inputJson: JSON.stringify({
-                  ...input,
-                  containerId,
-                  listedContainerIds: [containerId],
-                }),
-                retryAt: 0,
-              }))
-            : [],
-        );
-        // One multi-row upsert per chunk. SQLite applies a statement's rows
-        // in order, so a repeated placement updates the row the previous
-        // entry wrote, exactly as one statement per entry did.
-        // A later listing can replace a pending hint while its unlink is
-        // already behind the cursor. Keep the required current-head read.
-        const nextInput = sql`case when json_extract(${pending.inputJson}, '$.requiresCurrentHead') then json_set(excluded.input_json, '$.requiresCurrentHead', json('true')) else excluded.input_json end`;
-        const unchanged = sql`${pending.inputJson} = (${nextInput})`;
-        for (const chunk of chunked(rows, sqliteInsertBatchSize(pending))) {
-          await tx
-            .insert(pending)
-            .values(chunk)
-            .onConflictDoUpdate({
-              target: [pending.containerId, pending.documentId],
-              set: {
-                accessEpoch: excludedValue(pending.accessEpoch),
-                generation: excludedValue(pending.generation),
-                inputJson: nextInput,
-                retryAt: sql`case when ${unchanged} then ${pending.retryAt} else 0 end`,
-                attempts: sql`case when ${unchanged} then ${pending.attempts} else 0 end`,
-              },
-              setWhere: lte(pending.generation, generation),
-            })
-            .run();
-        }
-        for (const ids of batches([...conflictingDocumentIds])) {
-          await tx
-            .update(pending)
-            .set({
-              inputJson: sql`json_set(${pending.inputJson}, '$.requiresCurrentHead', json('true'))`,
-            })
-            .where(
-              and(
-                inArray(pending.documentId, ids),
-                lte(pending.generation, generation),
-              ),
-            )
-            .run();
-        }
-        // These are untrusted, unapplied hints only. Removing an existing local
-        // placement still requires the separate signed tombstone evidence gate.
-        for (const batch of remoteResetBatches(removed)) {
-          await tx
-            .delete(pending)
-            .where(
-              and(
-                placementPairsMatch(
-                  batch,
-                  pending.documentId,
-                  pending.containerId,
+                listedContainerIds: [containerId],
+              }),
+              retryAt: 0,
+            }))
+          : [],
+      );
+      const upserts = chunked(rows, sqliteInsertBatchSize(pending));
+      const conflicts = batches([...conflictingDocumentIds]);
+      const removals = remoteResetBatches(removed);
+      // One multi-row upsert per chunk. SQLite applies a statement's rows
+      // in order, so a repeated placement updates the row the previous
+      // entry wrote, exactly as one statement per entry did.
+      // A later listing can replace a pending hint while its unlink is
+      // already behind the cursor. Keep the required current-head read.
+      const nextInput = sql`case when json_extract(${pending.inputJson}, '$.requiresCurrentHead') then json_set(excluded.input_json, '$.requiresCurrentHead', json('true')) else excluded.input_json end`;
+      const unchanged = sql`${pending.inputJson} = (${nextInput})`;
+      await commitTogether(
+        db,
+        upserts.length + conflicts.length + removals.length,
+        async (tx) => {
+          for (const chunk of upserts) {
+            await tx
+              .insert(pending)
+              .values(chunk)
+              .onConflictDoUpdate({
+                target: [pending.containerId, pending.documentId],
+                set: {
+                  accessEpoch: excludedValue(pending.accessEpoch),
+                  generation: excludedValue(pending.generation),
+                  inputJson: nextInput,
+                  retryAt: sql`case when ${unchanged} then ${pending.retryAt} else 0 end`,
+                  attempts: sql`case when ${unchanged} then ${pending.attempts} else 0 end`,
+                },
+                setWhere: lte(pending.generation, generation),
+              })
+              .run();
+          }
+          for (const ids of conflicts) {
+            await tx
+              .update(pending)
+              .set({
+                inputJson: sql`json_set(${pending.inputJson}, '$.requiresCurrentHead', json('true'))`,
+              })
+              .where(
+                and(
+                  inArray(pending.documentId, ids),
+                  lte(pending.generation, generation),
                 ),
-                lte(pending.generation, generation),
-              ),
-            )
-            .run();
-        }
-      });
+              )
+              .run();
+          }
+          // These are untrusted, unapplied hints only. Removing an existing
+          // local placement still requires the separate signed tombstone
+          // evidence gate.
+          for (const batch of removals) {
+            await tx
+              .delete(pending)
+              .where(
+                and(
+                  placementPairsMatch(
+                    batch,
+                    pending.documentId,
+                    pending.containerId,
+                  ),
+                  lte(pending.generation, generation),
+                ),
+              )
+              .run();
+          }
+        },
+      );
       return true;
     });
   }
@@ -246,12 +272,13 @@ export class DocumentDiscoveryEvidenceRepository {
     generation: number,
   ): Promise<void> {
     // Nothing settled: there is no row to remove under either generation
-    // verdict, so the mutation lock and its transaction are not taken.
+    // verdict, so the mutation lock is not taken.
     if (!inputs.length) return Promise.resolve();
     return this.write(async (db) => {
       if (!(await isDocumentDiscoveryGenerationCurrent(db, generation))) return;
-      await db.transaction(async (tx) => {
-        for (const batch of remoteResetBatches(inputs))
+      const removals = remoteResetBatches(inputs);
+      await commitTogether(db, removals.length, async (tx) => {
+        for (const batch of removals)
           await tx
             .delete(pending)
             .where(or(...batch.map(identity)))

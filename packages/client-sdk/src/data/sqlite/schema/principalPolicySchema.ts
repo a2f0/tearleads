@@ -158,7 +158,10 @@ export const principalPolicyCheckpoints = sqliteTable(
      * same version is refused. Null when not pinned.
      */
     stateHash: text("state_hash"),
-    /** ISO-8601 time the pin was last written; null when not pinned. */
+    /**
+     * ISO-8601 time the pin was last written; null when not pinned. A
+     * checkpoint advance that finds the pin unchanged does not write it.
+     */
     updatedAt: text("updated_at"),
   },
   (table) => [

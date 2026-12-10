@@ -53,7 +53,6 @@ import {
   mapContainerContentsDocumentSummaryRow,
   mapContainerContentsDocumentSyncStateRow,
   mapContainerItemRow,
-  readContainerContentsContainerItemCount,
 } from "./rows";
 import { listContainerDocumentSidebarWindow } from "./sidebarWindow";
 import {
@@ -75,6 +74,7 @@ import type {
   ContainerItemSort,
   ContainerItemWindow,
 } from "./types";
+import { readWindowWithTotal } from "./windowedRead";
 
 export type {
   ContainerDocumentLinkInput,
@@ -215,23 +215,13 @@ async function listContainerItemWindow(
         visibleSystemSlots.length,
         visibleForeignSystemContainerNames.length,
       );
-  const countRows = await execSql(
-    `SELECT COUNT(*) AS total_count FROM (${baseSql})`,
+  const { rows, totalCount } = await readWindowWithTotal(execSql, {
+    baseSql,
     bind,
-  );
-  const totalCount = readContainerContentsContainerItemCount(
-    countRows[0] ?? {},
-  );
-
-  if (limit === 0 || offset >= totalCount) {
-    return { rows: [], totalCount };
-  }
-
-  const rows = await execSql(
-    `${baseSql} ORDER BY ${getContainerContentsContainerItemOrderBy(input.sort)} LIMIT ? OFFSET ?`,
-    [...bind, limit, offset],
-  );
-
+    limit,
+    offset,
+    orderBySql: getContainerContentsContainerItemOrderBy(input.sort),
+  });
   return {
     rows: rows.map((row) => mapContainerItemRow(input.containerId, row)),
     totalCount,

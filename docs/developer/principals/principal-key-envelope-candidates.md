@@ -9,7 +9,9 @@ selects only the requested principal-key fingerprints from current bundles,
 retained bundles, completed prefixes and stages, and the encrypted envelope
 archive. It selects at most one candidate per source and fingerprint and removes
 duplicate encoded candidates. SQLite indexes cover the fingerprint and
-newest-candidate ordering. The archive preserves distinct key
+newest-candidate ordering, and one statement per fingerprint reads every source:
+a `UNION ALL` arm for each, tagged so the candidates keep their source order.
+The archive preserves distinct key
 [epochs](../../glossary/keys.md#epoch) while disposable stages are reclaimed;
 see [cache retention](principal-history-cache.md) for its limits.
 

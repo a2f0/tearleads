@@ -52,7 +52,7 @@ client-principal-and-keying, `DA` api-access-and-projections.
   on a loopback server). A probe run on its own keeps the database it is
   given.
 
-## Planned queue
+## Queue
 
 ### `E5-P1` — Sign-in probes its device chain head (`shipped`)
 
@@ -171,14 +171,37 @@ client-principal-and-keying, `DA` api-access-and-projections.
   Transaction controls do not move: every indexing pass in the canaries lists
   one candidate, so batching upserts per transaction saves nothing there.
 
-### `E5-D3` — Client read models and keying statements (`planned`)
+### `E5-D3` — Client read models and keying reads (`shipped`)
 
-- **Proposals**: `DS2`, `DS3`, `DS5`, `DK1`, `DK3`.
-- **Context**: the recovery summary runs four grouped counts per refresh
-  (`663` refreshes); the container item window runs its heavy query twice
-  (count, then page) for pages that average `3.3` rows; key-envelope
-  candidates take five serial reads per fingerprint; a pin upsert rewrites
-  rows that did not change; a read takes the mutation lock and a transaction.
+- **Proposals**: `DS2`, `DS3`, `DS5`, `DK1`, `DK3` (checkpoint
+  `004-client-read-models`).
+- **Decision**:
+  - The recovery summary is one `UNION ALL` statement with an arm per source
+    (`4 -> 1` per refresh, and one snapshot where it was four). Past the
+    SQLite bind budget, at roughly `245` accessible organizations, it reads
+    arm by arm as before.
+  - The container item window and the sidebar window run the page first and
+    count only when the page is full, empty at a non-zero offset, or the
+    limit is zero. A short first page is one statement. An empty page past
+    the end is now two where it was one; none occurs in the canaries. No
+    window function: the native VFS allows no temp files.
+  - Key-envelope candidates are one `UNION ALL` of five ordered, limited arms
+    per fingerprint, each still a `SEARCH` on its fingerprint index (a plan
+    test pins that).
+  - `listPendingMoveIntents` is one statement with no transaction, but keeps
+    the mutation lock: an enqueue upserts the intent, deletes its old link
+    targets, and inserts new ones, and an unlocked read between those would
+    replay a half-written intent. Discovery `stage` and `acknowledge` skip
+    `BEGIN`/`COMMIT` when exactly one write runs; their rows are untrusted
+    hints, not anchors.
+  - An advance drops a policy pin whose stored owner, version, and state hash
+    all equal the pending head, inside the `BEGIN IMMEDIATE` that read it,
+    and the policy-pin write moves ahead of the access-checkpoint write so no
+    write falls between the read and the skip. Nothing reads the pin's
+    `updated_at`; the Rust backup merge decides by owner, version, and hash.
+- **Measured**: canary client SQLite statements `78,978 -> 73,750`,
+  transaction controls `9,744 -> 9,028`; scenario client statements
+  `229,534 -> 218,665`.
 
 ## Open: argument not closed or decision needed
 
