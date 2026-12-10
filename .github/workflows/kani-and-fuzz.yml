@@ -134,7 +134,7 @@ jobs:
           FUZZ_TOOLCHAIN: ${{ env.KANI_NIGHTLY_TOOLCHAIN }}
           FUZZ_TIME: ${{ inputs.fuzz_time || '15s' }}
           FUZZ_SCOPE: ${{ inputs.fuzz_scope || 'all' }}
-          FUZZ_TARGET_DIR: packages/core/target/fuzz
+          FUZZ_TARGET_DIR: ${{ github.workspace }}/packages/core/target/fuzz
           FUZZ_CRASHES_DIR: ${{ runner.temp }}/libfuzzer-crashes
         run: bash packages/core/scripts/runLibfuzzer.sh
 

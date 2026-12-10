@@ -30,9 +30,11 @@ pub(crate) mod wire;
 #[cfg(test)]
 mod tests;
 
+#[doc(hidden)]
+pub use self::checkpoint::check_normalized_access_manifest_local_checkpoint;
 pub use self::checkpoint::{
     AccessManifestCheckpoint, AccessManifestCheckpointPath, AccessManifestLink, ChainResume,
-    check_access_manifest_local_checkpoint, check_normalized_access_manifest_local_checkpoint,
+    check_access_manifest_local_checkpoint,
 };
 pub use self::cited::Cited;
 pub use self::event::{

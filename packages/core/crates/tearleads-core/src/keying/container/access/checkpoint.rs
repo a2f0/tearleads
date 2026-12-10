@@ -111,18 +111,21 @@ pub struct AccessManifestCheckpointPath<'t, 'e> {
 
 /// Holds `current` to an already-normalized local [`AccessManifestCheckpoint`].
 ///
-/// Called by [`check_access_manifest_local_checkpoint`] after normalizing
-/// `path.local_checkpoint`, and exposed directly so bounded model checkers
-/// (Kani) can verify the exact production object-binding, anti-rollback,
-/// same-epoch equivocation, and sequential `epoch + 1` hash-chaining logic
-/// without JSON parsing overhead.
+/// Internal helper called by [`check_access_manifest_local_checkpoint`] after
+/// normalizing `path.local_checkpoint`, and exposed `#[doc(hidden)]` so
+/// bounded model checkers (Kani) can verify the exact production
+/// object-binding, anti-rollback, same-epoch equivocation, and sequential
+/// `epoch + 1` hash-chaining logic without JSON parsing overhead. Callers
+/// outside Kani must use [`check_access_manifest_local_checkpoint`] or pass a
+/// checkpoint produced by [`AccessManifestCheckpoint::normalize`].
 ///
 /// # Errors
 ///
-/// Refuses mismatched objects, rollbacks (`epoch < checkpoint.epoch`),
-/// same-epoch equivocation, invalid resume cursors, empty multi-part paths,
-/// and predecessor chains that fail to advance sequentially by `+1` epoch and
-/// match `previous_manifest_hash`.
+/// Refuses unnormalized checkpoints (`InvalidShape`), mismatched objects,
+/// rollbacks (`epoch < checkpoint.epoch`), same-epoch equivocation, invalid
+/// resume cursors, empty multi-part paths, and predecessor chains that fail to
+/// advance sequentially by `+1` epoch and match `previous_manifest_hash`.
+#[doc(hidden)]
 pub fn check_normalized_access_manifest_local_checkpoint<'e>(
     current: &AccessManifestLink<'e>,
     checkpoint: &AccessManifestCheckpoint<'_>,
@@ -130,6 +133,18 @@ pub fn check_normalized_access_manifest_local_checkpoint<'e>(
     resume: Option<ChainResume<'e>>,
     more: bool,
 ) -> KeyingResult<Option<ChainResume<'e>>> {
+    if !checkpoint.epoch.is_finite()
+        || checkpoint.epoch.fract() != 0.0
+        || checkpoint.epoch < 1.0
+        || checkpoint.object_id.as_str().is_empty()
+        || checkpoint.organization_id.as_str().is_empty()
+        || checkpoint.manifest_hash.is_empty()
+    {
+        return refuse(
+            KeyingVerificationCode::InvalidShape,
+            "access manifest checkpoint must be normalized",
+        );
+    }
     let mut expected = if let Some(resume) = resume {
         // A path resumes past its checkpoint, where the part before it ended.
         if !resume.expected_epoch.is_finite()

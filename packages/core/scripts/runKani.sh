@@ -26,17 +26,27 @@ if [ "$(uname -s)" = "Darwin" ] && [ -z "${SDKROOT:-}" ] && command -v xcrun >/d
 fi
 
 installed_version="$(cargo-kani --version | awk 'NR == 1 { print }')"
+if [ "${KANI_ALLOW_VERSION_MISMATCH:-0}" != "1" ]; then
+  case "$installed_version" in
+    *"${KANI_VERSION}"*) ;;
+    *)
+      cat >&2 <<EOF
+error: installed Kani verifier (${installed_version}) does not match pinned ${KANI_VERSION}.
+Install the pinned version with:
+  cargo install --locked --version ${KANI_VERSION} kani-verifier
+  cargo kani setup
+Or bypass this check locally with KANI_ALLOW_VERSION_MISMATCH=1.
+EOF
+      exit 1
+      ;;
+  esac
+fi
 echo "Running Kani proofs (${installed_version}, pinned ${KANI_VERSION}, timeout ${KANI_HARNESS_TIMEOUT})"
 
-# Disable assertion-reachability sub-queries (`--no-assertion-reach-checks`):
-# every safety, bounds, overflow, and `kani::assert` check still executes in
-# full under CBMC, while avoiding O(checks) redundant SAT invocations on 64-bit
-# Gregorian division harnesses.
 exec cargo kani \
   --manifest-path "$PKG_ROOT/Cargo.toml" \
   -p tearleads-fuzz \
   -j \
-  --no-assertion-reach-checks \
   -Z unstable-options \
   --harness-timeout "$KANI_HARNESS_TIMEOUT" \
   --output-format terse \

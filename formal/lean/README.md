@@ -272,8 +272,11 @@ and
   library target depends only on the pure Sans-I/O crates (`tearleads-core`,
   `tearleads-client`, and `tearleads-viewmodels`), so
   [`runKani.sh`](../../packages/core/scripts/runKani.sh) (`bun run --cwd
-  packages/core check:kani`) verifies all 19 harnesses directly under CBMC in
-  CI via [`.github/workflows/kani-and-fuzz.yml`](../../.github/workflows/kani-and-fuzz.yml),
+  packages/core check:kani`) verifies all 19 bounded harnesses directly under
+  CBMC (with full assertion-reachability checks enabled; for CBMC tractability,
+  `unix_days_to_ymd` checks both `i64` clamping tails plus a 10,900+ year civil
+  span while Bolero samples arbitrary `i64`) in CI via
+  [`.github/workflows/kani-and-fuzz.yml`](../../.github/workflows/kani-and-fuzz.yml),
   while `cargo test` also compiles and samples the shared proof predicates via
   Bolero. Revisit Charon/Aeneas only if upstream supports stable `rustc` and an
   offline Aeneas standard library.

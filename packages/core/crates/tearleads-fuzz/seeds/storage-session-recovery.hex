@@ -1,9 +1,8 @@
 # target: storage_session::fuzz_storage_session_monotonic_revisions_and_recovery
-# Crash-free UTF-8 hex seed corpus for deterministic cargo-test replay and libFuzzer hydration.
-
-# Empty command list
+# ByteSliceDriver-encoded Vec<(u8, bool, String, String, i64)> seeds for StorageSession state machine
+# empty
 empty
-# EnsureSchema -> Upsert -> Query -> Delete (all succeed)
-040000016b017601000000000000000100016b017602000000000000000200016b0000000000000000000300016b000000000000000000
-# Upsert with injected SQL failure then recovery query
-020101026370027631050000000000000002000163000000000000000000
+# ensure schema -> upsert -> failed delete -> query
+1000ff08434e06003ee302000837f406003ee30200010000000000000001ff08434e06003ee302000837f4060054f202000200000000000000030008434e06003ee3020000030000000000000002ff04434e0600000400000000000000
+# all failing SQL batches recover to Idle
+0800000466b70500047cc60500000000000000000001000466b70500047cc60500ffffffffffffffff

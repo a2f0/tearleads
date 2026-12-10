@@ -168,7 +168,7 @@ pub fn transition_catch_up(state: &CatchUpState, event: &CatchUpEvent) -> (Catch
         if !changed {
             return (state.clone(), false);
         }
-        return (apply_catch_up_phase(state, next_phase), true);
+        return apply_catch_up_phase(state, next_phase);
     }
     match event {
         CatchUpEvent::Listed {
@@ -201,9 +201,9 @@ pub fn transition_catch_up(state: &CatchUpState, event: &CatchUpEvent) -> (Catch
     }
 }
 
-fn apply_catch_up_phase(state: &CatchUpState, next_phase: CatchUpPhase) -> CatchUpState {
+fn apply_catch_up_phase(state: &CatchUpState, next_phase: CatchUpPhase) -> (CatchUpState, bool) {
     match next_phase {
-        CatchUpPhase::Idle => CatchUpState::Idle,
+        CatchUpPhase::Idle => (CatchUpState::Idle, true),
         CatchUpPhase::AwaitingCrawl {
             wait_id,
             acknowledgements,
@@ -214,9 +214,9 @@ fn apply_catch_up_phase(state: &CatchUpState, next_phase: CatchUpPhase) -> Catch
                 next.listings.acknowledgements = acknowledgements;
                 next.listings.listed_since_container_ids.clear();
                 next.listings.pending_generations.clear();
-                CatchUpState::AwaitingCrawl(next)
+                (CatchUpState::AwaitingCrawl(next), true)
             }
-            CatchUpState::Idle | CatchUpState::AwaitingTurn(_) | CatchUpState::Overdue(_) => {
+            CatchUpState::Idle | CatchUpState::AwaitingTurn(_) | CatchUpState::Overdue(_) => (
                 CatchUpState::AwaitingCrawl(CatchUpPending {
                     listings: CatchUpListings {
                         wait_id,
@@ -225,16 +225,17 @@ fn apply_catch_up_phase(state: &CatchUpState, next_phase: CatchUpPhase) -> Catch
                         pending_generations: BTreeMap::new(),
                     },
                     listed_now_container_ids: BTreeSet::new(),
-                })
-            }
+                }),
+                true,
+            ),
         },
         CatchUpPhase::AwaitingTurn { .. } => match state {
-            CatchUpState::AwaitingCrawl(p) => CatchUpState::AwaitingTurn(p.clone()),
-            _ => state.clone(),
+            CatchUpState::AwaitingCrawl(p) => (CatchUpState::AwaitingTurn(p.clone()), true),
+            _ => (state.clone(), false),
         },
         CatchUpPhase::Overdue { .. } => match state {
-            CatchUpState::AwaitingTurn(p) => CatchUpState::Overdue(p.listings.clone()),
-            _ => state.clone(),
+            CatchUpState::AwaitingTurn(p) => (CatchUpState::Overdue(p.listings.clone()), true),
+            _ => (state.clone(), false),
         },
     }
 }

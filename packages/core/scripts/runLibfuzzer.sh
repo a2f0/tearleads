@@ -3,7 +3,6 @@
 set -euo pipefail
 
 PKG_ROOT="$(CDPATH='' cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
-cd "$PKG_ROOT"
 
 BOLERO_VERSION="${BOLERO_VERSION:-0.13.5}"
 FUZZ_TIME="${FUZZ_TIME:-10s}"
@@ -14,6 +13,24 @@ FUZZ_TARGETS="${FUZZ_TARGETS:-}"
 FUZZ_TARGET_DIR="${FUZZ_TARGET_DIR:-}"
 FUZZ_CRASHES_DIR="${FUZZ_CRASHES_DIR:-}"
 SEEDS_DIR="$PKG_ROOT/crates/tearleads-fuzz/seeds"
+
+# Resolve caller-supplied relative paths before changing directory to $PKG_ROOT
+# so e.g. `FUZZ_TARGET_DIR=packages/core/target/fuzz` from repo root maps to
+# `<repo>/packages/core/target/fuzz` rather than doubling `packages/core/`.
+if [ -n "$FUZZ_TARGET_DIR" ]; then
+  case "$FUZZ_TARGET_DIR" in
+    /*) ;;
+    *) FUZZ_TARGET_DIR="$PWD/$FUZZ_TARGET_DIR" ;;
+  esac
+fi
+if [ -n "$FUZZ_CRASHES_DIR" ]; then
+  case "$FUZZ_CRASHES_DIR" in
+    /*) ;;
+    *) FUZZ_CRASHES_DIR="$PWD/$FUZZ_CRASHES_DIR" ;;
+  esac
+fi
+
+cd "$PKG_ROOT"
 
 if ! command -v cargo-bolero >/dev/null 2>&1; then
   cat >&2 <<EOF

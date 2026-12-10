@@ -142,14 +142,22 @@ pub fn pin_principal_policy_owner<S: StoragePort + ?Sized>(
                 });
             }
             PrincipalPolicyCheckpointDecision::KeepExisting => {
-                if let Some(row) = existing {
-                    return Ok(row);
-                }
+                let Some(row) = existing else {
+                    return Err(RepoError::InvalidInput(
+                        "unexpected KeepExisting decision without stored policy checkpoint"
+                            .to_owned(),
+                    ));
+                };
+                return Ok(row);
             }
-            PrincipalPolicyCheckpointDecision::Advance
-            | PrincipalPolicyCheckpointDecision::InvalidVersion
+            PrincipalPolicyCheckpointDecision::Advance => {}
+            PrincipalPolicyCheckpointDecision::InvalidVersion
             | PrincipalPolicyCheckpointDecision::Rollback { .. }
-            | PrincipalPolicyCheckpointDecision::Equivocation { .. } => {}
+            | PrincipalPolicyCheckpointDecision::Equivocation { .. } => {
+                return Err(RepoError::InvalidInput(
+                    "unexpected versioned checkpoint decision for owner-only pin".to_owned(),
+                ));
+            }
         }
         let _ = exec_sql(
             tx,
@@ -240,9 +248,13 @@ pub fn advance_principal_policy_checkpoint<S: StoragePort + ?Sized>(
                 });
             }
             PrincipalPolicyCheckpointDecision::KeepExisting => {
-                if let Some(row) = existing {
-                    return Ok(row);
-                }
+                let Some(row) = existing else {
+                    return Err(RepoError::InvalidInput(
+                        "unexpected KeepExisting decision without stored policy checkpoint"
+                            .to_owned(),
+                    ));
+                };
+                return Ok(row);
             }
             PrincipalPolicyCheckpointDecision::Advance => {}
         }

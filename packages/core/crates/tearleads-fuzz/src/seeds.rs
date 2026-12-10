@@ -8,9 +8,9 @@
 //! seed corpora are committed as plain ASCII UTF-8 `.hex` files under
 //! `packages/core/crates/tearleads-fuzz/seeds/<hyphenated-target>.hex`.
 //!
-//! Format:
-//! - First non-blank line: `# target: <module>::<test_fn>`
-//! - Comment lines start with `#`
+//! Format (shared identically with `packages/core/scripts/runLibfuzzer.sh`):
+//! - First non-blank line MUST be `# target: <module>::<test_fn>`
+//! - Subsequent comment lines start with `#`
 //! - Seed lines are either `empty` (0-byte seed) or even-length ASCII hex
 
 use std::collections::BTreeSet;
@@ -19,6 +19,11 @@ use std::path::{Path, PathBuf};
 
 use bolero::TypeGenerator;
 use bolero::generator::bolero_generator::driver::{ByteSliceDriver, Options};
+use tearleads_core::canonical::parse_canonical_json;
+use tearleads_engine::sync::http::canonical_auth_origin;
+use tearleads_engine::sync::ws_codec::parse_ws_server_message;
+use tearleads_proto::Message as _;
+use tearleads_proto::v1::RpcRequest;
 
 use crate::{
     attachments, backup, canonical, client_and_viewmodels, crypto, engine, keying, rpc_dispatch,
@@ -28,22 +33,34 @@ use crate::{
 struct SeedTargetSpec {
     file_name: &'static str,
     target_path: &'static str,
-    replay: fn(&[u8]),
+    /// Replays one seed through the target harness and returns `true` when the
+    /// decoded input matches the structured domain shape documented for that
+    /// seed file (proving the `ByteSliceDriver` framing matches the target).
+    replay: fn(&[u8]) -> bool,
 }
 
-fn replay_typed<T: TypeGenerator>(bytes: &[u8], check: fn(&T)) {
+fn replay_typed<T: TypeGenerator>(
+    bytes: &[u8],
+    check: fn(&T),
+    matches_domain: fn(&T) -> bool,
+) -> bool {
     let options = Options::default();
     let mut driver = ByteSliceDriver::new(bytes, &options);
     if let Some(value) = T::generate(&mut driver) {
         check(&value);
+        return matches_domain(&value);
     }
+    false
 }
 
 const SEED_TARGETS: &[SeedTargetSpec] = &[
     SeedTargetSpec {
         file_name: "attachments-blob-v2-envelope.hex",
         target_path: "attachments::fuzz_parse_blob_v2_envelope_never_panics",
-        replay: attachments::check_parse_blob_v2_envelope,
+        replay: |bytes| {
+            attachments::check_parse_blob_v2_envelope(bytes);
+            bytes.starts_with(b"TLB2") && bytes.len() > 8
+        },
     },
     SeedTargetSpec {
         file_name: "backup-header-parsers.hex",
@@ -52,23 +69,32 @@ const SEED_TARGETS: &[SeedTargetSpec] = &[
             replay_typed::<(Vec<u8>, u32)>(
                 bytes,
                 backup::check_backup_header_parsers_arbitrary_bytes,
-            );
+                |(buf, idx)| buf.starts_with(b"TBU1") && *idx == 0,
+            )
         },
     },
     SeedTargetSpec {
         file_name: "backup-ddl-validator.hex",
         target_path: "backup::fuzz_backup_ddl_validator_never_panics_and_rejects_injections",
         replay: |bytes| {
-            replay_typed::<(String, String, bool)>(bytes, backup::check_backup_ddl_validator);
+            replay_typed::<(String, String, bool)>(
+                bytes,
+                backup::check_backup_ddl_validator,
+                |(table, sql, allow_fts)| {
+                    table == "notes" && sql.starts_with("CREATE TABLE") && !allow_fts
+                },
+            )
         },
     },
     SeedTargetSpec {
         file_name: "canonical-json.hex",
         target_path: "canonical::fuzz_parse_and_canonicalize_json_idempotent",
         replay: |bytes| {
-            replay_typed::<String>(bytes, |input| {
-                canonical::check_parse_and_canonicalize_json(input);
-            });
+            replay_typed::<String>(
+                bytes,
+                |input| canonical::check_parse_and_canonicalize_json(input),
+                |input| input.starts_with('{') && parse_canonical_json(input).is_ok(),
+            )
         },
     },
     SeedTargetSpec {
@@ -78,16 +104,23 @@ const SEED_TARGETS: &[SeedTargetSpec] = &[
             replay_typed::<(String, String, String, String)>(
                 bytes,
                 client_and_viewmodels::check_fts5_hybrid_search_and_snippets,
-            );
+                |(q, _title, body, _fb)| q == "alpha beta" && body.contains("alpha"),
+            )
         },
     },
     SeedTargetSpec {
         file_name: "catchup-state-machine.hex",
         target_path: "client_and_viewmodels::fuzz_catch_up_state_machine_tla_safety_invariants",
         replay: |bytes| {
-            replay_typed::<Vec<(u8, u8, u8, u8, u8)>>(bytes, |steps| {
-                client_and_viewmodels::check_catch_up_state_machine_tla_safety(steps);
-            });
+            replay_typed::<Vec<(u8, u8, u8, u8, u8)>>(
+                bytes,
+                |steps| client_and_viewmodels::check_catch_up_state_machine_tla_safety(steps),
+                |steps| {
+                    steps.len() >= 4
+                        && steps.iter().any(|s| s.0 % 10 == 0)
+                        && steps.iter().any(|s| s.0 % 10 == 8)
+                },
+            )
         },
     },
     SeedTargetSpec {
@@ -97,34 +130,48 @@ const SEED_TARGETS: &[SeedTargetSpec] = &[
             replay_typed::<(String, Vec<u8>, Vec<u8>, Vec<u8>, Vec<u8>)>(
                 bytes,
                 crypto::check_untrusted_seed_phrase_and_envelope,
-            );
+                |(phrase, key, iv, ct, _aad)| {
+                    phrase.contains("abandon")
+                        && key.len() == 32
+                        && iv.len() == 12
+                        && !ct.is_empty()
+                },
+            )
         },
     },
     SeedTargetSpec {
         file_name: "engine-blob-and-tbu-decoder.hex",
         target_path: "engine::fuzz_encrypted_blob_envelope_and_tbu_v19_decoder_never_panic",
         replay: |bytes| {
-            replay_typed::<Vec<u8>>(bytes, |buf| {
-                engine::check_encrypted_blob_envelope_and_tbu_decoder(buf);
-            });
+            replay_typed::<Vec<u8>>(
+                bytes,
+                |buf| engine::check_encrypted_blob_envelope_and_tbu_decoder(buf),
+                |buf| buf.starts_with(b"TBU1") && buf.len() >= 36,
+            )
         },
     },
     SeedTargetSpec {
         file_name: "engine-ws-and-auth-origin.hex",
         target_path: "engine::fuzz_ws_server_message_and_auth_origin_never_panic",
         replay: |bytes| {
-            replay_typed::<String>(bytes, |text| {
-                engine::check_ws_server_message_and_auth_origin(text);
-            });
+            replay_typed::<String>(
+                bytes,
+                |text| engine::check_ws_server_message_and_auth_origin(text),
+                |text| canonical_auth_origin(text).is_ok() || parse_ws_server_message(text).is_ok(),
+            )
         },
     },
     SeedTargetSpec {
         file_name: "engine-wire-decoders.hex",
         target_path: "engine::fuzz_projection_and_document_sync_wire_decoders_never_panic",
         replay: |bytes| {
-            replay_typed::<String>(bytes, |text| {
-                engine::check_projection_and_document_sync_wire_decoders(text);
-            });
+            replay_typed::<String>(
+                bytes,
+                |text| engine::check_projection_and_document_sync_wire_decoders(text),
+                |text| {
+                    serde_json::from_str::<serde_json::Value>(text).is_ok_and(|val| val.is_object())
+                },
+            )
         },
     },
     SeedTargetSpec {
@@ -134,14 +181,21 @@ const SEED_TARGETS: &[SeedTargetSpec] = &[
             replay_typed::<(String, Vec<String>, u8, Vec<u8>)>(
                 bytes,
                 keying::check_keying_artifact_verifiers,
-            );
+                |(json, notes, kind, payload)| {
+                    json.starts_with('{') && !notes.is_empty() && *kind == 0 && !payload.is_empty()
+                },
+            )
         },
     },
     SeedTargetSpec {
         file_name: "rpc-raw-dispatch.hex",
         target_path: "rpc_dispatch::fuzz_raw_rpc_dispatch_never_panics",
         replay: |bytes| {
-            replay_typed::<Vec<u8>>(bytes, |buf| rpc_dispatch::check_raw_rpc_dispatch(buf));
+            replay_typed::<Vec<u8>>(
+                bytes,
+                |buf| rpc_dispatch::check_raw_rpc_dispatch(buf),
+                |buf| RpcRequest::decode(buf.as_slice()).is_ok_and(|req| !req.method.is_empty()),
+            )
         },
     },
     SeedTargetSpec {
@@ -151,25 +205,34 @@ const SEED_TARGETS: &[SeedTargetSpec] = &[
             replay_typed::<(usize, Vec<u8>)>(
                 bytes,
                 rpc_dispatch::check_registered_rpc_method_payload,
-            );
+                |(method_idx, payload)| *method_idx == 42 && !payload.is_empty(),
+            )
         },
     },
     SeedTargetSpec {
         file_name: "schema-local-ledger.hex",
         target_path: "schema::fuzz_parse_and_restorable_local_schema_ledger_never_panics_and_enforces_history",
         replay: |bytes| {
-            replay_typed::<Vec<(i64, String, u8)>>(bytes, |raw| {
-                schema::check_parse_and_restorable_local_schema_ledger(raw);
-            });
+            replay_typed::<Vec<(i64, String, u8)>>(
+                bytes,
+                |raw| schema::check_parse_and_restorable_local_schema_ledger(raw),
+                |raw| {
+                    raw.first().is_some_and(|(ver, name, kind)| {
+                        *ver == 1 && name == "v1_initial_schema" && *kind == 0
+                    })
+                },
+            )
         },
     },
     SeedTargetSpec {
         file_name: "storage-session-recovery.hex",
         target_path: "storage_session::fuzz_storage_session_monotonic_revisions_and_recovery",
         replay: |bytes| {
-            replay_typed::<Vec<(u8, bool, String, String, i64)>>(bytes, |ops| {
-                storage_session::check_storage_session_monotonic_revisions(ops);
-            });
+            replay_typed::<Vec<(u8, bool, String, String, i64)>>(
+                bytes,
+                |ops| storage_session::check_storage_session_monotonic_revisions(ops),
+                |ops| ops.len() >= 3 && ops.iter().any(|op| !op.1) && ops.iter().any(|op| op.1),
+            )
         },
     },
     SeedTargetSpec {
@@ -179,7 +242,10 @@ const SEED_TARGETS: &[SeedTargetSpec] = &[
             replay_typed::<(u64, u64, u64, [u8; 32], [u8; 32], Vec<[u8; 32]>, bool)>(
                 bytes,
                 transparency::check_transparency_verifiers_untrusted,
-            );
+                |(first, second, _idx, _a, _b, proof, _flag)| {
+                    *first == 1 && *second == 2 && !proof.is_empty()
+                },
+            )
         },
     },
 ];
@@ -237,15 +303,27 @@ fn parse_seed_file(path: &Path) -> (String, Vec<Vec<u8>>) {
         if trimmed.is_empty() {
             continue;
         }
-        if let Some(rest) = trimmed.strip_prefix("# target:") {
+        if target.is_none() {
+            let rest = trimmed.strip_prefix("# target:").unwrap_or_else(|| {
+                panic!(
+                    "{}:{line_no}: first non-blank line must be `# target: <module>::<test_fn>`",
+                    path.display()
+                )
+            });
+            let parsed_target = rest.trim();
             assert!(
-                target.is_none(),
-                "{}:{line_no}: duplicate `# target:` header",
+                parsed_target.contains("::"),
+                "{}:{line_no}: invalid target path '{parsed_target}'",
                 path.display()
             );
-            target = Some(rest.trim().to_owned());
+            target = Some(parsed_target.to_owned());
             continue;
         }
+        assert!(
+            !trimmed.starts_with("# target:"),
+            "{}:{line_no}: duplicate `# target:` header",
+            path.display()
+        );
         if trimmed.starts_with('#') {
             continue;
         }
@@ -301,9 +379,17 @@ fn replay_all_committed_seed_corpora() {
             "{} target header must match registered harness path",
             spec.file_name
         );
+        let mut domain_matches = 0_usize;
         for seed in &seeds {
-            (spec.replay)(seed);
+            if (spec.replay)(seed) {
+                domain_matches += 1;
+            }
         }
+        assert!(
+            domain_matches >= 1,
+            "{} must decode at least one seed to the expected structured domain input via ByteSliceDriver",
+            spec.file_name
+        );
     }
 }
 

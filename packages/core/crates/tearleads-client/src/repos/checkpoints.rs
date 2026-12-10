@@ -127,9 +127,13 @@ pub fn advance_access_manifest_checkpoint<S: StoragePort + ?Sized>(
                 });
             }
             AccessManifestCheckpointDecision::KeepExisting => {
-                if let Some(row) = existing {
-                    return Ok(row);
-                }
+                let Some(row) = existing else {
+                    return Err(RepoError::InvalidInput(
+                        "unexpected KeepExisting decision without stored access checkpoint"
+                            .to_owned(),
+                    ));
+                };
+                return Ok(row);
             }
             AccessManifestCheckpointDecision::Advance => {}
         }
@@ -232,9 +236,13 @@ pub fn record_document_purge_checkpoint<S: StoragePort + ?Sized>(
                 });
             }
             DocumentPurgeCheckpointDecision::KeepExisting => {
-                if let Some(row) = existing {
-                    return Ok(row);
-                }
+                let Some(row) = existing else {
+                    return Err(RepoError::InvalidInput(
+                        "unexpected KeepExisting decision without stored purge checkpoint"
+                            .to_owned(),
+                    ));
+                };
+                return Ok(row);
             }
             DocumentPurgeCheckpointDecision::Record => {}
         }

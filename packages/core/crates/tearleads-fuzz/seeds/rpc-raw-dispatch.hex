@@ -1,11 +1,10 @@
 # target: rpc_dispatch::fuzz_raw_rpc_dispatch_never_panics
-# Crash-free UTF-8 hex seed corpus for deterministic cargo-test replay and libFuzzer hydration.
-
-# Empty bytes
+# ByteSliceDriver-encoded Vec<u8> seeds for raw Protobuf RpcRequest dispatch
+# empty
 empty
-# Valid RpcRequest wire envelope for GetEngineInfo
-0a36746561726c656164732e636c69656e742e76312e436c69656e74456e67696e65536572766963652f476574456e67696e65496e666f1200
-# Unknown method envelope
-0a0b6261642f4d6574686f64211204ffffff01
-# Truncated varint wire garbage
-ffffffffffffffffff80
+# well-formed Canonicalize RpcRequest
+dd0a302f746561726c656164732e636f72652e76312e43616e6f6e6963616c536572766963652f43616e6f6e6963616c697a6512040a027b7d
+# unknown method RpcRequest
+730a172f756e6b6e6f776e2e536572766963652f4d6574686f641202ff01
+# truncated varint wire bytes
+140a80808080
