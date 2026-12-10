@@ -101,11 +101,11 @@ device its [device chain](../developer/user-device-state.md) holds active. A
 device's session is bound to that device: removing the device from the chain
 ends its sessions and its key no longer signs in. The key that opened a
 session does not limit which of the user's keys may sign what the session
-submits. A device signs an access event, write header, principal policy state, leave
-request, or replacement authorization under a device name that cites the chain
-state it signed under, `device:<deviceId>:<stateHash>`; the API accepts it while
-the device is active and was active in that state. Additional seedless installs
-enroll via the five `/auth/device-pairing*` rendezvous routes
+submits. A device signs an access event, write header, principal policy state,
+leave request, or replacement authorization under a device name that cites the
+chain state it signed under, `device:<deviceId>:<stateHash>`; the API accepts it
+while the device is active and was active in that state. Additional seedless
+installs enroll via the five `/auth/device-pairing*` rendezvous routes
 ([user-device-pairing.md](../developer/user-device-pairing.md)). When
 `POST /organizations` receives bootstrap member envelopes targeting an older
 user encryption key epoch than the caller's current device-chain head, it

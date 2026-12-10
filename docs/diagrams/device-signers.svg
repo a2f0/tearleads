@@ -56,5 +56,5 @@
   <text x="562" y="382" class="elabel">root signing key</text>
   <rect x="16" y="422" width="688" height="46" rx="4" class="band"/>
   <text x="28" y="441" class="meta">The API also requires a device to be active now for an artifact submitted now.</text>
-  <text x="28" y="458" class="meta">A stored artifact needs only its citation (leave requests check active at head).</text>
+  <text x="28" y="458" class="meta">Stored artifacts need only the citation; clients enforce requireActiveAtHead on leave requests.</text>
 </svg>

@@ -305,7 +305,7 @@ a root sign-in.
 
 ## Device signers
 
-![Access events, write headers, principal policy states, leave requests, and replacement authorizations carry a signer device name covered by the signature. A name of the form device:id:stateHash resolves the signer from the user's device chain verified from the pinned root identity; any other name ("root" or signing-key:fingerprint) resolves to the root signing key. The API requires newly submitted artifacts' devices to be active now; stored artifacts need only the citation (leave requests check active at head).](../diagrams/device-signers.svg)
+![Access events, write headers, principal policy states, leave requests, and replacement authorizations carry a signer device name covered by the signature. A name of the form device:id:stateHash resolves the signer from the user's device chain verified from the pinned root identity; any other name ("root" or signing-key:fingerprint) resolves to the root signing key. The API requires newly submitted artifacts' devices to be active now; stored artifacts need only the citation, while clients enforce requireActiveAtHead on leave requests.](../diagrams/device-signers.svg)
 
 An access event's `signerDeviceId` and a write header's `writerDeviceId` are
 names the signer chooses and the signature covers. A device names itself and
@@ -375,9 +375,11 @@ says, so a client relies on the API for that.
 An install signs with the enrolled device key it signed in with
 ([`author.ts`](../../packages/client-sdk/src/workflows/documents/author.ts)),
 under a name citing the chain state its enrollment last verified. It uses the
-root key only when no enrolled device signer is active (the first session after
-registration, a restored session without a device signer, or explicit cold
-recovery) — never after the server refused its device key. Group policy
+root key for artifacts only when no enrolled device signer is active (the first
+session before enrollment completes or a restored session without a device
+signer) — never after the server refused its device key. Cold recovery
+(`recoverWithSeedPhrase`) root-signs only the recovery device-chain state,
+discards the root keys, and opens a device-backed session. Group policy
 mutations and direct container grant revocations from Org Manager likewise sign
 with the active device `artifactSigner`
 ([`principalMutations.ts`](../../packages/client-sdk/src/client/organizations/principalMutations.ts)),
@@ -386,7 +388,7 @@ dropped when the session ends or the identity changes.
 
 ## Managing devices
 
-![Removing a device, in three lanes. The remaining install signs the next state dropping the device and opening a new key epoch, then rotates personal Admins/Members keys while shared-org admins rotate stale shared groups. The API stores the state, ends the removed device's sessions, and refuses its key. The removed install fails sign-in closed without root fallback, keeps local SQLite intact, and requires explicit recovery or re-pairing.](../diagrams/device-removal.svg)
+![Removing a device, in three lanes. The remaining install signs the next state dropping the device and opening a new key epoch, then rotates personal Admins/Members keys immediately; separately, online admins of shared organizations rotate stale shared groups on sync. The API stores the state, ends the removed device's sessions, and refuses its key. The removed install fails sign-in closed without root fallback, keeps local SQLite intact, and requires explicit recovery or re-pairing.](../diagrams/device-removal.svg)
 
 `tearleads.devices`
 ([`installDevice.ts`](../../packages/client-sdk/src/client/session/installDevice.ts),
@@ -417,30 +419,26 @@ may manually destroy the local identity.
 
 ## Enrollment
 
-![Device onboarding lifecycle and stored enrollment transitions: registration commits genesis atomically, everyday installs pair seedlessly via public-key rendezvous, cold recovery signs a root successor transiently via the recovery key, and removed installs erase keys until explicit recovery or re-pairing replaces the marker.](../diagrams/device-enrollment.svg)
+![Device onboarding and sign-in enrollment paths plus stored enrollment transitions: registration commits genesis atomically, enrolled sign-in verifies the chain and unwraps key epochs, pairing or cold recovery adds a new device, and removed installs erase keys until explicit recovery or re-pairing replaces the marker via allowRecoveryReplacement.](../diagrams/device-enrollment.svg)
 
-The diagram summarizes the four onboarding lifecycle paths and the local
-enrollment state machine; after a sign-in that is not a renewal, the SDK runs
-the four-branch enrollment check
+After a sign-in that is not a renewal, the SDK runs the enrollment check
 ([`deviceEnrollment.ts`](../../packages/client-sdk/src/client/session/deviceEnrollment.ts)):
 
-- A user with no chain: the install generates device keys and a first key
-  epoch, and commits a root-signed genesis.
+- A user with no chain (legacy/pre-chain root sign-in fallback, since normal
+  registration commits genesis atomically): the install generates device keys
+  and a first key epoch, and commits a root-signed genesis.
 - A chain that already names this install: it verifies the chain against its
   checkpoint, checks the head's envelopes and keyring, and unwraps every key
   epoch with its device key.
-- A chain that does not name this install (cold recovery): when signing in with
-  the 24-word recovery phrase, the root identity unwraps the key epochs through
-  the recovery key and signs a state that adds the install. Everyday additional
-  installs instead pair via public-key rendezvous without the recovery phrase.
+- A chain that does not name this install: if root keys are loaded (such as an
+  unpaired root sign-in), it unwraps epochs through the recovery key and signs a
+  state adding the install; everyday additional installs instead pair seedlessly
+  via public-key rendezvous, and explicit cold recovery uses
+  `recoverWithSeedPhrase` ([user-device-pairing.md](user-device-pairing.md)).
 - A chain that named this install and no longer does: the install overwrites
   its device private keys and key epoch secrets in its encrypted database and
   keeps a marker, so it is not enrolled again. Enrolling again would undo a
   revocation.
-
-Everyday additional installs pair seedlessly via public-key rendezvous, while
-cold recovery derives root keys transiently from the recovery phrase
-([user-device-pairing.md](user-device-pairing.md)).
 
 The device keys are stored as pending before the state that names them is
 sent. A sign-in that ends between the two, or a commit whose response is lost,
