@@ -140,6 +140,7 @@ async function processBackfillBatches(input: {
   } = input;
   let afterLocalId: string | null = null;
   let indexedThisRun = 0;
+  let listedCandidates = 0;
   let indexedCount = initialCounts.indexedCount;
   const totalCount = initialCounts.totalCount;
 
@@ -151,6 +152,7 @@ async function processBackfillBatches(input: {
     if (candidates.length === 0) {
       break;
     }
+    listedCandidates += candidates.length;
     const batchResult = await indexBackfillBatch({
       candidates,
       documentProjectors,
@@ -173,9 +175,13 @@ async function processBackfillBatches(input: {
     await new Promise<void>((resolve) => setTimeout(resolve, 0));
   }
 
-  // A pass that indexed nothing left the counts it started from.
+  // Only a pass that listed no candidate ends on the counts it started
+  // from. A candidate that was listed and not indexed was deleted, shelved,
+  // or indexed by another writer meanwhile, and each of those moves a count.
   const finalCounts =
-    indexedThisRun === 0 ? initialCounts : await readSearchIndexCounts(execSql);
+    listedCandidates === 0
+      ? initialCounts
+      : await readSearchIndexCounts(execSql);
   emitProgress(finalCounts);
   return { ...finalCounts, aborted: false, indexedThisRun };
 }

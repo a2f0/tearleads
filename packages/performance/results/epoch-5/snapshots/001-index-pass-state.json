@@ -14,7 +14,7 @@
     "arch": "arm64",
     "cpu": "Apple M2 Pro"
   },
-  "notes": "Not an idle sweep: three implementer agents were building and testing. The change is client SQLite only: canary client statements 82,151 to 78,665 (index statements in the four indexing canaries 4,738 to 2,878). Every other moved row is load or ordering. Scenario requests +39 and API statements +638 are batched pulls arriving as single syncs (+36 sync, -16 pulls/query): unmodified main measured 4,108 requests and 100,280 statements under the same load against 4,072 and 99,731 idle. Canary requests -7, response bytes and API statements moved with the same orderings. Client SQLite duration and lock hold follow the load.",
+  "notes": "Not an idle sweep: three implementer agents were building and testing. The change is client SQLite only: canary client statements 82,151 to 78,665 (index statements in the four indexing canaries 4,738 to 2,878). Every other moved row is load or ordering. Scenario requests +39 and API statements +638 are batched pulls arriving as single syncs (+36 sync, -16 pulls/query): unmodified main measured 4,108 requests and 100,280 statements under the same load against 4,072 and 99,731 idle. Canary requests -7, response bytes and API statements moved with the same orderings. Client SQLite duration and lock hold follow the load. A review repair after this sweep makes a pass that listed a candidate and indexed none count again (one statement on that pass); a pass with no candidate is unchanged.",
   "agent": "Claude Fable 5.2",
   "effort": "low",
   "inventory": {

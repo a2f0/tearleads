@@ -181,7 +181,7 @@ test("indexing one document for the calendar reads its entry state once and skip
   }
 });
 
-test("a pass that indexes none of its candidates ends on the counts it started from", async () => {
+test("a pass that indexes none of its candidates still counts again", async () => {
   const { close, execSql } = await createTestExecSql("index-statements-skip");
   const documentProjectors = createDocumentProjectorRegistry([
     {
@@ -209,9 +209,10 @@ test("a pass that indexes none of its candidates ends on the counts it started f
       indexedThisRun: 0,
       totalCount: 1,
     });
-    // The starting scan, the candidate list, and the document's history read
-    // (five); no second count.
-    expect(skipped.total).toBe(7);
+    // The starting scan, the candidate list, the document's history read
+    // (five), and the closing count: a listed candidate that was not indexed
+    // may have moved a count.
+    expect(skipped.total).toBe(8);
   } finally {
     doc.free();
     close();
@@ -286,5 +287,94 @@ test("indexing one container reads the diff once under the lock and nothing per 
     ).toEqual([{ container_id: "folder-1" }]);
   } finally {
     close();
+  }
+});
+
+/**
+ * Runs `raced` once, just after the pass lists its candidates: what another
+ * tab on the same database does between a pass's list and its writes.
+ */
+function racingAfterCandidateList(
+  execSql: ExecSql,
+  raced: () => Promise<unknown>,
+): ExecSql {
+  let ran = false;
+  return (async (
+    sql: string,
+    bind?: Parameters<ExecSql>[1],
+    options?: { rowMode?: "object" | "array" },
+  ) => {
+    const result = await execSql(sql, bind, options);
+    if (!ran && /ORDER BY d\.local_id ASC\s+LIMIT \?/u.test(sql)) {
+      ran = true;
+      await raced();
+    }
+    return result;
+  }) as ExecSql;
+}
+
+test("a pass whose candidate another writer indexed first reports the counts as they are", async () => {
+  const search = await createTestExecSql("index-statements-raced-search");
+  const calendar = await createTestExecSql("index-statements-raced-calendar");
+  const documentProjectors = createDocumentProjectorRegistry(
+    CALENDAR_TEST_PROJECTORS,
+  );
+  const note = await createNoteDoc({ title: "note-raced" });
+  const calendarDoc = await createCalendarTestDoc({
+    calendarName: "cal-raced",
+    events: [],
+  });
+  try {
+    await saveIndexTestRoot(search.execSql);
+    await backfillDocumentSearchIndex(search.execSql);
+    await saveIndexTestDocument(search.execSql, "note-raced", note);
+    const searchProgress: Array<{ indexedCount: number; totalCount: number }> =
+      [];
+    // The other writer indexes the candidate after this pass listed it, so
+    // this pass indexes nothing; its result and last progress must still say
+    // one of one, not the zero of one it started from.
+    const racedSearch = await backfillDocumentSearchIndex(
+      racingAfterCandidateList(search.execSql, () =>
+        backfillDocumentSearchIndex(search.execSql),
+      ),
+      { onProgress: (progress) => searchProgress.push(progress) },
+    );
+    expect(racedSearch).toEqual({
+      aborted: false,
+      indexedCount: 1,
+      indexedThisRun: 0,
+      totalCount: 1,
+    });
+    expect(searchProgress.at(-1)).toEqual({ indexedCount: 1, totalCount: 1 });
+
+    await saveIndexTestRoot(calendar.execSql);
+    await backfillDocumentCalendarIndex(calendar.execSql, {
+      documentProjectors,
+    });
+    await saveIndexTestDocument(
+      calendar.execSql,
+      "cal-raced",
+      calendarDoc,
+      "calendar",
+    );
+    const racedCalendar = await backfillDocumentCalendarIndex(
+      racingAfterCandidateList(calendar.execSql, () =>
+        backfillDocumentCalendarIndex(calendar.execSql, {
+          documentProjectors,
+        }),
+      ),
+      { documentProjectors },
+    );
+    expect(racedCalendar).toEqual({
+      aborted: false,
+      indexedCount: 1,
+      indexedThisRun: 0,
+      totalCount: 1,
+    });
+  } finally {
+    note.free();
+    calendarDoc.free();
+    search.close();
+    calendar.close();
   }
 });
