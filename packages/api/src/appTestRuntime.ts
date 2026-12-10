@@ -19,6 +19,7 @@ export { authorizeContainerAccessWithWorkflow } from "./realtime/containerIntere
 export { createRealtimeGateway } from "./realtime/realtimeGateway";
 export { createWebSocketTicketConsumer } from "./realtime/wsTicket";
 export { createRouteApp, routeApp } from "./routeApp";
+export { readOrganizationMembershipsRevision } from "./services/organizations/memberships";
 export { getDefaultApiServiceRuntime } from "./services/runtime";
 export { db };
 

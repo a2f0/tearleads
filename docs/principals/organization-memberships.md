@@ -47,10 +47,22 @@ choices, so rejoining starts with sync on.
 A change publishes `organization_memberships_changed`, a user-scoped [realtime
 hint](../developer/api/realtime-hints.md) routed like `shared_with_you` to the
 user's own sockets. It carries no organization id. Clients re-read the list when
-the hint arrives, each time their events socket connects, and on
-`shared_with_you`, which every `Members` enrollment publishes, so a choice made
-while a device was offline reaches it on reconnect and a rejoin clears a pause
-left from an earlier membership.
+the hint arrives and on `shared_with_you`, which every `Members` enrollment
+publishes, and bring it up to date each time their events socket connects, so a
+choice made while a device was offline reaches it on reconnect and a rejoin
+clears a pause left from an earlier membership.
+
+The list carries a `revision`, an opaque token that is equal for two lists
+exactly when their rows are equal. A device keeps the list it last applied, in
+memory, under that revision. On a connect it names the revision on its
+interest declaration, and the acknowledgement answers with the user's current
+one ([membership list revision](../developer/api/realtime-hints.md#membership-list-revision)).
+When they are equal the device applies the list it holds, which is the list a
+read would return, without a request: pauses, the views of the list, and the
+shared-group rotation checks a connect starts all run as they do after a read.
+When they differ, or the device holds no list (after a restart, an identity
+switch, or a list that failed to apply), or the acknowledgement carries no
+revision, the device reads the list.
 
 ## Pausing sync
 

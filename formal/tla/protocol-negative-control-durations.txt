@@ -241,6 +241,8 @@
 1 manifest-citation-omits-uncited
 1 manifest-history-mutation-cap-blocks-revocation
 1 manifest-rotation-counts-against-same-key-budget
+1 membership-revision-compared-with-stale-held-list
+1 membership-revision-read-before-socket-routed
 1 move-accepts-old-discovery
 1 move-publishes-intermediate-links
 1 move-publishes-mixed-local-read

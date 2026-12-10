@@ -1,4 +1,5 @@
 import {
+  appliedOrganizationMembershipsRevision,
   type OrganizationContentHost,
   type OrganizationLeaveRequestResult,
   type OrganizationMembership,
@@ -22,9 +23,18 @@ import type {
 export interface OrganizationMemberships {
   /**
    * Reads the user's memberships and applies their pause choices on this
-   * device. Null when offline or the list could not be read.
+   * device. Null when offline or the list could not be read. Given the
+   * revision a realtime acknowledgement reported, it applies the list this
+   * scope already holds under that revision instead of reading it again.
    */
-  refresh(): Promise<OrganizationMembership[] | null>;
+  refresh(options?: {
+    readonly currentRevision?: string | undefined;
+  }): Promise<OrganizationMembership[] | null>;
+  /**
+   * The revision of the list the current scope last applied, for a host to
+   * name on its realtime declaration. Undefined when the scope holds none.
+   */
+  appliedRevision(): string | undefined;
   /**
    * Pauses or resumes one organization's sync. A pause holds uploads and
    * downloads and keeps the local copy; it follows the user to their other
@@ -175,11 +185,11 @@ export function createOrganizationMemberships(
     };
   };
   return {
-    async refresh() {
+    async refresh(options) {
       const runtime = runtimeService.workflowInput();
       if (!canReachServer(runtime)) return null;
       const input = membershipInput(runtime);
-      const memberships = await refreshOrganizationMemberships(input);
+      const memberships = await refreshOrganizationMemberships(input, options);
       const listeners = membershipListenersByScope.get(
         runtime.state.domainScope,
       );
@@ -191,6 +201,10 @@ export function createOrganizationMemberships(
       }
       return memberships;
     },
+    appliedRevision: () =>
+      appliedOrganizationMembershipsRevision(
+        runtimeService.workflowInput().state.domainScope,
+      ),
     async setSyncPaused(organizationId, paused) {
       const runtime = runtimeService.workflowInput();
       if (!canReachServer(runtime)) {

@@ -67,5 +67,6 @@ export const EXPECTED_ABSTRACTION_MAP_TABLES: Readonly<Record<string, number>> =
     "formal/tla/local-trust/UnacknowledgedInput.md": 1,
     "formal/tla/local-trust/UserDeviceChain.md": 1,
     "formal/tla/realtime/ContainerInterest.md": 1,
+    "formal/tla/realtime/MembershipRevision.md": 1,
     "formal/tla/realtime/OrganizationReadModelStamps.md": 1,
   };

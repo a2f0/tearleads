@@ -20,6 +20,7 @@ import { GROUP_GRANT_REVOCATION_NEGATIVE_CONTROLS } from "./protocolGroupGrantRe
 import { HISTORICAL_POLICY_NEGATIVE_CONTROLS } from "./protocolHistoricalPolicyNegativeControls";
 import { HISTORY_NEGATIVE_CONTROLS } from "./protocolHistoryNegativeControls";
 import { MEMBER_IDENTITY_NEGATIVE_CONTROLS } from "./protocolMemberIdentityNegativeControls";
+import { MEMBERSHIP_REVISION_NEGATIVE_CONTROLS } from "./protocolMembershipRevisionNegativeControls";
 import { METADATA_LISTING_NEGATIVE_CONTROLS } from "./protocolMetadataListingNegativeControls";
 import type { NegativeControl } from "./protocolNegativeControlTypes";
 import { NO_BRICK_NEGATIVE_CONTROLS } from "./protocolNoBrickNegativeControls";
@@ -85,6 +86,7 @@ export const NEGATIVE_CONTROLS: readonly NegativeControl[] = [
   ...CONTAINER_MOVE_REPLAY_NEGATIVE_CONTROLS,
   ...ORGANIZATION_DIRECTORY_KEY_NEGATIVE_CONTROLS,
   ...READ_MODEL_STAMP_NEGATIVE_CONTROLS,
+  ...MEMBERSHIP_REVISION_NEGATIVE_CONTROLS,
   {
     id: "purged-queue-starts-remote-create",
     module: "formal/tla/local-trust/QueuedDocumentCreate.tla",

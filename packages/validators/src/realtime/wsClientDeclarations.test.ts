@@ -138,3 +138,54 @@ test("malformed, unknown, and oversized declarations fail closed", () => {
     ),
   ).toBeNull();
 });
+
+test("a known_containers declaration may name the memberships revision its client holds", () => {
+  expect(
+    parseWsClientDeclaration(
+      JSON.stringify({
+        type: "known_containers",
+        containerIds: [C1],
+        declarationId: "d-1",
+        organizationMembershipsRevision: "revision-1",
+      }),
+    ),
+  ).toEqual({
+    containerIds: [C1],
+    declarationId: "d-1",
+    organizationMembershipsRevision: "revision-1",
+    type: "known_containers",
+  });
+  // Only the full declaration asks: an incremental one drops the field.
+  expect(
+    parseWsClientDeclaration(
+      JSON.stringify({
+        type: "known_containers.add",
+        containerIds: [C1],
+        organizationMembershipsRevision: "revision-1",
+      }),
+    ),
+  ).toEqual({ containerIds: [C1], type: "known_containers.add" });
+});
+
+test("a malformed memberships revision reads as absent, never as a refused declaration", () => {
+  for (const revision of ["", "x".repeat(129), 7, null, ["revision-1"]]) {
+    const parsed = parseWsClientDeclaration(
+      JSON.stringify({
+        type: "known_containers",
+        containerIds: [C1],
+        declarationId: "d-1",
+        organizationMembershipsRevision: revision,
+      }),
+    );
+    expect(parsed).toEqual({
+      containerIds: [C1],
+      declarationId: "d-1",
+      type: "known_containers",
+    });
+    expect(
+      parsed?.type === "known_containers"
+        ? parsed.organizationMembershipsRevision
+        : "wrong tag",
+    ).toBeUndefined();
+  }
+});

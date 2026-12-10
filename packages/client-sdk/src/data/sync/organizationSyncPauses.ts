@@ -1,3 +1,4 @@
+import type { OrganizationMembershipResponse } from "@tearleads/validators/response";
 import { and, eq, inArray } from "drizzle-orm";
 import type { DomainScope } from "../shared/domainScope";
 import {
@@ -109,6 +110,17 @@ export interface OrganizationSyncPauses {
    * Re-entrant calls from inside a task would wait on themselves.
    */
   runExclusive<T>(task: () => Promise<T>): Promise<T>;
+  /**
+   * The membership list these pauses were last applied from, under the
+   * revision that names it. In memory only, and written inside
+   * `runExclusive`: a new scope holds none and reads the list.
+   */
+  appliedMembershipList: AppliedMembershipList | undefined;
+}
+
+export interface AppliedMembershipList {
+  readonly memberships: readonly OrganizationMembershipResponse[];
+  readonly revision: string;
 }
 
 const RESUME_RESET_DELETE_BATCH_SIZE = sqliteRowsPerStatement(1);
@@ -420,6 +432,7 @@ function createOrganizationSyncPauses(
       };
     },
     runExclusive: enqueueExclusive,
+    appliedMembershipList: undefined,
   };
   return pauses;
 }

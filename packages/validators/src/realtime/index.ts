@@ -34,6 +34,7 @@ export {
   WsServerMessageSchema,
 } from "./wsServerFrames";
 export {
+  MAX_ORGANIZATION_MEMBERSHIPS_REVISION_LENGTH,
   MAX_WS_DECLARATION_ID_LENGTH,
   WS_TICKET_TTL_SECONDS,
 } from "./wsShared";

@@ -1,123 +1,23 @@
-import {
-  MAX_WS_INTEREST_CONTAINER_IDS,
-  serializeWsServerMessage,
-} from "@tearleads/validators/realtime";
+import { serializeWsServerMessage } from "@tearleads/validators/realtime";
 import { reportBackgroundFailure } from "../diagnostics/reportBackgroundFailure";
+import {
+  admitDeclarationIds,
+  admitProofsWithinPathBudget,
+  droppedHeldIdsOnAdd,
+} from "./containerInterestAdmission";
 import { ContainerInterestQueries } from "./containerInterestQueries";
 import type { ProofAgePolicy } from "./containerInterestRevalidation";
-import {
-  type AuthorizeContainerAccess,
-  MAX_PATH_CONTAINERS_PER_AUTHORIZATION,
-  type VerifiedContainerInterest,
+import type {
+  AuthorizeContainerAccess,
+  VerifiedContainerInterest,
 } from "./containerInterestTypes";
+import type { ReadDeclaredMembershipsRevision } from "./organizationMembershipsRevision";
 import { closeSafely, sendSafely, type WsConnection } from "./wsConnection";
 import type { AppliedInterest, WsEventRouter } from "./wsRouting";
 
 type Interest = Exclude<AppliedInterest, null>;
 const MAX_PENDING_DECLARATIONS = 32;
 const MAX_PENDING_CONTAINER_IDS = 512;
-const MAX_INSTALLED_CONTAINER_IDS = MAX_WS_INTEREST_CONTAINER_IDS;
-
-/**
- * Admit declared subtree roots in order up to the per-socket installed cap
- * (`MAX_INSTALLED_CONTAINER_IDS`) and cumulative ancestor-path budget
- * (`MAX_PATH_CONTAINERS_PER_AUTHORIZATION`). Existing holds keep their slots
- * when re-added so refreshes succeed while excess new roots are refused
- * (omitted from authorization and ack).
- */
-function admitDeclarationIds(
-  kind: Interest["kind"],
-  ids: readonly string[],
-  heldProofs: readonly VerifiedContainerInterest[],
-): string[] {
-  if (kind === "remove") return [...ids];
-  if (kind === "replace") return ids.slice(0, MAX_INSTALLED_CONTAINER_IDS);
-  const held = new Set(heldProofs.map((proof) => proof.containerId));
-  let usedByAllHeldPaths = 0;
-  for (const proof of heldProofs) {
-    usedByAllHeldPaths += proof.pathContainerIds.length;
-  }
-  const remainingPathSlots = Math.max(
-    0,
-    MAX_PATH_CONTAINERS_PER_AUTHORIZATION - usedByAllHeldPaths,
-  );
-  let remainingNewSlots = Math.min(
-    Math.max(0, MAX_INSTALLED_CONTAINER_IDS - held.size),
-    remainingPathSlots,
-  );
-  const admitted: string[] = [];
-  for (const id of ids) {
-    if (held.has(id)) {
-      admitted.push(id);
-      continue;
-    }
-    if (remainingNewSlots <= 0) continue;
-    remainingNewSlots--;
-    admitted.push(id);
-  }
-  return admitted;
-}
-
-/**
- * Bound cumulative installed ancestor-path slots per socket to
- * `MAX_PATH_CONTAINERS_PER_AUTHORIZATION` so incremental `add` frames cannot
- * accumulate more path containers than a single `revalidate()` pass can verify.
- * On `add`, refreshed proofs for already-held roots are admitted before new
- * roots so a new root cannot displace an existing subscription. If a held
- * root's own refreshed path grew past the budget and had to be dropped, the
- * caller sends `resync_required` for it.
- */
-function admitProofsWithinPathBudget(
-  kind: Interest["kind"],
-  appliedIds: readonly string[],
-  proofs: readonly VerifiedContainerInterest[],
-  heldProofs: readonly VerifiedContainerInterest[],
-): VerifiedContainerInterest[] {
-  if (kind === "remove") return [];
-  let usedPathContainers = 0;
-  const previouslyHeldIds = new Set(
-    heldProofs.map((proof) => proof.containerId),
-  );
-  if (kind === "add") {
-    const replaced = new Set(appliedIds);
-    for (const proof of heldProofs) {
-      if (!replaced.has(proof.containerId)) {
-        usedPathContainers += proof.pathContainerIds.length;
-      }
-    }
-  }
-  const ordered =
-    kind === "add"
-      ? [
-          ...proofs.filter((proof) => previouslyHeldIds.has(proof.containerId)),
-          ...proofs.filter(
-            (proof) => !previouslyHeldIds.has(proof.containerId),
-          ),
-        ]
-      : proofs;
-  const admitted: VerifiedContainerInterest[] = [];
-  for (const proof of ordered) {
-    const cost = proof.pathContainerIds.length;
-    if (usedPathContainers + cost > MAX_PATH_CONTAINERS_PER_AUTHORIZATION) {
-      continue;
-    }
-    usedPathContainers += cost;
-    admitted.push(proof);
-  }
-  return admitted;
-}
-
-function droppedHeldIdsOnAdd(
-  previousHeld: readonly VerifiedContainerInterest[],
-  proofs: readonly VerifiedContainerInterest[],
-  acceptedProofs: readonly VerifiedContainerInterest[],
-): string[] {
-  const previouslyHeldIds = new Set(previousHeld.map((p) => p.containerId));
-  const acceptedIds = new Set(acceptedProofs.map((p) => p.containerId));
-  return proofs
-    .map((p) => p.containerId)
-    .filter((id) => previouslyHeldIds.has(id) && !acceptedIds.has(id));
-}
 
 function sendResyncRequired(ws: WsConnection, containerIds: string[]): void {
   if (containerIds.length === 0) return;
@@ -153,6 +53,7 @@ export class ContainerInterestAuthorizer {
     authorizationTimeoutMs: number,
     private readonly router: WsEventRouter,
     private readonly proofAge: ProofAgePolicy,
+    private readonly readMembershipsRevision: ReadDeclaredMembershipsRevision,
   ) {
     this.queries = new ContainerInterestQueries(
       authorize,
@@ -388,6 +289,7 @@ export class ContainerInterestAuthorizer {
     ids: string[],
     admittedIds: string[],
     proofs: VerifiedContainerInterest[],
+    organizationMembershipsRevision: string | undefined,
   ): void {
     const previousHeld = this.router.snapshotProofs(ws);
     const acceptedProofs = admitProofsWithinPathBudget(
@@ -426,6 +328,9 @@ export class ContainerInterestAuthorizer {
               ? ids
               : acceptedProofs.map((proof) => proof.containerId),
           declarationId: declaration.declarationId,
+          ...(organizationMembershipsRevision === undefined
+            ? {}
+            : { organizationMembershipsRevision }),
         }),
       );
   }
@@ -434,6 +339,11 @@ export class ContainerInterestAuthorizer {
     return this.enqueue(
       ws,
       async () => {
+        // Read on this socket's queue, after the router indexed it by user and
+        // ahead of authorization, so installing and acknowledging stay one
+        // synchronous step.
+        const reading = this.readMembershipsRevision(ws, declaration);
+        const revision = reading ? await reading : undefined;
         const ids = [...new Set(declaration.containerIds)];
         const admittedIds = admitDeclarationIds(
           declaration.kind,
@@ -441,7 +351,14 @@ export class ContainerInterestAuthorizer {
           this.router.snapshotProofs(ws),
         );
         const install = (proofs: VerifiedContainerInterest[]): void =>
-          this.installDeclaration(ws, declaration, ids, admittedIds, proofs);
+          this.installDeclaration(
+            ws,
+            declaration,
+            ids,
+            admittedIds,
+            proofs,
+            revision,
+          );
         if (declaration.kind === "remove") install([]);
         else
           await this.queries.run(

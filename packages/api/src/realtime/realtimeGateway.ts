@@ -22,6 +22,11 @@ import {
   type AuthorizeOrganizationAccess,
   OrganizationInterestAuthorizer,
 } from "./organizationInterestAuthorization";
+import {
+  createDeclaredMembershipsRevisionReader,
+  type ReadOrganizationMembershipsRevision,
+  readOrganizationMembershipsRevisionWithService,
+} from "./organizationMembershipsRevision";
 import { parsePublishedRealtimeEvent } from "./publishedRealtimeEvents";
 import type { GatewaySocket, WsConnection } from "./wsConnection";
 import type { WsSessionValidator } from "./wsIdentity";
@@ -39,6 +44,8 @@ interface RealtimeGatewayDeps {
   readonly containerAuthorizationTimeoutMs?: number;
   readonly authorizeOrganizationAccess?: AuthorizeOrganizationAccess;
   readonly organizationAuthorizationTimeoutMs?: number;
+  /** One user's membership list revision; defaults to the membership service. */
+  readonly readOrganizationMembershipsRevision?: ReadOrganizationMembershipsRevision;
   readonly revalidation?: RevalidationScheduleOptions;
   readonly router?: WsEventRouter;
   /** How long a session liveness check waits on the session store. */
@@ -186,11 +193,18 @@ function createInterestAuthorizers(
       ORGANIZATION_AUTHORIZATION_TIMEOUT_MS,
     shared.router,
   );
+  const containerAuthorizationTimeoutMs =
+    deps.containerAuthorizationTimeoutMs ?? CONTAINER_AUTHORIZATION_TIMEOUT_MS;
   const containerInterest = new ContainerInterestAuthorizer(
     deps.authorizeContainerAccess ?? authorizeContainerAccessWithWorkflow,
-    deps.containerAuthorizationTimeoutMs ?? CONTAINER_AUTHORIZATION_TIMEOUT_MS,
+    containerAuthorizationTimeoutMs,
     shared.router,
     shared.proofAge,
+    createDeclaredMembershipsRevisionReader(
+      deps.readOrganizationMembershipsRevision ??
+        readOrganizationMembershipsRevisionWithService,
+      containerAuthorizationTimeoutMs,
+    ),
   );
   return { containerInterest, organizationInterest };
 }

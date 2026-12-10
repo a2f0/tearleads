@@ -4,6 +4,10 @@ export function sha256Hex(value: string | Uint8Array): string {
   return createHash("sha256").update(value).digest("hex");
 }
 
+export function sha256Base64Url(value: string | Uint8Array): string {
+  return createHash("sha256").update(value).digest("base64url");
+}
+
 /**
  * Reads with `getReader()` rather than piping: a stream from another realm,
  * such as a DOM test environment's, is not accepted by this realm's

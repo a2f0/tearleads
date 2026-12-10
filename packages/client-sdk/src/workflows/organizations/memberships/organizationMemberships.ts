@@ -1,4 +1,5 @@
 import type { RequestResult } from "@tearleads/api-client";
+import { MAX_ORGANIZATION_MEMBERSHIPS_REVISION_LENGTH } from "@tearleads/validators/realtime";
 import type { UpdateOrganizationMembershipRequest } from "@tearleads/validators/request";
 import type {
   OrganizationMembershipResponse,
@@ -75,30 +76,81 @@ function pausesInForce(
 }
 
 /**
+ * The revision of the membership list this scope last applied, to name on a
+ * realtime declaration. Undefined until a list that carries one is applied.
+ */
+export function appliedOrganizationMembershipsRevision(
+  domainScope: DomainScope,
+): string | undefined {
+  return getOrCreateOrganizationSyncPauses(domainScope).appliedMembershipList
+    ?.revision;
+}
+
+/**
  * Reads the user's memberships and applies their pause choices, including
  * ones made on another device: a paused organization's sync is held here, and
  * a resumed one catches up. Returns null when the list is unavailable, in
  * which case the persisted pauses stay in force.
+ *
+ * `currentRevision` is the revision the server reported for the user's list
+ * as it is now, on the acknowledgement of a realtime declaration. When it
+ * names the list this scope last applied, that list is applied again without
+ * a request: equal revisions mean equal rows, so the request would return
+ * them.
  */
 export async function refreshOrganizationMemberships(
   input: OrganizationMembershipInput,
+  options?: { readonly currentRevision?: string | undefined },
 ): Promise<OrganizationMembership[] | null> {
   const pauses = getOrCreateOrganizationSyncPauses(input.domainScope);
-  return pauses.runExclusive(() => applyMembershipList(input, pauses));
+  return pauses.runExclusive(() =>
+    applyMembershipList(input, pauses, options?.currentRevision),
+  );
+}
+
+// Compared inside the scope's exclusive section, against the list applied
+// last: a read that finished while this one waited may have replaced it.
+async function currentMembershipList(
+  input: OrganizationMembershipInput,
+  pauses: OrganizationSyncPauses,
+  currentRevision: string | undefined,
+): Promise<OrganizationMembershipsResponse | null> {
+  const applied = pauses.appliedMembershipList;
+  if (applied && applied.revision === currentRevision) {
+    return {
+      memberships: [...applied.memberships],
+      revision: applied.revision,
+    };
+  }
+  return input.apiClient.listOrganizationMemberships();
 }
 
 async function applyMembershipList(
   input: OrganizationMembershipInput,
   pauses: OrganizationSyncPauses,
+  currentRevision: string | undefined,
 ): Promise<OrganizationMembership[] | null> {
-  const response = await input.apiClient.listOrganizationMemberships();
+  const response = await currentMembershipList(input, pauses, currentRevision);
   if (!response || !input.isCurrent()) return null;
+  // Held again only once this list is in force: a failure below leaves none,
+  // and the next acknowledgement reads.
+  pauses.appliedMembershipList = undefined;
   await pauses.load(input.execSql);
   const change = await pauses.replace(
     input.execSql,
     pausesInForce(response.memberships, pauses.pausedOrganizationIds()),
   );
   if (change.resumed.length > 0) await input.host.resumeSync();
+  const { revision } = response;
+  if (
+    revision &&
+    revision.length <= MAX_ORGANIZATION_MEMBERSHIPS_REVISION_LENGTH
+  ) {
+    pauses.appliedMembershipList = {
+      memberships: [...response.memberships],
+      revision,
+    };
+  }
   return [...response.memberships];
 }
 

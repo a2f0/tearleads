@@ -1,6 +1,9 @@
 import { OrganizationReadModelEncodedCursorSchema } from "@tearleads/validators/organizationReadModelCursor";
 import { isUuidV4String } from "@tearleads/validators/util";
-import { evictMswContainerInterests } from "./containerInterest";
+import {
+  evictMswContainerInterests,
+  readMswDeclaredMembershipsRevision,
+} from "./containerInterest";
 import {
   isMswSubtreeHintEvent,
   readFallbackEventContainerIds,
@@ -185,6 +188,7 @@ export function createMswEventRouter(
     // Synchronous trusted proof fixtures. API gateway tests exercise the real
     // async signed-access workflow and its cancellation/race guards.
     containerPath?: (containerId: string) => readonly string[] | null;
+    readOrganizationMembershipsRevision?: (userId: string) => Promise<string>;
     resolveTicketIdentity?: (
       ticket: string,
     ) => Promise<MswSocketIdentity | null>;
@@ -230,6 +234,7 @@ export function createMswEventRouter(
   const handleSocketInterestMessage = (
     client: MswSocketClient,
     rawMessage: string,
+    membershipsRevision?: string | null,
   ): void => {
     const message = readJsonRecord(rawMessage);
     if (!message) {
@@ -267,6 +272,22 @@ export function createMswEventRouter(
     if (!requestedIds) {
       return;
     }
+    // As in production, a declared memberships revision is answered by a read
+    // made first, on a socket already routed for its user (null: none read).
+    const reading =
+      membershipsRevision === undefined &&
+      readMswDeclaredMembershipsRevision(
+        message,
+        resolveClientIdentity(client),
+        options.readOrganizationMembershipsRevision,
+      );
+    if (reading) {
+      void reading.then((revision) => {
+        if (socketInterestByClient.has(client))
+          handleSocketInterestMessage(client, rawMessage, revision);
+      });
+      return;
+    }
     const containerIds =
       Reflect.get(message, "type") === "known_containers.remove"
         ? requestedIds
@@ -301,6 +322,9 @@ export function createMswEventRouter(
         type: "known_containers_ack",
         containerIds,
         declarationId,
+        ...(membershipsRevision
+          ? { organizationMembershipsRevision: membershipsRevision }
+          : {}),
       });
     }
   };

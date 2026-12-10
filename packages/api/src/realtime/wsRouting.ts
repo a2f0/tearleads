@@ -62,6 +62,8 @@ export type AppliedInterest = {
   readonly declarationId?: string | undefined;
   readonly kind: "replace" | "add" | "remove";
   readonly containerIds: string[];
+  /** The membership list revision a full declaration's client holds. */
+  readonly organizationMembershipsRevision?: string | undefined;
 } | null;
 
 type ClientMessageAction =
@@ -172,11 +174,15 @@ export class WsEventRouter {
     switch (declaration.type) {
       case "known_containers": {
         const containerIds = declaration.containerIds ?? [];
-        return containerInterestAction(
+        const action = containerInterestAction(
           "replace",
           containerIds,
           declaration.declarationId,
         );
+        const { organizationMembershipsRevision } = declaration;
+        return organizationMembershipsRevision === undefined
+          ? action
+          : { ...action, organizationMembershipsRevision };
       }
       case "known_containers.add": {
         const containerIds = declaration.containerIds ?? [];

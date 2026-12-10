@@ -14,6 +14,23 @@ export const wsDeclarationIdSchema = z
   .min(1)
   .max(MAX_WS_DECLARATION_ID_LENGTH);
 
+/**
+ * Bound on an organization memberships revision: the opaque token
+ * `GET /organization-memberships` returns beside the list. A client that holds
+ * one names it on its `known_containers` declaration, and the acknowledgement
+ * answers with the user's current one. A value outside the bound reads as
+ * absent on both sides instead of failing the frame, so the client falls back
+ * to reading the list.
+ */
+export const MAX_ORGANIZATION_MEMBERSHIPS_REVISION_LENGTH = 128;
+
+export const wsOrganizationMembershipsRevisionSchema = z
+  .string()
+  .min(1)
+  .max(MAX_ORGANIZATION_MEMBERSHIPS_REVISION_LENGTH)
+  .optional()
+  .catch(undefined);
+
 export function parseWsJson<Schema extends z.ZodType>(
   schema: Schema,
   rawMessage: string,

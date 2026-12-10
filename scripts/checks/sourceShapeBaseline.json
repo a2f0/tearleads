@@ -65,7 +65,7 @@
     },
     "docs/limits-hard.md": {
       "lines": 316,
-      "bytes": 55773
+      "bytes": 55765
     },
     "docs/subsystems.md": {
       "lines": 154,
@@ -108,8 +108,8 @@
       "bytes": 19238
     },
     "scripts/architecture/subsystems.ts": {
-      "lines": 624,
-      "bytes": 24207
+      "lines": 626,
+      "bytes": 24322
     }
   },
   "suppressions": {

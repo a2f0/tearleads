@@ -74,6 +74,60 @@ unaffected siblings. It also refreshes the root lane to cover moves that occurre
 before a child's interest was confirmed. This trades extra reads and cache misses
 for concealing child identity; a folder move may require two listing requests.
 
+## Membership list revision
+
+`organization_memberships_changed` and `shared_with_you` are routed by user,
+from the moment a socket opens, and tell a client to read its
+[membership list](../../principals/organization-memberships.md#membership-list).
+A socket misses the ones published while it was closed, so the acknowledgement
+of each connect's full declaration is also the point where a client brings
+that list up to date. It does so without a request when the list did not
+change:
+
+- `GET /organization-memberships` returns a `revision` beside the rows: an
+  opaque token that is equal for two lists exactly when their rows are equal.
+- A client that holds a list names its revision in
+  `organizationMembershipsRevision` on its `known_containers` declaration. A
+  client that holds none, such as one that just started, omits the field.
+- Only for a declaration that names one, the gateway reads the socket user's
+  current revision and returns it in `organizationMembershipsRevision` on
+  `known_containers_ack`. The client applies the list it holds when the two
+  are equal, and reads the list otherwise.
+
+The frame newly carries that one token, to the socket of the user it
+describes and to no other. It is derived only from rows that user reads with
+`GET /organization-memberships`, which returns the same token, so it reveals
+nothing the socket's owner cannot already read; it names no organization and
+no other user. The value a client sends is not trusted or compared by the
+server: it only asks for the read. The token is server-asserted, unsigned
+product state, as trusted as the HTTP response it stands for, and no access
+or keying decision reads it.
+
+Ordering makes the token a safe substitute for the read.
+[`createDeclaredMembershipsRevisionReader`](../../../packages/api/src/realtime/organizationMembershipsRevision.ts)
+runs on the declaring socket's own queue, after the router indexed that
+socket by user and before container authorization, in a statement of its own.
+A change committed before the read is in the revision; a change committed
+after it publishes its hint, which every route sends only after its commit,
+to a socket that is already routed, and a hint always reads. The read is
+never taken from the container authorization query, because tabs of one
+session share a running query whose snapshot can predate a later tab's
+socket. Like the list route's, it is an ordinary read that must see every
+earlier commit: the deployment reads one primary with no replica and no
+[query cache](../../limits-hard.md#database-connections), and a deployment
+that served reads from a replica would have to fence both.
+
+A removal from an organization publishes no user-scoped hint. As before, a
+connected client learns of it on its next connect, whose acknowledgement then
+names a revision the client does not hold.
+
+An absent field means "read": a declaration without a revision, an older
+gateway, a failed or slow read (bounded by the authorization deadline), and a
+value outside the 128-character bound all leave the acknowledgement without
+one, and a client that receives none reads the list as it did before the
+field existed. A malformed value never fails the frame, so it cannot cost a
+client its acknowledgement.
+
 ## Organization read-model hints
 
 An organization read-model hint goes only to sockets whose declared

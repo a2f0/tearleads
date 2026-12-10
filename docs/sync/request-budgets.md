@@ -82,7 +82,7 @@ unless noted.
 | [`DualPaneProvider.activePeerRequestVolume.test.tsx`](../../packages/app/src/shell/pane/tests/DualPaneProvider.activePeerRequestVolume.test.tsx) | An active peer reconciles an ungranted custom-group change | Exactly 4 | One read-model read, two organization-policy reads and one group-policy read; no container or document request and no Admins-policy read |
 | [`DeviceFirstOfflineRequestVolume.test.tsx`](../../packages/app/src/shell/pane/tests/DeviceFirstOfflineRequestVolume.test.tsx) | Offline folder create, cached note edit, and move to Trash | 0 each | After reconnect the queued create, link and unlink commit |
 | [`PaneRestartRequestVolume.test.tsx`](../../packages/app/src/shell/pane/tests/PaneRestartRequestVolume.test.tsx) | Restart on the existing local database, server unchanged: the first restart after local creates / a later one / the first after a local edit | 8 / 6 / 7 | Two user folders; fresh SDK and SQLite worker; no replayed writes; the interest acknowledgement arrives 300 ms after the declaration, and no document listing or sync is sent before it; each ceiling includes one listing that a restart sends only when Explorer opens ahead of the probe, and the restart costs one less (7 / 5 / 6) when Explorer opens after the probe settles; no unchanged document (including the self contact) is synced; the later restart costs at most 6 with two notes, with eight notes, and with eight folders; a root refresh requested before the tree crawl answers adds one tree request and leaves the probe as the one document listing (6); the probe lists heads only, and the later restart's bytes are pinned: measured 1,980 request and 4,830 response bytes with two notes (ceilings 2,363 and 5,845), 5,892 response bytes with eight (8,827), and 3,269 and 8,087 with eight folders (3,652 and 9,102), where each ceiling adds the one request the count allows beyond the measured five, a second one-lane listing in full rows, and full rows measure 7,335, 11,175 and 13,304 response bytes; read-path policy warmers and locally held history eliminate policy and history reads across all restart cases |
-| [`PaneReconnectRequestVolume.test.tsx`](../../packages/app/src/shell/pane/tests/PaneReconnectRequestVolume.test.tsx) | Reconnect without pending work / after one peer folder create | 4 / 7 | Measured exactly, with no headroom; disconnect costs zero; one WebSocket ticket, one memberships read, one tree crawl (two when discovering a new folder's child lane) and one batched document listing each; batched container+metadata projection query (`includeMetadataDocument: true`) saves a separate document projection read; zero policy or history reads; no write-bearing syncs |
+| [`PaneReconnectRequestVolume.test.tsx`](../../packages/app/src/shell/pane/tests/PaneReconnectRequestVolume.test.tsx) | Reconnect without pending work / after one peer folder create | 3 / 6 | Measured exactly, with no headroom; disconnect costs zero; one WebSocket ticket, no memberships read (the acknowledgement names the revision of the list the pane holds), one tree crawl (two when discovering a new folder's child lane) and one batched document listing each; batched container+metadata projection query (`includeMetadataDocument: true`) saves a separate document projection read; zero policy or history reads; no write-bearing syncs |
 
 [`DualPaneProvider.sidebarReloadBudget.test.tsx`](../../packages/app/src/shell/pane/tests/DualPaneProvider.sidebarReloadBudget.test.tsx)
 bounds document link projection changes during cold bootstrap.
@@ -146,8 +146,8 @@ twin and the real proxied test API.
 The restart and unchanged reconnect use one pane with the `app` host profile
 and shared runtime policy. The peer-create case uses two panes with the `demo`
 profile, isolated runtimes and peer-sharing features enabled, but no demo
-identity seeding. These are distinct fixtures: the difference between 4 and
-7 is not a measured incremental cost of creating one folder.
+identity seeding. These are distinct fixtures: the difference between 3 and
+6 is not a measured incremental cost of creating one folder.
 
 The restart closes the SQLite connection, terminates its worker and disposes
 the SDK before mounting another instance with the persisted identity/session
@@ -179,7 +179,7 @@ documented when an optimization changes the baseline.
 | Method and route | First restart | Settled restart | Reconnect unchanged | Reconnect after peer create |
 | --- | ---: | ---: | ---: | ---: |
 | `POST /auth/ws-ticket` | 1 | 1 | 1 | 1 |
-| `GET /organization-memberships` | 1 | 1 | 1 | 1 |
+| `GET /organization-memberships` | 1 | 1 | 0 | 0 |
 | `GET /organizations/:organizationId/billing` | 1 | 1 | 0 | 0 |
 | `POST /containers/parent-lanes/query` | 1 | 1 | 1 | 2 |
 | `POST /containers/documents/query` | 3 | 2 | 1 | 1 |
@@ -189,7 +189,21 @@ documented when an optimization changes the baseline.
 | `POST /containers/writer-projections/query` | 1 | 0 | 0 | 1 |
 | `POST /documents/writer-projections/query` | 0 | 0 | 0 | 0 |
 | `POST /documents/:documentId/sync` (all read-only) | 0 | 0 | 0 | 1 |
-| **Total** | **8** | **6** | **4** | **7** |
+| **Total** | **8** | **6** | **3** | **6** |
+
+A reconnect reads the membership list only when it changed. The pane keeps
+the list it last applied under the `revision` the read returned, names that
+revision on its interest declaration, and the acknowledgement answers with
+the user's current one
+([membership list revision](../developer/api/realtime-hints.md#membership-list-revision)).
+Equal revisions mean equal rows, so the pane applies the list it holds
+instead of reading it; the gateway's one statement for the revision replaces
+the list route's one statement. A restart holds no list, because the list is
+kept in memory, so both restart columns still read it once.
+[`PaneReconnectMembershipsRevision.test.tsx`](../../packages/app/src/shell/pane/tests/PaneReconnectMembershipsRevision.test.tsx)
+covers the other case: a choice made on another device while the pane was
+disconnected, whose hint the pane never received, costs the reconnect its one
+read.
 
 No note or unchanged self contact is synced in any column. A listing
 [covers each document](./document-listing-coverage.md): its row carries the

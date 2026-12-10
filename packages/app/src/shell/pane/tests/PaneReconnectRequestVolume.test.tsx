@@ -67,12 +67,14 @@ test("a settled pane reconnects with no pending local work", async () => {
   const requests = await measureWorkflowRequests({
     label: "reconnect without pending work",
     budget: {
-      // Measured 4 in every run, with and without CPU load: no ordering adds
+      // Measured 3 in every run, with and without CPU load: no ordering adds
       // a request, so there is no headroom.
-      total: 4,
+      total: 3,
       byRequest: {
         "POST /auth/ws-ticket": 1,
-        "GET /organization-memberships": 1,
+        // The acknowledgement names the revision of the list this pane
+        // holds, so the unchanged list is applied without a read.
+        "GET /organization-memberships": 0,
         "GET /organizations/:organizationId/billing": 0,
         // One crawl per connect, one request per crawl: the crawl that going
         // online starts gives way to the acknowledgement's.
@@ -167,13 +169,14 @@ test("reconnect discovers one folder created by a peer while disconnected", asyn
   const requests = await measureWorkflowRequests({
     label: "reconnect after peer folder create",
     budget: {
-      // Measured 7 in every run, with no headroom: the new folder's container
+      // Measured 6 in every run, with no headroom: the new folder's container
       // + metadata document projections resolve in one batched query and one
       // catch-up batch lists the moved document lanes.
-      total: 7,
+      total: 6,
       byRequest: {
         "POST /auth/ws-ticket": 1,
-        "GET /organization-memberships": 1,
+        // A peer's folder leaves the membership list unchanged.
+        "GET /organization-memberships": 0,
         "GET /organizations/:organizationId/billing": 0,
         // The crawl, then the child lane of the folder it discovered.
         "POST /containers/parent-lanes/query": 2,

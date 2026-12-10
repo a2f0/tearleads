@@ -330,3 +330,103 @@ describe("MSW organization event routing", () => {
     router.clear();
   });
 });
+
+describe("MSW memberships revision", () => {
+  test("answers a declared revision as the hub does: read first, for the socket's user, on a routed socket", async () => {
+    const reads: string[] = [];
+    const router = createMswEventRouter({
+      readOrganizationMembershipsRevision: async (userId) => {
+        reads.push(userId);
+        // A change committing after this read publishes its hint now.
+        await router.publish({
+          type: "organization_memberships_changed",
+          userId,
+        });
+        return "revision-current";
+      },
+      resolveTicketIdentity: async () => ({
+        sessionId: "alice-session",
+        userId: USER_A,
+      }),
+    });
+    const alice = connect(router, "alice");
+    const declare = (declaration: Record<string, unknown>): void =>
+      alice.message({ containerIds: [CONTAINER_A], ...declaration });
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+    declare({
+      type: "known_containers",
+      declarationId: "d-1",
+      organizationMembershipsRevision: "revision-held",
+    });
+    expect(alice.sent).toEqual([]);
+    await settle();
+    expect(reads).toEqual([USER_A]);
+    expect(parsedMessages(alice)).toEqual([
+      { type: "organization_memberships_changed", userId: USER_A },
+      {
+        type: "known_containers_ack",
+        containerIds: [CONTAINER_A],
+        declarationId: "d-1",
+        organizationMembershipsRevision: "revision-current",
+      },
+    ]);
+
+    // Nothing else asks: no revision, an incremental declaration, or one the
+    // hub would read as absent.
+    alice.sent.length = 0;
+    declare({ type: "known_containers", declarationId: "d-2" });
+    declare({
+      type: "known_containers.add",
+      declarationId: "d-3",
+      organizationMembershipsRevision: "revision-held",
+    });
+    declare({
+      type: "known_containers",
+      declarationId: "d-4",
+      organizationMembershipsRevision: "x".repeat(129),
+    });
+    await settle();
+    expect(reads).toEqual([USER_A]);
+    expect(parsedMessages(alice)).toEqual(
+      ["d-2", "d-3", "d-4"].map((declarationId) => ({
+        type: "known_containers_ack",
+        containerIds: [CONTAINER_A],
+        declarationId,
+      })),
+    );
+    router.clear();
+  });
+
+  test("a failed read, or a router given no reader, acknowledges without a revision", async () => {
+    const identity = async () => ({
+      sessionId: "alice-session",
+      userId: USER_A,
+    });
+    for (const router of [
+      createMswEventRouter({
+        readOrganizationMembershipsRevision: () =>
+          Promise.reject(new Error("database unavailable")),
+        resolveTicketIdentity: identity,
+      }),
+      createMswEventRouter({ resolveTicketIdentity: identity }),
+    ]) {
+      const alice = connect(router, "alice");
+      alice.message({
+        type: "known_containers",
+        containerIds: [CONTAINER_A],
+        declarationId: "d-1",
+        organizationMembershipsRevision: "revision-held",
+      });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(parsedMessages(alice)).toEqual([
+        {
+          type: "known_containers_ack",
+          containerIds: [CONTAINER_A],
+          declarationId: "d-1",
+        },
+      ]);
+      router.clear();
+    }
+  });
+});
