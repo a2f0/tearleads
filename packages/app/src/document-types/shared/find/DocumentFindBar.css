@@ -1,0 +1,95 @@
+.document-find-bar {
+  display: flex;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-xs);
+  min-width: 0;
+  padding: var(--space-xs) var(--space-sm);
+  border-bottom: var(--border-width) solid var(--color-hairline);
+  background: color-mix(in srgb, currentColor 3%, var(--color-light));
+}
+
+.document-find-input {
+  flex: 1 1 10rem;
+  min-width: 0;
+}
+
+.document-find-input::-webkit-search-cancel-button,
+.document-find-input::-webkit-search-decoration {
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.document-find-count {
+  flex: 0 0 auto;
+  min-width: 4.5rem;
+  font-size: var(--font-size-xs);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+  opacity: var(--opacity-muted);
+}
+
+.document-find-count--empty {
+  color: var(--color-danger);
+  opacity: 1;
+}
+
+.document-find-actions {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: var(--space-2xs);
+}
+
+.document-find-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.75rem;
+  height: 1.75rem;
+  padding: 0 var(--space-xs);
+  border: var(--border);
+  border-color: var(--app-control-border);
+  border-radius: var(--app-radius-control);
+  background: var(--color-light);
+  color: inherit;
+  font: inherit;
+  font-size: var(--font-size-xs);
+  cursor: pointer;
+}
+
+.document-find-button:disabled {
+  opacity: var(--opacity-disabled);
+  cursor: default;
+}
+
+.document-find-button--pressed {
+  background: var(--emphasis-surface);
+  color: var(--emphasis-text);
+  border-color: var(--emphasis-surface);
+}
+
+.document-find-button:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: -2px;
+}
+
+@media (hover: hover) {
+  .document-find-button:not(:disabled):not(
+    .document-find-button--pressed
+  ):hover {
+    background: color-mix(in srgb, currentColor 10%, var(--color-light));
+  }
+}
+
+:root[data-navigation-mode="routed"] .document-find-button {
+  min-width: var(--control-height);
+  height: var(--control-height);
+}
+
+:root[data-navigation-mode="routed"] .document-find-button svg {
+  width: var(--control-icon-size);
+  height: var(--control-icon-size);
+}

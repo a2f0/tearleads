@@ -5,11 +5,21 @@ import {
   type ReactNode,
   type RefObject,
   useCallback,
+  useContext,
   useEffect,
+  useMemo,
+  useRef,
   useState,
 } from "react";
 import { classNames } from "../../components/shared/classNames";
+import { DocumentContext } from "../../stores/documents/DocumentsProvider";
 import type { AttachmentPreviewNoticeSource } from "../shared/AttachmentPreviewNotice";
+import {
+  DocumentFindBar,
+  type DocumentFindCloseReason,
+} from "../shared/find/DocumentFindBar";
+import type { TextMatchRange } from "../shared/find/textMatchRanges";
+import { useTextDocumentFind } from "../shared/find/useTextDocumentFind";
 import { NoteAttachmentOverlay } from "./NoteAttachmentPreview";
 import {
   type NoteAttachmentImageUrlBySlotId,
@@ -114,40 +124,96 @@ function NoteAttachmentFileInput({
   );
 }
 
-// Shared note editor + attachments presentation used by both the notes
-// mini-app and the explorer's note document renderer. It is intentionally
-// unaware of how a note is stored: callers pass the editor text plus an
-// attachment value map and the drag/drop + file-input handlers, mapping their
-// own model into this shape. The hidden file input lives here so the dropzone
-// label can trigger it; an optional `toolbar` slot lets a caller render an
-// explicit attach control wired to the same `fileInputId`. The note body is the
-// primary surface (top); attachments are gathered into a panel beneath it, and
-// a tile opens an enlarged preview overlay.
-export function NoteEditorFields({
-  attachments,
-  attachmentStatusBySlotId,
-  attachmentStorageKeyBySlotId,
-  canAttach,
-  dragActive,
-  fileInputId,
-  fileInputRef,
-  handleDownloadAttachment,
-  handleDragEnter,
-  handleDragLeave,
-  handleDragOver,
-  handleDrop,
-  handleRemoveAttachment,
-  handleSelectBlob,
-  handleSelectedFiles,
-  imageUrlBySlotId,
-  previewNotice,
-  ready,
-  readOnly,
-  setText,
-  syncing,
-  text,
-  toolbar,
-}: {
+function readReadOnlySelectionText(article: HTMLElement | null): string | null {
+  const selection = window.getSelection();
+  if (!article || !selection || selection.isCollapsed) {
+    return null;
+  }
+  const { anchorNode, focusNode } = selection;
+  if (!anchorNode || !focusNode) {
+    return null;
+  }
+  return article.contains(anchorNode) && article.contains(focusNode)
+    ? selection.toString()
+    : null;
+}
+
+function useNoteFindController(params: {
+  readonly editorRef: RefObject<HTMLTextAreaElement | null>;
+  readonly readOnly: boolean;
+  readonly readOnlyBodyRef: RefObject<HTMLElement | null>;
+  readonly ready: boolean;
+  readonly surfaceRef: RefObject<HTMLDivElement | null>;
+  readonly text: string;
+}) {
+  const { editorRef, readOnly, readOnlyBodyRef, ready, surfaceRef, text } =
+    params;
+  const activeDocument = useContext(DocumentContext);
+
+  const getSelectedNoteText = useCallback((): string | null => {
+    if (readOnly) {
+      return readReadOnlySelectionText(readOnlyBodyRef.current);
+    }
+    const editor = editorRef.current;
+    if (!editor || document.activeElement !== editor) {
+      return null;
+    }
+    const start = editor.selectionStart ?? 0;
+    const end = editor.selectionEnd ?? 0;
+    return end > start ? editor.value.slice(start, end) : null;
+  }, [editorRef, readOnly, readOnlyBodyRef]);
+
+  const handleFindClose = useCallback(
+    (closingMatch: TextMatchRange | null, reason: DocumentFindCloseReason) => {
+      // Closing from inside the editor or via the toolbar toggle leaves the
+      // user's existing cursor and selection untouched.
+      if (reason === "editor-escape" || reason === "toolbar-toggle") {
+        return;
+      }
+      if (readOnly) {
+        readOnlyBodyRef.current?.focus();
+        return;
+      }
+      const editor = editorRef.current;
+      if (!editor || editor.disabled) {
+        return;
+      }
+      editor.focus();
+      if (
+        reason === "bar-escape" &&
+        closingMatch &&
+        closingMatch.start >= 0 &&
+        closingMatch.end <= editor.value.length
+      ) {
+        editor.setSelectionRange(closingMatch.start, closingMatch.end);
+      }
+    },
+    [editorRef, readOnly, readOnlyBodyRef],
+  );
+
+  const find = useTextDocumentFind({
+    containerRef: surfaceRef,
+    disabled: !ready,
+    documentKey: activeDocument,
+    getSelectedText: getSelectedNoteText,
+    onClose: handleFindClose,
+    text,
+    toolbarActionId: "note-document-find",
+  });
+  const bodyFind = useMemo(
+    () => ({
+      activeIndex: find.activeIndex,
+      isOpen: find.isOpen,
+      matches: find.matches,
+      scrollRevision: find.scrollRevision,
+    }),
+    [find.activeIndex, find.isOpen, find.matches, find.scrollRevision],
+  );
+
+  return { bodyFind, find };
+}
+
+interface NoteEditorFieldsProps {
   attachments: ReadonlyArray<DocumentAttachment>;
   attachmentStatusBySlotId: NoteAttachmentStatusBySlotId;
   attachmentStorageKeyBySlotId: Readonly<Record<string, string>>;
@@ -171,22 +237,37 @@ export function NoteEditorFields({
   syncing: boolean;
   text: string;
   toolbar?: ReactNode | undefined;
+}
+
+function NoteFindBar({
+  find,
+}: {
+  find: ReturnType<typeof useTextDocumentFind>;
 }) {
-  const [previewSlotId, setPreviewSlotId] = useState<string | null>(null);
-  const interactive = canAttach && !readOnly;
-  const dropzoneClassName = classNames(
-    "note-document-dropzone",
-    dragActive && "note-document-dropzone--active",
-    !interactive && "note-document-dropzone--disabled",
+  if (!find.isOpen) {
+    return null;
+  }
+  return (
+    <DocumentFindBar
+      activeIndex={find.activeIndex}
+      focusRevision={find.focusRevision}
+      matchCase={find.matchCase}
+      matchCount={find.matchCount}
+      onClose={find.close}
+      onNext={find.next}
+      onPrevious={find.previous}
+      onQueryChange={find.setQuery}
+      onToggleMatchCase={find.toggleMatchCase}
+      query={find.query}
+      truncated={find.truncated}
+    />
   );
+}
 
-  // Match the structured-document slots: the Upload button opens the shared
-  // hidden file input by clicking its ref rather than a label-for, so the note
-  // and slot upload controls behave identically.
-  const handleUploadAttachment = useCallback(() => {
-    fileInputRef.current?.click();
-  }, [fileInputRef]);
-
+function useNoteAttachmentPreview(
+  attachments: ReadonlyArray<DocumentAttachment>,
+) {
+  const [previewSlotId, setPreviewSlotId] = useState<string | null>(null);
   const previewAttachment =
     previewSlotId === null
       ? null
@@ -202,58 +283,44 @@ export function NoteEditorFields({
     }
   }, [previewSlotId, previewAttachment]);
 
+  const closePreview = useCallback(() => setPreviewSlotId(null), []);
+  return { closePreview, openPreview: setPreviewSlotId, previewAttachment };
+}
+
+function NoteEditorOverlays(params: {
+  readonly attachmentStorageKeyBySlotId: Readonly<Record<string, string>>;
+  readonly cancelRemoveAttachment: () => void;
+  readonly confirmRemoveAttachment: () => void;
+  readonly handleDownloadAttachment: (slotId: string) => void;
+  readonly imageUrlBySlotId: NoteAttachmentImageUrlBySlotId;
+  readonly interactive: boolean;
+  readonly onClosePreview: () => void;
+  readonly pendingRemovalAttachment: DocumentAttachment | null;
+  readonly previewAttachment: DocumentAttachment | null;
+  readonly requestRemoveAttachment: (slotId: string) => void;
+}) {
   const {
-    pendingRemovalAttachment,
-    requestRemoveAttachment,
+    attachmentStorageKeyBySlotId,
     cancelRemoveAttachment,
     confirmRemoveAttachment,
-  } = useRemoveAttachmentConfirmation(attachments, handleRemoveAttachment);
+    handleDownloadAttachment,
+    imageUrlBySlotId,
+    interactive,
+    onClosePreview,
+    pendingRemovalAttachment,
+    previewAttachment,
+    requestRemoveAttachment,
+  } = params;
 
   return (
     <>
-      {toolbar}
-      <div className="note-document-scroll">
-        <NoteBody
-          ready={ready}
-          readOnly={readOnly}
-          setText={setText}
-          syncing={syncing}
-          text={text}
-        />
-        <NoteAttachmentsPanel
-          attachments={attachments}
-          attachmentStatusBySlotId={attachmentStatusBySlotId}
-          canAttach={canAttach}
-          dropzoneClassName={dropzoneClassName}
-          handleDragEnter={handleDragEnter}
-          handleDragLeave={handleDragLeave}
-          handleDragOver={handleDragOver}
-          handleDrop={handleDrop}
-          handleDownloadAttachment={handleDownloadAttachment}
-          handleRemoveAttachment={requestRemoveAttachment}
-          imageUrlBySlotId={imageUrlBySlotId}
-          interactive={interactive}
-          onOpenAttachment={setPreviewSlotId}
-          onSelectBlob={handleSelectBlob}
-          onUploadAttachment={handleUploadAttachment}
-          previewNotice={previewNotice}
-        />
-      </div>
-      <NoteAttachmentFileInput
-        canAttach={canAttach}
-        fileInputId={fileInputId}
-        fileInputRef={fileInputRef}
-        handleSelectedFiles={handleSelectedFiles}
-        ready={ready}
-        readOnly={readOnly}
-      />
       {previewAttachment ? (
         <NoteAttachmentOverlay
           attachment={previewAttachment}
           canRemove={interactive}
           imageUrl={imageUrlBySlotId[previewAttachment.slotId]}
           storageKey={attachmentStorageKeyBySlotId[previewAttachment.slotId]}
-          onClose={() => setPreviewSlotId(null)}
+          onClose={onClosePreview}
           onDownload={handleDownloadAttachment}
           onRemove={requestRemoveAttachment}
         />
@@ -265,6 +332,102 @@ export function NoteEditorFields({
           onConfirm={confirmRemoveAttachment}
         />
       ) : null}
+    </>
+  );
+}
+
+// Shared note editor + attachments presentation used by both the notes
+// mini-app and the explorer's note document renderer. It is intentionally
+// unaware of how a note is stored: callers pass the editor text plus an
+// attachment value map and the drag/drop + file-input handlers, mapping their
+// own model into this shape. The hidden file input lives here so the dropzone
+// label can trigger it; an optional `toolbar` slot lets a caller render an
+// explicit attach control wired to the same `fileInputId`. The note body is the
+// primary surface (top); attachments are gathered into a panel beneath it, and
+// a tile opens an enlarged preview overlay.
+export function NoteEditorFields(props: NoteEditorFieldsProps) {
+  const surfaceRef = useRef<HTMLDivElement>(null);
+  const editorRef = useRef<HTMLTextAreaElement>(null);
+  const readOnlyBodyRef = useRef<HTMLElement>(null);
+  const interactive = props.canAttach && !props.readOnly;
+  const dropzoneClassName = classNames(
+    "note-document-dropzone",
+    props.dragActive && "note-document-dropzone--active",
+    !interactive && "note-document-dropzone--disabled",
+  );
+  const { bodyFind, find } = useNoteFindController({
+    editorRef,
+    readOnly: props.readOnly,
+    readOnlyBodyRef,
+    ready: props.ready,
+    surfaceRef,
+    text: props.text,
+  });
+  const handleUploadAttachment = useCallback(() => {
+    props.fileInputRef.current?.click();
+  }, [props.fileInputRef]);
+  const preview = useNoteAttachmentPreview(props.attachments);
+  const removal = useRemoveAttachmentConfirmation(
+    props.attachments,
+    props.handleRemoveAttachment,
+  );
+
+  return (
+    <>
+      <div className="note-document-surface" ref={surfaceRef}>
+        {props.toolbar}
+        <NoteFindBar find={find} />
+        <div className="note-document-scroll">
+          <NoteBody
+            editorRef={editorRef}
+            find={bodyFind}
+            readOnly={props.readOnly}
+            readOnlyBodyRef={readOnlyBodyRef}
+            ready={props.ready}
+            setText={props.setText}
+            syncing={props.syncing}
+            text={props.text}
+          />
+          <NoteAttachmentsPanel
+            attachments={props.attachments}
+            attachmentStatusBySlotId={props.attachmentStatusBySlotId}
+            canAttach={props.canAttach}
+            dropzoneClassName={dropzoneClassName}
+            handleDragEnter={props.handleDragEnter}
+            handleDragLeave={props.handleDragLeave}
+            handleDragOver={props.handleDragOver}
+            handleDrop={props.handleDrop}
+            handleDownloadAttachment={props.handleDownloadAttachment}
+            handleRemoveAttachment={removal.requestRemoveAttachment}
+            imageUrlBySlotId={props.imageUrlBySlotId}
+            interactive={interactive}
+            onOpenAttachment={preview.openPreview}
+            onSelectBlob={props.handleSelectBlob}
+            onUploadAttachment={handleUploadAttachment}
+            previewNotice={props.previewNotice}
+          />
+        </div>
+        <NoteAttachmentFileInput
+          canAttach={props.canAttach}
+          fileInputId={props.fileInputId}
+          fileInputRef={props.fileInputRef}
+          handleSelectedFiles={props.handleSelectedFiles}
+          ready={props.ready}
+          readOnly={props.readOnly}
+        />
+      </div>
+      <NoteEditorOverlays
+        attachmentStorageKeyBySlotId={props.attachmentStorageKeyBySlotId}
+        cancelRemoveAttachment={removal.cancelRemoveAttachment}
+        confirmRemoveAttachment={removal.confirmRemoveAttachment}
+        handleDownloadAttachment={props.handleDownloadAttachment}
+        imageUrlBySlotId={props.imageUrlBySlotId}
+        interactive={interactive}
+        onClosePreview={preview.closePreview}
+        pendingRemovalAttachment={removal.pendingRemovalAttachment}
+        previewAttachment={preview.previewAttachment}
+        requestRemoveAttachment={removal.requestRemoveAttachment}
+      />
     </>
   );
 }

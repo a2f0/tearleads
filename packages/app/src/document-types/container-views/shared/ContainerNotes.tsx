@@ -5,6 +5,7 @@ import {
   MiniAppStatus,
 } from "../../../components/mini-app/MiniAppLayout";
 import { NoteDocumentApp } from "../../note/NoteDocumentApp";
+import { SuppressDocumentFind } from "../../shared/find/DocumentFindScope";
 import type { ContainerViewProps } from "./containerViewTypes";
 import { useContainerViewResource } from "./useContainerViewResource";
 
@@ -55,12 +56,14 @@ export function ContainerNotes({
               >
                 Open {note.title || "note"}
               </MiniAppButton>
-              <NoteDocumentApp
-                localId={note.localId}
-                documentId={note.documentId}
-                containerId={containerId}
-                readOnly
-              />
+              <SuppressDocumentFind>
+                <NoteDocumentApp
+                  localId={note.localId}
+                  documentId={note.documentId}
+                  containerId={containerId}
+                  readOnly
+                />
+              </SuppressDocumentFind>
             </article>
           ))}
           <nav aria-label="Note pages">

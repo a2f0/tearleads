@@ -1,0 +1,306 @@
+export type DocumentFindState =
+  | {
+      readonly lastQuery: string;
+      readonly matchCase: boolean;
+      readonly status: "closed";
+    }
+  | {
+      readonly activeIndex: number;
+      readonly focusRevision: number;
+      readonly matchCase: boolean;
+      readonly matchCount: number;
+      readonly query: string;
+      readonly scrollRevision: number;
+      readonly status: "open";
+      readonly truncated: boolean;
+    };
+
+type OpenDocumentFindState = Extract<DocumentFindState, { status: "open" }>;
+
+export type DocumentFindEvent =
+  | {
+      readonly activeIndex?: number | undefined;
+      readonly initialQuery?: string | undefined;
+      readonly matchCount?: number | undefined;
+      readonly truncated?: boolean | undefined;
+      readonly type: "opened";
+    }
+  | { readonly type: "closed" }
+  | {
+      readonly activeIndex?: number | undefined;
+      readonly matchCount?: number | undefined;
+      readonly query: string;
+      readonly truncated?: boolean | undefined;
+      readonly type: "query-changed";
+    }
+  | {
+      readonly activeIndex?: number | undefined;
+      readonly matchCount?: number | undefined;
+      readonly truncated?: boolean | undefined;
+      readonly type: "match-case-toggled";
+    }
+  | {
+      readonly matchCount?: number | undefined;
+      readonly type: "next-requested";
+    }
+  | {
+      readonly matchCount?: number | undefined;
+      readonly type: "previous-requested";
+    }
+  | {
+      readonly activeIndex?: number | undefined;
+      readonly matchCount: number;
+      readonly scroll?: boolean | undefined;
+      readonly truncated?: boolean | undefined;
+      readonly type: "matches-synced";
+    }
+  | { readonly type: "document-switched" };
+
+export const INITIAL_DOCUMENT_FIND_STATE: DocumentFindState = {
+  lastQuery: "",
+  matchCase: false,
+  status: "closed",
+};
+
+export function clampFindMatchIndex(
+  requestedIndex: number | undefined,
+  matchCount: number,
+): number {
+  if (matchCount <= 0) {
+    return -1;
+  }
+  if (requestedIndex === undefined || requestedIndex < 0) {
+    return 0;
+  }
+  return Math.min(requestedIndex, matchCount - 1);
+}
+
+type OpenedDocumentFindEvent = Extract<DocumentFindEvent, { type: "opened" }>;
+
+function openFromClosed(
+  state: Extract<DocumentFindState, { status: "closed" }>,
+  event: OpenedDocumentFindEvent,
+): OpenDocumentFindState {
+  const query =
+    event.initialQuery && event.initialQuery.length > 0
+      ? event.initialQuery
+      : state.lastQuery;
+  const matchCount = Math.max(0, event.matchCount ?? 0);
+  return {
+    activeIndex: clampFindMatchIndex(event.activeIndex, matchCount),
+    focusRevision: 1,
+    matchCase: state.matchCase,
+    matchCount,
+    query,
+    scrollRevision: matchCount > 0 ? 1 : 0,
+    status: "open",
+    truncated: matchCount > 0 && event.truncated === true,
+  };
+}
+
+function reopenWhileOpen(
+  state: OpenDocumentFindState,
+  event: OpenedDocumentFindEvent,
+): OpenDocumentFindState {
+  const nextInitial = event.initialQuery;
+  const replaceQuery = Boolean(nextInitial) && nextInitial !== state.query;
+  const query = replaceQuery ? (nextInitial ?? state.query) : state.query;
+  const matchCount = resolveReopenMatchCount(state, event, replaceQuery);
+  const activeIndex = resolveReopenActiveIndex(
+    state,
+    event,
+    replaceQuery,
+    matchCount,
+  );
+  const shouldScroll =
+    (replaceQuery || event.activeIndex !== undefined) && matchCount > 0;
+  const truncated = resolveReopenTruncated(
+    state,
+    event,
+    replaceQuery,
+    matchCount,
+  );
+
+  return {
+    ...state,
+    activeIndex,
+    focusRevision: state.focusRevision + 1,
+    matchCount,
+    query,
+    scrollRevision: state.scrollRevision + (shouldScroll ? 1 : 0),
+    truncated,
+  };
+}
+
+function resolveReopenMatchCount(
+  state: OpenDocumentFindState,
+  event: OpenedDocumentFindEvent,
+  replaceQuery: boolean,
+): number {
+  if (event.matchCount !== undefined) {
+    return Math.max(0, event.matchCount);
+  }
+  return replaceQuery ? 0 : state.matchCount;
+}
+
+function resolveReopenActiveIndex(
+  state: OpenDocumentFindState,
+  event: OpenedDocumentFindEvent,
+  replaceQuery: boolean,
+  matchCount: number,
+): number {
+  const candidate =
+    event.matchCount !== undefined || replaceQuery
+      ? event.activeIndex
+      : state.activeIndex;
+  return clampFindMatchIndex(candidate, matchCount);
+}
+
+function resolveReopenTruncated(
+  state: OpenDocumentFindState,
+  event: OpenedDocumentFindEvent,
+  replaceQuery: boolean,
+  matchCount: number,
+): boolean {
+  if (matchCount <= 0) {
+    return false;
+  }
+  if (event.truncated !== undefined) {
+    return event.truncated;
+  }
+  return replaceQuery ? false : state.truncated;
+}
+
+function transitionOpened(
+  state: DocumentFindState,
+  event: OpenedDocumentFindEvent,
+): OpenDocumentFindState {
+  return state.status === "closed"
+    ? openFromClosed(state, event)
+    : reopenWhileOpen(state, event);
+}
+
+function transitionStep(
+  state: DocumentFindState,
+  direction: 1 | -1,
+  overrideMatchCount?: number | undefined,
+): DocumentFindState {
+  if (state.status === "closed") {
+    return state;
+  }
+  const matchCount = Math.max(0, overrideMatchCount ?? state.matchCount);
+  if (matchCount <= 0) {
+    return state.matchCount === 0 && state.activeIndex === -1
+      ? state
+      : { ...state, activeIndex: -1, matchCount: 0, truncated: false };
+  }
+  const currentIndex = clampFindMatchIndex(state.activeIndex, matchCount);
+  const activeIndex =
+    direction === 1
+      ? (currentIndex + 1) % matchCount
+      : currentIndex <= 0
+        ? matchCount - 1
+        : currentIndex - 1;
+  return {
+    ...state,
+    activeIndex,
+    matchCount,
+    scrollRevision: state.scrollRevision + 1,
+  };
+}
+
+function transitionMatchesSynced(
+  state: DocumentFindState,
+  event: Extract<DocumentFindEvent, { type: "matches-synced" }>,
+): DocumentFindState {
+  if (state.status === "closed") {
+    return state;
+  }
+  const matchCount = Math.max(0, event.matchCount);
+  const activeIndex = clampFindMatchIndex(
+    event.activeIndex ?? (state.activeIndex >= 0 ? state.activeIndex : 0),
+    matchCount,
+  );
+  const truncated = matchCount > 0 && event.truncated === true;
+  const shouldScroll = event.scroll === true && matchCount > 0;
+  if (
+    state.matchCount === matchCount &&
+    state.activeIndex === activeIndex &&
+    state.truncated === truncated &&
+    !shouldScroll
+  ) {
+    return state;
+  }
+  return {
+    ...state,
+    activeIndex,
+    matchCount,
+    scrollRevision: state.scrollRevision + (shouldScroll ? 1 : 0),
+    truncated,
+  };
+}
+
+/**
+ * Pure transition function for in-document Find.
+ *
+ * State invariants:
+ * - `closed` retains `lastQuery` and `matchCase` so reopening restores the
+ *   user's prior query and case preference.
+ * - `open` always enforces `matchCount >= 0`, `activeIndex === -1` when
+ *   `matchCount === 0`, and `0 <= activeIndex < matchCount` otherwise.
+ * - `focusRevision` increments whenever the user explicitly opens/refocuses
+ *   Find; `scrollRevision` increments whenever navigation or query edits
+ *   should scroll the active match into view.
+ */
+export function transitionDocumentFind(
+  state: DocumentFindState,
+  event: DocumentFindEvent,
+): DocumentFindState {
+  switch (event.type) {
+    case "opened":
+      return transitionOpened(state, event);
+    case "closed":
+    case "document-switched":
+      return state.status === "closed"
+        ? state
+        : {
+            lastQuery: state.query,
+            matchCase: state.matchCase,
+            status: "closed",
+          };
+    case "query-changed": {
+      if (state.status === "closed") {
+        return state;
+      }
+      const matchCount = Math.max(0, event.matchCount ?? 0);
+      return {
+        ...state,
+        activeIndex: clampFindMatchIndex(event.activeIndex, matchCount),
+        matchCount,
+        query: event.query,
+        scrollRevision: state.scrollRevision + (matchCount > 0 ? 1 : 0),
+        truncated: matchCount > 0 && event.truncated === true,
+      };
+    }
+    case "match-case-toggled": {
+      if (state.status === "closed") {
+        return { ...state, matchCase: !state.matchCase };
+      }
+      const matchCount = Math.max(0, event.matchCount ?? 0);
+      return {
+        ...state,
+        activeIndex: clampFindMatchIndex(event.activeIndex, matchCount),
+        matchCase: !state.matchCase,
+        matchCount,
+        scrollRevision: state.scrollRevision + (matchCount > 0 ? 1 : 0),
+        truncated: matchCount > 0 && event.truncated === true,
+      };
+    }
+    case "next-requested":
+      return transitionStep(state, 1, event.matchCount);
+    case "previous-requested":
+      return transitionStep(state, -1, event.matchCount);
+    case "matches-synced":
+      return transitionMatchesSynced(state, event);
+  }
+}
