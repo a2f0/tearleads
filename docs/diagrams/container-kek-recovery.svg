@@ -33,17 +33,18 @@
     </style>
   </defs>
   <rect width="600" height="632" class="canvas"/>
-  <rect y="128" width="600" height="464" class="band"/>
+  <rect y="138" width="600" height="456" class="band"/>
 
   <text x="16" y="24" class="colhead">CURRENT EPOCH ENTRY POINT</text>
-  <rect x="16" y="38" width="568" height="72" rx="4" class="kbox"/>
+  <rect x="16" y="38" width="568" height="86" rx="4" class="kbox"/>
   <text x="28" y="58" class="name">Current container KEK K_n (verified against v2 material id)</text>
   <text x="28" y="76" class="mono">tearleads.container-kek.v2.sha256:&lt;hash&gt;</text>
-  <text x="28" y="96" class="meta">Unwrapped via direct user, group, or parent ML-KEM-1024 wrap; current reads never depend on history</text>
+  <text x="28" y="96" class="meta">Unwrapped via direct user, group, or parent ML-KEM-1024 wrap.</text>
+  <text x="28" y="112" class="meta">Current-epoch reads never depend on historical recovery.</text>
 
   <text x="16" y="152" class="colhead">HISTORICAL KEK RECOVERY LADDER (EPOCHS 1 .. n - 1)</text>
 
-  <path d="M52 110 V166" class="kedge" marker-end="url(#key-arrow)"/>
+  <path d="M52 124 V166" class="kedge" marker-end="url(#key-arrow)"/>
   <rect x="16" y="168" width="568" height="104" rx="4" class="kbox"/>
   <text x="28" y="188" class="name">Tier 1 · Hot path: fixed-width sealed keyring (O(1) decrypt)</text>
   <text x="28" y="206" class="mono">sealed_keyring · 8 + (n - 1) * 64 + 16 B · rewritten on each rotation</text>
@@ -64,13 +65,13 @@
   <path d="M52 414 V450" class="edge" marker-end="url(#arrow)"/>
   <text x="64" y="436" class="klabel">if a dishonest rotator poisoned bridge j (severs log walk below j)</text>
 
-  <rect x="16" y="452" width="568" height="122" rx="4" class="box"/>
+  <rect x="16" y="452" width="568" height="128" rx="4" class="box"/>
   <text x="28" y="472" class="name">Tier 3 · Cross-epoch wrap backstop &amp; container.rekey repair</text>
-  <text x="28" y="490" class="mono">container_key_wraps · retained forever across epochs (recoverKeyringEntryFromWraps)</text>
+  <text x="28" y="490" class="mono">container_key_wraps · retained forever (recoverKeyringEntryFromWraps)</text>
   <text x="28" y="510" class="meta">Direct user, parent-container, or live group wraps at epoch i &lt; j re-anchor K_i and</text>
   <text x="28" y="526" class="meta">resume the bridge walk below j. Rotated/deleted group wraps fail closed with</text>
   <text x="28" y="542" class="mono">HistoricalWrapUnavailableError (principal-key-unreachable).</text>
-  <text x="28" y="560" class="meta">Repair commits an ordinary container.rekey carrying the rebuilt keyring entries.</text>
+  <text x="28" y="562" class="meta">Repair commits an ordinary container.rekey carrying the rebuilt keyring entries.</text>
 
   <text x="16" y="616" class="meta">Model-checked in formal/tla/container-keying/KeyringReachability.tla.</text>
 </svg>

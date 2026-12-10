@@ -81,8 +81,8 @@ size, root) rather than signed heads, so a client can check that a served
 head extends its persisted checkpoint without an unrelated leaf or inclusion
 proof.
 [`verifyTransparencyProof`](../../packages/crypto/src/keying/transparency/transparency.ts)
-composes them over signed heads over the Rust core's
-[`verify_inclusion`](../../packages/core/crates/tearleads-core/src/transparency/verify.rs)
+composes them over signed heads. The Merkle engine under all three is the Rust
+core's: [`verify_inclusion`](../../packages/core/crates/tearleads-core/src/transparency/verify.rs)
 and [`verify_consistency`](../../packages/core/crates/tearleads-core/src/transparency/verify.rs),
 which a [Lean model](../../formal/lean/README.md) proves complete and sound.
 

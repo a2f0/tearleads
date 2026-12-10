@@ -77,13 +77,13 @@
   <text x="28" y="132" class="name">Engineering</text>
   <text x="28" y="150" class="meta">group · signed group policy</text>
 
-  <rect x="250" y="112" width="110" height="52" rx="4" class="box"/>
-  <text x="262" y="132" class="name">Alice</text>
-  <text x="262" y="150" class="meta">user · device chain</text>
+  <rect x="243" y="112" width="124" height="52" rx="4" class="box"/>
+  <text x="255" y="132" class="name">Alice</text>
+  <text x="255" y="150" class="meta">user · devices</text>
 
-  <rect x="390" y="112" width="110" height="52" rx="4" class="box"/>
-  <text x="402" y="132" class="name">Bob</text>
-  <text x="402" y="150" class="meta">user · device chain</text>
+  <rect x="383" y="112" width="124" height="52" rx="4" class="box"/>
+  <text x="395" y="132" class="name">Bob</text>
+  <text x="395" y="150" class="meta">user · devices</text>
 
   <!-- group membership: Engineering includes Bob -->
   <path d="M113,112 V92 H445 V108" class="edge" marker-end="url(#access-keying-arrow)"/>
@@ -220,7 +220,7 @@
 
   <!-- Documents -->
   <rect x="16" y="1468" width="464" height="136" rx="4" class="kbox"/>
-  <text x="28" y="1488" class="name">Document content key (DEK · writer-signed bundle)</text>
+  <text x="28" y="1488" class="name">Document content key (DEK)</text>
   <text x="468" y="1488" class="lanesub" text-anchor="end">Documents</text>
   <text x="28" y="1506" class="meta">ML-KEM-1024 wrapped to every linked container's signed</text>
   <text x="28" y="1522" class="meta">containerKeyPublicKey (enabling cross-boundary writes); ML-DSA-87</text>

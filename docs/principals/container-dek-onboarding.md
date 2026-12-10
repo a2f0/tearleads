@@ -106,7 +106,7 @@ one transaction:
 2. Insert the root container (`organization_id = org.id`, `parent_id = NULL`).
 3. Insert the user (`default_organization_id = org.id`), with the agreed legal
  terms revision and the time it was given, lock both the root and genesis
- device signing keys, and verify and store `initialUserDeviceState` in
+ device signing keys, and store the pre-verified `initialUserDeviceState` in
  `user_device_states` and `user_devices`.
 4. Insert the reserved `Admins` and `Members` group rows.
 5. Store the initial `Admins`, `Members`, and organization policies and the
@@ -121,9 +121,9 @@ one transaction:
  updates.
 
 If the user's fingerprint already exists, the transaction rolls back and the
-endpoint returns 409. An invalid `initialUserDeviceState` or duplicate device
-signing key returns 400. A legal terms revision other than the current one is
-refused with 409 before the transaction starts.
+endpoint returns 409; a duplicate device signing key returns 400. A legal terms
+revision other than the current one (409) or an invalid
+`initialUserDeviceState` (400) is refused before the transaction starts.
 
 ### Client Side (after response)
 
@@ -266,7 +266,7 @@ CREATE TABLE IF NOT EXISTS containers (
  parent_id UUID,
  system_slot TEXT,
  depth INTEGER NOT NULL DEFAULT 0,
- discovery_order INTEGER NOT NULL DEFAULT 0,
+ discovery_order BIGINT NOT NULL DEFAULT 0,
  created_at TIMESTAMP NOT NULL DEFAULT now(),
  updated_at TIMESTAMP NOT NULL DEFAULT now()
 );
@@ -288,8 +288,8 @@ CREATE TABLE IF NOT EXISTS users (
  encapsulation_public_key TEXT NOT NULL,
  encapsulation_key_fingerprint TEXT NOT NULL,
  default_organization_id UUID NOT NULL,
- legal_terms_version TEXT NOT NULL,
- legal_terms_accepted_at TIMESTAMP NOT NULL DEFAULT now(),
+ legal_terms_version TEXT,
+ legal_terms_accepted_at TIMESTAMP,
  created_at TIMESTAMP NOT NULL DEFAULT now(),
  CONSTRAINT users_fingerprint_unique UNIQUE (fingerprint)
 );
