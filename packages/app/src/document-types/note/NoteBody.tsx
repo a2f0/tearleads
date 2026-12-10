@@ -388,6 +388,7 @@ function NoteReadOnlyBody({
       aria-label={NOTE_DOCUMENT_LABELS.readOnlyBody}
       className="note-document-editor note-document-editor--read-only"
       ref={articleRef}
+      tabIndex={-1}
     >
       {placeholder === null ? (
         showHighlights && find ? (

@@ -39,8 +39,14 @@ export type DocumentFindEvent =
       readonly truncated?: boolean | undefined;
       readonly type: "match-case-toggled";
     }
-  | { readonly type: "next-requested" }
-  | { readonly type: "previous-requested" }
+  | {
+      readonly matchCount?: number | undefined;
+      readonly type: "next-requested";
+    }
+  | {
+      readonly matchCount?: number | undefined;
+      readonly type: "previous-requested";
+    }
   | {
       readonly activeIndex?: number | undefined;
       readonly matchCount: number;
@@ -177,21 +183,28 @@ function transitionOpened(
 function transitionStep(
   state: DocumentFindState,
   direction: 1 | -1,
+  overrideMatchCount?: number | undefined,
 ): DocumentFindState {
-  if (state.status === "closed" || state.matchCount <= 0) {
+  if (state.status === "closed") {
     return state;
   }
+  const matchCount = Math.max(0, overrideMatchCount ?? state.matchCount);
+  if (matchCount <= 0) {
+    return state.matchCount === 0 && state.activeIndex === -1
+      ? state
+      : { ...state, activeIndex: -1, matchCount: 0, truncated: false };
+  }
+  const currentIndex = clampFindMatchIndex(state.activeIndex, matchCount);
   const activeIndex =
     direction === 1
-      ? state.activeIndex < 0
-        ? 0
-        : (state.activeIndex + 1) % state.matchCount
-      : state.activeIndex <= 0
-        ? state.matchCount - 1
-        : state.activeIndex - 1;
+      ? (currentIndex + 1) % matchCount
+      : currentIndex <= 0
+        ? matchCount - 1
+        : currentIndex - 1;
   return {
     ...state,
     activeIndex,
+    matchCount,
     scrollRevision: state.scrollRevision + 1,
   };
 }
@@ -284,9 +297,9 @@ export function transitionDocumentFind(
       };
     }
     case "next-requested":
-      return transitionStep(state, 1);
+      return transitionStep(state, 1, event.matchCount);
     case "previous-requested":
-      return transitionStep(state, -1);
+      return transitionStep(state, -1, event.matchCount);
     case "matches-synced":
       return transitionMatchesSynced(state, event);
   }

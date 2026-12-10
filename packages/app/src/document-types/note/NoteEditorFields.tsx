@@ -26,7 +26,6 @@ import {
 } from "./NoteAttachmentsPanel";
 import { NoteBody } from "./NoteBody";
 import "./NoteDocument.css";
-import "./NoteDocumentFind.css";
 import { RemoveAttachmentConfirmationDialog } from "./RemoveAttachmentConfirmationDialog";
 
 type NoteHandleSelectedFiles = (fileList: FileList | null) => void;
@@ -95,6 +94,7 @@ function NoteAttachmentFileInput({
   canAttach: boolean;
   fileInputId: string;
   fileInputRef: RefObject<HTMLInputElement | null>;
+  findEnabled?: boolean | undefined;
   handleSelectedFiles: NoteHandleSelectedFiles;
   ready: boolean;
   readOnly: boolean;
@@ -138,14 +138,22 @@ function readReadOnlySelectionText(article: HTMLElement | null): string | null {
 
 function useNoteFindController(params: {
   readonly editorRef: RefObject<HTMLTextAreaElement | null>;
+  readonly findEnabled: boolean;
   readonly readOnly: boolean;
   readonly readOnlyBodyRef: RefObject<HTMLElement | null>;
   readonly ready: boolean;
   readonly surfaceRef: RefObject<HTMLDivElement | null>;
   readonly text: string;
 }) {
-  const { editorRef, readOnly, readOnlyBodyRef, ready, surfaceRef, text } =
-    params;
+  const {
+    editorRef,
+    findEnabled,
+    readOnly,
+    readOnlyBodyRef,
+    ready,
+    surfaceRef,
+    text,
+  } = params;
   const activeDocument = useContext(DocumentContext);
 
   const getSelectedNoteText = useCallback((): string | null => {
@@ -164,6 +172,7 @@ function useNoteFindController(params: {
   const handleFindClose = useCallback(
     (closingMatch: TextMatchRange | null) => {
       if (readOnly) {
+        readOnlyBodyRef.current?.focus();
         return;
       }
       const editor = editorRef.current;
@@ -179,13 +188,14 @@ function useNoteFindController(params: {
         editor.setSelectionRange(closingMatch.start, closingMatch.end);
       }
     },
-    [editorRef, readOnly],
+    [editorRef, readOnly, readOnlyBodyRef],
   );
 
   const find = useTextDocumentFind({
     containerRef: surfaceRef,
     disabled: !ready,
     documentKey: activeDocument,
+    enabled: findEnabled,
     getSelectedText: getSelectedNoteText,
     onClose: handleFindClose,
     text,
@@ -212,6 +222,7 @@ interface NoteEditorFieldsProps {
   dragActive: boolean;
   fileInputId: string;
   fileInputRef: RefObject<HTMLInputElement | null>;
+  findEnabled?: boolean | undefined;
   handleDownloadAttachment: (slotId: string) => void;
   handleDragEnter: (event: DragEvent<NoteDropzoneElement>) => void;
   handleDragLeave: (event: DragEvent<NoteDropzoneElement>) => void;
@@ -348,6 +359,7 @@ export function NoteEditorFields(props: NoteEditorFieldsProps) {
   );
   const { bodyFind, find } = useNoteFindController({
     editorRef,
+    findEnabled: props.findEnabled ?? true,
     readOnly: props.readOnly,
     readOnlyBodyRef,
     ready: props.ready,

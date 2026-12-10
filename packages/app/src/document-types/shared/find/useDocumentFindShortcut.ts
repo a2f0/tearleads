@@ -3,6 +3,8 @@ import { type RefObject, useEffect, useRef } from "react";
 import { extractInlineSelectionQuery } from "./textMatchRanges";
 
 const PANE_HOST_SELECTOR = `[${KEYBOARD_PANE_HOST_ATTR}="true"]`;
+const FIND_CONTAINER_ATTR = "data-document-find-container";
+const FIND_CONTAINER_SELECTOR = `[${FIND_CONTAINER_ATTR}="true"]`;
 const MODAL_OVERLAY_SELECTOR =
   '[role="dialog"][aria-modal="true"], .mini-app-modal-backdrop';
 
@@ -63,6 +65,19 @@ function isContainerEligibleForFindShortcut(
   const containerHost = container.closest<HTMLElement>(PANE_HOST_SELECTOR);
   const targetElement = target instanceof Element ? target : null;
   const targetNode = target instanceof Node ? target : null;
+
+  // If multiple enabled Find containers share a pane host and focus sits inside
+  // one of them, only that focused container handles the shortcut.
+  const targetFindContainer = targetElement?.closest<HTMLElement>(
+    FIND_CONTAINER_SELECTOR,
+  );
+  if (
+    targetFindContainer &&
+    targetFindContainer !== container &&
+    !container.contains(targetFindContainer)
+  ) {
+    return false;
+  }
 
   if (containerHost) {
     const targetHost = targetElement?.closest<HTMLElement>(PANE_HOST_SELECTOR);
@@ -215,14 +230,21 @@ export function useDocumentFindShortcut(params: {
     if (!enabled) {
       return;
     }
+    const container = containerRef.current;
+    container?.setAttribute(FIND_CONTAINER_ATTR, "true");
     const handleKeyDown = (event: KeyboardEvent) => {
-      const container = containerRef.current;
-      if (container) {
-        dispatchFindShortcutEvent(event, container, callbacksRef.current);
+      const currentContainer = containerRef.current;
+      if (currentContainer) {
+        dispatchFindShortcutEvent(
+          event,
+          currentContainer,
+          callbacksRef.current,
+        );
       }
     };
     document.addEventListener("keydown", handleKeyDown);
     return () => {
+      container?.removeAttribute(FIND_CONTAINER_ATTR);
       document.removeEventListener("keydown", handleKeyDown);
     };
   }, [containerRef, enabled]);

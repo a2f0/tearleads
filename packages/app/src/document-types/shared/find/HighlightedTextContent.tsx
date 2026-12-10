@@ -89,14 +89,11 @@ export function scrollContainerToActiveFindMatch(
     return true;
   }
 
-  if (mirrorContainer) {
-    scrollContainer.scrollTop = targetTop;
-    mirrorContainer.scrollTop = scrollContainer.scrollTop;
-    return true;
-  }
-
   if (typeof activeMark.scrollIntoView === "function") {
     activeMark.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }
+  if (mirrorContainer) {
+    mirrorContainer.scrollTop = scrollContainer.scrollTop;
   }
   return true;
 }

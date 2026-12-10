@@ -6,7 +6,9 @@ import {
   useMemo,
   useReducer,
   useRef,
+  useState,
 } from "react";
+import { useDocumentFindSuppressed } from "./DocumentFindScope";
 import {
   clampFindMatchIndex,
   type DocumentFindEvent,
@@ -117,13 +119,21 @@ function usePreserveTextFindOnExternalEdit(params: {
 function useTextFindActions(params: {
   readonly activeMatchRef: RefObject<TextMatchRange | null>;
   readonly dispatch: Dispatch<DocumentFindEvent>;
+  readonly matchCountRef: RefObject<number>;
   readonly onCloseRef: RefObject<
     ((activeMatch: TextMatchRange | null) => void) | undefined
   >;
   readonly stateRef: RefObject<DocumentFindState>;
   readonly textRef: RefObject<string>;
 }) {
-  const { activeMatchRef, dispatch, onCloseRef, stateRef, textRef } = params;
+  const {
+    activeMatchRef,
+    dispatch,
+    matchCountRef,
+    onCloseRef,
+    stateRef,
+    textRef,
+  } = params;
 
   const open = useCallback(
     (initialQuery?: string) => {
@@ -196,12 +206,17 @@ function useTextFindActions(params: {
   }, [dispatch, stateRef, textRef]);
 
   const next = useCallback(
-    () => dispatch({ type: "next-requested" }),
-    [dispatch],
+    () =>
+      dispatch({ matchCount: matchCountRef.current, type: "next-requested" }),
+    [dispatch, matchCountRef],
   );
   const previous = useCallback(
-    () => dispatch({ type: "previous-requested" }),
-    [dispatch],
+    () =>
+      dispatch({
+        matchCount: matchCountRef.current,
+        type: "previous-requested",
+      }),
+    [dispatch, matchCountRef],
   );
 
   return { close, next, open, previous, setQuery, toggle, toggleMatchCase };
@@ -211,6 +226,7 @@ interface UseTextDocumentFindParams {
   readonly containerRef: RefObject<HTMLElement | null>;
   readonly disabled?: boolean | undefined;
   readonly documentKey?: unknown;
+  readonly enabled?: boolean | undefined;
   readonly getSelectedText?: (() => string | null) | undefined;
   readonly onClose?: ((activeMatch: TextMatchRange | null) => void) | undefined;
   readonly registerToolbarAction?: boolean | undefined;
@@ -218,18 +234,17 @@ interface UseTextDocumentFindParams {
   readonly toolbarActionId?: string | undefined;
 }
 
+// Adjust state during render so a switched note drops Find in the same commit
+// without flashing the Find bar or suppressing the new note's auto-focus.
 function useResetFindOnDocumentSwitch(
   documentKey: unknown,
   dispatch: Dispatch<DocumentFindEvent>,
 ): void {
-  const documentKeyRef = useRef(documentKey);
-  useEffect(() => {
-    if (Object.is(documentKeyRef.current, documentKey)) {
-      return;
-    }
-    documentKeyRef.current = documentKey;
+  const [trackedDocumentKey, setTrackedDocumentKey] = useState(documentKey);
+  if (!Object.is(trackedDocumentKey, documentKey)) {
+    setTrackedDocumentKey(documentKey);
     dispatch({ type: "document-switched" });
-  }, [dispatch, documentKey]);
+  }
 }
 
 function useTextFindHostBindings(params: {
@@ -278,37 +293,29 @@ function useTextFindHostBindings(params: {
 export function useTextDocumentFind(
   params: UseTextDocumentFindParams,
 ): TextDocumentFindModel {
-  const {
-    containerRef,
-    disabled = false,
-    documentKey,
-    getSelectedText,
-    onClose,
-    registerToolbarAction = true,
-    text,
-    toolbarActionId,
-  } = params;
+  const suppressed = useDocumentFindSuppressed();
+  const findActive = (params.enabled ?? true) && !suppressed;
   const [state, dispatch] = useReducer(
     transitionDocumentFind,
     INITIAL_DOCUMENT_FIND_STATE,
   );
   const stateRef = useRef(state);
   stateRef.current = state;
-  const textRef = useRef(text);
-  textRef.current = text;
-  const onCloseRef = useRef(onClose);
-  onCloseRef.current = onClose;
+  const textRef = useRef(params.text);
+  textRef.current = params.text;
+  const onCloseRef = useRef(params.onClose);
+  onCloseRef.current = params.onClose;
 
-  const isOpen = state.status === "open";
+  const isOpen = findActive && state.status === "open";
   const query = isOpen ? state.query : "";
   const { matchCase } = state;
 
   const { matches, truncated } = useMemo(
     () =>
       isOpen
-        ? findTextMatches(text, query, { matchCase })
+        ? findTextMatches(params.text, query, { matchCase })
         : EMPTY_TEXT_MATCH_RESULT,
-    [isOpen, matchCase, query, text],
+    [isOpen, matchCase, params.text, query],
   );
   const activeIndex = isOpen
     ? clampFindMatchIndex(state.activeIndex, matches.length)
@@ -316,6 +323,8 @@ export function useTextDocumentFind(
   const activeMatch = activeIndex >= 0 ? (matches[activeIndex] ?? null) : null;
   const activeMatchRef = useRef<TextMatchRange | null>(activeMatch);
   activeMatchRef.current = activeMatch;
+  const matchCountRef = useRef(matches.length);
+  matchCountRef.current = matches.length;
 
   usePreserveTextFindOnExternalEdit({
     activeIndex,
@@ -324,26 +333,27 @@ export function useTextDocumentFind(
     matchCase,
     matches,
     query,
-    text,
+    text: params.text,
     truncated,
   });
-  useResetFindOnDocumentSwitch(documentKey, dispatch);
+  useResetFindOnDocumentSwitch(params.documentKey, dispatch);
 
   const actions = useTextFindActions({
     activeMatchRef,
     dispatch,
+    matchCountRef,
     onCloseRef,
     stateRef,
     textRef,
   });
   useTextFindHostBindings({
     actions,
-    containerRef,
-    disabled,
-    getSelectedText,
+    containerRef: params.containerRef,
+    disabled: (params.disabled ?? false) || !findActive,
+    getSelectedText: params.getSelectedText,
     isOpen,
-    registerToolbarAction,
-    toolbarActionId,
+    registerToolbarAction: (params.registerToolbarAction ?? true) && findActive,
+    toolbarActionId: params.toolbarActionId,
   });
 
   return {

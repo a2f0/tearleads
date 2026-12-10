@@ -1,9 +1,14 @@
 import { afterEach, expect, test } from "bun:test";
 import type { DocumentStore } from "@tearleads/client-sdk";
-import { WindowMenuProvider, WindowToolBar } from "@tearleads/windowing";
+import {
+  KEYBOARD_PANE_HOST_ATTR,
+  WindowMenuProvider,
+  WindowToolBar,
+} from "@tearleads/windowing";
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { createRef } from "react";
 import { DocumentContext } from "../../stores/documents/DocumentsProvider";
+import { SuppressDocumentFind } from "../shared/find/DocumentFindScope";
 import { NoteEditorFields } from "./NoteEditorFields";
 
 afterEach(cleanup);
@@ -116,6 +121,11 @@ test("highlights matches directly in read-only notes", () => {
   fireEvent.click(view.getByRole("button", { name: "Previous match" }));
   expect(view.getByText("3 of 3")).toBeTruthy();
   expect(marks[2]?.getAttribute("data-find-active")).toBe("true");
+
+  // Closing Find on a read-only note returns focus to the article body.
+  fireEvent.keyDown(input, { key: "Escape" });
+  expect(view.queryByLabelText("Find text")).toBeNull();
+  expect(document.activeElement).toBe(article);
 });
 
 test("recomputes matches on live text updates without losing approximate match position", () => {
@@ -165,4 +175,48 @@ test("closes Find when switching to a different note document and registers tool
   await waitFor(() => {
     expect(view.queryByLabelText("Find text")).toBeNull();
   });
+  const editor = view.getByLabelText("Notes editor") as HTMLTextAreaElement;
+  expect(document.activeElement).toBe(editor);
+  expect(editor.selectionStart).toBe("second note text".length);
+  expect(editor.selectionEnd).toBe("second note text".length);
+});
+
+test("suppresses Find for embedded note previews sharing a pane host", async () => {
+  const view = render(
+    <WindowMenuProvider>
+      <section {...{ [KEYBOARD_PANE_HOST_ATTR]: "true" }}>
+        <WindowToolBar />
+        <SuppressDocumentFind>
+          {buildNote({ readOnly: true, text: "preview one" })}
+          {buildNote({ readOnly: true, text: "preview two" })}
+        </SuppressDocumentFind>
+      </section>
+    </WindowMenuProvider>,
+  );
+
+  expect(view.queryByRole("button", { name: "Find" })).toBeNull();
+  fireEvent.keyDown(view.getAllByLabelText("Note (read only)")[0] as Node, {
+    key: "f",
+    metaKey: true,
+  });
+  expect(view.queryByLabelText("Find text")).toBeNull();
+});
+
+test("targets only the focused note when two enabled editors share one pane host", () => {
+  const view = render(
+    <section {...{ [KEYBOARD_PANE_HOST_ATTR]: "true" }}>
+      {buildNote({ text: "first pane note" })}
+      {buildNote({ text: "second pane note" })}
+    </section>,
+  );
+
+  const editors = view.getAllByLabelText("Notes editor");
+  const secondEditor = editors[1];
+  expect(secondEditor).toBeTruthy();
+  if (!secondEditor) {
+    return;
+  }
+
+  fireEvent.keyDown(secondEditor, { key: "f", metaKey: true });
+  expect(view.getAllByLabelText("Find text")).toHaveLength(1);
 });
