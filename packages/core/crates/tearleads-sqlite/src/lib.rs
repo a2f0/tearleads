@@ -14,7 +14,17 @@ mod migration_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod repo_containers_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
+mod repo_discovery_tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod repo_docs_tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod repo_org_read_model_tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod repo_org_tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod repo_principal_tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod repo_runtime_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod repo_search_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
