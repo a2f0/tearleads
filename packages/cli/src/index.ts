@@ -44,6 +44,7 @@ const context: CliContext = {
 const commandName = commandNameFromArgv(argv);
 const longRunningLabel =
   commandName === "backup" ||
+  commandName === "export-keepass" ||
   commandName === "restore-keepass" ||
   commandName === "restore-matrix-secrets" ||
   commandName === "seed-sync-refusals"

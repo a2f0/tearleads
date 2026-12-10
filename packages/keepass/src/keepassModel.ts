@@ -62,3 +62,40 @@ export interface KeepassCredentials {
   /** The key file's bytes, in any format KeePass accepts. */
   readonly keyFile?: Uint8Array | undefined;
 }
+
+/**
+ * What `writeKeepassDatabase` writes: a group, its entries, and its child
+ * groups. A group or entry gets a new KeePass UUID unless it names one to
+ * keep; one that is not a UUID, or that an earlier group or entry kept, is
+ * replaced with a new one.
+ */
+export interface KeepassOutputGroup {
+  /** A KeePass UUID (base64) to keep, so a later export merges into this. */
+  readonly id?: string | undefined;
+  readonly name: string;
+  readonly groups: readonly KeepassOutputGroup[];
+  readonly entries: readonly KeepassOutputEntry[];
+}
+
+export interface KeepassOutputEntry {
+  /**
+   * A KeePass UUID (base64) to keep, such as the one an imported entry had,
+   * so KeePass can merge the entry back into its original.
+   */
+  readonly id?: string | undefined;
+  readonly title: string;
+  readonly username: string;
+  readonly password: string;
+  readonly url: string;
+  readonly notes: string;
+  readonly tags: readonly string[];
+  /** ISO 8601; the entry expires only when this is set. */
+  readonly expiresAt: string | null;
+  /**
+   * ISO 8601; the time of writing when null. Also the time the entry was
+   * last moved, so a merge leaves it in the group it already has.
+   */
+  readonly createdAt: string | null;
+  /** String fields beyond the five standard ones, in order. */
+  readonly customFields: readonly KeepassCustomField[];
+}

@@ -69,7 +69,8 @@ Both CLIs share:
   note update (`tearleads-host` VFS seam).
 - **Only in TypeScript `@tearleads/cli`:** `register`, `seed`, `verify-seed`,
   `seed-sync-refusals`, `restore-keepass`, `restore-matrix-secrets`,
-  `export-matrix-secrets`, `--ephemeral`, `--trace`, `--key-stdin` on sign-in
+  `export-keepass`, `export-matrix-secrets`, `--ephemeral`, `--trace`,
+  `--key-stdin` on sign-in
   commands other than `whoami` and `orgs` (Rust `args.rs` allows `--key-stdin`
   only on `whoami` and `orgs`), and online-syncing `backup` (Rust `backup`
   always exports from the local encrypted store).

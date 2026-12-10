@@ -3,6 +3,11 @@ import type { ContainerNode } from "@tearleads/client-sdk";
 const NAMES_PENDING =
   "Some folder names have not reached this device yet; run the export again.";
 
+/** A path in an export, `/`-separated, from its parent's and its name. */
+export function childPath(parent: string, name: string): string {
+  return parent ? `${parent}/${name}` : name;
+}
+
 /** The personal organization's folders and its root, as an export sees them. */
 interface ExportFolders {
   readonly folders: readonly ContainerNode[];

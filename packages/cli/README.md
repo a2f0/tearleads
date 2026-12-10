@@ -59,6 +59,7 @@ Usage: tearleads <command> [--env production|staging|development] [--identity <i
        tearleads restore <file.tbu> [--inspect] [--force]
        tearleads restore-keepass <file.kdbx> [--name <folder>] [--key-file <path>]
        tearleads restore-matrix-secrets <directory> [--name <folder>]
+       tearleads export-keepass <file.kdbx> [--name <folder>]
        tearleads export-matrix-secrets <directory> [--name <folder>]
        tearleads storage path|status|clear [--env <target>]
 
@@ -85,6 +86,8 @@ Commands:
   restore-matrix-secrets  Restore a matrix-secrets folder into a new folder
              under your root: one folder per directory, one .env file per .env
              file, and one passcode per other file.
+  export-keepass  Write a folder as a new KeePass (.kdbx) database: one group
+             per folder, one entry per passcode.
   export-matrix-secrets  Write a restored matrix-secrets folder back out to a
              new or empty directory: one directory per folder, one .env file
              per .env file, and one file per passcode with Contents.
@@ -263,50 +266,22 @@ It reads root/Contacts fixtures only (folder notes change as members add to
 them). Add `--trace` to `seed` for upload timing, or run
 `scripts/dev/seedSyncRefusals.sh` to seed sync-refusal inspection fixtures.
 
-## Restore a KeePass database
+## Restore and export a KeePass database
 
-`restore-keepass` copies a KeePass 2 database (`.kdbx`, as written by
-KeePassXC, KeePassX 2, or KeePass) into the signed-in account:
+`restore-keepass` copies a KeePass 2 database (`.kdbx`) into a new folder of
+the signed-in account: one folder per group and a passcode per entry.
+`export-keepass` writes such a folder, or any other, back out, as it stands in
+the account, to a new KeePass database:
 
 ```sh
 bun run tearleads restore-keepass ~/Passwords.kdbx --env staging
-bun run tearleads restore-keepass vault.kdbx --name "Family Vault" --key-file vault.keyx
+bun run tearleads export-keepass ~/"Family Vault.kdbx" --env staging
 ```
 
-`scripts/dev/restoreKeepass.sh <dev|staging|prod> <file.kdbx> [options]` runs
-the install, build, and traced restore in one step. By default it uses
-[`--key-stdin`](#one-time-keys) as `scripts/dev/seedFromContinuity.sh` does for
-`seed`, so nothing is saved in the Keychain or keyring; pass `--identity <id>`
-to use a saved identity instead. It passes `--name`, `--key-file`, and
-`--identity` through and resolves relative paths from the directory you run it
-in. Without `--identity`, run it from a terminal: it prompts for the recovery
-key and then the master password, so it cannot take them from piped stdin.
-
-`restore-keepass` reads the master password without echo (or from piped stdin)
-and decrypts the file on this machine before it signs in, so a wrong password
-fails without opening a session. It then creates one new folder under your root:
-the database's root group. It is named after `--name`, else the database's name,
-else the file's; when a folder beside it already has that name, the new one
-becomes `Vault (2)`, `Vault (3)`, and so on. Each group becomes a child folder,
-and each entry a **passcode** document: title, username, password, URL, notes,
-tags, expiry date, KeePassXC's TOTP link, and every other string field as an
-additional attribute that keeps KeePass's protected (masked) flag. The app shows
-a passcode like KeePassX's entry view, with the password masked behind a
-visibility toggle.
-
-Every run makes a new folder; it never merges into an earlier restore. If a
-run stops partway, delete its folder and run the command again. The report
-counts what was left out: the recycle bin and its contents, attachments (not
-imported yet), and entry history. Reading is done by
-[`@tearleads/keepass`](../keepass/README.md), which supports KDBX 3.1 and 4
-with AES or ChaCha20, but not Twofish or KeePass 1.x `.kdb` files.
-
-Like `seed`, it writes only to your personal organization, has a 65-minute
-limit, and revokes its session when interrupted. It signs in with the key
-`login` saved, or with [`--key-stdin`](#one-time-keys) a key typed at the
-terminal. `--trace` names passcodes by position, never by title or URL, but
-SDK log lines in it can include folder names, which are the database's group
-names; see [Tracing](#tracing).
+`scripts/dev/restoreKeepass.sh` and `scripts/dev/exportKeepass.sh` run each in
+one step from a fresh shell. See [KeePass restore and export](keepass.md) for
+what each keeps, what it leaves out, and how an export merges back into
+KeePassXC.
 
 ## Restore and export a matrix-secrets folder
 
@@ -354,8 +329,8 @@ Some runs start from an empty database in memory and leave nothing behind:
 
 - `--ephemeral`, on any of the commands above.
 - `--key-stdin` and `--api-url`, whose key or origin is for that run only.
-- `verify-seed`, `seed-sync-refusals`, and `export-matrix-secrets`, which always
-  run in memory.
+- `verify-seed`, `seed-sync-refusals`, `export-keepass`, and
+  `export-matrix-secrets`, which always run in memory.
 - The member accounts `seed --roster` signs in as.
 - `login` and `register`, which only check that the key signs in.
 

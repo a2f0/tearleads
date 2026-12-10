@@ -9,10 +9,7 @@ import {
   writeMatrixSecrets,
 } from "@tearleads/matrix-secrets";
 import type { CommandInput, MatrixSecretsExportOptions } from "../cliContext";
-import {
-  exportSubtree,
-  selectExportFolder,
-} from "../matrix-secrets/exportFolder";
+import { childPath, exportSubtree, selectExportFolder } from "../exportFolder";
 import {
   type SecretDocument,
   type SecretFile,
@@ -52,10 +49,6 @@ function secretDocument(snapshot: DocumentSnapshot): SecretDocument {
     kind: snapshot.documentKind,
     rows: snapshot.rows.map((row) => row.fields),
   };
-}
-
-function childPath(parent: string, name: string): string {
-  return parent ? `${parent}/${name}` : name;
 }
 
 /** Counts a document's file, or records why it cannot be written. */
