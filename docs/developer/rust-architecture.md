@@ -1,0 +1,92 @@
+# Rust core architecture and host topologies
+
+[`packages/core`](../../packages/core/README.md) is a 15-crate Rust workspace
+([`Cargo.toml`](../../packages/core/Cargo.toml)) that powers Tearleads'
+cryptography, keying verifiers, client state machines, ViewModels, native
+SQLite/storage bindings, co-located browser engine worker, deterministic
+simulator, and standalone native CLI. For lint, safety, and binary-hygiene
+rules, see [Rust standards](rust-standards.md).
+
+![Three-tier map of the 15 Rust workspace crates under packages/core across pure Sans-I/O crates, runtime engines and verification crates, and four delivery topologies: tearleads-wasm, tearleads-engine-wasm, tearleads-native, and tearleads-host plus tearleads-cli.](../diagrams/rust-core-and-hosts.svg)
+
+## Workspace crates (15 members)
+
+| Layer | Crate | `unsafe_code` | Role |
+| --- | --- | --- | --- |
+| Contracts & core | [`tearleads-proto`](../../packages/core/crates/tearleads-proto/) | `forbid` | Generated Protobuf types, handler traits, RPC dispatchers, and `Drop` zeroization |
+| Contracts & core | [`tearleads-core`](../../packages/core/crates/tearleads-core/) | `forbid` | Pure Sans-I/O crypto and protocol trust kernel (ML-KEM-1024, ML-DSA-87, canonical JSON, keying verifiers, BIP39) |
+| Contracts & core | [`tearleads-client`](../../packages/core/crates/tearleads-client/) | `forbid` | Pure Sans-I/O client engine: I/O port traits, 74-table SQLite schema & v1–v25 migrations, repositories, `.tbu` v19 header framing, and domain state machines |
+| Contracts & core | [`tearleads-viewmodels`](../../packages/core/crates/tearleads-viewmodels/) | `forbid` | Headless slice-scoped ViewModels (`documents`, `runtime`, `slice`, `slices`, `store`) backed by 5 `viewmodels/v1/*.proto` schemas |
+| Runtime engines | [`tearleads-engine`](../../packages/core/crates/tearleads-engine/) | `forbid` | Native + `wasm32` client runtime: Loro CRDT, 26 document projectors, FTS5 materializer, encrypted blob store v2, `.tbu` v19 backup/restore, and `SyncEngine` |
+| Runtime engines | [`tearleads-sqlite`](../../packages/core/crates/tearleads-sqlite/) | `deny` | Native `SQLite3MultipleCiphers` (`sqlite3mc-src` 207.1, ChaCha20) driver and POSIX VFS (`0600` mode, symlink and temp-file refusal) |
+| Runtime engines | [`tearleads-ffi`](../../packages/core/crates/tearleads-ffi/) | `forbid` | Non-`wasm32` `NativeHostRuntime` and hardware-accelerated `NativeBulkCrypto` composition |
+| Delivery boundaries | [`tearleads-wasm`](../../packages/core/crates/tearleads-wasm/) | `deny` | `wasm32-unknown-unknown` 6-symbol `tearleads_wasm_*` Protobuf RPC module (`0` host imports, ≤ 600 KB gzip) |
+| Delivery boundaries | [`tearleads-engine-wasm`](../../packages/core/crates/tearleads-engine-wasm/) | `deny` | `wasm32-wasip1` co-located worker module: 6 `tearleads_engine_*` exports + 5 synchronous `tearleads_host` imports (≤ 1.35 MB gzip) |
+| Delivery boundaries | [`tearleads-native`](../../packages/core/crates/tearleads-native/) | `deny` | Native C ABI shared/static library (`native-abi.json`, [`tearleads_native.h`](../../packages/core/include/tearleads_native.h)) for Bun CLI, Electrobun, Capacitor iOS, and Capacitor Android |
+| Delivery boundaries | [`tearleads-host`](../../packages/core/crates/tearleads-host/) | `forbid` | Reusable native host runtime (`ureq` TLS HTTP, `tungstenite` WS, `StoreLock`, OS keychain, `NativeAccountStore`, mountable VFS) |
+| Delivery boundaries | [`tearleads-cli`](../../packages/core/crates/tearleads-cli/README.md) | `forbid` | Standalone zero-Bun native Rust `tearleads` CLI binary over `tearleads-host` and `tearleads-engine` |
+| Verification & perf | [`tearleads-sim`](../../packages/core/crates/tearleads-sim/) | `forbid` | Seeded deterministic multi-device and dishonest-API sync simulator asserting TLA+ safety invariants |
+| Verification & perf | [`tearleads-fuzz`](../../packages/core/crates/tearleads-fuzz/) | `forbid` | Bolero property/fuzz harnesses, Lean 4 backup-anchor vector replay, and optional local Kani proof harnesses |
+| Verification & perf | [`tearleads-bench`](../../packages/core/crates/tearleads-bench/) | `deny` | Native microbenchmarks and counting-allocator heap/peak-memory profiler |
+
+## Four host topologies
+
+1. **Core WASM (`tearleads-wasm` — `@tearleads/core/wasm`)**: zero host imports,
+   inlined into `pkg/inline.js` for browsers, desktop/mobile WebViews, Node,
+   Bun, and the published `@tearleads/client-sdk` npm package, and statically
+   imported on Cloudflare Workers
+   ([`packages/api/src/worker/core/index.ts`](../../packages/api/src/worker/core/index.ts)).
+   Handles all synchronous Protobuf RPCs for `tearleads-core`,
+   `tearleads-client`, and `tearleads-viewmodels`.
+2. **Co-located Engine WASM (`tearleads-engine-wasm` —
+   `@tearleads/core/engine-wasm`)**: opt-in browser Dedicated Worker runtime
+   (`/engine-worker.js` + `/tearleads_engine_wasm.wasm`) co-locating
+   `tearleads-engine`, `sqlite3.wasm` (`opfs-sahpool`), and a `TLB2` dual-pack
+   OPFS blob store. See
+   [Co-located browser Rust engine worker](client-sdk/co-located-engine-worker.md).
+3. **Native C ABI (`tearleads-native` — `@tearleads/core/native`)**: built from
+   one manifest ([`native-abi.json`](../../packages/core/native-abi.json)) into
+   both [`generatedNativeAbi.ts`](../../packages/core/src/generatedNativeAbi.ts)
+   and the C header
+   [`include/tearleads_native.h`](../../packages/core/include/tearleads_native.h).
+   - **Bun CLI (`@tearleads/cli`)**: calls `installNativeCoreTransport()`, native
+     SQLite, `NativeBulkCrypto` AEAD, and native OS keychain symbols via
+     `bun:ffi`.
+   - **Electrobun desktop**: loads `libtearleads_native.{dylib,so}` or
+     `tearleads_native.dll` in the Bun main process for native SQLite alongside
+     atomic disk blobs
+     ([`nativeHost.ts`](../../packages/app-electrobun/src/bun/nativeHost.ts)).
+   - **Capacitor iOS**: links `TearleadsNative.xcframework` (staticlib +
+     `tearleads_native.h`, built via `build:mobile:ios`) into
+     `TearleadsEnginePlugin`
+     ([`TearleadsEnginePlugin.swift`](../../packages/app-capacitor/ios/App/App/TearleadsEnginePlugin.swift)).
+   - **Capacitor Android**: links `libtearleads_native.so` plus the C JNI shim
+     [`tearleads_jni.c`](../../packages/core/mobile/android/tearleads_jni.c)
+     (`libtearleads_native_jni.so`, built via `build:mobile:android`) into
+     `TearleadsEnginePlugin`
+     ([`TearleadsEnginePlugin.kt`](../../packages/app-capacitor/android/app/src/main/java/com/tearleads/app/TearleadsEnginePlugin.kt)).
+4. **Standalone native Rust host (`tearleads-host` + `tearleads-cli`)**:
+   compiles a zero-Bun native binary sharing the same on-disk store and OS
+   keychain format as `@tearleads/cli`, plus a Virtual Filesystem (`fs`) seam.
+   See [`crates/tearleads-cli/README.md`](../../packages/core/crates/tearleads-cli/README.md).
+
+## TypeScript-to-Rust bridge singletons
+
+Production TypeScript code accesses `tearleads-client` and
+`tearleads-viewmodels` synchronously over `defaultCoreTransport` (WASM in
+browsers/Workers, or native C ABI after `installNativeCoreTransport()` in the
+CLI) through two focused hubs:
+
+- **Client SDK bridge
+  ([`rustClient.ts`](../../packages/client-sdk/src/data/shared/rustClient.ts))**:
+  lazily constructs `ClientSyncServiceClient`, `ClientBackupServiceClient`,
+  `ClientPersistenceServiceClient`, and `ClientSubsystemsServiceClient` plus
+  `unwrapRustInvalidArgument`, consumed across SDK sync, backup, and
+  persistence modules.
+- **App Domain ViewModel bridge
+  ([`rustViewModels.ts`](../../packages/app-domain/src/utils/rustViewModels.ts))**:
+  lazily constructs `RuntimeViewModelServiceClient`,
+  `DocumentProjectorServiceClient`, `SliceViewModelServiceClient`, and
+  `ViewModelServiceClient` (`RustViewModelSliceHub` + `VersionedSliceSnapshot`)
+  for [`packages/app-domain`](../../packages/app-domain/) and
+  [`packages/app`](../../packages/app/).

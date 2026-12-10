@@ -44,6 +44,7 @@ Part of [client SDK seams](../client-sdk-seams.md).
 | Organization sync pauses | [`OrganizationSyncPauseRepository(execSql)`](../../../../packages/client-sdk/src/data/sync/organizationSyncPauses.ts) and [`getOrCreateOrganizationSyncPauses(domainScope)`](../../../../packages/client-sdk/src/data/sync/organizationSyncPauses.ts) | Repository built per call; one pause cache per domain scope | None |
 | Document lane revalidations | [`DocumentLaneRevalidationRepository(execSql, now)`](../../../../packages/client-sdk/src/data/persistence/container-contents/documentLaneRevalidationRepository.ts) | Built from the caller's executor at each call | None |
 | Recorded attachment slots | [`RecordedAttachmentSlotRepository(execSql)`](../../../../packages/client-sdk/src/data/persistence/documents/records/recordedAttachmentSlotRepository.ts) | Built from the caller's executor at each call | None |
+| Local sync notices | [`LocalSyncNoticeRepository(execSql)`](../../../../packages/client-sdk/src/data/persistence/container-contents/localSyncNoticePersistence.ts) | Built from the caller's executor for device-local recovery and refusal notices | None |
 | Container tree catch-up | [`getOrCreateTreeCatchUp(domainScope)`](../../../../packages/client-sdk/src/stores/container-contents/hydration/treeCatchUp.ts) | One catch-up state per domain scope | None |
 | Create-intent hold listings | [`getOrCreateCreateIntentHoldListings(domainScope)`](../../../../packages/client-sdk/src/workflows/container-contents/container-state/create/createIntentHoldListings.ts) | One hold-listing tracker per domain scope, reset when the container contents store resets | None |
 
@@ -59,7 +60,8 @@ root
 holds only its [`README`](../../../../packages/client-sdk/src/data/README.md)
 (`bun run lint:files` rejects any other file there):
 
-- Domain folders ([`blobs/`](../../../../packages/client-sdk/src/data/blobs/),
+- Domain folders ([`backup/`](../../../../packages/client-sdk/src/data/backup/),
+  [`blobs/`](../../../../packages/client-sdk/src/data/blobs/),
   [`containers/`](../../../../packages/client-sdk/src/data/containers/),
   [`documents/`](../../../../packages/client-sdk/src/data/documents/),
   [`principals/`](../../../../packages/client-sdk/src/data/principals/),
@@ -74,8 +76,10 @@ holds only its [`README`](../../../../packages/client-sdk/src/data/README.md)
   helpers
   ([`DomainScope`](../../../../packages/client-sdk/src/data/shared/domainScope.ts),
   [`SecurityIncidentReporter`](../../../../packages/client-sdk/src/data/shared/securityIncidents.ts),
-  `errorMessage`, record
-  readers, User Timing marks); single-subsystem helpers stay in their folder.
+  [`rustClient.ts`](../../../../packages/client-sdk/src/data/shared/rustClient.ts)
+  for synchronous `@tearleads/core` `tearleads-client` RPCs, `errorMessage`,
+  record readers, User Timing marks); single-subsystem helpers stay in their
+  folder.
 - [`blobs/`](../../../../packages/client-sdk/src/data/blobs/),
   [`persistence/`](../../../../packages/client-sdk/src/data/persistence/),
   [`sqlite/`](../../../../packages/client-sdk/src/data/sqlite/), and
@@ -83,6 +87,14 @@ holds only its [`README`](../../../../packages/client-sdk/src/data/README.md)
   reached through workflow facades like
   [`workflows/blobs`](../../../../packages/client-sdk/src/workflows/blobs/) or
   [`workflows/sync/coordination.ts`](../../../../packages/client-sdk/src/workflows/sync/coordination.ts).
+- Top-level runtime folders sit alongside `data/`, `workflows/`, and `client/`:
+  [`stores/`](../../../../packages/client-sdk/src/stores/) holds headless
+  document, container-contents, and local-projection state stores;
+  [`sync/`](../../../../packages/client-sdk/src/sync/) holds background
+  reconciliation orchestration; and
+  [`sqlite/engine-worker/`](../../../../packages/client-sdk/src/sqlite/engine-worker/)
+  holds the opt-in co-located browser Rust engine Dedicated Worker and dual-pack
+  OPFS blob store.
 
 In [`workflows/`](../../../../packages/client-sdk/src/workflows/), the root
 holds only

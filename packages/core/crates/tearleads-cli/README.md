@@ -1,0 +1,76 @@
+# `tearleads-cli` (standalone native Rust CLI)
+
+A zero-Bun native Rust command-line client for Tearleads built over
+[`tearleads-host`](../tearleads-host/),
+[`tearleads-engine`](../tearleads-engine/),
+[`tearleads-client`](../tearleads-client/), and
+[`tearleads-core`](../tearleads-core/). It shares the same encrypted on-disk
+store and native OS keychain layout as the TypeScript
+[`@tearleads/cli`](../../../cli/README.md) package, and adds a Virtual
+Filesystem (`fs`) command group for inspecting, exporting, and updating notes in
+place.
+
+## Build and test
+
+From the repository root:
+
+```sh
+bun run --cwd packages/core build:cli-rust
+bun run --cwd packages/core test:cli-rust
+```
+
+The release binary is emitted at
+`packages/core/target/release-native/tearleads`.
+
+## Commands
+
+Global flags (`--env production|staging|development`, `--identity <id>`,
+`--org <id>`, `--key-stdin`, `--api-url <origin>`) are defined in
+[`args_types.rs`](src/args_types.rs):
+
+| Command | Role |
+| --- | --- |
+| `login [--label <label>]` | Authenticate a recovery key and store it in the native OS keychain (`com.tearleads.cli.recovery-key` / `com.tearleads.cli.identities`) |
+| `identities` | List saved identities for `--env` and mark the active identity |
+| `switch <selector>` | Select active identity by exact label or unique `>= 4`-char hex fingerprint prefix |
+| `logout [<selector> \| --all]` | Remove saved recovery key(s) and encrypted local data |
+| `whoami` | Sign in with ML-DSA-87 challenge auth, print user ID, fingerprint, and default organization, then call `POST /auth/logout` |
+| `orgs` | Sign in, list organization memberships, and revoke the session |
+| `ls` | List cached container folders from the local encrypted store |
+| `backup [output-file] [--no-blobs] [--no-password] [--force]` | Export the local encrypted store to a `.tbu` v19 archive |
+| `restore <file.tbu> [--inspect] [--force]` | Inspect or restore a `.tbu` v19 archive into the local encrypted store |
+| `storage path\|status\|clear` | Show data directory path, inspect SQLite/blob sizes, or clear local data under `StoreLock` |
+| `fs ls [path]` | List entries in a VFS directory (default `/`) |
+| `fs stat <path>` | Show POSIX-style metadata for a VFS node |
+| `fs cat <path>` | Stream document text or decrypted attachment bytes to stdout |
+| `fs tree [path]` | Print recursive VFS directory tree (default `/`) |
+| `fs export <vfs-path> <dest-dir>` | Export a VFS subtree to disk with `0700` directories and `0600` files |
+| `fs update-note <folder-path> <file-name>` | Update an existing server-bound Markdown note in place from stdin |
+
+## On-disk and keychain compatibility with `@tearleads/cli`
+
+Both CLIs share:
+
+- **Store root:** `TEARLEADS_DATA_DIR`, defaulting to
+  `~/Library/Application Support/tearleads/cli` on macOS and
+  `${XDG_DATA_HOME:-~/.local/share}/tearleads/cli` on Linux
+  ([`disk_paths.rs`](../tearleads-host/src/disk_paths.rs)).
+- **Per-identity directory:** `<dataDir>/<target>/<signingFingerprint>/`
+  containing ChaCha20 `state.db`, cross-process `lock`, and
+  `blobs/<hmacSha256>.blob`.
+- **OS keychain services:** `com.tearleads.cli.recovery-key` and
+  `com.tearleads.cli.identities` (macOS `Security.framework` / Linux pure-Rust
+  D-Bus Secret Service).
+
+## Current parity differences vs `@tearleads/cli`
+
+- **Added in Rust CLI:** `fs` VFS inspection, safe tree export, and in-place
+  note update (`tearleads-host` VFS seam).
+- **Only in TypeScript `@tearleads/cli`:** `register`, `seed`, `verify-seed`,
+  `seed-sync-refusals`, `restore-keepass`, `restore-matrix-secrets`,
+  `export-matrix-secrets`, `--ephemeral`, `--trace`, and online-syncing
+  `backup` (Rust `backup` always exports from the local encrypted store).
+- **Backup archive size cap:** Rust `backup` and `restore` currently hold the
+  `.tbu` archive in memory and enforce a symmetric 256 MiB ceiling
+  (`MAX_ARCHIVE_BYTES` in [`cmd_backup.rs`](src/cmd_backup.rs)), whereas
+  `@tearleads/cli` streams archives chunk by chunk.

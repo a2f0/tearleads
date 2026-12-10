@@ -41,14 +41,15 @@ Workspace-level lints live in
 and every member crate opts in via `[lints] workspace = true`:
 
 - **Memory and panic safety**:
-  - `unsafe_code = "forbid"` across the pure workspace crates
+  - `unsafe_code = "forbid"` across the 10 pure workspace crates
     (`tearleads-proto`, `tearleads-core`, `tearleads-client`,
     `tearleads-viewmodels`, `tearleads-engine`, `tearleads-ffi`,
-    `tearleads-fuzz`). Foreign C/WASM
-    ABI boundaries and the non-shipping `GlobalAlloc` benchmark shim are
-    isolated strictly inside `tearleads-sqlite`, `tearleads-native`,
-    `tearleads-wasm`, and `tearleads-bench` (`unsafe_code = "deny"` with narrow
-    `#[allow(unsafe_code)]` blocks and `// SAFETY:` comments).
+    `tearleads-host`, `tearleads-cli`, `tearleads-sim`, `tearleads-fuzz`).
+    Foreign C/WASM ABI boundaries and the non-shipping `GlobalAlloc` benchmark
+    shim are isolated strictly inside the remaining 5 crates
+    (`tearleads-sqlite`, `tearleads-native`, `tearleads-wasm`,
+    `tearleads-engine-wasm`, and `tearleads-bench`, each `unsafe_code = "deny"`
+    with narrow `#[allow(unsafe_code)]` blocks and `// SAFETY:` comments).
   - `clippy::unwrap_used = "deny"`, `clippy::expect_used = "deny"`,
     `clippy::panic = "deny"`, `clippy::indexing_slicing = "deny"`,
     `clippy::todo = "deny"`, `clippy::unimplemented = "deny"`,
@@ -87,23 +88,39 @@ and every member crate opts in via `[lints] workspace = true`:
   speed, stay portable to native targets via
   [tearleads-ffi](../../packages/core/crates/tearleads-ffi/), and keep
   `tearleads-core` clean for formal verification (such as Lean 4 extraction).
-- **WASM size budget and binary hygiene**:
-  [buildWasm.sh](../../packages/core/scripts/buildWasm.sh) enforces a gzip size
-  ceiling (`TEARLEADS_WASM_MAX_GZIP_BYTES`, default `600000` bytes) after
-  `wasm-opt -Oz --one-caller-inline-max-function-size=20` (capping one-caller
-  inlining prevents a single mega-function from breaking gzip's 32 KB window
-  and slowing cold compilation, as measured in PR #3756) and remaps local
-  Cargo/workspace paths via `CARGO_ENCODED_RUSTFLAGS` so no developer home
-  paths ship in `.data`. Avoid pulling `core::num::imp::flt2dec` into `wasm32` (use
-  `tearleads_core::canonical::format_js_number` instead of `f64::Display` or
-  `f64::clamp` on error/clamp paths). Attribute regressions with
-  `bun run perf:wasm-size -- --symbols --top 40 --diff <base.json>`.
-- **Narrow Protobuf FFI**: `crates/tearleads-wasm` exposes a minimal 6-symbol
-  `extern "C"` bytes-in / bytes-out ABI (`alloc`, `free`, `dispatch`,
-  `result_len`, `core_version_ptr`, `core_version_len`) with zero `wasm-bindgen`
-  glue and zero WASM host imports. Untrusted input returns structured
-  `ErrorResponse` payloads instead of panicking; out-of-memory traps under
-  `panic = "abort"` still require the host to re-instantiate the module.
+- **WASM size budgets and binary hygiene**:
+  - [buildWasm.sh](../../packages/core/scripts/buildWasm.sh) builds
+    `tearleads-wasm` (`wasm32-unknown-unknown`) and enforces a gzip ceiling
+    (`TEARLEADS_WASM_MAX_GZIP_BYTES`, default `600000` bytes) after
+    `wasm-opt -Oz --one-caller-inline-max-function-size=20` (capping one-caller
+    inlining prevents a single mega-function from breaking gzip's 32 KB window
+    and slowing cold compilation, as measured in PR #3756) and remaps local
+    Cargo/workspace paths via `CARGO_ENCODED_RUSTFLAGS` so no developer home
+    paths ship in `.data`. Avoid pulling `core::num::imp::flt2dec` into
+    `wasm32` (use `tearleads_core::canonical::format_js_number` instead of
+    `f64::Display` or `f64::clamp` on error/clamp paths). Attribute regressions
+    with `bun run perf:wasm-size -- --symbols --top 40 --diff <base.json>`.
+  - [buildEngineWasm.sh](../../packages/core/scripts/buildEngineWasm.sh) builds
+    `tearleads-engine-wasm` (`wasm32-wasip1`) for the opt-in co-located browser
+    Dedicated Worker and enforces `TEARLEADS_ENGINE_WASM_MAX_GZIP_BYTES`
+    (default `1350000` bytes) after `wasm-opt -Oz`.
+- **Narrow WASM ABIs**:
+  - `crates/tearleads-wasm` exposes a minimal 6-symbol `extern "C"` bytes-in /
+    bytes-out Protobuf ABI (`tearleads_wasm_alloc`, `tearleads_wasm_free`,
+    `tearleads_wasm_dispatch`, `tearleads_wasm_result_len`,
+    `tearleads_wasm_core_version_ptr`, `tearleads_wasm_core_version_len`) with
+    zero `wasm-bindgen` glue and zero WASM host imports.
+  - `crates/tearleads-engine-wasm`
+    ([`wasm_abi.rs`](../../packages/core/crates/tearleads-engine-wasm/src/wasm_abi.rs))
+    exposes 6 `extern "C"` symbols (`tearleads_engine_alloc`,
+    `tearleads_engine_free`, `tearleads_engine_call`,
+    `tearleads_engine_result_len`, `tearleads_engine_version_ptr`,
+    `tearleads_engine_version_len`) and imports 5 synchronous `tearleads_host`
+    callbacks (`host_sql_exec`, `host_blob_op`, `host_last_len`, `host_now_ms`,
+    `host_random_bytes`) with zero `wasm-bindgen` glue.
+  - Untrusted input returns structured error payloads instead of panicking;
+    out-of-memory traps under `panic = "abort"` still require the host to
+    re-instantiate the module.
 - **Canonical signing rule**: Protobuf wire encoding is not canonical. Never
   hash or sign raw Protobuf bytes; always compute cryptographic digests and
   signatures over explicit domain-separated, length-prefixed canonical frames.
@@ -165,21 +182,27 @@ and every member crate opts in via `[lints] workspace = true`:
   CSPRNG defaults or transport-boundary response invariants, and export only
   the hardened wrapper factory (not the raw generated factory) from
   [index.ts](../../packages/core/src/index.ts).
-- **Native C ABI contract (`tearleads-native` vs. future mobile `UniFFI`)**:
-  `crates/tearleads-native` exposes the `bun:ffi` shared library for the Bun
-  CLI (`tearleads_native_dispatch_rpc` reuses all generated Protobuf clients,
-  while hot bulk AES-256-GCM / `.tbu` chunk AEAD, POSIX-guarded SQLite with
-  write-guard callbacks, and native OS keychain calls use direct C symbols).
-  All C ABI symbols and `NATIVE_ABI_VERSION` are declared once in
-  [native-abi.json](../../packages/core/native-abi.json), checked at Rust
-  compile time by
+- **Native C ABI contract (`tearleads-native` across CLI, desktop, and
+  mobile)**: `crates/tearleads-native` exposes the unified C ABI library for
+  the Bun CLI (`@tearleads/core/native`), Electrobun desktop
+  ([`nativeHost.ts`](../../packages/app-electrobun/src/bun/nativeHost.ts)),
+  Capacitor iOS (`TearleadsNative.xcframework` staticlib + C header, built by
+  [`buildMobileNative.sh`](../../packages/core/scripts/buildMobileNative.sh)),
+  and Capacitor Android (`libtearleads_native.so` + C JNI shim
+  [`tearleads_jni.c`](../../packages/core/mobile/android/tearleads_jni.c) ->
+  `libtearleads_native_jni.so`). `tearleads_native_dispatch_rpc` reuses all
+  generated Protobuf clients, while bulk AES-256-GCM / `.tbu` chunk AEAD,
+  POSIX-guarded SQLite with write-guard callbacks, and native OS keychain calls
+  use direct C symbols. All C ABI symbols and `NATIVE_ABI_VERSION` are declared
+  once in [native-abi.json](../../packages/core/native-abi.json), checked at
+  Rust compile time by
   [tearleads-native/build.rs](../../packages/core/crates/tearleads-native/build.rs)
-  plus an exhaustiveness unit test, and generated to
-  [generatedNativeAbi.ts](../../packages/core/src/generatedNativeAbi.ts) by
+  plus an exhaustiveness unit test, and generated to both
+  [generatedNativeAbi.ts](../../packages/core/src/generatedNativeAbi.ts) and
+  [tearleads_native.h](../../packages/core/include/tearleads_native.h) by
   [generateNativeAbi.ts](../../packages/core/scripts/generateNativeAbi.ts)
-  (enforced in CI via `lint:native-abi:fresh`). Future native mobile hosts
-  (Swift/Kotlin) will bind directly to `tearleads-ffi` via `UniFFI` rather than
-  this Bun-specific C ABI.
+  (enforced in CI via `lint:native-abi:fresh`). See
+  [Rust core architecture](rust-architecture.md) for the full 15-crate map.
 - **Schema governance**: `buf lint` enforces Protobuf style;
   [checkProtoGenerated.sh](../../packages/core/scripts/checkProtoGenerated.sh)
   and

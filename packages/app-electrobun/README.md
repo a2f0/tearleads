@@ -47,8 +47,9 @@ WebView2 installation and update cycle. macOS builds use the native WKWebView
 and explicitly disable CEF bundling. These settings apply to both development
 and release builds in [`electrobun.config.ts`](electrobun.config.ts).
 
-The packaging step emits the renderer HTML and assets together with Bun and
-embeds Loro's WASM, alongside the SQLite worker and WASM. Both packaged and
+The packaging step emits the renderer HTML and assets together with Bun,
+PDF.js worker/assets, Loro's WASM, the SQLite worker and WASM, and (when built
+with native storage) `packages/core/pkg/native/*`. Both packaged and
 development apps use `http://127.0.0.1:3002` so localStorage and IndexedDB
 retain the same origin after a restart.
 
@@ -63,13 +64,14 @@ under `Utils.paths.userData/native-sqlite` and atomic ciphertext files under
 delivered exclusively through Electrobun's native `BrowserWindow` preload.
 
 This is an intentional greenfield cutover with no legacy OPFS migration. Local
-`dev` and macOS/Linux release builds require `packages/core/pkg/native/<lib>`
-(`bun run --filter=@tearleads/core build:native`, run automatically by
-`runElectronbun.sh` and `prepareWorkspace.sh`) and fail closed at package time
-and startup if the library or preload bridge config is missing. Build lanes
-without a Rust toolchain (such as Windows CI and the Linux Docker release
-container) set `TEARLEADS_CORE_USE_PREBUILT_WASM=1` to opt into the `/worker.js`
-fallback explicitly.
+`dev`, macOS releases, and local non-Docker Linux builds require
+`packages/core/pkg/native/<lib>` (`bun run --filter=@tearleads/core build:native`,
+run automatically by `runElectronbun.sh` and `prepareWorkspace.sh`) and fail
+closed at package time and startup if the library or preload bridge config is
+missing. Build lanes without a Rust toolchain — Windows CI and the Linux Docker
+release container (`linuxRelease.Dockerfile`) — set
+`TEARLEADS_CORE_USE_PREBUILT_WASM=1` to opt into the `/worker.js` OPFS fallback
+explicitly.
 
 ## macOS releases
 
@@ -102,8 +104,9 @@ argument. Dispatch is shared in
 [`scripts/release/desktopRelease.sh`](../../scripts/release/desktopRelease.sh).
 After their clean-checkout checks, the macOS and Linux drivers run
 [`scripts/lib/prepareWorkspace.sh`](../../scripts/lib/prepareWorkspace.sh),
-which installs the locked dependencies and builds the `@tearleads/core` WASM
-bundle, so a release after a pull needs no manual `bun install`.
+which installs the locked dependencies and runs `turbo run build` for
+`@tearleads/core` (`tearleads-wasm`, `tearleads-engine-wasm`, and
+`tearleads-native`), so a release after a pull needs no manual `bun install`.
 
 Signing uses the installed Developer ID Application identity. Set
 `ELECTROBUN_DEVELOPER_ID` if more than one is installed. Notarization uses
@@ -116,8 +119,9 @@ must be accessible to `codesign`; the existing
 the owner's
 interactive Terminal when macOS requires keychain authorization.
 
-The `postBuild` hook packages the final renderer, Loro WASM, SQLite worker, and
-SQLite WASM before Electrobun signs or archives the app. For a release tier the
+The `postBuild` hook packages the final renderer, PDF.js worker/assets, Loro
+WASM, SQLite worker and WASM, and `pkg/native/*` before Electrobun signs or
+archives the app. For a release tier the
 hook also stages source maps outside the app, under a Sentry dist naming the
 tier and the target Hutch built, and removes every map before signing; the
 build wrapper uploads them afterwards. Release icons come from
@@ -307,10 +311,12 @@ On a Linux desktop, exercise that native boundary and a real process restart:
 bun run --cwd packages/app-electrobun test:linux-persistence
 ```
 
-The smoke test builds the dev bundle, launches bundled CEF twice with an
-isolated home directory, exercises the database worker's real OPFS
-sync-access-handle backend, and confirms the populated identity database reopens
-after relaunch. It requests a native X11 window close and requires a successful
+The smoke test builds the dev bundle (which runs native Rust
+`SQLite3MultipleCiphers` + atomic disk blobs locally unless
+`TEARLEADS_CORE_USE_PREBUILT_WASM=1` is set; Docker release runs exercise the
+`/worker.js` OPFS fallback), launches bundled CEF twice with an isolated home
+directory, and confirms the populated identity database reopens after relaunch.
+It requests a native X11 window close and requires a successful
 process exit before restarting, so CEF can flush its storage. Forced termination
 is reserved for failure cleanup. The test-only close helper uses XRes to restrict
 requests to the launcher's process group. A C compiler and X11/XRes development

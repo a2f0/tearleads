@@ -9,7 +9,8 @@ import direction across lanes, layers, and planes.
 
 - **Lane** — a package (`packages/<name>/src`); the coarsest ownership boundary.
 - **Layer** — an intra-package directional tier (api `routes -> services ->
-  workflows -> access`; app/SDK `data -> workflows -> stores -> presentation`).
+  workflows -> access`; client-sdk `data -> workflows -> stores -> sync ->
+  client`, backed by `@tearleads/core`; app `app-domain -> presentation`).
 - **Plane** — the api access read/write/shared split; a domain model, not a tree
   layout (see [API architecture](../api-architecture.md)).
 - **Facade** — a package's stable public seam (api
