@@ -21,6 +21,7 @@ import {
   applyDomFindHighlights,
   clearDomFindHighlights,
   type DomFindMatch,
+  pickPreservedDomMatchIndex,
   scanDomTextMatches,
   scrollDomFindMatchIntoView,
 } from "./domFindScanner";
@@ -46,7 +47,13 @@ export interface DomDocumentFindModel {
 }
 
 const DOM_FIND_MUTATION_OPTIONS: MutationObserverInit = {
-  attributeFilter: ["aria-hidden", "data-find-ignore", "hidden"],
+  attributeFilter: [
+    "aria-hidden",
+    "class",
+    "data-find-ignore",
+    "hidden",
+    "style",
+  ],
   attributes: true,
   characterData: true,
   childList: true,
@@ -180,35 +187,40 @@ function useApplyDomFindScan(params: {
       return;
     }
 
+    const previousMatches = matchesRef.current;
+    const previousScroll = lastScrolledRef.current;
+    const isDomOnlyRescan =
+      previousScroll.query === query &&
+      previousScroll.matchCase === matchCase &&
+      previousScroll.scrollRevision === scrollRevision;
+
     const { matches, truncated } = scanDomTextMatches(container, query, {
       matchCase,
     });
     matchesRef.current = matches;
-    const clampedIndex = clampFindMatchIndex(activeIndex, matches.length);
+    const nextIndex = isDomOnlyRescan
+      ? pickPreservedDomMatchIndex(previousMatches, activeIndex, matches)
+      : clampFindMatchIndex(activeIndex, matches.length);
 
     applyDomFindHighlights({
-      activeIndex: clampedIndex,
+      activeIndex: nextIndex,
       matches,
       ownerId,
       stampedElements: stampedElementsRef.current,
     });
 
     dispatch({
-      activeIndex: clampedIndex,
+      activeIndex: nextIndex,
       matchCount: matches.length,
       truncated,
       type: "matches-synced",
     });
 
-    const previousScroll = lastScrolledRef.current;
-    const scrollRequested =
-      previousScroll.query !== query ||
-      previousScroll.matchCase !== matchCase ||
-      previousScroll.scrollRevision !== scrollRevision;
-    if (clampedIndex >= 0 && scrollRequested) {
-      scrollDomFindMatchIntoView(matches[clampedIndex]);
+    const scrollRequested = !isDomOnlyRescan;
+    if (nextIndex >= 0 && scrollRequested) {
+      scrollDomFindMatchIntoView(matches[nextIndex]);
       lastScrolledRef.current = { matchCase, query, scrollRevision };
-    } else if (clampedIndex < 0) {
+    } else if (nextIndex < 0) {
       lastScrolledRef.current = { matchCase, query, scrollRevision };
     }
   }, [

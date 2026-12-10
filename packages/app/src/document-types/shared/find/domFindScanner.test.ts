@@ -79,6 +79,7 @@ test("skips interactive controls, hidden subtrees, dialogs, find bar, and data-f
     <div aria-hidden="true"><span>needle aria-hidden</span></div>
     <div style="display: none"><span>needle display-none</span></div>
     <div style="visibility: hidden"><span>needle visibility-hidden</span></div>
+    <span style="clip-path: inset(50%)">needle sr-only</span>
     <span data-find-ignore="true">needle masked secret</span>
     <div contenteditable="true">needle editable</div>
     <div contenteditable="">needle implicit-editable</div>

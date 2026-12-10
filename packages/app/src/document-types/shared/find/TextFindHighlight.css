@@ -42,6 +42,11 @@
   color: var(--emphasis-text);
 }
 
+/* Clear the sticky find bar when stepping upward into view. */
+[data-dom-find-match="true"] {
+  scroll-margin-top: 3.5rem;
+}
+
 @supports not selector(::highlight(document-find)) {
   [data-dom-find-match="true"] {
     border-radius: 2px;

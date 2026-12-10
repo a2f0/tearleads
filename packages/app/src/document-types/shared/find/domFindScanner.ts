@@ -58,18 +58,30 @@ function isElementSkipped(element: Element): boolean {
     return true;
   }
   const style = window.getComputedStyle(element);
-  return style.display === "none" || style.visibility === "hidden";
+  return (
+    style.display === "none" ||
+    style.visibility === "hidden" ||
+    style.clipPath === "inset(50%)"
+  );
 }
 
-function hasSkippedAncestor(node: Text, root: HTMLElement): boolean {
-  let current: Element | null = node.parentElement;
-  while (current && current !== root) {
-    if (isElementSkipped(current)) {
-      return true;
-    }
-    current = current.parentElement;
-  }
-  return current !== root;
+function createVisibleTextWalker(root: HTMLElement): TreeWalker {
+  return document.createTreeWalker(
+    root,
+    NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT,
+    {
+      acceptNode(node: Node): number {
+        if (node instanceof Element) {
+          return isElementSkipped(node)
+            ? NodeFilter.FILTER_REJECT
+            : NodeFilter.FILTER_SKIP;
+        }
+        return node instanceof Text && node.data.length > 0
+          ? NodeFilter.FILTER_ACCEPT
+          : NodeFilter.FILTER_REJECT;
+      },
+    },
+  );
 }
 
 function collectMatchesFromTextNode(params: {
@@ -127,14 +139,12 @@ export function scanDomTextMatches(
   const matches: DomFindMatch[] = [];
   let truncated = false;
 
-  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  const walker = createVisibleTextWalker(root);
   let currentNode = walker.nextNode();
   while (currentNode) {
     if (
       currentNode instanceof Text &&
-      currentNode.data.length > 0 &&
-      currentNode.parentElement instanceof HTMLElement &&
-      !hasSkippedAncestor(currentNode, root)
+      currentNode.parentElement instanceof HTMLElement
     ) {
       truncated = collectMatchesFromTextNode({
         matchCase: options.matchCase,
@@ -152,6 +162,45 @@ export function scanDomTextMatches(
   }
 
   return { matches, truncated };
+}
+
+/**
+ * Keep the active match anchored to the same DOM text node and offset when a
+ * live DOM update inserts or removes matches around it.
+ */
+export function pickPreservedDomMatchIndex(
+  previousMatches: ReadonlyArray<DomFindMatch>,
+  previousActiveIndex: number,
+  nextMatches: ReadonlyArray<DomFindMatch>,
+): number {
+  if (nextMatches.length === 0) {
+    return -1;
+  }
+  const previousActive = previousMatches[previousActiveIndex];
+  if (!previousActive) {
+    return Math.min(Math.max(previousActiveIndex, 0), nextMatches.length - 1);
+  }
+  const exactIndex = nextMatches.findIndex(
+    (match) =>
+      match.node === previousActive.node &&
+      match.startOffset === previousActive.startOffset,
+  );
+  if (exactIndex >= 0) {
+    return exactIndex;
+  }
+  const sameNodeIndex = nextMatches.findIndex(
+    (match) => match.node === previousActive.node,
+  );
+  if (sameNodeIndex >= 0) {
+    return sameNodeIndex;
+  }
+  const sameElementIndex = nextMatches.findIndex(
+    (match) => match.element === previousActive.element,
+  );
+  if (sameElementIndex >= 0) {
+    return sameElementIndex;
+  }
+  return Math.min(Math.max(previousActiveIndex, 0), nextMatches.length - 1);
 }
 
 interface HighlightRegistryLike {
@@ -266,8 +315,9 @@ function stampMatchElement(
 
 /**
  * Paint DOM find matches without mutating React-managed DOM nodes: registers
- * exact `Range` highlights via `CSS.highlights` when supported, and stamps
- * element-level `data-dom-find-*` attributes as a universal fallback.
+ * exact `Range` highlights via `CSS.highlights` when supported, and always
+ * stamps element-level `data-dom-find-*` attributes as both the fallback
+ * highlight hook and the scroll-margin / test target.
  */
 export function applyDomFindHighlights(params: {
   readonly activeIndex: number;

@@ -1,6 +1,8 @@
 import { afterEach, expect, test } from "bun:test";
 import { WindowMenuProvider, WindowToolBar } from "@tearleads/windowing";
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
+import type { ContextType } from "react";
+import { DocumentContext } from "../../stores/documents/DocumentsProvider";
 import { CreditCardFields } from "../credit-card/CreditCard";
 import { EnvFileVariableReadValue } from "../env-file/EnvFileVariableReadValue";
 import { PasscodeSecretReadRow } from "../passcode/PasscodeValues";
@@ -251,5 +253,101 @@ test("findEnabled={false} disables StructuredDocument find shortcut and toolbar 
   if (root) {
     fireEvent.keyDown(root, { key: "f", metaKey: true });
   }
+  expect(view.queryByLabelText("Find text")).toBeNull();
+});
+
+test("preserves the active match when a DOM update reveals a match above it", async () => {
+  const view = render(
+    <StructuredDocument
+      fields={
+        <div>
+          <dl>
+            <PasscodeSecretReadRow
+              label="Password"
+              revealLabel="password"
+              value="alpha-secret"
+            />
+          </dl>
+          <p data-testid="lower-match">alpha-visible</p>
+        </div>
+      }
+    />,
+  );
+
+  const root = view.container.querySelector<HTMLElement>(
+    ".structured-document",
+  );
+  expect(root).not.toBeNull();
+  if (!root) {
+    return;
+  }
+
+  fireEvent.keyDown(root, { key: "f", metaKey: true });
+  const input = view.getByLabelText("Find text") as HTMLInputElement;
+  fireEvent.change(input, { target: { value: "alpha" } });
+  expect(view.getByText("1 of 1")).toBeTruthy();
+  const lowerMatch = view.getByTestId("lower-match");
+  expect(lowerMatch.getAttribute("data-dom-find-active")).toBe("true");
+
+  // Revealing the secret above inserts match 0; the active match stays on the
+  // lower paragraph (now match 2 of 2) instead of jumping upward.
+  fireEvent.click(view.getByRole("button", { name: "Show password" }));
+  await waitFor(() => {
+    expect(view.getByText("2 of 2")).toBeTruthy();
+  });
+  expect(lowerMatch.getAttribute("data-dom-find-active")).toBe("true");
+});
+
+test("closes Find when switching documents or disabling findEnabled", () => {
+  type ActiveDocumentStore = NonNullable<ContextType<typeof DocumentContext>>;
+  const firstDoc = {} as ActiveDocumentStore;
+  const secondDoc = {} as ActiveDocumentStore;
+  const fields = (
+    <StructuredDocumentReadFields
+      fields={[{ label: "Name", value: "alpha" }]}
+    />
+  );
+
+  const view = render(
+    <DocumentContext.Provider value={firstDoc}>
+      <StructuredDocument fields={fields} findEnabled />
+    </DocumentContext.Provider>,
+  );
+
+  const root = view.container.querySelector<HTMLElement>(
+    ".structured-document",
+  );
+  expect(root).not.toBeNull();
+  if (!root) {
+    return;
+  }
+
+  fireEvent.keyDown(root, { key: "f", metaKey: true });
+  expect(view.getByLabelText("Find text")).toBeTruthy();
+
+  // Switching active DocumentContext closes Find immediately.
+  view.rerender(
+    <DocumentContext.Provider value={secondDoc}>
+      <StructuredDocument fields={fields} findEnabled />
+    </DocumentContext.Provider>,
+  );
+  expect(view.queryByLabelText("Find text")).toBeNull();
+
+  // Reopen, then disable findEnabled and re-enable it: Find stays closed.
+  fireEvent.keyDown(root, { key: "f", metaKey: true });
+  expect(view.getByLabelText("Find text")).toBeTruthy();
+
+  view.rerender(
+    <DocumentContext.Provider value={secondDoc}>
+      <StructuredDocument fields={fields} findEnabled={false} />
+    </DocumentContext.Provider>,
+  );
+  expect(view.queryByLabelText("Find text")).toBeNull();
+
+  view.rerender(
+    <DocumentContext.Provider value={secondDoc}>
+      <StructuredDocument fields={fields} findEnabled />
+    </DocumentContext.Provider>,
+  );
   expect(view.queryByLabelText("Find text")).toBeNull();
 });
