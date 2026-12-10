@@ -105,8 +105,9 @@ function isDatabaseOwnerChangedError(error: unknown): boolean {
 
 // An unbound client that dispatched init right as an unloading tab released
 // the cross-tab owner lock gets rejected once this tab takes ownership. The
-// client remains unbound on the new local owner, so a bounded retry heals
-// the reload handoff without surfacing a boot error.
+// client remains unbound on the new local owner, so a bounded immediate retry
+// (no backoff needed: the error only fires after the new local owner already
+// holds the lock) heals the reload handoff without surfacing a boot error.
 async function initializeSQLiteClientWithOwnerRetry(
   runtime: SQLiteRuntime,
   params: {

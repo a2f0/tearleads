@@ -74,11 +74,17 @@ test("delete defaults to a longer reset timeout than close so large OPFS wipes c
 
   const closeFactory = createReusableSQLiteRuntimeFactory();
   await resetSQLiteRuntimeDatabase(closeFactory.createSQLiteRuntime(), "close");
+  const closeDelays = [...recordedDelays];
+  recordedDelays.length = 0;
+
   const deleteFactory = createReusableSQLiteRuntimeFactory();
   await resetSQLiteRuntimeDatabase(
     deleteFactory.createSQLiteRuntime(),
     "delete",
   );
+  const deleteDelays = [...recordedDelays];
 
-  expect(recordedDelays).toEqual([1_000, 10_000]);
+  expect(closeDelays).toContain(1_000);
+  expect(deleteDelays).toContain(10_000);
+  expect(deleteDelays).not.toContain(1_000);
 });

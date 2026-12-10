@@ -77,9 +77,13 @@ export interface LocalKeyringManifest {
 export interface LocalKeyringManifestStore {
   close?(): void;
   /**
-   * Atomically persists `manifest` only if no manifest exists for `manifest.scope`.
+   * Persists `manifest` only if no manifest exists for `manifest.scope`.
    * Returns `{ created: true, manifest }` when inserted, or `{ created: false, manifest }`
    * carrying the already-stored manifest when another concurrent caller won the race.
+   * Atomic across tabs on IndexedDB (`IDBObjectStore.add`), and same-thread
+   * check-then-write on the `localStorage` fallback (only used where IndexedDB is
+   * unavailable) and memory stores. Optional for backward compatibility with
+   * external custom stores; callers fall back to `saveManifest` when omitted.
    */
   createManifestIfAbsent?(manifest: LocalKeyringManifest): Promise<{
     readonly created: boolean;

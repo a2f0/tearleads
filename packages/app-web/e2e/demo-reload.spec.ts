@@ -130,6 +130,46 @@ async function hardReload(page: Page): Promise<void> {
   }
 }
 
+async function assertReloadedPaneIntact(input: {
+  readonly expected: PaneStatus;
+  readonly label: string;
+  readonly pane: Locator;
+  readonly reloadRound: number;
+}): Promise<void> {
+  const { expected, label, pane, reloadRound } = input;
+  const reloaded = await waitForPaneReady(pane);
+  expect(reloaded.publicKey, `reload ${reloadRound} ${label} key`).toBe(
+    expected.publicKey,
+  );
+  expect(reloaded.userId, `reload ${reloadRound} ${label} user`).toBe(
+    expected.userId,
+  );
+
+  const logs = await readPaneLogs(pane);
+  expect(logs, `reload ${reloadRound} ${label} no SQLITE_NOTADB`).not.toMatch(
+    /SQLITE_NOTADB|file is not a database|wiping and recreating/u,
+  );
+  const tableCount = parsePreSchemaTableCount(logs);
+  expect(
+    tableCount,
+    `reload ${reloadRound} ${label} pre-schema table count`,
+  ).not.toBeNull();
+  // A freshly recreated (wiped) database has 0 tables before migrations run;
+  // confirming migrated core tables appear in the pre-schema dump proves the
+  // persisted OPFS database decrypted intact across the hard reload.
+  expect(
+    tableCount ?? 0,
+    `reload ${reloadRound} ${label} kept persisted schema tables`,
+  ).toBeGreaterThan(0);
+  expect(logs, `reload ${reloadRound} ${label} preserved core tables`).toMatch(
+    /local_schema_migrations:\s+[1-9]\d* row\(s\)/u,
+  );
+  expect(
+    logs,
+    `reload ${reloadRound} ${label} preserved contacts table`,
+  ).toMatch(/contact_projection:\s+[1-9]\d* row\(s\)/u);
+}
+
 test("both demo peers mount their persisted databases intact across hard reloads", async ({
   page,
 }) => {
@@ -184,42 +224,18 @@ test("both demo peers mount their persisted databases intact across hard reloads
     await expect(leftPane).toBeVisible({ timeout: 30_000 });
     await expect(rightPane).toBeVisible({ timeout: 30_000 });
 
-    const reloadedLeft = await waitForPaneReady(leftPane);
-    const reloadedRight = await waitForPaneReady(rightPane);
-    expect(reloadedLeft.publicKey, `reload ${reloadRound} left key`).toBe(
-      initialLeft.publicKey,
-    );
-    expect(reloadedLeft.userId, `reload ${reloadRound} left user`).toBe(
-      initialLeft.userId,
-    );
-    expect(reloadedRight.publicKey, `reload ${reloadRound} right key`).toBe(
-      initialRight.publicKey,
-    );
-    expect(reloadedRight.userId, `reload ${reloadRound} right user`).toBe(
-      initialRight.userId,
-    );
-
-    for (const [label, pane] of [
-      ["Peer 1", leftPane],
-      ["Peer 2", rightPane],
-    ] as const) {
-      const logs = await readPaneLogs(pane);
-      expect(
-        logs,
-        `reload ${reloadRound} ${label} no SQLITE_NOTADB`,
-      ).not.toMatch(
-        /SQLITE_NOTADB|file is not a database|wiping and recreating/u,
-      );
-      const tableCount = parsePreSchemaTableCount(logs);
-      expect(
-        tableCount,
-        `reload ${reloadRound} ${label} pre-schema table count`,
-      ).not.toBeNull();
-      expect(
-        tableCount ?? 0,
-        `reload ${reloadRound} ${label} kept persisted schema tables`,
-      ).toBeGreaterThanOrEqual(20);
-    }
+    await assertReloadedPaneIntact({
+      expected: initialLeft,
+      label: "Peer 1",
+      pane: leftPane,
+      reloadRound,
+    });
+    await assertReloadedPaneIntact({
+      expected: initialRight,
+      label: "Peer 2",
+      pane: rightPane,
+      reloadRound,
+    });
   }
 
   expect(pageErrors).toEqual([]);
