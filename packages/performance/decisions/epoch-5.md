@@ -93,19 +93,41 @@ client-principal-and-keying, `DA` api-access-and-projections.
   exact-head re-reads `11 -> 8`. The cold pull's sign-in does not move: a
   new install adding itself has no checkpoint (see `E5-P3`).
 
-### `E5-P3` — The device-chain reads still left (`planned`)
+### `E5-P3` — New installs and restarts read less of a device chain (`shipped`)
 
-- **Context**: a new install adding itself reads its chain and then its key
-  envelopes in series before its `PUT /auth/device-state` (the cold pull's
-  sign-in is `5` requests); the resolver persists only a head checkpoint, so
-  each process reads a peer's or its own chain in full the first time it
-  needs it (`118` first and `25` repeat peer reads, `3.1 MB`, and `58`
-  own-chain reads in the scenarios; a chain grows about `13 KB` per
+- **Checkpoint**: `005-device-chain-progress`.
+- **Context**: a new install adding itself read its chain and then its key
+  envelopes in series before its `PUT /auth/device-state`; the resolver
+  persisted only a head checkpoint, so each process read a peer's or its own
+  chain in full the first time it needed it (a chain grows about `13 KB` per
   enrollment).
-- **Plan**: issue the two reads of a new install concurrently, and persist
-  the verified chain progress beside the checkpoint so a later session reads
-  only the suffix. The progress must be bound to the checkpoint it extends
-  and dropped for a full read whenever it fails to load or match.
+- **Decision**:
+  - An install that is not enrolled, and expects a chain, issues the chain
+    read and the keys read together. The early keys answer is judged only
+    after the chain is verified, and a head that differs between the two
+    answers retries as before. An enrolled install whose head moved still
+    reads in series: it may turn out removed, and then reads no keys.
+  - The verified chain is stored beside its checkpoint
+    (`user_device_chain_checkpoints.verified_progress`, local schema step
+    `27`, mirrored in the Rust engine), written in the checkpoint's own
+    statement and only for a chain verified to that head. On a cache miss the
+    resolver restores it and asks the server from the held version, so
+    first-read freshness is unchanged.
+  - A stored chain is used only if it has the exact shape for the row's user
+    and root fingerprints at the checkpoint's version, its head's recomputed
+    hash equals the checkpoint's state hash, its active devices and key epoch
+    are the ones that head names, and every public key hashes to its recorded
+    fingerprint. Anything else, or a stored chain that refuses links while
+    being extended, falls back to a read from genesis whose verdict stands.
+  - Backups do not carry it: the table is device-local and a stored chain is
+    usable only beside its checkpoint, which backups do not carry either.
+- **Left out**: routing the three remaining own-chain readers through the
+  resolver. They keep their own page loops and error models, the pairing
+  reader has no database row to start from, and the files involved are at
+  the source-shape limit.
+- **Measured**: cold pull serial requests `18 -> 17`. A second session over
+  the same database reads an unchanged chain as one small page where it read
+  every link.
 
 ### `E5-D1` — Set-load writer-projection and pull reads (`shipped`)
 
