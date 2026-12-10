@@ -23,7 +23,7 @@ import {
   waitForDualPaneProvisioning,
 } from "./dualPaneCore";
 
-function CapturePeerRuntime({
+export function CapturePeerRuntime({
   runtimes,
 }: {
   runtimes: Partial<Record<"left" | "right", Tearleads>>;
@@ -56,14 +56,16 @@ export async function renderSeededDemo(): Promise<{
   const rightUserId = getPaneUserId(rightPane);
   // Both panes recover paged policies before writing their peer memberships
   // (PUT .../policy-commit) and binding each peer's roster profile document
-  // (PUT /organizations/:personalOrgId/roster/:peerUserId). Wait for both
-  // phases on both panes before draining follow-up sync so DemoPeerRosterSeeder
-  // has settled and cannot fire mid-test on a retry timer.
+  // (PUT /organizations/:personalOrgId/roster/:peerUserId), after which Peer 1
+  // shares its personal root read-only with Peer 2 (POST /containers/:root/share).
+  // Wait for every bootstrap write to land before draining follow-up sync so
+  // DemoPeerBootstrap cannot fire mid-test on a retry timer.
   await waitForCondition(
     () => {
       const leftOrgId = runtimes.left?.session.defaultOrganizationId;
       const rightOrgId = runtimes.right?.session.defaultOrganizationId;
-      if (!leftOrgId || !rightOrgId) {
+      const leftRootId = runtimes.left?.session.containerId;
+      if (!leftOrgId || !rightOrgId || !leftRootId) {
         return false;
       }
       const requests = listProxiedApiRequests().slice(startIndex);
@@ -80,15 +82,24 @@ export async function renderSeededDemo(): Promise<{
           )
           .map((request) => new URL(request.url).pathname),
       );
+      const rootShared = requests.some(
+        (request) =>
+          request.method === "POST" &&
+          request.status === 200 &&
+          new URL(request.url).pathname === `/containers/${leftRootId}/share`,
+      );
       return (
         commits >= 2 &&
         peerRosterPaths.has(
           `/organizations/${leftOrgId}/roster/${rightUserId}`,
         ) &&
-        peerRosterPaths.has(`/organizations/${rightOrgId}/roster/${leftUserId}`)
+        peerRosterPaths.has(
+          `/organizations/${rightOrgId}/roster/${leftUserId}`,
+        ) &&
+        rootShared
       );
     },
-    "Demo peer roster seeding did not finish.",
+    "Demo peer bootstrap (roster and Peer 1 root share) did not finish.",
     30_000,
   );
   // Both seeded rosters trigger document and policy recovery in both panes.

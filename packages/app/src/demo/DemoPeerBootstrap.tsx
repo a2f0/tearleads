@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useCryptoSession } from "../providers/crypto/CryptoSessionProvider";
 import { useLog } from "../providers/logging/LogProvider";
 import { useTearleadsRuntime } from "../providers/sdk/TearleadsProvider";
@@ -11,6 +11,10 @@ import {
   OrgManagerProvider,
   useOrgManagerActions,
 } from "../stores/org-manager/OrgManagerProvider";
+import {
+  DemoPeerRootShareSeeder,
+  type DemoPeerSettledScope,
+} from "./DemoPeerRootShareSeeder";
 import {
   attemptPeerRosterSeed,
   shouldAttemptRosterSeed,
@@ -149,33 +153,36 @@ function canSeedPersonalOrgRoster(
 // superseded effect run so only the latest retry loop stays live.
 function DemoPeerRosterSeeder({
   enabled,
+  onSettled,
   peerUserId,
 }: {
   readonly enabled: boolean;
+  readonly onSettled: (scope: DemoPeerSettledScope) => void;
   readonly peerUserId: string | null;
 }): null {
   const side = usePaneSide();
   const runtime = useTearleadsRuntime();
   const orgManagerActions = useOrgManagerActions();
   const { log, logError } = useLog();
-  // Holds the peer id whose roster seed has settled, so a changed peer (a
-  // re-registered or switched identity) is treated as unsettled and re-seeded
-  // rather than skipped.
-  const settledPeerRef = useRef<string | null>(null);
+  // Holds the (org, peer) scope whose roster seed has settled, so a changed
+  // peer or personal org is treated as unsettled and re-seeded rather than
+  // skipped.
+  const settledScopeRef = useRef<string | null>(null);
   const peerNickname = peerPaneLabel(side);
 
   const canSeedRoster = canSeedPersonalOrgRoster(runtime, peerUserId);
+  const organizationId = runtime.auth.organizationId;
 
   useEffect(() => {
-    if (
-      !enabled ||
-      settledPeerRef.current === peerUserId ||
-      !canSeedRoster ||
-      !peerUserId
-    ) {
+    if (!enabled || !canSeedRoster || !peerUserId || !organizationId) {
       return;
     }
+    const targetOrganizationId = organizationId;
     const targetPeerUserId = peerUserId;
+    const targetScopeKey = `${targetOrganizationId}:${targetPeerUserId}`;
+    if (settledScopeRef.current === targetScopeKey) {
+      return;
+    }
 
     let active = true;
     let retryTimer: ReturnType<typeof setTimeout> | undefined;
@@ -202,7 +209,7 @@ function DemoPeerRosterSeeder({
       }
     };
     async function attempt(): Promise<void> {
-      if (!active || settledPeerRef.current === targetPeerUserId) {
+      if (!active || settledScopeRef.current === targetScopeKey) {
         return;
       }
 
@@ -217,7 +224,11 @@ function DemoPeerRosterSeeder({
         return;
       }
       if (outcome === "settled") {
-        settledPeerRef.current = targetPeerUserId;
+        settledScopeRef.current = targetScopeKey;
+        onSettled({
+          organizationId: targetOrganizationId,
+          peerUserId: targetPeerUserId,
+        });
         return;
       }
       // Another tab's transaction is not this seed's failure (#3360).
@@ -236,6 +247,8 @@ function DemoPeerRosterSeeder({
     enabled,
     log,
     logError,
+    onSettled,
+    organizationId,
     orgManagerActions,
     peerNickname,
     peerUserId,
@@ -248,8 +261,9 @@ function DemoPeerRosterSeeder({
  * Demo-only friendly peer bootstrap. Mounted (gated on the
  * {@link AppHostFeatureFlags.seedPeerIdentities} host flag) inside each pane's
  * runtime so it can auto-import the opposite pane's peer contact, name the self
- * contact after the pane's peer label, and add the peer to the pane's own
- * organization roster with a friendly nickname. Each seeder provides its own
+ * contact after the pane's peer label, add the peer to the pane's own
+ * organization roster with a friendly nickname, and grant Peer 2 read-only
+ * access to Peer 1's personal root container. Each seeder provides its own
  * store context (ContactsProvider / OrgManagerProvider) so the seeding runs
  * whether or not the user ever opens the corresponding mini-app.
  */
@@ -260,14 +274,25 @@ export function DemoPeerBootstrap({
 }) {
   // The peer is admitted only through its verified identity link.
   const peerUserId = useVerifiedPeerUserId(enabled);
+  const [rosterSettledScope, setRosterSettledScope] =
+    useState<DemoPeerSettledScope | null>(null);
   return (
     <>
       <ContactsProvider>
         <DemoPeerContactSeeder enabled={enabled} peerUserId={peerUserId} />
       </ContactsProvider>
       <OrgManagerProvider>
-        <DemoPeerRosterSeeder enabled={enabled} peerUserId={peerUserId} />
+        <DemoPeerRosterSeeder
+          enabled={enabled}
+          onSettled={setRosterSettledScope}
+          peerUserId={peerUserId}
+        />
       </OrgManagerProvider>
+      <DemoPeerRootShareSeeder
+        enabled={enabled}
+        peerUserId={peerUserId}
+        rosterSettledScope={rosterSettledScope}
+      />
     </>
   );
 }

@@ -50,10 +50,11 @@ export interface AppHostFeatureFlags {
    * Seed friendly peer identities on boot: auto-import the opposite pane's peer
    * as a contact (nicknamed by its peer label), name the self "You" contact and
    * the bootstrapped personal org after the pane's peer label ("Peer 1"/"Peer
-   * 2" / "Peer 1's Org"). Demo-only sugar so the two-pane demo reads as two
-   * named people rather than raw key fingerprints; the regular app leaves this
-   * off and keeps the neutral "Personal Org" / "You" defaults and the manual
-   * contact-import flow.
+   * 2" / "Peer 1's Org"), add each peer to the opposite personal org's roster,
+   * and grant Peer 2 read-only access to Peer 1's personal root container.
+   * Demo-only sugar so the two-pane demo reads as two named people with live
+   * sharing out of the box; the regular app leaves this off and keeps the
+   * neutral "Personal Org" / "You" defaults and the manual contact-import flow.
    */
   readonly seedPeerIdentities: boolean;
 }
