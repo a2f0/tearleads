@@ -67,8 +67,10 @@ export async function verifyMacosDmg(
       "Resources/app/bun/index.js",
       "Resources/app/pkg/native/libtearleads_native.dylib",
       "Resources/app/views/mainview/index.html",
+      "Resources/app/views/mainview/engine-worker.js",
       "Resources/app/views/mainview/worker.js",
       "Resources/app/views/mainview/sqlite3.wasm",
+      "Resources/app/views/mainview/tearleads_engine_wasm.wasm",
     ])
       assert.deepEqual(
         readFileSync(join(app, "Contents", file)),

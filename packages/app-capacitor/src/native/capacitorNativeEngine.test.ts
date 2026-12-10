@@ -101,10 +101,19 @@ function createFakeEnginePlugin() {
       }
       blobs.set(upload.key, combined);
     },
+    async engineRpc({ method }) {
+      return {
+        responseJson:
+          method === "ping"
+            ? JSON.stringify({ message: "pong", ok: true })
+            : JSON.stringify({ ok: true }),
+      };
+    },
     async getCapabilities() {
       return {
         hasNativeData: blobs.size > 0,
         nativeBlobs: true,
+        nativeEngine: true,
         nativeSqlite: true,
       };
     },
@@ -139,6 +148,7 @@ test("resolveCapacitorNativeEngineCapabilities validates capability flags", asyn
   expect(await resolveCapacitorNativeEngineCapabilities(plugin)).toEqual({
     hasNativeData: false,
     nativeBlobs: true,
+    nativeEngine: true,
     nativeSqlite: true,
   });
 

@@ -257,11 +257,17 @@ async function createDevServerConfig() {
   // per-request file open, this makes a missing or misresolved file fail fast
   // at startup rather than hanging every request for it (a streaming Bun.file
   // of a nonexistent path never completes).
+  const engineWorkerScript = await Bun.file(
+    getSqliteAssetPath("engine-worker.js"),
+  ).arrayBuffer();
   const workerScript = await Bun.file(
     getSqliteAssetPath("worker.js"),
   ).arrayBuffer();
   const sqliteWasm = await Bun.file(
     getSqliteAssetPath("sqlite3.wasm"),
+  ).arrayBuffer();
+  const engineWasm = await Bun.file(
+    getSqliteAssetPath("tearleads_engine_wasm.wasm"),
   ).arrayBuffer();
   const pdfPackageDir = process.env[packageDirEnvName];
   const pdfWorker = await Bun.file(
@@ -284,6 +290,29 @@ async function createDevServerConfig() {
     throw new Error("Missing built index.html response");
   }
 
+  const staticDevAssets = new Map<
+    string,
+    { readonly bytes: ArrayBuffer; readonly contentType: string }
+  >([
+    [
+      "/engine-worker.js",
+      { bytes: engineWorkerScript, contentType: "application/javascript" },
+    ],
+    [
+      "/worker.js",
+      { bytes: workerScript, contentType: "application/javascript" },
+    ],
+    [
+      `${pdfAssetPrefix}pdf.worker.js`,
+      { bytes: pdfWorker, contentType: "application/javascript" },
+    ],
+    ["/sqlite3.wasm", { bytes: sqliteWasm, contentType: "application/wasm" }],
+    [
+      "/tearleads_engine_wasm.wasm",
+      { bytes: engineWasm, contentType: "application/wasm" },
+    ],
+  ]);
+
   return {
     async fetch(req: Request) {
       if (!verifyLocalAppHostHeader(req, allowedBridgeHost)) {
@@ -296,16 +325,10 @@ async function createDevServerConfig() {
       }
 
       const { pathname } = new URL(req.url);
-
-      if (pathname === "/worker.js") {
-        return new Response(workerScript, {
-          headers: { "Content-Type": "application/javascript" },
-        });
-      }
-
-      if (pathname === `${pdfAssetPrefix}pdf.worker.js`) {
-        return new Response(pdfWorker, {
-          headers: { "Content-Type": "application/javascript" },
+      const staticAsset = staticDevAssets.get(pathname);
+      if (staticAsset) {
+        return new Response(staticAsset.bytes, {
+          headers: { "Content-Type": staticAsset.contentType },
         });
       }
 
@@ -313,12 +336,6 @@ async function createDevServerConfig() {
       if (pdfAsset) {
         const [, directory, name] = pdfAsset;
         return servePdfAsset(pdfPackageDir, `${directory}/${name}`);
-      }
-
-      if (pathname === "/sqlite3.wasm") {
-        return new Response(sqliteWasm, {
-          headers: { "Content-Type": "application/wasm" },
-        });
       }
 
       const webOutput = webOutputs.get(pathname) ?? indexOutput;

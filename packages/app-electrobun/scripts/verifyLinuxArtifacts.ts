@@ -70,8 +70,12 @@ export async function verifyLinuxArtifacts(
     const resources = join(temporary, app, "Resources");
     const view = join(resources, "app/views/mainview");
     await access(join(view, "index.html"));
+    await access(join(view, "engine-worker.js"));
     await access(join(view, "worker.js"));
     assert.ok(Bun.file(join(view, "sqlite3.wasm")).size > 1_000_000);
+    assert.ok(
+      Bun.file(join(view, "tearleads_engine_wasm.wasm")).size > 1_000_000,
+    );
     const chunks = (await readdir(view)).filter((name) => name.endsWith(".js"));
     const scripts = (
       await Promise.all(chunks.map((name) => Bun.file(join(view, name)).text()))

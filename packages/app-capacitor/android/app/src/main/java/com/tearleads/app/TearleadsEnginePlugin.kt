@@ -25,14 +25,17 @@ class TearleadsEnginePlugin : Plugin() {
 
     private lateinit var rootDir: File
     private lateinit var blobsDir: File
+    private lateinit var engineDir: File
     private lateinit var sqliteDir: File
     private var initializedOnIo = false
     private lateinit var blobStore: TearleadsNativeBlobStore
+    private var engineManager: TearleadsNativeEngineManager? = null
     private var sqliteManager: TearleadsNativeSqliteManager? = null
 
     override fun load() {
         rootDir = File(context.noBackupFilesDir, "tearleads")
         blobsDir = File(rootDir, "blobs")
+        engineDir = File(rootDir, "engine")
         sqliteDir = File(rootDir, "sqlite")
     }
 
@@ -43,7 +46,30 @@ class TearleadsEnginePlugin : Plugin() {
             TearleadsNativeSqliteManager(
                 sqliteDir = sqliteDir,
                 backend = TearleadsNativeSqliteBridge,
-                onWipeBlobs = { blobStore.wipeAll() },
+                hasSiblingOpenPersistent = { engineManager?.hasOpenPersistentConnection() == true },
+                onWipeBlobs = {
+                    engineManager?.wipeOwnStorage()
+                        ?: tearleadsDeleteDirectoryRecursively(engineDir)
+                    blobStore.wipeAll()
+                },
+            )
+        } else {
+            null
+        }
+        engineManager = if (TearleadsNativeEngineBridge.isAvailable) {
+            TearleadsNativeEngineManager(
+                engineDir = engineDir,
+                backend = TearleadsNativeEngineBridge,
+                hasSiblingOpenPersistent = { sqliteManager?.hasOpenPersistentConnection() == true },
+                onWipeSiblingStorage = {
+                    val sqlite = sqliteManager
+                    if (sqlite != null) {
+                        sqlite.wipeOwnStorage()
+                    } else {
+                        tearleadsDeleteDirectoryRecursively(sqliteDir)
+                    }
+                    blobStore.wipeAll()
+                },
             )
         } else {
             null
@@ -55,6 +81,7 @@ class TearleadsEnginePlugin : Plugin() {
         try {
             executor.execute {
                 if (initializedOnIo) {
+                    engineManager?.closeAll()
                     sqliteManager?.closeAll()
                     blobStore.closeAll()
                 }
@@ -69,11 +96,14 @@ class TearleadsEnginePlugin : Plugin() {
     fun getCapabilities(call: PluginCall) {
         runOnIo(call) {
             val hasNativeData =
-                tearleadsDirectoryHasFiles(sqliteDir) || tearleadsDirectoryHasFiles(blobsDir)
+                tearleadsDirectoryHasFiles(engineDir) ||
+                    tearleadsDirectoryHasFiles(sqliteDir) ||
+                    tearleadsDirectoryHasFiles(blobsDir)
             call.resolve(
                 JSObject()
                     .put("hasNativeData", hasNativeData)
                     .put("nativeBlobs", true)
+                    .put("nativeEngine", engineManager != null)
                     .put("nativeSqlite", sqliteManager != null),
             )
         }
@@ -219,6 +249,29 @@ class TearleadsEnginePlugin : Plugin() {
     }
 
     @PluginMethod
+    fun engineRpc(call: PluginCall) {
+        val connectionId = call.getString("connectionId")
+        val method = call.getString("method")
+        if (connectionId == null || method == null) {
+            call.reject("connectionId and method are required.", "INVALID_ARGUMENT")
+            return
+        }
+        val paramsJson = call.getString("paramsJson")
+        runOnIo(call) {
+            val manager = engineManager
+            if (manager == null) {
+                call.reject(
+                    "Native Rust engine library is not bundled in this Android build.",
+                    "NATIVE_ENGINE_UNAVAILABLE",
+                )
+                return@runOnIo
+            }
+            val responseJson = manager.handleRequest(connectionId, method, paramsJson)
+            call.resolve(JSObject().put("responseJson", responseJson))
+        }
+    }
+
+    @PluginMethod
     fun sqliteRpc(call: PluginCall) {
         val connectionId = call.getString("connectionId")
         val method = call.getString("method")
@@ -244,6 +297,8 @@ class TearleadsEnginePlugin : Plugin() {
     @PluginMethod
     fun storageWipe(call: PluginCall) {
         runOnIo(call) {
+            engineManager?.wipeOwnStorage()
+                ?: tearleadsDeleteDirectoryRecursively(engineDir)
             val manager = sqliteManager
             if (manager != null) {
                 manager.wipeAllStorage()

@@ -9,6 +9,7 @@ import { BillingProvider } from "./billing/BillingProvider";
 import { CryptoSessionProvider } from "./crypto/CryptoSessionProvider";
 import { DatabaseProvider } from "./db/DatabaseProvider";
 import { DirectCheckoutProvider } from "./direct-checkout/DirectCheckoutProvider";
+import { EngineProvider } from "./engine/EngineProvider";
 import { FileSaverProvider } from "./file-saver/FileSaverProvider";
 import { FileViewerProvider } from "./file-viewer/FileViewerProvider";
 import { AppHostConfigProvider } from "./host/AppHostConfigProvider";
@@ -50,45 +51,47 @@ export function AppRuntimeProvider({
                   <SyncModeProvider>
                     <TearleadsProvider>
                       <DatabaseProvider>
-                        <IdentityProvider>
-                          <DiagnosticsIdentityReset />
-                          <CryptoSessionProvider>
-                            <UserSystemContainersProvider>
-                              <DeviceFirstProvider>
-                                <FavoritesProvider>
-                                  <SystemBootstrapProvider
-                                    enabled={autoProvisionEnabled}
-                                  >
-                                    <IdentityAutopilot
+                        <EngineProvider>
+                          <IdentityProvider>
+                            <DiagnosticsIdentityReset />
+                            <CryptoSessionProvider>
+                              <UserSystemContainersProvider>
+                                <DeviceFirstProvider>
+                                  <FavoritesProvider>
+                                    <SystemBootstrapProvider
                                       enabled={autoProvisionEnabled}
                                     >
-                                      {hostConfig.profile.features
-                                        .seedPeerIdentities && (
-                                        <DemoPeerBootstrap
-                                          enabled={autoProvisionEnabled}
-                                        />
-                                      )}
-                                      <BillingProvider>
-                                        <IdentityLinkResolverProvider>
-                                          {hostConfig.profile.features
-                                            .panePeerUserIds ? (
-                                            <DemoSeedRunnerProvider>
-                                              {children}
-                                            </DemoSeedRunnerProvider>
-                                          ) : (
-                                            <SeedRunnerProvider>
-                                              {children}
-                                            </SeedRunnerProvider>
-                                          )}
-                                        </IdentityLinkResolverProvider>
-                                      </BillingProvider>
-                                    </IdentityAutopilot>
-                                  </SystemBootstrapProvider>
-                                </FavoritesProvider>
-                              </DeviceFirstProvider>
-                            </UserSystemContainersProvider>
-                          </CryptoSessionProvider>
-                        </IdentityProvider>
+                                      <IdentityAutopilot
+                                        enabled={autoProvisionEnabled}
+                                      >
+                                        {hostConfig.profile.features
+                                          .seedPeerIdentities && (
+                                          <DemoPeerBootstrap
+                                            enabled={autoProvisionEnabled}
+                                          />
+                                        )}
+                                        <BillingProvider>
+                                          <IdentityLinkResolverProvider>
+                                            {hostConfig.profile.features
+                                              .panePeerUserIds ? (
+                                              <DemoSeedRunnerProvider>
+                                                {children}
+                                              </DemoSeedRunnerProvider>
+                                            ) : (
+                                              <SeedRunnerProvider>
+                                                {children}
+                                              </SeedRunnerProvider>
+                                            )}
+                                          </IdentityLinkResolverProvider>
+                                        </BillingProvider>
+                                      </IdentityAutopilot>
+                                    </SystemBootstrapProvider>
+                                  </FavoritesProvider>
+                                </DeviceFirstProvider>
+                              </UserSystemContainersProvider>
+                            </CryptoSessionProvider>
+                          </IdentityProvider>
+                        </EngineProvider>
                       </DatabaseProvider>
                     </TearleadsProvider>
                   </SyncModeProvider>

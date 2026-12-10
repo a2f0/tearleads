@@ -9,9 +9,14 @@ import { isNativeLibraryAvailable } from "@tearleads/core/native";
 import { NativeBlobManager } from "./nativeBlobManager";
 import { createNativeBridgeToken } from "./nativeBridgeAuth";
 import { createNativeBridgeHandler } from "./nativeBridgeHandler";
-import { ELECTROBUN_NATIVE_SQLITE_PATH } from "./nativeBridgeProtocol";
+import {
+  ELECTROBUN_NATIVE_ENGINE_PATH,
+  ELECTROBUN_NATIVE_SQLITE_PATH,
+} from "./nativeBridgeProtocol";
+import { NativeEngineManager } from "./nativeEngineManager";
 import { NativeSqliteManager } from "./nativeSqliteManager";
 import { createElectrobunNativeBlobStore } from "./renderer/electrobunNativeBlobStore";
+import { createElectrobunNativeEngineClient } from "./renderer/electrobunNativeEngineClient";
 import { createElectrobunNativeSQLiteRuntime } from "./renderer/electrobunNativeSqliteRuntime";
 import { createElectrobunNativeBridgeClient } from "./renderer/nativeBridgeClient";
 
@@ -21,6 +26,7 @@ const DECODER = new TextDecoder();
 
 describe.if(hasNativeLibrary)("Electrobun native bridge end-to-end", () => {
   let rootDir = "";
+  let engineManager: NativeEngineManager;
   let sqliteManager: NativeSqliteManager;
   let blobManager: NativeBlobManager;
   let handler: (req: Request) => Promise<Response | null>;
@@ -30,6 +36,9 @@ describe.if(hasNativeLibrary)("Electrobun native bridge end-to-end", () => {
     rootDir = await mkdtemp(join(tmpdir(), "tearleads-electrobun-e2e-"));
     const token = createNativeBridgeToken();
     blobManager = new NativeBlobManager(join(rootDir, "native-blobs"));
+    engineManager = new NativeEngineManager({
+      engineDir: join(rootDir, "native-engine"),
+    });
     sqliteManager = new NativeSqliteManager({
       onWipeBlobs: () => blobManager.wipeAll(),
       sqliteDir: join(rootDir, "native-sqlite"),
@@ -41,6 +50,7 @@ describe.if(hasNativeLibrary)("Electrobun native bridge end-to-end", () => {
         token,
       },
       blobManager,
+      engineManager,
       sqliteManager,
     });
 
@@ -65,6 +75,7 @@ describe.if(hasNativeLibrary)("Electrobun native bridge end-to-end", () => {
   });
 
   afterEach(async () => {
+    engineManager.closeAll();
     sqliteManager.closeAll();
     await blobManager.closeAll();
     await rm(rootDir, { force: true, recursive: true });
@@ -160,17 +171,75 @@ describe.if(hasNativeLibrary)("Electrobun native bridge end-to-end", () => {
     runtime.destroy();
   });
 
-  test("rejects unauthenticated requests at the bridge handler", async () => {
-    const response = await handler(
-      new Request(`http://127.0.0.1:3002${ELECTROBUN_NATIVE_SQLITE_PATH}`, {
-        body: JSON.stringify({ connectionId: "evil", method: "ping" }),
-        headers: {
-          host: "127.0.0.1:3002",
-          origin: "http://127.0.0.1:3002",
+  test("drives createElectrobunNativeEngineClient end-to-end with ViewModel slices and encrypted blobs", async () => {
+    const dbKey = randomBytes(32).toString("base64");
+    const client = await createElectrobunNativeEngineClient(bridgeClient, {
+      dbName: "desktop-engine-e2e",
+      key: dbKey,
+      persistence: "opfs-sahpool",
+      runtimePeerSeed: "desktop-e2e-peer",
+      scopeKey: "desktop-scope",
+    });
+    try {
+      await client.dispatch({ method: "migrateSchema" });
+      await client.dispatch({
+        method: "upsertContainer",
+        params: {
+          displayName: "Electrobun Folder",
+          id: "c-eb",
+          organizationId: "org-eb",
         },
-        method: "POST",
-      }),
-    );
-    expect(response?.status).toBe(403);
+      });
+      await client.dispatch({
+        method: "saveDocument",
+        params: {
+          containerId: "c-eb",
+          documentKind: "note",
+          localId: "doc-eb-1",
+          text: "# Desktop Native Engine\nWorks over loopback RPC",
+        },
+      });
+      const snapshot = await client.refreshSlice("explorer", {
+        containerId: "c-eb",
+      });
+      expect(snapshot.state.containers.some((c) => c.id === "c-eb")).toBe(true);
+      expect(snapshot.state.documents[0]?.localId).toBe("doc-eb-1");
+
+      const blobPayload = ENCODER.encode("electrobun-native-engine-blob");
+      await client.dispatch({
+        bytes: blobPayload,
+        method: "writeBlob",
+        storageKey: "eb/slot-1",
+      });
+      const readRes = await client.dispatch({
+        method: "readBlob",
+        storageKey: "eb/slot-1",
+      });
+      expect(readRes).toEqual({ bytes: blobPayload, kind: "blobRead" });
+    } finally {
+      await client.close();
+    }
+
+    await bridgeClient.wipeStorage();
+    expect(existsSync(join(rootDir, "native-engine"))).toBe(false);
+  });
+
+  test("rejects unauthenticated requests at the bridge handler", async () => {
+    for (const path of [
+      ELECTROBUN_NATIVE_SQLITE_PATH,
+      ELECTROBUN_NATIVE_ENGINE_PATH,
+    ]) {
+      const response = await handler(
+        new Request(`http://127.0.0.1:3002${path}`, {
+          body: JSON.stringify({ connectionId: "evil", method: "ping" }),
+          headers: {
+            host: "127.0.0.1:3002",
+            origin: "http://127.0.0.1:3002",
+          },
+          method: "POST",
+        }),
+      );
+      expect(response?.status).toBe(403);
+    }
   });
 });

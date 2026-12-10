@@ -53,8 +53,15 @@ async function buildRenderer(mainViewDir: string, sourceMapDir?: string) {
 async function packageMainView(mainViewDir: string, sourceMapDir?: string) {
   await buildRenderer(mainViewDir, sourceMapDir);
 
-  // The SDK's SQLite worker files, at the root where createSQLiteRuntime looks.
-  for (const asset of ["worker.js", "sqlite3.wasm", "sqlite3-licenses.md"]) {
+  // The SDK's SQLite and Rust engine worker files, at the root where the
+  // renderer fallback looks.
+  for (const asset of [
+    "engine-worker.js",
+    "worker.js",
+    "sqlite3.wasm",
+    "sqlite3-licenses.md",
+    "tearleads_engine_wasm.wasm",
+  ]) {
     await copyFile(
       fileURLToPath(
         import.meta.resolve(`@tearleads/client-sdk/sqlite/${asset}`),

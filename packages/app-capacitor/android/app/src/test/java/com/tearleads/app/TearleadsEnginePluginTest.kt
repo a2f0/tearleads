@@ -331,6 +331,7 @@ class TearleadsEnginePluginTest {
                 "blobWriteBegin",
                 "blobWriteChunk",
                 "blobWriteCommit",
+                "engineRpc",
                 "getCapabilities",
                 "sqliteRpc",
                 "storageWipe",

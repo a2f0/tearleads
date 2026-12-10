@@ -86,6 +86,9 @@ test("environment tab reports build identity from the host config", async () => 
   // The native build number row is always present; with no reader on the web
   // test host config it stays unknown rather than dropping the row.
   expect(view.getByText(ENVIRONMENT_LABELS.buildNumber)).toBeTruthy();
+  expect(
+    view.getByText(ENVIRONMENT_LABELS.rustEngine).closest("tr")?.textContent,
+  ).toContain("Unavailable");
 
   view.unmount();
 });

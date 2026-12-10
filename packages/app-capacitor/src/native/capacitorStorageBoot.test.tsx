@@ -40,7 +40,7 @@ test("resolveCapacitorBootStorage skips native and IndexedDB probes for web and 
         throw new Error("should not run on web");
       },
     }),
-  ).toEqual({ ok: true, useNativeStorage: false });
+  ).toEqual({ ok: true, useNativeEngine: false, useNativeStorage: false });
 
   // Existing webview-pinned device succeeds even if native probe and IndexedDB fail.
   const webviewPinned = createMemoryPinStore({
@@ -57,7 +57,7 @@ test("resolveCapacitorBootStorage skips native and IndexedDB probes for web and 
         throw new Error("JNI load error");
       },
     }),
-  ).toEqual({ ok: true, useNativeStorage: false });
+  ).toEqual({ ok: true, useNativeEngine: false, useNativeStorage: false });
 
   const captured: Array<{
     readonly context: DiagnosticErrorContext;
@@ -187,11 +187,33 @@ test("boot failure -> executeStorageBootReset -> reboot wipes IndexedDB, OPFS, n
     readCapabilities: async () => ({
       hasNativeData,
       nativeBlobs: true,
+      nativeEngine: true,
       nativeSqlite: true,
     }),
   });
-  expect(nextBoot).toEqual({ ok: true, useNativeStorage: true });
+  expect(nextBoot).toEqual({
+    ok: true,
+    useNativeEngine: true,
+    useNativeStorage: true,
+  });
   expect(map.get(CAPACITOR_STORAGE_BACKEND_KEY)).toBe("native");
+
+  // Older native shell without nativeEngine keeps nativeStorage on while leaving useNativeEngine off.
+  const sqliteOnlyBoot = await resolveCapacitorBootStorage({
+    isNativePlatform: true,
+    pinStore: store,
+    readCapabilities: async () => ({
+      hasNativeData: true,
+      nativeBlobs: true,
+      nativeEngine: false,
+      nativeSqlite: true,
+    }),
+  });
+  expect(sqliteOnlyBoot).toEqual({
+    ok: true,
+    useNativeEngine: false,
+    useNativeStorage: true,
+  });
 });
 
 test("StorageBootRecovery renders Retry and Reset Device Storage without auto-wiping", () => {

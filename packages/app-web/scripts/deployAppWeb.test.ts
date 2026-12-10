@@ -137,6 +137,8 @@ case "$1 $2" in
     if [[ "$WEB_DEPLOY_FAILURE" != missing-map ]]; then
       printf '{}' > "dist/chunk-$BUN_PUBLIC_APP_VARIANT.js.map"
     fi
+    printf 'engine' > dist/engine-worker.js
+    printf 'wasm' > dist/tearleads_engine_wasm.wasm
     printf 'sqlite' > dist/worker.js
     printf 'cache' > dist/sw.js
     printf 'vendor' > dist/pdfjs/current/pdf.worker.js
@@ -231,6 +233,12 @@ test.each(["staging", "production"] as const)(
           "Referrer-Policy: strict-origin-when-cross-origin",
         );
         expect(headers).toContain("/index.html\n  Cache-Control: no-cache");
+        expect(headers).toContain(
+          "/engine-worker.js\n  Cache-Control: no-cache",
+        );
+        expect(headers).toContain(
+          "/tearleads_engine_wasm.wasm\n  Cache-Control: no-cache",
+        );
         expect(headers).toContain("/sw.js\n  Cache-Control: no-cache");
         expect(headers).toContain(
           "/chunk-*\n  Cache-Control: public, max-age=31536000, immutable",

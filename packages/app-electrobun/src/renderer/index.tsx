@@ -5,6 +5,7 @@ import {
 import { renderApp } from "app/client";
 import {
   APP_HOST_PROFILES,
+  type CreateEngineClientOptions,
   createAppBuildInfo,
   createAppHostConfig,
   resolveAppHostRuntimeConfig,
@@ -14,7 +15,9 @@ import { createRoot } from "react-dom/client";
 import { configureElectrobunSentry } from "../diagnostics/sentry";
 import { createElectrobunFileSaver } from "./electrobunFileSaver";
 import { createElectrobunNativeBlobStore } from "./electrobunNativeBlobStore";
+import { createElectrobunNativeEngineClient } from "./electrobunNativeEngineClient";
 import { createElectrobunNativeSQLiteRuntime } from "./electrobunNativeSqliteRuntime";
+import { createFallbackWorkerEngineClient } from "./electrobunWorkerEngineClient";
 import { shareTelemetryConsentWithMainProcess } from "./mainProcessTelemetryConsent";
 import {
   createElectrobunNativeBridgeClient,
@@ -103,10 +106,13 @@ renderApp(createRoot(elem), {
           clearNativeCache: () => nativeBridgeClient.wipeStorage(),
           createBackingBlobStore: (namespace: string) =>
             createElectrobunNativeBlobStore(nativeBridgeClient, namespace),
+          createEngineClient: (options: CreateEngineClientOptions) =>
+            createElectrobunNativeEngineClient(nativeBridgeClient, options),
           createSQLiteRuntime: () =>
             createElectrobunNativeSQLiteRuntime(nativeBridgeClient),
         }
       : {
+          createEngineClient: createFallbackWorkerEngineClient,
           createSQLiteRuntime: createFallbackWorkerSQLiteRuntime,
         }),
     probeApiNetworkFailures: true,

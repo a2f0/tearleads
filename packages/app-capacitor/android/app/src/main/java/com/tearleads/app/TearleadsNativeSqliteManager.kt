@@ -151,10 +151,13 @@ private fun unlinkSqliteFileIfPresent(path: String) {
 internal class TearleadsNativeSqliteManager(
     private val sqliteDir: File,
     private val backend: TearleadsSqliteBackend,
+    private val hasSiblingOpenPersistent: (() -> Boolean)? = null,
     private val onWipeBlobs: (() -> Unit)? = null,
 ) {
     private val connections = LinkedHashMap<String, ActiveSqliteConnection>()
     private val lastPersistentFileByConnection = HashMap<String, String>()
+
+    fun hasOpenPersistentConnection(): Boolean = connections.values.any { it.filePath != null }
 
     fun closeAll() {
         for (connectionId in connections.keys.toList()) {
@@ -163,9 +166,13 @@ internal class TearleadsNativeSqliteManager(
         lastPersistentFileByConnection.clear()
     }
 
-    fun wipeAllStorage() {
+    fun wipeOwnStorage() {
         closeAll()
         tearleadsDeleteDirectoryRecursively(sqliteDir)
+    }
+
+    fun wipeAllStorage() {
+        wipeOwnStorage()
         onWipeBlobs?.invoke()
     }
 
@@ -333,9 +340,9 @@ internal class TearleadsNativeSqliteManager(
 
     private fun handleWipeStorage(connectionId: String): String {
         val active = connections[connectionId]
-        if (active != null && active.filePath != null) {
+        if ((active != null && active.filePath != null) || hasSiblingOpenPersistent?.invoke() == true) {
             return encodeJsonError(
-                "Cannot wipe storage while this connection holds an open persistent database.",
+                "Cannot wipe storage while this connection or a sibling native engine holds an open persistent database.",
             )
         }
         wipeAllStorage()

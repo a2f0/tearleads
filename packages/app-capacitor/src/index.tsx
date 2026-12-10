@@ -24,6 +24,7 @@ import { createCapacitorFileSaver } from "./files/capacitorFileSaver";
 import { createCapacitorFileViewer } from "./files/capacitorFileViewer";
 import { clearNativeAppCache } from "./files/clearNativeAppCache";
 import { createCapacitorNativeBlobStore } from "./native/capacitorNativeBlobStore";
+import { createCapacitorNativeEngineClient } from "./native/capacitorNativeEngineClient";
 import { createCapacitorNativeSQLiteRuntime } from "./native/capacitorNativeSqliteRuntime";
 import { renderStorageBootError } from "./native/capacitorStorageBoot";
 import { resolveCapacitorBootStorage } from "./native/storageBootRecoveryState";
@@ -86,7 +87,7 @@ if (!storageBoot.ok) {
     rootElem: elem,
   });
 } else {
-  const { useNativeStorage } = storageBoot;
+  const { useNativeEngine, useNativeStorage } = storageBoot;
   const hostConfig = createAppHostConfig({
     apiBaseUrl,
     diagnostics,
@@ -112,6 +113,9 @@ if (!storageBoot.ok) {
     createBackingBlobStore: useNativeStorage
       ? (namespace) =>
           createCapacitorNativeBlobStore(TearleadsEngine, namespace)
+      : undefined,
+    createEngineClient: useNativeEngine
+      ? (options) => createCapacitorNativeEngineClient(TearleadsEngine, options)
       : undefined,
     // Capacitor runs inside a WebView (Android System WebView / iOS WKWebView).
     // The default browser keyring persists its wrapping key as a live,

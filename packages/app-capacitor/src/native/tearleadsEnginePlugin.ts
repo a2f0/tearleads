@@ -3,6 +3,7 @@ import { registerPlugin } from "@capacitor/core";
 export interface TearleadsEngineCapabilities {
   readonly hasNativeData: boolean;
   readonly nativeBlobs: boolean;
+  readonly nativeEngine?: boolean | undefined;
   readonly nativeSqlite: boolean;
 }
 
@@ -55,6 +56,11 @@ export interface TearleadsEnginePlugin {
     readonly uploadId: string;
   }): Promise<void>;
   blobWriteCommit(options: { readonly uploadId: string }): Promise<void>;
+  engineRpc(options: {
+    readonly connectionId: string;
+    readonly method: string;
+    readonly paramsJson?: string;
+  }): Promise<TearleadsEngineSqliteRpcResponse>;
   getCapabilities(): Promise<TearleadsEngineCapabilities>;
   sqliteRpc(options: {
     readonly connectionId: string;
@@ -206,15 +212,22 @@ export async function resolveCapacitorNativeEngineCapabilities(
   }
   const hasNativeData = Reflect.get(raw, "hasNativeData");
   const nativeBlobs = Reflect.get(raw, "nativeBlobs");
+  const rawNativeEngine = Reflect.get(raw, "nativeEngine");
   const nativeSqlite = Reflect.get(raw, "nativeSqlite");
   if (
     typeof hasNativeData !== "boolean" ||
     typeof nativeBlobs !== "boolean" ||
-    typeof nativeSqlite !== "boolean"
+    typeof nativeSqlite !== "boolean" ||
+    (rawNativeEngine !== undefined && typeof rawNativeEngine !== "boolean")
   ) {
     throw new Error(
       "TearleadsEngine.getCapabilities returned malformed flags.",
     );
   }
-  return { hasNativeData, nativeBlobs, nativeSqlite };
+  return {
+    hasNativeData,
+    nativeBlobs,
+    nativeEngine: rawNativeEngine ?? false,
+    nativeSqlite,
+  };
 }

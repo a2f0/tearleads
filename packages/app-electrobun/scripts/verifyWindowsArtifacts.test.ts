@@ -26,8 +26,10 @@ for (const tier of ["staging", "production"]) {
     ["api", "false == true"],
     ["cef", "Expected values to be strictly equal"],
     ["index.html", "false == true"],
+    ["engine-worker.js", "false == true"],
     ["worker.js", "false == true"],
     ["sqlite3.wasm", "false == true"],
+    ["tearleads_engine_wasm.wasm", "false == true"],
   ]) {
     test(
       `${tier} Windows archive verifier rejects ${failure}`,

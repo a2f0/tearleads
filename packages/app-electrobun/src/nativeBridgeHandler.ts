@@ -20,20 +20,31 @@ import {
   ELECTROBUN_NATIVE_BLOB_WRITE_COMMIT_PATH,
   ELECTROBUN_NATIVE_BLOB_WRITE_PATH,
   ELECTROBUN_NATIVE_BRIDGE_PREFIX,
+  ELECTROBUN_NATIVE_ENGINE_PATH,
   ELECTROBUN_NATIVE_SQLITE_PATH,
   ELECTROBUN_NATIVE_STORAGE_WIPE_PATH,
 } from "./nativeBridgeProtocol";
+import type {
+  NativeEngineManager,
+  NativeEngineRpcRequest,
+} from "./nativeEngineManager";
 import type {
   NativeSqliteManager,
   NativeSqliteRpcRequest,
 } from "./nativeSqliteManager";
 
 const MAX_BINARY_REQUEST_BYTES = 4 * 1024 * 1024;
+const MAX_SQLITE_JSON_REQUEST_BYTES = 64 * 1024 * 1024;
+// Matches MAX_ENGINE_WASM_REQUEST_JSON_BYTES in @tearleads/core so full
+// desktop backups and inline engine blob commands fit while bounding memory.
+const MAX_ENGINE_JSON_REQUEST_BYTES = 360 * 1024 * 1024;
+const UTF8_DECODER = new TextDecoder();
 const NO_STORE_HEADERS = { "Cache-Control": "no-store" } as const;
 
 export interface NativeBridgeHandlerDependencies {
   readonly authPolicy: NativeBridgeAuthPolicy;
   readonly blobManager: NativeBlobManager | null;
+  readonly engineManager?: NativeEngineManager | null | undefined;
   readonly sqliteManager: NativeSqliteManager | null;
 }
 
@@ -84,9 +95,13 @@ async function readBoundedBinaryBody(
   return bytes;
 }
 
-async function readJsonObject(req: Request): Promise<object | null> {
+async function readJsonObject(
+  req: Request,
+  maxBytes = MAX_BINARY_REQUEST_BYTES,
+): Promise<object | null> {
+  const bytes = await readBoundedBinaryBody(req, maxBytes);
   try {
-    const parsed: unknown = await req.json();
+    const parsed: unknown = JSON.parse(UTF8_DECODER.decode(bytes));
     if (
       typeof parsed !== "object" ||
       parsed === null ||
@@ -165,7 +180,15 @@ async function handleSqliteRequest(
       503,
     );
   }
-  const body = await readJsonObject(req);
+  let body: object | null;
+  try {
+    body = await readJsonObject(req, MAX_SQLITE_JSON_REQUEST_BYTES);
+  } catch (error) {
+    if (error instanceof PayloadTooLargeError) {
+      return jsonNoStore({ message: error.message, ok: false }, 413);
+    }
+    throw error;
+  }
   if (!body) {
     return jsonNoStore(
       { message: "Invalid SQLite RPC payload.", ok: false },
@@ -186,14 +209,80 @@ async function handleSqliteRequest(
   return jsonNoStore(result, 200);
 }
 
+function parseEngineRequest(body: object): NativeEngineRpcRequest | null {
+  const connectionId = readStringField(body, "connectionId");
+  const method = readStringField(body, "method");
+  if (!connectionId || !method) {
+    return null;
+  }
+  switch (method) {
+    case "ping":
+    case "open":
+    case "call":
+    case "close":
+    case "delete":
+    case "wipeStorage":
+      return {
+        connectionId,
+        method,
+        params: Reflect.get(body, "params"),
+      };
+    default:
+      return null;
+  }
+}
+
+async function handleEngineRequest(
+  req: Request,
+  engineManager: NativeEngineManager | null,
+): Promise<Response> {
+  if (!engineManager) {
+    return jsonNoStore(
+      { message: "Native Rust engine backend is unavailable.", ok: false },
+      503,
+    );
+  }
+  let body: object | null;
+  try {
+    body = await readJsonObject(req, MAX_ENGINE_JSON_REQUEST_BYTES);
+  } catch (error) {
+    if (error instanceof PayloadTooLargeError) {
+      return jsonNoStore({ message: error.message, ok: false }, 413);
+    }
+    throw error;
+  }
+  if (!body) {
+    return jsonNoStore(
+      { message: "Invalid native engine RPC payload.", ok: false },
+      400,
+    );
+  }
+  const rpcRequest = parseEngineRequest(body);
+  if (!rpcRequest) {
+    return jsonNoStore(
+      {
+        message: "Engine RPC requires connectionId and valid method.",
+        ok: false,
+      },
+      400,
+    );
+  }
+  const result = await engineManager.handleRequest(rpcRequest);
+  return jsonNoStore(result, 200);
+}
+
 async function handleStorageWipe(
+  engineManager: NativeEngineManager | null,
   sqliteManager: NativeSqliteManager | null,
   blobManager: NativeBlobManager | null,
 ): Promise<Response> {
-  if (!sqliteManager && !blobManager) {
+  if (!engineManager && !sqliteManager && !blobManager) {
     return textNoStore("Native storage backend is unavailable.", 503);
   }
   try {
+    if (engineManager) {
+      await engineManager.wipeOwnStorage();
+    }
     if (sqliteManager) {
       await sqliteManager.wipeAllStorage();
     } else {
@@ -369,11 +458,18 @@ export function createNativeBridgeHandler(
       return textNoStore(auth.message, auth.status);
     }
 
+    if (pathname === ELECTROBUN_NATIVE_ENGINE_PATH) {
+      return handleEngineRequest(req, deps.engineManager ?? null);
+    }
     if (pathname === ELECTROBUN_NATIVE_SQLITE_PATH) {
       return handleSqliteRequest(req, deps.sqliteManager);
     }
     if (pathname === ELECTROBUN_NATIVE_STORAGE_WIPE_PATH) {
-      return handleStorageWipe(deps.sqliteManager, deps.blobManager);
+      return handleStorageWipe(
+        deps.engineManager ?? null,
+        deps.sqliteManager,
+        deps.blobManager,
+      );
     }
     return handleBlobRequest(pathname, req, deps.blobManager);
   };
