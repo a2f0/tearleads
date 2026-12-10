@@ -80,6 +80,7 @@ export const CAPACITOR_STORAGE_BACKEND_KEY =
 export function resolveCapacitorStorageBackend(
   capabilities: TearleadsEngineCapabilities,
   pinnedBackend: string | null,
+  hasExistingWebViewData = false,
 ): CapacitorStorageBackend {
   const nativeReady = capabilities.nativeBlobs && capabilities.nativeSqlite;
   if (pinnedBackend === "native") {
@@ -98,19 +99,54 @@ export function resolveCapacitorStorageBackend(
       `Unknown persisted Capacitor storage backend marker: ${pinnedBackend}`,
     );
   }
+  if (hasExistingWebViewData) {
+    return "webview";
+  }
   return nativeReady ? "native" : "webview";
 }
 
 export function selectAndPinCapacitorStorageBackend(
   capabilities: TearleadsEngineCapabilities,
   store: StoragePinStore,
+  hasExistingWebViewData = false,
 ): CapacitorStorageBackend {
   const pinned = store.getItem(CAPACITOR_STORAGE_BACKEND_KEY);
-  const selected = resolveCapacitorStorageBackend(capabilities, pinned);
+  const selected = resolveCapacitorStorageBackend(
+    capabilities,
+    pinned,
+    hasExistingWebViewData,
+  );
   if (pinned === null) {
     store.setItem(CAPACITOR_STORAGE_BACKEND_KEY, selected);
   }
   return selected;
+}
+
+export async function detectExistingWebViewVaultData(deps?: {
+  readonly listIndexedDbNames?: () => Promise<readonly string[]>;
+  readonly localStorageKeyCount?: () => number;
+}): Promise<boolean> {
+  const keyCount =
+    deps?.localStorageKeyCount?.() ??
+    (typeof window !== "undefined" ? window.localStorage.length : 0);
+  if (keyCount > 0) {
+    return true;
+  }
+  if (deps?.listIndexedDbNames) {
+    return (await deps.listIndexedDbNames()).length > 0;
+  }
+  if (
+    typeof indexedDB !== "undefined" &&
+    typeof indexedDB.databases === "function"
+  ) {
+    try {
+      const dbs = await indexedDB.databases();
+      return dbs.length > 0;
+    } catch {
+      return false;
+    }
+  }
+  return false;
 }
 
 export function clearPinnedCapacitorStorageBackend(

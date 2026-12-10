@@ -23,6 +23,7 @@ private class StubSqliteBackend : TearleadsSqliteBackend {
     val closedHandles = mutableListOf<Long>()
     val lastExecJson = mutableMapOf<Long, String>()
     var nextExecRowsJson = "[{\"value\":42}]"
+    var failNextPersistentOpen = false
 
     override fun openMemory(): Long {
         val handle = nextHandle++
@@ -31,6 +32,10 @@ private class StubSqliteBackend : TearleadsSqliteBackend {
     }
 
     override fun openPersistent(databaseFile: String, key: ByteArray): Long {
+        if (failNextPersistentOpen) {
+            failNextPersistentOpen = false
+            throw TearleadsEngineStorageException(false, "Simulated persistent open failure")
+        }
         val handle = nextHandle++
         openedPersistent.add(Triple(handle, databaseFile, key.copyOf()))
         File(databaseFile).writeText("encrypted-sqlite")
@@ -261,6 +266,38 @@ class TearleadsEnginePluginTest {
 
         val delRes = JSONObject(manager.handleRequest("c1", "delete", null))
         assertFalse(delRes.getBoolean("ok"))
+    }
+
+    @Test
+    fun failedPersistentReinitClearsPreviousRememberedFilePath() {
+        val sqliteDir = File(tempFolder.root, "sqlite-reinit-fail")
+        val backend = StubSqliteBackend()
+        val manager = TearleadsNativeSqliteManager(sqliteDir = sqliteDir, backend = backend)
+        val key = Base64.getEncoder().encodeToString(ByteArray(32) { 0x22.toByte() })
+        val initA = JSONObject()
+            .put("dbName", "vault-a")
+            .put("cipher", "chacha20")
+            .put("key", key)
+            .put("persistence", "opfs-sahpool")
+            .toString()
+        val initB = JSONObject()
+            .put("dbName", "vault-b")
+            .put("cipher", "chacha20")
+            .put("key", key)
+            .put("persistence", "opfs-sahpool")
+            .toString()
+
+        manager.handleRequest("shared-conn", "init", initA)
+        val vaultAFile = File(backend.openedPersistent[0].second)
+        assertTrue(vaultAFile.exists())
+
+        backend.failNextPersistentOpen = true
+        val failRes = JSONObject(manager.handleRequest("shared-conn", "init", initB))
+        assertFalse(failRes.getBoolean("ok"))
+
+        val delRes = JSONObject(manager.handleRequest("shared-conn", "delete", null))
+        assertTrue(delRes.getBoolean("ok"))
+        assertTrue(vaultAFile.exists())
     }
 
     @Test

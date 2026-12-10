@@ -68,6 +68,10 @@ func tearleadsEnsurePrivateDirectory(_ url: URL) throws {
         withIntermediateDirectories: true,
         attributes: [.posixPermissions: 0o700]
     )
+    try? FileManager.default.setAttributes(
+        [.posixPermissions: 0o700],
+        ofItemAtPath: url.path
+    )
     tearleadsExcludeFromBackup(url)
 }
 

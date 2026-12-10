@@ -272,6 +272,7 @@ internal class TearleadsNativeSqliteManager(
             val filePath = File(sqliteDir, "${tearleadsSha256Hex(dbName)}.sqlite3").absolutePath
             // Validate cipher/key before closing any active handle on this connection.
             closeConnection(connectionId)
+            lastPersistentFileByConnection.remove(connectionId)
             // Release any stale handle for the same file before reopening on reload.
             closeConnectionsForFile(filePath)
 

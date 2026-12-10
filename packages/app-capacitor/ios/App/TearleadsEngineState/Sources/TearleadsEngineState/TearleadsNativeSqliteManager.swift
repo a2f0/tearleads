@@ -418,6 +418,7 @@ final class TearleadsNativeSqliteManager {
         let filePath = fileUrl.path
         // Validate cipher/key before closing any active handle on this connection.
         closeConnection(connectionId)
+        lastPersistentFileByConnection.removeValue(forKey: connectionId)
         // Release any stale handle for the same file before reopening on reload.
         closeConnectionsForFile(filePath)
 

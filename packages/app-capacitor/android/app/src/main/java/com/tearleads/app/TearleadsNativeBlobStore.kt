@@ -5,12 +5,15 @@ import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
 import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.FileVisitResult
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.NoSuchFileException
 import java.nio.file.Path
+import java.nio.file.SimpleFileVisitor
 import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
+import java.nio.file.attribute.BasicFileAttributes
 import java.nio.file.attribute.PosixFilePermissions
 import java.security.MessageDigest
 import java.security.SecureRandom
@@ -60,17 +63,31 @@ internal fun tearleadsEnsurePrivateDirectory(dir: File) {
 }
 
 internal fun tearleadsDeleteDirectoryRecursively(dir: File) {
-    if (!Files.exists(dir.toPath(), LinkOption.NOFOLLOW_LINKS)) return
-    dir.walkBottomUp().forEach { entry ->
-        try {
-            Files.deleteIfExists(entry.toPath())
-        } catch (error: Throwable) {
-            throw TearleadsEngineStorageException(
-                false,
-                "Failed to delete native storage path ${entry.name}: ${error.message ?: error}",
-                error,
-            )
-        }
+    val rootPath = dir.toPath()
+    if (!Files.exists(rootPath, LinkOption.NOFOLLOW_LINKS)) return
+    try {
+        // Files.walkFileTree never follows symlinks unless FOLLOW_LINKS is passed.
+        Files.walkFileTree(
+            rootPath,
+            object : SimpleFileVisitor<Path>() {
+                override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
+                    Files.deleteIfExists(file)
+                    return FileVisitResult.CONTINUE
+                }
+
+                override fun postVisitDirectory(subDir: Path, exc: IOException?): FileVisitResult {
+                    if (exc != null) throw exc
+                    Files.deleteIfExists(subDir)
+                    return FileVisitResult.CONTINUE
+                }
+            },
+        )
+    } catch (error: Throwable) {
+        throw TearleadsEngineStorageException(
+            false,
+            "Failed to delete native storage path ${dir.name}: ${error.message ?: error}",
+            error,
+        )
     }
 }
 

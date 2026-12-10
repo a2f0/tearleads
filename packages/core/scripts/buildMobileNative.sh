@@ -3,11 +3,11 @@
 set -euo pipefail
 
 PKG_ROOT="$(CDPATH='' cd -P -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
-REPO_ROOT="$(CDPATH='' cd -P -- "$PKG_ROOT/../.." && pwd -P)"
 TARGET="${1:-}"
+OUT_DIR_ARG="${2:-}"
 
 usage() {
-  echo "Usage: $0 <ios|android>" >&2
+  echo "Usage: $0 <ios|android> [output-dir]" >&2
   exit 2
 }
 
@@ -18,7 +18,7 @@ build_ios() {
   fi
   cd "$PKG_ROOT"
   local target_dir="${CARGO_TARGET_DIR:-$PKG_ROOT/target}"
-  local out_dir="$PKG_ROOT/pkg/mobile"
+  local out_dir="${OUT_DIR_ARG:-$PKG_ROOT/pkg/mobile}"
   local header_dir="$PKG_ROOT/include"
 
   cargo rustc --locked --profile release-native -p tearleads-native --target aarch64-apple-ios --crate-type staticlib
@@ -66,7 +66,7 @@ build_android() {
     exit 1
   fi
   cd "$PKG_ROOT"
-  local jni_libs="$REPO_ROOT/packages/app-capacitor/android/app/src/main/jniLibs"
+  local jni_libs="${OUT_DIR_ARG:-$PKG_ROOT/pkg/mobile/android/jniLibs}"
   mkdir -p "$jni_libs"
   cargo ndk -t arm64-v8a -t x86_64 -o "$jni_libs" build --locked --profile release-native -p tearleads-native
 

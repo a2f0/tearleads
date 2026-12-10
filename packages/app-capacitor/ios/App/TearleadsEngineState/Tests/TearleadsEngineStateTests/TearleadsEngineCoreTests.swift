@@ -10,6 +10,7 @@ private final class StubSqliteBackend: TearleadsSqliteBackend {
     var closedHandles: [UInt64] = []
     var lastExecJson: [UInt64: String] = [:]
     var nextExecRowsJson = "[{\"value\":42}]"
+    var failNextPersistentOpen = false
 
     func openMemory() throws -> UInt64 {
         let handle = nextHandle
@@ -19,6 +20,10 @@ private final class StubSqliteBackend: TearleadsSqliteBackend {
     }
 
     func openPersistent(databaseFile: String, key: [UInt8]) throws -> UInt64 {
+        if failNextPersistentOpen {
+            failNextPersistentOpen = false
+            throw TearleadsEngineStorageError.io("Simulated persistent open failure")
+        }
         let handle = nextHandle
         nextHandle += 1
         openedPersistent.append((handle, databaseFile, key))
@@ -303,6 +308,32 @@ final class TearleadsEngineCoreTests: XCTestCase {
             manager.handleRequest(connectionId: "c1", method: "delete", paramsJson: nil)
         )
         XCTAssertEqual(delRes["ok"] as? Bool, false)
+    }
+
+    func testFailedPersistentReinitClearsPreviousRememberedFilePath() throws {
+        let sqliteDir = tempRoot.appendingPathComponent("sqlite-reinit-fail", isDirectory: true)
+        let backend = StubSqliteBackend()
+        let manager = TearleadsNativeSqliteManager(sqliteDir: sqliteDir, backend: backend)
+        let key = Data([UInt8](repeating: 0x22, count: 32)).base64EncodedString()
+        let initA = "{\"dbName\":\"vault-a\",\"cipher\":\"chacha20\",\"key\":\"\(key)\",\"persistence\":\"opfs-sahpool\"}"
+        let initB = "{\"dbName\":\"vault-b\",\"cipher\":\"chacha20\",\"key\":\"\(key)\",\"persistence\":\"opfs-sahpool\"}"
+
+        _ = manager.handleRequest(connectionId: "shared-conn", method: "init", paramsJson: initA)
+        let vaultAFile = backend.openedPersistent[0].file
+        XCTAssertTrue(FileManager.default.fileExists(atPath: vaultAFile))
+
+        backend.failNextPersistentOpen = true
+        let failRes = try parseResponse(
+            manager.handleRequest(connectionId: "shared-conn", method: "init", paramsJson: initB)
+        )
+        XCTAssertEqual(failRes["ok"] as? Bool, false)
+
+        // A subsequent delete on the reused connection must NOT delete vault-a.
+        let delRes = try parseResponse(
+            manager.handleRequest(connectionId: "shared-conn", method: "delete", paramsJson: nil)
+        )
+        XCTAssertEqual(delRes["ok"] as? Bool, true)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: vaultAFile))
     }
 
     func testDynamicSqliteBackendWorksAgainstRealNativeLibraryWhenPresent() throws {

@@ -9,6 +9,7 @@ import {
 import {
   CAPACITOR_STORAGE_BACKEND_KEY,
   clearPinnedCapacitorStorageBackend,
+  detectExistingWebViewVaultData,
   resolveCapacitorNativeEngineCapabilities,
   resolveCapacitorStorageBackend,
   type StoragePinStore,
@@ -200,6 +201,47 @@ test("selectAndPinCapacitorStorageBackend pins first launch, keeps webview insta
       "corrupt",
     ),
   ).toThrow("Unknown persisted Capacitor storage backend marker");
+});
+
+test("selectAndPinCapacitorStorageBackend pins to webview when no marker exists but prior WebView data is present", async () => {
+  const map = new Map<string, string>();
+  const store: StoragePinStore = {
+    getItem: (key) => map.get(key) ?? null,
+    removeItem: (key) => {
+      map.delete(key);
+    },
+    setItem: (key, value) => {
+      map.set(key, value);
+    },
+  };
+
+  expect(
+    selectAndPinCapacitorStorageBackend(
+      { nativeBlobs: true, nativeSqlite: true },
+      store,
+      true,
+    ),
+  ).toBe("webview");
+  expect(map.get(CAPACITOR_STORAGE_BACKEND_KEY)).toBe("webview");
+
+  expect(
+    await detectExistingWebViewVaultData({
+      listIndexedDbNames: async () => [],
+      localStorageKeyCount: () => 0,
+    }),
+  ).toBe(false);
+  expect(
+    await detectExistingWebViewVaultData({
+      listIndexedDbNames: async () => ["tearleads-keyring"],
+      localStorageKeyCount: () => 0,
+    }),
+  ).toBe(true);
+  expect(
+    await detectExistingWebViewVaultData({
+      listIndexedDbNames: async () => [],
+      localStorageKeyCount: () => 2,
+    }),
+  ).toBe(true);
 });
 
 test("createCapacitorNativeBlobStore supports single-shot, streaming, chunked reads, abort, and delete", async () => {
