@@ -156,6 +156,11 @@ pub fn get_document_type_label(kind: &str) -> String {
 
 /// Returns the searchable document type labels and aliases indexed in
 /// `document_search_content.type_text`, matching `APP_DOCUMENT_PROJECTOR_DEFINITIONS`.
+///
+/// Kept in lockstep with `packages/app-domain/src/document-types/**` via the
+/// golden vectors in `src/fixtures/ts_projector_parity_*.jsonl`, checked on the
+/// TypeScript side by `packages/app/src/document-types/documentSearchProjectors.test.ts`
+/// and on the Rust side by `projector_parity_tests.rs`.
 #[must_use]
 pub fn get_document_search_type_text(kind: &str) -> String {
     let raw = match kind {

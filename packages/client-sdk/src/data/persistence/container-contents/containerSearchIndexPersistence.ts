@@ -238,6 +238,22 @@ async function applyContainerSearchDeleteInTransaction(
   );
 }
 
+function selectContainerFtsTablesToUpdate(
+  ftsTables: ReadonlyArray<ContainerSearchFtsTableName>,
+  nameChanged: boolean,
+  typeChanged: boolean,
+): ReadonlyArray<ContainerSearchFtsTableName> {
+  if (nameChanged) {
+    return ftsTables;
+  }
+  if (typeChanged) {
+    return ftsTables.filter(
+      (table) => table === CONTAINER_SEARCH_FTS_WORD_TABLE,
+    );
+  }
+  return [];
+}
+
 async function applyContainerSearchUpsertInTransaction(
   execSql: ExecSql,
   ftsTables: ReadonlyArray<ContainerSearchFtsTableName>,
@@ -250,13 +266,11 @@ async function applyContainerSearchUpsertInTransaction(
   );
   const existing = await loadExistingContainerSearchRow(execSql, containerId);
   if (existing) {
-    const nameChanged = existing.name !== normalizedName;
-    const typeChanged = existing.typeText !== CONTAINER_SEARCH_TYPE_TEXT;
-    const ftsTablesToUpdate = nameChanged
-      ? ftsTables
-      : typeChanged
-        ? ftsTables.filter((table) => table === CONTAINER_SEARCH_FTS_WORD_TABLE)
-        : [];
+    const ftsTablesToUpdate = selectContainerFtsTablesToUpdate(
+      ftsTables,
+      existing.name !== normalizedName,
+      existing.typeText !== CONTAINER_SEARCH_TYPE_TEXT,
+    );
     if (ftsTablesToUpdate.length > 0) {
       await deleteContainerFtsEntries(execSql, ftsTablesToUpdate, existing);
     }

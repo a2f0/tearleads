@@ -14,7 +14,9 @@ use tearleads_client::repos::search::{
     search_containers_hybrid, search_documents_hybrid, upsert_container_search_entry,
     upsert_document_search_entry,
 };
-use tearleads_client::schema::ensure_full_database_schema;
+use tearleads_client::schema::{
+    CANONICAL_LOCAL_SCHEMA_MIGRATIONS, ensure_full_database_schema, migrate_local_schema_subset,
+};
 
 use crate::NativeSqliteConnection;
 
@@ -342,4 +344,107 @@ fn fts5_search_and_calendar_repositories_stay_synced_across_updates_deletes_vacu
     }
 
     let _ = fs::remove_dir_all(&dir);
+}
+
+fn seed_v25_search_database(conn: &mut NativeSqliteConnection, include_word_fts: bool) {
+    let prefix_v25 = &CANONICAL_LOCAL_SCHEMA_MIGRATIONS[..24];
+    migrate_local_schema_subset(conn, prefix_v25, 1_000, |_| Ok(())).unwrap();
+    for sql in [
+        r#"CREATE TABLE "document_search_content" (
+            "search_rowid" INTEGER PRIMARY KEY,
+            "local_id" TEXT NOT NULL UNIQUE,
+            "title" TEXT NOT NULL DEFAULT '',
+            "structured_text" TEXT NOT NULL DEFAULT '',
+            "attachment_text" TEXT NOT NULL DEFAULT '',
+            "body_text" TEXT NOT NULL DEFAULT '',
+            "index_version" INTEGER NOT NULL DEFAULT 1,
+            "snapshot_end_version" TEXT NOT NULL DEFAULT ''
+        )"#,
+        r#"CREATE TABLE "container_search_content" (
+            "search_rowid" INTEGER PRIMARY KEY,
+            "container_id" TEXT NOT NULL UNIQUE,
+            "source_name" TEXT NOT NULL DEFAULT '',
+            "name" TEXT NOT NULL DEFAULT ''
+        )"#,
+        r#"INSERT INTO "document_search_content" (local_id, title, body_text, index_version, snapshot_end_version)
+           VALUES ('doc-v25', 'Weekend Errands', 'Buy milk', 1, 'vv-1')"#,
+        r#"INSERT INTO "container_search_content" (container_id, source_name, name)
+           VALUES ('ctr-v25', 'Receipts', 'Receipts')"#,
+    ] {
+        conn.exec(&SqlQuery {
+            sql: sql.to_owned(),
+            bindings: Vec::new(),
+        })
+        .unwrap();
+    }
+    if include_word_fts {
+        for sql in [
+            r#"CREATE VIRTUAL TABLE "document_search_fts_word" USING fts5(
+                title, structured_text, attachment_text, body_text,
+                content='document_search_content', content_rowid='search_rowid',
+                tokenize='unicode61 remove_diacritics 2'
+            )"#,
+            r#"INSERT INTO "document_search_fts_word"("document_search_fts_word") VALUES('rebuild')"#,
+            r#"CREATE VIRTUAL TABLE "container_search_fts_word" USING fts5(
+                name,
+                content='container_search_content', content_rowid='search_rowid',
+                tokenize='unicode61 remove_diacritics 2'
+            )"#,
+            r#"INSERT INTO "container_search_fts_word"("container_search_fts_word") VALUES('rebuild')"#,
+        ] {
+            conn.exec(&SqlQuery {
+                sql: sql.to_owned(),
+                bindings: Vec::new(),
+            })
+            .unwrap();
+        }
+    }
+}
+
+#[test]
+fn rust_ensure_full_schema_rebuilds_search_fts_after_v25_upgrade_and_backup_restore() {
+    for include_word_fts in [true, false] {
+        let mut conn = NativeSqliteConnection::open_memory().unwrap();
+        seed_v25_search_database(&mut conn, include_word_fts);
+        ensure_full_database_schema(&mut conn, 2_000).unwrap();
+
+        // Existing rows must already be searchable in word FTS5 before any rewrite.
+        assert_eq!(
+            search_documents_hybrid(&mut conn, "weekend", 10).unwrap(),
+            vec!["doc-v25"]
+        );
+        assert_eq!(
+            search_containers_hybrid(&mut conn, "receipts", 10).unwrap(),
+            vec!["ctr-v25"]
+        );
+
+        // Upserting v2 document and reconciling container must delete old FTS entries
+        // cleanly without corrupting external-content FTS5 tables.
+        let _ = upsert_document_search_entry(
+            &mut conn,
+            &DocumentSearchEntry {
+                local_id: "doc-v25".to_owned(),
+                title: "Weekend Errands".to_owned(),
+                structured_text: String::new(),
+                attachment_text: String::new(),
+                body_text: "Buy milk".to_owned(),
+                type_text: "to-do list todo list todos lists".to_owned(),
+                index_version: 2,
+                snapshot_end_version: "vv-1".to_owned(),
+            },
+        )
+        .unwrap();
+        let _ =
+            upsert_container_search_entry(&mut conn, "ctr-v25", "Receipts", "Receipts").unwrap();
+
+        assert_eq!(
+            search_documents_hybrid(&mut conn, "todo", 10).unwrap(),
+            vec!["doc-v25"]
+        );
+        assert_eq!(
+            search_containers_hybrid(&mut conn, "folder", 10).unwrap(),
+            vec!["ctr-v25"]
+        );
+        verify_fts5_integrity_after_vacuum(&mut conn);
+    }
 }

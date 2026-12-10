@@ -252,7 +252,7 @@ pub fn search_documents_hybrid<S: StoragePort + ?Sized>(
                FROM "document_search_fts_word" AS f
                JOIN "document_search_content" AS c ON c.search_rowid = f.rowid
                WHERE "document_search_fts_word" MATCH ?1
-               ORDER BY bm25("document_search_fts_word", 4.0, 2.0, 1.5, 1.0, 0.5) ASC, c.local_id ASC
+               ORDER BY bm25("document_search_fts_word", 10.0, 4.0, 3.0, 2.0, 1.0) ASC, c.local_id ASC
                LIMIT ?2"#,
             vec![SqlValue::Text(word_expr), SqlValue::Integer(limit_i64)],
         )?;
@@ -273,7 +273,7 @@ pub fn search_documents_hybrid<S: StoragePort + ?Sized>(
                FROM "document_search_fts_trigram" AS f
                JOIN "document_search_content" AS c ON c.search_rowid = f.rowid
                WHERE "document_search_fts_trigram" MATCH ?1
-               ORDER BY bm25("document_search_fts_trigram", 4.0, 2.0, 1.5, 1.0) ASC, c.local_id ASC
+               ORDER BY bm25("document_search_fts_trigram", 10.0, 4.0, 3.0, 2.0) ASC, c.local_id ASC
                LIMIT ?2"#,
             vec![SqlValue::Text(trigram_expr), SqlValue::Integer(limit_i64)],
         )?;
@@ -451,12 +451,12 @@ pub fn search_containers_hybrid<S: StoragePort + ?Sized>(
     for (table, bm25_expr, maybe_expr) in [
         (
             "container_search_fts_word",
-            r#"bm25("container_search_fts_word", 4.0, 0.5)"#,
+            r#"bm25("container_search_fts_word", 10.0, 1.0)"#,
             parsed.word_match_expr,
         ),
         (
             "container_search_fts_trigram",
-            r#"bm25("container_search_fts_trigram")"#,
+            r#"bm25("container_search_fts_trigram", 10.0)"#,
             parsed.trigram_match_expr,
         ),
     ] {

@@ -20,7 +20,7 @@ import { ensureSqlTables } from "../sqlSchema";
 import { localSchemaMigrations } from "./localSchemaMigrations";
 import { migrateLocalSchema } from "./migrateLocalSchema";
 
-test("step 26 adds type_text to search content tables and drops stale word FTS5 tables", async () => {
+test("step 26 adds type_text and rebuilds pre-existing word FTS5 tables in place", async () => {
   const { close, execSql } = await createTestExecSql(
     "local-schema-search-type-text",
   );
@@ -70,12 +70,22 @@ test("step 26 adds type_text to search content tables and drops stale word FTS5 
 
     expect((await migrateLocalSchema(execSql)).status).toBe("behind");
 
-    const droppedWordFts = await execSql(
-      `SELECT name FROM sqlite_master
-        WHERE type = 'table'
-          AND name IN ('document_search_fts_word', 'container_search_fts_word')`,
+    // Pre-existing word FTS5 tables are recreated with type_text and rebuilt
+    // immediately so existing rows remain searchable before any backfill rewrite.
+    const existingDocMatches = await execSql(
+      `SELECT c.local_id
+         FROM "${DOCUMENT_SEARCH_FTS_WORD_TABLE}" f
+         JOIN document_search_content c ON c.search_rowid = f.rowid
+        WHERE "${DOCUMENT_SEARCH_FTS_WORD_TABLE}" MATCH '"weekend"*'`,
     );
-    expect(droppedWordFts).toEqual([]);
+    expect(existingDocMatches).toEqual([{ local_id: "legacy-todo" }]);
+    const existingContainerMatches = await execSql(
+      `SELECT c.container_id
+         FROM "${CONTAINER_SEARCH_FTS_WORD_TABLE}" f
+         JOIN container_search_content c ON c.search_rowid = f.rowid
+        WHERE "${CONTAINER_SEARCH_FTS_WORD_TABLE}" MATCH '"work"*'`,
+    );
+    expect(existingContainerMatches).toEqual([{ container_id: "folder-1" }]);
 
     await ensureDocumentSearchSchema(execSql);
     await ensureContainerTables(execSql);
@@ -124,6 +134,48 @@ test("step 26 adds type_text to search content tables and drops stale word FTS5 
         `INSERT INTO "${table}"("${table}") VALUES('integrity-check')`,
       );
     }
+  } finally {
+    close();
+  }
+});
+
+test("step 26 leaves absent word FTS5 tables absent on backup-shaped v25 databases until schema ensure rebuilds them", async () => {
+  const { close, execSql } = await createTestExecSql(
+    "local-schema-search-type-text-backup-shape",
+  );
+  try {
+    await migrateLocalSchema(execSql, {
+      migrations: localSchemaMigrations.slice(0, 24),
+    });
+    await execSql(`CREATE TABLE "document_search_content" (
+      "search_rowid" INTEGER PRIMARY KEY,
+      "local_id" TEXT NOT NULL UNIQUE,
+      "title" TEXT NOT NULL DEFAULT '',
+      "structured_text" TEXT NOT NULL DEFAULT '',
+      "attachment_text" TEXT NOT NULL DEFAULT '',
+      "body_text" TEXT NOT NULL DEFAULT '',
+      "index_version" INTEGER NOT NULL DEFAULT 1,
+      "snapshot_end_version" TEXT NOT NULL DEFAULT ''
+    )`);
+    await execSql(
+      `INSERT INTO "document_search_content" (local_id, title, index_version, snapshot_end_version)
+       VALUES ('backup-doc', 'Quarterly Plan', 1, 'vv-1')`,
+    );
+
+    expect((await migrateLocalSchema(execSql)).status).toBe("behind");
+    const ftsAfterMigrate = await execSql(
+      `SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'document_search_fts_word'`,
+    );
+    expect(ftsAfterMigrate).toEqual([]);
+
+    await ensureDocumentSearchSchema(execSql);
+    const hits = await execSql(
+      `SELECT c.local_id
+         FROM "${DOCUMENT_SEARCH_FTS_WORD_TABLE}" f
+         JOIN document_search_content c ON c.search_rowid = f.rowid
+        WHERE "${DOCUMENT_SEARCH_FTS_WORD_TABLE}" MATCH '"quarterly"*'`,
+    );
+    expect(hits).toEqual([{ local_id: "backup-doc" }]);
   } finally {
     close();
   }
