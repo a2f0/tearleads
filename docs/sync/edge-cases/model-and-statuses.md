@@ -20,7 +20,7 @@ blast-radius rules:
 | A lane hangs | Abandoned by a 120s watchdog; the queue and structural phase barrier are freed while same-lane overlap remains prevented, and the verdict is corrected if the run settles late. |
 | Database torn down mid-run | Recorded as a successful no-op; the lane re-runs when the database is ready. |
 | Busy SQLite contention (cross-tab transaction lease refusal) | Classified separately from unavailable and failed: does not increment error count or report diagnostics, clears `lastError`, automatically re-requests the lane, and enters the `1,000ms` backoff (holding the structural barrier for structural lanes). `reconciliation:documents` re-queues busy containers on a `1,000ms` backoff without spending per-force automatic retry budgets; document helpers run up to 5 attempts (`100ms` pause) and busy local writes schedule a silent `1,000ms` requeue. |
-| A 403/404/409 on one document's submit (or an inaccessible ancestor/re-wrap KEK) | Not a lane failure at all: classified in-pass, recorded in the document row's durable `sync_failure_message` / `sync_failure_attempted_at` columns, surfaced as the write queue's `error` status. Other documents keep syncing. |
+| A 403/404/409 on one document's submit (or an inaccessible ancestor/re-wrap KEK) | Not a lane failure at all: classified in-pass into a typed [`SyncRefusalCode`](#typed-sync-refusal-taxonomy), recorded in the document row's durable `sync_failure_code` / `sync_failure_message` / `sync_failure_attempted_at` columns (or `local_intents.failure_code`), and surfaced as the write queue's `error` status. Other documents keep syncing. |
 | A served update whose payload is not its signed span, that this SDK's decoder cannot read, or whose dependencies no earlier update carries | Not a failure: that one update is a [void update](../../glossary/content.md#void-update). It is recorded in `document_void_updates` and reported once (`Documents: sync update voided`), and every other update applies. The [processed cursor](../../glossary/sync.md#processed-cursor) stops the server serving it again; a newer decoder judges it again. |
 | A served page that carries operations under the peer this device writes the document with, past the ones the device holds | Only another holder of that peer commits these: a modified client signed in as the same user, a recreating owner after a billing purge ([residuals](../peer-ownership.md#residuals)), or the device's own operations returning to a copy that lost them. The document store applies the page behind every queued local write and holds the write queue until the page is live ([`applyingPage`](../../../packages/client-sdk/src/stores/documents/documentStore/sync/ownPeerPage.ts)), so no edit reuses the page's operation ids between the save and the live import, which Loro would refuse. An edit that ran first fails the page before its save, and the next judgement voids the colliding update with a [preemption notice](../peer-ownership.md#preemption-notices). Container metadata edits and syncs on detached copies, so it has no queue to hold: its writer-peer machine (`metadataWriterPeerMachine.ts`) decides in the same synchronous step as the pass's import. When this device wrote an edit the pass's copy lacks, the pass imports and saves nothing of the page and is deferred with a log line; the pass that edit schedules judges the page against a copy that holds the edit and voids the colliding update, with no preemption notice, because the judged copy is not on the writer peer. Otherwise the pass imports the page and the peer ends past it from then on, so an edit whose copy lacks the page writes under a fresh peer, and both land. An edit whose save failed after it was written never reaches the live metadata, so such a page stays deferred for that container until the runtime ends. |
 | A served update the Loro runtime fails on (a WebAssembly trap or exhausted memory) | Not a failure, but not yet a void: the update is [unsettled](../advisory-op-spans.md#loro-runtime-failures). The pass applies what came before it, holds it and the rest of that document's page, records no cursor, and leaves the remote-update signal pending, so a later pull judges it again. It is void once three process lifetimes have each failed it. |
@@ -78,3 +78,24 @@ to the write queue as operation status `pending` with `lastError` so the item
 rolls up to `error` (unless another operation on the same item is `blocked`).
 Flipped back to `pending` by the org-access-restored signal, manual "Retry
 sync", or once per app launch.
+
+## Typed sync refusal taxonomy
+
+Durable sync refusals persist a closed 24-code `SyncRefusalCode` (in
+`documents.sync_failure_code`, `local_intents.failure_code`, and device-local
+`local_sync_notices`) mapped to a 5-category `SyncAttentionCategory` rollup,
+owned by Rust [`attention.rs`](../../../packages/core/crates/tearleads-client/src/sync/attention.rs)
+and surfaced in TypeScript via
+[`syncAttention.ts`](../../../packages/client-sdk/src/data/sync/syncAttention.ts):
+
+| Category (precedence rank) | Wire string | `SyncRefusalCode` values |
+| --- | --- | --- |
+| `SyncProblem` (0 — highest) | `sync-problem` | `rekey_attempts_exhausted`, `peer_ownership_terminal`, `ancestor_repair_inaccessible`, `revalidation_refused`, `incoming_update_quarantined`, `foreign_container_create`, `attachment_upload_failed`, `remote_not_found_uncoded`, `server_rejected` |
+| `AccessLost` (1) | `access-lost` | `write_access_denied`, `move_access_denied`, `missing_local_container`, `move_partially_applied`, `remotely_purged` |
+| `LimitExceeded` (2) | `limit-exceeded` | `request_too_large`, `path_too_deep`, `carried_rekey_limit_reached`, `destination_deleted`, `key_epoch_limit` |
+| `Waiting` (3) | `waiting` | `awaiting_parent_listing`, `slot_taken`, `parent_not_synced`, `billing_paused`, `two_factor_required` |
+| `Lifecycle` (4 — lowest) | `lifecycle` | Informational lifecycle state (not emitted by `SyncRefusalCode::category`) |
+
+When an item or organization holds multiple refusals, the lowest numeric
+precedence rank wins (`SyncProblem < AccessLost < LimitExceeded < Waiting <
+Lifecycle`), preserving first-seen order on ties.

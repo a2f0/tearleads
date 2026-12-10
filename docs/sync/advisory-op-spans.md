@@ -152,9 +152,16 @@ close could not be told from a death; a death there isolates. A lifetime's
 markers stay until a claim finds none of its windows left in the database.
 A lifetime that could not settle a window keeps them for good, since its
 windows may stand in a database that claim cannot see. A host without
-Web Locks, or whose lock request is refused, opens no window. The command
-line's database is memory-only, so its windows die with it; a host whose
-database outlives its process must hold such a lock or mark its clean exits.
+Web Locks, or whose lock request is refused, opens no window. Ephemeral
+(`--ephemeral`) CLI runs use an in-memory database whose windows die with the
+process; persistent CLI runs store encrypted `state.db` on disk behind an
+exclusive process lock
+([`storageLock.ts`](../../packages/cli/src/storage/storageLock.ts) in
+`@tearleads/cli`, `StoreLock` in
+[`store_lock.rs`](../../packages/core/crates/tearleads-host/src/store_lock.rs)
+for `tearleads-host`), and without Web Locks do not open read windows. Any other
+host whose database outlives its process must hold a lifetime lock or mark its
+clean exits.
 
 Five residuals remain. An honest update that fails the runtime, or ends the
 process while the app is visible, in three separate process lifetimes on one

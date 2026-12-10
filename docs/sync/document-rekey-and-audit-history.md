@@ -61,6 +61,8 @@ Distinction:
   cold-device access to prior epoch DEKs without rebuilding or uploading a
   rotation baseline
 
+![Document DEK rotation and cold-device recovery: each epoch-advancing rotation seals a write-once predecessorBridge and fixed-width sealedKeyring under HKDF seal keys derived from the new DEK. Readers recover historical DEKs in O(1) from the current bundle's sealedKeyring, falling back to per-epoch container KEK wraps or paged GET /documents/:documentId/dek-log.](../diagrams/document-dek-keyring.svg)
+
 ### Blob History Is Live-Only
 
 [Blob](../glossary/content.md#blob) GC is based on active attachment
@@ -305,7 +307,7 @@ Columns:
 - `blob_id UUID PRIMARY KEY`
 - `organization_id UUID NOT NULL`
 - `sha256 TEXT NOT NULL`
-- `byte_length INTEGER NOT NULL`
+- `byte_length BIGINT NOT NULL`
 - `live_storage_key TEXT`
 - `retention_mode TEXT NOT NULL`
 - `historical_bytes_retained BOOLEAN NOT NULL`

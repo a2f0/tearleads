@@ -310,6 +310,13 @@ owns the subscribable read
 projection, `reconciler`
 ([`ReconciliationService`](../../../../packages/client-sdk/src/sync/reconciliation/serviceTypes.ts))
 owns background discovery,
-and `documentIndexes` keeps the local search and calendar indexes current
-while retained ([local document indexes](../public-api.md#local-document-indexes)).
-`dispose()` stops every scope's reconciler and indexes.
+and `documentIndexes` keeps the local document search
+(`document_search_content`) and calendar indexes current while retained
+([local document indexes](../public-api.md#local-document-indexes)). Unified
+hybrid FTS5 search
+([`searchDocuments.ts`](../../../../packages/client-sdk/src/workflows/container-contents/search/searchDocuments.ts))
+combines document matches with folder matches from `container_search_content`
+(`container_search_fts_word` and `container_search_fts_trigram` in
+[`containerSearchSchema.ts`](../../../../packages/client-sdk/src/data/sqlite/schema/containerSearchSchema.ts)),
+synced on demand via `syncContainerSearchIndex`. `dispose()` stops every
+scope's reconciler and indexes.

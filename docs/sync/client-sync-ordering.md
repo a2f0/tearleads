@@ -13,18 +13,34 @@ SDK uses one in-process sync coordinator.
 1. Structural lanes.
 2. Up to four [document](../glossary/content.md#document) lanes concurrently.
 
-The structural lane is `container-contents`; each document store has a
-`documents:${localId}` lane. Queued structural work drains before queued
-document work, and a structural follow-up requested during a structural pass
-runs before any queued document pass.
+The structural lane is `container-contents`; the document phase holds each
+registered document store's `documents:${localId}` lane plus the shared
+`reconciliation:documents` lane
+([`service.ts`](../../packages/client-sdk/src/sync/reconciliation/service.ts)).
+Queued structural work drains before queued document work, and a structural
+follow-up requested during a structural pass runs before any queued document
+pass. Lane admission in
+[`coordinatorPump.ts`](../../packages/client-sdk/src/data/sync/coordinatorPump.ts)
+delegates to the Rust core's `select_coordinator_lane`
+([`lane.rs`](../../packages/core/crates/tearleads-client/src/sync/lane.rs)).
 
-![The container-contents lane replays creates, moves, metadata, and placements from local_intents; after the phase barrier, up to four document lanes run at once and share one pool of four byte-transfer permits.](../diagrams/client-sync-phases.svg)
+![The container-contents lane runs reconcileRestoredAccess and replays creates, moves, metadata, and placements from local_intents; after the phase barrier, up to four document-phase lanes (documents:* and reconciliation:documents) run at once, selected via Rust select_coordinator_lane, and share one pool of four byte-transfer permits.](../diagrams/client-sync-phases.svg)
 
-Diagnostics also expose `blob-upload:${blobId}` rows with a `blob` phase. These
-are observational upload telemetry, not a third pump phase: the owning document
-lane performs the work, and upload callbacks update progress and terminal state.
-Manual Sync requests the structural and document owners, never the observational
-rows themselves.
+In `@tearleads/client-sdk`, diagnostics also expose `blob-upload:${blobId}` rows
+with a `blob` phase. These are observational upload telemetry, not a third pump
+phase: the owning document lane performs the work, and upload callbacks update
+progress and terminal state. Manual Sync requests the structural and document
+owners, never the observational rows themselves.
+
+> **Rust `SyncEngine` contrast:** The newer pure-Rust sync engine in
+> `tearleads-engine`
+> ([`coordinator_lanes.rs`](../../packages/core/crates/tearleads-engine/src/sync/coordinator_lanes.rs))
+> promotes attachment transfers (`blob:{document_id}`) to a third pump-driven
+> `Blob` phase (`Structural < Document < Blob`), schedules container document
+> crawls (`struct:docs:{container_id}`) in `Structural`, and uses exponential
+> lane backoff (`2,000 ms` to `60,000 ms`) instead of the TypeScript
+> coordinator's fixed `1,000 ms` cooldown. See
+> [Rust sync engine and simulator](rust-sync-engine-and-simulator.md).
 
 The coordinator is non-preemptive. If a document pass has already started, a new
 structural request waits for the running document passes to finish and blocks

@@ -80,6 +80,7 @@ terms.
   [purge verification](sync/document-purge-verification.md),
   [attachment retention](sync/attachment-retention.md),
   [client sync ordering](sync/client-sync-ordering.md),
+  [Rust sync engine and simulator](sync/rust-sync-engine-and-simulator.md),
   [document listing coverage](sync/document-listing-coverage.md),
   [sync edge cases](sync/edge-cases.md),
   [orphan and container recovery](sync/orphan-and-container-recovery.md),

@@ -40,7 +40,8 @@ external hosts call `documents.openHistory`.
 ## Restoring a version
 
 `DocumentStore.restoreContent(content, options?)` writes a past version's
-`text`, `structuredFields`, and `rows` back into the live document. Pass a
+`text`, `structuredFields`, and `rows` back into the live document, and when
+`content.attachments` is provided, runs best-effort attachment recovery. Pass a
 [`DocumentHistoryView`](../../../packages/client-sdk/src/workflows/documents/history/documentHistory.ts),
 or any
 [`DocumentRestoreContent`](../../../packages/client-sdk/src/data/documents/documentRestore.ts).
@@ -53,8 +54,15 @@ it already matched, and `false` when the restore was refused or did not persist.
 - It passes the same admission as any other edit: the document must be ready
   and writable, and `options.stillCurrent` is checked at
   [queue execution](./public-api.md#host-controlled-mutation-admission).
-- Attachments are left as they are. A detached attachment's bytes are not
-  retained, so its reference is never restored.
+- When `content.attachments` is present, missing or replaced attachments are
+  recovered best-effort from verified local bytes or the API's 24-hour
+  [retention grace period](../../sync/attachment-retention.md)
+  (`GET /documents/:documentId/attachments/recoverable*`), guarded by
+  `options.attachmentStillCurrent` and reported through
+  `options.onAttachmentsRestored`
+  ([`restoreContent.ts`](../../../packages/client-sdk/src/stores/documents/documentStore/history/restoreContent.ts)).
+  Attachments detached past the 24-hour grace period with no local bytes left
+  cannot be recovered.
 - It is always its own stop, even in the same second as the edit before it:
   the restore closes the changes before it and commits under a message of its
   own, so the change merge interval never folds it into the version it
@@ -246,8 +254,10 @@ It does not mean any of these:
 
 Two limits are the history's own, verified or not:
 
-- Attachment bytes that were later detached are [not
-  retained](../../sync/attachment-retention.md): a view lists the attachment a
-  version referenced, not necessarily bytes this device still has.
+- Attachment bytes that were later detached are retained on the server only for
+  the 24-hour GC grace period ([attachment retention](../../sync/attachment-retention.md)):
+  a history view lists the attachment a version referenced, and restore can
+  recover it only while verified local bytes or the grace-period object still
+  exist.
 - Folder placement, sharing, and access changes are not part of a document's
   Loro history and are not replayed.
