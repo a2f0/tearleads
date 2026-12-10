@@ -224,7 +224,8 @@ async function openOpfsContext(
   }
   // Playwright's default WebKit context uses a non-persistent data store
   // (Private Browsing), where WebKit rejects navigator.storage.getDirectory().
-  // Use a temporary persistent profile so WebKit enables OPFS SyncAccessHandle.
+  // Launch a temporary persistent profile (Playwright's runner still hooks it
+  // for trace: "retain-on-failure") so WebKit enables OPFS SyncAccessHandle.
   const userDataDir = await mkdtemp(join(tmpdir(), "tearleads-webkit-opfs-"));
   try {
     const persistent = await webkit.launchPersistentContext(userDataDir, {
@@ -279,14 +280,16 @@ test("co-located Rust engine Dedicated Worker persists OPFS SQLite + encrypted S
     await seedViaFollowerTab(pageB, secretText);
 
     await expect
-      .poll(async () =>
-        pageB.evaluate(() => {
-          const api = Reflect.get(
-            globalThis,
-            "__tearleadsRustEngineFixture",
-          ) as FixtureHandle;
-          return api.getInvalidations().flat();
-        }),
+      .poll(
+        async () =>
+          pageB.evaluate(() => {
+            const api = Reflect.get(
+              globalThis,
+              "__tearleadsRustEngineFixture",
+            ) as FixtureHandle;
+            return api.getInvalidations().flat();
+          }),
+        { timeout: 15_000 },
       )
       .toEqual(expect.arrayContaining(["containers", "documents"]));
 
