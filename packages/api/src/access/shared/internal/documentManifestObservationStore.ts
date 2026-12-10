@@ -19,6 +19,22 @@ export async function recordDocumentManifestObservationInTransaction(
     .onConflictDoNothing();
 }
 
+/** One statement for every row; a row already stored is left as it is. */
+export async function recordDocumentManifestObservationsInTransaction(
+  executor: DatabaseTransaction,
+  observations: ReadonlyArray<{
+    readonly documentId: string;
+    readonly manifestHash: string;
+    readonly userId: string;
+  }>,
+): Promise<void> {
+  if (observations.length === 0) return;
+  await executor
+    .insert(documentManifestObservations)
+    .values([...observations])
+    .onConflictDoNothing();
+}
+
 interface DocumentObservationScope {
   readonly documentId: string;
   readonly userId: string;

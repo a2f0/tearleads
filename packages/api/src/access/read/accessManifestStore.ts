@@ -18,6 +18,7 @@ export {
 export {
   getCurrentAccessManifestHead,
   getCurrentAccessManifestHeads,
+  getCurrentDocumentHeadsWithObservations,
 } from "../shared/internal/accessManifestHeadReads";
 export { listAccessManifestPrincipalHeadProjection } from "../shared/internal/accessManifestProjectionReads";
 export { selectAccessManifestVerificationMac } from "../shared/internal/accessManifestVerificationStore";

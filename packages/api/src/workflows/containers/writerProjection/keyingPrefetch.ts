@@ -4,7 +4,10 @@ import {
   listContainerKeyWrapsByEpochId,
 } from "../../../access/read/containerKekStore";
 import { prefetchContainerManifestHistory } from "./accessPaths";
-import type { ContainerWriterProjectionContext } from "./types";
+import {
+  type ContainerWriterProjectionContext,
+  ContainerWriterProjectionError,
+} from "./types";
 
 /** Path length is bounded before key material is loaded; no cross-request reuse. */
 export async function prefetchContainerKeyingPath(
@@ -45,4 +48,21 @@ export async function prefetchContainerKeyingPath(
     containersNeedingHistory.push(manifest.state.containerId);
   }
   await prefetchContainerManifestHistory(context, containersNeedingHistory);
+}
+
+/**
+ * `prefetchContainerKeyingPath` over every path of a batch at once. A
+ * retained manifest that does not convert stops the set read, not the batch:
+ * each container's walk prefetches its own path again and refuses only the
+ * containers that reach that manifest, as it did before.
+ */
+export async function prefetchVerifiedContainerKeyingPaths(
+  context: ContainerWriterProjectionContext,
+  manifests: readonly VerifiedContainerAccessManifest[],
+): Promise<void> {
+  try {
+    await prefetchContainerKeyingPath(context, manifests);
+  } catch (error) {
+    if (!(error instanceof ContainerWriterProjectionError)) throw error;
+  }
 }

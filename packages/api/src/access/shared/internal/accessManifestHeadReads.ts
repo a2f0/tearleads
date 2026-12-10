@@ -2,6 +2,7 @@ import type { DatabaseSession } from "@tearleads/api-shared/postgres";
 import {
   accessManifestDocumentLinkProjection,
   accessManifestHeads,
+  documentManifestObservations,
   documents,
 } from "@tearleads/api-shared/schema";
 import {
@@ -71,6 +72,74 @@ export async function getCurrentAccessManifestHeads(
 
   return new Map(
     heads.map((head) => [head.objectId, toStoredAccessManifestHead(head)]),
+  );
+}
+
+/**
+ * Current heads of several documents with their link projection rows, as
+ * `getCurrentDocumentHeadsWithLinks` reads them, and whether `userId` holds
+ * an observation of each exact head. `(user, document, hash)` is unique
+ * among observations, so that join adds a column and no row: one statement
+ * serves the reader of the head, the reader of its links, and the observation
+ * check.
+ */
+export async function getCurrentDocumentHeadsWithObservations(
+  documentIds: readonly string[],
+  userId: string,
+  executor: DatabaseSession,
+): Promise<
+  Map<string, DocumentHeadWithLinks & { readonly observed: boolean }>
+> {
+  const uniqueIds = unique(documentIds);
+  if (uniqueIds.length === 0) return new Map();
+  const rows = await executor
+    .select({
+      head: accessManifestHeads,
+      link: {
+        manifestHash: accessManifestDocumentLinkProjection.manifestHash,
+        documentId: accessManifestDocumentLinkProjection.documentId,
+        containerId: accessManifestDocumentLinkProjection.containerId,
+      },
+      observationId: documentManifestObservations.id,
+    })
+    .from(accessManifestHeads)
+    .leftJoin(
+      accessManifestDocumentLinkProjection,
+      eq(
+        accessManifestDocumentLinkProjection.manifestHash,
+        accessManifestHeads.manifestHash,
+      ),
+    )
+    .leftJoin(
+      documentManifestObservations,
+      and(
+        eq(documentManifestObservations.userId, userId),
+        eq(
+          documentManifestObservations.documentId,
+          accessManifestHeads.objectId,
+        ),
+        eq(
+          documentManifestObservations.manifestHash,
+          accessManifestHeads.manifestHash,
+        ),
+      ),
+    )
+    .where(
+      and(
+        eq(accessManifestHeads.objectKind, "document"),
+        inArray(accessManifestHeads.objectId, uniqueIds),
+      ),
+    );
+  const observedIds = new Set(
+    rows.flatMap((row) =>
+      row.observationId === null ? [] : [row.head.objectId],
+    ),
+  );
+  return new Map(
+    Array.from(groupDocumentHeadRows(rows), ([documentId, current]) => [
+      documentId,
+      { ...current, observed: observedIds.has(documentId) },
+    ]),
   );
 }
 

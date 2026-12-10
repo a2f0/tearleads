@@ -1,1 +1,4 @@
-export { recordDocumentManifestObservationInTransaction } from "../shared/internal/documentManifestObservationStore";
+export {
+  recordDocumentManifestObservationInTransaction,
+  recordDocumentManifestObservationsInTransaction,
+} from "../shared/internal/documentManifestObservationStore";

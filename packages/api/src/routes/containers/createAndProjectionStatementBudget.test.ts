@@ -91,10 +91,11 @@ test("container create and writer projections stay within their statement budget
     });
     // Recursive ancestor path CTE, lateral bundle joins, and cached policy
     // envelopes collapse both root and nested projections to 10 on PGlite and
-    // document writer projections to 19 (plus 2 Postgres transaction controls).
+    // document writer projections to 19 (plus 2 Postgres transaction controls);
+    // 18 once the document's head, links and observation share one read.
     expect(root.statements).toBeLessThanOrEqual(10 + txControls);
     expect(nested.statements).toBeLessThanOrEqual(10 + txControls);
-    expect(documentProjection.statements).toBeLessThanOrEqual(19 + txControls);
+    expect(documentProjection.statements).toBeLessThanOrEqual(18 + txControls);
   } finally {
     tree.close();
   }

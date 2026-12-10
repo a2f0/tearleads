@@ -126,6 +126,8 @@ encrypted content. The stored shapes enforce:
   and `sealedKeyringHash`) and, for epochs `>= 2`, its `predecessor_bridge` and
   fixed-width `sealed_keyring` (`0026_document_content_key_bundles.sql`), served
   through writer projections and paginated `GET /documents/{documentId}/dek-log`.
+  Sync and pull reads never select the keyring column: they check and serve an
+  epoch's targets and hashes only.
   Migration `0026` adds `signed_bundle` as `NOT NULL` with no default and
   replaces the legacy symmetric wrap suite (`#3588` Options 2B and C1): it fails
   on databases holding old epoch rows and requires the reset above and fresh

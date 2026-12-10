@@ -70,17 +70,42 @@ client-principal-and-keying, `DA` api-access-and-projections.
   where the enrollment row stores the key-epoch secrets recovered at its
   checkpoint.
 
-### `E5-D1` — Set-load writer-projection and pull reads (`planned`)
+### `E5-D1` — Set-load writer-projection and pull reads (`shipped`)
 
-- **Proposals**: `DA1` to `DA4`.
-- **Context**: both writer-projection batch routes issue `11` statements per
+- **Proposals**: `DA1`, `DA2`, `DA4`, and the first half of `DA3`
+  (checkpoint `002-api-projection-set-loads`).
+- **Context**: both writer-projection batch routes issued `11` statements per
   extra item inside one serial read transaction (`8 + 11n`); sync and pulls
-  select a `sealed_keyring` they never serve; single-item reads repeat a head
-  or key-epoch read with identical binds.
-- **Constraints**: same rows, per-item `403`/`404`/`409` isolation, no added
-  lock, PostgreSQL and PGlite parity; reusing a held `container_key_epochs`
-  row needs the table to be insert-only; reusing locked head rows in pulls
-  needs link-projection rows to be write-once per manifest hash.
+  selected a `sealed_keyring` they never serve; each projected document read
+  its head twice; pulls read the same heads before the lock, under it, and
+  after it.
+- **Decision**:
+  - Each per-item read becomes one set read over the batch (at most `32`
+    ids), prefetched into the projection context. An item's walk takes the
+    held row where the set read found one and otherwise issues its old single
+    read, so per-item `403`/`404`/`409` results are what a single request
+    returns. No lock is added.
+  - The document route walks its items in two passes, so content keys are
+    read only for documents the requester may read, and it decides read
+    access to the linked containers once per batch, as the container route
+    does.
+  - Sync and pulls never select the sealed keyring; the writer projection,
+    which serves it, reads the full row itself.
+  - Head, links, and observation share one statement. Pulls take the rows
+    their `FOR SHARE` lock returned and read a document again only when its
+    locked hash differs from the hash read before the lock. That is sound
+    because link rows are written with their manifest and head in one
+    transaction, a replay rewrites identical rows, and both purge paths
+    delete the head row in the same transaction.
+- **Left out**: KEK targets from held `container_key_epochs` rows (the second
+  half of `DA3`). The rows are never updated, but organization purge deletes
+  them and can commit while a reader holds one.
+- **Measured**: cold `54`-folder pull `958.5 -> 399.5` PostgreSQL statements
+  and `8.35 MB -> 7.78 MB` returned; statements for `8` items equal those for
+  `1` (`18`, `20` on PostgreSQL) where they were `96` and `117`; scenario API
+  statements `99,731 -> 97,515`. The sealed keyring is a few hundred bytes
+  per rotated epoch, so it does not explain the fresh-reader byte growth
+  since Epoch 4 that the audit suspected.
 
 ### `E5-D2` — Index passes read their state once (`shipped`)
 
@@ -117,14 +142,6 @@ client-principal-and-keying, `DA` api-access-and-projections.
   (count, then page) for pages that average `3.3` rows; key-envelope
   candidates take five serial reads per fingerprint; a pin upsert rewrites
   rows that did not change; a read takes the mutation lock and a transaction.
-
-### `E5-P2` — Writer-projection wire (`PK2`, `PK1`, `planned`)
-
-- **Context**: a document projection read that carries an abort signal
-  bypasses the shared cache and the in-flight map, so attachment hydration
-  reads the same document twice back to back; signed content-key bundles have
-  no citation class, so a warm document projection read redelivers about
-  `10 KB` the client holds.
 
 ## Open: argument not closed or decision needed
 
@@ -179,6 +196,35 @@ client-principal-and-keying, `DA` api-access-and-projections.
   time-bounded full reconcile, which changes the documented guarantee to a
   bounded delay. Either is an owner's decision.
 
+### `E5-O6` — Cite held content-key bundles (`PK1`, `open`)
+
+- **Would save**: about `10 KB` per warm document projection read (a signed
+  content-key bundle the client already verified).
+- **Why not this pass**: the safety argument closed (the server alone picks
+  the latest bundle and substitutes a held marker only for an exact digest;
+  the client re-verifies a refilled bundle on every use and refetches
+  uncited when a refill fails), but the response shape cannot be additive on
+  the document route, where every measured redelivery is. Replacing the
+  bundle with a union or adding a third `results` alternative both fail the
+  OpenAPI compatibility gate (`response-property-any-of-added`), and a
+  flag-day ignore entry needs a tracking issue and an owner's ruling.
+- **Notes for whoever picks it up**: a plain SHA-256 over canonical JSON
+  avoids a new hash domain in the Rust core; held content-key rows need
+  their own cap beside the `1,024`-row bundle bound; a pane's authored
+  bundles must be stored too, or only reads of received bundles shrink.
+
+### `E5-O7` — A listing evicts a projection that is still current (`open`)
+
+- **Would save**: one document projection read (`15` to `38 KB`) when a
+  container listing arrives between two reads of the same metadata document.
+- **Evidence**: in the sharing canary the two reads returned the same
+  document manifest hash, container leaf manifest hash, and content-key
+  epoch; `evictWriterProjectionsCiting` fires whenever the stored container
+  record differs from the listing.
+- **Why not this pass**: it changes an eviction path, which was out of the
+  slice's bounds; nobody has yet stated which listing differences can leave
+  a cached projection stale.
+
 ## Declined / refuted candidates
 
 ### `E5-X1` — One provisioning signature over registration artifacts (`declined`)
@@ -208,3 +254,13 @@ client-principal-and-keying, `DA` api-access-and-projections.
 ### `E5-X5` — Throttle the `verified_at` touch (`declined`)
 
 - **Why declined**: it orders citations and reports which bundles are stored.
+
+### `E5-X6` — Projection reads with a signal skip the cache (`PK2`, `refuted`)
+
+- **Proposal**: a document projection read that carries an abort signal
+  bypasses the shared cache, so attachment hydration reads a document twice.
+- **Why refuted**: a stack probe found no read in the canaries that carries a
+  signal (only the CLI's seed verification passes one), and the hydration
+  read already hits the shared cache. The two back-to-back reads the audit
+  paired are the discovery head fetch of one document and the sync
+  projection of another; the real repeat is `E5-O7`.

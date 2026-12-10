@@ -204,21 +204,45 @@ async function resolveDocumentKekTargetsFallbackByDoc(
   }
 }
 
+/** The documents' heads with their links: held ones as given, the rest read. */
+async function currentDocumentHeadsWithLinks(
+  documentIds: readonly string[],
+  executor: DatabaseSession,
+  heldHeads: ReadonlyMap<string, DocumentHeadWithLinks> | undefined,
+): Promise<Map<string, DocumentHeadWithLinks>> {
+  const headsByDocId = await getCurrentDocumentHeadsWithLinks(
+    documentIds.filter((documentId) => !heldHeads?.has(documentId)),
+    executor,
+  );
+  for (const documentId of documentIds) {
+    const held = heldHeads?.get(documentId);
+    if (held) headsByDocId.set(documentId, held);
+  }
+  return headsByDocId;
+}
+
 /**
  * Resolves current KEK targets across multiple documents in one head read and
  * one container KEK target read, falling back per document when one linked
  * container is damaged so sibling documents stay unaffected.
+ *
+ * `heldHeads` are heads, with their links, that this transaction already
+ * read for some of the documents in one statement each: those documents are
+ * resolved from them, and only the others are read. A held head is what the
+ * caller serves for the document, so its targets describe that same head.
  */
 export async function resolveCurrentDocumentKekTargetsBatch(
   documentIds: readonly string[],
   executor: DatabaseSession,
   allowHistoricalParentEpochs = false,
+  heldHeads?: ReadonlyMap<string, DocumentHeadWithLinks>,
 ): Promise<Map<string, ResolvedDocumentKekTargetsResult>> {
   const results = new Map<string, ResolvedDocumentKekTargetsResult>();
   if (documentIds.length === 0) return results;
-  const headsByDocId = await getCurrentDocumentHeadsWithLinks(
+  const headsByDocId = await currentDocumentHeadsWithLinks(
     documentIds,
     executor,
+    heldHeads,
   );
   const validDocs: Array<{
     readonly documentId: string;

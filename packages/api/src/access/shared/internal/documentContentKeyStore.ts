@@ -20,6 +20,7 @@ import {
   loadDocumentContentKeyBundles,
   loadDocumentContentKeyEpochRow,
   loadLatestDocumentContentKeyEpochRow,
+  loadLatestDocumentContentKeyEpochRowWithKeyring,
   toStoredBundle,
 } from "./documentContentKeyBundleReads";
 import {
@@ -63,18 +64,13 @@ export {
   listDocumentContentKeyTargetsByEpochIds,
 };
 
+/** One epoch's bundle; its sealed keyring is never read (null). */
 export async function getDocumentContentKeyBundle(
   documentId: string,
   contentKeyEpoch: number,
   executor: DatabaseSession,
-  options?: { readonly includeSealedKeyring?: boolean | undefined },
 ): Promise<StoredDocumentContentKeyBundle | null> {
-  return loadDocumentContentKeyBundle(
-    documentId,
-    contentKeyEpoch,
-    executor,
-    options,
-  );
+  return loadDocumentContentKeyBundle(documentId, contentKeyEpoch, executor);
 }
 
 export async function getDocumentContentKeyBundles(
@@ -87,11 +83,16 @@ export async function getDocumentContentKeyBundles(
   return loadDocumentContentKeyBundles(requests, executor);
 }
 
+/** The latest bundle with its sealed keyring, for the writer projection. */
 async function getLatestDocumentContentKeyBundle(
   documentId: string,
   executor: DatabaseSession,
 ): Promise<StoredDocumentContentKeyBundle | null> {
-  return documentContentKeyStore.getLatestBundle(documentId, executor);
+  const row = await loadLatestDocumentContentKeyEpochRowWithKeyring(
+    documentId,
+    executor,
+  );
+  return row ? toStoredBundle(row, executor) : null;
 }
 
 export async function getLatestDocumentContentKeyEpoch(
@@ -158,6 +159,11 @@ export async function getLatestDocumentContentKeyBundleProjection(
   input: {
     readonly currentTargets: CurrentDocumentKekTargets;
     readonly documentId: string;
+    /**
+     * The document's latest bundle, when this transaction's batch read
+     * (`getLatestDocumentContentKeyBundles`) already holds it.
+     */
+    readonly latestBundle?: StoredDocumentContentKeyBundle | undefined;
   },
   executor: DatabaseSession,
 ): Promise<LatestDocumentContentKeyBundleProjection | null> {
@@ -167,8 +173,10 @@ export async function getLatestDocumentContentKeyBundleProjection(
         currentTargets: input.currentTargets,
         targets: bundle.targets,
       }),
-    getLatestBundle: () =>
-      getLatestDocumentContentKeyBundle(input.documentId, executor),
+    getLatestBundle: async () =>
+      input.latestBundle?.documentId === input.documentId
+        ? input.latestBundle
+        : getLatestDocumentContentKeyBundle(input.documentId, executor),
     metadataIsCurrent: (bundle) =>
       bundle.linkSetManifestHash === input.currentTargets.linkSetManifestHash &&
       bundle.targetHash === input.currentTargets.documentKeyTargetHash,

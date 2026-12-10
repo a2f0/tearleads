@@ -8,6 +8,7 @@ import {
   documentContentKeyEpochs,
   documents,
 } from "@tearleads/api-shared/schema";
+import { observeDatabaseStatements } from "@tearleads/api-shared/statement-observer";
 import { computeDocumentContentKeyBundleHash } from "@tearleads/crypto";
 import { asc, eq } from "drizzle-orm";
 import {
@@ -28,6 +29,7 @@ import {
 } from "../read/accessManifestStore";
 import {
   getDocumentContentKeyBundle,
+  getLatestDocumentContentKeyBundles,
   getLatestDocumentContentKeyEpoch,
 } from "../read/documentContentKeyStore";
 import {
@@ -407,8 +409,34 @@ for (const asCreate of [false, true]) {
       { contentKeyEpoch: 1 },
       { contentKeyEpoch: 2 },
     ]);
+    // The store returns the rotation's sealed keyring. Neither epoch read
+    // that sync and pulls use selects that column.
+    expect(bundle.sealedKeyring).not.toBeNull();
+    const statements: string[] = [];
+    const stopObserving = observeDatabaseStatements(({ sql }) => {
+      statements.push(sql);
+    });
+    try {
+      expect(
+        await getDocumentContentKeyBundle(rotated.documentId, 2, db),
+      ).toEqual({ ...bundle, sealedKeyring: null });
+      expect(
+        await getLatestDocumentContentKeyEpoch(rotated.documentId, db),
+      ).toBe(2);
+    } finally {
+      stopObserving();
+    }
+    expect(statements).toHaveLength(2);
+    for (const statement of statements) {
+      expect(
+        statement.replace('null::jsonb as "sealed_keyring"', ""),
+      ).not.toContain("sealed_keyring");
+    }
+    // The writer projection serves the keyring, so its read still returns it.
     expect(
-      await getDocumentContentKeyBundle(rotated.documentId, 2, db),
+      (await getLatestDocumentContentKeyBundles([rotated.documentId], db)).get(
+        rotated.documentId,
+      ),
     ).toEqual(bundle);
   });
 }

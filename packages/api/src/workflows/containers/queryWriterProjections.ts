@@ -12,13 +12,18 @@ import {
   type DocumentWriterProjectionResponse,
   type ProjectionPolicyEvidenceResponse,
 } from "@tearleads/validators/response";
-import { recordDocumentManifestObservationInTransaction } from "../../access/write/documentManifestObservationStore";
+import { recordDocumentManifestObservationsInTransaction } from "../../access/write/documentManifestObservationStore";
 import { toDocumentBatchFailure } from "../documents/documentBatchFailure";
 import { loadObservedDocumentManifestBundle } from "../documents/documentManifestBundle";
 import {
   DocumentWriterProjectionError,
   resolveDocumentWriterProjectionWithoutPolicyEvidence,
 } from "../documents/writerProjection";
+import {
+  prefetchDocumentContentKeys,
+  prefetchDocumentKekTargets,
+  prefetchDocumentProjectionHeads,
+} from "../documents/writerProjectionPrefetch";
 import {
   type BatchOrgEvidenceAcc,
   loadBatchOrgPolicyEvidence,
@@ -33,6 +38,7 @@ import {
   createContainerWriterProjectionContext,
   resolveContainerAccessProjectionBatch,
 } from "./writerProjection";
+import { prefetchVerifiedContainerKeyingPaths } from "./writerProjection/keyingPrefetch";
 import { flushVerificationMarkersAfterRead } from "./writerProjection/verificationMarkers";
 
 function toContainerBatchFailure(
@@ -90,6 +96,7 @@ async function resolveBoundMetadataDocument(input: {
         metadataDocumentId,
         input.userId,
         input.context.verificationMarkers,
+        input.context.documentReads.headByDocumentId.get(metadataDocumentId),
       );
     const { organizationId, projection } =
       await resolveDocumentWriterProjectionWithoutPolicyEvidence({
@@ -235,6 +242,40 @@ async function resolveSingleContainerBatchItem(input: {
   }
 }
 
+/**
+ * Reads, once for the whole batch, the rows each readable container's walk
+ * would read for itself: the KEK epochs, wraps, and retained lineage of every
+ * verified path, then the bound metadata documents' heads, KEK targets,
+ * content-key bundles, and write dependencies. The requester already has
+ * access to every container whose rows are read here.
+ */
+async function prefetchReadableContainerRows(input: {
+  readonly accesses: readonly ContainerAccessProjection[];
+  readonly context: ContainerWriterProjectionContext;
+  readonly includeMetadataDocument: boolean;
+  readonly tx: DatabaseTransaction;
+  readonly userId: string;
+}): Promise<void> {
+  const { accesses, context, tx } = input;
+  await prefetchVerifiedContainerKeyingPaths(
+    context,
+    accesses.flatMap((access) => access.verifiedPath),
+  );
+  if (!input.includeMetadataDocument) return;
+  const metadataDocumentIds = accesses.flatMap((access) => {
+    const documentId = access.verifiedPath.at(-1)?.state.metadataDocumentId;
+    return documentId ? [documentId] : [];
+  });
+  const headed = await prefetchDocumentProjectionHeads(
+    context,
+    tx,
+    metadataDocumentIds,
+    input.userId,
+  );
+  await prefetchDocumentKekTargets(context, tx, headed);
+  await prefetchDocumentContentKeys(context, tx, headed);
+}
+
 export async function runQueryContainerWriterProjectionsWorkflow(
   db: ApiDatabase,
   input: {
@@ -257,6 +298,15 @@ export async function runQueryContainerWriterProjectionsWorkflow(
         context,
         executor: tx,
         minimumAccessLevel: "read",
+        userId: input.userId,
+      });
+      await prefetchReadableContainerRows({
+        accesses: Array.from(accessByContainerId.values(), (result) =>
+          result.status === "fulfilled" ? [result.value] : [],
+        ).flat(),
+        context,
+        includeMetadataDocument: input.includeMetadataDocument === true,
+        tx,
         userId: input.userId,
       });
       const rawItems: ContainerWriterProjectionBatchItemInput[] = [];
@@ -289,17 +339,14 @@ export async function runQueryContainerWriterProjectionsWorkflow(
         tx,
         userId: input.userId,
       });
-      for (const item of resolved.results) {
-        if ("failure" in item || !item.metadataDocument) continue;
-        const obs = pendingObservations.get(item.containerId);
-        if (obs) {
-          await recordDocumentManifestObservationInTransaction(tx, {
-            documentId: obs.documentId,
-            manifestHash: obs.manifestHash,
-            userId: input.userId,
-          });
-        }
-      }
+      await recordDocumentManifestObservationsInTransaction(
+        tx,
+        resolved.results.flatMap((item) => {
+          if ("failure" in item || !item.metadataDocument) return [];
+          const obs = pendingObservations.get(item.containerId);
+          return obs ? [{ ...obs, userId: input.userId }] : [];
+        }),
+      );
       return { markers: context.verificationMarkers, ...resolved };
     });
   await flushVerificationMarkersAfterRead(markers, db);

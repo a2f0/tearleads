@@ -4,7 +4,7 @@ import {
   documentContentKeyTargets,
 } from "@tearleads/api-shared/schema";
 import type { DocumentContentKeyKeyring } from "@tearleads/crypto";
-import { and, asc, desc, eq, gt, inArray, or } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, or, sql } from "drizzle-orm";
 import { transactionHoldsLock } from "../../../utils/transactionLocks";
 import { accessManifestHeadLockKey } from "./accessManifestHeadLocks";
 import {
@@ -57,12 +57,24 @@ export async function loadDocumentContentKeyEpochRow(
 
 type DocumentContentKeyEpochRow = typeof documentContentKeyEpochs.$inferSelect;
 
+/** Every epoch column, with the sealed keyring read as null. */
+const documentContentKeyEpochColumnsWithoutKeyring = {
+  ...documentContentKeyEpochMetadataColumns,
+  sealedKeyring: sql<DocumentContentKeyKeyring | null>`null::jsonb`.as(
+    "sealed_keyring",
+  ),
+};
+
 const latestEpochRowsByTransaction = new WeakMap<
   DatabaseSession,
   Map<string, Promise<DocumentContentKeyEpochRow | null>>
 >();
 
-async function selectLatestDocumentContentKeyEpochRow(
+/**
+ * A document's latest epoch row with its sealed keyring: the writer
+ * projection serves the keyring, and is the only reader that selects it here.
+ */
+export async function loadLatestDocumentContentKeyEpochRowWithKeyring(
   documentId: string,
   executor: DatabaseSession,
 ): Promise<DocumentContentKeyEpochRow | null> {
@@ -76,8 +88,24 @@ async function selectLatestDocumentContentKeyEpochRow(
   return row ?? null;
 }
 
+async function selectLatestDocumentContentKeyEpochRow(
+  documentId: string,
+  executor: DatabaseSession,
+): Promise<DocumentContentKeyEpochRow | null> {
+  const [row] = await executor
+    .select(documentContentKeyEpochColumnsWithoutKeyring)
+    .from(documentContentKeyEpochs)
+    .where(eq(documentContentKeyEpochs.documentId, documentId))
+    .orderBy(desc(documentContentKeyEpochs.contentKeyEpoch))
+    .limit(1);
+
+  return row ?? null;
+}
+
 /**
- * A document's latest content-key epoch row. A transaction that holds the
+ * A document's latest content-key epoch row, its sealed keyring left unread
+ * (null): sync and the link-set mutations plan and verify against the row's
+ * hashes and never serve the keyring. A transaction that holds the
  * document's head for update reads it once and keeps it until it writes an
  * epoch row itself: every writer of a document's epochs holds that head at
  * least shared (a sync, a link-set mutation, a purge), so no other
@@ -129,53 +157,18 @@ export function forgetLatestDocumentContentKeyEpochs(
   latestEpochRowsByTransaction.delete(executor);
 }
 
+/**
+ * One epoch's bundle without its sealed keyring (null): sync and pulls check
+ * and serve the bundle's targets and hashes, never the O(epoch) keyring.
+ */
 export async function loadDocumentContentKeyBundle(
   documentId: string,
   contentKeyEpoch: number,
   executor: DatabaseSession,
-  options?: { readonly includeSealedKeyring?: boolean | undefined },
 ): Promise<StoredDocumentContentKeyBundle | null> {
-  const includeKeyring = options?.includeSealedKeyring ?? true;
-  if (!includeKeyring) {
-    const rows = await executor
-      .select({
-        epoch: documentContentKeyEpochMetadataColumns,
-        target: documentContentKeyTargetColumns,
-      })
-      .from(documentContentKeyEpochs)
-      .leftJoin(
-        documentContentKeyTargets,
-        eq(
-          documentContentKeyTargets.documentContentKeyEpochId,
-          documentContentKeyEpochs.id,
-        ),
-      )
-      .where(
-        and(
-          eq(documentContentKeyEpochs.documentId, documentId),
-          eq(documentContentKeyEpochs.contentKeyEpoch, contentKeyEpoch),
-        ),
-      );
-    const row = rows[0]?.epoch;
-    if (!row) return null;
-    return {
-      bundleHash: row.bundleHash,
-      documentId: row.documentId,
-      contentKeyCommitment: row.contentKeyCommitment,
-      contentKeyEpoch: row.contentKeyEpoch,
-      linkSetManifestHash: row.linkSetManifestHash,
-      predecessorBridge: row.predecessorBridge,
-      sealedKeyring: null,
-      signedBundle: row.signedBundle,
-      targetHash: row.targetHash,
-      targets: sortTargetEnvelopes(
-        rows.flatMap(({ target }) => (target ? [target] : [])),
-      ),
-    };
-  }
   const rows = await executor
     .select({
-      epoch: documentContentKeyEpochs,
+      epoch: documentContentKeyEpochMetadataColumns,
       target: documentContentKeyTargetColumns,
     })
     .from(documentContentKeyEpochs)
@@ -201,7 +194,7 @@ export async function loadDocumentContentKeyBundle(
     contentKeyEpoch: row.contentKeyEpoch,
     linkSetManifestHash: row.linkSetManifestHash,
     predecessorBridge: row.predecessorBridge,
-    sealedKeyring: row.sealedKeyring,
+    sealedKeyring: null,
     signedBundle: row.signedBundle,
     targetHash: row.targetHash,
     targets: sortTargetEnvelopes(
@@ -337,12 +330,13 @@ export async function getDocumentContentKeyEpochKeyring(
   return row?.sealedKeyring ?? null;
 }
 
+/** Each epoch's targets; `scope` keeps only those of the given containers. */
 export async function listDocumentContentKeyTargetsByEpochIds(
   epochIds: readonly string[],
   executor: DatabaseSession,
-  scope: { readonly containerIds: readonly string[] },
+  scope?: { readonly containerIds: readonly string[] },
 ): Promise<Map<string, DocumentContentKeyTargetEnvelope[]>> {
-  if (epochIds.length === 0 || scope.containerIds.length === 0) {
+  if (epochIds.length === 0 || scope?.containerIds.length === 0) {
     return new Map();
   }
   const rows = await executor
@@ -354,7 +348,8 @@ export async function listDocumentContentKeyTargetsByEpochIds(
     .where(
       and(
         inArray(documentContentKeyTargets.documentContentKeyEpochId, epochIds),
-        inArray(documentContentKeyTargets.containerId, scope.containerIds),
+        scope &&
+          inArray(documentContentKeyTargets.containerId, scope.containerIds),
       ),
     );
   const byEpochId = new Map<string, DocumentContentKeyTargetEnvelope[]>();

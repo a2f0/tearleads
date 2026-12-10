@@ -23,7 +23,7 @@ unsafe shortcuts.
 
 ## Decision statuses
 
-Every entry in an epoch decision log carries one of five statuses:
+Every entry in an epoch decision log carries one of six statuses:
 
 | Status | Meaning |
 | --- | --- |
@@ -31,6 +31,7 @@ Every entry in an epoch decision log carries one of five statuses:
 | `planned` | Accepted for the active epoch queue with a measured baseline and target slice, not yet merged |
 | `shipped` | Merged to `main` with PR number and checkpoint id recorded |
 | `capability-trade` | Shipped or accepted with an explicit cross-dimension or UX tradeoff documented alongside its measurement |
+| `refuted` | Investigated and found false on the facts (the cost it targeted is not where the proposal said) |
 | `declined` | Evaluated and rejected (with the security invariant, race condition, or negative measurement that ruled it out) |
 
 ## Maintenance rules

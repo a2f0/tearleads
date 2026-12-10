@@ -360,7 +360,10 @@ Read-only pulls batch up to 32 unique documents onto `POST /documents/pulls/quer
 sharing one request-scoped `REPEATABLE READ` snapshot, verified policy cache,
 and batched head/KEK/bundle/page SQL reads while preserving per-document status
 codes and `pullPage` cursors (`hasMore`, `nextCursor`, `throughUpdateCount`,
-`throughUpdateId`). Listing is batched as well:
+`throughUpdateId`). The batch reads each document's head and links once,
+before it locks the heads; the rows the shared lock returns then stand for
+the read that used to follow it, and only a document whose head moved while
+the batch waited is read again. Listing is batched as well:
 `POST /containers/documents/query` lists up to 32
 [container](../glossary/access.md#container) lanes
 ([`MAX_CONTAINER_DOCUMENT_LANES`](../../packages/validators/src/containerReadSchemas.ts))
@@ -398,6 +401,21 @@ share one ancestor-path walk) and `POST /documents/writer-projections/query`
 [manifest](../glossary/access.md#access-manifest)/KEK digests and 64 directory
 digests in the request body; see [the incremental evidence
 contract](../principals/projection-policy-evidence.md#cost-and-retained-history-tradeoff).
+
+Both routes read each kind of row once for the whole batch: the key epochs,
+wraps and retained lineage of every verified path, the documents' heads with
+their links and the requester's observations of them (one read, so a served
+manifest and its KEK targets describe the same head), those heads' manifest
+bundles, the current KEK targets, the latest content-key bundles and the
+content-write dependencies. Newly served heads are recorded by one insert. A
+batch of 32 targets therefore issues the statements of a batch of one
+([`batchProjectionStatementSlope.test.ts`](../../packages/api/src/workflows/containers/batchProjectionStatementSlope.test.ts)).
+Each target's own walk still verifies everything it serves and takes a row the
+batch read only where that read found one, so a target that cannot be served
+is refused alone, with the status and code its own request returns
+([`batchProjectionSetReadIsolation.test.ts`](../../packages/api/src/workflows/containers/batchProjectionSetReadIsolation.test.ts)).
+The document route reads content keys only for the documents the requester is
+authorized to read.
 
 ### Provisioned system container poll
 

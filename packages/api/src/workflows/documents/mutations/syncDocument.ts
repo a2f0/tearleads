@@ -147,7 +147,6 @@ async function buildSyncDocumentTransactionResult(input: {
         input.documentId,
         contentKeyEpoch,
         input.executor,
-        { includeSealedKeyring: false },
       ),
     page,
     plan: pullPagePlan,
