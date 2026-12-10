@@ -37,9 +37,17 @@ const EDITABLE_INPUT_TYPES = new Set([
 const HORIZONTAL_ARROW_INPUT_TYPES = new Set(["color", "radio", "range"]);
 
 const HORIZONTAL_ARROW_CONTROL_SELECTOR = [
+  "form",
+  `[${KEYBOARD_TAB_SCOPE_ATTR}='true']`,
+  "[aria-orientation='horizontal']",
+  "[role='combobox']",
   "[role='grid']",
+  "[role='listbox']",
   "[role='menubar']",
   "[role='menuitem']",
+  "[role='menuitemcheckbox']",
+  "[role='menuitemradio']",
+  "[role='option']",
   "[role='radio']",
   "[role='radiogroup']",
   "[role='separator']",

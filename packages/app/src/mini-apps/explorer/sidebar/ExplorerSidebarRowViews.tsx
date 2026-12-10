@@ -216,16 +216,12 @@ function handleTreeArrowRight(params: {
 }): boolean {
   const { allRows, event, focusIndex, globalIndex, onToggleCollapsed, row } =
     params;
-  if (row.entry.children.length === 0) {
-    if (focusSiblingPane(event.currentTarget, "content")) {
-      event.preventDefault();
-      event.stopPropagation();
-      return true;
-    }
-    return false;
-  }
   event.preventDefault();
   event.stopPropagation();
+  if (row.entry.children.length === 0) {
+    focusSiblingPane(event.currentTarget, "content");
+    return true;
+  }
   if (row.isCollapsed) {
     onToggleCollapsed(row.entry.node.id);
     return true;
