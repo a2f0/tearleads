@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="360" height="397" viewBox="0 0 360 397" font-family="ui-sans-serif, -apple-system, Segoe UI, Helvetica, Arial, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" width="360" height="432" viewBox="0 0 360 432" font-family="ui-sans-serif, -apple-system, Segoe UI, Helvetica, Arial, sans-serif">
   <title>Writing a note after a Team grant is revoked</title>
-  <desc>Follow the parent-first repairs for a note linked only to Drafts.</desc>
+  <desc>Follow the parent-first repairs for a note linked only to Drafts: Team and Drafts rotate their KEKs using ML-KEM-1024 parent wrapping, and Note opens a new DEK epoch with a writer-signed content-key bundle committing the write-once DEK predecessor bridge and fixed-width sealed DEK keyring.</desc>
   <defs>
     <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="arrowhead"/></marker>
     <marker id="key-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="arrowhead-key"/></marker>
@@ -28,25 +28,27 @@
       }
     </style>
   </defs>
-  <rect width="360" height="397" class="canvas"/>
+  <rect width="360" height="432" class="canvas"/>
   <text x="16" y="24" class="colhead">KEYS FOR THE NEXT EDIT</text>
-  <rect x="0" y="36" width="360" height="350" class="band"/>
+  <rect x="0" y="36" width="360" height="384" class="band"/>
   <rect x="16" y="48" width="328" height="52" rx="4" class="kbox"/>
   <text x="26" y="69" class="name">Team · new folder key</text>
   <text x="26" y="88" class="meta">Wrapped for the remaining access paths</text>
   <path d="M47 100 V146" class="kedge" marker-end="url(#key-arrow)"/>
-  <text x="62" y="127" class="meta">Wrap the fresh child key to Team</text>
+  <text x="62" y="127" class="meta">ML-KEM wrap child KEK to Team pubkey</text>
   <rect x="16" y="148" width="328" height="52" rx="4" class="kbox"/>
   <text x="26" y="169" class="name">Drafts · new folder key</text>
   <text x="26" y="188" class="meta">Replaces the key reachable through old Team</text>
   <path d="M47 200 V246" class="kedge" marker-end="url(#key-arrow)"/>
-  <text x="62" y="227" class="meta">Wrap the fresh document key to Drafts</text>
-  <rect x="16" y="248" width="328" height="52" rx="4" class="kbox"/>
-  <text x="26" y="269" class="name">Note · new document key</text>
-  <text x="26" y="288" class="meta">One accepted bundle for the new epoch</text>
-  <path d="M47 300 V324" class="edge" marker-end="url(#arrow)"/>
-  <text x="62" y="317" class="meta">Encrypt</text>
-  <rect x="16" y="326" width="328" height="52" rx="4" class="box"/>
-  <text x="26" y="347" class="name">New DEK keyring and later edits</text>
-  <text x="26" y="366" class="meta">Earlier ciphertext stays under earlier keys</text>
+  <text x="62" y="227" class="meta">ML-KEM wrap fresh DEK to Drafts pubkey</text>
+  <rect x="16" y="248" width="328" height="68" rx="4" class="kbox"/>
+  <text x="26" y="269" class="name">Note · new document DEK</text>
+  <text x="26" y="288" class="meta">Signed bundle commits the key commitment,</text>
+  <text x="26" y="305" class="meta">DEK bridge hash, and sealed keyring hash</text>
+  <path d="M47 316 V340" class="edge" marker-end="url(#arrow)"/>
+  <text x="62" y="333" class="meta">Seal &amp; encrypt</text>
+  <rect x="16" y="342" width="328" height="68" rx="4" class="box"/>
+  <text x="26" y="363" class="name">DEK bridge, keyring &amp; later edits</text>
+  <text x="26" y="382" class="meta">Prior DEKs AES-GCM sealed under HKDF key;</text>
+  <text x="26" y="399" class="meta">older updates stay under original epochs</text>
 </svg>

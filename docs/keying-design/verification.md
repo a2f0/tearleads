@@ -52,8 +52,13 @@ anchor only aggregate tree roots, not object ids or metadata-bearing leaves.
 
 ## Client Verification API
 
-Verification lives in `@tearleads/crypto`, shared by the API and the client
-SDK. Each entry point is async and returns
+The async verification entry points live in `@tearleads/crypto`, shared by the
+API and the client SDK, while the canonical serialization, domain hashing, and
+protocol verification rules run in Rust inside `@tearleads/core`
+([`packages/core/crates/tearleads-core/src/keying/`](../../packages/core/crates/tearleads-core/src/keying/)).
+`@tearleads/crypto` provides the TypeScript facade, discharges batched
+signature-verification obligations, and streams oversize policy artifacts across
+the core boundary (`StepPrincipalPolicy`). Each entry point returns
 `KeyingVerificationResult<T>`: `{ ok: true, value: T }` or
 `{ ok: false, error: KeyingVerificationError }`.
 
@@ -65,6 +70,7 @@ verifyContainerKekState(input) -> VerifiedContainerKekState;
 deriveDocumentKekTargets(input) -> VerifiedDocumentKekTargets;
 deriveBlobKekTargets(input) -> VerifiedBlobKekTargets;
 verifyWriteHeader(input) -> VerifiedWriteHeader;
+verifyDocumentContentKeyBundle(input) -> VerifiedDocumentContentKeyBundle;
 verifyTransparencyProof(input) -> VerifiedTransparencyProof;
 verifyTransparencyInclusionProof(input) -> TransparencyTreeCheckpoint;
 verifyTransparencyConsistencyProof(input) -> TransparencyTreeCheckpoint;

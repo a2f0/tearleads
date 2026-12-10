@@ -12,7 +12,7 @@ authenticated control-plane operation without a signed artifact.
 signature binds the current document manifest, the sole linked container, and
 every manifest hash in the exact current root-to-leaf container path that
 authorized the purge. The API independently verifies the event, exact heads,
-root completeness, path contiguity, organization scope, and signer write access,
+root completeness, path contiguity, organization scope, and signer admin access,
 stores the terminal event, and then removes the document's mutable row, content
 keys, encrypted updates with their spans and
 [peer owners](../glossary/sync.md#peer-owner), attachments, and live-head

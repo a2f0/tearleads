@@ -1,0 +1,77 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="600" height="632" viewBox="0 0 600 632" font-family="ui-sans-serif, -apple-system, Segoe UI, Helvetica, Arial, sans-serif">
+  <title>Container KEK keyring, predecessor bridge log, and wrap backstop</title>
+  <desc>Current container readers unwrap epoch n's KEK and verify it against its material-committing v2 epoch id. Tier 1 opens all retained predecessor KEKs 1..n-1 in O(1) from the fixed-width sealed keyring. If the keyring fails verification, Tier 2 walks the write-once predecessor bridges returned by GET /containers/:id/kek-log. If a bridge is poisoned, Tier 3 recovers earlier epochs from retained cross-epoch container_key_wraps (direct user, parent, or live group wraps; rotated or deleted group wraps fail closed with HistoricalWrapUnavailableError) and repairs the keyring via an ordinary container.rekey.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="arrowhead"/></marker>
+    <marker id="key-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" class="arrowhead-key"/></marker>
+    <style>
+      .canvas,.box,.kbox { fill: #fff; }
+      .band { fill: #f8fafc; }
+      .box,.edge { stroke: #4b5563; }
+      .kbox,.kedge { stroke: #b45309; stroke-dasharray: 5 3; }
+      .box,.kbox,.edge,.kedge { stroke-width: 1.25; }
+      .edge,.kedge { fill: none; }
+      .arrowhead { fill: #4b5563; }
+      .arrowhead-key { fill: #b45309; }
+      .colhead { font-size: 13px; font-weight: 600; letter-spacing: .04em; }
+      .name { font-size: 14px; font-weight: 600; }
+      .colhead,.name { fill: #111827; }
+      .meta { fill: #4b5563; font-size: 12px; }
+      .mono { fill: #374151; font-size: 12px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+      .klabel { fill: #92400e; font-size: 12px; }
+      @media (prefers-color-scheme: dark) {
+        .canvas,.box,.kbox { fill: #18181b; }
+        .band { fill: #242427; }
+        .colhead,.name { fill: #fafafa; }
+        .meta,.arrowhead { fill: #d4d4d8; }
+        .mono { fill: #e4e4e7; }
+        .klabel { fill: #fbbf24; }
+        .box,.edge { stroke: #d4d4d8; }
+        .kbox,.kedge { stroke: #fbbf24; }
+        .arrowhead-key { fill: #fbbf24; }
+      }
+    </style>
+  </defs>
+  <rect width="600" height="632" class="canvas"/>
+  <rect y="138" width="600" height="456" class="band"/>
+
+  <text x="16" y="24" class="colhead">CURRENT EPOCH ENTRY POINT</text>
+  <rect x="16" y="38" width="568" height="86" rx="4" class="kbox"/>
+  <text x="28" y="58" class="name">Current container KEK K_n (verified against v2 material id)</text>
+  <text x="28" y="76" class="mono">tearleads.container-kek.v2.sha256:&lt;hash&gt;</text>
+  <text x="28" y="96" class="meta">Unwrapped via direct user, group, or parent ML-KEM-1024 wrap.</text>
+  <text x="28" y="112" class="meta">Current-epoch reads never depend on historical recovery.</text>
+
+  <text x="16" y="156" class="colhead">HISTORICAL KEK RECOVERY LADDER (EPOCHS 1 .. n - 1)</text>
+
+  <path d="M52 124 V134" class="kedge" marker-end="url(#key-arrow)"/>
+  <rect x="16" y="168" width="568" height="104" rx="4" class="kbox"/>
+  <text x="28" y="188" class="name">Tier 1 · Hot path: fixed-width sealed keyring (O(1) decrypt)</text>
+  <text x="28" y="206" class="mono">sealed_keyring · 8 + (n - 1) * 64 + 16 B · re-sealed per new epoch</text>
+  <text x="28" y="226" class="meta">One AES-256-GCM decrypt yields every predecessor K_1 .. K_{n-1}. Each entry is checked</text>
+  <text x="28" y="242" class="meta">against its material-committing epoch id and signed manifest lineage; over- or under-length</text>
+  <text x="28" y="258" class="meta">blobs fail closed before opening. Rotations re-seal only verified entries.</text>
+
+  <path d="M52 272 V308" class="edge" marker-end="url(#arrow)"/>
+  <text x="64" y="294" class="klabel">if keyring fails verification (cache poisoning; current reads continue)</text>
+
+  <rect x="16" y="310" width="568" height="104" rx="4" class="box"/>
+  <text x="28" y="330" class="name">Tier 2 · Append-only bridge log: GET /containers/:id/kek-log</text>
+  <text x="28" y="348" class="mono">predecessor_bridge · write-once K_{i-1} sealed under K_i · never rewritten</text>
+  <text x="28" y="368" class="meta">Walk immutable bridges backward from K_n (K_n -&gt; K_{n-1} -&gt; ... -&gt; K_1), checking each</text>
+  <text x="28" y="384" class="meta">recovered KEK against its signed v2 epoch id. Ground truth for rebuilding a poisoned</text>
+  <text x="28" y="400" class="meta">keyring snapshot via rebuildKeyringEntriesFromLog.</text>
+
+  <path d="M52 414 V450" class="edge" marker-end="url(#arrow)"/>
+  <text x="64" y="436" class="klabel">if a dishonest rotator poisoned bridge j (severs log walk below j)</text>
+
+  <rect x="16" y="452" width="568" height="128" rx="4" class="box"/>
+  <text x="28" y="472" class="name">Tier 3 · Cross-epoch wrap backstop &amp; container.rekey repair</text>
+  <text x="28" y="490" class="mono">container_key_wraps · retained forever (recoverKeyringEntryFromWraps)</text>
+  <text x="28" y="510" class="meta">Direct user, parent-container, or live group wraps at epoch i &lt; j re-anchor K_i and</text>
+  <text x="28" y="526" class="meta">resume the bridge walk below j. Rotated/deleted group wraps fail closed with</text>
+  <text x="28" y="542" class="mono">HistoricalWrapUnavailableError (principal-key-unreachable).</text>
+  <text x="28" y="562" class="meta">Repair commits an ordinary container.rekey carrying the rebuilt keyring entries.</text>
+
+  <text x="16" y="616" class="meta">Model-checked in formal/tla/container-keying/KeyringReachability.tla.</text>
+</svg>
