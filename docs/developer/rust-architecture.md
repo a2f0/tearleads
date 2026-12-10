@@ -21,8 +21,8 @@ rules, see [Rust standards](rust-standards.md).
 | Runtime engines | [`tearleads-sqlite`](../../packages/core/crates/tearleads-sqlite/) | `deny` | Native `SQLite3MultipleCiphers` (`sqlite3mc-src` 207.1, ChaCha20) driver and POSIX VFS (`0600` mode, symlink and temp-file refusal) |
 | Runtime engines | [`tearleads-ffi`](../../packages/core/crates/tearleads-ffi/) | `forbid` | Shared Protobuf RPC router (`dispatch_bytes`, used by both `tearleads-wasm` and `tearleads-native`) plus non-`wasm32` `NativeHostRuntime` and hardware-accelerated `NativeBulkCrypto` |
 | Delivery boundaries | [`tearleads-wasm`](../../packages/core/crates/tearleads-wasm/) | `deny` | `wasm32-unknown-unknown` 6-symbol `tearleads_wasm_*` Protobuf RPC module (`0` host imports, ≤ 600 KB gzip) |
-| Delivery boundaries | [`tearleads-engine-wasm`](../../packages/core/crates/tearleads-engine-wasm/) | `deny` | `wasm32-wasip1` co-located worker module: 6 `tearleads_engine_*` exports + 5 synchronous `tearleads_host` imports (≤ 1.35 MB gzip) |
-| Delivery boundaries | [`tearleads-native`](../../packages/core/crates/tearleads-native/) | `deny` | Native C ABI shared/static library (`native-abi.json`, [`tearleads_native.h`](../../packages/core/include/tearleads_native.h)) for Bun CLI, Electrobun, and optional mobile builds (Capacitor iOS/Android) |
+| Delivery boundaries | [`tearleads-engine-wasm`](../../packages/core/crates/tearleads-engine-wasm/) | `deny` | `wasm32-wasip1` co-located worker module: 6 `tearleads_engine_*` exports + 5 synchronous `tearleads_host` imports serving domain/sync commands and all 10 live SQLite-backed ViewModel slices (≤ 1.35 MB gzip) |
+| Delivery boundaries | [`tearleads-native`](../../packages/core/crates/tearleads-native/) | `deny` | Native C ABI v4 shared/static library (`native-abi.json`, [`tearleads_native.h`](../../packages/core/include/tearleads_native.h)) exposing SQLite, AEAD, OS keychain, and unified Rust engine handles for Bun CLI, Electrobun, and optional Capacitor iOS/Android builds |
 | Delivery boundaries | [`tearleads-host`](../../packages/core/crates/tearleads-host/) | `forbid` | Reusable native host runtime (`ureq` TLS HTTP, `tungstenite` WS, `StoreLock`, OS keychain, `NativeAccountStore`, mountable VFS) |
 | Delivery boundaries | [`tearleads-cli`](../../packages/core/crates/tearleads-cli/README.md) | `forbid` | Standalone zero-Bun native Rust `tearleads` CLI binary over `tearleads-host` and `tearleads-engine` |
 | Verification & perf | [`tearleads-sim`](../../packages/core/crates/tearleads-sim/) | `forbid` | Seeded deterministic multi-device and dishonest-API sync simulator asserting TLA+ safety invariants |
@@ -39,31 +39,43 @@ rules, see [Rust standards](rust-standards.md).
    Handles all synchronous Protobuf RPCs for `tearleads-core`,
    `tearleads-client`, and `tearleads-viewmodels`.
 2. **Co-located Engine WASM (`tearleads-engine-wasm` —
-   `@tearleads/core/engine-wasm`)**: opt-in browser Dedicated Worker runtime
+   `@tearleads/core/engine-wasm`)**: browser Dedicated Worker runtime
    (`/engine-worker.js` + `/tearleads_engine_wasm.wasm`) co-locating
-   `tearleads-engine`, `sqlite3.wasm` (`opfs-sahpool`), and a `TLB2` dual-pack
-   OPFS blob store. See
+   `tearleads-engine`, `sqlite3.wasm` (`opfs-sahpool`), all 10 live
+   SQLite-backed ViewModel slices, and a `TLB2` dual-pack OPFS blob store.
+   Wired into `app-web` (precached in the service worker and served with
+   `Cache-Control: no-cache`) and Electrobun worker fallbacks via
+   `AppHostConfig.createEngineClient`. See
    [Co-located browser Rust engine worker](client-sdk/co-located-engine-worker.md).
-3. **Native C ABI (`tearleads-native` — `@tearleads/core/native`)**: built from
-   one manifest ([`native-abi.json`](../../packages/core/native-abi.json)) into
-   both [`generatedNativeAbi.ts`](../../packages/core/src/generatedNativeAbi.ts)
+3. **Native C ABI v4 (`tearleads-native` — `@tearleads/core/native`)**: built
+   from one manifest ([`native-abi.json`](../../packages/core/native-abi.json))
+   into both
+   [`generatedNativeAbi.ts`](../../packages/core/src/generatedNativeAbi.ts)
    and the C header
-   [`include/tearleads_native.h`](../../packages/core/include/tearleads_native.h).
+   [`include/tearleads_native.h`](../../packages/core/include/tearleads_native.h),
+   exposing both low-level SQLite/AEAD/keychain symbols and the unified Rust
+   engine handle bus (`openNativeMemoryEngine`, `openNativePersistentEngine`,
+   `NativeEngineHost.callRawJson`, and `createAsyncEngineHost`).
    - **Bun CLI (`@tearleads/cli`)**: calls `installNativeCoreTransport()`, native
      SQLite, `NativeBulkCrypto` AEAD, and native OS keychain symbols via
      `bun:ffi`.
    - **Electrobun desktop**: loads `libtearleads_native.{dylib,so}` or
-     `tearleads_native.dll` in the Bun main process for native SQLite alongside
-     atomic disk blobs
-     ([`nativeHost.ts`](../../packages/app-electrobun/src/bun/nativeHost.ts)).
+     `tearleads_native.dll` in the Bun main process for native SQLite, atomic
+     disk blobs, and native Rust engine handles
+     ([`nativeHost.ts`](../../packages/app-electrobun/src/bun/nativeHost.ts),
+     [`nativeEngineManager.ts`](../../packages/app-electrobun/src/nativeEngineManager.ts)).
    - **Capacitor iOS & Android (opt-in mobile native build):**
      `build:mobile:ios` builds `TearleadsNative.xcframework` (staticlib +
      `tearleads_native.h`) for
-     [`TearleadsEnginePlugin.swift`](../../packages/app-capacitor/ios/App/App/TearleadsEnginePlugin.swift),
+     [`TearleadsEnginePlugin.swift`](../../packages/app-capacitor/ios/App/App/TearleadsEnginePlugin.swift)
+     and
+     [`TearleadsNativeEngineManager.swift`](../../packages/app-capacitor/ios/App/TearleadsEngineState/Sources/TearleadsEngineState/TearleadsNativeEngineManager.swift),
      and `build:mobile:android` builds `libtearleads_native.so` plus the C JNI
      shim [`tearleads_jni.c`](../../packages/core/mobile/android/tearleads_jni.c)
      (`libtearleads_native_jni.so`) for
-     [`TearleadsEnginePlugin.kt`](../../packages/app-capacitor/android/app/src/main/java/com/tearleads/app/TearleadsEnginePlugin.kt).
+     [`TearleadsEnginePlugin.kt`](../../packages/app-capacitor/android/app/src/main/java/com/tearleads/app/TearleadsEnginePlugin.kt)
+     and
+     [`TearleadsNativeEngineManager.kt`](../../packages/app-capacitor/android/app/src/main/java/com/tearleads/app/TearleadsNativeEngineManager.kt).
      Shipped Fastlane mobile releases do not yet link these artifacts, so
      `TearleadsEngine` falls back to WebView storage until mobile builds bundle
      them.
@@ -92,3 +104,15 @@ CLI) through two focused hubs:
   `ViewModelServiceClient` (`RustViewModelSliceHub` + `VersionedSliceSnapshot`)
   for [`packages/app-domain`](../../packages/app-domain/) and
   [`packages/app`](../../packages/app/).
+- **Reactive Rust Engine Client & React hooks
+  ([`engineClient.ts`](../../packages/client-sdk/src/engine/engineClient.ts),
+  [`EngineProvider.tsx`](../../packages/app/src/providers/engine/EngineProvider.tsx),
+  [`useEngineSlice.ts`](../../packages/app/src/providers/engine/useEngineSlice.ts))**:
+  exposes `createEngineClient` over worker, direct, and remote native-bridge
+  transports (`createWorkerEngineTransport`, `createDirectEngineTransport`,
+  `createRemoteEngineTransport`) for all 10 live SQLite-backed ViewModel slices
+  (`runtime`, `explorer`, `document-session`, `document-history`, `calendar`,
+  `sync-queues`, `org-manager`, `favorites`, `contacts`, `system-monitor`),
+  wired into `AppRuntimeProvider` via `AppHostConfig.createEngineClient` and
+  surfaced in System Monitor Environment through `useOptionalEngineSlice` and
+  `useEngineSyncStatus`.

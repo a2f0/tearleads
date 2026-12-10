@@ -12,18 +12,26 @@ Dedicated Worker per database — with zero per-statement SQL `postMessage`, zer
 - [`protocol.ts`](protocol.ts): shared open options, structural SQLite handle
   and backend interfaces, and Web Locks resolution.
 - [`coLocatedRustEngineProtocol.ts`](coLocatedRustEngineProtocol.ts),
-  [`coLocatedRustEngineValidators.ts`](coLocatedRustEngineValidators.ts), &
-  [`coLocatedRustEngineWorkerMachine.ts`](coLocatedRustEngineWorkerMachine.ts):
-  coarse command/response protocol, payload validation, and explicit `status`-tagged
-  lifecycle state machine for the Rust engine worker host.
+  [`coLocatedRustEngineExtraProtocol.ts`](coLocatedRustEngineExtraProtocol.ts),
+  [`coLocatedRustEngineValidators.ts`](coLocatedRustEngineValidators.ts),
+  [`coLocatedRustEngineExtraValidators.ts`](coLocatedRustEngineExtraValidators.ts),
+  & [`coLocatedRustEngineWorkerMachine.ts`](coLocatedRustEngineWorkerMachine.ts):
+  coarse command/response protocol (covering domain workflows, sync control, and
+  all 10 live ViewModel slices), payload validation, and explicit
+  `status`-tagged lifecycle state machine for the Rust engine worker host.
+- [`coLocatedRustPushHub.ts`](coLocatedRustPushHub.ts) &
+  [`localEngineBlobKey.ts`](localEngineBlobKey.ts): slice-invalidation push hub
+  and shared HKDF-SHA-256 per-scope blob key derivation reused by remote native
+  engine transports.
 - [`coLocatedRustSyncRunner.ts`](coLocatedRustSyncRunner.ts) &
   [`coLocatedRustSyncHttp.ts`](coLocatedRustSyncHttp.ts): async `fetch`,
   `WebSocket`, and timer effect runner driving `tearleads-engine-wasm`'s
   step-driven `WasmSyncRuntime` without blocking local SQLite UI commands.
-- [`coLocatedRustEngineWorker.ts`](coLocatedRustEngineWorker.ts) &
-  [`coLocatedRustEngineDispatch.ts`](coLocatedRustEngineDispatch.ts): worker-side
-  host co-locating `@tearleads/core/engine-wasm` directly with `sqlite3.wasm`
-  (`opfs-sahpool` + ChaCha20) and synchronous blob storage. `tearleads-engine-wasm`
+- [`coLocatedRustEngineWorker.ts`](coLocatedRustEngineWorker.ts),
+  [`coLocatedRustEngineDispatch.ts`](coLocatedRustEngineDispatch.ts), &
+  [`coLocatedRustEngineExtraDispatch.ts`](coLocatedRustEngineExtraDispatch.ts):
+  worker-side host co-locating `@tearleads/core/engine-wasm` directly with
+  `sqlite3.wasm` (`opfs-sahpool` + ChaCha20) and synchronous blob storage. `tearleads-engine-wasm`
   installs the 32-byte blob encryption key once on open (zeroized on `dispose()`)
   and wraps `EngineWasmBlobStore` inside Tearleads' v2 chunked AES-256-GCM
   `EncryptedBlobStore` bound to `(scopeKey, storageKey)` so plaintext bytes never
@@ -53,8 +61,10 @@ Dedicated Worker per database — with zero per-statement SQL `postMessage`, zer
   serialized by `dbName` (matching `opfs-sahpool` SQLite isolation) with
   cross-scope conflict rejection, leader-failover notifications (`onLeaderChange`),
   and channel-boundary rejection of forged lifecycle commands.
-- [`browserRustEngineCoordinator.ts`](browserRustEngineCoordinator.ts) &
-  [`coLocatedRustBlobStore.ts`](../../data/blobs/coLocatedRustBlobStore.ts):
-  browser entrypoint targeting `/engine-worker.js` and SDK `BlobStore` adapter
-  backed by the worker's synchronous OPFS `FileSystemSyncAccessHandle` dual-pack
-  store.
+- [`browserRustEngineCoordinator.ts`](browserRustEngineCoordinator.ts),
+  [`coLocatedRustBlobStore.ts`](../../data/blobs/coLocatedRustBlobStore.ts), &
+  [`engineClient.ts`](../../engine/engineClient.ts): browser entrypoint
+  targeting `/engine-worker.js`, SDK `BlobStore` adapter backed by the worker's
+  synchronous OPFS `FileSystemSyncAccessHandle` dual-pack store, and the
+  host-agnostic reactive `EngineClient` over worker, direct, and remote
+  native-bridge transports.

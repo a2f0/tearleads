@@ -19,10 +19,11 @@ areas:
   release pipeline tests.
 - [`files/`](files/) owns cache staging, native sharing, native cache/storage
   wipe (`clearNativeAppCache.ts`), and native file viewing.
-- [`native/`](native/) owns the `TearleadsEngine` native storage bridge
-  (`tearleadsEnginePlugin.ts`, `capacitorNativeSqliteRuntime.ts`,
-  `capacitorNativeBlobStore.ts`) and fail-closed backend pinning and boot
-  recovery (`storageBootRecoveryState.ts`, `capacitorStorageBoot.tsx`).
+- [`native/`](native/) owns the `TearleadsEngine` native storage and engine
+  bridge (`tearleadsEnginePlugin.ts`, `capacitorNativeSqliteRuntime.ts`,
+  `capacitorNativeEngineClient.ts`, `capacitorNativeBlobStore.ts`) and
+  fail-closed backend pinning and boot recovery
+  (`storageBootRecoveryState.ts`, `capacitorStorageBoot.tsx`).
 
 Tests stay beside the adapter or native contract they cover; shared test kits,
 fixtures, and release-script tests live under [`../tests/`](../tests/). Reusable

@@ -38,10 +38,10 @@ encrypted blob store. Where those files live depends on the host shell:
 | Host topology | SQLite location | Blob location | Key custody |
 | --- | --- | --- | --- |
 | Browser (default web app / WebView fallback / shipped Capacitor builds) | OPFS `/tearleads-sqlite/app-identity-<fingerprint>.db/` | OPFS `/tearleads/<fingerprint>/<uri-encoded-key>.blob` | IndexedDB local keyring (`CryptoKey` on web; `raw-bytes` on WebView shells) |
-| Browser (SDK opt-in co-located Rust engine worker; not used by shipped shells yet) | OPFS `/tearleads-sqlite/<segment>/` | OPFS `/tearleads-blobs/scope-<sha256-40hex>/{blobs.active,blobs-{0,1}.pack}` | IndexedDB local keyring + HKDF scope blob key |
-| Electrobun desktop (native Rust host) | `<userData>/native-sqlite/<sha256(dbName)>.sqlite3` | `<userData>/native-blobs/<sha256(namespace)>/<sha256(key)>.blob` | WebView IndexedDB keyring (`raw-bytes`, PIN supported) |
-| Capacitor iOS (when `TearleadsNative.xcframework` is linked) | `<Application Support>/tearleads/sqlite/<sha256(dbName)>.sqlite3` | `<Application Support>/tearleads/blobs/<sha256(ns)>/<sha256(key)>.blob` | WebView IndexedDB keyring (`raw-bytes`, PIN supported) |
-| Capacitor Android (when native `jniLibs/` are linked) | `<noBackupFilesDir>/tearleads/sqlite/<sha256(dbName)>.sqlite3` | `<noBackupFilesDir>/tearleads/blobs/<sha256(ns)>/<sha256(key)>.blob` | WebView IndexedDB keyring (`raw-bytes`, PIN supported) |
+| Browser (co-located Rust engine worker via `createEngineClient`) | OPFS `/tearleads-sqlite/<segment>/` | OPFS `/tearleads-blobs/scope-<sha256-40hex>/{blobs.active,blobs-{0,1}.pack}` | IndexedDB local keyring + HKDF scope blob key |
+| Electrobun desktop (native Rust host) | `<userData>/native-sqlite/<sha256(dbName)>.sqlite3` and `<userData>/native-engine/<sha256(dbName)>.sqlite3` | `<userData>/native-blobs/<sha256(namespace)>/<sha256(key)>.blob` and `<userData>/native-engine/<sha256(dbName)>.blobs/` | WebView IndexedDB keyring (`raw-bytes`, PIN supported) |
+| Capacitor iOS (when `TearleadsNative.xcframework` is linked) | `<Application Support>/tearleads/{sqlite,engine}/<sha256(dbName)>.sqlite3` | `<Application Support>/tearleads/blobs/<sha256(ns)>/<sha256(key)>.blob` and `engine/<sha256(dbName)>.blobs/` | WebView IndexedDB keyring (`raw-bytes`, PIN supported) |
+| Capacitor Android (when native `jniLibs/` are linked) | `<noBackupFilesDir>/tearleads/{sqlite,engine}/<sha256(dbName)>.sqlite3` | `<noBackupFilesDir>/tearleads/blobs/<sha256(ns)>/<sha256(key)>.blob` and `engine/<sha256(dbName)>.blobs/` | WebView IndexedDB keyring (`raw-bytes`, PIN supported) |
 | CLI (`@tearleads/cli` & Rust `tearleads-cli`) | `<dataDir>/<target>/<fingerprint>/state.db` (+ `lock`) | `<dataDir>/<target>/<fingerprint>/blobs/<hmacSha256>.blob` | Native OS keychain (`com.tearleads.cli.{recovery-key,identities}`) |
 
 ### Browser OPFS storage
@@ -151,23 +151,27 @@ both to `libtearleads_native` (`SQLite3MultipleCiphers` ChaCha20) and atomic
 on-disk encrypted v2 blob files:
 
 - **Electrobun desktop:** the Bun main process hosts native storage under
-  `Utils.paths.userData` (`<userData>/native-sqlite/<sha256(dbName)>.sqlite3`
-  and `<userData>/native-blobs/<sha256(namespace)>/<sha256(key)>.blob`) unless
+  `Utils.paths.userData` (`<userData>/native-sqlite/<sha256(dbName)>.sqlite3`,
+  `<userData>/native-blobs/<sha256(namespace)>/<sha256(key)>.blob`, and
+  `<userData>/native-engine/<sha256(dbName)>.{sqlite3,blobs/}`) unless
   the optional WebView fallback path is selected on a build without native
   storage ([`nativeHost.ts`](../packages/app-electrobun/src/bun/nativeHost.ts),
   [`nativeSqliteManager.ts`](../packages/app-electrobun/src/nativeSqliteManager.ts),
+  [`nativeEngineManager.ts`](../packages/app-electrobun/src/nativeEngineManager.ts),
   [`nativeBlobManager.ts`](../packages/app-electrobun/src/nativeBlobManager.ts)).
   When native storage is required or native directories already exist on disk, a
   load failure aborts startup rather than silently opening an empty OPFS copy.
 - **Capacitor iOS and Android:** when a mobile build compiles and links the
   Rust native library (`TearleadsNative.xcframework` via `build:mobile:ios` or
   Android `jniLibs/` via `build:mobile:android`), the `TearleadsEngine` plugin
-  writes encrypted SQLite and blobs under
-  `<Application Support>/tearleads/{sqlite,blobs}/` on iOS (excluded from
-  iCloud backup, with `completeUntilFirstUserAuthentication`) and
-  `<noBackupFilesDir>/tearleads/{sqlite,blobs}/` on Android
+  writes encrypted SQLite, blobs, and native engine state under
+  `<Application Support>/tearleads/{sqlite,blobs,engine}/` on iOS (excluded
+  from iCloud backup, with `completeUntilFirstUserAuthentication`) and
+  `<noBackupFilesDir>/tearleads/{sqlite,blobs,engine}/` on Android
   ([`TearleadsEnginePlugin.swift`](../packages/app-capacitor/ios/App/App/TearleadsEnginePlugin.swift),
-  [`TearleadsEnginePlugin.kt`](../packages/app-capacitor/android/app/src/main/java/com/tearleads/app/TearleadsEnginePlugin.kt)).
+  [`TearleadsNativeEngineManager.swift`](../packages/app-capacitor/ios/App/TearleadsEngineState/Sources/TearleadsEngineState/TearleadsNativeEngineManager.swift),
+  [`TearleadsEnginePlugin.kt`](../packages/app-capacitor/android/app/src/main/java/com/tearleads/app/TearleadsEnginePlugin.kt),
+  [`TearleadsNativeEngineManager.kt`](../packages/app-capacitor/android/app/src/main/java/com/tearleads/app/TearleadsNativeEngineManager.kt)).
   Shipped mobile store releases do not yet link those native libraries, so
   `nativeSqlite` probes `false` and fresh installs pin `"webview"` (OPFS).
   Boot pins the chosen backend fail-closed in
@@ -222,7 +226,7 @@ while the IndexedDB keyring remains bound to the WebView origin.
 | --- | --- |
 | Log out | The identity's SQLite database (OPFS pool or native `.sqlite3` + sidecars) and its OPFS blob namespace (`purgeOpfsBlobStore`; on native Electrobun/Capacitor shells, per-identity native disk blobs are cleared on a full device reset rather than individual logout) |
 | Destroy an identity on this device | The same as logout, then the identity's saved keys |
-| Reset this device | Every entry in the OPFS root, IndexedDB databases, local/session storage, and — via `clearNativeCache` — native SQLite and native disk blobs on Electrobun (`wipeStorage`) and Capacitor (`TearleadsEngine.storageWipe`, backend pin in [`index.tsx`](../packages/app-capacitor/src/index.tsx), staged files, and RevenueCat state in [`clearNativeAppCache.ts`](../packages/app-capacitor/src/files/clearNativeAppCache.ts); [resetting this device](../packages/app/README.md#resetting-this-device)); Capacitor's `StorageBootRecovery` wipe performs the same native + WebView reset |
+| Reset this device | Every entry in the OPFS root, IndexedDB databases, local/session storage, and — via `clearNativeCache` — native SQLite, native engine directories, and native disk blobs on Electrobun (`wipeStorage`) and Capacitor (`TearleadsEngine.storageWipe`, backend pin in [`index.tsx`](../packages/app-capacitor/src/index.tsx), staged files, and RevenueCat state in [`clearNativeAppCache.ts`](../packages/app-capacitor/src/files/clearNativeAppCache.ts); [resetting this device](../packages/app/README.md#resetting-this-device)); Capacitor's `StorageBootRecovery` wipe performs the same native + WebView reset |
 | An unreadable database | That database's OPFS pool or native `<sha256(dbName)>.sqlite3` plus `-journal`/`-wal`/`-shm` sidecars, recreated empty ([`useUnreadableDatabaseRecovery.ts`](../packages/app/src/providers/db/useUnreadableDatabaseRecovery.ts)) |
 
 ## In the object store
