@@ -121,7 +121,8 @@ test("document create, sync write, and sync pull stay within their statement bud
   // write that claims a new peer adds one insert. The create measured 28
   // while it read its stored manifest back for the verification marker, and
   // 27 while it re-read its stored head, its absent latest epoch, and the
-  // bundle targets it had inserted.
+  // bundle targets it had inserted. PGlite now measures create 24, write 28,
+  // pull 22, and the bundle-carrying write 29; Postgres two more each.
   console.info(
     "locked-head-create-baseline",
     JSON.stringify({
@@ -135,10 +136,10 @@ test("document create, sync write, and sync pull stay within their statement bud
     24 + (getDefaultApiDatabaseKind() === "postgres" ? 2 : 0),
   );
   expect(write.statements).toBeLessThanOrEqual(
-    36 + (getDefaultApiDatabaseKind() === "postgres" ? 2 : 0),
+    28 + (getDefaultApiDatabaseKind() === "postgres" ? 2 : 0),
   );
   expect(pull.statements).toBeLessThanOrEqual(
-    25 + (getDefaultApiDatabaseKind() === "postgres" ? 2 : 0),
+    22 + (getDefaultApiDatabaseKind() === "postgres" ? 2 : 0),
   );
   // The bundle-carrying write is measured against its own ceiling, which is
   // its measured count, and not as a relation to the plain write above: they
@@ -147,7 +148,7 @@ test("document create, sync write, and sync pull stay within their statement bud
   // and the bundle store reuses it under the document head lock (32 on
   // PGlite while each read it).
   expect(bundleWrite.statements).toBeLessThanOrEqual(
-    31 + (getDefaultApiDatabaseKind() === "postgres" ? 2 : 0),
+    29 + (getDefaultApiDatabaseKind() === "postgres" ? 2 : 0),
   );
 }, 30_000);
 
@@ -243,8 +244,9 @@ test("a full pull page loads its updates as sets", async () => {
   // 41 / 42 (Postgres 43) before the sync unit of the database efficiency
   // audit; 33 / 34 (Postgres 35) after; 32 / 33 (Postgres 34) once
   // checkpoints rode on the update rows. Policy and adjacent-read batching
-  // now uses 25 / 26 (PGlite / SQLite), plus the Postgres control statement.
+  // then used 25 / 26 (PGlite / SQLite), plus the Postgres controls. PGlite
+  // now measures 22 and Postgres 24.
   expect(pull.statements).toBeLessThanOrEqual(
-    25 + (getDefaultApiDatabaseKind() === "postgres" ? 2 : 0),
+    22 + (getDefaultApiDatabaseKind() === "postgres" ? 2 : 0),
   );
 }, 60_000);

@@ -46,12 +46,15 @@ test("group creation and adding a peer have separate request budgets", async () 
       label: `create ${group} organization group`,
       operation: () => createOrganizationGroup(pane, `Budget ${group} group`),
       budget: {
-        // Creating a group verifies the current admin's user device chain
-        // head for user-key epoch envelopes (#3580): 5/4 requests total.
-        total: group === "first" ? 5 : 4,
+        // Measured 4/3 in every run, with no headroom. A create keeps the
+        // organization directory's key, so it checks the admins' user key
+        // epochs (#3580) against the device chains this pane holds and reads
+        // none: the only admin is the creator, whose chain its registration
+        // left in memory.
+        total: group === "first" ? 4 : 3,
         byRequest: {
           "GET /principals/history": 0,
-          "GET /auth/device-states/:userId": 1,
+          "GET /auth/device-states/:userId": 0,
           "POST /containers/writer-projections/query":
             group === "first" ? 2 : 1,
           "GET /organizations/:organizationId/read-model": 0,
@@ -102,9 +105,9 @@ test("group creation and adding a peer have separate request budgets", async () 
         // Adding a peer checks the peer's current user device chain head
         // once to target its active user key epoch (#3580), on a first add
         // too, though it enrolls the peer in Members and in the group.
-        // Measured 15 and 4 in ten runs; the first add keeps the headroom
-        // its other routes name.
-        total: group === "first" ? 18 : 4,
+        // Measured 15 and 4 in every run; the first add keeps the one call
+        // of headroom its document projection names.
+        total: group === "first" ? 16 : 4,
         byRequest: {
           "GET /principals/history": 0,
           "GET /auth/device-states/:userId": 1,
@@ -114,7 +117,9 @@ test("group creation and adding a peer have separate request budgets", async () 
           "GET /organizations/:organizationId/read-model": 0,
           "GET /organization-memberships": group === "first" ? 1 : 0,
           "GET /principals/group/:groupId/policy": group === "first" ? 2 : 0,
-          "GET /auth/user-identity/:userId": group === "first" ? 2 : 0,
+          // None: each pane verified the other's identity link when the
+          // dual pane started, so both hold the identity the add resolves.
+          "GET /auth/user-identity/:userId": 0,
           "GET /principals/organization/:organizationId/policy":
             group === "first" ? 2 : 1,
           "PUT /organizations/:organizationId/groups/:groupId/policy-commit": 1,
@@ -148,8 +153,8 @@ test("group creation and adding a peer have separate request budgets", async () 
     if (group === "first") expect(body).toHaveProperty("memberPolicy");
     else expect(body).not.toHaveProperty("memberPolicy");
     // The first pair adds private metadata-root authority reads. Each pair's
-    // ceiling is the sum of its phases' (measured 19/7, plus the phases'
-    // headroom), so it limits nothing the phase budgets do not:
+    // ceiling is the sum of its phases' (measured 19/7, plus the first add's
+    // one call of headroom), so it limits nothing the phase budgets do not:
     // it only catches a request sent outside the two measured windows, after
     // the create's closes and before the add's opens.
     const combined = listProxiedApiRequests().slice(pairStart);
@@ -157,7 +162,7 @@ test("group creation and adding a peer have separate request budgets", async () 
       `create and add peer to ${group} group`,
       pairStart,
     );
-    expect(combined.length).toBeLessThanOrEqual(group === "first" ? 23 : 8);
+    expect(combined.length).toBeLessThanOrEqual(group === "first" ? 20 : 7);
     expect(
       combined.filter(
         (request) =>

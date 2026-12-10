@@ -62,13 +62,14 @@ test("warm policy and billing reads stay within their statement budgets", async 
   // policy-read batch; then 12 / 14, 13 / 15, and 19 / 21 once current heads,
   // the group tombstone and organization lookup, the stored progress hint, and
   // immutable organization rows were each read once per request.
-  // Single-entry/artifact and proof-node batching now use 7 / 9, 8 / 10, and
-  // 13 / 15 respectively.
+  // Single-entry/artifact and proof-node batching then used 7 / 9, 8 / 10, and
+  // 13 / 15 respectively. PGlite / Postgres now measure 6 / 8, 7 / 9, and
+  // 13 / 15.
   expect(organizationPolicy).toBeLessThanOrEqual(
-    7 + (getDefaultApiDatabaseKind() === "postgres" ? 2 : 0),
+    6 + (getDefaultApiDatabaseKind() === "postgres" ? 2 : 0),
   );
   expect(groupPolicy).toBeLessThanOrEqual(
-    8 + (getDefaultApiDatabaseKind() === "postgres" ? 2 : 0),
+    7 + (getDefaultApiDatabaseKind() === "postgres" ? 2 : 0),
   );
   expect(billing).toBeLessThanOrEqual(
     13 + (getDefaultApiDatabaseKind() === "postgres" ? 2 : 0),
@@ -88,9 +89,9 @@ test("a conditional organization read of the live head stays within its statemen
     `${path}?ifVersion=${currentState.version}&ifStateHash=${currentState.stateHash}`,
   );
 
-  // PGlite measures five statements. PostgreSQL retains its two transaction-
-  // control allowance; that is not a fresh PostgreSQL measurement. The response
-  // omits the page, but live authorization and stored-artifact verification run.
+  // PGlite measures five statements and PostgreSQL seven, with its two
+  // transaction controls. The response omits the page, but live authorization
+  // and stored-artifact verification run.
   expect(unchanged).toBeLessThanOrEqual(
     5 + (getDefaultApiDatabaseKind() === "postgres" ? 2 : 0),
   );
@@ -115,8 +116,9 @@ test("a warm organization policy page at 65 versions stays within its statement 
   // 113 / 115 (PGlite / SQLite; Postgres equals SQLite) while each of the 32
   // cited older entries cost two statements; 49 / 51 once they were read as
   // one set and the transaction reused its stored progress hint. Level-batched
-  // proof nodes and pinned artifact handoffs now use 18 / 20.
+  // proof nodes and pinned artifact handoffs then used 18 / 20. PGlite /
+  // Postgres now measure 17 / 19.
   expect(page).toBeLessThanOrEqual(
-    18 + (getDefaultApiDatabaseKind() === "postgres" ? 2 : 0),
+    17 + (getDefaultApiDatabaseKind() === "postgres" ? 2 : 0),
   );
 }, 30_000);

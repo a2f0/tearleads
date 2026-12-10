@@ -102,6 +102,7 @@
       "recordedAt": "2026-12-10T17:34:38.483Z",
       "revision": "62400448380f5e88e66eab6331f4ad3fb207ebc0",
       "dirty": false,
+      "pr": 3845,
       "issues": [],
       "snapshotFile": "snapshots/006-memberships-revision.json",
       "notes": "Close to idle (one agent finished a repair during it). Canary requests 204 to 201: a reconnect that holds an unchanged membership list no longer reads it (reconnect without pending work 4 to 3 requests, after a peer folder create 7 to 6). Restarts hold no list and read once, as before. Hub authorization is unchanged at 10 statements for a declaration that names no revision; one that names a revision adds the one statement the list route no longer runs. The fresh-reader rotation's 30 requests are an ordering: three reruns of the suite on this tree measured 29. Measured on the device-chain store branch plus the memberships commit, before either was merged.",

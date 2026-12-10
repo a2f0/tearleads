@@ -132,9 +132,11 @@ for (const committed of [false, true]) {
     const transactionStatements =
       getDefaultApiDatabaseKind() === "postgres" ? 2 : 0;
     expect(sweep).toHaveLength(3);
-    for (const [index, ceiling] of [46, 58, 64].entries())
+    // Measured on PGlite, with an empty and a nonempty committed frontier
+    // alike: unlinks 43, 55, and 61; their links 44, 56, and 62.
+    for (const [index, ceiling] of [43, 55, 61].entries())
       expect(sweep[index]).toBeLessThanOrEqual(ceiling + transactionStatements);
-    for (const [index, ceiling] of [45, 57, 63].entries())
+    for (const [index, ceiling] of [44, 56, 62].entries())
       expect(linkSweep[index]).toBeLessThanOrEqual(
         ceiling + transactionStatements,
       );

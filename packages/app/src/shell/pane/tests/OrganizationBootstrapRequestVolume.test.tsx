@@ -147,9 +147,12 @@ test(
         // response reports unchanged: no device chain read, no key envelope
         // read, and no PUT /auth/device-state.
         // Includes ML-KEM-1024 wraps and ML-DSA-87 signed content-key bundles (#3588).
-        // Measured 14 in ten runs; one more for the second root pass below.
+        // Measured 14 in every run; one more for the second root pass below.
+        // 373.0 KB sent and 25.1 KB received; keep about 3% and 10% headroom,
+        // which covers that pass's read-only sync (0.4 KB sent, 0.3 KB
+        // received).
         total: 15,
-        bodyBytes: { request: 385_000, response: 30_000 },
+        bodyBytes: { request: 385_000, response: 27_500 },
         byRequest: {
           "GET /auth/device-states/:userId": 0,
           "PUT /auth/device-state": 0,

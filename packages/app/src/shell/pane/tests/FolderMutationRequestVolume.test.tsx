@@ -252,20 +252,22 @@ test("folder creation, document linking, unlinking and trash have separate reque
       await expectNote(pane, "/", true);
     },
     budget: {
-      // Validate history before accepting the local unlink; its durable
-      // intent's replay reuses that proof and warm organization policy while
-      // the document is unchanged. No attachment listing: the device holds no
-      // attachment row for the document. Compact v2 grants and body
-      // `knownCitations` leave ~18.9 KB sent and 15.5 KB received.
-      total: 4,
-      bodyBytes: { request: 31_000, response: 29_000 },
+      // One policy check and the unlink (measured 2 in every run). The
+      // unlink rotates the content key without a baseline, and signs against
+      // the writer projection the link's acknowledgement primed, so it reads
+      // no document projection and syncs nothing; its durable intent's
+      // replay reuses the warm organization policy. No attachment listing:
+      // the device holds no attachment row for the document. 18.8 KB sent
+      // and 0.7 KB received; keep about 5% and 10% headroom.
+      total: 2,
+      bodyBytes: { request: 19_800, response: 760 },
       byRequest: {
         "GET /principals/organization/:organizationId/policy": 1,
         "GET /principals/group/:groupId/policy": 0,
         "GET /principals/history": 0,
         "GET /documents/:documentId/attachments": 0,
-        "POST /documents/writer-projections/query": 1,
-        "POST /documents/:documentId/sync": 1,
+        "POST /documents/writer-projections/query": 0,
+        "POST /documents/:documentId/sync": 0,
         "POST /documents/:documentId/unlink": 1,
       },
     },
@@ -292,12 +294,12 @@ test("folder creation, document linking, unlinking and trash have separate reque
       // cites no rewraps without listing (the device holds no attachment row
       // for the document) and the unlink re-cites what the link committed.
       // The first write into Trash reads its projection, and the unlink leg
-      // reuses the unchanged document's rotation proof (no sync or document
-      // projection). Compact v2 grants, authored KEK citations, and
-      // held-directory body `knownCitations` keep sent bytes within 28.0 KB
-      // and received bytes within 3.6 KB.
+      // signs against the projection the link leg's acknowledgement primed
+      // (no sync or document projection). Compact v2 grants, authored KEK
+      // citations, and held-directory body `knownCitations` leave 33.7 KB
+      // sent and 3.3 KB received; keep about 5% and 10% headroom.
       total: 4,
-      bodyBytes: { request: 44_500, response: 3_600 },
+      bodyBytes: { request: 35_500, response: 3_600 },
       byRequest: {
         "GET /principals/organization/:organizationId/policy": 1,
         "GET /principals/group/:groupId/policy": 0,

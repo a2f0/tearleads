@@ -104,11 +104,11 @@ async function signGroupSuccessor(actor: TestUser, groupId: string) {
 // projection handoffs plus the two identity-registry verification reads now
 // measure 89 and 109 on PGlite. Skipping the held read-model head relock,
 // reusing roster sync's Members reachability for seats and publishing the
-// history progress rows in one upsert: 86 and 105. PostgreSQL keeps its two /
-// four transaction-control allowances; admission reads remain at every
-// original guard. Counting the route alone, a commit whose organization
-// directory keeps its key measures the same as one that rotates it (96 on
-// PGlite), and sends the same bytes.
+// history progress rows in one upsert: 86 and 105. PGlite now measures 82
+// and 101, and Postgres two / four transaction controls more; admission reads
+// remain at every original guard. Counting the route alone, a commit whose
+// organization directory keeps its key measures the same as one that rotates
+// it (92 on PGlite, 94 on Postgres), and sends the same bytes.
 test("group create and group policy commit stay within their statement budgets", async () => {
   const actor = createTestUser();
   await registerUser(actor);
@@ -162,14 +162,14 @@ test("group create and group policy commit stay within their statement budgets",
   const keptRoute = await routeStatements(actor.userEncryptionKem.secretKey);
 
   expect(create).toBeLessThanOrEqual(
-    86 + (getDefaultApiDatabaseKind() === "postgres" ? 2 : 0),
+    82 + (getDefaultApiDatabaseKind() === "postgres" ? 2 : 0),
   );
   expect(commit).toBeLessThanOrEqual(
-    105 + (getDefaultApiDatabaseKind() === "postgres" ? 4 : 0),
+    101 + (getDefaultApiDatabaseKind() === "postgres" ? 4 : 0),
   );
   for (const statements of [rotatedRoute, keptRoute])
     expect(statements).toBeLessThanOrEqual(
-      96 + (getDefaultApiDatabaseKind() === "postgres" ? 4 : 0),
+      92 + (getDefaultApiDatabaseKind() === "postgres" ? 2 : 0),
     );
   expect(keptRoute).toBeLessThanOrEqual(rotatedRoute);
 });
@@ -195,7 +195,8 @@ test("the first Admins-governed group create stays within its statement budget",
     postGroup(actor, organizationId, createBody),
   );
 
+  // Measured 87 on PGlite and 89 on Postgres.
   expect(create).toBeLessThanOrEqual(
-    90 + (getDefaultApiDatabaseKind() === "postgres" ? 2 : 0),
+    87 + (getDefaultApiDatabaseKind() === "postgres" ? 2 : 0),
   );
 });
