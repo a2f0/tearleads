@@ -8,6 +8,7 @@ export type TokenKind =
   | "doc"
   | "comment"
   | "string"
+  | "char"
   | "ident"
   | "number"
   | "punct";
@@ -110,13 +111,40 @@ function decodeEscapedString(
   throw new Error(`${fileName}: unterminated string literal at ${start}`);
 }
 
+function tryReadCharLiteral(
+  text: string,
+  start: number,
+  fileName: string,
+): { readonly value: string; readonly end: number } | undefined {
+  let quoteIndex = start;
+  if (text[start] === "b" && text[start + 1] === "'") quoteIndex = start + 1;
+  else if (text[start] !== "'") return undefined;
+
+  const first = text[quoteIndex + 1];
+  if (first === undefined) return undefined;
+  if (first === "\\") {
+    const decoded = decodeEscapeSequence(text, quoteIndex + 1, fileName);
+    if (text[decoded.nextIndex] !== "'") {
+      throw new Error(`${fileName}: unterminated char literal at ${start}`);
+    }
+    return { value: decoded.value, end: decoded.nextIndex + 1 };
+  }
+  // Distinguish a char literal (`'x'`) from a Rust lifetime (`'static`).
+  if (text[quoteIndex + 2] === "'") {
+    return { value: first, end: quoteIndex + 3 };
+  }
+  return undefined;
+}
+
 function tryReadRawString(
   text: string,
   start: number,
   fileName: string,
 ): { readonly value: string; readonly end: number } | undefined {
-  if (text[start] !== "r") return undefined;
-  let index = start + 1;
+  let index = start;
+  if (text[index] === "b" && text[index + 1] === "r") index += 1;
+  if (text[index] !== "r") return undefined;
+  index += 1;
   let hashes = 0;
   while (text[index] === "#") {
     hashes += 1;
@@ -201,20 +229,18 @@ function readWordOrNumber(
   return { kind, value: text.slice(start, end), start, end };
 }
 
-function readNextToken(
+function tryReadStringOrCharToken(
   fileName: string,
   text: string,
   index: number,
-): { readonly token: Token | undefined; readonly end: number } {
+): { readonly token: Token; readonly end: number } | undefined {
   const ch = text[index] ?? "";
-  if (ch === "/" && text[index + 1] === "/") {
-    return readLineComment(text, index);
-  }
-  if (ch === "/" && text[index + 1] === "*") {
-    return { token: undefined, end: skipBlockComment(text, index, fileName) };
-  }
-  if (ch === '"') {
-    const parsed = decodeEscapedString(text, index, fileName);
+  if (ch === '"' || (ch === "b" && text[index + 1] === '"')) {
+    const parsed = decodeEscapedString(
+      text,
+      ch === "b" ? index + 1 : index,
+      fileName,
+    );
     return {
       token: {
         kind: "string",
@@ -223,6 +249,18 @@ function readNextToken(
         end: parsed.end,
       },
       end: parsed.end,
+    };
+  }
+  const charLiteral = tryReadCharLiteral(text, index, fileName);
+  if (charLiteral !== undefined) {
+    return {
+      token: {
+        kind: "char",
+        value: charLiteral.value,
+        start: index,
+        end: charLiteral.end,
+      },
+      end: charLiteral.end,
     };
   }
   const rawString = tryReadRawString(text, index, fileName);
@@ -237,6 +275,23 @@ function readNextToken(
       end: rawString.end,
     };
   }
+  return undefined;
+}
+
+function readNextToken(
+  fileName: string,
+  text: string,
+  index: number,
+): { readonly token: Token | undefined; readonly end: number } {
+  const ch = text[index] ?? "";
+  if (ch === "/" && text[index + 1] === "/") {
+    return readLineComment(text, index);
+  }
+  if (ch === "/" && text[index + 1] === "*") {
+    return { token: undefined, end: skipBlockComment(text, index, fileName) };
+  }
+  const literal = tryReadStringOrCharToken(fileName, text, index);
+  if (literal !== undefined) return literal;
   if (/[A-Za-z_]/.test(ch)) {
     const token = readWordOrNumber(text, index, /[A-Za-z0-9_]/, "ident");
     return { token, end: token.end };

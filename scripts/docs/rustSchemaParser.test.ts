@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { tokenizeRust } from "./rustLexer";
 import { parseRustMigrations } from "./rustMigrationsParser";
 import { loadRustSchema } from "./rustSchemaDescribe";
 import {
@@ -277,5 +278,52 @@ describe("describeRustTable & parseCreateIndexDdl", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  test("rejects unsupported CREATE TABLE clauses instead of dropping them", () => {
+    expect(() =>
+      describeRustTable({
+        exportName: "CONFLICT_PK",
+        name: "conflict_pk",
+        kind: "table",
+        createSql: `CREATE TABLE IF NOT EXISTS "conflict_pk" (\n  "a" TEXT NOT NULL,\n  "b" TEXT NOT NULL,\n  PRIMARY KEY ("a", "b") ON CONFLICT REPLACE\n)`,
+        indexes: [],
+        docComment: "",
+      }),
+    ).toThrow("Unsupported CREATE TABLE clause in conflict_pk");
+  });
+});
+
+describe("tokenizeRust", () => {
+  test("handles char/byte literals, lifetimes, escapes, raw strings, and nested comments", () => {
+    const tokens = tokenizeRust(
+      "sample.rs",
+      [
+        "//! inner doc ignored",
+        "//// regular comment, not doc",
+        "/// outer doc",
+        "/* outer /* nested */ comment */",
+        `const A: char = '"';`,
+        `const B: u8 = b'"';`,
+        `const C: char = '\\'';`,
+        `const S: &'static str = "a\\x41\\u{1f600}\\\n  b";`,
+        `const R: &str = r##"quote "# inside"##;`,
+      ].join("\n"),
+    );
+    expect(
+      tokens
+        .filter((token) =>
+          ["doc", "comment", "char", "string"].includes(token.kind),
+        )
+        .map((token) => [token.kind, token.value]),
+    ).toEqual([
+      ["comment", "// regular comment, not doc"],
+      ["doc", "outer doc"],
+      ["char", '"'],
+      ["char", '"'],
+      ["char", "'"],
+      ["string", "aA\u{1f600}b"],
+      ["string", 'quote "# inside'],
+    ]);
   });
 });

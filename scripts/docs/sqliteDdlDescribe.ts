@@ -187,7 +187,11 @@ function classifyTableClause(
     );
   }
   const colMatch = /^"([^"]+)"\s+([\s\S]+)$/.exec(clause);
-  if (colMatch === null) return;
+  if (colMatch === null) {
+    throw new Error(
+      `Unsupported CREATE TABLE clause in ${tableName}: ${clause}`,
+    );
+  }
   const colName = unquoteIdentifier(`"${colMatch[1] ?? ""}"`);
   const withoutStrings = (colMatch[2] ?? "").replace(/'(?:''|[^'])*'/g, "''");
   if (/\bCHECK\s*\(/i.test(withoutStrings)) {

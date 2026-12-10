@@ -114,6 +114,9 @@ describe("legacy TS Drizzle SQLite schema parity", () => {
       }
       expect(actual.kind ?? "table").toBe(expected.kind);
       expect(actual.ddl).toEqual(expected.ddl);
+      // Drizzle splits single-column primary keys across column `.primaryKey()`
+      // and table `primaryKey(...)`, while canonical SQLite DDL declares them
+      // inline; compare effective primary key columns instead of raw placement.
       expect(effectivePrimaryKeyColumns(actual)).toEqual(
         effectivePrimaryKeyColumns(expected),
       );

@@ -43,8 +43,6 @@ const groupTitles: Readonly<Record<string, string>> = {
   "packages/loro/src/server/schema.ts": "Documents and updates",
   "packages/api-shared/src/schema/revenuecatWebhookEvents.ts":
     "RevenueCat webhook events",
-  "packages/client-sdk/src/data/sqlite/migrations/migrateLocalSchema.ts":
-    "Local schema migrations",
 };
 
 /**
