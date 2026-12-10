@@ -263,15 +263,19 @@ export class NativeKeystoreManager {
           500,
         );
       }
+      // Record keyId in the state marker BEFORE writing to the OS keychain so
+      // a state-file I/O error never leaves an untracked, un-wipeable entry in
+      // the OS credential store.
+      await this.recordKeyId(keyId);
       try {
         const encoded = encodeBase64(rawKey);
         this.keychain.set(this.service, keyId, encoded);
       } catch (error) {
+        await this.forgetKeyId(keyId).catch(() => undefined);
         throw classifyKeychainError(error);
       } finally {
         rawKey.fill(0);
       }
-      await this.recordKeyId(keyId);
       return { keyId, provider: ELECTROBUN_KEYSTORE_PROVIDER };
     });
   }

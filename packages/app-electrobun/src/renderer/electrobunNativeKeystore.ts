@@ -2,8 +2,10 @@ import {
   createIndexedDbWrappingKeyKeystore,
   createNativeBridgeWrappingKeyKeystore,
   type NativeBridgeKeystoreTransport,
+  type WrappedLocalSecretEnvelope,
   type WrappingKeyKeystore,
 } from "@tearleads/client-sdk";
+import type { AppHostConfigOptions } from "app/host/AppHostConfig";
 import {
   ELECTROBUN_NATIVE_KEYSTORE_DELETE_PATH,
   ELECTROBUN_NATIVE_KEYSTORE_ENSURE_PATH,
@@ -13,10 +15,19 @@ import {
 import type { ElectrobunNativeBridgeClient } from "./nativeBridgeClient";
 
 const ELECTROBUN_OS_KEYCHAIN_PROVIDER = "electrobun-os-keychain";
+const ELECTROBUN_HEADLESS_CRYPTO_KEY_PROVIDER =
+  "electrobun-indexeddb-cryptokey";
+const ELECTROBUN_HEADLESS_CRYPTO_KEY_DATABASE =
+  "tearleads-local-keyring-cryptokey";
 const LEGACY_BROWSER_INDEXED_DB_PROVIDER = "browser-indexeddb";
 
 export interface ElectrobunNativeKeystoreOptions {
   /** Override IndexedDB factory used only during lazy legacy manifest migration. */
+  readonly legacyIndexedDB?: IDBFactory | undefined;
+}
+
+export interface ElectrobunHeadlessKeystoreOptions {
+  readonly indexedDB?: IDBFactory | undefined;
   readonly legacyIndexedDB?: IDBFactory | undefined;
 }
 
@@ -129,4 +140,91 @@ export function createElectrobunNativeKeystore(
     provider: ELECTROBUN_OS_KEYCHAIN_PROVIDER,
     transport: createElectrobunKeystoreTransport(bridge),
   });
+}
+
+/**
+ * Headless Linux fallback keystore when D-Bus Secret Service is unavailable.
+ * Stores fresh wrapping keys as non-extractable `CryptoKey`s in Chromium CEF
+ * IndexedDB while lazily unwrapping and upgrading any pre-existing `raw-bytes`
+ * `browser-indexeddb` manifests (plain or PIN-locked) from earlier Electrobun
+ * builds.
+ */
+export function createElectrobunHeadlessCryptoKeyKeystore(
+  options?: ElectrobunHeadlessKeystoreOptions,
+): WrappingKeyKeystore {
+  const primary = createIndexedDbWrappingKeyKeystore({
+    databaseName: ELECTROBUN_HEADLESS_CRYPTO_KEY_DATABASE,
+    indexedDB: options?.indexedDB,
+    keyMaterialStorage: "crypto-key",
+    provider: ELECTROBUN_HEADLESS_CRYPTO_KEY_PROVIDER,
+  });
+  let legacyInstance: WrappingKeyKeystore | null = null;
+  const getLegacy = (): WrappingKeyKeystore => {
+    if (!legacyInstance) {
+      legacyInstance = createIndexedDbWrappingKeyKeystore({
+        indexedDB: options?.legacyIndexedDB ?? options?.indexedDB,
+        keyMaterialStorage: "raw-bytes",
+      });
+    }
+    return legacyInstance;
+  };
+  const isLegacyEnvelope = (envelope: WrappedLocalSecretEnvelope): boolean =>
+    envelope.provider === LEGACY_BROWSER_INDEXED_DB_PROVIDER;
+
+  return {
+    provider: ELECTROBUN_HEADLESS_CRYPTO_KEY_PROVIDER,
+    close() {
+      primary.close?.();
+      const legacy = legacyInstance;
+      legacyInstance = null;
+      legacy?.close?.();
+    },
+    async cleanupMigratedWrappingKey(scope, envelope) {
+      if (isLegacyEnvelope(envelope)) {
+        await getLegacy().deleteWrappingKey(scope);
+      }
+    },
+    deleteWrappingKey: (scope) => primary.deleteWrappingKey(scope),
+    getOrCreateWrappingKey: (scope) => primary.getOrCreateWrappingKey(scope),
+    needsRewrap: isLegacyEnvelope,
+    unwrapSecret(input) {
+      if (isLegacyEnvelope(input.envelope)) {
+        return getLegacy().unwrapSecret(input);
+      }
+      return primary.unwrapSecret(input);
+    },
+    wrapSecret: (input) => primary.wrapSecret(input),
+  };
+}
+
+/**
+ * Resolves the local-keyring host options for Electrobun boot:
+ * - Native storage with OS keystore enabled (macOS, Windows, desktop Linux):
+ *   wraps in the Bun main process via OS Keychain / Credential Manager / Secret
+ *   Service and lazily migrates pre-upgrade `raw-bytes` manifests.
+ * - Native storage on headless Linux without D-Bus Secret Service: wraps with
+ *   non-extractable `CryptoKey`s in Chromium CEF IndexedDB and lazily upgrades
+ *   pre-existing `raw-bytes` manifests.
+ * - Dev-only worker fallback without the native bridge: retains `"raw-bytes"`
+ *   so unsigned macOS WKWebView dev launches do not hit `DataCloneError`.
+ */
+export function resolveElectrobunKeyringHostOptions(input: {
+  readonly bridgeClient: ElectrobunNativeBridgeClient | null;
+  readonly useNativeKeystore: boolean;
+  readonly useNativeStorage: boolean;
+}): Pick<
+  AppHostConfigOptions,
+  "createWrappingKeyKeystore" | "localKeyringKeyMaterialStorage"
+> {
+  if (input.useNativeStorage && input.bridgeClient) {
+    const bridge = input.bridgeClient;
+    return {
+      createWrappingKeyKeystore: input.useNativeKeystore
+        ? () => createElectrobunNativeKeystore(bridge)
+        : () => createElectrobunHeadlessCryptoKeyKeystore(),
+    };
+  }
+  return {
+    localKeyringKeyMaterialStorage: "raw-bytes",
+  };
 }

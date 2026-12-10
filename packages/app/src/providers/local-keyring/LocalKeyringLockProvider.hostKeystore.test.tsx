@@ -6,7 +6,7 @@ import {
   type WrappingKeyKeystore,
 } from "@tearleads/client-sdk";
 import { act, cleanup, render, waitFor } from "@testing-library/react";
-import { useEffect } from "react";
+import { StrictMode, useEffect } from "react";
 import { createFakeIndexedDb } from "../../../test/helpers/fakeIndexedDb";
 import { createAppHostConfig } from "../../host/AppHostConfig";
 import { AppHostConfigProvider } from "../host/AppHostConfigProvider";
@@ -219,6 +219,77 @@ test("host-injected keystore and manifest store support PIN locking even without
     await act(async () => {
       await expect(lockRef.current?.unlock("937184")).resolves.toBe(true);
     });
+    const reopened = await lockRef.current
+      ?.createLocalKeyring?.()
+      .loadSession(BLOB_STORE_SCOPE);
+    expect(reopened?.sqliteKey).toBe(sqliteKey);
+    reopened?.dispose();
+  } finally {
+    globalThis.localStorage.clear();
+    if (hadIndexedDB) {
+      Reflect.set(globalThis, "indexedDB", originalIndexedDB);
+    } else {
+      Reflect.deleteProperty(globalThis, "indexedDB");
+    }
+  }
+});
+
+test("LocalKeyringLockProvider survives React StrictMode double-mount with browser IndexedDB manifest store", async () => {
+  const originalIndexedDB = globalThis.indexedDB;
+  const hadIndexedDB = "indexedDB" in globalThis;
+  const fakeIndexedDb = createFakeIndexedDb();
+  const sharedKeystore = createMemoryWrappingKeyKeystore();
+  const createWrappingKeyKeystore = (): WrappingKeyKeystore => sharedKeystore;
+
+  globalThis.localStorage.clear();
+  Reflect.set(globalThis, "indexedDB", fakeIndexedDb);
+
+  try {
+    const lockRef: { current: LocalKeyringLock | null } = { current: null };
+
+    render(
+      <StrictMode>
+        <AppHostConfigProvider
+          value={createAppHostConfig({
+            apiBaseUrl: "http://api.example.test",
+            createWrappingKeyKeystore,
+            wsUrl: "ws://events.example.test",
+          })}
+        >
+          <LocalKeyringLockProvider>
+            <LockProbe
+              onReady={(lock) => {
+                lockRef.current = lock;
+              }}
+            />
+          </LocalKeyringLockProvider>
+        </AppHostConfigProvider>
+      </StrictMode>,
+    );
+
+    await waitFor(() => {
+      expect(lockRef.current?.canManagePinCode).toBe(true);
+    });
+
+    const session = await lockRef.current
+      ?.createLocalKeyring?.()
+      .getOrCreateSession(BLOB_STORE_SCOPE);
+    const sqliteKey = session?.sqliteKey;
+    session?.dispose();
+
+    await act(async () => {
+      await expect(lockRef.current?.setPinCode("619284")).resolves.toBe(true);
+    });
+    act(() => {
+      expect(lockRef.current?.lock()).toBe(true);
+    });
+    await act(async () => {
+      await expect(lockRef.current?.unlock("619284")).resolves.toBe(true);
+    });
+    await act(async () => {
+      await expect(lockRef.current?.clearPinCode("619284")).resolves.toBe(true);
+    });
+
     const reopened = await lockRef.current
       ?.createLocalKeyring?.()
       .loadSession(BLOB_STORE_SCOPE);

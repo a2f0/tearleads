@@ -16,7 +16,7 @@ import { configureElectrobunSentry } from "../diagnostics/sentry";
 import { createElectrobunFileSaver } from "./electrobunFileSaver";
 import { createElectrobunNativeBlobStore } from "./electrobunNativeBlobStore";
 import { createElectrobunNativeEngineClient } from "./electrobunNativeEngineClient";
-import { createElectrobunNativeKeystore } from "./electrobunNativeKeystore";
+import { resolveElectrobunKeyringHostOptions } from "./electrobunNativeKeystore";
 import { createElectrobunNativeSQLiteRuntime } from "./electrobunNativeSqliteRuntime";
 import { createFallbackWorkerEngineClient } from "./electrobunWorkerEngineClient";
 import { shareTelemetryConsentWithMainProcess } from "./mainProcessTelemetryConsent";
@@ -104,22 +104,21 @@ renderApp(createRoot(elem), {
             createElectrobunNativeEngineClient(nativeBridgeClient, options),
           createSQLiteRuntime: () =>
             createElectrobunNativeSQLiteRuntime(nativeBridgeClient),
-          // Wrapping keys live in the OS Keychain / Credential Manager / Linux
-          // Secret Service inside the Bun main process (never crossing into the
-          // WebView), while LocalKeyringLockProvider keeps PIN locking enabled.
-          // Headless Linux without a Secret Service daemon falls back cleanly
-          // to Chromium CEF's non-extractable CryptoKey IndexedDB store.
-          ...(useNativeKeystore
-            ? {
-                createWrappingKeyKeystore: () =>
-                  createElectrobunNativeKeystore(nativeBridgeClient),
-              }
-            : {}),
         }
       : {
           createEngineClient: createFallbackWorkerEngineClient,
           createSQLiteRuntime: createFallbackWorkerSQLiteRuntime,
         }),
+    // Wrapping keys live in the OS Keychain / Credential Manager / Linux Secret
+    // Service inside the Bun main process (never crossing into the WebView),
+    // while LocalKeyringLockProvider keeps PIN locking enabled. Headless Linux
+    // without Secret Service uses non-extractable CryptoKey IndexedDB with lazy
+    // upgrade migration from pre-existing raw-bytes manifests.
+    ...resolveElectrobunKeyringHostOptions({
+      bridgeClient: nativeBridgeClient,
+      useNativeKeystore,
+      useNativeStorage,
+    }),
     probeApiNetworkFailures: true,
     profile: APP_HOST_PROFILES.app,
     // Electrobun is also a single WKWebView backed by one dedicated worker.

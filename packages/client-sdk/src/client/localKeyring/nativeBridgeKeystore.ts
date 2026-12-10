@@ -249,11 +249,11 @@ class NativeBridgeWrappingKeyKeystore implements WrappingKeyKeystore {
     });
     if (
       response.provider !== this.provider ||
-      response.algorithm !== AES_GCM_ALGORITHM
+      response.algorithm !== AES_GCM_ALGORITHM ||
+      response.keyId !== handle.keyId
     ) {
       throw new Error("Unexpected native keystore wrap response.");
     }
-    assertNonEmptyString(response.keyId, "Native keystore wrap key id");
     assertValidAesGcmFields(response.ivBase64, response.ciphertextBase64);
 
     return {

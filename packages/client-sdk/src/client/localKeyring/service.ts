@@ -56,8 +56,13 @@ class LocalKeyringService implements LocalKeyring {
     this.sessionOperationsByScopeKey.delete(scopeKey);
     const currentSession = await currentOperation?.catch(() => null);
     currentSession?.dispose();
-    const existingManifest =
-      await this.options.manifestStore.loadManifest(scope);
+    let existingManifest: LocalKeyringManifest | null = null;
+    try {
+      existingManifest = await this.options.manifestStore.loadManifest(scope);
+    } catch {
+      // Corrupt manifests must still be deletable so callers can recover.
+      existingManifest = null;
+    }
     await this.options.manifestStore.deleteManifest(scope);
     await this.options.keystore.deleteWrappingKey(scope);
     if (
@@ -164,13 +169,42 @@ class LocalKeyringService implements LocalKeyring {
     manifest: LocalKeyringManifest,
   ): Promise<LocalKeyringSession> {
     assertLocalKeyringManifest(manifest);
-    const rootKey = await this.options.keystore.unwrapSecret({
-      context: localSecretContext(manifest.scope, "account-root"),
-      envelope: manifest.rootKeyEnvelope,
-    });
-
+    const needsMigration =
+      this.options.keystore.needsRewrap?.(manifest.rootKeyEnvelope) === true;
     let activeManifest = manifest;
-    if (this.options.keystore.needsRewrap?.(manifest.rootKeyEnvelope)) {
+    let rootKey: Uint8Array<ArrayBuffer>;
+    try {
+      rootKey = await this.options.keystore.unwrapSecret({
+        context: localSecretContext(manifest.scope, "account-root"),
+        envelope: manifest.rootKeyEnvelope,
+      });
+    } catch (error) {
+      if (!needsMigration) {
+        throw error;
+      }
+      // Another concurrent keyring instance may have just migrated this
+      // manifest and deleted the superseded legacy wrapping key. Reload once
+      // and retry if the persisted manifest has already moved off the legacy
+      // provider.
+      const latest = await this.options.manifestStore.loadManifest(
+        manifest.scope,
+      );
+      if (
+        !latest ||
+        this.options.keystore.needsRewrap?.(latest.rootKeyEnvelope) === true
+      ) {
+        throw error;
+      }
+      assertLocalKeyringManifest(latest);
+      activeManifest = latest;
+      rootKey = await this.options.keystore.unwrapSecret({
+        context: localSecretContext(latest.scope, "account-root"),
+        envelope: latest.rootKeyEnvelope,
+      });
+      return createLocalKeyringSession({ manifest: activeManifest, rootKey });
+    }
+
+    if (needsMigration) {
       try {
         activeManifest = await this.migrateManifest(manifest, rootKey);
       } catch (error) {

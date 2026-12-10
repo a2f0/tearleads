@@ -96,8 +96,8 @@
       "bytes": 26551
     },
     "packages/client-sdk/src/workflows/README.md": {
-      "lines": 641,
-      "bytes": 48552
+      "lines": 648,
+      "bytes": 48975
     },
     "packages/core/proto/tearleads/core/v1/keying_container.proto": {
       "lines": 565,

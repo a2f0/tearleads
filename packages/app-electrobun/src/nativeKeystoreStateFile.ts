@@ -7,6 +7,62 @@ export const ELECTROBUN_KEYSTORE_MODE_FILE = "native-keystore-mode.json";
 
 export type ElectrobunKeystoreMode = "os-keychain" | "browser-indexeddb";
 
+export type LinuxKeystoreModeState =
+  | { readonly status: "unprobed" }
+  | { readonly status: "os-keychain" }
+  | { readonly status: "browser-indexeddb" };
+
+export type LinuxKeystoreModeEvent =
+  | { readonly type: "existing-keys-marker" }
+  | { readonly type: "probe-available" }
+  | { readonly type: "probe-unavailable" }
+  | { readonly type: "probe-locked" };
+
+export interface LinuxKeystoreModeResolution {
+  readonly nativeKeystore: boolean;
+  readonly nextState: LinuxKeystoreModeState;
+  readonly persistMode: ElectrobunKeystoreMode | null;
+}
+
+/**
+ * Pure transition for Linux keystore mode selection. Once pinned to either
+ * `"os-keychain"` or `"browser-indexeddb"`, subsequent boots never switch
+ * backends until device reset wipes the mode marker. A locked Secret Service
+ * stays unpinned and fails closed on `nativeKeystore = true`.
+ */
+export function transitionLinuxKeystoreMode(
+  state: LinuxKeystoreModeState,
+  event: LinuxKeystoreModeEvent,
+): LinuxKeystoreModeResolution {
+  if (state.status === "os-keychain") {
+    return { nativeKeystore: true, nextState: state, persistMode: null };
+  }
+  if (state.status === "browser-indexeddb") {
+    return { nativeKeystore: false, nextState: state, persistMode: null };
+  }
+  switch (event.type) {
+    case "existing-keys-marker":
+    case "probe-available":
+      return {
+        nativeKeystore: true,
+        nextState: { status: "os-keychain" },
+        persistMode: "os-keychain",
+      };
+    case "probe-unavailable":
+      return {
+        nativeKeystore: false,
+        nextState: { status: "browser-indexeddb" },
+        persistMode: "browser-indexeddb",
+      };
+    case "probe-locked":
+      return {
+        nativeKeystore: true,
+        nextState: { status: "unprobed" },
+        persistMode: null,
+      };
+  }
+}
+
 const KEY_ID_PATTERN = /^electrobun-os-keychain:v1:[0-9a-f]{64}$/u;
 
 function isEnoentError(error: unknown): boolean {

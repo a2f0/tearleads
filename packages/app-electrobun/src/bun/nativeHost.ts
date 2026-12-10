@@ -26,7 +26,10 @@ import {
 } from "../nativeKeystoreManager";
 import {
   ELECTROBUN_KEYSTORE_MODE_FILE,
+  type LinuxKeystoreModeEvent,
+  type LinuxKeystoreModeState,
   readPinnedKeystoreModeSync,
+  transitionLinuxKeystoreMode,
   writePinnedKeystoreModeSync,
 } from "../nativeKeystoreStateFile";
 import { NativeSqliteManager } from "../nativeSqliteManager";
@@ -100,6 +103,25 @@ function verifyNativeSqliteLoads(deps: CoreNativeHostDeps): void {
   probe.close();
 }
 
+function probeLinuxKeychainEvent(
+  keychain: NativeKeychainBackend,
+  service: string,
+): LinuxKeystoreModeEvent {
+  try {
+    keychain.get(service, KEYCHAIN_PROBE_ACCOUNT);
+    return { type: "probe-available" };
+  } catch (error) {
+    if (error instanceof NativeKeychainError && error.kind === "unavailable") {
+      console.warn(
+        "electrobun: Linux D-Bus Secret Service is unavailable; pinning Chromium IndexedDB CryptoKey wrapping",
+        error.message,
+      );
+      return { type: "probe-unavailable" };
+    }
+    return { type: "probe-locked" };
+  }
+}
+
 function resolveNativeKeystoreEnabled(input: {
   readonly hasExistingKeystoreMarker: boolean;
   readonly keychain: NativeKeychainBackend;
@@ -118,30 +140,20 @@ function resolveNativeKeystoreEnabled(input: {
     return true;
   }
   const pinnedMode = readPinnedKeystoreModeSync(input.modeFilePath);
-  if (pinnedMode !== null) {
-    return pinnedMode === "os-keychain";
+  const initialState: LinuxKeystoreModeState = pinnedMode
+    ? { status: pinnedMode }
+    : { status: "unprobed" };
+  if (initialState.status !== "unprobed") {
+    return initialState.status === "os-keychain";
   }
-  if (input.hasExistingKeystoreMarker) {
-    writePinnedKeystoreModeSync(input.modeFilePath, "os-keychain");
-    return true;
+  const event: LinuxKeystoreModeEvent = input.hasExistingKeystoreMarker
+    ? { type: "existing-keys-marker" }
+    : probeLinuxKeychainEvent(input.keychain, input.service);
+  const resolution = transitionLinuxKeystoreMode(initialState, event);
+  if (resolution.persistMode !== null) {
+    writePinnedKeystoreModeSync(input.modeFilePath, resolution.persistMode);
   }
-  try {
-    input.keychain.get(input.service, KEYCHAIN_PROBE_ACCOUNT);
-    writePinnedKeystoreModeSync(input.modeFilePath, "os-keychain");
-    return true;
-  } catch (error) {
-    if (error instanceof NativeKeychainError && error.kind === "unavailable") {
-      console.warn(
-        "electrobun: Linux D-Bus Secret Service is unavailable; pinning Chromium IndexedDB CryptoKey wrapping",
-        error.message,
-      );
-      writePinnedKeystoreModeSync(input.modeFilePath, "browser-indexeddb");
-      return false;
-    }
-    // Locked keyrings must stay on nativeKeystore=true so they fail closed
-    // instead of switching stores.
-    return true;
-  }
+  return resolution.nativeKeystore;
 }
 
 function createNativeStorageManagers(

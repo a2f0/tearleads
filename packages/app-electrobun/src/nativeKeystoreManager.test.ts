@@ -311,7 +311,7 @@ describe("NativeKeystoreManager and Electrobun renderer keystore", () => {
     expect(unauthed?.status).toBe(403);
   });
 
-  test("fails closed when the keystore state marker file is corrupt instead of overwriting it", async () => {
+  test("fails closed when the keystore state marker file is corrupt without orphaning keychain entries", async () => {
     const stateFilePath = join(rootDir, ELECTROBUN_KEYSTORE_STATE_FILE);
     await writeFile(stateFilePath, "{corrupt json", "utf8");
     const manager = new NativeKeystoreManager({
@@ -321,7 +321,27 @@ describe("NativeKeystoreManager and Electrobun renderer keystore", () => {
       stateFilePath,
     });
     await expect(manager.ensure("c".repeat(64))).rejects.toThrow(/corrupt/u);
+    expect(stubKeychain.setCount).toBe(0);
     await expect(manager.wipeAll()).rejects.toThrow(/corrupt/u);
     expect(await readFile(stateFilePath, "utf8")).toBe("{corrupt json");
+  });
+
+  test("rolls back state marker when keychain.set fails", async () => {
+    const stateFilePath = join(rootDir, ELECTROBUN_KEYSTORE_STATE_FILE);
+    const failingKeychain: NativeKeychainBackend = {
+      delete: () => false,
+      get: () => null,
+      set: () => {
+        throw new NativeKeychainError("locked", "Keychain locked on set");
+      },
+    };
+    const manager = new NativeKeystoreManager({
+      aead: NODE_AEAD,
+      keychain: failingKeychain,
+      service: "com.tearleads.app.test.local-keyring",
+      stateFilePath,
+    });
+    await expect(manager.ensure("d".repeat(64))).rejects.toThrow("locked");
+    expect(existsSync(stateFilePath)).toBe(false);
   });
 });

@@ -328,3 +328,94 @@ test("preserves legacy manifest and raw-bytes key if native rewrap fails", async
   expect(recovered?.sqliteKey).toBe(before.sqliteKey);
   recovery.close?.();
 });
+
+test("deleteSession still removes corrupt manifests when loadManifest throws", async () => {
+  const { transport } = createMemoryBridgeTransport("electrobun-os-keychain");
+  let deleted = false;
+  const corruptManifestStore = {
+    async deleteManifest() {
+      deleted = true;
+    },
+    async loadManifest() {
+      throw new Error("Corrupt local keyring manifest JSON.");
+    },
+    async saveManifest() {},
+  };
+  const keyring = createLocalKeyring({
+    keystore: createNativeBridgeWrappingKeyKeystore({
+      provider: "electrobun-os-keychain",
+      transport,
+    }),
+    manifestStore: corruptManifestStore,
+  });
+  await keyring.deleteSession(SCOPE);
+  expect(deleted).toBe(true);
+  keyring.close?.();
+});
+
+test("wrapSecret rejects a native bridge response whose keyId mismatches handle.keyId", async () => {
+  const { transport } = createMemoryBridgeTransport("ios-keychain");
+  const keystore = createNativeBridgeWrappingKeyKeystore({
+    provider: "ios-keychain",
+    transport: {
+      ...transport,
+      async wrap(input) {
+        const result = await transport.wrap(input);
+        return { ...result, keyId: "ios-keychain:v1:wrong-key-id" };
+      },
+    },
+  });
+  const handle = await keystore.getOrCreateWrappingKey(SCOPE);
+  await expect(
+    keystore.wrapSecret({
+      context: {
+        purpose: "account-root",
+        scope: {
+          accountId: SCOPE.accountId ?? null,
+          namespace: SCOPE.namespace,
+          signingFingerprint: SCOPE.signingFingerprint ?? null,
+        },
+      },
+      handle,
+      plaintext: new Uint8Array(32),
+    }),
+  ).rejects.toThrow("Unexpected native keystore wrap response.");
+});
+
+test("concurrent openSession recovers if another instance finishes migrating and deletes the legacy key first", async () => {
+  const indexedDB = createFakeIndexedDb();
+  const manifestStore = createMemoryLocalKeyringManifestStore();
+  const legacyKeyring = createWebViewLocalKeyring({ indexedDB, manifestStore });
+  const before = await legacyKeyring.getOrCreateSession(SCOPE);
+  legacyKeyring.close?.();
+
+  const { transport } = createMemoryBridgeTransport("electrobun-os-keychain");
+  const makeKeyring = () =>
+    createLocalKeyring({
+      keystore: createNativeBridgeWrappingKeyKeystore({
+        legacyKeystore: {
+          create: () =>
+            createIndexedDbWrappingKeyKeystore({
+              indexedDB,
+              keyMaterialStorage: "raw-bytes",
+            }),
+          provider: "browser-indexeddb",
+        },
+        provider: "electrobun-os-keychain",
+        transport,
+      }),
+      manifestStore,
+    });
+
+  // Two distinct keyring instances concurrently load the same unmigrated scope.
+  const first = makeKeyring();
+  const second = makeKeyring();
+  const [s1, s2] = await Promise.all([
+    first.loadSession(SCOPE),
+    second.loadSession(SCOPE),
+  ]);
+  expect(s1?.sqliteKey).toBe(before.sqliteKey);
+  expect(s2?.sqliteKey).toBe(before.sqliteKey);
+  first.close?.();
+  second.close?.();
+});

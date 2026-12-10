@@ -18,9 +18,9 @@ use zeroize::Zeroizing;
 use crate::error::HostError;
 use crate::keychain::KeychainBackend;
 
-/// Default provider label emitted by [`KeychainWrappingKeyPort::new`] for
-/// headless/CLI Rust hosts. Desktop and mobile shells supply their own
-/// platform label via [`KeychainWrappingKeyPort::with_provider`]
+/// Default provider label for headless/CLI Rust callers of
+/// [`KeychainWrappingKeyPort::new`]. Desktop and mobile shells pass their own
+/// platform label as the `provider` argument to `KeychainWrappingKeyPort::new`
 /// (`electrobun-os-keychain`, `ios-keychain`, or `android-keystore`) when
 /// targeting manifests created by those shells.
 pub const NATIVE_KEYCHAIN_PROVIDER: &str = "native-os-keychain";
