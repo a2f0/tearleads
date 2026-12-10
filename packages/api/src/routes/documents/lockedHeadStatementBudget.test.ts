@@ -99,9 +99,11 @@ test.each(["link", "unlink"] as const)(
         await listDocumentsCurrentlyLinkedToContainers([child.containerId], db)
       ).sort(),
     ).toEqual(expectedLinked);
-    // Preauthorization stops at the first sorted readable target. Visiting the
-    // child first loads its parent in a second round trip; this is independent
-    // of the four head reads removed after the lock frontier.
+    // Preauthorization stops at the first sorted readable target. Measured on
+    // PGlite: 44 for a link; for an unlink, 42 when the child sorts first and
+    // 43 when the root does, which reads access manifests once more inside
+    // the transaction. This is independent of the four head reads removed
+    // after the lock frontier.
     const childFirst =
       operation === "unlink" && child.containerId < root.kekState.containerId;
     console.info(
@@ -113,8 +115,7 @@ test.each(["link", "unlink"] as const)(
       }),
     );
     expect(counter.statements).toBeLessThanOrEqual(
-      (operation === "link" ? 45 : 49) +
-        Number(childFirst) +
+      (operation === "link" ? 44 : 43 - Number(childFirst)) +
         (getDefaultApiDatabaseKind() === "postgres" ? 2 : 0),
     );
   },

@@ -187,11 +187,14 @@ test("parent listing lanes share verified policies within one request", async ()
       singles: singleStatements,
       batch: batch.statements,
     });
-    // Measured exactly on PGlite / PostgreSQL: 21 / 27 separate, 12 / 14 batched.
+    // Measured exactly on PGlite / PostgreSQL: 21 / 21 separate (a one-lane
+    // request opens no transaction) and 12 / 13 batched (PGlite logs the
+    // snapshot's `set transaction`, PostgreSQL its `begin` and `commit`).
     // Bound the whole request, not savings from now-cheaper singular paths.
-    const txControls = getDefaultApiDatabaseKind() === "postgres" ? 2 : 0;
-    expect(singleStatements).toBeLessThanOrEqual(21 + 3 * txControls);
-    expect(batch.statements).toBeLessThanOrEqual(12 + txControls);
+    expect(singleStatements).toBeLessThanOrEqual(21);
+    expect(batch.statements).toBeLessThanOrEqual(
+      getDefaultApiDatabaseKind() === "postgres" ? 13 : 12,
+    );
   } finally {
     tree.close();
   }

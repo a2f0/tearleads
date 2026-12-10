@@ -110,12 +110,13 @@ test("linking a document with k attachments stays within its statement budget", 
   // A rewrap persists its targets without selecting them again for a discarded
   // return value. Keep the consumed reconciliation and create read-backs.
   // PostgreSQL logs BEGIN/COMMIT; PGlite uses its native transaction method.
+  // Measured 44, 56, and 62 on PGlite.
   const transactionStatements =
     getDefaultApiDatabaseKind() === "postgres" ? 2 : 0;
   expect(sweep).toHaveLength(3);
-  expect(sweep[0]).toBeLessThanOrEqual(45 + transactionStatements);
-  expect(sweep[1]).toBeLessThanOrEqual(57 + transactionStatements);
-  expect(sweep[2]).toBeLessThanOrEqual(63 + transactionStatements);
+  expect(sweep[0]).toBeLessThanOrEqual(44 + transactionStatements);
+  expect(sweep[1]).toBeLessThanOrEqual(56 + transactionStatements);
+  expect(sweep[2]).toBeLessThanOrEqual(62 + transactionStatements);
 }, 180_000);
 
 test("a blob download stays within its statement budget", async () => {
@@ -145,6 +146,7 @@ test("a blob download stays within its statement budget", async () => {
   const read = await download();
   expect(read.result).toMatchObject({ status: 200 });
   // Measured with PGlite, SQLite, and Postgres: 13 while the blob row was read
-  // after access resolved; 12 once it loads with the bindings.
-  expect(read.statements).toBeLessThanOrEqual(12);
+  // after access resolved; 12 once it loads with the bindings. PGlite and
+  // Postgres now measure 8.
+  expect(read.statements).toBeLessThanOrEqual(8);
 }, 180_000);
