@@ -174,6 +174,7 @@ export async function persistEnrolledDeviceIdentity(input: {
   readonly rootSigningPublicKey: Uint8Array;
   readonly userId: string;
 }): Promise<ReturnType<typeof userDeviceStateCheckpoint>> {
+  assertDeviceKeysActive(input.progress, input.deviceKeys);
   const checkpoint = userDeviceStateCheckpoint(input.progress);
   await input.pinLocalUserIdentity(input.userId, {
     encapsulationPublicKey: input.rootRecoveryPublicKey,
@@ -348,17 +349,15 @@ export async function commitDeviceBackedIdentitySession(input: {
   );
 }
 
-function assertDeviceActiveInVerifiedChain(
+/**
+ * The verified chain must hold this device active under the keys held here.
+ * An `enrolled` row is stored only for such a device, which is what lets a
+ * later sign-in that finds the head unchanged skip reading the chain again.
+ */
+function assertDeviceKeysActive(
   progress: UserDeviceChainProgress,
   deviceKeys: UserDeviceKeys,
-  expectedHeadStateHash: string,
 ): void {
-  if (!progress.stateHashes.includes(expectedHeadStateHash)) {
-    throw new KeyingVerificationError(
-      "hash_mismatch",
-      "The approved pairing state hash is absent from the verified device chain",
-    );
-  }
   const ownDevice = progress.devices.find(
     (device) =>
       device.deviceId === deviceKeys.deviceId && device.removedVersion === null,
@@ -375,6 +374,20 @@ function assertDeviceActiveInVerifiedChain(
       "This device's keys are not active in the verified device chain",
     );
   }
+}
+
+function assertDeviceActiveInVerifiedChain(
+  progress: UserDeviceChainProgress,
+  deviceKeys: UserDeviceKeys,
+  expectedHeadStateHash: string,
+): void {
+  if (!progress.stateHashes.includes(expectedHeadStateHash)) {
+    throw new KeyingVerificationError(
+      "hash_mismatch",
+      "The approved pairing state hash is absent from the verified device chain",
+    );
+  }
+  assertDeviceKeysActive(progress, deviceKeys);
 }
 
 export async function readAndUnwrapPairedChain(input: {

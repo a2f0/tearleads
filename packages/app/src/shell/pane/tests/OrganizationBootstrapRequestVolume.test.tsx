@@ -143,15 +143,17 @@ test(
       ],
       budget: {
         // Registration commits the genesis user_device_states row atomically
-        // (#3580), so sign-in only confirms the already-enrolled device
-        // without an extra PUT /auth/device-state round trip.
+        // (#3580) and stores the enrollment with its head, so sign-in asks
+        // only for what follows that head: one empty page confirms it, with
+        // no PUT /auth/device-state and no key envelope read.
         // Includes ML-KEM-1024 wraps and ML-DSA-87 signed content-key bundles (#3588).
-        total: 17,
-        bodyBytes: { request: 385_000, response: 54_000 },
+        // Measured 15 in ten runs; one more for the second root pass below.
+        total: 16,
+        bodyBytes: { request: 385_000, response: 30_000 },
         byRequest: {
           "GET /auth/device-states/:userId": 1,
           "PUT /auth/device-state": 0,
-          "GET /auth/device-state/keys": 1,
+          "GET /auth/device-state/keys": 0,
           // Measured 1: policy warmer shares the read across post-auth creates.
           "GET /principals/organization/:organizationId/policy": 1,
           "GET /principals/group/:groupId/policy": 0,

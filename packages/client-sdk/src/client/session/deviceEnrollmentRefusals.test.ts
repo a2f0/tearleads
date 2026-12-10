@@ -69,6 +69,9 @@ test("a commit landing between the chain and key reads is read again", async () 
     const laptop = await user.install("moved-a");
     const phone = await user.install("moved-b");
     await laptop.enroll();
+    // The head moves past the laptop's checkpoint, so its next sign-in reads
+    // the chain and the head's keys.
+    await (await user.install("moved-c")).enroll();
     // The phone pairs after the laptop read the chain and before it reads
     // the head's keys, so the keys belong to a newer head.
     let interleaved = false;
@@ -86,7 +89,7 @@ test("a commit landing between the chain and key reads is read again", async () 
       },
     });
     expect(outcome.status).toBe("enrolled");
-    expect((await laptop.held())?.checkpoint).toMatchObject({ version: 2 });
+    expect((await laptop.held())?.checkpoint).toMatchObject({ version: 3 });
   } finally {
     user.close();
   }
@@ -149,6 +152,9 @@ test("a device id the chain names under other keys is refused", async () => {
       { ...stored, signingKeyPair: generateSigningSeedAndKeyPair() },
       () => {},
     );
+    // No writer stores such a row, so an unchanged head is not read again;
+    // the chain is checked against the held keys whenever it is.
+    await (await user.install("other-keys-peer")).enroll();
     const refused = await laptop.enroll().catch((error: unknown) => error);
     expect(refused).toHaveProperty("code", "signer_mismatch");
   } finally {
