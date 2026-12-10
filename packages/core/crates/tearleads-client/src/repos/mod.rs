@@ -13,13 +13,24 @@ pub mod calendar;
 /// Monotonic anti-rollback checkpoints (`access_manifest_checkpoints`,
 /// `document_purge_checkpoints`, and `principal_policy_checkpoints`).
 pub mod checkpoints;
+/// Container tombstone holds, metadata revalidations, and dormant metadata sweeps.
+pub mod container_reconcile;
 /// Containers, hydration tombstones, verified session roots, superseded
 /// bindings, and container delete/quarantine cascades.
 pub mod containers;
 mod containers_removal;
+/// User device enrollments and pending personal-org key-epoch rotations.
+pub mod device_enrollments;
+/// Document discovery sequence, pending discoveries, heads, and listing revalidations.
+pub mod document_discovery;
+mod document_discovery_heads;
+mod document_loro;
 mod document_projections;
+/// Document Loro windows/isolation, intent link targets, orphan blobs, and attachment sightings.
+pub mod document_runtime;
 /// Documents, projections, and document-container link repositories.
 pub mod documents;
+mod dormant_metadata;
 /// Durable document checkpoint + tail/queue history and compaction repositories.
 pub mod history;
 mod history_types;
@@ -31,11 +42,32 @@ pub mod incidents;
 pub mod intents;
 /// Immutable organization founders and terminal principal grant retirements.
 pub mod org_anchors;
+mod org_data_usage;
+/// Organization provisioning attempts, sync pause/resume state, and data usage snapshots.
+pub mod org_ops;
+/// Organization read-model projections and presentation denials.
+pub mod org_read_model;
+mod org_read_model_apply;
+mod org_read_model_denials;
+mod org_read_model_lanes;
+mod org_read_model_types;
+/// Principal history Merkle evidence, ref-counted nodes, prefixes, stages, and key archives.
+pub mod principal_history;
+mod principal_history_retention;
+mod principal_history_stages;
+mod principal_history_types;
+mod principal_key_archive;
+/// Principal policy bundles, reference index, and mutation journal.
+pub mod principal_policy;
+mod principal_policy_journal;
 /// External-content FTS5 hybrid search repositories (documents & containers).
 pub mod search;
 /// Document sync void verdicts, peer preemptions, and processed-cursor progress.
 pub mod verdicts;
 mod verdicts_types;
+/// LRU-bounded verified access manifest bundle and KEK-level citation cache.
+pub mod verified_manifests;
+mod verified_manifests_queries;
 /// Container sync watermarks and document lane revalidation repositories.
 pub mod watermarks;
 
@@ -56,6 +88,9 @@ pub enum RepoError {
     /// Caller provided invalid arguments or violated a repository precondition.
     #[error("invalid repository input: {0}")]
     InvalidInput(String),
+    /// Optimistic CAS or lifecycle transition conflict.
+    #[error("repository conflict: {0}")]
+    Conflict(String),
     /// Server or caller attempted to move a monotonic checkpoint backward.
     #[error(
         "rollback detected for {scope}: stored {stored_version}, candidate {candidate_version}"
@@ -192,6 +227,23 @@ where
             Err(err)
         }
     }
+}
+
+/// Safe chunk size for SQLite `IN (?1, ...)` parameter lists, well below
+/// `SQLITE_MAX_VARIABLE_NUMBER` (`999`).
+pub(crate) const SQLITE_IN_BATCH_SIZE: usize = 400;
+
+pub(crate) fn in_placeholders(start_index: usize, count: usize) -> String {
+    let mut out = String::with_capacity(count.saturating_mul(4));
+    for offset in 0..count {
+        if offset > 0 {
+            out.push_str(", ");
+        }
+        let idx = start_index + offset;
+        out.push('?');
+        out.push_str(&idx.to_string());
+    }
+    out
 }
 
 pub(crate) fn opt_text_bind(value: Option<&str>) -> SqlValue {

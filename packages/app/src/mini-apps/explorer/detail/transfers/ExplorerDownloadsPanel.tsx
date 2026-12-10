@@ -1,5 +1,6 @@
 import {
   type ContainerDocumentQueries,
+  clearDomainDownloadHistory,
   type DomainScope,
   type PendingDownloadQueueItem,
   type RetryDocumentDownloadInput,
@@ -28,6 +29,7 @@ import {
 import { useTearleads } from "../../../../providers/sdk/TearleadsProvider";
 import { useDomainSyncSnapshot } from "../../../../providers/sdk/useDomainSyncSnapshot";
 import { EXPLORER_LABELS, getExplorerDownloadsCountLabel } from "../../labels";
+import { useExplorerClearCompletedAction } from "../../toolbar/useExplorerClearCompletedAction";
 import {
   type DownloadHistoryEntry,
   getDownloadHistoryKey,
@@ -327,6 +329,9 @@ export function ExplorerDownloadsPanel(params: {
   const pendingCount = entries.filter(
     (entry) => entry.status === "pending",
   ).length;
+  const hasCompletedDownloads = entries.some(
+    (entry) => entry.status === "complete",
+  );
   const handleRefresh = useCallback(() => {
     requestAllDomainSyncLanes(domainScope);
     retryPendingFileDownloads(entries.slice(0, limit), (input) =>
@@ -334,10 +339,19 @@ export function ExplorerDownloadsPanel(params: {
     );
     readNow();
   }, [documents, domainScope, entries, limit, readNow]);
+  const handleClearCompleted = useCallback(() => {
+    clearDomainDownloadHistory(domainScope);
+  }, [domainScope]);
   useWindowRefreshMenuItem({
     disabled: !online || !isAuthenticated,
     onRefresh: handleRefresh,
     priority: 200,
+  });
+  useExplorerClearCompletedAction({
+    disabled: !hasCompletedDownloads,
+    id: "explorer-downloads-clear-completed",
+    label: EXPLORER_LABELS.downloadsClearCompletedAction,
+    onClear: handleClearCompleted,
   });
 
   return (

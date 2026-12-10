@@ -58,12 +58,28 @@ export const MINI_APP_KEYBOARD_SHORTCUTS = {
       description: "Filter folders in Move and Link destination pickers",
       id: "explorer-folder-picker",
     },
+    {
+      chords: [
+        ["Cmd", "F"],
+        ["Ctrl", "F"],
+      ],
+      description: "Find inside an open note",
+      id: "explorer-document-find",
+    },
   ],
   notes: [
     {
       chords: [["ArrowRight"]],
       description: "Jump from the notes list into the editor",
       id: "notes-sidebar-enter",
+    },
+    {
+      chords: [
+        ["Cmd", "F"],
+        ["Ctrl", "F"],
+      ],
+      description: "Find inside the open note",
+      id: "notes-find",
     },
   ],
   search: [

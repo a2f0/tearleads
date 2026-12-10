@@ -151,6 +151,41 @@ function isUploadableDocument(write: PendingWriteQueueItem): boolean {
   return write.objectKind === "document" && write.namespace === null;
 }
 
+function indexUploadsByLocalId(
+  uploads: ReadonlyArray<ExplorerUploadItem>,
+): ReadonlyMap<string, ExplorerUploadItem> {
+  const uploadsByLocalId = new Map<string, ExplorerUploadItem>();
+  for (const item of uploads) {
+    if (item.localId !== null && !uploadsByLocalId.has(item.localId)) {
+      uploadsByLocalId.set(item.localId, item);
+    }
+  }
+  return uploadsByLocalId;
+}
+
+/**
+ * Ids of uploaded files that currently appear as standalone Complete rows in
+ * Outgoing (not joined to a pending write-queue entry).
+ */
+export function getCompletedOutgoingUploadIds(input: {
+  uploads: ReadonlyArray<ExplorerUploadItem>;
+  writes: ReadonlyArray<PendingWriteQueueItem>;
+}): ReadonlyArray<string> {
+  const uploadsByLocalId = indexUploadsByLocalId(input.uploads);
+  const joinedUploadIds = new Set<string>();
+  for (const write of input.writes) {
+    const partner = isUploadableDocument(write)
+      ? uploadsByLocalId.get(write.localId)
+      : undefined;
+    if (partner !== undefined) joinedUploadIds.add(partner.id);
+  }
+  return input.uploads.flatMap((item) =>
+    item.status === "uploaded" && !joinedUploadIds.has(item.id)
+      ? [item.id]
+      : [],
+  );
+}
+
 /**
  * The Outgoing table's rows, top to bottom: files not imported yet, in the
  * order they import; the write queue in its own order, each uploaded file
@@ -161,12 +196,7 @@ export function deriveOutgoingRows(
   input: OutgoingRowsInput,
 ): ReadonlyArray<OutgoingRow> {
   const lanes = indexUploadLanes(input.lanes);
-  const uploadsByLocalId = new Map<string, ExplorerUploadItem>();
-  for (const item of input.uploads) {
-    if (item.localId !== null && !uploadsByLocalId.has(item.localId)) {
-      uploadsByLocalId.set(item.localId, item);
-    }
-  }
+  const uploadsByLocalId = indexUploadsByLocalId(input.uploads);
   const joinedUploadIds = new Set<string>();
 
   const queueRows = input.writes.map((write): OutgoingRow => {

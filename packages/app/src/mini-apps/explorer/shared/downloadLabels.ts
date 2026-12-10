@@ -1,4 +1,5 @@
 export const EXPLORER_DOWNLOAD_LABELS = {
+  downloadsClearCompletedAction: "Clear completed downloads",
   downloadsTitle: "Downloads",
   downloadsEmpty: "No pending downloads.",
   downloadsLoading: "Loading downloads...",
