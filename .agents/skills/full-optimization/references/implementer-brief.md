@@ -100,7 +100,7 @@ branch; you never push, open a PR, or touch GitHub state.
   `postgres://$USER@localhost:5432/tearleads_concurrency_test`
   (the lane's default URL names no user and four routing tests fail on it).
   It uses one shared local database: take the lock first with
-  `mkdir <scratch>/pgconc.lock` (wait and retry
+  `mkdir <AUDIT_DIR>/pgconc.lock` (wait and retry
   while it exists) and `rmdir` it afterwards, always.
 - Measure with single canaries (`bun run perf:canaries --canary <name>
   --statements --param-hash --client-statements --payload-audit`), statement
@@ -125,7 +125,7 @@ branch; you never push, open a PR, or touch GitHub state.
     payload captures (read with jq or small scripts; never print a capture).
   - `protocol/<slice>/report.md` and `database/<slice>/report.md`: the
     auditors' reports, with their scratch evidence beside them. Paths inside
-    them point at the audit checkout the audit clone; the
+    them point at the audit clone; the
     same relative paths exist in your clone.
 - Decisions already made: the logs under `packages/performance/decisions/`
   in the repository. A declined entry stays declined unless
