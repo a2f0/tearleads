@@ -95,5 +95,5 @@
   <text x="416" y="518" class="meta">Called from any tier</text>
 
   <text x="16" y="568" class="meta">A host interface hands a component its ports, never an import. Pure</text>
-  <text x="16" y="586" class="meta">verifiers and encoders stay functions backed synchronously by Rust core.</text>
+  <text x="16" y="586" class="meta">functions, such as verifiers and canonical encoders, stay functions.</text>
 </svg>

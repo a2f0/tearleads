@@ -37,8 +37,9 @@ Protobuf core under [`packages/core`](../../packages/core/).
 ## 3. Rust linting and safety baseline
 
 Workspace-level lints live in
-[Cargo.toml](../../packages/core/Cargo.toml) under `[workspace.lints]`
-and every member crate opts in via `[lints] workspace = true`:
+[Cargo.toml](../../packages/core/Cargo.toml) under `[workspace.lints]`; the 10
+`forbid` crates opt in via `[lints] workspace = true`, while the 5 `deny` crates
+restate the table locally with `unsafe_code = "deny"`:
 
 - **Memory and panic safety**:
   - `unsafe_code = "forbid"` across 10 workspace crates
